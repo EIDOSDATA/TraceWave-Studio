@@ -1,6 +1,8 @@
-# TraceWave Studio 창·렌더러 시제품
+# TraceWave Studio SDL3 비교 시제품
 
-리팩토링 중인 독립 C++20 실행 파일이다. SDL3으로 창과 입력을 처리하고 Dear ImGui docking과 ImPlot의 그리기 명령을 bgfx에 제출한다. Windows Vulkan에서 예제 기판과 B0 S11 곡선을 확인했다. Windows UI Automation과 실제 내레이터 검수, 두벌식 조합과 확정 및 취소를 확인했다. 본창과 분리 입력 창의 한자 후보창 위치와 첫 후보 확정을 확인했다. 이동한 분리 창에서 실제 후보창이 캐럿을 따라가는 것도 확인했다. [Windows 1단계 수용 기록](../../../01_개발문서/07_검증/432_창과_렌더러_시제품_검증.md) [리팩토링 계획](../../../01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md)
+Windows 기능 이식 때 사용한 C++20 실행 파일이다. SDL3가 창과 입력을, Dear ImGui와 ImPlot이 패널과 그래프를, bgfx가 그리기를 맡는다. 아래 명령은 기존 동작을 재현해 새 GPUI 클라이언트와 대조할 때 사용한다. [GPUI 목표 구조](../../../01_개발문서/03_아키텍처/01_소프트웨어_아키텍처.md#gpui-stack)
+
+두벌식 조합과 취소, 창 이동 후 한자 후보 위치, UI Automation과 내레이터, 실제 작업자 연결 결과는 [432 검수 기록](../../../01_개발문서/07_검증/432_창과_렌더러_시제품_검증.md)에서 확인한다.
 
 ## 빌드와 실행
 
@@ -13,7 +15,7 @@ ctest --test-dir Code/build/shell-prototype --output-on-failure -V
 .\Code\build\shell-prototype\tracewave_shell_prototype.exe
 ```
 
-현재 개발과 검수는 Windows에서 먼저 진행한다. 후속 Linux·macOS 검수에서는 같은 CMake 명령과 확장자 없는 실행 파일을 사용한다. Linux의 bgfx 빌드에는 X11, OpenGL, Wayland EGL 개발 헤더가 필요하며, 실행에는 Vulkan 로더와 드라이버가 필요하다. macOS에는 Xcode Command Line Tools와 Metal 지원 기기가 필요하다. 테스트에는 접근 가능한 실제 데스크톱 세션과 한글 글꼴이 필요하다. 다른 글꼴을 선택하려면 실행에 `--font <파일>`을 추가한다. Windows는 Malgun Gothic, macOS는 Apple SD Gothic Neo, Linux는 시스템 Noto CJK나 나눔고딕을 우선 탐색한다.
+이 시제품을 Linux나 macOS에서 빌드할 때는 같은 CMake 명령과 확장자 없는 실행 파일을 사용한다. Linux의 bgfx 빌드에는 X11, OpenGL, Wayland EGL 개발 헤더가 필요하며, 실행에는 Vulkan 로더와 드라이버가 필요하다. macOS에는 Xcode Command Line Tools와 Metal 지원 기기가 필요하다. 테스트에는 접근 가능한 실제 데스크톱 세션과 한글 글꼴이 필요하다. 다른 글꼴을 선택하려면 실행에 `--font <파일>`을 추가한다. Windows는 Malgun Gothic, macOS는 Apple SD Gothic Neo, Linux는 시스템 Noto CJK나 나눔고딕을 우선 탐색한다.
 
 | 조작 | 방법 |
 | --- | --- |

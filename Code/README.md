@@ -1,13 +1,13 @@
 # TraceWave Studio 개발 영역
 
-이 폴더에는 기존 Studio와 리팩토링 시제품의 소스, 빌드 설정, 시험과 재현용 입력이 있다. Windows에서 새 UI를 개발할 때는 독립 시제품을 빌드한다. 기존 편집기와 서비스의 실행 절차는 아래에 있다. [시제품 빌드와 실행](ui/prototype/README.md) [새 채팅 개발 인계](../01_개발문서/09_개발계획/08_새채팅_개발인계.md)
+이 폴더에서 바로 실행할 수 있는 클라이언트는 R1 wxWidgets 편집기와 SDL3 시제품이다. GPUI 클라이언트는 설계 단계다. 두 기존 구현과 동일한 서비스 요청을 사용해 저장 개정과 작업 결과를 대조한다. [GPUI 시스템 구조](../01_개발문서/03_아키텍처/01_소프트웨어_아키텍처.md#gpui-stack) [이식 계획](../01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
 
 ## 시스템 구성
 
 | 구성 | 담당 기능과 코드 위치 |
 | --- | --- |
 | R1 편집기 (wxWidgets, wxAUI) | 입력, 트리, 표, 메뉴, 도킹과 서비스 연결을 담당한다. `ui/wxwidgets/` |
-| 리팩토링 시제품 (SDL3, Dear ImGui, bgfx, ImPlot) | 독립 창에서 예제 기판과 B0의 S11 표본을 표시한다. `ui/prototype/` |
+| SDL3 비교 시제품 (Dear ImGui, bgfx, ImPlot) | 서비스에 연결해 저장 개정의 2D/3D 기판, S11 결과, CAD 및 해석 작업을 조작한다. [실행 안내](ui/prototype/README.md) |
 | 사용자 정의 DesignCanvas | wxGraphicsContext 기반 2D 표시/편집. 원본 계산/명령은 서비스 소유 |
 | wxGLCanvas/OpenGL ModelView | OCCT의 표시 mesh를 읽는 3D 보기. CAD B-rep나 일반 3D 안테나 RF 원본이 아님 |
 | Python application service | 원본/단위/표현식/명령/undo/저장/snapshot/작업. `src/rfad/domain/`, `application/`, `storage/` |
@@ -15,9 +15,9 @@
 | 별도 출력 worker | 같은 snapshot의 PDF/SVG/DXF 및 PCB/CAM 출력, 파일 재입력과 봉인 원문 parser. `adapters/exchange/`, `tools/exchange_worker.py` |
 | 별도 openEMS worker | Windows 기본 해석의 계획, 준비, 실행, 취소 및 후처리. 기존 WSL2 환경은 명시적으로 선택한다. `adapters/solvers/openems/`, `tools/openems_worker.py` |
 
-기존 편집기에서는 Windows 11의 실제 한글 IME, 내레이터 오류 안내와 혼합 DPI 창 이동을 확인했다. 새 시제품에서 확인한 창 동작과 남은 입력 및 접근성 검수는 432에 기록한다. [R1 Windows 사용성 검수](../01_개발문서/07_검증/309_윈도우_한글입력과_접근성_검수.md) [시제품 검수](../01_개발문서/07_검증/432_창과_렌더러_시제품_검증.md)
+기존 Windows 구현의 입력과 접근성을 대조하려면 해당 실행 파일의 기록을 사용한다. [R1 Windows 사용성 검수](../01_개발문서/07_검증/309_윈도우_한글입력과_접근성_검수.md) [시제품 검수](../01_개발문서/07_검증/432_창과_렌더러_시제품_검증.md)
 
-## 현재 기능과 범위
+## R1 제품과 서비스의 기능 범위
 
 | 분야 | 구현 범위와 계약 |
 | --- | --- |
