@@ -16,11 +16,11 @@ RC10은 별도 Windows PC에서 설치, 실제 해석과 취소, 제거와 재�
 
 ## GPUI 전환과 기존 제품
 
-새 데스크톱 클라이언트는 Rust와 GPUI로 설계한다. Python 서비스가 프로젝트 개정과 작업 이력을 관리하고, Open CASCADE Technology(OCCT)가 CAD 형상과 STEP을, openEMS와 CSXCAD가 전자기 해석을 맡는다. GPUI 화면은 이 서비스에서 기판 메시와 RF 결과를 읽는다. [기술 선택과 근거](01_개발문서/03_아키텍처/01_소프트웨어_아키텍처.md#gpui-stack)
+최종 제품은 Rust + GPUI 본체, Open CASCADE Technology(OCCT)를 직접 호출하는 C++ CAD 작업자, openEMS C++ 해석 엔진과 CSXCAD로 구성한다. Rust 프로젝트 코어가 편집, 저장, 개정과 작업 이력을 관리한다. GPUI는 코어를 직접 호출하고 게시된 기판 메시와 RF 표본을 재사용한다. 네이티브 버전의 구현 및 실기 검수는 다음 개발 단계다. [기술 선택과 근거](01_개발문서/03_아키텍처/01_소프트웨어_아키텍처.md#gpui-stack)
 
 | 필요한 작업 | 시작 문서 |
 | --- | --- |
 | GPUI 클라이언트 개발 시작 | [구현 순서와 Windows 수용 기준](01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업) |
-| 기존 동작 대조 | [SDL3 시제품 실행](Code/ui/prototype/README.md), [R1 wxWidgets 빌드](Code/ui/wxwidgets/README.md) |
+| 네이티브 버전과 기존 동작 대조 | [RC10 대조 기준](01_개발문서/07_검증/01_검증과_수용_기준.md#native-rc10), [SDL3 시제품 실행](Code/ui/prototype/README.md), [R1 wxWidgets 빌드](Code/ui/wxwidgets/README.md) |
 | 저장, 해석, 출력 재현 | [서비스 실행](Code/README.md#실행), [제품 재현 안내](01_개발문서/03_제품_재현_안내.md) |
 | 승인 시안과 문헌 찾기 | [개발 문서](01_개발문서/README.md), [참고자료](00_참고자료/README.md) |

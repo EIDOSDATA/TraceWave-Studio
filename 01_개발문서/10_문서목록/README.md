@@ -17,7 +17,7 @@ R1 제품 복원은 [제품 재현](../03_제품_재현_안내.md), SDL 비교 �
 
 ## 갱신과 검사
 
-Code 디렉터리에서 실행한다. Windows x64 CPython 3.12와 Git을 사용한다. 감사 입력을 바꿨으면 먼저 `py -3.12 -X utf8 tools/build_implementation_audit.py`로 생성한 변경을 확인한다. 목록 기준일은 검수 당일의 한국 날짜를 쓴다. 체크 결과는 콘솔에서 확인하며 날짜별로 보관한 검증 기록은 보존한다.
+현재 저장소의 목록 갱신 명령은 Code 디렉터리에서 실행하며 Windows x64 CPython 3.12와 Git을 사용한다. 최종 이식에는 Rust 또는 C/C++로 목록 생성과 링크/시안/승인 해시 검사까지 옮겨 새 빌드 환경에서 Python 없이 재현하는 작업이 포함된다. 이식 기간에는 동일 입력으로 기존 도구와 새 도구의 목록 및 판정 결과를 대조한다. 감사 입력을 바꿨으면 먼저 `py -3.12 -X utf8 tools/build_implementation_audit.py`로 생성한 변경을 확인한다. 목록 기준일은 검수 당일의 한국 날짜를 쓴다. 체크 결과는 콘솔에서 확인하며 날짜별로 보관한 검증 기록은 보존한다.
 
 ```powershell
 $catalogDate = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Korea Standard Time').ToString('yyyy-MM-dd')

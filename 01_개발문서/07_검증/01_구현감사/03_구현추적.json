@@ -7869,23 +7869,23 @@
   "design_sources": [
     {
       "path": "01_개발문서/01_요구사항/01_사용자_요구사항.md",
-      "text_sha256": "7e164f507a80dd065a7fceb9977a45604d294940ed2fc57206afff8a10bbf530",
-      "utf8_bytes": 322356
+      "text_sha256": "98dfabfa9019f213eb6ef72029341bfacd6d625fbe55183f6373ff9bcd592db9",
+      "utf8_bytes": 322458
     },
     {
       "path": "01_개발문서/05_기능설계/01_기능_설계.md",
-      "text_sha256": "aa82110bf747535d288d206b8a151dc6b654429a13c0890d848114d53a216309",
-      "utf8_bytes": 100424
+      "text_sha256": "42fcd75f2220db360c9b76af551c2738e5baf5216798c1dd74dff62cf07bb225",
+      "utf8_bytes": 100595
     },
     {
       "path": "01_개발문서/02_시스템명세/05_해석기_어댑터_계약.md",
-      "text_sha256": "6e906ee615026180ffaf07c33ef2d7b6603f3c1e8491d811836b38aa19c4727b",
-      "utf8_bytes": 36736
+      "text_sha256": "1605bac1957e0f827d36ec0a29f0df748f7eac227b3a51f820ce6d62bd51fd1a",
+      "utf8_bytes": 36909
     },
     {
       "path": "01_개발문서/07_검증/01_검증과_수용_기준.md",
-      "text_sha256": "55f6f1e1293857726ab7abecf8aae36b3c27e9ac6684b57b0cd5cf231ceee4a1",
-      "utf8_bytes": 92784
+      "text_sha256": "4eaf5ca5f16c8f754e5061e8199db33771cb47c35caf3c6f9dcce603914087d4",
+      "utf8_bytes": 99164
     },
     {
       "path": "01_개발문서/07_검증/03_요구사항_추적표.md",
@@ -7894,8 +7894,8 @@
     },
     {
       "path": "01_개발문서/04_화면설계/02_화면_선정과_성능_설계.md",
-      "text_sha256": "956ad7cc534497ee787d6a5e94a40e4a403e60d063c2bb80a686330b9c5544cb",
-      "utf8_bytes": 10747
+      "text_sha256": "23cac8fd836052c2527dbe32048083a385ce8da3ad6b4a9f775d51b47b3d884e",
+      "utf8_bytes": 10869
     }
   ],
   "extension_methods": {
@@ -14313,18 +14313,18 @@
   "source_and_test_files": [
     {
       "path": "01_개발문서/02_시스템명세/09_표현식과_설계데이터.md",
-      "text_sha256": "100018732650c5fab432a79bb97c6f8e9e0afe0535e227d927ed06772d9e0cbc",
-      "utf8_bytes": 17717
+      "text_sha256": "3d736117c4c9578a640bb34f0a10b77703f95b97a0771460137535a2a1c4e2d2",
+      "utf8_bytes": 17753
     },
     {
       "path": "01_개발문서/04_화면설계/08_스튜디오_화면계약.md",
-      "text_sha256": "bb2b9bdc111049fcb0cb0209657a0bbad1dd8c5dbdd5cca3d1fddd190b0b3485",
-      "utf8_bytes": 30836
+      "text_sha256": "3ab2f67d5003520ca6f0f22a7fb3cfd9824b14245f8a59530e706298cba04624",
+      "utf8_bytes": 30858
     },
     {
       "path": "01_개발문서/04_화면설계/10_목표와_형상템플릿_화면.md",
-      "text_sha256": "1b6c34e9ef2e7ec99b3e3308255bd751bdf38d6af11a655d72346bb22276313b",
-      "utf8_bytes": 10740
+      "text_sha256": "cad817eed3418bc74bf392baa48f3f159e5e0d386c857cba7e607e84b437a67e",
+      "utf8_bytes": 10737
     },
     {
       "path": "01_개발문서/04_화면설계/21_다중결과와_방사필드_화면.md",
@@ -14333,8 +14333,8 @@
     },
     {
       "path": "01_개발문서/04_화면설계/24_기술도면과_스텝검수_화면.md",
-      "text_sha256": "c692e965a644ca63a6de0dde33e13eccb5f4160389d18028c48876e61b86b526",
-      "utf8_bytes": 8544
+      "text_sha256": "dd4245581e55cf29b7f8aee451a147d3c660838b880692151cebf7ffb38237e9",
+      "utf8_bytes": 8616
     },
     {
       "path": "01_개발문서/04_화면설계/25_기판교환과_원문수입_화면.md",
@@ -14348,8 +14348,8 @@
     },
     {
       "path": "01_개발문서/04_화면설계/27_보고서와_인계_화면.md",
-      "text_sha256": "bcd2730ee861fd45baa3855c907344a453601e48ffe777b928540b67a9e94edc",
-      "utf8_bytes": 3189
+      "text_sha256": "efdf8462e908331e96735fb12358cd79dc9e319bbc16982927541dfbdcc5c686",
+      "utf8_bytes": 3191
     },
     {
       "path": "01_개발문서/04_화면설계/28_보존묶음_복원_화면.md",
@@ -14403,8 +14403,8 @@
     },
     {
       "path": "01_개발문서/05_기능설계/02_설계편집/10_추가문헌과_조건부_초기길이.md",
-      "text_sha256": "1aa486867d6b093a5f1bdc6cc115c5a8e0dd719dad2a8abeee372a9f004722f8",
-      "utf8_bytes": 9078
+      "text_sha256": "2b33574f4d1fbdd374d5b390891a1c9cdf922be093fb32dc3635652fff9a3157",
+      "utf8_bytes": 9140
     },
     {
       "path": "01_개발문서/05_기능설계/02_설계편집/11_목표제약과_연결_설계규칙검사.md",
@@ -14418,8 +14418,8 @@
     },
     {
       "path": "01_개발문서/05_기능설계/02_설계편집/13_정밀편집과_평면연산.md",
-      "text_sha256": "e36b1e75ed51035ef143b387c7a6dbbf03cd0ab2e7375bebc5c317f365f5e889",
-      "utf8_bytes": 20057
+      "text_sha256": "f58ded1a1c5b44e94eeaa9890b92024135df3a1267a30b1110b35797041cfbf0",
+      "utf8_bytes": 20345
     },
     {
       "path": "01_개발문서/05_기능설계/04_해석결과/03_사용자기판_단일포트_해석.md",
@@ -14428,13 +14428,13 @@
     },
     {
       "path": "01_개발문서/05_기능설계/04_해석결과/06_공통복소자료와_회로평가.md",
-      "text_sha256": "a91b6fcbcda3472841b579e321b5c4733021d2193f2b3bf8e4995227d4204c8c",
-      "utf8_bytes": 29334
+      "text_sha256": "9756c53acdce999ac10bfaf93a1aae0f765480c43f8521297548d6db1b848063",
+      "utf8_bytes": 29642
     },
     {
       "path": "01_개발문서/05_기능설계/04_해석결과/07_다중결과와_방사표시.md",
-      "text_sha256": "fcfc59dc14ed0915b1d1958a1897bbdec4f49eb9066fa8e86518cf8388bf77ef",
-      "utf8_bytes": 18443
+      "text_sha256": "b3bebaf3b2fb31f9d95745eef57f961078f91d0dad8b03776bc1b6d7f9ebdd0e",
+      "utf8_bytes": 18457
     },
     {
       "path": "01_개발문서/05_기능설계/04_해석결과/08_독립참조와_유한검증_계약.md",
@@ -14448,18 +14448,18 @@
     },
     {
       "path": "01_개발문서/05_기능설계/05_출력교환/02_기계형상_입력과_출력계약.md",
-      "text_sha256": "0155065f3b8bf0f09d9b260167103d607415faab6599d436bb18281c85341901",
-      "utf8_bytes": 26905
+      "text_sha256": "cd70c034ee79a57c1dc3b7291c21d4ef4e296f6e64825392a3f16ee54b85ca96",
+      "utf8_bytes": 27282
     },
     {
       "path": "01_개발문서/05_기능설계/05_출력교환/03_복소결과_파일교환.md",
-      "text_sha256": "2c7ad29e778c1db656e15bd9e2c0c0873a06bc95283012aebd462a89b17dc612",
-      "utf8_bytes": 13795
+      "text_sha256": "a7823f527d5c3afabeccd2b76261e920df6d1f43191f769f83336f2da2f27018",
+      "utf8_bytes": 14100
     },
     {
       "path": "01_개발문서/05_기능설계/05_출력교환/04_연관도면과_출력재검수.md",
-      "text_sha256": "d5f39d812760d8272916daf710589b8ed44f08484a92e02e18b3f6a8b15e26bd",
-      "utf8_bytes": 17223
+      "text_sha256": "43cb6fa7f15372d4ee2b7f31f4f492680ac17a0c5d527acea654c532760e1fda",
+      "utf8_bytes": 17233
     },
     {
       "path": "01_개발문서/05_기능설계/05_출력교환/05_기판형상과_제조파일_교환.md",
@@ -14478,8 +14478,8 @@
     },
     {
       "path": "01_개발문서/05_기능설계/06_연구/01_명시적스윕과_실행계약.md",
-      "text_sha256": "1e07773130a1cb2c5c4d3ed4d5ac4eba6cab63f089027675099f1315909c28da",
-      "utf8_bytes": 12517
+      "text_sha256": "a124a1f9aa26bc0ab739f72e4c5d33d7743994b03565db8408b69bad5271be6f",
+      "utf8_bytes": 12597
     },
     {
       "path": "01_개발문서/05_기능설계/06_연구/02_후보채택과_새작업사본.md",
@@ -14753,8 +14753,8 @@
     },
     {
       "path": "01_개발문서/08_운영환경/05_윈도우_내부검증_배포.md",
-      "text_sha256": "98175a84a744c86eb64b1c1be7c08cfba4611ff6d03441bab6f8b230225d6d86",
-      "utf8_bytes": 10617
+      "text_sha256": "ea2349ff9104fd0f2f81737252c4a4c9de808e9fe81bcc848c59d8f3544669a2",
+      "utf8_bytes": 11881
     },
     {
       "path": "Code/runtime_profiles/cad-worker-windows-x64.json",
