@@ -28005,8 +28005,8 @@
       "path": "01_개발문서/04_화면설계/07_화면설계_갱신과_검수.md",
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 5622,
-      "working_tree_sha256": "961f666cca6fbf0a517b531dcc4b4dfbef88048b36ca76f4d41486657e709270",
+      "bytes": 5634,
+      "working_tree_sha256": "2c6c35fe3b9aeba7bf2fc791cea5d73274df0d4213bf229dd73ea91cda7b7c08",
       "text_lines": 55,
       "text_status": "utf8_read"
     },
@@ -33357,9 +33357,9 @@
       "path": "01_개발문서/09_개발계획/08_새채팅_개발인계.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 3081,
-      "working_tree_sha256": "a23b1fa5fe16fd4cabad3bf2effc16155739fc267e5692a067a91beeb6d6ec6c",
-      "text_lines": 32,
+      "bytes": 5747,
+      "working_tree_sha256": "340f5404a8d09f34d2b5cad10e3e861e8b5ec2850ab26d4a4091b5a1cd8794c8",
+      "text_lines": 55,
       "text_status": "utf8_read"
     },
     {
@@ -33420,8 +33420,8 @@
       "path": "01_개발문서/09_개발계획/15_기능채택과_개발검증_순서.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 47044,
-      "working_tree_sha256": "d6103909787d264209e8123a2ce60d31d9f8c6d4034edd37ad7216ea61cbc9b9",
+      "bytes": 47055,
+      "working_tree_sha256": "04ac94607f5c1b0153f53bff665cdb1f7adfc8958fc2c1d0a56a20afb5739e00",
       "text_lines": 252,
       "text_status": "utf8_read"
     },
@@ -34232,9 +34232,9 @@
       "path": "README.md",
       "category": "repository_guide",
       "review_scope": "개발 문서 진입/현재 상태 검토",
-      "bytes": 3830,
-      "working_tree_sha256": "d9c8c2115a22a4b0d38a07129d78d8f6fe3d4d3554cc73eeb37eb522034c0d8e",
-      "text_lines": 26,
+      "bytes": 3996,
+      "working_tree_sha256": "b67635710b759200a1aabec46fbbb8a672e9ab28bbf33a7fb0c41dfeb78b9b44",
+      "text_lines": 27,
       "text_status": "utf8_read"
     }
   ],
