@@ -1,6 +1,6 @@
 # TraceWave Studio 개발 영역
 
-현재 실행 가능한 구현은 R1 wxWidgets 편집기와 SDL3 비교 시제품이다. 최종 설계에서는 Rust + GPUI 본체가 프로젝트 코어를 직접 호출하고, C++ CAD 작업자가 OCCT를 직접 사용하며, openEMS/CSXCAD를 네이티브로 실행한다. 아래의 Python 빌드 및 실행 예시는 기존 구현의 재현 절차다. [네이티브 기술 구성](../01_개발문서/03_아키텍처/01_소프트웨어_아키텍처.md#gpui-stack) [RC10 대조 절차](../01_개발문서/07_검증/01_검증과_수용_기준.md#native-rc10)
+현재 실행 가능한 구현은 R1 wxWidgets 편집기와 SDL3 비교 시제품이다. 최종 설계에서는 Rust + GPUI 본체가 프로젝트 코어를 직접 호출하고, C++ CAD 작업자가 OCCT를 직접 사용하며, openEMS/CSXCAD를 네이티브로 실행한다. 아래의 Python 빌드 및 실행 예시는 기존 구현의 재현 절차다. [네이티브 기술 구성](../01_개발문서/03_아키텍처/01_소프트웨어_아키텍처.md#gpui-stack) [네이티브 수용 기준](../01_개발문서/07_검증/01_검증과_수용_기준.md#native-acceptance)
 
 ## 시스템 구성
 
@@ -29,7 +29,7 @@
 | 별도 출력 worker | 같은 snapshot의 PDF/SVG/DXF 및 PCB/CAM 출력, 파일 재입력과 봉인 원문 parser. `adapters/exchange/`, `tools/exchange_worker.py` |
 | 별도 openEMS worker | Windows 기본 해석의 계획, 준비, 실행, 취소 및 후처리. 기존 WSL2 환경은 명시적으로 선택한다. `adapters/solvers/openems/`, `tools/openems_worker.py` |
 
-기존 Windows 구현의 입력과 접근성을 대조하려면 해당 실행 파일의 기록을 사용한다. [R1 Windows 사용성 검수](../01_개발문서/07_검증/309_윈도우_한글입력과_접근성_검수.md) [시제품 검수](../01_개발문서/07_검증/432_창과_렌더러_시제품_검증.md)
+기존 Windows 구현의 입력과 접근성 검수 결과는 해당 실행 파일의 기록에서 확인할 수 있다. [R1 Windows 사용성 검수](../01_개발문서/07_검증/309_윈도우_한글입력과_접근성_검수.md) [시제품 검수](../01_개발문서/07_검증/432_창과_렌더러_시제품_검증.md)
 
 ## R1 제품과 서비스의 기능 범위
 
