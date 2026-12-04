@@ -18,7 +18,7 @@ impl Project
         let rounds = input["rounds"].as_u64().filter(|count| (1..=42).contains(count))
             .ok_or(Error::Resource("탐색 횟수는 1~42회여야 합니다."))?;
         let seed = identity(&input["study_id"])?;
-        let mut current = self.design_sweep_get(seed)?;
+        let mut current = self.design_sweep_get(seed,None)?;
         if current["state"] != "completed" || current["specification"]["target_ids"].as_array().is_none_or(Vec::is_empty)
         {
             return Err(Error::Conflict("목표 표본을 계산한 완료 연구를 선택하십시오."));
@@ -61,7 +61,7 @@ impl Project
             let mut child = None;
             for sibling in self.design_sweep_list()?["studies"].as_array().into_iter().flatten().filter(|child| child["name"] == name)
             {
-                let view = self.design_sweep_get(identity(&sibling["study_id"])? )?;
+                let view = self.design_sweep_get(identity(&sibling["study_id"])?,None)?;
                 if view["original_specification"] == specification
                 {
                     if child.is_some()

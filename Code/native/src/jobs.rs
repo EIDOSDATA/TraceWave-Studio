@@ -95,6 +95,8 @@ pub(crate) struct Job
     pub events: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_limit_bytes: Option<u64>,
 }
 
 impl Job
@@ -104,7 +106,7 @@ impl Job
         let mut job = Self {
             id:Uuid::new_v4(), run_id:Uuid::new_v4(), accepted_at:now,
             expires_at:now + crate::project::RETENTION_SECONDS, request_digest, revision, operation,
-            events:Vec::new(), artifacts:Vec::new(),
+            events:Vec::new(), artifacts:Vec::new(), output_limit_bytes:None,
         };
         job.add_event("queued", now, None);
         job

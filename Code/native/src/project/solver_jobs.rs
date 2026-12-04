@@ -104,8 +104,10 @@ impl Project
                 {
                     self.solver_event(key, "postprocessing", now, None)?;
                 }
+                let job = &self.state.jobs[&key];
+                let size = job.output_limit_bytes.map(|limit| staged.check_output(limit)).transpose()?;
                 let path = staged.publish(&self.root)?;
-                self.solver_outcome(&self.state.jobs[&key], &path)
+                self.solver_outcome(job,&path,size)
             });
             return self.finish_solver_result(key, now, result);
         }
@@ -165,7 +167,12 @@ impl Project
         {
             return Ok(false);
         }
-        self.finish_solver_result(key,now,self.solver_outcome(job,&path))?;
+        let recovered = (|| {
+            let directory = path.parent().ok_or(Error::Integrity("복구할 해석 실행 폴더가 없습니다."))?;
+            let size = job.output_limit_bytes.map(|limit| crate::solver::bounded_output_bytes(directory,limit)).transpose()?;
+            self.solver_outcome(job,&path,size)
+        })();
+        self.finish_solver_result(key,now,recovered)?;
         Ok(true)
     }
 
@@ -255,7 +262,7 @@ impl Project
         self.publish_state(updated)
     }
 
-    fn solver_outcome(&self, job: &Job, manifest: &Path) -> Result<(Value, Vec<Value>)>
+    fn solver_outcome(&self, job: &Job, manifest: &Path, output_size: Option<u64>) -> Result<(Value, Vec<Value>)>
     {
         let Operation::SolverRun {prepared_plan, raw_result_id, ..} = &job.operation else
         {
@@ -304,8 +311,13 @@ impl Project
         artifacts.push(artifact_role("raw_manifest", &json!({
             "uri":format!("{base}/manifest.json"),"sha256":sha256(&bytes),"bytes":bytes.len(),
         })));
-        Ok((json!({"artifact_id":job.run_id,"normalized_result":normalized,"assessment":{},
-            "snapshot":prepared["snapshot"],"profile":NATIVE_PCB_PROFILE}), artifacts))
+        let mut result = json!({"artifact_id":job.run_id,"normalized_result":normalized,"assessment":{},
+            "snapshot":prepared["snapshot"],"profile":NATIVE_PCB_PROFILE});
+        if let Some(size) = output_size
+        {
+            result["storage_bytes"] = json!(size);
+        }
+        Ok((result,artifacts))
     }
 
     fn finish_solver_result(&mut self, key: Uuid, now: i64, result: Result<(Value, Vec<Value>)>) -> Result<()>
@@ -354,7 +366,7 @@ impl Project
         }))
     }
 
-    pub(super) fn publish_solver_preparation(&self, run: Uuid, reference: &Value, prepared_id: Uuid, budget: f64)
+    pub(super) fn publish_solver_preparation(&self, run: Uuid, reference: &Value, prepared_id: Uuid, budget: f64, output_limit: Option<u64>)
         -> Result<Value>
     {
         let start = Instant::now();
@@ -366,24 +378,38 @@ impl Project
             return Err(Error::Resource("CSXCAD 입력 준비의 시간 제한을 초과했습니다."));
         }
         let folder = self.solver_folder(run)?;
-        let xml: Vec<_> = inputs.xml.iter().enumerate().map(|(index, xml)|
-            self.seal_solver_file(&folder, &format!("excitation-{}.xml",index + 1), xml.as_bytes())).collect::<Result<_>>()?;
+        let xml: Vec<_> = inputs.xml.iter().enumerate().map(|(index, xml)| {
+            let name = format!("excitation-{}.xml",index+1);
+            super::network_import::reference(&format!("{folder}/{name}"),xml.as_bytes())
+        }).collect();
         let report = json!({
             "schema":"rfad.preparation-artifact/0.1","analysis_plan":reference,"snapshot":plan["snapshot"],
             "runtime_identity":plan["runtime_identity"],"native_input":xml,"mesh_statistics":inputs.mesh_statistics,
             "consumption_report":plan["case"]["projection"],"normalization":{"wave_definition":"power","phasor_convention":"exp(+j*omega*t)"},
         });
-        if start.elapsed() >= limit
-        {
-            return Err(Error::Resource("네이티브 입력을 봉인하는 동안 준비 시간 제한을 초과했습니다."));
-        }
-        let preparation = self.seal_solver_file(&folder, "preparation.json", &canonical_bytes(&report)?)?;
+        let report_bytes = canonical_bytes(&report)?;
+        let preparation = super::network_import::reference(&format!("{folder}/preparation.json"),&report_bytes);
         let prepared = json!({
             "schema":"rfad.prepared-plan/0.1","prepared_plan_id":prepared_id,"analysis_plan":reference,"snapshot":plan["snapshot"],
             "preparation_artifact":preparation,"runtime_profile":plan["runtime_profile"],"runtime_identity":plan["runtime_identity"],
             "validation_state":"prepared",
         });
-        let artifact = self.seal_solver_file(&folder, "prepared-plan.json", &canonical_bytes(&prepared)?)?;
+        let prepared_bytes = canonical_bytes(&prepared)?;
+        let bytes = inputs.xml.iter().map(|input| input.len() as u64).sum::<u64>() + (report_bytes.len()+prepared_bytes.len()) as u64;
+        if output_limit.is_some_and(|limit| bytes > limit)
+        {
+            return Err(Error::Resource("CSXCAD 준비의 실제 바이트가 연구의 남은 디스크 예산을 초과했습니다."));
+        }
+        for (index,input) in inputs.xml.iter().enumerate()
+        {
+            self.seal_solver_file(&folder,&format!("excitation-{}.xml",index+1),input.as_bytes())?;
+        }
+        if start.elapsed() >= limit
+        {
+            return Err(Error::Resource("네이티브 입력을 봉인하는 동안 준비 시간 제한을 초과했습니다."));
+        }
+        self.seal_solver_file(&folder,"preparation.json",&report_bytes)?;
+        let artifact = self.seal_solver_file(&folder,"prepared-plan.json",&prepared_bytes)?;
         let mut artifacts = vec![artifact_role("prepared_plan",&artifact), artifact_role("preparation_artifact",&preparation)];
         artifacts.extend(xml.iter().map(|reference| artifact_role("native_input",reference)));
         Ok(json!({

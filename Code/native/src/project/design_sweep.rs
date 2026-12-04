@@ -2,6 +2,7 @@
 
 mod circuit_preview;
 mod numerical_preview;
+mod numerical_execution;
 mod numerical_settings;
 mod target_checks;
 mod preview_input;

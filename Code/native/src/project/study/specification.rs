@@ -98,30 +98,43 @@ impl Specification
     /// @brief 연구 주파수 및 실제 기준 저항의 계산 조건을 각 격자 후보에 동일하게 적용한다.
     pub(super) fn native_inputs(&self) -> Result<Vec<Value>>
     {
-        let frequencies = self.settings.frequency_hz.samples()?;
+        self.grid_levels_mm.iter().map(|grid| self.settings.native_input(&self.name,*grid)).collect()
+    }
+}
+
+/// @brief 명시 스윕과 격자 연구가 동일한 단위와 입력 배치를 사용한다.
+pub(in crate::project) fn native_pcb_settings(raw: &Value, name: &str) -> Result<Value>
+{
+    let settings: Settings = serde_json::from_value(raw.clone())?;
+    settings.native_input(name,settings.grid_mm)
+}
+
+impl Settings
+{
+    fn native_input(&self, name: &str, grid: f64) -> Result<Value>
+    {
+        let frequencies = self.frequency_hz.samples()?;
         let center = (frequencies[0] + frequencies[frequencies.len() - 1]) / 2.;
-        let faces = self.settings.boundary_conditions.clone().unwrap_or_else(|| std::array::from_fn(|_| "PML_8".to_owned()));
-        Ok(self.grid_levels_mm.iter().map(|grid| {
-            let mut settings = json!({"schema":crate::solver::NATIVE_PCB_PROFILE,
-                "name":self.name,"conductor_model":"conducting_sheet","frequency_hz":frequencies,"gaussian_hz":[center,center/2.],
-                "timesteps":self.settings.max_timesteps,"end_criterion":self.settings.end_criterion,
-                "curve_tolerance_mm":self.settings.curve_tolerance_mm,"boundary_conditions":faces,
-                "auto_mesh":{"grid_mm":grid,"air_padding_mm":self.settings.air_padding_mm,
-                    "feature_subdivisions":self.settings.feature_subdivisions.unwrap_or(1)}});
-            if let Some(policy) = &self.settings.mesh_policy
-            {
-                settings["auto_mesh"]["mesh_policy"] = policy.clone();
-            }
-            if let Some(radiation) = &self.settings.radiation
-            {
-                settings["radiation"] = radiation.clone();
-            }
-            if let Some(field) = &self.settings.field_probe
-            {
-                settings["field_probe"] = field.clone();
-            }
-            settings
-        }).collect())
+        let faces = self.boundary_conditions.clone().unwrap_or_else(|| std::array::from_fn(|_| "PML_8".to_owned()));
+        let mut settings = json!({"schema":crate::solver::NATIVE_PCB_PROFILE,
+            "name":name,"conductor_model":"conducting_sheet","frequency_hz":frequencies,"gaussian_hz":[center,center/2.],
+            "timesteps":self.max_timesteps,"end_criterion":self.end_criterion,
+            "curve_tolerance_mm":self.curve_tolerance_mm,"boundary_conditions":faces,
+            "auto_mesh":{"grid_mm":grid,"air_padding_mm":self.air_padding_mm,
+                "feature_subdivisions":self.feature_subdivisions.unwrap_or(1)}});
+        if let Some(policy) = &self.mesh_policy
+        {
+            settings["auto_mesh"]["mesh_policy"] = policy.clone();
+        }
+        if let Some(radiation) = &self.radiation
+        {
+            settings["radiation"] = radiation.clone();
+        }
+        if let Some(field) = &self.field_probe
+        {
+            settings["field_probe"] = field.clone();
+        }
+        Ok(settings)
     }
 }
 

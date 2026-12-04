@@ -59,8 +59,9 @@ impl SavedDesignSweep
                 SweepOutcome::Skipped => skipped += 1,
             }
         }
+        let running = usize::from(self.run.status.active() && self.run.native_candidate.as_ref().and_then(|case| case.owner).is_some());
         json!({"total":self.count,"completed":completed,"failed":failed,
-            "pending":self.count.saturating_sub(completed+failed+skipped),"running":0,"skipped":skipped})
+            "pending":self.count.saturating_sub(completed+failed+skipped+running),"running":running,"skipped":skipped})
     }
 }
 
@@ -144,13 +145,13 @@ impl Project
     }
 
     /// @brief 현재 편집본과 독립된 봉인 정의·원문·예산을 조회한다.
-    pub(crate) fn design_sweep_get(&self, id: Uuid) -> Result<Value>
+    pub(crate) fn design_sweep_get(&self, id: Uuid, executable: Option<&Path>) -> Result<Value>
     {
         let entry = self.design_sweep(id)?;
         let (definition,document) = self.design_sweep_baseline(id,entry)?;
         let specification = &definition["specification"];
         let budget = &specification["budget"];
-        let usage = json!({"native_solves":0,"wall_seconds":entry.run.wall_seconds,"disk_bytes":entry.disk_bytes+entry.run.bytes});
+        let usage = json!({"native_solves":entry.run.native_solves,"wall_seconds":entry.run.wall_seconds,"disk_bytes":entry.disk_bytes+entry.run.bytes});
         let network = &definition["network"];
         let labels = variable_labels(&document,&network["circuit"]);
         let targets = document["targets"].as_array().into_iter().flatten().filter_map(|row| {
@@ -159,10 +160,10 @@ impl Project
         let tolerance = usable_axes(specification).iter().map(|axis| {
             json!({"id":axis["id"],"kind":axis["kind"],"unit":axis["values"][0]["display_unit"]})
         }).collect::<Vec<_>>();
-        let mut actions = self.sweep_actions(entry,budget,&definition["engine_identity"]);
+        let mut actions = self.sweep_actions(entry,budget,&definition,executable);
         actions["rank"] = json!(!targets.is_empty() && entry.counts()["completed"].as_u64().is_some_and(|count| count > 0));
         bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"study_id":id,"name":entry.name,"type":entry.kind,
-            "snapshot":entry.snapshot,"state":entry.run.status,"counts":entry.counts(),"current_job_id":null,"created_at":entry.created_at,
+            "snapshot":entry.snapshot,"state":entry.run.status,"counts":entry.counts(),"current_job_id":self.sweep_job_id(entry),"created_at":entry.created_at,
             "message":entry.run.message.as_deref().unwrap_or(MESSAGE),"source_revision_matches_current":entry.snapshot["revision_id"] == json!(self.head()),
             "specification":specification,"original_specification":definition["original_specification"],"current_candidate":entry.run.records.len(),
             "budget_usage":usage,"budget_display":budget_display(budget,&["wall_seconds","ram_bytes","disk_bytes"]),
@@ -177,7 +178,17 @@ impl Project
     {
         let entry = self.design_sweep(id)?;
         Ok(json!({"study_id":id,"state":entry.run.status,"counts":entry.counts(),
-            "message":entry.run.message.as_deref().unwrap_or(MESSAGE),"current_job_id":null,"recorded_stop_reason":entry.run.stop_reason}))
+            "message":entry.run.message.as_deref().unwrap_or(MESSAGE),"current_job_id":self.sweep_job_id(entry),"recorded_stop_reason":entry.run.stop_reason}))
+    }
+
+    fn sweep_job_id(&self, entry: &SavedDesignSweep) -> Option<Uuid>
+    {
+        if !entry.run.status.active()
+        {
+            return None;
+        }
+        let owner = entry.run.native_candidate.as_ref()?.owner?;
+        self.state.jobs.get(&owner).map(|job| job.id)
     }
 
     pub(super) fn design_sweep(&self, id: Uuid) -> Result<&SavedDesignSweep>

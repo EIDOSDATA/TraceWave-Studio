@@ -38,7 +38,13 @@ impl NumericalCandidates
 
     pub(super) fn row(&self, ordinal: usize) -> Result<Value>
     {
-        let mut row = candidate(&self.input,&self.physical,ordinal)?;
+        self.candidate(ordinal).map(|(row,_)| row)
+    }
+
+    /// @brief 후보의 공개 행과 계획이 소비할 원래 설정을 함께 반환한다.
+    pub(super) fn candidate(&self, ordinal: usize) -> Result<(Value,Value)>
+    {
+        let (mut row,settings) = candidate(&self.input,&self.physical,ordinal)?;
         if row["validation_status"] == "valid"
         {
             let digest = canonical_hash(&json!({"base_hash":self.base_hash,"specification_hash":self.specification_hash,"ordinal":ordinal}))?;
@@ -52,7 +58,7 @@ impl NumericalCandidates
             }
             row["diagnostics"] = json!(diagnostics);
         }
-        Ok(row)
+        Ok((row,settings))
     }
 }
 
@@ -106,14 +112,7 @@ impl Project
                 first_page.push(row);
             }
         }
-        let engine = json!({"profile":"tracewave.numerical-sweep-preview/0.1","sources":{
-            "numerical_preview.rs":sha256(include_bytes!("numerical_preview.rs")),
-            "numerical_settings.rs":sha256(include_bytes!("numerical_settings.rs")),
-            "target_checks.rs":sha256(include_bytes!("target_checks.rs")),
-            "physical_view.rs":sha256(include_bytes!("../../physical_setup/view.rs")),
-            "preview_input.rs":sha256(include_bytes!("preview_input.rs")),
-            "circuit_preview.rs":sha256(include_bytes!("circuit_preview.rs")),
-            "design_sweep.rs":sha256(include_bytes!("../design_sweep.rs"))}});
+        let engine = numerical_engine();
         let radiation = input.normalized["settings"]["radiation"].is_object();
         let runtime = executable.map(|path| native_runtime_identity(path,radiation)).transpose()?.unwrap_or(Value::Null);
         let fingerprint = canonical_hash(&json!({"profile":DESIGN_SWEEP_PROFILE,"base":candidates.base_hash,
@@ -133,6 +132,24 @@ impl Project
             "source_preserved":true,"physical_validation":"not_established"}))?;
         Ok(PreparedSweep {review,document:source,specification:candidates.input.normalized,network:Value::Null,engine,runtime})
     }
+}
+
+/// @brief 후보 검토와 실행에서 실제 소비하는 계산 원문의 지문을 고정한다.
+pub(super) fn numerical_engine() -> Value
+{
+    json!({"profile":"tracewave.numerical-sweep-preview/0.1","sources":{
+            "numerical_preview.rs":sha256(include_bytes!("numerical_preview.rs")),
+            "numerical_settings.rs":sha256(include_bytes!("numerical_settings.rs")),
+            "numerical_execution.rs":sha256(include_bytes!("numerical_execution.rs")),
+            "solver_jobs.rs":sha256(include_bytes!("../solver_jobs.rs")),
+            "plans.rs":sha256(include_bytes!("../../solver/plans.rs")),
+            "solver.rs":sha256(include_bytes!("../../solver.rs")),
+            "study_specification.rs":sha256(include_bytes!("../study/specification.rs")),
+            "target_checks.rs":sha256(include_bytes!("target_checks.rs")),
+            "physical_view.rs":sha256(include_bytes!("../../physical_setup/view.rs")),
+            "preview_input.rs":sha256(include_bytes!("preview_input.rs")),
+            "circuit_preview.rs":sha256(include_bytes!("circuit_preview.rs")),
+            "design_sweep.rs":sha256(include_bytes!("../design_sweep.rs"))}})
 }
 
 fn axes(input: &Value) -> Result<Vec<Value>>
@@ -172,7 +189,7 @@ fn axes(input: &Value) -> Result<Vec<Value>>
     }).collect()
 }
 
-fn candidate(input: &SweepInput, physical: &Value, ordinal: usize) -> Result<Value>
+fn candidate(input: &SweepInput, physical: &Value, ordinal: usize) -> Result<(Value,Value)>
 {
     let mut settings = input.normalized["settings"].clone();
     let indices = input.indices(ordinal);
@@ -201,7 +218,7 @@ fn candidate(input: &SweepInput, physical: &Value, ordinal: usize) -> Result<Val
             "settings":numeric_key(&settings),"circuit":null,"network":null}))?;
         row["evaluation_key"] = json!(key);
     }
-    Ok(row)
+    Ok((row,settings))
 }
 
 fn setting_diagnostic((error,field): SettingsError) -> (&'static str,Value)

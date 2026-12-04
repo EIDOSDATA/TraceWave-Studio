@@ -168,6 +168,12 @@ pub(crate) struct StagedSolve
 
 impl StagedSolve
 {
+    /// @brief 완료 산출물 크기가 연구의 남은 기록 예산 안인지 게시 전에 계산한다.
+    pub fn check_output(&self, limit: u64) -> Result<u64>
+    {
+        bounded_output_bytes(&self.stage.path().join("output"),limit)
+    }
+
     pub fn publish(self, root: &Path) -> Result<PathBuf>
     {
         let runs = root.join("runs");
@@ -181,6 +187,41 @@ impl StagedSolve
         crate::archive::publish_project_folder(&self.stage.path().join("output"), &published)?;
         Ok(published.join("manifest.json"))
     }
+}
+
+/// @brief 격리 출력에 링크가 없고 실제 파일 바이트가 저장 예산 안인지 확인한다.
+pub(crate) fn bounded_output_bytes(root: &Path, limit: u64) -> Result<u64>
+{
+    let root = root.canonicalize()?;
+    let mut folders = vec![root];
+    let mut bytes = 0_u64;
+    while let Some(folder) = folders.pop()
+    {
+        for item in fs::read_dir(folder)?
+        {
+            let item = item?;
+            let kind = item.file_type()?;
+            if kind.is_dir()
+            {
+                let path = item.path();
+                if path.canonicalize()? != path
+                {
+                    return Err(Error::Integrity("해석 출력 폴더는 작업의 원래 경로에 있어야 합니다."));
+                }
+                folders.push(path);
+            }
+            else if kind.is_file()
+            {
+                bytes = bytes.checked_add(item.metadata()?.len()).filter(|size| *size <= limit)
+                    .ok_or(Error::Resource("네이티브 출력이 연구의 남은 디스크 예산을 초과했습니다."))?;
+            }
+            else
+            {
+                return Err(Error::Integrity("해석 출력에는 파일과 일반 폴더만 허용합니다."));
+            }
+        }
+    }
+    Ok(bytes)
 }
 
 impl RunInput

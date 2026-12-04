@@ -2,6 +2,8 @@
 
 use super::circuit_preview::{physical_model, planned_circuit_row, sweep_engine};
 use super::preview_input::SweepInput;
+use super::numerical_execution::{Advance, NativeCandidate};
+use super::numerical_preview::numerical_engine;
 use super::storage::{SavedDesignSweep, SweepKind};
 use super::*;
 use crate::project::network_import::{calculate_sweep_network, reference};
@@ -25,7 +27,7 @@ pub(super) enum SweepOutcome
 pub(super) struct SweepRecord
 {
     pub outcome: SweepOutcome,
-    evaluation_key: Value,
+    pub(super) evaluation_key: Value,
     pub(super) artifact: Value,
 }
 
@@ -39,6 +41,15 @@ pub(super) struct SweepRun
     pub message: Option<String>,
     pub stop_reason: Option<String>,
     active_since: Option<i64>,
+    #[serde(default,skip_serializing_if="is_zero")]
+    pub(super) native_solves: u64,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(super) native_candidate: Option<NativeCandidate>,
+}
+
+fn is_zero(value: &u64) -> bool
+{
+    *value == 0
 }
 
 impl SweepRun
@@ -52,7 +63,7 @@ impl SweepRun
         }
     }
 
-    fn settle(&mut self, status: StudyStatus, message: String)
+    pub(super) fn settle(&mut self, status: StudyStatus, message: String)
     {
         self.status = status;
         self.active_since = None;
@@ -68,17 +79,23 @@ impl Project
     }
 
     /// @brief 실제 실행 슬롯과 원래 시간 예산을 조회 시점에도 적용한다.
-    pub(super) fn sweep_actions(&self, entry: &SavedDesignSweep, budget: &Value, engine: &Value) -> Value
+    pub(super) fn sweep_actions(&self, entry: &SavedDesignSweep, budget: &Value, definition: &Value, executable: Option<&Path>) -> Value
     {
         let status = entry.run.status;
+        let engine = &definition["engine_identity"];
+        let matches = match entry.kind
+        {
+            SweepKind::CircuitSweep => *engine == sweep_engine(),
+            SweepKind::NumericalStudy => *engine == numerical_engine() && self.check_numerical_runtime(definition,executable).is_ok(),
+        };
         let startable = entry.run.wall_seconds < budget["wall_seconds"].as_f64().unwrap_or(0.)
-            && *engine == sweep_engine() && !self.has_design_sweep_work() && !self.has_study_work() && !self.has_solver_work();
+            && matches && !self.has_design_sweep_work() && !self.has_study_work() && !self.has_solver_work();
         json!({"start":status==StudyStatus::Ready && startable,"cancel":status.active() || status==StudyStatus::Ready,
             "resume":resumable(status) && startable,"recipe":true,"replay":true,"export":true,"rank":false})
     }
 
     /// @brief 대기·재개·취소의 영수증을 저장한 다음 후보를 별도 작업으로 진행한다.
-    pub(crate) fn control_design_sweep(&mut self, request: StudyControl<'_>, other_busy: bool, now: i64) -> Result<Value>
+    pub(crate) fn control_design_sweep(&mut self, request: StudyControl<'_>, executable: Option<&Path>, other_busy: bool, now: i64) -> Result<Value>
     {
         let key = external_key(request.epoch,request.key)?;
         if let Some(record) = self.state.study_receipts.get(&key)
@@ -109,13 +126,21 @@ impl Project
                 run.charge(now);
                 run.status = StudyStatus::CancelRequested;
                 run.message = Some(CANCEL_MESSAGE.to_owned());
+                if let Some(owner) = run.native_candidate.as_ref().and_then(|case| case.owner)
+                {
+                    let job = state.jobs.get_mut(&owner).ok_or(Error::Integrity("수치 연구의 취소 대상 작업이 없습니다."))?;
+                    if job.state() == "queued"
+                    {
+                        job.cancel_queued(CANCEL_MESSAGE,now);
+                    }
+                    else if job.operation.uses_native_worker() && matches!(job.state(),"preparing" | "running" | "postprocessing")
+                    {
+                        job.add_event("cancel_requested",now,Some(("reason",json!(CANCEL_MESSAGE))));
+                    }
+                }
             }
             "sweep.start" | "sweep.resume" =>
             {
-                if entry.kind == SweepKind::NumericalStudy
-                {
-                    return Err(Error::Unsupported("수치 스윕의 네이티브 후보 실행이 아직 연결되지 않았습니다."));
-                }
                 let can_start = request.method == "sweep.start" && status == StudyStatus::Ready;
                 let can_resume = request.method == "sweep.resume" && resumable(status);
                 if !(can_start || can_resume) || other_busy || self.has_design_sweep_work() || self.has_study_work() || self.has_solver_work()
@@ -123,7 +148,16 @@ impl Project
                     return Err(Error::Conflict("현재 연구 상태에서 실행 또는 재개할 수 없습니다."));
                 }
                 let (definition,_) = self.design_sweep_baseline(request.id,entry)?;
-                if definition["engine_identity"] != sweep_engine()
+                let engine = match entry.kind
+                {
+                    SweepKind::CircuitSweep => sweep_engine(),
+                    SweepKind::NumericalStudy =>
+                    {
+                        self.check_numerical_runtime(&definition,executable)?;
+                        numerical_engine()
+                    }
+                };
+                if definition["engine_identity"] != engine
                 {
                     return Err(Error::Conflict("연구의 제어·계산 원문이 현재 엔진과 다릅니다."));
                 }
@@ -146,7 +180,7 @@ impl Project
     }
 
     /// @brief 한 번에 한 후보만 실행하고 게시 뒤에는 다음 요청에서 취소할 수 있게 한다.
-    pub(crate) fn tick_design_sweep(&mut self, now: i64) -> Result<()>
+    pub(crate) fn tick_design_sweep(&mut self, executable: Option<&Path>, now: i64) -> Result<()>
     {
         let Some((&id,entry)) = self.state.design_sweeps.iter().find(|(_,entry)| entry.run.status.active()) else
         {
@@ -154,7 +188,9 @@ impl Project
         };
         let mut updated = entry.clone();
         updated.run.charge(now);
-        if updated.run.status == StudyStatus::CancelRequested
+        let mut admission = None;
+        let current_job = updated.run.native_candidate.as_ref().and_then(|case| case.owner);
+        if updated.run.status == StudyStatus::CancelRequested && current_job.is_none()
         {
             updated.run.settle(StudyStatus::Cancelled,DONE_MESSAGE.to_owned());
         }
@@ -162,14 +198,32 @@ impl Project
         {
             updated.run.settle(StudyStatus::Completed,DONE_MESSAGE.to_owned());
         }
-        else if let Err(error) = self.run_one_sweep_candidate(id,&mut updated)
+        else
         {
-            let message = error.to_string();
-            updated.run.stop_reason = Some(message.clone());
-            updated.run.settle(StudyStatus::Blocked,message);
+            let next = match updated.kind
+            {
+                SweepKind::CircuitSweep => self.run_one_sweep_candidate(id,&mut updated).map(|()| Advance::Updated),
+                SweepKind::NumericalStudy => self.advance_numerical(id,&mut updated,executable,now),
+            };
+            match next
+            {
+                Ok(Advance::Waiting) => return Ok(()),
+                Ok(Advance::Updated) => (),
+                Ok(Advance::Admit(owner,job)) => admission = Some((owner,job)),
+                Err(error) =>
+                {
+                    let message = error.to_string();
+                    updated.run.stop_reason = Some(message.clone());
+                    updated.run.settle(StudyStatus::Blocked,message);
+                }
+            }
         }
         let mut state = self.state.clone();
         state.design_sweeps.insert(id,updated);
+        if let Some((owner,job)) = admission
+        {
+            state.jobs.insert(owner,job);
+        }
         self.publish_state(state)
     }
 
@@ -180,12 +234,37 @@ impl Project
         {
             return Ok(());
         }
+        let owners: Vec<_> = self.state.design_sweeps.values().filter(|entry| entry.run.status.active())
+            .filter_map(|entry| entry.run.native_candidate.as_ref()?.owner).collect();
+        for owner in owners
+        {
+            self.recover_published_solver(owner,now)?;
+        }
         let mut state = self.state.clone();
-        for entry in state.design_sweeps.values_mut().filter(|entry| entry.run.status.active())
+        for (&id,entry) in state.design_sweeps.iter_mut().filter(|(_,entry)| entry.run.status.active())
         {
             entry.run.charge(now);
-            let status = if entry.run.status == StudyStatus::CancelRequested {StudyStatus::Cancelled} else {StudyStatus::Interrupted};
-            entry.run.settle(status,"마지막 봉인 후보를 보존했습니다. 명시적으로 재개할 수 있습니다.".to_owned());
+            if let Some(owner) = entry.run.native_candidate.as_ref().and_then(|case| case.owner)
+            {
+                let job = state.jobs.get_mut(&owner).ok_or(Error::Integrity("중단할 수치 후보 작업이 없습니다."))?;
+                if matches!(job.state(),"queued" | "preparing" | "running" | "postprocessing" | "cancel_requested")
+                {
+                    let status = if entry.run.status == StudyStatus::CancelRequested {"cancelled"} else {"interrupted"};
+                    job.add_event(status,now,Some(("reason",json!("수치 연구의 호스트가 종료되었습니다."))));
+                }
+                let (definition,document) = self.design_sweep_baseline(id,entry)?;
+                if let Err(error) = self.absorb_numerical(id,entry,&definition,&document,job)
+                {
+                    let message = error.to_string();
+                    entry.run.stop_reason = Some(message.clone());
+                    entry.run.settle(StudyStatus::Blocked,message);
+                }
+            }
+            if entry.run.status.active()
+            {
+                let status = if entry.run.status == StudyStatus::CancelRequested {StudyStatus::Cancelled} else {StudyStatus::Interrupted};
+                entry.run.settle(status,"마지막 봉인 후보를 보존했습니다. 명시적으로 재개할 수 있습니다.".to_owned());
+            }
         }
         self.publish_state(state)
     }
@@ -341,6 +420,13 @@ impl Project
                     read_result(self,id,&row["results"][key])?;
                 }
             }
+            if let Some(plan) = row.get("analysis_plan")
+            {
+                if self.read_solver_artifact(plan)?["snapshot"] != entry.snapshot
+                {
+                    return Err(Error::Integrity("종료한 수치 후보 계획의 봉인 기준이 다릅니다."));
+                }
+            }
         }
         Ok(())
     }
@@ -367,7 +453,7 @@ fn read_json(project: &Project, reference: &Value) -> Result<Value>
     Ok(value)
 }
 
-fn result_file(files: &mut BTreeMap<String,Vec<u8>>, folder: &str, name: &str, value: &Value) -> Result<Value>
+pub(super) fn result_file(files: &mut BTreeMap<String,Vec<u8>>, folder: &str, name: &str, value: &Value) -> Result<Value>
 {
     let raw = canonical_bytes(value)?;
     if raw.len() as u64 > CANDIDATE_BYTES
@@ -385,13 +471,13 @@ fn resumable(status: StudyStatus) -> bool
     matches!(status,StudyStatus::Cancelled | StudyStatus::Interrupted | StudyStatus::Failed | StudyStatus::Blocked)
 }
 
-fn diagnostic(code: &str, message: &str) -> Value
+pub(super) fn diagnostic(code: &str, message: &str) -> Value
 {
     json!({"code":code,"severity":"blocking","message_ko":message,"entity_ids":[],"field_paths":[],"details":{},
         "suggested_actions":["현재 상태와 오류 원인을 확인한 후 다시 요청하십시오."],"recoverable":true})
 }
 
-fn assess_targets(document: &Value, specification: &Value, dataset: &Value) -> Result<Vec<Value>>
+pub(super) fn assess_targets(document: &Value, specification: &Value, dataset: &Value) -> Result<Vec<Value>>
 {
     let page = NetworkPage::decode(dataset)?;
     let hash = canonical_hash(dataset)?;

@@ -8,6 +8,7 @@ mod radiation;
 use super::*;
 use crate::solver::{make_native_plan, solver_digest, verify_transform};
 use specification::{Specification, initial_specification};
+pub(super) use specification::native_pcb_settings;
 pub(crate) use execution::StudyControl;
 pub(super) use execution::StudyStatus;
 
@@ -316,7 +317,7 @@ fn verify_plans(plans: &[Value], runtime: &Value, snapshot: &Value) -> Result<Ve
     }).collect()
 }
 
-fn estimated_memory(plan: &Value) -> Result<u64>
+pub(super) fn estimated_memory(plan: &Value) -> Result<u64>
 {
     let lines: [u64; 3] = serde_json::from_value(plan["resource_estimate"]["grid_line_counts"].clone())?;
     Ok(128 * 1024 * 1024 + lines.into_iter().product::<u64>() * 160)

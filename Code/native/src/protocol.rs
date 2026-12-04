@@ -231,7 +231,7 @@ impl Session
                 project.tick_cad(self.cad_worker.as_deref(), now).map_err(io::Error::other)?;
                 project.tick_solver(self.openems.as_deref(), now).map_err(io::Error::other)?;
                 project.tick_study(self.openems.as_deref(), now).map_err(io::Error::other)?;
-                project.tick_design_sweep(now).map_err(io::Error::other)?;
+                project.tick_design_sweep(self.openems.as_deref(),now).map_err(io::Error::other)?;
             }
             background.retain(|_, project| project_has_worker(project));
         }
@@ -241,7 +241,7 @@ impl Session
             project.tick_cad(self.cad_worker.as_deref(), now).map_err(io::Error::other)?;
             project.tick_solver(self.openems.as_deref(), now).map_err(io::Error::other)?;
             project.tick_study(self.openems.as_deref(), now).map_err(io::Error::other)?;
-            project.tick_design_sweep(now).map_err(io::Error::other)?;
+            project.tick_design_sweep(self.openems.as_deref(),now).map_err(io::Error::other)?;
         }
         Ok(())
     }
@@ -981,7 +981,8 @@ impl Session
         }
         let request = crate::project::StudyControl {method,epoch,key,digest,id:identity(&data["study_id"])?};
         let busy = matches!(&self.authority,Authority::Workspace {background,..} if background.values().any(project_has_openems));
-        self.project_mut().control_design_sweep(request,busy,now)
+        let executable = self.openems.clone();
+        self.project_mut().control_design_sweep(request,executable.as_deref(),busy,now)
     }
 
     fn solver_view(&self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
@@ -1011,7 +1012,7 @@ impl Session
             "sweep.preview" if fields(data, &["expected_revision","specification"]) =>
                 self.project().preview_design_sweep(data,self.openems.as_deref()),
             "sweep.list" if empty(data) => self.project().design_sweep_list(),
-            "sweep.get" if fields(data, &["study_id"]) => self.project().design_sweep_get(identity(&data["study_id"])?),
+            "sweep.get" if fields(data, &["study_id"]) => self.project().design_sweep_get(identity(&data["study_id"])?,self.openems.as_deref()),
             "sweep.progress" if fields(data, &["study_id"]) => self.project().design_sweep_progress(identity(&data["study_id"])?),
             "sweep.page" if fields(data, &["study_id","offset","limit"]) =>
                 self.project().design_sweep_page(identity(&data["study_id"])?,

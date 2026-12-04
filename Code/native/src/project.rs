@@ -1083,7 +1083,7 @@ impl Project
             Operation::CadPreview { preview } => return Ok(preview.clone()),
             Operation::SolverPlan { plan } => return self.publish_solver_plan(job.run_id, plan),
             Operation::SolverPrepare { analysis_plan, prepared_id, budget_seconds } =>
-                return self.publish_solver_preparation(job.run_id, analysis_plan, *prepared_id, *budget_seconds),
+                return self.publish_solver_preparation(job.run_id, analysis_plan, *prepared_id, *budget_seconds, job.output_limit_bytes),
             _ => (),
         }
         let current = job.revision.unwrap_or_else(|| self.head());
