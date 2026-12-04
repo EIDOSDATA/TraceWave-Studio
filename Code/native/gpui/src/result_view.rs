@@ -4,6 +4,7 @@ mod radiation;
 mod pattern;
 mod field;
 mod network;
+mod smith;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
@@ -17,6 +18,7 @@ use radiation::RadiationView;
 use pattern::PatternView;
 use field::FieldView;
 use network::NetworkView;
+use smith::SmithView;
 
 const PAGE_SIZE: usize = 5;
 
@@ -33,6 +35,7 @@ enum Scope
 enum Tab
 {
     Network,
+    Smith,
     Power,
     Polarization,
     Pattern,
@@ -48,6 +51,7 @@ pub(crate) struct ResultView
     frequency: usize,
     tab: Tab,
     network: NetworkView,
+    smith: SmithView,
     radiation: RadiationView,
     pattern: PatternView,
     field: FieldView,
@@ -73,6 +77,7 @@ impl ResultView
             frequency: 0,
             tab: Tab::Network,
             network: NetworkView::new(cx),
+            smith: SmithView::new(cx),
             radiation: RadiationView::new(cx),
             pattern: PatternView::new(cx),
             field: FieldView::new(),
@@ -96,6 +101,7 @@ impl ResultView
         self.metrics = Value::Null;
         self.frequency = 0;
         self.network.reset();
+        self.smith.reset();
         self.radiation.reset();
         self.pattern.reset();
         self.field.reset();
@@ -144,6 +150,7 @@ impl ResultView
         self.metrics = Value::Null;
         self.frequency = 0;
         self.network.reset();
+        self.smith.reset();
         self.radiation.reset();
         self.pattern.reset();
         self.field.reset();
@@ -171,6 +178,11 @@ impl ResultView
             Tab::Network =>
             {
                 self.network.open(project, &self.detail);
+                return;
+            }
+            Tab::Smith =>
+            {
+                self.smith.open(project, &self.detail);
                 return;
             }
             Tab::Field =>
@@ -203,7 +215,7 @@ impl ResultView
         }
         match self.tab
         {
-            Tab::Power | Tab::Field | Tab::Network => {}
+            Tab::Power | Tab::Field | Tab::Network | Tab::Smith => {}
             Tab::Polarization => self.radiation.read(project, &self.detail, self.frequency),
             Tab::Pattern => self.pattern.read(project, &self.detail, self.frequency),
         }
@@ -315,6 +327,7 @@ impl ResultView
         let heading = match self.tab
         {
             Tab::Network => "네트워크 결과",
+            Tab::Smith => "Smith 차트",
             Tab::Power => "전력과 손실",
             Tab::Polarization => "편파와 방사 수치",
             Tab::Pattern if self.pattern.show_surface => "3D 방사 패턴",
@@ -322,6 +335,7 @@ impl ResultView
             Tab::Field => "필드 단면",
         };
         let tabs = [("results-tab-network", "네트워크", Tab::Network),
+            ("results-tab-smith", "Smith", Tab::Smith),
             ("results-tab-power", "전력 / 손실", Tab::Power),
             ("results-tab-polarization", "편파 / 수치 표", Tab::Polarization),
             ("results-tab-pattern", "방사 패턴", Tab::Pattern),
@@ -365,6 +379,10 @@ impl ResultView
         {
             return panel.child(self.network.render(&self.detail["descriptor"], cx));
         }
+        if self.tab == Tab::Smith
+        {
+            return panel.child(self.smith.render(&self.detail, cx));
+        }
         if self.metrics["status"] == "unavailable"
         {
             let message = match self.tab
@@ -372,7 +390,7 @@ impl ResultView
                 Tab::Power => "전력과 효율 미기록",
                 Tab::Polarization => "방사 편파 미기록",
                 Tab::Pattern => "방사 패턴 미기록",
-                Tab::Field | Tab::Network => unreachable!(),
+                Tab::Field | Tab::Network | Tab::Smith => unreachable!(),
             };
             return panel.child(status("result-power-state", message.to_owned()))
                 .child(warnings(&self.metrics));
@@ -410,7 +428,7 @@ impl ResultView
             Tab::Power => {}
             Tab::Polarization => return panel.child(self.radiation.render(&self.detail, cx)),
             Tab::Pattern => return panel.child(self.pattern.render(cx)),
-            Tab::Field | Tab::Network => unreachable!(),
+            Tab::Field | Tab::Network | Tab::Smith => unreachable!(),
         }
         let rows = array(&self.metrics["table_rows"]).iter()
             .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();

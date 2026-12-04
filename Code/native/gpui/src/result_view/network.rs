@@ -267,7 +267,7 @@ fn alert(id: &'static str, error: &str) -> gpui::Stateful<Div>
     div().id(id).accessibility_id(id).role(Role::Alert).aria_label(text.clone()).child(text)
 }
 
-fn sample_state(value: &Value) -> &'static str
+pub(super) fn sample_state(value: &Value) -> &'static str
 {
     match value.as_str()
     {
@@ -316,7 +316,7 @@ fn complex_text(real: &Value, imaginary: &Value) -> String
     }
 }
 
-fn scalar(value: f64) -> String
+pub(super) fn scalar(value: f64) -> String
 {
     let magnitude = value.abs();
     if magnitude >= 1e7 || (0. < magnitude && magnitude < 1e-6)
@@ -329,7 +329,7 @@ fn scalar(value: f64) -> String
     }
 }
 
-fn impedance(pair: &Value) -> String
+pub(super) fn impedance(pair: &Value) -> String
 {
     match (pair[0].as_f64(), pair[1].as_f64())
     {
