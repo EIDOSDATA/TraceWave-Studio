@@ -25,8 +25,10 @@ mod solver_view;
 mod result_pages;
 mod result_conditions;
 mod network_page;
+mod study;
 pub(crate) use network_page::ComplexComparison;
 pub(crate) use result_pages::{ComparisonQuery, FieldQuery, PinnedResultQuery};
+pub(crate) use study::StudyCreate;
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
 const STATE_FILE: &str = "state.json";
@@ -149,6 +151,10 @@ struct State
     publications: BTreeMap<Uuid, Publication>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     archive_receipts: BTreeMap<Uuid, ResponseReceipt>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    studies: BTreeMap<Uuid, study::Study>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    study_receipts: BTreeMap<Uuid, ResponseReceipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     latest_cad_job: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,6 +202,8 @@ struct IndexedProject
     cancellations: BTreeMap<Uuid, serde::de::IgnoredAny>,
     #[serde(default)]
     archive_receipts: BTreeMap<Uuid, serde::de::IgnoredAny>,
+    #[serde(default)]
+    study_receipts: BTreeMap<Uuid, serde::de::IgnoredAny>,
 }
 
 pub(crate) fn project_location(path: &Path) -> Result<Option<ProjectLocation>>
@@ -213,7 +221,7 @@ pub(crate) fn project_location(path: &Path) -> Result<Option<ProjectLocation>>
     }
     let jobs = state.jobs.values().map(|job| job.id).collect();
     let requests = state.receipts.into_keys().chain(state.jobs.into_keys()).chain(state.cancellations.into_keys())
-        .chain(state.archive_receipts.into_keys()).collect();
+        .chain(state.archive_receipts.into_keys()).chain(state.study_receipts.into_keys()).collect();
     Ok(Some(ProjectLocation {project_id:state.project_id, jobs, requests}))
 }
 
@@ -248,6 +256,8 @@ impl Project
             cancellations: BTreeMap::new(),
             publications: BTreeMap::new(),
             archive_receipts: BTreeMap::new(),
+            studies: BTreeMap::new(),
+            study_receipts: BTreeMap::new(),
             latest_cad_job: None,
             latest_geometry_job: None,
             latest_solver_job: None,
@@ -351,7 +361,7 @@ impl Project
                 return job.events.last().and_then(|event| event.get("operation_result"));
             }
             None
-        })
+        }).chain(self.state.studies.values().map(|study| &study.snapshot))
     }
 
     /// @brief 이전 개정도 파일 해시와 식별자를 검증한 후 읽는다.
@@ -818,7 +828,7 @@ impl Project
     {
         let key = external_key(epoch, key)?;
         if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
-            || self.state.cancellations.contains_key(&key)
+            || self.state.cancellations.contains_key(&key) || self.state.study_receipts.contains_key(&key)
         {
             return Err(Error::Conflict("다른 기능에서 발급한 영수증입니다."));
         }
@@ -900,7 +910,7 @@ impl Project
             return Ok(record.response.clone());
         }
         if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
-            || self.state.archive_receipts.contains_key(&key)
+            || self.state.archive_receipts.contains_key(&key) || self.state.study_receipts.contains_key(&key)
         {
             return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
         }
@@ -952,6 +962,7 @@ impl Project
     fn reject_other_response_key(&self, key: Uuid, digest: &str, now: i64) -> Result<()>
     {
         if let Some(record) = self.state.cancellations.get(&key).or_else(|| self.state.archive_receipts.get(&key))
+            .or_else(|| self.state.study_receipts.get(&key))
         {
             check_cached_request(record.expires_at, &record.digest, digest, now)?;
             return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
@@ -962,6 +973,7 @@ impl Project
     fn receipt_count(&self) -> usize
     {
         self.state.receipts.len() + self.state.jobs.len() + self.state.cancellations.len() + self.state.archive_receipts.len()
+            + self.state.study_receipts.len()
     }
 
     /// @brief 중단 상태를 기록하고 접수한 자료 작업을 원자적으로 완료한다.
@@ -1051,17 +1063,27 @@ impl Project
             }
             Operation::Snapshot { description, snapshot_id } =>
             {
-                let folder = format!("snapshots/{current}/{snapshot_id}");
-                let path = self.root.join(&folder).join("project.json");
-                write_immutable(&path, &canonical_bytes(&current_doc)?)?;
-                Ok(serde_json::json!({
-                    "snapshot_id":snapshot_id,"project_id":self.id(),"revision_id":current,
-                    "schema_version":current_doc["schema_version"],"canonical_version":"rfad.canonical/1.0",
-                    "content_hash":canonical_hash(&current_doc)?,"sealed_at":now,
-                    "description":description,"artifact":artifact(&folder),"validation_state":"not_evaluated",
-                }))
+                let snapshot = self.snapshot_reference(current,&current_doc,*snapshot_id,description,now)?;
+                self.seal_snapshot(&snapshot,&current_doc)?;
+                Ok(snapshot)
             }
         }
+    }
+
+    fn snapshot_reference(&self, revision: Uuid, document: &Value, id: Uuid, description: &str, now: i64) -> Result<Value>
+    {
+        let source = self.revision(revision)?;
+        Ok(json!({"snapshot_id":id,"project_id":self.id(),"revision_id":revision,"schema_version":document["schema_version"],
+            "canonical_version":"rfad.canonical/1.0","content_hash":canonical_hash(document)?,"sealed_at":now,
+            "description":description,"artifact":{"uri":format!("snapshots/{revision}/{id}/project.json"),
+                "sha256":source.sha256,"bytes":source.bytes},"validation_state":"not_evaluated"}))
+    }
+
+    fn seal_snapshot(&self, snapshot: &Value, document: &Value) -> Result<()>
+    {
+        let revision: Uuid = serde_json::from_value(snapshot["revision_id"].clone())?;
+        let id: Uuid = serde_json::from_value(snapshot["snapshot_id"].clone())?;
+        write_immutable(&self.root.join(format!("snapshots/{revision}/{id}/project.json")),&canonical_bytes(document)?)
     }
 
     pub(crate) fn open_revision_result(&self, id: Uuid, saved: Uuid, summary: bool) -> Result<Value>
@@ -1155,7 +1177,11 @@ impl Project
         {
             return Err(Error::Schema("산출물 경로가 프로젝트 밖을 가리킵니다."));
         }
-        let raw = read_limited(&path, length)?;
+        let raw = read_limited(&path, length).map_err(|error| match error
+        {
+            Error::Resource(_) => Error::Integrity("산출물 파일이 봉인된 크기를 초과했습니다."),
+            error => error,
+        })?;
         if reference["sha256"].as_str() != Some(&sha256(&raw)) || length != raw.len() as u64
         {
             return Err(Error::Integrity("산출물 파일의 해시나 크기가 다릅니다."));
@@ -1217,7 +1243,8 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
     write_state(root, &State {
         version:STATE_VERSION.to_owned(), project_id, head, saved, revisions, history:Some(history),
         receipts:BTreeMap::new(), epoch:None, jobs:BTreeMap::new(), cancellations:BTreeMap::new(),
-        publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), latest_cad_job:None, latest_geometry_job:None, latest_solver_job:None,
+        publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), studies:BTreeMap::new(), study_receipts:BTreeMap::new(),
+        latest_cad_job:None, latest_geometry_job:None, latest_solver_job:None,
     })
 }
 

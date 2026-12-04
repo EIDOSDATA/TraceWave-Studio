@@ -565,9 +565,10 @@ impl NativeCase
 
     fn validate(&self) -> Result<()>
     {
+        let max_steps = if self.schema == SINGLE_PORT_SCHEMA {200_000} else {50_000};
         if !matches!((self.schema.as_str(),self.ports.len()), (SINGLE_PORT_SCHEMA,1) | (TWO_PORT_SCHEMA,2)) || self.name.is_empty()
             || self.properties.is_empty() || self.properties.len() > 256
-            || !(500..=50_000).contains(&self.timesteps)
+            || !(500..=max_steps).contains(&self.timesteps)
             || !(0.0..0.1).contains(&self.end_criterion) || self.end_criterion == 0.0
             || self.gaussian_hz.iter().any(|s| !s.is_finite() || *s <= 0.0)
             || self.ports.windows(2).any(|pair| pair[0].id == pair[1].id)

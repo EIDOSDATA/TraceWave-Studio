@@ -1,0 +1,238 @@
+//! @brief 격자 연구의 원래 사양·스냅샷·후보 계획을 소유 프로젝트에 등록한다.
+
+mod specification;
+
+use super::*;
+use crate::solver::{make_native_plan, solver_digest, verify_transform};
+use specification::{Specification, initial_specification};
+
+const MAX_STUDIES: usize = 32;
+const DEFINITION: &str = "rfad.project-study-definition/0.1";
+const VIEW: &str = "rfad.project-study-view/0.1";
+
+pub(crate) struct StudyCreate<'a>
+{
+    pub epoch: Uuid,
+    pub key: &'a str,
+    pub digest: String,
+    pub expected: Uuid,
+    pub specification: &'a Value,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct Study
+{
+    id: Uuid,
+    name: String,
+    pub snapshot: Value,
+    specification: Value,
+    runtime_identity: Value,
+    definition: Value,
+    cases: Vec<StudyCase>,
+    created_at: i64,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct StudyCase
+{
+    grid_mm: f64,
+    analysis_plan: Value,
+    estimated_memory_bytes: u64,
+}
+
+impl Project
+{
+    /// @brief 현재 개정과 사용자가 수정할 수치 초기값을 읽는다.
+    pub(crate) fn study_context(&self, runtime_configured: bool) -> Result<Value>
+    {
+        let source = self.read_revision(self.head())?;
+        let mut specification = initial_specification();
+        let mut port_band = Value::Null;
+        if let Some([port]) = source["ports"].as_array().map(Vec::as_slice)
+            && let (Some(lower),Some(upper)) = (frequency(&source,&port["validity_hz"]["min"]),frequency(&source,&port["validity_hz"]["max"]))
+        {
+            let start = lower.max(1e6);
+            let stop = upper.min(50e9).min(2. * start);
+            if start < stop
+            {
+                specification["settings"]["frequency_hz"] = json!({"start":start,"stop":stop,"count":201});
+                port_band = json!({"min":lower,"max":upper});
+            }
+        }
+        Ok(json!({"project_id":self.id(),"revision_id":self.head(),"runtime_configured":runtime_configured,
+            "port_band_hz":port_band,"initial_specification":specification,"material_defaults_supplied":false}))
+    }
+
+    /// @brief 현재 설계를 수정하지 않고 사양·후보를 검수한 다음 원래 개정과 함께 고정한다.
+    pub(crate) fn create_study(&mut self, request: StudyCreate<'_>, executable: Option<&Path>, now: i64) -> Result<Value>
+    {
+        let key = external_key(request.epoch,request.key)?;
+        if let Some(record) = self.state.study_receipts.get(&key)
+        {
+            check_cached_request(record.expires_at,&record.digest,&request.digest,now)?;
+            return Ok(record.response.clone());
+        }
+        self.reject_other_response_key(key,&request.digest,now)?;
+        if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
+        {
+            return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
+        }
+        self.check_epoch(request.epoch,now)?;
+        if self.state.studies.len() >= MAX_STUDIES || self.receipt_count() >= MAX_RECEIPTS
+        {
+            return Err(Error::Resource("연구 또는 영수증의 보존 상한을 초과했습니다."));
+        }
+        if self.head() != request.expected
+        {
+            return Err(Error::Conflict("연구를 작성한 프로젝트 개정이 바뀌었습니다."));
+        }
+        let executable = executable.ok_or(Error::Unsupported("연구 생성에는 구성한 네이티브 openEMS가 필요합니다."))?;
+        let spec = Specification::parse(request.specification)?;
+        let source = self.read_revision(request.expected)?;
+        if source["ports"].as_array().is_none_or(|ports| ports.len() != 1)
+        {
+            return Err(Error::Unsupported("이 격자 연구는 한 개의 저장 집중 포트를 사용합니다."));
+        }
+        let snapshot = self.snapshot_reference(request.expected,&source,Uuid::new_v4(),&format!("일반 프로젝트 연구: {}",spec.name),now)?;
+        let plans: Vec<_> = spec.native_inputs()?.into_iter()
+            .map(|settings| make_native_plan(snapshot.clone(),source.clone(),settings,executable)).collect::<Result<_>>()?;
+        let runtime = plans[0]["runtime_identity"].clone();
+        let guards = verify_plans(&plans, &runtime, &snapshot)?;
+        let id = Uuid::new_v4();
+        let folder = self.solver_folder(id)?;
+        let mut cases = Vec::with_capacity(plans.len());
+        for (index, (plan,&grid)) in plans.iter().zip(&spec.grid_levels_mm).enumerate()
+        {
+            let artifact = self.seal_solver_file(&folder,&format!("plan-{index}.json"),&canonical_bytes(plan)?)?;
+            let analysis_plan = json!({"plan_id":plan["plan_id"],"content_hash":canonical_hash(plan)?,"artifact":artifact});
+            cases.push(StudyCase {grid_mm:grid,analysis_plan,estimated_memory_bytes:estimated_memory(plan)?});
+        }
+        let definition = json!({"schema":DEFINITION,"study_id":id,"snapshot":snapshot,"specification":request.specification,
+            "preflight_guards":guards,"plans":cases.iter().map(|case| &case.analysis_plan).collect::<Vec<_>>(),"runtime_identity":runtime});
+        let definition = self.seal_solver_file(&folder,"definition.json",&canonical_bytes(&definition)?)?;
+        self.seal_snapshot(&snapshot,&source)?;
+        let entry = Study {id,name:spec.name,snapshot:snapshot.clone(),specification:request.specification.clone(),
+            runtime_identity:runtime,definition,cases,created_at:now};
+        let response = json!({"study_id":id,"state":"ready","snapshot":snapshot});
+        let mut state = self.state.clone();
+        state.studies.insert(id,entry);
+        state.study_receipts.insert(key,ResponseReceipt {digest:request.digest,expires_at:now + RETENTION_SECONDS,response:response.clone()});
+        self.publish_state(state)?;
+        Ok(response)
+    }
+
+    /// @brief 소유 프로젝트의 연구 등록 목록을 최근 생성 순서로 반환한다.
+    pub(crate) fn study_list(&self) -> Value
+    {
+        let mut studies: Vec<_> = self.state.studies.values().collect();
+        studies.sort_by_key(|study| std::cmp::Reverse((study.created_at,study.id)));
+        json!({"studies":studies.iter().map(|study| json!({"study_id":study.id,"name":study.name,
+            "state":"ready","created_at":study.created_at})).collect::<Vec<_>>()})
+    }
+
+    /// @brief 엔진을 실행하지 않고 봉인된 정의·원본·후보를 검증하여 상태를 반환한다.
+    pub(crate) fn study_get(&self, id: Uuid, executable: Option<&Path>) -> Result<Value>
+    {
+        let study = self.state.studies.get(&id).ok_or(Error::Schema("현재 프로젝트의 연구를 찾을 수 없습니다."))?;
+        let raw = self.read_artifact_reference(&study.definition,256 * 1024)?;
+        let definition: Value = serde_json::from_slice(&raw)?;
+        if canonical_bytes(&definition)? != raw || definition["schema"] != DEFINITION || definition["study_id"] != json!(id)
+            || definition["snapshot"] != study.snapshot || definition["specification"] != study.specification
+            || definition["runtime_identity"] != study.runtime_identity
+            || definition["plans"] != json!(study.cases.iter().map(|case| &case.analysis_plan).collect::<Vec<_>>())
+        {
+            return Err(Error::Integrity("연구의 불변 정의 또는 사례 참조가 등록 내용과 다릅니다."));
+        }
+        self.frozen_source(&study.snapshot)?;
+        let mut rows = Vec::with_capacity(study.cases.len());
+        for (index,case) in study.cases.iter().enumerate()
+        {
+            let plan = self.read_solver_artifact(&case.analysis_plan)?;
+            if plan["snapshot"] != study.snapshot || plan["runtime_identity"] != study.runtime_identity
+                || plan["case"]["settings"]["auto_mesh"]["grid_mm"] != case.grid_mm
+                || estimated_memory(&plan)? != case.estimated_memory_bytes
+            {
+                return Err(Error::Integrity("연구의 봉인한 사례 계획과 기준 개정 또는 격자가 다릅니다."));
+            }
+            rows.push(json!({"index":index,"grid_mm":case.grid_mm,"phase":"prepare","attempt_count":0,
+                "result_id":null,"power_balance":null,"estimated_memory_bytes":case.estimated_memory_bytes}));
+        }
+        let matches = executable.is_some_and(|path| {
+            solver_digest(path).is_ok_and(|hash| study.runtime_identity["engine_sha256"] == hash)
+                && verify_transform(path,&study.runtime_identity).is_ok()
+        });
+        let result = json!({"schema":VIEW,"study_id":id,"project_id":self.id(),"name":study.name,"state":"ready",
+            "snapshot":study.snapshot,"specification":study.specification,"created_at":study.created_at,
+            "source_revision_matches_current":study.snapshot["revision_id"] == json!(self.head()),
+            "cases":rows,"current_job":null,"message":"스냅샷과 모든 계획을 고정했습니다.","assessment":null,
+            "runtime_configured":executable.is_some(),"runtime_matches":matches,"power_unit":"W*s^2",
+            "absolute_power_w":null,"physics_validated":false,"fabrication_validated":false,"measurement_validated":false});
+        if canonical_bytes(&result)?.len() > 60 * 1024
+        {
+            return Err(Error::Resource("연구 표시 자료가 60 KiB를 초과했습니다."));
+        }
+        Ok(result)
+    }
+}
+
+fn verify_plans(plans: &[Value], runtime: &Value, snapshot: &Value) -> Result<Vec<Value>>
+{
+    let domain = |plan: &Value| -> Result<Value> {
+        let mesh: [Vec<f64>; 3] = serde_json::from_value(plan["case"]["native"]["mesh_mm"].clone())?;
+        let extents = mesh.each_ref().map(|axis| [axis.first().copied(),axis.last().copied()]);
+        Ok(json!([extents,plan["case"]["projection"]["boundary_conditions"]["pml_inner_boundary_mm"]]))
+    };
+    let first = domain(&plans[0])?;
+    let radiation = &plans[0]["case"]["projection"]["radiation_recording"];
+    for plan in plans
+    {
+        if plan["runtime_identity"] != *runtime || plan["snapshot"] != *snapshot
+        {
+            return Err(Error::Integrity("연구 후보의 스냅샷 또는 해석 프로그램이 일치하지 않습니다."));
+        }
+        if domain(plan)? != first
+        {
+            return Err(Error::Geometry("격자 연구는 외곽과 PML 시작면을 고정해야 합니다."));
+        }
+        let next = &plan["case"]["projection"]["radiation_recording"];
+        if ["start_mm","stop_mm","center_m","radius_m","frequency_hz","theta_deg","phi_deg","surrounding_medium","field_recording"]
+            .iter().any(|key| next[*key] != radiation[*key])
+        {
+            return Err(Error::Geometry("격자 연구는 원거리장 기록 면과 표본의 실제 좌표를 고정해야 합니다."));
+        }
+    }
+    if radiation.is_null()
+    {
+        return Ok(vec![json!({"fixed_outer_domain_and_pml_interfaces":true});plans.len() - 1]);
+    }
+    plans.windows(2).map(|pair| {
+        let mesh = |plan: &Value| serde_json::from_value::<[Vec<f64>; 3]>(plan["case"]["native"]["mesh_mm"].clone());
+        let left = mesh(&pair[0])?;
+        let right = mesh(&pair[1])?;
+        let points = |lines: &[Vec<f64>; 3]| lines.iter().map(Vec::len).product::<usize>();
+        let widths = |lines: &[f64]| {
+            let open = lines.windows(2).take(8).map(|pair| pair[1]-pair[0]);
+            open.chain(lines.windows(2).skip(lines.len()-9).map(|pair| pair[1]-pair[0])).collect::<Vec<_>>()
+        };
+        if points(&left) >= points(&right) || left.iter().zip(right).any(|(a,b)| widths(a) != widths(&b))
+        {
+            return Err(Error::Geometry("방사 격자 연구는 PML 폭을 고정하고 실제 전체 격자점을 늘려야 합니다."));
+        }
+        Ok(json!({"same_snapshot_source_runtime":true,"same_phase_center_radius_frequencies":true,
+            "fixed_outer_domain_and_pml_interfaces":true,"fixed_pml_cell_widths":true,"recording_planes_fixed":true,
+            "angles_fixed":true,"grid_setting_refines":true,"actual_grid_points_increase":true,"passed":true}))
+    }).collect()
+}
+
+fn estimated_memory(plan: &Value) -> Result<u64>
+{
+    let lines: [u64; 3] = serde_json::from_value(plan["resource_estimate"]["grid_line_counts"].clone())?;
+    Ok(128 * 1024 * 1024 + lines.into_iter().product::<u64>() * 160)
+}
+
+fn frequency(source: &Value, value: &Value) -> Option<f64>
+{
+    let quantity = value["parameter_id"].as_str().map_or(value, |id| &source["parameters"][id]["quantity"]);
+    (quantity["dimension"] == "frequency").then(|| quantity["value_si"].as_f64()).flatten()
+        .filter(|number| number.is_finite() && *number > 0.)
+}

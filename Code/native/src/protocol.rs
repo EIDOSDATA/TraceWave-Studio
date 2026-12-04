@@ -53,6 +53,7 @@ const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.p
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
 const RESULT_READS: &[&str] = &["result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.field.describe", "result.field.page", "result.field.flux"];
+const STUDY_METHODS: &[&str] = &["study.context", "study.list", "study.get", "study.create"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -388,6 +389,10 @@ impl Session
         if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method)
         {
             return domain_result(id, self.solver_view(method, params));
+        }
+        if STUDY_METHODS.contains(&method)
+        {
+            return domain_result(id, self.study_request(method, params, now));
         }
         if CATALOG_METHODS.contains(&method)
         {
@@ -739,6 +744,43 @@ impl Session
         Ok(self.project().latest_cad())
     }
 
+    fn study_request(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let context = &params["context"];
+        let data = &params["input"];
+        if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project().id()
+        {
+            return Err(Error::Schema("연구 요청에는 소유 프로젝트 ID가 필요합니다."));
+        }
+        if method == "study.create"
+        {
+            let (key, epoch) = mutation_identity(params)?;
+            if !fields(data, &["expected_revision", "specification"])
+            {
+                return Err(Error::Schema("연구 생성에는 예상 개정과 전체 사양이 필요합니다."));
+            }
+            let request = crate::project::StudyCreate {epoch,key,expected:identity(&data["expected_revision"])?,
+                digest:canonical_hash(&json!({"method":method,"context":context,"input":data}))?,specification:&data["specification"]};
+            let executable = self.openems.clone();
+            return self.project_mut().create_study(request, executable.as_deref(), now);
+        }
+        if !fields(params, &["contract_version", "context", "input"])
+        {
+            return Err(Error::Schema("연구 조회에는 계약, 프로젝트 및 명시 입력이 필요합니다."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 연구 조회 계약입니다."));
+        }
+        match method
+        {
+            "study.context" if empty(data) => self.project().study_context(self.openems.is_some()),
+            "study.list" if empty(data) => Ok(self.project().study_list()),
+            "study.get" if fields(data, &["study_id"]) => self.project().study_get(identity(&data["study_id"])?,self.openems.as_deref()),
+            _ => Err(Error::Schema("연구 조회 입력의 필드가 다릅니다.")),
+        }
+    }
+
     fn start_solver(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
     {
         let (key, epoch) = mutation_identity(params)?;
@@ -763,7 +805,7 @@ impl Session
             if data["analysis_profile"] != NATIVE_PCB_PROFILE
                 || !matches!(data["runtime_profile"].as_str(), Some("auto" | NATIVE_RUNTIME_PROFILE))
             {
-                return Err(Error::Unsupported("이 네이티브 런타임은 명시 고정 격자의 두 포트 PCB 계획을 지원합니다."));
+                return Err(Error::Unsupported("이 네이티브 런타임은 저장 PCB의 한 포트 또는 두 포트 계획을 지원합니다."));
             }
             let (snapshot, content_hash) = solver_reference(&data["snapshot"], "snapshot_id")?;
             self.project().solver_plan(snapshot, content_hash, data["settings"].clone(), executable()?)?
@@ -1102,7 +1144,7 @@ fn method_requires_project(method: &str) -> bool
 {
     matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get") || is_project_mutation(method)
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
-        || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method)
+        || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_METHODS.contains(&method)
 }
 
 fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>
@@ -1272,7 +1314,8 @@ fn project_methods() -> Map<String, Value>
         methods.insert(name.to_owned(), json!({"status":"implemented","extension_profile":"rfad.solver-view/0.1"}));
     }
     for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
-        (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (RESULT_READS, "rfad.result-workspace/0.1")]
+        (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (RESULT_READS, "rfad.result-workspace/0.1"),
+        (STUDY_METHODS, "rfad.project-study/0.1")]
     {
         for name in names
         {
@@ -1388,7 +1431,7 @@ fn is_mutation(name: &str) -> bool
 
 fn is_project_mutation(name: &str) -> bool
 {
-    name == "job.cancel" || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
+    matches!(name,"job.cancel" | "study.create") || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }
 

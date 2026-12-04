@@ -369,7 +369,7 @@ impl Project
         }))
     }
 
-    fn read_solver_artifact(&self, reference: &Value) -> Result<Value>
+    pub(super) fn read_solver_artifact(&self, reference: &Value) -> Result<Value>
     {
         let bytes = self.read_artifact_reference(&reference["artifact"], 256 * 1024)?;
         let value = serde_json::from_slice(&bytes)?;
@@ -380,7 +380,7 @@ impl Project
         Ok(value)
     }
 
-    fn solver_folder(&self, run: Uuid) -> Result<String>
+    pub(super) fn solver_folder(&self, run: Uuid) -> Result<String>
     {
         let relative = format!("{}/solver-artifacts/{run}", self.api_path()?);
         crate::archive::validate_path(&relative)?;
@@ -402,7 +402,7 @@ impl Project
         Ok(relative)
     }
 
-    fn seal_solver_file(&self, folder: &str, filename: &str, bytes: &[u8]) -> Result<Value>
+    pub(super) fn seal_solver_file(&self, folder: &str, filename: &str, bytes: &[u8]) -> Result<Value>
     {
         let uri = format!("{folder}/{filename}");
         let path = self.root.join(&uri);
