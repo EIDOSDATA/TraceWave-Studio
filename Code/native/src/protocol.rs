@@ -55,7 +55,7 @@ const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples"
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
-const MEASUREMENT_READS: &[&str] = &["measurement.history"];
+const MEASUREMENT_READS: &[&str] = &["measurement.history", "measurement.get", "measurement.attachment.read"];
 const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
@@ -919,17 +919,16 @@ impl Session
                 self.project().preview_network_import(data),
             "measurement.history" if fields(data, &["collection","record","section","offset","limit"]) =>
             {
-                let record = &data["record"];
-                if !fields(record, &["id","sha256","revision_id"])
-                {
-                    return Err(Error::Schema("측정 이력의 고정 참조가 필요합니다."));
-                }
-                let id = identity(&record["id"])?;
-                let revision = identity(&record["revision_id"])?;
-                let digest = record["sha256"].as_str().filter(|value| valid_digest(value))
-                    .ok_or(Error::Schema("측정 이력의 SHA-256이 필요합니다."))?;
+                let (revision, id, digest) = measurement_reference(&data["record"])?;
                 self.project().read_measurement_history(revision, id, digest, data)
             }
+            "measurement.get" if fields(data, &["record"]) =>
+            {
+                let (revision, id, digest) = measurement_reference(&data["record"])?;
+                self.project().read_measurement_record(revision, id, digest, OffsetDateTime::now_utc().unix_timestamp())
+            }
+            "measurement.attachment.read" if fields(data, &["attachment_id", "offset", "limit"]) =>
+                self.project().read_measurement_attachment(identity(&data["attachment_id"])?, data),
             "result.revisions" if fields(data, &["offset", "limit", "catalog_hash"]) =>
             {
                 self.project().result_revisions(data)
@@ -1581,6 +1580,17 @@ fn solver_reference<'a>(reference: &'a Value, identity_field: &str) -> crate::Re
     let digest = reference["content_hash"].as_str().filter(|digest| valid_digest(digest))
         .ok_or(Error::Integrity("해석 참조의 정규 SHA-256이 필요합니다."))?;
     Ok((id, digest))
+}
+
+fn measurement_reference(record: &Value) -> crate::Result<(Uuid, Uuid, &str)>
+{
+    if !fields(record, &["id","sha256","revision_id"])
+    {
+        return Err(Error::Schema("측정 기록의 고정 참조가 필요합니다."));
+    }
+    let digest = record["sha256"].as_str().filter(|value| valid_digest(value))
+        .ok_or(Error::Schema("측정 기록의 SHA-256이 필요합니다."))?;
+    Ok((identity(&record["revision_id"])?, identity(&record["id"])?, digest))
 }
 
 fn result_source_input(source: &Value) -> crate::Result<()>

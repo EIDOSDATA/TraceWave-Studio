@@ -154,7 +154,7 @@ fn impedance_display(impedance: &Value) -> String
     ports
 }
 
-fn display_number(value: f64) -> String
+pub(super) fn display_number(value: f64) -> String
 {
     let scientific = format!("{value:.14e}");
     let (mantissa, exponent) = scientific.split_once('e').expect("과학 표기 문자열에 지수가 필요합니다.");

@@ -177,6 +177,36 @@ pub(crate) fn original_measurement_revision(root: &Path, project: Uuid, entry: &
     found.ok_or(Error::MissingArtifact("측정 기록의 원래 게시 명령을 찾을 수 없습니다."))
 }
 
+/// @brief 보존된 측정 기록 게시 명령에서 본문을 읽을 수 있는 고정 참조를 수집한다.
+pub(crate) fn original_measurement_records(root: &Path, project: Uuid) -> Result<BTreeMap<Uuid, (Uuid, Value)>>
+{
+    let mut records = BTreeMap::new();
+    if let Some(index) = original_index(root)?
+    {
+        for command in index.commands.values()
+        {
+            let measurement = &command["measurement"];
+            if command["project_id"] != json!(project) || !matches!(measurement["operation"].as_str(), Some("record" | "import_record"))
+            {
+                continue;
+            }
+            let id: Uuid = serde_json::from_value(measurement["record_id"].clone())?;
+            let revision: Uuid = serde_json::from_value(command["new_revision"].clone())?;
+            let value = (revision, measurement["record_artifact"].clone());
+            if records.get(&id).is_some_and(|previous| previous != &value)
+            {
+                return Err(Error::Integrity("측정 기록의 생성 개정 또는 게시 참조가 모호합니다."));
+            }
+            if !index.project.revisions.contains_key(&revision)
+            {
+                return Err(Error::MissingArtifact("측정 기록의 원래 프로젝트 개정을 찾을 수 없습니다."));
+            }
+            records.insert(id, value);
+        }
+    }
+    Ok(records)
+}
+
 /// @brief 기존 보존 묶음을 검사하고 쓰기 없이 원래 개정과 보존 범위를 반환한다.
 pub fn review_project_archive(path: &Path) -> Result<Value>
 {

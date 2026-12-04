@@ -31,6 +31,8 @@ mod result_catalog;
 mod network_page;
 mod network_import;
 mod measurement_history;
+mod measurement_form;
+mod measurement_record;
 pub(crate) use measurement_history::MEASUREMENT_PROFILE;
 mod study;
 pub use network_page::{ComparisonPoint, ComplexComparison};

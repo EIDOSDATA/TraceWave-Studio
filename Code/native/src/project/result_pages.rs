@@ -23,6 +23,14 @@ struct ResultSource
     assessments: Vec<Value>,
 }
 
+pub(super) struct MeasurementSource
+{
+    pub source: Value,
+    pub pin: Value,
+    pub revision: Value,
+    pub dataset: Value,
+}
+
 pub enum PinnedResultQuery<'a>
 {
     Page {channel: [usize; 2], offset: usize, limit: usize},
@@ -248,6 +256,60 @@ impl Project
             return Err(Error::Integrity("선택한 결과 원본의 고정 식별자가 바뀌었습니다."));
         }
         Ok(result)
+    }
+
+    /// @brief 시료 기록에 고정한 결과와 관련 원문 파일을 실제 보존 개정에서 검증한다.
+    pub(super) fn measurement_source(&self, anchor: &Value, original: Uuid) -> Result<MeasurementSource>
+    {
+        let source;
+        let result = match anchor["kind"].as_str()
+        {
+            Some("network_artifact") =>
+            {
+                if anchor["project_id"] != json!(self.id())
+                {
+                    return Err(Error::Conflict("측정 원본의 소유 프로젝트가 다릅니다."));
+                }
+                source = json!({"kind":"network","dataset_id":anchor["dataset_id"],"revision_id":original,"snapshot_id":null});
+                let document = self.read_revision(original)?;
+                let entry = document["extensions"]["rfad.network-library"]["datasets"].as_array().into_iter().flatten()
+                    .find(|entry| entry["id"] == anchor["dataset_id"])
+                    .ok_or(Error::Integrity("측정 원본이 기록을 보유한 개정에 없습니다."))?;
+                if anchor["normalized_hdf5"].is_null()
+                    || ["dataset", "raw", "normalized_hdf5"].iter().any(|key| entry[*key] != anchor[*key])
+                {
+                    return Err(Error::Integrity("측정 원본의 자료 참조가 기록을 보유한 개정과 다릅니다."));
+                }
+                self.verify_measurement_network_files(entry)?;
+                self.result_source(&source)?
+            }
+            Some("pinned_result") =>
+            {
+                source = anchor["source"].clone();
+                let result = self.pinned_source(&source, &anchor["pin"])?;
+                if let Some(entry) = result.record.get("entry")
+                {
+                    self.verify_measurement_network_files(entry)?;
+                }
+                result
+            }
+            _ => return Err(Error::Unsupported("지원하지 않는 측정 원본 anchor입니다.")),
+        };
+        let revision = revision_info(&result.document)?;
+        let pin = result.pin(&source, self.id(), &revision)?;
+        Ok(MeasurementSource {source, pin, revision, dataset:result.dataset})
+    }
+
+    fn verify_measurement_network_files(&self, entry: &Value) -> Result<()>
+    {
+        for (key, limit) in [("dataset", 4 * 1024 * 1024), ("raw", 512 * 1024), ("normalized_hdf5", 8 * 1024 * 1024)]
+        {
+            if key == "dataset" || !entry[key].is_null()
+            {
+                self.measurement_artifact(&entry[key], limit)?;
+            }
+        }
+        Ok(())
     }
 
     fn result_source(&self, source: &Value) -> Result<ResultSource>

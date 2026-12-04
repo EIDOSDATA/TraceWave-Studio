@@ -4,7 +4,7 @@ use super::*;
 
 pub(crate) const MEASUREMENT_PROFILE: &str = "rfad.measurement-workspace/0.1";
 const REGISTRY: &str = "rfad.measurement";
-const RESPONSE_LIMIT: usize = 256 * 1024;
+pub(super) const RESPONSE_LIMIT: usize = 256 * 1024;
 const ALIGNMENT_FIELDS: &[&str] = &["draft_time_utc", "input", "normalized_specification", "dataset_id",
     "dataset", "execution", "host_source", "original_record", "uncertainty_propagation"];
 const COMPARISON_FIELDS: &[&str] = &["draft_time_utc", "input", "source_revision", "executions", "host_source"];
@@ -63,29 +63,10 @@ impl Project
         };
         let section = input["section"].as_str().filter(|value| matches!(*value, "summary" | "points" | "conditions" | "lineage"))
             .ok_or(Error::Schema("지원하지 않는 측정 이력 조회입니다."))?;
-        let document = self.measurement_revision(revision)?;
-        let entry = history_entry(&document, collection, id)?.filter(|entry| entry["artifact"]["sha256"].as_str() == Some(digest))
-            .ok_or(Error::Integrity("선택한 측정 이력의 개정 또는 hash가 다릅니다."))?;
-        let original = crate::archive::original_measurement_revision(&self.root, self.id(), entry)?;
-        let initial = self.measurement_revision(original)?;
-        if history_entry(&initial, collection, id)? != Some(entry)
-        {
-            return Err(Error::Integrity("측정 이력의 생성 개정에 같은 원문 참조가 없습니다."));
-        }
-        let reference = &entry["artifact"];
-        let prefix = format!("{}/", self.api_path()?);
-        if reference["uri"].as_str().is_none_or(|uri| !uri.starts_with(&prefix))
-        {
-            return Err(Error::Integrity("측정 이력이 현재 프로젝트 저장 영역에 속하지 않습니다."));
-        }
         let (schema, maximum) = collection.storage();
-        let bytes = self.read_artifact_reference(reference, maximum).map_err(|error| match error
-        {
-            Error::Io(error) if error.kind() == std::io::ErrorKind::NotFound => Error::MissingArtifact("봉인한 측정 이력 원문이 없습니다."),
-            error => error,
-        })?;
-        let report = crate::protocol::unique_json(&bytes).map_err(|_| Error::Integrity("봉인한 측정 이력 JSON을 읽을 수 없습니다."))?;
-        if canonical_bytes(&report)? != bytes || report["schema"] != schema || report["id"] != entry["id"] || report["name"] != entry["name"]
+        let (original, entry) = self.measurement_entry(revision, id, digest, collection.key())?;
+        let report = self.measurement_artifact_json(&entry["artifact"], maximum)?;
+        if report["schema"] != schema || report["id"] != entry["id"] || report["name"] != entry["name"]
         {
             return Err(Error::Integrity("측정 이력의 내용과 색인이 다릅니다."));
         }
@@ -107,7 +88,59 @@ impl Project
         Ok(result)
     }
 
-    fn measurement_revision(&self, id: Uuid) -> Result<Value>
+    /// @brief 요청 개정과 원래 게시 개정에서 같은 등록 파일의 참조를 확인한다.
+    pub(super) fn measurement_entry(&self, revision: Uuid, id: Uuid, digest: &str, collection: &str) -> Result<(Uuid, Value)>
+    {
+        let document = self.measurement_revision(revision)?;
+        let missing = if collection == "records"
+        {
+            Error::MissingArtifact("선택한 개정에 측정 기록이 없습니다.")
+        }
+        else
+        {
+            Error::Integrity("선택한 측정 이력의 개정 또는 hash가 다릅니다.")
+        };
+        let entry = registry_entry(&document, collection, id)?.ok_or(missing)?;
+        if entry["artifact"]["sha256"].as_str() != Some(digest)
+        {
+            return Err(Error::Integrity("측정 기록의 고정 hash가 다릅니다."));
+        }
+        let original = crate::archive::original_measurement_revision(&self.root, self.id(), entry)?;
+        let initial = self.measurement_revision(original)?;
+        if registry_entry(&initial, collection, id)? != Some(entry)
+        {
+            return Err(Error::Integrity("측정 기록의 생성 개정에 같은 원문 참조가 없습니다."));
+        }
+        Ok((original, entry.clone()))
+    }
+
+    /// @brief 소유 프로젝트의 저장 경계에서 형식과 해시가 일치하는 원문만 읽는다.
+    pub(super) fn measurement_artifact(&self, reference: &Value, maximum: u64) -> Result<Vec<u8>>
+    {
+        let prefix = format!("{}/", self.api_path()?);
+        if reference["uri"].as_str().is_none_or(|uri| !uri.starts_with(&prefix))
+        {
+            return Err(Error::Integrity("측정 원문이 현재 프로젝트 저장 영역에 속하지 않습니다."));
+        }
+        self.read_artifact_reference(reference, maximum).map_err(|error| match error
+        {
+            Error::Io(error) if error.kind() == std::io::ErrorKind::NotFound => Error::MissingArtifact("봉인한 측정 원문이 없습니다."),
+            error => error,
+        })
+    }
+
+    pub(super) fn measurement_artifact_json(&self, reference: &Value, maximum: u64) -> Result<Value>
+    {
+        let bytes = self.measurement_artifact(reference, maximum)?;
+        let value = crate::protocol::unique_json(&bytes).map_err(|_| Error::Integrity("봉인한 측정 JSON을 읽을 수 없습니다."))?;
+        if canonical_bytes(&value)? != bytes
+        {
+            return Err(Error::Integrity("봉인한 측정 자료의 정규 바이트가 다릅니다."));
+        }
+        Ok(value)
+    }
+
+    pub(super) fn measurement_revision(&self, id: Uuid) -> Result<Value>
     {
         self.revision(id).map_err(|_| Error::MissingArtifact("보존된 결과 개정을 찾을 수 없습니다."))?;
         self.read_revision(id).map_err(|error| match error
@@ -119,7 +152,7 @@ impl Project
     }
 }
 
-fn history_entry(document: &Value, collection: Collection, id: Uuid) -> Result<Option<&Value>>
+pub(super) fn registry_entry<'a>(document: &'a Value, collection: &str, id: Uuid) -> Result<Option<&'a Value>>
 {
     let Some(registry) = document["extensions"].get(REGISTRY) else
     {
@@ -129,7 +162,7 @@ fn history_entry(document: &Value, collection: Collection, id: Uuid) -> Result<O
     {
         return Err(Error::Version("지원하지 않는 측정 색인 버전입니다."));
     }
-    let rows = registry[collection.key()].as_array().filter(|rows| rows.len() <= 32)
+    let rows = registry[collection].as_array().filter(|rows| rows.len() <= 32)
         .ok_or(Error::Integrity("측정 이력 색인의 형식이 다릅니다."))?;
     let key = id.to_string();
     let mut matches = rows.iter().filter(|entry| entry["id"] == key);
