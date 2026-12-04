@@ -1,13 +1,13 @@
 //! @brief 고정한 복소 회로망 채널과 기록 주파수의 정확한 마커를 표시한다.
 
 use gpui::{
-    Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Pixels, Role, Window,
+    Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, Pixels, Point, Role, Window,
     canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use serde_json::Value;
 use std::cell::Cell;
 use std::rc::Rc;
-use tracewave_core::{PinnedResultQuery, Project};
+use tracewave_core::{ComparisonPoint, PinnedResultQuery, Project};
 
 use super::{action, action_with_focus, array, status, table};
 use crate::note::Note;
@@ -350,8 +350,13 @@ impl Plot
 {
     fn new(samples: &[Value], field: &str) -> Self
     {
-        let points: Vec<_> = samples.iter().map(|sample|
+        let points = samples.iter().map(|sample|
             (sample["frequency_hz"].as_f64().unwrap_or_default(), sample[field].as_f64())).collect();
+        Self::from_points(points)
+    }
+
+    fn from_points(points: Vec<(f64, Option<f64>)>) -> Self
+    {
         let horizontal = [points[0].0, points[points.len() - 1].0];
         let vertical = points.iter().filter_map(|(_, value)| *value)
             .fold([0.0_f64, 0.0_f64], |[min, max], value| [min.min(value), max.max(value)]);
@@ -360,30 +365,124 @@ impl Plot
 
     fn paint(&self, window: &mut Window, bounds: Bounds<Pixels>, marker: usize, phase: bool)
     {
-        let at_x = |number| at_fraction(number, self.horizontal) * bounds.size.width + bounds.left();
-        let at_y = |number| bounds.bottom() - at_fraction(number, self.vertical) * bounds.size.height;
+        Self::grid(window, bounds);
+        self.trace(window, bounds, rgb(0x0866d8).into(), |a, b| !phase || (a - b).abs() <= 180., false);
+        let (frequency, value) = self.points[marker];
+        let x = self.project(bounds, frequency, 0.).x;
+        stroke(window, [point(x, bounds.top()), point(x, bounds.bottom())].into_iter(), px(1.), rgb(0xb46417).into());
+        if let Some(value) = value
+        {
+            let center = self.project(bounds, frequency, value);
+            window.paint_quad(fill(Bounds::new(center - point(px(3.), px(3.)), size(px(6.), px(6.))), rgb(0x125ca5)));
+        }
+    }
+
+    fn project(&self, bounds: Bounds<Pixels>, frequency: f64, value: f64) -> Point<Pixels>
+    {
+        point(at_fraction(frequency, self.horizontal) * bounds.size.width + bounds.left(),
+            bounds.bottom() - at_fraction(value, self.vertical) * bounds.size.height)
+    }
+
+    fn grid(window: &mut Window, bounds: Bounds<Pixels>)
+    {
         for part in 0..=4
         {
             let y = bounds.top() + bounds.size.height * (part as f32 / 4.);
             stroke(window, [point(bounds.left(), y), point(bounds.right(), y)].into_iter(), px(1.), rgb(0xdbe4ee).into());
         }
+    }
+
+    fn trace(&self, window: &mut Window, bounds: Bounds<Pixels>, color: Hsla, join: impl Fn(f64, f64) -> bool, dashed: bool)
+    {
         for adjacent in self.points.windows(2)
         {
             if let [(first, Some(a)), (second, Some(b))] = adjacent
-                && (!phase || (a - b).abs() <= 180.)
+                && join(*a, *b)
             {
-                stroke(window, [point(at_x(*first), at_y(*a)), point(at_x(*second), at_y(*b))].into_iter(),
-                    px(2.), rgb(0x0866d8).into());
+                let start = self.project(bounds, *first, *a);
+                let end = self.project(bounds, *second, *b);
+                if dashed
+                {
+                    dash(window, start, end, color);
+                }
+                else
+                {
+                    stroke(window, [start, end].into_iter(), px(2.), color);
+                }
             }
         }
-        let (frequency, value) = self.points[marker];
-        let x = at_x(frequency);
-        stroke(window, [point(x, bounds.top()), point(x, bounds.bottom())].into_iter(), px(1.), rgb(0xb46417).into());
-        if let Some(value) = value
+    }
+
+    fn dots(&self, window: &mut Window, bounds: Bounds<Pixels>, color: Hsla)
+    {
+        for (frequency, value) in &self.points
         {
-            let center = point(x, at_y(value));
-            window.paint_quad(fill(Bounds::new(center - point(px(3.), px(3.)), size(px(6.), px(6.))), rgb(0x125ca5)));
+            if let Some(value) = value
+            {
+                let center = self.project(bounds, *frequency, *value);
+                window.paint_quad(fill(Bounds::new(center - point(px(1.5), px(1.5)), size(px(3.), px(3.))), color));
+            }
         }
+    }
+}
+
+/// @brief 두 원본을 같은 축에 놓고 빠진 주파수에서는 비교 궤적을 끊는다.
+pub(super) fn comparison_plot(points: &[ComparisonPoint], unit: &str) -> Div
+{
+    if points.is_empty()
+    {
+        return div();
+    }
+    let count = |index: usize| points.iter().filter(|point| point.magnitude[index].is_some()).count();
+    let counts = [count(0), count(1)];
+    if counts == [0, 0]
+    {
+        return div().child(status("comparison-plot-state", "축에 표시할 유한한 기록 표본이 없습니다.".to_owned()));
+    }
+    let line = |column| Plot::from_points(points.iter().map(|point| (point.frequency_hz, point.magnitude[column])).collect());
+    let [mut a, mut b] = [line(0), line(1)];
+    let [low, high] = points.iter().flat_map(|point| point.magnitude).flatten()
+        .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], value| [low.min(value), high.max(value)]);
+    let span = high - low;
+    let margin = if low == high { (low.abs() * 0.04).max(0.01) } else { span * 0.08 };
+    let extend = |bound, amount| {
+        let expanded: f64 = bound + amount;
+        if expanded.is_finite() { expanded } else { bound }
+    };
+    let vertical = [extend(low, -margin), extend(high, margin)];
+    a.vertical = vertical;
+    b.vertical = vertical;
+    let range = format!("{}…{} {unit}", scalar(vertical[0]), scalar(vertical[1])).trim_end().to_owned();
+    let caption = format!("고정 원본 주파수 궤적 · 기준 A {}개 · 비교 B 공통 표본 {}개 · 축 {range}", counts[0], counts[1]);
+    let blue = rgb(0x0866d8);
+    let orange = rgb(0xb46417);
+    div().flex().flex_col().gap_2()
+        .child(div().flex().flex_wrap().gap_4()
+            .child(div().text_color(blue).child(format!("기준 A · {}개", counts[0])))
+            .child(div().text_color(orange).child(format!("비교 B 공통 표본 · {}개", counts[1])))
+            .child(status("comparison-plot-range", format!("크기 축 {range}"))))
+        .child(div().id("comparison-traces").accessibility_id("comparison-traces").role(Role::Image).aria_label(caption)
+            .w_full().h(px(205.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
+            .child(canvas(|_, _, _| (), move |bounds, _, window, _| {
+                let bounds = chart_frame(bounds);
+                Plot::grid(window, bounds);
+                a.trace(window, bounds, blue.into(), |_, _| true, false);
+                a.dots(window, bounds, blue.into());
+                b.trace(window, bounds, orange.into(), |_, _| true, true);
+                b.dots(window, bounds, orange.into());
+            }).size_full()))
+}
+
+fn dash(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, color: Hsla)
+{
+    let segment = to - from;
+    let length = f64::from(segment.x).hypot(f64::from(segment.y));
+    let pieces = (length / 9.).ceil().max(1.) as u32;
+    for index in 0..pieces
+    {
+        let start = index as f32 / pieces as f32;
+        let end = (index as f32 + 0.58) / pieces as f32;
+        stroke(window, [from + segment * start, from + segment * end].into_iter(), px(2.), color);
     }
 }
 

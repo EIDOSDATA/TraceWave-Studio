@@ -179,6 +179,18 @@ impl Project
     /// @brief 양쪽 원본과 그때의 조건을 검증한 뒤 읽기 전용 비교를 반환한다.
     pub fn compare_results(&self, left: &Value, right: &Value, query: ComparisonQuery) -> Result<Value>
     {
+        self.compare_result_data(left, right, query, false).map(|(result, _)| result)
+    }
+
+    /// @brief 공통 축에 표시할 원래 표본과 복소 차이를 동일 비교에서 읽는다.
+    pub fn compare_result_plot(&self, left: &Value, right: &Value, query: ComplexComparison) -> Result<(Value, Vec<ComparisonPoint>)>
+    {
+        self.compare_result_data(left, right, ComparisonQuery::Complex(query), true)
+    }
+
+    fn compare_result_data(&self, left: &Value, right: &Value, query: ComparisonQuery, plot: bool)
+        -> Result<(Value, Vec<ComparisonPoint>)>
+    {
         let a = self.pinned_source(&left["source"], &left["pin"])?;
         let b = self.pinned_source(&right["source"], &right["pin"])?;
         let a_table = NetworkPage::decode(&a.dataset)?;
@@ -190,6 +202,7 @@ impl Project
             ComparisonSource {document:&b.document,dataset:&b.dataset,revision:&b_revision},
         ]);
         let total = conditions.len();
+        let mut trace = Vec::new();
         let mut result = match query
         {
             ComparisonQuery::Conditions {offset, limit} =>
@@ -205,6 +218,10 @@ impl Project
             ComparisonQuery::Complex(query) =>
             {
                 let mut result = a_table.compare(&b_table, [&a.dataset["reference_planes"], &b.dataset["reference_planes"]], &query)?;
+                if plot
+                {
+                    trace = a_table.comparison_trace(&b_table, &result, &query);
+                }
                 result["profile"] = json!("rfad.result-comparison/0.1");
                 result["condition_differences"] = json!(&conditions[..total.min(32)]);
                 result["condition_count"] = json!(total);
@@ -215,7 +232,7 @@ impl Project
         };
         result["left"] = left.clone();
         result["right"] = right.clone();
-        bounded_result(result)
+        Ok((bounded_result(result)?, trace))
     }
 
     fn pinned_source(&self, source: &Value, pin: &Value) -> Result<ResultSource>

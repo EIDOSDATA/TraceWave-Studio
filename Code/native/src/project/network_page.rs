@@ -8,7 +8,7 @@ use std::f64::consts::{PI, TAU};
 use uuid::Uuid;
 
 mod compare;
-pub use compare::ComplexComparison;
+pub use compare::{ComparisonPoint, ComplexComparison};
 
 type Pair = [f64; 2];
 type Matrix<T> = Vec<Vec<T>>;

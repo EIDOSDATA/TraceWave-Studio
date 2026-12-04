@@ -30,7 +30,7 @@ pub use result_radiation::{RadiationObservable, RadiationPattern, RadiationSampl
 mod result_catalog;
 mod network_page;
 mod study;
-pub use network_page::ComplexComparison;
+pub use network_page::{ComparisonPoint, ComplexComparison};
 pub use result_pages::{ComparisonQuery, FieldQuery, PinnedResultQuery};
 pub(crate) use study::{StudyControl, StudyCreate};
 

@@ -2,9 +2,10 @@
 
 use gpui::{Context, Div, FocusHandle, Role, div, prelude::*};
 use serde_json::{Value, json};
-use tracewave_core::{ComparisonQuery, ComplexComparison, Project};
+use tracewave_core::{ComparisonPoint, ComparisonQuery, ComplexComparison, Project};
 
 use super::{action, action_with_focus, array, source_button, status, table};
+use super::network::{comparison_plot, scalar};
 use crate::workspace::{Workspace, control};
 
 const PAGE_SIZE: usize = 8;
@@ -16,6 +17,7 @@ pub(super) struct ComparisonView
     order: Vec<usize>,
     show_conditions: bool,
     page: Value,
+    trace: Vec<ComparisonPoint>,
     previous: FocusHandle,
     next: FocusHandle,
     error: Option<String>,
@@ -31,6 +33,7 @@ impl ComparisonView
             order: Vec::new(),
             show_conditions: false,
             page: Value::Null,
+            trace: Vec::new(),
             previous: cx.focus_handle().tab_index(104).tab_stop(true),
             next: cx.focus_handle().tab_index(105).tab_stop(true),
             error: None,
@@ -55,6 +58,7 @@ impl ComparisonView
     fn clear(&mut self)
     {
         self.page = Value::Null;
+        self.trace.clear();
         self.error = None;
     }
 
@@ -71,26 +75,28 @@ impl ComparisonView
     fn read(&mut self, project: &Project, offset: usize)
     {
         let [a, b] = self.original.each_ref().map(|detail| json!({"source":detail["source"],"pin":detail["pin"]}));
-        let query = if self.show_conditions
+        let result = if self.show_conditions
         {
-            ComparisonQuery::Conditions { offset, limit: PAGE_SIZE }
+            project.compare_results(&a, &b, ComparisonQuery::Conditions { offset, limit: PAGE_SIZE })
+                .map(|page| (page, Vec::new()))
         }
         else
         {
-            ComparisonQuery::Complex(ComplexComparison {
+            project.compare_result_plot(&a, &b, ComplexComparison {
                 channel: self.channel, right_port_order: self.order.clone(), offset, limit: PAGE_SIZE,
             })
         };
-        match project.compare_results(&a, &b, query)
+        match result
         {
-            Ok(page) =>
+            Ok((page, trace)) =>
             {
                 self.page = page;
+                self.trace = trace;
                 self.error = None;
             }
             Err(error) =>
             {
-                self.page = Value::Null;
+                self.clear();
                 self.error = Some(error.to_string());
             }
         }
@@ -198,7 +204,7 @@ impl ComparisonView
                             view.comparison.page["next_offset"].is_null().then(|| view.comparison.previous.clone())
                         })),
                 )))
-            .child(if self.show_conditions { conditions(rows) } else { differences(rows, &self.page) })
+            .child(if self.show_conditions { conditions(rows) } else { differences(rows, &self.page, &self.trace) })
     }
 }
 
@@ -224,9 +230,16 @@ fn conditions(rows: &[Value]) -> Div
     div().child(table("comparison-condition-table", "두 원본의 기록 조건", &["조건", "기준 A", "비교 B", "상태"], items))
 }
 
-fn differences(rows: &[Value], page: &Value) -> Div
+fn differences(rows: &[Value], page: &Value, trace: &[ComparisonPoint]) -> Div
 {
-    let items = rows.iter().map(|row| {
+    let unit = match (page["parameter_kind"].as_str(), page["unit"].as_str())
+    {
+        (Some("S"), _) => "dB",
+        (_, Some("ohm")) => "Ω",
+        (_, Some(unit)) => unit,
+        _ => "",
+    };
+    let items = rows.iter().enumerate().map(|(position, row)| {
         let pair = &row["difference_ri"];
         let delta = match (pair[0].as_f64(), pair[1].as_f64())
         {
@@ -236,7 +249,10 @@ fn differences(rows: &[Value], page: &Value) -> Div
         let reason = row["reason"].as_str().unwrap_or_default();
         let frequency = row["frequency_hz"].as_f64().unwrap_or_default() / 1e9;
         let index = row["left_index"].as_u64().unwrap_or_default();
-        (format!("comparison-sample-{index}"), vec![format!("{frequency:.9} GHz"), delta, reason.to_owned()])
+        let shown = trace.get(position).map_or([None; 2], |point| point.magnitude);
+        let [left, right] = shown.map(|value|
+            value.map_or_else(|| "미정".to_owned(), |number| format!("{} {unit}", scalar(number)).trim_end().to_owned()));
+        (format!("comparison-sample-{index}"), vec![format!("{frequency:.9} GHz"), left, right, delta, reason.to_owned()])
     }).collect();
     let status_text = if page["math_comparability"]["status"] == "not_comparable"
     {
@@ -248,6 +264,8 @@ fn differences(rows: &[Value], page: &Value) -> Div
     };
     div().flex().flex_col().gap_2()
         .child(status("comparison-math", status_text.to_owned()))
-        .child(table("comparison-difference-table", "두 원본의 복소 차이", &["주파수", "차이 B−A", "표본 상태"], items))
+        .when(!trace.is_empty(), |view| view.child(comparison_plot(trace, unit)))
+        .child(table("comparison-difference-table", "두 원본의 복소 차이",
+            &["주파수", "기준 A 크기", "비교 B 크기", "차이 B−A", "표본 상태"], items))
         .child(status("comparison-physics", "독립 물리 비교 검증 미확립".to_owned()))
 }

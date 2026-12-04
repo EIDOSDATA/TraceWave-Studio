@@ -10,6 +10,13 @@ pub struct ComplexComparison
     pub limit: usize,
 }
 
+/// @brief 같은 축에 올릴 한 기준 주파수와 원본별 크기다.
+pub struct ComparisonPoint
+{
+    pub frequency_hz: f64,
+    pub magnitude: [Option<f64>; 2],
+}
+
 #[derive(Clone, Copy)]
 struct Reason
 {
@@ -91,6 +98,37 @@ impl NetworkPage
             "math_comparability":{"status":if reasons.is_empty() {"sample_dependent"} else {"not_comparable"},
                 "reasons":reasons.iter().map(|reason| reason.code).collect::<Vec<_>>()},
             "physical_comparability":{"status":"not_established","reasons":["independent_physical_evidence_not_assessed"]}}))
+    }
+
+    /// @brief 복소 비교에서 승인한 오른쪽 대응만 화면의 두 번째 원본 값에 사용한다.
+    pub(in crate::project) fn comparison_trace(&self, right: &Self, page: &Value, query: &ComplexComparison) -> Vec<ComparisonPoint>
+    {
+        if page["math_comparability"]["status"] == "not_comparable"
+        {
+            return Vec::new();
+        }
+        let [row, column] = query.channel;
+        let [right_row, right_column] = [query.right_port_order[row], query.right_port_order[column]];
+        let magnitude = |table: &Self, value: Option<Pair>| -> Option<f64> {
+            let [real, imaginary] = value?;
+            let norm = real.hypot(imaginary);
+            let value = if table.is_s() { 20. * norm.log10() } else { norm };
+            value.is_finite().then_some(value)
+        };
+        page["points"].as_array().into_iter().flatten().enumerate().map(|(index, point)| {
+            let left_index = query.offset + index;
+            let left = magnitude(self, self.value(left_index, row, column));
+            let matched = if point["status"] == "comparable"
+            {
+                point["right_index"].as_u64().and_then(|index|
+                    magnitude(right, right.value(index as usize, right_row, right_column)))
+            }
+            else
+            {
+                None
+            };
+            ComparisonPoint { frequency_hz:self.frequency_hz[left_index], magnitude:[left, matched] }
+        }).collect()
     }
 
     fn compare_sample(&self, right: &Self, [left_index, right_index]: [usize; 2], query: &ComplexComparison,
