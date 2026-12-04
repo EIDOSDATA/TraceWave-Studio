@@ -1,6 +1,7 @@
 //! @brief 저장 PCB의 적층·평면 도체와 두 수직 급전을 CSXCAD 입력으로 투영한다.
 
 use super::{NativeCase, Port, Region};
+use super::boundary::{Boundary, check_clearance};
 use super::contour::{Contour, MAX_VERTICES, TOLERANCE_MM, closed_ring, open_arc, perforated_region, rectangle, rounded};
 use crate::inspection::length_mm;
 use crate::{Error, Result};
@@ -28,6 +29,7 @@ struct Settings
     gaussian_hz: [f64; 2],
     timesteps: u32,
     end_criterion: f64,
+    boundary_conditions: Option<[Boundary; 6]>,
     #[serde(default = "default_curve_tolerance")]
     curve_tolerance_mm: f64,
 }
@@ -276,10 +278,18 @@ pub(super) fn project(document: &Value, input: Value, audit_sheet: bool) -> Resu
     {
         mapping["auto_mesh"] = report;
     }
+    if let Some(faces) = settings.boundary_conditions
+    {
+        let board_bounds = [[0.,size[0]], [0.,size[1]], [physical_bottom,physical_top]];
+        let interfaces = check_clearance(&mesh_mm, faces, board_bounds)?;
+        mapping["boundary_conditions"] = json!({"faces":faces,"pml_cells_per_face":faces.map(|face|
+            if face == Boundary::Pml8 {super::boundary::PML_CELLS} else {0}),
+            "pml_inner_boundary_mm":interfaces,"physical_board_bounds_mm":board_bounds});
+    }
     Ok((NativeCase {
         schema:"tracewave.openems-two-port/0.1".to_owned(), name:settings.name, mesh_mm,
         properties, ports:[a,b], frequency_hz:settings.frequency_hz, gaussian_hz:settings.gaussian_hz,
-        timesteps:settings.timesteps, end_criterion:settings.end_criterion,
+        timesteps:settings.timesteps, end_criterion:settings.end_criterion, boundary_conditions:settings.boundary_conditions,
     }, mapping))
 }
 

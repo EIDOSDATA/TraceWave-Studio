@@ -17,6 +17,7 @@ use crate::project::read_limited;
 use crate::{Error, NetworkDataset, Project, Reflection, Result, canonical_bytes, canonical_hash};
 
 mod pcb;
+mod boundary;
 mod contour;
 mod plans;
 mod task;
@@ -45,6 +46,8 @@ struct NativeCase
     gaussian_hz: [f64; 2],
     timesteps: u32,
     end_criterion: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boundary_conditions: Option<[boundary::Boundary; 6]>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -443,6 +446,11 @@ fn read_run_file(directory: &Path, name: &str, limit: u64) -> Result<Vec<u8>>
 
 impl NativeCase
 {
+    fn boundaries(&self) -> [boundary::Boundary; 6]
+    {
+        self.boundary_conditions.unwrap_or([boundary::Boundary::Mur; 6])
+    }
+
     fn validate(&self) -> Result<()>
     {
         if self.schema != "tracewave.openems-two-port/0.1" || self.name.is_empty()
@@ -508,6 +516,48 @@ impl NativeCase
                 return Err(Error::Unit("포트 저항·방향·기준면이 필요합니다."));
             }
         }
+        if self.boundaries().contains(&boundary::Boundary::Pml8)
+        {
+            let mut bounds = [[f64::INFINITY, f64::NEG_INFINITY]; 3];
+            let mut include = |point: [f64; 3]| {
+                for (range, coordinate) in bounds.iter_mut().zip(point)
+                {
+                    range[0] = range[0].min(coordinate);
+                    range[1] = range[1].max(coordinate);
+                }
+            };
+            for region in &self.properties
+            {
+                match region
+                {
+                    Region::Pec {start_mm, stop_mm} | Region::Dielectric {start_mm, stop_mm, ..} =>
+                    {
+                        include(*start_mm);
+                        include(*stop_mm);
+                    }
+                    Region::PecPolygon {vertices_mm, z_mm} =>
+                    {
+                        for &[x,y] in vertices_mm
+                        {
+                            include([x,y,*z_mm]);
+                        }
+                    }
+                    Region::PecPolygonSet {polygons_mm, z_mm} | Region::ConductingSheet {polygons_mm, z_mm, ..} =>
+                    {
+                        for &[x,y] in polygons_mm.iter().flatten()
+                        {
+                            include([x,y,*z_mm]);
+                        }
+                    }
+                }
+            }
+            for port in &self.ports
+            {
+                include(port.start_mm);
+                include(port.stop_mm);
+            }
+            boundary::check_clearance(&self.mesh_mm, self.boundaries(), bounds)?;
+        }
         Ok(())
     }
 
@@ -554,14 +604,15 @@ impl NativeCase
     fn xml(&self, driven: usize) -> String
     {
         let [f0, fc] = self.gaussian_hz;
+        let [xmin, xmax, ymin, ymax, zmin, zmax] = self.boundaries().map(boundary::Boundary::name);
         let mut xml = format!(
             concat!(
                 "<openEMS><FDTD NumberOfTimesteps=\"{}\" endCriteria=\"{}\" OverSampling=\"5\" f_max=\"{}\">\n",
                 "<Excitation Type=\"0\" f0=\"{}\" fc=\"{}\"/>\n",
-                "<BoundaryCond xmin=\"MUR\" xmax=\"MUR\" ymin=\"MUR\" ymax=\"MUR\" zmin=\"MUR\" zmax=\"MUR\"/>\n",
+                "<BoundaryCond xmin=\"{}\" xmax=\"{}\" ymin=\"{}\" ymax=\"{}\" zmin=\"{}\" zmax=\"{}\"/>\n",
                 "</FDTD><ContinuousStructure CoordSystem=\"0\"><Properties>\n"
             ),
-            self.timesteps, self.end_criterion, f0 + fc, f0, fc
+            self.timesteps, self.end_criterion, f0 + fc, f0, fc, xmin, xmax, ymin, ymax, zmin, zmax
         );
         for (index, region) in self.properties.iter().enumerate()
         {
