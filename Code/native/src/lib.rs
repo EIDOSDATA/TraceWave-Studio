@@ -1,10 +1,12 @@
 //! @brief 네이티브 클라이언트가 공유하는 프로젝트 편집과 저장 경계다.
 
 mod canonical;
+mod inspection;
 mod project;
 mod translate;
 
 pub use canonical::{canonical_bytes, canonical_hash};
+pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};
 pub use project::{Project, Revision};
 pub use translate::{MoveReceipt, MoveRequest};
 

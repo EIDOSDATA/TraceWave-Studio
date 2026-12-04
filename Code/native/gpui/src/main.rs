@@ -1,6 +1,7 @@
 //! @brief Windows GPUI 본창과 최상위 분리 메모 창을 실행한다.
 
 mod note;
+mod workspace;
 
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, SharedString, TitlebarOptions, Window,
@@ -8,14 +9,14 @@ use gpui::{
 };
 use note::Note;
 use std::path::Path;
-use tracewave_core::Project;
+use workspace::Workspace;
 
 const MAIN_TITLE: &str = "TraceWave Studio";
 const NOTE_TITLE: &str = "TraceWave Studio · 분리 메모";
 
 struct Studio
 {
-    summary: Option<(SharedString, SharedString)>,
+    workspace: Option<Entity<Workspace>>,
     note: Entity<Note>,
     detached_note: Entity<Note>,
     detached: Option<WindowHandle<Detached>>,
@@ -64,11 +65,6 @@ impl Render for Studio
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         panel()
-            .when_some(self.summary.clone(), |view, (name, revision)| {
-                view.child(heading("project-name", name))
-                    .child(div().id("saved-revision").role(gpui::Role::Label)
-                        .aria_label(revision.clone()).text_color(rgb(0x486078)).child(revision))
-            })
             .child(self.note.clone())
             .child(button("open-note", "분리 메모 열기", &self.open_button)
                 .on_click(cx.listener(Self::open_note)))
@@ -76,6 +72,7 @@ impl Render for Studio
                 view.child(div().id("note-error").role(gpui::Role::Alert)
                     .aria_label(error.clone()).child(error))
             })
+            .when_some(self.workspace.clone(), |view, workspace| view.child(workspace))
     }
 }
 
@@ -166,27 +163,26 @@ fn window_options(title: &str, bounds: Bounds<gpui::Pixels>) -> WindowOptions
     }
 }
 
-fn load_summary(path: &Path) -> tracewave_core::Result<(SharedString, SharedString)>
-{
-    let project = Project::open(path)?;
-    let saved = project.saved_revision();
-    let document = project.read_revision(saved)?;
-    let title = document["metadata"]["name"].as_str()
-        .ok_or(tracewave_core::Error::Schema("프로젝트 이름이 필요합니다."))?;
-    Ok((title.to_owned().into(), format!("저장 개정 {saved}").into()))
-}
-
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
-    let summary = std::env::args_os().nth(1).map(|path| load_summary(Path::new(&path))).transpose()?;
+    let workspace = std::env::args_os().nth(1).map(|path| Workspace::open(Path::new(&path))).transpose()?;
+    let window_size = if workspace.is_some()
+    {
+        size(px(1140.), px(810.))
+    }
+    else
+    {
+        size(px(620.), px(335.))
+    };
     gpui_platform::application().run(move |cx| {
-        let bounds = Bounds::centered(None, size(px(620.), px(335.)), cx);
+        let bounds = Bounds::centered(None, window_size, cx);
         let main = cx.open_window(window_options(MAIN_TITLE, bounds), move |window, cx| {
             let note = cx.new(|cx| Note::new("main-note", "작업 메모", cx));
             note.read(cx).focus.clone().focus(window, cx);
             let detached_note = cx.new(|cx| Note::new("detached-note", "분리 창 메모", cx));
+            let workspace = workspace.map(|workspace| cx.new(|_| workspace));
             cx.new(|cx| Studio {
-                summary,
+                workspace,
                 note,
                 detached_note,
                 detached: None,

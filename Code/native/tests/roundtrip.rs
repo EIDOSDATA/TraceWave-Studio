@@ -47,6 +47,11 @@ fn initial_revision()
     assert_eq!(project.saved_revision(), first);
     assert_eq!(coordinates(&initial), [0.001, 0.002, 0.01, 0.002]);
     assert_eq!(initial["geometry"][0]["start"][0]["display_unit"], "mm");
+    let drawing = project.board_drawing(first).unwrap();
+    assert_eq!(drawing.outline_mm[2], [60.0, 40.0]);
+    assert_eq!(drawing.conductors[0].id, Uuid::from_u128(3));
+    assert_eq!(drawing.conductors[0].start_mm, [1.0, 2.0]);
+    assert_eq!(drawing.conductors[0].end_mm, [10.0, 2.0]);
     assert_eq!(canonical_bytes(&initial).unwrap(), FIXTURE);
     assert_eq!(project.revision(first).unwrap().sha256, "fc600f2d0ece3ef7481d61d7e9fbcb3736e4a26e18ad879c97d643b176c38276");
     assert!(matches!(Project::open(&path), Err(Error::Conflict(_))));
@@ -135,6 +140,14 @@ fn public_rc10()
     let reopened = project.read_revision(project.saved_revision()).unwrap();
     assert_eq!(project.saved_revision(), receipt.new_revision);
     assert_eq!(project.head(), project.saved_revision());
+    let datasets = project.network_datasets(saved.id).unwrap();
+    assert_eq!(datasets[0].id, dataset);
+    let curve = project.reflection(saved.id, dataset).unwrap();
+    assert_eq!(curve.reference_plane.as_deref(), Some("시험 기준면"));
+    assert_eq!(curve.sample_index(1.5e9), Some(0));
+    assert_eq!(curve.sample_index(1.500000001e9), Some(1));
+    assert_eq!(curve.samples[0].value, Some([0.125, -0.25]));
+    assert_eq!(curve.samples[1].value, Some([-0.375, 0.5]));
     assert_eq!(canonical_hash(&reopened).unwrap(), receipt.revision_hash);
     let mut mapped = reopened.clone();
     let expected = read_json(&evidence.join("moved.json"));

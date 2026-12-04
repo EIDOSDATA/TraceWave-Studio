@@ -1,0 +1,400 @@
+//! @brief 저장된 2D 기판과 S11을 그리고 사용자 동작을 프로젝트 코어에 연결한다.
+
+use gpui::{
+    Bounds, ClickEvent, Context, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, Role, SharedString,
+    Window, canvas, div, fill, point, prelude::*, px, rgb, size,
+};
+use std::cell::Cell;
+use std::path::Path;
+use std::rc::Rc;
+use tracewave_core::{BoardDrawing, MoveRequest, NetworkDataset, Project, Reflection, Result};
+use uuid::Uuid;
+
+pub struct Workspace
+{
+    project: Project,
+    title: SharedString,
+    board: Rc<BoardDrawing>,
+    board_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    zoom: f64,
+    selected: Option<Uuid>,
+    datasets: Vec<NetworkDataset>,
+    dataset_index: usize,
+    series: Option<Rc<Reflection>>,
+    chart_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    sample: Option<usize>,
+    error: Option<String>,
+    result_error: Option<String>,
+}
+
+impl Workspace
+{
+    pub fn open(path: &Path) -> Result<Self>
+    {
+        let project = Project::open(path)?;
+        let saved = project.saved_revision();
+        let document = project.read_revision(saved)?;
+        let title = document["metadata"]["name"].as_str()
+            .ok_or(tracewave_core::Error::Schema("프로젝트 이름이 필요합니다."))?;
+        let board = project.board_drawing(saved)?;
+        let datasets = project.network_datasets(saved)?;
+        let mut view = Self {
+            project,
+            title: title.to_owned().into(),
+            board: Rc::new(board),
+            board_bounds: Rc::default(),
+            zoom: 1.0,
+            selected: None,
+            datasets,
+            dataset_index: 0,
+            series: None,
+            chart_bounds: Rc::default(),
+            sample: None,
+            error: None,
+            result_error: None,
+        };
+        view.load_curve();
+        Ok(view)
+    }
+
+    fn load_curve(&mut self)
+    {
+        self.series = None;
+        self.sample = None;
+        self.result_error = None;
+        if let Some(dataset) = self.datasets.get(self.dataset_index)
+        {
+            match self.project.reflection(self.project.saved_revision(), dataset.id)
+            {
+                Ok(curve) =>
+                {
+                    self.sample = Some(0);
+                    self.series = Some(Rc::new(curve));
+                }
+                Err(error) => self.result_error = Some(error.to_string()),
+            }
+        }
+    }
+
+    fn save_move(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>)
+    {
+        let status = (|| -> Result<()> {
+            if self.project.head() == self.project.saved_revision()
+            {
+                let Some(geometry_id) = self.selected else
+                {
+                    return Ok(());
+                };
+                self.project.move_conductor(&MoveRequest {
+                    request_key: Uuid::new_v4(),
+                    command_id: Uuid::new_v4(),
+                    expected_revision: self.project.head(),
+                    geometry_id,
+                    dx_mm: 1.0,
+                    dy_mm: 0.0,
+                })?;
+            }
+            let head = self.project.head();
+            self.project.save(head)?;
+            self.board = Rc::new(self.project.board_drawing(head)?);
+            Ok(())
+        })();
+        self.error = status.err().map(|error| error.to_string());
+        cx.notify();
+    }
+
+    fn select_by_point(&mut self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>)
+    {
+        let gpui::ClickEvent::Mouse(mouse) = event else
+        {
+            return;
+        };
+        if let Some(bounds) = self.board_bounds.get()
+        {
+            let projection = fit_board(bounds, &self.board, self.zoom);
+            self.selected = self.board.conductors.iter().rev().find(|line| {
+                let start = projection.apply(line.start_mm);
+                let end = projection.apply(line.end_mm);
+                line_distance(mouse.up.position, start, end) <= (line.width_mm * projection.scale * 0.5).max(4.0)
+            }).map(|line| line.id);
+            cx.notify();
+        }
+    }
+
+    fn point_at_sample(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>)
+    {
+        if let (Some(series), Some(bounds)) = (&self.series, self.chart_bounds.get())
+        {
+            let first = series.samples.first().expect("검증한 표본이 필요합니다.").frequency_hz;
+            let last = series.samples.last().expect("검증한 표본이 필요합니다.").frequency_hz;
+            let fraction = (f64::from(event.position.x - bounds.left()) / f64::from(bounds.size.width))
+                .clamp(0.0, 1.0);
+            let nearest = series.sample_index(first + fraction * (last - first));
+            if nearest != self.sample
+            {
+                self.sample = nearest;
+                cx.notify();
+            }
+        }
+    }
+
+    fn board_panel(&self, cx: &mut Context<Self>) -> impl IntoElement
+    {
+        let board = self.board.clone();
+        let dimensions = self.board_bounds.clone();
+        let (zoom, selected) = (self.zoom, self.selected);
+        let selected_label = self.board.conductors.iter().find(|line| Some(line.id) == selected)
+            .map(|line| format!("{} · {} · X {:.3} → {:.3} mm", line.name, line.id, line.start_mm[0], line.end_mm[0]))
+            .unwrap_or_else(|| "선택한 도체 없음".to_owned());
+        let selection = control("select-conductor", "다음 도체", 2)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let lines = &this.board.conductors;
+                let index = lines.iter().position(|line| Some(line.id) == this.selected)
+                    .map_or(0, |index| (index + 1) % lines.len());
+                this.selected = lines.get(index).map(|line| line.id);
+                cx.notify();
+            }));
+        let unsaved = self.project.head() != self.project.saved_revision();
+        div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("기판"))
+            .child(div().id("board-drawing").w_full().h(px(300.)).overflow_hidden()
+                .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
+                .on_click(cx.listener(Self::select_by_point))
+                .child(canvas(move |bounds, _, _| {
+                    dimensions.set(Some(bounds));
+                }, move |bounds, _, window, _| {
+                    paint_board(window, bounds, &board, zoom, selected);
+                }).size_full()))
+            .child(label("selected-conductor", selected_label))
+            .when(self.board.omitted > 0, |view| {
+                view.child(format!("표시하지 않은 객체 {}개", self.board.omitted))
+            })
+            .child(div().flex().gap_2()
+                .child(selection)
+                .child(control("board-zoom-in", "확대", 3).on_click(cx.listener(|this, _, _, cx| {
+                    this.zoom = (this.zoom * 1.25).min(16.0);
+                    cx.notify();
+                })))
+                .child(control("board-zoom-out", "축소", 4).on_click(cx.listener(|this, _, _, cx| {
+                    this.zoom = (this.zoom / 1.25).max(0.25);
+                    cx.notify();
+                })))
+                .when(unsaved || selected.is_some(), |actions| {
+                    let text = if unsaved { "미저장 개정 저장" } else { "X +1 mm 이동 후 저장" };
+                    actions.child(control("move-conductor", text, 5).on_click(cx.listener(Self::save_move)))
+                }))
+    }
+
+    fn chart_panel(&self, cx: &mut Context<Self>) -> impl IntoElement
+    {
+        let entry = self.datasets.get(self.dataset_index);
+        let descriptor = entry.map_or_else(
+            || "저장된 복소 자료 없음".to_owned(),
+            |entry| format!("{} · 생성 개정 {}", entry.name, entry.created_revision),
+        );
+        let sample_text = self.series.as_ref().zip(self.sample).map(|(curve, index)| {
+            let sample = &curve.samples[index];
+            let value = sample.value.map_or_else(
+                || sample.status.clone(),
+                |[real, imag]| format!("{real:.12} {imag:+.12}j"),
+            );
+            format!("{:.9} GHz · {value}", sample.frequency_hz / 1e9)
+        });
+        let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2()
+            .child(section_title("S11 · dB"))
+            .child(label("s11-dataset", descriptor))
+            .when(self.datasets.len() > 1, |panel| panel.child(
+                control("next-result", "다음 결과", 6).on_click(cx.listener(|this, _, _, cx| {
+                    this.dataset_index = (this.dataset_index + 1) % this.datasets.len();
+                    this.load_curve();
+                    cx.notify();
+                })),
+            ));
+        if let Some(curve) = &self.series
+        {
+            let frame = self.chart_bounds.clone();
+            let selected = self.sample;
+            let shown = curve.clone();
+            let change_sample = |forward| cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if let (Some(curve), Some(index)) = (&this.series, this.sample)
+                {
+                    this.sample = Some(if forward { (index + 1).min(curve.samples.len() - 1) } else { index.saturating_sub(1) });
+                    cx.notify();
+                }
+            });
+            panel = panel.child(div().w_full().h(px(260.)).border_1().border_color(rgb(0xd0d8e3))
+                .bg(rgb(0xffffff)).on_mouse_move(cx.listener(Self::point_at_sample))
+                .child(canvas(move |bounds, _, _| {
+                    frame.set(Some(chart_area(bounds)));
+                }, move |bounds, _, window, _| {
+                    paint_curve(window, chart_area(bounds), &shown, selected);
+                }).size_full()))
+                .child(label("s11-plane", format!("기준면 {}", curve.reference_plane.as_deref().unwrap_or("미정"))))
+                .when_some(sample_text, |panel, text| panel.child(label("s11-sample", text)))
+                .child(div().flex().gap_2()
+                    .child(control("previous-sample", "이전 표본", 7).on_click(change_sample(false)))
+                    .child(control("next-sample", "다음 표본", 8).on_click(change_sample(true))));
+        }
+        panel.when_some(self.result_error.clone(), |panel, error| {
+            panel.child(div().id("result-error").role(Role::Alert).aria_label(error.clone()).child(error))
+        })
+    }
+}
+
+impl Render for Workspace
+{
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
+    {
+        div().w_full().flex_1().min_h_0().id("project-workspace").overflow_y_scroll()
+            .flex().flex_col().gap_3()
+            .child(super::heading("project-name", self.title.clone()))
+            .child(label("saved-revision", format!("저장 개정 {}", self.project.saved_revision())))
+            .child(div().w_full().grid().grid_cols(2).gap_4()
+                .child(self.board_panel(cx)).child(self.chart_panel(cx)))
+            .when_some(self.error.clone(), |panel, error| {
+                panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
+            })
+    }
+}
+
+fn control(id: &'static str, title: &'static str, tab_index: isize) -> gpui::Stateful<gpui::Div>
+{
+    div().id(id).accessibility_id(id).role(Role::Button).aria_label(title)
+        .tab_index(tab_index).px_2().py_1().rounded(px(4.))
+        .border_1().border_color(rgb(0x8298aa))
+        .focus(|style| style.border_color(rgb(0x125ca5)))
+        .hover(|style| style.bg(rgb(0xdceaf8))).bg(rgb(0xf8fafc)).cursor_pointer().child(title)
+}
+
+fn label(id: &'static str, text: String) -> gpui::Stateful<gpui::Div>
+{
+    div().id(id).accessibility_id(id).role(Role::Label).aria_value(text.clone())
+        .text_sm().text_color(rgb(0x425970)).child(text)
+}
+
+fn section_title(name: &'static str) -> gpui::Stateful<gpui::Div>
+{
+    div().id(name).role(Role::Heading).aria_level(2).aria_label(name).text_lg().child(name)
+}
+
+struct Plane
+{
+    center: [f64; 2],
+    anchor: Point<Pixels>,
+    scale: f64,
+}
+
+impl Plane
+{
+    fn apply(&self, [x, y]: [f64; 2]) -> Point<Pixels>
+    {
+        point(
+            self.anchor.x + px(((x - self.center[0]) * self.scale) as f32),
+            self.anchor.y - px(((y - self.center[1]) * self.scale) as f32),
+        )
+    }
+}
+
+fn fit_board(bounds: Bounds<Pixels>, drawing: &BoardDrawing, zoom: f64) -> Plane
+{
+    let points = drawing.outline_mm.iter().copied().chain(
+        drawing.conductors.iter().flat_map(|line| [line.start_mm, line.end_mm])
+    );
+    let (lower, upper) = points.fold(([0.0_f64; 2], [0.0_f64; 2]), |(mut min, mut max), point| {
+        for index in 0..2
+        {
+            min[index] = min[index].min(point[index]);
+            max[index] = max[index].max(point[index]);
+        }
+        (min, max)
+    });
+    let span_x = (upper[0] - lower[0]).max(1.0);
+    let span_y = (upper[1] - lower[1]).max(1.0);
+    let width = f64::from((bounds.size.width - px(36.)).max(px(1.)));
+    let height = f64::from((bounds.size.height - px(36.)).max(px(1.)));
+    Plane {
+        center: [(lower[0] + upper[0]) * 0.5, (lower[1] + upper[1]) * 0.5],
+        anchor: bounds.center(),
+        scale: (width / span_x).min(height / span_y) * zoom,
+    }
+}
+
+fn paint_board(window: &mut Window, bounds: Bounds<Pixels>, drawing: &BoardDrawing, zoom: f64, selected: Option<Uuid>)
+{
+    let project = fit_board(bounds, drawing, zoom);
+    stroke(window, drawing.outline_mm.iter().map(|point| project.apply(*point)), px(1.5), rgb(0x718ea7).into());
+    for line in &drawing.conductors
+    {
+        let color = if Some(line.id) == selected { rgb(0x136bc6) } else { rgb(0xa86621) };
+        stroke(window, [project.apply(line.start_mm), project.apply(line.end_mm)].into_iter(),
+            px((line.width_mm * project.scale).clamp(1., 240.) as f32), color.into());
+    }
+}
+
+fn line_distance(p: Point<Pixels>, a: Point<Pixels>, b: Point<Pixels>) -> f64
+{
+    let dx = f64::from(b.x - a.x);
+    let dy = f64::from(b.y - a.y);
+    let x = f64::from(p.x - a.x);
+    let y = f64::from(p.y - a.y);
+    let dot = (x * dx + y * dy) / (dx * dx + dy * dy);
+    let t = if dot.is_finite() { dot.clamp(0., 1.) } else { 0. };
+    (x - t * dx).hypot(y - t * dy)
+}
+
+fn chart_area(bounds: Bounds<Pixels>) -> Bounds<Pixels>
+{
+    Bounds::new(bounds.origin + point(px(16.), px(16.)), size(
+        (bounds.size.width - px(32.)).max(px(1.)), (bounds.size.height - px(32.)).max(px(1.)),
+    ))
+}
+
+fn paint_curve(window: &mut Window, bounds: Bounds<Pixels>, curve: &Reflection, selected: Option<usize>)
+{
+    let first = &curve.samples[0];
+    let last = &curve.samples[curve.samples.len() - 1];
+    let range = (last.frequency_hz - first.frequency_hz).max(1.0);
+    let at_x = |f| bounds.left() + bounds.size.width * ((f - first.frequency_hz) / range) as f32;
+    let (lowest, highest) = curve.samples.iter().filter_map(|sample| sample.magnitude_db())
+        .fold((0.0_f64, 0.0_f64), |(min, max), db| (min.min(db), max.max(db)));
+    let span = (highest - lowest).max(1.0);
+    let mut previous = None;
+    for sample in &curve.samples
+    {
+        let current = sample.magnitude_db().map(|db| {
+            point(at_x(sample.frequency_hz), bounds.top() + bounds.size.height * ((highest - db) / span) as f32)
+        });
+        if let Some(location) = current
+        {
+            window.paint_quad(fill(Bounds::new(location - point(px(2.), px(2.)), size(px(4.), px(4.))),
+                rgb(0x0866d8)));
+        }
+        if let (Some(a), Some(b)) = (previous, current)
+        {
+            stroke(window, [a, b].into_iter(), px(1.5), rgb(0x0866d8).into());
+        }
+        previous = current;
+    }
+    if let Some(index) = selected
+    {
+        let x = at_x(curve.samples[index].frequency_hz);
+        stroke(window, [point(x, bounds.top()), point(x, bounds.bottom())].into_iter(),
+            px(1.), rgb(0xb46417).into());
+    }
+}
+
+fn stroke(window: &mut Window, mut points: impl Iterator<Item = Point<Pixels>>, width: Pixels, color: Hsla)
+{
+    if let Some(start) = points.next()
+    {
+        let mut path = PathBuilder::stroke(width);
+        path.move_to(start);
+        for vertex in points
+        {
+            path.line_to(vertex);
+        }
+        if let Ok(path) = path.build()
+        {
+            window.paint_path(path, color);
+        }
+    }
+}

@@ -4515,6 +4515,7 @@ dependencies = [
  "gpui_platform",
  "tracewave-core",
  "unicode-segmentation",
+ "uuid",
 ]
 
 [[package]]
