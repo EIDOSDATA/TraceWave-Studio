@@ -548,6 +548,7 @@ fn domain_fault(id: Value, error: Error) -> Value
         Error::Integrity(_) => (1007, "E_HASH"),
         Error::Unsupported(_) => (1008, "E_UNSUPPORTED"),
         Error::Unit(_) => (1009, "E_UNIT"),
+        Error::Geometry(_) => (1012, "E_GEOMETRY"),
     };
     let text = error.to_string();
     let message = text.split_once(' ').map_or(text.as_str(), |(_, detail)| detail);

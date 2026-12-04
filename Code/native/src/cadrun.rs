@@ -1,0 +1,240 @@
+//! @brief 저장한 원본을 OCCT 작업자 입력으로 투영하고 검증한 출력만 게시한다.
+
+use crate::canonical::sha256;
+use crate::inspection::length_mm;
+use crate::mesh::{CAD_PROFILE, validate_mesh_bytes};
+use crate::project::read_limited;
+use crate::{Error, Project, Result, canonical_bytes, canonical_hash};
+use serde_json::{Value, json};
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+const FILE_LIMIT: u64 = 64 * 1024 * 1024;
+const CAD_LIMIT: Duration = Duration::from_secs(120);
+
+impl Project
+{
+    /// @brief 저장 개정에 고정한 네이티브 CAD 작업을 실행하고 게시 매니페스트 경로를 반환한다.
+    pub fn build_cad(&self, executable: &Path) -> Result<PathBuf>
+    {
+        let executable = executable.canonicalize()?;
+        let worker_hash = sha256(&read_limited(&executable, FILE_LIMIT)?);
+        let revision = self.saved_revision();
+        let source = self.read_revision(revision)?;
+        let run = Uuid::new_v4();
+        let source_hash = canonical_hash(&source)?;
+        let snapshot = json!({
+            "project_id":self.id(),"revision_id":revision,"snapshot_id":Uuid::new_v4(),
+            "content_hash":source_hash,"schema_version":source["schema_version"],
+            "canonical_version":"rfad.canonical/1.0","sealed_at":OffsetDateTime::now_utc().unix_timestamp(),
+        });
+        let (worker_input, maps) = projection(&source, &snapshot, run)?;
+        let raw = canonical_bytes(&worker_input)?;
+        let input_hash = sha256(&raw);
+        let stage = tempfile::tempdir_in(&self.root)?;
+        let input_path = stage.path().join("input.json");
+        let output = stage.path().join("output");
+        fs::write(&input_path, &raw)?;
+        fs::create_dir(&output)?;
+        run_worker(&executable, &input_path, &output, stage.path())?;
+        if worker_hash != sha256(&read_limited(&executable, FILE_LIMIT)?)
+        {
+            return Err(Error::Integrity("실행 중 CAD 작업자 파일이 바뀌었습니다."));
+        }
+
+        let mesh_bytes = read_limited(&output.join("mesh.json"), 16 * 1024 * 1024)?;
+        let bodies = validate_mesh_bytes(&mesh_bytes, &snapshot, run, serde_json::from_value(maps.clone())?)?;
+        let validation: Value = serde_json::from_slice(&read_limited(&output.join("validation.json"), 1024 * 1024)?)?;
+        if validation["status"] != "passed_same_kernel" || validation["run_id"] != json!(run)
+            || validation["body_count"].as_u64() != Some(bodies.len() as u64)
+        {
+            return Err(Error::Integrity("CAD 재수신 검증이 실행이나 표시 몸체와 다릅니다."));
+        }
+        fs::write(output.join("sidecar.json"), canonical_bytes(&json!({
+            "schema":"rfad.step-sidecar/0.1","profile":CAD_PROFILE,"unit":"mm",
+            "status":"generated_unverified","snapshot":snapshot,"run_id":run,
+            "source_semantics":source,"body_map":maps,"projection_sha256":input_hash,
+            "verification":validation,
+        }))?)?;
+        let relative = format!("projects/{}/artifacts/{run}", self.id());
+        let mut artifacts = Vec::new();
+        for (file, role, kind) in [
+            ("model.step", "step", "model/step"),
+            ("model.brep", "brep", "application/vnd.opencascade.brep"),
+            ("mesh.json", "display_mesh", "application/json"),
+            ("validation.json", "validation", "application/json"),
+            ("sidecar.json", "sidecar", "application/json"),
+        ]
+        {
+            let bytes = read_limited(&output.join(file), FILE_LIMIT)?;
+            if bytes.is_empty() || (role == "step" && !step_ap242(&bytes))
+            {
+                return Err(Error::Integrity("CAD 출력이 비었거나 STEP AP242 형식이 다릅니다."));
+            }
+            artifacts.push(json!({
+                "artifact_id":Uuid::new_v4(),"uri":format!("{relative}/{file}"),
+                "sha256":sha256(&bytes),"bytes":bytes.len(),"producer":"tracewave-cad-worker",
+                "role":role,"media_type":kind,"run_id":run,"snapshot_id":snapshot["snapshot_id"],
+                "status":"generated_unverified","profile_id":CAD_PROFILE,
+            }));
+        }
+        let manifest = json!({
+            "schema":"rfad.cad-manifest/0.1","status":"generated_unverified","run_id":run,
+            "snapshot":snapshot,"input_sha256":input_hash,"artifacts":artifacts,
+            "runtime":{"engine":"OCCT","version":validation["occt"],"worker_sha256":worker_hash},
+        });
+        fs::write(output.join("manifest.json"), canonical_bytes(&manifest)?)?;
+        let path = self.root.join(&relative);
+        fs::create_dir_all(path.parent().expect("CAD 게시 경로에 상위 폴더가 필요합니다."))?;
+        fs::rename(output, &path)?;
+        Ok(path.join("manifest.json"))
+    }
+}
+
+fn run_worker(executable: &Path, input: &Path, output: &Path, root: &Path) -> Result<()>
+{
+    let mut child = Command::new(executable).arg(input).arg(output).current_dir(root)
+        .stdin(Stdio::null()).stdout(Stdio::null())
+        .stderr(File::create(root.join("stderr.log"))?).spawn()?;
+    let started = Instant::now();
+    loop
+    {
+        match child.try_wait()
+        {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => return Err(Error::Geometry("OCCT 작업자가 형상 생성에 실패했습니다.")),
+            Ok(None) if started.elapsed() < CAD_LIMIT =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result =>
+            {
+                let _ = child.kill();
+                child.wait()?;
+                result?;
+                return Err(Error::Resource("CAD 작업자 실행 시간이 초과됐습니다."));
+            }
+        }
+    }
+}
+
+fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Value)>
+{
+    let board = &source["board"];
+    if board.get("cutouts").is_some_and(|value| value.as_array().is_none_or(|cuts| !cuts.is_empty()))
+        || source.get("pcb").is_some()
+        || source["extensions"].get("rfad.physical_setup").is_some()
+    {
+        return Err(Error::Unsupported("절삭·PCB 제조·외부 환경을 포함하는 CAD 투영을 지원하지 않습니다."));
+    }
+    let frame = &source["frames"]["board"];
+    if frame["id"] != board["frame_id"]
+        || frame["translation_si"] != json!([0.0, 0.0, 0.0])
+        || frame["rotation"] != json!([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    {
+        return Err(Error::Unsupported("항등 기판 좌표계가 필요합니다."));
+    }
+    let board_id = &board["id"];
+    let outline = &board["outline"];
+    let projected = match outline["kind"].as_str()
+    {
+        Some("rectangle") => json!({"id":board_id,"width_mm":required_length(source, &outline["width"])?,
+            "height_mm":required_length(source, &outline["height"])?}),
+        Some("circle") => json!({"id":board_id,"kind":"circle","center_mm":position(source, &outline["center"])?,
+            "radius_mm":required_length(source, &outline["radius"])?}),
+        _ => return Err(Error::Unsupported("사각형과 원형 기판의 CAD 투영을 지원합니다.")),
+    };
+    let mut layers = Vec::new();
+    let mut shapes = Vec::new();
+    let mut maps = Vec::new();
+    for layer in source["stackup"].as_array().ok_or(Error::Schema("CAD 적층이 필요합니다."))?
+    {
+        let id = &layer["id"];
+        let role = &layer["role"];
+        layers.push(json!({"id":id,"role":role,"z_min_mm":required_length(source, &layer["z_min"])?,
+            "thickness_mm":required_length(source, &layer["thickness"])?}));
+        if role == "dielectric"
+        {
+            let mut sources = [board_id, id];
+            sources.sort_by_key(|value| value.as_str());
+            maps.push(json!({"id":id,"layer_id":id,"role":role,"source_entity_ids":sources}));
+        }
+    }
+    for geometry in source["geometry"].as_array().ok_or(Error::Schema("CAD 도체 목록이 필요합니다."))?
+    {
+        if geometry["include_in_export"] == false
+        {
+            continue;
+        }
+        if geometry["frame_id"] != frame["id"]
+        {
+            return Err(Error::Unsupported("기판 좌표계의 도체만 투영할 수 있습니다."));
+        }
+        let id = &geometry["id"];
+        let layer = &geometry["layer_id"];
+        let mut entity = json!({"id":id,"layer_id":layer,"kind":geometry["kind"],
+            "width_mm":required_length(source, &geometry["width"])?});
+        match geometry["kind"].as_str()
+        {
+            Some("line_path") =>
+            {
+                entity["start_mm"] = json!(position(source, &geometry["start"])?);
+                entity["end_mm"] = json!(position(source, &geometry["end"])?);
+            }
+            Some("arc_path") =>
+            {
+                entity["center_mm"] = json!(position(source, &geometry["center"])?);
+                entity["radius_mm"] = json!(required_length(source, &geometry["radius"])?);
+                entity["start_angle_deg"] = json!(degrees(source, &geometry["start_angle"])?);
+                entity["sweep_angle_deg"] = json!(degrees(source, &geometry["sweep_angle"])?);
+            }
+            _ => return Err(Error::Unsupported("CAD 투영은 선과 원호 도체를 지원합니다.")),
+        }
+        shapes.push(entity);
+        maps.push(json!({"id":id,"layer_id":layer,"role":"conductor","source_entity_ids":[id]}));
+    }
+    Ok((json!({
+        "schema":"rfad.cad-input/0.1","profile":CAD_PROFILE,"unit":"mm","angle_unit":"deg","tolerance_mm":1e-6,
+        "project_id":snapshot["project_id"],"revision_id":snapshot["revision_id"],"source_hash":snapshot["content_hash"],
+        "snapshot":snapshot,"run_id":run,"board":projected,"layers":layers,"shapes":shapes,"omissions":[],
+        "transform":{"rotation":frame["rotation"],"translation_mm":[0.0, 0.0, 0.0]},
+    }), Value::Array(maps)))
+}
+
+fn required_length(doc: &Value, value: &Value) -> Result<f64>
+{
+    length_mm(doc, value)?.ok_or(Error::Unit("CAD에 필요한 길이 수량이 미정입니다."))
+}
+
+fn position(doc: &Value, value: &Value) -> Result<[f64; 2]>
+{
+    if value.as_array().is_none_or(|point| point.len() != 2)
+    {
+        return Err(Error::Schema("CAD에 필요한 평면 좌표가 없습니다."));
+    }
+    Ok([required_length(doc, &value[0])?, required_length(doc, &value[1])?])
+}
+
+fn degrees(doc: &Value, value: &Value) -> Result<f64>
+{
+    let quantity = value["parameter_id"].as_str()
+        .map_or(value, |id| &doc["parameters"][id]["quantity"]);
+    if quantity["dimension"] != "angle"
+    {
+        return Err(Error::Unit("CAD 원호의 각도 수량이 필요합니다."));
+    }
+    quantity["value_si"].as_f64().map(f64::to_degrees)
+        .ok_or(Error::Unit("CAD 원호의 각도가 미정입니다."))
+}
+
+fn step_ap242(bytes: &[u8]) -> bool
+{
+    let header = &bytes[..bytes.len().min(65536)];
+    header.starts_with(b"ISO-10303-21;")
+        && header.windows(b"AP242_MANAGED_MODEL_BASED_3D_ENGINEERING".len())
+            .any(|part| part == b"AP242_MANAGED_MODEL_BASED_3D_ENGINEERING")
+}

@@ -1,0 +1,495 @@
+/**
+ * @file worker.cpp
+ * @brief OCCT를 직접 호출하여 저장 개정의 B-rep, STEP과 표시 메시를 생성한다.
+ */
+
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepGProp.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepTools.hxx>
+#include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
+#include <GProp_GProps.hxx>
+#include <Interface_Static.hxx>
+#include <Message.hxx>
+#include <Message_Messenger.hxx>
+#include <Poly_Triangulation.hxx>
+#include <STEPCAFControl_Reader.hxx>
+#include <STEPCAFControl_Writer.hxx>
+#include <STEPControl_Controller.hxx>
+#include <Standard_Failure.hxx>
+#include <Standard_Version.hxx>
+#include <TCollection_ExtendedString.hxx>
+#include <TDataStd_Name.hxx>
+#include <TDocStd_Document.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Builder.hxx>
+#include <TopoDS_Compound.hxx>
+#include <XCAFApp_Application.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
+#include <gp_Ax2.hxx>
+#include <gp_Circ.hxx>
+#include <gp_Dir.hxx>
+#include <gp_Pnt.hxx>
+#include <gp_Vec.hxx>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <numbers>
+#include <stdexcept>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+namespace
+{
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+
+constexpr double MinimumSize = 1e-5;
+constexpr double Tolerance = 1e-6;
+constexpr double LinearDeflection = 0.05;
+constexpr double AngularDeflection = 0.15;
+constexpr double Pi = std::numbers::pi_v<double>;
+
+struct Body
+{
+    std::string id;
+    std::string layer;
+    std::string role;
+    std::vector<std::string> sources;
+    TopoDS_Shape shape;
+};
+
+void require(bool condition, const char* message)
+{
+    if (!condition)
+    {
+        throw std::runtime_error(message);
+    }
+}
+
+std::string identity(const Json& value)
+{
+    const auto id = value.get<std::string>();
+    require(id.size() == 36, "정규 UUID 길이가 필요합니다.");
+    for (std::size_t i = 0; i < id.size(); ++i)
+    {
+        const char c = id[i];
+        const bool separator = i == 8 || i == 13 || i == 18 || i == 23;
+        require(separator ? c == '-' : ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')),
+            "정규 UUID 문자가 필요합니다.");
+    }
+    return id;
+}
+
+double number(const Json& value)
+{
+    require(value.is_number(), "유한한 CAD 좌표가 필요합니다.");
+    const double result = value.get<double>();
+    require(std::isfinite(result) && std::abs(result) <= 1e6, "CAD 좌표 범위를 초과했습니다.");
+    return result;
+}
+
+double positive(const Json& value)
+{
+    const double result = number(value);
+    require(result >= MinimumSize, "CAD 치수가 최소값보다 작습니다.");
+    return result;
+}
+
+gp_Pnt point(const Json& value, double z)
+{
+    require(value.is_array() && value.size() == 2, "평면 좌표 두 개가 필요합니다.");
+    return {number(value.at(0)), number(value.at(1)), z};
+}
+
+TopoDS_Edge arc(double radius, const gp_Pnt& center, double start, double sweep)
+{
+    const gp_Circ circle(gp_Ax2(center, gp_Dir(0., 0., 1.)), radius);
+    const double end = start + sweep;
+    require(radius >= MinimumSize && sweep != 0. && std::abs(sweep) <= 2. * Pi,
+        "원호의 반지름 또는 회전이 지원 범위를 벗어났습니다.");
+    TopoDS_Edge edge = BRepBuilderAPI_MakeEdge(circle, std::min(start, end), std::max(start, end)).Edge();
+    if (sweep < 0.)
+    {
+        edge.Reverse();
+    }
+    return edge;
+}
+
+TopoDS_Shape prism(const std::vector<TopoDS_Edge>& edges, double thickness)
+{
+    BRepBuilderAPI_MakeWire wire;
+    for (const auto& edge : edges)
+    {
+        wire.Add(edge);
+    }
+    require(wire.IsDone(), "도체 경계를 연결할 수 없습니다.");
+    BRepBuilderAPI_MakeFace face(wire.Wire());
+    require(face.IsDone(), "기하 경계로부터 면을 만들 수 없습니다.");
+    return BRepPrimAPI_MakePrism(face.Face(), gp_Vec(0., 0., thickness)).Shape();
+}
+
+TopoDS_Shape cylinder(const gp_Pnt& center, double radius, double thickness)
+{
+    return BRepPrimAPI_MakeCylinder(gp_Ax2(center, gp_Dir(0., 0., 1.)), radius, thickness).Shape();
+}
+
+TopoDS_Shape subtract(const TopoDS_Shape& body, const TopoDS_Shape& hole)
+{
+    BRepAlgoAPI_Cut cut(body, hole);
+    require(cut.IsDone() && !cut.Shape().IsNull(), "CAD 절삭이 실패했습니다.");
+    return cut.Shape();
+}
+
+TopoDS_Shape line_shape(const Json& shape, double z, double thickness)
+{
+    const gp_Pnt start = point(shape.at("start_mm"), z);
+    const gp_Pnt end = point(shape.at("end_mm"), z);
+    const double r = positive(shape.at("width_mm")) * 0.5;
+    const double span = start.Distance(end);
+    require(span >= MinimumSize, "선 중심선이 최소 길이보다 짧습니다.");
+    const double ux = (end.X() - start.X()) / span;
+    const double uy = (end.Y() - start.Y()) / span;
+    const double angle = std::atan2(uy, ux);
+    const gp_Vec offset(-uy * r, ux * r, 0.);
+    const gp_Pnt start_left = start.Translated(offset);
+    const gp_Pnt start_right = start.Translated(-offset);
+    const gp_Pnt end_left = end.Translated(offset);
+    const gp_Pnt end_right = end.Translated(-offset);
+    return prism({
+        BRepBuilderAPI_MakeEdge(start_left, end_left).Edge(),
+        arc(r, end, angle + Pi * 0.5, -Pi),
+        BRepBuilderAPI_MakeEdge(end_right, start_right).Edge(),
+        arc(r, start, angle - Pi * 0.5, -Pi),
+    }, thickness);
+}
+
+TopoDS_Shape arc_shape(const Json& shape, double z, double thickness)
+{
+    const gp_Pnt center = point(shape.at("center_mm"), z);
+    const double radius = positive(shape.at("radius_mm"));
+    const double cap = positive(shape.at("width_mm")) * 0.5;
+    const double start = std::remainder(number(shape.at("start_angle_deg")), 360.) * Pi / 180.;
+    const double degrees = number(shape.at("sweep_angle_deg"));
+    const double inner = radius - cap;
+    require(std::abs(degrees) >= 1e-6 && std::abs(degrees) <= 360. && inner >= MinimumSize,
+        "원호 안쪽 반지름 또는 회전이 유효하지 않습니다.");
+    if (std::abs(degrees) == 360.)
+    {
+        return subtract(cylinder(center, radius + cap, thickness), cylinder(center, inner, thickness));
+    }
+    if (std::abs(degrees) > 180.)
+    {
+        const double gap = 2. * radius * std::sin((360. - std::abs(degrees)) * Pi / 360.);
+        require(gap > 2. * cap + MinimumSize, "원호 끝단의 자기 중첩을 지원하지 않습니다.");
+    }
+    const double sweep = degrees * Pi / 180.;
+    const double end = start + sweep;
+    const double direction = std::copysign(Pi, sweep);
+    const auto cap_center = [center, radius](double angle)
+    {
+        return gp_Pnt(center.X() + radius * std::cos(angle), center.Y() + radius * std::sin(angle), center.Z());
+    };
+    return prism({
+        arc(radius + cap, center, start, sweep),
+        arc(cap, cap_center(end), end, direction),
+        arc(inner, center, end, -sweep),
+        arc(cap, cap_center(start), start + Pi, direction),
+    }, thickness);
+}
+
+std::vector<Body> build(const Json& input)
+{
+    require(input.at("schema") == "rfad.cad-input/0.1" && input.at("profile") == "rfad.step.mechanical/0.1"
+        && input.at("unit") == "mm" && input.at("angle_unit") == "deg" && input.at("tolerance_mm") == Tolerance,
+        "CAD 입력 계약 또는 단위가 다릅니다.");
+    const auto& transform = input.at("transform");
+    const Json identity_rotation = {{1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}};
+    require(transform.at("rotation") == identity_rotation && transform.at("translation_mm") == Json::array({0., 0., 0.}),
+        "현재 작업자는 평행 이동과 회전이 없는 기판 좌표계를 지원합니다.");
+    for (const char* field : {"mechanical", "environment_parts", "surface_layers", "omissions"})
+    {
+        require(!input.contains(field) || input.at(field).empty(), "지원하지 않는 CAD 입력 항목이 있습니다.");
+    }
+    const auto& layers = input.at("layers");
+    const auto& shapes = input.at("shapes");
+    require(layers.is_array() && !layers.empty() && layers.size() <= 32,
+        "유효한 적층 목록이 필요합니다.");
+    require(shapes.is_array() && shapes.size() <= 256, "도체 목록이 상한을 넘었습니다.");
+    const auto& board = input.at("board");
+    const auto board_id = identity(board.at("id"));
+    std::map<std::string, std::array<double, 2>> conductive;
+    std::vector<Body> bodies;
+    std::unordered_set<std::string> body_ids;
+    double last_top = -1e6;
+    for (const auto& layer : layers)
+    {
+        const auto id = identity(layer.at("id"));
+        const auto role = layer.at("role").get<std::string>();
+        const double z = number(layer.at("z_min_mm"));
+        const double height = positive(layer.at("thickness_mm"));
+        require(z + Tolerance >= last_top && z + height <= 1e6, "CAD 적층이 겹치거나 범위를 넘었습니다.");
+        last_top = z + height;
+        if (role == "conductor")
+        {
+            require(conductive.emplace(id, std::array{z, height}).second, "도체 층 ID가 중복되었습니다.");
+            continue;
+        }
+        require(role == "dielectric" && body_ids.insert(id).second, "유전체 층 ID 또는 역할이 유효하지 않습니다.");
+        TopoDS_Shape shape;
+        if (board.value("kind", "") == "circle")
+        {
+            shape = cylinder(point(board.at("center_mm"), z), positive(board.at("radius_mm")), height);
+        }
+        else
+        {
+            require(!board.contains("kind") || board.at("kind") == "rectangle", "지원하지 않는 기판 외곽입니다.");
+            shape = BRepPrimAPI_MakeBox(gp_Pnt(0., 0., z), positive(board.at("width_mm")),
+                positive(board.at("height_mm")), height).Shape();
+        }
+        std::vector sources {board_id, id};
+        std::sort(sources.begin(), sources.end());
+        bodies.push_back({id, id, role, std::move(sources), shape});
+    }
+    for (const auto& source : shapes)
+    {
+        const auto id = identity(source.at("id"));
+        const auto layer = identity(source.at("layer_id"));
+        require(body_ids.insert(id).second && conductive.contains(layer), "도체 ID 또는 층이 유효하지 않습니다.");
+        const auto [z, height] = conductive.at(layer);
+        const auto kind = source.at("kind").get<std::string>();
+        require(kind == "line_path" || kind == "arc_path", "현재 CAD 도체는 선과 원호를 지원합니다.");
+        const auto shape = kind == "line_path" ? line_shape(source, z, height) : arc_shape(source, z, height);
+        bodies.push_back({id, layer, "conductor", {id}, shape});
+    }
+    require(!bodies.empty() && bodies.size() <= 256, "출력 CAD 몸체 수가 유효하지 않습니다.");
+    return bodies;
+}
+
+struct Measure
+{
+    std::array<double, 6> bounds;
+    double volume;
+    std::size_t solids;
+};
+
+Measure measure(const TopoDS_Shape& shape)
+{
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(shape, box, false, false);
+    Measure result{};
+    box.Get(result.bounds[0], result.bounds[1], result.bounds[2], result.bounds[3], result.bounds[4], result.bounds[5]);
+    GProp_GProps mass;
+    BRepGProp::VolumeProperties(shape, mass);
+    result.volume = std::abs(mass.Mass());
+    for (TopExp_Explorer explorer(shape, TopAbs_SOLID); explorer.More(); explorer.Next())
+    {
+        ++result.solids;
+    }
+    return result;
+}
+
+std::string label_name(const TDF_Label& label)
+{
+    Handle(TDataStd_Name) name;
+    require(label.FindAttribute(TDataStd_Name::GetID(), name), "STEP 몸체 이름이 없습니다.");
+    const auto& text = name->Get();
+    std::vector<char> buffer(static_cast<std::size_t>(text.LengthOfCString()) + 1);
+    char* target = buffer.data();
+    text.ToUTF8CString(target);
+    return buffer.data();
+}
+
+Json export_and_read_step(const std::vector<Body>& bodies, const fs::path& output)
+{
+    auto application = XCAFApp_Application::GetApplication();
+    Handle(TDocStd_Document) document;
+    application->NewDocument("MDTV-XCAF", document);
+    auto shapes = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+    std::map<std::string, Measure> expected;
+    for (const auto& body : bodies)
+    {
+        require(!body.shape.IsNull() && BRepCheck_Analyzer(body.shape).IsValid(), "OCCT가 유효하지 않은 B-rep를 생성했습니다.");
+        expected.emplace(body.id, measure(body.shape));
+        const auto label = shapes->AddShape(body.shape, false);
+        TDataStd_Name::Set(label, TCollection_ExtendedString(body.id.c_str(), true));
+    }
+    STEPControl_Controller::Init();
+    require(Interface_Static::SetCVal("write.step.schema", "AP242DIS"), "AP242 변환을 설정할 수 없습니다.");
+    require(Interface_Static::SetCVal("write.step.unit", "MM"), "STEP의 mm 단위를 설정할 수 없습니다.");
+    STEPCAFControl_Writer writer;
+    writer.SetNameMode(true);
+    require(writer.Transfer(document, STEPControl_AsIs), "AP242 STEP 전달이 실패했습니다.");
+    const auto path = output / "model.step";
+    std::ofstream file(path, std::ios::binary);
+    require(file.good() && writer.WriteStream(file) == IFSelect_RetDone, "STEP 저장이 실패했습니다.");
+    file.close();
+    require(file.good(), "STEP 파일 닫기가 실패했습니다.");
+
+    std::ifstream stream(path, std::ios::binary);
+    STEPCAFControl_Reader reader;
+    reader.SetNameMode(true);
+    require(reader.ReadStream("TraceWave STEP", stream) == IFSelect_RetDone, "STEP 재수신이 실패했습니다.");
+    Handle(TDocStd_Document) restored;
+    application->NewDocument("MDTV-XCAF", restored);
+    require(reader.Transfer(restored), "STEP 재수신 B-rep 구성이 실패했습니다.");
+    TDF_LabelSequence labels;
+    XCAFDoc_DocumentTool::ShapeTool(restored->Main())->GetFreeShapes(labels);
+    require(static_cast<std::size_t>(labels.Length()) == expected.size(), "STEP 몸체 수가 달라졌습니다.");
+    Json verified = Json::array();
+    for (int i = 1; i <= labels.Length(); ++i)
+    {
+        const auto label = labels.Value(i);
+        const auto name = label_name(label);
+        require(expected.contains(name), "STEP 재수신 몸체 ID가 다릅니다.");
+        const auto source = expected.extract(name).mapped();
+        const auto target = measure(XCAFDoc_ShapeTool::GetShape(label));
+        double error = 0.;
+        for (std::size_t index = 0; index < source.bounds.size(); ++index)
+        {
+            error = std::max(error, std::abs(source.bounds[index] - target.bounds[index]));
+        }
+        const double deviation = std::abs(source.volume - target.volume);
+        require(source.solids > 0 && source.solids == target.solids && error <= Tolerance
+                && deviation <= std::max(Tolerance * Tolerance * Tolerance, source.volume * 1e-7),
+            "STEP의 치수 또는 부피가 허용오차를 벗어났습니다.");
+        verified.push_back({{"id", name}, {"solid_count", target.solids}, {"volume_mm3", target.volume},
+            {"max_bounds_error_mm", error}, {"volume_error_mm3", deviation}});
+    }
+    return verified;
+}
+
+Json mesh_body(const Body& body, std::size_t& triangle_count)
+{
+    BRepMesh_IncrementalMesh triangulator(body.shape, LinearDeflection, false, AngularDeflection);
+    require(triangulator.IsDone(), "OCCT 표시 삼각형을 구성할 수 없습니다.");
+    Json vertices = Json::array();
+    Json faces = Json::array();
+    for (TopExp_Explorer explorer(body.shape, TopAbs_FACE); explorer.More(); explorer.Next())
+    {
+        const auto face = TopoDS::Face(explorer.Current());
+        TopLoc_Location location;
+        const auto triangulation = BRep_Tool::Triangulation(face, location);
+        require(!triangulation.IsNull(), "OCCT 면에 표시 삼각형이 없습니다.");
+        const auto offset = vertices.size();
+        for (int i = 1; i <= triangulation->NbNodes(); ++i)
+        {
+            const auto vertex = triangulation->Node(i).Transformed(location.Transformation());
+            vertices.push_back({vertex.X(), vertex.Y(), vertex.Z()});
+        }
+        for (int i = 1; i <= triangulation->NbTriangles(); ++i)
+        {
+            int a, b, c;
+            triangulation->Triangle(i).Get(a, b, c);
+            const gp_Vec u(triangulation->Node(a), triangulation->Node(b));
+            const gp_Vec v(triangulation->Node(a), triangulation->Node(c));
+            if (u.Crossed(v).SquareMagnitude() == 0.0)
+            {
+                continue;
+            }
+            if (face.Orientation() == TopAbs_REVERSED)
+            {
+                std::swap(b, c);
+            }
+            faces.push_back({offset + a - 1, offset + b - 1, offset + c - 1});
+            ++triangle_count;
+            require(triangle_count <= 100000, "CAD 표시 삼각형 수의 상한을 초과했습니다.");
+        }
+    }
+    return {{"id", body.id}, {"source_entity_ids", body.sources}, {"layer_id", body.layer}, {"role", body.role},
+        {"vertices", std::move(vertices)}, {"triangles", std::move(faces)}};
+}
+
+void write_json(const fs::path& path, const Json& value)
+{
+    std::ofstream file(path, std::ios::binary);
+    require(file.good(), "CAD 출력 파일을 열 수 없습니다.");
+    file << value.dump();
+    file.close();
+    require(file.good(), "CAD 출력 파일을 닫을 수 없습니다.");
+}
+
+int execute(const fs::path& source, const fs::path& output)
+{
+    require(fs::file_size(source) <= 2 * 1024 * 1024, "작업자 요청이 2 MiB를 초과했습니다.");
+    require(fs::is_directory(output) && fs::is_empty(output), "빈 CAD 작업 출력 폴더가 필요합니다.");
+    std::ifstream file(source, std::ios::binary);
+    require(file.good(), "CAD 요청을 열 수 없습니다.");
+    const auto input = Json::parse(file);
+    const auto run = identity(input.at("run_id"));
+    const auto& snapshot = input.at("snapshot");
+    require(snapshot.at("project_id") == input.at("project_id")
+        && snapshot.at("revision_id") == input.at("revision_id")
+        && snapshot.at("content_hash") == input.at("source_hash"), "CAD 요청의 스냅샷 참조가 다릅니다.");
+    const auto bodies = build(input);
+    Json verified = export_and_read_step(bodies, output);
+    TopoDS_Compound compound;
+    TopoDS_Builder topology;
+    topology.MakeCompound(compound);
+    Json mesh = Json::array();
+    std::size_t triangles = 0;
+    for (const auto& body : bodies)
+    {
+        topology.Add(compound, body.shape);
+        mesh.push_back(mesh_body(body, triangles));
+    }
+    std::ofstream brep(output / "model.brep", std::ios::binary);
+    BRepTools::Write(compound, brep);
+    brep.close();
+    require(brep.good(), "OCCT B-rep 저장이 실패했습니다.");
+    write_json(output / "mesh.json", {{"schema", "rfad.display-mesh/0.1"}, {"snapshot", snapshot},
+        {"run_id", run}, {"unit", "mm"}, {"purpose", "display_only"}, {"linear_deflection_mm", LinearDeflection},
+        {"angular_deflection_rad", AngularDeflection}, {"bodies", std::move(mesh)}});
+    write_json(output / "validation.json", {{"status", "passed_same_kernel"}, {"kernel_independent", false},
+        {"occt", OCC_VERSION_COMPLETE}, {"run_id", run}, {"linear_tolerance_mm", Tolerance},
+        {"body_count", bodies.size()}, {"triangle_count", triangles}, {"bodies", std::move(verified)}});
+    return 0;
+}
+
+template<typename Char>
+int run(int argc, Char* argv[])
+{
+    try
+    {
+        require(argc == 3, "사용법 tracewave-cad-worker <요청 JSON> <빈 출력 폴더>");
+        Message::DefaultMessenger()->ChangePrinters().Clear();
+        return execute(fs::path(argv[1]), fs::path(argv[2]));
+    }
+    catch (const Standard_Failure& error)
+    {
+        std::cerr << "E_GEOMETRY " << error.GetMessageString() << '\n';
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "E_GEOMETRY " << error.what() << '\n';
+    }
+    return 2;
+}
+}
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t* argv[])
+#else
+int main(int argc, char* argv[])
+#endif
+{
+    return run(argc, argv);
+}

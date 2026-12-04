@@ -101,7 +101,7 @@ struct State
 /// @brief 폴더의 잠금을 보유하는 동안 프로젝트를 편집할 수 있다.
 pub struct Project
 {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     state: State,
     _lock: File,
 }

@@ -1,6 +1,7 @@
 //! @brief 네이티브 클라이언트가 공유하는 프로젝트 편집과 저장 경계다.
 
 mod canonical;
+mod cadrun;
 mod history;
 mod inspection;
 mod jobs;
@@ -31,6 +32,8 @@ pub enum Error
     Resource(&'static str),
     #[error("E_UNIT {0}")]
     Unit(&'static str),
+    #[error("E_GEOMETRY {0}")]
+    Geometry(&'static str),
     #[error("E_UNSUPPORTED {0}")]
     Unsupported(&'static str),
     #[error("E_IDEMPOTENCY_CONFLICT {0}")]

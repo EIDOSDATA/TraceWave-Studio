@@ -6,6 +6,16 @@ use tracewave_core::{Project, Session, Transport};
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if let [command, path, worker] = arguments.as_slice()
+    {
+        if command == "cad"
+        {
+            let project = Project::open(Path::new(path))?;
+            let manifest = project.build_cad(Path::new(worker))?;
+            println!("{}", manifest.display());
+            return Ok(());
+        }
+    }
     let [command, path] = arguments.as_slice() else
     {
         return Err("사용법 tracewave-core <inspect|serve|mcp> <프로젝트 폴더>".into());

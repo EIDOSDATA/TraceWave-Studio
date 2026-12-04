@@ -9,7 +9,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 const MIB: u64 = 1024 * 1024;
-const CAD_PROFILE: &str = "rfad.step.mechanical/0.1";
+pub(crate) const CAD_PROFILE: &str = "rfad.step.mechanical/0.1";
 
 /// @brief 표시 몸체의 원본 객체, 레이어와 mm 삼각형이다.
 #[derive(Debug, Deserialize, Eq, PartialEq)]
@@ -78,16 +78,22 @@ impl Project
         }
         let mappings: Vec<BodyIdentity> = serde_json::from_value(sidecar["body_map"].clone())?;
         let raw = self.read_artifact_reference(mesh_ref, 64 * MIB)?;
-        let mesh: MeshFile = serde_json::from_slice(&raw)?;
-        if mesh.snapshot != *snapshot || mesh.run_id != run_id
-            || mesh.unit != "mm" || mesh.purpose != "display_only"
-            || mesh.linear_deflection_mm != 0.05 || mesh.angular_deflection_rad != 0.15
-        {
-            return Err(Error::Integrity("CAD 표시 메시의 단위 또는 스냅샷 결합이 다릅니다."));
-        }
-        validate_bodies(&mesh, mappings, raw.len() as u64)?;
-        Ok(CadMesh { revision_id, run_id, bodies: mesh.bodies })
+        let bodies = validate_mesh_bytes(&raw, snapshot, run_id, mappings)?;
+        Ok(CadMesh { revision_id, run_id, bodies })
     }
+}
+
+pub(crate) fn validate_mesh_bytes(raw: &[u8], snapshot: &Value, run_id: Uuid, mappings: Vec<BodyIdentity>) -> Result<Vec<CadBody>>
+{
+    let mesh: MeshFile = serde_json::from_slice(raw)?;
+    if mesh.snapshot != *snapshot || mesh.run_id != run_id
+        || mesh.unit != "mm" || mesh.purpose != "display_only"
+        || mesh.linear_deflection_mm != 0.05 || mesh.angular_deflection_rad != 0.15
+    {
+        return Err(Error::Integrity("CAD 표시 메시의 단위 또는 스냅샷 결합이 다릅니다."));
+    }
+    validate_bodies(&mesh, mappings, raw.len() as u64)?;
+    Ok(mesh.bodies)
 }
 
 #[derive(Deserialize)]

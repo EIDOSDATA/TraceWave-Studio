@@ -218,7 +218,7 @@ fn position(document: &Value, value: &Value) -> Result<Option<[f64; 2]>>
         .map(|(x, y)| [x, y]))
 }
 
-fn length_mm(document: &Value, value: &Value) -> Result<Option<f64>>
+pub(crate) fn length_mm(document: &Value, value: &Value) -> Result<Option<f64>>
 {
     let mut quantity = value;
     if let Some(parameter) = value["parameter_id"].as_str()

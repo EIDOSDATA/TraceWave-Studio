@@ -238,6 +238,71 @@ fn published_rc10_mesh()
 }
 
 #[test]
+#[ignore = "OCCT 작업자와 공개 RC10의 고정 CAD 원본이 필요합니다."]
+fn native_occt_roundtrip()
+{
+    let worker = std::env::var_os("TRACEWAVE_CAD_WORKER").unwrap();
+    let evidence = std::env::var_os("TRACEWAVE_RC10_CAD_EVIDENCE").unwrap();
+    let source = read_json(&Path::new(&evidence).join("initial.json"));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("네이티브 CAD 한글");
+    let project = Project::create(&path, &source).unwrap();
+    let published = project.build_cad(Path::new(&worker)).unwrap();
+    let manifest = read_json(&published);
+    let first = project.read_cad_mesh(&published).unwrap();
+    assert_eq!(first.revision_id, project.saved_revision());
+    assert_eq!(first.bodies.len(), 3);
+    assert_eq!(first.bodies.iter().map(|body| body.triangles.len()).sum::<usize>(), 692);
+    assert_eq!(manifest["runtime"]["version"], "7.9.3");
+    let check = read_json(&published.with_file_name("validation.json"));
+    assert_eq!(check["status"], "passed_same_kernel");
+    let bodies = check["bodies"].as_array().unwrap();
+    let independent = [2400.0, (9.0 * 0.5 + std::f64::consts::PI * 0.25_f64.powi(2)) * 0.035];
+    for (body, expected) in bodies.iter().zip([independent[0], independent[1], independent[1]])
+    {
+        assert!((body["volume_mm3"].as_f64().unwrap() - expected).abs() < 1e-8);
+    }
+    assert_eq!(project.read_revision(project.saved_revision()).unwrap(), source);
+    let published_bytes = fs::read(&published).unwrap();
+    let destination = published.parent().unwrap().parent().unwrap();
+    assert!(project.build_cad(Path::new(env!("CARGO_BIN_EXE_tracewave-core"))).is_err());
+    assert_eq!(fs::read_dir(destination).unwrap().count(), 1);
+    assert_eq!(fs::read(&published).unwrap(), published_bytes);
+
+    let path = directory.path().join("부호 있는 원호");
+    let mut curved = source;
+    let quantity = |number, dimension, unit| serde_json::json!({
+        "value_si":number,"dimension":dimension,"display_unit":unit,"status":"user_entered","source_refs":[],
+    });
+    for (index, geometry) in curved["geometry"].as_array_mut().unwrap().iter_mut().enumerate()
+    {
+        let shape = geometry.as_object_mut().unwrap();
+        shape.remove("start");
+        shape.remove("end");
+        geometry["kind"] = serde_json::json!("arc_path");
+        geometry["center"] = serde_json::json!([
+            quantity(0.010 + index as f64 * 0.020, "length", "mm"), quantity(0.015, "length", "mm"),
+        ]);
+        geometry["radius"] = quantity(0.004, "length", "mm");
+        geometry["start_angle"] = quantity(0.0, "angle", "deg");
+        let sign = if index == 0 { 1.0 } else { -1.0 };
+        geometry["sweep_angle"] = quantity(sign * std::f64::consts::FRAC_PI_2, "angle", "deg");
+    }
+    let project = Project::create(&path, &curved).unwrap();
+    let published = project.build_cad(Path::new(&worker)).unwrap();
+    let check = read_json(&published.with_file_name("validation.json"));
+    let expected = (4.0 * std::f64::consts::FRAC_PI_2 * 0.5
+        + std::f64::consts::PI * 0.25_f64.powi(2)) * 0.035;
+    for body in check["bodies"].as_array().unwrap().iter().skip(1)
+    {
+        assert!((body["volume_mm3"].as_f64().unwrap() - expected).abs() < 1e-8);
+        assert_eq!(body["solid_count"], 1);
+    }
+    assert_eq!(project.read_cad_mesh(&published).unwrap().bodies.len(), 3);
+    println!("RC10과 같은 세 몸체 및 692 삼각형, 원호 ±90° 부피 {expected:.12} mm³");
+}
+
+#[test]
 #[ignore = "공개 RC10에서 획득한 비교 증거 폴더가 필요합니다."]
 fn public_rc10()
 {
