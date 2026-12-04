@@ -53,7 +53,7 @@ const ARCHIVE_METHODS: &[&str] = &[
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
 const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network.preview", "network.get", "network.diagnostics",
-    "network.assessment", "network.assessment.points", "network.export"];
+    "network.assessment", "network.assessment.points", "network.export", "network.compare"];
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
@@ -965,6 +965,9 @@ impl Session
             "network.export" if fields(data, &["expected_revision","dataset_id","format"]) =>
                 self.project().read_network_export(identity(&data["expected_revision"])?,identity(&data["dataset_id"])?,
                     data["format"].as_str().ok_or(Error::Unsupported("지원하지 않는 결과 내보내기 형식입니다."))?),
+            "network.compare" if fields(data, &["expected_revision","left_id","right_id","right_port_order","offset","limit","row","column"]) =>
+                self.project().read_network_comparison(identity(&data["expected_revision"])?,identity(&data["left_id"])?,
+                    identity(&data["right_id"])?,data),
             "network.diagnostics" if fields(data, &["expected_revision","dataset_id","offset","limit"]) =>
                 self.project().read_network_diagnostics(identity(&data["expected_revision"])?, identity(&data["dataset_id"])?, data),
             "network.assessment" if fields(data, &["expected_revision","assessment_id"]) =>

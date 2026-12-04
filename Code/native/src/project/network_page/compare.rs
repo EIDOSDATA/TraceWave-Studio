@@ -24,9 +24,28 @@ struct Reason
     description: &'static str,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ComparisonProfile
+{
+    PinnedResult,
+    NetworkLibrary,
+}
+
 impl NetworkPage
 {
     pub(in crate::project) fn compare(&self, right: &Self, planes: [&Value; 2], query: &ComplexComparison) -> Result<Value>
+    {
+        self.compare_with_profile(right,planes,query,ComparisonProfile::PinnedResult)
+    }
+
+    /// @brief 라이브러리의 공개 계약에서 왼쪽 자료 기준의 직접 복소 차이를 계산한다.
+    pub(in crate::project) fn compare_library(&self, right: &Self, planes: [&Value;2], query: &ComplexComparison) -> Result<Value>
+    {
+        self.compare_with_profile(right,planes,query,ComparisonProfile::NetworkLibrary)
+    }
+
+    fn compare_with_profile(&self, right: &Self, planes: [&Value;2], query: &ComplexComparison,
+        profile: ComparisonProfile) -> Result<Value>
     {
         let [row, column] = query.channel;
         let left_count = self.port_ids.len();
@@ -37,15 +56,21 @@ impl NetworkPage
         let total = self.frequency_hz.len();
         if query.offset >= total || !(1..=201).contains(&query.limit)
         {
-            return Err(Error::Resource("비교 표본은 유효한 시작 위치와 1~201개 크기가 필요합니다."));
+            let message = "비교 표본은 유효한 시작 위치와 1~201개 크기가 필요합니다.";
+            return Err(match profile
+            {
+                ComparisonProfile::PinnedResult => Error::Resource(message),
+                ComparisonProfile::NetworkLibrary => Error::Schema(message),
+            });
         }
         let order = &query.right_port_order;
         let same_count = left_count == right.port_ids.len();
-        if same_count && (order.len() != left_count || order.iter().copied().collect::<BTreeSet<_>>().into_iter().ne(0..left_count))
+        let needs_permutation = same_count || profile == ComparisonProfile::NetworkLibrary;
+        if needs_permutation && (order.len() != left_count || order.iter().copied().collect::<BTreeSet<_>>().into_iter().ne(0..left_count))
         {
             return Err(Error::Schema("오른쪽 대응은 중복 없는 전체 포트 순서여야 합니다."));
         }
-        if !same_count && !order.is_empty()
+        if !needs_permutation && !order.is_empty()
         {
             return Err(Error::Schema("포트 수가 다른 결과에는 빈 대응 목록이 필요합니다."));
         }
@@ -73,7 +98,7 @@ impl NetworkPage
             let difference = match right_index
             {
                 Some(right_index) if point_reasons.is_empty() =>
-                    self.compare_sample(right, [left_index, right_index], query, &mut point_reasons),
+                    self.compare_sample(right,[left_index,right_index],query,profile,&mut point_reasons),
                 Some(_) => None,
                 None =>
                 {
@@ -81,23 +106,34 @@ impl NetworkPage
                     None
                 }
             };
-            let (status, detail) = if difference.is_some()
+            let status = if difference.is_some() {"comparable"} else {"not_comparable"};
+            let mut point = json!({"frequency_hz":frequency,"left_index":left_index,"right_index":right_index,
+                "difference_ri":difference,"status":status,"reasons":point_reasons.iter().map(|reason| reason.code).collect::<Vec<_>>()});
+            if profile == ComparisonProfile::PinnedResult
             {
-                ("comparable", "같은 실제 주파수에서 비교 - 기준의 차이입니다.".to_owned())
+                let detail = if difference.is_some()
+                {
+                    "같은 실제 주파수에서 비교 - 기준의 차이입니다.".to_owned()
+                }
+                else
+                {
+                    point_reasons.iter().map(|reason| reason.description).collect::<Vec<_>>().join(" ")
+                };
+                point["reason"] = json!(detail);
             }
-            else
-            {
-                ("not_comparable", point_reasons.iter().map(|reason| reason.description).collect::<Vec<_>>().join(" "))
-            };
-            json!({"frequency_hz":frequency,"left_index":left_index,"right_index":right_index,"difference_ri":difference,
-                "status":status,"reason":detail,"reasons":point_reasons.iter().map(|reason| reason.code).collect::<Vec<_>>()})
+            point
         }).collect();
-        Ok(json!({"frequency_policy":"exact_only","channel":{"row":row,"column":column},"right_port_order":order,
-            "parameter_kind":self.parameter_kind,"unit":self.unit,"difference_definition":"right_minus_left","points":points,
-            "offset":query.offset,"total":total,"next_offset":(end < total).then_some(end),"physics_validated":false,
-            "math_comparability":{"status":if reasons.is_empty() {"sample_dependent"} else {"not_comparable"},
-                "reasons":reasons.iter().map(|reason| reason.code).collect::<Vec<_>>()},
-            "physical_comparability":{"status":"not_established","reasons":["independent_physical_evidence_not_assessed"]}}))
+        let mut result = json!({"frequency_policy":"exact_only","channel":{"row":row,"column":column},"right_port_order":order,
+            "parameter_kind":self.parameter_kind,"unit":self.unit,"points":points,"offset":query.offset,"total":total,
+            "next_offset":(end < total).then_some(end),"physics_validated":false});
+        if profile == ComparisonProfile::PinnedResult
+        {
+            result["difference_definition"] = json!("right_minus_left");
+            result["math_comparability"] = json!({"status":if reasons.is_empty() {"sample_dependent"} else {"not_comparable"},
+                "reasons":reasons.iter().map(|reason| reason.code).collect::<Vec<_>>()});
+            result["physical_comparability"] = json!({"status":"not_established","reasons":["independent_physical_evidence_not_assessed"]});
+        }
+        Ok(result)
     }
 
     /// @brief 복소 비교에서 승인한 오른쪽 대응만 화면의 두 번째 원본 값에 사용한다.
@@ -132,7 +168,7 @@ impl NetworkPage
     }
 
     fn compare_sample(&self, right: &Self, [left_index, right_index]: [usize; 2], query: &ComplexComparison,
-        reasons: &mut Vec<Reason>) -> Option<Pair>
+        profile: ComparisonProfile, reasons: &mut Vec<Reason>) -> Option<Pair>
     {
         let order = &query.right_port_order;
         let [row, column] = query.channel;
@@ -142,14 +178,19 @@ impl NetworkPage
         match known_references
         {
             None => reasons.push(Reason {code:"z0_unknown_or_mismatch",description:"기준 임피던스가 미정이거나 다릅니다."}),
-            Some((left, _)) => check(reasons, left[left_index].iter().flatten().any(|[real, imag]| *real <= 0.0 || *imag != 0.0),
+            Some((left, _)) => check(reasons, profile == ComparisonProfile::PinnedResult
+                && left[left_index].iter().flatten().any(|[real, imag]| *real <= 0.0 || *imag != 0.0),
                 "real_positive_z0_required", "양의 실수 기준 임피던스가 필요합니다."),
         }
         let values = self.value(left_index, row, column).zip(right.value(right_index, order[row], order[column]));
         check(reasons, values.is_none(), "masked_sample", "한쪽 표본이 유효하지 않습니다.");
         if reasons.is_empty() && let Some(([left_real, left_imag], [right_real, right_imag])) = values
         {
-            let difference = [right_real - left_real, right_imag - left_imag];
+            let difference = match profile
+            {
+                ComparisonProfile::PinnedResult => [right_real-left_real,right_imag-left_imag],
+                ComparisonProfile::NetworkLibrary => [left_real-right_real,left_imag-right_imag],
+            };
             if difference.iter().all(|component| component.is_finite())
             {
                 return Some(difference);

@@ -11,6 +11,7 @@ mod circuit;
 mod transform;
 mod transform_review;
 mod quantity;
+mod compare;
 
 use super::*;
 use crate::project::network_page::NetworkPage;
