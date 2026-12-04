@@ -45,6 +45,7 @@
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
 #include <nlohmann/json.hpp>
+#include "assembly.h"
 
 #include <algorithm>
 #include <array>
@@ -648,8 +649,13 @@ int run(int argc, Char* argv[])
 {
     try
     {
-        require(argc == 3, "사용법 tracewave-cad-worker <요청 JSON> <빈 출력 폴더>");
         Message::DefaultMessenger()->ChangePrinters().Clear();
+        if (argc == 4 && fs::path(argv[1]) == "assemble")
+        {
+            assemble_step(fs::path(argv[2]), fs::path(argv[3]));
+            return 0;
+        }
+        require(argc == 3, "사용법 tracewave-cad-worker [assemble] <요청 JSON> <빈 출력 폴더>");
         return execute(fs::path(argv[1]), fs::path(argv[2]));
     }
     catch (const Standard_Failure& error)

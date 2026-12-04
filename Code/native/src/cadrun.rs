@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
+const ASSEMBLY_LIMIT: u64 = 128 * 1024 * 1024;
 const CAD_LIMIT: Duration = Duration::from_secs(120);
 
 impl Project
@@ -40,7 +41,7 @@ impl Project
         let output = stage.path().join("output");
         fs::write(&input_path, &raw)?;
         fs::create_dir(&output)?;
-        run_worker(&executable, &input_path, &output, stage.path())?;
+        run_worker(&executable, &[], &input_path, &output, stage.path())?;
         if worker_hash != sha256(&read_limited(&executable, FILE_LIMIT)?)
         {
             return Err(Error::Integrity("실행 중 CAD 작업자 파일이 바뀌었습니다."));
@@ -100,11 +101,110 @@ impl Project
         fs::rename(output, &path)?;
         Ok(path.join("manifest.json"))
     }
+
+    /// @brief 지정한 외부 부품의 원본과 중첩 조립 STEP을 현재 저장 개정에 함께 게시한다.
+    pub fn assemble_cad(&self, executable: &Path, request: &Path) -> Result<PathBuf>
+    {
+        let executable = executable.canonicalize()?;
+        let worker_hash = sha256(&read_limited(&executable, FILE_LIMIT)?);
+        let request = request.canonicalize()?;
+        let base = request.parent().ok_or(Error::Schema("조립 요청에 상위 폴더가 필요합니다."))?;
+        let source_bytes = read_limited(&request, 1024 * 1024)?;
+        let mut input: Value = serde_json::from_slice(&source_bytes)?;
+        if input["schema"] != "tracewave.cad-assembly/0.1"
+        {
+            return Err(Error::Version("지원하지 않는 조립 요청 형식입니다."));
+        }
+        let parts = input["parts"].as_array_mut().filter(|items| (1..128).contains(&items.len()))
+            .ok_or(Error::Resource("조립에 외부 부품 한 개 이상이 필요합니다."))?;
+        let revision = self.saved_revision();
+        let source_hash = canonical_hash(&self.read_revision(revision)?)?;
+        let stage = tempfile::tempdir_in(&self.root)?;
+        let originals = stage.path().join("originals");
+        fs::create_dir(&originals)?;
+        let mut references = Vec::with_capacity(parts.len());
+        let mut remaining = ASSEMBLY_LIMIT;
+        for (index, part) in parts.iter_mut().enumerate()
+        {
+            let uri = part["uri"].as_str().ok_or(Error::Schema("외부 STEP의 상대 경로가 필요합니다."))?;
+            let path = assembly_part(base, uri)?;
+            let bytes = read_limited(&path, FILE_LIMIT.min(remaining))?;
+            if bytes.is_empty()
+            {
+                return Err(Error::Schema("외부 STEP 부품이 비었습니다."));
+            }
+            remaining -= bytes.len() as u64;
+            let copied = format!("originals/{index}.step");
+            fs::write(stage.path().join(&copied), &bytes)?;
+            references.push(json!({
+                "id":part["id"],"source_uri":uri,"uri":copied,"bytes":bytes.len(),"sha256":sha256(&bytes),
+            }));
+            part["uri"] = json!(copied);
+        }
+        let input_path = stage.path().join("input.json");
+        let projected = canonical_bytes(&input)?;
+        fs::write(&input_path, &projected)?;
+        let output = stage.path().join("output");
+        fs::create_dir(&output)?;
+        run_worker(&executable, &["assemble"], &input_path, &output, stage.path())?;
+        if worker_hash != sha256(&read_limited(&executable, FILE_LIMIT)?)
+        {
+            return Err(Error::Integrity("실행 중 CAD 작업자 파일이 바뀌었습니다."));
+        }
+        let step = read_limited(&output.join("assembly.step"), FILE_LIMIT)?;
+        let validation = read_limited(&output.join("assembly-validation.json"), 4 * 1024 * 1024)?;
+        let checked: Value = serde_json::from_slice(&validation)?;
+        if !step_ap242(&step) || checked["status"] != "passed_same_kernel"
+            || checked["placement_count"].as_u64().is_none_or(|count| count == 0)
+        {
+            return Err(Error::Integrity("조립 STEP 또는 재수신 검증 자료가 유효하지 않습니다."));
+        }
+        for (index, reference) in references.iter().enumerate()
+        {
+            let bytes = read_limited(&originals.join(format!("{index}.step")), FILE_LIMIT)?;
+            if reference["sha256"].as_str() != Some(&sha256(&bytes))
+            {
+                return Err(Error::Integrity("작업 중 외부 STEP 사본이 바뀌었습니다."));
+            }
+        }
+        let run = Uuid::new_v4();
+        let path = self.root.join("projects").join(self.id().to_string()).join("artifacts").join(run.to_string());
+        let files = [("request.json", &source_bytes), ("input.json", &projected),
+            ("assembly.step", &step), ("assembly-validation.json", &validation)];
+        let files: Vec<_> = files.into_iter().map(|(name, bytes)| json!({
+            "uri":name,"bytes":bytes.len(),"sha256":sha256(bytes),
+        })).collect();
+        fs::write(output.join("request.json"), source_bytes)?;
+        fs::rename(input_path, output.join("input.json"))?;
+        fs::rename(originals, output.join("originals"))?;
+        fs::write(output.join("manifest.json"), canonical_bytes(&json!({
+            "schema":"tracewave.cad-assembly-result/0.1","status":"generated_unverified","run_id":run,
+            "project_id":self.id(),"revision_id":revision,"source_hash":source_hash,"worker_sha256":worker_hash,
+            "original_parts":references,"artifacts":files,
+        }))?)?;
+        fs::create_dir_all(path.parent().expect("조립 게시 경로에 상위 폴더가 필요합니다."))?;
+        fs::rename(output, &path)?;
+        Ok(path.join("manifest.json"))
+    }
 }
 
-fn run_worker(executable: &Path, input: &Path, output: &Path, root: &Path) -> Result<()>
+fn assembly_part(base: &Path, uri: &str) -> Result<PathBuf>
 {
-    let mut child = Command::new(executable).arg(input).arg(output).current_dir(root)
+    if uri.contains(['\\', ':', '\0']) || uri.split('/').any(|segment| matches!(segment, "" | "." | ".."))
+    {
+        return Err(Error::Schema("부품의 작업 폴더 내부 상대 경로가 필요합니다."));
+    }
+    let path = base.join(uri).canonicalize()?;
+    if !path.starts_with(base) || !path.is_file()
+    {
+        return Err(Error::Schema("부품은 작업 폴더 내부의 STEP 파일이어야 합니다."));
+    }
+    Ok(path)
+}
+
+fn run_worker(executable: &Path, arguments: &[&str], input: &Path, output: &Path, root: &Path) -> Result<()>
+{
+    let mut child = Command::new(executable).args(arguments).arg(input).arg(output).current_dir(root)
         .stdin(Stdio::null()).stdout(Stdio::null())
         .stderr(File::create(root.join("stderr.log"))?).spawn()?;
     let started = Instant::now();

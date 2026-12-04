@@ -13,6 +13,79 @@ fn fixture() -> Value
     serde_json::from_slice(FIXTURE).unwrap()
 }
 
+#[test]
+#[ignore = "OCCT 작업자 실행 파일이 필요합니다."]
+fn native_occt_nested_assembly()
+{
+    let worker = std::env::var_os("TRACEWAVE_CAD_WORKER").unwrap();
+    let temporary = tempfile::tempdir().unwrap();
+    let folder = temporary.path().join("외부 원본");
+    let mut document = fixture();
+    let length = |value_si| serde_json::json!({
+        "value_si":value_si,"dimension":"length","display_unit":"mm","status":"user_entered","source_refs":[],
+    });
+    document["stackup"][0]["thickness"] = length(0.000035);
+    document["stackup"][0]["z_min"] = length(0.0);
+    let project = Project::create(&folder, &document).unwrap();
+    let manifest = project.build_cad(Path::new(&worker)).unwrap();
+    let external = temporary.path().join("외부 부품.step");
+    fs::copy(manifest.with_file_name("model.step"), &external).unwrap();
+    let original = fs::read(&external).unwrap();
+    let request = temporary.path().join("배치 요청.json");
+    let mut specification = serde_json::json!({
+        "schema":"tracewave.cad-assembly/0.1", "root_id":"root",
+        "parts":[{"id":"part","name":"공유 부품","uri":"외부 부품.step"}],
+        "assemblies":[
+            {"id":"sub","name":"하위 조립","components":[
+                {"name":"왼쪽","definition_id":"part","translation_mm":[0,0,0]},
+                {"name":"오른쪽","definition_id":"part","translation_mm":[20,0,0]}
+            ]},
+            {"id":"root","name":"상위 조립","components":[
+                {"name":"브래킷","definition_id":"sub","translation_mm":[0,8,2]}
+            ]}
+        ]
+    });
+    let request_bytes = canonical_bytes(&specification).unwrap();
+    fs::write(&request, &request_bytes).unwrap();
+    let published = project.assemble_cad(Path::new(&worker), &request).unwrap();
+    let sealed = fs::read(&published).unwrap();
+    let assembly = read_json(&published);
+    assert_eq!(assembly["status"], "generated_unverified");
+    assert_eq!(assembly["project_id"], serde_json::json!(project.id()));
+    assert_eq!(assembly["revision_id"], serde_json::json!(project.saved_revision()));
+    assert_eq!(assembly["source_hash"], canonical_hash(&document).unwrap());
+    assert_eq!(assembly["original_parts"][0]["source_uri"], "외부 부품.step");
+    let output = published.parent().unwrap();
+    assert_eq!(fs::read(output.join("request.json")).unwrap(), request_bytes);
+    assert_eq!(fs::read(output.join("originals/0.step")).unwrap(), original);
+    let validation = read_json(&output.join("assembly-validation.json"));
+    assert_eq!(validation["status"], "passed_same_kernel");
+    assert_eq!(validation["shared_definition_count"], 1);
+    assert_eq!(validation["placement_count"], 2);
+    let placements = validation["placements"].as_array().unwrap();
+    assert_eq!(placements[0]["path"], "상위 조립/브래킷/오른쪽");
+    assert_eq!(placements[1]["path"], "상위 조립/브래킷/왼쪽");
+    assert_eq!(placements[0]["translation_mm"], serde_json::json!([20.0,8.0,2.0]));
+    assert_eq!(placements[1]["translation_mm"], serde_json::json!([0.0,8.0,2.0]));
+    for placement in placements
+    {
+        assert_eq!(placement["definition"], "공유 부품");
+        assert_eq!(placement["solid_count"], 1);
+        assert!(placement["volume_mm3"].as_f64().is_some_and(|volume| volume > 0.));
+    }
+    assert_eq!(fs::read(&external).unwrap(), original);
+    specification["parts"][0]["uri"] = serde_json::json!("../외부 부품.step");
+    fs::write(&request, canonical_bytes(&specification).unwrap()).unwrap();
+    assert!(matches!(project.assemble_cad(Path::new(&worker), &request), Err(Error::Schema(_))));
+    specification["parts"][0]["uri"] = serde_json::json!("외부 부품.step");
+    specification["root_id"] = serde_json::json!("sub");
+    fs::write(&request, canonical_bytes(&specification).unwrap()).unwrap();
+    assert!(matches!(project.assemble_cad(Path::new(&worker), &request), Err(Error::Geometry(_))));
+    assert_eq!(fs::read_dir(output.parent().unwrap()).unwrap().count(), 2);
+    assert_eq!(fs::read(&published).unwrap(), sealed);
+    println!("{validation}");
+}
+
 fn test_move(project: &Project) -> MoveRequest
 {
     MoveRequest {

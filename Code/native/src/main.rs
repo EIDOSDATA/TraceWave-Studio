@@ -8,6 +8,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     let arguments: Vec<_> = env::args_os().skip(1).collect();
     if let [command, path, executable, input] = arguments.as_slice()
     {
+        if command == "assemble"
+        {
+            let project = Project::open(Path::new(path))?;
+            let manifest = project.assemble_cad(Path::new(executable), Path::new(input))?;
+            println!("{}", manifest.display());
+            return Ok(());
+        }
         if command == "solve"
         {
             let project = Project::open(Path::new(path))?;
@@ -29,7 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     }
     let [command, path] = arguments.as_slice() else
     {
-        return Err("사용법 tracewave-core <inspect|serve|mcp> <프로젝트 폴더>".into());
+        return Err("사용법 tracewave-core <inspect|serve|mcp|cad|assemble|solve> <프로젝트 폴더> [작업자] [입력]".into());
     };
     let project = Project::open(Path::new(path))?;
     if command == "inspect"

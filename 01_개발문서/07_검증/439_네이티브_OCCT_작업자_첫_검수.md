@@ -21,4 +21,12 @@ cargo run --locked --manifest-path Code/native/Cargo.toml -- cad $project $worke
 
 같은 장비에서 외부 두 도체층과 유전체, 원형·사각 패드, 관통 비아를 지정한 별도 프로젝트를 만들었다. 완성 홀 0.6 mm, 도금 0.05 mm, 공구 지름 0.7 mm와 적층 두께 1.07 mm로 절삭과 중공 도금을 생성했다. 도금 고체의 부피는 독립 중공 원통 산술과 같은 `0.109248884529 mm³`였다. STEP AP242 재수신 후 비아와 두 패드 사이의 B-rep 최소 거리는 각각 0 mm였고, 기판을 절삭한 몸체에도 비아 원본 ID가 남았다. 공구 지름을 0.9 mm로 바꾼 사본은 작업자가 거절했다.
 
-위와 같은 도구 체인에서 `cargo test --locked --manifest-path Code/native/Cargo.toml native_occt -- --ignored --nocapture`의 네이티브 작업자 시험 두 건이 통과했다. 기판의 별도 절삭 프로파일, 외부 STEP 부품과 중첩 공유 조립체, 공개 작업자의 취소·복구를 이어간다. [이식 계획](../09_개발계획/07_현행버전_완료후_리팩토링.md)
+## 외부 STEP 부품의 중첩 공유 조립체
+
+한글 상대 경로의 STEP 부품 한 개를 Rust 코어가 해시와 함께 복사한 뒤 OCCT XDE 작업자에 전달했다. C++ 작업자는 동일한 부품 정의를 두 인스턴스에서 참조하는 하위 조립체를 상위 조립체에 배치하고 AP242로 저장했다. STEP의 배치 관계에 기록한 이름을 재수신 후 인스턴스에 다시 결합했다. [OCCT 7.9.3 STEP 이름 읽기 소스](https://github.com/Open-Cascade-SAS/OCCT/blob/V7_9_3/src/STEPCAFControl/STEPCAFControl_Reader.cxx#L1408-L1487)
+
+- 실제 재수신 결과는 한글 경로 `상위 조립/브래킷/오른쪽` 및 `상위 조립/브래킷/왼쪽`, 각각 (20, 8, 2) mm 및 (0, 8, 2) mm였다. 각 인스턴스는 고체 한 개, 부피 약 0.164372233930 mm³였고 두 인스턴스가 같은 XDE 부품 정의를 가리켰다.
+- 요청 원본과 외부 부품의 바이트가 게시 사본에 그대로 남았다. 프로젝트 ID, 저장 개정, 원본 해시, 작업자 해시와 검증 파일의 해시를 게시했다. 폴더 밖 부품 참조와 잘못된 최상위 정의 요청은 오류를 반환했고 이전 게시 파일이 유지됐다.
+- 공개 RC10 CAD 대조, 관통 비아, 중첩 조립을 포함해 `cargo test --locked --manifest-path Code/native/Cargo.toml native_occt -- --ignored --nocapture`의 실제 작업자 시험 세 건이 통과했다. Rust CLI의 조립 호출은 `cargo run --locked --manifest-path Code/native/Cargo.toml -- assemble $project $worker $request`를 사용한다.
+
+이어갈 항목은 기판 절삭 프로파일, 저장 문서에서 직접 얻는 외부 배치와 회전, 타 CAD 제품의 재수신, 공개 CAD 작업의 취소·복구다. [이식 계획](../09_개발계획/07_현행버전_완료후_리팩토링.md)

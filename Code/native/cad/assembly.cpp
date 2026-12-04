@@ -1,0 +1,351 @@
+/**
+ * @file assembly.cpp
+ * @brief 외부 STEP의 공유 정의를 유지한 중첩 조립체를 검증한다.
+ */
+
+#include "assembly.h"
+
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <Interface_Static.hxx>
+#include <STEPCAFControl_Reader.hxx>
+#include <STEPCAFControl_Writer.hxx>
+#include <STEPConstruct_ExternRefs.hxx>
+#include <STEPConstruct_Tool.hxx>
+#include <STEPControl_Controller.hxx>
+#include <StepBasic_ProductDefinitionRelationship.hxx>
+#include <StepData_StepModel.hxx>
+#include <StepRepr_NextAssemblyUsageOccurrence.hxx>
+#include <StepRepr_ProductDefinitionShape.hxx>
+#include <StepShape_ContextDependentShapeRepresentation.hxx>
+#include <TCollection_ExtendedString.hxx>
+#include <TCollection_AsciiString.hxx>
+#include <TCollection_HAsciiString.hxx>
+#include <TDF_Tool.hxx>
+#include <TDataStd_Name.hxx>
+#include <TDocStd_Document.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TransferBRep.hxx>
+#include <TransferBRep_ShapeMapper.hxx>
+#include <Transfer_FinderProcess.hxx>
+#include <XCAFApp_Application.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
+#include <XSControl_TransferWriter.hxx>
+#include <XSControl_WorkSession.hxx>
+#include <gp_Trsf.hxx>
+#include <nlohmann/json.hpp>
+
+#include <array>
+#include <cmath>
+#include <fstream>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace
+{
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+constexpr double tolerance_mm = 1e-6;
+
+void check(bool condition, const char* message)
+{
+    if (!condition)
+    {
+        throw std::runtime_error(message);
+    }
+}
+
+std::string name(const Json& value)
+{
+    const auto text = value.get<std::string>();
+    check(!text.empty() && text.size() <= 256 && text.find('/') == std::string::npos
+        && text.find('\0') == std::string::npos, "조립 이름의 길이나 경로 구분 문자가 유효하지 않습니다.");
+    return text;
+}
+
+void assign_name(const TDF_Label& label, const std::string& text)
+{
+    TDataStd_Name::Set(label, TCollection_ExtendedString(text.c_str(), true));
+}
+
+std::string name(const TDF_Label& label)
+{
+    Handle(TDataStd_Name) attribute;
+    check(label.FindAttribute(TDataStd_Name::GetID(), attribute), "재수신한 조립 이름이 없습니다.");
+    const auto& text = attribute->Get();
+    std::vector<char> buffer(static_cast<std::size_t>(text.LengthOfCString()) + 1);
+    char* utf8 = buffer.data();
+    text.ToUTF8CString(utf8);
+    return buffer.data();
+}
+
+fs::path within(const fs::path& root, const std::string& uri)
+{
+    const auto relative = fs::path(std::u8string(uri.begin(), uri.end()));
+    check(!relative.empty() && !relative.has_root_path(), "외부 STEP은 요청 기준의 상대 경로여야 합니다.");
+    for (const auto& part : relative)
+    {
+        check(part != "." && part != "..", "외부 STEP에 상위 경로를 사용할 수 없습니다.");
+    }
+    const auto resolved = fs::canonical(root / relative);
+    const auto inside = resolved.lexically_relative(root);
+    check(!inside.empty() && !inside.has_root_path() && *inside.begin() != "..",
+        "외부 STEP이 선언한 작업 폴더 밖에 있습니다.");
+    check(fs::is_regular_file(resolved) && fs::file_size(resolved) <= 64 * 1024 * 1024,
+        "외부 STEP 크기가 한도를 초과했습니다.");
+    return resolved;
+}
+
+TopLoc_Location placement(const Json& value)
+{
+    auto xyz = value.get<std::array<double, 3>>();
+    for (const double coordinate : xyz)
+    {
+        check(std::isfinite(coordinate) && std::abs(coordinate) <= 1e6, "유한한 mm 배치가 필요합니다.");
+    }
+    gp_Trsf transform;
+    transform.SetTranslation(gp_Vec(xyz[0], xyz[1], xyz[2]));
+    return TopLoc_Location(transform);
+}
+
+TDF_Label root_label(const Handle(XCAFDoc_ShapeTool)& tool)
+{
+    TDF_LabelSequence roots;
+    tool->GetFreeShapes(roots);
+    check(roots.Length() == 1, "STEP에 독립 최상위 정의 한 개가 필요합니다.");
+    return roots.First();
+}
+
+TDF_Label import_shape(const fs::path& path, const Handle(XCAFApp_Application)& application,
+    const Handle(XCAFDoc_ShapeTool)& tool, const std::string& label)
+{
+    std::ifstream source(path, std::ios::binary);
+    STEPCAFControl_Reader reader;
+    Handle(TDocStd_Document) document;
+    application->NewDocument("MDTV-XCAF", document);
+    check(source.good() && reader.ReadStream("외부 STEP", source) == IFSelect_RetDone, "외부 STEP을 읽을 수 없습니다.");
+    STEPConstruct_ExternRefs references(reader.Reader().WS());
+    references.LoadExternRefs();
+    check(references.NbExternRefs() == 0 && reader.Transfer(document), "자체 완결된 외부 STEP이 필요합니다.");
+    const auto root = root_label(XCAFDoc_DocumentTool::ShapeTool(document->Main()));
+    check(!XCAFDoc_ShapeTool::IsAssembly(root), "가져오기는 단일 부품 정의를 지원합니다.");
+    const auto result = tool->AddShape(XCAFDoc_ShapeTool::GetShape(root), false);
+    assign_name(result, label);
+    return result;
+}
+
+/** @brief XDE의 중첩 인스턴스 이름을 STEP 배치 관계에 기록한다. */
+void write_occurrence_names(const STEPCAFControl_Writer& writer,
+    const std::map<std::string, TDF_Label>& definitions)
+{
+    const auto& finder = writer.Writer().WS()->TransferWriter()->FinderProcess();
+    std::set<const Standard_Transient*> named;
+    for (const auto& [id, definition] : definitions)
+    {
+        TDF_LabelSequence components;
+        XCAFDoc_ShapeTool::GetComponents(definition, components);
+        for (int i = 1; i <= components.Length(); ++i)
+        {
+            const auto& instance = components.Value(i);
+            const auto mapper = TransferBRep::ShapeMapper(finder, XCAFDoc_ShapeTool::GetShape(instance));
+            Handle(StepShape_ContextDependentShapeRepresentation) representation;
+            check(finder->FindTypedTransient(mapper,
+                STANDARD_TYPE(StepShape_ContextDependentShapeRepresentation), representation),
+                "중첩 인스턴스의 STEP 배치 관계를 찾을 수 없습니다.");
+            const auto occurrence = representation->RepresentedProductRelation()->Definition()
+                .ProductDefinitionRelationship();
+            check(!occurrence.IsNull() && named.insert(occurrence.get()).second,
+                "인스턴스와 STEP 배치 관계가 일대일로 대응하지 않습니다.");
+            const Handle(TCollection_HAsciiString) label = new TCollection_HAsciiString(name(instance).c_str());
+            occurrence->SetName(label);
+        }
+    }
+}
+
+/** @brief STEP의 배치 관계에 기록한 UTF-8 이름으로 재수신 인스턴스를 검증한다. */
+void read_occurrence_names(const STEPCAFControl_Reader& reader, const Handle(XCAFDoc_ShapeTool)& shapes)
+{
+    const auto model = reader.Reader().StepModel();
+    const STEPConstruct_Tool tool(reader.Reader().WS());
+    std::set<std::string> labels;
+    for (int i = 1; i <= model->NbEntities(); ++i)
+    {
+        const auto occurrence = Handle(StepRepr_NextAssemblyUsageOccurrence)::DownCast(model->Value(i));
+        if (occurrence.IsNull())
+        {
+            continue;
+        }
+        const auto label = STEPCAFControl_Reader::FindInstance(occurrence, shapes, tool, reader.GetShapeLabelMap());
+        check(!label.IsNull() && XCAFDoc_ShapeTool::IsComponent(label), "STEP 배치 관계에 해당하는 인스턴스가 없습니다.");
+        TCollection_AsciiString entry;
+        TDF_Tool::Entry(label, entry);
+        check(labels.insert(entry.ToCString()).second
+            && !occurrence->Name().IsNull() && occurrence->Name()->Length() > 0,
+            "읽은 STEP 배치 관계에 유일한 인스턴스와 이름이 필요합니다.");
+        assign_name(label, occurrence->Name()->ToCString());
+    }
+}
+
+struct Leaf
+{
+    std::string definition;
+    std::string label;
+    std::array<double, 3> translation;
+    std::size_t solids;
+    double volume;
+};
+
+void inspect(const TDF_Label& label, const TopLoc_Location& location, const std::string& path,
+    std::map<std::string, Leaf>& leaves, std::size_t depth)
+{
+    check(depth <= 16 && leaves.size() < 4096, "조립 깊이 또는 배치 수 상한입니다.");
+    TDF_LabelSequence components;
+    if (XCAFDoc_ShapeTool::GetComponents(label, components))
+    {
+        for (int i = 1; i <= components.Length(); ++i)
+        {
+            const auto component = components.Value(i);
+            TDF_Label definition;
+            check(XCAFDoc_ShapeTool::GetReferredShape(component, definition), "조립 구성의 공유 정의를 찾을 수 없습니다.");
+            inspect(definition, location * XCAFDoc_ShapeTool::GetLocation(component),
+                path + "/" + name(component), leaves, depth + 1);
+        }
+        return;
+    }
+    TCollection_AsciiString entry;
+    TDF_Tool::Entry(label, entry);
+    const auto translation = location.Transformation().TranslationPart();
+    const auto shape = XCAFDoc_ShapeTool::GetShape(label);
+    std::size_t solids = 0;
+    for (TopExp_Explorer explorer(shape, TopAbs_SOLID); explorer.More(); explorer.Next())
+    {
+        ++solids;
+    }
+    GProp_GProps properties;
+    BRepGProp::VolumeProperties(shape, properties);
+    check(solids > 0 && leaves.emplace(path, Leaf{name(label), entry.ToCString(),
+        {translation.X(), translation.Y(), translation.Z()}, solids, std::abs(properties.Mass())}).second,
+        "조립에 고체가 없거나 배치 경로가 중복되었습니다.");
+}
+
+Json compare(const std::map<std::string, Leaf>& original, const std::map<std::string, Leaf>& restored)
+{
+    check(!original.empty() && original.size() == restored.size(), "STEP의 공유 배치 수가 달라졌습니다.");
+    std::map<std::string, std::string> definitions;
+    std::set<std::string> matched;
+    Json placements = Json::array();
+    for (const auto& [path, before] : original)
+    {
+        const auto it = restored.find(path);
+        if (it == restored.end())
+        {
+            std::string available;
+            for (const auto& [candidate, leaf] : restored)
+            {
+                available += "\n" + candidate;
+            }
+            throw std::runtime_error("STEP 재수신의 인스턴스 경로가 다릅니다.\n" + path + available);
+        }
+        const auto& after = it->second;
+        check(before.definition == after.definition && before.solids == after.solids
+            && std::abs(before.volume - after.volume) <= std::max(1e-18, before.volume * 1e-7),
+            "STEP 재수신의 공유 정의 이름·고체 수·부피가 다릅니다.");
+        for (std::size_t i = 0; i < before.translation.size(); ++i)
+        {
+            check(std::abs(before.translation[i] - after.translation[i]) <= tolerance_mm, "STEP 재수신 배치가 다릅니다.");
+        }
+        const auto [entry, first] = definitions.emplace(before.label, after.label);
+        check(first ? matched.insert(after.label).second : entry->second == after.label,
+            "STEP 재수신에서 서로 다른 정의가 합쳐지거나 하나의 공유 정의가 분리됐습니다.");
+        placements.push_back({{"path",path},{"definition",after.definition},{"translation_mm",after.translation},
+            {"solid_count",after.solids},{"volume_mm3",after.volume}});
+    }
+    return {{"status","passed_same_kernel"},{"shared_definition_count",definitions.size()},
+        {"placement_count",placements.size()},{"placements",placements}};
+}
+}
+
+void assemble_step(const std::filesystem::path& request, const std::filesystem::path& output)
+{
+    check(fs::file_size(request) <= 1024 * 1024 && fs::is_directory(output) && fs::is_empty(output),
+        "조립 요청 크기 또는 빈 출력 폴더 조건이 다릅니다.");
+    std::ifstream stream(request, std::ios::binary);
+    const auto input = Json::parse(stream);
+    check(input.at("schema") == "tracewave.cad-assembly/0.1", "지원하지 않는 조립 요청 형식입니다.");
+    const auto base = fs::canonical(request).parent_path();
+    auto application = XCAFApp_Application::GetApplication();
+    Handle(TDocStd_Document) document;
+    application->NewDocument("MDTV-XCAF", document);
+    const auto shapes = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+    std::map<std::string, TDF_Label> definitions;
+    const auto& parts = input.at("parts");
+    const auto& groups = input.at("assemblies");
+    check(parts.is_array() && groups.is_array() && !parts.empty() && !groups.empty()
+        && parts.size() + groups.size() <= 128, "조립 정의 수가 상한을 초과했습니다.");
+    for (const auto& part : parts)
+    {
+        const auto id = name(part.at("id"));
+        check(!definitions.contains(id), "중복한 부품 정의입니다.");
+        definitions.emplace(id, import_shape(within(base, part.at("uri").get<std::string>()),
+            application, shapes, name(part.at("name"))));
+    }
+    for (const auto& group : groups)
+    {
+        const auto id = name(group.at("id"));
+        check(!definitions.contains(id), "중복한 조립 정의입니다.");
+        const auto container = shapes->NewShape();
+        assign_name(container, name(group.at("name")));
+        const auto& components = group.at("components");
+        check(components.is_array() && !components.empty() && components.size() <= 128,
+            "유효한 조립 구성 목록이 필요합니다.");
+        std::set<std::string> siblings;
+        for (const auto& component : components)
+        {
+            const auto child = name(component.at("name"));
+            const auto target = definitions.find(name(component.at("definition_id")));
+            check(target != definitions.end() && siblings.insert(child).second, "조립 구성에 이전 정의와 고유한 이름이 필요합니다.");
+            const auto instance = shapes->AddComponent(container, target->second, placement(component.at("translation_mm")));
+            check(!instance.IsNull(), "공유 인스턴스 배치가 실패했습니다.");
+            assign_name(instance, child);
+        }
+        definitions.emplace(id, container);
+    }
+    shapes->UpdateAssemblies();
+    const auto root = root_label(shapes);
+    check(definitions.at(name(input.at("root_id"))) == root, "선언한 최상위 조립과 실제 정의가 다릅니다.");
+    std::map<std::string, Leaf> expected;
+    inspect(root, TopLoc_Location(), name(root), expected, 0);
+
+    STEPControl_Controller::Init();
+    check(Interface_Static::SetCVal("write.step.schema", "AP242DIS")
+        && Interface_Static::SetCVal("write.step.unit", "MM"), "AP242 또는 mm 설정이 실패했습니다.");
+    STEPCAFControl_Writer writer;
+    writer.SetNameMode(true);
+    check(writer.Transfer(document, STEPControl_AsIs), "공유 조립의 STEP 변환이 실패했습니다.");
+    write_occurrence_names(writer, definitions);
+    const auto step = output / "assembly.step";
+    std::ofstream destination(step, std::ios::binary);
+    check(writer.WriteStream(destination) == IFSelect_RetDone, "조립 STEP 저장이 실패했습니다.");
+    destination.close();
+    check(destination.good(), "조립 STEP 파일을 닫을 수 없습니다.");
+    std::ifstream exported(step, std::ios::binary);
+    STEPCAFControl_Reader reader;
+    reader.SetNameMode(true);
+    Handle(TDocStd_Document) restored;
+    application->NewDocument("MDTV-XCAF", restored);
+    check(reader.ReadStream("TraceWave assembly", exported) == IFSelect_RetDone
+        && reader.Transfer(restored), "조립 STEP 재수신이 실패했습니다.");
+    const auto restored_shapes = XCAFDoc_DocumentTool::ShapeTool(restored->Main());
+    read_occurrence_names(reader, restored_shapes);
+    const auto restored_root = root_label(restored_shapes);
+    std::map<std::string, Leaf> actual;
+    inspect(restored_root, TopLoc_Location(), name(restored_root), actual, 0);
+    std::ofstream verification(output / "assembly-validation.json", std::ios::binary);
+    verification << compare(expected, actual).dump();
+    verification.close();
+    check(verification.good(), "조립 검증 파일 저장이 실패했습니다.");
+}
