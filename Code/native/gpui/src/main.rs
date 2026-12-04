@@ -1,0 +1,216 @@
+//! @brief Windows GPUI 본창과 최상위 분리 메모 창을 실행한다.
+
+mod note;
+
+use gpui::{
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, SharedString, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, rgb, size,
+};
+use note::Note;
+use std::path::Path;
+use tracewave_core::Project;
+
+const MAIN_TITLE: &str = "TraceWave Studio";
+const NOTE_TITLE: &str = "TraceWave Studio · 분리 메모";
+
+struct Studio
+{
+    summary: Option<(SharedString, SharedString)>,
+    note: Entity<Note>,
+    detached_note: Entity<Note>,
+    detached: Option<WindowHandle<Detached>>,
+    open_button: FocusHandle,
+    error: Option<String>,
+}
+
+impl Studio
+{
+    /// @brief 이미 열린 분리 창의 초점을 복원하거나 새 최상위 창을 연다.
+    fn open_note(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(detached) = self.detached
+        {
+            if detached.update(cx, |view, window, cx| {
+                view.note.read(cx).focus.clone().focus(window, cx);
+                window.activate_window();
+            }).is_ok()
+            {
+                return;
+            }
+        }
+        let note = self.detached_note.clone();
+        let bounds = Bounds::centered(None, size(px(430.), px(220.)), cx);
+        match cx.open_window(window_options(NOTE_TITLE, bounds), move |window, cx| {
+            note.read(cx).focus.clone().focus(window, cx);
+            cx.new(|cx| Detached { note, close_button: cx.focus_handle().tab_index(1).tab_stop(true) })
+        })
+        {
+            Ok(window) =>
+            {
+                self.detached = Some(window);
+                self.error = None;
+            }
+            Err(error) =>
+            {
+                self.error = Some(format!("분리 창을 열 수 없습니다. {error}"));
+            }
+        }
+        cx.notify();
+    }
+}
+
+impl Render for Studio
+{
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
+    {
+        panel()
+            .when_some(self.summary.clone(), |view, (name, revision)| {
+                view.child(heading("project-name", name))
+                    .child(div().id("saved-revision").role(gpui::Role::Label)
+                        .aria_label(revision.clone()).text_color(rgb(0x486078)).child(revision))
+            })
+            .child(self.note.clone())
+            .child(button("open-note", "분리 메모 열기", &self.open_button)
+                .on_click(cx.listener(Self::open_note)))
+            .when_some(self.error.clone(), |view, error| {
+                view.child(div().id("note-error").role(gpui::Role::Alert)
+                    .aria_label(error.clone()).child(error))
+            })
+    }
+}
+
+struct Detached
+{
+    note: Entity<Note>,
+    close_button: FocusHandle,
+}
+
+impl Render for Detached
+{
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement
+    {
+        panel()
+            .child(self.note.clone())
+            .child(button("close-note", "분리 메모 닫기", &self.close_button)
+                .on_click(|_, window, _| window.remove_window()))
+    }
+}
+
+fn heading(id: &'static str, label: SharedString) -> impl IntoElement
+{
+    div().id(id)
+        .role(gpui::Role::Heading)
+        .aria_level(1)
+        .aria_label(label.clone())
+        .text_size(px(24.))
+        .child(label)
+}
+
+fn panel() -> gpui::Div
+{
+    div().size_full()
+        .bg(rgb(0xf1f5f9))
+        .text_color(rgb(0x152c40))
+        .font_family("맑은 고딕")
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(18.))
+        .p(px(24.))
+        .on_key_down(tab_navigation)
+}
+
+fn tab_navigation(event: &KeyDownEvent, window: &mut Window, cx: &mut App)
+{
+    if event.keystroke.key == "tab"
+    {
+        if event.keystroke.modifiers.shift
+        {
+            window.focus_prev(cx);
+        }
+        else
+        {
+            window.focus_next(cx);
+        }
+        cx.stop_propagation();
+    }
+}
+
+fn button(id: &'static str, label: &'static str, focus: &FocusHandle)
+    -> gpui::Stateful<gpui::Div>
+{
+    div().id(id)
+        .accessibility_id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .track_focus(focus)
+        .focus(|style| style.border_color(rgb(0xc57712)))
+        .hover(|style| style.bg(rgb(0x183957)))
+        .border_2()
+        .border_color(rgb(0x234f75))
+        .rounded(px(5.))
+        .px(px(12.))
+        .py(px(7.))
+        .bg(rgb(0x234f75))
+        .text_color(rgb(0xffffff))
+        .cursor_pointer()
+        .child(label)
+}
+
+fn window_options(title: &str, bounds: Bounds<gpui::Pixels>) -> WindowOptions
+{
+    WindowOptions {
+        titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        ..Default::default()
+    }
+}
+
+fn load_summary(path: &Path) -> tracewave_core::Result<(SharedString, SharedString)>
+{
+    let project = Project::open(path)?;
+    let saved = project.saved_revision();
+    let document = project.read_revision(saved)?;
+    let title = document["metadata"]["name"].as_str()
+        .ok_or(tracewave_core::Error::Schema("프로젝트 이름이 필요합니다."))?;
+    Ok((title.to_owned().into(), format!("저장 개정 {saved}").into()))
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>>
+{
+    let summary = std::env::args_os().nth(1).map(|path| load_summary(Path::new(&path))).transpose()?;
+    gpui_platform::application().run(move |cx| {
+        let bounds = Bounds::centered(None, size(px(620.), px(335.)), cx);
+        let main = cx.open_window(window_options(MAIN_TITLE, bounds), move |window, cx| {
+            let note = cx.new(|cx| Note::new("main-note", "작업 메모", cx));
+            note.read(cx).focus.clone().focus(window, cx);
+            let detached_note = cx.new(|cx| Note::new("detached-note", "분리 창 메모", cx));
+            cx.new(|cx| Studio {
+                summary,
+                note,
+                detached_note,
+                detached: None,
+                open_button: cx.focus_handle().tab_index(1).tab_stop(true),
+                error: None,
+            })
+        }).expect("GPUI 본창을 열 수 없습니다.");
+        cx.on_window_closed(move |cx, closed| {
+            if main.window_id() == closed
+            {
+                cx.quit();
+                return;
+            }
+            let _ = main.update(cx, |view, window, cx| {
+                if view.detached.is_some_and(|note| note.window_id() == closed)
+                {
+                    view.detached = None;
+                    view.note.read(cx).focus.clone().focus(window, cx);
+                    window.activate_window();
+                    cx.notify();
+                }
+            });
+        }).detach();
+        cx.activate(true);
+    });
+    Ok(())
+}

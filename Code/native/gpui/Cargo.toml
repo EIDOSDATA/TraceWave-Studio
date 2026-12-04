@@ -1,0 +1,15 @@
+[package]
+name = "tracewave-studio-preview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "7030decbf6a4e3f62c78a0ef3fa30aac6d5f6fe3", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "7030decbf6a4e3f62c78a0ef3fa30aac6d5f6fe3", default-features = false }
+tracewave-core = { path = ".." }
+unicode-segmentation = "1"
+
+[profile.dev]
+debug = 0

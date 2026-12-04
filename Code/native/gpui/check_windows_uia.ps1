@@ -1,0 +1,228 @@
+<#
+.SYNOPSIS
+    @brief Windows GPUI 본창과 분리 창의 UI Automation 계약을 확인한다.
+.PARAMETER Executable
+    @param Executable 빌드한 tracewave-studio-preview.exe 경로.
+.PARAMETER ProjectPath
+    @param ProjectPath 선택적으로 표시할 독립 Rust 시험 프로젝트 경로.
+.PARAMETER KoreanKeyboard
+    @param KoreanKeyboard 한국어 Microsoft IME가 선택된 세션에서 합성 키를 전송한다.
+#>
+param(
+    [Parameter(Mandatory)]
+    [string] $Executable,
+    [string] $ProjectPath,
+    [switch] $KoreanKeyboard
+)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$search = [System.Windows.Automation.TreeScope]
+$element = [System.Windows.Automation.AutomationElement]
+$patterns = [System.Windows.Automation.ControlType]
+
+function Wait-ForUi($Probe, [string] $Description)
+{
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do
+    {
+        try
+        {
+            $result = & $Probe
+            if ($result)
+            {
+                return $result
+            }
+        }
+        catch [System.Windows.Automation.ElementNotAvailableException]
+        {
+            # @brief 창 전환 중 폐기된 UIA 요소는 새 트리에서 다시 찾는다.
+        }
+        Start-Sleep -Milliseconds 100
+    } while ($timer.Elapsed.TotalSeconds -lt 8)
+    throw "$Description 확인 시간 초과"
+}
+
+function Get-Window([string] $Title, [int] $ProcessId)
+{
+    $titleCondition = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $Title)
+    $pidCondition = [System.Windows.Automation.PropertyCondition]::new($element::ProcessIdProperty, $ProcessId)
+    $condition = [System.Windows.Automation.AndCondition]::new($pidCondition, $titleCondition)
+    $element::RootElement.FindFirst($search::Children, $condition)
+}
+
+function Get-Control($Window, [string] $Id, [string] $Name, $Role)
+{
+    $condition = [System.Windows.Automation.PropertyCondition]::new($element::AutomationIdProperty, $Id)
+    $control = Wait-ForUi { $Window.FindFirst($search::Descendants, $condition) } $Id
+    if ($control.Current.Name -ne $Name -or $control.Current.ControlType -ne $Role)
+    {
+        throw "$Id 이름 또는 역할 불일치"
+    }
+    $control
+}
+
+function Read-Value($Control)
+{
+    $pattern = [System.Windows.Automation.ValuePattern]::Pattern
+    $Control.GetCurrentPattern($pattern).Current.Value
+}
+
+function Set-Value($Control, [string] $Value)
+{
+    $pattern = [System.Windows.Automation.ValuePattern]::Pattern
+    $Control.GetCurrentPattern($pattern).SetValue($Value)
+    Wait-ForUi { (Read-Value $Control) -ceq $Value } 'UIA 값 변경' | Out-Null
+}
+
+function Invoke-Button($Control)
+{
+    $pattern = [System.Windows.Automation.InvokePattern]::Pattern
+    $Control.GetCurrentPattern($pattern).Invoke()
+}
+
+function Send-Keys([string] $Keys)
+{
+    Assert-Foreground
+    [System.Windows.Forms.SendKeys]::SendWait($Keys)
+    Start-Sleep -Milliseconds 200
+}
+
+function Assert-Foreground
+{
+    [uint32] $windowProcess = 0
+    $handle = [TraceWaveKeyboardProbe]::GetForegroundWindow()
+    $thread = [TraceWaveKeyboardProbe]::GetWindowThreadProcessId($handle, [ref]$windowProcess)
+    if ($windowProcess -ne $process.Id)
+    {
+        throw '시험 앱을 활성화해야 합니다.'
+    }
+    if (([TraceWaveKeyboardProbe]::GetKeyboardLayout($thread).ToInt64() -band 0xffff) -ne 0x0412)
+    {
+        throw '시험 앱에서 한국어 Microsoft IME를 선택해야 합니다.'
+    }
+}
+
+function Test-KoreanInput($Control)
+{
+    Set-Value $Control ''
+    Send-Keys 'gksrmf'
+    if ((Read-Value $Control) -ceq 'gksrmf')
+    {
+        Set-Value $Control ''
+        Assert-Foreground
+        [TraceWaveKeyboardProbe]::ToggleHangul()
+        Start-Sleep -Milliseconds 200
+        Send-Keys 'gksrmf'
+    }
+    Wait-ForUi { (Read-Value $Control) -ceq '한글' } '두벌식 조합' | Out-Null
+    Send-Keys '{ENTER}'
+    Send-Keys 'r'
+    Wait-ForUi { (Read-Value $Control) -ceq '한글ㄱ' } '조합 확정 후 다음 낱자 입력' | Out-Null
+    Send-Keys '{BACKSPACE}'
+    Wait-ForUi { (Read-Value $Control) -ceq '한글' } 'Backspace 조합 취소' | Out-Null
+}
+
+function Test-KoreanKeyboard($MainNote, [string] $NoteTitle)
+{
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TraceWaveKeyboardProbe
+{
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetKeyboardLayout(uint threadId);
+    [DllImport("user32.dll")]
+    private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+
+    /// <summary>@brief 활성 시험 창에 한글/영문 전환 키를 보낸다.</summary>
+    public static void ToggleHangul()
+    {
+        const byte hangul = 0x15;
+        const uint keyUp = 2;
+        keybd_event(hangul, 0, 0, UIntPtr.Zero);
+        keybd_event(hangul, 0, keyUp, UIntPtr.Zero);
+    }
+}
+'@
+    $shell = New-Object -ComObject WScript.Shell
+    $null = $shell.AppActivate($process.Id)
+    Wait-ForUi { $element::FocusedElement.Current.AutomationId -eq 'main-note' } '본창 메모 초점' | Out-Null
+    Send-Keys '{TAB}'
+    Wait-ForUi { $element::FocusedElement.Current.AutomationId -eq 'open-note' } 'Tab' | Out-Null
+    Send-Keys '+{TAB}'
+    Wait-ForUi { $element::FocusedElement.Current.AutomationId -eq 'main-note' } 'Shift+Tab' | Out-Null
+
+    Test-KoreanInput $MainNote
+    Send-Keys '{TAB}{ENTER}'
+    Wait-ForUi { $element::FocusedElement.Current.AutomationId -eq 'detached-note' } 'Enter로 분리 창 열기' | Out-Null
+    $window = Get-Window $NoteTitle $process.Id
+    $control = Get-Control $window 'detached-note' '분리 창 메모' $patterns::Edit
+    Test-KoreanInput $control
+    Send-Keys '%{F4}'
+    Wait-ForUi { $element::FocusedElement.Current.AutomationId -eq 'main-note' } 'Alt+F4와 본창 초점' | Out-Null
+}
+
+$exe = (Resolve-Path -LiteralPath $Executable).Path
+$arguments = @{}
+if ($ProjectPath)
+{
+    $arguments.ArgumentList = ('"' + (Resolve-Path -LiteralPath $ProjectPath).Path + '"')
+}
+$process = Start-Process -FilePath $exe -PassThru -WindowStyle Normal @arguments
+try
+{
+    $mainTitle = 'TraceWave Studio'
+    $noteTitle = 'TraceWave Studio · 분리 메모'
+    $main = Wait-ForUi { Get-Window $mainTitle $process.Id } '본창'
+    $mainNote = Get-Control $main 'main-note' '작업 메모' $patterns::Edit
+    $open = Get-Control $main 'open-note' '분리 메모 열기' $patterns::Button
+    Set-Value $mainNote '본창 한글🙂'
+    Invoke-Button $open
+    $detached = Wait-ForUi { Get-Window $noteTitle $process.Id } '분리 창'
+    $note = Get-Control $detached 'detached-note' '분리 창 메모' $patterns::Edit
+    $close = Get-Control $detached 'close-note' '분리 메모 닫기' $patterns::Button
+    Set-Value $note '분리 한자 韓'
+    Invoke-Button $close
+    Wait-ForUi { -not (Get-Window $noteTitle $process.Id) } '분리 창 닫기' | Out-Null
+    Wait-ForUi { $element::FocusedElement.Current.AutomationId -eq 'main-note' } '본창 초점 복귀' | Out-Null
+    if ((Read-Value $mainNote) -cne '본창 한글🙂')
+    {
+        throw '분리 창을 연 뒤 본창 값이 변경됐습니다.'
+    }
+    Invoke-Button $open
+    $detached = Wait-ForUi { Get-Window $noteTitle $process.Id } '분리 창 재열기'
+    $note = Get-Control $detached 'detached-note' '분리 창 메모' $patterns::Edit
+    if ((Read-Value $note) -cne '분리 한자 韓')
+    {
+        throw '분리 창을 다시 연 뒤 메모 값이 변경됐습니다.'
+    }
+    $keyboard = '미실행'
+    if ($KoreanKeyboard)
+    {
+        $close = Get-Control $detached 'close-note' '분리 메모 닫기' $patterns::Button
+        Invoke-Button $close
+        Wait-ForUi { -not (Get-Window $noteTitle $process.Id) } '분리 창 닫기' | Out-Null
+        Test-KoreanKeyboard $mainNote $noteTitle
+        $keyboard = '합성 키 및 Microsoft 두벌식 조합·확정·취소 통과'
+    }
+    [pscustomobject]@{
+        '본창과 분리 창' = '통과'
+        'UIA 이름과 역할' = '통과'
+        'UIA 값과 동작' = '통과'
+        '본창 초점과 메모 값' = '통과'
+        '키보드' = $keyboard
+    }
+}
+finally
+{
+    if (!$process.HasExited)
+    {
+        Stop-Process -Id $process.Id
+    }
+}

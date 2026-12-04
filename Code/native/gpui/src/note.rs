@@ -1,0 +1,431 @@
+//! @brief 창별 메모의 한글 조합, 선택과 AccessKit 입력 경계를 처리한다.
+
+use gpui::{
+    AccessibleAction, App, Bounds, ClipboardItem, Context, Element, ElementInputHandler, Entity,
+    EntityInputHandler, FocusHandle, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId,
+    MouseButton, MouseDownEvent, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
+    UTF16Selection, UnderlineStyle, Window, accesskit::ActionData, div, fill, point, prelude::*,
+    px, relative, rgb, size,
+};
+use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
+
+#[derive(Default)]
+struct Text
+{
+    content: String,
+    anchor: usize,
+    caret: usize,
+    marked: Option<Range<usize>>,
+}
+
+impl Text
+{
+    fn selection(&self) -> Range<usize>
+    {
+        self.anchor.min(self.caret)..self.anchor.max(self.caret)
+    }
+
+    fn utf16(&self, byte: usize) -> usize
+    {
+        self.content[..byte].encode_utf16().count()
+    }
+
+    fn byte(&self, offset: usize) -> usize
+    {
+        let mut utf16 = 0;
+        for (byte, scalar) in self.content.char_indices()
+        {
+            utf16 += scalar.len_utf16();
+            if offset < utf16
+            {
+                return byte;
+            }
+        }
+        self.content.len()
+    }
+
+    fn to_utf16(&self, range: Range<usize>) -> Range<usize>
+    {
+        self.utf16(range.start)..self.utf16(range.end)
+    }
+
+    fn to_bytes(&self, range: Range<usize>) -> Range<usize>
+    {
+        self.byte(range.start)..self.byte(range.end.max(range.start))
+    }
+
+    /// @brief UTF-16 범위를 문서 위치로 해석하고 조합 내부 선택을 삽입점에 맞춘다.
+    fn replace(&mut self, range: Option<Range<usize>>, input: &str, composing: bool, selected: Option<Range<usize>>)
+    {
+        let range = range.map(|range| self.to_bytes(range))
+            .or_else(|| self.marked.clone())
+            .unwrap_or_else(|| self.selection());
+        let text = input.replace(['\r', '\n'], " ");
+        let end = range.start + text.len();
+        self.content.replace_range(range.clone(), &text);
+        self.marked = (composing && !text.is_empty()).then_some(range.start..end);
+        self.caret = end;
+        self.anchor = end;
+        if let Some(selected) = selected
+        {
+            let position = self.utf16(range.start);
+            let units = text.encode_utf16().count();
+            self.anchor = self.byte(position + selected.start.min(units));
+            self.caret = self.byte(position + selected.end.min(units));
+        }
+    }
+
+    fn boundary(&self, forwards: bool) -> usize
+    {
+        let indices = self.content.grapheme_indices(true);
+        if forwards
+        {
+            indices.map(|(index, _)| index).find(|index| *index > self.caret)
+                .unwrap_or(self.content.len())
+        }
+        else
+        {
+            indices.rev().map(|(index, _)| index).find(|index| *index < self.caret)
+                .unwrap_or(0)
+        }
+    }
+}
+
+/// @brief 독립 메모 입력을 그리며 현재 창의 IME와 연결한다.
+pub struct Note
+{
+    pub focus: FocusHandle,
+    id: &'static str,
+    name: &'static str,
+    text: Text,
+    layout: Option<(ShapedLine, Point<Pixels>)>,
+}
+
+impl Note
+{
+    pub fn new(id: &'static str, name: &'static str, cx: &App) -> Self
+    {
+        Self {
+            focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            id,
+            name,
+            text: Text::default(),
+            layout: None,
+        }
+    }
+
+    fn clicked(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.focus.focus(window, cx);
+        if self.text.marked.is_none()
+        {
+            if let Some((line, origin)) = &self.layout
+            {
+                let offset = line.closest_index_for_x(event.position.x - origin.x);
+                self.text.caret = offset;
+                if !event.modifiers.shift
+                {
+                    self.text.anchor = offset;
+                }
+                window.notify_text_selection_changed(&self.focus);
+            }
+        }
+        cx.notify();
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let stroke = &event.keystroke;
+        let key = stroke.key.as_str();
+        if self.text.marked.is_some()
+        {
+            // @brief 조합 중의 편집 키는 Windows IME가 처리한다.
+            return;
+        }
+        let selection = self.text.selection();
+        if stroke.modifiers.control && !stroke.modifiers.alt
+        {
+            match key
+            {
+                "a" =>
+                {
+                    self.text.anchor = 0;
+                    self.text.caret = self.text.content.len();
+                }
+                "c" | "x" =>
+                {
+                    if !selection.is_empty()
+                    {
+                        cx.write_to_clipboard(ClipboardItem::new_string(self.text.content[selection].to_owned()));
+                        if key == "x"
+                        {
+                            self.replace_text_in_range(None, "", window, cx);
+                        }
+                    }
+                }
+                "v" =>
+                {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|clipboard| clipboard.text())
+                    {
+                        self.replace_text_in_range(None, &text, window, cx);
+                    }
+                }
+                _ => return,
+            }
+        }
+        else
+        {
+            match key
+            {
+                "backspace" | "delete" =>
+                {
+                    if selection.is_empty()
+                    {
+                        self.text.anchor = self.text.boundary(key == "delete");
+                    }
+                    self.replace_text_in_range(None, "", window, cx);
+                }
+                "left" | "right" | "home" | "end" =>
+                {
+                    let next = match key
+                    {
+                        "home" => 0,
+                        "end" => self.text.content.len(),
+                        "left" if !stroke.modifiers.shift && !selection.is_empty() => selection.start,
+                        "right" if !stroke.modifiers.shift && !selection.is_empty() => selection.end,
+                        _ => self.text.boundary(key == "right"),
+                    };
+                    self.text.caret = next;
+                    if !stroke.modifiers.shift
+                    {
+                        self.text.anchor = next;
+                    }
+                }
+                _ => return,
+            }
+        }
+        window.notify_text_selection_changed(&self.focus);
+        cx.notify();
+        cx.stop_propagation();
+    }
+}
+
+impl EntityInputHandler for Note
+{
+    fn text_for_range(&mut self, range: Range<usize>, adjusted: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String>
+    {
+        let bytes = self.text.to_bytes(range);
+        *adjusted = Some(self.text.to_utf16(bytes.clone()));
+        Some(self.text.content[bytes].to_owned())
+    }
+
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection>
+    {
+        Some(UTF16Selection {
+            range: self.text.to_utf16(self.text.selection()),
+            reversed: self.text.caret < self.text.anchor,
+        })
+    }
+
+    fn set_selected_text_range(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let range = self.text.to_bytes(range);
+        self.text.anchor = range.start;
+        self.text.caret = range.end;
+        window.notify_text_selection_changed(&self.focus);
+        cx.notify();
+    }
+
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize>
+    {
+        Some(self.text.content.encode_utf16().count())
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>>
+    {
+        self.text.marked.clone().map(|range| self.text.to_utf16(range))
+    }
+
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.text.marked = None;
+        window.notify_text_input_changed(&self.focus);
+        cx.notify();
+    }
+
+    fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.text.replace(range, text, false, None);
+        window.notify_text_input_changed(&self.focus);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>,
+        window: &mut Window, cx: &mut Context<Self>,
+    )
+    {
+        self.text.replace(range, text, true, selected);
+        window.notify_text_input_changed(&self.focus);
+        cx.notify();
+    }
+
+    fn bounds_for_range(&mut self, range: Range<usize>, bounds: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>>
+    {
+        let (line, origin) = self.layout.as_ref()?;
+        if line.text.as_ref() != self.text.content
+        {
+            return None;
+        }
+        let range = self.text.to_bytes(range);
+        let x = |index| {
+            (origin.x + line.x_for_index(index)).clamp(bounds.left(), bounds.right())
+        };
+        let start = x(range.start);
+        let end = x(range.end);
+        Some(Bounds::from_corners(
+            point(start.min(end), bounds.top()),
+            point(start.max(end), bounds.bottom()),
+        ))
+    }
+
+    fn character_index_for_point(&mut self, position: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize>
+    {
+        let (line, origin) = self.layout.as_ref()?;
+        Some(self.text.utf16(line.closest_index_for_x(position.x - origin.x)))
+    }
+}
+
+impl Render for Note
+{
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
+    {
+        let entity = cx.entity();
+        div().w_full().flex().flex_col().gap(px(7.)).child(self.name)
+            .child(div().id(self.id)
+                .accessibility_id(self.id)
+                .role(gpui::Role::TextInput)
+                .aria_label(self.name)
+                .aria_value(self.text.content.clone())
+                .track_focus(&self.focus)
+                .focus(|style| style.border_color(rgb(0x24679a)))
+                .on_key_down(cx.listener(Self::key_down))
+                .on_mouse_down(MouseButton::Left, cx.listener(Self::clicked))
+                .on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {
+                    if let Some(ActionData::Value(text)) = data
+                    {
+                        entity.update(cx, |note, cx| {
+                            let end = note.text.content.encode_utf16().count();
+                            note.replace_text_in_range(Some(0..end), text, window, cx);
+                        });
+                    }
+                })
+                .w_full().p(px(10.)).border_2().border_color(rgb(0x91a7ba))
+                .rounded(px(5.)).bg(rgb(0xffffff)).overflow_hidden()
+                .text_size(px(19.)).line_height(px(27.))
+                .child(NoteElement(cx.entity())))
+    }
+}
+
+struct NoteElement(Entity<Note>);
+
+impl Element for NoteElement
+{
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId>
+    {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>>
+    {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App)
+        -> (LayoutId, Self::RequestLayoutState)
+    {
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.size.height = window.line_height().into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut Window, _: &mut App)
+    {
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App)
+    {
+        let note = self.0.read(cx);
+        let style = window.text_style();
+        let text: SharedString = note.text.content.clone().into();
+        let run = |len, underline| TextRun {
+            len, color: style.color, font: style.font(), underline,
+            background_color: None, strikethrough: None,
+        };
+        let mut runs = vec![run(text.len(), None)];
+        if let Some(marked) = &note.text.marked
+        {
+            runs = vec![
+                run(marked.start, None),
+                run(marked.len(), Some(UnderlineStyle { color: Some(style.color), thickness: px(1.), wavy: false })),
+                run(text.len() - marked.end, None),
+            ];
+            runs.retain(|run| run.len > 0);
+        }
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line = window.text_system().shape_line(text, font_size, &runs, None);
+        let caret_x = line.x_for_index(note.text.caret);
+        let shift = (caret_x - (bounds.size.width - px(2.))).max(px(0.));
+        let origin = point(bounds.left() - shift, bounds.top());
+        let focus = note.focus.clone();
+        let selection = note.text.selection();
+        if focus.is_focused(window)
+        {
+            if selection.is_empty()
+            {
+                let caret = Bounds::new(point(origin.x + caret_x, origin.y), size(px(1.5), bounds.size.height));
+                window.paint_quad(fill(caret, rgb(0x123857)));
+            }
+            else
+            {
+                let left = origin.x + line.x_for_index(selection.start);
+                let right = origin.x + line.x_for_index(selection.end);
+                let selected = Bounds::new(point(left.min(right), origin.y), size((right - left).abs(), bounds.size.height));
+                window.paint_quad(fill(selected, rgb(0xc3ddf5)));
+            }
+        }
+        let _ = line.paint(origin, window.line_height(), gpui::TextAlign::Left, None, window, cx);
+        window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
+        self.0.update(cx, |note, _| note.layout = Some((line, origin)));
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::Text;
+
+    #[test]
+    fn composition_uses_utf16_and_keeps_surrounding_text()
+    {
+        let mut text = Text::default();
+        text.replace(None, "🙂뒤", false, None);
+        text.replace(Some(2..2), "ㅎ", true, Some(1..1));
+        assert_eq!(text.content, "🙂ㅎ뒤");
+        assert_eq!(text.to_utf16(text.marked.clone().unwrap()), 2..3);
+        text.replace(None, "한", true, Some(1..1));
+        assert_eq!(text.utf16(text.caret), 3);
+        text.replace(None, "", false, None);
+        assert_eq!(text.content, "🙂뒤");
+        text.replace(Some(2..2), "한", true, Some(1..1));
+        text.replace(None, "韓", false, None);
+        assert_eq!(text.content, "🙂韓뒤");
+        assert!(text.marked.is_none());
+        assert_eq!(text.selection(), 7..7);
+    }
+}
