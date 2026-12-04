@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+mod view;
+pub(crate) use view::{RadiationPage, radiation_chart};
+
 const NAME: &str = "pcb_nf2ff";
 const PML_SEPARATION: usize = 2;
 pub(super) const SURFACE_FILES: [&str; 12] = [

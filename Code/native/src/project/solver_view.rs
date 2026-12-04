@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::inspection::decode_reflection;
-use crate::solver::NATIVE_PCB_PROFILE;
+use crate::solver::{NATIVE_PCB_PROFILE, RadiationPage, radiation_chart};
 
 struct SolverView<'a>
 {
@@ -59,6 +59,36 @@ impl Project
             "artifact_id":id,"prepared_plan_id":view.network["provenance"]["prepared_plan_id"],
             "metadata":view.metadata,"files":files,
         }))
+    }
+
+    /// @brief 기존 방사 조회 계약으로 완료한 첫 여기의 원거리장 페이지를 읽는다.
+    pub(crate) fn solver_radiation(&self, id: Uuid, page: RadiationPage) -> Result<Value>
+    {
+        let view = self.solver_view(id)?;
+        let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(view.job)?)?;
+        let recording = manifest.get("radiation_recording")
+            .ok_or(Error::MissingArtifact("완료 결과에 봉인한 NF2FF 방사 기록이 없습니다."))?;
+        let references = manifest["artifacts"].as_array().ok_or(Error::Integrity("방사 원본의 봉인 목록이 필요합니다."))?;
+        let read_raw = |name: &str| -> Result<Vec<u8>> {
+            let relative = format!("excitation-1/{name}");
+            let role = format!("raw/{relative}");
+            let artifact = view.job.artifacts.iter().find(|artifact| artifact["role"] == role)
+                .ok_or(Error::MissingArtifact("첫 여기에 해당하는 봉인한 방사 원본이 없습니다."))?;
+            let reference = references.iter().find(|reference| reference["uri"] == relative)
+                .ok_or(Error::Integrity("방사 원본의 파일 참조가 매니페스트에 없습니다."))?;
+            if artifact["bytes"] != reference["bytes"] || artifact["sha256"] != reference["sha256"]
+            {
+                return Err(Error::Integrity("방사 원본의 봉인 해시와 파일 길이가 매니페스트와 다릅니다."));
+            }
+            self.read_solver_output(id, artifact)
+        };
+        let resistance = view.network["z0_ohm"][0][0][0].as_f64()
+            .filter(|value| value.is_finite() && *value > 0. && view.network["z0_ohm"][0][0][1] == 0.)
+            .ok_or(Error::Integrity("방사 정규화에는 원래 첫 여기의 양의 실수 기준 저항이 필요합니다."))?;
+        let far = read_raw("pcb_nf2ff.h5")?;
+        let voltage = read_raw("port_ut_1")?;
+        let current = read_raw("port_it_1")?;
+        radiation_chart(id, &view.operation["snapshot"], recording, page, far, [&voltage,&current], resistance)
     }
 
     /// @brief 살아 있는 프로젝트 개정과 독립된 고정 결과의 첫 포트 표시값이다.
@@ -181,6 +211,7 @@ fn solver_media_type(uri: &str) -> &str
     {
         Some("json") => "application/json",
         Some("xml") => "application/xml",
+        Some("h5") => "application/x-hdf5",
         _ => "text/plain",
     }
 }

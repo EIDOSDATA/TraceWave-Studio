@@ -25,7 +25,7 @@ mod plans;
 mod task;
 
 pub(crate) use plans::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, make_native_plan, prepare_native_plan, solver_digest};
-pub(crate) use radiation::verify_transform;
+pub(crate) use radiation::{RadiationPage, radiation_chart, verify_transform};
 pub(crate) use task::{SolverInputs, SolverTask};
 
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
@@ -953,7 +953,12 @@ type Waveform = Vec<[f64; 2]>;
 fn waveform(path: &Path) -> Result<Waveform>
 {
     let raw = read_limited(path, RAW_LIMIT)?;
-    let text = std::str::from_utf8(&raw).map_err(|_| Error::Solver("포트 원시 파일을 해석할 수 없습니다."))?;
+    waveform_bytes(&raw)
+}
+
+fn waveform_bytes(raw: &[u8]) -> Result<Waveform>
+{
+    let text = std::str::from_utf8(raw).map_err(|_| Error::Solver("포트 원시 파일을 해석할 수 없습니다."))?;
     let mut waveform: Waveform = Vec::new();
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with(['%', '#']))
     {

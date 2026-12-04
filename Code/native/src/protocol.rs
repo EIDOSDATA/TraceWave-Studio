@@ -7,7 +7,7 @@ use crate::history::Direction;
 use crate::jobs::{CadPurpose, JobRequest, Operation};
 use crate::mesh::CAD_PROFILE;
 use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
-use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE};
+use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, RadiationPage};
 use crate::workspace::{CreationRequest, Workspace};
 use crate::{Catalog, Error, Project, canonical_bytes, canonical_hash};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -50,7 +50,7 @@ const ARCHIVE_METHODS: &[&str] = &[
     "archive.export.preview", ARCHIVE_BUILD, "archive.export.list", "archive.export.read", "archive.export.receipt",
 ];
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
-const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples"];
+const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
 const RESULT_READS: &[&str] = &["result.describe", "result.page", "result.marker", "result.smith", "result.compare", "result.conditions"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
@@ -827,6 +827,20 @@ impl Session
         {
             "solver.latest" if empty(data) => Ok(self.project().solver_latest()),
             "solver.samples" if fields(data, &["artifact_id"]) => self.project().solver_samples(identity(&data["artifact_id"])?),
+            "solver.radiation" if keys_allowed(data, &["artifact_id", "frequency_index", "theta_offset", "theta_limit"]) =>
+            {
+                let number = |field, default| data.get(field).map_or(Ok(default), |value| {
+                    value.as_u64().and_then(|number| usize::try_from(number).ok())
+                        .ok_or(Error::Resource("방사 주파수와 theta 페이지는 음이 아닌 정수여야 합니다."))
+                });
+                let page = RadiationPage {frequency:number("frequency_index", 0)?, offset:number("theta_offset", 0)?,
+                    limit:number("theta_limit", 5)?};
+                if page.frequency >= 3 || !(1..=5).contains(&page.limit)
+                {
+                    return Err(Error::Resource("방사 조회 주파수 또는 페이지 상한을 초과했습니다."));
+                }
+                self.project().solver_radiation(identity(&data["artifact_id"])?, page)
+            }
             "result.describe" if fields(data, &["source"]) =>
             {
                 result_source_input(&data["source"])?;
@@ -1227,6 +1241,7 @@ fn project_methods() -> Map<String, Value>
     methods.insert("physical.step.preview".to_owned(), json!({"status":"implemented","extension_profile":crate::physical_setup::PROFILE}));
     methods.insert("physical.setup.get".to_owned(), json!({"status":"implemented","extension_profile":crate::physical_setup::PROFILE}));
     methods.insert("result.open".to_owned(), json!({"status":"implemented","api_id":"API-016","extension_profile":NATIVE_PCB_PROFILE}));
+    methods.insert("solver.radiation".to_owned(), json!({"status":"implemented","extension_profile":"rfad.radiation-chart/0.1"}));
     for name in ["solver.latest", "solver.samples"]
     {
         methods.insert(name.to_owned(), json!({"status":"implemented","extension_profile":"rfad.solver-view/0.1"}));
