@@ -356,7 +356,7 @@ impl ResultView
             Tab::Pattern => "방사 절단면",
             Tab::Field => "필드 단면",
             Tab::Compare => "결과와 후보 비교",
-            Tab::Import => "Touchstone 가져오기",
+            Tab::Import => "복소 자료 가져오기",
         };
         let tabs = [("results-tab-network", "네트워크", Tab::Network),
             ("results-tab-smith", "Smith", Tab::Smith),

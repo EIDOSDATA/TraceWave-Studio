@@ -56,8 +56,8 @@ struct PreparedImport
     files: BTreeMap<String, Vec<u8>>,
 }
 
-/// @brief 사용자가 선택한 Touchstone 파일의 경로와 그대로 읽은 원문이다.
-pub struct SelectedTouchstone
+/// @brief 사용자가 선택한 복소 자료 파일의 경로와 그대로 읽은 원문이다.
+pub struct SelectedNetworkFile
 {
     path: PathBuf,
     name: String,
@@ -65,18 +65,26 @@ pub struct SelectedTouchstone
     sha256: String,
 }
 
-impl SelectedTouchstone
+/// @brief Touchstone 가져오기에서 확보한 복소 자료 원문이다.
+pub type SelectedTouchstone = SelectedNetworkFile;
+
+impl SelectedNetworkFile
 {
     /// @brief 읽기 전용으로 원문을 한 번 확보하고 표시할 파일 이름과 해시를 계산한다.
     pub fn open(path: PathBuf) -> Result<Self>
     {
+        Self::open_with_limit(path, MAX_IMPORT_BYTES)
+    }
+
+    fn open_with_limit(path: PathBuf, limit: usize) -> Result<Self>
+    {
         let name = path.file_name().and_then(|name| name.to_str())
-            .ok_or(Error::Schema("Touchstone 원문의 파일 이름이 필요합니다."))?.to_owned();
+            .ok_or(Error::Schema("선택할 원문의 파일 이름이 필요합니다."))?.to_owned();
         if !fs::metadata(&path)?.is_file()
         {
-            return Err(Error::Schema("Touchstone 원본 파일 하나를 선택하세요."));
+            return Err(Error::Schema("원본 파일 하나를 선택하세요."));
         }
-        let raw = read_limited(&path, MAX_IMPORT_BYTES as u64)?;
+        let raw = read_limited(&path, limit as u64)?;
         let sha256 = sha256(&raw);
         Ok(Self {path, name, raw, sha256})
     }
@@ -93,20 +101,51 @@ impl SelectedTouchstone
         (self.raw.len(), &self.sha256)
     }
 
-    fn input(&self, revision: Uuid) -> Value
+    fn input(&self, revision: Uuid, columns: Option<&SelectedCsvColumns>) -> Value
     {
+        let (format,mapping) = columns.map_or(("touchstone", &Value::Null), |mapping| ("csv", &mapping.mapping));
         json!({"expected_revision":revision,"operation":"import","parameters":{"name":self.name,"file_name":self.name,
-            "format":"touchstone","source_base64":STANDARD.encode(&self.raw),"mapping":null,"declarations":{}}})
+            "format":format,"source_base64":STANDARD.encode(&self.raw),"mapping":mapping,"declarations":{}}})
     }
 
-    fn check_original(&self) -> Result<()>
+    fn check_original(&self, changed: &'static str) -> Result<()>
     {
         if !fs::metadata(&self.path).is_ok_and(|metadata| metadata.is_file())
-            || !read_limited(&self.path, MAX_IMPORT_BYTES as u64).is_ok_and(|bytes| bytes == self.raw)
+            || !read_limited(&self.path, self.raw.len() as u64).is_ok_and(|bytes| bytes == self.raw)
         {
-            return Err(Error::Conflict("Touchstone 원문이 검토 뒤 바뀌었거나 없어졌습니다. 파일을 다시 선택하세요."));
+            return Err(Error::Conflict(changed));
         }
         Ok(())
+    }
+}
+
+/// @brief 사용자가 직접 선택한 CSV의 열 대응표와 대응표 원본이다.
+pub struct SelectedCsvColumns
+{
+    original: SelectedNetworkFile,
+    mapping: Value,
+}
+
+impl SelectedCsvColumns
+{
+    /// @brief 명시 JSON 대응표 또는 공개 교환의 조건 파일에서 대응표를 읽는다.
+    pub fn open(path: PathBuf) -> Result<Self>
+    {
+        let original = SelectedNetworkFile::open_with_limit(path, 1024 * 1024)?;
+        let bytes = original.raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&original.raw);
+        let document = crate::protocol::unique_json(bytes)?;
+        let mapping = if document["schema"] == "rfad.network-export/0.1" {document["mapping"].clone()} else {document};
+        if !mapping.is_object()
+        {
+            return Err(Error::Schema("선택한 JSON 파일에 CSV 열 대응이 없습니다."));
+        }
+        Ok(Self {original, mapping})
+    }
+
+    /// @brief 열 대응의 원래 파일 이름과 사용자가 제공한 값을 반환한다.
+    pub fn description(&self) -> (&str, &Value)
+    {
+        (self.original.name(), &self.mapping)
     }
 }
 
@@ -115,20 +154,39 @@ impl Project
     /// @brief 파일 선택 시점의 원문과 현재 개정으로 공개 검토를 재사용한다.
     pub fn preview_touchstone_file(&self, file: &SelectedTouchstone) -> Result<Value>
     {
-        self.preview_network_import(&file.input(self.head()))
+        self.preview_network_import(&file.input(self.head(),None))
     }
 
     /// @brief 검토된 Touchstone 원문을 한 명령으로 등록하고 결과의 정확한 원본 선택을 반환한다.
     pub fn apply_touchstone_review(&mut self, file: &SelectedTouchstone, review: &Value, command: Uuid) -> Result<Value>
+    {
+        self.apply_selected_network_file(file, None, review, command)
+    }
+
+    /// @brief CSV 원문과 선택한 대응표로 현재 개정의 공개 검토를 실행한다.
+    pub fn preview_csv_file(&self, file: &SelectedNetworkFile, columns: &SelectedCsvColumns) -> Result<Value>
+    {
+        self.preview_network_import(&file.input(self.head(),Some(columns)))
+    }
+
+    /// @brief CSV 원문과 대응표가 바뀌지 않았을 때 검토한 자료를 한 번 등록한다.
+    pub fn apply_csv_review(&mut self, file: &SelectedNetworkFile, columns: &SelectedCsvColumns, review: &Value,
+        command: Uuid) -> Result<Value>
+    {
+        self.apply_selected_network_file(file, Some(columns), review, command)
+    }
+
+    fn apply_selected_network_file(&mut self, file: &SelectedNetworkFile, columns: Option<&SelectedCsvColumns>,
+        review: &Value, command: Uuid) -> Result<Value>
     {
         if review["can_apply"] != true || review["project_id"] != json!(self.id())
         {
             return Err(Error::Conflict("현재 프로젝트의 검토를 먼저 완료하세요."));
         }
         let expected = serde_json::from_value(review["revision_id"].clone())?;
-        let mut input = file.input(expected);
+        let mut input = file.input(expected,columns);
         input["review_hash"] = review["review_hash"].clone();
-        let request_key = Uuid::new_v5(&command, b"tracewave-touchstone-import");
+        let request_key = Uuid::new_v5(&command, if columns.is_some() {b"tracewave-csv-import"} else {b"tracewave-touchstone-import"});
         let request_hash = canonical_hash(&json!({"method":"network.apply","input":input}))?;
         self.reject_other_response_key(request_key, &request_hash, OffsetDateTime::now_utc().unix_timestamp())?;
         let receipt = if let Some(receipt) = self.replay_or_check(request_key, command, expected, &request_hash)?
@@ -137,7 +195,19 @@ impl Project
         }
         else
         {
-            file.check_original()?;
+            let changed = if columns.is_some()
+            {
+                "CSV 원문이 검토 뒤 바뀌었거나 없어졌습니다. 원문을 다시 선택하세요."
+            }
+            else
+            {
+                "Touchstone 원문이 검토 뒤 바뀌었거나 없어졌습니다. 파일을 다시 선택하세요."
+            };
+            file.check_original(changed)?;
+            if let Some(columns) = columns
+            {
+                columns.original.check_original("CSV 열 대응이 검토 뒤 바뀌었거나 없어졌습니다. 대응표를 다시 선택하세요.")?;
+            }
             self.commit_network_import(PendingEdit {request_key,request_hash,command_id:command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:None}, &input)?
         };

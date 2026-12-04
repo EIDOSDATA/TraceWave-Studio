@@ -32,7 +32,7 @@ mod network_page;
 mod network_import;
 mod study;
 pub use network_page::{ComparisonPoint, ComplexComparison};
-pub use network_import::SelectedTouchstone;
+pub use network_import::{SelectedCsvColumns, SelectedNetworkFile, SelectedTouchstone};
 pub use result_pages::{ComparisonQuery, FieldQuery, PinnedResultQuery, PreparedResultExport};
 pub(crate) use network_import::{IMPORT_PROFILE as NETWORK_IMPORT_PROFILE, MAX_IMPORT_BYTES as MAX_NETWORK_IMPORT_BYTES, NETWORK_LIBRARY};
 pub(crate) use study::{StudyControl, StudyCreate};

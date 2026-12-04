@@ -1879,6 +1879,12 @@ fn bounded(value: &Value, depth: usize, chunk: Option<(&Value,usize)>) -> bool
 
 struct WireValue(Value);
 
+/// @brief 파일의 JSON 대응표에서도 중복 키가 앞선 입력을 덮지 못하게 한다.
+pub(crate) fn unique_json(bytes: &[u8]) -> crate::Result<Value>
+{
+    Ok(serde_json::from_slice::<WireValue>(bytes)?.0)
+}
+
 impl<'de> Deserialize<'de> for WireValue
 {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error>
