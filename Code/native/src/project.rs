@@ -60,11 +60,11 @@ struct PublicRecord
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-struct ResponseReceipt
+pub(crate) struct ResponseReceipt
 {
-    digest: String,
-    expires_at: i64,
-    response: Value,
+    pub digest: String,
+    pub expires_at: i64,
+    pub response: Value,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -737,17 +737,7 @@ impl Project
         {
             return Err(Error::Resource("작업 보존 또는 대기열 상한에 도달했습니다."));
         }
-        let mut job = Job {
-            id: Uuid::new_v4(),
-            run_id: Uuid::new_v4(),
-            accepted_at: now,
-            expires_at: now + RETENTION_SECONDS,
-            request_digest: request.digest,
-            revision: request.expected,
-            operation: request.operation,
-            events: Vec::new(),
-        };
-        job.add_event("queued", now, None);
+        let job = Job::accept(request.digest, request.expected, request.operation, now);
         let ack = job.ack();
         let mut state = self.state.clone();
         state.jobs.insert(key, job);
@@ -780,12 +770,7 @@ impl Project
         let mut state = self.state.clone();
         let job = state.jobs.values_mut().find(|job| job.id == id)
             .ok_or(Error::Schema("취소할 작업을 찾을 수 없습니다."))?;
-        if job.state() == "queued"
-        {
-            job.add_event("cancel_requested", now, Some(("reason", reason.into())));
-            job.add_event("cancelled", now, None);
-        }
-        let response = serde_json::json!({"job_id":id,"state":job.state(),"events_cursor":job.events.len()});
+        let response = job.cancel_queued(reason, now);
         if self.receipt_count() >= MAX_RECEIPTS
         {
             return Err(Error::Resource("작업 취소 영수증 보존 상한에 도달했습니다."));
@@ -855,26 +840,8 @@ impl Project
         });
         match &job.operation
         {
-            Operation::Open { summary } =>
-            {
-                if current_doc["targets"].as_array().is_some_and(|targets| !targets.is_empty())
-                {
-                    return Err(Error::Unsupported("공개 열기의 목표 상태 이식이 필요합니다."));
-                }
-                let mut data = serde_json::json!({
-                    "project_id":self.id(),"revision_id":current,"revision_hash":revision.sha256,
-                    "saved_revision":self.saved_revision(),"diagnostics":[],"target_input_statuses":[],
-                });
-                if !summary
-                {
-                    if revision.bytes > 512 * 1024
-                    {
-                        return Err(Error::Resource("큰 원본은 summary로 여십시오."));
-                    }
-                    data["document"] = current_doc;
-                }
-                Ok(data)
-            }
+            Operation::Open { summary } => self.open_document(current_doc, revision, self.saved_revision(), *summary),
+            Operation::Create { .. } => Err(Error::Integrity("생성 작업은 작업 영역의 기록자에서 실행해야 합니다.")),
             Operation::Save =>
             {
                 if current != self.head()
@@ -900,6 +867,33 @@ impl Project
                 }))
             }
         }
+    }
+
+    pub(crate) fn open_revision_result(&self, id: Uuid, saved: Uuid, summary: bool) -> Result<Value>
+    {
+        let revision = self.revision(id)?;
+        self.open_document(self.read_revision(id)?, revision, saved, summary)
+    }
+
+    fn open_document(&self, document: Value, revision: &Revision, saved: Uuid, summary: bool) -> Result<Value>
+    {
+        if !summary && revision.bytes > 512 * 1024
+        {
+            return Err(Error::Resource("큰 원본은 summary로 여십시오."));
+        }
+        if document["targets"].as_array().is_some_and(|targets| !targets.is_empty())
+        {
+            return Err(Error::Unsupported("공개 열기의 목표 상태 이식이 필요합니다."));
+        }
+        let mut result = json!({
+            "project_id":self.id(),"revision_id":revision.id,"revision_hash":revision.sha256,
+            "saved_revision":saved,"diagnostics":[],"target_input_statuses":[],
+        });
+        if !summary
+        {
+            result["document"] = document;
+        }
+        Ok(result)
     }
 
     fn publish_state(&mut self, state: State) -> Result<()>

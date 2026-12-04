@@ -1,0 +1,279 @@
+//! @brief 작업 영역의 새 프로젝트 생성, 작업 상태와 장애 복구를 관리한다.
+
+use crate::archive::{Receiver, publish_project_folder, validate_path};
+use crate::jobs::{Job, MAX_JOBS, MAX_QUEUE, Operation};
+use crate::project::{MAX_RECEIPTS, RETENTION_SECONDS, ResponseReceipt, check_cached_request, external_key,
+    read_limited, write_atomic_state};
+use crate::{Error, Project, Result, canonical_bytes};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use unicode_casefold::UnicodeCaseFold;
+use unicode_normalization::UnicodeNormalization;
+use uuid::Uuid;
+
+const STATE_FILE: &str = "workspace-jobs.json";
+const MAX_PROJECTS: usize = 32;
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+struct WorkspaceState
+{
+    jobs: BTreeMap<Uuid, Job>,
+    cancellations: BTreeMap<Uuid, ResponseReceipt>,
+}
+
+/// @brief 작업 영역 요청 키를 쓰는 빈 프로젝트 생성 작업의 입력이다.
+pub(crate) struct CreationRequest<'a>
+{
+    pub epoch: Uuid,
+    pub key: &'a str,
+    pub digest: String,
+    pub path: &'a str,
+    pub name: &'a str,
+    pub summary: bool,
+}
+
+/// @brief 원본 수신과 프로젝트 생성의 작업 영역 기록자다.
+pub(crate) struct Workspace
+{
+    pub receiver: Receiver,
+    state: WorkspaceState,
+}
+
+impl Workspace
+{
+    pub fn open(path: &Path) -> Result<Self>
+    {
+        let receiver = Receiver::open(path)?;
+        let state = match read_limited(&receiver.storage().join(STATE_FILE), 24 * 1024 * 1024)
+        {
+            Ok(raw) => serde_json::from_slice(&raw)?,
+            Err(Error::Io(error)) if error.kind() == ErrorKind::NotFound => WorkspaceState::default(),
+            Err(error) => return Err(error),
+        };
+        Ok(Self {receiver, state})
+    }
+
+    pub fn has_request(&self, key: Uuid) -> bool
+    {
+        self.receiver.has_request(key) || self.has_local_request(key)
+    }
+
+    pub fn has_local_request(&self, key: Uuid) -> bool
+    {
+        self.state.jobs.contains_key(&key) || self.state.cancellations.contains_key(&key)
+    }
+
+    pub fn has_job(&self, id: Uuid) -> bool
+    {
+        self.state.jobs.values().any(|job| job.id == id)
+    }
+
+    pub fn admit_creation(&mut self, request: CreationRequest<'_>, now: i64) -> Result<Value>
+    {
+        let key = external_key(request.epoch, request.key)?;
+        if let Some(job) = self.state.jobs.get(&key)
+        {
+            check_cached_request(job.expires_at, &job.request_digest, &request.digest, now)?;
+            return Ok(job.ack());
+        }
+        self.check_key(key, request.epoch, now)?;
+        project_slug(request.path)?;
+        if request.name.trim().is_empty() || request.name.chars().count() > 256
+            || request.name.len() > 4096 || request.name.contains('\0')
+        {
+            return Err(Error::Schema("새 프로젝트의 이름은 UTF-8 원문으로 1~256자여야 합니다."));
+        }
+        if self.state.jobs.len() >= MAX_JOBS || self.receipt_count() >= MAX_RECEIPTS
+            || self.state.jobs.values().filter(|job| job.state() == "queued").count() >= MAX_QUEUE
+        {
+            return Err(Error::Resource("프로젝트 생성 작업의 보존 또는 대기열 상한에 도달했습니다."));
+        }
+        let initial = initial_document(request.name, now)?;
+        let operation = Operation::Create {path:request.path.to_owned(), initial, summary:request.summary};
+        let job = Job::accept(request.digest, None, operation, now);
+        let reply = job.ack();
+        let mut state = self.state.clone();
+        state.jobs.insert(key, job);
+        self.persist(state)?;
+        Ok(reply)
+    }
+
+    pub fn job_status(&self, id: Uuid, cursor: usize) -> Result<Value>
+    {
+        self.state.jobs.values().find(|job| job.id == id).and_then(|job| job.status(cursor))
+            .ok_or(Error::Schema("작업 영역의 작업 또는 cursor를 찾을 수 없습니다."))
+    }
+
+    pub fn cancel_job(&mut self, epoch: Uuid, key: &str, digest: String, id: Uuid, reason: &str, now: i64) -> Result<Value>
+    {
+        let key = external_key(epoch, key)?;
+        if let Some(receipt) = self.state.cancellations.get(&key)
+        {
+            check_cached_request(receipt.expires_at, &receipt.digest, &digest, now)?;
+            return Ok(receipt.response.clone());
+        }
+        self.check_key(key, epoch, now)?;
+        if self.receipt_count() >= MAX_RECEIPTS
+        {
+            return Err(Error::Resource("작업 영역의 취소 영수증 보존 상한에 도달했습니다."));
+        }
+        let mut state = self.state.clone();
+        let job = state.jobs.values_mut().find(|job| job.id == id).ok_or(Error::Schema("취소할 생성 작업이 없습니다."))?;
+        let response = job.cancel_queued(reason, now);
+        state.cancellations.insert(key, ResponseReceipt {digest, expires_at:now + RETENTION_SECONDS, response:response.clone()});
+        self.persist(state)?;
+        Ok(response)
+    }
+
+    /// @brief 접수한 최초 원본을 그대로 생성하며 폴더 게시 뒤의 재시작도 복구한다.
+    pub fn run_pending(&mut self, now: i64) -> Result<()>
+    {
+        while let Some((key, job)) = self.state.jobs.iter()
+            .filter(|(_, job)| matches!(job.state(), "queued" | "running")).min_by_key(|(_, job)| job.accepted_at)
+        {
+            let key = *key;
+            let job = job.clone();
+            let recovering = job.state() == "running";
+            if !recovering
+            {
+                let mut state = self.state.clone();
+                state.jobs.get_mut(&key).expect("접수한 생성 작업이 필요합니다.").add_event("running", now, None);
+                self.persist(state)?;
+            }
+            let result = self.create(&job, recovering);
+            let mut state = self.state.clone();
+            let job = state.jobs.get_mut(&key).expect("접수한 생성 작업이 필요합니다.");
+            match result
+            {
+                Ok(result) => job.add_event("completed", now, Some(("operation_result", result))),
+                Err(error) => job.add_event("failed", now, Some(("error", json!({
+                    "code":error.to_string().split_whitespace().next().unwrap_or("E_DISK"),"message_ko":error.to_string(),
+                })))),
+            }
+            self.persist(state)?;
+        }
+        Ok(())
+    }
+
+    fn create(&self, job: &Job, recovering: bool) -> Result<Value>
+    {
+        let Operation::Create { path, initial, summary } = &job.operation else
+        {
+            return Err(Error::Integrity("작업 영역에 다른 종류의 작업을 등록했습니다."));
+        };
+        let slug = project_slug(path)?;
+        let revision: Uuid = serde_json::from_value(initial["revision_id"].clone())?;
+        let identity: Uuid = serde_json::from_value(initial["project_id"].clone())?;
+        if self.receiver.has_reserved_path(path)
+        {
+            return Err(Error::Conflict("복원한 프로젝트가 사용하는 경로입니다."));
+        }
+        let folder = self.receiver.project_folder()?;
+        let target = folder.join(slug);
+        match existing_alias(&folder, slug)?
+        {
+            Some(existing) if recovering && existing == target =>
+            {
+                if !fs::symlink_metadata(&existing)?.file_type().is_dir() || existing.canonicalize()? != existing
+                {
+                    return Err(Error::Conflict("재개할 경로는 원래 프로젝트 폴더여야 합니다."));
+                }
+                let project = Project::open(&existing)?;
+                if project.id() != identity || project.read_revision(revision)? != *initial
+                {
+                    return Err(Error::Conflict("이미 있는 프로젝트가 접수한 최초 원본과 다릅니다."));
+                }
+                return project.open_revision_result(revision, revision, *summary);
+            }
+            Some(_) => return Err(Error::Conflict("기존 프로젝트 경로를 덮어쓸 수 없습니다.")),
+            None => (),
+        }
+        if self.receiver.projects()?.len() >= MAX_PROJECTS
+        {
+            return Err(Error::Resource("작업 영역의 프로젝트 수가 32개에 도달했습니다."));
+        }
+        let staging = tempfile::Builder::new().prefix(".tracewave-create-").tempdir_in(folder)?;
+        let source = staging.path().join(slug);
+        let project = Project::create(&source, initial)?;
+        let result = project.open_revision_result(revision, revision, *summary)?;
+        drop(project);
+        publish_project_folder(&source, &target)?;
+        Ok(result)
+    }
+
+    fn check_key(&self, key: Uuid, epoch: Uuid, now: i64) -> Result<()>
+    {
+        if self.has_request(key) || self.receiver.projects()?.iter().any(|(_, _, project)| project.requests.contains(&key))
+        {
+            return Err(Error::Conflict("같은 작업 영역 요청 키가 다른 기능에 사용됐습니다."));
+        }
+        if !self.receiver.epoch(now).is_some_and(|active| active.id == epoch)
+        {
+            return Err(Error::IdempotencyExpired("작업 영역에서 발급한 epoch가 필요합니다."));
+        }
+        Ok(())
+    }
+
+    fn receipt_count(&self) -> usize
+    {
+        self.state.jobs.len() + self.state.cancellations.len()
+    }
+
+    fn persist(&mut self, state: WorkspaceState) -> Result<()>
+    {
+        write_atomic_state(self.receiver.storage(), STATE_FILE, &state)?;
+        self.state = state;
+        Ok(())
+    }
+}
+
+fn project_slug(path: &str) -> Result<&str>
+{
+    validate_path(path)?;
+    path.strip_prefix("projects/").filter(|name| !name.contains('/') && path.chars().count() <= 256)
+        .ok_or(Error::Schema("새 프로젝트는 projects/이름 형식의 경로가 필요합니다."))
+}
+
+fn existing_alias(folder: &Path, slug: &str) -> Result<Option<PathBuf>>
+{
+    let normalized: String = slug.nfc().case_fold().collect();
+    for entry in fs::read_dir(folder)?
+    {
+        let entry = entry?;
+        if entry.file_name().to_str().is_some_and(|name| name.nfc().case_fold().collect::<String>() == normalized)
+        {
+            return Ok(Some(entry.path()));
+        }
+    }
+    Ok(None)
+}
+
+fn initial_document(name: &str, now: i64) -> Result<Value>
+{
+    let timestamp = OffsetDateTime::from_unix_timestamp(now).ok().and_then(|time| time.format(&Rfc3339).ok())
+        .ok_or(Error::Schema("새 프로젝트의 UTC 생성 시각을 기록할 수 없습니다."))?;
+    let world = Uuid::new_v4();
+    let frame = |id: Uuid, parent: Option<Uuid>| {
+        json!({"id":id,"parent_frame_id":parent,"handedness":"right",
+            "translation_si":[0.0,0.0,0.0],"rotation":[[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]]})
+    };
+    let mut document = json!({
+        "schema_version":"rfad.project/0.6","project_id":Uuid::new_v4(),"revision_id":Uuid::new_v4(),
+        "parent_revision_ids":[],"metadata":{"name":name,"description":"","created_at":timestamp,"modified_at":timestamp},
+        "frames":{"world":frame(world,None),"board":frame(Uuid::new_v4(),Some(world))},
+        "parameters":{},"board":null,"extensions":{},
+    });
+    for key in ["geometry", "materials", "ports", "stackup", "nets", "connections", "targets", "networks", "environment",
+        "analysis_definitions", "optimization_studies", "measurement_sets", "manufacturing_profiles", "export_profiles",
+        "source_references", "assumptions", "validation_profiles"]
+    {
+        document[key] = json!([]);
+    }
+    canonical_bytes(&document)?;
+    Ok(document)
+}

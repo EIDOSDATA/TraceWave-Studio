@@ -12,6 +12,7 @@ pub(crate) const MAX_QUEUE: usize = 32;
 pub(crate) enum Operation
 {
     Open { summary: bool },
+    Create { path: String, initial: Value, summary: bool },
     Save,
     Snapshot { description: String, snapshot_id: Uuid },
 }
@@ -40,6 +41,16 @@ pub(crate) struct Job
 
 impl Job
 {
+    pub fn accept(request_digest: String, revision: Option<Uuid>, operation: Operation, now: i64) -> Self
+    {
+        let mut job = Self {
+            id:Uuid::new_v4(), run_id:Uuid::new_v4(), accepted_at:now,
+            expires_at:now + crate::project::RETENTION_SECONDS, request_digest, revision, operation, events:Vec::new(),
+        };
+        job.add_event("queued", now, None);
+        job
+    }
+
     pub fn add_event(&mut self, state: &str, now: i64, extra: Option<(&str, Value)>)
     {
         let mut event = json!({
@@ -70,5 +81,15 @@ impl Job
             "job_id":self.id, "state":self.state(), "events_cursor":self.events.len(),
             "events":events, "artifacts":[],
         }))
+    }
+
+    pub fn cancel_queued(&mut self, reason: &str, now: i64) -> Value
+    {
+        if self.state() == "queued"
+        {
+            self.add_event("cancel_requested", now, Some(("reason", reason.into())));
+            self.add_event("cancelled", now, None);
+        }
+        json!({"job_id":self.id,"state":self.state(),"events_cursor":self.events.len()})
     }
 }

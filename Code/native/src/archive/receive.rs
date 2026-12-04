@@ -129,6 +129,23 @@ impl Receiver
         self.state.receipts.contains_key(&key)
     }
 
+    pub fn storage(&self) -> &Path
+    {
+        &self.storage
+    }
+
+    pub fn project_folder(&self) -> Result<PathBuf>
+    {
+        owned_folder(&self.workspace, "projects", true)
+    }
+
+    pub fn has_reserved_path(&self, label: &str) -> bool
+    {
+        let normalized: String = label.nfc().case_fold().collect();
+        self.state.restores.values().any(|row| row["path"].as_str()
+            .is_some_and(|path| path.nfc().case_fold().collect::<String>() == normalized))
+    }
+
     /// @brief 예약 중인 경로와 임의 외부 경로를 제외한 작업 영역의 프로젝트를 확인한다.
     pub fn projects(&self) -> Result<Vec<(String, PathBuf, ProjectLocation)>>
     {

@@ -211,7 +211,7 @@ fn publish_verified_project(mut package: Verified, target: &Path) -> Result<Valu
     register_archive_state(root, package.manifest.project_id, package.manifest.revision_id, package.saved, revisions, history)?;
     let reopened = Project::open(root)?;
     drop(reopened);
-    publish_restored(root, target)?;
+    publish_project_folder(root, target)?;
     Ok(package.summary)
 }
 
@@ -413,7 +413,7 @@ fn seal(path: PathBuf, raw: &[u8]) -> Result<()>
     Ok(())
 }
 
-fn publish_restored(source: &Path, target: &Path) -> Result<()>
+pub(crate) fn publish_project_folder(source: &Path, target: &Path) -> Result<()>
 {
     #[cfg(unix)]
     fs::create_dir(target)?;
@@ -481,7 +481,7 @@ fn check_members(archive: &mut Archive) -> Result<BTreeSet<String>>
     Ok(members)
 }
 
-fn validate_path(name: &str) -> Result<()>
+pub(crate) fn validate_path(name: &str) -> Result<()>
 {
     if name.is_empty() || name.chars().count() > 640 || name.chars().any(|ch| ch < ' ' || "\\:<>\"|?*".contains(ch))
     {

@@ -1,10 +1,11 @@
 //! @brief 동일한 프로젝트 코어를 쓰는 JSON-RPC 및 MCP 접속이다.
 
 use crate::archive::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ARCHIVE_RECEIVE_MAX,
-    ARCHIVE_RECEIVE_METHODS, ARCHIVE_RECEIVE_PROFILE, ArchiveBuildRequest, ReceiveRequest, Receiver, valid_digest};
+    ARCHIVE_RECEIVE_METHODS, ARCHIVE_RECEIVE_PROFILE, ArchiveBuildRequest, ReceiveRequest, valid_digest};
 use crate::history::Direction;
 use crate::jobs::{JobRequest, Operation};
 use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
+use crate::workspace::{CreationRequest, Workspace};
 use crate::{Catalog, Error, Project, canonical_bytes, canonical_hash};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
@@ -56,7 +57,7 @@ pub struct Session
 enum Authority
 {
     Project(Project),
-    Workspace { receiver:Receiver, active:Option<Project> },
+    Workspace { workspace:Workspace, active:Option<Project> },
 }
 
 impl Session
@@ -70,7 +71,7 @@ impl Session
     /// @brief 프로젝트 수신과 복원에 사용하는 작업 영역의 표준 입출력 연결을 연다.
     pub fn new_workspace(workspace: &std::path::Path, transport: Transport) -> crate::Result<Self>
     {
-        Ok(Self { authority:Authority::Workspace { receiver:Receiver::open(workspace)?, active:None }, transport,
+        Ok(Self { authority:Authority::Workspace { workspace:Workspace::open(workspace)?, active:None }, transport,
             negotiated:false, initialized:false, catalog:Catalog::new(None) })
     }
 
@@ -140,9 +141,14 @@ impl Session
 
     fn drive_jobs(&mut self) -> io::Result<()>
     {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        if let Authority::Workspace {workspace, ..} = &mut self.authority
+        {
+            workspace.run_pending(now).map_err(io::Error::other)?;
+        }
         if let Authority::Project(project) | Authority::Workspace {active:Some(project), ..} = &mut self.authority
         {
-            project.run_pending(OffsetDateTime::now_utc().unix_timestamp()).map_err(io::Error::other)?;
+            project.run_pending(now).map_err(io::Error::other)?;
         }
         Ok(())
     }
@@ -213,19 +219,34 @@ impl Session
 
     fn rpc(&mut self, id: Value, method: &str, params: &Value, now: i64) -> Value
     {
-        if let Authority::Workspace {receiver, active} = &mut self.authority
+        if let Authority::Workspace {workspace, active} = &mut self.authority
         {
             if method == "capabilities.get" || ARCHIVE_RECEIVE_METHODS.contains(&method)
             {
-                return match receive_archive(receiver, method, params, now)
+                return domain_result(id, receive_archive(workspace, method, params, now));
+            }
+            if method == "project.open" && params["input"]["open_mode"] == "create"
+            {
+                return domain_result(id, create_workspace_project(workspace, params, now));
+            }
+            if matches!(method, "job.status" | "job.cancel")
+                && identity(&params["input"]["job_id"]).is_ok_and(|job| workspace.has_job(job))
+            {
+                let result = if method == "job.status"
                 {
-                    Ok(result) => success(id, result),
-                    Err(error) => domain_fault(id, error),
+                    status_input(params).and_then(|(job, cursor)| workspace.job_status(job, cursor))
+                }
+                else
+                {
+                    cancellation_input(params).and_then(|input| {
+                        workspace.cancel_job(input.epoch, input.key, input.digest, input.job_id, input.reason, now)
+                    })
                 };
+                return domain_result(id, result);
             }
             if method_requires_project(method)
             {
-                if let Err(error) = select_workspace_project(receiver, active, method, params, now)
+                if let Err(error) = select_workspace_project(workspace, active, method, params, now)
                 {
                     return domain_fault(id, error);
                 }
@@ -457,25 +478,9 @@ impl Session
 
     fn job_status(&self, params: &Value) -> crate::Result<Value>
     {
-        if !fields(params, &["contract_version", "context", "input"]) || !empty(&params["context"])
-        {
-            return Err(Error::Schema("작업 상태 요청의 필수 필드가 필요합니다."));
-        }
-        if params["contract_version"] != VERSION
-        {
-            return Err(Error::Version("지원하지 않는 공개 API 버전입니다."));
-        }
-        let data = &params["input"];
-        if !keys_allowed(data, &["job_id", "cursor"])
-        {
-            return Err(Error::Schema("작업 상태의 입력 필드가 올바르지 않습니다."));
-        }
-        let cursor = data.get("cursor").map_or(Ok(0), |value| {
-            value.as_u64().and_then(|value| usize::try_from(value).ok())
-                .ok_or(Error::Schema("cursor는 음수가 아닌 정수여야 합니다."))
-        })?;
+        let (job, cursor) = status_input(params)?;
         let project = self.project();
-        let mut result = project.job_status(identity(&data["job_id"])?, cursor)?;
+        let mut result = project.job_status(job, cursor)?;
         if matches!(&self.authority, Authority::Workspace {..})
         {
             let prefix = project.api_path()?;
@@ -496,20 +501,8 @@ impl Session
 
     fn cancel_job(&mut self, params: &Value, now: i64) -> crate::Result<Value>
     {
-        let (key, epoch) = mutation_identity(params)?;
-        let context = &params["context"];
-        let data = &params["input"];
-        if !empty(context) || !keys_allowed(data, &["job_id", "reason"])
-        {
-            return Err(Error::Schema("작업 취소에는 빈 컨텍스트와 작업 ID가 필요합니다."));
-        }
-        let id = identity(&data["job_id"])?;
-        let reason = data.get("reason").map_or(Ok(""), |value| {
-            value.as_str().filter(|reason| reason.chars().count() <= 1024)
-                .ok_or(Error::Schema("취소 사유는 문자열 1024자 이내여야 합니다."))
-        })?;
-        let digest = canonical_hash(&json!({"method":"job.cancel","context":context,"input":data}))?;
-        self.project_mut().cancel_job(epoch, key, digest, id, reason, now)
+        let input = cancellation_input(params)?;
+        self.project_mut().cancel_job(input.epoch, input.key, input.digest, input.job_id, input.reason, now)
     }
 
     fn catalog_query(&self, method: &str, params: &Value) -> crate::Result<Value>
@@ -679,14 +672,84 @@ fn method_requires_project(method: &str) -> bool
     method == "job.status" || is_project_mutation(method) || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
 }
 
-fn select_workspace_project(receiver: &Receiver, active: &mut Option<Project>, method: &str, params: &Value, now: i64)
+fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>
+{
+    let (key, epoch) = mutation_identity(params)?;
+    let data = &params["input"];
+    let context = &params["context"];
+    if !empty(context) || !keys_allowed(data, &["path", "name", "open_mode", "result_mode"])
+    {
+        return Err(Error::Schema("새 프로젝트 생성의 입력 형식이 다릅니다."));
+    }
+    let path = data["path"].as_str().ok_or(Error::Schema("새 프로젝트 경로가 필요합니다."))?;
+    let name = data["name"].as_str().ok_or(Error::Schema("새 프로젝트 이름이 필요합니다."))?;
+    let summary = data.get("result_mode").is_some();
+    if summary && data["result_mode"] != "summary"
+    {
+        return Err(Error::Unsupported("열기 결과 형식은 summary를 지정하거나 생략하십시오."));
+    }
+    workspace.admit_creation(CreationRequest {
+        key, epoch, path, name, summary, digest:canonical_hash(&json!({"method":"project.open","context":context,"input":data}))?,
+    }, now)
+}
+
+fn status_input(params: &Value) -> crate::Result<(Uuid, usize)>
+{
+    if !fields(params, &["contract_version", "context", "input"]) || !empty(&params["context"])
+    {
+        return Err(Error::Schema("작업 상태 요청의 필수 필드가 필요합니다."));
+    }
+    if params["contract_version"] != VERSION
+    {
+        return Err(Error::Version("지원하지 않는 공개 API 버전입니다."));
+    }
+    let data = &params["input"];
+    if !keys_allowed(data, &["job_id", "cursor"])
+    {
+        return Err(Error::Schema("작업 상태의 입력 필드가 올바르지 않습니다."));
+    }
+    let cursor = data.get("cursor").map_or(Ok(0), |value| {
+        value.as_u64().and_then(|value| usize::try_from(value).ok())
+            .ok_or(Error::Schema("cursor는 음수가 아닌 정수여야 합니다."))
+    })?;
+    Ok((identity(&data["job_id"])?, cursor))
+}
+
+struct CancellationInput<'a>
+{
+    key: &'a str,
+    epoch: Uuid,
+    job_id: Uuid,
+    reason: &'a str,
+    digest: String,
+}
+
+fn cancellation_input(params: &Value) -> crate::Result<CancellationInput<'_>>
+{
+    let (key, epoch) = mutation_identity(params)?;
+    let context = &params["context"];
+    let data = &params["input"];
+    if !empty(context) || !keys_allowed(data, &["job_id", "reason"])
+    {
+        return Err(Error::Schema("작업 취소에는 빈 컨텍스트와 작업 ID가 필요합니다."));
+    }
+    let job_id = identity(&data["job_id"])?;
+    let reason = data.get("reason").map_or(Ok(""), |value| {
+        value.as_str().filter(|reason| reason.chars().count() <= 1024)
+            .ok_or(Error::Schema("취소 사유는 문자열 1024자 이내여야 합니다."))
+    })?;
+    let digest = canonical_hash(&json!({"method":"job.cancel","context":context,"input":data}))?;
+    Ok(CancellationInput {key, epoch, job_id, reason, digest})
+}
+
+fn select_workspace_project(workspace: &Workspace, active: &mut Option<Project>, method: &str, params: &Value, now: i64)
     -> crate::Result<()>
 {
     let request_key = if is_project_mutation(method)
     {
         let (key, epoch) = mutation_identity(params)?;
         let key = external_key(epoch, key)?;
-        if receiver.has_request(key)
+        if workspace.has_request(key)
         {
             return Err(Error::Conflict("같은 요청 키를 작업 영역의 다른 기능에 사용할 수 없습니다."));
         }
@@ -696,7 +759,7 @@ fn select_workspace_project(receiver: &Receiver, active: &mut Option<Project>, m
     {
         None
     };
-    let projects = receiver.projects()?;
+    let projects = workspace.receiver.projects()?;
     let data = &params["input"];
     let selected = match method
     {
@@ -717,7 +780,7 @@ fn select_workspace_project(receiver: &Receiver, active: &mut Option<Project>, m
         }
     }.ok_or(Error::Schema("작업 영역에 등록된 프로젝트 또는 작업을 찾을 수 없습니다."))?;
     let (path, location) = (&selected.1, &selected.2);
-    let epoch = receiver.epoch(now);
+    let epoch = workspace.receiver.epoch(now);
     if let Some((key, requested_epoch)) = request_key
     {
         if projects.iter().any(|(_, _, other)| other.project_id != location.project_id && other.requests.contains(&key))
@@ -762,7 +825,7 @@ fn project_methods() -> Map<String, Value>
     methods
 }
 
-fn receive_archive(receiver: &mut Receiver, method: &str, params: &Value, now: i64) -> crate::Result<Value>
+fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now: i64) -> crate::Result<Value>
 {
     if !empty(&params["context"])
     {
@@ -777,11 +840,12 @@ fn receive_archive(receiver: &mut Receiver, method: &str, params: &Value, now: i
             return Err(Error::Schema("수신 ZIP의 전송 ID, ZIP 해시 및 검토 해시가 필요합니다."));
         }
         let digest = external_key(epoch, key)?;
-        if receiver.projects()?.iter().any(|(_, _, project)| project.requests.contains(&digest))
+        if workspace.has_local_request(digest)
+            || workspace.receiver.projects()?.iter().any(|(_, _, project)| project.requests.contains(&digest))
         {
             return Err(Error::Conflict("같은 요청 키를 작업 영역의 다른 프로젝트 기능에 사용할 수 없습니다."));
         }
-        return receiver.restore(ReceiveRequest {
+        return workspace.receiver.restore(ReceiveRequest {
             upload_id:identity(&data["upload_id"])?, archive_sha256:archive_digest(&data["archive_sha256"])?,
             review_hash:archive_digest(&data["review_hash"])?, epoch, key,
             digest:canonical_hash(&json!({"method":method,"context":{},"input":data}))?,
@@ -796,6 +860,7 @@ fn receive_archive(receiver: &mut Receiver, method: &str, params: &Value, now: i
     {
         return Err(Error::Version("지원하지 않는 보존 ZIP 수신 API 버전입니다."));
     }
+    let receiver = &mut workspace.receiver;
     match method
     {
         "capabilities.get" if empty(data) =>
@@ -810,7 +875,7 @@ fn receive_archive(receiver: &mut Receiver, method: &str, params: &Value, now: i
                 "profile":ARCHIVE_RECEIVE_PROFILE,"methods":methods,
                 "archive_receive_profile":{"profile":ARCHIVE_RECEIVE_PROFILE,"zip_bytes":ARCHIVE_RECEIVE_MAX,
                     "chunk_bytes":ARCHIVE_CHUNK_BYTES,"preview_required":true,"execution_on_restore":false},
-                "project_profile":{"open_modes":["open","recover"],"open_result_modes":["summary"],
+                "project_profile":{"open_modes":["create","open","recover"],"open_result_modes":["summary"],
                     "canvas_operations":["translate"],"mutating_batch":false,"mutating_notification":false},
                 "idempotency_policy":{"status":"implemented","mutations_enabled":true,"request_key_epoch":epoch.id,
                     "epoch_expires_at":epoch.expires_at,"receipt_retention_seconds":RETENTION_SECONDS,
@@ -936,6 +1001,15 @@ fn length(value: &Value) -> crate::Result<f64>
 fn success(id: Value, result: Value) -> Value
 {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn domain_result(id: Value, result: crate::Result<Value>) -> Value
+{
+    match result
+    {
+        Ok(result) => success(id, result),
+        Err(error) => domain_fault(id, error),
+    }
 }
 
 fn fault(id: Value, code: i32, message: &str, domain: Option<&str>) -> Value
@@ -1177,5 +1251,38 @@ mod tests
         assert_eq!(session.project().history_status().undo_count, 1);
         assert_eq!(session.frame(br#"{"method":"ping","method":"canvas.apply"}"#, later)
             .unwrap()["error"]["code"], -32700);
+    }
+
+    #[test]
+    fn workspace_cancelled_creation_leaves_no_project_after_restart()
+    {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("생성 취소");
+        let mut session = Session::new_workspace(&path, Transport::JsonRpc).unwrap();
+        let capability = session.rpc(json!("cap"), "capabilities.get", &json!({
+            "contract_version":VERSION,"context":{},"input":{},
+        }), 100);
+        let epoch = &capability["result"]["idempotency_policy"]["request_key_epoch"];
+        let create = json!({"contract_version":VERSION,"context":{},"request_key":"생성","request_key_epoch":epoch,
+            "input":{"path":"projects/취소할 프로젝트","open_mode":"create","name":"취소할 프로젝트"}});
+        let task = session.rpc(json!("new"), "project.open", &create, 101);
+        assert_eq!(task["result"]["state"], "queued");
+        let job = &task["result"]["job_id"];
+        let cancel = json!({"contract_version":VERSION,"context":{},"request_key":"취소","request_key_epoch":epoch,
+            "input":{"job_id":job,"reason":"게시 전 종료"}});
+        let cancelled = session.rpc(json!("cancel"), "job.cancel", &cancel, 102);
+        assert_eq!(cancelled["result"]["state"], "cancelled");
+        drop(session);
+
+        let mut session = Session::new_workspace(&path, Transport::JsonRpc).unwrap();
+        session.drive_jobs().unwrap();
+        assert_eq!(session.rpc(json!("new"), "project.open", &create, 103), task);
+        assert_eq!(session.rpc(json!("cancel"), "job.cancel", &cancel, 103), cancelled);
+        let status = session.rpc(json!("info"), "job.status", &json!({
+            "contract_version":VERSION,"context":{},"input":{"job_id":job,"cursor":1},
+        }), 103);
+        assert_eq!(status["result"]["events"][0]["state"], "cancel_requested");
+        assert_eq!(status["result"]["events"][1]["state"], "cancelled");
+        assert!(!path.join("projects").exists());
     }
 }
