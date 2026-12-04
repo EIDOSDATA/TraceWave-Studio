@@ -3,7 +3,7 @@
 use super::{Authority, Error, Project, Session, Uuid, VERSION, Value, fields, identity, json};
 use crate::Result;
 use crate::cadrun::{cad_worker_digest, inspect_step, prepare_step, saved_step_bytes};
-use crate::physical_setup::{Section, model, read, record};
+use crate::physical_setup::{ReviewedStep, Section, StepAdmission, model, read, record};
 use std::collections::VecDeque;
 
 const MAX_PREVIEWS: usize = 16;
@@ -99,8 +99,7 @@ impl Session
                 return Ok(preview_response(&proof.inspection, &source, None));
             }
         }
-        if self.project().has_cad_work()
-            || matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(Project::has_cad_work))
+        if self.physical_cad_busy()
         {
             return Err(Error::Resource("다른 CAD 작업이 끝난 뒤 외부 STEP을 미리 보십시오."));
         }
@@ -118,18 +117,28 @@ impl Session
         Ok(response)
     }
 
-    /// @brief 현재 프로젝트와 개정에 결합한 STEP 미리보기의 바이트만 편집 기록자에 전달한다.
-    pub(super) fn physical_step_source(&self, input: &Value) -> Result<Option<Value>>
+    /// @brief 현재 개정의 검토 사본과 같은 CAD 슬롯으로 저장 말단 경로를 읽을 조건을 전달한다.
+    pub(super) fn physical_step_admission(&self, input: &Value) -> Result<StepAdmission>
     {
-        if input["step_token"].is_null()
+        let reviewed = if input["step_token"].is_null()
         {
-            return Ok(None);
+            None
         }
-        let token = identity(&input["step_token"])?;
-        let revision = identity(&input["expected_revision"])?;
-        let project = self.project().id();
-        Ok(self.step_previews.0.iter().find(|(id, proof)| *id == token && proof.project == project && proof.revision == revision)
-            .map(|(_, proof)| proof.source.clone()))
+        else
+        {
+            let token = identity(&input["step_token"])?;
+            let revision = identity(&input["expected_revision"])?;
+            let project = self.project().id();
+            self.step_previews.0.iter().find(|(id, proof)| *id == token && proof.project == project && proof.revision == revision)
+                .map(|(_, proof)| ReviewedStep {source: proof.source.clone(), inspection: proof.inspection.clone()})
+        };
+        Ok(StepAdmission {reviewed, worker: self.cad_worker.clone(), busy: self.physical_cad_busy()})
+    }
+
+    fn physical_cad_busy(&self) -> bool
+    {
+        self.project().has_cad_work()
+            || matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(Project::has_cad_work))
     }
 }
 

@@ -2,6 +2,7 @@
 
 use crate::{Error, Result};
 use serde_json::{Map, Value, json};
+use std::path::PathBuf;
 use uuid::Uuid;
 
 mod view;
@@ -361,8 +362,23 @@ pub(crate) struct SetupUpdate
     pub reason: String,
 }
 
+/// @brief 실제 OCCT가 읽은 STEP의 바이트와 경로 검토를 함께 보관한다.
+pub(crate) struct ReviewedStep
+{
+    pub source: Value,
+    pub inspection: Value,
+}
+
+/// @brief 기존 영수증 조회 뒤 필요한 경우에만 OCCT로 말단 경로를 확인할 수 있는 조건이다.
+pub(crate) struct StepAdmission
+{
+    pub reviewed: Option<ReviewedStep>,
+    pub worker: Option<PathBuf>,
+    pub busy: bool,
+}
+
 /// @brief 실제로 변경한 필드, 출처와 검토 원본을 사용해 단일 개정으로 적용할 값을 만든다.
-pub(crate) fn prepare(document: &Value, input: &Value, verified: Option<Value>) -> Result<SetupUpdate>
+pub(crate) fn prepare(document: &Value, input: &Value, cad: StepAdmission) -> Result<SetupUpdate>
 {
     let section = Section::parse(&input["section"])?;
     let id = section.selection(&input["record_id"])?;
@@ -416,22 +432,23 @@ pub(crate) fn prepare(document: &Value, input: &Value, verified: Option<Value>) 
                 {
                     "name" => value.clone(),
                     "openings" => changed_openings(document, &updated[key], entered, reason)?,
-                    "instance_offsets" | "instance_replacements" if !entered.trim().is_empty() =>
-                        return Err(Error::Unsupported("STEP 말단별 배치와 교체의 편집은 아직 사용할 수 없습니다.")),
-                    "instance_offsets" | "instance_replacements" => Value::Null,
+                    "instance_offsets" => placement::parse_offsets(entered)?,
+                    "instance_replacements" if !entered.trim().is_empty() =>
+                        return Err(Error::Unsupported("STEP 말단 교체의 편집은 아직 사용할 수 없습니다.")),
+                    "instance_replacements" => Value::Null,
                     key =>
                     {
                         let original = updated.get(key).cloned().unwrap_or_else(|| missing(key));
                         change_quantity(document, &original, key, entered, reason)?
                     }
                 };
-                if matches!(key.as_str(), "instance_offsets" | "instance_replacements")
+                if matches!(key.as_str(), "instance_offsets" | "instance_replacements") && updated[key].is_null()
                 {
                     updated.as_object_mut().expect("물리 구성 행은 객체입니다.").remove(key);
                 }
             }
         }
-        apply_part_source(section, &previous, changes, &mut updated, !input["step_token"].is_null(), verified)?;
+        apply_part_source(section, &previous, changes, &mut updated, !input["step_token"].is_null(), &cad)?;
         if section == Section::Surface
         {
             conditional_quantity(&mut updated, changes, "supply_thickness", "bondply", previous["kind"] != "bondply")?;
@@ -489,7 +506,7 @@ fn conditional_quantity(row: &mut Value, changes: &Map<String, Value>, key: &str
 }
 
 fn apply_part_source(section: Section, previous: &Value, changes: &Map<String, Value>, row: &mut Value,
-    token_used: bool, verified: Option<Value>) -> Result<()>
+    token_used: bool, cad: &StepAdmission) -> Result<()>
 {
     if token_used && (section != Section::Part || row["kind"] != "step")
     {
@@ -503,27 +520,60 @@ fn apply_part_source(section: Section, previous: &Value, changes: &Map<String, V
     {
         if token_used
         {
-            let source = verified.ok_or(Error::Conflict("현재 개정에서 외부 STEP을 다시 미리 보십시오."))?;
+            let source = &cad.reviewed.as_ref().ok_or(Error::Conflict("현재 개정에서 외부 STEP을 다시 미리 보십시오."))?.source;
             if previous["step"]["sha256"] != source["sha256"]
-                && ["instance_offsets", "instance_replacements"].into_iter().any(|key| row.get(key).is_some())
+                && ["instance_offsets", "instance_replacements"].into_iter().any(|key| {
+                    previous.get(key).is_some() && row.get(key).is_some() && !changes.contains_key(key)
+                })
             {
                 return Err(Error::Conflict("STEP 원본을 교체하기 전에 이전 말단 참조를 지우십시오."));
             }
-            row["step"] = source;
+            row["step"] = source.clone();
         }
         if row["step"].is_null()
         {
             return Err(Error::Schema("외부 STEP 원본을 먼저 미리 보십시오."));
         }
+        if row.get("instance_offsets").is_some() && (token_used || row["instance_offsets"] != previous["instance_offsets"])
+        {
+            check_step_paths(row, cad)?;
+        }
     }
     else
     {
+        if changes.contains_key("instance_offsets") && row.get("instance_offsets").is_some()
+        {
+            return Err(Error::Schema("말단 배치는 외부 STEP 조립에서만 편집할 수 있습니다."));
+        }
         row["step"] = Value::Null;
         let fields = row.as_object_mut().expect("외부 물체의 구성은 객체입니다.");
         fields.remove("instance_offsets");
         fields.remove("instance_replacements");
     }
     conditional_quantity(row, changes, "case_thickness", "dielectric_case", true)
+}
+
+fn check_step_paths(row: &Value, cad: &StepAdmission) -> Result<()>
+{
+    use crate::cadrun::{cad_worker_digest, inspect_step, saved_step_bytes};
+
+    let reopened;
+    let inspection = if let Some(review) = &cad.reviewed
+    {
+        &review.inspection
+    }
+    else
+    {
+        let worker = cad.worker.as_deref().ok_or(Error::Unsupported("STEP 말단 원본을 읽을 OCCT 작업자가 필요합니다."))?;
+        if cad.busy
+        {
+            return Err(Error::Resource("다른 CAD 작업이 끝난 뒤 STEP 말단을 편집하십시오."));
+        }
+        reopened = inspect_step(worker, &saved_step_bytes(&row["step"])?, &cad_worker_digest(worker)?)?;
+        &reopened
+    };
+    placement::check_offsets(&row["instance_offsets"])?;
+    placement::check_inspection(&row["instance_offsets"], inspection)
 }
 
 fn replace(setup: &mut Value, section: Section, id: Option<Uuid>, record: Value) -> Result<()>

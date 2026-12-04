@@ -503,7 +503,7 @@ impl Session
                 {
                     return Err(Error::Schema("물리 구성 편집의 공개 입력 필드가 다릅니다."));
                 }
-                PublicEdit::PhysicalSetup {input: data.clone(), verified_source: self.physical_step_source(data)?}
+                PublicEdit::PhysicalSetup {input: data.clone(), cad: self.physical_step_admission(data)?}
             }
             "canvas.apply" =>
             {
