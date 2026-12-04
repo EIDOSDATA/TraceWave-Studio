@@ -1,4 +1,4 @@
-//! @brief 후보 채택의 원본·파생 설계를 기존 공개 평면 표시 형식으로 읽는다.
+//! @brief 원본 개정과 파생 설계를 공통 밀리미터 평면 표시 형식으로 읽는다.
 
 use super::*;
 use crate::project::network_import::quantity::unit_scale;
@@ -8,7 +8,44 @@ const MAX_COORDINATE: f64 = 1e9;
 const MIN_LINE: f64 = 1e-9;
 const MIN_SWEEP: f64 = 1e-10;
 
-pub(super) fn selection_scene(document: &Value) -> Result<Value>
+impl Project
+{
+    /// @brief 표시 가능한 개정의 공통 평면 도형과 표시 제약을 읽는다.
+    pub fn design_scene(&self, revision: Uuid) -> Result<Value>
+    {
+        let document = self.read_revision(revision)?;
+        let mut view = canvas_scene(&document)?;
+        let board_frame = &document["frames"]["board"]["id"];
+        let foreign: BTreeSet<_> = rows(&document["geometry"])?.iter()
+            .filter(|row| &row["frame_id"] != board_frame).filter_map(|row| row["id"].as_str()).collect();
+        view["shapes"].as_array_mut().expect("평면 투영의 도형 목록")
+            .retain(|shape| !shape["id"].as_str().is_some_and(|id| foreign.contains(id)));
+        let omissions = view["omissions"].as_array_mut().expect("평면 투영의 생략 항목 목록");
+        omissions.extend(foreign.into_iter().map(|id| json!({"id":id,"message":"기판과 다른 좌표계에 속한 도형은 이 평면에 표시하지 않았습니다."})));
+        if document["board"]["cutouts"].as_array().is_some_and(|rows| !rows.is_empty())
+        {
+            omissions.push(json!({"id":document["board"]["id"],"message":"기판의 내부 가공 구멍은 평면 도형에 표시하지 않았습니다."}));
+        }
+        if document["pcb"].as_object().is_some_and(|parts| parts.values().any(|part| part.as_array().is_some_and(|rows| !rows.is_empty())))
+        {
+            omissions.push(json!({"id":document["board"]["id"],"message":"PCB 전용 가공 및 소유 관계는 별도의 원문에 보존했습니다."}));
+        }
+        Ok(view)
+    }
+}
+
+/// @brief 공개 후보 검토의 기존 응답 크기 이내에서 평면 투영을 반환한다.
+pub(super) fn candidate_canvas_scene(document: &Value) -> Result<Value>
+{
+    let view = canvas_scene(document)?;
+    if canonical_bytes(&view)?.len() > MAX_CANVAS_BYTES
+    {
+        return Err(Error::Resource("2D 표시 DTO가 해당 전송 크기 상한을 초과했습니다."));
+    }
+    Ok(view)
+}
+
+fn canvas_scene(document: &Value) -> Result<Value>
 {
     let mut omissions = Vec::new();
     let board = &document["board"];
@@ -79,10 +116,6 @@ pub(super) fn selection_scene(document: &Value) -> Result<Value>
         {
             result["port_markers"] = json!(projected);
         }
-    }
-    if canonical_bytes(&result)?.len() > MAX_CANVAS_BYTES
-    {
-        return Err(Error::Resource("2D 표시 DTO가 해당 전송 크기 상한을 초과했습니다."));
     }
     Ok(result)
 }

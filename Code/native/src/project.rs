@@ -20,6 +20,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 mod cad_jobs;
+mod canvas_scene;
 mod solver_jobs;
 mod solver_view;
 mod result_pages;

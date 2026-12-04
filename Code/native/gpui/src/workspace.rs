@@ -10,6 +10,7 @@ use std::path::Path;
 use std::rc::Rc;
 use tracewave_core::{BoardDrawing, Catalog, HistoryRequest, MoveRequest, NetworkDataset, Project, Reflection, Result};
 use uuid::Uuid;
+use crate::board_scene::Drawing;
 use crate::orbit::OrbitView;
 use crate::result_view::ResultView;
 
@@ -18,6 +19,7 @@ pub struct Workspace
     project: Project,
     title: SharedString,
     board: Rc<BoardDrawing>,
+    drawing: Rc<Drawing>,
     board_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     zoom: f64,
     selected: Option<Uuid>,
@@ -79,6 +81,7 @@ impl Workspace
         let title = document["metadata"]["name"].as_str()
             .ok_or(tracewave_core::Error::Schema("프로젝트 이름이 필요합니다."))?;
         let board = project.board_drawing(saved)?;
+        let drawing = describe_board(&project,saved,&board);
         let datasets = project.network_datasets(saved)?;
         let (solved, solved_error) = match project.openems_datasets()
         {
@@ -99,6 +102,7 @@ impl Workspace
             project,
             title: title.to_owned().into(),
             board: Rc::new(board),
+            drawing: Rc::new(drawing),
             board_bounds: Rc::default(),
             zoom: 1.0,
             selected: None,
@@ -189,11 +193,13 @@ impl Workspace
     fn finish_edit(&mut self) -> Result<()>
     {
         let head = self.project.head();
-        let drawing = self.project.board_drawing(head)?;
+        let board = self.project.board_drawing(head)?;
+        let drawing = describe_board(&self.project,head,&board);
         let datasets = self.project.network_datasets(head)?;
         let selection = self.selected_dataset().map(|(data, solved)| (data.id, solved));
         self.project.save(head)?;
-        self.board = Rc::new(drawing);
+        self.board = Rc::new(board);
+        self.drawing = Rc::new(drawing);
         if self.datasets.iter().map(|row| row.id).ne(datasets.iter().map(|row| row.id))
         {
             self.datasets = datasets;
@@ -240,11 +246,11 @@ impl Workspace
         };
         if let Some(bounds) = self.board_bounds.get()
         {
-            let projection = fit_board(bounds, &self.board, self.zoom);
+            let projection = self.drawing.projection(bounds,self.zoom);
             self.selected = self.board.conductors.iter().rev().find(|line| {
                 let start = projection.apply(line.start_mm);
                 let end = projection.apply(line.end_mm);
-                line_distance(mouse.up.position, start, end) <= (line.width_mm * projection.scale * 0.5).max(4.0)
+                line_distance(mouse.up.position,start,end) <= ((line.width_mm*projection.scale).clamp(1.4,240.0)*0.5).max(4.0)
             }).map(|line| line.id);
             cx.notify();
         }
@@ -269,11 +275,16 @@ impl Workspace
 
     fn board_panel(&self, cx: &mut Context<Self>) -> impl IntoElement
     {
-        let board = self.board.clone();
+        let drawing = self.drawing.clone();
         let dimensions = self.board_bounds.clone();
         let (zoom, selected) = (self.zoom, self.selected);
         let selected_label = self.board.conductors.iter().find(|line| Some(line.id) == selected)
-            .map(|line| format!("{} · {} · X {:.3} → {:.3} mm", line.name, line.id, line.start_mm[0], line.end_mm[0]))
+            .map(|line| {
+                let identifier = line.id.to_string();
+                let name = self.drawing.name(line.id).unwrap_or(&line.name);
+                let label = if name == identifier {identifier} else {format!("{name} · {identifier}")};
+                format!("{label} · X {:.3} → {:.3} mm",line.start_mm[0],line.end_mm[0])
+            })
             .unwrap_or_else(|| "선택한 도체 없음".to_owned());
         let selection = control("select-conductor", "다음 도체", 2)
             .on_click(cx.listener(|this, _, _, cx| {
@@ -286,18 +297,20 @@ impl Workspace
         let unsaved = self.project.head() != self.project.saved_revision();
         let history = self.project.history_status();
         div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("기판"))
-            .child(div().id("board-drawing").w_full().h(px(300.)).overflow_hidden()
+            .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
+                .aria_label(format!("기판의 평면 도형 {}개 · 단위 mm",self.drawing.shape_count)).w_full().h(px(300.)).overflow_hidden()
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
                 .on_click(cx.listener(Self::select_by_point))
                 .child(canvas(move |bounds, _, _| {
                     dimensions.set(Some(bounds));
                 }, move |bounds, _, window, _| {
-                    paint_board(window, bounds, &board, zoom, selected);
+                    drawing.paint(window,drawing.projection(bounds,zoom),selected);
                 }).size_full()))
             .child(label("selected-conductor", selected_label))
-            .when(self.board.omitted > 0, |view| {
-                view.child(format!("표시하지 않은 객체 {}개", self.board.omitted))
-            })
+            .children(self.drawing.omissions.iter().enumerate().map(|(index,message)| {
+                let id = format!("board-scene-omission-{index}");
+                div().id(id.clone()).accessibility_id(id).role(Role::Label).aria_value(message.clone()).child(message.clone())
+            }))
             .child(div().flex().gap_2()
                 .child(selection)
                 .child(control("board-zoom-in", "확대", 3).on_click(cx.listener(|this, _, _, cx| {
@@ -528,57 +541,12 @@ pub(crate) fn section_title(name: &'static str) -> gpui::Stateful<gpui::Div>
     div().id(name).role(Role::Heading).aria_level(2).aria_label(name).text_lg().child(name)
 }
 
-struct Plane
+fn describe_board(project: &Project, revision: Uuid, board: &BoardDrawing) -> Drawing
 {
-    center: [f64; 2],
-    anchor: Point<Pixels>,
-    scale: f64,
-}
-
-impl Plane
-{
-    fn apply(&self, [x, y]: [f64; 2]) -> Point<Pixels>
+    match project.design_scene(revision)
     {
-        point(
-            self.anchor.x + px(((x - self.center[0]) * self.scale) as f32),
-            self.anchor.y - px(((y - self.center[1]) * self.scale) as f32),
-        )
-    }
-}
-
-fn fit_board(bounds: Bounds<Pixels>, drawing: &BoardDrawing, zoom: f64) -> Plane
-{
-    let points = drawing.outline_mm.iter().copied().chain(
-        drawing.conductors.iter().flat_map(|line| [line.start_mm, line.end_mm])
-    );
-    let (lower, upper) = points.fold(([0.0_f64; 2], [0.0_f64; 2]), |(mut min, mut max), point| {
-        for index in 0..2
-        {
-            min[index] = min[index].min(point[index]);
-            max[index] = max[index].max(point[index]);
-        }
-        (min, max)
-    });
-    let span_x = (upper[0] - lower[0]).max(1.0);
-    let span_y = (upper[1] - lower[1]).max(1.0);
-    let width = f64::from((bounds.size.width - px(36.)).max(px(1.)));
-    let height = f64::from((bounds.size.height - px(36.)).max(px(1.)));
-    Plane {
-        center: [(lower[0] + upper[0]) * 0.5, (lower[1] + upper[1]) * 0.5],
-        anchor: bounds.center(),
-        scale: (width / span_x).min(height / span_y) * zoom,
-    }
-}
-
-fn paint_board(window: &mut Window, bounds: Bounds<Pixels>, drawing: &BoardDrawing, zoom: f64, selected: Option<Uuid>)
-{
-    let project = fit_board(bounds, drawing, zoom);
-    stroke(window, drawing.outline_mm.iter().map(|point| project.apply(*point)), px(1.5), rgb(0x718ea7).into());
-    for line in &drawing.conductors
-    {
-        let color = if Some(line.id) == selected { rgb(0x136bc6) } else { rgb(0xa86621) };
-        stroke(window, [project.apply(line.start_mm), project.apply(line.end_mm)].into_iter(),
-            px((line.width_mm * project.scale).clamp(1., 240.) as f32), color.into());
+        Ok(scene) => Drawing::from_scene(&scene),
+        Err(error) => Drawing::from_board(board,error.to_string()),
     }
 }
 

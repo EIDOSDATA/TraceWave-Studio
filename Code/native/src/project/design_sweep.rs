@@ -12,7 +12,6 @@ mod preview_input;
 mod storage;
 mod evidence;
 mod selection;
-mod selection_scene;
 pub(crate) use selection::{selection_archive_commands, validate_selection};
 mod saved_views;
 mod execution;

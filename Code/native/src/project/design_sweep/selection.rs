@@ -3,7 +3,7 @@
 use super::*;
 use super::expression::ParameterGraph;
 use super::preview_input::{fields, identity};
-use super::selection_scene::selection_scene;
+use crate::project::canvas_scene::candidate_canvas_scene;
 use super::storage::SweepKind;
 use crate::project::network_import::{reference, sweep_value_text};
 use crate::project::network_page::NetworkPage;
@@ -218,7 +218,7 @@ impl Project
         let preview = bounded(json!({"project_id":self.id(),"revision_id":revision,"can_apply":true,"review_hash":review,
             "study_id":study,"index":ordinal,"source":candidate.overview["source"],"source_pin":candidate.overview["pin"],
             "label":candidate.overview["label"],"calculated_ordinal":candidate.overview["calculated_ordinal"],"changes":candidate.changes,
-            "scene":selection_scene(&candidate.selected)?,"before_scene":selection_scene(&candidate.base)?,
+            "scene":candidate_canvas_scene(&candidate.selected)?,"before_scene":candidate_canvas_scene(&candidate.base)?,
             "states":candidate.overview["states"],"historical_assessments":candidate.overview["historical_assessments"],
             "numerical_details":candidate.overview["numerical_details"],
             "copy_summary":{"artifact_count":copies.references.len(),"artifact_bytes":reference_bytes,"total_bytes":total_bytes,

@@ -1,6 +1,7 @@
 //! @brief Windows GPUI 본창과 최상위 분리 메모 창을 실행한다.
 
 mod note;
+mod board_scene;
 mod orbit;
 mod workspace;
 mod catalog_view;

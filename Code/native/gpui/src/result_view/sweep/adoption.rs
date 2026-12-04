@@ -1,13 +1,12 @@
 //! @brief 편집 사본의 필수 입력과 봉인 후보의 읽기 전용 전후 검토를 연결한다.
 
-mod scene;
-
 use gpui::{App, ClickEvent, Context, Div, Role, ScrollHandle, Subscription, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use tracewave_core::{Project, Result};
 use uuid::Uuid;
 
 use super::super::{action, array, status, table};
+use crate::board_scene::comparison_drawing;
 use crate::result_view::measurement::editor::{AnchoredControl, Input, Review, focus, reveal_focus};
 use crate::workspace::{Workspace, control, section_title};
 
@@ -209,7 +208,7 @@ impl Draft
                             draft.show_before = false;
                         }
                     }))))
-            .child(scene::drawing(&review["before_scene"],&review["scene"],self.show_before))
+            .child(comparison_drawing(&review["before_scene"],&review["scene"],self.show_before))
             .child(status("sweep-adoption-copy-count",format!("자료 원문 {}개 · {} B",
                 summary["artifact_count"].as_u64().unwrap_or_default(),summary["artifact_bytes"].as_u64().unwrap_or_default())))
     }

@@ -1,9 +1,12 @@
-//! @brief 두 후보 도면을 같은 밀리미터 투영으로 읽기 전용 표시한다.
+//! @brief 기판과 후보의 공통 도형을 밀리미터 좌표에서 평면으로 표시한다.
 
-use gpui::{Bounds, Div, Pixels, Role, Window, canvas, div, point, prelude::*, px, rgb};
+use gpui::{Bounds, Div, Pixels, Point, Role, Window, canvas, div, point, prelude::*, px, rgb};
 use serde_json::Value;
+use std::collections::BTreeMap;
+use tracewave_core::BoardDrawing;
+use uuid::Uuid;
 
-use super::super::super::{array, status};
+use crate::workspace::label;
 use crate::workspace::stroke;
 
 type Coordinate = [f64;2];
@@ -13,43 +16,57 @@ struct Outline
     vertices: Vec<Coordinate>,
     width_mm: f64,
     color: u32,
+    entity: Option<Uuid>,
 }
 
-struct Drawing
+pub(crate) struct Drawing
 {
     outlines: Vec<Outline>,
     board: bool,
-    shape_count: usize,
-    omissions: Vec<String>,
+    pub shape_count: usize,
+    pub omissions: Vec<String>,
+    extent: [Coordinate;2],
+    names: BTreeMap<Uuid,String>,
 }
 
-pub(super) fn drawing(before: &Value, after: &Value, show_before: bool) -> Div
+pub(crate) struct Projection
+{
+    anchor: Point<Pixels>,
+    center: Coordinate,
+    pub scale: f64,
+}
+
+pub(crate) fn comparison_drawing(before: &Value, after: &Value, show_before: bool) -> Div
 {
     let before = Drawing::from_scene(before);
     let after = Drawing::from_scene(after);
     let limits = limits(before.outlines.iter().chain(&after.outlines));
-    let selected = if show_before {before} else {after};
+    let mut selected = if show_before {before} else {after};
     let heading = if show_before {"기준 도형"} else {"후보 도형"};
     let description = format!("{heading} · 도형 {}개 · 단위 mm",selected.shape_count);
+    let board = selected.board;
+    let omissions = std::mem::take(&mut selected.omissions);
     let mut pane = div().w_full().flex().flex_col().gap_2()
         .child(div().id("sweep-adoption-scene").accessibility_id("sweep-adoption-scene")
             .role(Role::Image).aria_label(description).w_full().h(px(232.)).overflow_hidden()
             .border_1().border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff))
-            .child(canvas(|_,_,_| {},move |bounds,_,window,_| paint(window,bounds,&selected.outlines,limits)).size_full()));
-    if !selected.board
+            .child(canvas(|_,_,_| {},move |bounds,_,window,_| {
+                selected.paint(window,Projection::fit(bounds,limits,1.0),None);
+            }).size_full()));
+    if !board
     {
-        pane = pane.child(status("sweep-adoption-board-missing","기판 외곽 미기록".to_owned()));
+        pane = pane.child(label("sweep-adoption-board-missing","기판 외곽 미기록".to_owned()));
     }
-    for (index,message) in selected.omissions.into_iter().enumerate()
+    for (index,message) in omissions.into_iter().enumerate()
     {
-        pane = pane.child(status(format!("sweep-adoption-scene-omission-{index}"),message));
+        pane = pane.child(div().id(format!("sweep-adoption-scene-omission-{index}")).role(Role::Label).aria_value(message.clone()).child(message));
     }
     pane
 }
 
 impl Drawing
 {
-    fn from_scene(scene: &Value) -> Self
+    pub(crate) fn from_scene(scene: &Value) -> Self
     {
         let mut outlines = Vec::new();
         let mut omissions = array(&scene["omissions"]).iter().filter_map(|row| row["message"].as_str())
@@ -65,13 +82,18 @@ impl Drawing
             }),
         };
         let board = border.is_some();
-        outlines.extend(border.map(|vertices| Outline {vertices,width_mm:0.0,color:0x517491}));
+        outlines.extend(border.map(|vertices| Outline {vertices,width_mm:0.0,color:0x517491,entity:None}));
         let mut shape_count = 0;
+        let mut names = BTreeMap::new();
         for row in array(&scene["shapes"])
         {
             if append_shape(row,&mut outlines).is_some()
             {
                 shape_count += 1;
+                if let Some(id) = shape_id(row) && let Some(name) = row["label"].as_str()
+                {
+                    names.insert(id,name.to_owned());
+                }
             }
             else
             {
@@ -91,19 +113,67 @@ impl Drawing
         {
             append_port(&scene["port_marker"],&mut outlines);
         }
-        Self {outlines,board,shape_count,omissions}
+        let extent = limits(outlines.iter());
+        Self {outlines,board,shape_count,omissions,extent,names}
+    }
+
+    /// @brief 공통 투영을 읽을 수 없는 개정은 선 도체와 기판 외곽의 정상 표시를 유지한다.
+    pub(crate) fn from_board(board: &BoardDrawing, reason: String) -> Self
+    {
+        let mut outlines = vec![Outline {vertices:board.outline_mm.clone(),width_mm:0.0,color:0x517491,entity:None}];
+        outlines.extend(board.conductors.iter().map(|row| Outline {vertices:vec![row.start_mm,row.end_mm],
+            width_mm:row.width_mm,color:0xa86621,entity:Some(row.id)}));
+        let extent = limits(outlines.iter());
+        let names = board.conductors.iter().map(|row| (row.id,row.name.clone())).collect();
+        Self {outlines,board:!board.outline_mm.is_empty(),shape_count:board.conductors.len(),omissions:vec![reason],extent,names}
+    }
+
+    /// @brief 현재 도형을 그릴 때와 클릭 좌표를 해석할 때 같은 투영을 사용한다.
+    pub(crate) fn projection(&self, bounds: Bounds<Pixels>, zoom: f64) -> Projection
+    {
+        Projection::fit(bounds,self.extent,zoom)
+    }
+
+    pub(crate) fn name(&self, id: Uuid) -> Option<&str>
+    {
+        self.names.get(&id).map(String::as_str)
+    }
+
+    pub(crate) fn paint(&self, window: &mut Window, projection: Projection, selected: Option<Uuid>)
+    {
+        if let Some(id) = selected
+        {
+            for outline in self.outlines.iter().filter(|outline| outline.entity != Some(id))
+            {
+                outline.paint(window,&projection,outline.color);
+            }
+            for outline in self.outlines.iter().filter(|outline| outline.entity == Some(id))
+            {
+                outline.paint(window,&projection,0x136bc6);
+            }
+        }
+        else
+        {
+            for outline in &self.outlines
+            {
+                outline.paint(window,&projection,outline.color);
+            }
+        }
     }
 }
 
 fn append_shape(row: &Value, outlines: &mut Vec<Outline>) -> Option<()>
 {
-    let color = match row["role"].as_str()
+    let color = match (row["role"].as_str(),row["kind"].as_str())
     {
-        Some("ground") => 0x68849f,
-        Some("feed") => 0xa45621,
+        (Some("ground"),_) => 0x68849f,
+        (Some("feed"),_) => 0xa45621,
+        (Some("keepout"),_) => 0x8b4176,
+        (_,Some("line_path")) => 0xa86621,
         _ => 0x1264a8,
     };
-    let mut add = |vertices,width_mm| outlines.push(Outline {vertices,width_mm,color});
+    let entity = shape_id(row);
+    let mut add = |vertices,width_mm| outlines.push(Outline {vertices,width_mm,color,entity});
     match row["kind"].as_str()?
     {
         "line_path" => add(vec![xy(&row["start"])?,xy(&row["end"])?],scalar(&row["width"])?),
@@ -155,6 +225,11 @@ fn append_shape(row: &Value, outlines: &mut Vec<Outline>) -> Option<()>
     Some(())
 }
 
+fn shape_id(row: &Value) -> Option<Uuid>
+{
+    row["id"].as_str().and_then(|text| Uuid::parse_str(text).ok())
+}
+
 fn append_port(row: &Value, outlines: &mut Vec<Outline>)
 {
     if let Some([x,y]) = xy(&row["point_mm"])
@@ -162,7 +237,7 @@ fn append_port(row: &Value, outlines: &mut Vec<Outline>)
         let mark = 0.22;
         for vertices in [vec![[x-mark,y],[x+mark,y]],vec![[x,y-mark],[x,y+mark]]]
         {
-            outlines.push(Outline {vertices,width_mm:0.0,color:0x8b4176});
+            outlines.push(Outline {vertices,width_mm:0.0,color:0x8b4176,entity:None});
         }
     }
 }
@@ -215,19 +290,33 @@ fn limits<'a>(outlines: impl Iterator<Item=&'a Outline>) -> [Coordinate;2]
     })
 }
 
-fn paint(window: &mut Window, bounds: Bounds<Pixels>, outlines: &[Outline], [min,max]: [Coordinate;2])
+impl Projection
 {
-    let at = bounds.center();
-    let center = [(min[0]+max[0])/2.0,(min[1]+max[1])/2.0];
-    let width = f64::from((bounds.size.width-px(32.0)).max(px(1.0)));
-    let height = f64::from((bounds.size.height-px(32.0)).max(px(1.0)));
-    let scale = (width/(max[0]-min[0]).max(1.0)).min(height/(max[1]-min[1]).max(1.0));
-    for outline in outlines
+    fn fit(bounds: Bounds<Pixels>, [min,max]: [Coordinate;2], zoom: f64) -> Self
     {
-        let width = px((outline.width_mm*scale).clamp(1.4,140.0) as f32);
-        let points = outline.vertices.iter().map(|&[x,y]| {
-            point(at.x+px(((x-center[0])*scale) as f32),at.y-px(((y-center[1])*scale) as f32))
-        });
-        stroke(window,points,width,rgb(outline.color).into());
+        let center = [(min[0]+max[0])/2.0,(min[1]+max[1])/2.0];
+        let width = f64::from((bounds.size.width-px(32.0)).max(px(1.0)));
+        let height = f64::from((bounds.size.height-px(32.0)).max(px(1.0)));
+        let scale = (width/(max[0]-min[0]).max(1.0)).min(height/(max[1]-min[1]).max(1.0))*zoom;
+        Self {anchor:bounds.center(),center,scale}
     }
+
+    pub(crate) fn apply(&self, [x,y]: Coordinate) -> Point<Pixels>
+    {
+        point(self.anchor.x+px(((x-self.center[0])*self.scale) as f32),self.anchor.y-px(((y-self.center[1])*self.scale) as f32))
+    }
+}
+
+impl Outline
+{
+    fn paint(&self, window: &mut Window, projection: &Projection, color: u32)
+    {
+        let width = px((self.width_mm*projection.scale).clamp(1.4,240.0) as f32);
+        stroke(window,self.vertices.iter().map(|point| projection.apply(*point)),width,rgb(color).into());
+    }
+}
+
+fn array(value: &Value) -> &[Value]
+{
+    value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
