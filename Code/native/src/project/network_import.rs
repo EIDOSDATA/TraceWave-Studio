@@ -59,6 +59,7 @@ impl Problem
             Error::Version(message) => ("E_VERSION", message),
             Error::Resource(message) => ("E_RESOURCE", message),
             Error::Unit(message) => ("E_UNIT", message),
+            Error::Geometry(message) => ("E_GEOMETRY", message),
             Error::Unsupported(message) => ("E_UNSUPPORTED", message),
             error => return Err(error),
         };
@@ -797,6 +798,7 @@ fn problem_error(problem: Problem) -> Error
     match problem.code
     {
         "E_UNIT" => Error::Unit(problem.message),
+        "E_GEOMETRY" => Error::Geometry(problem.message),
         "E_VERSION" => Error::Version(problem.message),
         "E_HASH" => Error::Integrity(problem.message),
         "E_CONFLICT" => Error::Conflict(problem.message),
@@ -882,10 +884,7 @@ fn validate_declaration(key: &str, value: &Value, count: usize) -> Candidate<()>
         {
             if ports("port_modes")?.iter().any(|item| {
                 !matches!(item.as_str(), Some("single_ended" | "rectangular_te10" | "unknown"))
-                    && !item.as_str().and_then(|item| item.strip_prefix("mode:")).is_some_and(|name| {
-                        (1..=64).contains(&name.chars().count()) && name == name.trim()
-                            && !name.chars().any(|ch| ch.is_control() || "|()".contains(ch))
-                    })
+                    && !super::network_math::is_named_mode(item)
             })
             {
                 return Err(Problem::new("E_UNSUPPORTED",

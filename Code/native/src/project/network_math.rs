@@ -13,7 +13,13 @@ pub(super) const MINIMUM_SINGULAR: f64 = 1e-12;
 
 pub(super) fn require_basis(dataset: &Value) -> Result<()>
 {
-    if dataset["wave_definition"] == "unknown" || array(&dataset["port_modes"])?.iter().any(|mode| mode != "single_ended")
+    require_basis_for(dataset, |mode| mode == "single_ended")
+}
+
+/// @brief 호출 연산의 포트 모드 허용 범위와 공통 파·전류·기준면 규약을 확인한다.
+pub(super) fn require_basis_for(dataset: &Value, accepts: impl Fn(&Value) -> bool) -> Result<()>
+{
+    if dataset["wave_definition"] == "unknown" || !array(&dataset["port_modes"])?.iter().all(accepts)
     {
         return Err(Error::Unsupported("파 정의와 단일종단 포트 모드를 명시하십시오."));
     }
@@ -26,6 +32,14 @@ pub(super) fn require_basis(dataset: &Value) -> Result<()>
         return Err(Error::Conflict("기준면이 미정입니다. 조건을 명시적으로 확인하십시오."));
     }
     Ok(())
+}
+
+pub(super) fn is_named_mode(value: &Value) -> bool
+{
+    value.as_str().and_then(|mode| mode.strip_prefix("mode:")).is_some_and(|name| {
+        (1..=64).contains(&name.chars().count()) && name == name.trim()
+            && !name.chars().any(|ch| ch.is_control() || "|()".contains(ch))
+    })
 }
 
 pub(super) fn real_references(row: &Value) -> Result<Vec<f64>>

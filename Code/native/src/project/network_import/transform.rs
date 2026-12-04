@@ -1,4 +1,6 @@
-//! @brief 고정 복소 자료에서 독립 S/Z/Y 변환과 Z0 재정규화를 준비한다.
+//! @brief 고정 복소 자료의 행렬 변환과 기준면 이동을 별도 개정 후보로 준비한다.
+
+mod shift;
 
 use super::*;
 use crate::project::network_math::{CONDITION_LIMIT, RESIDUAL_LIMIT, Complex, real_references, require_basis};
@@ -10,7 +12,13 @@ enum Conversion
     Renormalize,
 }
 
-impl Conversion
+enum Operation
+{
+    Matrix(Conversion),
+    ShiftPlane,
+}
+
+impl Operation
 {
     fn parse(options: &Value) -> Candidate<Self>
     {
@@ -24,7 +32,7 @@ impl Conversion
                 {
                     return Err(schema());
                 }
-                Kind::parse(&options["parameter_kind"]).map(Self::To)
+                Kind::parse(&options["parameter_kind"]).map(|kind| Self::Matrix(Conversion::To(kind)))
                     .ok_or(Problem::new("E_UNSUPPORTED", "변환 종류는 S/Z/Y여야 합니다.", "options"))
             }
             Some("renormalize") =>
@@ -33,8 +41,9 @@ impl Conversion
                 {
                     return Err(schema());
                 }
-                Ok(Self::Renormalize)
+                Ok(Self::Matrix(Conversion::Renormalize))
             }
+            Some("shift_plane") => Ok(Self::ShiftPlane),
             _ => Err(unsupported()),
         }
     }
@@ -59,19 +68,19 @@ impl Project
         {
             return Ok(Err(problem));
         }
-        let conversion = match Conversion::parse(&parameters["options"])
+        let operation = match Operation::parse(&parameters["options"])
         {
-            Ok(conversion) => conversion,
+            Ok(operation) => operation,
             Err(problem) => return Ok(Err(problem)),
         };
-        match self.network_transform(document,parameters,base,conversion)
+        match self.network_transform(document,parameters,base,operation)
         {
             Ok(candidate) => Ok(Ok(candidate)),
             Err(error) => Ok(Err(Problem::from_error(error,"dataset_id")?)),
         }
     }
 
-    fn network_transform(&self, document: &Value, parameters: &Value, base: &str, conversion: Conversion)
+    fn network_transform(&self, document: &Value, parameters: &Value, base: &str, operation: Operation)
         -> Result<NetworkCandidate>
     {
         let mut library = library(document).map_err(problem_error)?;
@@ -79,12 +88,22 @@ impl Project
             .find(|row| row["id"] == parameters["dataset_id"]).ok_or(Error::Conflict("현재 개정에 선택한 복소 자료가 없습니다."))?;
         let source = self.read_network_source(input)?;
         let options = &parameters["options"];
-        let mut engine = json!({"name":"TraceWave Rust","version":env!("CARGO_PKG_VERSION"),"runtime_checked":true,
-            "available":true,"condition_limit":CONDITION_LIMIT,"residual_limit":RESIDUAL_LIMIT});
-        let (mut dataset, diagnostics) = converted_dataset(&source, options, conversion, &engine)?;
+        let (mut dataset,diagnostics,mut engine) = match operation
+        {
+            Operation::Matrix(conversion) =>
+            {
+                let engine = json!({"name":"TraceWave Rust","version":env!("CARGO_PKG_VERSION"),"runtime_checked":true,
+                    "available":true,"condition_limit":CONDITION_LIMIT,"residual_limit":RESIDUAL_LIMIT});
+                let (data,diagnostics) = converted_dataset(&source,options,conversion,&engine)?;
+                (data,diagnostics,engine)
+            }
+            Operation::ShiftPlane => shift::run(&source,options)?,
+        };
         let manifest = json!({"schema":"tracewave.native-network-transform-source/0.1","version":env!("CARGO_PKG_VERSION"),
             "sources":{"network_import.rs":sha256(include_bytes!("../network_import.rs")),
                 "network_import/transform.rs":sha256(include_bytes!("transform.rs")),
+                "network_import/transform/shift.rs":sha256(include_bytes!("transform/shift.rs")),
+                "network_import/transform/shift/forms.rs":sha256(include_bytes!("transform/shift/forms.rs")),
                 "network_import/quantity.rs":sha256(include_bytes!("quantity.rs")),
                 "network_math.rs":sha256(include_bytes!("../network_math.rs")),
                 "network_math/matrix.rs":sha256(include_bytes!("../network_math/matrix.rs")),
