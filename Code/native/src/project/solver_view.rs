@@ -85,21 +85,20 @@ impl Project
             artifact["role"] == "raw/excitation-1/pcb_probe_E.h5"))
     }
 
-    /// @brief 첫 여기의 봉인한 내부 필드와 요청 당시의 급전 근거를 공개 조회에 제공한다.
-    pub(super) fn solver_fields(&self, id: Uuid, page: Option<&Value>) -> Result<Value>
+    /// @brief 첫 여기의 봉인한 내부 필드와 요청 당시의 급전 근거를 조회하고 필요한 면을 적분한다.
+    pub(super) fn solver_fields(&self, id: Uuid, query: FieldQuery<'_>) -> Result<Value>
     {
         let job = self.completed_solver_job(id)?;
         let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(job)?)?;
-        let request = page.map(|input| serde_json::from_value::<FieldPage>(input.clone())).transpose()?;
-        let requested_monitor = request.as_ref().map(|request| FieldMonitor::named(&request.monitor_id)).transpose()?;
         let field = &manifest["field_recording"];
         if !field.is_object()
         {
-            if page.is_some()
+            return match query
             {
-                return Err(Error::MissingArtifact("이 실행에는 표시할 복소 E/H 필드가 기록되지 않았습니다."));
-            }
-            return Ok(unavailable_field());
+                FieldQuery::Describe => Ok(unavailable_field()),
+                FieldQuery::Page(_) => Err(Error::MissingArtifact("이 실행에는 표시할 복소 E/H 필드가 기록되지 않았습니다.")),
+                FieldQuery::Flux {..} => Err(Error::Unsupported("면 적분에는 봉인된 복소 E/H 체적이 필요합니다.")),
+            };
         }
         let (case, _) = self.read_solver_raw(job, &manifest, "case.json")?;
         let (settings, _) = self.read_solver_raw(job, &manifest, "settings.json")?;
@@ -132,27 +131,46 @@ impl Project
             let (bytes, reference) = self.read_solver_raw(job, &manifest, &relative)?;
             FieldSamples::read(monitor, recording, &mesh, reference, bytes)
         };
-        if let (Some(monitor), Some(request), Some(selection)) = (requested_monitor, request, page)
+        match query
         {
-            let value = read(monitor)?.page(&request, selection)?;
-            response.as_object_mut().ok_or(Error::Integrity("내부 필드 공개 객체가 필요합니다."))?
-                .extend(value.as_object().ok_or(Error::Integrity("내부 필드 공개 페이지가 필요합니다."))?.clone());
-            return Ok(response);
-        }
-        let mut monitors = vec![read(FieldMonitor::Electric)?.describe()];
-        if field["magnetic"].is_object()
-        {
-            monitors.push(read(FieldMonitor::Magnetic)?.describe());
-            if let Some(bounds) = common_field_bounds(&monitors)
+            FieldQuery::Describe =>
             {
-                response["flux_bounds_mm"] = bounds;
+                let electric = read(FieldMonitor::Electric)?;
+                let mut monitors = vec![electric.describe()];
+                if field["magnetic"].is_object()
+                {
+                    let magnetic = read(FieldMonitor::Magnetic)?;
+                    if let Some(bounds) = electric.shared_flux_bounds(&magnetic)
+                    {
+                        response["flux_bounds_mm"] = json!(bounds);
+                    }
+                    monitors.push(magnetic.describe());
+                    response["warnings"] = json!([field_warnings()[0],field_warnings()[1],field_warnings()[2],
+                        "자기장 H는 같은 급전에서 기록한 dual Yee 성분의 원래 시간 위상을 사용합니다."]);
+                }
+                response["status"] = json!("available");
+                response["monitors"] = json!(monitors);
+                Ok(response)
             }
-            response["warnings"].as_array_mut().ok_or(Error::Integrity("내부 필드 안내가 필요합니다."))?
-                .push(json!("자기장 H는 같은 급전에서 기록한 dual Yee 성분의 원래 시간 위상을 사용합니다."));
+            FieldQuery::Page(selection) =>
+            {
+                let request: FieldPage = serde_json::from_value(selection.clone())?;
+                let values = read(FieldMonitor::named(&request.monitor_id)?)?.page(&request, selection)?;
+                merge_fields(response, values)
+            }
+            FieldQuery::Flux {frequency_index, surface} =>
+            {
+                if !field["magnetic"].is_object()
+                {
+                    return Err(Error::Unsupported("면 적분에는 같은 여기에서 기록한 전기장과 자기장이 필요합니다."));
+                }
+                let electric = read(FieldMonitor::Electric)?;
+                let magnetic = read(FieldMonitor::Magnetic)?;
+                let values = electric.integrate_flux(&magnetic, frequency_index, surface)?;
+                response["warnings"] = json!([field_warnings()[0],"같은 급전의 native E/H 시간 위상과 성분별 Yee 좌표를 사용합니다."]);
+                merge_fields(response, values)
+            }
         }
-        response["status"] = json!("available");
-        response["monitors"] = json!(monitors);
-        Ok(response)
     }
 
     /// @brief 살아 있는 프로젝트 개정과 독립된 고정 결과의 첫 포트 표시값이다.
@@ -293,24 +311,15 @@ fn field_warnings() -> Vec<&'static str>
         "제작과 측정 조건 및 독립 물리 정확도는 미확립 상태입니다."]
 }
 
-fn common_field_bounds(monitors: &[Value]) -> Option<Value>
+fn merge_fields(mut base: Value, fields: Value) -> Result<Value>
 {
-    let mut bounds = [[f64::NEG_INFINITY,f64::INFINITY]; 3];
-    let components: Vec<_> = monitors.iter().flat_map(|monitor| monitor["components"].as_array().into_iter().flatten()).collect();
-    if components.len() != 6
+    let Value::Object(fields) = fields else
     {
-        return None;
-    }
-    for item in components
-    {
-        for (range, axis) in bounds.iter_mut().zip(["x","y","z"])
-        {
-            let coordinates = item["coordinates_mm"][axis].as_array().filter(|coordinates| coordinates.len() >= 2)?;
-            range[0] = range[0].max(coordinates.first()?.as_f64()?);
-            range[1] = range[1].min(coordinates.last()?.as_f64()?);
-        }
-    }
-    bounds.iter().all(|pair| pair[0] < pair[1] && pair.iter().all(|coord| coord.is_finite())).then(|| json!(bounds))
+        return Err(Error::Integrity("내부 필드 공개 조회가 필요합니다."));
+    };
+    base.as_object_mut().ok_or(Error::Integrity("내부 필드 공개 객체가 필요합니다."))?
+        .extend(fields);
+    Ok(base)
 }
 
 fn finite(value: f64) -> Option<f64>

@@ -30,6 +30,13 @@ pub(crate) enum ComparisonQuery
     Complex(ComplexComparison),
 }
 
+pub(crate) enum FieldQuery<'a>
+{
+    Describe,
+    Page(&'a Value),
+    Flux {frequency_index: usize, surface: &'a Value},
+}
+
 impl Project
 {
     /// @brief 최초 선택의 원본 해시와 후속 페이지에서 제시할 식별자를 반환한다.
@@ -63,23 +70,28 @@ impl Project
         }))
     }
 
-    /// @brief 선택한 원래 실행에 고정된 내부 필드의 설명 또는 단면을 반환한다.
-    pub(crate) fn read_pinned_fields(&self, source: &Value, pin: &Value, page: Option<&Value>) -> Result<Value>
+    /// @brief 선택한 원래 실행에 고정된 내부 필드의 설명, 단면 또는 면 적분을 반환한다.
+    pub(crate) fn read_pinned_fields(&self, source: &Value, pin: &Value, query: FieldQuery<'_>) -> Result<Value>
     {
         self.pinned_source(source, pin)?;
+        let flux = matches!(query, FieldQuery::Flux {..});
         let mut payload = if source["kind"] == "solver"
         {
-            self.solver_fields(serde_json::from_value(source["artifact_id"].clone())?, page)?
+            self.solver_fields(serde_json::from_value(source["artifact_id"].clone())?, query)?
         }
         else
         {
-            if page.is_some()
+            match query
             {
-                return Err(Error::MissingArtifact("가져온 복소 회로망 자료에는 내부 필드가 없습니다."));
+                FieldQuery::Describe => super::solver_view::unavailable_field(),
+                FieldQuery::Page(_) => return Err(Error::MissingArtifact("가져온 복소 회로망 자료에는 내부 필드가 없습니다.")),
+                FieldQuery::Flux {..} => return Err(Error::Unsupported("면 적분에는 봉인된 복소 E/H 체적이 필요합니다.")),
             }
-            super::solver_view::unavailable_field()
         };
-        payload["profile"] = json!("rfad.result-field/0.1");
+        if !flux
+        {
+            payload["profile"] = json!("rfad.result-field/0.1");
+        }
         payload["source"] = source.clone();
         payload["pin"] = pin.clone();
         bounded_result(payload)

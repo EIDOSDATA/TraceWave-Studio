@@ -52,7 +52,7 @@ const ARCHIVE_METHODS: &[&str] = &[
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
 const RESULT_READS: &[&str] = &["result.describe", "result.page", "result.marker", "result.smith", "result.compare",
-    "result.conditions", "result.field.describe", "result.field.page"];
+    "result.conditions", "result.field.describe", "result.field.page", "result.field.flux"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -851,7 +851,7 @@ impl Session
             {
                 result_source_input(&data["source"])?;
                 result_pin_input(&data["pin"])?;
-                self.project().read_pinned_fields(&data["source"], &data["pin"], None)
+                self.project().read_pinned_fields(&data["source"], &data["pin"], crate::project::FieldQuery::Describe)
             }
             "result.field.page" if fields(data, &["source", "pin", "monitor_id", "frequency_index", "component", "plane", "roi", "stride"]) =>
             {
@@ -860,7 +860,16 @@ impl Session
                 let mut page = data.as_object().ok_or(Error::Schema("내부 필드의 단면 선택 객체가 필요합니다."))?.clone();
                 page.remove("source");
                 page.remove("pin");
-                self.project().read_pinned_fields(&data["source"], &data["pin"], Some(&Value::Object(page)))
+                self.project().read_pinned_fields(&data["source"], &data["pin"], crate::project::FieldQuery::Page(&Value::Object(page)))
+            }
+            "result.field.flux" if fields(data, &["source", "pin", "frequency_index", "surface"]) =>
+            {
+                result_source_input(&data["source"])?;
+                result_pin_input(&data["pin"])?;
+                let frequency_index = data["frequency_index"].as_u64().and_then(|value| usize::try_from(value).ok())
+                    .ok_or(Error::Schema("기록 주파수는 0 이상의 인덱스를 지정해야 합니다."))?;
+                self.project().read_pinned_fields(&data["source"], &data["pin"],
+                    crate::project::FieldQuery::Flux {frequency_index, surface:&data["surface"]})
             }
             "result.page" | "result.marker" | "result.smith" =>
             {

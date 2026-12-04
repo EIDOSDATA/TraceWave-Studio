@@ -1,5 +1,7 @@
 //! @brief 봉인한 내부 E/H의 성분별 Yee 좌표와 단면 표본을 조회한다.
 
+mod flux;
+
 use super::super::{Complex, hdf::{Precision, complex_values}, increasing};
 use super::{ELECTRIC_FILE, LEGACY_PLANE_SCHEMA, MAGNETIC_FILE, MAX_FIELD_POINTS, REGION_SCHEMA};
 use crate::{Error, Result};
