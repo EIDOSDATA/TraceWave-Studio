@@ -577,9 +577,22 @@ void apply_surfaces(const Json& input, const Json& mechanical, std::vector<Body>
     }
 }
 
-/**
- * @brief 설치 물체를 원점 기준으로 회전하고 저장된 기판 좌표에 놓는다.
- */
+/** @brief 단일과 혼합 길이 단위의 검토 결과를 동일한 공개 필드로 구성한다. */
+Json step_length_source(const StoredStep& imported)
+{
+    Json result{{"source_length_unit", imported.unit}, {"source_to_mm", nullptr}};
+    if (imported.to_mm)
+    {
+        result["source_to_mm"] = *imported.to_mm;
+    }
+    else
+    {
+        result["source_units_to_mm"] = {{"mm", 1.}, {"inch", 25.4}};
+    }
+    return result;
+}
+
+/** @brief 설치 물체를 원점 기준으로 회전하고 저장된 기판 좌표에 놓는다. */
 void place_environment(const Json& parts, const fs::path& stage, std::vector<Body>& bodies, std::unordered_set<std::string>& ids)
 {
     require(parts.is_array() && parts.size() <= 16, "외부 설치 물체 수가 상한을 초과했습니다.");
@@ -598,8 +611,8 @@ void place_environment(const Json& parts, const fs::path& stage, std::vector<Bod
             require(fs::file_size(path) == reference.at("bytes").get<std::size_t>(), "외부 STEP 원본의 작업 바이트 수가 다릅니다.");
             auto imported = read_stored_step(path);
             shape = imported.shape;
-            stored = {{"id", id}, {"sha256", reference.at("sha256")}, {"bytes", reference.at("bytes")},
-                {"source_length_unit", imported.unit}, {"source_to_mm", imported.to_mm}};
+            stored = {{"id", id}, {"sha256", reference.at("sha256")}, {"bytes", reference.at("bytes")}};
+            stored.update(step_length_source(imported));
             if (!imported.assembly.IsNull())
             {
                 assembly = std::move(imported);
@@ -932,7 +945,8 @@ void inspect_step(const fs::path& source, const fs::path& output)
         ++faces;
     }
     auto report = stored_step_datums(step);
-    report.update({{"unit", "mm"}, {"source_length_unit", step.unit}, {"source_to_mm", step.to_mm},
+    report.update(step_length_source(step));
+    report.update({{"unit", "mm"},
         {"shape", step.assembly.IsNull() ? "single_solid" : "assembly"}, {"faces", faces}, {"material_id", nullptr},
         {"bbox_mm", info.bounds}, {"solid_count", info.solids}, {"volume_mm3", info.volume}, {"center_mm", center},
         {"valid_brep", true}, {"thickness_mm", info.bounds[5] - info.bounds[2]}});

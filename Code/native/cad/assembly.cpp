@@ -211,10 +211,10 @@ double incoming_length(const Handle(StepBasic_NamedUnit)& unit)
     return 0.;
 }
 
-/** @brief 형상 표현이 실제 참조하는 단일 길이 단위와 환산값을 확인한다. */
-double step_scale(const Handle(StepData_StepModel)& model)
+/** @brief 모든 형상 표현이 하나씩 참조하는 mm 또는 inch 단위와 실제 환산값을 확인한다. */
+std::pair<std::string, std::optional<double>> step_units(const Handle(StepData_StepModel)& model)
 {
-    double confirmed = 0.;
+    std::set<double> confirmed;
     for (int index = 1; index <= model->NbEntities(); ++index)
     {
         const auto representation = Handle(StepShape_ShapeRepresentation)::DownCast(model->Value(index));
@@ -241,17 +241,22 @@ double step_scale(const Handle(StepData_StepModel)& model)
             }
             scale = candidate;
         }
-        if (scale == 0. || (confirmed != 0. && scale != confirmed))
+        if (scale == 0.)
         {
-            throw StoredStepError("E_UNIT", "외부 STEP의 모든 형상은 한 종류의 길이 단위를 사용해야 합니다.");
+            throw StoredStepError("E_UNIT", "외부 STEP의 형상 표현에서 mm 또는 inch 단위를 찾을 수 없습니다.");
         }
-        confirmed = scale;
+        confirmed.insert(scale);
     }
-    if (confirmed == 0.)
+    if (confirmed.empty())
     {
         throw StoredStepError("E_UNIT", "외부 STEP의 길이 단위를 읽을 수 없습니다.");
     }
-    return confirmed;
+    if (confirmed.size() > 1)
+    {
+        return {"mixed", std::nullopt};
+    }
+    const double scale = *confirmed.begin();
+    return {scale == 1. ? "mm" : "inch", scale};
 }
 
 TDF_Label import_shape(const fs::path& path, const Handle(XCAFApp_Application)& application,
@@ -821,7 +826,7 @@ StoredStep read_stored_step(const std::filesystem::path& source)
     reader.SetNameMode(true);
     check(file.good() && reader.ReadStream("TraceWave stored STEP", file) == IFSelect_RetDone, "봉인된 외부 STEP을 읽을 수 없습니다.");
     auto& core = reader.ChangeReader();
-    const double scale = step_scale(core.StepModel());
+    const auto [unit, scale] = step_units(core.StepModel());
     core.SetSystemLengthUnit(1.);
     if (core.NbRootsForTransfer() != 1)
     {
@@ -876,7 +881,7 @@ StoredStep read_stored_step(const std::filesystem::path& source)
             throw StoredStepError("E_UNSUPPORTED", "외부 STEP 조립체에는 닫힌 말단 고체 1~16개가 필요합니다.");
         }
     }
-    return {shape, scale == 1. ? "mm" : "inch", scale, document, assembly ? root : TDF_Label()};
+    return {shape, unit, scale, document, assembly ? root : TDF_Label()};
 }
 
 Json stored_step_datums(const StoredStep& step)

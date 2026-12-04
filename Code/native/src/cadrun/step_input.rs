@@ -107,13 +107,24 @@ pub(super) fn check_report(projected: &Value, report: &Value) -> Result<()>
                 != actual["instance_offsets"].as_array().map_or(&[][..], Vec::as_slice)
             || expected["instance_replacements"] != actual["instance_replacements"]
             || expected["replacement_sources"] != actual["replacement_sources"]
-            || !matches!((actual["source_length_unit"].as_str(),actual["source_to_mm"].as_f64()),
-                (Some("mm"),Some(1.0)) | (Some("inch"),Some(25.4)))
+            || !valid_length_units(actual)
     })
     {
         return Err(Error::Integrity("외부 STEP의 소비한 바이트, 길이 단위 또는 mm 환산이 다릅니다."));
     }
     Ok(())
+}
+
+/// @brief 단일 단위의 환산값 또는 혼합 조립의 두 길이 환산값을 대조한다.
+pub(super) fn valid_length_units(inspection: &Value) -> bool
+{
+    match (inspection["source_length_unit"].as_str(), inspection["source_to_mm"].as_f64())
+    {
+        (Some("mm"), Some(1.0)) | (Some("inch"), Some(25.4)) => inspection.get("source_units_to_mm").is_none(),
+        (Some("mixed"), None) => inspection.get("source_to_mm") == Some(&Value::Null)
+            && inspection["source_units_to_mm"] == serde_json::json!({"mm":1.0,"inch":25.4}),
+        _ => false,
+    }
 }
 
 fn included(projected: &Value) -> impl Iterator<Item = &Value>

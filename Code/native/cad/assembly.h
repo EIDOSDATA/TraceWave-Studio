@@ -5,6 +5,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <TopoDS_Shape.hxx>
@@ -22,7 +23,7 @@ struct StoredStep
 {
     TopoDS_Shape shape;
     std::string unit;
-    double to_mm;
+    std::optional<double> to_mm;
     Handle(TDocStd_Document) document;
     TDF_Label assembly;
 };

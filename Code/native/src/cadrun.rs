@@ -67,8 +67,7 @@ pub(crate) fn inspect_step(executable: &Path, bytes: &[u8], worker_hash: &str) -
     }
     let mut result: Value = serde_json::from_slice(&read_limited(&output, 256 * 1024)?)?;
     if !matches!(result["shape"].as_str(), Some("single_solid" | "assembly"))
-        || !matches!((result["source_length_unit"].as_str(), result["source_to_mm"].as_f64()),
-            (Some("mm"), Some(1.0)) | (Some("inch"), Some(25.4)))
+        || !step_input::valid_length_units(&result)
         || result["unit"] != "mm" || result["valid_brep"] != true
     {
         return Err(Error::Integrity("OCCT의 외부 STEP 미리보기 결과가 검토 계약과 다릅니다."));
@@ -484,7 +483,7 @@ impl CadProcess
                 let error = match diagnostic.split(|byte| *byte == b' ').next()
                 {
                     Some(b"E_CONNECTIVITY") => Error::Connectivity("OCCT가 연결 조건 또는 고체 간의 겹침을 검증하지 못했습니다."),
-                    Some(b"E_UNIT") => Error::Unit("OCCT가 외부 STEP의 단일 mm 또는 inch 길이 단위를 확인하지 못했습니다."),
+                    Some(b"E_UNIT") => Error::Unit("OCCT가 외부 STEP 형상 표현의 mm 또는 inch 길이 단위를 확인하지 못했습니다."),
                     Some(b"E_UNSUPPORTED") => Error::Unsupported("저장된 외부 STEP의 원본 또는 배치 형식을 지원하지 않습니다."),
                     Some(b"E_RESOURCE") => Error::Resource("외부 STEP의 면 또는 조립 계층 수가 상한을 넘었습니다."),
                     _ => Error::Geometry("OCCT 작업자가 형상 생성에 실패했습니다."),
