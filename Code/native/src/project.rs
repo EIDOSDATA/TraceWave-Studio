@@ -23,8 +23,10 @@ mod cad_jobs;
 mod solver_jobs;
 mod solver_view;
 mod result_pages;
+mod result_conditions;
 mod network_page;
-pub(crate) use result_pages::PinnedResultQuery;
+pub(crate) use network_page::ComplexComparison;
+pub(crate) use result_pages::{ComparisonQuery, PinnedResultQuery};
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
 const STATE_FILE: &str = "state.json";

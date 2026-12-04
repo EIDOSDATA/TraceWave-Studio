@@ -7,6 +7,9 @@ use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
 use uuid::Uuid;
 
+mod compare;
+pub(crate) use compare::ComplexComparison;
+
 type Pair = [f64; 2];
 type Matrix<T> = Vec<Vec<T>>;
 

@@ -524,6 +524,23 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
     assert_eq!(fs::read(new_folder.join("excitation-2/port_ut_2")).unwrap(), original_wave);
     assert_eq!(fs::read(folder.join("network.json")).unwrap(), network_bytes);
     assert_eq!(request(&mut client, "solver.latest", envelope(context.clone(), json!({})))["result"], *result);
+    let new_source = json!({"kind":"solver","artifact_id":result["artifact_id"]});
+    let new_pin = request(&mut client, "result.describe", envelope(context.clone(), json!({"source":new_source})))["pin"].clone();
+    let original = json!({"source":source,"pin":described["pin"]});
+    let derived = json!({"source":new_source,"pin":new_pin});
+    let comparison = |order: Value| envelope(context.clone(), json!({"left":original,"right":derived,"row":1,"column":0,
+        "right_port_order":order,"frequency_policy":"exact_only","offset":0,"limit":31}));
+    let compared = request(&mut client, "result.compare", comparison(json!([0, 1])));
+    assert_eq!(compared["points"].as_array().unwrap().len(), 31);
+    assert!(compared["points"].as_array().unwrap().iter().all(|sample| sample["status"] == "comparable" && sample["difference_ri"] == json!([0.0, 0.0])));
+    assert_eq!(compared["physical_comparability"]["status"], "not_established");
+    let reversed = request(&mut client, "result.compare", comparison(json!([1, 0])));
+    assert_eq!(reversed["math_comparability"]["reasons"], json!(["reference_planes_unknown_or_mismatch"]));
+    assert!(reversed["points"].as_array().unwrap().iter().all(|sample| sample["difference_ri"].is_null()));
+    let conditions = request(&mut client, "result.conditions", envelope(context.clone(), json!({"left":original,"right":derived,"offset":7,"limit":2})));
+    assert_eq!(conditions["items"][1]["left_display"], "50 ohm; 75 ohm");
+    assert_eq!(conditions["items"][1]["difference"], "equal");
+    assert_eq!(conditions["next_offset"], 9);
     drop(client);
     let mut client = Client::start_with_environment("mcp", path, None, &["TRACEWAVE_OPENEMS"]);
     client.call(rpc("initialize", json!({"protocolVersion":"2025-11-25"})));

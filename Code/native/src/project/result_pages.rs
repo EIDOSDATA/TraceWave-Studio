@@ -1,7 +1,8 @@
 //! @brief 공개 결과 표시를 봉인된 개정 또는 네이티브 실행에 고정한다.
 
 use super::*;
-use super::network_page::NetworkPage;
+use super::network_page::{ComplexComparison, NetworkPage};
+use super::result_conditions::{ComparisonSource, condition_differences};
 
 struct ResultSource
 {
@@ -21,6 +22,12 @@ pub(crate) enum PinnedResultQuery<'a>
     Page {channel: [usize; 2], offset: usize, limit: usize},
     Marker {channel: [usize; 2], frequency_hz: f64},
     Smith {port: usize, chart: &'a str, offset: usize, limit: usize},
+}
+
+pub(crate) enum ComparisonQuery
+{
+    Conditions {offset: usize, limit: usize},
+    Complex(ComplexComparison),
 }
 
 impl Project
@@ -57,11 +64,7 @@ impl Project
     /// @brief 고정한 원시 복소 행렬에서 페이지, 정확 주파수 또는 Smith 표시를 읽는다.
     pub(crate) fn read_pinned_result(&self, source: &Value, pin: &Value, query: PinnedResultQuery<'_>) -> Result<Value>
     {
-        let result = self.result_source(source)?;
-        if *pin != result.pin(source, self.id(), &revision_info(&result.document)?)?
-        {
-            return Err(Error::Integrity("선택한 결과 원본의 고정 식별자가 바뀌었습니다."));
-        }
+        let result = self.pinned_source(source, pin)?;
         let table = NetworkPage::decode(&result.dataset)?;
         let (profile, mut payload) = match query
         {
@@ -74,6 +77,58 @@ impl Project
         payload["source"] = source.clone();
         payload["pin"] = pin.clone();
         bounded_result(payload)
+    }
+
+    /// @brief 양쪽 원본과 그때의 조건을 검증한 뒤 읽기 전용 비교를 반환한다.
+    pub(crate) fn compare_results(&self, left: &Value, right: &Value, query: ComparisonQuery) -> Result<Value>
+    {
+        let a = self.pinned_source(&left["source"], &left["pin"])?;
+        let b = self.pinned_source(&right["source"], &right["pin"])?;
+        let a_table = NetworkPage::decode(&a.dataset)?;
+        let b_table = NetworkPage::decode(&b.dataset)?;
+        let a_revision = revision_info(&a.document)?;
+        let b_revision = revision_info(&b.document)?;
+        let conditions = condition_differences([
+            ComparisonSource {document:&a.document,dataset:&a.dataset,revision:&a_revision},
+            ComparisonSource {document:&b.document,dataset:&b.dataset,revision:&b_revision},
+        ]);
+        let total = conditions.len();
+        let mut result = match query
+        {
+            ComparisonQuery::Conditions {offset, limit} =>
+            {
+                if offset >= total || !(1..=32).contains(&limit)
+                {
+                    return Err(Error::Resource("조건 비교는 유효한 시작 위치와 1~32개 크기가 필요합니다."));
+                }
+                let end = (offset + limit).min(total);
+                json!({"profile":"rfad.result-conditions/0.1","items":&conditions[offset..end],"offset":offset,
+                    "total":total,"next_offset":(end < total).then_some(end)})
+            }
+            ComparisonQuery::Complex(query) =>
+            {
+                let mut result = a_table.compare(&b_table, [&a.dataset["reference_planes"], &b.dataset["reference_planes"]], &query)?;
+                result["profile"] = json!("rfad.result-comparison/0.1");
+                result["condition_differences"] = json!(&conditions[..total.min(32)]);
+                result["condition_count"] = json!(total);
+                result["condition_next_offset"] = json!((total > 32).then_some(32));
+                result["historical_assessments"] = json!({"left":a.assessments,"right":b.assessments});
+                result
+            }
+        };
+        result["left"] = left.clone();
+        result["right"] = right.clone();
+        bounded_result(result)
+    }
+
+    fn pinned_source(&self, source: &Value, pin: &Value) -> Result<ResultSource>
+    {
+        let result = self.result_source(source)?;
+        if *pin != result.pin(source, self.id(), &revision_info(&result.document)?)?
+        {
+            return Err(Error::Integrity("선택한 결과 원본의 고정 식별자가 바뀌었습니다."));
+        }
+        Ok(result)
     }
 
     fn result_source(&self, source: &Value) -> Result<ResultSource>

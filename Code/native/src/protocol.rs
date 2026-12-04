@@ -44,7 +44,7 @@ const ARCHIVE_METHODS: &[&str] = &[
 ];
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples"];
-const RESULT_READS: &[&str] = &["result.describe", "result.page", "result.marker", "result.smith"];
+const RESULT_READS: &[&str] = &["result.describe", "result.page", "result.marker", "result.smith", "result.compare", "result.conditions"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -729,12 +729,22 @@ impl Session
             {
                 result_source_input(&data["source"])?;
                 let pin = &data["pin"];
-                if !fields(pin, &["identity_hash", "dataset_sha256"])
-                    || !["identity_hash", "dataset_sha256"].iter().all(|key| pin[*key].as_str().is_some_and(valid_digest))
-                {
-                    return Err(Error::Schema("결과 페이지에는 조회에서 발급한 두 개의 SHA-256이 필요합니다."));
-                }
+                result_pin_input(pin)?;
                 self.project().read_pinned_result(&data["source"], pin, pinned_query(method, data)?)
+            }
+            "result.compare" | "result.conditions" =>
+            {
+                let query = comparison_query(method, data)?;
+                for selection in [&data["left"], &data["right"]]
+                {
+                    if !fields(selection, &["source", "pin"])
+                    {
+                        return Err(Error::Schema("비교의 양쪽에 원본 선택과 고정 핀이 필요합니다."));
+                    }
+                    result_source_input(&selection["source"])?;
+                    result_pin_input(&selection["pin"])?;
+                }
+                self.project().compare_results(&data["left"], &data["right"], query)
             }
             "result.open" if keys_allowed(data, &["artifact_id", "selection"]) =>
             {
@@ -1279,6 +1289,48 @@ fn result_source_input(source: &Value) -> crate::Result<()>
         _ => return Err(Error::Unsupported("지원하지 않는 공개 결과 원본 종류입니다.")),
     }
     Ok(())
+}
+
+fn result_pin_input(pin: &Value) -> crate::Result<()>
+{
+    if !fields(pin, &["identity_hash", "dataset_sha256"])
+        || !["identity_hash", "dataset_sha256"].iter().all(|key| pin[*key].as_str().is_some_and(valid_digest))
+    {
+        return Err(Error::Schema("고정 원본 조회에서 발급한 두 개의 SHA-256이 필요합니다."));
+    }
+    Ok(())
+}
+
+fn comparison_query(method: &str, data: &Value) -> crate::Result<crate::project::ComparisonQuery>
+{
+    use crate::project::{ComparisonQuery, ComplexComparison};
+    let number = |field: &str| data[field].as_u64().and_then(|value| usize::try_from(value).ok());
+    let range = || Ok::<_, Error>((number("offset").ok_or(Error::Resource("유효한 비교 시작 순번이 필요합니다."))?,
+        number("limit").ok_or(Error::Resource("유효한 비교 페이지 크기가 필요합니다."))?));
+    if method == "result.conditions" && fields(data, &["left", "right", "offset", "limit"])
+    {
+        let (offset, limit) = range()?;
+        return Ok(ComparisonQuery::Conditions {offset, limit});
+    }
+    if method != "result.compare" || !fields(data, &["left", "right", "right_port_order", "row", "column", "frequency_policy", "offset", "limit"])
+    {
+        return Err(Error::Schema("비교에 필요한 원본과 범위 필드가 다릅니다."));
+    }
+    if data["frequency_policy"] != "exact_only"
+    {
+        return Err(Error::Unsupported("비교는 보존된 실제 주파수의 정확 일치를 지원합니다."));
+    }
+    let row = number("row").ok_or(Error::Schema("왼쪽 비교 채널의 행이 필요합니다."))?;
+    let column = number("column").ok_or(Error::Schema("왼쪽 비교 채널의 열이 필요합니다."))?;
+    let order = data["right_port_order"].as_array().ok_or(Error::Schema("오른쪽 포트 대응은 정수 목록이어야 합니다."))?;
+    if order.len() > 12
+    {
+        return Err(Error::Schema("오른쪽 대응의 포트 수가 지원 범위를 벗어났습니다."));
+    }
+    let right_port_order = order.iter().map(|value| value.as_u64().and_then(|value| usize::try_from(value).ok())
+        .ok_or(Error::Schema("오른쪽 포트 대응은 0 이상 정수 목록이어야 합니다."))).collect::<crate::Result<Vec<_>>>()?;
+    let (offset, limit) = range()?;
+    Ok(ComparisonQuery::Complex(ComplexComparison {channel:[row, column],right_port_order,offset,limit}))
 }
 
 fn pinned_query<'a>(method: &str, data: &'a Value) -> crate::Result<crate::project::PinnedResultQuery<'a>>

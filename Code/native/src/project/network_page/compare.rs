@@ -1,0 +1,131 @@
+//! @brief 정확 주파수와 명시 포트 대응으로 봉인된 복소 표본을 비교한다.
+
+use super::*;
+
+pub(crate) struct ComplexComparison
+{
+    pub channel: [usize; 2],
+    pub right_port_order: Vec<usize>,
+    pub offset: usize,
+    pub limit: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Reason
+{
+    code: &'static str,
+    description: &'static str,
+}
+
+impl NetworkPage
+{
+    pub(in crate::project) fn compare(&self, right: &Self, planes: [&Value; 2], query: &ComplexComparison) -> Result<Value>
+    {
+        let [row, column] = query.channel;
+        let left_count = self.port_ids.len();
+        if row >= left_count || column >= left_count
+        {
+            return Err(Error::Schema("비교 채널이 왼쪽 포트 범위를 벗어났습니다."));
+        }
+        let total = self.frequency_hz.len();
+        if query.offset >= total || !(1..=201).contains(&query.limit)
+        {
+            return Err(Error::Resource("비교 표본은 유효한 시작 위치와 1~201개 크기가 필요합니다."));
+        }
+        let order = &query.right_port_order;
+        let same_count = left_count == right.port_ids.len();
+        if same_count && (order.len() != left_count || order.iter().copied().collect::<BTreeSet<_>>().into_iter().ne(0..left_count))
+        {
+            return Err(Error::Schema("오른쪽 대응은 중복 없는 전체 포트 순서여야 합니다."));
+        }
+        if !same_count && !order.is_empty()
+        {
+            return Err(Error::Schema("포트 수가 다른 결과에는 빈 대응 목록이 필요합니다."));
+        }
+        let mut reasons = Vec::new();
+        check(&mut reasons, !same_count, "port_count_mismatch", "포트 수가 다릅니다.");
+        check(&mut reasons, self.parameter_kind != right.parameter_kind, "parameter_kind_mismatch", "자료의 S/Z/Y 종류가 다릅니다.");
+        check(&mut reasons, self.wave_definition == "unknown" || self.wave_definition != right.wave_definition,
+            "wave_definition_unknown_or_mismatch", "파 정의가 미정이거나 다릅니다.");
+        check(&mut reasons, self.phasor_convention == "unknown" || self.phasor_convention != right.phasor_convention,
+            "phasor_convention_unknown_or_mismatch", "시간/위상 규약이 미정이거나 다릅니다.");
+        if same_count
+        {
+            check(&mut reasons, order.iter().enumerate().any(|(a, &b)| planes[0][a].is_null() || planes[0][a] == "unknown" || planes[0][a] != planes[1][b]),
+                "reference_planes_unknown_or_mismatch", "포트 기준면이 미정이거나 다릅니다.");
+            check(&mut reasons, order.iter().enumerate().any(|(a, &b)| self.port_modes[a] == "unknown" || self.port_modes[a] != right.port_modes[b]),
+                "port_modes_unknown_or_mismatch", "포트 모드가 미정이거나 다릅니다.");
+            check(&mut reasons, order.iter().enumerate().any(|(a, &b)| self.current_orientation[a] == "unknown" || self.current_orientation[a] != right.current_orientation[b]),
+                "current_orientation_unknown_or_mismatch", "전류 방향이 미정이거나 다릅니다.");
+        }
+        let end = (query.offset + query.limit).min(total);
+        let points: Vec<_> = (query.offset..end).map(|left_index| {
+            let frequency = self.frequency_hz[left_index];
+            let right_index = right.frequency_hz.binary_search_by(|value| value.partial_cmp(&frequency).expect("유한 주파수 비교")).ok();
+            let mut point_reasons = reasons.clone();
+            let difference = match right_index
+            {
+                Some(right_index) if point_reasons.is_empty() =>
+                    self.compare_sample(right, [left_index, right_index], query, &mut point_reasons),
+                Some(_) => None,
+                None =>
+                {
+                    point_reasons.push(Reason {code:"frequency_missing",description:"오른쪽에 같은 실제 주파수 표본이 없습니다."});
+                    None
+                }
+            };
+            let (status, detail) = if difference.is_some()
+            {
+                ("comparable", "같은 실제 주파수에서 비교 - 기준의 차이입니다.".to_owned())
+            }
+            else
+            {
+                ("not_comparable", point_reasons.iter().map(|reason| reason.description).collect::<Vec<_>>().join(" "))
+            };
+            json!({"frequency_hz":frequency,"left_index":left_index,"right_index":right_index,"difference_ri":difference,
+                "status":status,"reason":detail,"reasons":point_reasons.iter().map(|reason| reason.code).collect::<Vec<_>>()})
+        }).collect();
+        Ok(json!({"frequency_policy":"exact_only","channel":{"row":row,"column":column},"right_port_order":order,
+            "parameter_kind":self.parameter_kind,"unit":self.unit,"difference_definition":"right_minus_left","points":points,
+            "offset":query.offset,"total":total,"next_offset":(end < total).then_some(end),"physics_validated":false,
+            "math_comparability":{"status":if reasons.is_empty() {"sample_dependent"} else {"not_comparable"},
+                "reasons":reasons.iter().map(|reason| reason.code).collect::<Vec<_>>()},
+            "physical_comparability":{"status":"not_established","reasons":["independent_physical_evidence_not_assessed"]}}))
+    }
+
+    fn compare_sample(&self, right: &Self, [left_index, right_index]: [usize; 2], query: &ComplexComparison,
+        reasons: &mut Vec<Reason>) -> Option<Pair>
+    {
+        let order = &query.right_port_order;
+        let [row, column] = query.channel;
+        let known_references = self.z0_ohm.as_ref().zip(right.z0_ohm.as_ref()).filter(|(left, right)| {
+            order.iter().enumerate().all(|(a, &b)| left[left_index][a].is_some() && left[left_index][a] == right[right_index][b])
+        });
+        match known_references
+        {
+            None => reasons.push(Reason {code:"z0_unknown_or_mismatch",description:"기준 임피던스가 미정이거나 다릅니다."}),
+            Some((left, _)) => check(reasons, left[left_index].iter().flatten().any(|[real, imag]| *real <= 0.0 || *imag != 0.0),
+                "real_positive_z0_required", "양의 실수 기준 임피던스가 필요합니다."),
+        }
+        let values = self.value(left_index, row, column).zip(right.value(right_index, order[row], order[column]));
+        check(reasons, values.is_none(), "masked_sample", "한쪽 표본이 유효하지 않습니다.");
+        if reasons.is_empty() && let Some(([left_real, left_imag], [right_real, right_imag])) = values
+        {
+            let difference = [right_real - left_real, right_imag - left_imag];
+            if difference.iter().all(|component| component.is_finite())
+            {
+                return Some(difference);
+            }
+            reasons.push(Reason {code:"nonfinite_difference",description:"차이가 유한 수 범위를 벗어납니다."});
+        }
+        None
+    }
+}
+
+fn check(reasons: &mut Vec<Reason>, mismatched: bool, code: &'static str, description: &'static str)
+{
+    if mismatched
+    {
+        reasons.push(Reason {code, description});
+    }
+}
