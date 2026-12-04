@@ -1,0 +1,538 @@
+//! @brief 네이티브 openEMS의 두 독립 포트 여기와 복소 S행렬을 게시한다.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::fmt::Write;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+use crate::canonical::sha256;
+use crate::project::read_limited;
+use crate::{Error, Project, Result, canonical_bytes, canonical_hash};
+
+const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
+const RAW_LIMIT: u64 = 16 * 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeCase
+{
+    schema: String,
+    name: String,
+    mesh_mm: [Vec<f64>; 3],
+    properties: Vec<Region>,
+    ports: [Port; 2],
+    frequency_hz: Vec<f64>,
+    gaussian_hz: [f64; 2],
+    timesteps: u32,
+    end_criterion: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "model", rename_all = "snake_case", deny_unknown_fields)]
+enum Region
+{
+    Pec { start_mm: [f64; 3], stop_mm: [f64; 3] },
+    Dielectric { start_mm: [f64; 3], stop_mm: [f64; 3], epsilon_r: f64, conductivity_s_m: f64 },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Port
+{
+    id: Uuid,
+    name: String,
+    reference_plane: String,
+    resistance_ohm: f64,
+    axis: usize,
+    start_mm: [f64; 3],
+    stop_mm: [f64; 3],
+}
+
+impl Project
+{
+    /// @brief 명시한 2포트 시험 입력을 현재 저장 개정에 묶어 실행하며 취소 시 게시하지 않는다.
+    pub fn solve_openems(&self, executable: &Path, input: &Path, cancelled: &AtomicBool) -> Result<PathBuf>
+    {
+        let executable = executable.canonicalize()?;
+        let exe_hash = sha256(&read_limited(&executable, RAW_LIMIT)?);
+        let revision = self.saved_revision();
+        let document = self.read_revision(revision)?;
+        let case_bytes = read_limited(input, DOCUMENT_LIMIT)?;
+        let case: NativeCase = serde_json::from_slice(&case_bytes)?;
+        case.validate()?;
+        let stage = tempfile::Builder::new().prefix("openems-").tempdir_in(&self.root)?;
+        let output = stage.path().join("output");
+        fs::create_dir(&output)?;
+        fs::write(output.join("case.json"), &case_bytes)?;
+        let mut columns = Vec::with_capacity(2);
+        let mut execution = Vec::new();
+        for driven in 0..2
+        {
+            let directory = output.join(format!("excitation-{}", driven + 1));
+            fs::create_dir(&directory)?;
+            let source = case.xml(driven);
+            fs::write(directory.join("pcb.xml"), source.as_bytes())?;
+            let statistics = run_column(&executable, &directory, &case, cancelled)?;
+            let mut waveforms = Vec::new();
+            for number in 1..=2
+            {
+                let voltage = waveform(&directory.join(format!("port_ut_{number}")))?;
+                let current = waveform(&directory.join(format!("port_it_{number}")))?;
+                waveforms.push((voltage, current));
+            }
+            execution.push(json!({"excited_port":driven+1,"xml_sha256":sha256(source.as_bytes()),"statistics":statistics}));
+            columns.push(waveforms);
+        }
+        let (matrix, condition) = calculate(&case, &columns)?;
+        if cancelled.load(Ordering::Acquire)
+        {
+            return Err(Error::Cancelled("해석을 취소했습니다."));
+        }
+        if exe_hash != sha256(&read_limited(&executable, RAW_LIMIT)?)
+        {
+            return Err(Error::Integrity("실행 중 네이티브 해석기 파일이 바뀌었습니다."));
+        }
+        let run_id = Uuid::new_v4();
+        let provenance = json!({
+            "run_id":run_id,"project_id":self.id(),"revision_id":revision,"source_hash":canonical_hash(&document)?,
+            "case_sha256":sha256(&case_bytes),"openems_version":"0.37.0","csxcad_version":"0.7.0",
+            "engine_sha256":exe_hash,"input_scope":"explicit_project_fixture",
+        });
+        let frequencies = &case.frequency_hz;
+        let count = frequencies.len();
+        let references = case.ports.each_ref().map(|port| [port.resistance_ohm, 0.]);
+        let dataset = json!({
+            "schema":"rfad.network-data/0.1","parameter_kind":"S","unit":"1",
+            "frequency_hz":frequencies,"port_ids":case.ports.each_ref().map(|port| port.id),
+            "port_names":case.ports.each_ref().map(|port| &port.name),
+            "reference_planes":case.ports.each_ref().map(|port| &port.reference_plane),
+            "values_ri":matrix,"valid_mask":vec![[[true;2];2];count],"sample_status":vec![[["valid";2];2];count],
+            "z0_ohm":vec![references;count],"wave_definition":"power","phasor_convention":"exp(+j*omega*t)",
+            "port_modes":["single_ended","single_ended"],"current_orientation":["into_dut","into_dut"],
+            "sample_origin":vec!["computed";count],"source_refs":[case.name],"provenance":provenance,
+            "conditions":{"max_incident_matrix_condition":condition},
+        });
+        let network = canonical_bytes(&dataset)?;
+        let touchstone = touchstone(&case, &matrix);
+        fs::write(output.join("network.json"), &network)?;
+        fs::write(output.join("network.s2p"), touchstone.as_bytes())?;
+        let mut artifacts = Vec::new();
+        for file in ["case.json", "network.json", "network.s2p"]
+        {
+            artifacts.push(artifact(&output, file)?);
+        }
+        for index in 1..=2
+        {
+            for name in ["pcb.xml", "native.log", "openEMS_run_stats.txt", "openEMS_stats.txt",
+                "port_ut_1", "port_ut_2", "port_it_1", "port_it_2"]
+            {
+                artifacts.push(artifact(&output, &format!("excitation-{index}/{name}"))?);
+            }
+        }
+        fs::write(output.join("manifest.json"), canonical_bytes(&json!({
+            "schema":"tracewave.openems-run/0.1","state":"completed","provenance":provenance,
+            "runs":execution,"artifacts":artifacts,"measurement_validated":false,
+        }))?)?;
+        if cancelled.load(Ordering::Acquire)
+        {
+            return Err(Error::Cancelled("결과를 게시하기 전에 취소했습니다."));
+        }
+        let runs = self.root.join("runs");
+        fs::create_dir_all(&runs)?;
+        let published = runs.join(run_id.to_string());
+        fs::rename(output, &published)?;
+        Ok(published.join("manifest.json"))
+    }
+}
+
+impl NativeCase
+{
+    fn validate(&self) -> Result<()>
+    {
+        if self.schema != "tracewave.openems-two-port/0.1" || self.name.is_empty()
+            || self.properties.is_empty() || self.properties.len() > 256
+            || !(500..=50_000).contains(&self.timesteps)
+            || !(0.0..0.1).contains(&self.end_criterion) || self.end_criterion == 0.0
+            || self.gaussian_hz.iter().any(|s| !s.is_finite() || *s <= 0.0)
+            || self.ports[0].id == self.ports[1].id
+        {
+            return Err(Error::Schema("유효한 2포트 입력과 실행 조건이 필요합니다."));
+        }
+        if self.frequency_hz.is_empty() || self.frequency_hz.len() > 1001
+            || !increasing(&self.frequency_hz)
+            || self.frequency_hz.iter().any(|f| *f <= 0.0 || (*f - self.gaussian_hz[0]).abs() >= self.gaussian_hz[1])
+        {
+            return Err(Error::Unit("주파수 표본이 오름차순이거나 여기 유효 구간에 있어야 합니다."));
+        }
+        let mut cells = 1_usize;
+        for axis in &self.mesh_mm
+        {
+            if !(3..=257).contains(&axis.len()) || !increasing(axis)
+                || axis.iter().any(|coordinate| coordinate.abs() > 1e6)
+            {
+                return Err(Error::Schema("유효한 mm 정렬 격자가 필요합니다."));
+            }
+            cells *= axis.len() - 1;
+        }
+        if cells > 1_000_000
+        {
+            return Err(Error::Resource("첫 네이티브 해석 격자 상한을 초과했습니다."));
+        }
+        for property in &self.properties
+        {
+            let (start, stop) = match property
+            {
+                Region::Pec { start_mm, stop_mm } => (start_mm, stop_mm),
+                Region::Dielectric { start_mm, stop_mm, epsilon_r, conductivity_s_m } =>
+                {
+                    if !epsilon_r.is_finite() || *epsilon_r <= 0.0
+                        || !conductivity_s_m.is_finite() || *conductivity_s_m < 0.0
+                        || start_mm.iter().zip(stop_mm).any(|(a, b)| a >= b)
+                    {
+                        return Err(Error::Unit("유전체의 부피와 물성을 명시해야 합니다."));
+                    }
+                    (start_mm, stop_mm)
+                }
+            };
+            self.check_box(start, stop)?;
+        }
+        for port in &self.ports
+        {
+            self.check_box(&port.start_mm, &port.stop_mm)?;
+            if port.axis > 2 || port.resistance_ohm <= 0.0 || !port.resistance_ohm.is_finite()
+                || port.start_mm[port.axis] == port.stop_mm[port.axis]
+                || port.name.is_empty() || port.reference_plane.is_empty()
+            {
+                return Err(Error::Unit("포트 저항·방향·기준면이 필요합니다."));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_box(&self, start: &[f64; 3], stop: &[f64; 3]) -> Result<()>
+    {
+        for axis in 0..3
+        {
+            let lines = &self.mesh_mm[axis];
+            for coordinate in [start[axis], stop[axis]]
+            {
+                if !coordinate.is_finite() || !lines.iter().any(|line| (coordinate - line).abs() <= 1e-9)
+                {
+                    return Err(Error::Geometry("모든 영역과 포트 끝점이 고정 격자에 있어야 합니다."));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn xml(&self, driven: usize) -> String
+    {
+        let [f0, fc] = self.gaussian_hz;
+        let mut xml = format!(
+            "<openEMS><FDTD NumberOfTimesteps=\"{}\" endCriteria=\"{}\" OverSampling=\"5\" f_max=\"{}\">\n+            <Excitation Type=\"0\" f0=\"{f0}\" fc=\"{fc}\"/>\n+            <BoundaryCond xmin=\"MUR\" xmax=\"MUR\" ymin=\"MUR\" ymax=\"MUR\" zmin=\"MUR\" zmax=\"MUR\"/>\n+            </FDTD><ContinuousStructure CoordSystem=\"0\"><Properties>\n",
+            self.timesteps, self.end_criterion, f0 + fc
+        );
+        for (index, region) in self.properties.iter().enumerate()
+        {
+            match region
+            {
+                Region::Pec { start_mm, stop_mm } =>
+                {
+                    let bounds = xml_box(*start_mm, *stop_mm, 5);
+                    let _ = writeln!(xml, "<Metal Name=\"pec_{index}\">{bounds}</Metal>");
+                }
+                Region::Dielectric { start_mm, stop_mm, epsilon_r, conductivity_s_m } =>
+                {
+                    let bounds = xml_box(*start_mm, *stop_mm, 1);
+                    let _ = writeln!(xml, "<Material Name=\"dielectric_{index}\">+                        <Property Epsilon=\"{epsilon_r}\" Kappa=\"{conductivity_s_m}\"/>{bounds}</Material>");
+                }
+            }
+        }
+        for (index, port) in self.ports.iter().enumerate()
+        {
+            let number = index + 1;
+            let axis = port.axis;
+            let bounds = xml_box(port.start_mm, port.stop_mm, 10);
+            let direction = (port.stop_mm[axis] - port.start_mm[axis]).signum();
+            let _ = writeln!(xml, "<LumpedElement Name=\"port_resist_{number}\" Direction=\"{axis}\" Caps=\"1\" R=\"{}\">+                {bounds}</LumpedElement>", port.resistance_ohm);
+            if index == driven
+            {
+                let mut excite = [0.;3];
+                excite[axis] = -direction;
+                let _ = writeln!(xml, "<Excitation Name=\"port_excite_{number}\" Type=\"0\" Excite=\"{}\">{bounds}</Excitation>",
+                    comma(&excite));
+            }
+            let center: [f64;3] = std::array::from_fn(|i| (port.start_mm[i] + port.stop_mm[i]) * 0.5);
+            let (mut u_start, mut u_end) = (center, center);
+            u_start[axis] = port.start_mm[axis];
+            u_end[axis] = port.stop_mm[axis];
+            let (mut i_start, mut i_end) = (port.start_mm, port.stop_mm);
+            i_start[axis] = center[axis];
+            i_end[axis] = center[axis];
+            let _ = writeln!(xml, "<ProbeBox Name=\"port_ut_{number}\" Type=\"0\" Weight=\"-1\">{}</ProbeBox>+                <ProbeBox Name=\"port_it_{number}\" Type=\"1\" Weight=\"{direction}\" NormDir=\"{axis}\">{}</ProbeBox>",
+                xml_box(u_start, u_end, 10), xml_box(i_start, i_end, 10));
+        }
+        xml.push_str("</Properties><RectilinearGrid DeltaUnit=\"0.001\" CoordSystem=\"0\">");
+        for (name, axis) in ["X", "Y", "Z"].into_iter().zip(&self.mesh_mm)
+        {
+            let _ = writeln!(xml, "<{name}Lines Qty=\"{}\">{}</{name}Lines>", axis.len(), comma(axis));
+        }
+        xml.push_str("</RectilinearGrid></ContinuousStructure></openEMS>");
+        xml
+    }
+}
+
+fn increasing(values: &[f64]) -> bool
+{
+    values.iter().all(|v| v.is_finite()) && values.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+fn comma(values: &[f64]) -> String
+{
+    values.iter().map(f64::to_string).collect::<Vec<_>>().join(",")
+}
+
+fn xml_box([x1, y1, z1]: [f64; 3], [x2, y2, z2]: [f64; 3], priority: u8) -> String
+{
+    format!("<Primitives><Box Priority=\"{priority}\"><P1 X=\"{x1}\" Y=\"{y1}\" Z=\"{z1}\"/>+        <P2 X=\"{x2}\" Y=\"{y2}\" Z=\"{z2}\"/></Box></Primitives>")
+}
+
+fn run_column(executable: &Path, directory: &Path, case: &NativeCase, cancelled: &AtomicBool) -> Result<Value>
+{
+    if cancelled.load(Ordering::Acquire)
+    {
+        return Err(Error::Cancelled("해석을 취소했습니다."));
+    }
+    let log = File::create(directory.join("native.log"))?;
+    let stderr = log.try_clone()?;
+    let mut process = Command::new(executable).current_dir(directory)
+        .args(["pcb.xml", "--engine=multithreaded", "--numThreads=2", "--dump-statistics", "--exact-endcriteria"])
+        .stdin(Stdio::null()).stdout(log).stderr(stderr).spawn()?;
+    let start = Instant::now();
+    let pid = process.id();
+    loop
+    {
+        let stopped = cancelled.load(Ordering::Acquire);
+        if stopped || start.elapsed() >= Duration::from_secs(120)
+        {
+            let _ = process.kill();
+            process.wait()?;
+            return Err(if stopped { Error::Cancelled("해석 프로세스를 종료했습니다.") }
+                else { Error::Resource("네이티브 해석 시간 상한을 초과했습니다.") });
+        }
+        match process.try_wait()
+        {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return Err(Error::Solver("openEMS가 실패 상태로 종료했습니다.")),
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(error) =>
+            {
+                let _ = process.kill();
+                process.wait()?;
+                return Err(error.into());
+            }
+        }
+    }
+    let bytes = read_limited(&directory.join("native.log"), RAW_LIMIT)?;
+    let log = String::from_utf8_lossy(&bytes);
+    if !log.contains("version v0.37.0") || !log.contains("CSXCAD -- Version: v0.7.0")
+    {
+        return Err(Error::Version("openEMS 0.37.0과 CSXCAD 0.7.0의 고정 실행이 필요합니다."));
+    }
+    let steps = log.lines().find_map(|line| line.trim().strip_prefix("Time for "))
+        .and_then(|line| line.split_whitespace().next()).and_then(|count| count.parse::<u32>().ok())
+        .ok_or(Error::Solver("네이티브 해석의 종료 반복 수가 없습니다."))?;
+    if steps >= case.timesteps || log.contains("Max. number of timesteps was reached before the end-criteria")
+    {
+        return Err(Error::Solver("네이티브 해석이 잔류 에너지 조건에 도달하지 못했습니다."));
+    }
+    Ok(json!({"process_id":pid,"state":"end_criterion_reached","timesteps":steps,
+        "elapsed_seconds":start.elapsed().as_secs_f64()}))
+}
+
+fn artifact(root: &Path, name: &str) -> Result<Value>
+{
+    let bytes = read_limited(&root.join(name), RAW_LIMIT)?;
+    Ok(json!({"uri":name,"bytes":bytes.len(),"sha256":sha256(&bytes)}))
+}
+
+type Complex = [f64; 2];
+type Matrix = [[Complex; 2]; 2];
+type Waveform = Vec<[f64; 2]>;
+
+fn waveform(path: &Path) -> Result<Waveform>
+{
+    let raw = read_limited(path, RAW_LIMIT)?;
+    let text = std::str::from_utf8(&raw).map_err(|_| Error::Solver("포트 원시 파일을 해석할 수 없습니다."))?;
+    let mut waveform: Waveform = Vec::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with(['%', '#']))
+    {
+        let mut fields = line.split_whitespace();
+        let mut numeric = || fields.next().and_then(|value| value.parse::<f64>().ok())
+            .filter(|value| value.is_finite()).ok_or(Error::Solver("유한한 포트 시간·값 표본이 필요합니다."));
+        waveform.push([numeric()?, numeric()?]);
+    }
+    if waveform.len() < 3
+    {
+        return Err(Error::Solver("포트 시간 표본이 부족합니다."));
+    }
+    let dt = waveform[1][0] - waveform[0][0];
+    if dt <= 0.0 || waveform.windows(2).any(|pair| {
+        let step = pair[1][0] - pair[0][0];
+        step <= 0.0 || (step - dt).abs() > dt * 5e-4
+    })
+    {
+        return Err(Error::Solver("포트 원시 데이터의 시간 간격이 일정하지 않습니다."));
+    }
+    Ok(waveform)
+}
+
+fn spectrum(samples: &Waveform, frequency: f64) -> Complex
+{
+    let dt = samples[1][0] - samples[0][0];
+    let [re, im] = samples.iter().fold([0.,0.], |[re, im], [time, amplitude]| {
+        let (sin, cos) = (-std::f64::consts::TAU * frequency * time).sin_cos();
+        [re + amplitude * cos, im + amplitude * sin]
+    });
+    [2.0 * dt * re, 2.0 * dt * im]
+}
+
+fn add(a: Complex, b: Complex) -> Complex
+{
+    [a[0] + b[0], a[1] + b[1]]
+}
+
+fn minus(a: Complex, b: Complex) -> Complex
+{
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+fn scale(a: Complex, factor: f64) -> Complex
+{
+    [a[0] * factor, a[1] * factor]
+}
+
+fn times(a: Complex, b: Complex) -> Complex
+{
+    [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
+}
+
+fn norm(a: Complex) -> f64
+{
+    a[0].hypot(a[1])
+}
+
+fn div(a: Complex, b: Complex) -> Complex
+{
+    let [real, imaginary] = b;
+    scale(times(a, [real, -imaginary]), 1.0 / (real * real + imaginary * imaginary))
+}
+
+fn scattering(mut a: Matrix, mut b: Matrix) -> Result<(Matrix, f64)>
+{
+    for column in 0..2
+    {
+        let amp = norm(a[column][column]);
+        if amp <= 1e-18
+        {
+            return Err(Error::Solver("포트의 입사 스펙트럼이 너무 작습니다."));
+        }
+        for row in 0..2
+        {
+            a[row][column] = scale(a[row][column], 1.0 / amp);
+            b[row][column] = scale(b[row][column], 1.0 / amp);
+        }
+    }
+    let [[a11, a12], [a21, a22]] = a;
+    let determinant = minus(times(a11, a22), times(a12, a21));
+    let det = norm(determinant);
+    let trace = a.iter().flatten().map(|a| norm(*a).powi(2)).sum::<f64>();
+    let largest = 0.5 * (trace + (trace * trace - 4.0 * det * det).max(0.0).sqrt());
+    let condition = largest / det;
+    if !condition.is_finite() || condition > 1e8
+    {
+        return Err(Error::Solver("두 입사파의 행렬이 특이하거나 조건수가 높습니다."));
+    }
+    let s = b.map(|[b1, b2]| [
+        div(minus(times(b1, a22), times(b2, a21)), determinant),
+        div(minus(times(b2, a11), times(b1, a12)), determinant),
+    ]);
+    if s.iter().flatten().flatten().any(|value| !value.is_finite())
+    {
+        return Err(Error::Solver("복소 S행렬에 비유한 표본이 있습니다."));
+    }
+    Ok((s, condition))
+}
+
+fn calculate(case: &NativeCase, columns: &[Vec<(Waveform, Waveform)>]) -> Result<(Vec<Matrix>, f64)>
+{
+    let mut networks = Vec::with_capacity(case.frequency_hz.len());
+    let mut maximum = 0.0_f64;
+    for &frequency in &case.frequency_hz
+    {
+        let (mut a, mut b) = ([[[0.;2];2];2], [[[0.;2];2];2]);
+        for excited in 0..2
+        {
+            for index in 0..2
+            {
+                let resistance = case.ports[index].resistance_ohm;
+                let (voltage, current) = &columns[excited][index];
+                let u = spectrum(voltage, frequency);
+                let zi = scale(spectrum(current, frequency), resistance);
+                let factor = 0.5 / resistance.sqrt();
+                a[index][excited] = scale(add(u, zi), factor);
+                b[index][excited] = scale(minus(u, zi), factor);
+            }
+        }
+        let (matrix, condition) = scattering(a, b)?;
+        maximum = maximum.max(condition);
+        networks.push(matrix);
+    }
+    Ok((networks, maximum))
+}
+
+fn touchstone(case: &NativeCase, matrices: &[Matrix]) -> String
+{
+    let mut text = format!(
+        "[Version] 2.0\n# Hz S RI R 50\n[Number of Ports] 2\n[Two-Port Data Order] 12_21\n+        [Number of Frequencies] {}\n[Reference] {} {}\n[Matrix Format] Full\n[Network Data]\n",
+        matrices.len(), case.ports[0].resistance_ohm, case.ports[1].resistance_ohm
+    );
+    for (frequency, matrix) in case.frequency_hz.iter().zip(matrices)
+    {
+        let _ = write!(text, "{frequency:.17e}");
+        for [re, im] in matrix.iter().flatten()
+        {
+            let _ = write!(text, " {re:.17e} {im:.17e}");
+        }
+        text.push('\n');
+    }
+    text.push_str("[End]\n");
+    text
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn non_diagonal_incident_matrix_retains_both_complex_ports()
+    {
+        let expected: Matrix = [[[0.15, 0.2], [0.3, -0.25]], [[-0.1, 0.4], [0.2, 0.1]]];
+        let incident: Matrix = [[[2.0, 0.2], [0.1, -0.2]], [[0.2, 0.4], [3.0, -0.6]]];
+        let outgoing = expected.map(|row| std::array::from_fn(|column| {
+            add(times(row[0], incident[0][column]), times(row[1], incident[1][column]))
+        }));
+        let (actual, condition) = scattering(incident, outgoing).unwrap();
+        assert!(condition < 2.0);
+        for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten())
+        {
+            assert!(norm(minus(*actual, *expected)) < 1e-12);
+        }
+    }
+}

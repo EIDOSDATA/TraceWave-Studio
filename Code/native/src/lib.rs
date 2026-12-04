@@ -8,6 +8,7 @@ mod jobs;
 mod mesh;
 mod project;
 mod protocol;
+mod solver;
 mod translate;
 
 pub use canonical::{canonical_bytes, canonical_hash};
@@ -34,6 +35,10 @@ pub enum Error
     Unit(&'static str),
     #[error("E_GEOMETRY {0}")]
     Geometry(&'static str),
+    #[error("E_SOLVER {0}")]
+    Solver(&'static str),
+    #[error("E_CANCELLED {0}")]
+    Cancelled(&'static str),
     #[error("E_UNSUPPORTED {0}")]
     Unsupported(&'static str),
     #[error("E_IDEMPOTENCY_CONFLICT {0}")]

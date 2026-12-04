@@ -6,6 +6,17 @@ use tracewave_core::{Project, Session, Transport};
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if let [command, path, executable, input] = arguments.as_slice()
+    {
+        if command == "solve"
+        {
+            let project = Project::open(Path::new(path))?;
+            let manifest = project.solve_openems(Path::new(executable), Path::new(input),
+                &std::sync::atomic::AtomicBool::new(false))?;
+            println!("{}", manifest.display());
+            return Ok(());
+        }
+    }
     if let [command, path, worker] = arguments.as_slice()
     {
         if command == "cad"
