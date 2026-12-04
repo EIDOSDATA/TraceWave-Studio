@@ -3,6 +3,7 @@
 mod canonical;
 mod history;
 mod inspection;
+mod jobs;
 mod mesh;
 mod project;
 mod protocol;

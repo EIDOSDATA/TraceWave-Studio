@@ -1,6 +1,7 @@
 //! @brief 동일한 프로젝트 코어를 쓰는 JSON-RPC 및 MCP 접속이다.
 
 use crate::history::Direction;
+use crate::jobs::{JobRequest, Operation};
 use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS};
 use crate::{Error, Project, canonical_bytes, canonical_hash};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -19,6 +20,11 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("canvas.apply", "rfad.canvas/0.1"),
     ("project.redo", "rfad.editor/0.1"),
     ("project.undo", "rfad.editor/0.1"),
+];
+const FILE_METHODS: &[(&str, &str)] = &[
+    ("project.open", "API-002"),
+    ("project.save", "API-004"),
+    ("snapshot.create", "API-005"),
 ];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
@@ -49,6 +55,7 @@ impl Session
     /// @brief 크기를 제한한 UTF-8 NDJSON을 읽고 응답만 표준 출력으로 보낸다.
     pub fn serve(&mut self, mut source: impl BufRead, mut sink: impl Write) -> io::Result<bool>
     {
+        self.drive_jobs()?;
         loop
         {
             let mut frame = Vec::new();
@@ -80,7 +87,13 @@ impl Session
             {
                 return Ok(false);
             }
+            self.drive_jobs()?;
         }
+    }
+
+    fn drive_jobs(&mut self) -> io::Result<()>
+    {
+        self.project.run_pending(OffsetDateTime::now_utc().unix_timestamp()).map_err(io::Error::other)
     }
 
     fn frame(&mut self, raw: &[u8], now: i64) -> Option<Value>
@@ -166,11 +179,27 @@ impl Session
                 Err(error) => domain_fault(id, error),
             };
         }
+        if method == "job.status"
+        {
+            return match self.job_status(params)
+            {
+                Ok(result) => success(id, result),
+                Err(error) => domain_fault(id, error),
+            };
+        }
         if !is_mutation(method)
         {
             return fault(id, -32601, "Method not found", None);
         }
-        match self.edit(method, params, now)
+        let result = if is_file_job(method)
+        {
+            self.start_job(method, params, now)
+        }
+        else
+        {
+            self.edit(method, params, now)
+        };
+        match result
         {
             Ok(result) => success(id, result),
             Err(error) => domain_fault(id, error),
@@ -187,9 +216,14 @@ impl Session
         {
             methods.insert((*name).to_owned(), json!({"status": "implemented", "extension_profile": profile}));
         }
+        for (name, id) in FILE_METHODS.iter().copied().chain([("job.status", "API-015")])
+        {
+            methods.insert(name.to_owned(), json!({"status":"implemented","api_id":id}));
+        }
         Ok(json!({
             "contract_version": VERSION, "service_version": env!("CARGO_PKG_VERSION"),
             "profile": "rfad.native-projects/0.1", "project_id": self.project.id(),
+            "project_path": self.project.api_path()?,
             "runtime": {"os": std::env::consts::OS, "core": "rust"},
             "methods": methods, "tested_envelopes": [],
             "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
@@ -209,17 +243,7 @@ impl Session
 
     fn edit(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
     {
-        if !fields(params, &["contract_version", "context", "input", "request_key", "request_key_epoch"])
-        {
-            return Err(Error::Schema("공개 변경 요청에 필수 필드가 필요합니다."));
-        }
-        if params["contract_version"] != VERSION
-        {
-            return Err(Error::Version("지원하지 않는 공개 API 버전입니다."));
-        }
-        let key = params["request_key"].as_str()
-            .filter(|key| (1..=128).contains(&key.chars().count()) && key.chars().all(|c| c >= ' '))
-            .ok_or(Error::Schema("요청 키는 1~128자여야 합니다."))?;
+        let (key, epoch) = mutation_identity(params)?;
         let context = &params["context"];
         let data = &params["input"];
         if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project.id()
@@ -260,7 +284,7 @@ impl Session
             }
         };
         let (receipt, history) = self.project.public_edit(PublicRequest {
-            epoch: identity(&params["request_key_epoch"])?,
+            epoch,
             key: key.to_owned(),
             digest: canonical_hash(&json!({"method": method, "context": context, "input": data}))?,
             command: identity(&data["command_id"])?,
@@ -273,6 +297,94 @@ impl Session
             "invalidation_set": ["revision", "geometry", "physics", "network", "metrics", "assessment", "exports"],
             "history": history,
         }))
+    }
+
+    fn start_job(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let (key, epoch) = mutation_identity(params)?;
+        let context = &params["context"];
+        let data = &params["input"];
+        let (expected, operation) = if method == "project.open"
+        {
+            if !empty(context) || !keys_allowed(data, &["open_mode", "path", "result_mode"])
+                || data["path"].as_str() != Some(self.project.api_path()?.as_str())
+            {
+                return Err(Error::Schema("이 세션에 연결한 프로젝트 경로가 필요합니다."));
+            }
+            if !matches!(data["open_mode"].as_str(), Some("open" | "recover"))
+            {
+                return Err(Error::Unsupported("연결된 프로젝트의 열기와 복구를 지원합니다."));
+            }
+            let summary = data.get("result_mode").is_some();
+            if summary && data["result_mode"] != "summary"
+            {
+                return Err(Error::Unsupported("열기 결과 형식은 summary를 지정하거나 생략하십시오."));
+            }
+            (None, Operation::Open { summary })
+        }
+        else
+        {
+            if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project.id()
+            {
+                return Err(Error::Schema("이 세션에 연결한 프로젝트 ID가 필요합니다."));
+            }
+            let expected = Some(identity(&data["expected_revision"])?);
+            let operation = if method == "project.save"
+            {
+                if !keys_allowed(data, &["expected_revision", "target"])
+                {
+                    return Err(Error::Schema("지원하지 않는 저장 입력입니다."));
+                }
+                if data.get("target").is_some()
+                    && data["target"].as_str() != Some(self.project.api_path()?.as_str())
+                {
+                    return Err(Error::Unsupported("연결된 원래 경로에 저장할 수 있습니다."));
+                }
+                Operation::Save
+            }
+            else
+            {
+                if !keys_allowed(data, &["expected_revision", "description"])
+                {
+                    return Err(Error::Schema("지원하지 않는 스냅샷 입력입니다."));
+                }
+                let description = data.get("description").map_or(Ok(""), |value| {
+                    value.as_str().filter(|description| description.len() <= 4096)
+                        .ok_or(Error::Schema("스냅샷 설명은 UTF-8 4096바이트 이내여야 합니다."))
+                })?;
+                Operation::Snapshot { description: description.to_owned(), snapshot_id: Uuid::new_v4() }
+            };
+            (expected, operation)
+        };
+        self.project.admit_job(JobRequest {
+            epoch,
+            key: key.to_owned(),
+            digest: canonical_hash(&json!({"method":method,"context":context,"input":data}))?,
+            expected,
+            operation,
+        }, now)
+    }
+
+    fn job_status(&self, params: &Value) -> crate::Result<Value>
+    {
+        if !fields(params, &["contract_version", "context", "input"]) || !empty(&params["context"])
+        {
+            return Err(Error::Schema("작업 상태 요청의 필수 필드가 필요합니다."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 공개 API 버전입니다."));
+        }
+        let data = &params["input"];
+        if !keys_allowed(data, &["job_id", "cursor"])
+        {
+            return Err(Error::Schema("작업 상태의 입력 필드가 올바르지 않습니다."));
+        }
+        let cursor = data.get("cursor").map_or(Ok(0), |value| {
+            value.as_u64().and_then(|value| usize::try_from(value).ok())
+                .ok_or(Error::Schema("cursor는 음수가 아닌 정수여야 합니다."))
+        })?;
+        self.project.job_status(identity(&data["job_id"])?, cursor)
     }
 
     fn mcp(&mut self, id: Value, method: &str, params: &Value, now: i64) -> Value
@@ -303,7 +415,9 @@ impl Session
                 {
                     return fault(id, -32602, "No cursor is required", None);
                 }
-                let names = ["capabilities.get", "canvas.apply", "project.redo", "project.undo"];
+                let mut names: Vec<_> = SUPPORTED.iter().chain(FILE_METHODS).map(|(name, _)| *name)
+                    .chain(["capabilities.get", "job.status"]).collect();
+                names.sort_unstable();
                 json!({"tools": names.into_iter().map(tool).collect::<Vec<_>>()})
             }
             "tools/call" =>
@@ -312,7 +426,8 @@ impl Session
                 {
                     return fault(id, -32602, "Unknown tool", None);
                 };
-                if !keys_allowed(params, &["name", "arguments", "_meta"]) || (name != "capabilities.get" && !is_mutation(name))
+                if !keys_allowed(params, &["name", "arguments", "_meta"])
+                    || (!matches!(name, "capabilities.get" | "job.status") && !is_mutation(name))
                 {
                     return fault(id, -32602, "Unknown tool", None);
                 }
@@ -350,7 +465,28 @@ fn tool(name: &str) -> Value
 
 fn is_mutation(name: &str) -> bool
 {
-    SUPPORTED.iter().any(|(method, _)| *method == name)
+    is_file_job(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
+}
+
+fn is_file_job(name: &str) -> bool
+{
+    FILE_METHODS.iter().any(|(method, _)| *method == name)
+}
+
+fn mutation_identity(params: &Value) -> crate::Result<(&str, Uuid)>
+{
+    if !fields(params, &["contract_version", "context", "input", "request_key", "request_key_epoch"])
+    {
+        return Err(Error::Schema("공개 변경 요청에 필수 필드가 필요합니다."));
+    }
+    if params["contract_version"] != VERSION
+    {
+        return Err(Error::Version("지원하지 않는 공개 API 버전입니다."));
+    }
+    let key = params["request_key"].as_str()
+        .filter(|key| (1..=128).contains(&key.chars().count()) && key.chars().all(|c| c >= ' '))
+        .ok_or(Error::Schema("요청 키는 1~128자여야 합니다."))?;
+    Ok((key, identity(&params["request_key_epoch"])?))
 }
 
 fn keys_allowed(value: &Value, keys: &[&str]) -> bool

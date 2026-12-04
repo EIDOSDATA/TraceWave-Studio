@@ -2,6 +2,7 @@
 
 use crate::canonical::{canonical_bytes, canonical_hash, sha256};
 use crate::history::{Direction, Edit, HISTORY_LIMIT, History, HistoryRequest, HistoryStatus};
+use crate::jobs::{Job, JobRequest, MAX_JOBS, MAX_QUEUE, Operation};
 use crate::translate::{MoveReceipt, MoveRequest, translate};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,8 @@ struct State
     history: Option<History>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     epoch: Option<RequestEpoch>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    jobs: BTreeMap<Uuid, Job>,
 }
 
 /// @brief 폴더의 잠금을 보유하는 동안 프로젝트를 편집할 수 있다.
@@ -130,6 +133,7 @@ impl Project
             receipts: BTreeMap::new(),
             history: Some(History::default()),
             epoch: None,
+            jobs: BTreeMap::new(),
         };
         write_revision(&root, revision_id, &raw)?;
         write_state(&root, &state)?;
@@ -292,7 +296,7 @@ impl Project
         {
             return Err(Error::Conflict("이미 사용한 명령 ID입니다."));
         }
-        if self.state.receipts.len() >= MAX_RECEIPTS
+        if self.state.receipts.len() + self.state.jobs.len() >= MAX_RECEIPTS
         {
             return Err(Error::Resource("명령 이력 상한에 도달했습니다."));
         }
@@ -424,26 +428,19 @@ impl Project
     /// @brief 공개 요청의 해시·만료·응답 이력을 실제 편집과 한 번에 게시한다.
     pub(crate) fn public_edit(&mut self, request: PublicRequest, now: i64) -> Result<(MoveReceipt, HistoryStatus)>
     {
-        let key_hash = canonical_hash(&serde_json::json!([request.epoch, request.key]))?;
-        let key = Uuid::from_u128(u128::from_str_radix(&key_hash[..32], 16)
-            .map_err(|_| Error::Integrity("요청 키 해시 형식이 다릅니다."))?);
+        let key = external_key(request.epoch, &request.key)?;
+        if let Some(job) = self.state.jobs.get(&key)
+        {
+            check_cached_request(job.expires_at, &job.request_digest, &request.digest, now)?;
+            return Err(Error::Integrity("편집 응답과 작업 접수 응답의 종류가 다릅니다."));
+        }
         if let Some(record) = self.state.receipts.get(&key)
         {
             let public = record.public.as_ref().ok_or(Error::Conflict("이미 사용한 요청 키입니다."))?;
-            if public.expires_at <= now
-            {
-                return Err(Error::IdempotencyExpired("접수 기록 보존 기간이 지났습니다."));
-            }
-            if record.request_hash != request.digest
-            {
-                return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
-            }
+            check_cached_request(public.expires_at, &record.request_hash, &request.digest, now)?;
             return Ok((record.receipt.clone(), public.history.clone()));
         }
-        if !self.state.epoch.is_some_and(|epoch| epoch.id == request.epoch && epoch.expires_at > now)
-        {
-            return Err(Error::IdempotencyExpired("알 수 없거나 만료된 발급 epoch입니다."));
-        }
+        self.check_epoch(request.epoch, now)?;
         let expires = Some(now + RETENTION_SECONDS);
         let receipt = match request.edit
         {
@@ -467,6 +464,170 @@ impl Project
             }
         };
         Ok((receipt, self.history_status()))
+    }
+
+    fn check_epoch(&self, id: Uuid, now: i64) -> Result<()>
+    {
+        if !self.state.epoch.is_some_and(|epoch| epoch.id == id && epoch.expires_at > now)
+        {
+            return Err(Error::IdempotencyExpired("알 수 없거나 만료된 발급 epoch입니다."));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn api_path(&self) -> Result<String>
+    {
+        let name = self.root.file_name().and_then(|value| value.to_str())
+            .ok_or(Error::Schema("공개 프로젝트 경로에는 UTF-8 이름이 필요합니다."))?;
+        Ok(format!("projects/{name}"))
+    }
+
+    /// @brief 저장·열기·스냅샷 작업의 접수 영수증과 대기열을 같은 상태로 게시한다.
+    pub(crate) fn admit_job(&mut self, request: JobRequest, now: i64) -> Result<Value>
+    {
+        let key = external_key(request.epoch, &request.key)?;
+        if let Some(job) = self.state.jobs.get(&key)
+        {
+            check_cached_request(job.expires_at, &job.request_digest, &request.digest, now)?;
+            return Ok(job.ack());
+        }
+        if let Some(receipt) = self.state.receipts.get(&key)
+        {
+            let public = receipt.public.as_ref().ok_or(Error::Conflict("이미 사용한 요청 키입니다."))?;
+            check_cached_request(public.expires_at, &receipt.request_hash, &request.digest, now)?;
+            return Err(Error::Integrity("작업 접수 응답과 편집 응답의 종류가 다릅니다."));
+        }
+        self.check_epoch(request.epoch, now)?;
+        if request.expected.is_some_and(|id| id != self.head())
+        {
+            return Err(Error::Conflict("작업의 기준 개정이 현재 개정과 다릅니다."));
+        }
+        if self.state.jobs.len() >= MAX_JOBS || self.state.jobs.len() + self.state.receipts.len() >= MAX_RECEIPTS
+            || self.state.jobs.values().filter(|job| job.state() == "queued").count() >= MAX_QUEUE
+        {
+            return Err(Error::Resource("작업 보존 또는 대기열 상한에 도달했습니다."));
+        }
+        let mut job = Job {
+            id: Uuid::new_v4(),
+            run_id: Uuid::new_v4(),
+            accepted_at: now,
+            expires_at: now + RETENTION_SECONDS,
+            request_digest: request.digest,
+            revision: request.expected,
+            operation: request.operation,
+            events: Vec::new(),
+        };
+        job.add_event("queued", now, None);
+        let ack = job.ack();
+        let mut state = self.state.clone();
+        state.jobs.insert(key, job);
+        self.publish_state(state)?;
+        Ok(ack)
+    }
+
+    pub(crate) fn job_status(&self, id: Uuid, cursor: usize) -> Result<Value>
+    {
+        self.state.jobs.values().find(|job| job.id == id).and_then(|job| job.status(cursor))
+            .ok_or(Error::Schema("작업 또는 cursor를 찾을 수 없습니다."))
+    }
+
+    /// @brief 중단 상태를 기록하고 접수한 자료 작업을 원자적으로 완료한다.
+    pub(crate) fn run_pending(&mut self, now: i64) -> Result<()>
+    {
+        while let Some((key, job)) = self.state.jobs.iter()
+            .filter(|(_, job)| matches!(job.state(), "queued" | "running"))
+            .min_by_key(|(_, job)| job.accepted_at)
+        {
+            let key = *key;
+            let operation = job.clone();
+            let mut state = self.state.clone();
+            let pending = state.jobs.get_mut(&key).expect("접수한 작업이 필요합니다.");
+            if operation.state() == "running"
+            {
+                pending.add_event("interrupted", now, None);
+                self.publish_state(state)?;
+                continue;
+            }
+            pending.add_event("running", now, None);
+            self.publish_state(state)?;
+            let mut finished = self.state.clone();
+            let result = self.execute_job(&mut finished, &operation, now);
+            let job = finished.jobs.get_mut(&key).expect("접수한 작업이 필요합니다.");
+            match result
+            {
+                Ok(value) => job.add_event("completed", now, Some(("operation_result", value))),
+                Err(error) => job.add_event("failed", now, Some(("error", serde_json::json!({
+                    "code": error.to_string().split_whitespace().next().unwrap_or("E_DISK"),
+                    "message_ko": error.to_string(),
+                })))),
+            }
+            self.publish_state(finished)?;
+        }
+        Ok(())
+    }
+
+    fn execute_job(&self, state: &mut State, job: &Job, now: i64) -> Result<Value>
+    {
+        let current = job.revision.unwrap_or_else(|| self.head());
+        let current_doc = self.read_revision(current)?;
+        let revision = self.revision(current)?;
+        let artifact = |folder: &str| serde_json::json!({
+            "uri": format!("{folder}/project.json"), "sha256": revision.sha256, "bytes": revision.bytes,
+        });
+        match &job.operation
+        {
+            Operation::Open { summary } =>
+            {
+                if current_doc["targets"].as_array().is_some_and(|targets| !targets.is_empty())
+                {
+                    return Err(Error::Unsupported("공개 열기의 목표 상태 이식이 필요합니다."));
+                }
+                let mut data = serde_json::json!({
+                    "project_id":self.id(),"revision_id":current,"revision_hash":revision.sha256,
+                    "saved_revision":self.saved_revision(),"diagnostics":[],"target_input_statuses":[],
+                });
+                if !summary
+                {
+                    if revision.bytes > 512 * 1024
+                    {
+                        return Err(Error::Resource("큰 원본은 summary로 여십시오."));
+                    }
+                    data["document"] = current_doc;
+                }
+                Ok(data)
+            }
+            Operation::Save =>
+            {
+                if current != self.head()
+                {
+                    return Err(Error::Conflict("접수 후 현재 개정이 바뀌었습니다."));
+                }
+                state.saved = current;
+                Ok(serde_json::json!({
+                    "saved_revision":current,"checksum":revision.sha256,
+                    "artifact":artifact(&format!("revisions/{current}")),
+                }))
+            }
+            Operation::Snapshot { description, snapshot_id } =>
+            {
+                let folder = format!("snapshots/{current}/{snapshot_id}");
+                let path = self.root.join(&folder).join("project.json");
+                write_immutable(&path, &canonical_bytes(&current_doc)?)?;
+                Ok(serde_json::json!({
+                    "snapshot_id":snapshot_id,"project_id":self.id(),"revision_id":current,
+                    "schema_version":current_doc["schema_version"],"canonical_version":"rfad.canonical/1.0",
+                    "content_hash":canonical_hash(&current_doc)?,"sealed_at":now,
+                    "description":description,"artifact":artifact(&folder),"validation_state":"not_evaluated",
+                }))
+            }
+        }
+    }
+
+    fn publish_state(&mut self, state: State) -> Result<()>
+    {
+        write_state(&self.root, &state)?;
+        self.state = state;
+        Ok(())
     }
 
     /// @brief 현재 개정을 저장 기준점으로 게시하며 재저장에는 개정을 추가하지 않는다.
@@ -533,6 +694,27 @@ impl Project
         }
         Ok(raw)
     }
+}
+
+fn external_key(epoch: Uuid, key: &str) -> Result<Uuid>
+{
+    let digest = canonical_hash(&serde_json::json!([epoch, key]))?;
+    let value = u128::from_str_radix(&digest[..32], 16)
+        .map_err(|_| Error::Integrity("요청 키 해시 형식이 다릅니다."))?;
+    Ok(Uuid::from_u128(value))
+}
+
+fn check_cached_request(expires: i64, stored: &str, received: &str, now: i64) -> Result<()>
+{
+    if expires <= now
+    {
+        return Err(Error::IdempotencyExpired("접수 기록 보존 기간이 지났습니다."));
+    }
+    if stored != received
+    {
+        return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
+    }
+    Ok(())
 }
 
 fn document_ids(document: &Value) -> Result<(Uuid, Uuid)>
@@ -613,6 +795,11 @@ fn revision_path(root: &Path, id: Uuid) -> PathBuf
 fn write_revision(root: &Path, id: Uuid, raw: &[u8]) -> Result<()>
 {
     let path = revision_path(root, id);
+    write_immutable(&path, raw)
+}
+
+fn write_immutable(path: &Path, raw: &[u8]) -> Result<()>
+{
     let folder = path.parent().expect("개정 파일은 개정 폴더에 속합니다.");
     fs::create_dir_all(folder)?;
     let mut temporary = NamedTempFile::new_in(folder)?;

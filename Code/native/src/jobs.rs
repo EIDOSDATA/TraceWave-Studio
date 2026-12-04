@@ -1,0 +1,74 @@
+//! @brief 공개 원본 저장과 스냅샷 작업의 영속 요청과 이벤트다.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+pub(crate) const MAX_JOBS: usize = 512;
+pub(crate) const MAX_QUEUE: usize = 32;
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(tag = "operation", rename_all = "snake_case")]
+pub(crate) enum Operation
+{
+    Open { summary: bool },
+    Save,
+    Snapshot { description: String, snapshot_id: Uuid },
+}
+
+pub(crate) struct JobRequest
+{
+    pub epoch: Uuid,
+    pub key: String,
+    pub digest: String,
+    pub expected: Option<Uuid>,
+    pub operation: Operation,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct Job
+{
+    pub id: Uuid,
+    pub run_id: Uuid,
+    pub accepted_at: i64,
+    pub expires_at: i64,
+    pub request_digest: String,
+    pub revision: Option<Uuid>,
+    pub operation: Operation,
+    pub events: Vec<Value>,
+}
+
+impl Job
+{
+    pub fn add_event(&mut self, state: &str, now: i64, extra: Option<(&str, Value)>)
+    {
+        let mut event = json!({
+            "seq": self.events.len() + 1, "state": state, "timestamp": now,
+            "run_id":self.run_id,"phase":state,"progress_basis":"indeterminate",
+        });
+        if let Some((key, value)) = extra
+        {
+            event[key] = value;
+        }
+        self.events.push(event);
+    }
+
+    pub fn state(&self) -> &str
+    {
+        self.events.last().and_then(|event| event["state"].as_str()).unwrap_or("interrupted")
+    }
+
+    pub fn ack(&self) -> Value
+    {
+        json!({"job_id": self.id, "state": "queued", "events_cursor": 1})
+    }
+
+    pub fn status(&self, cursor: usize) -> Option<Value>
+    {
+        let events = self.events.get(cursor..)?;
+        Some(json!({
+            "job_id":self.id, "state":self.state(), "events_cursor":self.events.len(),
+            "events":events, "artifacts":[],
+        }))
+    }
+}

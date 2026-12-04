@@ -1,6 +1,7 @@
 //! @brief 공개 JSON-RPC와 MCP가 같은 저장 영수증을 프로세스 사이에서 돌려주는지 확인한다.
 
 use serde_json::{Value, json};
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -98,7 +99,7 @@ fn public_transports_share_the_persisted_receipt()
     assert_eq!(proto["result"]["protocolVersion"], "2025-11-25");
     mcp.send(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     let tools = mcp.call(rpc("tools/list", json!({})));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 8);
     let response = mcp.call(rpc("tools/call", json!({"name":"canvas.apply","arguments":arguments})));
     assert_eq!(response["result"]["isError"], false);
     assert_eq!(response["result"]["structuredContent"], result["result"]);
@@ -109,4 +110,63 @@ fn public_transports_share_the_persisted_receipt()
     assert_eq!(project.head().to_string(), result["result"]["new_revision"].as_str().unwrap());
     assert_eq!(project.board_drawing(project.head()).unwrap().conductors[0].end_mm, [11.0, 2.0]);
     assert_eq!(project.history_status().undo_count, 1);
+}
+
+#[test]
+fn file_jobs_keep_ack_cursor_and_snapshot_across_restart()
+{
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("공개 저장 작업");
+    let initial: Value = serde_json::from_slice(include_bytes!("fixtures/initial.json")).unwrap();
+    let mut project = Project::create(&path, &initial).unwrap();
+    let initial_id = project.head();
+    let project_id = project.id();
+    let moved = project.move_conductor(&tracewave_core::MoveRequest {
+        expected_revision: initial_id, request_key: Uuid::new_v4(), command_id: Uuid::new_v4(),
+        geometry_id: Uuid::from_u128(3), dx_mm: 1.0, dy_mm: 0.0,
+    }).unwrap().new_revision;
+    drop(project);
+    let mut client = Client::start("serve", &path);
+    let capability = client.call(rpc("capabilities.get", json!({"contract_version":"rfad.api/2.0","context":{},"input":{}})));
+    let epoch = &capability["result"]["idempotency_policy"]["request_key_epoch"];
+    let project_path = &capability["result"]["project_path"];
+    let job_request = |key: &str, context: Value, data: Value| json!({
+        "contract_version":"rfad.api/2.0","request_key":key,"request_key_epoch":epoch,
+        "context":context, "input":data,
+    });
+    let context = json!({"project_id":project_id});
+    let save = rpc("project.save", job_request("저장", context.clone(), json!({"expected_revision":moved})));
+    let queued = client.call(save.clone());
+    assert_eq!(queued["result"]["state"], "queued");
+    let status = |ack: &Value, cursor: usize| rpc("job.status", json!({
+        "contract_version":"rfad.api/2.0","context":{},
+        "input":{"job_id":ack["result"]["job_id"],"cursor":cursor},
+    }));
+    let completion = client.call(status(&queued, 0));
+    let events = completion["result"]["events"].as_array().unwrap();
+    assert_eq!(events.iter().map(|event| event["state"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["queued", "running", "completed"]);
+    assert_eq!(events[2]["operation_result"]["saved_revision"], json!(moved));
+    let snapshot = client.call(rpc("snapshot.create", job_request("봉인", context,
+        json!({"expected_revision":moved,"description":"공개 작업 시험"}))));
+    let sealed = client.call(status(&snapshot, 2));
+    let reference = &sealed["result"]["events"][0]["operation_result"];
+    let original = fs::read(path.join(reference["artifact"]["uri"].as_str().unwrap())).unwrap();
+    assert_eq!(reference["revision_id"], json!(moved));
+    assert_eq!(original.len() as u64, reference["artifact"]["bytes"].as_u64().unwrap());
+    drop(client);
+
+    let mut client = Client::start("serve", &path);
+    assert_eq!(client.call(save), queued);
+    assert_eq!(client.call(status(&snapshot, 2)), sealed);
+    let opened = client.call(rpc("project.open", job_request("다시 열기", json!({}),
+        json!({"path":project_path,"open_mode":"recover"}))));
+    let reopened = client.call(status(&opened, 2));
+    let result = &reopened["result"]["events"][0]["operation_result"];
+    assert_eq!(result["saved_revision"], json!(moved));
+    assert_eq!(tracewave_core::canonical_bytes(&result["document"]).unwrap(), original);
+    drop(client);
+    let project = Project::open(&path).unwrap();
+    assert_eq!(project.saved_revision(), moved);
+    assert_eq!(project.read_revision(initial_id).unwrap(), initial);
 }
