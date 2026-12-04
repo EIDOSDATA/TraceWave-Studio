@@ -2,6 +2,7 @@
 
 use super::circuit_preview::{PAGE_SIZE, physical_model, planned_circuit_row};
 use super::execution::read_result;
+use super::storage::SweepKind;
 use super::grid_preview::{grid_specification, saved_grid_row};
 use super::preview_input::SweepInput;
 use super::numerical_preview::NumericalCandidates;
@@ -107,6 +108,15 @@ impl Project
             .ok_or(Error::MissingArtifact("선택한 후보에는 보존된 복소 결과가 없습니다."))?;
         let artifact = &candidate["results"]["dataset"];
         let dataset = read_result(self,id,artifact)?;
+        if entry.kind == SweepKind::GridSweep
+        {
+            let diagnostics = read_result(self,id,&candidate["results"]["diagnostics"])?;
+            let run = super::preview_input::identity(&diagnostics["raw_artifact_id"])?;
+            if self.openems_network(run)? != dataset
+            {
+                return Err(Error::Integrity("설계 스윕의 복소 자료가 파생 원본의 실제 해석과 다릅니다."));
+            }
+        }
         let page = NetworkPage::decode(&dataset)?;
         let saved = read_result(self,id,&candidate["results"]["assessment"])?;
         let mut assessments = saved["assessments"].as_array().ok_or(Error::Integrity("스윕의 목표 평가 목록이 없습니다."))?.clone();

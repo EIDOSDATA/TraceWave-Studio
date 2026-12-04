@@ -513,7 +513,14 @@ impl Project
         let manifest: Value = serde_json::from_slice(&read_run_file(&directory, "manifest.json", DOCUMENT_LIMIT)?)?;
         let metadata = self.check_openems_manifest(id, &manifest)?;
         let provenance = &manifest["provenance"];
-        let content = self.read_revision(metadata.created_revision)?;
+        let content = if provenance.get("grid_candidate").is_some()
+        {
+            self.grid_source_for_solver_run(id,provenance)?
+        }
+        else
+        {
+            self.read_revision(metadata.created_revision)?
+        };
         if provenance["source_hash"].as_str() != Some(&canonical_hash(&content)?)
         {
             return Err(Error::Integrity("해석 원본 개정의 해시가 다릅니다."));

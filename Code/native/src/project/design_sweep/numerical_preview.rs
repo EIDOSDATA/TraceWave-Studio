@@ -140,7 +140,7 @@ pub(super) fn numerical_engine() -> Value
     json!({"profile":"tracewave.numerical-sweep-preview/0.1","sources":{
             "numerical_preview.rs":sha256(include_bytes!("numerical_preview.rs")),
             "numerical_settings.rs":sha256(include_bytes!("numerical_settings.rs")),
-            "numerical_execution.rs":sha256(include_bytes!("numerical_execution.rs")),
+            "native_execution.rs":sha256(include_bytes!("native_execution.rs")),
             "solver_jobs.rs":sha256(include_bytes!("../solver_jobs.rs")),
             "plans.rs":sha256(include_bytes!("../../solver/plans.rs")),
             "solver.rs":sha256(include_bytes!("../../solver.rs")),

@@ -72,15 +72,7 @@ impl Project
                 first_page.push(row);
             }
         }
-        let engine = json!({"profile":"tracewave.parameter-sweep-preview/0.1","sources":{
-            "grid_preview.rs":sha256(include_bytes!("grid_preview.rs")),
-            "expression.rs":sha256(include_bytes!("expression.rs")),
-            "graph.rs":sha256(include_bytes!("expression/graph.rs")),
-            "parser.rs":sha256(include_bytes!("expression/parser.rs")),
-            "preview_input.rs":sha256(include_bytes!("preview_input.rs")),
-            "numerical_settings.rs":sha256(include_bytes!("numerical_settings.rs")),
-            "target_checks.rs":sha256(include_bytes!("target_checks.rs")),
-            "circuit_preview.rs":sha256(include_bytes!("circuit_preview.rs"))}});
+        let engine = grid_engine();
         let radiation = input.normalized["settings"]["radiation"].is_object();
         let runtime = executable.map(|path| native_runtime_identity(path,radiation)).transpose()?.unwrap_or(Value::Null);
         let fingerprint = canonical_hash(&json!({"profile":DESIGN_SWEEP_PROFILE,"base":base,"input":raw,
@@ -100,6 +92,25 @@ impl Project
             "source_preserved":true,"physical_validation":"not_established"}))?;
         Ok(PreparedSweep {review,document:source,specification:input.normalized,network:Value::Null,engine,runtime,grid_inputs:Some(grid_inputs)})
     }
+}
+
+/// @brief 파생 설계의 개정·표현식과 해석 작업이 공통으로 사용하는 원문을 고정한다.
+pub(super) fn grid_engine() -> Value
+{
+    json!({"profile":"tracewave.parameter-sweep-preview/0.1","sources":{
+            "grid_preview.rs":sha256(include_bytes!("grid_preview.rs")),
+            "grid_execution.rs":sha256(include_bytes!("grid_execution.rs")),
+            "native_execution.rs":sha256(include_bytes!("native_execution.rs")),
+            "native_solver_task.rs":sha256(include_bytes!("../../solver/task.rs")),
+            "native_solver_plans.rs":sha256(include_bytes!("../../solver/plans.rs")),
+            "solver_jobs.rs":sha256(include_bytes!("../solver_jobs.rs")),
+            "expression.rs":sha256(include_bytes!("expression.rs")),
+            "graph.rs":sha256(include_bytes!("expression/graph.rs")),
+            "parser.rs":sha256(include_bytes!("expression/parser.rs")),
+            "preview_input.rs":sha256(include_bytes!("preview_input.rs")),
+            "numerical_settings.rs":sha256(include_bytes!("numerical_settings.rs")),
+            "target_checks.rs":sha256(include_bytes!("target_checks.rs")),
+            "circuit_preview.rs":sha256(include_bytes!("circuit_preview.rs"))}})
 }
 
 /// @brief 저장 시 정규화한 리터럴 축과 순서·예산을 조회에서 재사용한다.

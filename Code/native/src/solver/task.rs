@@ -42,13 +42,18 @@ impl SolverTask
             .map_err(|_| Error::Resource("해석 시간 예산을 읽을 수 없습니다."))?;
         let deadline = Instant::now().checked_add(timeout).ok_or(Error::Resource("해석 시간 예산이 너무 큽니다."))?;
         let plan = &command.plan;
+        let mut proof = json!({"project_id":plan["snapshot"]["project_id"],"revision_id":plan["snapshot"]["revision_id"],
+            "source_hash":plan["snapshot"]["content_hash"],"analysis_plan_id":plan["plan_id"],
+            "prepared_plan_id":command.prepared_ref["prepared_plan_id"],"prepared_plan_hash":command.prepared_ref["content_hash"]});
+        if let Some(grid) = plan["snapshot"].get("grid_candidate")
+        {
+            proof["grid_candidate"] = grid.clone();
+        }
         let input = RunInput {
             case:serde_json::from_value(plan["case"]["native"].clone())?,
             projected:Some(plan["case"]["projection"].clone()),
             supplied_bytes:canonical_bytes(&plan["case"]["settings"])?,
-            proof:json!({"project_id":plan["snapshot"]["project_id"],"revision_id":plan["snapshot"]["revision_id"],
-                "source_hash":plan["snapshot"]["content_hash"],"analysis_plan_id":plan["plan_id"],
-                "prepared_plan_id":command.prepared_ref["prepared_plan_id"],"prepared_plan_hash":command.prepared_ref["content_hash"]}),
+            proof,
             xml:Some(command.xml), run:command.run,
             nf2ff_sha256:plan["runtime_identity"]["nf2ff_sha256"].as_str().map(str::to_owned),
         };

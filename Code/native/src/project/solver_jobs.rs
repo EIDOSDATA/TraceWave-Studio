@@ -262,6 +262,35 @@ impl Project
         self.publish_state(updated)
     }
 
+    /// @brief 실행이 접수한 분석 계획에서 파생 개정의 실제 원본을 확인한다.
+    pub(crate) fn grid_source_for_solver_run(&self, run: Uuid, provenance: &Value) -> Result<Value>
+    {
+        let job = self.state.jobs.values().find(|job| job.run_id == run)
+            .ok_or(Error::Integrity("파생 설계 해석의 소유 작업을 찾을 수 없습니다."))?;
+        let Operation::SolverRun {prepared_plan,..} = &job.operation
+        else
+        {
+            return Err(Error::Integrity("파생 설계 해석의 준비 참조가 없습니다."));
+        };
+        let prepared = self.read_solver_artifact(prepared_plan)?;
+        let snapshot = &prepared["snapshot"];
+        if provenance["prepared_plan_id"] != prepared_plan["prepared_plan_id"]
+            || provenance["prepared_plan_hash"] != prepared_plan["content_hash"]
+            || provenance["analysis_plan_id"] != prepared["analysis_plan"]["plan_id"]
+            || provenance["source_hash"] != snapshot["content_hash"]
+            || provenance["revision_id"] != snapshot["revision_id"] || provenance["grid_candidate"] != snapshot["grid_candidate"]
+        {
+            return Err(Error::Integrity("실행이 공개한 파생 개정과 준비 참조가 다릅니다."));
+        }
+        let plan = self.read_solver_artifact(&prepared["analysis_plan"])?;
+        let source = self.frozen_grid_source(snapshot)?;
+        if plan["snapshot"] != *snapshot || plan["source_semantics"] != source
+        {
+            return Err(Error::Integrity("파생 스냅샷이 봉인 분석 계획의 설계와 다릅니다."));
+        }
+        Ok(source)
+    }
+
     fn solver_outcome(&self, job: &Job, manifest: &Path, output_size: Option<u64>) -> Result<(Value, Vec<Value>)>
     {
         let Operation::SolverRun {prepared_plan, raw_result_id, ..} = &job.operation else

@@ -2,8 +2,9 @@
 
 use super::circuit_preview::{physical_model, planned_circuit_row, sweep_engine};
 use super::preview_input::SweepInput;
-use super::numerical_execution::{Advance, NativeCandidate};
+use super::native_execution::{Advance, NativeCandidate};
 use super::numerical_preview::numerical_engine;
+use super::grid_preview::grid_engine;
 use super::storage::{SavedDesignSweep, SweepKind};
 use super::*;
 use crate::project::network_import::{calculate_sweep_network, reference};
@@ -86,8 +87,8 @@ impl Project
         let matches = match entry.kind
         {
             SweepKind::CircuitSweep => *engine == sweep_engine(),
-            SweepKind::NumericalStudy => *engine == numerical_engine() && self.check_numerical_runtime(definition,executable).is_ok(),
-            SweepKind::GridSweep => false,
+            SweepKind::NumericalStudy => *engine == numerical_engine() && self.check_sweep_runtime(definition,executable).is_ok(),
+            SweepKind::GridSweep => *engine == grid_engine() && self.check_sweep_runtime(definition,executable).is_ok(),
         };
         let startable = entry.run.wall_seconds < budget["wall_seconds"].as_f64().unwrap_or(0.)
             && matches && !self.has_design_sweep_work() && !self.has_study_work() && !self.has_solver_work();
@@ -154,10 +155,14 @@ impl Project
                     SweepKind::CircuitSweep => sweep_engine(),
                     SweepKind::NumericalStudy =>
                     {
-                        self.check_numerical_runtime(&definition,executable)?;
+                        self.check_sweep_runtime(&definition,executable)?;
                         numerical_engine()
                     }
-                    SweepKind::GridSweep => return Err(Error::Unsupported("파생 설계 후보의 네이티브 실행이 아직 연결되지 않았습니다.")),
+                    SweepKind::GridSweep =>
+                    {
+                        self.check_sweep_runtime(&definition,executable)?;
+                        grid_engine()
+                    }
                 };
                 if definition["engine_identity"] != engine
                 {
@@ -205,8 +210,7 @@ impl Project
             let next = match updated.kind
             {
                 SweepKind::CircuitSweep => self.run_one_sweep_candidate(id,&mut updated).map(|()| Advance::Updated),
-                SweepKind::NumericalStudy => self.advance_numerical(id,&mut updated,executable,now),
-                SweepKind::GridSweep => Err(Error::Unsupported("파생 설계 후보의 실행 준비가 필요합니다.")),
+                SweepKind::NumericalStudy | SweepKind::GridSweep => self.advance_native_sweep(id,&mut updated,executable,now),
             };
             match next
             {
@@ -256,7 +260,7 @@ impl Project
                     job.add_event(status,now,Some(("reason",json!("수치 연구의 호스트가 종료되었습니다."))));
                 }
                 let (definition,document) = self.design_sweep_baseline(id,entry)?;
-                if let Err(error) = self.absorb_numerical(id,entry,&definition,&document,job)
+                if let Err(error) = self.absorb_native_sweep(id,entry,&definition,&document,job)
                 {
                     let message = error.to_string();
                     entry.run.stop_reason = Some(message.clone());
@@ -425,7 +429,17 @@ impl Project
             }
             if let Some(plan) = row.get("analysis_plan")
             {
-                if self.read_solver_artifact(plan)?["snapshot"] != entry.snapshot
+                let plan = self.read_solver_artifact(plan)?;
+                let snapshot = &plan["snapshot"];
+                if entry.kind == SweepKind::GridSweep
+                {
+                    if snapshot["grid_candidate"] != json!({"study_id":id,"ordinal":index})
+                        || self.frozen_grid_source(snapshot)? != plan["source_semantics"]
+                    {
+                        return Err(Error::Integrity("종료한 설계 후보 계획의 파생 원문이 다릅니다."));
+                    }
+                }
+                else if *snapshot != entry.snapshot
                 {
                     return Err(Error::Integrity("종료한 수치 후보 계획의 봉인 기준이 다릅니다."));
                 }

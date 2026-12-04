@@ -2,9 +2,10 @@
 
 mod circuit_preview;
 mod numerical_preview;
-mod numerical_execution;
+mod native_execution;
 mod numerical_settings;
 mod grid_preview;
+mod grid_execution;
 mod expression;
 mod target_checks;
 mod preview_input;

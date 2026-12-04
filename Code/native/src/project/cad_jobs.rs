@@ -154,6 +154,10 @@ impl Project
 
     pub(crate) fn frozen_source(&self, snapshot: &Value) -> Result<Value>
     {
+        if snapshot.get("grid_candidate").is_some()
+        {
+            return self.frozen_grid_source(snapshot);
+        }
         let id: Uuid = serde_json::from_value(snapshot["snapshot_id"].clone())?;
         let revision: Uuid = serde_json::from_value(snapshot["revision_id"].clone())?;
         let reference = self.revision(revision)?;
