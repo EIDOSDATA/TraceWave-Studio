@@ -102,6 +102,8 @@ pub(super) fn check_report(projected: &Value, report: &Value) -> Result<()>
     if included.len() != received.len() || included.iter().zip(received).any(|(expected,actual)| {
         expected["id"] != actual["id"] || expected["source_step"]["sha256"] != actual["sha256"]
             || expected["source_step"]["bytes"] != actual["bytes"]
+            || expected["instance_offsets"].as_array().map_or(&[][..], Vec::as_slice)
+                != actual["instance_offsets"].as_array().map_or(&[][..], Vec::as_slice)
             || !matches!((actual["source_length_unit"].as_str(),actual["source_to_mm"].as_f64()),
                 (Some("mm"),Some(1.0)) | (Some("inch"),Some(25.4)))
     })

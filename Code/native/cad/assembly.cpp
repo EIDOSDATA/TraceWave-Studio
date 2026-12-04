@@ -5,10 +5,13 @@
 
 #include "assembly.h"
 
-#include <BRepCheck_Analyzer.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
 #include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <Interface_Static.hxx>
 #include <STEPCAFControl_Reader.hxx>
@@ -47,6 +50,7 @@
 #include <XCAFDoc_ShapeTool.hxx>
 #include <XSControl_TransferWriter.hxx>
 #include <XSControl_WorkSession.hxx>
+#include <gp_Ax1.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Trsf.hxx>
@@ -58,6 +62,7 @@
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <numbers>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -335,17 +340,21 @@ struct StoredTreeBudget
     std::size_t nodes = 0;
 };
 
+using InstancePath = std::vector<int>;
+using InstanceLocations = std::map<InstancePath, TopLoc_Location>;
+using CopiedDefinitions = std::map<std::pair<std::string, InstancePath>, TDF_Label>;
+
 struct StoredInstance
 {
     TDF_Label occurrence;
     TDF_Label definition;
-    std::vector<int> path;
+    InstancePath path;
     TopLoc_Location location;
     bool assembly;
 };
 
 /** @brief STEP의 원본 인덱스 경로와 정의 라벨을 부모 배치와 함께 수집한다. */
-void read_instances(const TDF_Label& occurrence, std::vector<int> path, const TopLoc_Location& parent,
+void read_instances(const TDF_Label& occurrence, InstancePath path, const TopLoc_Location& parent,
     std::vector<StoredInstance>& result)
 {
     if (path.size() > 8 || result.size() >= 32)
@@ -507,26 +516,36 @@ Json compare(const std::map<std::string, Leaf>& original, const std::map<std::st
 
 /** @brief 원본 정의마다 새 라벨을 하나 만들고 깊이 순서로 공유 인스턴스를 연결한다. */
 TDF_Label copy_stored_definition(const TDF_Label& source, const Handle(XCAFDoc_ShapeTool)& tool,
-    std::map<std::string, TDF_Label>& copied, const TopLoc_Location& offset = TopLoc_Location())
+    CopiedDefinitions& copied, const TopLoc_Location& offset, const InstanceLocations& changes,
+    InstancePath path = {1})
 {
     TCollection_AsciiString identity;
     TDF_Tool::Entry(source, identity);
-    if (const auto found = copied.find(identity.ToCString()); found != copied.end())
+    const bool changed = XCAFDoc_ShapeTool::IsAssembly(source) && std::any_of(changes.begin(), changes.end(),
+        [&](const auto& change) {
+            return change.first.size() > path.size() && std::equal(path.begin(), path.end(), change.first.begin());
+        });
+    const auto key = std::make_pair(std::string(identity.ToCString()), changed ? path : InstancePath());
+    if (const auto found = copied.find(key); found != copied.end())
     {
         return found->second;
     }
     const auto result = tool->NewShape();
-    copied.emplace(identity.ToCString(), result);
+    copied.emplace(key, result);
     TDF_LabelSequence components;
     if (XCAFDoc_ShapeTool::GetComponents(source, components))
     {
+        path.push_back(0);
         for (int index = 1; index <= components.Length(); ++index)
         {
+            path.back() = index;
             const auto component = components.Value(index);
             TDF_Label definition;
             check(XCAFDoc_ShapeTool::GetReferredShape(component, definition), "외부 조립의 공유 정의를 찾을 수 없습니다.");
-            const auto child = copy_stored_definition(definition, tool, copied);
-            const auto instance = tool->AddComponent(result, child, offset * XCAFDoc_ShapeTool::GetLocation(component));
+            const auto child = copy_stored_definition(definition, tool, copied, TopLoc_Location(), changes, path);
+            const auto edited = changes.find(path);
+            const auto location = edited == changes.end() ? XCAFDoc_ShapeTool::GetLocation(component) : edited->second;
+            const auto instance = tool->AddComponent(result, child, offset * location);
             check(!instance.IsNull(), "외부 조립의 배치 관계를 복제할 수 없습니다.");
             assign_name(instance, name(component));
         }
@@ -537,6 +556,87 @@ TDF_Label copy_stored_definition(const TDF_Label& source, const Handle(XCAFDoc_S
     }
     assign_name(result, name(source));
     return result;
+}
+
+/** @brief 조립 좌표의 X Y Z 순서 회전과 상대 이동 또는 기판 목표점의 이동을 계산한다. */
+TopLoc_Location instance_delta(const Json& edit, const TopLoc_Location& original, const TopLoc_Location& board)
+{
+    const auto xyz = original.Transformation().TranslationPart();
+    const gp_Pnt origin(xyz);
+    const std::array<gp_Dir, 3> axes{gp_Dir(1., 0., 0.), gp_Dir(0., 1., 0.), gp_Dir(0., 0., 1.)};
+    const auto angles = edit.value("rotation_deg", std::array<double, 3>{});
+    gp_Trsf delta;
+    for (std::size_t axis = 0; axis < axes.size(); ++axis)
+    {
+        check(std::isfinite(angles[axis]) && std::abs(angles[axis]) <= 360., "외부 STEP 말단의 회전 범위가 다릅니다.");
+        const double angle = std::remainder(angles[axis], 360.);
+        if (angle != 0.)
+        {
+            gp_Trsf turn;
+            turn.SetRotation(gp_Ax1(origin, axes[axis]), angle * std::numbers::pi_v<double> / 180.);
+            delta.PreMultiply(turn);
+        }
+    }
+    const bool target = edit.contains("target_origin_mm");
+    const auto position = edit.at(target ? "target_origin_mm" : "translation_mm").get<std::array<double, 3>>();
+    check(std::all_of(position.begin(), position.end(), [](double value) {return std::isfinite(value) && std::abs(value) <= 1e6;}),
+        "외부 STEP 말단 배치 좌표가 유한한 범위를 벗어났습니다.");
+    const gp_Pnt requested(position[0], position[1], position[2]);
+    const gp_Vec shift = target ? gp_Vec(origin, requested.Transformed(board.Transformation().Inverted())) : gp_Vec(requested.XYZ());
+    delta.SetTranslationPart(gp_Vec(delta.TranslationPart()) + shift);
+    return TopLoc_Location(delta);
+}
+
+/** @brief 실제 이동한 말단과 다른 말단이 체적으로 겹치는지 검사한다. */
+void check_stored_intersections(const std::vector<StoredInstance>& instances, const InstanceLocations& modified)
+{
+    struct PlacedLeaf
+    {
+        TopoDS_Shape shape;
+        std::array<double, 6> bounds;
+        bool moved;
+    };
+    std::vector<PlacedLeaf> placed;
+    for (const auto& node : instances)
+    {
+        if (node.assembly)
+        {
+            continue;
+        }
+        const auto change = modified.find(node.path);
+        const auto location = change != modified.end() ? change->second * node.location : node.location;
+        const auto shape = XCAFDoc_ShapeTool::GetShape(node.definition).Moved(location);
+        Bnd_Box box;
+        BRepBndLib::AddOptimal(shape, box, false, false);
+        std::array<double, 6> bounds;
+        box.Get(bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]);
+        placed.push_back({shape, bounds, change != modified.end()});
+    }
+    for (std::size_t current = 0; current < placed.size(); ++current)
+    {
+        for (std::size_t other = 0; other < current; ++other)
+        {
+            const auto& a = placed[current];
+            const auto& b = placed[other];
+            if (!a.moved && !b.moved)
+            {
+                continue;
+            }
+            const auto gap = [&](std::size_t axis) {
+                return std::min(a.bounds[axis+3], b.bounds[axis+3]) - std::max(a.bounds[axis], b.bounds[axis]);
+            };
+            if (gap(0) <= tolerance_mm || gap(1) <= tolerance_mm || gap(2) <= tolerance_mm)
+            {
+                continue;
+            }
+            BRepAlgoAPI_Common overlap(a.shape, b.shape);
+            check(overlap.IsDone(), "STEP 말단 사이의 교차를 검사할 수 없습니다.");
+            GProp_GProps volume;
+            BRepGProp::VolumeProperties(overlap.Shape(), volume);
+            check(std::abs(volume.Mass()) <= tolerance_mm * tolerance_mm * tolerance_mm,
+                "배치한 STEP 말단 부품끼리 체적이 겹칩니다.");
+        }
+    }
 }
 }
 
@@ -732,11 +832,43 @@ TDF_Label place_stored_tree(const StoredStep& stored, const TopLoc_Location& tra
     }
     const auto tool = XCAFDoc_DocumentTool::ShapeTool(document->Main());
     const auto world = transform * XCAFDoc_ShapeTool::GetLocation(stored.assembly);
-    std::map<std::string, TDF_Label> copied;
-    const auto root = copy_stored_definition(source, tool, copied, world);
+    CopiedDefinitions copied;
+    const auto root = copy_stored_definition(source, tool, copied, world, {});
     assign_name(root, id);
     tool->UpdateAssemblies();
     return root;
+}
+
+StoredStep edit_stored_tree(const StoredStep& stored, const Json& offsets, const TopLoc_Location& board)
+{
+    check(!stored.assembly.IsNull() && offsets.is_array() && !offsets.empty() && offsets.size() <= 16,
+        "말단 배치를 적용할 공유 STEP 조립과 원본 경로가 필요합니다.");
+    std::vector<StoredInstance> source;
+    read_instances(stored.assembly, {1}, TopLoc_Location(), source);
+    InstanceLocations deltas;
+    InstanceLocations local;
+    for (const auto& record : offsets)
+    {
+        const auto path = record.at("path").get<InstancePath>();
+        const auto node = std::find_if(source.begin(), source.end(), [&](const StoredInstance& node) {
+            return !node.assembly && node.path == path;
+        });
+        check(node != source.end(), "원본 STEP에서 배치할 말단 경로를 찾을 수 없습니다.");
+        const auto delta = instance_delta(record, node->location, board);
+        check(deltas.emplace(path, delta).second, "같은 원본 STEP 말단을 중복 배치할 수 없습니다.");
+        const auto parent = node->location * XCAFDoc_ShapeTool::GetLocation(node->occurrence).Inverted();
+        local.emplace(path, parent.Inverted() * delta * node->location);
+    }
+    check_stored_intersections(source, deltas);
+    Handle(TDocStd_Document) document;
+    XCAFApp_Application::GetApplication()->NewDocument("MDTV-XCAF", document);
+    const auto tool = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+    CopiedDefinitions copied;
+    const auto root = copy_stored_definition(source.front().definition, tool, copied, source.front().location, local);
+    tool->UpdateAssemblies();
+    const auto shape = XCAFDoc_ShapeTool::GetShape(root);
+    check(!shape.IsNull() && BRepCheck_Analyzer(shape).IsValid(), "배치한 STEP 조립의 형상이 유효하지 않습니다.");
+    return {shape, stored.unit, stored.to_mm, document, root};
 }
 
 void export_stored_tree_names(const STEPCAFControl_Writer& writer, const TDF_LabelSequence& roots)

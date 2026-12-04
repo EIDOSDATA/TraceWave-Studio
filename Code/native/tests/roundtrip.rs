@@ -238,6 +238,24 @@ fn native_occt_nested_assembly()
     }
     assert_eq!(installed.read_revision(installed.saved_revision()).unwrap(), document);
 
+    document["extensions"]["rfad.physical_setup"]["parts"][0]["instance_offsets"] = json!([
+        {"path":[1,1,1],"translation_mm":[2.0,-1.0,3.0],"rotation_deg":[0.0,0.0,90.0]},
+        {"path":[1,1,2],"target_origin_mm":[60.0,40.0,11.0],"rotation_deg":[0.0,90.0,0.0]},
+    ]);
+    let updated = Project::create(&temporary.path().join("저장 개정의 말단별 배치"), &document).unwrap();
+    let placement = updated.build_cad(Path::new(&worker)).unwrap();
+    let report = read_json(&placement.with_file_name("validation.json"));
+    let source = &report["environment_sources"][0];
+    assert_eq!(source["sha256"], digest);
+    assert_eq!(source["instance_offsets"], document["extensions"]["rfad.physical_setup"]["parts"][0]["instance_offsets"]);
+    let tree = &source["assembly"];
+    assert_eq!(tree["shared_definition_count"], 1);
+    for (index, position) in [[60., 40., 11.], [68., 7., 11.]].into_iter().enumerate()
+    {
+        assert!(tree["placements"][index]["translation_mm"].as_array().unwrap().iter().zip(position)
+            .all(|(actual, expected)| (actual.as_f64().unwrap() - expected).abs() < 1e-7));
+    }
+
     assert_eq!(fs::read(&external).unwrap(), original);
     specification["parts"][0]["uri"] = serde_json::json!("../외부 부품.step");
     fs::write(&request, canonical_bytes(&specification).unwrap()).unwrap();

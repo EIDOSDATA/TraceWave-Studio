@@ -630,6 +630,14 @@ void place_environment(const Json& parts, const fs::path& stage, std::vector<Bod
         gp_Trsf transform;
         transform.SetRotation(gp_Ax1(gp_Pnt(0., 0., 0.), gp_Dir(0., 0., 1.)), yaw * Pi / 180.);
         transform.SetTranslationPart(gp_Vec(number(position[0]), number(position[1]), number(position[2])));
+        const TopLoc_Location origin(transform);
+        if (const auto edits = part.find("instance_offsets"); edits != part.end() && !edits->empty())
+        {
+            require(assembly.has_value(), "말단 배치에는 외부 STEP 조립 정보가 필요합니다.");
+            assembly = edit_stored_tree(*assembly, *edits, origin);
+            shape = assembly->shape;
+            stored["instance_offsets"] = *edits;
+        }
         BRepBuilderAPI_Transform placed(shape, transform, false);
         require(placed.IsDone() && BRepCheck_Analyzer(placed.Shape()).IsValid(), "배치한 외부 설치 물체의 위상이 유효하지 않습니다.");
         shape = placed.Shape();
@@ -640,7 +648,7 @@ void place_environment(const Json& parts, const fs::path& stage, std::vector<Bod
             require(std::max({std::abs(point.X()), std::abs(point.Y()), std::abs(point.Z())}) <= 1e6,
                 "외부 설치 물체의 배치 경계가 CAD 좌표 범위를 벗어났습니다.");
         }
-        bodies.push_back({id, id, "environment", {id}, shape, stored, std::move(assembly), TopLoc_Location(transform)});
+        bodies.push_back({id, id, "environment", {id}, shape, stored, std::move(assembly), origin});
     }
 }
 

@@ -1,7 +1,7 @@
 //! @brief 기본 적층 외면, 물리 표면층과 활성 설치 시나리오의 CAD 입력을 구성한다.
 
 use super::{CadPurpose, Error, Result, Value, degrees, json, required_length, step_input};
-use crate::physical_setup::{KEY, PROFILE};
+use crate::physical_setup::{KEY, PROFILE, placement::check_offsets};
 
 const KINDS: [&str; 8] = ["solder_mask","coverlay","adhesive","bondply","finish","ferrite","plating","coating"];
 
@@ -97,10 +97,14 @@ fn project_part(document: &Value, part: &Value) -> Result<Value>
         "translation_mm":translation,"yaw_deg":yaw});
     if part["kind"] == "step"
     {
-        if part.get("instance_offsets").is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty))
-            || part.get("instance_replacements").is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty))
+        if part.get("instance_replacements").is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty))
         {
-            return Err(Error::Unsupported("저장된 외부 STEP의 말단 교체와 개별 배치를 지원하지 않습니다."));
+            return Err(Error::Unsupported("저장된 외부 STEP의 말단 교체를 지원하지 않습니다."));
+        }
+        if let Some(offsets) = part.get("instance_offsets")
+        {
+            check_offsets(offsets)?;
+            output["instance_offsets"] = offsets.clone();
         }
         let raw = step_input::decode(&part["step"])?;
         output["source_step"] = json!({"sha256":part["step"]["sha256"],"bytes":raw.len()});

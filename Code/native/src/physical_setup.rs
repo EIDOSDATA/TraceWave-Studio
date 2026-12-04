@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 mod view;
+pub(crate) mod placement;
 pub(crate) use view::read;
 
 pub(crate) const KEY: &str = "rfad.physical_setup";
