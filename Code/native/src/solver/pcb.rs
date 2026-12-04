@@ -1,7 +1,7 @@
 //! @brief 저장 PCB의 적층·평면 PEC 도체와 두 수직 급전을 CSXCAD 입력으로 투영한다.
 
 use super::{NativeCase, Port, Region};
-use super::contour::{Contour, MAX_VERTICES, TOLERANCE_MM, closed_ring, open_arc, rectangle, rounded};
+use super::contour::{Contour, MAX_VERTICES, TOLERANCE_MM, closed_ring, open_arc, perforated_region, rectangle, rounded};
 use crate::inspection::length_mm;
 use crate::{Error, Result};
 use serde::Deserialize;
@@ -181,6 +181,10 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
             {
                 source["curve_tolerance_mm"] = json!(settings.curve_tolerance_mm);
             }
+            if let Some(holes) = geometry["holes"].as_array()
+            {
+                source["hole_count"] = json!(holes.len());
+            }
         }
         mapping.push(source);
         properties.push(property);
@@ -280,16 +284,31 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
             check_round_bounds(lower, upper, width * 0.5, size)?;
             vertices
         }
-        Some("planar_region") if items(&geometry["holes"])?.is_empty() =>
+        Some("planar_region") =>
         {
             let outer = items(&geometry["outer"])?;
-            if outer.len() > MAX_VERTICES
+            let holes = items(&geometry["holes"])?;
+            let count = outer.len() + holes.iter().map(|hole| items(hole).map(<[Value]>::len)).sum::<Result<usize>>()?;
+            if count > MAX_VERTICES
             {
-                return Err(Error::Resource("도체 윤곽은 최대 512개의 꼭짓점을 지원합니다."));
+                return Err(Error::Resource("도체 외곽과 구멍은 합계 512개의 꼭짓점을 지원합니다."));
             }
-            outer.iter().map(|point| coordinates(document, point)).collect::<Result<_>>()?
+            let outer = outer.iter().map(|point| coordinates(document, point)).collect::<Result<Vec<_>>>()?;
+            if !holes.is_empty()
+            {
+                let outer = Contour::new(outer)?;
+                if !outer.inside_board(size)
+                {
+                    return Err(Error::Geometry("도체 외곽이 기판 경계를 벗어났습니다."));
+                }
+                let holes = holes.iter().map(|hole| {
+                    Contour::new(items(hole)?.iter().map(|point| coordinates(document, point)).collect::<Result<_>>()?)
+                }).collect::<Result<Vec<_>>>()?;
+                return polygon_set(perforated_region(outer, holes, &settings.mesh_mm)?, settings, z);
+            }
+            outer
         }
-        _ => return Err(Error::Unsupported("원형 끝단의 선·열린 원호, 패드와 구멍 없는 평면 도체를 지원합니다.")),
+        _ => return Err(Error::Unsupported("원형 끝단의 선·원호, 패드와 평면 도체를 지원합니다.")),
     };
     let contour = Contour::new(vertices)?;
     if !contour.inside_board(size)

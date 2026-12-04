@@ -3,6 +3,9 @@
 use crate::{Error, Result};
 use std::f64::consts::{PI, TAU};
 
+mod perforated;
+pub(super) use perforated::perforated_region;
+
 pub(super) const TOLERANCE_MM: f64 = 1e-9;
 pub(super) const MAX_VERTICES: usize = 512;
 pub(super) const MAX_POLYGON_SET_VERTICES: usize = 8192;
@@ -37,7 +40,7 @@ impl Contour
             }
         }
         let edges = edges(&vertices).collect::<Vec<_>>();
-        let twice_area = edges.iter().map(|&(a, b)| cross(vertices[0], a, b)).sum::<f64>();
+        let twice_area = twice_area(&vertices);
         if twice_area.abs() <= TOLERANCE_MM.powi(2) || edges.iter().any(|&(a, b)| distance(a, b) <= TOLERANCE_MM)
         {
             return Err(Error::Geometry("도체 외곽에 넓이와 중복되지 않는 변이 필요합니다."));
@@ -119,7 +122,7 @@ impl Contour
     }
 }
 
-fn any_yee_edge(mesh: &[Vec<f64>; 3], bounds: [Point; 2], matches: impl Fn(Point) -> bool) -> bool
+fn any_yee_edge(mesh: &[Vec<f64>; 3], bounds: [Point; 2], mut matches: impl FnMut(Point) -> bool) -> bool
 {
     (0..2).any(|axis| mesh[axis].windows(2).any(|edge| {
         let mid = (edge[0] + edge[1]) * 0.5;
@@ -138,6 +141,11 @@ fn any_yee_edge(mesh: &[Vec<f64>; 3], bounds: [Point; 2], matches: impl Fn(Point
 fn edges(points: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_
 {
     points.iter().copied().zip(points.iter().copied().cycle().skip(1))
+}
+
+fn twice_area(points: &[Point]) -> f64
+{
+    edges(points).map(|(a, b)| cross(points[0], a, b)).sum()
 }
 
 fn distance(a: Point, b: Point) -> f64
