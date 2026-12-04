@@ -101,12 +101,16 @@ impl MeasurementView
             let id = identity(&reference["id"])?;
             let revision = identity(&reference["revision_id"])?;
             let digest = reference["sha256"].as_str().ok_or(Error::Integrity("측정 기록의 고정 해시가 없습니다."))?;
-            project.read_measurement_record(revision, id, digest, time_utc())
+            project.read_measurement_workbench_record(revision, id, digest, time_utc())
         };
         match read()
         {
             Ok(detail) =>
             {
+                if let Some(error) = detail["quantity_inputs_error"].as_str()
+                {
+                    self.notice = Some((error.to_owned(),true));
+                }
                 self.detail = detail;
                 self.selection = reference;
                 self.group = 2;
@@ -264,7 +268,8 @@ impl MeasurementView
         let total = fields.len();
         let rows = fields[self.field_offset..end].iter().enumerate().map(|(index, field)| {
             let name = field["label"].as_str().unwrap_or("항목 미정").to_owned();
-            let original = &self.detail["original_input"]["parameters"]["changes"]["quantities"][field["path"].as_str().unwrap_or_default()];
+            let path = field["path"].as_str().unwrap_or_default();
+            let original = submitted_quantity(&self.detail,path);
             (format!("measurement-field-{}", self.field_offset + index),
                 vec![name, self.field_value(field), evidence_text(&field["original"]["evidence"]).to_owned(), quantity_text(original)])
         }).collect();
@@ -378,6 +383,12 @@ fn evidence_text(value: &Value) -> &'static str
         Some("reported") => "제출 근거",
         _ => "미정",
     }
+}
+
+fn submitted_quantity<'a>(record: &'a Value, path: &str) -> &'a Value
+{
+    record["quantity_inputs"].get(path)
+        .unwrap_or(&record["original_input"]["parameters"]["changes"]["quantities"][path])
 }
 
 fn quantity_text(input: &Value) -> String

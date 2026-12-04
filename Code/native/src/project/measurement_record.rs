@@ -9,6 +9,8 @@ use super::result_pages::MeasurementSource;
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
+mod quantity_inputs;
+
 pub(super) const RECORD_LIMIT: u64 = 64 * 1024;
 const ATTACHMENT_LIMIT: u64 = MAX_MEASUREMENT_ATTACHMENT_BYTES as u64;
 const EVIDENCE_SECTIONS: &[&str] = &["specimen", "acquisition", "calibration", "fixture", "environment", "uncertainty", "attachments"];
@@ -120,12 +122,23 @@ impl Project
     /// @brief 기록의 원래 양식과 복소 표본을 독립적으로 확인한 뒤 같은 고정 참조로 돌려준다.
     pub fn read_measurement_record(&self, revision: Uuid, id: Uuid, digest: &str, now: i64) -> Result<Value>
     {
+        self.measurement_record_view(revision,id,digest,now,false)
+    }
+
+    /// @brief 작업 화면에서 최신 값에 대응하는 조상 기록의 원래 수량 입력까지 확인한다.
+    pub fn read_measurement_workbench_record(&self, revision: Uuid, id: Uuid, digest: &str, now: i64) -> Result<Value>
+    {
+        self.measurement_record_view(revision,id,digest,now,true)
+    }
+
+    fn measurement_record_view(&self, revision: Uuid, id: Uuid, digest: &str, now: i64, with_quantity_inputs: bool) -> Result<Value>
+    {
         let (original, entry) = self.measurement_entry(revision, id, digest, "records")?;
         let loaded = self.open_measurement_record(original, &entry)?;
         let record = loaded.record();
         let source = &loaded.source;
         let table = NetworkPage::decode(&source.dataset)?;
-        let result = json!({"profile":MEASUREMENT_PROFILE,"project_id":self.id(),"revision_id":self.head(),
+        let mut result = json!({"profile":MEASUREMENT_PROFILE,"project_id":self.id(),"revision_id":self.head(),
             "source_revision":source.revision,"record_ref":{"id":id,"sha256":digest,"revision_id":original},
             "record":record,"source":source.source,"pin":source.pin,"descriptor":table.descriptor(&source.dataset),
             "page":table.page([0,0],0,201)?,"summary":loaded.summary()?,"context_assessment":loaded.context_assessment,"form":form(record,now)?,
@@ -135,6 +148,14 @@ impl Project
         if canonical_bytes(&result)?.len() > RESPONSE_LIMIT
         {
             return Err(Error::Resource("측정 응답이 256 KiB를 초과했습니다. 작은 페이지로 조회하십시오."));
+        }
+        if with_quantity_inputs
+        {
+            match self.measurement_quantity_inputs(original,&loaded.stored,source)
+            {
+                Ok(inputs) => result["quantity_inputs"] = Value::Object(inputs),
+                Err(error) => result["quantity_inputs_error"] = json!(error.to_string()),
+            }
         }
         Ok(result)
     }

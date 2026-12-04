@@ -1,6 +1,6 @@
 //! @brief 고정 결과의 시료·교정 입력과 같은 후보의 검토 및 적용을 다룬다.
 
-use super::{MeasurementView, array, status};
+use super::{MeasurementView, array, status, submitted_quantity};
 use crate::note::Note;
 use crate::workspace::{Workspace, control, section_title};
 use gpui::{App, ClickEvent, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, SharedString, Stateful, Subscription, Window,
@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 mod attachment;
 mod planes;
+mod quantity_edit;
 
 const TEXT_FIELDS: &[(&str, &str, &str, &str)] = &[
     ("measurement-specimen-input","시료 식별","specimen","identifier"),
@@ -90,6 +91,7 @@ pub(super) struct Draft
     averages: Input,
     start: Input,
     stop: Input,
+    quantities: quantity_edit::Quantities,
     classification: String,
     original_classification: String,
     evidence: &'static str,
@@ -121,9 +123,12 @@ impl Draft
         let text_inputs = TEXT_FIELDS.iter().enumerate().map(|(index,(id,label,group,key))|
             field(id,label,original_text(&record[*group][*key]["value"]),72 + index as isize)).collect();
         let averages = &record["acquisition"]["averages"]["value"];
-        let averages = field("measurement-averages-input","평균 횟수",averages.as_u64().map_or_else(String::new,|value| value.to_string()),79);
+        let averages = averages.as_u64().map_or_else(String::new, |value| {
+            submitted_quantity(source,"acquisition.averages")["text"].as_str().map_or_else(|| value.to_string(),str::to_owned)
+        });
+        let averages = field("measurement-averages-input","평균 횟수",averages,79);
         let range = &record["calibration"]["frequency_range_hz"]["value"];
-        let submitted = &source["original_input"]["parameters"]["changes"]["quantities"]["calibration.frequency_range_hz"];
+        let submitted = submitted_quantity(source,"calibration.frequency_range_hz");
         let point = |index, key| {
             if let (Some(text),Some(unit)) = (submitted[key]["text"].as_str(),submitted[key]["unit"].as_str())
             {
@@ -134,6 +139,7 @@ impl Draft
         };
         let start = field("measurement-range-start","교정 대역 시작",point(0,"start"),80);
         let stop = field("measurement-range-stop","교정 대역 끝",point(1,"stop"),81);
+        let quantities = quantity_edit::Quantities::new(source,scroll,window,cx);
         let calibration_ports = planes::CalibrationPorts::new(&source["descriptor"],&record["calibration"],scroll,window,cx);
         let previous_record = if editing {view.selection.clone()} else {Value::Null};
         let review_focus = cx.focus_handle().tab_index(90).tab_stop(true);
@@ -141,7 +147,7 @@ impl Draft
         let actions_anchor = ScrollAnchor::for_handle(scroll.clone());
         let actions_scroll = [scroll_focus(&review_focus,&actions_anchor,window,cx),scroll_focus(&apply_focus,&actions_anchor,window,cx)];
         Ok(Self {source:source.clone(),previous_record,revision,stamp:stamp.to_owned(),command:Uuid::new_v4(),name,reason,
-            text_inputs,averages,start,stop,classification:original_classification.clone(),original_classification,evidence:"declared",calibration_ports,
+            text_inputs,averages,start,stop,quantities,classification:original_classification.clone(),original_classification,evidence:"declared",calibration_ports,
             attachments:attachment::Attachments::new(&view.page["attachments"],&record["attachments"],cx),
             review:None,review_focus,apply_focus,actions_anchor,_actions_scroll:actions_scroll})
     }
@@ -197,6 +203,7 @@ impl Draft
         {
             values.insert("data_class".to_owned(),json!(self.classification));
         }
+        self.quantities.collect(self.evidence,cx,&mut quantities)?;
         self.calibration_ports.collect(&self.source["record"]["calibration"],self.evidence,cx,&mut values)?;
         self.attachments.collect(&self.source["record"], &mut values)?;
         Ok(json!({"expected_revision":self.revision,"draft_time_utc":self.stamp,"operation":"record",
@@ -234,6 +241,7 @@ impl Draft
         }
         panel = panel.child(input_pair(&self.start,&self.stop))
             .child(status("measurement-range-units","교정 대역을 1900 MHz처럼 값과 단위로 입력합니다.".to_owned()))
+            .child(self.quantities.render())
             .child(self.calibration_ports.render(cx))
             .child(status("measurement-evidence-legend","바뀐 조건에 적용할 근거".to_owned()))
             .child(div().flex().flex_wrap().gap_2().children(EVIDENCE.iter().enumerate().map(|(index,(id,label,value))| {
@@ -266,6 +274,7 @@ impl Draft
                 {
                     panel = panel.child(status("measurement-review-range",format!("교정 대역 {}–{} Hz",values[0],values[1])));
                 }
+                panel = panel.child(self.quantities.review(&self.source,review));
                 panel = panel.child(self.calibration_ports.review(candidate));
             }
             for (index, issue) in array(&candidate["issues"]).iter().enumerate()
@@ -291,12 +300,18 @@ fn original_text(value: &Value) -> String
 
 fn frequency_input(value: &str) -> Result<Value>
 {
-    let tokens = value.split_whitespace().collect::<Vec<_>>();
-    if let [text, unit] = tokens.as_slice()
+    let (text,unit) = value_and_unit(value,"교정 대역의 양 끝을 값과 단위로 입력하십시오.")?;
+    Ok(json!({"text":text,"unit":unit}))
+}
+
+fn value_and_unit<'a>(value: &'a str, error: &'static str) -> Result<(&'a str,&'a str)>
+{
+    let mut tokens = value.split_whitespace();
+    if let (Some(text),Some(unit),None) = (tokens.next(),tokens.next(),tokens.next())
     {
-        return Ok(json!({"text":text,"unit":unit}));
+        return Ok((text,unit));
     }
-    Err(Error::Unit("교정 대역의 양 끝을 값과 단위로 입력하십시오."))
+    Err(Error::Unit(error))
 }
 
 fn input_pair(first: &Input, second: &Input) -> Div
