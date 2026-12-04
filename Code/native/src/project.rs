@@ -150,6 +150,8 @@ struct State
     #[serde(default, skip_serializing_if = "Option::is_none")]
     latest_cad_job: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    latest_geometry_job: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     latest_solver_job: Option<Uuid>,
 }
 
@@ -245,6 +247,7 @@ impl Project
             publications: BTreeMap::new(),
             archive_receipts: BTreeMap::new(),
             latest_cad_job: None,
+            latest_geometry_job: None,
             latest_solver_job: None,
         };
         write_revision(&root, revision_id, &raw)?;
@@ -945,7 +948,8 @@ impl Project
             let operation = job.clone();
             let mut state = self.state.clone();
             let pending = state.jobs.get_mut(&key).expect("접수한 작업이 필요합니다.");
-            let repeatable = matches!(operation.operation, Operation::SolverPlan { .. } | Operation::SolverPrepare { .. });
+            let repeatable = matches!(operation.operation,
+                Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } | Operation::CadPreview { .. });
             if operation.state() == "running" && !repeatable
             {
                 pending.add_event("interrupted", now, None);
@@ -985,6 +989,7 @@ impl Project
     {
         match &job.operation
         {
+            Operation::CadPreview { preview } => return Ok(preview.clone()),
             Operation::SolverPlan { plan } => return self.publish_solver_plan(job.run_id, plan),
             Operation::SolverPrepare { analysis_plan, prepared_id, budget_seconds } =>
                 return self.publish_solver_preparation(job.run_id, analysis_plan, *prepared_id, *budget_seconds),
@@ -1002,6 +1007,7 @@ impl Project
             Operation::Create { .. } => Err(Error::Integrity("생성 작업은 작업 영역의 기록자에서 실행해야 합니다.")),
             Operation::Cad { .. } => Err(Error::Integrity("CAD 작업은 작업자 기록자에서 실행해야 합니다.")),
             Operation::SolverRun { .. } => Err(Error::Integrity("openEMS 실행은 해석 작업자 기록자에서 실행해야 합니다.")),
+            Operation::CadPreview { .. } => unreachable!("STEP 미리보기 자료 요청을 먼저 처리했습니다."),
             Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } => unreachable!("해석 입력 게시 요청을 먼저 처리했습니다."),
             Operation::Save =>
             {
@@ -1183,7 +1189,7 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
     write_state(root, &State {
         version:STATE_VERSION.to_owned(), project_id, head, saved, revisions, history:Some(history),
         receipts:BTreeMap::new(), epoch:None, jobs:BTreeMap::new(), cancellations:BTreeMap::new(),
-        publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), latest_cad_job:None, latest_solver_job:None,
+        publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), latest_cad_job:None, latest_geometry_job:None, latest_solver_job:None,
     })
 }
 

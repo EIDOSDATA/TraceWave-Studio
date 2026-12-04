@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::archive::original_snapshot;
-use crate::cadrun::{ap242_schema, validate_cad_projection};
+use crate::cadrun::{ap242_schema, step_preview, validate_cad_projection};
+use crate::jobs::CadPurpose;
 use crate::mesh::CAD_PROFILE;
 
 impl Project
@@ -13,6 +14,13 @@ impl Project
         let snapshot = self.frozen_snapshot(id, content_hash)?;
         validate_cad_projection(&self.frozen_source(&snapshot)?, &snapshot)?;
         Ok(snapshot)
+    }
+
+    /// @brief 발행에 필요한 원본과 포함 범위를 작업자 없이 검토한다.
+    pub(crate) fn cad_preview(&self, id: Uuid, content_hash: &str, runtime_configured: bool) -> Result<Value>
+    {
+        let snapshot = self.frozen_snapshot(id,content_hash)?;
+        step_preview(&self.frozen_source(&snapshot)?,&snapshot,runtime_configured)
     }
 
     pub(crate) fn frozen_snapshot(&self, id: Uuid, content_hash: &str) -> Result<Value>
@@ -72,7 +80,11 @@ impl Project
                 Ok(true) =>
                 {
                     let job = &self.state.jobs[&key];
-                    let result = task.publish(&self.root, &self.api_path()?).and_then(|manifest| self.cad_outcome(job, &manifest));
+                    let Operation::Cad { purpose, .. } = job.operation else
+                    {
+                        return Err(Error::Integrity("게시 대상이 CAD 작업이어야 합니다."));
+                    };
+                    let result = task.publish(&self.root, &self.api_path()?, purpose).and_then(|manifest| self.cad_outcome(job, &manifest));
                     self.finish_cad_result(key, now, result)
                 }
                 Err(error) => self.finish_cad_result(key, now, Err(error)),
@@ -127,7 +139,14 @@ impl Project
     {
         let chosen = self.state.latest_cad_job.and_then(|id| self.state.jobs.values().find(|job| job.id == id));
         let result = chosen.and_then(|job| job.events.last()).and_then(|event| event.get("operation_result"));
-        json!({"profile":"rfad.cad-view/0.1","job_id":chosen.map(|job| job.id),"result":result})
+        let mut response = json!({"profile":"rfad.cad-view/0.1","job_id":chosen.map(|job| job.id),"result":result});
+        if result.is_some_and(|result| result["projection_purpose"] == "step")
+            && let Some(view) = self.state.latest_geometry_job.and_then(|id| self.state.jobs.values().find(|job| job.id == id))
+                .and_then(|job| job.events.last()).and_then(|event| event.get("operation_result"))
+        {
+            response["view_result"] = view.clone();
+        }
+        response
     }
 
     pub(crate) fn frozen_source(&self, snapshot: &Value) -> Result<Value>
@@ -157,7 +176,7 @@ impl Project
 
     fn start_cad(&self, executable: Option<&Path>, job: &Job) -> Result<CadTask>
     {
-        let Operation::Cad { snapshot, worker_sha256 } = &job.operation else
+        let Operation::Cad { snapshot, worker_sha256, .. } = &job.operation else
         {
             return Err(Error::Integrity("CAD 작업의 입력 종류가 올바르지 않습니다."));
         };
@@ -167,7 +186,7 @@ impl Project
 
     fn cad_outcome(&self, job: &Job, path: &Path) -> Result<Value>
     {
-        let Operation::Cad { snapshot, worker_sha256 } = &job.operation else
+        let Operation::Cad { snapshot, worker_sha256, purpose } = &job.operation else
         {
             return Err(Error::Integrity("CAD 게시 작업의 입력 종류가 올바르지 않습니다."));
         };
@@ -176,6 +195,7 @@ impl Project
         let manifest: Value = serde_json::from_slice(&raw)?;
         let mesh = self.read_cad_mesh(path)?;
         if mesh.run_id != run || manifest["snapshot"] != *snapshot || manifest["runtime"]["worker_sha256"] != worker_sha256.as_str()
+            || manifest["projection_purpose"].as_str().unwrap_or("geometry") != purpose.as_str()
         {
             return Err(Error::Integrity("게시한 CAD 출력의 실행, 고정 스냅샷 또는 작업자 해시가 다릅니다."));
         }
@@ -208,7 +228,7 @@ impl Project
         }));
         Ok(json!({
             "snapshot":manifest["snapshot"],"profile":CAD_PROFILE,"status":"generated_unverified","artifacts":artifacts,
-            "step_schema":schema,"body_count":mesh.bodies.len(),"solid_count":solid_count,"projection_purpose":"geometry",
+            "step_schema":schema,"body_count":mesh.bodies.len(),"solid_count":solid_count,"projection_purpose":purpose.as_str(),
             "kernel_independent":false,"physics_verified":false,"manufacturing_verified":false,
         }))
     }
@@ -248,6 +268,16 @@ impl Project
         }
         if status == "completed"
         {
+            if matches!(job.operation, Operation::Cad { purpose:CadPurpose::Geometry, .. })
+            {
+                state.latest_geometry_job = Some(job.id);
+            }
+            else if state.latest_geometry_job.is_none()
+            {
+                state.latest_geometry_job = state.latest_cad_job.filter(|id| self.state.jobs.values().any(|prior| {
+                    prior.id == *id && matches!(prior.operation, Operation::Cad { purpose:CadPurpose::Geometry, .. })
+                }));
+            }
             state.latest_cad_job = Some(job.id);
         }
         self.publish_state(state)

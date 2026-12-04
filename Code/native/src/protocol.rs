@@ -4,7 +4,7 @@ use crate::archive::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ARCHIVE_RECEIV
     ARCHIVE_RECEIVE_METHODS, ARCHIVE_RECEIVE_PROFILE, ArchiveBuildRequest, ReceiveRequest, valid_digest};
 use crate::cadrun::cad_worker_digest;
 use crate::history::Direction;
-use crate::jobs::{JobRequest, Operation};
+use crate::jobs::{CadPurpose, JobRequest, Operation};
 use crate::mesh::CAD_PROFILE;
 use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
 use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE};
@@ -39,6 +39,7 @@ const FILE_METHODS: &[(&str, &str)] = &[
 ];
 const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.search", "catalog.get", "catalog.stackup_draft"];
 const PCB_SELECTION_METHODS: &[&str] = &["pcb.selection.context", "pcb.selection.get", "pcb.selection.preview"];
+const CAD_METHODS: &[(&str, &str)] = &[("geometry.build", "API-008"), ("export.preview", "API-023"), ("export.build", "API-024")];
 const ARCHIVE_BUILD: &str = "archive.export.build";
 const ARCHIVE_METHODS: &[&str] = &[
     "archive.export.preview", ARCHIVE_BUILD, "archive.export.list", "archive.export.read", "archive.export.receipt",
@@ -404,9 +405,9 @@ impl Session
         {
             self.cancel_job(params, now)
         }
-        else if method == "geometry.build"
+        else if cad_request(method)
         {
-            self.start_cad(params, now)
+            self.start_cad(method, params, now)
         }
         else if solver_request(method)
         {
@@ -599,39 +600,56 @@ impl Session
         }, now)
     }
 
-    fn start_cad(&mut self, params: &Value, now: i64) -> crate::Result<Value>
+    fn start_cad(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
     {
         let (key, epoch) = mutation_identity(params)?;
         let context = &params["context"];
         let data = &params["input"];
+        let (purpose, field, format) = if method == "geometry.build"
+        {
+            (CadPurpose::Geometry,"projection_kind","brep")
+        }
+        else
+        {
+            (CadPurpose::Step,"format","step")
+        };
         if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project().id()
-            || !fields(data, &["snapshot", "profile", "projection_kind"])
+            || !fields(data, &["snapshot", "profile", field])
             || !fields(&data["snapshot"], &["snapshot_id", "content_hash"])
         {
             return Err(Error::Schema("공개 CAD 작업에 프로젝트와 봉인 스냅샷 참조가 필요합니다."));
         }
-        if data["profile"] != CAD_PROFILE || data["projection_kind"] != "brep"
+        if data["profile"] != CAD_PROFILE || data[field] != format
         {
-            return Err(Error::Unsupported("현재 네이티브 CAD 작업에서 B-rep 투영을 지원합니다."));
+            return Err(Error::Unsupported("현재 네이티브 CAD 작업은 B-rep 투영과 AP242 STEP 발행을 지원합니다."));
         }
-        let digest = canonical_hash(&json!({"method":"geometry.build","context":context,"input":data}))?;
+        let digest = canonical_hash(&json!({"method":method,"context":context,"input":data}))?;
         if let Some(ack) = self.project().replay_job(epoch, key, &digest, now)?
         {
             return Ok(ack);
         }
-        if matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(Project::has_cad_work))
-        {
-            return Err(Error::Resource("다른 작업 영역 프로젝트가 CAD 슬롯을 사용 중입니다."));
-        }
-        let executable = self.cad_worker.as_deref().ok_or(Error::Unsupported("호스트가 구성한 OCCT 작업자가 필요합니다."))?;
-        let worker_sha256 = cad_worker_digest(executable)?;
         let reference = &data["snapshot"];
         let id = identity(&reference["snapshot_id"])?;
         let content_hash = reference["content_hash"].as_str().filter(|digest| valid_digest(digest))
             .ok_or(Error::Integrity("CAD 스냅샷의 정규 SHA-256이 필요합니다."))?;
-        let snapshot = self.project().cad_snapshot(id, content_hash)?;
+        let operation = if method == "export.preview"
+        {
+            let preview = self.project().cad_preview(id,content_hash,self.cad_worker.is_some())?;
+            Operation::CadPreview {preview}
+        }
+        else
+        {
+            if matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(Project::has_cad_work))
+            {
+                return Err(Error::Resource("다른 작업 영역 프로젝트가 CAD 슬롯을 사용 중입니다."));
+            }
+            let executable = self.cad_worker.as_deref().ok_or(Error::Unsupported("호스트가 구성한 OCCT 작업자가 필요합니다."))?;
+            let worker_sha256 = cad_worker_digest(executable)?;
+            let snapshot = self.project().cad_snapshot(id, content_hash)?;
+            Operation::Cad {snapshot,worker_sha256,purpose}
+        };
         self.project_mut().admit_job(JobRequest {
-            epoch, key:key.to_owned(), digest, expected:None, operation:Operation::Cad {snapshot, worker_sha256},
+            epoch, key:key.to_owned(), digest, expected:None, operation,
         }, now)
     }
 
@@ -1131,7 +1149,10 @@ fn project_methods() -> Map<String, Value>
     {
         methods.insert(name.to_owned(), json!({"status":"implemented","api_id":id}));
     }
-    methods.insert("geometry.build".to_owned(), json!({"status":"implemented","api_id":"API-008","extension_profile":CAD_PROFILE}));
+    for (method,id) in CAD_METHODS
+    {
+        methods.insert((*method).to_owned(),json!({"status":"implemented","api_id":id,"extension_profile":CAD_PROFILE}));
+    }
     methods.insert("cad.latest".to_owned(), json!({"status":"implemented","extension_profile":"rfad.cad-view/0.1"}));
     methods.insert("result.open".to_owned(), json!({"status":"implemented","api_id":"API-016","extension_profile":NATIVE_PCB_PROFILE}));
     for name in ["solver.latest", "solver.samples"]
@@ -1255,8 +1276,13 @@ fn is_mutation(name: &str) -> bool
 
 fn is_project_mutation(name: &str) -> bool
 {
-    matches!(name, "job.cancel" | "geometry.build") || name == ARCHIVE_BUILD || is_file_job(name)
+    name == "job.cancel" || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
+}
+
+fn cad_request(name: &str) -> bool
+{
+    CAD_METHODS.iter().any(|(method, _)| *method == name)
 }
 
 fn solver_request(name: &str) -> bool

@@ -7,13 +7,46 @@ use uuid::Uuid;
 pub(crate) const MAX_JOBS: usize = 512;
 pub(crate) const MAX_QUEUE: usize = 32;
 
+/// @brief OCCT 결과가 화면 표시용인지 STEP 발행용인지 영속 상태에 보존한다.
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CadPurpose
+{
+    #[default]
+    Geometry,
+    Step,
+}
+
+impl CadPurpose
+{
+    fn is_geometry(&self) -> bool
+    {
+        *self == Self::Geometry
+    }
+
+    pub fn as_str(self) -> &'static str
+    {
+        match self
+        {
+            Self::Geometry => "geometry",
+            Self::Step => "step",
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub(crate) enum Operation
 {
     Open { summary: bool },
     Create { path: String, initial: Value, summary: bool },
-    Cad { snapshot: Value, worker_sha256: String },
+    Cad {
+        snapshot: Value,
+        worker_sha256: String,
+        #[serde(default, skip_serializing_if = "CadPurpose::is_geometry")]
+        purpose: CadPurpose,
+    },
+    CadPreview { preview: Value },
     SolverPlan { plan: Value },
     SolverPrepare { analysis_plan: Value, prepared_id: Uuid, budget_seconds: f64 },
     SolverRun {

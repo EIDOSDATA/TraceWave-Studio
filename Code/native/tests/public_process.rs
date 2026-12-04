@@ -149,6 +149,21 @@ fn native_cad_public_cancel_reaps_process_and_keeps_previous_result()
     let retried = wait(&mut peer, &retried_id);
     assert_eq!(retried["state"], "completed", "{retried}");
     assert_eq!(peer.call(latest())["result"]["job_id"], retried_id);
+    let step = json!({"snapshot":input["snapshot"],"profile":input["profile"],"format":"step"});
+    let preview = peer.call(rpc("export.preview", envelope(context.clone(), step.clone(), "STEP 포함 검토")));
+    let preview = wait(&mut peer, &preview["result"]["job_id"]);
+    assert_eq!(preview["state"], "completed", "{preview}");
+    assert_eq!(preview["events"][2]["operation_result"]["status"], "preview_only");
+    assert_eq!(preview["events"][2]["operation_result"]["shape_count"], 48);
+    assert_eq!(peer.call(latest())["result"]["job_id"], retried_id);
+    let export = peer.call(rpc("export.build", envelope(context.clone(), step, "같은 원본 STEP 발행")));
+    let export_id = &export["result"]["job_id"];
+    let export = wait(&mut peer, export_id);
+    assert_eq!(export["state"], "completed", "{export}");
+    assert_eq!(export["events"][2]["operation_result"]["projection_purpose"], "step");
+    let cad_latest = peer.call(latest());
+    assert_eq!(cad_latest["result"]["job_id"], *export_id);
+    assert_eq!(cad_latest["result"]["view_result"], retried["events"][2]["operation_result"]);
     drop(peer);
 
     let mut peer = Client::start("mcp-workspace", &workspace);
@@ -158,6 +173,8 @@ fn native_cad_public_cancel_reaps_process_and_keeps_previous_result()
         "request_key":cancel["request_key"],"request_key_epoch":cancel["request_key_epoch"]});
     let repeated = peer.call(rpc("tools/call", json!({"name":"job.cancel","arguments":cancel})));
     assert_eq!(repeated["result"]["structuredContent"], acknowledgement["result"]);
+    let reopened = peer.call(rpc("tools/call", json!({"name":"cad.latest","arguments":{"context":context,"input":{}}})));
+    assert_eq!(reopened["result"]["structuredContent"], cad_latest["result"]);
     println!("OCCT 몸체 49개, 공개 취소 PID {pid}, 회수 {} ms, 호스트 비정상 종료 PID {orphan}, 두 자식 종료 및 이전 산출물 해시 보존",
         stopped["events"][3]["native_reap_ms"]);
 }

@@ -2,6 +2,7 @@
 
 use crate::canonical::sha256;
 use crate::inspection::length_mm;
+use crate::jobs::CadPurpose;
 use crate::mesh::{CAD_PROFILE, validate_mesh_bytes};
 use crate::native_process::WorkerProcess;
 use crate::project::read_limited;
@@ -37,7 +38,7 @@ impl Project
         {
             std::thread::sleep(Duration::from_millis(20));
         }
-        task.publish(&self.root, &format!("projects/{}", self.id()))
+        task.publish(&self.root, &format!("projects/{}", self.id()), CadPurpose::Geometry)
     }
 }
 
@@ -136,7 +137,7 @@ impl CadTask
         self.cancellation.map(|time| time.elapsed().as_secs_f64() * 1000.0)
     }
 
-    pub fn publish(self, root: &Path, project_path: &str) -> Result<PathBuf>
+    pub fn publish(self, root: &Path, project_path: &str, purpose: CadPurpose) -> Result<PathBuf>
     {
         let Self { stage, executable, worker_hash, snapshot, source, run, worker_input, mut maps, input_hash, .. } = self;
         if worker_hash != cad_worker_digest(&executable)?
@@ -159,12 +160,17 @@ impl CadTask
         {
             return Err(Error::Integrity("CAD 재수신 검증이 실행이나 표시 몸체와 다릅니다."));
         }
-        fs::write(output.join("sidecar.json"), canonical_bytes(&json!({
+        let mut sidecar = json!({
             "schema":"rfad.step-sidecar/0.1","profile":CAD_PROFILE,"unit":"mm",
             "status":"generated_unverified","snapshot":snapshot,"run_id":run,
             "source_semantics":source,"body_map":maps,"projection_sha256":input_hash,
             "verification":validation,
-        }))?)?;
+        });
+        if purpose == CadPurpose::Step
+        {
+            sidecar["omissions"] = step_omissions(&source);
+        }
+        fs::write(output.join("sidecar.json"), canonical_bytes(&sidecar)?)?;
         let relative = format!("{project_path}/artifacts/{run}");
         crate::archive::validate_path(&relative)?;
         let mut artifacts = Vec::new();
@@ -188,11 +194,15 @@ impl CadTask
                 "status":"generated_unverified","profile_id":CAD_PROFILE,
             }));
         }
-        let manifest = json!({
+        let mut manifest = json!({
             "schema":"rfad.cad-manifest/0.1","status":"generated_unverified","run_id":run,
             "snapshot":snapshot,"input_sha256":input_hash,"artifacts":artifacts,
             "runtime":{"engine":"OCCT","version":validation["occt"],"worker_sha256":worker_hash},
         });
+        if purpose == CadPurpose::Step
+        {
+            manifest["projection_purpose"] = json!(purpose.as_str());
+        }
         fs::write(output.join("manifest.json"), canonical_bytes(&manifest)?)?;
         let path = root.join(&relative);
         fs::create_dir_all(path.parent().expect("CAD 게시 경로에 상위 폴더가 필요합니다."))?;
@@ -315,12 +325,38 @@ fn run_worker(executable: &Path, arguments: &[&str], input: &Path, output: &Path
 
 pub(crate) fn validate_cad_projection(document: &Value, snapshot: &Value) -> Result<()>
 {
+    public_cad_projection(document,snapshot).map(|_| ())
+}
+
+/// @brief STEP 포함 범위를 실제 작업자 입력과 같은 투영에서 계산한다.
+pub(crate) fn step_preview(document: &Value, snapshot: &Value, runtime_configured: bool) -> Result<Value>
+{
+    let input = public_cad_projection(document,snapshot)?;
+    Ok(json!({"profile":CAD_PROFILE,"status":"preview_only","snapshot":snapshot,
+        "layer_count":count(&input["layers"]),"shape_count":count(&input["shapes"]),
+        "surface_count":0,"environment_count":0,"omissions":step_omissions(document),
+        "runtime_configured":runtime_configured,"manufacturing_verified":false,"physics_verified":false}))
+}
+
+fn count(items: &Value) -> usize
+{
+    items.as_array().map_or(0,Vec::len)
+}
+
+fn step_omissions(document: &Value) -> Value
+{
+    Value::Array(document["geometry"].as_array().into_iter().flatten().filter(|shape| shape["include_in_export"] == false)
+        .map(|shape| json!({"id":shape["id"],"reason":"include_in_export=false"})).collect())
+}
+
+fn public_cad_projection(document: &Value, snapshot: &Value) -> Result<Value>
+{
     let (input, _) = projection(document, snapshot, Uuid::nil())?;
     if canonical_bytes(&input)?.len() > 128 * 1024
     {
         return Err(Error::Resource("공개 CAD 작업자 입력의 크기가 128 KiB를 초과했습니다."));
     }
-    Ok(())
+    Ok(input)
 }
 
 pub(crate) fn cad_worker_digest(executable: &Path) -> Result<String>
