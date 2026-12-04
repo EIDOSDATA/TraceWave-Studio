@@ -1,0 +1,38 @@
+//! @brief 네이티브 클라이언트가 공유하는 프로젝트 편집과 저장 경계다.
+
+mod canonical;
+mod project;
+mod translate;
+
+pub use canonical::{canonical_bytes, canonical_hash};
+pub use project::{Project, Revision};
+pub use translate::{MoveReceipt, MoveRequest};
+
+/// @brief 네이티브 코어에서 발생한 오류와 공개 계약에 대응하는 분류다.
+#[derive(Debug, thiserror::Error)]
+pub enum Error
+{
+    #[error("E_SCHEMA {0}")]
+    Schema(&'static str),
+    #[error("E_VERSION {0}")]
+    Version(&'static str),
+    #[error("E_CONFLICT {0}")]
+    Conflict(&'static str),
+    #[error("E_RESOURCE {0}")]
+    Resource(&'static str),
+    #[error("E_UNIT {0}")]
+    Unit(&'static str),
+    #[error("E_UNSUPPORTED {0}")]
+    Unsupported(&'static str),
+    #[error("E_IDEMPOTENCY_CONFLICT {0}")]
+    IdempotencyConflict(&'static str),
+    #[error("E_HASH {0}")]
+    Integrity(&'static str),
+    #[error("E_IO {0}")]
+    Io(#[from] std::io::Error),
+    #[error("E_SCHEMA {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+/// @brief 프로젝트 코어 함수의 결과 형식이다.
+pub type Result<T> = std::result::Result<T, Error>;

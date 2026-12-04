@@ -1,0 +1,169 @@
+//! @brief Windows 한글 경로의 초기 개정과 실제 저장 및 재사용을 검증한다.
+
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+use tracewave_core::{Error, MoveRequest, Project, canonical_bytes, canonical_hash};
+use uuid::Uuid;
+
+const FIXTURE: &[u8] = include_bytes!("fixtures/initial.json");
+
+fn fixture() -> Value
+{
+    serde_json::from_slice(FIXTURE).unwrap()
+}
+
+fn test_move(project: &Project) -> MoveRequest
+{
+    MoveRequest {
+        request_key: Uuid::new_v4(),
+        command_id: Uuid::new_v4(),
+        expected_revision: project.head(),
+        geometry_id: Uuid::from_u128(3),
+        dx_mm: 1.0,
+        dy_mm: 0.0,
+    }
+}
+
+fn coordinates(document: &Value) -> [f64; 4]
+{
+    let line = &document["geometry"][0];
+    [
+        line["start"][0]["value_si"].as_f64().unwrap(),
+        line["start"][1]["value_si"].as_f64().unwrap(),
+        line["end"][0]["value_si"].as_f64().unwrap(),
+        line["end"][1]["value_si"].as_f64().unwrap(),
+    ]
+}
+
+#[test]
+fn initial_revision()
+{
+    let initial = fixture();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("도체 이동 초기 설계");
+    let project = Project::create(&path, &initial).unwrap();
+    let first = project.head();
+    assert_eq!(project.saved_revision(), first);
+    assert_eq!(coordinates(&initial), [0.001, 0.002, 0.01, 0.002]);
+    assert_eq!(initial["geometry"][0]["start"][0]["display_unit"], "mm");
+    assert_eq!(canonical_bytes(&initial).unwrap(), FIXTURE);
+    assert_eq!(project.revision(first).unwrap().sha256, "fc600f2d0ece3ef7481d61d7e9fbcb3736e4a26e18ad879c97d643b176c38276");
+    assert!(matches!(Project::open(&path), Err(Error::Conflict(_))));
+    assert!(matches!(Project::create(&path, &initial), Err(Error::Conflict(_))));
+    drop(project);
+    let project = Project::open(&path).unwrap();
+    assert_eq!(project.read_revision(first).unwrap(), initial);
+}
+
+#[test]
+fn move_save_reopen_and_replay()
+{
+    let initial = fixture();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("도체 이동 재열기");
+    let mut project = Project::create(&path, &initial).unwrap();
+    let request = test_move(&project);
+    let receipt = project.move_conductor(&request).unwrap();
+    assert_eq!(project.saved_revision(), request.expected_revision);
+    assert_eq!(project.save(receipt.new_revision).unwrap().id, receipt.new_revision);
+    drop(project);
+
+    let mut project = Project::open(&path).unwrap();
+    let saved = project.read_revision(project.saved_revision()).unwrap();
+    assert_eq!(saved["parent_revision_ids"], serde_json::json!([request.expected_revision]));
+    assert_eq!(coordinates(&saved), [0.002, 0.002, 0.011, 0.002]);
+    assert_eq!(
+        saved["geometry"][0]["start"][0]["source_refs"],
+        initial["geometry"][0]["start"][0]["source_refs"]
+    );
+    let state = fs::read(path.join("state.json")).unwrap();
+    assert_eq!(project.move_conductor(&request).unwrap(), receipt);
+    assert_eq!(project.head(), receipt.new_revision);
+    assert_eq!(project.saved_revision(), receipt.new_revision);
+    assert_eq!(project.read_revision(request.expected_revision).unwrap(), initial);
+
+    let changed_payload = MoveRequest { dx_mm: 2.0, ..request.clone() };
+    assert!(matches!(project.move_conductor(&changed_payload), Err(Error::IdempotencyConflict(_))));
+    let stale = MoveRequest { request_key: Uuid::new_v4(), ..request };
+    assert!(matches!(project.move_conductor(&stale), Err(Error::Conflict(_))));
+    assert_eq!(fs::read(path.join("state.json")).unwrap(), state);
+    assert_eq!(fs::read_dir(path.join("revisions")).unwrap().count(), 2);
+}
+
+fn read_json(path: &Path) -> Value
+{
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+#[test]
+#[ignore = "공개 RC10에서 획득한 비교 증거 폴더가 필요합니다."]
+fn public_rc10()
+{
+    let evidence = std::env::var_os("TRACEWAVE_RC10_EVIDENCE").unwrap();
+    let evidence = Path::new(&evidence);
+    let path = evidence.join("Rust 작업 영역").join("도체 이동");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let initial = read_json(&evidence.join("initial.json"));
+    let rc10 = read_json(&evidence.join("request.json"));
+    let reference = read_json(&evidence.join("result.json"));
+    let mut project = Project::create(&path, &initial).unwrap();
+    let first = project.head();
+    let request = MoveRequest {
+        request_key: serde_json::from_value(rc10["request_key"].clone()).unwrap(),
+        command_id: serde_json::from_value(rc10["input"]["command_id"].clone()).unwrap(),
+        expected_revision: serde_json::from_value(rc10["input"]["expected_revision"].clone()).unwrap(),
+        geometry_id: serde_json::from_value(rc10["input"]["values"]["id"].clone()).unwrap(),
+        dx_mm: rc10["input"]["values"]["dx_mm"].as_f64().unwrap(),
+        dy_mm: rc10["input"]["values"]["dy_mm"].as_f64().unwrap(),
+    };
+    let dataset = serde_json::from_value(initial["extensions"]["rfad.network-library"]["datasets"][0]["id"].clone()).unwrap();
+    let mut artifacts = Vec::new();
+    for (kind, entry) in reference["artifacts"].as_object().unwrap()
+    {
+        let relative = entry["uri"].as_str().unwrap();
+        let file = path.join(relative);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::copy(evidence.join("artifacts").join(relative), &file).unwrap();
+        artifacts.push((kind, project.read_network_artifact(first, dataset, kind).unwrap(), file));
+    }
+    let receipt = project.move_conductor(&request).unwrap();
+    let saved = project.save(receipt.new_revision).unwrap().clone();
+    drop(project);
+
+    let mut project = Project::open(&path).unwrap();
+    let reopened = project.read_revision(project.saved_revision()).unwrap();
+    assert_eq!(project.saved_revision(), receipt.new_revision);
+    assert_eq!(project.head(), project.saved_revision());
+    assert_eq!(canonical_hash(&reopened).unwrap(), receipt.revision_hash);
+    let mut mapped = reopened.clone();
+    let expected = read_json(&evidence.join("moved.json"));
+    mapped["revision_id"] = expected["revision_id"].clone();
+    mapped["metadata"]["modified_at"] = expected["metadata"]["modified_at"].clone();
+    assert_eq!(canonical_bytes(&mapped).unwrap(), fs::read(evidence.join("moved.json")).unwrap());
+    let rc10_receipt = read_json(&evidence.join("receipt.json"));
+    assert_eq!(canonical_hash(&mapped).unwrap(), rc10_receipt["revision_hash"].as_str().unwrap());
+    assert_eq!(serde_json::json!(receipt.changed_ids), rc10_receipt["changed_ids"]);
+    assert_eq!(serde_json::json!(receipt.project_id), rc10_receipt["project_id"]);
+    assert_eq!(project.move_conductor(&request).unwrap(), receipt);
+    assert_eq!(project.revision(project.saved_revision()).unwrap(), &saved);
+    assert_eq!(fs::read_dir(path.join("revisions")).unwrap().count(), 2);
+    assert_eq!(canonical_bytes(&project.read_revision(first).unwrap()).unwrap(), fs::read(evidence.join("initial.json")).unwrap());
+    for (kind, bytes, file) in artifacts
+    {
+        assert_eq!(project.read_network_artifact(first, dataset, kind).unwrap(), bytes);
+        assert_eq!(project.read_network_artifact(saved.id, dataset, kind).unwrap(), bytes);
+        if kind == "dataset"
+        {
+            let content: Value = serde_json::from_slice(&bytes).unwrap();
+            let samples = reference["page"]["samples"].as_array().unwrap();
+            for (index, sample) in samples.iter().enumerate()
+            {
+                assert_eq!(content["frequency_hz"][index], sample["frequency_hz"]);
+                assert_eq!(content["values_ri"][index][0][0], serde_json::json!([sample["real"], sample["imag"]]));
+            }
+        }
+        assert_eq!(fs::read(file).unwrap(), bytes);
+    }
+    println!("최초 개정 {first}, 저장 개정 {}, SHA-256 {}, 좌표 {:?} m", saved.id, saved.sha256, coordinates(&reopened));
+}
