@@ -21,6 +21,8 @@ use std::time::Duration;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+mod physical;
+
 const VERSION: &str = "rfad.api/2.0";
 const MAX_FRAME: usize = 1024 * 1024;
 const MAX_STRING: usize = 8192;
@@ -68,6 +70,7 @@ pub struct Session
     catalog: Catalog,
     cad_worker: Option<PathBuf>,
     openems: Option<PathBuf>,
+    step_previews: physical::StepPreviews,
 }
 
 enum Authority
@@ -82,14 +85,15 @@ impl Session
     pub fn new(project: Project, transport: Transport) -> Self
     {
         Self { authority:Authority::Project(project), transport, negotiated:false, initialized:false,
-            catalog:Catalog::new(None), cad_worker:None, openems:None }
+            catalog:Catalog::new(None), cad_worker:None, openems:None, step_previews:physical::StepPreviews::default() }
     }
 
     /// @brief 프로젝트 수신과 복원에 사용하는 작업 영역의 표준 입출력 연결을 연다.
     pub fn new_workspace(workspace: &std::path::Path, transport: Transport) -> crate::Result<Self>
     {
         Ok(Self { authority:Authority::Workspace { workspace:Workspace::open(workspace)?, active:None, background:BTreeMap::new() },
-            transport, negotiated:false, initialized:false, catalog:Catalog::new(None), cad_worker:None, openems:None })
+            transport, negotiated:false, initialized:false, catalog:Catalog::new(None), cad_worker:None, openems:None,
+            step_previews:physical::StepPreviews::default() })
     }
 
     fn project(&self) -> &Project
@@ -370,6 +374,10 @@ impl Session
         if method == "cad.latest"
         {
             return domain_result(id, self.latest_cad(params));
+        }
+        if method == "physical.step.preview"
+        {
+            return domain_result(id, self.physical_step_preview(params));
         }
         if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method)
         {
@@ -1028,7 +1036,7 @@ impl Session
 
 fn method_requires_project(method: &str) -> bool
 {
-    matches!(method, "job.status" | "cad.latest") || is_project_mutation(method)
+    matches!(method, "job.status" | "cad.latest" | "physical.step.preview") || is_project_mutation(method)
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method)
 }
@@ -1191,6 +1199,7 @@ fn project_methods() -> Map<String, Value>
         methods.insert((*method).to_owned(),json!({"status":"implemented","api_id":id,"extension_profile":CAD_PROFILE}));
     }
     methods.insert("cad.latest".to_owned(), json!({"status":"implemented","extension_profile":"rfad.cad-view/0.1"}));
+    methods.insert("physical.step.preview".to_owned(), json!({"status":"implemented","extension_profile":"rfad.physical-setup/0.1"}));
     methods.insert("result.open".to_owned(), json!({"status":"implemented","api_id":"API-016","extension_profile":NATIVE_PCB_PROFILE}));
     for name in ["solver.latest", "solver.samples"]
     {

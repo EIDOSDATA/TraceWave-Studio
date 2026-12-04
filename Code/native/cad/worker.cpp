@@ -895,6 +895,35 @@ Measure measure(const TopoDS_Shape& shape)
     return result;
 }
 
+/** @brief 사용자가 보낸 한 STEP 원본의 형상과 기준면을 읽기 전용으로 검토한다. */
+void inspect_step(const fs::path& source, const fs::path& output)
+{
+    const auto step = read_stored_step(source);
+    const auto info = measure(step.shape);
+    for (const auto boundary : info.bounds)
+    {
+        require(std::isfinite(boundary) && std::abs(boundary) <= 1e6, "외부 STEP의 형상 경계가 CAD 좌표 범위를 벗어났습니다.");
+    }
+    const std::array<double, 3> center{info.center.X(), info.center.Y(), info.center.Z()};
+    require(std::isfinite(info.volume) && info.volume > 0.
+        && std::all_of(center.begin(), center.end(), [](double coordinate) {return std::isfinite(coordinate);}),
+        "외부 STEP의 부피 또는 중심이 유효하지 않습니다.");
+    std::size_t faces = 0;
+    for (TopExp_Explorer face(step.shape, TopAbs_FACE); face.More(); face.Next())
+    {
+        ++faces;
+    }
+    auto report = stored_step_datums(step);
+    report.update({{"unit", "mm"}, {"source_length_unit", step.unit}, {"source_to_mm", step.to_mm},
+        {"shape", step.assembly.IsNull() ? "single_solid" : "assembly"}, {"faces", faces}, {"material_id", nullptr},
+        {"bbox_mm", info.bounds}, {"solid_count", info.solids}, {"volume_mm3", info.volume}, {"center_mm", center},
+        {"valid_brep", true}, {"thickness_mm", info.bounds[5] - info.bounds[2]}});
+    std::ofstream stream(output, std::ios::binary);
+    stream << report.dump();
+    stream.close();
+    require(stream.good(), "외부 STEP 미리보기 결과를 저장할 수 없습니다.");
+}
+
 std::string label_name(const TDF_Label& label)
 {
     Handle(TDataStd_Name) name;
@@ -1275,7 +1304,12 @@ int run(int argc, Char* argv[])
         {
             return verify_step(fs::path(argv[2]), fs::path(argv[3]));
         }
-        require(argc == 3, "사용법 tracewave-cad-worker [assemble|verify] <요청 JSON> <빈 출력 폴더>");
+        if (argc == 4 && fs::path(argv[1]) == "inspect-step")
+        {
+            inspect_step(fs::path(argv[2]), fs::path(argv[3]));
+            return 0;
+        }
+        require(argc == 3, "사용법 tracewave-cad-worker [assemble|verify|inspect-step] <입력> <출력>");
         return execute(fs::path(argv[1]), fs::path(argv[2]));
     }
     catch (const ContactError& error)

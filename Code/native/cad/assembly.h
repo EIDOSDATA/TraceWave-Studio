@@ -43,6 +43,9 @@ void assemble_step(const std::filesystem::path& request, const std::filesystem::
 /** @brief 봉인된 외부 STEP의 고체 또는 조립 트리를 확인한 길이 단위에서 mm로 변환한다. */
 StoredStep read_stored_step(const std::filesystem::path& source);
 
+/** @brief 원본 조립 노드의 경로, 공유 정의, 변환 및 배치된 B-rep 면의 기준점을 읽는다. */
+nlohmann::json stored_step_datums(const StoredStep& step);
+
 /** @brief 공유 정의와 인스턴스 계층을 유지하면서 새 CAD 문서에 배치한다. */
 TDF_Label place_stored_tree(const StoredStep& stored, const TopLoc_Location& transform,
     const Handle(TDocStd_Document)& document, const std::string& id);

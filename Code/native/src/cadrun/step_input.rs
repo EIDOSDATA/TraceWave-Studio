@@ -10,6 +10,27 @@ const SOURCE_LIMIT: usize = 48 * 1024;
 /// @brief 원본의 파일 이름, 바이트 수와 SHA-256을 검증하고 자체 포함 STEP만 허용한다.
 pub(super) fn decode(source: &Value) -> Result<Vec<u8>>
 {
+    let bytes = source_bytes(source)?;
+    if source["sha256"] != sha256(&bytes)
+    {
+        return Err(Error::Integrity("저장한 외부 STEP 원본의 SHA-256이 다릅니다."));
+    }
+    check_exchange(&bytes)?;
+    Ok(bytes)
+}
+
+/// @brief 새로 제출한 STEP 원본의 검토 사본과 실제 바이트를 함께 고정한다.
+pub(super) fn prepare(name: &Value, chunks: &Value) -> Result<(Value, Vec<u8>)>
+{
+    let mut source = serde_json::json!({"name":name,"chunks":chunks});
+    let bytes = source_bytes(&source)?;
+    check_exchange(&bytes)?;
+    source["sha256"] = serde_json::json!(sha256(&bytes));
+    Ok((source, bytes))
+}
+
+fn source_bytes(source: &Value) -> Result<Vec<u8>>
+{
     source["name"].as_str().filter(|name| {
         name.chars().count() <= 128 && !name.chars().any(|ch| ch.is_control() || matches!(ch,'/' | '\\' | ':'))
             && {let lower = name.to_ascii_lowercase(); lower.ends_with(".step") || lower.ends_with(".stp")}
@@ -27,11 +48,6 @@ pub(super) fn decode(source: &Value) -> Result<Vec<u8>>
     {
         return Err(Error::Resource("외부 STEP 바이트는 최대 48 KiB입니다."));
     }
-    if source["sha256"] != sha256(&bytes)
-    {
-        return Err(Error::Integrity("저장한 외부 STEP 원본의 SHA-256이 다릅니다."));
-    }
-    check_exchange(&bytes)?;
     Ok(bytes)
 }
 

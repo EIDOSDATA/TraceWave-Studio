@@ -24,6 +24,52 @@ const FILE_LIMIT: u64 = 64 * 1024 * 1024;
 const CAD_PACKAGE_LIMIT: u64 = 128 * 1024 * 1024;
 const ASSEMBLY_LIMIT: u64 = 128 * 1024 * 1024;
 const CAD_LIMIT: Duration = Duration::from_secs(120);
+const STEP_INSPECTION_LIMIT: Duration = Duration::from_secs(20);
+
+/// @brief 사용자 STEP 원본을 검토용 이름·청크·SHA-256과 동일한 바이트로 고정한다.
+pub(crate) fn prepare_step(name: &Value, chunks: &Value) -> Result<(Value, Vec<u8>)>
+{
+    step_input::prepare(name, chunks)
+}
+
+/// @brief 보존한 STEP을 읽고 파일 이름, 청크, 해시 및 바이트 계약을 다시 확인한다.
+pub(crate) fn saved_step_bytes(source: &Value) -> Result<Vec<u8>>
+{
+    step_input::decode(source)
+}
+
+/// @brief 파일을 작업 폴더에 고정하고 같은 네이티브 실행 경계에서 단일 STEP을 확인한다.
+pub(crate) fn inspect_step(executable: &Path, bytes: &[u8], worker_hash: &str) -> Result<Value>
+{
+    let executable = executable.canonicalize()?;
+    if cad_worker_digest(&executable)? != worker_hash
+    {
+        return Err(Error::Integrity("검토에 접수한 OCCT 작업자의 해시가 다릅니다."));
+    }
+    let stage = tempfile::Builder::new().prefix("tracewave-step-").tempdir()?;
+    let input = stage.path().join("source.step");
+    let output = stage.path().join("inspection.json");
+    fs::write(&input, bytes)?;
+    let mut process = CadProcess::start(&executable, &["inspect-step"], &input, &output, stage.path())?;
+    while !process.ready_within(STEP_INSPECTION_LIMIT)?
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if read_limited(&input, 48 * 1024)? != bytes || cad_worker_digest(&executable)? != worker_hash
+    {
+        return Err(Error::Integrity("STEP 검토 원본 또는 작업자가 실행 중 변경됐습니다."));
+    }
+    let mut result: Value = serde_json::from_slice(&read_limited(&output, 256 * 1024)?)?;
+    if !matches!(result["shape"].as_str(), Some("single_solid" | "assembly"))
+        || !matches!((result["source_length_unit"].as_str(), result["source_to_mm"].as_f64()),
+            (Some("mm"), Some(1.0)) | (Some("inch"), Some(25.4)))
+        || result["unit"] != "mm" || result["valid_brep"] != true
+    {
+        return Err(Error::Integrity("OCCT의 외부 STEP 미리보기 결과가 검토 계약과 다릅니다."));
+    }
+    result["sha256"] = json!(sha256(bytes));
+    Ok(result)
+}
 
 impl Project
 {
@@ -418,6 +464,11 @@ impl CadProcess
 
     fn ready(&mut self) -> Result<bool>
     {
+        self.ready_within(CAD_LIMIT)
+    }
+
+    fn ready_within(&mut self, limit: Duration) -> Result<bool>
+    {
         match self.child.try_wait()?
         {
             Some(status) if status.success() => Ok(true),
@@ -429,11 +480,12 @@ impl CadProcess
                     Some(b"E_CONNECTIVITY") => Error::Connectivity("OCCT가 연결 조건 또는 고체 간의 겹침을 검증하지 못했습니다."),
                     Some(b"E_UNIT") => Error::Unit("OCCT가 외부 STEP의 단일 mm 또는 inch 길이 단위를 확인하지 못했습니다."),
                     Some(b"E_UNSUPPORTED") => Error::Unsupported("저장된 외부 STEP의 원본 또는 배치 형식을 지원하지 않습니다."),
+                    Some(b"E_RESOURCE") => Error::Resource("외부 STEP의 면 또는 조립 계층 수가 상한을 넘었습니다."),
                     _ => Error::Geometry("OCCT 작업자가 형상 생성에 실패했습니다."),
                 };
                 Err(error)
             }
-            None if self.started.elapsed() < CAD_LIMIT => Ok(false),
+            None if self.started.elapsed() < limit => Ok(false),
             None =>
             {
                 self.stop()?;

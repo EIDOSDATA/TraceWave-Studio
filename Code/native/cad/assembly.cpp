@@ -6,6 +6,7 @@
 #include "assembly.h"
 
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepGProp.hxx>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
@@ -34,7 +35,10 @@
 #include <TDF_Tool.hxx>
 #include <TDataStd_Name.hxx>
 #include <TDocStd_Document.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <TransferBRep.hxx>
 #include <TransferBRep_ShapeMapper.hxx>
 #include <Transfer_FinderProcess.hxx>
@@ -43,6 +47,8 @@
 #include <XCAFDoc_ShapeTool.hxx>
 #include <XSControl_TransferWriter.hxx>
 #include <XSControl_WorkSession.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Pln.hxx>
 #include <gp_Trsf.hxx>
 #include <nlohmann/json.hpp>
 
@@ -329,12 +335,98 @@ struct StoredTreeBudget
     std::size_t nodes = 0;
 };
 
+struct StoredInstance
+{
+    TDF_Label occurrence;
+    TDF_Label definition;
+    std::vector<int> path;
+    TopLoc_Location location;
+    bool assembly;
+};
+
+/** @brief STEP의 원본 인덱스 경로와 정의 라벨을 부모 배치와 함께 수집한다. */
+void read_instances(const TDF_Label& occurrence, std::vector<int> path, const TopLoc_Location& parent,
+    std::vector<StoredInstance>& result)
+{
+    if (path.size() > 8 || result.size() >= 32)
+    {
+        throw StoredStepError("E_RESOURCE", "저장된 외부 STEP 조립은 경로 깊이 8과 노드 32개 이하여야 합니다.");
+    }
+    TDF_Label definition;
+    if (!XCAFDoc_ShapeTool::GetReferredShape(occurrence, definition))
+    {
+        definition = occurrence;
+    }
+    const auto location = parent * XCAFDoc_ShapeTool::GetLocation(occurrence);
+    const bool assembly = XCAFDoc_ShapeTool::IsAssembly(definition);
+    const auto shape = XCAFDoc_ShapeTool::GetShape(definition);
+    if (shape.IsNull() || (!assembly && shape.ShapeType() != TopAbs_SOLID))
+    {
+        throw StoredStepError("E_UNSUPPORTED", "STEP 조립의 말단은 닫힌 단일 고체여야 합니다.");
+    }
+    result.push_back({occurrence, definition, path, location, assembly});
+    if (assembly)
+    {
+        TDF_LabelSequence components;
+        XCAFDoc_ShapeTool::GetComponents(definition, components);
+        check(!components.IsEmpty(), "외부 STEP 조립 안에 부품이 없습니다.");
+        path.push_back(0);
+        for (int index = 1; index <= components.Length(); ++index)
+        {
+            path.back() = index;
+            read_instances(components.Value(index), path, location, result);
+        }
+    }
+}
+
+/** @brief 원본 STEP과 같은 순서의 B-rep 면 번호, 평면 중심 및 원통 축을 읽는다. */
+Json read_mate_faces(const TopoDS_Shape& shape)
+{
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    Json result = Json::array();
+    for (int index = 1; index <= faces.Extent(); ++index)
+    {
+        const auto face = TopoDS::Face(faces.FindKey(index));
+        const BRepAdaptor_Surface surface(face);
+        const char* kind;
+        gp_Pnt point;
+        gp_Dir direction;
+        if (surface.GetType() == GeomAbs_Plane)
+        {
+            kind = "plane";
+            GProp_GProps properties;
+            BRepGProp::SurfaceProperties(face, properties);
+            point = properties.CentreOfMass();
+            direction = surface.Plane().Axis().Direction();
+            if (face.Orientation() == TopAbs_REVERSED)
+            {
+                direction.Reverse();
+            }
+        }
+        else if (surface.GetType() == GeomAbs_Cylinder)
+        {
+            kind = "axis";
+            const auto axis = surface.Cylinder().Axis();
+            point = axis.Location();
+            direction = axis.Direction();
+        }
+        else
+        {
+            continue;
+        }
+        result.push_back({{"index", index}, {"kind", kind}, {"point_mm", {point.X(), point.Y(), point.Z()}},
+            {"direction", {direction.X(), direction.Y(), direction.Z()}}});
+    }
+    return result;
+}
+
 /** @brief 공유 정의를 따라 세계 변환을 누적하면서 각 말단의 형상과 이름을 기록한다. */
 void inspect(const TDF_Label& label, const TopLoc_Location& location, const std::string& path,
     std::map<std::string, Leaf>& leaves, std::size_t depth, StoredTreeBudget* stored = nullptr)
 {
     check(depth <= 16 && leaves.size() < 4096, "조립 깊이 또는 배치 수 상한입니다.");
-    if (stored != nullptr && (depth > 8 || ++stored->nodes > 32))
+    if (stored != nullptr && (depth >= 8 || ++stored->nodes > 32))
     {
         throw StoredStepError("E_UNSUPPORTED", "저장된 외부 STEP 조립은 깊이 8과 노드 32개 이하여야 합니다.");
     }
@@ -564,25 +656,69 @@ StoredStep read_stored_step(const std::filesystem::path& source)
     int faces = 0;
     for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next())
     {
-        check(++faces <= 256, "외부 STEP의 얼굴 수가 상한을 초과했습니다.");
+        if (++faces > 256)
+        {
+            throw StoredStepError("E_RESOURCE", "외부 STEP의 면 수가 상한을 초과했습니다.");
+        }
     }
     for (TopExp_Explorer shell(shape, TopAbs_SHELL); shell.More(); shell.Next())
     {
         check(BRep_Tool::IsClosed(shell.Current()), "외부 STEP의 고체 외피가 닫히지 않았습니다.");
     }
+    std::size_t solids = 0;
+    for (TopExp_Explorer solid(shape, TopAbs_SOLID); solid.More(); solid.Next())
+    {
+        GProp_GProps mass;
+        BRepGProp::VolumeProperties(solid.Current(), mass);
+        check(std::isfinite(mass.Mass()) && mass.Mass() > 0., "외부 STEP 고체의 부피가 양수여야 합니다.");
+        ++solids;
+    }
     if (assembly)
     {
         read_occurrence_names(reader, shapes, false);
-        std::map<std::string, Leaf> instances;
-        StoredTreeBudget budget;
-        inspect(definition, XCAFDoc_ShapeTool::GetLocation(root), "1", instances, 0, &budget);
-        if (instances.empty() || instances.size() > 16
-            || std::any_of(instances.begin(), instances.end(), [](const auto& leaf) {return leaf.second.solids != 1;}))
+        std::vector<StoredInstance> instances;
+        read_instances(root, {1}, TopLoc_Location(), instances);
+        const auto leaves = std::count_if(instances.begin(), instances.end(), [](const StoredInstance& node) {return !node.assembly;});
+        if (leaves < 1 || leaves > 16 || static_cast<std::size_t>(leaves) != solids)
         {
             throw StoredStepError("E_UNSUPPORTED", "외부 STEP 조립체에는 닫힌 말단 고체 1~16개가 필요합니다.");
         }
     }
     return {shape, scale == 1. ? "mm" : "inch", scale, document, assembly ? root : TDF_Label()};
+}
+
+Json stored_step_datums(const StoredStep& step)
+{
+    Json tree = Json::array();
+    Json faces = Json::array();
+    if (step.assembly.IsNull())
+    {
+        faces.push_back({{"path", {1}}, {"faces", read_mate_faces(step.shape)}});
+    }
+    else
+    {
+        std::vector<StoredInstance> instances;
+        read_instances(step.assembly, {1}, TopLoc_Location(), instances);
+        for (const auto& node : instances)
+        {
+            TCollection_AsciiString identity;
+            TDF_Tool::Entry(node.definition, identity);
+            const auto transform = node.location.Transformation();
+            Json matrix = Json::array();
+            for (int axis = 1; axis <= 3; ++axis)
+            {
+                matrix.push_back({transform.Value(axis, 1), transform.Value(axis, 2), transform.Value(axis, 3), transform.Value(axis, 4)});
+            }
+            tree.push_back({{"path", node.path}, {"name", name(node.occurrence)}, {"definition_name", name(node.definition)},
+                {"definition", identity.ToCString()}, {"assembly", node.assembly}, {"transform_mm", std::move(matrix)}});
+            if (!node.assembly)
+            {
+                const auto shape = XCAFDoc_ShapeTool::GetShape(node.definition).Moved(node.location);
+                faces.push_back({{"path", node.path}, {"faces", read_mate_faces(shape)}});
+            }
+        }
+    }
+    return {{"assembly_instances", std::move(tree)}, {"mate_faces", std::move(faces)}};
 }
 
 TDF_Label place_stored_tree(const StoredStep& stored, const TopLoc_Location& transform,
