@@ -1645,12 +1645,13 @@ fn measurement_review_input(data: &Value) -> crate::Result<()>
 {
     identity(&data["expected_revision"])?;
     crate::project::validate_measurement_draft(&data["draft_time_utc"])?;
-    if data["operation"] != "record"
+    let parameters: &[&str] = match data["operation"].as_str()
     {
-        return Err(Error::Unsupported("지원하지 않는 측정 후보 작업입니다."));
-    }
-    let values = &data["parameters"];
-    if !fields(values, &["source","pin","previous_record","name","changes","reason"])
+        Some("record") => &["source","pin","previous_record","name","changes","reason"],
+        Some("import_record") => &["network","name","changes","reason"],
+        _ => return Err(Error::Unsupported("지원하지 않는 측정 후보 작업입니다.")),
+    };
+    if !fields(&data["parameters"], parameters)
     {
         return Err(Error::Schema("측정 기록 후보의 원본, 고정 참조와 변경 입력이 필요합니다."));
     }
@@ -1947,6 +1948,9 @@ fn large_request_string(call: &Value, transport: Transport) -> Option<(&Value,us
             .map(|value| (value,crate::project::MAX_MEASUREMENT_ATTACHMENT_BYTES.div_ceil(3) * 4)),
         "network.preview" | "network.apply" if data["operation"] == "import" => data["parameters"].get("source_base64")
             .map(|value| (value,crate::project::MAX_NETWORK_IMPORT_BYTES.div_ceil(3) * 4)),
+        "measurement.preview" | "measurement.apply" if data["operation"] == "import_record" =>
+            data["parameters"]["network"].get("source_base64")
+                .map(|value| (value,crate::project::MAX_NETWORK_IMPORT_BYTES.div_ceil(3) * 4)),
         _ => None,
     }
 }

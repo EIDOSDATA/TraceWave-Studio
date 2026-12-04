@@ -68,6 +68,17 @@ struct PreparedImport
     files: BTreeMap<String, Vec<u8>>,
 }
 
+/// @brief 게시 전 원본, 정규 자료와 라이브러리 후보를 같은 사본으로 전달한다.
+pub(super) struct NetworkImportFiles
+{
+    pub dataset: Value,
+    pub table: NetworkPage,
+    pub entry: Value,
+    pub library: Value,
+    pub engine: Value,
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
 /// @brief 사용자가 선택한 복소 자료 파일의 경로와 그대로 읽은 원문이다.
 pub struct SelectedNetworkFile
 {
@@ -286,12 +297,7 @@ impl Project
         {
             return Err(Error::Unsupported("지원하지 않는 네트워크 작업입니다."));
         }
-        let parameters = input["parameters"].as_object().ok_or(Error::Schema("가져오기 입력 객체가 필요합니다."))?;
-        if parameters.len() != 6 || ["name","file_name","format","source_base64","mapping","declarations"]
-            .iter().any(|key| !parameters.contains_key(*key))
-        {
-            return Err(Error::Schema("가져오기 입력의 원문 및 명시 조건 필드가 다릅니다."));
-        }
+        validate_import_parameters(&input["parameters"])?;
         let revision: Uuid = serde_json::from_value(input["expected_revision"].clone())?;
         if revision != self.head()
         {
@@ -389,12 +395,54 @@ impl Project
         }
     }
 
+    /// @brief 측정 기록과 함께 가져올 때도 공개 자료 가져오기와 같은 원본과 정규 자료를 사용한다.
+    pub(super) fn prepare_measured_import(&self, document: &Value, parameters: &Value, base_hash: &str) -> Result<NetworkImportFiles>
+    {
+        validate_import_parameters(parameters)?;
+        self.prepare_network_files(document, parameters, base_hash)?.map_err(|problem| match problem.code
+        {
+            "E_CONFLICT" => Error::Conflict(problem.message),
+            "E_HASH" => Error::Integrity(problem.message),
+            "E_RESOURCE" => Error::Resource(problem.message),
+            "E_UNIT" => Error::Unit(problem.message),
+            "E_UNSUPPORTED" => Error::Unsupported(problem.message),
+            "E_VERSION" => Error::Version(problem.message),
+            _ => Error::Schema(problem.message),
+        })
+    }
+
     fn prepare_network_import(&self, mut document: Value, parameters: &Value, base: &Value) -> Result<Candidate<PreparedImport>>
     {
         let input_hash = canonical_hash(&document)?;
-        let seed = canonical_hash(&json!({"base":input_hash,"operation":"import","parameters":parameters}))?;
+        let NetworkImportFiles {dataset,table,entry,library,engine,files} = match self.prepare_network_files(&document, parameters, &input_hash)?
+        {
+            Ok(prepared) => prepared,
+            Err(problem) => return Ok(Err(problem)),
+        };
+        document["extensions"][NETWORK_LIBRARY] = library;
+        if canonical_bytes(&document)?.len() > 512 * 1024
+        {
+            return Ok(Err(Problem::new("E_RESOURCE", "자료 참조를 포함한 프로젝트가 512 KiB를 초과했습니다.", "project")));
+        }
+        let review_hash = canonical_hash(&json!({"profile":IMPORT_PROFILE,"base":input_hash,"operation":"import",
+            "parameters":parameters,"replacement":document["extensions"][NETWORK_LIBRARY],"engine":engine}))?;
+        let mut preview = base.clone();
+        let output = json!({"operation":"import","record_id":entry["id"],"descriptor":table.descriptor(&dataset),
+            "page":table.page([0,0],0,201)?,"assessment":null,"diagnostics":[],"engine":engine,"can_apply":true,
+            "review_hash":review_hash,"issues":[],"artifact_count":files.len(),"source_preserved":true});
+        preview.as_object_mut().expect("검토 응답은 객체여야 합니다.").extend(output.as_object().expect("검토 결과는 객체여야 합니다.").clone());
+        if canonical_bytes(&preview)?.len() > 256 * 1024
+        {
+            return Ok(Err(Problem::new("E_RESOURCE", "네트워크 결과의 응답 상한을 초과했습니다.", "network")));
+        }
+        Ok(Ok(PreparedImport {preview, document, files}))
+    }
+
+    fn prepare_network_files(&self, document: &Value, parameters: &Value, base_hash: &str) -> Result<Candidate<NetworkImportFiles>>
+    {
+        let seed = canonical_hash(&json!({"base":base_hash,"operation":"import","parameters":parameters}))?;
         let id = Uuid::new_v5(&self.id(), format!("network:{seed}").as_bytes());
-        let (mut dataset, raw) = match network_data(parameters, &document, id)
+        let (mut dataset, raw) = match network_data(parameters, document, id)
         {
             Ok(value) => value,
             Err(error) => return Ok(Err(error)),
@@ -427,6 +475,11 @@ impl Project
                 "hdf5.rs":sha256(include_bytes!("network_import/hdf5.rs")),
                 "hdf5_links.rs":sha256(include_bytes!("network_import/hdf5_links.rs")),
                 "text.rs":sha256(include_bytes!("network_import/text.rs")),
+                "measurement_review.rs":sha256(include_bytes!("measurement_review.rs")),
+                "measurement_review/values.rs":sha256(include_bytes!("measurement_review/values.rs")),
+                "measurement_record.rs":sha256(include_bytes!("measurement_record.rs")),
+                "measurement_quantity.rs":sha256(include_bytes!("measurement_quantity.rs")),
+                "measurement_form.rs":sha256(include_bytes!("measurement_form.rs")),
                 "network_page.rs":sha256(include_bytes!("network_page.rs")),
                 "network_page/export.rs":sha256(include_bytes!("network_page/export.rs"))}});
         let manifest_bytes = canonical_bytes(&manifest)?;
@@ -457,32 +510,27 @@ impl Project
         let entry = json!({"id":id,"name":parameters["name"],"created_revision":self.head(),"kind":"imported",
             "dataset":reference(&data_path,&data_bytes),"normalized_hdf5":reference(&hdf5_path,&hdf5),"raw":reference(&raw_path,&raw),
             "inputs":[],"circuit_id":null,"diagnostics":null});
-        records.push(entry);
+        records.push(entry.clone());
         records.sort_unstable_by(|left,right| left["id"].as_str().cmp(&right["id"].as_str()));
         if canonical_bytes(&library)?.len() > 128 * 1024
         {
             return Ok(Err(Problem::new("E_RESOURCE", "복소 자료 목록의 저장 상한을 초과했습니다.", NETWORK_LIBRARY)));
         }
-        document["extensions"][NETWORK_LIBRARY] = library;
-        if canonical_bytes(&document)?.len() > 512 * 1024
-        {
-            return Ok(Err(Problem::new("E_RESOURCE", "자료 참조를 포함한 프로젝트가 512 KiB를 초과했습니다.", "project")));
-        }
         let engine = json!({"host_identity_hash":canonical_hash(&manifest)?,"host_source":host});
-        let review_hash = canonical_hash(&json!({"profile":IMPORT_PROFILE,"base":input_hash,"operation":"import",
-            "parameters":parameters,"replacement":document["extensions"][NETWORK_LIBRARY],"engine":engine}))?;
         let files = BTreeMap::from([(manifest_path, manifest_bytes),(raw_path, raw),(data_path, data_bytes),(hdf5_path, hdf5)]);
-        let mut preview = base.clone();
-        let output = json!({"operation":"import","record_id":id,"descriptor":table.descriptor(&dataset),
-            "page":table.page([0,0],0,201)?,"assessment":null,"diagnostics":[],"engine":engine,"can_apply":true,
-            "review_hash":review_hash,"issues":[],"artifact_count":files.len(),"source_preserved":true});
-        preview.as_object_mut().expect("검토 응답은 객체여야 합니다.").extend(output.as_object().expect("검토 결과는 객체여야 합니다.").clone());
-        if canonical_bytes(&preview)?.len() > 256 * 1024
-        {
-            return Ok(Err(Problem::new("E_RESOURCE", "네트워크 결과의 응답 상한을 초과했습니다.", "network")));
-        }
-        Ok(Ok(PreparedImport {preview, document, files}))
+        Ok(Ok(NetworkImportFiles {dataset,table,entry,library,engine,files}))
     }
+}
+
+fn validate_import_parameters(value: &Value) -> Result<()>
+{
+    let parameters = value.as_object().ok_or(Error::Schema("가져오기 입력 객체가 필요합니다."))?;
+    if parameters.len() != 6 || ["name","file_name","format","source_base64","mapping","declarations"]
+        .iter().any(|key| !parameters.contains_key(*key))
+    {
+        return Err(Error::Schema("가져오기 입력의 원문 및 명시 조건 필드가 다릅니다."));
+    }
+    Ok(())
 }
 
 fn reference(uri: &str, bytes: &[u8]) -> Value

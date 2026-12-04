@@ -4,13 +4,14 @@ mod values;
 
 use super::measurement_history::{MEASUREMENT_PROFILE, REGISTRY, RESPONSE_LIMIT, registry_rows};
 use super::measurement_record::{RECORD_LIMIT, assessments, record_summary};
-use super::network_import::NETWORK_LIBRARY;
+use super::network_import::{NETWORK_LIBRARY, NetworkImportFiles};
 use super::network_page::NetworkPage;
 use super::*;
 use crate::archive::MeasurementPublications;
 use crate::protocol::{measurement_reference, result_pin_input, result_source_input};
 
 const COLLECTIONS: &[&str] = &["records","alignments","comparisons"];
+const NETWORK_COLLECTIONS: &[&str] = &["datasets","circuits","assessments"];
 const REVIEW_FIELDS: &[&str] = &["expected_revision","draft_time_utc","operation","parameters"];
 
 struct Candidate
@@ -18,6 +19,15 @@ struct Candidate
     document: Value,
     preview: Value,
     files: BTreeMap<String, Vec<u8>>,
+}
+
+struct RecordSource
+{
+    anchor: Value,
+    dataset_id: Value,
+    dataset: Value,
+    table: NetworkPage,
+    previous: Option<Value>,
 }
 
 impl Project
@@ -62,8 +72,24 @@ impl Project
                 ids.insert(uuid(&entry["id"])?);
             }
         }
-        edit.changed_ids = ids.into_iter().collect();
-        let scopes = ["revision","measurement","exports"].into_iter().map(str::to_owned).collect::<Vec<_>>();
+        edit.changed_ids = ids.iter().copied().collect();
+        let mut scopes = vec!["revision","measurement","exports"];
+        if preview["operation"] == "import_record"
+        {
+            let library = &candidate.document["extensions"][NETWORK_LIBRARY];
+            let mut network_ids = BTreeSet::new();
+            for entry in NETWORK_COLLECTIONS.iter().flat_map(|key| library[*key].as_array().into_iter().flatten())
+            {
+                let id = uuid(&entry["id"])?;
+                if !ids.contains(&id)
+                {
+                    network_ids.insert(id);
+                }
+            }
+            edit.changed_ids.extend(network_ids);
+            scopes.extend(["network","metrics","assessment"]);
+        }
+        let scopes = scopes.into_iter().map(str::to_owned).collect::<Vec<_>>();
         edit.invalidation_set = Some(scopes.clone());
         let metadata = json!({"operation":preview["operation"],"review_hash":preview["review_hash"],
             "record_id":preview["record_id"],"record_artifact":preview["record_artifact"],
@@ -126,7 +152,8 @@ impl Project
         let base = canonical_hash(&document)?;
         let parameters = &input["parameters"];
         values::validate_name_reason(parameters)?;
-        let seed = canonical_hash(&json!({"base":base,"operation":"record","parameters":parameters,"draft_time_utc":input["draft_time_utc"]}))?;
+        let operation = &input["operation"];
+        let seed = canonical_hash(&json!({"base":base,"operation":operation,"parameters":parameters,"draft_time_utc":input["draft_time_utc"]}))?;
         let id = Uuid::new_v5(&self.id(), format!("measurement:{seed}").as_bytes());
 
         let rows = registry_rows(&document, "records")?;
@@ -145,6 +172,110 @@ impl Project
             return Err(Error::Conflict("측정 기록 ID가 중복됩니다."));
         }
 
+        let mut original_input = parameters.clone();
+        let (source, engine, network, mut files) = if operation == "import_record"
+        {
+            let NetworkImportFiles {dataset,table,entry,library,engine,files} =
+                self.prepare_measured_import(&document, &parameters["network"], &base)?;
+            let anchor = json!({"kind":"network_artifact","project_id":self.id(),"dataset_id":entry["id"],
+                "dataset":entry["dataset"],"raw":entry["raw"],"normalized_hdf5":entry["normalized_hdf5"]});
+            let original = original_input["network"].as_object_mut()
+                .ok_or(Error::Schema("측정 자료를 가져올 원본 입력이 필요합니다."))?;
+            let transport = original.remove("source_base64").ok_or(Error::Schema("측정 자료의 전송 원문이 필요합니다."))?;
+            let encoded = transport.as_str().ok_or(Error::Schema("측정 자료의 base64 원문이 필요합니다."))?;
+            original.insert("source_transport_sha256".to_owned(),json!(sha256(encoded.as_bytes())));
+            original.insert("source_artifact".to_owned(),entry["raw"].clone());
+            let source = RecordSource {anchor,dataset_id:entry["id"].clone(),dataset,table,previous:None};
+            (source,engine,Some(library),files)
+        }
+        else
+        {
+            let source = self.prepare_pinned_measurement_source(parameters, expected, rows)?;
+            let (engine, manifest_uri, manifest_raw) = measurement_engine(&self.api_path()?)?;
+            (source,engine,None,BTreeMap::from([(manifest_uri, manifest_raw)]))
+        };
+        let previous_record = source.previous.as_ref();
+        let record = values::record(id, source.anchor, &input["draft_time_utc"], parameters, previous_record, &source.dataset)?;
+        let registered = self.measurement_attachments(&published, None)?;
+        self.verify_measurement_evidence(&record, expected, Some(&registered))?;
+        let (issues, assessment) = assessments(&record, &source.dataset)?;
+
+        let stored = json!({"schema":"rfad.measurement-document/0.1","record":record,
+            "input":{"operation":operation,"parameters":original_input,"draft_time_utc":input["draft_time_utc"],"host_engine":engine},
+            "execution":null});
+        let raw = canonical_bytes(&stored)?;
+        if raw.len() as u64 > RECORD_LIMIT
+        {
+            return Err(Error::Resource("측정 기록과 원문 입력 합계가 64 KiB를 초과했습니다."));
+        }
+        let uri = format!("{}/measurement/{id}/record.json", self.api_path()?);
+        let artifact = reference(&uri, &raw);
+        let records = registry["records"].as_array_mut().ok_or(Error::Integrity("측정 기록 목록의 형식이 다릅니다."))?;
+        records.push(json!({"id":id,"name":record["name"],"artifact":artifact,"previous_record_id":record["previous_record_id"]}));
+        records.sort_unstable_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
+        if canonical_bytes(&registry)?.len() as u64 > RECORD_LIMIT
+        {
+            return Err(Error::Resource("측정 색인이 64 KiB를 초과했습니다."));
+        }
+        let network_replacement = network.as_ref().map(|library| replacement(&document["extensions"][NETWORK_LIBRARY], library)).transpose()?;
+        let replacement = json!({"registry":replacement(&document["extensions"][REGISTRY], &registry)?,"network":network_replacement});
+        document["extensions"][REGISTRY] = registry;
+        if let Some(library) = network
+        {
+            document["extensions"][NETWORK_LIBRARY] = library;
+        }
+        let document_bytes = canonical_bytes(&document)?.len();
+        if document_bytes > 512 * 1024
+        {
+            return Err(Error::Resource("측정 기록을 포함한 프로젝트가 512 KiB를 초과했습니다."));
+        }
+        files.insert(uri, raw);
+        for (uri, raw) in &files
+        {
+            self.verify_existing_measurement_source(uri, raw)?;
+        }
+        let digests = files.iter().map(|(name,raw)| (name,sha256(raw))).collect::<BTreeMap<_, _>>();
+        let review_input = REVIEW_FIELDS.iter().map(|key| (*key,&input[*key])).collect::<BTreeMap<_, _>>();
+        let review_hash = canonical_hash(&json!({"profile":MEASUREMENT_PROFILE,"base":base,"replacement":replacement,
+            "input":review_input,"engine":engine,"files":digests}))?;
+        let table = source.table;
+        let preview = json!({"profile":MEASUREMENT_PROFILE,"project_id":self.id(),"revision_id":expected,"operation":operation,
+            "can_apply":true,"record_id":id,"record_ref":{"id":id,"sha256":artifact["sha256"],"revision_id":null},
+            "record":record,"record_artifact":artifact,"dataset_id":source.dataset_id,
+            "descriptor":table.descriptor(&source.dataset),"page":table.page([0,0],0,201)?,
+            "summary":record_summary(&record,&source.dataset,&assessment)?,"context_assessment":assessment,"issues":issues,"engine":engine,
+            "changes":[{"field":"measurement","label":"시료와 교정 기록","before":previous_record.map(|old| &old["name"]),
+                "after":record["name"],"original_dataset_preserved":true}],
+            "source_preserved":true,"artifact_count":files.len()+1,
+            "artifact_bytes":files.values().map(Vec::len).sum::<usize>()+document_bytes,"review_hash":review_hash});
+        if canonical_bytes(&preview)?.len() > RESPONSE_LIMIT
+        {
+            return Err(Error::Resource("측정 응답이 256 KiB를 초과했습니다. 작은 페이지로 조회하십시오."));
+        }
+        Ok(Candidate {document,preview,files})
+    }
+
+    fn verify_existing_measurement_source(&self, uri: &str, raw: &[u8]) -> Result<()>
+    {
+        crate::archive::validate_path(uri)?;
+        let mut path = self.root.clone();
+        for component in uri.split('/')
+        {
+            path.push(component);
+            match fs::symlink_metadata(&path)
+            {
+                Ok(metadata) if !metadata.is_symlink() && path.canonicalize()? == path => (),
+                Ok(_) => return Err(Error::Integrity("원문의 봉인 경로가 원래 프로젝트 폴더를 벗어났습니다.")),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        self.read_artifact_reference(&reference(uri, raw), raw.len() as u64)?;
+        Ok(())
+    }
+
+    fn prepare_pinned_measurement_source(&self, parameters: &Value, expected: Uuid, rows: &[Value]) -> Result<RecordSource>
+    {
         result_source_input(&parameters["source"])?;
         result_pin_input(&parameters["pin"])?;
         let anchor = json!({"kind":"pinned_result","source":parameters["source"],"pin":parameters["pin"]});
@@ -171,71 +302,28 @@ impl Project
             {
                 return Err(Error::Conflict("하나의 과거 측정 기록에서 두 최신 기록으로 분기할 수 없습니다."));
             }
-            Some(previous)
+            Some(previous.record().clone())
         };
-        let previous_record = previous.as_ref().map(|opened| opened.record());
-        let record = values::record(id, anchor, &input["draft_time_utc"], parameters, previous_record, &source.dataset)?;
-        let registered = self.measurement_attachments(&published, None)?;
-        self.verify_measurement_evidence(&record, expected, Some(&registered))?;
-        let (issues, assessment) = assessments(&record, &source.dataset)?;
-
-        let path = self.api_path()?;
-        let manifest = json!({"schema":"tracewave.native-measurement-source/0.1","version":env!("CARGO_PKG_VERSION"),
-            "sources":{"measurement_review.rs":sha256(include_bytes!("measurement_review.rs")),
-            "measurement_review/values.rs":sha256(include_bytes!("measurement_review/values.rs")),
-            "measurement_record.rs":sha256(include_bytes!("measurement_record.rs")),
-            "measurement_quantity.rs":sha256(include_bytes!("measurement_quantity.rs")),
-            "measurement_form.rs":sha256(include_bytes!("measurement_form.rs")),
-            "result_pages.rs":sha256(include_bytes!("result_pages.rs")),
-            "network_page.rs":sha256(include_bytes!("network_page.rs"))}});
-        let manifest_raw = canonical_bytes(&manifest)?;
-        let manifest_uri = format!("{path}/host-calculation-sources/{}.json", sha256(&manifest_raw));
-        let engine = json!({"host_identity_hash":canonical_hash(&manifest)?,"host_source":reference(&manifest_uri,&manifest_raw)});
-        let stored = json!({"schema":"rfad.measurement-document/0.1","record":record,
-            "input":{"operation":"record","parameters":parameters,"draft_time_utc":input["draft_time_utc"],"host_engine":engine},
-            "execution":null});
-        let raw = canonical_bytes(&stored)?;
-        if raw.len() as u64 > RECORD_LIMIT
-        {
-            return Err(Error::Resource("측정 기록과 원문 입력 합계가 64 KiB를 초과했습니다."));
-        }
-        let uri = format!("{path}/measurement/{id}/record.json");
-        let artifact = reference(&uri, &raw);
-        let records = registry["records"].as_array_mut().ok_or(Error::Integrity("측정 기록 목록의 형식이 다릅니다."))?;
-        records.push(json!({"id":id,"name":record["name"],"artifact":artifact,"previous_record_id":record["previous_record_id"]}));
-        records.sort_unstable_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
-        if canonical_bytes(&registry)?.len() as u64 > RECORD_LIMIT
-        {
-            return Err(Error::Resource("측정 색인이 64 KiB를 초과했습니다."));
-        }
-        let replacement = json!({"registry":replacement(&document["extensions"][REGISTRY], &registry)?,"network":null});
-        document["extensions"][REGISTRY] = registry;
-        let document_bytes = canonical_bytes(&document)?.len();
-        if document_bytes > 512 * 1024
-        {
-            return Err(Error::Resource("측정 기록을 포함한 프로젝트가 512 KiB를 초과했습니다."));
-        }
-        let files = BTreeMap::from([(uri, raw), (manifest_uri, manifest_raw)]);
-        let digests = files.iter().map(|(name,raw)| (name,sha256(raw))).collect::<BTreeMap<_, _>>();
-        let review_input = REVIEW_FIELDS.iter().map(|key| (*key,&input[*key])).collect::<BTreeMap<_, _>>();
-        let review_hash = canonical_hash(&json!({"profile":MEASUREMENT_PROFILE,"base":base,"replacement":replacement,
-            "input":review_input,"engine":engine,"files":digests}))?;
         let table = NetworkPage::decode(&source.dataset)?;
-        let preview = json!({"profile":MEASUREMENT_PROFILE,"project_id":self.id(),"revision_id":expected,"operation":"record",
-            "can_apply":true,"record_id":id,"record_ref":{"id":id,"sha256":artifact["sha256"],"revision_id":null},
-            "record":record,"record_artifact":artifact,"dataset_id":source.source["dataset_id"],
-            "descriptor":table.descriptor(&source.dataset),"page":table.page([0,0],0,201)?,
-            "summary":record_summary(&record,&source.dataset,&assessment)?,"context_assessment":assessment,"issues":issues,"engine":engine,
-            "changes":[{"field":"measurement","label":"시료와 교정 기록","before":previous_record.map(|old| &old["name"]),
-                "after":record["name"],"original_dataset_preserved":true}],
-            "source_preserved":true,"artifact_count":files.len()+1,
-            "artifact_bytes":files.values().map(Vec::len).sum::<usize>()+document_bytes,"review_hash":review_hash});
-        if canonical_bytes(&preview)?.len() > RESPONSE_LIMIT
-        {
-            return Err(Error::Resource("측정 응답이 256 KiB를 초과했습니다. 작은 페이지로 조회하십시오."));
-        }
-        Ok(Candidate {document,preview,files})
+        Ok(RecordSource {anchor,dataset_id:source.source["dataset_id"].clone(),dataset:source.dataset,table,previous})
     }
+}
+
+/// @brief 현재 기록 검토·검증에 사용된 네이티브 소스의 불변 목록과 참조를 만든다.
+fn measurement_engine(path: &str) -> Result<(Value, String, Vec<u8>)>
+{
+    let manifest = json!({"schema":"tracewave.native-measurement-source/0.1","version":env!("CARGO_PKG_VERSION"),
+        "sources":{"measurement_review.rs":sha256(include_bytes!("measurement_review.rs")),
+        "measurement_review/values.rs":sha256(include_bytes!("measurement_review/values.rs")),
+        "measurement_record.rs":sha256(include_bytes!("measurement_record.rs")),
+        "measurement_quantity.rs":sha256(include_bytes!("measurement_quantity.rs")),
+        "measurement_form.rs":sha256(include_bytes!("measurement_form.rs")),
+        "result_pages.rs":sha256(include_bytes!("result_pages.rs")),
+        "network_page.rs":sha256(include_bytes!("network_page.rs"))}});
+    let raw = canonical_bytes(&manifest)?;
+    let uri = format!("{path}/host-calculation-sources/{}.json", sha256(&raw));
+    let engine = json!({"host_identity_hash":canonical_hash(&manifest)?,"host_source":reference(&uri,&raw)});
+    Ok((engine,uri,raw))
 }
 
 pub(super) fn measurement_response(record: &ReceiptRecord) -> Result<Value>
