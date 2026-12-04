@@ -45,6 +45,7 @@ pub use measurement_attachment::SelectedMeasurementAttachment;
 pub(crate) use measurement_history::MEASUREMENT_PROFILE;
 mod study;
 mod design_sweep;
+mod selection_recovery;
 pub use network_page::{ComparisonPoint, ComplexComparison};
 pub use network_import::{NetworkFileFormat, SelectedCsvColumns, SelectedNetworkFile, SelectedTouchstone};
 pub use result_pages::{ComparisonQuery, FieldQuery, PinnedResultQuery, PreparedResultExport, TargetAssessmentQuery};

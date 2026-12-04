@@ -35,11 +35,13 @@ pub(super) struct Draft
     show_evidence: bool,
     confirm_discard: bool,
     _inputs: [Subscription;3],
+    workspace_available: bool,
+    publication: Option<Value>,
 }
 
 impl Draft
 {
-    fn new(context: Value, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    fn new(context: Value, workspace_available: bool, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let defaults = &context["defaults"];
         let name = Input::new("sweep-adoption-name","새 프로젝트 이름",text(&defaults["name"]).to_owned(),54,scroll,window,cx);
@@ -48,7 +50,7 @@ impl Draft
         let inputs = [&name,&path,&reason].map(|field| field.observe_change(cx, input_changed));
         Self {context,name,path,reason,candidate_tab:AnchoredControl::new(52,scroll,window,cx),
             check:AnchoredControl::new(57,scroll,window,cx),page:Page::Copy,review:None,review_stale:false,notice:None,
-            show_before:false,show_evidence:false,confirm_discard:false,_inputs:inputs}
+            show_before:false,show_evidence:false,confirm_discard:false,_inputs:inputs,workspace_available,publication:None}
     }
 
     fn input(&self, cx: &App) -> Result<Value>
@@ -78,6 +80,10 @@ impl Draft
 
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(publication) = &self.publication
+        {
+            return self.render_publication(publication,cx);
+        }
         let navigation = [("sweep-adoption-tab-copy","새 작업 사본",Page::Copy),("sweep-adoption-tab-candidate","후보 검토",Page::Candidate),
             ("sweep-adoption-tab-source","출처와 조건",Page::Source)];
         let current = self.active_review(cx);
@@ -114,7 +120,10 @@ impl Draft
                 .child(div().id("sweep-adoption-actions").flex().flex_wrap().gap_2().anchor_scroll(Some(self.check.anchor.clone()))
                     .when(self.can_review(cx), |actions| actions.child(control("sweep-adoption-review","후보 / 저장 위치 검토",57)
                         .track_focus(&self.check.focus).on_click(cx.listener(review))))
-                    .child(control("sweep-adoption-close","채택 검토 닫기",58).on_click(cx.listener(request_close))))
+                    .when(self.workspace_available && current.is_some_and(|review| review["can_apply"] == true), |actions| {
+                        actions.child(control("sweep-adoption-publish","검토한 새 사본 생성",58).on_click(cx.listener(publish)))
+                    })
+                    .child(control("sweep-adoption-close","채택 검토 닫기",59).on_click(cx.listener(request_close))))
                 .when(self.confirm_discard, |panel| panel
                     .child(alert("sweep-adoption-discard-question","입력한 사본 이름, 경로와 사유를 버리시겠습니까?".to_owned()))
                     .child(div().flex().flex_wrap().gap_2()
@@ -127,12 +136,40 @@ impl Draft
                         .child(control("sweep-adoption-discard","입력 버리고 닫기",60).on_click(cx.listener(close))))))
     }
 
+    fn render_publication(&self, publication: &Value, cx: &mut Context<Workspace>) -> Div
+    {
+        let receipt = &publication["receipt"];
+        let found = receipt["status"] == "found";
+        let name = text(&publication["input"]["name"]);
+        let path = text(&publication["input"]["path"]);
+        let state = if found {"새 작업 사본을 저장했습니다."} else {"새 작업 사본의 접수를 확인 중입니다."};
+        div().w_full().flex().flex_col().gap_2()
+            .child(div().id("sweep-adoption-publication").accessibility_id("sweep-adoption-publication").role(Role::Dialog)
+                .aria_label("후보 채택 접수 확인").p_3().border_1().border_color(rgb(0x8298aa)).flex().flex_col().gap_3()
+                .child(section_title("후보 채택 접수 확인"))
+                .child(status("sweep-adoption-delivery",state.to_owned()))
+                .child(status("sweep-adoption-published-copy",format!("{name} · {path}")))
+                .when(found, |panel| panel.child(status("sweep-adoption-published-revision",
+                    format!("저장 개정 {}",text(&receipt["response"]["revision_id"])))))
+                .when(!found, |panel| panel.child(status("sweep-adoption-delivery-reason",text(&receipt["reason"]).to_owned())))
+                .when_some(self.notice.as_deref(), |panel, problem| panel.child(alert("sweep-adoption-notice",problem.to_owned())))
+                .child(div().flex().flex_wrap().gap_2()
+                    .when(found, |row| row.child(control("sweep-adoption-open-copy","새 사본 열기",57).on_click(cx.listener(open_copy))))
+                    .when(!found, |row| row.child(control("sweep-adoption-recheck-receipt","접수 영수증 확인",57).on_click(cx.listener(recheck))))
+                    .when(receipt["status"] == "unresolved", |row| {
+                        row.child(control("sweep-adoption-retry-receipt","같은 요청 다시 보내기",58).on_click(cx.listener(retry)))
+                    })
+                    .child(control("sweep-adoption-published-close","접수 확인 닫기",59).on_click(cx.listener(close_publication)))))
+    }
+
     fn copy_form(&self) -> Div
     {
         div().w_full().flex().flex_col().gap_3()
             .child(div().w_full().flex().gap_3().child(self.name.render()).child(self.path.render()))
             .child(self.reason.render())
             .child(status("sweep-adoption-copy-scope","원래 프로젝트의 개정과 결과를 유지하는 새 편집 사본입니다.".to_owned()))
+            .when(!self.workspace_available, |panel| panel.child(status("sweep-adoption-need-workspace",
+                "새 사본을 생성하려면 작업 영역의 projects 폴더에서 원래 프로젝트를 여십시오.".to_owned())))
     }
 
     fn candidate(&self, review: Option<&Value>, cx: &mut Context<Workspace>) -> Div
@@ -207,7 +244,7 @@ impl Draft
     }
 }
 
-pub(super) fn begin(workspace: &mut Workspace, study: Uuid, ordinal: u64, window: &mut Window, cx: &mut Context<Workspace>)
+pub(super) fn begin(workspace: &mut Workspace, source: Option<(Uuid,u64)>, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let scroll = workspace.scroll.clone();
     let target = workspace.update_results(|view,project| {
@@ -216,11 +253,36 @@ pub(super) fn begin(workspace: &mut Workspace, study: Uuid, ordinal: u64, window
             view.sweep.error = Some("현재 열린 편집 초안을 먼저 적용하거나 닫으십시오.".to_owned());
             return None;
         }
+        match project.recover_sweep_selection()
+        {
+            Ok(Some(publication)) =>
+            {
+                let context = json!({"label":"이전에 보낸 후보 채택", "defaults":publication["input"]});
+                let mut draft = Draft::new(context,true,&scroll,window,cx);
+                draft.publication = Some(publication);
+                view.sweep.adoption = Some(draft);
+                view.sweep.recovery_available = true;
+                view.sweep.error = None;
+                return None;
+            }
+            Err(error) =>
+            {
+                view.sweep.error = Some(error.to_string());
+                return None;
+            }
+            Ok(None) => (),
+        }
+        let Some((study,ordinal)) = source else
+        {
+            view.sweep.recovery_available = false;
+            view.sweep.error = Some("보존한 후보 채택 접수가 없습니다.".to_owned());
+            return None;
+        };
         match project.sweep_selection_context(&json!({"study_id":study,"index":ordinal}))
         {
             Ok(context) =>
             {
-                let draft = Draft::new(context,&scroll,window,cx);
+                let draft = Draft::new(context,project.sweep_selection_workspace_available(),&scroll,window,cx);
                 let target = (draft.name.handle(cx),draft.name.anchor.clone());
                 view.sweep.adoption = Some(draft);
                 view.sweep.error = None;
@@ -294,6 +356,127 @@ fn input_changed(workspace: &mut Workspace, cx: &mut Context<Workspace>)
         }
     });
     cx.notify();
+}
+
+fn publish(workspace: &mut Workspace, _: &ClickEvent, _: &mut Window, cx: &mut Context<Workspace>)
+{
+    workspace.update_results(|view,project| {
+        let Some(draft) = &mut view.sweep.adoption else
+        {
+            return;
+        };
+        let Some(hash) = draft.active_review(cx).filter(|review| review["can_apply"] == true)
+            .and_then(|review| review["review_hash"].as_str()).map(str::to_owned) else
+        {
+            return;
+        };
+        let Ok(input) = draft.input(cx) else
+        {
+            return;
+        };
+        draft.notice = None;
+        match project.publish_sweep_selection(&input,&hash)
+        {
+            Ok(response) => draft.publication = Some(confirm_publication(input,response)),
+            Err(error) =>
+            {
+                draft.notice = Some(error.to_string());
+                match project.recover_sweep_selection()
+                {
+                    Ok(Some(publication)) => draft.publication = Some(publication),
+                    Ok(None) => draft.review_stale = true,
+                    Err(error) =>
+                    {
+                        draft.publication = Some(json!({"input":input,"receipt":{"status":"unknown",
+                            "reason":"보존한 접수 요청을 먼저 확인하십시오."}}));
+                        draft.notice = Some(error.to_string());
+                    }
+                }
+            }
+        }
+    });
+    cx.notify();
+}
+
+fn confirm_publication(input: Value, response: Value) -> Value
+{
+    json!({"input":input,"receipt":{"status":"found","response":response}})
+}
+
+fn recheck(workspace: &mut Workspace, _: &ClickEvent, _: &mut Window, cx: &mut Context<Workspace>)
+{
+    workspace.update_results(|view,project| {
+        if let Some(draft) = &mut view.sweep.adoption
+        {
+            match project.recover_sweep_selection()
+            {
+                Ok(Some(publication)) =>
+                {
+                    draft.publication = Some(publication);
+                    draft.notice = None;
+                }
+                Ok(None) => draft.notice = Some("이전에 보존한 채택 요청을 확인할 수 없습니다.".to_owned()),
+                Err(error) => draft.notice = Some(error.to_string()),
+            }
+        }
+    });
+    cx.notify();
+}
+
+fn retry(workspace: &mut Workspace, _: &ClickEvent, _: &mut Window, cx: &mut Context<Workspace>)
+{
+    workspace.update_results(|view,project| {
+        if let Some(draft) = &mut view.sweep.adoption && let Some(publication) = &draft.publication
+        {
+            match project.retry_sweep_selection()
+            {
+                Ok(response) =>
+                {
+                    draft.publication = Some(confirm_publication(publication["input"].clone(),response));
+                    draft.notice = None;
+                }
+                Err(error) => draft.notice = Some(error.to_string()),
+            }
+        }
+    });
+    cx.notify();
+}
+
+fn open_copy(workspace: &mut Workspace, _: &ClickEvent, _: &mut Window, cx: &mut Context<Workspace>)
+{
+    if let Err(error) = workspace.open_adopted_sweep_copy(cx)
+    {
+        workspace.update_results(|view,_| {
+            if let Some(draft) = &mut view.sweep.adoption
+            {
+                draft.notice = Some(format!("저장한 사본을 열 수 없습니다. {error}"));
+            }
+        });
+        cx.notify();
+    }
+}
+
+fn close_publication(workspace: &mut Workspace, event: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let can_close = workspace.update_results(|view,project| {
+        if let Some(draft) = &mut view.sweep.adoption
+            && draft.publication.as_ref().is_some_and(|publication| publication["receipt"]["status"] == "found")
+            && let Err(error) = project.acknowledge_sweep_selection()
+        {
+            draft.notice = Some(error.to_string());
+            return false;
+        }
+        view.sweep.recovery_available = project.recover_sweep_selection().ok().flatten().is_some();
+        true
+    }).unwrap_or(false);
+    if can_close
+    {
+        close(workspace,event,window,cx);
+    }
+    else
+    {
+        cx.notify();
+    }
 }
 
 fn request_close(workspace: &mut Workspace, event: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)

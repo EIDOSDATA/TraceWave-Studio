@@ -134,6 +134,12 @@ impl Receiver
         &self.storage
     }
 
+    /// @brief 읽기만 하는 접수 확인에서 기존 작업 영역 저장 위치를 찾는다.
+    pub(crate) fn existing_storage(workspace: &Path) -> Result<PathBuf>
+    {
+        owned_folder(workspace,".tracewave-receiver",false)
+    }
+
     pub fn project_folder(&self) -> Result<PathBuf>
     {
         owned_folder(&self.workspace, "projects", true)

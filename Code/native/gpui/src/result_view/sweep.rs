@@ -29,6 +29,7 @@ pub(super) struct SweepView
     return_focus: FocusHandle,
     adoption_focus: FocusHandle,
     adoption: Option<adoption::Draft>,
+    recovery_available: bool,
 }
 
 impl SweepView
@@ -51,6 +52,7 @@ impl SweepView
             return_focus: cx.focus_handle().tab_index(40).tab_stop(true),
             adoption_focus: cx.focus_handle().tab_index(50).tab_stop(true),
             adoption: None,
+            recovery_available: false,
         }
     }
 
@@ -69,10 +71,22 @@ impl SweepView
         self.adoption.as_ref().map(|draft| draft.render(cx))
     }
 
+    pub(super) fn clear_adoption(&mut self)
+    {
+        self.adoption = None;
+        self.recovery_available = false;
+    }
+
+    pub(super) fn has_adoption(&self) -> bool
+    {
+        self.adoption.is_some()
+    }
+
     /// @brief 현재 프로젝트에 등록된 연구와 선택한 후보 페이지를 새로 읽는다.
     pub(super) fn list(&mut self, project: &Project)
     {
         self.error = None;
+        self.recovery_available = false;
         match project.design_sweep_list()
         {
             Ok(studies) =>
@@ -90,6 +104,11 @@ impl SweepView
                 self.page = Value::Null;
                 self.error = Some(error.to_string());
             }
+        }
+        match project.recover_sweep_selection()
+        {
+            Ok(recovery) => self.recovery_available = recovery.is_some(),
+            Err(error) => self.error = Some(error.to_string()),
         }
     }
 
@@ -155,6 +174,8 @@ impl SweepView
         let studies = array(&self.studies["studies"]);
         let mut list = div().w(px(240.)).flex_none().flex().flex_col().gap_2()
             .child(section_title("연구 목록"))
+            .when(self.recovery_available, |panel| panel.child(control("sweep-recover-adoption","이전 채택 접수 확인",24)
+                .on_click(cx.listener(|workspace,_,window,cx| adoption::begin(workspace,None,window,cx)))))
             .when(studies.is_empty() && self.error.is_none(), |panel| {
                 panel.child(status("sweep-empty","저장한 설계 스윕이 없습니다.".to_owned()))
             });
@@ -264,7 +285,7 @@ impl SweepView
                         view.detail.is_object().then(|| view.sweep.return_focus.clone())
                     })))
                 .child(control("sweep-candidate-adoption","새 작업 사본으로 채택",50).track_focus(&self.adoption_focus)
-                    .on_click(cx.listener(move |workspace,_,window,cx| adoption::begin(workspace,study,ordinal,window,cx)))));
+                    .on_click(cx.listener(move |workspace,_,window,cx| adoption::begin(workspace,Some((study,ordinal)),window,cx)))));
         }
         panel
     }

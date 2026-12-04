@@ -35,6 +35,7 @@ pub struct Workspace
     pub(crate) scroll: ScrollHandle,
     pub(crate) orbit: Option<OrbitView>,
     mesh_error: Option<String>,
+    previous: Option<Box<Workspace>>,
 }
 
 impl Workspace
@@ -115,6 +116,7 @@ impl Workspace
             scroll: ScrollHandle::new(),
             orbit,
             mesh_error,
+            previous: None,
         };
         view.load_curve();
         Ok(view)
@@ -418,6 +420,8 @@ impl Render for Workspace
                     this.results_visible = true;
                     cx.notify();
                 })))
+                .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
+                    .on_click(cx.listener(|this,_,_,cx| this.return_to_original(cx)))))
                 .when(!self.results_visible, |row| row.child(
                     control("show-matching", "외부 정합망", 18).on_click(cx.listener(|this, _, window, cx| {
                         let results = this.results.get_or_insert_with(|| ResultView::open(&this.project, cx));
@@ -457,6 +461,40 @@ impl Render for Workspace
 
 impl Workspace
 {
+    /// @brief 명시적으로 요청한 채택 사본을 연 뒤에만 원본의 작업 보기를 교체한다.
+    pub(crate) fn open_adopted_sweep_copy(&mut self, cx: &mut Context<Self>) -> Result<()>
+    {
+        let (path,expected) = self.project.sweep_selection_copy_location()?;
+        let next = Self::open(&path,None)?;
+        if next.project.id() != expected
+        {
+            return Err(tracewave_core::Error::Integrity("열린 프로젝트의 ID가 접수한 채택 사본과 다릅니다."));
+        }
+        self.project.acknowledge_sweep_selection()?;
+        if let Some(results) = &mut self.results
+        {
+            results.clear_sweep_adoption();
+        }
+        let original = std::mem::replace(self,next);
+        self.previous = Some(Box::new(original));
+        self.scroll.set_offset(Default::default());
+        cx.notify();
+        Ok(())
+    }
+
+    fn return_to_original(&mut self, cx: &mut Context<Self>)
+    {
+        if self.results.as_ref().is_some_and(ResultView::has_edit_draft)
+        {
+            self.error = Some("열린 편집 초안을 먼저 적용하거나 닫으십시오.".to_owned());
+        }
+        else if let Some(previous) = self.previous.take()
+        {
+            *self = *previous;
+        }
+        cx.notify();
+    }
+
     /// @brief 결과 보기 동작을 본창이 보유한 동일 프로젝트의 읽기 경로에 전달한다.
     pub(crate) fn update_results<T>(&mut self, update: impl FnOnce(&mut ResultView, &Project) -> T) -> Option<T>
     {
