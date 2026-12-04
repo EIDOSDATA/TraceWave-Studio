@@ -241,7 +241,7 @@ pub(crate) fn length_mm(document: &Value, value: &Value) -> Result<Option<f64>>
     Ok(Some(mm))
 }
 
-fn decode_reflection(data: &Value) -> Result<Reflection>
+pub(crate) fn decode_reflection(data: &Value) -> Result<Reflection>
 {
     if data["schema"] != "rfad.network-data/0.1"
     {

@@ -33,10 +33,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
             println!("{}", manifest.display());
             return Ok(());
         }
+        if command == "network"
+        {
+            let key = worker.to_str().ok_or("실행 ID는 UUID가 필요합니다.")?.parse()?;
+            let project = Project::open(Path::new(path))?;
+            serde_json::to_writer(io::stdout().lock(), &project.openems_network(key)?)?;
+            println!();
+            return Ok(());
+        }
     }
     let [command, path] = arguments.as_slice() else
     {
-        return Err("사용법 tracewave-core <inspect|serve|mcp|cad|assemble|solve> <프로젝트 폴더> [작업자] [입력]".into());
+        return Err("사용법 tracewave-core <inspect|serve|mcp|cad|assemble|solve|network> <프로젝트 폴더> [작업자 또는 실행 ID] [입력]".into());
     };
     let project = Project::open(Path::new(path))?;
     if command == "inspect"

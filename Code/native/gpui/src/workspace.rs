@@ -20,6 +20,8 @@ pub struct Workspace
     zoom: f64,
     selected: Option<Uuid>,
     datasets: Vec<NetworkDataset>,
+    solved: Vec<NetworkDataset>,
+    solved_error: Option<String>,
     dataset_index: usize,
     series: Option<Rc<Reflection>>,
     chart_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -41,6 +43,11 @@ impl Workspace
             .ok_or(tracewave_core::Error::Schema("프로젝트 이름이 필요합니다."))?;
         let board = project.board_drawing(saved)?;
         let datasets = project.network_datasets(saved)?;
+        let (solved, solved_error) = match project.openems_datasets()
+        {
+            Ok(solved) => (solved, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
         let mut orbit = None;
         let mut mesh_error = None;
         if let Some(manifest) = cad_manifest
@@ -59,6 +66,8 @@ impl Workspace
             zoom: 1.0,
             selected: None,
             datasets,
+            solved,
+            solved_error,
             dataset_index: 0,
             series: None,
             chart_bounds: Rc::default(),
@@ -77,9 +86,17 @@ impl Workspace
         self.series = None;
         self.sample = None;
         self.result_error = None;
-        if let Some(dataset) = self.datasets.get(self.dataset_index)
+        if let Some((dataset, solved)) = self.selected_dataset()
         {
-            match self.project.reflection(self.project.saved_revision(), dataset.id)
+            let curve = if solved
+            {
+                self.project.openems_reflection(dataset.id)
+            }
+            else
+            {
+                self.project.reflection(self.project.saved_revision(), dataset.id)
+            };
+            match curve
             {
                 Ok(curve) =>
                 {
@@ -88,6 +105,19 @@ impl Workspace
                 }
                 Err(error) => self.result_error = Some(error.to_string()),
             }
+        }
+    }
+
+    fn selected_dataset(&self) -> Option<(&NetworkDataset, bool)>
+    {
+        let index = self.dataset_index;
+        if index < self.datasets.len()
+        {
+            self.datasets.get(index).map(|dataset| (dataset, false))
+        }
+        else
+        {
+            self.solved.get(index - self.datasets.len()).map(|dataset| (dataset, true))
         }
     }
 
@@ -232,10 +262,19 @@ impl Workspace
 
     fn chart_panel(&self, cx: &mut Context<Self>) -> impl IntoElement
     {
-        let entry = self.datasets.get(self.dataset_index);
+        let entry = self.selected_dataset();
         let descriptor = entry.map_or_else(
             || "저장된 복소 자료 없음".to_owned(),
-            |entry| format!("{} · 생성 개정 {}", entry.name, entry.created_revision),
+            |(entry, solved)| {
+                if solved
+                {
+                    format!("{} · openEMS 실행 {} · 생성 개정 {}", entry.name, entry.id, entry.created_revision)
+                }
+                else
+                {
+                    format!("{} · 생성 개정 {}", entry.name, entry.created_revision)
+                }
+            },
         );
         let sample_text = self.series.as_ref().zip(self.sample).map(|(curve, index)| {
             let sample = &curve.samples[index];
@@ -248,9 +287,9 @@ impl Workspace
         let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2()
             .child(section_title("S11 · dB"))
             .child(label("s11-dataset", descriptor))
-            .when(self.datasets.len() > 1, |panel| panel.child(
+            .when(self.datasets.len() + self.solved.len() > 1, |panel| panel.child(
                 control("next-result", "다음 결과", 6).on_click(cx.listener(|this, _, _, cx| {
-                    this.dataset_index = (this.dataset_index + 1) % this.datasets.len();
+                    this.dataset_index = (this.dataset_index + 1) % (this.datasets.len() + this.solved.len());
                     this.load_curve();
                     cx.notify();
                 })),
@@ -280,9 +319,13 @@ impl Workspace
                     .child(control("previous-sample", "이전 표본", 7).on_click(change_sample(false)))
                     .child(control("next-sample", "다음 표본", 8).on_click(change_sample(true))));
         }
-        panel.when_some(self.result_error.clone(), |panel, error| {
-            panel.child(div().id("result-error").role(Role::Alert).aria_label(error.clone()).child(error))
-        })
+        panel
+            .when_some(self.result_error.clone(), |panel, error| {
+                panel.child(div().id("result-error").role(Role::Alert).aria_label(error.clone()).child(error))
+            })
+            .when_some(self.solved_error.clone(), |panel, error| {
+                panel.child(div().id("run-list-error").role(Role::Alert).aria_label(error.clone()).child(error))
+            })
     }
 }
 

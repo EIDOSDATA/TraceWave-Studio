@@ -31,4 +31,10 @@ $env:PYTHONPATH = Join-Path $rc10Bundle 'Code/src'
 & $rc10Python Code/native/comparison/rc10_openems.py (Split-Path -LiteralPath $manifest)
 ```
 
+## 저장 개정과 GPUI 재열기
+
+별도 한글 경로의 프로젝트에서 네이티브 실행 `5937f2e1-fd41-468d-ae5a-d8833c4a98d6`을 저장 개정 `4faa5d7b-9997-40a8-a251-ac3c0cce5b23`에 게시한 뒤 Windows GPUI를 새로 실행했다. UI Automation에서 과거 RC10 S11과 네이티브 결과를 전환했다. 네이티브 기준면 `x=0 mm의 종단`과 1 GHz 및 1.1 GHz의 복소 표본이 각각 `0.034890860068 − 0.181560934303j`, `0.007319385024 − 0.182426726461j`로 표시됐다. 같은 창에서 도체를 1 mm 더 이동해 새 개정 `3d78c117-c6e7-45e5-8d9f-958179daafa5`을 저장했으며 조회 중인 과거 실행의 생성 개정과 선택한 표본이 유지됐다. 다음 결과로 전환했을 때 기존 RC10 S11의 1 GHz 값 `0.125 − 0.25j`도 유지됐다.
+
+앱을 닫은 뒤 `tracewave-core network <프로젝트 폴더> <실행 UUID>`로 같은 과거 개정에 결합된 31개 주파수의 복소 자료를 열었다. 별도 자동 시험에서 네이티브 결과 파일을 변조했을 때 조회가 해시 오류를 반환했고 이전 실행과 같은 입력으로 만든 다른 봉인 결과는 계속 열렸다.
+
 다음은 저장 PCB를 입력으로 쓰는 일반 변환, NF2FF, E/H 필드, HDF5 및 연구 재개다.

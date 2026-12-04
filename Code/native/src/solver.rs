@@ -11,11 +11,13 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use crate::canonical::sha256;
+use crate::inspection::decode_reflection;
 use crate::project::read_limited;
-use crate::{Error, Project, Result, canonical_bytes, canonical_hash};
+use crate::{Error, NetworkDataset, Project, Reflection, Result, canonical_bytes, canonical_hash};
 
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
 const RAW_LIMIT: u64 = 16 * 1024 * 1024;
+const RUN_SCHEMA: &str = "tracewave.openems-run/0.1";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,7 +137,8 @@ impl Project
             }
         }
         fs::write(output.join("manifest.json"), canonical_bytes(&json!({
-            "schema":"tracewave.openems-run/0.1","state":"completed","provenance":provenance,
+            "schema":RUN_SCHEMA,"state":"completed","provenance":provenance,"case_name":case.name,
+            "completed_at":time::OffsetDateTime::now_utc().unix_timestamp_nanos().to_string(),
             "runs":execution,"artifacts":artifacts,"measurement_validated":false,
         }))?)?;
         if cancelled.load(Ordering::Acquire)
@@ -144,10 +147,126 @@ impl Project
         }
         let runs = self.root.join("runs");
         fs::create_dir_all(&runs)?;
+        let runs = runs.canonicalize()?;
+        if !runs.starts_with(&self.root)
+        {
+            return Err(Error::Integrity("해석 결과 경로가 프로젝트 밖을 가리킵니다."));
+        }
         let published = runs.join(run_id.to_string());
         fs::rename(output, &published)?;
         Ok(published.join("manifest.json"))
     }
+
+    /// @brief 완료한 네이티브 openEMS 결과의 이름과 생성 개정을 최신순으로 읽는다.
+    pub fn openems_datasets(&self) -> Result<Vec<NetworkDataset>>
+    {
+        let runs = match self.root.join("runs").canonicalize()
+        {
+            Ok(runs) => runs,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        if !runs.starts_with(&self.root)
+        {
+            return Err(Error::Integrity("해석 결과 경로가 프로젝트 밖을 가리킵니다."));
+        }
+        let mut datasets = Vec::new();
+        for entry in fs::read_dir(runs)?
+        {
+            let entry = entry?;
+            let Ok(id) = Uuid::parse_str(&entry.file_name().to_string_lossy()) else
+            {
+                continue;
+            };
+            if !entry.file_type()?.is_dir() || entry.file_name().to_string_lossy() != id.to_string()
+            {
+                continue;
+            }
+            let manifest: Value = match read_run_file(&entry.path(), "manifest.json", DOCUMENT_LIMIT)
+            {
+                Ok(raw) => serde_json::from_slice(&raw)?,
+                Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            if manifest["schema"] != RUN_SCHEMA
+            {
+                continue;
+            }
+            let dataset = self.check_openems_manifest(id, &manifest)?;
+            let completed = manifest["completed_at"].as_str().and_then(|value| value.parse::<i128>().ok()).unwrap_or(0);
+            datasets.push((completed, dataset));
+        }
+        datasets.sort_unstable_by(|(left, a), (right, b)| (right, b.id).cmp(&(left, a.id)));
+        Ok(datasets.into_iter().map(|(_, dataset)| dataset).collect())
+    }
+
+    /// @brief 실행 ID의 봉인된 복소 자료를 원래 저장 개정과 연결해 반환한다.
+    pub fn openems_network(&self, id: Uuid) -> Result<Value>
+    {
+        let directory = self.root.join("runs").join(id.to_string()).canonicalize()?;
+        if !directory.starts_with(&self.root)
+        {
+            return Err(Error::Integrity("해석 결과 경로가 프로젝트 밖을 가리킵니다."));
+        }
+        let manifest: Value = serde_json::from_slice(&read_run_file(&directory, "manifest.json", DOCUMENT_LIMIT)?)?;
+        let metadata = self.check_openems_manifest(id, &manifest)?;
+        let provenance = &manifest["provenance"];
+        let content = self.read_revision(metadata.created_revision)?;
+        if provenance["source_hash"].as_str() != Some(&canonical_hash(&content)?)
+        {
+            return Err(Error::Integrity("해석 원본 개정의 해시가 다릅니다."));
+        }
+        let records = manifest["artifacts"].as_array().ok_or(Error::Schema("해석 산출물 목록이 필요합니다."))?;
+        let mut network = records.iter().filter(|record| record["uri"] == "network.json");
+        let artifact = network.next().ok_or(Error::Integrity("봉인한 해석 복소 자료가 없습니다."))?;
+        if network.next().is_some()
+        {
+            return Err(Error::Integrity("해석 복소 자료 참조가 중복되었습니다."));
+        }
+        let length = artifact["bytes"].as_u64().filter(|length| (1..=DOCUMENT_LIMIT).contains(length))
+            .ok_or(Error::Resource("복소 자료 크기가 한도를 벗어났습니다."))?;
+        let raw = read_run_file(&directory, "network.json", length)?;
+        if raw.len() as u64 != length || artifact["sha256"].as_str() != Some(&sha256(&raw))
+        {
+            return Err(Error::Integrity("해석 복소 자료의 크기 또는 해시가 다릅니다."));
+        }
+        let dataset: Value = serde_json::from_slice(&raw)?;
+        if dataset["provenance"] != *provenance
+        {
+            return Err(Error::Integrity("해석 자료의 원본 연결이 매니페스트와 다릅니다."));
+        }
+        Ok(dataset)
+    }
+
+    /// @brief 네이티브 해석을 다시 실행하지 않고 첫 포트의 봉인된 S11을 반환한다.
+    pub fn openems_reflection(&self, id: Uuid) -> Result<Reflection>
+    {
+        decode_reflection(&self.openems_network(id)?)
+    }
+
+    fn check_openems_manifest(&self, id: Uuid, manifest: &Value) -> Result<NetworkDataset>
+    {
+        let provenance = &manifest["provenance"];
+        if manifest["schema"] != RUN_SCHEMA || manifest["state"] != "completed"
+            || provenance["project_id"] != json!(self.id()) || provenance["run_id"] != json!(id)
+        {
+            return Err(Error::Integrity("다른 프로젝트의 자료이거나 완료한 네이티브 실행이 아닙니다."));
+        }
+        let created_revision = serde_json::from_value(provenance["revision_id"].clone())?;
+        let name = manifest["case_name"].as_str().filter(|name| !name.is_empty()).unwrap_or("openEMS 두 포트");
+        Ok(NetworkDataset { id, name: name.to_owned(), created_revision })
+    }
+}
+
+fn read_run_file(directory: &Path, name: &str, limit: u64) -> Result<Vec<u8>>
+{
+    let directory = directory.canonicalize()?;
+    let path = directory.join(name).canonicalize()?;
+    if !path.starts_with(directory) || !path.is_file()
+    {
+        return Err(Error::Integrity("실행 산출물이 게시 폴더 밖을 가리킵니다."));
+    }
+    read_limited(&path, limit)
 }
 
 impl NativeCase
