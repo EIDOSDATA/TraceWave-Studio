@@ -167,7 +167,7 @@ impl NetworkPage
             "origin":self.sample_origin[index],"smith_valid":reasons.is_empty(),"projection_status":"unavailable"});
         if reasons.is_empty() && let (Some([real, imag]), Some([resistance, _])) = (gamma, reference)
         {
-            let magnitude = real.hypot(imag);
+            let magnitude = pair_magnitude([real, imag]);
             point["passivity_region"] = json!(if magnitude > 1.0 {"active_region"} else if magnitude == 1.0 {"unit_circle"} else {"inside_unit_circle"});
             let plus = [1.0 + real, imag];
             let minus = [1.0 - real, -imag];
@@ -197,7 +197,7 @@ impl NetworkPage
     fn sample(&self, index: usize, row: usize, column: usize) -> Value
     {
         let pair = self.value(index, row, column);
-        let magnitude = pair.map(|[real, imag]| real.hypot(imag));
+        let magnitude = pair.map(pair_magnitude);
         let phase = pair.and_then(phase);
         let (decibel, db_state) = match (self.is_s(), magnitude)
         {
@@ -396,6 +396,23 @@ fn gram(matrix: &[Vec<Pair>], column: usize, other: usize) -> Pair
     })
 }
 
+/// @brief 단위원 근처에서 제곱과 합의 잔차를 보정해 VSWR의 경계 상태를 구분한다.
+fn pair_magnitude([real, imag]: Pair) -> f64
+{
+    let estimate = real.hypot(imag);
+    if (estimate - 1.0).abs() > 4.0 * f64::EPSILON
+    {
+        return estimate;
+    }
+    let [large, small] = if real.abs() >= imag.abs() {[real, imag]} else {[imag, real]};
+    let a = large * large;
+    let b = small * small;
+    let sum = a + b;
+    let low = ((a - sum) + b) + large.mul_add(large, -a) + small.mul_add(small, -b);
+    let root = sum.sqrt();
+    root + ((-root).mul_add(root, sum) + low) / (2.0 * root)
+}
+
 /// @brief 에르미트 행렬 SᴴS의 최대 고윳값으로 가장 큰 특이값을 구한다.
 fn singular_max(matrix: &[Vec<Pair>]) -> f64
 {
@@ -477,6 +494,14 @@ fn jacobi_max(matrix: &mut [Vec<f64>]) -> f64
 mod tests
 {
     use super::*;
+
+    #[test]
+    fn unit_circle_keeps_the_rounded_magnitude_and_neighbors_distinct()
+    {
+        assert_eq!(pair_magnitude([0.992546151641322, 0.12186934340514748]), 1.0);
+        assert_eq!(pair_magnitude([1.0_f64.next_down(), 0.0]), 1.0_f64.next_down());
+        assert_eq!(pair_magnitude([1.0_f64.next_up(), 0.0]), 1.0_f64.next_up());
+    }
 
     #[test]
     fn complex_rank_one_has_the_same_singular_value_on_every_supported_port_count()

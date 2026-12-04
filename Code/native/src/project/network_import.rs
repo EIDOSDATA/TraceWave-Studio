@@ -1,0 +1,467 @@
+//! @brief 원문 교환 자료를 수정하지 않고 검토 후보로 해석한다.
+
+mod touchstone;
+
+use super::*;
+use crate::project::network_page::NetworkPage;
+use base64::{Engine, engine::general_purpose::STANDARD};
+
+pub(crate) const MAX_IMPORT_BYTES: usize = 512 * 1024;
+pub(crate) const IMPORT_PROFILE: &str = "rfad.network-workspace/0.1";
+pub(crate) const NETWORK_LIBRARY: &str = "rfad.network-library";
+const ARTIFACT_LIMIT: usize = 8 * 1024 * 1024;
+const DECLARABLE: &[&str] = &["port_ids","port_names","reference_planes","port_modes","current_orientation",
+    "wave_definition","phasor_convention","conditions","source_refs"];
+
+struct Problem
+{
+    code: &'static str,
+    message: &'static str,
+    field: &'static str,
+    line: Option<usize>,
+}
+
+type Candidate<T> = std::result::Result<T, Problem>;
+
+impl Problem
+{
+    fn new(code: &'static str, message: &'static str, field: &'static str) -> Self
+    {
+        Self {code, message, field, line:None}
+    }
+
+    fn at(mut self, line: usize) -> Self
+    {
+        self.line = Some(line);
+        self
+    }
+
+    fn issue(&self) -> Value
+    {
+        let mut details = json!({"field_path":self.field});
+        if let Some(line) = self.line
+        {
+            details["line"] = json!(line);
+        }
+        json!({"code":self.code,"message":self.message,"details":details})
+    }
+}
+
+struct PreparedImport
+{
+    preview: Value,
+    document: Value,
+    files: BTreeMap<String, Vec<u8>>,
+}
+
+impl Project
+{
+    /// @brief 현재 개정에서 외부 복소 표의 원문과 조건을 읽기 전용으로 검토한다.
+    pub fn preview_network_import(&self, input: &Value) -> Result<Value>
+    {
+        let document = self.network_import_document(input)?;
+        let base = json!({"profile":IMPORT_PROFILE,"project_id":self.id(),"revision_id":self.head()});
+        match self.prepare_network_import(document, &input["parameters"], &base)?
+        {
+            Ok(prepared) => Ok(prepared.preview),
+            Err(error) =>
+            {
+                let mut rejected = base;
+                rejected["can_apply"] = json!(false);
+                for key in ["review_hash","descriptor","page","assessment"]
+                {
+                    rejected[key] = Value::Null;
+                }
+                rejected["issues"] = json!([error.issue()]);
+                Ok(rejected)
+            }
+        }
+    }
+
+    fn network_import_document(&self, input: &Value) -> Result<Value>
+    {
+        if input["operation"] != "import"
+        {
+            return Err(Error::Unsupported("지원하지 않는 네트워크 작업입니다."));
+        }
+        let parameters = input["parameters"].as_object().ok_or(Error::Schema("가져오기 입력 객체가 필요합니다."))?;
+        if parameters.len() != 6 || ["name","file_name","format","source_base64","mapping","declarations"]
+            .iter().any(|key| !parameters.contains_key(*key))
+        {
+            return Err(Error::Schema("가져오기 입력의 원문 및 명시 조건 필드가 다릅니다."));
+        }
+        let revision: Uuid = serde_json::from_value(input["expected_revision"].clone())?;
+        if revision != self.head()
+        {
+            return Err(Error::Conflict("현재 설계 개정이 바뀌었습니다. 자료를 다시 조회하십시오."));
+        }
+        self.read_revision(revision)
+    }
+
+    /// @brief 같은 검토의 원문과 정규 자료를 봉인한 뒤 한 편집 개정과 영수증을 게시한다.
+    pub(super) fn commit_network_import(&mut self, mut edit: PendingEdit, input: &Value) -> Result<MoveReceipt>
+    {
+        let expected = serde_json::from_value(input["expected_revision"].clone())?;
+        if let Some(receipt) = self.replay_or_check(edit.request_key, edit.command_id, expected, &edit.request_hash)?
+        {
+            return Ok(receipt);
+        }
+        let document = self.network_import_document(input)?;
+        let base = json!({"profile":IMPORT_PROFILE,"project_id":self.id(),"revision_id":expected});
+        let prepared = self.prepare_network_import(document, &input["parameters"], &base)?
+            .map_err(|_| Error::Conflict("자료 후보의 차단 원인을 해결한 뒤 다시 검토하십시오."))?;
+        if prepared.preview["review_hash"] != input["review_hash"]
+        {
+            return Err(Error::Conflict("원본/입력/엔진 또는 검토한 결과가 바뀌었습니다."));
+        }
+        let library = &prepared.document["extensions"][NETWORK_LIBRARY];
+        edit.changed_ids = ["datasets","circuits","assessments"].iter().flat_map(|key| library[*key].as_array().into_iter().flatten())
+            .map(|row| serde_json::from_value::<Uuid>(row["id"].clone())).collect::<std::result::Result<Vec<_>,_>>()?;
+        edit.changed_ids.sort_unstable();
+        let scopes = ["revision","network","metrics","assessment","exports"].into_iter().map(str::to_owned).collect::<Vec<_>>();
+        edit.invalidation_set = Some(scopes.clone());
+        edit.native_command = Some(NativeCommand::NetworkImport {record_id:serde_json::from_value(prepared.preview["record_id"].clone())?,
+            engine:prepared.preview["engine"].clone()});
+        let mut history = self.edit_history().clone();
+        history.record(Edit {before:expected,after:edit.revision_id,command_id:Some(edit.command_id),target:EditTarget::Archive {
+            changed_ids:edit.changed_ids.clone(),undo_invalidation:scopes.clone(),redo_invalidation:scopes,
+        }});
+        for (uri,raw) in &prepared.files
+        {
+            self.seal_network_artifact(uri, raw)?;
+        }
+        self.commit_edit(prepared.document, edit, history)
+    }
+
+    /// @brief 재시작이나 다른 전송에서 재전송한 적용 요청의 원래 자료 ID를 반환한다.
+    pub(crate) fn committed_network_record(&self, epoch: Uuid, key: &str) -> Result<Uuid>
+    {
+        let request = external_key(epoch, key)?;
+        match self.state.receipts.get(&request).and_then(|receipt| receipt.native_command.as_ref())
+        {
+            Some(NativeCommand::NetworkImport {record_id, ..}) => Ok(*record_id),
+            _ => Err(Error::Integrity("원래 가져오기 자료가 적용 영수증에 없습니다.")),
+        }
+    }
+
+    fn seal_network_artifact(&self, uri: &str, raw: &[u8]) -> Result<()>
+    {
+        crate::archive::validate_path(uri)?;
+        let mut parts = uri.rsplitn(2, '/');
+        let name = parts.next().ok_or(Error::Integrity("보존할 복소 자료 파일 이름이 없습니다."))?;
+        let folder = parts.next().ok_or(Error::Integrity("보존할 복소 자료 저장 영역이 없습니다."))?;
+        let mut directory = self.root.clone();
+        for part in folder.split('/')
+        {
+            directory.push(part);
+            match fs::create_dir(&directory)
+            {
+                Ok(()) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(error) => return Err(error.into()),
+            }
+            if fs::symlink_metadata(&directory)?.is_symlink() || directory.canonicalize()? != directory
+            {
+                return Err(Error::Integrity("복소 자료의 봉인 경로가 원래 프로젝트 폴더를 벗어났습니다."));
+            }
+        }
+        let path = directory.join(name);
+        match write_immutable(&path, raw)
+        {
+            Ok(()) => Ok(()),
+            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists =>
+            {
+                if !fs::symlink_metadata(&path)?.is_file() || path.canonicalize()? != path
+                    || self.read_artifact_reference(&reference(uri,raw), ARTIFACT_LIMIT as u64)? != raw
+                {
+                    return Err(Error::Integrity("기존 복소 자료 파일이 검토한 원문과 다릅니다."));
+                }
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn prepare_network_import(&self, mut document: Value, parameters: &Value, base: &Value) -> Result<Candidate<PreparedImport>>
+    {
+        let input_hash = canonical_hash(&document)?;
+        let seed = canonical_hash(&json!({"base":input_hash,"operation":"import","parameters":parameters}))?;
+        let id = Uuid::new_v5(&self.id(), format!("network:{seed}").as_bytes());
+        let (mut dataset, raw) = match network_data(parameters, &document, id)
+        {
+            Ok(value) => value,
+            Err(error) => return Ok(Err(error)),
+        };
+        let project_path = self.api_path()?;
+        let mut library = document["extensions"][NETWORK_LIBRARY].clone();
+        if library.is_null()
+        {
+            library = json!({"schema":"rfad.network-library/0.1","datasets":[],"circuits":[],"assessments":[]});
+        }
+        if library["schema"] != "rfad.network-library/0.1"
+        {
+            return Ok(Err(Problem::new("E_VERSION", "지원하지 않는 네트워크 자료 버전입니다.", NETWORK_LIBRARY)));
+        }
+        let records = library["datasets"].as_array_mut().ok_or(Error::Integrity("복소 자료 목록의 원래 형식이 다릅니다."))?;
+        if records.len() >= 32
+        {
+            return Ok(Err(Problem::new("E_RESOURCE", "자료/회로/평가 목록은 종류별 최대 32개입니다.", "datasets")));
+        }
+        let identity_str = id.to_string();
+        if records.iter().any(|record| record["id"] == identity_str)
+        {
+            return Ok(Err(Problem::new("E_CONFLICT", "자료/회로/평가 식별자가 중복됩니다.", "datasets")));
+        }
+
+        let manifest = json!({"schema":"tracewave.native-network-import-source/0.1","version":env!("CARGO_PKG_VERSION"),
+            "sources":{"network_import.rs":sha256(include_bytes!("network_import.rs")),
+                "touchstone.rs":sha256(include_bytes!("network_import/touchstone.rs")),
+                "network_page.rs":sha256(include_bytes!("network_page.rs")),
+                "network_page/export.rs":sha256(include_bytes!("network_page/export.rs"))}});
+        let manifest_bytes = canonical_bytes(&manifest)?;
+        let manifest_path = format!("{project_path}/host-calculation-sources/{}.json", sha256(&manifest_bytes));
+        let host = reference(&manifest_path, &manifest_bytes);
+        dataset["provenance"]["host_source"] = host.clone();
+        let data_bytes = canonical_bytes(&dataset)?;
+        let data_limit = if dataset["port_ids"].as_array().is_some_and(|ports| ports.len() <= 4) {1024 * 1024} else {4 * 1024 * 1024};
+        if data_bytes.len() > data_limit
+        {
+            return Ok(Err(Problem::new("E_RESOURCE", "네트워크 자료 바이트 상한을 초과했습니다.", "network")));
+        }
+        if canonical_bytes(&dataset["provenance"])?.len() > 64 * 1024
+        {
+            return Ok(Err(Problem::new("E_RESOURCE", "출처/조건 사본 64 KiB 상한을 초과했습니다.", "provenance")));
+        }
+        let table = NetworkPage::decode(&dataset)?;
+        let hdf5 = match table.encode_hdf5(&dataset, ARTIFACT_LIMIT)
+        {
+            Ok(bytes) => bytes,
+            Err(Error::Resource(message)) => return Ok(Err(Problem::new("E_RESOURCE", message, "network"))),
+            Err(error) => return Err(error),
+        };
+        let directory = format!("{project_path}/network/{id}");
+        let raw_path = format!("{directory}/source.bin");
+        let data_path = format!("{directory}/dataset.json");
+        let hdf5_path = format!("{directory}/normalized.h5");
+        let entry = json!({"id":id,"name":parameters["name"],"created_revision":self.head(),"kind":"imported",
+            "dataset":reference(&data_path,&data_bytes),"normalized_hdf5":reference(&hdf5_path,&hdf5),"raw":reference(&raw_path,&raw),
+            "inputs":[],"circuit_id":null,"diagnostics":null});
+        records.push(entry);
+        records.sort_unstable_by(|left,right| left["id"].as_str().cmp(&right["id"].as_str()));
+        if canonical_bytes(&library)?.len() > 128 * 1024
+        {
+            return Ok(Err(Problem::new("E_RESOURCE", "복소 자료 목록의 저장 상한을 초과했습니다.", NETWORK_LIBRARY)));
+        }
+        document["extensions"][NETWORK_LIBRARY] = library;
+        if canonical_bytes(&document)?.len() > 512 * 1024
+        {
+            return Ok(Err(Problem::new("E_RESOURCE", "자료 참조를 포함한 프로젝트가 512 KiB를 초과했습니다.", "project")));
+        }
+        let engine = json!({"host_identity_hash":canonical_hash(&manifest)?,"host_source":host});
+        let review_hash = canonical_hash(&json!({"profile":IMPORT_PROFILE,"base":input_hash,"operation":"import",
+            "parameters":parameters,"replacement":document["extensions"][NETWORK_LIBRARY],"engine":engine}))?;
+        let files = BTreeMap::from([(manifest_path, manifest_bytes),(raw_path, raw),(data_path, data_bytes),(hdf5_path, hdf5)]);
+        let mut preview = base.clone();
+        let output = json!({"operation":"import","record_id":id,"descriptor":table.descriptor(&dataset),
+            "page":table.page([0,0],0,201)?,"assessment":null,"diagnostics":[],"engine":engine,"can_apply":true,
+            "review_hash":review_hash,"issues":[],"artifact_count":files.len(),"source_preserved":true});
+        preview.as_object_mut().expect("검토 응답은 객체여야 합니다.").extend(output.as_object().expect("검토 결과는 객체여야 합니다.").clone());
+        if canonical_bytes(&preview)?.len() > 256 * 1024
+        {
+            return Ok(Err(Problem::new("E_RESOURCE", "네트워크 결과의 응답 상한을 초과했습니다.", "network")));
+        }
+        Ok(Ok(PreparedImport {preview, document, files}))
+    }
+}
+
+fn reference(uri: &str, bytes: &[u8]) -> Value
+{
+    json!({"uri":uri,"bytes":bytes.len(),"sha256":sha256(bytes)})
+}
+
+fn network_data(input: &Value, document: &Value, id: Uuid) -> Candidate<(Value,Vec<u8>)>
+{
+    checked_name(&input["name"], "name")?;
+    let encoded = input["source_base64"].as_str().filter(|value| value.len() <= MAX_IMPORT_BYTES.div_ceil(3) * 4)
+        .ok_or_else(|| Problem::new("E_RESOURCE", "GUI 가져오기는 원문 512 KiB 이내를 지원합니다.", "source_base64"))?;
+    let raw = STANDARD.decode(encoded).map_err(|_| Problem::new("E_SCHEMA", "원문 base64 형식이 유효하지 않습니다.", "source_base64"))?;
+    if !(1..=MAX_IMPORT_BYTES).contains(&raw.len())
+    {
+        return Err(Problem::new("E_RESOURCE", "가져올 원문 파일의 크기가 범위를 벗어났습니다.", "source_base64"));
+    }
+    let filename = checked_name(&input["file_name"], "name")?;
+    if filename.contains(['/', '\\', ':'])
+    {
+        return Err(Problem::new("E_SCHEMA", "파일명에는 경로를 포함하지 마십시오.", "file_name"));
+    }
+    if input["format"] != "touchstone"
+    {
+        return Err(Problem::new("E_UNSUPPORTED", "지원하지 않는 가져오기 형식입니다.", "format"));
+    }
+    if !input["mapping"].is_null()
+    {
+        return Err(Problem::new("E_SCHEMA", "Touchstone에는 CSV 열 대응을 적용하지 않습니다.", "mapping"));
+    }
+    let mut dataset = touchstone::parse(&raw, filename)?;
+    let original_conditions: serde_json::Map<_,_> = DECLARABLE.iter().map(|key| ((*key).to_owned(),dataset[*key].clone())).collect();
+    let parser = dataset["provenance"]["file_interpretation"].clone();
+    let original = dataset["provenance"].clone();
+    let count = dataset["port_names"].as_array().expect("Touchstone 포트 축이 필요합니다.").len();
+    let port_ids = (0..count).map(|index| Uuid::new_v5(&id,format!("port:{index}").as_bytes())).collect::<Vec<_>>();
+    dataset["port_ids"] = json!(port_ids);
+    apply_declarations(&mut dataset, &input["declarations"], document, count)?;
+    dataset["provenance"] = json!({"original":original,"parser":parser,"source_file_name":filename,
+        "source_sha256":sha256(&raw),"original_conditions":original_conditions,"explicit_declarations":input["declarations"]});
+    Ok((dataset,raw))
+}
+
+fn checked_name<'a>(value: &'a Value, field: &'static str) -> Candidate<&'a str>
+{
+    value.as_str().filter(|name| (1..=256).contains(&name.chars().count()) && *name == name.trim() && !name.chars().any(char::is_control))
+        .ok_or_else(|| Problem::new("E_SCHEMA", "이름은 앞뒤 공백과 제어 문자가 없는 1~256자여야 합니다.", field))
+}
+
+fn apply_declarations(dataset: &mut Value, values: &Value, document: &Value, count: usize) -> Candidate<()>
+{
+    let declarations = values.as_object().filter(|fields| fields.keys().all(|key| DECLARABLE.contains(&key.as_str())))
+        .ok_or_else(|| Problem::new("E_SCHEMA", "명시한 자료 조건 필드가 유효하지 않습니다.", "declarations"))?;
+    for (key,value) in declarations
+    {
+        if key == "port_ids"
+        {
+            let choices = value.as_array().filter(|choices| choices.len() == count)
+                .ok_or_else(|| Problem::new("E_SCHEMA", "원문 순서의 포트 대응이 필요합니다.", "declarations.port_ids"))?;
+            for (index, choice) in choices.iter().enumerate()
+            {
+                if choice.is_null()
+                {
+                    continue;
+                }
+                let id = choice.as_str().and_then(|item| Uuid::parse_str(item).ok().filter(|id| id.to_string() == item))
+                    .ok_or_else(|| Problem::new("E_SCHEMA", "정규 포트 UUID가 필요합니다.", "declarations.port_ids"))?;
+                if !document["ports"].as_array().into_iter().flatten().any(|port| port["id"] == id.to_string())
+                {
+                    return Err(Problem::new("E_CONFLICT", "대응할 프로젝트 포트가 없습니다.", "declarations.port_ids"));
+                }
+                dataset["port_ids"][index] = choice.clone();
+            }
+            let port_ids = dataset["port_ids"].as_array().expect("검토 대상의 포트 축이 필요합니다.");
+            if port_ids.iter().filter_map(Value::as_str).collect::<BTreeSet<_>>().len() != count
+            {
+                return Err(Problem::new("E_CONFLICT", "포트 ID가 중복됩니다.", "port_ids"));
+            }
+            continue;
+        }
+        validate_declaration(key, value, count)?;
+        dataset[key] = value.clone();
+    }
+    Ok(())
+}
+
+fn validate_declaration(key: &str, value: &Value, count: usize) -> Candidate<()>
+{
+    let text = |value: &Value, length| value.as_str().is_some_and(|text|
+        !text.trim().is_empty() && text.chars().count() <= length && !text.chars().any(|ch| ch < ' '));
+    let ports = |field| value.as_array().filter(|rows| rows.len() == count)
+        .ok_or_else(|| Problem::new("E_SCHEMA", "포트별 조건의 길이가 포트 수와 다릅니다.", field));
+    match key
+    {
+        "port_names" | "reference_planes" =>
+        {
+            let (field, length) = if key == "port_names" {("port_names",256)} else {("reference_planes",4096)};
+            if ports(field)?.iter().any(|item| !item.is_null() && !text(item,length))
+            {
+                return Err(Problem::new("E_SCHEMA", "제어 문자 없는 유한 문자열이 필요합니다.", field));
+            }
+        }
+        "port_modes" =>
+        {
+            if ports("port_modes")?.iter().any(|item| {
+                !matches!(item.as_str(), Some("single_ended" | "rectangular_te10" | "unknown"))
+                    && !item.as_str().and_then(|item| item.strip_prefix("mode:")).is_some_and(|name| {
+                        (1..=64).contains(&name.chars().count()) && name == name.trim()
+                            && !name.chars().any(|ch| ch.is_control() || "|()".contains(ch))
+                    })
+            })
+            {
+                return Err(Problem::new("E_UNSUPPORTED",
+                    "지원하는 포트 모드는 단일종단, 직사각 도파관 TE10, 이름 있는 단일 전파 모드 또는 미정입니다.", "port_modes"));
+            }
+        }
+        "current_orientation" =>
+        {
+            if ports("current_orientation")?.iter().any(|item| !matches!(item.as_str(), Some("into_dut" | "unknown")))
+            {
+                return Err(Problem::new("E_SCHEMA", "전류 방향은 DUT 안쪽 또는 미정이어야 합니다.", "current_orientation"));
+            }
+        }
+        "wave_definition" if !matches!(value.as_str(), Some("power" | "pseudo" | "traveling" | "unknown")) =>
+            return Err(Problem::new("E_UNSUPPORTED", "파 정의 또는 시간 규약이 지원 목록에 없습니다.", "wave_definition")),
+        "phasor_convention" if !matches!(value.as_str(), Some("exp(+j*omega*t)" | "exp(-j*omega*t)" | "unknown")) =>
+            return Err(Problem::new("E_UNSUPPORTED", "파 정의 또는 시간 규약이 지원 목록에 없습니다.", "wave_definition")),
+        "source_refs" =>
+        {
+            let refs = value.as_array().filter(|items| items.len() <= 128)
+                .ok_or_else(|| Problem::new("E_RESOURCE", "출처 참조 목록 상한을 초과했습니다.", "source_refs"))?;
+            if refs.iter().any(|item| !text(item, 4096))
+            {
+                return Err(Problem::new("E_SCHEMA", "제어 문자 없는 유한 문자열이 필요합니다.", "source_refs"));
+            }
+        }
+        "conditions" =>
+        {
+            if !value.is_null() && !value.is_object()
+            {
+                return Err(Problem::new("E_SCHEMA", "출처는 object, 조건은 object 또는 미정이어야 합니다.", "conditions"));
+            }
+            validate_conditions(value, 0)?;
+            if canonical_bytes(value).map_or(true, |bytes| bytes.len() > 64 * 1024)
+            {
+                return Err(Problem::new("E_RESOURCE", "출처/조건 사본 64 KiB 상한을 초과했습니다.", "conditions"));
+            }
+        }
+        _ => (),
+    }
+    Ok(())
+}
+
+fn validate_conditions(value: &Value, depth: usize) -> Candidate<()>
+{
+    if depth > 16
+    {
+        return Err(Problem::new("E_RESOURCE", "출처/조건의 깊이 상한을 초과했습니다.", "conditions"));
+    }
+    match value
+    {
+        Value::Array(items) =>
+        {
+            if items.len() > 1001
+            {
+                return Err(Problem::new("E_RESOURCE", "출처 목록 상한을 초과했습니다.", "conditions"));
+            }
+            for item in items
+            {
+                validate_conditions(item, depth + 1)?;
+            }
+        }
+        Value::Object(fields) =>
+        {
+            if fields.len() > 128
+            {
+                return Err(Problem::new("E_RESOURCE", "출처 필드 상한을 초과했습니다.", "conditions"));
+            }
+            for (key,value) in fields
+            {
+                if key.trim().is_empty() || key.chars().count() > 256 || key.chars().any(|ch| ch < ' ')
+                {
+                    return Err(Problem::new("E_SCHEMA", "제어 문자 없는 유한 문자열이 필요합니다.", "conditions"));
+                }
+                validate_conditions(value, depth + 1)?;
+            }
+        }
+        Value::String(text) if !text.is_empty() && (text.trim().is_empty() || text.chars().count() > 4096 || text.chars().any(|ch| ch < ' ')) =>
+            return Err(Problem::new("E_SCHEMA", "제어 문자 없는 유한 문자열이 필요합니다.", "conditions")),
+        _ => (),
+    }
+    Ok(())
+}

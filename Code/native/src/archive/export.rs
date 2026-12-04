@@ -3,7 +3,7 @@
 use super::*;
 use crate::history::Direction;
 use crate::pcb_selection::selection_payload;
-use crate::project::{NativeCommand, ReceiptRecord, editable_archive_hash};
+use crate::project::{NETWORK_LIBRARY, NativeCommand, ReceiptRecord, editable_archive_hash};
 use std::io::ErrorKind;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -391,6 +391,10 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
             "project_id":project.id(),"old_revision":before,"new_revision":after,"previous_artifact":revisions[&before],
             "command":forward,"inverse_command":inverse,
         });
+        if let Some(NativeCommand::NetworkImport {engine, ..}) = &record.native_command
+        {
+            command["host_calculation"] = engine.clone();
+        }
         if let Some(action) = history_action
         {
             command["history_action"] = action;
@@ -421,6 +425,21 @@ fn edit_parent(parents: &BTreeMap<Uuid, Vec<Uuid>>, id: Uuid) -> Result<Uuid>
 fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, record: &ReceiptRecord)
     -> Result<(Value, Value)>
 {
+    if matches!(record.native_command, Some(NativeCommand::NetworkImport { .. }))
+    {
+        let new = record.receipt.new_revision;
+        let mut before = project.read_revision(edit_parent(parents, new)?)?;
+        let after = project.read_revision(new)?;
+        let old = before["extensions"][NETWORK_LIBRARY].clone();
+        let new = &after["extensions"][NETWORK_LIBRARY];
+        before["extensions"][NETWORK_LIBRARY] = new.clone();
+        if editable_archive_hash(&before)? != editable_archive_hash(&after)?
+        {
+            return Err(Error::Integrity("복소 자료 등록과 무관한 변경이 보존 원본에 있습니다."));
+        }
+        return Ok((json!({"type":"network.library.replace","payload":{"expected_hash":canonical_hash(&old)?,"replacement":new}}),
+            json!({"type":"network.library.replace","payload":{"expected_hash":canonical_hash(new)?,"replacement":old}})));
+    }
     if matches!(record.native_command, Some(NativeCommand::PhysicalSetup { .. }))
     {
         let new = record.receipt.new_revision;

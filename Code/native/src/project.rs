@@ -29,9 +29,11 @@ mod result_radiation;
 pub use result_radiation::{RadiationObservable, RadiationPattern, RadiationSample};
 mod result_catalog;
 mod network_page;
+mod network_import;
 mod study;
 pub use network_page::{ComparisonPoint, ComplexComparison};
 pub use result_pages::{ComparisonQuery, FieldQuery, PinnedResultQuery, PreparedResultExport};
+pub(crate) use network_import::{IMPORT_PROFILE as NETWORK_IMPORT_PROFILE, MAX_IMPORT_BYTES as MAX_NETWORK_IMPORT_BYTES, NETWORK_LIBRARY};
 pub(crate) use study::{StudyControl, StudyCreate};
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
@@ -69,6 +71,7 @@ pub(crate) enum NativeCommand
 {
     PcbSelection,
     PhysicalSetup { reason: String },
+    NetworkImport { record_id: Uuid, engine: Value },
 }
 
 /// @brief 취소·다시 실행이 참조한 명령을 보존한다.
@@ -121,6 +124,7 @@ pub(crate) enum PublicEdit
     History(Direction),
     PcbSelection { input: Value, preview_hash: String, catalog: crate::Catalog },
     PhysicalSetup { input: Value, cad: crate::physical_setup::StepAdmission },
+    NetworkImport { input: Value },
 }
 
 pub(crate) struct PublicRequest
@@ -710,6 +714,10 @@ impl Project
                     native_command: Some(NativeCommand::PhysicalSetup {reason: update.reason}), public_expires_at: expires,
                 }, history)?
             }
+            PublicEdit::NetworkImport {input} => self.commit_network_import(PendingEdit {
+                request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+            }, &input)?,
         };
         Ok((receipt, self.history_status()))
     }

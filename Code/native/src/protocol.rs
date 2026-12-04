@@ -30,6 +30,7 @@ const MAX_BATCH: usize = 16;
 const MAX_DEPTH: usize = 64;
 const SUPPORTED: &[(&str, &str)] = &[
     ("canvas.apply", "rfad.canvas/0.1"),
+    ("network.apply", crate::project::NETWORK_IMPORT_PROFILE),
     ("pcb.selection.apply", "rfad.pcb-selection/0.1"),
     ("physical.setup.apply", crate::physical_setup::PROFILE),
     ("project.redo", "rfad.editor/0.1"),
@@ -392,7 +393,7 @@ impl Session
         {
             return domain_result(id, self.physical_setup_get(params));
         }
-        if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method)
+        if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || method == "network.preview"
         {
             return domain_result(id, self.solver_view(method, params));
         }
@@ -496,6 +497,18 @@ impl Session
         }
         let edit = match method
         {
+            "network.apply" =>
+            {
+                if !fields(data, &["expected_revision","operation","parameters","command_id","review_hash"])
+                {
+                    return Err(Error::Schema("복소 자료 적용에 검토 해시, 기준 개정과 명령이 필요합니다."));
+                }
+                if !data["review_hash"].as_str().is_some_and(valid_digest)
+                {
+                    return Err(Error::Integrity("정규 SHA256이 필요합니다."));
+                }
+                PublicEdit::NetworkImport {input:data.clone()}
+            }
             "pcb.selection.apply" =>
             {
                 if !fields(data, &["expected_revision", "selection_id", "specification", "command_id", "preview_hash"])
@@ -570,6 +583,12 @@ impl Session
         {
             response["selection_id"] = data["selection_id"].clone();
             response["preview_hash"] = data["preview_hash"].clone();
+        }
+        if method == "network.apply"
+        {
+            response["record_id"] = json!(self.project().committed_network_record(epoch, key)?);
+            response["operation"] = data["operation"].clone();
+            response["review_hash"] = data["review_hash"].clone();
         }
         if method == "physical.setup.apply"
         {
@@ -894,6 +913,8 @@ impl Session
         match method
         {
             "solver.latest" if empty(data) => Ok(self.project().solver_latest()),
+            "network.preview" if fields(data, &["expected_revision","operation","parameters"]) =>
+                self.project().preview_network_import(data),
             "result.revisions" if fields(data, &["offset", "limit", "catalog_hash"]) =>
             {
                 self.project().result_revisions(data)
@@ -1212,7 +1233,7 @@ impl Session
 
 fn method_requires_project(method: &str) -> bool
 {
-    matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get") || is_project_mutation(method)
+    matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get" | "network.preview") || is_project_mutation(method)
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
 }
@@ -1392,6 +1413,7 @@ fn project_methods() -> Map<String, Value>
             methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":profile}));
         }
     }
+    methods.insert("network.preview".to_owned(), json!({"status":"implemented","extension_profile":crate::project::NETWORK_IMPORT_PROFILE}));
     methods
 }
 
@@ -1812,25 +1834,31 @@ fn bounded_frame(message: &Value, transport: Transport) -> bool
     {
         if let Some(calls) = message.as_array()
         {
-            return calls.iter().all(|call| bounded(call, 1, receive_chunk(call, transport)));
+            return calls.iter().all(|call| bounded(call, 1, large_request_string(call, transport)));
         }
     }
-    bounded(message, 0, receive_chunk(message, transport))
+    bounded(message, 0, large_request_string(message, transport))
 }
 
-fn receive_chunk(call: &Value, transport: Transport) -> Option<&Value>
+fn large_request_string(call: &Value, transport: Transport) -> Option<(&Value,usize)>
 {
     let params = &call["params"];
-    match transport
+    let (method, data) = match transport
     {
-        Transport::JsonRpc if call["method"] == "archive.receive.chunk" => params["input"].get("content_base64"),
-        Transport::Mcp if call["method"] == "tools/call" && params["name"] == "archive.receive.chunk" =>
-            params["arguments"]["input"].get("content_base64"),
+        Transport::JsonRpc => (call["method"].as_str()?, &params["input"]),
+        Transport::Mcp if call["method"] == "tools/call" => (params["name"].as_str()?, &params["arguments"]["input"]),
+        _ => return None,
+    };
+    match method
+    {
+        "archive.receive.chunk" => data.get("content_base64").map(|value| (value,base64_chunk_limit())),
+        "network.preview" | "network.apply" if data["operation"] == "import" => data["parameters"].get("source_base64")
+            .map(|value| (value,crate::project::MAX_NETWORK_IMPORT_BYTES.div_ceil(3) * 4)),
         _ => None,
     }
 }
 
-fn bounded(value: &Value, depth: usize, chunk: Option<&Value>) -> bool
+fn bounded(value: &Value, depth: usize, chunk: Option<(&Value,usize)>) -> bool
 {
     if depth > MAX_DEPTH
     {
@@ -1839,7 +1867,7 @@ fn bounded(value: &Value, depth: usize, chunk: Option<&Value>) -> bool
     match value
     {
         Value::String(string) =>
-            string.len() <= MAX_STRING || (chunk.is_some_and(|large| std::ptr::eq(large, value)) && string.len() <= base64_chunk_limit()),
+            string.len() <= MAX_STRING || chunk.is_some_and(|(large,limit)| std::ptr::eq(large, value) && string.len() <= limit),
         Value::Array(values) => values.iter().all(|value| bounded(value, depth + 1, chunk)),
         Value::Object(values) => values.iter().all(|(key, value)| {
             key.len() <= MAX_STRING && bounded(value, depth + 1, chunk)

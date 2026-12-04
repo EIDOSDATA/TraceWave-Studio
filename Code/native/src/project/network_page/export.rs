@@ -74,6 +74,12 @@ impl NetworkPage
     /// @brief 부재 값과 유효 마스크, 원본 조건을 무압축 고정 HDF5 배열로 보존한다.
     pub(in crate::project) fn export_hdf5(&self, dataset: &Value) -> Result<Vec<u8>>
     {
+        self.encode_hdf5(dataset, NETWORK_EXPORT_LIMIT)
+    }
+
+    /// @brief 같은 레이아웃을 파일 보존 경계의 바이트 상한 안에서 생성한다.
+    pub(in crate::project) fn encode_hdf5(&self, dataset: &Value, limit: usize) -> Result<Vec<u8>>
+    {
         let profile = canonical_bytes(&json!({"profile":"rfad.network-hdf5/0.1","complex_axis":"real_imag_last",
             "float_dtype":"<f8","mask_dtype":"|u1","port_id_dtype":"|S36","layout":"contiguous","compression":null,
             "track_times":false,"status_codes":STATUS_CODES,"origin_codes":ORIGIN_CODES}))?;
@@ -81,7 +87,7 @@ impl NetworkPage
         let samples = self.frequency_hz.len();
         let ports = self.port_ids.len();
         let entries = samples * ports * ports;
-        check_export_size(profile.len() + metadata.len() + samples * 9 + entries * 19 + samples * ports * 17 + ports * 36)?;
+        check_hdf5_size(profile.len() + metadata.len() + samples * 9 + entries * 19 + samples * ports * 17 + ports * 36, limit)?;
 
         let values = self.values_ri.iter().flatten().flatten();
         let presence = values.clone().map(|value| u8::from(value.is_some())).collect::<Vec<_>>();
@@ -109,7 +115,7 @@ impl NetworkPage
         file.create_dataset("z0_value_present").with_shape(&[samples, ports]).with_u8_data(&reference_presence);
         file.create_dataset("port_ids").with_ascii_strings_sized(&ids, 36).map_err(hdf5_error)?;
         let raw = file.finish().map_err(hdf5_error)?;
-        check_export_size(raw.len())?;
+        check_hdf5_size(raw.len(), limit)?;
         Ok(raw)
     }
 
@@ -149,6 +155,19 @@ fn check_export_size(length: usize) -> Result<()>
     if length > NETWORK_EXPORT_LIMIT
     {
         return Err(Error::Resource("이 전송 profile의 내보내기 상한 512 KiB를 초과했습니다."));
+    }
+    Ok(())
+}
+
+fn check_hdf5_size(length: usize, limit: usize) -> Result<()>
+{
+    if limit == NETWORK_EXPORT_LIMIT
+    {
+        return check_export_size(length);
+    }
+    if length > limit
+    {
+        return Err(Error::Resource("보존 HDF5 자료의 파일 상한을 초과했습니다."));
     }
     Ok(())
 }
