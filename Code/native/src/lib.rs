@@ -2,6 +2,7 @@
 
 mod canonical;
 mod cadrun;
+mod catalog;
 mod history;
 mod inspection;
 mod jobs;
@@ -12,6 +13,7 @@ mod solver;
 mod translate;
 
 pub use canonical::{canonical_bytes, canonical_hash};
+pub use catalog::Catalog;
 pub use history::{HistoryRequest, HistoryStatus};
 pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};
 pub use mesh::{CadBody, CadMesh};

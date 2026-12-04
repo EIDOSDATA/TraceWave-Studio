@@ -3,7 +3,7 @@
 use crate::history::Direction;
 use crate::jobs::{JobRequest, Operation};
 use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS};
-use crate::{Error, Project, canonical_bytes, canonical_hash};
+use crate::{Catalog, Error, Project, canonical_bytes, canonical_hash};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
 use std::fmt;
@@ -26,6 +26,7 @@ const FILE_METHODS: &[(&str, &str)] = &[
     ("project.save", "API-004"),
     ("snapshot.create", "API-005"),
 ];
+const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.search", "catalog.get"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -42,6 +43,7 @@ pub struct Session
     transport: Transport,
     negotiated: bool,
     initialized: bool,
+    catalog: Catalog,
 }
 
 impl Session
@@ -49,7 +51,14 @@ impl Session
     /// @brief 이미 연 프로젝트에 접속한다.
     pub fn new(project: Project, transport: Transport) -> Self
     {
-        Self { project, transport, negotiated: false, initialized: false }
+        Self { project, transport, negotiated: false, initialized: false, catalog: Catalog::new(None) }
+    }
+
+    /// @brief 서버 실행 설정에 있는 기존 카탈로그 인덱스를 읽기 전용으로 연결한다.
+    pub fn with_catalog(mut self, path: &std::path::Path) -> Self
+    {
+        self.catalog = Catalog::new(Some(path));
+        self
     }
 
     /// @brief 크기를 제한한 UTF-8 NDJSON을 읽고 응답만 표준 출력으로 보낸다.
@@ -187,6 +196,14 @@ impl Session
                 Err(error) => domain_fault(id, error),
             };
         }
+        if CATALOG_METHODS.contains(&method)
+        {
+            return match self.catalog_query(method, params)
+            {
+                Ok(result) => success(id, result),
+                Err(error) => domain_fault(id, error),
+            };
+        }
         if !is_mutation(method)
         {
             return fault(id, -32601, "Method not found", None);
@@ -223,6 +240,10 @@ impl Session
         for (name, id) in FILE_METHODS.iter().copied().chain([("job.cancel", "API-014"), ("job.status", "API-015")])
         {
             methods.insert(name.to_owned(), json!({"status":"implemented","api_id":id}));
+        }
+        for name in CATALOG_METHODS
+        {
+            methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":"rfad.catalog/0.1"}));
         }
         Ok(json!({
             "contract_version": VERSION, "service_version": env!("CARGO_PKG_VERSION"),
@@ -409,6 +430,26 @@ impl Session
         self.project.cancel_job(epoch, key, digest, id, reason, now)
     }
 
+    fn catalog_query(&self, method: &str, params: &Value) -> crate::Result<Value>
+    {
+        if !fields(params, &["contract_version", "context", "input"]) || !empty(&params["context"])
+            || !params["input"].is_object()
+        {
+            return Err(Error::Schema("카탈로그 조회에 빈 컨텍스트와 입력 객체가 필요합니다."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 공개 API 버전입니다."));
+        }
+        match method
+        {
+            "catalog.status" if empty(&params["input"]) => Ok(self.catalog.status()),
+            "catalog.search" => self.catalog.search(params["input"].clone()),
+            "catalog.get" => self.catalog.get(params["input"].clone()),
+            _ => Err(Error::Schema("카탈로그 상태 조회에는 빈 입력이 필요합니다.")),
+        }
+    }
+
     fn mcp(&mut self, id: Value, method: &str, params: &Value, now: i64) -> Value
     {
         if !params.is_object() || params.get("_meta").is_some_and(|value| !value.is_object())
@@ -438,7 +479,7 @@ impl Session
                     return fault(id, -32602, "No cursor is required", None);
                 }
                 let mut names: Vec<_> = SUPPORTED.iter().chain(FILE_METHODS).map(|(name, _)| *name)
-                    .chain(["capabilities.get", "job.cancel", "job.status"]).collect();
+                    .chain(["capabilities.get", "job.cancel", "job.status"]).chain(CATALOG_METHODS.iter().copied()).collect();
                 names.sort_unstable();
                 json!({"tools": names.into_iter().map(tool).collect::<Vec<_>>()})
             }
@@ -449,7 +490,7 @@ impl Session
                     return fault(id, -32602, "Unknown tool", None);
                 };
                 if !keys_allowed(params, &["name", "arguments", "_meta"])
-                    || (!matches!(name, "capabilities.get" | "job.status") && !is_mutation(name))
+                    || (!matches!(name, "capabilities.get" | "job.status") && !is_mutation(name) && !CATALOG_METHODS.contains(&name))
                 {
                     return fault(id, -32602, "Unknown tool", None);
                 }

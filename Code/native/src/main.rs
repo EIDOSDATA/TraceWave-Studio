@@ -1,11 +1,37 @@
 //! @brief 네이티브 프로젝트의 CLI 조회와 공개 stdio 진입점이다.
 
-use std::{env, io, path::Path};
-use tracewave_core::{Project, Session, Transport};
+use std::{env, fs::File, io::{self, Read}, path::Path};
+use tracewave_core::{Catalog, Project, Session, Transport};
 
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if let [command, database, action, tail @ ..] = arguments.as_slice()
+    {
+        if command == "catalog"
+        {
+            let catalog = Catalog::new(Some(Path::new(database)));
+            let value = match (action.to_str(), tail)
+            {
+                (Some("status"), []) => catalog.status(),
+                (Some("search" | "get"), [input]) =>
+                {
+                    let mut raw = Vec::new();
+                    File::open(input)?.take(65537).read_to_end(&mut raw)?;
+                    if raw.len() > 65536
+                    {
+                        return Err("카탈로그 조회 입력이 64 KiB를 초과했습니다.".into());
+                    }
+                    let input = serde_json::from_slice(&raw)?;
+                    if action == "search" { catalog.search(input)? } else { catalog.get(input)? }
+                }
+                _ => return Err("사용법 tracewave-core catalog <SQLite 파일> <status|search|get> [입력 JSON]".into()),
+            };
+            serde_json::to_writer(io::stdout().lock(), &value)?;
+            println!();
+            return Ok(());
+        }
+    }
     if let [command, path, executable, input] = arguments.as_slice()
     {
         if command == "assemble"
@@ -60,7 +86,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
         Some("mcp") => Transport::Mcp,
         _ => return Err("지원하지 않는 명령입니다.".into()),
     };
-    if !Session::new(project, transport).serve(io::stdin().lock(), io::stdout().lock())?
+    let mut session = Session::new(project, transport);
+    if let Some(path) = env::var_os("TRACEWAVE_CATALOG")
+    {
+        session = session.with_catalog(Path::new(&path));
+    }
+    if !session.serve(io::stdin().lock(), io::stdout().lock())?
     {
         std::process::exit(2);
     }
