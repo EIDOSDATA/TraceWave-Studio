@@ -7,6 +7,7 @@ use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
 pub(super) mod editor;
+pub(super) mod comparison_report;
 mod alignment;
 
 use super::{Scope, Tab, action, action_with_focus, array, source_button, status, table};
@@ -52,6 +53,11 @@ impl MeasurementView
     pub(super) fn has_import_draft(&self) -> bool
     {
         self.editor.as_ref().is_some_and(editor::Draft::is_import)
+    }
+
+    pub(super) fn draft_time(&self) -> Option<&str>
+    {
+        self.page["form"]["draft_time_utc"].as_str()
     }
 
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self
@@ -170,6 +176,7 @@ impl MeasurementView
                 panel = panel.child(self.details(cx));
             }
             panel = panel.child(alignment::list(&self.page["alignments"],cx));
+            panel = panel.child(comparison_report::list(&self.page["comparisons"],cx));
         }
         if let Some((notice, failed)) = &self.notice
         {

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use tracewave_core::{ComparisonPoint, ComparisonQuery, ComplexComparison, Project};
 
 use super::{action, action_with_focus, array, source_button, status, table};
+use super::measurement::comparison_report::{self, ReportView};
 use super::network::{comparison_plot, scalar};
 use crate::workspace::{Workspace, control};
 
@@ -22,6 +23,7 @@ pub(super) struct ComparisonView
     previous: FocusHandle,
     next: FocusHandle,
     error: Option<String>,
+    pub(super) report: ReportView,
 }
 
 impl ComparisonView
@@ -39,6 +41,7 @@ impl ComparisonView
             previous: cx.focus_handle().tab_index(104).tab_stop(true),
             next: cx.focus_handle().tab_index(105).tab_stop(true),
             error: None,
+            report: ReportView::new(cx),
         }
     }
 
@@ -80,6 +83,20 @@ impl ComparisonView
         self.original.iter().any(|detail| detail["record_ref"].is_object())
     }
 
+    pub(super) fn has_draft(&self) -> bool
+    {
+        self.report.has_draft()
+    }
+
+    /// @brief 화면 비교와 보고서가 같은 고정 포트 대응과 채널을 사용한다.
+    pub(super) fn measurement_specification(&self) -> Value
+    {
+        let [left, right] = self.original.each_ref().map(|detail|
+            json!({"source":detail["source"], "pin":detail["pin"], "record":detail["record_ref"]}));
+        json!({"left":left, "right":right, "row":self.channel[0], "column":self.channel[1],
+            "right_port_order":self.order, "frequency_policy":"exact_only"})
+    }
+
     fn clear(&mut self)
     {
         self.page = Value::Null;
@@ -101,19 +118,17 @@ impl ComparisonView
     {
         let result = if self.has_record()
         {
-            let [left, right] = self.original.each_ref().map(|detail|
-                json!({"source":detail["source"], "pin":detail["pin"], "record":detail["record_ref"]}));
+            let mut input = self.measurement_specification();
             if self.show_conditions
             {
                 project.compare_measurement_workbench("measurement.conditions",
-                    &json!({"left":left, "right":right, "offset":offset, "limit":PAGE_SIZE}))
+                    &json!({"left":input["left"], "right":input["right"], "offset":offset, "limit":PAGE_SIZE}))
             }
             else
             {
-                project.compare_measurement_workbench("measurement.compare", &json!({
-                    "left":left, "right":right, "row":self.channel[0], "column":self.channel[1],
-                    "right_port_order":self.order, "frequency_policy":"exact_only", "offset":offset, "limit":PAGE_SIZE,
-                }))
+                input["offset"] = json!(offset);
+                input["limit"] = json!(PAGE_SIZE);
+                project.compare_measurement_workbench("measurement.compare", &input)
             }
         }
         else
@@ -149,6 +164,10 @@ impl ComparisonView
 
     pub(super) fn render(&self, pending: &Value, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(report) = self.report.render(cx)
+        {
+            return report;
+        }
         let measured = self.has_record();
         let title = pending["label"].as_str().map_or_else(|| "목록에서 결과 원본을 고르십시오.".to_owned(), |label|
             format!("선택한 원본 {label}"));
@@ -240,7 +259,8 @@ impl ComparisonView
                 .child(control("comparison-conditions", "조건 비교 보기", 100).on_click(action(cx, |view, project| {
                     view.comparison.show_conditions = true;
                     view.comparison.read(project, 0);
-                }))));
+                })))
+                .when(measured, |line| line.child(comparison_report::prepare_button(&self.report,cx))));
         if let Some(error) = &self.error
         {
             return panel.child(div().id("comparison-error").accessibility_id("comparison-error").role(Role::Alert)
@@ -288,7 +308,7 @@ fn port_name(descriptor: &Value, index: usize) -> String
     format!("{} {}", index + 1, descriptor["port_names"][index].as_str().unwrap_or("포트"))
 }
 
-fn conditions(rows: &[Value]) -> Div
+pub(super) fn conditions(rows: &[Value]) -> Div
 {
     let items = rows.iter().map(|row| {
         let field = row["field"].as_str().unwrap_or_default();
@@ -315,12 +335,7 @@ fn differences(rows: &[Value], page: &Value, trace: &[ComparisonPoint]) -> Div
         _ => "",
     };
     let items = rows.iter().enumerate().map(|(position, row)| {
-        let pair = &row["difference_ri"];
-        let delta = match (pair[0].as_f64(), pair[1].as_f64())
-        {
-            (Some(real), Some(imaginary)) => format!("{real:.8e} {imaginary:+.8e}j"),
-            _ => "미정".to_owned(),
-        };
+        let delta = difference_text(&row["difference_ri"]);
         let reason = row["reason"].as_str().unwrap_or_default();
         let frequency = row["frequency_hz"].as_f64().unwrap_or_default() / 1e9;
         let index = row["left_index"].as_u64().unwrap_or_default();
@@ -344,4 +359,13 @@ fn differences(rows: &[Value], page: &Value, trace: &[ComparisonPoint]) -> Div
             &["주파수", "기준 A 크기", "비교 B 크기", "차이 B−A", "표본 상태"], items))
         .when(page["measurement_context"].is_null(), |view|
             view.child(status("comparison-physics", "독립 물리 비교 검증 미확립".to_owned())))
+}
+
+pub(super) fn difference_text(pair: &Value) -> String
+{
+    match (pair[0].as_f64(), pair[1].as_f64())
+    {
+        (Some(real), Some(imaginary)) => format!("{real:.8e} {imaginary:+.8e}j"),
+        _ => "미정".to_owned(),
+    }
 }
