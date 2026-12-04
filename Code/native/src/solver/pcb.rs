@@ -1,6 +1,7 @@
-//! @brief 저장된 직사각 PCB의 적층·PEC 도체와 두 수직 급전을 CSXCAD 입력으로 투영한다.
+//! @brief 저장 PCB의 적층·평면 PEC 도체와 두 수직 급전을 CSXCAD 입력으로 투영한다.
 
 use super::{NativeCase, Port, Region};
+use super::contour::{Contour, MAX_VERTICES, TOLERANCE_MM, rectangle, rounded};
 use crate::inspection::length_mm;
 use crate::{Error, Result};
 use serde::Deserialize;
@@ -9,7 +10,6 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub(super) const SETTINGS_SCHEMA: &str = "tracewave.openems-pcb/0.1";
-const TOLERANCE_MM: f64 = 1e-9;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,12 +23,19 @@ struct Settings
     gaussian_hz: [f64; 2],
     timesteps: u32,
     end_criterion: f64,
+    #[serde(default = "default_curve_tolerance")]
+    curve_tolerance_mm: f64,
+}
+
+fn default_curve_tolerance() -> f64
+{
+    0.025
 }
 
 struct Electrode
 {
-    start_mm: [f64; 3],
-    stop_mm: [f64; 3],
+    contour: Contour,
+    z_mm: f64,
     net: Uuid,
 }
 
@@ -36,15 +43,12 @@ impl Electrode
 {
     fn contains(&self, point: [f64; 3]) -> bool
     {
-        point.iter().enumerate().all(|(axis, value)| {
-            *value >= self.start_mm[axis] - TOLERANCE_MM && *value <= self.stop_mm[axis] + TOLERANCE_MM
-        })
+        near(point[2], self.z_mm) && self.contour.contains([point[0], point[1]])
     }
 
     fn overlaps(&self, other: &Self) -> bool
     {
-        (0..3).all(|axis| self.start_mm[axis] <= other.stop_mm[axis] + TOLERANCE_MM
-            && other.start_mm[axis] <= self.stop_mm[axis] + TOLERANCE_MM)
+        near(self.z_mm, other.z_mm) && self.contour.touches(&other.contour)
     }
 }
 
@@ -54,6 +58,10 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
     if settings.schema != SETTINGS_SCHEMA || settings.conductor_model != "pec"
     {
         return Err(Error::Unsupported("저장 PCB의 네이티브 입력에는 명시한 PEC 도체 모델이 필요합니다."));
+    }
+    if !(0.001..=0.25).contains(&settings.curve_tolerance_mm)
+    {
+        return Err(Error::Unit("도체 곡선 근사 오차는 0.001~0.25 mm여야 합니다."));
     }
     let board = &document["board"];
     let outline = &board["outline"];
@@ -125,11 +133,10 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
             omitted.push(geometry_id);
             continue;
         }
-        if geometry["include_in_em"] != true || geometry["kind"] != "pad" || geometry["pad_shape"] != "rectangle"
-            || geometry["frame_id"] != frame["id"]
+        if geometry["include_in_em"] != true || geometry["frame_id"] != frame["id"]
             || !matches!(geometry["role"].as_str(), Some("conductor" | "ground" | "feed" | "radiator" | "short"))
         {
-            return Err(Error::Unsupported("저장 PCB에는 기판 좌표계의 사각형 도체 패드를 지원합니다."));
+            return Err(Error::Unsupported("저장 PCB의 기판 좌표계에 해석할 평면 도체를 지정하십시오."));
         }
         let z = if geometry["layer_id"] == lower["id"]
         {
@@ -141,33 +148,11 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         }
         else
         {
-            return Err(Error::Geometry("도체 패드에 외측 적층을 지정해야 합니다."));
+            return Err(Error::Geometry("도체에 외측 적층을 지정해야 합니다."));
         };
-        let center: [f64; 2] = coordinates(document, &geometry["center"])?;
-        let mut extent: [f64; 2] = coordinates(document, &geometry["size"])?;
-        let turns = quantity(document, &geometry["rotation"], "angle")? / std::f64::consts::FRAC_PI_2;
-        if (turns - turns.round()).abs() > 1e-9 || extent.iter().any(|length| *length <= 0.0)
-        {
-            return Err(Error::Geometry("격자축과 평행한 양의 도체 치수가 필요합니다."));
-        }
-        if turns.round().rem_euclid(2.0) == 1.0
-        {
-            extent.swap(0, 1);
-        }
-        let start = [center[0] - extent[0] * 0.5, center[1] - extent[1] * 0.5, z];
-        let stop = [center[0] + extent[0] * 0.5, center[1] + extent[1] * 0.5, z];
-        if (0..2).any(|axis| start[axis] < -TOLERANCE_MM || stop[axis] > size[axis] + TOLERANCE_MM)
-        {
-            return Err(Error::Geometry("도체 패드가 기판 경계를 벗어났습니다."));
-        }
-        let start_mm = snap(&settings.mesh_mm, start)?;
-        let stop_mm = snap(&settings.mesh_mm, stop)?;
-        if (0..2).any(|axis| start_mm[axis] >= stop_mm[axis])
-        {
-            return Err(Error::Geometry("도체 패드의 폭과 길이마다 하나 이상의 격자 셀이 필요합니다."));
-        }
+        let (contour, property) = metal_region(document, geometry, &settings, size, z)?;
         let net = uuid(&geometry["net_id"])?;
-        let electrode = Electrode {start_mm, stop_mm, net};
+        let electrode = Electrode {contour, z_mm: snap_axis(&settings.mesh_mm[2], z)?, net};
         if electrodes.values().any(|other| net != other.net && electrode.overlaps(other))
         {
             return Err(Error::Geometry("격자에 투영한 도체에서 서로 다른 네트가 접촉합니다."));
@@ -175,10 +160,20 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         if !items(&document["nets"])?.iter().any(|row| row["id"] == json!(net))
             || electrodes.insert(geometry_id, electrode).is_some()
         {
-            return Err(Error::Geometry("도체 패드의 ID와 네트 참조가 유효해야 합니다."));
+            return Err(Error::Geometry("도체의 ID와 네트 참조가 유효해야 합니다."));
         }
-        mapping.push(json!({"property_index":properties.len(),"geometry_id":geometry_id,"layer_id":geometry["layer_id"]}));
-        properties.push(Region::Pec { start_mm, stop_mm });
+        let mut source = json!({"property_index":properties.len(),"geometry_id":geometry_id,"layer_id":geometry["layer_id"]});
+        if let Region::PecPolygon {vertices_mm, ..} = &property
+        {
+            source["primitive"] = json!("polygon");
+            source["vertex_count"] = json!(vertices_mm.len());
+            if geometry["kind"] == "line_path" || geometry["pad_shape"] == "circle"
+            {
+                source["curve_tolerance_mm"] = json!(settings.curve_tolerance_mm);
+            }
+        }
+        mapping.push(source);
+        properties.push(property);
     }
     mapping.push(json!({"property_index":properties.len(),"board_id":board["id"],
         "layer_id":substrate["id"],"material_id":material_id}));
@@ -205,6 +200,107 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
     }, mapping))
 }
 
+/** @brief 원본 폭·끝단과 윤곽에 맞는 PEC 형상을 고정 좌표로 투영한다. */
+fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [f64; 2], z: f64) -> Result<(Contour, Region)>
+{
+    let mut box_coordinates = None;
+    let vertices = match geometry["kind"].as_str()
+    {
+        Some("pad") =>
+        {
+            let center = coordinates(document, &geometry["center"])?;
+            let mut sides: [f64; 2] = coordinates(document, &geometry["size"])?;
+            let angle = quantity(document, &geometry["rotation"], "angle")?;
+            if sides.iter().any(|length| *length <= 0.)
+            {
+                return Err(Error::Geometry("도체 패드의 두 치수는 양수여야 합니다."));
+            }
+            match geometry["pad_shape"].as_str()
+            {
+                Some("rectangle") =>
+                {
+                    let turns = angle / std::f64::consts::FRAC_PI_2;
+                    if (turns - turns.round()).abs() <= 1e-9
+                    {
+                        if turns.round().rem_euclid(2.) == 1.
+                        {
+                            sides.swap(0, 1);
+                        }
+                        let start = std::array::from_fn(|axis| center[axis] - 0.5 * sides[axis]);
+                        let stop = std::array::from_fn(|axis| center[axis] + 0.5 * sides[axis]);
+                        box_coordinates = Some([start, stop]);
+                        [start, [stop[0], start[1]], stop, [start[0], stop[1]]].to_vec()
+                    }
+                    else
+                    {
+                        rectangle(center, sides, angle)
+                    }
+                }
+                Some("circle") if near(sides[0], sides[1]) =>
+                {
+                    let radius = sides[0] * 0.5;
+                    check_round_bounds(center, center, radius, size)?;
+                    rounded(center, None, radius, settings.curve_tolerance_mm)?
+                }
+                _ => return Err(Error::Unsupported("도체 패드는 사각형 또는 두 축 지름이 같은 원입니다.")),
+            }
+        }
+        Some("line_path") =>
+        {
+            let start = coordinates(document, &geometry["start"])?;
+            let end = coordinates(document, &geometry["end"])?;
+            let radius = length(document, &geometry["width"])? * 0.5;
+            check_round_bounds(start, end, radius, size)?;
+            rounded(start, Some(end), radius, settings.curve_tolerance_mm)?
+        }
+        Some("planar_region") if items(&geometry["holes"])?.is_empty() =>
+        {
+            let outer = items(&geometry["outer"])?;
+            if outer.len() > MAX_VERTICES
+            {
+                return Err(Error::Resource("도체 윤곽은 최대 512개의 꼭짓점을 지원합니다."));
+            }
+            outer.iter().map(|point| coordinates(document, point)).collect::<Result<_>>()?
+        }
+        _ => return Err(Error::Unsupported("도체로 원형 끝단의 직선, 패드와 구멍 없는 평면 윤곽을 지원합니다.")),
+    };
+    let contour = Contour::new(vertices)?;
+    if !contour.inside_board(size)
+    {
+        return Err(Error::Geometry("도체 외곽이 기판 경계를 벗어났습니다."));
+    }
+    if let Some([[x1, y1], [x2, y2]]) = box_coordinates
+    {
+        let start_mm = snap(&settings.mesh_mm, [x1, y1, z])?;
+        let stop_mm = snap(&settings.mesh_mm, [x2, y2, z])?;
+        if (0..2).any(|axis| start_mm[axis] >= stop_mm[axis])
+        {
+            return Err(Error::Geometry("도체 패드의 폭과 길이마다 하나 이상의 격자 셀이 필요합니다."));
+        }
+        let [x1, y1, _] = start_mm;
+        let [x2, y2, _] = stop_mm;
+        let snapped = Contour::new(vec![[x1,y1],[x2,y1],[x2,y2],[x1,y2]])?;
+        return Ok((snapped, Region::Pec {start_mm, stop_mm}));
+    }
+    let z_mm = snap_axis(&settings.mesh_mm[2], z)?;
+    if !contour.resolved_by(&settings.mesh_mm)
+    {
+        return Err(Error::Geometry("도체 다각형을 지정한 고정 격자의 전기장 변으로 해상할 수 없습니다."));
+    }
+    let property = Region::PecPolygon {vertices_mm: contour.vertices.clone(), z_mm};
+    Ok((contour, property))
+}
+
+fn check_round_bounds(start: [f64; 2], end: [f64; 2], radius: f64, size: [f64; 2]) -> Result<()>
+{
+    if (0..2).any(|axis| start[axis].min(end[axis]) - radius < -TOLERANCE_MM
+        || start[axis].max(end[axis]) + radius > size[axis] + TOLERANCE_MM)
+    {
+        return Err(Error::Geometry("원형 도체 또는 직선 끝단이 기판 경계를 벗어났습니다."));
+    }
+    Ok(())
+}
+
 fn make_port(document: &Value, source: &Value, settings: &Settings, band: [f64; 2], heights: [f64; 2],
     electrodes: &BTreeMap<Uuid, Electrode>) -> Result<Port>
 {
@@ -219,7 +315,7 @@ fn make_port(document: &Value, source: &Value, settings: &Settings, band: [f64; 
     let positive = uuid(&source["positive_geometry_id"])?;
     let connected = |id, point| -> Result<&Electrode> {
         electrodes.get(&id).filter(|electrode| electrode.contains(point))
-            .ok_or(Error::Geometry("급전 끝점이 선언한 도체 패드에 닿아야 합니다."))
+            .ok_or(Error::Geometry("급전 끝점이 선언한 도체 영역에 닿아야 합니다."))
     };
     if start_mm[..2] != stop_mm[..2] || !near(start_mm[2], heights[0]) || !near(stop_mm[2], heights[1])
         || connected(reference, start_mm)?.net == connected(positive, stop_mm)?.net
@@ -283,10 +379,15 @@ fn snap(mesh: &[Vec<f64>; 3], point: [f64; 3]) -> Result<[f64; 3]>
     let mut aligned = [0.; 3];
     for (axis, lines) in mesh.iter().enumerate()
     {
-        aligned[axis] = *lines.iter().find(|value| near(**value, point[axis]))
-            .ok_or(Error::Geometry("모든 기판 경계와 급전 끝점이 지정한 격자에 있어야 합니다."))?;
+        aligned[axis] = snap_axis(lines, point[axis])?;
     }
     Ok(aligned)
+}
+
+fn snap_axis(lines: &[f64], coordinate: f64) -> Result<f64>
+{
+    lines.iter().copied().find(|value| near(*value, coordinate))
+        .ok_or(Error::Geometry("기판 경계·도체 평면과 급전 끝점은 지정한 격자에 있어야 합니다."))
 }
 
 fn near(a: f64, b: f64) -> bool

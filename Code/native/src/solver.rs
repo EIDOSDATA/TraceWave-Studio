@@ -17,6 +17,7 @@ use crate::project::read_limited;
 use crate::{Error, NetworkDataset, Project, Reflection, Result, canonical_bytes, canonical_hash};
 
 mod pcb;
+mod contour;
 mod plans;
 mod task;
 
@@ -49,6 +50,7 @@ struct NativeCase
 enum Region
 {
     Pec { start_mm: [f64; 3], stop_mm: [f64; 3] },
+    PecPolygon { vertices_mm: Vec<[f64; 2]>, z_mm: f64 },
     Dielectric { start_mm: [f64; 3], stop_mm: [f64; 3], epsilon_r: f64, conductivity_s_m: f64 },
 }
 
@@ -473,6 +475,16 @@ impl NativeCase
             let (start, stop) = match property
             {
                 Region::Pec { start_mm, stop_mm } => (start_mm, stop_mm),
+                Region::PecPolygon { vertices_mm, z_mm } =>
+                {
+                    let outline = contour::Contour::new(vertices_mm.clone())?;
+                    if !self.mesh_mm[2].iter().any(|line| (z_mm - line).abs() <= contour::TOLERANCE_MM)
+                        || !outline.resolved_by(&self.mesh_mm)
+                    {
+                        return Err(Error::Geometry("도체 다각형은 지정한 격자 평면에서 하나 이상의 전기장 변을 덮어야 합니다."));
+                    }
+                    continue;
+                }
                 Region::Dielectric { start_mm, stop_mm, epsilon_r, conductivity_s_m } =>
                 {
                     if !epsilon_r.is_finite() || *epsilon_r <= 0.0
@@ -535,6 +547,15 @@ impl NativeCase
                 {
                     let bounds = xml_box(*start_mm, *stop_mm, 5);
                     let _ = writeln!(xml, "<Metal Name=\"pec_{index}\">{bounds}</Metal>");
+                }
+                Region::PecPolygon { vertices_mm, z_mm } =>
+                {
+                    let _ = write!(xml, "<Metal Name=\"pec_{index}\"><Primitives><Polygon Priority=\"5\" NormDir=\"2\" Elevation=\"{z_mm}\">");
+                    for [x, y] in vertices_mm
+                    {
+                        let _ = write!(xml, "<Vertex X1=\"{x}\" X2=\"{y}\"/>");
+                    }
+                    let _ = writeln!(xml, "</Polygon></Primitives></Metal>");
                 }
                 Region::Dielectric { start_mm, stop_mm, epsilon_r, conductivity_s_m } =>
                 {
