@@ -43,6 +43,8 @@ pub enum Error
     Resource(&'static str),
     #[error("E_UNIT {0}")]
     Unit(&'static str),
+    #[error("E_NUMERIC {0}")]
+    Numeric(&'static str),
     #[error("E_GEOMETRY {0}")]
     Geometry(&'static str),
     #[error("E_CONNECTIVITY {0}")]

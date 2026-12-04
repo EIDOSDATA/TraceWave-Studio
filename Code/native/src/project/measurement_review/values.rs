@@ -13,14 +13,13 @@ use uuid::Uuid;
 
 const TOP_LEVEL: &[&str] = &["data_class","author","source_refs","uncertainty","external_processing","attachments","extra"];
 
-pub(super) fn validate_name_reason(parameters: &Value) -> Result<()>
+pub(super) fn validate_name(value: &Value) -> Result<()>
 {
-    let name = parameters["name"].as_str().ok_or(Error::Schema("측정 기록의 이름이 필요합니다."))?;
+    let name = value.as_str().ok_or(Error::Schema("측정 기록의 이름이 필요합니다."))?;
     if !(1..=256).contains(&name.chars().count()) || name.trim() != name || name.chars().any(char::is_control)
     {
         return Err(Error::Schema("이름은 앞뒤 공백과 제어 문자가 없는 1~256자여야 합니다."));
     }
-    text(&parameters["reason"], 512)?;
     Ok(())
 }
 
@@ -454,7 +453,7 @@ fn artifact(value: &Value) -> Result<()>
     Ok(())
 }
 
-fn refs(value: &Value) -> Result<()>
+pub(super) fn refs(value: &Value) -> Result<()>
 {
     for item in list(value, 32)?
     {
@@ -498,7 +497,7 @@ fn list(value: &Value, maximum: usize) -> Result<&[Value]>
         .ok_or(Error::Resource("측정 기록 목록 상한 또는 형식이 다릅니다."))
 }
 
-fn fields(value: &Value, keys: &[&str]) -> Result<()>
+pub(super) fn fields(value: &Value, keys: &[&str]) -> Result<()>
 {
     if value.as_object().is_none_or(|map| map.len() != keys.len() || keys.iter().any(|key| !map.contains_key(*key)))
     {
@@ -516,7 +515,7 @@ fn choices(value: &Value, allowed: &[&str]) -> Result<()>
     Ok(())
 }
 
-fn text(value: &Value, limit: usize) -> Result<()>
+pub(super) fn text(value: &Value, limit: usize) -> Result<()>
 {
     if value.as_str().is_none_or(|value| value.trim().is_empty() || value.chars().count() > limit
         || value.chars().any(|character| character < ' '))

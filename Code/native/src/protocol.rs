@@ -57,7 +57,7 @@ const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.de
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
     "measurement.quantity", "measurement.receipt", "measurement.preview", "measurement.compare", "measurement.conditions"];
-const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add", "measurement.apply"];
+const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add", "measurement.apply", "measurement.align"];
 const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
@@ -397,7 +397,7 @@ impl Session
             return domain_result(id, self.physical_setup_get(params));
         }
         if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || MEASUREMENT_READS.contains(&method)
-            || method == "network.preview"
+            || matches!(method, "network.preview" | "network.diagnostics")
         {
             return domain_result(id, self.solver_view(method, params, now));
         }
@@ -505,7 +505,7 @@ impl Session
         }
         let edit = match method
         {
-            "measurement.apply" =>
+            "measurement.apply" | "measurement.align" =>
             {
                 if !fields(data, &["expected_revision","draft_time_utc","operation","parameters","command_id","review_hash"])
                 {
@@ -513,6 +513,10 @@ impl Session
                 }
                 archive_digest(&data["review_hash"])?;
                 measurement_review_input(data)?;
+                if method == "measurement.align" && data["operation"] != "align"
+                {
+                    return Err(Error::Schema("measurement.align에는 명시 정렬 작업만 사용할 수 있습니다."));
+                }
                 PublicEdit::Measurement {input:data.clone()}
             }
             "network.apply" =>
@@ -587,7 +591,7 @@ impl Session
             expected: identity(&data["expected_revision"])?,
             edit,
         }, now)?;
-        if method == "measurement.apply"
+        if matches!(method, "measurement.apply" | "measurement.align")
         {
             return self.project().committed_measurement_record(epoch, key);
         }
@@ -950,6 +954,8 @@ impl Session
             "solver.latest" if empty(data) => Ok(self.project().solver_latest()),
             "network.preview" if fields(data, &["expected_revision","operation","parameters"]) =>
                 self.project().preview_network_import(data),
+            "network.diagnostics" if fields(data, &["expected_revision","dataset_id","offset","limit"]) =>
+                self.project().read_network_diagnostics(identity(&data["expected_revision"])?, identity(&data["dataset_id"])?, data),
             "measurement.history" if fields(data, &["collection","record","section","offset","limit"]) =>
             {
                 let (revision, id, digest) = measurement_reference(&data["record"])?;
@@ -1296,7 +1302,7 @@ impl Session
 
 fn method_requires_project(method: &str) -> bool
 {
-    matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get" | "network.preview") || is_project_mutation(method)
+    matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get" | "network.preview" | "network.diagnostics") || is_project_mutation(method)
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
         || MEASUREMENT_READS.contains(&method)
@@ -1479,6 +1485,7 @@ fn project_methods() -> Map<String, Value>
         }
     }
     methods.insert("network.preview".to_owned(), json!({"status":"implemented","extension_profile":crate::project::NETWORK_IMPORT_PROFILE}));
+    methods.insert("network.diagnostics".to_owned(), json!({"status":"implemented","extension_profile":crate::project::NETWORK_IMPORT_PROFILE}));
     methods
 }
 
@@ -1652,6 +1659,7 @@ fn measurement_review_input(data: &Value) -> crate::Result<()>
         Some("record") => &["source","pin","previous_record","name","changes","reason"],
         Some("import_record") => &["network","name","changes","reason"],
         Some("compare_record") => &["name","reason","comparison"],
+        Some("align") => &["source","pin","record","name","specification"],
         _ => return Err(Error::Unsupported("지원하지 않는 측정 후보 작업입니다.")),
     };
     if !fields(&data["parameters"], parameters)
@@ -1926,6 +1934,7 @@ fn domain_fault(id: Value, error: Error) -> Value
         Error::Solver(_) => (1017, "E_SOLVER"),
         Error::MissingArtifact(_) => (1018, "E_MISSING_ARTIFACT"),
         Error::NotFound(_) => (1019, "E_NOT_FOUND"),
+        Error::Numeric(_) => (1020, "E_NUMERIC"),
         Error::Cancelled(_) => (1099, "E_CANCELLED"),
     };
     let text = error.to_string();

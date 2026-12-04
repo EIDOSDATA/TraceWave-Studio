@@ -2,6 +2,7 @@
 
 mod values;
 mod report;
+mod alignment;
 
 use super::measurement_history::{MEASUREMENT_PROFILE, REGISTRY, RESPONSE_LIMIT, registry_rows};
 use super::measurement_record::{RECORD_LIMIT, assessments, record_summary};
@@ -83,7 +84,7 @@ impl Project
         }
         edit.changed_ids = ids.iter().copied().collect();
         let mut scopes = vec!["revision","measurement","exports"];
-        if preview["operation"] == "import_record"
+        if matches!(preview["operation"].as_str(), Some("import_record" | "align"))
         {
             let library = &candidate.document["extensions"][NETWORK_LIBRARY];
             let mut network_ids = BTreeSet::new();
@@ -155,8 +156,12 @@ impl Project
         let mut document = self.read_revision(expected)?;
         let base = canonical_hash(&document)?;
         let parameters = &input["parameters"];
-        values::validate_name_reason(parameters)?;
         let operation = &input["operation"];
+        values::validate_name(&parameters["name"])?;
+        if operation != "align"
+        {
+            values::text(&parameters["reason"], 512)?;
+        }
         let seed = canonical_hash(&json!({"base":base,"operation":operation,"parameters":parameters,"draft_time_utc":input["draft_time_utc"]}))?;
         let id = Uuid::new_v5(&self.id(), format!("measurement:{seed}").as_bytes());
 
@@ -176,13 +181,11 @@ impl Project
         {
             return Err(Error::Conflict("측정 기록 ID가 중복됩니다."));
         }
-        let MeasurementOutput {entry,output,network,files} = if operation == "compare_record"
+        let MeasurementOutput {entry,output,network,files} = match operation.as_str()
         {
-            self.prepare_comparison_report(input, id, expected)?
-        }
-        else
-        {
-            self.prepare_specimen_record(&document, input, id, &base, rows, &published)?
+            Some("compare_record") => self.prepare_comparison_report(input, id, expected)?,
+            Some("align") => self.prepare_alignment(&document, input, id, expected)?,
+            _ => self.prepare_specimen_record(&document, input, id, &base, rows, &published)?,
         };
         let records = registry[collection].as_array_mut().ok_or(Error::Integrity("측정 기록 목록의 형식이 다릅니다."))?;
         records.push(entry);
@@ -344,6 +347,8 @@ fn measurement_engine(path: &str) -> Result<(Value, String, Vec<u8>)>
         "measurement_quantity.rs":sha256(include_bytes!("measurement_quantity.rs")),
         "measurement_form.rs":sha256(include_bytes!("measurement_form.rs")),
             "measurement_review/report.rs":sha256(include_bytes!("measurement_review/report.rs")),
+            "measurement_review/alignment.rs":sha256(include_bytes!("measurement_review/alignment.rs")),
+            "measurement_review/alignment/operations.rs":sha256(include_bytes!("measurement_review/alignment/operations.rs")),
             "measurement_compare.rs":sha256(include_bytes!("measurement_compare.rs")),
             "result_conditions.rs":sha256(include_bytes!("result_conditions.rs")),
         "result_pages.rs":sha256(include_bytes!("result_pages.rs")),

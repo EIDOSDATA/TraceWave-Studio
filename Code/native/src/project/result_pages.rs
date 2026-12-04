@@ -15,7 +15,7 @@ pub(super) struct ResultSource
     pub(super) dataset: Value,
     record: Value,
     artifact: Value,
-    label: Value,
+    pub(super) label: Value,
     snapshot: Value,
     document_role: &'static str,
     computation: Value,
@@ -53,6 +53,34 @@ pub enum FieldQuery<'a>
 
 impl Project
 {
+    /// @brief 현재 개정이 고정한 복소 자료에서 계산 진단의 봉인 페이지를 읽는다.
+    pub(crate) fn read_network_diagnostics(&self, expected: Uuid, id: Uuid, input: &Value) -> Result<Value>
+    {
+        if expected != self.head()
+        {
+            return Err(Error::Conflict("현재 설계 개정이 바뀌었습니다. 다시 조회하십시오."));
+        }
+        let source = self.result_source(&json!({"kind":"network","dataset_id":id,"revision_id":expected,"snapshot_id":null}))?;
+        let artifact = &source.record["entry"]["diagnostics"];
+        let diagnosed = if artifact.is_null()
+        {
+            json!({"schema":"rfad.network-diagnostics/0.1","samples":[]})
+        }
+        else
+        {
+            self.measurement_artifact_json(artifact, 8 * 1024 * 1024)?
+        };
+        let samples = diagnosed["samples"].as_array().filter(|_| diagnosed["schema"] == "rfad.network-diagnostics/0.1")
+            .ok_or(Error::Integrity("봉인한 계산 진단의 스키마 또는 표본이 다릅니다."))?;
+        let offset = input["offset"].as_u64().and_then(|offset| usize::try_from(offset).ok()).filter(|offset| *offset <= samples.len())
+            .ok_or(Error::Schema("계산 진단 조회의 시작 순번이 유효하지 않습니다."))?;
+        let limit = input["limit"].as_u64().filter(|limit| (1..=32).contains(limit))
+            .ok_or(Error::Schema("계산 진단 조회에 1~32개 크기를 지정하십시오."))? as usize;
+        let end = (offset + limit).min(samples.len());
+        bounded_result(json!({"profile":crate::project::NETWORK_IMPORT_PROFILE,"diagnostics":&samples[offset..end],"offset":offset,
+            "total":samples.len(),"next_offset":(end < samples.len()).then_some(end),"artifact":artifact}))
+    }
+
     /// @brief 최초 선택의 원본 해시와 후속 페이지에서 제시할 식별자를 반환한다.
     pub fn describe_result(&self, source: &Value) -> Result<Value>
     {

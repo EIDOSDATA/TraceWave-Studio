@@ -9,24 +9,36 @@ use super::result_pages::{ComparisonQuery, ResultSource, revision_info};
 use super::*;
 use crate::protocol::measurement_reference;
 
-struct Selection
+pub(super) struct Selection
 {
-    source: ResultSource,
-    record: Option<(Value, OpenedMeasurementRecord)>,
+    pub(super) source: ResultSource,
+    record: Option<SelectedRecord>,
+}
+
+struct SelectedRecord
+{
+    reference: Value,
+    artifact: Value,
+    opened: OpenedMeasurementRecord,
 }
 
 impl Selection
 {
     fn record(&self) -> &Value
     {
-        self.record.as_ref().map_or(&Value::Null, |(_, item)| item.record())
+        self.record.as_ref().map_or(&Value::Null, |item| item.opened.record())
     }
 
-    fn context(&self) -> Result<Value>
+    pub(super) fn artifact(&self) -> &Value
     {
-        if let Some((reference, record)) = &self.record
+        self.record.as_ref().map_or(&Value::Null, |item| &item.artifact)
+    }
+
+    pub(super) fn context(&self) -> Result<Value>
+    {
+        if let Some(record) = &self.record
         {
-            return Ok(json!({"record":reference,"summary":record.summary()?,"assessment":record.assessment()}));
+            return Ok(json!({"record":record.reference,"summary":record.opened.summary()?,"assessment":record.opened.assessment()}));
         }
         Ok(json!({"record":null,"summary":record_summary(&Value::Null,&self.source.dataset,&Value::Null)?,
             "assessment":{"status":"unknown","measurement_validated":false,"diagnostics":[]}}))
@@ -101,7 +113,7 @@ impl Project
         Ok(response)
     }
 
-    fn select_measurement_comparison(&self, selected: &Value) -> Result<Selection>
+    pub(super) fn select_measurement_comparison(&self, selected: &Value) -> Result<Selection>
     {
         let source = self.pinned_source(&selected["source"], &selected["pin"])?;
         let record = if selected["record"].is_null()
@@ -117,7 +129,8 @@ impl Project
             {
                 return Err(Error::Conflict("선택한 측정 기록에 고정한 원본과 비교 자료가 다릅니다."));
             }
-            Some((json!({"id":id,"sha256":digest,"revision_id":original}),loaded))
+            Some(SelectedRecord {reference:json!({"id":id,"sha256":digest,"revision_id":original}),
+                artifact:entry["artifact"].clone(),opened:loaded})
         };
         Ok(Selection {source,record})
     }
