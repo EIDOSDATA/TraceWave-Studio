@@ -103,8 +103,9 @@ Add-BinaryTree $Core 'bin' @()
 Add-BinaryTree $Studio 'bin' @()
 Add-BinaryTree $CadWorker 'cad' $CadRuntimeDirectories
 Add-BinaryTree $OpenEms 'openems' @()
+Add-BinaryTree (Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $OpenEms).Path) 'nf2ff.exe') 'openems' @()
 $entrypoints = @('bin/tracewave-core.exe', 'bin/tracewave-studio-preview.exe',
-    'cad/tracewave-cad-worker.exe', 'openems/openEMS.exe')
+    'cad/tracewave-cad-worker.exe', 'openems/openEMS.exe', 'openems/nf2ff.exe')
 foreach ($uri in $entrypoints)
 {
     if (!$files.ContainsKey($uri))

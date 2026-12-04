@@ -1,9 +1,11 @@
 //! @brief 기판과 PML 사이의 NF2FF 폐곡면과 면별 E·H 파일을 고정한다.
 
-use super::{boundary::{Boundary, PML_CELLS}, field::write_dump, increasing};
+use super::{boundary::{Boundary, PML_CELLS}, comma, field::write_dump, increasing, solver_digest};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
 
 const NAME: &str = "pcb_nf2ff";
 const PML_SEPARATION: usize = 2;
@@ -13,6 +15,30 @@ pub(super) const SURFACE_FILES: [&str; 12] = [
     "pcb_nf2ff_H_0.h5", "pcb_nf2ff_H_1.h5", "pcb_nf2ff_H_2.h5",
     "pcb_nf2ff_H_3.h5", "pcb_nf2ff_H_4.h5", "pcb_nf2ff_H_5.h5",
 ];
+pub(super) const TRANSFORM_INPUT: &str = "nf2ff.xml";
+pub(super) const TRANSFORM_LOG: &str = "nf2ff.log";
+pub(super) const FAR_FIELD_FILE: &str = "pcb_nf2ff.h5";
+pub(super) const TRANSFORM_FILES: [&str; 3] = [TRANSFORM_INPUT, TRANSFORM_LOG, FAR_FIELD_FILE];
+
+pub(super) fn executable(openems: &Path) -> Result<PathBuf>
+{
+    let name = format!("nf2ff{}", std::env::consts::EXE_SUFFIX);
+    openems.with_file_name(name).canonicalize().map_err(|error| match error.kind()
+    {
+        std::io::ErrorKind::NotFound => Error::Unsupported("openEMS와 같은 설치 폴더에 공식 네이티브 nf2ff가 필요합니다."),
+        _ => error.into(),
+    })
+}
+
+pub(crate) fn verify_transform(openems: &Path, identity: &Value) -> Result<()>
+{
+    if let Some(pinned) = identity["nf2ff_sha256"].as_str()
+        && solver_digest(&executable(openems)?)? != pinned
+    {
+        return Err(Error::Version("봉인한 NF2FF 프로그램과 현재 파일이 다릅니다."));
+    }
+    Ok(())
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -107,18 +133,22 @@ impl Input
 
 impl Recording<'_>
 {
-    pub(super) fn report(&self) -> Value
+    fn center_m(&self) -> [f64; 3]
     {
-        let center_m: [f64; 3] = if self.clearance_mm.is_some()
+        if self.clearance_mm.is_some()
         {
             self.physical_mm.map(|[lo,hi]| (lo + hi) * 0.0005)
         }
         else
         {
             std::array::from_fn(|axis| (self.start_mm[axis] + self.stop_mm[axis]) * 0.0005)
-        };
+        }
+    }
+
+    pub(super) fn report(&self) -> Value
+    {
         let mut value = json!({"schema":"rfad.nf2ff-recording/0.1","name":NAME,"start_mm":self.start_mm,"stop_mm":self.stop_mm,
-            "center_m":center_m,"radius_m":1.,"frequency_hz":self.frequency_hz,"theta_deg":self.theta_deg,"phi_deg":self.phi_deg,
+            "center_m":self.center_m(),"radius_m":1.,"frequency_hz":self.frequency_hz,"theta_deg":self.theta_deg,"phi_deg":self.phi_deg,
             "pml_separation_cells":PML_SEPARATION,"surrounding_medium":"vacuum","field_recording":"frequency_domain","physics_validated":false});
         if let Some(clearance) = self.clearance_mm
         {
@@ -132,6 +162,21 @@ impl Recording<'_>
             value["pml_clearance_mm"] = json!(pml);
         }
         value
+    }
+
+    /// @brief 봉인된 각도와 위상 중심 및 여섯 면 파일에서 원거리장 변환 입력을 만든다.
+    pub(super) fn transform_xml(&self) -> String
+    {
+        let angles = |values: &[usize]| comma(&values.iter().map(|angle| (*angle as f64).to_radians()).collect::<Vec<_>>());
+        let mut xml = format!("<nf2ff Outfile=\"{FAR_FIELD_FILE}\" freq=\"{}\" Radius=\"1\" Center=\"{}\" LegacyHDF5=\"0\">\n",
+            comma(self.frequency_hz), comma(&self.center_m()));
+        let _ = writeln!(xml, "<theta>{}</theta>\n<phi>{}</phi>", angles(&self.theta_deg), angles(&self.phi_deg));
+        for axis in 0..6
+        {
+            let _ = writeln!(xml, "<Planes E_Field=\"{}\" H_Field=\"{}\"/>", SURFACE_FILES[axis], SURFACE_FILES[axis + 6]);
+        }
+        xml.push_str("</nf2ff>\n");
+        xml
     }
 
     pub(super) fn write_xml(&self, xml: &mut String)

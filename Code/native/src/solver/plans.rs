@@ -1,6 +1,6 @@
 //! @brief 고정 PCB 스냅샷에서 네이티브 분석 계획과 두 여기 입력을 결정한다.
 
-use super::{NativeCase, RAW_LIMIT, pcb};
+use super::{NativeCase, RAW_LIMIT, pcb, radiation};
 use crate::canonical::sha256;
 use crate::project::read_limited;
 use crate::{Error, Result, canonical_bytes, canonical_hash};
@@ -48,6 +48,10 @@ pub(crate) fn make_native_plan(snapshot: Value, source: Value, settings: Value, 
     if projection["conductor_model"] == "conducting_sheet"
     {
         result["model_report"]["yee_connectivity_checked"] = json!(true);
+    }
+    if case.radiation.is_some()
+    {
+        result["runtime_identity"]["nf2ff_sha256"] = json!(solver_digest(&radiation::executable(executable)?)?);
     }
     if canonical_bytes(&result)?.len() > PLAN_BYTES
     {

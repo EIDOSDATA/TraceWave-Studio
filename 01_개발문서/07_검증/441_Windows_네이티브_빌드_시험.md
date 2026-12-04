@@ -15,3 +15,8 @@ PATH에 Windows 시스템 폴더만 넣은 상태에서 한글 경로에 설치�
 ZIP에서 고지 파일 하나를 바꾸면 최종 설치 경로를 게시하기 전에 해시 오류가 반환됐다. 설치 후 파일을 바꾸면 제거 전 검사에서 거절됐고 실행 파일을 보존했다. 기존 바이트를 돌려놓고 Windows PowerShell 5.1에서 제거했을 때 설치 폴더에 사용자가 만든 메모는 유지됐다.
 
 제2 Windows 환경에서의 VC++ 전제 조건, 깨끗한 설치와 재설치, 서명 및 배포 고지 목록은 정식 설치 후보에서 검수한다. 등록된 WSL2 Ubuntu 24.04와 26.04는 `ext4.vhdx` 경로에서 `ERROR_PATH_NOT_FOUND`를 반환했다. Linux X11/Wayland는 실행 가능한 Linux 환경과 실제 그래픽 세션이, macOS Metal은 사용 가능한 Mac이 필요하다. [Windows VC++ 런타임 안내](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+## NF2FF를 포함한 Windows 검수판
+
+내부 ZIP `TraceWave-Studio-Native-NF2FF.zip`의 SHA-256은 `226e38ffffb0bc0b4db6f9a18aef3802d0626e70a022803044b3ca6e1c05b156`이다. 파일 91개 중 PE 89개의 전이 가져오기에서 Python DLL 참조는 0건이었다. 공식 `nf2ff.exe`와 `nf2ff.dll`을 함께 넣었으며 실행 파일 SHA-256은 `93fe893797d64892a153be3dbbe2db90cad3c03954b9af77cac3dd942328032c`이다.
+
+현재 Windows 호스트의 한글 경로에 설치한 Rust 코어와 공식 native 엔진으로 2포트 방사 해석을 완료했다. Windows 시스템 경로만 둔 PATH에서 실행했고 결과의 원거리장 HDF5 두 파일을 재열었다. 별도 검수의 실제 NF2FF 자식을 취소하고 기존 프로젝트 원본 결과를 검증했다. [방사 계산 검증](440_네이티브_openEMS_두포트_검증.md)

@@ -1,7 +1,8 @@
 //! @brief 공개 해석 계획과 준비 결과의 불변 참조를 기록한다.
 
 use super::*;
-use crate::solver::{NATIVE_PCB_PROFILE, SolverInputs, SolverMode, make_native_plan, prepare_native_plan, solver_digest};
+use crate::solver::{NATIVE_PCB_PROFILE, SolverInputs, SolverMode, make_native_plan, prepare_native_plan, solver_digest,
+    verify_transform};
 use std::time::Duration;
 
 impl Project
@@ -30,6 +31,7 @@ impl Project
         {
             return Err(Error::Version("네이티브 실행 파일이 분석 계획에 기록한 파일과 다릅니다."));
         }
+        verify_transform(executable, &plan["runtime_identity"])?;
         if !budget.is_finite() || budget <= 0.0 || budget > plan["resource_estimate"]["max_wall_time_seconds"].as_f64().unwrap_or_default()
         {
             return Err(Error::Resource("준비 시간 제한이 분석 계획의 실행 예산을 벗어납니다."));
@@ -191,9 +193,12 @@ impl Project
             return Err(Error::Integrity("같은 스냅샷으로 봉인한 준비 계획이 필요합니다."));
         }
         if let SolverMode::OpenEms(executable) = mode
-            && prepared["runtime_identity"]["engine_sha256"] != solver_digest(executable)?
         {
-            return Err(Error::Version("해석을 준비한 네이티브 실행 파일과 현재 파일이 다릅니다."));
+            if prepared["runtime_identity"]["engine_sha256"] != solver_digest(executable)?
+            {
+                return Err(Error::Version("해석을 준비한 네이티브 실행 파일과 현재 파일이 다릅니다."));
+            }
+            verify_transform(executable, &prepared["runtime_identity"])?;
         }
         let limit = plan["resource_estimate"]["max_wall_time_seconds"].as_f64().unwrap_or_default();
         if !budget.is_finite() || budget <= 0.0 || budget > limit

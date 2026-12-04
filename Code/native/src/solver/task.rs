@@ -50,6 +50,7 @@ impl SolverTask
                 "source_hash":plan["snapshot"]["content_hash"],"analysis_plan_id":plan["plan_id"],
                 "prepared_plan_id":command.prepared_ref["prepared_plan_id"],"prepared_plan_hash":command.prepared_ref["content_hash"]}),
             xml:Some(command.xml), run:command.run,
+            nf2ff_sha256:plan["runtime_identity"]["nf2ff_sha256"].as_str().map(str::to_owned),
         };
         let cancelled = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(SolverProgress::default());

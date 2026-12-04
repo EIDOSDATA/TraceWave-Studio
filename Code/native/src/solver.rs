@@ -25,6 +25,7 @@ mod plans;
 mod task;
 
 pub(crate) use plans::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, make_native_plan, prepare_native_plan, solver_digest};
+pub(crate) use radiation::verify_transform;
 pub(crate) use task::{SolverInputs, SolverTask};
 
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
@@ -101,7 +102,8 @@ impl Project
             (serde_json::from_value(supplied)?, None)
         };
         let proof = json!({"project_id":self.id(),"revision_id":revision,"source_hash":canonical_hash(&document)?});
-        let input = RunInput { case, projected, supplied_bytes, proof, xml:None, run:Uuid::new_v4() };
+        let nf2ff_sha256 = case.radiation.as_ref().map(|_| solver_digest(&radiation::executable(&executable)?)).transpose()?;
+        let input = RunInput {case, projected, supplied_bytes, proof, xml:None, run:Uuid::new_v4(), nf2ff_sha256};
         let control = RunControl {cancelled, deadline:None, progress:None};
         input.execute(&self.root, &SolverMode::OpenEms(executable), &exe_hash, &control)?.publish(&self.root)
     }
@@ -115,6 +117,7 @@ struct RunInput
     proof: Value,
     xml: Option<[Vec<u8>; 2]>,
     run: Uuid,
+    nf2ff_sha256: Option<String>,
 }
 
 pub(crate) enum SolverMode
@@ -181,13 +184,33 @@ impl RunInput
     fn execute(self, root: &Path, mode: &SolverMode, exe_hash: &str, control: &RunControl<'_>) -> Result<StagedSolve>
     {
         control.check()?;
-        let Self {case, projected, supplied_bytes, proof, xml, run} = self;
+        let Self {case, projected, supplied_bytes, proof, xml, run, nf2ff_sha256} = self;
         case.validate()?;
         let recording = case.resolve_fields()?;
         let surface = case.resolve_radiation()?;
+        let transform_xml = match (&nf2ff_sha256, &surface)
+        {
+            (Some(_), Some(surface)) => Some(surface.transform_xml()),
+            (Some(_), None) => return Err(Error::Integrity("NF2FF 프로그램의 해시에 대응하는 폐곡면 계획이 없습니다.")),
+            (None, _) => None,
+        };
+        let nf2ff_executable = if let (SolverMode::OpenEms(executable), Some(pinned)) = (mode, &nf2ff_sha256)
+        {
+            let path = radiation::executable(executable)?;
+            if solver_digest(&path)? != *pinned
+            {
+                return Err(Error::Version("봉인한 NF2FF 프로그램과 현재 파일이 다릅니다."));
+            }
+            Some(path)
+        }
+        else
+        {
+            None
+        };
         let excitation_files: Vec<_> = EXCITATION_FILES.into_iter()
             .chain(recording.iter().flat_map(field::Recording::files))
-            .chain(surface.iter().flat_map(|_| radiation::SURFACE_FILES)).collect();
+            .chain(surface.iter().flat_map(|_| radiation::SURFACE_FILES))
+            .chain(transform_xml.iter().flat_map(|_| radiation::TRANSFORM_FILES)).collect();
         let case_bytes = if projected.is_some() { canonical_bytes(&serde_json::to_value(&case)?)? } else { supplied_bytes.clone() };
         let stage = tempfile::Builder::new().prefix("openems-").tempdir_in(root)?;
         let output = stage.path().join("output");
@@ -215,12 +238,15 @@ impl RunInput
                 generated = case.xml(driven, recording.as_ref(), surface.as_ref());
                 generated.as_bytes()
             };
-            let statistics = match mode
+            let (statistics, radiation_statistics) = match mode
             {
                 SolverMode::OpenEms(executable) =>
                 {
                     fs::write(directory.join("pcb.xml"), source)?;
-                    run_column(executable, &directory, &case, control)?
+                    let stats = run_column(executable, &directory, &case, control)?;
+                    let transformed = nf2ff_executable.as_ref().zip(transform_xml.as_ref())
+                        .map(|(exe, xml)| transform_column(exe, &directory, xml, control)).transpose()?;
+                    (stats, transformed)
                 }
                 SolverMode::Raw {directory:original, manifest, ..} =>
                 {
@@ -230,7 +256,20 @@ impl RunInput
                         return Err(Error::Integrity("원시 실행에 기록된 여기 포트나 CSXCAD 해시가 다릅니다."));
                     }
                     copy_raw_excitation(original, &directory, &excitation, manifest, source, &excitation_files, control)?;
-                    statistics["statistics"].clone()
+                    let transformed = if let Some(xml) = &transform_xml
+                    {
+                        let raw = read_limited(&directory.join(radiation::TRANSFORM_INPUT), RAW_LIMIT)?;
+                        if raw != xml.as_bytes() || statistics["radiation_transform"]["state"] != "completed"
+                        {
+                            return Err(Error::Integrity("원시 결과의 봉인된 NF2FF 입력 또는 종료 기록이 다릅니다."));
+                        }
+                        Some(statistics["radiation_transform"].clone())
+                    }
+                    else
+                    {
+                        None
+                    };
+                    (statistics["statistics"].clone(), transformed)
                 }
             };
             let mut waveforms = Vec::new();
@@ -240,7 +279,12 @@ impl RunInput
                 let current = waveform(&directory.join(format!("port_it_{number}")))?;
                 waveforms.push((voltage, current));
             }
-            execution.push(json!({"excited_port":driven+1,"xml_sha256":sha256(source),"statistics":statistics}));
+            let mut evidence = json!({"excited_port":driven+1,"xml_sha256":sha256(source),"statistics":statistics});
+            if let Some(stats) = radiation_statistics
+            {
+                evidence["radiation_transform"] = stats;
+            }
+            execution.push(evidence);
             columns.push(waveforms);
         }
         let (matrix, condition) = calculate(&case, &columns, control)?;
@@ -249,6 +293,11 @@ impl RunInput
             && exe_hash != sha256(&read_limited(executable, RAW_LIMIT)?)
         {
             return Err(Error::Integrity("실행 중 네이티브 해석기 파일이 바뀌었습니다."));
+        }
+        if let (Some(path), Some(pinned)) = (&nf2ff_executable, &nf2ff_sha256)
+            && solver_digest(path)? != *pinned
+        {
+            return Err(Error::Integrity("실행 중 봉인된 NF2FF 프로그램 파일이 바뀌었습니다."));
         }
         let mut provenance = proof;
         if let SolverMode::Raw {id, ..} = mode
@@ -261,6 +310,10 @@ impl RunInput
         provenance["openems_version"] = json!("0.37.0");
         provenance["csxcad_version"] = json!("0.7.0");
         provenance["engine_sha256"] = json!(exe_hash);
+        if let Some(pinned) = &nf2ff_sha256
+        {
+            provenance["nf2ff_sha256"] = json!(pinned);
+        }
         provenance["input_scope"] = json!(if projected.is_some() {"saved_pcb"} else {"explicit_project_fixture"});
         provenance["settings_sha256"] = json!(projected.as_ref().map(|_| sha256(&supplied_bytes)));
         let frequencies = &case.frequency_hz;
@@ -799,13 +852,15 @@ fn xml_polygon_primitives(xml: &mut String, polygons: &[Vec<[f64; 2]>], z_mm: f6
     xml.push_str("</Primitives>");
 }
 
-fn run_column(executable: &Path, directory: &Path, case: &NativeCase, control: &RunControl<'_>) -> Result<Value>
+/// @brief 공통 취소 및 시간 상한으로 해석기의 직접 자식 프로세스를 관리한다.
+fn run_native_child(executable: &Path, directory: &Path, args: &[&str], log_name: &str, failure: &'static str,
+    control: &RunControl<'_>) -> Result<(u32, f64)>
 {
     control.check()?;
-    let log = File::create(directory.join("native.log"))?;
+    let log = File::create(directory.join(log_name))?;
     let stderr = log.try_clone()?;
     let mut process = WorkerProcess::spawn(Command::new(executable).current_dir(directory)
-        .args(["pcb.xml", "--engine=multithreaded", "--numThreads=2", "--dump-statistics", "--exact-endcriteria"])
+        .args(args)
         .stdin(Stdio::null()).stdout(log).stderr(stderr))?;
     let start = Instant::now();
     let pid = process.id();
@@ -836,10 +891,32 @@ fn run_column(executable: &Path, directory: &Path, case: &NativeCase, control: &
         match process.try_wait()?
         {
             Some(status) if status.success() => break,
-            Some(_) => return Err(Error::Solver("openEMS가 실패 상태로 종료했습니다.")),
+            Some(_) => return Err(Error::Solver(failure)),
             None => std::thread::sleep(Duration::from_millis(20)),
         }
     }
+    Ok((pid, start.elapsed().as_secs_f64()))
+}
+
+fn transform_column(executable: &Path, directory: &Path, xml: &str, control: &RunControl<'_>) -> Result<Value>
+{
+    for name in radiation::SURFACE_FILES
+    {
+        control.check()?;
+        artifact(directory, name)?;
+    }
+    fs::write(directory.join(radiation::TRANSFORM_INPUT), xml.as_bytes())?;
+    let (pid, elapsed) = run_native_child(executable, directory, &[radiation::TRANSFORM_INPUT], radiation::TRANSFORM_LOG,
+        "네이티브 NF2FF 변환이 실패 상태로 종료했습니다.", control)?;
+    let output = artifact(directory, radiation::FAR_FIELD_FILE)?;
+    Ok(json!({"process_id":pid,"state":"completed","elapsed_seconds":elapsed,"hdf5_sha256":output["sha256"]}))
+}
+
+fn run_column(executable: &Path, directory: &Path, case: &NativeCase, control: &RunControl<'_>) -> Result<Value>
+{
+    let args = ["pcb.xml", "--engine=multithreaded", "--numThreads=2", "--dump-statistics", "--exact-endcriteria"];
+    let (pid, elapsed) = run_native_child(executable, directory, &args, "native.log",
+        "openEMS가 실패 상태로 종료했습니다.", control)?;
     let bytes = read_limited(&directory.join("native.log"), RAW_LIMIT)?;
     let log = String::from_utf8_lossy(&bytes);
     if !log.contains("version v0.37.0") || !log.contains("CSXCAD -- Version: v0.7.0")
@@ -854,7 +931,7 @@ fn run_column(executable: &Path, directory: &Path, case: &NativeCase, control: &
         return Err(Error::Solver("네이티브 해석이 잔류 에너지 조건에 도달하지 못했습니다."));
     }
     Ok(json!({"process_id":pid,"state":"end_criterion_reached","timesteps":steps,
-        "elapsed_seconds":start.elapsed().as_secs_f64()}))
+        "elapsed_seconds":elapsed}))
 }
 
 fn artifact(root: &Path, name: &str) -> Result<Value>
