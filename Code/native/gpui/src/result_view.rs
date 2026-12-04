@@ -9,6 +9,7 @@ mod comparison;
 mod export;
 mod import;
 mod measurement;
+mod target_assessment;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
@@ -27,6 +28,7 @@ use comparison::ComparisonView;
 use export::ExportView;
 use import::ImportView;
 use measurement::MeasurementView;
+use target_assessment::TargetAssessmentView;
 
 const PAGE_SIZE: usize = 5;
 
@@ -51,6 +53,7 @@ enum Tab
     Compare,
     Import,
     Measurement,
+    Targets,
 }
 
 pub(crate) struct ResultView
@@ -70,6 +73,7 @@ pub(crate) struct ResultView
     export: ExportView,
     import: ImportView,
     measurement: MeasurementView,
+    target_assessment: TargetAssessmentView,
     revisions_focus: FocusHandle,
     back_focus: FocusHandle,
     previous_page: FocusHandle,
@@ -100,6 +104,7 @@ impl ResultView
             export: ExportView::default(),
             import: ImportView::new(cx),
             measurement: MeasurementView::new(cx),
+            target_assessment: TargetAssessmentView::new(cx),
             revisions_focus: cx.focus_handle().tab_index(22).tab_stop(true),
             back_focus: cx.focus_handle().tab_index(24).tab_stop(true),
             previous_page: cx.focus_handle().tab_index(31).tab_stop(true),
@@ -130,6 +135,7 @@ impl ResultView
         self.radiation.reset();
         self.pattern.reset();
         self.field.reset();
+        self.target_assessment.reset();
         self.read_list(project, 0, Value::Null);
         if self.tab == Tab::Measurement
         {
@@ -184,6 +190,7 @@ impl ResultView
         self.radiation.reset();
         self.pattern.reset();
         self.field.reset();
+        self.target_assessment.reset();
         self.error = None;
         match project.describe_result(&source)
         {
@@ -225,7 +232,7 @@ impl ResultView
                 self.field.open(project, &self.detail);
                 return;
             }
-            Tab::Compare | Tab::Import | Tab::Measurement => return,
+            Tab::Compare | Tab::Import | Tab::Measurement | Tab::Targets => return,
             _ => {}
         }
         if self.metrics.is_null()
@@ -251,7 +258,7 @@ impl ResultView
         }
         match self.tab
         {
-            Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Import | Tab::Measurement => {}
+            Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Import | Tab::Measurement | Tab::Targets => {}
             Tab::Polarization => self.radiation.read(project, &self.detail, self.frequency),
             Tab::Pattern => self.pattern.read(project, &self.detail, self.frequency),
         }
@@ -261,7 +268,8 @@ impl ResultView
     {
         div().w_full().flex().flex_col().gap_3()
             .child(div().flex().gap_4()
-                .child(self.sources(cx))
+                .child(div().flex_none().flex().flex_col().gap_3().child(self.sources(cx))
+                    .when(self.tab == Tab::Targets, |side| side.child(self.target_assessment.list(&self.detail,cx))))
                 .child(self.result(cx)))
             .when_some(self.error.as_ref(), |panel, error| panel.child(
                 div().id("results-error").accessibility_id("results-error").role(Role::Alert)
@@ -372,6 +380,7 @@ impl ResultView
             Tab::Compare => "결과와 후보 비교",
             Tab::Import => "복소 자료 가져오기",
             Tab::Measurement => "시료와 교정 기록",
+            Tab::Targets => "목표 평가",
         };
         let tabs = [("results-tab-network", "네트워크", Tab::Network),
             ("results-tab-smith", "Smith", Tab::Smith),
@@ -381,7 +390,8 @@ impl ResultView
             ("results-tab-field", "필드", Tab::Field),
             ("results-tab-compare", "비교", Tab::Compare),
             ("results-tab-import", "가져오기", Tab::Import),
-            ("results-tab-measurement", "측정 기록", Tab::Measurement)];
+            ("results-tab-measurement", "측정 기록", Tab::Measurement),
+            ("results-tab-targets", "목표 평가", Tab::Targets)];
         let mut panel = div().flex_1().min_w_0().flex().flex_col().gap_2()
             .child(div().id("results-view-tabs").tab_group().tab_index(18).flex().flex_wrap().gap_2()
                 .children(tabs.into_iter().enumerate().map(|(index, (id, text, tab))| {
@@ -409,6 +419,10 @@ impl ResultView
         if self.tab == Tab::Measurement
         {
             return panel.child(self.measurement.render(&self.detail, &self.comparison, cx));
+        }
+        if self.tab == Tab::Targets
+        {
+            return panel.child(self.target_assessment.render(&self.detail,cx));
         }
         if self.detail.is_null()
         {
@@ -449,7 +463,7 @@ impl ResultView
                 Tab::Power => "전력과 효율 미기록",
                 Tab::Polarization => "방사 편파 미기록",
                 Tab::Pattern => "방사 패턴 미기록",
-                Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Import | Tab::Measurement => unreachable!(),
+                Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Import | Tab::Measurement | Tab::Targets => unreachable!(),
             };
             return panel.child(status("result-power-state", message.to_owned()))
                 .child(warnings(&self.metrics));
@@ -487,7 +501,7 @@ impl ResultView
             Tab::Power => {}
             Tab::Polarization => return panel.child(self.radiation.render(&self.detail, cx)),
             Tab::Pattern => return panel.child(self.pattern.render(cx)),
-            Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Import | Tab::Measurement => unreachable!(),
+            Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Import | Tab::Measurement | Tab::Targets => unreachable!(),
         }
         let rows = array(&self.metrics["table_rows"]).iter()
             .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();
@@ -591,11 +605,19 @@ fn table(
     id: &'static str, title: &'static str, columns: &[&'static str], rows: Vec<(String, Vec<String>)>,
 ) -> Stateful<Div>
 {
-    let width = columns.len() as u16;
+    table_with_spans(id,title,columns,&[],rows)
+}
+
+fn table_with_spans(
+    id: &'static str, title: &'static str, columns: &[&'static str], spans: &[u16], rows: Vec<(String, Vec<String>)>,
+) -> Stateful<Div>
+{
+    let span = |index| spans.get(index).copied().unwrap_or(1);
+    let width = (0..columns.len()).map(span).sum();
     let header = div().id(format!("{id}-header")).role(Role::Row).aria_row_index(0)
         .grid().grid_cols(width).gap_2().px_2().py_1().bg(rgb(0xe8edf4))
         .children(columns.iter().copied().enumerate().map(|(index, text)|
-            div().id(format!("{id}-header-{index}")).role(Role::ColumnHeader).aria_column_index(index)
+            div().id(format!("{id}-header-{index}")).col_span(span(index)).role(Role::ColumnHeader).aria_column_index(index)
                 .aria_label(text).child(text)));
     div().id(id).accessibility_id(id).role(Role::Table)
         .aria_label(title).aria_row_count(rows.len() + 1).aria_column_count(columns.len())
@@ -606,7 +628,7 @@ fn table(
                 .bg(rgb(if index % 2 == 0 { 0xffffff } else { 0xf4f6f9 }))
                 .children(cells.into_iter().enumerate().map(|(column, text)| {
                     let cell = format!("{id}-{column}");
-                    div().id(cell.clone()).accessibility_id(cell).role(Role::Cell).aria_column_index(column)
+                    div().id(cell.clone()).col_span(span(column)).accessibility_id(cell).role(Role::Cell).aria_column_index(column)
                         .aria_label(text.clone()).child(text)
                 }))
         }))

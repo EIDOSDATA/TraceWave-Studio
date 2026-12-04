@@ -23,7 +23,7 @@ pub use catalog::Catalog;
 pub use history::{HistoryRequest, HistoryStatus};
 pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};
 pub use mesh::{CadBody, CadMesh};
-pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, FieldQuery, PinnedResultQuery, PreparedResultExport,
+pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, FieldQuery, PinnedResultQuery, PreparedResultExport, TargetAssessmentQuery,
     NetworkFileFormat, Project, RadiationObservable, RadiationPattern, RadiationSample, Revision, SelectedCsvColumns, SelectedMeasurementAttachment,
     SelectedNetworkFile, SelectedTouchstone};
 pub use protocol::{Session, Transport};

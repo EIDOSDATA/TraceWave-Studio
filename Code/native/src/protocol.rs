@@ -52,6 +52,7 @@ const ARCHIVE_METHODS: &[&str] = &[
 ];
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
+const NETWORK_READS: &[&str] = &["network.preview", "network.diagnostics", "network.assessment", "network.assessment.points"];
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
@@ -397,7 +398,7 @@ impl Session
             return domain_result(id, self.physical_setup_get(params));
         }
         if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || MEASUREMENT_READS.contains(&method)
-            || matches!(method, "network.preview" | "network.diagnostics")
+            || NETWORK_READS.contains(&method)
         {
             return domain_result(id, self.solver_view(method, params, now));
         }
@@ -956,6 +957,16 @@ impl Session
                 self.project().preview_network_import(data),
             "network.diagnostics" if fields(data, &["expected_revision","dataset_id","offset","limit"]) =>
                 self.project().read_network_diagnostics(identity(&data["expected_revision"])?, identity(&data["dataset_id"])?, data),
+            "network.assessment" if fields(data, &["expected_revision","assessment_id"]) =>
+                self.project().read_target_assessment(identity(&data["expected_revision"])?, identity(&data["assessment_id"])?,
+                    crate::TargetAssessmentQuery::Summary),
+            "network.assessment.points" if fields(data, &["expected_revision","assessment_id","criterion","offset","limit"]) =>
+            {
+                let index = |field| data[field].as_u64().and_then(|value| usize::try_from(value).ok())
+                    .ok_or(Error::Schema("목표 평가 표본의 기준과 페이지에 음이 아닌 정수가 필요합니다."));
+                let query = crate::TargetAssessmentQuery::Points {criterion:index("criterion")?, offset:index("offset")?, limit:index("limit")?};
+                self.project().read_target_assessment(identity(&data["expected_revision"])?, identity(&data["assessment_id"])?, query)
+            }
             "measurement.history" if fields(data, &["collection","record","section","offset","limit"]) =>
             {
                 let (revision, id, digest) = measurement_reference(&data["record"])?;
@@ -1302,10 +1313,10 @@ impl Session
 
 fn method_requires_project(method: &str) -> bool
 {
-    matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get" | "network.preview" | "network.diagnostics") || is_project_mutation(method)
+    matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get") || is_project_mutation(method)
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
-        || MEASUREMENT_READS.contains(&method)
+        || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method)
 }
 
 fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>
@@ -1477,6 +1488,7 @@ fn project_methods() -> Map<String, Value>
     for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
         (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (RESULT_READS, "rfad.result-workspace/0.1"),
         (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1"),
+        (NETWORK_READS, crate::project::NETWORK_IMPORT_PROFILE),
         (MEASUREMENT_READS, crate::project::MEASUREMENT_PROFILE), (MEASUREMENT_MUTATIONS, crate::project::MEASUREMENT_PROFILE)]
     {
         for name in names
@@ -1484,8 +1496,6 @@ fn project_methods() -> Map<String, Value>
             methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":profile}));
         }
     }
-    methods.insert("network.preview".to_owned(), json!({"status":"implemented","extension_profile":crate::project::NETWORK_IMPORT_PROFILE}));
-    methods.insert("network.diagnostics".to_owned(), json!({"status":"implemented","extension_profile":crate::project::NETWORK_IMPORT_PROFILE}));
     methods
 }
 
