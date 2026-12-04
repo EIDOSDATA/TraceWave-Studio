@@ -232,11 +232,9 @@ fn run_worker(executable: &Path, arguments: &[&str], input: &Path, output: &Path
 fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Value)>
 {
     let board = &source["board"];
-    if board.get("cutouts").is_some_and(|value| value.as_array().is_none_or(|cuts| !cuts.is_empty()))
-        || source.get("pcb").is_some()
-        || source["extensions"].get("rfad.physical_setup").is_some()
+    if source.get("pcb").is_some() || source["extensions"].get("rfad.physical_setup").is_some()
     {
-        return Err(Error::Unsupported("절삭·PCB 제조·외부 환경을 포함하는 CAD 투영을 지원하지 않습니다."));
+        return Err(Error::Unsupported("PCB 제조·외부 환경을 포함하는 CAD 투영을 지원하지 않습니다."));
     }
     let frame = &source["frames"]["board"];
     if frame["id"] != board["frame_id"]
@@ -246,6 +244,8 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Val
         return Err(Error::Unsupported("항등 기판 좌표계가 필요합니다."));
     }
     let board_id = &board["id"];
+    let cutouts = project_cutouts(source, board, frame)?;
+    let cut_ids: Vec<_> = cutouts.iter().map(|cut| cut["id"].clone()).collect();
     let outline = &board["outline"];
     let projected = match outline["kind"].as_str()
     {
@@ -267,7 +267,8 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Val
             "thickness_mm":required_length(source, &layer["thickness"])?}));
         if role == "dielectric"
         {
-            let mut sources = [board_id, id];
+            let mut sources = vec![board_id, id];
+            sources.extend(&cut_ids);
             sources.sort_by_key(|value| value.as_str());
             maps.push(json!({"id":id,"layer_id":id,"role":role,"source_entity_ids":sources}));
         }
@@ -324,12 +325,59 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Val
         shapes.push(entity);
         maps.push(json!({"id":id,"layer_id":layer,"role":"conductor","source_entity_ids":[id]}));
     }
-    Ok((json!({
+    let mut input = json!({
         "schema":"rfad.cad-input/0.1","profile":CAD_PROFILE,"unit":"mm","angle_unit":"deg","tolerance_mm":1e-6,
         "project_id":snapshot["project_id"],"revision_id":snapshot["revision_id"],"source_hash":snapshot["content_hash"],
         "snapshot":snapshot,"run_id":run,"board":projected,"layers":layers,"shapes":shapes,"omissions":[],
         "transform":{"rotation":frame["rotation"],"translation_mm":[0.0, 0.0, 0.0]},
-    }), Value::Array(maps)))
+    });
+    if !cutouts.is_empty()
+    {
+        input["mechanical"] = json!({"cutouts":cutouts});
+    }
+    Ok((input, Value::Array(maps)))
+}
+
+fn project_cutouts(source: &Value, board: &Value, frame: &Value) -> Result<Vec<Value>>
+{
+    let Some(cutouts) = board.get("cutouts") else
+    {
+        return Ok(Vec::new());
+    };
+    let cutouts = cutouts.as_array().filter(|cuts| cuts.len() <= 16)
+        .ok_or(Error::Resource("기판 내부 절삭은 최대 16개를 지원합니다."))?;
+    let mut projected = Vec::with_capacity(cutouts.len());
+    for cut in cutouts
+    {
+        if cut["frame_id"] != frame["id"] || cut["surface_cut_ids"].as_array().is_none_or(|ids| !ids.is_empty())
+        {
+            return Err(Error::Unsupported("기판 좌표계에서 별도 도체 절삭을 요구하지 않는 내부 절삭만 지원합니다."));
+        }
+        let shape = &cut["shape"];
+        let geometry = match shape["kind"].as_str()
+        {
+            Some("circle") => json!({
+                "kind":"circle","center_mm":position(source, &shape["center"])?,
+                "diameter_mm":required_length(source, &shape["diameter"])?,
+            }),
+            Some("capsule") => json!({
+                "kind":"capsule","center_mm":position(source, &shape["center"])?,
+                "finished_length_mm":required_length(source, &shape["finished_length"])?,
+                "finished_width_mm":required_length(source, &shape["finished_width"])?,
+                "rotation_deg":degrees(source, &shape["rotation"])?,
+            }),
+            Some("polygon") if shape["holes"].as_array().is_some_and(Vec::is_empty) =>
+            {
+                let outer = shape["outer"].as_array().filter(|points| (3..=64).contains(&points.len()))
+                    .ok_or(Error::Geometry("기판 절삭 다각형의 외곽은 3~64점이어야 합니다."))?;
+                let outer: Vec<_> = outer.iter().map(|point| position(source, point)).collect::<Result<_>>()?;
+                json!({"kind":"polygon","outer_mm":outer})
+            }
+            _ => return Err(Error::Unsupported("원형·캡슐·단일 다각형의 내부 절삭을 지원합니다.")),
+        };
+        projected.push(json!({"id":cut["id"],"shape":geometry}));
+    }
+    Ok(projected)
 }
 
 fn bind_drilled_sources(maps: &mut Value, mesh: &Value, vias: &[&Value]) -> Result<()>

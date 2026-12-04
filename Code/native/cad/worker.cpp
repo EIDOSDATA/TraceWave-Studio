@@ -277,6 +277,114 @@ const Body& find_body(const std::vector<Body>& bodies, const std::string& id)
     return *body;
 }
 
+/** @brief 절삭 공구의 원 또는 캡슐 중심과 다각형 꼭짓점이 기판 내부에 있는지 확인한다. */
+void require_internal(const Json& board, const gp_Pnt& center, double radius)
+{
+    const double margin = radius + MinimumSize;
+    if (board.value("kind", "") == "circle")
+    {
+        require(center.Distance(point(board.at("center_mm"), center.Z())) + margin <= positive(board.at("radius_mm")),
+            "절삭 경계가 원형 기판을 벗어났습니다.");
+        return;
+    }
+    require(center.X() >= margin && center.Y() >= margin
+        && center.X() + margin <= positive(board.at("width_mm"))
+        && center.Y() + margin <= positive(board.at("height_mm")), "절삭 경계가 사각형 기판을 벗어났습니다.");
+}
+
+TopoDS_Shape cutout_tool(const Json& board, const Json& shape, double bottom, double height)
+{
+    const auto kind = shape.at("kind").get<std::string>();
+    if (kind == "circle")
+    {
+        const auto center = point(shape.at("center_mm"), bottom);
+        const double radius = positive(shape.at("diameter_mm")) * .5;
+        require_internal(board, center, radius);
+        return cylinder(center, radius, height);
+    }
+    if (kind == "capsule")
+    {
+        const auto center = point(shape.at("center_mm"), bottom);
+        const double width = positive(shape.at("finished_width_mm"));
+        const double half_span = (positive(shape.at("finished_length_mm")) - width) * .5;
+        require(half_span >= MinimumSize, "캡슐 절삭의 완성 길이는 폭보다 커야 합니다.");
+        const double angle = std::remainder(number(shape.at("rotation_deg")), 360.) * Pi / 180.;
+        const gp_Vec offset(std::cos(angle) * half_span, std::sin(angle) * half_span, 0.);
+        const auto start = center.Translated(-offset);
+        const auto stop = center.Translated(offset);
+        require_internal(board, start, width * .5);
+        require_internal(board, stop, width * .5);
+        return line_shape({{"start_mm",{start.X(),start.Y()}},{"end_mm",{stop.X(),stop.Y()}},{"width_mm",width}},
+            bottom, height);
+    }
+    const auto& outer = shape.at("outer_mm");
+    require(kind == "polygon" && outer.is_array() && outer.size() >= 3 && outer.size() <= 64,
+        "절삭에 유효한 직선 다각형 외곽이 필요합니다.");
+    std::vector<TopoDS_Edge> edges;
+    for (std::size_t index = 0; index < outer.size(); ++index)
+    {
+        const auto start = point(outer[index], bottom);
+        const auto stop = point(outer[(index + 1) % outer.size()], bottom);
+        require(start.Distance(stop) >= MinimumSize, "절삭 다각형의 모서리가 너무 짧습니다.");
+        require_internal(board, start, 0.);
+        edges.push_back(BRepBuilderAPI_MakeEdge(start, stop).Edge());
+    }
+    return prism(edges, height);
+}
+
+/** @brief 적층을 관통하는 별도 내부 절삭과 원본 참조를 유전체 몸체에 반영한다. */
+void apply_cutouts(const Json& cuts, const Json& board, const Json& layers, double top,
+    std::vector<Body>& bodies, std::vector<TopoDS_Shape>& tools, std::unordered_set<std::string>& ids)
+{
+    require(cuts.is_array() && cuts.size() <= 16, "기판 절삭 수가 상한을 넘었습니다.");
+    if (cuts.empty())
+    {
+        return;
+    }
+    std::map<std::string, double> dielectric_heights;
+    for (const auto& layer : layers)
+    {
+        if (layer.at("role") == "dielectric")
+        {
+            dielectric_heights.emplace(identity(layer.at("id")), positive(layer.at("thickness_mm")));
+        }
+    }
+    require(!dielectric_heights.empty(), "관통 절삭에는 유전체 적층이 필요합니다.");
+    const double bottom = number(layers.front().at("z_min_mm")) - 1.;
+    const double height = top - bottom + 1.;
+    const auto board_id = identity(board.at("id"));
+    for (const auto& cut : cuts)
+    {
+        const auto id = identity(cut.at("id"));
+        require(id != board_id && ids.insert(id).second, "절삭 원본 식별자가 중복되었습니다.");
+        const auto tool = cutout_tool(board, cut.at("shape"), bottom, height);
+        const double area = volume(tool) / height;
+        require(BRepCheck_Analyzer(tool).IsValid() && area > 1e-12, "절삭 공구 공차 또는 위상이 유효하지 않습니다.");
+        for (const auto& previous : tools)
+        {
+            require(distance(previous, tool) > Tolerance, "절삭 또는 비아 공구가 겹칩니다.");
+        }
+        tools.push_back(tool);
+        for (auto& body : bodies)
+        {
+            if (body.role != "dielectric")
+            {
+                require(distance(body.shape, tool) > Tolerance, "도체와 겹치는 절삭에는 명시적인 표면 절삭이 필요합니다.");
+                continue;
+            }
+            const double before = volume(body.shape);
+            const double expected = area * dielectric_heights.at(body.layer);
+            auto result = subtract(body.shape, tool);
+            require(std::abs(before - volume(result) - expected) <= std::max(1e-10, expected * 1e-7),
+                "관통 절삭량이 외곽과 유전체 두께에 맞지 않습니다.");
+            require(BRepCheck_Analyzer(result).IsValid(), "기판 절삭 후 위상이 유효하지 않습니다.");
+            body.shape = std::move(result);
+            body.sources.push_back(id);
+            std::sort(body.sources.begin(), body.sources.end());
+        }
+    }
+}
+
 std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
 {
     require(input.at("schema") == "rfad.cad-input/0.1" && input.at("profile") == "rfad.step.mechanical/0.1"
@@ -286,10 +394,13 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
     const Json identity_rotation = {{1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}};
     require(transform.at("rotation") == identity_rotation && transform.at("translation_mm") == Json::array({0., 0., 0.}),
         "현재 작업자는 평행 이동과 회전이 없는 기판 좌표계를 지원합니다.");
-    for (const char* field : {"mechanical", "environment_parts", "surface_layers", "omissions"})
+    for (const char* field : {"environment_parts", "surface_layers", "omissions"})
     {
         require(!input.contains(field) || input.at(field).empty(), "지원하지 않는 CAD 입력 항목이 있습니다.");
     }
+    const auto mechanical = input.value("mechanical", Json::object());
+    require(mechanical.empty() || (mechanical.is_object() && mechanical.size() == 1 && mechanical.contains("cutouts")),
+        "지원하지 않는 기판 기계 입력이 있습니다.");
     const auto& layers = input.at("layers");
     const auto& shapes = input.at("shapes");
     require(layers.is_array() && !layers.empty() && layers.size() <= 32,
@@ -448,6 +559,7 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
         require(distance(find_body(bodies, contact.barrel).shape, find_body(bodies, contact.pad).shape) <= Tolerance,
             "절삭 뒤 비아와 패드가 접촉하지 않습니다.");
     }
+    apply_cutouts(mechanical.value("cutouts", Json::array()), board, layers, last_top, bodies, drill_shapes, body_ids);
     require(!bodies.empty() && bodies.size() <= 256, "출력 CAD 몸체 수가 유효하지 않습니다.");
     return bodies;
 }

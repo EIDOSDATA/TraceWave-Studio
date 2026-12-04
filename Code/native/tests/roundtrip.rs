@@ -14,6 +14,55 @@ fn fixture() -> Value
 }
 
 #[test]
+#[ignore = "OCCT 작업자와 공개 RC10의 고정 CAD 원본이 필요합니다."]
+fn native_occt_board_cutouts()
+{
+    let worker = std::env::var_os("TRACEWAVE_CAD_WORKER").unwrap();
+    let evidence = std::env::var_os("TRACEWAVE_RC10_CAD_EVIDENCE").unwrap();
+    let mut doc = read_json(&Path::new(&evidence).join("initial.json"));
+    let temporary = tempfile::tempdir().unwrap();
+    let quantity = |value_si, dimension, display_unit| serde_json::json!({
+        "value_si":value_si,"dimension":dimension,"display_unit":display_unit,
+        "status":"user_entered","source_refs":["사용자가 지정한 내부 절삭 치수"],
+    });
+    let length = |mm| quantity(mm * 0.001, "length", "mm");
+    let point = |x, y| [length(x), length(y)];
+    let frame = doc["board"]["frame_id"].clone();
+    let ids = [Uuid::from_u128(601), Uuid::from_u128(602), Uuid::from_u128(603)];
+    let circle = serde_json::json!({"kind":"circle","center":point(18.,28.),"diameter":length(4.)});
+    let capsule = serde_json::json!({"kind":"capsule","center":point(30.,33.),"finished_length":length(6.),
+        "finished_width":length(2.),"rotation":quantity(std::f64::consts::FRAC_PI_4, "angle", "deg")});
+    let polygon = serde_json::json!({"kind":"polygon","outer":[point(42.,24.),point(47.,24.),point(42.,28.)],"holes":[]});
+    doc["board"]["cutouts"] = serde_json::json!(ids.iter().zip([circle,capsule,polygon]).map(|(id, shape)| {
+        serde_json::json!({"id":id,"frame_id":frame,"shape":shape,"name":"내부 관통 절삭",
+            "source_refs":["원본 형상 사용자 입력"],"origin":null,"surface_cut_ids":[]})
+    }).collect::<Vec<_>>());
+    let project = Project::create(&temporary.path().join("절삭된 기판"), &doc).unwrap();
+    let manifest = project.build_cad(Path::new(&worker)).unwrap();
+    let validation = read_json(&manifest.with_file_name("validation.json"));
+    let expected = 2400.0 - (4.0 * std::f64::consts::PI + 8.0 + std::f64::consts::PI + 10.0);
+    let board = &validation["bodies"][0];
+    assert_eq!(board["solid_count"], 1);
+    assert!((board["volume_mm3"].as_f64().unwrap() - expected).abs() < 1e-8);
+    let mesh = project.read_cad_mesh(&manifest).unwrap();
+    let substrate = mesh.bodies.iter().find(|body| body.identity.role == "dielectric").unwrap();
+    assert!(ids.iter().all(|id| substrate.identity.source_entity_ids.contains(id)));
+    assert_eq!(project.read_revision(project.saved_revision()).unwrap(), doc);
+    let original = fs::read(&manifest).unwrap();
+    for (index, center) in [point(0.5,28.), point(5.,1.), point(30.,33.)].into_iter().enumerate()
+    {
+        let mut invalid = doc.clone();
+        invalid["board"]["cutouts"][0]["shape"]["center"] = serde_json::json!(center);
+        let path = temporary.path().join(format!("겹치는 공구 {index}"));
+        let project = Project::create(&path, &invalid).unwrap();
+        assert!(matches!(project.build_cad(Path::new(&worker)), Err(Error::Geometry(_))));
+        assert!(!path.join("projects").exists());
+    }
+    assert_eq!(fs::read(&manifest).unwrap(), original);
+    println!("관통 원·슬롯·다각형을 절삭한 유전체 부피 {expected:.12} mm³");
+}
+
+#[test]
 #[ignore = "OCCT 작업자 실행 파일이 필요합니다."]
 fn native_occt_nested_assembly()
 {
