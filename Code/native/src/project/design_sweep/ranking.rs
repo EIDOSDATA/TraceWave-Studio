@@ -3,6 +3,7 @@
 use super::execution::read_result;
 use super::preview_input::{fields, identity};
 use super::process_samples::ProcessSamples;
+use super::suggestion::next_candidate;
 use super::tolerance::{Tolerance, Traces};
 use super::*;
 use num_rational::BigRational;
@@ -38,10 +39,6 @@ impl Project
         if input.get("process_samples").is_some() && (input.get("probabilities").is_some() || input.get("joint_probabilities").is_some())
         {
             return Err(Error::Schema("공정 표본은 다른 가중치 없이 입력하십시오."));
-        }
-        if suggest
-        {
-            return Err(Error::Unsupported("현재 봉인 순위는 공차와 명시 가중치를 지원합니다."));
         }
         let id = identity(&input["study_id"])?;
         let entry = self.design_sweep(id)?;
@@ -161,6 +158,11 @@ impl Project
                 tolerance["process_samples"] = process.compare(&probability_outcomes);
             }
             report["tolerance_analysis"] = tolerance;
+        }
+        if suggest
+        {
+            report["next_candidate"] = next_candidate(id,spec,&document,&definition["network"]["circuit"],
+                report["items"].as_array().expect("순위를 읽을 후보 목록"))?;
         }
         report["ranking_sha256"] = json!(canonical_hash(&report)?);
         bounded(report)

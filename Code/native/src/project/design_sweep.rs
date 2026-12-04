@@ -9,6 +9,7 @@ mod export;
 mod ranking;
 mod tolerance;
 mod process_samples;
+mod suggestion;
 pub(crate) use process_samples::MAX_PROCESS_CSV_BYTES;
 pub(super) use storage::SavedDesignSweep;
 
