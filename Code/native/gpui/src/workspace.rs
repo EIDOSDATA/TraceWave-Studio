@@ -414,6 +414,16 @@ impl Render for Workspace
                     this.results_visible = true;
                     cx.notify();
                 })))
+                .when(!self.results_visible, |row| row.child(
+                    control("show-matching", "외부 정합망", 18).on_click(cx.listener(|this, _, window, cx| {
+                        let results = this.results.get_or_insert_with(|| ResultView::open(&this.project, cx));
+                        let focus = results.open_matching(&this.project,cx);
+                        this.results_visible = true;
+                        this.scroll.set_offset(Default::default());
+                        focus.focus(window,cx);
+                        cx.notify();
+                    })),
+                ))
                 .when(self.results_visible && self.project.head() != self.project.saved_revision(), |row| {
                     row.child(control("save-results-revision", "미저장 개정 저장", 19).on_click(cx.listener(|this, _, _, cx| {
                         this.error = this.finish_edit().err().map(|error| error.to_string());

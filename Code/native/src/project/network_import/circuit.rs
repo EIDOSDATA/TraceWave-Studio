@@ -31,7 +31,7 @@ pub(super) fn validate_apply_parameters(input: &Value) -> Result<()>
 impl Project
 {
     /// @brief 저장 개정의 회로 정의와 표시 수량을 원본과 함께 조회한다.
-    pub(crate) fn network_library(&self, expected: Uuid) -> Result<Value>
+    pub fn network_library(&self, expected: Uuid) -> Result<Value>
     {
         if expected != self.head()
         {
@@ -76,7 +76,7 @@ impl Project
     }
 
     /// @brief 현재 개정을 확인하고 표시 단위 변경과 사용자 원문을 구분한다.
-    pub(crate) fn network_quantity(&self, input: &Value) -> Result<Value>
+    pub fn network_quantity(&self, input: &Value) -> Result<Value>
     {
         let expected: Uuid = serde_json::from_value(input["expected_revision"].clone())?;
         if expected != self.head()
@@ -92,6 +92,17 @@ impl Project
             return Err(Error::Resource("수량과 출처가 공개 응답 상한을 초과했습니다."));
         }
         Ok(result)
+    }
+
+    /// @brief GPUI가 검토한 외부 회로 정의를 편집 개정에 한 번만 게시한다.
+    pub fn apply_circuit_definition_review(&mut self, input: &Value, review: &str, command: Uuid) -> Result<Value>
+    {
+        if input["operation"] != "circuit_save"
+        {
+            return Err(Error::Unsupported("외부 회로 정의의 검토가 필요합니다."));
+        }
+        let (id, revision) = self.apply_reviewed_network_record(input, review, command, b"tracewave-circuit-definition")?;
+        Ok(json!({"circuit_id":id,"revision_id":revision}))
     }
 
     pub(super) fn prepare_circuit_definition(&self, document: &Value, parameters: &Value, base: &str)
