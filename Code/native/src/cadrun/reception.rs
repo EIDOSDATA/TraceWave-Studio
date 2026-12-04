@@ -1,7 +1,7 @@
 //! @brief 원래 CAD 출력을 보존하고 별도 OCCT 재수신 증거만 봉인한다.
 
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct StepSource
 {
@@ -69,8 +69,10 @@ pub(crate) fn validate_report(report: &Value, input: &Value) -> Result<()>
     let bodies = report["bodies"].as_array().ok_or(Error::Integrity("재수신한 몸체 목록을 읽을 수 없습니다."))?;
     let expected: BTreeSet<_> = input["body_ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     let received: BTreeSet<_> = bodies.iter().filter_map(|body| body["id"].as_str()).collect();
+    let environment = placements(&input["environment_placement"]);
     if received != expected || received.len() != bodies.len()
-        || bodies.iter().any(|body| !valid_measure(body,TOLERANCE_MM) || !valid_section(body,TOLERANCE_MM))
+        || bodies.iter().any(|body| !valid_measure(body,TOLERANCE_MM)
+            || (!environment.contains_key(body["id"].as_str().unwrap_or("")) && !valid_section(body,TOLERANCE_MM)))
         || !valid_measure(&report["brep"],TOLERANCE_MM)
     {
         return Err(Error::Integrity("재수신한 STEP 또는 B-rep의 몸체와 측정값이 다릅니다."));
@@ -86,7 +88,36 @@ pub(crate) fn validate_report(report: &Value, input: &Value) -> Result<()>
     {
         return Err(Error::Integrity("재수신한 고체 수 또는 비아와 패드의 접촉이 다릅니다."));
     }
+    let actual = placements(&report["environment_placement"]);
+    if actual.len() != environment.len() || environment.iter().any(|(id,source)| {
+        actual.get(id).is_none_or(|target| !valid_placement(source,target,&expected,TOLERANCE_MM))
+    })
+    {
+        return Err(Error::Integrity("재수신한 외부 물체의 실제 간격 또는 근거점이 다릅니다."));
+    }
     Ok(())
+}
+
+fn placements(value: &Value) -> BTreeMap<&str,&Value>
+{
+    value.as_array().into_iter().flatten().filter_map(|row| Some((row["id"].as_str()?,row))).collect()
+}
+
+fn valid_placement(source: &Value, target: &Value, names: &BTreeSet<&str>, tolerance: f64) -> bool
+{
+    let (Some(before),Some(after)) = (source["clearance_mm"].as_f64(),target["clearance_mm"].as_f64()) else
+    {
+        return false;
+    };
+    let relation = if after <= tolerance {"touching"} else {"separated"};
+    let points = target["witness_points_mm"].as_array().filter(|points| points.len() == 2);
+    after >= 0.0 && (before-after).abs() <= tolerance && target["relation"] == relation
+        && target["nearest_id"].as_str().is_some_and(|id| names.contains(id) && target["id"] != id)
+        && target["material_id"] == source["material_id"] && target["electrical_connection"] == "not_evaluated"
+        && points.is_some_and(|points| points.iter().all(|point| {
+            point.as_array().is_some_and(|coordinates| coordinates.len() == 3
+                && coordinates.iter().all(|value| value.as_f64().is_some_and(f64::is_finite)))
+        }))
 }
 
 fn valid_measure(body: &Value, tolerance: f64) -> bool

@@ -9,6 +9,7 @@
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
 #include <BRep_Builder.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>
@@ -42,9 +43,11 @@
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 #include <gp_Ax2.hxx>
+#include <gp_Ax1.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
+#include <gp_Trsf.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Vec.hxx>
 #include <nlohmann/json.hpp>
@@ -56,6 +59,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <stdexcept>
@@ -569,6 +573,98 @@ void apply_surfaces(const Json& input, const Json& mechanical, std::vector<Body>
     }
 }
 
+/**
+ * @brief 설치 물체를 원점 기준으로 회전하고 저장된 기판 좌표에 놓는다.
+ */
+void place_environment(const Json& parts, std::vector<Body>& bodies, std::unordered_set<std::string>& ids)
+{
+    require(parts.is_array() && parts.size() <= 16, "외부 설치 물체 수가 상한을 초과했습니다.");
+    for (const auto& part : parts)
+    {
+        const auto id = identity(part.at("id"));
+        require(ids.insert(id).second, "외부 설치 물체의 원본 ID가 중복되었습니다.");
+        const auto kind = part.at("kind");
+        require(kind == "box" || kind == "isolated_pec_box" || kind == "grounded_pec_box" || kind == "dielectric_case",
+            "지원하지 않는 외부 설치 물체입니다.");
+        const auto& size = part.at("size_mm");
+        require(size.is_array() && size.size() == 3, "외부 설치 물체의 세 축 치수가 필요합니다.");
+        const double width = positive(size[0]);
+        const double length = positive(size[1]);
+        const double height = positive(size[2]);
+        auto shape = BRepPrimAPI_MakeBox(width, length, height).Shape();
+        if (kind == "dielectric_case")
+        {
+            const double wall = positive(part.at("wall_mm"));
+            require(std::min(width, length) > 2. * wall && height > wall, "케이스 안쪽에 양의 빈 공간이 필요합니다.");
+            const auto cavity = BRepPrimAPI_MakeBox(gp_Pnt(wall, wall, 0.), width - 2. * wall, length - 2. * wall, height - wall).Shape();
+            shape = subtract(shape, cavity);
+        }
+        const auto& position = part.at("translation_mm");
+        require(position.is_array() && position.size() == 3, "외부 설치 물체의 X, Y, Z 좌표가 필요합니다.");
+        const double yaw = number(part.at("yaw_deg"));
+        require(std::abs(yaw) <= 360., "외부 설치 물체의 Z축 회전 범위가 다릅니다.");
+        gp_Trsf transform;
+        transform.SetRotation(gp_Ax1(gp_Pnt(0., 0., 0.), gp_Dir(0., 0., 1.)), yaw * Pi / 180.);
+        transform.SetTranslationPart(gp_Vec(number(position[0]), number(position[1]), number(position[2])));
+        BRepBuilderAPI_Transform placed(shape, transform, false);
+        require(placed.IsDone() && BRepCheck_Analyzer(placed.Shape()).IsValid(), "배치한 외부 설치 물체의 위상이 유효하지 않습니다.");
+        shape = placed.Shape();
+        Bnd_Box box;
+        BRepBndLib::AddOptimal(shape, box, false, false);
+        for (const auto& point : {box.CornerMin(), box.CornerMax()})
+        {
+            require(std::max({std::abs(point.X()), std::abs(point.Y()), std::abs(point.Z())}) <= 1e6,
+                "외부 설치 물체의 배치 경계가 CAD 좌표 범위를 벗어났습니다.");
+        }
+        bodies.push_back({id, id, "environment", {id}, shape});
+    }
+}
+
+/**
+ * @brief 별도 형상 간 실제 간격과 증거점을 기록하고 부피가 겹치는 배치를 거절한다.
+ */
+Json environment_review(const Json& parts, const std::map<std::string, TopoDS_Shape>& shapes)
+{
+    Json report = Json::array();
+    for (const auto& part : parts)
+    {
+        const auto id = identity(part.at("id"));
+        const auto& origin = shapes.at(id);
+        std::string nearby;
+        double closest = std::numeric_limits<double>::infinity();
+        Json points;
+        for (const auto& [other,shape] : shapes)
+        {
+            if (id == other)
+            {
+                continue;
+            }
+            BRepExtrema_DistShapeShape gauge(origin, shape);
+            require(gauge.IsDone() && gauge.NbSolution() > 0, "외부 물체의 실제 간격과 증거점을 계산할 수 없습니다.");
+            const double gap = gauge.Value();
+            if (gap <= Tolerance)
+            {
+                BRepAlgoAPI_Common overlap(origin, shape);
+                require(overlap.IsDone(), "외부 물체의 교차를 계산할 수 없습니다.");
+                require_contact(volume(overlap.Shape()) <= Tolerance * Tolerance * Tolerance, "외부 설치 물체가 다른 고체의 부피와 겹칩니다.");
+            }
+            if (gap < closest)
+            {
+                nearby = other;
+                closest = gap;
+                const auto first = gauge.PointOnShape1(1);
+                const auto second = gauge.PointOnShape2(1);
+                points = {{first.X(), first.Y(), first.Z()}, {second.X(), second.Y(), second.Z()}};
+            }
+        }
+        require(!nearby.empty(), "외부 물체의 간격을 대조할 기판 고체가 필요합니다.");
+        report.push_back({{"id", id}, {"nearest_id", nearby}, {"clearance_mm", closest}, {"witness_points_mm", points},
+            {"relation", closest <= Tolerance ? "touching" : "separated"}, {"electrical_connection", "not_evaluated"},
+            {"material_id", part.at("material_id")}});
+    }
+    return report;
+}
+
 std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
 {
     require(input.at("schema") == "rfad.cad-input/0.1" && input.at("profile") == "rfad.step.mechanical/0.1"
@@ -578,7 +674,6 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
     const Json identity_rotation = {{1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}};
     require(transform.at("rotation") == identity_rotation && transform.at("translation_mm") == Json::array({0., 0., 0.}),
         "현재 작업자는 평행 이동과 회전이 없는 기판 좌표계를 지원합니다.");
-    require(!input.contains("environment_parts") || input.at("environment_parts").empty(), "지원하지 않는 외부 설치 물체가 있습니다.");
     const auto mechanical = input.value("mechanical", Json::object());
     require(mechanical.is_object(), "기판 기계 입력은 객체여야 합니다.");
     for (auto item = mechanical.begin(); item != mechanical.end(); ++item)
@@ -741,6 +836,7 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
     }
     apply_openings(openings, input, last_top, bodies, drill_shapes, body_ids, connections);
     apply_surfaces(input, openings, bodies, body_ids);
+    place_environment(input.value("environment_parts", Json::array()), bodies, body_ids);
     for (const auto& contact : connections)
     {
         require_contact(distance(find_body(bodies, contact.barrel).shape, find_body(bodies, contact.pad).shape) <= Tolerance,
@@ -890,13 +986,13 @@ void export_step(const std::vector<Body>& bodies, const fs::path& path)
 /**
  * @brief STEP 파일을 읽고 원본 몸체 ID와 관통 비아의 패드 접촉을 대조한다.
  */
-Json read_step(const std::vector<Body>& bodies, const std::vector<ViaContact>& connections, const fs::path& path,
+Json read_step(const std::vector<Body>& bodies, const std::vector<ViaContact>& connections, const Json& parts, const fs::path& path,
     bool check_section = false)
 {
-    std::map<std::string, const TopoDS_Shape*> expected;
+    std::map<std::string, const Body*> expected;
     for (const auto& body : bodies)
     {
-        expected.emplace(body.id, &body.shape);
+        expected.emplace(body.id, &body);
     }
     std::ifstream stream(path, std::ios::binary);
     require(stream.good(), "재수신할 STEP 파일을 열 수 없습니다.");
@@ -917,8 +1013,8 @@ Json read_step(const std::vector<Body>& bodies, const std::vector<ViaContact>& c
         const auto label = labels.Value(i);
         const auto name = label_name(label);
         require(expected.contains(name), "STEP 재수신 몸체 ID가 다릅니다.");
-        const auto& expected_shape = *expected.extract(name).mapped();
-        const auto source = measure(expected_shape);
+        const auto& expected_body = *expected.extract(name).mapped();
+        const auto source = measure(expected_body.shape);
         const auto restored_body = XCAFDoc_ShapeTool::GetShape(label);
         require(!restored_body.IsNull() && BRepCheck_Analyzer(restored_body).IsValid(), "STEP으로 읽은 B-rep 위상이 유효하지 않습니다.");
         restored_shapes.emplace(name, restored_body);
@@ -926,9 +1022,9 @@ Json read_step(const std::vector<Body>& bodies, const std::vector<ViaContact>& c
         const auto [error, deviation] = compare_measure(source, target);
         Json measured{{"id", name}, {"solid_count", target.solids}, {"volume_mm3", target.volume},
             {"max_bounds_error_mm", error}, {"volume_error_mm3", deviation}};
-        if (check_section)
+        if (check_section && expected_body.role != "environment")
         {
-            measured.update(compare_section(expected_shape, restored_body, source, target));
+            measured.update(compare_section(expected_body.shape, restored_body, source, target));
         }
         verified.push_back(std::move(measured));
     }
@@ -939,7 +1035,12 @@ Json read_step(const std::vector<Body>& bodies, const std::vector<ViaContact>& c
         require(gap <= Tolerance, "STEP 재수신 뒤 비아와 패드가 접촉하지 않습니다.");
         contacts.push_back({{"barrel",contact.barrel},{"pad",contact.pad},{"distance_mm",gap}});
     }
-    return {{"bodies", std::move(verified)}, {"via_contacts", std::move(contacts)}};
+    Json result{{"bodies", std::move(verified)}, {"via_contacts", std::move(contacts)}};
+    if (!parts.empty())
+    {
+        result["environment_placement"] = environment_review(parts, restored_shapes);
+    }
+    return result;
 }
 
 Json mesh_body(const Body& body, std::size_t& triangle_count)
@@ -1015,8 +1116,18 @@ int execute(const fs::path& source, const fs::path& output)
     std::vector<ViaContact> connections;
     const auto bodies = build(input, connections);
     const auto step = output / "model.step";
+    const auto parts = input.value("environment_parts", Json::array());
+    if (!parts.empty())
+    {
+        std::map<std::string, TopoDS_Shape> original;
+        for (const auto& body : bodies)
+        {
+            original.emplace(body.id, body.shape);
+        }
+        environment_review(parts, original);
+    }
     export_step(bodies, step);
-    const auto verified = read_step(bodies, connections, step);
+    const auto verified = read_step(bodies, connections, parts, step);
     TopoDS_Compound compound;
     TopoDS_Builder topology;
     topology.MakeCompound(compound);
@@ -1034,10 +1145,15 @@ int execute(const fs::path& source, const fs::path& output)
     write_json(output / "mesh.json", {{"schema", "rfad.display-mesh/0.1"}, {"snapshot", snapshot},
         {"run_id", run}, {"unit", "mm"}, {"purpose", "display_only"}, {"linear_deflection_mm", LinearDeflection},
         {"angular_deflection_rad", AngularDeflection}, {"bodies", std::move(mesh)}});
-    write_json(output / "validation.json", {{"status", "passed_same_kernel"}, {"kernel_independent", false},
+    Json validation{{"status", "passed_same_kernel"}, {"kernel_independent", false},
         {"occt", OCC_VERSION_COMPLETE}, {"run_id", run}, {"linear_tolerance_mm", Tolerance},
         {"body_count", bodies.size()}, {"triangle_count", triangles}, {"bodies", verified.at("bodies")},
-        {"via_contacts", verified.at("via_contacts")}});
+        {"via_contacts", verified.at("via_contacts")}};
+    if (verified.contains("environment_placement"))
+    {
+        validation["environment_placement"] = verified.at("environment_placement");
+    }
+    write_json(output / "validation.json", validation);
     return 0;
 }
 
@@ -1049,7 +1165,7 @@ int verify_step(const fs::path& source, const fs::path& output)
     const auto input = read_input(source, output);
     std::vector<ViaContact> connections;
     const auto bodies = build(input, connections);
-    auto verified = read_step(bodies, connections, source.parent_path() / "model.step", true);
+    auto verified = read_step(bodies, connections, input.value("environment_parts", Json::array()), source.parent_path() / "model.step", true);
     std::ifstream stream(source.parent_path() / "model.brep", std::ios::binary);
     require(stream.good(), "재수신할 B-rep 파일을 열 수 없습니다.");
     BRep_Builder brep_builder;

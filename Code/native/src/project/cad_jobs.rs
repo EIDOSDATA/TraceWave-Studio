@@ -236,11 +236,16 @@ impl Project
             "producer":"tracewave-cad-worker","role":"manifest","media_type":"application/json","run_id":run,
             "snapshot_id":manifest["snapshot"]["snapshot_id"],"status":"generated_unverified","profile_id":CAD_PROFILE,
         }));
-        Ok(json!({
+        let mut result = json!({
             "snapshot":manifest["snapshot"],"profile":CAD_PROFILE,"status":"generated_unverified","artifacts":artifacts,
             "step_schema":schema,"body_count":mesh.bodies.len(),"solid_count":solid_count,"projection_purpose":purpose.as_str(),
             "kernel_independent":false,"physics_verified":false,"manufacturing_verified":false,
-        }))
+        });
+        if let Some(placement) = validation.get("environment_placement")
+        {
+            result["environment_placement"] = placement.clone();
+        }
+        Ok(result)
     }
 
     fn finish_cad_result(&mut self, key: Uuid, now: i64, result: Result<Value>) -> Result<()>

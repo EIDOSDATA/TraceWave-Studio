@@ -108,6 +108,27 @@ fn native_occt_board_cutouts()
         .find(|row| row["id"] == serde_json::json!(surface)).unwrap();
     assert!((measured["volume_mm3"].as_f64().unwrap() - (2400.0 - std::f64::consts::PI * 0.15_f64.powi(2)) * 0.03).abs() < 1e-8);
     assert_eq!(opened.read_revision(opened.saved_revision()).unwrap(),mechanical);
+
+    let scenario = Uuid::from_u128(606);
+    let part = Uuid::from_u128(607);
+    let setup = &mut mechanical["extensions"]["rfad.physical_setup"];
+    setup["active_scenario_id"] = serde_json::json!(scenario);
+    setup["scenarios"] = serde_json::json!([{"id":scenario,"name":"설치 상자 검토","source_refs":[]}]);
+    setup["parts"] = serde_json::json!([{"id":part,"name":"회전한 외부 상자","scenario_id":scenario,"kind":"box",
+        "x":length(66.0),"y":length(7.0),"z":length(-0.4),"width":length(4.0),"height":length(2.0),"depth":length(3.0),
+        "yaw":quantity(std::f64::consts::FRAC_PI_2,"angle","deg"),"visible":true,"include_in_export":false,
+        "include_in_em":false,"material_id":null,"step":null,"source_refs":[]}]);
+    let opened = Project::create(&temporary.path().join("회전한 설치 상자"), &mechanical).unwrap();
+    let manifest = opened.build_cad(Path::new(&worker)).unwrap();
+    let validation = read_json(&manifest.with_file_name("validation.json"));
+    let clearance = &validation["environment_placement"][0];
+    assert_eq!(clearance["id"],serde_json::json!(part));
+    assert_eq!(clearance["relation"],"separated");
+    assert!((clearance["clearance_mm"].as_f64().unwrap() - 4.0).abs() < 1e-6);
+    let mesh = opened.read_cad_mesh(&manifest).unwrap();
+    let box_ = mesh.bodies.iter().find(|body| body.identity.id == part).unwrap();
+    let min_x = box_.vertices.iter().map(|point| point[0]).fold(f64::INFINITY,f64::min);
+    assert!((min_x - 64.0).abs() < 1e-6);
     println!("관통 원·슬롯·다각형을 절삭한 유전체 부피 {expected:.12} mm³");
 }
 

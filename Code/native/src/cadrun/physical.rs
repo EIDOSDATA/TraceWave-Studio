@@ -1,17 +1,25 @@
-//! @brief 기본 적층의 실제 외면과 목적별 포함 상태에서 물리 표면층을 투영한다.
+//! @brief 기본 적층 외면, 물리 표면층과 활성 설치 시나리오의 CAD 입력을 구성한다.
 
-use super::{CadPurpose, Error, Result, Value, json, required_length};
+use super::{CadPurpose, Error, Result, Value, degrees, json, required_length};
 
 const KEY: &str = "rfad.physical_setup";
 const PROFILE: &str = "rfad.physical-setup/0.1";
 const KINDS: [&str; 8] = ["solder_mask","coverlay","adhesive","bondply","finish","ferrite","plating","coating"];
 
+#[derive(Default)]
+pub(super) struct Physical
+{
+    pub surfaces: Vec<Value>,
+    pub parts: Vec<Value>,
+    pub omitted: Vec<Value>,
+}
+
 /// @brief 출력 범위에서 빠진 원본의 ID와 사유를 검토와 부속 파일에 남긴다.
-pub(super) fn project(document: &Value, layers: &[Value], purpose: CadPurpose) -> Result<(Vec<Value>,Vec<Value>)>
+pub(super) fn project(document: &Value, layers: &[Value], purpose: CadPurpose) -> Result<Physical>
 {
     let Some(setup) = document["extensions"].get(KEY) else
     {
-        return Ok((Vec::new(),Vec::new()));
+        return Ok(Physical::default());
     };
     if setup["schema"] != PROFILE
     {
@@ -19,12 +27,11 @@ pub(super) fn project(document: &Value, layers: &[Value], purpose: CadPurpose) -
     }
     let rows = setup["surfaces"].as_array().filter(|rows| rows.len() <= 16)
         .ok_or(Error::Resource("물리 표면층 목록의 상한을 초과했습니다."))?;
-    let mut surfaces = Vec::new();
-    let mut omitted = Vec::new();
+    let mut physical = Physical::default();
     let flag = if purpose == CadPurpose::Geometry {"visible"} else {"include_in_export"};
     for row in rows
     {
-        if excluded(row,flag,&mut omitted)?
+        if excluded(row,flag,&mut physical.omitted)?
         {
             continue;
         }
@@ -59,22 +66,50 @@ pub(super) fn project(document: &Value, layers: &[Value], purpose: CadPurpose) -
         let openings = row["openings"].as_array().filter(|rows| rows.len() <= 8)
             .ok_or(Error::Resource("물리 표면층의 사각 개구는 최대 여덟 개입니다."))?;
         let openings = openings.iter().map(|opening| rect(document,opening)).collect::<Result<Vec<_>>>()?;
-        surfaces.push(json!({"id":row["id"],"kind":row["kind"],"material_id":row["material_id"],
+        physical.surfaces.push(json!({"id":row["id"],"kind":row["kind"],"material_id":row["material_id"],
             "z_min_mm":z,"thickness_mm":thickness,"rectangle_mm":rectangle,"openings_mm":openings}));
     }
     let active = &setup["active_scenario_id"];
     if !active.is_null()
     {
-        let parts = setup["parts"].as_array().ok_or(Error::Schema("외부 물체 목록이 필요합니다."))?;
+        let parts = setup["parts"].as_array().filter(|rows| rows.len() <= 16)
+            .ok_or(Error::Resource("설치 시나리오의 외부 물체 목록 상한을 초과했습니다."))?;
         for part in parts.iter().filter(|part| part["scenario_id"] == *active)
         {
-            if !excluded(part,flag,&mut omitted)?
+            if !excluded(part,flag,&mut physical.omitted)?
             {
-                return Err(Error::Unsupported("현재 기판 CAD 투영에서 활성 시나리오의 외부 물체를 지원하지 않습니다."));
+                physical.parts.push(project_part(document,part)?);
             }
         }
     }
-    Ok((surfaces,omitted))
+    Ok(physical)
+}
+
+fn project_part(document: &Value, part: &Value) -> Result<Value>
+{
+    let yaw = degrees(document,&part["yaw"])?;
+    if yaw.abs() > 360.0
+    {
+        return Err(Error::Geometry("외부 물체의 Z축 회전은 -360도에서 360도 사이여야 합니다."));
+    }
+    if !matches!(part["kind"].as_str(),Some("box" | "isolated_pec_box" | "grounded_pec_box" | "dielectric_case"))
+    {
+        return Err(Error::Unsupported("현재 외부 배치는 명시 치수의 상자와 하부 개방 케이스를 지원합니다."));
+    }
+    let translation: Vec<_> = ["x","y","z"].into_iter().map(|axis| required_length(document,&part[axis])).collect::<Result<_>>()?;
+    let size: Vec<_> = ["width","height","depth"].into_iter().map(|axis| positive(document,&part[axis])).collect::<Result<_>>()?;
+    let mut output = json!({"id":part["id"],"kind":part["kind"],"material_id":part["material_id"],
+        "translation_mm":translation,"size_mm":size,"yaw_deg":yaw});
+    if part["kind"] == "dielectric_case"
+    {
+        let wall = positive(document,&part["case_thickness"])?;
+        if size[0].min(size[1]) <= 2.0*wall || size[2] <= wall
+        {
+            return Err(Error::Geometry("외부 케이스의 벽과 덮개 안에 양의 빈 공간이 필요합니다."));
+        }
+        output["wall_mm"] = json!(wall);
+    }
+    Ok(output)
 }
 
 /// @brief 관통 가공이 참조한 표면 ID를 원본과 대조하고 선택 여부는 출력 투영에 맡긴다.
@@ -114,7 +149,7 @@ fn positive(document: &Value, length: &Value) -> Result<f64>
     let value = required_length(document,length)?;
     if value < 1e-5
     {
-        return Err(Error::Geometry("물리 표면층의 길이 또는 두께가 최소 형상 치수보다 작습니다."));
+        return Err(Error::Geometry("물리 피복 또는 외부 물체의 길이가 CAD 최소 치수보다 작습니다."));
     }
     Ok(value)
 }

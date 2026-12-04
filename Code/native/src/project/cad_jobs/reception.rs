@@ -65,10 +65,14 @@ impl Project
         let brep = self.read_artifact_reference(artifact("brep")?,64 * 1024 * 1024)?;
         let header = ap242_schema(&step).filter(|schema| result["step_schema"] == *schema)
             .ok_or(Error::Integrity("재수신할 STEP 파일의 AP242 헤더가 다릅니다."))?;
-        let binding = json!({"schema":"rfad.step-verification-input/0.1","profile":CAD_PROFILE,"snapshot":snapshot,
+        let mut binding = json!({"schema":"rfad.step-verification-input/0.1","profile":CAD_PROFILE,"snapshot":snapshot,
             "original_job_id":original_id,"original_run_id":original.run_id,"source_manifest_sha256":manifest_sha256,
             "step_schema":header,"step_sha256":artifact("step")?["sha256"],"brep_sha256":artifact("brep")?["sha256"],
             "body_ids":body_ids,"solid_count":result["solid_count"],"via_contacts":validation["via_contacts"]});
+        if let Some(placement) = validation.get("environment_placement")
+        {
+            binding["environment_placement"] = placement.clone();
+        }
         Ok(StepSource {snapshot:snapshot.clone(),document,purpose:*purpose,binding,files:[step,brep]})
     }
 

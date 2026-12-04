@@ -16,7 +16,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 mod reception;
-mod surfaces;
+mod physical;
 pub(crate) use reception::{StepSource, validate_report as validate_step_report};
 
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
@@ -367,7 +367,7 @@ pub(crate) fn step_preview(document: &Value, snapshot: &Value, runtime_configure
     let input = public_cad_projection(document,snapshot,CadPurpose::Step)?;
     Ok(json!({"profile":CAD_PROFILE,"status":"preview_only","snapshot":snapshot,
         "layer_count":count(&input["layers"]),"shape_count":count(&input["shapes"]),
-        "surface_count":count(&input["surface_layers"]),"environment_count":0,"omissions":input["omissions"],
+        "surface_count":count(&input["surface_layers"]),"environment_count":count(&input["environment_parts"]),"omissions":input["omissions"],
         "runtime_configured":runtime_configured,"manufacturing_verified":false,"physics_verified":false}))
 }
 
@@ -414,7 +414,7 @@ impl CadProcess
         {
             Some(status) if status.success() => Ok(true),
             Some(_) if read_limited(&self.stderr,1024 * 1024).is_ok_and(|bytes| bytes.starts_with(b"E_CONNECTIVITY ")) =>
-                Err(Error::Connectivity("OCCT가 제조 도금 홀의 패드와 도금 접촉을 검증하지 못했습니다.")),
+                Err(Error::Connectivity("OCCT가 연결 조건 또는 고체 간의 겹침을 검증하지 못했습니다.")),
             Some(_) => Err(Error::Geometry("OCCT 작업자가 형상 생성에 실패했습니다.")),
             None if self.started.elapsed() < CAD_LIMIT => Ok(false),
             None =>
@@ -472,8 +472,8 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid, purpose: CadPurpose) 
             maps.push(json!({"id":id,"layer_id":id,"role":role,"source_entity_ids":sources}));
         }
     }
-    let (surface_layers,mut omissions) = surfaces::project(source,&layers,purpose)?;
-    for surface in &surface_layers
+    let mut physical = physical::project(source,&layers,purpose)?;
+    for surface in &physical.surfaces
     {
         let mut ids = vec![surface["id"].clone()];
         ids.extend(cutouts.iter().chain(&holes)
@@ -482,11 +482,15 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid, purpose: CadPurpose) 
         ids.sort_by(|left,right| left.as_str().cmp(&right.as_str()));
         maps.push(json!({"id":surface["id"],"layer_id":surface["id"],"role":"surface","source_entity_ids":ids}));
     }
+    for part in &physical.parts
+    {
+        maps.push(json!({"id":part["id"],"layer_id":part["id"],"role":"environment","source_entity_ids":[part["id"]]}));
+    }
     for geometry in source["geometry"].as_array().ok_or(Error::Schema("CAD 도체 목록이 필요합니다."))?
     {
         if geometry["include_in_export"] == false
         {
-            omissions.push(json!({"id":geometry["id"],"reason":"include_in_export=false"}));
+            physical.omitted.push(json!({"id":geometry["id"],"reason":"include_in_export=false"}));
             continue;
         }
         if geometry["frame_id"] != frame["id"]
@@ -546,7 +550,7 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid, purpose: CadPurpose) 
     let mut input = json!({
         "schema":"rfad.cad-input/0.1","profile":CAD_PROFILE,"unit":"mm","angle_unit":"deg","tolerance_mm":1e-6,
         "project_id":snapshot["project_id"],"revision_id":snapshot["revision_id"],"source_hash":snapshot["content_hash"],
-        "snapshot":snapshot,"run_id":run,"board":projected,"layers":layers,"shapes":shapes,"omissions":omissions,
+        "snapshot":snapshot,"run_id":run,"board":projected,"layers":layers,"shapes":shapes,"omissions":physical.omitted,
         "transform":{"rotation":frame["rotation"],"translation_mm":[0.0, 0.0, 0.0]},
     });
     if !cutouts.is_empty()
@@ -557,9 +561,13 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid, purpose: CadPurpose) 
     {
         input["mechanical"]["holes"] = json!(holes);
     }
-    if !surface_layers.is_empty()
+    if !physical.surfaces.is_empty()
     {
-        input["surface_layers"] = json!(surface_layers);
+        input["surface_layers"] = json!(physical.surfaces);
+    }
+    if !physical.parts.is_empty()
+    {
+        input["environment_parts"] = json!(physical.parts);
     }
     Ok((input, Value::Array(maps)))
 }
@@ -618,7 +626,7 @@ fn project_openings(source: &Value, features: Option<&Value>, frame: &Value, hol
             _ => return Err(Error::Unsupported("원형·캡슐·단일 다각형의 내부 절삭을 지원합니다.")),
         };
         let mut feature = json!({"id":cut["id"],"shape":geometry});
-        let surfaces = surfaces::cut_targets(source,&cut["surface_cut_ids"])?;
+        let surfaces = physical::cut_targets(source,&cut["surface_cut_ids"])?;
         if !surfaces.is_empty()
         {
             feature["surface_cut_ids"] = json!(surfaces);
