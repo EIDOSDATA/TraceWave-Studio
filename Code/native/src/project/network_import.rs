@@ -557,7 +557,7 @@ impl Project
     }
 
     /// @brief 선택 자료의 원문이 이 프로젝트에 속하는지 확인하고 정규 복소 자료를 읽는다.
-    fn read_network_source(&self, input: &Value) -> Result<Value>
+    pub(super) fn read_network_source(&self, input: &Value) -> Result<Value>
     {
         let prefix = format!("{}/", self.api_path()?);
         for field in ["dataset", "normalized_hdf5", "raw", "diagnostics"]

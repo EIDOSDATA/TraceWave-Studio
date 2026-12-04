@@ -142,6 +142,25 @@ pub(crate) fn original_snapshot(root: &Path, id: Uuid) -> Result<Option<Value>>
     Ok(original_index(root)?.and_then(|mut index| index.snapshots.remove(&id)))
 }
 
+/// @brief 받은 보존 묶음에서 동일 프로젝트에 등록된 계산 원문 또는 이전 사본의 대응을 찾는다.
+pub(crate) fn original_copied_source(root: &Path, project: Uuid, source: &Value) -> Result<Vec<Value>>
+{
+    let mut references = Vec::new();
+    if let Some(index) = original_index(root)?
+    {
+        for command in index.commands.values().filter(|command| command["project_id"] == json!(project))
+        {
+            if command["host_calculation"]["host_source"] == *source
+            {
+                references.push(source.clone());
+            }
+            references.extend(command["source_artifact_copies"].as_array().into_iter().flatten()
+                .filter(|row| row["original_uri"] == source["uri"]).map(|row| row["copy"].clone()));
+        }
+    }
+    Ok(references)
+}
+
 /// @brief 보존 묶음으로 수신한 원본 스냅샷의 목록을 읽는다.
 pub(crate) fn original_snapshots(root: &Path) -> Result<BTreeMap<Uuid,Value>>
 {

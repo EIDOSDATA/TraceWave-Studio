@@ -11,6 +11,8 @@ mod target_checks;
 mod preview_input;
 mod storage;
 mod evidence;
+mod selection;
+mod selection_scene;
 mod saved_views;
 mod execution;
 mod export;

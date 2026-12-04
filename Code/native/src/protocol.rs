@@ -61,6 +61,7 @@ const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity", "sweep.preview
     "sweep.progress", "sweep.page", "sweep.recipe", "sweep.replay_preview", "sweep.result", "sweep.export", "sweep.rank",
     "sweep.refine_preview"];
 const SWEEP_MUTATIONS: &[&str] = &["sweep.create", "sweep.start", "sweep.cancel", "sweep.resume"];
+const SWEEP_SELECTION_READS: &[&str] = &["sweep.selection.context", "sweep.selection.preview"];
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
     "measurement.quantity", "measurement.receipt", "measurement.preview", "measurement.compare", "measurement.conditions"];
 const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add", "measurement.apply", "measurement.align"];
@@ -407,7 +408,7 @@ impl Session
             return domain_result(id, self.physical_setup_get(params));
         }
         if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || MEASUREMENT_READS.contains(&method)
-            || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
+            || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method) || SWEEP_SELECTION_READS.contains(&method)
         {
             return domain_result(id, self.solver_view(method, params, now));
         }
@@ -1024,6 +1025,8 @@ impl Session
             "sweep.export" if fields(data, &["study_id"]) => self.project().export_design_sweep(identity(&data["study_id"])?),
             "sweep.rank" => self.project().rank_design_sweep(data),
             "sweep.refine_preview" => self.project().preview_sweep_refinement(data),
+            "sweep.selection.context" => self.project().sweep_selection_context(data),
+            "sweep.selection.preview" => self.project().preview_sweep_selection(data),
             "sweep.replay_preview" if fields(data, &["study_id"]) =>
                 self.project().design_sweep_replay_preview(identity(&data["study_id"])?,self.openems.as_deref()),
             "sweep.result" if fields(data, &["study_id","index","offset","limit","row","column"]) =>
@@ -1407,6 +1410,7 @@ fn method_requires_project(method: &str) -> bool
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
+        || SWEEP_SELECTION_READS.contains(&method)
 }
 
 fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>
@@ -1580,6 +1584,7 @@ fn project_methods() -> Map<String, Value>
         (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1"),
         (SWEEP_READS, crate::project::DESIGN_SWEEP_PROFILE),
         (SWEEP_MUTATIONS, crate::project::DESIGN_SWEEP_PROFILE),
+        (SWEEP_SELECTION_READS, "rfad.sweep-selection/0.1"),
         (NETWORK_READS, crate::project::NETWORK_IMPORT_PROFILE),
         (MEASUREMENT_READS, crate::project::MEASUREMENT_PROFILE), (MEASUREMENT_MUTATIONS, crate::project::MEASUREMENT_PROFILE)]
     {
