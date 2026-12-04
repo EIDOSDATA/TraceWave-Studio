@@ -87,7 +87,7 @@ impl Project
     }
 
     /// @brief 원래 계산 스냅샷에서 편파, 표본 및 선택한 관측 목표를 읽는다.
-    pub(crate) fn read_pinned_radiation(&self, source: &Value, pin: &Value, request: &Value) -> Result<Value>
+    pub fn read_pinned_radiation(&self, source: &Value, pin: &Value, request: &Value) -> Result<Value>
     {
         let options = RadiationOptions::read(request)?;
         let result = self.pinned_source(source,pin)?;

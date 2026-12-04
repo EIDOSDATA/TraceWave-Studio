@@ -1,5 +1,7 @@
 //! @brief 결과 원본을 선택하고 봉인된 전력과 효율을 읽기 전용으로 표시한다.
 
+mod radiation;
+
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
 };
@@ -8,6 +10,7 @@ use tracewave_core::{Project, Result};
 use uuid::Uuid;
 
 use crate::workspace::{Workspace, control, section_title};
+use radiation::RadiationView;
 
 const PAGE_SIZE: usize = 5;
 
@@ -27,6 +30,8 @@ pub(crate) struct ResultView
     detail: Value,
     metrics: Value,
     frequency: usize,
+    show_radiation: bool,
+    radiation: RadiationView,
     revisions_focus: FocusHandle,
     back_focus: FocusHandle,
     previous_page: FocusHandle,
@@ -47,6 +52,8 @@ impl ResultView
             detail: Value::Null,
             metrics: Value::Null,
             frequency: 0,
+            show_radiation: false,
+            radiation: RadiationView::new(cx),
             revisions_focus: cx.focus_handle().tab_index(21).tab_stop(true),
             back_focus: cx.focus_handle().tab_index(23).tab_stop(true),
             previous_page: cx.focus_handle().tab_index(30).tab_stop(true),
@@ -66,6 +73,7 @@ impl ResultView
         self.detail = Value::Null;
         self.metrics = Value::Null;
         self.frequency = 0;
+        self.radiation.reset();
         self.read_list(project, 0, Value::Null);
     }
 
@@ -110,6 +118,7 @@ impl ResultView
         self.detail = Value::Null;
         self.metrics = Value::Null;
         self.frequency = 0;
+        self.radiation.reset();
         self.error = None;
         let selected = (|| -> Result<(Value, Value)> {
             let detail = project.describe_result(&source)?;
@@ -122,8 +131,17 @@ impl ResultView
             {
                 self.detail = detail;
                 self.metrics = metrics;
+                self.load_radiation(project);
             }
             Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    fn load_radiation(&mut self, project: &Project)
+    {
+        if self.show_radiation && self.detail["available_views"]["radiation"] == true
+        {
+            self.radiation.read(project, &self.detail, self.frequency);
         }
     }
 
@@ -132,7 +150,7 @@ impl ResultView
         div().w_full().flex().flex_col().gap_3()
             .child(div().flex().gap_4()
                 .child(self.sources(cx))
-                .child(self.power(cx)))
+                .child(self.result(cx)))
             .when_some(self.error.as_ref(), |panel, error| panel.child(
                 div().id("results-error").accessibility_id("results-error").role(Role::Alert)
                     .aria_label(error.clone()).child(error.clone()),
@@ -228,13 +246,25 @@ impl ResultView
                 )))
     }
 
-    fn power(&self, cx: &mut Context<Workspace>) -> Div
+    fn result(&self, cx: &mut Context<Workspace>) -> Div
     {
+        let radiation = self.show_radiation;
+        let heading = if radiation { "편파와 방사 수치" } else { "전력과 손실" };
         let mut panel = div().flex_1().min_w_0().flex().flex_col().gap_2()
-            .child(section_title("전력과 손실"));
+            .child(div().flex().gap_2()
+                .child(control("results-tab-power", "전력 / 손실", 18).aria_selected(!radiation)
+                    .when(!radiation, |tab| tab.bg(rgb(0xe5eefc)))
+                    .on_click(action(cx, |view, _| view.show_radiation = false)))
+                .child(control("results-tab-polarization", "편파 / 수치 표", 19).aria_selected(radiation)
+                    .when(radiation, |tab| tab.bg(rgb(0xe5eefc)))
+                    .on_click(action(cx, |view, project| {
+                        view.show_radiation = true;
+                        view.load_radiation(project);
+                    }))))
+            .child(section_title(heading));
         if self.detail.is_null()
         {
-            return panel.child(status("result-power-state", "전력과 효율을 볼 결과 원본을 선택하십시오.".to_owned()));
+            return panel.child(status("result-power-state", "결과 원본을 선택하십시오.".to_owned()));
         }
         let revision = &self.detail["source_revision"];
         let revision_id = revision["id"].as_str().unwrap_or_default();
@@ -254,7 +284,8 @@ impl ResultView
         }
         if self.metrics["status"] == "unavailable"
         {
-            return panel.child(status("result-power-state", "전력과 효율 미기록".to_owned()))
+            let message = if radiation { "방사 편파 미기록" } else { "전력과 효율 미기록" };
+            return panel.child(status("result-power-state", message.to_owned()))
                 .child(warnings(&self.metrics));
         }
         let samples = array(&self.metrics["rows"]);
@@ -266,27 +297,32 @@ impl ResultView
         {
             return panel.child(status("result-power-state", "기록 주파수 미정".to_owned()));
         };
-        let rows = array(&self.metrics["table_rows"]).iter()
-            .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();
-        panel
-            .child(div().flex().flex_wrap().items_center().gap_2()
+        panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
                 .child(status("result-frequency", format!("관측 주파수 {:.9} GHz", frequency / 1e9)))
                 .when(self.frequency > 0, |line| line.child(
                     control("result-frequency-prev", "이전 주파수", 32).track_focus(&self.previous_frequency)
-                        .on_click(action_with_focus(cx, |view, _| {
+                        .on_click(action_with_focus(cx, |view, project| {
                             view.frequency = view.frequency.saturating_sub(1);
+                            view.load_radiation(project);
                             (view.frequency == 0).then(|| view.next_frequency.clone())
                         })),
                 ))
                 .when(self.frequency + 1 < samples.len(), |line| line.child(
                     control("result-frequency-next", "다음 주파수", 33).track_focus(&self.next_frequency)
-                        .on_click(action_with_focus(cx, |view, _| {
+                        .on_click(action_with_focus(cx, |view, project| {
                             view.frequency += 1;
+                            view.load_radiation(project);
                             (view.frequency + 1 == array(&view.metrics["rows"]).len())
                                 .then(|| view.previous_frequency.clone())
                         })),
-                )))
-            .child(power_table(&rows))
+                )));
+        if radiation
+        {
+            return panel.child(self.radiation.render(&self.detail, cx));
+        }
+        let rows = array(&self.metrics["table_rows"]).iter()
+            .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();
+        panel.child(power_table(&rows))
             .child(status("result-power-state", "독립 물리 검증 미확립".to_owned()))
             .children(array(&sample["reasons"]).iter().filter_map(Value::as_str).enumerate()
                 .map(|(index, text)| status(format!("result-power-reason-{index}"), text.to_owned())))
@@ -343,18 +379,11 @@ fn source_button(id: String, title: String, index: usize, selected: bool) -> Sta
 
 fn power_table(items: &[&Value]) -> Stateful<Div>
 {
-    let header = div().id("result-power-header").role(Role::Row).aria_row_index(0)
-        .grid().grid_cols(4).gap_2().px_2().py_1().bg(rgb(0xe8edf4))
-        .children(["성분", "기록 값", "기준", "상태"].into_iter().enumerate().map(|(index, text)|
-            div().id(format!("power-header-{index}")).role(Role::ColumnHeader).aria_column_index(index)
-                .aria_label(text).child(text)));
-    div().id("result-power-table").accessibility_id("result-power-table").role(Role::Table)
-        .aria_label("전력과 효율 표").aria_row_count(items.len() + 1).aria_column_count(4)
-        .text_sm().border_1().border_color(rgb(0xd0d8e3)).child(header)
-        .children(items.iter().enumerate().map(|(index, row)| power_row(index, row)))
+    table("result-power-table", "전력과 효율 표", &["성분", "기록 값", "기준", "상태"],
+        items.iter().map(|row| power_row(row)).collect())
 }
 
-fn power_row(index: usize, row: &Value) -> Stateful<Div>
+fn power_row(row: &Value) -> (String, Vec<String>)
 {
     let key = row["key"].as_str().unwrap_or_default();
     let title = row["label"].as_str().unwrap_or_default().to_owned();
@@ -386,14 +415,31 @@ fn power_row(index: usize, row: &Value) -> Stateful<Div>
         Some("overflow") => "표현 범위 초과",
         _ => "미기록",
     };
-    let id = format!("result-power-{key}");
-    div().id(id.clone()).accessibility_id(id.clone()).role(Role::Row).aria_row_index(index + 1)
-        .grid().grid_cols(4).gap_2().px_2().py_1()
-        .bg(rgb(if index % 2 == 0 { 0xffffff } else { 0xf4f6f9 }))
-        .children([title, value, basis.to_owned(), state.to_owned()].into_iter().enumerate().map(|(column, text)| {
-            let cell = format!("{id}-{column}");
-            div().id(cell.clone()).accessibility_id(cell).role(Role::Cell).aria_column_index(column)
-                .aria_label(text.clone()).child(text)
+    (format!("result-power-{key}"), vec![title, value, basis.to_owned(), state.to_owned()])
+}
+
+fn table(
+    id: &'static str, title: &'static str, columns: &[&'static str], rows: Vec<(String, Vec<String>)>,
+) -> Stateful<Div>
+{
+    let width = columns.len() as u16;
+    let header = div().id(format!("{id}-header")).role(Role::Row).aria_row_index(0)
+        .grid().grid_cols(width).gap_2().px_2().py_1().bg(rgb(0xe8edf4))
+        .children(columns.iter().copied().enumerate().map(|(index, text)|
+            div().id(format!("{id}-header-{index}")).role(Role::ColumnHeader).aria_column_index(index)
+                .aria_label(text).child(text)));
+    div().id(id).accessibility_id(id).role(Role::Table)
+        .aria_label(title).aria_row_count(rows.len() + 1).aria_column_count(columns.len())
+        .text_sm().border_1().border_color(rgb(0xd0d8e3)).child(header)
+        .children(rows.into_iter().enumerate().map(|(index, (id, cells))| {
+            div().id(id.clone()).accessibility_id(id.clone()).role(Role::Row).aria_row_index(index + 1)
+                .grid().grid_cols(width).gap_2().px_2().py_1()
+                .bg(rgb(if index % 2 == 0 { 0xffffff } else { 0xf4f6f9 }))
+                .children(cells.into_iter().enumerate().map(|(column, text)| {
+                    let cell = format!("{id}-{column}");
+                    div().id(cell.clone()).accessibility_id(cell).role(Role::Cell).aria_column_index(column)
+                        .aria_label(text.clone()).child(text)
+                }))
         }))
 }
 
