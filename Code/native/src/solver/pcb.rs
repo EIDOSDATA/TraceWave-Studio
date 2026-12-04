@@ -47,6 +47,14 @@ struct Dielectric
     loss: Option<Value>,
 }
 
+struct Substrate
+{
+    layer_id: Uuid,
+    material_id: Uuid,
+    bounds_mm: [f64; 2],
+    dielectric: Dielectric,
+}
+
 impl Electrode
 {
     fn contains(&self, point: [f64; 3]) -> bool
@@ -89,30 +97,32 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
     {
         return Err(Error::Geometry("기판 폭과 높이는 양수여야 합니다."));
     }
-    let [lower, substrate, upper] = items(&document["stackup"])? else
+    let [lower, substrates @ .., upper] = items(&document["stackup"])? else
     {
-        return Err(Error::Unsupported("하부 도체·유전체·상부 도체의 세 층이 필요합니다."));
+        return Err(Error::Unsupported("두 외측 도체와 한 층 이상의 유전체가 필요합니다."));
     };
-    let low = length(document, &substrate["z_min"])?;
-    let high = low + length(document, &substrate["thickness"])?;
-    let bottom_z = length(document, &lower["z_min"])?;
-    let bottom_height = length(document, &lower["thickness"])?;
-    let top_z = length(document, &upper["z_min"])?;
-    let top_height = length(document, &upper["thickness"])?;
-    if lower["role"] != "conductor" || substrate["role"] != "dielectric" || upper["role"] != "conductor"
-        || low >= high || bottom_height <= 0.0 || top_height <= 0.0
-        || !near(bottom_z + bottom_height, low) || !near(top_z, high)
+    if lower["role"] != "conductor" || upper["role"] != "conductor"
+        || !(1..=6).contains(&substrates.len()) || substrates.iter().any(|row| row["role"] != "dielectric")
     {
-        return Err(Error::Geometry("도체가 유전체의 두 평면에 각각 접해야 합니다."));
+        return Err(Error::Unsupported("두 외측 도체 사이의 1~6개 유전체 층을 지원합니다."));
     }
     let band = [
         *settings.frequency_hz.first().ok_or(Error::Unit("해석 주파수가 필요합니다."))?,
         *settings.frequency_hz.last().ok_or(Error::Unit("해석 주파수가 필요합니다."))?,
     ];
-    let material_id = uuid(&substrate["material_id"]).map_err(|_| Error::MaterialUnknown("저장 적층에 유전체 재료를 지정하십시오."))?;
-    let material = items(&document["materials"])?.iter().find(|row| row["id"] == json!(material_id))
-        .ok_or(Error::MaterialUnknown("적층에 연결된 유전체 재료가 필요합니다."))?;
-    let dielectric = dielectric_model(document, material, band)?;
+    let substrates = substrates.iter().map(|layer| substrate(document, layer, band)).collect::<Result<Vec<_>>>()?;
+    let layer_bounds_mm = [layer_bounds(document, lower)?[1], layer_bounds(document, upper)?[0]];
+    let contacts = substrates.first().zip(substrates.last()).filter(|(first, last)|
+        near(first.bounds_mm[0], layer_bounds_mm[0]) && near(last.bounds_mm[1], layer_bounds_mm[1]));
+    let Some((first, last)) = contacts else
+    {
+        return Err(Error::Geometry("두 외측 도체가 유전체 적층의 각 면에 접해야 합니다."));
+    };
+    let [low, high] = [first.bounds_mm[0], last.bounds_mm[1]];
+    if substrates.windows(2).any(|pair| !near(pair[0].bounds_mm[1], pair[1].bounds_mm[0]))
+    {
+        return Err(Error::Geometry("이웃한 유전체 층이 적층 순서대로 접해야 합니다."));
+    }
     let mut properties = Vec::new();
     let mut electrodes: BTreeMap<Uuid, Electrode> = BTreeMap::new();
     let mut mapping = Vec::new();
@@ -186,17 +196,20 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         mapping.push(source);
         properties.push(property);
     }
-    let mut layer_source = json!({"property_index":properties.len(),"board_id":board["id"],
-        "layer_id":substrate["id"],"material_id":material_id});
-    if let Some(loss) = dielectric.loss
+    for Substrate {layer_id, material_id, bounds_mm:[start, stop], dielectric} in substrates
     {
-        layer_source["dielectric_loss"] = loss;
+        let mut layer_source = json!({"property_index":properties.len(),"board_id":board["id"],
+            "layer_id":layer_id,"material_id":material_id});
+        if let Some(loss) = dielectric.loss
+        {
+            layer_source["dielectric_loss"] = loss;
+        }
+        mapping.push(layer_source);
+        properties.push(Region::Dielectric {
+            start_mm:snap(&settings.mesh_mm, [0.,0.,start])?, stop_mm:snap(&settings.mesh_mm, [size[0],size[1],stop])?,
+            epsilon_r:dielectric.epsilon_r, conductivity_s_m:dielectric.kappa_s_m,
+        });
     }
-    mapping.push(layer_source);
-    properties.push(Region::Dielectric {
-        start_mm:snap(&settings.mesh_mm, [0.,0.,low])?, stop_mm:snap(&settings.mesh_mm, [size[0],size[1],high])?,
-        epsilon_r:dielectric.epsilon_r, conductivity_s_m:dielectric.kappa_s_m,
-    });
     let [first, second] = items(&document["ports"])? else
     {
         return Err(Error::Unsupported("저장 PCB에는 수직 집중 포트 두 개가 필요합니다."));
@@ -214,6 +227,27 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         properties, ports:[a,b], frequency_hz:settings.frequency_hz, gaussian_hz:settings.gaussian_hz,
         timesteps:settings.timesteps, end_criterion:settings.end_criterion,
     }, mapping))
+}
+
+/// @brief 저장 적층의 실제 하단과 상단을 구한다.
+fn layer_bounds(document: &Value, layer: &Value) -> Result<[f64; 2]>
+{
+    let low = length(document, &layer["z_min"])?;
+    let high = low + length(document, &layer["thickness"])?;
+    if !high.is_finite() || high <= low
+    {
+        return Err(Error::Geometry("적층 두께는 유한한 양수여야 합니다."));
+    }
+    Ok([low, high])
+}
+
+fn substrate(document: &Value, layer: &Value, band: [f64; 2]) -> Result<Substrate>
+{
+    let material_id = uuid(&layer["material_id"]).map_err(|_| Error::MaterialUnknown("저장 적층에 유전체 재료를 지정하십시오."))?;
+    let material = items(&document["materials"])?.iter().find(|row| row["id"] == json!(material_id))
+        .ok_or(Error::MaterialUnknown("적층에 연결된 유전체 재료가 필요합니다."))?;
+    Ok(Substrate {layer_id:uuid(&layer["id"])?, material_id, bounds_mm:layer_bounds(document, layer)?,
+        dielectric:dielectric_model(document, material, band)?})
 }
 
 /// @brief 해석 대역 중앙의 등가 상수 전도도를 저장 손실 모델에서 계산한다.
