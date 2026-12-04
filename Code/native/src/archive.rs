@@ -297,21 +297,33 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid) -> Result<E
 {
     let forward = &command["command"];
     let inverse = &command["inverse_command"];
-    let mut ids = BTreeSet::new();
-    for operation in [forward, inverse]
+    let changed_ids = if forward["type"] == "pcb_stackup.apply" || inverse["type"] == "pcb_stackup.apply"
     {
-        if operation["type"].as_str().is_some_and(|name| name.starts_with("metadata."))
+        if forward["type"] != inverse["type"]
         {
-            ids.insert(project_id);
+            return Err(Error::Integrity("PCB 적층 명령과 역명령의 유형이 다릅니다."));
         }
-        edit_ids(&operation["payload"], &mut ids);
+        crate::pcb_selection::selection_changed_ids(project_id, &inverse["payload"], &forward["payload"])?
     }
+    else
+    {
+        let mut ids = BTreeSet::new();
+        for operation in [forward, inverse]
+        {
+            if operation["type"].as_str().is_some_and(|name| name.starts_with("metadata."))
+            {
+                ids.insert(project_id);
+            }
+            edit_ids(&operation["payload"], &mut ids);
+        }
+        ids.into_iter().collect()
+    };
     Ok(Edit {
         before:serde_json::from_value(command["old_revision"].clone())?,
         after:serde_json::from_value(command["new_revision"].clone())?,
         command_id:Some(command_id),
         target:EditTarget::Archive {
-            changed_ids: ids.into_iter().collect(),
+            changed_ids,
             undo_invalidation: archived_invalidation(inverse),
             redo_invalidation: archived_invalidation(forward),
         },

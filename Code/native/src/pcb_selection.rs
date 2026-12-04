@@ -4,6 +4,8 @@ use crate::canonical::sha256;
 use crate::inspection::length_mm;
 use crate::{Error, Project, Result, canonical_bytes};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
 
 mod preview;
 mod materials;
@@ -14,6 +16,49 @@ const PROFILE: &str = "rfad.pcb-selection/0.1";
 const POOL: &str = "rfad.pcb-selection/0.2";
 const KEY: &str = "rfad.pcb-selection";
 const MAX_REPLY: usize = 384 * 1024;
+const COLLECTIONS: [&str; 3] = ["materials", "stackup", "ports"];
+
+/// @brief 저장 원본을 공개 PCB 적층 명령의 전체 값으로 투영한다.
+pub(crate) fn selection_payload(document: &Value) -> Value
+{
+    json!({"materials":document["materials"],"stackup":document["stackup"],"ports":document["ports"],
+        "selection":document["extensions"][KEY]})
+}
+
+pub(crate) fn replace_selection(document: &mut Value, selection: &Value) -> Result<()>
+{
+    let extensions = document["extensions"].as_object_mut().ok_or(Error::Schema("PCB 원본에 확장 객체가 필요합니다."))?;
+    if selection.is_null()
+    {
+        extensions.remove(KEY);
+    }
+    else
+    {
+        extensions.insert(KEY.to_owned(), selection.clone());
+    }
+    Ok(())
+}
+
+/// @brief PCB 적층 명령이 바꾼 개체와 출처 선택 주체를 공개 순서대로 수집한다.
+pub(crate) fn selection_changed_ids(project: Uuid, before: &Value, after: &Value) -> Result<Vec<Uuid>>
+{
+    let mut changed = Vec::new();
+    for collection in COLLECTIONS
+    {
+        let by_id = |payload: &Value| -> Result<BTreeMap<Uuid, Value>> {
+            list(&payload[collection])?.iter().map(|item| Ok((preview::uuid(&item["id"])?, item.clone()))).collect()
+        };
+        let before = by_id(before)?;
+        let after = by_id(after)?;
+        let ids: BTreeSet<_> = before.keys().chain(after.keys()).copied().collect();
+        changed.extend(ids.into_iter().filter(|id| before.get(id) != after.get(id)));
+    }
+    if before["selection"] != after["selection"]
+    {
+        changed.push(project);
+    }
+    Ok(changed)
+}
 
 impl Project
 {

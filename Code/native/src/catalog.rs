@@ -23,6 +23,7 @@ const ENTITIES: [Entity; 7] = [
 ];
 
 /// @brief 구성된 카탈로그 파일을 조회하며 실제 질의마다 읽기 전용 트랜잭션을 연다.
+#[derive(Clone)]
 pub struct Catalog
 {
     path: Option<PathBuf>,

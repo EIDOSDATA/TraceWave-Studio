@@ -28,6 +28,7 @@ const MAX_BATCH: usize = 16;
 const MAX_DEPTH: usize = 64;
 const SUPPORTED: &[(&str, &str)] = &[
     ("canvas.apply", "rfad.canvas/0.1"),
+    ("pcb.selection.apply", "rfad.pcb-selection/0.1"),
     ("project.redo", "rfad.editor/0.1"),
     ("project.undo", "rfad.editor/0.1"),
 ];
@@ -463,6 +464,18 @@ impl Session
         }
         let edit = match method
         {
+            "pcb.selection.apply" =>
+            {
+                if !fields(data, &["expected_revision", "selection_id", "specification", "command_id", "preview_hash"])
+                {
+                    return Err(Error::Schema("PCB 후보 적용에 검토 해시, 기준 개정과 명령이 필요합니다."));
+                }
+                let selection_id = identity(&data["selection_id"])?;
+                let preview_hash = data["preview_hash"].as_str().filter(|value| valid_digest(value))
+                    .ok_or(Error::Schema("PCB 후보의 검토 SHA-256이 필요합니다."))?;
+                PublicEdit::PcbSelection {input:json!({"expected_revision":data["expected_revision"],"selection_id":selection_id,
+                    "specification":data["specification"]}),preview_hash:preview_hash.to_owned(),catalog:self.catalog.clone()}
+            }
             "canvas.apply" =>
             {
                 if !fields(data, &["expected_revision", "command_id", "operation", "values"])
@@ -506,12 +519,18 @@ impl Session
             || json!(["revision", "geometry", "physics", "network", "metrics", "assessment", "exports"]),
             |scopes| json!(scopes),
         );
-        Ok(json!({
+        let mut response = json!({
             "project_id": receipt.project_id, "new_revision": receipt.new_revision,
             "revision_hash": receipt.revision_hash, "changed_ids": receipt.changed_ids,
             "invalidation_set": invalidation,
             "history": history,
-        }))
+        });
+        if method == "pcb.selection.apply"
+        {
+            response["selection_id"] = data["selection_id"].clone();
+            response["preview_hash"] = data["preview_hash"].clone();
+        }
+        Ok(response)
     }
 
     fn start_job(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>

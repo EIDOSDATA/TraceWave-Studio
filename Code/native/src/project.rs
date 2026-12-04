@@ -52,7 +52,16 @@ pub(crate) struct ReceiptRecord
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_action: Option<HistoryAction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_command: Option<NativeCommand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     public: Option<PublicRecord>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum NativeCommand
+{
+    PcbSelection,
 }
 
 /// @brief 취소·다시 실행이 참조한 명령을 보존한다.
@@ -95,6 +104,7 @@ struct PendingEdit
     changed_ids: Vec<Uuid>,
     invalidation_set: Option<Vec<String>>,
     history_action: Option<HistoryAction>,
+    native_command: Option<NativeCommand>,
     public_expires_at: Option<i64>,
 }
 
@@ -102,6 +112,7 @@ pub(crate) enum PublicEdit
 {
     Move { geometry_id: Uuid, dx_mm: f64, dy_mm: f64 },
     History(Direction),
+    PcbSelection { input: Value, preview_hash: String, catalog: crate::Catalog },
 }
 
 pub(crate) struct PublicRequest
@@ -387,6 +398,7 @@ impl Project
             changed_ids: vec![request.geometry_id],
             invalidation_set: None,
             history_action: None,
+            native_command: None,
             public_expires_at: expires,
         }, history)
     }
@@ -507,6 +519,7 @@ impl Project
             history_action: Some(HistoryAction {
                 direction, target_revision:edit.after, target_command:edit.command_id,
             }),
+            native_command: None,
             public_expires_at: expires,
         }, history)
     }
@@ -572,6 +585,7 @@ impl Project
             command_id: edit.command_id,
             receipt: receipt.clone(),
             history_action: edit.history_action,
+            native_command: edit.native_command,
             public,
         });
         state.history = Some(history);
@@ -646,8 +660,44 @@ impl Project
                 let command = HistoryRequest { request_key: key, command_id: request.command, expected_revision: request.expected };
                 self.history_with_receipt(&command, direction, request.digest, expires)?
             }
+            PublicEdit::PcbSelection {input, preview_hash, catalog} => self.apply_pcb_selection(PendingEdit {
+                request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:Some(NativeCommand::PcbSelection),
+                public_expires_at:expires,
+            }, request.expected, &input, &preview_hash, &catalog)?,
         };
         Ok((receipt, self.history_status()))
+    }
+
+    /// @brief 적용 전 검토와 출처를 다시 확인하고 기존 편집 기록자로 원자적으로 게시한다.
+    fn apply_pcb_selection(&mut self, mut edit: PendingEdit, expected: Uuid, input: &Value, preview_hash: &str,
+        catalog: &crate::Catalog) -> Result<MoveReceipt>
+    {
+        if let Some(receipt) = self.replay_or_check(edit.request_key, edit.command_id, expected, &edit.request_hash)?
+        {
+            return Ok(receipt);
+        }
+        let before = self.read_revision(expected)?;
+        if before["schema_version"] != "rfad.project/0.6"
+        {
+            return Err(Error::Version("현재 형식의 개정에서 PCB 후보를 적용할 수 있습니다."));
+        }
+        let prepared = self.prepare_pcb_selection(input, catalog)?;
+        if prepared.preview["preview_hash"] != preview_hash
+        {
+            return Err(Error::Conflict("검토한 PCB 미리보기와 적용 조건이 다릅니다."));
+        }
+        if prepared.preview["can_apply"] != true
+        {
+            return Err(Error::Schema("PCB 후보에 적용을 차단하는 검토 사항이 있습니다."));
+        }
+        use crate::pcb_selection::{selection_changed_ids, selection_payload};
+        edit.changed_ids = selection_changed_ids(self.id(), &selection_payload(&before), &selection_payload(&prepared.document))?;
+        let mut history = self.edit_history().clone();
+        history.record(Edit {before:expected,after:edit.revision_id,command_id:Some(edit.command_id),target:EditTarget::Archive {
+            changed_ids:edit.changed_ids.clone(),undo_invalidation:Vec::new(),redo_invalidation:Vec::new(),
+        }});
+        self.commit_edit(prepared.document, edit, history)
     }
 
     fn check_epoch(&self, id: Uuid, now: i64) -> Result<()>

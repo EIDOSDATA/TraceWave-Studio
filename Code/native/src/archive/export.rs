@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::history::Direction;
-use crate::project::{ReceiptRecord, editable_archive_hash};
+use crate::pcb_selection::selection_payload;
+use crate::project::{NativeCommand, ReceiptRecord, editable_archive_hash};
 use std::io::ErrorKind;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -364,7 +365,7 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
             let (redo, undo) = match commands.get(&target)
             {
                 Some(source) => (source["command"].clone(), source["inverse_command"].clone()),
-                None => geometry_commands(project, parents, native.get(&target)
+                None => native_commands(project, parents, native.get(&target)
                     .ok_or(Error::Integrity("취소 또는 다시 실행의 원 개정이 없습니다."))?)?,
             };
             let (name, forward, inverse) = match action.direction
@@ -376,7 +377,7 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
         }
         else
         {
-            match geometry_commands(project, parents, record)
+            match native_commands(project, parents, record)
             {
                 Ok((forward, inverse)) => (forward, inverse, None),
                 Err(Error::Unsupported(_)) => recover_archived_action(project, before, after, commands, &archived_ids)?,
@@ -417,9 +418,27 @@ fn edit_parent(parents: &BTreeMap<Uuid, Vec<Uuid>>, id: Uuid) -> Result<Uuid>
     }).ok_or(Error::Integrity("보존할 편집 개정의 기준 원본이 없습니다."))
 }
 
-fn geometry_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, record: &ReceiptRecord)
+fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, record: &ReceiptRecord)
     -> Result<(Value, Value)>
 {
+    if matches!(record.native_command, Some(NativeCommand::PcbSelection))
+    {
+        let new = record.receipt.new_revision;
+        let mut before = project.read_revision(edit_parent(parents, new)?)?;
+        let after = project.read_revision(new)?;
+        let inverse = selection_payload(&before);
+        let forward = selection_payload(&after);
+        for collection in ["materials", "stackup", "ports"]
+        {
+            before[collection] = after[collection].clone();
+        }
+        crate::pcb_selection::replace_selection(&mut before, &forward["selection"])?;
+        if editable_archive_hash(&before)? != editable_archive_hash(&after)?
+        {
+            return Err(Error::Integrity("PCB 적층 선택과 무관한 변경이 보존 원본에 있습니다."));
+        }
+        return Ok((json!({"type":"pcb_stackup.apply","payload":forward}), json!({"type":"pcb_stackup.apply","payload":inverse})));
+    }
     let [geometry] = record.receipt.changed_ids.as_slice() else
     {
         return Err(Error::Unsupported("이 편집 영수증에서 원래 작업을 확인할 수 없습니다."));

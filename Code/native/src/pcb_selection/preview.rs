@@ -1,6 +1,6 @@
 //! @brief 명시한 적층과 재료를 프로젝트 개정에 고정해 채택 미리보기를 생성한다.
 
-use super::{Error, KEY, PROFILE, Project, Result, Value, bounded, canonical_bytes, json, layer_view, list, sha256};
+use super::{COLLECTIONS, Error, PROFILE, Project, Result, Value, bounded, canonical_bytes, json, layer_view, list, replace_selection, selection_payload, sha256};
 use super::{evidence, layers, materials};
 use crate::catalog::Catalog;
 use crate::canonical::catalog_bytes;
@@ -8,13 +8,24 @@ use crate::canonical_hash;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-const COLLECTIONS: [&str; 3] = ["materials", "stackup", "ports"];
 const MAX_DOCUMENT: usize = 24 * 1024 * 1024;
+
+pub(crate) struct PreparedSelection
+{
+    pub preview: Value,
+    pub document: Value,
+}
 
 impl Project
 {
     /// @brief 현재 PCB 개정의 명시적 재료와 적층 후보를 조회 전용으로 작성한다.
     pub(crate) fn pcb_selection_preview(&self, input: &Value, catalog: &Catalog) -> Result<Value>
+    {
+        Ok(self.prepare_pcb_selection(input, catalog)?.preview)
+    }
+
+    /// @brief 미리보기와 원자 적용이 같은 후보와 해시를 사용하게 한다.
+    pub(crate) fn prepare_pcb_selection(&self, input: &Value, catalog: &Catalog) -> Result<PreparedSelection>
     {
         strict(input, &["expected_revision", "selection_id", "specification"], &[])?;
         let revision = uuid(&input["expected_revision"])?;
@@ -73,9 +84,8 @@ impl Project
         let current = json!({"schema":PROFILE,"id":selection_id,"catalog":selected_catalog,"evidence":sources,
             "decisions":selected.decisions,"applied_state_sha256":sha256(&state_bytes),"notes":notes});
         let (selection, retained) = evidence::retain(&document, &editable, current)?;
-        candidate["extensions"][KEY] = selection.clone();
-        let mut payload = editable.clone();
-        payload["selection"] = selection;
+        replace_selection(&mut candidate, &selection)?;
+        let payload = selection_payload(&candidate);
         let preview_hash = canonical_hash(&json!({"project_id":self.id(),"expected_revision":revision,"selection_id":selection_id,
             "specification":spec,"payload":payload}))?;
         let size = canonical_bytes(&candidate)?.len();
@@ -96,12 +106,13 @@ impl Project
         };
         let layer_rows = layers.iter().map(|layer| layer_view(&candidate, layer)).collect::<Result<Vec<_>>>()?;
         let total = total_thickness_mm(&layers);
-        bounded(json!({"profile":PROFILE,"project_id":self.id(),"expected_revision":revision,"selection_id":selection_id,
+        let preview = bounded(json!({"profile":PROFILE,"project_id":self.id(),"expected_revision":revision,"selection_id":selection_id,
             "preview_hash":preview_hash,"can_apply":!selected.issues.iter().any(|issue| issue["severity"]=="blocker"),"readiness":"not_assessed",
             "candidate":editable,"candidate_layers":layer_rows,"changes":changes(&document,&candidate)?,"source_draft":null,
             "catalog":selected_catalog,"decisions":selected.decisions,"evidence_ids":sources.iter().map(|row| &row["id"]).collect::<Vec<_>>(),
             "retained_selections":retained,"issues":selected.issues,"input_checks":input_checks,
-            "size":{"document_bytes":size,"document_limit_bytes":MAX_DOCUMENT},"modeled_total_thickness_mm":total}))
+            "size":{"document_bytes":size,"document_limit_bytes":MAX_DOCUMENT},"modeled_total_thickness_mm":total}))?;
+        Ok(PreparedSelection {preview,document:candidate})
     }
 }
 
