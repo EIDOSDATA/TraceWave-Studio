@@ -3,6 +3,7 @@
 use super::*;
 use super::network_page::{ComplexComparison, NetworkPage};
 use super::result_conditions::{ComparisonSource, condition_differences};
+use super::result_radiation::{Options as RadiationOptions, PinnedRadiation};
 
 struct ResultSource
 {
@@ -68,11 +69,28 @@ impl Project
             "numerical_details":{"formal_convergence":"not_established","solver_assessment":null,"termination":null,
                 "candidate_state":null,"candidate_outcome":null,"status":if recorded {"not_recorded"} else {"not_assessed"},
                 "reason":"봉인된 표본입니다. 물리 정확도와 격자 독립 수렴은 별도 검증이 필요합니다."},
-            "available_views":{"network":true,"smith":table.is_s(),"metrics":metrics_available,"radiation":false,"field":field_available},
-            "radiation_targets":[],"available_exports":[],"source_refs":result.dataset["source_refs"],
+            "available_views":{"network":true,"smith":table.is_s(),"metrics":metrics_available,"radiation":metrics_available,"field":field_available},
+            "radiation_targets":if metrics_available {super::result_radiation::targets(&result.document)} else {vec![]},
+            "available_exports":[],"source_refs":result.dataset["source_refs"],
             "view_reasons":{"physics":"계산 또는 가져온 자료의 표시이며 독립 물리 검증은 별도입니다."},
             "historical_assessments":result.assessments,"calculated_ordinal":null,"selection_values":[],
         }))
+    }
+
+    /// @brief 원래 계산 스냅샷에서 편파, 표본 및 선택한 관측 목표를 읽는다.
+    pub(crate) fn read_pinned_radiation(&self, source: &Value, pin: &Value, request: &Value) -> Result<Value>
+    {
+        let options = RadiationOptions::read(request)?;
+        let result = self.pinned_source(source,pin)?;
+        if source["kind"] != "solver"
+        {
+            return Err(Error::Unsupported("이 자료에는 같은 계산의 방사 전계가 없습니다."));
+        }
+        let id = serde_json::from_value(source["artifact_id"].clone())?;
+        let evidence = self.solver_radiation_evidence(id)?;
+        let selection = PinnedRadiation {source,pin,snapshot:&result.record["snapshot"],document:&result.document,states:result.states(),
+            network:&result.dataset,observations:evidence.observations,reference:evidence.reference,recording:evidence.recording};
+        bounded_result(super::result_radiation::page(selection,options,request.get("target_id"))?)
     }
 
     /// @brief 원본과 고정 식별자를 확인한 다음 기록된 주파수의 전력·효율 표시를 반환한다.

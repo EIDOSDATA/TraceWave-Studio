@@ -4583,6 +4583,8 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "hdf5-pure",
+ "num-rational",
+ "num-traits",
  "rusqlite",
  "ryu",
  "serde",

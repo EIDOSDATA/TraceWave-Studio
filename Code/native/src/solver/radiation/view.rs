@@ -31,7 +31,7 @@ pub(crate) struct RadiationFrame
     pub power_norm: Vec<f64>,
     pub normalized: Vec<f64>,
     pub metrics: Value,
-    electric: [Vec<Complex>; 2],
+    pub electric: [Vec<Complex>; 2],
 }
 
 struct RadiationGrid

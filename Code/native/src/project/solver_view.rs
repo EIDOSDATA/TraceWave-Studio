@@ -23,6 +23,13 @@ struct RadiationSource<'a>
     resistance: f64,
 }
 
+pub(super) struct RadiationEvidence
+{
+    pub observations: RadiationObservations,
+    pub reference: Value,
+    pub recording: Value,
+}
+
 impl Project
 {
     /// @brief 가장 최근에 게시를 확정한 해석의 공개 응답이다.
@@ -123,9 +130,15 @@ impl Project
         {
             return Ok(None);
         }
+        let evidence = self.solver_radiation_evidence(id)?;
+        Ok(Some((evidence.observations,evidence.reference)))
+    }
+
+    pub(super) fn solver_radiation_evidence(&self, id: Uuid) -> Result<RadiationEvidence>
+    {
         let source = self.radiation_source(id)?;
         let observations = radiation_observations(&source.recording,source.hdf,[&source.waveforms[0],&source.waveforms[1]],source.resistance)?;
-        Ok(Some((observations,source.reference)))
+        Ok(RadiationEvidence {observations,reference:source.reference,recording:source.recording})
     }
 
     /// @brief 첫 여기의 봉인한 내부 필드와 요청 당시의 급전 근거를 조회하고 필요한 면을 적분한다.
