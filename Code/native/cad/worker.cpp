@@ -97,6 +97,20 @@ void require(bool condition, const char* message)
     }
 }
 
+class ContactError : public std::runtime_error
+{
+public:
+    using std::runtime_error::runtime_error;
+};
+
+void require_contact(bool condition, const char* message)
+{
+    if (!condition)
+    {
+        throw ContactError(message);
+    }
+}
+
 std::string identity(const Json& value)
 {
     const auto id = value.get<std::string>();
@@ -295,13 +309,13 @@ void require_internal(const Json& board, const gp_Pnt& center, double radius)
         && center.Y() + margin <= positive(board.at("height_mm")), "절삭 경계가 사각형 기판을 벗어났습니다.");
 }
 
-TopoDS_Shape cutout_tool(const Json& board, const Json& shape, double bottom, double height)
+TopoDS_Shape cutout_tool(const Json& board, const Json& shape, double bottom, double height, double offset = 0.)
 {
     const auto kind = shape.at("kind").get<std::string>();
     if (kind == "circle")
     {
         const auto center = point(shape.at("center_mm"), bottom);
-        const double radius = positive(shape.at("diameter_mm")) * .5;
+        const double radius = positive(shape.at("diameter_mm")) * .5 + offset;
         require_internal(board, center, radius);
         return cylinder(center, radius, height);
     }
@@ -310,14 +324,14 @@ TopoDS_Shape cutout_tool(const Json& board, const Json& shape, double bottom, do
         const auto center = point(shape.at("center_mm"), bottom);
         const double width = positive(shape.at("finished_width_mm"));
         const double half_span = (positive(shape.at("finished_length_mm")) - width) * .5;
-        require(half_span >= MinimumSize, "캡슐 절삭의 완성 길이는 폭보다 커야 합니다.");
+        require(2. * half_span >= MinimumSize, "캡슐 절삭의 완성 길이는 폭보다 커야 합니다.");
         const double angle = std::remainder(number(shape.at("rotation_deg")), 360.) * Pi / 180.;
-        const gp_Vec offset(std::cos(angle) * half_span, std::sin(angle) * half_span, 0.);
-        const auto start = center.Translated(-offset);
-        const auto stop = center.Translated(offset);
-        require_internal(board, start, width * .5);
-        require_internal(board, stop, width * .5);
-        return line_shape({{"start_mm",{start.X(),start.Y()}},{"end_mm",{stop.X(),stop.Y()}},{"width_mm",width}},
+        const gp_Vec delta(std::cos(angle) * half_span, std::sin(angle) * half_span, 0.);
+        const auto start = center.Translated(-delta);
+        const auto stop = center.Translated(delta);
+        require_internal(board, start, width * .5 + offset);
+        require_internal(board, stop, width * .5 + offset);
+        return line_shape({{"start_mm",{start.X(),start.Y()}},{"end_mm",{stop.X(),stop.Y()}},{"width_mm",width + 2. * offset}},
             bottom, height);
     }
     const auto& outer = shape.at("outer_mm");
@@ -335,15 +349,66 @@ TopoDS_Shape cutout_tool(const Json& board, const Json& shape, double bottom, do
     return prism(edges, height);
 }
 
+/**
+ * @brief 독립 도금 원형 홀과 슬롯이 양단 패드의 실제 도금 여유를 만족하는지 확인한다.
+ */
+std::string plated_connections(const Json& opening, const Json& input, double offset, double upper,
+    const std::vector<Body>& bodies, std::vector<ViaContact>& connections)
+{
+    const auto& layers = input.at("layers");
+    const auto conductor = [](const Json& layer) { return layer.at("role") == "conductor"; };
+    const auto first = std::find_if(layers.begin(), layers.end(), conductor);
+    const auto last = std::find_if(layers.rbegin(), layers.rend(), conductor);
+    require_contact(first != layers.end() && last != layers.rend() && first->at("id") != last->at("id"),
+        "도금 제조 홀에 서로 다른 양단 도체층이 필요합니다.");
+    const auto bottom = identity(first->at("id"));
+    const auto top = identity(last->at("id"));
+    require_contact(std::abs(number(first->at("z_min_mm")) - number(layers.front().at("z_min_mm"))) <= Tolerance
+        && std::abs(number(last->at("z_min_mm")) + positive(last->at("thickness_mm")) - upper) <= Tolerance,
+        "도금 제조 홀의 두 도체층은 기본 적층의 양 끝이어야 합니다.");
+    const auto declared = opening.at("material_ref");
+    const auto material = declared.is_null() ? first->at("material_id") : declared;
+    const auto id = identity(opening.at("id"));
+    const auto& pads = opening.at("pad_ids");
+    require_contact(pads.is_array() && pads.size() >= 2 && pads.size() <= 8 && !opening.at("net_id").is_null(),
+        "도금 제조 홀의 네트와 패드 참조가 필요합니다.");
+    std::unordered_set<std::string> pad_ids;
+    std::unordered_set<std::string> pad_layers;
+    const auto& shapes = input.at("shapes");
+    for (const auto& entry : pads)
+    {
+        const auto key = identity(entry);
+        const auto pad = std::find_if(shapes.begin(), shapes.end(), [&](const Json& row) { return row.at("id") == key; });
+        require_contact(pad_ids.insert(key).second && pad != shapes.end() && pad->at("kind") == "pad"
+            && pad->at("net_id") == opening.at("net_id"), "도금 제조 홀에 같은 네트의 실제 출력 패드가 필요합니다.");
+        const auto id_layer = identity(pad->at("layer_id"));
+        const auto layer = std::find_if(layers.begin(), layers.end(), [&](const Json& row) { return row.at("id") == id_layer; });
+        require_contact(layer != layers.end(), "도금 제조 홀이 참조한 패드의 층이 없습니다.");
+        const auto pad_material = pad->at("material_ref");
+        require_contact((pad_material.is_null() ? layer->at("material_id") : pad_material) == material,
+            "도금 제조 홀과 패드의 재료 참조가 다릅니다.");
+        const auto coverage = cutout_tool(input.at("board"), opening.at("shape"), number(layer->at("z_min_mm")),
+            positive(layer->at("thickness_mm")), offset + MinimumSize);
+        require_contact(volume(subtract(coverage, find_body(bodies, key).shape)) <= 1e-18,
+            "도금 제조 홀의 패드에 양의 접촉 여유가 없습니다.");
+        pad_layers.insert(id_layer);
+        connections.push_back({id, key});
+    }
+    require_contact(pad_layers.contains(bottom) && pad_layers.contains(top), "도금 제조 홀의 양단 패드가 필요합니다.");
+    return bottom;
+}
+
 /** @brief 기본 적층의 실제 유전체와 동박에서 관통 공구의 교집합만 제거한다. */
-void apply_openings(const Json& cuts, const Json& board, const Json& layers, double top,
-    std::vector<Body>& bodies, std::vector<TopoDS_Shape>& tools, std::unordered_set<std::string>& ids)
+void apply_openings(const Json& cuts, const Json& input, double top, std::vector<Body>& bodies,
+    std::vector<TopoDS_Shape>& tools, std::unordered_set<std::string>& ids, std::vector<ViaContact>& connections)
 {
     require(cuts.is_array(), "기판 절삭과 제조 홀은 배열이어야 합니다.");
     if (cuts.empty())
     {
         return;
     }
+    const auto& board = input.at("board");
+    const auto& layers = input.at("layers");
     std::map<std::string, double> dielectric_heights;
     for (const auto& layer : layers)
     {
@@ -360,7 +425,10 @@ void apply_openings(const Json& cuts, const Json& board, const Json& layers, dou
     {
         const auto id = identity(cut.at("id"));
         require(id != board_id && ids.insert(id).second, "절삭 원본 식별자가 중복되었습니다.");
-        const auto tool = cutout_tool(board, cut.at("shape"), bottom, height);
+        const bool plated = cut.value("plating", "") == "plated";
+        const double offset = plated ? positive(cut.at("plating_thickness_mm")) : 0.;
+        const auto& shape = cut.at("shape");
+        const auto tool = cutout_tool(board, shape, bottom, height, offset);
         const double area = volume(tool) / height;
         require(BRepCheck_Analyzer(tool).IsValid() && area > 1e-12, "절삭 공구 공차 또는 위상이 유효하지 않습니다.");
         for (const auto& previous : tools)
@@ -368,6 +436,20 @@ void apply_openings(const Json& cuts, const Json& board, const Json& layers, dou
             require(distance(previous, tool) > Tolerance, "절삭 또는 비아 공구가 겹칩니다.");
         }
         tools.push_back(tool);
+        std::string anchor;
+        TopoDS_Shape barrel;
+        if (plated)
+        {
+            anchor = plated_connections(cut, input, offset, top, bodies, connections);
+            const double lower = number(layers.front().at("z_min_mm"));
+            const double span = top - lower;
+            const auto outer = cutout_tool(board, shape, lower, span, offset);
+            const auto inner = cutout_tool(board, shape, lower, span);
+            const double expected = volume(outer) - volume(inner);
+            barrel = subtract(outer, inner);
+            require(expected > 1e-18 && std::abs(volume(barrel) - expected) <= expected * 1e-7
+                && BRepCheck_Analyzer(barrel).IsValid(), "제조 홀 도금 배럴의 위상 또는 부피가 다릅니다.");
+        }
         for (auto& body : bodies)
         {
             double expected = 0.;
@@ -377,7 +459,7 @@ void apply_openings(const Json& cuts, const Json& board, const Json& layers, dou
             }
             else
             {
-                if (distance(body.shape,tool) > Tolerance)
+                if (distance(body.shape, tool) > Tolerance)
                 {
                     continue;
                 }
@@ -399,6 +481,10 @@ void apply_openings(const Json& cuts, const Json& board, const Json& layers, dou
             body.shape = std::move(result);
             body.sources.push_back(id);
             std::sort(body.sources.begin(), body.sources.end());
+        }
+        if (plated)
+        {
+            bodies.push_back({id, anchor, "conductor", {id}, barrel});
         }
     }
 }
@@ -428,8 +514,9 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
         "기판 절삭과 제조 홀 목록이 유효하지 않습니다.");
     for (const auto& hole : holes)
     {
-        require(hole.at("plating") == "unplated" && (hole.at("shape").at("kind") == "circle"
-            || hole.at("shape").at("kind") == "capsule"), "비도금 관통 원형 홀과 직선 슬롯을 지원합니다.");
+        require((hole.at("plating") == "unplated" || hole.at("plating") == "plated")
+            && (hole.at("shape").at("kind") == "circle" || hole.at("shape").at("kind") == "capsule"),
+            "도금 상태를 지정한 관통 원형 홀과 직선 슬롯을 지원합니다.");
         openings.push_back(hole);
     }
     const auto& layers = input.at("layers");
@@ -585,12 +672,12 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
         }
         bodies.push_back({id, start, "conductor", {id}, barrel});
     }
+    apply_openings(openings, input, last_top, bodies, drill_shapes, body_ids, connections);
     for (const auto& contact : connections)
     {
-        require(distance(find_body(bodies, contact.barrel).shape, find_body(bodies, contact.pad).shape) <= Tolerance,
-            "절삭 뒤 비아와 패드가 접촉하지 않습니다.");
+        require_contact(distance(find_body(bodies, contact.barrel).shape, find_body(bodies, contact.pad).shape) <= Tolerance,
+            "절삭 뒤 도금 배럴과 패드가 접촉하지 않습니다.");
     }
-    apply_openings(openings, board, layers, last_top, bodies, drill_shapes, body_ids);
     require(!bodies.empty() && bodies.size() <= 256, "출력 CAD 몸체 수가 유효하지 않습니다.");
     return bodies;
 }
@@ -938,6 +1025,10 @@ int run(int argc, Char* argv[])
         }
         require(argc == 3, "사용법 tracewave-cad-worker [assemble|verify] <요청 JSON> <빈 출력 폴더>");
         return execute(fs::path(argv[1]), fs::path(argv[2]));
+    }
+    catch (const ContactError& error)
+    {
+        std::cerr << "E_CONNECTIVITY " << error.what() << '\n';
     }
     catch (const Standard_Failure& error)
     {

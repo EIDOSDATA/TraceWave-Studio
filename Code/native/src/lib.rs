@@ -42,6 +42,8 @@ pub enum Error
     Unit(&'static str),
     #[error("E_GEOMETRY {0}")]
     Geometry(&'static str),
+    #[error("E_CONNECTIVITY {0}")]
+    Connectivity(&'static str),
     #[error("E_SOLVER {0}")]
     Solver(&'static str),
     #[error("E_MISSING_ARTIFACT {0}")]

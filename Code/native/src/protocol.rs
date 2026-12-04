@@ -1588,6 +1588,7 @@ fn domain_fault(id: Value, error: Error) -> Value
         Error::Unsupported(_) => (1008, "E_UNSUPPORTED"),
         Error::Unit(_) => (1009, "E_UNIT"),
         Error::Geometry(_) => (1012, "E_GEOMETRY"),
+        Error::Connectivity(_) => (1013, "E_CONNECTIVITY"),
         Error::Solver(_) => (1017, "E_SOLVER"),
         Error::MissingArtifact(_) => (1018, "E_MISSING_ARTIFACT"),
         Error::NotFound(_) => (1019, "E_NOT_FOUND"),

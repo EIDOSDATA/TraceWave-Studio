@@ -400,15 +400,17 @@ struct CadProcess
 {
     child: WorkerProcess,
     started: Instant,
+    stderr: PathBuf,
 }
 
 impl CadProcess
 {
     fn start(executable: &Path, arguments: &[&str], input: &Path, output: &Path, root: &Path) -> Result<Self>
     {
+        let stderr = root.join("stderr.log");
         let child = WorkerProcess::spawn(Command::new(executable).args(arguments).arg(input).arg(output).current_dir(root)
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(File::create(root.join("stderr.log"))?))?;
-        Ok(Self {child, started:Instant::now()})
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(File::create(&stderr)?))?;
+        Ok(Self {child, started:Instant::now(),stderr})
     }
 
     fn ready(&mut self) -> Result<bool>
@@ -416,6 +418,8 @@ impl CadProcess
         match self.child.try_wait()?
         {
             Some(status) if status.success() => Ok(true),
+            Some(_) if read_limited(&self.stderr,1024 * 1024).is_ok_and(|bytes| bytes.starts_with(b"E_CONNECTIVITY ")) =>
+                Err(Error::Connectivity("OCCT가 제조 도금 홀의 패드와 도금 접촉을 검증하지 못했습니다.")),
             Some(_) => Err(Error::Geometry("OCCT 작업자가 형상 생성에 실패했습니다.")),
             None if self.started.elapsed() < CAD_LIMIT => Ok(false),
             None =>
@@ -529,6 +533,14 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Val
         shapes.push(entity);
         maps.push(json!({"id":id,"layer_id":layer,"role":"conductor","source_entity_ids":[id]}));
     }
+    if holes.iter().any(|hole| hole["plating"] == "plated")
+    {
+        let layer = layers.iter().find(|layer| layer["role"] == "conductor").ok_or(Error::Connectivity("관통 도금 홀의 양단 도체층이 필요합니다."))?;
+        for hole in holes.iter().filter(|hole| hole["plating"] == "plated")
+        {
+            maps.push(json!({"id":hole["id"],"layer_id":layer["id"],"role":"conductor","source_entity_ids":[hole["id"]]}));
+        }
+    }
     let mut input = json!({
         "schema":"rfad.cad-input/0.1","profile":CAD_PROFILE,"unit":"mm","angle_unit":"deg","tolerance_mm":1e-6,
         "project_id":snapshot["project_id"],"revision_id":snapshot["revision_id"],"source_hash":snapshot["content_hash"],
@@ -602,25 +614,54 @@ fn project_openings(source: &Value, features: Option<&Value>, frame: &Value, hol
         let mut feature = json!({"id":cut["id"],"shape":geometry});
         if holes
         {
-            let plating = &cut["plating"];
-            if cut["span"]["kind"] != "through_base_stackup" || plating["state"] != "unplated"
-                || !plating["material_ref"].is_null() || !plating["net_id"].is_null()
-                || plating["pad_ids"].as_array().is_none_or(|pads| !pads.is_empty())
-                || length_mm(source,&plating["thickness"])?.is_some()
-            {
-                return Err(Error::Unsupported("기본 적층을 관통하는 명시 비도금 제조 홀을 지원합니다."));
-            }
-            let tool = length_mm(source,&cut["tool_diameter"])?;
-            if tool.is_some_and(|value| value <= 0.0)
-            {
-                return Err(Error::Geometry("실제 공구 지름은 양수여야 합니다."));
-            }
-            feature["tool_diameter_mm"] = json!(tool);
-            feature["plating"] = json!("unplated");
+            project_plating(source,cut,&mut feature)?;
         }
         projected.push(feature);
     }
     Ok(projected)
+}
+
+fn project_plating(source: &Value, hole: &Value, feature: &mut Value) -> Result<()>
+{
+    let plating = &hole["plating"];
+    if hole["span"]["kind"] != "through_base_stackup"
+        || !matches!(plating["state"].as_str(),Some("unplated" | "plated"))
+    {
+        return Err(Error::Unsupported("기본 적층을 관통하고 도금 상태를 지정한 제조 홀을 지원합니다."));
+    }
+    let tool = length_mm(source,&hole["tool_diameter"])?;
+    if tool.is_some_and(|value| value <= 0.0)
+    {
+        return Err(Error::Geometry("실제 공구 지름은 양수여야 합니다."));
+    }
+    let pads = plating["pad_ids"].as_array().ok_or(Error::Schema("도금 홀의 패드 목록이 필요합니다."))?;
+    let thickness = length_mm(source,&plating["thickness"])?;
+    if plating["state"] == "plated"
+    {
+        if !(2..=8).contains(&pads.len()) || plating["net_id"].as_str().is_none()
+        {
+            return Err(Error::Connectivity("도금 홀에 명시한 네트와 양단 패드가 필요합니다."));
+        }
+        let wall = thickness.filter(|value| *value > 0.0).ok_or(Error::Geometry("양의 도금 두께가 필요합니다."))?;
+        let shape = &feature["shape"];
+        let width = shape["diameter_mm"].as_f64().or_else(|| shape["finished_width_mm"].as_f64())
+            .ok_or(Error::Geometry("도금 홀의 원형 또는 슬롯 완성 폭이 필요합니다."))?;
+        if tool.is_some_and(|value| (value-width-2.0*wall).abs() > 1e-6)
+        {
+            return Err(Error::Unsupported("실제 공구 지름이 완성 폭과 명시한 도금 두께에 맞지 않습니다."));
+        }
+        feature["plating_thickness_mm"] = json!(wall);
+        feature["pad_ids"] = plating["pad_ids"].clone();
+        feature["net_id"] = plating["net_id"].clone();
+        feature["material_ref"] = plating["material_ref"].clone();
+    }
+    else if !pads.is_empty() || !plating["material_ref"].is_null() || !plating["net_id"].is_null() || thickness.is_some()
+    {
+        return Err(Error::Schema("비도금 제조 홀에는 도금 또는 패드 연결을 지정할 수 없습니다."));
+    }
+    feature["tool_diameter_mm"] = json!(tool);
+    feature["plating"] = plating["state"].clone();
+    Ok(())
 }
 
 fn bind_drilled_sources(maps: &mut Value, mesh: &Value, drills: &[&Value]) -> Result<()>

@@ -519,6 +519,35 @@ fn native_occt_via_contacts()
     last["tool_hole_diameter"] = mm(0.9);
     let invalid = Project::create(&fixture.path().join("공구 범위 불일치"), &document).unwrap();
     assert!(matches!(invalid.build_cad(Path::new(&worker)), Err(Error::Geometry(_))));
+
+    document["geometry"].as_array_mut().unwrap().pop();
+    let hole = Uuid::from_u128(37);
+    document["pcb"] = serde_json::json!({"schema":"rfad.pcb/0.1","holes":[{
+        "id":hole,"frame_id":board_frame,"name":"독립 관통 도금 슬롯",
+        "shape":{"kind":"capsule","center":[mm(12.),mm(12.)],"finished_length":mm(0.8),"finished_width":mm(0.6),"rotation":angle},
+        "span":{"kind":"through_base_stackup"},"tool_diameter":mm(0.7),
+        "plating":{"state":"plated","thickness":mm(0.05),"material_ref":mat,"net_id":net,"pad_ids":pad_ids},
+        "origin":null,"source_refs":[],"surface_cut_ids":[],
+    }],"footprints":[],"artwork_layers":[],"apertures":[],"keepouts":[],"imports":[]});
+    let plated = Project::create(&fixture.path().join("양단 도금 슬롯 CAD"), &document).unwrap();
+    let manifest = plated.build_cad(Path::new(&worker)).unwrap();
+    let checked = read_json(&manifest.with_file_name("validation.json"));
+    let contacts = checked["via_contacts"].as_array().unwrap();
+    assert_eq!(contacts.len(),2);
+    for (index,contact) in contacts.iter().enumerate()
+    {
+        assert_eq!(contact["barrel"],serde_json::json!(hole));
+        assert_eq!(contact["pad"],serde_json::json!(pad_ids[index]));
+        assert!(contact["distance_mm"].as_f64().unwrap() <= 1e-6);
+    }
+    let barrel = checked["bodies"].as_array().unwrap().iter().find(|body| body["id"] == serde_json::json!(hole)).unwrap();
+    assert!((barrel["volume_mm3"].as_f64().unwrap() - expected - 0.2 * 0.1 * 1.07).abs() < 1e-8);
+    assert_eq!(plated.read_revision(plated.saved_revision()).unwrap(),document);
+    let pad = document["geometry"].as_array_mut().unwrap().iter_mut()
+        .find(|shape| shape["id"] == serde_json::json!(pad_ids[0])).unwrap();
+    pad["size"] = serde_json::json!([mm(0.3),mm(0.3)]);
+    let invalid = Project::create(&fixture.path().join("도금 슬롯 패드 여유 없음"), &document).unwrap();
+    assert!(matches!(invalid.build_cad(Path::new(&worker)), Err(Error::Connectivity(_))));
 }
 
 #[test]
