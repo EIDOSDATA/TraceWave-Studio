@@ -27,6 +27,7 @@ const FILE_METHODS: &[(&str, &str)] = &[
     ("snapshot.create", "API-005"),
 ];
 const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.search", "catalog.get"];
+const PCB_SELECTION_METHODS: &[&str] = &["pcb.selection.context", "pcb.selection.get"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -204,6 +205,14 @@ impl Session
                 Err(error) => domain_fault(id, error),
             };
         }
+        if PCB_SELECTION_METHODS.contains(&method)
+        {
+            return match self.pcb_selection_query(method, params)
+            {
+                Ok(result) => success(id, result),
+                Err(error) => domain_fault(id, error),
+            };
+        }
         if !is_mutation(method)
         {
             return fault(id, -32601, "Method not found", None);
@@ -244,6 +253,10 @@ impl Session
         for name in CATALOG_METHODS
         {
             methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":"rfad.catalog/0.1"}));
+        }
+        for name in PCB_SELECTION_METHODS
+        {
+            methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":"rfad.pcb-selection/0.1"}));
         }
         Ok(json!({
             "contract_version": VERSION, "service_version": env!("CARGO_PKG_VERSION"),
@@ -450,6 +463,27 @@ impl Session
         }
     }
 
+    fn pcb_selection_query(&self, method: &str, params: &Value) -> crate::Result<Value>
+    {
+        if !fields(params, &["contract_version", "context", "input"]) || !fields(&params["context"], &["project_id"])
+            || !empty(&params["input"]) || identity(&params["context"]["project_id"])? != self.project.id()
+        {
+            return Err(Error::Schema("PCB 채택 조회에는 프로젝트 ID와 빈 입력이 필요합니다."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 공개 API 버전입니다."));
+        }
+        if method == "pcb.selection.context"
+        {
+            self.project.pcb_selection_context()
+        }
+        else
+        {
+            self.project.pcb_selection()
+        }
+    }
+
     fn mcp(&mut self, id: Value, method: &str, params: &Value, now: i64) -> Value
     {
         if !params.is_object() || params.get("_meta").is_some_and(|value| !value.is_object())
@@ -479,7 +513,8 @@ impl Session
                     return fault(id, -32602, "No cursor is required", None);
                 }
                 let mut names: Vec<_> = SUPPORTED.iter().chain(FILE_METHODS).map(|(name, _)| *name)
-                    .chain(["capabilities.get", "job.cancel", "job.status"]).chain(CATALOG_METHODS.iter().copied()).collect();
+                    .chain(["capabilities.get", "job.cancel", "job.status"])
+                    .chain(CATALOG_METHODS.iter().chain(PCB_SELECTION_METHODS).copied()).collect();
                 names.sort_unstable();
                 json!({"tools": names.into_iter().map(tool).collect::<Vec<_>>()})
             }
@@ -490,7 +525,8 @@ impl Session
                     return fault(id, -32602, "Unknown tool", None);
                 };
                 if !keys_allowed(params, &["name", "arguments", "_meta"])
-                    || (!matches!(name, "capabilities.get" | "job.status") && !is_mutation(name) && !CATALOG_METHODS.contains(&name))
+                    || (!matches!(name, "capabilities.get" | "job.status") && !is_mutation(name)
+                        && !CATALOG_METHODS.contains(&name) && !PCB_SELECTION_METHODS.contains(&name))
                 {
                     return fault(id, -32602, "Unknown tool", None);
                 }

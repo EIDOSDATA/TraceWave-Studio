@@ -7,6 +7,7 @@ mod history;
 mod inspection;
 mod jobs;
 mod mesh;
+mod pcb_selection;
 mod project;
 mod protocol;
 mod solver;

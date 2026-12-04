@@ -52,6 +52,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     }
     if let [command, path, worker] = arguments.as_slice()
     {
+        if command == "init"
+        {
+            let mut raw = Vec::new();
+            File::open(worker)?.take(24 * 1024 * 1024 + 1).read_to_end(&mut raw)?;
+            if raw.len() > 24 * 1024 * 1024
+            {
+                return Err("개정 원본이 24 MiB를 초과했습니다.".into());
+            }
+            let original = serde_json::from_slice(&raw)?;
+            let project = Project::create(Path::new(path), &original)?;
+            println!("{}", project.saved_revision());
+            return Ok(());
+        }
         if command == "cad"
         {
             let project = Project::open(Path::new(path))?;
@@ -70,7 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     }
     let [command, path] = arguments.as_slice() else
     {
-        return Err("사용법 tracewave-core <inspect|serve|mcp|cad|assemble|solve|network> <프로젝트 폴더> [작업자 또는 실행 ID] [입력]".into());
+        return Err("사용법 tracewave-core <init|inspect|serve|mcp|cad|assemble|solve|network> <프로젝트 폴더> [작업자, 실행 ID 또는 개정 원본] [입력]".into());
     };
     let project = Project::open(Path::new(path))?;
     if command == "inspect"
