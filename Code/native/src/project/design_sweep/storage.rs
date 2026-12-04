@@ -14,10 +14,10 @@ pub(in crate::project) struct SavedDesignSweep
 {
     name: String,
     created_at: i64,
-    count: usize,
+    pub(super) count: usize,
     disk_bytes: u64,
     pub(in crate::project) snapshot: Value,
-    definition: Value,
+    pub(super) definition: Value,
 }
 
 impl SavedDesignSweep
@@ -127,7 +127,7 @@ impl Project
             "budget_usage":usage,"budget_display":budget_display(budget,&["wall_seconds","ram_bytes","disk_bytes"]),
             "usage_display":budget_display(&usage,&["native_solves","wall_seconds","disk_bytes"]),"variable_labels":labels,
             "ranking_targets":targets,"ranking_tolerance_available":!tolerance.is_empty(),"ranking_tolerance_axes":tolerance,
-            "allowed_actions":{"start":false,"cancel":false,"export":false,"recipe":false,"replay":false,"rank":false,"resume":false},
+            "allowed_actions":{"start":false,"cancel":false,"export":false,"recipe":true,"replay":true,"rank":false,"resume":false},
             "stop_reason":null,"convergence_status":"not_established","physical_validation":"not_established"}))
     }
 
@@ -139,12 +139,12 @@ impl Project
             "recorded_stop_reason":null}))
     }
 
-    fn design_sweep(&self, id: Uuid) -> Result<&SavedDesignSweep>
+    pub(super) fn design_sweep(&self, id: Uuid) -> Result<&SavedDesignSweep>
     {
         self.state.design_sweeps.get(&id).ok_or(Error::Conflict("현재 프로젝트의 연구를 찾을 수 없습니다."))
     }
 
-    fn design_sweep_baseline(&self, id: Uuid, entry: &SavedDesignSweep) -> Result<(Value,Value)>
+    pub(super) fn design_sweep_baseline(&self, id: Uuid, entry: &SavedDesignSweep) -> Result<(Value,Value)>
     {
         let prefix = self.api_path()?;
         if entry.definition["uri"] != format!("{prefix}/sweeps/{id}/definition.json")

@@ -57,7 +57,8 @@ const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
-const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity", "sweep.preview", "sweep.list", "sweep.get", "sweep.progress"];
+const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity", "sweep.preview", "sweep.list", "sweep.get",
+    "sweep.progress", "sweep.page", "sweep.recipe", "sweep.replay_preview"];
 const SWEEP_MUTATIONS: &[&str] = &["sweep.create"];
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
     "measurement.quantity", "measurement.receipt", "measurement.preview", "measurement.compare", "measurement.conditions"];
@@ -988,6 +989,15 @@ impl Session
             "sweep.list" if empty(data) => self.project().design_sweep_list(),
             "sweep.get" if fields(data, &["study_id"]) => self.project().design_sweep_get(identity(&data["study_id"])?),
             "sweep.progress" if fields(data, &["study_id"]) => self.project().design_sweep_progress(identity(&data["study_id"])?),
+            "sweep.page" if fields(data, &["study_id","offset","limit"]) =>
+                self.project().design_sweep_page(identity(&data["study_id"])?,
+                    data["offset"].as_u64().and_then(|value| usize::try_from(value).ok())
+                        .ok_or(Error::Schema("조회 시작 순번은 0 이상의 정수여야 합니다."))?,
+                    data["limit"].as_u64().and_then(|value| usize::try_from(value).ok())
+                        .ok_or(Error::Resource("조회 페이지 크기가 지원 범위를 벗어났습니다."))?),
+            "sweep.recipe" if fields(data, &["study_id"]) => self.project().design_sweep_recipe(identity(&data["study_id"])?),
+            "sweep.replay_preview" if fields(data, &["study_id"]) =>
+                self.project().design_sweep_replay_preview(identity(&data["study_id"])?),
             "sweep.quantity" if fields(data, &["expected_revision","quantity","display_unit"]) =>
                 self.project().network_quantity(data),
             "network.get" if fields(data, &["expected_revision","dataset_id","offset","limit","row","column"]) =>

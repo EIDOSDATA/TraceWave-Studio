@@ -4,7 +4,7 @@ use super::*;
 use super::preview_input::{CircuitSweepInput, fields, identity};
 use crate::project::network_import::{sweep_value_text, validate_sweep_circuit};
 
-const PAGE_SIZE: usize = 25;
+pub(super) const PAGE_SIZE: usize = 25;
 const EXCLUDED_EXTENSIONS: &[&str] = &["rfad.network-library","rfad.precision-origin","rfad.template-origin",
     "rfad.pcb-selection","rfad.sweep-selection","rfad.measurement"];
 
@@ -32,7 +32,13 @@ impl Project
         {
             return Err(Error::Conflict("연구 입력의 기준 개정이 바뀌었습니다. 다시 조회하십시오."));
         }
-        let raw = &input["specification"];
+        let document = self.read_revision(self.head())?;
+        self.prepare_sweep_from_revision(document,&input["specification"])
+    }
+
+    /// @brief 과거 스냅샷과 현재 개정에 동일한 후보 검토 절차를 적용한다.
+    pub(super) fn prepare_sweep_from_revision(&self, document: Value, raw: &Value) -> Result<PreparedCircuitSweep>
+    {
         super::preview_input::validate_contract(raw)?;
         match raw["type"].as_str()
         {
@@ -43,7 +49,6 @@ impl Project
             }
             _ => return Err(Error::Unsupported("지원하지 않는 연구 종류입니다.")),
         }
-        let document = self.read_revision(self.head())?;
         let selection = &raw["network"];
         if !fields(selection,&["dataset_id","circuit_id"],&[])
         {
@@ -62,13 +67,11 @@ impl Project
         let physical_model = physical_model(&document)?;
         for ordinal in 0..specification.count
         {
-            let indices = specification.indices(ordinal);
-            let (mut row,modified) = circuit_row(&specification,circuit,ordinal,&indices)?;
-            if let Some(diagnostic) = circuit_diagnostic(&modified)
+            let (mut row,_) = planned_circuit_row(&specification,circuit,&document,&physical_model,ordinal)?;
+            if row["validation_status"] == "invalid"
             {
                 invalid += 1;
-                row["validation_status"] = json!("invalid");
-                row["diagnostics"] = json!([diagnostic]);
+                let diagnostic = &row["diagnostics"][0];
                 let code = &diagnostic["code"];
                 if let Some(existing) = reasons.iter_mut().find(|reason| reason["code"] == *code)
                 {
@@ -81,10 +84,7 @@ impl Project
             }
             else
             {
-                let physical_circuit = physical(&modified,&document)?;
-                let key = canonical_hash(&json!({"profile":"rfad.sweep-evaluation/0.1","model":physical_model,
-                    "settings":null,"circuit":physical_circuit,"network":selection}))?;
-                row["evaluation_key"] = json!(key);
+                let key = row["evaluation_key"].as_str().expect("유효한 후보의 계산 키").to_owned();
                 let first = *keys.entry(key).or_insert(ordinal);
                 if first != ordinal
                 {
@@ -103,7 +103,7 @@ impl Project
             "circuit.rs":sha256(include_bytes!("../network_import/circuit.rs"))}});
         let fingerprint = canonical_hash(&json!({"profile":DESIGN_SWEEP_PROFILE,"base":canonical_hash(&document)?,
             "input":raw,"normalized":specification.normalized,"network":network,"runtime_identity":null,"engine_identity":engine}))?;
-        let review = bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"project_id":self.id(),"revision_id":self.head(),"review_hash":fingerprint,
+        let review = bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"project_id":self.id(),"revision_id":document["revision_id"],"review_hash":fingerprint,
             "can_create":true,"candidate_count":specification.count,"counts":{"total":specification.count,
                 "valid":specification.count-invalid,"invalid":invalid,"unsupported":0,"duplicates":duplicates},
             "candidates":first_page,"reason_counts":reasons,"next_offset":(specification.count > PAGE_SIZE).then_some(PAGE_SIZE),
@@ -113,6 +113,26 @@ impl Project
             "source_preserved":true,"physical_validation":"not_established"}))?;
         Ok(PreparedCircuitSweep {review,document,specification:specification.normalized,network,engine})
     }
+}
+
+/// @brief 봉인된 입력의 한 후보를 재현하고 표시와 계산 원문을 함께 돌려준다.
+pub(super) fn planned_circuit_row(input: &CircuitSweepInput, circuit: &Value, document: &Value, model: &Value,
+    ordinal: usize) -> Result<(Value,Value)>
+{
+    let indices = input.indices(ordinal);
+    let (mut row,modified) = circuit_row(input,circuit,ordinal,&indices)?;
+    if let Some(diagnostic) = circuit_diagnostic(&modified)
+    {
+        row["validation_status"] = json!("invalid");
+        row["diagnostics"] = json!([diagnostic]);
+    }
+    else
+    {
+        let physical_circuit = physical(&modified,document)?;
+        row["evaluation_key"] = json!(canonical_hash(&json!({"profile":"rfad.sweep-evaluation/0.1","model":model,"settings":null,
+            "circuit":physical_circuit,"network":input.normalized["network"]}))?);
+    }
+    Ok((row,modified))
 }
 
 fn circuit_row(input: &CircuitSweepInput, original: &Value, ordinal: usize, indices: &[usize]) -> Result<(Value, Value)>
@@ -185,7 +205,7 @@ fn circuit_diagnostic(circuit: &Value) -> Option<Value>
         "details":{"field_path":field},"suggested_actions":["현재 상태와 오류 원인을 확인한 후 다시 요청하십시오."],"recoverable":true}))
 }
 
-fn physical_model(document: &Value) -> Result<Value>
+pub(super) fn physical_model(document: &Value) -> Result<Value>
 {
     let mut model = json!({"extensions":{}});
     for key in ["schema_version","frames","board","materials","stackup","nets","geometry","ports","environment"]

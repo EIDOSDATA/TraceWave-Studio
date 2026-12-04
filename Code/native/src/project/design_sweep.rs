@@ -3,6 +3,7 @@
 mod circuit_preview;
 mod preview_input;
 mod storage;
+mod saved_views;
 pub(super) use storage::SavedDesignSweep;
 
 use super::network_import::{circuit_engine, quantity::unit_names};
