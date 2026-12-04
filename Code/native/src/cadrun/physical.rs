@@ -1,6 +1,6 @@
 //! @brief 기본 적층 외면, 물리 표면층과 활성 설치 시나리오의 CAD 입력을 구성한다.
 
-use super::{CadPurpose, Error, Result, Value, degrees, json, required_length};
+use super::{CadPurpose, Error, Result, Value, degrees, json, required_length, step_input};
 
 const KEY: &str = "rfad.physical_setup";
 const PROFILE: &str = "rfad.physical-setup/0.1";
@@ -28,6 +28,7 @@ pub(super) fn project(document: &Value, layers: &[Value], purpose: CadPurpose) -
     let rows = setup["surfaces"].as_array().filter(|rows| rows.len() <= 16)
         .ok_or(Error::Resource("물리 표면층 목록의 상한을 초과했습니다."))?;
     let mut physical = Physical::default();
+    step_input::check_sources(setup)?;
     let flag = if purpose == CadPurpose::Geometry {"visible"} else {"include_in_export"};
     for row in rows
     {
@@ -92,14 +93,25 @@ fn project_part(document: &Value, part: &Value) -> Result<Value>
     {
         return Err(Error::Geometry("외부 물체의 Z축 회전은 -360도에서 360도 사이여야 합니다."));
     }
+    let translation: Vec<_> = ["x","y","z"].into_iter().map(|axis| required_length(document,&part[axis])).collect::<Result<_>>()?;
+    let mut output = json!({"id":part["id"],"kind":part["kind"],"material_id":part["material_id"],
+        "translation_mm":translation,"yaw_deg":yaw});
+    if part["kind"] == "step"
+    {
+        if part.get("instance_offsets").is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty))
+            || part.get("instance_replacements").is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty))
+        {
+            return Err(Error::Unsupported("저장된 외부 STEP의 말단 교체와 개별 배치를 지원하지 않습니다."));
+        }
+        let raw = step_input::decode(&part["step"])?;
+        output["source_step"] = json!({"sha256":part["step"]["sha256"],"bytes":raw.len()});
+        return Ok(output);
+    }
     if !matches!(part["kind"].as_str(),Some("box" | "isolated_pec_box" | "grounded_pec_box" | "dielectric_case"))
     {
         return Err(Error::Unsupported("현재 외부 배치는 명시 치수의 상자와 하부 개방 케이스를 지원합니다."));
     }
-    let translation: Vec<_> = ["x","y","z"].into_iter().map(|axis| required_length(document,&part[axis])).collect::<Result<_>>()?;
     let size: Vec<_> = ["width","height","depth"].into_iter().map(|axis| positive(document,&part[axis])).collect::<Result<_>>()?;
-    let mut output = json!({"id":part["id"],"kind":part["kind"],"material_id":part["material_id"],
-        "translation_mm":translation,"size_mm":size,"yaw_deg":yaw});
     if part["kind"] == "dielectric_case"
     {
         let wall = positive(document,&part["case_thickness"])?;
@@ -109,6 +121,7 @@ fn project_part(document: &Value, part: &Value) -> Result<Value>
         }
         output["wall_mm"] = json!(wall);
     }
+    output["size_mm"] = json!(size);
     Ok(output)
 }
 

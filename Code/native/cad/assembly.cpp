@@ -5,7 +5,9 @@
 
 #include "assembly.h"
 
+#include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
+#include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
 #include <Interface_Static.hxx>
 #include <STEPCAFControl_Reader.hxx>
@@ -14,10 +16,18 @@
 #include <STEPConstruct_Tool.hxx>
 #include <STEPControl_Controller.hxx>
 #include <StepBasic_ProductDefinitionRelationship.hxx>
+#include <StepBasic_ConversionBasedUnitAndLengthUnit.hxx>
+#include <StepBasic_LengthUnit.hxx>
+#include <StepBasic_MeasureWithUnit.hxx>
+#include <StepBasic_SiUnitAndLengthUnit.hxx>
 #include <StepData_StepModel.hxx>
+#include <StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext.hxx>
+#include <StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx.hxx>
+#include <StepRepr_GlobalUnitAssignedContext.hxx>
 #include <StepRepr_NextAssemblyUsageOccurrence.hxx>
 #include <StepRepr_ProductDefinitionShape.hxx>
 #include <StepShape_ContextDependentShapeRepresentation.hxx>
+#include <StepShape_ShapeRepresentation.hxx>
 #include <TCollection_ExtendedString.hxx>
 #include <TCollection_AsciiString.hxx>
 #include <TCollection_HAsciiString.hxx>
@@ -37,6 +47,8 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -120,6 +132,115 @@ TDF_Label root_label(const Handle(XCAFDoc_ShapeTool)& tool)
     return roots.First();
 }
 
+void transfer_self_contained(STEPCAFControl_Reader& reader, const Handle(TDocStd_Document)& document)
+{
+    STEPConstruct_ExternRefs references(reader.Reader().WS());
+    references.LoadExternRefs();
+    check(references.NbExternRefs() == 0 && reader.Transfer(document), "자체 완결된 외부 STEP이 필요합니다.");
+}
+
+Handle(StepRepr_GlobalUnitAssignedContext) unit_context(const Handle(StepRepr_RepresentationContext)& context)
+{
+    const auto combined = Handle(StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx)::DownCast(context);
+    if (!combined.IsNull())
+    {
+        return combined->GlobalUnitAssignedContext();
+    }
+    const auto geometric = Handle(StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext)::DownCast(context);
+    return geometric.IsNull() ? Handle(StepRepr_GlobalUnitAssignedContext)::DownCast(context) : geometric->GlobalUnitAssignedContext();
+}
+
+double metric_scale(const Handle(StepBasic_NamedUnit)& unit)
+{
+    const auto metric = Handle(StepBasic_SiUnitAndLengthUnit)::DownCast(unit);
+    if (metric.IsNull() || metric->Name() != StepBasic_sunMetre)
+    {
+        return 0.;
+    }
+    if (!metric->HasPrefix())
+    {
+        return 1000.;
+    }
+    if (metric->Prefix() == StepBasic_spMilli)
+    {
+        return 1.;
+    }
+    return metric->Prefix() == StepBasic_spCenti ? 10. : 0.;
+}
+
+double incoming_length(const Handle(StepBasic_NamedUnit)& unit)
+{
+    const auto inch = Handle(StepBasic_ConversionBasedUnitAndLengthUnit)::DownCast(unit);
+    if (!inch.IsNull())
+    {
+        const auto definition = inch->ConversionFactor();
+        std::string name = inch->Name().IsNull() ? "" : inch->Name()->ToCString();
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) {return static_cast<char>(std::tolower(ch));});
+        const double factor = definition.IsNull() ? 0. : metric_scale(definition->UnitComponent().NamedUnit()) * definition->ValueComponent();
+        if (name != "inch" || !std::isfinite(factor) || std::abs(factor - 25.4) > 2.54e-9)
+        {
+            throw StoredStepError("E_UNIT", "외부 STEP의 인치 환산값이 25.4 mm와 다릅니다.");
+        }
+        return 25.4;
+    }
+    if (!Handle(StepBasic_SiUnitAndLengthUnit)::DownCast(unit).IsNull())
+    {
+        if (metric_scale(unit) == 1.)
+        {
+            return 1.;
+        }
+        throw StoredStepError("E_UNIT", "외부 STEP의 SI 길이는 mm여야 합니다.");
+    }
+    if (!Handle(StepBasic_LengthUnit)::DownCast(unit).IsNull())
+    {
+        throw StoredStepError("E_UNIT", "외부 STEP에 확인할 mm 또는 inch 길이 단위가 필요합니다.");
+    }
+    return 0.;
+}
+
+/** @brief 형상 표현이 실제 참조하는 단일 길이 단위와 환산값을 확인한다. */
+double step_scale(const Handle(StepData_StepModel)& model)
+{
+    double confirmed = 0.;
+    for (int index = 1; index <= model->NbEntities(); ++index)
+    {
+        const auto representation = Handle(StepShape_ShapeRepresentation)::DownCast(model->Value(index));
+        if (representation.IsNull())
+        {
+            continue;
+        }
+        const auto context = unit_context(representation->ContextOfItems());
+        if (context.IsNull())
+        {
+            throw StoredStepError("E_UNIT", "외부 STEP 형상의 길이 단위 문맥이 없습니다.");
+        }
+        double scale = 0.;
+        for (int item = 1; item <= context->NbUnits(); ++item)
+        {
+            const double candidate = incoming_length(context->UnitsValue(item));
+            if (candidate == 0.)
+            {
+                continue;
+            }
+            if (scale != 0.)
+            {
+                throw StoredStepError("E_UNIT", "외부 STEP의 형상 표현마다 길이 단위는 한 개여야 합니다.");
+            }
+            scale = candidate;
+        }
+        if (scale == 0. || (confirmed != 0. && scale != confirmed))
+        {
+            throw StoredStepError("E_UNIT", "외부 STEP의 모든 형상은 한 종류의 길이 단위를 사용해야 합니다.");
+        }
+        confirmed = scale;
+    }
+    if (confirmed == 0.)
+    {
+        throw StoredStepError("E_UNIT", "외부 STEP의 길이 단위를 읽을 수 없습니다.");
+    }
+    return confirmed;
+}
+
 TDF_Label import_shape(const fs::path& path, const Handle(XCAFApp_Application)& application,
     const Handle(XCAFDoc_ShapeTool)& tool, const std::string& label)
 {
@@ -128,9 +249,7 @@ TDF_Label import_shape(const fs::path& path, const Handle(XCAFApp_Application)& 
     Handle(TDocStd_Document) document;
     application->NewDocument("MDTV-XCAF", document);
     check(source.good() && reader.ReadStream("외부 STEP", source) == IFSelect_RetDone, "외부 STEP을 읽을 수 없습니다.");
-    STEPConstruct_ExternRefs references(reader.Reader().WS());
-    references.LoadExternRefs();
-    check(references.NbExternRefs() == 0 && reader.Transfer(document), "자체 완결된 외부 STEP이 필요합니다.");
+    transfer_self_contained(reader, document);
     const auto root = root_label(XCAFDoc_DocumentTool::ShapeTool(document->Main()));
     check(!XCAFDoc_ShapeTool::IsAssembly(root), "가져오기는 단일 부품 정의를 지원합니다.");
     const auto result = tool->AddShape(XCAFDoc_ShapeTool::GetShape(root), false);
@@ -348,4 +467,41 @@ void assemble_step(const std::filesystem::path& request, const std::filesystem::
     verification << compare(expected, actual).dump();
     verification.close();
     check(verification.good(), "조립 검증 파일 저장이 실패했습니다.");
+}
+
+StoredStep read_stored_solid(const std::filesystem::path& source)
+{
+    check(fs::is_regular_file(source) && fs::file_size(source) <= 48 * 1024, "봉인된 외부 STEP 작업 파일을 확인할 수 없습니다.");
+    std::ifstream file(source, std::ios::binary);
+    STEPCAFControl_Reader reader;
+    reader.SetNameMode(true);
+    check(file.good() && reader.ReadStream("TraceWave stored STEP", file) == IFSelect_RetDone, "봉인된 외부 STEP을 읽을 수 없습니다.");
+    auto& core = reader.ChangeReader();
+    const double scale = step_scale(core.StepModel());
+    core.SetSystemLengthUnit(1.);
+    if (core.NbRootsForTransfer() != 1)
+    {
+        throw StoredStepError("E_UNSUPPORTED", "저장된 외부 STEP에 단일 루트가 필요합니다.");
+    }
+    Handle(TDocStd_Document) document;
+    XCAFApp_Application::GetApplication()->NewDocument("MDTV-XCAF", document);
+    transfer_self_contained(reader, document);
+    const auto shapes = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+    const auto root = root_label(shapes);
+    const auto solid = XCAFDoc_ShapeTool::GetShape(root);
+    if (XCAFDoc_ShapeTool::IsAssembly(root) || solid.IsNull() || solid.ShapeType() != TopAbs_SOLID)
+    {
+        throw StoredStepError("E_UNSUPPORTED", "현재 저장된 외부 STEP 배치는 닫힌 단일 고체를 지원합니다.");
+    }
+    check(BRepCheck_Analyzer(solid).IsValid(), "외부 STEP의 고체 위상이 유효하지 않습니다.");
+    int faces = 0;
+    for (TopExp_Explorer face(solid, TopAbs_FACE); face.More(); face.Next())
+    {
+        check(++faces <= 256, "외부 STEP의 얼굴 수가 상한을 초과했습니다.");
+    }
+    for (TopExp_Explorer shell(solid, TopAbs_SHELL); shell.More(); shell.Next())
+    {
+        check(BRep_Tool::IsClosed(shell.Current()), "외부 STEP의 고체 외피가 닫히지 않았습니다.");
+    }
+    return {solid, scale == 1. ? "mm" : "inch", scale};
 }

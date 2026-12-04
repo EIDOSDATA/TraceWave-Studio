@@ -32,6 +32,7 @@ impl CadTask
         {
             return Err(Error::Integrity("별도 CAD reader 응답의 작업과 스냅샷이 다릅니다."));
         }
+        super::step_input::check_report(&self.worker_input,&read["verification"])?;
         validate_report(&read["verification"],binding)?;
         let report = json!({"schema":"rfad.step-verification/0.1","run_id":self.run,"snapshot":self.snapshot,
             "status":"generated_unverified","input":binding,"verification":read["verification"],
@@ -63,6 +64,7 @@ pub(crate) fn validate_report(report: &Value, input: &Value) -> Result<()>
     const TOLERANCE_MM: f64 = 1e-6;
     if report["status"] != "passed_same_kernel" || report["kernel_independent"] != false
         || report["reader"] != "OCCT STEPCAFControl_Reader" || report["linear_tolerance_mm"] != json!(TOLERANCE_MM)
+        || report["environment_sources"] != input["environment_sources"]
     {
         return Err(Error::Integrity("별도 STEP 재수신의 도구 또는 검수 범위가 다릅니다."));
     }

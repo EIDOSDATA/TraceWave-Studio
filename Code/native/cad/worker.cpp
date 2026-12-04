@@ -85,6 +85,7 @@ struct Body
     std::string role;
     std::vector<std::string> sources;
     TopoDS_Shape shape;
+    Json stored_step{};
 };
 
 struct ViaContact
@@ -576,7 +577,7 @@ void apply_surfaces(const Json& input, const Json& mechanical, std::vector<Body>
 /**
  * @brief 설치 물체를 원점 기준으로 회전하고 저장된 기판 좌표에 놓는다.
  */
-void place_environment(const Json& parts, std::vector<Body>& bodies, std::unordered_set<std::string>& ids)
+void place_environment(const Json& parts, const fs::path& stage, std::vector<Body>& bodies, std::unordered_set<std::string>& ids)
 {
     require(parts.is_array() && parts.size() <= 16, "외부 설치 물체 수가 상한을 초과했습니다.");
     for (const auto& part : parts)
@@ -584,20 +585,35 @@ void place_environment(const Json& parts, std::vector<Body>& bodies, std::unorde
         const auto id = identity(part.at("id"));
         require(ids.insert(id).second, "외부 설치 물체의 원본 ID가 중복되었습니다.");
         const auto kind = part.at("kind");
-        require(kind == "box" || kind == "isolated_pec_box" || kind == "grounded_pec_box" || kind == "dielectric_case",
-            "지원하지 않는 외부 설치 물체입니다.");
-        const auto& size = part.at("size_mm");
-        require(size.is_array() && size.size() == 3, "외부 설치 물체의 세 축 치수가 필요합니다.");
-        const double width = positive(size[0]);
-        const double length = positive(size[1]);
-        const double height = positive(size[2]);
-        auto shape = BRepPrimAPI_MakeBox(width, length, height).Shape();
-        if (kind == "dielectric_case")
+        TopoDS_Shape shape;
+        Json stored;
+        if (kind == "step")
         {
-            const double wall = positive(part.at("wall_mm"));
-            require(std::min(width, length) > 2. * wall && height > wall, "케이스 안쪽에 양의 빈 공간이 필요합니다.");
-            const auto cavity = BRepPrimAPI_MakeBox(gp_Pnt(wall, wall, 0.), width - 2. * wall, length - 2. * wall, height - wall).Shape();
-            shape = subtract(shape, cavity);
+            const auto path = stage / "external" / (id + ".step");
+            const auto& reference = part.at("source_step");
+            require(fs::file_size(path) == reference.at("bytes").get<std::size_t>(), "외부 STEP 원본의 작업 바이트 수가 다릅니다.");
+            const auto imported = read_stored_solid(path);
+            shape = imported.shape;
+            stored = {{"id", id}, {"sha256", reference.at("sha256")}, {"bytes", reference.at("bytes")},
+                {"source_length_unit", imported.unit}, {"source_to_mm", imported.to_mm}};
+        }
+        else
+        {
+            require(kind == "box" || kind == "isolated_pec_box" || kind == "grounded_pec_box" || kind == "dielectric_case",
+                "지원하지 않는 외부 설치 물체입니다.");
+            const auto& size = part.at("size_mm");
+            require(size.is_array() && size.size() == 3, "외부 설치 물체의 세 축 치수가 필요합니다.");
+            const double width = positive(size[0]);
+            const double length = positive(size[1]);
+            const double height = positive(size[2]);
+            shape = BRepPrimAPI_MakeBox(width, length, height).Shape();
+            if (kind == "dielectric_case")
+            {
+                const double wall = positive(part.at("wall_mm"));
+                require(std::min(width, length) > 2. * wall && height > wall, "케이스 안쪽에 양의 빈 공간이 필요합니다.");
+                const auto cavity = BRepPrimAPI_MakeBox(gp_Pnt(wall, wall, 0.), width - 2. * wall, length - 2. * wall, height - wall).Shape();
+                shape = subtract(shape, cavity);
+            }
         }
         const auto& position = part.at("translation_mm");
         require(position.is_array() && position.size() == 3, "외부 설치 물체의 X, Y, Z 좌표가 필요합니다.");
@@ -616,7 +632,7 @@ void place_environment(const Json& parts, std::vector<Body>& bodies, std::unorde
             require(std::max({std::abs(point.X()), std::abs(point.Y()), std::abs(point.Z())}) <= 1e6,
                 "외부 설치 물체의 배치 경계가 CAD 좌표 범위를 벗어났습니다.");
         }
-        bodies.push_back({id, id, "environment", {id}, shape});
+        bodies.push_back({id, id, "environment", {id}, shape, stored});
     }
 }
 
@@ -665,7 +681,7 @@ Json environment_review(const Json& parts, const std::map<std::string, TopoDS_Sh
     return report;
 }
 
-std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
+std::vector<Body> build(const Json& input, const fs::path& stage, std::vector<ViaContact>& connections)
 {
     require(input.at("schema") == "rfad.cad-input/0.1" && input.at("profile") == "rfad.step.mechanical/0.1"
         && input.at("unit") == "mm" && input.at("angle_unit") == "deg" && input.at("tolerance_mm") == Tolerance,
@@ -836,7 +852,7 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
     }
     apply_openings(openings, input, last_top, bodies, drill_shapes, body_ids, connections);
     apply_surfaces(input, openings, bodies, body_ids);
-    place_environment(input.value("environment_parts", Json::array()), bodies, body_ids);
+    place_environment(input.value("environment_parts", Json::array()), stage, bodies, body_ids);
     for (const auto& contact : connections)
     {
         require_contact(distance(find_body(bodies, contact.barrel).shape, find_body(bodies, contact.pad).shape) <= Tolerance,
@@ -1040,6 +1056,18 @@ Json read_step(const std::vector<Body>& bodies, const std::vector<ViaContact>& c
     {
         result["environment_placement"] = environment_review(parts, restored_shapes);
     }
+    Json sources = Json::array();
+    for (const auto& body : bodies)
+    {
+        if (body.stored_step.is_object())
+        {
+            sources.push_back(body.stored_step);
+        }
+    }
+    if (!sources.empty())
+    {
+        result["environment_sources"] = std::move(sources);
+    }
     return result;
 }
 
@@ -1114,7 +1142,7 @@ int execute(const fs::path& source, const fs::path& output)
     const auto& run = input.at("run_id");
     const auto& snapshot = input.at("snapshot");
     std::vector<ViaContact> connections;
-    const auto bodies = build(input, connections);
+    const auto bodies = build(input, source.parent_path(), connections);
     const auto step = output / "model.step";
     const auto parts = input.value("environment_parts", Json::array());
     if (!parts.empty())
@@ -1153,6 +1181,10 @@ int execute(const fs::path& source, const fs::path& output)
     {
         validation["environment_placement"] = verified.at("environment_placement");
     }
+    if (verified.contains("environment_sources"))
+    {
+        validation["environment_sources"] = verified.at("environment_sources");
+    }
     write_json(output / "validation.json", validation);
     return 0;
 }
@@ -1164,7 +1196,7 @@ int verify_step(const fs::path& source, const fs::path& output)
 {
     const auto input = read_input(source, output);
     std::vector<ViaContact> connections;
-    const auto bodies = build(input, connections);
+    const auto bodies = build(input, source.parent_path(), connections);
     auto verified = read_step(bodies, connections, input.value("environment_parts", Json::array()), source.parent_path() / "model.step", true);
     std::ifstream stream(source.parent_path() / "model.brep", std::ios::binary);
     require(stream.good(), "재수신할 B-rep 파일을 열 수 없습니다.");
@@ -1213,6 +1245,10 @@ int run(int argc, Char* argv[])
     catch (const ContactError& error)
     {
         std::cerr << "E_CONNECTIVITY " << error.what() << '\n';
+    }
+    catch (const StoredStepError& error)
+    {
+        std::cerr << error.code << ' ' << error.what() << '\n';
     }
     catch (const Standard_Failure& error)
     {

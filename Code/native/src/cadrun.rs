@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 mod reception;
 mod physical;
+mod step_input;
 pub(crate) use reception::{StepSource, validate_report as validate_step_report};
 
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
@@ -97,6 +98,7 @@ impl CadTask
         let output = stage.path().join("output");
         fs::write(&input, &raw)?;
         fs::create_dir(&output)?;
+        step_input::stage(stage.path(),&source,&worker_input)?;
         let (verification, args) = if let Some((binding,[step,brep])) = verification
         {
             fs::write(stage.path().join("model.step"),step)?;
@@ -170,6 +172,7 @@ impl CadTask
         {
             return Err(Error::Integrity("실행 중 CAD 작업자 파일이 바뀌었습니다."));
         }
+        step_input::verify_stage(self.stage.path(),&self.worker_input)?;
         if let Some(binding) = &self.verification
         {
             return self.publish_verification(root,project_path,binding);
@@ -193,6 +196,7 @@ impl CadTask
         {
             return Err(Error::Integrity("CAD 재수신 검증이 실행이나 표시 몸체와 다릅니다."));
         }
+        step_input::check_report(&worker_input,&validation)?;
         let mut sidecar = json!({
             "schema":"rfad.step-sidecar/0.1","profile":CAD_PROFILE,"unit":"mm",
             "status":"generated_unverified","snapshot":snapshot,"run_id":run,
@@ -202,6 +206,10 @@ impl CadTask
         if purpose == CadPurpose::Step || source["extensions"].get("rfad.physical_setup").is_some()
         {
             sidecar["omissions"] = worker_input["omissions"].clone();
+        }
+        if let Some(reception) = validation.get("environment_sources")
+        {
+            sidecar["environment_sources"] = reception.clone();
         }
         fs::write(output.join("sidecar.json"), canonical_bytes(&sidecar)?)?;
         let relative = format!("{project_path}/artifacts/{run}");
@@ -413,9 +421,18 @@ impl CadProcess
         match self.child.try_wait()?
         {
             Some(status) if status.success() => Ok(true),
-            Some(_) if read_limited(&self.stderr,1024 * 1024).is_ok_and(|bytes| bytes.starts_with(b"E_CONNECTIVITY ")) =>
-                Err(Error::Connectivity("OCCT가 연결 조건 또는 고체 간의 겹침을 검증하지 못했습니다.")),
-            Some(_) => Err(Error::Geometry("OCCT 작업자가 형상 생성에 실패했습니다.")),
+            Some(_) =>
+            {
+                let diagnostic = read_limited(&self.stderr,1024 * 1024).unwrap_or_default();
+                let error = match diagnostic.split(|byte| *byte == b' ').next()
+                {
+                    Some(b"E_CONNECTIVITY") => Error::Connectivity("OCCT가 연결 조건 또는 고체 간의 겹침을 검증하지 못했습니다."),
+                    Some(b"E_UNIT") => Error::Unit("OCCT가 외부 STEP의 단일 mm 또는 inch 길이 단위를 확인하지 못했습니다."),
+                    Some(b"E_UNSUPPORTED") => Error::Unsupported("현재 작업자는 저장된 외부 STEP의 닫힌 단일 고체를 지원합니다."),
+                    _ => Error::Geometry("OCCT 작업자가 형상 생성에 실패했습니다."),
+                };
+                Err(error)
+            }
             None if self.started.elapsed() < CAD_LIMIT => Ok(false),
             None =>
             {

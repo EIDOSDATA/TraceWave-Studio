@@ -73,6 +73,14 @@ impl Project
         {
             binding["environment_placement"] = placement.clone();
         }
+        if let Some(sources) = validation.get("environment_sources")
+        {
+            if sidecar["environment_sources"] != *sources
+            {
+                return Err(Error::Integrity("봉인한 외부 STEP의 원본 검증 자료가 다릅니다."));
+            }
+            binding["environment_sources"] = sources.clone();
+        }
         Ok(StepSource {snapshot:snapshot.clone(),document,purpose:*purpose,binding,files:[step,brep]})
     }
 
