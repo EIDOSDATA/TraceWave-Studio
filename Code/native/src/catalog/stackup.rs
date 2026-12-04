@@ -2,39 +2,60 @@
 
 use super::*;
 
-const DRAFT: &str = "rfad.pcb-stackup-draft/0.1";
+pub(super) const DRAFT: &str = "rfad.pcb-stackup-draft/0.1";
+
+#[derive(Clone, Copy)]
+pub(crate) struct StackupSource<'a>
+{
+    pub catalog: &'a str,
+    id: &'a str,
+    template: bool,
+}
 
 impl Catalog
 {
     /// @brief 명시한 카탈로그 개정에 고정한 제조업체 적층 초안을 조회한다.
     pub fn stackup_draft(&self, source: &Value) -> Result<Value>
     {
-        let (catalog, id) = observation_source(source)?;
-        let mut reader = self.selection_reader(catalog)?;
-        reader.observation_draft(id)
+        let source = stackup_source(source)?;
+        let mut reader = self.selection_reader(source.catalog)?;
+        reader.stackup_draft(source)
     }
 }
 
-pub(crate) fn observation_source(source: &Value) -> Result<(&str, &str)>
+pub(crate) fn stackup_source(source: &Value) -> Result<StackupSource<'_>>
 {
     if !source.as_object().is_some_and(|source| source.len() == 3
         && ["catalog_id", "entity", "id"].iter().all(|field| source.contains_key(*field)))
     {
         return Err(Error::Schema("적층 초안에는 카탈로그 개정과 명시적인 출처가 필요합니다."));
     }
-    if source["entity"] != "observations"
+    let template = match source["entity"].as_str()
     {
-        return Err(Error::Unsupported("현재 적층 초안은 카탈로그의 명시적 관측을 지원합니다."));
-    }
+        Some("observations") => false,
+        Some("native_templates") => true,
+        _ => return Err(Error::Unsupported("적층 초안에는 원시 템플릿 또는 명시적인 관측이 필요합니다.")),
+    };
     let catalog = source["catalog_id"].as_str().ok_or(Error::Schema("카탈로그 개정 ID가 필요합니다."))?;
     let id = source["id"].as_str().ok_or(Error::Schema("적층 관측의 ID가 필요합니다."))?;
     check_text(catalog, 256, false)?;
     check_text(id, 256, false)?;
-    Ok((catalog, id))
+    Ok(StackupSource {catalog,id,template})
 }
 
 impl SelectionReader
 {
+    pub(crate) fn stackup_draft(&mut self, source: StackupSource<'_>) -> Result<Value>
+    {
+        if source.template
+        {
+            self.native_draft(source.id)
+        }
+        else
+        {
+            self.observation_draft(source.id)
+        }
+    }
     /// @brief 공개 2층 코어 관측의 미정 동박 두께와 실제 유전체 원문을 보존한다.
     pub(crate) fn observation_draft(&mut self, id: &str) -> Result<Value>
     {
@@ -85,7 +106,7 @@ fn layer(key: &str, name: &str, role: &str, thickness: Option<f64>, basis: &str,
         "thickness_evidence_id":thickness.map(|_| evidence),"source_order":order})
 }
 
-fn issue(code: &str, message: &str, keys: &[&str], severity: &str) -> Value
+pub(super) fn issue(code: &str, message: &str, keys: &[&str], severity: &str) -> Value
 {
     json!({"code":code,"severity":severity,"message":message,"layer_keys":keys})
 }

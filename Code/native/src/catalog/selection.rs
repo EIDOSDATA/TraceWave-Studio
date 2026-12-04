@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 pub(crate) struct SelectionReader
 {
-    database: Connection,
+    pub(super) database: Connection,
     metadata: Value,
     rows: BTreeMap<(bool, String), ObservationRow>,
     evidence: Vec<Value>,
@@ -64,6 +64,11 @@ impl SelectionReader
     {
         let id = row.raw["source_id"].as_str().filter(|source| !source.is_empty())
             .ok_or(Error::Integrity("재료 관측의 출처 ID가 없습니다."))?;
+        self.capture_source(id)
+    }
+
+    pub(super) fn capture_source(&mut self, id: &str) -> Result<String>
+    {
         let source = self.complete_row(false, id)?;
         self.capture_complete(false, id, &source)
     }
@@ -113,16 +118,26 @@ impl SelectionReader
         let identity = format!("evidence:{}", sha256(&canonical_bytes(&json!([
             "evidence",self.metadata["catalog_id"],entity,id,"complete",[],row.digest,null,
         ]))?));
-        if self.evidence.iter().any(|entry| entry["id"] == identity)
+        self.save_evidence(json!({"id":identity,"entity":entity,"item_id":id,"scope":"complete","pointers":[],
+            "original_sha256":row.digest,"snapshot_sha256":row.digest,"raw_json":row.text,"origin":null}))?;
+        Ok(identity)
+    }
+
+    pub(super) fn save_evidence(&mut self, evidence: Value) -> Result<()>
+    {
+        if let Some(previous) = self.evidence.iter().find(|entry| entry["id"] == evidence["id"])
         {
-            return Ok(identity);
+            if *previous != evidence
+            {
+                return Err(Error::Integrity("같은 카탈로그 출처 ID에 다른 사본이 있습니다."));
+            }
+            return Ok(());
         }
-        self.evidence.push(json!({"id":identity,"entity":entity,"item_id":id,"scope":"complete","pointers":[],
-            "original_sha256":row.digest,"snapshot_sha256":row.digest,"raw_json":row.text,"origin":null}));
+        self.evidence.push(evidence);
         if self.evidence.len() > 256 || canonical_bytes(&json!(self.evidence))?.len() > 128 * 1024
         {
             return Err(Error::Resource("PCB 선택 근거의 전체 크기 상한을 초과했습니다."));
         }
-        Ok(identity)
+        Ok(())
     }
 }

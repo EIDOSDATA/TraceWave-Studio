@@ -2,7 +2,7 @@
 
 use super::{COLLECTIONS, Error, PROFILE, Project, Result, Value, bounded, canonical_bytes, json, layer_view, list, replace_selection, selection_payload, sha256};
 use super::{evidence, layers, materials, placement, preflight};
-use crate::catalog::{Catalog, observation_source};
+use crate::catalog::{Catalog, stackup_source};
 use crate::canonical::catalog_bytes;
 use crate::canonical_hash;
 use std::collections::BTreeMap;
@@ -64,16 +64,16 @@ impl Project
             notes.push(text(&spec["layout_reason"], 1024)?);
         }
         let explicit_catalog = spec.get("catalog_id").map(|id| text(id, 256)).transpose()?;
-        let source = if spec["source"].is_null() {None} else {Some(observation_source(&spec["source"])?)};
-        if source.zip(explicit_catalog).is_some_and(|((source, _), explicit)| source != explicit)
+        let source = if spec["source"].is_null() {None} else {Some(stackup_source(&spec["source"])?)};
+        if source.zip(explicit_catalog).is_some_and(|(source, explicit)| source.catalog != explicit)
         {
             return Err(Error::Conflict("적층과 재료는 같은 카탈로그 개정에서 선택해야 합니다."));
         }
-        let catalog_id = source.map(|(catalog, _)| catalog).or(explicit_catalog);
+        let catalog_id = source.map(|source| source.catalog).or(explicit_catalog);
         let mut reader = catalog_id.map(|id| catalog.selection_reader(id)).transpose()?;
         let draft = match (&mut reader, source)
         {
-            (Some(reader), Some((_, record))) => Some(reader.observation_draft(record)?),
+            (Some(reader), Some(source)) => Some(reader.stackup_draft(source)?),
             _ => None,
         };
         let mut selected = materials::build_materials(&document, spec, selection_id, reader.as_mut())?;
@@ -135,6 +135,12 @@ impl Project
         }
         let layer_rows = layers.iter().map(|layer| layer_view(&candidate, layer)).collect::<Result<Vec<_>>>()?;
         let total = total_thickness_mm(&layers);
+        if let (Some(nominal), Some(modeled)) = (draft.as_ref().and_then(|draft| draft["nominal_thickness_mm"].as_f64()), total)
+        {
+            selected.issues.push(json!({"code":"nominal_thickness_scope_requires_review","severity":"warning","nominal_mm":nominal,
+                "modeled_mm":modeled,"difference_mm":modeled-nominal,
+                "message":"공칭 두께와 모델 층 합계의 포함 범위/공차는 별도로 확인해야 합니다. 차이를 층에 자동 배분하지 않습니다."}));
+        }
         let preview = bounded(json!({"profile":PROFILE,"project_id":self.id(),"expected_revision":revision,"selection_id":selection_id,
             "preview_hash":preview_hash,"can_apply":!selected.issues.iter().any(|issue| issue["severity"]=="blocker"),"readiness":"not_assessed",
             "candidate":editable,"candidate_layers":layer_rows,"changes":changes(&document,&candidate,&moved)?,"source_draft":draft,
