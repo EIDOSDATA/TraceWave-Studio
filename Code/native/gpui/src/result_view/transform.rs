@@ -1,5 +1,7 @@
 //! @brief 고정 복소 자료의 원래 기준과 별도 변환 후보를 검토한다.
 
+mod plane;
+
 use gpui::{App, ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use tracewave_core::{ComparisonPoint, Error, PinnedResultQuery, Project, Result};
@@ -18,6 +20,7 @@ enum Operation
 {
     Convert(&'static str),
     Renormalize,
+    ShiftPlane,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -47,6 +50,7 @@ struct Draft
     operation: Option<Operation>,
     name: Input,
     reference: Input,
+    plane: plane::Plane,
     check: AnchoredControl,
     apply: AnchoredControl,
     candidate_tab: AnchoredControl,
@@ -148,7 +152,8 @@ impl Draft
             Some(Operation::Convert(kind)) => json!({"operation":"convert","parameter_kind":kind}),
             Some(Operation::Renormalize) => json!({"operation":"renormalize",
                 "reference":{"text":self.reference.value(cx)?,"unit":"ohm","source_refs":[]}}),
-            None => return Err(Error::Schema("목표 S/Z/Y 또는 Z0 재정규화를 선택하십시오.")),
+            Some(Operation::ShiftPlane) => self.plane.options(cx)?,
+            None => return Err(Error::Schema("복소 변환 종류를 선택하십시오.")),
         };
         Ok(json!({"expected_revision":self.revision,"operation":"transform",
             "parameters":{"name":self.name.value(cx)?,"dataset_id":self.source["source"]["dataset_id"],"options":options}}))
@@ -182,13 +187,13 @@ impl Draft
                 .when_some(notice, |panel, notice| panel.child(message(notice)))
                 .child(div().id("network-transform-actions-anchor").flex().flex_wrap().gap_2()
                     .anchor_scroll(Some(self.check.anchor.clone()))
-                    .child(control("network-transform-review","변환 후보 검토",65).track_focus(&self.check.focus)
+                    .child(control("network-transform-review","변환 후보 검토",86).track_focus(&self.check.focus)
                         .on_click(cx.listener(preview)))
                     .when(accepted, |row| row.child(div().id("network-transform-apply-anchor")
                         .anchor_scroll(Some(self.apply.anchor.clone()))
-                        .child(control("network-transform-apply","파생 자료 적용",66).track_focus(&self.apply.focus)
+                        .child(control("network-transform-apply","파생 자료 적용",87).track_focus(&self.apply.focus)
                             .on_click(cx.listener(publish)))))
-                    .child(control("network-transform-cancel","변환 닫기",67).on_click(cx.listener(close))))
+                    .child(control("network-transform-cancel","변환 닫기",88).on_click(cx.listener(close))))
                 .child(match self.page
                 {
                     Page::Conditions => self.conditions(cx),
@@ -201,10 +206,12 @@ impl Draft
     {
         let operations = [("network-transform-to-s","S",Operation::Convert("S")),
             ("network-transform-to-z","Z",Operation::Convert("Z")),("network-transform-to-y","Y",Operation::Convert("Y")),
-            ("network-transform-renormalize","Z0 재정규화",Operation::Renormalize)];
+            ("network-transform-renormalize","Z0 재정규화",Operation::Renormalize),
+            ("network-transform-shift-plane","기준면 이동",Operation::ShiftPlane)];
         div().flex().flex_col().gap_2().child(self.name.render())
             .child(div().flex().flex_wrap().gap_2().children(operations.into_iter().enumerate()
-                .filter(|(_,(_,_,operation))| *operation != Operation::Renormalize || self.source["descriptor"]["parameter_kind"] == "S")
+                .filter(|(_,(_,_,operation))| matches!(operation,Operation::Convert(_))
+                    || self.source["descriptor"]["parameter_kind"] == "S")
                 .map(|(index,(id,name,operation))| {
                     let active = self.operation == Some(operation);
                     control(id,name,58 + index as isize).aria_selected(active).when(active, |button| button.bg(rgb(0xe5eefc)))
@@ -221,6 +228,7 @@ impl Draft
                         }))
                 })))
             .when(self.operation == Some(Operation::Renormalize), |panel| panel.child(self.reference.render()))
+            .when(self.operation == Some(Operation::ShiftPlane), |panel| panel.child(self.plane.render(cx)))
             .child(basis(&self.source["descriptor"],&Value::Null))
     }
 
@@ -258,7 +266,8 @@ impl Draft
             .when(verified["can_apply"] == true, |panel| panel
                 .child(status("network-transform-preview-diagnostic-count",format!("앞 {}개 진단 · 전체 {}개 · 저장 후 계산 진단에서 조회",
                     array(&verified["diagnostics"]).len(),verified["diagnostic_count"])))
-                .child(diagnostic_table("network-transform-preview-diagnostics",array(&verified["diagnostics"]),0)))
+                .child(diagnostic_table("network-transform-preview-diagnostics",array(&verified["diagnostics"]),0))
+                .children(modal_table("network-transform-preview-modal-table",array(&verified["diagnostics"]),0)))
     }
 }
 
@@ -276,10 +285,11 @@ fn begin(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mu
         let default_name = format!("{} 변환",text(&view.detail["label"]).chars().take(250).collect::<String>());
         let name = Input::new("network-transform-name","파생 자료 이름",default_name,56,&scroll,window,cx);
         let next = name.handle(cx);
+        let plane = plane::Plane::new(&view.detail,&scroll,window,cx);
         view.transform.draft = Some(Draft {source:view.detail.clone(),revision:project.head(),command:Uuid::new_v4(),
             page:Page::Conditions,operation:None,name,
-            reference:Input::new("network-transform-z0","새 기준 임피던스 Ω",String::new(),62,&scroll,window,cx),
-            check:AnchoredControl::new(65,&scroll,window,cx),apply:AnchoredControl::new(66,&scroll,window,cx),
+            reference:Input::new("network-transform-z0","새 기준 임피던스 Ω",String::new(),68,&scroll,window,cx),plane,
+            check:AnchoredControl::new(86,&scroll,window,cx),apply:AnchoredControl::new(87,&scroll,window,cx),
             candidate_tab:AnchoredControl::new(51,&scroll,window,cx),
             reviewed:None,channel:0,original:Value::Null});
         Some(next)
@@ -435,14 +445,19 @@ fn saved_diagnostics(page: &Value, cx: &mut Context<Workspace>) -> Div
             .when_some(next, |bar, next| bar.child(control("network-transform-diagnostics-next","다음 진단",57)
                 .on_click(action(cx, move |view,project| view.transform.read_diagnostics(project,&view.detail,next))))))
         .child(diagnostic_table("network-transform-saved-diagnostic-table",rows,offset))
+        .children(modal_table("network-transform-saved-modal-table",rows,offset))
 }
 
 fn basis(source: &Value, candidate: &Value) -> Div
 {
     let show_candidate = !candidate.is_null();
     let rows = array(&source["port_ids"]).iter().enumerate().map(|(index,_)| {
-        let mut row = vec![text(&source["port_names"][index]).to_owned(),
-            text(&source["reference_planes"][index]).to_owned(),impedance(&source["z0_ohm"][index])];
+        let mut row = vec![text(&source["port_names"][index]).to_owned(),text(&source["reference_planes"][index]).to_owned()];
+        if show_candidate
+        {
+            row.push(text(&candidate["reference_planes"][index]).to_owned());
+        }
+        row.push(impedance(&source["z0_ohm"][index]));
         if show_candidate
         {
             row.push(impedance(&candidate["z0_ohm"][index]));
@@ -465,7 +480,12 @@ fn basis(source: &Value, candidate: &Value) -> Div
             "고정"
         }
     };
-    let mut columns = vec!["포트","기준면","원래 첫 Z0"];
+    let mut columns = vec!["포트","원래 기준면"];
+    if show_candidate
+    {
+        columns.push("후보 기준면");
+    }
+    columns.push("원래 첫 Z0");
     if show_candidate
     {
         columns.push("후보 첫 Z0");
@@ -512,13 +532,36 @@ fn samples_table(original: &Value, candidate: &Value) -> Stateful<Div>
 
 fn diagnostic_table(id: &'static str, samples: &[Value], offset: usize) -> Stateful<Div>
 {
-    let number = |value: &Value| value.as_f64().map_or_else(|| "—".to_owned(), |value| format!("{value:.6e}"));
+    if samples.first().is_some_and(|sample| sample["operation"] == "shift_plane")
+    {
+        let rows = samples.iter().enumerate().map(|(index,row)| {
+            (format!("{id}-{}",offset+index),vec![frequency(&row["frequency_hz"]),sample_state(&row["status"]).to_owned(),
+                row["valid_channels"].to_string()])
+        }).collect();
+        return table(id,"정합 선로 이동 진단",&["주파수","상태","유효 채널"],rows);
+    }
     let rows = samples.iter().enumerate().map(|(index,row)| {
         (format!("{id}-{}",offset+index),vec![frequency(&row["frequency_hz"]),sample_state(&row["status"]).to_owned(),
             number(&row["condition_number"]),number(&row["relative_residual"]),
             number(&row["first_conversion"]["condition_number"]),number(&row["first_conversion"]["relative_residual"])])
     }).collect();
     table(id,"복소 변환 수치 진단",&["주파수","상태","조건수","상대 잔차","S→Z 조건수","S→Z 잔차"],rows)
+}
+
+fn modal_table(id: &'static str, samples: &[Value], offset: usize) -> Option<Stateful<Div>>
+{
+    let rows = samples.iter().enumerate().flat_map(|(index,sample)| {
+        array(&sample["modal_samples"]).iter().enumerate().map(move |(port,row)| {
+            (format!("{id}-{}-{port}",offset+index),vec![frequency(&row["frequency_hz"]),text(&row["mode"]).to_owned(),
+                number(&row["alpha_np_per_m"]),number(&row["beta_rad_per_m"]),number(&row["mode_impedance_ohm"])])
+        })
+    }).collect::<Vec<_>>();
+    (!rows.is_empty()).then(|| table(id,"정합 분산표의 직접 표본",&["주파수","모드","감쇠 (Np/m)","위상 상수 (rad/m)","Z0 (Ω)"],rows))
+}
+
+fn number(value: &Value) -> String
+{
+    value.as_f64().map_or_else(|| "—".to_owned(), |value| format!("{value:.6e}"))
 }
 
 fn frequency(value: &Value) -> String
