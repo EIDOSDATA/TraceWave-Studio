@@ -1,0 +1,253 @@
+//! @brief 기준과 비교 원본을 고정하고 정확 주파수의 차이와 조건을 읽는다.
+
+use gpui::{Context, Div, FocusHandle, Role, div, prelude::*};
+use serde_json::{Value, json};
+use tracewave_core::{ComparisonQuery, ComplexComparison, Project};
+
+use super::{action, action_with_focus, array, source_button, status, table};
+use crate::workspace::{Workspace, control};
+
+const PAGE_SIZE: usize = 8;
+
+pub(super) struct ComparisonView
+{
+    original: [Value; 2],
+    channel: [usize; 2],
+    order: Vec<usize>,
+    show_conditions: bool,
+    page: Value,
+    previous: FocusHandle,
+    next: FocusHandle,
+    error: Option<String>,
+}
+
+impl ComparisonView
+{
+    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    {
+        Self {
+            original: [Value::Null, Value::Null],
+            channel: [0, 0],
+            order: Vec::new(),
+            show_conditions: false,
+            page: Value::Null,
+            previous: cx.focus_handle().tab_index(104).tab_stop(true),
+            next: cx.focus_handle().tab_index(105).tab_stop(true),
+            error: None,
+        }
+    }
+
+    /// @brief 선택한 원본과 고정 식별자를 다른 목록에서 선택한 자료와 함께 보존한다.
+    fn capture(&mut self, slot: usize, detail: Value)
+    {
+        self.original[slot] = detail;
+        self.channel = [0, 0];
+        self.clear();
+        let [left, right] = self.original.each_ref().map(|source| array(&source["descriptor"]["port_ids"]));
+        self.order = match left.len() == right.len()
+        {
+            true => left.iter().map(|id| right.iter().position(|candidate| candidate == id)).collect::<Option<Vec<_>>>()
+                .unwrap_or_else(|| (0..left.len()).collect()),
+            false => Vec::new(),
+        };
+    }
+
+    fn clear(&mut self)
+    {
+        self.page = Value::Null;
+        self.error = None;
+    }
+
+    fn set_mapping(&mut self, left: usize)
+    {
+        let next = (self.order[left] + 1) % self.order.len();
+        if let Some(previous) = self.order.iter().position(|&value| value == next)
+        {
+            self.order.swap(left, previous);
+            self.clear();
+        }
+    }
+
+    fn read(&mut self, project: &Project, offset: usize)
+    {
+        let [a, b] = self.original.each_ref().map(|detail| json!({"source":detail["source"],"pin":detail["pin"]}));
+        let query = if self.show_conditions
+        {
+            ComparisonQuery::Conditions { offset, limit: PAGE_SIZE }
+        }
+        else
+        {
+            ComparisonQuery::Complex(ComplexComparison {
+                channel: self.channel, right_port_order: self.order.clone(), offset, limit: PAGE_SIZE,
+            })
+        };
+        match project.compare_results(&a, &b, query)
+        {
+            Ok(page) =>
+            {
+                self.page = page;
+                self.error = None;
+            }
+            Err(error) =>
+            {
+                self.page = Value::Null;
+                self.error = Some(error.to_string());
+            }
+        }
+    }
+
+    pub(super) fn render(&self, pending: &Value, cx: &mut Context<Workspace>) -> Div
+    {
+        let title = pending["label"].as_str().map_or_else(|| "목록에서 결과 원본을 고르십시오.".to_owned(), |label|
+            format!("선택한 원본 {label}"));
+        let mut panel = div().w_full().flex().flex_col().gap_2()
+            .child(status("comparison-pending", title));
+        if pending.is_object()
+        {
+            panel = panel.child(div().flex().flex_wrap().gap_2()
+                .child(control("comparison-select-a", "기준 A로 선택", 82).on_click(action(cx, |view, _| {
+                    view.comparison.capture(0, view.detail.clone());
+                })))
+                .child(control("comparison-select-b", "비교 B로 선택", 83).on_click(action(cx, |view, _| {
+                    view.comparison.capture(1, view.detail.clone());
+                }))));
+        }
+        let names = ["기준 A", "비교 B"];
+        let ids = ["comparison-source-a", "comparison-source-b"];
+        let slot_rows = self.original.iter().enumerate().map(|(index, source)| {
+            let text = |value: &Value| value.as_str().unwrap_or("미선택").to_owned();
+            let digest = source["pin"]["dataset_sha256"].as_str().map_or_else(|| "미선택".to_owned(), |hash|
+                hash.as_bytes().chunks(20).filter_map(|part| std::str::from_utf8(part).ok())
+                    .collect::<Vec<_>>().join("\n"));
+            let mut label = text(&source["label"]);
+            if let Some(snapshot) = source["source"]["snapshot_id"].as_str()
+            {
+                label.push_str(&format!("\n보존 스냅샷 {snapshot}"));
+            }
+            (ids[index].to_owned(), vec![names[index].to_owned(), label,
+                text(&source["source_revision"]["id"]), digest])
+        }).collect();
+        panel = panel.child(table("comparison-source-table", "고정 비교 원본", &["자료", "원본 이름", "입력 개정", "자료 SHA-256"], slot_rows));
+        if self.original.iter().any(Value::is_null)
+        {
+            return panel;
+        }
+        let [left, right] = self.original.each_ref().map(|detail| &detail["descriptor"]);
+        let ports = array(&left["port_ids"]).len();
+        let [row, column] = self.channel;
+        let kind = left["parameter_kind"].as_str().unwrap_or_default();
+        let selection = format!("비교 채널 {kind}{}{}", row + 1, column + 1);
+        let choices = self.order.iter().copied().enumerate().map(|(index, right_index)| {
+            let left_port = port_name(left, index);
+            let right_port = port_name(right, right_index);
+            source_button(format!("comparison-port-{index}"), format!("A {left_port} → B {right_port}"), index, false)
+                .tab_index(84 + index as isize).on_click(action(cx, move |view, _| view.comparison.set_mapping(index)))
+        });
+        panel = panel.when(self.order.len() == 1, |panel| panel.child(status("comparison-port-0",
+            format!("A {} → B {}", port_name(left, 0), port_name(right, 0)))))
+            .when(self.order.len() > 1, |panel| panel
+            .child(status("comparison-mapping", "왼쪽 포트와 오른쪽 포트의 대응".to_owned()))
+            .child(div().flex().flex_wrap().gap_2().children(choices)))
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(status("comparison-channel", selection))
+                .when(ports > 1, |line| line
+                    .child(control("comparison-channel-row", "다음 출력 포트", 96).on_click(action(cx, move |view, _| {
+                        view.comparison.channel[0] = (view.comparison.channel[0] + 1) % ports;
+                        view.comparison.clear();
+                    })))
+                    .child(control("comparison-channel-column", "다음 입력 포트", 97).on_click(action(cx, move |view, _| {
+                        view.comparison.channel[1] = (view.comparison.channel[1] + 1) % ports;
+                        view.comparison.clear();
+                    })))))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(control("comparison-run", "복소 차이 보기", 98).on_click(action(cx, |view, project| {
+                    view.comparison.show_conditions = false;
+                    view.comparison.read(project, 0);
+                })))
+                .child(control("comparison-conditions", "조건 비교 보기", 99).on_click(action(cx, |view, project| {
+                    view.comparison.show_conditions = true;
+                    view.comparison.read(project, 0);
+                }))));
+        if let Some(error) = &self.error
+        {
+            return panel.child(div().id("comparison-error").accessibility_id("comparison-error").role(Role::Alert)
+                .aria_label(error.clone()).child(error.clone()));
+        }
+        if self.page.is_null()
+        {
+            return panel;
+        }
+        let items = if self.show_conditions { "items" } else { "points" };
+        let rows = array(&self.page[items]);
+        let offset = self.page["offset"].as_u64().unwrap_or_default() as usize;
+        let total = self.page["total"].as_u64().unwrap_or_default();
+        let next = self.page["next_offset"].as_u64();
+        panel.child(status("comparison-range", format!("{}–{} / {total}건", offset + 1, offset + rows.len())))
+            .child(div().flex().gap_2()
+                .when(offset > 0, |line| line.child(
+                    control("comparison-page-prev", "이전 비교 페이지", 104).track_focus(&self.previous)
+                        .on_click(action_with_focus(cx, move |view, project| {
+                            view.comparison.read(project, offset.saturating_sub(PAGE_SIZE));
+                            (view.comparison.page["offset"] == 0).then(|| view.comparison.next.clone())
+                        })),
+                ))
+                .when_some(next, |line, next| line.child(
+                    control("comparison-page-next", "다음 비교 페이지", 105).track_focus(&self.next)
+                        .on_click(action_with_focus(cx, move |view, project| {
+                            view.comparison.read(project, next as usize);
+                            view.comparison.page["next_offset"].is_null().then(|| view.comparison.previous.clone())
+                        })),
+                )))
+            .child(if self.show_conditions { conditions(rows) } else { differences(rows, &self.page) })
+    }
+}
+
+fn port_name(descriptor: &Value, index: usize) -> String
+{
+    format!("{} {}", index + 1, descriptor["port_names"][index].as_str().unwrap_or("포트"))
+}
+
+fn conditions(rows: &[Value]) -> Div
+{
+    let items = rows.iter().map(|row| {
+        let field = row["field"].as_str().unwrap_or_default();
+        let text = |key: &str| row[key].as_str().unwrap_or("미정").to_owned();
+        let state = match row["difference"].as_str()
+        {
+            Some("equal") => "일치",
+            Some("different") => "다름",
+            Some("one_unknown") => "한쪽 미정",
+            _ => "양쪽 미정",
+        };
+        (format!("comparison-condition-{field}"), vec![text("label"), text("left_display"), text("right_display"), state.to_owned()])
+    }).collect();
+    div().child(table("comparison-condition-table", "두 원본의 기록 조건", &["조건", "기준 A", "비교 B", "상태"], items))
+}
+
+fn differences(rows: &[Value], page: &Value) -> Div
+{
+    let items = rows.iter().map(|row| {
+        let pair = &row["difference_ri"];
+        let delta = match (pair[0].as_f64(), pair[1].as_f64())
+        {
+            (Some(real), Some(imaginary)) => format!("{real:.8e} {imaginary:+.8e}j"),
+            _ => "미정".to_owned(),
+        };
+        let reason = row["reason"].as_str().unwrap_or_default();
+        let frequency = row["frequency_hz"].as_f64().unwrap_or_default() / 1e9;
+        let index = row["left_index"].as_u64().unwrap_or_default();
+        (format!("comparison-sample-{index}"), vec![format!("{frequency:.9} GHz"), delta, reason.to_owned()])
+    }).collect();
+    let status_text = if page["math_comparability"]["status"] == "not_comparable"
+    {
+        "회로망 비교 조건 불일치"
+    }
+    else
+    {
+        "같은 주파수의 직접 표본 비교"
+    };
+    div().flex().flex_col().gap_2()
+        .child(status("comparison-math", status_text.to_owned()))
+        .child(table("comparison-difference-table", "두 원본의 복소 차이", &["주파수", "차이 B−A", "표본 상태"], items))
+        .child(status("comparison-physics", "독립 물리 비교 검증 미확립".to_owned()))
+}

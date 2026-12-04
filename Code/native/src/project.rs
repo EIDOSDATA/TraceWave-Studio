@@ -30,9 +30,8 @@ pub use result_radiation::{RadiationObservable, RadiationPattern, RadiationSampl
 mod result_catalog;
 mod network_page;
 mod study;
-pub(crate) use network_page::ComplexComparison;
-pub use result_pages::{FieldQuery, PinnedResultQuery};
-pub(crate) use result_pages::ComparisonQuery;
+pub use network_page::ComplexComparison;
+pub use result_pages::{ComparisonQuery, FieldQuery, PinnedResultQuery};
 pub(crate) use study::{StudyControl, StudyCreate};
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;

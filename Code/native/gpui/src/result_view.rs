@@ -5,6 +5,7 @@ mod pattern;
 mod field;
 mod network;
 mod smith;
+mod comparison;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
@@ -19,6 +20,7 @@ use pattern::PatternView;
 use field::FieldView;
 use network::NetworkView;
 use smith::SmithView;
+use comparison::ComparisonView;
 
 const PAGE_SIZE: usize = 5;
 
@@ -40,6 +42,7 @@ enum Tab
     Polarization,
     Pattern,
     Field,
+    Compare,
 }
 
 pub(crate) struct ResultView
@@ -55,6 +58,7 @@ pub(crate) struct ResultView
     radiation: RadiationView,
     pattern: PatternView,
     field: FieldView,
+    comparison: ComparisonView,
     revisions_focus: FocusHandle,
     back_focus: FocusHandle,
     previous_page: FocusHandle,
@@ -81,6 +85,7 @@ impl ResultView
             radiation: RadiationView::new(cx),
             pattern: PatternView::new(cx),
             field: FieldView::new(),
+            comparison: ComparisonView::new(cx),
             revisions_focus: cx.focus_handle().tab_index(22).tab_stop(true),
             back_focus: cx.focus_handle().tab_index(24).tab_stop(true),
             previous_page: cx.focus_handle().tab_index(31).tab_stop(true),
@@ -190,6 +195,7 @@ impl ResultView
                 self.field.open(project, &self.detail);
                 return;
             }
+            Tab::Compare => return,
             _ => {}
         }
         if self.metrics.is_null()
@@ -215,7 +221,7 @@ impl ResultView
         }
         match self.tab
         {
-            Tab::Power | Tab::Field | Tab::Network | Tab::Smith => {}
+            Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare => {}
             Tab::Polarization => self.radiation.read(project, &self.detail, self.frequency),
             Tab::Pattern => self.pattern.read(project, &self.detail, self.frequency),
         }
@@ -333,13 +339,15 @@ impl ResultView
             Tab::Pattern if self.pattern.show_surface => "3D 방사 패턴",
             Tab::Pattern => "방사 절단면",
             Tab::Field => "필드 단면",
+            Tab::Compare => "결과와 후보 비교",
         };
         let tabs = [("results-tab-network", "네트워크", Tab::Network),
             ("results-tab-smith", "Smith", Tab::Smith),
             ("results-tab-power", "전력 / 손실", Tab::Power),
             ("results-tab-polarization", "편파 / 수치 표", Tab::Polarization),
             ("results-tab-pattern", "방사 패턴", Tab::Pattern),
-            ("results-tab-field", "필드", Tab::Field)];
+            ("results-tab-field", "필드", Tab::Field),
+            ("results-tab-compare", "비교", Tab::Compare)];
         let mut panel = div().flex_1().min_w_0().flex().flex_col().gap_2()
             .child(div().id("results-view-tabs").tab_group().tab_index(18).flex().flex_wrap().gap_2()
                 .children(tabs.into_iter().enumerate().map(|(index, (id, text, tab))| {
@@ -351,6 +359,10 @@ impl ResultView
                     }))
             })))
             .child(section_title(heading));
+        if self.tab == Tab::Compare
+        {
+            return panel.child(self.comparison.render(&self.detail, cx));
+        }
         if self.detail.is_null()
         {
             return panel.child(status("result-power-state", "결과 원본을 선택하십시오.".to_owned()));
@@ -390,7 +402,7 @@ impl ResultView
                 Tab::Power => "전력과 효율 미기록",
                 Tab::Polarization => "방사 편파 미기록",
                 Tab::Pattern => "방사 패턴 미기록",
-                Tab::Field | Tab::Network | Tab::Smith => unreachable!(),
+                Tab::Field | Tab::Network | Tab::Smith | Tab::Compare => unreachable!(),
             };
             return panel.child(status("result-power-state", message.to_owned()))
                 .child(warnings(&self.metrics));
@@ -428,7 +440,7 @@ impl ResultView
             Tab::Power => {}
             Tab::Polarization => return panel.child(self.radiation.render(&self.detail, cx)),
             Tab::Pattern => return panel.child(self.pattern.render(cx)),
-            Tab::Field | Tab::Network | Tab::Smith => unreachable!(),
+            Tab::Field | Tab::Network | Tab::Smith | Tab::Compare => unreachable!(),
         }
         let rows = array(&self.metrics["table_rows"]).iter()
             .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();

@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(crate) struct ComplexComparison
+pub struct ComplexComparison
 {
     pub channel: [usize; 2],
     pub right_port_order: Vec<usize>,

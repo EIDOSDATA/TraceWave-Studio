@@ -25,7 +25,7 @@ pub enum PinnedResultQuery<'a>
     Smith {port: usize, chart: &'a str, offset: usize, limit: usize},
 }
 
-pub(crate) enum ComparisonQuery
+pub enum ComparisonQuery
 {
     Conditions {offset: usize, limit: usize},
     Complex(ComplexComparison),
@@ -177,7 +177,7 @@ impl Project
     }
 
     /// @brief 양쪽 원본과 그때의 조건을 검증한 뒤 읽기 전용 비교를 반환한다.
-    pub(crate) fn compare_results(&self, left: &Value, right: &Value, query: ComparisonQuery) -> Result<Value>
+    pub fn compare_results(&self, left: &Value, right: &Value, query: ComparisonQuery) -> Result<Value>
     {
         let a = self.pinned_source(&left["source"], &left["pin"])?;
         let b = self.pinned_source(&right["source"], &right["pin"])?;
