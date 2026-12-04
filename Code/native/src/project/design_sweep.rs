@@ -6,6 +6,7 @@ mod storage;
 mod saved_views;
 mod execution;
 mod export;
+mod ranking;
 pub(super) use storage::SavedDesignSweep;
 
 use super::network_import::{circuit_engine, quantity::unit_names};

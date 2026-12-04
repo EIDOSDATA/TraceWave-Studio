@@ -136,6 +136,8 @@ impl Project
             specification["target_ids"].as_array()?.contains(&row["id"]).then(|| json!({"id":row["id"],"name":row["name"]}))
         }).collect::<Vec<_>>();
         let tolerance = tolerance_axes(specification);
+        let mut actions = self.sweep_actions(entry,budget,&definition["engine_identity"]);
+        actions["rank"] = json!(!targets.is_empty() && entry.counts()["completed"].as_u64().is_some_and(|count| count > 0));
         bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"study_id":id,"name":entry.name,"type":"circuit_sweep",
             "snapshot":entry.snapshot,"state":entry.run.status,"counts":entry.counts(),"current_job_id":null,"created_at":entry.created_at,
             "message":entry.run.message.as_deref().unwrap_or(MESSAGE),"source_revision_matches_current":entry.snapshot["revision_id"] == json!(self.head()),
@@ -143,7 +145,7 @@ impl Project
             "budget_usage":usage,"budget_display":budget_display(budget,&["wall_seconds","ram_bytes","disk_bytes"]),
             "usage_display":budget_display(&usage,&["native_solves","wall_seconds","disk_bytes"]),"variable_labels":labels,
             "ranking_targets":targets,"ranking_tolerance_available":!tolerance.is_empty(),"ranking_tolerance_axes":tolerance,
-            "allowed_actions":self.sweep_actions(entry,budget,&definition["engine_identity"]),
+            "allowed_actions":actions,
             "stop_reason":entry.run.stop_reason,"convergence_status":"not_established","physical_validation":"not_established"}))
     }
 
