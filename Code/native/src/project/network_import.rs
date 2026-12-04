@@ -12,6 +12,7 @@ mod transform;
 mod transform_review;
 mod quantity;
 mod compare;
+mod remove;
 
 use super::*;
 use crate::project::network_page::NetworkPage;
@@ -78,9 +79,9 @@ impl Problem
         self
     }
 
-    fn issue(&self) -> Value
+    fn issue(&self, field_key: &str) -> Value
     {
-        let mut details = json!({"field_path":self.field});
+        let mut details = json!({(field_key):self.field});
         if let Some(line) = self.line
         {
             details["line"] = json!(line);
@@ -373,7 +374,8 @@ impl Project
                 {
                     rejected[key] = Value::Null;
                 }
-                rejected["issues"] = json!([error.issue()]);
+                let field_key = if input["operation"] == "remove" { "field" } else { "field_path" };
+                rejected["issues"] = json!([error.issue(field_key)]);
                 Ok(PreparedNetwork {preview:rejected,document:Value::Null,files:BTreeMap::new()})
             }
         }
@@ -406,6 +408,7 @@ impl Project
             Some("circuit_save") => circuit::validate_parameters(&input["parameters"])?,
             Some("circuit_apply") => circuit::validate_apply_parameters(&input["parameters"])?,
             Some("transform") => transform::validate_parameters(&input["parameters"])?,
+            Some("remove") => remove::validate_parameters(&input["parameters"])?,
             _ => return Err(Error::Unsupported("지원하지 않는 네트워크 작업입니다.")),
         }
         let revision: Uuid = serde_json::from_value(input["expected_revision"].clone())?;
@@ -433,12 +436,16 @@ impl Project
             return Err(Error::Conflict("원본/입력/엔진 또는 검토한 결과가 바뀌었습니다."));
         }
         let library = &prepared.document["extensions"][NETWORK_LIBRARY];
+        let record_id = serde_json::from_value(prepared.preview["record_id"].clone())?;
         edit.changed_ids = ["datasets","circuits","assessments"].iter().flat_map(|key| library[*key].as_array().into_iter().flatten())
             .map(|row| serde_json::from_value::<Uuid>(row["id"].clone())).collect::<std::result::Result<Vec<_>,_>>()?;
+        if input["operation"] == "remove"
+        {
+            edit.changed_ids.push(record_id);
+        }
         edit.changed_ids.sort_unstable();
         let scopes = ["revision","network","metrics","assessment","exports"].into_iter().map(str::to_owned).collect::<Vec<_>>();
         edit.invalidation_set = Some(scopes.clone());
-        let record_id = serde_json::from_value(prepared.preview["record_id"].clone())?;
         let engine = prepared.preview["engine"].clone();
         edit.native_command = Some(if input["operation"] == "evaluate"
         {
@@ -574,6 +581,7 @@ impl Project
             Some("circuit_save") => self.prepare_circuit_definition(&document,parameters,&input_hash)?,
             Some("circuit_apply") => self.prepare_circuit_application(&document,parameters,&input_hash)?,
             Some("transform") => self.prepare_network_transform(&document,parameters,&input_hash)?,
+            Some("remove") => self.prepare_network_removal(&document,parameters)?,
             _ => self.network_import_candidate(&document,parameters,&input_hash)?,
         };
         let NetworkCandidate {library,output,files} = match candidate

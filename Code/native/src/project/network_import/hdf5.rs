@@ -253,11 +253,11 @@ mod tests
             "provenance":{"원문":"보존"},"conditions":null,"source_refs":[]});
         let table = NetworkPage::decode(&dataset).expect("시험 자료의 복소 축이 필요합니다.");
         let mut raw = table.encode_hdf5(&dataset, 512 * 1024).expect("시험 자료를 내보낼 수 있어야 합니다.");
-        assert_eq!(parse(&raw).map_err(|error| error.issue()).unwrap(), dataset);
+        assert_eq!(parse(&raw).map_err(|error| error.issue("field_path")).unwrap(), dataset);
 
         let file = File::from_bytes(raw.clone()).expect("시험 자료를 다시 열 수 있어야 합니다.");
         let presence = file.dataset("network_value_present").expect("값 존재 배열이 필요합니다.");
-        let range = data_range(&raw, &presence, "network_value_present").map_err(|error| error.issue()).unwrap();
+        let range = data_range(&raw, &presence, "network_value_present").map_err(|error| error.issue("field_path")).unwrap();
         raw[range.start + 1] = 1;
         let issue = parse(&raw).err().expect("원문과 다른 유효 배열은 거절해야 합니다.");
         assert_eq!(issue.code, "E_HASH");
