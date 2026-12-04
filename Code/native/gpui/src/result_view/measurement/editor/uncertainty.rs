@@ -1,6 +1,6 @@
 //! @brief 고정 자료의 행렬 대상과 범위를 지정해 불확도 행을 작성한다.
 
-use super::{Input, Review, array, focus, input_pair, scroll_focus, status, submitted_quantity, value_and_unit};
+use super::{AnchoredControl, Input, Review, array, focus, input_pair, scroll_focus, status, submitted_quantity, value_and_unit};
 use super::attachment::Attachments;
 use crate::result_view::{source_button, table};
 use crate::workspace::{Workspace, control, section_title};
@@ -149,7 +149,7 @@ impl RowEditor
             let items = options.iter().map(|(value,label)| (json!(value),(*label).to_owned()));
             choices.push(ChoiceGroup::new(name,label,path,items,scroll,window,cx));
         }
-        let actions = std::array::from_fn(|_| AnchoredControl::new(scroll,window,cx));
+        let actions = std::array::from_fn(|_| AnchoredControl::new(ROW_TAB,scroll,window,cx));
         Self {index,row,value,factor,probability,freedom,repetitions,start,stop,samples,distribution,method,reference_source,choices,actions}
     }
 
@@ -271,24 +271,6 @@ impl RowEditor
     }
 }
 
-struct AnchoredControl
-{
-    focus: FocusHandle,
-    anchor: ScrollAnchor,
-    _scroll_focus: Subscription,
-}
-
-impl AnchoredControl
-{
-    fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
-    {
-        let focus = cx.focus_handle().tab_index(ROW_TAB).tab_stop(true);
-        let anchor = ScrollAnchor::for_handle(scroll.clone());
-        let subscription = scroll_focus(&focus,&anchor,window,cx);
-        Self {focus,anchor,_scroll_focus:subscription}
-    }
-}
-
 struct ChoiceGroup
 {
     name: &'static str,
@@ -302,7 +284,7 @@ impl ChoiceGroup
     fn new(name: &'static str, label: &'static str, path: &'static str, options: impl Iterator<Item = (Value,String)>,
         scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let options = options.map(|(value,title)| (value,title,AnchoredControl::new(scroll,window,cx))).collect();
+        let options = options.map(|(value,title)| (value,title,AnchoredControl::new(ROW_TAB,scroll,window,cx))).collect();
         Self {name,label,path,options}
     }
 

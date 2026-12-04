@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 mod attachment;
 mod planes;
+pub(super) mod processing;
 mod quantity_edit;
 pub(super) mod uncertainty;
 
@@ -73,6 +74,24 @@ impl Input
     }
 }
 
+struct AnchoredControl
+{
+    focus: FocusHandle,
+    anchor: ScrollAnchor,
+    _scroll_focus: Subscription,
+}
+
+impl AnchoredControl
+{
+    fn new(tab: isize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    {
+        let focus = cx.focus_handle().tab_index(tab).tab_stop(true);
+        let anchor = ScrollAnchor::for_handle(scroll.clone());
+        let subscription = scroll_focus(&focus,&anchor,window,cx);
+        Self {focus,anchor,_scroll_focus:subscription}
+    }
+}
+
 struct Review
 {
     input: Value,
@@ -99,6 +118,7 @@ pub(super) struct Draft
     calibration_ports: planes::CalibrationPorts,
     attachments: attachment::Attachments,
     uncertainty: uncertainty::Uncertainties,
+    processing: processing::Processing,
     review: Option<Review>,
     review_focus: FocusHandle,
     apply_focus: FocusHandle,
@@ -144,6 +164,7 @@ impl Draft
         let quantities = quantity_edit::Quantities::new(source,scroll,window,cx);
         let calibration_ports = planes::CalibrationPorts::new(&source["descriptor"],&record["calibration"],scroll,window,cx);
         let uncertainty = uncertainty::Uncertainties::new(source,scroll,window,cx);
+        let processing = processing::Processing::new(&record["external_processing"],scroll,window,cx);
         let previous_record = if editing {view.selection.clone()} else {Value::Null};
         let review_focus = cx.focus_handle().tab_index(90).tab_stop(true);
         let apply_focus = cx.focus_handle().tab_index(91).tab_stop(true);
@@ -152,7 +173,7 @@ impl Draft
         Ok(Self {source:source.clone(),previous_record,revision,stamp:stamp.to_owned(),command:Uuid::new_v4(),name,reason,
             text_inputs,averages,start,stop,quantities,classification:original_classification.clone(),original_classification,evidence:"declared",calibration_ports,
             attachments:attachment::Attachments::new(&view.page["attachments"],&record["attachments"],cx),
-            uncertainty,
+            uncertainty,processing,
             review:None,review_focus,apply_focus,actions_anchor,_actions_scroll:actions_scroll})
     }
 
@@ -211,12 +232,13 @@ impl Draft
         self.calibration_ports.collect(&self.source["record"]["calibration"],self.evidence,cx,&mut values)?;
         self.attachments.collect(&self.source["record"], &mut values)?;
         self.uncertainty.collect(&mut quantities)?;
+        self.processing.collect(&mut values)?;
         Ok(json!({"expected_revision":self.revision,"draft_time_utc":self.stamp,"operation":"record",
             "parameters":{"source":self.source["source"],"pin":self.source["pin"],"previous_record":self.previous_record,
                 "name":self.name.value(cx)?,"reason":self.reason.value(cx)?,"changes":{"values":values,"quantities":quantities}}}))
     }
 
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, current_source: &Value, cx: &mut Context<Workspace>) -> Div
     {
         let heading = if self.previous_record.is_null() {"새 시료·교정 기록"} else {"시료·교정 기록 수정"};
         let origin = self.source["source_revision"]["id"].as_str().unwrap_or_default();
@@ -265,7 +287,8 @@ impl Draft
                     }))
             })));
         panel = panel.child(self.attachments.render(cx))
-            .child(self.uncertainty.render(&self.source["descriptor"],&self.attachments,cx));
+            .child(self.uncertainty.render(&self.source["descriptor"],&self.attachments,cx))
+            .child(self.processing.render(current_source,cx));
         if let Some(review) = &self.review
         {
             let candidate = &review.candidate;
@@ -283,6 +306,7 @@ impl Draft
                 panel = panel.child(self.quantities.review(&self.source,review));
                 panel = panel.child(self.calibration_ports.review(candidate));
                 panel = panel.child(uncertainty::review(&self.source,review));
+                panel = panel.child(processing::review(candidate));
             }
             for (index, issue) in array(&candidate["issues"]).iter().enumerate()
             {
@@ -372,7 +396,7 @@ fn review_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, 
             {
                 let valid = review.candidate["can_apply"] == true;
                 draft.review = Some(review);
-                valid.then(|| draft.apply_focus.clone())
+                valid.then(|| (draft.apply_focus.clone(),draft.actions_anchor.clone()))
             }
             Err(error) =>
             {
@@ -381,7 +405,18 @@ fn review_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, 
             }
         }
     }).flatten();
-    focus(next,window,cx);
+    if let Some((handle,anchor)) = next
+    {
+        handle.focus(window,cx);
+        cx.on_next_frame(window,move |_,window,cx| {
+            if handle.is_focused(window)
+            {
+                anchor.scroll_to(window,cx);
+                window.on_next_frame(|window,_| window.refresh());
+            }
+        });
+    }
+    cx.notify();
 }
 
 fn apply_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)

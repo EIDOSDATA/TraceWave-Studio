@@ -17,7 +17,8 @@ const GROUPS: &[(&str, &str, &str)] = &[
     ("specimen","measurement-specimen","시료"), ("acquisition","measurement-acquisition","취득"),
     ("calibration","measurement-calibration","교정"), ("fixture","measurement-fixture","설치"),
     ("environment","measurement-environment","환경"), ("uncertainty","measurement-uncertainty","불확도"),
-    ("evidence","measurement-evidence","근거"), ("diagnostics","measurement-diagnostics","진단"),
+    ("processing","measurement-processing","외부 처리"), ("evidence","measurement-evidence","근거"),
+    ("diagnostics","measurement-diagnostics","진단"),
 ];
 
 pub(super) struct MeasurementView
@@ -126,7 +127,7 @@ impl MeasurementView
         let mut panel = div().flex().flex_col().gap_2();
         if let Some(draft) = &self.editor
         {
-            panel = panel.child(draft.render(cx));
+            panel = panel.child(draft.render(source,cx));
         }
         else
         {
@@ -255,6 +256,10 @@ impl MeasurementView
         else if group == "uncertainty"
         {
             detail = detail.child(editor::uncertainty::read(&self.detail));
+        }
+        else if group == "processing"
+        {
+            detail = detail.child(editor::processing::read(&self.detail));
         }
         else
         {

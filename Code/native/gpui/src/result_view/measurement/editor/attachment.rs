@@ -46,7 +46,8 @@ impl Attachments
                 .child(pick_control("measurement-pick-calibration","교정 원문 선택","calibration",cx).track_focus(&self.focus))
                 .child(pick_control("measurement-pick-specimen","시료 원문 선택","specimen",cx))
                 .child(pick_control("measurement-pick-environment","환경 원문 선택","environment",cx))
-                .child(pick_control("measurement-pick-uncertainty","불확도 근거 원문 선택","other",cx));
+                .child(pick_control("measurement-pick-uncertainty","불확도 근거 원문 선택","other",cx))
+                .child(pick_control("measurement-pick-processing","외부 처리 원문 선택","processing",cx));
             if !self.known.is_empty()
             {
                 buttons = buttons.child(control("measurement-link-known","보관한 원문",89).aria_selected(self.show_known)
