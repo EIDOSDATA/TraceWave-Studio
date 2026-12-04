@@ -2,15 +2,21 @@
 
 use crate::archive::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ARCHIVE_RECEIVE_MAX,
     ARCHIVE_RECEIVE_METHODS, ARCHIVE_RECEIVE_PROFILE, ArchiveBuildRequest, ReceiveRequest, valid_digest};
+use crate::cadrun::cad_worker_digest;
 use crate::history::Direction;
 use crate::jobs::{JobRequest, Operation};
+use crate::mesh::CAD_PROFILE;
 use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
 use crate::workspace::{CreationRequest, Workspace};
 use crate::{Catalog, Error, Project, canonical_bytes, canonical_hash};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -52,12 +58,13 @@ pub struct Session
     negotiated: bool,
     initialized: bool,
     catalog: Catalog,
+    cad_worker: Option<PathBuf>,
 }
 
 enum Authority
 {
     Project(Project),
-    Workspace { workspace:Workspace, active:Option<Project> },
+    Workspace { workspace:Workspace, active:Option<Project>, background:BTreeMap<PathBuf, Project> },
 }
 
 impl Session
@@ -65,14 +72,15 @@ impl Session
     /// @brief 이미 연 프로젝트에 접속한다.
     pub fn new(project: Project, transport: Transport) -> Self
     {
-        Self { authority:Authority::Project(project), transport, negotiated:false, initialized:false, catalog:Catalog::new(None) }
+        Self { authority:Authority::Project(project), transport, negotiated:false, initialized:false,
+            catalog:Catalog::new(None), cad_worker:None }
     }
 
     /// @brief 프로젝트 수신과 복원에 사용하는 작업 영역의 표준 입출력 연결을 연다.
     pub fn new_workspace(workspace: &std::path::Path, transport: Transport) -> crate::Result<Self>
     {
-        Ok(Self { authority:Authority::Workspace { workspace:Workspace::open(workspace)?, active:None }, transport,
-            negotiated:false, initialized:false, catalog:Catalog::new(None) })
+        Ok(Self { authority:Authority::Workspace { workspace:Workspace::open(workspace)?, active:None, background:BTreeMap::new() },
+            transport, negotiated:false, initialized:false, catalog:Catalog::new(None), cad_worker:None })
     }
 
     fn project(&self) -> &Project
@@ -100,25 +108,52 @@ impl Session
         self
     }
 
+    /// @brief 호스트가 허용한 네이티브 CAD 작업자를 공개 작업에 연결한다.
+    pub fn with_cad_worker(mut self, worker: &Path) -> Self
+    {
+        self.cad_worker = Some(worker.to_owned());
+        self
+    }
+
     /// @brief 크기를 제한한 UTF-8 NDJSON을 읽고 응답만 표준 출력으로 보낸다.
-    pub fn serve(&mut self, mut source: impl BufRead, mut sink: impl Write) -> io::Result<bool>
+    pub fn serve(&mut self, source: impl BufRead + Send + 'static, mut sink: impl Write) -> io::Result<bool>
     {
         self.drive_jobs()?;
+        let (sender, input) = mpsc::sync_channel(1);
+        std::thread::Builder::new().name("tracewave-stdio".to_owned()).spawn(move || read_frames(source, sender))?;
         loop
         {
-            let mut frame = Vec::new();
-            if (&mut source).take(MAX_FRAME as u64 + 2).read_until(b'\n', &mut frame)? == 0
+            let incoming = if self.cad_work_pending()
             {
-                return Ok(true);
-            }
-            if frame.ends_with(b"\n")
-            {
-                frame.pop();
-                if frame.ends_with(b"\r")
+                match input.recv_timeout(Duration::from_millis(20))
                 {
-                    frame.pop();
+                    Ok(frame) => Some(frame),
+                    Err(mpsc::RecvTimeoutError::Timeout) =>
+                    {
+                        self.drive_jobs()?;
+                        continue;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => None,
                 }
             }
+            else
+            {
+                input.recv().ok()
+            };
+            let frame = match incoming
+            {
+                Some(Ok(Some(frame))) => frame,
+                Some(Err(error)) =>
+                {
+                    self.stop_workers()?;
+                    return Err(error);
+                }
+                _ =>
+                {
+                    self.stop_workers()?;
+                    return Ok(true);
+                }
+            };
             let oversized = frame.len() > MAX_FRAME;
             if let Some(response) = self.frame(&frame, OffsetDateTime::now_utc().unix_timestamp())
             {
@@ -133,22 +168,56 @@ impl Session
             }
             if oversized
             {
+                self.stop_workers()?;
                 return Ok(false);
             }
             self.drive_jobs()?;
         }
     }
 
+    fn cad_work_pending(&self) -> bool
+    {
+        match &self.authority
+        {
+            Authority::Project(project) => project.has_cad_work(),
+            Authority::Workspace {active, background, ..} =>
+                active.as_ref().is_some_and(Project::has_cad_work) || !background.is_empty(),
+        }
+    }
+
     fn drive_jobs(&mut self) -> io::Result<()>
     {
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        if let Authority::Workspace {workspace, ..} = &mut self.authority
+        if let Authority::Workspace {workspace, background, ..} = &mut self.authority
         {
             workspace.run_pending(now).map_err(io::Error::other)?;
+            for project in background.values_mut()
+            {
+                project.tick_cad(self.cad_worker.as_deref(), now).map_err(io::Error::other)?;
+            }
+            background.retain(|_, project| project.has_cad_work());
         }
         if let Authority::Project(project) | Authority::Workspace {active:Some(project), ..} = &mut self.authority
         {
             project.run_pending(now).map_err(io::Error::other)?;
+            project.tick_cad(self.cad_worker.as_deref(), now).map_err(io::Error::other)?;
+        }
+        Ok(())
+    }
+
+    fn stop_workers(&mut self) -> io::Result<()>
+    {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        if let Authority::Workspace {background, ..} = &mut self.authority
+        {
+            for project in background.values_mut()
+            {
+                project.stop_cad(now).map_err(io::Error::other)?;
+            }
+        }
+        if let Authority::Project(project) | Authority::Workspace {active:Some(project), ..} = &mut self.authority
+        {
+            project.stop_cad(now).map_err(io::Error::other)?;
         }
         Ok(())
     }
@@ -219,11 +288,11 @@ impl Session
 
     fn rpc(&mut self, id: Value, method: &str, params: &Value, now: i64) -> Value
     {
-        if let Authority::Workspace {workspace, active} = &mut self.authority
+        if let Authority::Workspace {workspace, active, background} = &mut self.authority
         {
             if method == "capabilities.get" || ARCHIVE_RECEIVE_METHODS.contains(&method)
             {
-                return domain_result(id, receive_archive(workspace, method, params, now));
+                return domain_result(id, receive_archive(workspace, method, params, now, self.cad_worker.is_some()));
             }
             if method == "project.open" && params["input"]["open_mode"] == "create"
             {
@@ -246,7 +315,7 @@ impl Session
             }
             if method_requires_project(method)
             {
-                if let Err(error) = select_workspace_project(workspace, active, method, params, now)
+                if let Err(error) = select_workspace_project(workspace, active, background, method, params, now)
                 {
                     return domain_fault(id, error);
                 }
@@ -276,6 +345,10 @@ impl Session
                 Ok(result) => success(id, result),
                 Err(error) => domain_fault(id, error),
             };
+        }
+        if method == "cad.latest"
+        {
+            return domain_result(id, self.latest_cad(params));
         }
         if CATALOG_METHODS.contains(&method)
         {
@@ -309,6 +382,10 @@ impl Session
         {
             self.cancel_job(params, now)
         }
+        else if method == "geometry.build"
+        {
+            self.start_cad(params, now)
+        }
         else if is_file_job(method)
         {
             self.start_job(method, params, now)
@@ -333,6 +410,7 @@ impl Session
             "project_path": self.project().api_path()?,
             "runtime": {"os": std::env::consts::OS, "core": "rust"},
             "methods": project_methods(), "tested_envelopes": [],
+            "cad_profile":{"profile":CAD_PROFILE,"runtime_configured":self.cad_worker.is_some()},
             "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
             "project_profile": {"canvas_operations": ["translate"], "scope": "one open project"},
             "idempotency_policy": {
@@ -474,6 +552,57 @@ impl Session
             expected,
             operation,
         }, now)
+    }
+
+    fn start_cad(&mut self, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let (key, epoch) = mutation_identity(params)?;
+        let context = &params["context"];
+        let data = &params["input"];
+        if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project().id()
+            || !fields(data, &["snapshot", "profile", "projection_kind"])
+            || !fields(&data["snapshot"], &["snapshot_id", "content_hash"])
+        {
+            return Err(Error::Schema("공개 CAD 작업에 프로젝트와 봉인 스냅샷 참조가 필요합니다."));
+        }
+        if data["profile"] != CAD_PROFILE || data["projection_kind"] != "brep"
+        {
+            return Err(Error::Unsupported("현재 네이티브 CAD 작업에서 B-rep 투영을 지원합니다."));
+        }
+        let digest = canonical_hash(&json!({"method":"geometry.build","context":context,"input":data}))?;
+        if let Some(ack) = self.project().replay_job(epoch, key, &digest, now)?
+        {
+            return Ok(ack);
+        }
+        if matches!(&self.authority, Authority::Workspace {background, ..} if !background.is_empty())
+        {
+            return Err(Error::Resource("다른 작업 영역 프로젝트가 CAD 슬롯을 사용 중입니다."));
+        }
+        let executable = self.cad_worker.as_deref().ok_or(Error::Unsupported("호스트가 구성한 OCCT 작업자가 필요합니다."))?;
+        let worker_sha256 = cad_worker_digest(executable)?;
+        let reference = &data["snapshot"];
+        let id = identity(&reference["snapshot_id"])?;
+        let content_hash = reference["content_hash"].as_str().filter(|digest| valid_digest(digest))
+            .ok_or(Error::Integrity("CAD 스냅샷의 정규 SHA-256이 필요합니다."))?;
+        let snapshot = self.project().cad_snapshot(id, content_hash)?;
+        self.project_mut().admit_job(JobRequest {
+            epoch, key:key.to_owned(), digest, expected:None, operation:Operation::Cad {snapshot, worker_sha256},
+        }, now)
+    }
+
+    fn latest_cad(&self, params: &Value) -> crate::Result<Value>
+    {
+        if !fields(params, &["contract_version", "context", "input"])
+            || !fields(&params["context"], &["project_id"]) || !empty(&params["input"])
+            || identity(&params["context"]["project_id"])? != self.project().id()
+        {
+            return Err(Error::Schema("CAD 게시 조회에는 프로젝트 ID와 빈 입력이 필요합니다."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 CAD 조회 버전입니다."));
+        }
+        Ok(self.project().latest_cad())
     }
 
     fn job_status(&self, params: &Value) -> crate::Result<Value>
@@ -669,7 +798,8 @@ impl Session
 
 fn method_requires_project(method: &str) -> bool
 {
-    method == "job.status" || is_project_mutation(method) || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
+    matches!(method, "job.status" | "cad.latest") || is_project_mutation(method)
+        || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
 }
 
 fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>
@@ -742,8 +872,8 @@ fn cancellation_input(params: &Value) -> crate::Result<CancellationInput<'_>>
     Ok(CancellationInput {key, epoch, job_id, reason, digest})
 }
 
-fn select_workspace_project(workspace: &Workspace, active: &mut Option<Project>, method: &str, params: &Value, now: i64)
-    -> crate::Result<()>
+fn select_workspace_project(workspace: &Workspace, active: &mut Option<Project>, background: &mut BTreeMap<PathBuf, Project>,
+    method: &str, params: &Value, now: i64) -> crate::Result<()>
 {
     let request_key = if is_project_mutation(method)
     {
@@ -794,7 +924,18 @@ fn select_workspace_project(workspace: &Workspace, active: &mut Option<Project>,
     }
     if !active.as_ref().is_some_and(|project| &project.root == path)
     {
-        *active = Some(Project::open(path)?);
+        let project = match background.remove(path)
+        {
+            Some(project) => project,
+            None => Project::open(path)?,
+        };
+        if let Some(previous) = active.replace(project)
+        {
+            if previous.has_cad_work()
+            {
+                background.insert(previous.root.clone(), previous);
+            }
+        }
     }
     if let (Some(project), Some(epoch), Some(_)) = (active, epoch, request_key)
     {
@@ -814,6 +955,8 @@ fn project_methods() -> Map<String, Value>
     {
         methods.insert(name.to_owned(), json!({"status":"implemented","api_id":id}));
     }
+    methods.insert("geometry.build".to_owned(), json!({"status":"implemented","api_id":"API-008","extension_profile":CAD_PROFILE}));
+    methods.insert("cad.latest".to_owned(), json!({"status":"implemented","extension_profile":"rfad.cad-view/0.1"}));
     for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
         (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE)]
     {
@@ -825,7 +968,7 @@ fn project_methods() -> Map<String, Value>
     methods
 }
 
-fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now: i64) -> crate::Result<Value>
+fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now: i64, has_cad_worker: bool) -> crate::Result<Value>
 {
     if !empty(&params["context"])
     {
@@ -873,6 +1016,7 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
             Ok(json!({
                 "contract_version":VERSION,"service_version":env!("CARGO_PKG_VERSION"),
                 "profile":ARCHIVE_RECEIVE_PROFILE,"methods":methods,
+                "cad_profile":{"profile":CAD_PROFILE,"runtime_configured":has_cad_worker},
                 "archive_receive_profile":{"profile":ARCHIVE_RECEIVE_PROFILE,"zip_bytes":ARCHIVE_RECEIVE_MAX,
                     "chunk_bytes":ARCHIVE_CHUNK_BYTES,"preview_required":true,"execution_on_restore":false},
                 "project_profile":{"open_modes":["create","open","recover"],"open_result_modes":["summary"],
@@ -928,7 +1072,43 @@ fn is_mutation(name: &str) -> bool
 
 fn is_project_mutation(name: &str) -> bool
 {
-    name == "job.cancel" || name == ARCHIVE_BUILD || is_file_job(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
+    matches!(name, "job.cancel" | "geometry.build") || name == ARCHIVE_BUILD || is_file_job(name)
+        || SUPPORTED.iter().any(|(method, _)| *method == name)
+}
+
+fn read_frames(mut source: impl BufRead, sender: mpsc::SyncSender<io::Result<Option<Vec<u8>>>>)
+{
+    loop
+    {
+        let mut frame = Vec::new();
+        match (&mut source).take(MAX_FRAME as u64 + 2).read_until(b'\n', &mut frame)
+        {
+            Ok(0) =>
+            {
+                let _ = sender.send(Ok(None));
+                return;
+            }
+            Err(error) =>
+            {
+                let _ = sender.send(Err(error));
+                return;
+            }
+            Ok(_) => (),
+        }
+        if frame.ends_with(b"\n")
+        {
+            frame.pop();
+            if frame.ends_with(b"\r")
+            {
+                frame.pop();
+            }
+        }
+        let oversized = frame.len() > MAX_FRAME;
+        if sender.send(Ok(Some(frame))).is_err() || oversized
+        {
+            return;
+        }
+    }
 }
 
 fn is_file_job(name: &str) -> bool

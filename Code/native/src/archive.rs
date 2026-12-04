@@ -137,6 +137,11 @@ pub(crate) fn archive_origin(root: &Path) -> Result<(Option<String>, BTreeSet<Uu
     })
 }
 
+pub(crate) fn original_snapshot(root: &Path, id: Uuid) -> Result<Option<Value>>
+{
+    Ok(original_index(root)?.and_then(|mut index| index.snapshots.remove(&id)))
+}
+
 /// @brief 기존 보존 묶음을 검사하고 쓰기 없이 원래 개정과 보존 범위를 반환한다.
 pub fn review_project_archive(path: &Path) -> Result<Value>
 {

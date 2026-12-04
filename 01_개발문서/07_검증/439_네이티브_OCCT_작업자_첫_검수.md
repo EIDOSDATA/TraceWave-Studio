@@ -35,4 +35,14 @@ cargo run --locked --manifest-path Code/native/Cargo.toml -- cad $project $worke
 
 기판 바깥으로 나간 공구, 도체와 겹치는 공구, 다른 절삭과 겹치는 공구는 각각 게시 전에 거절했다. 같은 Windows/OCCT 환경에서 기존 사례와 새 절삭을 포함한 네이티브 작업자 시험 네 건이 통과했다.
 
-이어갈 항목은 도체 표면과 연결된 절삭 및 제조 홀, 저장 문서에서 직접 얻는 외부 배치와 회전, 타 CAD 제품의 재수신, 공개 CAD 작업의 취소·복구다. [이식 계획](../09_개발계획/07_현행버전_완료후_리팩토링.md)
+## 공개 OCCT 작업과 자식 종료
+
+공개 RC10의 고정 CAD 설계에서 도체를 복제한 별도 Windows 시험 프로젝트를 만들었다. `snapshot.create`로 개정을 봉인하고 `geometry.build`로 실제 OCCT 작업자를 실행했다. STEP 헤더에서 AP242 스키마를 읽었고 몸체와 고체가 각각 49개였다. `cad.latest`에서 완료한 실행과 봉인 산출물을 읽었다.
+
+두 번째 실행에서 실제 OCCT PID를 읽은 뒤 다른 프로젝트를 열었다. `job.cancel`은 `cancel_requested`를 반환했고, 프로세스 핸들의 종료를 확인한 뒤 `cancelled`와 회수 시간을 게시했다. 세 번째 실행에서는 서비스 프로세스 자체를 강제 종료했고 Windows Job Object가 소유 OCCT 자식도 종료하는 것을 확인했다. 다시 접속하면 그 작업의 상태는 `interrupted`였다.
+
+취소 및 서비스 종료 뒤 이전에 게시한 파일의 바이트와 게시 개수가 유지됐다. 새 키로 재실행이 완료됐고 새 MCP 프로세스에서 이전 취소 키의 최초 영수증이 반환됐다. `TRACEWAVE_CAD_WORKER`와 `TRACEWAVE_RC10_CAD_EVIDENCE`를 지정해 `cargo test --locked --manifest-path Code/native/Cargo.toml --test public_process native_cad_public_cancel_reaps_process_and_keeps_previous_result -- --ignored --nocapture`로 재현한다.
+
+새 Windows 설치 ZIP의 SHA-256은 `0ebf0598274d126ade8f6f0d7265d8ff7db742ba9ba4e6ae852369e5fee127fc`였다. 설치 경로의 CLI가 별도 환경 변수 없이 같은 설치의 OCCT 작업자를 찾았다. Python과 외부 OCCT DLL 경로가 없는 PATH에서 공개 취소 PID 11608을 6.9961 ms에 회수했고, 서비스 강제 종료 시 두 번째 PID 8432가 종료됐다.
+
+이어갈 항목은 공개 STEP 발행·재입력과 도체 표면 절삭 및 제조 홀, 저장 문서에서 직접 얻는 외부 배치와 회전, 타 CAD 제품의 재수신이다. [이식 계획](../09_개발계획/07_현행버전_완료후_리팩토링.md)

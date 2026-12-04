@@ -13,6 +13,7 @@ pub(crate) enum Operation
 {
     Open { summary: bool },
     Create { path: String, initial: Value, summary: bool },
+    Cad { snapshot: Value, worker_sha256: String },
     Save,
     Snapshot { description: String, snapshot_id: Uuid },
 }
@@ -77,10 +78,16 @@ impl Job
     pub fn status(&self, cursor: usize) -> Option<Value>
     {
         let events = self.events.get(cursor..)?;
-        Some(json!({
+        let artifacts = self.events.last().and_then(|event| event["operation_result"]["artifacts"].as_array());
+        let mut result = json!({
             "job_id":self.id, "state":self.state(), "events_cursor":self.events.len(),
-            "events":events, "artifacts":[],
-        }))
+            "events":events, "artifacts":artifacts.map(Vec::as_slice).unwrap_or_default(),
+        });
+        if matches!(self.operation, Operation::Cad { .. }) && self.events.iter().any(|event| event.get("process_id").is_some())
+        {
+            result["native_worker_attached"] = json!(true);
+        }
+        Some(result)
     }
 
     pub fn cancel_queued(&mut self, reason: &str, now: i64) -> Value

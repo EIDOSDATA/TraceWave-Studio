@@ -24,7 +24,9 @@ impl Client
 
     fn start_with_catalog(command: &str, path: &Path, catalog: Option<&Path>) -> Self
     {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_tracewave-core"));
+        let executable = std::env::var_os("TRACEWAVE_PUBLIC_CORE")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_tracewave-core").into());
+        let mut process = Command::new(executable);
         process.arg(command).arg(path).stdin(Stdio::piped()).stdout(Stdio::piped());
         if let Some(catalog) = catalog
         {
@@ -68,6 +70,159 @@ impl Drop for Client
 fn rpc(method: &str, params: Value) -> Value
 {
     json!({"jsonrpc":"2.0","id":"검증 요청","method":method,"params":params})
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "공개 RC10 설계 원본과 Windows OCCT 작업자가 필요합니다."]
+fn native_cad_public_cancel_reaps_process_and_keeps_previous_result()
+{
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+
+    let evidence = std::env::var_os("TRACEWAVE_RC10_CAD_EVIDENCE").unwrap();
+    let initial = fs::read(Path::new(&evidence).join("initial.json")).unwrap();
+    let mut document: Value = serde_json::from_slice(&initial).unwrap();
+    let originals = document["geometry"].as_array().unwrap().clone();
+    let mut geometry = Vec::new();
+    for (layer, original) in originals.iter().enumerate()
+    {
+        for index in 0..24
+        {
+            let mut row = original.clone();
+            row["id"] = json!(Uuid::new_v4());
+            for point in ["start", "end"]
+            {
+                row[point][1]["value_si"] = json!((2.0 + index as f64 * 1.4 + layer as f64 * 0.2) / 1000.0);
+            }
+            geometry.push(row);
+        }
+    }
+    document["geometry"] = json!(geometry);
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = directory.path().join("작업 영역");
+    let folders = workspace.join("projects");
+    fs::create_dir_all(&folders).unwrap();
+    let path = folders.join("공개 OCCT 작업");
+    let project = Project::create(&path, &document).unwrap();
+    let (id, revision) = (project.id(), project.head());
+    drop(project);
+    let mut other: Value = serde_json::from_slice(&initial).unwrap();
+    other["project_id"] = json!(Uuid::new_v4());
+    other["revision_id"] = json!(Uuid::new_v4());
+    drop(Project::create(&folders.join("다른 설계"), &other).unwrap());
+    let mut peer = Client::start("serve-workspace", &workspace);
+    let read = |context, input| json!({"contract_version":"rfad.api/2.0","context":context,"input":input});
+    let context = json!({"project_id":id});
+    let capability = peer.call(rpc("capabilities.get", read(json!({}), json!({}))));
+    assert_eq!(capability["result"]["cad_profile"]["runtime_configured"], true);
+    let epoch = capability["result"]["idempotency_policy"]["request_key_epoch"].clone();
+    let envelope = |context, body, key| json!({
+        "contract_version":"rfad.api/2.0","context":context,"input":body,"request_key":key,"request_key_epoch":epoch,
+    });
+    let status = |peer: &mut Client, job: &Value| {
+        let response = peer.call(rpc("job.status", read(json!({}), json!({"job_id":job}))));
+        assert!(response.get("result").is_some(), "{response}");
+        response["result"].clone()
+    };
+    let wait = |peer: &mut Client, job: &Value| {
+        let end = Instant::now() + Duration::from_secs(55);
+        loop
+        {
+            let row = status(peer, job);
+            if !matches!(row["state"].as_str(), Some("queued" | "running" | "cancel_requested"))
+            {
+                return row;
+            }
+            assert!(Instant::now() < end, "{row}");
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    };
+    let snap = peer.call(rpc("snapshot.create", envelope(context.clone(), json!({"expected_revision":revision}), "고정 원본")));
+    let snap = wait(&mut peer, &snap["result"]["job_id"]);
+    assert_eq!(snap["state"], "completed");
+    let snapshot = &snap["events"][2]["operation_result"];
+    let input = json!({"projection_kind":"brep","profile":"rfad.step.mechanical/0.1",
+        "snapshot":{"snapshot_id":snapshot["snapshot_id"],"content_hash":snapshot["content_hash"]}});
+    let geometry_job = |peer: &mut Client, key| {
+        let reply = peer.call(rpc("geometry.build", envelope(context.clone(), input.clone(), key)));
+        assert_eq!(reply["result"]["state"], "queued", "{reply}");
+        reply["result"]["job_id"].clone()
+    };
+    let first_id = geometry_job(&mut peer, "공개 CAD 최초 실행");
+    let first = wait(&mut peer, &first_id);
+    assert_eq!(first["state"], "completed", "{first}");
+    let outcome = &first["events"][2]["operation_result"];
+    assert_eq!(outcome["body_count"], 49);
+    assert_eq!(outcome["solid_count"], 49);
+    assert!(outcome["step_schema"].as_str().unwrap().starts_with("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING"));
+    let published = outcome["artifacts"].as_array().unwrap().iter().map(|artifact| {
+        let path = path.join(artifact["uri"].as_str().unwrap());
+        let bytes = fs::read(&path).unwrap();
+        (path, bytes)
+    }).collect::<Vec<_>>();
+    let latest = || rpc("cad.latest", read(context.clone(), json!({})));
+    assert_eq!(peer.call(latest())["result"]["job_id"], first_id);
+
+    let running_process = |peer: &mut Client, job: &Value| {
+        let row = status(peer, job);
+        assert_eq!(row["state"], "running", "{row}");
+        let pid = row["events"][1]["process_id"].as_u64().unwrap() as u32;
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        assert!(!handle.is_null());
+        (pid, unsafe { OwnedHandle::from_raw_handle(handle) })
+    };
+    let second_id = geometry_job(&mut peer, "실행 중 공개 취소");
+    let (pid, handle) = running_process(&mut peer, &second_id);
+    let selected = peer.call(rpc("project.open", envelope(json!({}),
+        json!({"path":"projects/다른 설계","open_mode":"open","result_mode":"summary"}), "실행 중 프로젝트 전환")));
+    assert_eq!(selected["result"]["state"], "queued");
+    let cancel = envelope(json!({}), json!({"job_id":second_id,"reason":"실행 중 종료 확인"}), "CAD 취소 키");
+    let acknowledgement = peer.call(rpc("job.cancel", cancel.clone()));
+    assert_eq!(acknowledgement["result"]["state"], "cancel_requested");
+    let stopped = wait(&mut peer, &second_id);
+    assert_eq!(stopped["state"], "cancelled");
+    let evidence = &stopped["events"][3]["native_process"];
+    assert_eq!(evidence["native_process_id"], pid);
+    assert_eq!(evidence["process_reaped"], true);
+    assert_eq!(evidence["termination_requested"], true);
+    assert_eq!(stopped["events"][3]["termination_confirmed"], true);
+    assert!(stopped["events"][3]["native_reap_ms"].as_f64().unwrap() >= 0.0);
+    assert_eq!(unsafe { WaitForSingleObject(handle.as_raw_handle(), 3000) }, WAIT_OBJECT_0);
+    assert_eq!(peer.call(rpc("job.cancel", cancel.clone())), acknowledgement);
+    assert_eq!(peer.call(latest())["result"]["job_id"], first_id);
+
+    let third_id = geometry_job(&mut peer, "호스트 중단 증명");
+    let (orphan, handle) = running_process(&mut peer, &third_id);
+    drop(peer);
+    assert_eq!(unsafe { WaitForSingleObject(handle.as_raw_handle(), 3000) }, WAIT_OBJECT_0);
+    let mut peer = Client::start("serve-workspace", &workspace);
+    let interrupted = wait(&mut peer, &third_id);
+    assert_eq!(interrupted["state"], "interrupted", "{interrupted}");
+    assert_eq!(peer.call(latest())["result"]["job_id"], first_id);
+    for (file, expected) in &published
+    {
+        assert_eq!(fs::read(file).unwrap(), *expected);
+    }
+    let run_folder = published[0].0.parent().unwrap().parent().unwrap();
+    assert_eq!(fs::read_dir(run_folder).unwrap().count(), 1);
+    let retried_id = geometry_job(&mut peer, "종료 뒤 재실행");
+    let retried = wait(&mut peer, &retried_id);
+    assert_eq!(retried["state"], "completed", "{retried}");
+    assert_eq!(peer.call(latest())["result"]["job_id"], retried_id);
+    drop(peer);
+
+    let mut peer = Client::start("mcp-workspace", &workspace);
+    peer.call(rpc("initialize", json!({"protocolVersion":"2025-11-25"})));
+    peer.send(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let cancel = json!({"context":cancel["context"],"input":cancel["input"],
+        "request_key":cancel["request_key"],"request_key_epoch":cancel["request_key_epoch"]});
+    let repeated = peer.call(rpc("tools/call", json!({"name":"job.cancel","arguments":cancel})));
+    assert_eq!(repeated["result"]["structuredContent"], acknowledgement["result"]);
+    println!("OCCT 몸체 49개, 공개 취소 PID {pid}, 회수 {} ms, 호스트 비정상 종료 PID {orphan}, 두 자식 종료 및 이전 산출물 해시 보존",
+        stopped["events"][3]["native_reap_ms"]);
 }
 
 #[test]

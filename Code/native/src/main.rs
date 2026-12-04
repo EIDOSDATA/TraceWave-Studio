@@ -138,7 +138,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
         {
             session = session.with_catalog(Path::new(&path));
         }
-        if !session.serve(io::stdin().lock(), io::stdout().lock())?
+        if let Some(path) = cad_worker_path()
+        {
+            session = session.with_cad_worker(&path);
+        }
+        if !session.serve(io::BufReader::new(io::stdin()), io::stdout().lock())?
         {
             std::process::exit(2);
         }
@@ -163,9 +167,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     {
         session = session.with_catalog(Path::new(&path));
     }
-    if !session.serve(io::stdin().lock(), io::stdout().lock())?
+    if let Some(path) = cad_worker_path()
+    {
+        session = session.with_cad_worker(&path);
+    }
+    if !session.serve(io::BufReader::new(io::stdin()), io::stdout().lock())?
     {
         std::process::exit(2);
     }
     Ok(())
+}
+
+fn cad_worker_path() -> Option<std::path::PathBuf>
+{
+    if let Some(path) = env::var_os("TRACEWAVE_CAD_WORKER")
+    {
+        return Some(path.into());
+    }
+    let executable = env::current_exe().ok()?;
+    let name = format!("tracewave-cad-worker{}", env::consts::EXE_SUFFIX);
+    let sibling = executable.with_file_name(&name);
+    if sibling.is_file()
+    {
+        return Some(sibling);
+    }
+    let installed = executable.parent()?.parent()?.join("cad").join(name);
+    installed.is_file().then_some(installed)
 }

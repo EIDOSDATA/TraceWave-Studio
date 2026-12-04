@@ -1,6 +1,7 @@
 //! @brief 프로젝트 단일 기록자와 불변 개정 파일을 관리한다.
 
 use crate::archive::{ARCHIVE_EXPORT_PROFILE, ArchiveBuildRequest, Publication};
+use crate::cadrun::CadTask;
 use crate::canonical::{canonical_bytes, canonical_hash, sha256};
 use crate::history::{Direction, Edit, EditTarget, HISTORY_LIMIT, History, HistoryRequest, HistoryStatus};
 use crate::jobs::{Job, JobRequest, MAX_JOBS, MAX_QUEUE, Operation};
@@ -12,9 +13,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use tempfile::NamedTempFile;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
+
+mod cad_jobs;
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
 const STATE_FILE: &str = "state.json";
@@ -124,6 +128,8 @@ struct State
     publications: BTreeMap<Uuid, Publication>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     archive_receipts: BTreeMap<Uuid, ResponseReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    latest_cad_job: Option<Uuid>,
 }
 
 /// @brief 폴더의 잠금을 보유하는 동안 프로젝트를 편집할 수 있다.
@@ -133,6 +139,7 @@ pub struct Project
     state: State,
     original_path: Option<String>,
     archived_commands: BTreeSet<Uuid>,
+    active_cad: Option<(Uuid, CadTask)>,
     _lock: File,
 }
 
@@ -215,6 +222,7 @@ impl Project
             cancellations: BTreeMap::new(),
             publications: BTreeMap::new(),
             archive_receipts: BTreeMap::new(),
+            latest_cad_job: None,
         };
         write_revision(&root, revision_id, &raw)?;
         write_state(&root, &state)?;
@@ -223,6 +231,7 @@ impl Project
             state,
             original_path: None,
             archived_commands: BTreeSet::new(),
+            active_cad: None,
             _lock: lock,
         })
     }
@@ -243,6 +252,7 @@ impl Project
             state,
             original_path,
             archived_commands,
+            active_cad: None,
             _lock: lock,
         };
         project.read_revision(project.head())?;
@@ -715,22 +725,18 @@ impl Project
     pub(crate) fn admit_job(&mut self, request: JobRequest, now: i64) -> Result<Value>
     {
         let key = external_key(request.epoch, &request.key)?;
-        self.reject_other_response_key(key, &request.digest, now)?;
-        if let Some(job) = self.state.jobs.get(&key)
+        if let Some(ack) = self.replay_job(request.epoch, &request.key, &request.digest, now)?
         {
-            check_cached_request(job.expires_at, &job.request_digest, &request.digest, now)?;
-            return Ok(job.ack());
-        }
-        if let Some(receipt) = self.state.receipts.get(&key)
-        {
-            let public = receipt.public.as_ref().ok_or(Error::Conflict("이미 사용한 요청 키입니다."))?;
-            check_cached_request(public.expires_at, &receipt.request_hash, &request.digest, now)?;
-            return Err(Error::Integrity("작업 접수 응답과 편집 응답의 종류가 다릅니다."));
+            return Ok(ack);
         }
         self.check_epoch(request.epoch, now)?;
         if request.expected.is_some_and(|id| id != self.head())
         {
             return Err(Error::Conflict("작업의 기준 개정이 현재 개정과 다릅니다."));
+        }
+        if matches!(request.operation, Operation::Cad { .. }) && self.has_cad_work()
+        {
+            return Err(Error::Resource("이미 이 프로젝트의 CAD 작업을 실행 중입니다."));
         }
         if self.state.jobs.len() >= MAX_JOBS || self.receipt_count() >= MAX_RECEIPTS
             || self.state.jobs.values().filter(|job| job.state() == "queued").count() >= MAX_QUEUE
@@ -743,6 +749,24 @@ impl Project
         state.jobs.insert(key, job);
         self.publish_state(state)?;
         Ok(ack)
+    }
+
+    pub(crate) fn replay_job(&self, epoch: Uuid, request_key: &str, digest: &str, now: i64) -> Result<Option<Value>>
+    {
+        let key = external_key(epoch, request_key)?;
+        self.reject_other_response_key(key, digest, now)?;
+        if let Some(job) = self.state.jobs.get(&key)
+        {
+            check_cached_request(job.expires_at, &job.request_digest, digest, now)?;
+            return Ok(Some(job.ack()));
+        }
+        if let Some(receipt) = self.state.receipts.get(&key)
+        {
+            let public = receipt.public.as_ref().ok_or(Error::Conflict("이미 사용한 요청 키입니다."))?;
+            check_cached_request(public.expires_at, &receipt.request_hash, digest, now)?;
+            return Err(Error::Integrity("작업 접수 응답과 편집 응답의 종류가 다릅니다."));
+        }
+        Ok(None)
     }
 
     pub(crate) fn job_status(&self, id: Uuid, cursor: usize) -> Result<Value>
@@ -768,15 +792,39 @@ impl Project
         }
         self.check_epoch(epoch, now)?;
         let mut state = self.state.clone();
-        let job = state.jobs.values_mut().find(|job| job.id == id)
+        let (owner, job) = state.jobs.iter_mut().find(|(_, job)| job.id == id)
             .ok_or(Error::Schema("취소할 작업을 찾을 수 없습니다."))?;
-        let response = job.cancel_queued(reason, now);
+        let owner = *owner;
+        let cad_requested = if matches!(job.operation, Operation::Cad { .. }) && job.state() == "running"
+        {
+            job.add_event("cancel_requested", now, Some(("reason", reason.into())));
+            Some(Instant::now())
+        }
+        else
+        {
+            None
+        };
+        let response = if cad_requested.is_some()
+        {
+            json!({"job_id":id,"state":job.state(),"events_cursor":job.events.len()})
+        }
+        else
+        {
+            job.cancel_queued(reason, now)
+        };
         if self.receipt_count() >= MAX_RECEIPTS
         {
             return Err(Error::Resource("작업 취소 영수증 보존 상한에 도달했습니다."));
         }
         state.cancellations.insert(key, ResponseReceipt {digest, expires_at:now + RETENTION_SECONDS, response:response.clone()});
         self.publish_state(state)?;
+        if let (Some((active, task)), Some(requested)) = (&mut self.active_cad, cad_requested)
+        {
+            if *active == owner
+            {
+                task.request_cancel(requested);
+            }
+        }
         Ok(response)
     }
 
@@ -799,7 +847,7 @@ impl Project
     pub(crate) fn run_pending(&mut self, now: i64) -> Result<()>
     {
         while let Some((key, job)) = self.state.jobs.iter()
-            .filter(|(_, job)| matches!(job.state(), "queued" | "running"))
+            .filter(|(_, job)| !matches!(job.operation, Operation::Cad { .. }) && matches!(job.state(), "queued" | "running"))
             .min_by_key(|(_, job)| job.accepted_at)
         {
             let key = *key;
@@ -842,6 +890,7 @@ impl Project
         {
             Operation::Open { summary } => self.open_document(current_doc, revision, self.saved_revision(), *summary),
             Operation::Create { .. } => Err(Error::Integrity("생성 작업은 작업 영역의 기록자에서 실행해야 합니다.")),
+            Operation::Cad { .. } => Err(Error::Integrity("CAD 작업은 작업자 기록자에서 실행해야 합니다.")),
             Operation::Save =>
             {
                 if current != self.head()
@@ -1022,7 +1071,7 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
     write_state(root, &State {
         version:STATE_VERSION.to_owned(), project_id, head, saved, revisions, history:Some(history),
         receipts:BTreeMap::new(), epoch:None, jobs:BTreeMap::new(), cancellations:BTreeMap::new(),
-        publications:BTreeMap::new(), archive_receipts:BTreeMap::new(),
+        publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), latest_cad_job:None,
     })
 }
 

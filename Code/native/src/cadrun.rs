@@ -8,12 +8,13 @@ use crate::{Error, Project, Result, canonical_bytes, canonical_hash};
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
+const CAD_PACKAGE_LIMIT: u64 = 128 * 1024 * 1024;
 const ASSEMBLY_LIMIT: u64 = 128 * 1024 * 1024;
 const CAD_LIMIT: Duration = Duration::from_secs(120);
 
@@ -22,31 +23,126 @@ impl Project
     /// @brief 저장 개정에 고정한 네이티브 CAD 작업을 실행하고 게시 매니페스트 경로를 반환한다.
     pub fn build_cad(&self, executable: &Path) -> Result<PathBuf>
     {
-        let executable = executable.canonicalize()?;
-        let worker_hash = sha256(&read_limited(&executable, FILE_LIMIT)?);
         let revision = self.saved_revision();
         let source = self.read_revision(revision)?;
-        let run = Uuid::new_v4();
         let source_hash = canonical_hash(&source)?;
         let snapshot = json!({
             "project_id":self.id(),"revision_id":revision,"snapshot_id":Uuid::new_v4(),
             "content_hash":source_hash,"schema_version":source["schema_version"],
             "canonical_version":"rfad.canonical/1.0","sealed_at":OffsetDateTime::now_utc().unix_timestamp(),
         });
-        let (worker_input, mut maps) = projection(&source, &snapshot, run)?;
+        let mut task = CadTask::launch(&self.root, executable, snapshot, source, Uuid::new_v4(), None)?;
+        while !task.ready()?
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        task.publish(&self.root, &format!("projects/{}", self.id()))
+    }
+}
+
+/// @brief 고정 개정과 별도 스테이징을 소유하는 실행 중 OCCT 작업이다.
+pub(crate) struct CadTask
+{
+    process: CadProcess,
+    stage: tempfile::TempDir,
+    executable: PathBuf,
+    worker_hash: String,
+    snapshot: Value,
+    source: Value,
+    run: Uuid,
+    worker_input: Value,
+    maps: Value,
+    input_hash: String,
+    cancellation: Option<Instant>,
+}
+
+impl CadTask
+{
+    pub fn launch(root: &Path, executable: &Path, snapshot: Value, source: Value, run: Uuid, expected_worker: Option<&str>)
+        -> Result<Self>
+    {
+        let executable = executable.canonicalize()?;
+        let worker_hash = cad_worker_digest(&executable)?;
+        if expected_worker.is_some_and(|expected| expected != worker_hash)
+        {
+            return Err(Error::Integrity("접수한 CAD 작업자의 해시가 달라졌습니다."));
+        }
+        let (worker_input, maps) = projection(&source, &snapshot, run)?;
         let raw = canonical_bytes(&worker_input)?;
+        if expected_worker.is_some() && raw.len() > 128 * 1024
+        {
+            return Err(Error::Resource("공개 CAD 작업자 입력의 크기가 128 KiB를 초과했습니다."));
+        }
         let input_hash = sha256(&raw);
-        let stage = tempfile::tempdir_in(&self.root)?;
-        let input_path = stage.path().join("input.json");
+        let stage = tempfile::Builder::new().prefix("cad-").tempdir_in(root)?;
+        let input = stage.path().join("input.json");
         let output = stage.path().join("output");
-        fs::write(&input_path, &raw)?;
+        fs::write(&input, &raw)?;
         fs::create_dir(&output)?;
-        run_worker(&executable, &[], &input_path, &output, stage.path())?;
-        if worker_hash != sha256(&read_limited(&executable, FILE_LIMIT)?)
+        let process = CadProcess::start(&executable, &[], &input, &output, stage.path())?;
+        Ok(Self {stage, process, executable, worker_hash, snapshot, source, run, worker_input, maps, input_hash, cancellation:None})
+    }
+
+    pub fn pid(&self) -> u32
+    {
+        self.process.child.id()
+    }
+
+    pub fn ready(&mut self) -> Result<bool>
+    {
+        let ready = self.process.ready()?;
+        let mut total = 0;
+        let mut files = 0;
+        for entry in fs::read_dir(self.stage.path().join("output"))?
+        {
+            let entry = entry?;
+            let metadata = match entry.metadata()
+            {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if !metadata.is_file() || metadata.len() > FILE_LIMIT
+            {
+                return Err(Error::Resource("CAD 스테이징은 상한 이내의 일반 파일만 허용합니다."));
+            }
+            files += 1;
+            total += metadata.len();
+            if files > 16 || total > CAD_PACKAGE_LIMIT
+            {
+                return Err(Error::Resource("CAD 결과 묶음의 파일 수 또는 크기가 상한을 초과했습니다."));
+            }
+        }
+        if fs::metadata(self.stage.path().join("stderr.log"))?.len() > 1024 * 1024
+        {
+            return Err(Error::Resource("CAD 작업자의 오류 기록이 1 MiB를 초과했습니다."));
+        }
+        Ok(ready)
+    }
+
+    pub fn stop(&mut self) -> Result<bool>
+    {
+        self.process.stop()
+    }
+
+    pub fn request_cancel(&mut self, now: Instant)
+    {
+        self.cancellation = Some(now);
+    }
+
+    pub fn reap_ms(&self) -> Option<f64>
+    {
+        self.cancellation.map(|time| time.elapsed().as_secs_f64() * 1000.0)
+    }
+
+    pub fn publish(self, root: &Path, project_path: &str) -> Result<PathBuf>
+    {
+        let Self { stage, executable, worker_hash, snapshot, source, run, worker_input, mut maps, input_hash, .. } = self;
+        if worker_hash != cad_worker_digest(&executable)?
         {
             return Err(Error::Integrity("실행 중 CAD 작업자 파일이 바뀌었습니다."));
         }
-
+        let output = stage.path().join("output");
         let mesh_bytes = read_limited(&output.join("mesh.json"), 16 * 1024 * 1024)?;
         let vias: Vec<_> = worker_input["shapes"].as_array().into_iter().flatten()
             .filter(|entity| entity["kind"] == "via").map(|entity| &entity["id"]).collect();
@@ -68,7 +164,8 @@ impl Project
             "source_semantics":source,"body_map":maps,"projection_sha256":input_hash,
             "verification":validation,
         }))?)?;
-        let relative = format!("projects/{}/artifacts/{run}", self.id());
+        let relative = format!("{project_path}/artifacts/{run}");
+        crate::archive::validate_path(&relative)?;
         let mut artifacts = Vec::new();
         for (file, role, kind) in [
             ("model.step", "step", "model/step"),
@@ -96,12 +193,15 @@ impl Project
             "runtime":{"engine":"OCCT","version":validation["occt"],"worker_sha256":worker_hash},
         });
         fs::write(output.join("manifest.json"), canonical_bytes(&manifest)?)?;
-        let path = self.root.join(&relative);
+        let path = root.join(&relative);
         fs::create_dir_all(path.parent().expect("CAD 게시 경로에 상위 폴더가 필요합니다."))?;
         fs::rename(output, &path)?;
         Ok(path.join("manifest.json"))
     }
+}
 
+impl Project
+{
     /// @brief 지정한 외부 부품의 원본과 중첩 조립 STEP을 현재 저장 개정에 함께 게시한다.
     pub fn assemble_cad(&self, executable: &Path, request: &Path) -> Result<PathBuf>
     {
@@ -204,28 +304,136 @@ fn assembly_part(base: &Path, uri: &str) -> Result<PathBuf>
 
 fn run_worker(executable: &Path, arguments: &[&str], input: &Path, output: &Path, root: &Path) -> Result<()>
 {
-    let mut child = Command::new(executable).args(arguments).arg(input).arg(output).current_dir(root)
-        .stdin(Stdio::null()).stdout(Stdio::null())
-        .stderr(File::create(root.join("stderr.log"))?).spawn()?;
-    let started = Instant::now();
-    loop
+    let mut process = CadProcess::start(executable, arguments, input, output, root)?;
+    while !process.ready()?
     {
-        match child.try_wait()
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_cad_projection(document: &Value, snapshot: &Value) -> Result<()>
+{
+    let (input, _) = projection(document, snapshot, Uuid::nil())?;
+    if canonical_bytes(&input)?.len() > 128 * 1024
+    {
+        return Err(Error::Resource("공개 CAD 작업자 입력의 크기가 128 KiB를 초과했습니다."));
+    }
+    Ok(())
+}
+
+pub(crate) fn cad_worker_digest(executable: &Path) -> Result<String>
+{
+    Ok(sha256(&read_limited(executable, FILE_LIMIT)?))
+}
+
+struct CadProcess
+{
+    child: Child,
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
+    started: Instant,
+}
+
+impl CadProcess
+{
+    fn start(executable: &Path, arguments: &[&str], input: &Path, output: &Path, root: &Path) -> Result<Self>
+    {
+        let child = Command::new(executable).args(arguments).arg(input).arg(output).current_dir(root)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(File::create(root.join("stderr.log"))?).spawn()?;
+        let process = Self {child, started:Instant::now(), #[cfg(windows)] job:None};
+        #[cfg(windows)]
+        let process = process.attach_job()?;
+        Ok(process)
+    }
+
+    #[cfg(windows)]
+    fn attach_job(mut self) -> Result<Self>
+    {
+        self.job = Some(own_windows_process(&mut self.child)?);
+        Ok(self)
+    }
+
+    fn ready(&mut self) -> Result<bool>
+    {
+        match self.child.try_wait()?
         {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(_)) => return Err(Error::Geometry("OCCT 작업자가 형상 생성에 실패했습니다.")),
-            Ok(None) if started.elapsed() < CAD_LIMIT =>
+            Some(status) if status.success() => Ok(true),
+            Some(_) => Err(Error::Geometry("OCCT 작업자가 형상 생성에 실패했습니다.")),
+            None if self.started.elapsed() < CAD_LIMIT => Ok(false),
+            None =>
             {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            result =>
-            {
-                let _ = child.kill();
-                child.wait()?;
-                result?;
-                return Err(Error::Resource("CAD 작업자 실행 시간이 초과됐습니다."));
+                self.stop()?;
+                Err(Error::Resource("CAD 작업자 실행 시간이 초과됐습니다."))
             }
         }
+    }
+
+    fn stop(&mut self) -> Result<bool>
+    {
+        if self.child.try_wait()?.is_some()
+        {
+            return Ok(false);
+        }
+        let killed = self.child.kill();
+        match killed
+        {
+            Ok(()) =>
+            {
+                self.child.wait()?;
+                Ok(true)
+            }
+            Err(error) => match self.child.try_wait()
+            {
+                Ok(Some(_)) => Ok(false),
+                _ => Err(error.into()),
+            },
+        }
+    }
+}
+
+#[cfg(windows)]
+fn own_windows_process(child: &mut Child) -> Result<std::os::windows::io::OwnedHandle>
+{
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JobObjectExtendedLimitInformation,
+        SetInformationJobObject};
+
+    // @brief 자식이 호스트 종료 뒤에도 남지 않게 비상속 작업 객체에 연결한다.
+    let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if handle.is_null()
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let job = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let configured = unsafe {
+        SetInformationJobObject(handle, JobObjectExtendedLimitInformation, std::ptr::from_ref(&limits).cast(),
+            std::mem::size_of_val(&limits) as u32)
+    };
+    if configured == 0
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let assigned = unsafe { AssignProcessToJobObject(handle, child.as_raw_handle()) };
+    if assigned == 0
+    {
+        let error = std::io::Error::last_os_error();
+        if child.try_wait()?.is_none()
+        {
+            return Err(error.into());
+        }
+    }
+    Ok(job)
+}
+
+impl Drop for CadProcess
+{
+    fn drop(&mut self)
+    {
+        let _ = self.stop();
     }
 }
 
@@ -429,8 +637,19 @@ fn degrees(doc: &Value, value: &Value) -> Result<f64>
 
 fn step_ap242(bytes: &[u8]) -> bool
 {
+    ap242_schema(bytes).is_some()
+}
+
+pub(crate) fn ap242_schema(bytes: &[u8]) -> Option<&str>
+{
     let header = &bytes[..bytes.len().min(65536)];
-    header.starts_with(b"ISO-10303-21;")
-        && header.windows(b"AP242_MANAGED_MODEL_BASED_3D_ENGINEERING".len())
-            .any(|part| part == b"AP242_MANAGED_MODEL_BASED_3D_ENGINEERING")
+    if !header.starts_with(b"ISO-10303-21;")
+    {
+        return None;
+    }
+    let marker = b"FILE_SCHEMA";
+    let start = header.windows(marker.len()).position(|part| part == marker)? + marker.len();
+    let token = header[start..].split(|byte| *byte == b'\'').nth(1)?;
+    let schema = std::str::from_utf8(token).ok()?;
+    schema.starts_with("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING").then_some(schema)
 }
