@@ -176,12 +176,14 @@ impl CadTask
         let Self { stage, worker_hash, snapshot, source, run, worker_input, mut maps, input_hash, .. } = self;
         let output = stage.path().join("output");
         let mesh_bytes = read_limited(&output.join("mesh.json"), 16 * 1024 * 1024)?;
-        let vias: Vec<_> = worker_input["shapes"].as_array().into_iter().flatten()
-            .filter(|entity| entity["kind"] == "via").map(|entity| &entity["id"]).collect();
-        if !vias.is_empty()
+        let drills: Vec<_> = worker_input["shapes"].as_array().into_iter().flatten()
+            .filter(|entity| entity["kind"] == "via")
+            .chain(["cutouts","holes"].into_iter().flat_map(|field| worker_input["mechanical"][field].as_array().into_iter().flatten()))
+            .map(|entity| &entity["id"]).collect();
+        if !drills.is_empty()
         {
             let mesh_json: Value = serde_json::from_slice(&mesh_bytes)?;
-            bind_drilled_sources(&mut maps, &mesh_json, &vias)?;
+            bind_drilled_sources(&mut maps, &mesh_json, &drills)?;
         }
         let bodies = validate_mesh_bytes(&mesh_bytes, &snapshot, run, serde_json::from_value(maps.clone())?)?;
         let validation: Value = serde_json::from_slice(&read_limited(&output.join("validation.json"), 1024 * 1024)?)?;
@@ -433,9 +435,9 @@ impl CadProcess
 fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Value)>
 {
     let board = &source["board"];
-    if source.get("pcb").is_some() || source["extensions"].get("rfad.physical_setup").is_some()
+    if source["extensions"].get("rfad.physical_setup").is_some()
     {
-        return Err(Error::Unsupported("PCB 제조·외부 환경을 포함하는 CAD 투영을 지원하지 않습니다."));
+        return Err(Error::Unsupported("물리 표면층과 외부 환경을 포함하는 CAD 투영을 지원하지 않습니다."));
     }
     let frame = &source["frames"]["board"];
     if frame["id"] != board["frame_id"]
@@ -445,8 +447,9 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Val
         return Err(Error::Unsupported("항등 기판 좌표계가 필요합니다."));
     }
     let board_id = &board["id"];
-    let cutouts = project_cutouts(source, board, frame)?;
-    let cut_ids: Vec<_> = cutouts.iter().map(|cut| cut["id"].clone()).collect();
+    let cutouts = project_openings(source,board.get("cutouts"),frame,false)?;
+    let holes = project_pcb_holes(source,frame)?;
+    let cut_ids: Vec<_> = cutouts.iter().chain(&holes).map(|cut| cut["id"].clone()).collect();
     let outline = &board["outline"];
     let projected = match outline["kind"].as_str()
     {
@@ -534,25 +537,45 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Val
     });
     if !cutouts.is_empty()
     {
-        input["mechanical"] = json!({"cutouts":cutouts});
+        input["mechanical"]["cutouts"] = json!(cutouts);
+    }
+    if !holes.is_empty()
+    {
+        input["mechanical"]["holes"] = json!(holes);
     }
     Ok((input, Value::Array(maps)))
 }
 
-fn project_cutouts(source: &Value, board: &Value, frame: &Value) -> Result<Vec<Value>>
+/// @brief 제조 홀의 도금 상태와 실제 공구값을 원본에서 각각 읽는다.
+fn project_pcb_holes(source: &Value, frame: &Value) -> Result<Vec<Value>>
 {
-    let Some(cutouts) = board.get("cutouts") else
+    let Some(pcb) = source.get("pcb") else
     {
         return Ok(Vec::new());
     };
-    let cutouts = cutouts.as_array().filter(|cuts| cuts.len() <= 16)
-        .ok_or(Error::Resource("기판 내부 절삭은 최대 16개를 지원합니다."))?;
-    let mut projected = Vec::with_capacity(cutouts.len());
-    for cut in cutouts
+    if pcb["schema"] != "rfad.pcb/0.1"
+    {
+        return Err(Error::Version("지원하지 않는 PCB 제조 원본 버전입니다."));
+    }
+    let holes = pcb.get("holes").ok_or(Error::Schema("PCB 원본의 제조 홀 목록이 필요합니다."))?;
+    project_openings(source,Some(holes),frame,true)
+}
+
+fn project_openings(source: &Value, features: Option<&Value>, frame: &Value, holes: bool) -> Result<Vec<Value>>
+{
+    let Some(features) = features else
+    {
+        return Ok(Vec::new());
+    };
+    let limit = if holes {64} else {16};
+    let features = features.as_array().filter(|items| items.len() <= limit)
+        .ok_or(Error::Resource("기판 절삭 또는 제조 홀 목록의 상한을 초과했습니다."))?;
+    let mut projected = Vec::with_capacity(features.len());
+    for cut in features
     {
         if cut["frame_id"] != frame["id"] || cut["surface_cut_ids"].as_array().is_none_or(|ids| !ids.is_empty())
         {
-            return Err(Error::Unsupported("기판 좌표계에서 별도 도체 절삭을 요구하지 않는 내부 절삭만 지원합니다."));
+            return Err(Error::Unsupported("기판 좌표계의 기본 적층 관통 가공을 지원합니다."));
         }
         let shape = &cut["shape"];
         let geometry = match shape["kind"].as_str()
@@ -567,7 +590,7 @@ fn project_cutouts(source: &Value, board: &Value, frame: &Value) -> Result<Vec<V
                 "finished_width_mm":required_length(source, &shape["finished_width"])?,
                 "rotation_deg":degrees(source, &shape["rotation"])?,
             }),
-            Some("polygon") if shape["holes"].as_array().is_some_and(Vec::is_empty) =>
+            Some("polygon") if !holes && shape["holes"].as_array().is_some_and(Vec::is_empty) =>
             {
                 let outer = shape["outer"].as_array().filter(|points| (3..=64).contains(&points.len()))
                     .ok_or(Error::Geometry("기판 절삭 다각형의 외곽은 3~64점이어야 합니다."))?;
@@ -576,12 +599,31 @@ fn project_cutouts(source: &Value, board: &Value, frame: &Value) -> Result<Vec<V
             }
             _ => return Err(Error::Unsupported("원형·캡슐·단일 다각형의 내부 절삭을 지원합니다.")),
         };
-        projected.push(json!({"id":cut["id"],"shape":geometry}));
+        let mut feature = json!({"id":cut["id"],"shape":geometry});
+        if holes
+        {
+            let plating = &cut["plating"];
+            if cut["span"]["kind"] != "through_base_stackup" || plating["state"] != "unplated"
+                || !plating["material_ref"].is_null() || !plating["net_id"].is_null()
+                || plating["pad_ids"].as_array().is_none_or(|pads| !pads.is_empty())
+                || length_mm(source,&plating["thickness"])?.is_some()
+            {
+                return Err(Error::Unsupported("기본 적층을 관통하는 명시 비도금 제조 홀을 지원합니다."));
+            }
+            let tool = length_mm(source,&cut["tool_diameter"])?;
+            if tool.is_some_and(|value| value <= 0.0)
+            {
+                return Err(Error::Geometry("실제 공구 지름은 양수여야 합니다."));
+            }
+            feature["tool_diameter_mm"] = json!(tool);
+            feature["plating"] = json!("unplated");
+        }
+        projected.push(feature);
     }
     Ok(projected)
 }
 
-fn bind_drilled_sources(maps: &mut Value, mesh: &Value, vias: &[&Value]) -> Result<()>
+fn bind_drilled_sources(maps: &mut Value, mesh: &Value, drills: &[&Value]) -> Result<()>
 {
     let bodies = mesh["bodies"].as_array().ok_or(Error::Integrity("절삭한 CAD 몸체 목록이 필요합니다."))?;
     let maps = maps.as_array_mut().expect("투영한 CAD 몸체 목록이 필요합니다.");
@@ -593,7 +635,7 @@ fn bind_drilled_sources(maps: &mut Value, mesh: &Value, vias: &[&Value]) -> Resu
             .ok_or(Error::Integrity("절삭한 CAD 몸체의 출처 목록이 필요합니다."))?;
         let required = map["source_entity_ids"].as_array().expect("투영한 원본 출처가 필요합니다.");
         if !required.iter().all(|id| actual.contains(id))
-            || actual.iter().any(|id| !required.contains(id) && !vias.contains(&id))
+            || actual.iter().any(|id| !required.contains(id) && !drills.contains(&id))
         {
             return Err(Error::Integrity("절삭한 CAD 몸체의 원본 또는 공구 식별자가 다릅니다."));
         }

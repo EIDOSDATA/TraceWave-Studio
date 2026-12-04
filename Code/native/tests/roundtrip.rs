@@ -59,6 +59,34 @@ fn native_occt_board_cutouts()
         assert!(!path.join("projects").exists());
     }
     assert_eq!(fs::read(&manifest).unwrap(), original);
+    let hole = Uuid::from_u128(604);
+    let mut mechanical = doc.clone();
+    mechanical["board"]["cutouts"] = serde_json::json!([{
+        "id":ids[0],"frame_id":frame,"name":"도체 관통 절삭",
+        "shape":{"kind":"circle","center":point(6.,3.),"diameter":length(0.8)},
+        "origin":null,"source_refs":[],"surface_cut_ids":[],
+    }]);
+    let missing = serde_json::json!({"value_si":null,"dimension":"length","display_unit":"mm","status":"missing","source_refs":[]});
+    mechanical["pcb"] = serde_json::json!({"schema":"rfad.pcb/0.1","holes":[{
+        "id":hole,"frame_id":frame,"name":"비도금 제조 홀",
+        "shape":{"kind":"circle","center":point(6.,1.),"diameter":length(0.3)},
+        "span":{"kind":"through_base_stackup"},"tool_diameter":missing,
+        "plating":{"state":"unplated","thickness":missing,"material_ref":null,"net_id":null,"pad_ids":[]},
+        "origin":null,"source_refs":[],"surface_cut_ids":[],
+    }],"footprints":[],"artwork_layers":[],"apertures":[],"keepouts":[],"imports":[]});
+    let opened = Project::create(&temporary.path().join("동박 절삭과 제조 홀"),&mechanical).unwrap();
+    let manifest = opened.build_cad(Path::new(&worker)).unwrap();
+    let mesh = opened.read_cad_mesh(&manifest).unwrap();
+    let round = serde_json::from_value::<Uuid>(mechanical["geometry"][0]["id"].clone()).unwrap();
+    let split = serde_json::from_value::<Uuid>(mechanical["geometry"][1]["id"].clone()).unwrap();
+    let copper = mesh.bodies.iter().find(|body| body.identity.id == round).unwrap();
+    assert!(copper.identity.source_entity_ids.contains(&hole));
+    let copper = mesh.bodies.iter().find(|body| body.identity.id == split).unwrap();
+    assert!(copper.identity.source_entity_ids.contains(&ids[0]));
+    let validation = read_json(&manifest.with_file_name("validation.json"));
+    let divided = validation["bodies"].as_array().unwrap().iter().find(|row| row["id"] == serde_json::json!(split)).unwrap();
+    assert_eq!(divided["solid_count"],2);
+    assert_eq!(opened.read_revision(opened.saved_revision()).unwrap(), mechanical);
     println!("관통 원·슬롯·다각형을 절삭한 유전체 부피 {expected:.12} mm³");
 }
 

@@ -335,11 +335,11 @@ TopoDS_Shape cutout_tool(const Json& board, const Json& shape, double bottom, do
     return prism(edges, height);
 }
 
-/** @brief 적층을 관통하는 별도 내부 절삭과 원본 참조를 유전체 몸체에 반영한다. */
-void apply_cutouts(const Json& cuts, const Json& board, const Json& layers, double top,
+/** @brief 기본 적층의 실제 유전체와 동박에서 관통 공구의 교집합만 제거한다. */
+void apply_openings(const Json& cuts, const Json& board, const Json& layers, double top,
     std::vector<Body>& bodies, std::vector<TopoDS_Shape>& tools, std::unordered_set<std::string>& ids)
 {
-    require(cuts.is_array() && cuts.size() <= 16, "기판 절삭 수가 상한을 넘었습니다.");
+    require(cuts.is_array(), "기판 절삭과 제조 홀은 배열이어야 합니다.");
     if (cuts.empty())
     {
         return;
@@ -370,17 +370,32 @@ void apply_cutouts(const Json& cuts, const Json& board, const Json& layers, doub
         tools.push_back(tool);
         for (auto& body : bodies)
         {
-            if (body.role != "dielectric")
+            double expected = 0.;
+            if (body.role == "dielectric")
             {
-                require(distance(body.shape, tool) > Tolerance, "도체와 겹치는 절삭에는 명시적인 표면 절삭이 필요합니다.");
-                continue;
+                expected = area * dielectric_heights.at(body.layer);
+            }
+            else
+            {
+                if (distance(body.shape,tool) > Tolerance)
+                {
+                    continue;
+                }
+                BRepAlgoAPI_Common common(body.shape, tool);
+                require(common.IsDone() && BRepCheck_Analyzer(common.Shape()).IsValid(), "동박과 관통 공구의 교집합을 확인할 수 없습니다.");
+                expected = volume(common.Shape());
+                if (expected <= 1e-18)
+                {
+                    continue;
+                }
             }
             const double before = volume(body.shape);
-            const double expected = area * dielectric_heights.at(body.layer);
             auto result = subtract(body.shape, tool);
-            require(std::abs(before - volume(result) - expected) <= std::max(1e-10, expected * 1e-7),
-                "관통 절삭량이 외곽과 유전체 두께에 맞지 않습니다.");
-            require(BRepCheck_Analyzer(result).IsValid(), "기판 절삭 후 위상이 유효하지 않습니다.");
+            const double remaining = volume(result);
+            require(std::abs(before - remaining - expected) <= std::max(1e-10, expected * 1e-7),
+                "관통 공구와 재료의 겹친 체적만큼 절삭되지 않았습니다.");
+            require(remaining > 1e-18 && TopExp_Explorer(result, TopAbs_SOLID).More()
+                && BRepCheck_Analyzer(result).IsValid(), "관통 가공 뒤 유효한 원래 재료가 남아야 합니다.");
             body.shape = std::move(result);
             body.sources.push_back(id);
             std::sort(body.sources.begin(), body.sources.end());
@@ -402,8 +417,21 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
         require(!input.contains(field) || input.at(field).empty(), "지원하지 않는 CAD 입력 항목이 있습니다.");
     }
     const auto mechanical = input.value("mechanical", Json::object());
-    require(mechanical.empty() || (mechanical.is_object() && mechanical.size() == 1 && mechanical.contains("cutouts")),
-        "지원하지 않는 기판 기계 입력이 있습니다.");
+    require(mechanical.is_object(), "기판 기계 입력은 객체여야 합니다.");
+    for (auto item = mechanical.begin(); item != mechanical.end(); ++item)
+    {
+        require(item.key() == "cutouts" || item.key() == "holes", "지원하지 않는 기판 기계 입력이 있습니다.");
+    }
+    auto openings = mechanical.value("cutouts", Json::array());
+    const auto holes = mechanical.value("holes", Json::array());
+    require(openings.is_array() && openings.size() <= 16 && holes.is_array() && holes.size() <= 64,
+        "기판 절삭과 제조 홀 목록이 유효하지 않습니다.");
+    for (const auto& hole : holes)
+    {
+        require(hole.at("plating") == "unplated" && (hole.at("shape").at("kind") == "circle"
+            || hole.at("shape").at("kind") == "capsule"), "비도금 관통 원형 홀과 직선 슬롯을 지원합니다.");
+        openings.push_back(hole);
+    }
     const auto& layers = input.at("layers");
     const auto& shapes = input.at("shapes");
     require(layers.is_array() && !layers.empty() && layers.size() <= 32,
@@ -562,7 +590,7 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
         require(distance(find_body(bodies, contact.barrel).shape, find_body(bodies, contact.pad).shape) <= Tolerance,
             "절삭 뒤 비아와 패드가 접촉하지 않습니다.");
     }
-    apply_cutouts(mechanical.value("cutouts", Json::array()), board, layers, last_top, bodies, drill_shapes, body_ids);
+    apply_openings(openings, board, layers, last_top, bodies, drill_shapes, body_ids);
     require(!bodies.empty() && bodies.size() <= 256, "출력 CAD 몸체 수가 유효하지 않습니다.");
     return bodies;
 }
