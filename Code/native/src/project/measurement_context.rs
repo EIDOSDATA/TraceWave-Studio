@@ -8,7 +8,7 @@ use crate::archive::MeasurementPublications;
 impl Project
 {
     /// @brief 선택한 개정의 기록 목록을 읽기 전용 페이지로 반환한다.
-    pub(crate) fn read_measurement_context(&self, revision: Option<Uuid>, input: &Value, now: i64) -> Result<Value>
+    pub fn read_measurement_context(&self, revision: Option<Uuid>, input: &Value, now: i64) -> Result<Value>
     {
         let current = self.head();
         let revision = revision.unwrap_or(current);

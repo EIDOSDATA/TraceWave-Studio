@@ -37,7 +37,7 @@ impl OpenedMeasurementRecord
 impl Project
 {
     /// @brief 게시한 기록에 연결된 첨부를 봉인 순서의 작은 페이지로 제공한다.
-    pub(crate) fn read_measurement_attachment(&self, id: Uuid, input: &Value) -> Result<Value>
+    pub fn read_measurement_attachment(&self, id: Uuid, input: &Value) -> Result<Value>
     {
         let offset = input["offset"].as_u64().and_then(|offset| usize::try_from(offset).ok())
             .ok_or(Error::Resource("조회 시작 순번 또는 페이지 크기가 유효하지 않습니다."))?;
@@ -100,7 +100,7 @@ impl Project
     }
 
     /// @brief 기록의 원래 양식과 복소 표본을 독립적으로 확인한 뒤 같은 고정 참조로 돌려준다.
-    pub(crate) fn read_measurement_record(&self, revision: Uuid, id: Uuid, digest: &str, now: i64) -> Result<Value>
+    pub fn read_measurement_record(&self, revision: Uuid, id: Uuid, digest: &str, now: i64) -> Result<Value>
     {
         let (original, entry) = self.measurement_entry(revision, id, digest, "records")?;
         let loaded = self.open_measurement_record(original, &entry)?;
