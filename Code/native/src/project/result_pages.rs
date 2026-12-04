@@ -51,23 +51,43 @@ impl Project
         let current = self.head();
         let is_current = revision["id"] == json!(current);
         let recorded = result.document_role == "calculation_snapshot";
-        let field_available = source["kind"] == "solver"
-            && self.has_probe_fields(serde_json::from_value(source["artifact_id"].clone())?)?;
+        let (field_available,metrics_available) = if source["kind"] == "solver"
+        {
+            self.solver_recordings(serde_json::from_value(source["artifact_id"].clone())?)?
+        }
+        else
+        {
+            (false,false)
+        };
         bounded_result(json!({"profile":"rfad.result-view/0.1","source":source,"pin":pin,"label":result.label,
             "source_revision":revision,"current_revision_id":current,"source_document_role":result.document_role,
             "is_current_design":is_current,"stale_reasons":if is_current {vec![]} else {vec!["design_revision_differs"]},
             "descriptor":table.descriptor(&result.dataset),"reference_scope":result.dataset["conditions"]["reference_scope"],
             "source_time":result.completion_time,"source_time_kind":recorded.then_some("calculation_completed"),
-            "states":{"computation":result.computation,"numerical":"not_established","physics":"not_established",
-                "manufacturing":"unknown","measurement":"unknown"},
+            "states":result.states(),
             "numerical_details":{"formal_convergence":"not_established","solver_assessment":null,"termination":null,
                 "candidate_state":null,"candidate_outcome":null,"status":if recorded {"not_recorded"} else {"not_assessed"},
                 "reason":"봉인된 표본입니다. 물리 정확도와 격자 독립 수렴은 별도 검증이 필요합니다."},
-            "available_views":{"network":true,"smith":table.is_s(),"metrics":false,"radiation":false,"field":field_available},
+            "available_views":{"network":true,"smith":table.is_s(),"metrics":metrics_available,"radiation":false,"field":field_available},
             "radiation_targets":[],"available_exports":[],"source_refs":result.dataset["source_refs"],
             "view_reasons":{"physics":"계산 또는 가져온 자료의 표시이며 독립 물리 검증은 별도입니다."},
             "historical_assessments":result.assessments,"calculated_ordinal":null,"selection_values":[],
         }))
+    }
+
+    /// @brief 원본과 고정 식별자를 확인한 다음 기록된 주파수의 전력·효율 표시를 반환한다.
+    pub(crate) fn read_pinned_metrics(&self, source: &Value, pin: &Value) -> Result<Value>
+    {
+        let result = self.pinned_source(source,pin)?;
+        let radiation = if source["kind"] == "solver"
+        {
+            self.solver_power_metrics(serde_json::from_value(source["artifact_id"].clone())?)?
+        }
+        else
+        {
+            None
+        };
+        bounded_result(super::result_metrics::view(source,pin,result.states(), &result.dataset["conditions"]["reference_scope"],radiation)?)
     }
 
     /// @brief 선택한 원래 실행에 고정된 내부 필드의 설명, 단면 또는 면 적분을 반환한다.
@@ -227,6 +247,12 @@ impl Project
 
 impl ResultSource
 {
+    fn states(&self) -> Value
+    {
+        json!({"computation":self.computation,"numerical":"not_established","physics":"not_established",
+            "manufacturing":"unknown","measurement":"unknown"})
+    }
+
     fn pin(&self, source: &Value, project_id: Uuid, revision: &Value) -> Result<Value>
     {
         Ok(json!({"identity_hash":canonical_hash(&json!({"source":source,"project_id":project_id,"source_revision":revision,

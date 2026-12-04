@@ -24,6 +24,7 @@ mod solver_jobs;
 mod solver_view;
 mod result_pages;
 mod result_conditions;
+mod result_metrics;
 mod network_page;
 mod study;
 pub(crate) use network_page::ComplexComparison;

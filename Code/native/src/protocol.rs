@@ -52,7 +52,7 @@ const ARCHIVE_METHODS: &[&str] = &[
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
 const RESULT_READS: &[&str] = &["result.describe", "result.page", "result.marker", "result.smith", "result.compare",
-    "result.conditions", "result.field.describe", "result.field.page", "result.field.flux"];
+    "result.conditions", "result.metrics", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
 
@@ -913,6 +913,12 @@ impl Session
             {
                 result_source_input(&data["source"])?;
                 self.project().describe_result(&data["source"])
+            }
+            "result.metrics" if fields(data, &["source", "pin"]) =>
+            {
+                result_source_input(&data["source"])?;
+                result_pin_input(&data["pin"])?;
+                self.project().read_pinned_metrics(&data["source"],&data["pin"])
             }
             "result.field.describe" if fields(data, &["source", "pin"]) =>
             {

@@ -18,6 +18,7 @@ struct RadiationSource<'a>
     snapshot: &'a Value,
     recording: Value,
     hdf: Vec<u8>,
+    reference: Value,
     waveforms: [Vec<u8>; 2],
     resistance: f64,
 }
@@ -98,19 +99,33 @@ impl Project
         let resistance = view.network["z0_ohm"][0][0][0].as_f64()
             .filter(|value| value.is_finite() && *value > 0. && view.network["z0_ohm"][0][0][1] == 0.)
             .ok_or(Error::Integrity("방사 정규화에는 원래 첫 여기의 양의 실수 기준 저항이 필요합니다."))?;
-        let (far, _) = self.read_solver_raw(view.job, &manifest, "excitation-1/pcb_nf2ff.h5")?;
+        let (far, reference) = self.read_solver_raw(view.job, &manifest, "excitation-1/pcb_nf2ff.h5")?;
         let (voltage, _) = self.read_solver_raw(view.job, &manifest, "excitation-1/port_ut_1")?;
         let (current, _) = self.read_solver_raw(view.job, &manifest, "excitation-1/port_it_1")?;
-        Ok(RadiationSource {snapshot:&view.operation["snapshot"],recording:recording.clone(),hdf:far,
+        Ok(RadiationSource {snapshot:&view.operation["snapshot"],recording:recording.clone(),hdf:far,reference,
             waveforms:[voltage,current],resistance})
     }
 
-    pub(super) fn has_probe_fields(&self, id: Uuid) -> Result<bool>
+    /// @brief 각 필드와 전력 표에 필요한 실제 기록의 게시 여부를 확인한다.
+    pub(super) fn solver_recordings(&self, id: Uuid) -> Result<(bool,bool)>
     {
         let job = self.completed_solver_job(id)?;
         let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(job)?)?;
-        Ok(manifest["field_recording"].is_object() && job.artifacts.iter().any(|artifact|
-            artifact["role"] == "raw/excitation-1/pcb_probe_E.h5"))
+        let has = |role| job.artifacts.iter().any(|artifact| artifact["role"] == role);
+        Ok((manifest["field_recording"].is_object() && has("raw/excitation-1/pcb_probe_E.h5"),
+            manifest["radiation_recording"].is_object() && has("raw/excitation-1/pcb_nf2ff.h5")))
+    }
+
+    /// @brief 변환이 게시된 실행의 실제 첫 여기와 원본 참조를 전력 표에 제공한다.
+    pub(super) fn solver_power_metrics(&self, id: Uuid) -> Result<Option<(RadiationObservations,Value)>>
+    {
+        if !self.solver_recordings(id)?.1
+        {
+            return Ok(None);
+        }
+        let source = self.radiation_source(id)?;
+        let observations = radiation_observations(&source.recording,source.hdf,[&source.waveforms[0],&source.waveforms[1]],source.resistance)?;
+        Ok(Some((observations,source.reference)))
     }
 
     /// @brief 첫 여기의 봉인한 내부 필드와 요청 당시의 급전 근거를 조회하고 필요한 면을 적분한다.
