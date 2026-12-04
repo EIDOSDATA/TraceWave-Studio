@@ -17,4 +17,8 @@ cargo run --locked --manifest-path Code/native/Cargo.toml -- cad $project $worke
 
 `TRACEWAVE_CAD_WORKER`와 `TRACEWAVE_RC10_CAD_EVIDENCE`를 지정해 `cargo test --locked --manifest-path Code/native/Cargo.toml native_occt_roundtrip -- --ignored --nocapture`로 대조를 재현한다. RC10 원본의 준비 방법은 [게시 메시 대조](436_GPUI_저장개정_기판과_S11.md)에 있다.
 
-기판 절삭, 도금 비아의 실제 접촉, 외부 STEP 부품과 중첩 공유 조립체, 공개 작업자의 취소·복구를 다음 CAD 단위에서 진행한다. [이식 계획](../09_개발계획/07_현행버전_완료후_리팩토링.md)
+## 관통 도금 비아와 패드
+
+같은 장비에서 외부 두 도체층과 유전체, 원형·사각 패드, 관통 비아를 지정한 별도 프로젝트를 만들었다. 완성 홀 0.6 mm, 도금 0.05 mm, 공구 지름 0.7 mm와 적층 두께 1.07 mm로 절삭과 중공 도금을 생성했다. 도금 고체의 부피는 독립 중공 원통 산술과 같은 `0.109248884529 mm³`였다. STEP AP242 재수신 후 비아와 두 패드 사이의 B-rep 최소 거리는 각각 0 mm였고, 기판을 절삭한 몸체에도 비아 원본 ID가 남았다. 공구 지름을 0.9 mm로 바꾼 사본은 작업자가 거절했다.
+
+위와 같은 도구 체인에서 `cargo test --locked --manifest-path Code/native/Cargo.toml native_occt -- --ignored --nocapture`의 네이티브 작업자 시험 두 건이 통과했다. 기판의 별도 절삭 프로파일, 외부 STEP 부품과 중첩 공유 조립체, 공개 작업자의 취소·복구를 이어간다. [이식 계획](../09_개발계획/07_현행버전_완료후_리팩토링.md)

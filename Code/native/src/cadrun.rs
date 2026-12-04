@@ -32,7 +32,7 @@ impl Project
             "content_hash":source_hash,"schema_version":source["schema_version"],
             "canonical_version":"rfad.canonical/1.0","sealed_at":OffsetDateTime::now_utc().unix_timestamp(),
         });
-        let (worker_input, maps) = projection(&source, &snapshot, run)?;
+        let (worker_input, mut maps) = projection(&source, &snapshot, run)?;
         let raw = canonical_bytes(&worker_input)?;
         let input_hash = sha256(&raw);
         let stage = tempfile::tempdir_in(&self.root)?;
@@ -47,6 +47,13 @@ impl Project
         }
 
         let mesh_bytes = read_limited(&output.join("mesh.json"), 16 * 1024 * 1024)?;
+        let vias: Vec<_> = worker_input["shapes"].as_array().into_iter().flatten()
+            .filter(|entity| entity["kind"] == "via").map(|entity| &entity["id"]).collect();
+        if !vias.is_empty()
+        {
+            let mesh_json: Value = serde_json::from_slice(&mesh_bytes)?;
+            bind_drilled_sources(&mut maps, &mesh_json, &vias)?;
+        }
         let bodies = validate_mesh_bytes(&mesh_bytes, &snapshot, run, serde_json::from_value(maps.clone())?)?;
         let validation: Value = serde_json::from_slice(&read_limited(&output.join("validation.json"), 1024 * 1024)?)?;
         if validation["status"] != "passed_same_kernel" || validation["run_id"] != json!(run)
@@ -155,7 +162,8 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Val
     {
         let id = &layer["id"];
         let role = &layer["role"];
-        layers.push(json!({"id":id,"role":role,"z_min_mm":required_length(source, &layer["z_min"])?,
+        layers.push(json!({"id":id,"role":role,"material_id":layer["material_id"],
+            "z_min_mm":required_length(source, &layer["z_min"])?,
             "thickness_mm":required_length(source, &layer["thickness"])?}));
         if role == "dielectric"
         {
@@ -177,22 +185,41 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Val
         let id = &geometry["id"];
         let layer = &geometry["layer_id"];
         let mut entity = json!({"id":id,"layer_id":layer,"kind":geometry["kind"],
-            "width_mm":required_length(source, &geometry["width"])?});
+            "material_ref":geometry["material_ref"],"net_id":geometry["net_id"]});
         match geometry["kind"].as_str()
         {
             Some("line_path") =>
             {
+                entity["width_mm"] = json!(required_length(source, &geometry["width"])?);
                 entity["start_mm"] = json!(position(source, &geometry["start"])?);
                 entity["end_mm"] = json!(position(source, &geometry["end"])?);
             }
             Some("arc_path") =>
             {
+                entity["width_mm"] = json!(required_length(source, &geometry["width"])?);
                 entity["center_mm"] = json!(position(source, &geometry["center"])?);
                 entity["radius_mm"] = json!(required_length(source, &geometry["radius"])?);
                 entity["start_angle_deg"] = json!(degrees(source, &geometry["start_angle"])?);
                 entity["sweep_angle_deg"] = json!(degrees(source, &geometry["sweep_angle"])?);
             }
-            _ => return Err(Error::Unsupported("CAD 투영은 선과 원호 도체를 지원합니다.")),
+            Some("pad") =>
+            {
+                entity["pad_shape"] = geometry["pad_shape"].clone();
+                entity["center_mm"] = json!(position(source, &geometry["center"])?);
+                entity["size_mm"] = json!(position(source, &geometry["size"])?);
+                entity["rotation_deg"] = json!(degrees(source, &geometry["rotation"])?);
+            }
+            Some("via") =>
+            {
+                entity["center_mm"] = json!(position(source, &geometry["center"])?);
+                entity["end_layer_id"] = geometry["end_layer_id"].clone();
+                entity["finished_hole_diameter_mm"] = json!(required_length(source, &geometry["finished_hole_diameter"])?);
+                entity["plating_thickness_mm"] = json!(required_length(source, &geometry["plating_thickness"])?);
+                entity["tool_hole_diameter_mm"] = json!(length_mm(source, &geometry["tool_hole_diameter"])?);
+                entity["pad_ids"] = geometry["pad_ids"].clone();
+                entity["fill"] = geometry["fill"].clone();
+            }
+            _ => return Err(Error::Unsupported("CAD 투영은 선·원호·패드·관통 비아를 지원합니다.")),
         }
         shapes.push(entity);
         maps.push(json!({"id":id,"layer_id":layer,"role":"conductor","source_entity_ids":[id]}));
@@ -203,6 +230,27 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Val
         "snapshot":snapshot,"run_id":run,"board":projected,"layers":layers,"shapes":shapes,"omissions":[],
         "transform":{"rotation":frame["rotation"],"translation_mm":[0.0, 0.0, 0.0]},
     }), Value::Array(maps)))
+}
+
+fn bind_drilled_sources(maps: &mut Value, mesh: &Value, vias: &[&Value]) -> Result<()>
+{
+    let bodies = mesh["bodies"].as_array().ok_or(Error::Integrity("절삭한 CAD 몸체 목록이 필요합니다."))?;
+    let maps = maps.as_array_mut().expect("투영한 CAD 몸체 목록이 필요합니다.");
+    for map in maps
+    {
+        let actual = bodies.iter().find(|body| body["id"] == map["id"])
+            .ok_or(Error::Integrity("절삭 뒤 CAD 몸체 ID가 다릅니다."))?;
+        let actual = actual["source_entity_ids"].as_array()
+            .ok_or(Error::Integrity("절삭한 CAD 몸체의 출처 목록이 필요합니다."))?;
+        let required = map["source_entity_ids"].as_array().expect("투영한 원본 출처가 필요합니다.");
+        if !required.iter().all(|id| actual.contains(id))
+            || actual.iter().any(|id| !required.contains(id) && !vias.contains(&id))
+        {
+            return Err(Error::Integrity("절삭한 CAD 몸체의 원본 또는 공구 식별자가 다릅니다."));
+        }
+        map["source_entity_ids"] = Value::Array(actual.clone());
+    }
+    Ok(())
 }
 
 fn required_length(doc: &Value, value: &Value) -> Result<f64>

@@ -303,6 +303,75 @@ fn native_occt_roundtrip()
 }
 
 #[test]
+#[ignore = "OCCT 작업자와 공개 RC10의 고정 CAD 원본이 필요합니다."]
+fn native_occt_via_contacts()
+{
+    let worker = std::env::var_os("TRACEWAVE_CAD_WORKER").unwrap();
+    let evidence = std::env::var_os("TRACEWAVE_RC10_CAD_EVIDENCE").unwrap();
+    let mut document = read_json(&Path::new(&evidence).join("initial.json"));
+    let fixture = tempfile::tempdir().unwrap();
+    let q = |value, dimension, unit| serde_json::json!({
+        "value_si":value,"dimension":dimension,"display_unit":unit,"status":"user_entered","source_refs":[],
+    });
+    let mm = |value| q(value * 0.001, "length", "mm");
+    let angle = q(0., "angle", "deg");
+    let board_frame = document["frames"]["board"]["id"].clone();
+    let top = document["stackup"][1]["id"].clone();
+    let bottom = Uuid::from_u128(33);
+    let mat = document["stackup"][1]["material_id"].clone();
+    let net = document["geometry"][0]["net_id"].clone();
+    document["stackup"].as_array_mut().unwrap().insert(0, serde_json::json!({
+        "id":bottom,"name":"하부 도체","role":"conductor","order":0,"material_id":mat,
+        "z_min":mm(-1.035),"thickness":mm(0.035),
+    }));
+    document["stackup"][1]["order"] = serde_json::json!(1);
+    document["stackup"][2]["order"] = serde_json::json!(2);
+    let pad_ids = [Uuid::from_u128(34), Uuid::from_u128(35)];
+    let shapes = document["geometry"].as_array_mut().unwrap();
+    for (index, (id, layer)) in pad_ids.iter().zip([serde_json::json!(bottom), top.clone()]).enumerate()
+    {
+        shapes.push(serde_json::json!({
+            "id":id,"layer_id":layer,"frame_id":board_frame,"kind":"pad","role":"conductor",
+            "net_id":net,"include_in_em":true,"include_in_export":true,"material_ref":null,"source_ref":null,
+            "pad_shape":if index == 0 { "circle" } else { "rectangle" },
+            "center":[mm(12.),mm(12.)],"size":[mm(1.6),mm(1.6)],"rotation":angle,
+        }));
+    }
+    let via = Uuid::from_u128(36);
+    shapes.push(serde_json::json!({
+        "id":via,"layer_id":top,"end_layer_id":bottom,"frame_id":board_frame,"kind":"via","role":"conductor",
+        "net_id":net,"include_in_em":true,"include_in_export":true,"material_ref":null,"source_ref":null,
+        "center":[mm(12.),mm(12.)],"finished_hole_diameter":mm(0.6),
+        "plating_thickness":mm(0.05),"tool_hole_diameter":mm(0.7),"pad_ids":pad_ids,"fill":"none",
+    }));
+    let path = fixture.path().join("양단 비아 CAD");
+    let project = Project::create(&path, &document).unwrap();
+    let manifest = project.build_cad(Path::new(&worker)).unwrap();
+    let mesh = project.read_cad_mesh(&manifest).unwrap();
+    assert_eq!(mesh.bodies.len(), 6);
+    assert!(mesh.bodies.iter().find(|body| body.identity.role == "dielectric").unwrap().identity.source_entity_ids.contains(&via));
+    let checked = read_json(&manifest.with_file_name("validation.json"));
+    let contacts = checked["via_contacts"].as_array().unwrap();
+    assert_eq!(contacts.len(), 2);
+    for (index, contact) in contacts.iter().enumerate()
+    {
+        assert_eq!(contact["barrel"], serde_json::json!(via));
+        assert_eq!(contact["pad"], serde_json::json!(pad_ids[index]));
+        assert!(contact["distance_mm"].as_f64().unwrap() <= 1e-6);
+    }
+    let barrel = checked["bodies"].as_array().unwrap().iter()
+        .find(|body| body["id"] == serde_json::json!(via)).unwrap();
+    let expected = std::f64::consts::PI * (0.35_f64.powi(2) - 0.30_f64.powi(2)) * 1.07;
+    assert!((barrel["volume_mm3"].as_f64().unwrap() - expected).abs() < 1e-8);
+    println!("비아 부피 {expected:.12} mm³, 접촉 {contacts:?}");
+
+    let last = document["geometry"].as_array_mut().unwrap().last_mut().unwrap();
+    last["tool_hole_diameter"] = mm(0.9);
+    let invalid = Project::create(&fixture.path().join("공구 범위 불일치"), &document).unwrap();
+    assert!(matches!(invalid.build_cad(Path::new(&worker)), Err(Error::Geometry(_))));
+}
+
+#[test]
 #[ignore = "공개 RC10에서 획득한 비교 증거 폴더가 필요합니다."]
 fn public_rc10()
 {

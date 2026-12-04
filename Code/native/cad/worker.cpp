@@ -3,12 +3,14 @@
  * @brief OCCT를 직접 호출하여 저장 개정의 B-rep, STEP과 표시 메시를 생성한다.
  */
 
+#include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
@@ -75,6 +77,12 @@ struct Body
     std::string role;
     std::vector<std::string> sources;
     TopoDS_Shape shape;
+};
+
+struct ViaContact
+{
+    std::string barrel;
+    std::string pad;
 };
 
 void require(bool condition, const char* message)
@@ -216,7 +224,59 @@ TopoDS_Shape arc_shape(const Json& shape, double z, double thickness)
     }, thickness);
 }
 
-std::vector<Body> build(const Json& input)
+TopoDS_Shape pad_shape(const Json& input, double z, double thickness)
+{
+    const auto center = point(input.at("center_mm"), z);
+    const auto& size = input.at("size_mm");
+    require(size.is_array() && size.size() == 2, "패드의 가로와 세로 치수가 필요합니다.");
+    const double width = positive(size[0]);
+    const double height = positive(size[1]);
+    if (input.at("pad_shape") == "circle")
+    {
+        require(std::abs(width - height) <= Tolerance, "원형 패드의 두 지름이 다릅니다.");
+        return cylinder(center, width * 0.5, thickness);
+    }
+    require(input.at("pad_shape") == "rectangle", "원형과 사각형 패드를 지원합니다.");
+    const double angle = std::remainder(number(input.at("rotation_deg")), 360.) * Pi / 180.;
+    const double u = std::cos(angle);
+    const double v = std::sin(angle);
+    const auto corner = [&](double x, double y)
+    {
+        return gp_Pnt(center.X() + u * x - v * y, center.Y() + v * x + u * y, z);
+    };
+    const auto a = corner(-width * .5, -height * .5);
+    const auto b = corner(width * .5, -height * .5);
+    const auto c = corner(width * .5, height * .5);
+    const auto d = corner(-width * .5, height * .5);
+    return prism({BRepBuilderAPI_MakeEdge(a, b).Edge(), BRepBuilderAPI_MakeEdge(b, c).Edge(),
+        BRepBuilderAPI_MakeEdge(c, d).Edge(), BRepBuilderAPI_MakeEdge(d, a).Edge()}, thickness);
+}
+
+double volume(const TopoDS_Shape& shape)
+{
+    GProp_GProps mass;
+    BRepGProp::VolumeProperties(shape, mass);
+    return std::abs(mass.Mass());
+}
+
+double distance(const TopoDS_Shape& left, const TopoDS_Shape& right)
+{
+    const BRepExtrema_DistShapeShape distance(left, right);
+    require(distance.IsDone(), "비아 접촉 거리를 구할 수 없습니다.");
+    return distance.Value();
+}
+
+const Body& find_body(const std::vector<Body>& bodies, const std::string& id)
+{
+    const auto body = std::find_if(bodies.begin(), bodies.end(), [&](const Body& candidate)
+    {
+        return candidate.id == id;
+    });
+    require(body != bodies.end(), "비아가 참조한 패드 몸체가 없습니다.");
+    return *body;
+}
+
+std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
 {
     require(input.at("schema") == "rfad.cad-input/0.1" && input.at("profile") == "rfad.step.mechanical/0.1"
         && input.at("unit") == "mm" && input.at("angle_unit") == "deg" && input.at("tolerance_mm") == Tolerance,
@@ -237,6 +297,9 @@ std::vector<Body> build(const Json& input)
     const auto& board = input.at("board");
     const auto board_id = identity(board.at("id"));
     std::map<std::string, std::array<double, 2>> conductive;
+    std::vector<std::string> conductor_order;
+    std::map<std::string, Json> conductor_materials;
+    std::map<std::string, const Json*> projected;
     std::vector<Body> bodies;
     std::unordered_set<std::string> body_ids;
     double last_top = -1e6;
@@ -251,6 +314,8 @@ std::vector<Body> build(const Json& input)
         if (role == "conductor")
         {
             require(conductive.emplace(id, std::array{z, height}).second, "도체 층 ID가 중복되었습니다.");
+            conductor_order.push_back(id);
+            conductor_materials.emplace(id, layer.value("material_id", Json(nullptr)));
             continue;
         }
         require(role == "dielectric" && body_ids.insert(id).second, "유전체 층 ID 또는 역할이 유효하지 않습니다.");
@@ -274,11 +339,113 @@ std::vector<Body> build(const Json& input)
         const auto id = identity(source.at("id"));
         const auto layer = identity(source.at("layer_id"));
         require(body_ids.insert(id).second && conductive.contains(layer), "도체 ID 또는 층이 유효하지 않습니다.");
+        projected.emplace(id, &source);
         const auto [z, height] = conductive.at(layer);
         const auto kind = source.at("kind").get<std::string>();
-        require(kind == "line_path" || kind == "arc_path", "현재 CAD 도체는 선과 원호를 지원합니다.");
-        const auto shape = kind == "line_path" ? line_shape(source, z, height) : arc_shape(source, z, height);
+        if (kind == "via")
+        {
+            continue;
+        }
+        require(kind == "line_path" || kind == "arc_path" || kind == "pad", "지원하지 않는 CAD 도체입니다.");
+        const auto shape = kind == "line_path" ? line_shape(source, z, height)
+            : kind == "arc_path" ? arc_shape(source, z, height) : pad_shape(source, z, height);
         bodies.push_back({id, layer, "conductor", {id}, shape});
+    }
+    std::vector<TopoDS_Shape> drill_shapes;
+    for (const auto& source : shapes)
+    {
+        if (source.at("kind") != "via")
+        {
+            continue;
+        }
+        require(conductor_order.size() >= 2 && source.at("fill") == "none"
+            && !source.at("net_id").is_null(), "관통 비아의 층 또는 도금 접속 조건이 다릅니다.");
+        const auto& bottom = conductor_order.front();
+        const auto& top = conductor_order.back();
+        const auto start = identity(source.at("layer_id"));
+        const auto end = identity(source.at("end_layer_id"));
+        require((start == bottom && end == top) || (start == top && end == bottom),
+            "최하·최상 도체 사이의 관통 비아만 지원합니다.");
+        const double low = conductive.at(bottom)[0];
+        const auto upper = conductive.at(top);
+        const double span = upper[0] + upper[1] - low;
+        require(std::abs(low - number(layers.front().at("z_min_mm"))) <= Tolerance
+            && std::abs(low + span - last_top) <= Tolerance, "비아의 양 끝을 벗어나는 적층이 있습니다.");
+        const auto center = point(source.at("center_mm"), low);
+        const double inner = positive(source.at("finished_hole_diameter_mm")) * .5;
+        const double outer = inner + positive(source.at("plating_thickness_mm"));
+        if (!source.at("tool_hole_diameter_mm").is_null())
+        {
+            require(std::abs(positive(source.at("tool_hole_diameter_mm")) - 2. * outer) <= Tolerance,
+                "공구 지름과 완성 지름 및 도금 두께가 일치하지 않습니다.");
+        }
+        const double margin = outer + MinimumSize;
+        if (board.value("kind", "") == "circle")
+        {
+            require(center.Distance(point(board.at("center_mm"), low)) + margin <= positive(board.at("radius_mm")),
+                "비아가 원형 기판 경계를 벗어났습니다.");
+        }
+        else
+        {
+            require(center.X() >= margin && center.Y() >= margin
+                && center.X() + margin <= positive(board.at("width_mm"))
+                && center.Y() + margin <= positive(board.at("height_mm")), "비아가 기판 경계를 벗어났습니다.");
+        }
+        const auto drill = cylinder(center, outer, span);
+        for (const auto& previous : drill_shapes)
+        {
+            require(distance(previous, drill) > Tolerance, "비아 공구 구멍이 겹칩니다.");
+        }
+        drill_shapes.push_back(drill);
+        const auto barrel = subtract(drill, cylinder(center, inner, span));
+        const double expected = Pi * (outer * outer - inner * inner) * span;
+        require(std::abs(volume(barrel) - expected) <= expected * 1e-7, "비아 도금 부피가 중공 원통과 다릅니다.");
+        const auto id = identity(source.at("id"));
+        const auto& pads = source.at("pad_ids");
+        require(pads.is_array() && pads.size() >= 2 && pads.size() <= 8, "비아에 고유한 양단 패드가 필요합니다.");
+        std::unordered_set<std::string> pad_ids;
+        std::unordered_set<std::string> pad_layers;
+        const auto material = [&](const Json& shape, const std::string& layer)
+        {
+            const auto requested = shape.value("material_ref", Json(nullptr));
+            return requested.is_null() ? conductor_materials.at(layer) : requested;
+        };
+        require(!material(source, start).is_null(), "비아 접속 확인에는 명시한 도금 재료가 필요합니다.");
+        for (const auto& pad : pads)
+        {
+            const auto key = identity(pad);
+            require(pad_ids.insert(key).second && projected.contains(key), "비아 패드 ID가 중복되거나 존재하지 않습니다.");
+            const auto& spec = *projected.at(key);
+            const auto layer = identity(spec.at("layer_id"));
+            require(spec.at("kind") == "pad" && spec.at("net_id") == source.at("net_id")
+                && material(spec, layer) == material(source, start), "비아와 패드의 net 또는 재료가 다릅니다.");
+            const auto [z, height] = conductive.at(layer);
+            auto plane = center;
+            plane.SetZ(z);
+            const auto coverage = cylinder(plane, margin, height);
+            require(volume(subtract(coverage, find_body(bodies, key).shape)) <= 1e-18,
+                "비아 패드에 양의 annular 여유가 없습니다.");
+            pad_layers.insert(layer);
+            connections.push_back({id, key});
+        }
+        require(pad_layers.contains(bottom) && pad_layers.contains(top), "관통 비아 양단의 패드가 필요합니다.");
+        for (auto& body : bodies)
+        {
+            BRepAlgoAPI_Common common(body.shape, drill);
+            require(common.IsDone(), "비아 절삭 영역을 계산할 수 없습니다.");
+            if (volume(common.Shape()) > 1e-18)
+            {
+                body.shape = subtract(body.shape, drill);
+                body.sources.push_back(id);
+                std::sort(body.sources.begin(), body.sources.end());
+            }
+        }
+        bodies.push_back({id, start, "conductor", {id}, barrel});
+    }
+    for (const auto& contact : connections)
+    {
+        require(distance(find_body(bodies, contact.barrel).shape, find_body(bodies, contact.pad).shape) <= Tolerance,
+            "절삭 뒤 비아와 패드가 접촉하지 않습니다.");
     }
     require(!bodies.empty() && bodies.size() <= 256, "출력 CAD 몸체 수가 유효하지 않습니다.");
     return bodies;
@@ -318,7 +485,7 @@ std::string label_name(const TDF_Label& label)
     return buffer.data();
 }
 
-Json export_and_read_step(const std::vector<Body>& bodies, const fs::path& output)
+Json export_and_read_step(const std::vector<Body>& bodies, const std::vector<ViaContact>& connections, const fs::path& output)
 {
     auto application = XCAFApp_Application::GetApplication();
     Handle(TDocStd_Document) document;
@@ -355,13 +522,16 @@ Json export_and_read_step(const std::vector<Body>& bodies, const fs::path& outpu
     XCAFDoc_DocumentTool::ShapeTool(restored->Main())->GetFreeShapes(labels);
     require(static_cast<std::size_t>(labels.Length()) == expected.size(), "STEP 몸체 수가 달라졌습니다.");
     Json verified = Json::array();
+    std::map<std::string, TopoDS_Shape> restored_shapes;
     for (int i = 1; i <= labels.Length(); ++i)
     {
         const auto label = labels.Value(i);
         const auto name = label_name(label);
         require(expected.contains(name), "STEP 재수신 몸체 ID가 다릅니다.");
         const auto source = expected.extract(name).mapped();
-        const auto target = measure(XCAFDoc_ShapeTool::GetShape(label));
+        const auto restored_body = XCAFDoc_ShapeTool::GetShape(label);
+        restored_shapes.emplace(name, restored_body);
+        const auto target = measure(restored_body);
         double error = 0.;
         for (std::size_t index = 0; index < source.bounds.size(); ++index)
         {
@@ -374,7 +544,14 @@ Json export_and_read_step(const std::vector<Body>& bodies, const fs::path& outpu
         verified.push_back({{"id", name}, {"solid_count", target.solids}, {"volume_mm3", target.volume},
             {"max_bounds_error_mm", error}, {"volume_error_mm3", deviation}});
     }
-    return verified;
+    Json contacts = Json::array();
+    for (const auto& contact : connections)
+    {
+        const double gap = distance(restored_shapes.at(contact.barrel), restored_shapes.at(contact.pad));
+        require(gap <= Tolerance, "STEP 재수신 뒤 비아와 패드가 접촉하지 않습니다.");
+        contacts.push_back({{"barrel",contact.barrel},{"pad",contact.pad},{"distance_mm",gap}});
+    }
+    return {{"bodies", std::move(verified)}, {"via_contacts", std::move(contacts)}};
 }
 
 Json mesh_body(const Body& body, std::size_t& triangle_count)
@@ -439,8 +616,9 @@ int execute(const fs::path& source, const fs::path& output)
     require(snapshot.at("project_id") == input.at("project_id")
         && snapshot.at("revision_id") == input.at("revision_id")
         && snapshot.at("content_hash") == input.at("source_hash"), "CAD 요청의 스냅샷 참조가 다릅니다.");
-    const auto bodies = build(input);
-    Json verified = export_and_read_step(bodies, output);
+    std::vector<ViaContact> connections;
+    const auto bodies = build(input, connections);
+    Json verified = export_and_read_step(bodies, connections, output);
     TopoDS_Compound compound;
     TopoDS_Builder topology;
     topology.MakeCompound(compound);
@@ -460,7 +638,8 @@ int execute(const fs::path& source, const fs::path& output)
         {"angular_deflection_rad", AngularDeflection}, {"bodies", std::move(mesh)}});
     write_json(output / "validation.json", {{"status", "passed_same_kernel"}, {"kernel_independent", false},
         {"occt", OCC_VERSION_COMPLETE}, {"run_id", run}, {"linear_tolerance_mm", Tolerance},
-        {"body_count", bodies.size()}, {"triangle_count", triangles}, {"bodies", std::move(verified)}});
+        {"body_count", bodies.size()}, {"triangle_count", triangles}, {"bodies", verified.at("bodies")},
+        {"via_contacts", verified.at("via_contacts")}});
     return 0;
 }
 
