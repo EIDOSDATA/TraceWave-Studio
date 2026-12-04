@@ -105,6 +105,17 @@ impl Project
         Ok(json!({"circuit_id":id,"revision_id":revision}))
     }
 
+    /// @brief 검토한 고정 부하 결합을 게시하고 그대로 다시 열 결과 선택을 반환한다.
+    pub fn apply_circuit_application_review(&mut self, input: &Value, review: &str, command: Uuid) -> Result<Value>
+    {
+        if input["operation"] != "circuit_apply"
+        {
+            return Err(Error::Unsupported("고정 부하에 대한 외부 회로 결합 검토가 필요합니다."));
+        }
+        let (id, revision) = self.apply_reviewed_network_record(input,review,command,b"tracewave-circuit-application")?;
+        Ok(json!({"kind":"network","dataset_id":id,"revision_id":revision,"snapshot_id":null}))
+    }
+
     pub(super) fn prepare_circuit_definition(&self, document: &Value, parameters: &Value, base: &str)
         -> Result<Candidate<NetworkCandidate>>
     {

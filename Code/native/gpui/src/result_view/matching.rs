@@ -1,6 +1,7 @@
 //! @brief 외부 이상 RLC 정의의 원래 값과 독립적인 검토·저장 흐름을 표시한다.
 
 mod definition;
+mod coupling;
 
 use gpui::{App, Context, Div, FocusHandle, Role, div, prelude::*, px, rgb};
 use serde_json::Value;
@@ -10,31 +11,52 @@ use super::{action, array, source_button, status, table_with_spans};
 use crate::workspace::{Workspace, control, section_title};
 use definition::Draft;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Page
+{
+    #[default]
+    Setup,
+    Load,
+    Result,
+}
+
 pub(super) struct MatchingView
 {
     library: Value,
     selected: Value,
     draft: Option<Draft>,
+    coupling: coupling::View,
+    page: Page,
     notice: Option<(String, bool)>,
     new_focus: FocusHandle,
+    load_focus: FocusHandle,
+    result_focus: FocusHandle,
 }
 
 impl MatchingView
 {
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self
     {
-        Self {library:Value::Null, selected:Value::Null, draft:None, notice:None,
-            new_focus:cx.focus_handle().tab_index(40).tab_stop(true)}
+        Self {library:Value::Null, selected:Value::Null, draft:None, coupling:coupling::View::default(),page:Page::Setup,notice:None,
+            new_focus:cx.focus_handle().tab_index(40).tab_stop(true),
+            load_focus:cx.focus_handle().tab_index(43).tab_stop(true),
+            result_focus:cx.focus_handle().tab_index(44).tab_stop(true)}
     }
 
     pub(super) fn has_draft(&self) -> bool
     {
-        self.draft.is_some()
+        self.draft.is_some() || self.coupling.has_draft()
     }
 
     pub(super) fn entry_focus(&self, cx: &App) -> FocusHandle
     {
-        self.draft.as_ref().map_or_else(|| self.new_focus.clone(), |draft| draft.entry_focus(cx))
+        self.draft.as_ref().map(|draft| draft.entry_focus(cx)).or_else(|| self.coupling.entry_focus(cx))
+            .unwrap_or_else(|| match self.page
+            {
+                Page::Setup => self.new_focus.clone(),
+                Page::Load => self.load_focus.clone(),
+                Page::Result => self.result_focus.clone(),
+            })
     }
 
     pub(super) fn open(&mut self, project: &Project)
@@ -74,12 +96,13 @@ impl MatchingView
                 let id = record["id"].clone();
                 let entry = format!("matching-circuit-{index}");
                 let name = show(&record["name"]).to_owned();
-                if self.draft.is_some()
+                if self.has_draft()
                 {
                     return status(entry, name);
                 }
                 source_button(entry, name, index, selected).on_click(action(cx, move |view, _| {
                     view.matching.selected = id.clone();
+                    view.matching.coupling.clear_result();
                     view.matching.notice = None;
                 }))
             }))
@@ -97,11 +120,26 @@ impl MatchingView
         {
             return panel.child(draft.render(cx));
         }
+        let tabs = [("matching-page-setup","회로 구성",Page::Setup),("matching-page-load","입력 데이터",Page::Load),
+            ("matching-page-result","결합 결과",Page::Result)];
+        panel = panel.child(div().flex().flex_wrap().gap_2().children(tabs.into_iter().enumerate().map(|(index,(id,label,page))| {
+            control(id,label,42 + index as isize).aria_selected(self.page == page)
+                .when(self.page == page, |button| button.bg(rgb(0xe5eefc)))
+                .when(page == Page::Load, |button| button.track_focus(&self.load_focus))
+                .when(page == Page::Result, |button| button.track_focus(&self.result_focus))
+                .on_click(action(cx, move |view, _| view.matching.page = page))
+        })));
+        match self.page
+        {
+            Page::Load => return panel.child(self.coupling.render_load(&self.library, self.selected(), cx)),
+            Page::Result => return panel.child(self.coupling.render_result(&self.library, &self.selected, cx)),
+            Page::Setup => (),
+        }
         let selected = self.selected();
         panel.child(div().flex().flex_wrap().gap_2()
-            .child(control("matching-new", "새 회로", 40).track_focus(&self.new_focus)
-                .on_click(cx.listener(|workspace, _, window, cx| definition::begin(workspace, false, window, cx))))
-            .when(selected.is_some(), |toolbar| toolbar.child(
+            .when(!self.has_draft(), |toolbar| toolbar.child(control("matching-new", "새 회로", 40).track_focus(&self.new_focus)
+                .on_click(cx.listener(|workspace, _, window, cx| definition::begin(workspace, false, window, cx)))))
+            .when(selected.is_some() && !self.has_draft(), |toolbar| toolbar.child(
                 control("matching-copy", "선택 회로에서 새 정의", 41)
                     .on_click(cx.listener(|workspace, _, window, cx| definition::begin(workspace, true, window, cx))),
             )))

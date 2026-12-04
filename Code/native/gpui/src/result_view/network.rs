@@ -429,6 +429,11 @@ impl Plot
 /// @brief 두 원본을 같은 축에 놓고 빠진 주파수에서는 비교 궤적을 끊는다.
 pub(super) fn comparison_plot(points: &[ComparisonPoint], unit: &str) -> Div
 {
+    comparison_plot_named(points, unit, ["기준 A", "비교 B 공통 표본"])
+}
+
+pub(super) fn comparison_plot_named(points: &[ComparisonPoint], unit: &str, names: [&str; 2]) -> Div
+{
     if points.is_empty()
     {
         return div();
@@ -453,13 +458,13 @@ pub(super) fn comparison_plot(points: &[ComparisonPoint], unit: &str) -> Div
     a.vertical = vertical;
     b.vertical = vertical;
     let range = format!("{}…{} {unit}", scalar(vertical[0]), scalar(vertical[1])).trim_end().to_owned();
-    let caption = format!("고정 원본 주파수 궤적 · 기준 A {}개 · 비교 B 공통 표본 {}개 · 축 {range}", counts[0], counts[1]);
+    let caption = format!("고정 원본 주파수 궤적 · {} {}개 · {} {}개 · 축 {range}", names[0], counts[0], names[1], counts[1]);
     let blue = rgb(0x0866d8);
     let orange = rgb(0xb46417);
     div().flex().flex_col().gap_2()
         .child(div().flex().flex_wrap().gap_4()
-            .child(div().text_color(blue).child(format!("기준 A · {}개", counts[0])))
-            .child(div().text_color(orange).child(format!("비교 B 공통 표본 · {}개", counts[1])))
+            .child(div().text_color(blue).child(format!("{} · {}개", names[0], counts[0])))
+            .child(div().text_color(orange).child(format!("{} · {}개", names[1], counts[1])))
             .child(status("comparison-plot-range", format!("크기 축 {range}"))))
         .child(div().id("comparison-traces").accessibility_id("comparison-traces").role(Role::Image).aria_label(caption)
             .w_full().h(px(205.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))

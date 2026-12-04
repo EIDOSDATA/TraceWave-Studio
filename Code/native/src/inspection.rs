@@ -276,15 +276,15 @@ pub(crate) fn decode_reflection(data: &Value) -> Result<Reflection>
         return Err(Error::Integrity("복소 자료의 주파수 축과 표본 수가 다릅니다."));
     }
     let mut samples = Vec::with_capacity(frequency.len());
-    let mut previous = 0.0;
+    let mut previous = None;
     for (index, frequency_hz) in frequency.iter().enumerate()
     {
         let frequency_hz = numeric(frequency_hz)?;
-        if frequency_hz <= previous
+        if frequency_hz < 0.0 || previous.is_some_and(|value| frequency_hz <= value)
         {
-            return Err(Error::Integrity("주파수 축은 양수 오름차순이어야 합니다."));
+            return Err(Error::Integrity("주파수 축은 0 이상에서 엄격히 증가해야 합니다."));
         }
-        previous = frequency_hz;
+        previous = Some(frequency_hz);
         let status = string(&statuses[index][0][0])?;
         let valid = valid[index][0][0].as_bool()
             .ok_or(Error::Integrity("S11 표본에 유효 상태가 없습니다."))?;

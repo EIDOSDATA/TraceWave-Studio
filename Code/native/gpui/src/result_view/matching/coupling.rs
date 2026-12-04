@@ -1,0 +1,473 @@
+//! @brief 검토한 고정 부하와 외부 정합망의 실제 표본·전력 진단을 연결한다.
+
+use gpui::{App, ClickEvent, Context, Div, FocusHandle, Window, div, prelude::*};
+use serde_json::{Value, json};
+use tracewave_core::{ComparisonPoint, Error, PinnedResultQuery, Project, Result};
+use uuid::Uuid;
+
+use super::{Page, array, show, source_button, status, table_with_spans};
+use crate::result_view::measurement::editor::{AnchoredControl, Input, Review, focus, reveal_focus};
+use crate::result_view::network::{comparison_plot_named, impedance, sample_state, scalar};
+use crate::result_view::{Tab, action, action_with_focus};
+use crate::workspace::{Workspace, control, section_title};
+
+const PAGE_SIZE: usize = 8;
+
+#[derive(Default)]
+pub(super) struct View
+{
+    load: Option<Source>,
+    draft: Option<Draft>,
+    stored: Option<Stored>,
+}
+
+struct Source
+{
+    details: Value,
+    entry: Value,
+    page: Value,
+}
+
+struct Draft
+{
+    load: Value,
+    page: Value,
+    circuit: Value,
+    revision: Uuid,
+    command: Uuid,
+    name: Input,
+    check: AnchoredControl,
+    publish: AnchoredControl,
+    review: Option<Review>,
+}
+
+struct Stored
+{
+    result: Source,
+    load: Source,
+    diagnostics: Value,
+}
+
+impl View
+{
+    pub(super) fn has_draft(&self) -> bool
+    {
+        self.draft.is_some()
+    }
+
+    pub(super) fn entry_focus(&self, cx: &App) -> Option<FocusHandle>
+    {
+        self.draft.as_ref().map(|draft| draft.name.handle(cx))
+    }
+
+    pub(super) fn clear_result(&mut self)
+    {
+        self.stored = None;
+    }
+
+    pub(super) fn render_load(&self, library: &Value, circuit: Option<&Value>, cx: &mut Context<Workspace>) -> Div
+    {
+        let entries = array(&library["datasets"]);
+        let mut panel = div().flex().flex_col().gap_2().child(section_title("고정 부하 선택"));
+        if self.draft.is_some()
+        {
+            panel = panel.child(control("matching-resume-coupling","결합 검토 계속",46)
+                .on_click(action(cx, |view, _| view.matching.page = Page::Result)));
+        }
+        else
+        {
+            panel = panel.child(div().flex().flex_wrap().gap_2()
+                .child(control("matching-import-load","복소 자료 가져오기",46).on_click(action(cx, |view, _| view.tab = Tab::Import)))
+                .children(entries.iter().enumerate().map(|(index, entry)| {
+                    let selected = self.load.as_ref().is_some_and(|load| load.entry["id"] == entry["id"]);
+                    let entry = entry.clone();
+                    source_button(format!("matching-load-{index}"),show(&entry["name"]).to_owned(),28 + index,selected)
+                        .on_click(action(cx, move |view, project| {
+                            view.matching.coupling.stored = None;
+                            view.matching.coupling.load = None;
+                            match Source::open(project,&entry)
+                            {
+                                Ok(source) =>
+                                {
+                                    view.matching.coupling.load = Some(source);
+                                    view.matching.notice = None;
+                                }
+                                Err(error) => view.matching.notice = Some((error.to_string(),true)),
+                            }
+                        }))
+                })));
+        }
+        let Some(load) = &self.load else
+        {
+            return panel.child(status("matching-load-empty","결합할 고정 복소 자료를 선택하십시오.".to_owned()));
+        };
+        panel.child(load.conditions())
+            .child(single_table(&load.page,&load.details["descriptor"]["parameter_kind"]))
+            .when_some(circuit, |panel, circuit| {
+                panel.child(status("matching-load-circuit",format!("회로 {} · 요구 부하 기준면 {}",show(&circuit["name"]),
+                    show(&circuit["definition"]["load_reference_plane"]))))
+                    .when(self.draft.is_none(), |panel| panel.child(
+                        control("matching-begin-coupling","입력 확인과 결합 검토",91).on_click(cx.listener(begin)),
+                    ))
+            })
+    }
+
+    pub(super) fn render_result(&self, library: &Value, circuit: &Value, cx: &mut Context<Workspace>) -> Div
+    {
+        if let Some(draft) = &self.draft
+        {
+            return draft.render(cx);
+        }
+        let outcomes = array(&library["datasets"]).iter().filter(|row| !circuit.is_null() && row["circuit_id"] == *circuit);
+        let mut panel = div().flex().flex_col().gap_2().child(section_title("저장된 결합 결과"));
+        panel = panel.child(div().flex().flex_wrap().gap_2().children(outcomes.enumerate().map(|(index,entry)| {
+            let selected = self.stored.as_ref().is_some_and(|stored| stored.result.entry["id"] == entry["id"]);
+            let entry = entry.clone();
+            source_button(format!("matching-result-{index}"),show(&entry["name"]).to_owned(),28+index,selected)
+                .on_click(action(cx, move |view,project| {
+                    view.matching.open(project);
+                    open_stored(&mut view.matching,project,&entry);
+                }))
+        })));
+        if let Some(stored) = &self.stored
+        {
+            return panel.child(stored.render(cx));
+        }
+        panel.child(status("matching-result-empty","저장된 결합 결과를 고르거나 입력 데이터에서 새 결합을 검토하십시오.".to_owned()))
+    }
+}
+
+impl Source
+{
+    fn open(project: &Project, entry: &Value) -> Result<Self>
+    {
+        let selection = json!({"kind":"network","dataset_id":entry["id"],"revision_id":project.head(),"snapshot_id":null});
+        let details = project.describe_result(&selection)?;
+        let page = samples(project,&details,0,PAGE_SIZE)?;
+        Ok(Self {details,entry:entry.clone(),page})
+    }
+
+    fn conditions(&self) -> Div
+    {
+        let descriptor = &self.details["descriptor"];
+        let ports = array(&descriptor["port_ids"]).len();
+        let count = number(&descriptor["sample_count"]);
+        let start = hz(&descriptor["frequency_min_hz"]);
+        let stop = hz(&descriptor["frequency_max_hz"]);
+        let interval = format!("{} · {ports}포트 · {count}개 · {start}–{stop}",show(&descriptor["parameter_kind"]));
+        let reference = impedance(&descriptor["z0_ohm"][0]);
+        let basis = if descriptor["z0_frequency_dependent"] == true { "첫 주파수 Z0" } else { "Z0" };
+        let plane = show(&descriptor["reference_planes"][0]);
+        let port = show(&descriptor["port_names"][0]);
+        div().flex().flex_col().gap_1()
+            .child(status("matching-load-name",show(&self.entry["name"]).to_owned()))
+            .child(status("matching-load-axis",interval))
+            .child(status("matching-load-basis",format!("포트 {port} · {basis} {reference} · 기준면 {plane}")))
+            .child(status("matching-load-wave",format!("파 정의 {} · 시간 규약 {} · 모드 {} · 전류 방향 {}",
+                show(&descriptor["wave_definition"]),show(&descriptor["phasor_convention"]),show(&descriptor["port_modes"][0]),
+                show(&descriptor["current_orientation"][0]))))
+            .child(status("matching-load-digest",format!("고정 복소 자료 SHA-256 {}",show(&self.details["pin"]["dataset_sha256"]))))
+            .child(status("matching-load-frequency-policy","원래 주파수와 순서 사용".to_owned()))
+    }
+}
+
+impl Draft
+{
+    fn input(&self, cx: &App) -> Result<Value>
+    {
+        Ok(json!({"expected_revision":self.revision,"operation":"circuit_apply",
+            "parameters":{"name":self.name.value(cx)?,"dataset_id":self.load["source"]["dataset_id"],"circuit_id":self.circuit["id"]}}))
+    }
+
+    fn render(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let verified = self.review.as_ref().filter(|review| review.candidate["can_apply"] == true);
+        div().flex().flex_col().gap_2().child(section_title("고정 부하 결합 검토"))
+            .child(status("matching-coupling-selection",format!("부하 {} · 회로 {}",show(&self.load["label"]),show(&self.circuit["name"]))))
+            .child(self.name.render())
+            .child(div().flex().flex_wrap().gap_2()
+                .child(control("matching-check-coupling","결합 후보 계산",81).track_focus(&self.check.focus)
+                    .anchor_scroll(Some(self.check.anchor.clone())).on_click(cx.listener(review)))
+                .when(verified.is_some(), |bar| bar.child(control("matching-apply-coupling","검토한 결합 적용",82)
+                    .track_focus(&self.publish.focus).anchor_scroll(Some(self.publish.anchor.clone())).on_click(cx.listener(publish))))
+                .child(control("matching-cancel-coupling","결합 검토 취소",83).on_click(action_with_focus(cx, |view, _| {
+                    view.matching.coupling.draft = None;
+                    view.matching.notice = None;
+                    view.matching.page = Page::Load;
+                    Some(view.matching.load_focus.clone())
+                }))))
+            .when_some(verified, |panel, review| {
+                let candidate = &review.candidate;
+                let basis = &candidate["matching_conditions"];
+                let load_page = if candidate["load_page"].is_null() { &self.page } else { &candidate["load_page"] };
+                panel.child(conditions(basis)).child(curves(load_page,&candidate["page"]))
+                    .child(result_table(load_page,&candidate["page"],&candidate["diagnostics"],"부하 S11"))
+            })
+    }
+}
+
+impl Stored
+{
+    fn render(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let count = number(&self.result.page["total"]);
+        let offset = number(&self.result.page["offset"]);
+        let next = self.result.page["next_offset"].as_u64();
+        let s_parameters = self.load.details["descriptor"]["parameter_kind"] == "S";
+        let page = if s_parameters {"부하 S11"} else {"원래 부하 Z (Ω)"};
+        let detail = format!("파생 자료 {} · 원본 부하 {}",show(&self.result.entry["name"]),show(&self.load.entry["name"]));
+        let source = &self.result.details;
+        div().flex().flex_col().gap_2()
+            .child(status("matching-result-source",detail))
+            .child(status("matching-result-digest",format!("파생 복소 자료 SHA-256 {}",show(&source["pin"]["dataset_sha256"]))))
+            .child(status("matching-result-planes",format!("부하 기준면 {} · 회로 입력 기준면 {}",
+                show(&self.load.details["descriptor"]["reference_planes"][0]),show(&source["descriptor"]["reference_planes"][0]))))
+            .when(s_parameters, |panel| panel.child(curves(&self.load.page,&self.result.page)))
+            .child(result_table(&self.load.page,&self.result.page,&self.diagnostics["diagnostics"],page))
+            .child(status("matching-result-page",format!("{}–{} / {count}개",offset + 1, offset + array(&self.result.page["samples"]).len())))
+            .child(div().flex().gap_2()
+                .when(offset > 0, |bar| bar.child(control("matching-result-prev","이전 결합 표본",84)
+                    .on_click(action(cx, move |view, project| page_at(&mut view.matching,project,offset.saturating_sub(PAGE_SIZE))))))
+                .when_some(next, |bar, next| bar.child(control("matching-result-next","다음 결합 표본",85)
+                    .on_click(action(cx, move |view, project| page_at(&mut view.matching,project,next as usize))))))
+    }
+}
+
+fn begin(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let scroll = workspace.scroll.clone();
+    let next = workspace.update_results(|view, project| {
+        let matching = &mut view.matching;
+        let load = matching.coupling.load.as_ref()?;
+        let circuit = matching.selected()?.clone();
+        let entry = Input::new("matching-coupling-name","새 결합 결과 이름",String::new(),80,&scroll,window,cx);
+        let handle = entry.handle(cx);
+        reveal_focus(handle.clone(),entry.anchor.clone(),window,cx);
+        let draft = Draft {load:load.details.clone(),page:load.page.clone(),circuit,revision:project.head(),command:Uuid::new_v4(),
+            name:entry,check:AnchoredControl::new(81,&scroll,window,cx),publish:AnchoredControl::new(82,&scroll,window,cx),review:None};
+        matching.coupling.draft = Some(draft);
+        matching.notice = None;
+        matching.page = Page::Result;
+        Some(handle)
+    }).flatten();
+    focus(next,window,cx);
+}
+
+fn review(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let next = workspace.update_results(|view, project| {
+        let matching = &mut view.matching;
+        let draft = matching.coupling.draft.as_mut()?;
+        draft.review = None;
+        matching.notice = None;
+        let outcome = draft.input(cx).and_then(|input| {
+            let current = project.describe_result(&draft.load["source"])?;
+            if current["pin"] != draft.load["pin"]
+            {
+                return Err(Error::Integrity("검토할 부하의 고정 원본이 바뀌었습니다."));
+            }
+            let candidate = project.preview_network_edit(&input)?;
+            if candidate["can_apply"] != true
+            {
+                matching.notice = Some((format!("{} {}",show(&candidate["issues"][0]["code"]),
+                    show(&candidate["issues"][0]["message"])),true));
+                return Ok(None);
+            }
+            if candidate["load_page"].is_null()
+            {
+                draft.page = samples(project,&draft.load,0,201)?;
+            }
+            draft.review = Some(Review {input, candidate});
+            Ok(Some(draft.publish.focus.clone()))
+        });
+        match outcome
+        {
+            Ok(Some(handle)) =>
+            {
+                reveal_focus(handle.clone(),draft.publish.anchor.clone(),window,cx);
+                Some(handle)
+            }
+            Ok(None) => None,
+            Err(error) =>
+            {
+                matching.notice = Some((error.to_string(),true));
+                None
+            }
+        }
+    }).flatten();
+    focus(next,window,cx);
+}
+
+fn publish(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let next = workspace.edit_results(|view, project| {
+        let matching = &mut view.matching;
+        let draft = matching.coupling.draft.as_mut()?;
+        let original = draft.review.take()?;
+        let result = draft.input(cx).and_then(|input| {
+            if input != original.input
+            {
+                return Err(Error::Conflict("검토 후 결합 입력이 바뀌었습니다. 다시 검토하십시오."));
+            }
+            let digest = original.candidate["review_hash"].as_str().ok_or(Error::Conflict("적용할 결합 검토 해시가 없습니다."))?;
+            project.apply_circuit_application_review(&input,digest,draft.command)
+        });
+        match result
+        {
+            Ok(source) =>
+            {
+                matching.coupling.draft = None;
+                matching.open(project);
+                let entry = array(&matching.library["datasets"]).iter().find(|entry| entry["id"] == source["dataset_id"]).cloned();
+                if let Some(entry) = entry
+                {
+                    open_stored(matching,project,&entry);
+                }
+                if matching.notice.is_none()
+                {
+                    matching.notice = Some(("검토한 결합을 파생 복소 자료로 적용했습니다.".to_owned(),false));
+                }
+                Some(matching.result_focus.clone())
+            }
+            Err(error) =>
+            {
+                matching.notice = Some((error.to_string(),true));
+                let handle = draft.check.focus.clone();
+                reveal_focus(handle.clone(),draft.check.anchor.clone(),window,cx);
+                Some(handle)
+            }
+        }
+    }).flatten();
+    if workspace.update_results(|view,_| !view.matching.coupling.has_draft()) == Some(true)
+    {
+        workspace.scroll.set_offset(Default::default());
+    }
+    focus(next,window,cx);
+}
+
+fn open_stored(matching: &mut super::MatchingView, project: &Project, entry: &Value)
+{
+    matching.coupling.stored = None;
+    matching.notice = None;
+    let value = (|| {
+        let result = Source::open(project,entry)?;
+        let original = array(&matching.library["datasets"]).iter().find(|source| source["id"] == entry["inputs"][0])
+            .ok_or(Error::Integrity("결합 결과의 원래 부하 참조가 없습니다."))?;
+        let load = Source::open(project,original)?;
+        let rows = diagnostics(project,&result,0)?;
+        Ok::<_, Error>(Stored {result, load, diagnostics:rows})
+    })();
+    match value
+    {
+        Ok(stored) => matching.coupling.stored = Some(stored),
+        Err(error) => matching.notice = Some((error.to_string(),true)),
+    }
+}
+
+fn page_at(matching: &mut super::MatchingView, project: &Project, offset: usize)
+{
+    let Some(stored) = matching.coupling.stored.as_mut() else
+    {
+        return;
+    };
+    let value = (|| {
+        let load = samples(project,&stored.load.details,offset,PAGE_SIZE)?;
+        let result = samples(project,&stored.result.details,offset,PAGE_SIZE)?;
+        Ok::<_, Error>((load,result,diagnostics(project,&stored.result,offset)?))
+    })();
+    match value
+    {
+        Ok((load,result,diagnostics)) =>
+        {
+            stored.load.page = load;
+            stored.result.page = result;
+            stored.diagnostics = diagnostics;
+            matching.notice = None;
+        }
+        Err(error) => matching.notice = Some((error.to_string(),true)),
+    }
+}
+
+fn samples(project: &Project, details: &Value, offset: usize, limit: usize) -> Result<Value>
+{
+    let mut response = project.read_pinned_result(&details["source"],&details["pin"],PinnedResultQuery::Page {
+        channel:[0,0],offset,limit,
+    })?;
+    Ok(response["page"].take())
+}
+
+fn diagnostics(project: &Project, result: &Source, offset: usize) -> Result<Value>
+{
+    project.read_pinned_network_diagnostics(&result.details["source"],&result.details["pin"],&result.entry["dataset"],
+        &json!({"offset":offset,"limit":PAGE_SIZE}))
+}
+
+fn conditions(basis: &Value) -> gpui::Stateful<Div>
+{
+    status("matching-preview-planes",format!("단위 입사 전력 · 부하 기준면 {} · 회로 입력 기준면 {}",
+        show(&basis["load_reference_plane"]),show(&basis["input_reference_plane"])))
+}
+
+fn curves(load: &Value, result: &Value) -> Div
+{
+    let points = array(&load["samples"]).iter().zip(array(&result["samples"])).filter_map(|(before,after)| {
+        let frequency = before["frequency_hz"].as_f64()?;
+        (before["frequency_hz"] == after["frequency_hz"]).then(|| ComparisonPoint {frequency_hz:frequency,
+            magnitude:[before["magnitude_db"].as_f64(),after["magnitude_db"].as_f64()]})
+    }).collect::<Vec<_>>();
+    comparison_plot_named(&points,"dB",["부하 S11","결합 S11"])
+}
+
+fn single_table(page: &Value, kind: &Value) -> gpui::Stateful<Div>
+{
+    let unit = match kind.as_str()
+    {
+        Some("Z") => "복소 Z (Ω)",
+        Some("Y") => "복소 Y (S)",
+        _ => "복소 S11",
+    };
+    let rows = array(&page["samples"]).iter().enumerate().map(|(i,row)| {
+        (format!("matching-load-sample-{i}"),vec![hz(&row["frequency_hz"]),ri(row),impedance(&row["z0_ohm"][0]),sample_state(&row["status"]).to_owned()])
+    }).collect();
+    table_with_spans("matching-load-samples","고정 부하의 기록 복소 표본",&["주파수",unit,"표본 Z0","상태"],&[2,5,2,2],rows)
+}
+
+fn result_table(load: &Value, result: &Value, diagnostic: &Value, original: &'static str) -> gpui::Stateful<Div>
+{
+    let diagnostics = array(diagnostic);
+    let rows = array(&load["samples"]).iter().zip(array(&result["samples"])).take(PAGE_SIZE).enumerate().map(|(i,(before,after))| {
+        let diagnostic = diagnostics.get(i).and_then(|row| (row["frequency_hz"] == after["frequency_hz"]).then_some(row));
+        let budget = diagnostic.map_or(&Value::Null, |row| &row["power_budget"]);
+        (format!("matching-coupled-sample-{i}"),vec![hz(&after["frequency_hz"]),ri(before),ri(after),
+            sample_state(&after["status"]).to_owned(),percent(&budget["after_load_fraction"]),percent(&budget["after_reflected_fraction"]),
+            percent(&budget["ideal_circuit_loss_fraction"])])
+    }).collect();
+    table_with_spans("matching-coupled-samples","원래 복소값과 결합 복소값·단위 입사 전력",
+        &["주파수",original,"결합 S11","상태","부하 수용","반사","회로 소산"],&[2,5,5,2,2,2,2],rows)
+}
+
+fn number(value: &Value) -> usize
+{
+    value.as_u64().and_then(|value| usize::try_from(value).ok()).unwrap_or(0)
+}
+
+fn hz(value: &Value) -> String
+{
+    value.as_f64().map_or_else(|| "미정".to_owned(), |frequency| {
+        if frequency >= 1e9 { format!("{} GHz", frequency/1e9) } else { format!("{frequency} Hz") }
+    })
+}
+
+fn ri(row: &Value) -> String
+{
+    match (row["real"].as_f64(),row["imag"].as_f64())
+    {
+        (Some(real),Some(imaginary)) => format!("{} {:+.6e}j",scalar(real),imaginary),
+        _ => "미기록".to_owned(),
+    }
+}
+
+fn percent(value: &Value) -> String
+{
+    value.as_f64().map_or_else(|| "미평가".to_owned(), |ratio| format!("{:.6}%",100.0*ratio))
+}
