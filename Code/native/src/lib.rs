@@ -5,6 +5,7 @@ mod history;
 mod inspection;
 mod mesh;
 mod project;
+mod protocol;
 mod translate;
 
 pub use canonical::{canonical_bytes, canonical_hash};
@@ -12,6 +13,7 @@ pub use history::{HistoryRequest, HistoryStatus};
 pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};
 pub use mesh::{CadBody, CadMesh};
 pub use project::{Project, Revision};
+pub use protocol::{Session, Transport};
 pub use translate::{MoveReceipt, MoveRequest};
 
 /// @brief 네이티브 코어에서 발생한 오류와 공개 계약에 대응하는 분류다.
@@ -32,6 +34,8 @@ pub enum Error
     Unsupported(&'static str),
     #[error("E_IDEMPOTENCY_CONFLICT {0}")]
     IdempotencyConflict(&'static str),
+    #[error("E_IDEMPOTENCY_EXPIRED {0}")]
+    IdempotencyExpired(&'static str),
     #[error("E_HASH {0}")]
     Integrity(&'static str),
     #[error("E_IO {0}")]

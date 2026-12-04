@@ -1,0 +1,558 @@
+//! @brief 동일한 프로젝트 코어를 쓰는 JSON-RPC 및 MCP 접속이다.
+
+use crate::history::Direction;
+use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS};
+use crate::{Error, Project, canonical_bytes, canonical_hash};
+use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde_json::{Map, Value, json};
+use std::fmt;
+use std::io::{self, BufRead, Read, Write};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+const VERSION: &str = "rfad.api/2.0";
+const MAX_FRAME: usize = 1024 * 1024;
+const MAX_STRING: usize = 8192;
+const MAX_BATCH: usize = 16;
+const MAX_DEPTH: usize = 64;
+const SUPPORTED: &[(&str, &str)] = &[
+    ("canvas.apply", "rfad.canvas/0.1"),
+    ("project.redo", "rfad.editor/0.1"),
+    ("project.undo", "rfad.editor/0.1"),
+];
+
+/// @brief 표준 입출력 연결의 공개 메시지 종류다.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Transport
+{
+    JsonRpc,
+    Mcp,
+}
+
+/// @brief 프로젝트 기록자와 연결별 MCP 초기화 상태를 관리한다.
+pub struct Session
+{
+    project: Project,
+    transport: Transport,
+    negotiated: bool,
+    initialized: bool,
+}
+
+impl Session
+{
+    /// @brief 이미 연 프로젝트에 접속한다.
+    pub fn new(project: Project, transport: Transport) -> Self
+    {
+        Self { project, transport, negotiated: false, initialized: false }
+    }
+
+    /// @brief 크기를 제한한 UTF-8 NDJSON을 읽고 응답만 표준 출력으로 보낸다.
+    pub fn serve(&mut self, mut source: impl BufRead, mut sink: impl Write) -> io::Result<bool>
+    {
+        loop
+        {
+            let mut frame = Vec::new();
+            if (&mut source).take(MAX_FRAME as u64 + 2).read_until(b'\n', &mut frame)? == 0
+            {
+                return Ok(true);
+            }
+            if frame.ends_with(b"\n")
+            {
+                frame.pop();
+                if frame.ends_with(b"\r")
+                {
+                    frame.pop();
+                }
+            }
+            let oversized = frame.len() > MAX_FRAME;
+            if let Some(response) = self.frame(&frame, OffsetDateTime::now_utc().unix_timestamp())
+            {
+                let mut encoded = serde_json::to_vec(&response)?;
+                if encoded.len() > MAX_FRAME
+                {
+                    encoded = serde_json::to_vec(&fault(Value::Null, 1002, "Response frame limit exceeded", Some("E_RESOURCE")))?;
+                }
+                sink.write_all(&encoded)?;
+                sink.write_all(b"\n")?;
+                sink.flush()?;
+            }
+            if oversized
+            {
+                return Ok(false);
+            }
+        }
+    }
+
+    fn frame(&mut self, raw: &[u8], now: i64) -> Option<Value>
+    {
+        if raw.len() > MAX_FRAME
+        {
+            return Some(fault(Value::Null, 1002, "Frame limit exceeded", Some("E_RESOURCE")));
+        }
+        let Ok(WireValue(message)) = serde_json::from_slice::<WireValue>(raw) else
+        {
+            return Some(fault(Value::Null, -32700, "Parse error", None));
+        };
+        if !bounded(&message, 0)
+        {
+            return Some(fault(Value::Null, 1003, "Input limits or numeric rules violated", Some("E_SCHEMA")));
+        }
+        if self.transport == Transport::JsonRpc
+        {
+            if let Some(batch) = message.as_array()
+            {
+                if batch.is_empty()
+                {
+                    return Some(fault(Value::Null, -32600, "Invalid Request", None));
+                }
+                if batch.len() > MAX_BATCH
+                {
+                    return Some(fault(Value::Null, 1002, "Batch limit exceeded", Some("E_RESOURCE")));
+                }
+                if batch.iter().any(|call| call["method"].as_str().is_some_and(is_mutation))
+                {
+                    return Some(fault(Value::Null, 1008, "Mutating batch is not supported", Some("E_UNSUPPORTED")));
+                }
+                let responses: Vec<_> = batch.iter().filter_map(|call| self.dispatch(call, now)).collect();
+                return (!responses.is_empty()).then_some(Value::Array(responses));
+            }
+        }
+        self.dispatch(&message, now)
+    }
+
+    fn dispatch(&mut self, request: &Value, now: i64) -> Option<Value>
+    {
+        let id = request["id"].clone();
+        let method = request["method"].as_str();
+        if request["jsonrpc"] != "2.0" || method.is_none()
+            || !(id.is_null() || id.is_string() || id.is_number())
+        {
+            return Some(fault(Value::Null, -32600, "Invalid Request", None));
+        }
+        let method = method.expect("요청 메서드를 검사했습니다.");
+        if request.get("id").is_none()
+        {
+            if self.transport == Transport::Mcp && self.negotiated && method == "notifications/initialized"
+            {
+                self.initialized = true;
+            }
+            return None;
+        }
+        let fallback = json!({});
+        let params = request.get("params").unwrap_or(&fallback);
+        if self.transport == Transport::Mcp
+        {
+            return Some(self.mcp(id, method, params, now));
+        }
+        Some(self.rpc(id, method, params, now))
+    }
+
+    fn rpc(&mut self, id: Value, method: &str, params: &Value, now: i64) -> Value
+    {
+        if method == "capabilities.get"
+        {
+            if !fields(params, &["contract_version", "context", "input"])
+                || !empty(&params["context"]) || !empty(&params["input"])
+            {
+                return fault(id, -32602, "Expected contract_version, context and input", None);
+            }
+            if params["contract_version"] != VERSION
+            {
+                return fault(id, 1001, "Unsupported contract version", Some("E_VERSION"));
+            }
+            return match self.capabilities(now)
+            {
+                Ok(result) => success(id, result),
+                Err(error) => domain_fault(id, error),
+            };
+        }
+        if !is_mutation(method)
+        {
+            return fault(id, -32601, "Method not found", None);
+        }
+        match self.edit(method, params, now)
+        {
+            Ok(result) => success(id, result),
+            Err(error) => domain_fault(id, error),
+        }
+    }
+
+    fn capabilities(&mut self, now: i64) -> crate::Result<Value>
+    {
+        let epoch = self.project.issue_epoch(now)?;
+        let mut methods = Map::from_iter([("capabilities.get".to_owned(), json!({
+            "status": "implemented", "api_id": "API-001",
+        }))]);
+        for (name, profile) in SUPPORTED
+        {
+            methods.insert((*name).to_owned(), json!({"status": "implemented", "extension_profile": profile}));
+        }
+        Ok(json!({
+            "contract_version": VERSION, "service_version": env!("CARGO_PKG_VERSION"),
+            "profile": "rfad.native-projects/0.1", "project_id": self.project.id(),
+            "runtime": {"os": std::env::consts::OS, "core": "rust"},
+            "methods": methods, "tested_envelopes": [],
+            "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
+            "project_profile": {"canvas_operations": ["translate"], "scope": "one open project"},
+            "idempotency_policy": {
+                "status": "implemented", "mutations_enabled": true, "request_key_epoch": epoch.id,
+                "epoch_expires_at": epoch.expires_at, "receipt_retention_seconds": RETENTION_SECONDS,
+                "authority": "workspace_journal", "max_receipts": MAX_RECEIPTS
+            },
+            "transport": {
+                "framing": "ndjson", "encoding": "utf-8", "max_frame_bytes": MAX_FRAME,
+                "max_batch_items": MAX_BATCH, "max_string_bytes": MAX_STRING, "max_depth": MAX_DEPTH,
+                "stdout": "protocol_only", "bulk_artifacts": false,
+            },
+        }))
+    }
+
+    fn edit(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        if !fields(params, &["contract_version", "context", "input", "request_key", "request_key_epoch"])
+        {
+            return Err(Error::Schema("공개 변경 요청에 필수 필드가 필요합니다."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 공개 API 버전입니다."));
+        }
+        let key = params["request_key"].as_str()
+            .filter(|key| (1..=128).contains(&key.chars().count()) && key.chars().all(|c| c >= ' '))
+            .ok_or(Error::Schema("요청 키는 1~128자여야 합니다."))?;
+        let context = &params["context"];
+        let data = &params["input"];
+        if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project.id()
+        {
+            return Err(Error::Schema("이 연결에서 연 프로젝트 ID가 필요합니다."));
+        }
+        let edit = match method
+        {
+            "canvas.apply" =>
+            {
+                if !fields(data, &["expected_revision", "command_id", "operation", "values"])
+                {
+                    return Err(Error::Schema("2D 편집의 입력 필드가 올바르지 않습니다."));
+                }
+                if data["operation"] != "translate"
+                {
+                    return Err(Error::Unsupported("선형 도체의 평행 이동을 지원합니다."));
+                }
+                let values = &data["values"];
+                if !fields(values, &["id", "dx_mm", "dy_mm"])
+                {
+                    return Err(Error::Schema("평행 이동에 대상과 mm 이동량이 필요합니다."));
+                }
+                PublicEdit::Move {
+                    geometry_id: identity(&values["id"])?,
+                    dx_mm: length(&values["dx_mm"])?,
+                    dy_mm: length(&values["dy_mm"])?,
+                }
+            }
+            _ =>
+            {
+                if !fields(data, &["expected_revision", "command_id"])
+                {
+                    return Err(Error::Schema("이력 편집의 입력 필드가 올바르지 않습니다."));
+                }
+                let direction = if method == "project.undo" { Direction::Undo } else { Direction::Redo };
+                PublicEdit::History(direction)
+            }
+        };
+        let (receipt, history) = self.project.public_edit(PublicRequest {
+            epoch: identity(&params["request_key_epoch"])?,
+            key: key.to_owned(),
+            digest: canonical_hash(&json!({"method": method, "context": context, "input": data}))?,
+            command: identity(&data["command_id"])?,
+            expected: identity(&data["expected_revision"])?,
+            edit,
+        }, now)?;
+        Ok(json!({
+            "project_id": receipt.project_id, "new_revision": receipt.new_revision,
+            "revision_hash": receipt.revision_hash, "changed_ids": receipt.changed_ids,
+            "invalidation_set": ["revision", "geometry", "physics", "network", "metrics", "assessment", "exports"],
+            "history": history,
+        }))
+    }
+
+    fn mcp(&mut self, id: Value, method: &str, params: &Value, now: i64) -> Value
+    {
+        if !params.is_object() || params.get("_meta").is_some_and(|value| !value.is_object())
+        {
+            return fault(id, -32602, "params must be an object", None);
+        }
+        let result = match method
+        {
+            "initialize" =>
+            {
+                if !params["protocolVersion"].is_string()
+                {
+                    return fault(id, -32602, "protocolVersion required", None);
+                }
+                self.negotiated = true;
+                json!({
+                    "protocolVersion": "2025-11-25", "capabilities": {"tools": {"listChanged": false}},
+                    "serverInfo": {"name": "tracewave-studio", "version": env!("CARGO_PKG_VERSION")},
+                })
+            }
+            "ping" => json!({}),
+            _ if !self.initialized => return fault(id, -32000, "Session not initialized", None),
+            "tools/list" =>
+            {
+                if !keys_allowed(params, &["_meta"])
+                {
+                    return fault(id, -32602, "No cursor is required", None);
+                }
+                let names = ["capabilities.get", "canvas.apply", "project.redo", "project.undo"];
+                json!({"tools": names.into_iter().map(tool).collect::<Vec<_>>()})
+            }
+            "tools/call" =>
+            {
+                let Some(name) = params["name"].as_str() else
+                {
+                    return fault(id, -32602, "Unknown tool", None);
+                };
+                if !keys_allowed(params, &["name", "arguments", "_meta"]) || (name != "capabilities.get" && !is_mutation(name))
+                {
+                    return fault(id, -32602, "Unknown tool", None);
+                }
+                let arguments = &params["arguments"];
+                if !keys_allowed(arguments, &["context", "input", "request_key", "request_key_epoch"])
+                {
+                    return fault(id, -32602, "Invalid tool arguments", None);
+                }
+                let mut envelope = arguments.clone();
+                envelope["contract_version"] = json!(VERSION);
+                let call = self.rpc(id.clone(), name, &envelope, now);
+                let is_error = call.get("error").is_some();
+                let content = if is_error { &call["error"] } else { &call["result"] };
+                json!({"content":[{"type":"text","text":content.to_string()}],"structuredContent":content,"isError":is_error})
+            }
+            _ => return fault(id, -32601, "Method not found", None),
+        };
+        success(id, result)
+    }
+}
+
+fn tool(name: &str) -> Value
+{
+    let mutation = is_mutation(name);
+    json!({
+        "name": name, "description": format!("TraceWave 공개 API {name}."),
+        "inputSchema": {
+            "type":"object", "properties": {"context":{"type":"object"},"input":{"type":"object"},
+                "request_key":{"type":"string"},"request_key_epoch":{"type":"string"}},
+            "required":["context","input"],"additionalProperties":false,
+        },
+        "annotations": {"readOnlyHint": !mutation, "destructiveHint":mutation, "idempotentHint":!mutation, "openWorldHint":false}
+    })
+}
+
+fn is_mutation(name: &str) -> bool
+{
+    SUPPORTED.iter().any(|(method, _)| *method == name)
+}
+
+fn keys_allowed(value: &Value, keys: &[&str]) -> bool
+{
+    value.as_object().is_some_and(|object| object.keys().all(|key| keys.contains(&key.as_str())))
+}
+
+fn fields(value: &Value, keys: &[&str]) -> bool
+{
+    keys_allowed(value, keys) && value.as_object().is_some_and(|object| object.len() == keys.len())
+}
+
+fn empty(value: &Value) -> bool
+{
+    value.as_object().is_some_and(Map::is_empty)
+}
+
+fn identity(value: &Value) -> crate::Result<Uuid>
+{
+    let id = value.as_str().and_then(|value| value.parse::<Uuid>().ok())
+        .ok_or(Error::Schema("정규 UUID가 필요합니다."))?;
+    if value.as_str() != Some(&id.to_string())
+    {
+        return Err(Error::Schema("정규 UUID가 필요합니다."));
+    }
+    Ok(id)
+}
+
+fn length(value: &Value) -> crate::Result<f64>
+{
+    value.as_f64().filter(|value| value.is_finite()).ok_or(Error::Unit("유한한 mm 값이 필요합니다."))
+}
+
+fn success(id: Value, result: Value) -> Value
+{
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn fault(id: Value, code: i32, message: &str, domain: Option<&str>) -> Value
+{
+    let mut error = json!({"code": code, "message": message});
+    if let Some(domain) = domain
+    {
+        error["data"] = json!({"domain_code": domain, "diagnostics": []});
+    }
+    json!({"jsonrpc": "2.0", "id": id, "error": error})
+}
+
+fn domain_fault(id: Value, error: Error) -> Value
+{
+    let (code, symbol) = match error
+    {
+        Error::Version(_) => (1001, "E_VERSION"),
+        Error::Resource(_) => (1002, "E_RESOURCE"),
+        Error::Schema(_) | Error::Json(_) => (1003, "E_SCHEMA"),
+        Error::Conflict(_) | Error::IdempotencyConflict(_) => (1004, "E_CONFLICT"),
+        Error::IdempotencyExpired(_) => (1005, "E_IDEMPOTENCY_EXPIRED"),
+        Error::Io(_) => (1006, "E_DISK"),
+        Error::Integrity(_) => (1007, "E_HASH"),
+        Error::Unsupported(_) => (1008, "E_UNSUPPORTED"),
+        Error::Unit(_) => (1009, "E_UNIT"),
+    };
+    let text = error.to_string();
+    let message = text.split_once(' ').map_or(text.as_str(), |(_, detail)| detail);
+    let mut frame = fault(id, code, message, Some(symbol));
+    frame["error"]["data"]["diagnostics"] = json!([{
+        "code": symbol, "severity": "blocking", "message_ko": message, "entity_ids": [],
+        "field_paths": [], "details": {}, "suggested_actions": ["현재 상태와 오류 원인을 확인한 후 다시 요청하십시오."],
+        "recoverable": !matches!(code, 1001 | 1007),
+    }]);
+    frame
+}
+
+fn bounded(value: &Value, depth: usize) -> bool
+{
+    if depth > MAX_DEPTH
+    {
+        return false;
+    }
+    match value
+    {
+        Value::String(value) => value.len() <= MAX_STRING,
+        Value::Array(values) => values.iter().all(|value| bounded(value, depth + 1)),
+        Value::Object(values) => values.iter().all(|(key, value)| {
+            key.len() <= MAX_STRING && bounded(value, depth + 1)
+        }),
+        Value::Number(_) => canonical_bytes(value).is_ok(),
+        _ => true,
+    }
+}
+
+struct WireValue(Value);
+
+impl<'de> Deserialize<'de> for WireValue
+{
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error>
+    {
+        deserializer.deserialize_any(WireVisitor).map(Self)
+    }
+}
+
+struct WireVisitor;
+
+impl<'de> Visitor<'de> for WireVisitor
+{
+    type Value = Value;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result
+    {
+        formatter.write_str("중복 키가 없는 JSON")
+    }
+
+    fn visit_bool<E: de::Error>(self, value: bool) -> Result<Value, E>
+    {
+        Ok(value.into())
+    }
+
+    fn visit_i64<E: de::Error>(self, value: i64) -> Result<Value, E>
+    {
+        Ok(value.into())
+    }
+
+    fn visit_u64<E: de::Error>(self, value: u64) -> Result<Value, E>
+    {
+        Ok(value.into())
+    }
+
+    fn visit_f64<E: de::Error>(self, value: f64) -> Result<Value, E>
+    {
+        serde_json::Number::from_f64(value).map(Value::Number)
+            .ok_or_else(|| E::custom("유한한 JSON 숫자가 필요합니다."))
+    }
+
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<Value, E>
+    {
+        Ok(value.into())
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Value, E>
+    {
+        Ok(Value::Null)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Value, A::Error>
+    {
+        let mut values = Vec::new();
+        while let Some(WireValue(value)) = sequence.next_element()?
+        {
+            values.push(value);
+        }
+        Ok(Value::Array(values))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut object: A) -> Result<Value, A::Error>
+    {
+        let mut values = Map::new();
+        while let Some((key, WireValue(value))) = object.next_entry::<String, WireValue>()?
+        {
+            if values.insert(key, value).is_some()
+            {
+                return Err(de::Error::custom("중복 JSON 객체 키입니다."));
+            }
+        }
+        Ok(Value::Object(values))
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn public_receipt_expires_after_the_original_acceptance()
+    {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("요청 만료");
+        let document = serde_json::from_slice(include_bytes!("../tests/fixtures/initial.json")).unwrap();
+        let project = Project::create(&path, &document).unwrap();
+        let project_id = project.id();
+        let expected_revision = project.head();
+        let mut session = Session::new(project, Transport::JsonRpc);
+        let epoch = session.project.issue_epoch(100).unwrap();
+        let request = json!({"jsonrpc":"2.0","id":"한글","method":"canvas.apply","params":{
+            "contract_version":VERSION,"context":{"project_id":project_id},
+            "input":{"expected_revision":expected_revision,"command_id":Uuid::new_v4(),
+                "operation":"translate","values":{"id":Uuid::from_u128(3),"dx_mm":1,"dy_mm":0}},
+            "request_key":"비교 접수 키","request_key_epoch":epoch.id,
+        }});
+        let raw = canonical_bytes(&request).unwrap();
+        let accepted_at = 200;
+        let applied = session.frame(&raw, accepted_at).unwrap();
+        assert!(applied.get("result").is_some(), "{applied}");
+        let later = 100 + RETENTION_SECONDS;
+        let new_epoch = session.project.issue_epoch(later).unwrap();
+        assert_ne!(new_epoch.id, epoch.id);
+        assert_eq!(session.frame(&raw, later).unwrap(), applied);
+        let expired = session.frame(&raw, accepted_at + RETENTION_SECONDS).unwrap();
+        assert_eq!(expired["error"]["data"]["domain_code"], "E_IDEMPOTENCY_EXPIRED");
+        assert_eq!(session.project.head().to_string(), applied["result"]["new_revision"].as_str().unwrap());
+        assert_eq!(session.project.history_status().undo_count, 1);
+        assert_eq!(session.frame(br#"{"method":"ping","method":"canvas.apply"}"#, later)
+            .unwrap()["error"]["code"], -32700);
+    }
+}

@@ -17,6 +17,8 @@ use uuid::Uuid;
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
 const STATE_FILE: &str = "state.json";
 const STATE_VERSION: &str = "tracewave.native-project/0.1";
+pub(crate) const RETENTION_SECONDS: i64 = 7 * 24 * 60 * 60;
+pub(crate) const MAX_RECEIPTS: usize = 2048;
 
 /// @brief 저장한 원본의 식별자, 파일 해시와 바이트 수다.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -33,6 +35,22 @@ struct ReceiptRecord
     request_hash: String,
     command_id: Uuid,
     receipt: MoveReceipt,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public: Option<PublicRecord>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct PublicRecord
+{
+    expires_at: i64,
+    history: HistoryStatus,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub(crate) struct RequestEpoch
+{
+    pub id: Uuid,
+    pub expires_at: i64,
 }
 
 struct PendingEdit
@@ -42,6 +60,23 @@ struct PendingEdit
     command_id: Uuid,
     revision_id: Uuid,
     geometry_id: Uuid,
+    public_expires_at: Option<i64>,
+}
+
+pub(crate) enum PublicEdit
+{
+    Move { geometry_id: Uuid, dx_mm: f64, dy_mm: f64 },
+    History(Direction),
+}
+
+pub(crate) struct PublicRequest
+{
+    pub epoch: Uuid,
+    pub key: String,
+    pub digest: String,
+    pub command: Uuid,
+    pub expected: Uuid,
+    pub edit: PublicEdit,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -56,6 +91,8 @@ struct State
     receipts: BTreeMap<Uuid, ReceiptRecord>,
     #[serde(default)]
     history: Option<History>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    epoch: Option<RequestEpoch>,
 }
 
 /// @brief 폴더의 잠금을 보유하는 동안 프로젝트를 편집할 수 있다.
@@ -92,6 +129,7 @@ impl Project
             revisions: BTreeMap::from([(revision_id, revision)]),
             receipts: BTreeMap::new(),
             history: Some(History::default()),
+            epoch: None,
         };
         write_revision(&root, revision_id, &raw)?;
         write_state(&root, &state)?;
@@ -187,6 +225,11 @@ impl Project
     {
         request.offsets_m()?;
         let request_hash = canonical_hash(&serde_json::to_value(request)?)?;
+        self.move_with_receipt(request, request_hash, None)
+    }
+
+    fn move_with_receipt(&mut self, request: &MoveRequest, request_hash: String, expires: Option<i64>) -> Result<MoveReceipt>
+    {
         if let Some(receipt) = self.replay_or_check(
             request.request_key, request.command_id, request.expected_revision, &request_hash,
         )?
@@ -204,6 +247,7 @@ impl Project
             command_id: request.command_id,
             revision_id: edit.after,
             geometry_id: edit.geometry_id,
+            public_expires_at: expires,
         }, history)
     }
 
@@ -248,7 +292,7 @@ impl Project
         {
             return Err(Error::Conflict("이미 사용한 명령 ID입니다."));
         }
-        if self.state.receipts.len() >= 2048
+        if self.state.receipts.len() >= MAX_RECEIPTS
         {
             return Err(Error::Resource("명령 이력 상한에 도달했습니다."));
         }
@@ -258,6 +302,11 @@ impl Project
     fn history_action(&mut self, request: &HistoryRequest, direction: Direction) -> Result<MoveReceipt>
     {
         let request_hash = canonical_hash(&serde_json::json!({"direction": direction, "request": request}))?;
+        self.history_with_receipt(request, direction, request_hash, None)
+    }
+
+    fn history_with_receipt(&mut self, request: &HistoryRequest, direction: Direction, request_hash: String, expires: Option<i64>) -> Result<MoveReceipt>
+    {
         if let Some(receipt) = self.replay_or_check(
             request.request_key, request.command_id, request.expected_revision, &request_hash,
         )?
@@ -287,6 +336,7 @@ impl Project
             command_id: request.command_id,
             revision_id: Uuid::new_v4(),
             geometry_id: edit.geometry_id,
+            public_expires_at: expires,
         }, history)
     }
 
@@ -336,6 +386,10 @@ impl Project
             changed_ids: [edit.geometry_id],
         };
         let (revision, raw) = encode_revision(id, &document)?;
+        let public = edit.public_expires_at.map(|expires_at| PublicRecord {
+            expires_at,
+            history: history.status(),
+        });
         let mut state = self.state.clone();
         state.head = id;
         state.revisions.insert(id, revision);
@@ -343,12 +397,76 @@ impl Project
             request_hash: edit.request_hash,
             command_id: edit.command_id,
             receipt: receipt.clone(),
+            public,
         });
         state.history = Some(history);
         write_revision(&self.root, id, &raw)?;
         write_state(&self.root, &state)?;
         self.state = state;
         Ok(receipt)
+    }
+
+    /// @brief 현재 발급 epoch를 반환하고 만료됐으면 새 값을 먼저 게시한다.
+    pub(crate) fn issue_epoch(&mut self, now: i64) -> Result<RequestEpoch>
+    {
+        if let Some(epoch) = self.state.epoch.filter(|epoch| epoch.expires_at > now)
+        {
+            return Ok(epoch);
+        }
+        let epoch = RequestEpoch { id: Uuid::new_v4(), expires_at: now + RETENTION_SECONDS };
+        let mut state = self.state.clone();
+        state.epoch = Some(epoch);
+        write_state(&self.root, &state)?;
+        self.state = state;
+        Ok(epoch)
+    }
+
+    /// @brief 공개 요청의 해시·만료·응답 이력을 실제 편집과 한 번에 게시한다.
+    pub(crate) fn public_edit(&mut self, request: PublicRequest, now: i64) -> Result<(MoveReceipt, HistoryStatus)>
+    {
+        let key_hash = canonical_hash(&serde_json::json!([request.epoch, request.key]))?;
+        let key = Uuid::from_u128(u128::from_str_radix(&key_hash[..32], 16)
+            .map_err(|_| Error::Integrity("요청 키 해시 형식이 다릅니다."))?);
+        if let Some(record) = self.state.receipts.get(&key)
+        {
+            let public = record.public.as_ref().ok_or(Error::Conflict("이미 사용한 요청 키입니다."))?;
+            if public.expires_at <= now
+            {
+                return Err(Error::IdempotencyExpired("접수 기록 보존 기간이 지났습니다."));
+            }
+            if record.request_hash != request.digest
+            {
+                return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
+            }
+            return Ok((record.receipt.clone(), public.history.clone()));
+        }
+        if !self.state.epoch.is_some_and(|epoch| epoch.id == request.epoch && epoch.expires_at > now)
+        {
+            return Err(Error::IdempotencyExpired("알 수 없거나 만료된 발급 epoch입니다."));
+        }
+        let expires = Some(now + RETENTION_SECONDS);
+        let receipt = match request.edit
+        {
+            PublicEdit::Move { geometry_id, dx_mm, dy_mm } =>
+            {
+                let command = MoveRequest {
+                    request_key: key,
+                    command_id: request.command,
+                    expected_revision: request.expected,
+                    geometry_id,
+                    dx_mm,
+                    dy_mm,
+                };
+                command.offsets_m()?;
+                self.move_with_receipt(&command, request.digest, expires)?
+            }
+            PublicEdit::History(direction) =>
+            {
+                let command = HistoryRequest { request_key: key, command_id: request.command, expected_revision: request.expected };
+                self.history_with_receipt(&command, direction, request.digest, expires)?
+            }
+        };
+        Ok((receipt, self.history_status()))
     }
 
     /// @brief 현재 개정을 저장 기준점으로 게시하며 재저장에는 개정을 추가하지 않는다.
