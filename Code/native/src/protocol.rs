@@ -1808,7 +1808,15 @@ pub(crate) fn result_source_input(source: &Value) -> crate::Result<()>
                 identity(&source["snapshot_id"])?;
             }
         }
-        Some("solver" | "network") | None => return Err(Error::Schema("종류에 맞는 명시적 결과 선택이 필요합니다.")),
+        Some("sweep") if fields(source,&["kind","study_id","index"]) =>
+        {
+            identity(&source["study_id"])?;
+            if source["index"].as_u64().is_none_or(|index| index >= 128)
+            {
+                return Err(Error::Schema("연구 후보의 순번은 0~127입니다."));
+            }
+        }
+        Some("solver" | "network" | "sweep") | None => return Err(Error::Schema("종류에 맞는 명시적 결과 선택이 필요합니다.")),
         _ => return Err(Error::Unsupported("지원하지 않는 공개 결과 원본 종류입니다.")),
     }
     Ok(())

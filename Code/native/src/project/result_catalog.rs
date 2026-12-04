@@ -87,7 +87,8 @@ impl Project
             }
             "all" if revision.is_none() && snapshot.is_none() && input["study_id"].is_null() => Some(current),
             "solver" if revision.is_none() && snapshot.is_none() && input["study_id"].is_null() => None,
-            "network" | "all" | "solver" => return Err(Error::Schema("결과 종류에 맞는 개정·스냅샷 선택이 필요합니다.")),
+            "sweep" if revision.is_none() && snapshot.is_none() && !input["study_id"].is_null() => None,
+            "network" | "all" | "solver" | "sweep" => return Err(Error::Schema("결과 종류에 맞는 개정·스냅샷 선택이 필요합니다.")),
             _ => return Err(Error::Unsupported("지원하지 않는 결과 목록 종류입니다.")),
         };
         let mut network = Vec::new();
@@ -109,6 +110,7 @@ impl Project
             "all" => runs.iter().rev().filter(|run| run.operation["snapshot"]["revision_id"] == json!(current))
                 .map(Published::catalog_row).collect::<Vec<_>>(),
             "solver" => runs.iter().map(Published::catalog_row).collect(),
+            "sweep" => self.sweep_catalog_rows(serde_json::from_value(input["study_id"].clone())?)?,
             _ => Vec::new(),
         };
         if kind == "all"

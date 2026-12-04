@@ -69,7 +69,7 @@ impl Project
         bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"study_id":id,"row_count":entry.count,"csv":output}))
     }
 
-    fn original_sweep_calculation(&self, id: Uuid, entry: &SavedDesignSweep, index: usize, row: &Value) -> Result<Value>
+    pub(super) fn original_sweep_calculation(&self, id: Uuid, entry: &SavedDesignSweep, index: usize, row: &Value) -> Result<Value>
     {
         let mut current = row.clone();
         let mut ordinal = index;

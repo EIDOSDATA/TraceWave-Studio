@@ -10,6 +10,7 @@ mod expression;
 mod target_checks;
 mod preview_input;
 mod storage;
+mod evidence;
 mod saved_views;
 mod execution;
 mod export;

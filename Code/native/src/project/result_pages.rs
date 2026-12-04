@@ -24,6 +24,14 @@ pub(super) struct ResultSource
     computation: Value,
     completion_time: Value,
     pub(super) assessments: Vec<Value>,
+    sweep: Option<SweepSelection>,
+}
+
+struct SweepSelection
+{
+    candidate: Value,
+    calculated_ordinal: usize,
+    solver_run: Option<Uuid>,
 }
 
 pub(super) struct MeasurementSource
@@ -149,16 +157,11 @@ impl Project
         }
         else
         {
-            (result.label.clone(),None)
+            (result.label.clone(),result.sweep.as_ref().map(|sweep| sweep.calculated_ordinal))
         };
-        let (field_available,metrics_available) = if source["kind"] == "solver"
-        {
-            self.solver_recordings(serde_json::from_value(source["artifact_id"].clone())?)?
-        }
-        else
-        {
-            (false,false)
-        };
+        let producer = result.producer(source)?;
+        let (field_available,metrics_available) = producer.map(|run| self.solver_recordings(run)).transpose()?.unwrap_or((false,false));
+        let candidate = result.sweep.as_ref().map(|sweep| &sweep.candidate).unwrap_or(&Value::Null);
         bounded_result(json!({"profile":"rfad.result-view/0.1","source":source,"pin":pin,"label":label,
             "source_revision":revision,"current_revision_id":current,"source_document_role":result.document_role,
             "is_current_design":is_current,"stale_reasons":if is_current {vec![]} else {vec!["design_revision_differs"]},
@@ -166,13 +169,13 @@ impl Project
             "source_time":result.completion_time,"source_time_kind":recorded.then_some("calculation_completed"),
             "states":result.states(),
             "numerical_details":{"formal_convergence":"not_established","solver_assessment":null,"termination":null,
-                "candidate_state":null,"candidate_outcome":null,"status":if recorded {"not_recorded"} else {"not_assessed"},
+                "candidate_state":candidate["state"],"candidate_outcome":candidate["outcome"],"status":if recorded {"not_recorded"} else {"not_assessed"},
                 "reason":"봉인된 표본입니다. 물리 정확도와 격자 독립 수렴은 별도 검증이 필요합니다."},
             "available_views":{"network":true,"smith":table.is_s(),"metrics":metrics_available,"radiation":metrics_available,"field":field_available},
             "radiation_targets":if metrics_available {super::result_radiation::targets(&result.document)} else {vec![]},
             "available_exports":export::available_formats(&result, &table),"source_refs":result.dataset["source_refs"],
             "view_reasons":{"physics":"계산 또는 가져온 자료의 표시이며 독립 물리 검증은 별도입니다."},
-            "historical_assessments":result.assessments,"calculated_ordinal":calculated_ordinal,"selection_values":[],
+            "historical_assessments":result.assessments,"calculated_ordinal":calculated_ordinal,"selection_values":result.selection_values(),
         }))
     }
 
@@ -181,13 +184,9 @@ impl Project
     {
         let options = RadiationOptions::read(request)?;
         let result = self.pinned_source(source,pin)?;
-        if source["kind"] != "solver"
-        {
-            return Err(Error::Unsupported("이 자료에는 같은 계산의 방사 전계가 없습니다."));
-        }
-        let id = serde_json::from_value(source["artifact_id"].clone())?;
+        let id = result.producer(source)?.ok_or(Error::Unsupported("이 자료에는 같은 계산의 방사 전계가 없습니다."))?;
         let evidence = self.solver_radiation_evidence(id)?;
-        let selection = PinnedRadiation {source,pin,snapshot:&result.record["snapshot"],document:&result.document,states:result.states(),
+        let selection = PinnedRadiation {source,pin,snapshot:&result.snapshot,document:&result.document,states:result.states(),
             network:&result.dataset,observations:evidence.observations,reference:evidence.reference,recording:evidence.recording};
         bounded_result(super::result_radiation::page(selection,options,request.get("target_id"))?)
     }
@@ -196,12 +195,8 @@ impl Project
     pub fn read_pinned_radiation_pattern(&self, source: &Value, pin: &Value, frequency: usize,
         observable: RadiationObservable) -> Result<RadiationPattern>
     {
-        self.pinned_source(source, pin)?;
-        if source["kind"] != "solver"
-        {
-            return Err(Error::Unsupported("이 자료에는 같은 계산의 방사 전계가 없습니다."));
-        }
-        let id = serde_json::from_value(source["artifact_id"].clone())?;
+        let result = self.pinned_source(source,pin)?;
+        let id = result.producer(source)?.ok_or(Error::Unsupported("이 자료에는 같은 계산의 방사 전계가 없습니다."))?;
         let evidence = self.solver_radiation_evidence(id)?;
         super::result_radiation::from_observations(evidence.observations, frequency, observable)
     }
@@ -210,25 +205,18 @@ impl Project
     pub fn read_pinned_metrics(&self, source: &Value, pin: &Value) -> Result<Value>
     {
         let result = self.pinned_source(source,pin)?;
-        let radiation = if source["kind"] == "solver"
-        {
-            self.solver_power_metrics(serde_json::from_value(source["artifact_id"].clone())?)?
-        }
-        else
-        {
-            None
-        };
+        let radiation = result.producer(source)?.map(|id| self.solver_power_metrics(id)).transpose()?.flatten();
         bounded_result(super::result_metrics::view(source,pin,result.states(), &result.dataset["conditions"]["reference_scope"],radiation)?)
     }
 
     /// @brief 선택한 원래 실행에 고정된 내부 필드의 설명, 단면 또는 면 적분을 반환한다.
     pub fn read_pinned_fields(&self, source: &Value, pin: &Value, query: FieldQuery<'_>) -> Result<Value>
     {
-        self.pinned_source(source, pin)?;
+        let result = self.pinned_source(source,pin)?;
         let flux = matches!(query, FieldQuery::Flux {..});
-        let mut payload = if source["kind"] == "solver"
+        let mut payload = if let Some(run) = result.producer(source)?
         {
-            self.solver_fields(serde_json::from_value(source["artifact_id"].clone())?, query)?
+            self.solver_fields(run,query)?
         }
         else
         {
@@ -392,6 +380,28 @@ impl Project
 
     fn result_source(&self, source: &Value) -> Result<ResultSource>
     {
+        if source["kind"] == "sweep"
+        {
+            let id: Uuid = serde_json::from_value(source["study_id"].clone())?;
+            let index = source["index"].as_u64().filter(|index| *index < 128)
+                .ok_or(Error::Schema("연구 후보의 순번은 0~127입니다."))? as usize;
+            let evidence = self.sweep_evidence(id,index)?;
+            let role = if evidence.solver_run.is_some()
+            {
+                "calculation_snapshot"
+            }
+            else
+            {
+                "study_baseline"
+            };
+            let completion_time = evidence.solver_run.map(|id| self.completed_solver_job(id).map(|job| {
+                job.events.last().map(|event| event["timestamp"].clone()).unwrap_or(Value::Null)
+            })).transpose()?.unwrap_or(Value::Null);
+            return Ok(ResultSource {document:evidence.document,dataset:evidence.dataset,record:evidence.record,artifact:evidence.artifact,
+                snapshot:evidence.snapshot,label:evidence.label,document_role:role,computation:evidence.candidate["state"].clone(),
+                completion_time,assessments:evidence.assessments,
+                sweep:Some(SweepSelection {candidate:evidence.candidate,calculated_ordinal:evidence.calculated_ordinal,solver_run:evidence.solver_run})});
+        }
         if source["kind"] == "solver"
         {
             let id: Uuid = serde_json::from_value(source["artifact_id"].clone())?;
@@ -403,7 +413,7 @@ impl Project
             return Ok(ResultSource {document, dataset, record:operation.clone(), artifact:operation["normalized_result"].clone(),
                 snapshot:operation["snapshot"].clone(),
                 label:json!(format!("openEMS {id}")),document_role:"calculation_snapshot",computation:json!("completed"),
-                completion_time:event["timestamp"].clone(),assessments:Vec::new()});
+                completion_time:event["timestamp"].clone(),assessments:Vec::new(),sweep:None});
         }
         let revision: Uuid = serde_json::from_value(source["revision_id"].clone())?;
         if !self.state.revisions.contains_key(&revision)
@@ -450,12 +460,27 @@ impl Project
             .filter(|assessment| assessment["dataset_id"] == entry["id"]).cloned().collect();
         Ok(ResultSource {label:entry["name"].clone(),document_role:"library_anchor",computation:entry["kind"].clone(),
             artifact:entry["dataset"].clone(),record:json!({"entry":entry,"revision_hash":canonical_hash(&document)?}),
-            document,dataset,snapshot,completion_time:Value::Null,assessments})
+            document,dataset,snapshot,completion_time:Value::Null,assessments,sweep:None})
     }
 }
 
 impl ResultSource
 {
+    fn producer(&self, source: &Value) -> Result<Option<Uuid>>
+    {
+        if source["kind"] == "solver"
+        {
+            return Ok(Some(serde_json::from_value(source["artifact_id"].clone())?));
+        }
+        Ok(self.sweep.as_ref().and_then(|sweep| sweep.solver_run))
+    }
+
+    fn selection_values(&self) -> Vec<Value>
+    {
+        self.sweep.as_ref().and_then(|sweep| sweep.candidate["values"].as_array()).into_iter().flatten()
+            .map(|row| json!({"kind":row["kind"],"id":row["id"],"index":row["index"],"value":row["value"]})).collect()
+    }
+
     fn states(&self) -> Value
     {
         json!({"computation":self.computation,"numerical":"not_established","physics":"not_established",

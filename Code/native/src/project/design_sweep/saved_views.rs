@@ -1,14 +1,11 @@
 //! @brief 저장한 설계 스윕의 후보와 원래 계산 명세를 조회한다.
 
 use super::circuit_preview::{PAGE_SIZE, physical_model, planned_circuit_row};
-use super::execution::read_result;
-use super::storage::SweepKind;
 use super::grid_preview::{grid_specification, saved_grid_row};
 use super::preview_input::SweepInput;
 use super::numerical_preview::NumericalCandidates;
 use super::*;
 use crate::project::network_page::NetworkPage;
-use crate::project::result_pages::summarize_target_assessment;
 
 /// @brief 봉인 종류에 맞는 폐쇄 입력에서 페이지와 CSV의 미실행 행을 재구성한다.
 pub(super) enum PlannedRows<'a>
@@ -102,33 +99,12 @@ impl Project
         {
             return Err(Error::Schema("후보 순번이 연구 범위를 벗어났습니다."));
         }
-        let (definition,_) = self.design_sweep_baseline(id,entry)?;
-        let candidate = self.read_sweep_record(id,entry,index)?
-            .filter(|candidate| candidate["state"] == "completed")
-            .ok_or(Error::MissingArtifact("선택한 후보에는 보존된 복소 결과가 없습니다."))?;
-        let artifact = &candidate["results"]["dataset"];
-        let dataset = read_result(self,id,artifact)?;
-        if entry.kind == SweepKind::GridSweep
-        {
-            let diagnostics = read_result(self,id,&candidate["results"]["diagnostics"])?;
-            let run = super::preview_input::identity(&diagnostics["raw_artifact_id"])?;
-            if self.openems_network(run)? != dataset
-            {
-                return Err(Error::Integrity("설계 스윕의 복소 자료가 파생 원본의 실제 해석과 다릅니다."));
-            }
-        }
-        let page = NetworkPage::decode(&dataset)?;
-        let saved = read_result(self,id,&candidate["results"]["assessment"])?;
-        let mut assessments = saved["assessments"].as_array().ok_or(Error::Integrity("스윕의 목표 평가 목록이 없습니다."))?.clone();
-        for assessment in &mut assessments
-        {
-            summarize_target_assessment(assessment)?;
-        }
-        let name = definition["specification"]["name"].as_str().ok_or(Error::Integrity("스윕의 원래 이름이 없습니다."))?;
+        let evidence = self.sweep_evidence(id,index)?;
+        let page = NetworkPage::decode(&evidence.dataset)?;
         bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"study_id":id,"index":index,
-            "entry":{"id":index.to_string(),"name":format!("{name}, 후보 {}",index+1),"dataset":artifact,"kind":"sweep_candidate"},
-            "descriptor":page.descriptor(&dataset),"page":page.page(channel,offset,limit)?,"assessments":assessments,
-            "snapshot":entry.snapshot,"candidate":candidate}))
+            "entry":{"id":index.to_string(),"name":evidence.label,"dataset":evidence.artifact,"kind":"sweep_candidate"},
+            "descriptor":page.descriptor(&evidence.dataset),"page":page.page(channel,offset,limit)?,"assessments":evidence.assessments,
+            "snapshot":entry.snapshot,"candidate":evidence.candidate}))
     }
 
     /// @brief 계산 및 등록을 수행하지 않고 원래 입력의 참조와 재현 방법을 제공한다.

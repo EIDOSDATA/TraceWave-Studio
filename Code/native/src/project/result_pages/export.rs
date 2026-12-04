@@ -74,14 +74,22 @@ impl Project
         let result = self.pinned_source(source, pin)?;
         let table = NetworkPage::decode(&result.dataset)?;
         let entry = &result.record["entry"];
-        let (bytes,file_name,mapping) = if format == "source" && source["kind"] == "solver" && entry["raw"].is_null()
+        let (bytes,file_name,mapping) = if format == "source" && matches!(source["kind"].as_str(),Some("solver" | "sweep")) && entry["raw"].is_null()
         {
             if !fits_file(&result.artifact)
             {
                 return Err(Error::Resource("이 전송 profile의 내보내기 상한 512 KiB를 초과했습니다."));
             }
-            let run = serde_json::from_value(source["artifact_id"].clone())?;
-            (self.read_solver_output(run, &result.artifact)?, "network.json".to_owned(),Value::Null)
+            let bytes = if source["kind"] == "solver"
+            {
+                let run = serde_json::from_value(source["artifact_id"].clone())?;
+                self.read_solver_output(run,&result.artifact)?
+            }
+            else
+            {
+                self.read_artifact_reference(&result.artifact,NETWORK_EXPORT_LIMIT as u64)?
+            };
+            (bytes,"network.json".to_owned(),Value::Null)
         }
         else
         {
@@ -91,7 +99,7 @@ impl Project
             "source":source,"pin":pin,"dataset":entry,"dataset_artifact":result.artifact,
             "descriptor":table.descriptor(&result.dataset),"provenance":result.dataset["provenance"],"mapping":mapping,
             "source_revision":revision_info(&result.document)?,"source_snapshot":result.snapshot,
-            "source_document_role":result.document_role,"selection_values":[],"historical_assessments":result.assessments,
+            "source_document_role":result.document_role,"selection_values":result.selection_values(),"historical_assessments":result.assessments,
             "physical_validation":"not_established","numerical_details":numerical_details(&result),"source_unmodified":true});
         let workspace = self.root.parent().filter(|parent| parent.file_name().and_then(|part| part.to_str())
             .is_some_and(|part| part.eq_ignore_ascii_case("projects"))).and_then(Path::parent).unwrap_or(&self.root).to_owned();
@@ -177,7 +185,7 @@ pub(super) fn available_formats(result: &ResultSource, table: &NetworkPage) -> V
         formats.push("touchstone");
     }
     formats.push("hdf5");
-    if fits_file(&result.record["entry"]["raw"]) || (result.document_role == "calculation_snapshot" && fits_file(&result.artifact))
+    if fits_file(&result.record["entry"]["raw"]) || ((result.document_role == "calculation_snapshot" || result.sweep.is_some()) && fits_file(&result.artifact))
     {
         formats.push("source");
     }
