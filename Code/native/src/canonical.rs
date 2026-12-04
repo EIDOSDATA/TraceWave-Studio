@@ -11,7 +11,15 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub fn canonical_bytes(value: &Value) -> Result<Vec<u8>>
 {
     let mut output = Vec::new();
-    encode(value, 0, &mut output)?;
+    encode(value, 0, &mut output, false)?;
+    Ok(output)
+}
+
+/// @brief 공개 카탈로그 JSON에서는 원문의 부호 있는 실수 영을 유지한다.
+pub(crate) fn catalog_bytes(value: &Value) -> Result<Vec<u8>>
+{
+    let mut output = Vec::new();
+    encode(value, 0, &mut output, true)?;
     Ok(output)
 }
 
@@ -30,7 +38,7 @@ pub(crate) fn sha256(raw: &[u8]) -> String
     format!("{:x}", Sha256::digest(raw))
 }
 
-fn encode(value: &Value, depth: usize, output: &mut Vec<u8>) -> Result<()>
+fn encode(value: &Value, depth: usize, output: &mut Vec<u8>, signed_zero: bool) -> Result<()>
 {
     if depth > MAX_DEPTH
     {
@@ -47,7 +55,7 @@ fn encode(value: &Value, depth: usize, output: &mut Vec<u8>) -> Result<()>
                 {
                     output.push(b',');
                 }
-                encode(item, depth + 1, output)?;
+                encode(item, depth + 1, output, signed_zero)?;
             }
             output.push(b']');
         }
@@ -64,17 +72,17 @@ fn encode(value: &Value, depth: usize, output: &mut Vec<u8>) -> Result<()>
                 }
                 serde_json::to_writer(&mut *output, key)?;
                 output.push(b':');
-                encode(&object[key], depth + 1, output)?;
+                encode(&object[key], depth + 1, output, signed_zero)?;
             }
             output.push(b'}');
         }
-        Value::Number(number) => output.extend(encode_number(number)?.as_bytes()),
+        Value::Number(number) => output.extend(encode_number(number, signed_zero)?.as_bytes()),
         _ => serde_json::to_writer(output, value)?,
     }
     Ok(())
 }
 
-fn encode_number(number: &Number) -> Result<String>
+fn encode_number(number: &Number, signed_zero: bool) -> Result<String>
 {
     if !number.is_f64()
     {
@@ -93,7 +101,7 @@ fn encode_number(number: &Number) -> Result<String>
         .ok_or(Error::Schema("유효한 실수가 필요합니다."))?;
     if float == 0.0
     {
-        return Ok("0.0".to_owned());
+        return Ok(if signed_zero && float.is_sign_negative() {"-0.0"} else {"0.0"}.to_owned());
     }
     let mut buffer = ryu::Buffer::new();
     let raw = buffer.format_finite(float);

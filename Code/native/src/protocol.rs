@@ -37,7 +37,7 @@ const FILE_METHODS: &[(&str, &str)] = &[
     ("snapshot.create", "API-005"),
 ];
 const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.search", "catalog.get"];
-const PCB_SELECTION_METHODS: &[&str] = &["pcb.selection.context", "pcb.selection.get"];
+const PCB_SELECTION_METHODS: &[&str] = &["pcb.selection.context", "pcb.selection.get", "pcb.selection.preview"];
 const ARCHIVE_BUILD: &str = "archive.export.build";
 const ARCHIVE_METHODS: &[&str] = &[
     "archive.export.preview", ARCHIVE_BUILD, "archive.export.list", "archive.export.read", "archive.export.receipt",
@@ -813,21 +813,20 @@ impl Session
     fn pcb_selection_query(&self, method: &str, params: &Value) -> crate::Result<Value>
     {
         if !fields(params, &["contract_version", "context", "input"]) || !fields(&params["context"], &["project_id"])
-            || !empty(&params["input"]) || identity(&params["context"]["project_id"])? != self.project().id()
+            || identity(&params["context"]["project_id"])? != self.project().id()
         {
-            return Err(Error::Schema("PCB 채택 조회에는 프로젝트 ID와 빈 입력이 필요합니다."));
+            return Err(Error::Schema("PCB 채택 조회에는 프로젝트 ID와 입력 객체가 필요합니다."));
         }
         if params["contract_version"] != VERSION
         {
             return Err(Error::Version("지원하지 않는 공개 API 버전입니다."));
         }
-        if method == "pcb.selection.context"
+        match method
         {
-            self.project().pcb_selection_context()
-        }
-        else
-        {
-            self.project().pcb_selection()
+            "pcb.selection.context" if empty(&params["input"]) => self.project().pcb_selection_context(),
+            "pcb.selection.get" if empty(&params["input"]) => self.project().pcb_selection(),
+            "pcb.selection.preview" => self.project().pcb_selection_preview(&params["input"], &self.catalog),
+            _ => Err(Error::Schema("PCB 채택 상태 조회에는 빈 입력이 필요합니다.")),
         }
     }
 

@@ -5,6 +5,11 @@ use crate::inspection::length_mm;
 use crate::{Error, Project, Result, canonical_bytes};
 use serde_json::{Value, json};
 
+mod preview;
+mod materials;
+mod layers;
+mod evidence;
+
 const PROFILE: &str = "rfad.pcb-selection/0.1";
 const POOL: &str = "rfad.pcb-selection/0.2";
 const KEY: &str = "rfad.pcb-selection";

@@ -9,6 +9,9 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod selection;
+pub(crate) use selection::SelectionReader;
+
 const SCHEMA: &str = "rfad.catalog/0.1";
 const IMPORT: &str = "rfad.catalog.import/1";
 const MAX_RESPONSE: usize = 48 * 1024;

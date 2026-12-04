@@ -75,6 +75,8 @@ def capture(root, database):
                 {"key": "top", "name": "상부 동박", "role": "conductor", "thickness_mm": 0.035},
             ], "layout_reason": "제공한 치수의 대조용 적층", "material_assignments": {"core": "core"},
         }}
+        initial = root / "후보 기준.json"
+        initial.write_bytes(canonical_bytes(document()))
         preview = service.pcb_selection.preview(params(candidate, False))
         assert preview["can_apply"], preview["issues"]
         service.mutate("pcb.selection.apply", params({
@@ -88,54 +90,63 @@ def capture(root, database):
             original = root / f"{label}.json"
             original.write_bytes(canonical_bytes(current))
             return original, {
-                "pcb.selection.get": service.pcb_selection.get(params({}, False)),
-                "pcb.selection.context": service.pcb_selection.context(params({}, False)),
+                "pcb.selection.get": ({}, service.pcb_selection.get(params({}, False))),
+                "pcb.selection.context": ({}, service.pcb_selection.context(params({}, False))),
             }
 
         before = snapshot("채택 당시")
+        later = {"expected_revision": document()["revision_id"], "selection_id": str(uuid4()),
+                 "specification": {"source": None, "materials": [], "notes": ["이전 선택의 원문을 계속 사용한다."]}}
+        before[1]["pcb.selection.preview"] = (later, service.pcb_selection.preview(params(later, False)))
         material = deepcopy(document()["materials"][0])
         material["epsilon_r"] = quantity(3.8, "dimensionless", "1")
         edit("material.set", {"material": material})
         after = snapshot("직접 수정")
-    return project_id, (before, after)
+    return project_id, ((initial, {"pcb.selection.preview": (candidate, preview)}), before, after)
 
 
 def compare(executable, database, root):
-    """! @brief 네이티브 프로젝트를 카탈로그 설정 없이 열어 두 공개 결과를 대조한다."""
+    """! @brief 후보 미리보기와 독립 저장 개정의 두 공개 전송을 대조한다."""
     root.mkdir()
     project, cases = capture(root, database)
-    environment = dict(os.environ)
-    environment.pop("TRACEWAVE_CATALOG", None)
     for index, (original, expected) in enumerate(cases):
+        environment = dict(os.environ)
+        environment.pop("TRACEWAVE_CATALOG", None)
+        if any("catalog_id" in args.get("specification", {}) for args, _ in expected.values()):
+            environment["TRACEWAVE_CATALOG"] = str(database)
         native = root / f"독립 Rust 사본 {index}"
         subprocess.run([executable, "init", native, original], check=True, capture_output=True)
         state_before = (native / "state.json").read_bytes()
         context = {"project_id": project}
         requests = b"".join(canonical_bytes({
             "jsonrpc": "2.0", "id": method, "method": method,
-            "params": {"contract_version": "rfad.api/2.0", "context": context, "input": {}},
-        }) + b"\n" for method in expected)
+            "params": {"contract_version": "rfad.api/2.0", "context": context, "input": args},
+        }) + b"\n" for method, (args, _) in expected.items())
         output = subprocess.run([executable, "serve", native], input=requests, env=environment, check=True, capture_output=True).stdout
         replies = {row["id"]: row for row in map(json.loads, output.splitlines())}
-        for method, value in expected.items():
+        for method, (_, value) in expected.items():
             assert replies[method].get("result") == value, replies[method]
         requests = [
             {"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             *({"jsonrpc": "2.0", "id": method, "method": "tools/call", "params": {
-                "name": method, "arguments": {"context": context, "input": {}},
-            }} for method in expected),
+                "name": method, "arguments": {"context": context, "input": args},
+            }} for method, (args, _) in expected.items()),
         ]
         wire = b"".join(canonical_bytes(request) + b"\n" for request in requests)
         output = subprocess.run([executable, "mcp", native], input=wire, env=environment, check=True, capture_output=True).stdout
         replies = {row["id"]: row for row in map(json.loads, output.splitlines())}
-        for method, value in expected.items():
+        for method, (_, value) in expected.items():
             assert replies[method]["result"]["structuredContent"] == value
         assert (native / "state.json").read_bytes() == state_before
         assert json.loads(subprocess.check_output([executable, "inspect", native])) == json.loads(original.read_bytes())
-        print(json.dumps({"revision": expected["pcb.selection.get"]["revision_id"],
-                          "modified": expected["pcb.selection.get"]["modified_since_selection"],
-                          "changed": len(expected["pcb.selection.get"]["changed_selected_fields"])}, ensure_ascii=False))
+        for method, (_, value) in expected.items():
+            if method == "pcb.selection.get":
+                print(json.dumps({"revision": value["revision_id"], "modified": value["modified_since_selection"],
+                                  "changed": len(value["changed_selected_fields"])}, ensure_ascii=False))
+            if method == "pcb.selection.preview":
+                print(json.dumps({"preview_hash": value["preview_hash"], "evidence_ids": value["evidence_ids"],
+                                  "retained_selections": len(value["retained_selections"])}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
