@@ -191,7 +191,11 @@ impl Session
         {
             return fault(id, -32601, "Method not found", None);
         }
-        let result = if is_file_job(method)
+        let result = if method == "job.cancel"
+        {
+            self.cancel_job(params, now)
+        }
+        else if is_file_job(method)
         {
             self.start_job(method, params, now)
         }
@@ -216,7 +220,7 @@ impl Session
         {
             methods.insert((*name).to_owned(), json!({"status": "implemented", "extension_profile": profile}));
         }
-        for (name, id) in FILE_METHODS.iter().copied().chain([("job.status", "API-015")])
+        for (name, id) in FILE_METHODS.iter().copied().chain([("job.cancel", "API-014"), ("job.status", "API-015")])
         {
             methods.insert(name.to_owned(), json!({"status":"implemented","api_id":id}));
         }
@@ -387,6 +391,24 @@ impl Session
         self.project.job_status(identity(&data["job_id"])?, cursor)
     }
 
+    fn cancel_job(&mut self, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let (key, epoch) = mutation_identity(params)?;
+        let context = &params["context"];
+        let data = &params["input"];
+        if !empty(context) || !keys_allowed(data, &["job_id", "reason"])
+        {
+            return Err(Error::Schema("작업 취소에는 빈 컨텍스트와 작업 ID가 필요합니다."));
+        }
+        let id = identity(&data["job_id"])?;
+        let reason = data.get("reason").map_or(Ok(""), |value| {
+            value.as_str().filter(|reason| reason.chars().count() <= 1024)
+                .ok_or(Error::Schema("취소 사유는 문자열 1024자 이내여야 합니다."))
+        })?;
+        let digest = canonical_hash(&json!({"method":"job.cancel","context":context,"input":data}))?;
+        self.project.cancel_job(epoch, key, digest, id, reason, now)
+    }
+
     fn mcp(&mut self, id: Value, method: &str, params: &Value, now: i64) -> Value
     {
         if !params.is_object() || params.get("_meta").is_some_and(|value| !value.is_object())
@@ -416,7 +438,7 @@ impl Session
                     return fault(id, -32602, "No cursor is required", None);
                 }
                 let mut names: Vec<_> = SUPPORTED.iter().chain(FILE_METHODS).map(|(name, _)| *name)
-                    .chain(["capabilities.get", "job.status"]).collect();
+                    .chain(["capabilities.get", "job.cancel", "job.status"]).collect();
                 names.sort_unstable();
                 json!({"tools": names.into_iter().map(tool).collect::<Vec<_>>()})
             }
@@ -465,7 +487,7 @@ fn tool(name: &str) -> Value
 
 fn is_mutation(name: &str) -> bool
 {
-    is_file_job(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
+    name == "job.cancel" || is_file_job(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }
 
 fn is_file_job(name: &str) -> bool
@@ -661,6 +683,47 @@ impl<'de> Visitor<'de> for WireVisitor
 mod tests
 {
     use super::*;
+
+    #[test]
+    fn queued_cancel_preserves_original_receipt_and_saved_revision()
+    {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("대기 취소");
+        let document = serde_json::from_slice(include_bytes!("../tests/fixtures/initial.json")).unwrap();
+        let project = Project::create(&path, &document).unwrap();
+        let project_id = project.id();
+        let expected_revision = project.head();
+        let mut session = Session::new(project, Transport::JsonRpc);
+        let epoch = session.project.issue_epoch(100).unwrap();
+        let start = session.rpc(json!("admit"), "snapshot.create", &json!({
+            "contract_version":VERSION,"context":{"project_id":project_id},
+            "input":{"expected_revision":expected_revision,"description":"취소할 스냅샷"},
+            "request_key":"대기 중","request_key_epoch":epoch.id,
+        }), 101);
+        let id = start["result"]["job_id"].clone();
+        let cancel = json!({"jsonrpc":"2.0","id":"취소","method":"job.cancel","params":{
+            "contract_version":VERSION,"context":{},"input":{"job_id":id,"reason":"작업 종료"},
+            "request_key":"미시작 작업 취소","request_key_epoch":epoch.id,
+        }});
+        let raw = canonical_bytes(&cancel).unwrap();
+        let cancelled = session.frame(&raw, 102).unwrap();
+        assert_eq!(cancelled["result"], json!({"job_id":id,"state":"cancelled","events_cursor":3}));
+        session.project.run_pending(103).unwrap();
+        assert!(!path.join("snapshots").exists());
+        drop(session);
+
+        let mut session = Session::new(Project::open(&path).unwrap(), Transport::JsonRpc);
+        assert_eq!(session.frame(&raw, 104).unwrap(), cancelled);
+        assert_eq!(session.project.saved_revision(), expected_revision);
+        let details = session.project.job_status(identity(&id).unwrap(), 1).unwrap();
+        assert_eq!(details["events"][0]["state"], "cancel_requested");
+        assert_eq!(details["events"][0]["reason"], "작업 종료");
+        assert_eq!(details["events"][1]["state"], "cancelled");
+        let mut changed = cancel;
+        changed["params"]["input"]["reason"] = json!("같은 키의 다른 내용");
+        assert_eq!(session.frame(&canonical_bytes(&changed).unwrap(), 104).unwrap()["error"]["data"]["domain_code"], "E_CONFLICT");
+        assert_eq!(session.frame(&raw, 102 + RETENTION_SECONDS).unwrap()["error"]["data"]["domain_code"], "E_IDEMPOTENCY_EXPIRED");
+    }
 
     #[test]
     fn public_receipt_expires_after_the_original_acceptance()

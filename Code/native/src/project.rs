@@ -47,6 +47,14 @@ struct PublicRecord
     history: HistoryStatus,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+struct Cancellation
+{
+    digest: String,
+    expires_at: i64,
+    response: Value,
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 pub(crate) struct RequestEpoch
 {
@@ -96,6 +104,8 @@ struct State
     epoch: Option<RequestEpoch>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     jobs: BTreeMap<Uuid, Job>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    cancellations: BTreeMap<Uuid, Cancellation>,
 }
 
 /// @brief 폴더의 잠금을 보유하는 동안 프로젝트를 편집할 수 있다.
@@ -134,6 +144,7 @@ impl Project
             history: Some(History::default()),
             epoch: None,
             jobs: BTreeMap::new(),
+            cancellations: BTreeMap::new(),
         };
         write_revision(&root, revision_id, &raw)?;
         write_state(&root, &state)?;
@@ -296,7 +307,7 @@ impl Project
         {
             return Err(Error::Conflict("이미 사용한 명령 ID입니다."));
         }
-        if self.state.receipts.len() + self.state.jobs.len() >= MAX_RECEIPTS
+        if self.receipt_count() >= MAX_RECEIPTS
         {
             return Err(Error::Resource("명령 이력 상한에 도달했습니다."));
         }
@@ -429,6 +440,7 @@ impl Project
     pub(crate) fn public_edit(&mut self, request: PublicRequest, now: i64) -> Result<(MoveReceipt, HistoryStatus)>
     {
         let key = external_key(request.epoch, &request.key)?;
+        self.reject_cancellation_key(key, &request.digest, now)?;
         if let Some(job) = self.state.jobs.get(&key)
         {
             check_cached_request(job.expires_at, &job.request_digest, &request.digest, now)?;
@@ -486,6 +498,7 @@ impl Project
     pub(crate) fn admit_job(&mut self, request: JobRequest, now: i64) -> Result<Value>
     {
         let key = external_key(request.epoch, &request.key)?;
+        self.reject_cancellation_key(key, &request.digest, now)?;
         if let Some(job) = self.state.jobs.get(&key)
         {
             check_cached_request(job.expires_at, &job.request_digest, &request.digest, now)?;
@@ -502,7 +515,7 @@ impl Project
         {
             return Err(Error::Conflict("작업의 기준 개정이 현재 개정과 다릅니다."));
         }
-        if self.state.jobs.len() >= MAX_JOBS || self.state.jobs.len() + self.state.receipts.len() >= MAX_RECEIPTS
+        if self.state.jobs.len() >= MAX_JOBS || self.receipt_count() >= MAX_RECEIPTS
             || self.state.jobs.values().filter(|job| job.state() == "queued").count() >= MAX_QUEUE
         {
             return Err(Error::Resource("작업 보존 또는 대기열 상한에 도달했습니다."));
@@ -529,6 +542,54 @@ impl Project
     {
         self.state.jobs.values().find(|job| job.id == id).and_then(|job| job.status(cursor))
             .ok_or(Error::Schema("작업 또는 cursor를 찾을 수 없습니다."))
+    }
+
+    /// @brief 시작 전 자료 작업의 취소 상태와 응답을 같은 상태 파일에 저장한다.
+    pub(crate) fn cancel_job(&mut self, epoch: Uuid, request_key: &str, digest: String, id: Uuid,
+        reason: &str, now: i64) -> Result<Value>
+    {
+        let key = external_key(epoch, request_key)?;
+        if let Some(record) = self.state.cancellations.get(&key)
+        {
+            check_cached_request(record.expires_at, &record.digest, &digest, now)?;
+            return Ok(record.response.clone());
+        }
+        if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
+        {
+            return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
+        }
+        self.check_epoch(epoch, now)?;
+        let mut state = self.state.clone();
+        let job = state.jobs.values_mut().find(|job| job.id == id)
+            .ok_or(Error::Schema("취소할 작업을 찾을 수 없습니다."))?;
+        if job.state() == "queued"
+        {
+            job.add_event("cancel_requested", now, Some(("reason", reason.into())));
+            job.add_event("cancelled", now, None);
+        }
+        let response = serde_json::json!({"job_id":id,"state":job.state(),"events_cursor":job.events.len()});
+        if self.receipt_count() >= MAX_RECEIPTS
+        {
+            return Err(Error::Resource("작업 취소 영수증 보존 상한에 도달했습니다."));
+        }
+        state.cancellations.insert(key, Cancellation {digest, expires_at:now + RETENTION_SECONDS, response:response.clone()});
+        self.publish_state(state)?;
+        Ok(response)
+    }
+
+    fn reject_cancellation_key(&self, key: Uuid, digest: &str, now: i64) -> Result<()>
+    {
+        if let Some(record) = self.state.cancellations.get(&key)
+        {
+            check_cached_request(record.expires_at, &record.digest, digest, now)?;
+            return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
+        }
+        Ok(())
+    }
+
+    fn receipt_count(&self) -> usize
+    {
+        self.state.receipts.len() + self.state.jobs.len() + self.state.cancellations.len()
     }
 
     /// @brief 중단 상태를 기록하고 접수한 자료 작업을 원자적으로 완료한다.

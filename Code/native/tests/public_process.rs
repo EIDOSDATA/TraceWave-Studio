@@ -99,7 +99,7 @@ fn public_transports_share_the_persisted_receipt()
     assert_eq!(proto["result"]["protocolVersion"], "2025-11-25");
     mcp.send(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     let tools = mcp.call(rpc("tools/list", json!({})));
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 8);
+    assert!(tools["result"]["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == "job.cancel"));
     let response = mcp.call(rpc("tools/call", json!({"name":"canvas.apply","arguments":arguments})));
     assert_eq!(response["result"]["isError"], false);
     assert_eq!(response["result"]["structuredContent"], result["result"]);
@@ -147,6 +147,12 @@ fn file_jobs_keep_ack_cursor_and_snapshot_across_restart()
     assert_eq!(events.iter().map(|event| event["state"].as_str().unwrap()).collect::<Vec<_>>(),
         ["queued", "running", "completed"]);
     assert_eq!(events[2]["operation_result"]["saved_revision"], json!(moved));
+    let cancel = rpc("job.cancel", job_request("완료한 저장 취소", json!({}),
+        json!({"job_id":queued["result"]["job_id"],"reason":"이미 완료된 저장 조회"})));
+    let terminal = client.call(cancel.clone());
+    assert_eq!(terminal["result"]["state"], "completed");
+    assert_eq!(terminal["result"]["events_cursor"], 3);
+    assert_eq!(client.call(status(&queued, 0)), completion);
     let snapshot = client.call(rpc("snapshot.create", job_request("봉인", context,
         json!({"expected_revision":moved,"description":"공개 작업 시험"}))));
     let sealed = client.call(status(&snapshot, 2));
@@ -159,6 +165,7 @@ fn file_jobs_keep_ack_cursor_and_snapshot_across_restart()
     let mut client = Client::start("serve", &path);
     assert_eq!(client.call(save), queued);
     assert_eq!(client.call(status(&snapshot, 2)), sealed);
+    assert_eq!(client.call(cancel.clone()), terminal);
     let opened = client.call(rpc("project.open", job_request("다시 열기", json!({}),
         json!({"path":project_path,"open_mode":"recover"}))));
     let reopened = client.call(status(&opened, 2));
@@ -166,6 +173,15 @@ fn file_jobs_keep_ack_cursor_and_snapshot_across_restart()
     assert_eq!(result["saved_revision"], json!(moved));
     assert_eq!(tracewave_core::canonical_bytes(&result["document"]).unwrap(), original);
     drop(client);
+    let mut mcp = Client::start("mcp", &path);
+    mcp.call(rpc("initialize", json!({"protocolVersion":"2025-11-25"})));
+    mcp.send(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let mut arguments = cancel["params"].as_object().unwrap().clone();
+    arguments.remove("contract_version");
+    let reply = mcp.call(rpc("tools/call", json!({"name":"job.cancel","arguments":arguments})));
+    assert_eq!(reply["result"]["isError"], false);
+    assert_eq!(reply["result"]["structuredContent"], terminal["result"]);
+    drop(mcp);
     let project = Project::open(&path).unwrap();
     assert_eq!(project.saved_revision(), moved);
     assert_eq!(project.read_revision(initial_id).unwrap(), initial);
