@@ -1,6 +1,17 @@
 # TraceWave Studio 개발 영역
 
-현재 실행 가능한 구현은 R1 wxWidgets 편집기와 SDL3 비교 시제품이다. 최종 설계에서는 Rust + GPUI 본체가 프로젝트 코어를 직접 호출하고, C++ CAD 작업자가 OCCT를 직접 사용하며, openEMS/CSXCAD를 네이티브로 실행한다. 아래의 Python 빌드 및 실행 예시는 기존 구현의 재현 절차다. [네이티브 기술 구성](../01_개발문서/03_아키텍처/01_소프트웨어_아키텍처.md#gpui-stack) [네이티브 수용 기준](../01_개발문서/07_검증/01_검증과_수용_기준.md#native-acceptance)
+Windows 네이티브 Preview는 Rust + GPUI, OCCT C++ 작업자와 openEMS/CSXCAD로 이식 중이다. 이 문서에는 네이티브 빌드 및 시험과 기존 R1 wxWidgets 편집기와 SDL3 비교 시제품의 재현 방법이 있다. [네이티브 기술 구성](../01_개발문서/03_아키텍처/01_소프트웨어_아키텍처.md#gpui-stack) [네이티브 수용 기준](../01_개발문서/07_검증/01_검증과_수용_기준.md#native-acceptance)
+
+## Windows 네이티브 Preview 빌드
+
+Windows x64 개발 셸에서 Rust 1.100.0 MSVC 도구 체인, CMake, Ninja와 OCCT 7.9.3을 준비한다. `$occtCmake`은 OCCT의 `OpenCASCADEConfig.cmake` 폴더, `$runtimeDlls`는 OCCT와 공급 배포본의 실행 DLL 폴더 배열, `$openEms`는 네이티브 openEMS 0.37.0 실행 파일 경로다.
+
+```powershell
+.\Code\native\build-windows.ps1 -BuildRoot $buildRoot -OcctCmakeDirectory $occtCmake `
+    -OcctRuntimeDirectories $runtimeDlls -OpenEmsExecutable $openEms -Verify
+```
+
+기본 빌드에서 Rust 코어와 GPUI는 각각 `core/debug`, `gpui/debug`에 있고 OCCT Release 작업자는 `cad`에 있다. `-Verify`는 코어·GPUI 시험, 독립 STEP을 쓰는 OCCT 조립 시험과 해석기 경로를 제공했을 때 두 실제 openEMS 시험을 실행한다. `-Offline`은 Cargo 및 CMake의 의존성이 채워진 빌드 환경에서 사용한다. Windows SDK와 clang-cl을 별도 배치한 환경에서는 `-CMakeToolchainFile`로 링크 및 리소스 컴파일러를 지정할 수 있다. [클린 빌드 및 바이너리 검사](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md)
 
 ## 시스템 구성
 
