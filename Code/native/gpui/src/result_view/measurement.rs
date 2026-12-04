@@ -16,7 +16,8 @@ const FIELDS_PER_PAGE: usize = 6;
 const GROUPS: &[(&str, &str, &str)] = &[
     ("specimen","measurement-specimen","시료"), ("acquisition","measurement-acquisition","취득"),
     ("calibration","measurement-calibration","교정"), ("fixture","measurement-fixture","설치"),
-    ("environment","measurement-environment","환경"), ("evidence","measurement-evidence","근거"), ("diagnostics","measurement-diagnostics","진단"),
+    ("environment","measurement-environment","환경"), ("uncertainty","measurement-uncertainty","불확도"),
+    ("evidence","measurement-evidence","근거"), ("diagnostics","measurement-diagnostics","진단"),
 ];
 
 pub(super) struct MeasurementView
@@ -250,6 +251,10 @@ impl MeasurementView
         else if group == "diagnostics"
         {
             detail = detail.child(self.diagnostics());
+        }
+        else if group == "uncertainty"
+        {
+            detail = detail.child(editor::uncertainty::read(&self.detail));
         }
         else
         {

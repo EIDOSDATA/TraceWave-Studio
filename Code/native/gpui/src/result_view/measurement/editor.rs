@@ -12,6 +12,7 @@ use uuid::Uuid;
 mod attachment;
 mod planes;
 mod quantity_edit;
+pub(super) mod uncertainty;
 
 const TEXT_FIELDS: &[(&str, &str, &str, &str)] = &[
     ("measurement-specimen-input","시료 식별","specimen","identifier"),
@@ -97,6 +98,7 @@ pub(super) struct Draft
     evidence: &'static str,
     calibration_ports: planes::CalibrationPorts,
     attachments: attachment::Attachments,
+    uncertainty: uncertainty::Uncertainties,
     review: Option<Review>,
     review_focus: FocusHandle,
     apply_focus: FocusHandle,
@@ -141,6 +143,7 @@ impl Draft
         let stop = field("measurement-range-stop","교정 대역 끝",point(1,"stop"),81);
         let quantities = quantity_edit::Quantities::new(source,scroll,window,cx);
         let calibration_ports = planes::CalibrationPorts::new(&source["descriptor"],&record["calibration"],scroll,window,cx);
+        let uncertainty = uncertainty::Uncertainties::new(source,scroll,window,cx);
         let previous_record = if editing {view.selection.clone()} else {Value::Null};
         let review_focus = cx.focus_handle().tab_index(90).tab_stop(true);
         let apply_focus = cx.focus_handle().tab_index(91).tab_stop(true);
@@ -149,6 +152,7 @@ impl Draft
         Ok(Self {source:source.clone(),previous_record,revision,stamp:stamp.to_owned(),command:Uuid::new_v4(),name,reason,
             text_inputs,averages,start,stop,quantities,classification:original_classification.clone(),original_classification,evidence:"declared",calibration_ports,
             attachments:attachment::Attachments::new(&view.page["attachments"],&record["attachments"],cx),
+            uncertainty,
             review:None,review_focus,apply_focus,actions_anchor,_actions_scroll:actions_scroll})
     }
 
@@ -206,6 +210,7 @@ impl Draft
         self.quantities.collect(self.evidence,cx,&mut quantities)?;
         self.calibration_ports.collect(&self.source["record"]["calibration"],self.evidence,cx,&mut values)?;
         self.attachments.collect(&self.source["record"], &mut values)?;
+        self.uncertainty.collect(&mut quantities)?;
         Ok(json!({"expected_revision":self.revision,"draft_time_utc":self.stamp,"operation":"record",
             "parameters":{"source":self.source["source"],"pin":self.source["pin"],"previous_record":self.previous_record,
                 "name":self.name.value(cx)?,"reason":self.reason.value(cx)?,"changes":{"values":values,"quantities":quantities}}}))
@@ -259,7 +264,7 @@ impl Draft
                         cx.notify();
                     }))
             })));
-        panel = panel.child(self.attachments.render(cx));
+        panel = panel.child(self.attachments.render(cx)).child(self.uncertainty.render(&self.source["descriptor"],cx));
         if let Some(review) = &self.review
         {
             let candidate = &review.candidate;
@@ -276,6 +281,7 @@ impl Draft
                 }
                 panel = panel.child(self.quantities.review(&self.source,review));
                 panel = panel.child(self.calibration_ports.review(candidate));
+                panel = panel.child(uncertainty::review(&self.source,review));
             }
             for (index, issue) in array(&candidate["issues"]).iter().enumerate()
             {
