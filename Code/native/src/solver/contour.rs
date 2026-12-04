@@ -5,6 +5,7 @@ use std::f64::consts::{PI, TAU};
 
 pub(super) const TOLERANCE_MM: f64 = 1e-9;
 pub(super) const MAX_VERTICES: usize = 512;
+pub(super) const MAX_POLYGON_SET_VERTICES: usize = 8192;
 type Point = [f64; 2];
 
 pub(super) struct Contour
@@ -107,24 +108,31 @@ impl Contour
     /// @brief 고정 Yee 격자에서 외곽을 벗어나지 않고 덮이는 전기장 변을 찾는다.
     pub(super) fn resolved_by(&self, mesh: &[Vec<f64>; 3]) -> bool
     {
-        if (0..2).any(|axis| mesh[axis].first().is_none_or(|line| self.bounds[0][axis] < line - TOLERANCE_MM)
-            || mesh[axis].last().is_none_or(|line| self.bounds[1][axis] > line + TOLERANCE_MM))
+        self.inside_mesh(mesh) && any_yee_edge(mesh, self.bounds, |point| self.contains(point))
+    }
+
+    /// @brief 도체 전체가 모델의 직교 격자 경계 안에 있는지 확인한다.
+    pub(super) fn inside_mesh(&self, mesh: &[Vec<f64>; 3]) -> bool
+    {
+        (0..2).all(|axis| mesh[axis].first().is_some_and(|line| self.bounds[0][axis] >= line - TOLERANCE_MM)
+            && mesh[axis].last().is_some_and(|line| self.bounds[1][axis] <= line + TOLERANCE_MM))
+    }
+}
+
+fn any_yee_edge(mesh: &[Vec<f64>; 3], bounds: [Point; 2], matches: impl Fn(Point) -> bool) -> bool
+{
+    (0..2).any(|axis| mesh[axis].windows(2).any(|edge| {
+        let mid = (edge[0] + edge[1]) * 0.5;
+        if mid < bounds[0][axis] - TOLERANCE_MM || mid > bounds[1][axis] + TOLERANCE_MM
         {
             return false;
         }
-        (0..2).any(|axis| mesh[axis].windows(2).any(|edge| {
-            let mid = (edge[0] + edge[1]) * 0.5;
-            if mid < self.bounds[0][axis] - TOLERANCE_MM || mid > self.bounds[1][axis] + TOLERANCE_MM
-            {
-                return false;
-            }
-            mesh[1-axis].iter().any(|line| {
-                let mut point = [*line; 2];
-                point[axis] = mid;
-                self.contains(point)
-            })
-        }))
-    }
+        mesh[1-axis].iter().any(|line| {
+            let mut point = [*line; 2];
+            point[axis] = mid;
+            within(bounds, point) && matches(point)
+        })
+    }))
 }
 
 fn edges(points: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_
@@ -263,6 +271,32 @@ pub(super) fn open_arc(center: Point, radius: f64, width: f64, start: f64, sweep
     Ok((vertices, bounds))
 }
 
+/// @brief 닫힌 원호의 구멍을 남기는 네 구간 다각형을 조각별로 만든다.
+pub(super) fn closed_ring(center: Point, radius: f64, width: f64, start: f64, sweep: f64, tolerance: f64,
+    mesh: &[Vec<f64>; 3]) -> Result<Vec<Contour>>
+{
+    let half = width * 0.5;
+    let inner = radius - half;
+    if width <= 2. * TOLERANCE_MM || inner < tolerance || start.to_degrees().abs() > 1e6
+        || (sweep.abs() - TAU).abs() > 1e-12
+    {
+        return Err(Error::Geometry("닫힌 원호의 반지름, 폭과 한 바퀴의 각도를 확인하십시오."));
+    }
+    let margin = inner - tolerance;
+    let bounds = [center.map(|coord| coord - margin), center.map(|coord| coord + margin)];
+    if !any_yee_edge(mesh, bounds, |point| distance(point, center) < margin)
+    {
+        return Err(Error::Geometry("닫힌 원호의 안쪽 빈 공간을 고정 격자로 해상할 수 없습니다."));
+    }
+    let quarter = sweep.signum() * PI * 0.5;
+    (0..4).map(|index| {
+        let start = start + index as f64 * quarter;
+        let mut polygon = arc_points(center, radius + half, start, quarter, tolerance)?;
+        polygon.extend(arc_points(center, inner, start + quarter, -quarter, tolerance)?);
+        Contour::new(polygon)
+    }).collect()
+}
+
 fn point_on_circle(center: Point, radius: f64, angle: f64) -> Point
 {
     let (sine, cosine) = angle.sin_cos();
@@ -311,5 +345,16 @@ mod tests
         assert!(Contour::new(clockwise).unwrap().contains([5.,4.5]));
         assert!(Contour::new(opposite).unwrap().contains([25.,4.5]));
         assert!(matches!(open_arc(center, 20., 2., 0., TAU-0.01, 0.025), Err(Error::Geometry(_))));
+    }
+
+    #[test]
+    fn closed_ring_resolves_a_void_without_filling_it_with_pec()
+    {
+        let mesh = [vec![0.,1.,2.,3.,4.,5.,6.], vec![0.,1.,2.,3.,4.,5.,6.], vec![0.,1.,2.]];
+        let ring = closed_ring([3.,3.], 2., 0.4, 0., -TAU, 0.025, &mesh).unwrap();
+        assert_eq!(ring.len(), 4);
+        assert!(ring.iter().any(|part| part.contains([5.,3.])));
+        assert!(ring.iter().all(|part| !part.contains([3.,3.])));
+        assert!(matches!(closed_ring([2.2,2.2], 0.03, 0.02, 0., TAU, 0.001, &mesh), Err(Error::Geometry(_))));
     }
 }

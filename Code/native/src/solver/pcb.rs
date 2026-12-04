@@ -1,7 +1,7 @@
 //! @brief 저장 PCB의 적층·평면 PEC 도체와 두 수직 급전을 CSXCAD 입력으로 투영한다.
 
 use super::{NativeCase, Port, Region};
-use super::contour::{Contour, MAX_VERTICES, TOLERANCE_MM, open_arc, rectangle, rounded};
+use super::contour::{Contour, MAX_VERTICES, TOLERANCE_MM, closed_ring, open_arc, rectangle, rounded};
 use crate::inspection::length_mm;
 use crate::{Error, Result};
 use serde::Deserialize;
@@ -34,7 +34,7 @@ fn default_curve_tolerance() -> f64
 
 struct Electrode
 {
-    contour: Contour,
+    contours: Vec<Contour>,
     z_mm: f64,
     net: Uuid,
 }
@@ -43,12 +43,12 @@ impl Electrode
 {
     fn contains(&self, point: [f64; 3]) -> bool
     {
-        near(point[2], self.z_mm) && self.contour.contains([point[0], point[1]])
+        near(point[2], self.z_mm) && self.contours.iter().any(|contour| contour.contains([point[0], point[1]]))
     }
 
     fn overlaps(&self, other: &Self) -> bool
     {
-        near(self.z_mm, other.z_mm) && self.contour.touches(&other.contour)
+        near(self.z_mm, other.z_mm) && self.contours.iter().any(|contour| other.contours.iter().any(|other| contour.touches(other)))
     }
 }
 
@@ -150,9 +150,9 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         {
             return Err(Error::Geometry("도체에 외측 적층을 지정해야 합니다."));
         };
-        let (contour, property) = metal_region(document, geometry, &settings, size, z)?;
+        let (contours, property) = metal_region(document, geometry, &settings, size, z)?;
         let net = uuid(&geometry["net_id"])?;
-        let electrode = Electrode {contour, z_mm: snap_axis(&settings.mesh_mm[2], z)?, net};
+        let electrode = Electrode {contours, z_mm: snap_axis(&settings.mesh_mm[2], z)?, net};
         if electrodes.values().any(|other| net != other.net && electrode.overlaps(other))
         {
             return Err(Error::Geometry("격자에 투영한 도체에서 서로 다른 네트가 접촉합니다."));
@@ -168,6 +168,16 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
             source["primitive"] = json!("polygon");
             source["vertex_count"] = json!(vertices_mm.len());
             if matches!(geometry["kind"].as_str(), Some("line_path" | "arc_path")) || geometry["pad_shape"] == "circle"
+            {
+                source["curve_tolerance_mm"] = json!(settings.curve_tolerance_mm);
+            }
+        }
+        if let Region::PecPolygonSet {polygons_mm, ..} = &property
+        {
+            source["primitive"] = json!("polygon_set");
+            source["polygon_count"] = json!(polygons_mm.len());
+            source["vertex_count"] = json!(polygons_mm.iter().map(Vec::len).sum::<usize>());
+            if geometry["kind"] == "arc_path"
             {
                 source["curve_tolerance_mm"] = json!(settings.curve_tolerance_mm);
             }
@@ -201,7 +211,7 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
 }
 
 /** @brief 원본 폭·끝단과 윤곽에 맞는 PEC 형상을 고정 좌표로 투영한다. */
-fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [f64; 2], z: f64) -> Result<(Contour, Region)>
+fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [f64; 2], z: f64) -> Result<(Vec<Contour>, Region)>
 {
     let mut box_coordinates = None;
     let vertices = match geometry["kind"].as_str()
@@ -260,6 +270,12 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
             let width = length(document, &geometry["width"])?;
             let start = quantity(document, &geometry["start_angle"], "angle")?;
             let sweep = quantity(document, &geometry["sweep_angle"], "angle")?;
+            if (sweep.abs() - std::f64::consts::TAU).abs() <= 1e-12
+            {
+                check_round_bounds(center, center, radius + width * 0.5, size)?;
+                let facets = closed_ring(center, radius, width, start, sweep, settings.curve_tolerance_mm, &settings.mesh_mm)?;
+                return polygon_set(facets, settings, z);
+            }
             let (vertices, [lower, upper]) = open_arc(center, radius, width, start, sweep, settings.curve_tolerance_mm)?;
             check_round_bounds(lower, upper, width * 0.5, size)?;
             vertices
@@ -291,7 +307,7 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
         let [x1, y1, _] = start_mm;
         let [x2, y2, _] = stop_mm;
         let snapped = Contour::new(vec![[x1,y1],[x2,y1],[x2,y2],[x1,y2]])?;
-        return Ok((snapped, Region::Pec {start_mm, stop_mm}));
+        return Ok((vec![snapped], Region::Pec {start_mm, stop_mm}));
     }
     let z_mm = snap_axis(&settings.mesh_mm[2], z)?;
     if !contour.resolved_by(&settings.mesh_mm)
@@ -299,7 +315,17 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
         return Err(Error::Geometry("도체 다각형을 지정한 고정 격자의 전기장 변으로 해상할 수 없습니다."));
     }
     let property = Region::PecPolygon {vertices_mm: contour.vertices.clone(), z_mm};
-    Ok((contour, property))
+    Ok((vec![contour], property))
+}
+
+fn polygon_set(contours: Vec<Contour>, settings: &Settings, z: f64) -> Result<(Vec<Contour>, Region)>
+{
+    if !contours.iter().any(|part| part.resolved_by(&settings.mesh_mm))
+    {
+        return Err(Error::Geometry("도체 외곽을 고정 격자의 전기장 변으로 해상할 수 없습니다."));
+    }
+    let polygons_mm = contours.iter().map(|part| part.vertices.clone()).collect();
+    Ok((contours, Region::PecPolygonSet {polygons_mm, z_mm: snap_axis(&settings.mesh_mm[2], z)?}))
 }
 
 fn check_round_bounds(start: [f64; 2], end: [f64; 2], radius: f64, size: [f64; 2]) -> Result<()>

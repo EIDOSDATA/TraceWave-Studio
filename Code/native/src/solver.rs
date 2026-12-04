@@ -51,6 +51,7 @@ enum Region
 {
     Pec { start_mm: [f64; 3], stop_mm: [f64; 3] },
     PecPolygon { vertices_mm: Vec<[f64; 2]>, z_mm: f64 },
+    PecPolygonSet { polygons_mm: Vec<Vec<[f64; 2]>>, z_mm: f64 },
     Dielectric { start_mm: [f64; 3], stop_mm: [f64; 3], epsilon_r: f64, conductivity_s_m: f64 },
 }
 
@@ -477,12 +478,12 @@ impl NativeCase
                 Region::Pec { start_mm, stop_mm } => (start_mm, stop_mm),
                 Region::PecPolygon { vertices_mm, z_mm } =>
                 {
-                    let outline = contour::Contour::new(vertices_mm.clone())?;
-                    if !self.mesh_mm[2].iter().any(|line| (z_mm - line).abs() <= contour::TOLERANCE_MM)
-                        || !outline.resolved_by(&self.mesh_mm)
-                    {
-                        return Err(Error::Geometry("도체 다각형은 지정한 격자 평면에서 하나 이상의 전기장 변을 덮어야 합니다."));
-                    }
+                    self.check_polygons(std::slice::from_ref(vertices_mm), *z_mm)?;
+                    continue;
+                }
+                Region::PecPolygonSet { polygons_mm, z_mm } =>
+                {
+                    self.check_polygons(polygons_mm, *z_mm)?;
                     continue;
                 }
                 Region::Dielectric { start_mm, stop_mm, epsilon_r, conductivity_s_m } =>
@@ -527,6 +528,30 @@ impl NativeCase
         Ok(())
     }
 
+    /** @brief 다각형 조각들이 같은 격자 평면의 단일 PEC 속성을 나타내는지 확인한다. */
+    fn check_polygons(&self, polygons: &[Vec<[f64; 2]>], z_mm: f64) -> Result<()>
+    {
+        if polygons.iter().map(Vec::len).sum::<usize>() > contour::MAX_POLYGON_SET_VERTICES
+        {
+            return Err(Error::Resource("도체의 전체 다각형 꼭짓점 수가 상한을 초과했습니다."));
+        }
+        let mut resolved = false;
+        for vertices in polygons
+        {
+            let outline = contour::Contour::new(vertices.clone())?;
+            if !outline.inside_mesh(&self.mesh_mm)
+            {
+                return Err(Error::Geometry("도체 다각형이 고정 격자 밖으로 나갑니다."));
+            }
+            resolved |= outline.resolved_by(&self.mesh_mm);
+        }
+        if !resolved || !self.mesh_mm[2].iter().any(|line| (z_mm - line).abs() <= contour::TOLERANCE_MM)
+        {
+            return Err(Error::Geometry("도체 다각형은 고정 격자 평면에서 하나 이상의 전기장 변을 덮어야 합니다."));
+        }
+        Ok(())
+    }
+
     fn xml(&self, driven: usize) -> String
     {
         let [f0, fc] = self.gaussian_hz;
@@ -550,12 +575,11 @@ impl NativeCase
                 }
                 Region::PecPolygon { vertices_mm, z_mm } =>
                 {
-                    let _ = write!(xml, "<Metal Name=\"pec_{index}\"><Primitives><Polygon Priority=\"5\" NormDir=\"2\" Elevation=\"{z_mm}\">");
-                    for [x, y] in vertices_mm
-                    {
-                        let _ = write!(xml, "<Vertex X1=\"{x}\" X2=\"{y}\"/>");
-                    }
-                    let _ = writeln!(xml, "</Polygon></Primitives></Metal>");
+                    xml_metal_polygons(&mut xml, index, std::slice::from_ref(vertices_mm), *z_mm);
+                }
+                Region::PecPolygonSet { polygons_mm, z_mm } =>
+                {
+                    xml_metal_polygons(&mut xml, index, polygons_mm, *z_mm);
                 }
                 Region::Dielectric { start_mm, stop_mm, epsilon_r, conductivity_s_m } =>
                 {
@@ -611,6 +635,21 @@ fn comma(values: &[f64]) -> String
 fn xml_box([x1, y1, z1]: [f64; 3], [x2, y2, z2]: [f64; 3], priority: u8) -> String
 {
     format!("<Primitives><Box Priority=\"{priority}\"><P1 X=\"{x1}\" Y=\"{y1}\" Z=\"{z1}\"/><P2 X=\"{x2}\" Y=\"{y2}\" Z=\"{z2}\"/></Box></Primitives>")
+}
+
+fn xml_metal_polygons(xml: &mut String, index: usize, polygons: &[Vec<[f64; 2]>], z_mm: f64)
+{
+    let _ = write!(xml, "<Metal Name=\"pec_{index}\"><Primitives>");
+    for polygon in polygons
+    {
+        let _ = write!(xml, "<Polygon Priority=\"5\" NormDir=\"2\" Elevation=\"{z_mm}\">");
+        for [x, y] in polygon
+        {
+            let _ = write!(xml, "<Vertex X1=\"{x}\" X2=\"{y}\"/>");
+        }
+        xml.push_str("</Polygon>");
+    }
+    xml.push_str("</Primitives></Metal>\n");
 }
 
 fn run_column(executable: &Path, directory: &Path, case: &NativeCase, control: &RunControl<'_>) -> Result<Value>
