@@ -54,6 +54,19 @@ impl ReflectionSample
     }
 }
 
+/// @brief 실수 기준 저항과 동일 기준면의 복소 반사계수로 임피던스를 구한다.
+pub(crate) fn reflection_impedance([real,imaginary]: [f64; 2], resistance: f64) -> [Option<f64>; 2]
+{
+    let magnitude = real.hypot(imaginary);
+    let denominator = (1.0 - real).powi(2) + imaginary.powi(2);
+    if denominator <= 0.0
+    {
+        return [None,None];
+    }
+    [resistance * (1.0 - magnitude.powi(2)) / denominator, resistance * 2.0 * imaginary / denominator]
+        .map(|value| value.is_finite().then_some(value))
+}
+
 /// @brief 봉인된 복소 자료의 첫 포트와 S11 원본 표본이다.
 #[derive(Debug)]
 pub struct Reflection

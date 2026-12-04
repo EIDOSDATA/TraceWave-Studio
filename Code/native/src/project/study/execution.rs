@@ -191,8 +191,20 @@ impl Project
         }
         else
         {
-            entry.state = StudyStatus::Completed;
-            entry.message = Some("모든 격자 후보의 해석 결과를 봉인했습니다.".to_owned());
+            match self.seal_study_assessment(&study)
+            {
+                Ok(assessment) =>
+                {
+                    entry.assessment = Some(assessment);
+                    entry.state = StudyStatus::Completed;
+                    entry.message = Some("모든 격자 후보의 해석 결과와 단일 축 판정을 봉인했습니다.".to_owned());
+                }
+                Err(error) =>
+                {
+                    entry.state = StudyStatus::Blocked;
+                    entry.message = Some(error.to_string());
+                }
+            }
         }
         self.publish_state(updated)
     }

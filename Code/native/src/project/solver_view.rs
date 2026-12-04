@@ -1,7 +1,7 @@
 //! @brief 완료한 불변 openEMS 실행의 공개 파일 참조와 원래 S11 표본을 읽는다.
 
 use super::*;
-use crate::inspection::decode_reflection;
+use crate::inspection::{decode_reflection, reflection_impedance};
 use crate::solver::{NATIVE_PCB_PROFILE, FieldMonitor, FieldPage, FieldSamples, RadiationPage, radiation_chart};
 
 struct SolverView<'a>
@@ -194,9 +194,7 @@ impl Project
             let (ratio, real, imaginary) = sample.value.map_or((None, None, None), |[real, imaginary]| {
                 let magnitude = real.hypot(imaginary);
                 let ratio = (magnitude < 1.0).then(|| (1.0 + magnitude) / (1.0 - magnitude)).and_then(finite);
-                let denominator = (1.0 - real).powi(2) + imaginary.powi(2);
-                let impedance_real = if denominator > 0.0 { finite(resistance * (1.0 - magnitude.powi(2)) / denominator) } else { None };
-                let impedance_imaginary = if denominator > 0.0 { finite(resistance * 2.0 * imaginary / denominator) } else { None };
+                let [impedance_real,impedance_imaginary] = reflection_impedance([real,imaginary],resistance);
                 (ratio, impedance_real, impedance_imaginary)
             });
             Ok(json!({"frequency_hz":sample.frequency_hz,"s11_db":sample.magnitude_db(),"vswr":ratio,

@@ -53,7 +53,7 @@ const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.p
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
 const RESULT_READS: &[&str] = &["result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.field.describe", "result.field.page", "result.field.flux"];
-const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get"];
+const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
@@ -796,6 +796,12 @@ impl Session
             "study.context" if empty(data) => self.project().study_context(self.openems.is_some()),
             "study.list" if empty(data) => Ok(self.project().study_list()),
             "study.get" if fields(data, &["study_id"]) => self.project().study_get(identity(&data["study_id"])?,self.openems.as_deref()),
+            "study.sample_comparison" if fields(data, &["study_id", "right_case"]) =>
+            {
+                let right = data["right_case"].as_u64().and_then(|value| usize::try_from(value).ok())
+                    .ok_or(Error::Schema("비교의 오른쪽 격자 순번은 정수여야 합니다."))?;
+                self.project().study_sample_comparison(identity(&data["study_id"])?, right)
+            }
             _ => Err(Error::Schema("연구 조회 입력의 필드가 다릅니다.")),
         }
     }

@@ -2,6 +2,7 @@
 
 mod specification;
 mod execution;
+mod assessment;
 
 use super::*;
 use crate::solver::{make_native_plan, solver_digest, verify_transform};
@@ -39,6 +40,8 @@ pub(super) struct Study
     current_job: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assessment: Option<Value>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -128,7 +131,7 @@ impl Project
         let definition = self.seal_solver_file(&folder,"definition.json",&canonical_bytes(&definition)?)?;
         self.seal_snapshot(&snapshot,&source)?;
         let entry = Study {id,name:spec.name,snapshot:snapshot.clone(),specification:request.specification.clone(),
-            runtime_identity:runtime,definition,cases,created_at:now,state:StudyStatus::Ready,current_job:None,message:None};
+            runtime_identity:runtime,definition,cases,created_at:now,state:StudyStatus::Ready,current_job:None,message:None,assessment:None};
         let response = json!({"study_id":id,"state":"ready","snapshot":snapshot});
         let mut state = self.state.clone();
         state.studies.insert(id,entry);
@@ -171,11 +174,12 @@ impl Project
             solver_digest(path).is_ok_and(|hash| study.runtime_identity["engine_sha256"] == hash)
                 && verify_transform(path,&study.runtime_identity).is_ok()
         });
+        let assessment = self.study_assessment(study)?;
         let result = json!({"schema":VIEW,"study_id":id,"project_id":self.id(),"name":study.name,"state":study.state,
             "snapshot":study.snapshot,"specification":study.specification,"created_at":study.created_at,
             "source_revision_matches_current":study.snapshot["revision_id"] == json!(self.head()),
             "cases":rows,"current_job":current,"message":study.message.as_deref().unwrap_or("스냅샷과 모든 계획을 고정했습니다."),
-            "assessment":null,"runtime_configured":executable.is_some(),"runtime_matches":matches,"power_unit":"W*s^2",
+            "assessment":assessment,"runtime_configured":executable.is_some(),"runtime_matches":matches,"power_unit":"W*s^2",
             "absolute_power_w":null,"physics_validated":false,"fabrication_validated":false,"measurement_validated":false});
         if canonical_bytes(&result)?.len() > 60 * 1024
         {
