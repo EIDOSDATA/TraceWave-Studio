@@ -36,18 +36,18 @@ const EVIDENCE: &[(&str, &str, &str)] = &[
     ("measurement-evidence-reported","제출 근거","reported"),
 ];
 
-struct Input
+pub(super) struct Input
 {
     id: SharedString,
     entity: Entity<Note>,
     initial: String,
-    anchor: ScrollAnchor,
+    pub(super) anchor: ScrollAnchor,
     _scroll_focus: Subscription,
 }
 
 impl Input
 {
-    fn new(id: impl Into<SharedString>, label: impl Into<SharedString>, value: String, tab: isize, scroll: &ScrollHandle, window: &mut Window,
+    pub(super) fn new(id: impl Into<SharedString>, label: impl Into<SharedString>, value: String, tab: isize, scroll: &ScrollHandle, window: &mut Window,
         cx: &mut Context<Workspace>) -> Self
     {
         let id = id.into();
@@ -63,28 +63,33 @@ impl Input
         Self {id,entity,initial,anchor,_scroll_focus:subscription}
     }
 
-    fn value<'a>(&self, cx: &'a App) -> Result<&'a str>
+    pub(super) fn value<'a>(&self, cx: &'a App) -> Result<&'a str>
     {
         self.entity.read(cx).committed_value().ok_or(Error::Conflict("한글 입력 조합을 마친 뒤 검토하십시오."))
     }
 
-    fn render(&self) -> Stateful<Div>
+    pub(super) fn handle(&self, cx: &App) -> FocusHandle
+    {
+        self.entity.read(cx).focus.clone()
+    }
+
+    pub(super) fn render(&self) -> Stateful<Div>
     {
         div().id(format!("{}-anchor",self.id)).min_w_0().flex_1()
             .anchor_scroll(Some(self.anchor.clone())).child(self.entity.clone())
     }
 }
 
-struct AnchoredControl
+pub(super) struct AnchoredControl
 {
-    focus: FocusHandle,
-    anchor: ScrollAnchor,
+    pub(super) focus: FocusHandle,
+    pub(super) anchor: ScrollAnchor,
     _scroll_focus: Subscription,
 }
 
 impl AnchoredControl
 {
-    fn new(tab: isize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(tab: isize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let focus = cx.focus_handle().tab_index(tab).tab_stop(true);
         let anchor = ScrollAnchor::for_handle(scroll.clone());
@@ -93,10 +98,10 @@ impl AnchoredControl
     }
 }
 
-struct Review
+pub(super) struct Review
 {
-    input: Value,
-    candidate: Value,
+    pub(super) input: Value,
+    pub(super) candidate: Value,
 }
 
 pub(super) struct Draft
@@ -380,7 +385,7 @@ fn frequency_input(value: &str) -> Result<Value>
     Ok(json!({"text":text,"unit":unit}))
 }
 
-fn value_and_unit<'a>(value: &'a str, error: &'static str) -> Result<(&'a str,&'a str)>
+pub(super) fn value_and_unit<'a>(value: &'a str, error: &'static str) -> Result<(&'a str,&'a str)>
 {
     let mut tokens = value.split_whitespace();
     if let (Some(text),Some(unit),None) = (tokens.next(),tokens.next(),tokens.next())
@@ -390,7 +395,7 @@ fn value_and_unit<'a>(value: &'a str, error: &'static str) -> Result<(&'a str,&'
     Err(Error::Unit(error))
 }
 
-fn input_pair(first: &Input, second: &Input) -> Div
+pub(super) fn input_pair(first: &Input, second: &Input) -> Div
 {
     div().flex().gap(px(12.)).child(first.render()).child(second.render())
 }
@@ -400,7 +405,7 @@ pub(super) fn begin(workspace: &mut Workspace, source: &Value, editing: bool, wi
     let scroll = workspace.scroll.clone();
     let next = workspace.edit_results(|result, project| {
         let view = &mut result.measurement;
-        if !view.can_edit() || view.editor.is_some() || (editing && !view.selected_latest)
+        if !view.can_edit() || view.has_draft() || (editing && !view.selected_latest)
         {
             return None;
         }
@@ -435,9 +440,9 @@ pub(in crate::result_view) fn begin_import(workspace: &mut Workspace, window: &m
 {
     let scroll = workspace.scroll.clone();
     let next = workspace.edit_results(|result, project| {
-        if result.measurement.editor.is_some()
+        if result.measurement.has_draft()
         {
-            result.import.measurement_import_problem("열린 측정 기록 초안을 먼저 적용하거나 취소하십시오.".to_owned());
+            result.import.measurement_import_problem("열린 측정 기록 또는 정렬 초안을 먼저 적용하거나 취소하십시오.".to_owned());
             return None;
         }
         let import = result.import.take_measurement_import()?;
@@ -482,9 +487,14 @@ pub(in crate::result_view) fn resume_import(workspace: &mut Workspace, window: &
 
 fn import_focus(draft: &Draft, window: &mut Window, cx: &mut Context<Workspace>) -> FocusHandle
 {
-    let next = draft.name.entity.read(cx).focus.clone();
-    let handle = next.clone();
-    let anchor = draft.name.anchor.clone();
+    let next = draft.name.handle(cx);
+    reveal_focus(next.clone(),draft.name.anchor.clone(),window,cx);
+    next
+}
+
+/// @brief 새 검토 표가 배치된 뒤 초점이 있는 조작 위치를 창에 표시한다.
+pub(super) fn reveal_focus(handle: FocusHandle, anchor: ScrollAnchor, window: &mut Window, cx: &mut Context<Workspace>)
+{
     cx.on_next_frame(window,move |_,window,cx| {
         if handle.is_focused(window)
         {
@@ -492,7 +502,6 @@ fn import_focus(draft: &Draft, window: &mut Window, cx: &mut Context<Workspace>)
             window.on_next_frame(|window,_| window.refresh());
         }
     });
-    next
 }
 
 fn review_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
@@ -524,13 +533,7 @@ fn review_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, 
     if let Some((handle,anchor)) = next
     {
         handle.focus(window,cx);
-        cx.on_next_frame(window,move |_,window,cx| {
-            if handle.is_focused(window)
-            {
-                anchor.scroll_to(window,cx);
-                window.on_next_frame(|window,_| window.refresh());
-            }
-        });
+        reveal_focus(handle,anchor,window,cx);
     }
     cx.notify();
 }
@@ -605,7 +608,7 @@ fn cancel(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &m
     focus(next,window,cx);
 }
 
-fn focus(next: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Workspace>)
+pub(super) fn focus(next: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Workspace>)
 {
     if let Some(focus) = next
     {

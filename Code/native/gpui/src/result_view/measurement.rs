@@ -7,6 +7,7 @@ use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
 pub(super) mod editor;
+mod alignment;
 
 use super::{Scope, Tab, action, action_with_focus, array, source_button, status, table};
 use crate::workspace::{Workspace, control};
@@ -34,6 +35,7 @@ pub(super) struct MeasurementView
     previous_fields: FocusHandle,
     next_fields: FocusHandle,
     editor: Option<editor::Draft>,
+    alignment: alignment::AlignmentView,
     create_focus: FocusHandle,
     revise_focus: FocusHandle,
     selected_latest: bool,
@@ -43,7 +45,7 @@ impl MeasurementView
 {
     pub(super) fn has_draft(&self) -> bool
     {
-        self.editor.is_some()
+        self.editor.is_some() || self.alignment.has_draft()
     }
 
     pub(super) fn has_import_draft(&self) -> bool
@@ -59,7 +61,7 @@ impl MeasurementView
             previous_fields:cx.focus_handle().tab_index(60).tab_stop(true),
             next_fields:cx.focus_handle().tab_index(61).tab_stop(true),
             editor:None,create_focus:cx.focus_handle().tab_index(47).tab_stop(true),
-            revise_focus:cx.focus_handle().tab_index(51).tab_stop(true),selected_latest:false}
+            alignment:alignment::AlignmentView::new(cx),revise_focus:cx.focus_handle().tab_index(51).tab_stop(true),selected_latest:false}
     }
 
     pub(super) fn open(&mut self, project: &Project, scope: Scope)
@@ -77,6 +79,7 @@ impl MeasurementView
         self.selection = Value::Null;
         self.selected_latest = false;
         self.notice = None;
+        self.alignment.close_history();
         self.read_page(project, revision, 0);
     }
 
@@ -134,6 +137,10 @@ impl MeasurementView
         {
             panel = panel.child(draft.render(source,cx));
         }
+        else if let Some(alignment) = self.alignment.render(cx)
+        {
+            panel = panel.child(alignment);
+        }
         else
         {
             if self.can_edit() && source["source"].is_object() && source["pin"].is_object()
@@ -144,11 +151,18 @@ impl MeasurementView
                         editor::begin(workspace, &source, false, window, cx);
                     })));
             }
+            if source["source"].is_object() && source["pin"].is_object()
+            {
+                let source = source.clone();
+                panel = panel.child(control("measurement-align-selected","선택한 결과 정렬",48)
+                    .on_click(cx.listener(move |workspace, _, window, cx| alignment::begin(workspace,Some(&source),window,cx))));
+            }
             panel = panel.child(self.list(cx));
             if !self.detail.is_null()
             {
                 panel = panel.child(self.details(cx));
             }
+            panel = panel.child(alignment::list(&self.page["alignments"],cx));
         }
         if let Some((notice, failed)) = &self.notice
         {
@@ -247,7 +261,9 @@ impl MeasurementView
                 .when(self.can_edit() && self.selected_latest, |bar| bar.child(control("measurement-revise","시료·교정 기록 수정",51)
                     .track_focus(&self.revise_focus).on_click(cx.listener(|workspace, _, window, cx| {
                         editor::begin(workspace, &Value::Null, true, window, cx);
-                    })))))
+                    }))))
+                .child(control("measurement-align-record","이 측정 기록의 결과 정렬",61)
+                    .on_click(cx.listener(|workspace, _, window, cx| alignment::begin(workspace,None,window,cx)))))
             .child(div().id("measurement-field-groups").flex().flex_wrap().gap_2().children(group_buttons));
         let group = GROUPS[self.group].0;
         if group == "evidence"

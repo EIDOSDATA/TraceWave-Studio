@@ -49,7 +49,7 @@ impl Collection
 impl Project
 {
     /// @brief 명시 개정의 색인과 원래 게시 명령을 검증한 뒤 봉인된 보고서만 읽는다.
-    pub(crate) fn read_measurement_history(&self, revision: Uuid, id: Uuid, digest: &str, input: &Value) -> Result<Value>
+    pub fn read_measurement_history(&self, revision: Uuid, id: Uuid, digest: &str, input: &Value) -> Result<Value>
     {
         let offset = input["offset"].as_u64().and_then(|value| usize::try_from(value).ok())
             .ok_or(Error::Resource("조회 시작 순번 또는 페이지 크기가 유효하지 않습니다."))?;
