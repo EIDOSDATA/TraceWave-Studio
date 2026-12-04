@@ -134,6 +134,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     {
         let transport = if command == "serve-workspace" { Transport::JsonRpc } else { Transport::Mcp };
         let mut session = Session::new_workspace(Path::new(path), transport)?;
+        if let Some(path) = env::var_os("TRACEWAVE_CATALOG")
+        {
+            session = session.with_catalog(Path::new(&path));
+        }
         if !session.serve(io::stdin().lock(), io::stdout().lock())?
         {
             std::process::exit(2);

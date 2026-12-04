@@ -1,7 +1,8 @@
 //! @brief 작업 영역으로 전송한 보존 ZIP을 검토하고 원본 프로젝트를 원자 게시한다.
 
 use super::*;
-use crate::project::{MAX_RECEIPTS, RETENTION_SECONDS, RequestEpoch, check_cached_request, external_key, lock, write_atomic_state};
+use crate::project::{MAX_RECEIPTS, RETENTION_SECONDS, ProjectLocation, RequestEpoch, check_cached_request,
+    external_key, lock, project_location, write_atomic_state};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use std::io::{ErrorKind, Seek, SeekFrom};
@@ -116,6 +117,58 @@ impl Receiver
         state.epoch = Some(epoch);
         self.persist(state)?;
         Ok(epoch)
+    }
+
+    pub fn epoch(&self, now: i64) -> Option<RequestEpoch>
+    {
+        self.state.epoch.filter(|epoch| epoch.expires_at > now)
+    }
+
+    pub fn has_request(&self, key: Uuid) -> bool
+    {
+        self.state.receipts.contains_key(&key)
+    }
+
+    /// @brief 예약 중인 경로와 임의 외부 경로를 제외한 작업 영역의 프로젝트를 확인한다.
+    pub fn projects(&self) -> Result<Vec<(String, PathBuf, ProjectLocation)>>
+    {
+        let folder = match owned_folder(&self.workspace, "projects", false)
+        {
+            Ok(folder) => folder,
+            Err(Error::Io(error)) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut projects = Vec::new();
+        let mut owners = BTreeSet::new();
+        for entry in fs::read_dir(folder)?
+        {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else
+            {
+                continue;
+            };
+            let label = format!("projects/{name}");
+            if !entry.file_type()?.is_dir() || validate_path(&label).is_err() || label.chars().count() > 256
+                || self.state.restores.values().any(|row| row["path"] == label && row["status"] == "reserved")
+            {
+                continue;
+            }
+            let path = entry.path();
+            if path.canonicalize()? != path
+            {
+                continue;
+            }
+            if let Some(location) = project_location(&path)?
+            {
+                if !owners.insert(location.project_id)
+                {
+                    return Err(Error::Conflict("작업 영역에 같은 프로젝트 ID가 여러 경로에 있습니다."));
+                }
+                projects.push((label, path, location));
+            }
+        }
+        Ok(projects)
     }
 
     pub fn begin(&mut self, bytes: u64, digest: &str, now: i64) -> Result<Value>
@@ -348,16 +401,10 @@ impl Receiver
             {
                 return Err(Error::Conflict("복원할 프로젝트의 경로가 이미 존재합니다."));
             }
-            if entry.file_type()?.is_dir()
+            if entry.file_type()?.is_dir() && entry.path().canonicalize()? == entry.path()
+                && project_location(&entry.path())?.is_some_and(|location| location.project_id == package.manifest.project_id)
             {
-                match read_limited(&entry.path().join("state.json"), 24 * MIB)
-                {
-                    Ok(raw) if serde_json::from_slice::<Value>(&raw)?["project_id"] == json!(package.manifest.project_id) =>
-                        return Err(Error::Conflict("같은 프로젝트 ID가 작업 영역에 이미 존재합니다.")),
-                    Ok(_) => (),
-                    Err(Error::Io(error)) if error.kind() == ErrorKind::NotFound => (),
-                    Err(error) => return Err(error),
-                }
+                return Err(Error::Conflict("같은 프로젝트 ID가 작업 영역에 이미 존재합니다."));
             }
         }
         Ok(None)

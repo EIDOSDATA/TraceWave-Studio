@@ -4,7 +4,7 @@ use crate::archive::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ARCHIVE_RECEIV
     ARCHIVE_RECEIVE_METHODS, ARCHIVE_RECEIVE_PROFILE, ArchiveBuildRequest, ReceiveRequest, Receiver, valid_digest};
 use crate::history::Direction;
 use crate::jobs::{JobRequest, Operation};
-use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS};
+use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
 use crate::{Catalog, Error, Project, canonical_bytes, canonical_hash};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
@@ -56,7 +56,7 @@ pub struct Session
 enum Authority
 {
     Project(Project),
-    Workspace(Receiver),
+    Workspace { receiver:Receiver, active:Option<Project> },
 }
 
 impl Session
@@ -70,26 +70,26 @@ impl Session
     /// @brief 프로젝트 수신과 복원에 사용하는 작업 영역의 표준 입출력 연결을 연다.
     pub fn new_workspace(workspace: &std::path::Path, transport: Transport) -> crate::Result<Self>
     {
-        Ok(Self { authority:Authority::Workspace(Receiver::open(workspace)?), transport,
+        Ok(Self { authority:Authority::Workspace { receiver:Receiver::open(workspace)?, active:None }, transport,
             negotiated:false, initialized:false, catalog:Catalog::new(None) })
     }
 
     fn project(&self) -> &Project
     {
-        let Authority::Project(project) = &self.authority else
+        match &self.authority
         {
-            unreachable!("작업 영역 호출을 프로젝트에 전달할 수 없습니다.");
-        };
-        project
+            Authority::Project(project) | Authority::Workspace {active:Some(project), ..} => project,
+            Authority::Workspace {active:None, ..} => unreachable!("호출할 작업 영역 프로젝트를 먼저 찾아야 합니다."),
+        }
     }
 
     fn project_mut(&mut self) -> &mut Project
     {
-        let Authority::Project(project) = &mut self.authority else
+        match &mut self.authority
         {
-            unreachable!("작업 영역 호출을 프로젝트에 전달할 수 없습니다.");
-        };
-        project
+            Authority::Project(project) | Authority::Workspace {active:Some(project), ..} => project,
+            Authority::Workspace {active:None, ..} => unreachable!("호출할 작업 영역 프로젝트를 먼저 찾아야 합니다."),
+        }
     }
 
     /// @brief 서버 실행 설정에 있는 기존 카탈로그 인덱스를 읽기 전용으로 연결한다.
@@ -140,7 +140,7 @@ impl Session
 
     fn drive_jobs(&mut self) -> io::Result<()>
     {
-        if let Authority::Project(project) = &mut self.authority
+        if let Authority::Project(project) | Authority::Workspace {active:Some(project), ..} = &mut self.authority
         {
             project.run_pending(OffsetDateTime::now_utc().unix_timestamp()).map_err(io::Error::other)?;
         }
@@ -213,17 +213,23 @@ impl Session
 
     fn rpc(&mut self, id: Value, method: &str, params: &Value, now: i64) -> Value
     {
-        if let Authority::Workspace(receiver) = &mut self.authority
+        if let Authority::Workspace {receiver, active} = &mut self.authority
         {
-            if method != "capabilities.get" && !ARCHIVE_RECEIVE_METHODS.contains(&method)
+            if method == "capabilities.get" || ARCHIVE_RECEIVE_METHODS.contains(&method)
             {
-                return fault(id, -32601, "Method not found", None);
+                return match receive_archive(receiver, method, params, now)
+                {
+                    Ok(result) => success(id, result),
+                    Err(error) => domain_fault(id, error),
+                };
             }
-            return match receive_archive(receiver, method, params, now)
+            if method_requires_project(method)
             {
-                Ok(result) => success(id, result),
-                Err(error) => domain_fault(id, error),
-            };
+                if let Err(error) = select_workspace_project(receiver, active, method, params, now)
+                {
+                    return domain_fault(id, error);
+                }
+            }
         }
         if method == "capabilities.get"
         {
@@ -300,35 +306,12 @@ impl Session
     fn capabilities(&mut self, now: i64) -> crate::Result<Value>
     {
         let epoch = self.project_mut().issue_epoch(now)?;
-        let mut methods = Map::from_iter([("capabilities.get".to_owned(), json!({
-            "status": "implemented", "api_id": "API-001",
-        }))]);
-        for (name, profile) in SUPPORTED
-        {
-            methods.insert((*name).to_owned(), json!({"status": "implemented", "extension_profile": profile}));
-        }
-        for (name, id) in FILE_METHODS.iter().copied().chain([("job.cancel", "API-014"), ("job.status", "API-015")])
-        {
-            methods.insert(name.to_owned(), json!({"status":"implemented","api_id":id}));
-        }
-        for name in CATALOG_METHODS
-        {
-            methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":"rfad.catalog/0.1"}));
-        }
-        for name in PCB_SELECTION_METHODS
-        {
-            methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":"rfad.pcb-selection/0.1"}));
-        }
-        for name in ARCHIVE_METHODS
-        {
-            methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":ARCHIVE_EXPORT_PROFILE}));
-        }
         Ok(json!({
             "contract_version": VERSION, "service_version": env!("CARGO_PKG_VERSION"),
             "profile": "rfad.native-projects/0.1", "project_id": self.project().id(),
             "project_path": self.project().api_path()?,
             "runtime": {"os": std::env::consts::OS, "core": "rust"},
-            "methods": methods, "tested_envelopes": [],
+            "methods": project_methods(), "tested_envelopes": [],
             "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
             "project_profile": {"canvas_operations": ["translate"], "scope": "one open project"},
             "idempotency_policy": {
@@ -491,7 +474,24 @@ impl Session
             value.as_u64().and_then(|value| usize::try_from(value).ok())
                 .ok_or(Error::Schema("cursor는 음수가 아닌 정수여야 합니다."))
         })?;
-        self.project().job_status(identity(&data["job_id"])?, cursor)
+        let project = self.project();
+        let mut result = project.job_status(identity(&data["job_id"])?, cursor)?;
+        if matches!(&self.authority, Authority::Workspace {..})
+        {
+            let prefix = project.api_path()?;
+            for event in result["events"].as_array_mut().into_iter().flatten()
+            {
+                if let Some(uri) = event.get_mut("operation_result").and_then(|value| value.get_mut("artifact"))
+                    .and_then(|value| value.get_mut("uri"))
+                {
+                    if let Some(relative) = uri.as_str().filter(|uri| !uri.starts_with("projects/"))
+                    {
+                        *uri = json!(format!("{prefix}/{relative}"));
+                    }
+                }
+            }
+        }
+        Ok(result)
     }
 
     fn cancel_job(&mut self, params: &Value, now: i64) -> crate::Result<Value>
@@ -636,15 +636,13 @@ impl Session
                 {
                     return fault(id, -32602, "No cursor is required", None);
                 }
-                let mut names: Vec<_> = match &self.authority
+                let mut names: Vec<_> = project_methods().into_iter().map(|(name, _)| name).collect();
+                if matches!(&self.authority, Authority::Workspace {..})
                 {
-                    Authority::Workspace(_) => ARCHIVE_RECEIVE_METHODS.iter().copied().chain(["capabilities.get"]).collect(),
-                    Authority::Project(_) => SUPPORTED.iter().chain(FILE_METHODS).map(|(name, _)| *name)
-                        .chain(["capabilities.get", "job.cancel", "job.status"])
-                        .chain(CATALOG_METHODS.iter().chain(PCB_SELECTION_METHODS).chain(ARCHIVE_METHODS).copied()).collect(),
-                };
+                    names.extend(ARCHIVE_RECEIVE_METHODS.iter().map(|name| (*name).to_owned()));
+                }
                 names.sort_unstable();
-                json!({"tools": names.into_iter().map(tool).collect::<Vec<_>>()})
+                json!({"tools": names.iter().map(|name| tool(name)).collect::<Vec<_>>()})
             }
             "tools/call" =>
             {
@@ -652,12 +650,8 @@ impl Session
                 {
                     return fault(id, -32602, "Unknown tool", None);
                 };
-                let allowed = match &self.authority
-                {
-                    Authority::Workspace(_) => name == "capabilities.get" || ARCHIVE_RECEIVE_METHODS.contains(&name),
-                    Authority::Project(_) => matches!(name, "capabilities.get" | "job.status") || is_project_mutation(name)
-                        || CATALOG_METHODS.contains(&name) || PCB_SELECTION_METHODS.contains(&name) || ARCHIVE_METHODS.contains(&name),
-                };
+                let allowed = name == "capabilities.get" || CATALOG_METHODS.contains(&name) || method_requires_project(name)
+                    || (matches!(&self.authority, Authority::Workspace {..}) && ARCHIVE_RECEIVE_METHODS.contains(&name));
                 if !keys_allowed(params, &["name", "arguments", "_meta"]) || !allowed
                 {
                     return fault(id, -32602, "Unknown tool", None);
@@ -680,6 +674,94 @@ impl Session
     }
 }
 
+fn method_requires_project(method: &str) -> bool
+{
+    method == "job.status" || is_project_mutation(method) || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
+}
+
+fn select_workspace_project(receiver: &Receiver, active: &mut Option<Project>, method: &str, params: &Value, now: i64)
+    -> crate::Result<()>
+{
+    let request_key = if is_project_mutation(method)
+    {
+        let (key, epoch) = mutation_identity(params)?;
+        let key = external_key(epoch, key)?;
+        if receiver.has_request(key)
+        {
+            return Err(Error::Conflict("같은 요청 키를 작업 영역의 다른 기능에 사용할 수 없습니다."));
+        }
+        Some((key, epoch))
+    }
+    else
+    {
+        None
+    };
+    let projects = receiver.projects()?;
+    let data = &params["input"];
+    let selected = match method
+    {
+        "project.open" =>
+        {
+            let label = data["path"].as_str().ok_or(Error::Schema("열 프로젝트의 등록 경로가 필요합니다."))?;
+            projects.iter().find(|(name, _, _)| name == label)
+        }
+        "job.status" | "job.cancel" =>
+        {
+            let id = identity(&data["job_id"])?;
+            projects.iter().find(|(_, _, location)| location.jobs.contains(&id))
+        }
+        _ =>
+        {
+            let id = identity(&params["context"]["project_id"])?;
+            projects.iter().find(|(_, _, location)| location.project_id == id)
+        }
+    }.ok_or(Error::Schema("작업 영역에 등록된 프로젝트 또는 작업을 찾을 수 없습니다."))?;
+    let (path, location) = (&selected.1, &selected.2);
+    let epoch = receiver.epoch(now);
+    if let Some((key, requested_epoch)) = request_key
+    {
+        if projects.iter().any(|(_, _, other)| other.project_id != location.project_id && other.requests.contains(&key))
+        {
+            return Err(Error::Conflict("같은 요청 키를 작업 영역의 다른 프로젝트에 사용할 수 없습니다."));
+        }
+        if !location.requests.contains(&key) && !epoch.is_some_and(|epoch| epoch.id == requested_epoch)
+        {
+            return Err(Error::IdempotencyExpired("작업 영역에서 발급한 epoch가 필요합니다."));
+        }
+    }
+    if !active.as_ref().is_some_and(|project| &project.root == path)
+    {
+        *active = Some(Project::open(path)?);
+    }
+    if let (Some(project), Some(epoch), Some(_)) = (active, epoch, request_key)
+    {
+        project.adopt_epoch(epoch)?;
+    }
+    Ok(())
+}
+
+fn project_methods() -> Map<String, Value>
+{
+    let mut methods = Map::from_iter([("capabilities.get".to_owned(), json!({"status":"implemented","api_id":"API-001"}))]);
+    for (name, profile) in SUPPORTED
+    {
+        methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":profile}));
+    }
+    for (name, id) in FILE_METHODS.iter().copied().chain([("job.cancel", "API-014"), ("job.status", "API-015")])
+    {
+        methods.insert(name.to_owned(), json!({"status":"implemented","api_id":id}));
+    }
+    for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
+        (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE)]
+    {
+        for name in names
+        {
+            methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":profile}));
+        }
+    }
+    methods
+}
+
 fn receive_archive(receiver: &mut Receiver, method: &str, params: &Value, now: i64) -> crate::Result<Value>
 {
     if !empty(&params["context"])
@@ -693,6 +775,11 @@ fn receive_archive(receiver: &mut Receiver, method: &str, params: &Value, now: i
         if !fields(data, &["upload_id", "archive_sha256", "review_hash"])
         {
             return Err(Error::Schema("수신 ZIP의 전송 ID, ZIP 해시 및 검토 해시가 필요합니다."));
+        }
+        let digest = external_key(epoch, key)?;
+        if receiver.projects()?.iter().any(|(_, _, project)| project.requests.contains(&digest))
+        {
+            return Err(Error::Conflict("같은 요청 키를 작업 영역의 다른 프로젝트 기능에 사용할 수 없습니다."));
         }
         return receiver.restore(ReceiveRequest {
             upload_id:identity(&data["upload_id"])?, archive_sha256:archive_digest(&data["archive_sha256"])?,
@@ -714,15 +801,17 @@ fn receive_archive(receiver: &mut Receiver, method: &str, params: &Value, now: i
         "capabilities.get" if empty(data) =>
         {
             let epoch = receiver.issue_epoch(now)?;
-            let mut methods = Map::from_iter(ARCHIVE_RECEIVE_METHODS.iter().map(|name| {
+            let mut methods = project_methods();
+            methods.extend(ARCHIVE_RECEIVE_METHODS.iter().map(|name| {
                 ((*name).to_owned(), json!({"status":"implemented","extension_profile":ARCHIVE_RECEIVE_PROFILE}))
             }));
-            methods.insert("capabilities.get".to_owned(), json!({"status":"implemented","api_id":"API-001"}));
             Ok(json!({
                 "contract_version":VERSION,"service_version":env!("CARGO_PKG_VERSION"),
                 "profile":ARCHIVE_RECEIVE_PROFILE,"methods":methods,
                 "archive_receive_profile":{"profile":ARCHIVE_RECEIVE_PROFILE,"zip_bytes":ARCHIVE_RECEIVE_MAX,
                     "chunk_bytes":ARCHIVE_CHUNK_BYTES,"preview_required":true,"execution_on_restore":false},
+                "project_profile":{"open_modes":["open","recover"],"open_result_modes":["summary"],
+                    "canvas_operations":["translate"],"mutating_batch":false,"mutating_notification":false},
                 "idempotency_policy":{"status":"implemented","mutations_enabled":true,"request_key_epoch":epoch.id,
                     "epoch_expires_at":epoch.expires_at,"receipt_retention_seconds":RETENTION_SECONDS,
                     "authority":"workspace_journal","max_receipts":MAX_RECEIPTS},

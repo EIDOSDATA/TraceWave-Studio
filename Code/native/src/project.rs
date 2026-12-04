@@ -136,6 +136,54 @@ pub struct Project
     _lock: File,
 }
 
+/// @brief 기록자 잠금을 열기 전에 작업 영역에서 소유 프로젝트와 접수 위치를 찾는다.
+pub(crate) struct ProjectLocation
+{
+    pub project_id: Uuid,
+    pub jobs: BTreeSet<Uuid>,
+    pub requests: BTreeSet<Uuid>,
+}
+
+#[derive(Deserialize)]
+struct IndexedJob
+{
+    id: Uuid,
+}
+
+#[derive(Deserialize)]
+struct IndexedProject
+{
+    version: String,
+    project_id: Uuid,
+    #[serde(default)]
+    jobs: BTreeMap<Uuid, IndexedJob>,
+    #[serde(default)]
+    receipts: BTreeMap<Uuid, serde::de::IgnoredAny>,
+    #[serde(default)]
+    cancellations: BTreeMap<Uuid, serde::de::IgnoredAny>,
+    #[serde(default)]
+    archive_receipts: BTreeMap<Uuid, serde::de::IgnoredAny>,
+}
+
+pub(crate) fn project_location(path: &Path) -> Result<Option<ProjectLocation>>
+{
+    let raw = match read_bounded(&path.join(STATE_FILE))
+    {
+        Ok(raw) => raw,
+        Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let state: IndexedProject = serde_json::from_slice(&raw)?;
+    if state.version != STATE_VERSION
+    {
+        return Err(Error::Version("지원하지 않는 작업 영역 프로젝트 저장 형식입니다."));
+    }
+    let jobs = state.jobs.values().map(|job| job.id).collect();
+    let requests = state.receipts.into_keys().chain(state.jobs.into_keys()).chain(state.cancellations.into_keys())
+        .chain(state.archive_receipts.into_keys()).collect();
+    Ok(Some(ProjectLocation {project_id:state.project_id, jobs, requests}))
+}
+
 impl Project
 {
     /// @brief 제공한 설계 원본을 새 경로의 최초 저장 개정으로 기록한다.
@@ -522,6 +570,18 @@ impl Project
         write_state(&self.root, &state)?;
         self.state = state;
         Ok(epoch)
+    }
+
+    /// @brief 상위 작업 영역의 발급 epoch를 프로젝트 작업의 기록자에 연결한다.
+    pub(crate) fn adopt_epoch(&mut self, epoch: RequestEpoch) -> Result<()>
+    {
+        if self.state.epoch.is_some_and(|current| current.id == epoch.id && current.expires_at == epoch.expires_at)
+        {
+            return Ok(());
+        }
+        let mut state = self.state.clone();
+        state.epoch = Some(epoch);
+        self.publish_state(state)
     }
 
     /// @brief 공개 요청의 해시·만료·응답 이력을 실제 편집과 한 번에 게시한다.
