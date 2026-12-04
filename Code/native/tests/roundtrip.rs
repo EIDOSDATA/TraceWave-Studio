@@ -1,6 +1,9 @@
 //! @brief Windows 한글 경로의 초기 개정과 실제 저장 및 재사용을 검증한다.
 
-use serde_json::Value;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 use tracewave_core::{Error, HistoryRequest, MoveRequest, Project, canonical_bytes, canonical_hash};
@@ -192,6 +195,49 @@ fn native_occt_nested_assembly()
         assert_eq!(placement["solid_count"], 1);
         assert!(placement["volume_mm3"].as_f64().is_some_and(|volume| volume > 0.));
     }
+    let mut source_step = fs::read_to_string(output.join("assembly.step")).unwrap();
+    for name in ["상위 조립", "하위 조립", "브래킷", "왼쪽", "오른쪽", "공유 부품"]
+    {
+        let hex = name.encode_utf16().map(|unit| format!("{unit:04X}")).collect::<String>();
+        source_step = source_step.replace(name, &format!("\\X2\\{hex}\\X0\\"));
+    }
+    assert!(source_step.is_ascii());
+    let digest = format!("{:x}", Sha256::digest(source_step.as_bytes()));
+    let chunks = STANDARD.encode(source_step).as_bytes().chunks(4096)
+        .map(|chunk| std::str::from_utf8(chunk).unwrap().to_owned()).collect::<Vec<_>>();
+    let scenario = Uuid::from_u128(601);
+    let part = Uuid::from_u128(602);
+    let missing = json!({"value_si":null,"dimension":"length","display_unit":"mm","status":"missing","source_refs":[]});
+    document["extensions"]["rfad.physical_setup"] = json!({
+        "schema":"rfad.physical-setup/0.1","stack":null,"surfaces":[],"active_scenario_id":scenario,
+        "scenarios":[{"id":scenario,"name":"외부 조립 검토","source_refs":[]}],
+        "parts":[{"id":part,"name":"봉인된 외부 조립","scenario_id":scenario,"kind":"step",
+            "x":length(0.075),"y":length(0.005),"z":length(0.006),"width":missing,"height":missing,"depth":missing,
+            "yaw":{"value_si":std::f64::consts::FRAC_PI_2,"dimension":"angle","display_unit":"deg",
+                "status":"user_entered","source_refs":[]},
+            "visible":true,"include_in_export":true,"include_in_em":false,"material_id":null,"source_refs":[],
+            "step":{"name":"현재 파일 경로가 없는 조립.step","sha256":digest,"chunks":chunks}}],
+    });
+    let installed = Project::create(&temporary.path().join("저장 개정의 외부 조립"), &document).unwrap();
+    let placement = installed.build_cad(Path::new(&worker)).unwrap();
+    let report = read_json(&placement.with_file_name("validation.json"));
+    let source = &report["environment_sources"][0];
+    assert_eq!(source["sha256"], digest);
+    assert_eq!(source["hierarchy_in_step"], true);
+    let tree = &source["assembly"];
+    assert_eq!(tree["original_root_name"], "상위 조립");
+    assert_eq!(tree["shared_definition_count"], 1);
+    assert_eq!(tree["placement_count"], 2);
+    for (index, (suffix, position)) in [("오른쪽", [67., 25., 8.]), ("왼쪽", [67., 5., 8.])].into_iter().enumerate()
+    {
+        let occurrence = &tree["placements"][index];
+        assert_eq!(occurrence["path"], format!("{part}/브래킷/{suffix}"));
+        assert_eq!(occurrence["definition"], "공유 부품");
+        assert!(occurrence["translation_mm"].as_array().unwrap().iter().zip(position)
+            .all(|(actual, expected)| (actual.as_f64().unwrap() - expected).abs() < 1e-7));
+    }
+    assert_eq!(installed.read_revision(installed.saved_revision()).unwrap(), document);
+
     assert_eq!(fs::read(&external).unwrap(), original);
     specification["parts"][0]["uri"] = serde_json::json!("../외부 부품.step");
     fs::write(&request, canonical_bytes(&specification).unwrap()).unwrap();

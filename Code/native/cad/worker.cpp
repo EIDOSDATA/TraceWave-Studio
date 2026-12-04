@@ -62,6 +62,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
@@ -86,6 +87,8 @@ struct Body
     std::vector<std::string> sources;
     TopoDS_Shape shape;
     Json stored_step{};
+    std::optional<StoredStep> assembly{};
+    TopLoc_Location stored_placement{};
 };
 
 struct ViaContact
@@ -587,15 +590,20 @@ void place_environment(const Json& parts, const fs::path& stage, std::vector<Bod
         const auto kind = part.at("kind");
         TopoDS_Shape shape;
         Json stored;
+        std::optional<StoredStep> assembly;
         if (kind == "step")
         {
             const auto path = stage / "external" / (id + ".step");
             const auto& reference = part.at("source_step");
             require(fs::file_size(path) == reference.at("bytes").get<std::size_t>(), "외부 STEP 원본의 작업 바이트 수가 다릅니다.");
-            const auto imported = read_stored_solid(path);
+            auto imported = read_stored_step(path);
             shape = imported.shape;
             stored = {{"id", id}, {"sha256", reference.at("sha256")}, {"bytes", reference.at("bytes")},
                 {"source_length_unit", imported.unit}, {"source_to_mm", imported.to_mm}};
+            if (!imported.assembly.IsNull())
+            {
+                assembly = std::move(imported);
+            }
         }
         else
         {
@@ -632,7 +640,7 @@ void place_environment(const Json& parts, const fs::path& stage, std::vector<Bod
             require(std::max({std::abs(point.X()), std::abs(point.Y()), std::abs(point.Z())}) <= 1e6,
                 "외부 설치 물체의 배치 경계가 CAD 좌표 범위를 벗어났습니다.");
         }
-        bodies.push_back({id, id, "environment", {id}, shape, stored});
+        bodies.push_back({id, id, "environment", {id}, shape, stored, std::move(assembly), TopLoc_Location(transform)});
     }
 }
 
@@ -981,11 +989,19 @@ void export_step(const std::vector<Body>& bodies, const fs::path& path)
     Handle(TDocStd_Document) document;
     application->NewDocument("MDTV-XCAF", document);
     auto shapes = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+    TDF_LabelSequence stored_roots;
     for (const auto& body : bodies)
     {
         require(!body.shape.IsNull() && BRepCheck_Analyzer(body.shape).IsValid(), "OCCT가 유효하지 않은 B-rep를 생성했습니다.");
-        const auto label = shapes->AddShape(body.shape, false);
-        TDataStd_Name::Set(label, TCollection_ExtendedString(body.id.c_str(), true));
+        if (body.assembly)
+        {
+            stored_roots.Append(place_stored_tree(*body.assembly, body.stored_placement, document, body.id));
+        }
+        else
+        {
+            const auto label = shapes->AddShape(body.shape, false);
+            TDataStd_Name::Set(label, TCollection_ExtendedString(body.id.c_str(), true));
+        }
     }
     STEPControl_Controller::Init();
     require(Interface_Static::SetCVal("write.step.schema", "AP242DIS"), "AP242 변환을 설정할 수 없습니다.");
@@ -993,6 +1009,10 @@ void export_step(const std::vector<Body>& bodies, const fs::path& path)
     STEPCAFControl_Writer writer;
     writer.SetNameMode(true);
     require(writer.Transfer(document, STEPControl_AsIs), "AP242 STEP 전달이 실패했습니다.");
+    if (!stored_roots.IsEmpty())
+    {
+        export_stored_tree_names(writer, stored_roots);
+    }
     std::ofstream file(path, std::ios::binary);
     require(file.good() && writer.WriteStream(file) == IFSelect_RetDone, "STEP 저장이 실패했습니다.");
     file.close();
@@ -1020,9 +1040,15 @@ Json read_step(const std::vector<Body>& bodies, const std::vector<ViaContact>& c
     application->NewDocument("MDTV-XCAF", restored);
     require(reader.Transfer(restored), "STEP 재수신 B-rep 구성이 실패했습니다.");
     TDF_LabelSequence labels;
-    XCAFDoc_DocumentTool::ShapeTool(restored->Main())->GetFreeShapes(labels);
+    const auto restored_tool = XCAFDoc_DocumentTool::ShapeTool(restored->Main());
+    if (std::any_of(bodies.begin(), bodies.end(), [](const Body& body) {return body.assembly.has_value();}))
+    {
+        import_stored_tree_names(reader, restored_tool);
+    }
+    restored_tool->GetFreeShapes(labels);
     require(static_cast<std::size_t>(labels.Length()) == expected.size(), "STEP 몸체 수가 달라졌습니다.");
     Json verified = Json::array();
+    std::map<std::string, Json> trees;
     std::map<std::string, TopoDS_Shape> restored_shapes;
     for (int i = 1; i <= labels.Length(); ++i)
     {
@@ -1035,6 +1061,10 @@ Json read_step(const std::vector<Body>& bodies, const std::vector<ViaContact>& c
         require(!restored_body.IsNull() && BRepCheck_Analyzer(restored_body).IsValid(), "STEP으로 읽은 B-rep 위상이 유효하지 않습니다.");
         restored_shapes.emplace(name, restored_body);
         const auto target = measure(restored_body);
+        if (expected_body.assembly)
+        {
+            trees.emplace(name, check_stored_tree(*expected_body.assembly, expected_body.stored_placement, label, name));
+        }
         const auto [error, deviation] = compare_measure(source, target);
         Json measured{{"id", name}, {"solid_count", target.solids}, {"volume_mm3", target.volume},
             {"max_bounds_error_mm", error}, {"volume_error_mm3", deviation}};
@@ -1061,7 +1091,13 @@ Json read_step(const std::vector<Body>& bodies, const std::vector<ViaContact>& c
     {
         if (body.stored_step.is_object())
         {
-            sources.push_back(body.stored_step);
+            auto source = body.stored_step;
+            if (const auto tree = trees.find(body.id); tree != trees.end())
+            {
+                source["hierarchy_in_step"] = true;
+                source["assembly"] = tree->second;
+            }
+            sources.push_back(std::move(source));
         }
     }
     if (!sources.empty())

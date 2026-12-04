@@ -428,7 +428,7 @@ impl CadProcess
                 {
                     Some(b"E_CONNECTIVITY") => Error::Connectivity("OCCT가 연결 조건 또는 고체 간의 겹침을 검증하지 못했습니다."),
                     Some(b"E_UNIT") => Error::Unit("OCCT가 외부 STEP의 단일 mm 또는 inch 길이 단위를 확인하지 못했습니다."),
-                    Some(b"E_UNSUPPORTED") => Error::Unsupported("현재 작업자는 저장된 외부 STEP의 닫힌 단일 고체를 지원합니다."),
+                    Some(b"E_UNSUPPORTED") => Error::Unsupported("저장된 외부 STEP의 원본 또는 배치 형식을 지원하지 않습니다."),
                     _ => Error::Geometry("OCCT 작업자가 형상 생성에 실패했습니다."),
                 };
                 Err(error)
