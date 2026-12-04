@@ -8,8 +8,10 @@ use std::path::Path;
 use tracewave_core::Catalog;
 use uuid::Uuid;
 
+mod material_editor;
 mod port_editor;
 
+use material_editor::MaterialEditor;
 use port_editor::{PortEditor, ReviewPort};
 
 const TYPES: [(&str, &str, &str); 5] = [
@@ -31,6 +33,7 @@ struct ProjectReview
 enum ReviewEditor
 {
     Layer(LayerInput),
+    Material(MaterialEditor),
     Port(PortEditor),
 }
 
@@ -382,6 +385,53 @@ impl CatalogView
         }
     }
 
+    /// @brief 현재 프로젝트의 층과 관측 원문을 각각 고정해 새 재료의 후보를 설정한다.
+    fn edit_material(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let (Some(detail),Some(workspace)) = (&self.detail,&self.workspace) else
+        {
+            return;
+        };
+        match workspace.read(cx).pcb_selection_context()
+        {
+            Ok(context) =>
+            {
+                let previous = self.review.as_ref()
+                    .filter(|review| review.input["specification"]["source"].is_null())
+                    .map(|review| &review.input);
+                self.editor = Some(ReviewEditor::Material(MaterialEditor::new(detail,&context,previous,window,cx)));
+                self.scroll.set_offset(point(px(0.),px(0.)));
+                self.failure = None;
+            }
+            Err(error) => self.failure = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// @brief 기존 적층의 형상과 두께를 둔 채 물성 후보를 같은 코어에서 미리 본다.
+    fn review_material(&mut self, cx: &mut Context<Self>)
+    {
+        let (Some(ReviewEditor::Material(editor)),Some(workspace)) = (&self.editor,&self.workspace) else
+        {
+            return;
+        };
+        let result = editor.input(cx).and_then(|input| workspace.read(cx).review_pcb_input(&input,&self.catalog)
+            .map(|candidate| (input,candidate)));
+        match result
+        {
+            Ok((input,candidate)) =>
+            {
+                self.review = Some(ProjectReview {input,candidate,command:Uuid::new_v4(),ports:Vec::new()});
+                self.draft = None;
+                self.applied = None;
+                self.editor = None;
+                self.failure = None;
+            }
+            Err(error) => self.failure = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let (Some(ReviewEditor::Port(editor)),Some(review)) = (&self.editor,&self.review)
@@ -422,6 +472,10 @@ impl Render for CatalogView
         if let (Some(ReviewEditor::Port(editor)), Some(review)) = (&self.editor, &self.review)
         {
             rows = rows.child(editor.panel(&review.ports[editor.index],cx));
+        }
+        if let Some(ReviewEditor::Material(editor)) = &self.editor
+        {
+            rows = rows.child(editor.panel(cx));
         }
         if let Some(page) = &self.page
         {
@@ -464,7 +518,11 @@ impl Render for CatalogView
                     actions.child(control("catalog-open-draft", "적층 초안 보기", 18)
                         .on_click(cx.listener(|this, _, _, cx| this.show_draft(cx))))
                 })
-                .when(self.draft.is_some() && self.workspace.is_some() && self.review.is_none(), |actions| {
+                .when(detail["entity"] == "observations" && self.workspace.is_some() && self.editor.is_none(), |actions| {
+                    actions.child(control("catalog-edit-material", "관측 물성으로 재료 검토", 19)
+                        .on_click(cx.listener(|view, _, window, cx| view.edit_material(window,cx))))
+                })
+                .when(self.draft.is_some() && self.workspace.is_some() && self.review.is_none() && self.editor.is_none(), |actions| {
                     actions.child(control("catalog-review-project", "현재 프로젝트 후보 검토", 19)
                         .on_click(cx.listener(|this, _, _, cx| this.review_project(cx))))
                 })
@@ -490,7 +548,14 @@ impl Render for CatalogView
                             .child(control("catalog-close-layer", "이전 후보로 돌아가기", 23)
                                 .on_click(cx.listener(|view, _, window, cx| view.close_editor(window,cx))))));
                 }
-                rows = rows.child(project_panel(review,self.editor.is_none(),cx));
+                if review.input["specification"]["source"].is_null()
+                {
+                    rows = rows.child(material_editor::review_panel(&review.candidate));
+                }
+                else
+                {
+                    rows = rows.child(project_panel(review,self.editor.is_none(),cx));
+                }
             }
             else if let Some(draft) = &self.draft
             {
