@@ -1,5 +1,9 @@
 //! @brief 공개 프로젝트 보존 ZIP의 봉인 파일과 개정·이력·스냅샷 연결을 읽는다.
 
+mod export;
+
+pub use export::{build_project_archive, preview_project_archive};
+
 use crate::canonical::sha256;
 use crate::history::{Edit, EditTarget, History};
 use crate::project::{read_limited, register_archive_state};
@@ -21,6 +25,7 @@ const INDEX: &str = "restore-index.json";
 const MIB: u64 = 1024 * 1024;
 const MAX_ZIP: u64 = 64 * MIB;
 const MAX_FILES: usize = 512;
+const MAX_INDEX: u64 = 4 * MIB;
 const LIMITATIONS: [&str; 3] = [
     "현재 개정과 저장 기준점, 명령 이력, 고정 스냅샷 및 등록 원문을 보존합니다.",
     "작업/전송/요청 영수증, 실행 환경과 해석/출력 작업 기록은 묶음 범위 밖입니다.",
@@ -38,7 +43,7 @@ struct Reference
     sha256: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest
 {
@@ -51,7 +56,7 @@ struct Manifest
     limitations: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Index
 {
@@ -64,7 +69,7 @@ struct Index
     scope: Value,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectRecord
 {
@@ -75,7 +80,7 @@ struct ProjectRecord
     history: ArchiveHistory,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ArchiveHistory
 {
@@ -97,6 +102,35 @@ struct RevisionMeta
     schema: String,
     content_hash: String,
     parents: Vec<Uuid>,
+}
+
+fn original_index(root: &Path) -> Result<Option<Index>>
+{
+    let index = root.join("archive").join(INDEX);
+    match read_limited(&index, MAX_INDEX)
+    {
+        Ok(raw) =>
+        {
+            let index: Index = serde_json::from_value(canonical_object(&raw)?)?;
+            validate_path(&index.project.path)?;
+            if index.schema != PROFILE || !index.project.path.starts_with("projects/")
+            {
+                return Err(Error::Integrity("보존된 원래 프로젝트의 경로 또는 형식이 다릅니다."));
+            }
+            Ok(Some(index))
+        }
+        Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn archive_origin(root: &Path) -> Result<(Option<String>, BTreeSet<Uuid>)>
+{
+    Ok(match original_index(root)?
+    {
+        Some(index) => (Some(index.project.path), index.commands.into_keys().collect()),
+        None => (None, BTreeSet::new()),
+    })
 }
 
 /// @brief 기존 보존 묶음을 검사하고 쓰기 없이 원래 개정과 보존 범위를 반환한다.
@@ -154,15 +188,15 @@ pub fn restore_project_archive(path: &Path, destination: &Path, reviewed_hash: &
             seal(root.join(uri), &raw)?;
         }
     }
-    for (name, limit) in [(MANIFEST, 256 * 1024), (INDEX, 4 * MIB)]
+    for (name, limit) in [(MANIFEST, 256 * 1024), (INDEX, MAX_INDEX)]
     {
         seal(root.join("archive").join(name), &member_bytes(&mut package.archive, name, limit)?)?;
     }
     seal(root.join("archive").join("review.json"), &canonical_bytes(&package.summary)?)?;
     let history = History {
-        undo:project.history.undo.iter().map(|id| archive_edit(&package.index.commands[id], package.manifest.project_id))
+        undo:project.history.undo.iter().map(|id| archive_edit(*id, &package.index.commands[id], package.manifest.project_id))
             .collect::<Result<_>>()?,
-        redo:project.history.redo.iter().map(|id| archive_edit(&package.index.commands[id], package.manifest.project_id))
+        redo:project.history.redo.iter().map(|id| archive_edit(*id, &package.index.commands[id], package.manifest.project_id))
             .collect::<Result<_>>()?,
     };
     register_archive_state(root, package.manifest.project_id, package.manifest.revision_id, package.saved, revisions, history)?;
@@ -183,7 +217,11 @@ struct Verified
 
 fn verified_archive(path: &Path) -> Result<Verified>
 {
-    let raw = read_limited(path, MAX_ZIP)?;
+    verified_archive_bytes(read_limited(path, MAX_ZIP)?)
+}
+
+fn verified_archive_bytes(raw: Vec<u8>) -> Result<Verified>
+{
     let digest = sha256(&raw);
     let count = central_entry_count(&raw)?;
     let mut archive = ZipArchive::new(Cursor::new(raw)).map_err(zip_error)?;
@@ -205,7 +243,7 @@ fn verified_archive(path: &Path) -> Result<Verified>
     }
     let prefix = format!("workspace/{}/", manifest.project_path);
     let declared = verify_files(&mut archive, &manifest.files, &names, &prefix)?;
-    let index: Index = serde_json::from_value(read_json(&mut archive, INDEX, 4 * MIB)?)?;
+    let index: Index = serde_json::from_value(read_json(&mut archive, INDEX, MAX_INDEX)?)?;
     let saved = verify_index(&mut archive, &manifest, &declared, &index)?;
     let summary = json!({
         "profile":PROFILE,"archive_sha256":digest,"project_id":manifest.project_id,"path":manifest.project_path,
@@ -240,7 +278,7 @@ fn set_restore_target(summary: &mut Value, target: &Path) -> Result<()>
     Ok(())
 }
 
-fn archive_edit(command: &Value, project_id: Uuid) -> Result<Edit>
+fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid) -> Result<Edit>
 {
     let forward = &command["command"];
     let inverse = &command["inverse_command"];
@@ -256,6 +294,7 @@ fn archive_edit(command: &Value, project_id: Uuid) -> Result<Edit>
     Ok(Edit {
         before:serde_json::from_value(command["old_revision"].clone())?,
         after:serde_json::from_value(command["new_revision"].clone())?,
+        command_id:Some(command_id),
         target:EditTarget::Archive {
             changed_ids: ids.into_iter().collect(),
             undo_invalidation: archived_invalidation(inverse),
@@ -491,9 +530,7 @@ fn verify_index(archive: &mut Archive, manifest: &Manifest, verified: &BTreeMap<
 {
     let project = &index.project;
     if index.schema != PROFILE || project.path != manifest.project_path || project.history.head_revision != manifest.revision_id
-        || index.scope != json!({"project_revisions":"preserved","active_workspace_identity":"original",
-            "sessions_and_jobs":"omitted","external_worker_results":"omitted","execution_on_restore":false,
-            "fabrication_and_measurement_acceptance":"not_established"})
+        || index.scope != archive_scope()
     {
         return Err(Error::Integrity("복원 색인의 소유자, 현재 개정 또는 범위가 다릅니다."));
     }
@@ -517,26 +554,13 @@ fn verify_index(archive: &mut Archive, manifest: &Manifest, verified: &BTreeMap<
             .ok_or(Error::Version("지원하지 않는 봉인 설계 원본 형식입니다."))?;
         let parents = serde_json::from_value(document["parent_revision_ids"].clone())?;
         revisions.insert(*id, RevisionMeta {schema:schema.to_owned(), content_hash:canonical_hash(&document)?, parents});
-        let measurements = &document["extensions"]["rfad.measurement"];
-        for values in [&document["extensions"]["rfad.network-library"], &document["pcb"]["imports"], measurements]
-        {
-            sources.collect(values, 0)?;
-        }
-        for family in ["records", "alignments", "comparisons"]
-        {
-            for entry in measurements[family].as_array().into_iter().flatten()
+        visit_document_sources(&document, &mut inspected_measurements, &mut |reference, read| {
+            match sources.reference(&reference)?
             {
-                let reference = embedded_reference(&entry["artifact"])?;
-                if inspected_measurements.insert(reference.uri.clone())
-                {
-                    if let Some(path) = sources.reference(&reference)?
-                    {
-                        let raw = member_bytes(archive, &path, reference.bytes)?;
-                        sources.collect(&serde_json::from_slice(&raw)?, 0)?;
-                    }
-                }
+                Some(path) if read => Ok(Some(member_bytes(archive, &path, reference.bytes)?)),
+                _ => Ok(None),
             }
-        }
+        })?;
     }
     let current = project.revisions.get(&manifest.revision_id).filter(|reference| **reference == project.current)
         .ok_or(Error::Integrity("색인의 현재 개정이 봉인 파일과 다릅니다."))?;
@@ -570,16 +594,19 @@ fn verify_index(archive: &mut Archive, manifest: &Manifest, verified: &BTreeMap<
     {
         return Err(Error::Integrity("원본에서 누락된 상위 개정 목록이 다릅니다."));
     }
-    for command in index.commands.values()
-    {
-        sources.collect(&command["host_calculation"], 0)?;
-        sources.collect(&command["source_artifact_copies"], 0)?;
-    }
+    visit_command_sources(index.commands.values(), &mut |reference| sources.reference(&reference).map(|_| ()))?;
     if sources.included.len() != verified.len() || sources.missing.len() != index.omitted.len()
     {
         return Err(Error::Integrity("ZIP에 어디에서도 참조하지 않은 원문 파일이나 누락 기록이 있습니다."));
     }
     Ok(saved)
+}
+
+fn archive_scope() -> Value
+{
+    json!({"project_revisions":"preserved","active_workspace_identity":"original",
+        "sessions_and_jobs":"omitted","external_worker_results":"omitted","execution_on_restore":false,
+        "fabrication_and_measurement_acceptance":"not_established"})
 }
 
 struct Sources<'a>
@@ -633,36 +660,73 @@ impl<'a> Sources<'a>
         Ok(None)
     }
 
-    fn collect(&mut self, value: &Value, depth: usize) -> Result<()>
+}
+
+fn visit_document_sources(document: &Value, inspected: &mut BTreeSet<String>,
+    retain: &mut impl FnMut(Reference, bool) -> Result<Option<Vec<u8>>>) -> Result<()>
+{
+    let measurements = &document["extensions"]["rfad.measurement"];
+    for values in [&document["extensions"]["rfad.network-library"], &document["pcb"]["imports"], measurements]
     {
-        if depth > 64
-        {
-            return Err(Error::Resource("보존 ZIP의 원문 참조 중첩 상한을 초과했습니다."));
-        }
-        match value
-        {
-            Value::Object(map) if ["uri", "bytes", "sha256"].iter().all(|key| map.contains_key(*key)) =>
-            {
-                self.reference(&embedded_reference(value)?)?;
-            }
-            Value::Object(map) =>
-            {
-                for child in map.values()
-                {
-                    self.collect(child, depth + 1)?;
-                }
-            }
-            Value::Array(values) =>
-            {
-                for child in values
-                {
-                    self.collect(child, depth + 1)?;
-                }
-            }
-            _ => (),
-        }
-        Ok(())
+        visit_references(values, 0, &mut |reference| retain(reference, false).map(|_| ()))?;
     }
+    for family in ["records", "alignments", "comparisons"]
+    {
+        for entry in measurements[family].as_array().into_iter().flatten()
+        {
+            let reference = embedded_reference(&entry["artifact"])?;
+            if inspected.insert(reference.uri.clone())
+            {
+                if let Some(raw) = retain(reference, true)?
+                {
+                    visit_references(&serde_json::from_slice(&raw)?, 0, &mut |reference| retain(reference, false).map(|_| ()))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn visit_command_sources<'a>(commands: impl Iterator<Item = &'a Value>,
+    retain: &mut impl FnMut(Reference) -> Result<()>) -> Result<()>
+{
+    for command in commands
+    {
+        visit_references(&command["host_calculation"], 0, retain)?;
+        visit_references(&command["source_artifact_copies"], 0, retain)?;
+    }
+    Ok(())
+}
+
+fn visit_references(value: &Value, depth: usize, retain: &mut impl FnMut(Reference) -> Result<()>) -> Result<()>
+{
+    if depth > 64
+    {
+        return Err(Error::Resource("보존 ZIP의 원문 참조 중첩 상한을 초과했습니다."));
+    }
+    match value
+    {
+        Value::Object(map) if ["uri", "bytes", "sha256"].iter().all(|key| map.contains_key(*key)) =>
+        {
+            retain(embedded_reference(value)?)?;
+        }
+        Value::Object(map) =>
+        {
+            for child in map.values()
+            {
+                visit_references(child, depth + 1, retain)?;
+            }
+        }
+        Value::Array(values) =>
+        {
+            for child in values
+            {
+                visit_references(child, depth + 1, retain)?;
+            }
+        }
+        _ => (),
+    }
+    Ok(())
 }
 
 fn embedded_reference(value: &Value) -> Result<Reference>

@@ -7,7 +7,7 @@ use crate::translate::{MoveReceipt, MoveRequest, translate};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -31,13 +31,24 @@ pub struct Revision
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-struct ReceiptRecord
+pub(crate) struct ReceiptRecord
 {
     request_hash: String,
-    command_id: Uuid,
-    receipt: MoveReceipt,
+    pub command_id: Uuid,
+    pub receipt: MoveReceipt,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_action: Option<HistoryAction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     public: Option<PublicRecord>,
+}
+
+/// @brief 취소·다시 실행이 참조한 명령을 보존한다.
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct HistoryAction
+{
+    pub direction: Direction,
+    pub target_revision: Uuid,
+    pub target_command: Option<Uuid>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -70,6 +81,7 @@ struct PendingEdit
     revision_id: Uuid,
     changed_ids: Vec<Uuid>,
     invalidation_set: Option<Vec<String>>,
+    history_action: Option<HistoryAction>,
     public_expires_at: Option<i64>,
 }
 
@@ -114,6 +126,8 @@ pub struct Project
 {
     pub(crate) root: PathBuf,
     state: State,
+    original_path: Option<String>,
+    archived_commands: BTreeSet<Uuid>,
     _lock: File,
 }
 
@@ -152,6 +166,8 @@ impl Project
         Ok(Self {
             root,
             state,
+            original_path: None,
+            archived_commands: BTreeSet::new(),
             _lock: lock,
         })
     }
@@ -166,9 +182,12 @@ impl Project
         {
             return Err(Error::Version("지원하지 않는 네이티브 저장 형식입니다."));
         }
+        let (original_path, archived_commands) = crate::archive::archive_origin(&root)?;
         let mut project = Self {
             root,
             state,
+            original_path,
+            archived_commands,
             _lock: lock,
         };
         project.read_revision(project.head())?;
@@ -219,6 +238,27 @@ impl Project
             .ok_or(Error::Schema("프로젝트에 등록되지 않은 개정입니다."))
     }
 
+    pub(crate) fn revision_ids(&self) -> impl Iterator<Item = Uuid> + '_
+    {
+        self.state.revisions.keys().copied()
+    }
+
+    pub(crate) fn edit_receipts(&self) -> impl Iterator<Item = &ReceiptRecord>
+    {
+        self.state.receipts.values()
+    }
+
+    pub(crate) fn snapshots(&self) -> impl Iterator<Item = &Value>
+    {
+        self.state.jobs.values().filter_map(|job| {
+            if matches!(job.operation, Operation::Snapshot { .. }) && job.state() == "completed"
+            {
+                return job.events.last().and_then(|event| event.get("operation_result"));
+            }
+            None
+        })
+    }
+
     /// @brief 이전 개정도 파일 해시와 식별자를 검증한 후 읽는다.
     pub fn read_revision(&self, id: Uuid) -> Result<Value>
     {
@@ -257,7 +297,8 @@ impl Project
         let revision_id = Uuid::new_v4();
         let mut history = self.edit_history().clone();
         history.record(Edit {
-            before:self.head(), after:revision_id, target:EditTarget::Conductor {geometry_id:request.geometry_id},
+            before:self.head(), after:revision_id, command_id:Some(request.command_id),
+            target:EditTarget::Conductor {geometry_id:request.geometry_id},
         });
         self.commit_edit(document, PendingEdit {
             request_key: request.request_key,
@@ -266,6 +307,7 @@ impl Project
             revision_id,
             changed_ids: vec![request.geometry_id],
             invalidation_set: None,
+            history_action: None,
             public_expires_at: expires,
         }, history)
     }
@@ -288,7 +330,7 @@ impl Project
         self.edit_history().status()
     }
 
-    fn edit_history(&self) -> &History
+    pub(crate) fn edit_history(&self) -> &History
     {
         self.state.history.as_ref().expect("개정 이력은 프로젝트를 열 때 복원됩니다.")
     }
@@ -307,11 +349,13 @@ impl Project
         {
             return Err(Error::Conflict("기준 개정이 현재 개정과 다릅니다."));
         }
-        if self.state.receipts.values().any(|record| record.command_id == command)
+        if self.archived_commands.contains(&command)
+            || self.state.receipts.values().any(|record| record.command_id == command)
         {
             return Err(Error::Conflict("이미 사용한 명령 ID입니다."));
         }
         if self.receipt_count() >= MAX_RECEIPTS
+            || self.archived_commands.len() + self.state.receipts.len() >= MAX_RECEIPTS
         {
             return Err(Error::Resource("명령 이력 상한에 도달했습니다."));
         }
@@ -370,7 +414,8 @@ impl Project
                     Direction::Undo => undo_invalidation,
                     Direction::Redo => redo_invalidation,
                 };
-                (changed_ids, Some(invalidation))
+                let invalidation_set = (!invalidation.is_empty()).then_some(invalidation);
+                (changed_ids, invalidation_set)
             }
         };
         self.commit_edit(current, PendingEdit {
@@ -380,6 +425,9 @@ impl Project
             revision_id: Uuid::new_v4(),
             changed_ids,
             invalidation_set,
+            history_action: Some(HistoryAction {
+                direction, target_revision:edit.after, target_command:edit.command_id,
+            }),
             public_expires_at: expires,
         }, history)
     }
@@ -387,11 +435,11 @@ impl Project
     fn recover_previous_history(&self) -> Result<History>
     {
         let applied: BTreeMap<_, _> = self.state.receipts.values().filter_map(|record| {
-            record.receipt.changed_ids.first().map(|id| (record.receipt.new_revision, *id))
+            record.receipt.changed_ids.first().map(|id| (record.receipt.new_revision, (*id, record.command_id)))
         }).collect();
         let mut history = History::default();
         let mut head = self.head();
-        while let Some(geometry_id) = applied.get(&head)
+        while let Some((geometry_id, command_id)) = applied.get(&head)
         {
             if history.undo.len() == HISTORY_LIMIT
             {
@@ -405,7 +453,7 @@ impl Project
             }
             self.revision(parent)?;
             history.undo.push_front(Edit {
-                before:parent, after:head, target:EditTarget::Conductor {geometry_id:*geometry_id},
+                before:parent, after:head, command_id:Some(*command_id), target:EditTarget::Conductor {geometry_id:*geometry_id},
             });
             head = parent;
         }
@@ -444,6 +492,7 @@ impl Project
             request_hash: edit.request_hash,
             command_id: edit.command_id,
             receipt: receipt.clone(),
+            history_action: edit.history_action,
             public,
         });
         state.history = Some(history);
@@ -521,6 +570,10 @@ impl Project
 
     pub(crate) fn api_path(&self) -> Result<String>
     {
+        if let Some(path) = &self.original_path
+        {
+            return Ok(path.clone());
+        }
         let name = self.root.file_name().and_then(|value| value.to_str())
             .ok_or(Error::Schema("공개 프로젝트 경로에는 UTF-8 이름이 필요합니다."))?;
         Ok(format!("projects/{name}"))
@@ -825,7 +878,7 @@ fn document_ids(document: &Value) -> Result<(Uuid, Uuid)>
     ))
 }
 
-fn editable_archive_hash(document: &Value) -> Result<String>
+pub(crate) fn editable_archive_hash(document: &Value) -> Result<String>
 {
     let mut content = document.clone();
     let root = content.as_object_mut().ok_or(Error::Schema("보존 개정 원본 객체가 필요합니다."))?;

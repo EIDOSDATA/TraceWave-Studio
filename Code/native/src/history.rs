@@ -31,6 +31,8 @@ pub(crate) struct Edit
 {
     pub before: Uuid,
     pub after: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_id: Option<Uuid>,
     #[serde(flatten)]
     pub target: EditTarget,
 }
@@ -42,12 +44,14 @@ pub(crate) enum EditTarget
     Conductor { geometry_id: Uuid },
     Archive {
         changed_ids: Vec<Uuid>,
+        #[serde(default)]
         undo_invalidation: Vec<String>,
+        #[serde(default)]
         redo_invalidation: Vec<String>,
     },
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Direction
 {

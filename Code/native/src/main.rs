@@ -1,11 +1,35 @@
 //! @brief 네이티브 프로젝트의 CLI 조회와 공개 stdio 진입점이다.
 
 use std::{env, fs::File, io::{self, Read}, path::Path};
-use tracewave_core::{Catalog, Project, Session, Transport, restore_project_archive, review_archive_for_restore, review_project_archive};
+use tracewave_core::{Catalog, Project, Session, Transport, build_project_archive, preview_project_archive,
+    restore_project_archive, review_archive_for_restore, review_project_archive};
 
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if let [command, path, scope, tail @ ..] = arguments.as_slice()
+    {
+        if command == "archive-export-preview" || command == "archive-export-build"
+        {
+            let include_sources = match scope.to_str()
+            {
+                Some("include") => true,
+                Some("omit") => false,
+                _ => return Err("등록 원문의 포함 범위를 include 또는 omit으로 지정하십시오.".into()),
+            };
+            let project = Project::open(Path::new(path))?;
+            let result = match (command.to_str(), tail)
+            {
+                (Some("archive-export-preview"), []) => preview_project_archive(&project, include_sources)?,
+                (Some("archive-export-build"), [output, hash]) =>
+                    build_project_archive(&project, include_sources, hash.to_str().ok_or("발행 검토의 SHA-256이 필요합니다.")?, Path::new(output))?,
+                _ => return Err("보존 ZIP 발행에는 출력 ZIP 경로 및 검토 해시가 필요합니다.".into()),
+            };
+            serde_json::to_writer(io::stdout().lock(), &result)?;
+            println!();
+            return Ok(());
+        }
+    }
     if let [command, database, action, tail @ ..] = arguments.as_slice()
     {
         if command == "catalog"
