@@ -112,9 +112,9 @@ impl ResultView
         view
     }
 
-    pub(crate) fn has_import_draft(&self) -> bool
+    pub(crate) fn has_draft(&self) -> bool
     {
-        self.import.has_draft()
+        self.import.has_draft() || self.measurement.has_draft()
     }
 
     fn open_scope(&mut self, project: &Project, scope: Scope)
@@ -403,7 +403,7 @@ impl ResultView
         }
         if self.tab == Tab::Measurement
         {
-            return panel.child(self.measurement.render(cx));
+            return panel.child(self.measurement.render(&self.detail, cx));
         }
         if self.detail.is_null()
         {

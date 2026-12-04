@@ -1,0 +1,428 @@
+//! @brief 고정 결과의 시료·교정 입력과 같은 후보의 검토 및 적용을 다룬다.
+
+use super::{MeasurementView, array, status};
+use crate::note::Note;
+use crate::workspace::{Workspace, control, section_title};
+use gpui::{App, ClickEvent, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
+    div, prelude::*, px, rgb};
+use serde_json::{Value, json};
+use tracewave_core::{Error, Result};
+use uuid::Uuid;
+
+const TEXT_FIELDS: &[(&str, &str, &str, &str)] = &[
+    ("measurement-specimen-input","시료 식별","specimen","identifier"),
+    ("measurement-fabrication-input","제작 개정","specimen","fabrication_revision"),
+    ("measurement-assembly-input","조립 개정","specimen","assembly_revision"),
+    ("measurement-measured-input","측정 일시","acquisition","measured_at"),
+    ("measurement-calibration-input","교정 방식","calibration","method"),
+    ("measurement-mounting-input","장착 조건","fixture","mounting_notes"),
+    ("measurement-pose-input","측정 자세","environment","pose"),
+];
+const CLASSIFICATIONS: &[(&str, &str, &str)] = &[
+    ("measurement-class-unknown","분류 미정","unknown"),
+    ("measurement-class-synthetic","합성 검증 자료","synthetic_fixture"),
+    ("measurement-class-submitted","사용자 제출 측정","measurement"),
+];
+const EVIDENCE: &[(&str, &str, &str)] = &[
+    ("measurement-evidence-declared","명시","declared"),
+    ("measurement-evidence-planned","계획","planned"),
+    ("measurement-evidence-reported","제출 근거","reported"),
+];
+
+struct Input
+{
+    id: &'static str,
+    entity: Entity<Note>,
+    initial: String,
+    anchor: ScrollAnchor,
+    _scroll_focus: Subscription,
+}
+
+impl Input
+{
+    fn new(id: &'static str, label: &'static str, value: String, tab: isize, scroll: &ScrollHandle, window: &mut Window,
+        cx: &mut Context<Workspace>) -> Self
+    {
+        let initial = value.clone();
+        let entity = cx.new(|cx| {
+            let mut note = Note::new(id, label, cx).with_value(value);
+            note.focus = note.focus.tab_index(tab);
+            note
+        });
+        let anchor = ScrollAnchor::for_handle(scroll.clone());
+        let focus = entity.read(cx).focus.clone();
+        let subscription = scroll_focus(&focus,&anchor,window,cx);
+        Self {id,entity,initial,anchor,_scroll_focus:subscription}
+    }
+
+    fn value<'a>(&self, cx: &'a App) -> Result<&'a str>
+    {
+        self.entity.read(cx).committed_value().ok_or(Error::Conflict("한글 입력 조합을 마친 뒤 검토하십시오."))
+    }
+}
+
+struct Review
+{
+    input: Value,
+    candidate: Value,
+}
+
+pub(super) struct Draft
+{
+    source: Value,
+    previous_record: Value,
+    revision: Uuid,
+    stamp: String,
+    command: Uuid,
+    name: Input,
+    reason: Input,
+    text_inputs: Vec<Input>,
+    averages: Input,
+    start: Input,
+    stop: Input,
+    classification: String,
+    original_classification: String,
+    evidence: &'static str,
+    review: Option<Review>,
+    review_focus: FocusHandle,
+    apply_focus: FocusHandle,
+    actions_anchor: ScrollAnchor,
+    _actions_scroll: [Subscription; 2],
+}
+
+impl Draft
+{
+    fn open(view: &MeasurementView, source: &Value, revision: Uuid, editing: bool, scroll: &ScrollHandle,
+        window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
+    {
+        let source = if editing {&view.detail} else {source};
+        if !source["source"].is_object() || !source["pin"].is_object()
+        {
+            return Err(Error::Schema("기록할 고정 결과를 먼저 선택하십시오."));
+        }
+        let stamp = view.page["form"]["draft_time_utc"].as_str().ok_or(Error::Integrity("측정 기록 초안의 작성 시각이 없습니다."))?;
+        let record = &source["record"];
+        let original_classification = record["data_class"].as_str().unwrap_or("unknown").to_owned();
+        let mut field = |id,label,value,tab| Input::new(id,label,value,tab,scroll,window,cx);
+        let name = field("measurement-name-input","기록 이름",original_text(&record["name"]),70);
+        let reason = field("measurement-reason-input","변경 이유",String::new(),71);
+        let text_inputs = TEXT_FIELDS.iter().enumerate().map(|(index,(id,label,group,key))|
+            field(id,label,original_text(&record[*group][*key]["value"]),72 + index as isize)).collect();
+        let averages = &record["acquisition"]["averages"]["value"];
+        let averages = field("measurement-averages-input","평균 횟수",averages.as_u64().map_or_else(String::new,|value| value.to_string()),79);
+        let range = &record["calibration"]["frequency_range_hz"]["value"];
+        let submitted = &source["original_input"]["parameters"]["changes"]["quantities"]["calibration.frequency_range_hz"];
+        let point = |index, key| {
+            if let (Some(text),Some(unit)) = (submitted[key]["text"].as_str(),submitted[key]["unit"].as_str())
+            {
+                return format!("{text} {unit}");
+            }
+            range.as_array().and_then(|values| values.get(index)).and_then(Value::as_f64)
+                .map_or_else(String::new,|value| format!("{value} Hz"))
+        };
+        let start = field("measurement-range-start","교정 대역 시작",point(0,"start"),80);
+        let stop = field("measurement-range-stop","교정 대역 끝",point(1,"stop"),81);
+        let previous_record = if editing {view.selection.clone()} else {Value::Null};
+        let review_focus = cx.focus_handle().tab_index(90).tab_stop(true);
+        let apply_focus = cx.focus_handle().tab_index(91).tab_stop(true);
+        let actions_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let actions_scroll = [scroll_focus(&review_focus,&actions_anchor,window,cx),scroll_focus(&apply_focus,&actions_anchor,window,cx)];
+        Ok(Self {source:source.clone(),previous_record,revision,stamp:stamp.to_owned(),command:Uuid::new_v4(),name,reason,
+            text_inputs,averages,start,stop,classification:original_classification.clone(),original_classification,evidence:"declared",
+            review:None,review_focus,apply_focus,actions_anchor,_actions_scroll:actions_scroll})
+    }
+
+    fn input(&self, cx: &App) -> Result<Value>
+    {
+        let mut values = serde_json::Map::new();
+        let mut quantities = serde_json::Map::new();
+        for ((_, _, group, key), field) in TEXT_FIELDS.iter().zip(&self.text_inputs)
+        {
+            let value = field.value(cx)?;
+            if value != field.initial
+            {
+                let leaf = if value.trim().is_empty()
+                {
+                    Value::Null
+                }
+                else
+                {
+                    json!({"value":value,"evidence":self.evidence,"source_refs":[]})
+                };
+                values.insert(format!("{group}.{key}"), leaf);
+            }
+        }
+        let averages = self.averages.value(cx)?;
+        if averages != self.averages.initial
+        {
+            quantities.insert("acquisition.averages".to_owned(), if averages.trim().is_empty()
+            {
+                Value::Null
+            }
+            else
+            {
+                json!({"text":averages,"unit":"1","evidence":self.evidence,"source_refs":[]})
+            });
+        }
+        let start = self.start.value(cx)?;
+        let stop = self.stop.value(cx)?;
+        if start != self.start.initial || stop != self.stop.initial
+        {
+            let range = if start.trim().is_empty() && stop.trim().is_empty()
+            {
+                Value::Null
+            }
+            else
+            {
+                json!({"start":frequency_input(start)?,"stop":frequency_input(stop)?,
+                    "evidence":self.evidence,"source_refs":[]})
+            };
+            quantities.insert("calibration.frequency_range_hz".to_owned(),range);
+        }
+        if self.classification != self.original_classification
+        {
+            values.insert("data_class".to_owned(),json!(self.classification));
+        }
+        Ok(json!({"expected_revision":self.revision,"draft_time_utc":self.stamp,"operation":"record",
+            "parameters":{"source":self.source["source"],"pin":self.source["pin"],"previous_record":self.previous_record,
+                "name":self.name.value(cx)?,"reason":self.reason.value(cx)?,"changes":{"values":values,"quantities":quantities}}}))
+    }
+
+    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let heading = if self.previous_record.is_null() {"새 시료·교정 기록"} else {"시료·교정 기록 수정"};
+        let origin = self.source["source_revision"]["id"].as_str().unwrap_or_default();
+        let mut panel = div().flex().flex_col().gap_2()
+            .child(section_title(heading))
+            .child(status("measurement-edit-origin",format!("고정 결과 개정 {origin}")))
+            .child(input_pair(&self.name,&self.reason))
+            .child(div().flex().flex_wrap().gap_2().children(CLASSIFICATIONS.iter().enumerate().map(|(index,(id,label,value))| {
+                control(id,label,82 + index as isize).aria_selected(self.classification == *value)
+                    .when(self.classification == *value, |button| button.bg(rgb(0xe5eefc)))
+                    .on_click(cx.listener(move |workspace, _, _, cx| {
+                        workspace.edit_results(|view, _| {
+                            if let Some(draft) = &mut view.measurement.editor
+                            {
+                                draft.classification = (*value).to_owned();
+                                draft.review = None;
+                                view.measurement.notice = None;
+                            }
+                        });
+                        cx.notify();
+                    }))
+            })));
+        let fields = self.text_inputs.iter().chain(std::iter::once(&self.averages)).collect::<Vec<_>>();
+        for pair in fields.chunks_exact(2)
+        {
+            panel = panel.child(input_pair(pair[0],pair[1]));
+        }
+        panel = panel.child(input_pair(&self.start,&self.stop))
+            .child(status("measurement-range-units","교정 대역을 1900 MHz처럼 값과 단위로 입력합니다.".to_owned()))
+            .child(status("measurement-evidence-legend","바뀐 조건에 적용할 근거".to_owned()))
+            .child(div().flex().flex_wrap().gap_2().children(EVIDENCE.iter().enumerate().map(|(index,(id,label,value))| {
+                control(id,label,86 + index as isize).aria_selected(self.evidence == *value)
+                    .when(self.evidence == *value, |button| button.bg(rgb(0xe5eefc)))
+                    .on_click(cx.listener(move |workspace, _, _, cx| {
+                        workspace.edit_results(|view, _| {
+                            if let Some(draft) = &mut view.measurement.editor
+                            {
+                                draft.evidence = value;
+                                draft.review = None;
+                                view.measurement.notice = None;
+                            }
+                        });
+                        cx.notify();
+                    }))
+            })));
+        if let Some(review) = &self.review
+        {
+            let candidate = &review.candidate;
+            if candidate["can_apply"] == true
+            {
+                let summary = &candidate["summary"];
+                panel = panel.child(status("measurement-reviewed",format!("검토한 기록 {} · {} · {}",
+                    summary["name"].as_str().unwrap_or_default(),summary["specimen"].as_str().unwrap_or_default(),
+                    summary["calibration"].as_str().unwrap_or_default())));
+                let range = &candidate["record"]["calibration"]["frequency_range_hz"]["value"];
+                if let Some(values) = range.as_array()
+                {
+                    panel = panel.child(status("measurement-review-range",format!("교정 대역 {}–{} Hz",values[0],values[1])));
+                }
+            }
+            for (index, issue) in array(&candidate["issues"]).iter().enumerate()
+            {
+                let name = format!("measurement-edit-issue-{index}");
+                let message = format!("{} {}",issue["code"].as_str().unwrap_or_default(),issue["message"].as_str().unwrap_or_default());
+                panel = panel.child(div().id(name.clone()).accessibility_id(name).role(Role::Alert).aria_label(message.clone()).child(message));
+            }
+        }
+        panel.child(div().id("measurement-edit-actions").flex().flex_wrap().gap_2().anchor_scroll(Some(self.actions_anchor.clone()))
+            .child(control("measurement-review","기록 검토",90).track_focus(&self.review_focus).on_click(cx.listener(review_click)))
+            .when(self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions| actions
+                .child(control("measurement-apply","검토한 기록 적용",91).track_focus(&self.apply_focus)
+                    .bg(rgb(0xe5eefc)).on_click(cx.listener(apply_click))))
+            .child(control("measurement-edit-cancel","입력 취소",92).on_click(cx.listener(cancel))))
+    }
+}
+
+fn original_text(value: &Value) -> String
+{
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+fn frequency_input(value: &str) -> Result<Value>
+{
+    let tokens = value.split_whitespace().collect::<Vec<_>>();
+    if let [text, unit] = tokens.as_slice()
+    {
+        return Ok(json!({"text":text,"unit":unit}));
+    }
+    Err(Error::Unit("교정 대역의 양 끝을 값과 단위로 입력하십시오."))
+}
+
+fn input_pair(first: &Input, second: &Input) -> Div
+{
+    div().flex().gap(px(12.))
+        .child(div().id(format!("{}-anchor",first.id)).min_w_0().flex_1()
+            .anchor_scroll(Some(first.anchor.clone())).child(first.entity.clone()))
+        .child(div().id(format!("{}-anchor",second.id)).min_w_0().flex_1()
+            .anchor_scroll(Some(second.anchor.clone())).child(second.entity.clone()))
+}
+
+pub(super) fn begin(workspace: &mut Workspace, source: &Value, editing: bool, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let scroll = workspace.scroll.clone();
+    let next = workspace.edit_results(|result, project| {
+        let view = &mut result.measurement;
+        if !view.can_edit() || view.editor.is_some() || (editing && !view.selected_latest)
+        {
+            return None;
+        }
+        match Draft::open(view, source, project.head(), editing, &scroll, window, cx)
+        {
+            Ok(draft) =>
+            {
+                let focus = draft.name.entity.read(cx).focus.clone();
+                draft.name.anchor.scroll_to(window,cx);
+                view.editor = Some(draft);
+                view.notice = None;
+                Some(focus)
+            }
+            Err(error) =>
+            {
+                view.notice = Some((error.to_string(),true));
+                None
+            }
+        }
+    }).flatten();
+    focus(next,window,cx);
+}
+
+fn review_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let next = workspace.edit_results(|result, project| {
+        let view = &mut result.measurement;
+        let draft = view.editor.as_mut()?;
+        draft.review = None;
+        view.notice = None;
+        let outcome = draft.input(cx).and_then(|input| {
+            let candidate = project.preview_measurement_edit(&input)?;
+            Ok(Review {input,candidate})
+        });
+        match outcome
+        {
+            Ok(review) =>
+            {
+                let valid = review.candidate["can_apply"] == true;
+                draft.review = Some(review);
+                valid.then(|| draft.apply_focus.clone())
+            }
+            Err(error) =>
+            {
+                view.notice = Some((error.to_string(),true));
+                None
+            }
+        }
+    }).flatten();
+    focus(next,window,cx);
+}
+
+fn apply_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let next = workspace.edit_results(|result, project| {
+        let view = &mut result.measurement;
+        let draft = view.editor.as_mut()?;
+        let reviewed = draft.review.as_ref()?;
+        let outcome = (|| -> Result<Value> {
+            let current = draft.input(cx)?;
+            if current != reviewed.input
+            {
+                return Err(Error::Conflict("검토 후 기록 입력이 바뀌었습니다. 다시 검토하십시오."));
+            }
+            let hash = reviewed.candidate["review_hash"].as_str().ok_or(Error::Conflict("적용할 검토 해시가 없습니다."))?;
+            project.apply_measurement_review(&reviewed.input,hash,draft.command)
+        })();
+        match outcome
+        {
+            Ok(reference) =>
+            {
+                view.editor = None;
+                view.read_page(project,project.head(),0);
+                view.select(project,reference);
+                view.selected_latest = !view.detail.is_null();
+                if view.selected_latest
+                {
+                    view.notice = Some(("새 측정 기록을 적용했습니다. 프로젝트 저장으로 확정하십시오.".to_owned(),false));
+                    Some(view.revise_focus.clone())
+                }
+                else
+                {
+                    None
+                }
+            }
+            Err(error) =>
+            {
+                view.notice = Some((error.to_string(),true));
+                draft.review = None;
+                Some(draft.review_focus.clone())
+            }
+        }
+    }).flatten();
+    focus(next,window,cx);
+}
+
+fn cancel(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let next = workspace.edit_results(|result, _| {
+        let view = &mut result.measurement;
+        let draft = view.editor.take()?;
+        view.notice = None;
+        if draft.previous_record.is_null()
+        {
+            Some(view.create_focus.clone())
+        }
+        else
+        {
+            Some(view.revise_focus.clone())
+        }
+    }).flatten();
+    focus(next,window,cx);
+}
+
+fn focus(next: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    if let Some(focus) = next
+    {
+        focus.focus(window,cx);
+    }
+    cx.notify();
+}
+
+fn scroll_focus(handle: &FocusHandle, anchor: &ScrollAnchor, window: &mut Window, cx: &mut Context<Workspace>) -> Subscription
+{
+    let anchor = anchor.clone();
+    cx.on_focus(handle,window,move |_,window,cx| {
+        anchor.scroll_to(window,cx);
+        cx.notify();
+    })
+}

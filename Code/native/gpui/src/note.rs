@@ -128,6 +128,12 @@ impl Note
         &self.text.content
     }
 
+    /// @brief 검토 명령에는 조합이 끝난 입력만 넘긴다.
+    pub(crate) fn committed_value(&self) -> Option<&str>
+    {
+        self.text.marked.is_none().then_some(self.value())
+    }
+
     fn clicked(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
         self.focus.focus(window, cx);

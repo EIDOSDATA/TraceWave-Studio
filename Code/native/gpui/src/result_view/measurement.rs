@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
+mod editor;
+
 use super::{Scope, Tab, action, action_with_focus, array, source_button, status, table};
 use crate::workspace::{Workspace, control};
 
@@ -29,17 +31,28 @@ pub(super) struct MeasurementView
     next_records: FocusHandle,
     previous_fields: FocusHandle,
     next_fields: FocusHandle,
+    editor: Option<editor::Draft>,
+    create_focus: FocusHandle,
+    revise_focus: FocusHandle,
+    selected_latest: bool,
 }
 
 impl MeasurementView
 {
+    pub(super) fn has_draft(&self) -> bool
+    {
+        self.editor.is_some()
+    }
+
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self
     {
         Self {page:Value::Null,detail:Value::Null,selection:Value::Null,group:2,field_offset:0,notice:None,
             previous_records:cx.focus_handle().tab_index(44).tab_stop(true),
             next_records:cx.focus_handle().tab_index(45).tab_stop(true),
             previous_fields:cx.focus_handle().tab_index(60).tab_stop(true),
-            next_fields:cx.focus_handle().tab_index(61).tab_stop(true)}
+            next_fields:cx.focus_handle().tab_index(61).tab_stop(true),
+            editor:None,create_focus:cx.focus_handle().tab_index(47).tab_stop(true),
+            revise_focus:cx.focus_handle().tab_index(51).tab_stop(true),selected_latest:false}
     }
 
     pub(super) fn open(&mut self, project: &Project, scope: Scope)
@@ -55,6 +68,7 @@ impl MeasurementView
         }
         self.detail = Value::Null;
         self.selection = Value::Null;
+        self.selected_latest = false;
         self.notice = None;
         self.read_page(project, revision, 0);
     }
@@ -80,6 +94,8 @@ impl MeasurementView
     {
         self.detail = Value::Null;
         self.selection = Value::Null;
+        self.selected_latest = array(&self.page["items"]).iter()
+            .any(|row| row["record_ref"] == reference && row["is_latest"] == true);
         self.notice = None;
         let read = || {
             let id = identity(&reference["id"])?;
@@ -100,12 +116,28 @@ impl MeasurementView
         }
     }
 
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, source: &Value, cx: &mut Context<Workspace>) -> Div
     {
-        let mut panel = div().flex().flex_col().gap_2().child(self.list(cx));
-        if !self.detail.is_null()
+        let mut panel = div().flex().flex_col().gap_2();
+        if let Some(draft) = &self.editor
         {
-            panel = panel.child(self.details(cx));
+            panel = panel.child(draft.render(cx));
+        }
+        else
+        {
+            if self.can_edit() && source["source"].is_object() && source["pin"].is_object()
+            {
+                let source = source.clone();
+                panel = panel.child(control("measurement-create","선택한 결과에 기록 추가",47)
+                    .track_focus(&self.create_focus).on_click(cx.listener(move |workspace, _, window, cx| {
+                        editor::begin(workspace, &source, false, window, cx);
+                    })));
+            }
+            panel = panel.child(self.list(cx));
+            if !self.detail.is_null()
+            {
+                panel = panel.child(self.details(cx));
+            }
         }
         if let Some((notice, failed)) = &self.notice
         {
@@ -113,6 +145,11 @@ impl MeasurementView
                 .role(if *failed {Role::Alert} else {Role::Status}).aria_label(notice.clone()).child(notice.clone()));
         }
         panel
+    }
+
+    fn can_edit(&self) -> bool
+    {
+        self.page["revision_id"].is_string() && self.page["revision_id"] == self.page["current_revision_id"]
     }
 
     fn list(&self, cx: &mut Context<Workspace>) -> Div
@@ -195,7 +232,11 @@ impl MeasurementView
                         view.network.reset();
                         view.error = Some("시료 기록에 고정한 결과와 현재 읽은 원문의 해시가 다릅니다.".to_owned());
                     }
-                }))))
+                })))
+                .when(self.can_edit() && self.selected_latest, |bar| bar.child(control("measurement-revise","시료·교정 기록 수정",51)
+                    .track_focus(&self.revise_focus).on_click(cx.listener(|workspace, _, window, cx| {
+                        editor::begin(workspace, &Value::Null, true, window, cx);
+                    })))))
             .child(div().id("measurement-field-groups").flex().flex_wrap().gap_2().children(group_buttons));
         let group = GROUPS[self.group].0;
         if group == "evidence"

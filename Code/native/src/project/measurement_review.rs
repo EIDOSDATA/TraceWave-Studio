@@ -42,6 +42,41 @@ struct RecordSource
 
 impl Project
 {
+    /// @brief GPUI와 공개 요청에 같은 닫힌 검토 입력과 고정 후보를 사용한다.
+    pub fn preview_measurement_edit(&self, input: &Value) -> Result<Value>
+    {
+        crate::protocol::measurement_review_input(input)?;
+        self.preview_measurement_record(input)
+    }
+
+    /// @brief 검토한 화면 후보를 공용 개정 기록자로 게시하고 최초 기록 참조를 반환한다.
+    pub fn apply_measurement_review(&mut self, input: &Value, review_hash: &str, command: Uuid) -> Result<Value>
+    {
+        crate::protocol::measurement_review_input(input)?;
+        if !crate::archive::valid_digest(review_hash)
+        {
+            return Err(Error::Integrity("측정 후보의 정규 검토 SHA-256이 필요합니다."));
+        }
+        let request_key = Uuid::new_v5(&command, b"tracewave-measurement-review");
+        let request_hash = canonical_hash(&json!({"method":"measurement.apply","input":input,"review_hash":review_hash}))?;
+        self.reject_other_response_key(request_key, &request_hash, OffsetDateTime::now_utc().unix_timestamp())?;
+        if self.state.jobs.contains_key(&request_key)
+        {
+            return Err(Error::Conflict("편집에 이미 다른 작업의 요청 키를 사용했습니다."));
+        }
+        let mut apply = input.clone();
+        apply["review_hash"] = json!(review_hash);
+        let receipt = self.commit_measurement_record(PendingEdit {request_key,request_hash,command_id:command,
+            revision_id:Uuid::new_v4(),changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,
+            public_expires_at:None}, &apply)?;
+        let metadata = self.state.receipts.get(&request_key).and_then(|entry| entry.native_command.as_ref());
+        if let Some(NativeCommand::Measurement {metadata, ..}) = metadata
+        {
+            return Ok(json!({"id":metadata["record_id"],"sha256":metadata["record_artifact"]["sha256"],"revision_id":receipt.new_revision}));
+        }
+        Err(Error::Integrity("측정 적용이 반환할 최초 생성 개정이 없습니다."))
+    }
+
     /// @brief 저장 상태를 바꾸지 않고 고정 원본과 측정 변경의 적용 가능성을 반환한다.
     pub(crate) fn preview_measurement_record(&self, input: &Value) -> Result<Value>
     {

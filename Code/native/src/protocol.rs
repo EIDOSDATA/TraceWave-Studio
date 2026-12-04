@@ -1650,7 +1650,7 @@ pub(crate) fn measurement_reference(record: &Value) -> crate::Result<(Uuid, Uuid
     Ok((identity(&record["revision_id"])?, identity(&record["id"])?, digest))
 }
 
-fn measurement_review_input(data: &Value) -> crate::Result<()>
+pub(crate) fn measurement_review_input(data: &Value) -> crate::Result<()>
 {
     identity(&data["expected_revision"])?;
     crate::project::validate_measurement_draft(&data["draft_time_utc"])?;

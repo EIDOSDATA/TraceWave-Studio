@@ -1,7 +1,7 @@
 //! @brief 저장된 2D 기판과 S11을 그리고 사용자 동작을 프로젝트 코어에 연결한다.
 
 use gpui::{
-    Bounds, ClickEvent, Context, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, Role, SharedString,
+    Bounds, ClickEvent, Context, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, Role, ScrollHandle, SharedString,
     Window, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
@@ -32,6 +32,7 @@ pub struct Workspace
     result_error: Option<String>,
     pub(crate) results: Option<ResultView>,
     results_visible: bool,
+    pub(crate) scroll: ScrollHandle,
     pub(crate) orbit: Option<OrbitView>,
     mesh_error: Option<String>,
 }
@@ -111,6 +112,7 @@ impl Workspace
             result_error: None,
             results: None,
             results_visible: false,
+            scroll: ScrollHandle::new(),
             orbit,
             mesh_error,
         };
@@ -391,14 +393,14 @@ impl Render for Workspace
 {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
-        let view = div().w_full().flex_1().min_h_0().id("project-workspace").overflow_y_scroll()
+        let view = div().w_full().flex_1().min_h_0().id("project-workspace").overflow_y_scroll().track_scroll(&self.scroll)
             .flex().flex_col().gap_3()
             .child(super::heading("project-name", self.title.clone()))
             .child(label("saved-revision", format!("저장 개정 {}", self.project.saved_revision())))
             .child(div().flex().gap_2()
                 .child(control("show-design", "설계", 16).on_click(cx.listener(|this, _, _, cx| {
                     this.results_visible = false;
-                    if !this.results.as_ref().is_some_and(ResultView::has_import_draft)
+                    if !this.results.as_ref().is_some_and(ResultView::has_draft)
                     {
                         this.results = None;
                     }
