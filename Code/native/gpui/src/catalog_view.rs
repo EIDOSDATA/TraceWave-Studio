@@ -29,6 +29,10 @@ struct LayerInput
     name: String,
     thickness: Entity<Note>,
     reason: Entity<Note>,
+    existing_layer: Option<Value>,
+    material: Option<Value>,
+    layer_choices: Vec<(Value,String)>,
+    material_choices: Vec<(Value,String)>,
 }
 
 /// @brief 제조업체 자료를 읽고 후보 검토에서만 현재 프로젝트 편집에 접근한다.
@@ -210,10 +214,10 @@ impl CatalogView
         cx.notify();
     }
 
-    /// @brief 선택한 후보층의 원문 키를 유지하고 사용자 두께와 근거를 받을 입력란을 연다.
+    /// @brief 선택한 후보층의 원문 키를 유지하고 두께, 기존 층과 재료에 대응한다.
     fn edit_layer(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
     {
-        let (Some(draft), Some(review)) = (&self.draft, &self.review) else
+        let (Some(draft), Some(review), Some(workspace)) = (&self.draft, &self.review, &self.workspace) else
         {
             return;
         };
@@ -223,13 +227,37 @@ impl CatalogView
             return;
         };
         let name = layer["name"].as_str().unwrap_or(&key).to_owned();
-        let existing = &review.input["specification"]["thickness_overrides"][&key];
+        let context = match workspace.read(cx).pcb_selection_context()
+        {
+            Ok(context) => context,
+            Err(error) =>
+            {
+                self.failure = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        if context["revision_id"] != review.input["expected_revision"]
+        {
+            self.failure = Some("E_CONFLICT 후보의 기준 개정이 바뀌었습니다. 원문을 다시 검토하십시오.".to_owned());
+            cx.notify();
+            return;
+        }
+        let specification = &review.input["specification"];
+        let existing = &specification["thickness_overrides"][&key];
+        let existing_layer = specification["layer_ids"].get(&key).cloned();
+        let material = specification["material_assignments"].get(&key).cloned();
+        let layer_choices = context["layers"].as_array().into_iter().flatten().filter(|old| old["role"] == layer["role"])
+            .filter_map(|old| Some((old["id"].clone(),format!("{} ({}층)",old["name"].as_str()?,old["order"].as_u64()?+1))))
+            .collect();
+        let material_choices = context["materials"].as_array().into_iter().flatten()
+            .filter_map(|material| Some((material["id"].clone(),material["name"].as_str()?.to_owned()))).collect();
         let millimeters = existing["value_mm"].as_f64().map(|value| value.to_string()).unwrap_or_default();
         let why = existing["reason"].as_str().unwrap_or_default().to_owned();
         let thickness = cx.new(|cx| Note::new("catalog-layer-thickness","두께 mm · 비우면 미정",cx).with_value(millimeters));
         let reason = cx.new(|cx| Note::new("catalog-layer-reason","두께 변경 근거",cx).with_value(why));
         thickness.read(cx).focus.clone().focus(window,cx);
-        self.layer_input = Some(LayerInput {key,name,thickness,reason});
+        self.layer_input = Some(LayerInput {key,name,thickness,reason,existing_layer,material,layer_choices,material_choices});
         self.failure = None;
         cx.notify();
     }
@@ -244,17 +272,32 @@ impl CatalogView
         let value = edit.thickness.read(cx).value().trim();
         let reason = edit.reason.read(cx).value();
         let result = (|| -> tracewave_core::Result<(Value,Value)> {
-            let millimeters = if value.is_empty()
-            {
-                None
-            }
-            else
-            {
-                Some(value.parse::<f64>().ok().filter(|value| value.is_finite() && *value > 0.0)
-                    .ok_or(tracewave_core::Error::Schema("층의 두께는 양의 유한한 mm 수치여야 합니다."))?)
-            };
             let mut input = review.input.clone();
-            input["specification"]["thickness_overrides"][&edit.key] = json!({"value_mm":millimeters,"reason":reason});
+            let specification = &mut input["specification"];
+            if !value.is_empty() || !reason.trim().is_empty()
+            {
+                let millimeters = if value.is_empty()
+                {
+                    None
+                }
+                else
+                {
+                    Some(value.parse::<f64>().ok().filter(|value| value.is_finite() && *value > 0.0)
+                        .ok_or(tracewave_core::Error::Schema("층의 두께는 양의 유한한 mm 수치여야 합니다."))?)
+                };
+                specification["thickness_overrides"][&edit.key] = json!({"value_mm":millimeters,"reason":reason});
+            }
+            for (field, choice) in [("layer_ids", &edit.existing_layer), ("material_assignments", &edit.material)]
+            {
+                if let Some(choice) = choice
+                {
+                    specification[field][&edit.key] = choice.clone();
+                }
+                else if let Some(entries) = specification.get_mut(field).and_then(Value::as_object_mut)
+                {
+                    entries.remove(&edit.key);
+                }
+            }
             let candidate = workspace.read(cx).review_pcb_input(&input,&self.catalog)?;
             Ok((input,candidate))
         })();
@@ -355,10 +398,11 @@ impl Render for CatalogView
             {
                 if let Some(layer) = &self.layer_input
                 {
-                    rows = rows.child(div().id("catalog-layer-input").role(Role::Group).aria_label("층 두께 변경")
+                    rows = rows.child(div().id("catalog-layer-input").role(Role::Group).aria_label("층 설정")
                         .flex().flex_col().gap_2().child(label("catalog-layer-input-name",layer.name.clone()))
                         .child(div().grid().grid_cols(2).gap_3().child(layer.thickness.clone()).child(layer.reason.clone()))
-                        .child(div().flex().gap_2().child(control("catalog-review-layer", "두께 변경 검토", 22)
+                        .child(layer_choices(layer,cx))
+                        .child(div().flex().gap_2().child(control("catalog-review-layer", "층 변경 검토", 22)
                             .on_click(cx.listener(|view, _, _, cx| view.review_layer(cx))))
                             .child(control("catalog-close-layer", "이전 후보로 돌아가기", 23).on_click(cx.listener(|view, _, _, cx| {
                                 view.layer_input = None;
@@ -447,9 +491,9 @@ fn project_panel(candidate: &Value, show_layer_controls: bool, cx: &mut Context<
                 .accessibility_id(format!("catalog-project-layer-{index}")).role(Role::Label).aria_value(text.clone()).child(text))
                 .when(show_layer_controls, |row| row.child(div().id(("catalog-edit-layer",index))
                     .accessibility_id(format!("catalog-edit-layer-{index}")).role(Role::Button).tab_index(30+index as isize)
-                    .aria_label(format!("{} 두께 지정",layer["name"].as_str().unwrap_or("층")))
+                    .aria_label(format!("{} 층 설정",layer["name"].as_str().unwrap_or("층")))
                     .border_1().border_color(rgb(0x8298aa)).px_2().py_0p5().rounded(px(4.)).cursor_pointer()
-                    .focus(|style| style.border_color(rgb(0x125ba3))).child("두께 지정")
+                    .focus(|style| style.border_color(rgb(0x125ba3))).child("층 설정")
                     .on_click(cx.listener(move |view, _, window, cx| view.edit_layer(index,window,cx)))));
             view = view.child(row);
         }
@@ -467,6 +511,53 @@ fn project_panel(candidate: &Value, show_layer_controls: bool, cx: &mut Context<
         }
     }
     view
+}
+
+fn layer_choices(layer: &LayerInput, cx: &mut Context<CatalogView>) -> gpui::Div
+{
+    let mut panel = div().flex().flex_col().gap_1();
+    for (material, options, active) in [(false,&layer.layer_choices,&layer.existing_layer),(true,&layer.material_choices,&layer.material)]
+    {
+        if options.is_empty()
+        {
+            continue;
+        }
+        let id = if material {"catalog-layer-material"} else {"catalog-layer-map"};
+        let heading = if material {"재료 대응"} else {"기존 층 대응"};
+        let fallback = if material {"기존 재료 연결 유지"} else {"새 층"};
+        let mut choices = vec![(None,fallback.to_owned())];
+        choices.extend(options.iter().map(|(id,name)| (Some(id.clone()),name.clone())));
+        if material
+        {
+            choices.push((Some(Value::Null),"재료 지정 해제".to_owned()));
+        }
+        let mut row = div().flex().flex_wrap().gap_1();
+        for (index,(selection,name)) in choices.into_iter().enumerate()
+        {
+            let selected = selection == *active;
+            let accessibility_name = if selected {format!("{name} 선택됨")} else {name.clone()};
+            row = row.child(div().id((id,index)).accessibility_id(format!("{id}-{index}"))
+                .role(Role::Button).aria_label(accessibility_name).tab_index(30+index as isize+if material {256} else {0})
+                .px_2().py_0p5().rounded(px(4.)).border_1().border_color(rgb(0x8298aa))
+                .focus(|style| style.border_color(rgb(0x125ba3))).bg(rgb(if selected {0xdceaf8} else {0xf8fafc})).cursor_pointer()
+                .child(name).on_click(cx.listener(move |view, _, _, cx| {
+                    if let Some(layer) = &mut view.layer_input
+                    {
+                        if material
+                        {
+                            layer.material = selection.clone();
+                        }
+                        else
+                        {
+                            layer.existing_layer = selection.clone();
+                        }
+                        cx.notify();
+                    }
+                })));
+        }
+        panel = panel.child(section_title(heading)).child(row);
+    }
+    panel
 }
 
 fn layer_text(layer: &Value) -> SharedString

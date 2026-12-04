@@ -50,6 +50,12 @@ impl Workspace
         self.project.pcb_selection_preview(input,catalog)
     }
 
+    /// @brief 현재 기록자가 보유한 기존 층 및 재료의 안정 ID를 조회한다.
+    pub(crate) fn pcb_selection_context(&self) -> Result<Value>
+    {
+        self.project.pcb_selection_context()
+    }
+
     /// @brief 검토된 후보를 공용 프로젝트 기록자에 넘기고 본창의 미저장 상태를 갱신한다.
     pub(crate) fn apply_pcb_review(&mut self, input: &Value, hash: &str, command: Uuid, catalog: &Catalog,
         cx: &mut Context<Self>) -> Result<Uuid>
