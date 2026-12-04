@@ -3,6 +3,7 @@
 use super::{NativeCase, Port, Region};
 use super::boundary::{Boundary, check_clearance};
 use super::field;
+use super::radiation;
 use super::contour::{Contour, MAX_VERTICES, TOLERANCE_MM, closed_ring, open_arc, perforated_region, rectangle, rounded};
 use crate::inspection::length_mm;
 use crate::{Error, Result};
@@ -32,6 +33,7 @@ struct Settings
     end_criterion: f64,
     boundary_conditions: Option<[Boundary; 6]>,
     field_probe: Option<field::Request>,
+    radiation: Option<radiation::Request>,
     #[serde(default = "default_curve_tolerance")]
     curve_tolerance_mm: f64,
 }
@@ -280,9 +282,9 @@ pub(super) fn project(document: &Value, input: Value, audit_sheet: bool) -> Resu
     {
         mapping["auto_mesh"] = report;
     }
+    let board_bounds = [[0.,size[0]], [0.,size[1]], [physical_bottom,physical_top]];
     if let Some(faces) = settings.boundary_conditions
     {
-        let board_bounds = [[0.,size[0]], [0.,size[1]], [physical_bottom,physical_top]];
         let interfaces = check_clearance(&mesh_mm, faces, board_bounds)?;
         mapping["boundary_conditions"] = json!({"faces":faces,"pml_cells_per_face":faces.map(|face|
             if face == Boundary::Pml8 {super::boundary::PML_CELLS} else {0}),
@@ -293,10 +295,15 @@ pub(super) fn project(document: &Value, input: Value, audit_sheet: bool) -> Resu
         properties, ports:[a,b], frequency_hz:settings.frequency_hz, gaussian_hz:settings.gaussian_hz,
         timesteps:settings.timesteps, end_criterion:settings.end_criterion, boundary_conditions:settings.boundary_conditions,
         field_probe:settings.field_probe,
+        radiation:settings.radiation.map(|request| radiation::Input {request, physical_board_bounds_mm:board_bounds}),
     };
     if let Some(recording) = case.resolve_fields()?
     {
         mapping["field_recording"] = recording.report();
+    }
+    if let Some(surface) = case.resolve_radiation()?
+    {
+        mapping["radiation_recording"] = surface.report();
     }
     Ok((case, mapping))
 }

@@ -20,6 +20,7 @@ mod pcb;
 mod boundary;
 mod contour;
 mod field;
+mod radiation;
 mod plans;
 mod task;
 
@@ -51,6 +52,8 @@ struct NativeCase
     boundary_conditions: Option<[boundary::Boundary; 6]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     field_probe: Option<field::Request>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    radiation: Option<radiation::Input>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -181,8 +184,10 @@ impl RunInput
         let Self {case, projected, supplied_bytes, proof, xml, run} = self;
         case.validate()?;
         let recording = case.resolve_fields()?;
+        let surface = case.resolve_radiation()?;
         let excitation_files: Vec<_> = EXCITATION_FILES.into_iter()
-            .chain(recording.iter().flat_map(field::Recording::files)).collect();
+            .chain(recording.iter().flat_map(field::Recording::files))
+            .chain(surface.iter().flat_map(|_| radiation::SURFACE_FILES)).collect();
         let case_bytes = if projected.is_some() { canonical_bytes(&serde_json::to_value(&case)?)? } else { supplied_bytes.clone() };
         let stage = tempfile::Builder::new().prefix("openems-").tempdir_in(root)?;
         let output = stage.path().join("output");
@@ -207,7 +212,7 @@ impl RunInput
             }
             else
             {
-                generated = case.xml(driven, recording.as_ref());
+                generated = case.xml(driven, recording.as_ref(), surface.as_ref());
                 generated.as_bytes()
             };
             let statistics = match mode
@@ -303,6 +308,10 @@ impl RunInput
         if let Some(recording) = recording
         {
             manifest["field_recording"] = recording.report();
+        }
+        if let Some(surface) = surface
+        {
+            manifest["radiation_recording"] = surface.report();
         }
         fs::write(output.join("manifest.json"), canonical_bytes(&manifest)?)?;
         control.check()?;
@@ -469,11 +478,23 @@ impl NativeCase
             return Ok(None);
         };
         validate_mesh(&self.mesh_mm)?;
-        let band = [
-            *self.frequency_hz.first().ok_or(Error::Unit("필드를 기록할 해석 대역이 필요합니다."))?,
-            *self.frequency_hz.last().ok_or(Error::Unit("필드를 기록할 해석 대역이 필요합니다."))?,
-        ];
-        Ok(Some(request.resolve(&self.mesh_mm, self.boundaries(), band)?))
+        Ok(Some(request.resolve(&self.mesh_mm, self.boundaries(), self.frequency_band()?)?))
+    }
+
+    fn resolve_radiation(&self) -> Result<Option<radiation::Recording<'_>>>
+    {
+        let Some(input) = &self.radiation else
+        {
+            return Ok(None);
+        };
+        validate_mesh(&self.mesh_mm)?;
+        Ok(Some(input.resolve(&self.mesh_mm, self.boundaries(), self.frequency_band()?)?))
+    }
+
+    fn frequency_band(&self) -> Result<[f64; 2]>
+    {
+        let error = || Error::Unit("기록할 해석 대역을 지정하십시오.");
+        Ok([*self.frequency_hz.first().ok_or_else(error)?, *self.frequency_hz.last().ok_or_else(error)?])
     }
 
     fn validate(&self) -> Result<()>
@@ -581,6 +602,12 @@ impl NativeCase
                 include(port.start_mm);
                 include(port.stop_mm);
             }
+            if let Some(input) = &self.radiation
+                && input.physical_board_bounds_mm.iter().zip(bounds).any(|([lo,hi],[start,stop])|
+                    *lo > start + contour::TOLERANCE_MM || *hi < stop - contour::TOLERANCE_MM)
+            {
+                return Err(Error::Geometry("NF2FF에 기록한 기판 범위는 도체·유전체와 급전을 모두 포함해야 합니다."));
+            }
             boundary::check_clearance(&self.mesh_mm, self.boundaries(), bounds)?;
         }
         Ok(())
@@ -626,7 +653,7 @@ impl NativeCase
         Ok(())
     }
 
-    fn xml(&self, driven: usize, recording: Option<&field::Recording>) -> String
+    fn xml(&self, driven: usize, recording: Option<&field::Recording>, surface: Option<&radiation::Recording<'_>>) -> String
     {
         let [f0, fc] = self.gaussian_hz;
         let [xmin, xmax, ymin, ymax, zmin, zmax] = self.boundaries().map(boundary::Boundary::name);
@@ -697,6 +724,10 @@ impl NativeCase
         {
             recording.write_xml(&mut xml);
         }
+        if let Some(surface) = surface
+        {
+            surface.write_xml(&mut xml);
+        }
         xml.push_str("</Properties><RectilinearGrid DeltaUnit=\"0.001\" CoordSystem=\"0\">");
         for (name, axis) in ["X", "Y", "Z"].into_iter().zip(&self.mesh_mm)
         {
@@ -736,9 +767,14 @@ fn comma(values: &[f64]) -> String
     values.iter().map(f64::to_string).collect::<Vec<_>>().join(",")
 }
 
-fn xml_box([x1, y1, z1]: [f64; 3], [x2, y2, z2]: [f64; 3], priority: u8) -> String
+fn xml_box(start: [f64; 3], stop: [f64; 3], priority: u8) -> String
 {
-    format!("<Primitives><Box Priority=\"{priority}\"><P1 X=\"{x1}\" Y=\"{y1}\" Z=\"{z1}\"/><P2 X=\"{x2}\" Y=\"{y2}\" Z=\"{z2}\"/></Box></Primitives>")
+    format!("<Primitives>{}</Primitives>", xml_plain_box(start, stop, priority))
+}
+
+fn xml_plain_box([x1, y1, z1]: [f64; 3], [x2, y2, z2]: [f64; 3], priority: u8) -> String
+{
+    format!("<Box Priority=\"{priority}\"><P1 X=\"{x1}\" Y=\"{y1}\" Z=\"{z1}\"/><P2 X=\"{x2}\" Y=\"{y2}\" Z=\"{z2}\"/></Box>")
 }
 
 fn xml_metal_polygons(xml: &mut String, index: usize, polygons: &[Vec<[f64; 2]>], z_mm: f64)

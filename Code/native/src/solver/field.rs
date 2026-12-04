@@ -1,7 +1,7 @@
 //! @brief 사용자 필드 기록을 E·H의 실제 격자와 CSXCAD HDF5 기록으로 변환한다.
 
 use super::boundary::{Boundary, PML_CELLS};
-use super::xml_box;
+use super::{comma, xml_plain_box};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -153,8 +153,7 @@ impl Region
 
     fn write_xml(&self, xml: &mut String, name: &str, frequency_hz: f64, dump_type: u8)
     {
-        let bounds = xml_box(self.primitive_start_mm, self.primitive_stop_mm, 0);
-        let _ = writeln!(xml, "<DumpBox Name=\"{name}\" Type=\"0\" Weight=\"1\" NormDir=\"-1\" DumpType=\"{dump_type}\" DumpMode=\"0\" FileType=\"1\">{bounds}<FD_Samples>{frequency_hz}</FD_Samples></DumpBox>");
+        write_dump(xml, name, dump_type, 0, &[frequency_hz], [[self.primitive_start_mm,self.primitive_stop_mm]]);
     }
 }
 
@@ -201,11 +200,22 @@ impl Span
     }
 }
 
+/// @brief 주파수 영역 HDF5 기록 속성에 하나 이상의 격자 상자를 연결한다.
+pub(super) fn write_dump(xml: &mut String, name: &str, dump_type: u8, dump_mode: u8, frequency_hz: &[f64],
+    boxes: impl IntoIterator<Item = [[f64; 3]; 2]>)
+{
+    let _ = write!(xml, "<DumpBox Name=\"{name}\" Type=\"0\" Weight=\"1\" NormDir=\"-1\" DumpType=\"{dump_type}\" DumpMode=\"{dump_mode}\" FileType=\"1\"><Primitives>");
+    for [start,stop] in boxes
+    {
+        xml.push_str(&xml_plain_box(start, stop, 0));
+    }
+    let _ = writeln!(xml, "</Primitives><FD_Samples>{}</FD_Samples></DumpBox>", comma(frequency_hz));
+}
+
 /// @brief 엔진의 HDF5 원시 형식 식별자를 검사한다.
 pub(super) fn check_raw(name: &str, bytes: &[u8]) -> Result<()>
 {
-    if matches!(name.rsplit('/').next(), Some(ELECTRIC_FILE | MAGNETIC_FILE))
-        && !bytes.starts_with(b"\x89HDF\r\n\x1a\n")
+    if name.ends_with(".h5") && !bytes.starts_with(b"\x89HDF\r\n\x1a\n")
     {
         return Err(Error::Integrity("openEMS 필드 원시 파일의 HDF5 형식 식별자가 다릅니다."));
     }
