@@ -1624,6 +1624,8 @@ fn domain_fault(id: Value, error: Error) -> Value
         Error::Unit(_) => (1009, "E_UNIT"),
         Error::Geometry(_) => (1012, "E_GEOMETRY"),
         Error::Connectivity(_) => (1013, "E_CONNECTIVITY"),
+        Error::MaterialUnknown(_) => (1015, "E_MATERIAL_UNKNOWN"),
+        Error::MaterialRange(_) => (1016, "E_MATERIAL_RANGE"),
         Error::Solver(_) => (1017, "E_SOLVER"),
         Error::MissingArtifact(_) => (1018, "E_MISSING_ARTIFACT"),
         Error::NotFound(_) => (1019, "E_NOT_FOUND"),

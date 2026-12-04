@@ -45,6 +45,10 @@ pub enum Error
     Geometry(&'static str),
     #[error("E_CONNECTIVITY {0}")]
     Connectivity(&'static str),
+    #[error("E_MATERIAL_UNKNOWN {0}")]
+    MaterialUnknown(&'static str),
+    #[error("E_MATERIAL_RANGE {0}")]
+    MaterialRange(&'static str),
     #[error("E_SOLVER {0}")]
     Solver(&'static str),
     #[error("E_MISSING_ARTIFACT {0}")]

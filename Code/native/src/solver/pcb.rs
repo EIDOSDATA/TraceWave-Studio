@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub(super) const SETTINGS_SCHEMA: &str = "tracewave.openems-pcb/0.1";
+const EPSILON_0_F_M: f64 = 8.854_187_812_8e-12;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,6 +38,13 @@ struct Electrode
     contours: Vec<Contour>,
     z_mm: f64,
     net: Uuid,
+}
+
+struct Dielectric
+{
+    epsilon_r: f64,
+    kappa_s_m: f64,
+    loss: Option<Value>,
 }
 
 impl Electrode
@@ -101,21 +109,10 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         *settings.frequency_hz.first().ok_or(Error::Unit("해석 주파수가 필요합니다."))?,
         *settings.frequency_hz.last().ok_or(Error::Unit("해석 주파수가 필요합니다."))?,
     ];
-    let material_id = uuid(&substrate["material_id"])?;
+    let material_id = uuid(&substrate["material_id"]).map_err(|_| Error::MaterialUnknown("저장 적층에 유전체 재료를 지정하십시오."))?;
     let material = items(&document["materials"])?.iter().find(|row| row["id"] == json!(material_id))
-        .ok_or(Error::Schema("적층에 연결된 유전체 재료가 필요합니다."))?;
-    check_band(document, material, band)?;
-    if material["model"] != "isotropic_constant"
-        || quantity(document, &material["tan_delta"], "dimensionless")? != 0.0
-    {
-        return Err(Error::Unsupported("손실 탄젠트 0과 별도 전도도의 등방성 상수 유전체를 지원합니다."));
-    }
-    let epsilon_r = quantity(document, &material["epsilon_r"], "dimensionless")?;
-    let conductivity_s_m = quantity(document, &material["conductivity"], "conductivity")?;
-    if !(1.0..=100.0).contains(&epsilon_r) || conductivity_s_m < 0.0
-    {
-        return Err(Error::Unit("유전체 상대 유전율 또는 전도도가 지원 범위를 벗어났습니다."));
-    }
+        .ok_or(Error::MaterialUnknown("적층에 연결된 유전체 재료가 필요합니다."))?;
+    let dielectric = dielectric_model(document, material, band)?;
     let mut properties = Vec::new();
     let mut electrodes: BTreeMap<Uuid, Electrode> = BTreeMap::new();
     let mut mapping = Vec::new();
@@ -189,11 +186,16 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         mapping.push(source);
         properties.push(property);
     }
-    mapping.push(json!({"property_index":properties.len(),"board_id":board["id"],
-        "layer_id":substrate["id"],"material_id":material_id}));
+    let mut layer_source = json!({"property_index":properties.len(),"board_id":board["id"],
+        "layer_id":substrate["id"],"material_id":material_id});
+    if let Some(loss) = dielectric.loss
+    {
+        layer_source["dielectric_loss"] = loss;
+    }
+    mapping.push(layer_source);
     properties.push(Region::Dielectric {
         start_mm:snap(&settings.mesh_mm, [0.,0.,low])?, stop_mm:snap(&settings.mesh_mm, [size[0],size[1],high])?,
-        epsilon_r, conductivity_s_m,
+        epsilon_r:dielectric.epsilon_r, conductivity_s_m:dielectric.kappa_s_m,
     });
     let [first, second] = items(&document["ports"])? else
     {
@@ -212,6 +214,66 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         properties, ports:[a,b], frequency_hz:settings.frequency_hz, gaussian_hz:settings.gaussian_hz,
         timesteps:settings.timesteps, end_criterion:settings.end_criterion,
     }, mapping))
+}
+
+/// @brief 해석 대역 중앙의 등가 상수 전도도를 저장 손실 모델에서 계산한다.
+fn dielectric_model(document: &Value, material: &Value, band: [f64; 2]) -> Result<Dielectric>
+{
+    let model = material["model"].as_str();
+    let independent = match model
+    {
+        Some("isotropic_constant") => true,
+        Some("isotropic_constant_total_tan_delta") => false,
+        _ => return Err(Error::Unsupported("저장 적층의 등방성 상수 유전체 손실 모델이 필요합니다.")),
+    };
+    let lower = quantity(document, &material["validity_hz"]["min"], "frequency")
+        .map_err(|_| Error::MaterialRange("유전체 재료의 유효 주파수 하한이 필요합니다."))?;
+    let upper = quantity(document, &material["validity_hz"]["max"], "frequency")
+        .map_err(|_| Error::MaterialRange("유전체 재료의 유효 주파수 상한이 필요합니다."))?;
+    if lower <= 0. || lower > band[0] || upper < band[1] || lower >= upper
+    {
+        return Err(Error::MaterialRange("유전체 재료의 유효 대역이 모든 해석 주파수를 포함해야 합니다."));
+    }
+    let epsilon_r = material_value(document, &material["epsilon_r"], "dimensionless")?;
+    let tan_delta = material_value(document, &material["tan_delta"], "dimensionless")?;
+    let separate = independent.then(|| material_value(document, &material["conductivity"], "conductivity")).transpose()?;
+    if !(1.0..=100.0).contains(&epsilon_r) || !(0.0..=1.0).contains(&tan_delta)
+        || separate.is_some_and(|value| value < 0.)
+    {
+        return Err(Error::MaterialRange("유전체의 상대 유전율, 손실 탄젠트 또는 전도도가 허용 범위를 벗어났습니다."));
+    }
+    let frequency = (band[0] + band[1]) * 0.5;
+    let from_tangent = std::f64::consts::TAU * frequency * EPSILON_0_F_M * epsilon_r * tan_delta;
+    let kappa_s_m = if tan_delta == 0.
+    {
+        separate.unwrap_or_default()
+    }
+    else
+    {
+        separate.unwrap_or_default() + from_tangent
+    };
+    if !kappa_s_m.is_finite()
+    {
+        return Err(Error::MaterialRange("유전체 손실의 등가 전도도가 유한하지 않습니다."));
+    }
+    let loss = (tan_delta != 0. || !independent).then(|| json!({
+        "model":model,"epsilon_r":epsilon_r,"tan_delta":tan_delta,
+        "loss_reference_frequency_hz":frequency,"conductivity_s_per_m":separate,
+        "tan_delta_kappa_s_per_m":from_tangent,"kappa_s_per_m":kappa_s_m,
+        "loss_partition":if independent {"separate_conductivity_plus_tan_delta"} else {"total_electric_loss_from_tan_delta_no_separate_conductivity"},
+        "loss_approximation":"constant_kappa_at_band_center",
+    }));
+    Ok(Dielectric {epsilon_r, kappa_s_m, loss})
+}
+
+fn material_value(document: &Value, value: &Value, dimension: &str) -> Result<f64>
+{
+    let resolved = value["parameter_id"].as_str().map_or(value, |id| &document["parameters"][id]["quantity"]);
+    if resolved["value_si"].is_null()
+    {
+        return Err(Error::MaterialUnknown("저장 유전체의 해석에 필요한 물성이 미정입니다."));
+    }
+    quantity(document, value, dimension)
 }
 
 /** @brief 원본 폭·끝단과 윤곽에 맞는 PEC 형상을 고정 좌표로 투영한다. */
