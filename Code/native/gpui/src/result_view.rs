@@ -2,6 +2,7 @@
 
 mod radiation;
 mod pattern;
+mod field;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
@@ -13,6 +14,7 @@ use uuid::Uuid;
 use crate::workspace::{Workspace, control, section_title};
 use radiation::RadiationView;
 use pattern::PatternView;
+use field::FieldView;
 
 const PAGE_SIZE: usize = 5;
 
@@ -31,6 +33,7 @@ enum Tab
     Power,
     Polarization,
     Pattern,
+    Field,
 }
 
 pub(crate) struct ResultView
@@ -43,6 +46,7 @@ pub(crate) struct ResultView
     tab: Tab,
     radiation: RadiationView,
     pattern: PatternView,
+    field: FieldView,
     revisions_focus: FocusHandle,
     back_focus: FocusHandle,
     previous_page: FocusHandle,
@@ -66,6 +70,7 @@ impl ResultView
             tab: Tab::Power,
             radiation: RadiationView::new(cx),
             pattern: PatternView::new(cx),
+            field: FieldView::new(),
             revisions_focus: cx.focus_handle().tab_index(22).tab_stop(true),
             back_focus: cx.focus_handle().tab_index(24).tab_stop(true),
             previous_page: cx.focus_handle().tab_index(31).tab_stop(true),
@@ -87,6 +92,7 @@ impl ResultView
         self.frequency = 0;
         self.radiation.reset();
         self.pattern.reset();
+        self.field.reset();
         self.read_list(project, 0, Value::Null);
     }
 
@@ -133,6 +139,7 @@ impl ResultView
         self.frequency = 0;
         self.radiation.reset();
         self.pattern.reset();
+        self.field.reset();
         self.error = None;
         let selected = (|| -> Result<(Value, Value)> {
             let detail = project.describe_result(&source)?;
@@ -145,10 +152,20 @@ impl ResultView
             {
                 self.detail = detail;
                 self.metrics = metrics;
-                self.load_radiation(project);
+                self.load_view(project);
             }
             Err(error) => self.error = Some(error.to_string()),
         }
+    }
+
+    fn load_view(&mut self, project: &Project)
+    {
+        if self.tab == Tab::Field && self.detail.is_object()
+        {
+            self.field.open(project, &self.detail);
+            return;
+        }
+        self.load_radiation(project);
     }
 
     fn load_radiation(&mut self, project: &Project)
@@ -159,7 +176,7 @@ impl ResultView
         }
         match self.tab
         {
-            Tab::Power => {}
+            Tab::Power | Tab::Field => {}
             Tab::Polarization => self.radiation.read(project, &self.detail, self.frequency),
             Tab::Pattern => self.pattern.read(project, &self.detail, self.frequency),
         }
@@ -274,17 +291,20 @@ impl ResultView
             Tab::Polarization => "편파와 방사 수치",
             Tab::Pattern if self.pattern.show_surface => "3D 방사 패턴",
             Tab::Pattern => "방사 절단면",
+            Tab::Field => "필드 단면",
         };
         let tabs = [("results-tab-power", "전력 / 손실", Tab::Power),
             ("results-tab-polarization", "편파 / 수치 표", Tab::Polarization),
-            ("results-tab-pattern", "방사 패턴", Tab::Pattern)];
+            ("results-tab-pattern", "방사 패턴", Tab::Pattern),
+            ("results-tab-field", "필드", Tab::Field)];
         let mut panel = div().flex_1().min_w_0().flex().flex_col().gap_2()
-            .child(div().flex().gap_2().children(tabs.into_iter().enumerate().map(|(index, (id, text, tab))| {
-                control(id, text, 18 + index as isize).aria_selected(tab == self.tab)
+            .child(div().id("results-view-tabs").tab_group().tab_index(18).flex().gap_2()
+                .children(tabs.into_iter().enumerate().map(|(index, (id, text, tab))| {
+                control(id, text, index as isize).aria_selected(tab == self.tab)
                     .when(tab == self.tab, |control| control.bg(rgb(0xe5eefc)))
                     .on_click(action(cx, move |view, project| {
                         view.tab = tab;
-                        view.load_radiation(project);
+                        view.load_view(project);
                     }))
             })))
             .child(section_title(heading));
@@ -308,6 +328,10 @@ impl ResultView
         {
             panel = panel.child(status("result-plane", format!("기준면 {}", planes.join(", "))));
         }
+        if self.tab == Tab::Field
+        {
+            return panel.child(self.field.render(cx));
+        }
         if self.metrics["status"] == "unavailable"
         {
             let message = match self.tab
@@ -315,6 +339,7 @@ impl ResultView
                 Tab::Power => "전력과 효율 미기록",
                 Tab::Polarization => "방사 편파 미기록",
                 Tab::Pattern => "방사 패턴 미기록",
+                Tab::Field => unreachable!(),
             };
             return panel.child(status("result-power-state", message.to_owned()))
                 .child(warnings(&self.metrics));
@@ -352,6 +377,7 @@ impl ResultView
             Tab::Power => {}
             Tab::Polarization => return panel.child(self.radiation.render(&self.detail, cx)),
             Tab::Pattern => return panel.child(self.pattern.render(cx)),
+            Tab::Field => unreachable!(),
         }
         let rows = array(&self.metrics["table_rows"]).iter()
             .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();

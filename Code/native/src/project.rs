@@ -31,7 +31,8 @@ mod result_catalog;
 mod network_page;
 mod study;
 pub(crate) use network_page::ComplexComparison;
-pub(crate) use result_pages::{ComparisonQuery, FieldQuery, PinnedResultQuery};
+pub use result_pages::FieldQuery;
+pub(crate) use result_pages::{ComparisonQuery, PinnedResultQuery};
 pub(crate) use study::{StudyControl, StudyCreate};
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;

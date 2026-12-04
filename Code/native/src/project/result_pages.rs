@@ -31,7 +31,7 @@ pub(crate) enum ComparisonQuery
     Complex(ComplexComparison),
 }
 
-pub(crate) enum FieldQuery<'a>
+pub enum FieldQuery<'a>
 {
     Describe,
     Page(&'a Value),
@@ -132,7 +132,7 @@ impl Project
     }
 
     /// @brief 선택한 원래 실행에 고정된 내부 필드의 설명, 단면 또는 면 적분을 반환한다.
-    pub(crate) fn read_pinned_fields(&self, source: &Value, pin: &Value, query: FieldQuery<'_>) -> Result<Value>
+    pub fn read_pinned_fields(&self, source: &Value, pin: &Value, query: FieldQuery<'_>) -> Result<Value>
     {
         self.pinned_source(source, pin)?;
         let flux = matches!(query, FieldQuery::Flux {..});
