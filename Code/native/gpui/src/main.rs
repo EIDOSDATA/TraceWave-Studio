@@ -4,6 +4,7 @@ mod note;
 mod orbit;
 mod workspace;
 mod catalog_view;
+mod result_view;
 
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, SharedString, TitlebarOptions, Window,

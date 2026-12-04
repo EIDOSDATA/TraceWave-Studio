@@ -1,0 +1,405 @@
+//! @brief 결과 원본을 선택하고 봉인된 전력과 효율을 읽기 전용으로 표시한다.
+
+use gpui::{
+    ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
+};
+use serde_json::{Value, json};
+use tracewave_core::{Project, Result};
+use uuid::Uuid;
+
+use crate::workspace::{Workspace, control, section_title};
+
+const PAGE_SIZE: usize = 5;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope
+{
+    Current,
+    Revisions,
+    Solver,
+    Archived { revision: Uuid, snapshot: Option<Uuid> },
+}
+
+pub(crate) struct ResultView
+{
+    scope: Scope,
+    page: Value,
+    detail: Value,
+    metrics: Value,
+    frequency: usize,
+    revisions_focus: FocusHandle,
+    back_focus: FocusHandle,
+    previous_page: FocusHandle,
+    next_page: FocusHandle,
+    previous_frequency: FocusHandle,
+    next_frequency: FocusHandle,
+    error: Option<String>,
+}
+
+impl ResultView
+{
+    /// @brief 현재 프로젝트의 결과 목록을 첫 페이지에서 연다.
+    pub(crate) fn open(project: &Project, cx: &mut Context<Workspace>) -> Self
+    {
+        let mut view = Self {
+            scope: Scope::Current,
+            page: Value::Null,
+            detail: Value::Null,
+            metrics: Value::Null,
+            frequency: 0,
+            revisions_focus: cx.focus_handle().tab_index(21).tab_stop(true),
+            back_focus: cx.focus_handle().tab_index(23).tab_stop(true),
+            previous_page: cx.focus_handle().tab_index(30).tab_stop(true),
+            next_page: cx.focus_handle().tab_index(31).tab_stop(true),
+            previous_frequency: cx.focus_handle().tab_index(32).tab_stop(true),
+            next_frequency: cx.focus_handle().tab_index(33).tab_stop(true),
+            error: None,
+        };
+        view.read_list(project, 0, Value::Null);
+        view
+    }
+
+    fn open_scope(&mut self, project: &Project, scope: Scope)
+    {
+        self.scope = scope;
+        self.page = Value::Null;
+        self.detail = Value::Null;
+        self.metrics = Value::Null;
+        self.frequency = 0;
+        self.read_list(project, 0, Value::Null);
+    }
+
+    fn read_list(&mut self, project: &Project, offset: usize, hash: Value)
+    {
+        let mut input = json!({"offset":offset,"limit":PAGE_SIZE,"catalog_hash":hash});
+        let output = match self.scope
+        {
+            Scope::Revisions => project.result_revisions(&input),
+            Scope::Current =>
+            {
+                input["kind"] = json!("all");
+                project.result_sources(&input)
+            }
+            Scope::Solver =>
+            {
+                input["kind"] = json!("solver");
+                project.result_sources(&input)
+            }
+            Scope::Archived { revision, snapshot } =>
+            {
+                input["kind"] = json!("network");
+                input["revision_id"] = json!(revision);
+                input["snapshot_id"] = json!(snapshot);
+                project.result_sources(&input)
+            }
+        };
+        match output
+        {
+            Ok(page) =>
+            {
+                self.page = page;
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    /// @brief 표의 원본과 고정 식별자를 코어에 보내고 기록된 관측값만 읽는다.
+    fn select(&mut self, project: &Project, source: Value)
+    {
+        self.detail = Value::Null;
+        self.metrics = Value::Null;
+        self.frequency = 0;
+        self.error = None;
+        let selected = (|| -> Result<(Value, Value)> {
+            let detail = project.describe_result(&source)?;
+            let metrics = project.read_pinned_metrics(&source, &detail["pin"])?;
+            Ok((detail, metrics))
+        })();
+        match selected
+        {
+            Ok((detail, metrics)) =>
+            {
+                self.detail = detail;
+                self.metrics = metrics;
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    pub(crate) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        div().w_full().flex().flex_col().gap_3()
+            .child(div().flex().gap_4()
+                .child(self.sources(cx))
+                .child(self.power(cx)))
+            .when_some(self.error.as_ref(), |panel, error| panel.child(
+                div().id("results-error").accessibility_id("results-error").role(Role::Alert)
+                    .aria_label(error.clone()).child(error.clone()),
+            ))
+    }
+
+    fn sources(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let active = match self.scope
+        {
+            Scope::Archived { .. } => Scope::Revisions,
+            scope => scope,
+        };
+        let choices = [("results-current", "현재 개정", Scope::Current),
+            ("results-revisions", "보존 개정", Scope::Revisions),
+            ("results-solver", "완료 해석", Scope::Solver)];
+        let scopes = choices.into_iter().enumerate().map(|(index, (id, title, scope))| {
+            control(id, title, 20 + index as isize).aria_selected(scope == active)
+                .when(scope == active, |tab| tab.border_color(rgb(0x125ca5)).bg(rgb(0xe5eefc)))
+                .when(scope == Scope::Revisions, |tab| tab.track_focus(&self.revisions_focus))
+                .on_click(action(cx, move |view, project| view.open_scope(project, scope)))
+        });
+        let rows = array(&self.page["items"]);
+        let mut panel = div().w(px(326.)).flex_none().flex().flex_col().gap_2()
+            .child(section_title("결과 원본"))
+            .child(div().flex().flex_wrap().gap_2().children(scopes))
+            .when(matches!(self.scope, Scope::Archived { .. }), |panel| panel.child(
+                control("results-back-revisions", "보존 개정으로 돌아가기", 23)
+                    .track_focus(&self.back_focus)
+                    .on_click(action_with_focus(cx, |view, project| {
+                        view.open_scope(project, Scope::Revisions);
+                        Some(view.revisions_focus.clone())
+                    })),
+            ));
+        for (index, item) in rows.iter().enumerate()
+        {
+            let id = format!("result-source-{index}");
+            if let Some(name) = item["revision_label"].as_str()
+            {
+                if let (Ok(revision), Ok(snapshot)) = (
+                    serde_json::from_value(item["revision_id"].clone()), serde_json::from_value(item["snapshot_id"].clone()),
+                )
+                {
+                    let kind = if item["snapshot_id"].is_null() { "저장 개정" } else { "보존 스냅샷" };
+                    let description = item["description"].as_str().unwrap_or_default();
+                    let title = [name, kind, description].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+                    panel = panel.child(source_button(id, title, index, false)
+                        .on_click(action_with_focus(cx, move |view, project| {
+                            view.open_scope(project, Scope::Archived { revision, snapshot });
+                            Some(view.back_focus.clone())
+                        })));
+                }
+                continue;
+            }
+            let source = item["source"].clone();
+            let title = item["label"].as_str().unwrap_or("결과").to_owned();
+            if item["has_dataset"] == true
+            {
+                panel = panel.child(source_button(id, title, index, source == self.detail["source"])
+                    .on_click(action(cx, move |view, project| view.select(project, source.clone()))));
+            }
+            else
+            {
+                panel = panel.child(status(id, format!("{title} · 복소 자료 미기록")));
+            }
+        }
+        if self.page.is_null()
+        {
+            return panel;
+        }
+        if rows.is_empty()
+        {
+            return panel.child(status("results-count", "이 목록에 저장된 결과가 없습니다.".to_owned()));
+        }
+        let offset = self.page["offset"].as_u64().unwrap_or(0) as usize;
+        let count = self.page["total"].as_u64().unwrap_or(0);
+        let next = self.page["next_offset"].as_u64();
+        panel.child(status("results-count", format!("{}–{} / {count}건", offset + 1, offset + rows.len())))
+            .child(div().flex().gap_2()
+                .when(offset > 0, |buttons| buttons.child(
+                    control("results-list-prev", "이전 목록", 30).track_focus(&self.previous_page)
+                        .on_click(action_with_focus(cx, move |view, project| {
+                            view.read_list(project, offset.saturating_sub(PAGE_SIZE), view.page["catalog_hash"].clone());
+                            (view.page["offset"] == 0).then(|| view.next_page.clone())
+                        })),
+                ))
+                .when_some(next, |buttons, next| buttons.child(
+                    control("results-list-next", "다음 목록", 31).track_focus(&self.next_page)
+                        .on_click(action_with_focus(cx, move |view, project| {
+                            view.read_list(project, next as usize, view.page["catalog_hash"].clone());
+                            view.page["next_offset"].is_null().then(|| view.previous_page.clone())
+                        })),
+                )))
+    }
+
+    fn power(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let mut panel = div().flex_1().min_w_0().flex().flex_col().gap_2()
+            .child(section_title("전력과 손실"));
+        if self.detail.is_null()
+        {
+            return panel.child(status("result-power-state", "전력과 효율을 볼 결과 원본을 선택하십시오.".to_owned()));
+        }
+        let revision = &self.detail["source_revision"];
+        let revision_id = revision["id"].as_str().unwrap_or_default();
+        let revision_status = if self.detail["is_current_design"] == true { "현재 설계" } else { "과거 설계" };
+        panel = panel
+            .child(status("result-selection", self.detail["label"].as_str().unwrap_or_default().to_owned()))
+            .child(status("result-revision", format!("입력 개정 {revision_id} · {revision_status}")))
+            .when_some(self.detail["source"]["snapshot_id"].as_str(), |panel, id|
+                panel.child(status("result-snapshot", format!("보존 스냅샷 {id}"))))
+            .child(status("result-dataset-digest", format!("자료 SHA-256 {}",
+                self.detail["pin"]["dataset_sha256"].as_str().unwrap_or_default())));
+        let planes = array(&self.detail["descriptor"]["reference_planes"]).iter()
+            .filter_map(Value::as_str).collect::<Vec<_>>();
+        if !planes.is_empty()
+        {
+            panel = panel.child(status("result-plane", format!("기준면 {}", planes.join(", "))));
+        }
+        if self.metrics["status"] == "unavailable"
+        {
+            return panel.child(status("result-power-state", "전력과 효율 미기록".to_owned()))
+                .child(warnings(&self.metrics));
+        }
+        let samples = array(&self.metrics["rows"]);
+        let Some(sample) = samples.get(self.frequency) else
+        {
+            return panel.child(status("result-power-state", "기록 주파수 미정".to_owned()));
+        };
+        let Some(frequency) = sample["frequency_hz"].as_f64() else
+        {
+            return panel.child(status("result-power-state", "기록 주파수 미정".to_owned()));
+        };
+        let rows = array(&self.metrics["table_rows"]).iter()
+            .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();
+        panel
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(status("result-frequency", format!("관측 주파수 {:.9} GHz", frequency / 1e9)))
+                .when(self.frequency > 0, |line| line.child(
+                    control("result-frequency-prev", "이전 주파수", 32).track_focus(&self.previous_frequency)
+                        .on_click(action_with_focus(cx, |view, _| {
+                            view.frequency = view.frequency.saturating_sub(1);
+                            (view.frequency == 0).then(|| view.next_frequency.clone())
+                        })),
+                ))
+                .when(self.frequency + 1 < samples.len(), |line| line.child(
+                    control("result-frequency-next", "다음 주파수", 33).track_focus(&self.next_frequency)
+                        .on_click(action_with_focus(cx, |view, _| {
+                            view.frequency += 1;
+                            (view.frequency + 1 == array(&view.metrics["rows"]).len())
+                                .then(|| view.previous_frequency.clone())
+                        })),
+                )))
+            .child(power_table(&rows))
+            .child(status("result-power-state", "독립 물리 검증 미확립".to_owned()))
+            .children(array(&sample["reasons"]).iter().filter_map(Value::as_str).enumerate()
+                .map(|(index, text)| status(format!("result-power-reason-{index}"), text.to_owned())))
+            .child(warnings(&self.metrics))
+    }
+}
+
+fn action(
+    cx: &mut Context<Workspace>,
+    handler: impl Fn(&mut ResultView, &Project) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static
+{
+    action_with_focus(cx, move |view, project| {
+        handler(view, project);
+        None
+    })
+}
+
+fn action_with_focus(
+    cx: &mut Context<Workspace>,
+    handler: impl Fn(&mut ResultView, &Project) -> Option<FocusHandle> + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static
+{
+    cx.listener(move |workspace, _, window, cx| {
+        if let Some(focus) = workspace.update_results(&handler).flatten()
+        {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    })
+}
+
+fn array(value: &Value) -> &[Value]
+{
+    value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn status(id: impl Into<gpui::SharedString>, text: String) -> Stateful<Div>
+{
+    let id: gpui::SharedString = id.into();
+    div().id(id.clone()).accessibility_id(id).role(Role::Label).aria_value(text.clone())
+        .text_sm().text_color(rgb(0x425970)).child(text)
+}
+
+fn source_button(id: String, title: String, index: usize, selected: bool) -> Stateful<Div>
+{
+    div().id(id.clone()).accessibility_id(id).role(Role::Button)
+        .aria_label(title.clone()).aria_selected(selected).tab_index(24 + index as isize)
+        .px_2().py_1().border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3))
+        .focus(|style| style.border_color(rgb(0x125ca5))).hover(|style| style.bg(rgb(0xe5eefc)))
+        .when(selected, |entry| entry.border_color(rgb(0x125ca5)).bg(rgb(0xe5eefc)))
+        .cursor_pointer().text_sm().child(title)
+}
+
+fn power_table(items: &[&Value]) -> Stateful<Div>
+{
+    let header = div().id("result-power-header").role(Role::Row).aria_row_index(0)
+        .grid().grid_cols(4).gap_2().px_2().py_1().bg(rgb(0xe8edf4))
+        .children(["성분", "기록 값", "기준", "상태"].into_iter().enumerate().map(|(index, text)|
+            div().id(format!("power-header-{index}")).role(Role::ColumnHeader).aria_column_index(index)
+                .aria_label(text).child(text)));
+    div().id("result-power-table").accessibility_id("result-power-table").role(Role::Table)
+        .aria_label("전력과 효율 표").aria_row_count(items.len() + 1).aria_column_count(4)
+        .text_sm().border_1().border_color(rgb(0xd0d8e3)).child(header)
+        .children(items.iter().enumerate().map(|(index, row)| power_row(index, row)))
+}
+
+fn power_row(index: usize, row: &Value) -> Stateful<Div>
+{
+    let key = row["key"].as_str().unwrap_or_default();
+    let title = row["label"].as_str().unwrap_or_default().to_owned();
+    let unit = match row["unit"].as_str()
+    {
+        Some("W*s^2") => "W·s²",
+        Some(unit) => unit,
+        None => "",
+    };
+    let value = row["value"].as_f64().map_or_else(|| "—".to_owned(), |number| {
+        if unit == "W·s²"
+        {
+            format!("{number:.8e} {unit}")
+        }
+        else
+        {
+            format!("{number:.8} {unit}")
+        }
+    });
+    let basis = match row["denominator"].as_str()
+    {
+        Some("accepted") => "수용 전력",
+        Some("incident") => "입사 전력",
+        _ => "—",
+    };
+    let state = match row["state"].as_str()
+    {
+        Some("computed_unvalidated") => "계산 · 미검증",
+        Some("overflow") => "표현 범위 초과",
+        _ => "미기록",
+    };
+    let id = format!("result-power-{key}");
+    div().id(id.clone()).accessibility_id(id.clone()).role(Role::Row).aria_row_index(index + 1)
+        .grid().grid_cols(4).gap_2().px_2().py_1()
+        .bg(rgb(if index % 2 == 0 { 0xffffff } else { 0xf4f6f9 }))
+        .children([title, value, basis.to_owned(), state.to_owned()].into_iter().enumerate().map(|(column, text)| {
+            let cell = format!("{id}-{column}");
+            div().id(cell.clone()).accessibility_id(cell).role(Role::Cell).aria_column_index(column)
+                .aria_label(text.clone()).child(text)
+        }))
+}
+
+fn warnings(metrics: &Value) -> Div
+{
+    div().flex().flex_col().gap_1()
+        .children(array(&metrics["warnings"]).iter().filter_map(Value::as_str).enumerate()
+            .map(|(index, text)| status(format!("result-power-warning-{index}"), text.to_owned())))
+}

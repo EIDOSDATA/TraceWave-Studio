@@ -26,7 +26,7 @@ struct Published<'a>
 impl Project
 {
     /// @brief 실제 저장한 개정과 원래 스냅샷을 별도 선택 대상으로 페이지화한다.
-    pub(crate) fn result_revisions(&self, input: &Value) -> Result<Value>
+    pub fn result_revisions(&self, input: &Value) -> Result<Value>
     {
         let path = self.api_path()?;
         let mut anchors: Vec<_> = self.state.revisions.values().map(|revision|
@@ -72,7 +72,7 @@ impl Project
     }
 
     /// @brief 선택한 저장 개정의 자료와 실제 게시된 독립 실행을 원본 선택자로 열거한다.
-    pub(crate) fn result_sources(&self, input: &Value) -> Result<Value>
+    pub fn result_sources(&self, input: &Value) -> Result<Value>
     {
         let kind = input["kind"].as_str().ok_or(Error::Schema("조회할 결과 목록 종류가 필요합니다."))?;
         let current = self.head();

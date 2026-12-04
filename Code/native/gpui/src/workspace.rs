@@ -11,6 +11,7 @@ use std::rc::Rc;
 use tracewave_core::{BoardDrawing, Catalog, HistoryRequest, MoveRequest, NetworkDataset, Project, Reflection, Result};
 use uuid::Uuid;
 use crate::orbit::OrbitView;
+use crate::result_view::ResultView;
 
 pub struct Workspace
 {
@@ -29,6 +30,7 @@ pub struct Workspace
     sample: Option<usize>,
     error: Option<String>,
     result_error: Option<String>,
+    pub(crate) results: Option<ResultView>,
     pub(crate) orbit: Option<OrbitView>,
     mesh_error: Option<String>,
 }
@@ -106,6 +108,7 @@ impl Workspace
             sample: None,
             error: None,
             result_error: None,
+            results: None,
             orbit,
             mesh_error,
         };
@@ -368,10 +371,27 @@ impl Render for Workspace
 {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
-        div().w_full().flex_1().min_h_0().id("project-workspace").overflow_y_scroll()
+        let view = div().w_full().flex_1().min_h_0().id("project-workspace").overflow_y_scroll()
             .flex().flex_col().gap_3()
             .child(super::heading("project-name", self.title.clone()))
             .child(label("saved-revision", format!("저장 개정 {}", self.project.saved_revision())))
+            .child(div().flex().gap_2()
+                .child(control("show-design", "설계", 16).on_click(cx.listener(|this, _, _, cx| {
+                    this.results = None;
+                    cx.notify();
+                })))
+                .child(control("show-results", "결과", 17).on_click(cx.listener(|this, _, _, cx| {
+                    if this.results.is_none()
+                    {
+                        this.results = Some(ResultView::open(&this.project, cx));
+                        cx.notify();
+                    }
+                }))));
+        if let Some(results) = &self.results
+        {
+            return view.child(results.render(cx));
+        }
+        view
             .child(div().w_full().grid().grid_cols(2).gap_4()
                 .child(self.board_panel(cx)).child(self.chart_panel(cx)))
             .when_some(self.orbit.as_ref(), |view, orbit| {
@@ -383,6 +403,15 @@ impl Render for Workspace
             .when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             })
+    }
+}
+
+impl Workspace
+{
+    /// @brief 결과 보기 동작을 본창이 보유한 동일 프로젝트의 읽기 경로에 전달한다.
+    pub(crate) fn update_results<T>(&mut self, update: impl FnOnce(&mut ResultView, &Project) -> T) -> Option<T>
+    {
+        self.results.as_mut().map(|results| update(results, &self.project))
     }
 }
 

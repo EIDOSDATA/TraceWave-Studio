@@ -41,7 +41,7 @@ pub(crate) enum FieldQuery<'a>
 impl Project
 {
     /// @brief 최초 선택의 원본 해시와 후속 페이지에서 제시할 식별자를 반환한다.
-    pub(crate) fn describe_result(&self, source: &Value) -> Result<Value>
+    pub fn describe_result(&self, source: &Value) -> Result<Value>
     {
         let result = self.result_source(source)?;
         let mut revision = revision_info(&result.document)?;
@@ -103,7 +103,7 @@ impl Project
     }
 
     /// @brief 원본과 고정 식별자를 확인한 다음 기록된 주파수의 전력·효율 표시를 반환한다.
-    pub(crate) fn read_pinned_metrics(&self, source: &Value, pin: &Value) -> Result<Value>
+    pub fn read_pinned_metrics(&self, source: &Value, pin: &Value) -> Result<Value>
     {
         let result = self.pinned_source(source,pin)?;
         let radiation = if source["kind"] == "solver"
