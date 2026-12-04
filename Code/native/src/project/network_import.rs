@@ -350,6 +350,23 @@ impl Project
         }
     }
 
+    /// @brief 검토한 화면 작업을 한 번 게시하고 그 원래 기록과 생성 개정을 돌려준다.
+    fn apply_reviewed_network_record(&mut self, input: &Value, review: &str, command: Uuid, domain: &[u8]) -> Result<(Uuid,Uuid)>
+    {
+        if !crate::archive::valid_digest(review)
+        {
+            return Err(Error::Integrity("정규 네트워크 검토 SHA-256이 필요합니다."));
+        }
+        let mut apply = input.clone();
+        apply["review_hash"] = json!(review);
+        let request_key = Uuid::new_v5(&command,domain);
+        let request_hash = canonical_hash(&json!({"method":"network.apply","input":apply}))?;
+        self.reject_other_response_key(request_key,&request_hash,OffsetDateTime::now_utc().unix_timestamp())?;
+        let receipt = self.commit_network_edit(PendingEdit {request_key,request_hash,command_id:command,revision_id:Uuid::new_v4(),
+            changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:None},&apply)?;
+        Ok((self.network_record_for_receipt(request_key)?,receipt.new_revision))
+    }
+
     fn network_edit_document(&self, input: &Value) -> Result<Value>
     {
         match input["operation"].as_str()

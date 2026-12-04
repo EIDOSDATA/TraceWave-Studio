@@ -121,6 +121,10 @@ impl TargetAssessmentView
         {
             panel = panel.child(review::buttons(&self.launch,self.summary.is_object(),cx));
         }
+        else if source["source"]["kind"] == "solver"
+        {
+            panel = panel.child(review::solver_button(&self.launch,cx));
+        }
         if let Some(message) = &self.notice
         {
             panel = panel.child(status("target-assessment-notice",message.clone()));

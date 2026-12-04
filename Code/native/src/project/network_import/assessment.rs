@@ -24,18 +24,8 @@ impl Project
         {
             return Err(Error::Unsupported("목표 평가에 해당하는 후보를 선택하십시오."));
         }
-        if !crate::archive::valid_digest(review)
-        {
-            return Err(Error::Integrity("정규 목표 평가 검토 SHA-256이 필요합니다."));
-        }
-        let mut apply = input.clone();
-        apply["review_hash"] = json!(review);
-        let request_key = Uuid::new_v5(&command,b"tracewave-network-assessment");
-        let request_hash = canonical_hash(&json!({"method":"network.apply","input":apply}))?;
-        self.reject_other_response_key(request_key,&request_hash,OffsetDateTime::now_utc().unix_timestamp())?;
-        let receipt = self.commit_network_edit(PendingEdit {request_key,request_hash,command_id:command,revision_id:Uuid::new_v4(),
-            changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:None},&apply)?;
-        Ok(json!({"assessment_id":self.network_record_for_receipt(request_key)?,"revision_id":receipt.new_revision}))
+        let (id,revision) = self.apply_reviewed_network_record(input,review,command,b"tracewave-network-assessment")?;
+        Ok(json!({"assessment_id":id,"revision_id":revision}))
     }
 
     pub(super) fn prepare_network_assessment(&self, document: &Value, parameters: &Value, base: &str)

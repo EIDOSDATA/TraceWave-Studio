@@ -22,6 +22,17 @@ pub(in crate::project) fn is_native_projection(entry: &Value) -> bool
 
 impl Project
 {
+    /// @brief 검토한 완료 해석을 등록하고 바로 열 수 있는 고정 자료 선택을 반환한다.
+    pub fn apply_solver_projection_review(&mut self, input: &Value, review: &str, command: Uuid) -> Result<Value>
+    {
+        if input["operation"] != "solver"
+        {
+            return Err(Error::Unsupported("완료 해석 자료 등록에 해당하는 후보를 선택하십시오."));
+        }
+        let (id,revision) = self.apply_reviewed_network_record(input,review,command,b"tracewave-solver-projection")?;
+        Ok(json!({"kind":"network","dataset_id":id,"revision_id":revision,"snapshot_id":null}))
+    }
+
     pub(super) fn prepare_solver_projection(&self, document: &Value, parameters: &Value, base: &str)
         -> Result<Candidate<NetworkCandidate>>
     {
