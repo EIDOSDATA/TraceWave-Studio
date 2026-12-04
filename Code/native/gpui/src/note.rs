@@ -115,6 +115,12 @@ impl Note
         }
     }
 
+    /// @brief Windows IME 조합을 포함한 현재 표시 입력을 읽는다.
+    pub(crate) fn value(&self) -> &str
+    {
+        &self.text.content
+    }
+
     fn clicked(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
         self.focus.focus(window, cx);

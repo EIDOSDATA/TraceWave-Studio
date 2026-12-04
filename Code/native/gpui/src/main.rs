@@ -3,17 +3,20 @@
 mod note;
 mod orbit;
 mod workspace;
+mod catalog_view;
 
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, SharedString, TitlebarOptions, Window,
     WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use note::Note;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use workspace::Workspace;
+use catalog_view::CatalogView;
 
 const MAIN_TITLE: &str = "TraceWave Studio";
 const NOTE_TITLE: &str = "TraceWave Studio · 분리 메모";
+const CATALOG_TITLE: &str = "TraceWave Studio · 제조업체 자료";
 
 struct Studio
 {
@@ -22,11 +25,42 @@ struct Studio
     detached_note: Entity<Note>,
     detached: Option<WindowHandle<Detached>>,
     open_button: FocusHandle,
+    catalog_path: Option<PathBuf>,
+    catalog_window: Option<WindowHandle<CatalogView>>,
     error: Option<String>,
 }
 
 impl Studio
 {
+    /// @brief 구성한 읽기 전용 카탈로그를 별도 창으로 연다.
+    fn open_catalog(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(open) = self.catalog_window
+        {
+            if open.update(cx, |_, window, _| window.activate_window()).is_ok()
+            {
+                return;
+            }
+        }
+        let Some(path) = self.catalog_path.clone() else
+        {
+            return;
+        };
+        let bounds = Bounds::centered(None, size(px(880.), px(730.)), cx);
+        match cx.open_window(window_options(CATALOG_TITLE, bounds), move |window, cx| {
+            cx.new(|cx| CatalogView::new(&path, window, cx))
+        })
+        {
+            Ok(window) =>
+            {
+                self.catalog_window = Some(window);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(format!("제조업체 자료 창을 열 수 없습니다. {error}")),
+        }
+        cx.notify();
+    }
+
     /// @brief 이미 열린 분리 창의 초점을 복원하거나 새 최상위 창을 연다.
     fn open_note(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>)
     {
@@ -69,6 +103,10 @@ impl Render for Studio
             .child(self.note.clone())
             .child(button("open-note", "분리 메모 열기", &self.open_button)
                 .on_click(cx.listener(Self::open_note)))
+            .when(self.catalog_path.is_some(), |view| {
+                view.child(workspace::control("open-catalog", "제조업체 자료", 2)
+                    .on_click(cx.listener(Self::open_catalog)))
+            })
             .when_some(self.error.clone(), |view, error| {
                 view.child(div().id("note-error").role(gpui::Role::Alert)
                     .aria_label(error.clone()).child(error))
@@ -169,6 +207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     let mut arguments = std::env::args_os().skip(1);
     let path = arguments.next();
     let cad_manifest = arguments.next();
+    let catalog_path = std::env::var_os("TRACEWAVE_CATALOG").map(PathBuf::from);
     let workspace = path.as_ref().map(|path| {
         Workspace::open(Path::new(path), cad_manifest.as_deref().map(Path::new))
     }).transpose()?;
@@ -193,6 +232,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                 detached_note,
                 detached: None,
                 open_button: cx.focus_handle().tab_index(1).tab_stop(true),
+                catalog_path,
+                catalog_window: None,
                 error: None,
             })
         }).expect("GPUI 본창을 열 수 없습니다.");
@@ -206,6 +247,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                 if view.detached.is_some_and(|note| note.window_id() == closed)
                 {
                     view.detached = None;
+                    view.note.read(cx).focus.clone().focus(window, cx);
+                    window.activate_window();
+                    cx.notify();
+                }
+                if view.catalog_window.is_some_and(|catalog| catalog.window_id() == closed)
+                {
+                    view.catalog_window = None;
                     view.note.read(cx).focus.clone().focus(window, cx);
                     window.activate_window();
                     cx.notify();
