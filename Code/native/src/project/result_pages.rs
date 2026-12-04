@@ -44,6 +44,8 @@ impl Project
         let current = self.head();
         let is_current = revision["id"] == json!(current);
         let recorded = result.document_role == "calculation_snapshot";
+        let field_available = source["kind"] == "solver"
+            && self.has_probe_fields(serde_json::from_value(source["artifact_id"].clone())?)?;
         bounded_result(json!({"profile":"rfad.result-view/0.1","source":source,"pin":pin,"label":result.label,
             "source_revision":revision,"current_revision_id":current,"source_document_role":result.document_role,
             "is_current_design":is_current,"stale_reasons":if is_current {vec![]} else {vec!["design_revision_differs"]},
@@ -54,11 +56,33 @@ impl Project
             "numerical_details":{"formal_convergence":"not_established","solver_assessment":null,"termination":null,
                 "candidate_state":null,"candidate_outcome":null,"status":if recorded {"not_recorded"} else {"not_assessed"},
                 "reason":"봉인된 표본입니다. 물리 정확도와 격자 독립 수렴은 별도 검증이 필요합니다."},
-            "available_views":{"network":true,"smith":table.is_s(),"metrics":false,"radiation":false,"field":false},
+            "available_views":{"network":true,"smith":table.is_s(),"metrics":false,"radiation":false,"field":field_available},
             "radiation_targets":[],"available_exports":[],"source_refs":result.dataset["source_refs"],
             "view_reasons":{"physics":"계산 또는 가져온 자료의 표시이며 독립 물리 검증은 별도입니다."},
             "historical_assessments":result.assessments,"calculated_ordinal":null,"selection_values":[],
         }))
+    }
+
+    /// @brief 선택한 원래 실행에 고정된 내부 필드의 설명 또는 단면을 반환한다.
+    pub(crate) fn read_pinned_fields(&self, source: &Value, pin: &Value, page: Option<&Value>) -> Result<Value>
+    {
+        self.pinned_source(source, pin)?;
+        let mut payload = if source["kind"] == "solver"
+        {
+            self.solver_fields(serde_json::from_value(source["artifact_id"].clone())?, page)?
+        }
+        else
+        {
+            if page.is_some()
+            {
+                return Err(Error::MissingArtifact("가져온 복소 회로망 자료에는 내부 필드가 없습니다."));
+            }
+            super::solver_view::unavailable_field()
+        };
+        payload["profile"] = json!("rfad.result-field/0.1");
+        payload["source"] = source.clone();
+        payload["pin"] = pin.clone();
+        bounded_result(payload)
     }
 
     /// @brief 고정한 원시 복소 행렬에서 페이지, 정확 주파수 또는 Smith 표시를 읽는다.

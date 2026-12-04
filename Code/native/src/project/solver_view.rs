@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::inspection::decode_reflection;
-use crate::solver::{NATIVE_PCB_PROFILE, RadiationPage, radiation_chart};
+use crate::solver::{NATIVE_PCB_PROFILE, FieldMonitor, FieldPage, FieldSamples, RadiationPage, radiation_chart};
 
 struct SolverView<'a>
 {
@@ -68,27 +68,91 @@ impl Project
         let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(view.job)?)?;
         let recording = manifest.get("radiation_recording")
             .ok_or(Error::MissingArtifact("완료 결과에 봉인한 NF2FF 방사 기록이 없습니다."))?;
-        let references = manifest["artifacts"].as_array().ok_or(Error::Integrity("방사 원본의 봉인 목록이 필요합니다."))?;
-        let read_raw = |name: &str| -> Result<Vec<u8>> {
-            let relative = format!("excitation-1/{name}");
-            let role = format!("raw/{relative}");
-            let artifact = view.job.artifacts.iter().find(|artifact| artifact["role"] == role)
-                .ok_or(Error::MissingArtifact("첫 여기에 해당하는 봉인한 방사 원본이 없습니다."))?;
-            let reference = references.iter().find(|reference| reference["uri"] == relative)
-                .ok_or(Error::Integrity("방사 원본의 파일 참조가 매니페스트에 없습니다."))?;
-            if artifact["bytes"] != reference["bytes"] || artifact["sha256"] != reference["sha256"]
-            {
-                return Err(Error::Integrity("방사 원본의 봉인 해시와 파일 길이가 매니페스트와 다릅니다."));
-            }
-            self.read_solver_output(id, artifact)
-        };
         let resistance = view.network["z0_ohm"][0][0][0].as_f64()
             .filter(|value| value.is_finite() && *value > 0. && view.network["z0_ohm"][0][0][1] == 0.)
             .ok_or(Error::Integrity("방사 정규화에는 원래 첫 여기의 양의 실수 기준 저항이 필요합니다."))?;
-        let far = read_raw("pcb_nf2ff.h5")?;
-        let voltage = read_raw("port_ut_1")?;
-        let current = read_raw("port_it_1")?;
+        let (far, _) = self.read_solver_raw(view.job, &manifest, "excitation-1/pcb_nf2ff.h5")?;
+        let (voltage, _) = self.read_solver_raw(view.job, &manifest, "excitation-1/port_ut_1")?;
+        let (current, _) = self.read_solver_raw(view.job, &manifest, "excitation-1/port_it_1")?;
         radiation_chart(id, &view.operation["snapshot"], recording, page, far, [&voltage,&current], resistance)
+    }
+
+    pub(super) fn has_probe_fields(&self, id: Uuid) -> Result<bool>
+    {
+        let job = self.completed_solver_job(id)?;
+        let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(job)?)?;
+        Ok(manifest["field_recording"].is_object() && job.artifacts.iter().any(|artifact|
+            artifact["role"] == "raw/excitation-1/pcb_probe_E.h5"))
+    }
+
+    /// @brief 첫 여기의 봉인한 내부 필드와 요청 당시의 급전 근거를 공개 조회에 제공한다.
+    pub(super) fn solver_fields(&self, id: Uuid, page: Option<&Value>) -> Result<Value>
+    {
+        let job = self.completed_solver_job(id)?;
+        let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(job)?)?;
+        let request = page.map(|input| serde_json::from_value::<FieldPage>(input.clone())).transpose()?;
+        let requested_monitor = request.as_ref().map(|request| FieldMonitor::named(&request.monitor_id)).transpose()?;
+        let field = &manifest["field_recording"];
+        if !field.is_object()
+        {
+            if page.is_some()
+            {
+                return Err(Error::MissingArtifact("이 실행에는 표시할 복소 E/H 필드가 기록되지 않았습니다."));
+            }
+            return Ok(unavailable_field());
+        }
+        let (case, _) = self.read_solver_raw(job, &manifest, "case.json")?;
+        let (settings, _) = self.read_solver_raw(job, &manifest, "settings.json")?;
+        let (projection, _) = self.read_solver_raw(job, &manifest, "projection.json")?;
+        let case: Value = serde_json::from_slice(&case)?;
+        let settings: Value = serde_json::from_slice(&settings)?;
+        let projection: Value = serde_json::from_slice(&projection)?;
+        let mesh: [Vec<f64>; 3] = serde_json::from_value(case["mesh_mm"].clone())?;
+        let port = &case["ports"][0];
+        let port_source = &projection["ports"][0];
+        if *field != projection["field_recording"] || port["id"] != port_source["id"] || port["id"].is_null()
+        {
+            return Err(Error::Integrity("내부 필드 계획과 여기 급전의 원래 식별자가 다릅니다."));
+        }
+        let mut response = json!({
+            "requested_region_mm":{"x":settings["field_probe"]["x_mm"],"y":settings["field_probe"]["y_mm"],"z":settings["field_probe"]["z_mm"]},
+            "drive_reference":{"analysis_plan_id":manifest["provenance"]["analysis_plan_id"],"port_id":port["id"],"port_number":1,
+                "reference_plane":port["reference_plane"],"reference_impedance_ohm":port["resistance_ohm"],
+                "excitation":{"kind":"gaussian","center_hz":case["gaussian_hz"][0],"width_hz":case["gaussian_hz"][1]},
+                "positive_geometry_id":port_source["positive_geometry_id"],"reference_geometry_id":port_source["reference_geometry_id"]},
+            "warnings":field_warnings(),"physics_validated":false,
+        });
+        let read = |monitor: FieldMonitor| -> Result<FieldSamples> {
+            let recording = monitor.recording(field);
+            if !recording.is_object()
+            {
+                return Err(Error::MissingArtifact("이 실행에는 선택한 전기장 또는 자기장이 기록되지 않았습니다."));
+            }
+            let relative = format!("excitation-1/{}", monitor.file());
+            let (bytes, reference) = self.read_solver_raw(job, &manifest, &relative)?;
+            FieldSamples::read(monitor, recording, &mesh, reference, bytes)
+        };
+        if let (Some(monitor), Some(request), Some(selection)) = (requested_monitor, request, page)
+        {
+            let value = read(monitor)?.page(&request, selection)?;
+            response.as_object_mut().ok_or(Error::Integrity("내부 필드 공개 객체가 필요합니다."))?
+                .extend(value.as_object().ok_or(Error::Integrity("내부 필드 공개 페이지가 필요합니다."))?.clone());
+            return Ok(response);
+        }
+        let mut monitors = vec![read(FieldMonitor::Electric)?.describe()];
+        if field["magnetic"].is_object()
+        {
+            monitors.push(read(FieldMonitor::Magnetic)?.describe());
+            if let Some(bounds) = common_field_bounds(&monitors)
+            {
+                response["flux_bounds_mm"] = bounds;
+            }
+            response["warnings"].as_array_mut().ok_or(Error::Integrity("내부 필드 안내가 필요합니다."))?
+                .push(json!("자기장 H는 같은 급전에서 기록한 dual Yee 성분의 원래 시간 위상을 사용합니다."));
+        }
+        response["status"] = json!("available");
+        response["monitors"] = json!(monitors);
+        Ok(response)
     }
 
     /// @brief 살아 있는 프로젝트 개정과 독립된 고정 결과의 첫 포트 표시값이다.
@@ -167,6 +231,21 @@ impl Project
         self.openems_network(job.run_id)
     }
 
+    fn read_solver_raw(&self, job: &Job, manifest: &Value, relative: &str) -> Result<(Vec<u8>, Value)>
+    {
+        let role = format!("raw/{relative}");
+        let artifact = job.artifacts.iter().find(|artifact| artifact["role"] == role)
+            .ok_or(Error::MissingArtifact("선택한 해석의 봉인 원본 파일이 없습니다."))?;
+        let reference = manifest["artifacts"].as_array().and_then(|list| list.iter().find(|reference| reference["uri"] == relative))
+            .ok_or(Error::Integrity("해석 원본의 파일 참조가 매니페스트에 없습니다."))?;
+        if artifact["bytes"] != reference["bytes"] || artifact["sha256"] != reference["sha256"]
+        {
+            return Err(Error::Integrity("해석 원본의 해시와 길이가 봉인 목록과 다릅니다."));
+        }
+        Ok((self.read_solver_output(job.run_id, artifact)?,
+            json!({"uri":artifact["uri"],"bytes":artifact["bytes"],"sha256":artifact["sha256"]})))
+    }
+
     fn read_solver_output(&self, run: Uuid, artifact: &Value) -> Result<Vec<u8>>
     {
         let uri = artifact["uri"].as_str().ok_or(Error::Integrity("봉인한 해석 결과의 경로가 없습니다."))?;
@@ -198,6 +277,40 @@ impl Project
         }
         Ok(bytes)
     }
+}
+
+pub(super) fn unavailable_field() -> Value
+{
+    let mut warnings = field_warnings();
+    warnings.insert(0, "선택한 원본에는 지원하는 내부 복소 필드가 기록되지 않았습니다.");
+    json!({"status":"unavailable","monitors":[],"warnings":warnings,"physics_validated":false})
+}
+
+fn field_warnings() -> Vec<&'static str>
+{
+    vec!["펄스 Fourier 원문 단위이며 연속파/실측 절대 전계가 아닙니다.",
+        "원본 단면과 표본 마커는 각 성분의 실제 Yee 위치와 복소값을 표시합니다.",
+        "제작과 측정 조건 및 독립 물리 정확도는 미확립 상태입니다."]
+}
+
+fn common_field_bounds(monitors: &[Value]) -> Option<Value>
+{
+    let mut bounds = [[f64::NEG_INFINITY,f64::INFINITY]; 3];
+    let components: Vec<_> = monitors.iter().flat_map(|monitor| monitor["components"].as_array().into_iter().flatten()).collect();
+    if components.len() != 6
+    {
+        return None;
+    }
+    for item in components
+    {
+        for (range, axis) in bounds.iter_mut().zip(["x","y","z"])
+        {
+            let coordinates = item["coordinates_mm"][axis].as_array().filter(|coordinates| coordinates.len() >= 2)?;
+            range[0] = range[0].max(coordinates.first()?.as_f64()?);
+            range[1] = range[1].min(coordinates.last()?.as_f64()?);
+        }
+    }
+    bounds.iter().all(|pair| pair[0] < pair[1] && pair.iter().all(|coord| coord.is_finite())).then(|| json!(bounds))
 }
 
 fn finite(value: f64) -> Option<f64>

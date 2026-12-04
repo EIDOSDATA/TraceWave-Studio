@@ -1,8 +1,9 @@
 //! @brief 봉인한 NF2FF HDF5에서 공개 방사 페이지와 펄스 전력 지표를 읽는다.
 
 use super::super::{Complex, spectrum, waveform_bytes};
+use super::super::hdf::{Precision, complex_values};
 use crate::{Error, Result, canonical_bytes};
-use hdf5_pure::{AttrValue, Datatype, File, make_f64_type};
+use hdf5_pure::{AttrValue, File};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -110,33 +111,12 @@ fn check_values(observed: &[f32], expected: &[f64]) -> Result<()>
 fn read_pattern(file: &File, component: &str, index: usize, shape: [usize; 2]) -> Result<Vec<Complex>>
 {
     let dataset = file.dataset(&format!("nf2ff/{component}/FD/f{index}")).map_err(|_| METADATA_ERROR)?;
-    if dataset.shape().map_err(|_| METADATA_ERROR)? != shape.map(|n| n as u64)
+    let values = complex_values(&dataset, &shape.map(|n| n as u64), Precision::Double)?;
+    if values.iter().flatten().any(|value| !value.is_finite())
     {
-        return Err(METADATA_ERROR);
+        return Err(Error::Solver("원거리장 복소 표본은 유한해야 합니다."));
     }
-    let Datatype::Compound {size:16, members} = dataset.datatype().map_err(|_| METADATA_ERROR)? else
-    {
-        return Err(METADATA_ERROR);
-    };
-    if members.len() != 2 || members.iter().zip([("r",0),("i",8)]).any(|(member,(name,offset))|
-        member.name != name || member.byte_offset != offset || member.datatype != make_f64_type())
-    {
-        return Err(METADATA_ERROR);
-    }
-    let raw = dataset.read_raw().map_err(|_| METADATA_ERROR)?;
-    if raw.len() != shape[0] * shape[1] * 16
-    {
-        return Err(METADATA_ERROR);
-    }
-    raw.chunks_exact(16).map(|record| {
-        let real = f64::from_le_bytes(record[..8].try_into().map_err(|_| METADATA_ERROR)?);
-        let imag = f64::from_le_bytes(record[8..].try_into().map_err(|_| METADATA_ERROR)?);
-        if !real.is_finite() || !imag.is_finite()
-        {
-            return Err(Error::Solver("원거리장 복소 표본은 유한해야 합니다."));
-        }
-        Ok([real,imag])
-    }).collect()
+    Ok(values)
 }
 
 fn metrics(radiated: f64, directivity: f64, frequency: f64, waveforms: [&[u8]; 2], resistance: f64) -> Result<Value>

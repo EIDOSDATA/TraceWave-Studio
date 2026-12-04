@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write;
 
+mod view;
+pub(crate) use view::{FieldMonitor, FieldPage, FieldSamples};
+
 const ELECTRIC_FILE: &str = "pcb_probe_E.h5";
 const MAGNETIC_FILE: &str = "pcb_probe_H.h5";
 const REGION_SCHEMA: &str = "rfad.pcb-field-region/0.1";

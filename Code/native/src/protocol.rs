@@ -51,7 +51,8 @@ const ARCHIVE_METHODS: &[&str] = &[
 ];
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
-const RESULT_READS: &[&str] = &["result.describe", "result.page", "result.marker", "result.smith", "result.compare", "result.conditions"];
+const RESULT_READS: &[&str] = &["result.describe", "result.page", "result.marker", "result.smith", "result.compare",
+    "result.conditions", "result.field.describe", "result.field.page"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -845,6 +846,21 @@ impl Session
             {
                 result_source_input(&data["source"])?;
                 self.project().describe_result(&data["source"])
+            }
+            "result.field.describe" if fields(data, &["source", "pin"]) =>
+            {
+                result_source_input(&data["source"])?;
+                result_pin_input(&data["pin"])?;
+                self.project().read_pinned_fields(&data["source"], &data["pin"], None)
+            }
+            "result.field.page" if fields(data, &["source", "pin", "monitor_id", "frequency_index", "component", "plane", "roi", "stride"]) =>
+            {
+                result_source_input(&data["source"])?;
+                result_pin_input(&data["pin"])?;
+                let mut page = data.as_object().ok_or(Error::Schema("내부 필드의 단면 선택 객체가 필요합니다."))?.clone();
+                page.remove("source");
+                page.remove("pin");
+                self.project().read_pinned_fields(&data["source"], &data["pin"], Some(&Value::Object(page)))
             }
             "result.page" | "result.marker" | "result.smith" =>
             {
