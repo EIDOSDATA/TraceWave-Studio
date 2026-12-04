@@ -52,7 +52,7 @@ const ARCHIVE_METHODS: &[&str] = &[
 ];
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
-const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network.preview", "network.diagnostics",
+const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network.preview", "network.get", "network.diagnostics",
     "network.assessment", "network.assessment.points"];
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
@@ -960,6 +960,8 @@ impl Session
                 self.project().network_library(identity(&data["expected_revision"])?),
             "network.quantity" if fields(data, &["expected_revision","quantity","display_unit"]) =>
                 self.project().network_quantity(data),
+            "network.get" if fields(data, &["expected_revision","dataset_id","offset","limit","row","column"]) =>
+                self.project().read_network_dataset(identity(&data["expected_revision"])?, identity(&data["dataset_id"])?, data),
             "network.diagnostics" if fields(data, &["expected_revision","dataset_id","offset","limit"]) =>
                 self.project().read_network_diagnostics(identity(&data["expected_revision"])?, identity(&data["dataset_id"])?, data),
             "network.assessment" if fields(data, &["expected_revision","assessment_id"]) =>

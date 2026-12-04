@@ -1,6 +1,7 @@
 //! @brief 외부 이상 RLC의 불변 정의와 원래 단위·출처를 저장한다.
 
 mod quantity;
+mod coupling;
 
 use super::*;
 
@@ -12,6 +13,17 @@ pub(super) fn validate_parameters(input: &Value) -> Result<()>
     if !has_fields(input, &["name", "definition"])
     {
         return Err(Error::Schema("회로 정의 작업에는 이름과 원래 정의가 필요합니다."));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_apply_parameters(input: &Value) -> Result<()>
+{
+    if !has_fields(input, &["name", "dataset_id", "circuit_id"]) || ["dataset_id", "circuit_id"].iter().any(|id| {
+        input[*id].as_str().is_none_or(|original| Uuid::parse_str(original).ok().is_none_or(|id| id.to_string() != original))
+    })
+    {
+        return Err(Error::Schema("결합 이름과 원래 부하·회로 정의의 정규 UUID가 필요합니다."));
     }
     Ok(())
 }
@@ -115,7 +127,9 @@ impl Project
         let manifest = json!({"schema":"tracewave.native-circuit-source/0.1","version":env!("CARGO_PKG_VERSION"),
             "sources":{"network_import.rs":sha256(include_bytes!("../network_import.rs")),
                 "circuit.rs":sha256(include_bytes!("circuit.rs")),
-                "circuit/quantity.rs":sha256(include_bytes!("circuit/quantity.rs"))}});
+                "circuit/quantity.rs":sha256(include_bytes!("circuit/quantity.rs")),
+                "circuit/coupling.rs":sha256(include_bytes!("circuit/coupling.rs")),
+                "network_math.rs":sha256(include_bytes!("../network_math.rs"))}});
         let bytes = canonical_bytes(&manifest)?;
         let path = format!("{}/host-calculation-sources/{}.json", self.api_path()?, sha256(&bytes));
         let engine = json!({"host_identity_hash":canonical_hash(&manifest)?,"host_source":reference(&path,&bytes)});
@@ -191,6 +205,11 @@ fn normalize_definition(original: &Value) -> Candidate<Value>
 
 fn validate_definition(definition: &Value) -> Candidate<()>
 {
+    if !has_fields(definition, &["schema", "name", "em_scope", "input_reference_plane", "load_reference_plane",
+        "elements", "source_refs", "assumptions"])
+    {
+        return Err(Problem::new("E_SCHEMA", "회로 정의의 기준면, 요소 또는 출처 필드가 다릅니다.", "definition"));
+    }
     if definition["schema"] != DEFINITION_SCHEMA || definition["em_scope"] != "outside_em"
     {
         return Err(Problem::new("E_UNSUPPORTED", "명시적 EM 외부 이상 RLC만 지원합니다.", "definition"));
@@ -307,6 +326,7 @@ fn problem_error(problem: Problem) -> Error
         "E_UNIT" => Error::Unit(problem.message),
         "E_VERSION" => Error::Version(problem.message),
         "E_HASH" => Error::Integrity(problem.message),
+        "E_CONFLICT" => Error::Conflict(problem.message),
         "E_RESOURCE" => Error::Resource(problem.message),
         "E_UNSUPPORTED" => Error::Unsupported(problem.message),
         _ => Error::Schema(problem.message),

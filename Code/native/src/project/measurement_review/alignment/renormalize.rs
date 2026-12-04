@@ -1,14 +1,11 @@
 //! @brief 명시 양의 실수 Z0를 사용하는 복소 S→Z→S 재정규화다.
 
-use super::operations::{real_references, require_basis};
+use crate::project::network_math::{CONDITION_LIMIT, MINIMUM_SINGULAR, RESIDUAL_LIMIT, Complex,
+    add, divide, divide_real, magnitude, multiply_real, product, real_references, require_basis, subtract};
 use crate::project::network_page::singular_max;
 use crate::{Error, Result};
 use serde_json::{Value, json};
 
-const CONDITION_LIMIT: f64 = 1e9;
-const RESIDUAL_LIMIT: f64 = 1e-8;
-const MINIMUM_SINGULAR: f64 = 1e-12;
-type Complex = [f64; 2];
 type Matrix = Vec<Vec<Complex>>;
 
 struct Diagnostic
@@ -252,44 +249,7 @@ fn matrix_norm(value: &Matrix) -> f64
     value.iter().flatten().flatten().copied().fold(0.0,f64::hypot)
 }
 
-fn magnitude([real,imag]: Complex) -> f64
-{
-    real.hypot(imag)
-}
-
 fn identity(i: usize, j: usize) -> Complex
 {
     [if i == j {1.0} else {0.0},0.0]
-}
-
-fn add(a: Complex, b: Complex) -> Complex
-{
-    [a[0]+b[0],a[1]+b[1]]
-}
-
-fn subtract(a: Complex, b: Complex) -> Complex
-{
-    [a[0]-b[0],a[1]-b[1]]
-}
-
-fn product([ar,ai]: Complex, [br,bi]: Complex) -> Complex
-{
-    [ar*br-ai*bi,ar*bi+ai*br]
-}
-
-fn multiply_real([real,imag]: Complex, factor: f64) -> Complex
-{
-    [real*factor,imag*factor]
-}
-
-fn divide_real([real,imag]: Complex, divisor: f64) -> Complex
-{
-    [real/divisor,imag/divisor]
-}
-
-fn divide(a: Complex, b: Complex) -> Complex
-{
-    let scale = b[0].abs().max(b[1].abs());
-    let [r,i] = divide_real(b,scale);
-    divide_real(product(divide_real(a,scale),[r,-i]),r*r+i*i)
 }

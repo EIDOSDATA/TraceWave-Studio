@@ -56,6 +56,22 @@ pub enum FieldQuery<'a>
 
 impl Project
 {
+    /// @brief 저장한 라이브러리 자료와 실제 복소 표본 페이지를 같은 원본에서 읽는다.
+    pub(crate) fn read_network_dataset(&self, expected: Uuid, id: Uuid, input: &Value) -> Result<Value>
+    {
+        if expected != self.head()
+        {
+            return Err(Error::Conflict("현재 설계 개정이 바뀌었습니다. 다시 조회하십시오."));
+        }
+        let source = self.result_source(&json!({"kind":"network","dataset_id":id,"revision_id":expected,"snapshot_id":null}))?;
+        let index = |field| input[field].as_u64().and_then(|index| usize::try_from(index).ok())
+            .ok_or(Error::Schema("복소 채널과 페이지에 음이 아닌 정수를 지정하십시오."));
+        let table = NetworkPage::decode(&source.dataset)?;
+        let page = table.page([index("row")?, index("column")?], index("offset")?, index("limit")?)?;
+        bounded_result(json!({"profile":crate::project::NETWORK_IMPORT_PROFILE,"entry":source.record["entry"],
+            "descriptor":table.descriptor(&source.dataset),"page":page}))
+    }
+
     /// @brief 현재 개정이 고정한 복소 자료에서 계산 진단의 봉인 페이지를 읽는다.
     pub(crate) fn read_network_diagnostics(&self, expected: Uuid, id: Uuid, input: &Value) -> Result<Value>
     {

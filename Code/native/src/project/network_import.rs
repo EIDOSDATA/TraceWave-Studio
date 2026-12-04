@@ -376,6 +376,7 @@ impl Project
             Some("evaluate") => assessment::validate_parameters(&input["parameters"])?,
             Some("solver") => solver_projection::validate_parameters(&input["parameters"])?,
             Some("circuit_save") => circuit::validate_parameters(&input["parameters"])?,
+            Some("circuit_apply") => circuit::validate_apply_parameters(&input["parameters"])?,
             _ => return Err(Error::Unsupported("지원하지 않는 네트워크 작업입니다.")),
         }
         let revision: Uuid = serde_json::from_value(input["expected_revision"].clone())?;
@@ -509,6 +510,7 @@ impl Project
             Some("evaluate") => self.prepare_network_assessment(&document,parameters,&input_hash)?,
             Some("solver") => self.prepare_solver_projection(&document,parameters,&input_hash)?,
             Some("circuit_save") => self.prepare_circuit_definition(&document,parameters,&input_hash)?,
+            Some("circuit_apply") => self.prepare_circuit_application(&document,parameters,&input_hash)?,
             _ => self.network_import_candidate(&document,parameters,&input_hash)?,
         };
         let NetworkCandidate {library,output,files} = match candidate

@@ -29,6 +29,7 @@ mod result_radiation;
 pub use result_radiation::{RadiationObservable, RadiationPattern, RadiationSample};
 mod result_catalog;
 mod network_page;
+mod network_math;
 mod network_import;
 mod measurement_history;
 mod measurement_form;

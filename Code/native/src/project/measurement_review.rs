@@ -395,6 +395,7 @@ fn measurement_engine(path: &str) -> Result<(Value, String, Vec<u8>)>
             "measurement_review/alignment.rs":sha256(include_bytes!("measurement_review/alignment.rs")),
             "measurement_review/alignment/operations.rs":sha256(include_bytes!("measurement_review/alignment/operations.rs")),
             "measurement_review/alignment/renormalize.rs":sha256(include_bytes!("measurement_review/alignment/renormalize.rs")),
+            "network_math.rs":sha256(include_bytes!("network_math.rs")),
             "measurement_compare.rs":sha256(include_bytes!("measurement_compare.rs")),
             "result_conditions.rs":sha256(include_bytes!("result_conditions.rs")),
         "result_pages.rs":sha256(include_bytes!("result_pages.rs")),

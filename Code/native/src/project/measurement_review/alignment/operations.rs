@@ -3,6 +3,7 @@
 use super::super::values::{fields, refs, text};
 use super::super::super::network_import::{parse_network_number, validate_source_json};
 use super::renormalize;
+use crate::project::network_math::{real_references, require_basis};
 use crate::{Error, Result, canonical_bytes, canonical_hash};
 use num_rational::BigRational;
 use num_traits::Zero;
@@ -351,43 +352,6 @@ fn require_interpolation_basis(dataset: &Value) -> Result<()>
         first.get_or_insert(reference);
     }
     Ok(())
-}
-
-pub(super) fn require_basis(dataset: &Value) -> Result<()>
-{
-    if dataset["wave_definition"] == "unknown" || array(&dataset["port_modes"])?.iter().any(|mode| mode != "single_ended")
-    {
-        return Err(Error::Unsupported("파 정의와 단일종단 포트 모드를 명시하십시오."));
-    }
-    if array(&dataset["current_orientation"])?.iter().any(|orientation| orientation != "into_dut")
-    {
-        return Err(Error::Unsupported("DUT 안쪽을 향하는 전류 규약을 명시하십시오."));
-    }
-    if array(&dataset["reference_planes"])?.iter().any(Value::is_null)
-    {
-        return Err(Error::Conflict("기준면이 미정입니다. 조건을 명시적으로 확인하십시오."));
-    }
-    Ok(())
-}
-
-pub(super) fn real_references(row: &Value) -> Result<Vec<f64>>
-{
-    if row.is_null()
-    {
-        return Err(Error::Conflict("기준 임피던스가 미정입니다."));
-    }
-    array(row)?.iter().map(|pair| {
-        if pair.is_null()
-        {
-            return Err(Error::Conflict("기준 임피던스가 미정입니다."));
-        }
-        let real = number(&pair[0])?;
-        if real <= 0.0 || number(&pair[1])? != 0.0
-        {
-            return Err(Error::Unsupported("현재 변환은 양의 실수 기준 임피던스를 지원합니다."));
-        }
-        Ok(real)
-    }).collect()
 }
 
 fn interpolated_matrix(left: &Value, right: &Value, ports: usize, weight: f64) -> Result<Value>
