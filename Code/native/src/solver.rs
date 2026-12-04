@@ -26,6 +26,8 @@ pub(crate) use task::{SolverInputs, SolverTask};
 
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
 const RAW_LIMIT: u64 = 16 * 1024 * 1024;
+const GRID_MAX_LINES: usize = 257;
+const GRID_MAX_CELLS: usize = 1_000_000;
 const RUN_SCHEMA: &str = "tracewave.openems-run/0.1";
 const EXCITATION_FILES: [&str; 8] = ["pcb.xml", "native.log", "openEMS_run_stats.txt", "openEMS_stats.txt",
     "port_ut_1", "port_ut_2", "port_it_1", "port_it_2"];
@@ -460,14 +462,14 @@ impl NativeCase
         let mut cells = 1_usize;
         for axis in &self.mesh_mm
         {
-            if !(3..=257).contains(&axis.len()) || !increasing(axis)
+            if !(3..=GRID_MAX_LINES).contains(&axis.len()) || !increasing(axis)
                 || axis.iter().any(|coordinate| coordinate.abs() > 1e6)
             {
                 return Err(Error::Schema("유효한 mm 정렬 격자가 필요합니다."));
             }
             cells *= axis.len() - 1;
         }
-        if cells > 1_000_000
+        if cells > GRID_MAX_CELLS
         {
             return Err(Error::Resource("첫 네이티브 해석 격자 상한을 초과했습니다."));
         }

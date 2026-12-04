@@ -265,8 +265,15 @@ pub(super) fn open_arc(center: Point, radius: f64, width: f64, start: f64, sweep
     let mut closing = arc_points(a, half, start + sign * PI, sign * PI, tolerance)?;
     closing.pop();
     vertices.extend(closing.into_iter().skip(1));
-    let mut bounds = [a, a];
-    for point in std::iter::once(b).chain((0..4).map(|index| index as f64 * PI * 0.5)
+    Ok((vertices, arc_bounds(center, radius, start, sweep)))
+}
+
+/// @brief 원호 양끝과 포함된 사분면 극각을 사용해 중심선의 실제 경계를 구한다.
+pub(super) fn arc_bounds(center: Point, radius: f64, start: f64, sweep: f64) -> [Point; 2]
+{
+    let sign = sweep.signum();
+    let mut bounds = [point_on_circle(center, radius, start); 2];
+    for point in std::iter::once(point_on_circle(center, radius, start + sweep)).chain((0..4).map(|index| index as f64 * PI * 0.5)
         .filter(|angle| ((angle - start) * sign).rem_euclid(TAU) <= sweep.abs() + 1e-12)
         .map(|angle| point_on_circle(center, radius, angle)))
     {
@@ -276,7 +283,7 @@ pub(super) fn open_arc(center: Point, radius: f64, width: f64, start: f64, sweep
             bounds[1][axis] = bounds[1][axis].max(point[axis]);
         }
     }
-    Ok((vertices, bounds))
+    bounds
 }
 
 /// @brief 닫힌 원호의 구멍을 남기는 네 구간 다각형을 조각별로 만든다.

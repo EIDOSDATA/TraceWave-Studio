@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
+mod mesh;
+
 pub(super) const SETTINGS_SCHEMA: &str = "tracewave.openems-pcb/0.1";
 const EPSILON_0_F_M: f64 = 8.854_187_812_8e-12;
 
@@ -19,7 +21,8 @@ struct Settings
     schema: String,
     name: String,
     conductor_model: String,
-    mesh_mm: [Vec<f64>; 3],
+    mesh_mm: Option<[Vec<f64>; 3]>,
+    auto_mesh: Option<mesh::Options>,
     frequency_hz: Vec<f64>,
     gaussian_hz: [f64; 2],
     timesteps: u32,
@@ -111,9 +114,10 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         *settings.frequency_hz.last().ok_or(Error::Unit("해석 주파수가 필요합니다."))?,
     ];
     let substrates = substrates.iter().map(|layer| substrate(document, layer, band)).collect::<Result<Vec<_>>>()?;
-    let layer_bounds_mm = [layer_bounds(document, lower)?[1], layer_bounds(document, upper)?[0]];
+    let [physical_bottom, bottom_contact] = layer_bounds(document, lower)?;
+    let [top_contact, physical_top] = layer_bounds(document, upper)?;
     let contacts = substrates.first().zip(substrates.last()).filter(|(first, last)|
-        near(first.bounds_mm[0], layer_bounds_mm[0]) && near(last.bounds_mm[1], layer_bounds_mm[1]));
+        near(first.bounds_mm[0], bottom_contact) && near(last.bounds_mm[1], top_contact));
     let Some((first, last)) = contacts else
     {
         return Err(Error::Geometry("두 외측 도체가 유전체 적층의 각 면에 접해야 합니다."));
@@ -132,6 +136,21 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
     {
         return Err(Error::Resource("저장 PCB 해석은 도체 원본을 최대 64개 지원합니다."));
     }
+    let [first, second] = items(&document["ports"])? else
+    {
+        return Err(Error::Unsupported("저장 PCB에는 수직 집중 포트 두 개가 필요합니다."));
+    };
+    let (mesh_mm, mesh_report) = match (settings.mesh_mm, settings.auto_mesh)
+    {
+        (Some(fixed), None) => (fixed, None),
+        (None, Some(options)) =>
+        {
+            let (generated, report) = mesh::generate(document, options, size, [physical_bottom, physical_top],
+                &substrates, settings.gaussian_hz)?;
+            (generated, Some(report))
+        }
+        _ => return Err(Error::Schema("고정 mesh_mm 또는 auto_mesh 중 하나를 지정하십시오.")),
+    };
     for geometry in geometry
     {
         let geometry_id = uuid(&geometry["id"])?;
@@ -157,9 +176,9 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         {
             return Err(Error::Geometry("도체에 외측 적층을 지정해야 합니다."));
         };
-        let (contours, property) = metal_region(document, geometry, &settings, size, z)?;
+        let (contours, property) = metal_region(document, geometry, &mesh_mm, settings.curve_tolerance_mm, size, z)?;
         let net = uuid(&geometry["net_id"])?;
-        let electrode = Electrode {contours, z_mm: snap_axis(&settings.mesh_mm[2], z)?, net};
+        let electrode = Electrode {contours, z_mm: snap_axis(&mesh_mm[2], z)?, net};
         if electrodes.values().any(|other| net != other.net && electrode.overlaps(other))
         {
             return Err(Error::Geometry("격자에 투영한 도체에서 서로 다른 네트가 접촉합니다."));
@@ -206,24 +225,24 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         }
         mapping.push(layer_source);
         properties.push(Region::Dielectric {
-            start_mm:snap(&settings.mesh_mm, [0.,0.,start])?, stop_mm:snap(&settings.mesh_mm, [size[0],size[1],stop])?,
+            start_mm:snap(&mesh_mm, [0.,0.,start])?, stop_mm:snap(&mesh_mm, [size[0],size[1],stop])?,
             epsilon_r:dielectric.epsilon_r, conductivity_s_m:dielectric.kappa_s_m,
         });
     }
-    let [first, second] = items(&document["ports"])? else
-    {
-        return Err(Error::Unsupported("저장 PCB에는 수직 집중 포트 두 개가 필요합니다."));
-    };
-    let a = make_port(document, first, &settings, band, [low, high], &electrodes)?;
-    let b = make_port(document, second, &settings, band, [low, high], &electrodes)?;
+    let a = make_port(document, first, &mesh_mm, band, [low, high], &electrodes)?;
+    let b = make_port(document, second, &mesh_mm, band, [low, high], &electrodes)?;
     if a.start_mm == b.start_mm
     {
         return Err(Error::Geometry("두 포트의 급전 위치가 겹쳤습니다."));
     }
-    let mapping = json!({"schema":"tracewave.openems-pcb-projection/0.1","conductor_model":"pec",
+    let mut mapping = json!({"schema":"tracewave.openems-pcb-projection/0.1","conductor_model":"pec",
         "property_sources":mapping,"ports":[port_source(first),port_source(second)],"omitted_geometry_ids":omitted});
+    if let Some(report) = mesh_report
+    {
+        mapping["auto_mesh"] = report;
+    }
     Ok((NativeCase {
-        schema:"tracewave.openems-two-port/0.1".to_owned(), name:settings.name, mesh_mm:settings.mesh_mm,
+        schema:"tracewave.openems-two-port/0.1".to_owned(), name:settings.name, mesh_mm,
         properties, ports:[a,b], frequency_hz:settings.frequency_hz, gaussian_hz:settings.gaussian_hz,
         timesteps:settings.timesteps, end_criterion:settings.end_criterion,
     }, mapping))
@@ -311,7 +330,8 @@ fn material_value(document: &Value, value: &Value, dimension: &str) -> Result<f6
 }
 
 /** @brief 원본 폭·끝단과 윤곽에 맞는 PEC 형상을 고정 좌표로 투영한다. */
-fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [f64; 2], z: f64) -> Result<(Vec<Contour>, Region)>
+fn metal_region(document: &Value, geometry: &Value, mesh: &[Vec<f64>; 3], curve_tolerance_mm: f64,
+    size: [f64; 2], z: f64) -> Result<(Vec<Contour>, Region)>
 {
     let mut box_coordinates = None;
     let vertices = match geometry["kind"].as_str()
@@ -350,7 +370,7 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
                 {
                     let radius = sides[0] * 0.5;
                     check_round_bounds(center, center, radius, size)?;
-                    rounded(center, None, radius, settings.curve_tolerance_mm)?
+                    rounded(center, None, radius, curve_tolerance_mm)?
                 }
                 _ => return Err(Error::Unsupported("도체 패드는 사각형 또는 두 축 지름이 같은 원입니다.")),
             }
@@ -361,7 +381,7 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
             let end = coordinates(document, &geometry["end"])?;
             let radius = length(document, &geometry["width"])? * 0.5;
             check_round_bounds(start, end, radius, size)?;
-            rounded(start, Some(end), radius, settings.curve_tolerance_mm)?
+            rounded(start, Some(end), radius, curve_tolerance_mm)?
         }
         Some("arc_path") =>
         {
@@ -373,10 +393,10 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
             if (sweep.abs() - std::f64::consts::TAU).abs() <= 1e-12
             {
                 check_round_bounds(center, center, radius + width * 0.5, size)?;
-                let facets = closed_ring(center, radius, width, start, sweep, settings.curve_tolerance_mm, &settings.mesh_mm)?;
-                return polygon_set(facets, settings, z);
+                let facets = closed_ring(center, radius, width, start, sweep, curve_tolerance_mm, mesh)?;
+                return polygon_set(facets, mesh, z);
             }
-            let (vertices, [lower, upper]) = open_arc(center, radius, width, start, sweep, settings.curve_tolerance_mm)?;
+            let (vertices, [lower, upper]) = open_arc(center, radius, width, start, sweep, curve_tolerance_mm)?;
             check_round_bounds(lower, upper, width * 0.5, size)?;
             vertices
         }
@@ -400,7 +420,7 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
                 let holes = holes.iter().map(|hole| {
                     Contour::new(items(hole)?.iter().map(|point| coordinates(document, point)).collect::<Result<_>>()?)
                 }).collect::<Result<Vec<_>>>()?;
-                return polygon_set(perforated_region(outer, holes, &settings.mesh_mm)?, settings, z);
+                return polygon_set(perforated_region(outer, holes, mesh)?, mesh, z);
             }
             outer
         }
@@ -413,8 +433,8 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
     }
     if let Some([[x1, y1], [x2, y2]]) = box_coordinates
     {
-        let start_mm = snap(&settings.mesh_mm, [x1, y1, z])?;
-        let stop_mm = snap(&settings.mesh_mm, [x2, y2, z])?;
+        let start_mm = snap(mesh, [x1, y1, z])?;
+        let stop_mm = snap(mesh, [x2, y2, z])?;
         if (0..2).any(|axis| start_mm[axis] >= stop_mm[axis])
         {
             return Err(Error::Geometry("도체 패드의 폭과 길이마다 하나 이상의 격자 셀이 필요합니다."));
@@ -424,8 +444,8 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
         let snapped = Contour::new(vec![[x1,y1],[x2,y1],[x2,y2],[x1,y2]])?;
         return Ok((vec![snapped], Region::Pec {start_mm, stop_mm}));
     }
-    let z_mm = snap_axis(&settings.mesh_mm[2], z)?;
-    if !contour.resolved_by(&settings.mesh_mm)
+    let z_mm = snap_axis(&mesh[2], z)?;
+    if !contour.resolved_by(mesh)
     {
         return Err(Error::Geometry("도체 다각형을 지정한 고정 격자의 전기장 변으로 해상할 수 없습니다."));
     }
@@ -433,14 +453,14 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
     Ok((vec![contour], property))
 }
 
-fn polygon_set(contours: Vec<Contour>, settings: &Settings, z: f64) -> Result<(Vec<Contour>, Region)>
+fn polygon_set(contours: Vec<Contour>, mesh: &[Vec<f64>; 3], z: f64) -> Result<(Vec<Contour>, Region)>
 {
-    if !contours.iter().any(|part| part.resolved_by(&settings.mesh_mm))
+    if !contours.iter().any(|part| part.resolved_by(mesh))
     {
         return Err(Error::Geometry("도체 외곽을 고정 격자의 전기장 변으로 해상할 수 없습니다."));
     }
     let polygons_mm = contours.iter().map(|part| part.vertices.clone()).collect();
-    Ok((contours, Region::PecPolygonSet {polygons_mm, z_mm: snap_axis(&settings.mesh_mm[2], z)?}))
+    Ok((contours, Region::PecPolygonSet {polygons_mm, z_mm: snap_axis(&mesh[2], z)?}))
 }
 
 fn check_round_bounds(start: [f64; 2], end: [f64; 2], radius: f64, size: [f64; 2]) -> Result<()>
@@ -453,7 +473,7 @@ fn check_round_bounds(start: [f64; 2], end: [f64; 2], radius: f64, size: [f64; 2
     Ok(())
 }
 
-fn make_port(document: &Value, source: &Value, settings: &Settings, band: [f64; 2], heights: [f64; 2],
+fn make_port(document: &Value, source: &Value, mesh: &[Vec<f64>; 3], band: [f64; 2], heights: [f64; 2],
     electrodes: &BTreeMap<Uuid, Electrode>) -> Result<Port>
 {
     let direction: [f64; 3] = serde_json::from_value(source["direction"].clone())?;
@@ -461,8 +481,8 @@ fn make_port(document: &Value, source: &Value, settings: &Settings, band: [f64; 
     {
         return Err(Error::Unsupported("하부 기준 도체에서 상부 도체로 향하는 수직 집중 포트가 필요합니다."));
     }
-    let start_mm = snap(&settings.mesh_mm, coordinates(document, &source["excitation_box"]["start"])?)?;
-    let stop_mm = snap(&settings.mesh_mm, coordinates(document, &source["excitation_box"]["stop"])?)?;
+    let start_mm = snap(mesh, coordinates(document, &source["excitation_box"]["start"])?)?;
+    let stop_mm = snap(mesh, coordinates(document, &source["excitation_box"]["stop"])?)?;
     let reference = uuid(&source["reference_geometry_id"])?;
     let positive = uuid(&source["positive_geometry_id"])?;
     let connected = |id, point| -> Result<&Electrode> {

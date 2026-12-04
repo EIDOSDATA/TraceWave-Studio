@@ -19,19 +19,27 @@ pub(crate) fn solver_digest(executable: &Path) -> Result<String>
     Ok(sha256(&read_limited(executable, RAW_LIMIT)?))
 }
 
-/// @brief 사용자 명시 격자와 원본 PCB를 모두 포함한 불변 계획을 만든다.
+/// @brief 결정한 격자와 원본 PCB를 포함한 불변 계획을 만든다.
 pub(crate) fn make_native_plan(snapshot: Value, source: Value, settings: Value, executable: &Path) -> Result<Value>
 {
     let (case, projection) = project_case(&source, &settings)?;
     let lines = case.mesh_mm.each_ref().map(Vec::len);
     let cells: usize = lines.into_iter().map(|size| size - 1).product();
+    let mesh_profile = if projection.get("auto_mesh").is_some()
+    {
+        "automatic_rectilinear"
+    }
+    else
+    {
+        "fixed_rectilinear"
+    };
     let result = json!({
         "schema":"rfad.analysis-plan/0.1","analysis_profile":NATIVE_PCB_PROFILE,"runtime_profile":NATIVE_RUNTIME_PROFILE,
         "plan_id":Uuid::new_v4(),"snapshot":snapshot,"source_semantics":source,
         "runtime_identity":{"runtime_profile":NATIVE_RUNTIME_PROFILE,"engine":"openEMS","openems_version":"0.37.0",
             "csxcad_version":"0.7.0","engine_sha256":solver_digest(executable)?},
         "case":{"settings":settings,"native":serde_json::to_value(&case)?,"projection":projection},
-        "model_report":{"conductor_model":"pec","mesh_profile":"fixed_rectilinear","boundaries":vec!["MUR"; 6],
+        "model_report":{"conductor_model":"pec","mesh_profile":mesh_profile,"boundaries":vec!["MUR"; 6],
             "port_ids":case.ports.each_ref().map(|port| port.id),"port_resistance_ohm":case.ports.each_ref().map(|port| port.resistance_ohm),
             "frequency_hz":case.frequency_hz,"physical_validation":false},
         "resource_estimate":{"grid_line_counts":lines,"cells":cells,"max_wall_time_seconds":MAX_RUN_SECONDS,
@@ -62,7 +70,7 @@ pub(crate) fn prepare_native_plan(plan: &Value) -> Result<PreparedInputs>
     let (case, projection) = project_case(&plan["source_semantics"], &plan["case"]["settings"])?;
     if serde_json::to_value(&case)? != plan["case"]["native"] || projection != plan["case"]["projection"]
     {
-        return Err(Error::Integrity("다시 투영한 사례가 봉인한 고정 격자 및 재료와 다릅니다."));
+        return Err(Error::Integrity("다시 투영한 사례가 봉인한 격자 및 재료와 다릅니다."));
     }
     let lines = case.mesh_mm.each_ref().map(Vec::len);
     let cells = lines.map(|count| count - 1);
@@ -78,7 +86,7 @@ fn project_case(source: &Value, settings: &Value) -> Result<(NativeCase, Value)>
 {
     if settings["schema"] != NATIVE_PCB_PROFILE
     {
-        return Err(Error::Version("명시 고정 격자의 네이티브 PCB 설정이 필요합니다."));
+        return Err(Error::Version("네이티브 PCB 해석 설정의 버전이 다릅니다."));
     }
     let (case, projection) = pcb::project(source, settings.clone())?;
     case.validate()?;
