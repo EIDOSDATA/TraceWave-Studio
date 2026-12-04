@@ -96,20 +96,20 @@ impl Text
 pub struct Note
 {
     pub focus: FocusHandle,
-    id: &'static str,
-    name: &'static str,
+    id: SharedString,
+    name: SharedString,
     text: Text,
     layout: Option<(ShapedLine, Point<Pixels>)>,
 }
 
 impl Note
 {
-    pub fn new(id: &'static str, name: &'static str, cx: &App) -> Self
+    pub fn new(id: impl Into<SharedString>, name: impl Into<SharedString>, cx: &App) -> Self
     {
         Self {
             focus: cx.focus_handle().tab_index(0).tab_stop(true),
-            id,
-            name,
+            id: id.into(),
+            name: name.into(),
             text: Text::default(),
             layout: None,
         }
@@ -321,11 +321,11 @@ impl Render for Note
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         let entity = cx.entity();
-        div().w_full().flex().flex_col().gap(px(7.)).child(self.name)
-            .child(div().id(self.id)
-                .accessibility_id(self.id)
+        div().w_full().flex().flex_col().gap(px(7.)).child(self.name.clone())
+            .child(div().id(self.id.clone())
+                .accessibility_id(self.id.clone())
                 .role(gpui::Role::TextInput)
-                .aria_label(self.name)
+                .aria_label(self.name.clone())
                 .aria_value(self.text.content.clone())
                 .track_focus(&self.focus)
                 .focus(|style| style.border_color(rgb(0x24679a)))

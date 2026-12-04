@@ -3,13 +3,14 @@
 use super::{MeasurementView, array, status};
 use crate::note::Note;
 use crate::workspace::{Workspace, control, section_title};
-use gpui::{App, ClickEvent, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
+use gpui::{App, ClickEvent, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, SharedString, Stateful, Subscription, Window,
     div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
 mod attachment;
+mod planes;
 
 const TEXT_FIELDS: &[(&str, &str, &str, &str)] = &[
     ("measurement-specimen-input","시료 식별","specimen","identifier"),
@@ -33,7 +34,7 @@ const EVIDENCE: &[(&str, &str, &str)] = &[
 
 struct Input
 {
-    id: &'static str,
+    id: SharedString,
     entity: Entity<Note>,
     initial: String,
     anchor: ScrollAnchor,
@@ -42,12 +43,13 @@ struct Input
 
 impl Input
 {
-    fn new(id: &'static str, label: &'static str, value: String, tab: isize, scroll: &ScrollHandle, window: &mut Window,
+    fn new(id: impl Into<SharedString>, label: impl Into<SharedString>, value: String, tab: isize, scroll: &ScrollHandle, window: &mut Window,
         cx: &mut Context<Workspace>) -> Self
     {
+        let id = id.into();
         let initial = value.clone();
         let entity = cx.new(|cx| {
-            let mut note = Note::new(id, label, cx).with_value(value);
+            let mut note = Note::new(id.clone(), label, cx).with_value(value);
             note.focus = note.focus.tab_index(tab);
             note
         });
@@ -60,6 +62,12 @@ impl Input
     fn value<'a>(&self, cx: &'a App) -> Result<&'a str>
     {
         self.entity.read(cx).committed_value().ok_or(Error::Conflict("한글 입력 조합을 마친 뒤 검토하십시오."))
+    }
+
+    fn render(&self) -> Stateful<Div>
+    {
+        div().id(format!("{}-anchor",self.id)).min_w_0().flex_1()
+            .anchor_scroll(Some(self.anchor.clone())).child(self.entity.clone())
     }
 }
 
@@ -85,6 +93,7 @@ pub(super) struct Draft
     classification: String,
     original_classification: String,
     evidence: &'static str,
+    calibration_ports: planes::CalibrationPorts,
     attachments: attachment::Attachments,
     review: Option<Review>,
     review_focus: FocusHandle,
@@ -106,7 +115,7 @@ impl Draft
         let stamp = view.page["form"]["draft_time_utc"].as_str().ok_or(Error::Integrity("측정 기록 초안의 작성 시각이 없습니다."))?;
         let record = &source["record"];
         let original_classification = record["data_class"].as_str().unwrap_or("unknown").to_owned();
-        let mut field = |id,label,value,tab| Input::new(id,label,value,tab,scroll,window,cx);
+        let mut field = |id: &'static str,label: &'static str,value,tab| Input::new(id,label,value,tab,scroll,window,cx);
         let name = field("measurement-name-input","기록 이름",original_text(&record["name"]),70);
         let reason = field("measurement-reason-input","변경 이유",String::new(),71);
         let text_inputs = TEXT_FIELDS.iter().enumerate().map(|(index,(id,label,group,key))|
@@ -125,13 +134,14 @@ impl Draft
         };
         let start = field("measurement-range-start","교정 대역 시작",point(0,"start"),80);
         let stop = field("measurement-range-stop","교정 대역 끝",point(1,"stop"),81);
+        let calibration_ports = planes::CalibrationPorts::new(&source["descriptor"],&record["calibration"],scroll,window,cx);
         let previous_record = if editing {view.selection.clone()} else {Value::Null};
         let review_focus = cx.focus_handle().tab_index(90).tab_stop(true);
         let apply_focus = cx.focus_handle().tab_index(91).tab_stop(true);
         let actions_anchor = ScrollAnchor::for_handle(scroll.clone());
         let actions_scroll = [scroll_focus(&review_focus,&actions_anchor,window,cx),scroll_focus(&apply_focus,&actions_anchor,window,cx)];
         Ok(Self {source:source.clone(),previous_record,revision,stamp:stamp.to_owned(),command:Uuid::new_v4(),name,reason,
-            text_inputs,averages,start,stop,classification:original_classification.clone(),original_classification,evidence:"declared",
+            text_inputs,averages,start,stop,classification:original_classification.clone(),original_classification,evidence:"declared",calibration_ports,
             attachments:attachment::Attachments::new(&view.page["attachments"],&record["attachments"],cx),
             review:None,review_focus,apply_focus,actions_anchor,_actions_scroll:actions_scroll})
     }
@@ -187,6 +197,7 @@ impl Draft
         {
             values.insert("data_class".to_owned(),json!(self.classification));
         }
+        self.calibration_ports.collect(&self.source["record"]["calibration"],self.evidence,cx,&mut values)?;
         self.attachments.collect(&self.source["record"], &mut values)?;
         Ok(json!({"expected_revision":self.revision,"draft_time_utc":self.stamp,"operation":"record",
             "parameters":{"source":self.source["source"],"pin":self.source["pin"],"previous_record":self.previous_record,
@@ -223,6 +234,7 @@ impl Draft
         }
         panel = panel.child(input_pair(&self.start,&self.stop))
             .child(status("measurement-range-units","교정 대역을 1900 MHz처럼 값과 단위로 입력합니다.".to_owned()))
+            .child(self.calibration_ports.render(cx))
             .child(status("measurement-evidence-legend","바뀐 조건에 적용할 근거".to_owned()))
             .child(div().flex().flex_wrap().gap_2().children(EVIDENCE.iter().enumerate().map(|(index,(id,label,value))| {
                 control(id,label,86 + index as isize).aria_selected(self.evidence == *value)
@@ -254,6 +266,7 @@ impl Draft
                 {
                     panel = panel.child(status("measurement-review-range",format!("교정 대역 {}–{} Hz",values[0],values[1])));
                 }
+                panel = panel.child(self.calibration_ports.review(candidate));
             }
             for (index, issue) in array(&candidate["issues"]).iter().enumerate()
             {
@@ -288,11 +301,7 @@ fn frequency_input(value: &str) -> Result<Value>
 
 fn input_pair(first: &Input, second: &Input) -> Div
 {
-    div().flex().gap(px(12.))
-        .child(div().id(format!("{}-anchor",first.id)).min_w_0().flex_1()
-            .anchor_scroll(Some(first.anchor.clone())).child(first.entity.clone()))
-        .child(div().id(format!("{}-anchor",second.id)).min_w_0().flex_1()
-            .anchor_scroll(Some(second.anchor.clone())).child(second.entity.clone()))
+    div().flex().gap(px(12.)).child(first.render()).child(second.render())
 }
 
 pub(super) fn begin(workspace: &mut Workspace, source: &Value, editing: bool, window: &mut Window, cx: &mut Context<Workspace>)

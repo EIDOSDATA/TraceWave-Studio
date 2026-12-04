@@ -1,0 +1,161 @@
+//! @brief 고정 결과의 포트 식별자로 교정 포트와 기준면을 편집한다.
+
+use super::{Input, array, scroll_focus, status};
+use crate::result_view::source_button;
+use crate::workspace::{Workspace, section_title};
+use gpui::{App, Context, Div, FocusHandle, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
+use serde_json::{Map, Value, json};
+use tracewave_core::{Error, Result};
+
+const MAX_CALIBRATION_PORTS: usize = 2;
+const PORT_TAB: isize = 85;
+
+struct Port
+{
+    id: Value,
+    label: String,
+    source_plane: String,
+    selected: bool,
+    focus: FocusHandle,
+    anchor: ScrollAnchor,
+    _scroll_focus: Subscription,
+    plane: Input,
+}
+
+pub(super) struct CalibrationPorts(Vec<Port>);
+
+impl CalibrationPorts
+{
+    pub(super) fn new(descriptor: &Value, calibration: &Value, scroll: &ScrollHandle, window: &mut Window,
+        cx: &mut Context<Workspace>) -> Self
+    {
+        let selected = array(&calibration["port_ids"]["value"]);
+        let planes = array(&calibration["reference_planes"]["value"]);
+        let ports = array(&descriptor["port_ids"]).iter().enumerate().map(|(index,id)| {
+            let number = index + 1;
+            let label = descriptor["port_names"][index].as_str()
+                .map_or_else(|| format!("자료 포트 {number}"), |name| format!("자료 포트 {number} · {name}"));
+            let source_plane = descriptor["reference_planes"][index].as_str().unwrap_or("미정").to_owned();
+            let initial = planes.iter().find(|item| item["port_id"] == *id)
+                .and_then(|item| item["reference_plane"].as_str()).unwrap_or_default().to_owned();
+            let focus = cx.focus_handle().tab_index(PORT_TAB).tab_stop(true);
+            let anchor = ScrollAnchor::for_handle(scroll.clone());
+            let subscription = scroll_focus(&focus,&anchor,window,cx);
+            let plane = Input::new(format!("measurement-calibration-plane-{index}"),format!("{label} 교정 기준면"),
+                initial,PORT_TAB,scroll,window,cx);
+            Port {id:id.clone(),label,source_plane,selected:selected.contains(id),focus,anchor,_scroll_focus:subscription,plane}
+        }).collect();
+        Self(ports)
+    }
+
+    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let mut panel = div().flex().flex_col().gap_2();
+        if self.0.is_empty()
+        {
+            return panel;
+        }
+        panel = panel.child(section_title("교정 포트와 기준면"))
+            .child(status("measurement-calibration-ports-limit","교정 포트와 기준면을 각각 두 포트까지 기록할 수 있습니다.".to_owned()));
+        for (index,port) in self.0.iter().enumerate()
+        {
+            let action = if port.selected {"교정 포트에서 제외"} else {"교정 포트에 포함"};
+            panel = panel.child(div().id(format!("measurement-calibration-row-{index}")).flex().flex_col().gap_2()
+                .anchor_scroll(Some(port.anchor.clone()))
+                .child(status(format!("measurement-source-plane-{index}"),
+                    format!("{} · 원본 자료 기준면 {}",port.label,port.source_plane)))
+                .child(div().flex().child(source_button(format!("measurement-calibration-port-{index}"),
+                    format!("{} {action}",port.label),(PORT_TAB - 25) as usize,port.selected)
+                    .track_focus(&port.focus).on_click(cx.listener(move |workspace, _, _, cx| {
+                        workspace.edit_results(|view, _| {
+                            if let Some(draft) = &mut view.measurement.editor
+                            {
+                                if let Some(port) = draft.calibration_ports.0.get_mut(index)
+                                {
+                                    port.selected = !port.selected;
+                                    draft.review = None;
+                                    view.measurement.notice = None;
+                                }
+                            }
+                        });
+                        cx.notify();
+                    }))))
+                .child(port.plane.render()));
+        }
+        panel
+    }
+
+    /// @brief 바뀐 교정 값만 제출하고 나머지 값과 원본 순서를 유지한다.
+    pub(super) fn collect(&self, calibration: &Value, evidence: &str, cx: &App, values: &mut Map<String, Value>) -> Result<()>
+    {
+        let original_ports = array(&calibration["port_ids"]["value"]);
+        let original_planes = array(&calibration["reference_planes"]["value"]);
+        let mut ports = original_ports.to_vec();
+        let mut planes = original_planes.to_vec();
+        for port in &self.0
+        {
+            if port.selected && !original_ports.contains(&port.id)
+            {
+                ports.push(port.id.clone());
+            }
+            else if !port.selected && original_ports.contains(&port.id)
+            {
+                ports.retain(|id| id != &port.id);
+            }
+            let text = port.plane.value(cx)?;
+            if text != port.plane.initial
+            {
+                if text.trim().is_empty()
+                {
+                    planes.retain(|item| item["port_id"] != port.id);
+                }
+                else if let Some(item) = planes.iter_mut().find(|item| item["port_id"] == port.id)
+                {
+                    item["reference_plane"] = json!(text);
+                }
+                else
+                {
+                    planes.push(json!({"port_id":port.id,"reference_plane":text}));
+                }
+            }
+        }
+        if ports.len() > MAX_CALIBRATION_PORTS || planes.len() > MAX_CALIBRATION_PORTS
+        {
+            return Err(Error::Schema("교정 포트와 기준면은 각각 두 포트까지 기록할 수 있습니다."));
+        }
+        for (field,updated,original) in [("calibration.port_ids",ports,original_ports),("calibration.reference_planes",planes,original_planes)]
+        {
+            if updated != original
+            {
+                let leaf = if updated.is_empty()
+                {
+                    Value::Null
+                }
+                else
+                {
+                    json!({"value":updated,"evidence":evidence,"source_refs":[]})
+                };
+                values.insert(field.to_owned(),leaf);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn review(&self, candidate: &Value) -> Div
+    {
+        let calibration = &candidate["record"]["calibration"];
+        let selected = array(&calibration["port_ids"]["value"]);
+        let planes = array(&calibration["reference_planes"]["value"]);
+        let panel = div().flex().flex_col().children(self.0.iter().enumerate().map(|(index,port)| {
+            let included = if selected.contains(&port.id) {"포함"} else {"미정"};
+            let plane = planes.iter().find(|item| item["port_id"] == port.id)
+                .and_then(|item| item["reference_plane"].as_str()).unwrap_or("미정");
+            status(format!("measurement-review-plane-{index}"),format!("{} · 교정 포트 {included} · 교정 기준면 {plane}",port.label))
+        }));
+        let diagnostics = array(&candidate["context_assessment"]["diagnostics"]);
+        panel.children(["uncovered_ports","plane_mismatch","plane_unknown","uncovered_planes"].into_iter().filter_map(|code| {
+            let message = diagnostics.iter().find(|item| item["code"] == code)?["message"].as_str()?;
+            Some(status(format!("measurement-review-{code}"),message.to_owned()))
+        }))
+    }
+}
