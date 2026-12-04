@@ -3,11 +3,11 @@
 use super::measurement_form::SECTIONS;
 use super::measurement_history::{MEASUREMENT_PROFILE, RESPONSE_LIMIT};
 use super::measurement_record::{OpenedMeasurementRecord, measurement_leaf_display, record_summary};
-use super::network_page::NetworkPage;
+use super::network_page::{ComparisonPoint, NetworkPage};
 use super::result_conditions::{ComparisonSource, condition_differences, display, equivalent};
 use super::result_pages::{ComparisonQuery, ResultSource, revision_info};
 use super::*;
-use crate::protocol::measurement_reference;
+use crate::protocol::{measurement_comparison_query, measurement_reference};
 
 pub(super) struct Selection
 {
@@ -50,11 +50,23 @@ impl Project
     /// @brief 두 고정 원문과 각 측정 기록의 연결을 검사하고 요청 페이지를 반환한다.
     pub(crate) fn compare_measurements(&self, input: &Value, query: ComparisonQuery) -> Result<Value>
     {
+        self.measurement_comparison_data(input, query, false).map(|(page, _)| page)
+    }
+
+    /// @brief 공개 측정 비교와 같은 페이지에서 화면의 원래 표본 크기를 함께 읽는다.
+    pub fn compare_measurement_workbench(&self, method: &str, input: &Value) -> Result<(Value, Vec<ComparisonPoint>)>
+    {
+        self.measurement_comparison_data(input, measurement_comparison_query(method, input)?, true)
+    }
+
+    fn measurement_comparison_data(&self, input: &Value, query: ComparisonQuery, plot: bool) -> Result<(Value, Vec<ComparisonPoint>)>
+    {
         let left = self.select_measurement_comparison(&input["left"])?;
         let right = self.select_measurement_comparison(&input["right"])?;
         let [a, b] = [&left.source, &right.source];
         let conditions = measurement_conditions([&left,&right])?;
         let total = conditions.len();
+        let mut trace = Vec::new();
         let mut response = match query
         {
             ComparisonQuery::Conditions {offset,limit} =>
@@ -75,6 +87,10 @@ impl Project
                 let a_table = NetworkPage::decode(&a.dataset)?;
                 let b_table = NetworkPage::decode(&b.dataset)?;
                 let mut compared = a_table.compare(&b_table, [&a.dataset["reference_planes"], &b.dataset["reference_planes"]], &query)?;
+                if plot
+                {
+                    trace = a_table.comparison_trace(&b_table, &compared, &query);
+                }
                 let execution = comparison_execution(input, [a,b], &compared)?;
                 if let Some(points) = compared["points"].as_array_mut()
                 {
@@ -110,7 +126,7 @@ impl Project
         {
             return Err(Error::Resource("측정 응답이 256 KiB를 초과했습니다. 작은 페이지로 조회하십시오."));
         }
-        Ok(response)
+        Ok((response, trace))
     }
 
     pub(super) fn select_measurement_comparison(&self, selected: &Value) -> Result<Selection>

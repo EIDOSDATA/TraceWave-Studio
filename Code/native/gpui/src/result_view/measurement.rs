@@ -10,6 +10,7 @@ pub(super) mod editor;
 mod alignment;
 
 use super::{Scope, Tab, action, action_with_focus, array, source_button, status, table};
+use super::comparison::ComparisonView;
 use crate::workspace::{Workspace, control};
 
 const RECORDS_PER_PAGE: usize = 4;
@@ -130,7 +131,7 @@ impl MeasurementView
         }
     }
 
-    pub(super) fn render(&self, source: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, source: &Value, comparison: &ComparisonView, cx: &mut Context<Workspace>) -> Div
     {
         let mut panel = div().flex().flex_col().gap_2();
         if let Some(draft) = &self.editor
@@ -156,6 +157,12 @@ impl MeasurementView
                 let source = source.clone();
                 panel = panel.child(control("measurement-align-selected","선택한 결과 정렬",48)
                     .on_click(cx.listener(move |workspace, _, window, cx| alignment::begin(workspace,Some(&source),window,cx))));
+            }
+            let [left, right] = [comparison.captured_record(0), comparison.captured_record(1)];
+            if left.is_some() || right.is_some()
+            {
+                panel = panel.child(status("measurement-comparison-selection", format!("측정 비교 지정 · 기준 A {} · 비교 B {}",
+                    left.unwrap_or("측정 기록 미지정"), right.unwrap_or("측정 기록 미지정"))));
             }
             panel = panel.child(self.list(cx));
             if !self.detail.is_null()
@@ -264,6 +271,13 @@ impl MeasurementView
                     }))))
                 .child(control("measurement-align-record","이 측정 기록의 결과 정렬",61)
                     .on_click(cx.listener(|workspace, _, window, cx| alignment::begin(workspace,None,window,cx)))))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(control("measurement-compare-a", "측정 기록을 기준 A로 지정", 62).on_click(action(cx, |view, _| {
+                    view.comparison.capture_record(0, &view.measurement.detail);
+                })))
+                .child(control("measurement-compare-b", "측정 기록을 비교 B로 지정", 63).on_click(action(cx, |view, _| {
+                    view.comparison.capture_record(1, &view.measurement.detail);
+                }))))
             .child(div().id("measurement-field-groups").flex().flex_wrap().gap_2().children(group_buttons));
         let group = GROUPS[self.group].0;
         if group == "evidence"

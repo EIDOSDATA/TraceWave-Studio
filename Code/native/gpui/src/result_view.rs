@@ -408,7 +408,7 @@ impl ResultView
         }
         if self.tab == Tab::Measurement
         {
-            return panel.child(self.measurement.render(&self.detail, cx));
+            return panel.child(self.measurement.render(&self.detail, &self.comparison, cx));
         }
         if self.detail.is_null()
         {

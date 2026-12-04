@@ -15,6 +15,7 @@ pub(super) struct ComparisonView
     original: [Value; 2],
     channel: [usize; 2],
     order: Vec<usize>,
+    show_identity: bool,
     show_conditions: bool,
     page: Value,
     trace: Vec<ComparisonPoint>,
@@ -31,6 +32,7 @@ impl ComparisonView
             original: [Value::Null, Value::Null],
             channel: [0, 0],
             order: Vec::new(),
+            show_identity: false,
             show_conditions: false,
             page: Value::Null,
             trace: Vec::new(),
@@ -55,6 +57,29 @@ impl ComparisonView
         };
     }
 
+    /// @brief 선택한 측정 기록의 생성 개정과 원본을 비교 슬롯에 함께 고정한다.
+    pub(super) fn capture_record(&mut self, slot: usize, detail: &Value)
+    {
+        self.capture(slot, json!({"label":detail["summary"]["name"], "source":detail["source"],
+            "pin":detail["pin"], "source_revision":detail["source_revision"],
+            "descriptor":detail["descriptor"], "record_ref":detail["record_ref"]}));
+    }
+
+    pub(super) fn captured_record(&self, slot: usize) -> Option<&str>
+    {
+        let detail = &self.original[slot];
+        if detail["record_ref"].is_object()
+        {
+            return detail["label"].as_str();
+        }
+        None
+    }
+
+    fn has_record(&self) -> bool
+    {
+        self.original.iter().any(|detail| detail["record_ref"].is_object())
+    }
+
     fn clear(&mut self)
     {
         self.page = Value::Null;
@@ -74,17 +99,37 @@ impl ComparisonView
 
     fn read(&mut self, project: &Project, offset: usize)
     {
-        let [a, b] = self.original.each_ref().map(|detail| json!({"source":detail["source"],"pin":detail["pin"]}));
-        let result = if self.show_conditions
+        let result = if self.has_record()
         {
-            project.compare_results(&a, &b, ComparisonQuery::Conditions { offset, limit: PAGE_SIZE })
-                .map(|page| (page, Vec::new()))
+            let [left, right] = self.original.each_ref().map(|detail|
+                json!({"source":detail["source"], "pin":detail["pin"], "record":detail["record_ref"]}));
+            if self.show_conditions
+            {
+                project.compare_measurement_workbench("measurement.conditions",
+                    &json!({"left":left, "right":right, "offset":offset, "limit":PAGE_SIZE}))
+            }
+            else
+            {
+                project.compare_measurement_workbench("measurement.compare", &json!({
+                    "left":left, "right":right, "row":self.channel[0], "column":self.channel[1],
+                    "right_port_order":self.order, "frequency_policy":"exact_only", "offset":offset, "limit":PAGE_SIZE,
+                }))
+            }
         }
         else
         {
-            project.compare_result_plot(&a, &b, ComplexComparison {
-                channel: self.channel, right_port_order: self.order.clone(), offset, limit: PAGE_SIZE,
-            })
+            let [a, b] = self.original.each_ref().map(|detail| json!({"source":detail["source"],"pin":detail["pin"]}));
+            if self.show_conditions
+            {
+                project.compare_results(&a, &b, ComparisonQuery::Conditions { offset, limit: PAGE_SIZE })
+                    .map(|page| (page, Vec::new()))
+            }
+            else
+            {
+                project.compare_result_plot(&a, &b, ComplexComparison {
+                    channel: self.channel, right_port_order: self.order.clone(), offset, limit: PAGE_SIZE,
+                })
+            }
         };
         match result
         {
@@ -104,10 +149,11 @@ impl ComparisonView
 
     pub(super) fn render(&self, pending: &Value, cx: &mut Context<Workspace>) -> Div
     {
+        let measured = self.has_record();
         let title = pending["label"].as_str().map_or_else(|| "목록에서 결과 원본을 고르십시오.".to_owned(), |label|
             format!("선택한 원본 {label}"));
         let mut panel = div().w_full().flex().flex_col().gap_2()
-            .child(status("comparison-pending", title));
+            .when(pending.is_object() || !measured, |panel| panel.child(status("comparison-pending", title)));
         if pending.is_object()
         {
             panel = panel.child(div().flex().flex_wrap().gap_2()
@@ -120,20 +166,41 @@ impl ComparisonView
         }
         let names = ["기준 A", "비교 B"];
         let ids = ["comparison-source-a", "comparison-source-b"];
+        if measured
+        {
+            let names = self.original.iter().enumerate().map(|(index, source)| {
+                let id = if index == 0 { "comparison-name-a" } else { "comparison-name-b" };
+                let name = source["label"].as_str().unwrap_or("미선택");
+                status(id, format!("{} {name}", names[index]))
+            });
+            let disclosure = if self.show_identity { "원본 식별자 접기" } else { "원본 식별자 펼치기" };
+            panel = panel.child(div().flex().flex_col().gap_1().children(names))
+                .child(control("comparison-identity", disclosure, 84)
+                    .on_click(action(cx, |view, _| view.comparison.show_identity = !view.comparison.show_identity)));
+        }
         let slot_rows = self.original.iter().enumerate().map(|(index, source)| {
             let text = |value: &Value| value.as_str().unwrap_or("미선택").to_owned();
-            let digest = source["pin"]["dataset_sha256"].as_str().map_or_else(|| "미선택".to_owned(), |hash|
-                hash.as_bytes().chunks(20).filter_map(|part| std::str::from_utf8(part).ok())
-                    .collect::<Vec<_>>().join("\n"));
+            let mut digest = source["pin"]["dataset_sha256"].as_str().map_or_else(|| "미선택".to_owned(), split_hash);
             let mut label = text(&source["label"]);
             if let Some(snapshot) = source["source"]["snapshot_id"].as_str()
             {
                 label.push_str(&format!("\n보존 스냅샷 {snapshot}"));
             }
+            if let Some(record_id) = source["record_ref"]["id"].as_str()
+            {
+                let revision = text(&source["record_ref"]["revision_id"]);
+                label.push_str(&format!("\n측정 기록 {record_id}\n기록 생성 개정 {revision}"));
+                if let Some(hash) = source["record_ref"]["sha256"].as_str()
+                {
+                    digest.push_str(&format!("\n기록\n{}", split_hash(hash)));
+                }
+            }
             (ids[index].to_owned(), vec![names[index].to_owned(), label,
                 text(&source["source_revision"]["id"]), digest])
         }).collect();
-        panel = panel.child(table("comparison-source-table", "고정 비교 원본", &["자료", "원본 이름", "입력 개정", "자료 SHA-256"], slot_rows));
+        let hash_column = if measured { "고정 SHA-256" } else { "자료 SHA-256" };
+        panel = panel.when(!measured || self.show_identity, |panel|
+            panel.child(table("comparison-source-table", "고정 비교 원본", &["자료", "원본 이름", "입력 개정", hash_column], slot_rows)));
         if self.original.iter().any(Value::is_null)
         {
             return panel;
@@ -147,7 +214,7 @@ impl ComparisonView
             let left_port = port_name(left, index);
             let right_port = port_name(right, right_index);
             source_button(format!("comparison-port-{index}"), format!("A {left_port} → B {right_port}"), index, false)
-                .tab_index(84 + index as isize).on_click(action(cx, move |view, _| view.comparison.set_mapping(index)))
+                .tab_index(85 + index as isize).on_click(action(cx, move |view, _| view.comparison.set_mapping(index)))
         });
         panel = panel.when(self.order.len() == 1, |panel| panel.child(status("comparison-port-0",
             format!("A {} → B {}", port_name(left, 0), port_name(right, 0)))))
@@ -157,20 +224,20 @@ impl ComparisonView
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(status("comparison-channel", selection))
                 .when(ports > 1, |line| line
-                    .child(control("comparison-channel-row", "다음 출력 포트", 96).on_click(action(cx, move |view, _| {
+                    .child(control("comparison-channel-row", "다음 출력 포트", 97).on_click(action(cx, move |view, _| {
                         view.comparison.channel[0] = (view.comparison.channel[0] + 1) % ports;
                         view.comparison.clear();
                     })))
-                    .child(control("comparison-channel-column", "다음 입력 포트", 97).on_click(action(cx, move |view, _| {
+                    .child(control("comparison-channel-column", "다음 입력 포트", 98).on_click(action(cx, move |view, _| {
                         view.comparison.channel[1] = (view.comparison.channel[1] + 1) % ports;
                         view.comparison.clear();
                     })))))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("comparison-run", "복소 차이 보기", 98).on_click(action(cx, |view, project| {
+                .child(control("comparison-run", "복소 차이 보기", 99).on_click(action(cx, |view, project| {
                     view.comparison.show_conditions = false;
                     view.comparison.read(project, 0);
                 })))
-                .child(control("comparison-conditions", "조건 비교 보기", 99).on_click(action(cx, |view, project| {
+                .child(control("comparison-conditions", "조건 비교 보기", 100).on_click(action(cx, |view, project| {
                     view.comparison.show_conditions = true;
                     view.comparison.read(project, 0);
                 }))));
@@ -188,7 +255,8 @@ impl ComparisonView
         let offset = self.page["offset"].as_u64().unwrap_or_default() as usize;
         let total = self.page["total"].as_u64().unwrap_or_default();
         let next = self.page["next_offset"].as_u64();
-        panel.child(status("comparison-range", format!("{}–{} / {total}건", offset + 1, offset + rows.len())))
+        let range = if rows.is_empty() { format!("0 / {total}건") } else { format!("{}–{} / {total}건", offset + 1, offset + rows.len()) };
+        panel.child(status("comparison-range", range))
             .child(div().flex().gap_2()
                 .when(offset > 0, |line| line.child(
                     control("comparison-page-prev", "이전 비교 페이지", 104).track_focus(&self.previous)
@@ -205,7 +273,14 @@ impl ComparisonView
                         })),
                 )))
             .child(if self.show_conditions { conditions(rows) } else { differences(rows, &self.page, &self.trace) })
+            .when(measured, |panel| panel.child(status("comparison-measurement-scope",
+                "제출 조건 비교 · 불확도 전파와 독립 실측 판정 미수행".to_owned())))
     }
+}
+
+fn split_hash(hash: &str) -> String
+{
+    hash.as_bytes().chunks(20).filter_map(|part| std::str::from_utf8(part).ok()).collect::<Vec<_>>().join("\n")
 }
 
 fn port_name(descriptor: &Value, index: usize) -> String
@@ -267,5 +342,6 @@ fn differences(rows: &[Value], page: &Value, trace: &[ComparisonPoint]) -> Div
         .when(!trace.is_empty(), |view| view.child(comparison_plot(trace, unit)))
         .child(table("comparison-difference-table", "두 원본의 복소 차이",
             &["주파수", "기준 A 크기", "비교 B 크기", "차이 B−A", "표본 상태"], items))
-        .child(status("comparison-physics", "독립 물리 비교 검증 미확립".to_owned()))
+        .when(page["measurement_context"].is_null(), |view|
+            view.child(status("comparison-physics", "독립 물리 비교 검증 미확립".to_owned())))
 }
