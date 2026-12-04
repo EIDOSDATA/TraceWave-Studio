@@ -3,18 +3,20 @@
 mod radiation;
 mod pattern;
 mod field;
+mod network;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
-use tracewave_core::{Project, Result};
+use tracewave_core::Project;
 use uuid::Uuid;
 
 use crate::workspace::{Workspace, control, section_title};
 use radiation::RadiationView;
 use pattern::PatternView;
 use field::FieldView;
+use network::NetworkView;
 
 const PAGE_SIZE: usize = 5;
 
@@ -30,6 +32,7 @@ enum Scope
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab
 {
+    Network,
     Power,
     Polarization,
     Pattern,
@@ -44,6 +47,7 @@ pub(crate) struct ResultView
     metrics: Value,
     frequency: usize,
     tab: Tab,
+    network: NetworkView,
     radiation: RadiationView,
     pattern: PatternView,
     field: FieldView,
@@ -67,7 +71,8 @@ impl ResultView
             detail: Value::Null,
             metrics: Value::Null,
             frequency: 0,
-            tab: Tab::Power,
+            tab: Tab::Network,
+            network: NetworkView::new(cx),
             radiation: RadiationView::new(cx),
             pattern: PatternView::new(cx),
             field: FieldView::new(),
@@ -90,6 +95,7 @@ impl ResultView
         self.detail = Value::Null;
         self.metrics = Value::Null;
         self.frequency = 0;
+        self.network.reset();
         self.radiation.reset();
         self.pattern.reset();
         self.field.reset();
@@ -137,21 +143,16 @@ impl ResultView
         self.detail = Value::Null;
         self.metrics = Value::Null;
         self.frequency = 0;
+        self.network.reset();
         self.radiation.reset();
         self.pattern.reset();
         self.field.reset();
         self.error = None;
-        let selected = (|| -> Result<(Value, Value)> {
-            let detail = project.describe_result(&source)?;
-            let metrics = project.read_pinned_metrics(&source, &detail["pin"])?;
-            Ok((detail, metrics))
-        })();
-        match selected
+        match project.describe_result(&source)
         {
-            Ok((detail, metrics)) =>
+            Ok(detail) =>
             {
                 self.detail = detail;
-                self.metrics = metrics;
                 self.load_view(project);
             }
             Err(error) => self.error = Some(error.to_string()),
@@ -160,10 +161,36 @@ impl ResultView
 
     fn load_view(&mut self, project: &Project)
     {
-        if self.tab == Tab::Field && self.detail.is_object()
+        if !self.detail.is_object()
         {
-            self.field.open(project, &self.detail);
             return;
+        }
+        self.error = None;
+        match self.tab
+        {
+            Tab::Network =>
+            {
+                self.network.open(project, &self.detail);
+                return;
+            }
+            Tab::Field =>
+            {
+                self.field.open(project, &self.detail);
+                return;
+            }
+            _ => {}
+        }
+        if self.metrics.is_null()
+        {
+            match project.read_pinned_metrics(&self.detail["source"], &self.detail["pin"])
+            {
+                Ok(metrics) => self.metrics = metrics,
+                Err(error) =>
+                {
+                    self.error = Some(error.to_string());
+                    return;
+                }
+            }
         }
         self.load_radiation(project);
     }
@@ -176,7 +203,7 @@ impl ResultView
         }
         match self.tab
         {
-            Tab::Power | Tab::Field => {}
+            Tab::Power | Tab::Field | Tab::Network => {}
             Tab::Polarization => self.radiation.read(project, &self.detail, self.frequency),
             Tab::Pattern => self.pattern.read(project, &self.detail, self.frequency),
         }
@@ -287,18 +314,20 @@ impl ResultView
     {
         let heading = match self.tab
         {
+            Tab::Network => "네트워크 결과",
             Tab::Power => "전력과 손실",
             Tab::Polarization => "편파와 방사 수치",
             Tab::Pattern if self.pattern.show_surface => "3D 방사 패턴",
             Tab::Pattern => "방사 절단면",
             Tab::Field => "필드 단면",
         };
-        let tabs = [("results-tab-power", "전력 / 손실", Tab::Power),
+        let tabs = [("results-tab-network", "네트워크", Tab::Network),
+            ("results-tab-power", "전력 / 손실", Tab::Power),
             ("results-tab-polarization", "편파 / 수치 표", Tab::Polarization),
             ("results-tab-pattern", "방사 패턴", Tab::Pattern),
             ("results-tab-field", "필드", Tab::Field)];
         let mut panel = div().flex_1().min_w_0().flex().flex_col().gap_2()
-            .child(div().id("results-view-tabs").tab_group().tab_index(18).flex().gap_2()
+            .child(div().id("results-view-tabs").tab_group().tab_index(18).flex().flex_wrap().gap_2()
                 .children(tabs.into_iter().enumerate().map(|(index, (id, text, tab))| {
                 control(id, text, index as isize).aria_selected(tab == self.tab)
                     .when(tab == self.tab, |control| control.bg(rgb(0xe5eefc)))
@@ -332,6 +361,10 @@ impl ResultView
         {
             return panel.child(self.field.render(cx));
         }
+        if self.tab == Tab::Network
+        {
+            return panel.child(self.network.render(&self.detail["descriptor"], cx));
+        }
         if self.metrics["status"] == "unavailable"
         {
             let message = match self.tab
@@ -339,7 +372,7 @@ impl ResultView
                 Tab::Power => "전력과 효율 미기록",
                 Tab::Polarization => "방사 편파 미기록",
                 Tab::Pattern => "방사 패턴 미기록",
-                Tab::Field => unreachable!(),
+                Tab::Field | Tab::Network => unreachable!(),
             };
             return panel.child(status("result-power-state", message.to_owned()))
                 .child(warnings(&self.metrics));
@@ -377,7 +410,7 @@ impl ResultView
             Tab::Power => {}
             Tab::Polarization => return panel.child(self.radiation.render(&self.detail, cx)),
             Tab::Pattern => return panel.child(self.pattern.render(cx)),
-            Tab::Field => unreachable!(),
+            Tab::Field | Tab::Network => unreachable!(),
         }
         let rows = array(&self.metrics["table_rows"]).iter()
             .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();

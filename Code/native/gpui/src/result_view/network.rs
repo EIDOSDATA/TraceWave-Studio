@@ -1,0 +1,412 @@
+//! @brief 고정한 복소 회로망 채널과 기록 주파수의 정확한 마커를 표시한다.
+
+use gpui::{
+    Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Pixels, Role, Window,
+    canvas, div, fill, point, prelude::*, px, rgb, size,
+};
+use serde_json::Value;
+use std::cell::Cell;
+use std::rc::Rc;
+use tracewave_core::{PinnedResultQuery, Project};
+
+use super::{action, action_with_focus, array, status, table};
+use crate::note::Note;
+use crate::workspace::{Workspace, control, stroke};
+
+const PAGE_SIZE: usize = 64;
+const MODES: [(&str, &str); 4] = [
+    ("크기 dB", "magnitude_db"), ("선형 크기", "magnitude"),
+    ("위상 °", "phase_deg"), ("군지연 ns", "group_delay_ns"),
+];
+
+pub(super) struct NetworkView
+{
+    page: Value,
+    exact: Value,
+    input: Entity<Note>,
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    channel: [usize; 2],
+    mode: usize,
+    marker: usize,
+    previous_page: FocusHandle,
+    next_page: FocusHandle,
+    error: Option<String>,
+    marker_error: Option<String>,
+}
+
+impl NetworkView
+{
+    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    {
+        let input = cx.new(|cx| {
+            let mut note = Note::new("network-exact-frequency", "정확한 주파수 Hz", cx);
+            note.focus = note.focus.tab_index(74);
+            note
+        });
+        Self {
+            page: Value::Null,
+            exact: Value::Null,
+            input,
+            bounds: Rc::default(),
+            channel: [0, 0],
+            mode: 0,
+            marker: 0,
+            previous_page: cx.focus_handle().tab_index(70).tab_stop(true),
+            next_page: cx.focus_handle().tab_index(71).tab_stop(true),
+            error: None,
+            marker_error: None,
+        }
+    }
+
+    pub(super) fn reset(&mut self)
+    {
+        self.channel = [0, 0];
+        self.page = Value::Null;
+        self.exact = Value::Null;
+        self.bounds.set(None);
+        self.marker = 0;
+        self.error = None;
+        self.marker_error = None;
+    }
+
+    pub(super) fn open(&mut self, project: &Project, detail: &Value)
+    {
+        if self.page.is_null()
+        {
+            self.read(project, detail, 0);
+        }
+    }
+
+    fn read(&mut self, project: &Project, detail: &Value, offset: usize)
+    {
+        let request = PinnedResultQuery::Page { channel: self.channel, offset, limit: PAGE_SIZE };
+        match project.read_pinned_result(&detail["source"], &detail["pin"], request)
+        {
+            Ok(value) =>
+            {
+                self.page = value["page"].clone();
+                self.marker = 0;
+                self.error = None;
+            }
+            Err(error) =>
+            {
+                self.page = Value::Null;
+                self.error = Some(error.to_string());
+            }
+        }
+    }
+
+    fn choose_port(&mut self, project: &Project, detail: &Value, axis: usize, count: usize)
+    {
+        self.channel[axis] = (self.channel[axis] + 1) % count;
+        self.exact = Value::Null;
+        self.marker_error = None;
+        self.read(project, detail, 0);
+    }
+
+    /// @brief 입력한 Hz가 원본 표본과 일치할 때만 마커를 표시한다.
+    fn find_exact(&mut self, project: &Project, detail: &Value, input: &str)
+    {
+        self.exact = Value::Null;
+        self.marker_error = None;
+        let Some(frequency_hz) = input.parse::<f64>().ok().filter(|value| value.is_finite() && *value >= 0.) else
+        {
+            self.marker_error = Some("0 이상의 주파수를 Hz로 입력하십시오.".to_owned());
+            return;
+        };
+        let query = PinnedResultQuery::Marker { channel: self.channel, frequency_hz };
+        match project.read_pinned_result(&detail["source"], &detail["pin"], query)
+        {
+            Ok(value) => self.exact = value,
+            Err(error) => self.marker_error = Some(error.to_string()),
+        }
+    }
+
+    pub(super) fn render(&self, descriptor: &Value, cx: &mut Context<Workspace>) -> Div
+    {
+        let mut panel = div().w_full().flex().flex_col().gap_2();
+        if let Some(error) = &self.error
+        {
+            return panel.child(alert("network-page-error", error));
+        }
+        let samples = array(&self.page["samples"]);
+        let Some(sample) = samples.get(self.marker) else
+        {
+            return panel;
+        };
+        let names = array(&descriptor["port_names"]);
+        let [row, column] = self.channel;
+        let kind = self.page["parameter_kind"].as_str().unwrap_or_default();
+        let is_s = kind == "S";
+        let mode = if !is_s && self.mode == 0 { 1 } else { self.mode };
+        let (mode_name, field) = MODES[mode];
+        let channel = format!("{kind}{}{}", row + 1, column + 1);
+        let ports = format!("{channel} · 출력 {} · 입력 {}",
+            names[row].as_str().unwrap_or("미정"), names[column].as_str().unwrap_or("미정"));
+        let offset = self.page["offset"].as_u64().unwrap_or_default() as usize;
+        let next = self.page["next_offset"].as_u64();
+        let total = self.page["total"].as_u64().unwrap_or_default();
+        let count = names.len();
+        let plot = Plot::new(samples, field);
+        let [low, high] = plot.vertical;
+        let mode_text = format!("{mode_name} · 축 {}…{}", scalar(low), scalar(high));
+        panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
+            .child(status("network-channel", ports))
+            .when(count > 1, |line| line
+                .child(control("network-receiving-port", "다음 출력 포트", 67).on_click(action(cx, move |view, project| {
+                    view.network.choose_port(project, &view.detail, 0, count);
+                })))
+                .child(control("network-driven-port", "다음 입력 포트", 68).on_click(action(cx, move |view, project| {
+                    view.network.choose_port(project, &view.detail, 1, count);
+                })))))
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(status("network-mode", mode_text))
+                .child(control("network-view-next", "다음 표시량", 69).on_click(action(cx, move |view, _| {
+                    view.network.mode = if !is_s && mode == MODES.len() - 1 { 1 } else { (mode + 1) % MODES.len() };
+                }))));
+        let chart_name = format!("{channel} {mode_name} · 표본 {}–{} / {total}", offset + 1, offset + samples.len());
+        let bounds = self.bounds.clone();
+        let marker = self.marker;
+        let first = plot.points[0].0 / 1e9;
+        let last = plot.points[plot.points.len() - 1].0 / 1e9;
+        panel
+            .child(div().id("network-chart").accessibility_id("network-chart")
+                .role(Role::Image).aria_label(chart_name)
+                .w_full().h(px(226.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
+                .on_click(cx.listener(|workspace, event: &ClickEvent, _, cx| {
+                    if let ClickEvent::Mouse(event) = event
+                    {
+                        workspace.update_results(|view, _| view.network.pick(event.up.position.x));
+                        cx.notify();
+                    }
+                }))
+                .child(canvas(move |box_bounds, _, _| bounds.set(Some(chart_frame(box_bounds))), move |bounds, _, window, _| {
+                    plot.paint(window, chart_frame(bounds), marker, mode == 2);
+                }).size_full()))
+            .child(status("network-frequency-span", format!("{first:.9}–{last:.9} GHz · 표본 {}–{} / {total}",
+                offset + 1, offset + samples.len())))
+            .child(div().flex().flex_wrap().gap_2()
+                .when(offset > 0, |line| line.child(
+                    control("network-page-prev", "이전 페이지", 70).track_focus(&self.previous_page)
+                        .on_click(action_with_focus(cx, move |view, project| {
+                            view.network.read(project, &view.detail, offset.saturating_sub(PAGE_SIZE));
+                            (view.network.page["offset"] == 0).then(|| view.network.next_page.clone())
+                        })),
+                ))
+                .when_some(next, |line, next| line.child(
+                    control("network-page-next", "다음 페이지", 71).track_focus(&self.next_page)
+                        .on_click(action_with_focus(cx, move |view, project| {
+                            view.network.read(project, &view.detail, next as usize);
+                            view.network.page["next_offset"].is_null().then(|| view.network.previous_page.clone())
+                        })),
+                ))
+                .when(samples.len() > 1, |line| {
+                    let count = samples.len();
+                    line.child(control("network-sample-prev", "이전 기록", 72).on_click(action(cx, move |view, _| {
+                        view.network.marker = (view.network.marker + count - 1) % count;
+                    })))
+                    .child(control("network-sample-next", "다음 기록", 73).on_click(action(cx, move |view, _| {
+                        view.network.marker = (view.network.marker + 1) % count;
+                    })))
+                }))
+            .child(self.marker_panel(sample, descriptor, mode, cx))
+    }
+
+    fn pick(&mut self, x: Pixels)
+    {
+        let samples = array(&self.page["samples"]);
+        if let (Some(bounds), Some(first), Some(last)) = (self.bounds.get(), samples.first(), samples.last())
+        {
+            let read = |sample: &Value| sample["frequency_hz"].as_f64().unwrap_or_default();
+            let fraction = (f64::from(x - bounds.left()) / f64::from(bounds.size.width)).clamp(0., 1.);
+            let frequency = read(first) + (read(last) - read(first)) * fraction;
+            self.marker = samples.iter().enumerate().min_by(|(_, a), (_, b)|
+                (read(a) - frequency).abs().total_cmp(&(read(b) - frequency).abs()))
+                .map_or(0, |(index, _)| index);
+        }
+    }
+
+    fn marker_panel(&self, sample: &Value, descriptor: &Value, mode: usize, cx: &mut Context<Workspace>) -> Div
+    {
+        let input = self.input.clone();
+        let exact = &self.exact["point"];
+        let args = [("network-marker", "선택 표본", sample), ("network-exact-marker", "정확한 주파수", exact)];
+        let rows = args.into_iter().filter(|(_, _, sample)| sample.is_object()).map(|(id, title, sample)| {
+            let frequency = sample["frequency_hz"].as_f64().unwrap_or_default() / 1e9;
+            let magnitude = metric_text(sample, mode, descriptor);
+            let complex = complex_text(&sample["real"], &sample["imag"]);
+            let [row, column] = self.channel;
+            let reference = if row == column
+            {
+                impedance(&sample["z0_ohm"][row])
+            }
+            else
+            {
+                format!("입력 {}\n출력 {}", impedance(&sample["z0_ohm"][column]), impedance(&sample["z0_ohm"][row]))
+            };
+            (id.to_owned(), vec![title.to_owned(), format!("{frequency:.9} GHz"), magnitude, complex,
+                reference, sample_state(&sample["status"]).to_owned()])
+        }).collect();
+        div().flex().flex_col().gap_2()
+            .child(table("network-marker-table", "고정 회로망 표본", &["마커", "주파수", "표시 값", "복소값", "기준 Z0", "상태"], rows))
+            .child(div().flex().items_center().gap_2()
+                .child(div().w(px(240.)).child(self.input.clone()))
+                .child(control("network-exact-find", "정확한 표본 찾기", 75).on_click(cx.listener(move |workspace, _, _, cx| {
+                    let frequency = input.read(cx).value().trim().to_owned();
+                    workspace.update_results(|view, project| view.network.find_exact(project, &view.detail, &frequency));
+                    cx.notify();
+                }))))
+            .when(self.exact["found"] == false, |panel| panel.child(status("network-exact-missing", "입력한 주파수의 기록 표본이 없습니다.".to_owned())))
+            .when_some(self.marker_error.as_ref(), |panel, error| panel.child(alert("network-marker-error", error)))
+    }
+}
+
+fn alert(id: &'static str, error: &str) -> gpui::Stateful<Div>
+{
+    let text = error.to_owned();
+    div().id(id).accessibility_id(id).role(Role::Alert).aria_label(text.clone()).child(text)
+}
+
+fn sample_state(value: &Value) -> &'static str
+{
+    match value.as_str()
+    {
+        Some("valid") => "기록",
+        Some("singular") => "특이값",
+        Some("ill_conditioned") => "조건 불량",
+        Some("nonfinite") => "유한값 없음",
+        Some("outside_validity") => "유효 범위 밖",
+        Some("unsupported") => "미지원",
+        _ => "미기록",
+    }
+}
+
+fn metric_text(sample: &Value, mode: usize, descriptor: &Value) -> String
+{
+    let unit = match mode
+    {
+        0 => "dB",
+        2 => "°",
+        3 => "ns",
+        _ => match descriptor["unit"].as_str()
+        {
+            Some("ohm") => "Ω",
+            Some("S") => "S",
+            _ => "",
+        },
+    };
+    let key = MODES[mode].1;
+    if let Some(value) = sample[key].as_f64()
+    {
+        return format!("{} {unit}", scalar(value)).trim_end().to_owned();
+    }
+    if sample["magnitude_db_state"] == "negative_infinity" && mode == 0
+    {
+        return "−∞ dB".to_owned();
+    }
+    "미정".to_owned()
+}
+
+fn complex_text(real: &Value, imaginary: &Value) -> String
+{
+    match (real.as_f64(), imaginary.as_f64())
+    {
+        (Some(real), Some(imaginary)) => format!("{real:.8e} {imaginary:+.8e}j"),
+        _ => "미기록".to_owned(),
+    }
+}
+
+fn scalar(value: f64) -> String
+{
+    let magnitude = value.abs();
+    if magnitude >= 1e7 || (0. < magnitude && magnitude < 1e-6)
+    {
+        format!("{value:.8e}")
+    }
+    else
+    {
+        format!("{value:.8}")
+    }
+}
+
+fn impedance(pair: &Value) -> String
+{
+    match (pair[0].as_f64(), pair[1].as_f64())
+    {
+        (Some(real), Some(0.)) => format!("{real} Ω"),
+        (Some(real), Some(imaginary)) => format!("{real} {imaginary:+}j Ω"),
+        _ => "미정".to_owned(),
+    }
+}
+
+struct Plot
+{
+    points: Vec<(f64, Option<f64>)>,
+    horizontal: [f64; 2],
+    vertical: [f64; 2],
+}
+
+impl Plot
+{
+    fn new(samples: &[Value], field: &str) -> Self
+    {
+        let points: Vec<_> = samples.iter().map(|sample|
+            (sample["frequency_hz"].as_f64().unwrap_or_default(), sample[field].as_f64())).collect();
+        let horizontal = [points[0].0, points[points.len() - 1].0];
+        let vertical = points.iter().filter_map(|(_, value)| *value)
+            .fold([0.0_f64, 0.0_f64], |[min, max], value| [min.min(value), max.max(value)]);
+        Self { points, horizontal, vertical }
+    }
+
+    fn paint(&self, window: &mut Window, bounds: Bounds<Pixels>, marker: usize, phase: bool)
+    {
+        let at_x = |number| at_fraction(number, self.horizontal) * bounds.size.width + bounds.left();
+        let at_y = |number| bounds.bottom() - at_fraction(number, self.vertical) * bounds.size.height;
+        for part in 0..=4
+        {
+            let y = bounds.top() + bounds.size.height * (part as f32 / 4.);
+            stroke(window, [point(bounds.left(), y), point(bounds.right(), y)].into_iter(), px(1.), rgb(0xdbe4ee).into());
+        }
+        for adjacent in self.points.windows(2)
+        {
+            if let [(first, Some(a)), (second, Some(b))] = adjacent
+                && (!phase || (a - b).abs() <= 180.)
+            {
+                stroke(window, [point(at_x(*first), at_y(*a)), point(at_x(*second), at_y(*b))].into_iter(),
+                    px(2.), rgb(0x0866d8).into());
+            }
+        }
+        let (frequency, value) = self.points[marker];
+        let x = at_x(frequency);
+        stroke(window, [point(x, bounds.top()), point(x, bounds.bottom())].into_iter(), px(1.), rgb(0xb46417).into());
+        if let Some(value) = value
+        {
+            let center = point(x, at_y(value));
+            window.paint_quad(fill(Bounds::new(center - point(px(3.), px(3.)), size(px(6.), px(6.))), rgb(0x125ca5)));
+        }
+    }
+}
+
+fn at_fraction(value: f64, range: [f64; 2]) -> f32
+{
+    let [low, high] = range;
+    if high == low
+    {
+        return 0.5;
+    }
+    let width = high - low;
+    if width.is_finite()
+    {
+        ((value - low) / width) as f32
+    }
+    else
+    {
+        ((value * 0.5 - low * 0.5) / (high * 0.5 - low * 0.5)) as f32
+    }
+}
+
+fn chart_frame(bounds: Bounds<Pixels>) -> Bounds<Pixels>
+{
+    Bounds::new(bounds.origin + point(px(12.), px(12.)), size(
+        (bounds.size.width - px(24.)).max(px(1.)), (bounds.size.height - px(24.)).max(px(1.))))
+}

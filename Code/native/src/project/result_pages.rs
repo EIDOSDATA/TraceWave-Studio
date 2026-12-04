@@ -18,7 +18,7 @@ struct ResultSource
     assessments: Vec<Value>,
 }
 
-pub(crate) enum PinnedResultQuery<'a>
+pub enum PinnedResultQuery<'a>
 {
     Page {channel: [usize; 2], offset: usize, limit: usize},
     Marker {channel: [usize; 2], frequency_hz: f64},
@@ -159,7 +159,7 @@ impl Project
     }
 
     /// @brief 고정한 원시 복소 행렬에서 페이지, 정확 주파수 또는 Smith 표시를 읽는다.
-    pub(crate) fn read_pinned_result(&self, source: &Value, pin: &Value, query: PinnedResultQuery<'_>) -> Result<Value>
+    pub fn read_pinned_result(&self, source: &Value, pin: &Value, query: PinnedResultQuery<'_>) -> Result<Value>
     {
         let result = self.pinned_source(source, pin)?;
         let table = NetworkPage::decode(&result.dataset)?;
