@@ -17,20 +17,30 @@ impl Project
 
     pub(crate) fn frozen_snapshot(&self, id: Uuid, content_hash: &str) -> Result<Value>
     {
-        let mut snapshot = match self.snapshots().find(|snapshot| snapshot["snapshot_id"] == json!(id))
-        {
-            Some(snapshot) => snapshot.clone(),
-            None => original_snapshot(&self.root, id)?.ok_or(Error::Integrity("등록된 불변 스냅샷이 없습니다."))?,
-        };
+        let snapshot = self.registered_snapshot(id)?.ok_or(Error::Integrity("등록된 불변 스냅샷이 없습니다."))?;
         if snapshot["content_hash"] != content_hash
         {
             return Err(Error::Integrity("요청한 스냅샷의 내용 해시가 다릅니다."));
         }
+        Ok(snapshot)
+    }
+
+    pub(super) fn registered_snapshot(&self, id: Uuid) -> Result<Option<Value>>
+    {
+        let snapshot = match self.snapshots().find(|snapshot| snapshot["snapshot_id"] == json!(id))
+        {
+            Some(snapshot) => Some(snapshot.clone()),
+            None => original_snapshot(&self.root, id)?,
+        };
+        let Some(mut snapshot) = snapshot else
+        {
+            return Ok(None);
+        };
         if let Some(relative) = snapshot["artifact"]["uri"].as_str().filter(|uri| !uri.starts_with("projects/"))
         {
             snapshot["artifact"]["uri"] = json!(format!("{}/{relative}", self.api_path()?));
         }
-        Ok(snapshot)
+        Ok(Some(snapshot))
     }
 
     pub(crate) fn has_cad_work(&self) -> bool

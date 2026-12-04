@@ -44,6 +44,7 @@ const ARCHIVE_METHODS: &[&str] = &[
 ];
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples"];
+const RESULT_READS: &[&str] = &["result.describe", "result.page"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -366,7 +367,7 @@ impl Session
         {
             return domain_result(id, self.latest_cad(params));
         }
-        if SOLVER_READS.contains(&method)
+        if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method)
         {
             return domain_result(id, self.solver_view(method, params));
         }
@@ -719,6 +720,27 @@ impl Session
         {
             "solver.latest" if empty(data) => Ok(self.project().solver_latest()),
             "solver.samples" if fields(data, &["artifact_id"]) => self.project().solver_samples(identity(&data["artifact_id"])?),
+            "result.describe" if fields(data, &["source"]) =>
+            {
+                result_source_input(&data["source"])?;
+                self.project().describe_result(&data["source"])
+            }
+            "result.page" if fields(data, &["source", "pin", "row", "column", "offset", "limit"]) =>
+            {
+                result_source_input(&data["source"])?;
+                let pin = &data["pin"];
+                if !fields(pin, &["identity_hash", "dataset_sha256"])
+                    || !["identity_hash", "dataset_sha256"].iter().all(|key| pin[*key].as_str().is_some_and(valid_digest))
+                {
+                    return Err(Error::Schema("결과 페이지에는 조회에서 발급한 두 개의 SHA-256이 필요합니다."));
+                }
+                let number = |field: &str| data[field].as_u64().and_then(|value| usize::try_from(value).ok());
+                let row = number("row").ok_or(Error::Schema("복소 행렬의 행은 0 이상의 정수여야 합니다."))?;
+                let column = number("column").ok_or(Error::Schema("복소 행렬의 열은 0 이상의 정수여야 합니다."))?;
+                let offset = number("offset").ok_or(Error::Schema("시작 표본은 0 이상의 정수여야 합니다."))?;
+                let limit = number("limit").ok_or(Error::Resource("복소 표본 한 페이지에 1~201개를 지정하십시오."))?;
+                self.project().result_page(&data["source"], pin, [row, column], offset, limit)
+            }
             "result.open" if keys_allowed(data, &["artifact_id", "selection"]) =>
             {
                 let selection = data.get("selection").map_or(Ok("all"), |value| {
@@ -928,7 +950,8 @@ impl Session
 fn method_requires_project(method: &str) -> bool
 {
     matches!(method, "job.status" | "cad.latest") || is_project_mutation(method)
-        || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method) || SOLVER_READS.contains(&method)
+        || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
+        || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method)
 }
 
 fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>
@@ -1092,7 +1115,7 @@ fn project_methods() -> Map<String, Value>
         methods.insert(name.to_owned(), json!({"status":"implemented","extension_profile":"rfad.solver-view/0.1"}));
     }
     for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
-        (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE)]
+        (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (RESULT_READS, "rfad.result-workspace/0.1")]
     {
         for name in names
         {
@@ -1238,6 +1261,29 @@ fn solver_reference<'a>(reference: &'a Value, identity_field: &str) -> crate::Re
     let digest = reference["content_hash"].as_str().filter(|digest| valid_digest(digest))
         .ok_or(Error::Integrity("해석 참조의 정규 SHA-256이 필요합니다."))?;
     Ok((id, digest))
+}
+
+fn result_source_input(source: &Value) -> crate::Result<()>
+{
+    match source["kind"].as_str()
+    {
+        Some("solver") if fields(source, &["kind", "artifact_id"]) =>
+        {
+            identity(&source["artifact_id"])?;
+        }
+        Some("network") if fields(source, &["kind", "dataset_id", "revision_id", "snapshot_id"]) =>
+        {
+            identity(&source["dataset_id"])?;
+            identity(&source["revision_id"])?;
+            if !source["snapshot_id"].is_null()
+            {
+                identity(&source["snapshot_id"])?;
+            }
+        }
+        Some("solver" | "network") | None => return Err(Error::Schema("종류에 맞는 명시적 결과 선택이 필요합니다.")),
+        _ => return Err(Error::Unsupported("지원하지 않는 공개 결과 원본 종류입니다.")),
+    }
+    Ok(())
 }
 
 fn read_frames(mut source: impl BufRead, sender: mpsc::SyncSender<io::Result<Option<Vec<u8>>>>)

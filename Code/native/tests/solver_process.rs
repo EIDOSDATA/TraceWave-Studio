@@ -368,6 +368,26 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
     assert!((first["s11_db"].as_f64().unwrap() - 20.0 * r.hypot(i).log10()).abs() < 1e-12);
     assert!((first["impedance_real_ohm"].as_f64().unwrap() - 50.0 * (1.0 - r * r - i * i)
         / ((1.0 - r) * (1.0 - r) + i * i)).abs() < 1e-12);
+    let source = json!({"kind":"solver","artifact_id":run});
+    let described = tool(&mut client, "result.describe", envelope(context.clone(), json!({"source":source})));
+    assert_eq!(described["source_document_role"], "calculation_snapshot");
+    assert_eq!(described["source_revision"]["id"], document["revision_id"]);
+    assert_eq!(described["pin"]["dataset_sha256"], tracewave_core::canonical_hash(&network).unwrap());
+    let page_request = envelope(context.clone(), json!({"source":source,"pin":described["pin"],"row":1,"column":0,"offset":4,"limit":3}));
+    let page = tool(&mut client, "result.page", page_request.clone());
+    assert_eq!(page["page"]["next_offset"], 7);
+    assert_eq!(page["page"]["total"], 31);
+    for (index, sample) in page["page"]["samples"].as_array().unwrap().iter().enumerate()
+    {
+        let index = index + 4;
+        assert_eq!(sample["index"], index);
+        assert_eq!(sample["frequency_hz"], network["frequency_hz"][index]);
+        assert_eq!(sample["real"], network["values_ri"][index][1][0][0]);
+        assert_eq!(sample["imag"], network["values_ri"][index][1][0][1]);
+        assert_eq!(sample["group_delay_ns_state"], "finite");
+        assert_eq!(sample["sigma_max_state"], "quality_basis_unknown");
+        assert_eq!(sample["vswr_state"], "not_applicable");
+    }
     for (index, reference) in xml.iter().enumerate()
     {
         assert_eq!(fs::read(folder.join(format!("excitation-{}/pcb.xml", index + 1))).unwrap(), *reference);
@@ -406,6 +426,7 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
     assert!(edited["result"]["new_revision"].is_string(), "{edited}");
     assert_ne!(edited["result"]["new_revision"], chart["snapshot"]["revision_id"]);
     assert_eq!(client.call(rpc("solver.samples", samples_request))["result"], chart);
+    assert_eq!(client.call(rpc("result.page", page_request))["result"], page);
     let latest = client.call(rpc("solver.latest", envelope(context.clone(), json!({}))));
     assert_eq!(latest["result"]["result"]["artifact_id"], json!(run));
     let missing = client.call(rpc("result.open", envelope(context.clone(), json!({"artifact_id":Uuid::new_v4()}))));

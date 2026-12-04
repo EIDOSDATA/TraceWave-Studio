@@ -104,9 +104,7 @@ impl Project
         let job = self.completed_solver_job(id)?;
         let operation = job.events.last().and_then(|event| event.get("operation_result"))
             .ok_or(Error::Integrity("완료한 해석의 게시 응답이 없습니다."))?;
-        self.read_solver_manifest(job)?;
-        self.read_solver_output(id, &operation["normalized_result"])?;
-        let network = self.openems_network(id)?;
+        let network = self.verified_solver_dataset(job, operation)?;
         let frequencies = network["frequency_hz"].as_array().ok_or(Error::Integrity("해석 결과의 주파수 축이 없습니다."))?;
         let ports = network["port_ids"].as_array().ok_or(Error::Integrity("해석 결과의 포트 축이 없습니다."))?;
         let metadata = json!({"schema":"rfad.openems-result-view/0.1","profile":NATIVE_PCB_PROFILE,
@@ -130,6 +128,13 @@ impl Project
         let manifest = job.artifacts.iter().find(|artifact| artifact["role"] == "raw_manifest")
             .ok_or(Error::Integrity("완료한 해석의 원시 매니페스트가 없습니다."))?;
         self.read_solver_output(job.run_id, manifest)
+    }
+
+    pub(super) fn verified_solver_dataset(&self, job: &Job, operation: &Value) -> Result<Value>
+    {
+        self.read_solver_manifest(job)?;
+        self.read_solver_output(job.run_id, &operation["normalized_result"])?;
+        self.openems_network(job.run_id)
     }
 
     fn read_solver_output(&self, run: Uuid, artifact: &Value) -> Result<Vec<u8>>

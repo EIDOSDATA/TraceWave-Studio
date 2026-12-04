@@ -22,6 +22,8 @@ use uuid::Uuid;
 mod cad_jobs;
 mod solver_jobs;
 mod solver_view;
+mod result_pages;
+mod network_page;
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
 const STATE_FILE: &str = "state.json";
