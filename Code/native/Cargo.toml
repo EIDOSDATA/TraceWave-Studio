@@ -11,6 +11,7 @@ hdf5-pure = { version = "0.47", default-features = false, features = ["std"] }
 num-rational = "0.4"
 num-traits = "0.2"
 rusqlite = { version = "0.37", features = ["bundled", "hooks"] }
+rustfft = { version = "=6.4.1", default-features = false }
 ryu = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

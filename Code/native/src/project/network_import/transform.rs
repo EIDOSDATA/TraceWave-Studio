@@ -2,6 +2,7 @@
 
 mod shift;
 mod fixture;
+mod time_gate;
 
 use super::*;
 use crate::project::network_math::{CONDITION_LIMIT, RESIDUAL_LIMIT, Complex, real_references, require_basis};
@@ -18,6 +19,7 @@ enum Operation
     Matrix(Conversion),
     ShiftPlane,
     DeembedFixtures,
+    TimeGate,
 }
 
 impl Operation
@@ -56,6 +58,7 @@ impl Operation
                 }
                 Ok(Self::DeembedFixtures)
             }
+            Some("time_gate") => Ok(Self::TimeGate),
             _ => Err(unsupported()),
         }
     }
@@ -112,6 +115,7 @@ impl Project
                 (data,diagnostics,engine)
             }
             Operation::ShiftPlane => shift::run(&source,options)?,
+            Operation::TimeGate => time_gate::run(&source,options)?,
             Operation::DeembedFixtures =>
             {
                 let resolved = fixture::resolve(self,&library,&input["id"],options)?;
@@ -127,11 +131,13 @@ impl Project
                 "network_import/transform/shift.rs":sha256(include_bytes!("transform/shift.rs")),
                 "network_import/transform/shift/forms.rs":sha256(include_bytes!("transform/shift/forms.rs")),
                 "network_import/transform/fixture.rs":sha256(include_bytes!("transform/fixture.rs")),
+                "network_import/transform/time_gate.rs":sha256(include_bytes!("transform/time_gate.rs")),
                 "network_import/quantity.rs":sha256(include_bytes!("quantity.rs")),
                 "network_math.rs":sha256(include_bytes!("../network_math.rs")),
                 "network_math/matrix.rs":sha256(include_bytes!("../network_math/matrix.rs")),
                 "network_math/matrix/fixtures.rs":sha256(include_bytes!("../network_math/matrix/fixtures.rs")),
-                "network_page.rs":sha256(include_bytes!("../network_page.rs"))}});
+                "network_page.rs":sha256(include_bytes!("../network_page.rs")),
+                "Cargo.lock":sha256(include_bytes!("../../../Cargo.lock"))}});
         let path = self.api_path()?;
         let source_bytes = canonical_bytes(&manifest)?;
         let source_path = format!("{path}/host-calculation-sources/{}.json", sha256(&source_bytes));
