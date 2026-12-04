@@ -16,6 +16,19 @@ pub(super) fn path(value: &Value) -> Result<Vec<u8>>
         .ok_or(Error::Schema("STEP 말단 경로 번호는 1~32여야 합니다."))).collect()
 }
 
+/// @brief 입력 폼의 점으로 구분한 STEP 경로를 원본 인덱스로 변환한다.
+pub(super) fn parse_path(text: &str) -> Result<Vec<u8>>
+{
+    let parsed = text.split('.').map(|node| {
+        if !(1..=2).contains(&node.len()) || !node.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(Error::Schema("STEP 말단 경로는 점으로 구분한 번호여야 합니다."));
+        }
+        node.parse::<u8>().map_err(|_| Error::Schema("STEP 말단 경로 번호를 읽을 수 없습니다."))
+    }).collect::<Result<Vec<_>>>()?;
+    path(&json!(parsed))
+}
+
 fn vector(row: &Value, limit: f64) -> Result<[f64; 3]>
 {
     let row = row.as_array().filter(|items| items.len() == 3)
@@ -87,13 +100,7 @@ pub(super) fn parse_offsets(text: &str) -> Result<Value>
         let start = if board_target {2} else {1};
         let scalars = columns.get(start..).filter(|tail| matches!(tail.len(), 3 | 6))
             .ok_or(Error::Schema("말단 경로 뒤에 위치 및 선택 회전의 X Y Z 성분을 입력하십시오."))?;
-        let path_value = columns[0].split('.').map(|node| {
-            if !(1..=2).contains(&node.len()) || !node.bytes().all(|byte| byte.is_ascii_digit())
-            {
-                return Err(Error::Schema("STEP 말단 경로는 점으로 구분한 번호여야 합니다."));
-            }
-            node.parse::<u8>().map_err(|_| Error::Schema("STEP 말단 경로 번호를 읽을 수 없습니다."))
-        }).collect::<Result<Vec<_>>>()?;
+        let path_value = parse_path(columns[0])?;
         let values = scalars.iter().map(|text| text.parse::<f64>().ok().filter(|value| value.is_finite())
             .ok_or(Error::Unit("STEP 말단 배치에는 유한한 숫자가 필요합니다."))).collect::<Result<Vec<_>>>()?;
         let mut row = json!({"path":path_value});
@@ -119,13 +126,17 @@ pub(super) fn check_inspection(offsets: &Value, inspection: &Value) -> Result<()
 {
     let instances = inspection["assembly_instances"].as_array()
         .ok_or(Error::Integrity("STEP 미리보기의 원본 조립 노드를 찾을 수 없습니다."))?;
-    if offsets.as_array().into_iter().flatten().any(|offset| {
-        !instances.iter().any(|item| item["assembly"] == false && item["path"] == offset["path"])
-    })
+    if offsets.as_array().into_iter().flatten().any(|offset| !is_leaf(instances, &offset["path"]))
     {
         return Err(Error::Conflict("검토한 외부 STEP에서 지정한 말단 부품 경로를 찾을 수 없습니다."));
     }
     Ok(())
+}
+
+/// @brief 원본 인스턴스 목록에서 고체 말단 경로를 확인한다.
+pub(super) fn is_leaf(instances: &[Value], path: &Value) -> bool
+{
+    instances.iter().any(|item| item["assembly"] == false && item["path"] == *path)
 }
 
 #[cfg(test)]

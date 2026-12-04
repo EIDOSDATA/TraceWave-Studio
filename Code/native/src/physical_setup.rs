@@ -434,9 +434,7 @@ pub(crate) fn prepare(document: &Value, input: &Value, cad: StepAdmission) -> Re
                     "name" => value.clone(),
                     "openings" => changed_openings(document, &updated[key], entered, reason)?,
                     "instance_offsets" => placement::parse_offsets(entered)?,
-                    "instance_replacements" if !entered.trim().is_empty() =>
-                        return Err(Error::Unsupported("STEP 말단 교체의 편집은 아직 사용할 수 없습니다.")),
-                    "instance_replacements" => Value::Null,
+                    "instance_replacements" => replacements::parse_replacements(entered, &setup)?,
                     key =>
                     {
                         let original = updated.get(key).cloned().unwrap_or_else(|| missing(key));
@@ -449,7 +447,7 @@ pub(crate) fn prepare(document: &Value, input: &Value, cad: StepAdmission) -> Re
                 }
             }
         }
-        apply_part_source(section, &previous, changes, &mut updated, !input["step_token"].is_null(), &cad)?;
+        apply_part_source(section, &setup, &previous, changes, &mut updated, !input["step_token"].is_null(), &cad)?;
         if section == Section::Surface
         {
             conditional_quantity(&mut updated, changes, "supply_thickness", "bondply", previous["kind"] != "bondply")?;
@@ -506,7 +504,7 @@ fn conditional_quantity(row: &mut Value, changes: &Map<String, Value>, key: &str
     Ok(())
 }
 
-fn apply_part_source(section: Section, previous: &Value, changes: &Map<String, Value>, row: &mut Value,
+fn apply_part_source(section: Section, setup: &Value, previous: &Value, changes: &Map<String, Value>, row: &mut Value,
     token_used: bool, cad: &StepAdmission) -> Result<()>
 {
     if token_used && (section != Section::Part || row["kind"] != "step")
@@ -535,16 +533,18 @@ fn apply_part_source(section: Section, previous: &Value, changes: &Map<String, V
         {
             return Err(Error::Schema("외부 STEP 원본을 먼저 미리 보십시오."));
         }
-        if row.get("instance_offsets").is_some() && (token_used || row["instance_offsets"] != previous["instance_offsets"])
+        if ["instance_offsets", "instance_replacements"].into_iter().any(|key| {
+            row.get(key).is_some() && (token_used || row[key] != previous[key])
+        })
         {
-            check_step_paths(row, cad)?;
+            check_step_instances(setup, row, cad)?;
         }
     }
     else
     {
-        if changes.contains_key("instance_offsets") && row.get("instance_offsets").is_some()
+        if ["instance_offsets", "instance_replacements"].into_iter().any(|key| changes.contains_key(key) && row.get(key).is_some())
         {
-            return Err(Error::Schema("말단 배치는 외부 STEP 조립에서만 편집할 수 있습니다."));
+            return Err(Error::Schema("말단 배치와 교체는 외부 STEP 조립에서만 편집할 수 있습니다."));
         }
         row["step"] = Value::Null;
         let fields = row.as_object_mut().expect("외부 물체의 구성은 객체입니다.");
@@ -554,10 +554,20 @@ fn apply_part_source(section: Section, previous: &Value, changes: &Map<String, V
     conditional_quantity(row, changes, "case_thickness", "dielectric_case", true)
 }
 
-fn check_step_paths(row: &Value, cad: &StepAdmission) -> Result<()>
+fn inspect_saved_source(source: &Value, cad: &StepAdmission) -> Result<Value>
 {
     use crate::cadrun::{cad_worker_digest, inspect_step, saved_step_bytes};
 
+    let worker = cad.worker.as_deref().ok_or(Error::Unsupported("STEP 말단 원본을 읽을 OCCT 작업자가 필요합니다."))?;
+    if cad.busy
+    {
+        return Err(Error::Resource("다른 CAD 작업이 끝난 뒤 STEP 말단을 편집하십시오."));
+    }
+    inspect_step(worker, &saved_step_bytes(source)?, &cad_worker_digest(worker)?)
+}
+
+fn check_step_instances(setup: &Value, row: &Value, cad: &StepAdmission) -> Result<()>
+{
     let reopened;
     let inspection = if let Some(review) = &cad.reviewed
     {
@@ -565,16 +575,19 @@ fn check_step_paths(row: &Value, cad: &StepAdmission) -> Result<()>
     }
     else
     {
-        let worker = cad.worker.as_deref().ok_or(Error::Unsupported("STEP 말단 원본을 읽을 OCCT 작업자가 필요합니다."))?;
-        if cad.busy
-        {
-            return Err(Error::Resource("다른 CAD 작업이 끝난 뒤 STEP 말단을 편집하십시오."));
-        }
-        reopened = inspect_step(worker, &saved_step_bytes(&row["step"])?, &cad_worker_digest(worker)?)?;
+        reopened = inspect_saved_source(&row["step"], cad)?;
         &reopened
     };
-    placement::check_offsets(&row["instance_offsets"])?;
-    placement::check_inspection(&row["instance_offsets"], inspection)
+    if let Some(offsets) = row.get("instance_offsets")
+    {
+        placement::check_offsets(offsets)?;
+        placement::check_inspection(offsets, inspection)?;
+    }
+    if row.get("instance_replacements").is_some()
+    {
+        replacements::check_inspections(setup, row, inspection, |source| inspect_saved_source(source, cad))?;
+    }
+    Ok(())
 }
 
 fn replace(setup: &mut Value, section: Section, id: Option<Uuid>, record: Value) -> Result<()>
