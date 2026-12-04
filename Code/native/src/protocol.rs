@@ -37,7 +37,7 @@ const FILE_METHODS: &[(&str, &str)] = &[
     ("project.save", "API-004"),
     ("snapshot.create", "API-005"),
 ];
-const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.search", "catalog.get"];
+const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.search", "catalog.get", "catalog.stackup_draft"];
 const PCB_SELECTION_METHODS: &[&str] = &["pcb.selection.context", "pcb.selection.get", "pcb.selection.preview"];
 const ARCHIVE_BUILD: &str = "archive.export.build";
 const ARCHIVE_METHODS: &[&str] = &[
@@ -825,6 +825,7 @@ impl Session
             "catalog.status" if empty(&params["input"]) => Ok(self.catalog.status()),
             "catalog.search" => self.catalog.search(params["input"].clone()),
             "catalog.get" => self.catalog.get(params["input"].clone()),
+            "catalog.stackup_draft" => self.catalog.stackup_draft(&params["input"]),
             _ => Err(Error::Schema("카탈로그 상태 조회에는 빈 입력이 필요합니다.")),
         }
     }

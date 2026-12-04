@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod selection;
+mod stackup;
 pub(crate) use selection::SelectionReader;
+pub(crate) use stackup::observation_source;
 
 const SCHEMA: &str = "rfad.catalog/0.1";
 const IMPORT: &str = "rfad.catalog.import/1";

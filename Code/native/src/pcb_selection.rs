@@ -1,7 +1,6 @@
 //! @brief 저장된 PCB 채택 시점의 출처와 이후 편집의 차이를 조회한다.
 
 use crate::canonical::sha256;
-use crate::inspection::length_mm;
 use crate::{Error, Project, Result, canonical_bytes};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -131,6 +130,17 @@ fn layer_view(document: &Value, layer: &Value) -> Result<Value>
         "material_id":layer["material_id"],"thickness_mm":length_mm(document, &layer["thickness"])?,
         "z_min_mm":length_mm(document, &layer["z_min"])?,
         "parameter_bound":bound}))
+}
+
+/// @brief PCB 선택 표시에는 원문 단위의 SI 배율로 되돌린 수치를 사용한다.
+fn length_mm(document: &Value, value: &Value) -> Result<Option<f64>>
+{
+    let display = placement::scalar(document, value, "length")?.map(|si| si / 0.001);
+    if display.is_some_and(|value| value.abs() > 1e9)
+    {
+        return Err(Error::Schema("기판 설정의 mm 표시 범위를 넘는 치수입니다."));
+    }
+    Ok(display)
 }
 
 fn port_view(document: &Value, port: &Value) -> Result<Value>

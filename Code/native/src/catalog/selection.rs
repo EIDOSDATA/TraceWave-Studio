@@ -8,8 +8,17 @@ pub(crate) struct SelectionReader
 {
     database: Connection,
     metadata: Value,
-    rows: BTreeMap<(bool, String), (Value, String)>,
+    rows: BTreeMap<(bool, String), ObservationRow>,
     evidence: Vec<Value>,
+}
+
+#[derive(Clone)]
+pub(super) struct ObservationRow
+{
+    pub raw: Value,
+    pub digest: String,
+    pub publisher: String,
+    text: String,
 }
 
 impl Catalog
@@ -45,14 +54,21 @@ impl SelectionReader
     /// @brief 선택한 관측의 출처까지 확인한 뒤 관측과 근거 ID를 반환한다.
     pub(crate) fn observation(&mut self, id: &str) -> Result<(Value, String)>
     {
-        let (observation, evidence) = self.capture(true, id)?;
-        let source = observation["source_id"].as_str().filter(|source| !source.is_empty())
-            .ok_or(Error::Integrity("재료 관측의 출처 ID가 없습니다."))?;
-        self.capture(false, source)?;
-        Ok((observation, evidence))
+        let row = self.complete_row(true, id)?;
+        let evidence = self.capture_complete(true, id, &row)?;
+        self.observation_source(&row)?;
+        Ok((row.raw, evidence))
     }
 
-    fn capture(&mut self, observation: bool, id: &str) -> Result<(Value, String)>
+    pub(super) fn observation_source(&mut self, row: &ObservationRow) -> Result<String>
+    {
+        let id = row.raw["source_id"].as_str().filter(|source| !source.is_empty())
+            .ok_or(Error::Integrity("재료 관측의 출처 ID가 없습니다."))?;
+        let source = self.complete_row(false, id)?;
+        self.capture_complete(false, id, &source)
+    }
+
+    pub(super) fn complete_row(&mut self, observation: bool, id: &str) -> Result<ObservationRow>
     {
         check_text(id, 256, false)?;
         let key = (observation, id.to_owned());
@@ -60,16 +76,18 @@ impl SelectionReader
         {
             return Ok(row.clone());
         }
-        let (entity, id_key, query) = if observation
+        let (id_key, query) = if observation
         {
-            ("observations", "record_id", "SELECT substr(raw_json,1,4097),raw_sha256,source_id FROM observations WHERE record_id=?")
+            ("record_id", "SELECT substr(raw_json,1,4097),substr(raw_sha256,1,65),substr(source_id,1,257),substr(publisher,1,257)
+                FROM observations WHERE record_id=?")
         }
         else
         {
-            ("sources", "source_id", "SELECT substr(raw_json,1,4097),raw_sha256,NULL FROM sources WHERE source_id=?")
+            ("source_id", "SELECT substr(raw_json,1,4097),substr(raw_sha256,1,65),NULL,substr(publisher,1,257)
+                FROM sources WHERE source_id=?")
         };
-        let (raw, digest, source): (String, String, Option<String>) = self.database.query_row(query, [id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        let (raw, digest, source, publisher): (String, String, Option<String>, String) = self.database.query_row(query, [id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?,row.get(3)?))
         }).optional()?.ok_or(Error::Resource("선택한 카탈로그 관측 또는 출처가 없습니다."))?;
         if raw.len() > 8192 || raw.chars().count() > 4096
         {
@@ -84,16 +102,27 @@ impl SelectionReader
         {
             return Err(Error::Integrity("선택한 원문의 ID 또는 관측의 출처 연결이 다릅니다."));
         }
+        let row = ObservationRow {raw:value,digest,publisher,text:raw};
+        self.rows.insert(key, row.clone());
+        Ok(row)
+    }
+
+    pub(super) fn capture_complete(&mut self, observation: bool, id: &str, row: &ObservationRow) -> Result<String>
+    {
+        let entity = if observation {"observations"} else {"sources"};
         let identity = format!("evidence:{}", sha256(&canonical_bytes(&json!([
-            "evidence",self.metadata["catalog_id"],entity,id,"complete",[],digest,null,
+            "evidence",self.metadata["catalog_id"],entity,id,"complete",[],row.digest,null,
         ]))?));
+        if self.evidence.iter().any(|entry| entry["id"] == identity)
+        {
+            return Ok(identity);
+        }
         self.evidence.push(json!({"id":identity,"entity":entity,"item_id":id,"scope":"complete","pointers":[],
-            "original_sha256":digest,"snapshot_sha256":digest,"raw_json":raw,"origin":null}));
+            "original_sha256":row.digest,"snapshot_sha256":row.digest,"raw_json":row.text,"origin":null}));
         if self.evidence.len() > 256 || canonical_bytes(&json!(self.evidence))?.len() > 128 * 1024
         {
             return Err(Error::Resource("PCB 선택 근거의 전체 크기 상한을 초과했습니다."));
         }
-        self.rows.insert(key, (value.clone(), identity.clone()));
-        Ok((value, identity))
+        Ok(identity)
     }
 }

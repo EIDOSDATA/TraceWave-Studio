@@ -6,26 +6,34 @@ use super::preview::{decision, number, quantity, strict, text, uuid};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-pub(super) fn assemble(document: &Value, specification: &Value, selected: &mut MaterialSelection, selection_id: Uuid) -> Result<Vec<Value>>
+pub(super) fn assemble(document: &Value, specification: &Value, draft: Option<&Value>, selected: &mut MaterialSelection,
+    selection_id: Uuid) -> Result<Vec<Value>>
 {
     let existing = list(&document["stackup"])?;
     let mut layers = Vec::new();
     let mut keys = Vec::new();
-    let candidates = specification.get("layers");
+    let explicit = specification.get("layers");
+    let candidates = explicit.or(draft.map(|draft| &draft["layers"]));
     let mapping = specification["layer_ids"].as_object();
     let overrides = specification["thickness_overrides"].as_object();
     if let Some(candidates) = candidates
     {
-        let reason = text(&specification["layout_reason"], 1024)?;
-        let candidates = candidates.as_array().filter(|values| (1..=32).contains(&values.len()))
-            .ok_or(Error::Resource("직접 정의한 적층은 1~32개 층이어야 합니다."))?;
+        let manual_reason = explicit.map(|_| text(&specification["layout_reason"], 1024)).transpose()?;
+        let candidates = list(candidates)?;
+        if explicit.is_some() && !(1..=32).contains(&candidates.len())
+        {
+            return Err(Error::Resource("직접 정의한 적층은 1~32개 층이어야 합니다."));
+        }
         let original: BTreeMap<_, _> = existing.iter().map(|layer| Ok((uuid(&layer["id"])?, layer))).collect::<Result<_>>()?;
         let origin = specification.get("z_origin_mm").map_or(Ok(Some(0.0)), |value| number(value, false, false))?;
         let mut z = origin.map(|value| value * 0.001);
         let mut unique_ids = BTreeSet::new();
         for (order, candidate) in candidates.iter().enumerate()
         {
-            strict(candidate, &["key", "name", "role", "thickness_mm"], &[])?;
+            if explicit.is_some()
+            {
+                strict(candidate, &["key", "name", "role", "thickness_mm"], &[])?;
+            }
             let key = text(&candidate["key"], 128)?;
             let role = text(&candidate["role"], 32)?;
             if !matches!(role, "conductor" | "dielectric" | "coating" | "adhesive" | "air")
@@ -44,24 +52,28 @@ pub(super) fn assemble(document: &Value, specification: &Value, selected: &mut M
                 return Err(Error::Conflict("새 층 ID가 이미 사용됐습니다."));
             }
             let declared = number(&candidate["thickness_mm"], true, true)?;
-            let (thickness, thickness_reason, basis) = if let Some(value) = overrides.and_then(|values| values.get(key))
+            let evidence = candidate["thickness_evidence_id"].as_str();
+            let pointer = candidate["thickness_source_pointer"].as_str();
+            let published = explicit.is_none() && candidate["status"] == "source_value";
+            let (thickness, thickness_reason, basis, status) = if let Some(value) = overrides.and_then(|values| values.get(key))
             {
                 strict(value, &["value_mm", "reason"], &[])?;
-                (number(&value["value_mm"], true, true)?, text(&value["reason"], 1024)?, "user_override")
+                (number(&value["value_mm"], true, true)?, text(&value["reason"], 1024)?, "user_override", "user_entered")
             }
             else
             {
-                (declared, reason, "user_assumption")
+                (declared, manual_reason.map_or_else(|| text(&candidate["thickness_basis"],1024), Ok)?,
+                    if published {"published"} else {"user_assumption"},if published {"source_default"} else {"user_entered"})
             };
             let thickness_si = thickness.map(|value| value * 0.001);
             if thickness_si.is_some_and(|height| height <= 0.0 || z.is_some_and(|bottom| bottom + height <= bottom))
             {
                 return Err(Error::Schema("층의 두께와 상부 위치를 SI에서 표현할 수 없습니다."));
             }
-            let thickness = quantity(thickness_si, "length", "mm", "user_entered", None);
+            let thickness = quantity(thickness_si, "length", "mm", status, evidence);
             let elevation = quantity(z, "length", "mm", "user_entered", None);
             selected.decisions.push(decision("stackup", id, "thickness", &thickness,
-                if thickness_si.is_some() {basis} else {"missing"}, thickness_reason, [None,None])?);
+                if thickness_si.is_some() {basis} else {"missing"}, thickness_reason, [evidence,pointer])?);
             selected.decisions.push(decision("stackup", id, "z_min", &elevation, if z.is_some() {"user_assumption"} else {"missing"},
                 "명시한 아래쪽 원점과 아래 층 두께의 누적 합. 미정 두께 이후 위치는 미정.", [None,None])?);
             layers.push(json!({"id":id,"name":text(&candidate["name"],256)?,"role":role,"order":order,

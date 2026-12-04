@@ -2,7 +2,7 @@
 
 use super::{COLLECTIONS, Error, PROFILE, Project, Result, Value, bounded, canonical_bytes, json, layer_view, list, replace_selection, selection_payload, sha256};
 use super::{evidence, layers, materials, placement, preflight};
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, observation_source};
 use crate::canonical::catalog_bytes;
 use crate::canonical_hash;
 use std::collections::BTreeMap;
@@ -38,10 +38,6 @@ impl Project
         let spec = &input["specification"];
         strict(spec, &["source", "materials"], &["layers", "layout_reason", "thickness_overrides", "material_assignments",
             "layer_ids", "material_ids", "z_origin_mm", "notes", "port_updates", "catalog_id"])?;
-        if !spec["source"].is_null()
-        {
-            return Err(Error::Unsupported("현재 미리보기에는 명시적 적층과 선택된 재료 관측을 지정하십시오."));
-        }
         if !list(&document["connections"])?.is_empty() || list(&document["targets"])?.iter().any(|item| item.get("constraints").is_some())
             || document["extensions"].get("rfad.physical_setup").is_some() || document.get("pcb").is_some()
             || (!document["board"].is_null() && document["board"]["outline"]["kind"] != "rectangle")
@@ -67,11 +63,40 @@ impl Project
         {
             notes.push(text(&spec["layout_reason"], 1024)?);
         }
-        let catalog_id = spec.get("catalog_id").map(|id| text(id, 256)).transpose()?;
+        let explicit_catalog = spec.get("catalog_id").map(|id| text(id, 256)).transpose()?;
+        let source = if spec["source"].is_null() {None} else {Some(observation_source(&spec["source"])?)};
+        if source.zip(explicit_catalog).is_some_and(|((source, _), explicit)| source != explicit)
+        {
+            return Err(Error::Conflict("적층과 재료는 같은 카탈로그 개정에서 선택해야 합니다."));
+        }
+        let catalog_id = source.map(|(catalog, _)| catalog).or(explicit_catalog);
         let mut reader = catalog_id.map(|id| catalog.selection_reader(id)).transpose()?;
+        let draft = match (&mut reader, source)
+        {
+            (Some(reader), Some((_, record))) => Some(reader.observation_draft(record)?),
+            _ => None,
+        };
         let mut selected = materials::build_materials(&document, spec, selection_id, reader.as_mut())?;
-        let layers = layers::assemble(&document, spec, &mut selected, selection_id)?;
+        let layers = layers::assemble(&document, spec, draft.as_ref(), &mut selected, selection_id)?;
         let (ports, updated_ports) = placement::update_ports(&document, spec.get("port_updates"), &mut selected.decisions)?;
+        if let Some(draft) = &draft
+        {
+            for issue in list(&draft["issues"])?
+            {
+                let mut issue = issue.clone();
+                if spec.get("layers").is_some() && issue["severity"] == "blocker"
+                {
+                    issue["severity"] = json!("warning");
+                    issue["resolution"] = json!("explicit_user_layout");
+                }
+                selected.issues.push(issue);
+            }
+            if layers.is_empty()
+            {
+                selected.issues.push(json!({"code":"layer_layout_required","severity":"blocker",
+                    "message":"자동 변환할 전체 층 구성이 없습니다. layers와 layout_reason을 명시하십시오."}));
+            }
+        }
         let mut candidate = document.clone();
         candidate["schema_version"] = json!("rfad.project/0.6");
         candidate["stackup"] = json!(layers);
@@ -112,7 +137,7 @@ impl Project
         let total = total_thickness_mm(&layers);
         let preview = bounded(json!({"profile":PROFILE,"project_id":self.id(),"expected_revision":revision,"selection_id":selection_id,
             "preview_hash":preview_hash,"can_apply":!selected.issues.iter().any(|issue| issue["severity"]=="blocker"),"readiness":"not_assessed",
-            "candidate":editable,"candidate_layers":layer_rows,"changes":changes(&document,&candidate,&moved)?,"source_draft":null,
+            "candidate":editable,"candidate_layers":layer_rows,"changes":changes(&document,&candidate,&moved)?,"source_draft":draft,
             "catalog":selected_catalog,"decisions":selected.decisions,"evidence_ids":sources.iter().map(|row| &row["id"]).collect::<Vec<_>>(),
             "retained_selections":retained,"issues":selected.issues,"input_checks":input_checks,
             "size":{"document_bytes":size,"document_limit_bytes":MAX_DOCUMENT},"modeled_total_thickness_mm":total}))?;
