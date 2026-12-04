@@ -8,7 +8,9 @@ use std::f64::consts::{PI, TAU};
 use uuid::Uuid;
 
 mod compare;
+mod export;
 pub use compare::{ComparisonPoint, ComplexComparison};
+pub(super) use export::NETWORK_EXPORT_LIMIT;
 
 type Pair = [f64; 2];
 type Matrix<T> = Vec<Vec<T>>;

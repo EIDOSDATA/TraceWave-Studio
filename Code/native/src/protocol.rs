@@ -52,7 +52,7 @@ const ARCHIVE_METHODS: &[&str] = &[
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
-    "result.conditions", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
+    "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
 
@@ -929,6 +929,13 @@ impl Session
                 result_source_input(&data["source"])?;
                 self.project().describe_result(&data["source"])
             }
+            "result.export" if fields(data, &["source", "pin", "format"]) =>
+            {
+                result_source_input(&data["source"])?;
+                result_pin_input(&data["pin"])?;
+                let format = data["format"].as_str().ok_or(Error::Unsupported("지원하지 않는 결과 내보내기 형식입니다."))?;
+                self.project().export_pinned_result(&data["source"], &data["pin"], format)
+            }
             "result.metrics" if fields(data, &["source", "pin"]) =>
             {
                 result_source_input(&data["source"])?;
@@ -1193,7 +1200,13 @@ impl Session
             }
             _ => return fault(id, -32601, "Method not found", None),
         };
-        success(id, result)
+        let response = success(id.clone(), result);
+        if method == "tools/call" && params["name"] == "result.export"
+            && serde_json::to_vec(&response).is_ok_and(|raw| raw.len() > MAX_FRAME)
+        {
+            return fault(id, -32603, "MCP response exceeds bounded transport limit", None);
+        }
+        response
     }
 }
 

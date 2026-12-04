@@ -5,6 +5,8 @@ use super::network_page::{ComplexComparison, NetworkPage};
 use super::result_conditions::{ComparisonSource, condition_differences};
 use super::result_radiation::{Options as RadiationOptions, PinnedRadiation};
 
+mod export;
+
 struct ResultSource
 {
     document: Value,
@@ -12,6 +14,7 @@ struct ResultSource
     record: Value,
     artifact: Value,
     label: Value,
+    snapshot: Value,
     document_role: &'static str,
     computation: Value,
     completion_time: Value,
@@ -80,7 +83,7 @@ impl Project
                 "reason":"봉인된 표본입니다. 물리 정확도와 격자 독립 수렴은 별도 검증이 필요합니다."},
             "available_views":{"network":true,"smith":table.is_s(),"metrics":metrics_available,"radiation":metrics_available,"field":field_available},
             "radiation_targets":if metrics_available {super::result_radiation::targets(&result.document)} else {vec![]},
-            "available_exports":[],"source_refs":result.dataset["source_refs"],
+            "available_exports":export::available_formats(&result, &table),"source_refs":result.dataset["source_refs"],
             "view_reasons":{"physics":"계산 또는 가져온 자료의 표시이며 독립 물리 검증은 별도입니다."},
             "historical_assessments":result.assessments,"calculated_ordinal":calculated_ordinal,"selection_values":[],
         }))
@@ -256,6 +259,7 @@ impl Project
             let dataset = self.verified_solver_dataset(job, operation)?;
             let document = self.frozen_source(&operation["snapshot"])?;
             return Ok(ResultSource {document, dataset, record:operation.clone(), artifact:operation["normalized_result"].clone(),
+                snapshot:operation["snapshot"].clone(),
                 label:json!(format!("openEMS {id}")),document_role:"calculation_snapshot",computation:json!("completed"),
                 completion_time:event["timestamp"].clone(),assessments:Vec::new()});
         }
@@ -265,18 +269,18 @@ impl Project
             return Err(Error::MissingArtifact("보존된 결과 개정을 찾을 수 없습니다."));
         }
         let snapshot: Option<Uuid> = serde_json::from_value(source["snapshot_id"].clone())?;
-        let document = if let Some(id) = snapshot
+        let (document, snapshot) = if let Some(id) = snapshot
         {
             let stored = self.registered_snapshot(id)?.ok_or(Error::MissingArtifact("보존된 결과 스냅샷을 찾을 수 없습니다."))?;
             if stored["revision_id"] != json!(revision)
             {
                 return Err(Error::Conflict("선택한 스냅샷의 개정이 결과 원본과 다릅니다."));
             }
-            self.frozen_source(&stored)?
+            (self.frozen_source(&stored)?, stored)
         }
         else
         {
-            self.read_revision(revision)?
+            (self.read_revision(revision)?, Value::Null)
         };
         let library = &document["extensions"]["rfad.network-library"];
         let entry = library["datasets"].as_array().and_then(|items| items.iter().find(|entry| entry["id"] == source["dataset_id"]))
@@ -299,7 +303,7 @@ impl Project
             .filter(|assessment| assessment["dataset_id"] == entry["id"]).cloned().collect();
         Ok(ResultSource {label:entry["name"].clone(),document_role:"library_anchor",computation:entry["kind"].clone(),
             artifact:entry["dataset"].clone(),record:json!({"entry":entry,"revision_hash":canonical_hash(&document)?}),
-            document,dataset,completion_time:Value::Null,assessments})
+            document,dataset,snapshot,completion_time:Value::Null,assessments})
     }
 }
 

@@ -319,7 +319,7 @@ impl Project
             json!({"uri":artifact["uri"],"bytes":artifact["bytes"],"sha256":artifact["sha256"]})))
     }
 
-    fn read_solver_output(&self, run: Uuid, artifact: &Value) -> Result<Vec<u8>>
+    pub(super) fn read_solver_output(&self, run: Uuid, artifact: &Value) -> Result<Vec<u8>>
     {
         let uri = artifact["uri"].as_str().ok_or(Error::Integrity("봉인한 해석 결과의 경로가 없습니다."))?;
         crate::archive::validate_path(uri)?;
