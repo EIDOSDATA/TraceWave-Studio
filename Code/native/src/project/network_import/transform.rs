@@ -1,6 +1,7 @@
 //! @brief 고정 복소 자료의 행렬 변환과 기준면 이동을 별도 개정 후보로 준비한다.
 
 mod shift;
+mod fixture;
 
 use super::*;
 use crate::project::network_math::{CONDITION_LIMIT, RESIDUAL_LIMIT, Complex, real_references, require_basis};
@@ -16,6 +17,7 @@ enum Operation
 {
     Matrix(Conversion),
     ShiftPlane,
+    DeembedFixtures,
 }
 
 impl Operation
@@ -44,6 +46,16 @@ impl Operation
                 Ok(Self::Matrix(Conversion::Renormalize))
             }
             Some("shift_plane") => Ok(Self::ShiftPlane),
+            Some("deembed_fixtures") =>
+            {
+                if !has_fields(options,&["operation","left_id","right_id"]) || ["left_id","right_id"].iter().any(|key| {
+                    options[*key].as_str().is_none_or(|text| Uuid::parse_str(text).ok().is_none_or(|id| id.to_string() != text))
+                })
+                {
+                    return Err(schema());
+                }
+                Ok(Self::DeembedFixtures)
+            }
             _ => Err(unsupported()),
         }
     }
@@ -88,6 +100,8 @@ impl Project
             .find(|row| row["id"] == parameters["dataset_id"]).ok_or(Error::Conflict("현재 개정에 선택한 복소 자료가 없습니다."))?;
         let source = self.read_network_source(input)?;
         let options = &parameters["options"];
+        let mut inputs = vec![input["id"].clone()];
+        let mut calculation_options = None;
         let (mut dataset,diagnostics,mut engine) = match operation
         {
             Operation::Matrix(conversion) =>
@@ -98,22 +112,33 @@ impl Project
                 (data,diagnostics,engine)
             }
             Operation::ShiftPlane => shift::run(&source,options)?,
+            Operation::DeembedFixtures =>
+            {
+                let resolved = fixture::resolve(self,&library,&input["id"],options)?;
+                let result = fixture::run(&source,&resolved)?;
+                inputs.extend([resolved["fixture_ids"]["left"].clone(),resolved["fixture_ids"]["right"].clone()]);
+                calculation_options = Some(resolved);
+                result
+            }
         };
         let manifest = json!({"schema":"tracewave.native-network-transform-source/0.1","version":env!("CARGO_PKG_VERSION"),
             "sources":{"network_import.rs":sha256(include_bytes!("../network_import.rs")),
                 "network_import/transform.rs":sha256(include_bytes!("transform.rs")),
                 "network_import/transform/shift.rs":sha256(include_bytes!("transform/shift.rs")),
                 "network_import/transform/shift/forms.rs":sha256(include_bytes!("transform/shift/forms.rs")),
+                "network_import/transform/fixture.rs":sha256(include_bytes!("transform/fixture.rs")),
                 "network_import/quantity.rs":sha256(include_bytes!("quantity.rs")),
                 "network_math.rs":sha256(include_bytes!("../network_math.rs")),
                 "network_math/matrix.rs":sha256(include_bytes!("../network_math/matrix.rs")),
+                "network_math/matrix/fixtures.rs":sha256(include_bytes!("../network_math/matrix/fixtures.rs")),
                 "network_page.rs":sha256(include_bytes!("../network_page.rs"))}});
         let path = self.api_path()?;
         let source_bytes = canonical_bytes(&manifest)?;
         let source_path = format!("{path}/host-calculation-sources/{}.json", sha256(&source_bytes));
         let host_source = reference(&source_path, &source_bytes);
         let execution = json!({"schema":"rfad.host-execution/0.1","operation":"network.transform",
-            "input_sha256":canonical_hash(&json!({"operation":"network.transform","inputs":{"dataset":source,"options":options}}))?,
+            "input_sha256":canonical_hash(&json!({"operation":"network.transform","inputs":{
+                "dataset":source,"options":calculation_options.as_ref().unwrap_or(options)}}))?,
             "identity_hash":canonical_hash(&manifest)?,
             "result_hash":canonical_hash(&json!({"dataset":dataset,"diagnostics":diagnostics,"engine":engine}))?});
         dataset["provenance"]["host_execution"] = execution.clone();
@@ -142,7 +167,7 @@ impl Project
         let diagnostics_reference = reference(&diagnostics_path, &diagnostics_bytes);
         let entry = json!({"id":id,"name":parameters["name"],"created_revision":self.head(),"kind":"derived",
             "dataset":reference(&data_path,&encoded),"normalized_hdf5":reference(&hdf5_path,&hdf5),"raw":null,
-            "inputs":[input["id"]],"circuit_id":null,"diagnostics":diagnostics_reference});
+            "inputs":inputs,"circuit_id":null,"diagnostics":diagnostics_reference});
         add_record(&mut library, "datasets", entry)?.map_err(problem_error)?;
         let files = BTreeMap::from([(source_path,source_bytes),(data_path,encoded),(hdf5_path,hdf5),
             (diagnostics_path,diagnostics_bytes)]);

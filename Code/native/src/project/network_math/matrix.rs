@@ -4,6 +4,8 @@ use super::{CONDITION_LIMIT, MINIMUM_SINGULAR, RESIDUAL_LIMIT, Complex, add, div
 use crate::project::network_page::singular_max;
 use serde_json::{Value, json};
 
+pub(in crate::project) mod fixtures;
+
 pub(in crate::project) type Matrix = Vec<Vec<Complex>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
