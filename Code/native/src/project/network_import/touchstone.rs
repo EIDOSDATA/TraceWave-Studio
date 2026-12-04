@@ -1,12 +1,10 @@
 //! @brief Touchstone 1.0, 2.0, 2.1의 S Full 자료와 옵션 출처를 해석한다.
 
 use super::{Candidate, Problem};
-use crate::canonical::sha256;
+use super::text::{self, ComplexFormat, Matrix, TextSource, MAX_PORTS, MAX_SAMPLES};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-const MAX_PORTS: usize = 12;
-const MAX_SAMPLES: usize = 1001;
 const SPECIFICATION: &str = "https://www.ibis.org/touchstone_ver2.1/touchstone_ver2_1.pdf";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -16,14 +14,6 @@ enum OptionKey
     Frequency,
     Kind,
     Reference,
-}
-
-#[derive(Clone, Copy)]
-enum ComplexFormat
-{
-    Ri,
-    Ma,
-    Db,
 }
 
 struct Options
@@ -89,8 +79,7 @@ impl Options
         let defaulted = [(OptionKey::Complex,"complex_format"), (OptionKey::Frequency,"frequency_unit"),
             (OptionKey::Kind,"parameter_kind"), (OptionKey::Reference,"reference_ohm")];
         let defaulted: Vec<_> = defaulted.into_iter().filter_map(|(key, name)| (!self.explicit.contains(&key)).then_some(name)).collect();
-        let format = match self.format {ComplexFormat::Ri => "RI", ComplexFormat::Ma => "MA", ComplexFormat::Db => "DB"};
-        json!({"frequency_unit":self.unit,"parameter_kind":"S","complex_format":format,
+        json!({"frequency_unit":self.unit,"parameter_kind":"S","complex_format":self.format.symbol(),
             "reference_ohm":self.resistance,"defaulted_options":defaulted})
     }
 }
@@ -223,7 +212,8 @@ impl Header
 /// @brief 유효한 원문 bytes를 행렬과 당시 파일 해석 정보로 투영한다.
 pub(super) fn parse(raw: &[u8], name: &str) -> Candidate<Value>
 {
-    let (lines, bom, utf8_comments) = text_lines(raw)?;
+    let source = TextSource::read(raw)?;
+    let (lines, utf8_comments) = touchstone_lines(source.lines)?;
     let mut lines = lines.into_iter().peekable();
     let version = if lines.peek().is_some_and(|line| line.text.starts_with('['))
     {
@@ -245,22 +235,16 @@ pub(super) fn parse(raw: &[u8], name: &str) -> Candidate<Value>
     let header = Header::parse(&mut lines, name, version, line, &options)?;
     let (frequencies, matrices) = rows(lines, &options, &header)?;
     let ports = header.ports;
-    let samples = frequencies.len();
-    let metadata = json!({"encoding":"utf-8","bom":bom,"source_bytes":raw.len(),"source_sha256":sha256(raw),
-        "profile":"rfad.touchstone-s/0.1","format":"touchstone","file_name":name,"format_version":version,
+    let mut metadata = source.metadata;
+    let interpretation = json!({"profile":"rfad.touchstone-s/0.1","format":"touchstone","file_name":name,"format_version":version,
         "options":options.metadata(),"two_port_order":(ports == 2).then_some(if header.column_major_two_port {"21_12"} else {"12_21"}),
         "reference_origin":header.reference_origin,"reference_ohm":header.resistance,"specification":SPECIFICATION,
         "utf8_comment_extension":utf8_comments});
-    let z0 = header.resistance.iter().map(|value| [*value,0.0]).collect::<Vec<_>>();
-    Ok(json!({"schema":"rfad.network-data/0.1","parameter_kind":"S","unit":"1","frequency_hz":frequencies,
-        "port_ids":[],"port_names":vec![Value::Null; ports],"values_ri":matrices,"valid_mask":vec![vec![vec![true; ports]; ports]; samples],
-        "sample_status":vec![vec![vec!["valid"; ports]; ports]; samples],"z0_ohm":vec![z0; samples],"wave_definition":"unknown",
-        "phasor_convention":"unknown","reference_planes":vec![Value::Null; ports],"port_modes":vec!["single_ended"; ports],
-        "current_orientation":vec!["unknown"; ports],"sample_origin":vec!["imported"; samples],
-        "provenance":{"file_interpretation":metadata},"conditions":null,"source_refs":[]}))
+    metadata.as_object_mut().expect("Touchstone 원문 출처가 객체여야 합니다.")
+        .extend(interpretation.as_object().expect("Touchstone 해석 정보가 객체여야 합니다.").clone());
+    let reference = header.resistance.into_iter().map(|value| json!(value)).collect::<Vec<_>>();
+    text::dataset("S", "1", frequencies, matrices, Some(&reference), metadata, true)
 }
-
-type Matrix = Vec<Vec<[f64; 2]>>;
 
 fn rows<'a>(lines: impl Iterator<Item = TextLine<'a>>, options: &Options, header: &Header) -> Candidate<(Vec<f64>, Vec<Matrix>)>
 {
@@ -312,21 +296,13 @@ fn rows<'a>(lines: impl Iterator<Item = TextLine<'a>>, options: &Options, header
         {
             return Err(line.error("E_RESOURCE", "1001개 표본 상한을 초과했습니다."));
         }
-        let hz = number(pending[0], line)? * options.scale;
-        if !hz.is_finite()
-        {
-            return Err(line.error("E_RESOURCE", "주파수 환산 결과가 표현 범위를 벗어났습니다."));
-        }
-        if hz < 0.0 || frequencies.last().is_some_and(|previous| hz <= *previous)
-        {
-            return Err(line.error("E_SCHEMA", "주파수는 0 이상이며 중복 없이 증가해야 합니다. 정렬/중복 제거는 자동 수행하지 않습니다."));
-        }
+        let hz = text::frequency(pending[0], options.scale, frequencies.last().copied(), line.number)?;
         let mut matrix = vec![vec![[0.0; 2]; ports]; ports];
         for (index, columns) in pending[1..].chunks_exact(2).enumerate()
         {
             let (row, column) = if ports == 2 && header.column_major_two_port {(index % ports,index / ports)}
                 else {(index / ports,index % ports)};
-            matrix[row][column] = complex(columns, options.format, line)?;
+            matrix[row][column] = text::complex_pair([columns[0],columns[1]], options.format, line.number)?;
         }
         frequencies.push(hz);
         matrices.push(matrix);
@@ -336,41 +312,15 @@ fn rows<'a>(lines: impl Iterator<Item = TextLine<'a>>, options: &Options, header
     {
         return Err(Problem::new("E_SCHEMA", "표본 수, 불완전한 행 또는 [End]가 실제 데이터와 일치하지 않습니다.", "file"));
     }
-    if frequencies.is_empty()
-    {
-        return Err(Problem::new("E_RESOURCE", "네트워크 표본은 1~1001개여야 합니다.", "file"));
-    }
     Ok((frequencies, matrices))
 }
 
-fn text_lines(raw: &[u8]) -> Candidate<(Vec<TextLine<'_>>, bool, bool)>
+fn touchstone_lines(source: Vec<(usize, &str)>) -> Candidate<(Vec<TextLine<'_>>, bool)>
 {
-    let bom = raw.starts_with(b"\xef\xbb\xbf");
-    let text = std::str::from_utf8(if bom {&raw[3..]} else {raw})
-        .map_err(|_| Problem::new("E_SCHEMA", "UTF-8로 읽을 수 없는 파일입니다.", "file"))?;
-    if text.bytes().any(|byte| byte == 127 || (byte < 32 && !matches!(byte, b'\t' | b'\r' | b'\n')))
-    {
-        return Err(Problem::new("E_SCHEMA", "파일에 지원하지 않는 제어 문자가 있습니다.", "file"));
-    }
     let mut lines = Vec::new();
     let mut utf8_comments = false;
-    let mut remaining = text;
-    let mut number = 0;
-    while !remaining.is_empty()
+    for (number, original) in source
     {
-        number += 1;
-        if number > 100_000
-        {
-            return Err(Problem::new("E_RESOURCE", "파일의 물리 행 상한을 초과했습니다.", "file"));
-        }
-        let end = remaining.find(['\r', '\n']).unwrap_or(remaining.len());
-        let original = &remaining[..end];
-        let newline = &remaining[end..];
-        remaining = newline.strip_prefix("\r\n").or_else(|| newline.strip_prefix(['\r','\n'])).unwrap_or("");
-        if original.chars().count() > 8192
-        {
-            return Err(Problem::new("E_RESOURCE", "한 행의 4096문자 상한을 초과했습니다.", "file").at(number));
-        }
         let (body, comment) = original.split_once('!').unwrap_or((original, ""));
         if !body.is_ascii()
         {
@@ -387,7 +337,7 @@ fn text_lines(raw: &[u8]) -> Candidate<(Vec<TextLine<'_>>, bool, bool)>
     {
         return Err(Problem::new("E_SCHEMA", "Touchstone 옵션과 자료가 없습니다.", "file"));
     }
-    Ok((lines, bom, utf8_comments))
+    Ok((lines, utf8_comments))
 }
 
 fn count(token: &str, limit: usize, line: TextLine<'_>) -> Candidate<usize>
@@ -402,55 +352,10 @@ fn count(token: &str, limit: usize, line: TextLine<'_>) -> Candidate<usize>
 
 fn positive(token: &str, line: TextLine<'_>) -> Candidate<f64>
 {
-    let value = number(token, line)?;
+    let value = text::number(token, line.number)?;
     if value <= 0.0
     {
         return Err(line.error("E_SCHEMA", "기준 저항은 양수여야 합니다."));
     }
     Ok(value)
-}
-
-fn number(token: &str, line: TextLine<'_>) -> Candidate<f64>
-{
-    let mantissa = token.split(['e','E']).next().unwrap_or_default();
-    let decimal = mantissa.trim_start_matches(['+','-']);
-    if token.len() > 128 || !decimal.bytes().any(|value| value.is_ascii_digit())
-        || !decimal.bytes().all(|value| value.is_ascii_digit() || value == b'.')
-    {
-        return Err(line.error("E_SCHEMA", "유한 십진수 또는 E 지수 표기가 필요합니다."));
-    }
-    let value = token.parse::<f64>().map_err(|_| line.error("E_SCHEMA", "유한 십진수 또는 E 지수 표기가 필요합니다."))?;
-    if !value.is_finite() || (value == 0.0 && decimal.bytes().any(|digit| matches!(digit, b'1'..=b'9')))
-    {
-        return Err(line.error("E_RESOURCE", "숫자가 float64 표현 범위를 벗어납니다."));
-    }
-    Ok(value)
-}
-
-fn complex(pair: &[&str], format: ComplexFormat, line: TextLine<'_>) -> Candidate<[f64; 2]>
-{
-    let first = number(pair[0], line)?;
-    let second = number(pair[1], line)?;
-    let amplitude = match format
-    {
-        ComplexFormat::Ri => return Ok([first,second]),
-        ComplexFormat::Ma if first < 0.0 => return Err(line.error("E_SCHEMA", "크기는 0 이상이어야 합니다.")),
-        ComplexFormat::Ma => first,
-        ComplexFormat::Db => 10.0_f64.powf(first / 20.0),
-    };
-    if !amplitude.is_finite() || (matches!(format, ComplexFormat::Db) && amplitude == 0.0)
-    {
-        return Err(line.error("E_RESOURCE", "dB 변환 결과가 표현 범위를 벗어났습니다."));
-    }
-    let remainder = second % 360.0;
-    let angle = if remainder.abs() > 180.0 || (remainder.abs() == 180.0 && (second % 720.0).abs() > 360.0)
-    {
-        remainder - 360.0 * remainder.signum()
-    }
-    else
-    {
-        remainder
-    };
-    let (sin, cos) = angle.to_radians().sin_cos();
-    Ok([amplitude * cos, amplitude * sin])
 }

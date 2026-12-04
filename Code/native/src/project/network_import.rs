@@ -1,6 +1,8 @@
 //! @brief 원문 교환 자료를 수정하지 않고 검토 후보로 해석한다.
 
 mod touchstone;
+mod text;
+mod csv;
 
 use super::*;
 use crate::project::network_page::NetworkPage;
@@ -307,6 +309,8 @@ impl Project
         let manifest = json!({"schema":"tracewave.native-network-import-source/0.1","version":env!("CARGO_PKG_VERSION"),
             "sources":{"network_import.rs":sha256(include_bytes!("network_import.rs")),
                 "touchstone.rs":sha256(include_bytes!("network_import/touchstone.rs")),
+                "csv.rs":sha256(include_bytes!("network_import/csv.rs")),
+                "text.rs":sha256(include_bytes!("network_import/text.rs")),
                 "network_page.rs":sha256(include_bytes!("network_page.rs")),
                 "network_page/export.rs":sha256(include_bytes!("network_page/export.rs"))}});
         let manifest_bytes = canonical_bytes(&manifest)?;
@@ -385,19 +389,18 @@ fn network_data(input: &Value, document: &Value, id: Uuid) -> Candidate<(Value,V
     {
         return Err(Problem::new("E_SCHEMA", "파일명에는 경로를 포함하지 마십시오.", "file_name"));
     }
-    if input["format"] != "touchstone"
+    let mut dataset = match input["format"].as_str()
     {
-        return Err(Problem::new("E_UNSUPPORTED", "지원하지 않는 가져오기 형식입니다.", "format"));
-    }
-    if !input["mapping"].is_null()
-    {
-        return Err(Problem::new("E_SCHEMA", "Touchstone에는 CSV 열 대응을 적용하지 않습니다.", "mapping"));
-    }
-    let mut dataset = touchstone::parse(&raw, filename)?;
+        Some("touchstone") if !input["mapping"].is_null() =>
+            return Err(Problem::new("E_SCHEMA", "Touchstone에는 CSV 열 대응을 적용하지 않습니다.", "mapping")),
+        Some("touchstone") => touchstone::parse(&raw, filename)?,
+        Some("csv") => csv::parse(&raw, &input["mapping"])?,
+        _ => return Err(Problem::new("E_UNSUPPORTED", "지원하지 않는 가져오기 형식입니다.", "format")),
+    };
     let original_conditions: serde_json::Map<_,_> = DECLARABLE.iter().map(|key| ((*key).to_owned(),dataset[*key].clone())).collect();
     let parser = dataset["provenance"]["file_interpretation"].clone();
     let original = dataset["provenance"].clone();
-    let count = dataset["port_names"].as_array().expect("Touchstone 포트 축이 필요합니다.").len();
+    let count = dataset["port_names"].as_array().expect("복소 자료의 포트 축이 필요합니다.").len();
     let port_ids = (0..count).map(|index| Uuid::new_v5(&id,format!("port:{index}").as_bytes())).collect::<Vec<_>>();
     dataset["port_ids"] = json!(port_ids);
     apply_declarations(&mut dataset, &input["declarations"], document, count)?;
