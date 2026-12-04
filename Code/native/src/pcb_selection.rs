@@ -11,6 +11,8 @@ mod preview;
 mod materials;
 mod layers;
 mod evidence;
+mod placement;
+mod preflight;
 
 const PROFILE: &str = "rfad.pcb-selection/0.1";
 const POOL: &str = "rfad.pcb-selection/0.2";
