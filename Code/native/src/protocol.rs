@@ -55,6 +55,7 @@ const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples"
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
+const MEASUREMENT_READS: &[&str] = &["measurement.history"];
 const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
@@ -393,7 +394,8 @@ impl Session
         {
             return domain_result(id, self.physical_setup_get(params));
         }
-        if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || method == "network.preview"
+        if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || MEASUREMENT_READS.contains(&method)
+            || method == "network.preview"
         {
             return domain_result(id, self.solver_view(method, params));
         }
@@ -915,6 +917,19 @@ impl Session
             "solver.latest" if empty(data) => Ok(self.project().solver_latest()),
             "network.preview" if fields(data, &["expected_revision","operation","parameters"]) =>
                 self.project().preview_network_import(data),
+            "measurement.history" if fields(data, &["collection","record","section","offset","limit"]) =>
+            {
+                let record = &data["record"];
+                if !fields(record, &["id","sha256","revision_id"])
+                {
+                    return Err(Error::Schema("측정 이력의 고정 참조가 필요합니다."));
+                }
+                let id = identity(&record["id"])?;
+                let revision = identity(&record["revision_id"])?;
+                let digest = record["sha256"].as_str().filter(|value| valid_digest(value))
+                    .ok_or(Error::Schema("측정 이력의 SHA-256이 필요합니다."))?;
+                self.project().read_measurement_history(revision, id, digest, data)
+            }
             "result.revisions" if fields(data, &["offset", "limit", "catalog_hash"]) =>
             {
                 self.project().result_revisions(data)
@@ -1236,6 +1251,7 @@ fn method_requires_project(method: &str) -> bool
     matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get" | "network.preview") || is_project_mutation(method)
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
+        || MEASUREMENT_READS.contains(&method)
 }
 
 fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>
@@ -1406,7 +1422,8 @@ fn project_methods() -> Map<String, Value>
     }
     for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
         (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (RESULT_READS, "rfad.result-workspace/0.1"),
-        (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1")]
+        (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1"),
+        (MEASUREMENT_READS, crate::project::MEASUREMENT_PROFILE)]
     {
         for name in names
         {

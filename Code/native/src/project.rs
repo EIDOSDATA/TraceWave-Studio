@@ -30,6 +30,8 @@ pub use result_radiation::{RadiationObservable, RadiationPattern, RadiationSampl
 mod result_catalog;
 mod network_page;
 mod network_import;
+mod measurement_history;
+pub(crate) use measurement_history::MEASUREMENT_PROFILE;
 mod study;
 pub use network_page::{ComparisonPoint, ComplexComparison};
 pub use network_import::{NetworkFileFormat, SelectedCsvColumns, SelectedNetworkFile, SelectedTouchstone};
