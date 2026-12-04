@@ -1,6 +1,6 @@
 //! @brief 네이티브 openEMS의 두 독립 포트 여기와 복소 S행렬을 게시한다.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write;
 use std::fs::{self, File};
@@ -15,11 +15,13 @@ use crate::inspection::decode_reflection;
 use crate::project::read_limited;
 use crate::{Error, NetworkDataset, Project, Reflection, Result, canonical_bytes, canonical_hash};
 
+mod pcb;
+
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
 const RAW_LIMIT: u64 = 16 * 1024 * 1024;
 const RUN_SCHEMA: &str = "tracewave.openems-run/0.1";
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct NativeCase
 {
@@ -34,7 +36,7 @@ struct NativeCase
     end_criterion: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "model", rename_all = "snake_case", deny_unknown_fields)]
 enum Region
 {
@@ -42,7 +44,7 @@ enum Region
     Dielectric { start_mm: [f64; 3], stop_mm: [f64; 3], epsilon_r: f64, conductivity_s_m: f64 },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Port
 {
@@ -57,20 +59,35 @@ struct Port
 
 impl Project
 {
-    /// @brief 명시한 2포트 시험 입력을 현재 저장 개정에 묶어 실행하며 취소 시 게시하지 않는다.
+    /// @brief 저장 PCB 또는 명시적 비교 입력으로 두 독립 포트 여기를 실행하고 완료 결과를 게시한다.
     pub fn solve_openems(&self, executable: &Path, input: &Path, cancelled: &AtomicBool) -> Result<PathBuf>
     {
         let executable = executable.canonicalize()?;
         let exe_hash = sha256(&read_limited(&executable, RAW_LIMIT)?);
         let revision = self.saved_revision();
         let document = self.read_revision(revision)?;
-        let case_bytes = read_limited(input, DOCUMENT_LIMIT)?;
-        let case: NativeCase = serde_json::from_slice(&case_bytes)?;
+        let supplied_bytes = read_limited(input, DOCUMENT_LIMIT)?;
+        let supplied: Value = serde_json::from_slice(&supplied_bytes)?;
+        let (case, projected) = if supplied["schema"] == pcb::SETTINGS_SCHEMA
+        {
+            let (case, projection) = pcb::project(&document, supplied)?;
+            (case, Some(projection))
+        }
+        else
+        {
+            (serde_json::from_value(supplied)?, None)
+        };
         case.validate()?;
+        let case_bytes = if projected.is_some() { canonical_bytes(&serde_json::to_value(&case)?)? } else { supplied_bytes.clone() };
         let stage = tempfile::Builder::new().prefix("openems-").tempdir_in(&self.root)?;
         let output = stage.path().join("output");
         fs::create_dir(&output)?;
         fs::write(output.join("case.json"), &case_bytes)?;
+        if let Some(projection) = &projected
+        {
+            fs::write(output.join("settings.json"), &supplied_bytes)?;
+            fs::write(output.join("projection.json"), canonical_bytes(projection)?)?;
+        }
         let mut columns = Vec::with_capacity(2);
         let mut execution = Vec::new();
         for driven in 0..2
@@ -103,7 +120,9 @@ impl Project
         let provenance = json!({
             "run_id":run_id,"project_id":self.id(),"revision_id":revision,"source_hash":canonical_hash(&document)?,
             "case_sha256":sha256(&case_bytes),"openems_version":"0.37.0","csxcad_version":"0.7.0",
-            "engine_sha256":exe_hash,"input_scope":"explicit_project_fixture",
+            "engine_sha256":exe_hash,
+            "input_scope":if projected.is_some() {"saved_pcb"} else {"explicit_project_fixture"},
+            "settings_sha256":projected.as_ref().map(|_| sha256(&supplied_bytes)),
         });
         let frequencies = &case.frequency_hz;
         let count = frequencies.len();
@@ -127,6 +146,13 @@ impl Project
         for file in ["case.json", "network.json", "network.s2p"]
         {
             artifacts.push(artifact(&output, file)?);
+        }
+        if projected.is_some()
+        {
+            for file in ["settings.json", "projection.json"]
+            {
+                artifacts.push(artifact(&output, file)?);
+            }
         }
         for index in 1..=2
         {
@@ -353,8 +379,13 @@ impl NativeCase
     {
         let [f0, fc] = self.gaussian_hz;
         let mut xml = format!(
-            "<openEMS><FDTD NumberOfTimesteps=\"{}\" endCriteria=\"{}\" OverSampling=\"5\" f_max=\"{}\">\n+            <Excitation Type=\"0\" f0=\"{f0}\" fc=\"{fc}\"/>\n+            <BoundaryCond xmin=\"MUR\" xmax=\"MUR\" ymin=\"MUR\" ymax=\"MUR\" zmin=\"MUR\" zmax=\"MUR\"/>\n+            </FDTD><ContinuousStructure CoordSystem=\"0\"><Properties>\n",
-            self.timesteps, self.end_criterion, f0 + fc
+            concat!(
+                "<openEMS><FDTD NumberOfTimesteps=\"{}\" endCriteria=\"{}\" OverSampling=\"5\" f_max=\"{}\">\n",
+                "<Excitation Type=\"0\" f0=\"{}\" fc=\"{}\"/>\n",
+                "<BoundaryCond xmin=\"MUR\" xmax=\"MUR\" ymin=\"MUR\" ymax=\"MUR\" zmin=\"MUR\" zmax=\"MUR\"/>\n",
+                "</FDTD><ContinuousStructure CoordSystem=\"0\"><Properties>\n"
+            ),
+            self.timesteps, self.end_criterion, f0 + fc, f0, fc
         );
         for (index, region) in self.properties.iter().enumerate()
         {
@@ -368,7 +399,7 @@ impl NativeCase
                 Region::Dielectric { start_mm, stop_mm, epsilon_r, conductivity_s_m } =>
                 {
                     let bounds = xml_box(*start_mm, *stop_mm, 1);
-                    let _ = writeln!(xml, "<Material Name=\"dielectric_{index}\">+                        <Property Epsilon=\"{epsilon_r}\" Kappa=\"{conductivity_s_m}\"/>{bounds}</Material>");
+                    let _ = writeln!(xml, "<Material Name=\"dielectric_{index}\"><Property Epsilon=\"{epsilon_r}\" Kappa=\"{conductivity_s_m}\"/>{bounds}</Material>");
                 }
             }
         }
@@ -378,7 +409,7 @@ impl NativeCase
             let axis = port.axis;
             let bounds = xml_box(port.start_mm, port.stop_mm, 10);
             let direction = (port.stop_mm[axis] - port.start_mm[axis]).signum();
-            let _ = writeln!(xml, "<LumpedElement Name=\"port_resist_{number}\" Direction=\"{axis}\" Caps=\"1\" R=\"{}\">+                {bounds}</LumpedElement>", port.resistance_ohm);
+            let _ = writeln!(xml, "<LumpedElement Name=\"port_resist_{number}\" Direction=\"{axis}\" Caps=\"1\" R=\"{}\">{bounds}</LumpedElement>", port.resistance_ohm);
             if index == driven
             {
                 let mut excite = [0.;3];
@@ -393,7 +424,7 @@ impl NativeCase
             let (mut i_start, mut i_end) = (port.start_mm, port.stop_mm);
             i_start[axis] = center[axis];
             i_end[axis] = center[axis];
-            let _ = writeln!(xml, "<ProbeBox Name=\"port_ut_{number}\" Type=\"0\" Weight=\"-1\">{}</ProbeBox>+                <ProbeBox Name=\"port_it_{number}\" Type=\"1\" Weight=\"{direction}\" NormDir=\"{axis}\">{}</ProbeBox>",
+            let _ = writeln!(xml, "<ProbeBox Name=\"port_ut_{number}\" Type=\"0\" Weight=\"-1\">{}</ProbeBox>\n<ProbeBox Name=\"port_it_{number}\" Type=\"1\" Weight=\"{direction}\" NormDir=\"{axis}\">{}</ProbeBox>",
                 xml_box(u_start, u_end, 10), xml_box(i_start, i_end, 10));
         }
         xml.push_str("</Properties><RectilinearGrid DeltaUnit=\"0.001\" CoordSystem=\"0\">");
@@ -418,7 +449,7 @@ fn comma(values: &[f64]) -> String
 
 fn xml_box([x1, y1, z1]: [f64; 3], [x2, y2, z2]: [f64; 3], priority: u8) -> String
 {
-    format!("<Primitives><Box Priority=\"{priority}\"><P1 X=\"{x1}\" Y=\"{y1}\" Z=\"{z1}\"/>+        <P2 X=\"{x2}\" Y=\"{y2}\" Z=\"{z2}\"/></Box></Primitives>")
+    format!("<Primitives><Box Priority=\"{priority}\"><P1 X=\"{x1}\" Y=\"{y1}\" Z=\"{z1}\"/><P2 X=\"{x2}\" Y=\"{y2}\" Z=\"{z2}\"/></Box></Primitives>")
 }
 
 fn run_column(executable: &Path, directory: &Path, case: &NativeCase, cancelled: &AtomicBool) -> Result<Value>

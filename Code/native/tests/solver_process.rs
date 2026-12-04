@@ -122,3 +122,110 @@ fn native_openems_two_port()
     println!("네이티브 두 여기 {:?}, 1 GHz 행렬 {}, 조건수 {}",
         manifest["runs"], network["values_ri"][0], network["conditions"]["max_incident_matrix_condition"]);
 }
+
+#[test]
+#[ignore = "공식 openEMS 0.37.0 Windows 실행 파일이 필요합니다."]
+fn native_openems_saved_pcb()
+{
+    let binary = std::env::var_os("TRACEWAVE_OPENEMS").unwrap();
+    let binary = Path::new(&binary);
+    let temporary = tempfile::tempdir().unwrap();
+    let mut document: Value = serde_json::from_slice(include_bytes!("fixtures/initial.json")).unwrap();
+    let case: Value = serde_json::from_slice(include_bytes!("fixtures/two_port.json")).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let quantity = |value_si, dimension, display_unit| serde_json::json!({
+        "value_si":value_si,"dimension":dimension,"display_unit":display_unit,
+        "status":"user_entered","source_refs":["2포트 저장 PCB 대조의 명시적 사용자 입력"],
+    });
+    let length = |mm| quantity(mm * 0.001, "length", "mm");
+    let band = serde_json::json!({"min":quantity(1e9, "frequency", "GHz"),"max":quantity(4e9, "frequency", "GHz")});
+    let layer = |id, name, role, order, z, t, material| serde_json::json!({
+        "id":Uuid::from_u128(id),"name":name,"role":role,"order":order,"z_min":length(z),"thickness":length(t),
+        "material_id":material
+    });
+    let material = Uuid::from_u128(81);
+    let frame = document["board"]["frame_id"].clone();
+    document["board"]["outline"] = serde_json::json!({"kind":"rectangle","width":length(30.),"height":length(10.)});
+    document["stackup"] = serde_json::json!([
+        layer(82,"하부 도체","conductor",0,-0.035,0.035,None),
+        layer(83,"유전체","dielectric",1,0.,1.,Some(material)),
+        layer(84,"상부 도체","conductor",2,1.,0.035,None),
+    ]);
+    document["materials"] = serde_json::json!([{
+        "id":material,"name":"대조용 상수 유전체","model":"isotropic_constant",
+        "epsilon_r":quantity(3.2,"dimensionless","1"),"tan_delta":quantity(0.,"dimensionless","1"),
+        "conductivity":quantity(0.,"conductivity","S/m"),"validity_hz":band,
+        "source_refs":["대조용 상수 유전체"],"assumptions":["명시한 수치 검증용 물성"],
+    }]);
+    let net = |id, name| serde_json::json!({"id":Uuid::from_u128(id),"name":name});
+    document["nets"] = serde_json::json!([net(85, "기준"),net(86, "신호")]);
+    let ground = Uuid::from_u128(87);
+    let signal = Uuid::from_u128(88);
+    let pad = |id, layer, net, role, size: [f64; 2]| serde_json::json!({
+        "id":id,"kind":"pad","role":role,"pad_shape":"rectangle","layer_id":Uuid::from_u128(layer),
+        "net_id":Uuid::from_u128(net),"frame_id":frame,"source_ref":"저장 PCB 대조 형상",
+        "include_in_em":true,"include_in_export":true,"material_ref":null,
+        "center":[length(15.),length(5.)],"size":[length(size[0]),length(size[1])],
+        "rotation":quantity(0.,"angle","deg"),
+    });
+    document["geometry"] = serde_json::json!([pad(ground,82,85,"ground",[30.,10.]),
+        pad(signal,84,86,"feed",[20.,2.])]);
+    document["ports"] = serde_json::json!([0,1].map(|i| {
+        let port = &case["ports"][i];
+        let x = port["start_mm"][0].as_f64().unwrap() + 5.;
+        serde_json::json!({
+            "id":port["id"],"name":port["name"],"kind":"lumped","direction":[0,0,1],"polarity":1,
+            "reference_plane":format!("x={x} mm의 종단"),"validity_hz":band,
+            "reference_geometry_id":ground,"positive_geometry_id":signal,
+            "resistance":quantity(port["resistance_ohm"].as_f64().unwrap(), "impedance", "ohm"),
+            "excitation_box":{"start":[length(x),length(5.),length(0.)],"stop":[length(x),length(5.),length(1.)]},
+        })
+    }));
+    let mesh = case["mesh_mm"].as_array().unwrap().iter().enumerate().map(|(i, axis)| {
+        axis.as_array().unwrap().iter().map(|value| value.as_f64().unwrap() + if i < 2 {5.} else {0.})
+            .collect::<Vec<_>>()
+    }).collect::<Vec<_>>();
+    let settings = serde_json::json!({
+        "schema":"tracewave.openems-pcb/0.1","name":"저장 PCB의 두 수직 급전","conductor_model":"pec","mesh_mm":mesh,
+        "frequency_hz":case["frequency_hz"],"gaussian_hz":case["gaussian_hz"],
+        "timesteps":case["timesteps"],"end_criterion":case["end_criterion"],
+    });
+    let input = temporary.path().join("저장 PCB 해석 조건.json");
+    let conditions = tracewave_core::canonical_bytes(&settings).unwrap();
+    fs::write(&input, &conditions).unwrap();
+    let project_path = temporary.path().join("저장한 해석 원본");
+    drop(Project::create(&project_path, &document).unwrap());
+    let project = Project::open(&project_path).unwrap();
+    let projected = project.solve_openems(binary, &input, &cancelled).unwrap();
+    let projected_manifest: Value = serde_json::from_slice(&fs::read(&projected).unwrap()).unwrap();
+    assert_eq!(projected_manifest["provenance"]["input_scope"], "saved_pcb");
+    assert_eq!(projected_manifest["provenance"]["source_hash"], tracewave_core::canonical_hash(&document).unwrap());
+    assert_eq!(fs::read(projected.with_file_name("settings.json")).unwrap(), conditions);
+    let mapping: Value = serde_json::from_slice(&fs::read(projected.with_file_name("projection.json")).unwrap()).unwrap();
+    assert_eq!(mapping["property_sources"][2]["material_id"], serde_json::json!(material));
+    assert_eq!(mapping["ports"][0]["positive_geometry_id"], serde_json::json!(signal));
+    assert_eq!(mapping["ports"][1]["reference_geometry_id"], serde_json::json!(ground));
+    let run = serde_json::from_value(projected_manifest["provenance"]["run_id"].clone()).unwrap();
+    let actual = project.openems_network(run).unwrap();
+    assert_eq!(actual["reference_planes"], serde_json::json!(["x=5 mm의 종단","x=25 mm의 종단"]));
+
+    let comparison_input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two_port.json");
+    let comparison = project.solve_openems(binary, &comparison_input, &cancelled).unwrap();
+    let reference: Value = serde_json::from_slice(&fs::read(comparison.with_file_name("network.json")).unwrap()).unwrap();
+    let mut max_delta: f64 = 0.;
+    let actual: Vec<[[[f64; 2]; 2]; 2]> = serde_json::from_value(actual["values_ri"].clone()).unwrap();
+    let reference: Vec<[[[f64; 2]; 2]; 2]> = serde_json::from_value(reference["values_ri"].clone()).unwrap();
+    for (actual, expected) in actual.iter().flatten().flatten().zip(reference.iter().flatten().flatten())
+    {
+        max_delta = max_delta.max((actual[0] - expected[0]).hypot(actual[1] - expected[1]));
+    }
+    assert!(max_delta < 1e-8, "평행 이동한 두 포트 행렬의 최대 차이 {max_delta:e}");
+    assert_eq!(project.read_revision(project.saved_revision()).unwrap(), document);
+
+    let mut disconnected = document;
+    disconnected["ports"][0]["positive_geometry_id"] = serde_json::json!(ground);
+    let invalid = Project::create(&temporary.path().join("급전이 떨어진 PCB"), &disconnected).unwrap();
+    assert!(matches!(invalid.solve_openems(binary, &input, &cancelled), Err(Error::Geometry(_))));
+    assert!(invalid.openems_datasets().unwrap().is_empty());
+    println!("저장 PCB와 평행 이동한 명시 입력의 복소 차이 {max_delta:e}");
+}
