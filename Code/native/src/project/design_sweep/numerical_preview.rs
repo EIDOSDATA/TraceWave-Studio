@@ -3,6 +3,7 @@
 use super::*;
 use super::circuit_preview::{PAGE_SIZE, physical_model};
 use super::numerical_settings::{self, SettingsError};
+use super::target_checks::TargetChecks;
 use super::preview_input::{MAX_CANDIDATES, SweepInput, axis_quantity, fields, range_values};
 use crate::project::network_import::sweep_value_text;
 
@@ -20,6 +21,9 @@ impl Project
             Ok((axes(&raw["variables"])?,numerical_settings::normalize(&raw["settings"],&raw["settings_inputs"])?))
         })?;
         let physical = physical_model(source)?;
+        let base_hash = canonical_hash(source)?;
+        let specification_hash = canonical_hash(&input.normalized)?;
+        let constraints = TargetChecks::inspect(source,&input.normalized["target_ids"])?;
         let mut first_page = Vec::new();
         let mut reasons: Vec<Value> = Vec::new();
         let mut keys = BTreeMap::new();
@@ -27,6 +31,19 @@ impl Project
         for ordinal in 0..input.count
         {
             let mut row = candidate(&input,&physical,ordinal)?;
+            if row["validation_status"] == "valid"
+            {
+                let digest = canonical_hash(&json!({"base_hash":base_hash,"specification_hash":specification_hash,"ordinal":ordinal}))?;
+                let namespace = format!("sweep:{digest}");
+                let revision = Uuid::new_v5(&self.id(),namespace.as_bytes());
+                let diagnostics = constraints.diagnostics(revision)?;
+                if diagnostics.iter().any(|finding| finding["severity"] == "blocking")
+                {
+                    row["validation_status"] = json!("invalid");
+                    row["evaluation_key"] = Value::Null;
+                }
+                row["diagnostics"] = json!(diagnostics);
+            }
             if let Some(key) = row["evaluation_key"].as_str()
             {
                 valid += 1;
@@ -66,15 +83,17 @@ impl Project
         let engine = json!({"profile":"tracewave.numerical-sweep-preview/0.1","sources":{
             "numerical_preview.rs":sha256(include_bytes!("numerical_preview.rs")),
             "numerical_settings.rs":sha256(include_bytes!("numerical_settings.rs")),
+            "target_checks.rs":sha256(include_bytes!("target_checks.rs")),
+            "physical_view.rs":sha256(include_bytes!("../../physical_setup/view.rs")),
             "preview_input.rs":sha256(include_bytes!("preview_input.rs")),
             "circuit_preview.rs":sha256(include_bytes!("circuit_preview.rs")),
             "design_sweep.rs":sha256(include_bytes!("../design_sweep.rs"))}});
-        let fingerprint = canonical_hash(&json!({"profile":DESIGN_SWEEP_PROFILE,"base":canonical_hash(source)?,
+        let fingerprint = canonical_hash(&json!({"profile":DESIGN_SWEEP_PROFILE,"base":base_hash,
             "input":raw,"normalized":input.normalized,"network":null,"runtime_identity":null,"engine_identity":engine}))?;
         let native_count = keys.len();
         let native_limit = input.normalized["budget"]["max_native_solves"].as_u64().expect("검사한 해석 예산");
         let warning = json!({"code":"W_NOT_EVALUATED","severity":"warning",
-            "message_ko":"수치 설정 검토입니다. 원본의 설계 규칙, 격자 생성과 실제 실행은 아직 평가하지 않았습니다.",
+            "message_ko":"수치 설정과 선택 목표의 공간·매개변수 한계를 검사했습니다. 도체 연결, 제조 규칙, 격자 생성과 실행은 미평가입니다.",
             "entity_ids":[],"field_paths":["settings","geometry"],"details":{},"suggested_actions":[],"recoverable":true});
         bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"project_id":self.id(),"revision_id":source["revision_id"],"review_hash":fingerprint,
             "can_create":false,"candidate_count":input.count,"counts":{"total":input.count,"valid":valid,"invalid":invalid,

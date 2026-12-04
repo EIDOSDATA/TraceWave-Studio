@@ -3,6 +3,7 @@
 mod circuit_preview;
 mod numerical_preview;
 mod numerical_settings;
+mod target_checks;
 mod preview_input;
 mod storage;
 mod saved_views;

@@ -138,7 +138,7 @@ pub(super) fn instance_text(records: &Value, key: &str) -> String
     }).collect::<Vec<_>>().join("\n")
 }
 
-fn stack_review(document: &Value, setup: &Value) -> Result<Value>
+pub(crate) fn stack_review(document: &Value, setup: &Value) -> Result<Value>
 {
     let mut layers = Vec::new();
     let mut intervals = Vec::new();
