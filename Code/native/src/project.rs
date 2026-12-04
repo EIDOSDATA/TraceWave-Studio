@@ -28,7 +28,7 @@ mod network_page;
 mod study;
 pub(crate) use network_page::ComplexComparison;
 pub(crate) use result_pages::{ComparisonQuery, FieldQuery, PinnedResultQuery};
-pub(crate) use study::StudyCreate;
+pub(crate) use study::{StudyControl, StudyCreate};
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
 const STATE_FILE: &str = "state.json";
@@ -313,6 +313,7 @@ impl Project
         {
             return Err(Error::Integrity("저장 이력과 등록 개정이 다릅니다."));
         }
+        project.park_studies(time::OffsetDateTime::now_utc().unix_timestamp())?;
         Ok(project)
     }
 
@@ -858,7 +859,7 @@ impl Project
         {
             return Err(Error::Resource("이미 이 프로젝트의 CAD 작업을 실행 중입니다."));
         }
-        if matches!(request.operation, Operation::SolverRun { .. }) && self.has_solver_work()
+        if matches!(request.operation, Operation::SolverRun { .. }) && (self.has_solver_work() || self.has_study_work())
         {
             return Err(Error::Resource("이미 이 프로젝트의 openEMS 작업을 실행 중입니다."));
         }

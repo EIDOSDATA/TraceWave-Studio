@@ -53,7 +53,8 @@ const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.p
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
 const RESULT_READS: &[&str] = &["result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.field.describe", "result.field.page", "result.field.flux"];
-const STUDY_METHODS: &[&str] = &["study.context", "study.list", "study.get", "study.create"];
+const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get"];
+const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -216,8 +217,10 @@ impl Session
             workspace.run_pending(now).map_err(io::Error::other)?;
             for project in background.values_mut()
             {
+                project.run_pending(now).map_err(io::Error::other)?;
                 project.tick_cad(self.cad_worker.as_deref(), now).map_err(io::Error::other)?;
                 project.tick_solver(self.openems.as_deref(), now).map_err(io::Error::other)?;
+                project.tick_study(self.openems.as_deref(), now).map_err(io::Error::other)?;
             }
             background.retain(|_, project| project_has_worker(project));
         }
@@ -226,6 +229,7 @@ impl Session
             project.run_pending(now).map_err(io::Error::other)?;
             project.tick_cad(self.cad_worker.as_deref(), now).map_err(io::Error::other)?;
             project.tick_solver(self.openems.as_deref(), now).map_err(io::Error::other)?;
+            project.tick_study(self.openems.as_deref(), now).map_err(io::Error::other)?;
         }
         Ok(())
     }
@@ -239,12 +243,14 @@ impl Session
             {
                 project.stop_cad(now).map_err(io::Error::other)?;
                 project.stop_solver(now).map_err(io::Error::other)?;
+                project.park_studies(now).map_err(io::Error::other)?;
             }
         }
         if let Authority::Project(project) | Authority::Workspace {active:Some(project), ..} = &mut self.authority
         {
             project.stop_cad(now).map_err(io::Error::other)?;
             project.stop_solver(now).map_err(io::Error::other)?;
+            project.park_studies(now).map_err(io::Error::other)?;
         }
         Ok(())
     }
@@ -390,7 +396,7 @@ impl Session
         {
             return domain_result(id, self.solver_view(method, params));
         }
-        if STUDY_METHODS.contains(&method)
+        if STUDY_READS.contains(&method) || STUDY_MUTATIONS.contains(&method)
         {
             return domain_result(id, self.study_request(method, params, now));
         }
@@ -764,6 +770,19 @@ impl Session
             let executable = self.openems.clone();
             return self.project_mut().create_study(request, executable.as_deref(), now);
         }
+        if STUDY_MUTATIONS.contains(&method)
+        {
+            let (key, epoch) = mutation_identity(params)?;
+            if !fields(data, &["study_id"])
+            {
+                return Err(Error::Schema("연구 제어에는 보존한 연구 식별자가 필요합니다."));
+            }
+            let request = crate::project::StudyControl {method, id:identity(&data["study_id"])?, epoch, key,
+                digest:canonical_hash(&json!({"method":method,"context":context,"input":data}))?};
+            let executable = self.openems.clone();
+            let busy = matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(project_has_openems));
+            return self.project_mut().control_study(request,executable.as_deref(),busy,now);
+        }
         if !fields(params, &["contract_version", "context", "input"])
         {
             return Err(Error::Schema("연구 조회에는 계약, 프로젝트 및 명시 입력이 필요합니다."));
@@ -841,7 +860,7 @@ impl Session
                     return Err(Error::Schema("실행 모드에 맞는 봉인 원시 결과 참조가 필요합니다.")),
                 _ => return Err(Error::Unsupported("지원하는 네이티브 실행 모드가 아닙니다.")),
             };
-            if matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(Project::has_solver_work))
+            if matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(project_has_openems))
             {
                 return Err(Error::Resource("다른 작업 영역 프로젝트가 openEMS 슬롯을 사용 중입니다."));
             }
@@ -1144,7 +1163,7 @@ fn method_requires_project(method: &str) -> bool
 {
     matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get") || is_project_mutation(method)
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
-        || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_METHODS.contains(&method)
+        || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
 }
 
 fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>
@@ -1315,7 +1334,7 @@ fn project_methods() -> Map<String, Value>
     }
     for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
         (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (RESULT_READS, "rfad.result-workspace/0.1"),
-        (STUDY_METHODS, "rfad.project-study/0.1")]
+        (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1")]
     {
         for name in names
         {
@@ -1431,7 +1450,7 @@ fn is_mutation(name: &str) -> bool
 
 fn is_project_mutation(name: &str) -> bool
 {
-    matches!(name,"job.cancel" | "study.create") || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
+    name == "job.cancel" || STUDY_MUTATIONS.contains(&name) || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }
 
@@ -1448,12 +1467,18 @@ fn solver_request(name: &str) -> bool
 fn solver_capabilities(runtime_configured: bool) -> Value
 {
     json!({"analysis_profiles":[NATIVE_PCB_PROFILE],"runtime_profiles":[NATIVE_RUNTIME_PROFILE],
-        "runtime_configured":runtime_configured,"port_count":2,"execution_modes":["solve_and_postprocess","postprocess_only"]})
+        "runtime_configured":runtime_configured,"port_count":2,"supported_port_counts":[1,2],
+        "execution_modes":["solve_and_postprocess","postprocess_only"]})
 }
 
 fn project_has_worker(project: &Project) -> bool
 {
-    project.has_cad_work() || project.has_solver_work()
+    project.has_cad_work() || project_has_openems(project)
+}
+
+fn project_has_openems(project: &Project) -> bool
+{
+    project.has_solver_work() || project.has_study_work()
 }
 
 fn solver_reference<'a>(reference: &'a Value, identity_field: &str) -> crate::Result<(Uuid, &'a str)>

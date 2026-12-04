@@ -1,10 +1,13 @@
 //! @brief 격자 연구의 원래 사양·스냅샷·후보 계획을 소유 프로젝트에 등록한다.
 
 mod specification;
+mod execution;
 
 use super::*;
 use crate::solver::{make_native_plan, solver_digest, verify_transform};
 use specification::{Specification, initial_specification};
+pub(crate) use execution::StudyControl;
+use execution::StudyStatus;
 
 const MAX_STUDIES: usize = 32;
 const DEFINITION: &str = "rfad.project-study-definition/0.1";
@@ -30,6 +33,12 @@ pub(super) struct Study
     definition: Value,
     cases: Vec<StudyCase>,
     created_at: i64,
+    #[serde(default)]
+    state: StudyStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    current_job: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -38,6 +47,12 @@ struct StudyCase
     grid_mm: f64,
     analysis_plan: Value,
     estimated_memory_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prepared_plan: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    result_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attempts: Vec<Uuid>,
 }
 
 impl Project
@@ -105,14 +120,15 @@ impl Project
         {
             let artifact = self.seal_solver_file(&folder,&format!("plan-{index}.json"),&canonical_bytes(plan)?)?;
             let analysis_plan = json!({"plan_id":plan["plan_id"],"content_hash":canonical_hash(plan)?,"artifact":artifact});
-            cases.push(StudyCase {grid_mm:grid,analysis_plan,estimated_memory_bytes:estimated_memory(plan)?});
+            cases.push(StudyCase {grid_mm:grid,analysis_plan,estimated_memory_bytes:estimated_memory(plan)?,
+                prepared_plan:None,result_id:None,attempts:Vec::new()});
         }
         let definition = json!({"schema":DEFINITION,"study_id":id,"snapshot":snapshot,"specification":request.specification,
             "preflight_guards":guards,"plans":cases.iter().map(|case| &case.analysis_plan).collect::<Vec<_>>(),"runtime_identity":runtime});
         let definition = self.seal_solver_file(&folder,"definition.json",&canonical_bytes(&definition)?)?;
         self.seal_snapshot(&snapshot,&source)?;
         let entry = Study {id,name:spec.name,snapshot:snapshot.clone(),specification:request.specification.clone(),
-            runtime_identity:runtime,definition,cases,created_at:now};
+            runtime_identity:runtime,definition,cases,created_at:now,state:StudyStatus::Ready,current_job:None,message:None};
         let response = json!({"study_id":id,"state":"ready","snapshot":snapshot});
         let mut state = self.state.clone();
         state.studies.insert(id,entry);
@@ -127,16 +143,52 @@ impl Project
         let mut studies: Vec<_> = self.state.studies.values().collect();
         studies.sort_by_key(|study| std::cmp::Reverse((study.created_at,study.id)));
         json!({"studies":studies.iter().map(|study| json!({"study_id":study.id,"name":study.name,
-            "state":"ready","created_at":study.created_at})).collect::<Vec<_>>()})
+            "state":study.state,"created_at":study.created_at})).collect::<Vec<_>>()})
     }
 
     /// @brief 엔진을 실행하지 않고 봉인된 정의·원본·후보를 검증하여 상태를 반환한다.
     pub(crate) fn study_get(&self, id: Uuid, executable: Option<&Path>) -> Result<Value>
     {
         let study = self.state.studies.get(&id).ok_or(Error::Schema("현재 프로젝트의 연구를 찾을 수 없습니다."))?;
+        self.verify_study_definition(study)?;
+        let mut rows = Vec::with_capacity(study.cases.len());
+        for (index,case) in study.cases.iter().enumerate()
+        {
+            let plan = self.verify_study_case(study,case)?;
+            let phase = if case.result_id.is_some() {"done"} else if case.prepared_plan.is_some() {"solve"} else {"prepare"};
+            let mut row = json!({"index":index,"grid_mm":case.grid_mm,"phase":phase,"attempt_count":case.attempts.len(),
+                "result_id":case.result_id,"power_balance":null,"estimated_memory_bytes":case.estimated_memory_bytes});
+            if case.result_id.is_some()
+            {
+                let lines: [usize; 3] = serde_json::from_value(plan["resource_estimate"]["grid_line_counts"].clone())?;
+                row["native_grid_points"] = json!(lines.into_iter().product::<usize>());
+            }
+            rows.push(row);
+        }
+        let current = study.current_job.and_then(|key| self.state.jobs.get(&key))
+            .map(|job| json!({"job_id":job.id,"state":job.state(),"run_id":job.run_id}));
+        let matches = executable.is_some_and(|path| {
+            solver_digest(path).is_ok_and(|hash| study.runtime_identity["engine_sha256"] == hash)
+                && verify_transform(path,&study.runtime_identity).is_ok()
+        });
+        let result = json!({"schema":VIEW,"study_id":id,"project_id":self.id(),"name":study.name,"state":study.state,
+            "snapshot":study.snapshot,"specification":study.specification,"created_at":study.created_at,
+            "source_revision_matches_current":study.snapshot["revision_id"] == json!(self.head()),
+            "cases":rows,"current_job":current,"message":study.message.as_deref().unwrap_or("스냅샷과 모든 계획을 고정했습니다."),
+            "assessment":null,"runtime_configured":executable.is_some(),"runtime_matches":matches,"power_unit":"W*s^2",
+            "absolute_power_w":null,"physics_validated":false,"fabrication_validated":false,"measurement_validated":false});
+        if canonical_bytes(&result)?.len() > 60 * 1024
+        {
+            return Err(Error::Resource("연구 표시 자료가 60 KiB를 초과했습니다."));
+        }
+        Ok(result)
+    }
+
+    fn verify_study_definition(&self, study: &Study) -> Result<()>
+    {
         let raw = self.read_artifact_reference(&study.definition,256 * 1024)?;
         let definition: Value = serde_json::from_slice(&raw)?;
-        if canonical_bytes(&definition)? != raw || definition["schema"] != DEFINITION || definition["study_id"] != json!(id)
+        if canonical_bytes(&definition)? != raw || definition["schema"] != DEFINITION || definition["study_id"] != json!(study.id)
             || definition["snapshot"] != study.snapshot || definition["specification"] != study.specification
             || definition["runtime_identity"] != study.runtime_identity
             || definition["plans"] != json!(study.cases.iter().map(|case| &case.analysis_plan).collect::<Vec<_>>())
@@ -144,34 +196,39 @@ impl Project
             return Err(Error::Integrity("연구의 불변 정의 또는 사례 참조가 등록 내용과 다릅니다."));
         }
         self.frozen_source(&study.snapshot)?;
-        let mut rows = Vec::with_capacity(study.cases.len());
-        for (index,case) in study.cases.iter().enumerate()
+        Ok(())
+    }
+
+    fn verify_study_case(&self, study: &Study, case: &StudyCase) -> Result<Value>
+    {
+        let plan = self.read_solver_artifact(&case.analysis_plan)?;
+        if plan["snapshot"] != study.snapshot || plan["runtime_identity"] != study.runtime_identity
+            || plan["case"]["settings"]["auto_mesh"]["grid_mm"] != case.grid_mm || estimated_memory(&plan)? != case.estimated_memory_bytes
         {
-            let plan = self.read_solver_artifact(&case.analysis_plan)?;
-            if plan["snapshot"] != study.snapshot || plan["runtime_identity"] != study.runtime_identity
-                || plan["case"]["settings"]["auto_mesh"]["grid_mm"] != case.grid_mm
-                || estimated_memory(&plan)? != case.estimated_memory_bytes
+            return Err(Error::Integrity("연구의 봉인한 사례 계획과 기준 개정 또는 격자가 다릅니다."));
+        }
+        if let Some(reference) = &case.prepared_plan
+        {
+            let prepared = self.read_solver_artifact(reference)?;
+            if prepared["analysis_plan"] != case.analysis_plan || prepared["snapshot"] != study.snapshot
+                || prepared["runtime_identity"] != study.runtime_identity
             {
-                return Err(Error::Integrity("연구의 봉인한 사례 계획과 기준 개정 또는 격자가 다릅니다."));
+                return Err(Error::Integrity("연구 준비가 봉인한 분석 계획에 속하지 않습니다."));
             }
-            rows.push(json!({"index":index,"grid_mm":case.grid_mm,"phase":"prepare","attempt_count":0,
-                "result_id":null,"power_balance":null,"estimated_memory_bytes":case.estimated_memory_bytes}));
         }
-        let matches = executable.is_some_and(|path| {
-            solver_digest(path).is_ok_and(|hash| study.runtime_identity["engine_sha256"] == hash)
-                && verify_transform(path,&study.runtime_identity).is_ok()
-        });
-        let result = json!({"schema":VIEW,"study_id":id,"project_id":self.id(),"name":study.name,"state":"ready",
-            "snapshot":study.snapshot,"specification":study.specification,"created_at":study.created_at,
-            "source_revision_matches_current":study.snapshot["revision_id"] == json!(self.head()),
-            "cases":rows,"current_job":null,"message":"스냅샷과 모든 계획을 고정했습니다.","assessment":null,
-            "runtime_configured":executable.is_some(),"runtime_matches":matches,"power_unit":"W*s^2",
-            "absolute_power_w":null,"physics_validated":false,"fabrication_validated":false,"measurement_validated":false});
-        if canonical_bytes(&result)?.len() > 60 * 1024
+        if let Some(id) = case.result_id
         {
-            return Err(Error::Resource("연구 표시 자료가 60 KiB를 초과했습니다."));
+            let job = self.completed_solver_job(id)?;
+            let event = job.events.last().ok_or(Error::Integrity("완료한 연구 사례의 게시 증거가 없습니다."))?;
+            let result = self.verified_solver_dataset(job,&event["operation_result"])?;
+            if result["provenance"]["analysis_plan_id"] != case.analysis_plan["plan_id"]
+                || result["provenance"]["prepared_plan_id"] != case.prepared_plan.as_ref().map_or(Value::Null, |plan| plan["prepared_plan_id"].clone())
+                || result["provenance"]["source_hash"] != study.snapshot["content_hash"]
+            {
+                return Err(Error::Integrity("연구 후보의 완료 결과가 원래 준비와 저장 개정에 속하지 않습니다."));
+            }
         }
-        Ok(result)
+        Ok(plan)
     }
 }
 

@@ -56,6 +56,14 @@ impl Project
         Ok(Operation::SolverRun {prepared_plan:reference.clone(), budget_seconds:budget, raw_result_id})
     }
 
+    /// @brief 연구 재개 접수 전에 봉인한 입력 XML과 준비 참조가 실제 계획과 일치하는지 대조한다.
+    pub(super) fn verify_study_preparation(&self, reference: &Value, budget: f64, executable: Option<&Path>) -> Result<()>
+    {
+        let mode = self.solver_mode(reference,executable,None)?;
+        self.solver_inputs(reference,budget,&mode,Uuid::nil())?;
+        Ok(())
+    }
+
     pub(crate) fn has_solver_work(&self) -> bool
     {
         self.state.jobs.values().any(|job| matches!(job.operation, Operation::SolverRun { .. })
@@ -111,10 +119,9 @@ impl Project
         let job = job.clone();
         if job.state() != "queued"
         {
-            let path = self.root.join("runs").join(job.run_id.to_string()).join("manifest.json");
-            if job.state() == "postprocessing" && path.is_file()
+            if self.recover_published_solver(key,now)?
             {
-                return self.finish_solver_result(key, now, self.solver_outcome(&job, &path));
+                return Ok(());
             }
             return self.finish_solver(key, now, "interrupted", json!({"reason":"이전 연결에서 해석 작업이 중단됐습니다."}), Vec::new());
         }
@@ -143,6 +150,23 @@ impl Project
             self.finish_solver(key, now, state, task.termination(), Vec::new())?;
         }
         Ok(())
+    }
+
+    /// @brief 게시 후 서비스 종료로 완료 접수만 남은 실행을 원래 불변 자료에서 복구한다.
+    pub(super) fn recover_published_solver(&mut self, key: Uuid, now: i64) -> Result<bool>
+    {
+        let job = self.state.jobs.get(&key).ok_or(Error::Integrity("복구할 해석 작업을 찾을 수 없습니다."))?;
+        if !matches!(job.operation, Operation::SolverRun {..}) || job.state() != "postprocessing"
+        {
+            return Ok(false);
+        }
+        let path = self.root.join("runs").join(job.run_id.to_string()).join("manifest.json");
+        if !path.is_file()
+        {
+            return Ok(false);
+        }
+        self.finish_solver_result(key,now,self.solver_outcome(job,&path))?;
+        Ok(true)
     }
 
     fn launch_solver(&self, executable: Option<&Path>, job: &Job) -> Result<SolverTask>
