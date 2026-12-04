@@ -6,10 +6,26 @@ use crate::canonical::canonical_bytes;
 use hdf5_pure::FileBuilder;
 use serde_json::{Value, json};
 use std::fmt::Write;
+use Hdf5Array::{Bytes, Floats, PortIds};
 
 pub(in crate::project) const NETWORK_EXPORT_LIMIT: usize = 512 * 1024;
 const STATUS_CODES: &[&str] = &["valid", "missing", "singular", "ill_conditioned", "unsupported", "outside_validity", "nonfinite"];
 const ORIGIN_CODES: &[&str] = &["computed", "measured", "imported", "derived", "interpolated", "unknown"];
+
+pub(in crate::project) enum Hdf5Array
+{
+    Bytes(Vec<u8>),
+    Floats(Vec<f64>),
+    PortIds(Vec<String>),
+}
+
+/// @brief 교환 파일의 읽기와 쓰기가 동일한 profile과 상태 번호를 사용한다.
+pub(in crate::project) fn hdf5_profile() -> Result<Vec<u8>>
+{
+    canonical_bytes(&json!({"profile":"rfad.network-hdf5/0.1","complex_axis":"real_imag_last",
+        "float_dtype":"<f8","mask_dtype":"|u1","port_id_dtype":"|S36","layout":"contiguous","compression":null,
+        "track_times":false,"status_codes":STATUS_CODES,"origin_codes":ORIGIN_CODES}))
+}
 
 impl NetworkPage
 {
@@ -80,15 +96,43 @@ impl NetworkPage
     /// @brief 같은 레이아웃을 파일 보존 경계의 바이트 상한 안에서 생성한다.
     pub(in crate::project) fn encode_hdf5(&self, dataset: &Value, limit: usize) -> Result<Vec<u8>>
     {
-        let profile = canonical_bytes(&json!({"profile":"rfad.network-hdf5/0.1","complex_axis":"real_imag_last",
-            "float_dtype":"<f8","mask_dtype":"|u1","port_id_dtype":"|S36","layout":"contiguous","compression":null,
-            "track_times":false,"status_codes":STATUS_CODES,"origin_codes":ORIGIN_CODES}))?;
+        let profile = hdf5_profile()?;
         let metadata = canonical_bytes(dataset)?;
         let samples = self.frequency_hz.len();
         let ports = self.port_ids.len();
         let entries = samples * ports * ports;
         check_hdf5_size(profile.len() + metadata.len() + samples * 9 + entries * 19 + samples * ports * 17 + ports * 36, limit)?;
 
+        let mut file = FileBuilder::new();
+        for (name, shape, data) in self.hdf5_arrays(profile, metadata)?
+        {
+            let output = file.create_dataset(name);
+            match data
+            {
+                Bytes(bytes) =>
+                {
+                    output.with_shape(&shape).with_u8_data(&bytes);
+                }
+                Floats(values) =>
+                {
+                    output.with_shape(&shape).with_f64_data(&values);
+                }
+                PortIds(ids) =>
+                {
+                    let ids = ids.iter().map(String::as_str).collect::<Vec<_>>();
+                    output.with_ascii_strings_sized(&ids, 36).map_err(hdf5_error)?;
+                }
+            }
+        }
+        let raw = file.finish().map_err(hdf5_error)?;
+        check_hdf5_size(raw.len(), limit)?;
+        Ok(raw)
+    }
+
+    /// @brief null, 유효 마스크, 상태 배열을 원문과 대조할 수 있는 열거 순서로 만든다.
+    pub(in crate::project) fn hdf5_arrays(&self, profile: Vec<u8>, metadata: Vec<u8>) -> Result<Vec<(&'static str, Vec<u64>, Hdf5Array)>>
+    {
+        let [samples, ports] = [self.frequency_hz.len(), self.port_ids.len()];
         let values = self.values_ri.iter().flatten().flatten();
         let presence = values.clone().map(|value| u8::from(value.is_some())).collect::<Vec<_>>();
         let values = values.flat_map(|value| value.unwrap_or([f64::NAN; 2])).collect::<Vec<_>>();
@@ -99,24 +143,28 @@ impl NetworkPage
         let status = codes(self.sample_status.iter().flatten().flatten(), STATUS_CODES)?;
         let origin = codes(self.sample_origin.iter(), ORIGIN_CODES)?;
         let port_ids = self.port_ids.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let ids = port_ids.iter().map(String::as_str).collect::<Vec<_>>();
         let [samples, ports] = [samples as u64, ports as u64];
-        let matrix_shape = [samples, ports, ports];
-        let mut file = FileBuilder::new();
-        file.create_dataset("profile").with_u8_data(&profile);
-        file.create_dataset("metadata_json").with_u8_data(&metadata);
-        file.create_dataset("frequency_hz").with_f64_data(&self.frequency_hz);
-        file.create_dataset(&self.parameter_kind.to_ascii_lowercase()).with_shape(&[samples, ports, ports, 2]).with_f64_data(&values);
-        file.create_dataset("network_value_present").with_shape(&matrix_shape).with_u8_data(&presence);
-        file.create_dataset("valid_mask").with_shape(&matrix_shape).with_u8_data(&valid);
-        file.create_dataset("sample_status").with_shape(&matrix_shape).with_u8_data(&status);
-        file.create_dataset("sample_origin").with_u8_data(&origin);
-        file.create_dataset("z0_ohm").with_shape(&[samples, ports, 2]).with_f64_data(&references);
-        file.create_dataset("z0_value_present").with_shape(&[samples, ports]).with_u8_data(&reference_presence);
-        file.create_dataset("port_ids").with_ascii_strings_sized(&ids, 36).map_err(hdf5_error)?;
-        let raw = file.finish().map_err(hdf5_error)?;
-        check_hdf5_size(raw.len(), limit)?;
-        Ok(raw)
+        let matrix_shape = vec![samples, ports, ports];
+        let kind = match self.parameter_kind.as_str()
+        {
+            "S" => "s",
+            "Z" => "z",
+            "Y" => "y",
+            _ => return Err(Error::Integrity("HDF5 교환에 등록되지 않은 복소 행렬 종류입니다.")),
+        };
+        Ok(vec![
+            ("profile", vec![profile.len() as u64], Bytes(profile)),
+            ("metadata_json", vec![metadata.len() as u64], Bytes(metadata)),
+            ("frequency_hz", vec![samples], Floats(self.frequency_hz.clone())),
+            (kind, vec![samples, ports, ports, 2], Floats(values)),
+            ("network_value_present", matrix_shape.clone(), Bytes(presence)),
+            ("valid_mask", matrix_shape.clone(), Bytes(valid)),
+            ("sample_status", matrix_shape, Bytes(status)),
+            ("sample_origin", vec![samples], Bytes(origin)),
+            ("z0_ohm", vec![samples, ports, 2], Floats(references)),
+            ("z0_value_present", vec![samples, ports], Bytes(reference_presence)),
+            ("port_ids", vec![ports], PortIds(port_ids)),
+        ])
     }
 
     pub(in crate::project) fn export_touchstone_suffix(&self) -> String

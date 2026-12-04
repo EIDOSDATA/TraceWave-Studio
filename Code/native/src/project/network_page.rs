@@ -11,6 +11,7 @@ mod compare;
 mod export;
 pub use compare::{ComparisonPoint, ComplexComparison};
 pub(super) use export::NETWORK_EXPORT_LIMIT;
+pub(super) use export::{Hdf5Array, hdf5_profile};
 
 type Pair = [f64; 2];
 type Matrix<T> = Vec<Vec<T>>;
