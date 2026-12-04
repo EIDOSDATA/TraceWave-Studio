@@ -36,18 +36,18 @@ const EVIDENCE: &[(&str, &str, &str)] = &[
     ("measurement-evidence-reported","제출 근거","reported"),
 ];
 
-pub(super) struct Input
+pub(in crate::result_view) struct Input
 {
     id: SharedString,
     entity: Entity<Note>,
     initial: String,
-    pub(super) anchor: ScrollAnchor,
+    pub(in crate::result_view) anchor: ScrollAnchor,
     _scroll_focus: Subscription,
 }
 
 impl Input
 {
-    pub(super) fn new(id: impl Into<SharedString>, label: impl Into<SharedString>, value: String, tab: isize, scroll: &ScrollHandle, window: &mut Window,
+    pub(in crate::result_view) fn new(id: impl Into<SharedString>, label: impl Into<SharedString>, value: String, tab: isize, scroll: &ScrollHandle, window: &mut Window,
         cx: &mut Context<Workspace>) -> Self
     {
         let id = id.into();
@@ -63,33 +63,33 @@ impl Input
         Self {id,entity,initial,anchor,_scroll_focus:subscription}
     }
 
-    pub(super) fn value<'a>(&self, cx: &'a App) -> Result<&'a str>
+    pub(in crate::result_view) fn value<'a>(&self, cx: &'a App) -> Result<&'a str>
     {
         self.entity.read(cx).committed_value().ok_or(Error::Conflict("한글 입력 조합을 마친 뒤 검토하십시오."))
     }
 
-    pub(super) fn handle(&self, cx: &App) -> FocusHandle
+    pub(in crate::result_view) fn handle(&self, cx: &App) -> FocusHandle
     {
         self.entity.read(cx).focus.clone()
     }
 
-    pub(super) fn render(&self) -> Stateful<Div>
+    pub(in crate::result_view) fn render(&self) -> Stateful<Div>
     {
         div().id(format!("{}-anchor",self.id)).min_w_0().flex_1()
             .anchor_scroll(Some(self.anchor.clone())).child(self.entity.clone())
     }
 }
 
-pub(super) struct AnchoredControl
+pub(in crate::result_view) struct AnchoredControl
 {
-    pub(super) focus: FocusHandle,
-    pub(super) anchor: ScrollAnchor,
+    pub(in crate::result_view) focus: FocusHandle,
+    pub(in crate::result_view) anchor: ScrollAnchor,
     _scroll_focus: Subscription,
 }
 
 impl AnchoredControl
 {
-    pub(super) fn new(tab: isize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(in crate::result_view) fn new(tab: isize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let focus = cx.focus_handle().tab_index(tab).tab_stop(true);
         let anchor = ScrollAnchor::for_handle(scroll.clone());
@@ -98,10 +98,10 @@ impl AnchoredControl
     }
 }
 
-pub(super) struct Review
+pub(in crate::result_view) struct Review
 {
-    pub(super) input: Value,
-    pub(super) candidate: Value,
+    pub(in crate::result_view) input: Value,
+    pub(in crate::result_view) candidate: Value,
 }
 
 pub(super) struct Draft
@@ -493,7 +493,7 @@ fn import_focus(draft: &Draft, window: &mut Window, cx: &mut Context<Workspace>)
 }
 
 /// @brief 새 검토 표가 배치된 뒤 초점이 있는 조작 위치를 창에 표시한다.
-pub(super) fn reveal_focus(handle: FocusHandle, anchor: ScrollAnchor, window: &mut Window, cx: &mut Context<Workspace>)
+pub(in crate::result_view) fn reveal_focus(handle: FocusHandle, anchor: ScrollAnchor, window: &mut Window, cx: &mut Context<Workspace>)
 {
     cx.on_next_frame(window,move |_,window,cx| {
         if handle.is_focused(window)
@@ -608,7 +608,7 @@ fn cancel(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &m
     focus(next,window,cx);
 }
 
-pub(super) fn focus(next: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Workspace>)
+pub(in crate::result_view) fn focus(next: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Workspace>)
 {
     if let Some(focus) = next
     {

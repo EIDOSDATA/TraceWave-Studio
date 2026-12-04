@@ -119,7 +119,7 @@ impl ResultView
 
     pub(crate) fn has_draft(&self) -> bool
     {
-        self.import.has_draft() || self.measurement.has_draft() || self.comparison.has_draft()
+        self.import.has_draft() || self.measurement.has_draft() || self.comparison.has_draft() || self.target_assessment.has_draft()
     }
 
     fn open_scope(&mut self, project: &Project, scope: Scope)

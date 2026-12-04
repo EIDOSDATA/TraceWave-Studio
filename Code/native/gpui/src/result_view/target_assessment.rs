@@ -11,6 +11,8 @@ use crate::workspace::{Workspace, control, section_title};
 
 const PAGE_SIZE: usize = 201;
 
+mod review;
+
 pub(super) struct TargetAssessmentView
 {
     selected: Option<Uuid>,
@@ -19,6 +21,9 @@ pub(super) struct TargetAssessmentView
     criterion: usize,
     previous: FocusHandle,
     next: FocusHandle,
+    launch: FocusHandle,
+    draft: Option<review::Draft>,
+    notice: Option<String>,
     error: Option<String>,
 }
 
@@ -26,8 +31,14 @@ impl TargetAssessmentView
 {
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self
     {
-        Self {selected:None,summary:Value::Null,page:Value::Null,criterion:0,error:None,
-            previous:cx.focus_handle().tab_index(84).tab_stop(true),next:cx.focus_handle().tab_index(85).tab_stop(true)}
+        Self {selected:None,summary:Value::Null,page:Value::Null,criterion:0,draft:None,notice:None,error:None,
+            previous:cx.focus_handle().tab_index(84).tab_stop(true),next:cx.focus_handle().tab_index(85).tab_stop(true),
+            launch:cx.focus_handle().tab_index(71).tab_stop(true)}
+    }
+
+    pub(super) fn has_draft(&self) -> bool
+    {
+        self.draft.is_some()
     }
 
     pub(super) fn reset(&mut self)
@@ -36,6 +47,7 @@ impl TargetAssessmentView
         self.summary = Value::Null;
         self.page = Value::Null;
         self.criterion = 0;
+        self.notice = None;
         self.error = None;
     }
 
@@ -74,6 +86,10 @@ impl TargetAssessmentView
 
     pub(super) fn list(&self, source: &Value, cx: &mut Context<Workspace>) -> Div
     {
+        if self.draft.is_some()
+        {
+            return div();
+        }
         let entries = array(&source["historical_assessments"]);
         let mut panel = div().w_full().flex().flex_col().gap_2().child(section_title("저장된 평가"));
         if entries.is_empty()
@@ -97,6 +113,18 @@ impl TargetAssessmentView
             panel = panel.child(div().id("target-assessment-error").accessibility_id("target-assessment-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone()));
         }
+        if let Some(draft) = &self.draft
+        {
+            return panel.child(draft.render(cx));
+        }
+        if source["source"]["kind"] == "network"
+        {
+            panel = panel.child(review::buttons(&self.launch,self.summary.is_object(),cx));
+        }
+        if let Some(message) = &self.notice
+        {
+            panel = panel.child(status("target-assessment-notice",message.clone()));
+        }
         if self.summary.is_null()
         {
             return panel;
@@ -113,18 +141,8 @@ impl TargetAssessmentView
 
     fn criteria(&self, criteria: &[Value], cx: &mut Context<Workspace>) -> Div
     {
-        let rows = criteria.iter().enumerate().map(|(index,row)| {
-            let coverage = &row["coverage"];
-            let counts = format!("{} / {}",number(&coverage["available"]),number(&coverage["required"]));
-            let sign = if row["operator"] == "le" {"≤"} else {"≥"};
-            let limit = &row["limit"];
-            (format!("target-assessment-criterion-{index}"),vec![metric(&row["metric"]).to_owned(),
-                format!("{sign} {}",quantity(&limit["value"],&limit["unit"])),counts,
-                decision(&row["status"]).to_owned(),text(&row["reason"]).to_owned()])
-        }).collect();
         div().flex().flex_col().gap_2()
-            .child(table_with_spans("target-assessment-criteria","저장된 목표별 판정",
-                &["지표","한계","가능 / 요구","판정","이유"],&[2,2,2,2,4],rows))
+            .child(criterion_table("저장된 목표별 판정",criteria))
             .child(div().flex().flex_wrap().gap_2().children(criteria.iter().enumerate().map(|(index,row)| {
                 source_button(format!("target-assessment-select-criterion-{index}"),metric(&row["metric"]).to_owned(),50 + index,
                     self.criterion == index).on_click(action(cx,move |view,_| {
@@ -150,15 +168,13 @@ impl TargetAssessmentView
         };
         let (scale, unit) = frequency_unit(&report["frequency_max_hz"]);
         let rows = points.iter().enumerate().map(|(index,point)| {
-            let hz = point["frequency_hz"].as_f64().map_or_else(|| "미정".to_owned(),|hz| format!("{} {unit}",scalar(hz / scale)));
-            let value = if point["value_state"] == "negative_infinity" {"−∞ dB".to_owned()}
-                else {quantity(&point["value"],&criterion["limit"]["unit"])};
-            let reason = point["reason"].as_str().unwrap_or("—").to_owned();
-            (format!("target-assessment-point-{}",offset + index),vec![hz,value,decision(&point["status"]).to_owned(),reason])
+            (format!("target-assessment-point-{}",offset + index),sample_cells(point,scale,unit,&criterion["limit"]["unit"]))
         }).collect();
         let label = if preview {"저장된 미리보기"} else {"저장된 표본"};
         let start = if points.is_empty() {0} else {offset + 1};
         div().flex().flex_col().gap_2()
+            .when_some(estimated_span(criterion,scale,unit),|panel,message|
+                panel.child(status("target-assessment-sampled-span",message)))
             .child(status("target-assessment-sample-range",format!("{label} {start}–{} / {total}건",offset + points.len())))
             .child(div().flex().flex_wrap().gap_2()
                 .when(preview && total > 0,|bar| bar.child(control("target-assessment-all","전체 표본 보기",83)
@@ -183,6 +199,37 @@ impl TargetAssessmentView
             .child(table_with_spans("target-assessment-samples","실제 목표 표본",
                 &["주파수","값","판정","이유"],&[2,2,2,4],rows))
     }
+}
+
+fn criterion_table(title: &'static str, criteria: &[Value]) -> gpui::Stateful<Div>
+{
+    let rows = criteria.iter().enumerate().map(|(index,row)| {
+        let coverage = &row["coverage"];
+        let counts = format!("{} / {}",number(&coverage["available"]),number(&coverage["required"]));
+        let sign = if row["operator"] == "le" {"≤"} else {"≥"};
+        let limit = &row["limit"];
+        (format!("target-assessment-criterion-{index}"),vec![metric(&row["metric"]).to_owned(),
+            format!("{sign} {}",quantity(&limit["value"],&limit["unit"])),counts,
+            decision(&row["status"]).to_owned(),text(&row["reason"]).to_owned()])
+    }).collect();
+    table_with_spans("target-assessment-criteria",title,&["지표","한계","가능 / 요구","판정","이유"],&[2,2,2,2,4],rows)
+}
+
+fn sample_cells(point: &Value, scale: f64, unit: &str, metric_unit: &Value) -> Vec<String>
+{
+    let hz = point["frequency_hz"].as_f64().map_or_else(|| "미정".to_owned(),|hz| format!("{} {unit}",scalar(hz / scale)));
+    let value = if point["value_state"] == "negative_infinity" {"−∞ dB".to_owned()} else {quantity(&point["value"],metric_unit)};
+    let reason = point["reason"].as_str().unwrap_or("—").to_owned();
+    vec![hz,value,decision(&point["status"]).to_owned(),reason]
+}
+
+fn estimated_span(criterion: &Value, scale: f64, unit: &str) -> Option<String>
+{
+    let estimate = &criterion["sampled_estimate"];
+    let low = estimate["low_hz"].as_f64()?;
+    let high = estimate["high_hz"].as_f64()?;
+    Some(format!("표본에서 추정한 분수 대역폭 {} · {}–{} {unit}",
+        quantity(&estimate["value"],&estimate["unit"]),scalar(low / scale),scalar(high / scale)))
 }
 
 fn provenance(summary: &Value, source: &Value) -> Div

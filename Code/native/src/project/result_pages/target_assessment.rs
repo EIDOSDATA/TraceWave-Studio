@@ -15,6 +15,32 @@ pub enum TargetAssessmentQuery
 
 impl Project
 {
+    /// @brief 화면에서 선택한 복소 자료와 현재 개정의 평가 대상 및 포트를 고정한다.
+    pub fn network_assessment_form(&self, source: &Value, pin: &Value) -> Result<Value>
+    {
+        if source["kind"] != "network"
+        {
+            return Err(Error::Unsupported("현재 개정에 등록된 복소 자료를 선택하십시오."));
+        }
+        let selected = self.pinned_source(source,pin)?;
+        let current = self.read_revision(self.head())?;
+        let records = current["extensions"][crate::project::NETWORK_LIBRARY]["datasets"].as_array()
+            .ok_or(Error::Conflict("현재 개정에 선택한 복소 자료가 없습니다."))?;
+        let entry = records.iter().find(|entry| entry["id"] == source["dataset_id"])
+            .ok_or(Error::Conflict("현재 개정에 선택한 복소 자료가 없습니다."))?;
+        if entry["dataset"] != selected.artifact
+        {
+            return Err(Error::Conflict("현재 개정의 복소 자료와 선택한 원문이 다릅니다."));
+        }
+        let targets = current["targets"].as_array().into_iter().flatten().map(|target| {
+            json!({"id":target["id"],"name":target["name"],"revision_id":target["revision_id"],"port_id":target["port_id"],
+                "reference_plane":target["reference_plane"],"reference_impedance":target["reference_impedance"]})
+        }).collect::<Vec<_>>();
+        let descriptor = NetworkPage::decode(&selected.dataset)?.descriptor(&selected.dataset);
+        bounded_result(json!({"expected_revision":self.head(),"dataset_id":entry["id"],"name":entry["name"],
+            "descriptor":descriptor,"targets":targets}))
+    }
+
     /// @brief 현재 개정에 등록된 기존 평가를 공개 네트워크 경로에서 읽는다.
     pub(crate) fn read_target_assessment(&self, expected: Uuid, id: Uuid, query: TargetAssessmentQuery) -> Result<Value>
     {
