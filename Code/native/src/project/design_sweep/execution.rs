@@ -26,7 +26,7 @@ pub(super) struct SweepRecord
 {
     pub outcome: SweepOutcome,
     evaluation_key: Value,
-    artifact: Value,
+    pub(super) artifact: Value,
 }
 
 #[derive(Clone,Default,Deserialize,Serialize)]
@@ -74,7 +74,7 @@ impl Project
         let startable = entry.run.wall_seconds < budget["wall_seconds"].as_f64().unwrap_or(0.)
             && *engine == sweep_engine() && !self.has_design_sweep_work() && !self.has_study_work() && !self.has_solver_work();
         json!({"start":status==StudyStatus::Ready && startable,"cancel":status.active() || status==StudyStatus::Ready,
-            "resume":resumable(status) && startable,"recipe":true,"replay":true,"export":false,"rank":false})
+            "resume":resumable(status) && startable,"recipe":true,"replay":true,"export":true,"rank":false})
     }
 
     /// @brief 대기·재개·취소의 영수증을 저장한 다음 후보를 별도 작업으로 진행한다.
