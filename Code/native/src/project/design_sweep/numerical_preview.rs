@@ -221,7 +221,7 @@ fn candidate(input: &SweepInput, physical: &Value, ordinal: usize) -> Result<(Va
     Ok((row,settings))
 }
 
-fn setting_diagnostic((error,field): SettingsError) -> (&'static str,Value)
+pub(super) fn setting_diagnostic((error,field): SettingsError) -> (&'static str,Value)
 {
     let message = error.to_string();
     let (code,message) = message.split_once(' ').expect("코드와 원인의 오류 형식");
@@ -236,7 +236,7 @@ fn setting_diagnostic((error,field): SettingsError) -> (&'static str,Value)
 }
 
 /// @brief 표시 숫자의 정수/실수 차이를 물리 입력의 해시에서 제거한다.
-fn numeric_key(value: &Value) -> Value
+pub(super) fn numeric_key(value: &Value) -> Value
 {
     match value
     {

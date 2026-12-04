@@ -4,6 +4,8 @@ mod circuit_preview;
 mod numerical_preview;
 mod numerical_execution;
 mod numerical_settings;
+mod grid_preview;
+mod expression;
 mod target_checks;
 mod preview_input;
 mod storage;
@@ -96,17 +98,26 @@ impl Project
     /// @brief 현재 개정과 구성된 런타임을 고정해 읽기 전용 후보 검토를 수행한다.
     pub(crate) fn preview_design_sweep(&self, input: &Value, executable: Option<&Path>) -> Result<Value>
     {
+        if input["specification"]["type"] == "grid_sweep"
+        {
+            return self.preview_grid_sweep(&self.sweep_source(input)?,&input["specification"],executable);
+        }
         Ok(self.prepare_design_sweep(input,executable)?.review)
     }
 
     fn prepare_design_sweep(&self, input: &Value, executable: Option<&Path>) -> Result<PreparedSweep>
+    {
+        self.prepare_sweep_from_revision(self.sweep_source(input)?,&input["specification"],executable)
+    }
+
+    fn sweep_source(&self, input: &Value) -> Result<Value>
     {
         let revision = preview_input::identity(&input["expected_revision"])?;
         if revision != self.head()
         {
             return Err(Error::Conflict("연구 입력의 기준 개정이 바뀌었습니다. 다시 조회하십시오."));
         }
-        self.prepare_sweep_from_revision(self.read_revision(revision)?,&input["specification"],executable)
+        self.read_revision(revision)
     }
 
     fn prepare_sweep_from_revision(&self, document: Value, raw: &Value, executable: Option<&Path>) -> Result<PreparedSweep>

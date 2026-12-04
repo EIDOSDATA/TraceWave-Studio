@@ -647,6 +647,7 @@ dependencies = [
  "thiserror",
  "time",
  "unicode-casefold",
+ "unicode-ident",
  "unicode-normalization",
  "uuid",
  "windows-sys",
