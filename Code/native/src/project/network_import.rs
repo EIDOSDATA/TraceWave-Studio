@@ -9,6 +9,7 @@ mod assessment;
 mod solver_projection;
 mod circuit;
 mod transform;
+mod quantity;
 
 use super::*;
 use crate::project::network_page::NetworkPage;
@@ -800,14 +801,16 @@ fn problem_error(problem: Problem) -> Error
 }
 
 /// @brief 원래 표본의 출처와 입력 해시를 별도 파생 자료의 이력에 추가한다.
-fn append_network_operation(result: &mut Value, source: &Value, options: &Value, engine: &Value) -> Result<()>
+fn append_network_operation<'a>(result: &'a mut Value, source: &Value, options: &Value, engine: &Value)
+    -> Result<&'a mut Value>
 {
     let provenance = result["provenance"].as_object_mut().ok_or(Error::Integrity("복소 자료의 원래 출처가 없습니다."))?;
     let operations = provenance.entry("network_operations").or_insert_with(|| json!([])).as_array_mut()
         .filter(|entries| entries.len() < 32).ok_or(Error::Resource("파생 연산의 출처 상한을 초과했습니다."))?;
+    let next = operations.len();
     operations.push(json!({"input_hash":canonical_hash(source)?,"options":options,"engine":engine,
         "source_sample_origin":source["sample_origin"]}));
-    Ok(())
+    Ok(&mut operations[next])
 }
 
 fn checked_name<'a>(value: &'a Value, field: &'static str) -> Candidate<&'a str>

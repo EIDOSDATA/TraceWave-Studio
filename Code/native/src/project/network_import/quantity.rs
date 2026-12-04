@@ -39,7 +39,7 @@ pub(super) fn input(value: &Value, dimension: Option<&str>) -> Candidate<Value>
     }
     else
     {
-        let number = super::super::text::number(text, 0).map_err(|error| {
+        let number = super::text::number(text, 0).map_err(|error| {
             Problem::new(error.code, error.message, "quantity.text")
         })?;
         Some(convert(number, number * scale)?)

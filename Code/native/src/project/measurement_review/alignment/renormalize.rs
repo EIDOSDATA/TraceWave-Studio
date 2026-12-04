@@ -1,7 +1,7 @@
 //! @brief 명시 양의 실수 Z0를 사용하는 복소 S→Z→S 재정규화다.
 
 use crate::project::network_math::{CONDITION_LIMIT, RESIDUAL_LIMIT, real_references, require_basis};
-use crate::project::network_math::matrix::{Diagnostic, Kind, Matrix, convert};
+use crate::project::network_math::matrix::{Diagnostic, Matrix, renormalize};
 use crate::{Error, Result};
 use serde_json::{Value, json};
 
@@ -59,17 +59,4 @@ pub(super) fn run(dataset: &mut Value, references: &Value, input_hash: &str, ope
     dataset["z0_ohm"] = references.clone();
     let lineage = json!({"kind":"renormalize","source_sample_origin":origin,"engine":engine,"input_hash":input_hash});
     Ok((lineage,diagnostics))
-}
-
-fn renormalize(scattering: &Matrix, old: &[f64], new: &[f64]) -> (Option<Matrix>, Value)
-{
-    let (impedance, first) = convert(scattering, Kind::Scattering, Kind::Impedance, old);
-    let Some(impedance) = impedance else
-    {
-        return (None,first.detail());
-    };
-    let (result, second) = convert(&impedance, Kind::Impedance, Kind::Scattering, new);
-    let mut diagnostic = second.detail();
-    diagnostic["first_conversion"] = first.detail();
-    (result,diagnostic)
 }

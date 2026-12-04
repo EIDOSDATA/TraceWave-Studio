@@ -1,8 +1,44 @@
-//! @brief 고정 복소 자료의 원래 기준을 보존하고 S/Z/Y 변환을 별도 개정 후보로 준비한다.
+//! @brief 고정 복소 자료에서 독립 S/Z/Y 변환과 Z0 재정규화를 준비한다.
 
 use super::*;
-use crate::project::network_math::{CONDITION_LIMIT, RESIDUAL_LIMIT, real_references, require_basis};
-use crate::project::network_math::matrix::{Diagnostic, Kind, Matrix, convert};
+use crate::project::network_math::{CONDITION_LIMIT, RESIDUAL_LIMIT, Complex, real_references, require_basis};
+use crate::project::network_math::matrix::{Diagnostic, Kind, Matrix, convert, renormalize};
+
+enum Conversion
+{
+    To(Kind),
+    Renormalize,
+}
+
+impl Conversion
+{
+    fn parse(options: &Value) -> Candidate<Self>
+    {
+        let schema = || Problem::new("E_SCHEMA", "변환 입력 필드가 다릅니다.", "options");
+        let unsupported = || Problem::new("E_UNSUPPORTED", "지원하지 않는 네트워크 변환입니다.", "options");
+        match options["operation"].as_str()
+        {
+            Some("convert") =>
+            {
+                if !has_fields(options, &["operation", "parameter_kind"])
+                {
+                    return Err(schema());
+                }
+                Kind::parse(&options["parameter_kind"]).map(Self::To)
+                    .ok_or(Problem::new("E_UNSUPPORTED", "변환 종류는 S/Z/Y여야 합니다.", "options"))
+            }
+            Some("renormalize") =>
+            {
+                if !has_fields(options, &["operation", "z0_ohm"]) && !has_fields(options, &["operation", "reference"])
+                {
+                    return Err(schema());
+                }
+                Ok(Self::Renormalize)
+            }
+            _ => Err(unsupported()),
+        }
+    }
+}
 
 pub(super) fn validate_parameters(input: &Value) -> Result<()>
 {
@@ -23,27 +59,20 @@ impl Project
         {
             return Ok(Err(problem));
         }
-        let options = &parameters["options"];
-        if options["operation"] != "convert"
+        let conversion = match Conversion::parse(&parameters["options"])
         {
-            return Ok(Err(Problem::new("E_UNSUPPORTED", "지원하지 않는 네트워크 변환입니다.", "options")));
-        }
-        if !has_fields(options, &["operation", "parameter_kind"])
-        {
-            return Ok(Err(Problem::new("E_SCHEMA", "변환 입력 필드가 다릅니다.", "options")));
-        }
-        let Some(target) = Kind::parse(&options["parameter_kind"]) else
-        {
-            return Ok(Err(Problem::new("E_UNSUPPORTED", "변환 종류는 S/Z/Y여야 합니다.", "options.parameter_kind")));
+            Ok(conversion) => conversion,
+            Err(problem) => return Ok(Err(problem)),
         };
-        match self.network_transform(document,parameters,base,target)
+        match self.network_transform(document,parameters,base,conversion)
         {
             Ok(candidate) => Ok(Ok(candidate)),
             Err(error) => Ok(Err(Problem::from_error(error,"dataset_id")?)),
         }
     }
 
-    fn network_transform(&self, document: &Value, parameters: &Value, base: &str, target: Kind) -> Result<NetworkCandidate>
+    fn network_transform(&self, document: &Value, parameters: &Value, base: &str, conversion: Conversion)
+        -> Result<NetworkCandidate>
     {
         let mut library = library(document).map_err(problem_error)?;
         let input = library["datasets"].as_array().into_iter().flatten()
@@ -52,10 +81,11 @@ impl Project
         let options = &parameters["options"];
         let mut engine = json!({"name":"TraceWave Rust","version":env!("CARGO_PKG_VERSION"),"runtime_checked":true,
             "available":true,"condition_limit":CONDITION_LIMIT,"residual_limit":RESIDUAL_LIMIT});
-        let (mut dataset, diagnostics) = converted_dataset(&source, options, target, &engine)?;
+        let (mut dataset, diagnostics) = converted_dataset(&source, options, conversion, &engine)?;
         let manifest = json!({"schema":"tracewave.native-network-transform-source/0.1","version":env!("CARGO_PKG_VERSION"),
             "sources":{"network_import.rs":sha256(include_bytes!("../network_import.rs")),
                 "network_import/transform.rs":sha256(include_bytes!("transform.rs")),
+                "network_import/quantity.rs":sha256(include_bytes!("quantity.rs")),
                 "network_math.rs":sha256(include_bytes!("../network_math.rs")),
                 "network_math/matrix.rs":sha256(include_bytes!("../network_math/matrix.rs")),
                 "network_page.rs":sha256(include_bytes!("../network_page.rs"))}});
@@ -105,45 +135,97 @@ impl Project
     }
 }
 
-fn converted_dataset(source: &Value, options: &Value, target: Kind, engine: &Value) -> Result<(Value, Vec<Value>)>
+fn converted_dataset(source: &Value, options: &Value, conversion: Conversion, engine: &Value) -> Result<(Value, Vec<Value>)>
 {
     NetworkPage::decode(source)?;
     require_basis(source)?;
     let kind = Kind::parse(&source["parameter_kind"]).ok_or(Error::Integrity("복소 자료의 원래 종류가 다릅니다."))?;
     let frequency = source["frequency_hz"].as_array().ok_or(Error::Integrity("복소 자료의 주파수 축이 없습니다."))?;
     let ports = source["port_ids"].as_array().ok_or(Error::Integrity("복소 자료의 포트 축이 없습니다."))?.len();
+    let (target, normalized, quantity) = match conversion
+    {
+        Conversion::To(target) => (target, None, None),
+        Conversion::Renormalize =>
+        {
+            if kind != Kind::Scattering
+            {
+                return Err(Error::Unsupported("Z0를 재정규화할 원본은 S 자료여야 합니다."));
+            }
+            let (rows, quantity) = normalization_references(options, frequency.len(), ports)?;
+            (Kind::Scattering, Some(json!({"operation":"renormalize","z0_ohm":rows})), quantity)
+        }
+    };
+    let next_references = normalized.as_ref().map(|value| &value["z0_ohm"]);
     let mut values = Vec::with_capacity(frequency.len());
     let mut masks = Vec::with_capacity(frequency.len());
     let mut statuses = Vec::with_capacity(frequency.len());
     let mut diagnostics = Vec::with_capacity(frequency.len());
     for (index, hz) in frequency.iter().enumerate()
     {
-        let references = real_references(&source["z0_ohm"][index])?;
+        let old = real_references(&source["z0_ohm"][index])?;
+        let new = next_references.map(|rows| real_references(&rows[index])).transpose()?;
         let mask: Vec<Vec<bool>> = serde_json::from_value(source["valid_mask"][index].clone())?;
-        let (result, diagnostic) = if mask.iter().flatten().all(|valid| *valid)
+        let (result, mut diagnostic) = if mask.iter().flatten().all(|valid| *valid)
         {
             let sample: Matrix = serde_json::from_value(source["values_ri"][index].clone())?;
-            convert(&sample, kind, target, &references)
+            if let Some(new) = new
+            {
+                renormalize(&sample, &old, &new)
+            }
+            else
+            {
+                let (result, diagnostic) = convert(&sample, kind, target, &old);
+                (result, diagnostic.detail())
+            }
         }
         else
         {
-            (None, Diagnostic::missing())
+            (None, Diagnostic::missing().detail())
         };
         let valid = result.is_some();
+        let status = diagnostic["status"].as_str().ok_or(Error::Integrity("변환 표본의 상태가 없습니다."))?;
         values.push(result.map_or_else(|| json!(vec![vec![Value::Null;ports];ports]), |matrix| json!(matrix)));
         masks.push(vec![vec![valid;ports];ports]);
-        statuses.push(vec![vec![diagnostic.status;ports];ports]);
-        let mut detail = diagnostic.detail();
-        detail["frequency_hz"] = hz.clone();
-        diagnostics.push(detail);
+        statuses.push(json!(vec![vec![status;ports];ports]));
+        diagnostic["frequency_hz"] = hz.clone();
+        diagnostics.push(diagnostic);
     }
     let mut dataset = source.clone();
     dataset["parameter_kind"] = json!(target.tag());
     dataset["unit"] = json!(target.unit());
     dataset["values_ri"] = Value::Array(values);
     dataset["valid_mask"] = json!(masks);
-    dataset["sample_status"] = json!(statuses);
+    dataset["sample_status"] = Value::Array(statuses);
     dataset["sample_origin"] = json!(vec!["derived";frequency.len()]);
-    append_network_operation(&mut dataset, source, options, engine)?;
+    if let Some(rows) = next_references
+    {
+        dataset["z0_ohm"] = rows.clone();
+    }
+    let lineage = append_network_operation(&mut dataset, source, normalized.as_ref().unwrap_or(options), engine)?;
+    if let Some(quantity) = quantity
+    {
+        lineage["original_options"] = options.clone();
+        lineage["reference_quantity"] = quantity;
+    }
     Ok((dataset, diagnostics))
+}
+
+/// @brief 원래 수량 또는 명시한 주파수×포트 배열을 읽어 새 기준 배열을 확보한다.
+fn normalization_references(options: &Value, count: usize, ports: usize) -> Result<(Value, Option<Value>)>
+{
+    if let Some(input) = options.get("reference")
+    {
+        let quantity = quantity::input(input, Some("impedance")).map_err(problem_error)?;
+        let reference = quantity["value_si"].as_f64().filter(|value| *value > 0.0)
+            .ok_or(Error::Unit("정규화에는 명시한 양의 기준 임피던스가 필요합니다."))?;
+        return Ok((json!(vec![vec![[reference,0.0];ports];count]), Some(quantity)));
+    }
+    let references = &options["z0_ohm"];
+    let shape = Error::Schema("기준 임피던스는 주파수와 포트마다 실수부·허수부 쌍으로 지정해야 합니다.");
+    let rows: Option<Vec<Vec<Option<Complex>>>> = serde_json::from_value(references.clone()).map_err(|_| shape)?;
+    if rows.is_some_and(|rows| rows.len() != count || rows.iter().any(|row| row.len() != ports))
+    {
+        return Err(Error::Schema("기준 임피던스의 주파수 및 포트 수가 원본과 다릅니다."));
+    }
+    Ok((references.clone(), None))
 }

@@ -16,7 +16,7 @@ pub(in crate::project) enum Kind
 
 pub(in crate::project) struct Diagnostic
 {
-    pub status: &'static str,
+    status: &'static str,
     condition: Option<f64>,
     residual: Option<f64>,
 }
@@ -90,6 +90,20 @@ pub(in crate::project) fn convert(value: &Matrix, from: Kind, to: Kind, referenc
     }
 }
 
+/// @brief 이전 기준의 S에서 Z를 구하고 새 기준의 S를 계산해 두 진단을 함께 보존한다.
+pub(in crate::project) fn renormalize(scattering: &Matrix, old: &[f64], new: &[f64]) -> (Option<Matrix>, Value)
+{
+    let (impedance, first) = convert(scattering, Kind::Scattering, Kind::Impedance, old);
+    let Some(impedance) = impedance else
+    {
+        return (None,first.detail());
+    };
+    let (result, second) = convert(&impedance, Kind::Impedance, Kind::Scattering, new);
+    let mut diagnostic = second.detail();
+    diagnostic["first_conversion"] = first.detail();
+    (result,diagnostic)
+}
+
 fn from_scattering(scattering: &Matrix, reference: &[f64], kind: Kind) -> (Option<Matrix>, Diagnostic)
 {
     let size = scattering.len();
@@ -133,6 +147,13 @@ fn to_scattering(electrical: &Matrix, reference: &[f64], kind: Kind) -> (Option<
         Ok(inverse) => inverse,
         Err(diagnostic) => return (None,diagnostic),
     };
+    if component_max(electrical) == 0.0
+    {
+        // @brief 이상 단락 Z=0과 개방 Y=0의 대각 S는 정확히 반사된다.
+        let reflection = if impedance {-1.0} else {1.0};
+        let result = matrix(size, |i,j| signed(identity(i,j),reflection));
+        return check_residual(result,inverse.condition,0.0);
+    }
     let unweighted = multiply(&matrix(size, |i,j| divide_real(numerator[i][j],inverse.scale)), &inverse.matrix);
     let roots = reference.iter().map(|value| value.sqrt()).collect::<Vec<_>>();
     let result = matrix(size, |i,j| {
@@ -299,4 +320,23 @@ fn matrix_norm(value: &Matrix) -> f64
 fn identity(i: usize, j: usize) -> Complex
 {
     [if i == j {1.0} else {0.0},0.0]
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn zero_impedance_and_admittance_have_exact_reflection_with_unequal_references()
+    {
+        let zero = matrix(2, |_,_| [0.0;2]);
+        for (kind,reflection) in [(Kind::Impedance,-1.0),(Kind::Admittance,1.0)]
+        {
+            let (result, diagnostic) = convert(&zero, kind, Kind::Scattering, &[54.0,83.0]);
+            assert_eq!(result, Some(matrix(2, |i,j| signed(identity(i,j),reflection))));
+            assert_eq!(diagnostic.status, "valid");
+            assert_eq!(diagnostic.residual, Some(0.0));
+        }
+    }
 }

@@ -1,6 +1,5 @@
 //! @brief 외부 이상 RLC의 불변 정의와 원래 단위·출처를 저장한다.
 
-mod quantity;
 mod coupling;
 
 use super::*;
@@ -148,7 +147,7 @@ impl Project
         let manifest = json!({"schema":"tracewave.native-circuit-source/0.1","version":env!("CARGO_PKG_VERSION"),
             "sources":{"network_import.rs":sha256(include_bytes!("../network_import.rs")),
                 "circuit.rs":sha256(include_bytes!("circuit.rs")),
-                "circuit/quantity.rs":sha256(include_bytes!("circuit/quantity.rs")),
+                "quantity.rs":sha256(include_bytes!("quantity.rs")),
                 "circuit/coupling.rs":sha256(include_bytes!("circuit/coupling.rs")),
                 "network_math.rs":sha256(include_bytes!("../network_math.rs"))}});
         let bytes = canonical_bytes(&manifest)?;
