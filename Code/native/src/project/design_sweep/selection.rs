@@ -48,7 +48,7 @@ struct PreparedSelection
 impl Project
 {
     /// @brief 완료 설계 후보와 원래 수량을 조회하되 새 소유 프로젝트를 생성하지 않는다.
-    pub(crate) fn sweep_selection_context(&self, data: &Value) -> Result<Value>
+    pub fn sweep_selection_context(&self, data: &Value) -> Result<Value>
     {
         if !fields(data,&["study_id","index"],&[])
         {
@@ -85,7 +85,7 @@ impl Project
     }
 
     /// @brief 원래 작업 개정, 결과 핀, 수량 변경과 새 사본의 파일 참조를 출판 전에 검토한다.
-    pub(crate) fn preview_sweep_selection(&self, data: &Value) -> Result<Value>
+    pub fn preview_sweep_selection(&self, data: &Value) -> Result<Value>
     {
         validate_selection(data,false)?;
         let seed = canonical_hash(data)?;

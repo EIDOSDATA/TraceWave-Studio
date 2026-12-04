@@ -145,9 +145,13 @@ impl ResultView
     /// @brief 설계 보기 전환 후에도 진행 중인 편집이나 스윕 후보의 선택을 유지한다.
     pub(crate) fn keep_state(&self) -> bool
     {
+        self.has_edit_draft() || self.sweep.has_selection()
+    }
+
+    fn has_edit_draft(&self) -> bool
+    {
         self.import.has_draft() || self.measurement.has_draft() || self.comparison.has_draft()
             || self.target_assessment.has_draft() || self.matching.has_draft() || self.transform.has_draft()
-            || self.sweep.has_selection()
     }
 
     /// @brief 설계 작업에서도 같은 외부 정합망 작업공간을 연다.
@@ -336,6 +340,10 @@ impl ResultView
     pub(crate) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(dialog) = self.transform.dialog(cx)
+        {
+            return dialog;
+        }
+        if let Some(dialog) = self.sweep.dialog(cx)
         {
             return dialog;
         }

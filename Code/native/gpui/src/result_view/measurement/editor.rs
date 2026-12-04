@@ -73,6 +73,13 @@ impl Input
         self.entity.read(cx).focus.clone()
     }
 
+    /// @brief 입력값이 바뀔 때 이 입력을 사용하는 상위 검토 화면에 변경을 전달한다.
+    pub(in crate::result_view) fn observe_change(&self, cx: &mut Context<Workspace>,
+        listener: impl Fn(&mut Workspace, &mut Context<Workspace>) + 'static) -> Subscription
+    {
+        cx.observe(&self.entity, move |workspace,_,cx| listener(workspace,cx))
+    }
+
     pub(in crate::result_view) fn render(&self) -> Stateful<Div>
     {
         div().id(format!("{}-anchor",self.id)).min_w_0().flex_1()

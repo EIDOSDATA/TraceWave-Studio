@@ -1,5 +1,7 @@
 //! @brief 저장된 설계 스윕의 후보, 고정 조건과 원래 계산 결과를 연결한다.
 
+mod adoption;
+
 use gpui::{Context, Div, FocusHandle, Role, Stateful, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use tracewave_core::Project;
@@ -25,6 +27,8 @@ pub(super) struct SweepView
     next_focus: FocusHandle,
     output_focus: FocusHandle,
     return_focus: FocusHandle,
+    adoption_focus: FocusHandle,
+    adoption: Option<adoption::Draft>,
 }
 
 impl SweepView
@@ -45,6 +49,8 @@ impl SweepView
             next_focus: cx.focus_handle().tab_index(47).tab_stop(true),
             output_focus: cx.focus_handle().tab_index(49).tab_stop(true),
             return_focus: cx.focus_handle().tab_index(40).tab_stop(true),
+            adoption_focus: cx.focus_handle().tab_index(50).tab_stop(true),
+            adoption: None,
         }
     }
 
@@ -56,6 +62,11 @@ impl SweepView
     pub(super) fn has_selection(&self) -> bool
     {
         self.selected_study.is_some()
+    }
+
+    pub(super) fn dialog(&self, cx: &mut Context<Workspace>) -> Option<Div>
+    {
+        self.adoption.as_ref().map(|draft| draft.render(cx))
     }
 
     /// @brief 현재 프로젝트에 등록된 연구와 선택한 후보 페이지를 새로 읽는다.
@@ -244,13 +255,16 @@ impl SweepView
         }
         if row["state"] == "completed" && row["results"]["dataset"].is_object()
         {
-            panel = panel.child(control("sweep-candidate-result","선택 후보 결과 보기",49).track_focus(&self.output_focus)
-                .on_click(action_with_focus(cx,move |view,project| {
-                    view.tab = Tab::Network;
-                    view.open_scope(project,Scope::Sweep {study});
-                    view.select(project,json!({"kind":"sweep","study_id":study,"index":ordinal}));
-                    view.detail.is_object().then(|| view.sweep.return_focus.clone())
-                })));
+            panel = panel.child(div().flex().flex_wrap().gap_2()
+                .child(control("sweep-candidate-result","선택 후보 결과 보기",49).track_focus(&self.output_focus)
+                    .on_click(action_with_focus(cx,move |view,project| {
+                        view.tab = Tab::Network;
+                        view.open_scope(project,Scope::Sweep {study});
+                        view.select(project,json!({"kind":"sweep","study_id":study,"index":ordinal}));
+                        view.detail.is_object().then(|| view.sweep.return_focus.clone())
+                    })))
+                .child(control("sweep-candidate-adoption","새 작업 사본으로 채택",50).track_focus(&self.adoption_focus)
+                    .on_click(cx.listener(move |workspace,_,window,cx| adoption::begin(workspace,study,ordinal,window,cx)))));
         }
         panel
     }
