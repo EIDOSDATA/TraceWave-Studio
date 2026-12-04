@@ -736,7 +736,7 @@ fn validate_import_parameters(value: &Value) -> Result<()>
     Ok(())
 }
 
-fn reference(uri: &str, bytes: &[u8]) -> Value
+pub(super) fn reference(uri: &str, bytes: &[u8]) -> Value
 {
     json!({"uri":uri,"bytes":bytes.len(),"sha256":sha256(bytes)})
 }

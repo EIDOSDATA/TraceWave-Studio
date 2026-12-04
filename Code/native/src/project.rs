@@ -181,6 +181,8 @@ struct State
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     studies: BTreeMap<Uuid, study::Study>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    design_sweeps: BTreeMap<Uuid, design_sweep::SavedDesignSweep>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     study_receipts: BTreeMap<Uuid, ResponseReceipt>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     measurement_attachments: BTreeMap<Uuid, Value>,
@@ -291,6 +293,7 @@ impl Project
             publications: BTreeMap::new(),
             archive_receipts: BTreeMap::new(),
             studies: BTreeMap::new(),
+            design_sweeps: BTreeMap::new(),
             study_receipts: BTreeMap::new(),
             measurement_attachments: BTreeMap::new(),
             measurement_receipts: BTreeMap::new(),
@@ -399,6 +402,7 @@ impl Project
             }
             None
         }).chain(self.state.studies.values().map(|study| &study.snapshot))
+            .chain(self.state.design_sweeps.values().map(|sweep| &sweep.snapshot))
     }
 
     /// @brief 이전 개정도 파일 해시와 식별자를 검증한 후 읽는다.
@@ -1290,7 +1294,8 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
     write_state(root, &State {
         version:STATE_VERSION.to_owned(), project_id, head, saved, revisions, history:Some(history),
         receipts:BTreeMap::new(), epoch:None, jobs:BTreeMap::new(), cancellations:BTreeMap::new(),
-        publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), studies:BTreeMap::new(), study_receipts:BTreeMap::new(),
+        publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), studies:BTreeMap::new(), design_sweeps:BTreeMap::new(),
+        study_receipts:BTreeMap::new(),
         measurement_attachments:BTreeMap::new(), measurement_receipts:BTreeMap::new(),
         latest_cad_job:None, latest_geometry_job:None, latest_solver_job:None,
     })

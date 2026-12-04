@@ -156,7 +156,13 @@ fn impedance_display(impedance: &Value) -> String
 
 pub(super) fn display_number(value: f64) -> String
 {
-    let scientific = format!("{value:.14e}");
+    display_significant_number(value,15)
+}
+
+/// @brief 같은 반올림과 지수 규칙으로 표시할 유효 숫자 개수를 적용한다.
+pub(super) fn display_significant_number(value: f64, digits: usize) -> String
+{
+    let scientific = format!("{value:.precision$e}", precision = digits - 1);
     let (mantissa, exponent) = scientific.split_once('e').expect("과학 표기 문자열에 지수가 필요합니다.");
     let exponent: i32 = exponent.parse().expect("과학 표기의 지수는 정수입니다.");
     let trim = |number: String| {
@@ -166,9 +172,9 @@ pub(super) fn display_number(value: f64) -> String
         }
         number
     };
-    if (-4..15).contains(&exponent)
+    if (-4..digits as i32).contains(&exponent)
     {
-        return trim(format!("{value:.scale$}", scale = (14 - exponent) as usize));
+        return trim(format!("{value:.scale$}", scale = (digits as i32 - 1 - exponent) as usize));
     }
     format!("{}e{exponent:+03}", trim(mantissa.to_owned()))
 }

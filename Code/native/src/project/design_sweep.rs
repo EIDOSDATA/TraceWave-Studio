@@ -2,6 +2,8 @@
 
 mod circuit_preview;
 mod preview_input;
+mod storage;
+pub(super) use storage::SavedDesignSweep;
 
 use super::network_import::{circuit_engine, quantity::unit_names};
 use super::result_conditions::display_number;
@@ -10,6 +12,7 @@ use super::*;
 
 pub(crate) const DESIGN_SWEEP_PROFILE: &str = "rfad.design-sweep/0.1";
 const MAX_RESPONSE: usize = 256 * 1024;
+const MAX_STUDIES: usize = 32;
 const INITIAL_SETTING_SOURCE: &str = "명시 수치 설정의 초기 제안; 수렴 미검증";
 
 struct NumericalField
@@ -101,7 +104,7 @@ impl Project
             "circuits":circuits,"datasets":datasets,"targets":targets,"ports":ports,"initial_specification":initial,
             "budget_display":{"wall_seconds":{"text":"60","unit":"min"},"ram_bytes":{"text":"2","unit":"GiB"},
                 "disk_bytes":{"text":"4","unit":"GiB"}},
-            "budget_limits":{"max_candidates":128,"max_native_solves":128,"concurrency":1,"max_studies":32},
+            "budget_limits":{"max_candidates":128,"max_native_solves":128,"concurrency":1,"max_studies":MAX_STUDIES},
             "material_defaults_supplied":false}))
     }
 }

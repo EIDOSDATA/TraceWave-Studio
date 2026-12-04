@@ -8,10 +8,25 @@ const PAGE_SIZE: usize = 25;
 const EXCLUDED_EXTENSIONS: &[&str] = &["rfad.network-library","rfad.precision-origin","rfad.template-origin",
     "rfad.pcb-selection","rfad.sweep-selection","rfad.measurement"];
 
+/// @brief 검토와 봉인이 같은 정규 정의와 원래 회로·자료를 사용한다.
+pub(super) struct PreparedCircuitSweep
+{
+    pub review: Value,
+    pub document: Value,
+    pub specification: Value,
+    pub network: Value,
+    pub engine: Value,
+}
+
 impl Project
 {
     /// @brief 원문을 수정하거나 새 파일을 쓰지 않고 외부 회로 후보를 순서대로 검사한다.
     pub(crate) fn preview_design_sweep(&self, input: &Value) -> Result<Value>
+    {
+        Ok(self.prepare_design_sweep(input)?.review)
+    }
+
+    pub(super) fn prepare_design_sweep(&self, input: &Value) -> Result<PreparedCircuitSweep>
     {
         if identity(&input["expected_revision"])? != self.head()
         {
@@ -88,14 +103,15 @@ impl Project
             "circuit.rs":sha256(include_bytes!("../network_import/circuit.rs"))}});
         let fingerprint = canonical_hash(&json!({"profile":DESIGN_SWEEP_PROFILE,"base":canonical_hash(&document)?,
             "input":raw,"normalized":specification.normalized,"network":network,"runtime_identity":null,"engine_identity":engine}))?;
-        bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"project_id":self.id(),"revision_id":self.head(),"review_hash":fingerprint,
+        let review = bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"project_id":self.id(),"revision_id":self.head(),"review_hash":fingerprint,
             "can_create":true,"candidate_count":specification.count,"counts":{"total":specification.count,
                 "valid":specification.count-invalid,"invalid":invalid,"unsupported":0,"duplicates":duplicates},
             "candidates":first_page,"reason_counts":reasons,"next_offset":(specification.count > PAGE_SIZE).then_some(PAGE_SIZE),
             "diagnostics":[],"budget_estimate":{"kind":"candidate_count_only_plans_checked_lazily","native_solves":0,
                 "native_budget_insufficient":false,"ram_bytes":null,"disk_bytes":null,
                 "note":"실행 직전 후보별 실제 계획의 자원 추정치를 검사합니다. 전체 RAM/디스크 사용량 예측은 미확립입니다."},
-            "source_preserved":true,"physical_validation":"not_established"}))
+            "source_preserved":true,"physical_validation":"not_established"}))?;
+        Ok(PreparedCircuitSweep {review,document,specification:specification.normalized,network,engine})
     }
 }
 

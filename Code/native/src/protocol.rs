@@ -57,7 +57,8 @@ const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
-const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity", "sweep.preview"];
+const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity", "sweep.preview", "sweep.list", "sweep.get", "sweep.progress"];
+const SWEEP_MUTATIONS: &[&str] = &["sweep.create"];
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
     "measurement.quantity", "measurement.receipt", "measurement.preview", "measurement.compare", "measurement.conditions"];
 const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add", "measurement.apply", "measurement.align"];
@@ -407,6 +408,10 @@ impl Session
         if STUDY_READS.contains(&method) || STUDY_MUTATIONS.contains(&method)
         {
             return domain_result(id, self.study_request(method, params, now));
+        }
+        if SWEEP_MUTATIONS.contains(&method)
+        {
+            return domain_result(id, self.create_sweep(params, now));
         }
         if CATALOG_METHODS.contains(&method)
         {
@@ -939,6 +944,21 @@ impl Session
         self.project_mut().add_measurement_attachment(epoch, key, input, now)
     }
 
+    fn create_sweep(&mut self, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let (key,epoch) = mutation_identity(params)?;
+        let context = &params["context"];
+        let data = &params["input"];
+        if !fields(context,&["project_id"]) || identity(&context["project_id"])? != self.project().id()
+            || !fields(data,&["expected_revision","specification","review_hash"])
+        {
+            return Err(Error::Schema("스윕 생성에는 소유 프로젝트, 예상 개정과 전체 사양 및 검토 해시가 필요합니다."));
+        }
+        let request = crate::project::StudyCreate {epoch,key,expected:identity(&data["expected_revision"])?,
+            digest:canonical_hash(&json!({"method":"sweep.create","context":context,"input":data}))?,specification:&data["specification"]};
+        self.project_mut().create_design_sweep(request,&data["review_hash"],now)
+    }
+
     fn solver_view(&self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
     {
         let context = &params["context"];
@@ -965,6 +985,9 @@ impl Session
                 self.project().design_sweep_context(self.openems.is_some()),
             "sweep.preview" if fields(data, &["expected_revision","specification"]) =>
                 self.project().preview_design_sweep(data),
+            "sweep.list" if empty(data) => self.project().design_sweep_list(),
+            "sweep.get" if fields(data, &["study_id"]) => self.project().design_sweep_get(identity(&data["study_id"])?),
+            "sweep.progress" if fields(data, &["study_id"]) => self.project().design_sweep_progress(identity(&data["study_id"])?),
             "sweep.quantity" if fields(data, &["expected_revision","quantity","display_unit"]) =>
                 self.project().network_quantity(data),
             "network.get" if fields(data, &["expected_revision","dataset_id","offset","limit","row","column"]) =>
@@ -1509,6 +1532,7 @@ fn project_methods() -> Map<String, Value>
         (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (RESULT_READS, "rfad.result-workspace/0.1"),
         (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1"),
         (SWEEP_READS, crate::project::DESIGN_SWEEP_PROFILE),
+        (SWEEP_MUTATIONS, crate::project::DESIGN_SWEEP_PROFILE),
         (NETWORK_READS, crate::project::NETWORK_IMPORT_PROFILE),
         (MEASUREMENT_READS, crate::project::MEASUREMENT_PROFILE), (MEASUREMENT_MUTATIONS, crate::project::MEASUREMENT_PROFILE)]
     {
@@ -1626,7 +1650,7 @@ fn is_mutation(name: &str) -> bool
 
 fn is_project_mutation(name: &str) -> bool
 {
-    name == "job.cancel" || STUDY_MUTATIONS.contains(&name) || MEASUREMENT_MUTATIONS.contains(&name)
+    name == "job.cancel" || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name) || MEASUREMENT_MUTATIONS.contains(&name)
         || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }
