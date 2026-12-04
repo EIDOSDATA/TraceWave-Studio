@@ -1,0 +1,263 @@
+//! @brief 검증한 CAD 메시를 회전·확대하고 점 깊이로 앞쪽 몸체를 선택한다.
+
+use crate::workspace::{Workspace, control, label, section_title};
+use gpui::{Bounds, ClickEvent, Context, PathBuilder, Pixels, Point, Role, Window, canvas, div, point, prelude::*, px, rgb};
+use std::cell::RefCell;
+use std::rc::Rc;
+use tracewave_core::CadMesh;
+use uuid::Uuid;
+
+pub(crate) struct OrbitView
+{
+    mesh: Rc<CadMesh>,
+    envelope: Envelope,
+    camera: Camera,
+    frame: Rc<RefCell<Option<Frame>>>,
+    chosen: Option<usize>,
+}
+
+impl OrbitView
+{
+    pub(crate) fn new(mesh: CadMesh) -> Self
+    {
+        let envelope = Envelope::from_mesh(&mesh);
+        Self {
+            mesh: Rc::new(mesh),
+            envelope,
+            camera: Camera { azimuth: 0.0, elevation: 0.42, zoom: 1.0 },
+            frame: Rc::default(),
+            chosen: None,
+        }
+    }
+
+    pub(crate) fn render(&self, saved: Uuid, cx: &mut Context<Workspace>) -> impl IntoElement
+    {
+        let create = self.frame.clone();
+        let draw = self.frame.clone();
+        let layout_mesh = self.mesh.clone();
+        let paint_mesh = self.mesh.clone();
+        let camera = self.camera;
+        let envelope = self.envelope;
+        let chosen = self.chosen;
+        let click = cx.listener(|workspace, event: &ClickEvent, _, cx| {
+            if let (Some(orbit), ClickEvent::Mouse(event)) = (&mut workspace.orbit, event)
+            {
+                orbit.chosen = orbit.frame.borrow().as_ref().and_then(|frame| hit(frame, event.up.position));
+                cx.notify();
+            }
+        });
+        let move_camera = |angle: f64, lift: f64, zoom: f64| cx.listener(move |workspace: &mut Workspace, _: &ClickEvent, _, cx| {
+            if let Some(orbit) = &mut workspace.orbit
+            {
+                orbit.camera.azimuth = (orbit.camera.azimuth + angle) % std::f64::consts::TAU;
+                orbit.camera.elevation = (orbit.camera.elevation + lift).clamp(-1.5_f64, 1.5_f64);
+                orbit.camera.zoom = (orbit.camera.zoom * zoom).clamp(0.25_f64, 16.0_f64);
+                cx.notify();
+            }
+        });
+        let caption = if saved == self.mesh.revision_id
+        {
+            format!("저장 개정의 CAD · {}", self.mesh.revision_id)
+        }
+        else
+        {
+            format!("이전 개정의 CAD · {}", self.mesh.revision_id)
+        };
+        let selection = self.chosen.map_or_else(|| "선택한 몸체 없음".to_owned(), |index| {
+            let identity = &self.mesh.bodies[index].identity;
+            let sources = identity.source_entity_ids.iter().map(Uuid::to_string).collect::<Vec<_>>();
+            format!("몸체 {} · 원본 {} · 레이어 {}", identity.id, sources.join(", "), identity.layer_id)
+        });
+        div().w_full().flex().flex_col().gap_2().child(section_title("CAD 표시 메시"))
+            .child(label("cad-revision", caption))
+            .child(div().id("cad-view").accessibility_id("cad-view").role(Role::Image)
+                .aria_label("CAD 표시 메시").w_full().h(px(300.)).overflow_hidden()
+                .border_1().border_color(rgb(0xd0d8e3)).bg(rgb(0xe9f0f6))
+                .on_click(click)
+                .child(canvas(move |bounds, _, _| {
+                    let mut frame = create.borrow_mut();
+                    if !frame.as_ref().is_some_and(|frame| frame.bounds == bounds && frame.camera == camera)
+                    {
+                        *frame = Some(project(&layout_mesh, bounds, envelope, camera));
+                    }
+                }, move |_, _, window, _| {
+                    if let Some(frame) = draw.borrow().as_ref()
+                    {
+                        paint(window, &paint_mesh, frame, chosen);
+                    }
+                }).size_full()))
+            .child(div().flex().gap_2()
+                .child(control("cad-left", "왼쪽 회전", 9).on_click(move_camera(-0.3, 0., 1.)))
+                .child(control("cad-right", "오른쪽 회전", 10).on_click(move_camera(0.3, 0., 1.)))
+                .child(control("cad-tilt", "위로 회전", 11).on_click(move_camera(0., 0.18, 1.)))
+                .child(control("cad-enlarge", "CAD 확대", 12).on_click(move_camera(0., 0., 1.25)))
+                .child(control("cad-reduce", "CAD 축소", 13).on_click(move_camera(0., 0., 0.8))))
+            .child(label("cad-picked", selection))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Envelope
+{
+    center: [f64; 3],
+    diameter: f64,
+}
+
+impl Envelope
+{
+    fn from_mesh(mesh: &CadMesh) -> Self
+    {
+        let (lo, hi) = mesh.bodies.iter().flat_map(|body| &body.vertices)
+            .fold(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]), |(mut lo, mut hi), vertex| {
+                for i in 0..3
+                {
+                    lo[i] = lo[i].min(vertex[i]);
+                    hi[i] = hi[i].max(vertex[i]);
+                }
+                (lo, hi)
+            });
+        let center = std::array::from_fn(|i| (hi[i] + lo[i]) * 0.5);
+        let diameter = (hi[0] - lo[0]).hypot(hi[1] - lo[1]).hypot(hi[2] - lo[2]).max(1e-6);
+        Self { center, diameter }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Camera
+{
+    azimuth: f64,
+    elevation: f64,
+    zoom: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Vertex
+{
+    x: f64,
+    y: f64,
+    depth: f64,
+}
+
+struct Triangle
+{
+    vertices: [Vertex; 3],
+    body: usize,
+    depth: f64,
+}
+
+struct Frame
+{
+    bounds: Bounds<Pixels>,
+    camera: Camera,
+    triangles: Vec<Triangle>,
+}
+
+fn project(mesh: &CadMesh, bounds: Bounds<Pixels>, envelope: Envelope, camera: Camera) -> Frame
+{
+    let (sin, cos) = camera.azimuth.sin_cos();
+    let (lift, inclination) = camera.elevation.sin_cos();
+    let scale = f64::from(bounds.size.width.min(bounds.size.height)) * 0.86 * camera.zoom / envelope.diameter;
+    let anchor = bounds.center();
+    let project_vertex = |vertex: &[f64; 3]| {
+        let [x, y, z] = std::array::from_fn(|i| vertex[i] - envelope.center[i]);
+        let horizontal = cos * x - sin * y;
+        let longitudinal = sin * x + cos * y;
+        Vertex {
+            x: f64::from(anchor.x) + horizontal * scale,
+            y: f64::from(anchor.y) + (lift * longitudinal - inclination * z) * scale,
+            depth: longitudinal * inclination + z * lift,
+        }
+    };
+    let mut triangles = Vec::new();
+    for (index, body) in mesh.bodies.iter().enumerate()
+    {
+        let vertices: Vec<_> = body.vertices.iter().map(project_vertex).collect();
+        triangles.extend(body.triangles.iter().map(|[a, b, c]| {
+            let vertices = [vertices[*a], vertices[*b], vertices[*c]];
+            Triangle { vertices, body: index, depth: vertices.iter().map(|v| v.depth).sum::<f64>() / 3.0 }
+        }));
+    }
+    triangles.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+    Frame { bounds, camera, triangles }
+}
+
+fn paint(window: &mut Window, mesh: &CadMesh, frame: &Frame, selected: Option<usize>)
+{
+    for triangle in &frame.triangles
+    {
+        let [a, b, c] = triangle.vertices.map(|v| point(px(v.x as f32), px(v.y as f32)));
+        let color = match (selected == Some(triangle.body), mesh.bodies[triangle.body].identity.role.as_str())
+        {
+            (true, _) => 0x134ba5,
+            (_, "conductor") => 0xb87c3f,
+            (_, "dielectric") => 0x6d9396,
+            (_, "surface") => 0x647681,
+            _ => 0x454f63,
+        };
+        let mut path = PathBuilder::fill();
+        path.move_to(a);
+        path.line_to(b);
+        path.line_to(c);
+        path.close();
+        if let Ok(path) = path.build()
+        {
+            window.paint_path(path, rgb(color));
+        }
+    }
+}
+
+fn hit(frame: &Frame, position: Point<Pixels>) -> Option<usize>
+{
+    let x = f64::from(position.x);
+    let y = f64::from(position.y);
+    frame.triangles.iter().rev()
+        .filter_map(|triangle| depth_at(triangle, x, y).map(|depth| (depth, triangle.body)))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, body)| body)
+}
+
+fn depth_at(triangle: &Triangle, x: f64, y: f64) -> Option<f64>
+{
+    let [a, b, c] = triangle.vertices;
+    let denominator = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+    if denominator.abs() < 1e-9
+    {
+        return None;
+    }
+    let u = ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / denominator;
+    let v = ((c.y - a.y) * (x - c.x) + (a.x - c.x) * (y - c.y)) / denominator;
+    let w = 1.0 - u - v;
+    if u.min(v).min(w) < -1e-9
+    {
+        return None;
+    }
+    Some(u * a.depth + v * b.depth + w * c.depth)
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn overlapping_faces_use_cursor_depth()
+    {
+        let triangle = |body, [a, b, c]: [f64; 3], depth| Triangle {
+            vertices: [
+                Vertex { x: 0.0, y: 0.0, depth: a },
+                Vertex { x: 10.0, y: 0.0, depth: b },
+                Vertex { x: 0.0, y: 10.0, depth: c },
+            ],
+            depth,
+            body,
+        };
+        let frame = Frame {
+            bounds: Bounds::default(),
+            camera: Camera { azimuth: 0.0, elevation: 0.0, zoom: 1.0 },
+            triangles: vec![triangle(2, [3.0, 0.0, 0.0], 1.0), triangle(6, [1.5, 1.5, 1.5], 1.5)],
+        };
+        assert_eq!(hit(&frame, point(px(1.), px(1.))), Some(2));
+        assert_eq!(hit(&frame, point(px(8.), px(1.))), Some(6));
+        assert_eq!(hit(&frame, point(px(8.), px(8.))), None);
+    }
+}

@@ -247,10 +247,18 @@ impl Project
         let id = dataset.to_string();
         let record = records.iter().find(|record| record["id"].as_str() == Some(&id))
             .ok_or(Error::Schema("이 개정에 등록되지 않은 복소 자료입니다."))?;
-        let reference = &record[kind];
+        self.read_artifact_reference(&record[kind], 8 * 1024 * 1024)
+    }
+
+    /// @brief 프로젝트 상대 참조의 바이트 수와 SHA-256을 검증한다.
+    pub(crate) fn read_artifact_reference(&self, reference: &Value, limit: u64) -> Result<Vec<u8>>
+    {
+        let length = reference["bytes"].as_u64()
+            .filter(|length| *length > 0 && *length <= limit)
+            .ok_or(Error::Resource("산출물 참조의 크기가 상한을 벗어났습니다."))?;
         let uri = reference["uri"]
             .as_str()
-            .ok_or(Error::Schema("복소 자료가 파일 경로를 참조해야 합니다."))?;
+            .ok_or(Error::Schema("산출물에 경로 참조가 필요합니다."))?;
         let relative = Path::new(uri);
         if !uri.starts_with("projects/")
             || uri.contains(['\\', ':'])
@@ -262,13 +270,12 @@ impl Project
         let path = self.root.join(relative).canonicalize()?;
         if !path.starts_with(&self.root)
         {
-            return Err(Error::Schema("복소 자료 경로가 프로젝트 밖을 가리킵니다."));
+            return Err(Error::Schema("산출물 경로가 프로젝트 밖을 가리킵니다."));
         }
-        let raw = read_bounded(&path)?;
-        if reference["sha256"].as_str() != Some(&sha256(&raw))
-            || reference["bytes"].as_u64() != Some(raw.len() as u64)
+        let raw = read_limited(&path, length)?;
+        if reference["sha256"].as_str() != Some(&sha256(&raw)) || length != raw.len() as u64
         {
-            return Err(Error::Integrity("복소 자료 파일의 해시나 크기가 다릅니다."));
+            return Err(Error::Integrity("산출물 파일의 해시나 크기가 다릅니다."));
         }
         Ok(raw)
     }
@@ -304,11 +311,19 @@ fn lock(root: &Path) -> Result<File>
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>>
 {
+    read_limited(path, MAX_DOCUMENT_BYTES)
+}
+
+pub(crate) fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>>
+{
     let mut raw = Vec::new();
     File::open(path)?
-        .take(MAX_DOCUMENT_BYTES + 1)
+        .take(limit + 1)
         .read_to_end(&mut raw)?;
-    check_size(&raw)?;
+    if raw.len() as u64 > limit
+    {
+        return Err(Error::Resource("파일을 읽는 최대 바이트 수를 초과했습니다."));
+    }
     Ok(raw)
 }
 

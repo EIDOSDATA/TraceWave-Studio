@@ -9,6 +9,7 @@ use std::path::Path;
 use std::rc::Rc;
 use tracewave_core::{BoardDrawing, MoveRequest, NetworkDataset, Project, Reflection, Result};
 use uuid::Uuid;
+use crate::orbit::OrbitView;
 
 pub struct Workspace
 {
@@ -25,11 +26,13 @@ pub struct Workspace
     sample: Option<usize>,
     error: Option<String>,
     result_error: Option<String>,
+    pub(crate) orbit: Option<OrbitView>,
+    mesh_error: Option<String>,
 }
 
 impl Workspace
 {
-    pub fn open(path: &Path) -> Result<Self>
+    pub fn open(path: &Path, cad_manifest: Option<&Path>) -> Result<Self>
     {
         let project = Project::open(path)?;
         let saved = project.saved_revision();
@@ -38,6 +41,16 @@ impl Workspace
             .ok_or(tracewave_core::Error::Schema("프로젝트 이름이 필요합니다."))?;
         let board = project.board_drawing(saved)?;
         let datasets = project.network_datasets(saved)?;
+        let mut orbit = None;
+        let mut mesh_error = None;
+        if let Some(manifest) = cad_manifest
+        {
+            match project.read_cad_mesh(manifest)
+            {
+                Ok(mesh) => orbit = Some(OrbitView::new(mesh)),
+                Err(error) => mesh_error = Some(error.to_string()),
+            }
+        }
         let mut view = Self {
             project,
             title: title.to_owned().into(),
@@ -52,6 +65,8 @@ impl Workspace
             sample: None,
             error: None,
             result_error: None,
+            orbit,
+            mesh_error,
         };
         view.load_curve();
         Ok(view)
@@ -250,13 +265,19 @@ impl Render for Workspace
             .child(label("saved-revision", format!("저장 개정 {}", self.project.saved_revision())))
             .child(div().w_full().grid().grid_cols(2).gap_4()
                 .child(self.board_panel(cx)).child(self.chart_panel(cx)))
+            .when_some(self.orbit.as_ref(), |view, orbit| {
+                view.child(orbit.render(self.project.saved_revision(), cx))
+            })
+            .when_some(self.mesh_error.clone(), |view, error| {
+                view.child(div().id("mesh-error").role(Role::Alert).aria_label(error.clone()).child(error))
+            })
             .when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             })
     }
 }
 
-fn control(id: &'static str, title: &'static str, tab_index: isize) -> gpui::Stateful<gpui::Div>
+pub(crate) fn control(id: &'static str, title: &'static str, tab_index: isize) -> gpui::Stateful<gpui::Div>
 {
     div().id(id).accessibility_id(id).role(Role::Button).aria_label(title)
         .tab_index(tab_index).px_2().py_1().rounded(px(4.))
@@ -265,13 +286,13 @@ fn control(id: &'static str, title: &'static str, tab_index: isize) -> gpui::Sta
         .hover(|style| style.bg(rgb(0xdceaf8))).bg(rgb(0xf8fafc)).cursor_pointer().child(title)
 }
 
-fn label(id: &'static str, text: String) -> gpui::Stateful<gpui::Div>
+pub(crate) fn label(id: &'static str, text: String) -> gpui::Stateful<gpui::Div>
 {
     div().id(id).accessibility_id(id).role(Role::Label).aria_value(text.clone())
         .text_sm().text_color(rgb(0x425970)).child(text)
 }
 
-fn section_title(name: &'static str) -> gpui::Stateful<gpui::Div>
+pub(crate) fn section_title(name: &'static str) -> gpui::Stateful<gpui::Div>
 {
     div().id(name).role(Role::Heading).aria_level(2).aria_label(name).text_lg().child(name)
 }

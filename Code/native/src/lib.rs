@@ -2,11 +2,13 @@
 
 mod canonical;
 mod inspection;
+mod mesh;
 mod project;
 mod translate;
 
 pub use canonical::{canonical_bytes, canonical_hash};
 pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};
+pub use mesh::{CadBody, CadMesh};
 pub use project::{Project, Revision};
 pub use translate::{MoveReceipt, MoveRequest};
 

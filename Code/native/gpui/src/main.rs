@@ -1,6 +1,7 @@
 //! @brief Windows GPUI 본창과 최상위 분리 메모 창을 실행한다.
 
 mod note;
+mod orbit;
 mod workspace;
 
 use gpui::{
@@ -165,7 +166,12 @@ fn window_options(title: &str, bounds: Bounds<gpui::Pixels>) -> WindowOptions
 
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
-    let workspace = std::env::args_os().nth(1).map(|path| Workspace::open(Path::new(&path))).transpose()?;
+    let mut arguments = std::env::args_os().skip(1);
+    let path = arguments.next();
+    let cad_manifest = arguments.next();
+    let workspace = path.as_ref().map(|path| {
+        Workspace::open(Path::new(path), cad_manifest.as_deref().map(Path::new))
+    }).transpose()?;
     let window_size = if workspace.is_some()
     {
         size(px(1140.), px(810.))
