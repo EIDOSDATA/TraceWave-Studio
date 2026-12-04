@@ -1,4 +1,4 @@
-//! @brief 외부 이상 회로 스윕의 원래 축과 예산을 정규화한다.
+//! @brief 설계 스윕의 원래 축, 행 조합과 예산을 정규화한다.
 
 use super::*;
 use crate::project::network_import::{parse_network_number, sweep_quantity_value};
@@ -12,34 +12,42 @@ const REQUIRED: &[&str] = &["schema","type","name","combination","variables","se
     "network","target_ids","budget","source_refs"];
 const OPTIONAL: &[&str] = &["rows","target_contexts","settings_inputs","budget_inputs"];
 
-/// @brief 행 조합과 회로 소자 값·상태가 어떤 순서로 입력되었는지 보관한다.
-pub(super) struct CircuitSweepInput
+/// @brief 축과 행의 원래 순서 및 유한한 후보 개수를 보관한다.
+pub(super) struct SweepInput
 {
     pub normalized: Value,
     pub count: usize,
 }
 
-impl CircuitSweepInput
+impl SweepInput
 {
-    pub(super) fn parse(raw: &Value, document: &Value, circuit: &Value) -> Result<Self>
+    pub(super) fn parse_circuit(raw: &Value, document: &Value, circuit: &Value) -> Result<Self>
     {
         if !raw["settings"].is_null()
             || raw.get("settings_inputs").is_some_and(|value| !value.is_null() && !fields(value,&[],&[]))
         {
             return Err(Error::Unsupported("외부 회로 스윕의 검토에는 EM 설정을 사용하지 않습니다."));
         }
+        Self::from_parts(raw,document,|| Ok((axes(&raw["variables"],circuit)?,Value::Null)))
+    }
+
+    /// @brief 종류별로 해석한 축과 설정에 공통 조합·목표·예산 계약을 적용한다.
+    pub(super) fn from_parts(raw: &Value, document: &Value, normalize: impl FnOnce() -> Result<(Vec<Value>,Value)>) -> Result<Self>
+    {
         if raw["name"].as_str().is_none_or(|text| text.trim().is_empty() || text.chars().count() > 256)
         {
             return Err(Error::Schema("연구 이름은 1~256자여야 합니다."));
         }
         validate_sources(&raw["source_refs"])?;
+        let (axes,settings) = normalize()?;
         let mut normalized = raw.clone();
         let root = normalized.as_object_mut().expect("연구 입력 객체");
         root.entry("rows").or_insert_with(|| json!([]));
         root.entry("target_contexts").or_insert_with(|| json!([]));
         root.remove("settings_inputs");
         let budget_inputs = root.remove("budget_inputs");
-        normalized["variables"] = json!(axes(&raw["variables"],circuit)?);
+        normalized["variables"] = json!(axes);
+        normalized["settings"] = settings;
         normalize_budget(&mut normalized["budget"],budget_inputs.as_ref())?;
         targets(&normalized,document)?;
         let count = count_candidates(&normalized)?;
@@ -150,7 +158,7 @@ fn axes(input: &Value, circuit: &Value) -> Result<Vec<Value>>
     }).collect()
 }
 
-fn range_values(input: &Value, dimension: &str) -> Result<Vec<Value>>
+pub(super) fn range_values(input: &Value, dimension: &str) -> Result<Vec<Value>>
 {
     if !fields(input,&["start","stop","count"],&[])
     {
@@ -365,7 +373,7 @@ fn count_candidates(spec: &Value) -> Result<usize>
     Ok(count)
 }
 
-fn axis_quantity(input: &Value, dimension: &str) -> Result<Value>
+pub(super) fn axis_quantity(input: &Value, dimension: &str) -> Result<Value>
 {
     if input.is_object() && input.get("source_refs").is_some()
     {

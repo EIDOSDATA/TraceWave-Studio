@@ -1,7 +1,7 @@
 //! @brief 봉인 평가가 있는 인접 후보를 사용해 검토할 다음 원래 입력을 제안한다.
 
 use super::circuit_preview::{physical_model, planned_circuit_row};
-use super::preview_input::CircuitSweepInput;
+use super::preview_input::SweepInput;
 use super::*;
 use crate::project::network_import::sweep_value_text;
 use num_rational::BigRational;
@@ -18,7 +18,7 @@ enum Coordinate
 /// @brief 한 수치 축의 인접 후보 사이에서 아직 검토하지 않은 중점 하나를 반환한다.
 pub(super) fn next_candidate(study: Uuid, specification: &Value, document: &Value, circuit: &Value, ranked: &[Value]) -> Result<Value>
 {
-    let input = CircuitSweepInput::parse(specification,document,circuit)?;
+    let input = SweepInput::parse_circuit(specification,document,circuit)?;
     let axes = input.normalized["variables"].as_array().expect("검토한 후보 축");
     let grid = axes.iter().map(|axis| {
         axis["values"].as_array().expect("검토한 축 값").iter().map(|value| {
@@ -102,7 +102,7 @@ pub(super) fn next_candidate(study: Uuid, specification: &Value, document: &Valu
                 proposed["variables"][index]["values"] = json!([values["values"][indices[basis][index]]]);
             }
             proposed["variables"][axis]["values"] = json!([quantity]);
-            let review = CircuitSweepInput::parse(&proposed,document,circuit)?;
+            let review = SweepInput::parse_circuit(&proposed,document,circuit)?;
             let row = planned_circuit_row(&review,circuit,document,&model,0)?.0;
             if row["validation_status"] == "valid"
             {

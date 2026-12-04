@@ -1,7 +1,7 @@
 //! @brief 외부 회로 스윕을 후보 단위로 실행하며 완료 결과와 중단 상태를 봉인한다.
 
 use super::circuit_preview::{physical_model, planned_circuit_row, sweep_engine};
-use super::preview_input::CircuitSweepInput;
+use super::preview_input::SweepInput;
 use super::storage::SavedDesignSweep;
 use super::*;
 use crate::project::network_import::{calculate_sweep_network, reference};
@@ -201,7 +201,7 @@ impl Project
         }
         let ordinal = entry.run.records.len();
         let circuit = &definition["network"]["circuit"];
-        let normalized = CircuitSweepInput::parse(spec,&document,circuit)?;
+        let normalized = SweepInput::parse_circuit(spec,&document,circuit)?;
         if normalized.count != entry.count
         {
             return Err(Error::Integrity("봉인 연구의 후보 개수가 다릅니다."));

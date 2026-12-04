@@ -1,7 +1,7 @@
 //! @brief 현재 개정의 봉인 회로와 복소 부하에서 외부 스윕 후보를 검토한다.
 
 use super::*;
-use super::preview_input::{CircuitSweepInput, fields, identity};
+use super::preview_input::{SweepInput, fields, identity};
 use crate::project::network_import::{sweep_value_text, validate_sweep_circuit};
 
 pub(super) const PAGE_SIZE: usize = 25;
@@ -20,12 +20,6 @@ pub(super) struct PreparedCircuitSweep
 
 impl Project
 {
-    /// @brief 원문을 수정하거나 새 파일을 쓰지 않고 외부 회로 후보를 순서대로 검사한다.
-    pub(crate) fn preview_design_sweep(&self, input: &Value) -> Result<Value>
-    {
-        Ok(self.prepare_design_sweep(input)?.review)
-    }
-
     pub(super) fn prepare_design_sweep(&self, input: &Value) -> Result<PreparedCircuitSweep>
     {
         if identity(&input["expected_revision"])? != self.head()
@@ -45,7 +39,7 @@ impl Project
             Some("circuit_sweep") => {}
             Some("grid_sweep" | "numerical_study") =>
             {
-                return Err(Error::Unsupported("현재 설계 스윕 후보 검토는 외부 회로 축을 지원합니다."));
+                return Err(Error::Unsupported("현재 봉인 스윕은 외부 회로 축을 지원합니다."));
             }
             _ => return Err(Error::Unsupported("지원하지 않는 연구 종류입니다.")),
         }
@@ -58,7 +52,7 @@ impl Project
         let circuit_id = identity(&selection["circuit_id"])?;
         let network = self.design_sweep_circuit(&document,data_id,circuit_id)?;
         let circuit = &network["circuit"];
-        let specification = CircuitSweepInput::parse(raw,&document,circuit)?;
+        let specification = SweepInput::parse_circuit(raw,&document,circuit)?;
         let mut first_page = Vec::new();
         let mut keys = BTreeMap::new();
         let mut invalid = 0;
@@ -125,7 +119,7 @@ pub(super) fn sweep_engine() -> Value
 }
 
 /// @brief 봉인된 입력의 한 후보를 재현하고 표시와 계산 원문을 함께 돌려준다.
-pub(super) fn planned_circuit_row(input: &CircuitSweepInput, circuit: &Value, document: &Value, model: &Value,
+pub(super) fn planned_circuit_row(input: &SweepInput, circuit: &Value, document: &Value, model: &Value,
     ordinal: usize) -> Result<(Value,Value)>
 {
     let indices = input.indices(ordinal);
@@ -144,7 +138,7 @@ pub(super) fn planned_circuit_row(input: &CircuitSweepInput, circuit: &Value, do
     Ok((row,modified))
 }
 
-fn circuit_row(input: &CircuitSweepInput, original: &Value, ordinal: usize, indices: &[usize]) -> Result<(Value, Value)>
+fn circuit_row(input: &SweepInput, original: &Value, ordinal: usize, indices: &[usize]) -> Result<(Value, Value)>
 {
     let axes = input.normalized["variables"].as_array().expect("검증한 외부 스윕 축");
     let mut circuit = original.clone();

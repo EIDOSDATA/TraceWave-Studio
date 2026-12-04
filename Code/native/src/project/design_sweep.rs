@@ -1,6 +1,8 @@
 //! @brief 명시 설계 스윕의 기준 개정과 독립적인 설계 변수·해석 조건을 읽는다.
 
 mod circuit_preview;
+mod numerical_preview;
+mod numerical_settings;
 mod preview_input;
 mod storage;
 mod saved_views;
@@ -78,6 +80,23 @@ const NUMERICAL_FIELDS: &[NumericalField] = &[
 
 impl Project
 {
+    /// @brief 현재 개정을 고정한 후 연구 종류에 맞는 읽기 전용 검토를 수행한다.
+    pub(crate) fn preview_design_sweep(&self, input: &Value) -> Result<Value>
+    {
+        let raw = &input["specification"];
+        if raw["type"] == "numerical_study"
+        {
+            let revision = preview_input::identity(&input["expected_revision"])?;
+            if revision != self.head()
+            {
+                return Err(Error::Conflict("연구 입력의 기준 개정이 바뀌었습니다. 다시 조회하십시오."));
+            }
+            let document = self.read_revision(revision)?;
+            return self.preview_numerical_sweep(&document,raw);
+        }
+        Ok(self.prepare_design_sweep(input)?.review)
+    }
+
     /// @brief 현재 기준의 설계·회로 자료와 파일을 고정해 창이나 공개 서비스에 전달한다.
     pub(crate) fn design_sweep_context(&self, runtime_configured: bool) -> Result<Value>
     {

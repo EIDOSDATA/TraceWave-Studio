@@ -1,7 +1,7 @@
 //! @brief 스윕의 원래 후보 순서·계산 재사용·결과 참조를 CSV로 교환한다.
 
 use super::circuit_preview::{physical_model, planned_circuit_row};
-use super::preview_input::CircuitSweepInput;
+use super::preview_input::SweepInput;
 use super::storage::SavedDesignSweep;
 use super::*;
 
@@ -18,7 +18,7 @@ impl Project
         let entry = self.design_sweep(id)?;
         let (definition,document) = self.design_sweep_baseline(id,entry)?;
         let circuit = &definition["network"]["circuit"];
-        let spec = CircuitSweepInput::parse(&definition["specification"],&document,circuit)?;
+        let spec = SweepInput::parse_circuit(&definition["specification"],&document,circuit)?;
         if spec.count != entry.count
         {
             return Err(Error::Integrity("봉인 연구의 후보 개수가 다릅니다."));

@@ -1,0 +1,183 @@
+//! @brief 외부 회로와 분리된 PCB 설정 후보를 저장 없이 순서대로 검토한다.
+
+use super::*;
+use super::circuit_preview::{PAGE_SIZE, physical_model};
+use super::numerical_settings::{self, SettingsError};
+use super::preview_input::{MAX_CANDIDATES, SweepInput, axis_quantity, fields, range_values};
+use crate::project::network_import::sweep_value_text;
+
+impl Project
+{
+    /// @brief 고정한 개정에서 수치 설정과 예상 고유 해석 수를 확인한다.
+    pub(super) fn preview_numerical_sweep(&self, source: &Value, raw: &Value) -> Result<Value>
+    {
+        super::preview_input::validate_contract(raw)?;
+        if !raw["network"].is_null()
+        {
+            return Err(Error::Unsupported("EM 설계/수치 연구에는 외부 회로를 섞을 수 없습니다."));
+        }
+        let input = SweepInput::from_parts(raw,source,|| {
+            Ok((axes(&raw["variables"])?,numerical_settings::normalize(&raw["settings"],&raw["settings_inputs"])?))
+        })?;
+        let physical = physical_model(source)?;
+        let mut first_page = Vec::new();
+        let mut reasons: Vec<Value> = Vec::new();
+        let mut keys = BTreeMap::new();
+        let (mut valid,mut invalid,mut unsupported,mut duplicates) = (0,0,0,0);
+        for ordinal in 0..input.count
+        {
+            let mut row = candidate(&input,&physical,ordinal)?;
+            if let Some(key) = row["evaluation_key"].as_str()
+            {
+                valid += 1;
+                let first = *keys.entry(key.to_owned()).or_insert(ordinal);
+                if first != ordinal
+                {
+                    duplicates += 1;
+                    row["duplicate_of"] = json!(first);
+                }
+            }
+            else
+            {
+                if row["validation_status"] == "unsupported"
+                {
+                    unsupported += 1;
+                }
+                else
+                {
+                    invalid += 1;
+                }
+                let diagnostic = &row["diagnostics"][0];
+                let code = &diagnostic["code"];
+                if let Some(summary) = reasons.iter_mut().find(|summary| summary["code"] == *code)
+                {
+                    summary["count"] = json!(summary["count"].as_u64().expect("같은 진단 건수") + 1);
+                }
+                else
+                {
+                    reasons.push(json!({"code":code,"count":1,"first_ordinal":ordinal,"message":diagnostic["message_ko"]}));
+                }
+            }
+            if ordinal < PAGE_SIZE
+            {
+                first_page.push(row);
+            }
+        }
+        let engine = json!({"profile":"tracewave.numerical-sweep-preview/0.1","sources":{
+            "numerical_preview.rs":sha256(include_bytes!("numerical_preview.rs")),
+            "numerical_settings.rs":sha256(include_bytes!("numerical_settings.rs")),
+            "preview_input.rs":sha256(include_bytes!("preview_input.rs")),
+            "circuit_preview.rs":sha256(include_bytes!("circuit_preview.rs")),
+            "design_sweep.rs":sha256(include_bytes!("../design_sweep.rs"))}});
+        let fingerprint = canonical_hash(&json!({"profile":DESIGN_SWEEP_PROFILE,"base":canonical_hash(source)?,
+            "input":raw,"normalized":input.normalized,"network":null,"runtime_identity":null,"engine_identity":engine}))?;
+        let native_count = keys.len();
+        let native_limit = input.normalized["budget"]["max_native_solves"].as_u64().expect("검사한 해석 예산");
+        let warning = json!({"code":"W_NOT_EVALUATED","severity":"warning",
+            "message_ko":"수치 설정 검토입니다. 원본의 설계 규칙, 격자 생성과 실제 실행은 아직 평가하지 않았습니다.",
+            "entity_ids":[],"field_paths":["settings","geometry"],"details":{},"suggested_actions":[],"recoverable":true});
+        bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"project_id":self.id(),"revision_id":source["revision_id"],"review_hash":fingerprint,
+            "can_create":false,"candidate_count":input.count,"counts":{"total":input.count,"valid":valid,"invalid":invalid,
+                "unsupported":unsupported,"duplicates":duplicates},"candidates":first_page,"reason_counts":reasons,
+            "next_offset":(input.count > PAGE_SIZE).then_some(PAGE_SIZE),"diagnostics":[warning],
+            "budget_estimate":{"kind":"candidate_count_only_plans_checked_lazily","native_solves":native_count,
+                "native_budget_insufficient":native_count as u64 > native_limit,"ram_bytes":null,"disk_bytes":null,
+                "note":"실행 직전 후보별 실제 계획의 자원 추정치를 검사합니다. 전체 RAM/디스크 사용량 예측은 미확립입니다."},
+            "source_preserved":true,"physical_validation":"not_established"}))
+    }
+}
+
+fn axes(input: &Value) -> Result<Vec<Value>>
+{
+    let rows = input.as_array().filter(|rows| (1..=8).contains(&rows.len()))
+        .ok_or(Error::Resource("스윕 축은 1~8개여야 합니다."))?;
+    let mut seen = BTreeSet::new();
+    rows.iter().map(|row| {
+        if !fields(row,&["kind","id","dimension","values"],&[]) && !fields(row,&["kind","id","dimension","range"],&[])
+        {
+            return Err(Error::Schema("축에는 값 목록 또는 범위 중 하나만 필요합니다."));
+        }
+        if row["kind"] != "solver_setting"
+        {
+            return Err(Error::Unsupported("연구 종류에 맞지 않는 축을 섞을 수 없습니다."));
+        }
+        let field = numerical_settings::descriptor(&row["id"])?;
+        if row["dimension"] != field.dimension
+        {
+            return Err(Error::Unit("축과 원본 필드의 차원이 다릅니다."));
+        }
+        if !seen.insert(field.id)
+        {
+            return Err(Error::Conflict("같은 종류와 ID의 축을 중복 지정할 수 없습니다."));
+        }
+        let values = if let Some(range) = row.get("range")
+        {
+            range_values(range,field.dimension)?
+        }
+        else
+        {
+            row["values"].as_array().filter(|values| (1..=MAX_CANDIDATES).contains(&values.len()))
+                .ok_or(Error::Resource("축의 값 목록은 1~128개여야 합니다."))?
+                .iter().map(|value| axis_quantity(value,field.dimension)).collect::<Result<_>>()?
+        };
+        Ok(json!({"kind":"solver_setting","id":field.id,"dimension":field.dimension,"values":values}))
+    }).collect()
+}
+
+fn candidate(input: &SweepInput, physical: &Value, ordinal: usize) -> Result<Value>
+{
+    let mut settings = input.normalized["settings"].clone();
+    let indices = input.indices(ordinal);
+    let axes = input.normalized["variables"].as_array().expect("검사한 수치 축");
+    let mut values = Vec::with_capacity(axes.len());
+    let mut assignments = Ok(());
+    for (axis,index) in axes.iter().zip(indices.iter().copied())
+    {
+        let field = numerical_settings::descriptor(&axis["id"])?;
+        let value = &axis["values"][index];
+        assignments = assignments.and_then(|()| numerical_settings::assign(&mut settings,field,value));
+        values.push(json!({"kind":"solver_setting","id":field.id,"index":index,"value":value,
+            "name":field.label,"unit":value["display_unit"],"text":sweep_value_text(value)?}));
+    }
+    let mut row = json!({"ordinal":ordinal,"indices":indices,"values":values,"evaluation_key":null,
+        "validation_status":"valid","state":"planned","outcome":"not_evaluated","diagnostics":[],"attempts":[],"results":{}});
+    if let Err(error) = assignments.and_then(|()| numerical_settings::validate(&settings))
+    {
+        let (status,diagnostic) = setting_diagnostic(error);
+        row["validation_status"] = json!(status);
+        row["diagnostics"] = json!([diagnostic]);
+    }
+    else
+    {
+        let key = canonical_hash(&json!({"profile":"rfad.sweep-evaluation/0.1","model":physical,
+            "settings":numeric_key(&settings),"circuit":null,"network":null}))?;
+        row["evaluation_key"] = json!(key);
+    }
+    Ok(row)
+}
+
+fn setting_diagnostic((error,field): SettingsError) -> (&'static str,Value)
+{
+    let message = error.to_string();
+    let (code,message) = message.split_once(' ').expect("코드와 원인의 오류 형식");
+    let status = match error
+    {
+        Error::Unsupported(_) | Error::Version(_) => "unsupported",
+        _ => "invalid",
+    };
+    (status,json!({"code":code,"severity":"blocking","message_ko":message,"entity_ids":[],"field_paths":[],
+        "details":{"field_path":field},"suggested_actions":["현재 상태와 오류 원인을 확인한 후 다시 요청하십시오."],
+        "recoverable":true}))
+}
+
+/// @brief 표시 숫자의 정수/실수 차이를 물리 입력의 해시에서 제거한다.
+fn numeric_key(value: &Value) -> Value
+{
+    match value
+    {
+        Value::Number(number) => json!(number.as_f64()),
+        Value::Array(items) => Value::Array(items.iter().map(numeric_key).collect()),
+        Value::Object(object) => Value::Object(object.iter().map(|(key,value)| (key.clone(),numeric_key(value))).collect()),
+        _ => value.clone(),
+    }
+}

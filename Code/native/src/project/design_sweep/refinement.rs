@@ -1,7 +1,7 @@
 //! @brief 봉인한 평가에서 후속 세 점과 누적 예산을 읽기 전용으로 검토한다.
 
 use super::circuit_preview::sweep_engine;
-use super::preview_input::{CircuitSweepInput, fields, identity};
+use super::preview_input::{SweepInput, fields, identity};
 use super::*;
 
 impl Project
@@ -48,7 +48,7 @@ impl Project
             }
             let entry = self.design_sweep(parent)?;
             let (definition,document) = self.design_sweep_baseline(parent,entry)?;
-            let normalized = CircuitSweepInput::parse(&definition["specification"],&document,&definition["network"]["circuit"])?;
+            let normalized = SweepInput::parse_circuit(&definition["specification"],&document,&definition["network"]["circuit"])?;
             let mut specification = bracket(&normalized,proposal)?;
             let name = format!("구간 탐색 {round} / {parent}");
             specification["name"] = json!(name);
@@ -173,7 +173,7 @@ fn refinement_response(seed: Uuid, iterations: Vec<Value>, reason: &str) -> Valu
     json!({"seed_study_id":seed,"iterations":iterations,"stop_reason":reason})
 }
 
-fn bracket(input: &CircuitSweepInput, proposal: &Value) -> Result<Value>
+fn bracket(input: &SweepInput, proposal: &Value) -> Result<Value>
 {
     let mut draft = proposal["specification"].clone();
     let axes = input.normalized["variables"].as_array().expect("검토한 스윕 축");

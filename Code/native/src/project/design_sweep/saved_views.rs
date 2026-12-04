@@ -2,7 +2,7 @@
 
 use super::circuit_preview::{PAGE_SIZE, physical_model, planned_circuit_row};
 use super::execution::read_result;
-use super::preview_input::CircuitSweepInput;
+use super::preview_input::SweepInput;
 use super::*;
 use crate::project::network_page::NetworkPage;
 use crate::project::result_pages::summarize_target_assessment;
@@ -23,7 +23,7 @@ impl Project
         }
         let (definition,document) = self.design_sweep_baseline(id,entry)?;
         let circuit = &definition["network"]["circuit"];
-        let spec = CircuitSweepInput::parse(&definition["specification"],&document,circuit)?;
+        let spec = SweepInput::parse_circuit(&definition["specification"],&document,circuit)?;
         if spec.count != entry.count
         {
             return Err(Error::Integrity("봉인 연구의 후보 개수가 다릅니다."));
