@@ -2,6 +2,7 @@
 
 use super::circuit_preview::PreparedCircuitSweep;
 use super::execution::{SweepRun, SweepOutcome};
+use super::tolerance::usable_axes;
 use super::*;
 use crate::project::network_import::reference as seal_reference;
 use crate::project::result_conditions::display_significant_number;
@@ -135,7 +136,9 @@ impl Project
         let targets = document["targets"].as_array().into_iter().flatten().filter_map(|row| {
             specification["target_ids"].as_array()?.contains(&row["id"]).then(|| json!({"id":row["id"],"name":row["name"]}))
         }).collect::<Vec<_>>();
-        let tolerance = tolerance_axes(specification);
+        let tolerance = usable_axes(specification).iter().map(|axis| {
+            json!({"id":axis["id"],"kind":axis["kind"],"unit":axis["values"][0]["display_unit"]})
+        }).collect::<Vec<_>>();
         let mut actions = self.sweep_actions(entry,budget,&definition["engine_identity"]);
         actions["rank"] = json!(!targets.is_empty() && entry.counts()["completed"].as_u64().is_some_and(|count| count > 0));
         bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"study_id":id,"name":entry.name,"type":"circuit_sweep",
@@ -258,19 +261,4 @@ fn budget_display(values: &Value, keys: &[&str]) -> Value
         };
         Some(((*key).to_owned(),json!({"text":display_significant_number(value/scale,6),"unit":unit})))
     }).collect())
-}
-
-fn tolerance_axes(specification: &Value) -> Vec<Value>
-{
-    if specification["combination"] != "cartesian"
-    {
-        return Vec::new();
-    }
-    let axes = specification["variables"].as_array().into_iter().flatten();
-    axes.map(|axis| {
-        let [low,nominal,high] = axis["values"].as_array()?.as_slice() else { return None; };
-        let eligible = axis["kind"] == "circuit_value"
-            && low["value_si"].as_f64()? < nominal["value_si"].as_f64()? && nominal["value_si"].as_f64()? < high["value_si"].as_f64()?;
-        eligible.then(|| json!({"id":axis["id"],"kind":axis["kind"],"unit":low["display_unit"]}))
-    }).collect::<Option<Vec<_>>>().unwrap_or_default()
 }

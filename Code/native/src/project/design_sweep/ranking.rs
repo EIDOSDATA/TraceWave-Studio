@@ -2,9 +2,10 @@
 
 use super::execution::read_result;
 use super::preview_input::{fields, identity};
+use super::tolerance::{Tolerance, Traces};
 use super::*;
 use num_rational::BigRational;
-use num_traits::{ToPrimitive, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 use std::cmp::Ordering;
 
 struct RankedCandidate
@@ -27,20 +28,22 @@ impl Project
         }
         let flag = |key| input.get(key).map_or(Ok(false),|value| value.as_bool()
             .ok_or(Error::Schema("공차 및 다음 후보 표시 여부는 참 또는 거짓이어야 합니다.")));
-        let tolerance = flag("tolerance")?;
+        let include_tolerance = flag("tolerance")?;
         let suggest = flag("suggest_next")?;
-        if !tolerance && ["probabilities","joint_probabilities","process_samples"].iter().any(|key| !input[*key].is_null())
+        if !include_tolerance && ["probabilities","joint_probabilities","process_samples"].iter().any(|key| input.get(*key).is_some())
         {
             return Err(Error::Schema("공차 검토를 선택한 경우에만 이산 분포와 공정 표본을 적용합니다."));
         }
-        if tolerance || suggest
+        if input.get("process_samples").is_some() || suggest
         {
-            return Err(Error::Unsupported("현재 봉인 순위는 직접 표본과 목표별 가중치를 지원합니다."));
+            return Err(Error::Unsupported("현재 봉인 순위는 공차와 명시 가중치를 지원합니다."));
         }
         let id = identity(&input["study_id"])?;
         let entry = self.design_sweep(id)?;
         let (definition,document) = self.design_sweep_baseline(id,entry)?;
-        let ids = definition["specification"]["target_ids"].as_array()
+        let spec = &definition["specification"];
+        let tolerance = include_tolerance.then(|| Tolerance::prepare(spec,input,entry.count)).transpose()?;
+        let ids = spec["target_ids"].as_array()
             .ok_or(Error::Integrity("봉인 순위의 원래 목표 목록이 없습니다."))?;
         let weights = weights(ids,input.get("weights"))?;
         let targets = document["targets"].as_array().ok_or(Error::Integrity("봉인한 프로젝트의 목표 목록이 없습니다."))?;
@@ -53,6 +56,8 @@ impl Project
         let mut skipped = BTreeMap::<&str,usize>::new();
         let mut rows = Vec::<RankedCandidate>::new();
         let mut datasets = BTreeMap::<String,String>::new();
+        let mut traces = Traces::new();
+        let mut probability_outcomes = BTreeMap::new();
         for ordinal in 0..entry.count
         {
             let candidate = self.read_sweep_record(id,entry,ordinal)?;
@@ -95,6 +100,17 @@ impl Project
                     .ok_or(Error::Integrity("봉인한 후보 평가와 연구 목표 목록이 다릅니다."))?;
                 Ok(target_score(report))
             }).collect::<Result<Vec<_>>>()?.into_iter().collect::<Option<Vec<_>>>();
+            if let Some(tolerance) = &tolerance
+            {
+                tolerance.observe_traces(&mut traces,ordinal,reports);
+                let failed = reports.iter().flat_map(|report| report["criteria"].as_array().into_iter().flatten())
+                    .flat_map(|criterion| criterion["points"].as_array().into_iter().flatten())
+                    .any(|point| point["status"] == "fail");
+                if failed || scores.as_ref().is_some_and(|values| values.iter().all(One::is_one))
+                {
+                    probability_outcomes.insert(ordinal,!failed);
+                }
+            }
             if let Some(scores) = scores
             {
                 let weighted = weights.as_ref().map(|(_,normalized)| scores.iter().zip(normalized)
@@ -106,6 +122,10 @@ impl Project
                 *skipped.entry("incomplete_targets").or_default() += 1;
             }
         }
+        let tolerance_report = tolerance.as_ref().map(|analysis| {
+            let scores = rows.iter().map(|row| (row.ordinal,row.scores.as_slice())).collect();
+            analysis.report(ids,&scores,&traces,&probability_outcomes)
+        });
         assign_fronts(&mut rows);
         rows.sort_unstable_by(|left,right| right.weighted.cmp(&left.weighted).then_with(|| (left.front,left.ordinal).cmp(&(right.front,right.ordinal))));
         let items = rows.into_iter().map(|candidate| {
@@ -127,6 +147,10 @@ impl Project
             report["weights"] = json!(ids.iter().zip(weights.iter().zip(&normalized)).map(|(id,(raw,value))| {
                 json!({"id":id,"weight":raw.to_f64().expect("유한 가중치"),"normalized_weight":value.to_f64().expect("유한 정규 가중치")})
             }).collect::<Vec<_>>());
+        }
+        if let Some(tolerance) = tolerance_report
+        {
+            report["tolerance_analysis"] = tolerance;
         }
         report["ranking_sha256"] = json!(canonical_hash(&report)?);
         bounded(report)
@@ -209,12 +233,7 @@ fn weights(ids: &[Value], input: Option<&Value>) -> Result<Option<Weights>>
         .ok_or(Error::Schema("저장한 연구의 목표별 가중치를 지정하십시오."))?;
     let values = ids.iter().map(|id| {
         let name = id.as_str().ok_or(Error::Integrity("원래 목표 ID가 유효하지 않습니다."))?;
-        let value = input.get(name).map_or(Some(1.),Value::as_f64).filter(|value| (0. ..=1e6).contains(value))
-            .ok_or(Error::Schema("가중치는 0~1000000의 유한한 수치여야 합니다."))?;
-        let text = (value+0.).to_string();
-        let (whole,fraction) = text.split_once('.').unwrap_or((&text,""));
-        let numerator = format!("{whole}{fraction}").parse().map_err(|_| Error::Schema("가중치의 원래 10진수가 유효하지 않습니다."))?;
-        Ok(BigRational::from_integer(numerator) / BigRational::from_integer(10.into()).pow(fraction.len() as i32))
+        input.get(name).map_or_else(|| Ok(BigRational::one()),decimal_weight)
     }).collect::<Result<Vec<_>>>()?;
     let sum = values.iter().sum::<BigRational>();
     if sum.is_zero()
@@ -223,4 +242,15 @@ fn weights(ids: &[Value], input: Option<&Value>) -> Result<Option<Weights>>
     }
     let normalized = values.iter().map(|value| value / &sum).collect();
     Ok(Some((values,normalized)))
+}
+
+/// @brief 직접 확인한 10진수 가중치를 정확한 분수로 보관한다.
+pub(super) fn decimal_weight(input: &Value) -> Result<BigRational>
+{
+    let value = input.as_f64().filter(|value| (0. ..=1e6).contains(value))
+        .ok_or(Error::Schema("가중치는 0~1000000의 유한한 수치여야 합니다."))?;
+    let text = (value+0.).to_string();
+    let (whole,fraction) = text.split_once('.').unwrap_or((&text,""));
+    let numerator = format!("{whole}{fraction}").parse().map_err(|_| Error::Schema("가중치의 원래 10진수가 유효하지 않습니다."))?;
+    Ok(BigRational::from_integer(numerator) / BigRational::from_integer(10.into()).pow(fraction.len() as i32))
 }
