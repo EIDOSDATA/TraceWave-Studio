@@ -55,7 +55,8 @@ const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples"
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
-const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read"];
+const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
+    "measurement.quantity"];
 const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
@@ -934,6 +935,8 @@ impl Session
             }
             "measurement.attachment.read" if fields(data, &["attachment_id", "offset", "limit"]) =>
                 self.project().read_measurement_attachment(identity(&data["attachment_id"])?, data),
+            "measurement.quantity" if fields(data, &["path","value","input","display_unit"]) =>
+                self.project().read_measurement_quantity(data),
             "result.revisions" if fields(data, &["offset", "limit", "catalog_hash"]) =>
             {
                 self.project().result_revisions(data)

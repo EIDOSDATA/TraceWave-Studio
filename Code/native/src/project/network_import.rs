@@ -17,6 +17,16 @@ const ARTIFACT_LIMIT: usize = 8 * 1024 * 1024;
 const DECLARABLE: &[&str] = &["port_ids","port_names","reference_planes","port_modes","current_orientation",
     "wave_definition","phasor_convention","conditions","source_refs"];
 
+/// @brief 수량 폼과 파일 교환이 같은 유한 10진수 계약을 사용한다.
+pub(super) fn parse_network_number(text: &str) -> Result<f64>
+{
+    text::number(text, 0).map_err(|error| match error.code
+    {
+        "E_RESOURCE" => Error::Resource(error.message),
+        _ => Error::Schema(error.message),
+    })
+}
+
 struct Problem
 {
     code: &'static str,

@@ -34,6 +34,7 @@ mod measurement_history;
 mod measurement_form;
 mod measurement_record;
 mod measurement_context;
+mod measurement_quantity;
 pub(crate) use measurement_history::MEASUREMENT_PROFILE;
 mod study;
 pub use network_page::{ComparisonPoint, ComplexComparison};

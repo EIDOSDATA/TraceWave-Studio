@@ -1,6 +1,6 @@
 //! @brief 보존 시료와 교정 조건을 원래 값과 읽기용 단위로 표시한다.
 
-use super::result_conditions::display_number;
+use super::measurement_quantity::{display_quantity, quantity_units};
 use crate::{Error, Result};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -39,7 +39,6 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ]),
 ];
 pub(super) const EVIDENCE: &[&str] = &["planned", "declared", "reported", "unknown"];
-const FREQUENCY_UNITS: &[&str] = &["Hz", "kHz", "MHz", "GHz"];
 
 /// @brief 원래 leaf와 표시 단위를 분리한 공개 양식을 생성한다.
 pub(super) fn form(record: &Value, now: i64) -> Result<Value>
@@ -58,19 +57,11 @@ fn render_field(leaf: &Value, section: &str, key: &str, label: &str, kind: &str)
 {
     let path = format!("{section}.{key}");
     let value = &leaf["value"];
-    let units: &[&str] = match kind
-    {
-        "positive_number" | "frequency_range" => FREQUENCY_UNITS,
-        "positive_integer" => &["1"],
-        "power" => &["dBm", "W", "mW"],
-        "temperature" => &["degC", "K"],
-        "humidity" => &["%", "1"],
-        _ => &[],
-    };
+    let units = quantity_units(kind);
     let peak = if kind == "frequency_range" {value[1].as_f64()} else {value.as_f64()};
     let unit = if matches!(kind, "positive_number" | "frequency_range") && !value.is_null()
     {
-        Some(frequency_unit(peak.ok_or(Error::Integrity("보존한 측정 주파수 표시를 읽을 수 없습니다."))?).0)
+        Some(frequency_unit(peak.ok_or(Error::Integrity("보존한 측정 주파수 표시를 읽을 수 없습니다."))?))
     }
     else
     {
@@ -82,9 +73,8 @@ fn render_field(leaf: &Value, section: &str, key: &str, label: &str, kind: &str)
     }
     else if !units.is_empty() && kind != "frequency_range"
     {
-        let number = value.as_f64().or_else(|| value["number"].as_f64()).ok_or(Error::Integrity("보존한 측정 수량을 읽을 수 없습니다."))?;
-        let scale = if kind == "positive_number" {frequency_unit(number).1} else {1.0};
-        json!(display_number(number / scale))
+        let unit = unit.ok_or(Error::Integrity("보존한 측정 수량의 단위가 없습니다."))?;
+        json!(display_quantity(kind, value, unit)?)
     }
     else
     {
@@ -94,18 +84,18 @@ fn render_field(leaf: &Value, section: &str, key: &str, label: &str, kind: &str)
         "unit":unit,"text":display,"nullable":true,"evidence_choices":EVIDENCE});
     if kind == "frequency_range"
     {
-        let scale = peak.map(frequency_unit).map_or(1.0, |(_, scale)| scale);
-        let show = |index, endpoint| {
+        let unit = unit.ok_or(Error::Integrity("보존한 측정 대역의 단위가 없습니다."))?;
+        let show = |index, endpoint| -> Result<Value> {
             let bound: &Value = &value[index];
-            json!({"path":format!("{path}.{endpoint}"),"value":bound,"text":bound.as_f64().map_or_else(String::new,
-                |hz| display_number(hz / scale)),"unit":unit,"units":units,"original_preserved":true})
+            Ok(json!({"path":format!("{path}.{endpoint}"),"value":bound,"text":display_quantity("frequency_value",bound,unit)?,
+                "unit":unit,"units":units,"original_preserved":true}))
         };
-        field["range_display"] = json!({"start":show(0usize,"start"),"stop":show(1usize,"stop")});
+        field["range_display"] = json!({"start":show(0usize,"start")?,"stop":show(1usize,"stop")?});
     }
     Ok(field)
 }
 
-fn frequency_unit(hz: f64) -> (&'static str, f64)
+fn frequency_unit(hz: f64) -> &'static str
 {
-    [("GHz",1e9),("MHz",1e6),("kHz",1e3)].into_iter().find(|(_, scale)| hz >= *scale).unwrap_or(("Hz",1.0))
+    [("GHz",1e9),("MHz",1e6),("kHz",1e3)].into_iter().find(|(_, scale)| hz >= *scale).map_or("Hz", |(unit, _)| unit)
 }
