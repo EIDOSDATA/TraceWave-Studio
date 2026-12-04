@@ -2,9 +2,11 @@
 
 mod export;
 mod publication;
+mod receive;
 
 pub use export::{build_project_archive, preview_project_archive};
 pub(crate) use publication::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ArchiveBuildRequest, Publication};
+pub(crate) use receive::{ARCHIVE_RECEIVE_PROFILE, ARCHIVE_RECEIVE_METHODS, ARCHIVE_RECEIVE_MAX, ReceiveRequest, Receiver};
 
 use crate::canonical::sha256;
 use crate::history::{Edit, EditTarget, History};
@@ -160,6 +162,11 @@ pub fn restore_project_archive(path: &Path, destination: &Path, reviewed_hash: &
     {
         return Err(Error::Conflict("ZIP 바이트 또는 대상 폴더가 검토 당시와 다릅니다."));
     }
+    publish_verified_project(package, &target)
+}
+
+fn publish_verified_project(mut package: Verified, target: &Path) -> Result<Value>
+{
     let staging = tempfile::Builder::new().prefix(".tracewave-restore-")
         .tempdir_in(target.parent().expect("복원 대상의 상위 폴더가 필요합니다."))?;
     let root = staging.path();
@@ -204,7 +211,7 @@ pub fn restore_project_archive(path: &Path, destination: &Path, reviewed_hash: &
     register_archive_state(root, package.manifest.project_id, package.manifest.revision_id, package.saved, revisions, history)?;
     let reopened = Project::open(root)?;
     drop(reopened);
-    publish_restored(root, &target)?;
+    publish_restored(root, target)?;
     Ok(package.summary)
 }
 
@@ -238,7 +245,8 @@ fn verified_archive_bytes(raw: Vec<u8>) -> Result<Verified>
         return Err(Error::Version("공개 프로젝트 보존 ZIP의 프로파일 또는 보존 범위가 다릅니다."));
     }
     validate_path(&manifest.project_path)?;
-    if !manifest.project_path.starts_with("projects/") || !valid_digest(&manifest.content_hash)
+    if !manifest.project_path.strip_prefix("projects/").is_some_and(|name| !name.contains('/'))
+        || manifest.project_path.chars().count() > 256 || !valid_digest(&manifest.content_hash)
         || manifest.files.len() + 1 != names.len()
     {
         return Err(Error::Integrity("프로젝트 경로, 개정 해시 또는 ZIP 파일 수가 다릅니다."));

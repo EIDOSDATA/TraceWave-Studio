@@ -13,7 +13,7 @@ from rc10_archive_export import command
 
 
 @contextmanager
-def connect(args, *, mcp=False):
+def connect(args, *, mcp=False, receive=False):
     """! @brief 실제 stdio 서버를 열어 공개 도구 및 오류 응답을 읽는다."""
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as peer:
         def send(method, params, *, notify=False):
@@ -48,10 +48,12 @@ def connect(args, *, mcp=False):
                 send("initialize", {"protocolVersion": "2025-11-25"})
                 send("notifications/initialized", {}, notify=True)
                 tools = send("tools/list", {})["result"]["tools"]
+                prefix = "archive.receive." if receive else "archive.export."
+                reads = ("begin", "chunk", "review", "drop", "status") if receive else ("preview", "list", "read", "receipt")
+                writes = ("reserve", "apply") if receive else ("build",)
                 archive = {tool["name"]: tool["annotations"]["readOnlyHint"] for tool in tools
-                           if tool["name"].startswith("archive.export.")}
-                assert archive == {f"archive.export.{suffix}": suffix != "build"
-                                   for suffix in ("preview", "build", "list", "read", "receipt")}
+                           if tool["name"].startswith(prefix)}
+                assert archive == {prefix + suffix: suffix in reads for suffix in (*reads, *writes)}
             yield call
         finally:
             peer.stdin.close()

@@ -915,7 +915,7 @@ impl Project
     }
 }
 
-fn external_key(epoch: Uuid, key: &str) -> Result<Uuid>
+pub(crate) fn external_key(epoch: Uuid, key: &str) -> Result<Uuid>
 {
     let digest = canonical_hash(&serde_json::json!([epoch, key]))?;
     let value = u128::from_str_radix(&digest[..32], 16)
@@ -923,7 +923,7 @@ fn external_key(epoch: Uuid, key: &str) -> Result<Uuid>
     Ok(Uuid::from_u128(value))
 }
 
-fn check_cached_request(expires: i64, stored: &str, received: &str, now: i64) -> Result<()>
+pub(crate) fn check_cached_request(expires: i64, stored: &str, received: &str, now: i64) -> Result<()>
 {
     if expires <= now
     {
@@ -972,7 +972,7 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
     })
 }
 
-fn lock(root: &Path) -> Result<File>
+pub(crate) fn lock(root: &Path) -> Result<File>
 {
     let file = OpenOptions::new()
         .read(true)
@@ -1051,11 +1051,16 @@ fn write_immutable(path: &Path, raw: &[u8]) -> Result<()>
 
 fn write_state(root: &Path, state: &State) -> Result<()>
 {
+    write_atomic_state(root, STATE_FILE, state)
+}
+
+pub(crate) fn write_atomic_state(root: &Path, name: &str, state: &impl Serialize) -> Result<()>
+{
     let raw = serde_json::to_vec(state)?;
     check_size(&raw)?;
     let mut temporary = NamedTempFile::new_in(root)?;
     temporary.write_all(&raw)?;
     temporary.as_file().sync_all()?;
-    temporary.persist(root.join(STATE_FILE)).map_err(|error| error.error)?;
+    temporary.persist(root.join(name)).map_err(|error| error.error)?;
     Ok(())
 }

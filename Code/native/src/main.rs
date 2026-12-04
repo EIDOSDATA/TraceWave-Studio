@@ -130,6 +130,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
         println!();
         return Ok(());
     }
+    if command == "serve-workspace" || command == "mcp-workspace"
+    {
+        let transport = if command == "serve-workspace" { Transport::JsonRpc } else { Transport::Mcp };
+        let mut session = Session::new_workspace(Path::new(path), transport)?;
+        if !session.serve(io::stdin().lock(), io::stdout().lock())?
+        {
+            std::process::exit(2);
+        }
+        return Ok(());
+    }
     let project = Project::open(Path::new(path))?;
     if command == "inspect"
     {

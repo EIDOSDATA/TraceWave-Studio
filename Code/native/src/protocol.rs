@@ -1,6 +1,7 @@
 //! @brief 동일한 프로젝트 코어를 쓰는 JSON-RPC 및 MCP 접속이다.
 
-use crate::archive::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ArchiveBuildRequest, valid_digest};
+use crate::archive::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ARCHIVE_RECEIVE_MAX,
+    ARCHIVE_RECEIVE_METHODS, ARCHIVE_RECEIVE_PROFILE, ArchiveBuildRequest, ReceiveRequest, Receiver, valid_digest};
 use crate::history::Direction;
 use crate::jobs::{JobRequest, Operation};
 use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS};
@@ -45,11 +46,17 @@ pub enum Transport
 /// @brief 프로젝트 기록자와 연결별 MCP 초기화 상태를 관리한다.
 pub struct Session
 {
-    project: Project,
+    authority: Authority,
     transport: Transport,
     negotiated: bool,
     initialized: bool,
     catalog: Catalog,
+}
+
+enum Authority
+{
+    Project(Project),
+    Workspace(Receiver),
 }
 
 impl Session
@@ -57,7 +64,32 @@ impl Session
     /// @brief 이미 연 프로젝트에 접속한다.
     pub fn new(project: Project, transport: Transport) -> Self
     {
-        Self { project, transport, negotiated: false, initialized: false, catalog: Catalog::new(None) }
+        Self { authority:Authority::Project(project), transport, negotiated:false, initialized:false, catalog:Catalog::new(None) }
+    }
+
+    /// @brief 프로젝트 수신과 복원에 사용하는 작업 영역의 표준 입출력 연결을 연다.
+    pub fn new_workspace(workspace: &std::path::Path, transport: Transport) -> crate::Result<Self>
+    {
+        Ok(Self { authority:Authority::Workspace(Receiver::open(workspace)?), transport,
+            negotiated:false, initialized:false, catalog:Catalog::new(None) })
+    }
+
+    fn project(&self) -> &Project
+    {
+        let Authority::Project(project) = &self.authority else
+        {
+            unreachable!("작업 영역 호출을 프로젝트에 전달할 수 없습니다.");
+        };
+        project
+    }
+
+    fn project_mut(&mut self) -> &mut Project
+    {
+        let Authority::Project(project) = &mut self.authority else
+        {
+            unreachable!("작업 영역 호출을 프로젝트에 전달할 수 없습니다.");
+        };
+        project
     }
 
     /// @brief 서버 실행 설정에 있는 기존 카탈로그 인덱스를 읽기 전용으로 연결한다.
@@ -108,7 +140,11 @@ impl Session
 
     fn drive_jobs(&mut self) -> io::Result<()>
     {
-        self.project.run_pending(OffsetDateTime::now_utc().unix_timestamp()).map_err(io::Error::other)
+        if let Authority::Project(project) = &mut self.authority
+        {
+            project.run_pending(OffsetDateTime::now_utc().unix_timestamp()).map_err(io::Error::other)?;
+        }
+        Ok(())
     }
 
     fn frame(&mut self, raw: &[u8], now: i64) -> Option<Value>
@@ -121,7 +157,7 @@ impl Session
         {
             return Some(fault(Value::Null, -32700, "Parse error", None));
         };
-        if !bounded(&message, 0)
+        if !bounded_frame(&message, self.transport)
         {
             return Some(fault(Value::Null, 1003, "Input limits or numeric rules violated", Some("E_SCHEMA")));
         }
@@ -177,6 +213,18 @@ impl Session
 
     fn rpc(&mut self, id: Value, method: &str, params: &Value, now: i64) -> Value
     {
+        if let Authority::Workspace(receiver) = &mut self.authority
+        {
+            if method != "capabilities.get" && !ARCHIVE_RECEIVE_METHODS.contains(&method)
+            {
+                return fault(id, -32601, "Method not found", None);
+            }
+            return match receive_archive(receiver, method, params, now)
+            {
+                Ok(result) => success(id, result),
+                Err(error) => domain_fault(id, error),
+            };
+        }
         if method == "capabilities.get"
         {
             if !fields(params, &["contract_version", "context", "input"])
@@ -226,7 +274,7 @@ impl Session
                 Err(error) => domain_fault(id, error),
             };
         }
-        if !is_mutation(method)
+        if !is_project_mutation(method)
         {
             return fault(id, -32601, "Method not found", None);
         }
@@ -251,7 +299,7 @@ impl Session
 
     fn capabilities(&mut self, now: i64) -> crate::Result<Value>
     {
-        let epoch = self.project.issue_epoch(now)?;
+        let epoch = self.project_mut().issue_epoch(now)?;
         let mut methods = Map::from_iter([("capabilities.get".to_owned(), json!({
             "status": "implemented", "api_id": "API-001",
         }))]);
@@ -277,8 +325,8 @@ impl Session
         }
         Ok(json!({
             "contract_version": VERSION, "service_version": env!("CARGO_PKG_VERSION"),
-            "profile": "rfad.native-projects/0.1", "project_id": self.project.id(),
-            "project_path": self.project.api_path()?,
+            "profile": "rfad.native-projects/0.1", "project_id": self.project().id(),
+            "project_path": self.project().api_path()?,
             "runtime": {"os": std::env::consts::OS, "core": "rust"},
             "methods": methods, "tested_envelopes": [],
             "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
@@ -301,7 +349,7 @@ impl Session
         let (key, epoch) = mutation_identity(params)?;
         let context = &params["context"];
         let data = &params["input"];
-        if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project.id()
+        if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project().id()
         {
             return Err(Error::Schema("이 연결에서 연 프로젝트 ID가 필요합니다."));
         }
@@ -338,7 +386,7 @@ impl Session
                 PublicEdit::History(direction)
             }
         };
-        let (receipt, history) = self.project.public_edit(PublicRequest {
+        let (receipt, history) = self.project_mut().public_edit(PublicRequest {
             epoch,
             key: key.to_owned(),
             digest: canonical_hash(&json!({"method": method, "context": context, "input": data}))?,
@@ -366,7 +414,7 @@ impl Session
         let (expected, operation) = if method == "project.open"
         {
             if !empty(context) || !keys_allowed(data, &["open_mode", "path", "result_mode"])
-                || data["path"].as_str() != Some(self.project.api_path()?.as_str())
+                || data["path"].as_str() != Some(self.project().api_path()?.as_str())
             {
                 return Err(Error::Schema("이 세션에 연결한 프로젝트 경로가 필요합니다."));
             }
@@ -383,7 +431,7 @@ impl Session
         }
         else
         {
-            if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project.id()
+            if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project().id()
             {
                 return Err(Error::Schema("이 세션에 연결한 프로젝트 ID가 필요합니다."));
             }
@@ -395,7 +443,7 @@ impl Session
                     return Err(Error::Schema("지원하지 않는 저장 입력입니다."));
                 }
                 if data.get("target").is_some()
-                    && data["target"].as_str() != Some(self.project.api_path()?.as_str())
+                    && data["target"].as_str() != Some(self.project().api_path()?.as_str())
                 {
                     return Err(Error::Unsupported("연결된 원래 경로에 저장할 수 있습니다."));
                 }
@@ -415,7 +463,7 @@ impl Session
             };
             (expected, operation)
         };
-        self.project.admit_job(JobRequest {
+        self.project_mut().admit_job(JobRequest {
             epoch,
             key: key.to_owned(),
             digest: canonical_hash(&json!({"method":method,"context":context,"input":data}))?,
@@ -443,7 +491,7 @@ impl Session
             value.as_u64().and_then(|value| usize::try_from(value).ok())
                 .ok_or(Error::Schema("cursor는 음수가 아닌 정수여야 합니다."))
         })?;
-        self.project.job_status(identity(&data["job_id"])?, cursor)
+        self.project().job_status(identity(&data["job_id"])?, cursor)
     }
 
     fn cancel_job(&mut self, params: &Value, now: i64) -> crate::Result<Value>
@@ -461,7 +509,7 @@ impl Session
                 .ok_or(Error::Schema("취소 사유는 문자열 1024자 이내여야 합니다."))
         })?;
         let digest = canonical_hash(&json!({"method":"job.cancel","context":context,"input":data}))?;
-        self.project.cancel_job(epoch, key, digest, id, reason, now)
+        self.project_mut().cancel_job(epoch, key, digest, id, reason, now)
     }
 
     fn catalog_query(&self, method: &str, params: &Value) -> crate::Result<Value>
@@ -487,7 +535,7 @@ impl Session
     fn pcb_selection_query(&self, method: &str, params: &Value) -> crate::Result<Value>
     {
         if !fields(params, &["contract_version", "context", "input"]) || !fields(&params["context"], &["project_id"])
-            || !empty(&params["input"]) || identity(&params["context"]["project_id"])? != self.project.id()
+            || !empty(&params["input"]) || identity(&params["context"]["project_id"])? != self.project().id()
         {
             return Err(Error::Schema("PCB 채택 조회에는 프로젝트 ID와 빈 입력이 필요합니다."));
         }
@@ -497,11 +545,11 @@ impl Session
         }
         if method == "pcb.selection.context"
         {
-            self.project.pcb_selection_context()
+            self.project().pcb_selection_context()
         }
         else
         {
-            self.project.pcb_selection()
+            self.project().pcb_selection()
         }
     }
 
@@ -509,7 +557,7 @@ impl Session
     {
         let context = &params["context"];
         let data = &params["input"];
-        if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project.id()
+        if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project().id()
         {
             return Err(Error::Schema("보존 ZIP의 소유 프로젝트 ID가 필요합니다."));
         }
@@ -520,7 +568,7 @@ impl Session
             {
                 return Err(Error::Schema("보존 ZIP 발행에 기준 개정, 포함 범위와 검토 해시가 필요합니다."));
             }
-            return self.project.publish_archive(ArchiveBuildRequest {
+            return self.project_mut().publish_archive(ArchiveBuildRequest {
                 key, epoch, digest:canonical_hash(&json!({"method":method,"context":context,"input":data}))?,
                 expected:identity(&data["expected_revision"])?,
                 include_sources:archive_include_sources(data)?,
@@ -539,23 +587,23 @@ impl Session
         {
             "archive.export.preview" if fields(data, &["expected_revision", "include_sources"]) =>
             {
-                if identity(&data["expected_revision"])? != self.project.head()
+                if identity(&data["expected_revision"])? != self.project().head()
                 {
                     return Err(Error::Conflict("보존 ZIP의 검토 기준 개정이 변경되었습니다."));
                 }
-                crate::preview_project_archive(&self.project, archive_include_sources(data)?)
+                crate::preview_project_archive(self.project(), archive_include_sources(data)?)
             }
-            "archive.export.list" if empty(data) => Ok(self.project.archive_publications()),
+            "archive.export.list" if empty(data) => Ok(self.project().archive_publications()),
             "archive.export.read" if fields(data, &["package_id", "sha256", "offset"]) =>
             {
                 let id = identity(&data["package_id"])?;
                 let sha256 = archive_digest(&data["sha256"])?;
                 let offset = data["offset"].as_u64().filter(|offset| offset % ARCHIVE_CHUNK_BYTES == 0)
                     .ok_or(Error::Resource("보존 ZIP의 청크 시작 위치가 필요합니다."))?;
-                self.project.archive_chunk(id, sha256, offset)
+                self.project().archive_chunk(id, sha256, offset)
             }
             "archive.export.receipt" if fields(data, &["request_key", "request_key_epoch"]) =>
-                self.project.archive_receipt(identity(&data["request_key_epoch"])?, request_key(&data["request_key"])?, now),
+                self.project().archive_receipt(identity(&data["request_key_epoch"])?, request_key(&data["request_key"])?, now),
             _ => Err(Error::Schema("보존 ZIP 조회에 필요한 필드가 다릅니다.")),
         }
     }
@@ -588,9 +636,13 @@ impl Session
                 {
                     return fault(id, -32602, "No cursor is required", None);
                 }
-                let mut names: Vec<_> = SUPPORTED.iter().chain(FILE_METHODS).map(|(name, _)| *name)
-                    .chain(["capabilities.get", "job.cancel", "job.status"])
-                    .chain(CATALOG_METHODS.iter().chain(PCB_SELECTION_METHODS).chain(ARCHIVE_METHODS).copied()).collect();
+                let mut names: Vec<_> = match &self.authority
+                {
+                    Authority::Workspace(_) => ARCHIVE_RECEIVE_METHODS.iter().copied().chain(["capabilities.get"]).collect(),
+                    Authority::Project(_) => SUPPORTED.iter().chain(FILE_METHODS).map(|(name, _)| *name)
+                        .chain(["capabilities.get", "job.cancel", "job.status"])
+                        .chain(CATALOG_METHODS.iter().chain(PCB_SELECTION_METHODS).chain(ARCHIVE_METHODS).copied()).collect(),
+                };
                 names.sort_unstable();
                 json!({"tools": names.into_iter().map(tool).collect::<Vec<_>>()})
             }
@@ -600,10 +652,13 @@ impl Session
                 {
                     return fault(id, -32602, "Unknown tool", None);
                 };
-                if !keys_allowed(params, &["name", "arguments", "_meta"])
-                    || (!matches!(name, "capabilities.get" | "job.status") && !is_mutation(name)
-                        && !CATALOG_METHODS.contains(&name) && !PCB_SELECTION_METHODS.contains(&name)
-                        && !ARCHIVE_METHODS.contains(&name))
+                let allowed = match &self.authority
+                {
+                    Authority::Workspace(_) => name == "capabilities.get" || ARCHIVE_RECEIVE_METHODS.contains(&name),
+                    Authority::Project(_) => matches!(name, "capabilities.get" | "job.status") || is_project_mutation(name)
+                        || CATALOG_METHODS.contains(&name) || PCB_SELECTION_METHODS.contains(&name) || ARCHIVE_METHODS.contains(&name),
+                };
+                if !keys_allowed(params, &["name", "arguments", "_meta"]) || !allowed
                 {
                     return fault(id, -32602, "Unknown tool", None);
                 }
@@ -625,6 +680,79 @@ impl Session
     }
 }
 
+fn receive_archive(receiver: &mut Receiver, method: &str, params: &Value, now: i64) -> crate::Result<Value>
+{
+    if !empty(&params["context"])
+    {
+        return Err(Error::Schema("보존 ZIP 수신에는 빈 작업 영역 컨텍스트가 필요합니다."));
+    }
+    let data = &params["input"];
+    if matches!(method, "archive.receive.reserve" | "archive.receive.apply")
+    {
+        let (key, epoch) = mutation_identity(params)?;
+        if !fields(data, &["upload_id", "archive_sha256", "review_hash"])
+        {
+            return Err(Error::Schema("수신 ZIP의 전송 ID, ZIP 해시 및 검토 해시가 필요합니다."));
+        }
+        return receiver.restore(ReceiveRequest {
+            upload_id:identity(&data["upload_id"])?, archive_sha256:archive_digest(&data["archive_sha256"])?,
+            review_hash:archive_digest(&data["review_hash"])?, epoch, key,
+            digest:canonical_hash(&json!({"method":method,"context":{},"input":data}))?,
+            apply:method == "archive.receive.apply",
+        }, now);
+    }
+    if !fields(params, &["contract_version", "context", "input"])
+    {
+        return Err(Error::Schema("보존 ZIP 수신 요청의 필수가 다릅니다."));
+    }
+    if params["contract_version"] != VERSION
+    {
+        return Err(Error::Version("지원하지 않는 보존 ZIP 수신 API 버전입니다."));
+    }
+    match method
+    {
+        "capabilities.get" if empty(data) =>
+        {
+            let epoch = receiver.issue_epoch(now)?;
+            let mut methods = Map::from_iter(ARCHIVE_RECEIVE_METHODS.iter().map(|name| {
+                ((*name).to_owned(), json!({"status":"implemented","extension_profile":ARCHIVE_RECEIVE_PROFILE}))
+            }));
+            methods.insert("capabilities.get".to_owned(), json!({"status":"implemented","api_id":"API-001"}));
+            Ok(json!({
+                "contract_version":VERSION,"service_version":env!("CARGO_PKG_VERSION"),
+                "profile":ARCHIVE_RECEIVE_PROFILE,"methods":methods,
+                "archive_receive_profile":{"profile":ARCHIVE_RECEIVE_PROFILE,"zip_bytes":ARCHIVE_RECEIVE_MAX,
+                    "chunk_bytes":ARCHIVE_CHUNK_BYTES,"preview_required":true,"execution_on_restore":false},
+                "idempotency_policy":{"status":"implemented","mutations_enabled":true,"request_key_epoch":epoch.id,
+                    "epoch_expires_at":epoch.expires_at,"receipt_retention_seconds":RETENTION_SECONDS,
+                    "authority":"workspace_journal","max_receipts":MAX_RECEIPTS},
+                "transport":{"framing":"ndjson","encoding":"utf-8","max_frame_bytes":MAX_FRAME,"max_batch_items":MAX_BATCH,
+                    "max_string_bytes":MAX_STRING,"max_depth":MAX_DEPTH,"stdout":"protocol_only","bulk_artifacts":false},
+            }))
+        }
+        "archive.receive.begin" if fields(data, &["bytes", "archive_sha256"]) =>
+        {
+            let bytes = data["bytes"].as_u64().filter(|bytes| (1..=ARCHIVE_RECEIVE_MAX).contains(bytes))
+                .ok_or(Error::Resource("복원 ZIP의 크기는 1 B~64 MiB로 제한합니다."))?;
+            receiver.begin(bytes, archive_digest(&data["archive_sha256"])?, now)
+        }
+        "archive.receive.chunk" if fields(data, &["upload_id", "offset", "content_base64"]) =>
+        {
+            let offset = data["offset"].as_u64()
+                .filter(|offset| *offset < ARCHIVE_RECEIVE_MAX && offset % ARCHIVE_CHUNK_BYTES == 0)
+                .ok_or(Error::Schema("정규 복원 청크 위치가 필요합니다."))?;
+            let encoded = data["content_base64"].as_str()
+                .filter(|encoded| (1..=base64_chunk_limit()).contains(&encoded.len()))
+                .ok_or(Error::Resource("복원 청크의 크기는 최대 128 KiB입니다."))?;
+            receiver.chunk(identity(&data["upload_id"])?, offset, encoded, now)
+        }
+        "archive.receive.review" if fields(data, &["upload_id"]) => receiver.review(identity(&data["upload_id"])?, now),
+        "archive.receive.drop" if fields(data, &["upload_id"]) => receiver.drop_upload(identity(&data["upload_id"])?, now),
+        "archive.receive.status" if fields(data, &["archive_sha256"]) => Ok(receiver.status(archive_digest(&data["archive_sha256"])?)),
+        _ => Err(Error::Schema("보존 ZIP 수신에 필요한 필드와 형식을 확인하십시오.")),
+    }
+}
+
 fn tool(name: &str) -> Value
 {
     let mutation = is_mutation(name);
@@ -640,6 +768,11 @@ fn tool(name: &str) -> Value
 }
 
 fn is_mutation(name: &str) -> bool
+{
+    is_project_mutation(name) || matches!(name, "archive.receive.reserve" | "archive.receive.apply")
+}
+
+fn is_project_mutation(name: &str) -> bool
 {
     name == "job.cancel" || name == ARCHIVE_BUILD || is_file_job(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }
@@ -754,7 +887,36 @@ fn domain_fault(id: Value, error: Error) -> Value
     frame
 }
 
-fn bounded(value: &Value, depth: usize) -> bool
+fn base64_chunk_limit() -> usize
+{
+    ARCHIVE_CHUNK_BYTES.div_ceil(3) as usize * 4
+}
+
+fn bounded_frame(message: &Value, transport: Transport) -> bool
+{
+    if transport == Transport::JsonRpc
+    {
+        if let Some(calls) = message.as_array()
+        {
+            return calls.iter().all(|call| bounded(call, 1, receive_chunk(call, transport)));
+        }
+    }
+    bounded(message, 0, receive_chunk(message, transport))
+}
+
+fn receive_chunk(call: &Value, transport: Transport) -> Option<&Value>
+{
+    let params = &call["params"];
+    match transport
+    {
+        Transport::JsonRpc if call["method"] == "archive.receive.chunk" => params["input"].get("content_base64"),
+        Transport::Mcp if call["method"] == "tools/call" && params["name"] == "archive.receive.chunk" =>
+            params["arguments"]["input"].get("content_base64"),
+        _ => None,
+    }
+}
+
+fn bounded(value: &Value, depth: usize, chunk: Option<&Value>) -> bool
 {
     if depth > MAX_DEPTH
     {
@@ -762,10 +924,11 @@ fn bounded(value: &Value, depth: usize) -> bool
     }
     match value
     {
-        Value::String(value) => value.len() <= MAX_STRING,
-        Value::Array(values) => values.iter().all(|value| bounded(value, depth + 1)),
+        Value::String(string) =>
+            string.len() <= MAX_STRING || (chunk.is_some_and(|large| std::ptr::eq(large, value)) && string.len() <= base64_chunk_limit()),
+        Value::Array(values) => values.iter().all(|value| bounded(value, depth + 1, chunk)),
         Value::Object(values) => values.iter().all(|(key, value)| {
-            key.len() <= MAX_STRING && bounded(value, depth + 1)
+            key.len() <= MAX_STRING && bounded(value, depth + 1, chunk)
         }),
         Value::Number(_) => canonical_bytes(value).is_ok(),
         _ => true,
@@ -863,7 +1026,7 @@ mod tests
         let project_id = project.id();
         let expected_revision = project.head();
         let mut session = Session::new(project, Transport::JsonRpc);
-        let epoch = session.project.issue_epoch(100).unwrap();
+        let epoch = session.project_mut().issue_epoch(100).unwrap();
         let start = session.rpc(json!("admit"), "snapshot.create", &json!({
             "contract_version":VERSION,"context":{"project_id":project_id},
             "input":{"expected_revision":expected_revision,"description":"취소할 스냅샷"},
@@ -877,14 +1040,14 @@ mod tests
         let raw = canonical_bytes(&cancel).unwrap();
         let cancelled = session.frame(&raw, 102).unwrap();
         assert_eq!(cancelled["result"], json!({"job_id":id,"state":"cancelled","events_cursor":3}));
-        session.project.run_pending(103).unwrap();
+        session.project_mut().run_pending(103).unwrap();
         assert!(!path.join("snapshots").exists());
         drop(session);
 
         let mut session = Session::new(Project::open(&path).unwrap(), Transport::JsonRpc);
         assert_eq!(session.frame(&raw, 104).unwrap(), cancelled);
-        assert_eq!(session.project.saved_revision(), expected_revision);
-        let details = session.project.job_status(identity(&id).unwrap(), 1).unwrap();
+        assert_eq!(session.project().saved_revision(), expected_revision);
+        let details = session.project().job_status(identity(&id).unwrap(), 1).unwrap();
         assert_eq!(details["events"][0]["state"], "cancel_requested");
         assert_eq!(details["events"][0]["reason"], "작업 종료");
         assert_eq!(details["events"][1]["state"], "cancelled");
@@ -904,7 +1067,7 @@ mod tests
         let project_id = project.id();
         let expected_revision = project.head();
         let mut session = Session::new(project, Transport::JsonRpc);
-        let epoch = session.project.issue_epoch(100).unwrap();
+        let epoch = session.project_mut().issue_epoch(100).unwrap();
         let request = json!({"jsonrpc":"2.0","id":"한글","method":"canvas.apply","params":{
             "contract_version":VERSION,"context":{"project_id":project_id},
             "input":{"expected_revision":expected_revision,"command_id":Uuid::new_v4(),
@@ -916,13 +1079,13 @@ mod tests
         let applied = session.frame(&raw, accepted_at).unwrap();
         assert!(applied.get("result").is_some(), "{applied}");
         let later = 100 + RETENTION_SECONDS;
-        let new_epoch = session.project.issue_epoch(later).unwrap();
+        let new_epoch = session.project_mut().issue_epoch(later).unwrap();
         assert_ne!(new_epoch.id, epoch.id);
         assert_eq!(session.frame(&raw, later).unwrap(), applied);
         let expired = session.frame(&raw, accepted_at + RETENTION_SECONDS).unwrap();
         assert_eq!(expired["error"]["data"]["domain_code"], "E_IDEMPOTENCY_EXPIRED");
-        assert_eq!(session.project.head().to_string(), applied["result"]["new_revision"].as_str().unwrap());
-        assert_eq!(session.project.history_status().undo_count, 1);
+        assert_eq!(session.project().head().to_string(), applied["result"]["new_revision"].as_str().unwrap());
+        assert_eq!(session.project().history_status().undo_count, 1);
         assert_eq!(session.frame(br#"{"method":"ping","method":"canvas.apply"}"#, later)
             .unwrap()["error"]["code"], -32700);
     }
