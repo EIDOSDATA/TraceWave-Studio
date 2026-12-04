@@ -14,4 +14,7 @@ sha2 = "0.10"
 tempfile = "3"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting", "parsing"] }
+unicode-casefold = "0.2"
+unicode-normalization = "0.1"
 uuid = { version = "1", features = ["serde", "v4"] }
+zip = { version = "4", default-features = false }

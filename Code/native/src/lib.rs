@@ -1,5 +1,6 @@
 //! @brief 네이티브 클라이언트가 공유하는 프로젝트 편집과 저장 경계다.
 
+mod archive;
 mod canonical;
 mod cadrun;
 mod catalog;
@@ -14,6 +15,7 @@ mod solver;
 mod translate;
 
 pub use canonical::{canonical_bytes, canonical_hash};
+pub use archive::review_project_archive;
 pub use catalog::Catalog;
 pub use history::{HistoryRequest, HistoryStatus};
 pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};

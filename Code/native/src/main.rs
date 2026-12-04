@@ -1,7 +1,7 @@
 //! @brief 네이티브 프로젝트의 CLI 조회와 공개 stdio 진입점이다.
 
 use std::{env, fs::File, io::{self, Read}, path::Path};
-use tracewave_core::{Catalog, Project, Session, Transport};
+use tracewave_core::{Catalog, Project, Session, Transport, review_project_archive};
 
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -83,8 +83,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     }
     let [command, path] = arguments.as_slice() else
     {
-        return Err("사용법 tracewave-core <init|inspect|serve|mcp|cad|assemble|solve|network> <프로젝트 폴더> [작업자, 실행 ID 또는 개정 원본] [입력]".into());
+        return Err("사용법 tracewave-core <init|inspect|serve|mcp|cad|assemble|solve|network> <프로젝트 폴더> [입력] 또는 archive-review <보존 ZIP>".into());
     };
+    if command == "archive-review"
+    {
+        serde_json::to_writer(io::stdout().lock(), &review_project_archive(Path::new(path))?)?;
+        println!();
+        return Ok(());
+    }
     let project = Project::open(Path::new(path))?;
     if command == "inspect"
     {
