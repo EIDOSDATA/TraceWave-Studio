@@ -32,7 +32,7 @@ struct Studio
 
 impl Studio
 {
-    /// @brief 구성한 읽기 전용 카탈로그를 별도 창으로 연다.
+    /// @brief 제조업체 원문을 별도 창에서 열고 현재 프로젝트의 검토에 연결한다.
     fn open_catalog(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(open) = self.catalog_window
@@ -46,9 +46,10 @@ impl Studio
         {
             return;
         };
+        let workspace = self.workspace.clone();
         let bounds = Bounds::centered(None, size(px(880.), px(730.)), cx);
         match cx.open_window(window_options(CATALOG_TITLE, bounds), move |window, cx| {
-            cx.new(|cx| CatalogView::new(&path, window, cx))
+            cx.new(|cx| CatalogView::new(&path, workspace, window, cx))
         })
         {
             Ok(window) =>

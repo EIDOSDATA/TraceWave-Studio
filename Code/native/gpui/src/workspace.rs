@@ -4,10 +4,11 @@ use gpui::{
     Bounds, ClickEvent, Context, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, Role, SharedString,
     Window, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
+use serde_json::{Value, json};
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
-use tracewave_core::{BoardDrawing, HistoryRequest, MoveRequest, NetworkDataset, Project, Reflection, Result};
+use tracewave_core::{BoardDrawing, Catalog, HistoryRequest, MoveRequest, NetworkDataset, Project, Reflection, Result};
 use uuid::Uuid;
 use crate::orbit::OrbitView;
 
@@ -34,6 +35,25 @@ pub struct Workspace
 
 impl Workspace
 {
+    /// @brief 현재 프로젝트를 바꾸지 않고 제조업체 원문을 후보 문서에 연결한다.
+    pub(crate) fn review_pcb_source(&self, source: &Value, catalog: &Catalog) -> Result<(Value,Value)>
+    {
+        let input = json!({"expected_revision":self.project.head(),"selection_id":Uuid::new_v4(),
+            "specification":{"source":source,"materials":[]}});
+        let review = self.project.pcb_selection_preview(&input,catalog)?;
+        Ok((input,review))
+    }
+
+    /// @brief 검토된 후보를 공용 프로젝트 기록자에 넘기고 본창의 미저장 상태를 갱신한다.
+    pub(crate) fn apply_pcb_review(&mut self, input: &Value, hash: &str, command: Uuid, catalog: &Catalog,
+        cx: &mut Context<Self>) -> Result<Uuid>
+    {
+        let applied = self.project.apply_pcb_review(input,hash,command,catalog)?;
+        self.error = None;
+        cx.notify();
+        Ok(applied.new_revision)
+    }
+
     pub fn open(path: &Path, cad_manifest: Option<&Path>) -> Result<Self>
     {
         let project = Project::open(path)?;
@@ -163,7 +183,10 @@ impl Workspace
                 expected_revision: self.project.saved_revision(),
             };
             let receipt = if undo { self.project.undo(&request)? } else { self.project.redo(&request)? };
-            self.selected = receipt.changed_ids.first().copied();
+            if let Some(id) = receipt.changed_ids.iter().find(|id| self.board.conductors.iter().any(|shape| shape.id == **id))
+            {
+                self.selected = Some(*id);
+            }
             self.finish_edit()
         })();
         self.error = status.err().map(|error| error.to_string());

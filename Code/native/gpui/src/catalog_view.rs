@@ -1,11 +1,12 @@
 //! @brief 읽기 전용 기판 자료에서 검색 결과와 원문 출처를 확인한다.
 
 use crate::note::Note;
-use crate::workspace::{control, label, section_title};
+use crate::workspace::{Workspace, control, label, section_title};
 use gpui::{App, Context, Entity, Role, SharedString, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use std::path::Path;
 use tracewave_core::Catalog;
+use uuid::Uuid;
 
 const TYPES: [(&str, &str, &str); 5] = [
     ("stackups", "적층", "label"),
@@ -15,10 +16,18 @@ const TYPES: [(&str, &str, &str); 5] = [
     ("native_templates", "제조사 표", "template_key"),
 ];
 
-/// @brief 현재 프로젝트의 변경 명령을 사용하지 않는 제조업체 자료 창이다.
+struct ProjectReview
+{
+    input: Value,
+    candidate: Value,
+    command: Uuid,
+}
+
+/// @brief 제조업체 자료를 읽고 후보 검토에서만 현재 프로젝트 편집에 접근한다.
 pub(crate) struct CatalogView
 {
     catalog: Catalog,
+    workspace: Option<Entity<Workspace>>,
     query: Entity<Note>,
     publisher: Entity<Note>,
     kind: usize,
@@ -26,19 +35,21 @@ pub(crate) struct CatalogView
     request: Option<Value>,
     detail: Option<Value>,
     draft: Option<Value>,
+    review: Option<ProjectReview>,
+    applied: Option<Uuid>,
     failure: Option<String>,
 }
 
 impl CatalogView
 {
-    pub fn new(path: &Path, window: &mut Window, cx: &mut App) -> Self
+    pub fn new(path: &Path, workspace: Option<Entity<Workspace>>, window: &mut Window, cx: &mut App) -> Self
     {
         let query = cx.new(|cx| Note::new("catalog-query", "검색어", cx));
         query.read(cx).focus.clone().focus(window, cx);
         let publisher = cx.new(|cx| Note::new("catalog-publisher", "발행 업체", cx));
         Self {
-            catalog: Catalog::new(Some(path)), query, publisher, kind:0,
-            page:None, request:None, detail:None, draft:None, failure:None,
+            catalog: Catalog::new(Some(path)), workspace, query, publisher, kind:0,
+            page:None, request:None, detail:None, draft:None, review:None, applied:None, failure:None,
         }
     }
 
@@ -60,6 +71,8 @@ impl CatalogView
     {
         self.detail = None;
         self.draft = None;
+        self.review = None;
+        self.applied = None;
         self.failure = None;
         match self.catalog.search(input.clone())
         {
@@ -87,6 +100,8 @@ impl CatalogView
         if self.detail.as_ref().is_none_or(|view| view["item"]["id"] != record_id)
         {
             self.draft = None;
+            self.review = None;
+            self.applied = None;
         }
         self.failure = None;
         self.detail = match self.catalog.get(json!({
@@ -107,13 +122,14 @@ impl CatalogView
     /// @brief 선택한 제조사 원문의 실제 층 순서와 두께 검토 사유를 읽는다.
     fn show_draft(&mut self, cx: &mut Context<Self>)
     {
-        let Some(detail) = &self.detail else
+        let Some(source) = self.source() else
         {
             return;
         };
         self.failure = None;
-        self.draft = match self.catalog.stackup_draft(&json!({"entity":detail["entity"],"catalog_id":detail["catalog_id"],
-            "id":detail["item"]["id"]}))
+        self.review = None;
+        self.applied = None;
+        self.draft = match self.catalog.stackup_draft(&source)
         {
             Ok(draft) => Some(draft),
             Err(error) =>
@@ -122,6 +138,58 @@ impl CatalogView
                 None
             }
         };
+        cx.notify();
+    }
+
+    fn source(&self) -> Option<Value>
+    {
+        self.detail.as_ref().map(|detail| json!({"entity":detail["entity"],"catalog_id":detail["catalog_id"],"id":detail["item"]["id"]}))
+    }
+
+    /// @brief 기존 원문을 현재 프로젝트 기준 개정에 고정한 후보로 표시한다.
+    fn review_project(&mut self, cx: &mut Context<Self>)
+    {
+        let (Some(source), Some(workspace)) = (self.source(), self.workspace.as_ref()) else
+        {
+            return;
+        };
+        self.failure = None;
+        self.applied = None;
+        self.review = match workspace.read(cx).review_pcb_source(&source,&self.catalog)
+        {
+            Ok((input,candidate)) => Some(ProjectReview {input,candidate,command:Uuid::new_v4()}),
+            Err(error) =>
+            {
+                self.failure = Some(error.to_string());
+                None
+            }
+        };
+        cx.notify();
+    }
+
+    /// @brief 버튼으로 확정된 검토만 같은 작업 영역 기록자에 전달한다.
+    fn apply_project(&mut self, cx: &mut Context<Self>)
+    {
+        let (Some(workspace), Some(review)) = (&self.workspace, &self.review) else
+        {
+            return;
+        };
+        let Some(hash) = review.candidate["preview_hash"].as_str().filter(|_| review.candidate["can_apply"] == true) else
+        {
+            return;
+        };
+        self.failure = None;
+        match workspace.update(cx, |workspace, workspace_cx| {
+            workspace.apply_pcb_review(&review.input,hash,review.command,&self.catalog,workspace_cx)
+        })
+        {
+            Ok(revision) =>
+            {
+                self.applied = Some(revision);
+                self.review = None;
+            }
+            Err(error) => self.failure = Some(error.to_string()),
+        }
         cx.notify();
     }
 }
@@ -190,9 +258,25 @@ impl Render for CatalogView
                 .when(matches!(detail["entity"].as_str(), Some("native_templates" | "observations")), |actions| {
                     actions.child(control("catalog-open-draft", "적층 초안 보기", 18)
                         .on_click(cx.listener(|this, _, _, cx| this.show_draft(cx))))
+                })
+                .when(self.draft.is_some() && self.workspace.is_some(), |actions| {
+                    actions.child(control("catalog-review-project", "현재 프로젝트 후보 검토", 19)
+                        .on_click(cx.listener(|this, _, _, cx| this.review_project(cx))))
+                })
+                .when(self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions| {
+                    actions.child(control("catalog-apply-project", "검토한 후보 채택", 20)
+                        .on_click(cx.listener(|this, _, _, cx| this.apply_project(cx))))
                 });
             rows = rows.child(actions);
-            if let Some(draft) = &self.draft
+            if let Some(revision) = self.applied
+            {
+                rows = rows.child(label("catalog-applied-revision", format!("채택 개정 {revision} · 본창에서 저장")));
+            }
+            if let Some(review) = &self.review
+            {
+                rows = rows.child(project_panel(&review.candidate));
+            }
+            else if let Some(draft) = &self.draft
             {
                 rows = rows.child(draft_panel(draft));
             }
@@ -202,13 +286,13 @@ impl Render for CatalogView
                 .child(label("catalog-original-text", raw["text"].as_str().unwrap_or("").to_owned()));
             if let Some(offset) = raw["next_offset"].as_u64()
             {
-                rows = rows.child(control("catalog-next-fragment", "다음 원문", 19)
+                rows = rows.child(control("catalog-next-fragment", "다음 원문", 21)
                     .on_click(cx.listener(move |this, _, _, cx| this.show_original(&id, offset as usize, cx))));
             }
         }
         if let Some(error) = &self.failure
         {
-            body = body.child(div().id("catalog-error").role(Role::Alert).aria_label(error.clone()).child(error.clone()));
+            body = body.child(div().id("catalog-error").accessibility_id("catalog-error").role(Role::Alert).aria_label(error.clone()).child(error.clone()));
         }
         body.child(rows)
     }
@@ -230,18 +314,7 @@ fn draft_panel(draft: &Value) -> gpui::Stateful<gpui::Div>
         view = view.child(label("catalog-draft-order", "아래에서 위 순서".to_owned()));
         for (index, layer) in layers.iter().enumerate()
         {
-            let name = layer["name"].as_str().unwrap_or("");
-            let role = match layer["role"].as_str()
-            {
-                Some("conductor") => "도체",
-                Some("dielectric") => "유전체",
-                Some("coating") => "피복",
-                Some("adhesive") => "접착층",
-                Some("air") => "공기",
-                _ => "역할 미정",
-            };
-            let thickness = layer["thickness_mm"].as_f64().map_or_else(|| "두께 미정".to_owned(), |value| format!("{value} mm"));
-            let text: SharedString = format!("{name} · {role} · {thickness}").into();
+            let text = layer_text(layer);
             view = view.child(div().id(("catalog-draft-layer",index)).accessibility_id(format!("catalog-draft-layer-{index}"))
                 .role(Role::Label).aria_value(text.clone()).child(text));
         }
@@ -259,4 +332,56 @@ fn draft_panel(draft: &Value) -> gpui::Stateful<gpui::Div>
         }
     }
     view
+}
+
+fn project_panel(candidate: &Value) -> gpui::Stateful<gpui::Div>
+{
+    let changes = &candidate["changes"]["stackup"];
+    let count = |key: &str| changes[key].as_array().map_or(0,Vec::len);
+    let additions = count("added");
+    let removals = count("removed");
+    let changed = count("changed");
+    let mut view = div().id("catalog-project-review").accessibility_id("catalog-project-review").role(Role::Group)
+        .aria_label("프로젝트 적층 후보").flex().flex_col().gap_1().border_1().rounded(px(4.))
+        .border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff)).p_2()
+        .child(section_title("프로젝트 적층 후보"))
+        .child(label("catalog-project-changes",format!("추가 {additions}층 · 제거 {removals}층 · 수정 {changed}층")));
+    if let Some(layers) = candidate["candidate_layers"].as_array()
+    {
+        for (index,layer) in layers.iter().enumerate()
+        {
+            let text = layer_text(layer);
+            view = view.child(div().id(("catalog-project-layer",index)).accessibility_id(format!("catalog-project-layer-{index}"))
+                .role(Role::Label).aria_value(text.clone()).child(text));
+        }
+    }
+    if let Some(issues) = candidate["issues"].as_array()
+    {
+        for (index,issue) in issues.iter().enumerate()
+        {
+            if let Some(message) = issue["message"].as_str()
+            {
+                let text: SharedString = message.to_owned().into();
+                view = view.child(div().id(("catalog-project-issue",index)).accessibility_id(format!("catalog-project-issue-{index}"))
+                    .role(Role::Label).aria_value(text.clone()).child(text));
+            }
+        }
+    }
+    view
+}
+
+fn layer_text(layer: &Value) -> SharedString
+{
+    let name = layer["name"].as_str().unwrap_or("");
+    let role = match layer["role"].as_str()
+    {
+        Some("conductor") => "도체",
+        Some("dielectric") => "유전체",
+        Some("coating") => "피복",
+        Some("adhesive") => "접착층",
+        Some("air") => "공기",
+        _ => "역할 미정",
+    };
+    let thickness = layer["thickness_mm"].as_f64().map_or_else(|| "두께 미정".to_owned(), |value| format!("{value} mm"));
+    format!("{name} · {role} · {thickness}").into()
 }

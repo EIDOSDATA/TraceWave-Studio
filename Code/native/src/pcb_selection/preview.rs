@@ -19,7 +19,7 @@ pub(crate) struct PreparedSelection
 impl Project
 {
     /// @brief 현재 PCB 개정의 명시적 재료와 적층 후보를 조회 전용으로 작성한다.
-    pub(crate) fn pcb_selection_preview(&self, input: &Value, catalog: &Catalog) -> Result<Value>
+    pub fn pcb_selection_preview(&self, input: &Value, catalog: &Catalog) -> Result<Value>
     {
         Ok(self.prepare_pcb_selection(input, catalog)?.preview)
     }

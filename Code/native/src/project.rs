@@ -669,6 +669,22 @@ impl Project
         Ok((receipt, self.history_status()))
     }
 
+    /// @brief 같은 프로젝트 기록자로 검토된 UI 후보를 적용한다. 저장은 별도 동작이다.
+    pub fn apply_pcb_review(&mut self, input: &Value, preview_hash: &str, command_id: Uuid, catalog: &crate::Catalog) -> Result<MoveReceipt>
+    {
+        if !crate::archive::valid_digest(preview_hash)
+        {
+            return Err(Error::Schema("PCB 후보의 검토 SHA-256이 필요합니다."));
+        }
+        let expected = serde_json::from_value(input["expected_revision"].clone())?;
+        let request_key = Uuid::new_v5(&command_id, b"tracewave-pcb-selection-review");
+        let request_hash = canonical_hash(&serde_json::json!({"request":"pcb.selection.apply","input":input,"preview_hash":preview_hash}))?;
+        self.reject_other_response_key(request_key, &request_hash, OffsetDateTime::now_utc().unix_timestamp())?;
+        self.apply_pcb_selection(PendingEdit {request_key,request_hash,command_id,revision_id:Uuid::new_v4(),
+            changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:Some(NativeCommand::PcbSelection),
+            public_expires_at:None}, expected,input,preview_hash,catalog)
+    }
+
     /// @brief 적용 전 검토와 출처를 다시 확인하고 기존 편집 기록자로 원자적으로 게시한다.
     fn apply_pcb_selection(&mut self, mut edit: PendingEdit, expected: Uuid, input: &Value, preview_hash: &str,
         catalog: &crate::Catalog) -> Result<MoveReceipt>
