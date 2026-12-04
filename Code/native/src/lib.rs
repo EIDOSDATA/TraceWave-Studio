@@ -10,6 +10,7 @@ mod jobs;
 mod mesh;
 mod native_process;
 mod pcb_selection;
+mod physical_setup;
 mod project;
 mod protocol;
 mod solver;

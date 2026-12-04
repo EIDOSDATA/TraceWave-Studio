@@ -38,6 +38,12 @@ pub(crate) fn saved_step_bytes(source: &Value) -> Result<Vec<u8>>
     step_input::decode(source)
 }
 
+/// @brief 물리 구성의 전체 봉인 STEP 원본 합계를 검증한다.
+pub(crate) fn validate_saved_step_sources(setup: &Value) -> Result<()>
+{
+    step_input::check_sources(setup)
+}
+
 /// @brief 파일을 작업 폴더에 고정하고 같은 네이티브 실행 경계에서 단일 STEP을 확인한다.
 pub(crate) fn inspect_step(executable: &Path, bytes: &[u8], worker_hash: &str) -> Result<Value>
 {

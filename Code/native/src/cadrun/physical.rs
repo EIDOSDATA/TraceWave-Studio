@@ -1,9 +1,8 @@
 //! @brief 기본 적층 외면, 물리 표면층과 활성 설치 시나리오의 CAD 입력을 구성한다.
 
 use super::{CadPurpose, Error, Result, Value, degrees, json, required_length, step_input};
+use crate::physical_setup::{KEY, PROFILE};
 
-const KEY: &str = "rfad.physical_setup";
-const PROFILE: &str = "rfad.physical-setup/0.1";
 const KINDS: [&str; 8] = ["solder_mask","coverlay","adhesive","bondply","finish","ferrite","plating","coating"];
 
 #[derive(Default)]

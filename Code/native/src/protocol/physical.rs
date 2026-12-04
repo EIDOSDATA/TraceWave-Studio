@@ -3,9 +3,9 @@
 use super::{Authority, Error, Project, Session, Uuid, VERSION, Value, fields, identity, json};
 use crate::Result;
 use crate::cadrun::{cad_worker_digest, inspect_step, prepare_step, saved_step_bytes};
+use crate::physical_setup::{Section, model, read, record};
 use std::collections::VecDeque;
 
-const SETUP_KEY: &str = "rfad.physical_setup";
 const MAX_PREVIEWS: usize = 16;
 
 struct StepProof
@@ -22,6 +22,31 @@ pub(super) struct StepPreviews(VecDeque<(Uuid, StepProof)>);
 
 impl Session
 {
+    /// @brief 공개 읽기 요청으로 현재 개정의 물리 구성 양식을 반환한다.
+    pub(super) fn physical_setup_get(&self, params: &Value) -> Result<Value>
+    {
+        let context = &params["context"];
+        let input = &params["input"];
+        if !fields(params, &["contract_version", "context", "input"]) || !fields(context, &["project_id"])
+            || identity(&context["project_id"])? != self.project().id()
+            || !fields(input, &["expected_revision", "section", "record_id"])
+        {
+            return Err(Error::Schema("물리 구성 조회에는 프로젝트, 현재 개정, 구역과 목록 ID 필드가 필요합니다."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 공개 API 버전입니다."));
+        }
+        let revision = identity(&input["expected_revision"])?;
+        if revision != self.project().head()
+        {
+            return Err(Error::Conflict("현재 개정에서 물리 구성을 다시 조회하십시오."));
+        }
+        let section = Section::parse(&input["section"])?;
+        let id = section.selection(&input["record_id"])?;
+        read(&self.project().read_revision(revision)?, section, id, self.cad_worker.is_some())
+    }
+
     /// @brief 현재 개정에서 새 외부 STEP을 검토하거나 저장된 바이트를 다시 읽는다.
     pub(super) fn physical_step_preview(&mut self, params: &Value) -> Result<Value>
     {
@@ -51,8 +76,7 @@ impl Session
         {
             let id = identity(&input["record_id"])?;
             let document = self.project().read_revision(revision)?;
-            let record = document["extensions"][SETUP_KEY]["parts"].as_array().into_iter().flatten()
-                .find(|row| row["id"] == json!(id)).ok_or(Error::Conflict("현재 개정에서 저장된 외부 물체를 찾을 수 없습니다."))?;
+            let record = record(&model(&document)?, Section::Part, Some(id))?;
             if record["kind"] != "step" || record["step"].is_null()
             {
                 return Err(Error::Schema("저장된 외부 STEP 원본이 없습니다."));
@@ -92,6 +116,20 @@ impl Session
             self.step_previews.0.push_back((token, StepProof {project, revision, source, inspection, worker_hash}));
         }
         Ok(response)
+    }
+
+    /// @brief 현재 프로젝트와 개정에 결합한 STEP 미리보기의 바이트만 편집 기록자에 전달한다.
+    pub(super) fn physical_step_source(&self, input: &Value) -> Result<Option<Value>>
+    {
+        if input["step_token"].is_null()
+        {
+            return Ok(None);
+        }
+        let token = identity(&input["step_token"])?;
+        let revision = identity(&input["expected_revision"])?;
+        let project = self.project().id();
+        Ok(self.step_previews.0.iter().find(|(id, proof)| *id == token && proof.project == project && proof.revision == revision)
+            .map(|(_, proof)| proof.source.clone()))
     }
 }
 

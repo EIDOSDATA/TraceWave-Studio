@@ -31,6 +31,7 @@ const MAX_DEPTH: usize = 64;
 const SUPPORTED: &[(&str, &str)] = &[
     ("canvas.apply", "rfad.canvas/0.1"),
     ("pcb.selection.apply", "rfad.pcb-selection/0.1"),
+    ("physical.setup.apply", crate::physical_setup::PROFILE),
     ("project.redo", "rfad.editor/0.1"),
     ("project.undo", "rfad.editor/0.1"),
 ];
@@ -379,6 +380,10 @@ impl Session
         {
             return domain_result(id, self.physical_step_preview(params));
         }
+        if method == "physical.setup.get"
+        {
+            return domain_result(id, self.physical_setup_get(params));
+        }
         if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method)
         {
             return domain_result(id, self.solver_view(method, params));
@@ -491,6 +496,15 @@ impl Session
                 PublicEdit::PcbSelection {input:json!({"expected_revision":data["expected_revision"],"selection_id":selection_id,
                     "specification":data["specification"]}),preview_hash:preview_hash.to_owned(),catalog:self.catalog.clone()}
             }
+            "physical.setup.apply" =>
+            {
+                if !fields(data, &["expected_revision", "command_id", "section", "record_id",
+                    "operation", "changes", "reason", "step_token"])
+                {
+                    return Err(Error::Schema("물리 구성 편집의 공개 입력 필드가 다릅니다."));
+                }
+                PublicEdit::PhysicalSetup {input: data.clone(), verified_source: self.physical_step_source(data)?}
+            }
             "canvas.apply" =>
             {
                 if !fields(data, &["expected_revision", "command_id", "operation", "values"])
@@ -544,6 +558,17 @@ impl Session
         {
             response["selection_id"] = data["selection_id"].clone();
             response["preview_hash"] = data["preview_hash"].clone();
+        }
+        if method == "physical.setup.apply"
+        {
+            response["record_id"] = if data["operation"] == "remove"
+            {
+                Value::Null
+            }
+            else
+            {
+                json!(receipt.changed_ids.first())
+            };
         }
         Ok(response)
     }
@@ -1036,7 +1061,7 @@ impl Session
 
 fn method_requires_project(method: &str) -> bool
 {
-    matches!(method, "job.status" | "cad.latest" | "physical.step.preview") || is_project_mutation(method)
+    matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get") || is_project_mutation(method)
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method)
 }
@@ -1199,7 +1224,8 @@ fn project_methods() -> Map<String, Value>
         methods.insert((*method).to_owned(),json!({"status":"implemented","api_id":id,"extension_profile":CAD_PROFILE}));
     }
     methods.insert("cad.latest".to_owned(), json!({"status":"implemented","extension_profile":"rfad.cad-view/0.1"}));
-    methods.insert("physical.step.preview".to_owned(), json!({"status":"implemented","extension_profile":"rfad.physical-setup/0.1"}));
+    methods.insert("physical.step.preview".to_owned(), json!({"status":"implemented","extension_profile":crate::physical_setup::PROFILE}));
+    methods.insert("physical.setup.get".to_owned(), json!({"status":"implemented","extension_profile":crate::physical_setup::PROFILE}));
     methods.insert("result.open".to_owned(), json!({"status":"implemented","api_id":"API-016","extension_profile":NATIVE_PCB_PROFILE}));
     for name in ["solver.latest", "solver.samples"]
     {

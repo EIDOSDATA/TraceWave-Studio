@@ -9,6 +9,73 @@ use uuid::Uuid;
 mod support;
 use support::{Client, rpc};
 
+#[test]
+#[ignore = "실제 OCCT 작업자 실행 파일이 필요합니다."]
+fn native_physical_step_preview_applies_once_across_processes()
+{
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use sha2::{Digest, Sha256};
+
+    let worker = std::env::var_os("TRACEWAVE_CAD_WORKER").unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let mut original = serde_json::from_slice::<Value>(include_bytes!("fixtures/initial.json")).unwrap();
+    let quantity = |value_si| json!({"value_si":value_si,"dimension":"length","display_unit":"mm",
+        "status":"user_entered","source_refs":[]});
+    original["stackup"][0]["thickness"] = quantity(0.000035);
+    original["stackup"][0]["z_min"] = quantity(0.);
+    let path = folder.path().join("물리 원본 편집");
+    let project = Project::create(&path, &original).unwrap();
+    let initial = project.head();
+    let context = json!({"project_id":project.id()});
+    let manifest = project.build_cad(Path::new(&worker)).unwrap();
+    let raw = fs::read(manifest.with_file_name("model.step")).unwrap();
+    let digest = format!("{:x}", Sha256::digest(&raw));
+    let encoded = STANDARD.encode(raw);
+    let chunks = encoded.as_bytes().chunks(4096).map(|chunk| std::str::from_utf8(chunk).unwrap()).collect::<Vec<_>>();
+    drop(project);
+
+    let mut client = Client::start("serve", &path);
+    let read = |context, input| json!({"contract_version":"rfad.api/2.0","context":context,"input":input});
+    let capability = client.call(rpc("capabilities.get", read(json!({}), json!({}))));
+    let epoch = &capability["result"]["idempotency_policy"]["request_key_epoch"];
+    let envelope = |input, key| json!({"contract_version":"rfad.api/2.0","context":context,
+        "input":input,"request_key":key,"request_key_epoch":epoch});
+    let scenario = client.call(rpc("physical.setup.apply", envelope(json!({
+        "expected_revision":initial,"command_id":Uuid::new_v4(),"section":"scenario","record_id":null,
+        "operation":"set","changes":{"name":"설치 시나리오"},"reason":"STEP 배치","step_token":null,
+    }), "설치 시나리오 추가")));
+    assert!(scenario["result"]["record_id"].is_string(), "{scenario}");
+    let revision = &scenario["result"]["new_revision"];
+    let preview = client.call(rpc("physical.step.preview", read(context.clone(), json!({
+        "expected_revision":revision,"name":"봉인 원본.step","chunks":chunks,
+    }))));
+    assert_eq!(preview["result"]["sha256"], digest, "{preview}");
+    assert_eq!(preview["result"]["shape"], "single_solid");
+    let edit = envelope(json!({
+        "expected_revision":revision,"command_id":Uuid::new_v4(),"section":"part","record_id":null,
+        "operation":"set","changes":{"name":"검토 승인","kind":"step","x":"15","y":"0","z":"0","yaw":"0",
+            "scenario_id":scenario["result"]["record_id"]},
+        "reason":"확인한 원본을 고정","step_token":preview["result"]["preview_token"],
+    }), "원본 승인");
+    let accepted = client.call(rpc("physical.setup.apply", edit.clone()));
+    assert!(accepted["result"]["record_id"].is_string(), "{accepted}");
+    assert_eq!(client.call(rpc("physical.setup.apply", edit.clone())), accepted);
+    drop(client);
+
+    let mut client = Client::start("serve", &path);
+    assert_eq!(client.call(rpc("physical.setup.apply", edit)), accepted);
+    let saved_source = client.call(rpc("physical.step.preview", read(context, json!({
+        "expected_revision":accepted["result"]["new_revision"],"record_id":accepted["result"]["record_id"],
+    }))));
+    assert_eq!(saved_source["result"]["sha256"], digest, "{saved_source}");
+    assert_eq!(saved_source["result"]["preview_token"], Value::Null);
+    drop(client);
+    let reopened = Project::open(&path).unwrap();
+    assert_eq!(reopened.read_revision(initial).unwrap(), original);
+    assert_eq!(json!(reopened.head()), accepted["result"]["new_revision"]);
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "공개 RC10 설계 원본과 Windows OCCT 작업자가 필요합니다."]

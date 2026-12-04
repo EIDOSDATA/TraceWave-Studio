@@ -421,6 +421,14 @@ fn edit_parent(parents: &BTreeMap<Uuid, Vec<Uuid>>, id: Uuid) -> Result<Uuid>
 fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, record: &ReceiptRecord)
     -> Result<(Value, Value)>
 {
+    if matches!(record.native_command, Some(NativeCommand::PhysicalSetup { .. }))
+    {
+        let new = record.receipt.new_revision;
+        let before = project.read_revision(edit_parent(parents, new)?)?;
+        let after = project.read_revision(new)?;
+        let display_only = record.receipt.invalidation_set.as_ref().is_some_and(|scopes| scopes.len() == 2);
+        return crate::physical_setup::archive_commands(&before, &after, &record.receipt.changed_ids, display_only);
+    }
     if matches!(record.native_command, Some(NativeCommand::PcbSelection))
     {
         let new = record.receipt.new_revision;

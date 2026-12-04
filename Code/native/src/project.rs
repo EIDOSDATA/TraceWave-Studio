@@ -57,11 +57,12 @@ pub(crate) struct ReceiptRecord
     public: Option<PublicRecord>,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum NativeCommand
 {
     PcbSelection,
+    PhysicalSetup { reason: String },
 }
 
 /// @brief 취소·다시 실행이 참조한 명령을 보존한다.
@@ -113,6 +114,7 @@ pub(crate) enum PublicEdit
     Move { geometry_id: Uuid, dx_mm: f64, dy_mm: f64 },
     History(Direction),
     PcbSelection { input: Value, preview_hash: String, catalog: crate::Catalog },
+    PhysicalSetup { input: Value, verified_source: Option<Value> },
 }
 
 pub(crate) struct PublicRequest
@@ -668,6 +670,31 @@ impl Project
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:Some(NativeCommand::PcbSelection),
                 public_expires_at:expires,
             }, request.expected, &input, &preview_hash, &catalog)?,
+            PublicEdit::PhysicalSetup {input, verified_source} =>
+            {
+                if let Some(receipt) = self.replay_or_check(key, request.command, request.expected, &request.digest)?
+                {
+                    return Ok((receipt, self.history_status()));
+                }
+                let before = self.read_revision(request.expected)?;
+                if before["schema_version"] != "rfad.project/0.6"
+                {
+                    return Err(Error::Version("현재 저장 형식의 개정에서 물리 구성을 편집할 수 있습니다."));
+                }
+                let update = crate::physical_setup::prepare(&before, &input, verified_source)?;
+                let revision = Uuid::new_v4();
+                let mut history = self.edit_history().clone();
+                history.record(Edit {
+                    before: request.expected, after: revision, command_id: Some(request.command),
+                    target: EditTarget::Archive {changed_ids: update.changed_ids.clone(),
+                        undo_invalidation: update.invalidation.clone(), redo_invalidation: update.invalidation.clone()},
+                });
+                self.commit_edit(update.document, PendingEdit {
+                    request_key: key, request_hash: request.digest, command_id: request.command, revision_id: revision,
+                    changed_ids: update.changed_ids, invalidation_set: Some(update.invalidation), history_action: None,
+                    native_command: Some(NativeCommand::PhysicalSetup {reason: update.reason}), public_expires_at: expires,
+                }, history)?
+            }
         };
         Ok((receipt, self.history_status()))
     }

@@ -1,6 +1,7 @@
 //! @brief 저장 개정에 봉인된 외부 STEP을 작업자 스테이징에 정확한 바이트로 옮긴다.
 
 use super::{Error, Result, Value, Uuid, fs, read_limited, sha256};
+use crate::physical_setup::KEY;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use std::path::{Path, PathBuf};
@@ -72,7 +73,7 @@ pub(super) fn stage(folder: &Path, document: &Value, projected: &Value) -> Resul
 {
     for part in included(projected)
     {
-        let source = document["extensions"]["rfad.physical_setup"]["parts"].as_array().into_iter().flatten()
+        let source = document["extensions"][KEY]["parts"].as_array().into_iter().flatten()
             .find(|row| row["id"] == part["id"]).ok_or(Error::Integrity("배치할 외부 STEP 원본이 없습니다."))?;
         let bytes = decode(&source["step"])?;
         check_reference(part,&bytes)?;
