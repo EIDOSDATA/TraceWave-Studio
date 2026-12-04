@@ -1,7 +1,7 @@
 //! @brief 공개 해석 계획과 준비 결과의 불변 참조를 기록한다.
 
 use super::*;
-use crate::solver::{make_native_plan, prepare_native_plan, solver_digest};
+use crate::solver::{NATIVE_PCB_PROFILE, SolverInputs, make_native_plan, prepare_native_plan, solver_digest};
 use std::time::Duration;
 
 impl Project
@@ -35,6 +35,242 @@ impl Project
             return Err(Error::Resource("준비 시간 제한이 분석 계획의 실행 예산을 벗어납니다."));
         }
         Ok(Operation::SolverPrepare { analysis_plan:reference.clone(), prepared_id:Uuid::new_v4(), budget_seconds:budget })
+    }
+
+    pub(crate) fn solver_submission(&self, prepared_id: Uuid, hash: &str, budget: f64, executable: &Path) -> Result<Operation>
+    {
+        let reference = self.state.jobs.values().filter(|job| job.state() == "completed"
+            && matches!(job.operation, Operation::SolverPrepare { .. }))
+            .filter_map(|job| job.events.last().map(|event| &event["operation_result"]["prepared_plan"]))
+            .find(|reference| reference["prepared_plan_id"] == json!(prepared_id))
+            .ok_or(Error::Integrity("이 프로젝트에 등록된 준비 계획이 없습니다."))?;
+        if reference["content_hash"] != hash
+        {
+            return Err(Error::Integrity("요청한 준비 계획의 내용 해시가 다릅니다."));
+        }
+        self.solver_inputs(reference, budget, executable, Uuid::nil())?;
+        Ok(Operation::SolverRun {prepared_plan:reference.clone(), budget_seconds:budget})
+    }
+
+    pub(crate) fn has_solver_work(&self) -> bool
+    {
+        self.state.jobs.values().any(|job| matches!(job.operation, Operation::SolverRun { .. })
+            && matches!(job.state(), "queued" | "preparing" | "running" | "postprocessing" | "cancel_requested"))
+    }
+
+    pub(crate) fn tick_solver(&mut self, executable: Option<&Path>, now: i64) -> Result<()>
+    {
+        if let Some((key, mut task)) = self.active_solver.take()
+        {
+            let state = self.state.jobs[&key].state();
+            let cancelled = state == "cancel_requested";
+            if cancelled
+            {
+                task.request_cancel(Instant::now());
+            }
+            else if state == "preparing"
+            {
+                if let Some(pid) = task.pid()
+                {
+                    self.solver_event(key, "running", now, Some(("process_id", json!(pid))))?;
+                }
+            }
+            let Some(outcome) = task.poll() else
+            {
+                self.active_solver = Some((key, task));
+                return Ok(());
+            };
+            if cancelled
+            {
+                drop(outcome);
+                return self.finish_solver(key, now, "cancelled", task.termination(), Vec::new());
+            }
+            let result = outcome.and_then(|staged| {
+                self.solver_event(key, "postprocessing", now, None)?;
+                let path = staged.publish(&self.root)?;
+                self.solver_outcome(&self.state.jobs[&key], &path)
+            });
+            return self.finish_solver_result(key, now, result);
+        }
+        let Some((key, job)) = self.state.jobs.iter().filter(|(_, job)| matches!(job.operation, Operation::SolverRun { .. })
+            && matches!(job.state(), "queued" | "preparing" | "running" | "postprocessing" | "cancel_requested"))
+            .min_by_key(|(_, job)| job.accepted_at) else
+        {
+            return Ok(());
+        };
+        let key = *key;
+        let job = job.clone();
+        if job.state() != "queued"
+        {
+            let path = self.root.join("runs").join(job.run_id.to_string()).join("manifest.json");
+            if job.state() == "postprocessing" && path.is_file()
+            {
+                return self.finish_solver_result(key, now, self.solver_outcome(&job, &path));
+            }
+            return self.finish_solver(key, now, "interrupted", json!({"reason":"이전 연결에서 해석 작업이 중단됐습니다."}), Vec::new());
+        }
+        match self.launch_solver(executable, &job)
+        {
+            Ok(task) =>
+            {
+                self.solver_event(key, "preparing", now, None)?;
+                self.active_solver = Some((key, task));
+                Ok(())
+            }
+            Err(error) => self.finish_solver_result(key, now, Err(error)),
+        }
+    }
+
+    pub(crate) fn stop_solver(&mut self, now: i64) -> Result<()>
+    {
+        if let Some((key, mut task)) = self.active_solver.take()
+        {
+            task.stop();
+            let state = if self.state.jobs[&key].state() == "cancel_requested" { "cancelled" } else { "interrupted" };
+            self.finish_solver(key, now, state, task.termination(), Vec::new())?;
+        }
+        Ok(())
+    }
+
+    fn launch_solver(&self, executable: Option<&Path>, job: &Job) -> Result<SolverTask>
+    {
+        let Operation::SolverRun {prepared_plan, budget_seconds} = &job.operation else
+        {
+            return Err(Error::Integrity("해석 실행 작업의 입력 종류가 올바르지 않습니다."));
+        };
+        let executable = executable.ok_or(Error::Unsupported("네이티브 openEMS 런타임이 필요합니다."))?;
+        let inputs = self.solver_inputs(prepared_plan, *budget_seconds, executable, job.run_id)?;
+        SolverTask::launch(self.root.clone(), executable.to_owned(), inputs)
+    }
+
+    fn solver_inputs(&self, reference: &Value, budget: f64, executable: &Path, run: Uuid) -> Result<SolverInputs>
+    {
+        let prepared = self.read_solver_artifact(reference)?;
+        if prepared["schema"] != "rfad.prepared-plan/0.1" || prepared["validation_state"] != "prepared"
+            || prepared["prepared_plan_id"] != reference["prepared_plan_id"]
+        {
+            return Err(Error::Integrity("등록한 준비 계획의 형식 또는 식별자가 다릅니다."));
+        }
+        let plan = self.read_solver_artifact(&prepared["analysis_plan"])?;
+        if prepared["snapshot"] != plan["snapshot"] || prepared["runtime_identity"] != plan["runtime_identity"]
+        {
+            return Err(Error::Integrity("같은 스냅샷으로 봉인한 준비 계획이 필요합니다."));
+        }
+        if prepared["runtime_identity"]["engine_sha256"] != solver_digest(executable)?
+        {
+            return Err(Error::Version("해석을 준비한 네이티브 실행 파일과 현재 파일이 다릅니다."));
+        }
+        let limit = plan["resource_estimate"]["max_wall_time_seconds"].as_f64().unwrap_or_default();
+        if !budget.is_finite() || budget <= 0.0 || budget > limit
+        {
+            return Err(Error::Resource("해석 시간 예산이 불변 분석 계획의 상한을 넘었습니다."));
+        }
+        let bytes = self.read_artifact_reference(&prepared["preparation_artifact"], 4 * 1024 * 1024)?;
+        let report: Value = serde_json::from_slice(&bytes)?;
+        if report["analysis_plan"] != prepared["analysis_plan"] || report["snapshot"] != prepared["snapshot"]
+            || report["runtime_identity"] != prepared["runtime_identity"] || report["schema"] != "rfad.preparation-artifact/0.1"
+        {
+            return Err(Error::Integrity("준비 산출물이 분석 계획의 봉인 기록과 다릅니다."));
+        }
+        let xml = [
+            self.read_artifact_reference(&report["native_input"][0], 4 * 1024 * 1024)?,
+            self.read_artifact_reference(&report["native_input"][1], 4 * 1024 * 1024)?,
+        ];
+        let expected = prepare_native_plan(&plan)?;
+        if xml.iter().zip(&expected.xml).any(|(actual, expected)| actual.as_slice() != expected.as_bytes())
+        {
+            return Err(Error::Integrity("실행할 입력이 불변 계획에서 만든 CSXCAD 모델과 다릅니다."));
+        }
+        Ok(SolverInputs {plan, prepared_ref:reference.clone(), xml, run, timeout:budget})
+    }
+
+    fn solver_event(&mut self, key: Uuid, state: &str, now: i64, extra: Option<(&str, Value)>) -> Result<()>
+    {
+        let mut updated = self.state.clone();
+        updated.jobs.get_mut(&key).expect("접수한 해석 작업이 필요합니다.").add_event(state, now, extra);
+        self.publish_state(updated)
+    }
+
+    fn solver_outcome(&self, job: &Job, manifest: &Path) -> Result<(Value, Vec<Value>)>
+    {
+        let Operation::SolverRun {prepared_plan, ..} = &job.operation else
+        {
+            return Err(Error::Integrity("완료한 해석 실행의 준비 참조가 없습니다."));
+        };
+        let prepared = self.read_solver_artifact(prepared_plan)?;
+        let network = self.openems_network(job.run_id)?;
+        let provenance = &network["provenance"];
+        if provenance["prepared_plan_id"] != prepared_plan["prepared_plan_id"] || provenance["prepared_plan_hash"] != prepared_plan["content_hash"]
+            || provenance["analysis_plan_id"] != prepared["analysis_plan"]["plan_id"]
+            || provenance["source_hash"] != prepared["snapshot"]["content_hash"]
+        {
+            return Err(Error::Integrity("게시한 복소 결과가 접수한 준비 계획에 속하지 않습니다."));
+        }
+        let bytes = read_limited(manifest, 1024 * 1024)?;
+        let record: Value = serde_json::from_slice(&bytes)?;
+        let mut artifacts = Vec::new();
+        let base = format!("{}/runs/{}", self.api_path()?, job.run_id);
+        let mut normalized = None;
+        for row in record["artifacts"].as_array().ok_or(Error::Integrity("해석 산출물 목록이 없습니다."))?
+        {
+            let name = row["uri"].as_str().ok_or(Error::Integrity("해석 산출물 이름이 없습니다."))?;
+            crate::archive::validate_path(name)?;
+            let path = manifest.parent().expect("해석 매니페스트에 실행 폴더가 필요합니다.").join(name);
+            let raw = read_limited(&path, 16 * 1024 * 1024)?;
+            if sha256(&raw) != row["sha256"] || row["bytes"] != raw.len()
+            {
+                return Err(Error::Integrity("해석 산출물의 게시 해시가 다릅니다."));
+            }
+            let item = json!({"uri":format!("{base}/{name}"),"sha256":row["sha256"],"bytes":row["bytes"]});
+            let role = match name
+            {
+                "network.json" =>
+                {
+                    normalized = Some(item.clone());
+                    "normalized_result".to_owned()
+                }
+                "network.s2p" => "touchstone".to_owned(),
+                _ => format!("raw/{name}"),
+            };
+            artifacts.push(artifact_role(&role, &item));
+        }
+        let normalized = normalized.ok_or(Error::Integrity("정규 복소 해석 결과가 없습니다."))?;
+        artifacts.push(artifact_role("raw_manifest", &json!({
+            "uri":format!("{base}/manifest.json"),"sha256":sha256(&bytes),"bytes":bytes.len(),
+        })));
+        Ok((json!({"artifact_id":job.run_id,"normalized_result":normalized,"assessment":{},
+            "snapshot":prepared["snapshot"],"profile":NATIVE_PCB_PROFILE}), artifacts))
+    }
+
+    fn finish_solver_result(&mut self, key: Uuid, now: i64, result: Result<(Value, Vec<Value>)>) -> Result<()>
+    {
+        match result
+        {
+            Ok((value, artifacts)) => self.finish_solver(key, now, "completed", value, artifacts),
+            Err(error) => self.finish_solver(key, now, "failed", json!({
+                "code":error.to_string().split_whitespace().next().unwrap_or("E_DISK"),"message_ko":error.to_string(),
+            }), Vec::new()),
+        }
+    }
+
+    fn finish_solver(&mut self, key: Uuid, now: i64, status: &str, value: Value, artifacts: Vec<Value>) -> Result<()>
+    {
+        let mut state = self.state.clone();
+        let job = state.jobs.get_mut(&key).expect("접수한 해석 작업이 필요합니다.");
+        let name = match status
+        {
+            "completed" => "operation_result",
+            "failed" => "error",
+            _ => "native_process",
+        };
+        job.add_event(status, now, Some((name, value.clone())));
+        let event = job.events.last_mut().expect("해석 작업 종료 이벤트가 필요합니다.");
+        if status == "completed" || value["termination_confirmed"] == true
+        {
+            event["termination_confirmed"] = json!(true);
+        }
+        job.artifacts = artifacts;
+        self.publish_state(state)
     }
 
     pub(super) fn publish_solver_plan(&self, run: Uuid, plan: &Value) -> Result<Value>

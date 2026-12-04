@@ -3,12 +3,13 @@
 use crate::canonical::sha256;
 use crate::inspection::length_mm;
 use crate::mesh::{CAD_PROFILE, validate_mesh_bytes};
+use crate::native_process::WorkerProcess;
 use crate::project::read_limited;
 use crate::{Error, Project, Result, canonical_bytes, canonical_hash};
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -329,9 +330,7 @@ pub(crate) fn cad_worker_digest(executable: &Path) -> Result<String>
 
 struct CadProcess
 {
-    child: Child,
-    #[cfg(windows)]
-    job: Option<std::os::windows::io::OwnedHandle>,
+    child: WorkerProcess,
     started: Instant,
 }
 
@@ -339,19 +338,9 @@ impl CadProcess
 {
     fn start(executable: &Path, arguments: &[&str], input: &Path, output: &Path, root: &Path) -> Result<Self>
     {
-        let child = Command::new(executable).args(arguments).arg(input).arg(output).current_dir(root)
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(File::create(root.join("stderr.log"))?).spawn()?;
-        let process = Self {child, started:Instant::now(), #[cfg(windows)] job:None};
-        #[cfg(windows)]
-        let process = process.attach_job()?;
-        Ok(process)
-    }
-
-    #[cfg(windows)]
-    fn attach_job(mut self) -> Result<Self>
-    {
-        self.job = Some(own_windows_process(&mut self.child)?);
-        Ok(self)
+        let child = WorkerProcess::spawn(Command::new(executable).args(arguments).arg(input).arg(output).current_dir(root)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(File::create(root.join("stderr.log"))?))?;
+        Ok(Self {child, started:Instant::now()})
     }
 
     fn ready(&mut self) -> Result<bool>
@@ -371,69 +360,7 @@ impl CadProcess
 
     fn stop(&mut self) -> Result<bool>
     {
-        if self.child.try_wait()?.is_some()
-        {
-            return Ok(false);
-        }
-        let killed = self.child.kill();
-        match killed
-        {
-            Ok(()) =>
-            {
-                self.child.wait()?;
-                Ok(true)
-            }
-            Err(error) => match self.child.try_wait()
-            {
-                Ok(Some(_)) => Ok(false),
-                _ => Err(error.into()),
-            },
-        }
-    }
-}
-
-#[cfg(windows)]
-fn own_windows_process(child: &mut Child) -> Result<std::os::windows::io::OwnedHandle>
-{
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JobObjectExtendedLimitInformation,
-        SetInformationJobObject};
-
-    // @brief 자식이 호스트 종료 뒤에도 남지 않게 비상속 작업 객체에 연결한다.
-    let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-    if handle.is_null()
-    {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    let job = unsafe { OwnedHandle::from_raw_handle(handle) };
-    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    let configured = unsafe {
-        SetInformationJobObject(handle, JobObjectExtendedLimitInformation, std::ptr::from_ref(&limits).cast(),
-            std::mem::size_of_val(&limits) as u32)
-    };
-    if configured == 0
-    {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    let assigned = unsafe { AssignProcessToJobObject(handle, child.as_raw_handle()) };
-    if assigned == 0
-    {
-        let error = std::io::Error::last_os_error();
-        if child.try_wait()?.is_none()
-        {
-            return Err(error.into());
-        }
-    }
-    Ok(job)
-}
-
-impl Drop for CadProcess
-{
-    fn drop(&mut self)
-    {
-        let _ = self.stop();
+        self.child.stop()
     }
 }
 

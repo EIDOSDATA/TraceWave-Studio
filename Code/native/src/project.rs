@@ -5,6 +5,7 @@ use crate::cadrun::CadTask;
 use crate::canonical::{canonical_bytes, canonical_hash, sha256};
 use crate::history::{Direction, Edit, EditTarget, HISTORY_LIMIT, History, HistoryRequest, HistoryStatus};
 use crate::jobs::{Job, JobRequest, MAX_JOBS, MAX_QUEUE, Operation};
+use crate::solver::SolverTask;
 use crate::translate::{MoveReceipt, MoveRequest, translate};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -141,6 +142,7 @@ pub struct Project
     original_path: Option<String>,
     archived_commands: BTreeSet<Uuid>,
     active_cad: Option<(Uuid, CadTask)>,
+    active_solver: Option<(Uuid, SolverTask)>,
     _lock: File,
 }
 
@@ -233,6 +235,7 @@ impl Project
             original_path: None,
             archived_commands: BTreeSet::new(),
             active_cad: None,
+            active_solver: None,
             _lock: lock,
         })
     }
@@ -254,6 +257,7 @@ impl Project
             original_path,
             archived_commands,
             active_cad: None,
+            active_solver: None,
             _lock: lock,
         };
         project.read_revision(project.head())?;
@@ -739,6 +743,10 @@ impl Project
         {
             return Err(Error::Resource("이미 이 프로젝트의 CAD 작업을 실행 중입니다."));
         }
+        if matches!(request.operation, Operation::SolverRun { .. }) && self.has_solver_work()
+        {
+            return Err(Error::Resource("이미 이 프로젝트의 openEMS 작업을 실행 중입니다."));
+        }
         if self.state.jobs.len() >= MAX_JOBS || self.receipt_count() >= MAX_RECEIPTS
             || self.state.jobs.values().filter(|job| job.state() == "queued").count() >= MAX_QUEUE
         {
@@ -796,7 +804,7 @@ impl Project
         let (owner, job) = state.jobs.iter_mut().find(|(_, job)| job.id == id)
             .ok_or(Error::Schema("취소할 작업을 찾을 수 없습니다."))?;
         let owner = *owner;
-        let cad_requested = if matches!(job.operation, Operation::Cad { .. }) && job.state() == "running"
+        let worker_requested = if job.operation.uses_native_worker() && matches!(job.state(), "preparing" | "running" | "postprocessing")
         {
             job.add_event("cancel_requested", now, Some(("reason", reason.into())));
             Some(Instant::now())
@@ -805,7 +813,7 @@ impl Project
         {
             None
         };
-        let response = if cad_requested.is_some()
+        let response = if worker_requested.is_some()
         {
             json!({"job_id":id,"state":job.state(),"events_cursor":job.events.len()})
         }
@@ -819,7 +827,14 @@ impl Project
         }
         state.cancellations.insert(key, ResponseReceipt {digest, expires_at:now + RETENTION_SECONDS, response:response.clone()});
         self.publish_state(state)?;
-        if let (Some((active, task)), Some(requested)) = (&mut self.active_cad, cad_requested)
+        if let (Some((active, task)), Some(requested)) = (&mut self.active_cad, worker_requested)
+        {
+            if *active == owner
+            {
+                task.request_cancel(requested);
+            }
+        }
+        if let (Some((active, task)), Some(requested)) = (&mut self.active_solver, worker_requested)
         {
             if *active == owner
             {
@@ -848,7 +863,7 @@ impl Project
     pub(crate) fn run_pending(&mut self, now: i64) -> Result<()>
     {
         while let Some((key, job)) = self.state.jobs.iter()
-            .filter(|(_, job)| !matches!(job.operation, Operation::Cad { .. }) && matches!(job.state(), "queued" | "running"))
+            .filter(|(_, job)| !job.operation.uses_native_worker() && matches!(job.state(), "queued" | "running"))
             .min_by_key(|(_, job)| job.accepted_at)
         {
             let key = *key;
@@ -911,6 +926,7 @@ impl Project
             Operation::Open { summary } => self.open_document(current_doc, revision, self.saved_revision(), *summary),
             Operation::Create { .. } => Err(Error::Integrity("생성 작업은 작업 영역의 기록자에서 실행해야 합니다.")),
             Operation::Cad { .. } => Err(Error::Integrity("CAD 작업은 작업자 기록자에서 실행해야 합니다.")),
+            Operation::SolverRun { .. } => Err(Error::Integrity("openEMS 실행은 해석 작업자 기록자에서 실행해야 합니다.")),
             Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } => unreachable!("해석 입력 게시 요청을 먼저 처리했습니다."),
             Operation::Save =>
             {

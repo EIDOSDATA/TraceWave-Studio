@@ -198,7 +198,7 @@ fn native_openems_saved_pcb()
     fs::write(&input, &conditions).unwrap();
     let project_path = temporary.path().join("저장한 해석 원본");
     drop(Project::create(&project_path, &document).unwrap());
-    let (prepared_xml, cell_count) = public_plan_and_preparation(&project_path, &document, &settings);
+    let (prepared_xml, cell_count, published) = public_plan_and_preparation(&project_path, &document, &settings);
     let project = Project::open(&project_path).unwrap();
     let projected = project.solve_openems(binary, &input, &cancelled).unwrap();
     let projected_manifest: Value = serde_json::from_slice(&fs::read(&projected).unwrap()).unwrap();
@@ -215,6 +215,7 @@ fn native_openems_saved_pcb()
     assert_eq!(mapping["ports"][1]["reference_geometry_id"], serde_json::json!(ground));
     let run = serde_json::from_value(projected_manifest["provenance"]["run_id"].clone()).unwrap();
     let actual = project.openems_network(run).unwrap();
+    assert_eq!(project.openems_network(published).unwrap()["values_ri"], actual["values_ri"]);
     assert_eq!(actual["reference_planes"], serde_json::json!(["x=5 mm의 종단","x=25 mm의 종단"]));
 
     let comparison_input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two_port.json");
@@ -238,7 +239,7 @@ fn native_openems_saved_pcb()
     println!("공개 계획 셀 {cell_count}개, 두 준비 XML과 실제 openEMS 입력 일치, 복소 차이 {max_delta:e}");
 }
 
-fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) -> ([Vec<u8>; 2], u64)
+fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) -> ([Vec<u8>; 2], u64, Uuid)
 {
     use sha2::{Digest, Sha256};
     let mut client = Client::start("serve", path);
@@ -312,6 +313,58 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
     assert_eq!(report["mesh_statistics"]["cells"], plan["resource_estimate"]["cells"]);
     assert_eq!(read_artifact(&plan_ref["artifact"]), original_plan);
     let xml = [read_artifact(&report["native_input"][0]), read_artifact(&report["native_input"][1])];
+    let submit = json!({"task_plan":{"kind":"em_analysis","execution_mode":"solve_and_postprocess",
+        "prepared_plan":{"prepared_plan_id":published["prepared_plan"]["prepared_plan_id"],
+            "content_hash":published["prepared_plan"]["content_hash"]}},"budget":{"timeout_seconds":20}});
+    let submit_call = change("네이티브 공개 실행", submit.clone());
+    let first = tool(&mut client, "job.submit", submit_call.clone());
+    let poll = |peer: &mut Client, id: &Value, expected: &[&str]| {
+        let stop = Instant::now() + Duration::from_secs(30);
+        loop
+        {
+            let state = tool(peer, "job.status", envelope(json!({}), json!({"job_id":id})));
+            if state["state"].as_str().is_some_and(|value| expected.contains(&value))
+            {
+                return state;
+            }
+            assert!(matches!(state["state"].as_str(), Some("queued" | "preparing" | "running" | "postprocessing" | "cancel_requested"))
+                && Instant::now() < stop, "{state}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let complete = poll(&mut client, &first["job_id"], &["completed"]);
+    assert_eq!(tool(&mut client, "job.submit", submit_call), first);
+    let operation = &complete["events"].as_array().unwrap().last().unwrap()["operation_result"];
+    let run: Uuid = serde_json::from_value(operation["artifact_id"].clone()).unwrap();
+    let folder = path.join("runs").join(run.to_string());
+    let network_bytes = fs::read(folder.join("network.json")).unwrap();
+    let network: Value = serde_json::from_slice(&network_bytes).unwrap();
+    assert_eq!(network["provenance"]["prepared_plan_id"], prepared_plan["prepared_plan_id"]);
+    assert_eq!(network["provenance"]["prepared_plan_hash"], published["prepared_plan"]["content_hash"]);
+    assert_eq!(operation["normalized_result"]["sha256"], format!("{:x}", Sha256::digest(&network_bytes)));
+    assert_eq!(complete["artifacts"].as_array().unwrap().len(), 22);
+    for (index, reference) in xml.iter().enumerate()
+    {
+        assert_eq!(fs::read(folder.join(format!("excitation-{}/pcb.xml", index + 1))).unwrap(), *reference);
+    }
+    let second = tool(&mut client, "job.submit", change("공개 실행 취소 대상", submit));
+    let running = poll(&mut client, &second["job_id"], &["running"]);
+    assert_eq!(running["native_worker_attached"], true);
+    let pid = running["events"].as_array().unwrap().iter().find_map(|event| event["process_id"].as_u64()).unwrap() as u32;
+    #[cfg(windows)]
+    let process = solver_process_handle(pid);
+    let cancel = |key| json!({"contract_version":"rfad.api/2.0","context":{},"request_key_epoch":epoch,"request_key":key,
+        "input":{"job_id":second["job_id"],"reason":"FDTD 자식 종료 대조"}});
+    let cancelled_ack = tool(&mut client, "job.cancel", cancel("공개 해석 취소 키"));
+    assert_eq!(cancelled_ack["state"], "cancel_requested");
+    let cancelled = poll(&mut client, &second["job_id"], &["cancelled"]);
+    let stopped = cancelled["events"].as_array().unwrap().last().unwrap();
+    assert_eq!(stopped["termination_confirmed"], true);
+    assert_eq!(stopped["native_process"]["native_process_id"], pid);
+    #[cfg(windows)]
+    assert_solver_process_exited(&process);
+    assert_eq!(fs::read_dir(path.join("runs")).unwrap().count(), 1);
+    assert_eq!(fs::read(folder.join("network.json")).unwrap(), network_bytes);
     drop(client);
     let plan_file = path.join(plan_ref["artifact"]["uri"].as_str().unwrap());
     let mut damaged = original_plan.clone();
@@ -320,7 +373,28 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
     let mut client = Client::start("serve", path);
     let failed = client.call(rpc("solver.prepare", change("내용이 변조된 계획", native_input)));
     assert_eq!(failed["error"]["data"]["domain_code"], "E_HASH");
+    assert_eq!(client.call(rpc("job.cancel", cancel("공개 해석 취소 키")))["result"], cancelled_ack);
     assert_eq!(read_artifact(&report["native_input"][0]), xml[0]);
     fs::write(plan_file, original_plan).unwrap();
-    (xml, report["mesh_statistics"]["cells"].as_u64().unwrap())
+    println!("공개 openEMS PID {pid} 종료, 회수 {} ms, 고정 입력 및 이전 복소 산출물 유지", stopped["native_process"]["native_reap_ms"]);
+    (xml, report["mesh_statistics"]["cells"].as_u64().unwrap(), run)
+}
+
+#[cfg(windows)]
+fn solver_process_handle(pid: u32) -> std::os::windows::io::OwnedHandle
+{
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    assert!(!handle.is_null());
+    unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(handle) }
+}
+
+#[cfg(windows)]
+fn assert_solver_process_exited(process: &std::os::windows::io::OwnedHandle)
+{
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    assert_eq!(unsafe { WaitForSingleObject(process.as_raw_handle(), 3000) }, WAIT_OBJECT_0);
 }

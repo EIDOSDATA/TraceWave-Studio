@@ -6,19 +6,22 @@ use std::fmt::Write;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use crate::canonical::sha256;
 use crate::inspection::decode_reflection;
+use crate::native_process::WorkerProcess;
 use crate::project::read_limited;
 use crate::{Error, NetworkDataset, Project, Reflection, Result, canonical_bytes, canonical_hash};
 
 mod pcb;
 mod plans;
+mod task;
 
 pub(crate) use plans::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, make_native_plan, prepare_native_plan, solver_digest};
+pub(crate) use task::{SolverInputs, SolverTask};
 
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
 const RAW_LIMIT: u64 = 16 * 1024 * 1024;
@@ -80,9 +83,85 @@ impl Project
         {
             (serde_json::from_value(supplied)?, None)
         };
+        let proof = json!({"project_id":self.id(),"revision_id":revision,"source_hash":canonical_hash(&document)?});
+        let input = RunInput { case, projected, supplied_bytes, proof, xml:None, run:Uuid::new_v4() };
+        let control = RunControl {cancelled, deadline:None, progress:None};
+        input.execute(&self.root, &executable, &exe_hash, &control)?.publish(&self.root)
+    }
+}
+
+struct RunInput
+{
+    case: NativeCase,
+    projected: Option<Value>,
+    supplied_bytes: Vec<u8>,
+    proof: Value,
+    xml: Option<[Vec<u8>; 2]>,
+    run: Uuid,
+}
+
+#[derive(Default)]
+struct SolverProgress
+{
+    process_id: AtomicU32,
+    terminated_id: AtomicU32,
+}
+
+struct RunControl<'a>
+{
+    cancelled: &'a AtomicBool,
+    deadline: Option<Instant>,
+    progress: Option<&'a SolverProgress>,
+}
+
+impl RunControl<'_>
+{
+    fn check(&self) -> Result<()>
+    {
+        if self.cancelled.load(Ordering::Acquire)
+        {
+            return Err(Error::Cancelled("해석을 취소했습니다."));
+        }
+        if self.deadline.is_some_and(|limit| Instant::now() >= limit)
+        {
+            return Err(Error::Resource("접수한 해석 시간 예산을 초과했습니다."));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct StagedSolve
+{
+    stage: tempfile::TempDir,
+    run: Uuid,
+}
+
+impl StagedSolve
+{
+    pub fn publish(self, root: &Path) -> Result<PathBuf>
+    {
+        let runs = root.join("runs");
+        fs::create_dir_all(&runs)?;
+        let runs = runs.canonicalize()?;
+        if !runs.starts_with(root)
+        {
+            return Err(Error::Integrity("해석 결과 경로가 프로젝트 밖을 가리킵니다."));
+        }
+        let published = runs.join(self.run.to_string());
+        crate::archive::publish_project_folder(&self.stage.path().join("output"), &published)?;
+        Ok(published.join("manifest.json"))
+    }
+}
+
+impl RunInput
+{
+    fn execute(self, root: &Path, executable: &Path, exe_hash: &str, control: &RunControl<'_>) -> Result<StagedSolve>
+    {
+        control.check()?;
+        let Self {case, projected, supplied_bytes, proof, xml, run} = self;
         case.validate()?;
         let case_bytes = if projected.is_some() { canonical_bytes(&serde_json::to_value(&case)?)? } else { supplied_bytes.clone() };
-        let stage = tempfile::Builder::new().prefix("openems-").tempdir_in(&self.root)?;
+        let stage = tempfile::Builder::new().prefix("openems-").tempdir_in(root)?;
         let output = stage.path().join("output");
         fs::create_dir(&output)?;
         fs::write(output.join("case.json"), &case_bytes)?;
@@ -97,9 +176,18 @@ impl Project
         {
             let directory = output.join(format!("excitation-{}", driven + 1));
             fs::create_dir(&directory)?;
-            let source = case.xml(driven);
-            fs::write(directory.join("pcb.xml"), source.as_bytes())?;
-            let statistics = run_column(&executable, &directory, &case, cancelled)?;
+            let generated;
+            let source = if let Some(prepared) = &xml
+            {
+                prepared[driven].as_slice()
+            }
+            else
+            {
+                generated = case.xml(driven);
+                generated.as_bytes()
+            };
+            fs::write(directory.join("pcb.xml"), source)?;
+            let statistics = run_column(executable, &directory, &case, control)?;
             let mut waveforms = Vec::new();
             for number in 1..=2
             {
@@ -107,26 +195,23 @@ impl Project
                 let current = waveform(&directory.join(format!("port_it_{number}")))?;
                 waveforms.push((voltage, current));
             }
-            execution.push(json!({"excited_port":driven+1,"xml_sha256":sha256(source.as_bytes()),"statistics":statistics}));
+            execution.push(json!({"excited_port":driven+1,"xml_sha256":sha256(source),"statistics":statistics}));
             columns.push(waveforms);
         }
-        let (matrix, condition) = calculate(&case, &columns)?;
-        if cancelled.load(Ordering::Acquire)
-        {
-            return Err(Error::Cancelled("해석을 취소했습니다."));
-        }
-        if exe_hash != sha256(&read_limited(&executable, RAW_LIMIT)?)
+        let (matrix, condition) = calculate(&case, &columns, control)?;
+        control.check()?;
+        if exe_hash != sha256(&read_limited(executable, RAW_LIMIT)?)
         {
             return Err(Error::Integrity("실행 중 네이티브 해석기 파일이 바뀌었습니다."));
         }
-        let run_id = Uuid::new_v4();
-        let provenance = json!({
-            "run_id":run_id,"project_id":self.id(),"revision_id":revision,"source_hash":canonical_hash(&document)?,
-            "case_sha256":sha256(&case_bytes),"openems_version":"0.37.0","csxcad_version":"0.7.0",
-            "engine_sha256":exe_hash,
-            "input_scope":if projected.is_some() {"saved_pcb"} else {"explicit_project_fixture"},
-            "settings_sha256":projected.as_ref().map(|_| sha256(&supplied_bytes)),
-        });
+        let mut provenance = proof;
+        provenance["run_id"] = json!(run);
+        provenance["case_sha256"] = json!(sha256(&case_bytes));
+        provenance["openems_version"] = json!("0.37.0");
+        provenance["csxcad_version"] = json!("0.7.0");
+        provenance["engine_sha256"] = json!(exe_hash);
+        provenance["input_scope"] = json!(if projected.is_some() {"saved_pcb"} else {"explicit_project_fixture"});
+        provenance["settings_sha256"] = json!(projected.as_ref().map(|_| sha256(&supplied_bytes)));
         let frequencies = &case.frequency_hz;
         let count = frequencies.len();
         let references = case.ports.each_ref().map(|port| [port.resistance_ohm, 0.]);
@@ -170,22 +255,13 @@ impl Project
             "completed_at":time::OffsetDateTime::now_utc().unix_timestamp_nanos().to_string(),
             "runs":execution,"artifacts":artifacts,"measurement_validated":false,
         }))?)?;
-        if cancelled.load(Ordering::Acquire)
-        {
-            return Err(Error::Cancelled("결과를 게시하기 전에 취소했습니다."));
-        }
-        let runs = self.root.join("runs");
-        fs::create_dir_all(&runs)?;
-        let runs = runs.canonicalize()?;
-        if !runs.starts_with(&self.root)
-        {
-            return Err(Error::Integrity("해석 결과 경로가 프로젝트 밖을 가리킵니다."));
-        }
-        let published = runs.join(run_id.to_string());
-        fs::rename(output, &published)?;
-        Ok(published.join("manifest.json"))
+        control.check()?;
+        Ok(StagedSolve {stage, run})
     }
+}
 
+impl Project
+{
     /// @brief 완료한 네이티브 openEMS 결과의 이름과 생성 개정을 최신순으로 읽는다.
     pub fn openems_datasets(&self) -> Result<Vec<NetworkDataset>>
     {
@@ -455,40 +531,45 @@ fn xml_box([x1, y1, z1]: [f64; 3], [x2, y2, z2]: [f64; 3], priority: u8) -> Stri
     format!("<Primitives><Box Priority=\"{priority}\"><P1 X=\"{x1}\" Y=\"{y1}\" Z=\"{z1}\"/><P2 X=\"{x2}\" Y=\"{y2}\" Z=\"{z2}\"/></Box></Primitives>")
 }
 
-fn run_column(executable: &Path, directory: &Path, case: &NativeCase, cancelled: &AtomicBool) -> Result<Value>
+fn run_column(executable: &Path, directory: &Path, case: &NativeCase, control: &RunControl<'_>) -> Result<Value>
 {
-    if cancelled.load(Ordering::Acquire)
-    {
-        return Err(Error::Cancelled("해석을 취소했습니다."));
-    }
+    control.check()?;
     let log = File::create(directory.join("native.log"))?;
     let stderr = log.try_clone()?;
-    let mut process = Command::new(executable).current_dir(directory)
+    let mut process = WorkerProcess::spawn(Command::new(executable).current_dir(directory)
         .args(["pcb.xml", "--engine=multithreaded", "--numThreads=2", "--dump-statistics", "--exact-endcriteria"])
-        .stdin(Stdio::null()).stdout(log).stderr(stderr).spawn()?;
+        .stdin(Stdio::null()).stdout(log).stderr(stderr))?;
     let start = Instant::now();
     let pid = process.id();
+    if let Some(progress) = control.progress
+    {
+        progress.process_id.store(pid, Ordering::Release);
+    }
     loop
     {
-        let stopped = cancelled.load(Ordering::Acquire);
-        if stopped || start.elapsed() >= Duration::from_secs(120)
-        {
-            let _ = process.kill();
-            process.wait()?;
-            return Err(if stopped { Error::Cancelled("해석 프로세스를 종료했습니다.") }
-                else { Error::Resource("네이티브 해석 시간 상한을 초과했습니다.") });
-        }
-        match process.try_wait()
-        {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) => return Err(Error::Solver("openEMS가 실패 상태로 종료했습니다.")),
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(error) =>
+        let required = control.check().and_then(|()| {
+            if start.elapsed() >= Duration::from_secs(120)
             {
-                let _ = process.kill();
-                process.wait()?;
-                return Err(error.into());
+                return Err(Error::Resource("네이티브 해석 시간 상한을 초과했습니다."));
             }
+            Ok(())
+        });
+        if let Err(error) = required
+        {
+            if process.stop()?
+            {
+                if let Some(progress) = control.progress
+                {
+                    progress.terminated_id.store(pid, Ordering::Release);
+                }
+            }
+            return Err(error);
+        }
+        match process.try_wait()?
+        {
+            Some(status) if status.success() => break,
+            Some(_) => return Err(Error::Solver("openEMS가 실패 상태로 종료했습니다.")),
+            None => std::thread::sleep(Duration::from_millis(20)),
         }
     }
     let bytes = read_limited(&directory.join("native.log"), RAW_LIMIT)?;
@@ -622,12 +703,13 @@ fn scattering(mut a: Matrix, mut b: Matrix) -> Result<(Matrix, f64)>
     Ok((s, condition))
 }
 
-fn calculate(case: &NativeCase, columns: &[Vec<(Waveform, Waveform)>]) -> Result<(Vec<Matrix>, f64)>
+fn calculate(case: &NativeCase, columns: &[Vec<(Waveform, Waveform)>], control: &RunControl<'_>) -> Result<(Vec<Matrix>, f64)>
 {
     let mut networks = Vec::with_capacity(case.frequency_hz.len());
     let mut maximum = 0.0_f64;
     for &frequency in &case.frequency_hz
     {
+        control.check()?;
         let (mut a, mut b) = ([[[0.;2];2];2], [[[0.;2];2];2]);
         for excited in 0..2
         {

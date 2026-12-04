@@ -42,7 +42,7 @@ const ARCHIVE_BUILD: &str = "archive.export.build";
 const ARCHIVE_METHODS: &[&str] = &[
     "archive.export.preview", ARCHIVE_BUILD, "archive.export.list", "archive.export.read", "archive.export.receipt",
 ];
-const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012")];
+const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -133,7 +133,7 @@ impl Session
         std::thread::Builder::new().name("tracewave-stdio".to_owned()).spawn(move || read_frames(source, sender))?;
         loop
         {
-            let incoming = if self.cad_work_pending()
+            let incoming = if self.worker_work_pending()
             {
                 match input.recv_timeout(Duration::from_millis(20))
                 {
@@ -185,13 +185,13 @@ impl Session
         }
     }
 
-    fn cad_work_pending(&self) -> bool
+    fn worker_work_pending(&self) -> bool
     {
         match &self.authority
         {
-            Authority::Project(project) => project.has_cad_work(),
+            Authority::Project(project) => project_has_worker(project),
             Authority::Workspace {active, background, ..} =>
-                active.as_ref().is_some_and(Project::has_cad_work) || !background.is_empty(),
+                active.as_ref().is_some_and(project_has_worker) || !background.is_empty(),
         }
     }
 
@@ -204,13 +204,15 @@ impl Session
             for project in background.values_mut()
             {
                 project.tick_cad(self.cad_worker.as_deref(), now).map_err(io::Error::other)?;
+                project.tick_solver(self.openems.as_deref(), now).map_err(io::Error::other)?;
             }
-            background.retain(|_, project| project.has_cad_work());
+            background.retain(|_, project| project_has_worker(project));
         }
         if let Authority::Project(project) | Authority::Workspace {active:Some(project), ..} = &mut self.authority
         {
             project.run_pending(now).map_err(io::Error::other)?;
             project.tick_cad(self.cad_worker.as_deref(), now).map_err(io::Error::other)?;
+            project.tick_solver(self.openems.as_deref(), now).map_err(io::Error::other)?;
         }
         Ok(())
     }
@@ -223,11 +225,13 @@ impl Session
             for project in background.values_mut()
             {
                 project.stop_cad(now).map_err(io::Error::other)?;
+                project.stop_solver(now).map_err(io::Error::other)?;
             }
         }
         if let Authority::Project(project) | Authority::Workspace {active:Some(project), ..} = &mut self.authority
         {
             project.stop_cad(now).map_err(io::Error::other)?;
+            project.stop_solver(now).map_err(io::Error::other)?;
         }
         Ok(())
     }
@@ -590,7 +594,7 @@ impl Session
         {
             return Ok(ack);
         }
-        if matches!(&self.authority, Authority::Workspace {background, ..} if !background.is_empty())
+        if matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(Project::has_cad_work))
         {
             return Err(Error::Resource("다른 작업 영역 프로젝트가 CAD 슬롯을 사용 중입니다."));
         }
@@ -650,7 +654,7 @@ impl Session
             let (snapshot, content_hash) = solver_reference(&data["snapshot"], "snapshot_id")?;
             self.project().solver_plan(snapshot, content_hash, data["settings"].clone(), executable)?
         }
-        else
+        else if method == "solver.prepare"
         {
             if !fields(data, &["analysis_plan", "budget"]) || !fields(&data["budget"], &["timeout_seconds"])
             {
@@ -660,6 +664,27 @@ impl Session
             let timeout = data["budget"]["timeout_seconds"].as_f64().filter(|seconds| seconds.is_finite() && *seconds > 0.0)
                 .ok_or(Error::Resource("해석 준비의 시간 예산은 양수여야 합니다."))?;
             self.project().solver_prepare(plan, content_hash, timeout, executable)?
+        }
+        else
+        {
+            if !fields(data, &["task_plan", "budget"]) || !fields(&data["budget"], &["timeout_seconds"])
+                || !fields(&data["task_plan"], &["kind", "prepared_plan", "execution_mode"])
+            {
+                return Err(Error::Schema("해석 실행에 준비 계획, 실행 모드와 시간 예산이 필요합니다."));
+            }
+            let task = &data["task_plan"];
+            if task["kind"] != "em_analysis" || task["execution_mode"] != "solve_and_postprocess"
+            {
+                return Err(Error::Unsupported("네이티브 두 포트 실행과 후처리 작업을 지원합니다."));
+            }
+            if matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(Project::has_solver_work))
+            {
+                return Err(Error::Resource("다른 작업 영역 프로젝트가 openEMS 슬롯을 사용 중입니다."));
+            }
+            let (prepared, content_hash) = solver_reference(&task["prepared_plan"], "prepared_plan_id")?;
+            let timeout = data["budget"]["timeout_seconds"].as_f64().filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+                .ok_or(Error::Resource("해석 실행의 시간 예산은 양수여야 합니다."))?;
+            self.project().solver_submission(prepared, content_hash, timeout, executable)?
         };
         self.project_mut().admit_job(JobRequest {epoch, key:key.to_owned(), digest, expected:None, operation}, now)
     }
@@ -990,7 +1015,7 @@ fn select_workspace_project(workspace: &Workspace, active: &mut Option<Project>,
         };
         if let Some(previous) = active.replace(project)
         {
-            if previous.has_cad_work()
+            if project_has_worker(&previous)
             {
                 background.insert(previous.root.clone(), previous);
             }
@@ -1145,7 +1170,12 @@ fn solver_request(name: &str) -> bool
 fn solver_capabilities(runtime_configured: bool) -> Value
 {
     json!({"analysis_profiles":[NATIVE_PCB_PROFILE],"runtime_profiles":[NATIVE_RUNTIME_PROFILE],
-        "runtime_configured":runtime_configured,"port_count":2})
+        "runtime_configured":runtime_configured,"port_count":2,"execution_modes":["solve_and_postprocess"]})
+}
+
+fn project_has_worker(project: &Project) -> bool
+{
+    project.has_cad_work() || project.has_solver_work()
 }
 
 fn solver_reference<'a>(reference: &'a Value, identity_field: &str) -> crate::Result<(Uuid, &'a str)>

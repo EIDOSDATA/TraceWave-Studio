@@ -16,8 +16,17 @@ pub(crate) enum Operation
     Cad { snapshot: Value, worker_sha256: String },
     SolverPlan { plan: Value },
     SolverPrepare { analysis_plan: Value, prepared_id: Uuid, budget_seconds: f64 },
+    SolverRun { prepared_plan: Value, budget_seconds: f64 },
     Save,
     Snapshot { description: String, snapshot_id: Uuid },
+}
+
+impl Operation
+{
+    pub fn uses_native_worker(&self) -> bool
+    {
+        matches!(self, Self::Cad { .. } | Self::SolverRun { .. })
+    }
 }
 
 pub(crate) struct JobRequest
@@ -89,7 +98,7 @@ impl Job
             "job_id":self.id, "state":self.state(), "events_cursor":self.events.len(),
             "events":events, "artifacts":artifacts,
         });
-        if matches!(self.operation, Operation::Cad { .. }) && self.events.iter().any(|event| event.get("process_id").is_some())
+        if self.operation.uses_native_worker() && self.events.iter().any(|event| event.get("process_id").is_some())
         {
             result["native_worker_attached"] = json!(true);
         }

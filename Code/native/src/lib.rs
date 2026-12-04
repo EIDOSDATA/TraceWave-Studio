@@ -8,6 +8,7 @@ mod history;
 mod inspection;
 mod jobs;
 mod mesh;
+mod native_process;
 mod pcb_selection;
 mod project;
 mod protocol;
