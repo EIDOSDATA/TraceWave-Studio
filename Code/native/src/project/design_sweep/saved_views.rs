@@ -2,6 +2,7 @@
 
 use super::circuit_preview::{PAGE_SIZE, physical_model, planned_circuit_row};
 use super::execution::read_result;
+use super::grid_preview::{grid_specification, saved_grid_row};
 use super::preview_input::SweepInput;
 use super::numerical_preview::NumericalCandidates;
 use super::*;
@@ -13,6 +14,7 @@ pub(super) enum PlannedRows<'a>
 {
     Circuit {input:SweepInput, source:&'a Value, circuit:&'a Value, model:Value},
     Numerical(NumericalCandidates),
+    Grid {input:SweepInput, source:&'a Value, sealed:&'a [Value]},
 }
 
 impl<'a> PlannedRows<'a>
@@ -20,19 +22,25 @@ impl<'a> PlannedRows<'a>
     pub(super) fn load(definition: &'a Value, source: &'a Value, count: usize) -> Result<Self>
     {
         let specification = &definition["specification"];
-        let rows = if specification["type"] == "numerical_study"
+        let rows = match specification["type"].as_str()
         {
-            Self::Numerical(NumericalCandidates::parse(source,specification)?)
-        }
-        else
-        {
-            let circuit = &definition["network"]["circuit"];
-            let input = SweepInput::parse_circuit(specification,source,circuit)?;
-            Self::Circuit {input,source,circuit,model:physical_model(source)?}
+            Some("numerical_study") => Self::Numerical(NumericalCandidates::parse(source,specification)?),
+            Some("grid_sweep") =>
+            {
+                let input = grid_specification(source,specification)?;
+                let sealed = definition["grid_input_rows"].as_array().ok_or(Error::Integrity("봉인 설계 후보 목록이 없습니다."))?;
+                Self::Grid {input,source,sealed}
+            }
+            _ =>
+            {
+                let circuit = &definition["network"]["circuit"];
+                let input = SweepInput::parse_circuit(specification,source,circuit)?;
+                Self::Circuit {input,source,circuit,model:physical_model(source)?}
+            }
         };
         let stored_count = match &rows
         {
-            Self::Circuit {input,..} => input.count,
+            Self::Circuit {input,..} | Self::Grid {input,..} => input.count,
             Self::Numerical(candidates) => candidates.input.count,
         };
         if stored_count != count
@@ -48,6 +56,7 @@ impl<'a> PlannedRows<'a>
         {
             Self::Circuit {input,source,circuit,model} => planned_circuit_row(input,circuit,source,model,ordinal).map(|(row,_)| row),
             Self::Numerical(candidates) => candidates.row(ordinal),
+            Self::Grid {input,source,sealed} => saved_grid_row(source,input,ordinal,&sealed[ordinal]),
         }
     }
 }

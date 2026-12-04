@@ -130,7 +130,7 @@ impl Project
                 "native_budget_insufficient":native_count as u64 > native_limit,"ram_bytes":null,"disk_bytes":null,
                 "note":"실행 직전 후보별 실제 계획의 자원 추정치를 검사합니다. 전체 RAM/디스크 사용량 예측은 미확립입니다."},
             "source_preserved":true,"physical_validation":"not_established"}))?;
-        Ok(PreparedSweep {review,document:source,specification:candidates.input.normalized,network:Value::Null,engine,runtime})
+        Ok(PreparedSweep {review,document:source,specification:candidates.input.normalized,network:Value::Null,engine,runtime,grid_inputs:None})
     }
 }
 

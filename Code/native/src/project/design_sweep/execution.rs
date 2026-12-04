@@ -87,6 +87,7 @@ impl Project
         {
             SweepKind::CircuitSweep => *engine == sweep_engine(),
             SweepKind::NumericalStudy => *engine == numerical_engine() && self.check_numerical_runtime(definition,executable).is_ok(),
+            SweepKind::GridSweep => false,
         };
         let startable = entry.run.wall_seconds < budget["wall_seconds"].as_f64().unwrap_or(0.)
             && matches && !self.has_design_sweep_work() && !self.has_study_work() && !self.has_solver_work();
@@ -156,6 +157,7 @@ impl Project
                         self.check_numerical_runtime(&definition,executable)?;
                         numerical_engine()
                     }
+                    SweepKind::GridSweep => return Err(Error::Unsupported("파생 설계 후보의 네이티브 실행이 아직 연결되지 않았습니다.")),
                 };
                 if definition["engine_identity"] != engine
                 {
@@ -204,6 +206,7 @@ impl Project
             {
                 SweepKind::CircuitSweep => self.run_one_sweep_candidate(id,&mut updated).map(|()| Advance::Updated),
                 SweepKind::NumericalStudy => self.advance_numerical(id,&mut updated,executable,now),
+                SweepKind::GridSweep => Err(Error::Unsupported("파생 설계 후보의 실행 준비가 필요합니다.")),
             };
             match next
             {

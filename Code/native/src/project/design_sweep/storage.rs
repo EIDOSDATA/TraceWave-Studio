@@ -8,6 +8,8 @@ use crate::project::result_conditions::display_significant_number;
 use crate::project::study::StudyCreate;
 
 const DEFINITION: &str = "rfad.design-sweep-definition/0.1";
+const GRID_INPUT_SCHEMA: &str = "tracewave.grid-sweep-inputs/0.1";
+const GRID_INPUT_LIMIT: u64 = 8 * 1024 * 1024;
 const MESSAGE: &str = "원본과 입력을 고정했습니다. 실행을 별도로 선택하십시오.";
 
 /// @brief 저장 종류를 고정하고 기존 레코드의 생략된 종류를 외부 회로로 읽는다.
@@ -18,6 +20,7 @@ pub(super) enum SweepKind
     #[default]
     CircuitSweep,
     NumericalStudy,
+    GridSweep,
 }
 
 impl SweepKind
@@ -94,7 +97,7 @@ impl Project
         }
         let original = request.specification;
         let prepared = self.prepare_design_sweep(&json!({"expected_revision":request.expected,"specification":original}),executable)?;
-        let PreparedSweep {review,document,specification,network,engine,runtime} = prepared;
+        let PreparedSweep {review,document,specification,network,engine,runtime,grid_inputs} = prepared;
         let kind: SweepKind = serde_json::from_value(specification["type"].clone())?;
         if review["review_hash"] != *review_hash
         {
@@ -110,17 +113,33 @@ impl Project
         let source_path = format!("{}/host-calculation-sources/{}.json",self.api_path()?,sha256(&source));
         let calculation_source = seal_reference(&source_path,&source);
         let disk = specification["budget"]["disk_bytes"].as_u64().expect("검토한 디스크 예산");
-        let definition = canonical_bytes(&json!({"schema":DEFINITION,"study_id":id,"snapshot":snapshot,
+        let mut definition = json!({"schema":DEFINITION,"study_id":id,"snapshot":snapshot,
             "original_specification":original,"specification":specification,"network":network,"runtime_identity":runtime,
-            "engine_identity":engine,"calculation_source":calculation_source,"candidate_count":count,"review_hash":review_hash}))?;
+            "engine_identity":engine,"calculation_source":calculation_source,"candidate_count":count,"review_hash":review_hash});
+        let grid_inputs = grid_inputs.map(|rows| canonical_bytes(&json!({"schema":GRID_INPUT_SCHEMA,"study_id":id,
+            "revision_id":revision,"source_hash":snapshot["content_hash"],"rows":rows}))).transpose()?;
+        let grid_path = format!("{study_path}/planned-inputs.json");
+        if let Some(bytes) = &grid_inputs
+        {
+            if bytes.len() as u64 > GRID_INPUT_LIMIT
+            {
+                return Err(Error::Resource("설계 후보의 봉인 입력이 8 MiB를 초과했습니다."));
+            }
+            definition["grid_inputs"] = seal_reference(&grid_path,bytes);
+        }
+        let definition = canonical_bytes(&definition)?;
         let disk_bytes = definition.len() as u64 + snapshot["artifact"]["bytes"].as_u64().expect("검토한 스냅샷 바이트")
-            + source.len() as u64;
+            + source.len() as u64 + grid_inputs.as_ref().map_or(0,|bytes| bytes.len() as u64);
         if disk_bytes > disk
         {
             return Err(Error::Resource("정의와 원본 보존 비용이 지정한 디스크 예산을 초과했습니다."));
         }
         self.seal_project_source(&source_path,&source)?;
         self.seal_snapshot(&snapshot,&document)?;
+        if let Some(bytes) = &grid_inputs
+        {
+            self.seal_project_source(&grid_path,bytes)?;
+        }
         let definition_path = format!("{study_path}/definition.json");
         self.seal_project_source(&definition_path,&definition)?;
         let entry = SavedDesignSweep {kind,name,created_at:now,count,disk_bytes,snapshot:snapshot.clone(),
@@ -204,7 +223,7 @@ impl Project
             return Err(Error::Integrity("연구 정의가 소유 프로젝트 경로 밖에 있습니다."));
         }
         let raw = self.read_artifact_reference(&entry.definition, 512 * 1024)?;
-        let definition: Value = serde_json::from_slice(&raw).map_err(|_| Error::Integrity("봉인 연구 정의의 JSON이 다릅니다."))?;
+        let mut definition: Value = serde_json::from_slice(&raw).map_err(|_| Error::Integrity("봉인 연구 정의의 JSON이 다릅니다."))?;
         if canonical_bytes(&definition)? != raw || definition["study_id"] != json!(id) || definition["schema"] != DEFINITION
             || definition["snapshot"] != entry.snapshot || definition["candidate_count"] != entry.count
             || definition["specification"]["name"] != entry.name || definition["specification"]["type"] != json!(entry.kind)
@@ -231,13 +250,36 @@ impl Project
         {
             return Err(Error::Integrity("연구 스냅샷의 원문이 소유 프로젝트 밖에 있습니다."));
         }
+        let grid_bytes = if entry.kind == SweepKind::GridSweep
+        {
+            let grid = &definition["grid_inputs"];
+            if grid["uri"] != format!("{prefix}/sweeps/{id}/planned-inputs.json")
+            {
+                return Err(Error::Integrity("설계 후보 입력이 소유 연구 경로 밖에 있습니다."));
+            }
+            let bytes = self.read_artifact_reference(grid,GRID_INPUT_LIMIT)?;
+            let manifest: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Integrity("설계 후보 입력의 JSON이 다릅니다."))?;
+            if canonical_bytes(&manifest)? != bytes || manifest["schema"] != GRID_INPUT_SCHEMA || manifest["study_id"] != json!(id)
+                || manifest["revision_id"] != json!(revision) || manifest["source_hash"] != entry.snapshot["content_hash"]
+                || manifest["rows"].as_array().is_none_or(|rows| rows.len() != entry.count
+                    || rows.iter().enumerate().any(|(index,row)| row["ordinal"] != index))
+            {
+                return Err(Error::Integrity("봉인 설계 후보 입력이 기준 개정 또는 후보 순서와 다릅니다."));
+            }
+            definition["grid_input_rows"] = manifest["rows"].clone();
+            bytes.len() as u64
+        }
+        else
+        {
+            0
+        };
         let file = read_limited(&path,MAX_DOCUMENT_BYTES)
             .map_err(|error| match error {Error::Resource(_) => Error::Integrity("봉인 스냅샷의 크기가 다릅니다."),_ => error})?;
         let document: Value = serde_json::from_slice(&file).map_err(|_| Error::Integrity("봉인 스냅샷의 JSON이 다릅니다."))?;
         if canonical_bytes(&document)? != file || artifact["bytes"] != file.len() || artifact["sha256"] != sha256(&file)
             || entry.snapshot["content_hash"] != canonical_hash(&document)?
             || document_ids(&document)? != (self.id(),revision)
-            || entry.disk_bytes != raw.len() as u64 + file.len() as u64 + engine.len() as u64
+            || entry.disk_bytes != raw.len() as u64 + file.len() as u64 + engine.len() as u64 + grid_bytes
         {
             return Err(Error::Integrity("스윕의 봉인 스냅샷 바이트가 다릅니다."));
         }

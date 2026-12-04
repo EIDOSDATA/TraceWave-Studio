@@ -91,6 +91,7 @@ struct PreparedSweep
     network: Value,
     engine: Value,
     runtime: Value,
+    grid_inputs: Option<Vec<Value>>,
 }
 
 impl Project
@@ -98,10 +99,6 @@ impl Project
     /// @brief 현재 개정과 구성된 런타임을 고정해 읽기 전용 후보 검토를 수행한다.
     pub(crate) fn preview_design_sweep(&self, input: &Value, executable: Option<&Path>) -> Result<Value>
     {
-        if input["specification"]["type"] == "grid_sweep"
-        {
-            return self.preview_grid_sweep(&self.sweep_source(input)?,&input["specification"],executable);
-        }
         Ok(self.prepare_design_sweep(input,executable)?.review)
     }
 
@@ -127,6 +124,7 @@ impl Project
         {
             Some("circuit_sweep") => self.prepare_circuit_sweep(document,raw),
             Some("numerical_study") => self.prepare_numerical_sweep(document,raw,executable),
+            Some("grid_sweep") => self.prepare_grid_sweep(document,raw,executable),
             _ => Err(Error::Unsupported("지원하지 않는 연구 종류입니다.")),
         }
     }
