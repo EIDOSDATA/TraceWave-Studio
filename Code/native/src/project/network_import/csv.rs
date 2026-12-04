@@ -1,7 +1,8 @@
 //! @brief CSV 원문에 명시한 열, 주파수 단위 및 RI·MA·DB 대응만 적용한다.
 
-use super::{Candidate, Problem};
+use super::{Candidate, Problem, problem_error};
 use super::text::{self, ComplexFormat, TextSource, MAX_PORTS, MAX_SAMPLES};
+use crate::{Error, Result};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -271,4 +272,48 @@ impl Row
 fn quote_error(line: usize) -> Problem
 {
     text::file_error("E_SCHEMA", "CSV 따옴표 또는 구분자 구문이 잘못되었습니다.", line)
+}
+
+/// @brief 공정 CSV에 동일한 따옴표 해석을 적용하고 원래 행 경계를 유지한다.
+pub(in crate::project) fn process_csv_rows(text: &str, max_rows: usize) -> Result<Vec<Vec<String>>>
+{
+    let mut remaining = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut record = Row::default();
+    let mut rows = Vec::new();
+    let mut physical_line = 1;
+    while !remaining.is_empty()
+    {
+        let end = remaining.find(['\r','\n']).unwrap_or(remaining.len());
+        let line = &remaining[..end];
+        let tail = &remaining[end..];
+        let newline = if tail.starts_with("\r\n") { "\r\n" } else if tail.starts_with('\r') { "\r" }
+            else if tail.starts_with('\n') { "\n" } else { "" };
+        remaining = &tail[newline.len()..];
+        if line.is_empty() && record.state == FieldState::Start
+        {
+            rows.push(Vec::new());
+        }
+        else
+        {
+            record.read(line,',',physical_line).map_err(problem_error)?;
+            if record.state == FieldState::Quoted
+            {
+                record.field.push_str(newline);
+            }
+            else
+            {
+                rows.push(std::mem::take(&mut record).finish());
+            }
+        }
+        if rows.len() > max_rows
+        {
+            return Err(Error::Schema("표본이 10000개를 초과합니다."));
+        }
+        physical_line += 1;
+    }
+    if record.state == FieldState::Quoted
+    {
+        return Err(problem_error(quote_error(physical_line)));
+    }
+    Ok(rows)
 }

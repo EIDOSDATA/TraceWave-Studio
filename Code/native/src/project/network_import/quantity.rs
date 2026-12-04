@@ -25,6 +25,12 @@ pub(in crate::project) fn unit_names(dimension: &str) -> Vec<&'static str>
     UNITS.iter().filter_map(|(label,kind,_)| (*kind == dimension).then_some(*label)).collect()
 }
 
+/// @brief 검토한 차원과 단위의 고정 SI 환산 배율을 제공한다.
+pub(in crate::project) fn unit_scale(label: &str, dimension: &str) -> Option<f64>
+{
+    UNITS.iter().find_map(|(unit,kind,scale)| (*unit == label && *kind == dimension).then_some(*scale))
+}
+
 pub(super) fn input(value: &Value, dimension: Option<&str>) -> Candidate<Value>
 {
     if has_fields(value, QUANTITY_FIELDS)

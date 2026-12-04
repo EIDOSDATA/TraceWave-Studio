@@ -2,6 +2,7 @@
 
 use super::execution::read_result;
 use super::preview_input::{fields, identity};
+use super::process_samples::ProcessSamples;
 use super::tolerance::{Tolerance, Traces};
 use super::*;
 use num_rational::BigRational;
@@ -34,7 +35,11 @@ impl Project
         {
             return Err(Error::Schema("공차 검토를 선택한 경우에만 이산 분포와 공정 표본을 적용합니다."));
         }
-        if input.get("process_samples").is_some() || suggest
+        if input.get("process_samples").is_some() && (input.get("probabilities").is_some() || input.get("joint_probabilities").is_some())
+        {
+            return Err(Error::Schema("공정 표본은 다른 가중치 없이 입력하십시오."));
+        }
+        if suggest
         {
             return Err(Error::Unsupported("현재 봉인 순위는 공차와 명시 가중치를 지원합니다."));
         }
@@ -43,6 +48,7 @@ impl Project
         let (definition,document) = self.design_sweep_baseline(id,entry)?;
         let spec = &definition["specification"];
         let tolerance = include_tolerance.then(|| Tolerance::prepare(spec,input,entry.count)).transpose()?;
+        let process = input.get("process_samples").map(|samples| ProcessSamples::read(samples,spec)).transpose()?;
         let ids = spec["target_ids"].as_array()
             .ok_or(Error::Integrity("봉인 순위의 원래 목표 목록이 없습니다."))?;
         let weights = weights(ids,input.get("weights"))?;
@@ -148,8 +154,12 @@ impl Project
                 json!({"id":id,"weight":raw.to_f64().expect("유한 가중치"),"normalized_weight":value.to_f64().expect("유한 정규 가중치")})
             }).collect::<Vec<_>>());
         }
-        if let Some(tolerance) = tolerance_report
+        if let Some(mut tolerance) = tolerance_report
         {
+            if let Some(process) = process
+            {
+                tolerance["process_samples"] = process.compare(&probability_outcomes);
+            }
             report["tolerance_analysis"] = tolerance;
         }
         report["ranking_sha256"] = json!(canonical_hash(&report)?);

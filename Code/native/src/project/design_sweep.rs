@@ -8,6 +8,8 @@ mod execution;
 mod export;
 mod ranking;
 mod tolerance;
+mod process_samples;
+pub(crate) use process_samples::MAX_PROCESS_CSV_BYTES;
 pub(super) use storage::SavedDesignSweep;
 
 use super::network_import::{circuit_engine, quantity::unit_names};

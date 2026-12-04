@@ -2079,6 +2079,7 @@ fn large_request_string(call: &Value, transport: Transport) -> Option<(&Value,us
             .map(|value| (value,crate::project::MAX_MEASUREMENT_ATTACHMENT_BYTES.div_ceil(3) * 4)),
         "network.preview" | "network.apply" if data["operation"] == "import" => data["parameters"].get("source_base64")
             .map(|value| (value,crate::project::MAX_NETWORK_IMPORT_BYTES.div_ceil(3) * 4)),
+        "sweep.rank" => data["process_samples"].get("text").map(|value| (value,crate::project::MAX_PROCESS_CSV_BYTES)),
         "measurement.preview" | "measurement.apply" if data["operation"] == "import_record" =>
             data["parameters"]["network"].get("source_base64")
                 .map(|value| (value,crate::project::MAX_NETWORK_IMPORT_BYTES.div_ceil(3) * 4)),
