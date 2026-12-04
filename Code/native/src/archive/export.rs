@@ -18,15 +18,61 @@ pub fn preview_project_archive(project: &Project, include_sources: bool) -> Resu
 /// @brief 검토한 ZIP을 새 파일로 게시하고 실제 해시를 반환한다.
 pub fn build_project_archive(project: &Project, include_sources: bool, review_hash: &str, output: &Path) -> Result<Value>
 {
+    let mut archive = prepare_for_build(project, include_sources, review_hash)?;
+    publish_file(output, &archive.raw, false)?;
+    archive.review["archive_sha256"] = json!(archive.sha256);
+    Ok(archive.review)
+}
+
+pub(super) fn prepare_for_build(project: &Project, include_sources: bool, review_hash: &str) -> Result<Encoded>
+{
+    encode(check_review(project, include_sources, review_hash)?)
+}
+
+pub(super) fn check_review(project: &Project, include_sources: bool, review_hash: &str) -> Result<Prepared>
+{
     let prepared = prepare(project, include_sources)?;
     if prepared.review["review_hash"] != review_hash
     {
         return Err(Error::Conflict("보존 ZIP의 현재 개정 또는 포함 범위가 달라졌습니다."));
     }
+    Ok(prepared)
+}
+
+pub(super) fn publish_file(output: &Path, raw: &[u8], recover: bool) -> Result<()>
+{
     let parent = output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(raw)?;
+    temporary.as_file().sync_all()?;
+    match temporary.persist_noclobber(output)
     {
-        let mut archive = ZipWriter::new(temporary.as_file_mut());
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == ErrorKind::AlreadyExists =>
+        {
+            if recover && fs::symlink_metadata(output)?.file_type().is_file()
+                && read_limited(output, raw.len() as u64)? == raw
+            {
+                return Ok(());
+            }
+            Err(Error::Conflict("보존 ZIP을 게시할 경로에 이미 파일이 있습니다."))
+        }
+        Err(error) => Err(Error::Io(error.error)),
+    }
+}
+
+pub(super) struct Encoded
+{
+    pub raw: Vec<u8>,
+    pub review: Value,
+    pub sha256: String,
+}
+
+pub(super) fn encode(prepared: Prepared) -> Result<Encoded>
+{
+    let mut raw = Vec::new();
+    {
+        let mut archive = ZipWriter::new(Cursor::new(&mut raw));
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored).unix_permissions(0o644);
         archive.start_file(MANIFEST, options).map_err(zip_error)?;
         archive.write_all(&prepared.manifest)?;
@@ -37,26 +83,36 @@ pub fn build_project_archive(project: &Project, include_sources: bool, review_ha
         }
         archive.finish().map_err(zip_error)?;
     }
-    let raw = read_limited(temporary.path(), MAX_ZIP)?;
     if raw.len() as u64 != prepared.review["estimated_bytes"]
     {
         return Err(Error::Integrity("보존 ZIP의 실제 크기가 검토 값과 다릅니다."));
     }
+    normalize_zip_version(&mut raw)?;
     let verified = verified_archive_bytes(raw)?;
-    temporary.as_file().sync_all()?;
-    temporary.persist_noclobber(output).map_err(|error| {
-        if error.error.kind() == ErrorKind::AlreadyExists
-        {
-            return Error::Conflict("보존 ZIP을 게시할 경로에 이미 파일이 있습니다.");
-        }
-        Error::Io(error.error)
-    })?;
-    let mut review = prepared.review;
-    review["archive_sha256"] = verified.summary["archive_sha256"].clone();
-    Ok(review)
+    let sha256 = verified.summary["archive_sha256"].as_str()
+        .ok_or(Error::Integrity("발행 ZIP의 검증 해시가 없습니다."))?.to_owned();
+    Ok(Encoded { raw:verified.archive.into_inner().into_inner(), review:prepared.review, sha256 })
 }
 
-struct Prepared
+/// @brief 같은 RC10 검토에서 공개 ZIP의 2.0 헤더와 파일 해시를 유지한다.
+fn normalize_zip_version(raw: &mut [u8]) -> Result<()>
+{
+    let mut archive = ZipArchive::new(Cursor::new(&*raw)).map_err(zip_error)?;
+    let headers: Vec<_> = (0..archive.len()).map(|index| {
+        let file = archive.by_index_raw(index).map_err(zip_error)?;
+        Ok((file.header_start() as usize, file.central_header_start() as usize))
+    }).collect::<Result<_>>()?;
+    const VERSION: [u8; 2] = 20u16.to_le_bytes();
+    for (local, central) in headers
+    {
+        raw[local + 4..local + 6].copy_from_slice(&VERSION);
+        raw[central + 4] = VERSION[0];
+        raw[central + 6..central + 8].copy_from_slice(&VERSION);
+    }
+    Ok(())
+}
+
+pub(super) struct Prepared
 {
     manifest: Vec<u8>,
     files: Members,

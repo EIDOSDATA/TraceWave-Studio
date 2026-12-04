@@ -1,12 +1,13 @@
 //! @brief 프로젝트 단일 기록자와 불변 개정 파일을 관리한다.
 
+use crate::archive::{ARCHIVE_EXPORT_PROFILE, ArchiveBuildRequest, Publication};
 use crate::canonical::{canonical_bytes, canonical_hash, sha256};
 use crate::history::{Direction, Edit, EditTarget, HISTORY_LIMIT, History, HistoryRequest, HistoryStatus};
 use crate::jobs::{Job, JobRequest, MAX_JOBS, MAX_QUEUE, Operation};
 use crate::translate::{MoveReceipt, MoveRequest, translate};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Write};
@@ -59,7 +60,7 @@ struct PublicRecord
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-struct Cancellation
+struct ResponseReceipt
 {
     digest: String,
     expires_at: i64,
@@ -118,7 +119,11 @@ struct State
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     jobs: BTreeMap<Uuid, Job>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    cancellations: BTreeMap<Uuid, Cancellation>,
+    cancellations: BTreeMap<Uuid, ResponseReceipt>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    publications: BTreeMap<Uuid, Publication>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    archive_receipts: BTreeMap<Uuid, ResponseReceipt>,
 }
 
 /// @brief 폴더의 잠금을 보유하는 동안 프로젝트를 편집할 수 있다.
@@ -160,6 +165,8 @@ impl Project
             epoch: None,
             jobs: BTreeMap::new(),
             cancellations: BTreeMap::new(),
+            publications: BTreeMap::new(),
+            archive_receipts: BTreeMap::new(),
         };
         write_revision(&root, revision_id, &raw)?;
         write_state(&root, &state)?;
@@ -521,7 +528,7 @@ impl Project
     pub(crate) fn public_edit(&mut self, request: PublicRequest, now: i64) -> Result<(MoveReceipt, HistoryStatus)>
     {
         let key = external_key(request.epoch, &request.key)?;
-        self.reject_cancellation_key(key, &request.digest, now)?;
+        self.reject_other_response_key(key, &request.digest, now)?;
         if let Some(job) = self.state.jobs.get(&key)
         {
             check_cached_request(job.expires_at, &job.request_digest, &request.digest, now)?;
@@ -579,11 +586,76 @@ impl Project
         Ok(format!("projects/{name}"))
     }
 
+    /// @brief 파일을 먼저 봉인한 뒤 발행 목록과 요청 영수증을 한 번에 게시한다.
+    pub(crate) fn publish_archive(&mut self, request: ArchiveBuildRequest<'_>, now: i64) -> Result<Value>
+    {
+        let key = external_key(request.epoch, request.key)?;
+        if let Some(record) = self.state.archive_receipts.get(&key)
+        {
+            check_cached_request(record.expires_at, &record.digest, &request.digest, now)?;
+            return Ok(record.response.clone());
+        }
+        self.reject_other_response_key(key, &request.digest, now)?;
+        if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
+        {
+            return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
+        }
+        self.check_epoch(request.epoch, now)?;
+        if request.expected != self.head()
+        {
+            return Err(Error::Conflict("보존 ZIP의 검토 기준 개정이 변경되었습니다."));
+        }
+        if self.receipt_count() >= MAX_RECEIPTS
+        {
+            return Err(Error::Resource("발행 영수증 보존 상한에 도달했습니다."));
+        }
+        let publication = Publication::build(self, &request, &self.state.publications)?;
+        let response = serde_json::to_value(&publication)?;
+        let mut state = self.state.clone();
+        state.publications.insert(publication.package_id, publication);
+        state.archive_receipts.insert(key, ResponseReceipt {
+            digest:request.digest, expires_at:now + RETENTION_SECONDS, response:response.clone(),
+        });
+        self.publish_state(state)?;
+        Ok(response)
+    }
+
+    /// @brief 현재 소유 프로젝트에 게시된 보존 묶음을 고정 순서로 반환한다.
+    pub(crate) fn archive_publications(&self) -> Value
+    {
+        json!({"profile":ARCHIVE_EXPORT_PROFILE,"project_id":self.id(),
+            "items":self.state.publications.values().collect::<Vec<_>>()})
+    }
+
+    pub(crate) fn archive_chunk(&self, id: Uuid, sha256: &str, offset: u64) -> Result<Value>
+    {
+        self.state.publications.get(&id)
+            .ok_or(Error::Conflict("해당 프로젝트에 게시된 보존 ZIP을 찾을 수 없습니다."))?
+            .read(self, sha256, offset)
+    }
+
+    pub(crate) fn archive_receipt(&self, epoch: Uuid, key: &str, now: i64) -> Result<Value>
+    {
+        let key = external_key(epoch, key)?;
+        if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
+            || self.state.cancellations.contains_key(&key)
+        {
+            return Err(Error::Conflict("다른 기능에서 발급한 영수증입니다."));
+        }
+        let (status, response) = match self.state.archive_receipts.get(&key)
+        {
+            Some(record) if record.expires_at > now => ("found", Some(&record.response)),
+            Some(_) => ("expired", None),
+            None => ("unresolved", None),
+        };
+        Ok(json!({"status":status,"authoritative":true,"may_resubmit":false,"response":response}))
+    }
+
     /// @brief 저장·열기·스냅샷 작업의 접수 영수증과 대기열을 같은 상태로 게시한다.
     pub(crate) fn admit_job(&mut self, request: JobRequest, now: i64) -> Result<Value>
     {
         let key = external_key(request.epoch, &request.key)?;
-        self.reject_cancellation_key(key, &request.digest, now)?;
+        self.reject_other_response_key(key, &request.digest, now)?;
         if let Some(job) = self.state.jobs.get(&key)
         {
             check_cached_request(job.expires_at, &job.request_digest, &request.digest, now)?;
@@ -640,6 +712,7 @@ impl Project
             return Ok(record.response.clone());
         }
         if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
+            || self.state.archive_receipts.contains_key(&key)
         {
             return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
         }
@@ -657,14 +730,14 @@ impl Project
         {
             return Err(Error::Resource("작업 취소 영수증 보존 상한에 도달했습니다."));
         }
-        state.cancellations.insert(key, Cancellation {digest, expires_at:now + RETENTION_SECONDS, response:response.clone()});
+        state.cancellations.insert(key, ResponseReceipt {digest, expires_at:now + RETENTION_SECONDS, response:response.clone()});
         self.publish_state(state)?;
         Ok(response)
     }
 
-    fn reject_cancellation_key(&self, key: Uuid, digest: &str, now: i64) -> Result<()>
+    fn reject_other_response_key(&self, key: Uuid, digest: &str, now: i64) -> Result<()>
     {
-        if let Some(record) = self.state.cancellations.get(&key)
+        if let Some(record) = self.state.cancellations.get(&key).or_else(|| self.state.archive_receipts.get(&key))
         {
             check_cached_request(record.expires_at, &record.digest, digest, now)?;
             return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
@@ -674,7 +747,7 @@ impl Project
 
     fn receipt_count(&self) -> usize
     {
-        self.state.receipts.len() + self.state.jobs.len() + self.state.cancellations.len()
+        self.state.receipts.len() + self.state.jobs.len() + self.state.cancellations.len() + self.state.archive_receipts.len()
     }
 
     /// @brief 중단 상태를 기록하고 접수한 자료 작업을 원자적으로 완료한다.
@@ -895,6 +968,7 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
     write_state(root, &State {
         version:STATE_VERSION.to_owned(), project_id, head, saved, revisions, history:Some(history),
         receipts:BTreeMap::new(), epoch:None, jobs:BTreeMap::new(), cancellations:BTreeMap::new(),
+        publications:BTreeMap::new(), archive_receipts:BTreeMap::new(),
     })
 }
 

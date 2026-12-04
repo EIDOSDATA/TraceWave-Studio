@@ -1,5 +1,6 @@
 //! @brief 동일한 프로젝트 코어를 쓰는 JSON-RPC 및 MCP 접속이다.
 
+use crate::archive::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ArchiveBuildRequest, valid_digest};
 use crate::history::Direction;
 use crate::jobs::{JobRequest, Operation};
 use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS};
@@ -28,6 +29,10 @@ const FILE_METHODS: &[(&str, &str)] = &[
 ];
 const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.search", "catalog.get"];
 const PCB_SELECTION_METHODS: &[&str] = &["pcb.selection.context", "pcb.selection.get"];
+const ARCHIVE_BUILD: &str = "archive.export.build";
+const ARCHIVE_METHODS: &[&str] = &[
+    "archive.export.preview", ARCHIVE_BUILD, "archive.export.list", "archive.export.read", "archive.export.receipt",
+];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -213,6 +218,14 @@ impl Session
                 Err(error) => domain_fault(id, error),
             };
         }
+        if ARCHIVE_METHODS.contains(&method)
+        {
+            return match self.archive_export(method, params, now)
+            {
+                Ok(result) => success(id, result),
+                Err(error) => domain_fault(id, error),
+            };
+        }
         if !is_mutation(method)
         {
             return fault(id, -32601, "Method not found", None);
@@ -257,6 +270,10 @@ impl Session
         for name in PCB_SELECTION_METHODS
         {
             methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":"rfad.pcb-selection/0.1"}));
+        }
+        for name in ARCHIVE_METHODS
+        {
+            methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":ARCHIVE_EXPORT_PROFILE}));
         }
         Ok(json!({
             "contract_version": VERSION, "service_version": env!("CARGO_PKG_VERSION"),
@@ -488,6 +505,61 @@ impl Session
         }
     }
 
+    fn archive_export(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let context = &params["context"];
+        let data = &params["input"];
+        if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project.id()
+        {
+            return Err(Error::Schema("보존 ZIP의 소유 프로젝트 ID가 필요합니다."));
+        }
+        if method == ARCHIVE_BUILD
+        {
+            let (key, epoch) = mutation_identity(params)?;
+            if !fields(data, &["expected_revision", "include_sources", "review_hash"])
+            {
+                return Err(Error::Schema("보존 ZIP 발행에 기준 개정, 포함 범위와 검토 해시가 필요합니다."));
+            }
+            return self.project.publish_archive(ArchiveBuildRequest {
+                key, epoch, digest:canonical_hash(&json!({"method":method,"context":context,"input":data}))?,
+                expected:identity(&data["expected_revision"])?,
+                include_sources:archive_include_sources(data)?,
+                review_hash:archive_digest(&data["review_hash"])?,
+            }, now);
+        }
+        if !fields(params, &["contract_version", "context", "input"])
+        {
+            return Err(Error::Schema("보존 ZIP 조회의 입력 형식이 다릅니다."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 보존 ZIP API 버전입니다."));
+        }
+        match method
+        {
+            "archive.export.preview" if fields(data, &["expected_revision", "include_sources"]) =>
+            {
+                if identity(&data["expected_revision"])? != self.project.head()
+                {
+                    return Err(Error::Conflict("보존 ZIP의 검토 기준 개정이 변경되었습니다."));
+                }
+                crate::preview_project_archive(&self.project, archive_include_sources(data)?)
+            }
+            "archive.export.list" if empty(data) => Ok(self.project.archive_publications()),
+            "archive.export.read" if fields(data, &["package_id", "sha256", "offset"]) =>
+            {
+                let id = identity(&data["package_id"])?;
+                let sha256 = archive_digest(&data["sha256"])?;
+                let offset = data["offset"].as_u64().filter(|offset| offset % ARCHIVE_CHUNK_BYTES == 0)
+                    .ok_or(Error::Resource("보존 ZIP의 청크 시작 위치가 필요합니다."))?;
+                self.project.archive_chunk(id, sha256, offset)
+            }
+            "archive.export.receipt" if fields(data, &["request_key", "request_key_epoch"]) =>
+                self.project.archive_receipt(identity(&data["request_key_epoch"])?, request_key(&data["request_key"])?, now),
+            _ => Err(Error::Schema("보존 ZIP 조회에 필요한 필드가 다릅니다.")),
+        }
+    }
+
     fn mcp(&mut self, id: Value, method: &str, params: &Value, now: i64) -> Value
     {
         if !params.is_object() || params.get("_meta").is_some_and(|value| !value.is_object())
@@ -518,7 +590,7 @@ impl Session
                 }
                 let mut names: Vec<_> = SUPPORTED.iter().chain(FILE_METHODS).map(|(name, _)| *name)
                     .chain(["capabilities.get", "job.cancel", "job.status"])
-                    .chain(CATALOG_METHODS.iter().chain(PCB_SELECTION_METHODS).copied()).collect();
+                    .chain(CATALOG_METHODS.iter().chain(PCB_SELECTION_METHODS).chain(ARCHIVE_METHODS).copied()).collect();
                 names.sort_unstable();
                 json!({"tools": names.into_iter().map(tool).collect::<Vec<_>>()})
             }
@@ -530,7 +602,8 @@ impl Session
                 };
                 if !keys_allowed(params, &["name", "arguments", "_meta"])
                     || (!matches!(name, "capabilities.get" | "job.status") && !is_mutation(name)
-                        && !CATALOG_METHODS.contains(&name) && !PCB_SELECTION_METHODS.contains(&name))
+                        && !CATALOG_METHODS.contains(&name) && !PCB_SELECTION_METHODS.contains(&name)
+                        && !ARCHIVE_METHODS.contains(&name))
                 {
                     return fault(id, -32602, "Unknown tool", None);
                 }
@@ -568,7 +641,7 @@ fn tool(name: &str) -> Value
 
 fn is_mutation(name: &str) -> bool
 {
-    name == "job.cancel" || is_file_job(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
+    name == "job.cancel" || name == ARCHIVE_BUILD || is_file_job(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }
 
 fn is_file_job(name: &str) -> bool
@@ -586,10 +659,25 @@ fn mutation_identity(params: &Value) -> crate::Result<(&str, Uuid)>
     {
         return Err(Error::Version("지원하지 않는 공개 API 버전입니다."));
     }
-    let key = params["request_key"].as_str()
+    Ok((request_key(&params["request_key"])?, identity(&params["request_key_epoch"])?))
+}
+
+fn request_key(value: &Value) -> crate::Result<&str>
+{
+    value.as_str()
         .filter(|key| (1..=128).contains(&key.chars().count()) && key.chars().all(|c| c >= ' '))
-        .ok_or(Error::Schema("요청 키는 1~128자여야 합니다."))?;
-    Ok((key, identity(&params["request_key_epoch"])?))
+        .ok_or(Error::Schema("요청 키는 1~128자여야 합니다."))
+}
+
+fn archive_digest(value: &Value) -> crate::Result<&str>
+{
+    value.as_str().filter(|digest| valid_digest(digest))
+        .ok_or(Error::Schema("보존 ZIP의 SHA-256에 소문자 16진 문자열이 필요합니다."))
+}
+
+fn archive_include_sources(data: &Value) -> crate::Result<bool>
+{
+    data["include_sources"].as_bool().ok_or(Error::Schema("보존 ZIP에 등록 원문의 포함 여부를 지정하십시오."))
 }
 
 fn keys_allowed(value: &Value, keys: &[&str]) -> bool

@@ -1,8 +1,10 @@
 //! @brief 공개 프로젝트 보존 ZIP의 봉인 파일과 개정·이력·스냅샷 연결을 읽는다.
 
 mod export;
+mod publication;
 
 pub use export::{build_project_archive, preview_project_archive};
+pub(crate) use publication::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ArchiveBuildRequest, Publication};
 
 use crate::canonical::sha256;
 use crate::history::{Edit, EditTarget, History};
@@ -809,7 +811,7 @@ fn member_bytes(archive: &mut Archive, name: &str, limit: u64) -> Result<Vec<u8>
     Ok(raw)
 }
 
-fn valid_digest(value: &str) -> bool
+pub(crate) fn valid_digest(value: &str) -> bool
 {
     value.len() == 64 && value.bytes().all(|ch| ch.is_ascii_digit() || matches!(ch, b'a'..=b'f'))
 }
