@@ -54,6 +54,7 @@ enum Region
     Pec { start_mm: [f64; 3], stop_mm: [f64; 3] },
     PecPolygon { vertices_mm: Vec<[f64; 2]>, z_mm: f64 },
     PecPolygonSet { polygons_mm: Vec<Vec<[f64; 2]>>, z_mm: f64 },
+    ConductingSheet { polygons_mm: Vec<Vec<[f64; 2]>>, z_mm: f64, conductivity_s_m: f64, thickness_m: f64 },
     Dielectric { start_mm: [f64; 3], stop_mm: [f64; 3], epsilon_r: f64, conductivity_s_m: f64 },
 }
 
@@ -488,6 +489,15 @@ impl NativeCase
                     self.check_polygons(polygons_mm, *z_mm)?;
                     continue;
                 }
+                Region::ConductingSheet { polygons_mm, z_mm, conductivity_s_m, thickness_m } =>
+                {
+                    if !(1e3..=1e9).contains(conductivity_s_m) || !(0. < *thickness_m && *thickness_m <= 0.0002)
+                    {
+                        return Err(Error::MaterialRange("동박 시트는 전도도 1000~1000000000 S/m와 0.2 mm 이하의 양수 두께가 필요합니다."));
+                    }
+                    self.check_polygons(polygons_mm, *z_mm)?;
+                    continue;
+                }
                 Region::Dielectric { start_mm, stop_mm, epsilon_r, conductivity_s_m } =>
                 {
                     if !epsilon_r.is_finite() || *epsilon_r <= 0.0
@@ -530,7 +540,7 @@ impl NativeCase
         Ok(())
     }
 
-    /** @brief 다각형 조각들이 같은 격자 평면의 단일 PEC 속성을 나타내는지 확인한다. */
+    /** @brief 다각형 조각들이 같은 격자 평면의 단일 평면 도체를 나타내는지 확인한다. */
     fn check_polygons(&self, polygons: &[Vec<[f64; 2]>], z_mm: f64) -> Result<()>
     {
         if polygons.iter().map(Vec::len).sum::<usize>() > contour::MAX_POLYGON_SET_VERTICES
@@ -582,6 +592,12 @@ impl NativeCase
                 Region::PecPolygonSet { polygons_mm, z_mm } =>
                 {
                     xml_metal_polygons(&mut xml, index, polygons_mm, *z_mm);
+                }
+                Region::ConductingSheet { polygons_mm, z_mm, conductivity_s_m, thickness_m } =>
+                {
+                    let _ = write!(xml, "<ConductingSheet Name=\"sheet_{index}\" Conductivity=\"{conductivity_s_m}\" Thickness=\"{thickness_m}\">");
+                    xml_polygon_primitives(&mut xml, polygons_mm, *z_mm);
+                    xml.push_str("</ConductingSheet>\n");
                 }
                 Region::Dielectric { start_mm, stop_mm, epsilon_r, conductivity_s_m } =>
                 {
@@ -641,7 +657,14 @@ fn xml_box([x1, y1, z1]: [f64; 3], [x2, y2, z2]: [f64; 3], priority: u8) -> Stri
 
 fn xml_metal_polygons(xml: &mut String, index: usize, polygons: &[Vec<[f64; 2]>], z_mm: f64)
 {
-    let _ = write!(xml, "<Metal Name=\"pec_{index}\"><Primitives>");
+    let _ = write!(xml, "<Metal Name=\"pec_{index}\">");
+    xml_polygon_primitives(xml, polygons, z_mm);
+    xml.push_str("</Metal>\n");
+}
+
+fn xml_polygon_primitives(xml: &mut String, polygons: &[Vec<[f64; 2]>], z_mm: f64)
+{
+    xml.push_str("<Primitives>");
     for polygon in polygons
     {
         let _ = write!(xml, "<Polygon Priority=\"5\" NormDir=\"2\" Elevation=\"{z_mm}\">");
@@ -651,7 +674,7 @@ fn xml_metal_polygons(xml: &mut String, index: usize, polygons: &[Vec<[f64; 2]>]
         }
         xml.push_str("</Polygon>");
     }
-    xml.push_str("</Primitives></Metal>\n");
+    xml.push_str("</Primitives>");
 }
 
 fn run_column(executable: &Path, directory: &Path, case: &NativeCase, control: &RunControl<'_>) -> Result<Value>

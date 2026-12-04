@@ -99,13 +99,31 @@ impl Contour
     /// @brief 평면 외곽의 실제 접촉이나 포함을 검사한다.
     pub(super) fn touches(&self, other: &Self) -> bool
     {
-        if (0..2).any(|axis| self.bounds[1][axis] < other.bounds[0][axis] - TOLERANCE_MM
-            || other.bounds[1][axis] < self.bounds[0][axis] - TOLERANCE_MM)
+        if self.bounds_separated(other, TOLERANCE_MM)
         {
             return false;
         }
         self.contains(other.vertices[0]) || other.contains(self.vertices[0])
             || edges(&self.vertices).any(|(a, b)| edges(&other.vertices).any(|(c, d)| intersects(a, b, c, d)))
+    }
+
+    /// @brief 서로 다른 시트의 윤곽이 허용 거리 이내에서 포함·교차·접근하는지 검사한다.
+    pub(super) fn within_gap(&self, other: &Self, gap: f64) -> bool
+    {
+        if self.bounds_separated(other, gap)
+        {
+            return false;
+        }
+        self.touches(other) || edges(&self.vertices).any(|(a, b)| edges(&other.vertices).any(|(c, d)| {
+            [(a, c, d), (b, c, d), (c, a, b), (d, a, b)].into_iter()
+                .any(|(point, start, stop)| segment_distance_squared(point, start, stop) <= gap * gap)
+        }))
+    }
+
+    fn bounds_separated(&self, other: &Self, gap: f64) -> bool
+    {
+        (0..2).any(|axis| self.bounds[1][axis] < other.bounds[0][axis] - gap
+            || other.bounds[1][axis] < self.bounds[0][axis] - gap)
     }
 
     /// @brief 고정 Yee 격자에서 외곽을 벗어나지 않고 덮이는 전기장 변을 찾는다.
@@ -151,6 +169,14 @@ fn twice_area(points: &[Point]) -> f64
 fn distance(a: Point, b: Point) -> f64
 {
     (b[0] - a[0]).hypot(b[1] - a[1])
+}
+
+fn segment_distance_squared(point: Point, start: Point, stop: Point) -> f64
+{
+    let [dx, dy] = [stop[0] - start[0], stop[1] - start[1]];
+    let [px, py] = [point[0] - start[0], point[1] - start[1]];
+    let fraction = ((px * dx + py * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
+    (px - fraction * dx).powi(2) + (py - fraction * dy).powi(2)
 }
 
 fn cross(a: Point, b: Point, c: Point) -> f64

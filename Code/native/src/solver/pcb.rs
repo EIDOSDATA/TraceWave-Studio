@@ -1,4 +1,4 @@
-//! @brief 저장 PCB의 적층·평면 PEC 도체와 두 수직 급전을 CSXCAD 입력으로 투영한다.
+//! @brief 저장 PCB의 적층·평면 도체와 두 수직 급전을 CSXCAD 입력으로 투영한다.
 
 use super::{NativeCase, Port, Region};
 use super::contour::{Contour, MAX_VERTICES, TOLERANCE_MM, closed_ring, open_arc, perforated_region, rectangle, rounded};
@@ -41,6 +41,15 @@ struct Electrode
     contours: Vec<Contour>,
     z_mm: f64,
     net: Uuid,
+    sheet: Option<SheetMaterial>,
+}
+
+#[derive(PartialEq)]
+struct SheetMaterial
+{
+    id: Uuid,
+    conductivity_s_m: f64,
+    thickness_m: f64,
 }
 
 struct Dielectric
@@ -69,14 +78,20 @@ impl Electrode
     {
         near(self.z_mm, other.z_mm) && self.contours.iter().any(|contour| other.contours.iter().any(|other| contour.touches(other)))
     }
+
+    fn sheet_conflict(&self, other: &Self, clearance: f64) -> bool
+    {
+        (self.z_mm - other.z_mm).abs() <= 1e-8 && (self.net != other.net || self.sheet != other.sheet)
+            && self.contours.iter().any(|contour| other.contours.iter().any(|other| contour.within_gap(other, clearance)))
+    }
 }
 
 pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Value)>
 {
     let settings: Settings = serde_json::from_value(input)?;
-    if settings.schema != SETTINGS_SCHEMA || settings.conductor_model != "pec"
+    if settings.schema != SETTINGS_SCHEMA || !matches!(settings.conductor_model.as_str(), "pec" | "conducting_sheet")
     {
-        return Err(Error::Unsupported("저장 PCB의 네이티브 입력에는 명시한 PEC 도체 모델이 필요합니다."));
+        return Err(Error::Unsupported("저장 PCB의 네이티브 입력에는 PEC 또는 유한 전도도 시트 모델이 필요합니다."));
     }
     if !(0.001..=0.25).contains(&settings.curve_tolerance_mm)
     {
@@ -128,6 +143,7 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         return Err(Error::Geometry("이웃한 유전체 층이 적층 순서대로 접해야 합니다."));
     }
     let mut properties = Vec::new();
+    let mut sheet_points = 0;
     let mut electrodes: BTreeMap<Uuid, Electrode> = BTreeMap::new();
     let mut mapping = Vec::new();
     let mut omitted = Vec::new();
@@ -164,29 +180,24 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         {
             return Err(Error::Unsupported("저장 PCB의 기판 좌표계에 해석할 평면 도체를 지정하십시오."));
         }
-        let z = if geometry["layer_id"] == lower["id"]
+        let (layer, z) = if geometry["layer_id"] == lower["id"]
         {
-            low
+            (lower, low)
         }
         else if geometry["layer_id"] == upper["id"]
         {
-            high
+            (upper, high)
         }
         else
         {
             return Err(Error::Geometry("도체에 외측 적층을 지정해야 합니다."));
         };
-        let (contours, property) = metal_region(document, geometry, &mesh_mm, settings.curve_tolerance_mm, size, z)?;
+        let (contours, mut property) = metal_region(document, geometry, &mesh_mm, settings.curve_tolerance_mm, size, z)?;
         let net = uuid(&geometry["net_id"])?;
-        let electrode = Electrode {contours, z_mm: snap_axis(&mesh_mm[2], z)?, net};
-        if electrodes.values().any(|other| net != other.net && electrode.overlaps(other))
+        let mut electrode = Electrode {contours, z_mm: snap_axis(&mesh_mm[2], z)?, net, sheet:None};
+        if settings.conductor_model == "pec" && electrodes.values().any(|other| net != other.net && electrode.overlaps(other))
         {
             return Err(Error::Geometry("격자에 투영한 도체에서 서로 다른 네트가 접촉합니다."));
-        }
-        if !items(&document["nets"])?.iter().any(|row| row["id"] == json!(net))
-            || electrodes.insert(geometry_id, electrode).is_some()
-        {
-            return Err(Error::Geometry("도체의 ID와 네트 참조가 유효해야 합니다."));
         }
         let mut source = json!({"property_index":properties.len(),"geometry_id":geometry_id,"layer_id":geometry["layer_id"]});
         if let Region::PecPolygon {vertices_mm, ..} = &property
@@ -212,6 +223,25 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
                 source["hole_count"] = json!(holes.len());
             }
         }
+        if settings.conductor_model == "conducting_sheet"
+        {
+            sheet_points += electrode.contours.iter().map(|contour| contour.vertices.len()).sum::<usize>();
+            if sheet_points > super::contour::MAX_POLYGON_SET_VERTICES
+            {
+                return Err(Error::Resource("시트 접촉 검사의 전체 다각형 꼭짓점 수가 상한을 초과했습니다."));
+            }
+            property = conducting_sheet(document, geometry, layer, band, &mut electrode, &mut source)?;
+            let clearance = 2. * settings.curve_tolerance_mm + 1e-7;
+            if electrodes.values().any(|other| electrode.sheet_conflict(other, clearance))
+            {
+                return Err(Error::Connectivity("서로 다른 네트 또는 재료의 동박 시트가 접촉하거나 곡선 근사 오차 이내입니다."));
+            }
+        }
+        if !items(&document["nets"])?.iter().any(|row| row["id"] == json!(net))
+            || electrodes.insert(geometry_id, electrode).is_some()
+        {
+            return Err(Error::Geometry("도체의 ID와 네트 참조가 유효해야 합니다."));
+        }
         mapping.push(source);
         properties.push(property);
     }
@@ -235,7 +265,7 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
     {
         return Err(Error::Geometry("두 포트의 급전 위치가 겹쳤습니다."));
     }
-    let mut mapping = json!({"schema":"tracewave.openems-pcb-projection/0.1","conductor_model":"pec",
+    let mut mapping = json!({"schema":"tracewave.openems-pcb-projection/0.1","conductor_model":settings.conductor_model,
         "property_sources":mapping,"ports":[port_source(first),port_source(second)],"omitted_geometry_ids":omitted});
     if let Some(report) = mesh_report
     {
@@ -262,11 +292,39 @@ fn layer_bounds(document: &Value, layer: &Value) -> Result<[f64; 2]>
 
 fn substrate(document: &Value, layer: &Value, band: [f64; 2]) -> Result<Substrate>
 {
-    let material_id = uuid(&layer["material_id"]).map_err(|_| Error::MaterialUnknown("저장 적층에 유전체 재료를 지정하십시오."))?;
-    let material = items(&document["materials"])?.iter().find(|row| row["id"] == json!(material_id))
-        .ok_or(Error::MaterialUnknown("적층에 연결된 유전체 재료가 필요합니다."))?;
+    let (material_id, material) = assigned_material(document, &layer["material_id"])?;
     Ok(Substrate {layer_id:uuid(&layer["id"])?, material_id, bounds_mm:layer_bounds(document, layer)?,
         dielectric:dielectric_model(document, material, band)?})
+}
+
+fn assigned_material<'a>(document: &'a Value, reference: &Value) -> Result<(Uuid, &'a Value)>
+{
+    let id = uuid(reference).map_err(|_| Error::MaterialUnknown("해석에 사용할 저장 재료를 지정하십시오."))?;
+    let row = items(&document["materials"])?.iter().find(|row| row["id"] == json!(id))
+        .ok_or(Error::MaterialUnknown("프로젝트 원본에 지정한 해석 재료가 필요합니다."))?;
+    Ok((id, row))
+}
+
+/// @brief 도체의 재료 우선순위와 저장 층 두께를 유한 전도 시트에 고정한다.
+fn conducting_sheet(document: &Value, geometry: &Value, layer: &Value, band: [f64; 2],
+    electrode: &mut Electrode, source: &mut Value) -> Result<Region>
+{
+    let local = !geometry["material_ref"].is_null();
+    let reference = if local {&geometry["material_ref"]} else {&layer["material_id"]};
+    let (material_id, material) = assigned_material(document, reference)?;
+    if material["model"] != "isotropic_constant"
+    {
+        return Err(Error::Unsupported("유한 전도도 시트에는 독립 전도도가 있는 등방성 상수 도체 재료가 필요합니다."));
+    }
+    check_material_band(document, material, band)?;
+    let conductivity_s_m = material_value(document, &material["conductivity"], "conductivity")?;
+    let thickness_m = length(document, &layer["thickness"])? * 0.001;
+    let polygons_mm = electrode.contours.iter().map(|contour| contour.vertices.clone()).collect();
+    electrode.sheet = Some(SheetMaterial {id:material_id, conductivity_s_m, thickness_m});
+    let assignment = if local {"geometry_material_ref"} else {"layer_material_id"};
+    source["conducting_sheet"] = json!({"material_id":material_id,"assignment":assignment,"conductivity_s_per_m":conductivity_s_m,
+        "thickness_m":thickness_m,"sheet_z_mm":electrode.z_mm});
+    Ok(Region::ConductingSheet {polygons_mm, z_mm:electrode.z_mm, conductivity_s_m, thickness_m})
 }
 
 /// @brief 해석 대역 중앙의 등가 상수 전도도를 저장 손실 모델에서 계산한다.
@@ -279,14 +337,7 @@ fn dielectric_model(document: &Value, material: &Value, band: [f64; 2]) -> Resul
         Some("isotropic_constant_total_tan_delta") => false,
         _ => return Err(Error::Unsupported("저장 적층의 등방성 상수 유전체 손실 모델이 필요합니다.")),
     };
-    let lower = quantity(document, &material["validity_hz"]["min"], "frequency")
-        .map_err(|_| Error::MaterialRange("유전체 재료의 유효 주파수 하한이 필요합니다."))?;
-    let upper = quantity(document, &material["validity_hz"]["max"], "frequency")
-        .map_err(|_| Error::MaterialRange("유전체 재료의 유효 주파수 상한이 필요합니다."))?;
-    if lower <= 0. || lower > band[0] || upper < band[1] || lower >= upper
-    {
-        return Err(Error::MaterialRange("유전체 재료의 유효 대역이 모든 해석 주파수를 포함해야 합니다."));
-    }
+    check_material_band(document, material, band)?;
     let epsilon_r = material_value(document, &material["epsilon_r"], "dimensionless")?;
     let tan_delta = material_value(document, &material["tan_delta"], "dimensionless")?;
     let separate = independent.then(|| material_value(document, &material["conductivity"], "conductivity")).transpose()?;
@@ -319,12 +370,26 @@ fn dielectric_model(document: &Value, material: &Value, band: [f64; 2]) -> Resul
     Ok(Dielectric {epsilon_r, kappa_s_m, loss})
 }
 
+fn check_material_band(document: &Value, material: &Value, band: [f64; 2]) -> Result<()>
+{
+    let range = &material["validity_hz"];
+    let lower = quantity(document, &range["min"], "frequency")
+        .map_err(|_| Error::MaterialRange("저장 재료의 유효 주파수 하한이 필요합니다."))?;
+    let upper = quantity(document, &range["max"], "frequency")
+        .map_err(|_| Error::MaterialRange("저장 재료의 유효 주파수 상한이 필요합니다."))?;
+    if lower <= 0. || lower > band[0] || upper < band[1] || lower >= upper
+    {
+        return Err(Error::MaterialRange("저장 재료의 유효 대역이 모든 해석 주파수를 포함해야 합니다."));
+    }
+    Ok(())
+}
+
 fn material_value(document: &Value, value: &Value, dimension: &str) -> Result<f64>
 {
     let resolved = value["parameter_id"].as_str().map_or(value, |id| &document["parameters"][id]["quantity"]);
     if resolved["value_si"].is_null()
     {
-        return Err(Error::MaterialUnknown("저장 유전체의 해석에 필요한 물성이 미정입니다."));
+        return Err(Error::MaterialUnknown("저장 재료의 해석에 필요한 물성이 미정입니다."));
     }
     quantity(document, value, dimension)
 }
