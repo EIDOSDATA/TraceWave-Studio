@@ -7,6 +7,7 @@ use crate::{Error, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use uuid::Uuid;
 
 const ENVELOPE_LIMIT: usize = 900 * 1024;
 
@@ -42,18 +43,25 @@ impl PreparedResultExport
 
     fn envelope(self, source: &Value, pin: &Value) -> Result<Value>
     {
-        let response = json!({"profile":"rfad.network-workspace/0.1","source":source,"pin":pin,"file_name":self.file_name,
-            "content_base64":STANDARD.encode(&self.bytes),"sha256":sha256(&self.bytes),"bytes":self.bytes.len(),"sidecar":self.sidecar});
-        if canonical_bytes(&response)?.len() > ENVELOPE_LIMIT
-        {
-            return Err(Error::Resource("결과와 과거 조건의 내보내기 응답이 900 KiB를 초과했습니다."));
-        }
-        Ok(response)
+        export_response(&self.file_name,&self.bytes,self.sidecar,Some((source,pin)))
     }
 }
 
 impl Project
 {
+    /// @brief 현재 개정의 원래 복소 자료를 공개 교환 응답으로 읽는다.
+    pub(crate) fn read_network_export(&self, expected: Uuid, dataset_id: Uuid, format: &str) -> Result<Value>
+    {
+        let (dataset,entry) = self.current_network_record(expected,dataset_id)?;
+        let table = NetworkPage::decode(&dataset)?;
+        let source_name = if entry["kind"] == "solver" {"network.json"} else {"network.bin"};
+        let (bytes,file_name,mapping) = self.encode_network_files(&dataset,&table,&entry,format,source_name)?;
+        let sidecar = json!({"schema":"rfad.network-export/0.1","dataset":entry,
+            "descriptor":table.descriptor(&dataset),"provenance":dataset["provenance"],"mapping":mapping,
+            "physical_validation":"not_established","source_unmodified":true});
+        export_response(&file_name,&bytes,sidecar,None)
+    }
+
     /// @brief 불변 자료와 당시 조건을 내보내며 개정과 산출물을 새로 게시하지 않는다.
     pub fn export_pinned_result(&self, source: &Value, pin: &Value, format: &str) -> Result<Value>
     {
@@ -66,48 +74,18 @@ impl Project
         let result = self.pinned_source(source, pin)?;
         let table = NetworkPage::decode(&result.dataset)?;
         let entry = &result.record["entry"];
-        let mut mapping = Value::Null;
-        let (bytes, file_name) = match format
+        let (bytes,file_name,mapping) = if format == "source" && source["kind"] == "solver" && entry["raw"].is_null()
         {
-            "csv" =>
+            if !fits_file(&result.artifact)
             {
-                let (bytes, csv_mapping) = table.export_csv()?;
-                mapping = csv_mapping;
-                (bytes, "network.csv".to_owned())
+                return Err(Error::Resource("이 전송 profile의 내보내기 상한 512 KiB를 초과했습니다."));
             }
-            "touchstone" => (table.export_touchstone()?, format!("network.{}", table.export_touchstone_suffix())),
-            "hdf5" =>
-            {
-                let bytes = if entry["normalized_hdf5"].is_null()
-                {
-                    table.export_hdf5(&result.dataset)?
-                }
-                else
-                {
-                    self.read_network_export_reference(&entry["normalized_hdf5"])?
-                };
-                (bytes, "network.h5".to_owned())
-            }
-            "source" if !entry["raw"].is_null() =>
-            {
-                let bytes = self.read_network_export_reference(&entry["raw"])?;
-                let name = result.dataset["provenance"]["source_file_name"].as_str().filter(|name| {
-                    (1..=128).contains(&name.chars().count()) && !name.contains(['/', '\\', ':', '<', '>', '"', '|', '?', '*'])
-                        && !name.ends_with(['.', ' '])
-                }).unwrap_or("network.bin");
-                (bytes, name.to_owned())
-            }
-            "source" if source["kind"] == "solver" =>
-            {
-                if !fits_file(&result.artifact)
-                {
-                    return Err(Error::Resource("이 전송 profile의 내보내기 상한 512 KiB를 초과했습니다."));
-                }
-                let run = serde_json::from_value(source["artifact_id"].clone())?;
-                (self.read_solver_output(run, &result.artifact)?, "network.json".to_owned())
-            }
-            "source" => return Err(Error::Conflict("파생 결과에는 가져온 원문 파일이 없습니다. 정규 CSV 또는 HDF5를 선택하세요.")),
-            _ => return Err(Error::Unsupported("지원하지 않는 결과 내보내기 형식입니다.")),
+            let run = serde_json::from_value(source["artifact_id"].clone())?;
+            (self.read_solver_output(run, &result.artifact)?, "network.json".to_owned(),Value::Null)
+        }
+        else
+        {
+            self.encode_network_files(&result.dataset,&table,entry,format,"network.bin")?
         };
         let sidecar = json!({"schema":"rfad.network-export/0.1","export_context_schema":"rfad.result-export-context/0.1",
             "source":source,"pin":pin,"dataset":entry,"dataset_artifact":result.artifact,
@@ -118,6 +96,45 @@ impl Project
         let workspace = self.root.parent().filter(|parent| parent.file_name().and_then(|part| part.to_str())
             .is_some_and(|part| part.eq_ignore_ascii_case("projects"))).and_then(Path::parent).unwrap_or(&self.root).to_owned();
         Ok(PreparedResultExport {file_name, bytes, sidecar, workspace})
+    }
+
+    /// @brief 현재 라이브러리와 고정 결과에 같은 교환 형식 및 파일 상한을 적용한다.
+    fn encode_network_files(&self, dataset: &Value, table: &NetworkPage, entry: &Value, format: &str, source_name: &str)
+        -> Result<(Vec<u8>,String,Value)>
+    {
+        let response = match format
+        {
+            "csv" =>
+            {
+                let (bytes,mapping) = table.export_csv()?;
+                (bytes,"network.csv".to_owned(),mapping)
+            }
+            "touchstone" => (table.export_touchstone()?,format!("network.{}",table.export_touchstone_suffix()),Value::Null),
+            "hdf5" =>
+            {
+                let bytes = if entry["normalized_hdf5"].is_null()
+                {
+                    table.export_hdf5(dataset)?
+                }
+                else
+                {
+                    self.read_network_export_reference(&entry["normalized_hdf5"])?
+                };
+                (bytes,"network.h5".to_owned(),Value::Null)
+            }
+            "source" if !entry["raw"].is_null() =>
+            {
+                let bytes = self.read_network_export_reference(&entry["raw"])?;
+                let name = dataset["provenance"]["source_file_name"].as_str().filter(|name| {
+                    (1..=128).contains(&name.chars().count()) && !name.contains(['/', '\\', ':', '<', '>', '"', '|', '?', '*'])
+                        && !name.ends_with(['.', ' '])
+                }).unwrap_or(source_name);
+                (bytes,name.to_owned(),Value::Null)
+            }
+            "source" => return Err(Error::Conflict("파생 결과에는 가져온 원문 파일이 없습니다. 정규 CSV 또는 HDF5를 선택하세요.")),
+            _ => return Err(Error::Unsupported("지원하지 않는 결과 내보내기 형식입니다.")),
+        };
+        Ok(response)
     }
 
     fn read_network_export_reference(&self, reference: &Value) -> Result<Vec<u8>>
@@ -134,6 +151,22 @@ impl Project
             error => error,
         })
     }
+}
+
+fn export_response(file_name: &str, bytes: &[u8], sidecar: Value, identity: Option<(&Value,&Value)>) -> Result<Value>
+{
+    let mut response = json!({"profile":"rfad.network-workspace/0.1","file_name":file_name,
+        "content_base64":STANDARD.encode(bytes),"sha256":sha256(bytes),"bytes":bytes.len(),"sidecar":sidecar});
+    if let Some((source,pin)) = identity
+    {
+        response["source"] = source.clone();
+        response["pin"] = pin.clone();
+    }
+    if canonical_bytes(&response)?.len() > ENVELOPE_LIMIT
+    {
+        return Err(Error::Resource("결과와 과거 조건의 내보내기 응답이 900 KiB를 초과했습니다."));
+    }
+    Ok(response)
 }
 
 pub(super) fn available_formats(result: &ResultSource, table: &NetworkPage) -> Vec<&'static str>

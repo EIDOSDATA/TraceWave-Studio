@@ -53,7 +53,7 @@ const ARCHIVE_METHODS: &[&str] = &[
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
 const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network.preview", "network.get", "network.diagnostics",
-    "network.assessment", "network.assessment.points"];
+    "network.assessment", "network.assessment.points", "network.export"];
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
@@ -962,6 +962,9 @@ impl Session
                 self.project().network_quantity(data),
             "network.get" if fields(data, &["expected_revision","dataset_id","offset","limit","row","column"]) =>
                 self.project().read_network_dataset(identity(&data["expected_revision"])?, identity(&data["dataset_id"])?, data),
+            "network.export" if fields(data, &["expected_revision","dataset_id","format"]) =>
+                self.project().read_network_export(identity(&data["expected_revision"])?,identity(&data["dataset_id"])?,
+                    data["format"].as_str().ok_or(Error::Unsupported("지원하지 않는 결과 내보내기 형식입니다."))?),
             "network.diagnostics" if fields(data, &["expected_revision","dataset_id","offset","limit"]) =>
                 self.project().read_network_diagnostics(identity(&data["expected_revision"])?, identity(&data["dataset_id"])?, data),
             "network.assessment" if fields(data, &["expected_revision","assessment_id"]) =>

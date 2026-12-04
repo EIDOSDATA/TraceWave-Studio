@@ -547,6 +547,20 @@ impl Project
         Ok(source)
     }
 
+    /// @brief 현재 개정의 라이브러리 원문과 해시 참조를 확인한다.
+    pub(super) fn current_network_record(&self, expected: Uuid, identity: Uuid) -> Result<(Value,Value)>
+    {
+        if expected != self.head()
+        {
+            return Err(Error::Conflict("현재 설계 개정이 바뀌었습니다. 자료를 다시 조회하십시오."));
+        }
+        let document = self.read_revision(expected)?;
+        let library = library(&document).map_err(problem_error)?;
+        let entry = library["datasets"].as_array().into_iter().flatten().find(|row| row["id"] == json!(identity))
+            .ok_or(Error::Conflict("현재 개정에 선택한 네트워크 자료가 없습니다."))?;
+        Ok((self.read_network_source(entry)?,entry.clone()))
+    }
+
     fn prepare_network_edit(&self, mut document: Value, input: &Value, base: &Value) -> Result<Candidate<PreparedNetwork>>
     {
         let input_hash = canonical_hash(&document)?;
