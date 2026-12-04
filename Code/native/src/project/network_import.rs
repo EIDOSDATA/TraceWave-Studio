@@ -5,6 +5,7 @@ mod text;
 mod csv;
 mod hdf5;
 mod hdf5_links;
+mod assessment;
 
 use super::*;
 use crate::project::network_page::NetworkPage;
@@ -61,10 +62,17 @@ impl Problem
     }
 }
 
-struct PreparedImport
+struct PreparedNetwork
 {
     preview: Value,
     document: Value,
+    files: BTreeMap<String, Vec<u8>>,
+}
+
+struct NetworkCandidate
+{
+    library: Value,
+    output: Value,
     files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -300,7 +308,7 @@ impl Project
         else
         {
             file.check_import_files(format)?;
-            self.commit_network_import(PendingEdit {request_key,request_hash,command_id:command,revision_id:Uuid::new_v4(),
+            self.commit_network_edit(PendingEdit {request_key,request_hash,command_id:command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:None}, &input)?
         };
         Ok(json!({"kind":"network","dataset_id":self.network_record_for_receipt(request_key)?,
@@ -310,9 +318,19 @@ impl Project
     /// @brief 현재 개정에서 외부 복소 표의 원문과 조건을 읽기 전용으로 검토한다.
     pub fn preview_network_import(&self, input: &Value) -> Result<Value>
     {
-        let document = self.network_import_document(input)?;
+        if input["operation"] != "import"
+        {
+            return Err(Error::Unsupported("지원하지 않는 가져오기 작업입니다."));
+        }
+        self.preview_network_edit(input)
+    }
+
+    /// @brief 공개 네트워크 작업을 원본에 게시하기 전에 검토한다.
+    pub fn preview_network_edit(&self, input: &Value) -> Result<Value>
+    {
+        let document = self.network_edit_document(input)?;
         let base = json!({"profile":IMPORT_PROFILE,"project_id":self.id(),"revision_id":self.head()});
-        match self.prepare_network_import(document, &input["parameters"], &base)?
+        match self.prepare_network_edit(document, input, &base)?
         {
             Ok(prepared) => Ok(prepared.preview),
             Err(error) =>
@@ -329,13 +347,14 @@ impl Project
         }
     }
 
-    fn network_import_document(&self, input: &Value) -> Result<Value>
+    fn network_edit_document(&self, input: &Value) -> Result<Value>
     {
-        if input["operation"] != "import"
+        match input["operation"].as_str()
         {
-            return Err(Error::Unsupported("지원하지 않는 네트워크 작업입니다."));
+            Some("import") => validate_import_parameters(&input["parameters"])?,
+            Some("evaluate") => assessment::validate_parameters(&input["parameters"])?,
+            _ => return Err(Error::Unsupported("지원하지 않는 네트워크 작업입니다.")),
         }
-        validate_import_parameters(&input["parameters"])?;
         let revision: Uuid = serde_json::from_value(input["expected_revision"].clone())?;
         if revision != self.head()
         {
@@ -345,16 +364,16 @@ impl Project
     }
 
     /// @brief 같은 검토의 원문과 정규 자료를 봉인한 뒤 한 편집 개정과 영수증을 게시한다.
-    pub(super) fn commit_network_import(&mut self, mut edit: PendingEdit, input: &Value) -> Result<MoveReceipt>
+    pub(super) fn commit_network_edit(&mut self, mut edit: PendingEdit, input: &Value) -> Result<MoveReceipt>
     {
         let expected = serde_json::from_value(input["expected_revision"].clone())?;
         if let Some(receipt) = self.replay_or_check(edit.request_key, edit.command_id, expected, &edit.request_hash)?
         {
             return Ok(receipt);
         }
-        let document = self.network_import_document(input)?;
+        let document = self.network_edit_document(input)?;
         let base = json!({"profile":IMPORT_PROFILE,"project_id":self.id(),"revision_id":expected});
-        let prepared = self.prepare_network_import(document, &input["parameters"], &base)?
+        let prepared = self.prepare_network_edit(document, input, &base)?
             .map_err(|_| Error::Conflict("자료 후보의 차단 원인을 해결한 뒤 다시 검토하십시오."))?;
         if prepared.preview["review_hash"] != input["review_hash"]
         {
@@ -366,8 +385,16 @@ impl Project
         edit.changed_ids.sort_unstable();
         let scopes = ["revision","network","metrics","assessment","exports"].into_iter().map(str::to_owned).collect::<Vec<_>>();
         edit.invalidation_set = Some(scopes.clone());
-        edit.native_command = Some(NativeCommand::NetworkImport {record_id:serde_json::from_value(prepared.preview["record_id"].clone())?,
-            engine:prepared.preview["engine"].clone()});
+        let record_id = serde_json::from_value(prepared.preview["record_id"].clone())?;
+        let engine = prepared.preview["engine"].clone();
+        edit.native_command = Some(if input["operation"] == "evaluate"
+        {
+            NativeCommand::NetworkAssessment {record_id,engine}
+        }
+        else
+        {
+            NativeCommand::NetworkImport {record_id,engine}
+        });
         let mut history = self.edit_history().clone();
         history.record(Edit {before:expected,after:edit.revision_id,command_id:Some(edit.command_id),target:EditTarget::Archive {
             changed_ids:edit.changed_ids.clone(),undo_invalidation:scopes.clone(),redo_invalidation:scopes,
@@ -389,8 +416,8 @@ impl Project
     {
         match self.state.receipts.get(&request).and_then(|receipt| receipt.native_command.as_ref())
         {
-            Some(NativeCommand::NetworkImport {record_id, ..}) => Ok(*record_id),
-            _ => Err(Error::Integrity("원래 가져오기 자료가 적용 영수증에 없습니다.")),
+            Some(NativeCommand::NetworkImport {record_id, ..} | NativeCommand::NetworkAssessment {record_id, ..}) => Ok(*record_id),
+            _ => Err(Error::Integrity("원래 네트워크 기록이 적용 영수증에 없습니다.")),
         }
     }
 
@@ -449,10 +476,20 @@ impl Project
         })
     }
 
-    fn prepare_network_import(&self, mut document: Value, parameters: &Value, base: &Value) -> Result<Candidate<PreparedImport>>
+    fn prepare_network_edit(&self, mut document: Value, input: &Value, base: &Value) -> Result<Candidate<PreparedNetwork>>
     {
         let input_hash = canonical_hash(&document)?;
-        let NetworkImportFiles {dataset,table,entry,library,engine,files} = match self.prepare_network_files(&document, parameters, &input_hash)?
+        let parameters = &input["parameters"];
+        let operation = &input["operation"];
+        let candidate = if operation == "evaluate"
+        {
+            self.prepare_network_assessment(&document,parameters,&input_hash)?
+        }
+        else
+        {
+            self.network_import_candidate(&document,parameters,&input_hash)?
+        };
+        let NetworkCandidate {library,output,files} = match candidate
         {
             Ok(prepared) => prepared,
             Err(problem) => return Ok(Err(problem)),
@@ -462,18 +499,33 @@ impl Project
         {
             return Ok(Err(Problem::new("E_RESOURCE", "자료 참조를 포함한 프로젝트가 512 KiB를 초과했습니다.", "project")));
         }
-        let review_hash = canonical_hash(&json!({"profile":IMPORT_PROFILE,"base":input_hash,"operation":"import",
-            "parameters":parameters,"replacement":document["extensions"][NETWORK_LIBRARY],"engine":engine}))?;
+        let review_hash = canonical_hash(&json!({"profile":IMPORT_PROFILE,"base":input_hash,"operation":operation,
+            "parameters":parameters,"replacement":document["extensions"][NETWORK_LIBRARY],"engine":output["engine"]}))?;
         let mut preview = base.clone();
-        let output = json!({"operation":"import","record_id":entry["id"],"descriptor":table.descriptor(&dataset),
-            "page":table.page([0,0],0,201)?,"assessment":null,"diagnostics":[],"engine":engine,"can_apply":true,
-            "review_hash":review_hash,"issues":[],"artifact_count":files.len(),"source_preserved":true});
         preview.as_object_mut().expect("검토 응답은 객체여야 합니다.").extend(output.as_object().expect("검토 결과는 객체여야 합니다.").clone());
+        preview["operation"] = operation.clone();
+        preview["review_hash"] = json!(review_hash);
+        preview["can_apply"] = json!(true);
+        preview["issues"] = json!([]);
+        preview["artifact_count"] = json!(files.len());
+        preview["source_preserved"] = json!(true);
         if canonical_bytes(&preview)?.len() > 256 * 1024
         {
             return Ok(Err(Problem::new("E_RESOURCE", "네트워크 결과의 응답 상한을 초과했습니다.", "network")));
         }
-        Ok(Ok(PreparedImport {preview, document, files}))
+        Ok(Ok(PreparedNetwork {preview, document, files}))
+    }
+
+    fn network_import_candidate(&self, document: &Value, parameters: &Value, base_hash: &str) -> Result<Candidate<NetworkCandidate>>
+    {
+        let NetworkImportFiles {dataset,table,entry,library,engine,files} = match self.prepare_network_files(document, parameters, base_hash)?
+        {
+            Ok(prepared) => prepared,
+            Err(problem) => return Ok(Err(problem)),
+        };
+        let output = json!({"record_id":entry["id"],"descriptor":table.descriptor(&dataset),"page":table.page([0,0],0,201)?,
+            "assessment":null,"diagnostics":[],"engine":engine});
+        Ok(Ok(NetworkCandidate {library,output,files}))
     }
 
     fn prepare_network_files(&self, document: &Value, parameters: &Value, base_hash: &str) -> Result<Candidate<NetworkImportFiles>>

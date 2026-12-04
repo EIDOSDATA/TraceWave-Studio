@@ -391,7 +391,7 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
             "project_id":project.id(),"old_revision":before,"new_revision":after,"previous_artifact":revisions[&before],
             "command":forward,"inverse_command":inverse,
         });
-        if let Some(NativeCommand::NetworkImport {engine, ..}) = &record.native_command
+        if let Some(NativeCommand::NetworkImport {engine, ..} | NativeCommand::NetworkAssessment {engine, ..}) = &record.native_command
         {
             command["host_calculation"] = engine.clone();
         }
@@ -436,7 +436,7 @@ fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, recor
         let after = project.read_revision(new)?;
         return crate::project::measurement_archive_commands(&before, &after);
     }
-    if matches!(record.native_command, Some(NativeCommand::NetworkImport { .. }))
+    if matches!(record.native_command, Some(NativeCommand::NetworkImport { .. } | NativeCommand::NetworkAssessment { .. }))
     {
         let new = record.receipt.new_revision;
         let mut before = project.read_revision(edit_parent(parents, new)?)?;

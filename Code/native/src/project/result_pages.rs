@@ -10,6 +10,7 @@ mod export_files;
 mod target_assessment;
 pub use export::PreparedResultExport;
 pub use target_assessment::TargetAssessmentQuery;
+pub(super) use target_assessment::summarize as summarize_target_assessment;
 
 pub(super) struct ResultSource
 {

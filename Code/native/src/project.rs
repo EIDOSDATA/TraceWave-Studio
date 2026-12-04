@@ -85,6 +85,7 @@ pub(crate) enum NativeCommand
     PcbSelection,
     PhysicalSetup { reason: String },
     NetworkImport { record_id: Uuid, engine: Value },
+    NetworkAssessment { record_id: Uuid, engine: Value },
     Measurement { metadata: Value, dataset_id: Value },
 }
 
@@ -138,7 +139,7 @@ pub(crate) enum PublicEdit
     History(Direction),
     PcbSelection { input: Value, preview_hash: String, catalog: crate::Catalog },
     PhysicalSetup { input: Value, cad: crate::physical_setup::StepAdmission },
-    NetworkImport { input: Value },
+    NetworkEdit { input: Value },
     Measurement { input: Value },
 }
 
@@ -738,7 +739,7 @@ impl Project
                     native_command: Some(NativeCommand::PhysicalSetup {reason: update.reason}), public_expires_at: expires,
                 }, history)?
             }
-            PublicEdit::NetworkImport {input} => self.commit_network_import(PendingEdit {
+            PublicEdit::NetworkEdit {input} => self.commit_network_edit(PendingEdit {
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
             }, &input)?,

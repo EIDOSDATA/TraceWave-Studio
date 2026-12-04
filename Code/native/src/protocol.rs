@@ -530,7 +530,7 @@ impl Session
                 {
                     return Err(Error::Integrity("정규 SHA256이 필요합니다."));
                 }
-                PublicEdit::NetworkImport {input:data.clone()}
+                PublicEdit::NetworkEdit {input:data.clone()}
             }
             "pcb.selection.apply" =>
             {
@@ -954,7 +954,7 @@ impl Session
         {
             "solver.latest" if empty(data) => Ok(self.project().solver_latest()),
             "network.preview" if fields(data, &["expected_revision","operation","parameters"]) =>
-                self.project().preview_network_import(data),
+                self.project().preview_network_edit(data),
             "network.diagnostics" if fields(data, &["expected_revision","dataset_id","offset","limit"]) =>
                 self.project().read_network_diagnostics(identity(&data["expected_revision"])?, identity(&data["dataset_id"])?, data),
             "network.assessment" if fields(data, &["expected_revision","assessment_id"]) =>

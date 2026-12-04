@@ -58,6 +58,7 @@ impl Project
         }
         let target = &report["evidence"]["target_original"];
         if target["id"] != entry["target_id"] || target["revision_id"] != entry["target_revision_id"]
+            || report["evidence"]["project_revision"] != entry["created_revision"]
             || report["target_hash"] != canonical_hash(target)?
         {
             return Err(Error::Integrity("봉인된 평가의 당시 목표와 고정 해시가 다릅니다."));
@@ -110,24 +111,24 @@ fn entry<'a>(entries: impl Iterator<Item = &'a Value>, id: Uuid) -> Result<&'a V
     Ok(entry)
 }
 
-fn summarize(report: &mut Value) -> Result<()>
+pub(in crate::project) fn summarize(report: &mut Value) -> Result<()>
 {
     let mut bounds: Option<[f64; 2]> = None;
     let criteria = report["criteria"].as_array_mut().ok_or(Error::Integrity("봉인한 평가의 기준 목록이 없습니다."))?;
     for criterion in criteria
     {
-        let points = criterion["points"].take();
+        let criterion = criterion.as_object_mut().ok_or(Error::Integrity("봉인한 평가 기준의 구조가 다릅니다."))?;
+        let points = criterion.remove("points").ok_or(Error::Integrity("봉인한 평가의 실제 표본 목록이 없습니다."))?;
         let points = points.as_array().ok_or(Error::Integrity("봉인한 평가의 실제 표본 목록이 없습니다."))?;
         for point in points
         {
             let hz = point["frequency_hz"].as_f64().ok_or(Error::Integrity("봉인한 평가의 주파수가 다릅니다."))?;
             bounds = Some(bounds.map_or([hz,hz],|[low,high]| [low.min(hz),high.max(hz)]));
         }
-        criterion.as_object_mut().ok_or(Error::Integrity("봉인한 평가 기준의 구조가 다릅니다."))?.remove("points");
-        criterion["point_count"] = json!(points.len());
-        criterion["points_preview"] = json!(&points[..points.len().min(POINT_PREVIEW)]);
-        criterion["points_preview_limit"] = json!(POINT_PREVIEW);
-        criterion["all_points_method"] = json!("network.assessment.points");
+        criterion.insert("point_count".to_owned(),json!(points.len()));
+        criterion.insert("points_preview".to_owned(),json!(&points[..points.len().min(POINT_PREVIEW)]));
+        criterion.insert("points_preview_limit".to_owned(),json!(POINT_PREVIEW));
+        criterion.insert("all_points_method".to_owned(),json!("network.assessment.points"));
     }
     let [low, high] = bounds.map_or([None,None],|values| values.map(Some));
     report["frequency_min_hz"] = json!(low);
@@ -137,7 +138,7 @@ fn summarize(report: &mut Value) -> Result<()>
     if length > TARGET_LIMIT
     {
         report["evidence"]["target_original_summary"] = json!({"id":target["id"],"revision_id":target["revision_id"],
-            "name":target["name"],"sha256":report["target_hash"],"bytes":length,"full_original_in":"assessment_artifact"});
+            "name":target["name"],"sha256":canonical_hash(target)?,"bytes":length,"full_original_in":"assessment_artifact"});
         report["evidence"].as_object_mut().ok_or(Error::Integrity("목표 평가의 원문 근거가 다릅니다."))?.remove("target_original");
     }
     Ok(())
