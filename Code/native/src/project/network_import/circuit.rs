@@ -14,6 +14,12 @@ pub(in crate::project) fn circuit_engine() -> Value
         "runtime_checked":true,"available":true,"condition_limit":CONDITION_LIMIT,"residual_limit":RESIDUAL_LIMIT})
 }
 
+/// @brief 후보 외부 회로에도 기존 원문 회로의 무결성과 상한을 적용한다.
+pub(in crate::project) fn validate_sweep_circuit(definition: &Value) -> Result<()>
+{
+    validate_definition(definition).map_err(problem_error)
+}
+
 pub(super) fn validate_parameters(input: &Value) -> Result<()>
 {
     if !has_fields(input, &["name", "definition"])
@@ -99,6 +105,20 @@ impl Project
             datasets.push(entry.take());
         }
         Ok((circuits,datasets))
+    }
+
+    /// @brief 현재 개정의 외부 회로와 복소 자료 식별자를 실제 봉인 원문에 연결한다.
+    pub(in crate::project) fn design_sweep_circuit(&self, document: &Value, dataset: Uuid, circuit: Uuid) -> Result<Value>
+    {
+        let model = library(document).map_err(problem_error)?;
+        let entry = model["datasets"].as_array().into_iter().flatten().find(|row| row["id"] == json!(dataset))
+            .ok_or(Error::Conflict("현재 프로젝트에 선택한 자료가 없습니다."))?;
+        let definition = model["circuits"].as_array().into_iter().flatten().find(|row| row["id"] == json!(circuit))
+            .map(|row| &row["definition"]).ok_or(Error::Conflict("현재 프로젝트에 선택한 회로 정의가 없습니다."))?;
+        validate_sweep_circuit(definition)?;
+        let data = self.read_network_source(entry)?;
+        let descriptor = NetworkPage::decode(&data)?.descriptor(&data);
+        Ok(json!({"dataset":entry["dataset"],"entry":entry,"circuit":definition,"descriptor":descriptor}))
     }
 
     /// @brief 현재 개정을 확인하고 표시 단위 변경과 사용자 원문을 구분한다.

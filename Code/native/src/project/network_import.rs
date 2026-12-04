@@ -28,6 +28,23 @@ const DECLARABLE: &[&str] = &["port_ids","port_names","reference_planes","port_m
 
 pub(super) use solver_projection::is_native_projection;
 pub(super) use circuit::circuit_engine;
+pub(super) use circuit::validate_sweep_circuit;
+
+/// @brief 스윕의 원래 수량을 축의 물리 차원으로 검증한다.
+pub(super) fn sweep_quantity_value(value: &Value, dimension: &str) -> Result<Value>
+{
+    quantity::input(value,Some(dimension)).map_err(problem_error)
+}
+
+/// @brief 스윕의 숫자 표시가 기존 수량과 같은 단위 환산을 사용한다.
+pub(super) fn sweep_value_text(value: &Value) -> Result<String>
+{
+    if value["value_si"].is_null()
+    {
+        return Ok("미정".to_owned());
+    }
+    quantity::display(value,None).map_err(problem_error)
+}
 
 /// @brief 수량 폼과 파일 교환이 같은 유한 10진수 계약을 사용한다.
 pub(super) fn parse_network_number(text: &str) -> Result<f64>

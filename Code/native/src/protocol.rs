@@ -57,7 +57,7 @@ const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
-const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity"];
+const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity", "sweep.preview"];
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
     "measurement.quantity", "measurement.receipt", "measurement.preview", "measurement.compare", "measurement.conditions"];
 const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add", "measurement.apply", "measurement.align"];
@@ -963,6 +963,8 @@ impl Session
                 self.project().network_quantity(data),
             "sweep.context" if empty(data) =>
                 self.project().design_sweep_context(self.openems.is_some()),
+            "sweep.preview" if fields(data, &["expected_revision","specification"]) =>
+                self.project().preview_design_sweep(data),
             "sweep.quantity" if fields(data, &["expected_revision","quantity","display_unit"]) =>
                 self.project().network_quantity(data),
             "network.get" if fields(data, &["expected_revision","dataset_id","offset","limit","row","column"]) =>

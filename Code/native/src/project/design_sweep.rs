@@ -1,5 +1,8 @@
 //! @brief 명시 설계 스윕의 기준 개정과 독립적인 설계 변수·해석 조건을 읽는다.
 
+mod circuit_preview;
+mod preview_input;
+
 use super::network_import::{circuit_engine, quantity::unit_names};
 use super::result_conditions::display_number;
 use super::study::initial_solver_settings;
