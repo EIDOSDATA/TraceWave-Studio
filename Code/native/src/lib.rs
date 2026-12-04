@@ -24,7 +24,7 @@ pub use history::{HistoryRequest, HistoryStatus};
 pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};
 pub use mesh::{CadBody, CadMesh};
 pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, FieldQuery, PinnedResultQuery, PreparedResultExport,
-    Project, RadiationObservable, RadiationPattern, RadiationSample, Revision};
+    Project, RadiationObservable, RadiationPattern, RadiationSample, Revision, SelectedTouchstone};
 pub use protocol::{Session, Transport};
 pub use translate::{MoveReceipt, MoveRequest};
 

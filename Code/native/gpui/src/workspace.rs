@@ -31,6 +31,7 @@ pub struct Workspace
     error: Option<String>,
     result_error: Option<String>,
     pub(crate) results: Option<ResultView>,
+    results_visible: bool,
     pub(crate) orbit: Option<OrbitView>,
     mesh_error: Option<String>,
 }
@@ -109,6 +110,7 @@ impl Workspace
             error: None,
             result_error: None,
             results: None,
+            results_visible: false,
             orbit,
             mesh_error,
         };
@@ -184,8 +186,26 @@ impl Workspace
     {
         let head = self.project.head();
         let drawing = self.project.board_drawing(head)?;
+        let datasets = self.project.network_datasets(head)?;
+        let selection = self.selected_dataset().map(|(data, solved)| (data.id, solved));
         self.project.save(head)?;
         self.board = Rc::new(drawing);
+        if self.datasets.iter().map(|row| row.id).ne(datasets.iter().map(|row| row.id))
+        {
+            self.datasets = datasets;
+            if let Some((previous, solved)) = selection
+            {
+                self.dataset_index = if solved
+                {
+                    self.solved.iter().position(|row| row.id == previous).map(|index| index + self.datasets.len()).unwrap_or(0)
+                }
+                else
+                {
+                    self.datasets.iter().position(|row| row.id == previous).unwrap_or(0)
+                };
+            }
+            self.load_curve();
+        }
         Ok(())
     }
 
@@ -377,19 +397,32 @@ impl Render for Workspace
             .child(label("saved-revision", format!("저장 개정 {}", self.project.saved_revision())))
             .child(div().flex().gap_2()
                 .child(control("show-design", "설계", 16).on_click(cx.listener(|this, _, _, cx| {
-                    this.results = None;
+                    this.results_visible = false;
+                    if !this.results.as_ref().is_some_and(ResultView::has_import_draft)
+                    {
+                        this.results = None;
+                    }
                     cx.notify();
                 })))
                 .child(control("show-results", "결과", 17).on_click(cx.listener(|this, _, _, cx| {
                     if this.results.is_none()
                     {
                         this.results = Some(ResultView::open(&this.project, cx));
-                        cx.notify();
                     }
-                }))));
-        if let Some(results) = &self.results
+                    this.results_visible = true;
+                    cx.notify();
+                })))
+                .when(self.results_visible && self.project.head() != self.project.saved_revision(), |row| {
+                    row.child(control("save-results-revision", "미저장 개정 저장", 19).on_click(cx.listener(|this, _, _, cx| {
+                        this.error = this.finish_edit().err().map(|error| error.to_string());
+                        cx.notify();
+                    })))
+                }));
+        if let Some(results) = self.results.as_ref().filter(|_| self.results_visible)
         {
-            return view.child(results.render(cx));
+            return view.child(results.render(cx)).when_some(self.error.clone(), |panel, error| {
+                panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
+            });
         }
         view
             .child(div().w_full().grid().grid_cols(2).gap_4()
@@ -412,6 +445,12 @@ impl Workspace
     pub(crate) fn update_results<T>(&mut self, update: impl FnOnce(&mut ResultView, &Project) -> T) -> Option<T>
     {
         self.results.as_mut().map(|results| update(results, &self.project))
+    }
+
+    /// @brief 명시한 결과 가져오기 등록을 본창에 연결된 단일 기록자로 실행한다.
+    pub(crate) fn edit_results<T>(&mut self, update: impl FnOnce(&mut ResultView, &mut Project) -> T) -> Option<T>
+    {
+        self.results.as_mut().map(|results| update(results, &mut self.project))
     }
 }
 

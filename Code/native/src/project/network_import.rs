@@ -54,8 +54,95 @@ struct PreparedImport
     files: BTreeMap<String, Vec<u8>>,
 }
 
+/// @brief 사용자가 선택한 Touchstone 파일의 경로와 그대로 읽은 원문이다.
+pub struct SelectedTouchstone
+{
+    path: PathBuf,
+    name: String,
+    raw: Vec<u8>,
+    sha256: String,
+}
+
+impl SelectedTouchstone
+{
+    /// @brief 읽기 전용으로 원문을 한 번 확보하고 표시할 파일 이름과 해시를 계산한다.
+    pub fn open(path: PathBuf) -> Result<Self>
+    {
+        let name = path.file_name().and_then(|name| name.to_str())
+            .ok_or(Error::Schema("Touchstone 원문의 파일 이름이 필요합니다."))?.to_owned();
+        if !fs::metadata(&path)?.is_file()
+        {
+            return Err(Error::Schema("Touchstone 원본 파일 하나를 선택하세요."));
+        }
+        let raw = read_limited(&path, MAX_IMPORT_BYTES as u64)?;
+        let sha256 = sha256(&raw);
+        Ok(Self {path, name, raw, sha256})
+    }
+
+    /// @brief 사용자가 선택한 원문의 파일 이름을 반환한다.
+    pub fn name(&self) -> &str
+    {
+        &self.name
+    }
+
+    /// @brief 보존할 바이트 수와 원문 SHA-256을 반환한다.
+    pub fn source(&self) -> (usize, &str)
+    {
+        (self.raw.len(), &self.sha256)
+    }
+
+    fn input(&self, revision: Uuid) -> Value
+    {
+        json!({"expected_revision":revision,"operation":"import","parameters":{"name":self.name,"file_name":self.name,
+            "format":"touchstone","source_base64":STANDARD.encode(&self.raw),"mapping":null,"declarations":{}}})
+    }
+
+    fn check_original(&self) -> Result<()>
+    {
+        if !fs::metadata(&self.path).is_ok_and(|metadata| metadata.is_file())
+            || !read_limited(&self.path, MAX_IMPORT_BYTES as u64).is_ok_and(|bytes| bytes == self.raw)
+        {
+            return Err(Error::Conflict("Touchstone 원문이 검토 뒤 바뀌었거나 없어졌습니다. 파일을 다시 선택하세요."));
+        }
+        Ok(())
+    }
+}
+
 impl Project
 {
+    /// @brief 파일 선택 시점의 원문과 현재 개정으로 공개 검토를 재사용한다.
+    pub fn preview_touchstone_file(&self, file: &SelectedTouchstone) -> Result<Value>
+    {
+        self.preview_network_import(&file.input(self.head()))
+    }
+
+    /// @brief 검토된 Touchstone 원문을 한 명령으로 등록하고 결과의 정확한 원본 선택을 반환한다.
+    pub fn apply_touchstone_review(&mut self, file: &SelectedTouchstone, review: &Value, command: Uuid) -> Result<Value>
+    {
+        if review["can_apply"] != true || review["project_id"] != json!(self.id())
+        {
+            return Err(Error::Conflict("현재 프로젝트의 검토를 먼저 완료하세요."));
+        }
+        let expected = serde_json::from_value(review["revision_id"].clone())?;
+        let mut input = file.input(expected);
+        input["review_hash"] = review["review_hash"].clone();
+        let request_key = Uuid::new_v5(&command, b"tracewave-touchstone-import");
+        let request_hash = canonical_hash(&json!({"method":"network.apply","input":input}))?;
+        self.reject_other_response_key(request_key, &request_hash, OffsetDateTime::now_utc().unix_timestamp())?;
+        let receipt = if let Some(receipt) = self.replay_or_check(request_key, command, expected, &request_hash)?
+        {
+            receipt
+        }
+        else
+        {
+            file.check_original()?;
+            self.commit_network_import(PendingEdit {request_key,request_hash,command_id:command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:None}, &input)?
+        };
+        Ok(json!({"kind":"network","dataset_id":self.network_record_for_receipt(request_key)?,
+            "revision_id":receipt.new_revision,"snapshot_id":null}))
+    }
+
     /// @brief 현재 개정에서 외부 복소 표의 원문과 조건을 읽기 전용으로 검토한다.
     pub fn preview_network_import(&self, input: &Value) -> Result<Value>
     {
@@ -136,7 +223,11 @@ impl Project
     /// @brief 재시작이나 다른 전송에서 재전송한 적용 요청의 원래 자료 ID를 반환한다.
     pub(crate) fn committed_network_record(&self, epoch: Uuid, key: &str) -> Result<Uuid>
     {
-        let request = external_key(epoch, key)?;
+        self.network_record_for_receipt(external_key(epoch, key)?)
+    }
+
+    fn network_record_for_receipt(&self, request: Uuid) -> Result<Uuid>
+    {
         match self.state.receipts.get(&request).and_then(|receipt| receipt.native_command.as_ref())
         {
             Some(NativeCommand::NetworkImport {record_id, ..}) => Ok(*record_id),

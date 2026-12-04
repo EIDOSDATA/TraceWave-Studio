@@ -7,6 +7,7 @@ mod network;
 mod smith;
 mod comparison;
 mod export;
+mod import;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
@@ -23,6 +24,7 @@ use network::NetworkView;
 use smith::SmithView;
 use comparison::ComparisonView;
 use export::ExportView;
+use import::ImportView;
 
 const PAGE_SIZE: usize = 5;
 
@@ -45,6 +47,7 @@ enum Tab
     Pattern,
     Field,
     Compare,
+    Import,
 }
 
 pub(crate) struct ResultView
@@ -62,6 +65,7 @@ pub(crate) struct ResultView
     field: FieldView,
     comparison: ComparisonView,
     export: ExportView,
+    import: ImportView,
     revisions_focus: FocusHandle,
     back_focus: FocusHandle,
     previous_page: FocusHandle,
@@ -90,6 +94,7 @@ impl ResultView
             field: FieldView::new(),
             comparison: ComparisonView::new(cx),
             export: ExportView::default(),
+            import: ImportView::new(cx),
             revisions_focus: cx.focus_handle().tab_index(22).tab_stop(true),
             back_focus: cx.focus_handle().tab_index(24).tab_stop(true),
             previous_page: cx.focus_handle().tab_index(31).tab_stop(true),
@@ -100,6 +105,11 @@ impl ResultView
         };
         view.read_list(project, 0, Value::Null);
         view
+    }
+
+    pub(crate) fn has_import_draft(&self) -> bool
+    {
+        self.import.has_draft()
     }
 
     fn open_scope(&mut self, project: &Project, scope: Scope)
@@ -201,7 +211,7 @@ impl ResultView
                 self.field.open(project, &self.detail);
                 return;
             }
-            Tab::Compare => return,
+            Tab::Compare | Tab::Import => return,
             _ => {}
         }
         if self.metrics.is_null()
@@ -227,7 +237,7 @@ impl ResultView
         }
         match self.tab
         {
-            Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare => {}
+            Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Import => {}
             Tab::Polarization => self.radiation.read(project, &self.detail, self.frequency),
             Tab::Pattern => self.pattern.read(project, &self.detail, self.frequency),
         }
@@ -346,6 +356,7 @@ impl ResultView
             Tab::Pattern => "방사 절단면",
             Tab::Field => "필드 단면",
             Tab::Compare => "결과와 후보 비교",
+            Tab::Import => "Touchstone 가져오기",
         };
         let tabs = [("results-tab-network", "네트워크", Tab::Network),
             ("results-tab-smith", "Smith", Tab::Smith),
@@ -353,7 +364,8 @@ impl ResultView
             ("results-tab-polarization", "편파 / 수치 표", Tab::Polarization),
             ("results-tab-pattern", "방사 패턴", Tab::Pattern),
             ("results-tab-field", "필드", Tab::Field),
-            ("results-tab-compare", "비교", Tab::Compare)];
+            ("results-tab-compare", "비교", Tab::Compare),
+            ("results-tab-import", "가져오기", Tab::Import)];
         let mut panel = div().flex_1().min_w_0().flex().flex_col().gap_2()
             .child(div().id("results-view-tabs").tab_group().tab_index(18).flex().flex_wrap().gap_2()
                 .children(tabs.into_iter().enumerate().map(|(index, (id, text, tab))| {
@@ -368,6 +380,10 @@ impl ResultView
         if self.tab == Tab::Compare
         {
             return panel.child(self.comparison.render(&self.detail, cx));
+        }
+        if self.tab == Tab::Import
+        {
+            return panel.child(self.import.render(cx));
         }
         if self.detail.is_null()
         {
@@ -408,7 +424,7 @@ impl ResultView
                 Tab::Power => "전력과 효율 미기록",
                 Tab::Polarization => "방사 편파 미기록",
                 Tab::Pattern => "방사 패턴 미기록",
-                Tab::Field | Tab::Network | Tab::Smith | Tab::Compare => unreachable!(),
+                Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Import => unreachable!(),
             };
             return panel.child(status("result-power-state", message.to_owned()))
                 .child(warnings(&self.metrics));
@@ -446,7 +462,7 @@ impl ResultView
             Tab::Power => {}
             Tab::Polarization => return panel.child(self.radiation.render(&self.detail, cx)),
             Tab::Pattern => return panel.child(self.pattern.render(cx)),
-            Tab::Field | Tab::Network | Tab::Smith | Tab::Compare => unreachable!(),
+            Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Import => unreachable!(),
         }
         let rows = array(&self.metrics["table_rows"]).iter()
             .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();
