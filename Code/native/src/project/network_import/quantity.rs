@@ -19,6 +19,12 @@ const UNITS: &[(&str, &str, f64)] = &[
 ];
 const QUANTITY_FIELDS: &[&str] = &["value_si", "dimension", "display_unit", "status", "source_refs"];
 
+/// @brief 차원별 단위 목록을 등록된 표시 순서로 읽는다.
+pub(in crate::project) fn unit_names(dimension: &str) -> Vec<&'static str>
+{
+    UNITS.iter().filter_map(|(label,kind,_)| (*kind == dimension).then_some(*label)).collect()
+}
+
 pub(super) fn input(value: &Value, dimension: Option<&str>) -> Candidate<Value>
 {
     if has_fields(value, QUANTITY_FIELDS)

@@ -172,10 +172,7 @@ fn thresholds(profile: &Value, keys: &[&str], levels: std::ops::RangeInclusive<u
 
 pub(super) fn initial_specification() -> Value
 {
-    json!({"name":"PCB 격자 연구","grid_levels_mm":[0.5,0.45,0.4],"settings":{
-        "frequency_hz":{"start":2.4e9,"stop":2.4835e9,"count":201},"grid_mm":0.4,"air_padding_mm":90,
-        "curve_tolerance_mm":0.025,"max_timesteps":100_000,"end_criterion":1e-5,
-        "mesh_policy":{"kind":"graded_air","air_cell_mm":6,"growth_ratio":1.5}},
+    json!({"name":"PCB 격자 연구","grid_levels_mm":[0.5,0.45,0.4],"settings":super::initial_solver_settings(),
         "loss_profile":{"id":"independent-loss-initial/0.1","minimum_levels":3,"max_relative_delta":0.02,"absolute_fraction_floor":1e-5},
         "port_profile":{"id":"project-mesh-initial/0.1","minimum_levels":3,"max_s11_complex_delta":0.02,"max_resonance_relative_shift":0.01},
         "radiation_profile":{"id":"project-radiation-mesh-initial/0.1","minimum_levels":3,"max_pattern_delta":0.02,

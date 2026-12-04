@@ -15,6 +15,14 @@ const MAX_STUDIES: usize = 32;
 const DEFINITION: &str = "rfad.project-study-definition/0.1";
 const VIEW: &str = "rfad.project-study-view/0.1";
 
+/// @brief 단일 격자 연구와 명시 스윕에 같은 초기 수치 설정을 제공한다.
+pub(super) fn initial_solver_settings() -> Value
+{
+    json!({"frequency_hz":{"start":2.4e9,"stop":2.4835e9,"count":201},"grid_mm":0.4,"air_padding_mm":90,
+        "curve_tolerance_mm":0.025,"max_timesteps":100_000,"end_criterion":1e-5,
+        "mesh_policy":{"kind":"graded_air","air_cell_mm":6,"growth_ratio":1.5}})
+}
+
 pub(crate) struct StudyCreate<'a>
 {
     pub epoch: Uuid,

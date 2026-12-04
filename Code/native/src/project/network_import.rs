@@ -10,7 +10,7 @@ mod solver_projection;
 mod circuit;
 mod transform;
 mod transform_review;
-mod quantity;
+pub(super) mod quantity;
 mod compare;
 mod remove;
 
@@ -27,6 +27,7 @@ const DECLARABLE: &[&str] = &["port_ids","port_names","reference_planes","port_m
     "wave_definition","phasor_convention","conditions","source_refs"];
 
 pub(super) use solver_projection::is_native_projection;
+pub(super) use circuit::circuit_engine;
 
 /// @brief 수량 폼과 파일 교환이 같은 유한 10진수 계약을 사용한다.
 pub(super) fn parse_network_number(text: &str) -> Result<f64>

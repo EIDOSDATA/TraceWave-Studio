@@ -57,6 +57,7 @@ const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
+const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity"];
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
     "measurement.quantity", "measurement.receipt", "measurement.preview", "measurement.compare", "measurement.conditions"];
 const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add", "measurement.apply", "measurement.align"];
@@ -399,7 +400,7 @@ impl Session
             return domain_result(id, self.physical_setup_get(params));
         }
         if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || MEASUREMENT_READS.contains(&method)
-            || NETWORK_READS.contains(&method)
+            || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         {
             return domain_result(id, self.solver_view(method, params, now));
         }
@@ -960,6 +961,10 @@ impl Session
                 self.project().network_library(identity(&data["expected_revision"])?),
             "network.quantity" if fields(data, &["expected_revision","quantity","display_unit"]) =>
                 self.project().network_quantity(data),
+            "sweep.context" if empty(data) =>
+                self.project().design_sweep_context(self.openems.is_some()),
+            "sweep.quantity" if fields(data, &["expected_revision","quantity","display_unit"]) =>
+                self.project().network_quantity(data),
             "network.get" if fields(data, &["expected_revision","dataset_id","offset","limit","row","column"]) =>
                 self.project().read_network_dataset(identity(&data["expected_revision"])?, identity(&data["dataset_id"])?, data),
             "network.export" if fields(data, &["expected_revision","dataset_id","format"]) =>
@@ -1329,7 +1334,7 @@ fn method_requires_project(method: &str) -> bool
     matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get") || is_project_mutation(method)
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
-        || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method)
+        || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
 }
 
 fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>
@@ -1501,6 +1506,7 @@ fn project_methods() -> Map<String, Value>
     for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
         (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (RESULT_READS, "rfad.result-workspace/0.1"),
         (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1"),
+        (SWEEP_READS, crate::project::DESIGN_SWEEP_PROFILE),
         (NETWORK_READS, crate::project::NETWORK_IMPORT_PROFILE),
         (MEASUREMENT_READS, crate::project::MEASUREMENT_PROFILE), (MEASUREMENT_MUTATIONS, crate::project::MEASUREMENT_PROFILE)]
     {

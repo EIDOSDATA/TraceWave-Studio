@@ -3,8 +3,16 @@
 mod coupling;
 
 use super::*;
+use crate::project::network_math::{CONDITION_LIMIT, RESIDUAL_LIMIT};
 
 const DEFINITION_SCHEMA: &str = "rfad.ideal-rlc/0.1";
+
+/// @brief 기존 회로 계산과 연구 조회가 동일한 네이티브 엔진을 식별한다.
+pub(in crate::project) fn circuit_engine() -> Value
+{
+    json!({"name":"tracewave-native-ideal-rlc","version":env!("CARGO_PKG_VERSION"),
+        "runtime_checked":true,"available":true,"condition_limit":CONDITION_LIMIT,"residual_limit":RESIDUAL_LIMIT})
+}
 
 pub(super) fn validate_parameters(input: &Value) -> Result<()>
 {
@@ -37,11 +45,7 @@ impl Project
         }
         let document = self.read_revision(expected)?;
         let mut model = library(&document).map_err(problem_error)?;
-        let circuits = model["circuits"].as_array_mut().ok_or(Error::Integrity("회로 정의 목록의 형식이 다릅니다."))?;
-        for row in circuits
-        {
-            row["display"] = circuit_display(&row["definition"]).map_err(problem_error)?;
-        }
+        add_circuit_display(&mut model["circuits"])?;
         let targets = document["targets"].as_array().into_iter().flatten().map(|row| {
             json!({"id":row["id"],"name":row["name"],"revision_id":row["revision_id"],"port_id":row["port_id"],
                 "reference_impedance":row["reference_impedance"],"reference_plane":row["reference_plane"]})
@@ -71,6 +75,30 @@ impl Project
             return Err(Error::Resource("네트워크 자료 목록이 공개 응답 상한을 초과했습니다."));
         }
         Ok(result)
+    }
+
+    /// @brief 스윕에 필요한 고정 복소 자료와 회로 정의만 원래 파일에서 읽는다.
+    pub(in crate::project) fn design_sweep_network_inputs(&self, document: &Value) -> Result<(Value,Vec<Value>)>
+    {
+        let mut model = library(document).map_err(problem_error)?;
+        let mut circuits = model["circuits"].take();
+        add_circuit_display(&mut circuits)?;
+        let mut datasets = Vec::new();
+        for entry in model["datasets"].as_array_mut().into_iter().flatten()
+        {
+            let data = self.read_network_source(entry)?;
+            let description = NetworkPage::decode(&data)?.descriptor(&data);
+            let mut overview = json!({"full_conditions_method":"network.get"});
+            for key in ["parameter_kind","unit","port_ids","port_names","wave_definition","phasor_convention",
+                "reference_planes","port_modes","current_orientation","sample_count","frequency_min_hz","frequency_max_hz",
+                "z0_ohm","z0_frequency_dependent"]
+            {
+                overview[key] = description[key].clone();
+            }
+            entry["descriptor"] = overview;
+            datasets.push(entry.take());
+        }
+        Ok((circuits,datasets))
     }
 
     /// @brief 현재 개정을 확인하고 표시 단위 변경과 사용자 원문을 구분한다.
@@ -240,6 +268,16 @@ fn validate_definition(definition: &Value) -> Candidate<()>
     if canonical_bytes(definition).map_or(true, |bytes| bytes.len() > 32 * 1024)
     {
         return Err(Problem::new("E_RESOURCE", "회로 정의가 32 KiB 상한을 초과했습니다.", "definition"));
+    }
+    Ok(())
+}
+
+fn add_circuit_display(circuits: &mut Value) -> Result<()>
+{
+    let rows = circuits.as_array_mut().ok_or(Error::Integrity("회로 정의 목록의 형식이 다릅니다."))?;
+    for row in rows
+    {
+        row["display"] = circuit_display(&row["definition"]).map_err(problem_error)?;
     }
     Ok(())
 }

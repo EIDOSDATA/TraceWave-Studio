@@ -50,8 +50,7 @@ impl Project
         validate_definition(definition).map_err(problem_error)?;
         let path = self.api_path()?;
         let source = self.read_network_source(input)?;
-        let calculation = json!({"name":"tracewave-native-ideal-rlc","version":env!("CARGO_PKG_VERSION"),
-            "runtime_checked":true,"available":true,"condition_limit":CONDITION_LIMIT,"residual_limit":RESIDUAL_LIMIT});
+        let calculation = circuit_engine();
         let Coupled {mut dataset, converted_load, diagnostics} = couple(&source, definition, &calculation)?;
         let (host, mut files) = self.circuit_sources()?;
         let request = json!({"operation":"network.circuit","inputs":{"dataset":source,"circuit":definition}});
