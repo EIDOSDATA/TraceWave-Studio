@@ -14,7 +14,7 @@ pub(crate) struct SolverInputs
 {
     pub plan: Value,
     pub prepared_ref: Value,
-    pub xml: [Vec<u8>; 2],
+    pub xml: Vec<Vec<u8>>,
     pub run: Uuid,
     pub timeout: f64,
 }

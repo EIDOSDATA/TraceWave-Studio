@@ -219,12 +219,13 @@ impl Project
         let network = self.verified_solver_dataset(job, operation)?;
         let frequencies = network["frequency_hz"].as_array().ok_or(Error::Integrity("해석 결과의 주파수 축이 없습니다."))?;
         let ports = network["port_ids"].as_array().ok_or(Error::Integrity("해석 결과의 포트 축이 없습니다."))?;
+        let scope = if ports.len() == 1 {"user_pcb_single_port_computed_unvalidated"} else {"user_pcb_multiport_computed_unvalidated"};
         let metadata = json!({"schema":"rfad.openems-result-view/0.1","profile":NATIVE_PCB_PROFILE,
             "assessment":operation["assessment"],
             "normalization":{"wave_definition":network["wave_definition"],"phasor_convention":network["phasor_convention"],
                 "current_orientation":network["current_orientation"]},
             "sample_count":frequencies.len(),"port_count":ports.len(),
-            "physics_scope":"user_pcb_multiport_computed_unvalidated","physics_validation_state":"not_validated"});
+            "physics_scope":scope,"physics_validation_state":"not_validated"});
         Ok(SolverView {job, operation, network, metadata})
     }
 

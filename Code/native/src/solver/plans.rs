@@ -1,4 +1,4 @@
-//! @brief 고정 PCB 스냅샷에서 네이티브 분석 계획과 두 여기 입력을 결정한다.
+//! @brief 고정 PCB 스냅샷에서 네이티브 분석 계획과 각 포트의 여기 입력을 결정한다.
 
 use super::{NativeCase, RAW_LIMIT, pcb, radiation};
 use crate::canonical::sha256;
@@ -40,10 +40,11 @@ pub(crate) fn make_native_plan(snapshot: Value, source: Value, settings: Value, 
             "csxcad_version":"0.7.0","engine_sha256":solver_digest(executable)?},
         "case":{"settings":settings,"native":serde_json::to_value(&case)?,"projection":projection},
         "model_report":{"conductor_model":projection["conductor_model"],"mesh_profile":mesh_profile,"boundaries":case.boundaries(),
-            "port_ids":case.ports.each_ref().map(|port| port.id),"port_resistance_ohm":case.ports.each_ref().map(|port| port.resistance_ohm),
+            "port_ids":case.ports.iter().map(|port| port.id).collect::<Vec<_>>(),
+            "port_resistance_ohm":case.ports.iter().map(|port| port.resistance_ohm).collect::<Vec<_>>(),
             "frequency_hz":case.frequency_hz,"physical_validation":false},
         "resource_estimate":{"grid_line_counts":lines,"cells":cells,"max_wall_time_seconds":MAX_RUN_SECONDS,
-            "threads":2,"port_excitations":2},
+            "threads":2,"port_excitations":case.ports.len()},
     });
     if projection["conductor_model"] == "conducting_sheet"
     {
@@ -62,11 +63,11 @@ pub(crate) fn make_native_plan(snapshot: Value, source: Value, settings: Value, 
 
 pub(crate) struct PreparedInputs
 {
-    pub xml: [String; 2],
+    pub xml: Vec<String>,
     pub mesh_statistics: Value,
 }
 
-/// @brief 고정 원본으로 계획을 다시 투영하고 두 CSXCAD 입력을 만든다.
+/// @brief 고정 원본으로 계획을 다시 투영하고 포트마다 CSXCAD 입력을 만든다.
 /// @details 예전 계획의 입력을 보존하고 연결 검사 표시가 있는 계획은 검사를 반복한다.
 pub(crate) fn prepare_native_plan(plan: &Value) -> Result<PreparedInputs>
 {
@@ -86,11 +87,11 @@ pub(crate) fn prepare_native_plan(plan: &Value) -> Result<PreparedInputs>
     let cells = lines.map(|count| count - 1);
     let recording = case.resolve_fields()?;
     let surface = case.resolve_radiation()?;
-    let xml = [case.xml(0, recording.as_ref(), surface.as_ref()), case.xml(1, recording.as_ref(), surface.as_ref())];
+    let xml = (0..case.ports.len()).map(|port| case.xml(port, recording.as_ref(), surface.as_ref())).collect();
     Ok(PreparedInputs {
         xml,
         mesh_statistics:json!({"grid_line_counts":lines,"cells_by_axis":cells,"cells":cells.into_iter().product::<usize>(),
-            "unit":"mm","port_excitations":2,"max_timesteps":case.timesteps}),
+            "unit":"mm","port_excitations":case.ports.len(),"max_timesteps":case.timesteps}),
     })
 }
 

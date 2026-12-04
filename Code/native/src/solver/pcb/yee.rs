@@ -39,7 +39,8 @@ impl Components
 }
 
 /** @brief 각 도체가 실제 격자에서 연결되고 계획한 성분과 단자 접촉을 유지하는지 확인한다. */
-pub(super) fn check(mesh: &[Vec<f64>; 3], electrodes: &BTreeMap<Uuid, Electrode>, ports: [(&Value, &Port); 2]) -> Result<()>
+pub(super) fn check<'a>(mesh: &[Vec<f64>; 3], electrodes: &BTreeMap<Uuid, Electrode>,
+    ports: impl IntoIterator<Item = (&'a Value, &'a Port)>) -> Result<()>
 {
     validate_mesh(mesh)?;
     let [nx, ny, nz] = mesh.each_ref().map(Vec::len);

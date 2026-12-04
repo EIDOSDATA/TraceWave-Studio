@@ -212,11 +212,11 @@ impl Project
         {
             return Err(Error::Integrity("준비 산출물이 분석 계획의 봉인 기록과 다릅니다."));
         }
-        let xml = [
-            self.read_artifact_reference(&report["native_input"][0], 4 * 1024 * 1024)?,
-            self.read_artifact_reference(&report["native_input"][1], 4 * 1024 * 1024)?,
-        ];
         let expected = prepare_native_plan(&plan)?;
+        let refs = report["native_input"].as_array().filter(|refs| refs.len() == expected.xml.len())
+            .ok_or(Error::Integrity("준비한 CSXCAD 입력의 수가 분석 계획의 포트 수와 다릅니다."))?;
+        let xml: Vec<_> = refs.iter().map(|reference| self.read_artifact_reference(reference, 4 * 1024 * 1024))
+            .collect::<Result<_>>()?;
         if xml.iter().zip(&expected.xml).any(|(actual, expected)| actual.as_slice() != expected.as_bytes())
         {
             return Err(Error::Integrity("실행할 입력이 불변 계획에서 만든 CSXCAD 모델과 다릅니다."));
@@ -271,7 +271,7 @@ impl Project
                     normalized = Some(item.clone());
                     "normalized_result".to_owned()
                 }
-                "network.s2p" => "touchstone".to_owned(),
+                "network.s1p" | "network.s2p" => "touchstone".to_owned(),
                 _ => format!("raw/{name}"),
             };
             artifacts.push(artifact_role(&role, &item));
@@ -342,10 +342,8 @@ impl Project
             return Err(Error::Resource("CSXCAD 입력 준비의 시간 제한을 초과했습니다."));
         }
         let folder = self.solver_folder(run)?;
-        let xml = [
-            self.seal_solver_file(&folder, "excitation-1.xml", inputs.xml[0].as_bytes())?,
-            self.seal_solver_file(&folder, "excitation-2.xml", inputs.xml[1].as_bytes())?,
-        ];
+        let xml: Vec<_> = inputs.xml.iter().enumerate().map(|(index, xml)|
+            self.seal_solver_file(&folder, &format!("excitation-{}.xml",index + 1), xml.as_bytes())).collect::<Result<_>>()?;
         let report = json!({
             "schema":"rfad.preparation-artifact/0.1","analysis_plan":reference,"snapshot":plan["snapshot"],
             "runtime_identity":plan["runtime_identity"],"native_input":xml,"mesh_statistics":inputs.mesh_statistics,
@@ -362,11 +360,12 @@ impl Project
             "validation_state":"prepared",
         });
         let artifact = self.seal_solver_file(&folder, "prepared-plan.json", &canonical_bytes(&prepared)?)?;
+        let mut artifacts = vec![artifact_role("prepared_plan",&artifact), artifact_role("preparation_artifact",&preparation)];
+        artifacts.extend(xml.iter().map(|reference| artifact_role("native_input",reference)));
         Ok(json!({
             "prepared_plan":{"prepared_plan_id":prepared_id,"content_hash":canonical_hash(&prepared)?,"artifact":artifact},
             "preparation_artifact":preparation,"mesh_statistics":inputs.mesh_statistics,
-            "prepared_artifacts":[artifact_role("prepared_plan",&artifact), artifact_role("preparation_artifact",&preparation),
-                artifact_role("native_input",&xml[0]), artifact_role("native_input",&xml[1])],
+            "prepared_artifacts":artifacts,
         }))
     }
 

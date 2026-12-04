@@ -1,4 +1,4 @@
-//! @brief 네이티브 openEMS의 두 독립 포트 여기와 복소 S행렬을 게시한다.
+//! @brief 네이티브 openEMS의 독립 포트 여기와 복소 S행렬을 게시한다.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,6 +35,8 @@ const RAW_LIMIT: u64 = 16 * 1024 * 1024;
 const GRID_MAX_LINES: usize = 257;
 const GRID_MAX_CELLS: usize = 1_000_000;
 const RUN_SCHEMA: &str = "tracewave.openems-run/0.1";
+const SINGLE_PORT_SCHEMA: &str = "tracewave.openems-single-port/0.1";
+const TWO_PORT_SCHEMA: &str = "tracewave.openems-two-port/0.1";
 const EXCITATION_FILES: [&str; 8] = ["pcb.xml", "native.log", "openEMS_run_stats.txt", "openEMS_stats.txt",
     "port_ut_1", "port_ut_2", "port_it_1", "port_it_2"];
 
@@ -46,7 +48,7 @@ struct NativeCase
     name: String,
     mesh_mm: [Vec<f64>; 3],
     properties: Vec<Region>,
-    ports: [Port; 2],
+    ports: Vec<Port>,
     frequency_hz: Vec<f64>,
     gaussian_hz: [f64; 2],
     timesteps: u32,
@@ -85,7 +87,7 @@ struct Port
 
 impl Project
 {
-    /// @brief 저장 PCB 또는 명시적 비교 입력으로 두 독립 포트 여기를 실행하고 완료 결과를 게시한다.
+    /// @brief 저장 PCB 또는 명시적 비교 입력의 각 포트를 여기하고 완료 결과를 게시한다.
     pub fn solve_openems(&self, executable: &Path, input: &Path, cancelled: &AtomicBool) -> Result<PathBuf>
     {
         let executable = executable.canonicalize()?;
@@ -117,7 +119,7 @@ struct RunInput
     projected: Option<Value>,
     supplied_bytes: Vec<u8>,
     proof: Value,
-    xml: Option<[Vec<u8>; 2]>,
+    xml: Option<Vec<Vec<u8>>>,
     run: Uuid,
     nf2ff_sha256: Option<String>,
 }
@@ -188,6 +190,12 @@ impl RunInput
         control.check()?;
         let Self {case, projected, supplied_bytes, proof, xml, run, nf2ff_sha256} = self;
         case.validate()?;
+        let ports = case.ports.len();
+        if xml.as_ref().is_some_and(|prepared| prepared.len() != ports)
+            || matches!(mode, SolverMode::Raw {manifest, ..} if manifest["runs"].as_array().is_none_or(|runs| runs.len() != ports))
+        {
+            return Err(Error::Integrity("포트 수와 봉인된 여기 입력 또는 원시 실행 수가 다릅니다."));
+        }
         let recording = case.resolve_fields()?;
         let surface = case.resolve_radiation()?;
         let transform_xml = match (&nf2ff_sha256, &surface)
@@ -210,6 +218,7 @@ impl RunInput
             None
         };
         let excitation_files: Vec<_> = EXCITATION_FILES.into_iter()
+            .filter(|name| ports == 2 || !matches!(*name, "port_ut_2" | "port_it_2"))
             .chain(recording.iter().flat_map(field::Recording::files))
             .chain(surface.iter().flat_map(|_| radiation::SURFACE_FILES))
             .chain(transform_xml.iter().flat_map(|_| radiation::TRANSFORM_FILES)).collect();
@@ -223,9 +232,9 @@ impl RunInput
             fs::write(output.join("settings.json"), &supplied_bytes)?;
             fs::write(output.join("projection.json"), canonical_bytes(projection)?)?;
         }
-        let mut columns = Vec::with_capacity(2);
+        let mut columns = Vec::with_capacity(ports);
         let mut execution = Vec::new();
-        for driven in 0..2
+        for driven in 0..ports
         {
             let excitation = format!("excitation-{}", driven + 1);
             let directory = output.join(&excitation);
@@ -274,8 +283,8 @@ impl RunInput
                     (statistics["statistics"].clone(), transformed)
                 }
             };
-            let mut waveforms = Vec::new();
-            for number in 1..=2
+            let mut waveforms = Vec::with_capacity(ports);
+            for number in 1..=ports
             {
                 let voltage = waveform(&directory.join(format!("port_ut_{number}")))?;
                 let current = waveform(&directory.join(format!("port_it_{number}")))?;
@@ -320,24 +329,26 @@ impl RunInput
         provenance["settings_sha256"] = json!(projected.as_ref().map(|_| sha256(&supplied_bytes)));
         let frequencies = &case.frequency_hz;
         let count = frequencies.len();
-        let references = case.ports.each_ref().map(|port| [port.resistance_ohm, 0.]);
+        let references: Vec<_> = case.ports.iter().map(|port| [port.resistance_ohm, 0.]).collect();
         let dataset = json!({
             "schema":"rfad.network-data/0.1","parameter_kind":"S","unit":"1",
-            "frequency_hz":frequencies,"port_ids":case.ports.each_ref().map(|port| port.id),
-            "port_names":case.ports.each_ref().map(|port| &port.name),
-            "reference_planes":case.ports.each_ref().map(|port| &port.reference_plane),
-            "values_ri":matrix,"valid_mask":vec![[[true;2];2];count],"sample_status":vec![[["valid";2];2];count],
+            "frequency_hz":frequencies,"port_ids":case.ports.iter().map(|port| port.id).collect::<Vec<_>>(),
+            "port_names":case.ports.iter().map(|port| &port.name).collect::<Vec<_>>(),
+            "reference_planes":case.ports.iter().map(|port| &port.reference_plane).collect::<Vec<_>>(),
+            "values_ri":matrix,"valid_mask":vec![vec![vec![true;ports];ports];count],
+            "sample_status":vec![vec![vec!["valid";ports];ports];count],
             "z0_ohm":vec![references;count],"wave_definition":"power","phasor_convention":"exp(+j*omega*t)",
-            "port_modes":["single_ended","single_ended"],"current_orientation":["into_dut","into_dut"],
+            "port_modes":vec!["single_ended";ports],"current_orientation":vec!["into_dut";ports],
             "sample_origin":vec!["computed";count],"source_refs":[case.name],"provenance":provenance,
             "conditions":{"max_incident_matrix_condition":condition},
         });
         let network = canonical_bytes(&dataset)?;
         let touchstone = touchstone(&case, &matrix);
+        let touchstone_file = if ports == 1 {"network.s1p"} else {"network.s2p"};
         fs::write(output.join("network.json"), &network)?;
-        fs::write(output.join("network.s2p"), touchstone.as_bytes())?;
+        fs::write(output.join(touchstone_file), touchstone.as_bytes())?;
         let mut artifacts = Vec::new();
-        for file in ["case.json", "network.json", "network.s2p"]
+        for file in ["case.json", "network.json", touchstone_file]
         {
             artifacts.push(artifact(&output, file)?);
         }
@@ -348,7 +359,7 @@ impl RunInput
                 artifacts.push(artifact(&output, file)?);
             }
         }
-        for index in 1..=2
+        for index in 1..=ports
         {
             for name in &excitation_files
             {
@@ -554,14 +565,14 @@ impl NativeCase
 
     fn validate(&self) -> Result<()>
     {
-        if self.schema != "tracewave.openems-two-port/0.1" || self.name.is_empty()
+        if !matches!((self.schema.as_str(),self.ports.len()), (SINGLE_PORT_SCHEMA,1) | (TWO_PORT_SCHEMA,2)) || self.name.is_empty()
             || self.properties.is_empty() || self.properties.len() > 256
             || !(500..=50_000).contains(&self.timesteps)
             || !(0.0..0.1).contains(&self.end_criterion) || self.end_criterion == 0.0
             || self.gaussian_hz.iter().any(|s| !s.is_finite() || *s <= 0.0)
-            || self.ports[0].id == self.ports[1].id
+            || self.ports.windows(2).any(|pair| pair[0].id == pair[1].id)
         {
-            return Err(Error::Schema("유효한 2포트 입력과 실행 조건이 필요합니다."));
+            return Err(Error::Schema("유효한 한 포트 또는 두 포트 입력과 실행 조건이 필요합니다."));
         }
         if self.frequency_hz.is_empty() || self.frequency_hz.len() > 1001
             || !increasing(&self.frequency_hz)
@@ -950,6 +961,7 @@ fn artifact(root: &Path, name: &str) -> Result<Value>
 
 type Complex = [f64; 2];
 type Matrix = [[Complex; 2]; 2];
+type ScatteringSample = Vec<Vec<Complex>>;
 type Waveform = Vec<[f64; 2]>;
 
 fn waveform(path: &Path) -> Result<Waveform>
@@ -1061,20 +1073,24 @@ fn scattering(mut a: Matrix, mut b: Matrix) -> Result<(Matrix, f64)>
     Ok((s, condition))
 }
 
-fn calculate(case: &NativeCase, columns: &[Vec<(Waveform, Waveform)>], control: &RunControl<'_>) -> Result<(Vec<Matrix>, f64)>
+fn calculate(case: &NativeCase, columns: &[Vec<(Waveform, Waveform)>], control: &RunControl<'_>)
+    -> Result<(Vec<ScatteringSample>, f64)>
 {
+    if let [port] = case.ports.as_slice()
+    {
+        return calculate_reflection(&case.frequency_hz, port.resistance_ohm, &columns[0][0], control);
+    }
     let mut networks = Vec::with_capacity(case.frequency_hz.len());
     let mut maximum = 0.0_f64;
     for &frequency in &case.frequency_hz
     {
         control.check()?;
         let (mut a, mut b) = ([[[0.;2];2];2], [[[0.;2];2];2]);
-        for excited in 0..2
+        for (excited, column) in columns.iter().enumerate()
         {
-            for index in 0..2
+            for (index, (voltage, current)) in column.iter().enumerate()
             {
                 let resistance = case.ports[index].resistance_ohm;
-                let (voltage, current) = &columns[excited][index];
                 let u = spectrum(voltage, frequency);
                 let zi = scale(spectrum(current, frequency), resistance);
                 let factor = 0.5 / resistance.sqrt();
@@ -1084,20 +1100,59 @@ fn calculate(case: &NativeCase, columns: &[Vec<(Waveform, Waveform)>], control: 
         }
         let (matrix, condition) = scattering(a, b)?;
         maximum = maximum.max(condition);
-        networks.push(matrix);
+        networks.push(matrix.map(|row| row.to_vec()).to_vec());
     }
     Ok((networks, maximum))
 }
 
-fn touchstone(case: &NativeCase, matrices: &[Matrix]) -> String
+/// @brief 단일 급전의 입사 전압과 반사 전압을 같은 원래 기준 저항에서 구한다.
+fn calculate_reflection(frequencies: &[f64], resistance: f64, (voltage,current): &(Waveform, Waveform),
+    control: &RunControl<'_>) -> Result<(Vec<ScatteringSample>, f64)>
 {
-    let mut text = format!(
-        concat!(
-            "[Version] 2.0\n# Hz S RI R {}\n[Number of Ports] 2\n[Two-Port Data Order] 12_21\n",
-            "[Number of Frequencies] {}\n[Reference] {} {}\n[Matrix Format] Full\n[Network Data]\n"
-        ),
-        case.ports[0].resistance_ohm, matrices.len(), case.ports[0].resistance_ohm, case.ports[1].resistance_ohm
-    );
+    let mut drives = Vec::with_capacity(frequencies.len());
+    let mut spectrum_rows = Vec::with_capacity(frequencies.len());
+    for &frequency in frequencies
+    {
+        control.check()?;
+        let voltage = spectrum(voltage, frequency);
+        let current = spectrum(current, frequency);
+        let incident = scale(add(voltage, scale(current, resistance)), 0.5);
+        let drive = norm(incident);
+        let current_size = norm(current);
+        if !drive.is_finite() || drive == 0. || !current_size.is_finite() || current_size <= 1e-24
+        {
+            return Err(Error::Solver("단일 포트의 입사 스펙트럼 또는 전류가 유효하지 않습니다."));
+        }
+        drives.push(drive);
+        let s11 = div(minus(voltage, incident), incident);
+        if !s11.iter().all(|value| value.is_finite())
+        {
+            return Err(Error::Solver("복소 S11에 비유한 표본이 있습니다."));
+        }
+        spectrum_rows.push(vec![vec![s11]]);
+    }
+    let strongest = drives.iter().copied().fold(0., f64::max);
+    if strongest <= 1e-18 || drives.iter().any(|drive| *drive <= strongest * 1e-4)
+    {
+        return Err(Error::Solver("단일 포트의 입사 스펙트럼이 너무 작습니다."));
+    }
+    Ok((spectrum_rows, 1.))
+}
+
+fn touchstone(case: &NativeCase, matrices: &[ScatteringSample]) -> String
+{
+    let count = case.ports.len();
+    let mut text = format!("[Version] 2.0\n# Hz S RI R {}\n[Number of Ports] {count}\n", case.ports[0].resistance_ohm);
+    if count == 2
+    {
+        text.push_str("[Two-Port Data Order] 12_21\n");
+    }
+    let _ = write!(text, "[Number of Frequencies] {}\n[Reference]", matrices.len());
+    for port in &case.ports
+    {
+        let _ = write!(text, " {}", port.resistance_ohm);
+    }
+    text.push_str("\n[Matrix Format] Full\n[Network Data]\n");
     for (frequency, matrix) in case.frequency_hz.iter().zip(matrices)
     {
         let _ = write!(text, "{frequency:.17e}");

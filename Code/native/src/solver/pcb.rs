@@ -1,6 +1,6 @@
-//! @brief 저장 PCB의 적층·평면 도체와 두 수직 급전을 CSXCAD 입력으로 투영한다.
+//! @brief 저장 PCB의 적층·평면 도체와 수직 급전을 CSXCAD 입력으로 투영한다.
 
-use super::{NativeCase, Port, Region};
+use super::{NativeCase, Port, Region, SINGLE_PORT_SCHEMA, TWO_PORT_SCHEMA};
 use super::boundary::{Boundary, check_clearance};
 use super::field;
 use super::radiation;
@@ -159,10 +159,11 @@ pub(super) fn project(document: &Value, input: Value, audit_sheet: bool) -> Resu
     {
         return Err(Error::Resource("저장 PCB 해석은 도체 원본을 최대 64개 지원합니다."));
     }
-    let [first, second] = items(&document["ports"])? else
+    let sources = items(&document["ports"])?;
+    if !(1..=2).contains(&sources.len())
     {
-        return Err(Error::Unsupported("저장 PCB에는 수직 집중 포트 두 개가 필요합니다."));
-    };
+        return Err(Error::Unsupported("저장 PCB에는 수직 집중 포트 한 개 또는 두 개가 필요합니다."));
+    }
     let (mesh_mm, mesh_report) = match (settings.mesh_mm, settings.auto_mesh)
     {
         (Some(fixed), None) => (fixed, None),
@@ -266,18 +267,19 @@ pub(super) fn project(document: &Value, input: Value, audit_sheet: bool) -> Resu
             epsilon_r:dielectric.epsilon_r, conductivity_s_m:dielectric.kappa_s_m,
         });
     }
-    let a = make_port(document, first, &mesh_mm, band, [low, high], &electrodes)?;
-    let b = make_port(document, second, &mesh_mm, band, [low, high], &electrodes)?;
-    if a.start_mm == b.start_mm
+    let ports: Vec<_> = sources.iter().map(|source| make_port(document, source, &mesh_mm, band, [low, high], &electrodes))
+        .collect::<Result<_>>()?;
+    if let [first,second] = ports.as_slice()
+        && first.start_mm == second.start_mm
     {
         return Err(Error::Geometry("두 포트의 급전 위치가 겹쳤습니다."));
     }
     if audit_sheet && settings.conductor_model == "conducting_sheet"
     {
-        yee::check(&mesh_mm, &electrodes, [(first, &a), (second, &b)])?;
+        yee::check(&mesh_mm, &electrodes, sources.iter().zip(&ports))?;
     }
     let mut mapping = json!({"schema":"tracewave.openems-pcb-projection/0.1","conductor_model":settings.conductor_model,
-        "property_sources":mapping,"ports":[port_source(first),port_source(second)],"omitted_geometry_ids":omitted});
+        "property_sources":mapping,"ports":sources.iter().map(port_source).collect::<Vec<_>>(),"omitted_geometry_ids":omitted});
     if let Some(report) = mesh_report
     {
         mapping["auto_mesh"] = report;
@@ -290,9 +292,10 @@ pub(super) fn project(document: &Value, input: Value, audit_sheet: bool) -> Resu
             if face == Boundary::Pml8 {super::boundary::PML_CELLS} else {0}),
             "pml_inner_boundary_mm":interfaces,"physical_board_bounds_mm":board_bounds});
     }
+    let schema = if ports.len() == 1 {SINGLE_PORT_SCHEMA} else {TWO_PORT_SCHEMA};
     let case = NativeCase {
-        schema:"tracewave.openems-two-port/0.1".to_owned(), name:settings.name, mesh_mm,
-        properties, ports:[a,b], frequency_hz:settings.frequency_hz, gaussian_hz:settings.gaussian_hz,
+        schema:schema.to_owned(), name:settings.name, mesh_mm,
+        properties, ports, frequency_hz:settings.frequency_hz, gaussian_hz:settings.gaussian_hz,
         timesteps:settings.timesteps, end_criterion:settings.end_criterion, boundary_conditions:settings.boundary_conditions,
         field_probe:settings.field_probe,
         radiation:settings.radiation.map(|request| radiation::Input {request, physical_board_bounds_mm:board_bounds}),
