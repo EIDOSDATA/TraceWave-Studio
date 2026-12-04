@@ -11,7 +11,7 @@ from rfad.catalog.service import CatalogService
 
 
 def verify(executable, database):
-    """! @brief 출처·제품의 검색, 페이지, 원문 구간과 해시를 전수 페이지로 대조한다."""
+    """! @brief 일곱 개체의 검색, 페이지, 원문 구간과 해시를 대조한다."""
     legacy = CatalogService(database)
     reference = legacy.status()
     args = [executable, "catalog", database]
@@ -30,7 +30,7 @@ def verify(executable, database):
             assert actual == expected, (method, payload)
             return actual
 
-        for entity in ("sources", "products"):
+        for entity in reference["entities"]:
             initial = query("search", {"entity": entity, "limit": 100, "include_total": True})
             first = initial["items"][0]
             assert initial["total_count"] == reference["counts"][entity] == native["counts"][entity]
@@ -45,12 +45,19 @@ def verify(executable, database):
             offset = 0
             while offset is not None:
                 raw = query("get", {"entity": entity, "id": first["id"], "catalog_id": native["catalog_id"],
-                                    "raw_offset": offset, "raw_limit": 13})["raw"]
+                                    "raw_offset": offset, "raw_limit": 13 if entity in ("sources", "products") else 8192})["raw"]
                 fragments.append(raw["text"])
                 offset = raw["next_offset"]
             assert hashlib.sha256("".join(fragments).encode()).hexdigest() == first["raw_sha256"]
         query("search", {"entity": "sources", "query": "Rogers", "filters": {"local_available": True}})
         query("search", {"entity": "products", "query": "%_", "include_total": True})
+        query("search", {"entity": "observations", "filters": {
+            "frequency_ghz": 10.0, "frequency_property": "dk", "frequency_mode": "contains",
+        }})
+        query("search", {"entity": "observations", "filters": {
+            "frequency_ghz": 10.0, "frequency_property": "df", "frequency_mode": "exact",
+        }})
+        query("search", {"entity": "stackups", "filters": {"layer_count": 4, "native_available": True}})
     return {"catalog_id": native["catalog_id"], "matching_counts": native["counts"]}
 
 

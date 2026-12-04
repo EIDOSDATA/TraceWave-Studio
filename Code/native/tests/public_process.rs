@@ -81,15 +81,12 @@ fn catalog_queries_preserve_read_only_sources_and_revision_across_processes()
     drop(Project::create(&path, &initial).unwrap());
     let database = temporary.path().join("저장 카탈로그.sqlite");
     let connection = rusqlite::Connection::open(&database).unwrap();
-    connection.execute_batch("
-        PRAGMA user_version=1;
-        CREATE TABLE meta (key TEXT,value TEXT);
-        CREATE TABLE sources (source_id TEXT,publisher TEXT,title TEXT,url TEXT,local_path TEXT,local_available INTEGER,raw_json TEXT,raw_sha256 TEXT);
-        CREATE TABLE products (product_id TEXT,publisher TEXT,product TEXT,dataset_role TEXT,laminate_manufacturer TEXT,raw_json TEXT,raw_sha256 TEXT);
-    ").unwrap();
+    connection.execute_batch(include_str!("../src/catalog/schema.sql")).unwrap();
+    let counts = json!({"observations":0,"sources":1,"products":0,"stackups":0,
+        "native_templates":0,"native_components":0,"native_evidence":0});
     for (key, value) in [
         ("schema", json!("rfad.catalog/0.1")), ("import_version", json!("rfad.catalog.import/1")),
-        ("catalog_id", json!("catalog:fixture")), ("counts", json!({"sources":1,"products":0})),
+        ("catalog_id", json!("catalog:fixture")), ("counts", counts.clone()),
     ]
     {
         connection.execute("INSERT INTO meta VALUES (?,?)", (key, value.to_string())).unwrap();
@@ -103,7 +100,7 @@ fn catalog_queries_preserve_read_only_sources_and_revision_across_processes()
     let mut client = Client::start_with_catalog("serve", &path, Some(&database));
     let envelope = |input| json!({"contract_version":"rfad.api/2.0","context":{},"input":input});
     let status = client.call(rpc("catalog.status", envelope(json!({}))));
-    assert_eq!(status["result"]["counts"], json!({"products":0,"sources":1}));
+    assert_eq!(status["result"]["counts"], counts);
     let page = client.call(rpc("catalog.search", envelope(json!({
         "entity":"sources","query":"%_","filters":{"local_available":true},
     }))));
