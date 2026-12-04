@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
-mod editor;
+pub(super) mod editor;
 
 use super::{Scope, Tab, action, action_with_focus, array, source_button, status, table};
 use crate::workspace::{Workspace, control};
@@ -44,6 +44,11 @@ impl MeasurementView
     pub(super) fn has_draft(&self) -> bool
     {
         self.editor.is_some()
+    }
+
+    pub(super) fn has_import_draft(&self) -> bool
+    {
+        self.editor.as_ref().is_some_and(editor::Draft::is_import)
     }
 
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self

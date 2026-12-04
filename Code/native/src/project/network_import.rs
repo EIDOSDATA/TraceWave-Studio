@@ -167,6 +167,35 @@ impl SelectedNetworkFile
         Ok(())
     }
 
+    fn check_import_files(&self, format: NetworkFileFormat<'_>) -> Result<()>
+    {
+        let changed = match format
+        {
+            NetworkFileFormat::Touchstone => "Touchstone 원문이 검토 뒤 바뀌었거나 없어졌습니다. 파일을 다시 선택하세요.",
+            NetworkFileFormat::Csv(_) => "CSV 원문이 검토 뒤 바뀌었거나 없어졌습니다. 원문을 다시 선택하세요.",
+            NetworkFileFormat::Hdf5 => "정규 HDF5 원문이 검토 뒤 바뀌었거나 없어졌습니다. 파일을 다시 선택하세요.",
+        };
+        self.check_original(changed)?;
+        if let NetworkFileFormat::Csv(columns) = format
+        {
+            columns.original.check_original("CSV 열 대응이 검토 뒤 바뀌었거나 없어졌습니다. 대응표를 다시 선택하세요.")?;
+        }
+        Ok(())
+    }
+
+    fn measurement_input(&self, format: NetworkFileFormat<'_>, record: &Value) -> Result<Value>
+    {
+        if record["operation"] != "import_record" || !record["parameters"].is_object()
+            || record["parameters"].get("network").is_some()
+        {
+            return Err(Error::Schema("복소 파일을 가져올 측정 초안이 필요합니다."));
+        }
+        let revision = serde_json::from_value(record["expected_revision"].clone())?;
+        let mut input = record.clone();
+        input["parameters"]["network"] = self.input(revision,format)["parameters"].take();
+        Ok(input)
+    }
+
     pub(super) fn bytes(&self) -> &[u8]
     {
         &self.raw
@@ -236,6 +265,20 @@ impl Project
         self.preview_network_import(&file.input(self.head(), format))
     }
 
+    /// @brief 선택한 원문과 측정 초안을 한 개정의 원자 후보로 검토한다.
+    pub fn preview_selected_measurement_import(&self, file: &SelectedNetworkFile, format: NetworkFileFormat<'_>,
+        record: &Value) -> Result<Value>
+    {
+        self.preview_measurement_edit(&file.measurement_input(format,record)?)
+    }
+
+    /// @brief 최초 게시에서 선택 원문과 대응표를 확인하고 가져오기와 기록을 함께 적용한다.
+    pub fn apply_selected_measurement_import(&mut self, file: &SelectedNetworkFile, format: NetworkFileFormat<'_>,
+        record: &Value, review_hash: &str, command: Uuid) -> Result<Value>
+    {
+        self.apply_measurement_review_after(&file.measurement_input(format,record)?,review_hash,command,|| file.check_import_files(format))
+    }
+
     /// @brief 원문과 명시 열 대응이 그대로일 때 검토 결과를 한 편집 명령으로 등록한다.
     pub fn apply_selected_network_file(&mut self, file: &SelectedNetworkFile, format: NetworkFileFormat<'_>,
         review: &Value, command: Uuid) -> Result<Value>
@@ -256,17 +299,7 @@ impl Project
         }
         else
         {
-            let changed = match format
-            {
-                NetworkFileFormat::Touchstone => "Touchstone 원문이 검토 뒤 바뀌었거나 없어졌습니다. 파일을 다시 선택하세요.",
-                NetworkFileFormat::Csv(_) => "CSV 원문이 검토 뒤 바뀌었거나 없어졌습니다. 원문을 다시 선택하세요.",
-                NetworkFileFormat::Hdf5 => "정규 HDF5 원문이 검토 뒤 바뀌었거나 없어졌습니다. 파일을 다시 선택하세요.",
-            };
-            file.check_original(changed)?;
-            if let NetworkFileFormat::Csv(columns) = format
-            {
-                columns.original.check_original("CSV 열 대응이 검토 뒤 바뀌었거나 없어졌습니다. 대응표를 다시 선택하세요.")?;
-            }
+            file.check_import_files(format)?;
             self.commit_network_import(PendingEdit {request_key,request_hash,command_id:command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:None}, &input)?
         };

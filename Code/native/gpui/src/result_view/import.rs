@@ -12,7 +12,7 @@ use crate::workspace::{Workspace, control};
 
 const ROWS_PER_PAGE: usize = 4;
 
-struct Draft
+pub(super) struct Draft
 {
     file: Rc<SelectedNetworkFile>,
     format: ImportFormat,
@@ -34,6 +34,7 @@ pub(super) struct ImportView
     csv_focus: FocusHandle,
     mapping_focus: FocusHandle,
     hdf5_focus: FocusHandle,
+    measurement_focus: FocusHandle,
     open_focus: FocusHandle,
 }
 
@@ -91,12 +92,36 @@ impl ImportView
             csv_focus:cx.focus_handle().tab_index(41).tab_stop(true),
             mapping_focus:cx.focus_handle().tab_index(42).tab_stop(true),
             hdf5_focus:cx.focus_handle().tab_index(43).tab_stop(true),
+            measurement_focus:cx.focus_handle().tab_index(45).tab_stop(true),
             open_focus:cx.focus_handle().tab_index(46).tab_stop(true)}
     }
 
     pub(super) fn has_draft(&self) -> bool
     {
         self.pending.is_some() || self.draft.is_some() || self.csv_file.is_some()
+    }
+
+    pub(super) fn take_measurement_import(&mut self) -> Option<Draft>
+    {
+        if self.pending.is_none() && self.draft.as_ref().is_some_and(Draft::eligible)
+        {
+            self.csv_file = None;
+            return self.draft.take();
+        }
+        None
+    }
+
+    pub(super) fn restore_measurement_import(&mut self, draft: Draft) -> FocusHandle
+    {
+        self.csv_file = matches!(draft.format,ImportFormat::Csv(_)).then(|| draft.file.clone());
+        self.draft = Some(draft);
+        self.notice = None;
+        self.measurement_focus.clone()
+    }
+
+    pub(super) fn measurement_import_problem(&mut self, message: String)
+    {
+        self.notice = Some((message,true));
     }
 
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
@@ -110,8 +135,10 @@ impl ImportView
                 row.child(file_control(cx, FileChoice::Columns, "csv-columns-select", "CSV 열 대응 선택", 42, &self.mapping_focus, idle))
             })
             .child(file_control(cx, FileChoice::Hdf5, "hdf5-file-select", "정규 HDF5 파일 선택", 43, &self.hdf5_focus, idle))
-            .when(idle && preview.is_some_and(|draft| draft.review["can_apply"] == true && !draft.invalidated), |row| {
+            .when(idle && preview.is_some_and(Draft::eligible), |row| {
                 row.child(control("touchstone-apply", "검토한 자료 등록", 44).on_click(cx.listener(register)))
+                    .child(control("measurement-import-record","시료·교정 기록과 함께 등록",45).track_focus(&self.measurement_focus)
+                        .on_click(cx.listener(|workspace, _, window, cx| super::measurement::editor::begin_import(workspace,window,cx))))
             })
             .when(idle && (preview.is_some() || self.csv_file.is_some()), |row| {
                 row.child(control("touchstone-reset", "검토 취소", 45).on_click(action(cx, |view, _| {
@@ -177,6 +204,32 @@ impl ImportView
 
 impl Draft
 {
+    fn eligible(&self) -> bool
+    {
+        self.review["can_apply"] == true && !self.invalidated
+    }
+
+    pub(super) fn review(&self) -> &Value
+    {
+        &self.review
+    }
+
+    pub(super) fn description(&self) -> (String, &str)
+    {
+        let (bytes,digest) = self.file.source();
+        (format!("{} · {} · {bytes}바이트",self.format.label(),self.file.name()),digest)
+    }
+
+    pub(super) fn preview_measurement(&self, project: &Project, input: &Value) -> tracewave_core::Result<Value>
+    {
+        project.preview_selected_measurement_import(&self.file,self.format.core(),input)
+    }
+
+    pub(super) fn apply_measurement(&self, project: &mut Project, input: &Value, hash: &str, command: Uuid) -> tracewave_core::Result<Value>
+    {
+        project.apply_selected_measurement_import(&self.file,self.format.core(),input,hash,command)
+    }
+
     fn samples(&self, cx: &mut Context<Workspace>) -> Div
     {
         let detail = &self.review["descriptor"];

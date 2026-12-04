@@ -2,11 +2,12 @@
 
 use super::{MeasurementView, array, status, submitted_quantity};
 use crate::note::Note;
+use crate::result_view::{Scope, Tab, import::Draft as ImportDraft};
 use crate::workspace::{Workspace, control, section_title};
 use gpui::{App, ClickEvent, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, SharedString, Stateful, Subscription, Window,
     div, prelude::*, px, rgb};
 use serde_json::{Value, json};
-use tracewave_core::{Error, Result};
+use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
 mod attachment;
@@ -101,6 +102,7 @@ struct Review
 pub(super) struct Draft
 {
     source: Value,
+    import: Option<ImportDraft>,
     previous_record: Value,
     revision: Uuid,
     stamp: String,
@@ -128,14 +130,14 @@ pub(super) struct Draft
 
 impl Draft
 {
-    fn open(view: &MeasurementView, source: &Value, revision: Uuid, editing: bool, scroll: &ScrollHandle,
+    pub(super) fn is_import(&self) -> bool
+    {
+        self.import.is_some()
+    }
+
+    fn open(view: &MeasurementView, source: &Value, previous_record: Value, revision: Uuid, scroll: &ScrollHandle,
         window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
     {
-        let source = if editing {&view.detail} else {source};
-        if !source["source"].is_object() || !source["pin"].is_object()
-        {
-            return Err(Error::Schema("기록할 고정 결과를 먼저 선택하십시오."));
-        }
         let stamp = view.page["form"]["draft_time_utc"].as_str().ok_or(Error::Integrity("측정 기록 초안의 작성 시각이 없습니다."))?;
         let record = &source["record"];
         let original_classification = record["data_class"].as_str().unwrap_or("unknown").to_owned();
@@ -165,12 +167,11 @@ impl Draft
         let calibration_ports = planes::CalibrationPorts::new(&source["descriptor"],&record["calibration"],scroll,window,cx);
         let uncertainty = uncertainty::Uncertainties::new(source,scroll,window,cx);
         let processing = processing::Processing::new(&record["external_processing"],scroll,window,cx);
-        let previous_record = if editing {view.selection.clone()} else {Value::Null};
         let review_focus = cx.focus_handle().tab_index(90).tab_stop(true);
         let apply_focus = cx.focus_handle().tab_index(91).tab_stop(true);
         let actions_anchor = ScrollAnchor::for_handle(scroll.clone());
         let actions_scroll = [scroll_focus(&review_focus,&actions_anchor,window,cx),scroll_focus(&apply_focus,&actions_anchor,window,cx)];
-        Ok(Self {source:source.clone(),previous_record,revision,stamp:stamp.to_owned(),command:Uuid::new_v4(),name,reason,
+        Ok(Self {source:source.clone(),import:None,previous_record,revision,stamp:stamp.to_owned(),command:Uuid::new_v4(),name,reason,
             text_inputs,averages,start,stop,quantities,classification:original_classification.clone(),original_classification,evidence:"declared",calibration_ports,
             attachments:attachment::Attachments::new(&view.page["attachments"],&record["attachments"],cx),
             uncertainty,processing,
@@ -233,18 +234,57 @@ impl Draft
         self.attachments.collect(&self.source["record"], &mut values)?;
         self.uncertainty.collect(&mut quantities)?;
         self.processing.collect(&mut values)?;
-        Ok(json!({"expected_revision":self.revision,"draft_time_utc":self.stamp,"operation":"record",
-            "parameters":{"source":self.source["source"],"pin":self.source["pin"],"previous_record":self.previous_record,
-                "name":self.name.value(cx)?,"reason":self.reason.value(cx)?,"changes":{"values":values,"quantities":quantities}}}))
+        let mut parameters = json!({"name":self.name.value(cx)?,"reason":self.reason.value(cx)?,"changes":{"values":values,"quantities":quantities}});
+        let operation = if self.is_import()
+        {
+            "import_record"
+        }
+        else
+        {
+            parameters["source"] = self.source["source"].clone();
+            parameters["pin"] = self.source["pin"].clone();
+            parameters["previous_record"] = self.previous_record.clone();
+            "record"
+        };
+        Ok(json!({"expected_revision":self.revision,"draft_time_utc":self.stamp,"operation":operation,"parameters":parameters}))
+    }
+
+    fn preview(&self, project: &Project, input: &Value) -> Result<Value>
+    {
+        if let Some(import) = &self.import
+        {
+            return import.preview_measurement(project,input);
+        }
+        project.preview_measurement_edit(input)
+    }
+
+    fn apply(&self, project: &mut Project, review: &Review, hash: &str) -> Result<Value>
+    {
+        if let Some(import) = &self.import
+        {
+            return import.apply_measurement(project,&review.input,hash,self.command);
+        }
+        project.apply_measurement_review(&review.input,hash,self.command)
     }
 
     pub(super) fn render(&self, current_source: &Value, cx: &mut Context<Workspace>) -> Div
     {
-        let heading = if self.previous_record.is_null() {"새 시료·교정 기록"} else {"시료·교정 기록 수정"};
+        let heading = if self.is_import() {"가져오기와 새 시료·교정 기록"}
+            else if self.previous_record.is_null() {"새 시료·교정 기록"} else {"시료·교정 기록 수정"};
         let origin = self.source["source_revision"]["id"].as_str().unwrap_or_default();
         let mut panel = div().flex().flex_col().gap_2()
-            .child(section_title(heading))
-            .child(status("measurement-edit-origin",format!("고정 결과 개정 {origin}")))
+            .child(section_title(heading));
+        if let Some(import) = &self.import
+        {
+            let (description,digest) = import.description();
+            panel = panel.child(status("measurement-import-origin",description))
+                .child(status("measurement-import-digest",format!("원문 SHA-256 {digest}")));
+        }
+        else
+        {
+            panel = panel.child(status("measurement-edit-origin",format!("고정 결과 개정 {origin}")));
+        }
+        panel = panel
             .child(input_pair(&self.name,&self.reason))
             .child(div().flex().flex_wrap().gap_2().children(CLASSIFICATIONS.iter().enumerate().map(|(index,(id,label,value))| {
                 control(id,label,82 + index as isize).aria_selected(self.classification == *value)
@@ -303,6 +343,11 @@ impl Draft
                 {
                     panel = panel.child(status("measurement-review-range",format!("교정 대역 {}–{} Hz",values[0],values[1])));
                 }
+                if self.is_import()
+                {
+                    let count = candidate["page"]["total"].as_u64().unwrap_or(0);
+                    panel = panel.child(status("measurement-import-reviewed",format!("복소 자료 {count}개 표본과 측정 기록을 함께 등록합니다.")));
+                }
                 panel = panel.child(self.quantities.review(&self.source,review));
                 panel = panel.child(self.calibration_ports.review(candidate));
                 panel = panel.child(uncertainty::review(&self.source,review));
@@ -318,7 +363,7 @@ impl Draft
         panel.child(div().id("measurement-edit-actions").flex().flex_wrap().gap_2().anchor_scroll(Some(self.actions_anchor.clone()))
             .child(control("measurement-review","기록 검토",90).track_focus(&self.review_focus).on_click(cx.listener(review_click)))
             .when(self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions| actions
-                .child(control("measurement-apply","검토한 기록 적용",91).track_focus(&self.apply_focus)
+                .child(control("measurement-apply",if self.is_import() {"검토한 자료와 기록 함께 적용"} else {"검토한 기록 적용"},91).track_focus(&self.apply_focus)
                     .bg(rgb(0xe5eefc)).on_click(cx.listener(apply_click))))
             .child(control("measurement-edit-cancel","입력 취소",92).on_click(cx.listener(cancel))))
     }
@@ -359,7 +404,14 @@ pub(super) fn begin(workspace: &mut Workspace, source: &Value, editing: bool, wi
         {
             return None;
         }
-        match Draft::open(view, source, project.head(), editing, &scroll, window, cx)
+        let source = if editing {&view.detail} else {source};
+        if !source["source"].is_object() || !source["pin"].is_object()
+        {
+            view.notice = Some((Error::Schema("기록할 고정 결과를 먼저 선택하십시오.").to_string(),true));
+            return None;
+        }
+        let previous_record = if editing {view.selection.clone()} else {Value::Null};
+        match Draft::open(view, source, previous_record, project.head(), &scroll, window, cx)
         {
             Ok(draft) =>
             {
@@ -379,6 +431,70 @@ pub(super) fn begin(workspace: &mut Workspace, source: &Value, editing: bool, wi
     focus(next,window,cx);
 }
 
+pub(in crate::result_view) fn begin_import(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let scroll = workspace.scroll.clone();
+    let next = workspace.edit_results(|result, project| {
+        if result.measurement.editor.is_some()
+        {
+            result.import.measurement_import_problem("열린 측정 기록 초안을 먼저 적용하거나 취소하십시오.".to_owned());
+            return None;
+        }
+        let import = result.import.take_measurement_import()?;
+        if import.review()["revision_id"] != json!(project.head())
+        {
+            result.import.restore_measurement_import(import);
+            result.import.measurement_import_problem("가져오기 검토 뒤 편집 개정이 바뀌었습니다. 원문을 다시 선택하십시오.".to_owned());
+            return None;
+        }
+        result.measurement.open(project,Scope::Current);
+        match Draft::open(&result.measurement,import.review(),Value::Null,project.head(),&scroll,window,cx)
+        {
+            Ok(mut draft) =>
+            {
+                draft.import = Some(import);
+                let next = import_focus(&draft,window,cx);
+                result.measurement.editor = Some(draft);
+                result.measurement.notice = None;
+                result.tab = Tab::Measurement;
+                Some(next)
+            }
+            Err(error) =>
+            {
+                result.import.restore_measurement_import(import);
+                result.import.measurement_import_problem(error.to_string());
+                None
+            }
+        }
+    }).flatten();
+    focus(next,window,cx);
+}
+
+pub(in crate::result_view) fn resume_import(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let next = workspace.edit_results(|result, _| {
+        let draft = result.measurement.editor.as_ref().filter(|draft| draft.is_import())?;
+        result.tab = Tab::Measurement;
+        Some(import_focus(draft,window,cx))
+    }).flatten();
+    focus(next,window,cx);
+}
+
+fn import_focus(draft: &Draft, window: &mut Window, cx: &mut Context<Workspace>) -> FocusHandle
+{
+    let next = draft.name.entity.read(cx).focus.clone();
+    let handle = next.clone();
+    let anchor = draft.name.anchor.clone();
+    cx.on_next_frame(window,move |_,window,cx| {
+        if handle.is_focused(window)
+        {
+            anchor.scroll_to(window,cx);
+            window.on_next_frame(|window,_| window.refresh());
+        }
+    });
+    next
+}
+
 fn review_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let next = workspace.edit_results(|result, project| {
@@ -387,7 +503,7 @@ fn review_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, 
         draft.review = None;
         view.notice = None;
         let outcome = draft.input(cx).and_then(|input| {
-            let candidate = project.preview_measurement_edit(&input)?;
+            let candidate = draft.preview(project,&input)?;
             Ok(Review {input,candidate})
         });
         match outcome
@@ -432,19 +548,22 @@ fn apply_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, c
                 return Err(Error::Conflict("검토 후 기록 입력이 바뀌었습니다. 다시 검토하십시오."));
             }
             let hash = reviewed.candidate["review_hash"].as_str().ok_or(Error::Conflict("적용할 검토 해시가 없습니다."))?;
-            project.apply_measurement_review(&reviewed.input,hash,draft.command)
+            draft.apply(project,reviewed,hash)
         })();
         match outcome
         {
             Ok(reference) =>
             {
+                let from_import = draft.is_import();
                 view.editor = None;
                 view.read_page(project,project.head(),0);
                 view.select(project,reference);
                 view.selected_latest = !view.detail.is_null();
                 if view.selected_latest
                 {
-                    view.notice = Some(("새 측정 기록을 편집 개정에 적용했습니다.".to_owned(),false));
+                    let message = if from_import {"복소 자료와 측정 기록을 같은 편집 개정에 적용했습니다."}
+                        else {"새 측정 기록을 편집 개정에 적용했습니다."};
+                    view.notice = Some((message.to_owned(),false));
                     Some(view.revise_focus.clone())
                 }
                 else
@@ -469,7 +588,12 @@ fn cancel(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &m
         let view = &mut result.measurement;
         let draft = view.editor.take()?;
         view.notice = None;
-        if draft.previous_record.is_null()
+        if let Some(import) = draft.import
+        {
+            result.tab = Tab::Import;
+            Some(result.import.restore_measurement_import(import))
+        }
+        else if draft.previous_record.is_null()
         {
             Some(view.create_focus.clone())
         }

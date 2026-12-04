@@ -52,6 +52,12 @@ impl Project
     /// @brief 검토한 화면 후보를 공용 개정 기록자로 게시하고 최초 기록 참조를 반환한다.
     pub fn apply_measurement_review(&mut self, input: &Value, review_hash: &str, command: Uuid) -> Result<Value>
     {
+        self.apply_measurement_review_after(input,review_hash,command,|| Ok(()))
+    }
+
+    pub(super) fn apply_measurement_review_after(&mut self, input: &Value, review_hash: &str, command: Uuid,
+        check: impl FnOnce() -> Result<()>) -> Result<Value>
+    {
         crate::protocol::measurement_review_input(input)?;
         if !crate::archive::valid_digest(review_hash)
         {
@@ -63,6 +69,10 @@ impl Project
         if self.state.jobs.contains_key(&request_key)
         {
             return Err(Error::Conflict("편집에 이미 다른 작업의 요청 키를 사용했습니다."));
+        }
+        if !self.state.receipts.contains_key(&request_key)
+        {
+            check()?;
         }
         let mut apply = input.clone();
         apply["review_hash"] = json!(review_hash);
