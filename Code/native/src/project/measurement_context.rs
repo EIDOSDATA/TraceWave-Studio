@@ -50,7 +50,7 @@ impl Project
             "attachments":attachments,"snapshots":self.measurement_snapshots()?,"form":form(&Value::Null,now)?,
             "limits":{"records_per_kind":32,"record_bytes":64 * 1024,"registry_bytes":64 * 1024,"samples":1001,"page_size":201,
                 "attachment_bytes":512 * 1024,"attachments_per_project":16,"attachment_total_bytes":8 * 1024 * 1024},
-            "capabilities":{"record":true,"import_record":true,"align":[],"compare_record":false,
+            "capabilities":{"record":true,"import_record":true,"align":[],"compare_record":true,
                 "advanced_deembedding":false,"uncertainty_propagation":false},
             "physical_acceptance":"not_established"});
         if canonical_bytes(&result)?.len() > RESPONSE_LIMIT

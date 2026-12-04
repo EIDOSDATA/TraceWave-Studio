@@ -975,24 +975,7 @@ impl Session
                 self.project().preview_measurement_record(data)
             }
             "measurement.compare" | "measurement.conditions" =>
-            {
-                let query = comparison_query(method, data)?;
-                for side in ["left", "right"]
-                {
-                    let selected = &data[side];
-                    if !fields(selected, &["source","pin","record"])
-                    {
-                        return Err(Error::Schema("측정 비교의 고정 결과와 기록 참조가 필요합니다."));
-                    }
-                    result_source_input(&selected["source"])?;
-                    result_pin_input(&selected["pin"])?;
-                    if !selected["record"].is_null()
-                    {
-                        measurement_reference(&selected["record"])?;
-                    }
-                }
-                self.project().compare_measurements(data, query)
-            }
+                self.project().compare_measurements(data, measurement_comparison_query(method, data)?),
             "measurement.receipt" if fields(data, &["request_key","request_key_epoch"]) =>
                 self.project().measurement_receipt(identity(&data["request_key_epoch"])?, request_key(&data["request_key"])?, now),
             "result.revisions" if fields(data, &["offset", "limit", "catalog_hash"]) =>
@@ -1668,6 +1651,7 @@ fn measurement_review_input(data: &Value) -> crate::Result<()>
     {
         Some("record") => &["source","pin","previous_record","name","changes","reason"],
         Some("import_record") => &["network","name","changes","reason"],
+        Some("compare_record") => &["name","reason","comparison"],
         _ => return Err(Error::Unsupported("지원하지 않는 측정 후보 작업입니다.")),
     };
     if !fields(&data["parameters"], parameters)
@@ -1675,6 +1659,26 @@ fn measurement_review_input(data: &Value) -> crate::Result<()>
         return Err(Error::Schema("측정 기록 후보의 원본, 고정 참조와 변경 입력이 필요합니다."));
     }
     Ok(())
+}
+
+pub(crate) fn measurement_comparison_query(method: &str, data: &Value) -> crate::Result<crate::project::ComparisonQuery>
+{
+    let query = comparison_query(method, data)?;
+    for side in ["left", "right"]
+    {
+        let selected = &data[side];
+        if !fields(selected, &["source","pin","record"])
+        {
+            return Err(Error::Schema("측정 비교의 고정 결과와 기록 참조가 필요합니다."));
+        }
+        result_source_input(&selected["source"])?;
+        result_pin_input(&selected["pin"])?;
+        if !selected["record"].is_null()
+        {
+            measurement_reference(&selected["record"])?;
+        }
+    }
+    Ok(query)
 }
 
 pub(crate) fn result_source_input(source: &Value) -> crate::Result<()>
