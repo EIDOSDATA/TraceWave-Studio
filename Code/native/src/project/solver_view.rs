@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::inspection::{decode_reflection, reflection_impedance};
-use crate::solver::{NATIVE_PCB_PROFILE, FieldMonitor, FieldPage, FieldSamples, RadiationPage, radiation_chart};
+use crate::solver::{NATIVE_PCB_PROFILE, FieldMonitor, FieldPage, FieldSamples, RadiationObservations, RadiationPage,
+    radiation_chart, radiation_observations};
 
 struct SolverView<'a>
 {
@@ -10,6 +11,15 @@ struct SolverView<'a>
     operation: &'a Value,
     network: Value,
     metadata: Value,
+}
+
+struct RadiationSource<'a>
+{
+    snapshot: &'a Value,
+    recording: Value,
+    hdf: Vec<u8>,
+    waveforms: [Vec<u8>; 2],
+    resistance: f64,
 }
 
 impl Project
@@ -64,6 +74,23 @@ impl Project
     /// @brief 기존 방사 조회 계약으로 완료한 첫 여기의 원거리장 페이지를 읽는다.
     pub(crate) fn solver_radiation(&self, id: Uuid, page: RadiationPage) -> Result<Value>
     {
+        let source = self.radiation_source(id)?;
+        radiation_chart(id,source.snapshot,&source.recording,page,source.hdf,[&source.waveforms[0],&source.waveforms[1]],source.resistance)
+    }
+
+    /// @brief 저장한 변환 메타데이터와 실제 구면 표본을 연구의 원래 계획에 연결한다.
+    pub(super) fn study_radiation(&self, id: Uuid, expected: &Value) -> Result<RadiationObservations>
+    {
+        let source = self.radiation_source(id)?;
+        if source.recording != *expected
+        {
+            return Err(Error::Integrity("방사 연구의 원거리장 기록이 봉인한 폐곡면 계획과 다릅니다."));
+        }
+        radiation_observations(&source.recording,source.hdf,[&source.waveforms[0],&source.waveforms[1]],source.resistance)
+    }
+
+    fn radiation_source(&self, id: Uuid) -> Result<RadiationSource<'_>>
+    {
         let view = self.solver_view(id)?;
         let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(view.job)?)?;
         let recording = manifest.get("radiation_recording")
@@ -74,7 +101,8 @@ impl Project
         let (far, _) = self.read_solver_raw(view.job, &manifest, "excitation-1/pcb_nf2ff.h5")?;
         let (voltage, _) = self.read_solver_raw(view.job, &manifest, "excitation-1/port_ut_1")?;
         let (current, _) = self.read_solver_raw(view.job, &manifest, "excitation-1/port_it_1")?;
-        radiation_chart(id, &view.operation["snapshot"], recording, page, far, [&voltage,&current], resistance)
+        Ok(RadiationSource {snapshot:&view.operation["snapshot"],recording:recording.clone(),hdf:far,
+            waveforms:[voltage,current],resistance})
     }
 
     pub(super) fn has_probe_fields(&self, id: Uuid) -> Result<bool>

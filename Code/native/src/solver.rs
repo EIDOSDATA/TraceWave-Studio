@@ -27,7 +27,7 @@ mod task;
 
 pub(crate) use plans::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, make_native_plan, prepare_native_plan, solver_digest};
 pub(crate) use field::{FieldMonitor, FieldPage, FieldSamples};
-pub(crate) use radiation::{RadiationPage, radiation_chart, verify_transform};
+pub(crate) use radiation::{RadiationFrame, RadiationObservations, RadiationPage, radiation_chart, radiation_observations, verify_transform};
 pub(crate) use task::{SolverInputs, SolverTask};
 
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;

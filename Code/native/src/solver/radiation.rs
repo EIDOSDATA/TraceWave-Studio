@@ -8,7 +8,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 mod view;
-pub(crate) use view::{RadiationPage, radiation_chart};
+pub(crate) use view::{RadiationFrame, RadiationObservations, RadiationPage, radiation_chart, radiation_observations};
 
 const NAME: &str = "pcb_nf2ff";
 const PML_SEPARATION: usize = 2;

@@ -1,7 +1,8 @@
 //! @brief 같은 기록 주파수의 복소 S11과 임피던스에서 격자 쌍을 비교한다.
 
-use super::{Project, Study, StudyCase, StudyStatus};
+use super::{Project, Study, StudyCase, StudyStatus, radiation};
 use crate::inspection::{Reflection, ReflectionSample, decode_reflection, reflection_impedance};
+use crate::solver::RadiationObservations;
 use crate::{Error, Result, canonical_bytes};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -13,6 +14,7 @@ pub(super) struct StudySamples
     pub reflection: Reflection,
     pub impedance: Vec<[f64; 2]>,
     pub source_assessment: Value,
+    radiation: Option<RadiationObservations>,
 }
 
 struct Resonance
@@ -73,27 +75,57 @@ impl Project
         {
             return Err(Error::Integrity("격자 판정이 원래 연구의 정의·스냅샷·실행과 다릅니다."));
         }
+        if study.specification["settings"]["radiation"].is_object()
+        {
+            if parsed["reference_radiation_budget"].is_null()
+            {
+                return self.build_study_assessment(study);
+            }
+            for case in &study.cases
+            {
+                self.study_samples(study,case)?;
+            }
+        }
         Ok(parsed)
     }
 
     fn build_study_assessment(&self, study: &Study) -> Result<Value>
     {
-        self.verify_study_definition(study)?;
+        let definition = self.verify_study_definition(study)?;
         let data: Vec<_> = study.cases.iter().map(|case| self.study_samples(study,case)).collect::<Result<_>>()?;
         let profile = &study.specification["port_profile"];
+        let radiation_profile = &study.specification["radiation_profile"];
         let levels = |name: &str| study.specification[name]["minimum_levels"].as_u64()
             .ok_or(Error::Integrity("격자 판정 최소 수준을 봉인해야 합니다."));
         let minimum_met = data.len() as u64 >= levels("port_profile")?.max(levels("radiation_profile")?);
         let comparisons: Vec<_> = data.windows(2).enumerate().map(|(index,pair)| {
-            Ok(json!({"left":index,"right":index+1,"port":compare(&pair[0],&pair[1],profile,false)?}))
+            let port = compare(&pair[0],&pair[1],profile,false)?;
+            let mut row = json!({"left":index,"right":index+1,"port":port});
+            if let (Some(first),Some(second)) = (&pair[0].radiation,&pair[1].radiation)
+            {
+                let delta = port["metrics"]["max_s11_complex_delta"].as_f64()
+                    .ok_or(Error::Integrity("방사 판정에 사용한 포트 차이의 근거가 없습니다."))?;
+                row["radiation"] = radiation::compare(first,second,radiation_profile,&definition["preflight_guards"][index],index,delta)?;
+            }
+            Ok(row)
         }).collect::<Result<_>>()?;
         let stability = comparisons.last().filter(|_| minimum_met)
             .and_then(|row| row["port"]["status"].as_str()).unwrap_or("not_established");
+        let radiation_stability = if minimum_met
+        {
+            comparisons.last().and_then(|row| row["radiation"]["status"].as_str()).unwrap_or("not_evaluated")
+        }
+        else
+        {
+            "not_established"
+        };
+        let radiation_budget = data.last().and_then(|last| last.radiation.as_ref().map(|far| (last,far)))
+            .map(|(last,far)| radiation::power_audit(far,&last.reflection,radiation_profile)).transpose()?;
         let result_ids: Vec<_> = study.cases.iter().map(|case| case.result_id).collect();
         let assessment = json!({"schema":ASSESSMENT,"study_id":study.id,"snapshot":study.snapshot,"definition":study.definition,
             "case_result_ids":result_ids,"scope":"mesh_axis_only","minimum_levels_met":minimum_met,"port_stability":stability,
-            "radiation_mesh_stability":if minimum_met {"not_evaluated"} else {"not_established"},
-            "comparisons":comparisons,"reference_radiation_budget":null,"reference_energy_closure":"not_evaluated",
+            "radiation_mesh_stability":radiation_stability,"comparisons":comparisons,"reference_radiation_budget":radiation_budget,
+            "reference_energy_closure":"not_evaluated",
             "individual_loss_stability":null,"all_axes_convergence":"not_evaluated",
             "physics_validated":false,"fabrication_validated":false,"measurement_validated":false});
         if canonical_bytes(&assessment)?.len() > 60 * 1024
@@ -137,7 +169,9 @@ impl Project
             };
             impedance.push([real,imaginary]);
         }
-        Ok(StudySamples {reflection,impedance,source_assessment:json!({"status":"computed_unvalidated","converged":true,
+        let recording = &plan["case"]["projection"]["radiation_recording"];
+        let radiation = recording.is_object().then(|| self.study_radiation(id,recording)).transpose()?;
+        Ok(StudySamples {reflection,impedance,radiation,source_assessment:json!({"status":"computed_unvalidated","converged":true,
             "finite_samples":true,"physics_validated":false,"termination":stats["state"],"timesteps":timesteps})})
     }
 }

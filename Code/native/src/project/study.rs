@@ -3,6 +3,7 @@
 mod specification;
 mod execution;
 mod assessment;
+mod radiation;
 
 use super::*;
 use crate::solver::{make_native_plan, solver_digest, verify_transform};
@@ -188,7 +189,7 @@ impl Project
         Ok(result)
     }
 
-    fn verify_study_definition(&self, study: &Study) -> Result<()>
+    fn verify_study_definition(&self, study: &Study) -> Result<Value>
     {
         let raw = self.read_artifact_reference(&study.definition,256 * 1024)?;
         let definition: Value = serde_json::from_slice(&raw)?;
@@ -200,7 +201,7 @@ impl Project
             return Err(Error::Integrity("연구의 불변 정의 또는 사례 참조가 등록 내용과 다릅니다."));
         }
         self.frozen_source(&study.snapshot)?;
-        Ok(())
+        Ok(definition)
     }
 
     fn verify_study_case(&self, study: &Study, case: &StudyCase) -> Result<Value>
