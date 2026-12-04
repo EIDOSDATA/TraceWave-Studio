@@ -1,6 +1,7 @@
 //! @brief 고정 복소 자료의 원래 기준과 별도 변환 후보를 검토한다.
 
 mod plane;
+mod fixtures;
 
 use gpui::{App, ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
@@ -21,6 +22,7 @@ enum Operation
     Convert(&'static str),
     Renormalize,
     ShiftPlane,
+    DeembedFixtures,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,6 +53,7 @@ struct Draft
     name: Input,
     reference: Input,
     plane: plane::Plane,
+    fixtures: fixtures::Fixtures,
     check: AnchoredControl,
     apply: AnchoredControl,
     candidate_tab: AnchoredControl,
@@ -153,6 +156,7 @@ impl Draft
             Some(Operation::Renormalize) => json!({"operation":"renormalize",
                 "reference":{"text":self.reference.value(cx)?,"unit":"ohm","source_refs":[]}}),
             Some(Operation::ShiftPlane) => self.plane.options(cx)?,
+            Some(Operation::DeembedFixtures) => self.fixtures.options()?,
             None => return Err(Error::Schema("복소 변환 종류를 선택하십시오.")),
         };
         Ok(json!({"expected_revision":self.revision,"operation":"transform",
@@ -207,15 +211,22 @@ impl Draft
         let operations = [("network-transform-to-s","S",Operation::Convert("S")),
             ("network-transform-to-z","Z",Operation::Convert("Z")),("network-transform-to-y","Y",Operation::Convert("Y")),
             ("network-transform-renormalize","Z0 재정규화",Operation::Renormalize),
-            ("network-transform-shift-plane","기준면 이동",Operation::ShiftPlane)];
+            ("network-transform-shift-plane","기준면 이동",Operation::ShiftPlane),
+            ("network-transform-deembed-fixtures","양쪽 치구 제거",Operation::DeembedFixtures)];
+        let scattering = self.source["descriptor"]["parameter_kind"] == "S";
+        let two_ports = array(&self.source["descriptor"]["port_ids"]).len() == 2;
         div().flex().flex_col().gap_2().child(self.name.render())
             .child(div().flex().flex_wrap().gap_2().children(operations.into_iter().enumerate()
-                .filter(|(_,(_,_,operation))| matches!(operation,Operation::Convert(_))
-                    || self.source["descriptor"]["parameter_kind"] == "S")
+                .filter(|(_,(_,_,operation))| match operation
+                {
+                    Operation::Convert(_) => true,
+                    Operation::Renormalize | Operation::ShiftPlane => scattering,
+                    Operation::DeembedFixtures => scattering && two_ports,
+                })
                 .map(|(index,(id,name,operation))| {
                     let active = self.operation == Some(operation);
                     control(id,name,58 + index as isize).aria_selected(active).when(active, |button| button.bg(rgb(0xe5eefc)))
-                        .on_click(action(cx, move |view,_| {
+                        .on_click(action(cx, move |view,project| {
                             if let Some(draft) = &mut view.transform.draft
                             {
                                 if draft.operation != Some(operation)
@@ -223,12 +234,20 @@ impl Draft
                                     draft.operation = Some(operation);
                                     draft.reviewed = None;
                                     view.transform.notice = None;
+                                    if operation == Operation::DeembedFixtures
+                                    {
+                                        if let Err(error) = draft.fixtures.load(project,draft.revision,&draft.source["source"]["dataset_id"])
+                                        {
+                                            view.transform.notice = Some((error.to_string(),true));
+                                        }
+                                    }
                                 }
                             }
                         }))
                 })))
             .when(self.operation == Some(Operation::Renormalize), |panel| panel.child(self.reference.render()))
             .when(self.operation == Some(Operation::ShiftPlane), |panel| panel.child(self.plane.render(cx)))
+            .when(self.operation == Some(Operation::DeembedFixtures), |panel| panel.child(self.fixtures.render(cx)))
             .child(basis(&self.source["descriptor"],&Value::Null))
     }
 
@@ -289,6 +308,7 @@ fn begin(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mu
         view.transform.draft = Some(Draft {source:view.detail.clone(),revision:project.head(),command:Uuid::new_v4(),
             page:Page::Conditions,operation:None,name,
             reference:Input::new("network-transform-z0","새 기준 임피던스 Ω",String::new(),68,&scroll,window,cx),plane,
+            fixtures:fixtures::Fixtures::default(),
             check:AnchoredControl::new(86,&scroll,window,cx),apply:AnchoredControl::new(87,&scroll,window,cx),
             candidate_tab:AnchoredControl::new(51,&scroll,window,cx),
             reviewed:None,channel:0,original:Value::Null});
@@ -540,12 +560,46 @@ fn diagnostic_table(id: &'static str, samples: &[Value], offset: usize) -> State
         }).collect();
         return table(id,"정합 선로 이동 진단",&["주파수","상태","유효 채널"],rows);
     }
+    if samples.first().is_some_and(|row| row.get("fixture_condition_numbers").is_some() || row.get("missing_inputs").is_some())
+    {
+        let rows = samples.iter().enumerate().map(|(index,row)| {
+            (format!("{id}-{}",offset+index),vec![frequency(&row["frequency_hz"]),sample_state(&row["status"]).to_owned(),
+                number(&row["fixture_condition_numbers"][0]),number(&row["fixture_condition_numbers"][1]),
+                number(&row["relative_residual"]),fixture_reason(row)])
+        }).collect();
+        return table_with_spans(id,"치구 제거 수치 진단",&["주파수","상태","왼쪽 조건수","오른쪽 조건수","결합 잔차","근거"],
+            &[1,1,1,1,1,2],rows);
+    }
     let rows = samples.iter().enumerate().map(|(index,row)| {
         (format!("{id}-{}",offset+index),vec![frequency(&row["frequency_hz"]),sample_state(&row["status"]).to_owned(),
             number(&row["condition_number"]),number(&row["relative_residual"]),
             number(&row["first_conversion"]["condition_number"]),number(&row["first_conversion"]["relative_residual"])])
     }).collect();
     table(id,"복소 변환 수치 진단",&["주파수","상태","조건수","상대 잔차","S→Z 조건수","S→Z 잔차"],rows)
+}
+
+fn fixture_reason(row: &Value) -> String
+{
+    if let Some(inputs) = row["missing_inputs"].as_array()
+    {
+        let missing = inputs.iter().map(|name| match name.as_str()
+        {
+            Some("left") => "왼쪽",
+            Some("combined") => "결합",
+            Some("right") => "오른쪽",
+            _ => "미정",
+        }).collect::<Vec<_>>().join(", ");
+        return format!("{missing} 표본 누락");
+    }
+    match row["reason"].as_str()
+    {
+        Some("forward_transmission") => "정방향 전송",
+        Some("fixture_transfer") => "치구 전송 행렬",
+        Some("derived_transfer") => "파생 전송 행렬",
+        Some("derived_scattering") => "파생 산란 행렬",
+        Some("cascade_residual") => "원래 결합 재구성",
+        _ => "—",
+    }.to_owned()
 }
 
 fn modal_table(id: &'static str, samples: &[Value], offset: usize) -> Option<Stateful<Div>>
