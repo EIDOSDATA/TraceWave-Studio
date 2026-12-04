@@ -415,7 +415,7 @@ fn pair_magnitude([real, imag]: Pair) -> f64
 }
 
 /// @brief 에르미트 행렬 SᴴS의 최대 고윳값으로 가장 큰 특이값을 구한다.
-fn singular_max(matrix: &[Vec<Pair>]) -> f64
+pub(super) fn singular_max(matrix: &[Vec<Pair>]) -> f64
 {
     let count = matrix.len();
     let left = gram(matrix, 0, 0)[0];

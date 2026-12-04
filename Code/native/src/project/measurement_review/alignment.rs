@@ -1,6 +1,7 @@
 //! @brief 정렬에서 계산한 복소 자료, 진단과 원래 표본 계보를 함께 봉인한다.
 
 mod operations;
+mod renormalize;
 
 use super::*;
 
@@ -22,7 +23,7 @@ impl Project
         let path = self.api_path()?;
         let (engine, manifest_uri, manifest) = measurement_engine(&path)?;
         let identity = json!({"schema":"tracewave.native-measurement-alignment/0.1","version":env!("CARGO_PKG_VERSION"),
-            "host_identity_hash":engine["host_identity_hash"],"operations":["permute_ports","linear_ri"]});
+            "host_identity_hash":engine["host_identity_hash"],"operations":["permute_ports","renormalize","linear_ri"]});
         let worker_input = json!({"operation":"measurement.align","inputs":{"dataset":original,"specification":specification}});
         let input_hash = sha256(&canonical_bytes(&worker_input)?);
         let mut calculated = operations::run(original, &specification, &identity)?;
@@ -54,6 +55,17 @@ impl Project
         let hdf5 = table.encode_hdf5(&dataset, ARTIFACT_LIMIT)?;
         let diagnostics = calculated["diagnostics"].take();
         let diagnostic_raw = canonical_bytes(&json!({"schema":"rfad.network-diagnostics/0.1","samples":diagnostics}))?;
+        let rows = diagnostics.as_array().ok_or(Error::Integrity("정렬 진단 목록을 찾을 수 없습니다."))?;
+        let invalid_count = rows.iter().filter(|row| row["status"] != "valid").count();
+        let issues = if invalid_count == 0
+        {
+            json!([])
+        }
+        else
+        {
+            json!([{"code":"E_NUMERIC","message":format!("정렬 중 무효 수치 진단이 {invalid_count}개 발생했습니다. 무효 표본은 합격값이 아니며 전체 진단을 확인하십시오."),
+                "details":{"invalid_diagnostic_count":invalid_count,"diagnostic_count":rows.len()}}])
+        };
         let directory = format!("{path}/measurement/{id}");
         let dataset_uri = format!("{directory}/dataset.json");
         let hdf5_uri = format!("{directory}/normalized.h5");
@@ -101,7 +113,7 @@ impl Project
         let entry = json!({"id":id,"name":parameters["name"],"artifact":artifact});
         let output = json!({"dataset_id":id,"record":null,"record_artifact":artifact,"descriptor":table.descriptor(&dataset),
             "page":table.page([0,0],0,201)?,"summary":{"name":parameters["name"],"data_class":"derived","measurement_validated":false},
-            "context_assessment":selected.context()?,"issues":[],"diagnostics":diagnostics,"diagnostic_count":0,
+            "context_assessment":selected.context()?,"issues":issues,"diagnostics":&rows[..rows.len().min(8)],"diagnostic_count":rows.len(),
             "diagnostics_artifact":diagnostic_ref,"diagnostics_preview_limit":8,"all_diagnostics_method":"network.diagnostics",
             "engine":{"execution":execution,"host_source":engine["host_source"]},
             "changes":[{"field":"network","label":"정렬 파생 자료","before":selected.source.label,"after":parameters["name"]}]});

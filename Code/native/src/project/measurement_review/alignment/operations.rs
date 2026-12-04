@@ -2,6 +2,7 @@
 
 use super::super::values::{fields, refs, text};
 use super::super::super::network_import::{parse_network_number, validate_source_json};
+use super::renormalize;
 use crate::{Error, Result, canonical_bytes, canonical_hash};
 use num_rational::BigRational;
 use num_traits::Zero;
@@ -23,6 +24,7 @@ pub(super) fn normalize(input: &Value, dataset: &Value) -> Result<Value>
     text(&input["reason"], 512)?;
     refs(&input["source_refs"])?;
     let ports = array(&dataset["port_ids"])?.len();
+    let mut sample_count = array(&dataset["frequency_hz"])?.len();
     let operations = input["operations"].as_array().filter(|items| (1..=3).contains(&items.len()))
         .ok_or(Error::Resource("정렬 단계는 1~3개입니다."))?;
     let mut normalized = Vec::with_capacity(operations.len());
@@ -53,7 +55,22 @@ pub(super) fn normalize(input: &Value, dataset: &Value) -> Result<Value>
                 {
                     return Err(Error::Schema("정렬 주파수는 중복 없는 비음수 증가 목록입니다."));
                 }
+                sample_count = frequencies.len();
                 json!({"kind":kind,"frequency_hz":frequencies,"max_gap_hz":gap})
+            }
+            "renormalize" =>
+            {
+                fields(item, &["kind","references"])?;
+                if dataset["parameter_kind"] != "S"
+                {
+                    return Err(Error::Unsupported("Z0 재정규화의 입력은 S 자료입니다."));
+                }
+                let requested = item["references"].as_array().filter(|items| items.len() == ports)
+                    .ok_or(Error::Schema("현재 순서의 모든 포트에 기준 임피던스를 명시하십시오."))?;
+                let references = requested.iter().map(|value| quantity(value, "impedance")?
+                    .filter(|value| *value > 0.0).map(|value| [value,0.0])
+                    .ok_or(Error::Unit("기준 임피던스는 양의 실수여야 합니다."))).collect::<Result<Vec<_>>>()?;
+                json!({"kind":kind,"z0_ohm":vec![references;sample_count]})
             }
             _ => return Err(Error::Unsupported("지원하지 않는 정렬 작업입니다.")),
         };
@@ -73,24 +90,34 @@ pub(super) fn run(original: &Value, specification: &Value, engine: &Value) -> Re
 {
     let mut result = original.clone();
     let mut lineage = Vec::new();
+    let mut diagnostics = Vec::new();
     for operation in array(&specification["operations"])?
     {
         let input_hash = canonical_hash(&result)?;
-        let step = if operation["kind"] == "permute_ports"
+        if operation["kind"] == "renormalize"
         {
-            permute(&mut result, &operation["order"])?
+            let (step, rows) = renormalize::run(&mut result, &operation["z0_ohm"], &input_hash, lineage.len())?;
+            lineage.push(step);
+            diagnostics.extend(rows);
         }
         else
         {
-            interpolate(&mut result, &operation["frequency_hz"], &operation["max_gap_hz"])?
-        };
-        record_operation(&mut result, input_hash, &step)?;
-        lineage.push(step);
+            let step = if operation["kind"] == "permute_ports"
+            {
+                permute(&mut result, &operation["order"])?
+            }
+            else
+            {
+                interpolate(&mut result, &operation["frequency_hz"], &operation["max_gap_hz"])?
+            };
+            record_operation(&mut result, input_hash, &step)?;
+            lineage.push(step);
+        }
     }
     let overall = json!({"kind":"alignment","specification":specification,"engine":engine,
         "uncertainty_propagation":"not_performed"});
     record_operation(&mut result, canonical_hash(original)?, &overall)?;
-    Ok(json!({"dataset":result,"lineage":lineage,"diagnostics":[],"engine":engine}))
+    Ok(json!({"dataset":result,"lineage":lineage,"diagnostics":diagnostics,"engine":engine}))
 }
 
 fn normalize_frequencies(input: &Value) -> Result<Vec<f64>>
@@ -131,13 +158,18 @@ fn normalize_frequencies(input: &Value) -> Result<Vec<f64>>
 
 fn frequency(value: &Value) -> Result<Option<f64>>
 {
+    quantity(value, "frequency")
+}
+
+fn quantity(value: &Value, dimension: &str) -> Result<Option<f64>>
+{
     let supplied = value.as_object().is_some_and(|map| map.contains_key("value_si"));
     let unit = if supplied
     {
         fields(value, &["value_si","dimension","display_unit","status","source_refs"])?;
-        if value["dimension"] != "frequency"
+        if value["dimension"] != dimension
         {
-            return Err(Error::Unit("정렬 값의 차원은 주파수여야 합니다."));
+            return Err(Error::Unit("정렬 값과 요청한 단위의 차원이 다릅니다."));
         }
         &value["display_unit"]
     }
@@ -151,13 +183,13 @@ fn frequency(value: &Value) -> Result<Option<f64>>
     {
         return Err(Error::Unit("출처는 비어 있지 않은 문자열의 목록이어야 합니다."));
     }
-    let scale = match unit.as_str()
+    let scale = match (dimension,unit.as_str())
     {
-        Some("Hz") => 1.0,
-        Some("kHz") => 1e3,
-        Some("MHz") => 1e6,
-        Some("GHz") => 1e9,
-        _ => return Err(Error::Unit("지원하지 않는 정렬 주파수 단위입니다.")),
+        ("frequency",Some("Hz")) | ("impedance",Some("ohm")) => 1.0,
+        ("frequency",Some("kHz")) | ("impedance",Some("kohm")) => 1e3,
+        ("frequency",Some("MHz")) => 1e6,
+        ("frequency",Some("GHz")) => 1e9,
+        _ => return Err(Error::Unit("지원하지 않는 정렬 수량 단위입니다.")),
     };
     if supplied
     {
@@ -302,6 +334,27 @@ fn interpolate(dataset: &mut Value, target: &Value, maximum: &Value) -> Result<V
 
 fn require_interpolation_basis(dataset: &Value) -> Result<()>
 {
+    require_basis(dataset)?;
+    if dataset["phasor_convention"] == "unknown"
+    {
+        return Err(Error::Unsupported("보간에 시간/위상 부호 규약이 필요합니다."));
+    }
+    let impedance = dataset["z0_ohm"].as_array().ok_or(Error::Conflict("기준 임피던스가 미정입니다."))?;
+    let mut first = None;
+    for row in impedance
+    {
+        let reference = real_references(row)?;
+        if first.as_ref().is_some_and(|first| *first != reference)
+        {
+            return Err(Error::Unsupported("주파수 의존 Z0의 보간은 지원하지 않습니다."));
+        }
+        first.get_or_insert(reference);
+    }
+    Ok(())
+}
+
+pub(super) fn require_basis(dataset: &Value) -> Result<()>
+{
     if dataset["wave_definition"] == "unknown" || array(&dataset["port_modes"])?.iter().any(|mode| mode != "single_ended")
     {
         return Err(Error::Unsupported("파 정의와 단일종단 포트 모드를 명시하십시오."));
@@ -314,33 +367,27 @@ fn require_interpolation_basis(dataset: &Value) -> Result<()>
     {
         return Err(Error::Conflict("기준면이 미정입니다. 조건을 명시적으로 확인하십시오."));
     }
-    if dataset["phasor_convention"] == "unknown"
-    {
-        return Err(Error::Unsupported("보간에 시간/위상 부호 규약이 필요합니다."));
-    }
-    let impedance = dataset["z0_ohm"].as_array().ok_or(Error::Conflict("기준 임피던스가 미정입니다."))?;
-    let mut first = None;
-    for row in impedance
-    {
-        let reference = array(row)?.iter().map(|pair| {
-            if pair.is_null()
-            {
-                return Err(Error::Conflict("기준 임피던스가 미정입니다."));
-            }
-            let real = number(&pair[0])?;
-            if real <= 0.0 || number(&pair[1])? != 0.0
-            {
-                return Err(Error::Unsupported("현재 보간은 양의 실수 기준 임피던스를 지원합니다."));
-            }
-            Ok(real)
-        }).collect::<Result<Vec<_>>>()?;
-        if first.as_ref().is_some_and(|first| *first != reference)
-        {
-            return Err(Error::Unsupported("주파수 의존 Z0의 보간은 지원하지 않습니다."));
-        }
-        first.get_or_insert(reference);
-    }
     Ok(())
+}
+
+pub(super) fn real_references(row: &Value) -> Result<Vec<f64>>
+{
+    if row.is_null()
+    {
+        return Err(Error::Conflict("기준 임피던스가 미정입니다."));
+    }
+    array(row)?.iter().map(|pair| {
+        if pair.is_null()
+        {
+            return Err(Error::Conflict("기준 임피던스가 미정입니다."));
+        }
+        let real = number(&pair[0])?;
+        if real <= 0.0 || number(&pair[1])? != 0.0
+        {
+            return Err(Error::Unsupported("현재 변환은 양의 실수 기준 임피던스를 지원합니다."));
+        }
+        Ok(real)
+    }).collect()
 }
 
 fn interpolated_matrix(left: &Value, right: &Value, ports: usize, weight: f64) -> Result<Value>
