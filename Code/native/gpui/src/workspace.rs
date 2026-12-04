@@ -541,7 +541,8 @@ fn paint_curve(window: &mut Window, bounds: Bounds<Pixels>, curve: &Reflection, 
     }
 }
 
-fn stroke(window: &mut Window, mut points: impl Iterator<Item = Point<Pixels>>, width: Pixels, color: Hsla)
+/// @brief 같은 창의 도면과 결과 그래프에 연속 선을 그린다.
+pub(crate) fn stroke(window: &mut Window, mut points: impl Iterator<Item = Point<Pixels>>, width: Pixels, color: Hsla)
 {
     if let Some(start) = points.next()
     {

@@ -32,10 +32,10 @@ impl RadiationView
             phi_offset: 0,
             target: 0,
             error: None,
-            previous_theta: cx.focus_handle().tab_index(34).tab_stop(true),
-            next_theta: cx.focus_handle().tab_index(35).tab_stop(true),
-            previous_phi: cx.focus_handle().tab_index(36).tab_stop(true),
-            next_phi: cx.focus_handle().tab_index(37).tab_stop(true),
+            previous_theta: cx.focus_handle().tab_index(35).tab_stop(true),
+            next_theta: cx.focus_handle().tab_index(36).tab_stop(true),
+            previous_phi: cx.focus_handle().tab_index(37).tab_stop(true),
+            next_phi: cx.focus_handle().tab_index(38).tab_stop(true),
         }
     }
 
@@ -89,7 +89,7 @@ impl RadiationView
         panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
             .child(status("radiation-theta", format!("θ {theta}° · {} / {theta_count}", self.theta + 1)))
             .when(self.theta > 0, |line| line.child(
-                control("radiation-theta-prev", "이전 θ", 34).track_focus(&self.previous_theta)
+                control("radiation-theta-prev", "이전 θ", 35).track_focus(&self.previous_theta)
                     .on_click(action_with_focus(cx, |view, project| {
                         view.radiation.theta = view.radiation.theta.saturating_sub(1);
                         view.load_radiation(project);
@@ -97,7 +97,7 @@ impl RadiationView
                     })),
             ))
             .when_some(self.page["next_offset"].as_u64(), |line, next| line.child(
-                control("radiation-theta-next", "다음 θ", 35).track_focus(&self.next_theta)
+                control("radiation-theta-next", "다음 θ", 36).track_focus(&self.next_theta)
                     .on_click(action_with_focus(cx, move |view, project| {
                         view.radiation.theta = next as usize;
                         view.load_radiation(project);
@@ -107,7 +107,7 @@ impl RadiationView
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(status("radiation-phi", format!("φ 표본 {}–{phi_end} / {}", self.phi_offset + 1, phi.len())))
                 .when(self.phi_offset > 0, |line| line.child(
-                    control("radiation-phi-prev", "이전 φ 묶음", 36).track_focus(&self.previous_phi)
+                    control("radiation-phi-prev", "이전 φ 묶음", 37).track_focus(&self.previous_phi)
                         .on_click(action_with_focus(cx, |view, _| {
                             let radiation = &mut view.radiation;
                             radiation.phi_offset = radiation.phi_offset.saturating_sub(PHI_PAGE_SIZE);
@@ -115,7 +115,7 @@ impl RadiationView
                         })),
                 ))
                 .when(phi_end < phi.len(), |line| line.child(
-                    control("radiation-phi-next", "다음 φ 묶음", 37).track_focus(&self.next_phi)
+                    control("radiation-phi-next", "다음 φ 묶음", 38).track_focus(&self.next_phi)
                         .on_click(action_with_focus(cx, |view, _| {
                             let radiation = &mut view.radiation;
                             radiation.phi_offset += PHI_PAGE_SIZE;
@@ -144,11 +144,11 @@ impl RadiationView
         panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
             .child(status("radiation-target", format!("{name} · {} / {count}", self.target + 1)))
             .when(count > 1, |line| line
-                .child(control("radiation-target-prev", "이전 목표", 38).on_click(action(cx, move |view, project| {
+                .child(control("radiation-target-prev", "이전 목표", 39).on_click(action(cx, move |view, project| {
                     view.radiation.target = (view.radiation.target + count - 1) % count;
                     view.load_radiation(project);
                 })))
-                .child(control("radiation-target-next", "다음 목표", 39).on_click(action(cx, move |view, project| {
+                .child(control("radiation-target-next", "다음 목표", 40).on_click(action(cx, move |view, project| {
                     view.radiation.target = (view.radiation.target + 1) % count;
                     view.load_radiation(project);
                 })))));

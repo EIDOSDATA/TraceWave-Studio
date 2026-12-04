@@ -1,6 +1,7 @@
 //! @brief 결과 원본을 선택하고 봉인된 전력과 효율을 읽기 전용으로 표시한다.
 
 mod radiation;
+mod cut;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
@@ -11,6 +12,7 @@ use uuid::Uuid;
 
 use crate::workspace::{Workspace, control, section_title};
 use radiation::RadiationView;
+use cut::CutView;
 
 const PAGE_SIZE: usize = 5;
 
@@ -23,6 +25,14 @@ enum Scope
     Archived { revision: Uuid, snapshot: Option<Uuid> },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab
+{
+    Power,
+    Polarization,
+    Pattern,
+}
+
 pub(crate) struct ResultView
 {
     scope: Scope,
@@ -30,8 +40,9 @@ pub(crate) struct ResultView
     detail: Value,
     metrics: Value,
     frequency: usize,
-    show_radiation: bool,
+    tab: Tab,
     radiation: RadiationView,
+    cut: CutView,
     revisions_focus: FocusHandle,
     back_focus: FocusHandle,
     previous_page: FocusHandle,
@@ -52,14 +63,15 @@ impl ResultView
             detail: Value::Null,
             metrics: Value::Null,
             frequency: 0,
-            show_radiation: false,
+            tab: Tab::Power,
             radiation: RadiationView::new(cx),
-            revisions_focus: cx.focus_handle().tab_index(21).tab_stop(true),
-            back_focus: cx.focus_handle().tab_index(23).tab_stop(true),
-            previous_page: cx.focus_handle().tab_index(30).tab_stop(true),
-            next_page: cx.focus_handle().tab_index(31).tab_stop(true),
-            previous_frequency: cx.focus_handle().tab_index(32).tab_stop(true),
-            next_frequency: cx.focus_handle().tab_index(33).tab_stop(true),
+            cut: CutView::new(cx),
+            revisions_focus: cx.focus_handle().tab_index(22).tab_stop(true),
+            back_focus: cx.focus_handle().tab_index(24).tab_stop(true),
+            previous_page: cx.focus_handle().tab_index(31).tab_stop(true),
+            next_page: cx.focus_handle().tab_index(32).tab_stop(true),
+            previous_frequency: cx.focus_handle().tab_index(33).tab_stop(true),
+            next_frequency: cx.focus_handle().tab_index(34).tab_stop(true),
             error: None,
         };
         view.read_list(project, 0, Value::Null);
@@ -74,6 +86,7 @@ impl ResultView
         self.metrics = Value::Null;
         self.frequency = 0;
         self.radiation.reset();
+        self.cut.reset();
         self.read_list(project, 0, Value::Null);
     }
 
@@ -119,6 +132,7 @@ impl ResultView
         self.metrics = Value::Null;
         self.frequency = 0;
         self.radiation.reset();
+        self.cut.reset();
         self.error = None;
         let selected = (|| -> Result<(Value, Value)> {
             let detail = project.describe_result(&source)?;
@@ -139,9 +153,15 @@ impl ResultView
 
     fn load_radiation(&mut self, project: &Project)
     {
-        if self.show_radiation && self.detail["available_views"]["radiation"] == true
+        if self.detail["available_views"]["radiation"] != true
         {
-            self.radiation.read(project, &self.detail, self.frequency);
+            return;
+        }
+        match self.tab
+        {
+            Tab::Power => {}
+            Tab::Polarization => self.radiation.read(project, &self.detail, self.frequency),
+            Tab::Pattern => self.cut.read(project, &self.detail, self.frequency),
         }
     }
 
@@ -168,7 +188,7 @@ impl ResultView
             ("results-revisions", "보존 개정", Scope::Revisions),
             ("results-solver", "완료 해석", Scope::Solver)];
         let scopes = choices.into_iter().enumerate().map(|(index, (id, title, scope))| {
-            control(id, title, 20 + index as isize).aria_selected(scope == active)
+            control(id, title, 21 + index as isize).aria_selected(scope == active)
                 .when(scope == active, |tab| tab.border_color(rgb(0x125ca5)).bg(rgb(0xe5eefc)))
                 .when(scope == Scope::Revisions, |tab| tab.track_focus(&self.revisions_focus))
                 .on_click(action(cx, move |view, project| view.open_scope(project, scope)))
@@ -178,7 +198,7 @@ impl ResultView
             .child(section_title("결과 원본"))
             .child(div().flex().flex_wrap().gap_2().children(scopes))
             .when(matches!(self.scope, Scope::Archived { .. }), |panel| panel.child(
-                control("results-back-revisions", "보존 개정으로 돌아가기", 23)
+                control("results-back-revisions", "보존 개정으로 돌아가기", 24)
                     .track_focus(&self.back_focus)
                     .on_click(action_with_focus(cx, |view, project| {
                         view.open_scope(project, Scope::Revisions);
@@ -231,14 +251,14 @@ impl ResultView
         panel.child(status("results-count", format!("{}–{} / {count}건", offset + 1, offset + rows.len())))
             .child(div().flex().gap_2()
                 .when(offset > 0, |buttons| buttons.child(
-                    control("results-list-prev", "이전 목록", 30).track_focus(&self.previous_page)
+                    control("results-list-prev", "이전 목록", 31).track_focus(&self.previous_page)
                         .on_click(action_with_focus(cx, move |view, project| {
                             view.read_list(project, offset.saturating_sub(PAGE_SIZE), view.page["catalog_hash"].clone());
                             (view.page["offset"] == 0).then(|| view.next_page.clone())
                         })),
                 ))
                 .when_some(next, |buttons, next| buttons.child(
-                    control("results-list-next", "다음 목록", 31).track_focus(&self.next_page)
+                    control("results-list-next", "다음 목록", 32).track_focus(&self.next_page)
                         .on_click(action_with_focus(cx, move |view, project| {
                             view.read_list(project, next as usize, view.page["catalog_hash"].clone());
                             view.page["next_offset"].is_null().then(|| view.previous_page.clone())
@@ -248,19 +268,24 @@ impl ResultView
 
     fn result(&self, cx: &mut Context<Workspace>) -> Div
     {
-        let radiation = self.show_radiation;
-        let heading = if radiation { "편파와 방사 수치" } else { "전력과 손실" };
+        let heading = match self.tab
+        {
+            Tab::Power => "전력과 손실",
+            Tab::Polarization => "편파와 방사 수치",
+            Tab::Pattern => "방사 절단면",
+        };
+        let tabs = [("results-tab-power", "전력 / 손실", Tab::Power),
+            ("results-tab-polarization", "편파 / 수치 표", Tab::Polarization),
+            ("results-tab-pattern", "방사 패턴", Tab::Pattern)];
         let mut panel = div().flex_1().min_w_0().flex().flex_col().gap_2()
-            .child(div().flex().gap_2()
-                .child(control("results-tab-power", "전력 / 손실", 18).aria_selected(!radiation)
-                    .when(!radiation, |tab| tab.bg(rgb(0xe5eefc)))
-                    .on_click(action(cx, |view, _| view.show_radiation = false)))
-                .child(control("results-tab-polarization", "편파 / 수치 표", 19).aria_selected(radiation)
-                    .when(radiation, |tab| tab.bg(rgb(0xe5eefc)))
-                    .on_click(action(cx, |view, project| {
-                        view.show_radiation = true;
+            .child(div().flex().gap_2().children(tabs.into_iter().enumerate().map(|(index, (id, text, tab))| {
+                control(id, text, 18 + index as isize).aria_selected(tab == self.tab)
+                    .when(tab == self.tab, |control| control.bg(rgb(0xe5eefc)))
+                    .on_click(action(cx, move |view, project| {
+                        view.tab = tab;
                         view.load_radiation(project);
-                    }))))
+                    }))
+            })))
             .child(section_title(heading));
         if self.detail.is_null()
         {
@@ -284,7 +309,12 @@ impl ResultView
         }
         if self.metrics["status"] == "unavailable"
         {
-            let message = if radiation { "방사 편파 미기록" } else { "전력과 효율 미기록" };
+            let message = match self.tab
+            {
+                Tab::Power => "전력과 효율 미기록",
+                Tab::Polarization => "방사 편파 미기록",
+                Tab::Pattern => "방사 패턴 미기록",
+            };
             return panel.child(status("result-power-state", message.to_owned()))
                 .child(warnings(&self.metrics));
         }
@@ -300,7 +330,7 @@ impl ResultView
         panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
                 .child(status("result-frequency", format!("관측 주파수 {:.9} GHz", frequency / 1e9)))
                 .when(self.frequency > 0, |line| line.child(
-                    control("result-frequency-prev", "이전 주파수", 32).track_focus(&self.previous_frequency)
+                    control("result-frequency-prev", "이전 주파수", 33).track_focus(&self.previous_frequency)
                         .on_click(action_with_focus(cx, |view, project| {
                             view.frequency = view.frequency.saturating_sub(1);
                             view.load_radiation(project);
@@ -308,7 +338,7 @@ impl ResultView
                         })),
                 ))
                 .when(self.frequency + 1 < samples.len(), |line| line.child(
-                    control("result-frequency-next", "다음 주파수", 33).track_focus(&self.next_frequency)
+                    control("result-frequency-next", "다음 주파수", 34).track_focus(&self.next_frequency)
                         .on_click(action_with_focus(cx, |view, project| {
                             view.frequency += 1;
                             view.load_radiation(project);
@@ -316,9 +346,11 @@ impl ResultView
                                 .then(|| view.previous_frequency.clone())
                         })),
                 )));
-        if radiation
+        match self.tab
         {
-            return panel.child(self.radiation.render(&self.detail, cx));
+            Tab::Power => {}
+            Tab::Polarization => return panel.child(self.radiation.render(&self.detail, cx)),
+            Tab::Pattern => return panel.child(self.cut.render(cx)),
         }
         let rows = array(&self.metrics["table_rows"]).iter()
             .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();
@@ -370,7 +402,7 @@ fn status(id: impl Into<gpui::SharedString>, text: String) -> Stateful<Div>
 fn source_button(id: String, title: String, index: usize, selected: bool) -> Stateful<Div>
 {
     div().id(id.clone()).accessibility_id(id).role(Role::Button)
-        .aria_label(title.clone()).aria_selected(selected).tab_index(24 + index as isize)
+        .aria_label(title.clone()).aria_selected(selected).tab_index(25 + index as isize)
         .px_2().py_1().border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3))
         .focus(|style| style.border_color(rgb(0x125ca5))).hover(|style| style.bg(rgb(0xe5eefc)))
         .when(selected, |entry| entry.border_color(rgb(0x125ca5)).bg(rgb(0xe5eefc)))

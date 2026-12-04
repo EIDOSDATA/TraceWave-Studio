@@ -23,7 +23,7 @@ pub use catalog::Catalog;
 pub use history::{HistoryRequest, HistoryStatus};
 pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};
 pub use mesh::{CadBody, CadMesh};
-pub use project::{Project, Revision};
+pub use project::{Project, RadiationObservable, RadiationPattern, RadiationSample, Revision};
 pub use protocol::{Session, Transport};
 pub use translate::{MoveReceipt, MoveRequest};
 

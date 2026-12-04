@@ -102,6 +102,20 @@ impl Project
         bounded_result(super::result_radiation::page(selection,options,request.get("target_id"))?)
     }
 
+    /// @brief 표시 그래프에 필요한 직접 표본을 하나의 원거리장 봉인에서 읽는다.
+    pub fn read_pinned_radiation_pattern(&self, source: &Value, pin: &Value, frequency: usize,
+        observable: RadiationObservable) -> Result<RadiationPattern>
+    {
+        self.pinned_source(source, pin)?;
+        if source["kind"] != "solver"
+        {
+            return Err(Error::Unsupported("이 자료에는 같은 계산의 방사 전계가 없습니다."));
+        }
+        let id = serde_json::from_value(source["artifact_id"].clone())?;
+        let evidence = self.solver_radiation_evidence(id)?;
+        super::result_radiation::from_observations(evidence.observations, frequency, observable)
+    }
+
     /// @brief 원본과 고정 식별자를 확인한 다음 기록된 주파수의 전력·효율 표시를 반환한다.
     pub fn read_pinned_metrics(&self, source: &Value, pin: &Value) -> Result<Value>
     {

@@ -2,6 +2,7 @@
 
 mod polarization;
 mod target;
+mod pattern;
 
 use crate::solver::RadiationObservations;
 use crate::{Error, Result, canonical_bytes};
@@ -9,6 +10,8 @@ use polarization::{analyze, convention, norm, projection};
 use serde_json::{Value, json};
 
 pub(super) use target::targets;
+pub(super) use pattern::from_observations;
+pub use pattern::{RadiationObservable, RadiationPattern, RadiationSample};
 
 const PAGE_BYTES: usize = 128 * 1024;
 const ARRAYS: [&str; 7] = ["theta_deg","e_theta","e_phi","normalized_power","directivity","polarization","projection"];

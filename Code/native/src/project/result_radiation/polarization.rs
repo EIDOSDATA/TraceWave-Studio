@@ -30,10 +30,7 @@ pub(super) fn analyze(theta: Complex, phi: Complex, azimuth: f64) -> Result<Pola
 {
     let [tr,ti] = theta;
     let [pr,pi] = phi;
-    let divisor = 2_f64.sqrt();
-    let (sin,cos) = azimuth.to_radians().sin_cos();
-    let right = product([cos,sin],[tr/divisor-pi/divisor,ti/divisor+pr/divisor]);
-    let left = product([cos,-sin],[tr/divisor+pi/divisor,ti/divisor-pr/divisor]);
+    let [right, left] = circular_components(theta, phi, azimuth);
     let theta_length = norm(theta);
     let phi_length = norm(phi);
     let relative = if theta_length > 0. && phi_length > 0.
@@ -80,6 +77,15 @@ pub(super) fn analyze(theta: Complex, phi: Complex, azimuth: f64) -> Result<Pola
         }
     }
     Ok(Polarization {right,left,report})
+}
+
+/// @brief 같은 개방 경계 규약으로 우원편파와 좌원편파 복소 성분을 반환한다.
+pub(super) fn circular_components([tr,ti]: Complex, [pr,pi]: Complex, azimuth: f64) -> [Complex; 2]
+{
+    let divisor = 2_f64.sqrt();
+    let (sin,cos) = azimuth.to_radians().sin_cos();
+    [product([cos,sin],[tr/divisor-pi/divisor,ti/divisor+pr/divisor]),
+        product([cos,-sin],[tr/divisor+pi/divisor,ti/divisor-pr/divisor])]
 }
 
 /// @brief 저장한 진폭을 유지하면서 선택한 dB 표시 바닥값을 좌표에만 적용한다.
