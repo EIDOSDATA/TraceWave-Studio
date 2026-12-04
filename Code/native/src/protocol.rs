@@ -58,7 +58,8 @@ const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.de
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity", "sweep.preview", "sweep.list", "sweep.get",
-    "sweep.progress", "sweep.page", "sweep.recipe", "sweep.replay_preview", "sweep.result", "sweep.export", "sweep.rank"];
+    "sweep.progress", "sweep.page", "sweep.recipe", "sweep.replay_preview", "sweep.result", "sweep.export", "sweep.rank",
+    "sweep.refine_preview"];
 const SWEEP_MUTATIONS: &[&str] = &["sweep.create", "sweep.start", "sweep.cancel", "sweep.resume"];
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
     "measurement.quantity", "measurement.receipt", "measurement.preview", "measurement.compare", "measurement.conditions"];
@@ -1020,6 +1021,7 @@ impl Session
             "sweep.recipe" if fields(data, &["study_id"]) => self.project().design_sweep_recipe(identity(&data["study_id"])?),
             "sweep.export" if fields(data, &["study_id"]) => self.project().export_design_sweep(identity(&data["study_id"])?),
             "sweep.rank" => self.project().rank_design_sweep(data),
+            "sweep.refine_preview" => self.project().preview_sweep_refinement(data),
             "sweep.replay_preview" if fields(data, &["study_id"]) =>
                 self.project().design_sweep_replay_preview(identity(&data["study_id"])?),
             "sweep.result" if fields(data, &["study_id","index","offset","limit","row","column"]) =>
