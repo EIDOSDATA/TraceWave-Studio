@@ -62,7 +62,7 @@ impl<'a> PlannedRows<'a>
 impl Project
 {
     /// @brief 봉인 입력에서 요청한 범위의 후보를 다시 구성한다.
-    pub(crate) fn design_sweep_page(&self, id: Uuid, offset: usize, limit: usize) -> Result<Value>
+    pub fn design_sweep_page(&self, id: Uuid, offset: usize, limit: usize) -> Result<Value>
     {
         if !(1..=PAGE_SIZE).contains(&limit)
         {

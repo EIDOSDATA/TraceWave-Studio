@@ -153,7 +153,7 @@ impl Project
     }
 
     /// @brief 현재 프로젝트의 스윕 등록을 생성 시각 순으로 조회한다.
-    pub(crate) fn design_sweep_list(&self) -> Result<Value>
+    pub fn design_sweep_list(&self) -> Result<Value>
     {
         let mut entries: Vec<_> = self.state.design_sweeps.iter().collect();
         entries.sort_unstable_by_key(|(id,entry)| std::cmp::Reverse((entry.created_at,*id)));
@@ -164,7 +164,7 @@ impl Project
     }
 
     /// @brief 현재 편집본과 독립된 봉인 정의·원문·예산을 조회한다.
-    pub(crate) fn design_sweep_get(&self, id: Uuid, executable: Option<&Path>) -> Result<Value>
+    pub fn design_sweep_get(&self, id: Uuid, executable: Option<&Path>) -> Result<Value>
     {
         let entry = self.design_sweep(id)?;
         let (definition,document) = self.design_sweep_baseline(id,entry)?;

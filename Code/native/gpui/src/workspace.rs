@@ -400,14 +400,18 @@ impl Render for Workspace
             .child(div().flex().gap_2()
                 .child(control("show-design", "설계", 16).on_click(cx.listener(|this, _, _, cx| {
                     this.results_visible = false;
-                    if !this.results.as_ref().is_some_and(ResultView::has_draft)
+                    if !this.results.as_ref().is_some_and(ResultView::keep_state)
                     {
                         this.results = None;
                     }
                     cx.notify();
                 })))
                 .child(control("show-results", "결과", 17).on_click(cx.listener(|this, _, _, cx| {
-                    if this.results.is_none()
+                    if let Some(results) = &mut this.results
+                    {
+                        results.refresh_active_sweep(&this.project);
+                    }
+                    else
                     {
                         this.results = Some(ResultView::open(&this.project, cx));
                     }

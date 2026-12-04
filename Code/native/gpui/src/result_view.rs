@@ -12,6 +12,7 @@ mod measurement;
 mod target_assessment;
 mod advanced;
 mod study;
+mod sweep;
 mod matching;
 mod transform;
 
@@ -35,6 +36,7 @@ use measurement::MeasurementView;
 use target_assessment::TargetAssessmentView;
 use advanced::AdvancedView;
 use study::StudyView;
+use sweep::SweepView;
 use matching::MatchingView;
 use transform::TransformView;
 
@@ -46,6 +48,7 @@ enum Scope
     Current,
     Revisions,
     Solver,
+    Sweep { study: Uuid },
     Archived { revision: Uuid, snapshot: Option<Uuid> },
 }
 
@@ -60,6 +63,7 @@ enum Tab
     Field,
     Compare,
     Studies,
+    Sweep,
     Import,
     Measurement,
     Targets,
@@ -82,6 +86,7 @@ pub(crate) struct ResultView
     field: FieldView,
     comparison: ComparisonView,
     study: StudyView,
+    sweep: SweepView,
     export: ExportView,
     import: ImportView,
     measurement: MeasurementView,
@@ -117,6 +122,7 @@ impl ResultView
             field: FieldView::new(),
             comparison: ComparisonView::new(cx),
             study: StudyView::new(cx),
+            sweep: SweepView::new(cx),
             export: ExportView::default(),
             import: ImportView::new(cx),
             measurement: MeasurementView::new(cx),
@@ -136,10 +142,12 @@ impl ResultView
         view
     }
 
-    pub(crate) fn has_draft(&self) -> bool
+    /// @brief 설계 보기 전환 후에도 진행 중인 편집이나 스윕 후보의 선택을 유지한다.
+    pub(crate) fn keep_state(&self) -> bool
     {
         self.import.has_draft() || self.measurement.has_draft() || self.comparison.has_draft()
             || self.target_assessment.has_draft() || self.matching.has_draft() || self.transform.has_draft()
+            || self.sweep.has_selection()
     }
 
     /// @brief 설계 작업에서도 같은 외부 정합망 작업공간을 연다.
@@ -148,6 +156,15 @@ impl ResultView
         self.tab = Tab::Matching;
         self.matching.open(project);
         self.matching.entry_focus(cx)
+    }
+
+    /// @brief 설계에서 결과로 돌아올 때 연구와 새 현재 개정의 관계를 다시 확인한다.
+    pub(crate) fn refresh_active_sweep(&mut self, project: &Project)
+    {
+        if self.tab == Tab::Sweep
+        {
+            self.sweep.list(project);
+        }
     }
 
     fn open_scope(&mut self, project: &Project, scope: Scope)
@@ -186,6 +203,12 @@ impl ResultView
             Scope::Solver =>
             {
                 input["kind"] = json!("solver");
+                project.result_sources(&input)
+            }
+            Scope::Sweep { study } =>
+            {
+                input["kind"] = json!("sweep");
+                input["study_id"] = json!(study);
                 project.result_sources(&input)
             }
             Scope::Archived { revision, snapshot } =>
@@ -241,6 +264,11 @@ impl ResultView
             self.study.list(project);
             return;
         }
+        if self.tab == Tab::Sweep
+        {
+            self.sweep.list(project);
+            return;
+        }
         if self.tab == Tab::Matching
         {
             self.matching.open(project);
@@ -273,7 +301,7 @@ impl ResultView
                 self.field.open(project, &self.detail);
                 return;
             }
-            Tab::Compare | Tab::Studies | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => return,
+            Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => return,
             _ => {}
         }
         if self.metrics.is_null()
@@ -299,7 +327,7 @@ impl ResultView
         }
         match self.tab
         {
-            Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => {}
+            Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => {}
             Tab::Polarization => self.radiation.read(project, &self.detail, self.frequency),
             Tab::Pattern => self.pattern.read(project, &self.detail, self.frequency),
         }
@@ -314,8 +342,9 @@ impl ResultView
         div().w_full().flex().flex_col().gap_3()
             .child(div().flex().gap_4()
                 .child(div().flex_none().flex().flex_col().gap_3()
-                    .when(!matches!(self.tab, Tab::Studies | Tab::Matching), |side| side.child(self.sources(cx)))
+                    .when(!matches!(self.tab, Tab::Studies | Tab::Sweep | Tab::Matching), |side| side.child(self.sources(cx)))
                     .when(self.tab == Tab::Studies, |side| side.child(self.study.render_list(cx)))
+                    .when(self.tab == Tab::Sweep, |side| side.child(self.sweep.render_list(cx)))
                     .when(self.tab == Tab::Matching, |side| side.child(self.matching.render_list(cx)))
                     .when(self.tab == Tab::Targets, |side| side.child(self.target_assessment.list(&self.detail,cx))))
                 .child(self.result(cx)))
@@ -427,6 +456,7 @@ impl ResultView
             Tab::Field => "필드 단면",
             Tab::Compare => "결과와 후보 비교",
             Tab::Studies => "수렴 연구 보고서",
+            Tab::Sweep => "설계 스윕 후보",
             Tab::Import => "복소 자료 가져오기",
             Tab::Measurement => "시료와 교정 기록",
             Tab::Targets => "목표 평가",
@@ -445,13 +475,15 @@ impl ResultView
             ("results-tab-measurement", "측정 기록", Tab::Measurement),
             ("results-tab-targets", "목표 평가", Tab::Targets),
             ("results-tab-advanced", "고급 분석", Tab::Advanced),
-            ("results-tab-matching", "외부 정합망", Tab::Matching)];
+            ("results-tab-matching", "외부 정합망", Tab::Matching),
+            ("results-tab-sweep", "설계 스윕", Tab::Sweep)];
         let mut panel = div().flex_1().min_w_0().flex().flex_col().gap_2()
             .child(div().id("results-view-tabs").tab_group().tab_index(18).flex().flex_wrap().gap_2()
                 .children(tabs.into_iter().enumerate().map(|(index, (id, text, tab))| {
                 control(id, text, index as isize).aria_selected(tab == self.tab)
                     .when(tab == self.tab, |control| control.bg(rgb(0xe5eefc)))
                     .when(tab == Tab::Studies, |control| control.track_focus(self.study.tab_focus()))
+                    .when(tab == Tab::Sweep, |control| control.track_focus(self.sweep.tab_focus()))
                     .on_click(action(cx, move |view, project| {
                         view.tab = tab;
                         view.load_view(project);
@@ -465,6 +497,10 @@ impl ResultView
         if self.tab == Tab::Studies
         {
             return panel.child(self.study.render_report(cx));
+        }
+        if self.tab == Tab::Sweep
+        {
+            return panel.child(self.sweep.render_candidates(cx));
         }
         if self.tab == Tab::Import
         {
@@ -518,6 +554,7 @@ impl ResultView
         if self.tab == Tab::Network
         {
             return panel.children(self.study.return_to_report(&self.detail["source"], cx))
+                .children(self.sweep.return_to_candidates(&self.detail["source"], cx))
                 .child(self.transform.actions(&self.detail,cx))
                 .child(self.export.render(&self.detail, cx)).child(self.network.render(&self.detail["descriptor"], cx));
         }
@@ -532,7 +569,7 @@ impl ResultView
                 Tab::Power => "전력과 효율 미기록",
                 Tab::Polarization => "방사 편파 미기록",
                 Tab::Pattern => "방사 패턴 미기록",
-                Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
+                Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
             };
             return panel.child(status("result-power-state", message.to_owned()))
                 .child(warnings(&self.metrics));
@@ -570,7 +607,7 @@ impl ResultView
             Tab::Power => {}
             Tab::Polarization => return panel.child(self.radiation.render(&self.detail, cx)),
             Tab::Pattern => return panel.child(self.pattern.render(cx)),
-            Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
+            Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
         }
         let rows = array(&self.metrics["table_rows"]).iter()
             .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();
