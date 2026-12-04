@@ -7,6 +7,8 @@ use crate::{Error, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod graded;
+
 const MIN_CELL_MM: f64 = 0.0001;
 const MIN_AIR_CELLS: usize = 9;
 const C_MM_S: f64 = 299_792_458_000.;
@@ -19,6 +21,7 @@ pub(super) struct Options
     air_padding_mm: f64,
     #[serde(default = "one")]
     feature_subdivisions: usize,
+    mesh_policy: Option<graded::Policy>,
 }
 
 fn one() -> usize
@@ -57,13 +60,22 @@ pub(super) fn generate(document: &Value, options: Options, size: [f64; 2], physi
         }
     }
     let physical = [[0., size[0]], [0., size[1]], physical_z];
+    let grading = options.mesh_policy.as_ref().map(|policy|
+        policy.resolve(options.grid_mm, options.air_padding_mm, C_MM_S / highest_hz)).transpose()?;
     let mut mesh = [Vec::new(), Vec::new(), Vec::new()];
     for (axis, mut points) in critical.into_iter().enumerate()
     {
         let inner = points.iter().fold([points[0]; 2], |[lower, upper], &point| [lower.min(point), upper.max(point)]);
-        let [low, high] = physical[axis];
-        points.extend([low - options.air_padding_mm, high + options.air_padding_mm]);
-        let values = axis_lines(points, &options)?;
+        let values = if let Some(grading) = &grading
+        {
+            grading.extend(axis_lines(points, &options)?, physical[axis])?
+        }
+        else
+        {
+            let [low, high] = physical[axis];
+            points.extend([low - options.air_padding_mm, high + options.air_padding_mm]);
+            axis_lines(points, &options)?
+        };
         if values.iter().take_while(|value| **value < inner[0] - TOLERANCE_MM).count() < MIN_AIR_CELLS
             || values.iter().rev().take_while(|value| **value > inner[1] + TOLERANCE_MM).count() < MIN_AIR_CELLS
         {
@@ -75,10 +87,14 @@ pub(super) fn generate(document: &Value, options: Options, size: [f64; 2], physi
     {
         return Err(Error::Resource("첫 네이티브 해석 격자 상한을 초과했습니다."));
     }
-    let report = json!({"kind":"critical_lines","grid_mm":options.grid_mm,
+    let mut report = json!({"kind":"critical_lines","grid_mm":options.grid_mm,
         "air_padding_mm":options.air_padding_mm,"feature_subdivisions":options.feature_subdivisions,
         "model_wavelength_mm":wavelength_mm,"max_excitation_hz":highest_hz,"max_epsilon_r":max_epsilon,
         "physical_board_bounds_mm":physical});
+    if let Some(grading) = grading
+    {
+        report["mesh_policy"] = grading.report();
+    }
     Ok((mesh, report))
 }
 
@@ -210,7 +226,7 @@ mod tests
     #[test]
     fn critical_intervals_keep_interfaces_and_bound_allocation()
     {
-        let mut options = Options {grid_mm:0.6, air_padding_mm:8., feature_subdivisions:1};
+        let mut options = Options {grid_mm:0.6, air_padding_mm:8., feature_subdivisions:1, mesh_policy:None};
         let lines = axis_lines(vec![2.5, 0.5, 0., 1.5, 0.5], &options).unwrap();
         assert_eq!(lines, [0., 0.5, 1., 1.5, 2., 2.5]);
         assert!(matches!(axis_lines(vec![0., 0.00001, 1.], &options), Err(Error::Geometry(_))));
