@@ -13,6 +13,17 @@ Windows x64 개발 셸에서 Rust 1.100.0 MSVC 도구 체인, CMake, Ninja와 OC
 
 기본 빌드에서 Rust 코어와 GPUI는 각각 `core/debug`, `gpui/debug`에 있고 OCCT Release 작업자는 `cad`에 있다. `-Verify`는 코어·GPUI 시험, 독립 STEP을 쓰는 OCCT 조립 시험과 해석기 경로를 제공했을 때 두 실제 openEMS 시험을 실행한다. `-Offline`은 Cargo 및 CMake의 의존성이 채워진 빌드 환경에서 사용한다. Windows SDK와 clang-cl을 별도 배치한 환경에서는 `-CMakeToolchainFile`로 링크 및 리소스 컴파일러를 지정할 수 있다. [클린 빌드 및 바이너리 검사](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md)
 
+내부 검수 ZIP을 만들려면 PE 가져오기 표를 읽는 `llvm-readobj`와 공급 고지 파일을 준비한다. 아래의 `$core`, `$studio`, `$cad`는 빌드한 세 실행 파일 경로다.
+
+```powershell
+.\Code\native\package-windows.ps1 -Core $core -Studio $studio -CadWorker $cad `
+    -CadRuntimeDirectories $runtimeDlls -OpenEms $openEms -NoticeFiles $notices -OutputZip $package
+.\Code\native\install-windows.ps1 -InstallPath $installRoot -Package $package -ExpectedSha256 $sha256
+.\Code\native\install-windows.ps1 -InstallPath $installRoot -Remove
+```
+
+설치 스크립트는 등록된 파일의 길이와 SHA-256을 확인하고 새 전용 폴더를 게시한다. 제거는 설치 파일을 사전 대조하고 별도로 저장한 프로젝트와 사용자 파일을 보존한다. [설치·재설치 검수](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#내부-검수-zip-설치와-재설치)
+
 ## 시스템 구성
 
 ### Python 이식 대상

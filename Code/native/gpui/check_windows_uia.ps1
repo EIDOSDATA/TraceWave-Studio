@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     @brief Windows GPUI 본창과 분리 창의 UI Automation 계약을 확인한다.
 .PARAMETER Executable
@@ -224,5 +224,6 @@ finally
     if (!$process.HasExited)
     {
         Stop-Process -Id $process.Id
+        $process.WaitForExit()
     }
 }
