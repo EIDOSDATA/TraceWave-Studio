@@ -307,7 +307,7 @@ fn metric_text(sample: &Value, mode: usize, descriptor: &Value) -> String
     "미정".to_owned()
 }
 
-fn complex_text(real: &Value, imaginary: &Value) -> String
+pub(super) fn complex_text(real: &Value, imaginary: &Value) -> String
 {
     match (real.as_f64(), imaginary.as_f64())
     {
@@ -434,6 +434,35 @@ pub(super) fn comparison_plot(points: &[ComparisonPoint], unit: &str) -> Div
 
 pub(super) fn comparison_plot_named(points: &[ComparisonPoint], unit: &str, names: [&str; 2]) -> Div
 {
+    magnitude_plot(points,unit,names.map(Some),["comparison-plot-state","comparison-plot-range","comparison-traces"])
+}
+
+/// @brief 단위가 다른 원본과 후보를 각각의 물리량 축으로 표시한다.
+pub(super) fn transform_plot(points: &[ComparisonPoint], units: [&str;2]) -> Div
+{
+    let labels = ["원본","변환 후보"];
+    if units[0] == units[1]
+    {
+        return magnitude_plot(points,units[0],labels.map(Some),
+            ["network-transform-plot-state","network-transform-plot-range","network-transform-traces"]);
+    }
+    let keys = [["network-transform-source-plot-state","network-transform-source-plot-range","network-transform-source-traces"],
+        ["network-transform-target-plot-state","network-transform-target-plot-range","network-transform-target-traces"]];
+    div().flex().gap_3().children((0..2).map(|index| {
+        let samples = points.iter().map(|point| {
+            let mut magnitude = [None;2];
+            magnitude[index] = point.magnitude[index];
+            ComparisonPoint {frequency_hz:point.frequency_hz,magnitude}
+        }).collect::<Vec<_>>();
+        let mut names = [None;2];
+        names[index] = Some(labels[index]);
+        div().min_w_0().flex_1().child(magnitude_plot(&samples,units[index],names,keys[index]))
+    }))
+}
+
+fn magnitude_plot(points: &[ComparisonPoint], unit: &str, names: [Option<&str>;2], [empty,range_id,plot_id]: [&'static str;3])
+    -> Div
+{
     if points.is_empty()
     {
         return div();
@@ -442,7 +471,8 @@ pub(super) fn comparison_plot_named(points: &[ComparisonPoint], unit: &str, name
     let counts = [count(0), count(1)];
     if counts == [0, 0]
     {
-        return div().child(status("comparison-plot-state", "축에 표시할 유한한 기록 표본이 없습니다.".to_owned()));
+        let name = names.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        return div().child(status(empty, format!("{name} · 축에 표시할 유한한 기록 표본이 없습니다.")));
     }
     let line = |column| Plot::from_points(points.iter().map(|point| (point.frequency_hz, point.magnitude[column])).collect());
     let [mut a, mut b] = [line(0), line(1)];
@@ -458,15 +488,18 @@ pub(super) fn comparison_plot_named(points: &[ComparisonPoint], unit: &str, name
     a.vertical = vertical;
     b.vertical = vertical;
     let range = format!("{}…{} {unit}", scalar(vertical[0]), scalar(vertical[1])).trim_end().to_owned();
-    let caption = format!("고정 원본 주파수 궤적 · {} {}개 · {} {}개 · 축 {range}", names[0], counts[0], names[1], counts[1]);
+    let labels = names.into_iter().zip(counts).enumerate().filter_map(|(index,(name,count))| {
+        Some((index,format!("{} · {count}개",name?)))
+    }).collect::<Vec<_>>();
+    let legend = labels.iter().map(|(_,text)| text.as_str()).collect::<Vec<_>>().join(" · ");
+    let caption = format!("고정 원본 주파수 궤적 · {legend} · 축 {range}");
     let blue = rgb(0x0866d8);
     let orange = rgb(0xb46417);
     div().flex().flex_col().gap_2()
         .child(div().flex().flex_wrap().gap_4()
-            .child(div().text_color(blue).child(format!("{} · {}개", names[0], counts[0])))
-            .child(div().text_color(orange).child(format!("{} · {}개", names[1], counts[1])))
-            .child(status("comparison-plot-range", format!("크기 축 {range}"))))
-        .child(div().id("comparison-traces").accessibility_id("comparison-traces").role(Role::Image).aria_label(caption)
+            .children(labels.into_iter().map(|(index,text)| div().text_color([blue,orange][index]).child(text)))
+            .child(status(range_id, format!("크기 축 {range}"))))
+        .child(div().id(plot_id).accessibility_id(plot_id).role(Role::Image).aria_label(caption)
             .w_full().h(px(205.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
             .child(canvas(|_, _, _| (), move |bounds, _, window, _| {
                 let bounds = chart_frame(bounds);

@@ -9,6 +9,7 @@ mod assessment;
 mod solver_projection;
 mod circuit;
 mod transform;
+mod transform_review;
 mod quantity;
 
 use super::*;
@@ -352,11 +353,16 @@ impl Project
     /// @brief 공개 네트워크 작업을 원본에 게시하기 전에 검토한다.
     pub fn preview_network_edit(&self, input: &Value) -> Result<Value>
     {
+        Ok(self.preview_network_candidate(input)?.preview)
+    }
+
+    fn preview_network_candidate(&self, input: &Value) -> Result<PreparedNetwork>
+    {
         let document = self.network_edit_document(input)?;
         let base = json!({"profile":IMPORT_PROFILE,"project_id":self.id(),"revision_id":self.head()});
         match self.prepare_network_edit(document, input, &base)?
         {
-            Ok(prepared) => Ok(prepared.preview),
+            Ok(prepared) => Ok(prepared),
             Err(error) =>
             {
                 let mut rejected = base;
@@ -366,7 +372,7 @@ impl Project
                     rejected[key] = Value::Null;
                 }
                 rejected["issues"] = json!([error.issue()]);
-                Ok(rejected)
+                Ok(PreparedNetwork {preview:rejected,document:Value::Null,files:BTreeMap::new()})
             }
         }
     }

@@ -98,6 +98,17 @@ impl Project
         self.network_diagnostics_page(&source.record["entry"]["diagnostics"],input)
     }
 
+    /// @brief 화면이 선택한 복소 자료의 원래 해시와 진단 참조를 읽는다.
+    pub fn pinned_network_record(&self, source: &Value, pin: &Value) -> Result<Value>
+    {
+        if source["kind"] != "network"
+        {
+            return Err(Error::Unsupported("고정 네트워크 자료가 필요합니다."));
+        }
+        let result = self.pinned_source(source,pin)?;
+        Ok(result.record["entry"].clone())
+    }
+
     fn network_diagnostics_page(&self, artifact: &Value, input: &Value) -> Result<Value>
     {
         let diagnosed = if artifact.is_null()

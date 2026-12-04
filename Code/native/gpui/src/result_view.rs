@@ -13,6 +13,7 @@ mod target_assessment;
 mod advanced;
 mod study;
 mod matching;
+mod transform;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
@@ -35,6 +36,7 @@ use target_assessment::TargetAssessmentView;
 use advanced::AdvancedView;
 use study::StudyView;
 use matching::MatchingView;
+use transform::TransformView;
 
 const PAGE_SIZE: usize = 5;
 
@@ -86,6 +88,7 @@ pub(crate) struct ResultView
     target_assessment: TargetAssessmentView,
     advanced: AdvancedView,
     matching: MatchingView,
+    transform: TransformView,
     revisions_focus: FocusHandle,
     back_focus: FocusHandle,
     previous_page: FocusHandle,
@@ -120,6 +123,7 @@ impl ResultView
             target_assessment: TargetAssessmentView::new(cx),
             advanced: AdvancedView::default(),
             matching: MatchingView::new(cx),
+            transform: TransformView::new(cx),
             revisions_focus: cx.focus_handle().tab_index(22).tab_stop(true),
             back_focus: cx.focus_handle().tab_index(24).tab_stop(true),
             previous_page: cx.focus_handle().tab_index(31).tab_stop(true),
@@ -135,7 +139,7 @@ impl ResultView
     pub(crate) fn has_draft(&self) -> bool
     {
         self.import.has_draft() || self.measurement.has_draft() || self.comparison.has_draft()
-            || self.target_assessment.has_draft() || self.matching.has_draft()
+            || self.target_assessment.has_draft() || self.matching.has_draft() || self.transform.has_draft()
     }
 
     /// @brief 설계 작업에서도 같은 외부 정합망 작업공간을 연다.
@@ -150,6 +154,7 @@ impl ResultView
     {
         self.scope = scope;
         self.export = ExportView::default();
+        self.transform.reset_selection();
         self.page = Value::Null;
         self.detail = Value::Null;
         self.metrics = Value::Null;
@@ -206,6 +211,7 @@ impl ResultView
     fn select(&mut self, project: &Project, source: Value)
     {
         self.export = ExportView::default();
+        self.transform.reset_selection();
         self.detail = Value::Null;
         self.metrics = Value::Null;
         self.frequency = 0;
@@ -221,6 +227,7 @@ impl ResultView
             Ok(detail) =>
             {
                 self.detail = detail;
+                self.transform.set_source(project,&self.detail);
                 self.load_view(project);
             }
             Err(error) => self.error = Some(error.to_string()),
@@ -300,6 +307,10 @@ impl ResultView
 
     pub(crate) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(dialog) = self.transform.dialog(cx)
+        {
+            return dialog;
+        }
         div().w_full().flex().flex_col().gap_3()
             .child(div().flex().gap_4()
                 .child(div().flex_none().flex().flex_col().gap_3()
@@ -507,11 +518,12 @@ impl ResultView
         if self.tab == Tab::Network
         {
             return panel.children(self.study.return_to_report(&self.detail["source"], cx))
+                .child(self.transform.actions(&self.detail,cx))
                 .child(self.export.render(&self.detail, cx)).child(self.network.render(&self.detail["descriptor"], cx));
         }
         if self.tab == Tab::Smith
         {
-            return panel.child(self.smith.render(&self.detail, cx));
+            return panel.child(self.transform.actions(&self.detail,cx)).child(self.smith.render(&self.detail, cx));
         }
         if self.metrics["status"] == "unavailable"
         {
