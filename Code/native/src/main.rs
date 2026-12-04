@@ -1,7 +1,7 @@
 //! @brief 네이티브 프로젝트의 CLI 조회와 공개 stdio 진입점이다.
 
 use std::{env, fs::File, io::{self, Read}, path::Path};
-use tracewave_core::{Catalog, Project, Session, Transport, review_project_archive};
+use tracewave_core::{Catalog, Project, Session, Transport, restore_project_archive, review_archive_for_restore, review_project_archive};
 
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -34,6 +34,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     }
     if let [command, path, executable, input] = arguments.as_slice()
     {
+        if command == "archive-restore"
+        {
+            let hash = input.to_str().ok_or("복원 검토의 SHA-256이 필요합니다.")?;
+            let result = restore_project_archive(Path::new(path), Path::new(executable), hash)?;
+            serde_json::to_writer(io::stdout().lock(), &result)?;
+            println!();
+            return Ok(());
+        }
         if command == "assemble"
         {
             let project = Project::open(Path::new(path))?;
@@ -52,6 +60,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     }
     if let [command, path, worker] = arguments.as_slice()
     {
+        if command == "archive-review"
+        {
+            let result = review_archive_for_restore(Path::new(path), Path::new(worker))?;
+            serde_json::to_writer(io::stdout().lock(), &result)?;
+            println!();
+            return Ok(());
+        }
         if command == "init"
         {
             let mut raw = Vec::new();

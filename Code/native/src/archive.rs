@@ -1,13 +1,15 @@
 //! @brief 공개 프로젝트 보존 ZIP의 봉인 파일과 개정·이력·스냅샷 연결을 읽는다.
 
 use crate::canonical::sha256;
-use crate::project::read_limited;
-use crate::{Error, Result, canonical_bytes, canonical_hash};
+use crate::history::{Edit, EditTarget, History};
+use crate::project::{read_limited, register_archive_state};
+use crate::{Error, Project, Result, Revision, canonical_bytes, canonical_hash};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Cursor, Read};
-use std::path::Path;
+use std::fs;
+use std::io::{Cursor, Read, Write};
+use std::path::{Path, PathBuf};
 use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
@@ -100,6 +102,87 @@ struct RevisionMeta
 /// @brief 기존 보존 묶음을 검사하고 쓰기 없이 원래 개정과 보존 범위를 반환한다.
 pub fn review_project_archive(path: &Path) -> Result<Value>
 {
+    Ok(verified_archive(path)?.summary)
+}
+
+/// @brief 검토한 ZIP과 새 프로젝트 폴더를 복원 해시에 함께 고정한다.
+pub fn review_archive_for_restore(path: &Path, destination: &Path) -> Result<Value>
+{
+    let target = destination_path(destination)?;
+    let mut package = verified_archive(path)?;
+    set_restore_target(&mut package.summary, &target)?;
+    Ok(package.summary)
+}
+
+/// @brief 검토 해시와 일치하는 개정, 이력, 스냅샷과 원문 사본을 새 프로젝트에 게시한다.
+pub fn restore_project_archive(path: &Path, destination: &Path, reviewed_hash: &str) -> Result<Value>
+{
+    let target = destination_path(destination)?;
+    let mut package = verified_archive(path)?;
+    set_restore_target(&mut package.summary, &target)?;
+    if package.summary["review_hash"] != reviewed_hash
+    {
+        return Err(Error::Conflict("ZIP 바이트 또는 대상 폴더가 검토 당시와 다릅니다."));
+    }
+    let staging = tempfile::Builder::new().prefix(".tracewave-restore-")
+        .tempdir_in(target.parent().expect("복원 대상의 상위 폴더가 필요합니다."))?;
+    let root = staging.path();
+    let mut revisions = BTreeMap::new();
+    let project = &package.index.project;
+    for (id, reference) in &project.revisions
+    {
+        let raw = member_bytes(&mut package.archive, &format!("workspace/{}", reference.uri), reference.bytes)?;
+        seal(root.join("revisions").join(id.to_string()).join("project.json"), &raw)?;
+        revisions.insert(*id, Revision {id:*id, sha256:reference.sha256.clone(), bytes:reference.bytes});
+    }
+    for (id, snapshot) in &package.index.snapshots
+    {
+        let revision: Uuid = serde_json::from_value(snapshot["revision_id"].clone())?;
+        let reference: Reference = serde_json::from_value(snapshot["artifact"].clone())?;
+        let raw = member_bytes(&mut package.archive, &format!("workspace/{}", reference.uri), reference.bytes)?;
+        seal(root.join("snapshots").join(revision.to_string()).join(id.to_string()).join("project.json"), &raw)?;
+    }
+    for reference in &package.manifest.files
+    {
+        if let Some(uri) = reference.uri.strip_prefix("workspace/")
+        {
+            let raw = member_bytes(&mut package.archive, &reference.uri, reference.bytes)?;
+            if raw.len() as u64 != reference.bytes || sha256(&raw) != reference.sha256
+            {
+                return Err(Error::Integrity("복원할 봉인 원문의 바이트가 검토 값과 다릅니다."));
+            }
+            seal(root.join(uri), &raw)?;
+        }
+    }
+    for (name, limit) in [(MANIFEST, 256 * 1024), (INDEX, 4 * MIB)]
+    {
+        seal(root.join("archive").join(name), &member_bytes(&mut package.archive, name, limit)?)?;
+    }
+    seal(root.join("archive").join("review.json"), &canonical_bytes(&package.summary)?)?;
+    let history = History {
+        undo:project.history.undo.iter().map(|id| archive_edit(&package.index.commands[id], package.manifest.project_id))
+            .collect::<Result<_>>()?,
+        redo:project.history.redo.iter().map(|id| archive_edit(&package.index.commands[id], package.manifest.project_id))
+            .collect::<Result<_>>()?,
+    };
+    register_archive_state(root, package.manifest.project_id, package.manifest.revision_id, package.saved, revisions, history)?;
+    let reopened = Project::open(root)?;
+    drop(reopened);
+    publish_restored(root, &target)?;
+    Ok(package.summary)
+}
+
+struct Verified
+{
+    archive: Archive,
+    manifest: Manifest,
+    index: Index,
+    saved: Uuid,
+    summary: Value,
+}
+
+fn verified_archive(path: &Path) -> Result<Verified>
+{
     let raw = read_limited(path, MAX_ZIP)?;
     let digest = sha256(&raw);
     let count = central_entry_count(&raw)?;
@@ -124,13 +207,174 @@ pub fn review_project_archive(path: &Path) -> Result<Value>
     let declared = verify_files(&mut archive, &manifest.files, &names, &prefix)?;
     let index: Index = serde_json::from_value(read_json(&mut archive, INDEX, 4 * MIB)?)?;
     let saved = verify_index(&mut archive, &manifest, &declared, &index)?;
-    Ok(json!({
+    let summary = json!({
         "profile":PROFILE,"archive_sha256":digest,"project_id":manifest.project_id,"path":manifest.project_path,
         "revision_id":manifest.revision_id,"saved_revision":saved,"content_hash":manifest.content_hash,
         "file_count":declared.len()-1,"revision_count":index.project.revisions.len(),"snapshot_count":index.snapshots.len(),
         "command_count":index.commands.len(),"undo_count":index.project.history.undo.len(),"redo_count":index.project.history.redo.len(),
         "omitted":index.omitted,"unavailable_parents":index.unavailable_parents,"scope":index.scope,
-    }))
+    });
+    Ok(Verified {archive, manifest, index, saved, summary})
+}
+
+fn destination_path(path: &Path) -> Result<PathBuf>
+{
+    let leaf = path.file_name().and_then(|name| name.to_str())
+        .ok_or(Error::Schema("복원 대상의 새 프로젝트 이름이 필요합니다."))?;
+    validate_path(leaf)?;
+    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let target = parent.canonicalize()?.join(leaf);
+    match fs::symlink_metadata(&target)
+    {
+        Ok(_) => Err(Error::Conflict("복원할 경로에 이미 파일이나 프로젝트가 있습니다.")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(target),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn set_restore_target(summary: &mut Value, target: &Path) -> Result<()>
+{
+    let destination = target.to_str().ok_or(Error::Schema("복원 경로는 UTF-8이어야 합니다."))?;
+    summary["target_project"] = json!(destination);
+    summary["review_hash"] = json!(canonical_hash(&json!([summary["archive_sha256"], destination, summary["path"]]))?);
+    Ok(())
+}
+
+fn archive_edit(command: &Value, project_id: Uuid) -> Result<Edit>
+{
+    let forward = &command["command"];
+    let inverse = &command["inverse_command"];
+    let mut ids = BTreeSet::new();
+    for operation in [forward, inverse]
+    {
+        if operation["type"].as_str().is_some_and(|name| name.starts_with("metadata."))
+        {
+            ids.insert(project_id);
+        }
+        edit_ids(&operation["payload"], &mut ids);
+    }
+    Ok(Edit {
+        before:serde_json::from_value(command["old_revision"].clone())?,
+        after:serde_json::from_value(command["new_revision"].clone())?,
+        target:EditTarget::Archive {
+            changed_ids: ids.into_iter().collect(),
+            undo_invalidation: archived_invalidation(inverse),
+            redo_invalidation: archived_invalidation(forward),
+        },
+    })
+}
+
+fn archived_invalidation(mut operation: &Value) -> Vec<String>
+{
+    const DESIGN: &[&str] = &["geometry", "physics", "network", "metrics", "assessment", "exports"];
+    let mut name = operation["type"].as_str().unwrap_or_default();
+    while matches!(name, "pcb.copper-pour.replay" | "pcb.features.replay")
+    {
+        operation = &operation["payload"]["command"];
+        name = operation["type"].as_str().unwrap_or_default();
+    }
+    let data = &operation["payload"];
+    let mut scopes = vec!["revision"];
+    match name
+    {
+        "metadata.set" | "metadata.rename" | "metadata.describe" => scopes.push("exports.metadata"),
+        "network.library.replace" => scopes.extend(["network", "metrics", "assessment", "exports"]),
+        "measurement.registry.replace" => scopes.extend(["measurement", "exports"]),
+        "measurement.workspace.replace" =>
+        {
+            scopes.extend(["measurement", "exports"]);
+            if !data["network"].is_null()
+            {
+                scopes.extend(["network", "metrics", "assessment"]);
+            }
+        }
+        "target.set" | "target.remove" => scopes.extend(["metrics", "assessment", "exports"]),
+        "target.constraints.set" => scopes.extend(["design_checks", "metrics", "assessment", "exports"]),
+        "connection.set" | "connection.remove" | "manufacturing_profile.set" | "manufacturing_profile.remove" =>
+            scopes.extend(["design_checks", "assessment", "exports"]),
+        "solver.conditions.insert" | "solver.conditions.remove" => scopes.push("solver_conditions"),
+        "drawing.annotations.set" => scopes.push("exports"),
+        "physical_setup.edit" if data["display_only"] == true => scopes.push("geometry"),
+        "geometry.precision.apply" =>
+            scopes.extend(["geometry", "physics", "network", "design_checks", "metrics", "assessment", "exports"]),
+        "pcb.features.replace" =>
+        {
+            scopes.extend(DESIGN);
+            scopes.push("design_checks");
+        }
+        "dimension.smart.replace" =>
+        {
+            scopes.push("smart_dimensions");
+            if !data["pcb_patch"].is_null()
+            {
+                scopes.extend(DESIGN);
+                scopes.push("design_checks");
+            }
+        }
+        "sketch.constraints.replace" =>
+        {
+            scopes.push("sketch_constraints");
+            if data["geometry"].as_array().is_some_and(|rows| !rows.is_empty())
+            {
+                scopes.extend(DESIGN);
+            }
+        }
+        "sketch.drawing.apply" =>
+        {
+            scopes.extend(DESIGN);
+            scopes.push("sketch_constraints");
+        }
+        _ => scopes.extend(DESIGN),
+    }
+    scopes.into_iter().map(str::to_owned).collect()
+}
+
+fn edit_ids(value: &Value, ids: &mut BTreeSet<Uuid>)
+{
+    match value
+    {
+        Value::Object(fields) =>
+        {
+            if let Some(id) = fields.get("id").and_then(Value::as_str).and_then(|value| Uuid::parse_str(value).ok())
+            {
+                ids.insert(id);
+            }
+            for child in fields.values()
+            {
+                edit_ids(child, ids);
+            }
+        }
+        Value::Array(items) =>
+        {
+            for child in items
+            {
+                edit_ids(child, ids);
+            }
+        }
+        _ => (),
+    }
+}
+
+fn seal(path: PathBuf, raw: &[u8]) -> Result<()>
+{
+    fs::create_dir_all(path.parent().expect("봉인 파일에는 상위 폴더가 필요합니다."))?;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    file.write_all(raw)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn publish_restored(source: &Path, target: &Path) -> Result<()>
+{
+    #[cfg(unix)]
+    fs::create_dir(target)?;
+    if let Err(error) = fs::rename(source, target)
+    {
+        #[cfg(unix)]
+        let _ = fs::remove_dir(target);
+        return Err(error.into());
+    }
+    Ok(())
 }
 
 fn central_entry_count(raw: &[u8]) -> Result<usize>

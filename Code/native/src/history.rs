@@ -26,12 +26,25 @@ pub struct HistoryStatus
     pub limit: usize,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Edit
 {
     pub before: Uuid,
     pub after: Uuid,
-    pub geometry_id: Uuid,
+    #[serde(flatten)]
+    pub target: EditTarget,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub(crate) enum EditTarget
+{
+    Conductor { geometry_id: Uuid },
+    Archive {
+        changed_ids: Vec<Uuid>,
+        undo_invalidation: Vec<String>,
+        redo_invalidation: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -69,7 +82,7 @@ impl History
             Direction::Redo => (&mut self.redo, &mut self.undo),
         };
         let edit = from.pop_back()?;
-        to.push_back(edit);
+        to.push_back(edit.clone());
         Some(edit)
     }
 

@@ -37,7 +37,9 @@ pub struct MoveReceipt
     pub project_id: Uuid,
     pub new_revision: Uuid,
     pub revision_hash: String,
-    pub changed_ids: [Uuid; 1],
+    pub changed_ids: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) invalidation_set: Option<Vec<String>>,
 }
 
 pub(crate) fn translate(document: &mut Value, request: &MoveRequest) -> Result<()>

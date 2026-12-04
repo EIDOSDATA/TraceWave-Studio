@@ -163,7 +163,7 @@ impl Workspace
                 expected_revision: self.project.saved_revision(),
             };
             let receipt = if undo { self.project.undo(&request)? } else { self.project.redo(&request)? };
-            self.selected = Some(receipt.changed_ids[0]);
+            self.selected = receipt.changed_ids.first().copied();
             self.finish_edit()
         })();
         self.error = status.err().map(|error| error.to_string());

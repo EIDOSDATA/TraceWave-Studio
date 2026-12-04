@@ -329,10 +329,14 @@ impl Session
             expected: identity(&data["expected_revision"])?,
             edit,
         }, now)?;
+        let invalidation = receipt.invalidation_set.as_ref().map_or_else(
+            || json!(["revision", "geometry", "physics", "network", "metrics", "assessment", "exports"]),
+            |scopes| json!(scopes),
+        );
         Ok(json!({
             "project_id": receipt.project_id, "new_revision": receipt.new_revision,
             "revision_hash": receipt.revision_hash, "changed_ids": receipt.changed_ids,
-            "invalidation_set": ["revision", "geometry", "physics", "network", "metrics", "assessment", "exports"],
+            "invalidation_set": invalidation,
             "history": history,
         }))
     }

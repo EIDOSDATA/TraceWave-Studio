@@ -15,7 +15,7 @@ mod solver;
 mod translate;
 
 pub use canonical::{canonical_bytes, canonical_hash};
-pub use archive::review_project_archive;
+pub use archive::{restore_project_archive, review_archive_for_restore, review_project_archive};
 pub use catalog::Catalog;
 pub use history::{HistoryRequest, HistoryStatus};
 pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};

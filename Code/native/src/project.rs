@@ -1,7 +1,7 @@
 //! @brief 프로젝트 단일 기록자와 불변 개정 파일을 관리한다.
 
 use crate::canonical::{canonical_bytes, canonical_hash, sha256};
-use crate::history::{Direction, Edit, HISTORY_LIMIT, History, HistoryRequest, HistoryStatus};
+use crate::history::{Direction, Edit, EditTarget, HISTORY_LIMIT, History, HistoryRequest, HistoryStatus};
 use crate::jobs::{Job, JobRequest, MAX_JOBS, MAX_QUEUE, Operation};
 use crate::translate::{MoveReceipt, MoveRequest, translate};
 use crate::{Error, Result};
@@ -68,7 +68,8 @@ struct PendingEdit
     request_hash: String,
     command_id: Uuid,
     revision_id: Uuid,
-    geometry_id: Uuid,
+    changed_ids: Vec<Uuid>,
+    invalidation_set: Option<Vec<String>>,
     public_expires_at: Option<i64>,
 }
 
@@ -253,20 +254,23 @@ impl Project
         }
         let mut document = self.read_revision(self.head())?;
         translate(&mut document, request)?;
-        let edit = Edit { before: self.head(), after: Uuid::new_v4(), geometry_id: request.geometry_id };
+        let revision_id = Uuid::new_v4();
         let mut history = self.edit_history().clone();
-        history.record(edit);
+        history.record(Edit {
+            before:self.head(), after:revision_id, target:EditTarget::Conductor {geometry_id:request.geometry_id},
+        });
         self.commit_edit(document, PendingEdit {
             request_key: request.request_key,
             request_hash,
             command_id: request.command_id,
-            revision_id: edit.after,
-            geometry_id: edit.geometry_id,
+            revision_id,
+            changed_ids: vec![request.geometry_id],
+            invalidation_set: None,
             public_expires_at: expires,
         }, history)
     }
 
-    /// @brief 마지막 적용 변경의 기하를 복원하되 새로운 개정을 게시한다.
+    /// @brief 마지막 적용 변경을 되돌린 원본을 새 개정으로 게시한다.
     pub fn undo(&mut self, request: &HistoryRequest) -> Result<MoveReceipt>
     {
         self.history_action(request, Direction::Undo)
@@ -330,35 +334,60 @@ impl Project
         }
         let mut history = self.edit_history().clone();
         let edit = history.advance(direction).ok_or(Error::Conflict("취소하거나 다시 실행할 변경이 없습니다."))?;
-        let overlaid = match direction
+        let (archive_basis, overlaid) = match direction
         {
-            Direction::Undo => edit.before,
-            Direction::Redo => edit.after,
+            Direction::Undo => (edit.after, edit.before),
+            Direction::Redo => (edit.before, edit.after),
         };
         let source = self.read_revision(overlaid)?;
         let mut current = self.read_revision(self.head())?;
-        let id = edit.geometry_id.to_string();
-        let geometry = source["geometry"].as_array().and_then(|rows| rows.iter()
-            .find(|row| row["id"].as_str() == Some(&id)))
-            .ok_or(Error::Integrity("이전 변경의 도체를 찾을 수 없습니다."))?;
-        let target = current["geometry"].as_array_mut().and_then(|rows| rows.iter_mut()
-            .find(|row| row["id"].as_str() == Some(&id)))
-            .ok_or(Error::Integrity("현재 개정에서 변경의 도체를 찾을 수 없습니다."))?;
-        *target = geometry.clone();
+        let (changed_ids, invalidation_set) = match edit.target
+        {
+            EditTarget::Conductor { geometry_id } =>
+            {
+                let id = geometry_id.to_string();
+                let geometry = source["geometry"].as_array().and_then(|rows| rows.iter()
+                    .find(|row| row["id"].as_str() == Some(&id)))
+                    .ok_or(Error::Integrity("이전 변경의 도체를 찾을 수 없습니다."))?;
+                let target = current["geometry"].as_array_mut().and_then(|rows| rows.iter_mut()
+                    .find(|row| row["id"].as_str() == Some(&id)))
+                    .ok_or(Error::Integrity("현재 개정에서 변경의 도체를 찾을 수 없습니다."))?;
+                *target = geometry.clone();
+                (vec![geometry_id], None)
+            }
+            EditTarget::Archive { changed_ids, undo_invalidation, redo_invalidation } =>
+            {
+                let prior = self.read_revision(archive_basis)?;
+                if editable_archive_hash(&current)? != editable_archive_hash(&prior)?
+                {
+                    return Err(Error::Conflict("현재 편집값이 보존 명령의 기준 원본과 다릅니다."));
+                }
+                let modified_at = current["metadata"]["modified_at"].clone();
+                current = source;
+                current["metadata"]["modified_at"] = modified_at;
+                let invalidation = match direction
+                {
+                    Direction::Undo => undo_invalidation,
+                    Direction::Redo => redo_invalidation,
+                };
+                (changed_ids, Some(invalidation))
+            }
+        };
         self.commit_edit(current, PendingEdit {
             request_key: request.request_key,
             request_hash,
             command_id: request.command_id,
             revision_id: Uuid::new_v4(),
-            geometry_id: edit.geometry_id,
+            changed_ids,
+            invalidation_set,
             public_expires_at: expires,
         }, history)
     }
 
     fn recover_previous_history(&self) -> Result<History>
     {
-        let applied: BTreeMap<_, _> = self.state.receipts.values().map(|record| {
-            (record.receipt.new_revision, record.receipt.changed_ids[0])
+        let applied: BTreeMap<_, _> = self.state.receipts.values().filter_map(|record| {
+            record.receipt.changed_ids.first().map(|id| (record.receipt.new_revision, *id))
         }).collect();
         let mut history = History::default();
         let mut head = self.head();
@@ -375,7 +404,9 @@ impl Project
                 return Err(Error::Integrity("이전 저장 개정의 부모 연결에 순환이 있습니다."));
             }
             self.revision(parent)?;
-            history.undo.push_front(Edit { before: parent, after: head, geometry_id: *geometry_id });
+            history.undo.push_front(Edit {
+                before:parent, after:head, target:EditTarget::Conductor {geometry_id:*geometry_id},
+            });
             head = parent;
         }
         Ok(history)
@@ -398,7 +429,8 @@ impl Project
             project_id: self.id(),
             new_revision: id,
             revision_hash: canonical_hash(&document)?,
-            changed_ids: [edit.geometry_id],
+            changed_ids: edit.changed_ids,
+            invalidation_set: edit.invalidation_set,
         };
         let (revision, raw) = encode_revision(id, &document)?;
         let public = edit.public_expires_at.map(|expires_at| PublicRecord {
@@ -791,6 +823,26 @@ fn document_ids(document: &Value) -> Result<(Uuid, Uuid)>
         serde_json::from_value(document["project_id"].clone())?,
         serde_json::from_value(document["revision_id"].clone())?,
     ))
+}
+
+fn editable_archive_hash(document: &Value) -> Result<String>
+{
+    let mut content = document.clone();
+    let root = content.as_object_mut().ok_or(Error::Schema("보존 개정 원본 객체가 필요합니다."))?;
+    root.remove("revision_id");
+    root.remove("parent_revision_ids");
+    content["metadata"].as_object_mut().ok_or(Error::Schema("보존 개정의 메타데이터가 필요합니다."))?
+        .remove("modified_at");
+    canonical_hash(&content)
+}
+
+pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, saved: Uuid,
+    revisions: BTreeMap<Uuid, Revision>, history: History) -> Result<()>
+{
+    write_state(root, &State {
+        version:STATE_VERSION.to_owned(), project_id, head, saved, revisions, history:Some(history),
+        receipts:BTreeMap::new(), epoch:None, jobs:BTreeMap::new(), cancellations:BTreeMap::new(),
+    })
 }
 
 fn lock(root: &Path) -> Result<File>
