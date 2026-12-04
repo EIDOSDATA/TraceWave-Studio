@@ -35,6 +35,8 @@ mod measurement_form;
 mod measurement_record;
 mod measurement_context;
 mod measurement_quantity;
+mod measurement_attachment;
+pub(crate) use measurement_attachment::MAX_MEASUREMENT_ATTACHMENT_BYTES;
 pub(crate) use measurement_history::MEASUREMENT_PROFILE;
 mod study;
 pub use network_page::{ComparisonPoint, ComplexComparison};
@@ -170,6 +172,10 @@ struct State
     studies: BTreeMap<Uuid, study::Study>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     study_receipts: BTreeMap<Uuid, ResponseReceipt>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    measurement_attachments: BTreeMap<Uuid, Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    measurement_receipts: BTreeMap<Uuid, ResponseReceipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     latest_cad_job: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,6 +225,8 @@ struct IndexedProject
     archive_receipts: BTreeMap<Uuid, serde::de::IgnoredAny>,
     #[serde(default)]
     study_receipts: BTreeMap<Uuid, serde::de::IgnoredAny>,
+    #[serde(default)]
+    measurement_receipts: BTreeMap<Uuid, serde::de::IgnoredAny>,
 }
 
 pub(crate) fn project_location(path: &Path) -> Result<Option<ProjectLocation>>
@@ -236,7 +244,8 @@ pub(crate) fn project_location(path: &Path) -> Result<Option<ProjectLocation>>
     }
     let jobs = state.jobs.values().map(|job| job.id).collect();
     let requests = state.receipts.into_keys().chain(state.jobs.into_keys()).chain(state.cancellations.into_keys())
-        .chain(state.archive_receipts.into_keys()).chain(state.study_receipts.into_keys()).collect();
+        .chain(state.archive_receipts.into_keys()).chain(state.study_receipts.into_keys())
+        .chain(state.measurement_receipts.into_keys()).collect();
     Ok(Some(ProjectLocation {project_id:state.project_id, jobs, requests}))
 }
 
@@ -273,6 +282,8 @@ impl Project
             archive_receipts: BTreeMap::new(),
             studies: BTreeMap::new(),
             study_receipts: BTreeMap::new(),
+            measurement_attachments: BTreeMap::new(),
+            measurement_receipts: BTreeMap::new(),
             latest_cad_job: None,
             latest_geometry_job: None,
             latest_solver_job: None,
@@ -849,6 +860,7 @@ impl Project
         let key = external_key(epoch, key)?;
         if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
             || self.state.cancellations.contains_key(&key) || self.state.study_receipts.contains_key(&key)
+            || self.state.measurement_receipts.contains_key(&key)
         {
             return Err(Error::Conflict("다른 기능에서 발급한 영수증입니다."));
         }
@@ -931,6 +943,7 @@ impl Project
         }
         if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
             || self.state.archive_receipts.contains_key(&key) || self.state.study_receipts.contains_key(&key)
+            || self.state.measurement_receipts.contains_key(&key)
         {
             return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
         }
@@ -982,7 +995,7 @@ impl Project
     fn reject_other_response_key(&self, key: Uuid, digest: &str, now: i64) -> Result<()>
     {
         if let Some(record) = self.state.cancellations.get(&key).or_else(|| self.state.archive_receipts.get(&key))
-            .or_else(|| self.state.study_receipts.get(&key))
+            .or_else(|| self.state.study_receipts.get(&key)).or_else(|| self.state.measurement_receipts.get(&key))
         {
             check_cached_request(record.expires_at, &record.digest, digest, now)?;
             return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
@@ -993,7 +1006,7 @@ impl Project
     fn receipt_count(&self) -> usize
     {
         self.state.receipts.len() + self.state.jobs.len() + self.state.cancellations.len() + self.state.archive_receipts.len()
-            + self.state.study_receipts.len()
+            + self.state.study_receipts.len() + self.state.measurement_receipts.len()
     }
 
     /// @brief 중단 상태를 기록하고 접수한 자료 작업을 원자적으로 완료한다.
@@ -1264,6 +1277,7 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
         version:STATE_VERSION.to_owned(), project_id, head, saved, revisions, history:Some(history),
         receipts:BTreeMap::new(), epoch:None, jobs:BTreeMap::new(), cancellations:BTreeMap::new(),
         publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), studies:BTreeMap::new(), study_receipts:BTreeMap::new(),
+        measurement_attachments:BTreeMap::new(), measurement_receipts:BTreeMap::new(),
         latest_cad_job:None, latest_geometry_job:None, latest_solver_job:None,
     })
 }

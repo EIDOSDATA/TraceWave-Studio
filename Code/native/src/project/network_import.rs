@@ -330,7 +330,7 @@ impl Project
         }});
         for (uri,raw) in &prepared.files
         {
-            self.seal_network_artifact(uri, raw)?;
+            self.seal_project_source(uri, raw)?;
         }
         self.commit_edit(prepared.document, edit, history)
     }
@@ -350,12 +350,13 @@ impl Project
         }
     }
 
-    fn seal_network_artifact(&self, uri: &str, raw: &[u8]) -> Result<()>
+    /// @brief 프로젝트 원본을 한 번 봉인하고 재시도 때에는 같은 바이트만 확인한다.
+    pub(super) fn seal_project_source(&self, uri: &str, raw: &[u8]) -> Result<()>
     {
         crate::archive::validate_path(uri)?;
         let mut parts = uri.rsplitn(2, '/');
-        let name = parts.next().ok_or(Error::Integrity("보존할 복소 자료 파일 이름이 없습니다."))?;
-        let folder = parts.next().ok_or(Error::Integrity("보존할 복소 자료 저장 영역이 없습니다."))?;
+        let name = parts.next().ok_or(Error::Integrity("보존할 원문 파일 이름이 없습니다."))?;
+        let folder = parts.next().ok_or(Error::Integrity("보존할 원문 저장 영역이 없습니다."))?;
         let mut directory = self.root.clone();
         for part in folder.split('/')
         {
@@ -368,7 +369,7 @@ impl Project
             }
             if fs::symlink_metadata(&directory)?.is_symlink() || directory.canonicalize()? != directory
             {
-                return Err(Error::Integrity("복소 자료의 봉인 경로가 원래 프로젝트 폴더를 벗어났습니다."));
+                return Err(Error::Integrity("원문의 봉인 경로가 원래 프로젝트 폴더를 벗어났습니다."));
             }
         }
         let path = directory.join(name);
@@ -378,9 +379,9 @@ impl Project
             Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists =>
             {
                 if !fs::symlink_metadata(&path)?.is_file() || path.canonicalize()? != path
-                    || self.read_artifact_reference(&reference(uri,raw), ARTIFACT_LIMIT as u64)? != raw
+                    || self.read_artifact_reference(&reference(uri,raw), raw.len() as u64)? != raw
                 {
-                    return Err(Error::Integrity("기존 복소 자료 파일이 검토한 원문과 다릅니다."));
+                    return Err(Error::Integrity("기존 파일이 검토한 원문과 다릅니다."));
                 }
                 Ok(())
             }

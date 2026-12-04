@@ -56,7 +56,8 @@ const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.de
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
-    "measurement.quantity"];
+    "measurement.quantity", "measurement.receipt"];
+const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add"];
 const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
@@ -398,7 +399,7 @@ impl Session
         if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || MEASUREMENT_READS.contains(&method)
             || method == "network.preview"
         {
-            return domain_result(id, self.solver_view(method, params));
+            return domain_result(id, self.solver_view(method, params, now));
         }
         if STUDY_READS.contains(&method) || STUDY_MUTATIONS.contains(&method)
         {
@@ -435,6 +436,10 @@ impl Session
         let result = if method == "job.cancel"
         {
             self.cancel_job(params, now)
+        }
+        else if method == "measurement.attachment.add"
+        {
+            self.measurement_attachment_add(params, now)
         }
         else if method == "export.verify"
         {
@@ -900,7 +905,20 @@ impl Session
         self.project_mut().admit_job(JobRequest {epoch, key:key.to_owned(), digest, expected:None, operation}, now)
     }
 
-    fn solver_view(&self, method: &str, params: &Value) -> crate::Result<Value>
+    fn measurement_attachment_add(&mut self, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let (key, epoch) = mutation_identity(params)?;
+        let context = &params["context"];
+        let input = &params["input"];
+        if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project().id()
+            || !fields(input, &["name","role","media_type","content_base64","sha256"])
+        {
+            return Err(Error::Schema("측정 첨부에 소유 프로젝트, 이름, 역할, 형식, 원문과 해시가 필요합니다."));
+        }
+        self.project_mut().add_measurement_attachment(epoch, key, input, now)
+    }
+
+    fn solver_view(&self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
     {
         let context = &params["context"];
         let data = &params["input"];
@@ -926,17 +944,19 @@ impl Session
             "measurement.get" if fields(data, &["record"]) =>
             {
                 let (revision, id, digest) = measurement_reference(&data["record"])?;
-                self.project().read_measurement_record(revision, id, digest, OffsetDateTime::now_utc().unix_timestamp())
+                self.project().read_measurement_record(revision, id, digest, now)
             }
             "measurement.context" if fields(data, &["revision_id", "offset", "limit"]) =>
             {
                 let revision = if data["revision_id"].is_null() {None} else {Some(identity(&data["revision_id"])?)};
-                self.project().read_measurement_context(revision, data, OffsetDateTime::now_utc().unix_timestamp())
+                self.project().read_measurement_context(revision, data, now)
             }
             "measurement.attachment.read" if fields(data, &["attachment_id", "offset", "limit"]) =>
                 self.project().read_measurement_attachment(identity(&data["attachment_id"])?, data),
             "measurement.quantity" if fields(data, &["path","value","input","display_unit"]) =>
                 self.project().read_measurement_quantity(data),
+            "measurement.receipt" if fields(data, &["request_key","request_key_epoch"]) =>
+                self.project().measurement_receipt(identity(&data["request_key_epoch"])?, request_key(&data["request_key"])?, now),
             "result.revisions" if fields(data, &["offset", "limit", "catalog_hash"]) =>
             {
                 self.project().result_revisions(data)
@@ -1430,7 +1450,7 @@ fn project_methods() -> Map<String, Value>
     for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
         (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (RESULT_READS, "rfad.result-workspace/0.1"),
         (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1"),
-        (MEASUREMENT_READS, crate::project::MEASUREMENT_PROFILE)]
+        (MEASUREMENT_READS, crate::project::MEASUREMENT_PROFILE), (MEASUREMENT_MUTATIONS, crate::project::MEASUREMENT_PROFILE)]
     {
         for name in names
         {
@@ -1547,7 +1567,8 @@ fn is_mutation(name: &str) -> bool
 
 fn is_project_mutation(name: &str) -> bool
 {
-    name == "job.cancel" || STUDY_MUTATIONS.contains(&name) || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
+    name == "job.cancel" || STUDY_MUTATIONS.contains(&name) || MEASUREMENT_MUTATIONS.contains(&name)
+        || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }
 
@@ -1887,6 +1908,8 @@ fn large_request_string(call: &Value, transport: Transport) -> Option<(&Value,us
     match method
     {
         "archive.receive.chunk" => data.get("content_base64").map(|value| (value,base64_chunk_limit())),
+        "measurement.attachment.add" => data.get("content_base64")
+            .map(|value| (value,crate::project::MAX_MEASUREMENT_ATTACHMENT_BYTES.div_ceil(3) * 4)),
         "network.preview" | "network.apply" if data["operation"] == "import" => data["parameters"].get("source_base64")
             .map(|value| (value,crate::project::MAX_NETWORK_IMPORT_BYTES.div_ceil(3) * 4)),
         _ => None,

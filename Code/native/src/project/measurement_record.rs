@@ -1,6 +1,7 @@
 //! @brief 최초 게시 개정의 시료, 교정 원문과 고정한 결과를 읽는다.
 
 use super::measurement_form::{EVIDENCE, SECTIONS, form};
+use super::measurement_attachment::MAX_MEASUREMENT_ATTACHMENT_BYTES;
 use super::measurement_history::{MEASUREMENT_PROFILE, RESPONSE_LIMIT, registry_entry};
 use super::network_page::NetworkPage;
 use super::result_pages::MeasurementSource;
@@ -8,7 +9,7 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 const RECORD_LIMIT: u64 = 64 * 1024;
-const ATTACHMENT_LIMIT: u64 = 512 * 1024;
+const ATTACHMENT_LIMIT: u64 = MAX_MEASUREMENT_ATTACHMENT_BYTES as u64;
 const EVIDENCE_SECTIONS: &[&str] = &["specimen", "acquisition", "calibration", "fixture", "environment", "uncertainty", "attachments"];
 const FIELDS: &[&str] = &["schema", "id", "name", "data_class", "data_anchor", "previous_record_id", "created_at_utc",
     "author", "reason", "source_refs", "uncertainty", "external_processing", "attachments", "extra",
@@ -44,7 +45,7 @@ impl Project
         let size = input["limit"].as_u64().filter(|limit| (1..=128 * 1024).contains(limit))
             .ok_or(Error::Resource("조회 시작 순번 또는 페이지 크기가 유효하지 않습니다."))? as usize;
         let published = crate::archive::original_measurement_publications(&self.root, self.id())?;
-        let mut attachments = self.archived_measurement_attachments(&published, Some(id))?;
+        let mut attachments = self.measurement_attachments(&published, Some(id))?;
         let mut descriptor = attachments.remove(&id).ok_or(Error::Conflict("현재 프로젝트에 보관한 측정 첨부가 없습니다."))?;
         let raw = self.measurement_artifact(&descriptor["artifact"], ATTACHMENT_LIMIT)?;
         if offset > raw.len()
@@ -61,10 +62,16 @@ impl Project
     }
 
     /// @brief 최초 게시 명령의 관련 기록을 읽어 첨부의 고정 등록 정보를 찾는다.
-    pub(super) fn archived_measurement_attachments(&self, published: &crate::archive::MeasurementPublications,
+    pub(super) fn measurement_attachments(&self, published: &crate::archive::MeasurementPublications,
         selected: Option<Uuid>) -> Result<BTreeMap<Uuid, Value>>
     {
-        let mut attachments = BTreeMap::new();
+        let mut attachments = self.state.measurement_attachments.iter()
+            .filter(|(id, _)| selected.is_none_or(|selected| selected == **id))
+            .map(|(&id, descriptor)| (id, descriptor.clone())).collect::<BTreeMap<_, _>>();
+        for (&id, descriptor) in &attachments
+        {
+            self.verified_attachment_descriptor(descriptor, id)?;
+        }
         for (&record_id, (revision, reference, collection)) in published
         {
             if *collection != "records"
@@ -180,7 +187,7 @@ impl Project
         let artifact = &descriptor["artifact"];
         self.validate_attachment_reference(artifact, Some(id))?;
         if !has_fields(descriptor, &["id","name","role","media_type","artifact"])
-            || !valid_text(&descriptor["name"], 256) || !valid_text(&descriptor["media_type"], 128)
+            || !valid_text(&descriptor["name"], 256) || !descriptor["media_type"].as_str().is_some_and(super::measurement_attachment::valid_media_type)
             || !matches!(descriptor["role"].as_str(), Some("calibration" | "specimen" | "environment" | "processing" | "other"))
         {
             return Err(Error::Integrity("측정 첨부의 원래 식별자와 설명을 확인할 수 없습니다."));

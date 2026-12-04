@@ -38,7 +38,7 @@ impl Project
             items.push(json!({"record_ref":reference,"name":entry["name"],"previous_record_id":entry["previous_record_id"],
                 "is_latest":latest,"data_class":loaded.record()["data_class"],"summary":loaded.summary()?}));
         }
-        let attachments = self.archived_measurement_attachments(&published, None)?.into_values().collect::<Vec<_>>();
+        let attachments = self.measurement_attachments(&published, None)?.into_values().collect::<Vec<_>>();
         if attachments.len() > 16
         {
             return Err(Error::Resource("측정 첨부의 프로젝트별 목록 상한을 초과했습니다."));
