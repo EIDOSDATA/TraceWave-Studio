@@ -23,6 +23,14 @@ struct ProjectReview
     command: Uuid,
 }
 
+struct LayerInput
+{
+    key: String,
+    name: String,
+    thickness: Entity<Note>,
+    reason: Entity<Note>,
+}
+
 /// @brief 제조업체 자료를 읽고 후보 검토에서만 현재 프로젝트 편집에 접근한다.
 pub(crate) struct CatalogView
 {
@@ -36,6 +44,7 @@ pub(crate) struct CatalogView
     detail: Option<Value>,
     draft: Option<Value>,
     review: Option<ProjectReview>,
+    layer_input: Option<LayerInput>,
     applied: Option<Uuid>,
     failure: Option<String>,
 }
@@ -49,7 +58,7 @@ impl CatalogView
         let publisher = cx.new(|cx| Note::new("catalog-publisher", "발행 업체", cx));
         Self {
             catalog: Catalog::new(Some(path)), workspace, query, publisher, kind:0,
-            page:None, request:None, detail:None, draft:None, review:None, applied:None, failure:None,
+            page:None, request:None, detail:None, draft:None, review:None, layer_input:None, applied:None, failure:None,
         }
     }
 
@@ -72,6 +81,7 @@ impl CatalogView
         self.detail = None;
         self.draft = None;
         self.review = None;
+        self.layer_input = None;
         self.applied = None;
         self.failure = None;
         match self.catalog.search(input.clone())
@@ -101,6 +111,7 @@ impl CatalogView
         {
             self.draft = None;
             self.review = None;
+            self.layer_input = None;
             self.applied = None;
         }
         self.failure = None;
@@ -128,6 +139,7 @@ impl CatalogView
         };
         self.failure = None;
         self.review = None;
+        self.layer_input = None;
         self.applied = None;
         self.draft = match self.catalog.stackup_draft(&source)
         {
@@ -155,6 +167,7 @@ impl CatalogView
         };
         self.failure = None;
         self.applied = None;
+        self.layer_input = None;
         self.review = match workspace.read(cx).review_pcb_source(&source,&self.catalog)
         {
             Ok((input,candidate)) => Some(ProjectReview {input,candidate,command:Uuid::new_v4()}),
@@ -170,6 +183,10 @@ impl CatalogView
     /// @brief 버튼으로 확정된 검토만 같은 작업 영역 기록자에 전달한다.
     fn apply_project(&mut self, cx: &mut Context<Self>)
     {
+        if self.layer_input.is_some()
+        {
+            return;
+        }
         let (Some(workspace), Some(review)) = (&self.workspace, &self.review) else
         {
             return;
@@ -187,6 +204,68 @@ impl CatalogView
             {
                 self.applied = Some(revision);
                 self.review = None;
+            }
+            Err(error) => self.failure = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// @brief 선택한 후보층의 원문 키를 유지하고 사용자 두께와 근거를 받을 입력란을 연다.
+    fn edit_layer(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let (Some(draft), Some(review)) = (&self.draft, &self.review) else
+        {
+            return;
+        };
+        let layer = &draft["layers"][index];
+        let Some(key) = layer["key"].as_str().map(str::to_owned) else
+        {
+            return;
+        };
+        let name = layer["name"].as_str().unwrap_or(&key).to_owned();
+        let existing = &review.input["specification"]["thickness_overrides"][&key];
+        let millimeters = existing["value_mm"].as_f64().map(|value| value.to_string()).unwrap_or_default();
+        let why = existing["reason"].as_str().unwrap_or_default().to_owned();
+        let thickness = cx.new(|cx| Note::new("catalog-layer-thickness","두께 mm · 비우면 미정",cx).with_value(millimeters));
+        let reason = cx.new(|cx| Note::new("catalog-layer-reason","두께 변경 근거",cx).with_value(why));
+        thickness.read(cx).focus.clone().focus(window,cx);
+        self.layer_input = Some(LayerInput {key,name,thickness,reason});
+        self.failure = None;
+        cx.notify();
+    }
+
+    /// @brief 값과 근거를 후보에 반영하고 새 검토 해시를 받는다.
+    fn review_layer(&mut self, cx: &mut Context<Self>)
+    {
+        let (Some(edit), Some(review), Some(workspace)) = (&self.layer_input,&mut self.review,&self.workspace) else
+        {
+            return;
+        };
+        let value = edit.thickness.read(cx).value().trim();
+        let reason = edit.reason.read(cx).value();
+        let result = (|| -> tracewave_core::Result<(Value,Value)> {
+            let millimeters = if value.is_empty()
+            {
+                None
+            }
+            else
+            {
+                Some(value.parse::<f64>().ok().filter(|value| value.is_finite() && *value > 0.0)
+                    .ok_or(tracewave_core::Error::Schema("층의 두께는 양의 유한한 mm 수치여야 합니다."))?)
+            };
+            let mut input = review.input.clone();
+            input["specification"]["thickness_overrides"][&edit.key] = json!({"value_mm":millimeters,"reason":reason});
+            let candidate = workspace.read(cx).review_pcb_input(&input,&self.catalog)?;
+            Ok((input,candidate))
+        })();
+        match result
+        {
+            Ok((input,candidate)) =>
+            {
+                review.input = input;
+                review.candidate = candidate;
+                self.layer_input = None;
+                self.failure = None;
             }
             Err(error) => self.failure = Some(error.to_string()),
         }
@@ -259,11 +338,11 @@ impl Render for CatalogView
                     actions.child(control("catalog-open-draft", "적층 초안 보기", 18)
                         .on_click(cx.listener(|this, _, _, cx| this.show_draft(cx))))
                 })
-                .when(self.draft.is_some() && self.workspace.is_some(), |actions| {
+                .when(self.draft.is_some() && self.workspace.is_some() && self.review.is_none(), |actions| {
                     actions.child(control("catalog-review-project", "현재 프로젝트 후보 검토", 19)
                         .on_click(cx.listener(|this, _, _, cx| this.review_project(cx))))
                 })
-                .when(self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions| {
+                .when(self.layer_input.is_none() && self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions| {
                     actions.child(control("catalog-apply-project", "검토한 후보 채택", 20)
                         .on_click(cx.listener(|this, _, _, cx| this.apply_project(cx))))
                 });
@@ -274,7 +353,20 @@ impl Render for CatalogView
             }
             if let Some(review) = &self.review
             {
-                rows = rows.child(project_panel(&review.candidate));
+                if let Some(layer) = &self.layer_input
+                {
+                    rows = rows.child(div().id("catalog-layer-input").role(Role::Group).aria_label("층 두께 변경")
+                        .flex().flex_col().gap_2().child(label("catalog-layer-input-name",layer.name.clone()))
+                        .child(div().grid().grid_cols(2).gap_3().child(layer.thickness.clone()).child(layer.reason.clone()))
+                        .child(div().flex().gap_2().child(control("catalog-review-layer", "두께 변경 검토", 22)
+                            .on_click(cx.listener(|view, _, _, cx| view.review_layer(cx))))
+                            .child(control("catalog-close-layer", "이전 후보로 돌아가기", 23).on_click(cx.listener(|view, _, _, cx| {
+                                view.layer_input = None;
+                                view.failure = None;
+                                cx.notify();
+                            })))));
+                }
+                rows = rows.child(project_panel(&review.candidate,self.layer_input.is_none(),cx));
             }
             else if let Some(draft) = &self.draft
             {
@@ -334,7 +426,7 @@ fn draft_panel(draft: &Value) -> gpui::Stateful<gpui::Div>
     view
 }
 
-fn project_panel(candidate: &Value) -> gpui::Stateful<gpui::Div>
+fn project_panel(candidate: &Value, show_layer_controls: bool, cx: &mut Context<CatalogView>) -> gpui::Stateful<gpui::Div>
 {
     let changes = &candidate["changes"]["stackup"];
     let count = |key: &str| changes[key].as_array().map_or(0,Vec::len);
@@ -351,8 +443,15 @@ fn project_panel(candidate: &Value) -> gpui::Stateful<gpui::Div>
         for (index,layer) in layers.iter().enumerate()
         {
             let text = layer_text(layer);
-            view = view.child(div().id(("catalog-project-layer",index)).accessibility_id(format!("catalog-project-layer-{index}"))
-                .role(Role::Label).aria_value(text.clone()).child(text));
+            let row = div().flex().items_center().gap_3().child(div().id(("catalog-project-layer",index))
+                .accessibility_id(format!("catalog-project-layer-{index}")).role(Role::Label).aria_value(text.clone()).child(text))
+                .when(show_layer_controls, |row| row.child(div().id(("catalog-edit-layer",index))
+                    .accessibility_id(format!("catalog-edit-layer-{index}")).role(Role::Button).tab_index(30+index as isize)
+                    .aria_label(format!("{} 두께 지정",layer["name"].as_str().unwrap_or("층")))
+                    .border_1().border_color(rgb(0x8298aa)).px_2().py_0p5().rounded(px(4.)).cursor_pointer()
+                    .focus(|style| style.border_color(rgb(0x125ba3))).child("두께 지정")
+                    .on_click(cx.listener(move |view, _, window, cx| view.edit_layer(index,window,cx)))));
+            view = view.child(row);
         }
     }
     if let Some(issues) = candidate["issues"].as_array()

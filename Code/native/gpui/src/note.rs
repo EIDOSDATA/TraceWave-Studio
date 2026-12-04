@@ -115,6 +115,13 @@ impl Note
         }
     }
 
+    /// @brief 이전 검토에서 보관한 값을 입력란의 초기 내용으로 보여준다.
+    pub(crate) fn with_value(mut self, value: String) -> Self
+    {
+        self.text.replace(None, &value, false, None);
+        self
+    }
+
     /// @brief Windows IME 조합을 포함한 현재 표시 입력을 읽는다.
     pub(crate) fn value(&self) -> &str
     {

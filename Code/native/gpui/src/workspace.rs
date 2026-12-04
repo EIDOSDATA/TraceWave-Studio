@@ -40,8 +40,14 @@ impl Workspace
     {
         let input = json!({"expected_revision":self.project.head(),"selection_id":Uuid::new_v4(),
             "specification":{"source":source,"materials":[]}});
-        let review = self.project.pcb_selection_preview(&input,catalog)?;
+        let review = self.review_pcb_input(&input,catalog)?;
         Ok((input,review))
+    }
+
+    /// @brief 같은 기준 개정에서 검토 중인 사용자 입력을 다시 검사한다.
+    pub(crate) fn review_pcb_input(&self, input: &Value, catalog: &Catalog) -> Result<Value>
+    {
+        self.project.pcb_selection_preview(input,catalog)
     }
 
     /// @brief 검토된 후보를 공용 프로젝트 기록자에 넘기고 본창의 미저장 상태를 갱신한다.
