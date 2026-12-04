@@ -16,6 +16,13 @@ struct ResultSource
     assessments: Vec<Value>,
 }
 
+pub(crate) enum PinnedResultQuery<'a>
+{
+    Page {channel: [usize; 2], offset: usize, limit: usize},
+    Marker {channel: [usize; 2], frequency_hz: f64},
+    Smith {port: usize, chart: &'a str, offset: usize, limit: usize},
+}
+
 impl Project
 {
     /// @brief 최초 선택의 원본 해시와 후속 페이지에서 제시할 식별자를 반환한다.
@@ -40,15 +47,15 @@ impl Project
             "numerical_details":{"formal_convergence":"not_established","solver_assessment":null,"termination":null,
                 "candidate_state":null,"candidate_outcome":null,"status":if recorded {"not_recorded"} else {"not_assessed"},
                 "reason":"봉인된 표본입니다. 물리 정확도와 격자 독립 수렴은 별도 검증이 필요합니다."},
-            "available_views":{"network":true,"smith":false,"metrics":false,"radiation":false,"field":false},
+            "available_views":{"network":true,"smith":table.is_s(),"metrics":false,"radiation":false,"field":false},
             "radiation_targets":[],"available_exports":[],"source_refs":result.dataset["source_refs"],
             "view_reasons":{"physics":"계산 또는 가져온 자료의 표시이며 독립 물리 검증은 별도입니다."},
             "historical_assessments":result.assessments,"calculated_ordinal":null,"selection_values":[],
         }))
     }
 
-    /// @brief 고정한 원시 복소 행렬에서 요청한 채널과 페이지를 보간 없이 읽는다.
-    pub(crate) fn result_page(&self, source: &Value, pin: &Value, channel: [usize; 2], offset: usize, limit: usize) -> Result<Value>
+    /// @brief 고정한 원시 복소 행렬에서 페이지, 정확 주파수 또는 Smith 표시를 읽는다.
+    pub(crate) fn read_pinned_result(&self, source: &Value, pin: &Value, query: PinnedResultQuery<'_>) -> Result<Value>
     {
         let result = self.result_source(source)?;
         if *pin != result.pin(source, self.id(), &revision_info(&result.document)?)?
@@ -56,8 +63,17 @@ impl Project
             return Err(Error::Integrity("선택한 결과 원본의 고정 식별자가 바뀌었습니다."));
         }
         let table = NetworkPage::decode(&result.dataset)?;
-        let page = table.page(channel, offset, limit)?;
-        bounded_result(json!({"profile":"rfad.page-view/0.1","source":source,"pin":pin,"page":page}))
+        let (profile, mut payload) = match query
+        {
+            PinnedResultQuery::Page {channel, offset, limit} =>
+                ("rfad.page-view/0.1", json!({"page":table.page(channel, offset, limit)?})),
+            PinnedResultQuery::Marker {channel, frequency_hz} => ("rfad.marker-view/0.1", table.marker(channel, frequency_hz)?),
+            PinnedResultQuery::Smith {port, chart, offset, limit} => ("rfad.smith-view/0.1", table.smith(port, chart, offset, limit)?),
+        };
+        payload["profile"] = json!(profile);
+        payload["source"] = source.clone();
+        payload["pin"] = pin.clone();
+        bounded_result(payload)
     }
 
     fn result_source(&self, source: &Value) -> Result<ResultSource>

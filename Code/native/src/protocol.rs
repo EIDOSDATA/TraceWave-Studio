@@ -44,7 +44,7 @@ const ARCHIVE_METHODS: &[&str] = &[
 ];
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples"];
-const RESULT_READS: &[&str] = &["result.describe", "result.page"];
+const RESULT_READS: &[&str] = &["result.describe", "result.page", "result.marker", "result.smith"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -725,7 +725,7 @@ impl Session
                 result_source_input(&data["source"])?;
                 self.project().describe_result(&data["source"])
             }
-            "result.page" if fields(data, &["source", "pin", "row", "column", "offset", "limit"]) =>
+            "result.page" | "result.marker" | "result.smith" =>
             {
                 result_source_input(&data["source"])?;
                 let pin = &data["pin"];
@@ -734,12 +734,7 @@ impl Session
                 {
                     return Err(Error::Schema("결과 페이지에는 조회에서 발급한 두 개의 SHA-256이 필요합니다."));
                 }
-                let number = |field: &str| data[field].as_u64().and_then(|value| usize::try_from(value).ok());
-                let row = number("row").ok_or(Error::Schema("복소 행렬의 행은 0 이상의 정수여야 합니다."))?;
-                let column = number("column").ok_or(Error::Schema("복소 행렬의 열은 0 이상의 정수여야 합니다."))?;
-                let offset = number("offset").ok_or(Error::Schema("시작 표본은 0 이상의 정수여야 합니다."))?;
-                let limit = number("limit").ok_or(Error::Resource("복소 표본 한 페이지에 1~201개를 지정하십시오."))?;
-                self.project().result_page(&data["source"], pin, [row, column], offset, limit)
+                self.project().read_pinned_result(&data["source"], pin, pinned_query(method, data)?)
             }
             "result.open" if keys_allowed(data, &["artifact_id", "selection"]) =>
             {
@@ -1284,6 +1279,39 @@ fn result_source_input(source: &Value) -> crate::Result<()>
         _ => return Err(Error::Unsupported("지원하지 않는 공개 결과 원본 종류입니다.")),
     }
     Ok(())
+}
+
+fn pinned_query<'a>(method: &str, data: &'a Value) -> crate::Result<crate::project::PinnedResultQuery<'a>>
+{
+    use crate::project::PinnedResultQuery;
+    let number = |field: &str| data[field].as_u64().and_then(|value| usize::try_from(value).ok());
+    let channel = || {
+        let row = number("row").ok_or(Error::Schema("복소 행렬의 행은 0 이상의 정수여야 합니다."))?;
+        let column = number("column").ok_or(Error::Schema("복소 행렬의 열은 0 이상의 정수여야 합니다."))?;
+        Ok::<_, Error>([row, column])
+    };
+    let page_limit = || number("limit").ok_or(Error::Resource("복소 표본 한 페이지에 1~201개를 지정하십시오."));
+    match method
+    {
+        "result.page" if fields(data, &["source", "pin", "row", "column", "offset", "limit"]) =>
+        {
+            let offset = number("offset").ok_or(Error::Schema("시작 표본은 0 이상의 정수여야 합니다."))?;
+            Ok(PinnedResultQuery::Page {channel:channel()?, offset, limit:page_limit()?})
+        }
+        "result.marker" if fields(data, &["source", "pin", "row", "column", "frequency_hz"]) =>
+        {
+            let frequency_hz = data["frequency_hz"].as_f64().ok_or(Error::Schema("마커의 주파수는 유한한 Hz 숫자여야 합니다."))?;
+            Ok(PinnedResultQuery::Marker {channel:channel()?, frequency_hz})
+        }
+        "result.smith" if fields(data, &["source", "pin", "port", "chart", "offset", "limit"]) =>
+        {
+            let port = number("port").ok_or(Error::Schema("Smith 표시에 포트 순번이 필요합니다."))?;
+            let chart = data["chart"].as_str().ok_or(Error::Schema("Smith 표시에 종류가 필요합니다."))?;
+            let offset = number("offset").ok_or(Error::Resource("Smith 표시에 유효한 시작 표본이 필요합니다."))?;
+            Ok(PinnedResultQuery::Smith {port, chart, offset, limit:page_limit()?})
+        }
+        _ => Err(Error::Schema("결과 조회에 필요한 선택 또는 범위 필드가 다릅니다.")),
+    }
 }
 
 fn read_frames(mut source: impl BufRead, sender: mpsc::SyncSender<io::Result<Option<Vec<u8>>>>)

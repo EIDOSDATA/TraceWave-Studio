@@ -95,6 +95,100 @@ impl NetworkPage
             "channel":{"row":row,"column":column},"parameter_kind":self.parameter_kind,"unit":self.unit}))
     }
 
+    pub(super) fn marker(&self, [row, column]: [usize; 2], frequency_hz: f64) -> Result<Value>
+    {
+        if row >= self.port_ids.len() || column >= self.port_ids.len() || !frequency_hz.is_finite() || frequency_hz < 0.0
+        {
+            return Err(Error::Schema("마커의 주파수 또는 포트 조합이 유효하지 않습니다."));
+        }
+        let index = self.frequency_hz.binary_search_by(|value| value.partial_cmp(&frequency_hz).expect("유한 주파수 비교")).ok();
+        Ok(json!({"found":index.is_some(),"reason":index.is_none().then_some("frequency_missing"),
+            "point":index.map(|index| self.sample(index, row, column))}))
+    }
+
+    pub(super) fn smith(&self, port: usize, chart: &str, offset: usize, limit: usize) -> Result<Value>
+    {
+        if !self.is_s()
+        {
+            return Err(Error::Unsupported("Smith 표시는 S 대각 채널을 사용합니다."));
+        }
+        if port >= self.port_ids.len() || !matches!(chart, "impedance" | "admittance")
+        {
+            return Err(Error::Schema("Smith 포트 또는 표시 종류가 유효하지 않습니다."));
+        }
+        let total = self.frequency_hz.len();
+        if offset >= total || !(1..=201).contains(&limit)
+        {
+            return Err(Error::Resource("Smith 표본은 유효한 시작 순번과 1~201개 크기가 필요합니다."));
+        }
+        let mut reasons = Vec::new();
+        for (missing, reason) in [
+            (self.wave_definition == "unknown", "wave_definition_unknown"),
+            (self.phasor_convention == "unknown", "phasor_convention_unknown"),
+            (self.port_modes.iter().any(|mode| mode != "single_ended"), "port_mode_unsupported"),
+            (self.current_orientation.iter().any(|value| value != "into_dut"), "current_orientation_unknown"),
+        ]
+        {
+            if missing
+            {
+                reasons.push(reason);
+            }
+        }
+        let end = (offset + limit).min(total);
+        let points: Vec<_> = (offset..end).map(|index| self.smith_point(index, port, reasons.clone())).collect();
+        Ok(json!({"chart":chart,"channel":{"row":port,"column":port},"points":points,"offset":offset,"total":total,
+            "next_offset":(end < total).then_some(end),"termination":"other_ports_matched_to_their_recorded_z0",
+            "impedance_meaning":"driving_point_input_not_z_matrix_diagonal","physics_validated":false}))
+    }
+
+    fn smith_point(&self, index: usize, port: usize, mut reasons: Vec<&'static str>) -> Value
+    {
+        let references = self.z0_ohm.as_ref().map(|rows| &rows[index]);
+        if references.is_none_or(|values| values.iter().any(|value| value.is_none_or(|[real, imag]| real <= 0.0 || imag != 0.0)))
+        {
+            reasons.push("real_positive_z0_required");
+        }
+        let reference = references.and_then(|values| values[port]);
+        let valid = self.valid_mask[index][port][port];
+        if !valid
+        {
+            reasons.push("masked_sample");
+        }
+        let gamma = self.values_ri[index][port][port];
+        let mut point = json!({"index":index,"frequency_hz":self.frequency_hz[index],"gamma_ri":gamma,"z0_ohm":reference,
+            "normalized_impedance_ri":null,"normalized_admittance_ri":null,"input_impedance_ohm_ri":null,"input_admittance_siemens_ri":null,
+            "impedance_state":"unavailable","admittance_state":"unavailable","normalized_impedance_state":"unavailable",
+            "normalized_admittance_state":"unavailable","passivity_region":"unknown","status":self.sample_status[index][port][port],
+            "origin":self.sample_origin[index],"smith_valid":reasons.is_empty(),"projection_status":"unavailable"});
+        if reasons.is_empty() && let (Some([real, imag]), Some([resistance, _])) = (gamma, reference)
+        {
+            let magnitude = real.hypot(imag);
+            point["passivity_region"] = json!(if magnitude > 1.0 {"active_region"} else if magnitude == 1.0 {"unit_circle"} else {"inside_unit_circle"});
+            let plus = [1.0 + real, imag];
+            let minus = [1.0 - real, -imag];
+            let (normalized_z, z) = smith_pair(plus, minus, |value| value * resistance);
+            let (normalized_y, y) = smith_pair(minus, plus, |value| value / resistance);
+            for (name, field, (value, state)) in [
+                ("normalized_impedance_state", "normalized_impedance_ri", normalized_z),
+                ("normalized_admittance_state", "normalized_admittance_ri", normalized_y),
+                ("impedance_state", "input_impedance_ohm_ri", z),
+                ("admittance_state", "input_admittance_siemens_ri", y),
+            ]
+            {
+                point[name] = json!(state);
+                point[field] = json!(value);
+            }
+            point["projection_status"] = json!("valid");
+            if [normalized_z, normalized_y, z, y].iter().any(|(_, state)| *state == "nonfinite")
+            {
+                point["projection_status"] = json!("nonfinite_projection");
+                reasons.push("nonfinite_projection");
+            }
+        }
+        point["reasons"] = json!(reasons);
+        point
+    }
+
     fn sample(&self, index: usize, row: usize, column: usize) -> Value
     {
         let pair = self.value(index, row, column);
@@ -132,7 +226,7 @@ impl NetworkPage
             "zero_magnitude":magnitude == Some(0.0)})
     }
 
-    fn is_s(&self) -> bool
+    pub(super) fn is_s(&self) -> bool
     {
         self.parameter_kind == "S"
     }
@@ -241,6 +335,32 @@ impl NetworkPage
         };
         (sigma, sigma_state, residual, residual_state)
     }
+}
+
+type SmithValue = (Option<Pair>, &'static str);
+
+/// @brief 정합 구동점의 복소 비를 스케일해 명시적 극점과 유한값을 구분한다.
+fn smith_pair(numerator: Pair, denominator: Pair, dimensional: impl Fn(f64) -> f64) -> (SmithValue, SmithValue)
+{
+    let scale = denominator[0].abs().max(denominator[1].abs());
+    if scale == 0.0
+    {
+        return ((None, "infinite"), (None, "infinite"));
+    }
+    let [a, b] = numerator.map(|value| value / scale);
+    let [c, d] = denominator.map(|value| value / scale);
+    let magnitude = c * c + d * d;
+    let c = c / magnitude;
+    let d = d / magnitude;
+    let normalized = [a * c + b * d, b * c - a * d];
+    let finite = |pair: Pair| {
+        if pair.iter().all(|value| value.is_finite())
+        {
+            return (Some(pair), "finite");
+        }
+        (None, "nonfinite")
+    };
+    (finite(normalized), finite(normalized.map(dimensional)))
 }
 
 fn phase([real, imag]: Pair) -> Option<f64>
@@ -364,5 +484,16 @@ mod tests
             }).collect();
             assert!((singular_max(&matrix) - count as f64).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn smith_distinguishes_exact_poles_from_extreme_finite_impedance()
+    {
+        assert_eq!(smith_pair([2.0, 0.0], [0.0, 0.0], |value| value * 50.0), ((None, "infinite"), (None, "infinite")));
+        assert_eq!(smith_pair([0.0, 0.0], [2.0, 0.0], |value| value / 50.0),
+            ((Some([0.0, 0.0]), "finite"), (Some([0.0, 0.0]), "finite")));
+        let (normalized, scaled) = smith_pair([2.0, 0.0], [0.0, 1e-307], |value| value * 50.0);
+        assert_eq!(normalized.1, "finite");
+        assert_eq!(scaled, (None, "nonfinite"));
     }
 }

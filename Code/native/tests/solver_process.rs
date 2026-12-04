@@ -388,6 +388,29 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
         assert_eq!(sample["sigma_max_state"], "quality_basis_unknown");
         assert_eq!(sample["vswr_state"], "not_applicable");
     }
+    let marker = |frequency| envelope(context.clone(), json!({"source":source,"pin":described["pin"],"row":1,"column":0,
+        "frequency_hz":frequency}));
+    let found = tool(&mut client, "result.marker", marker(page["page"]["samples"][0]["frequency_hz"].as_f64().unwrap()));
+    assert_eq!(found["point"], page["page"]["samples"][0]);
+    let missing = tool(&mut client, "result.marker", marker(1_050_000_001.0));
+    assert_eq!(missing["found"], false);
+    assert_eq!(missing["reason"], "frequency_missing");
+    let smith = tool(&mut client, "result.smith", envelope(context.clone(), json!({"source":source,"pin":described["pin"],
+        "port":1,"chart":"admittance","offset":0,"limit":1})));
+    assert_eq!(smith["next_offset"], 1);
+    let point = &smith["points"][0];
+    assert_eq!(point["gamma_ri"], network["values_ri"][0][1][1]);
+    assert_eq!(point["z0_ohm"], json!([75.0, 0.0]));
+    assert_eq!(point["smith_valid"], true);
+    assert_eq!(point["normalized_admittance_state"], "finite");
+    let gamma = &point["gamma_ri"];
+    let real = gamma[0].as_f64().unwrap();
+    let imag = gamma[1].as_f64().unwrap();
+    let squared = (1.0 + real).powi(2) + imag.powi(2);
+    let conductance = (1.0 - real * real - imag * imag) / (75.0 * squared);
+    let susceptance = -2.0 * imag / (75.0 * squared);
+    assert!((point["input_admittance_siemens_ri"][0].as_f64().unwrap() - conductance).abs() < 1e-13);
+    assert!((point["input_admittance_siemens_ri"][1].as_f64().unwrap() - susceptance).abs() < 1e-13);
     for (index, reference) in xml.iter().enumerate()
     {
         assert_eq!(fs::read(folder.join(format!("excitation-{}/pcb.xml", index + 1))).unwrap(), *reference);
