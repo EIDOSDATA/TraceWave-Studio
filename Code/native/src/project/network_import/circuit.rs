@@ -1,6 +1,7 @@
 //! @brief 외부 이상 RLC의 불변 정의와 원래 단위·출처를 저장한다.
 
 mod coupling;
+pub(in crate::project) use coupling::calculate_sweep_network;
 
 use super::*;
 use crate::project::network_math::{CONDITION_LIMIT, RESIDUAL_LIMIT};

@@ -7,7 +7,7 @@ const STOP_MESSAGE: &str = "연구의 현재 작업을 중지합니다.";
 
 #[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum StudyStatus
+pub(in crate::project) enum StudyStatus
 {
     #[default]
     Ready,
@@ -23,7 +23,7 @@ pub(super) enum StudyStatus
 
 impl StudyStatus
 {
-    fn active(self) -> bool
+    pub(in crate::project) fn active(self) -> bool
     {
         matches!(self,Self::Running | Self::Resuming | Self::CancelRequested)
     }
@@ -106,7 +106,7 @@ impl Project
                 {
                     return Err(Error::Conflict("현재 연구 상태에서는 실행 또는 재개할 수 없습니다."));
                 }
-                if self.has_study_work() || self.has_solver_work() || other_slot_busy
+                if self.has_study_work() || self.has_solver_work() || self.has_design_sweep_work() || other_slot_busy
                 {
                     return Err(Error::Resource("다른 연구 또는 해석이 openEMS 작업 슬롯을 사용하고 있습니다."));
                 }

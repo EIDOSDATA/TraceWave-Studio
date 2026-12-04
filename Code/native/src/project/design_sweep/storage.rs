@@ -1,6 +1,7 @@
 //! @brief 외부 회로 스윕의 원래 사양과 스냅샷을 쓰고 재시작 뒤 검증한다.
 
 use super::circuit_preview::PreparedCircuitSweep;
+use super::execution::{SweepRun, SweepOutcome};
 use super::*;
 use crate::project::network_import::reference as seal_reference;
 use crate::project::result_conditions::display_significant_number;
@@ -15,16 +16,31 @@ pub(in crate::project) struct SavedDesignSweep
     name: String,
     created_at: i64,
     pub(super) count: usize,
-    disk_bytes: u64,
+    pub(super) disk_bytes: u64,
     pub(in crate::project) snapshot: Value,
     pub(super) definition: Value,
+    #[serde(default)]
+    pub(super) run: SweepRun,
 }
 
 impl SavedDesignSweep
 {
-    fn counts(&self) -> Value
+    pub(super) fn counts(&self) -> Value
     {
-        json!({"total":self.count,"completed":0,"failed":0,"pending":self.count,"running":0,"skipped":0})
+        let mut completed = 0;
+        let mut failed = 0;
+        let mut skipped = 0;
+        for outcome in self.run.records.values().map(|row| row.outcome)
+        {
+            match outcome
+            {
+                SweepOutcome::Completed => completed += 1,
+                SweepOutcome::Failed => failed += 1,
+                SweepOutcome::Skipped => skipped += 1,
+            }
+        }
+        json!({"total":self.count,"completed":completed,"failed":failed,
+            "pending":self.count.saturating_sub(completed+failed+skipped),"running":0,"skipped":skipped})
     }
 }
 
@@ -86,7 +102,7 @@ impl Project
         let definition_path = format!("{study_path}/definition.json");
         self.seal_project_source(&definition_path,&definition)?;
         let entry = SavedDesignSweep {name,created_at:now,count,disk_bytes,snapshot:snapshot.clone(),
-            definition:seal_reference(&definition_path,&definition)};
+            definition:seal_reference(&definition_path,&definition),run:SweepRun::default()};
         let response = json!({"study_id":id,"state":"ready","snapshot":snapshot,"review_hash":review_hash});
         let mut state = self.state.clone();
         state.design_sweeps.insert(id,entry);
@@ -101,7 +117,7 @@ impl Project
         let mut entries: Vec<_> = self.state.design_sweeps.iter().collect();
         entries.sort_unstable_by_key(|(id,entry)| std::cmp::Reverse((entry.created_at,*id)));
         bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"studies":entries.iter().map(|(id,entry)| {
-            json!({"study_id":id,"name":entry.name,"type":"circuit_sweep","state":"ready",
+            json!({"study_id":id,"name":entry.name,"type":"circuit_sweep","state":entry.run.status,
                 "created_at":entry.created_at,"counts":entry.counts()})
         }).collect::<Vec<_>>() }))
     }
@@ -113,7 +129,7 @@ impl Project
         let (definition,document) = self.design_sweep_baseline(id,entry)?;
         let specification = &definition["specification"];
         let budget = &specification["budget"];
-        let usage = json!({"native_solves":0,"wall_seconds":0.,"disk_bytes":entry.disk_bytes});
+        let usage = json!({"native_solves":0,"wall_seconds":entry.run.wall_seconds,"disk_bytes":entry.disk_bytes+entry.run.bytes});
         let network = &definition["network"];
         let labels = variable_labels(&document,&network["circuit"]);
         let targets = document["targets"].as_array().into_iter().flatten().filter_map(|row| {
@@ -121,22 +137,22 @@ impl Project
         }).collect::<Vec<_>>();
         let tolerance = tolerance_axes(specification);
         bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"study_id":id,"name":entry.name,"type":"circuit_sweep",
-            "snapshot":entry.snapshot,"state":"ready","counts":entry.counts(),"current_job_id":null,"created_at":entry.created_at,
-            "message":MESSAGE,"source_revision_matches_current":entry.snapshot["revision_id"] == json!(self.head()),
-            "specification":specification,"original_specification":definition["original_specification"],"current_candidate":0,
+            "snapshot":entry.snapshot,"state":entry.run.status,"counts":entry.counts(),"current_job_id":null,"created_at":entry.created_at,
+            "message":entry.run.message.as_deref().unwrap_or(MESSAGE),"source_revision_matches_current":entry.snapshot["revision_id"] == json!(self.head()),
+            "specification":specification,"original_specification":definition["original_specification"],"current_candidate":entry.run.records.len(),
             "budget_usage":usage,"budget_display":budget_display(budget,&["wall_seconds","ram_bytes","disk_bytes"]),
             "usage_display":budget_display(&usage,&["native_solves","wall_seconds","disk_bytes"]),"variable_labels":labels,
             "ranking_targets":targets,"ranking_tolerance_available":!tolerance.is_empty(),"ranking_tolerance_axes":tolerance,
-            "allowed_actions":{"start":false,"cancel":false,"export":false,"recipe":true,"replay":true,"rank":false,"resume":false},
-            "stop_reason":null,"convergence_status":"not_established","physical_validation":"not_established"}))
+            "allowed_actions":self.sweep_actions(entry,budget,&definition["engine_identity"]),
+            "stop_reason":entry.run.stop_reason,"convergence_status":"not_established","physical_validation":"not_established"}))
     }
 
     /// @brief 후보 파일을 모두 읽지 않고 기록된 대기 상태를 반환한다.
     pub(crate) fn design_sweep_progress(&self, id: Uuid) -> Result<Value>
     {
         let entry = self.design_sweep(id)?;
-        Ok(json!({"study_id":id,"state":"ready","counts":entry.counts(),"message":MESSAGE,"current_job_id":null,
-            "recorded_stop_reason":null}))
+        Ok(json!({"study_id":id,"state":entry.run.status,"counts":entry.counts(),
+            "message":entry.run.message.as_deref().unwrap_or(MESSAGE),"current_job_id":null,"recorded_stop_reason":entry.run.stop_reason}))
     }
 
     pub(super) fn design_sweep(&self, id: Uuid) -> Result<&SavedDesignSweep>

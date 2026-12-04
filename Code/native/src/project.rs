@@ -353,6 +353,7 @@ impl Project
             return Err(Error::Integrity("저장 이력과 등록 개정이 다릅니다."));
         }
         project.park_studies(time::OffsetDateTime::now_utc().unix_timestamp())?;
+        project.park_design_sweeps(time::OffsetDateTime::now_utc().unix_timestamp())?;
         Ok(project)
     }
 

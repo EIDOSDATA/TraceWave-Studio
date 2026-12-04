@@ -97,10 +97,7 @@ impl Project
                 first_page.push(row);
             }
         }
-        let engine = json!({"definition":circuit_engine(),"sources":{
-            "circuit_preview.rs":sha256(include_bytes!("circuit_preview.rs")),
-            "preview_input.rs":sha256(include_bytes!("preview_input.rs")),
-            "circuit.rs":sha256(include_bytes!("../network_import/circuit.rs"))}});
+        let engine = sweep_engine();
         let fingerprint = canonical_hash(&json!({"profile":DESIGN_SWEEP_PROFILE,"base":canonical_hash(&document)?,
             "input":raw,"normalized":specification.normalized,"network":network,"runtime_identity":null,"engine_identity":engine}))?;
         let review = bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"project_id":self.id(),"revision_id":document["revision_id"],"review_hash":fingerprint,
@@ -113,6 +110,18 @@ impl Project
             "source_preserved":true,"physical_validation":"not_established"}))?;
         Ok(PreparedCircuitSweep {review,document,specification:specification.normalized,network,engine})
     }
+}
+
+/// @brief 검토와 실행이 같은 실제 네이티브 계산·검토 원문을 고정한다.
+pub(super) fn sweep_engine() -> Value
+{
+    json!({"definition":circuit_engine(),"sources":{
+        "circuit_preview.rs":sha256(include_bytes!("circuit_preview.rs")),
+        "preview_input.rs":sha256(include_bytes!("preview_input.rs")),
+        "execution.rs":sha256(include_bytes!("execution.rs")),
+        "circuit.rs":sha256(include_bytes!("../network_import/circuit.rs")),
+        "coupling.rs":sha256(include_bytes!("../network_import/circuit/coupling.rs")),
+        "target.rs":sha256(include_bytes!("../network_page/target.rs"))}})
 }
 
 /// @brief 봉인된 입력의 한 후보를 재현하고 표시와 계산 원문을 함께 돌려준다.

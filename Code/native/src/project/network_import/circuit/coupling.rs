@@ -22,6 +22,13 @@ enum Impedance
     Nonfinite,
 }
 
+/// @brief 봉인 스윕이 일반 회로 결합과 같은 복소 계산 및 수치 진단을 사용한다.
+pub(in crate::project) fn calculate_sweep_network(source: &Value, definition: &Value) -> Result<(Value,Vec<Value>)>
+{
+    let result = couple(source,definition,&circuit_engine())?;
+    Ok((result.dataset,result.diagnostics))
+}
+
 impl Project
 {
     pub(in crate::project::network_import) fn prepare_circuit_application(

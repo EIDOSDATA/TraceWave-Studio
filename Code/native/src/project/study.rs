@@ -9,7 +9,7 @@ use super::*;
 use crate::solver::{make_native_plan, solver_digest, verify_transform};
 use specification::{Specification, initial_specification};
 pub(crate) use execution::StudyControl;
-use execution::StudyStatus;
+pub(super) use execution::StudyStatus;
 
 const MAX_STUDIES: usize = 32;
 const DEFINITION: &str = "rfad.project-study-definition/0.1";

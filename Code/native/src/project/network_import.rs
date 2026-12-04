@@ -29,6 +29,7 @@ const DECLARABLE: &[&str] = &["port_ids","port_names","reference_planes","port_m
 pub(super) use solver_projection::is_native_projection;
 pub(super) use circuit::circuit_engine;
 pub(super) use circuit::validate_sweep_circuit;
+pub(super) use circuit::calculate_sweep_network;
 
 /// @brief 스윕의 원래 수량을 축의 물리 차원으로 검증한다.
 pub(super) fn sweep_quantity_value(value: &Value, dimension: &str) -> Result<Value>

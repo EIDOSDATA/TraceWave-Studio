@@ -58,8 +58,8 @@ const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.de
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity", "sweep.preview", "sweep.list", "sweep.get",
-    "sweep.progress", "sweep.page", "sweep.recipe", "sweep.replay_preview"];
-const SWEEP_MUTATIONS: &[&str] = &["sweep.create"];
+    "sweep.progress", "sweep.page", "sweep.recipe", "sweep.replay_preview", "sweep.result"];
+const SWEEP_MUTATIONS: &[&str] = &["sweep.create", "sweep.start", "sweep.cancel", "sweep.resume"];
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
     "measurement.quantity", "measurement.receipt", "measurement.preview", "measurement.compare", "measurement.conditions"];
 const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add", "measurement.apply", "measurement.align"];
@@ -230,6 +230,7 @@ impl Session
                 project.tick_cad(self.cad_worker.as_deref(), now).map_err(io::Error::other)?;
                 project.tick_solver(self.openems.as_deref(), now).map_err(io::Error::other)?;
                 project.tick_study(self.openems.as_deref(), now).map_err(io::Error::other)?;
+                project.tick_design_sweep(now).map_err(io::Error::other)?;
             }
             background.retain(|_, project| project_has_worker(project));
         }
@@ -239,6 +240,7 @@ impl Session
             project.tick_cad(self.cad_worker.as_deref(), now).map_err(io::Error::other)?;
             project.tick_solver(self.openems.as_deref(), now).map_err(io::Error::other)?;
             project.tick_study(self.openems.as_deref(), now).map_err(io::Error::other)?;
+            project.tick_design_sweep(now).map_err(io::Error::other)?;
         }
         Ok(())
     }
@@ -253,6 +255,7 @@ impl Session
                 project.stop_cad(now).map_err(io::Error::other)?;
                 project.stop_solver(now).map_err(io::Error::other)?;
                 project.park_studies(now).map_err(io::Error::other)?;
+                project.park_design_sweeps(now).map_err(io::Error::other)?;
             }
         }
         if let Authority::Project(project) | Authority::Workspace {active:Some(project), ..} = &mut self.authority
@@ -260,6 +263,7 @@ impl Session
             project.stop_cad(now).map_err(io::Error::other)?;
             project.stop_solver(now).map_err(io::Error::other)?;
             project.park_studies(now).map_err(io::Error::other)?;
+            project.park_design_sweeps(now).map_err(io::Error::other)?;
         }
         Ok(())
     }
@@ -412,7 +416,7 @@ impl Session
         }
         if SWEEP_MUTATIONS.contains(&method)
         {
-            return domain_result(id, self.create_sweep(params, now));
+            return domain_result(id, self.sweep_mutation(method, params, now));
         }
         if CATALOG_METHODS.contains(&method)
         {
@@ -924,6 +928,10 @@ impl Session
             {
                 return Err(Error::Resource("다른 작업 영역 프로젝트가 openEMS 슬롯을 사용 중입니다."));
             }
+            if self.project().has_design_sweep_work()
+            {
+                return Err(Error::Resource("현재 프로젝트의 회로 스윕이 연구 슬롯을 사용 중입니다."));
+            }
             let (prepared, content_hash) = solver_reference(&task["prepared_plan"], "prepared_plan_id")?;
             let timeout = data["budget"]["timeout_seconds"].as_f64().filter(|seconds| seconds.is_finite() && *seconds > 0.0)
                 .ok_or(Error::Resource("해석 실행의 시간 예산은 양수여야 합니다."))?;
@@ -945,19 +953,33 @@ impl Session
         self.project_mut().add_measurement_attachment(epoch, key, input, now)
     }
 
-    fn create_sweep(&mut self, params: &Value, now: i64) -> crate::Result<Value>
+    fn sweep_mutation(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
     {
         let (key,epoch) = mutation_identity(params)?;
         let context = &params["context"];
         let data = &params["input"];
         if !fields(context,&["project_id"]) || identity(&context["project_id"])? != self.project().id()
-            || !fields(data,&["expected_revision","specification","review_hash"])
         {
-            return Err(Error::Schema("스윕 생성에는 소유 프로젝트, 예상 개정과 전체 사양 및 검토 해시가 필요합니다."));
+            return Err(Error::Schema("스윕 요청에는 소유 프로젝트가 필요합니다."));
         }
-        let request = crate::project::StudyCreate {epoch,key,expected:identity(&data["expected_revision"])?,
-            digest:canonical_hash(&json!({"method":"sweep.create","context":context,"input":data}))?,specification:&data["specification"]};
-        self.project_mut().create_design_sweep(request,&data["review_hash"],now)
+        let digest = canonical_hash(&json!({"method":method,"context":context,"input":data}))?;
+        if method == "sweep.create"
+        {
+            if !fields(data,&["expected_revision","specification","review_hash"])
+            {
+                return Err(Error::Schema("스윕 생성에는 예상 개정과 전체 사양 및 검토 해시가 필요합니다."));
+            }
+            let request = crate::project::StudyCreate {epoch,key,digest,expected:identity(&data["expected_revision"])?,
+                specification:&data["specification"]};
+            return self.project_mut().create_design_sweep(request,&data["review_hash"],now);
+        }
+        if !fields(data,&["study_id"])
+        {
+            return Err(Error::Schema("스윕 제어에는 연구 식별자가 필요합니다."));
+        }
+        let request = crate::project::StudyControl {method,epoch,key,digest,id:identity(&data["study_id"])?};
+        let busy = matches!(&self.authority,Authority::Workspace {background,..} if background.values().any(project_has_openems));
+        self.project_mut().control_design_sweep(request,busy,now)
     }
 
     fn solver_view(&self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
@@ -998,6 +1020,15 @@ impl Session
             "sweep.recipe" if fields(data, &["study_id"]) => self.project().design_sweep_recipe(identity(&data["study_id"])?),
             "sweep.replay_preview" if fields(data, &["study_id"]) =>
                 self.project().design_sweep_replay_preview(identity(&data["study_id"])?),
+            "sweep.result" if fields(data, &["study_id","index","offset","limit","row","column"]) =>
+            {
+                let index = |name: &str| data[name].as_u64().and_then(|number| usize::try_from(number).ok())
+                    .ok_or(Error::Schema("스윕 표본 조회의 순번과 복소 채널은 0 이상의 정수여야 합니다."));
+                let limit = data["limit"].as_u64().and_then(|number| usize::try_from(number).ok())
+                    .ok_or(Error::Resource("조회 페이지 크기가 지원 범위를 벗어났습니다."))?;
+                self.project().design_sweep_result(identity(&data["study_id"])?,index("index")?,index("offset")?,limit,
+                    [index("row")?,index("column")?])
+            }
             "sweep.quantity" if fields(data, &["expected_revision","quantity","display_unit"]) =>
                 self.project().network_quantity(data),
             "network.get" if fields(data, &["expected_revision","dataset_id","offset","limit","row","column"]) =>
@@ -1689,7 +1720,7 @@ fn project_has_worker(project: &Project) -> bool
 
 fn project_has_openems(project: &Project) -> bool
 {
-    project.has_solver_work() || project.has_study_work()
+    project.has_solver_work() || project.has_study_work() || project.has_design_sweep_work()
 }
 
 fn solver_reference<'a>(reference: &'a Value, identity_field: &str) -> crate::Result<(Uuid, &'a str)>
