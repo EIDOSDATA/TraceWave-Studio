@@ -76,7 +76,7 @@ fn normalized_options(input: &Value) -> Result<Value>
         {
             if let Some(text) = value.as_str()
             {
-                normalized[key] = json!(parse_network_number(text.trim())?);
+                normalized[key] = json!(parse_network_number(text)?);
             }
             else if !value.as_f64().is_some_and(f64::is_finite)
             {

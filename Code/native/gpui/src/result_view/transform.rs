@@ -2,6 +2,7 @@
 
 mod plane;
 mod fixtures;
+mod time_gate;
 
 use gpui::{App, ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
@@ -23,6 +24,7 @@ enum Operation
     Renormalize,
     ShiftPlane,
     DeembedFixtures,
+    TimeGate,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +56,7 @@ struct Draft
     reference: Input,
     plane: plane::Plane,
     fixtures: fixtures::Fixtures,
+    time_gate: time_gate::TimeGate,
     check: AnchoredControl,
     apply: AnchoredControl,
     candidate_tab: AnchoredControl,
@@ -157,6 +160,7 @@ impl Draft
                 "reference":{"text":self.reference.value(cx)?,"unit":"ohm","source_refs":[]}}),
             Some(Operation::ShiftPlane) => self.plane.options(cx)?,
             Some(Operation::DeembedFixtures) => self.fixtures.options()?,
+            Some(Operation::TimeGate) => self.time_gate.options(cx)?,
             None => return Err(Error::Schema("복소 변환 종류를 선택하십시오.")),
         };
         Ok(json!({"expected_revision":self.revision,"operation":"transform",
@@ -212,7 +216,8 @@ impl Draft
             ("network-transform-to-z","Z",Operation::Convert("Z")),("network-transform-to-y","Y",Operation::Convert("Y")),
             ("network-transform-renormalize","Z0 재정규화",Operation::Renormalize),
             ("network-transform-shift-plane","기준면 이동",Operation::ShiftPlane),
-            ("network-transform-deembed-fixtures","양쪽 치구 제거",Operation::DeembedFixtures)];
+            ("network-transform-deembed-fixtures","양쪽 치구 제거",Operation::DeembedFixtures),
+            ("network-transform-time-gate","시간 게이트",Operation::TimeGate)];
         let scattering = self.source["descriptor"]["parameter_kind"] == "S";
         let two_ports = array(&self.source["descriptor"]["port_ids"]).len() == 2;
         div().flex().flex_col().gap_2().child(self.name.render())
@@ -220,7 +225,7 @@ impl Draft
                 .filter(|(_,(_,_,operation))| match operation
                 {
                     Operation::Convert(_) => true,
-                    Operation::Renormalize | Operation::ShiftPlane => scattering,
+                    Operation::Renormalize | Operation::ShiftPlane | Operation::TimeGate => scattering,
                     Operation::DeembedFixtures => scattering && two_ports,
                 })
                 .map(|(index,(id,name,operation))| {
@@ -248,6 +253,7 @@ impl Draft
             .when(self.operation == Some(Operation::Renormalize), |panel| panel.child(self.reference.render()))
             .when(self.operation == Some(Operation::ShiftPlane), |panel| panel.child(self.plane.render(cx)))
             .when(self.operation == Some(Operation::DeembedFixtures), |panel| panel.child(self.fixtures.render(cx)))
+            .when(self.operation == Some(Operation::TimeGate), |panel| panel.child(self.time_gate.render()))
             .child(basis(&self.source["descriptor"],&Value::Null))
     }
 
@@ -281,12 +287,14 @@ impl Draft
         {
             return div().child(basis(&self.source["descriptor"],&Value::Null));
         };
+        let diagnostics = array(&verified["diagnostics"]);
         div().flex().flex_col().gap_2().child(basis(&self.source["descriptor"],&verified["descriptor"]))
             .when(verified["can_apply"] == true, |panel| panel
                 .child(status("network-transform-preview-diagnostic-count",format!("앞 {}개 진단 · 전체 {}개 · 저장 후 계산 진단에서 조회",
-                    array(&verified["diagnostics"]).len(),verified["diagnostic_count"])))
-                .child(diagnostic_table("network-transform-preview-diagnostics",array(&verified["diagnostics"]),0))
-                .children(modal_table("network-transform-preview-modal-table",array(&verified["diagnostics"]),0)))
+                    diagnostics.len(),verified["diagnostic_count"])))
+                .children(time_gate::details("network-transform-preview",diagnostics.first()))
+                .child(diagnostic_table("network-transform-preview-diagnostics",diagnostics,0))
+                .children(modal_table("network-transform-preview-modal-table",diagnostics,0)))
     }
 }
 
@@ -305,10 +313,11 @@ fn begin(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mu
         let name = Input::new("network-transform-name","파생 자료 이름",default_name,56,&scroll,window,cx);
         let next = name.handle(cx);
         let plane = plane::Plane::new(&view.detail,&scroll,window,cx);
+        let time_gate = time_gate::TimeGate::new(&scroll,window,cx);
         view.transform.draft = Some(Draft {source:view.detail.clone(),revision:project.head(),command:Uuid::new_v4(),
             page:Page::Conditions,operation:None,name,
             reference:Input::new("network-transform-z0","새 기준 임피던스 Ω",String::new(),68,&scroll,window,cx),plane,
-            fixtures:fixtures::Fixtures::default(),
+            fixtures:fixtures::Fixtures::default(),time_gate,
             check:AnchoredControl::new(86,&scroll,window,cx),apply:AnchoredControl::new(87,&scroll,window,cx),
             candidate_tab:AnchoredControl::new(51,&scroll,window,cx),
             reviewed:None,channel:0,original:Value::Null});
@@ -457,6 +466,7 @@ fn saved_diagnostics(page: &Value, cx: &mut Context<Workspace>) -> Div
     div().flex().flex_col().gap_2()
         .child(status("network-transform-diagnostics-span",format!("계산 진단 {}–{} / {} · SHA-256 {}",
             offset + usize::from(!rows.is_empty()),offset + rows.len(),page["total"],text(&page["artifact"]["sha256"]))))
+        .children(time_gate::details("network-transform-saved",rows.first()))
         .child(div().flex().gap_2()
             .when(offset > 0, |bar| bar.child(control("network-transform-diagnostics-prev","이전 진단",56)
                 .on_click(action(cx, move |view,project| {
@@ -552,6 +562,13 @@ fn samples_table(original: &Value, candidate: &Value) -> Stateful<Div>
 
 fn diagnostic_table(id: &'static str, samples: &[Value], offset: usize) -> Stateful<Div>
 {
+    if samples.first().and_then(time_gate::method).is_some()
+    {
+        let rows = samples.iter().enumerate().map(|(index,row)| {
+            (format!("{id}-{}",offset+index),vec![frequency(&row["frequency_hz"]),sample_state(&row["status"]).to_owned()])
+        }).collect();
+        return table(id,"시간 게이트의 원래 주파수 표본",&["주파수","상태"],rows);
+    }
     if samples.first().is_some_and(|sample| sample["operation"] == "shift_plane")
     {
         let rows = samples.iter().enumerate().map(|(index,row)| {
