@@ -399,9 +399,16 @@ impl CatalogView
                 let previous = self.review.as_ref()
                     .filter(|review| review.input["specification"]["source"].is_null())
                     .map(|review| &review.input);
-                self.editor = Some(ReviewEditor::Material(MaterialEditor::new(detail,&context,previous,window,cx)));
-                self.scroll.set_offset(point(px(0.),px(0.)));
-                self.failure = None;
+                match MaterialEditor::new(detail,&context,previous,&self.catalog,window,cx)
+                {
+                    Ok(editor) =>
+                    {
+                        self.editor = Some(ReviewEditor::Material(editor));
+                        self.scroll.set_offset(point(px(0.),px(0.)));
+                        self.failure = None;
+                    }
+                    Err(error) => self.failure = Some(error.to_string()),
+                }
             }
             Err(error) => self.failure = Some(error.to_string()),
         }
@@ -550,7 +557,7 @@ impl Render for CatalogView
                 }
                 if review.input["specification"]["source"].is_null()
                 {
-                    rows = rows.child(material_editor::review_panel(&review.candidate));
+                    rows = rows.child(material_editor::review_panel(&review.candidate,&review.input));
                 }
                 else
                 {

@@ -5,7 +5,7 @@ use crate::note::Note;
 use crate::workspace::{control, label, section_title};
 use gpui::{App, Context, Entity, Role, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
-use tracewave_core::{Error, Result};
+use tracewave_core::{Catalog, Error, Result};
 use uuid::Uuid;
 
 const FIELDS: [(&str, &str, &str, &str, &str); 3] = [
@@ -13,6 +13,7 @@ const FIELDS: [(&str, &str, &str, &str, &str); 3] = [
     ("tan_delta", "Df", "df", "df_frequency_ghz", "손실 탄젠트"),
     ("conductivity", "전도도", "", "", "전도도 S/m"),
 ];
+const UNSPECIFIED_BAND_REASON: &str = "상수 모델의 적용 대역을 미정으로 유지함";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode
@@ -27,16 +28,32 @@ struct PropertyInput
     mode: Mode,
     value: Entity<Note>,
     reason: Entity<Note>,
+    observation: Option<Value>,
+}
+
+struct ModelBand
+{
+    min: Entity<Note>,
+    max: Entity<Note>,
+    reason: Entity<Note>,
+}
+
+struct ObservationSearch
+{
+    query: Entity<Note>,
+    open: bool,
+    page: Option<(String, Value)>,
 }
 
 pub(super) struct MaterialEditor
 {
     catalog_id: Value,
-    observation: Value,
     expected_revision: Value,
     selection_id: Value,
     name: Entity<Note>,
     properties: [PropertyInput; 3],
+    band: ModelBand,
+    search: ObservationSearch,
     active: usize,
     layer: usize,
     layers: Vec<(String,String)>,
@@ -45,16 +62,18 @@ pub(super) struct MaterialEditor
 impl MaterialEditor
 {
     /// @brief 검토를 다시 열 때 확인한 물성과 적용 층을 복원한다.
-    pub(super) fn new(detail: &Value, context: &Value, previous: Option<&Value>, window: &mut Window, cx: &mut Context<CatalogView>) -> Self
+    pub(super) fn new(detail: &Value, context: &Value, previous: Option<&Value>, catalog: &Catalog,
+        window: &mut Window, cx: &mut Context<CatalogView>) -> Result<Self>
     {
-        let observation = detail["item"].clone();
-        let specification = previous.and_then(|input| input.get("specification")).unwrap_or(&Value::Null);
-        let material = &specification["materials"][0];
+        let (specification, material) = previous.map_or((&Value::Null, &Value::Null), |input| {
+            (&input["specification"], &input["specification"]["materials"][0])
+        });
+        let catalog_id = previous.map_or_else(|| detail["catalog_id"].clone(), |_| specification["catalog_id"].clone());
         let expected_revision = previous.map_or_else(|| context["revision_id"].clone(), |input| input["expected_revision"].clone());
         let selection_id = previous.map_or_else(|| json!(Uuid::new_v4()), |input| input["selection_id"].clone());
-        let initial_name = material["name"].as_str().or_else(|| observation["product"].as_str()).unwrap_or_default().to_owned();
+        let initial_name = material["name"].as_str().or_else(|| detail["item"]["product"].as_str()).unwrap_or_default().to_owned();
         let name = cx.new(|cx| Note::new("catalog-material-name","새 재료 이름",cx).with_value(initial_name));
-        let properties = FIELDS.map(|(key,_,_,_,name)| {
+        let mut properties = FIELDS.map(|(key,_,_,_,name)| {
             let previous = &material["properties"][key];
             let mode = match previous["mode"].as_str()
             {
@@ -64,23 +83,53 @@ impl MaterialEditor
             };
             let number = previous["value"].as_f64().map(|number| number.to_string()).unwrap_or_default();
             let why = previous["reason"].as_str().filter(|_| mode == Mode::User).unwrap_or_default().to_owned();
-            let value = cx.new(|cx| Note::new("catalog-material-value",name,cx).with_value(number));
-            let reason = cx.new(|cx| Note::new("catalog-material-reason","사용자 값 근거",cx).with_value(why));
-            PropertyInput {mode,value,reason}
+            let value = cx.new(|cx| Note::new(format!("catalog-material-{key}-value"),name,cx).with_value(number));
+            let reason = cx.new(|cx| Note::new(format!("catalog-material-{key}-reason"),"사용자 값 근거",cx).with_value(why));
+            PropertyInput {mode,value,reason,observation:None}
         });
+        for ((key,_,_,_,_), property) in FIELDS[..2].iter().zip(&mut properties)
+        {
+            let record = &material["properties"][key]["record_id"];
+            property.observation = if previous.is_none() || (*record == detail["item"]["id"] && catalog_id == detail["catalog_id"])
+            {
+                Some(detail.clone())
+            }
+            else if record.is_string()
+            {
+                Some(observation_detail(catalog,&catalog_id,record)?)
+            }
+            else
+            {
+                None
+            };
+        }
+        let validity = &material["validity_hz"];
+        let band_edge = |value: &Value| value.as_f64().map(|number| number.to_string()).unwrap_or_default();
+        let prior_reason = validity["reason"].as_str().filter(|reason| {
+            *reason != UNSPECIFIED_BAND_REASON || !validity["min"].is_null() || !validity["max"].is_null()
+        }).unwrap_or_default().to_owned();
+        let band = ModelBand {
+            min:cx.new(|cx| Note::new("catalog-material-band-min","적용 대역 하한 Hz",cx).with_value(band_edge(&validity["min"]))),
+            max:cx.new(|cx| Note::new("catalog-material-band-max","적용 대역 상한 Hz",cx).with_value(band_edge(&validity["max"]))),
+            reason:cx.new(|cx| Note::new("catalog-material-band-reason","적용 대역 근거",cx).with_value(prior_reason)),
+        };
+        let search = ObservationSearch {
+            query:cx.new(|cx| Note::new("catalog-material-observation-query","관측 제품 또는 기록 ID",cx)),
+            open:false,page:None,
+        };
         let mut layers = vec![(String::new(),"층에 연결하지 않음".to_owned())];
         layers.extend(context["layers"].as_array().into_iter().flatten()
             .filter_map(|layer| Some((layer["id"].as_str()?.to_owned(),format!("{} ({}층)",layer["name"].as_str()?,layer["order"].as_u64()?+1)))));
         let layer = layers.iter().position(|(id,_)| specification["material_assignments"].get(id).is_some()).unwrap_or(0);
         name.read(cx).focus.clone().focus(window,cx);
-        Self {catalog_id:detail["catalog_id"].clone(),observation,expected_revision,selection_id,name,properties,active:0,layer,layers}
+        Ok(Self {catalog_id,expected_revision,selection_id,name,properties,band,search,active:0,layer,layers})
     }
 
     /// @brief 새 재료와 선택한 기존 층 ID의 대응만 공개 PCB 검토 입력으로 전달한다.
     pub(super) fn input(&self, cx: &App) -> Result<Value>
     {
         let mut choices = json!({});
-        for ((key,short,observed,_,_), property) in FIELDS.iter().zip(&self.properties)
+        for ((key,short,_,_,_), property) in FIELDS.iter().zip(&self.properties)
         {
             let mut choice = match property.mode
             {
@@ -98,15 +147,26 @@ impl MaterialEditor
                     json!({"mode":"user","value":value,"reason":reason})
                 }
             };
-            if !observed.is_empty()
+            if let Some(observation) = &property.observation
             {
-                choice["record_id"] = self.observation["id"].clone();
+                choice["record_id"] = observation["item"]["id"].clone();
             }
             choices[key] = choice;
         }
+        let min = optional_boundary(self.band.min.read(cx).value())?;
+        let max = optional_boundary(self.band.max.read(cx).value())?;
+        let mut reason = self.band.reason.read(cx).value().trim();
+        if reason.is_empty()
+        {
+            if min.is_some() || max.is_some()
+            {
+                return Err(Error::Schema("직접 입력한 적용 대역의 근거를 입력하십시오."));
+            }
+            reason = UNSPECIFIED_BAND_REASON;
+        }
         let mut specification = json!({"catalog_id":self.catalog_id,"source":null,"materials":[{
             "key":"observation","name":self.name.read(cx).value().trim(),"properties":choices,
-            "validity_hz":{"min":null,"max":null,"reason":"상수 모델의 적용 대역을 미정으로 유지함"}
+            "validity_hz":{"min":min,"max":max,"reason":reason}
         }]});
         if self.layer != 0
         {
@@ -121,13 +181,15 @@ impl MaterialEditor
             .aria_label("관측 물성 재료 설정").flex().flex_col().gap_2().child(self.name.clone());
 
         let mut tabs = div().id("catalog-material-properties").role(Role::TabList).aria_label("재료 설정 항목").flex().gap_1();
-        for (index,title) in FIELDS.iter().map(|(_,title,_,_,_)| *title).chain(["적용 층"]).enumerate()
+        for (index,title) in FIELDS.iter().map(|(_,title,_,_,_)| *title).chain(["적용 층","적용 대역"]).enumerate()
         {
             tabs = tabs.child(option("catalog-material-property",index,title.to_owned(),index == self.active,Role::Tab)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if let Some(ReviewEditor::Material(editor)) = &mut view.editor
                     {
                         editor.active = index;
+                        editor.search.open = false;
+                        editor.search.page = None;
                         cx.notify();
                     }
                 })));
@@ -136,6 +198,12 @@ impl MaterialEditor
         if self.active == FIELDS.len()
         {
             panel = panel.child(self.layer_options(cx));
+        }
+        else if self.active == FIELDS.len() + 1
+        {
+            panel = panel.child(div().flex().flex_col().gap_2()
+                .child(div().grid().grid_cols(2).gap_2().child(self.band.min.clone()).child(self.band.max.clone()))
+                .child(self.band.reason.clone()));
         }
         else
         {
@@ -153,13 +221,21 @@ impl MaterialEditor
         let property = &self.properties[self.active];
         let (_,short,observed,frequency,_) = FIELDS[self.active];
         let mut fields = div().flex().flex_col().gap_2();
-        let has_observation = self.observation[observed].as_f64().is_some();
         if !observed.is_empty()
         {
-            let original = number_text(&self.observation[observed]);
-            let ghz = self.observation[frequency].as_f64().map_or_else(|| "주파수 미정".to_owned(), |value| format!("{value} GHz"));
-            fields = fields.child(label("catalog-material-observed",format!("관측 {short} {original} · {ghz}")));
+            if let Some(detail) = &property.observation
+            {
+                let item = &detail["item"];
+                let text = observation_label(item,short,observed,frequency);
+                let method = detail["properties"]["properties"][observed]["method"]["value"].as_str().unwrap_or("미정");
+                let axis = detail["properties"]["record_context"]["axis"].as_str().unwrap_or("미정");
+                fields = fields.child(label("catalog-material-observed",text))
+                    .child(label("catalog-material-conditions",format!("시험법 {method} · 방향 {axis}")))
+                    .child(label("catalog-material-source-digest",format!("SHA-256 {}",item["raw_sha256"].as_str().unwrap_or(""))));
+            }
+            fields = fields.child(self.observation_picker(cx));
         }
+        let has_observation = property.observation.as_ref().is_some_and(|detail| detail["item"][observed].is_number());
         let mut modes = div().flex().gap_1();
         for (index,(mode,title)) in [(Mode::Missing,"미정"),(Mode::Catalog,"관측값 사용"),(Mode::User,"직접 입력")].into_iter().enumerate()
         {
@@ -186,6 +262,52 @@ impl MaterialEditor
         })
     }
 
+    fn observation_picker(&self, cx: &mut Context<CatalogView>) -> gpui::Div
+    {
+        let mut panel = div().flex().flex_col().gap_1();
+        if !self.search.open
+        {
+            return panel.child(control("catalog-material-open-search","다른 관측 찾기",38)
+                .on_click(cx.listener(|view, _, window, cx| {
+                    if let Some(ReviewEditor::Material(editor)) = &mut view.editor
+                    {
+                        editor.search.open = true;
+                        editor.search.query.read(cx).focus.clone().focus(window,cx);
+                        cx.notify();
+                    }
+                })));
+        }
+        let mut actions = div().flex().gap_2().child(control("catalog-material-search","관측 검색",39)
+            .on_click(cx.listener(|view, _, _, cx| view.search_material_observations(None,cx))));
+        if let Some((query,page)) = &self.search.page
+        {
+            if let Some(offset) = page["next_offset"].as_u64()
+            {
+                let query = query.clone();
+                actions = actions.child(control("catalog-material-next-observation","다음 관측",40)
+                    .on_click(cx.listener(move |view, _, _, cx| view.search_material_observations(Some((&query,offset)),cx))));
+            }
+        }
+        panel = panel.child(self.search.query.clone()).child(actions);
+        if let Some((_,page)) = &self.search.page
+        {
+            if page["returned_count"] == 0
+            {
+                panel = panel.child(label("catalog-material-search-empty","일치하는 관측이 없습니다.".to_owned()));
+            }
+            let (_,short,observed,frequency,_) = FIELDS[self.active];
+            let selected = self.properties[self.active].observation.as_ref().map(|detail| &detail["item"]["id"]);
+            for (index,item) in page["items"].as_array().into_iter().flatten().enumerate()
+            {
+                let record = item["id"].clone();
+                let text = observation_label(item,short,observed,frequency);
+                panel = panel.child(option("catalog-material-observation",index,text,selected == Some(&record),Role::Button)
+                    .on_click(cx.listener(move |view, _, _, cx| view.choose_material_observation(&record,cx))));
+            }
+        }
+        panel
+    }
+
     fn layer_options(&self, cx: &mut Context<CatalogView>) -> gpui::Div
     {
         let mut layer_options = div().flex().flex_wrap().gap_1();
@@ -204,6 +326,87 @@ impl MaterialEditor
     }
 }
 
+impl CatalogView
+{
+    /// @brief 기존 편집과 고정 카탈로그 개정을 유지한 채 해당 물성의 관측을 찾는다.
+    fn search_material_observations(&mut self, next: Option<(&str,u64)>, cx: &mut Context<Self>)
+    {
+        let Some(ReviewEditor::Material(editor)) = &mut self.editor else
+        {
+            return;
+        };
+        let (query,offset) = next.unwrap_or_else(|| (editor.search.query.read(cx).value().trim(),0));
+        let query = query.to_owned();
+        let result = self.catalog.search(json!({"entity":"observations","catalog_id":editor.catalog_id,
+            "query":query,"offset":offset,"limit":5}));
+        match result
+        {
+            Ok(page) =>
+            {
+                editor.search.page = Some((query,page));
+                self.failure = None;
+            }
+            Err(error) =>
+            {
+                editor.search.page = None;
+                self.failure = Some(error.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    /// @brief 현재 탭의 관측만 교체해 다른 물성과 사용자 입력을 보존한다.
+    fn choose_material_observation(&mut self, record: &Value, cx: &mut Context<Self>)
+    {
+        let Some(ReviewEditor::Material(editor)) = &mut self.editor else
+        {
+            return;
+        };
+        match observation_detail(&self.catalog,&editor.catalog_id,record)
+        {
+            Ok(detail) =>
+            {
+                let property = &mut editor.properties[editor.active];
+                if property.mode == Mode::Catalog && !detail["item"][FIELDS[editor.active].2].is_number()
+                {
+                    property.mode = Mode::Missing;
+                }
+                property.observation = Some(detail);
+                editor.search.open = false;
+                editor.search.page = None;
+                self.failure = None;
+            }
+            Err(error) => self.failure = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+}
+
+fn observation_detail(catalog: &Catalog, catalog_id: &Value, record: &Value) -> Result<Value>
+{
+    catalog.get(json!({"entity":"observations","catalog_id":catalog_id,"id":record,"raw_limit":1}))
+}
+
+fn observation_label(item: &Value, short: &str, observed: &str, frequency: &str) -> String
+{
+    let id = item["id"].as_str().unwrap_or("");
+    let product = item["product"].as_str().unwrap_or("");
+    let original = number_text(&item[observed]);
+    let ghz = item[frequency].as_f64().map_or_else(|| "주파수 미정".to_owned(), |number| format!("{number} GHz"));
+    format!("{id} · {product} · 관측 {short} {original} · {ghz}")
+}
+
+fn optional_boundary(text: &str) -> Result<Option<f64>>
+{
+    let text = text.trim();
+    if text.is_empty()
+    {
+        return Ok(None);
+    }
+    text.parse::<f64>().ok().filter(|number| number.is_finite() && *number > 0.)
+        .map(Some).ok_or(Error::Schema("적용 대역에는 양의 유한한 Hz를 입력하십시오."))
+}
+
 fn option(id: &'static str, index: usize, name: String, selected: bool, role: Role) -> gpui::Stateful<gpui::Div>
 {
     let spoken = if selected && role == Role::Button {format!("{name} 선택됨")} else {name.clone()};
@@ -215,13 +418,14 @@ fn option(id: &'static str, index: usize, name: String, selected: bool, role: Ro
 }
 
 /// @brief 코어가 계산한 물성 수치, 층 연결과 출처 조건 경고를 채택 전에 보여준다.
-pub(super) fn review_panel(candidate: &Value) -> gpui::Stateful<gpui::Div>
+pub(super) fn review_panel(candidate: &Value, input: &Value) -> gpui::Stateful<gpui::Div>
 {
     let mut panel = div().id("catalog-material-review").accessibility_id("catalog-material-review").role(Role::Group)
         .aria_label("프로젝트 재료 후보").flex().flex_col().gap_1().child(section_title("프로젝트 재료 후보"));
     let id = &candidate["changes"]["materials"]["added"][0];
     if let Some(material) = candidate["candidate"]["materials"].as_array().into_iter().flatten().find(|material| material["id"] == *id)
     {
+        let specification = &input["specification"]["materials"][0];
         panel = panel.child(label("catalog-material-candidate-name",material["name"].as_str().unwrap_or_default().to_owned()));
         for (index,(field,short,_,_,_)) in FIELDS.iter().enumerate()
         {
@@ -234,15 +438,23 @@ pub(super) fn review_panel(candidate: &Value) -> gpui::Stateful<gpui::Div>
             };
             let number = number_text(&quantity["value_si"]);
             let value = if quantity["value_si"].is_null() {source.to_owned()} else {format!("{number} · {source}")};
-            let text = format!("{short} {value}");
+            let mut text = format!("{short} {value}");
+            if let Some(record) = specification["properties"][field]["record_id"].as_str()
+            {
+                text.push_str(&format!(" · 관측 {record}"));
+            }
             panel = panel.child(div().id(("catalog-material-candidate-property",index))
                 .accessibility_id(format!("catalog-material-candidate-property-{index}")).role(Role::Label).aria_value(text.clone()).child(text));
         }
         let target = candidate["candidate_layers"].as_array().into_iter().flatten().find(|layer| layer["material_id"] == *id);
         let target = target.and_then(|layer| layer["name"].as_str()).map_or_else(
             || "층에 연결하지 않음".to_owned(),|name| format!("적용 층 {name}"));
+        let min = material["validity_hz"]["min"]["value_si"].as_f64().map_or_else(|| "미정".to_owned(), |number| format!("{number} Hz"));
+        let max = material["validity_hz"]["max"]["value_si"].as_f64().map_or_else(|| "미정".to_owned(), |number| format!("{number} Hz"));
+        let reason = specification["validity_hz"]["reason"].as_str().unwrap_or("");
         panel = panel.child(label("catalog-material-target",target))
-            .child(label("catalog-material-band","상수 모델 적용 대역 미정".to_owned()));
+            .child(label("catalog-material-band",format!("상수 모델 적용 대역 하한 {min} · 상한 {max}")))
+            .child(label("catalog-material-band-basis",reason.to_owned()));
     }
     for (index,issue) in candidate["issues"].as_array().into_iter().flatten().enumerate()
     {
