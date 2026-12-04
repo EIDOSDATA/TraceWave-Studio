@@ -53,6 +53,7 @@
 #include <gp_Ax1.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
+#include <gp_Quaternion.hxx>
 #include <gp_Trsf.hxx>
 #include <nlohmann/json.hpp>
 
@@ -63,6 +64,7 @@
 #include <fstream>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -348,6 +350,7 @@ struct LeafReplacement
 {
     std::string digest;
     TopoDS_Shape shape;
+    Json faces;
 };
 
 using LeafReplacements = std::map<InstancePath, LeafReplacement>;
@@ -396,6 +399,36 @@ void read_instances(const TDF_Label& occurrence, InstancePath path, const TopLoc
     }
 }
 
+struct FaceDatum
+{
+    std::string kind;
+    gp_Pnt point;
+    gp_Dir direction;
+};
+
+/** @brief 실제 B-rep 평면의 외향 법선 또는 원통면의 해석축을 읽는다. */
+std::optional<FaceDatum> face_datum(const TopoDS_Face& face)
+{
+    const BRepAdaptor_Surface surface(face);
+    if (surface.GetType() == GeomAbs_Plane)
+    {
+        GProp_GProps properties;
+        BRepGProp::SurfaceProperties(face, properties);
+        auto direction = surface.Plane().Axis().Direction();
+        if (face.Orientation() == TopAbs_REVERSED)
+        {
+            direction.Reverse();
+        }
+        return FaceDatum{"plane", properties.CentreOfMass(), direction};
+    }
+    if (surface.GetType() == GeomAbs_Cylinder)
+    {
+        const auto axis = surface.Cylinder().Axis();
+        return FaceDatum{"axis", axis.Location(), axis.Direction()};
+    }
+    return std::nullopt;
+}
+
 /** @brief 원본 STEP과 같은 순서의 B-rep 면 번호, 평면 중심 및 원통 축을 읽는다. */
 Json read_mate_faces(const TopoDS_Shape& shape)
 {
@@ -404,36 +437,14 @@ Json read_mate_faces(const TopoDS_Shape& shape)
     Json result = Json::array();
     for (int index = 1; index <= faces.Extent(); ++index)
     {
-        const auto face = TopoDS::Face(faces.FindKey(index));
-        const BRepAdaptor_Surface surface(face);
-        const char* kind;
-        gp_Pnt point;
-        gp_Dir direction;
-        if (surface.GetType() == GeomAbs_Plane)
+        const auto datum = face_datum(TopoDS::Face(faces.FindKey(index)));
+        if (datum)
         {
-            kind = "plane";
-            GProp_GProps properties;
-            BRepGProp::SurfaceProperties(face, properties);
-            point = properties.CentreOfMass();
-            direction = surface.Plane().Axis().Direction();
-            if (face.Orientation() == TopAbs_REVERSED)
-            {
-                direction.Reverse();
-            }
+            const auto& point = datum->point;
+            const auto& direction = datum->direction;
+            result.push_back({{"index", index}, {"kind", datum->kind}, {"point_mm", {point.X(), point.Y(), point.Z()}},
+                {"direction", {direction.X(), direction.Y(), direction.Z()}}});
         }
-        else if (surface.GetType() == GeomAbs_Cylinder)
-        {
-            kind = "axis";
-            const auto axis = surface.Cylinder().Axis();
-            point = axis.Location();
-            direction = axis.Direction();
-        }
-        else
-        {
-            continue;
-        }
-        result.push_back({{"index", index}, {"kind", kind}, {"point_mm", {point.X(), point.Y(), point.Z()}},
-            {"direction", {direction.X(), direction.Y(), direction.Z()}}});
     }
     return result;
 }
@@ -671,6 +682,53 @@ void check_replaced_faces(const TopoDS_Shape& original, const TopoDS_Shape& repl
         check(from != before.end() && to != after.end() && (*from)["kind"] == (*to)["kind"],
             "원본과 교체 부품의 지정 면에 같은 평면 또는 원통축이 필요합니다.");
     }
+}
+
+/** @brief 원본 좌표에서 배치된 고체의 면을 읽고 교체 고체에는 명시한 대응 번호를 적용한다. */
+FaceDatum instance_face(const StoredInstance& node, int index, const std::string& kind, const LeafReplacements& replacements)
+{
+    auto shape = XCAFDoc_ShapeTool::GetShape(node.definition);
+    if (const auto replacement = replacements.find(node.path); replacement != replacements.end())
+    {
+        const auto& faces = replacement->second.faces;
+        const auto pair = std::find_if(faces.begin(), faces.end(), [&](const Json& pair) {return pair.at(0) == index;});
+        check(pair != faces.end(), "STEP 맞춤이 쓰는 원본 면을 교체 고체의 면에 대응해야 합니다.");
+        index = pair->at(1).get<int>();
+        shape = replacement->second.shape;
+    }
+    TopTools_IndexedMapOfShape faces;
+    TopExp::MapShapes(shape.Moved(node.location), TopAbs_FACE, faces);
+    check(index >= 1 && index <= faces.Extent(), "STEP 맞춤을 위한 원본 면 번호를 찾을 수 없습니다.");
+    const auto datum = face_datum(TopoDS::Face(faces.FindKey(index)));
+    check(datum.has_value() && datum->kind == kind, "STEP 맞춤에 지정한 같은 종류의 평면 또는 원통축이 필요합니다.");
+    return *datum;
+}
+
+/** @brief 상대 부품의 최종 면을 따라 최소 회전과 필요한 평면·축 간격 보정을 계산한다. */
+TopLoc_Location mate_delta(const Json& request, const StoredInstance& source, const StoredInstance& target,
+    const TopLoc_Location& target_delta, const LeafReplacements& replacements)
+{
+    const auto kind = request.at("kind").get<std::string>();
+    const auto origin = instance_face(source, request.at("face").get<int>(), kind, replacements);
+    auto reference = instance_face(target, request.at("target_face").get<int>(), kind, replacements);
+    reference.point.Transform(target_delta.Transformation());
+    reference.direction.Transform(target_delta.Transformation());
+    if (request.at("sense") == "opposed")
+    {
+        reference.direction.Reverse();
+    }
+    else
+    {
+        check(request.at("sense") == "same", "STEP 맞춤 방향은 같음 또는 반대여야 합니다.");
+    }
+    gp_Trsf correction;
+    correction.SetRotation(gp_Quaternion(gp_Vec(origin.direction), gp_Vec(reference.direction)));
+    const gp_Vec separation(origin.point, reference.point);
+    const gp_Vec direction(reference.direction);
+    const auto along = direction.Multiplied(separation.Dot(direction));
+    const auto adjustment = kind == "plane" ? along : separation.Subtracted(along);
+    correction.SetTranslationPart(gp_Vec(origin.point.Transformed(correction), origin.point).Added(adjustment));
+    return TopLoc_Location(correction);
 }
 }
 
@@ -915,17 +973,50 @@ StoredStep edit_stored_tree(const StoredStep& stored, const Json& part, const To
             found = shapes.emplace(digest, donor.shape).first;
         }
         check_replaced_faces(XCAFDoc_ShapeTool::GetShape(node.definition), found->second, change.at("faces"));
-        check(replacements.emplace(path, LeafReplacement{digest, found->second}).second,
+        check(replacements.emplace(path, LeafReplacement{digest, found->second, change.at("faces")}).second,
             "같은 STEP 말단을 두 교체 원본으로 바꿀 수 없습니다.");
     }
-    InstanceLocations deltas;
-    InstanceLocations local;
+    std::map<InstancePath, const Json*> directives;
     for (const auto& record : offsets)
     {
-        const auto path = record.at("path").get<InstancePath>();
+        check(directives.emplace(record.at("path").get<InstancePath>(), &record).second,
+            "같은 원본 STEP 말단을 중복 배치할 수 없습니다.");
+    }
+    InstanceLocations deltas;
+    std::set<InstancePath> visiting;
+    const auto solve = [&](const auto& recurse, const InstancePath& path) -> TopLoc_Location {
+        if (const auto solved = deltas.find(path); solved != deltas.end())
+        {
+            return solved->second;
+        }
+        const auto selected = directives.find(path);
+        if (selected == directives.end())
+        {
+            return {};
+        }
+        check(visiting.insert(path).second, "순환 참조가 있는 STEP 맞춤은 실행할 수 없습니다.");
         const auto& node = leaf(path);
-        const auto delta = instance_delta(record, node.location, board);
-        check(deltas.emplace(path, delta).second, "같은 원본 STEP 말단을 중복 배치할 수 없습니다.");
+        const auto& record = *selected->second;
+        TopLoc_Location delta;
+        if (const auto mate = record.find("mate"); mate != record.end())
+        {
+            const auto target = mate->at("target_path").get<InstancePath>();
+            delta = mate_delta(*mate, node, leaf(target), recurse(recurse, target), replacements);
+        }
+        else
+        {
+            delta = instance_delta(record, node.location, board);
+        }
+        visiting.erase(path);
+        deltas.emplace(path, delta);
+        return delta;
+    };
+    InstanceLocations local;
+    for (const auto& directive : directives)
+    {
+        const auto& path = directive.first;
+        const auto& node = leaf(path);
+        const auto delta = solve(solve, path);
         const auto parent = node.location * XCAFDoc_ShapeTool::GetLocation(node.occurrence).Inverted();
         local.emplace(path, parent.Inverted() * delta * node.location);
     }

@@ -581,7 +581,7 @@ fn check_step_instances(setup: &Value, row: &Value, cad: &StepAdmission) -> Resu
     if let Some(offsets) = row.get("instance_offsets")
     {
         placement::check_offsets(offsets)?;
-        placement::check_inspection(offsets, inspection)?;
+        placement::check_inspection(offsets, inspection, &row["instance_replacements"])?;
     }
     if row.get("instance_replacements").is_some()
     {
