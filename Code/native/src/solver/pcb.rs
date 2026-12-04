@@ -1,7 +1,7 @@
 //! @brief 저장 PCB의 적층·평면 PEC 도체와 두 수직 급전을 CSXCAD 입력으로 투영한다.
 
 use super::{NativeCase, Port, Region};
-use super::contour::{Contour, MAX_VERTICES, TOLERANCE_MM, rectangle, rounded};
+use super::contour::{Contour, MAX_VERTICES, TOLERANCE_MM, open_arc, rectangle, rounded};
 use crate::inspection::length_mm;
 use crate::{Error, Result};
 use serde::Deserialize;
@@ -167,7 +167,7 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
         {
             source["primitive"] = json!("polygon");
             source["vertex_count"] = json!(vertices_mm.len());
-            if geometry["kind"] == "line_path" || geometry["pad_shape"] == "circle"
+            if matches!(geometry["kind"].as_str(), Some("line_path" | "arc_path")) || geometry["pad_shape"] == "circle"
             {
                 source["curve_tolerance_mm"] = json!(settings.curve_tolerance_mm);
             }
@@ -253,6 +253,17 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
             check_round_bounds(start, end, radius, size)?;
             rounded(start, Some(end), radius, settings.curve_tolerance_mm)?
         }
+        Some("arc_path") =>
+        {
+            let center = coordinates(document, &geometry["center"])?;
+            let radius = length(document, &geometry["radius"])?;
+            let width = length(document, &geometry["width"])?;
+            let start = quantity(document, &geometry["start_angle"], "angle")?;
+            let sweep = quantity(document, &geometry["sweep_angle"], "angle")?;
+            let (vertices, [lower, upper]) = open_arc(center, radius, width, start, sweep, settings.curve_tolerance_mm)?;
+            check_round_bounds(lower, upper, width * 0.5, size)?;
+            vertices
+        }
         Some("planar_region") if items(&geometry["holes"])?.is_empty() =>
         {
             let outer = items(&geometry["outer"])?;
@@ -262,7 +273,7 @@ fn metal_region(document: &Value, geometry: &Value, settings: &Settings, size: [
             }
             outer.iter().map(|point| coordinates(document, point)).collect::<Result<_>>()?
         }
-        _ => return Err(Error::Unsupported("도체로 원형 끝단의 직선, 패드와 구멍 없는 평면 윤곽을 지원합니다.")),
+        _ => return Err(Error::Unsupported("원형 끝단의 선·열린 원호, 패드와 구멍 없는 평면 도체를 지원합니다.")),
     };
     let contour = Contour::new(vertices)?;
     if !contour.inside_board(size)

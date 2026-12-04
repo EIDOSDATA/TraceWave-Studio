@@ -176,14 +176,8 @@ pub(super) fn rounded(start: Point, end: Option<Point>, radius: f64, tolerance: 
     {
         return Err(Error::Geometry("원형 도체의 폭 또는 지름이 유효하지 않습니다."));
     }
-    let turn = (2. * (1. - tolerance / radius).clamp(-1., 1.).acos()).min(PI / 8.);
     let sweep = if end.is_some() {PI} else {TAU};
-    let required = (sweep / turn).ceil();
-    if !required.is_finite() || required > MAX_VERTICES as f64
-    {
-        return Err(Error::Resource("지정한 곡선 오차에서 필요한 도체 꼭짓점 수가 상한을 넘습니다."));
-    }
-    let mut steps = required as usize;
+    let mut steps = circle_steps(radius, sweep, tolerance)?;
     let mut points = Vec::new();
     if let Some(end) = end
     {
@@ -207,6 +201,66 @@ pub(super) fn rounded(start: Point, end: Option<Point>, radius: f64, tolerance: 
         points.extend((0..steps).map(|index| point_on_circle(start, radius, sweep * index as f64 / steps as f64)));
     }
     Ok(points)
+}
+
+fn circle_steps(radius: f64, sweep: f64, tolerance: f64) -> Result<usize>
+{
+    let turn = (2. * (1. - tolerance / radius).clamp(-1., 1.).acos()).min(PI / 8.);
+    let required = (sweep.abs() / turn).ceil();
+    if !required.is_finite() || required > MAX_VERTICES as f64
+    {
+        return Err(Error::Resource("지정한 곡선 오차에서 필요한 도체 꼭짓점 수가 상한을 넘습니다."));
+    }
+    Ok((required as usize).max(1))
+}
+
+fn arc_points(center: Point, radius: f64, start: f64, sweep: f64, tolerance: f64) -> Result<Vec<Point>>
+{
+    let mut steps = circle_steps(radius, sweep, tolerance)?;
+    if (sweep.abs() - PI).abs() <= 1e-12
+    {
+        steps += steps % 2;
+    }
+    Ok((0..=steps).map(|index| point_on_circle(center, radius, start + sweep * index as f64 / steps as f64)).collect())
+}
+
+/// @brief 열린 원호 중심선과 둥근 두 끝단으로 단일 도체 외곽 및 해석적 경계를 만든다.
+pub(super) fn open_arc(center: Point, radius: f64, width: f64, start: f64, sweep: f64, tolerance: f64)
+    -> Result<(Vec<Point>, [Point; 2])>
+{
+    let half = width * 0.5;
+    let inner = radius - half;
+    if width <= 2. * TOLERANCE_MM || inner < tolerance || start.to_degrees().abs() > 1e6
+        || !sweep.is_finite() || !(1e-12..TAU).contains(&sweep.abs())
+    {
+        return Err(Error::Geometry("열린 원호의 반지름, 폭 또는 방향 범위를 확인하십시오."));
+    }
+    let end = start + sweep;
+    let a = point_on_circle(center, radius, start);
+    let b = point_on_circle(center, radius, end);
+    if sweep.abs() > PI && distance(a, b) <= width + 2. * tolerance
+    {
+        return Err(Error::Geometry("원호의 두 둥근 끝단이 교차하거나 근사 오차보다 가깝습니다."));
+    }
+    let sign = sweep.signum();
+    let mut vertices = arc_points(center, radius + half, start, sweep, tolerance)?;
+    vertices.extend(arc_points(b, half, end, sign * PI, tolerance)?.into_iter().skip(1));
+    vertices.extend(arc_points(center, inner, end, -sweep, tolerance)?.into_iter().skip(1));
+    let mut closing = arc_points(a, half, start + sign * PI, sign * PI, tolerance)?;
+    closing.pop();
+    vertices.extend(closing.into_iter().skip(1));
+    let mut bounds = [a, a];
+    for point in std::iter::once(b).chain((0..4).map(|index| index as f64 * PI * 0.5)
+        .filter(|angle| ((angle - start) * sign).rem_euclid(TAU) <= sweep.abs() + 1e-12)
+        .map(|angle| point_on_circle(center, radius, angle)))
+    {
+        for axis in 0..2
+        {
+            bounds[0][axis] = bounds[0][axis].min(point[axis]);
+            bounds[1][axis] = bounds[1][axis].max(point[axis]);
+        }
+    }
+    Ok((vertices, bounds))
 }
 
 fn point_on_circle(center: Point, radius: f64, angle: f64) -> Point
@@ -244,5 +298,18 @@ mod tests
         assert!(outline.resolved_by(&mesh));
         let within_cell = Contour::new(rounded([2.2,2.2], None, 0.01, 0.001).unwrap()).unwrap();
         assert!(!within_cell.resolved_by(&mesh));
+    }
+
+    #[test]
+    fn open_arc_preserves_both_directions_and_checks_cap_intersection()
+    {
+        let center = [15., 4.5 - 10. * 3_f64.sqrt()];
+        let (clockwise, bounds) = open_arc(center, 20., 2., 120_f64.to_radians(), -60_f64.to_radians(), 0.025).unwrap();
+        let (opposite, other_bounds) = open_arc(center, 20., 2., 60_f64.to_radians(), 60_f64.to_radians(), 0.025).unwrap();
+        assert!(bounds.iter().flatten().zip(other_bounds.iter().flatten()).all(|(a, b)| (a-b).abs() < 1e-9));
+        assert_eq!(clockwise.len(), 38);
+        assert!(Contour::new(clockwise).unwrap().contains([5.,4.5]));
+        assert!(Contour::new(opposite).unwrap().contains([25.,4.5]));
+        assert!(matches!(open_arc(center, 20., 2., 0., TAU-0.01, 0.025), Err(Error::Geometry(_))));
     }
 }
