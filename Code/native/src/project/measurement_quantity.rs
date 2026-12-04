@@ -34,7 +34,7 @@ impl Project
     }
 }
 
-fn quantity_kind(path: &str) -> Result<&'static str>
+pub(super) fn quantity_kind(path: &str) -> Result<&'static str>
 {
     if let Some((group, key)) = path.split_once('.')
     {
@@ -77,7 +77,7 @@ pub(super) fn quantity_units(kind: &str) -> &'static [&'static str]
     }
 }
 
-fn parse_quantity(kind: &str, input: &Value) -> Result<Value>
+pub(super) fn parse_quantity(kind: &str, input: &Value) -> Result<Value>
 {
     if input.as_object().is_none_or(|fields| fields.len() != 2 || !fields.contains_key("text") || !fields.contains_key("unit"))
     {
@@ -155,7 +155,7 @@ pub(super) fn display_quantity(kind: &str, value: &Value, unit: &str) -> Result<
     Ok(display_number(output))
 }
 
-fn verify_quantity<'a>(kind: &str, value: &'a Value) -> Result<(f64, &'a str)>
+pub(super) fn verify_quantity<'a>(kind: &str, value: &'a Value) -> Result<(f64, &'a str)>
 {
     let (number, unit) = match kind
     {

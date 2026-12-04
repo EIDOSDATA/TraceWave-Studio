@@ -105,7 +105,7 @@ impl Project
         {
             return Err(Error::Integrity("측정 기록의 고정 hash가 다릅니다."));
         }
-        let original = crate::archive::original_measurement_revision(&self.root, self.id(), entry)?;
+        let (_, original, _) = super::measurement_context::published_entry(&self.measurement_publications()?, entry, collection)?;
         let initial = self.measurement_revision(original)?;
         if registry_entry(&initial, collection, id)? != Some(entry)
         {

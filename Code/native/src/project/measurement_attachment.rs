@@ -42,7 +42,7 @@ impl Project
         let uri = format!("{}/measurement-attachments/{id}/source.bin", self.api_path()?);
         let descriptor = json!({"id":id,"name":input["name"],"role":input["role"],"media_type":input["media_type"],
             "artifact":{"uri":uri,"bytes":raw.len(),"sha256":checksum}});
-        let archive = crate::archive::original_measurement_publications(&self.root, self.id())?;
+        let archive = self.measurement_publications()?;
         let known = self.measurement_attachments(&archive, None)?;
         let mut state = self.state.clone();
         if let Some(previous) = known.get(&id)
@@ -74,16 +74,29 @@ impl Project
     pub(crate) fn measurement_receipt(&self, epoch: Uuid, key: &str, now: i64) -> Result<Value>
     {
         let key = external_key(epoch, key)?;
-        if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key) || self.state.cancellations.contains_key(&key)
+        let applied = self.state.receipts.get(&key);
+        if applied.is_some_and(|item| !matches!(item.native_command, Some(NativeCommand::Measurement {..})))
+            || self.state.jobs.contains_key(&key) || self.state.cancellations.contains_key(&key)
             || self.state.study_receipts.contains_key(&key) || self.state.archive_receipts.contains_key(&key)
         {
             return Err(Error::Conflict("다른 기능에서 발급한 영수증입니다."));
         }
-        let (status, response) = match self.state.measurement_receipts.get(&key)
+        let (status, response) = match (self.state.measurement_receipts.get(&key), applied)
         {
-            Some(receipt) if receipt.expires_at > now => ("found", Some(&receipt.response)),
-            Some(_) => ("expired", None),
-            None => ("unresolved", None),
+            (Some(receipt), _) if receipt.expires_at > now => ("found", Some(receipt.response.clone())),
+            (Some(_), _) => ("expired", None),
+            (None, Some(record)) =>
+            {
+                if record.public.as_ref().is_some_and(|receipt| receipt.expires_at > now)
+                {
+                    ("found", Some(super::measurement_review::measurement_response(record)?))
+                }
+                else
+                {
+                    ("expired", None)
+                }
+            }
+            (None, None) => ("unresolved", None),
         };
         Ok(json!({"profile":MEASUREMENT_PROFILE,"project_id":self.id(),"authoritative":true,"status":status,
             "response":response,"may_resubmit":false}))

@@ -688,3 +688,18 @@ fn validate_conditions(value: &Value, depth: usize) -> Candidate<()>
     }
     Ok(())
 }
+
+/// @brief 공개 측정과 자료 가져오기가 같은 출처 JSON 제한을 사용하게 한다.
+pub(super) fn validate_source_json(value: &Value) -> Result<()>
+{
+    validate_conditions(value, 0).map_err(|problem| {
+        if problem.code == "E_RESOURCE"
+        {
+            Error::Resource(problem.message)
+        }
+        else
+        {
+            Error::Schema(problem.message)
+        }
+    })
+}

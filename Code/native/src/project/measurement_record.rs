@@ -8,7 +8,7 @@ use super::result_pages::MeasurementSource;
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
-const RECORD_LIMIT: u64 = 64 * 1024;
+pub(super) const RECORD_LIMIT: u64 = 64 * 1024;
 const ATTACHMENT_LIMIT: u64 = MAX_MEASUREMENT_ATTACHMENT_BYTES as u64;
 const EVIDENCE_SECTIONS: &[&str] = &["specimen", "acquisition", "calibration", "fixture", "environment", "uncertainty", "attachments"];
 const FIELDS: &[&str] = &["schema", "id", "name", "data_class", "data_anchor", "previous_record_id", "created_at_utc",
@@ -24,6 +24,11 @@ pub(super) struct OpenedMeasurementRecord
 
 impl OpenedMeasurementRecord
 {
+    pub(super) fn source(&self) -> &MeasurementSource
+    {
+        &self.source
+    }
+
     pub(super) fn record(&self) -> &Value
     {
         &self.stored["record"]
@@ -44,7 +49,7 @@ impl Project
             .ok_or(Error::Resource("조회 시작 순번 또는 페이지 크기가 유효하지 않습니다."))?;
         let size = input["limit"].as_u64().filter(|limit| (1..=128 * 1024).contains(limit))
             .ok_or(Error::Resource("조회 시작 순번 또는 페이지 크기가 유효하지 않습니다."))? as usize;
-        let published = crate::archive::original_measurement_publications(&self.root, self.id())?;
+        let published = self.measurement_publications()?;
         let mut attachments = self.measurement_attachments(&published, Some(id))?;
         let mut descriptor = attachments.remove(&id).ok_or(Error::Conflict("현재 프로젝트에 보관한 측정 첨부가 없습니다."))?;
         let raw = self.measurement_artifact(&descriptor["artifact"], ATTACHMENT_LIMIT)?;
@@ -133,17 +138,21 @@ impl Project
         let stored = self.measurement_artifact_json(&entry["artifact"], RECORD_LIMIT)?;
         let record = validate_wrapper(&stored, entry)?;
         let source = self.measurement_source(&record["data_anchor"], original)?;
-        self.verify_measurement_evidence(record, original)?;
-        let context_assessment = assessment(record, &source.dataset)?;
+        self.verify_measurement_evidence(record, original, None)?;
+        let (_, context_assessment) = assessments(record, &source.dataset)?;
         Ok(OpenedMeasurementRecord {stored,source,context_assessment})
     }
 
-    fn verify_measurement_evidence(&self, record: &Value, original: Uuid) -> Result<()>
+    pub(super) fn verify_measurement_evidence(&self, record: &Value, original: Uuid, registered: Option<&BTreeMap<Uuid, Value>>) -> Result<()>
     {
         let mut seen = BTreeSet::new();
         for item in required_list(&record["attachments"], 16)?
         {
             let id = uuid_value(&item["id"])?;
+            if registered.is_some_and(|items| items.get(&id) != Some(item))
+            {
+                return Err(Error::Integrity("측정 첨부 원문이 현재 프로젝트의 보관 기록과 다릅니다."));
+            }
             self.verified_attachment_descriptor(item, id)?;
             if !seen.insert(id)
             {
@@ -152,7 +161,7 @@ impl Project
         }
         for key in EVIDENCE_SECTIONS
         {
-            self.verify_evidence_tree(&record[*key], 0)?;
+            self.verify_evidence_tree(&record[*key], registered, 0)?;
         }
         let snapshot = &record["specimen"]["design_snapshot"]["value"];
         if has_fields(snapshot, &["snapshot_id","content_hash"])
@@ -201,7 +210,7 @@ impl Project
         Ok(())
     }
 
-    fn verify_evidence_tree(&self, value: &Value, depth: usize) -> Result<()>
+    fn verify_evidence_tree(&self, value: &Value, registered: Option<&BTreeMap<Uuid, Value>>, depth: usize) -> Result<()>
     {
         if depth > 16
         {
@@ -211,6 +220,10 @@ impl Project
         {
             Value::Object(fields) if ["uri","bytes","sha256"].iter().all(|key| fields.contains_key(*key)) =>
             {
+                if registered.is_some_and(|items| !items.values().any(|item| item["artifact"] == *value))
+                {
+                    return Err(Error::Integrity("먼저 보관한 측정 첨부 원문만 근거로 연결할 수 있습니다."));
+                }
                 self.validate_attachment_reference(value, None)?;
                 self.measurement_artifact(value, ATTACHMENT_LIMIT)?;
             }
@@ -218,14 +231,14 @@ impl Project
             {
                 for child in fields.values()
                 {
-                    self.verify_evidence_tree(child, depth + 1)?;
+                    self.verify_evidence_tree(child, registered, depth + 1)?;
                 }
             }
             Value::Array(items) =>
             {
                 for child in items
                 {
-                    self.verify_evidence_tree(child, depth + 1)?;
+                    self.verify_evidence_tree(child, registered, depth + 1)?;
                 }
             }
             _ => {}
@@ -284,7 +297,7 @@ fn validate_wrapper<'a>(stored: &'a Value, entry: &Value) -> Result<&'a Value>
     Ok(record)
 }
 
-fn assessment(record: &Value, dataset: &Value) -> Result<Value>
+pub(super) fn assessments(record: &Value, dataset: &Value) -> Result<(Vec<Value>, Value)>
 {
     let mut diagnostics = Vec::new();
     for (section, fields) in SECTIONS
@@ -319,6 +332,7 @@ fn assessment(record: &Value, dataset: &Value) -> Result<Value>
         }
     }
     uncertainty_diagnostics(record, dataset, &mut diagnostics)?;
+    let issues = diagnostics.clone();
     for (section, key) in [("specimen","identifier"),("acquisition","instrument"),("acquisition","measured_at"),
         ("calibration","method"),("calibration","port_ids"),("calibration","frequency_range_hz"),
         ("calibration","reference_planes"),("fixture","mounting_notes")]
@@ -346,8 +360,8 @@ fn assessment(record: &Value, dataset: &Value) -> Result<Value>
     {
         "incomplete"
     };
-    Ok(json!({"status":status,"diagnostics":diagnostics,"condition_differences":[],"measurement_validated":false,
-        "physical_acceptance":"not_established","uncertainty_propagation":"not_performed","external_processing_reproduced":false}))
+    Ok((issues, json!({"status":status,"diagnostics":diagnostics,"condition_differences":[],"measurement_validated":false,
+        "physical_acceptance":"not_established","uncertainty_propagation":"not_performed","external_processing_reproduced":false})))
 }
 
 fn leaf_diagnostics(value: &Value, kind: &str, evidence: Option<&str>, field: &str, diagnostics: &mut Vec<Value>) -> Result<()>
@@ -488,7 +502,7 @@ fn verify_ports<'a>(submitted: impl Iterator<Item = &'a Value>, original: &[Valu
     Ok(())
 }
 
-fn record_summary(record: &Value, dataset: &Value, assessment: &Value) -> Result<Value>
+pub(super) fn record_summary(record: &Value, dataset: &Value, assessment: &Value) -> Result<Value>
 {
     let planes = &record["calibration"]["reference_planes"];
     let references = if planes["value"].is_null()

@@ -33,6 +33,8 @@ mod network_import;
 mod measurement_history;
 mod measurement_form;
 mod measurement_record;
+mod measurement_review;
+pub(crate) use measurement_review::{measurement_archive_commands, validate_measurement_draft};
 mod measurement_context;
 mod measurement_quantity;
 mod measurement_attachment;
@@ -81,6 +83,7 @@ pub(crate) enum NativeCommand
     PcbSelection,
     PhysicalSetup { reason: String },
     NetworkImport { record_id: Uuid, engine: Value },
+    Measurement { metadata: Value, dataset_id: Value },
 }
 
 /// @brief 취소·다시 실행이 참조한 명령을 보존한다.
@@ -134,6 +137,7 @@ pub(crate) enum PublicEdit
     PcbSelection { input: Value, preview_hash: String, catalog: crate::Catalog },
     PhysicalSetup { input: Value, cad: crate::physical_setup::StepAdmission },
     NetworkImport { input: Value },
+    Measurement { input: Value },
 }
 
 pub(crate) struct PublicRequest
@@ -733,6 +737,10 @@ impl Project
                 }, history)?
             }
             PublicEdit::NetworkImport {input} => self.commit_network_import(PendingEdit {
+                request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+            }, &input)?,
+            PublicEdit::Measurement {input} => self.commit_measurement_record(PendingEdit {
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
             }, &input)?,

@@ -148,35 +148,6 @@ pub(crate) fn original_snapshots(root: &Path) -> Result<BTreeMap<Uuid,Value>>
     Ok(original_index(root)?.map_or_else(BTreeMap::new, |index| index.snapshots))
 }
 
-/// @brief 원래 측정 게시 명령에서만 보고서의 생성 개정을 찾는다.
-pub(crate) fn original_measurement_revision(root: &Path, project: Uuid, entry: &Value) -> Result<Uuid>
-{
-    let mut found = None;
-    if let Some(index) = original_index(root)?
-    {
-        for command in index.commands.values()
-        {
-            if command["project_id"] != json!(project)
-                || command["measurement"]["record_id"] != entry["id"]
-                || command["measurement"]["record_artifact"] != entry["artifact"]
-            {
-                continue;
-            }
-            let revision: Uuid = serde_json::from_value(command["new_revision"].clone())?;
-            if found.is_some_and(|previous| previous != revision)
-            {
-                return Err(Error::Integrity("측정 기록의 생성 개정이 모호합니다."));
-            }
-            if !index.project.revisions.contains_key(&revision)
-            {
-                return Err(Error::MissingArtifact("측정 기록의 원래 프로젝트 개정을 찾을 수 없습니다."));
-            }
-            found = Some(revision);
-        }
-    }
-    found.ok_or(Error::MissingArtifact("측정 기록의 원래 게시 명령을 찾을 수 없습니다."))
-}
-
 pub(crate) type MeasurementPublications = BTreeMap<Uuid, (Uuid, Value, &'static str)>;
 
 /// @brief 보존된 측정 기록 게시 명령에서 본문을 읽을 수 있는 고정 참조를 수집한다.

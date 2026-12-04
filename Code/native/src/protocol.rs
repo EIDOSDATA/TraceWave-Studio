@@ -56,8 +56,8 @@ const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.de
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
-    "measurement.quantity", "measurement.receipt"];
-const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add"];
+    "measurement.quantity", "measurement.receipt", "measurement.preview"];
+const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add", "measurement.apply"];
 const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
@@ -505,6 +505,16 @@ impl Session
         }
         let edit = match method
         {
+            "measurement.apply" =>
+            {
+                if !fields(data, &["expected_revision","draft_time_utc","operation","parameters","command_id","review_hash"])
+                {
+                    return Err(Error::Schema("측정 적용에 기준 개정, 검토 해시와 명령이 필요합니다."));
+                }
+                archive_digest(&data["review_hash"])?;
+                measurement_review_input(data)?;
+                PublicEdit::Measurement {input:data.clone()}
+            }
             "network.apply" =>
             {
                 if !fields(data, &["expected_revision","operation","parameters","command_id","review_hash"])
@@ -577,6 +587,10 @@ impl Session
             expected: identity(&data["expected_revision"])?,
             edit,
         }, now)?;
+        if method == "measurement.apply"
+        {
+            return self.project().committed_measurement_record(epoch, key);
+        }
         let invalidation = receipt.invalidation_set.as_ref().map_or_else(
             || json!(["revision", "geometry", "physics", "network", "metrics", "assessment", "exports"]),
             |scopes| json!(scopes),
@@ -955,6 +969,11 @@ impl Session
                 self.project().read_measurement_attachment(identity(&data["attachment_id"])?, data),
             "measurement.quantity" if fields(data, &["path","value","input","display_unit"]) =>
                 self.project().read_measurement_quantity(data),
+            "measurement.preview" if fields(data, &["expected_revision","draft_time_utc","operation","parameters"]) =>
+            {
+                measurement_review_input(data)?;
+                self.project().preview_measurement_record(data)
+            }
             "measurement.receipt" if fields(data, &["request_key","request_key_epoch"]) =>
                 self.project().measurement_receipt(identity(&data["request_key_epoch"])?, request_key(&data["request_key"])?, now),
             "result.revisions" if fields(data, &["offset", "limit", "catalog_hash"]) =>
@@ -1611,7 +1630,7 @@ fn solver_reference<'a>(reference: &'a Value, identity_field: &str) -> crate::Re
     Ok((id, digest))
 }
 
-fn measurement_reference(record: &Value) -> crate::Result<(Uuid, Uuid, &str)>
+pub(crate) fn measurement_reference(record: &Value) -> crate::Result<(Uuid, Uuid, &str)>
 {
     if !fields(record, &["id","sha256","revision_id"])
     {
@@ -1622,7 +1641,23 @@ fn measurement_reference(record: &Value) -> crate::Result<(Uuid, Uuid, &str)>
     Ok((identity(&record["revision_id"])?, identity(&record["id"])?, digest))
 }
 
-fn result_source_input(source: &Value) -> crate::Result<()>
+fn measurement_review_input(data: &Value) -> crate::Result<()>
+{
+    identity(&data["expected_revision"])?;
+    crate::project::validate_measurement_draft(&data["draft_time_utc"])?;
+    if data["operation"] != "record"
+    {
+        return Err(Error::Unsupported("지원하지 않는 측정 후보 작업입니다."));
+    }
+    let values = &data["parameters"];
+    if !fields(values, &["source","pin","previous_record","name","changes","reason"])
+    {
+        return Err(Error::Schema("측정 기록 후보의 원본, 고정 참조와 변경 입력이 필요합니다."));
+    }
+    Ok(())
+}
+
+pub(crate) fn result_source_input(source: &Value) -> crate::Result<()>
 {
     match source["kind"].as_str()
     {
@@ -1645,7 +1680,7 @@ fn result_source_input(source: &Value) -> crate::Result<()>
     Ok(())
 }
 
-fn result_pin_input(pin: &Value) -> crate::Result<()>
+pub(crate) fn result_pin_input(pin: &Value) -> crate::Result<()>
 {
     if !fields(pin, &["identity_hash", "dataset_sha256"])
         || !["identity_hash", "dataset_sha256"].iter().all(|key| pin[*key].as_str().is_some_and(valid_digest))

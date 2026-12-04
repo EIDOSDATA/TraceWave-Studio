@@ -23,7 +23,7 @@ impl Project
             return Err(Error::Schema("측정 기록 목록의 시작 순번이 범위를 벗어났습니다."));
         }
         let end = (offset + limit).min(records.len());
-        let published = crate::archive::original_measurement_publications(&self.root, self.id())?;
+        let published = self.measurement_publications()?;
         let mut items = Vec::with_capacity(end - offset);
         for entry in &records[offset..end]
         {
@@ -50,7 +50,7 @@ impl Project
             "attachments":attachments,"snapshots":self.measurement_snapshots()?,"form":form(&Value::Null,now)?,
             "limits":{"records_per_kind":32,"record_bytes":64 * 1024,"registry_bytes":64 * 1024,"samples":1001,"page_size":201,
                 "attachment_bytes":512 * 1024,"attachments_per_project":16,"attachment_total_bytes":8 * 1024 * 1024},
-            "capabilities":{"record":false,"import_record":false,"align":[],"compare_record":false,
+            "capabilities":{"record":true,"import_record":false,"align":[],"compare_record":false,
                 "advanced_deembedding":false,"uncertainty_propagation":false},
             "physical_acceptance":"not_established"});
         if canonical_bytes(&result)?.len() > RESPONSE_LIMIT
@@ -77,7 +77,7 @@ impl Project
     }
 }
 
-fn published_entry(published: &MeasurementPublications, entry: &Value, collection: &str) -> Result<(Uuid, Uuid, Value)>
+pub(super) fn published_entry(published: &MeasurementPublications, entry: &Value, collection: &str) -> Result<(Uuid, Uuid, Value)>
 {
     let id: Uuid = serde_json::from_value(entry["id"].clone())?;
     let (revision, _, _) = published.get(&id).filter(|(_, artifact, kind)| *kind == collection && *artifact == entry["artifact"])
