@@ -138,6 +138,37 @@ impl Contour
         (0..2).all(|axis| mesh[axis].first().is_some_and(|line| self.bounds[0][axis] >= line - TOLERANCE_MM)
             && mesh[axis].last().is_some_and(|line| self.bounds[1][axis] <= line + TOLERANCE_MM))
     }
+
+    /// @brief 외곽 안의 X·Y 전기장 변을 격자 노드 쌍으로 순회한다.
+    pub(super) fn visit_yee_edges(&self, mesh: &[Vec<f64>; 3], mut visit: impl FnMut([usize; 2], [usize; 2]))
+    {
+        for axis in 0..2
+        {
+            let parallel = &mesh[axis];
+            let cross = &mesh[1 - axis];
+            let first = parallel.partition_point(|line| *line < self.bounds[0][axis] - TOLERANCE_MM).saturating_sub(1);
+            let end = parallel.partition_point(|line| *line <= self.bounds[1][axis] + TOLERANCE_MM).min(parallel.len() - 1);
+            let lower = cross.partition_point(|line| *line < self.bounds[0][1 - axis] - TOLERANCE_MM);
+            let upper = cross.partition_point(|line| *line <= self.bounds[1][1 - axis] + TOLERANCE_MM);
+            for index in first..end
+            {
+                let midpoint = (parallel[index] + parallel[index + 1]) * 0.5;
+                for (offset, &line) in cross[lower..upper].iter().enumerate()
+                {
+                    let mut point = [line; 2];
+                    point[axis] = midpoint;
+                    if self.contains(point)
+                    {
+                        let mut start = [lower + offset; 2];
+                        start[axis] = index;
+                        let mut stop = start;
+                        stop[axis] += 1;
+                        visit(start, stop);
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn any_yee_edge(mesh: &[Vec<f64>; 3], bounds: [Point; 2], mut matches: impl FnMut(Point) -> bool) -> bool

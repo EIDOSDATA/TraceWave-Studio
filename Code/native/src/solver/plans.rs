@@ -22,7 +22,7 @@ pub(crate) fn solver_digest(executable: &Path) -> Result<String>
 /// @brief 결정한 격자와 원본 PCB를 포함한 불변 계획을 만든다.
 pub(crate) fn make_native_plan(snapshot: Value, source: Value, settings: Value, executable: &Path) -> Result<Value>
 {
-    let (case, projection) = project_case(&source, &settings)?;
+    let (case, projection) = project_case(&source, &settings, true)?;
     let lines = case.mesh_mm.each_ref().map(Vec::len);
     let cells: usize = lines.into_iter().map(|size| size - 1).product();
     let mesh_profile = if projection.get("auto_mesh").is_some()
@@ -33,7 +33,7 @@ pub(crate) fn make_native_plan(snapshot: Value, source: Value, settings: Value, 
     {
         "fixed_rectilinear"
     };
-    let result = json!({
+    let mut result = json!({
         "schema":"rfad.analysis-plan/0.1","analysis_profile":NATIVE_PCB_PROFILE,"runtime_profile":NATIVE_RUNTIME_PROFILE,
         "plan_id":Uuid::new_v4(),"snapshot":snapshot,"source_semantics":source,
         "runtime_identity":{"runtime_profile":NATIVE_RUNTIME_PROFILE,"engine":"openEMS","openems_version":"0.37.0",
@@ -45,6 +45,10 @@ pub(crate) fn make_native_plan(snapshot: Value, source: Value, settings: Value, 
         "resource_estimate":{"grid_line_counts":lines,"cells":cells,"max_wall_time_seconds":MAX_RUN_SECONDS,
             "threads":2,"port_excitations":2},
     });
+    if projection["conductor_model"] == "conducting_sheet"
+    {
+        result["model_report"]["yee_connectivity_checked"] = json!(true);
+    }
     if canonical_bytes(&result)?.len() > PLAN_BYTES
     {
         return Err(Error::Resource("네이티브 분석 계획의 크기가 256 KiB를 초과했습니다."));
@@ -59,6 +63,7 @@ pub(crate) struct PreparedInputs
 }
 
 /// @brief 고정 원본으로 계획을 다시 투영하고 두 CSXCAD 입력을 만든다.
+/// @details 예전 계획의 입력을 보존하고 연결 검사 표시가 있는 계획은 검사를 반복한다.
 pub(crate) fn prepare_native_plan(plan: &Value) -> Result<PreparedInputs>
 {
     if plan["schema"] != "rfad.analysis-plan/0.1" || plan["analysis_profile"] != NATIVE_PCB_PROFILE
@@ -67,7 +72,8 @@ pub(crate) fn prepare_native_plan(plan: &Value) -> Result<PreparedInputs>
     {
         return Err(Error::Integrity("네이티브 분석 계획의 스냅샷 또는 프로파일이 다릅니다."));
     }
-    let (case, projection) = project_case(&plan["source_semantics"], &plan["case"]["settings"])?;
+    let audit_sheet = plan["model_report"]["yee_connectivity_checked"] == true;
+    let (case, projection) = project_case(&plan["source_semantics"], &plan["case"]["settings"], audit_sheet)?;
     if serde_json::to_value(&case)? != plan["case"]["native"] || projection != plan["case"]["projection"]
     {
         return Err(Error::Integrity("다시 투영한 사례가 봉인한 격자 및 재료와 다릅니다."));
@@ -82,13 +88,13 @@ pub(crate) fn prepare_native_plan(plan: &Value) -> Result<PreparedInputs>
     })
 }
 
-fn project_case(source: &Value, settings: &Value) -> Result<(NativeCase, Value)>
+fn project_case(source: &Value, settings: &Value, audit_sheet: bool) -> Result<(NativeCase, Value)>
 {
     if settings["schema"] != NATIVE_PCB_PROFILE
     {
         return Err(Error::Version("네이티브 PCB 해석 설정의 버전이 다릅니다."));
     }
-    let (case, projection) = pcb::project(source, settings.clone())?;
+    let (case, projection) = pcb::project(source, settings.clone(), audit_sheet)?;
     case.validate()?;
     Ok((case, projection))
 }

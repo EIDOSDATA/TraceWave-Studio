@@ -84,7 +84,7 @@ impl Project
         let supplied: Value = serde_json::from_slice(&supplied_bytes)?;
         let (case, projected) = if supplied["schema"] == pcb::SETTINGS_SCHEMA
         {
-            let (case, projection) = pcb::project(&document, supplied)?;
+            let (case, projection) = pcb::project(&document, supplied, true)?;
             (case, Some(projection))
         }
         else
@@ -460,20 +460,7 @@ impl NativeCase
         {
             return Err(Error::Unit("주파수 표본이 오름차순이거나 여기 유효 구간에 있어야 합니다."));
         }
-        let mut cells = 1_usize;
-        for axis in &self.mesh_mm
-        {
-            if !(3..=GRID_MAX_LINES).contains(&axis.len()) || !increasing(axis)
-                || axis.iter().any(|coordinate| coordinate.abs() > 1e6)
-            {
-                return Err(Error::Schema("유효한 mm 정렬 격자가 필요합니다."));
-            }
-            cells *= axis.len() - 1;
-        }
-        if cells > GRID_MAX_CELLS
-        {
-            return Err(Error::Resource("첫 네이티브 해석 격자 상한을 초과했습니다."));
-        }
+        validate_mesh(&self.mesh_mm)?;
         for property in &self.properties
         {
             let (start, stop) = match property
@@ -643,6 +630,25 @@ impl NativeCase
 fn increasing(values: &[f64]) -> bool
 {
     values.iter().all(|v| v.is_finite()) && values.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+fn validate_mesh(mesh: &[Vec<f64>; 3]) -> Result<()>
+{
+    let mut cells = 1_usize;
+    for axis in mesh
+    {
+        if !(3..=GRID_MAX_LINES).contains(&axis.len()) || !increasing(axis)
+            || axis.iter().any(|coordinate| coordinate.abs() > 1e6)
+        {
+            return Err(Error::Schema("유효한 mm 정렬 격자가 필요합니다."));
+        }
+        cells *= axis.len() - 1;
+    }
+    if cells > GRID_MAX_CELLS
+    {
+        return Err(Error::Resource("첫 네이티브 해석 격자 상한을 초과했습니다."));
+    }
+    Ok(())
 }
 
 fn comma(values: &[f64]) -> String

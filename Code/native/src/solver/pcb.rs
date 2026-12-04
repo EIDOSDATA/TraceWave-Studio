@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 mod mesh;
+mod yee;
 
 pub(super) const SETTINGS_SCHEMA: &str = "tracewave.openems-pcb/0.1";
 const EPSILON_0_F_M: f64 = 8.854_187_812_8e-12;
@@ -86,7 +87,7 @@ impl Electrode
     }
 }
 
-pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Value)>
+pub(super) fn project(document: &Value, input: Value, audit_sheet: bool) -> Result<(NativeCase, Value)>
 {
     let settings: Settings = serde_json::from_value(input)?;
     if settings.schema != SETTINGS_SCHEMA || !matches!(settings.conductor_model.as_str(), "pec" | "conducting_sheet")
@@ -264,6 +265,10 @@ pub(super) fn project(document: &Value, input: Value) -> Result<(NativeCase, Val
     if a.start_mm == b.start_mm
     {
         return Err(Error::Geometry("두 포트의 급전 위치가 겹쳤습니다."));
+    }
+    if audit_sheet && settings.conductor_model == "conducting_sheet"
+    {
+        yee::check(&mesh_mm, &electrodes, [(first, &a), (second, &b)])?;
     }
     let mut mapping = json!({"schema":"tracewave.openems-pcb-projection/0.1","conductor_model":settings.conductor_model,
         "property_sources":mapping,"ports":[port_source(first),port_source(second)],"omitted_geometry_ids":omitted});
