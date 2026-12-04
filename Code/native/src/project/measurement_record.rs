@@ -4,6 +4,7 @@ use super::measurement_form::{EVIDENCE, SECTIONS, form};
 use super::measurement_attachment::MAX_MEASUREMENT_ATTACHMENT_BYTES;
 use super::measurement_history::{MEASUREMENT_PROFILE, RESPONSE_LIMIT, registry_entry};
 use super::network_page::NetworkPage;
+use super::result_conditions::{display, display_number};
 use super::result_pages::MeasurementSource;
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -37,6 +38,11 @@ impl OpenedMeasurementRecord
     pub(super) fn summary(&self) -> Result<Value>
     {
         record_summary(self.record(), &self.source.dataset, &self.context_assessment)
+    }
+
+    pub(super) fn assessment(&self) -> &Value
+    {
+        &self.context_assessment
     }
 }
 
@@ -504,36 +510,73 @@ fn verify_ports<'a>(submitted: impl Iterator<Item = &'a Value>, original: &[Valu
 
 pub(super) fn record_summary(record: &Value, dataset: &Value, assessment: &Value) -> Result<Value>
 {
-    let planes = &record["calibration"]["reference_planes"];
-    let references = if planes["value"].is_null()
+    if record.is_null()
     {
-        "미정".to_owned()
+        return Ok(json!({"name":"측정 기록 없음","data_class":"unknown","specimen":"미정","calibration":"미정",
+            "reference_planes":"미정","uncertainty":"미정","measurement_validated":false}));
     }
-    else
-    {
-        let ids = required_list(&dataset["port_ids"], 12)?;
-        let names = required_list(&dataset["port_names"], 12)?;
-        let planes_list = required_list(&planes["value"], 12)?;
-        let parts = planes_list.iter().map(|item| {
-            let index = ids.iter().position(|id| *id == item["port_id"])
-                .ok_or(Error::Conflict("측정 기록에 원본 자료에 없는 포트가 있습니다."))?;
-            let name = names[index].as_str().filter(|name| !name.is_empty())
-                .map_or_else(|| format!("자료 포트 {} (이름 미정)", index + 1), str::to_owned);
-            Ok(format!("{name}: {}", item["reference_plane"].as_str().filter(|plane| !plane.is_empty()).unwrap_or("미정")))
-        }).collect::<Result<Vec<_>>>()?;
-        let text = if parts.is_empty() {"기록 없음".to_owned()} else {parts.join("; ")};
-        evidence_label(&text, planes)
-    };
     let uncertainty = required_list(&record["uncertainty"], 32)?.len();
     Ok(json!({"name":record["name"],"data_class":record["data_class"],
-        "specimen":summary_text(&record["specimen"]["identifier"]),"calibration":summary_text(&record["calibration"]["method"]),
-        "reference_planes":references,"uncertainty":if uncertainty == 0 {"미정".to_owned()} else {format!("{uncertainty}개 제출 기록")},
+        "specimen":measurement_leaf_display("specimen.identifier",&record["specimen"]["identifier"],dataset)?,
+        "calibration":measurement_leaf_display("calibration.method",&record["calibration"]["method"],dataset)?,
+        "reference_planes":measurement_leaf_display("calibration.reference_planes",&record["calibration"]["reference_planes"],dataset)?,
+        "uncertainty":if uncertainty == 0 {"미정".to_owned()} else {format!("{uncertainty}개 제출 기록")},
         "measurement_validated":false,"context_status":assessment["status"]}))
 }
 
-fn summary_text(leaf: &Value) -> String
+/// @brief 보존한 조건을 단위와 제출 근거 라벨로 표시하며 원문 객체는 유지한다.
+pub(super) fn measurement_leaf_display(path: &str, leaf: &Value, dataset: &Value) -> Result<String>
 {
-    leaf["value"].as_str().map_or_else(|| "미정".to_owned(), |text| evidence_label(text, leaf))
+    let value = &leaf["value"];
+    if value.is_null()
+    {
+        return Ok("미정".to_owned());
+    }
+    let text = if matches!(path, "calibration.port_ids" | "calibration.reference_planes")
+    {
+        let ids = required_list(&dataset["port_ids"], 12)?;
+        let names = required_list(&dataset["port_names"], 12)?;
+        let parts = required_list(value, 12)?.iter().map(|item| {
+            let id = if item.is_string() {item} else {&item["port_id"]};
+            let index = ids.iter().position(|entry| entry == id)
+                .ok_or(Error::Conflict("측정 기록에 원본 자료에 없는 포트가 있습니다."))?;
+            let name = names[index].as_str().filter(|name| !name.is_empty())
+                .map_or_else(|| format!("자료 포트 {} (이름 미정)", index + 1), str::to_owned);
+            if item.is_string()
+            {
+                return Ok(name);
+            }
+            Ok(format!("{name}: {}", item["reference_plane"].as_str().filter(|plane| !plane.is_empty()).unwrap_or("미정")))
+        }).collect::<Result<Vec<_>>>()?;
+        if parts.is_empty() {"기록 없음".to_owned()} else {parts.join("; ")}
+    }
+    else if matches!(path, "acquisition.if_bandwidth_hz" | "calibration.frequency_range_hz")
+    {
+        let numbers = value.as_array().map_or_else(|| std::slice::from_ref(value), Vec::as_slice).iter()
+            .map(|value| value.as_f64().ok_or(Error::Integrity("측정 조건의 보존 주파수가 유효하지 않습니다.")))
+            .collect::<Result<Vec<_>>>()?;
+        let largest = numbers.iter().map(|number| number.abs()).fold(0.0, f64::max);
+        let (unit, scale) = if largest >= 1e9 {("GHz",1e9)} else if largest >= 1e6 {("MHz",1e6)}
+            else if largest >= 1e3 {("kHz",1e3)} else {("Hz",1.0)};
+        let shown = numbers.into_iter().map(|number| display_number(number / scale)).collect::<Vec<_>>().join(" ~ ");
+        format!("{shown} {unit}")
+    }
+    else if let (Some(number), Some(unit)) = (value["number"].as_f64(), value["unit"].as_str())
+    {
+        if has_fields(value, &["number","unit"])
+        {
+            format!("{} {unit}", display_number(number))
+        }
+        else
+        {
+            display(value, 0)
+        }
+    }
+    else
+    {
+        display(value, 0)
+    };
+    Ok(evidence_label(&text, leaf))
 }
 
 fn evidence_label(text: &str, leaf: &Value) -> String

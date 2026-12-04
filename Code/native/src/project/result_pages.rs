@@ -9,10 +9,10 @@ mod export;
 mod export_files;
 pub use export::PreparedResultExport;
 
-struct ResultSource
+pub(super) struct ResultSource
 {
-    document: Value,
-    dataset: Value,
+    pub(super) document: Value,
+    pub(super) dataset: Value,
     record: Value,
     artifact: Value,
     label: Value,
@@ -20,7 +20,7 @@ struct ResultSource
     document_role: &'static str,
     computation: Value,
     completion_time: Value,
-    assessments: Vec<Value>,
+    pub(super) assessments: Vec<Value>,
 }
 
 pub(super) struct MeasurementSource
@@ -248,7 +248,7 @@ impl Project
         Ok((bounded_result(result)?, trace))
     }
 
-    fn pinned_source(&self, source: &Value, pin: &Value) -> Result<ResultSource>
+    pub(super) fn pinned_source(&self, source: &Value, pin: &Value) -> Result<ResultSource>
     {
         let result = self.result_source(source)?;
         if *pin != result.pin(source, self.id(), &revision_info(&result.document)?)?
@@ -386,7 +386,7 @@ impl ResultSource
     }
 }
 
-fn revision_info(document: &Value) -> Result<Value>
+pub(super) fn revision_info(document: &Value) -> Result<Value>
 {
     let metadata = &document["metadata"];
     let name = metadata["name"].as_str().ok_or(Error::Integrity("결과 개정의 이름이 없습니다."))?;

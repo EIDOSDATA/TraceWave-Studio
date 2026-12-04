@@ -56,7 +56,7 @@ const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.de
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
-    "measurement.quantity", "measurement.receipt", "measurement.preview"];
+    "measurement.quantity", "measurement.receipt", "measurement.preview", "measurement.compare", "measurement.conditions"];
 const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add", "measurement.apply"];
 const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
 
@@ -974,6 +974,25 @@ impl Session
                 measurement_review_input(data)?;
                 self.project().preview_measurement_record(data)
             }
+            "measurement.compare" | "measurement.conditions" =>
+            {
+                let query = comparison_query(method, data)?;
+                for side in ["left", "right"]
+                {
+                    let selected = &data[side];
+                    if !fields(selected, &["source","pin","record"])
+                    {
+                        return Err(Error::Schema("측정 비교의 고정 결과와 기록 참조가 필요합니다."));
+                    }
+                    result_source_input(&selected["source"])?;
+                    result_pin_input(&selected["pin"])?;
+                    if !selected["record"].is_null()
+                    {
+                        measurement_reference(&selected["record"])?;
+                    }
+                }
+                self.project().compare_measurements(data, query)
+            }
             "measurement.receipt" if fields(data, &["request_key","request_key_epoch"]) =>
                 self.project().measurement_receipt(identity(&data["request_key_epoch"])?, request_key(&data["request_key"])?, now),
             "result.revisions" if fields(data, &["offset", "limit", "catalog_hash"]) =>
@@ -1697,12 +1716,13 @@ fn comparison_query(method: &str, data: &Value) -> crate::Result<crate::project:
     let number = |field: &str| data[field].as_u64().and_then(|value| usize::try_from(value).ok());
     let range = || Ok::<_, Error>((number("offset").ok_or(Error::Resource("유효한 비교 시작 순번이 필요합니다."))?,
         number("limit").ok_or(Error::Resource("유효한 비교 페이지 크기가 필요합니다."))?));
-    if method == "result.conditions" && fields(data, &["left", "right", "offset", "limit"])
+    if matches!(method, "result.conditions" | "measurement.conditions") && fields(data, &["left", "right", "offset", "limit"])
     {
         let (offset, limit) = range()?;
         return Ok(ComparisonQuery::Conditions {offset, limit});
     }
-    if method != "result.compare" || !fields(data, &["left", "right", "right_port_order", "row", "column", "frequency_policy", "offset", "limit"])
+    if !matches!(method, "result.compare" | "measurement.compare")
+        || !fields(data, &["left", "right", "right_port_order", "row", "column", "frequency_policy", "offset", "limit"])
     {
         return Err(Error::Schema("비교에 필요한 원본과 범위 필드가 다릅니다."));
     }

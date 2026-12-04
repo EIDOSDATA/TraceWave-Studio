@@ -38,6 +38,7 @@ pub(crate) use measurement_review::{measurement_archive_commands, validate_measu
 mod measurement_context;
 mod measurement_quantity;
 mod measurement_attachment;
+mod measurement_compare;
 pub(crate) use measurement_attachment::MAX_MEASUREMENT_ATTACHMENT_BYTES;
 pub(crate) use measurement_history::MEASUREMENT_PROFILE;
 mod study;

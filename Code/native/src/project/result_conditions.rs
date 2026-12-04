@@ -104,7 +104,7 @@ fn known(value: &Value) -> &Value
     value
 }
 
-fn equivalent(left: &Value, right: &Value) -> bool
+pub(super) fn equivalent(left: &Value, right: &Value) -> bool
 {
     match (left, right)
     {
@@ -115,7 +115,7 @@ fn equivalent(left: &Value, right: &Value) -> bool
     }
 }
 
-fn display(value: &Value, depth: usize) -> String
+pub(super) fn display(value: &Value, depth: usize) -> String
 {
     match value
     {
