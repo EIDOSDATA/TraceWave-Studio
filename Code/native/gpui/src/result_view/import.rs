@@ -1,12 +1,13 @@
-//! @brief 복소 자료 원문, CSV 열 대응과 읽기 전용 검토 후 명시 등록을 연결한다.
+//! @brief 복소 자료 원문과 CSV 열 대응을 검토하고 저장 개정에 등록한다.
 
 use gpui::{Context, Div, FocusHandle, PathPromptOptions, Role, div, prelude::*};
 use serde_json::Value;
 use std::rc::Rc;
-use tracewave_core::{Error, Project, SelectedCsvColumns, SelectedNetworkFile};
+use tracewave_core::{Error, NetworkFileFormat, Project, SelectedCsvColumns, SelectedNetworkFile};
 use uuid::Uuid;
 
 use super::{Scope, Tab, action, array, status, table};
+use super::network::{impedance, sample_state, scalar};
 use crate::workspace::{Workspace, control};
 
 const ROWS_PER_PAGE: usize = 4;
@@ -14,7 +15,7 @@ const ROWS_PER_PAGE: usize = 4;
 struct Draft
 {
     file: Rc<SelectedNetworkFile>,
-    columns: Option<SelectedCsvColumns>,
+    format: ImportFormat,
     review: Value,
     command: Uuid,
     offset: usize,
@@ -32,6 +33,7 @@ pub(super) struct ImportView
     file_focus: FocusHandle,
     csv_focus: FocusHandle,
     mapping_focus: FocusHandle,
+    hdf5_focus: FocusHandle,
     open_focus: FocusHandle,
 }
 
@@ -41,6 +43,37 @@ enum FileChoice
     Touchstone,
     Csv,
     Columns,
+    Hdf5,
+}
+
+enum ImportFormat
+{
+    Touchstone,
+    Csv(SelectedCsvColumns),
+    Hdf5,
+}
+
+impl ImportFormat
+{
+    fn core(&self) -> NetworkFileFormat<'_>
+    {
+        match self
+        {
+            Self::Touchstone => NetworkFileFormat::Touchstone,
+            Self::Csv(columns) => NetworkFileFormat::Csv(columns),
+            Self::Hdf5 => NetworkFileFormat::Hdf5,
+        }
+    }
+
+    fn label(&self) -> &'static str
+    {
+        match self
+        {
+            Self::Touchstone => "Touchstone",
+            Self::Csv(_) => "CSV",
+            Self::Hdf5 => "정규 HDF5",
+        }
+    }
 }
 
 enum Chosen
@@ -57,7 +90,8 @@ impl ImportView
             file_focus:cx.focus_handle().tab_index(40).tab_stop(true),
             csv_focus:cx.focus_handle().tab_index(41).tab_stop(true),
             mapping_focus:cx.focus_handle().tab_index(42).tab_stop(true),
-            open_focus:cx.focus_handle().tab_index(45).tab_stop(true)}
+            hdf5_focus:cx.focus_handle().tab_index(43).tab_stop(true),
+            open_focus:cx.focus_handle().tab_index(46).tab_stop(true)}
     }
 
     pub(super) fn has_draft(&self) -> bool
@@ -75,18 +109,19 @@ impl ImportView
             .when(self.csv_file.is_some(), |row| {
                 row.child(file_control(cx, FileChoice::Columns, "csv-columns-select", "CSV 열 대응 선택", 42, &self.mapping_focus, idle))
             })
+            .child(file_control(cx, FileChoice::Hdf5, "hdf5-file-select", "정규 HDF5 파일 선택", 43, &self.hdf5_focus, idle))
             .when(idle && preview.is_some_and(|draft| draft.review["can_apply"] == true && !draft.invalidated), |row| {
-                row.child(control("touchstone-apply", "검토한 자료 등록", 43).on_click(cx.listener(register)))
+                row.child(control("touchstone-apply", "검토한 자료 등록", 44).on_click(cx.listener(register)))
             })
             .when(idle && (preview.is_some() || self.csv_file.is_some()), |row| {
-                row.child(control("touchstone-reset", "검토 취소", 44).on_click(action(cx, |view, _| {
+                row.child(control("touchstone-reset", "검토 취소", 45).on_click(action(cx, |view, _| {
                     view.import.draft = None;
                     view.import.csv_file = None;
                     view.import.notice = None;
                 })))
             })
             .when(idle && self.registered.is_some(), |row| {
-                row.child(control("touchstone-open-result", "등록한 결과 열기", 45).track_focus(&self.open_focus).on_click(action(cx, |view, project| {
+                row.child(control("touchstone-open-result", "등록한 결과 열기", 46).track_focus(&self.open_focus).on_click(action(cx, |view, project| {
                     if let Some(source) = view.import.registered.clone()
                     {
                         view.tab = Tab::Network;
@@ -104,14 +139,14 @@ impl ImportView
         {
             let (bytes, digest) = draft.file.source();
             panel = panel
-                .child(status("touchstone-file-info", format!("{} · {bytes}바이트", draft.file.name())))
+                .child(status("touchstone-file-info", format!("{} · {} · {bytes}바이트", draft.format.label(), draft.file.name())))
                 .child(status("touchstone-source-hash", format!("원문 SHA-256 {digest}")));
             if draft.review["can_apply"] == true
             {
                 let revision = draft.review["revision_id"].as_str().unwrap_or_default();
                 let reviewed = if draft.invalidated {"이전 검토 · 다시 선택 필요"} else {"검토 완료"};
                 panel = panel.child(status("touchstone-review", format!("{reviewed} · 입력 개정 {revision}")));
-                if let Some(columns) = &draft.columns
+                if let ImportFormat::Csv(columns) = &draft.format
                 {
                     panel = panel.child(draft.mapping(columns,cx));
                 }
@@ -148,29 +183,55 @@ impl Draft
         let rows = array(&self.review["page"]["samples"]);
         let total = self.review["page"]["total"].as_u64().unwrap_or(0);
         let kind = detail["parameter_kind"].as_str().unwrap_or_default();
-        let (magnitude_key, magnitude_label) = if kind == "S" {("magnitude_db","크기 dB")} else {("magnitude","크기")};
+        let (magnitude_key, magnitude_label) = match (kind, detail["unit"].as_str())
+        {
+            ("S", _) => ("magnitude_db","크기 dB"),
+            (_, Some("ohm")) => ("magnitude","크기 Ω"),
+            (_, Some("S")) => ("magnitude","크기 S"),
+            _ => ("magnitude","크기"),
+        };
+        let variable_reference = detail["z0_frequency_dependent"] == true;
         let (scale, frequency) = frequency_unit(detail["frequency_max_hz"].as_f64().unwrap_or_default());
         let end = (self.offset + ROWS_PER_PAGE).min(rows.len());
+        let mut headers = vec![frequency,"실수","허수",magnitude_label,"상태","출처"];
+        if variable_reference
+        {
+            headers.push("P1 기준 Z0");
+        }
         let table_rows = rows[self.offset..end].iter().enumerate().map(|(index, row)| {
-            let value = |key| row[key].as_f64().map_or("미정".to_owned(), |number| format!("{number:.9}"));
+            let value = |key| row[key].as_f64().map_or("—".to_owned(), scalar);
             let hz = row["frequency_hz"].as_f64().unwrap_or_default();
-            (format!("touchstone-sample-{}",self.offset + index),vec![
-                format!("{:.9}", hz / scale),value("real"),value("imag"),value(magnitude_key),
-            ])
+            let magnitude = if row["magnitude_db_state"] == "negative_infinity" && kind == "S"
+            {
+                "−∞".to_owned()
+            }
+            else
+            {
+                value(magnitude_key)
+            };
+            let mut cells = vec![format!("{:.9}", hz / scale),value("real"),value("imag"),magnitude,
+                sample_state(&row["status"]).to_owned(),sample_origin(&row["origin"]).to_owned()];
+            if variable_reference
+            {
+                cells.push(impedance(&row["z0_ohm"][0]));
+            }
+            (format!("touchstone-sample-{}",self.offset + index),cells)
         }).collect();
         let frequency_range = format!("{kind}11 검토 표본 {}–{end} / {}개 · 전체 {total}개", self.offset + 1, rows.len());
+        let invalid = detail["invalid_value_count"].as_u64().unwrap_or(0);
         div().flex().flex_col().gap_1()
             .child(status("touchstone-sample-count", frequency_range))
-            .child(table("touchstone-preview-table", "가져오기 전 복소 표본과 주파수", &[frequency,"실수","허수",magnitude_label], table_rows))
+            .when(invalid > 0, |panel| panel.child(status("import-invalid-count", format!("전체 행렬의 유효하지 않은 값 {invalid}개"))))
+            .child(table("touchstone-preview-table", "가져오기 전 복소 표본과 주파수", &headers, table_rows))
             .child(div().flex().gap_2()
-                .when(self.offset > 0, |buttons| buttons.child(control("touchstone-preview-prev", "이전 검토 표본", 46)
+                .when(self.offset > 0, |buttons| buttons.child(control("touchstone-preview-prev", "이전 검토 표본", 47)
                     .on_click(action(cx, |view, _| {
                         if let Some(draft) = view.import.draft.as_mut()
                         {
                             draft.offset = draft.offset.saturating_sub(ROWS_PER_PAGE);
                         }
                     }))))
-                .when(end < rows.len(), |buttons| buttons.child(control("touchstone-preview-next", "다음 검토 표본", 47)
+                .when(end < rows.len(), |buttons| buttons.child(control("touchstone-preview-next", "다음 검토 표본", 48)
                     .on_click(action(cx, move |view, _| {
                         if let Some(draft) = view.import.draft.as_mut()
                         {
@@ -184,17 +245,26 @@ impl Draft
         let detail = &self.review["descriptor"];
         let ports = array(&detail["port_ids"]);
         let rows = ports.iter().enumerate().map(|(index, _)| {
-            let reference = detail["z0_ohm"][index][0].as_f64().map_or("미정".to_owned(), |value| format!("{value} Ω"));
+            let mode = match detail["port_modes"][index].as_str()
+            {
+                Some("single_ended") => "단일종단",
+                Some("rectangular_te10") => "직사각 도파관 TE10",
+                Some(mode) if mode.starts_with("mode:") => &mode[5..],
+                _ => "미정",
+            };
+            let orientation = if detail["current_orientation"][index] == "into_dut" {"DUT 안쪽"} else {"미정"};
             (format!("touchstone-port-{index}"), vec![
                 format!("P{}",index + 1),detail["port_names"][index].as_str().unwrap_or("미정").to_owned(),
-                reference,detail["reference_planes"][index].as_str().unwrap_or("미정").to_owned(),
+                impedance(&detail["z0_ohm"][index]),detail["reference_planes"][index].as_str().unwrap_or("미정").to_owned(),
+                mode.to_owned(),orientation.to_owned(),
             ])
         }).collect();
         let wave = detail["wave_definition"].as_str().filter(|value| *value != "unknown").unwrap_or("미정");
         let phasor = detail["phasor_convention"].as_str().filter(|value| *value != "unknown").unwrap_or("미정");
+        let reference = if detail["z0_frequency_dependent"] == true {"첫 주파수 Z0"} else {"Z0"};
         div().flex().flex_col().gap_1()
             .child(status("touchstone-conventions", format!("파 정의 {wave} · 시간 규약 {phasor}")))
-            .child(table("touchstone-port-table", "원문 포트 조건", &["순서","기록 이름","Z0","기준면"], rows))
+            .child(table("touchstone-port-table", "원문 포트 조건", &["순서","기록 이름",reference,"기준면","모드","전류 방향"], rows))
     }
 
     fn mapping(&self, columns: &SelectedCsvColumns, cx: &mut Context<Workspace>) -> Div
@@ -225,14 +295,14 @@ impl Draft
             .child(status("csv-columns-count", format!("행렬 원소 {}–{end} / {}개 · 열 번호 0부터", self.mapping_offset + 1,pairs.len())))
             .child(table("csv-columns-table","명시한 CSV 열과 포트 대응",&["출력 포트","입력 포트","첫 수치 열","둘째 수치 열"],rows))
             .child(div().flex().gap_2()
-                .when(self.mapping_offset > 0, |row| row.child(control("csv-mapping-prev","이전 열 대응",48)
+                .when(self.mapping_offset > 0, |row| row.child(control("csv-mapping-prev","이전 열 대응",49)
                     .on_click(action(cx, |view, _| {
                         if let Some(draft) = view.import.draft.as_mut()
                         {
                             draft.mapping_offset = draft.mapping_offset.saturating_sub(ROWS_PER_PAGE);
                         }
                     }))))
-                .when(end < pairs.len(), |row| row.child(control("csv-mapping-next","다음 열 대응",49)
+                .when(end < pairs.len(), |row| row.child(control("csv-mapping-next","다음 열 대응",50)
                     .on_click(action(cx, move |view, _| {
                         if let Some(draft) = view.import.draft.as_mut()
                         {
@@ -246,6 +316,19 @@ fn frequency_unit(max_hz: f64) -> (f64, &'static str)
 {
     [(1e9,"주파수 GHz"),(1e6,"주파수 MHz"),(1e3,"주파수 kHz")].into_iter()
         .find(|(scale,_)| max_hz >= *scale).unwrap_or((1.0,"주파수 Hz"))
+}
+
+fn sample_origin(value: &Value) -> &'static str
+{
+    match value.as_str()
+    {
+        Some("computed") => "계산",
+        Some("measured") => "측정",
+        Some("imported") => "가져온 값",
+        Some("derived") => "파생",
+        Some("interpolated") => "보간",
+        _ => "미정",
+    }
 }
 
 fn file_control(cx: &mut Context<Workspace>, choice: FileChoice, id: &'static str, label: &'static str, index: isize,
@@ -273,8 +356,13 @@ fn choose_file(workspace: &mut Workspace, choice: FileChoice, cx: &mut Context<W
         return;
     };
     cx.notify();
-    let prompt = match choice {FileChoice::Touchstone => "Touchstone 원문 선택", FileChoice::Csv => "CSV 원문 선택",
-        FileChoice::Columns => "CSV 열 대응 JSON 선택"};
+    let prompt = match choice
+    {
+        FileChoice::Touchstone => "Touchstone 원문 선택",
+        FileChoice::Csv => "CSV 원문 선택",
+        FileChoice::Columns => "CSV 열 대응 JSON 선택",
+        FileChoice::Hdf5 => "정규 HDF5 원문 선택",
+    };
     let chooser = cx.prompt_for_paths(PathPromptOptions {files:true,directories:false,multiple:false,prompt:Some(prompt.into())});
     cx.spawn(async move |entity, cx| {
         let chosen = match chooser.await
@@ -316,20 +404,19 @@ fn choose_file(workspace: &mut Workspace, choice: FileChoice, cx: &mut Context<W
                         view.import.registered = None;
                         view.import.draft = None;
                         view.import.csv_file = None;
-                        if choice == FileChoice::Csv
+                        match choice
                         {
-                            view.import.csv_file = Some(file);
-                        }
-                        else
-                        {
-                            view.import.inspect(project,file,None);
+                            FileChoice::Csv => view.import.csv_file = Some(file),
+                            FileChoice::Touchstone => view.import.inspect(project, file, ImportFormat::Touchstone),
+                            FileChoice::Hdf5 => view.import.inspect(project, file, ImportFormat::Hdf5),
+                            FileChoice::Columns => (),
                         }
                     }
                     Ok(Some(Chosen::Columns(columns))) =>
                     {
                         if let Some(file) = view.import.csv_file.clone()
                         {
-                            view.import.inspect(project,file,Some(columns));
+                            view.import.inspect(project, file, ImportFormat::Csv(columns));
                         }
                     }
                     Ok(None) => view.import.notice = Some(("파일 선택을 취소했습니다.".to_owned(), false)),
@@ -343,13 +430,12 @@ fn choose_file(workspace: &mut Workspace, choice: FileChoice, cx: &mut Context<W
 
 impl ImportView
 {
-    fn inspect(&mut self, project: &Project, file: Rc<SelectedNetworkFile>, columns: Option<SelectedCsvColumns>)
+    fn inspect(&mut self, project: &Project, file: Rc<SelectedNetworkFile>, format: ImportFormat)
     {
-        let preview = if let Some(columns) = &columns {project.preview_csv_file(&file,columns)}
-            else {project.preview_touchstone_file(&file)};
-        match preview
+        self.draft = None;
+        match project.preview_selected_network_file(&file, format.core())
         {
-            Ok(review) => self.draft = Some(Draft {file, columns, review, command:Uuid::new_v4(),offset:0,mapping_offset:0,invalidated:false}),
+            Ok(review) => self.draft = Some(Draft {file,format,review,command:Uuid::new_v4(),offset:0,mapping_offset:0,invalidated:false}),
             Err(error) => self.notice = Some((error.to_string(), true)),
         }
     }
@@ -363,23 +449,15 @@ fn register(workspace: &mut Workspace, _: &gpui::ClickEvent, window: &mut gpui::
             return None;
         }
         let draft = view.import.draft.as_mut().filter(|draft| !draft.invalidated)?;
-        let is_csv = draft.columns.is_some();
-        let applied = if let Some(columns) = &draft.columns
-        {
-            project.apply_csv_review(&draft.file,columns,&draft.review,draft.command)
-        }
-        else
-        {
-            project.apply_touchstone_review(&draft.file, &draft.review, draft.command)
-        };
+        let applied = project.apply_selected_network_file(&draft.file, draft.format.core(), &draft.review, draft.command);
         match applied
         {
             Ok(source) =>
             {
+                let format = draft.format.label();
                 view.import.draft = None;
                 view.import.csv_file = None;
                 view.import.registered = Some(source);
-                let format = if is_csv {"CSV"} else {"Touchstone"};
                 view.import.notice = Some((format!("{format} 자료를 새 편집 개정에 등록했습니다."), false));
                 Some(view.import.open_focus.clone())
             }
@@ -387,7 +465,12 @@ fn register(workspace: &mut Workspace, _: &gpui::ClickEvent, window: &mut gpui::
             {
                 draft.invalidated = matches!(error, Error::Conflict(_));
                 view.import.notice = Some((error.to_string(), true));
-                draft.invalidated.then(|| if is_csv {view.import.csv_focus.clone()} else {view.import.file_focus.clone()})
+                draft.invalidated.then(|| match draft.format
+                {
+                    ImportFormat::Touchstone => view.import.file_focus.clone(),
+                    ImportFormat::Csv(_) => view.import.csv_focus.clone(),
+                    ImportFormat::Hdf5 => view.import.hdf5_focus.clone(),
+                })
             }
         }
     }).flatten();
