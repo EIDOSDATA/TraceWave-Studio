@@ -1,0 +1,106 @@
+//! @brief 고정 결과의 저장 경로 선택과 실제 교환 파일 게시 상태를 보여 준다.
+
+use gpui::{Context, Div, Role, div, prelude::*};
+use serde_json::Value;
+use std::path::Path;
+use uuid::Uuid;
+
+use crate::workspace::{Workspace, control};
+
+#[derive(Default)]
+pub(super) struct ExportView
+{
+    pending: Option<Uuid>,
+    notice: Option<(String, bool)>,
+}
+
+impl ExportView
+{
+    pub(super) fn render(&self, description: &Value, cx: &mut Context<Workspace>) -> Div
+    {
+        let formats = super::array(&description["available_exports"]);
+        let buttons = [
+            ("result-export-csv", "CSV 저장", "csv"),
+            ("result-export-touchstone", "Touchstone 저장", "touchstone"),
+            ("result-export-hdf5", "HDF5 저장", "hdf5"),
+            ("result-export-source", "보존 원문 저장", "source"),
+        ];
+        let controls = buttons.into_iter().enumerate().filter(|(_, (_, _, format))| formats.iter().any(|available| available == *format));
+        let active = self.pending.is_none();
+        div().flex().flex_col().gap_1()
+            .child(div().id("result-export-formats").accessibility_id("result-export-formats").role(Role::Group)
+                .aria_label("결과와 당시 조건 내보내기").tab_group().tab_index(39).flex().flex_wrap().gap_2()
+                .children(controls.map(|(index, (id, label, format))| {
+                    control(id, label, index as isize)
+                        .when(!active, |button| button.opacity(0.55).tab_stop(false))
+                        .when(active, |button| button.on_click(cx.listener(move |workspace, _, _, cx| begin(workspace, format, cx))))
+                })))
+            .when_some(self.notice.as_ref(), |panel, (message, failed)| {
+                panel.child(div().id("result-export-status").accessibility_id("result-export-status")
+                    .role(if *failed {Role::Alert} else {Role::Status}).aria_label(message.clone()).child(message.clone()))
+            })
+    }
+}
+
+fn begin(workspace: &mut Workspace, format: &'static str, cx: &mut Context<Workspace>)
+{
+    let pending = workspace.update_results(|view, project| {
+        if view.export.pending.is_some() || !view.detail.is_object()
+        {
+            return None;
+        }
+        match project.prepare_result_export(&view.detail["source"], &view.detail["pin"], format)
+        {
+            Ok(prepared) =>
+            {
+                let request = Uuid::new_v4();
+                view.export.pending = Some(request);
+                view.export.notice = Some(("결과와 당시 조건을 저장할 외부 경로를 선택하세요.".to_owned(), false));
+                Some((request, prepared))
+            }
+            Err(error) =>
+            {
+                view.export.notice = Some((error.to_string(), true));
+                None
+            }
+        }
+    }).flatten();
+    cx.notify();
+    let Some((request, prepared)) = pending else
+    {
+        return;
+    };
+    let chooser = cx.prompt_for_new_path(Path::new(""), Some(prepared.file_name()));
+    cx.spawn(async move |entity, cx| {
+        let choice = chooser.await;
+        if !entity.update(cx, |workspace, _| workspace.update_results(|view, _| view.export.pending == Some(request))
+            .unwrap_or(false)).unwrap_or(false)
+        {
+            return;
+        }
+        let (message, failed) = match choice
+        {
+            Ok(Ok(Some(path))) => cx.background_executor().spawn(async move {
+                match prepared.save_to(&path)
+                {
+                    Ok(conditions) => (format!("결과와 당시 조건을 저장했습니다. {} · {}",
+                        path.display(), conditions.file_name().unwrap_or_default().to_string_lossy()), false),
+                    Err(error) => (error.to_string(), true),
+                }
+            }).await,
+            Ok(Ok(None)) => ("내보내기를 취소했습니다.".to_owned(), false),
+            Ok(Err(error)) => (format!("저장 경로를 열 수 없습니다. {error}"), true),
+            Err(_) => ("저장 경로 선택이 닫혔습니다.".to_owned(), false),
+        };
+        let _ = entity.update(cx, |workspace, cx| {
+            workspace.update_results(|view, _| {
+                if view.export.pending == Some(request)
+                {
+                    view.export.pending = None;
+                    view.export.notice = Some((message, failed));
+                }
+            });
+            cx.notify();
+        });
+    }).detach();
+}

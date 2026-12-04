@@ -6,6 +6,7 @@ mod field;
 mod network;
 mod smith;
 mod comparison;
+mod export;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
@@ -21,6 +22,7 @@ use field::FieldView;
 use network::NetworkView;
 use smith::SmithView;
 use comparison::ComparisonView;
+use export::ExportView;
 
 const PAGE_SIZE: usize = 5;
 
@@ -59,6 +61,7 @@ pub(crate) struct ResultView
     pattern: PatternView,
     field: FieldView,
     comparison: ComparisonView,
+    export: ExportView,
     revisions_focus: FocusHandle,
     back_focus: FocusHandle,
     previous_page: FocusHandle,
@@ -86,6 +89,7 @@ impl ResultView
             pattern: PatternView::new(cx),
             field: FieldView::new(),
             comparison: ComparisonView::new(cx),
+            export: ExportView::default(),
             revisions_focus: cx.focus_handle().tab_index(22).tab_stop(true),
             back_focus: cx.focus_handle().tab_index(24).tab_stop(true),
             previous_page: cx.focus_handle().tab_index(31).tab_stop(true),
@@ -101,6 +105,7 @@ impl ResultView
     fn open_scope(&mut self, project: &Project, scope: Scope)
     {
         self.scope = scope;
+        self.export = ExportView::default();
         self.page = Value::Null;
         self.detail = Value::Null;
         self.metrics = Value::Null;
@@ -151,6 +156,7 @@ impl ResultView
     /// @brief 표의 원본과 고정 식별자를 코어에 보내고 기록된 관측값만 읽는다.
     fn select(&mut self, project: &Project, source: Value)
     {
+        self.export = ExportView::default();
         self.detail = Value::Null;
         self.metrics = Value::Null;
         self.frequency = 0;
@@ -389,7 +395,7 @@ impl ResultView
         }
         if self.tab == Tab::Network
         {
-            return panel.child(self.network.render(&self.detail["descriptor"], cx));
+            return panel.child(self.export.render(&self.detail, cx)).child(self.network.render(&self.detail["descriptor"], cx));
         }
         if self.tab == Tab::Smith
         {

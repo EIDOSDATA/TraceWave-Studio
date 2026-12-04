@@ -6,6 +6,8 @@ use super::result_conditions::{ComparisonSource, condition_differences};
 use super::result_radiation::{Options as RadiationOptions, PinnedRadiation};
 
 mod export;
+mod export_files;
+pub use export::PreparedResultExport;
 
 struct ResultSource
 {

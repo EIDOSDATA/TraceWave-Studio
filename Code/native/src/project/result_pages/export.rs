@@ -6,13 +6,62 @@ use crate::canonical::{canonical_bytes, sha256};
 use crate::{Error, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
 const ENVELOPE_LIMIT: usize = 900 * 1024;
+
+/// @brief 고정 원문과 조건을 별도 파일로 게시할 수 있도록 준비한 자료다.
+pub struct PreparedResultExport
+{
+    file_name: String,
+    bytes: Vec<u8>,
+    sidecar: Value,
+    workspace: PathBuf,
+}
+
+impl PreparedResultExport
+{
+    /// @brief 저장 대화상자에서 제공할 유효한 기본 파일 이름이다.
+    pub fn file_name(&self) -> &str
+    {
+        if super::export_files::valid_name(&self.file_name)
+        {
+            &self.file_name
+        }
+        else
+        {
+            "network.bin"
+        }
+    }
+
+    /// @brief 외부 경로에 교환 파일과 조건 파일을 함께 게시한다.
+    pub fn save_to(self, path: &Path) -> Result<PathBuf>
+    {
+        super::export_files::publish_pair(path, &self.workspace, &self.bytes, &self.sidecar)
+    }
+
+    fn envelope(self, source: &Value, pin: &Value) -> Result<Value>
+    {
+        let response = json!({"profile":"rfad.network-workspace/0.1","source":source,"pin":pin,"file_name":self.file_name,
+            "content_base64":STANDARD.encode(&self.bytes),"sha256":sha256(&self.bytes),"bytes":self.bytes.len(),"sidecar":self.sidecar});
+        if canonical_bytes(&response)?.len() > ENVELOPE_LIMIT
+        {
+            return Err(Error::Resource("결과와 과거 조건의 내보내기 응답이 900 KiB를 초과했습니다."));
+        }
+        Ok(response)
+    }
+}
 
 impl Project
 {
     /// @brief 불변 자료와 당시 조건을 내보내며 개정과 산출물을 새로 게시하지 않는다.
     pub fn export_pinned_result(&self, source: &Value, pin: &Value, format: &str) -> Result<Value>
+    {
+        self.prepare_result_export(source, pin, format)?.envelope(source, pin)
+    }
+
+    /// @brief 선택한 핀의 원문과 조건을 같은 프로젝트 코어에서 읽는다.
+    pub fn prepare_result_export(&self, source: &Value, pin: &Value, format: &str) -> Result<PreparedResultExport>
     {
         let result = self.pinned_source(source, pin)?;
         let table = NetworkPage::decode(&result.dataset)?;
@@ -66,13 +115,9 @@ impl Project
             "source_revision":revision_info(&result.document)?,"source_snapshot":result.snapshot,
             "source_document_role":result.document_role,"selection_values":[],"historical_assessments":result.assessments,
             "physical_validation":"not_established","numerical_details":numerical_details(&result),"source_unmodified":true});
-        let response = json!({"profile":"rfad.network-workspace/0.1","source":source,"pin":pin,"file_name":file_name,
-            "content_base64":STANDARD.encode(&bytes),"sha256":sha256(&bytes),"bytes":bytes.len(),"sidecar":sidecar});
-        if canonical_bytes(&response)?.len() > ENVELOPE_LIMIT
-        {
-            return Err(Error::Resource("결과와 과거 조건의 내보내기 응답이 900 KiB를 초과했습니다."));
-        }
-        Ok(response)
+        let workspace = self.root.parent().filter(|parent| parent.file_name().and_then(|part| part.to_str())
+            .is_some_and(|part| part.eq_ignore_ascii_case("projects"))).and_then(Path::parent).unwrap_or(&self.root).to_owned();
+        Ok(PreparedResultExport {file_name, bytes, sidecar, workspace})
     }
 
     fn read_network_export_reference(&self, reference: &Value) -> Result<Vec<u8>>
