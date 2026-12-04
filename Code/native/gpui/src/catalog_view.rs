@@ -2,11 +2,15 @@
 
 use crate::note::Note;
 use crate::workspace::{Workspace, control, label, section_title};
-use gpui::{App, Context, Entity, Role, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{App, Context, Entity, Role, ScrollHandle, SharedString, Window, div, point, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use std::path::Path;
 use tracewave_core::Catalog;
 use uuid::Uuid;
+
+mod port_editor;
+
+use port_editor::{PortEditor, ReviewPort};
 
 const TYPES: [(&str, &str, &str); 5] = [
     ("stackups", "적층", "label"),
@@ -21,6 +25,13 @@ struct ProjectReview
     input: Value,
     candidate: Value,
     command: Uuid,
+    ports: Vec<ReviewPort>,
+}
+
+enum ReviewEditor
+{
+    Layer(LayerInput),
+    Port(PortEditor),
 }
 
 struct LayerInput
@@ -48,7 +59,8 @@ pub(crate) struct CatalogView
     detail: Option<Value>,
     draft: Option<Value>,
     review: Option<ProjectReview>,
-    layer_input: Option<LayerInput>,
+    editor: Option<ReviewEditor>,
+    scroll: ScrollHandle,
     applied: Option<Uuid>,
     failure: Option<String>,
 }
@@ -62,7 +74,7 @@ impl CatalogView
         let publisher = cx.new(|cx| Note::new("catalog-publisher", "발행 업체", cx));
         Self {
             catalog: Catalog::new(Some(path)), workspace, query, publisher, kind:0,
-            page:None, request:None, detail:None, draft:None, review:None, layer_input:None, applied:None, failure:None,
+            page:None, request:None, detail:None, draft:None, review:None, editor:None, scroll:ScrollHandle::new(), applied:None, failure:None,
         }
     }
 
@@ -85,7 +97,7 @@ impl CatalogView
         self.detail = None;
         self.draft = None;
         self.review = None;
-        self.layer_input = None;
+        self.editor = None;
         self.applied = None;
         self.failure = None;
         match self.catalog.search(input.clone())
@@ -115,7 +127,7 @@ impl CatalogView
         {
             self.draft = None;
             self.review = None;
-            self.layer_input = None;
+            self.editor = None;
             self.applied = None;
         }
         self.failure = None;
@@ -143,7 +155,7 @@ impl CatalogView
         };
         self.failure = None;
         self.review = None;
-        self.layer_input = None;
+        self.editor = None;
         self.applied = None;
         self.draft = match self.catalog.stackup_draft(&source)
         {
@@ -171,10 +183,18 @@ impl CatalogView
         };
         self.failure = None;
         self.applied = None;
-        self.layer_input = None;
-        self.review = match workspace.read(cx).review_pcb_source(&source,&self.catalog)
+        self.editor = None;
+        let result = (|| -> tracewave_core::Result<ProjectReview> {
+            let project = workspace.read(cx);
+            let (input,candidate) = project.review_pcb_source(&source,&self.catalog)?;
+            let context = project.pcb_selection_context()?;
+            let ports = context["ports"].as_array().into_iter().flatten()
+                .filter_map(|port| ReviewPort::new(port, cx)).collect();
+            Ok(ProjectReview {input,candidate,command:Uuid::new_v4(),ports})
+        })();
+        self.review = match result
         {
-            Ok((input,candidate)) => Some(ProjectReview {input,candidate,command:Uuid::new_v4()}),
+            Ok(review) => Some(review),
             Err(error) =>
             {
                 self.failure = Some(error.to_string());
@@ -187,7 +207,7 @@ impl CatalogView
     /// @brief 버튼으로 확정된 검토만 같은 작업 영역 기록자에 전달한다.
     fn apply_project(&mut self, cx: &mut Context<Self>)
     {
-        if self.layer_input.is_some()
+        if self.editor.is_some()
         {
             return;
         }
@@ -257,7 +277,7 @@ impl CatalogView
         let thickness = cx.new(|cx| Note::new("catalog-layer-thickness","두께 mm · 비우면 미정",cx).with_value(millimeters));
         let reason = cx.new(|cx| Note::new("catalog-layer-reason","두께 변경 근거",cx).with_value(why));
         thickness.read(cx).focus.clone().focus(window,cx);
-        self.layer_input = Some(LayerInput {key,name,thickness,reason,existing_layer,material,layer_choices,material_choices});
+        self.editor = Some(ReviewEditor::Layer(LayerInput {key,name,thickness,reason,existing_layer,material,layer_choices,material_choices}));
         self.failure = None;
         cx.notify();
     }
@@ -265,13 +285,13 @@ impl CatalogView
     /// @brief 값과 근거를 후보에 반영하고 새 검토 해시를 받는다.
     fn review_layer(&mut self, cx: &mut Context<Self>)
     {
-        let (Some(edit), Some(review), Some(workspace)) = (&self.layer_input,&mut self.review,&self.workspace) else
+        let (Some(ReviewEditor::Layer(edit)), Some(review)) = (&self.editor,&self.review) else
         {
             return;
         };
         let value = edit.thickness.read(cx).value().trim();
         let reason = edit.reason.read(cx).value();
-        let result = (|| -> tracewave_core::Result<(Value,Value)> {
+        let result = (|| -> tracewave_core::Result<Value> {
             let mut input = review.input.clone();
             let specification = &mut input["specification"];
             if !value.is_empty() || !reason.trim().is_empty()
@@ -298,20 +318,79 @@ impl CatalogView
                     entries.remove(&edit.key);
                 }
             }
-            let candidate = workspace.read(cx).review_pcb_input(&input,&self.catalog)?;
-            Ok((input,candidate))
+            Ok(input)
         })();
-        match result
+        if self.review_changes(result, cx)
+        {
+            self.editor = None;
+        }
+    }
+
+    /// @brief 같은 프로젝트 기록자의 미리보기로 후보와 해시를 다시 계산한다.
+    fn review_changes(&mut self, edited: tracewave_core::Result<Value>, cx: &mut Context<Self>) -> bool
+    {
+        let (Some(review), Some(workspace)) = (&mut self.review,&self.workspace) else
+        {
+            return false;
+        };
+        let result = edited.and_then(|input| workspace.read(cx).review_pcb_input(&input,&self.catalog)
+            .map(|candidate| (input,candidate)));
+        let succeeded = match result
         {
             Ok((input,candidate)) =>
             {
                 review.input = input;
                 review.candidate = candidate;
-                self.layer_input = None;
                 self.failure = None;
+                true
             }
-            Err(error) => self.failure = Some(error.to_string()),
+            Err(error) =>
+            {
+                self.failure = Some(error.to_string());
+                false
+            }
+        };
+        cx.notify();
+        succeeded
+    }
+
+    /// @brief 기준 개정의 접면이나 이전에 검토한 후보 좌표를 편집기에 표시한다.
+    fn edit_port(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some((review,port)) = self.review.as_ref().and_then(|review| review.ports.get(index).map(|port| (review,port))) else
+        {
+            return;
+        };
+        let editor = PortEditor::new(index,port,review.input.pointer("/specification/port_updates"),self.scroll.offset(),window,cx);
+        self.scroll.set_offset(point(px(0.),px(0.)));
+        self.editor = Some(ReviewEditor::Port(editor));
+        self.failure = None;
+        cx.notify();
+    }
+
+    fn review_port(&mut self, restore_original: bool, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let (Some(ReviewEditor::Port(editor)),Some(review)) = (&self.editor,&self.review) else
+        {
+            return;
+        };
+        let port = &review.ports[editor.index];
+        let result = editor.update(&review.input,port,restore_original,cx);
+        if self.review_changes(result,cx)
+        {
+            self.close_editor(window,cx);
         }
+    }
+
+    fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let (Some(ReviewEditor::Port(editor)),Some(review)) = (&self.editor,&self.review)
+        {
+            self.scroll.set_offset(editor.previous_scroll);
+            review.ports[editor.index].focus.clone().focus(window,cx);
+        }
+        self.editor = None;
+        self.failure = None;
         cx.notify();
     }
 }
@@ -339,7 +418,11 @@ impl Render for CatalogView
                 .child(control("catalog-search", "검색", 7).on_click(cx.listener(|this, _, _, cx| this.start_search(cx))))
                 .child(control("catalog-close", "닫기", 8).on_click(|_, window, _| window.remove_window())));
         let mut rows = div().id("catalog-results").w_full().flex_1().min_h_0().overflow_y_scroll()
-            .flex().flex_col().gap_2();
+            .track_scroll(&self.scroll).flex().flex_col().gap_2();
+        if let (Some(ReviewEditor::Port(editor)), Some(review)) = (&self.editor, &self.review)
+        {
+            rows = rows.child(editor.panel(&review.ports[editor.index],cx));
+        }
         if let Some(page) = &self.page
         {
             let total = page["total_count"].as_u64().unwrap_or(0);
@@ -385,7 +468,7 @@ impl Render for CatalogView
                     actions.child(control("catalog-review-project", "현재 프로젝트 후보 검토", 19)
                         .on_click(cx.listener(|this, _, _, cx| this.review_project(cx))))
                 })
-                .when(self.layer_input.is_none() && self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions| {
+                .when(self.editor.is_none() && self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions| {
                     actions.child(control("catalog-apply-project", "검토한 후보 채택", 20)
                         .on_click(cx.listener(|this, _, _, cx| this.apply_project(cx))))
                 });
@@ -396,7 +479,7 @@ impl Render for CatalogView
             }
             if let Some(review) = &self.review
             {
-                if let Some(layer) = &self.layer_input
+                if let Some(ReviewEditor::Layer(layer)) = &self.editor
                 {
                     rows = rows.child(div().id("catalog-layer-input").role(Role::Group).aria_label("층 설정")
                         .flex().flex_col().gap_2().child(label("catalog-layer-input-name",layer.name.clone()))
@@ -404,13 +487,10 @@ impl Render for CatalogView
                         .child(layer_choices(layer,cx))
                         .child(div().flex().gap_2().child(control("catalog-review-layer", "층 변경 검토", 22)
                             .on_click(cx.listener(|view, _, _, cx| view.review_layer(cx))))
-                            .child(control("catalog-close-layer", "이전 후보로 돌아가기", 23).on_click(cx.listener(|view, _, _, cx| {
-                                view.layer_input = None;
-                                view.failure = None;
-                                cx.notify();
-                            })))));
+                            .child(control("catalog-close-layer", "이전 후보로 돌아가기", 23)
+                                .on_click(cx.listener(|view, _, window, cx| view.close_editor(window,cx))))));
                 }
-                rows = rows.child(project_panel(&review.candidate,self.layer_input.is_none(),cx));
+                rows = rows.child(project_panel(review,self.editor.is_none(),cx));
             }
             else if let Some(draft) = &self.draft
             {
@@ -470,8 +550,9 @@ fn draft_panel(draft: &Value) -> gpui::Stateful<gpui::Div>
     view
 }
 
-fn project_panel(candidate: &Value, show_layer_controls: bool, cx: &mut Context<CatalogView>) -> gpui::Stateful<gpui::Div>
+fn project_panel(review: &ProjectReview, show_controls: bool, cx: &mut Context<CatalogView>) -> gpui::Stateful<gpui::Div>
 {
+    let candidate = &review.candidate;
     let changes = &candidate["changes"]["stackup"];
     let count = |key: &str| changes[key].as_array().map_or(0,Vec::len);
     let additions = count("added");
@@ -482,6 +563,11 @@ fn project_panel(candidate: &Value, show_layer_controls: bool, cx: &mut Context<
         .border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff)).p_2()
         .child(section_title("프로젝트 적층 후보"))
         .child(label("catalog-project-changes",format!("추가 {additions}층 · 제거 {removals}층 · 수정 {changed}층")));
+    if !review.ports.is_empty()
+    {
+        let updates = review.input.pointer("/specification/port_updates");
+        view = view.child(port_editor::port_list(&review.ports,updates,show_controls,cx));
+    }
     if let Some(layers) = candidate["candidate_layers"].as_array()
     {
         for (index,layer) in layers.iter().enumerate()
@@ -489,7 +575,7 @@ fn project_panel(candidate: &Value, show_layer_controls: bool, cx: &mut Context<
             let text = layer_text(layer);
             let row = div().flex().items_center().gap_3().child(div().id(("catalog-project-layer",index))
                 .accessibility_id(format!("catalog-project-layer-{index}")).role(Role::Label).aria_value(text.clone()).child(text))
-                .when(show_layer_controls, |row| row.child(div().id(("catalog-edit-layer",index))
+                .when(show_controls, |row| row.child(div().id(("catalog-edit-layer",index))
                     .accessibility_id(format!("catalog-edit-layer-{index}")).role(Role::Button).tab_index(30+index as isize)
                     .aria_label(format!("{} 층 설정",layer["name"].as_str().unwrap_or("층")))
                     .border_1().border_color(rgb(0x8298aa)).px_2().py_0p5().rounded(px(4.)).cursor_pointer()
@@ -541,7 +627,7 @@ fn layer_choices(layer: &LayerInput, cx: &mut Context<CatalogView>) -> gpui::Div
                 .px_2().py_0p5().rounded(px(4.)).border_1().border_color(rgb(0x8298aa))
                 .focus(|style| style.border_color(rgb(0x125ba3))).bg(rgb(if selected {0xdceaf8} else {0xf8fafc})).cursor_pointer()
                 .child(name).on_click(cx.listener(move |view, _, _, cx| {
-                    if let Some(layer) = &mut view.layer_input
+                    if let Some(ReviewEditor::Layer(layer)) = &mut view.editor
                     {
                         if material
                         {
