@@ -142,7 +142,7 @@ impl Project
     }
 
     /// @brief 소유 프로젝트의 연구 등록 목록을 최근 생성 순서로 반환한다.
-    pub(crate) fn study_list(&self) -> Value
+    pub fn study_list(&self) -> Value
     {
         let mut studies: Vec<_> = self.state.studies.values().collect();
         studies.sort_by_key(|study| std::cmp::Reverse((study.created_at,study.id)));
@@ -152,6 +152,17 @@ impl Project
 
     /// @brief 엔진을 실행하지 않고 봉인된 정의·원본·후보를 검증하여 상태를 반환한다.
     pub(crate) fn study_get(&self, id: Uuid, executable: Option<&Path>) -> Result<Value>
+    {
+        self.study_view(id, executable, false)
+    }
+
+    /// @brief 보고서에 게시된 당시 판정과 파일 참조를 그대로 반환한다.
+    pub fn saved_study_report(&self, id: Uuid) -> Result<Value>
+    {
+        self.study_view(id, None, true)
+    }
+
+    fn study_view(&self, id: Uuid, executable: Option<&Path>, saved_only: bool) -> Result<Value>
     {
         let study = self.state.studies.get(&id).ok_or(Error::Schema("현재 프로젝트의 연구를 찾을 수 없습니다."))?;
         self.verify_study_definition(study)?;
@@ -175,13 +186,24 @@ impl Project
             solver_digest(path).is_ok_and(|hash| study.runtime_identity["engine_sha256"] == hash)
                 && verify_transform(path,&study.runtime_identity).is_ok()
         });
-        let assessment = self.study_assessment(study)?;
-        let result = json!({"schema":VIEW,"study_id":id,"project_id":self.id(),"name":study.name,"state":study.state,
+        let assessment = if saved_only
+        {
+            self.read_study_assessment(study)?.unwrap_or(Value::Null)
+        }
+        else
+        {
+            self.study_assessment(study)?
+        };
+        let mut result = json!({"schema":VIEW,"study_id":id,"project_id":self.id(),"name":study.name,"state":study.state,
             "snapshot":study.snapshot,"specification":study.specification,"created_at":study.created_at,
             "source_revision_matches_current":study.snapshot["revision_id"] == json!(self.head()),
             "cases":rows,"current_job":current,"message":study.message.as_deref().unwrap_or("스냅샷과 모든 계획을 고정했습니다."),
             "assessment":assessment,"runtime_configured":executable.is_some(),"runtime_matches":matches,"power_unit":"W*s^2",
             "absolute_power_w":null,"physics_validated":false,"fabrication_validated":false,"measurement_validated":false});
+        if saved_only
+        {
+            result["assessment_artifact"] = json!(study.assessment);
+        }
         if canonical_bytes(&result)?.len() > 60 * 1024
         {
             return Err(Error::Resource("연구 표시 자료가 60 KiB를 초과했습니다."));

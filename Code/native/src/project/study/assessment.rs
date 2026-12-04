@@ -58,7 +58,7 @@ impl Project
 
     pub(super) fn study_assessment(&self, study: &Study) -> Result<Value>
     {
-        let Some(reference) = &study.assessment else
+        let Some(parsed) = self.read_study_assessment(study)? else
         {
             if study.state == StudyStatus::Completed
             {
@@ -66,15 +66,6 @@ impl Project
             }
             return Ok(Value::Null);
         };
-        let bytes = self.read_artifact_reference(reference,60 * 1024)?;
-        let parsed: Value = serde_json::from_slice(&bytes)?;
-        let result_ids: Vec<_> = study.cases.iter().map(|case| case.result_id).collect();
-        if canonical_bytes(&parsed)? != bytes || parsed["schema"] != ASSESSMENT || parsed["study_id"] != json!(study.id)
-            || parsed["snapshot"] != study.snapshot || parsed["definition"] != study.definition
-            || parsed["case_result_ids"] != json!(result_ids)
-        {
-            return Err(Error::Integrity("격자 판정이 원래 연구의 정의·스냅샷·실행과 다릅니다."));
-        }
         if study.specification["settings"]["radiation"].is_object()
         {
             if parsed["reference_radiation_budget"].is_null()
@@ -87,6 +78,25 @@ impl Project
             }
         }
         Ok(parsed)
+    }
+
+    /// @brief 게시된 판정의 해시와 당시 연구 정의 및 결과를 검사한다.
+    pub(super) fn read_study_assessment(&self, study: &Study) -> Result<Option<Value>>
+    {
+        let Some(reference) = &study.assessment else
+        {
+            return Ok(None);
+        };
+        let bytes = self.read_artifact_reference(reference,60 * 1024)?;
+        let parsed: Value = serde_json::from_slice(&bytes)?;
+        let result_ids: Vec<_> = study.cases.iter().map(|case| case.result_id).collect();
+        if canonical_bytes(&parsed)? != bytes || parsed["schema"] != ASSESSMENT || parsed["study_id"] != json!(study.id)
+            || parsed["snapshot"] != study.snapshot || parsed["definition"] != study.definition
+            || parsed["case_result_ids"] != json!(result_ids)
+        {
+            return Err(Error::Integrity("격자 판정이 원래 연구의 정의·스냅샷·실행과 다릅니다."));
+        }
+        Ok(Some(parsed))
     }
 
     fn build_study_assessment(&self, study: &Study) -> Result<Value>

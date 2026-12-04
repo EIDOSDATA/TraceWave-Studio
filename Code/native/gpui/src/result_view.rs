@@ -11,6 +11,7 @@ mod import;
 mod measurement;
 mod target_assessment;
 mod advanced;
+mod study;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
@@ -31,6 +32,7 @@ use import::ImportView;
 use measurement::MeasurementView;
 use target_assessment::TargetAssessmentView;
 use advanced::AdvancedView;
+use study::StudyView;
 
 const PAGE_SIZE: usize = 5;
 
@@ -53,6 +55,7 @@ enum Tab
     Pattern,
     Field,
     Compare,
+    Studies,
     Import,
     Measurement,
     Targets,
@@ -73,6 +76,7 @@ pub(crate) struct ResultView
     pattern: PatternView,
     field: FieldView,
     comparison: ComparisonView,
+    study: StudyView,
     export: ExportView,
     import: ImportView,
     measurement: MeasurementView,
@@ -105,6 +109,7 @@ impl ResultView
             pattern: PatternView::new(cx),
             field: FieldView::new(),
             comparison: ComparisonView::new(cx),
+            study: StudyView::new(cx),
             export: ExportView::default(),
             import: ImportView::new(cx),
             measurement: MeasurementView::new(cx),
@@ -210,6 +215,11 @@ impl ResultView
 
     fn load_view(&mut self, project: &Project)
     {
+        if self.tab == Tab::Studies
+        {
+            self.study.list(project);
+            return;
+        }
         if self.tab == Tab::Measurement
         {
             self.measurement.open(project, self.scope);
@@ -237,7 +247,7 @@ impl ResultView
                 self.field.open(project, &self.detail);
                 return;
             }
-            Tab::Compare | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced => return,
+            Tab::Compare | Tab::Studies | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced => return,
             _ => {}
         }
         if self.metrics.is_null()
@@ -263,7 +273,7 @@ impl ResultView
         }
         match self.tab
         {
-            Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced => {}
+            Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced => {}
             Tab::Polarization => self.radiation.read(project, &self.detail, self.frequency),
             Tab::Pattern => self.pattern.read(project, &self.detail, self.frequency),
         }
@@ -273,7 +283,9 @@ impl ResultView
     {
         div().w_full().flex().flex_col().gap_3()
             .child(div().flex().gap_4()
-                .child(div().flex_none().flex().flex_col().gap_3().child(self.sources(cx))
+                .child(div().flex_none().flex().flex_col().gap_3()
+                    .when(self.tab != Tab::Studies, |side| side.child(self.sources(cx)))
+                    .when(self.tab == Tab::Studies, |side| side.child(self.study.render_list(cx)))
                     .when(self.tab == Tab::Targets, |side| side.child(self.target_assessment.list(&self.detail,cx))))
                 .child(self.result(cx)))
             .when_some(self.error.as_ref(), |panel, error| panel.child(
@@ -383,6 +395,7 @@ impl ResultView
             Tab::Pattern => "방사 절단면",
             Tab::Field => "필드 단면",
             Tab::Compare => "결과와 후보 비교",
+            Tab::Studies => "수렴 연구 보고서",
             Tab::Import => "복소 자료 가져오기",
             Tab::Measurement => "시료와 교정 기록",
             Tab::Targets => "목표 평가",
@@ -395,6 +408,7 @@ impl ResultView
             ("results-tab-pattern", "방사 패턴", Tab::Pattern),
             ("results-tab-field", "필드", Tab::Field),
             ("results-tab-compare", "비교", Tab::Compare),
+            ("results-tab-studies", "수렴 연구", Tab::Studies),
             ("results-tab-import", "가져오기", Tab::Import),
             ("results-tab-measurement", "측정 기록", Tab::Measurement),
             ("results-tab-targets", "목표 평가", Tab::Targets),
@@ -404,6 +418,7 @@ impl ResultView
                 .children(tabs.into_iter().enumerate().map(|(index, (id, text, tab))| {
                 control(id, text, index as isize).aria_selected(tab == self.tab)
                     .when(tab == self.tab, |control| control.bg(rgb(0xe5eefc)))
+                    .when(tab == Tab::Studies, |control| control.track_focus(self.study.tab_focus()))
                     .on_click(action(cx, move |view, project| {
                         view.tab = tab;
                         view.load_view(project);
@@ -413,6 +428,10 @@ impl ResultView
         if self.tab == Tab::Compare
         {
             return panel.child(self.comparison.render(&self.detail, cx));
+        }
+        if self.tab == Tab::Studies
+        {
+            return panel.child(self.study.render_report(cx));
         }
         if self.tab == Tab::Import
         {
@@ -461,7 +480,8 @@ impl ResultView
         }
         if self.tab == Tab::Network
         {
-            return panel.child(self.export.render(&self.detail, cx)).child(self.network.render(&self.detail["descriptor"], cx));
+            return panel.children(self.study.return_to_report(&self.detail["source"], cx))
+                .child(self.export.render(&self.detail, cx)).child(self.network.render(&self.detail["descriptor"], cx));
         }
         if self.tab == Tab::Smith
         {
@@ -474,7 +494,7 @@ impl ResultView
                 Tab::Power => "전력과 효율 미기록",
                 Tab::Polarization => "방사 편파 미기록",
                 Tab::Pattern => "방사 패턴 미기록",
-                Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced => unreachable!(),
+                Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced => unreachable!(),
             };
             return panel.child(status("result-power-state", message.to_owned()))
                 .child(warnings(&self.metrics));
@@ -512,7 +532,7 @@ impl ResultView
             Tab::Power => {}
             Tab::Polarization => return panel.child(self.radiation.render(&self.detail, cx)),
             Tab::Pattern => return panel.child(self.pattern.render(cx)),
-            Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced => unreachable!(),
+            Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced => unreachable!(),
         }
         let rows = array(&self.metrics["table_rows"]).iter()
             .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();
