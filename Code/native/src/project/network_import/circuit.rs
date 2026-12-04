@@ -6,7 +6,6 @@ mod coupling;
 use super::*;
 
 const DEFINITION_SCHEMA: &str = "rfad.ideal-rlc/0.1";
-const LIBRARY_SCHEMA: &str = "rfad.network-library/0.1";
 
 pub(super) fn validate_parameters(input: &Value) -> Result<()>
 {
@@ -159,45 +158,6 @@ impl Project
     }
 }
 
-fn library(document: &Value) -> Candidate<Value>
-{
-    let original = &document["extensions"][NETWORK_LIBRARY];
-    if original.is_null()
-    {
-        return Ok(json!({"schema":LIBRARY_SCHEMA,"datasets":[],"circuits":[],"assessments":[]}));
-    }
-    if original["schema"] != LIBRARY_SCHEMA
-    {
-        return Err(Problem::new("E_VERSION", "지원하지 않는 네트워크 자료 버전입니다.", NETWORK_LIBRARY));
-    }
-    if ["datasets", "circuits", "assessments"].iter().any(|key| !original[*key].is_array())
-    {
-        return Err(Problem::new("E_HASH", "자료 목록의 원래 형식이 다릅니다.", NETWORK_LIBRARY));
-    }
-    Ok(original.clone())
-}
-
-fn add_record(model: &mut Value, collection: &'static str, entry: Value) -> Result<Candidate<()>>
-{
-    let grouped = ["datasets", "circuits", "assessments"];
-    if grouped.iter().flat_map(|key| model[*key].as_array().into_iter().flatten()).any(|row| row["id"] == entry["id"])
-    {
-        return Ok(Err(Problem::new("E_CONFLICT", "자료/회로/평가 식별자가 중복됩니다.", collection)));
-    }
-    let records = model[collection].as_array_mut().ok_or(Error::Integrity("자료 목록의 형식이 다릅니다."))?;
-    if records.len() >= 32
-    {
-        return Ok(Err(Problem::new("E_RESOURCE", "자료/회로/평가 목록은 종류별 최대 32개입니다.", collection)));
-    }
-    records.push(entry);
-    records.sort_unstable_by(|left,right| left["id"].as_str().cmp(&right["id"].as_str()));
-    if canonical_bytes(model)?.len() > 128 * 1024
-    {
-        return Ok(Err(Problem::new("E_RESOURCE", "복소 자료 목록의 저장 상한을 초과했습니다.", NETWORK_LIBRARY)));
-    }
-    Ok(Ok(()))
-}
-
 fn normalize_definition(original: &Value) -> Candidate<Value>
 {
     if !has_fields(original, &["schema", "name", "em_scope", "input_reference_plane", "load_reference_plane",
@@ -312,12 +272,6 @@ fn component(kind: &Value) -> Option<(&'static str, &'static [&'static str])>
     }
 }
 
-fn has_fields(value: &Value, expected: &[&str]) -> bool
-{
-    value.as_object().is_some_and(|fields| fields.len() == expected.len()
-        && expected.iter().all(|name| fields.contains_key(*name)))
-}
-
 fn text(value: &Value, field: &'static str, max: usize) -> Candidate<()>
 {
     if value.as_str().is_none_or(|text| text.trim().is_empty() || text.chars().count() > max || text.chars().any(|ch| ch < ' '))
@@ -339,18 +293,4 @@ fn text_list(value: &Value, field: &'static str) -> Candidate<()>
         }
     }
     Ok(())
-}
-
-fn problem_error(problem: Problem) -> Error
-{
-    match problem.code
-    {
-        "E_UNIT" => Error::Unit(problem.message),
-        "E_VERSION" => Error::Version(problem.message),
-        "E_HASH" => Error::Integrity(problem.message),
-        "E_CONFLICT" => Error::Conflict(problem.message),
-        "E_RESOURCE" => Error::Resource(problem.message),
-        "E_UNSUPPORTED" => Error::Unsupported(problem.message),
-        _ => Error::Schema(problem.message),
-    }
 }

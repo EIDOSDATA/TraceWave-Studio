@@ -35,22 +35,7 @@ impl Project
         match self.circuit_application(document, parameters, base)
         {
             Ok(candidate) => Ok(Ok(candidate)),
-            Err(error) =>
-            {
-                let (code, message) = match error
-                {
-                    Error::Schema(message) => ("E_SCHEMA", message),
-                    Error::Conflict(message) => ("E_CONFLICT", message),
-                    Error::Integrity(message) => ("E_HASH", message),
-                    Error::MissingArtifact(message) => ("E_MISSING_ARTIFACT", message),
-                    Error::Version(message) => ("E_VERSION", message),
-                    Error::Resource(message) => ("E_RESOURCE", message),
-                    Error::Unit(message) => ("E_UNIT", message),
-                    Error::Unsupported(message) => ("E_UNSUPPORTED", message),
-                    error => return Err(error),
-                };
-                Ok(Err(Problem::new(code, message, "circuit")))
-            }
+            Err(error) => Ok(Err(Problem::from_error(error, "circuit")?)),
         }
     }
 
@@ -64,19 +49,7 @@ impl Project
         let definition = &circuit["definition"];
         validate_definition(definition).map_err(problem_error)?;
         let path = self.api_path()?;
-        let prefix = format!("{path}/");
-        for field in ["dataset", "normalized_hdf5", "raw", "diagnostics"]
-        {
-            if !input[field].is_null() && input[field]["uri"].as_str().is_none_or(|uri| !uri.starts_with(&prefix))
-            {
-                return Err(Error::Integrity("결합할 부하 원문이 현재 프로젝트에 속하지 않습니다."));
-            }
-        }
-        let source = self.assessment_input_artifact(&input["dataset"], 4 * 1024 * 1024)?;
-        if is_native_projection(input)
-        {
-            self.verify_native_solver_projection(input, &source)?;
-        }
+        let source = self.read_network_source(input)?;
         let calculation = json!({"name":"tracewave-native-ideal-rlc","version":env!("CARGO_PKG_VERSION"),
             "runtime_checked":true,"available":true,"condition_limit":CONDITION_LIMIT,"residual_limit":RESIDUAL_LIMIT});
         let Coupled {mut dataset, converted_load, diagnostics} = couple(&source, definition, &calculation)?;
@@ -214,11 +187,7 @@ fn derived(source: &Value, rows: &[(Option<Complex>, Value)], options: Value, en
     result["valid_mask"] = json!(rows.iter().map(|(value, _)| [[value.is_some()]]).collect::<Vec<_>>());
     result["sample_status"] = json!(rows.iter().map(|(_, diagnostic)| [[&diagnostic["status"]]]).collect::<Vec<_>>());
     result["sample_origin"] = json!(vec!["derived"; rows.len()]);
-    let provenance = result["provenance"].as_object_mut().ok_or(Error::Integrity("복소 자료의 원래 출처가 없습니다."))?;
-    let operations = provenance.entry("network_operations").or_insert_with(|| json!([])).as_array_mut()
-        .filter(|entries| entries.len() < 32).ok_or(Error::Resource("파생 연산의 출처 상한을 초과했습니다."))?;
-    operations.push(json!({"input_hash":canonical_hash(source)?,"options":options,"engine":engine,
-        "source_sample_origin":source["sample_origin"]}));
+    append_network_operation(&mut result, source, &options, engine)?;
     Ok(result)
 }
 

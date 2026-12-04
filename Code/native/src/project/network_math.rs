@@ -3,6 +3,8 @@
 use crate::{Error, Result};
 use serde_json::Value;
 
+pub(super) mod matrix;
+
 pub(super) type Complex = [f64; 2];
 pub(super) const ONE: Complex = [1.0, 0.0];
 pub(super) const CONDITION_LIMIT: f64 = 1e9;

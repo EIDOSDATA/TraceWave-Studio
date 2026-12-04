@@ -8,6 +8,7 @@ mod hdf5_links;
 mod assessment;
 mod solver_projection;
 mod circuit;
+mod transform;
 
 use super::*;
 use crate::project::network_page::NetworkPage;
@@ -16,6 +17,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 pub(crate) const MAX_IMPORT_BYTES: usize = 512 * 1024;
 pub(crate) const IMPORT_PROFILE: &str = "rfad.network-workspace/0.1";
 pub(crate) const NETWORK_LIBRARY: &str = "rfad.network-library";
+const LIBRARY_SCHEMA: &str = "rfad.network-library/0.1";
 const ARTIFACT_LIMIT: usize = 8 * 1024 * 1024;
 const DECLARABLE: &[&str] = &["port_ids","port_names","reference_planes","port_modes","current_orientation",
     "wave_definition","phasor_convention","conditions","source_refs"];
@@ -44,6 +46,23 @@ type Candidate<T> = std::result::Result<T, Problem>;
 
 impl Problem
 {
+    fn from_error(error: Error, field: &'static str) -> Result<Self>
+    {
+        let (code, message) = match error
+        {
+            Error::Schema(message) => ("E_SCHEMA", message),
+            Error::Conflict(message) => ("E_CONFLICT", message),
+            Error::Integrity(message) => ("E_HASH", message),
+            Error::MissingArtifact(message) => ("E_MISSING_ARTIFACT", message),
+            Error::Version(message) => ("E_VERSION", message),
+            Error::Resource(message) => ("E_RESOURCE", message),
+            Error::Unit(message) => ("E_UNIT", message),
+            Error::Unsupported(message) => ("E_UNSUPPORTED", message),
+            error => return Err(error),
+        };
+        Ok(Self::new(code,message,field))
+    }
+
     fn new(code: &'static str, message: &'static str, field: &'static str) -> Self
     {
         Self {code, message, field, line:None}
@@ -377,6 +396,7 @@ impl Project
             Some("solver") => solver_projection::validate_parameters(&input["parameters"])?,
             Some("circuit_save") => circuit::validate_parameters(&input["parameters"])?,
             Some("circuit_apply") => circuit::validate_apply_parameters(&input["parameters"])?,
+            Some("transform") => transform::validate_parameters(&input["parameters"])?,
             _ => return Err(Error::Unsupported("지원하지 않는 네트워크 작업입니다.")),
         }
         let revision: Uuid = serde_json::from_value(input["expected_revision"].clone())?;
@@ -500,6 +520,25 @@ impl Project
         })
     }
 
+    /// @brief 선택 자료의 원문이 이 프로젝트에 속하는지 확인하고 정규 복소 자료를 읽는다.
+    fn read_network_source(&self, input: &Value) -> Result<Value>
+    {
+        let prefix = format!("{}/", self.api_path()?);
+        for field in ["dataset", "normalized_hdf5", "raw", "diagnostics"]
+        {
+            if !input[field].is_null() && input[field]["uri"].as_str().is_none_or(|uri| !uri.starts_with(&prefix))
+            {
+                return Err(Error::Integrity("선택한 복소 자료의 원문이 현재 프로젝트에 속하지 않습니다."));
+            }
+        }
+        let source = self.assessment_input_artifact(&input["dataset"], 4 * 1024 * 1024)?;
+        if is_native_projection(input)
+        {
+            self.verify_native_solver_projection(input, &source)?;
+        }
+        Ok(source)
+    }
+
     fn prepare_network_edit(&self, mut document: Value, input: &Value, base: &Value) -> Result<Candidate<PreparedNetwork>>
     {
         let input_hash = canonical_hash(&document)?;
@@ -511,6 +550,7 @@ impl Project
             Some("solver") => self.prepare_solver_projection(&document,parameters,&input_hash)?,
             Some("circuit_save") => self.prepare_circuit_definition(&document,parameters,&input_hash)?,
             Some("circuit_apply") => self.prepare_circuit_application(&document,parameters,&input_hash)?,
+            Some("transform") => self.prepare_network_transform(&document,parameters,&input_hash)?,
             _ => self.network_import_candidate(&document,parameters,&input_hash)?,
         };
         let NetworkCandidate {library,output,files} = match candidate
@@ -698,6 +738,76 @@ fn network_data(input: &Value, document: &Value, id: Uuid) -> Candidate<(Value,V
     dataset["provenance"] = json!({"original":original,"parser":parser,"source_file_name":filename,
         "source_sha256":sha256(&raw),"original_conditions":original_conditions,"explicit_declarations":input["declarations"]});
     Ok((dataset,raw))
+}
+
+fn library(document: &Value) -> Candidate<Value>
+{
+    let original = &document["extensions"][NETWORK_LIBRARY];
+    if original.is_null()
+    {
+        return Ok(json!({"schema":LIBRARY_SCHEMA,"datasets":[],"circuits":[],"assessments":[]}));
+    }
+    if original["schema"] != LIBRARY_SCHEMA
+    {
+        return Err(Problem::new("E_VERSION", "지원하지 않는 네트워크 자료 버전입니다.", NETWORK_LIBRARY));
+    }
+    if ["datasets", "circuits", "assessments"].iter().any(|key| !original[*key].is_array())
+    {
+        return Err(Problem::new("E_HASH", "자료 목록의 원래 형식이 다릅니다.", NETWORK_LIBRARY));
+    }
+    Ok(original.clone())
+}
+
+fn add_record(model: &mut Value, collection: &'static str, entry: Value) -> Result<Candidate<()>>
+{
+    let grouped = ["datasets", "circuits", "assessments"];
+    if grouped.iter().flat_map(|key| model[*key].as_array().into_iter().flatten()).any(|row| row["id"] == entry["id"])
+    {
+        return Ok(Err(Problem::new("E_CONFLICT", "자료/회로/평가 식별자가 중복됩니다.", collection)));
+    }
+    let records = model[collection].as_array_mut().ok_or(Error::Integrity("자료 목록의 형식이 다릅니다."))?;
+    if records.len() >= 32
+    {
+        return Ok(Err(Problem::new("E_RESOURCE", "자료/회로/평가 목록은 종류별 최대 32개입니다.", collection)));
+    }
+    records.push(entry);
+    records.sort_unstable_by(|left,right| left["id"].as_str().cmp(&right["id"].as_str()));
+    if canonical_bytes(model)?.len() > 128 * 1024
+    {
+        return Ok(Err(Problem::new("E_RESOURCE", "복소 자료 목록의 저장 상한을 초과했습니다.", NETWORK_LIBRARY)));
+    }
+    Ok(Ok(()))
+}
+
+fn has_fields(value: &Value, expected: &[&str]) -> bool
+{
+    value.as_object().is_some_and(|fields| fields.len() == expected.len()
+        && expected.iter().all(|name| fields.contains_key(*name)))
+}
+
+fn problem_error(problem: Problem) -> Error
+{
+    match problem.code
+    {
+        "E_UNIT" => Error::Unit(problem.message),
+        "E_VERSION" => Error::Version(problem.message),
+        "E_HASH" => Error::Integrity(problem.message),
+        "E_CONFLICT" => Error::Conflict(problem.message),
+        "E_RESOURCE" => Error::Resource(problem.message),
+        "E_UNSUPPORTED" => Error::Unsupported(problem.message),
+        _ => Error::Schema(problem.message),
+    }
+}
+
+/// @brief 원래 표본의 출처와 입력 해시를 별도 파생 자료의 이력에 추가한다.
+fn append_network_operation(result: &mut Value, source: &Value, options: &Value, engine: &Value) -> Result<()>
+{
+    let provenance = result["provenance"].as_object_mut().ok_or(Error::Integrity("복소 자료의 원래 출처가 없습니다."))?;
+    let operations = provenance.entry("network_operations").or_insert_with(|| json!([])).as_array_mut()
+        .filter(|entries| entries.len() < 32).ok_or(Error::Resource("파생 연산의 출처 상한을 초과했습니다."))?;
+    operations.push(json!({"input_hash":canonical_hash(source)?,"options":options,"engine":engine,
+        "source_sample_origin":source["sample_origin"]}));
+    Ok(())
 }
 
 fn checked_name<'a>(value: &'a Value, field: &'static str) -> Candidate<&'a str>

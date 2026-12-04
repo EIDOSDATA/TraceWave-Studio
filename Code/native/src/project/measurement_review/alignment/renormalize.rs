@@ -1,34 +1,9 @@
 //! @brief 명시 양의 실수 Z0를 사용하는 복소 S→Z→S 재정규화다.
 
-use crate::project::network_math::{CONDITION_LIMIT, MINIMUM_SINGULAR, RESIDUAL_LIMIT, Complex,
-    add, divide, divide_real, magnitude, multiply_real, product, real_references, require_basis, subtract};
-use crate::project::network_page::singular_max;
+use crate::project::network_math::{CONDITION_LIMIT, RESIDUAL_LIMIT, real_references, require_basis};
+use crate::project::network_math::matrix::{Diagnostic, Kind, Matrix, convert};
 use crate::{Error, Result};
 use serde_json::{Value, json};
-
-type Matrix = Vec<Vec<Complex>>;
-
-struct Diagnostic
-{
-    status: &'static str,
-    condition: Option<f64>,
-    residual: Option<f64>,
-}
-
-struct Inverse
-{
-    matrix: Matrix,
-    scale: f64,
-    condition: f64,
-}
-
-impl Diagnostic
-{
-    fn detail(&self) -> Value
-    {
-        json!({"status":self.status,"condition_number":self.condition,"relative_residual":self.residual})
-    }
-}
 
 pub(super) fn run(dataset: &mut Value, references: &Value, input_hash: &str, operation_index: usize)
     -> Result<(Value, Vec<Value>)>
@@ -49,7 +24,7 @@ pub(super) fn run(dataset: &mut Value, references: &Value, input_hash: &str, ope
             .any(|value| value != true);
         let (result, mut diagnostic) = if missing
         {
-            (None,Diagnostic {status:"missing",condition:None,residual:None}.detail())
+            (None,Diagnostic::missing().detail())
         }
         else
         {
@@ -88,168 +63,13 @@ pub(super) fn run(dataset: &mut Value, references: &Value, input_hash: &str, ope
 
 fn renormalize(scattering: &Matrix, old: &[f64], new: &[f64]) -> (Option<Matrix>, Value)
 {
-    let (impedance, first) = to_impedance(scattering, old);
+    let (impedance, first) = convert(scattering, Kind::Scattering, Kind::Impedance, old);
     let Some(impedance) = impedance else
     {
         return (None,first.detail());
     };
-    let (result, second) = to_scattering(&impedance, new);
+    let (result, second) = convert(&impedance, Kind::Impedance, Kind::Scattering, new);
     let mut diagnostic = second.detail();
     diagnostic["first_conversion"] = first.detail();
     (result,diagnostic)
-}
-
-fn to_impedance(scattering: &Matrix, reference: &[f64]) -> (Option<Matrix>, Diagnostic)
-{
-    let size = scattering.len();
-    let denominator = matrix(size, |i,j| subtract(identity(i,j),scattering[i][j]));
-    let numerator = matrix(size, |i,j| add(identity(i,j),scattering[i][j]));
-    let inverse = match checked_inverse(&denominator)
-    {
-        Ok(inverse) => inverse,
-        Err(diagnostic) => return (None,diagnostic),
-    };
-    let normalized = multiply(&inverse.matrix, &matrix(size, |i,j| divide_real(numerator[i][j],inverse.scale)));
-    let roots = reference.iter().map(|value| value.sqrt()).collect::<Vec<_>>();
-    let impedance = matrix(size, |i,j| multiply_real(multiply_real(normalized[i][j],roots[i]),roots[j]));
-    check_residual(impedance, inverse.condition, scattering, reference, true)
-}
-
-fn to_scattering(impedance: &Matrix, reference: &[f64]) -> (Option<Matrix>, Diagnostic)
-{
-    let size = impedance.len();
-    let diagonal = |i,j| [if i == j {reference[i]} else {0.0},0.0];
-    let denominator = matrix(size, |i,j| add(impedance[i][j],diagonal(i,j)));
-    let numerator = matrix(size, |i,j| subtract(impedance[i][j],diagonal(i,j)));
-    let inverse = match checked_inverse(&denominator)
-    {
-        Ok(inverse) => inverse,
-        Err(diagnostic) => return (None,diagnostic),
-    };
-    let unweighted = multiply(&matrix(size, |i,j| divide_real(numerator[i][j],inverse.scale)), &inverse.matrix);
-    let roots = reference.iter().map(|value| value.sqrt()).collect::<Vec<_>>();
-    let result = matrix(size, |i,j| multiply_real(divide_real(unweighted[i][j],roots[i]),roots[j]));
-    check_residual(result, inverse.condition, impedance, reference, false)
-}
-
-fn check_residual(result: Matrix, condition: f64, prior: &Matrix, reference: &[f64], result_is_impedance: bool)
-    -> (Option<Matrix>, Diagnostic)
-{
-    let (impedance, scattering) = if result_is_impedance {(&result,prior)} else {(prior,&result)};
-    let size = result.len();
-    let roots = reference.iter().map(|value| value.sqrt()).collect::<Vec<_>>();
-    let normalized = matrix(size, |i,j| divide_real(divide_real(impedance[i][j],roots[i]),roots[j]));
-    let left = multiply(&matrix(size, |i,j| subtract(identity(i,j),scattering[i][j])), &normalized);
-    let right = matrix(size, |i,j| add(identity(i,j),scattering[i][j]));
-    let difference = matrix(size, |i,j| subtract(left[i][j],right[i][j]));
-    let error = matrix_norm(&difference) / matrix_norm(&right).max(1e-300);
-    if !finite_matrix(&result) || !error.is_finite()
-    {
-        return (None,Diagnostic {status:"nonfinite",condition:Some(condition),residual:None});
-    }
-    if error > RESIDUAL_LIMIT
-    {
-        return (None,Diagnostic {status:"ill_conditioned",condition:Some(condition),residual:Some(error)});
-    }
-    (Some(result),Diagnostic {status:"valid",condition:Some(condition),residual:Some(error)})
-}
-
-fn checked_inverse(matrix_value: &Matrix) -> std::result::Result<Inverse, Diagnostic>
-{
-    let problem = |status,condition| Diagnostic {status,condition,residual:None};
-    if !finite_matrix(matrix_value)
-    {
-        return Err(problem("nonfinite",None));
-    }
-    let scale = component_max(matrix_value);
-    if scale == 0.0
-    {
-        return Err(problem("singular",None));
-    }
-    let size = matrix_value.len();
-    let normalized = matrix(size, |i,j| divide_real(matrix_value[i][j],scale));
-    let inverse = invert(&normalized).map_err(|status| problem(status,None))?;
-    let inverse_scale = component_max(&inverse);
-    let inverse_unit = matrix(size, |i,j| divide_real(inverse[i][j],inverse_scale));
-    let inverse_sigma = singular_max(&inverse_unit) * inverse_scale;
-    let largest = singular_max(&normalized);
-    let condition = largest * inverse_sigma;
-    let smallest = scale / inverse_sigma;
-    if !condition.is_finite() || condition >= CONDITION_LIMIT || smallest <= MINIMUM_SINGULAR
-    {
-        return Err(problem("ill_conditioned",condition.is_finite().then_some(condition)));
-    }
-    Ok(Inverse {matrix:inverse,scale,condition})
-}
-
-fn invert(normalized: &Matrix) -> std::result::Result<Matrix, &'static str>
-{
-    let size = normalized.len();
-    let mut work = normalized.iter().enumerate().map(|(i,row)| {
-        let mut row = row.clone();
-        row.extend((0..size).map(|j| identity(i,j)));
-        row
-    }).collect::<Matrix>();
-    for column in 0..size
-    {
-        let pivot = (column..size).max_by(|&a,&b| magnitude(work[a][column]).total_cmp(&magnitude(work[b][column])))
-            .ok_or("singular")?;
-        let denominator = work[pivot][column];
-        if magnitude(denominator) == 0.0
-        {
-            return Err("singular");
-        }
-        work.swap(column,pivot);
-        for value in &mut work[column][column..]
-        {
-            *value = divide(*value,denominator);
-        }
-        let pivot_row = work[column].clone();
-        for (index,row) in work.iter_mut().enumerate()
-        {
-            if index != column
-            {
-                let factor = row[column];
-                for (value,known) in row[column..].iter_mut().zip(&pivot_row[column..])
-                {
-                    *value = subtract(*value, product(factor,*known));
-                }
-            }
-        }
-        if !finite_matrix(&work)
-        {
-            return Err("ill_conditioned");
-        }
-    }
-    Ok(work.into_iter().map(|row| row[size..].to_vec()).collect())
-}
-
-fn matrix(size: usize, value: impl Fn(usize,usize) -> Complex) -> Matrix
-{
-    (0..size).map(|i| (0..size).map(|j| value(i,j)).collect()).collect()
-}
-
-fn multiply(left: &Matrix, right: &Matrix) -> Matrix
-{
-    matrix(left.len(), |i,j| (0..left.len()).fold([0.0;2], |sum,k| add(sum,product(left[i][k],right[k][j]))))
-}
-
-fn component_max(value: &Matrix) -> f64
-{
-    value.iter().flatten().flatten().map(|value| value.abs()).fold(0.0,f64::max)
-}
-
-fn finite_matrix(value: &Matrix) -> bool
-{
-    value.iter().flatten().flatten().all(|value| value.is_finite())
-}
-
-fn matrix_norm(value: &Matrix) -> f64
-{
-    value.iter().flatten().flatten().copied().fold(0.0,f64::hypot)
-}
-
-fn identity(i: usize, j: usize) -> Complex
-{
-    [if i == j {1.0} else {0.0},0.0]
 }
