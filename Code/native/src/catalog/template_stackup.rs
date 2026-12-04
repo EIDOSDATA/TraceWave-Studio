@@ -4,6 +4,8 @@ use super::*;
 use super::stackup::{DRAFT, issue};
 use super::template_rows::TemplateRow;
 
+mod jlc;
+
 struct NativeDraft
 {
     layers: Vec<Value>,
@@ -17,13 +19,13 @@ impl SelectionReader
     pub(super) fn native_draft(&mut self, id: &str) -> Result<Value>
     {
         let (template, components) = self.template(id)?;
-        if template.publisher == "JLCPCB" && matches!(template.kind.as_str(), "jlc_named_template" | "jlc_user_defined_template")
-        {
-            return Err(Error::Unsupported("이 JLCPCB 템플릿에는 복합 코어와 동박 근거 변환이 필요합니다."));
-        }
         let source = self.capture_source(&template.source_id)?;
         let mut draft = NativeDraft {layers:Vec::new(),issues:Vec::new(),evidence:vec![source],nominal:None};
-        if template.publisher == "PCBWay" && template.kind == "pcbway_published_template"
+        if template.publisher == "JLCPCB" && matches!(template.kind.as_str(), "jlc_named_template" | "jlc_user_defined_template")
+        {
+            jlc::convert(self, &template, &components, &mut draft)?;
+        }
+        else if template.publisher == "PCBWay" && template.kind == "pcbway_published_template"
         {
             convert_pcbway(self, &template, &components, &mut draft)?;
         }
