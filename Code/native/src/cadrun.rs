@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+mod reception;
+pub(crate) use reception::{StepSource, validate_report as validate_step_report};
+
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
 const CAD_PACKAGE_LIMIT: u64 = 128 * 1024 * 1024;
 const ASSEMBLY_LIMIT: u64 = 128 * 1024 * 1024;
@@ -55,6 +58,7 @@ pub(crate) struct CadTask
     worker_input: Value,
     maps: Value,
     input_hash: String,
+    verification: Option<Value>,
     cancellation: Option<Instant>,
 }
 
@@ -62,6 +66,17 @@ impl CadTask
 {
     pub fn launch(root: &Path, executable: &Path, snapshot: Value, source: Value, run: Uuid, expected_worker: Option<&str>)
         -> Result<Self>
+    {
+        Self::launch_inner(root,executable,snapshot,source,run,expected_worker,None)
+    }
+
+    pub fn verify(root: &Path, executable: &Path, step: StepSource, run: Uuid, expected_worker: &str) -> Result<Self>
+    {
+        Self::launch_inner(root,executable,step.snapshot,step.document,run,Some(expected_worker),Some((step.binding,step.files)))
+    }
+
+    fn launch_inner(root: &Path, executable: &Path, snapshot: Value, source: Value, run: Uuid, expected_worker: Option<&str>,
+        verification: Option<(Value, [Vec<u8>; 2])>) -> Result<Self>
     {
         let executable = executable.canonicalize()?;
         let worker_hash = cad_worker_digest(&executable)?;
@@ -81,8 +96,19 @@ impl CadTask
         let output = stage.path().join("output");
         fs::write(&input, &raw)?;
         fs::create_dir(&output)?;
-        let process = CadProcess::start(&executable, &[], &input, &output, stage.path())?;
-        Ok(Self {stage, process, executable, worker_hash, snapshot, source, run, worker_input, maps, input_hash, cancellation:None})
+        let (verification, args) = if let Some((binding,[step,brep])) = verification
+        {
+            fs::write(stage.path().join("model.step"),step)?;
+            fs::write(stage.path().join("model.brep"),brep)?;
+            (Some(binding),&["verify"][..])
+        }
+        else
+        {
+            (None,&[][..])
+        };
+        let process = CadProcess::start(&executable, args, &input, &output, stage.path())?;
+        Ok(Self {stage, process, executable, worker_hash, snapshot, source, run, worker_input, maps, input_hash,
+            verification, cancellation:None})
     }
 
     pub fn pid(&self) -> u32
@@ -139,11 +165,15 @@ impl CadTask
 
     pub fn publish(self, root: &Path, project_path: &str, purpose: CadPurpose) -> Result<PathBuf>
     {
-        let Self { stage, executable, worker_hash, snapshot, source, run, worker_input, mut maps, input_hash, .. } = self;
-        if worker_hash != cad_worker_digest(&executable)?
+        if self.worker_hash != cad_worker_digest(&self.executable)?
         {
             return Err(Error::Integrity("실행 중 CAD 작업자 파일이 바뀌었습니다."));
         }
+        if let Some(binding) = &self.verification
+        {
+            return self.publish_verification(root,project_path,binding);
+        }
+        let Self { stage, worker_hash, snapshot, source, run, worker_input, mut maps, input_hash, .. } = self;
         let output = stage.path().join("output");
         let mesh_bytes = read_limited(&output.join("mesh.json"), 16 * 1024 * 1024)?;
         let vias: Vec<_> = worker_input["shapes"].as_array().into_iter().flatten()

@@ -5,9 +5,11 @@
 
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRep_Builder.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
@@ -43,6 +45,7 @@
 #include <gp_Circ.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
+#include <gp_Pln.hxx>
 #include <gp_Vec.hxx>
 #include <nlohmann/json.hpp>
 #include "assembly.h"
@@ -567,6 +570,7 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
 struct Measure
 {
     std::array<double, 6> bounds;
+    gp_Pnt center;
     double volume;
     std::size_t solids;
 };
@@ -580,6 +584,7 @@ Measure measure(const TopoDS_Shape& shape)
     GProp_GProps mass;
     BRepGProp::VolumeProperties(shape, mass);
     result.volume = std::abs(mass.Mass());
+    result.center = mass.CentreOfMass();
     for (TopExp_Explorer explorer(shape, TopAbs_SOLID); explorer.More(); explorer.Next())
     {
         ++result.solids;
@@ -598,17 +603,92 @@ std::string label_name(const TDF_Label& label)
     return buffer.data();
 }
 
-Json export_and_read_step(const std::vector<Body>& bodies, const std::vector<ViaContact>& connections, const fs::path& output)
+/**
+ * @brief 봉인 원본과 재수신 몸체의 경계, 솔리드 수 및 부피를 비교한다.
+ */
+std::array<double, 2> compare_measure(const Measure& source, const Measure& target)
+{
+    double error = 0.;
+    for (std::size_t index = 0; index < source.bounds.size(); ++index)
+    {
+        error = std::max(error, std::abs(source.bounds[index] - target.bounds[index]));
+    }
+    const double deviation = std::abs(source.volume - target.volume);
+    require(source.solids > 0 && source.solids == target.solids && error <= Tolerance
+            && deviation <= std::max(Tolerance * Tolerance * Tolerance, source.volume * 1e-7),
+        "재수신 형상의 치수, 고체 수 또는 부피가 허용오차를 벗어났습니다.");
+    return {error, deviation};
+}
+
+struct Section
+{
+    double area;
+    std::size_t caps;
+    std::size_t holes;
+};
+
+/**
+ * @brief 일정 두께 고체의 상부 평면에서 단면 면적과 관통 경계를 읽는다.
+ */
+Section section(const TopoDS_Shape& shape)
+{
+    Section result{};
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next())
+    {
+        const auto face = TopoDS::Face(faces.Current());
+        const BRepAdaptor_Surface surface(face);
+        if (surface.GetType() != GeomAbs_Plane)
+        {
+            continue;
+        }
+        const double z = surface.Plane().Axis().Direction().Z();
+        const double normal = face.Orientation() == TopAbs_REVERSED ? -z : z;
+        if (normal <= 0.999999)
+        {
+            continue;
+        }
+        GProp_GProps area;
+        BRepGProp::SurfaceProperties(face, area);
+        ++result.caps;
+        result.area += area.Mass();
+        std::size_t wires = 0;
+        for (TopExp_Explorer loops(face, TopAbs_WIRE); loops.More(); loops.Next())
+        {
+            ++wires;
+        }
+        require(wires > 0, "상부 단면의 외곽 경계가 필요합니다.");
+        result.holes += wires - 1;
+    }
+    require(result.caps > 0 && std::isfinite(result.area) && result.area > 0., "상부 평면 단면을 측정할 수 없습니다.");
+    return result;
+}
+
+Json compare_section(const TopoDS_Shape& before, const TopoDS_Shape& after, const Measure& source, const Measure& target)
+{
+    const auto left = section(before);
+    const auto right = section(after);
+    const double area_error = std::abs(left.area - right.area);
+    const double area_tolerance = std::max(Tolerance * Tolerance, left.area * 1e-7);
+    const double center_error = std::max({std::abs(source.center.X() - target.center.X()),
+        std::abs(source.center.Y() - target.center.Y()), std::abs(source.center.Z() - target.center.Z())});
+    const double thickness_error = std::abs((source.bounds[5] - source.bounds[2]) - (target.bounds[5] - target.bounds[2]));
+    require(left.caps == right.caps && left.holes == right.holes, "STEP 재수신의 단면 경계 또는 관통 구멍 수가 다릅니다.");
+    require(area_error <= area_tolerance && center_error <= Tolerance && thickness_error <= Tolerance,
+        "STEP 재수신의 단면적, 중심 또는 두께가 허용오차를 벗어났습니다.");
+    return {{"section_loop_count", right.caps + right.holes}, {"through_hole_count", right.holes},
+        {"section_area_error_mm2", area_error}, {"section_area_tolerance_mm2", area_tolerance},
+        {"center_error_mm", center_error}, {"thickness_error_mm", thickness_error}};
+}
+
+void export_step(const std::vector<Body>& bodies, const fs::path& path)
 {
     auto application = XCAFApp_Application::GetApplication();
     Handle(TDocStd_Document) document;
     application->NewDocument("MDTV-XCAF", document);
     auto shapes = XCAFDoc_DocumentTool::ShapeTool(document->Main());
-    std::map<std::string, Measure> expected;
     for (const auto& body : bodies)
     {
         require(!body.shape.IsNull() && BRepCheck_Analyzer(body.shape).IsValid(), "OCCT가 유효하지 않은 B-rep를 생성했습니다.");
-        expected.emplace(body.id, measure(body.shape));
         const auto label = shapes->AddShape(body.shape, false);
         TDataStd_Name::Set(label, TCollection_ExtendedString(body.id.c_str(), true));
     }
@@ -618,13 +698,26 @@ Json export_and_read_step(const std::vector<Body>& bodies, const std::vector<Via
     STEPCAFControl_Writer writer;
     writer.SetNameMode(true);
     require(writer.Transfer(document, STEPControl_AsIs), "AP242 STEP 전달이 실패했습니다.");
-    const auto path = output / "model.step";
     std::ofstream file(path, std::ios::binary);
     require(file.good() && writer.WriteStream(file) == IFSelect_RetDone, "STEP 저장이 실패했습니다.");
     file.close();
     require(file.good(), "STEP 파일 닫기가 실패했습니다.");
+}
 
+/**
+ * @brief STEP 파일을 읽고 원본 몸체 ID와 관통 비아의 패드 접촉을 대조한다.
+ */
+Json read_step(const std::vector<Body>& bodies, const std::vector<ViaContact>& connections, const fs::path& path,
+    bool check_section = false)
+{
+    std::map<std::string, const TopoDS_Shape*> expected;
+    for (const auto& body : bodies)
+    {
+        expected.emplace(body.id, &body.shape);
+    }
     std::ifstream stream(path, std::ios::binary);
+    require(stream.good(), "재수신할 STEP 파일을 열 수 없습니다.");
+    auto application = XCAFApp_Application::GetApplication();
     STEPCAFControl_Reader reader;
     reader.SetNameMode(true);
     require(reader.ReadStream("TraceWave STEP", stream) == IFSelect_RetDone, "STEP 재수신이 실패했습니다.");
@@ -641,21 +734,20 @@ Json export_and_read_step(const std::vector<Body>& bodies, const std::vector<Via
         const auto label = labels.Value(i);
         const auto name = label_name(label);
         require(expected.contains(name), "STEP 재수신 몸체 ID가 다릅니다.");
-        const auto source = expected.extract(name).mapped();
+        const auto& expected_shape = *expected.extract(name).mapped();
+        const auto source = measure(expected_shape);
         const auto restored_body = XCAFDoc_ShapeTool::GetShape(label);
+        require(!restored_body.IsNull() && BRepCheck_Analyzer(restored_body).IsValid(), "STEP으로 읽은 B-rep 위상이 유효하지 않습니다.");
         restored_shapes.emplace(name, restored_body);
         const auto target = measure(restored_body);
-        double error = 0.;
-        for (std::size_t index = 0; index < source.bounds.size(); ++index)
+        const auto [error, deviation] = compare_measure(source, target);
+        Json measured{{"id", name}, {"solid_count", target.solids}, {"volume_mm3", target.volume},
+            {"max_bounds_error_mm", error}, {"volume_error_mm3", deviation}};
+        if (check_section)
         {
-            error = std::max(error, std::abs(source.bounds[index] - target.bounds[index]));
+            measured.update(compare_section(expected_shape, restored_body, source, target));
         }
-        const double deviation = std::abs(source.volume - target.volume);
-        require(source.solids > 0 && source.solids == target.solids && error <= Tolerance
-                && deviation <= std::max(Tolerance * Tolerance * Tolerance, source.volume * 1e-7),
-            "STEP의 치수 또는 부피가 허용오차를 벗어났습니다.");
-        verified.push_back({{"id", name}, {"solid_count", target.solids}, {"volume_mm3", target.volume},
-            {"max_bounds_error_mm", error}, {"volume_error_mm3", deviation}});
+        verified.push_back(std::move(measured));
     }
     Json contacts = Json::array();
     for (const auto& contact : connections)
@@ -717,21 +809,31 @@ void write_json(const fs::path& path, const Json& value)
     require(file.good(), "CAD 출력 파일을 닫을 수 없습니다.");
 }
 
-int execute(const fs::path& source, const fs::path& output)
+Json read_input(const fs::path& source, const fs::path& output)
 {
     require(fs::file_size(source) <= 2 * 1024 * 1024, "작업자 요청이 2 MiB를 초과했습니다.");
     require(fs::is_directory(output) && fs::is_empty(output), "빈 CAD 작업 출력 폴더가 필요합니다.");
     std::ifstream file(source, std::ios::binary);
     require(file.good(), "CAD 요청을 열 수 없습니다.");
     const auto input = Json::parse(file);
-    const auto run = identity(input.at("run_id"));
     const auto& snapshot = input.at("snapshot");
     require(snapshot.at("project_id") == input.at("project_id")
         && snapshot.at("revision_id") == input.at("revision_id")
         && snapshot.at("content_hash") == input.at("source_hash"), "CAD 요청의 스냅샷 참조가 다릅니다.");
+    identity(input.at("run_id"));
+    return input;
+}
+
+int execute(const fs::path& source, const fs::path& output)
+{
+    const auto input = read_input(source, output);
+    const auto& run = input.at("run_id");
+    const auto& snapshot = input.at("snapshot");
     std::vector<ViaContact> connections;
     const auto bodies = build(input, connections);
-    Json verified = export_and_read_step(bodies, connections, output);
+    const auto step = output / "model.step";
+    export_step(bodies, step);
+    const auto verified = read_step(bodies, connections, step);
     TopoDS_Compound compound;
     TopoDS_Builder topology;
     topology.MakeCompound(compound);
@@ -756,6 +858,41 @@ int execute(const fs::path& source, const fs::path& output)
     return 0;
 }
 
+/**
+ * @brief 별도 프로세스에서 기존 STEP과 B-rep를 읽고 검수 보고서만 기록한다.
+ */
+int verify_step(const fs::path& source, const fs::path& output)
+{
+    const auto input = read_input(source, output);
+    std::vector<ViaContact> connections;
+    const auto bodies = build(input, connections);
+    auto verified = read_step(bodies, connections, source.parent_path() / "model.step", true);
+    std::ifstream stream(source.parent_path() / "model.brep", std::ios::binary);
+    require(stream.good(), "재수신할 B-rep 파일을 열 수 없습니다.");
+    BRep_Builder brep_builder;
+    TopoDS_Shape restored;
+    BRepTools::Read(restored, stream, brep_builder);
+    require(!restored.IsNull() && BRepCheck_Analyzer(restored).IsValid(), "봉인한 B-rep 위상이 유효하지 않습니다.");
+    TopoDS_Compound reference;
+    TopoDS_Builder topology;
+    topology.MakeCompound(reference);
+    for (const auto& body : bodies)
+    {
+        topology.Add(reference, body.shape);
+    }
+    const auto measured = measure(restored);
+    const auto [error, deviation] = compare_measure(measure(reference), measured);
+    verified["brep"] = {{"solid_count", measured.solids}, {"volume_mm3", measured.volume},
+        {"max_bounds_error_mm", error}, {"volume_error_mm3", deviation}};
+    verified["status"] = "passed_same_kernel";
+    verified["kernel_independent"] = false;
+    verified["reader"] = "OCCT STEPCAFControl_Reader";
+    verified["linear_tolerance_mm"] = Tolerance;
+    write_json(output / "verified.json", {{"run_id", input.at("run_id")}, {"snapshot", input.at("snapshot")},
+        {"worker_occt", OCC_VERSION_COMPLETE}, {"verification", verified}});
+    return 0;
+}
+
 template<typename Char>
 int run(int argc, Char* argv[])
 {
@@ -767,7 +904,11 @@ int run(int argc, Char* argv[])
             assemble_step(fs::path(argv[2]), fs::path(argv[3]));
             return 0;
         }
-        require(argc == 3, "사용법 tracewave-cad-worker [assemble] <요청 JSON> <빈 출력 폴더>");
+        if (argc == 4 && fs::path(argv[1]) == "verify")
+        {
+            return verify_step(fs::path(argv[2]), fs::path(argv[3]));
+        }
+        require(argc == 3, "사용법 tracewave-cad-worker [assemble|verify] <요청 JSON> <빈 출력 폴더>");
         return execute(fs::path(argv[1]), fs::path(argv[2]));
     }
     catch (const Standard_Failure& error)

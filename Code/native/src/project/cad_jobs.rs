@@ -6,6 +6,8 @@ use crate::cadrun::{ap242_schema, step_preview, validate_cad_projection};
 use crate::jobs::CadPurpose;
 use crate::mesh::CAD_PROFILE;
 
+mod reception;
+
 impl Project
 {
     /// @brief 실제 봉인 파일의 원본을 확인하고 공개 CAD 입력의 경계를 검증한다.
@@ -53,7 +55,7 @@ impl Project
 
     pub(crate) fn has_cad_work(&self) -> bool
     {
-        self.state.jobs.values().any(|job| matches!(job.operation, Operation::Cad { .. })
+        self.state.jobs.values().any(|job| job.operation.uses_cad_worker()
             && matches!(job.state(), "queued" | "running" | "cancel_requested"))
     }
 
@@ -80,9 +82,10 @@ impl Project
                 Ok(true) =>
                 {
                     let job = &self.state.jobs[&key];
-                    let Operation::Cad { purpose, .. } = job.operation else
+                    let purpose = match job.operation
                     {
-                        return Err(Error::Integrity("게시 대상이 CAD 작업이어야 합니다."));
+                        Operation::Cad { purpose, .. } => purpose,
+                        _ => CadPurpose::Step,
                     };
                     let result = task.publish(&self.root, &self.api_path()?, purpose).and_then(|manifest| self.cad_outcome(job, &manifest));
                     self.finish_cad_result(key, now, result)
@@ -90,7 +93,7 @@ impl Project
                 Err(error) => self.finish_cad_result(key, now, Err(error)),
             };
         }
-        let Some((key, job)) = self.state.jobs.iter().filter(|(_, job)| matches!(job.operation, Operation::Cad { .. })
+        let Some((key, job)) = self.state.jobs.iter().filter(|(_, job)| job.operation.uses_cad_worker()
             && matches!(job.state(), "queued" | "running" | "cancel_requested")).min_by_key(|(_, job)| job.accepted_at) else
         {
             return Ok(());
@@ -176,16 +179,23 @@ impl Project
 
     fn start_cad(&self, executable: Option<&Path>, job: &Job) -> Result<CadTask>
     {
-        let Operation::Cad { snapshot, worker_sha256, .. } = &job.operation else
-        {
-            return Err(Error::Integrity("CAD 작업의 입력 종류가 올바르지 않습니다."));
-        };
         let executable = executable.ok_or(Error::Unsupported("공개 CAD 작업에 OCCT 작업자를 연결하십시오."))?;
-        CadTask::launch(&self.root, executable, snapshot.clone(), self.frozen_source(snapshot)?, job.run_id, Some(worker_sha256))
+        match &job.operation
+        {
+            Operation::Cad {snapshot,worker_sha256,..} =>
+                CadTask::launch(&self.root,executable,snapshot.clone(),self.frozen_source(snapshot)?,job.run_id,Some(worker_sha256)),
+            Operation::CadVerify {original_job_id,manifest_sha256,worker_sha256} =>
+                CadTask::verify(&self.root,executable,self.step_source(*original_job_id,manifest_sha256)?,job.run_id,worker_sha256),
+            _ => Err(Error::Integrity("CAD 작업의 입력 종류가 올바르지 않습니다.")),
+        }
     }
 
     fn cad_outcome(&self, job: &Job, path: &Path) -> Result<Value>
     {
+        if let Operation::CadVerify {original_job_id,manifest_sha256,worker_sha256} = &job.operation
+        {
+            return self.reception_outcome(job.run_id,*original_job_id,manifest_sha256,worker_sha256,path);
+        }
         let Operation::Cad { snapshot, worker_sha256, purpose } = &job.operation else
         {
             return Err(Error::Integrity("CAD 게시 작업의 입력 종류가 올바르지 않습니다."));
@@ -266,7 +276,7 @@ impl Project
                 event["native_reap_ms"] = json!(elapsed);
             }
         }
-        if status == "completed"
+        if status == "completed" && matches!(job.operation,Operation::Cad { .. })
         {
             if matches!(job.operation, Operation::Cad { purpose:CadPurpose::Geometry, .. })
             {

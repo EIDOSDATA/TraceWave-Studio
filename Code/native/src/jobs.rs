@@ -47,6 +47,7 @@ pub(crate) enum Operation
         purpose: CadPurpose,
     },
     CadPreview { preview: Value },
+    CadVerify { original_job_id: Uuid, manifest_sha256: String, worker_sha256: String },
     SolverPlan { plan: Value },
     SolverPrepare { analysis_plan: Value, prepared_id: Uuid, budget_seconds: f64 },
     SolverRun {
@@ -63,7 +64,12 @@ impl Operation
 {
     pub fn uses_native_worker(&self) -> bool
     {
-        matches!(self, Self::Cad { .. } | Self::SolverRun { .. })
+        self.uses_cad_worker() || matches!(self,Self::SolverRun { .. })
+    }
+
+    pub fn uses_cad_worker(&self) -> bool
+    {
+        matches!(self,Self::Cad { .. } | Self::CadVerify { .. })
     }
 }
 

@@ -46,6 +46,8 @@ pub enum Error
     Solver(&'static str),
     #[error("E_MISSING_ARTIFACT {0}")]
     MissingArtifact(&'static str),
+    #[error("E_NOT_FOUND {0}")]
+    NotFound(&'static str),
     #[error("E_CANCELLED {0}")]
     Cancelled(&'static str),
     #[error("E_UNSUPPORTED {0}")]

@@ -39,7 +39,9 @@ const FILE_METHODS: &[(&str, &str)] = &[
 ];
 const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.search", "catalog.get", "catalog.stackup_draft"];
 const PCB_SELECTION_METHODS: &[&str] = &["pcb.selection.context", "pcb.selection.get", "pcb.selection.preview"];
-const CAD_METHODS: &[(&str, &str)] = &[("geometry.build", "API-008"), ("export.preview", "API-023"), ("export.build", "API-024")];
+const CAD_METHODS: &[(&str, &str)] = &[
+    ("geometry.build", "API-008"), ("export.preview", "API-023"), ("export.build", "API-024"), ("export.verify", "API-025"),
+];
 const ARCHIVE_BUILD: &str = "archive.export.build";
 const ARCHIVE_METHODS: &[&str] = &[
     "archive.export.preview", ARCHIVE_BUILD, "archive.export.list", "archive.export.read", "archive.export.receipt",
@@ -405,6 +407,10 @@ impl Session
         {
             self.cancel_job(params, now)
         }
+        else if method == "export.verify"
+        {
+            self.start_cad_verification(params,now)
+        }
         else if cad_request(method)
         {
             self.start_cad(method, params, now)
@@ -639,18 +645,49 @@ impl Session
         }
         else
         {
-            if matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(Project::has_cad_work))
-            {
-                return Err(Error::Resource("다른 작업 영역 프로젝트가 CAD 슬롯을 사용 중입니다."));
-            }
-            let executable = self.cad_worker.as_deref().ok_or(Error::Unsupported("호스트가 구성한 OCCT 작업자가 필요합니다."))?;
-            let worker_sha256 = cad_worker_digest(executable)?;
+            let worker_sha256 = cad_worker_digest(self.available_cad_worker()?)?;
             let snapshot = self.project().cad_snapshot(id, content_hash)?;
             Operation::Cad {snapshot,worker_sha256,purpose}
         };
         self.project_mut().admit_job(JobRequest {
             epoch, key:key.to_owned(), digest, expected:None, operation,
         }, now)
+    }
+
+    /// @brief 파일 경로 대신 소유한 완료 작업과 확인한 매니페스트 해시를 받는다.
+    fn start_cad_verification(&mut self, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let (key,epoch) = mutation_identity(params)?;
+        let context = &params["context"];
+        let data = &params["input"];
+        if !fields(context,&["project_id"]) || identity(&context["project_id"])? != self.project().id()
+            || !fields(data,&["job_id","manifest_sha256"])
+        {
+            return Err(Error::Schema("STEP 재수신에는 프로젝트, 완료 작업 ID와 매니페스트 해시가 필요합니다."));
+        }
+        let original_job_id = identity(&data["job_id"])?;
+        let manifest_sha256 = data["manifest_sha256"].as_str().filter(|value| valid_digest(value))
+            .ok_or(Error::Integrity("STEP 매니페스트의 정규 SHA-256이 필요합니다."))?;
+        let digest = canonical_hash(&json!({"method":"export.verify","context":context,"input":data}))?;
+        if let Some(ack) = self.project().replay_job(epoch,key,&digest,now)?
+        {
+            return Ok(ack);
+        }
+        let worker_sha256 = cad_worker_digest(self.available_cad_worker()?)?;
+        self.project().step_source(original_job_id,manifest_sha256)?;
+        self.project_mut().admit_job(JobRequest {
+            epoch,key:key.to_owned(),digest,expected:None,
+            operation:Operation::CadVerify {original_job_id,manifest_sha256:manifest_sha256.to_owned(),worker_sha256},
+        },now)
+    }
+
+    fn available_cad_worker(&self) -> crate::Result<&Path>
+    {
+        if matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(Project::has_cad_work))
+        {
+            return Err(Error::Resource("다른 작업 영역 프로젝트가 CAD 슬롯을 사용 중입니다."));
+        }
+        self.cad_worker.as_deref().ok_or(Error::Unsupported("호스트가 구성한 OCCT 작업자가 필요합니다."))
     }
 
     fn latest_cad(&self, params: &Value) -> crate::Result<Value>
@@ -1553,6 +1590,7 @@ fn domain_fault(id: Value, error: Error) -> Value
         Error::Geometry(_) => (1012, "E_GEOMETRY"),
         Error::Solver(_) => (1017, "E_SOLVER"),
         Error::MissingArtifact(_) => (1018, "E_MISSING_ARTIFACT"),
+        Error::NotFound(_) => (1019, "E_NOT_FOUND"),
         Error::Cancelled(_) => (1099, "E_CANCELLED"),
     };
     let text = error.to_string();

@@ -164,6 +164,28 @@ fn native_cad_public_cancel_reaps_process_and_keeps_previous_result()
     let cad_latest = peer.call(latest());
     assert_eq!(cad_latest["result"]["job_id"], *export_id);
     assert_eq!(cad_latest["result"]["view_result"], retried["events"][2]["operation_result"]);
+    let exports = export["artifacts"].as_array().unwrap();
+    let step_ref = exports.iter().find(|item| item["role"] == "step").unwrap();
+    let manifest = exports.iter().find(|item| item["role"] == "manifest").unwrap();
+    let reference = json!({"job_id":export_id,"manifest_sha256":manifest["sha256"]});
+    let step_path = path.join(step_ref["uri"].as_str().unwrap());
+    let original_step = fs::read(&step_path).unwrap();
+    let verification = peer.call(rpc("export.verify",envelope(context.clone(),reference.clone(),"독립 STEP reader")));
+    assert_eq!(verification["result"]["state"],"queued","{verification}");
+    let evidence = wait(&mut peer,&verification["result"]["job_id"]);
+    assert_eq!(evidence["state"],"completed","{evidence}");
+    let result = &evidence["events"][2]["operation_result"];
+    assert_eq!(result["verification"]["status"],"passed_same_kernel");
+    assert_eq!(result["solid_count"],49);
+    assert_eq!(result["artifacts"].as_array().unwrap().len(),2);
+    assert_eq!(peer.call(latest()),cad_latest);
+    assert_eq!(fs::read(&step_path).unwrap(),original_step);
+    let mut altered = original_step.clone();
+    altered[0] ^= 1;
+    fs::write(&step_path,altered).unwrap();
+    let refusal = peer.call(rpc("export.verify",envelope(context.clone(),reference,"달라진 STEP 거절")));
+    assert_eq!(refusal["error"]["data"]["domain_code"],"E_HASH");
+    fs::write(&step_path,original_step).unwrap();
     drop(peer);
 
     let mut peer = Client::start("mcp-workspace", &workspace);

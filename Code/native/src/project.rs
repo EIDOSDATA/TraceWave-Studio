@@ -817,7 +817,7 @@ impl Project
         {
             return Err(Error::Conflict("작업의 기준 개정이 현재 개정과 다릅니다."));
         }
-        if matches!(request.operation, Operation::Cad { .. }) && self.has_cad_work()
+        if request.operation.uses_cad_worker() && self.has_cad_work()
         {
             return Err(Error::Resource("이미 이 프로젝트의 CAD 작업을 실행 중입니다."));
         }
@@ -1005,7 +1005,8 @@ impl Project
         {
             Operation::Open { summary } => self.open_document(current_doc, revision, self.saved_revision(), *summary),
             Operation::Create { .. } => Err(Error::Integrity("생성 작업은 작업 영역의 기록자에서 실행해야 합니다.")),
-            Operation::Cad { .. } => Err(Error::Integrity("CAD 작업은 작업자 기록자에서 실행해야 합니다.")),
+            Operation::Cad { .. } | Operation::CadVerify { .. } =>
+                Err(Error::Integrity("CAD 작업은 작업자 기록자에서 실행해야 합니다.")),
             Operation::SolverRun { .. } => Err(Error::Integrity("openEMS 실행은 해석 작업자 기록자에서 실행해야 합니다.")),
             Operation::CadPreview { .. } => unreachable!("STEP 미리보기 자료 요청을 먼저 처리했습니다."),
             Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } => unreachable!("해석 입력 게시 요청을 먼저 처리했습니다."),
