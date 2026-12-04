@@ -264,7 +264,8 @@ impl Draft
                         cx.notify();
                     }))
             })));
-        panel = panel.child(self.attachments.render(cx)).child(self.uncertainty.render(&self.source["descriptor"],cx));
+        panel = panel.child(self.attachments.render(cx))
+            .child(self.uncertainty.render(&self.source["descriptor"],&self.attachments,cx));
         if let Some(review) = &self.review
         {
             let candidate = &review.candidate;

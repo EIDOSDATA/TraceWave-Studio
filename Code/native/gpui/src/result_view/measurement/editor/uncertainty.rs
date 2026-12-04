@@ -1,6 +1,7 @@
 //! @brief 고정 자료의 행렬 대상과 범위를 지정해 불확도 행을 작성한다.
 
 use super::{Input, Review, array, focus, input_pair, scroll_focus, status, submitted_quantity, value_and_unit};
+use super::attachment::Attachments;
 use crate::result_view::{source_button, table};
 use crate::workspace::{Workspace, control, section_title};
 use gpui::{App, ClickEvent, Context, Div, FocusHandle, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*};
@@ -18,6 +19,9 @@ const FORMS: &[(&str, &str)] = &[
 ];
 const SCALES: &[(&str, &str)] = &[("unspecified","미정"),("absolute","절대"),("relative","상대")];
 const ESTIMATIONS: &[(&str, &str)] = &[("unspecified","미정"),("type_a","A형"),("type_b","B형")];
+const CORRELATION: &[(&str, &str)] = &[
+    ("unknown","미정"),("declared_independent","독립으로 명시"),("documented","문서 근거"),
+];
 
 pub(super) struct Uncertainties
 {
@@ -57,13 +61,13 @@ impl Uncertainties
         Ok(())
     }
 
-    pub(super) fn render(&self, descriptor: &Value, cx: &mut Context<Workspace>) -> Stateful<Div>
+    pub(super) fn render(&self, descriptor: &Value, attachments: &Attachments, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let panel = div().id("measurement-uncertainty-panel").flex().flex_col().gap_2()
             .anchor_scroll(Some(self.anchor.clone())).child(section_title("측정 불확도"));
         if let Some(editor) = &self.editor
         {
-            return panel.child(editor.render(cx));
+            return panel.child(editor.render(attachments,cx));
         }
         let panel = panel.child(div().flex().gap_2()
             .child(control("measurement-uncertainty-add","불확도 행 추가",ROW_TAB).track_focus(&self.focus)
@@ -95,6 +99,7 @@ struct RowEditor
     samples: Input,
     distribution: Input,
     method: Input,
+    reference_source: Input,
     choices: Vec<ChoiceGroup>,
     actions: [AnchoredControl; 3],
 }
@@ -126,6 +131,7 @@ impl RowEditor
         let samples = field("samples","명시 표본 순번 (0부터, 쉼표 구분)",samples);
         let distribution = field("distribution","분포",row["distribution"].as_str().unwrap_or_default().to_owned());
         let method = field("method","불확도 산정 방법",row["method"].as_str().unwrap_or_default().to_owned());
+        let reference_source = field("source","불확도 근거 출처 추가",String::new());
         let mut choices = Vec::new();
         for (name,label,path) in [
             ("row","수신 포트","/measurand/row_port_id"),("column","송신 포트","/measurand/column_port_id"),
@@ -137,13 +143,14 @@ impl RowEditor
         for (name,label,path,options) in [
             ("representation","복소 자료 표현","/measurand/representation",REPRESENTATIONS),("form","불확도 분류","/form",FORMS),
             ("scale","크기 기준","/scale",SCALES),("estimation","추정 분류","/estimation",ESTIMATIONS),
+            ("correlation","상관 가정","/correlation/state",CORRELATION),
         ]
         {
             let items = options.iter().map(|(value,label)| (json!(value),(*label).to_owned()));
             choices.push(ChoiceGroup::new(name,label,path,items,scroll,window,cx));
         }
         let actions = std::array::from_fn(|_| AnchoredControl::new(scroll,window,cx));
-        Self {index,row,value,factor,probability,freedom,repetitions,start,stop,samples,distribution,method,choices,actions}
+        Self {index,row,value,factor,probability,freedom,repetitions,start,stop,samples,distribution,method,reference_source,choices,actions}
     }
 
     /// @brief 변경한 입력을 원문 단위로 보내고 나머지 행 값은 유지한다.
@@ -206,10 +213,19 @@ impl RowEditor
                 json!(indexes)
             };
         }
+        let source = self.reference_source.value(cx)?;
+        if !source.trim().is_empty()
+        {
+            let sources = row["source_refs"].as_array_mut().ok_or(Error::Integrity("불확도 근거 출처 목록이 없습니다."))?;
+            if !sources.iter().any(|item| item == source)
+            {
+                sources.push(json!(source));
+            }
+        }
         Ok(row)
     }
 
-    fn render(&self, cx: &mut Context<Workspace>) -> Div
+    fn render(&self, attachments: &Attachments, cx: &mut Context<Workspace>) -> Div
     {
         let [stage, discard, remove] = &self.actions;
         div().flex().flex_col().gap_2()
@@ -220,6 +236,7 @@ impl RowEditor
             .child(input_pair(&self.start,&self.stop))
             .child(self.samples.render())
             .children(self.choices.iter().map(|group| group.render(&self.row,cx)))
+            .child(self.references(attachments,cx))
             .child(div().flex().flex_wrap().gap_2()
                 .child(control("measurement-uncertainty-stage","불확도 행 반영",ROW_TAB).track_focus(&stage.focus)
                     .anchor_scroll(Some(stage.anchor.clone())).on_click(cx.listener(stage_row)))
@@ -227,6 +244,30 @@ impl RowEditor
                     .anchor_scroll(Some(discard.anchor.clone())).on_click(cx.listener(finish_row::<false>)))
                 .when(self.index.is_some(), |bar| bar.child(control("measurement-uncertainty-remove","불확도 행 제거",ROW_TAB)
                     .track_focus(&remove.focus).anchor_scroll(Some(remove.anchor.clone())).on_click(cx.listener(finish_row::<true>)))))
+    }
+
+    fn references(&self, attachments: &Attachments, cx: &mut Context<Workspace>) -> Div
+    {
+        let mut available = attachments.record_attachments().peekable();
+        let reference = &self.row["correlation"]["reference"];
+        let mut panel = div().flex().flex_col().gap_2()
+            .child(status("measurement-uncertainty-reference",reference_text(reference,attachments.record_attachments())))
+            .child(self.reference_source.render())
+            .children(array(&self.row["source_refs"]).iter().filter_map(Value::as_str).enumerate().map(|(index,source)|
+                status(format!("measurement-uncertainty-source-{index}"),format!("기록한 출처 {source}"))));
+        if available.peek().is_none()
+        {
+            panel = panel.child(status("measurement-uncertainty-reference-empty","근거로 연결할 첨부를 위에서 등록하거나 선택하십시오.".to_owned()));
+        }
+        panel = panel.child(div().flex().flex_wrap().gap_2().children(available.enumerate().map(|(index,item)| {
+            let title = item["name"].as_str().unwrap_or("등록 첨부");
+            let artifact = item["artifact"].clone();
+            source_button(format!("measurement-uncertainty-reference-{index}"),format!("{title} · 상관 근거 선택"),64,*reference == artifact)
+                .on_click(cx.listener(move |workspace, _, _, cx| select_reference(workspace,artifact.clone(),cx)))
+        })));
+        panel.when(!reference.is_null(),|panel| panel.child(div().flex()
+            .child(control("measurement-uncertainty-clear-reference","상관 근거 연결 해제",ROW_TAB)
+                .on_click(cx.listener(|workspace, _, _, cx| select_reference(workspace,Value::Null,cx))))))
     }
 }
 
@@ -314,6 +355,24 @@ fn open_row(workspace: &mut Workspace, index: Option<usize>, window: &mut Window
         Some(next)
     }).flatten();
     focus(next,window,cx);
+}
+
+fn select_reference(workspace: &mut Workspace, reference: Value, cx: &mut Context<Workspace>)
+{
+    workspace.edit_results(|view, _| {
+        if let Some(draft) = &mut view.measurement.editor
+        {
+            if reference.is_null() || draft.attachments.record_attachments().any(|item| item["artifact"] == reference)
+            {
+                if let Some(editor) = &mut draft.uncertainty.editor
+                {
+                    editor.row["correlation"]["reference"] = reference;
+                    view.measurement.notice = None;
+                }
+            }
+        }
+    });
+    cx.notify();
 }
 
 fn stage_row(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
@@ -448,6 +507,31 @@ fn scope_text(row: &Value, raw: Option<&Value>) -> String
     }
 }
 
+fn reference_text<'a>(reference: &Value, mut attachments: impl Iterator<Item = &'a Value>) -> String
+{
+    let Some(hash) = reference["sha256"].as_str() else
+    {
+        return "상관 근거 첨부 미정".to_owned();
+    };
+    let name = attachments.find(|item| item["artifact"] == *reference)
+        .and_then(|item| item["name"].as_str()).unwrap_or("등록 첨부");
+    format!("상관 근거 {name} · SHA-256 {hash}")
+}
+
+fn evidence_table(id: &str, record: &Value) -> Div
+{
+    let attachments = array(&record["attachments"]);
+    div().flex().flex_col().gap_1().children(array(&record["uncertainty"]).iter().enumerate().map(|(index,row)| {
+        let correlation = &row["correlation"];
+        let state = choice_label(CORRELATION,&correlation["state"]);
+        let details = reference_text(&correlation["reference"],attachments.iter());
+        div().flex().flex_col().gap_1()
+            .child(status(format!("{id}-evidence-{index}"),format!("불확도 행 {} · 상관 가정 {state} · {details}",index + 1)))
+            .children(array(&row["source_refs"]).iter().filter_map(Value::as_str).enumerate().map(|(source_index,source)|
+                status(format!("{id}-evidence-{index}-{source_index}"),format!("기록한 출처 {source}"))))
+    }))
+}
+
 pub(super) fn review(source: &Value, review: &Review) -> Div
 {
     let record = &review.candidate["record"];
@@ -456,6 +540,7 @@ pub(super) fn review(source: &Value, review: &Review) -> Div
     let diagnostics = array(&review.candidate["context_assessment"]["diagnostics"]);
     div().flex().flex_col().gap_1()
         .child(rows_table("measurement-uncertainty-review",&source["descriptor"],&record["uncertainty"],origin))
+        .child(evidence_table("measurement-uncertainty-review",record))
         .children(diagnostics.iter().enumerate().filter_map(|(index,item)| {
             let path = item["field_path"].as_str()?;
             let message = item["message"].as_str()?;
@@ -471,7 +556,9 @@ pub(in crate::result_view::measurement) fn read(record: &Value) -> Div
     {
         return div().child(status("measurement-uncertainty-empty","제출한 불확도 기록이 없습니다.".to_owned()));
     }
-    rows_table("measurement-uncertainty-table",&record["descriptor"],rows,submitted_quantity(record,"uncertainty"))
+    div().flex().flex_col().gap_1()
+        .child(rows_table("measurement-uncertainty-table",&record["descriptor"],rows,submitted_quantity(record,"uncertainty")))
+        .child(evidence_table("measurement-uncertainty-table",&record["record"]))
 }
 
 fn rows_table(id: &'static str, descriptor: &Value, record: &Value, origin: &Value) -> Div
