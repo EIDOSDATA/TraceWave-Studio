@@ -26,6 +26,8 @@ pub(crate) use task::{SolverInputs, SolverTask};
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
 const RAW_LIMIT: u64 = 16 * 1024 * 1024;
 const RUN_SCHEMA: &str = "tracewave.openems-run/0.1";
+const EXCITATION_FILES: [&str; 8] = ["pcb.xml", "native.log", "openEMS_run_stats.txt", "openEMS_stats.txt",
+    "port_ut_1", "port_ut_2", "port_it_1", "port_it_2"];
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -86,7 +88,7 @@ impl Project
         let proof = json!({"project_id":self.id(),"revision_id":revision,"source_hash":canonical_hash(&document)?});
         let input = RunInput { case, projected, supplied_bytes, proof, xml:None, run:Uuid::new_v4() };
         let control = RunControl {cancelled, deadline:None, progress:None};
-        input.execute(&self.root, &executable, &exe_hash, &control)?.publish(&self.root)
+        input.execute(&self.root, &SolverMode::OpenEms(executable), &exe_hash, &control)?.publish(&self.root)
     }
 }
 
@@ -98,6 +100,12 @@ struct RunInput
     proof: Value,
     xml: Option<[Vec<u8>; 2]>,
     run: Uuid,
+}
+
+pub(crate) enum SolverMode
+{
+    OpenEms(PathBuf),
+    Raw {id: Uuid, directory: PathBuf, manifest: Value},
 }
 
 #[derive(Default)]
@@ -155,7 +163,7 @@ impl StagedSolve
 
 impl RunInput
 {
-    fn execute(self, root: &Path, executable: &Path, exe_hash: &str, control: &RunControl<'_>) -> Result<StagedSolve>
+    fn execute(self, root: &Path, mode: &SolverMode, exe_hash: &str, control: &RunControl<'_>) -> Result<StagedSolve>
     {
         control.check()?;
         let Self {case, projected, supplied_bytes, proof, xml, run} = self;
@@ -174,7 +182,8 @@ impl RunInput
         let mut execution = Vec::new();
         for driven in 0..2
         {
-            let directory = output.join(format!("excitation-{}", driven + 1));
+            let excitation = format!("excitation-{}", driven + 1);
+            let directory = output.join(&excitation);
             fs::create_dir(&directory)?;
             let generated;
             let source = if let Some(prepared) = &xml
@@ -186,8 +195,24 @@ impl RunInput
                 generated = case.xml(driven);
                 generated.as_bytes()
             };
-            fs::write(directory.join("pcb.xml"), source)?;
-            let statistics = run_column(executable, &directory, &case, control)?;
+            let statistics = match mode
+            {
+                SolverMode::OpenEms(executable) =>
+                {
+                    fs::write(directory.join("pcb.xml"), source)?;
+                    run_column(executable, &directory, &case, control)?
+                }
+                SolverMode::Raw {directory:original, manifest, ..} =>
+                {
+                    let statistics = &manifest["runs"][driven];
+                    if statistics["excited_port"] != driven + 1 || statistics["xml_sha256"] != sha256(source)
+                    {
+                        return Err(Error::Integrity("원시 실행에 기록된 여기 포트나 CSXCAD 해시가 다릅니다."));
+                    }
+                    copy_raw_excitation(original, &directory, &excitation, manifest, source, control)?;
+                    statistics["statistics"].clone()
+                }
+            };
             let mut waveforms = Vec::new();
             for number in 1..=2
             {
@@ -200,11 +225,17 @@ impl RunInput
         }
         let (matrix, condition) = calculate(&case, &columns, control)?;
         control.check()?;
-        if exe_hash != sha256(&read_limited(executable, RAW_LIMIT)?)
+        if let SolverMode::OpenEms(executable) = mode
+            && exe_hash != sha256(&read_limited(executable, RAW_LIMIT)?)
         {
             return Err(Error::Integrity("실행 중 네이티브 해석기 파일이 바뀌었습니다."));
         }
         let mut provenance = proof;
+        if let SolverMode::Raw {id, ..} = mode
+        {
+            provenance["execution_mode"] = json!("postprocess_only");
+            provenance["raw_result_id"] = json!(id);
+        }
         provenance["run_id"] = json!(run);
         provenance["case_sha256"] = json!(sha256(&case_bytes));
         provenance["openems_version"] = json!("0.37.0");
@@ -244,8 +275,7 @@ impl RunInput
         }
         for index in 1..=2
         {
-            for name in ["pcb.xml", "native.log", "openEMS_run_stats.txt", "openEMS_stats.txt",
-                "port_ut_1", "port_ut_2", "port_it_1", "port_it_2"]
+            for name in EXCITATION_FILES
             {
                 artifacts.push(artifact(&output, &format!("excitation-{index}/{name}"))?);
             }
@@ -258,6 +288,37 @@ impl RunInput
         control.check()?;
         Ok(StagedSolve {stage, run})
     }
+}
+
+/// @brief 원시 실행의 봉인 파일을 읽어 새 후처리 작업에 같은 바이트로 복제한다.
+fn copy_raw_excitation(original: &Path, target: &Path, excitation: &str, manifest: &Value, xml: &[u8],
+    control: &RunControl<'_>) -> Result<()>
+{
+    if original.canonicalize()? != original
+    {
+        return Err(Error::Integrity("원시 실행의 폴더가 원래 게시 위치에서 바뀌었습니다."));
+    }
+    let artifacts = manifest["artifacts"].as_array().ok_or(Error::Integrity("원시 파일 봉인 목록이 없습니다."))?;
+    for name in EXCITATION_FILES
+    {
+        control.check()?;
+        let uri = format!("{excitation}/{name}");
+        let reference = artifacts.iter().find(|file| file["uri"] == uri)
+            .ok_or(Error::MissingArtifact("봉인된 네이티브 원시 여기 파일이 없습니다."))?;
+        let bytes = read_run_file(original, &uri, RAW_LIMIT).map_err(|error| match error
+        {
+            Error::Io(error) if error.kind() == std::io::ErrorKind::NotFound =>
+                Error::MissingArtifact("원시 결과의 봉인 파일을 찾을 수 없습니다."),
+            error => error,
+        })?;
+        if reference["bytes"] != bytes.len() || reference["sha256"] != sha256(&bytes)
+            || (name == "pcb.xml" && bytes.as_slice() != xml)
+        {
+            return Err(Error::Integrity("원시 결과의 여기 파일 바이트나 해시가 봉인과 다릅니다."));
+        }
+        fs::write(target.join(name), bytes)?;
+    }
+    Ok(())
 }
 
 impl Project

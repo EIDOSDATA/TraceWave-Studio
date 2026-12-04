@@ -644,7 +644,7 @@ impl Session
         {
             return Ok(ack);
         }
-        let executable = self.openems.as_deref().ok_or(Error::Unsupported("호스트가 구성한 네이티브 openEMS 실행 파일이 필요합니다."))?;
+        let executable = || self.openems.as_deref().ok_or(Error::Unsupported("호스트가 구성한 네이티브 openEMS 실행 파일이 필요합니다."));
         let operation = if method == "solver.plan"
         {
             if !fields(data, &["snapshot", "analysis_profile", "runtime_profile", "settings"]) || !data["settings"].is_object()
@@ -657,7 +657,7 @@ impl Session
                 return Err(Error::Unsupported("이 네이티브 런타임은 명시 고정 격자의 두 포트 PCB 계획을 지원합니다."));
             }
             let (snapshot, content_hash) = solver_reference(&data["snapshot"], "snapshot_id")?;
-            self.project().solver_plan(snapshot, content_hash, data["settings"].clone(), executable)?
+            self.project().solver_plan(snapshot, content_hash, data["settings"].clone(), executable()?)?
         }
         else if method == "solver.prepare"
         {
@@ -668,20 +668,28 @@ impl Session
             let (plan, content_hash) = solver_reference(&data["analysis_plan"], "plan_id")?;
             let timeout = data["budget"]["timeout_seconds"].as_f64().filter(|seconds| seconds.is_finite() && *seconds > 0.0)
                 .ok_or(Error::Resource("해석 준비의 시간 예산은 양수여야 합니다."))?;
-            self.project().solver_prepare(plan, content_hash, timeout, executable)?
+            self.project().solver_prepare(plan, content_hash, timeout, executable()?)?
         }
         else
         {
             if !fields(data, &["task_plan", "budget"]) || !fields(&data["budget"], &["timeout_seconds"])
-                || !fields(&data["task_plan"], &["kind", "prepared_plan", "execution_mode"])
             {
                 return Err(Error::Schema("해석 실행에 준비 계획, 실행 모드와 시간 예산이 필요합니다."));
             }
             let task = &data["task_plan"];
-            if task["kind"] != "em_analysis" || task["execution_mode"] != "solve_and_postprocess"
+            if task["kind"] != "em_analysis"
             {
                 return Err(Error::Unsupported("네이티브 두 포트 실행과 후처리 작업을 지원합니다."));
             }
+            let raw_result_id = match task["execution_mode"].as_str()
+            {
+                Some("solve_and_postprocess") if fields(task, &["kind", "prepared_plan", "execution_mode"]) => None,
+                Some("postprocess_only") if fields(task, &["kind", "prepared_plan", "execution_mode", "raw_result_id"]) =>
+                    Some(identity(&task["raw_result_id"])?),
+                Some("solve_and_postprocess" | "postprocess_only") =>
+                    return Err(Error::Schema("실행 모드에 맞는 봉인 원시 결과 참조가 필요합니다.")),
+                _ => return Err(Error::Unsupported("지원하는 네이티브 실행 모드가 아닙니다.")),
+            };
             if matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(Project::has_solver_work))
             {
                 return Err(Error::Resource("다른 작업 영역 프로젝트가 openEMS 슬롯을 사용 중입니다."));
@@ -689,7 +697,7 @@ impl Session
             let (prepared, content_hash) = solver_reference(&task["prepared_plan"], "prepared_plan_id")?;
             let timeout = data["budget"]["timeout_seconds"].as_f64().filter(|seconds| seconds.is_finite() && *seconds > 0.0)
                 .ok_or(Error::Resource("해석 실행의 시간 예산은 양수여야 합니다."))?;
-            self.project().solver_submission(prepared, content_hash, timeout, executable)?
+            self.project().solver_submission(prepared, content_hash, timeout, self.openems.as_deref(), raw_result_id)?
         };
         self.project_mut().admit_job(JobRequest {epoch, key:key.to_owned(), digest, expected:None, operation}, now)
     }
@@ -1212,7 +1220,7 @@ fn solver_request(name: &str) -> bool
 fn solver_capabilities(runtime_configured: bool) -> Value
 {
     json!({"analysis_profiles":[NATIVE_PCB_PROFILE],"runtime_profiles":[NATIVE_RUNTIME_PROFILE],
-        "runtime_configured":runtime_configured,"port_count":2,"execution_modes":["solve_and_postprocess"]})
+        "runtime_configured":runtime_configured,"port_count":2,"execution_modes":["solve_and_postprocess","postprocess_only"]})
 }
 
 fn project_has_worker(project: &Project) -> bool

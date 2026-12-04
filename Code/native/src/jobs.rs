@@ -16,7 +16,12 @@ pub(crate) enum Operation
     Cad { snapshot: Value, worker_sha256: String },
     SolverPlan { plan: Value },
     SolverPrepare { analysis_plan: Value, prepared_id: Uuid, budget_seconds: f64 },
-    SolverRun { prepared_plan: Value, budget_seconds: f64 },
+    SolverRun {
+        prepared_plan: Value,
+        budget_seconds: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        raw_result_id: Option<Uuid>,
+    },
     Save,
     Snapshot { description: String, snapshot_id: Uuid },
 }

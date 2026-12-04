@@ -1,7 +1,6 @@
 //! @brief 실제 openEMS 실행을 스테이징하고 작업 기록자가 완료를 게시하게 한다.
 
-use super::{RunControl, RunInput, SolverProgress, StagedSolve};
-use crate::solver::solver_digest;
+use super::{RunControl, RunInput, SolverMode, SolverProgress, StagedSolve, solver_digest};
 use crate::{Error, Result, canonical_bytes};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -30,12 +29,12 @@ pub(crate) struct SolverTask
 
 impl SolverTask
 {
-    pub fn launch(root: PathBuf, executable: PathBuf, command: SolverInputs) -> Result<Self>
+    pub fn launch(root: PathBuf, mode: SolverMode, command: SolverInputs) -> Result<Self>
     {
-        let executable = executable.canonicalize()?;
         let expected = command.plan["runtime_identity"]["engine_sha256"].as_str()
             .ok_or(Error::Integrity("실행 계획에 네이티브 해석기 SHA-256이 없습니다."))?.to_owned();
-        if solver_digest(&executable)? != expected
+        if let SolverMode::OpenEms(executable) = &mode
+            && solver_digest(executable)? != expected
         {
             return Err(Error::Version("계획에서 고정한 openEMS 실행 파일과 다릅니다."));
         }
@@ -58,7 +57,7 @@ impl SolverTask
         let visible = Arc::clone(&progress);
         let handle = std::thread::Builder::new().name("tracewave-openems".to_owned()).spawn(move || {
             let control = RunControl {cancelled:&signal, deadline:Some(deadline), progress:Some(&visible)};
-            input.execute(&root, &executable, &expected, &control)
+            input.execute(&root, &mode, &expected, &control)
         })?;
         Ok(Self {handle:Some(handle), cancelled, progress, requested:None})
     }

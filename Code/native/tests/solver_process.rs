@@ -321,11 +321,11 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
             "content_hash":published["prepared_plan"]["content_hash"]}},"budget":{"timeout_seconds":20}});
     let submit_call = change("네이티브 공개 실행", submit.clone());
     let first = tool(&mut client, "job.submit", submit_call.clone());
-    let poll = |peer: &mut Client, id: &Value, expected: &[&str]| {
+    let poll = |peer: &mut Client, id: &Value, expected: &[&str], transport: &dyn Fn(&mut Client, &str, Value) -> Value| {
         let stop = Instant::now() + Duration::from_secs(30);
         loop
         {
-            let state = tool(peer, "job.status", envelope(json!({}), json!({"job_id":id})));
+            let state = transport(peer, "job.status", envelope(json!({}), json!({"job_id":id})));
             if state["state"].as_str().is_some_and(|value| expected.contains(&value))
             {
                 return state;
@@ -335,7 +335,7 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
             std::thread::sleep(Duration::from_millis(10));
         }
     };
-    let complete = poll(&mut client, &first["job_id"], &["completed"]);
+    let complete = poll(&mut client, &first["job_id"], &["completed"], &tool);
     assert_eq!(tool(&mut client, "job.submit", submit_call), first);
     let operation = &complete["events"].as_array().unwrap().last().unwrap()["operation_result"];
     let run: Uuid = serde_json::from_value(operation["artifact_id"].clone()).unwrap();
@@ -372,8 +372,8 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
     {
         assert_eq!(fs::read(folder.join(format!("excitation-{}/pcb.xml", index + 1))).unwrap(), *reference);
     }
-    let second = tool(&mut client, "job.submit", change("공개 실행 취소 대상", submit));
-    let running = poll(&mut client, &second["job_id"], &["running"]);
+    let second = tool(&mut client, "job.submit", change("공개 실행 취소 대상", submit.clone()));
+    let running = poll(&mut client, &second["job_id"], &["running"], &tool);
     assert_eq!(running["native_worker_attached"], true);
     let pid = running["events"].as_array().unwrap().iter().find_map(|event| event["process_id"].as_u64()).unwrap() as u32;
     #[cfg(windows)]
@@ -382,7 +382,7 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
         "input":{"job_id":second["job_id"],"reason":"FDTD 자식 종료 대조"}});
     let cancelled_ack = tool(&mut client, "job.cancel", cancel("공개 해석 취소 키"));
     assert_eq!(cancelled_ack["state"], "cancel_requested");
-    let cancelled = poll(&mut client, &second["job_id"], &["cancelled"]);
+    let cancelled = poll(&mut client, &second["job_id"], &["cancelled"], &tool);
     let stopped = cancelled["events"].as_array().unwrap().last().unwrap();
     assert_eq!(stopped["termination_confirmed"], true);
     assert_eq!(stopped["native_process"]["native_process_id"], pid);
@@ -396,7 +396,7 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
     damaged[0] ^= 1;
     fs::write(&plan_file, damaged).unwrap();
     let mut client = Client::start("serve", path);
-    let failed = client.call(rpc("solver.prepare", change("내용이 변조된 계획", native_input)));
+    let failed = client.call(rpc("solver.prepare", change("내용이 변조된 계획", native_input.clone())));
     assert_eq!(failed["error"]["data"]["domain_code"], "E_HASH");
     assert_eq!(client.call(rpc("job.cancel", cancel("공개 해석 취소 키")))["result"], cancelled_ack);
     let edited = client.call(rpc("canvas.apply", change("과거 결과를 표시하면서 원본 편집", json!({
@@ -421,6 +421,72 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
     assert_eq!(client.call(rpc("result.open", select("all")))["result"], all_files);
     assert_eq!(read_artifact(&report["native_input"][0]), xml[0]);
     fs::write(plan_file, original_plan).unwrap();
+    let independent = client.call(rpc("solver.prepare", change("별도 봉인 준비 계획", native_input)));
+    let independent = open(&mut client, &independent["result"]);
+    drop(client);
+
+    let mut client = Client::start_with_environment("serve", path, None, &["TRACEWAVE_OPENEMS"]);
+    let capabilities = client.call(rpc("capabilities.get", envelope(json!({}), json!({}))));
+    assert_eq!(capabilities["result"]["solver_profile"]["runtime_configured"], false);
+    assert_eq!(capabilities["result"]["solver_profile"]["execution_modes"], json!(["solve_and_postprocess", "postprocess_only"]));
+    let mut reprocess = submit.clone();
+    reprocess["task_plan"]["execution_mode"] = json!("postprocess_only");
+    reprocess["task_plan"]["raw_result_id"] = json!(run);
+    let mut unregistered = reprocess.clone();
+    unregistered["task_plan"]["raw_result_id"] = json!(Uuid::new_v4());
+    let failure = client.call(rpc("job.submit", change("등록하지 않은 원시 결과", unregistered)));
+    assert_eq!(failure["error"]["data"]["domain_code"], "E_MISSING_ARTIFACT");
+    let mut unrelated = reprocess.clone();
+    unrelated["task_plan"]["prepared_plan"] = json!({
+        "prepared_plan_id":independent["prepared_plan"]["prepared_plan_id"],
+        "content_hash":independent["prepared_plan"]["content_hash"],
+    });
+    let failure = client.call(rpc("job.submit", change("별도 준비 계획에 원시 결과 지정", unrelated)));
+    assert_eq!(failure["error"]["data"]["domain_code"], "E_MISSING_ARTIFACT");
+    let request = |peer: &mut Client, method: &str, params: Value| {
+        let response = peer.call(rpc(method, params));
+        assert!(response.get("error").is_none(), "{response}");
+        response["result"].clone()
+    };
+    let waveform = folder.join("excitation-2/port_ut_2");
+    let original_wave = fs::read(&waveform).unwrap();
+    let mut damaged = original_wave.clone();
+    damaged[0] ^= 1;
+    fs::write(&waveform, damaged).unwrap();
+    let job = request(&mut client, "job.submit", change("원시 파형 변조 후처리", reprocess.clone()));
+    let failed = poll(&mut client, &job["job_id"], &["failed"], &request);
+    assert_eq!(failed["events"].as_array().unwrap().last().unwrap()["error"]["code"], "E_HASH");
+    assert_eq!(fs::read_dir(path.join("runs")).unwrap().count(), 1);
+    assert_eq!(request(&mut client, "solver.latest", envelope(context.clone(), json!({})))["result"]["artifact_id"], json!(run));
+    fs::write(&waveform, &original_wave).unwrap();
+
+    let reprocess = change("원래 파형으로 후처리", reprocess);
+    let post_ack = request(&mut client, "job.submit", reprocess.clone());
+    let post = poll(&mut client, &post_ack["job_id"], &["completed"], &request);
+    assert_eq!(post["artifacts"].as_array().unwrap().len(), 22);
+    assert!(post.get("native_worker_attached").is_none());
+    let events = post["events"].as_array().unwrap();
+    assert!(events.iter().all(|event| event.get("process_id").is_none() && event["state"] != "running"));
+    let result = &events.last().unwrap()["operation_result"];
+    let new_folder = path.join("runs").join(result["artifact_id"].as_str().unwrap());
+    assert_ne!(result["artifact_id"], json!(run));
+    assert_eq!(result["snapshot"], operation["snapshot"]);
+    let derived: Value = serde_json::from_slice(&fs::read(new_folder.join("network.json")).unwrap()).unwrap();
+    assert_eq!(derived["values_ri"], network["values_ri"]);
+    assert_eq!(derived["provenance"]["raw_result_id"], json!(run));
+    assert_eq!(derived["provenance"]["execution_mode"], "postprocess_only");
+    assert_eq!(derived["provenance"]["engine_sha256"], network["provenance"]["engine_sha256"]);
+    assert_eq!(fs::read(new_folder.join("network.s2p")).unwrap(), fs::read(folder.join("network.s2p")).unwrap());
+    assert_eq!(fs::read(new_folder.join("excitation-2/port_ut_2")).unwrap(), original_wave);
+    assert_eq!(fs::read(folder.join("network.json")).unwrap(), network_bytes);
+    assert_eq!(request(&mut client, "solver.latest", envelope(context.clone(), json!({})))["result"], *result);
+    drop(client);
+    let mut client = Client::start_with_environment("mcp", path, None, &["TRACEWAVE_OPENEMS"]);
+    client.call(rpc("initialize", json!({"protocolVersion":"2025-11-25"})));
+    client.send(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    assert_eq!(tool(&mut client, "job.submit", reprocess), post_ack);
+    assert_eq!(fs::read_dir(path.join("runs")).unwrap().count(), 2);
+    println!("원시 결과 {}의 후처리 {}에서 독립 게시, openEMS 프로세스 없음, 124개 복소 값과 Touchstone 일치", run, result["artifact_id"]);
     println!("공개 openEMS PID {pid} 종료, 회수 {} ms, 고정 입력 및 이전 복소 산출물 유지", stopped["native_process"]["native_reap_ms"]);
     println!("이전 결과 {}에서 31개 S11, 1 GHz {} dB, 파일 22개와 SHA-256 일치", run, chart["samples"][0]["s11_db"]);
     (xml, report["mesh_statistics"]["cells"].as_u64().unwrap(), run)

@@ -1,7 +1,7 @@
 //! @brief 공개 해석 계획과 준비 결과의 불변 참조를 기록한다.
 
 use super::*;
-use crate::solver::{NATIVE_PCB_PROFILE, SolverInputs, make_native_plan, prepare_native_plan, solver_digest};
+use crate::solver::{NATIVE_PCB_PROFILE, SolverInputs, SolverMode, make_native_plan, prepare_native_plan, solver_digest};
 use std::time::Duration;
 
 impl Project
@@ -37,7 +37,8 @@ impl Project
         Ok(Operation::SolverPrepare { analysis_plan:reference.clone(), prepared_id:Uuid::new_v4(), budget_seconds:budget })
     }
 
-    pub(crate) fn solver_submission(&self, prepared_id: Uuid, hash: &str, budget: f64, executable: &Path) -> Result<Operation>
+    pub(crate) fn solver_submission(&self, prepared_id: Uuid, hash: &str, budget: f64,
+        executable: Option<&Path>, raw_result_id: Option<Uuid>) -> Result<Operation>
     {
         let reference = self.state.jobs.values().filter(|job| job.state() == "completed"
             && matches!(job.operation, Operation::SolverPrepare { .. }))
@@ -48,8 +49,9 @@ impl Project
         {
             return Err(Error::Integrity("요청한 준비 계획의 내용 해시가 다릅니다."));
         }
-        self.solver_inputs(reference, budget, executable, Uuid::nil())?;
-        Ok(Operation::SolverRun {prepared_plan:reference.clone(), budget_seconds:budget})
+        let mode = self.solver_mode(reference, executable, raw_result_id)?;
+        self.solver_inputs(reference, budget, &mode, Uuid::nil())?;
+        Ok(Operation::SolverRun {prepared_plan:reference.clone(), budget_seconds:budget, raw_result_id})
     }
 
     pub(crate) fn has_solver_work(&self) -> bool
@@ -62,13 +64,15 @@ impl Project
     {
         if let Some((key, mut task)) = self.active_solver.take()
         {
-            let state = self.state.jobs[&key].state();
+            let job = &self.state.jobs[&key];
+            let state = job.state();
             let cancelled = state == "cancel_requested";
+            let postprocessing = state == "postprocessing";
             if cancelled
             {
                 task.request_cancel(Instant::now());
             }
-            else if state == "preparing"
+            else if state == "preparing" && !matches!(job.operation, Operation::SolverRun {raw_result_id:Some(_), ..})
             {
                 if let Some(pid) = task.pid()
                 {
@@ -86,7 +90,10 @@ impl Project
                 return self.finish_solver(key, now, "cancelled", task.termination(), Vec::new());
             }
             let result = outcome.and_then(|staged| {
-                self.solver_event(key, "postprocessing", now, None)?;
+                if !postprocessing
+                {
+                    self.solver_event(key, "postprocessing", now, None)?;
+                }
                 let path = staged.publish(&self.root)?;
                 self.solver_outcome(&self.state.jobs[&key], &path)
             });
@@ -114,6 +121,10 @@ impl Project
             Ok(task) =>
             {
                 self.solver_event(key, "preparing", now, None)?;
+                if matches!(job.operation, Operation::SolverRun {raw_result_id:Some(_), ..})
+                {
+                    self.solver_event(key, "postprocessing", now, None)?;
+                }
                 self.active_solver = Some((key, task));
                 Ok(())
             }
@@ -134,16 +145,39 @@ impl Project
 
     fn launch_solver(&self, executable: Option<&Path>, job: &Job) -> Result<SolverTask>
     {
-        let Operation::SolverRun {prepared_plan, budget_seconds} = &job.operation else
+        let Operation::SolverRun {prepared_plan, budget_seconds, raw_result_id} = &job.operation else
         {
             return Err(Error::Integrity("해석 실행 작업의 입력 종류가 올바르지 않습니다."));
         };
-        let executable = executable.ok_or(Error::Unsupported("네이티브 openEMS 런타임이 필요합니다."))?;
-        let inputs = self.solver_inputs(prepared_plan, *budget_seconds, executable, job.run_id)?;
-        SolverTask::launch(self.root.clone(), executable.to_owned(), inputs)
+        let mode = self.solver_mode(prepared_plan, executable, *raw_result_id)?;
+        let inputs = self.solver_inputs(prepared_plan, *budget_seconds, &mode, job.run_id)?;
+        SolverTask::launch(self.root.clone(), mode, inputs)
     }
 
-    fn solver_inputs(&self, reference: &Value, budget: f64, executable: &Path, run: Uuid) -> Result<SolverInputs>
+    fn solver_mode(&self, prepared: &Value, executable: Option<&Path>, raw_result_id: Option<Uuid>) -> Result<SolverMode>
+    {
+        let Some(id) = raw_result_id else
+        {
+            let executable = executable.ok_or(Error::Unsupported("네이티브 openEMS 런타임이 필요합니다."))?;
+            return Ok(SolverMode::OpenEms(executable.canonicalize()?));
+        };
+        let origin = self.completed_solver_job(id)?;
+        if !matches!(&origin.operation, Operation::SolverRun {prepared_plan, ..} if prepared_plan == prepared)
+        {
+            return Err(Error::MissingArtifact("동일한 준비 계획의 봉인 원시 결과가 필요합니다."));
+        }
+        let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(origin)?)?;
+        let provenance = &manifest["provenance"];
+        if manifest["state"] != "completed" || provenance["run_id"] != json!(id)
+            || provenance["project_id"] != json!(self.id()) || provenance["prepared_plan_id"] != prepared["prepared_plan_id"]
+            || provenance["prepared_plan_hash"] != prepared["content_hash"]
+        {
+            return Err(Error::Integrity("봉인한 원시 결과에 원래 프로젝트와 준비 계획이 일치하지 않습니다."));
+        }
+        Ok(SolverMode::Raw {id, directory:self.root.join("runs").join(id.to_string()), manifest})
+    }
+
+    fn solver_inputs(&self, reference: &Value, budget: f64, mode: &SolverMode, run: Uuid) -> Result<SolverInputs>
     {
         let prepared = self.read_solver_artifact(reference)?;
         if prepared["schema"] != "rfad.prepared-plan/0.1" || prepared["validation_state"] != "prepared"
@@ -156,7 +190,8 @@ impl Project
         {
             return Err(Error::Integrity("같은 스냅샷으로 봉인한 준비 계획이 필요합니다."));
         }
-        if prepared["runtime_identity"]["engine_sha256"] != solver_digest(executable)?
+        if let SolverMode::OpenEms(executable) = mode
+            && prepared["runtime_identity"]["engine_sha256"] != solver_digest(executable)?
         {
             return Err(Error::Version("해석을 준비한 네이티브 실행 파일과 현재 파일이 다릅니다."));
         }
@@ -193,7 +228,7 @@ impl Project
 
     fn solver_outcome(&self, job: &Job, manifest: &Path) -> Result<(Value, Vec<Value>)>
     {
-        let Operation::SolverRun {prepared_plan, ..} = &job.operation else
+        let Operation::SolverRun {prepared_plan, raw_result_id, ..} = &job.operation else
         {
             return Err(Error::Integrity("완료한 해석 실행의 준비 참조가 없습니다."));
         };
@@ -203,6 +238,8 @@ impl Project
         if provenance["prepared_plan_id"] != prepared_plan["prepared_plan_id"] || provenance["prepared_plan_hash"] != prepared_plan["content_hash"]
             || provenance["analysis_plan_id"] != prepared["analysis_plan"]["plan_id"]
             || provenance["source_hash"] != prepared["snapshot"]["content_hash"]
+            || provenance["raw_result_id"] != json!(raw_result_id)
+            || (raw_result_id.is_some() && provenance["execution_mode"] != "postprocess_only")
         {
             return Err(Error::Integrity("게시한 복소 결과가 접수한 준비 계획에 속하지 않습니다."));
         }

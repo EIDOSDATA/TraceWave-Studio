@@ -101,14 +101,10 @@ impl Project
 
     fn solver_view(&self, id: Uuid) -> Result<SolverView<'_>>
     {
-        let job = self.state.jobs.values().find(|job| job.run_id == id && job.state() == "completed"
-            && matches!(job.operation, Operation::SolverRun { .. }))
-            .ok_or(Error::MissingArtifact("이 프로젝트에 등록된 완료 해석 결과가 없습니다."))?;
+        let job = self.completed_solver_job(id)?;
         let operation = job.events.last().and_then(|event| event.get("operation_result"))
             .ok_or(Error::Integrity("완료한 해석의 게시 응답이 없습니다."))?;
-        let manifest = job.artifacts.iter().find(|artifact| artifact["role"] == "raw_manifest")
-            .ok_or(Error::Integrity("완료한 해석의 원시 매니페스트가 없습니다."))?;
-        self.read_solver_output(id, manifest)?;
+        self.read_solver_manifest(job)?;
         self.read_solver_output(id, &operation["normalized_result"])?;
         let network = self.openems_network(id)?;
         let frequencies = network["frequency_hz"].as_array().ok_or(Error::Integrity("해석 결과의 주파수 축이 없습니다."))?;
@@ -120,6 +116,20 @@ impl Project
             "sample_count":frequencies.len(),"port_count":ports.len(),
             "physics_scope":"user_pcb_multiport_computed_unvalidated","physics_validation_state":"not_validated"});
         Ok(SolverView {job, operation, network, metadata})
+    }
+
+    pub(super) fn completed_solver_job(&self, id: Uuid) -> Result<&Job>
+    {
+        self.state.jobs.values().find(|job| job.run_id == id && job.state() == "completed"
+            && matches!(job.operation, Operation::SolverRun { .. }))
+            .ok_or(Error::MissingArtifact("이 프로젝트에 등록된 완료 해석 결과가 없습니다."))
+    }
+
+    pub(super) fn read_solver_manifest(&self, job: &Job) -> Result<Vec<u8>>
+    {
+        let manifest = job.artifacts.iter().find(|artifact| artifact["role"] == "raw_manifest")
+            .ok_or(Error::Integrity("완료한 해석의 원시 매니페스트가 없습니다."))?;
+        self.read_solver_output(job.run_id, manifest)
     }
 
     fn read_solver_output(&self, run: Uuid, artifact: &Value) -> Result<Vec<u8>>

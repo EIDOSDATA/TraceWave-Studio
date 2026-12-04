@@ -21,6 +21,11 @@ impl Client
 
     pub fn start_with_catalog(command: &str, path: &Path, catalog: Option<&Path>) -> Self
     {
+        Self::start_with_environment(command, path, catalog, &[])
+    }
+
+    pub fn start_with_environment(command: &str, path: &Path, catalog: Option<&Path>, removed: &[&str]) -> Self
+    {
         let executable = std::env::var_os("TRACEWAVE_PUBLIC_CORE")
             .unwrap_or_else(|| env!("CARGO_BIN_EXE_tracewave-core").into());
         let mut process = Command::new(executable);
@@ -32,6 +37,10 @@ impl Client
         else
         {
             process.env_remove("TRACEWAVE_CATALOG");
+        }
+        for variable in removed
+        {
+            process.env_remove(variable);
         }
         let mut child = process.spawn().unwrap();
         let sender = child.stdin.take().unwrap();
