@@ -399,6 +399,10 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
         {
             command["measurement"] = metadata.clone();
         }
+        if let Some(NativeCommand::SweepSelection {copies}) = &record.native_command
+        {
+            command["source_artifact_copies"] = copies.clone();
+        }
         if let Some(action) = history_action
         {
             command["history_action"] = action;
@@ -429,6 +433,13 @@ fn edit_parent(parents: &BTreeMap<Uuid, Vec<Uuid>>, id: Uuid) -> Result<Uuid>
 fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, record: &ReceiptRecord)
     -> Result<(Value, Value)>
 {
+    if matches!(record.native_command, Some(NativeCommand::SweepSelection { .. }))
+    {
+        let new = record.receipt.new_revision;
+        let before = project.read_revision(edit_parent(parents,new)?)?;
+        let after = project.read_revision(new)?;
+        return crate::project::selection_archive_commands(&before,&after);
+    }
     if matches!(record.native_command, Some(NativeCommand::Measurement { .. }))
     {
         let new = record.receipt.new_revision;

@@ -1,6 +1,7 @@
 //! @brief 봉인 후보를 원래 설계와 분리해 편집 사본으로 검토한다.
 
 use super::*;
+use super::expression::ParameterGraph;
 use super::preview_input::{fields, identity};
 use super::selection_scene::selection_scene;
 use super::storage::SweepKind;
@@ -14,7 +15,9 @@ const ORIGIN: &str = "rfad.sweep-selection";
 const LIBRARY: &str = "rfad.network-library";
 const COPY_LIMIT: u64 = 16 * 1024 * 1024;
 const COPY_REFERENCES: usize = 32;
+const COPY_DOCUMENT_LIMIT: usize = 512 * 1024;
 const ORIGIN_LIMIT: usize = 64 * 1024;
+const SELECTION_SCOPES: &[&str] = &["revision","geometry","physics","network","metrics","assessment","exports"];
 const SELECTION_FIELDS: &[&str] = &["expected_revision","study_id","index","definition_hash","source_pin","name","path","reason"];
 
 struct CandidateSelection
@@ -33,12 +36,13 @@ struct CopyFiles
     references: Vec<Value>,
 }
 
-pub(in crate::project) struct PreparedSelection
+struct PreparedSelection
 {
     pub preview: Value,
     pub base: Value,
     pub adopted: Value,
     pub files: BTreeMap<String,Vec<u8>>,
+    pub copies: Vec<Value>,
 }
 
 impl Project
@@ -88,17 +92,55 @@ impl Project
         let command = Uuid::new_v5(&self.id(),format!("selection-preview:{seed}").as_bytes());
         match self.prepare_sweep_selection(data,command)
         {
-            Ok(prepared) =>
-            {
-                let _ = (&prepared.base,&prepared.adopted,&prepared.files);
-                Ok(prepared.preview)
-            }
+            Ok(prepared) => Ok(prepared.preview),
             Err(error) => bounded(json!({"project_id":self.id(),"revision_id":self.head(),"study_id":data["study_id"],
                 "index":data["index"],"can_apply":false,"review_hash":null,"issues":[selection_diagnostic(&error)]})),
         }
     }
 
-    pub(in crate::project) fn prepare_sweep_selection(&self, data: &Value, command: Uuid) -> Result<PreparedSelection>
+    /// @brief 검토한 후보를 임시 프로젝트에서 한 번 적용하고 저장 개정과 영수증을 봉인한다.
+    pub(crate) fn stage_sweep_selection(&self, target: &Path, data: &Value, command: Uuid, key: Uuid,
+        digest: String, now: i64) -> Result<Value>
+    {
+        let prepared = self.prepare_sweep_selection(data,command)?;
+        if prepared.preview["review_hash"] != data["review_hash"]
+        {
+            return Err(Error::Conflict("검토한 후보나 새 사본 입력이 변경됐습니다. 다시 검토하십시오."));
+        }
+        let baseline = identity(&prepared.base["revision_id"])?;
+        let adopted = identity(&prepared.adopted["revision_id"])?;
+        let (forward, _) = selection_archive_commands(&prepared.base,&prepared.adopted)?;
+        let changed_ids: Vec<_> = forward["payload"]["parameters"].as_array()
+            .expect("검증한 채택 매개변수의 보존 명령").iter().map(|row| identity(&row["id"])).collect::<Result<_>>()?;
+        let scopes = SELECTION_SCOPES.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
+        let mut copy = Self::create(target,&prepared.base)?;
+        for (uri,bytes) in prepared.files
+        {
+            write_immutable(&copy.root.join(uri),&bytes)?;
+        }
+        let mut history = History::default();
+        history.record(Edit {before:baseline,after:adopted,command_id:Some(command),target:EditTarget::Archive {
+            changed_ids:changed_ids.clone(),undo_invalidation:scopes.clone(),redo_invalidation:scopes.clone(),
+        }});
+        let status = history.status();
+        let edit = copy.commit_edit(prepared.adopted,PendingEdit {
+            request_key:Uuid::new_v5(&command,b"sweep-selection-edit"),request_hash:digest.clone(),command_id:command,
+            revision_id:adopted,changed_ids,invalidation_set:Some(scopes),history_action:None,
+            native_command:Some(NativeCommand::SweepSelection {copies:json!(prepared.copies)}),public_expires_at:None,
+        },history)?;
+        let response = bounded(json!({"source_project_id":self.id(),"source_revision_id":self.head(),"new_project_id":copy.id(),
+            "path":data["path"],"revision_id":adopted,"revision_hash":edit.revision_hash,"history":status,
+            "source_pin":prepared.preview["source_pin"],"study_id":data["study_id"],"index":data["index"],"scope":"editing_copy_only"}))?;
+        let mut state = copy.state.clone();
+        state.saved = adopted;
+        state.selection_receipts.insert(key,SelectionReceipt {source_project:self.id(),delivery:ResponseReceipt {
+            digest,expires_at:now+RETENTION_SECONDS,response:response.clone(),
+        }});
+        copy.publish_state(state)?;
+        Ok(response)
+    }
+
+    fn prepare_sweep_selection(&self, data: &Value, command: Uuid) -> Result<PreparedSelection>
     {
         let revision = identity(&data["expected_revision"])?;
         if revision != self.head()
@@ -137,6 +179,10 @@ impl Project
         let mut origin = base["extensions"].get(ORIGIN).cloned().unwrap_or_else(|| json!({"schema":PROFILE,"records":[]}));
         let records = origin["records"].as_array_mut().filter(|rows| rows.len() < 16)
             .ok_or(Error::Resource("후보 채택 이력은 최대 16개입니다."))?;
+        if records.iter().any(|record| record["id"] == json!(command))
+        {
+            return Err(Error::Conflict("이미 원본에 기록된 후보 채택 명령 ID입니다."));
+        }
         let mut snapshot = candidate.definition["snapshot"].clone();
         let uri = snapshot["artifact"]["uri"].as_str().ok_or(Error::Integrity("선택 연구의 스냅샷 경로가 없습니다."))?;
         if !uri.starts_with("projects/")
@@ -159,9 +205,9 @@ impl Project
         adopted["parent_revision_ids"] = json!([initial]);
         let before_bytes = canonical_bytes(&base)?.len();
         let after_bytes = canonical_bytes(&adopted)?.len();
-        if before_bytes > MAX_DOCUMENT_BYTES as usize || after_bytes > MAX_DOCUMENT_BYTES as usize
+        if before_bytes > COPY_DOCUMENT_LIMIT || after_bytes > COPY_DOCUMENT_LIMIT
         {
-            return Err(Error::Resource("새 편집 사본의 원문 크기 상한을 초과했습니다."));
+            return Err(Error::Resource("새 편집 사본이 원문 512 KiB 상한을 초과했습니다."));
         }
         let input = SELECTION_FIELDS.iter().map(|key| ((*key).to_owned(),data[*key].clone())).collect::<serde_json::Map<_,_>>();
         let review = canonical_hash(&json!({"profile":PROFILE,"input":input,"baseline_hash":canonical_hash(&candidate.base)?,
@@ -179,7 +225,7 @@ impl Project
                 "source_revision_matches_current":candidate.base["revision_id"] == json!(revision),"scope":"editing_copy_only",
                 "saved_state":"adopted","undo_state":"copied_baseline"},
             "issues":[],"notice":"편집용 후보 채택입니다. 새 사본의 해석/수렴/제작/측정 검증은 별도이며 과거 합격 상태를 승계하지 않습니다."}))?;
-        Ok(PreparedSelection {preview,base,adopted,files:copies.blobs})
+        Ok(PreparedSelection {preview,base,adopted,files:copies.blobs,copies:copies.references})
     }
 
     fn candidate_selection(&self, study: Uuid, ordinal: usize) -> Result<CandidateSelection>
@@ -345,6 +391,14 @@ impl Project
         {
             references.push(source.clone());
         }
+        for record in self.state.receipts.values()
+        {
+            if let Some(NativeCommand::SweepSelection {copies}) = &record.native_command
+            {
+                references.extend(copies.as_array().into_iter().flatten().filter(|row| row["original_uri"] == source["uri"])
+                    .map(|row| row["copy"].clone()));
+            }
+        }
         let expected = references.first().ok_or(Error::Integrity("원본 프로젝트 명령에 등록되지 않은 계산 원문 참조입니다."))?;
         let uri = expected["uri"].as_str();
         if references.iter().any(|reference| reference != expected) || expected["sha256"] != source["sha256"]
@@ -391,7 +445,8 @@ impl Project
     }
 }
 
-pub(in crate::project) fn validate_selection(data: &Value, apply: bool) -> Result<()>
+/// @brief 읽기 검토와 적용 요청의 각각 다른 닫힌 입력 필드를 검사한다.
+pub(crate) fn validate_selection(data: &Value, apply: bool) -> Result<()>
 {
     let optional: &[&str] = if apply {&["review_hash","command_id"]} else {&[]};
     if !fields(data,SELECTION_FIELDS,optional)
@@ -417,6 +472,53 @@ pub(in crate::project) fn validate_selection(data: &Value, apply: bool) -> Resul
     }
     selection_slug(data["path"].as_str().ok_or(Error::Schema("새 편집 사본의 경로가 필요합니다."))?)?;
     Ok(())
+}
+
+/// @brief 봉인된 두 개정을 대조해 공개 보존용 채택 명령과 역명령을 복원한다.
+pub(crate) fn selection_archive_commands(before: &Value, after: &Value) -> Result<(Value,Value)>
+{
+    let old_origin = &before["extensions"][ORIGIN];
+    let new_origin = &after["extensions"][ORIGIN];
+    let old = if old_origin.is_null() {&[][..]} else
+    {
+        old_origin["records"].as_array().ok_or(Error::Integrity("원래 후보 채택 출처의 형식이 다릅니다."))?.as_slice()
+    };
+    let new = new_origin["records"].as_array().ok_or(Error::Integrity("새 후보 채택 출처의 형식이 다릅니다."))?;
+    if new_origin["schema"] != PROFILE || new.len() != old.len()+1 || &new[..old.len()] != old
+    {
+        return Err(Error::Integrity("후보 채택 출처에서 마지막 기록 한 건을 확인할 수 없습니다."));
+    }
+    let values = new.last().and_then(|record| record["values"].as_array()).filter(|rows| (1..=8).contains(&rows.len()))
+        .ok_or(Error::Integrity("후보 채택 출처의 리터럴 수량 기록이 다릅니다."))?;
+    let mut forward = Vec::with_capacity(values.len());
+    let mut inverse = Vec::with_capacity(values.len());
+    let mut checked = before.clone();
+    let mut used = BTreeSet::new();
+    for row in values
+    {
+        let id = identity(&row["id"])?;
+        let key = row["id"].as_str().expect("검증한 매개변수 UUID");
+        let parameter = &before["parameters"][key];
+        if !used.insert(id) || !parameter.is_object() || parameter.get("expression").is_some()
+            || parameter["quantity"] != row["before"] || after["parameters"][key]["quantity"] != row["after"]
+        {
+            return Err(Error::Integrity("후보 채택 기록의 리터럴 수량이 두 개정과 다릅니다."));
+        }
+        checked["parameters"][key]["quantity"] = row["after"].clone();
+        forward.push(json!({"id":id,"expected":row["before"],"replacement":row["after"]}));
+        inverse.push(json!({"id":id,"expected":row["after"],"replacement":row["before"]}));
+    }
+    let graph = ParameterGraph::parse(&before["parameters"]).map_err(|problem| problem.into_error())?;
+    graph.recalculate(&mut checked["parameters"]).map_err(|problem| problem.into_error())?;
+    checked["extensions"][ORIGIN] = new_origin.clone();
+    if editable_archive_hash(&checked)? != editable_archive_hash(after)?
+    {
+        return Err(Error::Integrity("후보 채택 수량 이외의 설계가 두 개정 사이에서 달라졌습니다."));
+    }
+    let command = |old: &Value,new: &Value,rows: Vec<Value>| -> Result<Value> {
+        Ok(json!({"type":"sweep.selection.apply","payload":{"parameters":rows,"expected_origin_hash":canonical_hash(old)?,"origin":new}}))
+    };
+    Ok((command(old_origin,new_origin,forward)?,command(new_origin,old_origin,inverse)?))
 }
 
 fn selection_slug(path: &str) -> Result<&str>

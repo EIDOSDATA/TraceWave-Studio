@@ -73,6 +73,78 @@ impl Workspace
         self.state.jobs.values().any(|job| job.id == id)
     }
 
+    /// @brief 원래 프로젝트를 읽기 전용으로 사용해 임시 사본과 접수 응답을 함께 게시한다.
+    pub fn apply_sweep_selection(&self, source: &Project, data: &Value, epoch: Uuid, key: &str, digest: String, now: i64)
+        -> Result<Value>
+    {
+        let request = external_key(epoch,key)?;
+        let projects = self.receiver.projects()?;
+        if let Some(receipt) = projects.iter().find_map(|(_,_,project)| project.selection_receipts.get(&request))
+        {
+            if receipt.source_project != source.id()
+            {
+                return Err(Error::Conflict("이 후보 채택 영수증은 다른 원본 프로젝트에 속합니다."));
+            }
+            check_cached_request(receipt.delivery.expires_at,&receipt.delivery.digest,&digest,now)?;
+            return Ok(receipt.delivery.response.clone());
+        }
+        self.check_key(request,epoch,now)?;
+        let path = data["path"].as_str().ok_or(Error::Schema("새 편집 사본의 경로가 필요합니다."))?;
+        let slug = project_slug(path)?;
+        let command: Uuid = serde_json::from_value(data["command_id"].clone())?;
+        let copy = Uuid::new_v5(&command,b"sweep-selection-project");
+        if projects.iter().any(|(_,_,project)| project.project_id == copy)
+        {
+            return Err(Error::Conflict("같은 명령으로 생성한 사본이 이미 있습니다. 접수 영수증을 확인하십시오."));
+        }
+        let folder = self.receiver.project_folder()?;
+        if self.receiver.has_reserved_path(path) || existing_alias(&folder,slug)?.is_some()
+        {
+            return Err(Error::Conflict("기존 프로젝트나 복원 예약 경로가 이미 있습니다."));
+        }
+        if projects.len() >= MAX_PROJECTS
+        {
+            return Err(Error::Resource("작업 영역의 프로젝트 수가 32개에 도달했습니다."));
+        }
+        let staging = tempfile::Builder::new().prefix(".tracewave-selection-").tempdir_in(&folder)?;
+        let staged = staging.path().join(slug);
+        let response = source.stage_sweep_selection(&staged,data,command,request,digest,now)?;
+        publish_project_folder(&staged,&folder.join(slug))?;
+        Ok(response)
+    }
+
+    /// @brief 새 사본의 접수를 확인하며 영수증이 없을 때에는 생성 여부를 단정하지 않는다.
+    pub fn sweep_selection_receipt(&self, source: Uuid, epoch: Uuid, key: &str, now: i64) -> Result<Value>
+    {
+        let request = external_key(epoch,key)?;
+        let projects = self.receiver.projects()?;
+        if !projects.iter().any(|(_,_,project)| project.project_id == source)
+        {
+            return Err(Error::Conflict("접수 영수증의 원본 프로젝트가 작업 영역에 없습니다."));
+        }
+        let receipt = projects.iter().find_map(|(_,_,project)| project.selection_receipts.get(&request));
+        if let Some(receipt) = receipt
+        {
+            if receipt.source_project != source
+            {
+                return Err(Error::Conflict("이 후보 채택 영수증은 다른 원본 프로젝트에 속합니다."));
+            }
+            if receipt.delivery.expires_at > now
+            {
+                return Ok(json!({"status":"found","authoritative":true,"response":receipt.delivery.response,
+                    "reason":"보존된 원자 접수 영수증을 확인했습니다."}));
+            }
+        }
+        else if self.has_request(request) || projects.iter().any(|(_,_,project)| project.requests.contains(&request))
+        {
+            return Err(Error::Conflict("같은 요청 키가 후보 채택 이외의 기능에 사용됐습니다."));
+        }
+        let active = self.receiver.epoch(now).is_some_and(|active| active.id == epoch);
+        let status = if receipt.is_none() && active {"unresolved"} else {"expired"};
+        Ok(json!({"status":status,"authoritative":true,"response":null,
+            "reason":"생성 여부를 확정할 보존 영수증이 없습니다. 원 작업 확인 전 새 요청 키로 다시 생성하지 마십시오."}))
+    }
+
     pub fn admit_creation(&mut self, request: CreationRequest<'_>, now: i64) -> Result<Value>
     {
         let key = external_key(request.epoch, request.key)?;

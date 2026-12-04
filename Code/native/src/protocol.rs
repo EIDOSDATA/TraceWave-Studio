@@ -62,6 +62,7 @@ const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity", "sweep.preview
     "sweep.refine_preview"];
 const SWEEP_MUTATIONS: &[&str] = &["sweep.create", "sweep.start", "sweep.cancel", "sweep.resume"];
 const SWEEP_SELECTION_READS: &[&str] = &["sweep.selection.context", "sweep.selection.preview"];
+const SWEEP_SELECTION_WORKSPACE: &[&str] = &["sweep.selection.apply", "sweep.selection.receipt"];
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
     "measurement.quantity", "measurement.receipt", "measurement.preview", "measurement.compare", "measurement.conditions"];
 const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add", "measurement.apply", "measurement.align"];
@@ -334,8 +335,45 @@ impl Session
         Some(self.rpc(id, method, params, now))
     }
 
+    fn workspace_sweep_selection(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let Authority::Workspace {workspace,active,background} = &mut self.authority else
+        {
+            return Err(Error::Unsupported("후보 채택 사본의 게시와 영수증에는 작업 영역 연결이 필요합니다."));
+        };
+        let context = &params["context"];
+        if !fields(context,&["project_id"])
+        {
+            return Err(Error::Schema("후보 채택의 원본 프로젝트 ID가 필요합니다."));
+        }
+        let source = identity(&context["project_id"])?;
+        let data = &params["input"];
+        if method == "sweep.selection.receipt"
+        {
+            if !fields(params,&["contract_version","context","input"]) || !fields(data,&["request_key","request_key_epoch"])
+            {
+                return Err(Error::Schema("후보 채택 영수증의 요청 키와 발급 epoch가 필요합니다."));
+            }
+            if params["contract_version"] != VERSION
+            {
+                return Err(Error::Version("지원하지 않는 공개 API 버전입니다."));
+            }
+            return workspace.sweep_selection_receipt(source,identity(&data["request_key_epoch"])?,request_key(&data["request_key"])?,now);
+        }
+        let (key,epoch) = mutation_identity(params)?;
+        crate::project::validate_selection(data,true)?;
+        let digest = canonical_hash(&json!({"method":method,"context":context,"input":data}))?;
+        select_workspace_project(workspace,active,background,method,params,now)?;
+        let source = active.as_ref().ok_or(Error::Integrity("선택한 원본 프로젝트를 작업 영역에서 열 수 없습니다."))?;
+        workspace.apply_sweep_selection(source,data,epoch,key,digest,now)
+    }
+
     fn rpc(&mut self, id: Value, method: &str, params: &Value, now: i64) -> Value
     {
+        if SWEEP_SELECTION_WORKSPACE.contains(&method)
+        {
+            return domain_result(id,self.workspace_sweep_selection(method,params,now));
+        }
         if let Authority::Workspace {workspace, active, background} = &mut self.authority
         {
             if method == "capabilities.get" || ARCHIVE_RECEIVE_METHODS.contains(&method)
@@ -1364,6 +1402,7 @@ impl Session
                 if matches!(&self.authority, Authority::Workspace {..})
                 {
                     names.extend(ARCHIVE_RECEIVE_METHODS.iter().map(|name| (*name).to_owned()));
+                    names.extend(SWEEP_SELECTION_WORKSPACE.iter().map(|name| (*name).to_owned()));
                 }
                 names.sort_unstable();
                 json!({"tools": names.iter().map(|name| tool(name)).collect::<Vec<_>>()})
@@ -1375,7 +1414,8 @@ impl Session
                     return fault(id, -32602, "Unknown tool", None);
                 };
                 let allowed = name == "capabilities.get" || CATALOG_METHODS.contains(&name) || method_requires_project(name)
-                    || (matches!(&self.authority, Authority::Workspace {..}) && ARCHIVE_RECEIVE_METHODS.contains(&name));
+                    || (matches!(&self.authority, Authority::Workspace {..})
+                        && (ARCHIVE_RECEIVE_METHODS.contains(&name) || SWEEP_SELECTION_WORKSPACE.contains(&name)));
                 if !keys_allowed(params, &["name", "arguments", "_meta"]) || !allowed
                 {
                     return fault(id, -32602, "Unknown tool", None);
@@ -1639,6 +1679,9 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
         {
             let epoch = receiver.issue_epoch(now)?;
             let mut methods = project_methods();
+            methods.extend(SWEEP_SELECTION_WORKSPACE.iter().map(|&name| {
+                (name.to_owned(),json!({"status":"implemented","extension_profile":"rfad.sweep-selection/0.1"}))
+            }));
             methods.extend(ARCHIVE_RECEIVE_METHODS.iter().map(|name| {
                 ((*name).to_owned(), json!({"status":"implemented","extension_profile":ARCHIVE_RECEIVE_PROFILE}))
             }));
@@ -1697,7 +1740,7 @@ fn tool(name: &str) -> Value
 
 fn is_mutation(name: &str) -> bool
 {
-    is_project_mutation(name) || matches!(name, "archive.receive.reserve" | "archive.receive.apply")
+    is_project_mutation(name) || matches!(name, "archive.receive.reserve" | "archive.receive.apply" | "sweep.selection.apply")
 }
 
 fn is_project_mutation(name: &str) -> bool
