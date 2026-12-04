@@ -1,9 +1,11 @@
 //! @brief 고정 측정 자료의 포트 순열과 선형 RI 보간을 검토하고 계보를 읽는다.
 
+mod diagnostics;
+
 use super::editor::{AnchoredControl, Input, Review, focus, input_pair, reveal_focus, value_and_unit};
 use super::{array, identity, status, table};
 use crate::result_view::{Tab, action, source_button};
-use crate::result_view::network::{sample_state, scalar};
+use crate::result_view::network::{impedance, sample_state, scalar};
 use crate::workspace::{Workspace, control, section_title};
 use gpui::{App, ClickEvent, Context, Div, FocusHandle, Role, ScrollHandle, Window, div, prelude::*, rgb};
 use serde_json::{Value, json};
@@ -54,6 +56,37 @@ enum Grid
     Range,
 }
 
+#[derive(Clone, Copy)]
+enum Operation
+{
+    Ports,
+    Reference,
+    Interpolation,
+}
+
+impl Operation
+{
+    fn label(self) -> &'static str
+    {
+        match self
+        {
+            Self::Ports => "포트 순열",
+            Self::Reference => "Z0 재정규화",
+            Self::Interpolation => "선형 RI 보간",
+        }
+    }
+
+    fn index(self) -> usize
+    {
+        match self
+        {
+            Self::Ports => 0,
+            Self::Reference => 1,
+            Self::Interpolation => 2,
+        }
+    }
+}
+
 struct Draft
 {
     source: Value,
@@ -63,7 +96,10 @@ struct Draft
     command: Uuid,
     order: Vec<usize>,
     grid: Grid,
-    interpolate_first: bool,
+    renormalize: bool,
+    references: Vec<Input>,
+    operations: [Operation; 3],
+    operation_controls: [[AnchoredControl; 2]; 3],
     name: Input,
     reason: Input,
     evidence: Input,
@@ -91,23 +127,81 @@ impl Draft
         let stop = field("measurement-align-stop","선형 격자 마지막 주파수",80);
         let count = field("measurement-align-count","표본 수",81);
         let gap = field("measurement-align-gap","보간 최대 간격 (값과 단위)",82);
-        let order = (0..array(&source["descriptor"]["port_ids"]).len()).collect();
-        Self {source:source.clone(),record,revision,stamp,command:Uuid::new_v4(),order,grid:Grid::Unchanged,interpolate_first:false,
+        let descriptor = &source["descriptor"];
+        let order: Vec<_> = (0..array(&descriptor["port_ids"]).len()).collect();
+        let references = if descriptor["parameter_kind"] == "S"
+        {
+            order.iter().map(|&index| {
+                let port = descriptor["port_names"][index].as_str().unwrap_or("이름 미정");
+                Input::new(format!("measurement-align-z0-{index}"),format!("원래 {}번 {port} 기준 임피던스 (ohm, kohm)",index + 1),
+                    String::new(),76,scroll,window,cx)
+            }).collect()
+        }
+        else
+        {
+            Vec::new()
+        };
+        let operation_controls = std::array::from_fn(|_| std::array::from_fn(|_| AnchoredControl::new(83,scroll,window,cx)));
+        Self {source:source.clone(),record,revision,stamp,command:Uuid::new_v4(),order,grid:Grid::Unchanged,renormalize:false,references,operation_controls,
+            operations:[Operation::Ports,Operation::Reference,Operation::Interpolation],
             name,reason,evidence,frequencies,start,stop,count,gap,review:None,
             review_button:AnchoredControl::new(90,scroll,window,cx),apply_button:AnchoredControl::new(91,scroll,window,cx)}
     }
 
-    /// @brief 사용자가 바꾼 순열과 단위가 있는 보간 입력을 명시 순서로 보낸다.
+    /// @brief 연산 순서의 포트 위치에 맞춰 원래 포트별 Z0와 보간 입력을 전달한다.
     fn input(&self, cx: &App) -> Result<Value>
     {
         let mut operations = Vec::new();
-        if self.order.iter().copied().ne(0..self.order.len())
+        let mut ports: Vec<_> = (0..self.order.len()).collect();
+        for operation in self.operations.into_iter().filter(|operation| self.active(*operation))
         {
-            operations.push(json!({"kind":"permute_ports","order":self.order}));
+            let input = match operation
+            {
+                Operation::Ports =>
+                {
+                    ports.clone_from(&self.order);
+                    json!({"kind":"permute_ports","order":self.order})
+                }
+                Operation::Reference =>
+                {
+                    let references = ports.iter().map(|&index| {
+                        let value = self.references[index].value(cx)?;
+                        let (text,unit) = value_and_unit(value,"모든 포트의 기준 임피던스를 값과 단위로 입력하십시오.")?;
+                        Ok(json!({"text":text,"unit":unit,"source_refs":[]}))
+                    }).collect::<Result<Vec<_>>>()?;
+                    json!({"kind":"renormalize","references":references})
+                }
+                Operation::Interpolation => self.interpolation(cx)?,
+            };
+            operations.push(input);
         }
+        if operations.is_empty()
+        {
+            return Err(Error::Schema("포트 순서 변경, 기준 임피던스 재정규화 또는 선형 RI 보간을 지정하십시오."));
+        }
+        let evidence = self.evidence.value(cx)?;
+        let sources: Vec<_> = (!evidence.trim().is_empty()).then_some(evidence).into_iter().collect();
+        Ok(json!({"expected_revision":self.revision,"draft_time_utc":self.stamp,"operation":"align",
+            "parameters":{"source":self.source["source"],"pin":self.source["pin"],"record":self.record,"name":self.name.value(cx)?,
+                "specification":{"schema":"rfad.measurement-alignment-input/0.1","operations":operations,
+                    "reason":self.reason.value(cx)?,"source_refs":sources}}}))
+    }
+
+    fn active(&self, operation: Operation) -> bool
+    {
+        match operation
+        {
+            Operation::Ports => self.order.iter().copied().ne(0..self.order.len()),
+            Operation::Reference => self.renormalize,
+            Operation::Interpolation => self.grid != Grid::Unchanged,
+        }
+    }
+
+    fn interpolation(&self, cx: &App) -> Result<Value>
+    {
         let frequencies = match self.grid
         {
-            Grid::Unchanged => Value::Null,
+            Grid::Unchanged => return Err(Error::Conflict("선형 RI 보간 격자를 선택하십시오.")),
             Grid::Explicit =>
             {
                 let values = self.frequencies.value(cx)?.split(',').map(alignment_quantity).collect::<Result<Vec<_>>>()?;
@@ -121,24 +215,7 @@ impl Draft
                     "stop":alignment_quantity(self.stop.value(cx)?)?,"count":count})
             }
         };
-        if !frequencies.is_null()
-        {
-            operations.push(json!({"kind":"linear_ri","frequencies":frequencies,"max_gap":alignment_quantity(self.gap.value(cx)?)?}));
-        }
-        if operations.is_empty()
-        {
-            return Err(Error::Schema("포트 순서를 바꾸거나 선형 RI 보간을 선택하십시오."));
-        }
-        if self.interpolate_first && operations.len() == 2
-        {
-            operations.reverse();
-        }
-        let evidence = self.evidence.value(cx)?;
-        let sources: Vec<_> = (!evidence.trim().is_empty()).then_some(evidence).into_iter().collect();
-        Ok(json!({"expected_revision":self.revision,"draft_time_utc":self.stamp,"operation":"align",
-            "parameters":{"source":self.source["source"],"pin":self.source["pin"],"record":self.record,"name":self.name.value(cx)?,
-                "specification":{"schema":"rfad.measurement-alignment-input/0.1","operations":operations,
-                    "reason":self.reason.value(cx)?,"source_refs":sources}}}))
+        Ok(json!({"kind":"linear_ri","frequencies":frequencies,"max_gap":alignment_quantity(self.gap.value(cx)?)?}))
     }
 
     fn render(&self, cx: &mut Context<Workspace>) -> Div
@@ -158,6 +235,11 @@ impl Draft
                     .when(index + 1 < self.order.len(), |row| row.child(source_button(format!("measurement-align-down-{index}"),format!("{label} 아래로 이동"),49,false)
                         .on_click(change(cx,move |draft| draft.order.swap(index,index+1)))))
             }))
+            .when(!self.references.is_empty(), |panel| panel.child(div().flex().child(
+                control("measurement-align-renormalize","기준 임피던스 재정규화",75).aria_selected(self.renormalize)
+                    .when(self.renormalize,|button| button.bg(rgb(0xe5eefc)))
+                    .on_click(change(cx, |draft| draft.renormalize = !draft.renormalize)))))
+            .when(self.renormalize, |panel| panel.children(self.references.iter().map(Input::render)))
             .child(section_title("주파수 격자"))
             .child(div().flex().flex_wrap().gap_2().children([
                 ("measurement-align-grid-unchanged","원래 표본",Grid::Unchanged),
@@ -172,14 +254,7 @@ impl Draft
             Grid::Explicit => panel.child(self.frequencies.render()).child(self.gap.render()),
             Grid::Range => panel.child(input_pair(&self.start,&self.stop)).child(input_pair(&self.count,&self.gap)),
         };
-        if self.grid != Grid::Unchanged && self.order.iter().copied().ne(0..self.order.len())
-        {
-            let label = if self.interpolate_first {"연산 순서 · RI 보간, 포트 순열"} else {"연산 순서 · 포트 순열, RI 보간"};
-            panel = panel.child(div().flex().flex_wrap().gap_2()
-                .child(status("measurement-align-operation-order-label",label.to_owned()))
-                .child(control("measurement-align-operation-order","연산 순서 바꾸기",83)
-                    .on_click(change(cx, |draft| draft.interpolate_first = !draft.interpolate_first))));
-        }
+        panel = panel.child(self.operation_order(cx));
         if let Some(review) = &self.review
         {
             panel = panel.child(review_table(review));
@@ -194,6 +269,62 @@ impl Draft
                 view.measurement.alignment.draft = None;
                 view.measurement.notice = None;
             }))))
+    }
+
+    fn operation_order(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let active: Vec<_> = self.operations.into_iter().enumerate().filter(|(_,operation)| self.active(*operation)).collect();
+        let mut panel = div().flex().flex_col().gap_1();
+        if active.len() > 1
+        {
+            panel = panel.child(section_title("연산 순서")).children(active.iter().enumerate().map(|(position,&(slot,operation))| {
+                let label = operation.label();
+                let id = operation.index();
+                let [up,down] = &self.operation_controls[id];
+                div().flex().flex_wrap().gap_2()
+                    .child(status(format!("measurement-align-operation-{position}"),format!("{}단계 {label}",position + 1)))
+                    .when(position > 0, |row| {
+                        let previous = active[position-1].0;
+                        row.child(source_button(format!("measurement-align-operation-up-{id}"),format!("{label} 먼저 적용"),58,false)
+                            .track_focus(&up.focus).anchor_scroll(Some(up.anchor.clone()))
+                            .on_click(cx.listener(move |workspace, _, window, cx| {
+                                move_operation(workspace,slot,previous,usize::from(position == 1),window,cx);
+                            })))
+                    })
+                    .when(position + 1 < active.len(), |row| {
+                        let next = active[position+1].0;
+                        let next_direction = usize::from(position + 2 < active.len());
+                        row.child(source_button(format!("measurement-align-operation-down-{id}"),format!("{label} 나중에 적용"),58,false)
+                            .track_focus(&down.focus).anchor_scroll(Some(down.anchor.clone()))
+                            .on_click(cx.listener(move |workspace, _, window, cx| {
+                                move_operation(workspace,slot,next,next_direction,window,cx);
+                            })))
+                    })
+            }));
+        }
+        panel
+    }
+}
+
+fn move_operation(workspace: &mut Workspace, from: usize, to: usize, direction: usize, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let next = workspace.update_results(|view, _| {
+        let draft = view.measurement.alignment.draft.as_mut()?;
+        let id = draft.operations[from].index();
+        draft.operations.swap(from,to);
+        draft.review = None;
+        view.measurement.notice = None;
+        let button = &draft.operation_controls[id][direction];
+        Some((button.focus.clone(),button.anchor.clone()))
+    }).flatten();
+    if let Some((handle,anchor)) = next
+    {
+        reveal_focus(handle.clone(),anchor,window,cx);
+        focus(Some(handle),window,cx);
+    }
+    else
+    {
+        cx.notify();
     }
 }
 
@@ -348,6 +479,20 @@ fn review_table(review: &Review) -> Div
                 number_text(&row["imag"]),sample_state(&row["status"]).to_owned()])
         }).collect();
         panel = panel.child(table("measurement-align-preview","정렬 후보의 첫 회로망 채널",&["주파수","실수","허수","상태"],samples));
+        let diagnostics = array(&candidate["diagnostics"]);
+        if !diagnostics.is_empty()
+        {
+            let total = candidate["diagnostic_count"].as_u64().unwrap_or_default();
+            let descriptor = &candidate["descriptor"];
+            for (index,name) in array(&descriptor["port_names"]).iter().enumerate()
+            {
+                let reference = impedance(&descriptor["z0_ohm"][index]);
+                panel = panel.child(status(format!("measurement-align-preview-reference-{index}"),
+                    format!("{}번 포트 {} · 기준 임피던스 {reference}",index + 1,text(name))));
+            }
+            panel = panel.child(status("measurement-align-diagnostic-count",format!("후보 수치 진단 1–{} / {total}행",diagnostics.len())))
+                .child(diagnostics::diagnostics_table("measurement-align-diagnostics",diagnostics,0));
+        }
     }
     panel.children(array(&candidate["issues"]).iter().enumerate().map(|(index,issue)| {
         let id = format!("measurement-align-issue-{index}");
@@ -361,21 +506,32 @@ struct History
     reference: Value,
     summary: Value,
     page: Value,
+    diagnostics: Option<diagnostics::Diagnostics>,
+    show_diagnostics: bool,
     previous: AnchoredControl,
     next: AnchoredControl,
 }
 
 impl History
 {
+    fn current_page(&self) -> &Value
+    {
+        if let Some(diagnostics) = self.diagnostics.as_ref().filter(|_| self.show_diagnostics)
+        {
+            return &diagnostics.page;
+        }
+        &self.page
+    }
+
     fn render(&self, open_focus: &FocusHandle, cx: &mut Context<Workspace>) -> Div
     {
         let source = self.summary["source"].clone();
         let origin = &self.summary["input"]["pin"]["dataset_sha256"];
         let record = &self.summary["input"]["record"];
-        let rows = array(&self.page["items"]);
-        let offset = self.page["offset"].as_u64().unwrap_or(0);
-        let total = self.page["total"].as_u64().unwrap_or(0);
-        div().flex().flex_col().gap_2().child(section_title("정렬 표본 계보"))
+        let page = self.current_page();
+        let offset = page["offset"].as_u64().unwrap_or(0);
+        let total = page["total"].as_u64().unwrap_or(0);
+        let mut panel = div().flex().flex_col().gap_2().child(section_title("정렬 이력"))
             .child(status("measurement-alignment-summary",format!("{} · 생성 개정 {}",
                 text(&self.summary["name"]),text(&self.reference["revision_id"]))))
             .child(status("measurement-alignment-origin",format!("원래 복소 자료 SHA-256 {}",text(origin))))
@@ -393,24 +549,60 @@ impl History
                     .on_click(action(cx,|view, _| {
                         view.measurement.alignment.close_history();
                         view.measurement.notice = None;
-                    }))))
-            .child(table("measurement-alignment-lineage","봉인한 정렬 표본 계보",
+                    }))));
+        if self.diagnostics.is_some()
+        {
+            panel = panel.child(div().flex().flex_wrap().gap_2()
+                .child(control("measurement-alignment-show-lineage","표본 계보",58).aria_selected(!self.show_diagnostics)
+                    .when(!self.show_diagnostics,|button| button.bg(rgb(0xe5eefc)))
+                    .on_click(show_diagnostics(cx,false)))
+                .child(control("measurement-alignment-show-diagnostics","수치 진단",59).aria_selected(self.show_diagnostics)
+                    .when(self.show_diagnostics,|button| button.bg(rgb(0xe5eefc)))
+                    .on_click(show_diagnostics(cx,true))));
+        }
+        let (title,rows) = if self.show_diagnostics
+        {
+            let rows = array(&page["diagnostics"]);
+            panel = panel.child(diagnostics::diagnostics_table("measurement-alignment-diagnostics",rows,offset as usize));
+            if let Some(digest) = page["artifact"]["sha256"].as_str()
+            {
+                panel = panel.child(status("measurement-alignment-diagnostics-digest",format!("봉인 진단 SHA-256 {digest}")));
+            }
+            ("진단",rows.len())
+        }
+        else
+        {
+            let rows = array(&page["items"]);
+            panel = panel.child(table("measurement-alignment-lineage","봉인한 정렬 표본 계보",
                 &["연산","종류","주파수","원래 순번","오른쪽 가중치"],rows.iter().enumerate().map(|(index,row)| {
                     let indices = array(&row["source_indices"]).iter().map(Value::to_string).collect::<Vec<_>>().join(", ");
                     (format!("measurement-alignment-lineage-{}",offset as usize + index),vec![number_text(&row["operation"]),
                         text(&row["kind"]).to_owned(),frequency_text(&row["frequency_hz"]),indices,number_text(&row["weight"])])
-                }).collect()))
-            .child(status("measurement-alignment-page",format!("계보 {}–{} / {total}행",offset + 1,offset + rows.len() as u64)))
+                }).collect()));
+            ("계보",rows.len())
+        };
+        panel.child(status("measurement-alignment-page",format!("{title} {}–{} / {total}행",if rows > 0 {offset + 1} else {0},offset + rows as u64)))
             .child(div().flex().gap_2()
-                .when(offset > 0, |row| row.child(control("measurement-alignment-prev","이전 계보",60)
+                .when(offset > 0, |row| row.child(control("measurement-alignment-prev",if self.show_diagnostics {"이전 진단"} else {"이전 계보"},60)
                     .track_focus(&self.previous.focus).anchor_scroll(Some(self.previous.anchor.clone()))
                     .on_click(cx.listener(move |workspace, _, window, cx| {
                         page_lineage(workspace,(offset as usize).saturating_sub(HISTORY_PAGE),false,window,cx);
                     }))))
-                .when_some(self.page["next_offset"].as_u64(), |row, next| row.child(control("measurement-alignment-next","다음 계보",61)
+                .when_some(page["next_offset"].as_u64(), |row, next| row.child(control("measurement-alignment-next",if self.show_diagnostics {"다음 진단"} else {"다음 계보"},61)
                     .track_focus(&self.next.focus).anchor_scroll(Some(self.next.anchor.clone()))
                     .on_click(cx.listener(move |workspace, _, window, cx| page_lineage(workspace,next as usize,true,window,cx))))))
     }
+}
+
+fn show_diagnostics(cx: &mut Context<Workspace>, selected: bool) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static
+{
+    action(cx,move |view, _| {
+        if let Some(history) = &mut view.measurement.alignment.history
+        {
+            history.show_diagnostics = selected && history.diagnostics.is_some();
+            view.measurement.notice = None;
+        }
+    })
 }
 
 pub(super) fn list(rows: &Value, cx: &mut Context<Workspace>) -> Div
@@ -440,7 +632,9 @@ fn open_history(project: &Project, reference: &Value, notice: &mut Option<(Strin
     window: &mut Window, cx: &mut Context<Workspace>) -> Option<History>
 {
     let outcome: Result<History> = (|| {
-        Ok(History {reference:reference.clone(),summary:section(project,reference,"summary",0)?,page:section(project,reference,"lineage",0)?,
+        let summary = section(project,reference,"summary",0)?;
+        let diagnostics = diagnostics::Diagnostics::open(project,&summary)?;
+        Ok(History {reference:reference.clone(),summary,page:section(project,reference,"lineage",0)?,diagnostics,show_diagnostics:false,
             previous:AnchoredControl::new(60,scroll,window,cx),next:AnchoredControl::new(61,scroll,window,cx)})
     })();
     match outcome
@@ -463,12 +657,28 @@ fn page_lineage(workspace: &mut Workspace, offset: usize, forward: bool, window:
     let next = workspace.update_results(|view, project| {
         let measurement = &mut view.measurement;
         let history = measurement.alignment.history.as_mut()?;
-        match section(project,&history.reference,"lineage",offset)
+        let diagnosis = history.diagnostics.as_mut().filter(|_| history.show_diagnostics);
+        let outcome = if let Some(diagnostics) = diagnosis.as_ref()
+        {
+            diagnostics.read(project,offset)
+        }
+        else
+        {
+            section(project,&history.reference,"lineage",offset)
+        };
+        match outcome
         {
             Ok(page) =>
             {
                 let button = if page["next_offset"].is_number() && (forward || offset == 0) {&history.next} else {&history.previous};
-                history.page = page;
+                if let Some(diagnostics) = diagnosis
+                {
+                    diagnostics.page = page;
+                }
+                else
+                {
+                    history.page = page;
+                }
                 measurement.notice = None;
                 Some((button.focus.clone(),button.anchor.clone()))
             }

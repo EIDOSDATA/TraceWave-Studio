@@ -61,7 +61,26 @@ impl Project
             return Err(Error::Conflict("현재 설계 개정이 바뀌었습니다. 다시 조회하십시오."));
         }
         let source = self.result_source(&json!({"kind":"network","dataset_id":id,"revision_id":expected,"snapshot_id":null}))?;
-        let artifact = &source.record["entry"]["diagnostics"];
+        self.network_diagnostics_page(&source.record["entry"]["diagnostics"],input)
+    }
+
+    /// @brief 과거 개정을 포함한 고정 복소 자료의 봉인 진단을 조회한다.
+    pub fn read_pinned_network_diagnostics(&self, source: &Value, pin: &Value, dataset: &Value, input: &Value) -> Result<Value>
+    {
+        if source["kind"] != "network"
+        {
+            return Err(Error::Unsupported("봉인한 복소 자료의 계산 진단이 필요합니다."));
+        }
+        let source = self.pinned_source(source,pin)?;
+        if source.artifact != *dataset
+        {
+            return Err(Error::Integrity("정렬 이력과 진단의 복소 자료 원문 참조가 다릅니다."));
+        }
+        self.network_diagnostics_page(&source.record["entry"]["diagnostics"],input)
+    }
+
+    fn network_diagnostics_page(&self, artifact: &Value, input: &Value) -> Result<Value>
+    {
         let diagnosed = if artifact.is_null()
         {
             json!({"schema":"rfad.network-diagnostics/0.1","samples":[]})
