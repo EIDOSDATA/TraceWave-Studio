@@ -1,6 +1,7 @@
 //! @brief 프로젝트 단일 기록자와 불변 개정 파일을 관리한다.
 
 use crate::canonical::{canonical_bytes, canonical_hash, sha256};
+use crate::history::{Direction, Edit, HISTORY_LIMIT, History, HistoryRequest, HistoryStatus};
 use crate::translate::{MoveReceipt, MoveRequest, translate};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,15 @@ struct ReceiptRecord
     receipt: MoveReceipt,
 }
 
+struct PendingEdit
+{
+    request_key: Uuid,
+    request_hash: String,
+    command_id: Uuid,
+    revision_id: Uuid,
+    geometry_id: Uuid,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct State
 {
@@ -44,6 +54,8 @@ struct State
     revisions: BTreeMap<Uuid, Revision>,
     #[serde(default)]
     receipts: BTreeMap<Uuid, ReceiptRecord>,
+    #[serde(default)]
+    history: Option<History>,
 }
 
 /// @brief 폴더의 잠금을 보유하는 동안 프로젝트를 편집할 수 있다.
@@ -79,6 +91,7 @@ impl Project
             saved: revision_id,
             revisions: BTreeMap::from([(revision_id, revision)]),
             receipts: BTreeMap::new(),
+            history: Some(History::default()),
         };
         write_revision(&root, revision_id, &raw)?;
         write_state(&root, &state)?;
@@ -99,7 +112,7 @@ impl Project
         {
             return Err(Error::Version("지원하지 않는 네이티브 저장 형식입니다."));
         }
-        let project = Self {
+        let mut project = Self {
             root,
             state,
             _lock: lock,
@@ -108,6 +121,19 @@ impl Project
         if project.head() != project.saved_revision()
         {
             project.read_revision(project.saved_revision())?;
+        }
+        if project.state.history.is_none()
+        {
+            project.state.history = Some(project.recover_previous_history()?);
+        }
+        let history = project.edit_history();
+        if history.undo.len() + history.redo.len() > HISTORY_LIMIT
+            || history.undo.iter().chain(&history.redo).any(|edit| {
+                !project.state.revisions.contains_key(&edit.before)
+                    || !project.state.revisions.contains_key(&edit.after)
+            })
+        {
+            return Err(Error::Integrity("저장 이력과 등록 개정이 다릅니다."));
         }
         Ok(project)
     }
@@ -161,19 +187,64 @@ impl Project
     {
         request.offsets_m()?;
         let request_hash = canonical_hash(&serde_json::to_value(request)?)?;
-        if let Some(record) = self.state.receipts.get(&request.request_key)
+        if let Some(receipt) = self.replay_or_check(
+            request.request_key, request.command_id, request.expected_revision, &request_hash,
+        )?
         {
-            if record.request_hash != request_hash
-            {
-                return Err(Error::IdempotencyConflict("다른 이동 요청에 사용한 키입니다."));
-            }
-            return Ok(record.receipt.clone());
+            return Ok(receipt);
         }
-        if request.expected_revision != self.head()
+        let mut document = self.read_revision(self.head())?;
+        translate(&mut document, request)?;
+        let edit = Edit { before: self.head(), after: Uuid::new_v4(), geometry_id: request.geometry_id };
+        let mut history = self.edit_history().clone();
+        history.record(edit);
+        self.commit_edit(document, PendingEdit {
+            request_key: request.request_key,
+            request_hash,
+            command_id: request.command_id,
+            revision_id: edit.after,
+            geometry_id: edit.geometry_id,
+        }, history)
+    }
+
+    /// @brief 마지막 적용 변경의 기하를 복원하되 새로운 개정을 게시한다.
+    pub fn undo(&mut self, request: &HistoryRequest) -> Result<MoveReceipt>
+    {
+        self.history_action(request, Direction::Undo)
+    }
+
+    /// @brief 가장 최근에 취소한 변경의 기하를 새 개정으로 다시 적용한다.
+    pub fn redo(&mut self, request: &HistoryRequest) -> Result<MoveReceipt>
+    {
+        self.history_action(request, Direction::Redo)
+    }
+
+    /// @brief 현재 개정의 취소·다시 실행 가능 여부를 알려 준다.
+    pub fn history_status(&self) -> HistoryStatus
+    {
+        self.edit_history().status()
+    }
+
+    fn edit_history(&self) -> &History
+    {
+        self.state.history.as_ref().expect("개정 이력은 프로젝트를 열 때 복원됩니다.")
+    }
+
+    fn replay_or_check(&self, key: Uuid, command: Uuid, expected: Uuid, hash: &str) -> Result<Option<MoveReceipt>>
+    {
+        if let Some(record) = self.state.receipts.get(&key)
+        {
+            if record.request_hash != hash
+            {
+                return Err(Error::IdempotencyConflict("다른 편집 요청에 사용한 키입니다."));
+            }
+            return Ok(Some(record.receipt.clone()));
+        }
+        if expected != self.head()
         {
             return Err(Error::Conflict("기준 개정이 현재 개정과 다릅니다."));
         }
-        if self.state.receipts.values().any(|record| record.command_id == request.command_id)
+        if self.state.receipts.values().any(|record| record.command_id == command)
         {
             return Err(Error::Conflict("이미 사용한 명령 ID입니다."));
         }
@@ -181,9 +252,73 @@ impl Project
         {
             return Err(Error::Resource("명령 이력 상한에 도달했습니다."));
         }
-        let mut document = self.read_revision(self.head())?;
-        translate(&mut document, request)?;
-        let id = Uuid::new_v4();
+        Ok(None)
+    }
+
+    fn history_action(&mut self, request: &HistoryRequest, direction: Direction) -> Result<MoveReceipt>
+    {
+        let request_hash = canonical_hash(&serde_json::json!({"direction": direction, "request": request}))?;
+        if let Some(receipt) = self.replay_or_check(
+            request.request_key, request.command_id, request.expected_revision, &request_hash,
+        )?
+        {
+            return Ok(receipt);
+        }
+        let mut history = self.edit_history().clone();
+        let edit = history.advance(direction).ok_or(Error::Conflict("취소하거나 다시 실행할 변경이 없습니다."))?;
+        let overlaid = match direction
+        {
+            Direction::Undo => edit.before,
+            Direction::Redo => edit.after,
+        };
+        let source = self.read_revision(overlaid)?;
+        let mut current = self.read_revision(self.head())?;
+        let id = edit.geometry_id.to_string();
+        let geometry = source["geometry"].as_array().and_then(|rows| rows.iter()
+            .find(|row| row["id"].as_str() == Some(&id)))
+            .ok_or(Error::Integrity("이전 변경의 도체를 찾을 수 없습니다."))?;
+        let target = current["geometry"].as_array_mut().and_then(|rows| rows.iter_mut()
+            .find(|row| row["id"].as_str() == Some(&id)))
+            .ok_or(Error::Integrity("현재 개정에서 변경의 도체를 찾을 수 없습니다."))?;
+        *target = geometry.clone();
+        self.commit_edit(current, PendingEdit {
+            request_key: request.request_key,
+            request_hash,
+            command_id: request.command_id,
+            revision_id: Uuid::new_v4(),
+            geometry_id: edit.geometry_id,
+        }, history)
+    }
+
+    fn recover_previous_history(&self) -> Result<History>
+    {
+        let applied: BTreeMap<_, _> = self.state.receipts.values().map(|record| {
+            (record.receipt.new_revision, record.receipt.changed_ids[0])
+        }).collect();
+        let mut history = History::default();
+        let mut head = self.head();
+        while let Some(geometry_id) = applied.get(&head)
+        {
+            if history.undo.len() == HISTORY_LIMIT
+            {
+                break;
+            }
+            let document = self.read_revision(head)?;
+            let parent: Uuid = serde_json::from_value(document["parent_revision_ids"][0].clone())?;
+            if parent == head || history.undo.iter().any(|edit| edit.after == parent)
+            {
+                return Err(Error::Integrity("이전 저장 개정의 부모 연결에 순환이 있습니다."));
+            }
+            self.revision(parent)?;
+            history.undo.push_front(Edit { before: parent, after: head, geometry_id: *geometry_id });
+            head = parent;
+        }
+        Ok(history)
+    }
+
+    fn commit_edit(&mut self, mut document: Value, edit: PendingEdit, history: History) -> Result<MoveReceipt>
+    {
+        let id = edit.revision_id;
         let modified_at = document["metadata"]["modified_at"]
             .as_str()
             .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok())
@@ -198,17 +333,18 @@ impl Project
             project_id: self.id(),
             new_revision: id,
             revision_hash: canonical_hash(&document)?,
-            changed_ids: [request.geometry_id],
+            changed_ids: [edit.geometry_id],
         };
         let (revision, raw) = encode_revision(id, &document)?;
         let mut state = self.state.clone();
         state.head = id;
         state.revisions.insert(id, revision);
-        state.receipts.insert(request.request_key, ReceiptRecord {
-            request_hash,
-            command_id: request.command_id,
+        state.receipts.insert(edit.request_key, ReceiptRecord {
+            request_hash: edit.request_hash,
+            command_id: edit.command_id,
             receipt: receipt.clone(),
         });
+        state.history = Some(history);
         write_revision(&self.root, id, &raw)?;
         write_state(&self.root, &state)?;
         self.state = state;
@@ -283,9 +419,12 @@ impl Project
 
 fn document_ids(document: &Value) -> Result<(Uuid, Uuid)>
 {
-    if document["schema_version"].as_str() != Some("rfad.project/0.6")
+    if !matches!(document["schema_version"].as_str(), Some(
+        "rfad.project/0.1" | "rfad.project/0.2" | "rfad.project/0.3"
+        | "rfad.project/0.4" | "rfad.project/0.5" | "rfad.project/0.6"
+    ))
     {
-        return Err(Error::Version("현재 편집 범위는 rfad.project/0.6입니다."));
+        return Err(Error::Version("지원하지 않는 프로젝트 원본 형식입니다."));
     }
     Ok((
         serde_json::from_value(document["project_id"].clone())?,

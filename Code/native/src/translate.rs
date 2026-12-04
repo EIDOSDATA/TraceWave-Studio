@@ -42,6 +42,10 @@ pub struct MoveReceipt
 
 pub(crate) fn translate(document: &mut Value, request: &MoveRequest) -> Result<()>
 {
+    if document["schema_version"] != "rfad.project/0.6"
+    {
+        return Err(Error::Version("선형 도체 편집은 rfad.project/0.6에서 지원합니다."));
+    }
     let offsets = request.offsets_m()?;
     if offsets == [0.0, 0.0]
     {

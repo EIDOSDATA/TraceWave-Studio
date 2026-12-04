@@ -3,7 +3,7 @@
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
-use tracewave_core::{Error, MoveRequest, Project, canonical_bytes, canonical_hash};
+use tracewave_core::{Error, HistoryRequest, MoveRequest, Project, canonical_bytes, canonical_hash};
 use uuid::Uuid;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/initial.json");
@@ -99,6 +99,105 @@ fn move_save_reopen_and_replay()
 fn read_json(path: &Path) -> Value
 {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+fn history_request(project: &Project) -> HistoryRequest
+{
+    HistoryRequest {
+        request_key: Uuid::new_v4(),
+        command_id: Uuid::new_v4(),
+        expected_revision: project.head(),
+    }
+}
+
+#[test]
+fn history_survives_reopen_and_previous_store_layout()
+{
+    let original = fixture();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("이전 저장 구조");
+    let mut project = Project::create(&path, &original).unwrap();
+    let initial = project.head();
+    let adjusted = project.move_conductor(&test_move(&project)).unwrap();
+    project.save(adjusted.new_revision).unwrap();
+    drop(project);
+
+    let state_path = path.join("state.json");
+    let mut state = read_json(&state_path);
+    state.as_object_mut().unwrap().remove("history");
+    fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let raw = fs::read(&state_path).unwrap();
+    let mut project = Project::open(&path).unwrap();
+    assert_eq!(fs::read(&state_path).unwrap(), raw);
+    assert_eq!(project.history_status().undo_count, 1);
+    let request = history_request(&project);
+    let undo = project.undo(&request).unwrap();
+    assert_eq!(project.saved_revision(), adjusted.new_revision);
+    project.save(undo.new_revision).unwrap();
+    assert_eq!(project.read_revision(undo.new_revision).unwrap()["geometry"], original["geometry"]);
+    drop(project);
+
+    let mut project = Project::open(&path).unwrap();
+    assert_eq!(project.undo(&request).unwrap(), undo);
+    assert_eq!(project.history_status().redo_count, 1);
+    let request = history_request(&project);
+    let redo = project.redo(&request).unwrap();
+    assert_eq!(project.redo(&request).unwrap(), redo);
+    assert_eq!(project.read_revision(redo.new_revision).unwrap()["parent_revision_ids"],
+        serde_json::json!([undo.new_revision]));
+    assert_eq!(project.read_revision(redo.new_revision).unwrap()["geometry"],
+        project.read_revision(adjusted.new_revision).unwrap()["geometry"]);
+    assert_eq!(project.read_revision(initial).unwrap(), original);
+    assert_eq!(project.history_status().undo_count, 1);
+    assert!(!project.history_status().can_redo);
+    assert_eq!(fs::read_dir(path.join("revisions")).unwrap().count(), 4);
+}
+
+#[test]
+fn unpublished_file_is_ignored_on_reopen()
+{
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("저장 복구");
+    let original = fixture();
+    let mut project = Project::create(&path, &original).unwrap();
+    let first = project.head();
+    let request = test_move(&project);
+    let state = path.join("state.json");
+    let backup = path.join("state-backup.json");
+
+    fs::rename(&state, &backup).unwrap();
+    fs::create_dir(&state).unwrap();
+    assert!(matches!(project.move_conductor(&request), Err(Error::Io(_))));
+    assert_eq!(project.head(), first);
+    assert_eq!(project.saved_revision(), first);
+    assert!(!project.history_status().can_undo);
+    assert_eq!(fs::read_dir(path.join("revisions")).unwrap().count(), 2);
+    fs::remove_dir(&state).unwrap();
+    fs::rename(&backup, &state).unwrap();
+    drop(project);
+
+    let mut project = Project::open(&path).unwrap();
+    assert_eq!(project.read_revision(project.head()).unwrap(), original);
+    let retry = project.move_conductor(&request).unwrap();
+    assert_eq!(coordinates(&project.read_revision(retry.new_revision).unwrap()),
+        [0.002, 0.002, 0.011, 0.002]);
+    assert_eq!(project.move_conductor(&request).unwrap(), retry);
+}
+
+#[test]
+fn prior_document_is_preserved_when_edit_is_unavailable()
+{
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("이전 스키마");
+    let mut original = fixture();
+    original["schema_version"] = serde_json::json!("rfad.project/0.5");
+    let mut project = Project::create(&path, &original).unwrap();
+    let first = project.head();
+    assert!(matches!(project.move_conductor(&test_move(&project)), Err(Error::Version(_))));
+    drop(project);
+    let project = Project::open(&path).unwrap();
+    assert_eq!(project.read_revision(first).unwrap(), original);
+    assert_eq!(project.saved_revision(), first);
 }
 
 #[test]

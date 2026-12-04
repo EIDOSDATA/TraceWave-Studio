@@ -7,7 +7,7 @@ use gpui::{
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
-use tracewave_core::{BoardDrawing, MoveRequest, NetworkDataset, Project, Reflection, Result};
+use tracewave_core::{BoardDrawing, HistoryRequest, MoveRequest, NetworkDataset, Project, Reflection, Result};
 use uuid::Uuid;
 use crate::orbit::OrbitView;
 
@@ -109,10 +109,32 @@ impl Workspace
                     dy_mm: 0.0,
                 })?;
             }
-            let head = self.project.head();
-            self.project.save(head)?;
-            self.board = Rc::new(self.project.board_drawing(head)?);
-            Ok(())
+            self.finish_edit()
+        })();
+        self.error = status.err().map(|error| error.to_string());
+        cx.notify();
+    }
+
+    fn finish_edit(&mut self) -> Result<()>
+    {
+        let head = self.project.head();
+        let drawing = self.project.board_drawing(head)?;
+        self.project.save(head)?;
+        self.board = Rc::new(drawing);
+        Ok(())
+    }
+
+    fn history_command(&mut self, undo: bool, cx: &mut Context<Self>)
+    {
+        let status = (|| -> Result<()> {
+            let request = HistoryRequest {
+                request_key: Uuid::new_v4(),
+                command_id: Uuid::new_v4(),
+                expected_revision: self.project.saved_revision(),
+            };
+            let receipt = if undo { self.project.undo(&request)? } else { self.project.redo(&request)? };
+            self.selected = Some(receipt.changed_ids[0]);
+            self.finish_edit()
         })();
         self.error = status.err().map(|error| error.to_string());
         cx.notify();
@@ -170,6 +192,7 @@ impl Workspace
                 cx.notify();
             }));
         let unsaved = self.project.head() != self.project.saved_revision();
+        let history = self.project.history_status();
         div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("기판"))
             .child(div().id("board-drawing").w_full().h(px(300.)).overflow_hidden()
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
@@ -196,7 +219,15 @@ impl Workspace
                 .when(unsaved || selected.is_some(), |actions| {
                     let text = if unsaved { "미저장 개정 저장" } else { "X +1 mm 이동 후 저장" };
                     actions.child(control("move-conductor", text, 5).on_click(cx.listener(Self::save_move)))
-                }))
+                })
+                .when(!unsaved && history.can_undo, |actions| actions.child(
+                    control("undo-conductor", "실행 취소", 14)
+                        .on_click(cx.listener(|view, _, _, cx| view.history_command(true, cx))),
+                ))
+                .when(!unsaved && history.can_redo, |actions| actions.child(
+                    control("redo-conductor", "다시 실행", 15)
+                        .on_click(cx.listener(|view, _, _, cx| view.history_command(false, cx))),
+                )))
     }
 
     fn chart_panel(&self, cx: &mut Context<Self>) -> impl IntoElement
