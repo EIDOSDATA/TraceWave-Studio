@@ -11,10 +11,10 @@ mod reception;
 impl Project
 {
     /// @brief 실제 봉인 파일의 원본을 확인하고 공개 CAD 입력의 경계를 검증한다.
-    pub(crate) fn cad_snapshot(&self, id: Uuid, content_hash: &str) -> Result<Value>
+    pub(crate) fn cad_snapshot(&self, id: Uuid, content_hash: &str, purpose: CadPurpose) -> Result<Value>
     {
         let snapshot = self.frozen_snapshot(id, content_hash)?;
-        validate_cad_projection(&self.frozen_source(&snapshot)?, &snapshot)?;
+        validate_cad_projection(&self.frozen_source(&snapshot)?, &snapshot,purpose)?;
         Ok(snapshot)
     }
 
@@ -182,8 +182,8 @@ impl Project
         let executable = executable.ok_or(Error::Unsupported("공개 CAD 작업에 OCCT 작업자를 연결하십시오."))?;
         match &job.operation
         {
-            Operation::Cad {snapshot,worker_sha256,..} =>
-                CadTask::launch(&self.root,executable,snapshot.clone(),self.frozen_source(snapshot)?,job.run_id,Some(worker_sha256)),
+            Operation::Cad {snapshot,worker_sha256,purpose} =>
+                CadTask::launch(&self.root,executable,snapshot.clone(),self.frozen_source(snapshot)?,job.run_id,Some(worker_sha256),*purpose),
             Operation::CadVerify {original_job_id,manifest_sha256,worker_sha256} =>
                 CadTask::verify(&self.root,executable,self.step_source(*original_job_id,manifest_sha256)?,job.run_id,worker_sha256),
             _ => Err(Error::Integrity("CAD 작업의 입력 종류가 올바르지 않습니다.")),

@@ -489,6 +489,86 @@ void apply_openings(const Json& cuts, const Json& input, double top, std::vector
     }
 }
 
+TopoDS_Shape board_solid(const Json& board, double z, double height)
+{
+    if (board.value("kind", "") == "circle")
+    {
+        return cylinder(point(board.at("center_mm"), z), positive(board.at("radius_mm")), height);
+    }
+    require(!board.contains("kind") || board.at("kind") == "rectangle", "지원하지 않는 기판 외곽입니다.");
+    return BRepPrimAPI_MakeBox(gp_Pnt(0., 0., z), positive(board.at("width_mm")), positive(board.at("height_mm")), height).Shape();
+}
+
+TopoDS_Shape surface_rectangle(const Json& spec, double z, double height)
+{
+    require(spec.is_array() && spec.size() == 4, "표면층의 사각 피복과 개구에 X, Y, 폭, 길이가 필요합니다.");
+    return BRepPrimAPI_MakeBox(gp_Pnt(number(spec[0]), number(spec[1]), z), positive(spec[2]), positive(spec[3]), height).Shape();
+}
+
+/**
+ * @brief 기판 외면의 실제 피복을 만들고 지정한 가공 공구만 통과시킨다.
+ */
+void apply_surfaces(const Json& input, const Json& mechanical, std::vector<Body>& bodies, std::unordered_set<std::string>& ids)
+{
+    constexpr double volume_tolerance = Tolerance * Tolerance * Tolerance;
+    const auto surfaces = input.value("surface_layers", Json::array());
+    require(surfaces.is_array() && surfaces.size() <= 16, "물리 표면층 목록의 상한을 넘었습니다.");
+    const auto& board = input.at("board");
+    for (const auto& row : surfaces)
+    {
+        const auto id = identity(row.at("id"));
+        require(id != identity(board.at("id")) && ids.insert(id).second, "표면층의 원본 ID가 중복되었습니다.");
+        const double lower = number(row.at("z_min_mm"));
+        const double height = positive(row.at("thickness_mm"));
+        require(std::abs(lower + height) <= 1e6 && lower + height > lower, "표면층의 실제 Z 범위가 CAD 범위를 벗어났습니다.");
+        const auto outline = board_solid(board, lower, height);
+        auto shape = outline;
+        if (!row.at("rectangle_mm").is_null())
+        {
+            shape = surface_rectangle(row.at("rectangle_mm"), lower, height);
+            require(volume(subtract(shape, outline)) <= volume_tolerance, "사각 표면 피복이 기판 외곽을 벗어났습니다.");
+        }
+        const auto& openings = row.at("openings_mm");
+        require(openings.is_array() && openings.size() <= 8, "표면층 사각 개구의 상한을 초과했습니다.");
+        for (const auto& item : openings)
+        {
+            const auto opening = surface_rectangle(item, lower, height);
+            require(volume(subtract(opening, shape)) <= std::max(volume_tolerance, volume(opening) * 1e-10),
+                "사각 개구가 표면 재료를 벗어나거나 앞선 개구와 겹칩니다.");
+            shape = subtract(shape, opening);
+        }
+        std::vector sources{id};
+        for (const auto& cut : mechanical)
+        {
+            const auto targets = cut.value("surface_cut_ids", Json::array());
+            if (std::find(targets.begin(), targets.end(), id) == targets.end())
+            {
+                continue;
+            }
+            const auto cutter = cutout_tool(board, cut.at("shape"), lower, height);
+            BRepAlgoAPI_Common overlap(shape, cutter);
+            require(overlap.IsDone() && volume(overlap.Shape()) > volume_tolerance,
+                "지정한 물리 표면의 가공이 실제 재료와 만나야 합니다.");
+            shape = subtract(shape, cutter);
+            sources.push_back(identity(cut.at("id")));
+        }
+        require(TopExp_Explorer(shape, TopAbs_SOLID).More() && BRepCheck_Analyzer(shape).IsValid(),
+            "물리 표면 가공 뒤 유효한 피복 고체가 남아야 합니다.");
+        for (const auto& body : bodies)
+        {
+            if (distance(shape, body.shape) > Tolerance)
+            {
+                continue;
+            }
+            BRepAlgoAPI_Common overlap(shape, body.shape);
+            require(overlap.IsDone() && volume(overlap.Shape()) <= volume_tolerance,
+                "물리 표면층이 다른 고체의 부피와 겹칩니다.");
+        }
+        std::sort(sources.begin(), sources.end());
+        bodies.push_back({id, id, "surface", std::move(sources), shape});
+    }
+}
+
 std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
 {
     require(input.at("schema") == "rfad.cad-input/0.1" && input.at("profile") == "rfad.step.mechanical/0.1"
@@ -498,10 +578,7 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
     const Json identity_rotation = {{1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}};
     require(transform.at("rotation") == identity_rotation && transform.at("translation_mm") == Json::array({0., 0., 0.}),
         "현재 작업자는 평행 이동과 회전이 없는 기판 좌표계를 지원합니다.");
-    for (const char* field : {"environment_parts", "surface_layers", "omissions"})
-    {
-        require(!input.contains(field) || input.at(field).empty(), "지원하지 않는 CAD 입력 항목이 있습니다.");
-    }
+    require(!input.contains("environment_parts") || input.at("environment_parts").empty(), "지원하지 않는 외부 설치 물체가 있습니다.");
     const auto mechanical = input.value("mechanical", Json::object());
     require(mechanical.is_object(), "기판 기계 입력은 객체여야 합니다.");
     for (auto item = mechanical.begin(); item != mechanical.end(); ++item)
@@ -549,17 +626,7 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
             continue;
         }
         require(role == "dielectric" && body_ids.insert(id).second, "유전체 층 ID 또는 역할이 유효하지 않습니다.");
-        TopoDS_Shape shape;
-        if (board.value("kind", "") == "circle")
-        {
-            shape = cylinder(point(board.at("center_mm"), z), positive(board.at("radius_mm")), height);
-        }
-        else
-        {
-            require(!board.contains("kind") || board.at("kind") == "rectangle", "지원하지 않는 기판 외곽입니다.");
-            shape = BRepPrimAPI_MakeBox(gp_Pnt(0., 0., z), positive(board.at("width_mm")),
-                positive(board.at("height_mm")), height).Shape();
-        }
+        const auto shape = board_solid(board, z, height);
         std::vector sources {board_id, id};
         std::sort(sources.begin(), sources.end());
         bodies.push_back({id, id, role, std::move(sources), shape});
@@ -673,6 +740,7 @@ std::vector<Body> build(const Json& input, std::vector<ViaContact>& connections)
         bodies.push_back({id, start, "conductor", {id}, barrel});
     }
     apply_openings(openings, input, last_top, bodies, drill_shapes, body_ids, connections);
+    apply_surfaces(input, openings, bodies, body_ids);
     for (const auto& contact : connections)
     {
         require_contact(distance(find_body(bodies, contact.barrel).shape, find_body(bodies, contact.pad).shape) <= Tolerance,

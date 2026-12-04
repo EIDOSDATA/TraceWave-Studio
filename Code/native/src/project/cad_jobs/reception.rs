@@ -12,7 +12,7 @@ impl Project
         {
             return Err(Error::NotFound("현재 프로젝트의 완료한 STEP 발행 작업이 필요합니다."));
         };
-        let Operation::Cad {snapshot,worker_sha256,..} = &original.operation else
+        let Operation::Cad {snapshot,worker_sha256,purpose} = &original.operation else
         {
             return Err(Error::NotFound("현재 프로젝트의 완료한 STEP 발행 작업이 필요합니다."));
         };
@@ -69,7 +69,7 @@ impl Project
             "original_job_id":original_id,"original_run_id":original.run_id,"source_manifest_sha256":manifest_sha256,
             "step_schema":header,"step_sha256":artifact("step")?["sha256"],"brep_sha256":artifact("brep")?["sha256"],
             "body_ids":body_ids,"solid_count":result["solid_count"],"via_contacts":validation["via_contacts"]});
-        Ok(StepSource {snapshot:snapshot.clone(),document,binding,files:[step,brep]})
+        Ok(StepSource {snapshot:snapshot.clone(),document,purpose:*purpose,binding,files:[step,brep]})
     }
 
     pub(super) fn reception_outcome(&self, run: Uuid, original: Uuid, digest: &str, worker_sha256: &str, path: &Path) -> Result<Value>

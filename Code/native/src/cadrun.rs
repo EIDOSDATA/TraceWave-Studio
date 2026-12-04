@@ -16,6 +16,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 mod reception;
+mod surfaces;
 pub(crate) use reception::{StepSource, validate_report as validate_step_report};
 
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
@@ -36,7 +37,7 @@ impl Project
             "content_hash":source_hash,"schema_version":source["schema_version"],
             "canonical_version":"rfad.canonical/1.0","sealed_at":OffsetDateTime::now_utc().unix_timestamp(),
         });
-        let mut task = CadTask::launch(&self.root, executable, snapshot, source, Uuid::new_v4(), None)?;
+        let mut task = CadTask::launch(&self.root, executable, snapshot, source, Uuid::new_v4(), None, CadPurpose::Geometry)?;
         while !task.ready()?
         {
             std::thread::sleep(Duration::from_millis(20));
@@ -64,19 +65,19 @@ pub(crate) struct CadTask
 
 impl CadTask
 {
-    pub fn launch(root: &Path, executable: &Path, snapshot: Value, source: Value, run: Uuid, expected_worker: Option<&str>)
+    pub fn launch(root: &Path, executable: &Path, snapshot: Value, source: Value, run: Uuid, expected_worker: Option<&str>, purpose: CadPurpose)
         -> Result<Self>
     {
-        Self::launch_inner(root,executable,snapshot,source,run,expected_worker,None)
+        Self::launch_inner(root,executable,snapshot,source,run,expected_worker,purpose,None)
     }
 
     pub fn verify(root: &Path, executable: &Path, step: StepSource, run: Uuid, expected_worker: &str) -> Result<Self>
     {
-        Self::launch_inner(root,executable,step.snapshot,step.document,run,Some(expected_worker),Some((step.binding,step.files)))
+        Self::launch_inner(root,executable,step.snapshot,step.document,run,Some(expected_worker),step.purpose,Some((step.binding,step.files)))
     }
 
     fn launch_inner(root: &Path, executable: &Path, snapshot: Value, source: Value, run: Uuid, expected_worker: Option<&str>,
-        verification: Option<(Value, [Vec<u8>; 2])>) -> Result<Self>
+        purpose: CadPurpose, verification: Option<(Value, [Vec<u8>; 2])>) -> Result<Self>
     {
         let executable = executable.canonicalize()?;
         let worker_hash = cad_worker_digest(&executable)?;
@@ -84,7 +85,7 @@ impl CadTask
         {
             return Err(Error::Integrity("접수한 CAD 작업자의 해시가 달라졌습니다."));
         }
-        let (worker_input, maps) = projection(&source, &snapshot, run)?;
+        let (worker_input, maps) = projection(&source, &snapshot, run, purpose)?;
         let raw = canonical_bytes(&worker_input)?;
         if expected_worker.is_some() && raw.len() > 128 * 1024
         {
@@ -198,9 +199,9 @@ impl CadTask
             "source_semantics":source,"body_map":maps,"projection_sha256":input_hash,
             "verification":validation,
         });
-        if purpose == CadPurpose::Step
+        if purpose == CadPurpose::Step || source["extensions"].get("rfad.physical_setup").is_some()
         {
-            sidecar["omissions"] = step_omissions(&source);
+            sidecar["omissions"] = worker_input["omissions"].clone();
         }
         fs::write(output.join("sidecar.json"), canonical_bytes(&sidecar)?)?;
         let relative = format!("{project_path}/artifacts/{run}");
@@ -355,18 +356,18 @@ fn run_worker(executable: &Path, arguments: &[&str], input: &Path, output: &Path
     Ok(())
 }
 
-pub(crate) fn validate_cad_projection(document: &Value, snapshot: &Value) -> Result<()>
+pub(crate) fn validate_cad_projection(document: &Value, snapshot: &Value, purpose: CadPurpose) -> Result<()>
 {
-    public_cad_projection(document,snapshot).map(|_| ())
+    public_cad_projection(document,snapshot,purpose).map(|_| ())
 }
 
 /// @brief STEP 포함 범위를 실제 작업자 입력과 같은 투영에서 계산한다.
 pub(crate) fn step_preview(document: &Value, snapshot: &Value, runtime_configured: bool) -> Result<Value>
 {
-    let input = public_cad_projection(document,snapshot)?;
+    let input = public_cad_projection(document,snapshot,CadPurpose::Step)?;
     Ok(json!({"profile":CAD_PROFILE,"status":"preview_only","snapshot":snapshot,
         "layer_count":count(&input["layers"]),"shape_count":count(&input["shapes"]),
-        "surface_count":0,"environment_count":0,"omissions":step_omissions(document),
+        "surface_count":count(&input["surface_layers"]),"environment_count":0,"omissions":input["omissions"],
         "runtime_configured":runtime_configured,"manufacturing_verified":false,"physics_verified":false}))
 }
 
@@ -375,15 +376,9 @@ fn count(items: &Value) -> usize
     items.as_array().map_or(0,Vec::len)
 }
 
-fn step_omissions(document: &Value) -> Value
+fn public_cad_projection(document: &Value, snapshot: &Value, purpose: CadPurpose) -> Result<Value>
 {
-    Value::Array(document["geometry"].as_array().into_iter().flatten().filter(|shape| shape["include_in_export"] == false)
-        .map(|shape| json!({"id":shape["id"],"reason":"include_in_export=false"})).collect())
-}
-
-fn public_cad_projection(document: &Value, snapshot: &Value) -> Result<Value>
-{
-    let (input, _) = projection(document, snapshot, Uuid::nil())?;
+    let (input, _) = projection(document, snapshot, Uuid::nil(),purpose)?;
     if canonical_bytes(&input)?.len() > 128 * 1024
     {
         return Err(Error::Resource("공개 CAD 작업자 입력의 크기가 128 KiB를 초과했습니다."));
@@ -436,13 +431,9 @@ impl CadProcess
     }
 }
 
-fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Value)>
+fn projection(source: &Value, snapshot: &Value, run: Uuid, purpose: CadPurpose) -> Result<(Value, Value)>
 {
     let board = &source["board"];
-    if source["extensions"].get("rfad.physical_setup").is_some()
-    {
-        return Err(Error::Unsupported("물리 표면층과 외부 환경을 포함하는 CAD 투영을 지원하지 않습니다."));
-    }
     let frame = &source["frames"]["board"];
     if frame["id"] != board["frame_id"]
         || frame["translation_si"] != json!([0.0, 0.0, 0.0])
@@ -481,10 +472,21 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Val
             maps.push(json!({"id":id,"layer_id":id,"role":role,"source_entity_ids":sources}));
         }
     }
+    let (surface_layers,mut omissions) = surfaces::project(source,&layers,purpose)?;
+    for surface in &surface_layers
+    {
+        let mut ids = vec![surface["id"].clone()];
+        ids.extend(cutouts.iter().chain(&holes)
+            .filter(|cut| cut["surface_cut_ids"].as_array().is_some_and(|targets| targets.contains(&surface["id"])))
+            .map(|cut| cut["id"].clone()));
+        ids.sort_by(|left,right| left.as_str().cmp(&right.as_str()));
+        maps.push(json!({"id":surface["id"],"layer_id":surface["id"],"role":"surface","source_entity_ids":ids}));
+    }
     for geometry in source["geometry"].as_array().ok_or(Error::Schema("CAD 도체 목록이 필요합니다."))?
     {
         if geometry["include_in_export"] == false
         {
+            omissions.push(json!({"id":geometry["id"],"reason":"include_in_export=false"}));
             continue;
         }
         if geometry["frame_id"] != frame["id"]
@@ -544,7 +546,7 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Val
     let mut input = json!({
         "schema":"rfad.cad-input/0.1","profile":CAD_PROFILE,"unit":"mm","angle_unit":"deg","tolerance_mm":1e-6,
         "project_id":snapshot["project_id"],"revision_id":snapshot["revision_id"],"source_hash":snapshot["content_hash"],
-        "snapshot":snapshot,"run_id":run,"board":projected,"layers":layers,"shapes":shapes,"omissions":[],
+        "snapshot":snapshot,"run_id":run,"board":projected,"layers":layers,"shapes":shapes,"omissions":omissions,
         "transform":{"rotation":frame["rotation"],"translation_mm":[0.0, 0.0, 0.0]},
     });
     if !cutouts.is_empty()
@@ -554,6 +556,10 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid) -> Result<(Value, Val
     if !holes.is_empty()
     {
         input["mechanical"]["holes"] = json!(holes);
+    }
+    if !surface_layers.is_empty()
+    {
+        input["surface_layers"] = json!(surface_layers);
     }
     Ok((input, Value::Array(maps)))
 }
@@ -585,7 +591,7 @@ fn project_openings(source: &Value, features: Option<&Value>, frame: &Value, hol
     let mut projected = Vec::with_capacity(features.len());
     for cut in features
     {
-        if cut["frame_id"] != frame["id"] || cut["surface_cut_ids"].as_array().is_none_or(|ids| !ids.is_empty())
+        if cut["frame_id"] != frame["id"]
         {
             return Err(Error::Unsupported("기판 좌표계의 기본 적층 관통 가공을 지원합니다."));
         }
@@ -612,6 +618,11 @@ fn project_openings(source: &Value, features: Option<&Value>, frame: &Value, hol
             _ => return Err(Error::Unsupported("원형·캡슐·단일 다각형의 내부 절삭을 지원합니다.")),
         };
         let mut feature = json!({"id":cut["id"],"shape":geometry});
+        let surfaces = surfaces::cut_targets(source,&cut["surface_cut_ids"])?;
+        if !surfaces.is_empty()
+        {
+            feature["surface_cut_ids"] = json!(surfaces);
+        }
         if holes
         {
             project_plating(source,cut,&mut feature)?;

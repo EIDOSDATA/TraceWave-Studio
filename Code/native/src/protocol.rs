@@ -646,7 +646,7 @@ impl Session
         else
         {
             let worker_sha256 = cad_worker_digest(self.available_cad_worker()?)?;
-            let snapshot = self.project().cad_snapshot(id, content_hash)?;
+            let snapshot = self.project().cad_snapshot(id, content_hash,purpose)?;
             Operation::Cad {snapshot,worker_sha256,purpose}
         };
         self.project_mut().admit_job(JobRequest {

@@ -87,6 +87,27 @@ fn native_occt_board_cutouts()
     let divided = validation["bodies"].as_array().unwrap().iter().find(|row| row["id"] == serde_json::json!(split)).unwrap();
     assert_eq!(divided["solid_count"],2);
     assert_eq!(opened.read_revision(opened.saved_revision()).unwrap(), mechanical);
+
+    let surface = Uuid::from_u128(605);
+    mechanical["extensions"]["rfad.physical_setup"] = serde_json::json!({
+        "schema":"rfad.physical-setup/0.1","stack":null,"active_scenario_id":null,"parts":[],"scenarios":[],
+        "surfaces":[{"id":surface,"name":"윗면 시험 피복","kind":"solder_mask","side":"top","coverage":"board",
+            "material_id":null,"offset":length(0.0),"thickness":length(0.03),"x":missing,"y":missing,"width":missing,"height":missing,
+            "openings":[],"source_refs":[],"visible":true,"include_in_export":false,"include_in_em":false}],
+    });
+    mechanical["pcb"]["holes"][0]["surface_cut_ids"] = serde_json::json!([surface]);
+    let opened = Project::create(&temporary.path().join("표면 피복과 지정 개구"), &mechanical).unwrap();
+    let manifest = opened.build_cad(Path::new(&worker)).unwrap();
+    let mesh = opened.read_cad_mesh(&manifest).unwrap();
+    let mask = mesh.bodies.iter().find(|body| body.identity.id == surface).unwrap();
+    assert_eq!(mask.identity.role,"surface");
+    assert!(mask.identity.source_entity_ids.contains(&hole));
+    assert!(!mask.identity.source_entity_ids.contains(&ids[0]));
+    let checked = read_json(&manifest.with_file_name("validation.json"));
+    let measured = checked["bodies"].as_array().unwrap().iter()
+        .find(|row| row["id"] == serde_json::json!(surface)).unwrap();
+    assert!((measured["volume_mm3"].as_f64().unwrap() - (2400.0 - std::f64::consts::PI * 0.15_f64.powi(2)) * 0.03).abs() < 1e-8);
+    assert_eq!(opened.read_revision(opened.saved_revision()).unwrap(),mechanical);
     println!("관통 원·슬롯·다각형을 절삭한 유전체 부피 {expected:.12} mm³");
 }
 

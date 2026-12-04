@@ -7,6 +7,7 @@ pub(crate) struct StepSource
 {
     pub snapshot: Value,
     pub document: Value,
+    pub purpose: CadPurpose,
     pub binding: Value,
     pub files: [Vec<u8>; 2],
 }
