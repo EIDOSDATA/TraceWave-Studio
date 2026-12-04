@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 mod view;
 pub(crate) mod placement;
+pub(crate) mod replacements;
 pub(crate) use view::read;
 
 pub(crate) const KEY: &str = "rfad.physical_setup";

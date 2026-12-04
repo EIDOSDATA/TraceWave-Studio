@@ -344,6 +344,14 @@ using InstancePath = std::vector<int>;
 using InstanceLocations = std::map<InstancePath, TopLoc_Location>;
 using CopiedDefinitions = std::map<std::pair<std::string, InstancePath>, TDF_Label>;
 
+struct LeafReplacement
+{
+    std::string digest;
+    TopoDS_Shape shape;
+};
+
+using LeafReplacements = std::map<InstancePath, LeafReplacement>;
+
 struct StoredInstance
 {
     TDF_Label occurrence;
@@ -517,15 +525,19 @@ Json compare(const std::map<std::string, Leaf>& original, const std::map<std::st
 /** @brief 원본 정의마다 새 라벨을 하나 만들고 깊이 순서로 공유 인스턴스를 연결한다. */
 TDF_Label copy_stored_definition(const TDF_Label& source, const Handle(XCAFDoc_ShapeTool)& tool,
     CopiedDefinitions& copied, const TopLoc_Location& offset, const InstanceLocations& changes,
-    InstancePath path = {1})
+    const LeafReplacements& replacements, InstancePath path = {1})
 {
     TCollection_AsciiString identity;
     TDF_Tool::Entry(source, identity);
-    const bool changed = XCAFDoc_ShapeTool::IsAssembly(source) && std::any_of(changes.begin(), changes.end(),
-        [&](const auto& change) {
-            return change.first.size() > path.size() && std::equal(path.begin(), path.end(), change.first.begin());
-        });
-    const auto key = std::make_pair(std::string(identity.ToCString()), changed ? path : InstancePath());
+    const auto replacement = replacements.find(path);
+    const auto descendant = [&](const auto& change) {
+        return change.first.size() > path.size() && std::equal(path.begin(), path.end(), change.first.begin());
+    };
+    const bool changed = XCAFDoc_ShapeTool::IsAssembly(source)
+        && (std::any_of(changes.begin(), changes.end(), descendant) || std::any_of(replacements.begin(), replacements.end(), descendant));
+    const std::string definition_id = replacement == replacements.end()
+        ? std::string(identity.ToCString()) : "replacement:" + replacement->second.digest;
+    const auto key = std::make_pair(definition_id, changed ? path : InstancePath());
     if (const auto found = copied.find(key); found != copied.end())
     {
         return found->second;
@@ -542,7 +554,7 @@ TDF_Label copy_stored_definition(const TDF_Label& source, const Handle(XCAFDoc_S
             const auto component = components.Value(index);
             TDF_Label definition;
             check(XCAFDoc_ShapeTool::GetReferredShape(component, definition), "외부 조립의 공유 정의를 찾을 수 없습니다.");
-            const auto child = copy_stored_definition(definition, tool, copied, TopLoc_Location(), changes, path);
+            const auto child = copy_stored_definition(definition, tool, copied, TopLoc_Location(), changes, replacements, path);
             const auto edited = changes.find(path);
             const auto location = edited == changes.end() ? XCAFDoc_ShapeTool::GetLocation(component) : edited->second;
             const auto instance = tool->AddComponent(result, child, offset * location);
@@ -552,7 +564,8 @@ TDF_Label copy_stored_definition(const TDF_Label& source, const Handle(XCAFDoc_S
     }
     else
     {
-        tool->SetShape(result, XCAFDoc_ShapeTool::GetShape(source));
+        const auto shape = replacement == replacements.end() ? XCAFDoc_ShapeTool::GetShape(source) : replacement->second.shape;
+        tool->SetShape(result, shape);
     }
     assign_name(result, name(source));
     return result;
@@ -588,7 +601,8 @@ TopLoc_Location instance_delta(const Json& edit, const TopLoc_Location& original
 }
 
 /** @brief 실제 이동한 말단과 다른 말단이 체적으로 겹치는지 검사한다. */
-void check_stored_intersections(const std::vector<StoredInstance>& instances, const InstanceLocations& modified)
+void check_stored_intersections(const std::vector<StoredInstance>& instances, const InstanceLocations& modified,
+    const LeafReplacements& replacements)
 {
     struct PlacedLeaf
     {
@@ -605,12 +619,14 @@ void check_stored_intersections(const std::vector<StoredInstance>& instances, co
         }
         const auto change = modified.find(node.path);
         const auto location = change != modified.end() ? change->second * node.location : node.location;
-        const auto shape = XCAFDoc_ShapeTool::GetShape(node.definition).Moved(location);
+        const auto replacement = replacements.find(node.path);
+        const auto definition = replacement == replacements.end() ? XCAFDoc_ShapeTool::GetShape(node.definition) : replacement->second.shape;
+        const auto shape = definition.Moved(location);
         Bnd_Box box;
         BRepBndLib::AddOptimal(shape, box, false, false);
         std::array<double, 6> bounds;
         box.Get(bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]);
-        placed.push_back({shape, bounds, change != modified.end()});
+        placed.push_back({shape, bounds, change != modified.end() || replacement != replacements.end()});
     }
     for (std::size_t current = 0; current < placed.size(); ++current)
     {
@@ -636,6 +652,24 @@ void check_stored_intersections(const std::vector<StoredInstance>& instances, co
             check(std::abs(volume.Mass()) <= tolerance_mm * tolerance_mm * tolerance_mm,
                 "배치한 STEP 말단 부품끼리 체적이 겹칩니다.");
         }
+    }
+}
+
+/** @brief 원본과 공여 고체의 실제 평면 또는 원통 축이 명시 면 번호에서 같은지 확인한다. */
+void check_replaced_faces(const TopoDS_Shape& original, const TopoDS_Shape& replacement, const Json& pairs)
+{
+    if (pairs.empty())
+    {
+        return;
+    }
+    const auto before = read_mate_faces(original);
+    const auto after = read_mate_faces(replacement);
+    for (const auto& pair : pairs)
+    {
+        const auto from = std::find_if(before.begin(), before.end(), [&](const Json& face) {return face["index"] == pair.at(0);});
+        const auto to = std::find_if(after.begin(), after.end(), [&](const Json& face) {return face["index"] == pair.at(1);});
+        check(from != before.end() && to != after.end() && (*from)["kind"] == (*to)["kind"],
+            "원본과 교체 부품의 지정 면에 같은 평면 또는 원통축이 필요합니다.");
     }
 }
 }
@@ -833,41 +867,85 @@ TDF_Label place_stored_tree(const StoredStep& stored, const TopLoc_Location& tra
     const auto tool = XCAFDoc_DocumentTool::ShapeTool(document->Main());
     const auto world = transform * XCAFDoc_ShapeTool::GetLocation(stored.assembly);
     CopiedDefinitions copied;
-    const auto root = copy_stored_definition(source, tool, copied, world, {});
+    const auto root = copy_stored_definition(source, tool, copied, world, {}, {});
     assign_name(root, id);
     tool->UpdateAssemblies();
     return root;
 }
 
-StoredStep edit_stored_tree(const StoredStep& stored, const Json& offsets, const TopLoc_Location& board)
+StoredStep edit_stored_tree(const StoredStep& stored, const Json& part, const TopLoc_Location& board, const fs::path& stage)
 {
-    check(!stored.assembly.IsNull() && offsets.is_array() && !offsets.empty() && offsets.size() <= 16,
+    const auto offsets = part.value("instance_offsets", Json::array());
+    const auto changes = part.value("instance_replacements", Json::array());
+    check(!stored.assembly.IsNull() && offsets.is_array() && offsets.size() <= 16
+        && changes.is_array() && changes.size() <= 16 && !(changes.empty() && offsets.empty()),
         "말단 배치를 적용할 공유 STEP 조립과 원본 경로가 필요합니다.");
     std::vector<StoredInstance> source;
     read_instances(stored.assembly, {1}, TopLoc_Location(), source);
+    const auto leaf = [&](const InstancePath& path) -> const StoredInstance& {
+        const auto node = std::find_if(source.begin(), source.end(), [&](const StoredInstance& node) {
+            return !node.assembly && node.path == path;
+        });
+        check(node != source.end(), "원본 STEP에서 편집할 말단 경로를 찾을 수 없습니다.");
+        return *node;
+    };
+    const auto sources = part.value("replacement_sources", Json::array());
+    std::map<std::string, TopoDS_Shape> shapes;
+    LeafReplacements replacements;
+    for (const auto& change : changes)
+    {
+        const auto path = change.at("path").get<InstancePath>();
+        const auto& node = leaf(path);
+        const auto digest = change.at("source_sha256").get<std::string>();
+        const auto material = std::find_if(sources.begin(), sources.end(), [&](const Json& source) {
+            return source.at("id") == change.at("source_part_id") && source.at("source_step").at("sha256") == digest;
+        });
+        check(material != sources.end(), "STEP 조립 교체 원본의 ID와 해시 연결이 다릅니다.");
+        auto found = shapes.find(digest);
+        if (found == shapes.end())
+        {
+            const auto id = material->at("id").get<std::string>();
+            check(id.size() == 36 && id.find_first_not_of("0123456789abcdef-") == std::string::npos,
+                "STEP 교체 원본에는 정규 UUID가 필요합니다.");
+            const auto filename = stage / "external" / (id + ".step");
+            check(fs::file_size(filename) == material->at("source_step").at("bytes").get<std::uintmax_t>(),
+                "STEP 교체 원본의 작업 바이트 수가 다릅니다.");
+            const auto donor = read_stored_step(filename);
+            check(donor.assembly.IsNull(), "STEP 조립 말단을 교체할 원본은 단일 고체여야 합니다.");
+            found = shapes.emplace(digest, donor.shape).first;
+        }
+        check_replaced_faces(XCAFDoc_ShapeTool::GetShape(node.definition), found->second, change.at("faces"));
+        check(replacements.emplace(path, LeafReplacement{digest, found->second}).second,
+            "같은 STEP 말단을 두 교체 원본으로 바꿀 수 없습니다.");
+    }
     InstanceLocations deltas;
     InstanceLocations local;
     for (const auto& record : offsets)
     {
         const auto path = record.at("path").get<InstancePath>();
-        const auto node = std::find_if(source.begin(), source.end(), [&](const StoredInstance& node) {
-            return !node.assembly && node.path == path;
-        });
-        check(node != source.end(), "원본 STEP에서 배치할 말단 경로를 찾을 수 없습니다.");
-        const auto delta = instance_delta(record, node->location, board);
+        const auto& node = leaf(path);
+        const auto delta = instance_delta(record, node.location, board);
         check(deltas.emplace(path, delta).second, "같은 원본 STEP 말단을 중복 배치할 수 없습니다.");
-        const auto parent = node->location * XCAFDoc_ShapeTool::GetLocation(node->occurrence).Inverted();
-        local.emplace(path, parent.Inverted() * delta * node->location);
+        const auto parent = node.location * XCAFDoc_ShapeTool::GetLocation(node.occurrence).Inverted();
+        local.emplace(path, parent.Inverted() * delta * node.location);
     }
-    check_stored_intersections(source, deltas);
+    check_stored_intersections(source, deltas, replacements);
     Handle(TDocStd_Document) document;
     XCAFApp_Application::GetApplication()->NewDocument("MDTV-XCAF", document);
     const auto tool = XCAFDoc_DocumentTool::ShapeTool(document->Main());
     CopiedDefinitions copied;
-    const auto root = copy_stored_definition(source.front().definition, tool, copied, source.front().location, local);
+    const auto root = copy_stored_definition(source.front().definition, tool, copied, source.front().location, local, replacements);
     tool->UpdateAssemblies();
     const auto shape = XCAFDoc_ShapeTool::GetShape(root);
     check(!shape.IsNull() && BRepCheck_Analyzer(shape).IsValid(), "배치한 STEP 조립의 형상이 유효하지 않습니다.");
+    int faces = 0;
+    for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next())
+    {
+        if (++faces > 256)
+        {
+            throw StoredStepError("E_RESOURCE", "편집한 외부 STEP 조립의 면 수가 상한을 초과했습니다.");
+        }
+    }
     return {shape, stored.unit, stored.to_mm, document, root};
 }
 

@@ -4,6 +4,7 @@ use super::{Error, Result, Value, Uuid, fs, read_limited, sha256};
 use crate::physical_setup::KEY;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const SOURCE_LIMIT: usize = 48 * 1024;
@@ -71,7 +72,7 @@ pub(super) fn check_sources(setup: &Value) -> Result<()>
 
 pub(super) fn stage(folder: &Path, document: &Value, projected: &Value) -> Result<()>
 {
-    for part in included(projected)
+    for part in staged_sources(projected)?
     {
         let source = document["extensions"][KEY]["parts"].as_array().into_iter().flatten()
             .find(|row| row["id"] == part["id"]).ok_or(Error::Integrity("배치할 외부 STEP 원본이 없습니다."))?;
@@ -86,7 +87,7 @@ pub(super) fn stage(folder: &Path, document: &Value, projected: &Value) -> Resul
 
 pub(super) fn verify_stage(folder: &Path, projected: &Value) -> Result<()>
 {
-    for part in included(projected)
+    for part in staged_sources(projected)?
     {
         let bytes = read_limited(&staged_path(folder,part)?,SOURCE_LIMIT as u64)?;
         check_reference(part,&bytes)?;
@@ -104,6 +105,8 @@ pub(super) fn check_report(projected: &Value, report: &Value) -> Result<()>
             || expected["source_step"]["bytes"] != actual["bytes"]
             || expected["instance_offsets"].as_array().map_or(&[][..], Vec::as_slice)
                 != actual["instance_offsets"].as_array().map_or(&[][..], Vec::as_slice)
+            || expected["instance_replacements"] != actual["instance_replacements"]
+            || expected["replacement_sources"] != actual["replacement_sources"]
             || !matches!((actual["source_length_unit"].as_str(),actual["source_to_mm"].as_f64()),
                 (Some("mm"),Some(1.0)) | (Some("inch"),Some(25.4)))
     })
@@ -116,6 +119,23 @@ pub(super) fn check_report(projected: &Value, report: &Value) -> Result<()>
 fn included(projected: &Value) -> impl Iterator<Item = &Value>
 {
     projected["environment_parts"].as_array().into_iter().flatten().filter(|item| item["kind"] == "step")
+}
+
+/// @brief 표시 몸체와 교체에만 쓰는 외부 원본을 ID별로 한 번씩 복사한다.
+fn staged_sources(projected: &Value) -> Result<Vec<&Value>>
+{
+    let mut sources = BTreeMap::new();
+    for entry in included(projected).flat_map(|part| std::iter::once(part)
+        .chain(part["replacement_sources"].as_array().into_iter().flatten()))
+    {
+        let id = entry["id"].as_str().ok_or(Error::Schema("외부 STEP 작업 사본의 ID가 필요합니다."))?;
+        if let Some(previous) = sources.insert(id, entry)
+            && previous["source_step"] != entry["source_step"]
+        {
+            return Err(Error::Integrity("하나의 외부 STEP ID에 원본 해시나 바이트 수가 다릅니다."));
+        }
+    }
+    Ok(sources.into_values().collect())
 }
 
 fn check_reference(projected: &Value, bytes: &[u8]) -> Result<()>

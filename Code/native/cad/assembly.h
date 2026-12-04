@@ -50,8 +50,9 @@ nlohmann::json stored_step_datums(const StoredStep& step);
 TDF_Label place_stored_tree(const StoredStep& stored, const TopLoc_Location& transform,
     const Handle(TDocStd_Document)& document, const std::string& id);
 
-/** @brief 봉인 원본의 말단 편집을 새 조립에 적용하고 원본 XDE와 겹치는 말단을 보호한다. */
-StoredStep edit_stored_tree(const StoredStep& stored, const nlohmann::json& offsets, const TopLoc_Location& board);
+/** @brief 봉인 원본의 말단 배치와 교체를 새 조립에 적용하고 교차를 검사한다. */
+StoredStep edit_stored_tree(const StoredStep& stored, const nlohmann::json& part, const TopLoc_Location& board,
+    const std::filesystem::path& stage);
 
 /** @brief 저장 조립 트리의 인스턴스 이름을 STEP 배치 관계에 기록한다. */
 void export_stored_tree_names(const STEPCAFControl_Writer& writer, const TDF_LabelSequence& roots);
