@@ -19,6 +19,7 @@ use crate::{Error, NetworkDataset, Project, Reflection, Result, canonical_bytes,
 mod pcb;
 mod boundary;
 mod contour;
+mod field;
 mod plans;
 mod task;
 
@@ -48,6 +49,8 @@ struct NativeCase
     end_criterion: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     boundary_conditions: Option<[boundary::Boundary; 6]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    field_probe: Option<field::Request>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -177,6 +180,9 @@ impl RunInput
         control.check()?;
         let Self {case, projected, supplied_bytes, proof, xml, run} = self;
         case.validate()?;
+        let recording = case.resolve_fields()?;
+        let excitation_files: Vec<_> = EXCITATION_FILES.into_iter()
+            .chain(recording.iter().flat_map(field::Recording::files)).collect();
         let case_bytes = if projected.is_some() { canonical_bytes(&serde_json::to_value(&case)?)? } else { supplied_bytes.clone() };
         let stage = tempfile::Builder::new().prefix("openems-").tempdir_in(root)?;
         let output = stage.path().join("output");
@@ -201,7 +207,7 @@ impl RunInput
             }
             else
             {
-                generated = case.xml(driven);
+                generated = case.xml(driven, recording.as_ref());
                 generated.as_bytes()
             };
             let statistics = match mode
@@ -218,7 +224,7 @@ impl RunInput
                     {
                         return Err(Error::Integrity("원시 실행에 기록된 여기 포트나 CSXCAD 해시가 다릅니다."));
                     }
-                    copy_raw_excitation(original, &directory, &excitation, manifest, source, control)?;
+                    copy_raw_excitation(original, &directory, &excitation, manifest, source, &excitation_files, control)?;
                     statistics["statistics"].clone()
                 }
             };
@@ -284,16 +290,21 @@ impl RunInput
         }
         for index in 1..=2
         {
-            for name in EXCITATION_FILES
+            for name in &excitation_files
             {
                 artifacts.push(artifact(&output, &format!("excitation-{index}/{name}"))?);
             }
         }
-        fs::write(output.join("manifest.json"), canonical_bytes(&json!({
+        let mut manifest = json!({
             "schema":RUN_SCHEMA,"state":"completed","provenance":provenance,"case_name":case.name,
             "completed_at":time::OffsetDateTime::now_utc().unix_timestamp_nanos().to_string(),
             "runs":execution,"artifacts":artifacts,"measurement_validated":false,
-        }))?)?;
+        });
+        if let Some(recording) = recording
+        {
+            manifest["field_recording"] = recording.report();
+        }
+        fs::write(output.join("manifest.json"), canonical_bytes(&manifest)?)?;
         control.check()?;
         Ok(StagedSolve {stage, run})
     }
@@ -301,14 +312,14 @@ impl RunInput
 
 /// @brief 원시 실행의 봉인 파일을 읽어 새 후처리 작업에 같은 바이트로 복제한다.
 fn copy_raw_excitation(original: &Path, target: &Path, excitation: &str, manifest: &Value, xml: &[u8],
-    control: &RunControl<'_>) -> Result<()>
+    files: &[&str], control: &RunControl<'_>) -> Result<()>
 {
     if original.canonicalize()? != original
     {
         return Err(Error::Integrity("원시 실행의 폴더가 원래 게시 위치에서 바뀌었습니다."));
     }
     let artifacts = manifest["artifacts"].as_array().ok_or(Error::Integrity("원시 파일 봉인 목록이 없습니다."))?;
-    for name in EXCITATION_FILES
+    for &name in files
     {
         control.check()?;
         let uri = format!("{excitation}/{name}");
@@ -449,6 +460,20 @@ impl NativeCase
     fn boundaries(&self) -> [boundary::Boundary; 6]
     {
         self.boundary_conditions.unwrap_or([boundary::Boundary::Mur; 6])
+    }
+
+    fn resolve_fields(&self) -> Result<Option<field::Recording>>
+    {
+        let Some(request) = &self.field_probe else
+        {
+            return Ok(None);
+        };
+        validate_mesh(&self.mesh_mm)?;
+        let band = [
+            *self.frequency_hz.first().ok_or(Error::Unit("필드를 기록할 해석 대역이 필요합니다."))?,
+            *self.frequency_hz.last().ok_or(Error::Unit("필드를 기록할 해석 대역이 필요합니다."))?,
+        ];
+        Ok(Some(request.resolve(&self.mesh_mm, self.boundaries(), band)?))
     }
 
     fn validate(&self) -> Result<()>
@@ -601,7 +626,7 @@ impl NativeCase
         Ok(())
     }
 
-    fn xml(&self, driven: usize) -> String
+    fn xml(&self, driven: usize, recording: Option<&field::Recording>) -> String
     {
         let [f0, fc] = self.gaussian_hz;
         let [xmin, xmax, ymin, ymax, zmin, zmax] = self.boundaries().map(boundary::Boundary::name);
@@ -667,6 +692,10 @@ impl NativeCase
             i_end[axis] = center[axis];
             let _ = writeln!(xml, "<ProbeBox Name=\"port_ut_{number}\" Type=\"0\" Weight=\"-1\">{}</ProbeBox>\n<ProbeBox Name=\"port_it_{number}\" Type=\"1\" Weight=\"{direction}\" NormDir=\"{axis}\">{}</ProbeBox>",
                 xml_box(u_start, u_end, 10), xml_box(i_start, i_end, 10));
+        }
+        if let Some(recording) = recording
+        {
+            recording.write_xml(&mut xml);
         }
         xml.push_str("</Properties><RectilinearGrid DeltaUnit=\"0.001\" CoordSystem=\"0\">");
         for (name, axis) in ["X", "Y", "Z"].into_iter().zip(&self.mesh_mm)
@@ -794,7 +823,13 @@ fn run_column(executable: &Path, directory: &Path, case: &NativeCase, control: &
 
 fn artifact(root: &Path, name: &str) -> Result<Value>
 {
-    let bytes = read_limited(&root.join(name), RAW_LIMIT)?;
+    let bytes = read_limited(&root.join(name), RAW_LIMIT).map_err(|error| match error
+    {
+        Error::Io(error) if name.ends_with(".h5") && error.kind() == std::io::ErrorKind::NotFound =>
+            Error::MissingArtifact("openEMS가 계획한 필드 HDF5 원시 파일을 생성하지 않았습니다."),
+        error => error,
+    })?;
+    field::check_raw(name, &bytes)?;
     Ok(json!({"uri":name,"bytes":bytes.len(),"sha256":sha256(&bytes)}))
 }
 

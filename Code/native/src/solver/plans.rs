@@ -80,7 +80,8 @@ pub(crate) fn prepare_native_plan(plan: &Value) -> Result<PreparedInputs>
     }
     let lines = case.mesh_mm.each_ref().map(Vec::len);
     let cells = lines.map(|count| count - 1);
-    let xml = [case.xml(0), case.xml(1)];
+    let recording = case.resolve_fields()?;
+    let xml = [case.xml(0, recording.as_ref()), case.xml(1, recording.as_ref())];
     Ok(PreparedInputs {
         xml,
         mesh_statistics:json!({"grid_line_counts":lines,"cells_by_axis":cells,"cells":cells.into_iter().product::<usize>(),

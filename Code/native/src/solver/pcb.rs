@@ -2,6 +2,7 @@
 
 use super::{NativeCase, Port, Region};
 use super::boundary::{Boundary, check_clearance};
+use super::field;
 use super::contour::{Contour, MAX_VERTICES, TOLERANCE_MM, closed_ring, open_arc, perforated_region, rectangle, rounded};
 use crate::inspection::length_mm;
 use crate::{Error, Result};
@@ -30,6 +31,7 @@ struct Settings
     timesteps: u32,
     end_criterion: f64,
     boundary_conditions: Option<[Boundary; 6]>,
+    field_probe: Option<field::Request>,
     #[serde(default = "default_curve_tolerance")]
     curve_tolerance_mm: f64,
 }
@@ -286,11 +288,17 @@ pub(super) fn project(document: &Value, input: Value, audit_sheet: bool) -> Resu
             if face == Boundary::Pml8 {super::boundary::PML_CELLS} else {0}),
             "pml_inner_boundary_mm":interfaces,"physical_board_bounds_mm":board_bounds});
     }
-    Ok((NativeCase {
+    let case = NativeCase {
         schema:"tracewave.openems-two-port/0.1".to_owned(), name:settings.name, mesh_mm,
         properties, ports:[a,b], frequency_hz:settings.frequency_hz, gaussian_hz:settings.gaussian_hz,
         timesteps:settings.timesteps, end_criterion:settings.end_criterion, boundary_conditions:settings.boundary_conditions,
-    }, mapping))
+        field_probe:settings.field_probe,
+    };
+    if let Some(recording) = case.resolve_fields()?
+    {
+        mapping["field_recording"] = recording.report();
+    }
+    Ok((case, mapping))
 }
 
 /// @brief 저장 적층의 실제 하단과 상단을 구한다.
