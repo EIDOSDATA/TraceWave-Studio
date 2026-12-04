@@ -79,23 +79,44 @@ const NUMERICAL_FIELDS: &[NumericalField] = &[
     NumericalField::new("radiation.phi_step_deg","방사 phi 간격","angle","deg",std::f64::consts::PI / 180.,true),
 ];
 
+/// @brief 읽기 검토, 봉인과 재현이 같은 개정과 정규 정의를 사용한다.
+struct PreparedSweep
+{
+    review: Value,
+    document: Value,
+    specification: Value,
+    network: Value,
+    engine: Value,
+    runtime: Value,
+}
+
 impl Project
 {
-    /// @brief 현재 개정을 고정한 후 연구 종류에 맞는 읽기 전용 검토를 수행한다.
-    pub(crate) fn preview_design_sweep(&self, input: &Value) -> Result<Value>
+    /// @brief 현재 개정과 구성된 런타임을 고정해 읽기 전용 후보 검토를 수행한다.
+    pub(crate) fn preview_design_sweep(&self, input: &Value, executable: Option<&Path>) -> Result<Value>
     {
-        let raw = &input["specification"];
-        if raw["type"] == "numerical_study"
+        Ok(self.prepare_design_sweep(input,executable)?.review)
+    }
+
+    fn prepare_design_sweep(&self, input: &Value, executable: Option<&Path>) -> Result<PreparedSweep>
+    {
+        let revision = preview_input::identity(&input["expected_revision"])?;
+        if revision != self.head()
         {
-            let revision = preview_input::identity(&input["expected_revision"])?;
-            if revision != self.head()
-            {
-                return Err(Error::Conflict("연구 입력의 기준 개정이 바뀌었습니다. 다시 조회하십시오."));
-            }
-            let document = self.read_revision(revision)?;
-            return self.preview_numerical_sweep(&document,raw);
+            return Err(Error::Conflict("연구 입력의 기준 개정이 바뀌었습니다. 다시 조회하십시오."));
         }
-        Ok(self.prepare_design_sweep(input)?.review)
+        self.prepare_sweep_from_revision(self.read_revision(revision)?,&input["specification"],executable)
+    }
+
+    fn prepare_sweep_from_revision(&self, document: Value, raw: &Value, executable: Option<&Path>) -> Result<PreparedSweep>
+    {
+        preview_input::validate_contract(raw)?;
+        match raw["type"].as_str()
+        {
+            Some("circuit_sweep") => self.prepare_circuit_sweep(document,raw),
+            Some("numerical_study") => self.prepare_numerical_sweep(document,raw,executable),
+            _ => Err(Error::Unsupported("지원하지 않는 연구 종류입니다.")),
+        }
     }
 
     /// @brief 현재 기준의 설계·회로 자료와 파일을 고정해 창이나 공개 서비스에 전달한다.

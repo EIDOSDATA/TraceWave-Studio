@@ -972,7 +972,8 @@ impl Session
             }
             let request = crate::project::StudyCreate {epoch,key,digest,expected:identity(&data["expected_revision"])?,
                 specification:&data["specification"]};
-            return self.project_mut().create_design_sweep(request,&data["review_hash"],now);
+            let executable = self.openems.clone();
+            return self.project_mut().create_design_sweep(request,&data["review_hash"],executable.as_deref(),now);
         }
         if !fields(data,&["study_id"])
         {
@@ -1008,7 +1009,7 @@ impl Session
             "sweep.context" if empty(data) =>
                 self.project().design_sweep_context(self.openems.is_some()),
             "sweep.preview" if fields(data, &["expected_revision","specification"]) =>
-                self.project().preview_design_sweep(data),
+                self.project().preview_design_sweep(data,self.openems.as_deref()),
             "sweep.list" if empty(data) => self.project().design_sweep_list(),
             "sweep.get" if fields(data, &["study_id"]) => self.project().design_sweep_get(identity(&data["study_id"])?),
             "sweep.progress" if fields(data, &["study_id"]) => self.project().design_sweep_progress(identity(&data["study_id"])?),
@@ -1023,7 +1024,7 @@ impl Session
             "sweep.rank" => self.project().rank_design_sweep(data),
             "sweep.refine_preview" => self.project().preview_sweep_refinement(data),
             "sweep.replay_preview" if fields(data, &["study_id"]) =>
-                self.project().design_sweep_replay_preview(identity(&data["study_id"])?),
+                self.project().design_sweep_replay_preview(identity(&data["study_id"])?,self.openems.as_deref()),
             "sweep.result" if fields(data, &["study_id","index","offset","limit","row","column"]) =>
             {
                 let index = |name: &str| data[name].as_u64().and_then(|number| usize::try_from(number).ok())

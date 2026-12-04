@@ -6,13 +6,23 @@ use super::numerical_settings::{self, SettingsError};
 use super::target_checks::TargetChecks;
 use super::preview_input::{MAX_CANDIDATES, SweepInput, axis_quantity, fields, range_values};
 use crate::project::network_import::sweep_value_text;
+use crate::solver::native_runtime_identity;
 
-impl Project
+/// @brief 봉인한 개정과 정규화 축으로 후보 값, 설정 원문, 목표 판정을 다시 구성한다.
+pub(super) struct NumericalCandidates
 {
-    /// @brief 고정한 개정에서 수치 설정과 예상 고유 해석 수를 확인한다.
-    pub(super) fn preview_numerical_sweep(&self, source: &Value, raw: &Value) -> Result<Value>
+    pub input: SweepInput,
+    physical: Value,
+    constraints: TargetChecks,
+    project: Uuid,
+    base_hash: String,
+    specification_hash: String,
+}
+
+impl NumericalCandidates
+{
+    pub(super) fn parse(source: &Value, raw: &Value) -> Result<Self>
     {
-        super::preview_input::validate_contract(raw)?;
         if !raw["network"].is_null()
         {
             return Err(Error::Unsupported("EM 설계/수치 연구에는 외부 회로를 섞을 수 없습니다."));
@@ -20,30 +30,46 @@ impl Project
         let input = SweepInput::from_parts(raw,source,|| {
             Ok((axes(&raw["variables"])?,numerical_settings::normalize(&raw["settings"],&raw["settings_inputs"])?))
         })?;
-        let physical = physical_model(source)?;
-        let base_hash = canonical_hash(source)?;
-        let specification_hash = canonical_hash(&input.normalized)?;
-        let constraints = TargetChecks::inspect(source,&input.normalized["target_ids"])?;
+        Ok(Self {physical:physical_model(source)?,
+            constraints:TargetChecks::inspect(source,&input.normalized["target_ids"])?,
+            project:super::preview_input::identity(&source["project_id"])?,
+            base_hash:canonical_hash(source)?,specification_hash:canonical_hash(&input.normalized)?,input})
+    }
+
+    pub(super) fn row(&self, ordinal: usize) -> Result<Value>
+    {
+        let mut row = candidate(&self.input,&self.physical,ordinal)?;
+        if row["validation_status"] == "valid"
+        {
+            let digest = canonical_hash(&json!({"base_hash":self.base_hash,"specification_hash":self.specification_hash,"ordinal":ordinal}))?;
+            let namespace = format!("sweep:{digest}");
+            let revision = Uuid::new_v5(&self.project,namespace.as_bytes());
+            let diagnostics = self.constraints.diagnostics(revision)?;
+            if diagnostics.iter().any(|finding| finding["severity"] == "blocking")
+            {
+                row["validation_status"] = json!("invalid");
+                row["evaluation_key"] = Value::Null;
+            }
+            row["diagnostics"] = json!(diagnostics);
+        }
+        Ok(row)
+    }
+}
+
+impl Project
+{
+    /// @brief 원본, 수치 설정, 계산 원문과 현재 구성한 런타임을 함께 검토한다.
+    pub(super) fn prepare_numerical_sweep(&self, source: Value, raw: &Value, executable: Option<&Path>) -> Result<PreparedSweep>
+    {
+        let candidates = NumericalCandidates::parse(&source,raw)?;
+        let input = &candidates.input;
         let mut first_page = Vec::new();
         let mut reasons: Vec<Value> = Vec::new();
         let mut keys = BTreeMap::new();
         let (mut valid,mut invalid,mut unsupported,mut duplicates) = (0,0,0,0);
         for ordinal in 0..input.count
         {
-            let mut row = candidate(&input,&physical,ordinal)?;
-            if row["validation_status"] == "valid"
-            {
-                let digest = canonical_hash(&json!({"base_hash":base_hash,"specification_hash":specification_hash,"ordinal":ordinal}))?;
-                let namespace = format!("sweep:{digest}");
-                let revision = Uuid::new_v5(&self.id(),namespace.as_bytes());
-                let diagnostics = constraints.diagnostics(revision)?;
-                if diagnostics.iter().any(|finding| finding["severity"] == "blocking")
-                {
-                    row["validation_status"] = json!("invalid");
-                    row["evaluation_key"] = Value::Null;
-                }
-                row["diagnostics"] = json!(diagnostics);
-            }
+            let mut row = candidates.row(ordinal)?;
             if let Some(key) = row["evaluation_key"].as_str()
             {
                 valid += 1;
@@ -88,21 +114,24 @@ impl Project
             "preview_input.rs":sha256(include_bytes!("preview_input.rs")),
             "circuit_preview.rs":sha256(include_bytes!("circuit_preview.rs")),
             "design_sweep.rs":sha256(include_bytes!("../design_sweep.rs"))}});
-        let fingerprint = canonical_hash(&json!({"profile":DESIGN_SWEEP_PROFILE,"base":base_hash,
-            "input":raw,"normalized":input.normalized,"network":null,"runtime_identity":null,"engine_identity":engine}))?;
+        let radiation = input.normalized["settings"]["radiation"].is_object();
+        let runtime = executable.map(|path| native_runtime_identity(path,radiation)).transpose()?.unwrap_or(Value::Null);
+        let fingerprint = canonical_hash(&json!({"profile":DESIGN_SWEEP_PROFILE,"base":candidates.base_hash,
+            "input":raw,"normalized":input.normalized,"network":null,"runtime_identity":runtime,"engine_identity":engine}))?;
         let native_count = keys.len();
         let native_limit = input.normalized["budget"]["max_native_solves"].as_u64().expect("검사한 해석 예산");
         let warning = json!({"code":"W_NOT_EVALUATED","severity":"warning",
             "message_ko":"수치 설정과 선택 목표의 공간·매개변수 한계를 검사했습니다. 도체 연결, 제조 규칙, 격자 생성과 실행은 미평가입니다.",
             "entity_ids":[],"field_paths":["settings","geometry"],"details":{},"suggested_actions":[],"recoverable":true});
-        bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"project_id":self.id(),"revision_id":source["revision_id"],"review_hash":fingerprint,
-            "can_create":false,"candidate_count":input.count,"counts":{"total":input.count,"valid":valid,"invalid":invalid,
+        let review = bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"project_id":self.id(),"revision_id":source["revision_id"],"review_hash":fingerprint,
+            "can_create":true,"candidate_count":input.count,"counts":{"total":input.count,"valid":valid,"invalid":invalid,
                 "unsupported":unsupported,"duplicates":duplicates},"candidates":first_page,"reason_counts":reasons,
             "next_offset":(input.count > PAGE_SIZE).then_some(PAGE_SIZE),"diagnostics":[warning],
             "budget_estimate":{"kind":"candidate_count_only_plans_checked_lazily","native_solves":native_count,
                 "native_budget_insufficient":native_count as u64 > native_limit,"ram_bytes":null,"disk_bytes":null,
                 "note":"실행 직전 후보별 실제 계획의 자원 추정치를 검사합니다. 전체 RAM/디스크 사용량 예측은 미확립입니다."},
-            "source_preserved":true,"physical_validation":"not_established"}))
+            "source_preserved":true,"physical_validation":"not_established"}))?;
+        Ok(PreparedSweep {review,document:source,specification:candidates.input.normalized,network:Value::Null,engine,runtime})
     }
 }
 

@@ -2,7 +2,7 @@
 
 use super::circuit_preview::{physical_model, planned_circuit_row, sweep_engine};
 use super::preview_input::SweepInput;
-use super::storage::SavedDesignSweep;
+use super::storage::{SavedDesignSweep, SweepKind};
 use super::*;
 use crate::project::network_import::{calculate_sweep_network, reference};
 use crate::project::network_page::NetworkPage;
@@ -112,6 +112,10 @@ impl Project
             }
             "sweep.start" | "sweep.resume" =>
             {
+                if entry.kind == SweepKind::NumericalStudy
+                {
+                    return Err(Error::Unsupported("수치 스윕의 네이티브 후보 실행이 아직 연결되지 않았습니다."));
+                }
                 let can_start = request.method == "sweep.start" && status == StudyStatus::Ready;
                 let can_resume = request.method == "sweep.resume" && resumable(status);
                 if !(can_start || can_resume) || other_busy || self.has_design_sweep_work() || self.has_study_work() || self.has_solver_work()

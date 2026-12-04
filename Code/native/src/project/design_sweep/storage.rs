@@ -1,6 +1,5 @@
-//! @brief 외부 회로 스윕의 원래 사양과 스냅샷을 쓰고 재시작 뒤 검증한다.
+//! @brief 설계 스윕의 원래 사양과 스냅샷을 쓰고 재시작 뒤 검증한다.
 
-use super::circuit_preview::PreparedCircuitSweep;
 use super::execution::{SweepRun, SweepOutcome};
 use super::tolerance::usable_axes;
 use super::*;
@@ -11,9 +10,29 @@ use crate::project::study::StudyCreate;
 const DEFINITION: &str = "rfad.design-sweep-definition/0.1";
 const MESSAGE: &str = "원본과 입력을 고정했습니다. 실행을 별도로 선택하십시오.";
 
+/// @brief 저장 종류를 고정하고 기존 레코드의 생략된 종류를 외부 회로로 읽는다.
+#[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all="snake_case")]
+pub(super) enum SweepKind
+{
+    #[default]
+    CircuitSweep,
+    NumericalStudy,
+}
+
+impl SweepKind
+{
+    fn is_circuit(&self) -> bool
+    {
+        *self == Self::CircuitSweep
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub(in crate::project) struct SavedDesignSweep
 {
+    #[serde(default,skip_serializing_if="SweepKind::is_circuit")]
+    pub(super) kind: SweepKind,
     name: String,
     created_at: i64,
     pub(super) count: usize,
@@ -48,7 +67,7 @@ impl SavedDesignSweep
 impl Project
 {
     /// @brief 검토한 원래 스윕을 프로젝트 편집과 별개의 불변 정의로 기록한다.
-    pub(crate) fn create_design_sweep(&mut self, request: StudyCreate<'_>, review_hash: &Value, now: i64) -> Result<Value>
+    pub(crate) fn create_design_sweep(&mut self, request: StudyCreate<'_>, review_hash: &Value, executable: Option<&Path>, now: i64) -> Result<Value>
     {
         let key = external_key(request.epoch,request.key)?;
         if let Some(record) = self.state.study_receipts.get(&key)
@@ -73,8 +92,9 @@ impl Project
             return Err(Error::Integrity("스윕 검토의 SHA-256 형식이 올바르지 않습니다."));
         }
         let original = request.specification;
-        let prepared = self.prepare_design_sweep(&json!({"expected_revision":request.expected,"specification":original}))?;
-        let PreparedCircuitSweep {review,document,specification,network,engine} = prepared;
+        let prepared = self.prepare_design_sweep(&json!({"expected_revision":request.expected,"specification":original}),executable)?;
+        let PreparedSweep {review,document,specification,network,engine,runtime} = prepared;
+        let kind: SweepKind = serde_json::from_value(specification["type"].clone())?;
         if review["review_hash"] != *review_hash
         {
             return Err(Error::Conflict("원본/입력/실행 환경이 검토 뒤 바뀌었습니다."));
@@ -90,7 +110,7 @@ impl Project
         let calculation_source = seal_reference(&source_path,&source);
         let disk = specification["budget"]["disk_bytes"].as_u64().expect("검토한 디스크 예산");
         let definition = canonical_bytes(&json!({"schema":DEFINITION,"study_id":id,"snapshot":snapshot,
-            "original_specification":original,"specification":specification,"network":network,"runtime_identity":null,
+            "original_specification":original,"specification":specification,"network":network,"runtime_identity":runtime,
             "engine_identity":engine,"calculation_source":calculation_source,"candidate_count":count,"review_hash":review_hash}))?;
         let disk_bytes = definition.len() as u64 + snapshot["artifact"]["bytes"].as_u64().expect("검토한 스냅샷 바이트")
             + source.len() as u64;
@@ -102,7 +122,7 @@ impl Project
         self.seal_snapshot(&snapshot,&document)?;
         let definition_path = format!("{study_path}/definition.json");
         self.seal_project_source(&definition_path,&definition)?;
-        let entry = SavedDesignSweep {name,created_at:now,count,disk_bytes,snapshot:snapshot.clone(),
+        let entry = SavedDesignSweep {kind,name,created_at:now,count,disk_bytes,snapshot:snapshot.clone(),
             definition:seal_reference(&definition_path,&definition),run:SweepRun::default()};
         let response = json!({"study_id":id,"state":"ready","snapshot":snapshot,"review_hash":review_hash});
         let mut state = self.state.clone();
@@ -118,7 +138,7 @@ impl Project
         let mut entries: Vec<_> = self.state.design_sweeps.iter().collect();
         entries.sort_unstable_by_key(|(id,entry)| std::cmp::Reverse((entry.created_at,*id)));
         bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"studies":entries.iter().map(|(id,entry)| {
-            json!({"study_id":id,"name":entry.name,"type":"circuit_sweep","state":entry.run.status,
+            json!({"study_id":id,"name":entry.name,"type":entry.kind,"state":entry.run.status,
                 "created_at":entry.created_at,"counts":entry.counts()})
         }).collect::<Vec<_>>() }))
     }
@@ -141,7 +161,7 @@ impl Project
         }).collect::<Vec<_>>();
         let mut actions = self.sweep_actions(entry,budget,&definition["engine_identity"]);
         actions["rank"] = json!(!targets.is_empty() && entry.counts()["completed"].as_u64().is_some_and(|count| count > 0));
-        bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"study_id":id,"name":entry.name,"type":"circuit_sweep",
+        bounded(json!({"profile":DESIGN_SWEEP_PROFILE,"study_id":id,"name":entry.name,"type":entry.kind,
             "snapshot":entry.snapshot,"state":entry.run.status,"counts":entry.counts(),"current_job_id":null,"created_at":entry.created_at,
             "message":entry.run.message.as_deref().unwrap_or(MESSAGE),"source_revision_matches_current":entry.snapshot["revision_id"] == json!(self.head()),
             "specification":specification,"original_specification":definition["original_specification"],"current_candidate":entry.run.records.len(),
@@ -176,8 +196,7 @@ impl Project
         let definition: Value = serde_json::from_slice(&raw).map_err(|_| Error::Integrity("봉인 연구 정의의 JSON이 다릅니다."))?;
         if canonical_bytes(&definition)? != raw || definition["study_id"] != json!(id) || definition["schema"] != DEFINITION
             || definition["snapshot"] != entry.snapshot || definition["candidate_count"] != entry.count
-            || definition["specification"]["name"] != entry.name || definition["specification"]["type"] != "circuit_sweep"
-            || !definition["runtime_identity"].is_null()
+            || definition["specification"]["name"] != entry.name || definition["specification"]["type"] != json!(entry.kind)
         {
             return Err(Error::Integrity("연구 정의와 기록이 일치하지 않습니다."));
         }
@@ -186,7 +205,7 @@ impl Project
         if source["uri"] != format!("{prefix}/host-calculation-sources/{}.json",sha256(&engine))
             || self.read_artifact_reference(source,64 * 1024)? != engine
         {
-            return Err(Error::Integrity("외부 회로 스윕의 계산 원문이 다릅니다."));
+            return Err(Error::Integrity("스윕의 봉인 계산 원문이 다릅니다."));
         }
         let revision = super::preview_input::identity(&entry.snapshot["revision_id"])?;
         let snapshot_id = super::preview_input::identity(&entry.snapshot["snapshot_id"])?;
@@ -213,11 +232,22 @@ impl Project
         }
         let network = &definition["network"];
         let input = &definition["specification"]["network"];
-        let selected = self.design_sweep_circuit(&document,super::preview_input::identity(&input["dataset_id"])?,
-            super::preview_input::identity(&input["circuit_id"])?)?;
-        if ["dataset","entry","circuit"].iter().any(|key| network[*key] != selected[*key])
+        if entry.kind == SweepKind::CircuitSweep
         {
-            return Err(Error::Integrity("스윕의 봉인 회로 또는 복소 부하가 다릅니다."));
+            if !definition["runtime_identity"].is_null()
+            {
+                return Err(Error::Integrity("외부 회로 스윕에 네이티브 런타임이 포함되었습니다."));
+            }
+            let selected = self.design_sweep_circuit(&document,super::preview_input::identity(&input["dataset_id"])?,
+                super::preview_input::identity(&input["circuit_id"])?)?;
+            if ["dataset","entry","circuit"].iter().any(|key| network[*key] != selected[*key])
+            {
+                return Err(Error::Integrity("스윕의 봉인 회로 또는 복소 부하가 다릅니다."));
+            }
+        }
+        else if !input.is_null() || !network.is_null()
+        {
+            return Err(Error::Integrity("수치 연구 정의에 외부 회로 또는 복소 부하가 기록되었습니다."));
         }
         Ok((definition,document))
     }

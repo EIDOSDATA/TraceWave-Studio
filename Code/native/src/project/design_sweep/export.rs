@@ -1,7 +1,6 @@
 //! @brief 스윕의 원래 후보 순서·계산 재사용·결과 참조를 CSV로 교환한다.
 
-use super::circuit_preview::{physical_model, planned_circuit_row};
-use super::preview_input::SweepInput;
+use super::saved_views::PlannedRows;
 use super::storage::SavedDesignSweep;
 use super::*;
 
@@ -17,13 +16,7 @@ impl Project
     {
         let entry = self.design_sweep(id)?;
         let (definition,document) = self.design_sweep_baseline(id,entry)?;
-        let circuit = &definition["network"]["circuit"];
-        let spec = SweepInput::parse_circuit(&definition["specification"],&document,circuit)?;
-        if spec.count != entry.count
-        {
-            return Err(Error::Integrity("봉인 연구의 후보 개수가 다릅니다."));
-        }
-        let model = physical_model(&document)?;
+        let planned = PlannedRows::load(&definition,&document,entry.count)?;
         let setup = crate::physical_setup::model(&document)?;
         let mut output = String::new();
         csv_row(&mut output,COLUMNS);
@@ -34,7 +27,7 @@ impl Project
             let row = match self.read_sweep_record(id,entry,index)?
             {
                 Some(record) => record,
-                None => planned_circuit_row(&spec,circuit,&document,&model,index)?.0,
+                None => planned.row(index)?,
             };
             let key = &row["evaluation_key"];
             let first = key.as_str().map_or(index,|key| *first_equal.entry(key.to_owned()).or_insert(index));

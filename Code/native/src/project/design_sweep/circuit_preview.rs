@@ -8,41 +8,11 @@ pub(super) const PAGE_SIZE: usize = 25;
 const EXCLUDED_EXTENSIONS: &[&str] = &["rfad.network-library","rfad.precision-origin","rfad.template-origin",
     "rfad.pcb-selection","rfad.sweep-selection","rfad.measurement"];
 
-/// @brief 검토와 봉인이 같은 정규 정의와 원래 회로·자료를 사용한다.
-pub(super) struct PreparedCircuitSweep
-{
-    pub review: Value,
-    pub document: Value,
-    pub specification: Value,
-    pub network: Value,
-    pub engine: Value,
-}
-
 impl Project
 {
-    pub(super) fn prepare_design_sweep(&self, input: &Value) -> Result<PreparedCircuitSweep>
+    /// @brief 봉인된 스냅샷에서 원래 외부 회로와 부하를 확인한다.
+    pub(super) fn prepare_circuit_sweep(&self, document: Value, raw: &Value) -> Result<PreparedSweep>
     {
-        if identity(&input["expected_revision"])? != self.head()
-        {
-            return Err(Error::Conflict("연구 입력의 기준 개정이 바뀌었습니다. 다시 조회하십시오."));
-        }
-        let document = self.read_revision(self.head())?;
-        self.prepare_sweep_from_revision(document,&input["specification"])
-    }
-
-    /// @brief 과거 스냅샷과 현재 개정에 동일한 후보 검토 절차를 적용한다.
-    pub(super) fn prepare_sweep_from_revision(&self, document: Value, raw: &Value) -> Result<PreparedCircuitSweep>
-    {
-        super::preview_input::validate_contract(raw)?;
-        match raw["type"].as_str()
-        {
-            Some("circuit_sweep") => {}
-            Some("grid_sweep" | "numerical_study") =>
-            {
-                return Err(Error::Unsupported("현재 봉인 스윕은 외부 회로 축을 지원합니다."));
-            }
-            _ => return Err(Error::Unsupported("지원하지 않는 연구 종류입니다.")),
-        }
         let selection = &raw["network"];
         if !fields(selection,&["dataset_id","circuit_id"],&[])
         {
@@ -102,7 +72,7 @@ impl Project
                 "native_budget_insufficient":false,"ram_bytes":null,"disk_bytes":null,
                 "note":"실행 직전 후보별 실제 계획의 자원 추정치를 검사합니다. 전체 RAM/디스크 사용량 예측은 미확립입니다."},
             "source_preserved":true,"physical_validation":"not_established"}))?;
-        Ok(PreparedCircuitSweep {review,document,specification:specification.normalized,network,engine})
+        Ok(PreparedSweep {review,document,specification:specification.normalized,network,engine,runtime:Value::Null})
     }
 }
 

@@ -19,6 +19,18 @@ pub(crate) fn solver_digest(executable: &Path) -> Result<String>
     Ok(sha256(&read_limited(executable, RAW_LIMIT)?))
 }
 
+/// @brief 검토와 실제 계획이 같은 openEMS 및 필요한 NF2FF 파일을 고정한다.
+pub(crate) fn native_runtime_identity(executable: &Path, radiation: bool) -> Result<Value>
+{
+    let mut identity = json!({"runtime_profile":NATIVE_RUNTIME_PROFILE,"engine":"openEMS","openems_version":"0.37.0",
+        "csxcad_version":"0.7.0","engine_sha256":solver_digest(executable)?});
+    if radiation
+    {
+        identity["nf2ff_sha256"] = json!(solver_digest(&radiation::executable(executable)?)?);
+    }
+    Ok(identity)
+}
+
 /// @brief 결정한 격자와 원본 PCB를 포함한 불변 계획을 만든다.
 pub(crate) fn make_native_plan(snapshot: Value, source: Value, settings: Value, executable: &Path) -> Result<Value>
 {
@@ -36,8 +48,7 @@ pub(crate) fn make_native_plan(snapshot: Value, source: Value, settings: Value, 
     let mut result = json!({
         "schema":"rfad.analysis-plan/0.1","analysis_profile":NATIVE_PCB_PROFILE,"runtime_profile":NATIVE_RUNTIME_PROFILE,
         "plan_id":Uuid::new_v4(),"snapshot":snapshot,"source_semantics":source,
-        "runtime_identity":{"runtime_profile":NATIVE_RUNTIME_PROFILE,"engine":"openEMS","openems_version":"0.37.0",
-            "csxcad_version":"0.7.0","engine_sha256":solver_digest(executable)?},
+        "runtime_identity":native_runtime_identity(executable,case.radiation.is_some())?,
         "case":{"settings":settings,"native":serde_json::to_value(&case)?,"projection":projection},
         "model_report":{"conductor_model":projection["conductor_model"],"mesh_profile":mesh_profile,"boundaries":case.boundaries(),
             "port_ids":case.ports.iter().map(|port| port.id).collect::<Vec<_>>(),
@@ -49,10 +60,6 @@ pub(crate) fn make_native_plan(snapshot: Value, source: Value, settings: Value, 
     if projection["conductor_model"] == "conducting_sheet"
     {
         result["model_report"]["yee_connectivity_checked"] = json!(true);
-    }
-    if case.radiation.is_some()
-    {
-        result["runtime_identity"]["nf2ff_sha256"] = json!(solver_digest(&radiation::executable(executable)?)?);
     }
     if canonical_bytes(&result)?.len() > PLAN_BYTES
     {

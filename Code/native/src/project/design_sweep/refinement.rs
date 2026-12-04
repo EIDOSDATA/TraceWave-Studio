@@ -82,7 +82,7 @@ impl Project
                     return Err(Error::Conflict("설계가 바뀌었습니다. 원본 개정을 복원한 뒤 탐색을 계속하십시오."));
                 }
                 let mut create = json!({"expected_revision":proposal["revision_id"],"specification":specification});
-                let review = self.preview_design_sweep(&create)?;
+                let review = self.preview_design_sweep(&create,None)?;
                 if review["counts"]["valid"] != 3 || review["counts"]["duplicates"] != 0
                 {
                     return Ok(refinement_response(seed,iterations,"invalid_bracket"));
