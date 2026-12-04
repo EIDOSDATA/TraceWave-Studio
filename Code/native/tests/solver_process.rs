@@ -41,6 +41,23 @@ fn native_openems_two_port()
         }
     }
     assert_eq!(count, 124);
+    let touchstone = fs::read_to_string(published.with_file_name("network.s2p")).unwrap();
+    let lines: Vec<_> = touchstone.lines().collect();
+    assert_eq!(&lines[..8], &[
+        "[Version] 2.0", "# Hz S RI R 50", "[Number of Ports] 2", "[Two-Port Data Order] 12_21",
+        "[Number of Frequencies] 31", "[Reference] 50 75", "[Matrix Format] Full", "[Network Data]",
+    ]);
+    assert_eq!(lines.len(), 40);
+    for (index, row) in lines[8..39].iter().enumerate()
+    {
+        let fields: Vec<f64> = row.split_ascii_whitespace().map(|field| field.parse().unwrap()).collect();
+        let values = network["values_ri"][index].as_array().unwrap().iter()
+            .flat_map(|row| row.as_array().unwrap()).flat_map(|value| value.as_array().unwrap())
+            .map(|component| component.as_f64().unwrap());
+        let expected: Vec<_> = std::iter::once(network["frequency_hz"][index].as_f64().unwrap()).chain(values).collect();
+        assert_eq!(fields, expected);
+    }
+    assert_eq!(lines[39], "[End]");
     let sealed = fs::read(published.with_file_name("network.json")).unwrap();
     std::thread::scope(|scope| {
         let observed = scope.spawn(|| {

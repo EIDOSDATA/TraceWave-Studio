@@ -499,8 +499,11 @@ fn calculate(case: &NativeCase, columns: &[Vec<(Waveform, Waveform)>]) -> Result
 fn touchstone(case: &NativeCase, matrices: &[Matrix]) -> String
 {
     let mut text = format!(
-        "[Version] 2.0\n# Hz S RI R 50\n[Number of Ports] 2\n[Two-Port Data Order] 12_21\n+        [Number of Frequencies] {}\n[Reference] {} {}\n[Matrix Format] Full\n[Network Data]\n",
-        matrices.len(), case.ports[0].resistance_ohm, case.ports[1].resistance_ohm
+        concat!(
+            "[Version] 2.0\n# Hz S RI R {}\n[Number of Ports] 2\n[Two-Port Data Order] 12_21\n",
+            "[Number of Frequencies] {}\n[Reference] {} {}\n[Matrix Format] Full\n[Network Data]\n"
+        ),
+        case.ports[0].resistance_ohm, matrices.len(), case.ports[0].resistance_ohm, case.ports[1].resistance_ohm
     );
     for (frequency, matrix) in case.frequency_hz.iter().zip(matrices)
     {

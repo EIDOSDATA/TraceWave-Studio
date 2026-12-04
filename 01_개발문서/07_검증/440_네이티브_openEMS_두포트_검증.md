@@ -20,4 +20,15 @@ $env:TRACEWAVE_OPENEMS = (Resolve-Path 'path/to/openEMS.exe').Path
 cargo test --locked --manifest-path Code/native/Cargo.toml --test solver_process native_openems_two_port -- --ignored --nocapture
 ```
 
-다음은 RC10 비교 환경의 기존 후처리로 같은 파형을 계산해서 기준면과 복소 값을 독립 대조하는 작업이다. 이어서 저장 PCB를 입력으로 쓰는 일반 변환, NF2FF, E/H 필드, HDF5 및 연구 재개를 검수한다.
+## 공개 RC10 대조
+
+공개 RC10 설치 번들의 코드와 NumPy 2.5.4가 있는 격리 비교 환경에서 네이티브 실행이 봉인한 같은 전압·전류의 모든 파일 해시를 검증했다. RC10의 시간영역 푸리에 합산과 선형 행렬 해법으로 124개 복소 값을 다시 계산했을 때 최대 절대 차이는 `1.0235750533041806e-15`, 최대 조건수의 차이는 `1.1102230246251565e-14`였다. 두 종단의 기준면 문자열이 원본 입력과 같았다.
+
+RC10의 엄격한 Touchstone 파서로 재수신해서 들여쓴 키워드가 거절되는 문제를 찾아 수정했다. 수정 후에는 주파수, 50/75 Ω 기준 저항과 복소 값 124개가 정규 JSON과 수치상 모두 일치했다.
+
+```powershell
+$env:PYTHONPATH = Join-Path $rc10Bundle 'Code/src'
+& $rc10Python Code/native/comparison/rc10_openems.py (Split-Path -LiteralPath $manifest)
+```
+
+다음은 저장 PCB를 입력으로 쓰는 일반 변환, NF2FF, E/H 필드, HDF5 및 연구 재개다.
