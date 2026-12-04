@@ -3,6 +3,7 @@
 use super::measurement_form::{EVIDENCE, SECTIONS, form};
 use super::measurement_history::{MEASUREMENT_PROFILE, RESPONSE_LIMIT, registry_entry};
 use super::network_page::NetworkPage;
+use super::result_pages::MeasurementSource;
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
@@ -13,6 +14,26 @@ const FIELDS: &[&str] = &["schema", "id", "name", "data_class", "data_anchor", "
     "author", "reason", "source_refs", "uncertainty", "external_processing", "attachments", "extra",
     "specimen", "acquisition", "calibration", "fixture", "environment"];
 
+pub(super) struct OpenedMeasurementRecord
+{
+    stored: Value,
+    source: MeasurementSource,
+    context_assessment: Value,
+}
+
+impl OpenedMeasurementRecord
+{
+    pub(super) fn record(&self) -> &Value
+    {
+        &self.stored["record"]
+    }
+
+    pub(super) fn summary(&self) -> Result<Value>
+    {
+        record_summary(self.record(), &self.source.dataset, &self.context_assessment)
+    }
+}
+
 impl Project
 {
     /// @brief 게시한 기록에 연결된 첨부를 봉인 순서의 작은 페이지로 제공한다.
@@ -22,31 +43,9 @@ impl Project
             .ok_or(Error::Resource("조회 시작 순번 또는 페이지 크기가 유효하지 않습니다."))?;
         let size = input["limit"].as_u64().filter(|limit| (1..=128 * 1024).contains(limit))
             .ok_or(Error::Resource("조회 시작 순번 또는 페이지 크기가 유효하지 않습니다."))? as usize;
-        let id_text = id.to_string();
-        let mut descriptor = None;
-        for (record_id, (revision, reference)) in crate::archive::original_measurement_records(&self.root, self.id())?
-        {
-            let document = self.measurement_revision(revision)?;
-            let entry = registry_entry(&document, "records", record_id)?.filter(|entry| entry["artifact"] == reference)
-                .ok_or(Error::Integrity("측정 기록의 생성 개정에 같은 원문 참조가 없습니다."))?;
-            let stored = match self.measurement_artifact_json(&reference, RECORD_LIMIT)
-            {
-                Ok(stored) => stored,
-                Err(Error::MissingArtifact(_)) => continue,
-                Err(error) => return Err(error),
-            };
-            let record = validate_wrapper(&stored, entry)?;
-            for item in required_list(&record["attachments"], 16)?.iter().filter(|item| item["id"] == id_text)
-            {
-                self.verified_attachment_descriptor(item, id)?;
-                if descriptor.as_ref().is_some_and(|previous| previous != item)
-                {
-                    return Err(Error::Integrity("같은 첨부 식별자의 원래 정보가 다릅니다."));
-                }
-                descriptor = Some(item.clone());
-            }
-        }
-        let mut descriptor = descriptor.ok_or(Error::Conflict("현재 프로젝트에 보관한 측정 첨부가 없습니다."))?;
+        let published = crate::archive::original_measurement_publications(&self.root, self.id())?;
+        let mut attachments = self.archived_measurement_attachments(&published, Some(id))?;
+        let mut descriptor = attachments.remove(&id).ok_or(Error::Conflict("현재 프로젝트에 보관한 측정 첨부가 없습니다."))?;
         let raw = self.measurement_artifact(&descriptor["artifact"], ATTACHMENT_LIMIT)?;
         if offset > raw.len()
         {
@@ -61,22 +60,58 @@ impl Project
         Ok(descriptor)
     }
 
+    /// @brief 최초 게시 명령의 관련 기록을 읽어 첨부의 고정 등록 정보를 찾는다.
+    pub(super) fn archived_measurement_attachments(&self, published: &crate::archive::MeasurementPublications,
+        selected: Option<Uuid>) -> Result<BTreeMap<Uuid, Value>>
+    {
+        let mut attachments = BTreeMap::new();
+        for (&record_id, (revision, reference, collection)) in published
+        {
+            if *collection != "records"
+            {
+                continue;
+            }
+            let document = self.measurement_revision(*revision)?;
+            let entry = registry_entry(&document, "records", record_id)?.filter(|entry| entry["artifact"] == *reference)
+                .ok_or(Error::Integrity("측정 기록의 생성 개정에 같은 원문 참조가 없습니다."))?;
+            let stored = match self.measurement_artifact_json(reference, RECORD_LIMIT)
+            {
+                Ok(stored) => stored,
+                Err(Error::MissingArtifact(_)) => continue,
+                Err(error) => return Err(error),
+            };
+            let record = validate_wrapper(&stored, entry)?;
+            for item in required_list(&record["attachments"], 16)?
+            {
+                let id = uuid_value(&item["id"])?;
+                if selected.is_some_and(|selected| selected != id)
+                {
+                    continue;
+                }
+                self.verified_attachment_descriptor(item, id)?;
+                if attachments.get(&id).is_some_and(|previous| previous != item)
+                {
+                    return Err(Error::Integrity("같은 첨부 식별자의 원래 정보가 다릅니다."));
+                }
+                attachments.insert(id, item.clone());
+            }
+        }
+        Ok(attachments)
+    }
+
     /// @brief 기록의 원래 양식과 복소 표본을 독립적으로 확인한 뒤 같은 고정 참조로 돌려준다.
     pub(crate) fn read_measurement_record(&self, revision: Uuid, id: Uuid, digest: &str, now: i64) -> Result<Value>
     {
         let (original, entry) = self.measurement_entry(revision, id, digest, "records")?;
-        let stored = self.measurement_artifact_json(&entry["artifact"], RECORD_LIMIT)?;
-        let record = validate_wrapper(&stored, &entry)?;
-        let source = self.measurement_source(&record["data_anchor"], original)?;
+        let loaded = self.open_measurement_record(original, &entry)?;
+        let record = loaded.record();
+        let source = &loaded.source;
         let table = NetworkPage::decode(&source.dataset)?;
-        self.verify_measurement_evidence(record, original)?;
-        let context_assessment = assessment(record, &source.dataset)?;
-        let summary = record_summary(record, &source.dataset, &context_assessment)?;
         let result = json!({"profile":MEASUREMENT_PROFILE,"project_id":self.id(),"revision_id":self.head(),
             "source_revision":source.revision,"record_ref":{"id":id,"sha256":digest,"revision_id":original},
             "record":record,"source":source.source,"pin":source.pin,"descriptor":table.descriptor(&source.dataset),
-            "page":table.page([0,0],0,201)?,"summary":summary,"context_assessment":context_assessment,"form":form(record,now)?,
-            "original_input":stored["input"],"execution":stored["execution"],
+            "page":table.page([0,0],0,201)?,"summary":loaded.summary()?,"context_assessment":loaded.context_assessment,"form":form(record,now)?,
+            "original_input":loaded.stored["input"],"execution":loaded.stored["execution"],
             "evidence_scope":{"physical_setup_snapshot":"제출 원문/첨부 근거 보존; 환경 개정의 자동 연결은 수행하지 않음",
                 "external_processing":"입출력 자료의 소유/hash 확인; 보정 실행/재현 또는 물리 정확도 합격 아님"}});
         if canonical_bytes(&result)?.len() > RESPONSE_LIMIT
@@ -84,6 +119,16 @@ impl Project
             return Err(Error::Resource("측정 응답이 256 KiB를 초과했습니다. 작은 페이지로 조회하십시오."));
         }
         Ok(result)
+    }
+
+    pub(super) fn open_measurement_record(&self, original: Uuid, entry: &Value) -> Result<OpenedMeasurementRecord>
+    {
+        let stored = self.measurement_artifact_json(&entry["artifact"], RECORD_LIMIT)?;
+        let record = validate_wrapper(&stored, entry)?;
+        let source = self.measurement_source(&record["data_anchor"], original)?;
+        self.verify_measurement_evidence(record, original)?;
+        let context_assessment = assessment(record, &source.dataset)?;
+        Ok(OpenedMeasurementRecord {stored,source,context_assessment})
     }
 
     fn verify_measurement_evidence(&self, record: &Value, original: Uuid) -> Result<()>

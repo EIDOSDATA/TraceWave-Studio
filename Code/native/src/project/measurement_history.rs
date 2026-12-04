@@ -3,7 +3,7 @@
 use super::*;
 
 pub(crate) const MEASUREMENT_PROFILE: &str = "rfad.measurement-workspace/0.1";
-const REGISTRY: &str = "rfad.measurement";
+pub(super) const REGISTRY: &str = "rfad.measurement";
 pub(super) const RESPONSE_LIMIT: usize = 256 * 1024;
 const ALIGNMENT_FIELDS: &[&str] = &["draft_time_utc", "input", "normalized_specification", "dataset_id",
     "dataset", "execution", "host_source", "original_record", "uncertainty_propagation"];
@@ -154,16 +154,7 @@ impl Project
 
 pub(super) fn registry_entry<'a>(document: &'a Value, collection: &str, id: Uuid) -> Result<Option<&'a Value>>
 {
-    let Some(registry) = document["extensions"].get(REGISTRY) else
-    {
-        return Ok(None);
-    };
-    if registry["schema"] != "rfad.measurement-registry/0.1"
-    {
-        return Err(Error::Version("지원하지 않는 측정 색인 버전입니다."));
-    }
-    let rows = registry[collection].as_array().filter(|rows| rows.len() <= 32)
-        .ok_or(Error::Integrity("측정 이력 색인의 형식이 다릅니다."))?;
+    let rows = registry_rows(document, collection)?;
     let key = id.to_string();
     let mut matches = rows.iter().filter(|entry| entry["id"] == key);
     let entry = matches.next();
@@ -172,6 +163,20 @@ pub(super) fn registry_entry<'a>(document: &'a Value, collection: &str, id: Uuid
         return Err(Error::Integrity("측정 이력의 색인 ID가 중복됩니다."));
     }
     Ok(entry)
+}
+
+pub(super) fn registry_rows<'a>(document: &'a Value, collection: &str) -> Result<&'a [Value]>
+{
+    let Some(registry) = document["extensions"].get(REGISTRY) else
+    {
+        return Ok(&[]);
+    };
+    if registry["schema"] != "rfad.measurement-registry/0.1"
+    {
+        return Err(Error::Version("지원하지 않는 측정 색인 버전입니다."));
+    }
+    registry[collection].as_array().filter(|rows| rows.len() <= 32)
+        .map(Vec::as_slice).ok_or(Error::Integrity("측정 이력 색인의 형식이 다릅니다."))
 }
 
 fn summary(mut payload: Value, report: &Value, collection: Collection, revision: Uuid) -> Result<Value>

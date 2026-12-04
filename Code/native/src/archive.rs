@@ -177,8 +177,10 @@ pub(crate) fn original_measurement_revision(root: &Path, project: Uuid, entry: &
     found.ok_or(Error::MissingArtifact("측정 기록의 원래 게시 명령을 찾을 수 없습니다."))
 }
 
+pub(crate) type MeasurementPublications = BTreeMap<Uuid, (Uuid, Value, &'static str)>;
+
 /// @brief 보존된 측정 기록 게시 명령에서 본문을 읽을 수 있는 고정 참조를 수집한다.
-pub(crate) fn original_measurement_records(root: &Path, project: Uuid) -> Result<BTreeMap<Uuid, (Uuid, Value)>>
+pub(crate) fn original_measurement_publications(root: &Path, project: Uuid) -> Result<MeasurementPublications>
 {
     let mut records = BTreeMap::new();
     if let Some(index) = original_index(root)?
@@ -186,13 +188,20 @@ pub(crate) fn original_measurement_records(root: &Path, project: Uuid) -> Result
         for command in index.commands.values()
         {
             let measurement = &command["measurement"];
-            if command["project_id"] != json!(project) || !matches!(measurement["operation"].as_str(), Some("record" | "import_record"))
+            let collection = match measurement["operation"].as_str()
+            {
+                Some("record" | "import_record") => "records",
+                Some("align") => "alignments",
+                Some("compare_record") => "comparisons",
+                _ => continue,
+            };
+            if command["project_id"] != json!(project)
             {
                 continue;
             }
             let id: Uuid = serde_json::from_value(measurement["record_id"].clone())?;
             let revision: Uuid = serde_json::from_value(command["new_revision"].clone())?;
-            let value = (revision, measurement["record_artifact"].clone());
+            let value = (revision, measurement["record_artifact"].clone(), collection);
             if records.get(&id).is_some_and(|previous| previous != &value)
             {
                 return Err(Error::Integrity("측정 기록의 생성 개정 또는 게시 참조가 모호합니다."));
