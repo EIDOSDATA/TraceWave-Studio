@@ -1,0 +1,92 @@
+//! @brief 스칼라의 원래 SI 값·상태·출처를 유지하고 명시한 표시 단위만 환산한다.
+
+use serde_json::{Value, json};
+
+use super::{Candidate, Problem, has_fields};
+use crate::project::result_conditions::display_number;
+
+const UNITS: &[(&str, &str, f64)] = &[
+    ("m", "length", 1.0), ("mm", "length", 1e-3), ("um", "length", 1e-6),
+    ("Hz", "frequency", 1.0), ("kHz", "frequency", 1e3), ("MHz", "frequency", 1e6), ("GHz", "frequency", 1e9),
+    ("s", "time", 1.0), ("ms", "time", 1e-3), ("us", "time", 1e-6), ("ns", "time", 1e-9),
+    ("rad", "angle", 1.0), ("deg", "angle", std::f64::consts::PI / 180.0),
+    ("ohm", "impedance", 1.0), ("kohm", "impedance", 1e3),
+    ("H", "inductance", 1.0), ("uH", "inductance", 1e-6), ("nH", "inductance", 1e-9),
+    ("F", "capacitance", 1.0), ("uF", "capacitance", 1e-6), ("nF", "capacitance", 1e-9), ("pF", "capacitance", 1e-12),
+    ("S/m", "conductivity", 1.0),
+    ("W", "power", 1.0), ("mW", "power", 1e-3),
+    ("1", "dimensionless", 1.0),
+];
+const QUANTITY_FIELDS: &[&str] = &["value_si", "dimension", "display_unit", "status", "source_refs"];
+
+pub(super) fn input(value: &Value, dimension: Option<&str>) -> Candidate<Value>
+{
+    if has_fields(value, QUANTITY_FIELDS)
+    {
+        validate(value, dimension)?;
+        return Ok(value.clone());
+    }
+    let text = value["text"].as_str().filter(|text| text.chars().count() <= 128);
+    if !has_fields(value, &["text", "unit", "source_refs"]) || text.is_none()
+    {
+        return Err(Problem::new("E_SCHEMA", "값 문자열, 단위와 출처 수량이 필요합니다.", "quantity"));
+    }
+    let text = text.unwrap_or_default().trim();
+    let (unit_dimension, scale) = unit(&value["unit"], dimension)?;
+    let number = if text.is_empty()
+    {
+        None
+    }
+    else
+    {
+        let number = super::super::text::number(text, 0).map_err(|error| {
+            Problem::new(error.code, error.message, "quantity.text")
+        })?;
+        Some(convert(number, number * scale)?)
+    };
+    let status = if number.is_some() { "user_entered" } else { "missing" };
+    let quantity = json!({"value_si":number,"dimension":unit_dimension,"display_unit":value["unit"],
+        "status":status,"source_refs":value["source_refs"]});
+    validate(&quantity, dimension)?;
+    Ok(quantity)
+}
+
+pub(super) fn display(value: &Value, dimension: Option<&str>) -> Candidate<String>
+{
+    let (number, scale) = validate(value, dimension)?;
+    number.map_or(Ok(String::new()), |number| {
+        convert(number, number / scale).map(display_number)
+    })
+}
+
+fn validate(value: &Value, dimension: Option<&str>) -> Candidate<(Option<f64>, f64)>
+{
+    let (unit_dimension, scale) = unit(&value["display_unit"], dimension)?;
+    let numeric = matches!(value["status"].as_str(), Some("user_entered" | "source_default" | "estimated"));
+    let missing = matches!(value["status"].as_str(), Some("missing" | "not_applicable" | "unsupported"));
+    if !has_fields(value, QUANTITY_FIELDS) || value["dimension"] != unit_dimension
+        || value["source_refs"].as_array().is_none_or(|refs| {
+            refs.iter().any(|item| item.as_str().is_none_or(|text| text.trim().is_empty()))
+        })
+        || !(numeric && value["value_si"].as_f64().is_some_and(f64::is_finite) || missing && value["value_si"].is_null())
+    {
+        return Err(Problem::new("E_UNIT", "수량 차원, 입력 상태, 유한 SI 값 또는 원본 출처가 유효하지 않습니다.", "quantity"));
+    }
+    Ok((value["value_si"].as_f64(), scale))
+}
+
+fn unit(value: &Value, expected: Option<&str>) -> Candidate<(&'static str, f64)>
+{
+    UNITS.iter().find(|(label, dimension, _)| value == *label && expected.is_none_or(|current| current == *dimension))
+        .map(|(_, dimension, scale)| (*dimension, *scale))
+        .ok_or(Problem::new("E_UNIT", "표시 단위와 수량의 물리 차원이 일치해야 합니다.", "quantity.display_unit"))
+}
+
+fn convert(original: f64, converted: f64) -> Candidate<f64>
+{
+    if !converted.is_finite() || (original != 0.0 && converted == 0.0)
+    {
+        return Err(Problem::new("E_UNIT", "수량 환산 값이 유한한 float64 범위를 벗어났습니다.", "quantity.value_si"));
+    }
+    Ok(converted + 0.0)
+}
