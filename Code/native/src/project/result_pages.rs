@@ -52,6 +52,15 @@ impl Project
         let current = self.head();
         let is_current = revision["id"] == json!(current);
         let recorded = result.document_role == "calculation_snapshot";
+        let (label,calculated_ordinal) = if source["kind"] == "solver"
+        {
+            let (label,ordinal) = self.result_solver_label(serde_json::from_value(source["artifact_id"].clone())?)?;
+            (label,Some(ordinal))
+        }
+        else
+        {
+            (result.label.clone(),None)
+        };
         let (field_available,metrics_available) = if source["kind"] == "solver"
         {
             self.solver_recordings(serde_json::from_value(source["artifact_id"].clone())?)?
@@ -60,7 +69,7 @@ impl Project
         {
             (false,false)
         };
-        bounded_result(json!({"profile":"rfad.result-view/0.1","source":source,"pin":pin,"label":result.label,
+        bounded_result(json!({"profile":"rfad.result-view/0.1","source":source,"pin":pin,"label":label,
             "source_revision":revision,"current_revision_id":current,"source_document_role":result.document_role,
             "is_current_design":is_current,"stale_reasons":if is_current {vec![]} else {vec!["design_revision_differs"]},
             "descriptor":table.descriptor(&result.dataset),"reference_scope":result.dataset["conditions"]["reference_scope"],
@@ -73,7 +82,7 @@ impl Project
             "radiation_targets":if metrics_available {super::result_radiation::targets(&result.document)} else {vec![]},
             "available_exports":[],"source_refs":result.dataset["source_refs"],
             "view_reasons":{"physics":"계산 또는 가져온 자료의 표시이며 독립 물리 검증은 별도입니다."},
-            "historical_assessments":result.assessments,"calculated_ordinal":null,"selection_values":[],
+            "historical_assessments":result.assessments,"calculated_ordinal":calculated_ordinal,"selection_values":[],
         }))
     }
 

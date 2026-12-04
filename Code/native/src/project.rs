@@ -26,6 +26,7 @@ mod result_pages;
 mod result_conditions;
 mod result_metrics;
 mod result_radiation;
+mod result_catalog;
 mod network_page;
 mod study;
 pub(crate) use network_page::ComplexComparison;

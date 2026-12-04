@@ -142,6 +142,12 @@ pub(crate) fn original_snapshot(root: &Path, id: Uuid) -> Result<Option<Value>>
     Ok(original_index(root)?.and_then(|mut index| index.snapshots.remove(&id)))
 }
 
+/// @brief 보존 묶음으로 수신한 원본 스냅샷의 목록을 읽는다.
+pub(crate) fn original_snapshots(root: &Path) -> Result<BTreeMap<Uuid,Value>>
+{
+    Ok(original_index(root)?.map_or_else(BTreeMap::new, |index| index.snapshots))
+}
+
 /// @brief 기존 보존 묶음을 검사하고 쓰기 없이 원래 개정과 보존 범위를 반환한다.
 pub fn review_project_archive(path: &Path) -> Result<Value>
 {

@@ -51,7 +51,7 @@ const ARCHIVE_METHODS: &[&str] = &[
 ];
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
-const RESULT_READS: &[&str] = &["result.describe", "result.page", "result.marker", "result.smith", "result.compare",
+const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
@@ -894,6 +894,21 @@ impl Session
         match method
         {
             "solver.latest" if empty(data) => Ok(self.project().solver_latest()),
+            "result.revisions" if fields(data, &["offset", "limit", "catalog_hash"]) =>
+            {
+                self.project().result_revisions(data)
+            }
+            "result.sources" if fields(data, &["kind", "revision_id", "snapshot_id", "study_id", "offset", "limit", "catalog_hash"]) =>
+            {
+                for key in ["revision_id","snapshot_id","study_id"]
+                {
+                    if !data[key].is_null()
+                    {
+                        identity(&data[key])?;
+                    }
+                }
+                self.project().result_sources(data)
+            }
             "solver.samples" if fields(data, &["artifact_id"]) => self.project().solver_samples(identity(&data["artifact_id"])?),
             "solver.radiation" if keys_allowed(data, &["artifact_id", "frequency_index", "theta_offset", "theta_limit"]) =>
             {
