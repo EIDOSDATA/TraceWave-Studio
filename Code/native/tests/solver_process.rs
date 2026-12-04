@@ -1,12 +1,15 @@
 //! @brief 실제 openEMS 두 포트 여기·취소·재시도에서 게시 경계를 확인한다.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tracewave_core::{Error, MoveRequest, Project};
 use uuid::Uuid;
+
+mod support;
+use support::{Client, rpc};
 
 #[test]
 #[ignore = "공식 openEMS 0.37.0 Windows 실행 파일이 필요합니다."]
@@ -195,12 +198,17 @@ fn native_openems_saved_pcb()
     fs::write(&input, &conditions).unwrap();
     let project_path = temporary.path().join("저장한 해석 원본");
     drop(Project::create(&project_path, &document).unwrap());
+    let (prepared_xml, cell_count) = public_plan_and_preparation(&project_path, &document, &settings);
     let project = Project::open(&project_path).unwrap();
     let projected = project.solve_openems(binary, &input, &cancelled).unwrap();
     let projected_manifest: Value = serde_json::from_slice(&fs::read(&projected).unwrap()).unwrap();
     assert_eq!(projected_manifest["provenance"]["input_scope"], "saved_pcb");
     assert_eq!(projected_manifest["provenance"]["source_hash"], tracewave_core::canonical_hash(&document).unwrap());
     assert_eq!(fs::read(projected.with_file_name("settings.json")).unwrap(), conditions);
+    for (ordinal, expected) in prepared_xml.iter().enumerate()
+    {
+        assert_eq!(fs::read(projected.parent().unwrap().join(format!("excitation-{}/pcb.xml", ordinal + 1))).unwrap(), *expected);
+    }
     let mapping: Value = serde_json::from_slice(&fs::read(projected.with_file_name("projection.json")).unwrap()).unwrap();
     assert_eq!(mapping["property_sources"][2]["material_id"], serde_json::json!(material));
     assert_eq!(mapping["ports"][0]["positive_geometry_id"], serde_json::json!(signal));
@@ -227,5 +235,92 @@ fn native_openems_saved_pcb()
     let invalid = Project::create(&temporary.path().join("급전이 떨어진 PCB"), &disconnected).unwrap();
     assert!(matches!(invalid.solve_openems(binary, &input, &cancelled), Err(Error::Geometry(_))));
     assert!(invalid.openems_datasets().unwrap().is_empty());
-    println!("저장 PCB와 평행 이동한 명시 입력의 복소 차이 {max_delta:e}");
+    println!("공개 계획 셀 {cell_count}개, 두 준비 XML과 실제 openEMS 입력 일치, 복소 차이 {max_delta:e}");
+}
+
+fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) -> ([Vec<u8>; 2], u64)
+{
+    use sha2::{Digest, Sha256};
+    let mut client = Client::start("serve", path);
+    let context = json!({"project_id":document["project_id"]});
+    let envelope = |context, input| json!({"contract_version":"rfad.api/2.0","context":context,"input":input});
+    let capabilities = client.call(rpc("capabilities.get", envelope(json!({}), json!({}))));
+    assert_eq!(capabilities["result"]["solver_profile"]["runtime_configured"], true);
+    let epoch = &capabilities["result"]["idempotency_policy"]["request_key_epoch"];
+    let change = |key, input| json!({
+        "contract_version":"rfad.api/2.0","context":context,"input":input,"request_key_epoch":epoch,"request_key":key,
+    });
+    let open = |peer: &mut Client, job: &Value| {
+        let response = peer.call(rpc("job.status", envelope(json!({}), json!({"job_id":job["job_id"]}))));
+        assert_eq!(response["result"]["state"], "completed", "{response}");
+        response["result"]["events"][2]["operation_result"].clone()
+    };
+    let snapshot = client.call(rpc("snapshot.create", change("시험의 봉인 기준 개정", json!({"expected_revision":document["revision_id"]}))));
+    let snapshot = open(&mut client, &snapshot["result"]);
+    let plan_input = json!({"analysis_profile":"tracewave.openems-pcb/0.1","runtime_profile":"auto","settings":settings,
+        "snapshot":{"snapshot_id":snapshot["snapshot_id"],"content_hash":snapshot["content_hash"]}});
+    let plan_call = change("두 포트 계획", plan_input);
+    let job = client.call(rpc("solver.plan", plan_call.clone()));
+    assert_eq!(job["result"]["state"], "queued", "{job}");
+    let response = open(&mut client, &job["result"]);
+    let plan_ref = &response["analysis_plan"];
+    let read_artifact = |reference: &Value| {
+        let bytes = fs::read(path.join(reference["uri"].as_str().unwrap())).unwrap();
+        assert_eq!(reference["bytes"], bytes.len());
+        assert_eq!(reference["sha256"], format!("{:x}", Sha256::digest(&bytes)));
+        bytes
+    };
+    let original_plan = read_artifact(&plan_ref["artifact"]);
+    let plan: Value = serde_json::from_slice(&original_plan).unwrap();
+    assert_eq!(plan["source_semantics"], *document);
+    assert_eq!(plan["snapshot"]["content_hash"], snapshot["content_hash"]);
+    assert_eq!(plan["case"]["settings"], *settings);
+    assert_eq!(plan["case"]["native"]["ports"][0]["resistance_ohm"], 50.0);
+    assert_eq!(plan["case"]["native"]["ports"][1]["resistance_ohm"], 75.0);
+    assert_eq!(tracewave_core::canonical_hash(&plan).unwrap(), plan_ref["content_hash"]);
+    let native_input = json!({"analysis_plan":{"plan_id":plan_ref["plan_id"],"content_hash":plan_ref["content_hash"]},
+        "budget":{"timeout_seconds":20}});
+    let mut rejected = native_input.clone();
+    rejected["analysis_plan"]["content_hash"] = json!("0".repeat(64));
+    assert_eq!(client.call(rpc("solver.prepare", change("해시가 다른 계획", rejected)))["error"]["data"]["domain_code"], "E_HASH");
+    let mut rejected = native_input.clone();
+    rejected["budget"]["timeout_seconds"] = json!(241);
+    assert_eq!(client.call(rpc("solver.prepare", change("예산 초과", rejected)))["error"]["data"]["domain_code"], "E_RESOURCE");
+    drop(client);
+
+    let mut client = Client::start("mcp", path);
+    client.call(rpc("initialize", json!({"protocolVersion":"2025-11-25"})));
+    client.send(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let tool = |peer: &mut Client, method: &str, mut args: Value| {
+        args.as_object_mut().unwrap().remove("contract_version");
+        let reply = peer.call(rpc("tools/call", json!({"name":method,"arguments":args})));
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        reply["result"]["structuredContent"].clone()
+    };
+    assert_eq!(tool(&mut client, "solver.plan", plan_call), job["result"]);
+    let prepare_call = change("네이티브 XML 준비", native_input.clone());
+    let prepared = tool(&mut client, "solver.prepare", prepare_call.clone());
+    assert_eq!(tool(&mut client, "solver.prepare", prepare_call), prepared);
+    let status = tool(&mut client, "job.status", envelope(json!({}), json!({"job_id":prepared["job_id"]})));
+    assert_eq!(status["state"], "completed", "{status}");
+    assert_eq!(status["artifacts"].as_array().unwrap().len(), 4);
+    let published = &status["events"][2]["operation_result"];
+    let prepared_plan: Value = serde_json::from_slice(&read_artifact(&published["prepared_plan"]["artifact"])).unwrap();
+    let report: Value = serde_json::from_slice(&read_artifact(&published["preparation_artifact"])).unwrap();
+    assert_eq!(prepared_plan["analysis_plan"], *plan_ref);
+    assert_eq!(prepared_plan["snapshot"]["content_hash"], snapshot["content_hash"]);
+    assert_eq!(report["mesh_statistics"]["cells"], plan["resource_estimate"]["cells"]);
+    assert_eq!(read_artifact(&plan_ref["artifact"]), original_plan);
+    let xml = [read_artifact(&report["native_input"][0]), read_artifact(&report["native_input"][1])];
+    drop(client);
+    let plan_file = path.join(plan_ref["artifact"]["uri"].as_str().unwrap());
+    let mut damaged = original_plan.clone();
+    damaged[0] ^= 1;
+    fs::write(&plan_file, damaged).unwrap();
+    let mut client = Client::start("serve", path);
+    let failed = client.call(rpc("solver.prepare", change("내용이 변조된 계획", native_input)));
+    assert_eq!(failed["error"]["data"]["domain_code"], "E_HASH");
+    assert_eq!(read_artifact(&report["native_input"][0]), xml[0]);
+    fs::write(plan_file, original_plan).unwrap();
+    (xml, report["mesh_statistics"]["cells"].as_u64().unwrap())
 }

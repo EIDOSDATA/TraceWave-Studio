@@ -7,6 +7,7 @@ use crate::history::Direction;
 use crate::jobs::{JobRequest, Operation};
 use crate::mesh::CAD_PROFILE;
 use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
+use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE};
 use crate::workspace::{CreationRequest, Workspace};
 use crate::{Catalog, Error, Project, canonical_bytes, canonical_hash};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -41,6 +42,7 @@ const ARCHIVE_BUILD: &str = "archive.export.build";
 const ARCHIVE_METHODS: &[&str] = &[
     "archive.export.preview", ARCHIVE_BUILD, "archive.export.list", "archive.export.read", "archive.export.receipt",
 ];
+const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012")];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -59,6 +61,7 @@ pub struct Session
     initialized: bool,
     catalog: Catalog,
     cad_worker: Option<PathBuf>,
+    openems: Option<PathBuf>,
 }
 
 enum Authority
@@ -73,14 +76,14 @@ impl Session
     pub fn new(project: Project, transport: Transport) -> Self
     {
         Self { authority:Authority::Project(project), transport, negotiated:false, initialized:false,
-            catalog:Catalog::new(None), cad_worker:None }
+            catalog:Catalog::new(None), cad_worker:None, openems:None }
     }
 
     /// @brief 프로젝트 수신과 복원에 사용하는 작업 영역의 표준 입출력 연결을 연다.
     pub fn new_workspace(workspace: &std::path::Path, transport: Transport) -> crate::Result<Self>
     {
         Ok(Self { authority:Authority::Workspace { workspace:Workspace::open(workspace)?, active:None, background:BTreeMap::new() },
-            transport, negotiated:false, initialized:false, catalog:Catalog::new(None), cad_worker:None })
+            transport, negotiated:false, initialized:false, catalog:Catalog::new(None), cad_worker:None, openems:None })
     }
 
     fn project(&self) -> &Project
@@ -112,6 +115,13 @@ impl Session
     pub fn with_cad_worker(mut self, worker: &Path) -> Self
     {
         self.cad_worker = Some(worker.to_owned());
+        self
+    }
+
+    /// @brief 호스트가 지정한 네이티브 openEMS 런타임을 연결한다.
+    pub fn with_openems(mut self, executable: &Path) -> Self
+    {
+        self.openems = Some(executable.to_owned());
         self
     }
 
@@ -292,7 +302,8 @@ impl Session
         {
             if method == "capabilities.get" || ARCHIVE_RECEIVE_METHODS.contains(&method)
             {
-                return domain_result(id, receive_archive(workspace, method, params, now, self.cad_worker.is_some()));
+                return domain_result(id, receive_archive(workspace, method, params, now,
+                    self.cad_worker.is_some(), self.openems.is_some()));
             }
             if method == "project.open" && params["input"]["open_mode"] == "create"
             {
@@ -386,6 +397,10 @@ impl Session
         {
             self.start_cad(params, now)
         }
+        else if solver_request(method)
+        {
+            self.start_solver(method, params, now)
+        }
         else if is_file_job(method)
         {
             self.start_job(method, params, now)
@@ -411,6 +426,7 @@ impl Session
             "runtime": {"os": std::env::consts::OS, "core": "rust"},
             "methods": project_methods(), "tested_envelopes": [],
             "cad_profile":{"profile":CAD_PROFILE,"runtime_configured":self.cad_worker.is_some()},
+            "solver_profile":solver_capabilities(self.openems.is_some()),
             "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
             "project_profile": {"canvas_operations": ["translate"], "scope": "one open project"},
             "idempotency_policy": {
@@ -603,6 +619,49 @@ impl Session
             return Err(Error::Version("지원하지 않는 CAD 조회 버전입니다."));
         }
         Ok(self.project().latest_cad())
+    }
+
+    fn start_solver(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let (key, epoch) = mutation_identity(params)?;
+        let context = &params["context"];
+        let data = &params["input"];
+        if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project().id()
+        {
+            return Err(Error::Schema("해석 요청의 프로젝트 ID가 필요합니다."));
+        }
+        let digest = canonical_hash(&json!({"method":method,"context":context,"input":data}))?;
+        if let Some(ack) = self.project().replay_job(epoch, key, &digest, now)?
+        {
+            return Ok(ack);
+        }
+        let executable = self.openems.as_deref().ok_or(Error::Unsupported("호스트가 구성한 네이티브 openEMS 실행 파일이 필요합니다."))?;
+        let operation = if method == "solver.plan"
+        {
+            if !fields(data, &["snapshot", "analysis_profile", "runtime_profile", "settings"]) || !data["settings"].is_object()
+            {
+                return Err(Error::Schema("분석 계획에는 스냅샷, 해석·런타임 프로파일 및 명시 설정이 필요합니다."));
+            }
+            if data["analysis_profile"] != NATIVE_PCB_PROFILE
+                || !matches!(data["runtime_profile"].as_str(), Some("auto" | NATIVE_RUNTIME_PROFILE))
+            {
+                return Err(Error::Unsupported("이 네이티브 런타임은 명시 고정 격자의 두 포트 PCB 계획을 지원합니다."));
+            }
+            let (snapshot, content_hash) = solver_reference(&data["snapshot"], "snapshot_id")?;
+            self.project().solver_plan(snapshot, content_hash, data["settings"].clone(), executable)?
+        }
+        else
+        {
+            if !fields(data, &["analysis_plan", "budget"]) || !fields(&data["budget"], &["timeout_seconds"])
+            {
+                return Err(Error::Schema("해석 준비에는 불변 분석 계획과 시간 예산이 필요합니다."));
+            }
+            let (plan, content_hash) = solver_reference(&data["analysis_plan"], "plan_id")?;
+            let timeout = data["budget"]["timeout_seconds"].as_f64().filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+                .ok_or(Error::Resource("해석 준비의 시간 예산은 양수여야 합니다."))?;
+            self.project().solver_prepare(plan, content_hash, timeout, executable)?
+        };
+        self.project_mut().admit_job(JobRequest {epoch, key:key.to_owned(), digest, expected:None, operation}, now)
     }
 
     fn job_status(&self, params: &Value) -> crate::Result<Value>
@@ -951,7 +1010,7 @@ fn project_methods() -> Map<String, Value>
     {
         methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":profile}));
     }
-    for (name, id) in FILE_METHODS.iter().copied().chain([("job.cancel", "API-014"), ("job.status", "API-015")])
+    for (name, id) in FILE_METHODS.iter().chain(SOLVER_METHODS).copied().chain([("job.cancel", "API-014"), ("job.status", "API-015")])
     {
         methods.insert(name.to_owned(), json!({"status":"implemented","api_id":id}));
     }
@@ -968,7 +1027,8 @@ fn project_methods() -> Map<String, Value>
     methods
 }
 
-fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now: i64, has_cad_worker: bool) -> crate::Result<Value>
+fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now: i64, has_cad_worker: bool, has_openems: bool)
+    -> crate::Result<Value>
 {
     if !empty(&params["context"])
     {
@@ -1017,6 +1077,7 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
                 "contract_version":VERSION,"service_version":env!("CARGO_PKG_VERSION"),
                 "profile":ARCHIVE_RECEIVE_PROFILE,"methods":methods,
                 "cad_profile":{"profile":CAD_PROFILE,"runtime_configured":has_cad_worker},
+                "solver_profile":solver_capabilities(has_openems),
                 "archive_receive_profile":{"profile":ARCHIVE_RECEIVE_PROFILE,"zip_bytes":ARCHIVE_RECEIVE_MAX,
                     "chunk_bytes":ARCHIVE_CHUNK_BYTES,"preview_required":true,"execution_on_restore":false},
                 "project_profile":{"open_modes":["create","open","recover"],"open_result_modes":["summary"],
@@ -1073,7 +1134,30 @@ fn is_mutation(name: &str) -> bool
 fn is_project_mutation(name: &str) -> bool
 {
     matches!(name, "job.cancel" | "geometry.build") || name == ARCHIVE_BUILD || is_file_job(name)
-        || SUPPORTED.iter().any(|(method, _)| *method == name)
+        || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
+}
+
+fn solver_request(name: &str) -> bool
+{
+    SOLVER_METHODS.iter().any(|(method, _)| *method == name)
+}
+
+fn solver_capabilities(runtime_configured: bool) -> Value
+{
+    json!({"analysis_profiles":[NATIVE_PCB_PROFILE],"runtime_profiles":[NATIVE_RUNTIME_PROFILE],
+        "runtime_configured":runtime_configured,"port_count":2})
+}
+
+fn solver_reference<'a>(reference: &'a Value, identity_field: &str) -> crate::Result<(Uuid, &'a str)>
+{
+    if !fields(reference, &[identity_field, "content_hash"])
+    {
+        return Err(Error::Schema("해석 참조의 식별자와 내용해시가 필요합니다."));
+    }
+    let id = identity(&reference[identity_field])?;
+    let digest = reference["content_hash"].as_str().filter(|digest| valid_digest(digest))
+        .ok_or(Error::Integrity("해석 참조의 정규 SHA-256이 필요합니다."))?;
+    Ok((id, digest))
 }
 
 fn read_frames(mut source: impl BufRead, sender: mpsc::SyncSender<io::Result<Option<Vec<u8>>>>)

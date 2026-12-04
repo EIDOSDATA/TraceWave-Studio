@@ -10,21 +10,26 @@ impl Project
     /// @brief 실제 봉인 파일의 원본을 확인하고 공개 CAD 입력의 경계를 검증한다.
     pub(crate) fn cad_snapshot(&self, id: Uuid, content_hash: &str) -> Result<Value>
     {
+        let snapshot = self.frozen_snapshot(id, content_hash)?;
+        validate_cad_projection(&self.frozen_source(&snapshot)?, &snapshot)?;
+        Ok(snapshot)
+    }
+
+    pub(crate) fn frozen_snapshot(&self, id: Uuid, content_hash: &str) -> Result<Value>
+    {
         let mut snapshot = match self.snapshots().find(|snapshot| snapshot["snapshot_id"] == json!(id))
         {
             Some(snapshot) => snapshot.clone(),
-            None => original_snapshot(&self.root, id)?.ok_or(Error::Integrity("등록된 CAD 스냅샷이 없습니다."))?,
+            None => original_snapshot(&self.root, id)?.ok_or(Error::Integrity("등록된 불변 스냅샷이 없습니다."))?,
         };
         if snapshot["content_hash"] != content_hash
         {
-            return Err(Error::Integrity("요청한 CAD 스냅샷의 내용 해시가 다릅니다."));
+            return Err(Error::Integrity("요청한 스냅샷의 내용 해시가 다릅니다."));
         }
-        let document = self.cad_source(&snapshot)?;
         if let Some(relative) = snapshot["artifact"]["uri"].as_str().filter(|uri| !uri.starts_with("projects/"))
         {
             snapshot["artifact"]["uri"] = json!(format!("{}/{relative}", self.api_path()?));
         }
-        validate_cad_projection(&document, &snapshot)?;
         Ok(snapshot)
     }
 
@@ -115,7 +120,7 @@ impl Project
         json!({"profile":"rfad.cad-view/0.1","job_id":chosen.map(|job| job.id),"result":result})
     }
 
-    fn cad_source(&self, snapshot: &Value) -> Result<Value>
+    pub(crate) fn frozen_source(&self, snapshot: &Value) -> Result<Value>
     {
         let id: Uuid = serde_json::from_value(snapshot["snapshot_id"].clone())?;
         let revision: Uuid = serde_json::from_value(snapshot["revision_id"].clone())?;
@@ -123,18 +128,19 @@ impl Project
         if snapshot["project_id"] != json!(self.id()) || snapshot["artifact"]["sha256"] != reference.sha256
             || snapshot["artifact"]["bytes"] != reference.bytes
         {
-            return Err(Error::Integrity("CAD 스냅샷과 원본 개정의 소유자 또는 파일 해시가 다릅니다."));
+            return Err(Error::Integrity("스냅샷과 원본 개정의 소유자 또는 파일 해시가 다릅니다."));
         }
         let path = self.root.join(format!("snapshots/{revision}/{id}/project.json")).canonicalize()?;
         if !path.starts_with(&self.root)
         {
-            return Err(Error::Integrity("CAD 스냅샷 파일이 프로젝트 경로를 벗어났습니다."));
+            return Err(Error::Integrity("스냅샷 파일이 프로젝트 경로를 벗어났습니다."));
         }
         let raw = read_limited(&path, reference.bytes)?;
         let document = self.read_revision(revision)?;
         if canonical_bytes(&document)? != raw || snapshot["content_hash"] != canonical_hash(&document)?
+            || snapshot["schema_version"] != document["schema_version"]
         {
-            return Err(Error::Integrity("CAD 스냅샷을 만들 때 봉인한 원본 바이트가 다릅니다."));
+            return Err(Error::Integrity("스냅샷을 만들 때 봉인한 원본 바이트가 다릅니다."));
         }
         Ok(document)
     }
@@ -146,7 +152,7 @@ impl Project
             return Err(Error::Integrity("CAD 작업의 입력 종류가 올바르지 않습니다."));
         };
         let executable = executable.ok_or(Error::Unsupported("공개 CAD 작업에 OCCT 작업자를 연결하십시오."))?;
-        CadTask::launch(&self.root, executable, snapshot.clone(), self.cad_source(snapshot)?, job.run_id, Some(worker_sha256))
+        CadTask::launch(&self.root, executable, snapshot.clone(), self.frozen_source(snapshot)?, job.run_id, Some(worker_sha256))
     }
 
     fn cad_outcome(&self, job: &Job, path: &Path) -> Result<Value>

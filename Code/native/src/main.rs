@@ -133,15 +133,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     if command == "serve-workspace" || command == "mcp-workspace"
     {
         let transport = if command == "serve-workspace" { Transport::JsonRpc } else { Transport::Mcp };
-        let mut session = Session::new_workspace(Path::new(path), transport)?;
-        if let Some(path) = env::var_os("TRACEWAVE_CATALOG")
-        {
-            session = session.with_catalog(Path::new(&path));
-        }
-        if let Some(path) = cad_worker_path()
-        {
-            session = session.with_cad_worker(&path);
-        }
+        let mut session = configure_engines(Session::new_workspace(Path::new(path), transport)?);
         if !session.serve(io::BufReader::new(io::stdin()), io::stdout().lock())?
         {
             std::process::exit(2);
@@ -162,15 +154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
         Some("mcp") => Transport::Mcp,
         _ => return Err("지원하지 않는 명령입니다.".into()),
     };
-    let mut session = Session::new(project, transport);
-    if let Some(path) = env::var_os("TRACEWAVE_CATALOG")
-    {
-        session = session.with_catalog(Path::new(&path));
-    }
-    if let Some(path) = cad_worker_path()
-    {
-        session = session.with_cad_worker(&path);
-    }
+    let mut session = configure_engines(Session::new(project, transport));
     if !session.serve(io::BufReader::new(io::stdin()), io::stdout().lock())?
     {
         std::process::exit(2);
@@ -178,19 +162,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
-fn cad_worker_path() -> Option<std::path::PathBuf>
+fn configure_engines(mut session: Session) -> Session
 {
-    if let Some(path) = env::var_os("TRACEWAVE_CAD_WORKER")
+    if let Some(path) = env::var_os("TRACEWAVE_CATALOG")
+    {
+        session = session.with_catalog(Path::new(&path));
+    }
+    if let Some(path) = engine_path("TRACEWAVE_CAD_WORKER", "cad", "tracewave-cad-worker")
+    {
+        session = session.with_cad_worker(&path);
+    }
+    if let Some(path) = engine_path("TRACEWAVE_OPENEMS", "openems", "openEMS")
+    {
+        session = session.with_openems(&path);
+    }
+    session
+}
+
+fn engine_path(variable: &str, directory: &str, stem: &str) -> Option<std::path::PathBuf>
+{
+    if let Some(path) = env::var_os(variable)
     {
         return Some(path.into());
     }
     let executable = env::current_exe().ok()?;
-    let name = format!("tracewave-cad-worker{}", env::consts::EXE_SUFFIX);
+    let name = format!("{stem}{}", env::consts::EXE_SUFFIX);
     let sibling = executable.with_file_name(&name);
     if sibling.is_file()
     {
         return Some(sibling);
     }
-    let installed = executable.parent()?.parent()?.join("cad").join(name);
+    let installed = executable.parent()?.parent()?.join(directory).join(name);
     installed.is_file().then_some(installed)
 }

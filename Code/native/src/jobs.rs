@@ -14,6 +14,8 @@ pub(crate) enum Operation
     Open { summary: bool },
     Create { path: String, initial: Value, summary: bool },
     Cad { snapshot: Value, worker_sha256: String },
+    SolverPlan { plan: Value },
+    SolverPrepare { analysis_plan: Value, prepared_id: Uuid, budget_seconds: f64 },
     Save,
     Snapshot { description: String, snapshot_id: Uuid },
 }
@@ -38,6 +40,8 @@ pub(crate) struct Job
     pub revision: Option<Uuid>,
     pub operation: Operation,
     pub events: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<Value>,
 }
 
 impl Job
@@ -46,7 +50,8 @@ impl Job
     {
         let mut job = Self {
             id:Uuid::new_v4(), run_id:Uuid::new_v4(), accepted_at:now,
-            expires_at:now + crate::project::RETENTION_SECONDS, request_digest, revision, operation, events:Vec::new(),
+            expires_at:now + crate::project::RETENTION_SECONDS, request_digest, revision, operation,
+            events:Vec::new(), artifacts:Vec::new(),
         };
         job.add_event("queued", now, None);
         job
@@ -78,10 +83,11 @@ impl Job
     pub fn status(&self, cursor: usize) -> Option<Value>
     {
         let events = self.events.get(cursor..)?;
-        let artifacts = self.events.last().and_then(|event| event["operation_result"]["artifacts"].as_array());
+        let artifacts = self.events.last().and_then(|event| event["operation_result"]["artifacts"].as_array())
+            .unwrap_or(&self.artifacts);
         let mut result = json!({
             "job_id":self.id, "state":self.state(), "events_cursor":self.events.len(),
-            "events":events, "artifacts":artifacts.map(Vec::as_slice).unwrap_or_default(),
+            "events":events, "artifacts":artifacts,
         });
         if matches!(self.operation, Operation::Cad { .. }) && self.events.iter().any(|event| event.get("process_id").is_some())
         {

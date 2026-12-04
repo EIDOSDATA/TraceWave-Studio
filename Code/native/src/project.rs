@@ -19,6 +19,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 mod cad_jobs;
+mod solver_jobs;
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
 const STATE_FILE: &str = "state.json";
@@ -854,20 +855,32 @@ impl Project
             let operation = job.clone();
             let mut state = self.state.clone();
             let pending = state.jobs.get_mut(&key).expect("접수한 작업이 필요합니다.");
-            if operation.state() == "running"
+            let repeatable = matches!(operation.operation, Operation::SolverPlan { .. } | Operation::SolverPrepare { .. });
+            if operation.state() == "running" && !repeatable
             {
                 pending.add_event("interrupted", now, None);
                 self.publish_state(state)?;
                 continue;
             }
-            pending.add_event("running", now, None);
-            self.publish_state(state)?;
+            if operation.state() != "running"
+            {
+                pending.add_event("running", now, None);
+                self.publish_state(state)?;
+            }
             let mut finished = self.state.clone();
             let result = self.execute_job(&mut finished, &operation, now);
             let job = finished.jobs.get_mut(&key).expect("접수한 작업이 필요합니다.");
             match result
             {
-                Ok(value) => job.add_event("completed", now, Some(("operation_result", value))),
+                Ok(mut value) =>
+                {
+                    let artifacts = value.as_object_mut().and_then(|object| object.remove("prepared_artifacts"));
+                    job.add_event("completed", now, Some(("operation_result", value)));
+                    if let Some(Value::Array(artifacts)) = artifacts
+                    {
+                        job.artifacts = artifacts;
+                    }
+                }
                 Err(error) => job.add_event("failed", now, Some(("error", serde_json::json!({
                     "code": error.to_string().split_whitespace().next().unwrap_or("E_DISK"),
                     "message_ko": error.to_string(),
@@ -880,6 +893,13 @@ impl Project
 
     fn execute_job(&self, state: &mut State, job: &Job, now: i64) -> Result<Value>
     {
+        match &job.operation
+        {
+            Operation::SolverPlan { plan } => return self.publish_solver_plan(job.run_id, plan),
+            Operation::SolverPrepare { analysis_plan, prepared_id, budget_seconds } =>
+                return self.publish_solver_preparation(job.run_id, analysis_plan, *prepared_id, *budget_seconds),
+            _ => (),
+        }
         let current = job.revision.unwrap_or_else(|| self.head());
         let current_doc = self.read_revision(current)?;
         let revision = self.revision(current)?;
@@ -891,6 +911,7 @@ impl Project
             Operation::Open { summary } => self.open_document(current_doc, revision, self.saved_revision(), *summary),
             Operation::Create { .. } => Err(Error::Integrity("생성 작업은 작업 영역의 기록자에서 실행해야 합니다.")),
             Operation::Cad { .. } => Err(Error::Integrity("CAD 작업은 작업자 기록자에서 실행해야 합니다.")),
+            Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } => unreachable!("해석 입력 게시 요청을 먼저 처리했습니다."),
             Operation::Save =>
             {
                 if current != self.head()

@@ -43,4 +43,12 @@ $env:PYTHONPATH = Join-Path $rc10Bundle 'Code/src'
 
 Rust가 3.2의 상대 유전율, 0 S/m의 전도도, 도체와 포트 ID 및 유효 대역을 검사했다. `settings.json`의 원문, 실제 `case.json`, 원본 기판·적층·재료·급전 단자를 대응시킨 `projection.json`을 해시와 함께 게시했다. 실제 네이티브 결과에서 기준면은 `x=5 mm의 종단`, `x=25 mm의 종단`이었다. 비교 입력 전체를 x 및 y로 각각 5 mm 평행 이동한 경우에 해당하며, 같은 실행 환경에서 124개 복소 값의 최대 절대 차이는 0이었다. 포트 상단을 하부 도체로 잘못 지정한 별도 개정은 엔진을 실행하기 전에 거절했고 완료 결과가 게시되지 않았다.
 
-`TRACEWAVE_OPENEMS`를 지정해 `cargo test --locked --manifest-path Code/native/Cargo.toml --test solver_process -- --ignored --nocapture`를 실행하면 명시 입력과 저장 PCB의 시험 두 건을 재현한다. 다음은 일반 도체와 적층, 손실 모델, 자동 격자, NF2FF, E/H 필드, HDF5 및 연구 재개다.
+`TRACEWAVE_OPENEMS`를 지정해 `cargo test --locked --manifest-path Code/native/Cargo.toml --test solver_process -- --ignored --nocapture`를 실행하면 명시 입력과 저장 PCB의 시험 두 건을 재현한다.
+
+## 공개 불변 계획과 CSXCAD 준비
+
+동일한 저장 PCB에서 `snapshot.create`로 원본을 봉인하고 공개 JSON-RPC `solver.plan`에 두 포트의 고정 격자 설정 `tracewave.openems-pcb/0.1`을 전달했다. 계획에서 개정 원문, 50/75 Ω 포트, 31개 주파수, 40,000개 격자 셀, 재료·도체·포트 투영과 openEMS 실행 파일 해시를 확인했다.
+
+새 MCP 연결이 같은 계획 접수 ID를 반환했다. `solver.prepare`에서 독립 준비 계획 ID와 여기별 CSXCAD XML 두 개를 봉인했다. 같은 준비 요청이 최초 접수 응답을 반환했고, 준비 전후 분석 계획의 바이트가 일치했다. 다른 내용 해시와 실제 파일 변조는 해시 오류, 240초를 넘긴 준비 시간 요청은 자원 오류를 반환했다.
+
+계획에서 만든 두 XML을 현재 네이티브 실행 경로가 실제 openEMS 0.37.0에 사용한 입력과 바이트 단위로 대조했다. 이전 비교에서 사용한 124개 복소 값의 최대 차이는 0이었다. 다음은 이 준비 계획으로 공개 `job.submit`을 접수해 실제 FDTD 실행·취소·결과 게시를 검증하는 작업이다. 일반 형상, 손실 모델, 자동 격자, NF2FF, E/H 필드, HDF5 및 연구 재개도 이어간다. [이식 계획](../09_개발계획/07_현행버전_완료후_리팩토링.md)

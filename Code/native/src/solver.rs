@@ -16,6 +16,9 @@ use crate::project::read_limited;
 use crate::{Error, NetworkDataset, Project, Reflection, Result, canonical_bytes, canonical_hash};
 
 mod pcb;
+mod plans;
+
+pub(crate) use plans::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, make_native_plan, prepare_native_plan, solver_digest};
 
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
 const RAW_LIMIT: u64 = 16 * 1024 * 1024;
