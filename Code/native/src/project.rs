@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 mod cad_jobs;
 mod solver_jobs;
+mod solver_view;
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
 const STATE_FILE: &str = "state.json";
@@ -132,6 +133,8 @@ struct State
     archive_receipts: BTreeMap<Uuid, ResponseReceipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     latest_cad_job: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    latest_solver_job: Option<Uuid>,
 }
 
 /// @brief 폴더의 잠금을 보유하는 동안 프로젝트를 편집할 수 있다.
@@ -226,6 +229,7 @@ impl Project
             publications: BTreeMap::new(),
             archive_receipts: BTreeMap::new(),
             latest_cad_job: None,
+            latest_solver_job: None,
         };
         write_revision(&root, revision_id, &raw)?;
         write_state(&root, &state)?;
@@ -1108,7 +1112,7 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
     write_state(root, &State {
         version:STATE_VERSION.to_owned(), project_id, head, saved, revisions, history:Some(history),
         receipts:BTreeMap::new(), epoch:None, jobs:BTreeMap::new(), cancellations:BTreeMap::new(),
-        publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), latest_cad_job:None,
+        publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), latest_cad_job:None, latest_solver_job:None,
     })
 }
 

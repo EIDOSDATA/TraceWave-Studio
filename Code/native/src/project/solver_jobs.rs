@@ -270,6 +270,10 @@ impl Project
             event["termination_confirmed"] = json!(true);
         }
         job.artifacts = artifacts;
+        if status == "completed"
+        {
+            state.latest_solver_job = Some(job.id);
+        }
         self.publish_state(state)
     }
 

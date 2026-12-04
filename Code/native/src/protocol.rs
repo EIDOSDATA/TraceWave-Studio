@@ -43,6 +43,7 @@ const ARCHIVE_METHODS: &[&str] = &[
     "archive.export.preview", ARCHIVE_BUILD, "archive.export.list", "archive.export.read", "archive.export.receipt",
 ];
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
+const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -364,6 +365,10 @@ impl Session
         if method == "cad.latest"
         {
             return domain_result(id, self.latest_cad(params));
+        }
+        if SOLVER_READS.contains(&method)
+        {
+            return domain_result(id, self.solver_view(method, params));
         }
         if CATALOG_METHODS.contains(&method)
         {
@@ -689,6 +694,38 @@ impl Session
         self.project_mut().admit_job(JobRequest {epoch, key:key.to_owned(), digest, expected:None, operation}, now)
     }
 
+    fn solver_view(&self, method: &str, params: &Value) -> crate::Result<Value>
+    {
+        let context = &params["context"];
+        let data = &params["input"];
+        if !fields(params, &["contract_version", "context", "input"]) || !fields(context, &["project_id"])
+            || identity(&context["project_id"])? != self.project().id()
+        {
+            return Err(Error::Schema("해석 결과 조회에 소유 프로젝트 ID와 입력 객체가 필요합니다."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 해석 조회 API 버전입니다."));
+        }
+        match method
+        {
+            "solver.latest" if empty(data) => Ok(self.project().solver_latest()),
+            "solver.samples" if fields(data, &["artifact_id"]) => self.project().solver_samples(identity(&data["artifact_id"])?),
+            "result.open" if keys_allowed(data, &["artifact_id", "selection"]) =>
+            {
+                let selection = data.get("selection").map_or(Ok("all"), |value| {
+                    value.as_str().ok_or(Error::Unsupported("해석 결과 선택은 all, normalized, raw를 지원합니다."))
+                })?;
+                if !matches!(selection, "all" | "normalized" | "raw")
+                {
+                    return Err(Error::Unsupported("해석 결과 선택은 all, normalized, raw를 지원합니다."));
+                }
+                self.project().solver_result_open(identity(&data["artifact_id"])?, selection)
+            }
+            _ => Err(Error::Schema("해석 결과 조회 입력의 필드가 올바르지 않습니다.")),
+        }
+    }
+
     fn job_status(&self, params: &Value) -> crate::Result<Value>
     {
         let (job, cursor) = status_input(params)?;
@@ -883,7 +920,7 @@ impl Session
 fn method_requires_project(method: &str) -> bool
 {
     matches!(method, "job.status" | "cad.latest") || is_project_mutation(method)
-        || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
+        || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method) || SOLVER_READS.contains(&method)
 }
 
 fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>
@@ -1041,6 +1078,11 @@ fn project_methods() -> Map<String, Value>
     }
     methods.insert("geometry.build".to_owned(), json!({"status":"implemented","api_id":"API-008","extension_profile":CAD_PROFILE}));
     methods.insert("cad.latest".to_owned(), json!({"status":"implemented","extension_profile":"rfad.cad-view/0.1"}));
+    methods.insert("result.open".to_owned(), json!({"status":"implemented","api_id":"API-016","extension_profile":NATIVE_PCB_PROFILE}));
+    for name in ["solver.latest", "solver.samples"]
+    {
+        methods.insert(name.to_owned(), json!({"status":"implemented","extension_profile":"rfad.solver-view/0.1"}));
+    }
     for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
         (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE)]
     {
@@ -1331,6 +1373,7 @@ fn domain_fault(id: Value, error: Error) -> Value
         Error::Unit(_) => (1009, "E_UNIT"),
         Error::Geometry(_) => (1012, "E_GEOMETRY"),
         Error::Solver(_) => (1017, "E_SOLVER"),
+        Error::MissingArtifact(_) => (1018, "E_MISSING_ARTIFACT"),
         Error::Cancelled(_) => (1099, "E_CANCELLED"),
     };
     let text = error.to_string();

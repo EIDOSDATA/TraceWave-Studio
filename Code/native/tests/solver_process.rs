@@ -171,8 +171,11 @@ fn native_openems_saved_pcb()
         "center":[length(15.),length(5.)],"size":[length(size[0]),length(size[1])],
         "rotation":quantity(0.,"angle","deg"),
     });
+    let mut display_only = document["geometry"][0].clone();
+    display_only["id"] = json!(Uuid::from_u128(89));
+    display_only["include_in_em"] = json!(false);
     document["geometry"] = serde_json::json!([pad(ground,82,85,"ground",[30.,10.]),
-        pad(signal,84,86,"feed",[20.,2.])]);
+        pad(signal,84,86,"feed",[20.,2.]), display_only]);
     document["ports"] = serde_json::json!([0,1].map(|i| {
         let port = &case["ports"][i];
         let x = port["start_mm"][0].as_f64().unwrap() + 5.;
@@ -343,6 +346,28 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
     assert_eq!(network["provenance"]["prepared_plan_hash"], published["prepared_plan"]["content_hash"]);
     assert_eq!(operation["normalized_result"]["sha256"], format!("{:x}", Sha256::digest(&network_bytes)));
     assert_eq!(complete["artifacts"].as_array().unwrap().len(), 22);
+    let select = |selection| envelope(context.clone(), json!({"artifact_id":run,"selection":selection}));
+    let all_files = tool(&mut client, "result.open", select("all"));
+    assert_eq!(all_files["files"].as_array().unwrap().len(), 22);
+    assert_eq!(all_files["metadata"]["sample_count"], 31);
+    assert_eq!(all_files["metadata"]["port_count"], 2);
+    assert_eq!(all_files["prepared_plan_id"], prepared_plan["prepared_plan_id"]);
+    let normalized = tool(&mut client, "result.open", select("normalized"));
+    assert_eq!(normalized["files"].as_array().unwrap().len(), 1);
+    assert_eq!(normalized["files"][0]["role"], "normalized_result");
+    assert_eq!(normalized["files"][0]["sha256"], operation["normalized_result"]["sha256"]);
+    let raw_files = tool(&mut client, "result.open", select("raw"));
+    assert!(raw_files["files"].as_array().unwrap().iter().all(|file| file["role"].as_str().unwrap().starts_with("raw")));
+    let samples_request = envelope(context.clone(), json!({"artifact_id":run}));
+    let chart = tool(&mut client, "solver.samples", samples_request.clone());
+    assert_eq!(chart["samples"].as_array().unwrap().len(), 31);
+    assert_eq!(chart["snapshot"]["revision_id"], document["revision_id"]);
+    let first = &chart["samples"][0];
+    let gamma = &network["values_ri"][0][0][0];
+    let [r, i] = [gamma[0].as_f64().unwrap(), gamma[1].as_f64().unwrap()];
+    assert!((first["s11_db"].as_f64().unwrap() - 20.0 * r.hypot(i).log10()).abs() < 1e-12);
+    assert!((first["impedance_real_ohm"].as_f64().unwrap() - 50.0 * (1.0 - r * r - i * i)
+        / ((1.0 - r) * (1.0 - r) + i * i)).abs() < 1e-12);
     for (index, reference) in xml.iter().enumerate()
     {
         assert_eq!(fs::read(folder.join(format!("excitation-{}/pcb.xml", index + 1))).unwrap(), *reference);
@@ -374,9 +399,30 @@ fn public_plan_and_preparation(path: &Path, document: &Value, settings: &Value) 
     let failed = client.call(rpc("solver.prepare", change("내용이 변조된 계획", native_input)));
     assert_eq!(failed["error"]["data"]["domain_code"], "E_HASH");
     assert_eq!(client.call(rpc("job.cancel", cancel("공개 해석 취소 키")))["result"], cancelled_ack);
+    let edited = client.call(rpc("canvas.apply", change("과거 결과를 표시하면서 원본 편집", json!({
+        "expected_revision":document["revision_id"],"command_id":Uuid::new_v4(),"operation":"translate",
+        "values":{"id":Uuid::from_u128(89),"dx_mm":1,"dy_mm":0},
+    }))));
+    assert!(edited["result"]["new_revision"].is_string(), "{edited}");
+    assert_ne!(edited["result"]["new_revision"], chart["snapshot"]["revision_id"]);
+    assert_eq!(client.call(rpc("solver.samples", samples_request))["result"], chart);
+    let latest = client.call(rpc("solver.latest", envelope(context.clone(), json!({}))));
+    assert_eq!(latest["result"]["result"]["artifact_id"], json!(run));
+    let missing = client.call(rpc("result.open", envelope(context.clone(), json!({"artifact_id":Uuid::new_v4()}))));
+    assert_eq!(missing["error"]["data"]["domain_code"], "E_MISSING_ARTIFACT");
+    let native_log = folder.join("excitation-1/native.log");
+    let raw = fs::read(&native_log).unwrap();
+    let mut bad = raw.clone();
+    bad[0] ^= 1;
+    fs::write(&native_log, bad).unwrap();
+    assert_eq!(client.call(rpc("result.open", select("raw")))["error"]["data"]["domain_code"], "E_HASH");
+    assert_eq!(client.call(rpc("result.open", select("normalized")))["result"], normalized);
+    fs::write(native_log, raw).unwrap();
+    assert_eq!(client.call(rpc("result.open", select("all")))["result"], all_files);
     assert_eq!(read_artifact(&report["native_input"][0]), xml[0]);
     fs::write(plan_file, original_plan).unwrap();
     println!("공개 openEMS PID {pid} 종료, 회수 {} ms, 고정 입력 및 이전 복소 산출물 유지", stopped["native_process"]["native_reap_ms"]);
+    println!("이전 결과 {}에서 31개 S11, 1 GHz {} dB, 파일 22개와 SHA-256 일치", run, chart["samples"][0]["s11_db"]);
     (xml, report["mesh_statistics"]["cells"].as_u64().unwrap(), run)
 }
 
