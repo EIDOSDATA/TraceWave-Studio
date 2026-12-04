@@ -1,4 +1,6 @@
-//! @brief 봉인한 방사 방향의 두 직교 절단면을 극좌표에 그린다.
+//! @brief 봉인한 방사의 2D 절단면과 3D 패턴을 같은 기록 표본으로 표시한다.
+
+mod surface;
 
 use gpui::{Bounds, Context, Div, FocusHandle, Pixels, Role, Window, canvas, div, fill, point, prelude::*, px, rgb, size};
 use serde_json::Value;
@@ -7,6 +9,7 @@ use tracewave_core::{Project, RadiationObservable, RadiationPattern, RadiationSa
 
 use super::{action, action_with_focus, status};
 use crate::workspace::{Workspace, control, stroke};
+use surface::SurfaceView;
 
 const FLOOR_DB: f64 = -40.;
 const SERIES: [(RadiationObservable, &str); 8] = [
@@ -20,19 +23,21 @@ const SERIES: [(RadiationObservable, &str); 8] = [
     (RadiationObservable::RealizedGain, "실현 이득"),
 ];
 
-pub(super) struct CutView
+pub(super) struct PatternView
 {
     pattern: Option<Rc<RadiationPattern>>,
     observable: usize,
     decibels: bool,
     plane: usize,
     theta: usize,
+    pub(super) show_surface: bool,
+    surface: SurfaceView,
     previous_theta: FocusHandle,
     next_theta: FocusHandle,
     error: Option<String>,
 }
 
-impl CutView
+impl PatternView
 {
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self
     {
@@ -42,8 +47,10 @@ impl CutView
             decibels: false,
             plane: 0,
             theta: 0,
-            previous_theta: cx.focus_handle().tab_index(45).tab_stop(true),
-            next_theta: cx.focus_handle().tab_index(46).tab_stop(true),
+            show_surface: false,
+            surface: SurfaceView::default(),
+            previous_theta: cx.focus_handle().tab_index(52).tab_stop(true),
+            next_theta: cx.focus_handle().tab_index(53).tab_stop(true),
             error: None,
         }
     }
@@ -78,7 +85,15 @@ impl CutView
 
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
-        let mut panel = div().w_full().flex().flex_col().gap_2();
+        let mode = self.show_surface;
+        let mut panel = div().w_full().flex().flex_col().gap_2()
+            .child(div().flex().gap_2()
+                .child(control("radiation-mode-cut", "2D 절단면", 41).aria_selected(!mode)
+                    .when(!mode, |button| button.bg(rgb(0xe5eefc)))
+                    .on_click(action(cx, |view, _| view.pattern.show_surface = false)))
+                .child(control("radiation-mode-3d", "3D 패턴", 42).aria_selected(mode)
+                    .when(mode, |button| button.bg(rgb(0xe5eefc)))
+                    .on_click(action(cx, |view, _| view.pattern.show_surface = true))));
         if let Some(error) = &self.error
         {
             return panel.child(div().id("radiation-cut-error").accessibility_id("radiation-cut-error")
@@ -106,55 +121,69 @@ impl CutView
         };
         panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
             .child(status("radiation-cut-mode", format!("{name} · {scale}")))
-            .child(control("radiation-cut-observable", "다음 관측량", 41).on_click(action(cx, |view, project| {
-                view.cut.observable = (view.cut.observable + 1) % SERIES.len();
+            .child(control("radiation-cut-observable", "다음 관측량", 43).on_click(action(cx, |view, project| {
+                view.pattern.observable = (view.pattern.observable + 1) % SERIES.len();
                 view.load_radiation(project);
             })))
-            .child(control("radiation-cut-scale", "선형 / dB", 42).on_click(action(cx, |view, _| {
-                view.cut.decibels = !view.cut.decibels;
+            .child(control("radiation-cut-scale", "선형 / dB", 44).on_click(action(cx, |view, _| {
+                view.pattern.decibels = !view.pattern.decibels;
             }))));
         let description = format!("방사 극좌표 · {name} · {scale} · 선택 평면 φ {phi}도");
         let draw = pattern.clone();
         let selected = self.plane;
         let marker = self.theta;
         let decibels = self.decibels;
-        panel
-            .child(div().flex().flex_wrap().items_center().gap_2()
+        let previous_phi = if mode { "이전 φ 표본" } else { "이전 평면" };
+        let next_phi = if mode { "다음 φ 표본" } else { "다음 평면" };
+        panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
                 .child(div().text_color(rgb(0x125ca5)).child(format!("φ {phi}°")))
-                .when_some(comparison, |line, other| line.child(
+                .when_some(comparison.filter(|_| !mode), |line, other| line.child(
                     div().text_color(rgb(0x9a4819)).child(format!("φ {}°", pattern.phi_deg[other])),
                 ))
                 .when(phi_count > 1, |line| line
-                    .child(control("radiation-cut-phi-prev", "이전 평면", 43).on_click(action(cx, move |view, _| {
-                        view.cut.plane = (view.cut.plane + phi_count - 1) % phi_count;
+                    .child(control("radiation-cut-phi-prev", previous_phi, 45).on_click(action(cx, move |view, _| {
+                        view.pattern.plane = (view.pattern.plane + phi_count - 1) % phi_count;
                     })))
-                    .child(control("radiation-cut-phi-next", "다음 평면", 44).on_click(action(cx, move |view, _| {
-                        view.cut.plane = (view.cut.plane + 1) % phi_count;
-                    })))))
-            .child(div().id("radiation-cut-chart").accessibility_id("radiation-cut-chart")
-                .role(Role::Image).aria_label(description)
-                .w_full().h(px(260.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
-                .child(canvas(|_, _, _| (), move |bounds, _, window, _| {
-                    paint_chart(window, bounds, &draw, selected, comparison, marker, decibels);
-                }).size_full()))
-            .child(status("radiation-cut-axis", "위쪽 θ 0° · 오른쪽 90° · 아래쪽 180° · 왼쪽 반대 φ".to_owned()))
+                    .child(control("radiation-cut-phi-next", next_phi, 46).on_click(action(cx, move |view, _| {
+                        view.pattern.plane = (view.pattern.plane + 1) % phi_count;
+                    })))));
+        panel = if mode
+        {
+            panel.child(self.surface.render(draw, [marker, selected], decibels, scale, cx))
+        }
+        else
+        {
+            panel.child(div().id("radiation-cut-chart").accessibility_id("radiation-cut-chart")
+                    .role(Role::Image).aria_label(description)
+                    .w_full().h(px(260.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
+                    .child(canvas(|_, _, _| (), move |bounds, _, window, _| {
+                        paint_chart(window, bounds, &draw, selected, comparison, marker, decibels);
+                    }).size_full()))
+                .child(status("radiation-cut-axis", "위쪽 θ 0° · 오른쪽 90° · 아래쪽 180° · 왼쪽 반대 φ".to_owned()))
+        };
+        panel = panel
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(status("radiation-cut-marker", format!("기록 θ {theta}° · {} / {theta_count}", self.theta + 1)))
                 .when(self.theta > 0, |line| line.child(
-                    control("radiation-cut-theta-prev", "이전 θ 표본", 45).track_focus(&self.previous_theta)
+                    control("radiation-cut-theta-prev", "이전 θ 표본", 52).track_focus(&self.previous_theta)
                         .on_click(action_with_focus(cx, |view, _| {
-                            view.cut.theta = view.cut.theta.saturating_sub(1);
-                            (view.cut.theta == 0).then(|| view.cut.next_theta.clone())
+                            view.pattern.theta = view.pattern.theta.saturating_sub(1);
+                            (view.pattern.theta == 0).then(|| view.pattern.next_theta.clone())
                         })),
                 ))
                 .when(self.theta + 1 < theta_count, |line| line.child(
-                    control("radiation-cut-theta-next", "다음 θ 표본", 46).track_focus(&self.next_theta)
+                    control("radiation-cut-theta-next", "다음 θ 표본", 53).track_focus(&self.next_theta)
                         .on_click(action_with_focus(cx, move |view, _| {
-                            view.cut.theta += 1;
-                            (view.cut.theta + 1 == theta_count).then(|| view.cut.previous_theta.clone())
+                            view.pattern.theta += 1;
+                            (view.pattern.theta + 1 == theta_count).then(|| view.pattern.previous_theta.clone())
                         })),
                 )))
-            .child(status("radiation-cut-primary", sample_at(pattern, self.theta, self.plane)))
+            .child(status("radiation-cut-primary", sample_at(pattern, self.theta, self.plane)));
+        if mode
+        {
+            return panel;
+        }
+        panel
             .child(status("radiation-cut-opposite", angle_index(pattern, phi + 180.).map_or_else(
                 || "반대쪽 절단면 미기록".to_owned(), |other| sample_at(pattern, self.theta, other),
             )))

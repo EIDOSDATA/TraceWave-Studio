@@ -1,7 +1,7 @@
 //! @brief 결과 원본을 선택하고 봉인된 전력과 효율을 읽기 전용으로 표시한다.
 
 mod radiation;
-mod cut;
+mod pattern;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::workspace::{Workspace, control, section_title};
 use radiation::RadiationView;
-use cut::CutView;
+use pattern::PatternView;
 
 const PAGE_SIZE: usize = 5;
 
@@ -42,7 +42,7 @@ pub(crate) struct ResultView
     frequency: usize,
     tab: Tab,
     radiation: RadiationView,
-    cut: CutView,
+    pattern: PatternView,
     revisions_focus: FocusHandle,
     back_focus: FocusHandle,
     previous_page: FocusHandle,
@@ -65,7 +65,7 @@ impl ResultView
             frequency: 0,
             tab: Tab::Power,
             radiation: RadiationView::new(cx),
-            cut: CutView::new(cx),
+            pattern: PatternView::new(cx),
             revisions_focus: cx.focus_handle().tab_index(22).tab_stop(true),
             back_focus: cx.focus_handle().tab_index(24).tab_stop(true),
             previous_page: cx.focus_handle().tab_index(31).tab_stop(true),
@@ -86,7 +86,7 @@ impl ResultView
         self.metrics = Value::Null;
         self.frequency = 0;
         self.radiation.reset();
-        self.cut.reset();
+        self.pattern.reset();
         self.read_list(project, 0, Value::Null);
     }
 
@@ -132,7 +132,7 @@ impl ResultView
         self.metrics = Value::Null;
         self.frequency = 0;
         self.radiation.reset();
-        self.cut.reset();
+        self.pattern.reset();
         self.error = None;
         let selected = (|| -> Result<(Value, Value)> {
             let detail = project.describe_result(&source)?;
@@ -161,7 +161,7 @@ impl ResultView
         {
             Tab::Power => {}
             Tab::Polarization => self.radiation.read(project, &self.detail, self.frequency),
-            Tab::Pattern => self.cut.read(project, &self.detail, self.frequency),
+            Tab::Pattern => self.pattern.read(project, &self.detail, self.frequency),
         }
     }
 
@@ -272,6 +272,7 @@ impl ResultView
         {
             Tab::Power => "전력과 손실",
             Tab::Polarization => "편파와 방사 수치",
+            Tab::Pattern if self.pattern.show_surface => "3D 방사 패턴",
             Tab::Pattern => "방사 절단면",
         };
         let tabs = [("results-tab-power", "전력 / 손실", Tab::Power),
@@ -350,7 +351,7 @@ impl ResultView
         {
             Tab::Power => {}
             Tab::Polarization => return panel.child(self.radiation.render(&self.detail, cx)),
-            Tab::Pattern => return panel.child(self.cut.render(cx)),
+            Tab::Pattern => return panel.child(self.pattern.render(cx)),
         }
         let rows = array(&self.metrics["table_rows"]).iter()
             .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();
