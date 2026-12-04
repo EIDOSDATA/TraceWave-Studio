@@ -104,6 +104,10 @@ impl Project
             }
         }
         let dataset = self.assessment_input_artifact(&entry["dataset"],4 * 1024 * 1024)?;
+        if is_native_projection(entry)
+        {
+            self.verify_native_solver_projection(entry,&dataset)?;
+        }
         let metrics = self.assessment_metrics(entry,&dataset)?;
         let table = NetworkPage::decode(&dataset)?;
         let mut assessment = table.assess_target(&dataset,target,context,&metrics)?;
@@ -156,7 +160,7 @@ impl Project
         Ok(NetworkCandidate {library,output,files})
     }
 
-    fn assessment_input_artifact(&self, artifact: &Value, limit: u64) -> Result<Value>
+    pub(super) fn assessment_input_artifact(&self, artifact: &Value, limit: u64) -> Result<Value>
     {
         let raw = self.read_artifact_reference(artifact,limit).map_err(|error| match error
         {

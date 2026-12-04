@@ -352,7 +352,8 @@ impl Project
 
     fn verify_measurement_network_files(&self, entry: &Value) -> Result<()>
     {
-        for (key, limit) in [("dataset", 4 * 1024 * 1024), ("raw", 512 * 1024), ("normalized_hdf5", 8 * 1024 * 1024)]
+        let raw_limit = if super::network_import::is_native_projection(entry) {8 * 1024 * 1024} else {512 * 1024};
+        for (key, limit) in [("dataset", 4 * 1024 * 1024), ("raw", raw_limit), ("normalized_hdf5", 8 * 1024 * 1024)]
         {
             if key == "dataset" || !entry[key].is_null()
             {
@@ -399,7 +400,8 @@ impl Project
         let library = &document["extensions"]["rfad.network-library"];
         let entry = library["datasets"].as_array().and_then(|items| items.iter().find(|entry| entry["id"] == source["dataset_id"]))
             .ok_or(Error::Conflict("선택한 개정에 등록된 복소 자료가 없습니다."))?;
-        if entry["kind"] == "solver"
+        let projection = super::network_import::is_native_projection(entry);
+        if entry["kind"] == "solver" && !projection
         {
             return Err(Error::Unsupported("기존 해석을 투영한 라이브러리 결과는 원래 계산 기록과의 연결이 필요합니다."));
         }
@@ -412,6 +414,10 @@ impl Project
         if canonical_bytes(&dataset)? != bytes
         {
             return Err(Error::Integrity("봉인한 복소 자료의 정규 바이트가 다릅니다."));
+        }
+        if projection
+        {
+            self.verify_native_solver_projection(entry,&dataset)?;
         }
         let assessments = library["assessments"].as_array().into_iter().flatten()
             .filter(|assessment| assessment["dataset_id"] == entry["id"]).cloned().collect();

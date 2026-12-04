@@ -6,6 +6,7 @@ mod csv;
 mod hdf5;
 mod hdf5_links;
 mod assessment;
+mod solver_projection;
 
 use super::*;
 use crate::project::network_page::NetworkPage;
@@ -17,6 +18,8 @@ pub(crate) const NETWORK_LIBRARY: &str = "rfad.network-library";
 const ARTIFACT_LIMIT: usize = 8 * 1024 * 1024;
 const DECLARABLE: &[&str] = &["port_ids","port_names","reference_planes","port_modes","current_orientation",
     "wave_definition","phasor_convention","conditions","source_refs"];
+
+pub(super) use solver_projection::is_native_projection;
 
 /// @brief 수량 폼과 파일 교환이 같은 유한 10진수 계약을 사용한다.
 pub(super) fn parse_network_number(text: &str) -> Result<f64>
@@ -353,6 +356,7 @@ impl Project
         {
             Some("import") => validate_import_parameters(&input["parameters"])?,
             Some("evaluate") => assessment::validate_parameters(&input["parameters"])?,
+            Some("solver") => solver_projection::validate_parameters(&input["parameters"])?,
             _ => return Err(Error::Unsupported("지원하지 않는 네트워크 작업입니다.")),
         }
         let revision: Uuid = serde_json::from_value(input["expected_revision"].clone())?;
@@ -481,13 +485,11 @@ impl Project
         let input_hash = canonical_hash(&document)?;
         let parameters = &input["parameters"];
         let operation = &input["operation"];
-        let candidate = if operation == "evaluate"
+        let candidate = match operation.as_str()
         {
-            self.prepare_network_assessment(&document,parameters,&input_hash)?
-        }
-        else
-        {
-            self.network_import_candidate(&document,parameters,&input_hash)?
+            Some("evaluate") => self.prepare_network_assessment(&document,parameters,&input_hash)?,
+            Some("solver") => self.prepare_solver_projection(&document,parameters,&input_hash)?,
+            _ => self.network_import_candidate(&document,parameters,&input_hash)?,
         };
         let NetworkCandidate {library,output,files} = match candidate
         {

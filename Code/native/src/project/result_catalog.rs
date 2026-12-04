@@ -96,7 +96,8 @@ impl Project
             let (document,_) = self.catalog_revision(revision,snapshot)?;
             for item in network_entries(&document)
             {
-                let has_dataset = item["kind"] != "solver" && item["dataset"].is_object();
+                let has_dataset = item["dataset"].is_object()
+                    && (item["kind"] != "solver" || super::network_import::is_native_projection(item));
                 network.push(json!({"source":{"kind":"network","dataset_id":item["id"],"revision_id":revision,"snapshot_id":snapshot},
                     "label":item["name"],"source_kind":item["kind"],"source_revision_id":revision,
                     "source_time":null,"result_state":"recorded","has_dataset":has_dataset,"reference":item["dataset"]}));
