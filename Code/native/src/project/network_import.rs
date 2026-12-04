@@ -121,7 +121,7 @@ impl SelectedNetworkFile
         Self::open_with_limit(path, MAX_IMPORT_BYTES)
     }
 
-    fn open_with_limit(path: PathBuf, limit: usize) -> Result<Self>
+    pub(super) fn open_with_limit(path: PathBuf, limit: usize) -> Result<Self>
     {
         let name = path.file_name().and_then(|name| name.to_str())
             .ok_or(Error::Schema("선택할 원문의 파일 이름이 필요합니다."))?.to_owned();
@@ -157,7 +157,7 @@ impl SelectedNetworkFile
             "format":format.token(),"source_base64":STANDARD.encode(&self.raw),"mapping":mapping,"declarations":{}}})
     }
 
-    fn check_original(&self, changed: &'static str) -> Result<()>
+    pub(super) fn check_original(&self, changed: &'static str) -> Result<()>
     {
         if !fs::metadata(&self.path).is_ok_and(|metadata| metadata.is_file())
             || !read_limited(&self.path, self.raw.len() as u64).is_ok_and(|bytes| bytes == self.raw)
@@ -165,6 +165,11 @@ impl SelectedNetworkFile
             return Err(Error::Conflict(changed));
         }
         Ok(())
+    }
+
+    pub(super) fn bytes(&self) -> &[u8]
+    {
+        &self.raw
     }
 }
 

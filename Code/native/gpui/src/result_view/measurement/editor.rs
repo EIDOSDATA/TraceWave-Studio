@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
+mod attachment;
+
 const TEXT_FIELDS: &[(&str, &str, &str, &str)] = &[
     ("measurement-specimen-input","시료 식별","specimen","identifier"),
     ("measurement-fabrication-input","제작 개정","specimen","fabrication_revision"),
@@ -83,6 +85,7 @@ pub(super) struct Draft
     classification: String,
     original_classification: String,
     evidence: &'static str,
+    attachments: attachment::Attachments,
     review: Option<Review>,
     review_focus: FocusHandle,
     apply_focus: FocusHandle,
@@ -129,6 +132,7 @@ impl Draft
         let actions_scroll = [scroll_focus(&review_focus,&actions_anchor,window,cx),scroll_focus(&apply_focus,&actions_anchor,window,cx)];
         Ok(Self {source:source.clone(),previous_record,revision,stamp:stamp.to_owned(),command:Uuid::new_v4(),name,reason,
             text_inputs,averages,start,stop,classification:original_classification.clone(),original_classification,evidence:"declared",
+            attachments:attachment::Attachments::new(&view.page["attachments"],&record["attachments"],cx),
             review:None,review_focus,apply_focus,actions_anchor,_actions_scroll:actions_scroll})
     }
 
@@ -183,6 +187,7 @@ impl Draft
         {
             values.insert("data_class".to_owned(),json!(self.classification));
         }
+        self.attachments.collect(&self.source["record"], &mut values)?;
         Ok(json!({"expected_revision":self.revision,"draft_time_utc":self.stamp,"operation":"record",
             "parameters":{"source":self.source["source"],"pin":self.source["pin"],"previous_record":self.previous_record,
                 "name":self.name.value(cx)?,"reason":self.reason.value(cx)?,"changes":{"values":values,"quantities":quantities}}}))
@@ -234,6 +239,7 @@ impl Draft
                         cx.notify();
                     }))
             })));
+        panel = panel.child(self.attachments.render(cx));
         if let Some(review) = &self.review
         {
             let candidate = &review.candidate;
@@ -372,7 +378,7 @@ fn apply_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, c
                 view.selected_latest = !view.detail.is_null();
                 if view.selected_latest
                 {
-                    view.notice = Some(("새 측정 기록을 적용했습니다. 프로젝트 저장으로 확정하십시오.".to_owned(),false));
+                    view.notice = Some(("새 측정 기록을 편집 개정에 적용했습니다.".to_owned(),false));
                     Some(view.revise_focus.clone())
                 }
                 else

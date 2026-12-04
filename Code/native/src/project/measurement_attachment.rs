@@ -1,6 +1,7 @@
 //! @brief 측정 첨부 원문을 별도 불변 자료와 접수 영수증으로 보관한다.
 
 use super::measurement_history::MEASUREMENT_PROFILE;
+use super::network_import::SelectedNetworkFile;
 use super::*;
 use base64::{DecodeError, Engine, engine::general_purpose::STANDARD};
 
@@ -8,8 +9,65 @@ pub(crate) const MAX_MEASUREMENT_ATTACHMENT_BYTES: usize = 512 * 1024;
 const MAX_ATTACHMENTS: usize = 16;
 const MAX_TOTAL: u64 = 8 * 1024 * 1024;
 
+/// @brief 파일 선택 시 읽은 첨부 원문과 표시할 MIME을 함께 보관한다.
+pub struct SelectedMeasurementAttachment
+{
+    file: SelectedNetworkFile,
+    media_type: &'static str,
+}
+
+impl SelectedMeasurementAttachment
+{
+    pub fn open(path: PathBuf) -> Result<Self>
+    {
+        let extension = path.extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase);
+        let media_type = match extension.as_deref()
+        {
+            Some("pdf") => "application/pdf",
+            Some("json") => "application/json",
+            Some("csv") => "text/csv",
+            Some("txt" | "log") => "text/plain",
+            Some("png") => "image/png",
+            Some("jpg" | "jpeg") => "image/jpeg",
+            _ => "application/octet-stream",
+        };
+        let file = SelectedNetworkFile::open_with_limit(path, MAX_MEASUREMENT_ATTACHMENT_BYTES)?;
+        if file.bytes().is_empty()
+        {
+            return Err(Error::Resource("비어 있는 측정 첨부 원문을 등록할 수 없습니다."));
+        }
+        Ok(Self {file,media_type})
+    }
+
+    pub fn description(&self) -> (&str, &'static str, usize, &str)
+    {
+        let (bytes, digest) = self.file.source();
+        (self.file.name(),self.media_type,bytes,digest)
+    }
+}
+
 impl Project
 {
+    /// @brief 화면에서 검토한 첨부를 같은 기준 개정과 바이트에서만 등록한다.
+    pub fn register_measurement_attachment_file(&mut self, file: &SelectedMeasurementAttachment, role: &str,
+        expected: Uuid, command: Uuid) -> Result<Value>
+    {
+        if self.head() != expected
+        {
+            return Err(Error::Conflict("첨부를 검토한 기준 개정이 바뀌었습니다."));
+        }
+        file.file.check_original("선택한 첨부가 바뀌었습니다. 원문을 다시 선택하십시오.")?;
+        let (name,media_type,_,digest) = file.description();
+        let input = json!({"name":name,"role":role,"media_type":media_type,
+            "content_base64":STANDARD.encode(file.file.bytes()),"sha256":digest});
+        validate_attachment_input(&input)?;
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let epoch = self.issue_epoch(now)?;
+        let output = self.add_measurement_attachment(epoch.id, &command.to_string(), &input, now)?;
+        Ok(json!({"id":output["id"],"name":output["name"],"role":output["role"],"media_type":output["media_type"],
+            "artifact":output["artifact"]}))
+    }
+
     /// @brief 원문 파일을 먼저 봉인하고 등록 및 요청 영수증을 하나의 상태로 게시한다.
     pub(crate) fn add_measurement_attachment(&mut self, epoch: Uuid, key: &str, input: &Value, now: i64) -> Result<Value>
     {

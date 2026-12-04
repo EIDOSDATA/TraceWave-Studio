@@ -40,6 +40,7 @@ mod measurement_quantity;
 mod measurement_attachment;
 mod measurement_compare;
 pub(crate) use measurement_attachment::MAX_MEASUREMENT_ATTACHMENT_BYTES;
+pub use measurement_attachment::SelectedMeasurementAttachment;
 pub(crate) use measurement_history::MEASUREMENT_PROFILE;
 mod study;
 pub use network_page::{ComparisonPoint, ComplexComparison};
