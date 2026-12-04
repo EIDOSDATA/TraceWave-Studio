@@ -1,5 +1,7 @@
 //! @brief 봉인한 격자 연구의 당시 판정과 후보 실행을 읽기 전용으로 연다.
 
+mod historical;
+
 use gpui::{ClickEvent, Context, Div, FocusHandle, Role, Window, div, prelude::*, px};
 use serde_json::{Value, json};
 use tracewave_core::Project;
@@ -8,15 +10,23 @@ use uuid::Uuid;
 use super::{Scope, Tab, action, action_with_focus, array, source_button, status, table, table_with_spans};
 use crate::workspace::{Workspace, control, section_title};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Selection
+{
+    Native(Uuid),
+    Historical,
+}
+
 pub(super) struct StudyView
 {
     entries: Value,
-    selected: Option<Uuid>,
+    selected: Option<Selection>,
     report: Value,
     error: Option<String>,
     linked: Option<Uuid>,
     tab_focus: FocusHandle,
     return_focus: FocusHandle,
+    show_historical_sources: bool,
 }
 
 impl StudyView
@@ -31,6 +41,7 @@ impl StudyView
             linked: None,
             tab_focus: cx.focus_handle().tab_index(7).tab_stop(true),
             return_focus: cx.focus_handle().tab_index(40).tab_stop(true),
+            show_historical_sources: false,
         }
     }
 
@@ -43,7 +54,7 @@ impl StudyView
     pub(super) fn list(&mut self, project: &Project)
     {
         self.entries = project.study_list();
-        if let Some(id) = self.selected
+        if let Some(Selection::Native(id)) = self.selected
         {
             self.select(project, id);
         }
@@ -51,7 +62,7 @@ impl StudyView
 
     fn select(&mut self, project: &Project, id: Uuid)
     {
-        self.selected = Some(id);
+        self.selected = Some(Selection::Native(id));
         self.report = Value::Null;
         self.error = None;
         match project.saved_study_report(id)
@@ -73,13 +84,24 @@ impl StudyView
                 let id = identity(&row["study_id"])?;
                 let name = row["name"].as_str().unwrap_or("격자 연구");
                 let state = study_state(&row["state"]);
-                Some(source_button(format!("study-report-{index}"), format!("{name} · {state}"), index, self.selected == Some(id))
+                Some(source_button(format!("study-report-{index}"), format!("{name} · {state}"), index,
+                    self.selected == Some(Selection::Native(id)))
                     .on_click(action(cx, move |view, project| view.study.select(project, id))))
             }))
+            .child(section_title("보존 보고서"))
+            .child(source_button("study-historical-ro4350b".to_owned(), "RO4350B 도체 손실 정밀 연구".to_owned(), rows.len(),
+                self.selected == Some(Selection::Historical))
+                .on_click(action(cx, |view, _| {
+                    view.study.selected = Some(Selection::Historical);
+                })))
     }
 
     pub(super) fn render_report(&self, cx: &mut Context<Workspace>) -> Div
     {
+        if self.selected == Some(Selection::Historical)
+        {
+            return historical::render(self.show_historical_sources, cx);
+        }
         let report = &self.report;
         let panel = div().flex().flex_col().gap_3();
         if let Some(error) = &self.error
