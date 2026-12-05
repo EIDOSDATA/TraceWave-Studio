@@ -23,6 +23,7 @@ mod cad_jobs;
 mod canvas_scene;
 mod drawing;
 mod export_registry;
+mod handoff_evidence;
 mod output_work;
 mod solver_jobs;
 mod solver_view;
@@ -59,6 +60,7 @@ pub(crate) use study::{StudyControl, StudyCreate};
 pub(crate) use design_sweep::{DESIGN_SWEEP_PROFILE, MAX_PROCESS_CSV_BYTES};
 pub(crate) use drawing::{DRAWING_BUILD_FORMATS, DRAWING_PROFILE};
 pub(crate) use drawing::annotations::{ANNOTATION_COMMAND, ANNOTATION_EXTENSION, archive_commands as drawing_annotation_archive_commands};
+pub(crate) use handoff_evidence::{EVIDENCE_METHOD, EVIDENCE_PROFILE};
 pub(crate) use design_sweep::{selection_archive_commands, validate_selection};
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;

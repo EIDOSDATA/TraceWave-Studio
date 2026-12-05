@@ -5,7 +5,8 @@ use crate::archive::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ARCHIVE_RECEIV
 use crate::history::Direction;
 use crate::jobs::{CadPurpose, JobRequest, Operation};
 use crate::mesh::CAD_PROFILE;
-use crate::project::{ANNOTATION_COMMAND, MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
+use crate::project::{ANNOTATION_COMMAND, EVIDENCE_METHOD, EVIDENCE_PROFILE, MAX_RECEIPTS, PublicEdit, PublicRequest,
+    RETENTION_SECONDS, external_key};
 use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, RadiationPage};
 use crate::workspace::{CreationRequest, Workspace};
 use crate::{Catalog, Error, Project, canonical_bytes, canonical_hash};
@@ -483,7 +484,7 @@ impl Session
                 Err(error) => domain_fault(id, error),
             };
         }
-        if EXPORT_READS.contains(&method)
+        if EXPORT_READS.contains(&method) || method == EVIDENCE_METHOD
         {
             return domain_result(id,self.output_view(method,params,now));
         }
@@ -885,6 +886,7 @@ impl Session
         }
         match method
         {
+            EVIDENCE_METHOD => self.project().handoff_evidence_query(input),
             "export.context" if keys_allowed(input,&["snapshot_offset","snapshot"]) =>
             {
                 if let Some(snapshot) = input.get("snapshot")
@@ -1547,7 +1549,7 @@ impl Session
 fn method_requires_project(method: &str) -> bool
 {
     matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get") || is_project_mutation(method)
-        || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method) || EXPORT_READS.contains(&method)
+        || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method) || EXPORT_READS.contains(&method) || method == EVIDENCE_METHOD
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method)
@@ -1700,6 +1702,7 @@ fn project_methods() -> Map<String, Value>
     let mut methods = Map::from_iter([
         ("capabilities.get".to_owned(),json!({"status":"implemented","api_id":"API-001"})),
         (APPLY_COMMAND.to_owned(),json!({"status":"implemented","api_id":"API-003"})),
+        (EVIDENCE_METHOD.to_owned(),json!({"status":"implemented","api_id":"API-027","extension_profile":EVIDENCE_PROFILE})),
     ]);
     for (name, profile) in SUPPORTED
     {
