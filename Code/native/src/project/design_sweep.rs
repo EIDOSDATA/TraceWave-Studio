@@ -6,7 +6,7 @@ mod native_execution;
 mod numerical_settings;
 mod grid_preview;
 mod grid_execution;
-mod expression;
+pub(super) mod expression;
 pub use expression::check_expression_baseline;
 mod target_checks;
 mod preview_input;

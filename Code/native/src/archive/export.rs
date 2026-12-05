@@ -409,7 +409,8 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
                 "acknowledged_losses":acknowledged_losses,"reason":reason});
         }
         if let Some(NativeCommand::Template {schema_migration:Some(migration),..} |
-            NativeCommand::Metadata {schema_migration:Some(migration),..}) = &record.native_command
+            NativeCommand::Metadata {schema_migration:Some(migration),..} |
+            NativeCommand::Parameter {schema_migration:Some(migration),..}) = &record.native_command
         {
             command["schema_migration"] = migration.clone();
         }
@@ -443,6 +444,21 @@ fn edit_parent(parents: &BTreeMap<Uuid, Vec<Uuid>>, id: Uuid) -> Result<Uuid>
 fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, record: &ReceiptRecord)
     -> Result<(Value, Value)>
 {
+    if let Some(NativeCommand::Parameter {forward,inverse,..}) = &record.native_command
+    {
+        let new = record.receipt.new_revision;
+        let before = project.read_revision(edit_parent(parents,new)?)?;
+        let after = project.read_revision(new)?;
+        let expected = crate::project::apply_parameter_archive(&before,forward)?;
+        let mut reopened = crate::project::apply_parameter_archive(&after,inverse)?;
+        reopened["schema_version"] = before["schema_version"].clone();
+        if editable_archive_hash(&expected)? != editable_archive_hash(&after)?
+            || editable_archive_hash(&reopened)? != editable_archive_hash(&before)?
+        {
+            return Err(Error::Integrity("보존한 매개변수 명령과 역명령의 개정이 다릅니다."));
+        }
+        return Ok((forward.clone(),inverse.clone()));
+    }
     if let Some(NativeCommand::Metadata {kind,..}) = &record.native_command
     {
         let new = record.receipt.new_revision;

@@ -607,6 +607,10 @@ impl Session
                 {
                     PublicEdit::Metadata {kind,payload:data["payload"].clone()}
                 }
+                else if let Some(kind) = crate::project::ParameterKind::parse(kind)
+                {
+                    PublicEdit::Parameter {kind,payload:data["payload"].clone()}
+                }
                 else if kind == ANNOTATION_COMMAND
                 {
                     if !fields(&data["payload"],&["recipe"])
@@ -731,6 +735,11 @@ impl Session
         });
         if method == APPLY_COMMAND && data["type"].as_str().and_then(crate::project::MetadataKind::parse).is_some()
             && let Some(migration) = self.project().committed_metadata_migration(epoch,key)?
+        {
+            response["schema_migration"] = migration;
+        }
+        if method == APPLY_COMMAND && data["type"].as_str().and_then(crate::project::ParameterKind::parse).is_some()
+            && let Some(migration) = self.project().committed_parameter_migration(epoch,key)?
         {
             response["schema_migration"] = migration;
         }
@@ -2024,7 +2033,8 @@ fn select_workspace_project(workspace: &Workspace, active: &mut Option<Project>,
 /// @brief 두 공개 연결 방식에서 구현된 명령만 표시한다.
 fn project_commands() -> Vec<&'static str>
 {
-    crate::project::MetadataKind::COMMANDS.iter().copied().chain([ANNOTATION_COMMAND]).collect()
+    crate::project::MetadataKind::COMMANDS.iter().chain(crate::project::ParameterKind::COMMANDS).copied()
+        .chain([ANNOTATION_COMMAND]).collect()
 }
 
 fn project_methods() -> Map<String, Value>
@@ -2599,7 +2609,7 @@ fn domain_fault(id: Value, error: Error) -> Value
         Error::Reference(_) => (1099, "E_REFERENCE"),
         Error::Cancelled(_) => (1099, "E_CANCELLED"),
         Error::FieldContext {..} => unreachable!("필드 위치를 먼저 추출했습니다."),
-        Error::Expression {code, ..} =>
+        Error::Diagnostic {code, ..} =>
         {
             let number = match *code
             {
@@ -2610,6 +2620,9 @@ fn domain_fault(id: Value, error: Error) -> Value
                 "E_UNIT" => 1009,
                 "E_EXPR_DOMAIN" => 1010,
                 "E_EXPR_CYCLE" => 1011,
+                "E_GEOMETRY" => 1012,
+                "E_PORT" => 1013,
+                "E_UNSUPPORTED" => 1008,
                 _ => 1099,
             };
             (number, *code)
@@ -2621,7 +2634,7 @@ fn domain_fault(id: Value, error: Error) -> Value
     let mut details = match reason
     {
         Error::TemplateBlocked(issues) => json!({"issues": issues}),
-        Error::Expression {details,..} => details.clone(),
+        Error::Diagnostic {details,..} => details.clone(),
         _ => json!({}),
     };
     if let Some(path) = field

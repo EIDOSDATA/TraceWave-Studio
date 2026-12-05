@@ -11,7 +11,7 @@ use crate::project::network_import::quantity::unit_scale;
 use num_rational::Ratio;
 use parser::{Node, NodeType};
 
-pub(in crate::project) use graph::ParameterGraph;
+pub(in crate::project) use graph::{ParameterGraph, expression_record};
 
 const VERSION: &str = "rfad.expression/0.1";
 type ExpressionResult<T> = std::result::Result<T,ExpressionProblem>;
@@ -45,7 +45,7 @@ impl ExpressionProblem
     /// @brief 편집 오류에 공개 수식 코드와 정확한 원문 범위를 전달한다.
     pub(in crate::project) fn into_edit_error(self) -> Error
     {
-        Error::Expression { code: self.code, message: self.message, details: self.details }
+        Error::Diagnostic { code: self.code, message: self.message, details: self.details }
     }
 
     pub(super) fn diagnostic(&self) -> Value

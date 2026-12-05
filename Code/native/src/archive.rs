@@ -11,7 +11,7 @@ pub(crate) use receive::{ARCHIVE_RECEIVE_PROFILE, ARCHIVE_RECEIVE_METHODS, ARCHI
 
 use crate::canonical::sha256;
 use crate::history::{Edit, EditTarget, History};
-use crate::project::{read_limited, register_archive_state};
+use crate::project::{read_bounded, read_limited, register_archive_state};
 use crate::{Error, Project, Result, Revision, canonical_bytes, canonical_hash};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -303,9 +303,9 @@ fn publish_verified_project(mut package: Verified, target: &Path) -> Result<Valu
     }
     seal(root.join("archive").join("review.json"), &canonical_bytes(&package.summary)?)?;
     let history = History {
-        undo:project.history.undo.iter().map(|id| archive_edit(*id, &package.index.commands[id], package.manifest.project_id))
+        undo:project.history.undo.iter().map(|id| archive_edit(*id, &package.index.commands[id], package.manifest.project_id, root))
             .collect::<Result<_>>()?,
-        redo:project.history.redo.iter().map(|id| archive_edit(*id, &package.index.commands[id], package.manifest.project_id))
+        redo:project.history.redo.iter().map(|id| archive_edit(*id, &package.index.commands[id], package.manifest.project_id, root))
             .collect::<Result<_>>()?,
     };
     register_archive_state(root, package.manifest.project_id, package.manifest.revision_id, package.saved, revisions, history)?;
@@ -388,7 +388,7 @@ fn set_restore_target(summary: &mut Value, target: &Path) -> Result<()>
     Ok(())
 }
 
-fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid) -> Result<Edit>
+fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path) -> Result<Edit>
 {
     let forward = &command["command"];
     let inverse = &command["inverse_command"];
@@ -403,6 +403,15 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid) -> Result<E
     else if forward["type"] == crate::project::template::ARCHIVE_COMMAND || inverse["type"] == crate::project::template::ARCHIVE_COMMAND
     {
         crate::project::template::archive_changed_ids(forward,inverse)?
+    }
+    else if forward["type"].as_str().and_then(crate::project::ParameterKind::parse).is_some()
+    {
+        let load = |key: &str| -> Result<Value> {
+            let revision: Uuid = serde_json::from_value(command[key].clone())?;
+            let document = root.join("revisions").join(revision.to_string()).join("project.json");
+            Ok(serde_json::from_slice(&read_bounded(&document)?)?)
+        };
+        crate::project::parameter_history_ids(&load("old_revision")?, &load("new_revision")?, forward)?
     }
     else if forward["type"] == "pcb_stackup.apply" || inverse["type"] == "pcb_stackup.apply"
     {

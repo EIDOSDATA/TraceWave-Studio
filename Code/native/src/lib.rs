@@ -88,7 +88,7 @@ pub enum Error
     #[error("{cause}")]
     FieldContext { cause: Box<Error>, path: &'static str },
     #[error("{code} {message}")]
-    Expression { code: &'static str, message: &'static str, details: serde_json::Value },
+    Diagnostic { code: &'static str, message: &'static str, details: serde_json::Value },
 }
 
 impl Error
@@ -97,6 +97,12 @@ impl Error
     pub(crate) fn at_field(self, path: &'static str) -> Self
     {
         Self::FieldContext { cause: Box::new(self), path }
+    }
+
+    /// @brief 개체별 검증 실패가 가리키는 원래 경로를 공개한다.
+    pub(crate) fn at_path(code: &'static str, message: &'static str, path: &str) -> Self
+    {
+        Self::Diagnostic { code, message, details: serde_json::json!({"field_path": path}) }
     }
 }
 

@@ -24,7 +24,9 @@ mod canvas_scene;
 mod canvas_public;
 mod editor_read;
 mod metadata_edit;
+mod parameter_edit;
 pub(crate) use metadata_edit::{MetadataKind, metadata_archive_commands};
+pub(crate) use parameter_edit::{ParameterKind, apply_parameter_archive, parameter_history_ids};
 pub use design_sweep::check_expression_baseline;
 pub(crate) use editor_read::PROFILE as EDITOR_PROFILE;
 pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BYTES, EDIT_VIEW_TRANSPORT, PAGE_ROWS};
@@ -126,6 +128,12 @@ pub(crate) enum NativeCommand
     Measurement { metadata: Value, dataset_id: Value },
     SweepSelection { copies: Value },
     DrawingAnnotations,
+    Parameter {
+        forward: Value,
+        inverse: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema_migration: Option<Value>,
+    },
     Metadata {
         kind: MetadataKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,6 +210,7 @@ pub(crate) enum PublicEdit
     Measurement { input: Value },
     DrawingAnnotations { recipe: Value },
     Metadata { kind: MetadataKind, payload: Value },
+    Parameter { kind: ParameterKind, payload: Value },
     TemplateApply { input: Value },
 }
 
@@ -684,7 +693,9 @@ impl Project
             EditTarget::Archive { changed_ids, undo_invalidation, redo_invalidation } =>
             {
                 let mut prior = self.read_revision(archive_basis)?;
-                if let Some(schema) = template::history_schema(&source,&prior).or_else(|| metadata_edit::metadata_history_schema(&source,&prior))
+                let schema = template::history_schema(&source,&prior).or_else(|| metadata_edit::metadata_history_schema(&source,&prior));
+                let schema = schema.or(parameter_edit::parameter_history_schema(&source,&prior)?);
+                if let Some(schema) = schema
                 {
                     source["schema_version"] = schema.clone();
                     prior["schema_version"] = schema;
@@ -906,6 +917,10 @@ impl Project
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
             }, request.expected, &input)?,
+            PublicEdit::Parameter {kind,payload} => self.commit_parameter(PendingEdit {
+                request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+            },request.expected,kind,&payload)?,
             PublicEdit::Metadata {kind,payload} => self.commit_metadata(PendingEdit {
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
@@ -1597,7 +1612,7 @@ pub(crate) fn lock(root: &Path) -> Result<File>
     }
 }
 
-fn read_bounded(path: &Path) -> Result<Vec<u8>>
+pub(crate) fn read_bounded(path: &Path) -> Result<Vec<u8>>
 {
     read_limited(path, MAX_DOCUMENT_BYTES)
 }

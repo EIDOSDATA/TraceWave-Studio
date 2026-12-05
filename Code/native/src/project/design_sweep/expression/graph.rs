@@ -79,6 +79,20 @@ impl ParameterGraph
         }
         Ok(changed)
     }
+
+    /// @brief 기존 원본과 비교해 보존 명령의 파생값 변경 순서를 복구한다.
+    pub(in crate::project) fn changed_in_order<'a>(&'a self, before: &'a Value, after: &'a Value) -> impl Iterator<Item = &'a str>
+    {
+        self.order.iter().filter(|id| before[*id]["quantity"] != after[*id]["quantity"]).map(String::as_str)
+    }
+}
+
+/// @brief 저장할 원래 수식과 UUID를 검증하고 의존성 기록을 만든다.
+pub(in crate::project) fn expression_record(text: &Value, bindings: &Value) -> ExpressionResult<Value>
+{
+    let (_, parsed) = parse_expression(text, bindings)?;
+    let dependencies: BTreeSet<_> = parsed.values().collect();
+    Ok(json!({"text": text, "bindings": bindings, "dependencies": dependencies, "engine_version": VERSION}))
 }
 
 fn parse_expression(text: &Value, bindings: &Value) -> ExpressionResult<(Node, BTreeMap<String, String>)>

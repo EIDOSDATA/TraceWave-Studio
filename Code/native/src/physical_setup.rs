@@ -638,7 +638,7 @@ fn check_quantities(document: &Value, row: &Value, fields: &[&str]) -> Result<()
     Ok(())
 }
 
-fn validate(document: &Value, setup: &Value) -> Result<()>
+pub(crate) fn validate(document: &Value, setup: &Value) -> Result<()>
 {
     let scenarios = rows(setup, "scenarios")?;
     let parts = rows(setup, "parts")?;
