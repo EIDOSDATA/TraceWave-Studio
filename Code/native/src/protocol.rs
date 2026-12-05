@@ -465,7 +465,7 @@ impl Session
             return domain_result(id, self.solver_view(method, params, now));
         }
         if matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page"
-            | crate::project::DESIGN_RULES_GET | crate::project::DESIGN_RULES_CHECK)
+            | crate::project::DESIGN_RULES_GET | crate::project::DESIGN_RULES_CHECK | crate::project::project_evidence::METHOD)
         {
             return domain_result(id, self.edit_view_query(method, params));
         }
@@ -844,6 +844,16 @@ impl Session
             return Err(Error::Schema("연결된 프로젝트 ID를 사용하십시오."));
         }
         let data = &params["input"];
+        if method == crate::project::project_evidence::METHOD
+        {
+            if !keys_allowed(data, &["expected_revision", "target_id"])
+            {
+                return Err(Error::Schema("프로젝트 출처에는 기준 개정과 선택한 목표 ID만 사용할 수 있습니다."));
+            }
+            let expected = identity(&data["expected_revision"])?;
+            let target = data.get("target_id").map(identity).transpose()?;
+            return self.project().project_evidence(expected,target);
+        }
         if method == crate::project::DESIGN_RULES_GET
         {
             if !fields(data, &["expected_revision", "selection"])
@@ -1995,7 +2005,7 @@ fn method_requires_project(method: &str) -> bool
         || method == EVIDENCE_METHOD || HANDOFF_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
         || RF_VALIDATION_READS.contains(&method) || matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page"
-            | crate::project::DESIGN_RULES_GET | crate::project::DESIGN_RULES_CHECK)
+            | crate::project::DESIGN_RULES_GET | crate::project::DESIGN_RULES_CHECK | crate::project::project_evidence::METHOD)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method)
         || matches!(method, "template.synthesize" | "template.context" | "template.layout_candidates")
@@ -2164,6 +2174,8 @@ fn project_methods() -> Map<String, Value>
         (APPLY_COMMAND.to_owned(),json!({"status":"implemented","api_id":"API-003"})),
         (EVIDENCE_METHOD.to_owned(),json!({"status":"implemented","api_id":"API-027","extension_profile":EVIDENCE_PROFILE})),
         (PACKAGE_BUILD.to_owned(),json!({"status":"implemented","api_id":"API-026","extension_profile":HANDOFF_PROFILE})),
+        (crate::project::project_evidence::METHOD.to_owned(),
+            json!({"status":"implemented","extension_profile":crate::project::project_evidence::PROFILE})),
     ]);
     for name in crate::project::template::METHODS.iter().copied().chain([crate::project::template::APPLY])
     {

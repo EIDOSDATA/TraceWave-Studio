@@ -40,6 +40,80 @@ impl Project
     }
 }
 
+/// @brief 보존한 문헌, 적용 입력과 현재 형상 치수를 같은 출처 표에서 대조한다.
+pub(in crate::project) fn project_evidence_records(document: &Value) -> Result<Vec<Value>>
+{
+    use crate::project::project_evidence::display;
+    let origins = preserved_origins(document)
+        .map_err(|_| Error::Integrity("보존 템플릿 인스턴스의 출처 또는 해시가 다릅니다."))?;
+    if origins.is_empty()
+    {
+        return Ok(Vec::new());
+    }
+    let objects: std::collections::BTreeMap<_,_> = rows(&document["geometry"]).iter().map(|row| (key(row),row)).collect();
+    let dimensions = [("radius","반지름"),("width","폭"),("diameter","지름"),("start_angle","시작각"),
+        ("sweep_angle","회전각"),("start","시작점"),("end","끝점"),("center","중심")];
+    let mut records = Vec::new();
+    for record in origins
+    {
+        let card = &record["card"];
+        let mut values: Vec<_> = rows(&card["input_fields"]).iter().map(|field| {
+            let key = field["key"].as_str().unwrap_or("");
+            json!([field["label"],display(&card["reference_inputs"][key]["quantity"]),
+                display(&record["inputs"][key]),"아래 생성 객체의 현재 치수 참고"])
+        }).collect();
+        for original in rows(&record["objects"]["geometry"]).iter().take(8)
+        {
+            let current = objects.get(key(original)).copied();
+            let name = |object: &Value| -> Option<String> {
+                ["name","label"].into_iter().find_map(|field| object[field].as_str().filter(|name| !name.is_empty()).map(str::to_owned))
+            };
+            let label = name(original).unwrap_or_else(|| original["kind"].as_str().unwrap_or("형상").to_owned());
+            let current_name = current.map(|current| name(current).unwrap_or_else(|| label.clone()))
+                .unwrap_or_else(|| "현재 개정에 없음".to_owned());
+            values.push(json!([label,"생성 객체의 표시 이름",label,current_name]));
+            for (key,caption) in dimensions
+            {
+                if let Some(original) = original.get(key)
+                {
+                    let edited = current.map_or_else(|| "현재 개정에 없음".to_owned(),|row| display(&row[key]));
+                    values.push(json!([caption,label,display(original),edited]));
+                }
+            }
+        }
+        let source = &card["source"];
+        let evidence = &card["evidence"];
+        let status = instance_status(document,record);
+        let mut notes = vec![source.get("scope").cloned().unwrap_or(json!(""))];
+        notes.extend_from_slice(rows(&source["references"]));
+        let note = |label: &str, value: &Value| json!(format!("{label} {}",value.as_str().unwrap_or("")));
+        notes.extend([note("기준 개정",&record["base_revision"]),note("보존 사본 SHA-256",&record["source_document_hash"]),
+            note("채택 기록 SHA-256",&record["record_hash"]),status["generation"]["summary"].clone(),
+            json!(format!("생성 후 수정 또는 삭제 {}개",rows(&status["changes"]).len()))]);
+        for (key,caption) in [("archive_path","원문 경로"),("archive_sha256","원문 SHA-256"),
+            ("inner_member","원문 내부 항목"),("inner_sha256","내부 항목 SHA-256")]
+        {
+            if evidence[key].as_str().is_some_and(|value| !value.is_empty())
+            {
+                notes.push(note(caption,&evidence[key]));
+            }
+        }
+        let mut assumptions = rows(&card["assumptions"]).to_vec();
+        assumptions.extend_from_slice(rows(&card["limitations"]));
+        if record["port_recipe"].is_null()
+        {
+            assumptions.push(json!("이 생성에는 급전 정의를 포함하지 않았습니다."));
+        }
+        for (key,caption) in [("omitted","생략"),("unknown","미정")]
+        {
+            assumptions.extend(rows(&evidence[key]).iter().map(|item| json!(format!("{caption}: {}",display(item)))));
+        }
+        let lines = |items: &[Value]| items.iter().take(20).map(display).collect::<Vec<_>>().join("\n");
+        records.push(json!({"label":card["name"],"values":values,"source":lines(&notes),"assumptions":lines(&assumptions)}));
+    }
+    Ok(records)
+}
+
 /// @brief 목표 주파수와 현재 외곽만으로 이상적인 초기 길이의 배치 범위를 표시한다.
 pub(super) fn goal_layout_note(document: &Value, target: &Value) -> Option<Value>
 {

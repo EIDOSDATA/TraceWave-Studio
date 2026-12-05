@@ -43,6 +43,7 @@ mod drawing;
 pub(crate) use design_validation::{DesignPurpose, PROFILE as DESIGN_VALIDATION_PROFILE};
 mod export_registry;
 mod handoff_evidence;
+pub(crate) mod project_evidence;
 mod output_work;
 mod output_copy;
 mod pcb_import;

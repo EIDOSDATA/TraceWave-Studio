@@ -30,7 +30,7 @@ impl MetadataKind
         }
     }
 
-    fn command(self) -> &'static str
+    pub(super) fn command(self) -> &'static str
     {
         match self
         {

@@ -4,6 +4,7 @@ use super::{Project, design_validation};
 
 mod adoption;
 mod context;
+pub(super) use context::project_evidence_records;
 mod layout;
 use crate::{Error, Result, canonical_bytes, canonical_hash};
 use serde_json::{Map, Value, json};
