@@ -2,6 +2,8 @@
 
 mod edges;
 mod dimensions;
+mod dxf;
+mod dxf_reader;
 mod svg;
 mod svg_reader;
 mod publication;
@@ -12,7 +14,7 @@ use edges::{Edge, Point};
 use crate::project::result_conditions::display_significant_number;
 
 pub(crate) const DRAWING_PROFILE: &str = "rfad.exchange.drawing/0.1";
-pub(crate) const SVG_PRODUCER: &str = "tracewave-native-svg/0.1";
+pub(crate) const DRAWING_BUILD_FORMATS: [&str;2] = ["svg","dxf"];
 const RESPONSE_BYTES: usize = 768 * 1024;
 const INK: [u8;3] = [35,48,64];
 const BLUE: [u8;3] = [36,94,153];
@@ -37,6 +39,56 @@ struct LayerView
     layer: Option<Uuid>,
     substrate: bool,
     mirror: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum DrawingFormat
+{
+    Svg,
+    Dxf,
+}
+
+impl DrawingFormat
+{
+    pub(super) fn parse(value: &Value) -> Option<Self>
+    {
+        match value.as_str()?
+        {
+            "svg" => Some(Self::Svg),
+            "dxf" => Some(Self::Dxf),
+            _ => None,
+        }
+    }
+
+    pub(super) fn name(self) -> &'static str
+    {
+        match self {Self::Svg => "svg",Self::Dxf => "dxf"}
+    }
+
+    fn producer(self) -> &'static str
+    {
+        match self {Self::Svg => "tracewave-native-svg/0.1",Self::Dxf => "tracewave-native-dxf/0.1"}
+    }
+
+    fn media(self) -> &'static str
+    {
+        match self {Self::Svg => "image/svg+xml",Self::Dxf => "image/vnd.dxf"}
+    }
+
+    fn page_file(self, index: usize) -> String
+    {
+        format!("drawing-{:02}.{}",index+1,self.name())
+    }
+
+    fn write(self, page: &Value) -> Result<Vec<u8>>
+    {
+        match self {Self::Svg => svg::write_page(page),Self::Dxf => dxf::write_page(page)}
+    }
+
+    fn read(self, raw: &[u8], page: &Value) -> Result<Value>
+    {
+        match self {Self::Svg => svg_reader::read_page(raw,page),Self::Dxf => dxf_reader::read_page(raw,page)}
+    }
 }
 
 impl Project
@@ -64,15 +116,15 @@ fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<
     {
         Ok((pages,shape_count,omissions)) =>
         {
-            let svg = input["format"] == "svg";
-            result["can_build"] = json!(svg);
-            result["runtime_configured"] = json!(svg);
+            let supported = DrawingFormat::parse(&input["format"]).is_some();
+            result["can_build"] = json!(supported);
+            result["runtime_configured"] = json!(supported);
             result["summary"] = json!({"project_name":document["metadata"]["name"],"page_count":pages.len(),
                 "shape_count":shape_count,"layer_count":rows(&document["stackup"])?.len()});
             result["pages"] = json!(pages);
             result["review_hash"] = json!(review_digest(snapshot,input,&result["pages"])?);
             result["omissions"] = json!(omissions);
-            if !svg
+            if !supported
             {
                 result["issues"] = json!([diagnostic(&Error::Unsupported("선택한 기술 도면 파일의 형식은 아직 게시할 수 없습니다."))]);
             }
@@ -95,7 +147,7 @@ fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<
 fn review_digest(snapshot: &Value, input: &Value, pages: &Value) -> Result<String>
 {
     canonical_hash(&json!({"profile":DRAWING_PROFILE,"snapshot":snapshot["content_hash"],"format":input["format"],
-        "producer":(input["format"] == "svg").then_some(SVG_PRODUCER),"options":input["options"],"pages":pages}))
+        "producer":DrawingFormat::parse(&input["format"]).map(DrawingFormat::producer),"options":input["options"],"pages":pages}))
 }
 
 fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(Vec<Value>,usize,Vec<Value>)>

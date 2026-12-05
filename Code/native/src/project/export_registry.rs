@@ -110,7 +110,7 @@ impl Project
         bounded(json!({"project_id":self.id(),"revision_id":document["revision_id"],"project_name":document["metadata"]["name"],
             "revision_label":"현재 편집 개정","layers":layers,"source_snapshot":snapshot,"source_name":source["metadata"]["name"],
             "source_revision_id":source["revision_id"],"source_revision_label":description,
-            "profiles":[{"id":DRAWING_PROFILE,"label":"연관 기술 도면","formats":["pdf","svg","dxf"],"build_formats":["svg"],
+            "profiles":[{"id":DRAWING_PROFILE,"label":"연관 기술 도면","formats":["pdf","svg","dxf"],"build_formats":DRAWING_BUILD_FORMATS,
                     "preview_views":["outline","layer"],"supported":true},
                 {"id":CAD_PROFILE,"label":"STEP 기계 형상","formats":["step"],"supported":true},
                 {"id":"rfad.exchange.kicad-board/0.1","label":"KiCad 보드","formats":["kicad_pcb"],"supported":false},
@@ -283,7 +283,10 @@ fn operation(job: &Job) -> Option<(&'static str,&'static str,&'static str,Option
             let method = if purpose == CadPurpose::Step {"export.build"} else {"geometry.build"};
             (method,"step",CAD_PROFILE,None)
         }
-        Operation::DrawingBuild {..} => ("export.build","svg",DRAWING_PROFILE,None),
+        Operation::DrawingBuild {ref input} =>
+        {
+            ("export.build",drawing::DrawingFormat::parse(&input["format"])?.name(),DRAWING_PROFILE,None)
+        }
         Operation::CadVerify {original_job_id,..} => ("export.verify","verification",CAD_PROFILE,Some(original_job_id)),
         Operation::DrawingVerify {original_job_id,..} => ("export.verify","verification",DRAWING_PROFILE,Some(original_job_id)),
         _ => return None,

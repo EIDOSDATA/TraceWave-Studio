@@ -42,7 +42,7 @@ impl Project
         Ok(Operation::Cad {snapshot,worker_sha256,purpose})
     }
 
-    /// @brief SVG와 STEP이 각자의 실제 원본을 재수신하는 작업을 구성한다.
+    /// @brief 기술 도면과 STEP이 각자의 실제 원본을 재수신하는 작업을 구성한다.
     pub(crate) fn output_verification_operation(&self, job: Uuid, manifest: &str, worker: Option<&Path>) -> Result<Operation>
     {
         if self.is_drawing_output(job)
@@ -118,9 +118,17 @@ impl Project
         };
         let (method,format) = match job.operation
         {
-            Operation::DrawingBuild {..} => ("export.build","svg"),
+            Operation::DrawingBuild {ref input} =>
+            {
+                let format = drawing::DrawingFormat::parse(&input["format"]).ok_or(Error::Integrity("보존한 도면 형식이 없습니다."))?;
+                ("export.build",format.name())
+            }
             Operation::Cad {..} => ("export.build","step"),
-            Operation::DrawingVerify {..} => ("export.verify","svg"),
+            Operation::DrawingVerify {original_job_id,..} =>
+            {
+                let format = self.drawing_output_format(original_job_id).ok_or(Error::Integrity("재검수의 원래 도면 형식이 없습니다."))?;
+                ("export.verify",format.name())
+            }
             Operation::CadVerify {..} => ("export.verify","step"),
             _ => return Err(Error::Integrity("데스크톱 출력의 접수 작업 종류가 다릅니다.")),
         };

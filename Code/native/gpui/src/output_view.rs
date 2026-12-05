@@ -48,15 +48,29 @@ impl OutputView
     /// @brief 현재 원본과 출력 이력을 처음 조회한다.
     pub(crate) fn open(project: &Project, cx: &mut Context<Workspace>) -> Self
     {
-        let scale = cx.new(|cx| Note::new("output-scale","도면 축척",cx).with_value("1".to_owned()).with_tab_index(116));
-        cx.observe(&scale, |_,_,cx| cx.notify()).detach();
+        let scale = cx.new(|cx| Note::new("output-scale","도면 축척",cx).with_value("1".to_owned()).with_tab_index(117));
+        cx.observe(&scale, |workspace,note,cx| {
+            let changed = workspace.edit_output(|view,_| {
+                if view.mode == Mode::Drawing && view.reviewed_scale.as_deref()
+                    .is_some_and(|reviewed| note.read(cx).committed_value() != Some(reviewed))
+                {
+                    view.invalidate();
+                    return true;
+                }
+                false
+            }).unwrap_or(false);
+            if changed
+            {
+                cx.notify();
+            }
+        }).detach();
         let mut view = Self {context:Value::Null,history:Value::Null,snapshot:None,mode:Mode::Drawing,
             options:Value::Null,format:"svg",scale,reviewed_scale:None,preview:Value::Null,page:0,
             previous_page:cx.focus_handle().tab_index(183).tab_stop(true),next_page:cx.focus_handle().tab_index(184).tab_stop(true),
             detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new()};
         view.refresh(project);
         view.options = view.context["default_options"].clone();
-        if view.work.format() == Some("step") && let Err(error) = view.select_mode(project,Mode::Step)
+        if let Err(error) = view.select_work_format(project,view.work.format().unwrap_or("svg"))
         {
             view.error = Some(error.to_string());
         }
@@ -102,7 +116,7 @@ impl OutputView
     {
         match self.mode
         {
-            Mode::Drawing => "svg",
+            Mode::Drawing => self.format,
             Mode::Step => "step",
         }
     }
@@ -118,6 +132,25 @@ impl OutputView
             self.read_history(project,0)?;
         }
         Ok(())
+    }
+
+    fn select_work_format(&mut self, project: &Project, format: &'static str) -> Result<()>
+    {
+        if format == "step"
+        {
+            return self.select_mode(project,Mode::Step);
+        }
+        if self.format != format
+        {
+            self.format = format;
+            self.detail = Value::Null;
+            self.invalidate();
+            if self.mode == Mode::Drawing
+            {
+                return self.read_history(project,0);
+            }
+        }
+        self.select_mode(project,Mode::Drawing)
     }
 
     fn pick_snapshot(&mut self, project: &Project, snapshot: Value, start: usize) -> Result<()>
@@ -291,10 +324,8 @@ impl OutputView
         if self.mode == Mode::Drawing
         {
             view = view.child(div().flex().flex_wrap().gap_1().children(DRAWING_FORMATS.into_iter().enumerate().map(|(index,(id,format,title))| {
-                tab(id,title,110+index as isize,self.format == format).on_click(action(cx,move |view,_,_| {
-                    view.format = format;
-                    view.invalidate();
-                    Ok(())
+                tab(id,title,110+index as isize,self.format == format).on_click(action(cx,move |view,project,_| {
+                    view.select_work_format(project,format)
                 }))
             })));
             view = view.child(div().flex().flex_wrap().gap_1().children(SHEETS.into_iter().enumerate().map(|(index,(id,sheet))| {
@@ -314,7 +345,7 @@ impl OutputView
             view = view.child(label("output-scale-label","축척 · 종이 대 모델".to_owned())).child(self.scale.clone());
             view = view.child(div().flex().flex_wrap().gap_1().children([
                 ("output-dimensions","치수","dimensions"),("output-notes","주석","notes")].into_iter().enumerate().map(|(index,(id,title,key))| {
-                tab(id,title,117+index as isize,self.options[key] == true).on_click(action(cx,move |view,_,_| {
+                tab(id,title,118+index as isize,self.options[key] == true).on_click(action(cx,move |view,_,_| {
                     view.options[key] = json!(view.options[key] != true);
                     view.invalidate();
                     Ok(())
@@ -410,6 +441,10 @@ impl OutputView
             let scope = if item["format"] == "step" || result.get("step_schema").is_some()
             {
                 "STEP 형상 확인 · 동일 OCCT 커널"
+            }
+            else if item["format"] == "dxf" || result["format"] == "dxf"
+            {
+                "DXF 해석형 경계 및 원본 대조"
             }
             else
             {

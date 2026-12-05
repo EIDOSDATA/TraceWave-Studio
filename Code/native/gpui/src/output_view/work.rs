@@ -31,9 +31,15 @@ impl OutputWork
         Ok(())
     }
 
-    pub(super) fn format(&self) -> Option<&str>
+    pub(super) fn format(&self) -> Option<&'static str>
     {
-        self.pending.as_ref()?["format"].as_str()
+        match self.pending.as_ref()?["format"].as_str()?
+        {
+            "svg" => Some("svg"),
+            "dxf" => Some("dxf"),
+            "step" => Some("step"),
+            _ => None,
+        }
     }
 
     fn waiting_for_worker(&self, pending: &Value) -> bool
@@ -52,6 +58,7 @@ impl OutputView
         }
         let title = match self.mode
         {
+            Mode::Drawing if self.preview["can_build"] == true && self.format == "dxf" => "검토한 DXF 게시",
             Mode::Drawing if self.preview["can_build"] == true => "검토한 SVG 게시",
             Mode::Step if self.work.has_worker() && self.preview["status"] == "preview_only" => "검토한 STEP 게시",
             _ => return None,
@@ -119,8 +126,8 @@ impl OutputView
         {
             row = row.child(div().flex().flex_wrap().gap_2()
                 .child(control("output-open-completed","이 작업의 보존 기록",188).on_click(work_action(cx,move |view,project,_| {
-                    let mode = if view.work.pending.as_ref().is_some_and(|job| job["format"] == "step") {Mode::Step} else {Mode::Drawing};
-                    view.select_mode(project,mode)?;
+                    let format = view.work.format().ok_or(Error::Integrity("보존한 작업의 출력 형식이 없습니다."))?;
+                    view.select_work_format(project,format)?;
                     view.detail = project.export_get(job)?;
                     view.details_open = false;
                     Ok(())

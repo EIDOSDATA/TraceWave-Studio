@@ -23,11 +23,11 @@ impl DrawingFile
         json!({"path":self.name,"role":self.role,"media_type":self.media_type,"bytes":self.raw.len(),"sha256":sha256(&self.raw)})
     }
 
-    pub(super) fn artifact(&self, parent: &str, run: Uuid, snapshot: &Value) -> Value
+    pub(super) fn artifact(&self, parent: &str, run: Uuid, snapshot: &Value, format: DrawingFormat) -> Value
     {
         json!({"artifact_id":Uuid::new_v5(&run,self.name.as_bytes()),"uri":format!("{parent}/{}",self.name),
             "role":self.role,"media_type":self.media_type,"bytes":self.raw.len(),"sha256":sha256(&self.raw),
-            "run_id":run,"snapshot_id":snapshot["snapshot_id"],"producer":SVG_PRODUCER,"profile_id":DRAWING_PROFILE,
+            "run_id":run,"snapshot_id":snapshot["snapshot_id"],"producer":format.producer(),"profile_id":DRAWING_PROFILE,
             "status":"generated_unverified"})
     }
 }
@@ -37,9 +37,9 @@ impl Project
     /// @brief 공개 발행 요청이 검토한 스냅샷, 종이 벡터와 네이티브 제작기에 연결되는지 확인한다.
     pub(crate) fn admit_drawing_build(&self, input: &Value) -> Result<Value>
     {
-        if input["format"] != "svg"
+        if DrawingFormat::parse(&input["format"]).is_none()
         {
-            return Err(Error::Unsupported("현재 네이티브 기술 도면 발행은 SVG를 지원합니다."));
+            return Err(Error::Unsupported("현재 네이티브 기술 도면 발행은 SVG와 DXF를 지원합니다."));
         }
         let preview = self.drawing_preview(input)?;
         if preview["can_build"] != true || preview["review_hash"] != input["review_hash"]
@@ -53,6 +53,7 @@ impl Project
     pub(in crate::project) fn publish_drawing(&self, run: Uuid, input: &Value) -> Result<Value>
     {
         let preview = self.admit_drawing_build(input)?;
+        let format = DrawingFormat::parse(&input["format"]).ok_or(Error::Integrity("검토한 도면 발행 형식이 없습니다."))?;
         let snapshot = &preview["snapshot"];
         let document = self.frozen_source(snapshot)?;
         let pages = rows(&preview["pages"])?;
@@ -60,31 +61,36 @@ impl Project
         let mut readers = Vec::with_capacity(pages.len());
         for (index,page) in pages.iter().enumerate()
         {
-            let raw = svg::write_page(page)?;
+            let raw = format.write(page)?;
             if raw.len() as u64 > FILE_LIMIT
             {
-                return Err(Error::Resource("SVG 한 쪽의 최대 파일 크기는 16 MiB입니다."));
+                return Err(Error::Resource("기술 도면 한 쪽의 최대 파일 크기는 16 MiB입니다."));
             }
-            readers.push(svg_reader::read_page(&raw,page)?);
-            files.push(DrawingFile {name:format!("drawing-{:02}.svg",index+1),role:"drawing",media_type:"image/svg+xml",raw});
+            readers.push(format.read(&raw,page)?);
+            files.push(DrawingFile {name:format.page_file(index),role:"drawing",media_type:format.media(),raw});
         }
+        let (opening,limits) = match format
+        {
+            DrawingFormat::Svg => ("XML 재열기",json!({"svg_font_embedded":false,"manufacturing_tolerance":null})),
+            DrawingFormat::Dxf => ("DXF 엔티티·구멍 재열기",json!({"dxf_font_embedded":false,"manufacturing_tolerance":null})),
+        };
         let verification = json!({"schema":"rfad.exchange-verification/0.1","status":"passed_profile","profile":DRAWING_PROFILE,
-            "checks":["XML 재열기","실제 밀리미터 용지와 해석형 외곽","치수와 원래 객체 연결"],
+            "checks":[opening,"실제 밀리미터 용지와 해석형 외곽","치수와 원래 객체 연결"],
             "reader":{"formats":readers,"separate_writer_and_reader_paths":true},
             "kernel_independent":false,"manufacturing_verified":false,"physics_verified":false,"recipient_application_verified":false,
-            "limits":{"svg_font_embedded":false,"manufacturing_tolerance":null}});
+            "limits":limits});
         files.push(json_file("validation.json","verification",&verification)?);
         let mut records: Vec<_> = files.iter().map(DrawingFile::record).collect();
-        let frozen_input = json!({"snapshot":snapshot,"profile":DRAWING_PROFILE,"format":"svg","options":input["options"],
-            "source_hash":snapshot["content_hash"],"pages":pages,"producer":SVG_PRODUCER,"review_hash":preview["review_hash"]});
+        let frozen_input = json!({"snapshot":snapshot,"profile":DRAWING_PROFILE,"format":format.name(),"options":input["options"],
+            "source_hash":snapshot["content_hash"],"pages":pages,"producer":format.producer(),"review_hash":preview["review_hash"]});
         let sidecar = json!({"schema":"rfad.exchange-sidecar/0.1","snapshot":snapshot,"profile":DRAWING_PROFILE,"run_id":run,
-            "input_sha256":canonical_hash(&frozen_input)?,"format":"svg","options":input["options"],"source_semantics":document,
+            "input_sha256":canonical_hash(&frozen_input)?,"format":format.name(),"options":input["options"],"source_semantics":document,
             "source_bindings":source_bindings(&document,pages)?,"files":records,"verification":verification,"native_input":frozen_input});
         let record = json_file("sidecar.json","source",&sidecar)?;
         records.push(record.record());
         files.push(record);
         let manifest = json!({"schema":MANIFEST_SCHEMA,"profile":DRAWING_PROFILE,"source_snapshot":snapshot,"run_id":run,
-            "status":"generated_unverified","format":"svg","files":records,"verification":verification});
+            "status":"generated_unverified","format":format.name(),"files":records,"verification":verification});
         files.push(json_file("manifest.json","manifest",&manifest)?);
         let total = files.iter().map(|file| file.raw.len() as u64).sum::<u64>();
         if total > PACKAGE_LIMIT
@@ -99,7 +105,7 @@ impl Project
             Ok(_) => (),
             Err(error) if error.kind() == ErrorKind::NotFound =>
             {
-                let temporary = tempfile::Builder::new().prefix(".tracewave-svg-").tempdir_in(&parent)?;
+                let temporary = tempfile::Builder::new().prefix(".tracewave-drawing-").tempdir_in(&parent)?;
                 let staged = temporary.path().join("publish");
                 fs::create_dir(&staged)?;
                 for file in &files
@@ -111,9 +117,9 @@ impl Project
             Err(error) => return Err(error.into()),
         }
         let committed = format!("{artifact_folder}/{run}");
-        verify_published_files(self,&target,&committed,&files,pages)?;
-        let artifacts: Vec<_> = files.iter().map(|file| file.artifact(&committed,run,snapshot)).collect();
-        Ok(json!({"snapshot":snapshot,"profile":DRAWING_PROFILE,"format":"svg","status":"generated_unverified",
+        verify_published_files(self,&target,&committed,&files,pages,format)?;
+        let artifacts: Vec<_> = files.iter().map(|file| file.artifact(&committed,run,snapshot,format)).collect();
+        Ok(json!({"snapshot":snapshot,"profile":DRAWING_PROFILE,"format":format.name(),"status":"generated_unverified",
             "verification":verification,"artifacts":artifacts,"prepared_artifacts":artifacts,"kernel_independent":false,
             "manufacturing_verified":false,"physics_verified":false}))
     }
@@ -159,28 +165,28 @@ fn source_bindings(document: &Value, pages: &[Value]) -> Result<Value>
     Ok(json!({"names":names,"dimensions":dimensions}))
 }
 
-fn verify_published_files(project: &Project, folder: &Path, relative: &str, files: &[DrawingFile], pages: &[Value]) -> Result<()>
+fn verify_published_files(project: &Project, folder: &Path, relative: &str, files: &[DrawingFile], pages: &[Value], format: DrawingFormat) -> Result<()>
 {
     if !fs::symlink_metadata(folder)?.file_type().is_dir() || folder.canonicalize()? != folder
     {
-        return Err(Error::Integrity("게시된 SVG의 폴더가 프로젝트의 일반 저장 위치와 다릅니다."));
+        return Err(Error::Integrity("게시된 도면의 폴더가 프로젝트의 일반 저장 위치와 다릅니다."));
     }
     if fs::read_dir(folder)?.collect::<std::io::Result<Vec<_>>>()?.len() != files.len()
     {
-        return Err(Error::Integrity("게시한 SVG의 파일 수가 검토한 목록과 다릅니다."));
+        return Err(Error::Integrity("게시한 도면의 파일 수가 검토한 목록과 다릅니다."));
     }
     for (index,file) in files.iter().enumerate()
     {
         let path = folder.join(&file.name);
         if !fs::symlink_metadata(&path)?.file_type().is_file()
         {
-            return Err(Error::Integrity("게시한 SVG의 일부 파일이 일반 파일이 아닙니다."));
+            return Err(Error::Integrity("게시한 도면의 일부 파일이 일반 파일이 아닙니다."));
         }
         let reference = json!({"uri":format!("{relative}/{}",file.name),"sha256":sha256(&file.raw),"bytes":file.raw.len()});
         let raw = project.read_artifact_reference(&reference,FILE_LIMIT)?;
         if let Some(page) = pages.get(index)
         {
-            svg_reader::read_page(&raw,page)?;
+            format.read(&raw,page)?;
         }
     }
     Ok(())
