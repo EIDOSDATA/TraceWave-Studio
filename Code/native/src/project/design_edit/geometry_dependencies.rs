@@ -11,46 +11,10 @@ pub(super) fn check(document: &Value, id: &str, previous: Option<&Value>, next: 
     {
         return Ok(());
     }
-    pattern(document, id, previous, next)?;
     pcb(document, id, next)?;
     let before_physical = physical_value(document, previous.unwrap_or(&Value::Null))?;
     let after_physical = physical_value(document, next.unwrap_or(&Value::Null))?;
     copper(document, id, previous, next, before_physical != after_physical)
-}
-
-fn pattern(document: &Value, id: &str, previous: Option<&Value>, next: Option<&Value>) -> Result<()>
-{
-    let records = rows(&document["extensions"]["rfad.precision-origin"]["records"]);
-    for feature in records.iter().filter(|row| row["engine"]["linked_pattern"] == true)
-    {
-        if records.iter().any(|later| later["engine"]["pattern_parent"] == feature["id"])
-            || !rows(&feature["after"]).iter().any(|row| row["id"] == id)
-        {
-            continue;
-        }
-        if next.is_none()
-        {
-            return Err(Error::Conflict("반복의 일부를 삭제하려면 먼저 반복 연결을 해제하세요.").at_field("selection_ids"));
-        }
-        let mut seed = feature;
-        for _ in 0..records.len()
-        {
-            let Some(parent) = seed["engine"]["pattern_parent"].as_str().and_then(|id| records.iter().find(|row| row["id"] == id)) else
-            {
-                break;
-            };
-            seed = parent;
-        }
-        if rows(&seed["selection_ids"]).iter().any(|selection| selection == id)
-        {
-            return Err(Error::Unsupported("반복 사본 갱신을 연결한 뒤 반복 원본을 편집할 수 있습니다.").at_field("selection_ids"));
-        }
-        if without_name(previous) != without_name(next)
-        {
-            return Err(Error::Conflict("연결된 사본의 형상은 반복 원본 또는 반복 설정에서 편집하세요.").at_field("selection_ids"));
-        }
-    }
-    Ok(())
 }
 
 fn without_name(row: Option<&Value>) -> Option<Value>

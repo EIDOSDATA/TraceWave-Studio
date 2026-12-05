@@ -3,6 +3,7 @@
 pub(super) mod copper;
 mod geometry;
 mod geometry_dependencies;
+mod pattern;
 mod port;
 mod stack;
 pub(super) use stack::validate_intervals;
@@ -50,13 +51,13 @@ impl DesignKind
         }
     }
 
-    fn copper_trigger(self, ids: &[Uuid]) -> Option<copper::Trigger>
+    fn copper_trigger(self, ids: &[Uuid]) -> Option<copper::Trigger<'_>>
     {
         match self
         {
             Self::Board => Some(copper::Trigger::Board),
             Self::Set(Entity::Layer) | Self::Remove(Entity::Layer) => Some(copper::Trigger::Stack),
-            Self::Set(Entity::Geometry) | Self::Remove(Entity::Geometry) => ids.first().copied().map(copper::Trigger::Geometry),
+            Self::Set(Entity::Geometry) | Self::Remove(Entity::Geometry) => Some(copper::Trigger::Geometry(ids)),
             _ => None,
         }
     }
@@ -129,14 +130,23 @@ impl Project
         let before = self.read_revision(expected)?;
         let mut changed = design_edit(&before, kind, payload)?;
         let mut forward = json!({"type": kind.command(), "payload": payload});
-        if let Some(trigger) = kind.copper_trigger(&changed.changed_ids)
+        let pattern_ids = if matches!(kind, DesignKind::Set(Entity::Geometry) | DesignKind::Remove(Entity::Geometry))
+        {
+            pattern::propagate(&before, &mut changed.document)?
+        }
+        else
+        {
+            Vec::new()
+        };
+        let geometry_ids = [changed.changed_ids.as_slice(), &pattern_ids].concat();
+        if let Some(trigger) = kind.copper_trigger(&geometry_ids)
         {
             let refill = copper::propagate(&before, &mut changed.document, trigger)?;
             check_count(&changed.document, "geometry")?;
             let metadata = footprint_metadata::update(&before, &mut changed.document, None)?;
             forward = copper::command(footprint_metadata::command(forward, footprint_metadata::inverse(&metadata)), refill.forward);
             changed.changed_ids.extend(footprint_metadata::changed_ids(&metadata)?);
-            for id in refill.changed
+            for id in pattern_ids.into_iter().chain(refill.changed)
             {
                 if !changed.changed_ids.contains(&id)
                 {
@@ -145,6 +155,7 @@ impl Project
             }
             changed.inverse = copper::command(footprint_metadata::command(changed.inverse, metadata), refill.inverse);
         }
+        super::constraints::validate(&changed.document)?;
         let invalidation = INVALIDATION.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
         let mut history = self.edit_history().clone();
         history.record(Edit {
@@ -185,7 +196,6 @@ fn design_edit(before: &Value, kind: DesignKind, payload: &Value) -> Result<Desi
         DesignKind::Set(entity) => edit_entity(&mut document, payload, entity, true)?,
         DesignKind::Remove(entity) => edit_entity(&mut document, payload, entity, false)?,
     };
-    super::constraints::validate(&document)?;
     Ok(DesignEdit { document, changed_ids, inverse })
 }
 
@@ -196,6 +206,11 @@ pub(crate) fn apply_design_archive(before: &Value, operation: &Value) -> Result<
     let (inner, replay) = footprint_metadata::split(edit);
     let kind = inner["type"].as_str().and_then(DesignKind::parse).ok_or(Error::Unsupported("지원하지 않는 설계 명령입니다."))?;
     let mut changed = design_edit(before, kind, &inner["payload"])?;
+    if matches!(kind, DesignKind::Set(Entity::Geometry) | DesignKind::Remove(Entity::Geometry))
+    {
+        let affected = pattern::propagate(before, &mut changed.document)?;
+        changed.changed_ids.extend(affected);
+    }
     if let Some(trigger) = kind.copper_trigger(&changed.changed_ids)
     {
         if let Some(patches) = refill
@@ -208,11 +223,12 @@ pub(crate) fn apply_design_archive(before: &Value, operation: &Value) -> Result<
         }
         footprint_metadata::update(before, &mut changed.document, replay)?;
     }
+    super::constraints::validate(&changed.document)?;
     Ok(changed.document)
 }
 
-/// @brief 보존 이력에서 도체 ID 뒤에 실제로 수정 상태가 바뀐 풋프린트 ID만 복원한다.
-pub(crate) fn archived_geometry_ids(operation: &Value) -> Result<Option<Vec<Uuid>>>
+/// @brief 보존한 도체·적층 편집의 직접 객체, 풋프린트와 파생 반복 사본의 순서를 복원한다.
+pub(crate) fn archived_geometry_ids(operation: &Value, before: impl FnOnce() -> Result<Value>) -> Result<Option<Vec<Uuid>>>
 {
     let (edit, _) = copper::split(operation);
     let (inner, replay) = footprint_metadata::split(edit);
@@ -227,6 +243,22 @@ pub(crate) fn archived_geometry_ids(operation: &Value) -> Result<Option<Vec<Uuid
     if let Some(entries) = replay
     {
         changed.extend(footprint_metadata::changed_ids(rows(entries))?);
+    }
+    if matches!(inner["type"].as_str(), Some("geometry.set" | "geometry.remove"))
+    {
+        let before = before()?;
+        if pattern::includes(&before, field.as_str().unwrap_or_default())?
+        {
+            let kind = inner["type"].as_str().and_then(DesignKind::parse).ok_or(Error::Integrity("반복 편집 명령 유형이 없습니다."))?;
+            let mut direct = design_edit(&before, kind, &inner["payload"])?.document;
+            for id in pattern::propagate(&before, &mut direct)?
+            {
+                if !changed.contains(&id)
+                {
+                    changed.push(id);
+                }
+            }
+        }
     }
     Ok(Some(changed))
 }

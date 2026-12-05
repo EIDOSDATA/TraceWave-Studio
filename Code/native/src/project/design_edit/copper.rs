@@ -115,9 +115,9 @@ pub(in crate::project) fn split(operation: &Value) -> (&Value, Option<&Value>)
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::project) enum Trigger
+pub(in crate::project) enum Trigger<'a>
 {
-    Geometry(Uuid),
+    Geometry(&'a [Uuid]),
     Board,
     Stack,
     Parameters,
@@ -132,7 +132,7 @@ struct RefillScope
     geometry: Vec<String>,
 }
 
-impl Trigger
+impl Trigger<'_>
 {
     fn targets(self, before: &Value, after: &Value) -> Result<RefillScope>
     {
@@ -150,12 +150,15 @@ impl Trigger
         let mut scope = RefillScope::default();
         match self
         {
-            Self::Geometry(id) =>
+            Self::Geometry(ids) =>
             {
-                let id = id.to_string();
-                if change(&id)?
+                for id in ids
                 {
-                    scope.geometry.push(id);
+                    let id = id.to_string();
+                    if change(&id)?
+                    {
+                        scope.geometry.push(id);
+                    }
                 }
             }
             Self::Board => { scope.boundary = physical_changed(outline)?; }
@@ -179,7 +182,7 @@ impl Trigger
 }
 
 /// @brief 변경 전후의 원문과 파생 도체를 같은 편집 명령의 정방향과 역방향에 봉인한다.
-pub(in crate::project) fn propagate(before: &Value, after: &mut Value, trigger: Trigger) -> Result<FillHistory>
+pub(in crate::project) fn propagate(before: &Value, after: &mut Value, trigger: Trigger<'_>) -> Result<FillHistory>
 {
     let mut zones = active(before).peekable();
     if zones.peek().is_none()
@@ -596,7 +599,7 @@ mod tests
         let row = edited["geometry"].as_array_mut().unwrap().iter_mut().find(|row| row["id"] == json!(track)).unwrap();
         row["end"] = xy(6.0,9.8);
         let mut after = edited.clone();
-        let history = propagate(&before, &mut after, Trigger::Geometry(track)).unwrap();
+        let history = propagate(&before, &mut after, Trigger::Geometry(&[track])).unwrap();
         let owner = plane.to_string();
         assert_eq!(registered_members(&after, &owner), &[json!(plane), json!(slots(plane)[1])]);
         let point = geo::Point::new(2.0, 2.0);

@@ -393,6 +393,11 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
     let forward = &command["command"];
     let inverse = &command["inverse_command"];
     let source = crate::project::copper_archive_source(forward);
+    let load = |key: &str| -> Result<Value> {
+        let revision: Uuid = serde_json::from_value(command[key].clone())?;
+        let document = root.join("revisions").join(revision.to_string()).join("project.json");
+        Ok(serde_json::from_slice(&read_bounded(&document)?)?)
+    };
     let mut changed_ids = if forward["type"] == crate::project::ANNOTATION_COMMAND || inverse["type"] == crate::project::ANNOTATION_COMMAND
     {
         if forward["type"] != inverse["type"]
@@ -405,17 +410,12 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
     {
         crate::project::template::archive_changed_ids(forward,inverse)?
     }
-    else if let Some(changed) = crate::project::archived_geometry_ids(forward)?
+    else if let Some(changed) = crate::project::archived_geometry_ids(forward, || load("old_revision"))?
     {
         changed
     }
     else if source["type"] == "board.set" || crate::project::is_parameter_archive(forward)
     {
-        let load = |key: &str| -> Result<Value> {
-            let revision: Uuid = serde_json::from_value(command[key].clone())?;
-            let document = root.join("revisions").join(revision.to_string()).join("project.json");
-            Ok(serde_json::from_slice(&read_bounded(&document)?)?)
-        };
         let before = load("old_revision")?;
         let after = load("new_revision")?;
         if source["type"] == "board.set"
