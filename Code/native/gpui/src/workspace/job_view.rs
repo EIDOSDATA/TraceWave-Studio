@@ -153,6 +153,18 @@ impl JobView
                                 {
                                     message.push_str(&format!(" · {reason}"));
                                 }
+                                if let Some(pid) = event["process_id"].as_u64().or_else(|| event["native_process"]["native_process_id"].as_u64())
+                                {
+                                    message.push_str(&format!(" · 작업자 PID {pid}"));
+                                }
+                                if event["termination_confirmed"] == true
+                                {
+                                    message.push_str(" · 프로세스 종료 확인");
+                                    if let Some(milliseconds) = event["native_reap_ms"].as_f64()
+                                    {
+                                        message.push_str(&format!(" ({milliseconds:.3} ms)"));
+                                    }
+                                }
                                 if event["error"].is_object()
                                 {
                                     message.push_str(&format!(" · {}", text(&event["error"]["code"])));
