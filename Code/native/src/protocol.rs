@@ -1884,6 +1884,8 @@ fn project_methods() -> Map<String, Value>
             methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":profile}));
         }
     }
+    methods.insert("measurement.align".to_owned(),json!({"status":"implemented","api_id":"API-022",
+        "extension_profile":crate::project::MEASUREMENT_PROFILE}));
     methods
 }
 

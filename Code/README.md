@@ -141,7 +141,8 @@ GUI는 준비된 CAD 및 출력 환경을 자동으로 찾는다. 다른 위치�
 .venv/Scripts/python.exe -m pip check
 .venv/Scripts/python.exe -X utf8 -m unittest discover -s tests -v
 ctest --preset windows-release
-.venv/Scripts/python.exe -X utf8 tools/build_implementation_audit.py --check
+pwsh -NoProfile -File native/audit-implementation.ps1 -Core $core -Report $auditReport -MarkdownReport $auditMarkdown
+pwsh -NoProfile -File native/test-implementation-audit.ps1 -Report $auditReport
 pwsh -NoProfile -File native/check-documents.ps1
 pwsh -NoProfile -File native/check-approved-screens.ps1
 ```
