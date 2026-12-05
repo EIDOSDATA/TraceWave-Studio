@@ -1,5 +1,6 @@
 //! @brief 기술 도면의 원본·옵션·종이와 보존된 SVG·STEP 기록을 공용 프로젝트에서 조회한다.
 
+mod annotation_form;
 mod detail_area;
 mod paper;
 mod work;
@@ -34,6 +35,7 @@ pub(crate) struct OutputView
     scale: Entity<Note>,
     reviewed_scale: Option<String>,
     area: detail_area::Area,
+    annotations: annotation_form::Form,
     preview: Value,
     page: usize,
     previous_page: FocusHandle,
@@ -67,11 +69,13 @@ impl OutputView
             }
         }).detach();
         let mut view = Self {context:Value::Null,history:Value::Null,snapshot:None,mode:Mode::Drawing,
-            options:Value::Null,format:"svg",scale,reviewed_scale:None,area:detail_area::Area::new(cx),preview:Value::Null,page:0,
+            options:Value::Null,format:"svg",scale,reviewed_scale:None,area:detail_area::Area::new(cx),
+            annotations:annotation_form::Form::new(cx),preview:Value::Null,page:0,
             previous_page:cx.focus_handle().tab_index(183).tab_stop(true),next_page:cx.focus_handle().tab_index(184).tab_stop(true),
             detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new()};
         view.refresh(project);
         view.options = view.context["default_options"].clone();
+        view.load_annotations(project.head(),cx);
         if let Err(error) = view.select_work_format(project,view.work.format().unwrap_or("svg"))
         {
             view.error = Some(error.to_string());
@@ -164,7 +168,9 @@ impl OutputView
             return Err(error);
         }
         self.options["views"] = self.context["default_options"]["views"].clone();
+        self.include_annotation_view();
         self.area.reset_selection();
+        self.annotations.reset_selection();
         self.detail = Value::Null;
         self.details_open = false;
         self.invalidate();
@@ -222,17 +228,27 @@ impl OutputView
         {
             Mode::Drawing =>
             {
-                let scale = self.scale.read(cx).committed_value().ok_or(Error::Schema("조합 중인 축척을 먼저 확정하십시오."))?;
-                let number = scale.trim().parse::<f64>().ok().filter(|number| (0.01..=100.0).contains(number))
-                    .ok_or(Error::Schema("도면 축척은 0.01~100 사이의 숫자를 입력하십시오."))?;
+                let number = self.scale_number(cx)?;
                 self.options["scale"] = json!(number);
-                let preview = project.preview_output_drawing(source,self.format,&self.options)?;
-                self.reviewed_scale = Some(scale.to_owned());
+                let mut options = self.options.clone();
+                if let Some(recipe) = self.annotations.build_recipe(&options)?
+                {
+                    options["annotations"] = recipe;
+                }
+                let preview = project.preview_output_drawing(source,self.format,&options)?;
+                self.reviewed_scale = self.scale.read(cx).committed_value().map(str::to_owned);
                 preview
             }
             Mode::Step => project.preview_output_step(source,self.work.has_worker())?,
         };
         Ok(())
+    }
+
+    fn scale_number(&self, cx: &App) -> Result<f64>
+    {
+        let scale = self.scale.read(cx).committed_value().ok_or(Error::Schema("조합 중인 축척을 먼저 확정하십시오."))?;
+        scale.trim().parse::<f64>().ok().filter(|number| (0.01..=100.0).contains(number))
+            .ok_or(Error::Schema("도면 축척은 0.01~100 사이의 숫자를 입력하십시오."))
     }
 
     fn has_review(&self, cx: &App) -> bool
@@ -369,6 +385,13 @@ impl OutputView
                         view.area.toggle(&view.options);
                         Ok(())
                     })));
+                view = view.child(control("output-annotation-edit","참조 치수 설정",121).aria_expanded(self.annotations.is_open())
+                    .on_click(action(cx,|view,_,_| {
+                        view.detail = Value::Null;
+                        view.details_open = false;
+                        view.annotations.toggle();
+                        Ok(())
+                    })));
                 let layers = std::iter::once(("기판 외형",json!({"kind":"outline"}))).chain(rows(&self.context["layers"]).iter()
                     .map(|row| (row["name"].as_str().unwrap_or("이름 미기록 층"),json!({"kind":"layer","layer_id":row["id"]}))))
                     .chain(std::iter::once(("적층 단면",json!({"kind":"stackup"}))));
@@ -403,6 +426,10 @@ impl OutputView
             && (self.area.is_open() || views.iter().any(|view| view["kind"] == "detail"))
         {
             view = view.child(self.area.render(rows(&self.context["layers"]),views,cx));
+        }
+        if self.mode == Mode::Drawing && self.snapshot.is_some() && self.annotations.is_open()
+        {
+            view = view.child(self.render_annotations(cx));
         }
         if !self.has_review(cx)
         {
@@ -506,7 +533,7 @@ impl OutputView
     }
 }
 
-fn action(cx: &mut Context<Workspace>, run: impl Fn(&mut OutputView,&mut Project,&App) -> Result<()> + 'static)
+fn action(cx: &mut Context<Workspace>, run: impl Fn(&mut OutputView,&mut Project,&mut App) -> Result<()> + 'static)
     -> impl Fn(&ClickEvent,&mut Window,&mut App) + 'static
 {
     cx.listener(move |workspace,_,_,cx| {

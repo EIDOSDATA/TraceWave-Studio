@@ -141,6 +141,15 @@ impl Note
         self.text.marked.is_none().then_some(self.value())
     }
 
+    /// @brief 확정한 저장 설정으로 입력값과 커서를 바꾼다.
+    pub(crate) fn replace_value(&mut self, value: &str, cx: &mut Context<Self>)
+    {
+        self.text = Text::default();
+        self.text.replace(None,value,false,None);
+        self.layout = None;
+        cx.notify();
+    }
+
     fn clicked(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
         self.focus.focus(window, cx);
