@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 pub(super) type Point = [f64;2];
 
+#[derive(Clone, Copy)]
 pub(super) enum Edge
 {
     Line {start:Point,end:Point},
@@ -13,6 +14,24 @@ pub(super) enum Edge
 
 impl Edge
 {
+    /// @brief 수평 반직선과 경계의 교점을 끝점이 중복되지 않게 기록한다.
+    pub(super) fn horizontal_crossings(self, y: f64) -> impl Iterator<Item=f64>
+    {
+        match self
+        {
+            Self::Line {start:a,end:b} if (a[1] > y) != (b[1] > y) =>
+            {
+                [Some(a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1])),None]
+            }
+            Self::Arc {center:[cx,cy],radius,start,sweep} if ((y-cy)/radius).abs() < 1.0 =>
+            {
+                let angle = ((y-cy)/radius).asin().to_degrees();
+                [angle,180.0-angle].map(|angle| crosses(angle,start,sweep).then(|| cx+radius*angle.to_radians().cos()))
+            }
+            _ => [None,None],
+        }.into_iter().flatten()
+    }
+
     /// @brief 종이 축척과 뒤면 반전을 원호의 방향에도 적용한다.
     pub(super) fn paper(&self, center: Point, scale: f64, mirror: bool) -> Value
     {
@@ -69,11 +88,8 @@ pub(super) fn shape(row: &Value) -> Result<Vec<Vec<Edge>>>
             {
                 return Err(Error::Geometry("길이가 없는 선은 도면으로 출력할 수 없습니다."));
             }
-            let angle = dy.atan2(dx).to_degrees();
             let radius = positive(&row["width"])?/2.0;
-            Ok(vec![vec![line(polar(a,radius,angle-90.0),polar(b,radius,angle-90.0)),
-                arc(b,radius,angle-90.0,180.0),line(polar(b,radius,angle+90.0),polar(a,radius,angle+90.0)),
-                arc(a,radius,angle+90.0,180.0)]])
+            Ok(vec![capsule(a,b,radius,dy.atan2(dx).to_degrees())])
         }
         Some("arc_path") => arc_outline(row),
         Some("pad") =>
@@ -137,13 +153,34 @@ fn arc_outline(row: &Value) -> Result<Vec<Vec<Edge>>>
         arc(center,radius-half,end,-sweep),arc(polar(center,radius,start),half,start+180.0,180.0)]])
 }
 
-fn polar([x,y]: Point, radius: f64, angle: f64) -> Point
+/// @brief 중심선 양단을 반원으로 연결한 정확한 슬롯 경계를 만든다.
+pub(super) fn capsule(a: Point, b: Point, radius: f64, angle: f64) -> Vec<Edge>
+{
+    vec![line(polar(a,radius,angle-90.0),polar(b,radius,angle-90.0)),arc(b,radius,angle-90.0,180.0),
+        line(polar(b,radius,angle+90.0),polar(a,radius,angle+90.0)),arc(a,radius,angle+90.0,180.0)]
+}
+
+/// @brief 닫힌 경계의 수평 교차를 세어 점이 채워진 재료에 있는지 확인한다.
+pub(super) fn inside(edges: &[Edge], [x,y]: Point) -> bool
+{
+    let crossings: usize = edges.iter().map(|&edge| {
+        if let Edge::Arc {center:[cx,cy],radius,sweep,..} = edge
+            && sweep.abs() == 360.0
+        {
+            return usize::from((x-cx).hypot(y-cy) < radius);
+        }
+        edge.horizontal_crossings(y).filter(|&intersection| x < intersection).count()
+    }).sum();
+    !crossings.is_multiple_of(2)
+}
+
+pub(super) fn polar([x,y]: Point, radius: f64, angle: f64) -> Point
 {
     let (sin,cos) = angle.to_radians().sin_cos();
     [x+radius*cos,y+radius*sin]
 }
 
-fn polygon(vertices: &[Point]) -> Vec<Edge>
+pub(super) fn polygon(vertices: &[Point]) -> Vec<Edge>
 {
     vertices.iter().zip(vertices.iter().cycle().skip(1)).map(|(&start,&end)| line(start,end)).collect()
 }
@@ -153,12 +190,12 @@ fn line(start: Point, end: Point) -> Edge
     Edge::Line {start,end}
 }
 
-fn arc(center: Point, radius: f64, start: f64, sweep: f64) -> Edge
+pub(super) fn arc(center: Point, radius: f64, start: f64, sweep: f64) -> Edge
 {
     Edge::Arc {center,radius,start,sweep}
 }
 
-fn points(value: &Value) -> Result<Vec<Point>>
+pub(super) fn points(value: &Value) -> Result<Vec<Point>>
 {
     value.as_array().filter(|rows| rows.len() >= 3).ok_or(Error::Geometry("도면에는 경계 꼭짓점이 세 개 이상 있어야 합니다."))?
         .iter().map(point).collect()
@@ -179,7 +216,7 @@ pub(super) fn number(value: &Value) -> Result<f64>
         .ok_or(Error::Geometry("도면 좌표와 치수는 유한한 밀리미터 값이어야 합니다."))
 }
 
-fn positive(value: &Value) -> Result<f64>
+pub(super) fn positive(value: &Value) -> Result<f64>
 {
     let value = number(value)?;
     if value <= 0.0
@@ -187,4 +224,30 @@ fn positive(value: &Value) -> Result<f64>
         return Err(Error::Geometry("도면 치수는 양수여야 합니다."));
     }
     Ok(value)
+}
+
+/// @brief 원호가 교차할 때 반직선 위쪽에 속하는 끝점만 포함한다.
+fn crosses(angle: f64, start: f64, sweep: f64) -> bool
+{
+    const ANGLE_EPSILON_DEG: f64 = 1e-9;
+    let direction = sweep.signum();
+    let sweep = sweep.abs();
+    if sweep == 360.0
+    {
+        return true;
+    }
+    let delta = ((angle-start)*direction).rem_euclid(360.0);
+    let stride = angle.to_radians().cos()*direction;
+    if delta <= ANGLE_EPSILON_DEG || delta >= 360.0-ANGLE_EPSILON_DEG
+    {
+        stride > 0.0
+    }
+    else if (delta-sweep).abs() <= ANGLE_EPSILON_DEG
+    {
+        stride < 0.0
+    }
+    else
+    {
+        delta < sweep
+    }
 }

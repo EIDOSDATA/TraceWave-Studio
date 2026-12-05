@@ -3,7 +3,6 @@
 use super::*;
 
 const SPAN_EPSILON_MM: f64 = 1e-9;
-const ANGLE_EPSILON_DEG: f64 = 1e-9;
 
 struct Layer<'a>
 {
@@ -14,8 +13,8 @@ struct Layer<'a>
 }
 
 /// @brief 단면의 도체 경계와 실제 층 두께를 같은 축척의 용지에 기록한다.
-pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [f64;4], outline: &[Edge],
-    geometry: &[Value], shapes: &[Value]) -> Result<Vec<Value>>
+pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [f64;4], board: &[Vec<Edge>],
+    geometry: &[Value], shapes: &[Value], mechanical: &mechanical::Mechanical<'_>) -> Result<Vec<Value>>
 {
     let setup = &document["extensions"]["rfad.physical_setup"];
     if setup["surfaces"].as_array().is_some_and(|rows| !rows.is_empty())
@@ -40,7 +39,7 @@ pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [
     let top = stack.iter().map(|layer| layer.bottom+layer.thickness).reduce(f64::max).expect("고정 층이 필요합니다.");
     let cut = [left,bottom,right,top];
     let transform = SheetTransform::fit(paper,cut,false)?;
-    let board_intervals = intervals([outline],y)?;
+    let board_intervals = intervals(board.iter().map(Vec::as_slice),y)?;
     let mut primitives = Vec::new();
     let mut dimensions = Vec::new();
     for layer in stack.iter().filter(|layer| layer.source["role"] == "dielectric")
@@ -60,7 +59,7 @@ pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [
             .ok_or(Error::Geometry("선택한 도체가 봉인된 기판 층에 연결되지 않았습니다."))?;
         let shape = shapes.iter().find(|row| row["id"] == source["id"])
             .ok_or(Error::Geometry("적층 단면의 도체 치수 또는 경계가 미정입니다."))?;
-        let loops = edges::shape(shape)?;
+        let loops = mechanical.apply(edges::shape(shape)?,false)?;
         let spans = intervals(loops.iter().map(Vec::as_slice),y)?;
         if spans.is_empty()
         {
@@ -73,6 +72,10 @@ pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [
         {
             dimensions.extend(dimensions::rows(document,source,shape)?);
         }
+    }
+    if options["dimensions"] == true
+    {
+        dimensions.extend(mechanical.dimensions(document,false)?);
     }
     let label = format!("실제 X-Z 절단면 / Y={} mm / 두께 과장 없음",display_significant_number(y,9));
     let legend = stack.iter().map(|layer| format!("{}: z={} mm, t={} mm",layer.name,display_significant_number(layer.bottom,9),
@@ -92,66 +95,13 @@ fn rectangle([left,right]: Point, layer: &Layer<'_>, source: &Value, identity: &
 /// @brief 닫힌 경계와 단면선의 교점에서 짝홀수 규칙으로 채워진 X 구간을 구한다.
 fn intervals<'a>(loops: impl IntoIterator<Item=&'a [Edge]>, y: f64) -> Result<Vec<Point>>
 {
-    let mut x = Vec::new();
-    for edge in loops.into_iter().flatten()
-    {
-        match *edge
-        {
-            Edge::Line {start:a,end:b} =>
-            {
-                if (a[1] > y) != (b[1] > y)
-                {
-                    x.push(a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1]));
-                }
-            }
-            Edge::Arc {center:[cx,cy],radius,start,sweep} =>
-            {
-                let offset = (y-cy)/radius;
-                if offset.abs() < 1.0
-                {
-                    let angle = offset.asin().to_degrees();
-                    for angle in [angle,180.0-angle]
-                    {
-                        if crosses(angle,start,sweep)
-                        {
-                            x.push(cx+radius*angle.to_radians().cos());
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let mut x = loops.into_iter().flatten().flat_map(|edge| edge.horizontal_crossings(y)).collect::<Vec<_>>();
     x.sort_by(f64::total_cmp);
     if !x.len().is_multiple_of(2)
     {
         return Err(Error::Geometry("닫힌 도체 경계의 실제 단면 교점이 짝을 이루지 않습니다."));
     }
     Ok(x.chunks_exact(2).filter(|span| span[1]-span[0] > SPAN_EPSILON_MM).map(|span| [span[0],span[1]]).collect())
-}
-
-/// @brief 원호의 끝이 단면에 놓일 때 두 선의 같은 쪽 교점만 짝으로 처리한다.
-fn crosses(angle: f64, start: f64, sweep: f64) -> bool
-{
-    let direction = sweep.signum();
-    let sweep = sweep.abs();
-    if sweep == 360.0
-    {
-        return true;
-    }
-    let delta = ((angle-start)*direction).rem_euclid(360.0);
-    let stride = angle.to_radians().cos()*direction;
-    if delta <= ANGLE_EPSILON_DEG || delta >= 360.0-ANGLE_EPSILON_DEG
-    {
-        stride > 0.0
-    }
-    else if (delta-sweep).abs() <= ANGLE_EPSILON_DEG
-    {
-        stride < 0.0
-    }
-    else
-    {
-        delta < sweep
-    }
 }
 
 #[cfg(test)]

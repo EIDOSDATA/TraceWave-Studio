@@ -647,7 +647,7 @@ fn projection(source: &Value, snapshot: &Value, run: Uuid, purpose: CadPurpose) 
 }
 
 /// @brief 제조 홀의 도금 상태와 실제 공구값을 원본에서 각각 읽는다.
-fn project_pcb_holes(source: &Value, frame: &Value) -> Result<Vec<Value>>
+pub(crate) fn project_pcb_holes(source: &Value, frame: &Value) -> Result<Vec<Value>>
 {
     let Some(pcb) = source.get("pcb") else
     {
@@ -661,7 +661,8 @@ fn project_pcb_holes(source: &Value, frame: &Value) -> Result<Vec<Value>>
     project_openings(source,Some(holes),frame,true)
 }
 
-fn project_openings(source: &Value, features: Option<&Value>, frame: &Value, holes: bool) -> Result<Vec<Value>>
+/// @brief CAD와 도면이 공유하는 기판 관통 절삭의 밀리미터 좌표를 읽는다.
+pub(crate) fn project_openings(source: &Value, features: Option<&Value>, frame: &Value, holes: bool) -> Result<Vec<Value>>
 {
     let Some(features) = features else
     {

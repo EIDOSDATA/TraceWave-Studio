@@ -1,6 +1,7 @@
 //! @brief 봉인된 설계로부터 실제 종이 밀리미터의 기술 도면을 미리 검토한다.
 
 mod edges;
+mod curve_boolean;
 mod dimensions;
 mod dxf;
 mod dxf_reader;
@@ -9,6 +10,7 @@ mod pdf_font;
 mod pdf_reader;
 mod svg;
 mod svg_reader;
+mod mechanical;
 mod stackup;
 mod publication;
 mod reception;
@@ -218,13 +220,11 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
 {
     let options = &input["options"];
     let (paper,views) = drawing_options(options)?;
-    if document["board"]["cutouts"].as_array().is_some_and(|items| !items.is_empty())
-        || document["pcb"]["holes"].as_array().is_some_and(|items| !items.is_empty())
-    {
-        return Err(Error::Unsupported("기판 내부 절삭과 기계 가공 구멍은 기술 도면 투영에 아직 연결되지 않았습니다."));
-    }
     let scene = super::canvas_scene::canvas_scene(document)?;
     let (bounds,outline) = edges::outline(&scene["board"])?;
+    let mechanical = mechanical::Mechanical::read(document)?;
+    let outer_boundaries = mechanical.apply(vec![outline.clone()],true)?;
+    let outer_paths = outer_boundaries.iter().map(Vec::as_slice).collect::<Vec<_>>();
     let geometry = rows(&document["geometry"])?;
     let shapes = rows(&scene["shapes"])?;
     let frame = &document["frames"]["board"]["id"];
@@ -232,18 +232,26 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
     let mut pages = Vec::new();
     for view in views
     {
+        let outline_only = matches!(view,View::Outline);
+        if !outline_only
+        {
+            mechanical.check_hole_plating()?;
+        }
         if matches!(view,View::Stackup)
         {
-            pages.extend(stackup::layout(&paper,document,options,bounds,&outline,geometry,shapes)?);
+            let board = mechanical.apply(vec![outline.clone()],false)?;
+            pages.extend(stackup::layout(&paper,document,options,bounds,&board,geometry,shapes,&mechanical)?);
             continue;
         }
         let layer = resolve_view(document,&view)?;
         let transform = SheetTransform::fit(&paper,bounds,layer.mirror)?;
-        let mut paths = vec![path(&[outline.as_slice()],board_id,&Value::Null,&Value::Null,None,"",&transform)];
+        let mut paths = vec![path(&outer_paths,board_id,&Value::Null,&Value::Null,None,"",&transform)];
         if layer.substrate
         {
             let substrate = json!(layer.layer);
-            paths.push(path(&[outline.as_slice()],board_id,&substrate,&Value::Null,Some([214,233,218]),"",&transform));
+            let board = mechanical.apply(vec![outline.clone()],false)?;
+            let slices = board.iter().map(Vec::as_slice).collect::<Vec<_>>();
+            paths.push(path(&slices,board_id,&substrate,&Value::Null,Some([214,233,218]),"",&transform));
         }
         let mut dimensions = Vec::new();
         if let Some(layer_id) = layer.layer
@@ -261,7 +269,7 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
                 }
                 let shape = shapes.iter().find(|row| row["id"] == source["id"])
                     .ok_or(Error::Geometry("선택 층에 치수가 미정이거나 범위를 벗어난 도형이 있습니다."))?;
-                let loops = edges::shape(shape)?;
+                let loops = mechanical.apply(edges::shape(shape)?,false)?;
                 let slices = loops.iter().map(Vec::as_slice).collect::<Vec<_>>();
                 let name = shape["label"].as_str().unwrap_or_default();
                 paths.push(path(&slices,&source["id"],&source["layer_id"],&source["net_id"],Some(COPPER),name,&transform));
@@ -270,6 +278,10 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
                     dimensions.extend(dimensions::rows(document,source,shape)?);
                 }
             }
+        }
+        if options["dimensions"] == true
+        {
+            dimensions.extend(mechanical.dimensions(document,outline_only)?);
         }
         pages.extend(paper_pages(&paper,bounds,&layer.label,&transform,options,Legend::Plane(&scene["board"]),paths,dimensions)?);
     }

@@ -157,6 +157,11 @@ fn source_bindings(document: &Value, pages: &[Value]) -> Result<Value>
     let mut names = rows(&scene["shapes"])?.iter().filter_map(|shape| {
         Some((shape["id"].as_str()?.to_owned(),shape["label"].clone()))
     }).collect::<serde_json::Map<_,_>>();
+    for original in mechanical::sources(document)
+    {
+        let id = original["id"].as_str().ok_or(Error::Integrity("도면의 제조 원본 식별자가 없습니다."))?;
+        names.insert(id.to_owned(),original["name"].clone());
+    }
     let mut dimensions = BTreeMap::<String,Vec<Value>>::new();
     let mut seen = BTreeSet::new();
     for page in pages
@@ -181,7 +186,7 @@ fn source_bindings(document: &Value, pages: &[Value]) -> Result<Value>
             }
         }
     }
-    let dimensions = rows(&document["geometry"])?.iter().filter_map(|row| {
+    let dimensions = rows(&document["geometry"])?.iter().chain(mechanical::sources(document)).filter_map(|row| {
         let entity = row["id"].as_str()?;
         let items = dimensions.remove(entity)?;
         Some(json!({"entity_id":entity,"label":names[entity],"items":items}))

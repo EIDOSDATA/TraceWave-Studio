@@ -1,0 +1,117 @@
+//! @brief 봉인 기판의 내부 절삭과 기본 적층 관통 가공을 도면 경계에 적용한다.
+
+use super::{curve_boolean, dimensions, edges::{self, Edge}};
+use crate::{Error, Result};
+use serde_json::Value;
+
+const CUTOUTS: &str = "board.cutouts";
+const HOLES: &str = "pcb.holes";
+
+struct Opening<'a>
+{
+    source: &'a Value,
+    projected: Value,
+    boundary: Vec<Edge>,
+}
+
+pub(super) struct Mechanical<'a>
+{
+    cutouts: Vec<Opening<'a>>,
+    holes: Vec<Opening<'a>>,
+}
+
+impl<'a> Mechanical<'a>
+{
+    /// @brief CAD와 같은 원본 좌표 및 완성 치수로 실제 절삭 경계를 만든다.
+    pub(super) fn read(document: &'a Value) -> Result<Self>
+    {
+        let frame = &document["frames"]["board"];
+        let cutouts = crate::cadrun::project_openings(document,document["board"].get("cutouts"),frame,false)?;
+        let hole_records = &document["pcb"]["holes"];
+        let holes = if hole_records.as_array().is_some_and(|rows| !rows.is_empty())
+        {
+            crate::cadrun::project_pcb_holes(document,frame)?
+        }
+        else
+        {
+            Vec::new()
+        };
+        Ok(Self {cutouts:openings(&document["board"]["cutouts"],cutouts)?,holes:openings(hole_records,holes)?})
+    }
+
+    /// @brief 도금 외벽을 표시해야 하는 뷰에서 비도금 투영의 오용을 차단한다.
+    pub(super) fn check_hole_plating(&self) -> Result<()>
+    {
+        if self.holes.iter().any(|opening| opening.projected["plating"] == "plated")
+        {
+            return Err(Error::Unsupported("도금 제조 홀의 외벽과 연결 도체에는 별도의 도면 투영이 필요합니다."));
+        }
+        Ok(())
+    }
+
+    /// @brief 외곽선은 내부 절삭을, 채워진 재료는 내부 절삭과 비도금 홀을 반영한다.
+    pub(super) fn apply(&self, mut subject: Vec<Vec<Edge>>, outline_only: bool) -> Result<Vec<Vec<Edge>>>
+    {
+        let holes = if outline_only {&[][..]} else {self.holes.as_slice()};
+        for opening in self.cutouts.iter().chain(holes)
+        {
+            subject = curve_boolean::difference(&subject,&opening.boundary)?;
+            if subject.is_empty()
+            {
+                return Err(Error::Geometry("기계 절삭으로 도면의 원본 재료 전체가 제거됩니다."));
+            }
+        }
+        Ok(subject)
+    }
+
+    /// @brief 도면 뷰에 포함된 제조 원본의 치수와 미정 상태를 추가한다.
+    pub(super) fn dimensions(&self, document: &Value, outline_only: bool) -> Result<Vec<Value>>
+    {
+        let holes = if outline_only {&[][..]} else {self.holes.as_slice()};
+        let mut output = Vec::new();
+        for (prefix,openings) in [(CUTOUTS,self.cutouts.as_slice()),(HOLES,holes)]
+        {
+            for opening in openings
+            {
+                output.extend(dimensions::mechanical(document,prefix,opening.source,&opening.projected)?);
+            }
+        }
+        Ok(output)
+    }
+}
+
+/// @brief 개정의 원래 순서대로 절삭부와 제조 홀의 이름과 치수 출처를 찾는다.
+pub(super) fn sources(document: &Value) -> impl Iterator<Item=&Value>
+{
+    [&document["board"]["cutouts"],&document["pcb"]["holes"]].into_iter().filter_map(Value::as_array).flatten()
+}
+
+fn openings(source: &Value, projected: Vec<Value>) -> Result<Vec<Opening<'_>>>
+{
+    let records = source.as_array().map_or(&[][..],Vec::as_slice);
+    records.iter().zip(projected).map(|(source,projected)| {
+        let shape = &projected["shape"];
+        let boundary = match shape["kind"].as_str()
+        {
+            Some("circle") => vec![edges::arc(edges::point(&shape["center_mm"])?,edges::positive(&shape["diameter_mm"])?/2.0,0.0,360.0)],
+            Some("capsule") =>
+            {
+                let center = edges::point(&shape["center_mm"])?;
+                let length = edges::positive(&shape["finished_length_mm"])?;
+                let width = edges::positive(&shape["finished_width_mm"])?;
+                if length-width < 1e-5
+                {
+                    return Err(Error::Geometry("슬롯 전체 길이는 폭보다 최소 길이만큼 커야 합니다."));
+                }
+                let angle = edges::number(&shape["rotation_deg"])?;
+                let start = edges::polar(center,(length-width)/2.0,angle+180.0);
+                let end = edges::polar(center,(length-width)/2.0,angle);
+                let axis = (end[1]-start[1]).atan2(end[0]-start[0]).to_degrees();
+                edges::capsule(start,end,width/2.0,axis)
+            }
+            Some("polygon") => edges::polygon(&edges::points(&shape["outer_mm"])?),
+            _ => return Err(Error::Unsupported("지원하지 않는 기계 절삭 경계입니다.")),
+        };
+        Ok(Opening {source,projected,boundary})
+    }).collect()
+}

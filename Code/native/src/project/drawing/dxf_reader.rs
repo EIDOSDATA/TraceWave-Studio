@@ -149,9 +149,10 @@ fn hatch(input: &mut Cursor<'_>, loops: &[Value]) -> Result<usize>
     input.literal(71,"0")?;
     need(input.count(91)? == loops.len())?;
     let mut arcs = 0;
-    for (index,ring) in loops.iter().enumerate()
+    let expected = loops.iter().map(dxf::segments).collect::<Result<Vec<_>>>()?;
+    for (flag,ring) in dxf::hatch_flags(&expected).zip(loops)
     {
-        input.literal(92,if index == 0 {"1"} else {"16"})?;
+        need(input.count(92)? == usize::from(flag))?;
         let count = input.count(93)?;
         let mut geometry = Vec::new();
         for _ in 0..count

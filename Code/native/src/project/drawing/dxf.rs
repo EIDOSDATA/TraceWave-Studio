@@ -1,6 +1,7 @@
 //! @brief 기술 도면을 실제 mm 좌표와 원본 XDATA가 있는 UTF-8 DXF로 기록한다.
 
 use super::{Point, edges, rows};
+use super::edges::Edge as Segment;
 use crate::{Error, Result};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -226,9 +227,9 @@ impl Writer
         self.pair(70,1);
         self.pair(71,0);
         self.pair(91,loops.len());
-        for (index,edges) in loops.iter().enumerate()
+        for (flag,edges) in hatch_flags(loops).zip(loops)
         {
-            self.pair(92,if index == 0 {1} else {16});
+            self.pair(92,flag);
             self.pair(93,edges.len());
             for edge in edges
             {
@@ -335,13 +336,6 @@ impl Writer
     }
 }
 
-#[derive(Clone,Copy)]
-enum Segment
-{
-    Line {start:Point,end:Point},
-    Arc {center:Point,radius:f64,start:f64,sweep:f64},
-}
-
 pub(super) fn write_page(page: &Value) -> Result<Vec<u8>>
 {
     let view = super::svg::box_mm(&page["view_box_mm"])?;
@@ -358,7 +352,7 @@ pub(super) fn write_page(page: &Value) -> Result<Vec<u8>>
     Ok(writer.body.into_bytes())
 }
 
-fn segments(value: &Value) -> Result<Vec<Segment>>
+pub(super) fn segments(value: &Value) -> Result<Vec<Segment>>
 {
     let mut edges = Vec::new();
     for edge in rows(value)?
@@ -391,6 +385,26 @@ fn segments(value: &Value) -> Result<Vec<Segment>>
         return Err(Error::Geometry("DXF 폐곡선의 경계가 부족합니다."));
     }
     Ok(edges)
+}
+
+/// @brief 서로 분리된 재료의 외곽을 안쪽 해치 경계와 구분한다.
+pub(super) fn hatch_flags(loops: &[Vec<Segment>]) -> impl Iterator<Item=u8> + '_
+{
+    loops.iter().enumerate().map(|(index,ring)| {
+        let point = match ring[0]
+        {
+            Segment::Line {start,..} => start,
+            Segment::Arc {center,radius,start,..} => edges::polar(center,radius,start),
+        };
+        if loops.iter().enumerate().any(|(other,ring)| index != other && edges::inside(ring,point))
+        {
+            16
+        }
+        else
+        {
+            1
+        }
+    })
 }
 
 pub(super) fn alignment(item: &Value) -> Result<u8>
