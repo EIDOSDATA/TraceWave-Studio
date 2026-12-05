@@ -225,6 +225,7 @@ fn edit_parameter(before: &Value, kind: ParameterKind, payload: &Value, id: Uuid
         }
     }
     references::validate(before, &document, &changed)?;
+    super::constraints::validate(&document)?;
     let schema = "rfad.project/0.6";
     let migration = (before["schema_version"] != schema).then(||
         json!({"from": before["schema_version"], "to": schema, "original_revision": before["revision_id"]}));

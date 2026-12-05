@@ -15,10 +15,6 @@ pub(super) fn check(document: &Value, id: &str, previous: Option<&Value>, next: 
     pcb(document, id, next)?;
     let before_physical = physical_value(document, previous.unwrap_or(&Value::Null))?;
     let after_physical = physical_value(document, next.unwrap_or(&Value::Null))?;
-    if before_physical != after_physical
-    {
-        constrained(document, id)?;
-    }
     copper(document, id, previous, next, before_physical != after_physical)
 }
 
@@ -64,25 +60,6 @@ fn without_name(row: Option<&Value>) -> Option<Value>
         displayed.remove("name");
         Value::Object(displayed)
     })
-}
-
-fn constrained(document: &Value, id: &str) -> Result<()>
-{
-    let extensions = &document["extensions"];
-    let groups = rows(&extensions["rfad.sketch-constraints"]["groups"]);
-    if groups.iter().any(|group| group["datum"]["id"] == id
-        || rows(&group["selection_ids"]).iter().any(|selected| selected == id)
-        || ["constraints", "protected"].iter().flat_map(|key| rows(&group[*key])).any(|relation|
-            rows(&relation["refs"]).iter().any(|anchor| anchor["id"] == id)))
-    {
-        return Err(Error::Conflict("보존한 스케치 관계를 확인한 뒤 도체를 편집하십시오.").at_field("constraints"));
-    }
-    let dimensions = rows(&extensions["rfad.smart-dimensions"]["items"]);
-    if dimensions.iter().any(|item| item["mode"] == "driving" && rows(&item["anchors"]["ids"]).iter().any(|anchor| anchor == id))
-    {
-        return Err(Error::Conflict("구동 스마트 치수의 기준을 유지해야 합니다.").at_field("anchors"));
-    }
-    Ok(())
 }
 
 fn pcb(document: &Value, id: &str, next: Option<&Value>) -> Result<()>

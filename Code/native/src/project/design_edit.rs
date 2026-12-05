@@ -185,6 +185,7 @@ fn design_edit(before: &Value, kind: DesignKind, payload: &Value) -> Result<Desi
         DesignKind::Set(entity) => edit_entity(&mut document, payload, entity, true)?,
         DesignKind::Remove(entity) => edit_entity(&mut document, payload, entity, false)?,
     };
+    super::constraints::validate(&document)?;
     Ok(DesignEdit { document, changed_ids, inverse })
 }
 

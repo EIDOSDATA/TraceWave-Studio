@@ -22,6 +22,7 @@ use uuid::Uuid;
 mod cad_jobs;
 mod canvas_scene;
 mod canvas_public;
+mod constraints;
 mod editor_read;
 mod metadata_edit;
 mod parameter_edit;
