@@ -274,7 +274,7 @@ fn loop_points(document: &Value, raw: &Value) -> Result<Vec<[f64;2]>>
     rows(raw)?.iter().map(|value| point(document,value)).collect()
 }
 
-fn point(document: &Value, raw: &Value) -> Result<[f64;2]>
+pub(super) fn point(document: &Value, raw: &Value) -> Result<[f64;2]>
 {
     if rows(raw)?.len() < 2
     {
@@ -283,7 +283,7 @@ fn point(document: &Value, raw: &Value) -> Result<[f64;2]>
     Ok([quantity(document,&raw[0],"length","mm")?,quantity(document,&raw[1],"length","mm")?])
 }
 
-fn quantity(document: &Value, raw: &Value, dimension: &str, unit: &str) -> Result<f64>
+pub(super) fn quantity(document: &Value, raw: &Value, dimension: &str, unit: &str) -> Result<f64>
 {
     let value = raw["parameter_id"].as_str().map_or(raw,|id| &document["parameters"][id]["quantity"]);
     if value["dimension"] != dimension

@@ -73,6 +73,11 @@ fn public_card(card: &Card) -> Result<Value>
         "member":card.member,"sha256":card.sha256,"archive_sha256":card.archive_sha256,"revision":card.revision}))
 }
 
+pub(super) fn expected_card(format: &str) -> Result<Value>
+{
+    public_card(card(format)?)
+}
+
 /// @brief 제조사 카드와 해석한 기하 경계의 실제 소스 출처를 고정한다.
 pub(super) fn identity(format: &str) -> Result<Value>
 {

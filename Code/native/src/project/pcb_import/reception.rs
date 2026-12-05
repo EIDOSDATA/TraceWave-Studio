@@ -154,7 +154,7 @@ impl Project
         Ok(result)
     }
 
-    fn read_import_artifact(&self, item: &Artifact, limit: u64) -> Result<Vec<u8>>
+    pub(super) fn read_import_artifact(&self, item: &Artifact, limit: u64) -> Result<Vec<u8>>
     {
         crate::archive::validate_path(&item.uri)?;
         let path = self.root.join(&item.uri);

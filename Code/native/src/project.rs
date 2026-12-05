@@ -27,7 +27,8 @@ mod handoff_evidence;
 mod output_work;
 mod output_copy;
 mod pcb_import;
-pub(crate) use pcb_import::{PCB_IMPORT_CHUNK_BYTES, PCB_IMPORT_PROFILE, PCB_IMPORT_WORKSPACE_LIMIT, PcbTransfer, pcb_import_capabilities};
+pub(crate) use pcb_import::{PCB_IMPORT_CHUNK_BYTES, PCB_IMPORT_PROFILE, PCB_IMPORT_WORKSPACE_LIMIT, PcbTransfer,
+    archive_pcb_import_commands, pcb_import_capabilities};
 mod solver_jobs;
 mod solver_view;
 mod result_pages;
@@ -104,6 +105,7 @@ pub(crate) struct ReceiptRecord
 pub(crate) enum NativeCommand
 {
     PcbSelection,
+    PcbImport {upload_id: Uuid,review_hash: String,mapping: Value,acknowledged_losses: Value,reason: String},
     PhysicalSetup { reason: String },
     NetworkImport { record_id: Uuid, engine: Value },
     NetworkAssessment { record_id: Uuid, engine: Value },
@@ -730,6 +732,14 @@ impl Project
             history: history.status(),
         });
         let mut state = self.state.clone();
+        if let Some(NativeCommand::PcbImport {upload_id,..}) = &edit.native_command
+        {
+            let upload = state.pcb_imports.get_mut(upload_id).ok_or(Error::Integrity("적용 명령의 봉인 원문을 찾지 못했습니다."))?;
+            if upload.applied_revision.replace(id).is_some()
+            {
+                return Err(Error::Conflict("이 PCB 원문은 이미 설계에 반영했습니다."));
+            }
+        }
         state.head = id;
         state.revisions.insert(id, revision);
         state.receipts.insert(edit.request_key, ReceiptRecord {

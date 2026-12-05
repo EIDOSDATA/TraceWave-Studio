@@ -63,6 +63,17 @@ pub(super) fn input(value: &Value, dimension: Option<&str>) -> Candidate<Value>
     Ok(quantity)
 }
 
+/// @brief 물리 차원과 출처가 명시된 배치 수량의 실제 SI 값을 돌려준다.
+pub(in crate::project) fn finite_input_si(value: &Value, dimension: &str) -> crate::Result<f64>
+{
+    let quantity = input(value,Some(dimension)).map_err(|problem| match problem.code {
+        "E_UNIT" => crate::Error::Unit("배치 수량의 단위와 차원을 확인하십시오."),
+        "E_NUMERIC" => crate::Error::Numeric("유한한 배치 수량이 필요합니다."),
+        _ => crate::Error::Schema("값·단위·출처가 있는 배치 수량을 확인하십시오."),
+    })?;
+    quantity["value_si"].as_f64().ok_or(crate::Error::Schema("배치 수량을 명시하십시오."))
+}
+
 pub(super) fn display(value: &Value, dimension: Option<&str>) -> Candidate<String>
 {
     let (number, scale) = validate(value, dimension)?;

@@ -6,9 +6,11 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
 
+mod adoption;
 mod ipc;
 mod manufacturing;
 mod odb;
+mod patch;
 mod reception;
 mod vendor;
 use ipc::IPC_FORMAT;
@@ -55,6 +57,8 @@ pub(super) struct Upload
     files: Vec<UploadFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     parse_job_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) applied_revision: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     source_files: Vec<SourceFile>,
 }
@@ -107,7 +111,16 @@ pub(crate) fn pcb_import_capabilities() -> Value
     let parse_formats: Vec<_> = PARSE_FORMATS.iter().copied().chain(vendor::formats()).collect();
     json!({"profile":PCB_IMPORT_PROFILE,"formats":formats,"parse_formats":parse_formats,"runtime_configured":true,"max_files":MAX_FILES,
         "source_and_report_bytes":MAX_BYTES,"chunk_bytes":PCB_IMPORT_CHUNK_BYTES,"preview_required":true,
-        "atomic_apply":false,"manufacturing_verified":false,"physics_verified":false})
+        "atomic_apply":true,"apply_formats":vendor::formats().collect::<Vec<_>>(),"manufacturing_verified":false,"physics_verified":false})
+}
+
+/// @brief 보존 ZIP에 원래 PCB의 레코드 교체와 정확한 역방향 명령을 고정한다.
+pub(crate) fn archive_pcb_import_commands(before: &Value, after: &Value, reason: &str) -> Result<(Value,Value)>
+{
+    let forward = patch::build(before,after,"import.apply",reason)?;
+    let inverse = patch::build(after,before,"history.restore",reason)?;
+    Ok((json!({"type":"pcb.features.replace","payload":forward.payload}),
+        json!({"type":"pcb.features.replace","payload":inverse.payload})))
 }
 
 impl Project
@@ -127,7 +140,7 @@ impl Project
                 name.clone()
             };
             Ok(json!({"upload_id":id,"format":upload.format,"status":upload.status,"parse_job_id":upload.parse_job_id,
-                "applied_revision":null,"created_at":upload.created_at,"label":label}))
+                "applied_revision":upload.applied_revision,"created_at":upload.created_at,"label":label}))
         }).collect::<Result<_>>()?;
         let vendors: Vec<_> = VENDORS.iter().map(|(format,label,description,source_url)| {
             json!({"format":format,"label":label,"description":description,"source_url":source_url})
@@ -161,7 +174,7 @@ impl Project
         let error = job.and_then(|job| job.events.iter().rev().find_map(|event| event.get("error")));
         let mut result = json!({"profile":PCB_IMPORT_PROFILE,"upload_id":id,"format":upload.format,"status":upload.status,
             "files":files,"parse_job_id":upload.parse_job_id,"parse_state":job.map(Job::state),
-            "result":completed,"applied_revision":null,"error":error});
+            "result":completed,"applied_revision":upload.applied_revision,"error":error});
         if let (Some(job),Some(completed)) = (completed_job,completed)
         {
             let report = self.read_pcb_import_report(id,upload,job,completed)?;
@@ -179,6 +192,19 @@ impl Project
     pub(crate) fn pcb_import_receipt(&self, key: Uuid, now: i64) -> Result<Value>
     {
         let receipt = self.state.pcb_import_receipts.get(&key);
+        if let Some(record) = self.state.receipts.get(&key)
+            && matches!(record.native_command,Some(NativeCommand::PcbImport {..}))
+        {
+            let (status,response) = if record.public.as_ref().is_some_and(|public| public.expires_at > now)
+            {
+                ("found",Some(adoption::apply_response(record)?))
+            }
+            else
+            {
+                ("expired",None)
+            };
+            return Ok(json!({"authoritative":true,"status":status,"response":response,"may_resubmit":false}));
+        }
         if let Some(job) = self.state.jobs.get(&key)
         {
             if matches!(job.operation,Operation::PcbImportParse {..})
@@ -234,7 +260,7 @@ impl Project
                 }
                 let id = Uuid::new_v4();
                 state.pcb_imports.insert(id,Upload {format,status:TransferState::Uploading,created_at:now,files,
-                    parse_job_id:None,source_files:Vec::new()});
+                    parse_job_id:None,applied_revision:None,source_files:Vec::new()});
                 json!({"upload_id":id,"status":"uploading","chunk_bytes":PCB_IMPORT_CHUNK_BYTES})
             }
             PcbTransfer::Chunk {upload:id,path,offset,content} =>

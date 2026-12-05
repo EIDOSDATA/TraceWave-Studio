@@ -10,8 +10,10 @@ pub(super) const PARSE: &str = "pcb.import.parse";
 const CONTEXT: &str = "pcb.import.context";
 const GET: &str = "pcb.import.get";
 const RECEIPT: &str = "pcb.import.receipt";
-pub(super) const MUTATIONS: &[&str] = &[BEGIN,CHUNK,ABANDON,PARSE];
-pub(super) const READS: &[&str] = &[CONTEXT,GET,RECEIPT];
+const PREVIEW: &str = "pcb.import.preview";
+const APPLY: &str = "pcb.import.apply";
+pub(super) const MUTATIONS: &[&str] = &[BEGIN,CHUNK,ABANDON,PARSE,APPLY];
+pub(super) const READS: &[&str] = &[CONTEXT,GET,RECEIPT,PREVIEW];
 
 impl Session
 {
@@ -36,6 +38,10 @@ impl Session
             {
                 let upload = identity(&input["upload_id"])?;
                 return self.project_mut().admit_pcb_import_parse(epoch,key,digest,upload,now);
+            }
+            if method == APPLY
+            {
+                return self.project_mut().pcb_import_apply(epoch,key,digest,input,now);
             }
             let transfer = match method
             {
@@ -72,6 +78,7 @@ impl Session
         {
             CONTEXT if empty(input) => self.project().pcb_import_context(),
             GET if fields(input,&["upload_id"]) => self.project().pcb_import_get(identity(&input["upload_id"])?),
+            PREVIEW => self.project().pcb_import_preview(input),
             RECEIPT if fields(input,&["request_key","request_key_epoch"]) =>
             {
                 let epoch = identity(&input["request_key_epoch"])?;

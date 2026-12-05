@@ -403,6 +403,11 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
         {
             command["source_artifact_copies"] = copies.clone();
         }
+        if let Some(NativeCommand::PcbImport {upload_id,review_hash,mapping,acknowledged_losses,reason}) = &record.native_command
+        {
+            command["pcb_import"] = json!({"upload_id":upload_id,"review_hash":review_hash,"mapping":mapping,
+                "acknowledged_losses":acknowledged_losses,"reason":reason});
+        }
         if let Some(action) = history_action
         {
             command["history_action"] = action;
@@ -433,6 +438,13 @@ fn edit_parent(parents: &BTreeMap<Uuid, Vec<Uuid>>, id: Uuid) -> Result<Uuid>
 fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, record: &ReceiptRecord)
     -> Result<(Value, Value)>
 {
+    if let Some(NativeCommand::PcbImport {reason,..}) = &record.native_command
+    {
+        let new = record.receipt.new_revision;
+        let before = project.read_revision(edit_parent(parents,new)?)?;
+        let after = project.read_revision(new)?;
+        return crate::project::archive_pcb_import_commands(&before,&after,reason);
+    }
     if matches!(record.native_command,Some(NativeCommand::DrawingAnnotations))
     {
         let new = record.receipt.new_revision;
