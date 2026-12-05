@@ -6,6 +6,7 @@ use roxmltree::{Document,Node,ParsingOptions};
 
 mod contacts;
 mod placements;
+mod regions;
 
 pub(super) const IPC_FORMAT: &str = "ipc2581_revc";
 
@@ -22,7 +23,9 @@ pub(super) fn identity() -> Result<Value>
 {
     let source = json!({"reader":sha256(include_bytes!("ipc.rs")),
         "trace":sha256(include_bytes!("manufacturing.rs")),"contacts":sha256(include_bytes!("ipc/contacts.rs")),
-        "placements":sha256(include_bytes!("ipc/placements.rs")),"xml_engine":"roxmltree-0.21.2"});
+        "placements":sha256(include_bytes!("ipc/placements.rs")),"regions":sha256(include_bytes!("ipc/regions.rs")),
+        "region_union":sha256(include_bytes!("manufacturing/regions.rs")),
+        "polygon_validator":"geo-0.34.0","polygon_overlay":"i_overlay-9.2.1-i64","xml_engine":"roxmltree-0.21.2"});
     Ok(json!({"profile_id":"rfad.native-ipc2581c-parser/0.1","engine":"rust","entry_sha256":source["reader"],
         "source_sha256":canonical_hash(&source)?}))
 }
@@ -86,6 +89,14 @@ fn read(raw: &[u8]) -> Result<Value>
     }
     let editable = if let [step] = steps.as_slice() { editable_profile(*step,scale)? } else { None };
     let traces = if editable.is_some() { editable_traces(steps[0],&layers,scale)? } else { Vec::new() };
+    let filled = if editable.is_some()
+    {
+        regions::read(steps[0],&layers,scale)
+    }
+    else
+    {
+        Default::default()
+    };
     let (parts,placements) = if editable.is_some()
     {
         let collected = contacts::read(root,steps[0],&layers,&stackups,scale);
@@ -113,6 +124,15 @@ fn read(raw: &[u8]) -> Result<Value>
         message.push_str(&format!(" 선택 가능한 원형 및 사각 패드 {}개, 원형 홀 {}개, 적층 {}개, 실장 위치 {}개.",
             parts.pads.len(),parts.holes.len(),parts.stack.len(),placements.len()));
     }
+    if !filled.areas.is_empty() || filled.exclusion_count != 0
+    {
+        message.push_str(&format!(" 적용 가능한 채움 동박 {}개, 제외 {}건.",filled.areas.len(),filled.exclusion_count));
+        for reason in &filled.reasons
+        {
+            message.push(' ');
+            message.push_str(reason);
+        }
+    }
     let sections: BTreeSet<_> = root.children().filter(|item| item.is_element() && item.tag_name().namespace() == Some(NAMESPACE))
         .map(|item| item.tag_name().name()).collect();
     let layer_rows: Vec<_> = layers.iter().map(|node| fields(*node,&["name","layerFunction","side","polarity"])).collect();
@@ -128,8 +148,9 @@ fn read(raw: &[u8]) -> Result<Value>
     let writer = one(root,"HistoryRecord")?.and_then(|item| item.attribute("software"));
     Ok(json!({"schema":"rfad.ipc2581-read/0.1","version":"C","units":units,"source_sha256":sha256(raw),
         "writer":writer,"sections":sections,"samples_per_step_limit":SAMPLE_LIMIT,"layers":layer_rows,"stackups":stack_rows,
-        "steps":step_rows,"editable_profile":editable,"editable_traces":traces,"editable_regions":[],"region_exclusions":[],
-        "region_exclusion_count":0,"editable_components":placements,"editable_pads":parts.pads,
+        "steps":step_rows,"editable_profile":editable,"editable_traces":traces,
+        "editable_regions":filled.areas,"region_exclusions":filled.exclusions,"region_exclusion_count":filled.exclusion_count,
+        "editable_components":placements,"editable_pads":parts.pads,
         "editable_holes":parts.holes,"editable_stack":parts.stack,
         "losses":[{"code":code,"message":message,"raw_preserved":true}]}))
 }

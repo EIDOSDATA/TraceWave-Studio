@@ -260,6 +260,7 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
     let mut contact_count = 0;
     let mut stack_count = 0;
     let mut component_count = 0;
+    let mut region_count = 0;
     for record in records
     {
         let data = &record["data"];
@@ -301,10 +302,20 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
                 }
                 contact_count += 1;
             }
-            for row in layers.rows[earlier_layers..].iter_mut().chain(&mut nets.rows[earlier_nets..])
+            let contact_layers = layers.rows.len();
+            let contact_nets = nets.rows.len();
+            let mut region_layers = BTreeSet::new();
+            let mut region_nets = BTreeSet::new();
+            for region in rows(&data["editable_regions"])
             {
-                row["contacts_only"] = json!(true);
+                let layer = manufacturing_layer(&mut layers,&region["layer"])?;
+                let net = manufacturing_net(&mut nets,&region["net"])?;
+                region_layers.insert(layer);
+                region_nets.insert(net);
+                region_count += 1;
             }
+            layers.source_scopes(earlier_layers,contact_layers,&region_layers);
+            nets.source_scopes(earlier_nets,contact_nets,&region_nets);
             stack_count += rows(&data["editable_stack"]).count();
             component_count += rows(&data["editable_components"]).count();
             continue;
@@ -366,19 +377,22 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
         Ok(json!({"id":canonical_hash(row)?,"message":message,"original":row}))
     }).collect::<Result<Vec<_>>>()?;
     Ok(json!({"layers":layers.rows,"nets":nets.rows,"losses":losses,"manufacturing_profile_available":ipc_profile,
-        "ipc_profile_available":ipc_profile,"region_count":0,"contact_count":contact_count,"stack_count":stack_count,"component_count":component_count}))
+        "ipc_profile_available":ipc_profile,"region_count":region_count,"contact_count":contact_count,"stack_count":stack_count,
+        "component_count":component_count}))
 }
 
-fn manufacturing_layer(layers: &mut Choices, value: &Value) -> Result<()>
+fn manufacturing_layer<'a>(layers: &mut Choices, value: &'a Value) -> Result<&'a str>
 {
     let name = value.as_str().ok_or(Error::Integrity("제조 원문의 도체층 이름이 필요합니다."))?;
-    layers.add(name,json!({"source":name,"label":name,"role":"conductor","side":null}))
+    layers.add(name,json!({"source":name,"label":name,"role":"conductor","side":null}))?;
+    Ok(name)
 }
 
-fn manufacturing_net(nets: &mut Choices, value: &Value) -> Result<()>
+fn manufacturing_net<'a>(nets: &mut Choices, value: &'a Value) -> Result<&'a str>
 {
     let name = value.as_str().ok_or(Error::Integrity("제조 원문의 넷 값이 필요합니다."))?;
-    add_net(nets,name,(!name.is_empty()).then_some(name))
+    add_net(nets,name,(!name.is_empty()).then_some(name))?;
+    Ok(name)
 }
 
 /// @brief Gerber 속성에 실제 기록된 제조 역할과 객체별 연결 후보만 제공한다.
@@ -479,6 +493,22 @@ impl Choices
             self.rows.push(item);
         }
         Ok(())
+    }
+
+    /// @brief 동박 중심선에 없는 항목을 실제 접촉과 채움에서 쓰인 범위로 표시한다.
+    fn source_scopes(&mut self, earlier: usize, contacts: usize, regions: &BTreeSet<&str>)
+    {
+        for (offset,row) in self.rows[earlier..].iter_mut().enumerate()
+        {
+            if row["source"].as_str().is_some_and(|name| regions.contains(name))
+            {
+                row["regions_only"] = json!(true);
+            }
+            if earlier+offset < contacts
+            {
+                row["contacts_only"] = json!(true);
+            }
+        }
     }
 }
 

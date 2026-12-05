@@ -7,7 +7,9 @@ publish = false
 
 [dependencies]
 base64 = "0.23"
+geo = { version = "=0.34.0", default-features = false }
 hdf5-pure = { version = "0.47", default-features = false, features = ["std"] }
+i_overlay = { version = "=9.2.1", default-features = false }
 lopdf = { version = "=0.48.0", default-features = false }
 num-rational = "0.4"
 num-traits = "0.2"
