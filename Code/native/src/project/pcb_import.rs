@@ -7,6 +7,7 @@ use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
 
 mod adoption;
+pub(super) use adoption::scene::show as candidate_scene;
 mod desktop;
 mod ipc;
 mod manufacturing;

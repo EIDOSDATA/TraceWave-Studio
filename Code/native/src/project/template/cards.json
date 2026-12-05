@@ -1,0 +1,1229 @@
+[
+  {
+    "schema": "rfad.template-card/0.1",
+    "template_id": "builtin.explicit_arc",
+    "version": "0.1",
+    "name": "명시 치수 원호",
+    "family": "FAM-01",
+    "description": "기존 보드와 적층에 사용자가 입력한 치수의 기하만 생성합니다.",
+    "generator_version": "rfad.explicit-geometry/0.1",
+    "mode": "explicit_geometry",
+    "board_kinds": [
+      "rectangle",
+      "circle"
+    ],
+    "input_fields": [
+      {
+        "key": "center_x",
+        "label": "원호 중심 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "center_y",
+        "label": "원호 중심 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "radius",
+        "label": "중심선 반지름",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "start_angle",
+        "label": "시작각",
+        "dimension": "angle",
+        "display_unit": "deg",
+        "required": true
+      },
+      {
+        "key": "sweep_angle",
+        "label": "부호 있는 전개각",
+        "dimension": "angle",
+        "display_unit": "deg",
+        "required": true
+      },
+      {
+        "key": "width",
+        "label": "원호 선폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "feed_start_x",
+        "label": "급전 선 시작 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "feed_start_y",
+        "label": "급전 선 시작 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "feed_width",
+        "label": "급전 선폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      }
+    ],
+    "support": {
+      "geometry_generator": true,
+      "seed_synthesizer": false,
+      "simulated": false,
+      "converged": false,
+      "measured": false,
+      "manufacturing_verified": false
+    },
+    "source": {
+      "source_id": "tracewave:builtin.explicit_arc/0.1",
+      "kind": "implementation_recipe",
+      "references": [
+        "RFAD-D0-3.4/FN-006",
+        "RFAD-D0-3.4/FN-007",
+        "RFAD-D0-3.4/22"
+      ],
+      "scope": "사용자가 입력한 기하만 생성하며 업체 원문 재현 또는 RF 검증 카드가 아님"
+    },
+    "assumptions": [
+      "주파수에서 치수나 물성을 자동 추정하지 않음",
+      "제작, 측정, 정합 및 전력/손실 정확도는 미검증",
+      "명시 포트가 없으면 geometry-only 후보이며 50 ohm을 자동 입력하지 않음"
+    ],
+    "limitations": [
+      "RF 성능 합성/검증 및 전층 제조 DRC 미지원",
+      "물성과 포트 미정값은 저장하고 후속 해석에서 검사"
+    ],
+    "content_hash": "7cbc4a329aafd7d3b7fcc75282580faf80272dd37b4d80a35be0f7c8a9bd01a2"
+  },
+  {
+    "schema": "rfad.template-card/0.1",
+    "template_id": "builtin.explicit_planar_ifa",
+    "version": "0.1",
+    "name": "명시 치수 평면 IFA",
+    "family": "FAM-02",
+    "description": "기존 보드와 적층에 사용자가 입력한 치수의 기하만 생성합니다.",
+    "generator_version": "rfad.explicit-geometry/0.1",
+    "mode": "explicit_geometry",
+    "board_kinds": [
+      "rectangle"
+    ],
+    "input_fields": [
+      {
+        "key": "ground_left",
+        "label": "접지 왼쪽 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "ground_bottom",
+        "label": "접지 아래쪽 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "ground_width",
+        "label": "접지 폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "ground_height",
+        "label": "접지 높이",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "radiator_start_x",
+        "label": "방사 가지 시작 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "radiator_y",
+        "label": "방사 가지 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "radiator_length",
+        "label": "방사 가지 길이",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "trace_width",
+        "label": "가지 선폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "short_x",
+        "label": "단락 가지 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "short_start_y",
+        "label": "단락 가지 시작 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "feed_x",
+        "label": "급전 가지 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "feed_start_y",
+        "label": "급전 패드 중심 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "pad_width",
+        "label": "급전 패드 폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "pad_height",
+        "label": "급전 패드 높이",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      }
+    ],
+    "support": {
+      "geometry_generator": true,
+      "seed_synthesizer": false,
+      "simulated": false,
+      "converged": false,
+      "measured": false,
+      "manufacturing_verified": false
+    },
+    "source": {
+      "source_id": "tracewave:builtin.explicit_planar_ifa/0.1",
+      "kind": "implementation_recipe",
+      "references": [
+        "RFAD-D0-3.4/FN-006",
+        "RFAD-D0-3.4/FN-007",
+        "RFAD-D0-3.4/22"
+      ],
+      "scope": "사용자가 입력한 기하만 생성하며 업체 원문 재현 또는 RF 검증 카드가 아님"
+    },
+    "assumptions": [
+      "주파수에서 치수나 물성을 자동 추정하지 않음",
+      "제작, 측정, 정합 및 전력/손실 정확도는 미검증",
+      "명시 포트가 없으면 geometry-only 후보이며 50 ohm을 자동 입력하지 않음"
+    ],
+    "limitations": [
+      "RF 성능 합성/검증 및 전층 제조 DRC 미지원",
+      "물성과 포트 미정값은 저장하고 후속 해석에서 검사"
+    ],
+    "content_hash": "e1b9ec1c63e0ee0b9dcfe80615f61569838871353bf4fc610d98259ac80af5d1"
+  },
+  {
+    "schema": "rfad.template-card/0.2",
+    "template_id": "literature.g031_pca20006_arc",
+    "version": "0.1",
+    "name": "G031 / PCA20006 원호와 stub (부분 기하)",
+    "family": "FAM-01",
+    "description": "PCB400059 rev 1.0.0의 원호/stub 치수입니다. 기존 보드 위에 배치하며 전체 보드 재현은 아닙니다.",
+    "generator_version": "rfad.literature-geometry/0.1",
+    "mode": "explicit_geometry",
+    "board_kinds": [
+      "rectangle",
+      "circle"
+    ],
+    "input_fields": [
+      {
+        "key": "offset_x",
+        "label": "배치 이동 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "offset_y",
+        "label": "배치 이동 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "center_x",
+        "label": "원문 원호 중심 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "center_y",
+        "label": "원문 원호 중심 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "radius",
+        "label": "중심선 반지름",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "start_angle",
+        "label": "시작각",
+        "dimension": "angle",
+        "display_unit": "deg",
+        "required": true
+      },
+      {
+        "key": "sweep_angle",
+        "label": "CCW 전개각",
+        "dimension": "angle",
+        "display_unit": "deg",
+        "required": true
+      },
+      {
+        "key": "width",
+        "label": "원호 선폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "feed_start_x",
+        "label": "stub 시작 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "feed_start_y",
+        "label": "stub 시작 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "feed_end_x",
+        "label": "stub 끝 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "feed_end_y",
+        "label": "stub 끝 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "feed_width",
+        "label": "stub 선폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      }
+    ],
+    "reference_inputs": {
+      "center_x": {
+        "display_value": "0",
+        "quantity": {
+          "value_si": 0.0,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "NORDIC_PCA20006_CAD/1.0.0/GTL:8,705-708,712-713"
+          ]
+        }
+      },
+      "center_y": {
+        "display_value": "0",
+        "quantity": {
+          "value_si": 0.0,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "NORDIC_PCA20006_CAD/1.0.0/GTL:8,705-708,712-713"
+          ]
+        }
+      },
+      "radius": {
+        "display_value": "9.119930042275543",
+        "quantity": {
+          "value_si": 0.009119930042275542,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "NORDIC_PCA20006_CAD/1.0.0/GTL:8,705-708,712-713"
+          ]
+        }
+      },
+      "start_angle": {
+        "display_value": "106.87043102934852",
+        "quantity": {
+          "value_si": 1.8652408944876444,
+          "dimension": "angle",
+          "display_unit": "deg",
+          "status": "source_default",
+          "source_refs": [
+            "NORDIC_PCA20006_CAD/1.0.0/GTL:8,705-708,712-713"
+          ]
+        }
+      },
+      "sweep_angle": {
+        "display_value": "112.5346339864897",
+        "quantity": {
+          "value_si": 1.964099885590957,
+          "dimension": "angle",
+          "display_unit": "deg",
+          "status": "source_default",
+          "source_refs": [
+            "NORDIC_PCA20006_CAD/1.0.0/GTL:8,705-708,712-713"
+          ]
+        }
+      },
+      "width": {
+        "display_value": "1.27",
+        "quantity": {
+          "value_si": 0.00127,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "NORDIC_PCA20006_CAD/1.0.0/GTL:8,705-708,712-713"
+          ]
+        }
+      },
+      "feed_start_x": {
+        "display_value": "-6.96976",
+        "quantity": {
+          "value_si": -0.006969760000000001,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "NORDIC_PCA20006_CAD/1.0.0/GTL:8,705-708,712-713"
+          ]
+        }
+      },
+      "feed_start_y": {
+        "display_value": "-5.842",
+        "quantity": {
+          "value_si": -0.005842000000000001,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "NORDIC_PCA20006_CAD/1.0.0/GTL:8,705-708,712-713"
+          ]
+        }
+      },
+      "feed_end_x": {
+        "display_value": "-5.0546",
+        "quantity": {
+          "value_si": -0.005054600000000001,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "NORDIC_PCA20006_CAD/1.0.0/GTL:8,705-708,712-713"
+          ]
+        }
+      },
+      "feed_end_y": {
+        "display_value": "-5.842",
+        "quantity": {
+          "value_si": -0.005842000000000001,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "NORDIC_PCA20006_CAD/1.0.0/GTL:8,705-708,712-713"
+          ]
+        }
+      },
+      "feed_width": {
+        "display_value": "1.27",
+        "quantity": {
+          "value_si": 0.00127,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "NORDIC_PCA20006_CAD/1.0.0/GTL:8,705-708,712-713"
+          ]
+        }
+      }
+    },
+    "evidence": {
+      "geometry_id": "G031",
+      "hardware_revision": "1.0.0",
+      "pcb": "400059",
+      "archive_path": "00_REF/PCB RF ANT/01_RF_Antenna_Vendor_Guides_CAD/Reference_CAD/NORDIC_PCA20006_CAD__nRF51822_Bluetooth_Smart_Beacon_Kit_PCA20006_PCB400059_hardware_files.zip",
+      "archive_sha256": "de2dbf4b9c8c660efe9c92d716ec161728dde018a801b5ccb1bfdd0d88a55a8a",
+      "inner_member": "nRF51822 Bluetooth Smart Beacon Kit - Hardware files 1_0_0.zip",
+      "inner_sha256": "de83d749b10f9f77fc493df293c544782d3ad4624bdfe98fac328da6fdf889db",
+      "coordinate_format": "FSLAX24Y24; MOIN; G75",
+      "coordinate_step_mm": 0.00254,
+      "members": [
+        {
+          "role": "top_copper",
+          "path": "nRF51822 Bluetooth Smart Beacon Kit - Hardware files 1_0_0/PCA20006-nRF51822 Beacon Reference Board 1_0_0/Production files/GERBER/400059.GTL",
+          "sha256": "1225766196a9608ba1d97deaa6b9dbde399878344e190951474a2e41ce01d292",
+          "spans": [
+            {
+              "start": 1,
+              "lines": [
+                "%FSLAX24Y24*%",
+                "%MOIN*%",
+                "G70*",
+                "G01*",
+                "G75*"
+              ]
+            },
+            {
+              "start": 8,
+              "lines": [
+                "%ADD10C,0.0500*%"
+              ]
+            },
+            {
+              "start": 705,
+              "lines": [
+                "D10*",
+                "X-1042Y3436D02*",
+                "G03*",
+                "X-2774Y-2279I1042J-3436D01*",
+                "G01*",
+                "X-1274Y-2306D02*",
+                "X-1174Y-2206D01*",
+                "X-2744Y-2300D02*",
+                "X-1990D01*"
+              ]
+            }
+          ],
+          "pdf_pages": []
+        },
+        {
+          "role": "outline_reference",
+          "path": "nRF51822 Bluetooth Smart Beacon Kit - Hardware files 1_0_0/PCA20006-nRF51822 Beacon Reference Board 1_0_0/Production files/GERBER/400059.GM1",
+          "sha256": "ef4045a313aed01197fa205b1a100f91263c42b18d34b065b519155fddfa468b",
+          "spans": [
+            {
+              "start": 129,
+              "lines": [
+                "X995Y3809D02*",
+                "G03*",
+                "X-2280Y-3210I-995J-3809D01*"
+              ]
+            },
+            {
+              "start": 141,
+              "lines": [
+                "X6120D02*",
+                "Y1340D01*",
+                "X3700D02*",
+                "X6120D01*",
+                "X3699Y-1350D02*",
+                "X6120D01*"
+              ]
+            }
+          ],
+          "pdf_pages": []
+        },
+        {
+          "role": "schematic_layout",
+          "path": "nRF51822 Bluetooth Smart Beacon Kit - Hardware files 1_0_0/PCA20006-nRF51822 Beacon Reference Board 1_0_0/Schematic_Layout pdf files/PCA20006_Schematic_And_PCB.pdf",
+          "sha256": "e328c2c6d9192b326db2289ae6d473780f08fd696e7eb268521bcfa1ab2fb8c9",
+          "spans": [],
+          "pdf_pages": [
+            1,
+            2,
+            3
+          ]
+        }
+      ],
+      "scope": "partial_arc_and_stub",
+      "whole_board_reproduced": false,
+      "derivation": "시작점-중심 반지름, atan2 시작각과 끝점 방향의 CCW sweep; stub의 modal Y 유지",
+      "endpoint_radius_difference_mm": 0.0010410245716869395,
+      "omitted": [
+        "탭/커넥터를 포함한 전체 보드 외곽",
+        "전체 구리/접지/net/비아/패드 및 전층 keepout",
+        "L1/C4/BAL-NRF02D3 정합 회로와 부품 실장",
+        "배터리/외함/급전 기준면/측정 환경"
+      ],
+      "unknown": [
+        "보드 등급/Dk/Df/두께와 동박/마스크 적층",
+        "실제 제작/납품 물성과 측정 조건"
+      ],
+      "source_reported": [
+        "회로도 p.1: L1=2.2 nH series, C4=1.2 pF shunt; 이 개정 전용이며 생성하지 않음",
+        "PDF p.2/3의 top/bottom 그림과 원호/stub 방향을 대조; RF 성능 검증 없음"
+      ]
+    },
+    "support": {
+      "geometry_generator": true,
+      "seed_synthesizer": false,
+      "simulated": false,
+      "converged": false,
+      "measured": false,
+      "manufacturing_verified": false
+    },
+    "source": {
+      "source_id": "NORDIC_PCA20006_CAD",
+      "kind": "cad_reference",
+      "references": [
+        "PCA20006 / PCB400059 rev 1.0.0 / G031",
+        "https://devzone.nordicsemi.com/f/nordic-q-a/47638/altium-reference-design-for-nrf51822-beacon-kit/188689",
+        "GTL D10: lines 8,705-708,712-713; GM1:129-158; embedded PDF:p.1-3"
+      ],
+      "scope": "원문 치수의 원호/stub 부분 기하; 원문 성능이나 전체 PCB 재현 주장이 아님"
+    },
+    "assumptions": [
+      "사용자가 기존 보드/도체층과 배치 이동 X/Y를 지정; 보드/적층은 생성하거나 변경하지 않음",
+      "Gerber에는 net 이름이 없어 원호/stub용 새 편집 net만 생성; 원본 전체 netlist 복원 아님",
+      "시작 반지름 사용. 원문 끝점 반지름과 약 0.001041 mm 차이를 유지하고 양자화 오차를 명시",
+      "stub은 원호 끝과 폭으로 겹치며 중심선 끝점을 일치시키지 않음"
+    ],
+    "limitations": [
+      "부분 기하 생성 / 초기 추정 미수행 / 해석 미수행 / 수렴 미확립 / 실측 미검증",
+      "약 19.999016 mm body reference는 탭/커넥터를 포함한 전체 외곽이 아님",
+      "인접 구리의 반지름으로 전역 접지/최소 간격을 추정하지 않음",
+      "포트, 정합 회로, 물성, 제작/측정 조건을 자동 입력하지 않음"
+    ],
+    "content_hash": "365008ec3036424ed74c3f49e4fd9059b41db6baeb6ffe072d359b49bb9f662f"
+  },
+  {
+    "schema": "rfad.template-card/0.3",
+    "template_id": "literature.g001_nwp008_monopole",
+    "version": "0.1",
+    "name": "G001 / nWP008 모노폴 초기 형상",
+    "description": "기존 보드에 원문 기준의 도체만 생성합니다. 적층/접지/급전과 실제 RF 성능은 별도 검토합니다.",
+    "family": "FAM-01",
+    "generator_version": "rfad.printed-reference/0.1",
+    "mode": "explicit_geometry",
+    "modes": [
+      "explicit_geometry",
+      "initial_estimate"
+    ],
+    "seed_recipes": [
+      {
+        "id": "ideal_quarter_wave",
+        "label": "이상적 자유공간 1/4 파장 기준",
+        "equation": "EQ-003/EQ-004",
+        "formula": "L=c0/(4*f)",
+        "frequency_scope": "f > 0; 이상적 모델의 산술 범위이며 PCB RF 지원 대역이 아님",
+        "conditions": [
+          "자유공간의 이상적 얇은 모노폴과 이상적 접지를 가정",
+          "유한 PCB/유전체/급전/외함 효과를 계산하지 않음"
+        ],
+        "kappa": 1.0,
+        "extension": 0.0
+      },
+      {
+        "id": "nwp008_base",
+        "label": "nWP008 2.45 GHz 이론 시작 길이",
+        "equation": "EQ-004/NORDIC_NWP008/section-3",
+        "formula": "L=0.75*c0/(4*f)*(1+extension)",
+        "frequency_scope": "f = 2.45 GHz에만 원문 보정 허용",
+        "conditions": [
+          "원문: 1.6 mm FR4, 전형 epsilon_r=4.4, 폭 1.5 mm",
+          "충분한 접지와 FR4에 균일하게 둘러싸인 trace 가정",
+          "현재 PCB/실제 물성과 접지 조건은 이 가정으로 확인된 것이 아님; 조립 상태에서 재튜닝 필요"
+        ],
+        "kappa": 0.75,
+        "extension": 0.0
+      },
+      {
+        "id": "nwp008_trim20",
+        "label": "nWP008 충분한 접지 / 조정 여유 20%",
+        "equation": "EQ-004/NORDIC_NWP008/section-3",
+        "formula": "L=0.75*c0/(4*f)*(1+extension)",
+        "frequency_scope": "f = 2.45 GHz에만 원문 보정 허용",
+        "conditions": [
+          "원문: 1.6 mm FR4, 전형 epsilon_r=4.4, 폭 1.5 mm",
+          "이상적 크기에 가까운 접지와 균일 FR4; prototype 절단 조정용",
+          "현재 PCB/실제 물성과 접지 조건은 이 가정으로 확인된 것이 아님; 조립 상태에서 재튜닝 필요"
+        ],
+        "kappa": 0.75,
+        "extension": 0.2
+      },
+      {
+        "id": "nwp008_trim30",
+        "label": "nWP008 작은 접지 / 가장자리 / 조정 여유 30%",
+        "equation": "EQ-004/NORDIC_NWP008/section-3",
+        "formula": "L=0.75*c0/(4*f)*(1+extension)",
+        "frequency_scope": "f = 2.45 GHz에만 원문 보정 허용",
+        "conditions": [
+          "원문: 1.6 mm FR4, 전형 epsilon_r=4.4, 폭 1.5 mm",
+          "작은 접지 또는 PCB 가장자리 trace; prototype 절단 조정용",
+          "현재 PCB/실제 물성과 접지 조건은 이 가정으로 확인된 것이 아님; 조립 상태에서 재튜닝 필요"
+        ],
+        "kappa": 0.75,
+        "extension": 0.3
+      }
+    ],
+    "board_kinds": [
+      "rectangle",
+      "circle"
+    ],
+    "input_fields": [
+      {
+        "key": "offset_x",
+        "label": "배치 기준 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "offset_y",
+        "label": "배치 기준 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "length",
+        "label": "도체 전체 길이",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "width",
+        "label": "선폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      }
+    ],
+    "reference_inputs": {
+      "length": {
+        "display_value": "23",
+        "quantity": {
+          "value_si": 0.023,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "estimated",
+          "source_refs": [
+            "NORDIC_NWP008/p.1/section-3"
+          ]
+        }
+      },
+      "width": {
+        "display_value": "1.5",
+        "quantity": {
+          "value_si": 0.0015,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "NORDIC_NWP008/p.1/section-3"
+          ]
+        }
+      }
+    },
+    "evidence": {
+      "geometry_id": "G001",
+      "path": "00_REF/PCB RF ANT/01_RF_Antenna_Vendor_Guides_CAD/Printed_antenna_geometry/NORDIC_NWP008__nWP008_4_printed_monopole_antenna_for_2.45_GHz.pdf",
+      "sha256": "3d096d85e2a57ce999a8f6c489f6b156b66cc03d5f25512ebb59b3465da7ccb5",
+      "pdf_pages": [
+        1,
+        2,
+        3
+      ],
+      "locator": "January 2005 / sections 2-4 and Figure 1",
+      "scope": "source_initial_monopole_trace",
+      "whole_board_reproduced": false,
+      "omitted": [
+        "원본 전체 보드/접지/적층과 도체 아래 전층 keepout",
+        "급전 전송선/정합 회로/포트/실장/외함"
+      ],
+      "unknown": [
+        "실제 납품 Dk/Df/동박/마스크와 제작/측정 조건",
+        "선택 보드의 실제 접지와 주변 환경에 대한 RF 적합성"
+      ],
+      "source_reported": [
+        "23 mm는 1.6 mm FR4/전형 Dk 4.4/폭 1.5 mm/2.45 GHz의 반올림한 초기 추정",
+        "0.75*lambda0와 20%/30% prototype 조정 여유는 조건별 관측; production 길이가 아님",
+        "도체 아래 모든 층에 접지 금지; 최종 외함/인체 조건에서 잘라 조정하고 VNA로 확인"
+      ],
+      "source_conflicts": []
+    },
+    "support": {
+      "geometry_generator": true,
+      "seed_synthesizer": true,
+      "simulated": false,
+      "converged": false,
+      "measured": false,
+      "manufacturing_verified": false
+    },
+    "source": {
+      "source_id": "NORDIC_NWP008",
+      "kind": "document_reference",
+      "references": [
+        "nWP008 January 2005 / p.1-3 / G001",
+        "https://nrfconnectdocs.nordicsemi.com/pdf/nwp_008/nwp_008.pdf"
+      ],
+      "scope": "원문 일부의 초기 형상/치수 근거; 원본 전체와 RF 성능의 재현 주장이 아님"
+    },
+    "assumptions": [
+      "배치 X/Y는 사용자가 명시; 기존 보드/물성/포트는 변경하지 않음",
+      "새 편집 net은 생성한 도체의 묶음이며 원문 전체 netlist 복원이 아님",
+      "모노폴의 배치 기준은 아래 단면 중심, IFA는 단락 왼쪽/원문 접지 경계의 교점"
+    ],
+    "limitations": [
+      "부분 기하/초기 추정과 해석/수렴/실측/제조 검증을 구분",
+      "원문 조건을 현재 기판의 납품 물성으로 적용하지 않음",
+      "새 포트/접지/비아를 임의 생성하지 않으며 기존 직접 편집으로 이어감"
+    ],
+    "content_hash": "42c03e3033e1bdbfa3efa9d916d975a59ad0df09206afe8c38563aa08dcbd40b"
+  },
+  {
+    "schema": "rfad.template-card/0.3",
+    "template_id": "literature.g008_an1088_ifa_62mil",
+    "version": "0.1",
+    "name": "G008 / AN1088 IFA 62 mil (부분 기하)",
+    "description": "기존 보드에 원문 기준의 도체만 생성합니다. 적층/접지/급전과 실제 RF 성능은 별도 검토합니다.",
+    "family": "FAM-02",
+    "generator_version": "rfad.printed-reference/0.1",
+    "mode": "explicit_geometry",
+    "modes": [
+      "explicit_geometry"
+    ],
+    "seed_recipes": [],
+    "board_kinds": [
+      "rectangle",
+      "circle"
+    ],
+    "input_fields": [
+      {
+        "key": "offset_x",
+        "label": "배치 기준 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "offset_y",
+        "label": "배치 기준 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "arm_length",
+        "label": "수평 가지 전체 길이",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "arm_width",
+        "label": "수평 가지 폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "short_width",
+        "label": "단락 가지 폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "feed_width",
+        "label": "급전 가지 폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "inner_gap",
+        "label": "단락-급전 내부 간격",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "arm_clearance",
+        "label": "수평 가지 아래-접지 경계 거리",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      }
+    ],
+    "reference_inputs": {
+      "arm_length": {
+        "display_value": "19.8628",
+        "quantity": {
+          "value_si": 0.0198628,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "SILABS_AN1088/rev0.1/p.3/Figure-2.1/62mil"
+          ]
+        }
+      },
+      "arm_width": {
+        "display_value": "0.9906",
+        "quantity": {
+          "value_si": 0.0009906,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "SILABS_AN1088/rev0.1/p.3/Figure-2.1/62mil"
+          ]
+        }
+      },
+      "short_width": {
+        "display_value": "1.016",
+        "quantity": {
+          "value_si": 0.001016,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "SILABS_AN1088/rev0.1/p.3/Figure-2.1/62mil"
+          ]
+        }
+      },
+      "feed_width": {
+        "display_value": "1.016",
+        "quantity": {
+          "value_si": 0.001016,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "SILABS_AN1088/rev0.1/p.3/Figure-2.1/62mil"
+          ]
+        }
+      },
+      "inner_gap": {
+        "display_value": "2.7686",
+        "quantity": {
+          "value_si": 0.0027686,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "SILABS_AN1088/rev0.1/p.3/Figure-2.1/62mil"
+          ]
+        }
+      },
+      "arm_clearance": {
+        "display_value": "8.3058",
+        "quantity": {
+          "value_si": 0.0083058,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "SILABS_AN1088/rev0.1/p.3/Figure-2.1/62mil"
+          ]
+        }
+      }
+    },
+    "evidence": {
+      "geometry_id": "G008",
+      "path": "00_REF/PCB RF ANT/01_RF_Antenna_Vendor_Guides_CAD/Printed_antenna_geometry/SILABS_AN1088__AN1088_Designing_with_an_Inverted-F_2.4_GHz_PCB_Antenna.pdf",
+      "sha256": "22ee4e51d53b1c73e1a4e58b4b4d5c23bd5a9c81e2e517faf546d8815a24b536",
+      "pdf_pages": [
+        3,
+        4,
+        5
+      ],
+      "locator": "Rev.0.1 / Figure 2.1,2.2 / section 3.1",
+      "scope": "three_rectangular_ifa_arms_above_ground_boundary",
+      "whole_board_reproduced": false,
+      "omitted": [
+        "원본 전체 보드/접지/적층과 도체 아래 전층 keepout",
+        "급전 전송선/정합 회로/포트/실장/외함",
+        "접지 경계 아래의 단락 패드/비아 및 급전 taper와 microstrip"
+      ],
+      "unknown": [
+        "실제 납품 Dk/Df/동박/마스크와 제작/측정 조건",
+        "선택 보드의 실제 접지와 주변 환경에 대한 RF 적합성"
+      ],
+      "source_reported": [
+        "1 inch 폭 보드에 최적화; 접지 크기가 달라지면 정합 재조정 필요",
+        "단락 가지의 실제 접지 연결과 비아, 도체 아래 접지 제외, soldermask 필요",
+        "원문은 4층 적층을 제시하며 범용 FR4 Dk/Df를 제시하지 않음"
+      ],
+      "source_conflicts": []
+    },
+    "support": {
+      "geometry_generator": true,
+      "seed_synthesizer": false,
+      "simulated": false,
+      "converged": false,
+      "measured": false,
+      "manufacturing_verified": false
+    },
+    "source": {
+      "source_id": "SILABS_AN1088",
+      "kind": "document_reference",
+      "references": [
+        "AN1088 Rev.0.1 / p.3-5 / G008",
+        "https://www.silabs.com/documents/public/application-notes/an1088-designing-with-pcb-antenna.pdf"
+      ],
+      "scope": "원문 일부의 초기 형상/치수 근거; 원본 전체와 RF 성능의 재현 주장이 아님"
+    },
+    "assumptions": [
+      "배치 X/Y는 사용자가 명시; 기존 보드/물성/포트는 변경하지 않음",
+      "새 편집 net은 생성한 도체의 묶음이며 원문 전체 netlist 복원이 아님",
+      "모노폴의 배치 기준은 아래 단면 중심, IFA는 단락 왼쪽/원문 접지 경계의 교점"
+    ],
+    "limitations": [
+      "부분 기하/초기 추정과 해석/수렴/실측/제조 검증을 구분",
+      "원문 조건을 현재 기판의 납품 물성으로 적용하지 않음",
+      "새 포트/접지/비아를 임의 생성하지 않으며 기존 직접 편집으로 이어감"
+    ],
+    "content_hash": "62430d1d6929e3e18c5a501d5d44f54e4c06cc62c99373c19b1ad31623e99519"
+  },
+  {
+    "schema": "rfad.template-card/0.3",
+    "template_id": "literature.g009_an1088_ifa_08mm",
+    "version": "0.1",
+    "name": "G009 / AN1088 IFA 0.8 mm (부분 기하)",
+    "description": "기존 보드에 원문 기준의 도체만 생성합니다. 적층/접지/급전과 실제 RF 성능은 별도 검토합니다.",
+    "family": "FAM-02",
+    "generator_version": "rfad.printed-reference/0.1",
+    "mode": "explicit_geometry",
+    "modes": [
+      "explicit_geometry"
+    ],
+    "seed_recipes": [],
+    "board_kinds": [
+      "rectangle",
+      "circle"
+    ],
+    "input_fields": [
+      {
+        "key": "offset_x",
+        "label": "배치 기준 X",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "offset_y",
+        "label": "배치 기준 Y",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "arm_length",
+        "label": "수평 가지 전체 길이",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "arm_width",
+        "label": "수평 가지 폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "short_width",
+        "label": "단락 가지 폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "feed_width",
+        "label": "급전 가지 폭",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "inner_gap",
+        "label": "단락-급전 내부 간격",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      },
+      {
+        "key": "arm_clearance",
+        "label": "수평 가지 아래-접지 경계 거리",
+        "dimension": "length",
+        "display_unit": "mm",
+        "required": true
+      }
+    ],
+    "reference_inputs": {
+      "arm_length": {
+        "display_value": "21.844",
+        "quantity": {
+          "value_si": 0.021844,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "SILABS_AN1088/rev0.1/p.3/Figure-2.1/0.8mm"
+          ]
+        }
+      },
+      "arm_width": {
+        "display_value": "0.9906",
+        "quantity": {
+          "value_si": 0.0009906,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "SILABS_AN1088/rev0.1/p.3/Figure-2.1/0.8mm"
+          ]
+        }
+      },
+      "short_width": {
+        "display_value": "1.016",
+        "quantity": {
+          "value_si": 0.001016,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "SILABS_AN1088/rev0.1/p.3/Figure-2.1/0.8mm"
+          ]
+        }
+      },
+      "feed_width": {
+        "display_value": "1.016",
+        "quantity": {
+          "value_si": 0.001016,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "SILABS_AN1088/rev0.1/p.3/Figure-2.1/0.8mm"
+          ]
+        }
+      },
+      "inner_gap": {
+        "display_value": "2.921",
+        "quantity": {
+          "value_si": 0.002921,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "SILABS_AN1088/rev0.1/p.3/Figure-2.1/0.8mm"
+          ]
+        }
+      },
+      "arm_clearance": {
+        "display_value": "7.8994",
+        "quantity": {
+          "value_si": 0.007899399999999999,
+          "dimension": "length",
+          "display_unit": "mm",
+          "status": "source_default",
+          "source_refs": [
+            "SILABS_AN1088/rev0.1/p.3/Figure-2.1/0.8mm"
+          ]
+        }
+      }
+    },
+    "evidence": {
+      "geometry_id": "G009",
+      "path": "00_REF/PCB RF ANT/01_RF_Antenna_Vendor_Guides_CAD/Printed_antenna_geometry/SILABS_AN1088__AN1088_Designing_with_an_Inverted-F_2.4_GHz_PCB_Antenna.pdf",
+      "sha256": "22ee4e51d53b1c73e1a4e58b4b4d5c23bd5a9c81e2e517faf546d8815a24b536",
+      "pdf_pages": [
+        3,
+        4,
+        5
+      ],
+      "locator": "Rev.0.1 / Figure 2.1,2.2 / section 3.1",
+      "scope": "three_rectangular_ifa_arms_above_ground_boundary",
+      "whole_board_reproduced": false,
+      "omitted": [
+        "원본 전체 보드/접지/적층과 도체 아래 전층 keepout",
+        "급전 전송선/정합 회로/포트/실장/외함",
+        "접지 경계 아래의 단락 패드/비아 및 급전 taper와 microstrip"
+      ],
+      "unknown": [
+        "실제 납품 Dk/Df/동박/마스크와 제작/측정 조건",
+        "선택 보드의 실제 접지와 주변 환경에 대한 RF 적합성"
+      ],
+      "source_reported": [
+        "1 inch 폭 보드에 최적화; 접지 크기가 달라지면 정합 재조정 필요",
+        "단락 가지의 실제 접지 연결과 비아, 도체 아래 접지 제외, soldermask 필요",
+        "원문은 4층 적층을 제시하며 범용 FR4 Dk/Df를 제시하지 않음"
+      ],
+      "source_conflicts": [
+        "Figure 2.2(b)는 0.8 mm와 0.034 inch(0.8636 mm)를 함께 표기; 실제 두께를 임의 선택/평균하지 않음"
+      ]
+    },
+    "support": {
+      "geometry_generator": true,
+      "seed_synthesizer": false,
+      "simulated": false,
+      "converged": false,
+      "measured": false,
+      "manufacturing_verified": false
+    },
+    "source": {
+      "source_id": "SILABS_AN1088",
+      "kind": "document_reference",
+      "references": [
+        "AN1088 Rev.0.1 / p.3-5 / G009",
+        "https://www.silabs.com/documents/public/application-notes/an1088-designing-with-pcb-antenna.pdf"
+      ],
+      "scope": "원문 일부의 초기 형상/치수 근거; 원본 전체와 RF 성능의 재현 주장이 아님"
+    },
+    "assumptions": [
+      "배치 X/Y는 사용자가 명시; 기존 보드/물성/포트는 변경하지 않음",
+      "새 편집 net은 생성한 도체의 묶음이며 원문 전체 netlist 복원이 아님",
+      "모노폴의 배치 기준은 아래 단면 중심, IFA는 단락 왼쪽/원문 접지 경계의 교점"
+    ],
+    "limitations": [
+      "부분 기하/초기 추정과 해석/수렴/실측/제조 검증을 구분",
+      "원문 조건을 현재 기판의 납품 물성으로 적용하지 않음",
+      "새 포트/접지/비아를 임의 생성하지 않으며 기존 직접 편집으로 이어감"
+    ],
+    "content_hash": "b5af00d50d594ae1585272a50c4a65cec599d2b3efc306b447fa9442b8b7e7c9"
+  }
+]

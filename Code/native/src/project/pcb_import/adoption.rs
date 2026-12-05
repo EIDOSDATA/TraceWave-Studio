@@ -9,7 +9,7 @@ mod fabrication;
 mod kicad;
 mod model;
 mod placement;
-mod scene;
+pub(super) mod scene;
 mod vendor_regions;
 
 const REVIEW_PROFILE: &str = "rfad.pcb-import-candidate/0.1";

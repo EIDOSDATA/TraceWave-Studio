@@ -9,7 +9,7 @@ const FEATURE_LISTS: &[(&str,&str,&str)] = &[
 ];
 
 /// @brief 과거 PCB 목록이 없었던 개정은 기존 2D 응답 형태로 유지한다.
-pub(super) fn show(document: &Value) -> Result<Value>
+pub(in crate::project) fn show(document: &Value) -> Result<Value>
 {
     let mut scene = canvas_scene::candidate_canvas_scene(document)?;
     if document.get("pcb").is_none() && document["board"].get("cutouts").is_none()

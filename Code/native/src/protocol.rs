@@ -472,6 +472,10 @@ impl Session
                 Err(error) => domain_fault(id, error),
             };
         }
+        if crate::project::template::METHODS.contains(&method)
+        {
+            return domain_result(id,self.template_query(method,params));
+        }
         if PCB_SELECTION_METHODS.contains(&method)
         {
             return match self.pcb_selection_query(method, params)
@@ -719,6 +723,50 @@ impl Session
             };
         }
         Ok(response)
+    }
+
+    fn template_query(&self, method: &str, params: &Value) -> crate::Result<Value>
+    {
+        use crate::project::template::{self, CANDIDATE_FIELDS};
+        if !fields(params,&["contract_version","context","input"])
+        {
+            return Err(Error::Schema("템플릿 조회의 요청 필드를 확인하십시오."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 API 버전입니다."));
+        }
+        let context = &params["context"];
+        let data = &params["input"];
+        if method == "template.list" && empty(context) && empty(data)
+        {
+            return Ok(template::list());
+        }
+        if method == "template.get" && empty(context) && fields(data,&["template_id","version"])
+        {
+            return template::get(&data["template_id"],&data["version"]);
+        }
+        if method != "template.synthesize" || !fields(context,&["project_id"])
+            || identity(&context["project_id"])? != self.project().id()
+        {
+            return Err(Error::Schema("템플릿 조회의 프로젝트 및 입력 필드를 확인하십시오."));
+        }
+        let mut expected_fields = CANDIDATE_FIELDS.to_vec();
+        if data.get("seed").is_some()
+        {
+            expected_fields.push("seed");
+        }
+        if !fields(data,&expected_fields)
+        {
+            return Err(Error::Schema("템플릿 후보의 필수 입력을 지정하십시오."));
+        }
+        let expected = identity(&data["expected_revision"])?;
+        let instance = identity(&data["instance_id"])?;
+        if !matches!(data["mode"].as_str(),Some("explicit_geometry" | "initial_estimate"))
+        {
+            return Err(Error::Unsupported("지원하지 않는 템플릿 후보 방식입니다."));
+        }
+        self.project().template_candidate(expected,instance,data)
     }
 
     fn start_job(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
@@ -1700,6 +1748,7 @@ fn method_requires_project(method: &str) -> bool
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method)
+        || method == "template.synthesize"
 }
 
 fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>
@@ -1859,6 +1908,11 @@ fn project_methods() -> Map<String, Value>
         (EVIDENCE_METHOD.to_owned(),json!({"status":"implemented","api_id":"API-027","extension_profile":EVIDENCE_PROFILE})),
         (PACKAGE_BUILD.to_owned(),json!({"status":"implemented","api_id":"API-026","extension_profile":HANDOFF_PROFILE})),
     ]);
+    for name in crate::project::template::METHODS
+    {
+        methods.insert((*name).to_owned(),json!({"status":"implemented","extension_profile":crate::project::template::PROFILE}));
+    }
+    methods["template.synthesize"]["api_id"] = json!("API-007");
     for (name, profile) in SUPPORTED
     {
         methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":profile}));

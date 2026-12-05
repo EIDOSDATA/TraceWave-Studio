@@ -245,23 +245,29 @@ pub(super) fn labels(geometry: &[Value]) -> Result<BTreeMap<String,String>>
         {
             return Ok((id.to_owned(),name.to_owned()));
         }
-        let prefix = match (row["kind"].as_str(),row["role"].as_str())
-        {
-            (Some("line_path"),Some("feed")) => "급전선",
-            (Some("line_path"),_) => "선",
-            (Some("arc_path"),_) => "원호",
-            (Some("planar_region"),Some("ground")) => "접지면",
-            (Some("planar_region"),_) => "면",
-            (Some("pad"),_) => "패드",
-            (Some("via"),_) => "비아",
-            _ => "객체",
-        };
+        let prefix = shape_name_prefix(row);
         let next = numbered.entry(prefix).or_insert_with(|| stored.iter().filter_map(|name| name.strip_prefix(prefix)?
             .strip_prefix(' ')?.parse::<u64>().ok()).max().unwrap_or(0).saturating_add(1));
         let name = format!("{prefix} {next:02}");
         *next = next.saturating_add(1);
         Ok((id.to_owned(),name))
     }).collect()
+}
+
+/// @brief 저장 이름과 읽기 전용 후보가 도체 역할의 같은 이름 접두어를 사용한다.
+pub(super) fn shape_name_prefix(row: &Value) -> &'static str
+{
+    match (row["kind"].as_str(),row["role"].as_str())
+    {
+        (Some("line_path"),Some("feed")) => "급전선",
+        (Some("line_path"),_) => "선",
+        (Some("arc_path"),_) => "원호",
+        (Some("planar_region"),Some("ground")) => "접지면",
+        (Some("planar_region"),_) => "면",
+        (Some("pad"),_) => "패드",
+        (Some("via"),_) => "비아",
+        _ => "객체",
+    }
 }
 
 fn rows(value: &Value) -> Result<&[Value]>

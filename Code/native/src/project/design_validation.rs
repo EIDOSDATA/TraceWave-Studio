@@ -43,8 +43,8 @@ impl DesignPurpose
     }
 }
 
-/// @brief 접수한 원본의 차단 진단만 반환하며 CAD 또는 해석 검증 상태를 바꾸지 않는다.
-pub(super) fn validate(document: &Value, purpose: DesignPurpose) -> Result<Value>
+/// @brief 공개 설계 검증과 템플릿 후보가 동일한 목적별 입력 검사를 사용한다.
+pub(super) fn preflight(document: &Value, purpose: DesignPurpose) -> Result<Vec<Value>>
 {
     let mut preflight = Preflight { document, diagnostics: Vec::new() };
     preflight.board()?;
@@ -62,6 +62,13 @@ pub(super) fn validate(document: &Value, purpose: DesignPurpose) -> Result<Value
     preflight.physical(purpose)?;
     let mut diagnostics = preflight.diagnostics;
     diagnostics.extend(declared::violations(document, purpose, &geometries)?);
+    Ok(diagnostics)
+}
+
+/// @brief 접수한 원본의 차단 진단만 반환하며 CAD 또는 해석 검증 상태를 바꾸지 않는다.
+pub(super) fn validate(document: &Value, purpose: DesignPurpose) -> Result<Value>
+{
+    let mut diagnostics = preflight(document,purpose)?;
     let count = diagnostics.len();
     diagnostics.truncate(MAX_DIAGNOSTICS);
     let next = match purpose
@@ -102,7 +109,7 @@ fn id(value: &Value) -> &str
 }
 
 /// @brief 원본의 미정 수량을 유지하고 보존된 인용형 매개변수를 SI로 읽는다.
-fn scalar(document: &Value, raw: &Value, dimension: &str) -> Result<Option<f64>>
+pub(super) fn scalar(document: &Value, raw: &Value, dimension: &str) -> Result<Option<f64>>
 {
     let quantity = if let Some(parameter) = raw["parameter_id"].as_str()
     {
