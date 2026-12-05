@@ -59,6 +59,16 @@ $env:TRACEWAVE_CATALOG = (Resolve-Path -LiteralPath $catalogPath).Path
 
 공개 JSON-RPC와 MCP에서 `rf.validation.preview`로 빈 프로젝트의 예상 개정과 이름을 검토한다. 같은 이름·개정과 `review_hash`를 `rf.validation.create`에 전달한다. 각 `dipole-1`부터 `dipole-3`까지 `plan`과 `prepare`를 완료한 뒤 `solve`와 `postprocess`를 명시적으로 접수한다. `rf.validation.assess`가 별도 불변 판정을 발행하며, `rf.validation.get`에 보고서 ID를 주면 openEMS를 연결하지 않은 세션에서도 읽을 수 있다. [공개 입력과 예산](../01_개발문서/05_기능설계/04_해석결과/08_독립참조와_유한검증_계약.md#4-공개-rpc와-화면-조회-흐름) · [실제 실행과 재열기](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#공개-rf-검증-캠페인)
 
+저장소 루트에서 공개 요청을 재현한다. `-PrepareOnly`를 붙이면 세 격자 준비와 첫 보고서의 재열기까지 확인한다.
+
+```powershell
+pwsh -NoProfile -File Code/native/verify-rf-campaign.ps1 `
+    -Core 'path/to/tracewave-core.exe' -OpenEms 'path/to/openEMS.exe' `
+    -Workspace 'path/to/new-rf-workspace' -Report 'path/to/new-report.json'
+```
+
+새 작업 영역으로 시작한다. 재개할 때는 같은 작업 영역과 보고서의 `project_id`, `validation_id`를 `-ProjectId`, `-ValidationId`로 지정한다. 이전 단계는 완료 상태일 때 건너뛰고, 진행 중이거나 종료에 실패한 단계는 오류로 반환한다. `-Report`에는 매번 새 파일을 지정한다.
+
 ## 문헌 카드 원문 검증
 
 저장소 루트에서 아래 명령으로 내장 카드의 G031 중첩 ZIP과 Gerber 원문 행, G001·G008·G009의 PDF 식별자를 확인한다.

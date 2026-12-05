@@ -28465,9 +28465,9 @@
       "path": "01_개발문서/05_기능설계/04_해석결과/08_독립참조와_유한검증_계약.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 20215,
-      "working_tree_sha256": "0e6d54043e2317e134f4231504fe668c815fd7c5a76851eee3b723e36afbfdb5",
-      "text_lines": 198,
+      "bytes": 20661,
+      "working_tree_sha256": "efe0d3064b74afe4bab6b6c1b35b3935b595bfd617e14b679c5f40cdf435a4da",
+      "text_lines": 200,
       "text_status": "utf8_read"
     },
     {
@@ -32830,9 +32830,9 @@
       "path": "01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 22276,
-      "working_tree_sha256": "705505a9c7e175dafcb50604139d102d9f36da160509964a6ef7b165a414b65c",
-      "text_lines": 99,
+      "bytes": 23482,
+      "working_tree_sha256": "a52bad25f14c5878b3886eeda394f0ace5f9e2f5e2a7785a3a72f994a3613fdf",
+      "text_lines": 107,
       "text_status": "utf8_read"
     },
     {
@@ -33438,8 +33438,8 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 11012,
-      "working_tree_sha256": "f1f147263b07178558369b9dad32ebde954d161bc58cff14929764871640ac44",
+      "bytes": 11114,
+      "working_tree_sha256": "9acd12cc17f06f0d4fd561d3b25db4e5dde37b71c1cfbdc09fd4f9b48a78746f",
       "text_lines": 41,
       "text_status": "utf8_read"
     },
@@ -33959,9 +33959,9 @@
       "path": "Code/README.md",
       "category": "repository_guide",
       "review_scope": "개발 문서 진입/현재 상태 검토",
-      "bytes": 25310,
-      "working_tree_sha256": "e1ec3ccc900f9850e485bbded557d8dea21c34177c36b2ba81f30cc305110490",
-      "text_lines": 195,
+      "bytes": 26047,
+      "working_tree_sha256": "037bb660192f256361c8c511bf6a7baaf77b1aa589de9091cd5f72a8d35ba023",
+      "text_lines": 205,
       "text_status": "utf8_read"
     },
     {
