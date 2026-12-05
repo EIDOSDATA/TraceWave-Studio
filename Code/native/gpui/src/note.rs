@@ -10,17 +10,31 @@ use gpui::{
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
+/// @brief 한글 조합을 취소할 때 복원할 원문과 선택 방향을 보관한다.
+struct Composition
+{
+    range: Range<usize>,
+    original: String,
+    anchor: usize,
+    caret: usize,
+}
+
 #[derive(Default)]
 struct Text
 {
     content: String,
     anchor: usize,
     caret: usize,
-    marked: Option<Range<usize>>,
+    composition: Option<Composition>,
 }
 
 impl Text
 {
+    fn marked_range(&self) -> Option<Range<usize>>
+    {
+        self.composition.as_ref().map(|composition| composition.range.clone())
+    }
+
     fn selection(&self) -> Range<usize>
     {
         self.anchor.min(self.caret)..self.anchor.max(self.caret)
@@ -58,13 +72,36 @@ impl Text
     /// @brief UTF-16 범위를 문서 위치로 해석하고 조합 내부 선택을 삽입점에 맞춘다.
     fn replace(&mut self, range: Option<Range<usize>>, input: &str, composing: bool, selected: Option<Range<usize>>)
     {
+        let cancel_allowed = composing || range.is_none();
         let range = range.map(|range| self.to_bytes(range))
-            .or_else(|| self.marked.clone())
+            .or_else(|| self.marked_range())
             .unwrap_or_else(|| self.selection());
         let text = input.replace(['\r', '\n'], " ");
+        let current = self.composition.take().filter(|current| current.range == range);
         let end = range.start + text.len();
+
+        if text.is_empty()
+        {
+            if cancel_allowed && let Some(current) = current
+            {
+                self.content.replace_range(range, &current.original);
+                self.anchor = current.anchor;
+                self.caret = current.caret;
+                return;
+            }
+        }
+        else if composing
+        {
+            let mut composition = current.unwrap_or_else(|| Composition {
+                range: range.clone(),
+                original: self.content[range.clone()].to_owned(),
+                anchor: self.anchor,
+                caret: self.caret,
+            });
+            composition.range = range.start..end;
+            self.composition = Some(composition);
+        }
         self.content.replace_range(range.clone(), &text);
-        self.marked = (composing && !text.is_empty()).then_some(range.start..end);
         self.caret = end;
         self.anchor = end;
         if let Some(selected) = selected
@@ -138,7 +175,7 @@ impl Note
     /// @brief 검토 명령에는 조합이 끝난 입력만 넘긴다.
     pub(crate) fn committed_value(&self) -> Option<&str>
     {
-        self.text.marked.is_none().then_some(self.value())
+        self.text.composition.is_none().then_some(self.value())
     }
 
     /// @brief 확정한 저장 설정으로 입력값과 커서를 바꾼다.
@@ -153,7 +190,7 @@ impl Note
     fn clicked(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
         self.focus.focus(window, cx);
-        if self.text.marked.is_none()
+        if self.text.composition.is_none()
         {
             if let Some((line, origin)) = &self.layout
             {
@@ -173,7 +210,7 @@ impl Note
     {
         let stroke = &event.keystroke;
         let key = stroke.key.as_str();
-        if self.text.marked.is_some()
+        if self.text.composition.is_some()
         {
             // @brief 조합 중의 편집 키는 Windows IME가 처리한다.
             return;
@@ -279,12 +316,12 @@ impl EntityInputHandler for Note
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>>
     {
-        self.text.marked.clone().map(|range| self.text.to_utf16(range))
+        self.text.marked_range().map(|range| self.text.to_utf16(range))
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        self.text.marked = None;
+        self.text.composition = None;
         window.notify_text_input_changed(&self.focus);
         cx.notify();
     }
@@ -403,7 +440,7 @@ impl Element for NoteElement
             background_color: None, strikethrough: None,
         };
         let mut runs = vec![run(text.len(), None)];
-        if let Some(marked) = &note.text.marked
+        if let Some(marked) = note.text.marked_range()
         {
             runs = vec![
                 run(marked.start, None),
@@ -452,7 +489,7 @@ mod tests
         text.replace(None, "🙂뒤", false, None);
         text.replace(Some(2..2), "ㅎ", true, Some(1..1));
         assert_eq!(text.content, "🙂ㅎ뒤");
-        assert_eq!(text.to_utf16(text.marked.clone().unwrap()), 2..3);
+        assert_eq!(text.to_utf16(text.marked_range().unwrap()), 2..3);
         text.replace(None, "한", true, Some(1..1));
         assert_eq!(text.utf16(text.caret), 3);
         text.replace(None, "", false, None);
@@ -460,7 +497,37 @@ mod tests
         text.replace(Some(2..2), "한", true, Some(1..1));
         text.replace(None, "韓", false, None);
         assert_eq!(text.content, "🙂韓뒤");
-        assert!(text.marked.is_none());
+        assert!(text.composition.is_none());
         assert_eq!(text.selection(), 7..7);
+    }
+
+    #[test]
+    fn cancelling_composition_restores_replaced_selection()
+    {
+        let mut text = Text::default();
+        text.replace(None, "앞🙂나뒤", false, None);
+        let original = text.to_bytes(1..4);
+        text.anchor = original.end;
+        text.caret = original.start;
+
+        text.replace(None, "ㅎ", true, Some(1..1));
+        text.replace(None, "한", true, Some(1..1));
+        text.replace(None, "", true, None);
+        assert_eq!(text.content, "앞🙂나뒤");
+        assert_eq!(text.selection(), original);
+        assert!(text.caret < text.anchor);
+        assert!(text.composition.is_none());
+
+        text.replace(None, "글", true, Some(1..1));
+        text.replace(None, "", false, None);
+        assert_eq!(text.content, "앞🙂나뒤");
+        assert_eq!(text.selection(), original);
+        assert!(text.caret < text.anchor);
+
+        text.replace(None, "한", true, Some(1..1));
+        text.replace(None, "韓", false, None);
+        assert_eq!(text.content, "앞韓뒤");
+        assert_eq!(text.selection(), 6..6);
+        assert!(text.composition.is_none());
     }
 }
