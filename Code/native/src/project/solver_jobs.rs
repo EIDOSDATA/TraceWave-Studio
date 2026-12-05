@@ -462,22 +462,7 @@ impl Project
     pub(super) fn solver_folder(&self, run: Uuid) -> Result<String>
     {
         let relative = format!("{}/solver-artifacts/{run}", self.api_path()?);
-        crate::archive::validate_path(&relative)?;
-        let mut path = self.root.clone();
-        for segment in relative.split('/')
-        {
-            path.push(segment);
-            match fs::create_dir(&path)
-            {
-                Ok(()) => (),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
-                Err(error) => return Err(error.into()),
-            }
-            if !fs::symlink_metadata(&path)?.file_type().is_dir() || path.canonicalize()? != path
-            {
-                return Err(Error::Conflict("해석 산출물의 경로가 프로젝트 안의 일반 폴더와 다릅니다."));
-            }
-        }
+        self.owned_subfolder(&relative)?;
         Ok(relative)
     }
 

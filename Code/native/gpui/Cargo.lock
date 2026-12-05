@@ -4614,6 +4614,7 @@ dependencies = [
  "hdf5-pure",
  "num-rational",
  "num-traits",
+ "roxmltree 0.21.2",
  "rusqlite",
  "rustfft",
  "ryu",

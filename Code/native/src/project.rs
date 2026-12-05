@@ -847,6 +847,28 @@ impl Project
         Ok(format!("projects/{name}"))
     }
 
+    /// @brief 프로젝트 상대 경로의 각 구성 요소가 실제 소유 디렉터리인지 확인한다.
+    fn owned_subfolder(&self, relative: &str) -> Result<PathBuf>
+    {
+        crate::archive::validate_path(relative)?;
+        let mut path = self.root.clone();
+        for segment in relative.split('/')
+        {
+            path.push(segment);
+            match fs::create_dir(&path)
+            {
+                Ok(()) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(error) => return Err(error.into()),
+            }
+            if !fs::symlink_metadata(&path)?.file_type().is_dir() || path.canonicalize()? != path
+            {
+                return Err(Error::Conflict("산출물의 경로가 프로젝트 안의 일반 폴더와 다릅니다."));
+            }
+        }
+        Ok(path)
+    }
+
     /// @brief 파일을 먼저 봉인한 뒤 발행 목록과 요청 영수증을 한 번에 게시한다.
     pub(crate) fn publish_archive(&mut self, request: ArchiveBuildRequest<'_>, now: i64) -> Result<Value>
     {
@@ -1062,7 +1084,8 @@ impl Project
             let mut state = self.state.clone();
             let pending = state.jobs.get_mut(&key).expect("접수한 작업이 필요합니다.");
             let repeatable = matches!(operation.operation,
-                Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } | Operation::CadPreview { .. });
+                Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } | Operation::CadPreview { .. }
+                    | Operation::DrawingBuild { .. });
             if operation.state() == "running" && !repeatable
             {
                 pending.add_event("interrupted", now, None);
@@ -1103,6 +1126,7 @@ impl Project
         match &job.operation
         {
             Operation::CadPreview { preview } => return Ok(preview.clone()),
+            Operation::DrawingBuild { input } => return self.publish_drawing(job.run_id,input),
             Operation::SolverPlan { plan } => return self.publish_solver_plan(job.run_id, plan),
             Operation::SolverPrepare { analysis_plan, prepared_id, budget_seconds } =>
                 return self.publish_solver_preparation(job.run_id, analysis_plan, *prepared_id, *budget_seconds, job.output_limit_bytes),
@@ -1122,6 +1146,7 @@ impl Project
                 Err(Error::Integrity("CAD 작업은 작업자 기록자에서 실행해야 합니다.")),
             Operation::SolverRun { .. } => Err(Error::Integrity("openEMS 실행은 해석 작업자 기록자에서 실행해야 합니다.")),
             Operation::CadPreview { .. } => unreachable!("STEP 미리보기 자료 요청을 먼저 처리했습니다."),
+            Operation::DrawingBuild { .. } => unreachable!("기술 도면 발행 요청을 먼저 처리했습니다."),
             Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } => unreachable!("해석 입력 게시 요청을 먼저 처리했습니다."),
             Operation::Save =>
             {

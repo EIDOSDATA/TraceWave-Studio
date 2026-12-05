@@ -2,12 +2,16 @@
 
 mod edges;
 mod dimensions;
+mod svg;
+mod svg_reader;
+mod publication;
 
 use super::*;
 use edges::{Edge, Point};
 use crate::project::result_conditions::display_significant_number;
 
 pub(crate) const DRAWING_PROFILE: &str = "rfad.exchange.drawing/0.1";
+pub(crate) const SVG_PRODUCER: &str = "tracewave-native-svg/0.1";
 const RESPONSE_BYTES: usize = 768 * 1024;
 const INK: [u8;3] = [35,48,64];
 const BLUE: [u8;3] = [36,94,153];
@@ -59,14 +63,19 @@ fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<
     {
         Ok((pages,shape_count,omissions)) =>
         {
-            result["runtime_configured"] = json!(false);
+            let svg = input["format"] == "svg";
+            result["can_build"] = json!(svg);
+            result["runtime_configured"] = json!(svg);
             result["review_hash"] = json!(canonical_hash(&json!({"profile":DRAWING_PROFILE,"snapshot":snapshot["content_hash"],
-                "format":input["format"],"options":options,"pages":pages}))?);
+                "format":input["format"],"producer":svg.then_some(SVG_PRODUCER),"options":options,"pages":pages}))?);
             result["summary"] = json!({"project_name":document["metadata"]["name"],"page_count":pages.len(),
                 "shape_count":shape_count,"layer_count":rows(&document["stackup"])?.len()});
             result["pages"] = json!(pages);
             result["omissions"] = json!(omissions);
-            result["issues"] = json!([diagnostic(&Error::Unsupported("기술 도면 파일 게시가 아직 연결되지 않았습니다."))]);
+            if !svg
+            {
+                result["issues"] = json!([diagnostic(&Error::Unsupported("선택한 기술 도면 파일의 형식은 아직 게시할 수 없습니다."))]);
+            }
             result["manufacturing_verified"] = json!(false);
             result["physics_verified"] = json!(false);
             result["notice"] = json!("고정 스냅샷의 출력 검토입니다. 제작 조건과 실측 정확도의 합격을 뜻하지 않습니다.");
