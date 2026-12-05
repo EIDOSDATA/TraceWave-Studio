@@ -22,6 +22,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 mod handoff;
+mod pcb_import;
 mod physical;
 
 const VERSION: &str = "rfad.api/2.0";
@@ -490,6 +491,10 @@ impl Session
         {
             return domain_result(id,self.handoff_request(method,params,now));
         }
+        if pcb_import::READS.contains(&method) || pcb_import::MUTATIONS.contains(&method)
+        {
+            return domain_result(id,self.pcb_import_request(method,params,now));
+        }
         if EXPORT_READS.contains(&method) || method == EVIDENCE_METHOD
         {
             return domain_result(id,self.output_view(method,params,now));
@@ -545,6 +550,7 @@ impl Session
             "cad_profile":{"profile":CAD_PROFILE,"runtime_configured":self.cad_worker.is_some()},
             "drawing_profile":{"profile":crate::project::DRAWING_PROFILE,"preview":true,"build_formats":crate::project::DRAWING_BUILD_FORMATS},
             "handoff_profile":handoff::capabilities(),
+            "pcb_import_profile":crate::project::pcb_import_capabilities(),
             "solver_profile":solver_capabilities(self.openems.is_some()),
             "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
             "project_profile": {"canvas_operations": ["translate"],"commands":[ANNOTATION_COMMAND],"scope":"one open project"},
@@ -1680,7 +1686,7 @@ fn method_requires_project(method: &str) -> bool
         || method == EVIDENCE_METHOD || HANDOFF_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
-        || SWEEP_SELECTION_READS.contains(&method)
+        || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method)
 }
 
 fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>
@@ -1863,7 +1869,8 @@ fn project_methods() -> Map<String, Value>
         (SWEEP_MUTATIONS, crate::project::DESIGN_SWEEP_PROFILE),
         (SWEEP_SELECTION_READS, "rfad.sweep-selection/0.1"),
         (NETWORK_READS, crate::project::NETWORK_IMPORT_PROFILE),
-        (MEASUREMENT_READS, crate::project::MEASUREMENT_PROFILE), (MEASUREMENT_MUTATIONS, crate::project::MEASUREMENT_PROFILE)]
+        (MEASUREMENT_READS, crate::project::MEASUREMENT_PROFILE), (MEASUREMENT_MUTATIONS, crate::project::MEASUREMENT_PROFILE),
+        (pcb_import::READS, crate::project::PCB_IMPORT_PROFILE), (pcb_import::MUTATIONS, crate::project::PCB_IMPORT_PROFILE)]
     {
         for name in names
         {
@@ -1928,6 +1935,7 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
                 "cad_profile":{"profile":CAD_PROFILE,"runtime_configured":has_cad_worker},
                 "drawing_profile":{"profile":crate::project::DRAWING_PROFILE,"preview":true,"build_formats":crate::project::DRAWING_BUILD_FORMATS},
                 "handoff_profile":handoff::capabilities(),
+                "pcb_import_profile":crate::project::pcb_import_capabilities(),
                 "solver_profile":solver_capabilities(has_openems),
                 "archive_receive_profile":{"profile":ARCHIVE_RECEIVE_PROFILE,"zip_bytes":ARCHIVE_RECEIVE_MAX,
                     "chunk_bytes":ARCHIVE_CHUNK_BYTES,"preview_required":true,"execution_on_restore":false},
@@ -1985,7 +1993,7 @@ fn is_mutation(name: &str) -> bool
 fn is_project_mutation(name: &str) -> bool
 {
     matches!(name,"job.cancel" | APPLY_COMMAND | PACKAGE_BUILD) || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name)
-        || MEASUREMENT_MUTATIONS.contains(&name)
+        || MEASUREMENT_MUTATIONS.contains(&name) || pcb_import::MUTATIONS.contains(&name)
         || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }
@@ -2376,6 +2384,8 @@ fn large_request_string(call: &Value, transport: Transport) -> Option<(&Value,us
     match method
     {
         "archive.receive.chunk" => data.get("content_base64").map(|value| (value,base64_chunk_limit())),
+        "pcb.import.chunk" => data.get("content_base64")
+            .map(|value| (value,crate::project::PCB_IMPORT_CHUNK_BYTES.div_ceil(3) * 4)),
         "measurement.attachment.add" => data.get("content_base64")
             .map(|value| (value,crate::project::MAX_MEASUREMENT_ATTACHMENT_BYTES.div_ceil(3) * 4)),
         "network.preview" | "network.apply" if data["operation"] == "import" => data["parameters"].get("source_base64")

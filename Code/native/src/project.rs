@@ -26,6 +26,8 @@ mod export_registry;
 mod handoff_evidence;
 mod output_work;
 mod output_copy;
+mod pcb_import;
+pub(crate) use pcb_import::{PCB_IMPORT_CHUNK_BYTES, PCB_IMPORT_PROFILE, PCB_IMPORT_WORKSPACE_LIMIT, PcbTransfer, pcb_import_capabilities};
 mod solver_jobs;
 mod solver_view;
 mod result_pages;
@@ -217,6 +219,10 @@ struct State
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     measurement_receipts: BTreeMap<Uuid, ResponseReceipt>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pcb_imports: BTreeMap<Uuid, pcb_import::Upload>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pcb_import_receipts: BTreeMap<Uuid, ResponseReceipt>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     selection_receipts: BTreeMap<Uuid, SelectionReceipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     latest_cad_job: Option<Uuid>,
@@ -247,6 +253,7 @@ pub(crate) struct ProjectLocation
     pub jobs: BTreeSet<Uuid>,
     pub requests: BTreeSet<Uuid>,
     pub selection_receipts: BTreeMap<Uuid, SelectionReceipt>,
+    pub pcb_import_count: usize,
 }
 
 #[derive(Deserialize)]
@@ -274,6 +281,10 @@ struct IndexedProject
     measurement_receipts: BTreeMap<Uuid, serde::de::IgnoredAny>,
     #[serde(default)]
     selection_receipts: BTreeMap<Uuid, SelectionReceipt>,
+    #[serde(default)]
+    pcb_imports: BTreeMap<Uuid, serde::de::IgnoredAny>,
+    #[serde(default)]
+    pcb_import_receipts: BTreeMap<Uuid, serde::de::IgnoredAny>,
 }
 
 pub(crate) fn project_location(path: &Path) -> Result<Option<ProjectLocation>>
@@ -292,8 +303,10 @@ pub(crate) fn project_location(path: &Path) -> Result<Option<ProjectLocation>>
     let jobs = state.jobs.values().map(|job| job.id).collect();
     let requests = state.receipts.into_keys().chain(state.jobs.into_keys()).chain(state.cancellations.into_keys())
         .chain(state.archive_receipts.into_keys()).chain(state.study_receipts.into_keys())
-        .chain(state.measurement_receipts.into_keys()).chain(state.selection_receipts.keys().copied()).collect();
-    Ok(Some(ProjectLocation {project_id:state.project_id, jobs, requests, selection_receipts:state.selection_receipts}))
+        .chain(state.measurement_receipts.into_keys()).chain(state.pcb_import_receipts.into_keys())
+        .chain(state.selection_receipts.keys().copied()).collect();
+    Ok(Some(ProjectLocation {project_id:state.project_id, jobs, requests, selection_receipts:state.selection_receipts,
+        pcb_import_count:state.pcb_imports.len()}))
 }
 
 impl Project
@@ -332,6 +345,8 @@ impl Project
             study_receipts: BTreeMap::new(),
             measurement_attachments: BTreeMap::new(),
             measurement_receipts: BTreeMap::new(),
+            pcb_imports: BTreeMap::new(),
+            pcb_import_receipts: BTreeMap::new(),
             selection_receipts: BTreeMap::new(),
             latest_cad_job: None,
             latest_geometry_job: None,
@@ -964,7 +979,7 @@ impl Project
         if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
             || self.state.cancellations.contains_key(&key) || self.state.study_receipts.contains_key(&key)
             || self.state.measurement_receipts.contains_key(&key)
-            || self.state.selection_receipts.contains_key(&key)
+            || self.state.selection_receipts.contains_key(&key) || self.state.pcb_import_receipts.contains_key(&key)
         {
             return Err(Error::Conflict("다른 기능에서 발급한 영수증입니다."));
         }
@@ -1108,9 +1123,7 @@ impl Project
 
     fn reject_other_response_key(&self, key: Uuid, digest: &str, now: i64) -> Result<()>
     {
-        if let Some(record) = self.state.cancellations.get(&key).or_else(|| self.state.archive_receipts.get(&key))
-            .or_else(|| self.state.study_receipts.get(&key)).or_else(|| self.state.measurement_receipts.get(&key))
-            .or_else(|| self.state.selection_receipts.get(&key).map(|receipt| &receipt.delivery))
+        if let Some(record) = self.response_receipt(key)
         {
             check_cached_request(record.expires_at, &record.digest, digest, now)?;
             return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
@@ -1118,10 +1131,20 @@ impl Project
         Ok(())
     }
 
+    /// @brief 이 프로젝트에서 즉시 응답과 함께 기록한 공개 요청의 접수 영수증을 찾는다.
+    fn response_receipt(&self, key: Uuid) -> Option<&ResponseReceipt>
+    {
+        self.state.cancellations.get(&key).or_else(|| self.state.archive_receipts.get(&key))
+            .or_else(|| self.state.study_receipts.get(&key)).or_else(|| self.state.measurement_receipts.get(&key))
+            .or_else(|| self.state.selection_receipts.get(&key).map(|receipt| &receipt.delivery))
+            .or_else(|| self.state.pcb_import_receipts.get(&key))
+    }
+
     fn receipt_count(&self) -> usize
     {
         self.state.receipts.len() + self.state.jobs.len() + self.state.cancellations.len() + self.state.archive_receipts.len()
             + self.state.study_receipts.len() + self.state.measurement_receipts.len() + self.state.selection_receipts.len()
+            + self.state.pcb_import_receipts.len()
     }
 
     /// @brief 중단 상태를 기록하고 접수한 자료 작업을 원자적으로 완료한다.
@@ -1420,6 +1443,7 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
         publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), studies:BTreeMap::new(), design_sweeps:BTreeMap::new(),
         study_receipts:BTreeMap::new(),
         measurement_attachments:BTreeMap::new(), measurement_receipts:BTreeMap::new(), selection_receipts:BTreeMap::new(),
+        pcb_imports:BTreeMap::new(), pcb_import_receipts:BTreeMap::new(),
         latest_cad_job:None, latest_geometry_job:None, latest_solver_job:None,
         desktop_output:None,
     })

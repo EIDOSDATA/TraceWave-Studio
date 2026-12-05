@@ -136,6 +136,7 @@ impl Project
         if applied.is_some_and(|item| !matches!(item.native_command, Some(NativeCommand::Measurement {..})))
             || self.state.jobs.contains_key(&key) || self.state.cancellations.contains_key(&key)
             || self.state.study_receipts.contains_key(&key) || self.state.archive_receipts.contains_key(&key)
+            || self.state.pcb_import_receipts.contains_key(&key)
         {
             return Err(Error::Conflict("다른 기능에서 발급한 영수증입니다."));
         }
