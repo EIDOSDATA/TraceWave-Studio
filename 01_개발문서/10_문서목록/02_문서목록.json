@@ -32794,9 +32794,9 @@
       "path": "01_개발문서/07_검증/438_네이티브_공개요청과_MCP.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 292290,
-      "working_tree_sha256": "0edc4e07dca565405d3cdb1d3e3beefefd82cc176fe0aa1a1334ff965300d77e",
-      "text_lines": 1254,
+      "bytes": 294178,
+      "working_tree_sha256": "160e36fd04b8a14aecbae3ccc82d449c814106b8f936d669509e476792a50e4d",
+      "text_lines": 1269,
       "text_status": "utf8_read"
     },
     {
@@ -33438,8 +33438,8 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 20729,
-      "working_tree_sha256": "bc7f30e2f06ce71204f2ffaa531d538e3db4a100b89c90e940d0dfcd5fa330f3",
+      "bytes": 20800,
+      "working_tree_sha256": "96b0188b4be20cfdc45a55615278078f75b891077c9572f2f05e58e484318024",
       "text_lines": 43,
       "text_status": "utf8_read"
     },
