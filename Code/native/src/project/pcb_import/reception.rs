@@ -33,7 +33,7 @@ impl Project
         {
             return Err(Error::Conflict("모든 원문 바이트를 전송한 뒤 읽기를 시작하십시오."));
         }
-        if !PARSE_FORMATS.contains(&upload.format.as_str())
+        if !PARSE_FORMATS.contains(&upload.format.as_str()) && !vendor::formats().any(|format| format == upload.format)
         {
             return Err(Error::Unsupported("이 선언 형식의 네이티브 원문 읽기가 준비되지 않았습니다."));
         }
@@ -134,6 +134,7 @@ impl Project
                 GERBER_FORMAT => read_gerber_package(&file.path,&raw,MAX_REPORT_BYTES)?,
                 IPC_FORMAT => ipc::package(&file.path,&raw)?,
                 ODB_FORMAT => odb::package(&file.path,&raw)?,
+                format if vendor::formats().any(|entry| entry == format) => vendor::package(format,&file.path,&raw)?,
                 _ => read_package(&upload.format,&file.path,&raw)?,
             }
         };
@@ -214,6 +215,7 @@ fn import_reader_identity(format: &str) -> Result<Value>
         IPC_FORMAT => ipc::identity(),
         ODB_FORMAT => odb::identity(),
         BOARD_FORMAT | FOOTPRINT_FORMAT => reader_identity(),
+        format if vendor::formats().any(|entry| entry == format) => vendor::identity(format),
         _ => Err(Error::Unsupported("이 선언 형식의 네이티브 원문 읽기가 준비되지 않았습니다.")),
     }
 }
@@ -275,6 +277,18 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
         {
             let file = record["path"].as_str().ok_or(Error::Integrity("Gerber 원문의 대응 이름이 필요합니다."))?;
             gerber_mapping(file,data,&mut layers,&mut nets)?;
+            continue;
+        }
+        if data["schema"] == "rfad.vendor-pattern-read/0.1"
+        {
+            for region in rows(&data["regions"])
+            {
+                let name = region["layer"].as_str().ok_or(Error::Integrity("공급사 동박의 원문 층 이름이 필요합니다."))?;
+                let side = region["side"].as_str().filter(|side| matches!(*side,"top" | "bottom"))
+                    .ok_or(Error::Integrity("공급사 동박의 원래 면을 확인할 수 없습니다."))?;
+                layers.add(name,json!({"source":name,"label":name,"role":"conductor","side":side}))?;
+            }
+            add_net(&mut nets,"",None)?;
             continue;
         }
         if matches!(data["schema"].as_str(),Some("rfad.ipc2581-read/0.1" | "rfad.odbpp-read/0.1"))
@@ -376,7 +390,7 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
     let losses = rows(&report["losses"]).map(|row| {
         let code = row["code"].as_str().unwrap_or("unknown");
         let message = row["message"].as_str().filter(|message| !message.is_empty()
-            && (code.starts_with("cam_") || code.starts_with("xnc_") || code.starts_with("ipc2581_") || code.starts_with("odbpp_"))).map_or_else(
+            && ["vendor_","cam_","xnc_","ipc2581_","odbpp_"].iter().any(|prefix| code.starts_with(prefix))).map_or_else(
                 || format!("원문에 보존되는 미지원 항목: {code}"),str::to_owned);
         Ok(json!({"id":canonical_hash(row)?,"message":message,"original":row}))
     }).collect::<Result<Vec<_>>>()?;

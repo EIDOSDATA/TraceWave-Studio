@@ -160,7 +160,7 @@ impl Regions
 }
 
 /// @brief 유효한 링의 동일한 점으로 Geo의 닫힌 내부 검증 표현을 구성한다.
-fn polygon(loops: Vec<Vec<Point>>) -> Option<Polygon<f64>>
+pub(in crate::project::pcb_import) fn polygon(loops: Vec<Vec<Point>>) -> Option<Polygon<f64>>
 {
     let mut lines = loops.into_iter().map(|ring| LineString::from(ring.into_iter().map(|[x,y]| (x,y)).collect::<Vec<_>>()));
     let outer = lines.next()?;
@@ -168,7 +168,7 @@ fn polygon(loops: Vec<Vec<Point>>) -> Option<Polygon<f64>>
 }
 
 /// @brief 보고서의 각 링은 방향을 유지하며 좌표 사전순의 시작점을 고정한다.
-fn ring(line: &LineString<f64>) -> Vec<Point>
+pub(in crate::project::pcb_import) fn ring(line: &LineString<f64>) -> Vec<Point>
 {
     let mut points: Vec<_> = line.0[..line.0.len().saturating_sub(1)].iter()
         .map(|point| [point.x,point.y].map(|value| if value == 0.0 {0.0} else {value})).collect();
@@ -179,7 +179,7 @@ fn ring(line: &LineString<f64>) -> Vec<Point>
     points
 }
 
-fn bounds(polygon: &Polygon<f64>) -> [f64;4]
+pub(in crate::project::pcb_import) fn bounds(polygon: &Polygon<f64>) -> [f64;4]
 {
     polygon.bounding_rect().map_or([0.0;4], |rectangle| {
         [rectangle.min().x,rectangle.min().y,rectangle.max().x,rectangle.max().y]

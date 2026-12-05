@@ -10,6 +10,7 @@ mod ipc;
 mod manufacturing;
 mod odb;
 mod reception;
+mod vendor;
 use ipc::IPC_FORMAT;
 use odb::ODB_FORMAT;
 
@@ -103,7 +104,8 @@ pub(crate) enum PcbTransfer<'a>
 pub(crate) fn pcb_import_capabilities() -> Value
 {
     let formats: BTreeSet<_> = FORMATS.iter().copied().chain(VENDORS.iter().map(|row| row.0)).collect();
-    json!({"profile":PCB_IMPORT_PROFILE,"formats":formats,"parse_formats":PARSE_FORMATS,"runtime_configured":true,"max_files":MAX_FILES,
+    let parse_formats: Vec<_> = PARSE_FORMATS.iter().copied().chain(vendor::formats()).collect();
+    json!({"profile":PCB_IMPORT_PROFILE,"formats":formats,"parse_formats":parse_formats,"runtime_configured":true,"max_files":MAX_FILES,
         "source_and_report_bytes":MAX_BYTES,"chunk_bytes":PCB_IMPORT_CHUNK_BYTES,"preview_required":true,
         "atomic_apply":false,"manufacturing_verified":false,"physics_verified":false})
 }
