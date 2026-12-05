@@ -249,6 +249,10 @@ pub(crate) fn apply_design_archive(before: &Value, operation: &Value, expected: 
         return super::smart::replay(before,&operation["payload"]);
     }
     let (edit, refill) = copper::split(operation);
+    if edit["type"] == super::route::PATCH
+    {
+        return super::route::replay(before,&edit["payload"],refill);
+    }
     let (inner, replay) = footprint_metadata::split(edit);
     let kind = inner["type"].as_str().and_then(DesignKind::archived).ok_or(Error::Unsupported("지원하지 않는 설계 명령입니다."))?;
     let revision = if matches!(kind, DesignKind::TargetConstraints)
@@ -293,6 +297,10 @@ pub(crate) fn archived_geometry_ids(operation: &Value, before: impl FnOnce() -> 
         return super::smart::archive_ids(&operation["payload"]).map(Some);
     }
     let (edit, _) = copper::split(operation);
+    if edit["type"] == super::route::PATCH
+    {
+        return super::route::patch_ids(&edit["payload"]).map(Some);
+    }
     let (inner, replay) = footprint_metadata::split(edit);
     let field = match inner["type"].as_str()
     {

@@ -41,7 +41,7 @@ pub(in crate::project) fn active(document: &Value) -> impl Iterator<Item = (&str
     })
 }
 
-fn on_layer(document: &Value, row: &Value, layer: &Value) -> bool
+pub(in crate::project) fn on_layer(document: &Value, row: &Value, layer: &Value) -> bool
 {
     let order = |identity: &Value| rows(&document["stackup"]).iter().find(|item| item["id"] == *identity)
         .and_then(|item| item["order"].as_u64());
@@ -416,7 +416,7 @@ pub(in crate::project) fn review_values<'a>(document: &'a Value, row: &Value) ->
     active(document).find(|(id,_)| *id == owner).map(|(_,record)| &record["values"])
 }
 
-fn owner_of<'a>(document: &'a Value, identity: &'a str) -> &'a str
+pub(in crate::project) fn owner_of<'a>(document: &'a Value, identity: &'a str) -> &'a str
 {
     document["extensions"][KEY]["owners"].as_object().into_iter().flatten()
         .find(|(_,members)| rows(members).iter().any(|id| id == identity))

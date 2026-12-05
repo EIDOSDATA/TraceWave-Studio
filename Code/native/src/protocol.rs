@@ -473,7 +473,7 @@ impl Session
             return domain_result(id, self.solver_view(method, params, now));
         }
         if matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page"
-            | crate::project::DESIGN_RULES_GET | crate::project::DESIGN_RULES_CHECK | crate::project::project_evidence::METHOD)
+            | crate::project::DESIGN_RULES_GET | crate::project::DESIGN_RULES_CHECK | crate::project::project_evidence::METHOD | crate::project::route::REVIEW)
         {
             return domain_result(id, self.edit_view_query(method, params));
         }
@@ -742,19 +742,23 @@ impl Session
                 {
                     return Err(Error::Schema("2D 편집의 입력 필드가 올바르지 않습니다."));
                 }
-                if data["operation"] != "translate"
-                {
-                    return Err(Error::Unsupported("선형 도체의 평행 이동을 지원합니다."));
-                }
                 let values = &data["values"];
-                if !fields(values, &["id", "dx_mm", "dy_mm"])
+                match data["operation"].as_str()
                 {
-                    return Err(Error::Schema("평행 이동에 대상과 mm 이동량이 필요합니다."));
-                }
-                PublicEdit::Move {
-                    geometry_id: identity(&values["id"])?,
-                    dx_mm: length(&values["dx_mm"])?,
-                    dy_mm: length(&values["dy_mm"])?,
+                    Some("create_route") => PublicEdit::Route {values:values.clone()},
+                    Some("translate") =>
+                    {
+                        if !fields(values, &["id", "dx_mm", "dy_mm"])
+                        {
+                            return Err(Error::Schema("평행 이동에 대상과 mm 이동량이 필요합니다."));
+                        }
+                        PublicEdit::Move {
+                            geometry_id: identity(&values["id"])?,
+                            dx_mm: length(&values["dx_mm"])?,
+                            dy_mm: length(&values["dy_mm"])?,
+                        }
+                    }
+                    _ => return Err(Error::Unsupported("지원하지 않는 2D 편집 작업입니다.")),
                 }
             }
             _ =>
@@ -821,7 +825,7 @@ impl Session
                 response["schema_migration"] = migration;
             }
         }
-        if method == crate::project::solver_conditions::SAVE
+        if (method == crate::project::solver_conditions::SAVE || method == "canvas.apply" && data["operation"] == "create_route")
             && let Some(migration) = self.project().committed_design_migration(epoch,key)?
         {
             response["schema_migration"] = migration;
@@ -918,6 +922,10 @@ impl Session
             let include_items = data.get("include_items").map_or(Some(true), Value::as_bool)
                 .ok_or(Error::Schema("목록 포함 여부는 boolean이어야 합니다."))?;
             return self.project().public_editor(identity(&data["expected_revision"])?, &data["selection"], true, Some((offset, include_items)));
+        }
+        if method == crate::project::route::REVIEW
+        {
+            return self.project().public_route_review(data);
         }
         if method == "canvas.page"
         {
@@ -2054,7 +2062,7 @@ fn method_requires_project(method: &str) -> bool
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
         || crate::project::large_results::READS.contains(&method)
         || RF_VALIDATION_READS.contains(&method) || matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page"
-            | crate::project::DESIGN_RULES_GET | crate::project::DESIGN_RULES_CHECK | crate::project::project_evidence::METHOD)
+            | crate::project::DESIGN_RULES_GET | crate::project::DESIGN_RULES_CHECK | crate::project::project_evidence::METHOD | crate::project::route::REVIEW)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method) || pcb_features::READS.contains(&method)
         || precision::READS.contains(&method) || crate::project::sketch::READS.contains(&method) || crate::project::smart::READS.contains(&method)
@@ -2232,6 +2240,7 @@ fn project_methods() -> Map<String, Value>
         methods.insert(name.to_owned(),json!({"status":"implemented","extension_profile":crate::project::template::PROFILE}));
     }
     methods.insert("canvas.get".to_owned(), json!({"status":"implemented","extension_profile":crate::project::CANVAS_PROFILE}));
+    methods.insert(crate::project::route::REVIEW.to_owned(), json!({"status":"implemented","extension_profile":crate::project::CANVAS_PROFILE}));
     methods.insert("canvas.page".to_owned(), json!({"status":"implemented","extension_profile":crate::project::CANVAS_PAGE_PROFILE}));
     methods.insert("editor.get".to_owned(), json!({"status":"implemented","extension_profile":crate::project::EDITOR_PROFILE}));
     methods.insert("editor.page".to_owned(), json!({"status":"implemented","extension_profile":crate::project::CANVAS_PAGE_PROFILE}));

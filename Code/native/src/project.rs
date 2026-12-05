@@ -49,6 +49,7 @@ mod output_work;
 mod output_copy;
 pub(crate) mod pcb_features;
 pub(crate) mod precision;
+pub(crate) mod route;
 mod pcb_import;
 pub use pcb_import::SelectedPcbSources;
 pub(crate) use pcb_import::{PCB_IMPORT_CHUNK_BYTES, PCB_IMPORT_PROFILE, PCB_IMPORT_WORKSPACE_LIMIT, PcbTransfer,
@@ -253,6 +254,7 @@ struct PendingEdit
 pub(crate) enum PublicEdit
 {
     Move { geometry_id: Uuid, dx_mm: f64, dy_mm: f64 },
+    Route {values: Value},
     History(Direction),
     PcbSelection { input: Value, preview_hash: String, catalog: crate::Catalog },
     PhysicalSetup { input: Value, cad: crate::physical_setup::StepAdmission },
@@ -945,6 +947,10 @@ impl Project
                 command.offsets_m()?;
                 self.move_with_receipt(&command, request.digest, expires)?
             }
+            PublicEdit::Route {values} => self.commit_route(PendingEdit {
+                request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+            },request.expected,&values)?,
             PublicEdit::History(direction) =>
             {
                 let command = HistoryRequest { request_key: key, command_id: request.command, expected_revision: request.expected };

@@ -15,6 +15,7 @@ mod layout;
 
 pub(in crate::project) use layout::layout_clearance;
 mod manufacturing;
+pub(in crate::project) mod route;
 
 const BOARD_LIMITS: [(&str, &str); 4] = [
     ("board_width_max","기판 X 최대 크기"), ("board_height_max","기판 Y 최대 크기"),

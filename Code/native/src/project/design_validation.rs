@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 mod declared;
-pub(super) use declared::layout_clearance;
+pub(super) use declared::{layout_clearance,route};
 pub(crate) use declared::native_segment_gap;
 
 /// @brief 도메인 검사 결과를 현재 개정에 대한 읽기 요청으로 제공한다.
