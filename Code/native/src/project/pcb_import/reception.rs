@@ -1,7 +1,9 @@
 //! @brief 완료한 PCB 청크를 봉인하고 원문 해석을 공개 작업 수명과 연결한다.
 
 use super::*;
-use crate::project::drawing::pcb_board::cam::input::{gerber_identity,read_gerber_package,read_xnc_package,xnc_identity};
+use crate::project::drawing::pcb_board::cam::input::{
+    gerber_identity,job_identity,read_gerber_package,read_job_package,read_xnc_package,xnc_identity,
+};
 use crate::project::drawing::pcb_board::import::{read_package,reader_identity};
 
 impl Project
@@ -110,27 +112,38 @@ impl Project
         {
             return Err(Error::Integrity("봉인 원문, 소유 작업 또는 parser 식별자가 다릅니다."));
         }
-        let [file] = upload.source_files.as_slice() else
+        let (prefix,total) = source_set(id,&upload.source_files)?;
+        let parsed = if upload.format == CAM_FORMAT
         {
-            return Err(Error::Unsupported("선택한 기판 형식의 원문 파일 하나를 지정하십시오."));
-        };
-        let raw = self.read_import_artifact(&file.artifact,MAX_BYTES)?;
-        let parsed = match upload.format.as_str()
+            let data = upload.source_files.iter().map(|file| self.read_import_artifact(&file.artifact,MAX_BYTES))
+                .collect::<Result<Vec<_>>>()?;
+            let files = upload.source_files.iter().zip(&data).map(|(file,raw)| (file.path.as_str(),raw.as_slice()))
+                .collect::<Vec<_>>();
+            read_job_package(&files,MAX_REPORT_BYTES)?
+        }
+        else
         {
-            XNC_FORMAT => read_xnc_package(&file.path,&raw,MAX_REPORT_BYTES)?,
-            GERBER_FORMAT => read_gerber_package(&file.path,&raw,MAX_REPORT_BYTES)?,
-            _ => read_package(&upload.format,&file.path,&raw)?,
+            let [file] = upload.source_files.as_slice() else
+            {
+                return Err(Error::Unsupported("선택한 기판 형식의 원문 파일 하나를 지정하십시오."));
+            };
+            let raw = self.read_import_artifact(&file.artifact,MAX_BYTES)?;
+            match upload.format.as_str()
+            {
+                XNC_FORMAT => read_xnc_package(&file.path,&raw,MAX_REPORT_BYTES)?,
+                GERBER_FORMAT => read_gerber_package(&file.path,&raw,MAX_REPORT_BYTES)?,
+                _ => read_package(&upload.format,&file.path,&raw)?,
+            }
         };
         let report_bytes = canonical_bytes(&parsed)?;
-        if report_bytes.len() > MAX_REPORT_BYTES || raw.len()+report_bytes.len() > MAX_BYTES as usize
+        if report_bytes.len() > MAX_REPORT_BYTES || total+report_bytes.len() as u64 > MAX_BYTES
         {
             return Err(Error::Resource("PCB 원문과 읽기 보고서 합계 또는 보고서 응답 상한을 초과했습니다."));
         }
         let loss_count = parsed["losses"].as_array().map_or(0,Vec::len);
-        let prefix = source_prefix(&file.artifact.uri)?;
         let report = Artifact {uri:format!("{prefix}/parsed/{}.json",job.run_id),
             bytes:report_bytes.len() as u64,sha256:sha256(&report_bytes)};
-        let artifacts = [&report,&file.artifact];
+        let artifacts = report_artifacts(&report,&upload.source_files);
         let result = json!({"profile":PCB_IMPORT_PROFILE,"upload_id":id,"format":upload.format,"status":"parsed_unapplied",
             "report":report,"source_files":upload.source_files,"runtime":runtime,"loss_count":loss_count,
             "artifacts":artifacts,"manufacturing_verified":false,"physics_verified":false});
@@ -156,10 +169,6 @@ impl Project
         {
             return Err(Error::Integrity("PCB 원문 읽기 작업의 종류가 다릅니다."));
         };
-        let [source] = upload.source_files.as_slice() else
-        {
-            return Err(Error::Integrity("완료한 PCB 보고서의 봉인 원문이 하나여야 합니다."));
-        };
         if result["upload_id"] != json!(id) || result["format"] != upload.format || result["profile"] != PCB_IMPORT_PROFILE
             || result["status"] != "parsed_unapplied" || result["source_files"] != serde_json::to_value(&upload.source_files)?
             || *upload_id != id || result["runtime"] != *runtime
@@ -167,8 +176,10 @@ impl Project
             return Err(Error::Integrity("PCB 읽기 결과와 원래 출처가 다릅니다."));
         }
         let report: Artifact = serde_json::from_value(result["report"].clone())?;
-        let prefix = source_prefix(&source.artifact.uri)?;
+        let (prefix,total) = source_set(id,&upload.source_files)?;
         if report.uri != format!("{prefix}/parsed/{}.json",job.run_id)
+            || total.checked_add(report.bytes).is_none_or(|sum| sum > MAX_BYTES)
+            || result["artifacts"] != serde_json::to_value(report_artifacts(&report,&upload.source_files))?
         {
             return Err(Error::Integrity("PCB 읽기 보고서의 소유 경로가 다릅니다."));
         }
@@ -178,6 +189,14 @@ impl Project
             || parsed["manufacturing_verified"] != false || parsed["physics_verified"] != false
         {
             return Err(Error::Integrity("봉인한 PCB 원문 읽기 보고서의 형식이 다릅니다."));
+        }
+        let records = parsed["records"].as_array().filter(|records| records.len() == upload.source_files.len())
+            .ok_or(Error::Integrity("PCB 읽기 보고서가 봉인한 전체 파일을 참조해야 합니다."))?;
+        let paths: BTreeSet<_> = records.iter().filter_map(|record| record["path"].as_str()).collect();
+        if paths.len() != upload.source_files.len() || upload.source_files.iter().any(|file| !paths.contains(file.path.as_str()))
+            || parsed["losses"].as_array().is_none_or(|rows| json!(rows.len()) != result["loss_count"])
+        {
+            return Err(Error::Integrity("PCB 읽기 보고서의 원문 대응 또는 손실 기록 수가 다릅니다."));
         }
         Ok(parsed)
     }
@@ -189,14 +208,44 @@ fn import_reader_identity(format: &str) -> Result<Value>
     {
         XNC_FORMAT => xnc_identity(),
         GERBER_FORMAT => gerber_identity(),
+        CAM_FORMAT => job_identity(),
         BOARD_FORMAT | FOOTPRINT_FORMAT => reader_identity(),
         _ => Err(Error::Unsupported("이 선언 형식의 네이티브 원문 읽기가 준비되지 않았습니다.")),
     }
 }
 
-fn source_prefix(uri: &str) -> Result<&str>
+/// @brief 여러 원문이 같은 소유 전송에 속하고 실제 파일 이름과 보존 바이트가 대응하는지 검사한다.
+fn source_set(id: Uuid, sources: &[SourceFile]) -> Result<(&str,u64)>
 {
-    uri.rsplit_once("/raw/").map(|(prefix,_)| prefix).ok_or(Error::Integrity("봉인 원문의 소유 경로가 다릅니다."))
+    let prefix = sources.first().and_then(|file| file.artifact.uri.rsplit_once("/raw/")).map(|(prefix,_)| prefix)
+        .filter(|prefix| prefix.starts_with("projects/") && prefix.ends_with(&format!("/pcb-imports/{id}")))
+        .ok_or(Error::Integrity("봉인 원문의 소유 경로가 다릅니다."))?;
+    if sources.len() > MAX_FILES
+    {
+        return Err(Error::Resource("봉인 원문의 파일 수 상한을 초과했습니다."));
+    }
+    let mut total = 0u64;
+    let mut names = BTreeSet::new();
+    for file in sources
+    {
+        crate::archive::validate_path(&file.artifact.uri)?;
+        let name = json!(file.path);
+        let name = source_filename(&name)?;
+        let key: String = name.nfc().case_fold().collect();
+        if file.artifact.uri != format!("{prefix}/raw/{name}") || !names.insert(key)
+            || !crate::archive::valid_digest(&file.artifact.sha256)
+        {
+            return Err(Error::Integrity("봉인 원문의 파일명 또는 등록 SHA-256이 다릅니다."));
+        }
+        total = total.checked_add(file.artifact.bytes).filter(|total| *total <= MAX_BYTES && file.artifact.bytes > 0)
+            .ok_or(Error::Resource("봉인 원문 합계가 16 MiB 상한을 초과했습니다."))?;
+    }
+    Ok((prefix,total))
+}
+
+fn report_artifacts<'a>(report: &'a Artifact, sources: &'a [SourceFile]) -> Vec<&'a Artifact>
+{
+    std::iter::once(report).chain(sources.iter().map(|file| &file.artifact)).collect()
 }
 
 /// @brief 원문 파일의 실제 층명·넷과 확인할 손실을 대응 폼의 기존 계약으로 반환한다.
@@ -208,7 +257,7 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
     for record in records
     {
         let data = &record["data"];
-        if data["schema"] == "rfad.xnc-read/0.1"
+        if matches!(data["schema"].as_str(),Some("rfad.xnc-read/0.1" | "rfad.gerber-job-read/0.1"))
         {
             continue;
         }

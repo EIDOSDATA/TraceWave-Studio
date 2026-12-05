@@ -2,12 +2,14 @@
 
 use super::model::FILE_LIMIT;
 use super::reader::decode_escapes;
+use super::CAM_FORMAT;
 use crate::canonical::sha256;
 use crate::{Error, Result, canonical_hash};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 mod gerber;
+mod job;
 mod xnc;
 
 pub(in crate::project) const XNC_FORMAT: &str = "xnc";
@@ -107,6 +109,16 @@ pub(in crate::project) fn gerber_identity() -> Result<Value>
     cam_identity("rfad.native-gerber-parser/0.1",include_bytes!("input/gerber.rs"))
 }
 
+/// @brief Job과 실제 참조 Gerber·XNC에 적용한 세 parser를 하나의 식별자로 묶는다.
+pub(in crate::project) fn job_identity() -> Result<Value>
+{
+    let mut identity = cam_identity("rfad.native-gerber-job-parser/0.1",include_bytes!("input/job.rs"))?;
+    let components = json!({"job":identity["source_sha256"],"gerber":gerber_identity()?["source_sha256"],
+        "xnc":xnc_identity()?["source_sha256"]});
+    identity["source_sha256"] = json!(canonical_hash(&components)?);
+    Ok(identity)
+}
+
 fn cam_identity(profile: &str, entry: &[u8]) -> Result<Value>
 {
     let source = json!({"entry":sha256(entry),
@@ -127,14 +139,27 @@ pub(in crate::project) fn read_gerber_package(name: &str, raw: &[u8], report_lim
     Ok(single_file_package(GERBER_FORMAT,name,gerber::read(source_text(raw)?,report_limit)?))
 }
 
+/// @brief Job의 이름을 선언한 원문 전부와 결합하고 원래 읽기 순서로 보고서를 작성한다.
+pub(in crate::project) fn read_job_package(files: &[(&str,&[u8])], report_limit: usize) -> Result<Value>
+{
+    Ok(file_package(CAM_FORMAT,job::read(files,report_limit)?))
+}
+
 fn single_file_package(format: &str, name: &str, data: Value) -> Value
 {
-    let losses: Vec<_> = data["losses"].as_array().into_iter().flatten().map(|loss| {
-        let mut loss = loss.clone();
-        loss["path"] = json!(name);
-        loss
+    file_package(format,vec![json!({"path":name,"data":data})])
+}
+
+fn file_package(format: &str, records: Vec<Value>) -> Value
+{
+    let losses: Vec<_> = records.iter().flat_map(|record| {
+        record["data"]["losses"].as_array().into_iter().flatten().map(|loss| {
+            let mut loss = loss.clone();
+            loss["path"] = record["path"].clone();
+            loss
+        })
     }).collect();
-    json!({"schema":"rfad.pcb-parse/0.1","format":format,"records":[{"path":name,"data":data}],
+    json!({"schema":"rfad.pcb-parse/0.1","format":format,"records":records,
         "mapping":[],"losses":losses,"raw_preservation_required":true,"manufacturing_verified":false,"physics_verified":false})
 }
 
