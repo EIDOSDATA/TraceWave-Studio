@@ -1,7 +1,7 @@
 //! @brief 완료한 PCB 청크를 봉인하고 원문 해석을 공개 작업 수명과 연결한다.
 
 use super::*;
-use crate::project::drawing::pcb_board::cam::input::{read_xnc_package,xnc_identity};
+use crate::project::drawing::pcb_board::cam::input::{gerber_identity,read_gerber_package,read_xnc_package,xnc_identity};
 use crate::project::drawing::pcb_board::import::{read_package,reader_identity};
 
 impl Project
@@ -118,6 +118,7 @@ impl Project
         let parsed = match upload.format.as_str()
         {
             XNC_FORMAT => read_xnc_package(&file.path,&raw,MAX_REPORT_BYTES)?,
+            GERBER_FORMAT => read_gerber_package(&file.path,&raw,MAX_REPORT_BYTES)?,
             _ => read_package(&upload.format,&file.path,&raw)?,
         };
         let report_bytes = canonical_bytes(&parsed)?;
@@ -187,6 +188,7 @@ fn import_reader_identity(format: &str) -> Result<Value>
     match format
     {
         XNC_FORMAT => xnc_identity(),
+        GERBER_FORMAT => gerber_identity(),
         BOARD_FORMAT | FOOTPRINT_FORMAT => reader_identity(),
         _ => Err(Error::Unsupported("이 선언 형식의 네이티브 원문 읽기가 준비되지 않았습니다.")),
     }
@@ -208,6 +210,12 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
         let data = &record["data"];
         if data["schema"] == "rfad.xnc-read/0.1"
         {
+            continue;
+        }
+        if data["schema"] == "rfad.gerber-read/0.1"
+        {
+            let file = record["path"].as_str().ok_or(Error::Integrity("Gerber 원문의 대응 이름이 필요합니다."))?;
+            gerber_mapping(file,data,&mut layers,&mut nets)?;
             continue;
         }
         if data["schema"] != "rfad.kicad-read/0.1"
@@ -244,8 +252,7 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
             }
             let code = item["net_code"].as_u64().unwrap_or(0).to_string();
             let name = &item["net_name"];
-            let label = format!("{} (코드 {code})",name.as_str().unwrap_or("이름과 연결 미정"));
-            nets.add(&code,json!({"source":code,"label":label,"source_name":name}))?;
+            add_net(&mut nets,&code,name.as_str())?;
         }
         for item in rows(&data["keepouts"])
         {
@@ -269,6 +276,57 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
     }).collect::<Result<Vec<_>>>()?;
     Ok(json!({"layers":layers.rows,"nets":nets.rows,"losses":losses,"manufacturing_profile_available":false,
         "ipc_profile_available":false,"region_count":0,"contact_count":0,"stack_count":0,"component_count":0}))
+}
+
+/// @brief Gerber 속성에 실제 기록된 제조 역할과 객체별 연결 후보만 제공한다.
+fn gerber_mapping(file: &str, data: &Value, layers: &mut Choices, nets: &mut Choices) -> Result<()>
+{
+    let function = data["file_attributes"][".FileFunction"].as_array();
+    let role = function.and_then(|rows| rows.first()).and_then(Value::as_str);
+    match role
+    {
+        Some("Copper") =>
+        {
+            layers.add(file,json!({"source":file,"label":file,"role":"conductor","side":null}))?;
+            for object in rows(&data["objects"])
+            {
+                let name = object["attributes"][".N"].as_array().and_then(|names| names.first())
+                    .and_then(Value::as_str).unwrap_or("");
+                add_net(nets,name,(!name.is_empty()).then_some(name))?;
+            }
+        }
+        Some("Soldermask" | "Paste") =>
+        {
+            let role = if role == Some("Soldermask") {"solder_mask"} else {"solder_paste"};
+            let side = function.and_then(|rows| {
+                if rows.iter().any(|row| row == "Top")
+                {
+                    Some("top")
+                }
+                else
+                {
+                    rows.iter().any(|row| row == "Bot" || row == "Bottom").then_some("bottom")
+                }
+            });
+            layers.add(file,json!({"source":file,"label":file,"role":role,"side":side}))?;
+        }
+        _ => ()
+    }
+    Ok(())
+}
+
+fn add_net(nets: &mut Choices, key: &str, name: Option<&str>) -> Result<()>
+{
+    let label = name.filter(|name| !name.is_empty()).unwrap_or("이름과 연결 미정");
+    let label = if !key.is_empty() && key.chars().all(char::is_numeric)
+    {
+        format!("{label} (코드 {key})")
+    }
+    else
+    {
+        label.to_owned()
+    };
+    nets.add(key,json!({"source":key,"label":label,"source_name":name}))
 }
 
 fn add_material_layer(layers: &mut Choices, name: &str) -> Result<()>

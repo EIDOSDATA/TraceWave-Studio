@@ -7,15 +7,45 @@ use crate::{Error, Result, canonical_hash};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod gerber;
 mod xnc;
 
 pub(in crate::project) const XNC_FORMAT: &str = "xnc";
+pub(in crate::project) const GERBER_FORMAT: &str = "gerber_x2";
 
 const MAX_OPERATIONS: usize = 65_536;
 const MAX_ATTRIBUTE_FIELDS: usize = 32;
 const MAX_ATTRIBUTE_CHARS: usize = 8192;
 
 type Tags = BTreeMap<String,Vec<String>>;
+
+#[derive(Clone,Copy)]
+enum Unit
+{
+    Millimeter,
+    Inch,
+}
+
+impl Unit
+{
+    fn scale(self) -> f64
+    {
+        match self
+        {
+            Self::Millimeter => 1.0,
+            Self::Inch => 25.4,
+        }
+    }
+
+    fn label(self) -> &'static str
+    {
+        match self
+        {
+            Self::Millimeter => "mm",
+            Self::Inch => "inch",
+        }
+    }
+}
 
 #[derive(Default)]
 struct Attributes
@@ -68,23 +98,44 @@ impl Attributes
 /// @brief XNC 문법과 공용 속성의 실제 소스를 읽기 결과의 엔진 해시로 묶는다.
 pub(in crate::project) fn xnc_identity() -> Result<Value>
 {
-    let source = json!({"entry":sha256(include_bytes!("input/xnc.rs")),
+    cam_identity("rfad.native-xnc-parser/0.1",include_bytes!("input/xnc.rs"))
+}
+
+/// @brief Gerber 해석에 연결된 문법과 실제 속성 소스의 식별자를 고정한다.
+pub(in crate::project) fn gerber_identity() -> Result<Value>
+{
+    cam_identity("rfad.native-gerber-parser/0.1",include_bytes!("input/gerber.rs"))
+}
+
+fn cam_identity(profile: &str, entry: &[u8]) -> Result<Value>
+{
+    let source = json!({"entry":sha256(entry),
         "attributes":sha256(include_bytes!("input.rs")),"escapes":sha256(include_bytes!("reader.rs"))});
-    Ok(json!({"profile_id":"rfad.native-xnc-parser/0.1","engine":"rust","entry_sha256":source["entry"],
+    Ok(json!({"profile_id":profile,"engine":"rust","entry_sha256":source["entry"],
         "source_sha256":canonical_hash(&source)?}))
 }
 
 /// @brief 원문 파일명과 XNC 읽기 결과를 고정 parser 보고서로 묶는다.
 pub(in crate::project) fn read_xnc_package(name: &str, raw: &[u8], report_limit: usize) -> Result<Value>
 {
-    let data = xnc::read(source_text(raw)?,report_limit)?;
+    Ok(single_file_package(XNC_FORMAT,name,xnc::read(source_text(raw)?,report_limit)?))
+}
+
+/// @brief 단독 Gerber의 해석형 객체와 원래 속성을 소유 파일에 연결한다.
+pub(in crate::project) fn read_gerber_package(name: &str, raw: &[u8], report_limit: usize) -> Result<Value>
+{
+    Ok(single_file_package(GERBER_FORMAT,name,gerber::read(source_text(raw)?,report_limit)?))
+}
+
+fn single_file_package(format: &str, name: &str, data: Value) -> Value
+{
     let losses: Vec<_> = data["losses"].as_array().into_iter().flatten().map(|loss| {
         let mut loss = loss.clone();
         loss["path"] = json!(name);
         loss
     }).collect();
-    Ok(json!({"schema":"rfad.pcb-parse/0.1","format":XNC_FORMAT,"records":[{"path":name,"data":data}],
-        "mapping":[],"losses":losses,"raw_preservation_required":true,"manufacturing_verified":false,"physics_verified":false}))
+    json!({"schema":"rfad.pcb-parse/0.1","format":format,"records":[{"path":name,"data":data}],
+        "mapping":[],"losses":losses,"raw_preservation_required":true,"manufacturing_verified":false,"physics_verified":false})
 }
 
 fn source_text(raw: &[u8]) -> Result<&str>

@@ -1,7 +1,7 @@
 //! @brief 공개 PCB 원문의 선언, 유한 청크 전송과 권위 진행 기록을 보존한다.
 
 use super::*;
-use super::drawing::pcb_board::cam::input::XNC_FORMAT;
+use super::drawing::pcb_board::cam::input::{GERBER_FORMAT,XNC_FORMAT};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
@@ -15,7 +15,7 @@ const MAX_FILES: usize = 40;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_UPLOADS: usize = 16;
 const MAX_REPORT_BYTES: usize = 768 * 1024;
-const PARSE_FORMATS: &[&str] = &[BOARD_FORMAT,FOOTPRINT_FORMAT,XNC_FORMAT];
+const PARSE_FORMATS: &[&str] = &[BOARD_FORMAT,FOOTPRINT_FORMAT,XNC_FORMAT,GERBER_FORMAT];
 const FORMATS: &[&str] = &["gerber_job", "gerber_x2", "ipc2581_revc", "kicad_mod", "kicad_pcb", "odbpp_zip", "xnc"];
 const RENESAS_SOURCE: &str = "https://lpccs-docs.renesas.com/DA14531_HW_Design_Examples/index.html";
 const VENDORS: &[(&str, &str, &str, &str)] = &[

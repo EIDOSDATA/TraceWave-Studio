@@ -1,39 +1,11 @@
 //! @brief 공개 XNC 원문의 단위, 절대 드릴 위치와 실제 직선 슬롯을 읽는다.
 
-use super::{Attributes, MAX_OPERATIONS, decimal, source_id_loss};
+use super::{Attributes, MAX_OPERATIONS, Unit, decimal, source_id_loss};
 use crate::{Error, Result, canonical_bytes};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 type Point = [f64;2];
-
-#[derive(Clone,Copy)]
-enum Unit
-{
-    Millimeter,
-    Inch,
-}
-
-impl Unit
-{
-    fn scale(self) -> f64
-    {
-        match self
-        {
-            Self::Millimeter => 1.0,
-            Self::Inch => 25.4,
-        }
-    }
-
-    fn label(self) -> &'static str
-    {
-        match self
-        {
-            Self::Millimeter => "mm",
-            Self::Inch => "inch",
-        }
-    }
-}
 
 #[derive(Clone,Copy,Eq,PartialEq)]
 enum Mode
