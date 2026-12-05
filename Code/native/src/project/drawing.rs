@@ -9,6 +9,7 @@ mod pdf_font;
 mod pdf_reader;
 mod svg;
 mod svg_reader;
+mod stackup;
 mod publication;
 mod reception;
 
@@ -34,6 +35,7 @@ enum View
 {
     Outline,
     Layer(Uuid),
+    Stackup,
 }
 
 struct LayerView
@@ -42,6 +44,12 @@ struct LayerView
     layer: Option<Uuid>,
     substrate: bool,
     mirror: bool,
+}
+
+enum Legend<'a>
+{
+    Plane(&'a Value),
+    Section(Vec<String>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -224,6 +232,11 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
     let mut pages = Vec::new();
     for view in views
     {
+        if matches!(view,View::Stackup)
+        {
+            pages.extend(stackup::layout(&paper,document,options,bounds,&outline,geometry,shapes)?);
+            continue;
+        }
         let layer = resolve_view(document,&view)?;
         let transform = SheetTransform::fit(&paper,bounds,layer.mirror)?;
         let mut paths = vec![path(&[outline.as_slice()],board_id,&Value::Null,&Value::Null,None,"",&transform)];
@@ -258,7 +271,7 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
                 }
             }
         }
-        pages.extend(paper_pages(&paper,bounds,&layer,&transform,options,&scene["board"],paths,dimensions)?);
+        pages.extend(paper_pages(&paper,bounds,&layer.label,&transform,options,Legend::Plane(&scene["board"]),paths,dimensions)?);
     }
     title_pages(&mut pages,document,snapshot,&paper,options)?;
     if pages.len() > 32 || pages.iter().map(|page| page["primitives"].as_array().map_or(0,Vec::len)).sum::<usize>() > 12_000
@@ -360,7 +373,8 @@ fn drawing_options(options: &Value) -> Result<(Paper,Vec<View>)>
         Some("outline") if row.as_object().is_some_and(|values| values.len() == 1) => Ok(View::Outline),
         Some("layer") if row.as_object().is_some_and(|values| values.len() == 2) =>
             Ok(View::Layer(serde_json::from_value(row["layer_id"].clone())?)),
-        Some("stackup" | "detail") => Err(Error::Unsupported("적층 단면과 상세 영역 도면은 별도의 투영이 필요합니다.")),
+        Some("stackup") => Ok(View::Stackup),
+        Some("detail") => Err(Error::Unsupported("상세 영역 도면은 별도의 투영이 필요합니다.")),
         _ => Err(Error::Schema("기술 도면의 외형 또는 소유 층 뷰를 명시하십시오.")),
     }).collect::<Result<_>>()?;
     Ok((Paper {width,height,scale},views))
@@ -510,31 +524,39 @@ fn diagnostic(error: &Error) -> Value
         "recoverable":true,"suggested_actions":[]})
 }
 
-fn paper_pages(paper: &Paper, bounds: [f64;4], layer: &LayerView, transform: &SheetTransform, options: &Value,
-    board: &Value, mut primitives: Vec<Value>, dimensions: Vec<Value>) -> Result<Vec<Value>>
+fn paper_pages(paper: &Paper, bounds: [f64;4], label: &str, transform: &SheetTransform, options: &Value,
+    legend: Legend<'_>, mut primitives: Vec<Value>, dimensions: Vec<Value>) -> Result<Vec<Value>>
 {
     let [w,h] = [paper.width,paper.height];
-    primitives.extend([text(12.0,h-13.0,&layer.label,4.0,"left"),
+    primitives.extend([text(12.0,h-13.0,label,4.0,"left"),
         rule([12.0,h-18.0],[w-12.0,h-18.0],BLUE,0.18),
         rule([w-78.0,54.0],[w-78.0,h-22.0],[177,187,199],0.18)]);
     let bar_end = 16.0+50.0*paper.scale;
     primitives.extend([rule([16.0,48.0],[bar_end,48.0],INK,0.35),
         rule([16.0,46.5],[16.0,49.5],INK,0.18),rule([bar_end,46.5],[bar_end,49.5],INK,0.18),
         text(16.0,42.0,"50 mm / 모델 길이",2.8,"left"),text(w-74.0,h-27.0,"연관 치수 / 원본 값",3.2,"left")]);
-    let side = if layer.mirror {-1.0} else {1.0};
+    let side = if transform.mirror {-1.0} else {1.0};
+    let section = matches!(legend,Legend::Section(_));
     let ax = 20.0;
     let ay = h-32.0;
     primitives.extend([rule([ax,ay],[ax+9.0*side,ay],BLUE,0.18),rule([ax,ay],[ax,ay+7.0],BLUE,0.18),
-        text(ax+10.0*side,ay-1.0,"+X",2.5,"left"),text(ax-2.0,ay+8.0,"+Y",2.5,"left")]);
+        text(ax+10.0*side,ay-1.0,"+X",2.5,"left"),text(ax-2.0,ay+8.0,if section {"+Z"} else {"+Y"},2.5,"left")]);
     let mut notes = Vec::new();
     if options["dimensions"] == true
     {
-        let [x0,y0,x1,y1] = bounds;
-        notes.push(format!("외형 X 범위: {} mm",display_significant_number(x1-x0,9)));
-        notes.push(format!("외형 Y 범위: {} mm",display_significant_number(y1-y0,9)));
-        if board["kind"] == "circle"
+        match legend
         {
-            notes.push(format!("기판 반지름: {} mm",display_significant_number(edges::number(&board["radius"])?,9)));
+            Legend::Plane(board) =>
+            {
+                let [x0,y0,x1,y1] = bounds;
+                notes.push(format!("외형 X 범위: {} mm",display_significant_number(x1-x0,9)));
+                notes.push(format!("외형 Y 범위: {} mm",display_significant_number(y1-y0,9)));
+                if board["kind"] == "circle"
+                {
+                    notes.push(format!("기판 반지름: {} mm",display_significant_number(edges::number(&board["radius"])?,9)));
+                }
+            }
+            Legend::Section(rows) => notes.extend(rows),
         }
         notes.extend(dimensions.iter().filter_map(|row| row["text"].as_str().map(str::to_owned)));
     }
@@ -548,7 +570,7 @@ fn paper_pages(paper: &Paper, bounds: [f64;4], layer: &LayerView, transform: &Sh
     {
         primitives.push(text(w-74.0,h-34.0-index as f64*4.4,line,2.8,"left"));
     }
-    if let Some(row) = dimensions.iter().find(|row| dimension_anchors(row,transform).is_some())
+    if !section && let Some(row) = dimensions.iter().find(|row| dimension_anchors(row,transform).is_some())
         && let Some([a,b]) = dimension_anchors(row,transform)
     {
         let start = [a[0],a[1]+3.0];
@@ -560,13 +582,13 @@ fn paper_pages(paper: &Paper, bounds: [f64;4], layer: &LayerView, transform: &Sh
         mark["dimension_key"] = row["dimension_key"].clone();
         primitives.push(mark);
     }
-    let viewport = json!({"rect_mm":transform.rect,"world_bounds_mm":bounds,"label":layer.label,
+    let viewport = json!({"rect_mm":transform.rect,"world_bounds_mm":bounds,"label":label,
         "transform":{"scale":transform.scale,"x_mm":transform.center[0],"y_mm":transform.center[1],"mirror_x":transform.mirror},
         "dimensions":dimensions,"primitives":[]});
     let mut pages = vec![page(w,h,vec![viewport],primitives)];
     for lines in lines.get(capacity..).unwrap_or_default().chunks(capacity)
     {
-        let heading = format!("{} / 연관 치수 계속",layer.label);
+        let heading = format!("{label} / 연관 치수 계속");
         let mut primitives = vec![text(12.0,h-13.0,&heading,4.0,"left")];
         primitives.extend(lines.iter().enumerate().map(|(index,line)| text(14.0,h-30.0-index as f64*4.4,line,2.8,"left")));
         pages.push(page(w,h,Vec::new(),primitives));

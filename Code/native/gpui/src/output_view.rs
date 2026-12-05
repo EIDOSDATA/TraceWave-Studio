@@ -360,7 +360,8 @@ impl OutputView
             {
                 view = view.child(label("output-views-label","도면 뷰".to_owned()));
                 let layers = std::iter::once(("기판 외형",json!({"kind":"outline"}))).chain(rows(&self.context["layers"]).iter()
-                    .map(|row| (row["name"].as_str().unwrap_or("이름 미기록 층"),json!({"kind":"layer","layer_id":row["id"]}))));
+                    .map(|row| (row["name"].as_str().unwrap_or("이름 미기록 층"),json!({"kind":"layer","layer_id":row["id"]}))))
+                    .chain(std::iter::once(("적층 단면",json!({"kind":"stackup"}))));
                 for (index,(name,kind)) in layers.enumerate()
                 {
                     let chosen = rows(&self.options["views"]).contains(&kind);

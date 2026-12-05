@@ -154,13 +154,21 @@ pub(super) fn json_file(name: &str, role: &'static str, value: &Value) -> Result
 fn source_bindings(document: &Value, pages: &[Value]) -> Result<Value>
 {
     let scene = super::super::canvas_scene::canvas_scene(document)?;
-    let names = rows(&scene["shapes"])?.iter().filter_map(|shape| {
+    let mut names = rows(&scene["shapes"])?.iter().filter_map(|shape| {
         Some((shape["id"].as_str()?.to_owned(),shape["label"].clone()))
     }).collect::<serde_json::Map<_,_>>();
     let mut dimensions = BTreeMap::<String,Vec<Value>>::new();
     let mut seen = BTreeSet::new();
     for page in pages
     {
+        for shape in rows(&page["primitives"])?.iter().filter(|row| row["role"] == "geometry" && row["source_id"] == row["layer_id"])
+        {
+            if let Some(id) = shape["source_id"].as_str()
+                && let Some(layer) = rows(&document["stackup"])?.iter().find(|layer| layer["id"] == id)
+            {
+                names.insert(id.to_owned(),layer["name"].clone());
+            }
+        }
         for view in rows(&page["viewports"])?
         {
             for row in rows(&view["dimensions"])?
