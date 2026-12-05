@@ -8,11 +8,12 @@ use unicode_normalization::UnicodeNormalization;
 
 mod adoption;
 pub(super) use adoption::scene::{attach_features as attach_scene_features, show as candidate_scene};
+pub(super) use adoption::placement::Motion as PcbPlacementMotion;
 mod desktop;
 mod ipc;
 mod manufacturing;
 mod odb;
-mod patch;
+pub(super) mod patch;
 mod reception;
 mod vendor;
 use ipc::IPC_FORMAT;

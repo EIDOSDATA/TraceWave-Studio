@@ -408,6 +408,10 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
             command["pcb_import"] = json!({"upload_id":upload_id,"review_hash":review_hash,"mapping":mapping,
                 "acknowledged_losses":acknowledged_losses,"reason":reason});
         }
+        if let Some(NativeCommand::PcbFeatures {editor,..}) = &record.native_command
+        {
+            command["pcb_editor"] = editor.clone();
+        }
         if let Some(NativeCommand::Design {design_rules_editor:Some(editor),..}) = &record.native_command
         {
             command["design_rules_editor"] = json!({"selection":editor["selection"],"operation":editor["operation"],"reason":editor["reason"]});
@@ -415,7 +419,8 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
         if let Some(NativeCommand::Template {schema_migration:Some(migration),..} |
             NativeCommand::Metadata {schema_migration:Some(migration),..} |
             NativeCommand::Parameter {schema_migration:Some(migration),..} |
-            NativeCommand::Design {schema_migration:Some(migration),..}) = &record.native_command
+            NativeCommand::Design {schema_migration:Some(migration),..} |
+            NativeCommand::PcbFeatures {schema_migration:Some(migration),..}) = &record.native_command
         {
             command["schema_migration"] = migration.clone();
         }
@@ -483,6 +488,13 @@ fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, recor
         let before = project.read_revision(edit_parent(parents,new)?)?;
         let after = project.read_revision(new)?;
         return crate::project::template::archive_commands(&before,&after,*instance);
+    }
+    if let Some(NativeCommand::PcbFeatures {forward,inverse,..}) = &record.native_command
+    {
+        let new = record.receipt.new_revision;
+        let before = project.read_revision(edit_parent(parents,new)?)?;
+        let after = project.read_revision(new)?;
+        return crate::project::pcb_features::archive_commands(&before,&after,forward,inverse);
     }
     if let Some(NativeCommand::PcbImport {reason,..}) = &record.native_command
     {

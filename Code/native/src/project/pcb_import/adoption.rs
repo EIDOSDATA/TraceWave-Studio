@@ -8,7 +8,7 @@ mod cam;
 mod fabrication;
 mod kicad;
 mod model;
-mod placement;
+pub(in crate::project) mod placement;
 pub(super) mod scene;
 mod vendor_regions;
 

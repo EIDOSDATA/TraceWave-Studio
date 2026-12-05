@@ -416,6 +416,14 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
     {
         crate::project::template::archive_changed_ids(forward,inverse)?
     }
+    else if command.get("pcb_editor").is_some()
+    {
+        let before = load("old_revision")?;
+        let after = load("new_revision")?;
+        crate::project::pcb_features::archive_commands(&before,&after,forward,inverse)?;
+        forward["payload"]["changes"].as_array().ok_or(Error::Integrity("PCB 편집의 원래 변경 목록이 없습니다."))?
+            .iter().map(|item| Ok(serde_json::from_value(item["id"].clone())?)).collect::<Result<Vec<_>>>()?
+    }
     else if let Some(changed) = crate::project::archived_geometry_ids(forward, || load("old_revision"))?
     {
         changed

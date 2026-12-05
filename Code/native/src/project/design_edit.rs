@@ -9,6 +9,7 @@ pub(super) mod rules;
 mod stack;
 pub(super) mod target;
 pub(super) use stack::validate_intervals;
+pub(super) use geometry::{references as validate_removed_geometry, validate as validate_pcb_member_geometry, validate_region as validate_geometry_region};
 
 use super::{Edit, EditTarget, NativeCommand, PendingEdit, Project, editable_archive_hash, external_key};
 use super::{footprint_metadata, solver_conditions};

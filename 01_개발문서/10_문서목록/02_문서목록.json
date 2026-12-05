@@ -28537,9 +28537,9 @@
       "path": "01_개발문서/05_기능설계/05_출력교환/05_기판형상과_제조파일_교환.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 17622,
-      "working_tree_sha256": "1a6d96085869397ba332cadb6fb21e0424dc8a67cc532060db841d9528dfc55b",
-      "text_lines": 134,
+      "bytes": 18768,
+      "working_tree_sha256": "f204e93f0194021d076c258f8e6b0e989184fd78533dcdc21cce64e8f84036f3",
+      "text_lines": 140,
       "text_status": "utf8_read"
     },
     {
@@ -32794,9 +32794,9 @@
       "path": "01_개발문서/07_검증/438_네이티브_공개요청과_MCP.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 273109,
-      "working_tree_sha256": "db57f44146b4a9c3f9df2e580e9e0bc66e935c9e1a6dd54e56a490ebe399470c",
-      "text_lines": 1176,
+      "bytes": 275036,
+      "working_tree_sha256": "a1adc9256450d42c30df565ca1d71e5e458611011b16a79e1560aef4b0e0a307",
+      "text_lines": 1184,
       "text_status": "utf8_read"
     },
     {
@@ -33438,8 +33438,8 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 17636,
-      "working_tree_sha256": "917299870804e261100be28abbb61fc5bbde9ea91efbf8b3f948fc4d9ddfa403",
+      "bytes": 17921,
+      "working_tree_sha256": "df22954aa13eca29d70019bf50d52826cd00f8072274eefacc0725d2ba2e1057",
       "text_lines": 43,
       "text_status": "utf8_read"
     },

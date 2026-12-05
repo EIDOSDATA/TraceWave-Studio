@@ -11,13 +11,45 @@ pub(super) struct Placement
     motion: Option<Motion>,
 }
 
-struct Motion
+pub(in crate::project) struct Motion
 {
     previous: Point,
     destination: Point,
     previous_angle: f64,
     final_angle: f64,
     flip: bool,
+}
+
+impl Motion
+{
+    /// @brief 원래 배치의 역변환과 새 배치의 회전 및 반사를 정의한다.
+    pub(in crate::project) fn new(previous: Point, destination: Point, previous_angle: f64, final_angle: f64, flip: bool) -> Self
+    {
+        Self {previous,destination,previous_angle,final_angle,flip}
+    }
+
+    /// @brief 원래 위치의 실제 좌표를 새 배치에 한 번만 대응한다.
+    pub(in crate::project) fn transform_point(&self, original: Point) -> Result<Point>
+    {
+        let [x,y] = [original[0]-self.previous[0],original[1]-self.previous[1]];
+        let (sin,cos) = sin_cos(-self.previous_angle);
+        let (s,c) = sin_cos(self.final_angle);
+        let sign = if self.flip {-1.0} else {1.0};
+        let (local_x,local_y) = (sign*(cos*x-sin*y),sin*x+cos*y);
+        let destination = [self.destination[0]+c*local_x-s*local_y,self.destination[1]+s*local_x+c*local_y];
+        if destination.iter().any(|value| !value.is_finite() || value.abs() > 1e6)
+        {
+            return Err(Error::Resource("풋프린트 배치가 좌표 상한을 초과했습니다."));
+        }
+        Ok(destination)
+    }
+
+    /// @brief 면 반전과 원래 회전을 반영해 방향각을 산출한다.
+    pub(in crate::project) fn transform_angle(&self, original: f64) -> f64
+    {
+        let local = original-self.previous_angle;
+        self.final_angle+if self.flip {180.0-local} else {local}
+    }
 }
 
 impl Placement
@@ -48,9 +80,7 @@ impl Placement
             return Err(Error::Resource("풋프린트 재배치의 원점 또는 회전이 표현 범위를 벗어났습니다."));
         }
         let new_side = side(&requested["side"])?;
-        Ok(Self {record:json!({"origin":[x,y],"rotation":angle,"side":new_side}),motion:Some(Motion {
-            previous,destination,previous_angle,final_angle,flip:previous_side != new_side,
-        })})
+        Ok(Self {record:json!({"origin":[x,y],"rotation":angle,"side":new_side}),motion:Some(Motion::new(previous,destination,previous_angle,final_angle,previous_side != new_side))})
     }
 
     pub(super) fn flip(&self) -> bool
@@ -64,16 +94,7 @@ impl Placement
         {
             return Ok(model::point(original,reference));
         };
-        let [x,y] = [original[0]-motion.previous[0],original[1]-motion.previous[1]];
-        let (sin,cos) = sin_cos(-motion.previous_angle);
-        let (s,c) = sin_cos(motion.final_angle);
-        let sign = if motion.flip {-1.0} else {1.0};
-        let (local_x,local_y) = (sign*(cos*x-sin*y),sin*x+cos*y);
-        let destination = [motion.destination[0]+c*local_x-s*local_y,motion.destination[1]+s*local_x+c*local_y];
-        if destination.iter().any(|value| !value.is_finite() || value.abs() > 1e6)
-        {
-            return Err(Error::Resource("풋프린트 배치가 좌표 상한을 초과했습니다."));
-        }
+        let destination = motion.transform_point(original)?;
         let positions = original.into_iter().zip(destination).map(|(old,new)| {
             changed(model::length(old,reference),model::length(new,reference))
         }).collect::<Vec<_>>();
@@ -82,10 +103,7 @@ impl Placement
 
     pub(super) fn angle(&self, original: f64, reference: &str) -> Value
     {
-        let updated = self.motion.as_ref().map_or(original,|motion| {
-            let local = original-motion.previous_angle;
-            motion.final_angle+if motion.flip {180.0-local} else {local}
-        });
+        let updated = self.motion.as_ref().map_or(original,|motion| motion.transform_angle(original));
         changed(model::angle(original,reference),model::angle(updated,reference))
     }
 

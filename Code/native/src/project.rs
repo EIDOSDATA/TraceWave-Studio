@@ -46,6 +46,7 @@ mod handoff_evidence;
 pub(crate) mod project_evidence;
 mod output_work;
 mod output_copy;
+pub(crate) mod pcb_features;
 mod pcb_import;
 pub use pcb_import::SelectedPcbSources;
 pub(crate) use pcb_import::{PCB_IMPORT_CHUNK_BYTES, PCB_IMPORT_PROFILE, PCB_IMPORT_WORKSPACE_LIMIT, PcbTransfer,
@@ -144,6 +145,14 @@ pub(crate) enum NativeCommand
 {
     PcbSelection,
     PcbImport {upload_id: Uuid,review_hash: String,mapping: Value,acknowledged_losses: Value,reason: String},
+    PcbFeatures {
+        forward: Value,
+        inverse: Value,
+        editor: Value,
+        selection: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema_migration: Option<Value>,
+    },
     PhysicalSetup { reason: String },
     NetworkImport { record_id: Uuid, engine: Value },
     NetworkAssessment { record_id: Uuid, engine: Value },

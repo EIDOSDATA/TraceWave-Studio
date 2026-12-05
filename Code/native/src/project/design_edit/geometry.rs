@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 const COMMON: &[&str] = &["id", "kind", "role", "frame_id", "layer_id", "net_id", "material_ref", "include_in_em", "include_in_export", "source_ref"];
 
-pub(super) fn validate(document: &Value, row: &mut Value, path: &str) -> Result<()>
+pub(in crate::project) fn validate(document: &Value, row: &mut Value, path: &str) -> Result<()>
 {
     if document["board"].is_null()
     {
@@ -126,7 +126,7 @@ fn ring(document: &Value, raw: &mut Value, path: &str, region: &str) -> Result<O
 }
 
 /// @brief 구멍은 외곽 안에 있어야 하며 좌표 범위에 맞는 공차로 모든 경계 접촉을 확인한다.
-fn validate_region(region: &Polygon, path: &str) -> Result<()>
+pub(in crate::project) fn validate_region(region: &Polygon, path: &str) -> Result<()>
 {
     let rings = std::iter::once(region.exterior()).chain(region.interiors()).collect::<Vec<_>>();
     let bounds = region.bounding_rect().ok_or(Error::Integrity("다각형 외곽과 구멍의 좌표가 비었습니다."))?;
@@ -246,7 +246,7 @@ fn ensure_reference(document: &Value, row: &Value, path: &str, field: &str, coll
     Ok(())
 }
 
-pub(super) fn references(document: &Value, id: &str) -> Result<()>
+pub(in crate::project) fn references(document: &Value, id: &str) -> Result<()>
 {
     for port in rows(&document["ports"])
     {

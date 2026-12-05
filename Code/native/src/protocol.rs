@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 mod handoff;
 mod pcb_import;
+mod pcb_features;
 mod physical;
 
 const VERSION: &str = "rfad.api/2.0";
@@ -519,6 +520,10 @@ impl Session
         {
             return domain_result(id,self.handoff_request(method,params,now));
         }
+        if pcb_features::READS.contains(&method) || method == crate::project::pcb_features::APPLY
+        {
+            return domain_result(id,self.pcb_features_request(method,params,now));
+        }
         if pcb_import::READS.contains(&method) || pcb_import::MUTATIONS.contains(&method)
         {
             return domain_result(id,self.pcb_import_request(method,params,now));
@@ -583,6 +588,7 @@ impl Session
             "drawing_profile":{"profile":crate::project::DRAWING_PROFILE,"preview":true,"build_formats":crate::project::DRAWING_BUILD_FORMATS},
             "handoff_profile":handoff::capabilities(),
             "pcb_import_profile":crate::project::pcb_import_capabilities(),
+            "pcb_features_profile":crate::project::pcb_features::capabilities(),
             "template_profile":crate::project::template::capabilities(),
             "edit_view_transport":{"profile":crate::project::EDIT_VIEW_TRANSPORT,"max_dto_bytes":crate::project::EDIT_VIEW_BYTES},
             "edit_view_pages":{"profile":crate::project::CANVAS_PAGE_PROFILE,"max_dto_bytes":crate::project::EDIT_VIEW_BYTES,
@@ -2042,7 +2048,7 @@ fn method_requires_project(method: &str) -> bool
         || RF_VALIDATION_READS.contains(&method) || matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page"
             | crate::project::DESIGN_RULES_GET | crate::project::DESIGN_RULES_CHECK | crate::project::project_evidence::METHOD)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
-        || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method)
+        || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method) || pcb_features::READS.contains(&method)
         || matches!(method, "template.synthesize" | "template.context" | "template.layout_candidates")
 }
 
@@ -2265,7 +2271,8 @@ fn project_methods() -> Map<String, Value>
         (SWEEP_SELECTION_READS, "rfad.sweep-selection/0.1"),
         (NETWORK_READS, crate::project::NETWORK_IMPORT_PROFILE),
         (MEASUREMENT_READS, crate::project::MEASUREMENT_PROFILE), (MEASUREMENT_MUTATIONS, crate::project::MEASUREMENT_PROFILE),
-        (pcb_import::READS, crate::project::PCB_IMPORT_PROFILE), (pcb_import::MUTATIONS, crate::project::PCB_IMPORT_PROFILE)]
+        (pcb_import::READS, crate::project::PCB_IMPORT_PROFILE), (pcb_import::MUTATIONS, crate::project::PCB_IMPORT_PROFILE),
+        (pcb_features::READS,crate::project::pcb_features::PROFILE), (&[crate::project::pcb_features::APPLY],crate::project::pcb_features::PROFILE)]
     {
         for name in names
         {
@@ -2337,6 +2344,7 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
                 "drawing_profile":{"profile":crate::project::DRAWING_PROFILE,"preview":true,"build_formats":crate::project::DRAWING_BUILD_FORMATS},
                 "handoff_profile":handoff::capabilities(),
                 "pcb_import_profile":crate::project::pcb_import_capabilities(),
+                "pcb_features_profile":crate::project::pcb_features::capabilities(),
                 "template_profile":crate::project::template::capabilities(),
                 "edit_view_transport":{"profile":crate::project::EDIT_VIEW_TRANSPORT,"max_dto_bytes":crate::project::EDIT_VIEW_BYTES},
                 "edit_view_pages":{"profile":crate::project::CANVAS_PAGE_PROFILE,"max_dto_bytes":crate::project::EDIT_VIEW_BYTES,
@@ -2431,7 +2439,7 @@ fn is_project_mutation(name: &str) -> bool
 {
     matches!(name,"job.cancel" | APPLY_COMMAND | PACKAGE_BUILD | crate::project::template::APPLY)
         || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name) || RF_VALIDATION_MUTATIONS.contains(&name)
-        || MEASUREMENT_MUTATIONS.contains(&name) || pcb_import::MUTATIONS.contains(&name)
+        || MEASUREMENT_MUTATIONS.contains(&name) || pcb_import::MUTATIONS.contains(&name) || name == crate::project::pcb_features::APPLY
         || crate::project::large_results::MUTATIONS.contains(&name)
         || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)

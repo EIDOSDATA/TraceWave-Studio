@@ -10,14 +10,14 @@ const COLLECTIONS: &[&str] = &[
     "pcb.footprints","pcb.holes","pcb.imports","pcb.keepouts","ports","stackup",
 ];
 
-pub(super) struct Patch
+pub(in crate::project) struct Patch
 {
     pub payload: Value,
     pub changed_ids: Vec<Uuid>,
 }
 
 /// @brief 기존 문서에 PCB 목록이 없었던 경우를 비어 있는 조회와 구분한다.
-pub(super) fn empty_pcb() -> Value
+pub(in crate::project) fn empty_pcb() -> Value
 {
     let mut result = json!({"schema":"rfad.pcb/0.1"});
     for key in PCB_KEYS
@@ -28,7 +28,7 @@ pub(super) fn empty_pcb() -> Value
 }
 
 /// @brief 하나의 개정에서 실제 달라진 레코드와 당시 컨테이너 상태를 해시로 묶는다.
-pub(super) fn build(before: &Value, after: &Value, operation: &str, reason: &str) -> Result<Patch>
+pub(in crate::project) fn build(before: &Value, after: &Value, operation: &str, reason: &str) -> Result<Patch>
 {
     let mut changes = Vec::new();
     let mut changed_ids = BTreeSet::new();

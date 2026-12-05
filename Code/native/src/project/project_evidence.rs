@@ -126,7 +126,7 @@ impl Project
     {
         let (kind, payload) = match &record.native_command
         {
-            Some(NativeCommand::Design {forward,..} | NativeCommand::Parameter {forward,..}) => return Ok(forward.clone()),
+            Some(NativeCommand::Design {forward,..} | NativeCommand::Parameter {forward,..} | NativeCommand::PcbFeatures {forward,..}) => return Ok(forward.clone()),
             Some(NativeCommand::Metadata {kind,..}) => (kind.command(), Value::Null),
             Some(NativeCommand::Template {instance,..}) => (super::template::ARCHIVE_COMMAND, json!({"instance_id":instance})),
             Some(NativeCommand::PcbSelection) => ("pcb_stackup.apply", Value::Null),
