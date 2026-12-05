@@ -56,10 +56,6 @@ pub(super) fn validate(before: &Value, after: &Value, changes: &[Uuid]) -> Resul
     view.board()?;
     view.materials_and_stackup()?;
     view.geometry_and_ports()?;
-    if view.affects_copper_fill()
-    {
-        return Err(Error::Unsupported("활성 구리면의 재채움을 검증한 뒤 이 매개변수 변경을 적용할 수 있습니다.").at_field("parameters"));
-    }
     Ok(())
 }
 
@@ -286,23 +282,6 @@ impl ReferenceCheck<'_>
         Ok(())
     }
 
-    fn affects_copper_fill(&self) -> bool
-    {
-
-        let changed_shape = ["board", "stackup", "pcb", "geometry", "ports"].iter().any(|key| self.relates(&self.after[*key]));
-        changed_shape && has_active_pour(self.after)
-    }
-}
-
-/// @brief 저장된 정밀 편집의 후속 기록으로 아직 살아 있는 구리면을 구분한다.
-pub(in crate::project) fn has_active_pour(document: &Value) -> bool
-{
-    let records = rows(&document["extensions"]["rfad.precision-origin"]["records"]);
-    records.iter().any(|record| {
-        record["operation"] == "copper_pour" && !records.iter().filter(|later| {
-            matches!(later["operation"].as_str(), Some("copper_pour" | "restore_copper_outline"))
-        }).any(|later| later["engine"]["pour_parent"] == record["id"])
-    })
 }
 
 fn rows(value: &Value) -> &[Value]

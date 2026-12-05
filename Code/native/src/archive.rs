@@ -392,7 +392,8 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
 {
     let forward = &command["command"];
     let inverse = &command["inverse_command"];
-    let changed_ids = if forward["type"] == crate::project::ANNOTATION_COMMAND || inverse["type"] == crate::project::ANNOTATION_COMMAND
+    let source = crate::project::copper_archive_source(forward);
+    let mut changed_ids = if forward["type"] == crate::project::ANNOTATION_COMMAND || inverse["type"] == crate::project::ANNOTATION_COMMAND
     {
         if forward["type"] != inverse["type"]
         {
@@ -404,11 +405,11 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
     {
         crate::project::template::archive_changed_ids(forward,inverse)?
     }
-    else if let Some(changed) = crate::project::archived_geometry_ids(forward, inverse)?
+    else if let Some(changed) = crate::project::archived_geometry_ids(forward)?
     {
         changed
     }
-    else if forward["type"] == "board.set" || crate::project::is_parameter_archive(forward)
+    else if source["type"] == "board.set" || crate::project::is_parameter_archive(forward)
     {
         let load = |key: &str| -> Result<Value> {
             let revision: Uuid = serde_json::from_value(command[key].clone())?;
@@ -417,7 +418,7 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
         };
         let before = load("old_revision")?;
         let after = load("new_revision")?;
-        if forward["type"] == "board.set"
+        if source["type"] == "board.set"
         {
             crate::project::board_history_ids(&before, &after)?
         }
@@ -439,6 +440,7 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
         let mut ids = BTreeSet::new();
         for operation in [forward, inverse]
         {
+            let operation = crate::project::copper_archive_source(operation);
             if operation["type"].as_str().is_some_and(|name| name.starts_with("metadata."))
             {
                 ids.insert(project_id);
@@ -447,6 +449,13 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
         }
         ids.into_iter().collect()
     };
+    for id in crate::project::copper_history_ids(forward, inverse)?
+    {
+        if !changed_ids.contains(&id)
+        {
+            changed_ids.push(id);
+        }
+    }
     Ok(Edit {
         before:serde_json::from_value(command["old_revision"].clone())?,
         after:serde_json::from_value(command["new_revision"].clone())?,

@@ -16,11 +16,11 @@ const REPLAY: &str = "pcb.copper-pour.replay";
 const FIELD: &str = "selection_ids";
 
 #[derive(Default)]
-pub(super) struct FillHistory
+pub(in crate::project) struct FillHistory
 {
-    pub(super) forward: Vec<Value>,
-    pub(super) inverse: Vec<Value>,
-    pub(super) changed: Vec<Uuid>,
+    pub(in crate::project) forward: Vec<Value>,
+    pub(in crate::project) inverse: Vec<Value>,
+    pub(in crate::project) changed: Vec<Uuid>,
 }
 
 /// @brief 초도 채움 이후 남아 있는 구리면 정의만 원래 영역 ID로 조회한다.
@@ -93,7 +93,7 @@ fn identity(value: &Value) -> Result<Uuid>
     Ok(serde_json::from_value(value.clone())?)
 }
 
-pub(super) fn command(operation: Value, patches: Vec<Value>) -> Value
+pub(in crate::project) fn command(operation: Value, patches: Vec<Value>) -> Value
 {
     if patches.is_empty()
     {
@@ -102,7 +102,7 @@ pub(super) fn command(operation: Value, patches: Vec<Value>) -> Value
     json!({"type": REPLAY, "payload": {"command": operation, "islands": patches}})
 }
 
-pub(super) fn split(operation: &Value) -> (&Value, Option<&Value>)
+pub(in crate::project) fn split(operation: &Value) -> (&Value, Option<&Value>)
 {
     if operation["type"] == REPLAY
     {
@@ -114,23 +114,95 @@ pub(super) fn split(operation: &Value) -> (&Value, Option<&Value>)
     }
 }
 
-/// @brief 변경 전후의 원문과 파생 도체를 같은 편집 명령의 정방향과 역방향에 봉인한다.
-pub(super) fn propagate(before: &Value, after: &mut Value, changed: Uuid) -> Result<FillHistory>
+#[derive(Clone, Copy)]
+pub(in crate::project) enum Trigger
 {
-    let key = changed.to_string();
-    let left = find(before, &key);
-    let right = find(after, &key).cloned();
-    if physical_value(before, left.unwrap_or(&Value::Null))? == physical_value(after, right.as_ref().unwrap_or(&Value::Null))?
+    Geometry(Uuid),
+    Board,
+    Stack,
+    Parameters,
+}
+
+#[derive(Default)]
+struct RefillScope
+{
+    boundary: bool,
+    through_layers: bool,
+    obstacles: bool,
+    geometry: Vec<String>,
+}
+
+impl Trigger
+{
+    fn targets(self, before: &Value, after: &Value) -> Result<RefillScope>
+    {
+        let outline = |document: &Value| json!([document["board"]["outline"], document["board"]["frame_id"]]);
+        let stack = |document: &Value| rows(&document["stackup"]).iter()
+            .map(|row| json!([row["id"], row["role"], row["order"]])).collect::<Vec<_>>();
+        let physical_changed = |extract: fn(&Value) -> Value| -> Result<bool> {
+            Ok(physical_value(before, &extract(before))? != physical_value(after, &extract(after))?)
+        };
+        let change = |id: &str| -> Result<bool> {
+            let old = find(before, id).unwrap_or(&Value::Null);
+            let new = find(after, id).unwrap_or(&Value::Null);
+            Ok(physical_value(before, old)? != physical_value(after, new)?)
+        };
+        let mut scope = RefillScope::default();
+        match self
+        {
+            Self::Geometry(id) =>
+            {
+                let id = id.to_string();
+                if change(&id)?
+                {
+                    scope.geometry.push(id);
+                }
+            }
+            Self::Board => { scope.boundary = physical_changed(outline)?; }
+            Self::Stack => { scope.through_layers = stack(before) != stack(after); }
+            Self::Parameters =>
+            {
+                scope.boundary = physical_changed(outline)?;
+                scope.obstacles = physical_changed(|doc| json!([doc["board"]["cutouts"], doc["pcb"]["holes"], doc["pcb"]["keepouts"], doc["ports"]]))?;
+                for row in rows(&before["geometry"])
+                {
+                    let id = row["id"].as_str().ok_or(Error::Integrity("재채움 전파에 원래 도체 UUID가 필요합니다."))?;
+                    if change(id)?
+                    {
+                        scope.geometry.push(id.to_owned());
+                    }
+                }
+            }
+        }
+        Ok(scope)
+    }
+}
+
+/// @brief 변경 전후의 원문과 파생 도체를 같은 편집 명령의 정방향과 역방향에 봉인한다.
+pub(in crate::project) fn propagate(before: &Value, after: &mut Value, trigger: Trigger) -> Result<FillHistory>
+{
+    let mut zones = active(before).peekable();
+    if zones.peek().is_none()
     {
         return Ok(FillHistory::default());
     }
+    let scope = trigger.targets(before, after)?;
     let mut derived = FillHistory::default();
-    for (owner, record) in active(before)
+    for (owner, record) in zones
     {
         let source = required(after, owner)?;
         let affects = |document, shape: &Value| shape["net_id"] != source["net_id"] && on_layer(document, shape, &source["layer_id"]);
-        if owner != key && !left.is_some_and(|row| affects(before, row)) && !right.as_ref().is_some_and(|row| affects(after, row))
+        let via_changed = scope.through_layers && rows(&after["geometry"]).iter().filter(|row| row["kind"] == "via")
+            .any(|via| affects(before, via) != affects(after, via));
+        let hit = scope.geometry.iter().any(|id| id == owner || find(before, id).is_some_and(|row| affects(before, row))
+            || find(after, id).is_some_and(|row| affects(after, row)));
+        if !scope.obstacles && !via_changed && !hit
         {
+            if scope.boundary
+            {
+                let outline = original_outline(after, source, record)?;
+                fill_geometry::original_outline(after, &outline)?;
+            }
             continue;
         }
         let old = snapshot(before, owner)?;
@@ -147,12 +219,40 @@ pub(super) fn propagate(before: &Value, after: &mut Value, changed: Uuid) -> Res
     Ok(derived)
 }
 
+pub(crate) fn archive_source(operation: &Value) -> &Value
+{
+    split(operation).0
+}
+
+/// @brief ZIP의 구리면 전후 모습을 합쳐 원래 영수증의 섬 ID 순서를 복원한다.
+pub(crate) fn archived_ids(operation: &Value, inverse: &Value) -> Result<Vec<Uuid>>
+{
+    let (_, forward) = split(operation);
+    let (_, reversed) = split(inverse);
+    let mut changed = Vec::new();
+    for patch in forward.into_iter().flat_map(rows)
+    {
+        let previous = reversed.into_iter().flat_map(rows).find(|entry| entry["owner"] == patch["owner"])
+            .ok_or(Error::Integrity("구리면 편집의 역방향 보존 이력이 없습니다."))?;
+        let affected = rows(&patch["desired"]["rows"]).iter().chain(rows(&previous["desired"]["rows"]))
+            .map(|row| identity(&row["id"])).collect::<Result<BTreeSet<_>>>()?;
+        for id in affected
+        {
+            if !changed.contains(&id)
+            {
+                changed.push(id);
+            }
+        }
+    }
+    Ok(changed)
+}
+
 fn patch(owner: &str, before: &Value, after: &Value) -> Result<Value>
 {
     Ok(json!({"owner":owner, "expected":canonical_hash(before)?, "desired":after}))
 }
 
-pub(super) fn replay(before: &Value, after: &mut Value, patches: &Value) -> Result<()>
+pub(in crate::project) fn replay(before: &Value, after: &mut Value, patches: &Value) -> Result<()>
 {
     let patches = patches.as_array().filter(|patches| patches.len() <= 64)
         .ok_or(Error::Resource("구리면 편집 이력의 수를 확인하십시오.").at_field(KEY))?;
@@ -240,10 +340,7 @@ fn apply_snapshot(document: &mut Value, owner: &str, old: &Value, desired: &Valu
 fn refill(document: &Value, owner: &str, record: &Value, current: &Value) -> Result<Value>
 {
     let current_rows = rows(&current["rows"]);
-    let mut original = current_rows[0].clone();
-    original["outer"] = record["engine"]["outline"]["outer"].clone();
-    original["holes"] = record["engine"]["outline"]["holes"].clone();
-    frame(document, &original)?;
+    let original = original_outline(document, &current_rows[0], record)?;
     let obstacles = obstacles(document, &original)?;
     let parts = fill_geometry::fill(document, &original, &record["values"], obstacles)?;
     let ids = assign(document, owner, current_rows, &parts)?;
@@ -279,6 +376,15 @@ fn refill(document: &Value, owner: &str, record: &Value, current: &Value) -> Res
     }
     let registered = current["registered"] == true || output.len() > 1 || record["engine"]["island_scheme"] == 1;
     Ok(json!({"registered":registered, "rows":output}))
+}
+
+fn original_outline(document: &Value, source: &Value, record: &Value) -> Result<Value>
+{
+    let mut original = source.clone();
+    original["outer"] = record["engine"]["outline"]["outer"].clone();
+    original["holes"] = record["engine"]["outline"]["holes"].clone();
+    frame(document, &original)?;
+    Ok(original)
 }
 
 fn frame(document: &Value, row: &Value) -> Result<()>
@@ -490,7 +596,7 @@ mod tests
         let row = edited["geometry"].as_array_mut().unwrap().iter_mut().find(|row| row["id"] == json!(track)).unwrap();
         row["end"] = xy(6.0,9.8);
         let mut after = edited.clone();
-        let history = propagate(&before, &mut after, track).unwrap();
+        let history = propagate(&before, &mut after, Trigger::Geometry(track)).unwrap();
         let owner = plane.to_string();
         assert_eq!(registered_members(&after, &owner), &[json!(plane), json!(slots(plane)[1])]);
         let point = geo::Point::new(2.0, 2.0);

@@ -2,11 +2,12 @@
 
 mod references;
 
-pub(super) use references::{has_active_pour, occupied};
+pub(super) use references::occupied;
 
 use super::{Edit, EditTarget, NativeCommand, PendingEdit, Project, editable_archive_hash, external_key};
 use super::design_sweep::expression::{ExpressionProblem, ParameterGraph, expression_record};
 use super::network_import::quantity::unit_scale;
+use super::design_edit::{check_count, copper};
 use super::footprint_metadata;
 use crate::{Error, MoveReceipt, Result};
 use serde::{Deserialize, Serialize};
@@ -75,10 +76,23 @@ impl Project
         let before = self.read_revision(expected)?;
         let id = parameter_id(kind, payload)?;
         let mut candidate = edit_parameter(&before, kind, payload, id)?;
+        let refill = copper::propagate(&before, &mut candidate.document, copper::Trigger::Parameters)?;
+        if !refill.changed.is_empty()
+        {
+            check_count(&candidate.document, "geometry")?;
+        }
         let metadata = footprint_metadata::update(&before, &mut candidate.document, None)?;
-        let forward = footprint_metadata::command(json!({"type": kind.command(), "payload": payload}), footprint_metadata::inverse(&metadata));
-        let inverse = footprint_metadata::command(candidate.inverse, metadata.clone());
+        let undo_metadata = footprint_metadata::inverse(&metadata);
         candidate.changed_ids.splice(1..1, footprint_metadata::changed_ids(&metadata)?);
+        for id in refill.changed
+        {
+            if !candidate.changed_ids.contains(&id)
+            {
+                candidate.changed_ids.push(id);
+            }
+        }
+        let forward = copper::command(footprint_metadata::command(json!({"type": kind.command(), "payload": payload}), undo_metadata), refill.forward);
+        let inverse = copper::command(footprint_metadata::command(candidate.inverse, metadata), refill.inverse);
         let invalidation = INVALIDATION.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
         let mut history = self.edit_history().clone();
         history.record(Edit {
@@ -119,18 +133,28 @@ fn parameter_id(kind: ParameterKind, payload: &Value) -> Result<Uuid>
 /// @brief 편집 사본에서 수식, 차원, 이름과 기존 설계 참조를 검증한다.
 pub(crate) fn apply_parameter_archive(before: &Value, operation: &Value) -> Result<Value>
 {
-    let (inner, replay) = footprint_metadata::split(operation);
+    let (base, refill) = copper::split(operation);
+    let (inner, replay) = footprint_metadata::split(base);
     let kind = inner["type"].as_str().and_then(ParameterKind::parse).ok_or(Error::Unsupported("지원하지 않는 매개변수 명령입니다."))?;
     let payload = &inner["payload"];
     let id = parameter_id(kind, payload)?;
     let mut candidate = edit_parameter(before, kind, payload, id)?;
+    if let Some(patches) = refill
+    {
+        copper::replay(before, &mut candidate.document, patches)?;
+    }
+    else
+    {
+        copper::propagate(before, &mut candidate.document, copper::Trigger::Parameters)?;
+    }
     footprint_metadata::update(before, &mut candidate.document, replay)?;
     Ok(candidate.document)
 }
 
 pub(crate) fn is_parameter_archive(operation: &Value) -> bool
 {
-    let (inner, _) = footprint_metadata::split(operation);
+    let (base, _) = copper::split(operation);
+    let (inner, _) = footprint_metadata::split(base);
     inner["type"].as_str().and_then(ParameterKind::parse).is_some()
 }
 
@@ -265,7 +289,8 @@ fn command_for(parameters: &Value, id: &str) -> Value
 /// @brief 파생값 변경 순서와 직접 지정한 매개변수를 ZIP 복원 시 되살린다.
 pub(crate) fn parameter_history_ids(before: &Value, after: &Value, operation: &Value) -> Result<Vec<Uuid>>
 {
-    let (inner, replay) = footprint_metadata::split(operation);
+    let (base, _) = copper::split(operation);
+    let (inner, replay) = footprint_metadata::split(base);
     let primary: Uuid = serde_json::from_value(inner["payload"]["id"].clone())?;
     let graph = ParameterGraph::parse(&after["parameters"]).map_err(ExpressionProblem::into_edit_error)?;
     let mut ids = vec![primary];
@@ -297,5 +322,11 @@ pub(super) fn parameter_history_schema(first: &Value, second: &Value) -> Result<
     let mut candidate = before.clone();
     candidate["schema_version"] = after["schema_version"].clone();
     candidate["parameters"] = after["parameters"].clone();
+    candidate["geometry"] = after["geometry"].clone();
+    candidate["extensions"] = after["extensions"].clone();
+    if let Some(pcb) = after.get("pcb")
+    {
+        candidate["pcb"] = pcb.clone();
+    }
     Ok((editable_archive_hash(&candidate)? == editable_archive_hash(after)?).then(|| after["schema_version"].clone()))
 }

@@ -1,6 +1,6 @@
 //! @brief 일반 설계 명령에서 원래 참조와 검증한 값을 한 개정에 저장한다.
 
-mod copper;
+pub(super) mod copper;
 mod geometry;
 mod geometry_dependencies;
 mod port;
@@ -9,7 +9,7 @@ pub(super) use stack::validate_intervals;
 
 use super::{Edit, EditTarget, NativeCommand, PendingEdit, Project, editable_archive_hash, external_key};
 use super::footprint_metadata;
-use super::parameter_edit::{checked_quantity, has_active_pour, occupied};
+use super::parameter_edit::{checked_quantity, occupied};
 use crate::{Error, MoveReceipt, Result};
 use geo::{Area, Coord, LineString, Polygon, Validation};
 use serde_json::{Value, json};
@@ -46,6 +46,17 @@ impl DesignKind
             "port.remove" => Some(Self::Remove(Entity::Port)),
             "geometry.set" => Some(Self::Set(Entity::Geometry)),
             "geometry.remove" => Some(Self::Remove(Entity::Geometry)),
+            _ => None,
+        }
+    }
+
+    fn copper_trigger(self, ids: &[Uuid]) -> Option<copper::Trigger>
+    {
+        match self
+        {
+            Self::Board => Some(copper::Trigger::Board),
+            Self::Set(Entity::Layer) | Self::Remove(Entity::Layer) => Some(copper::Trigger::Stack),
+            Self::Set(Entity::Geometry) | Self::Remove(Entity::Geometry) => ids.first().copied().map(copper::Trigger::Geometry),
             _ => None,
         }
     }
@@ -118,9 +129,9 @@ impl Project
         let before = self.read_revision(expected)?;
         let mut changed = design_edit(&before, kind, payload)?;
         let mut forward = json!({"type": kind.command(), "payload": payload});
-        if matches!(kind, DesignKind::Set(Entity::Geometry) | DesignKind::Remove(Entity::Geometry))
+        if let Some(trigger) = kind.copper_trigger(&changed.changed_ids)
         {
-            let refill = copper::propagate(&before, &mut changed.document, changed.changed_ids[0])?;
+            let refill = copper::propagate(&before, &mut changed.document, trigger)?;
             check_count(&changed.document, "geometry")?;
             let metadata = footprint_metadata::update(&before, &mut changed.document, None)?;
             forward = copper::command(footprint_metadata::command(forward, footprint_metadata::inverse(&metadata)), refill.forward);
@@ -184,7 +195,7 @@ pub(crate) fn apply_design_archive(before: &Value, operation: &Value) -> Result<
     let (inner, replay) = footprint_metadata::split(edit);
     let kind = inner["type"].as_str().and_then(DesignKind::parse).ok_or(Error::Unsupported("지원하지 않는 설계 명령입니다."))?;
     let mut changed = design_edit(before, kind, &inner["payload"])?;
-    if matches!(kind, DesignKind::Set(Entity::Geometry) | DesignKind::Remove(Entity::Geometry))
+    if let Some(trigger) = kind.copper_trigger(&changed.changed_ids)
     {
         if let Some(patches) = refill
         {
@@ -192,7 +203,7 @@ pub(crate) fn apply_design_archive(before: &Value, operation: &Value) -> Result<
         }
         else
         {
-            copper::propagate(before, &mut changed.document, changed.changed_ids[0])?;
+            copper::propagate(before, &mut changed.document, trigger)?;
         }
         footprint_metadata::update(before, &mut changed.document, replay)?;
     }
@@ -200,41 +211,21 @@ pub(crate) fn apply_design_archive(before: &Value, operation: &Value) -> Result<
 }
 
 /// @brief 보존 이력에서 도체 ID 뒤에 실제로 수정 상태가 바뀐 풋프린트 ID만 복원한다.
-pub(crate) fn archived_geometry_ids(operation: &Value, inverse: &Value) -> Result<Option<Vec<Uuid>>>
+pub(crate) fn archived_geometry_ids(operation: &Value) -> Result<Option<Vec<Uuid>>>
 {
-    let (edit, refill) = copper::split(operation);
+    let (edit, _) = copper::split(operation);
     let (inner, replay) = footprint_metadata::split(edit);
     let field = match inner["type"].as_str()
     {
         Some("geometry.set") => &inner["payload"]["geometry"]["id"],
-        Some("geometry.remove") => &inner["payload"]["id"],
+        Some("layer.set") => &inner["payload"]["layer"]["id"],
+        Some("geometry.remove" | "layer.remove") => &inner["payload"]["id"],
         _ => return Ok(None),
     };
     let mut changed = vec![uuid(field, "command.payload.id")?];
     if let Some(entries) = replay
     {
         changed.extend(footprint_metadata::changed_ids(rows(entries))?);
-    }
-    if let Some(patches) = refill
-    {
-        let (_, reversed) = copper::split(inverse);
-        for patch in rows(patches)
-        {
-            let mut affected = std::collections::BTreeSet::new();
-            let previous = reversed.into_iter().flat_map(rows).find(|item| item["owner"] == patch["owner"])
-                .ok_or(Error::Integrity("구리면 편집의 역방향 보존 이력이 없습니다."))?;
-            for row in rows(&patch["desired"]["rows"]).iter().chain(rows(&previous["desired"]["rows"]))
-            {
-                affected.insert(uuid(&row["id"], "pcb.copper-islands.id")?);
-            }
-            for id in affected
-            {
-                if !changed.contains(&id)
-                {
-                    changed.push(id);
-                }
-            }
-        }
     }
     Ok(Some(changed))
 }
@@ -326,11 +317,6 @@ fn replace_board(document: &mut Value, payload: &Value) -> Result<(Vec<Uuid>, Va
             return Err(Error::Unsupported("현재 완성 적층 두께 규약만 지원합니다.").at_field("board.thickness_convention"));
         }
         validate_outline(document, &mut replacement["outline"])?;
-    }
-    if (previous["outline"] != replacement["outline"] || previous["frame_id"] != replacement["frame_id"])
-        && has_active_pour(document)
-    {
-        return Err(Error::Unsupported("활성 구리면의 재채움을 검증한 뒤 기판 외곽 변경을 적용할 수 있습니다.").at_field("board.outline"));
     }
     let changed = board_history_ids(&json!({"board": previous}), &json!({"board": replacement}))?;
     document["board"] = replacement;
@@ -498,12 +484,6 @@ fn edit_entity(document: &mut Value, payload: &Value, entity: Entity, set: bool)
         None
     };
 
-    if entity == Entity::Layer && has_active_pour(document)
-        && (current.as_ref().map(|row| (&row["role"], &row["order"])) != replacement.as_ref().map(|row| (&row["role"], &row["order"])))
-    {
-        return Err(Error::Unsupported("활성 구리면의 재채움을 검증한 뒤 적층 순서 변경을 적용할 수 있습니다.").at_field("stackup"));
-    }
-
     if entity == Entity::Geometry
     {
         geometry_dependencies::check(document, &key, current.as_ref(), replacement.as_ref())?;
@@ -554,7 +534,7 @@ fn missing_reference(collection: &str, row: &Value, attribute: &str) -> Error
         &format!("{collection}.{}.{attribute}", row["id"].as_str().unwrap_or_default()))
 }
 
-fn check_count(document: &Value, collection: &str) -> Result<()>
+pub(super) fn check_count(document: &Value, collection: &str) -> Result<()>
 {
     if rows(&document["geometry"]).len() > 10_000
     {

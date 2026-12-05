@@ -28,6 +28,7 @@ mod parameter_edit;
 mod footprint_metadata;
 mod design_edit;
 pub(crate) use design_edit::{DesignKind, apply_design_archive, archived_geometry_ids, board_history_ids};
+pub(crate) use design_edit::copper::{archived_ids as copper_history_ids, archive_source as copper_archive_source};
 pub(crate) use metadata_edit::{MetadataKind, metadata_archive_commands};
 pub(crate) use parameter_edit::{ParameterKind, apply_parameter_archive, is_parameter_archive, parameter_history_ids};
 pub use design_sweep::check_expression_baseline;

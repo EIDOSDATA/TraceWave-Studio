@@ -21,23 +21,7 @@ pub(super) fn fill(document: &Value, original: &Value, values: &Value, obstacles
     {
         return Err(Error::Geometry("양수인 간격과 간격의 1/4 이하인 곡선 근사 허용값을 입력하세요.").at_field("tolerance_mm"));
     };
-    let body = conductor(document, original)?;
-    let displayed = canvas_scene::displayed_board(document, &mut Vec::new());
-    let within_board = if displayed["kind"] == "circle"
-    {
-        let center = edges::point(&displayed["center"])?;
-        let radius = edges::positive(&displayed["radius"])?;
-        body.exterior().0.iter().all(|p| (p.x - center[0]).hypot(p.y - center[1]) <= radius + 1e-9)
-    }
-    else
-    {
-        let (_, boundary) = edges::outline(&displayed)?;
-        polygon(&[boundary])?.relate(&body).is_covers()
-    };
-    if !within_board
-    {
-        return Err(Error::Geometry("구리면 원래 외곽을 기판 안에 지정하세요.").at_field(FIELD));
-    }
+    let body = original_outline(document, original)?;
     let nearby: Vec<_> = obstacles.iter().filter(|obstacle| Euclidean.distance(&body, *obstacle) <= gap + 4.0 * tolerance).collect();
     if nearby.is_empty()
     {
@@ -76,6 +60,29 @@ pub(super) fn fill(document: &Value, original: &Value, values: &Value, obstacles
             .then(first.max().x.total_cmp(&second.max().x)).then(first.max().y.total_cmp(&second.max().y))
     });
     Ok(parts)
+}
+
+/// @brief 원래 구리면의 경계가 편집 후에도 기판 안에 있는지 확인한다.
+pub(super) fn original_outline(document: &Value, original: &Value) -> Result<Polygon>
+{
+    let body = conductor(document, original)?;
+    let displayed = canvas_scene::displayed_board(document, &mut Vec::new());
+    let within_board = if displayed["kind"] == "circle"
+    {
+        let center = edges::point(&displayed["center"])?;
+        let radius = edges::positive(&displayed["radius"])?;
+        body.exterior().0.iter().all(|p| (p.x - center[0]).hypot(p.y - center[1]) <= radius + 1e-9)
+    }
+    else
+    {
+        let (_, boundary) = edges::outline(&displayed)?;
+        polygon(&[boundary])?.relate(&body).is_covers()
+    };
+    if !within_board
+    {
+        return Err(Error::Geometry("구리면 원래 외곽을 기판 안에 지정하세요.").at_field(FIELD));
+    }
+    Ok(body)
 }
 
 pub(super) fn conductor(document: &Value, row: &Value) -> Result<Polygon>
