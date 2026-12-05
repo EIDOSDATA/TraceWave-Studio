@@ -167,6 +167,21 @@ fn source_bindings(document: &Value, pages: &[Value]) -> Result<Value>
         let id = original["id"].as_str().ok_or(Error::Integrity("도면의 표면층 원본 식별자가 없습니다."))?;
         names.insert(id.to_owned(),original["name"].clone());
     }
+    let annotated = pages.iter().any(|page| page.get("annotation_review").is_some());
+    let annotation_sources = std::iter::once(&document["board"])
+        .chain(document["ports"].as_array().into_iter().flatten())
+        .chain(document["extensions"]["rfad.smart-dimensions"]["items"].as_array().into_iter().flatten());
+    if annotated
+    {
+        for source in annotation_sources.clone()
+        {
+            if let Some(id) = source["id"].as_str()
+                && let Some(name) = source["name"].as_str().or_else(|| scene["board"]["label"].as_str().filter(|_| source["id"] == document["board"]["id"]))
+            {
+                names.insert(id.to_owned(),json!(name));
+            }
+        }
+    }
     let mut dimensions = BTreeMap::<String,Vec<Value>>::new();
     let mut seen = BTreeSet::new();
     for page in pages
@@ -191,7 +206,8 @@ fn source_bindings(document: &Value, pages: &[Value]) -> Result<Value>
             }
         }
     }
-    let dimensions = rows(&document["geometry"])?.iter().chain(mechanical::sources(document)).filter_map(|row| {
+    let dimensions = rows(&document["geometry"])?.iter().chain(mechanical::sources(document))
+        .chain(annotation_sources.filter(|_| annotated)).filter_map(|row| {
         let entity = row["id"].as_str()?;
         let items = dimensions.remove(entity)?;
         Some(json!({"entity_id":entity,"label":names[entity],"items":items}))

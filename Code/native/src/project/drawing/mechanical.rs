@@ -58,6 +58,12 @@ impl<'a> Mechanical<'a>
         }))
     }
 
+    /// @brief 기준 홀 표에서 원래 수량을 확인할 수 있도록 완성 가공 정보를 제공한다.
+    pub(super) fn hole_sources(&self) -> impl Iterator<Item=(&Value,&Value)>
+    {
+        self.holes.iter().map(|opening| (opening.source,&opening.projected))
+    }
+
     /// @brief 외곽선은 내부 절삭을, 채워진 재료는 기본 적층의 실제 가공 외벽까지 반영한다.
     pub(super) fn apply(&self, subject: Vec<Vec<Edge>>, outline_only: bool) -> Result<Vec<Vec<Edge>>>
     {

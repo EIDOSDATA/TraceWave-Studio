@@ -113,7 +113,7 @@ pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [
     let label = format!("실제 X-Z 절단면 / Y={} mm / 두께 과장 없음",display_significant_number(y,9));
     let legend = stack.iter().map(|layer| format!("{}: z={} mm, t={} mm",layer.name,display_significant_number(layer.bottom,9),
         display_significant_number(layer.thickness,9))).collect::<Vec<_>>();
-    paper_pages(paper,cut,&label,&transform,options,Legend::Section(legend),primitives,dimensions)
+    paper_pages(paper,cut,&label,&transform,options,Legend::Section(legend),primitives,dimensions,None)
 }
 
 /// @brief 피복 범위에서 절삭과 사각 개구에 해당하는 실제 X 구간을 제거한다.

@@ -1,5 +1,6 @@
 //! @brief 봉인된 설계로부터 실제 종이 밀리미터의 기술 도면을 미리 검토한다.
 
+mod annotations;
 mod edges;
 mod curve_boolean;
 mod dimensions;
@@ -184,6 +185,10 @@ fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<
             result["runtime_configured"] = json!(supported);
             result["summary"] = json!({"project_name":document["metadata"]["name"],"page_count":pages.len(),
                 "shape_count":shape_count,"layer_count":rows(&document["stackup"])?.len()});
+            if let Some(review) = pages.iter().find_map(|page| page.get("annotation_review"))
+            {
+                result["annotation_review"] = review.clone();
+            }
             result["pages"] = json!(pages);
             result["review_hash"] = json!(review_digest(snapshot,input,&result["pages"],&result["font"])?);
             result["omissions"] = json!(omissions);
@@ -222,6 +227,8 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
 {
     let options = &input["options"];
     let (paper,views) = drawing_options(options)?;
+    let annotations = annotations::Settings::read(options)?;
+    let requested = rows(&options["views"])?;
     let scene = super::canvas_scene::canvas_scene(document)?;
     let (bounds,outline) = edges::outline(&scene["board"])?;
     let mechanical = mechanical::Mechanical::read(document)?;
@@ -229,7 +236,7 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
     let outer_paths = outer_boundaries.iter().map(Vec::as_slice).collect::<Vec<_>>();
     let geometry = rows(&document["geometry"])?;
     let shapes = rows(&scene["shapes"])?;
-    let vias = if views.iter().any(|view| !matches!(view,View::Outline))
+    let vias = if annotations.is_some() || views.iter().any(|view| !matches!(view,View::Outline))
     {
         via::read(document,geometry,shapes,&outline)?
     }
@@ -240,7 +247,7 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
     let frame = &document["frames"]["board"]["id"];
     let board_id = &scene["board"]["id"];
     let mut pages = Vec::new();
-    for view in views
+    for (view,requested) in views.into_iter().zip(requested)
     {
         let outline_only = matches!(view,View::Outline);
         if matches!(view,View::Stackup)
@@ -309,9 +316,17 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
                 paths.push(path(&hole.loops,hole.id,identity,hole.net,Some(COPPER),hole.name,&transform));
             }
         }
+        let annotate = annotations.as_ref().filter(|settings| &settings.view == requested);
         if options["dimensions"] == true
         {
-            dimensions.extend(mechanical.dimensions(document,outline_only)?);
+            if outline_only && annotate.is_some()
+            {
+                for via in &vias
+                {
+                    dimensions.extend(dimensions::rows(document,via.source,via.shape)?);
+                }
+            }
+            dimensions.extend(mechanical.dimensions(document,outline_only && annotate.is_none())?);
         }
         if detail
         {
@@ -321,8 +336,12 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
                 geometry["clip_rect_mm"] = rectangle.clone();
             }
         }
+        let annotations = annotate.map(|settings| {
+            annotations::evaluate(document,&scene["board"],shapes,page_bounds,&paths,&dimensions,&mechanical,&vias,settings)
+                .map(|evaluation| (settings,evaluation))
+        }).transpose()?;
         pages.extend(paper_pages(&paper,page_bounds,&layer.label,&transform,options,
-            Legend::Plane {board:&scene["board"],outline:bounds,detail},paths,dimensions)?);
+            Legend::Plane {board:&scene["board"],outline:bounds,detail},paths,dimensions,annotations)?);
     }
     title_pages(&mut pages,document,snapshot,&paper,options)?;
     if pages.len() > 32 || pages.iter().map(|page| page["primitives"].as_array().map_or(0,Vec::len)).sum::<usize>() > 12_000
@@ -392,12 +411,13 @@ fn validate_options(options: &Value, format: &Value) -> Result<()>
     {
         return Err(Error::Unsupported("제조 기하는 주석을 제외한 단일 층 또는 외곽의 1:1 SVG와 DXF를 지원합니다."));
     }
+    annotations::Settings::read(options)?;
     Ok(())
 }
 
 fn drawing_options(options: &Value) -> Result<(Paper,Vec<View>)>
 {
-    if options["mode"] != "drawing" || options.get("annotations").is_some()
+    if options["mode"] != "drawing"
     {
         return Err(Error::Unsupported("현재 미리보기는 표준 기술 도면의 평면 및 기본 연관 치수를 지원합니다."));
     }
@@ -553,6 +573,7 @@ pub(super) fn drawing_annotation_catalog(document: &Value) -> Result<Value>
     let scene = super::canvas_scene::canvas_scene(document)?;
     let shapes = rows(&scene["shapes"])?;
     let geometry = rows(&document["geometry"])?;
+    let layers = rows(&document["stackup"])?;
     for source in geometry.iter().filter(|row| row["include_in_export"] == true)
     {
         let Some(shape) = shapes.iter().find(|row| row["id"] == source["id"]) else
@@ -569,18 +590,52 @@ pub(super) fn drawing_annotation_catalog(document: &Value) -> Result<Value>
         {
             continue;
         };
-        let views = if shape["kind"] == "via" {shape["span_layer_ids"].clone()} else {json!([source["layer_id"]])};
-        for row in dimensions
+        let views = if shape["kind"] == "via"
         {
-            let prefix = format!("{name} / ");
-            let label = row["text"].as_str().and_then(|text| text.strip_prefix(&prefix))
-                .and_then(|text| text.split_once(": ").map(|(label,_)| label)).unwrap_or_default();
-            values.push(json!({"source_id":source["id"],"key":row["dimension_key"],"name":name,"label":label,
-                "value":row["value"],"unit":row["unit"],"views":views}));
+            let first = layers.iter().position(|layer| layer["id"] == source["layer_id"]);
+            let last = layers.iter().position(|layer| layer["id"] == source["end_layer_id"]);
+            json!(first.zip(last).map_or_else(Vec::new,|(a,b)| {
+                layers[a.min(b)..=a.max(b)].iter().map(|layer| &layer["id"]).collect::<Vec<_>>()
+            }))
+        }
+        else
+        {
+            json!([source["layer_id"]])
+        };
+        values.extend(catalog_dimensions(dimensions,name,&views));
+    }
+    for hole in document["pcb"]["holes"].as_array().into_iter().flatten().filter(|hole| {
+        hole["frame_id"] == document["board"]["frame_id"] && hole["shape"]["center"].as_array().is_some_and(|center| {
+            center.len() == 2 && center.iter().all(|coordinate| crate::inspection::length_mm(document,coordinate).is_ok_and(|value| value.is_some()))
+        })
+    })
+    {
+        datums.push(json!({"id":hole["id"],"name":hole["name"]}));
+    }
+    if let Ok(mechanical) = mechanical::Mechanical::read(document)
+        && let Ok(dimensions) = mechanical.dimensions(document,false)
+    {
+        let views = json!(std::iter::once(json!("outline")).chain(layers.iter().filter(|layer| layer["role"] == "conductor")
+            .map(|layer| layer["id"].clone())).collect::<Vec<_>>());
+        for source in mechanical::sources(document)
+        {
+            let dimensions = dimensions.iter().filter(|row| row["source_id"] == source["id"]).cloned();
+            values.extend(catalog_dimensions(dimensions,source["name"].as_str().unwrap_or_default(),&views));
         }
     }
     datums.sort_by(|a,b| (a["name"].as_str(),a["id"].as_str()).cmp(&(b["name"].as_str(),b["id"].as_str())));
     Ok(json!({"datums":datums,"model_dimensions":values}))
+}
+
+fn catalog_dimensions(dimensions: impl IntoIterator<Item=Value>, name: &str, views: &Value) -> impl Iterator<Item=Value>
+{
+    let prefix = format!("{name} / ");
+    dimensions.into_iter().map(move |row| {
+        let label = row["text"].as_str().and_then(|text| text.strip_prefix(&prefix))
+            .and_then(|text| text.rsplit_once(": ").map(|(label,_)| label)).unwrap_or_default();
+        json!({"source_id":row["source_id"],"key":row["dimension_key"],"name":name,"label":label,
+            "value":row["value"],"unit":row["unit"],"views":views})
+    })
 }
 
 fn diagnostic(error: &Error) -> Value
@@ -592,7 +647,8 @@ fn diagnostic(error: &Error) -> Value
 }
 
 fn paper_pages(paper: &Paper, bounds: [f64;4], label: &str, transform: &SheetTransform, options: &Value,
-    legend: Legend<'_>, mut primitives: Vec<Value>, dimensions: Vec<Value>) -> Result<Vec<Value>>
+    legend: Legend<'_>, mut primitives: Vec<Value>, mut dimensions: Vec<Value>,
+    mut annotations: Option<(&annotations::Settings,annotations::Evaluation)>) -> Result<Vec<Value>>
 {
     let [w,h] = [paper.width,paper.height];
     primitives.extend([text(12.0,h-13.0,label,4.0,"left"),
@@ -601,7 +657,8 @@ fn paper_pages(paper: &Paper, bounds: [f64;4], label: &str, transform: &SheetTra
     let bar_end = 16.0+50.0*paper.scale;
     primitives.extend([rule([16.0,48.0],[bar_end,48.0],INK,0.35),
         rule([16.0,46.5],[16.0,49.5],INK,0.18),rule([bar_end,46.5],[bar_end,49.5],INK,0.18),
-        text(16.0,42.0,"50 mm / 모델 길이",2.8,"left"),text(w-74.0,h-27.0,"연관 치수 / 원본 값",3.2,"left")]);
+        text(16.0,42.0,"50 mm / 모델 길이",2.8,"left"),
+        text(w-74.0,h-27.0,if annotations.is_some() {"참조 치수"} else {"연관 치수 / 원본 값"},3.2,"left")]);
     let side = if transform.mirror {-1.0} else {1.0};
     let section = matches!(legend,Legend::Section(_));
     let dimension_lines = matches!(legend,Legend::Plane {detail:false,..});
@@ -610,7 +667,12 @@ fn paper_pages(paper: &Paper, bounds: [f64;4], label: &str, transform: &SheetTra
     primitives.extend([rule([ax,ay],[ax+9.0*side,ay],BLUE,0.18),rule([ax,ay],[ax,ay+7.0],BLUE,0.18),
         text(ax+10.0*side,ay-1.0,"+X",2.5,"left"),text(ax-2.0,ay+8.0,if section {"+Z"} else {"+Y"},2.5,"left")]);
     let mut notes = Vec::new();
-    if options["dimensions"] == true
+    if let Some((settings,evaluated)) = &mut annotations
+    {
+        notes = annotations::reference_layout(&mut primitives,evaluated,settings,transform,bounds)?;
+        dimensions = std::mem::take(&mut evaluated.dimensions);
+    }
+    else if options["dimensions"] == true
     {
         match legend
         {
@@ -638,7 +700,7 @@ fn paper_pages(paper: &Paper, bounds: [f64;4], label: &str, transform: &SheetTra
     {
         primitives.push(text(w-74.0,h-34.0-index as f64*4.4,line,2.8,"left"));
     }
-    if dimension_lines && let Some(row) = dimensions.iter().find(|row| dimension_anchors(row,transform).is_some())
+    if dimension_lines && annotations.is_none() && let Some(row) = dimensions.iter().find(|row| dimension_anchors(row,transform).is_some())
         && let Some([a,b]) = dimension_anchors(row,transform)
     {
         let start = [a[0],a[1]+3.0];
@@ -654,12 +716,21 @@ fn paper_pages(paper: &Paper, bounds: [f64;4], label: &str, transform: &SheetTra
         "transform":{"scale":transform.scale,"x_mm":transform.center[0],"y_mm":transform.center[1],"mirror_x":transform.mirror},
         "dimensions":dimensions,"primitives":[]});
     let mut pages = vec![page(w,h,vec![viewport],primitives)];
+    if let Some((_,evaluated)) = &annotations
+    {
+        pages[0]["annotation_review"] = evaluated.report.clone();
+    }
     for lines in lines.get(capacity..).unwrap_or_default().chunks(capacity)
     {
         let heading = format!("{label} / 연관 치수 계속");
         let mut primitives = vec![text(12.0,h-13.0,&heading,4.0,"left")];
         primitives.extend(lines.iter().enumerate().map(|(index,line)| text(14.0,h-30.0-index as f64*4.4,line,2.8,"left")));
         pages.push(page(w,h,Vec::new(),primitives));
+    }
+    if let Some((settings,evaluated)) = annotations
+        && settings.hole_table
+    {
+        pages.extend(annotations::hole_table_pages(paper,&evaluated));
     }
     Ok(pages)
 }
