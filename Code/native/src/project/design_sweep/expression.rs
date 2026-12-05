@@ -1,14 +1,17 @@
 //! @brief 읽기 전용 설계 후보에서 물리 수량 표현식과 종속 매개변수를 계산한다.
 
+mod baseline;
 mod graph;
 mod parser;
+
+pub use baseline::check_expression_baseline;
 
 use super::*;
 use crate::project::network_import::quantity::unit_scale;
 use num_rational::Ratio;
 use parser::{Node, NodeType};
 
-pub(super) use graph::ParameterGraph;
+pub(in crate::project) use graph::ParameterGraph;
 
 const VERSION: &str = "rfad.expression/0.1";
 type ExpressionResult<T> = std::result::Result<T,ExpressionProblem>;
@@ -30,7 +33,7 @@ impl Span
     }
 }
 
-pub(super) struct ExpressionProblem
+pub(in crate::project) struct ExpressionProblem
 {
     code: &'static str,
     message: &'static str,
@@ -39,6 +42,12 @@ pub(super) struct ExpressionProblem
 
 impl ExpressionProblem
 {
+    /// @brief 편집 오류에 공개 수식 코드와 정확한 원문 범위를 전달한다.
+    pub(in crate::project) fn into_edit_error(self) -> Error
+    {
+        Error::Expression { code: self.code, message: self.message, details: self.details }
+    }
+
     pub(super) fn diagnostic(&self) -> Value
     {
         json!({"code":self.code,"severity":"blocking","message_ko":self.message,"entity_ids":[],"field_paths":[],

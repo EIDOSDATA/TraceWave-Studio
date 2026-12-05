@@ -14,7 +14,7 @@ struct Record
 }
 
 /// @brief 검증한 원래 수식과 각 입력보다 뒤에 오는 파생 ID 순서를 보관한다.
-pub(in crate::project::design_sweep) struct ParameterGraph
+pub(in crate::project) struct ParameterGraph
 {
     records: BTreeMap<String,Record>,
     order: Vec<String>,
@@ -22,7 +22,7 @@ pub(in crate::project::design_sweep) struct ParameterGraph
 
 impl ParameterGraph
 {
-    pub(in crate::project::design_sweep) fn parse(parameters: &Value) -> ExpressionResult<Self>
+    pub(in crate::project) fn parse(parameters: &Value) -> ExpressionResult<Self>
     {
         let table = parameters.as_object().ok_or(graph_error("E_SCHEMA","매개변수 목록이 필요합니다.","input"))?;
         if table.len() > MAX_PARAMETERS
@@ -45,21 +45,7 @@ impl ParameterGraph
             {
                 return Err(graph_error("E_VERSION","지원하지 않는 표현식 엔진 버전입니다.",id));
             }
-            let text = expression["text"].as_str().ok_or(Span::default().schema("표현식은 문자열이어야 합니다."))?;
-            let node = Node::parse(text)?;
-            let expected = node.dependencies();
-            let bindings = expression["bindings"].as_object().filter(|bindings| bindings.len() == expected.len() &&
-                bindings.keys().all(|name| expected.contains(name.as_str())))
-                .ok_or(graph_error("E_SCHEMA","표현식 변수와 bindings의 이름이 정확히 일치해야 합니다.","input"))?;
-            let parsed: BTreeMap<_,_> = bindings.iter().map(|(name,target)| {
-                if !variable_name(name)
-                {
-                    return Err(graph_error("E_SCHEMA","사용할 수 없는 표현식 변수 이름입니다.","input"));
-                }
-                let target = target.as_str().filter(|target| Uuid::parse_str(target).is_ok_and(|id| id.to_string() == *target))
-                    .ok_or(graph_error("E_SCHEMA","표현식 결합은 표준 UUID여야 합니다.","input"))?;
-                Ok((name.clone(),target.to_owned()))
-            }).collect::<ExpressionResult<_>>()?;
+            let (node, parsed) = parse_expression(&expression["text"], &expression["bindings"])?;
             let dependencies: BTreeSet<_> = parsed.values().cloned().collect();
             if expression["dependencies"] != json!(dependencies)
             {
@@ -76,17 +62,43 @@ impl ParameterGraph
     }
 
     /// @brief 리터럴을 모두 적용한 후보 사본의 종속 값만 위상 순서로 갱신한다.
-    pub(in crate::project::design_sweep) fn recalculate(&self, parameters: &mut Value) -> ExpressionResult<()>
+    pub(in crate::project) fn recalculate(&self, parameters: &mut Value) -> ExpressionResult<Vec<String>>
     {
+        let mut changed = Vec::new();
         for id in &self.order
         {
             let record = &self.records[id];
             let variables = record.bindings.iter().map(|(name,target)| (name.as_str(),&parameters[target]["quantity"])).collect();
-            let quantity = evaluate(&record.node,variables,&parameters[id]["quantity"])?;
-            parameters[id]["quantity"] = quantity;
+            let original = &parameters[id]["quantity"];
+            let quantity = evaluate(&record.node,variables,original)?;
+            if quantity != *original
+            {
+                changed.push(id.clone());
+                parameters[id]["quantity"] = quantity;
+            }
         }
-        Ok(())
+        Ok(changed)
     }
+}
+
+fn parse_expression(text: &Value, bindings: &Value) -> ExpressionResult<(Node, BTreeMap<String, String>)>
+{
+    let text = text.as_str().ok_or(Span::default().schema("표현식은 문자열이어야 합니다."))?;
+    let node = Node::parse(text)?;
+    let expected = node.dependencies();
+    let bindings = bindings.as_object().filter(|bindings| bindings.len() == expected.len() &&
+        bindings.keys().all(|name| expected.contains(name.as_str())))
+        .ok_or(graph_error("E_SCHEMA", "표현식 변수와 bindings의 이름이 정확히 일치해야 합니다.", "input"))?;
+    let parsed = bindings.iter().map(|(name, target)| {
+        if !variable_name(name)
+        {
+            return Err(graph_error("E_SCHEMA", "사용할 수 없는 표현식 변수 이름입니다.", "input"));
+        }
+        let target = target.as_str().filter(|target| Uuid::parse_str(target).is_ok_and(|id| id.to_string() == *target))
+            .ok_or(graph_error("E_SCHEMA", "표현식 결합은 표준 UUID여야 합니다.", "input"))?;
+        Ok((name.clone(), target.to_owned()))
+    }).collect::<ExpressionResult<_>>()?;
+    Ok((node, parsed))
 }
 
 fn ordered<'a>(roots: impl Iterator<Item=&'a str>, records: &'a BTreeMap<String,Record>) -> ExpressionResult<Vec<String>>

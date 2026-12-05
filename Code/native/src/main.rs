@@ -1,13 +1,49 @@
 //! @brief 네이티브 프로젝트의 CLI 조회와 공개 stdio 진입점이다.
 
-use std::{env, fs::File, io::{self, Read}, path::Path};
+use std::{env, fs::{File, OpenOptions}, io::{self, Read, Write}, path::Path};
 use tracewave_core::{Catalog, Error, Project, Session, Transport, build_pcb_catalog, build_project_archive,
-    evaluate_rf_reference, native_cad_worker, native_openems, preview_project_archive, restore_project_archive,
+    check_expression_baseline, evaluate_rf_reference, native_cad_worker, native_openems, preview_project_archive, restore_project_archive,
     review_archive_for_restore, review_project_archive};
+
+/// @brief 변경하지 않은 공개 비교 파일의 결과를 표준 출력과 선택한 새 보고서에 기록한다.
+fn expression_check(baseline: &Path, report: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error>>
+{
+    let output = match report
+    {
+        [] => None,
+        [file] => Some(Path::new(file)),
+        _ => return Err("사용법 tracewave-core expression-check <공개 RC10 기준 JSON> [새 보고서]".into()),
+    };
+    const MAX_BASELINE_BYTES: u64 = 512 * 1024;
+    let mut bytes = Vec::new();
+    File::open(baseline)?.take(MAX_BASELINE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BASELINE_BYTES
+    {
+        return Err("표현식 비교 기준의 크기가 512 KiB를 초과했습니다.".into());
+    }
+    let comparison = check_expression_baseline(&serde_json::from_slice(&bytes)?).map_err(|error| error.to_string())?;
+    let mut encoded = serde_json::to_vec(&comparison)?;
+    encoded.push(b'\n');
+    if let Some(output) = output
+    {
+        OpenOptions::new().write(true).create_new(true).open(output)?.write_all(&encoded)?;
+    }
+    io::stdout().lock().write_all(&encoded)?;
+    if comparison["status"] != "passed"
+    {
+        return Err("표현식 비교 결과가 기준 자료와 다릅니다.".into());
+    }
+    Ok(())
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if let [command, baseline, report @ ..] = arguments.as_slice()
+        && command == "expression-check"
+    {
+        return expression_check(Path::new(baseline), report);
+    }
     if let [command, path, scope, tail @ ..] = arguments.as_slice()
     {
         if command == "archive-export-preview" || command == "archive-export-build"
@@ -142,7 +178,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     }
     let [command, path] = arguments.as_slice() else
     {
-        return Err("사용법 tracewave-core <init|inspect|serve|mcp|cad|assemble|solve|network> <프로젝트 폴더> [입력] 또는 archive-review <보존 ZIP>, rf-reference <기준식> <입력 JSON>".into());
+        return Err("사용법 tracewave-core <init|inspect|serve|mcp|cad|assemble|solve|network> <프로젝트 폴더> [입력] 또는 archive-review <보존 ZIP>, rf-reference <기준식> <입력 JSON>, expression-check <비교 기준 JSON>".into());
     };
     if command == "archive-review"
     {

@@ -2599,11 +2599,31 @@ fn domain_fault(id: Value, error: Error) -> Value
         Error::Reference(_) => (1099, "E_REFERENCE"),
         Error::Cancelled(_) => (1099, "E_CANCELLED"),
         Error::FieldContext {..} => unreachable!("필드 위치를 먼저 추출했습니다."),
+        Error::Expression {code, ..} =>
+        {
+            let number = match *code
+            {
+                "E_VERSION" => 1001,
+                "E_RESOURCE" => 1002,
+                "E_SCHEMA" => 1003,
+                "E_CONFLICT" => 1004,
+                "E_UNIT" => 1009,
+                "E_EXPR_DOMAIN" => 1010,
+                "E_EXPR_CYCLE" => 1011,
+                _ => 1099,
+            };
+            (number, *code)
+        }
     };
     let text = reason.to_string();
     let message = text.split_once(' ').map_or(text.as_str(), |(_, detail)| detail);
     let mut frame = fault(id, code, message, Some(symbol));
-    let mut details = if let Error::TemplateBlocked(issues) = reason {json!({"issues":issues})} else {json!({})};
+    let mut details = match reason
+    {
+        Error::TemplateBlocked(issues) => json!({"issues": issues}),
+        Error::Expression {details,..} => details.clone(),
+        _ => json!({}),
+    };
     if let Some(path) = field
     {
         details["field_path"] = json!(path);

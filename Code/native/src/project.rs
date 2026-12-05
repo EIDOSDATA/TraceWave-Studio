@@ -25,6 +25,7 @@ mod canvas_public;
 mod editor_read;
 mod metadata_edit;
 pub(crate) use metadata_edit::{MetadataKind, metadata_archive_commands};
+pub use design_sweep::check_expression_baseline;
 pub(crate) use editor_read::PROFILE as EDITOR_PROFILE;
 pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BYTES, EDIT_VIEW_TRANSPORT, PAGE_ROWS};
 mod design_validation;

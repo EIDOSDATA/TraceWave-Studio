@@ -77,6 +77,16 @@ pwsh -NoProfile -File Code/native/verify-rf-campaign.ps1 `
 
 새 작업 영역으로 시작한다. 재개할 때는 같은 작업 영역과 보고서의 `project_id`, `validation_id`를 `-ProjectId`, `-ValidationId`로 지정한다. 이전 단계는 완료 상태일 때 건너뛰고, 진행 중이거나 종료에 실패한 단계는 오류로 반환한다. `-Report`에는 매번 새 파일을 지정한다.
 
+## 표현식과 UUID 그래프 비교
+
+공개 `r1-rc10` 비교 환경에서 만든 표현식 기준 JSON을 현행 코어의 `expression-check`로 검증한다. 기준 생성은 공개 RC10의 `Code/tools/check_expression_portability.py --generate`를 사용한다.
+
+```powershell
+& $core expression-check 'path/to/rc10-expression-baseline.json' 'path/to/new-expression-report.json'
+```
+
+공개 기준의 소스 지문과 본문 해시를 먼저 확인한다. 계산값과 IEEE 754 표현이 다르면 위치를 기록하고 종료 코드를 실패로 반환한다. 새 보고서 파일만 생성한다. [Windows 비교 결과](../01_개발문서/07_검증/438_네이티브_공개요청과_MCP.md#표현식과-uuid-의존성의-정확-비교)
+
 ## 문헌 카드 원문 검증
 
 저장소 루트에서 아래 명령으로 내장 카드의 G031 중첩 ZIP과 Gerber 원문 행, G001·G008·G009의 PDF 식별자를 확인한다.

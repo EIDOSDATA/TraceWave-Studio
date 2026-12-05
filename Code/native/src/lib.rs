@@ -31,6 +31,7 @@ pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopOu
     SelectedNetworkFile, SelectedPcbSources, SelectedTouchstone};
 pub use protocol::{Session, Transport};
 pub use rf_reference::evaluate_rf_reference;
+pub use project::check_expression_baseline;
 pub use runtime::{native_cad_worker, native_openems};
 pub use translate::{MoveReceipt, MoveRequest};
 
@@ -86,6 +87,8 @@ pub enum Error
     Json(#[from] serde_json::Error),
     #[error("{cause}")]
     FieldContext { cause: Box<Error>, path: &'static str },
+    #[error("{code} {message}")]
+    Expression { code: &'static str, message: &'static str, details: serde_json::Value },
 }
 
 impl Error
