@@ -113,6 +113,7 @@ impl Workspace
 {
     pub(super) fn open_geometry_properties(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        self.cancel_board_drag(cx);
         let Some(geometry) = self.selected else
         {
             return;

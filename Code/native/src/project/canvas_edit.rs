@@ -5,8 +5,9 @@ mod links;
 
 use super::{DesignKind,Edit,EditTarget,MoveRequest,NativeCommand,PendingEdit,Project,canvas_public,canvas_scene,
     design_edit::{self,Entity,copper},parameter_edit,pcb_features,pcb_import::patch,route,sketch};
-use crate::{Error,MoveReceipt,Result};
+use crate::{Error,MoveReceipt,Result,canonical_hash};
 use serde_json::{Value,json};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub(crate) const OPERATIONS: &[&str] = &["create_board","create_circular_board","create_layer","create_dielectric_layer",
@@ -276,6 +277,19 @@ pub(super) fn linked_translation(document: &Value, request: &MoveRequest) -> Res
 
 impl Project
 {
+    /// @brief 데스크톱 캔버스의 확정을 공개 요청과 같은 편집 및 이력 기록에 연결한다.
+    pub fn apply_canvas_edit(&mut self, expected: Uuid, command: Uuid, operation: &str, values: &Value) -> Result<MoveReceipt>
+    {
+        let request_key = Uuid::new_v5(&command,b"desktop.canvas.apply");
+        let request_hash = canonical_hash(&json!({"expected_revision":expected,"operation":operation,"values":values}))?;
+        self.reject_other_response_key(request_key,&request_hash,OffsetDateTime::now_utc().unix_timestamp())?;
+        let pending = PendingEdit {
+            request_key,request_hash,command_id:command,revision_id:Uuid::new_v4(),changed_ids:Vec::new(),
+            invalidation_set:None,history_action:None,native_command:None,public_expires_at:None,
+        };
+        self.commit_canvas(pending,expected,operation,values)
+    }
+
     pub(super) fn commit_canvas(&mut self, pending: PendingEdit, expected: Uuid, operation: &str, values: &Value)
         -> Result<MoveReceipt>
     {

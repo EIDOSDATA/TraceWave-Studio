@@ -9,6 +9,10 @@ use uuid::Uuid;
 use crate::workspace::label;
 use crate::workspace::stroke;
 
+mod endpoints;
+pub(crate) use endpoints::{Endpoint, EndpointPreview};
+use endpoints::{Curve, Path};
+
 type Coordinate = [f64;2];
 
 struct Outline
@@ -45,6 +49,7 @@ pub(crate) struct Drawing
     names: BTreeMap<Uuid,String>,
     entities: Vec<Uuid>,
     entity_layers: BTreeMap<Uuid,Vec<Uuid>>,
+    paths: BTreeMap<Uuid,Path>,
     pub layers: Vec<DrawingLayer>,
 }
 
@@ -76,7 +81,7 @@ pub(crate) fn comparison_drawing_named(before: &Value, after: &Value, show_befor
             .role(Role::Image).aria_label(description).w_full().h(px(232.)).overflow_hidden()
             .border_1().border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff))
             .child(canvas(|_,_,_| {},move |bounds,_,window,_| {
-                selected.paint(window,Projection::fit(bounds,limits,1.0),None,&LayerVisibility::default());
+                selected.paint(window,&Projection::fit(bounds,limits,1.0),None,&LayerVisibility::default());
             }).size_full()));
     if !board
     {
@@ -111,6 +116,7 @@ impl Drawing
         let mut shape_count = 0;
         let mut names = BTreeMap::new();
         let mut entity_layers = BTreeMap::new();
+        let mut paths = BTreeMap::new();
         let mut entities = Vec::new();
         for row in array(&scene["shapes"])
         {
@@ -120,6 +126,10 @@ impl Drawing
                 if let Some(id) = shape_id(row)
                 {
                     entities.push(id);
+                    if let Some(path) = Path::from_row(row)
+                    {
+                        paths.insert(id, path);
+                    }
                     if let Some(name) = row["label"].as_str()
                     {
                         names.insert(id,name.to_owned());
@@ -172,7 +182,7 @@ impl Drawing
         let layers = array(&scene["layers"]).iter().filter(|row| row["role"] == "conductor")
             .filter_map(|row| Some(DrawingLayer {id:identifier(&row["id"])?, name:row["label"].as_str()?.to_owned()}))
             .collect();
-        Self {outlines,board,shape_count,omissions,extent,names,entities,entity_layers,layers}
+        Self {outlines,board,shape_count,omissions,extent,names,entities,entity_layers,paths,layers}
     }
 
     /// @brief 공통 투영을 읽을 수 없는 개정은 선 도체와 기판 외곽의 정상 표시를 유지한다.
@@ -185,7 +195,7 @@ impl Drawing
         let names = board.conductors.iter().map(|row| (row.id,row.name.clone())).collect();
         let entities = board.conductors.iter().map(|row| row.id).collect();
         Self {outlines,board:!board.outline_mm.is_empty(),shape_count:board.conductors.len(),omissions:vec![reason],extent,names,entities,
-            entity_layers:BTreeMap::new(),layers:Vec::new()}
+            entity_layers:BTreeMap::new(),paths:BTreeMap::new(),layers:Vec::new()}
     }
 
     /// @brief 현재 도형을 그릴 때와 클릭 좌표를 해석할 때 같은 투영을 사용한다.
@@ -240,7 +250,7 @@ impl Drawing
         self.shape_count - hidden
     }
 
-    pub(crate) fn paint(&self, window: &mut Window, projection: Projection, selected: Option<Uuid>, visibility: &LayerVisibility)
+    pub(crate) fn paint(&self, window: &mut Window, projection: &Projection, selected: Option<Uuid>, visibility: &LayerVisibility)
     {
         let visible = self.outlines.iter().enumerate().filter(|(index,outline)| {
             if *index == 0 && self.board && visibility.hide_board
@@ -253,18 +263,18 @@ impl Drawing
         {
             for outline in visible.clone().filter(|outline| outline.entity != Some(id))
             {
-                outline.paint(window,&projection,outline.color);
+                outline.paint(window,projection,outline.color);
             }
             for outline in visible.filter(|outline| outline.entity == Some(id))
             {
-                outline.paint(window,&projection,0x136bc6);
+                outline.paint(window,projection,0x136bc6);
             }
         }
         else
         {
             for outline in visible
             {
-                outline.paint(window,&projection,outline.color);
+                outline.paint(window,projection,outline.color);
             }
         }
     }
@@ -332,12 +342,7 @@ fn append_shape(row: &Value, outlines: &mut Vec<Outline>) -> Option<()>
     let mut add = |vertices,width_mm| outlines.push(Outline {vertices,width_mm,color,entity,pick_interior});
     match row["kind"].as_str()?
     {
-        "line_path" => add(vec![xy(&row["start"])?,xy(&row["end"])?],scalar(&row["width"])?),
-        "arc_path" =>
-        {
-            add(arc(xy(&row["center"])?,scalar(&row["radius"])?,scalar(&row["start_angle"])?,
-                scalar(&row["sweep_angle"])?),scalar(&row["width"])?)
-        }
+        "line_path" | "arc_path" => add(Curve::from_row(row)?.vertices(), scalar(&row["width"])?),
         "planar_region" =>
         {
             let outer = closed(path(&row["outer"])?);
@@ -562,6 +567,38 @@ mod tests
         assert!(drawing.shows_entity(track,&visibility));
         assert!(drawing.shows_entity(via,&visibility));
         assert_eq!(drawing.visible_shape_count(&visibility),2);
+    }
+
+    #[test]
+    fn endpoint_prefers_same_layer_then_visible_grid()
+    {
+        use super::Endpoint;
+        use gpui::{Bounds, point, px, size};
+
+        let upper = Uuid::from_u128(10);
+        let lower = Uuid::from_u128(11);
+        let source = Uuid::from_u128(12);
+        let drawing = Drawing::from_scene(&json!({
+            "board":{"width":15.0,"height":10.0},
+            "shapes":[{"id":source,"kind":"line_path","layer_id":upper,"start":[1.0,2.0],
+                "end":[4.0,2.0],"width":0.3,"endpoint_mask":2},
+                {"id":Uuid::from_u128(13),"kind":"line_path","layer_id":upper,
+                    "start":[6.2,2.1],"end":[12.0,2.0],"width":0.3},
+                {"id":Uuid::from_u128(14),"kind":"line_path","layer_id":lower,
+                    "start":[6.1,2.0],"end":[8.1,4.0],"width":0.3}]
+        }));
+        let projection = drawing.projection(Bounds::new(point(px(0.),px(0.)),size(px(300.),px(300.))),1.0);
+        assert!(drawing.endpoint_at(source,&projection,projection.apply([1.0,2.0])).is_none());
+        assert!(matches!(drawing.endpoint_at(source,&projection,projection.apply([4.0,2.0])),Some(Endpoint::End)));
+
+        let pointer = projection.apply([6.1,2.0]);
+        let snapped = drawing.endpoint_preview(source,Endpoint::End,&projection,pointer,true).unwrap();
+        assert_eq!(snapped.target,[6.2,2.1]);
+        let free = drawing.endpoint_preview(source,Endpoint::End,&projection,pointer,false).unwrap();
+        assert!((free.target[0] - 6.1).abs() < 1e-6);
+
+        let grid = drawing.endpoint_preview(source,Endpoint::End,&projection,projection.apply([8.1,4.0]),true).unwrap();
+        assert_eq!(grid.target,[8.0,4.0]);
     }
 
     #[test]

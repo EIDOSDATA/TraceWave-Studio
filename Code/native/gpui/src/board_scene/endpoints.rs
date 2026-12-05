@@ -1,0 +1,340 @@
+//! @brief 공통 기판 투영에서 선·원호 끝점의 선택, 스냅과 편집 미리보기를 다룬다.
+
+use gpui::{Bounds, Pixels, Point, Window, fill, point, px, rgb, size};
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::{Coordinate, Drawing, Projection, arc, identifier, scalar, stroke, xy};
+
+const HIT_DIP: f64 = 8.0;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Endpoint
+{
+    Start,
+    End,
+}
+
+impl Endpoint
+{
+    const BOTH: [Self; 2] = [Self::Start, Self::End];
+
+    pub(crate) fn key(self) -> &'static str
+    {
+        match self
+        {
+            Self::Start => "start",
+            Self::End => "end",
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str
+    {
+        match self
+        {
+            Self::Start => "시작점",
+            Self::End => "끝점",
+        }
+    }
+
+    fn index(self) -> usize
+    {
+        self as usize
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Curve
+{
+    Line([Coordinate; 2]),
+    Arc { center: Coordinate, radius: f64, start: f64, sweep: f64 },
+}
+
+impl Curve
+{
+    pub(super) fn from_row(row: &Value) -> Option<Self>
+    {
+        match row["kind"].as_str()?
+        {
+            "line_path" => Some(Self::Line([xy(&row["start"])?, xy(&row["end"])?])),
+            "arc_path" => Some(Self::Arc {
+                center: xy(&row["center"])?,
+                radius: scalar(&row["radius"])?,
+                start: scalar(&row["start_angle"])?,
+                sweep: scalar(&row["sweep_angle"])?,
+            }),
+            _ => None,
+        }
+    }
+
+    fn circle_point(center: Coordinate, radius: f64, angle: f64) -> Coordinate
+    {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        [center[0] + radius * cos, center[1] + radius * sin]
+    }
+
+    fn endpoints(self) -> [Coordinate; 2]
+    {
+        match self
+        {
+            Self::Line(ends) => ends,
+            Self::Arc { center, radius, start, sweep } =>
+                [Self::circle_point(center, radius, start), Self::circle_point(center, radius, start + sweep)],
+        }
+    }
+
+    pub(super) fn vertices(self) -> Vec<Coordinate>
+    {
+        match self
+        {
+            Self::Line(ends) => ends.to_vec(),
+            Self::Arc { center, radius, start, sweep } => arc(center, radius, start, sweep),
+        }
+    }
+
+    fn contains_candidate(self, candidate: Coordinate) -> bool
+    {
+        match self
+        {
+            Self::Line(_) => true,
+            Self::Arc { center, radius, .. } => (distance(center, candidate) - radius).abs() <= radius.abs() * 1e-10,
+        }
+    }
+
+    fn moved(self, end: Endpoint, target: Coordinate) -> Option<Self>
+    {
+        match self
+        {
+            Self::Line(mut ends) =>
+            {
+                ends[end.index()] = target;
+                (distance(ends[0], ends[1]) > 1e-9).then_some(Self::Line(ends))
+            }
+            Self::Arc { center, radius, start, sweep } =>
+            {
+                let [x, y] = [target[0] - center[0], target[1] - center[1]];
+                if x.hypot(y) <= 1e-9
+                {
+                    return None;
+                }
+                let direction = y.atan2(x).to_degrees();
+                let (start, stop) = match end
+                {
+                    Endpoint::Start => (direction, start + sweep),
+                    Endpoint::End => (start, direction),
+                };
+                let turn = (stop - start).rem_euclid(360.0);
+                if turn <= 1e-10 || turn >= 360.0 - 1e-10
+                {
+                    return None;
+                }
+                let sweep = if sweep > 0.0 { turn } else { turn - 360.0 };
+                Some(Self::Arc { center, radius, start, sweep })
+            }
+        }
+    }
+}
+
+pub(super) struct Path
+{
+    curve: Curve,
+    layer: Option<Uuid>,
+    editable: u8,
+}
+
+impl Path
+{
+    pub(super) fn from_row(row: &Value) -> Option<Self>
+    {
+        Some(Self {
+            curve: Curve::from_row(row)?,
+            layer: identifier(&row["layer_id"]),
+            editable: row["endpoint_mask"].as_u64().unwrap_or_default() as u8,
+        })
+    }
+
+    fn permits(&self, end: Endpoint) -> bool
+    {
+        self.editable & (1 << end.index()) != 0
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Snap
+{
+    Endpoint,
+    Grid,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct EndpointPreview
+{
+    pub(crate) target: Coordinate,
+    curve: Curve,
+    snap: Option<Snap>,
+}
+
+impl EndpointPreview
+{
+    pub(crate) fn description(self) -> String
+    {
+        let [x, y] = self.target;
+        let anchor = match self.snap
+        {
+            Some(Snap::Endpoint) => "같은 층 끝점 스냅",
+            Some(Snap::Grid) => "격자 스냅",
+            None => "자유 위치",
+        };
+        format!("{anchor} · X {x:.6} mm · Y {y:.6} mm")
+    }
+}
+
+impl Drawing
+{
+    /// @brief 선택된 도체의 편집 가능한 손잡이 중 포인터에 가장 가까운 끝을 찾는다.
+    pub(crate) fn endpoint_at(&self, id: Uuid, projection: &Projection, position: Point<Pixels>) -> Option<Endpoint>
+    {
+        let path = self.paths.get(&id)?;
+        let ends = path.curve.endpoints();
+        Endpoint::BOTH.into_iter().filter(|end| path.permits(*end))
+            .map(|end| (end, pointer_distance(projection.apply(ends[end.index()]), position)))
+            .filter(|(_, distance)| *distance <= HIT_DIP)
+            .min_by(|(_, a), (_, b)| a.total_cmp(b)).map(|(end, _)| end)
+    }
+
+    /// @brief 보이는 같은 층의 정확한 끝점, 표시 격자, 자유 좌표 순서로 후보를 찾는다.
+    pub(crate) fn endpoint_preview(
+        &self, id: Uuid, end: Endpoint, projection: &Projection, position: Point<Pixels>, snapping: bool,
+    ) -> Option<EndpointPreview>
+    {
+        let path = self.paths.get(&id)?;
+        if !path.permits(end)
+        {
+            return None;
+        }
+        let pointer = projection.model(position);
+        let grid = projection.grid_step();
+        let nearest = |candidate| {
+            path.curve.contains_candidate(candidate) &&
+                pointer_distance(projection.apply(candidate), position) <= HIT_DIP
+        };
+        let mut target = pointer;
+        let mut snap = None;
+        if snapping
+        {
+            let other = path.layer.and_then(|layer| self.paths.iter().filter(|(other, path)|
+                **other != id && path.layer == Some(layer)).flat_map(|(_, path)| path.curve.endpoints())
+                .filter(|candidate| nearest(*candidate)).min_by(|a, b| distance(*a, pointer).total_cmp(&distance(*b, pointer))));
+            let rounded = pointer.map(|coordinate| (coordinate / grid).round() * grid);
+            if let Some(candidate) = other
+            {
+                target = candidate;
+                snap = Some(Snap::Endpoint);
+            }
+            else if nearest(rounded)
+            {
+                target = rounded;
+                snap = Some(Snap::Grid);
+            }
+        }
+        let curve = path.curve.moved(end, target)?;
+        let target = curve.endpoints()[end.index()];
+        (distance(path.curve.endpoints()[end.index()], target) > 1e-9).then_some(EndpointPreview { target, curve, snap })
+    }
+
+    /// @brief 선택 도체의 실제 끝점과 미확정 위치를 화면의 서로 다른 표식으로 그린다.
+    pub(crate) fn paint_endpoints(
+        &self, window: &mut Window, projection: &Projection, id: Uuid, preview: Option<EndpointPreview>,
+    )
+    {
+        let Some(path) = self.paths.get(&id) else
+        {
+            return;
+        };
+        let curve = preview.map_or(path.curve, |preview| preview.curve);
+        if preview.is_some()
+        {
+            stroke(window, curve.vertices().into_iter().map(|vertex| projection.apply(vertex)), px(2.), rgb(0x087f72).into());
+        }
+        for (end, vertex) in Endpoint::BOTH.into_iter().zip(curve.endpoints())
+        {
+            let center = projection.apply(vertex);
+            let rim = Bounds::new(center - point(px(5.), px(5.)), size(px(10.), px(10.)));
+            window.paint_quad(fill(rim, rgb(0xffffff)));
+            let outer = Bounds::new(center - point(px(4.), px(4.)), size(px(8.), px(8.)));
+            window.paint_quad(fill(outer, rgb(0x136bc6)));
+            if !path.permits(end)
+            {
+                let inner = Bounds::new(center - point(px(2.), px(2.)), size(px(4.), px(4.)));
+                window.paint_quad(fill(inner, rgb(0xffffff)));
+            }
+        }
+        if let Some(preview) = preview
+        {
+            let center = projection.apply(preview.target);
+            let offset = |x, y| center + point(px(x), px(y));
+            let color = rgb(0x057e71).into();
+            match preview.snap
+            {
+                Some(Snap::Endpoint) => stroke(window, [offset(-8., 0.), offset(0., -8.), offset(8., 0.),
+                    offset(0., 8.), offset(-8., 0.)].into_iter(), px(2.), color),
+                Some(Snap::Grid) =>
+                {
+                    stroke(window, [offset(-8., 0.), offset(8., 0.)].into_iter(), px(2.), color);
+                    stroke(window, [offset(0., -8.), offset(0., 8.)].into_iter(), px(2.), color);
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+impl Projection
+{
+    fn model(&self, point: Point<Pixels>) -> Coordinate
+    {
+        [self.center[0] + f64::from(point.x - self.anchor.x) / self.scale,
+            self.center[1] + f64::from(self.anchor.y - point.y) / self.scale]
+    }
+
+    pub(crate) fn grid_step(&self) -> f64
+    {
+        let minimum = 18.0 / self.scale;
+        let power = 10.0_f64.powf(minimum.log10().floor());
+        [1.0, 2.0, 5.0, 10.0].into_iter().map(|multiple| multiple * power)
+            .find(|step| *step >= minimum).unwrap_or(10.0 * power)
+    }
+
+    /// @brief 스냅 계산과 같은 간격의 격자를 클리핑 영역 안에 그린다.
+    pub(crate) fn paint_grid(&self, window: &mut Window, bounds: Bounds<Pixels>)
+    {
+        let step = self.grid_step();
+        let [left, bottom] = self.model(point(bounds.left(), bounds.bottom()));
+        let [right, top] = self.model(point(bounds.right(), bounds.top()));
+        let ticks = |minimum: f64, maximum: f64| {
+            let start = (minimum / step).ceil();
+            (0..=(maximum / step - start).floor() as i32).map(move |index| (start + f64::from(index)) * step)
+        };
+        let color = rgb(0xecf1f6).into();
+        for tick in ticks(left, right)
+        {
+            let x = self.apply([tick, 0.]).x;
+            stroke(window, [point(x, bounds.top()), point(x, bounds.bottom())].into_iter(), px(1.), color);
+        }
+        for tick in ticks(bottom, top)
+        {
+            let y = self.apply([0., tick]).y;
+            stroke(window, [point(bounds.left(), y), point(bounds.right(), y)].into_iter(), px(1.), color);
+        }
+    }
+}
+
+fn distance(a: Coordinate, b: Coordinate) -> f64
+{
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+fn pointer_distance(a: Point<Pixels>, b: Point<Pixels>) -> f64
+{
+    f64::from(a.x - b.x).hypot(f64::from(a.y - b.y))
+}

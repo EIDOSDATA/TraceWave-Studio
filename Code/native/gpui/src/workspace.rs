@@ -1,7 +1,7 @@
 //! @brief 저장된 2D 기판과 S11을 그리고 사용자 동작을 프로젝트 코어에 연결한다.
 
 use gpui::{
-    Bounds, ClickEvent, Context, FocusHandle, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, Role, ScrollHandle, SharedString,
+    Bounds, ClickEvent, Context, FocusHandle, Hsla, MouseButton, MouseMoveEvent, PathBuilder, Pixels, Point, Role, ScrollHandle, SharedString,
     Window, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
@@ -15,6 +15,7 @@ use crate::orbit::OrbitView;
 use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
+mod board_edit;
 mod geometry_properties;
 mod pcb_import;
 
@@ -34,6 +35,7 @@ pub struct Workspace
     drawing: Rc<Drawing>,
     visibility: LayerVisibility,
     board_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    board_edit: board_edit::BoardEdit,
     zoom: f64,
     selected: Option<Uuid>,
     geometry_properties: Option<geometry_properties::GeometryProperties>,
@@ -122,6 +124,7 @@ impl Workspace
             drawing: Rc::new(drawing),
             visibility: LayerVisibility::default(),
             board_bounds: Rc::default(),
+            board_edit: board_edit::BoardEdit::default(),
             zoom: 1.0,
             selected: None,
             geometry_properties: None,
@@ -261,24 +264,6 @@ impl Workspace
         cx.notify();
     }
 
-    fn select_by_point(&mut self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>)
-    {
-        if self.geometry_properties.is_some()
-        {
-            return;
-        }
-        let gpui::ClickEvent::Mouse(mouse) = event else
-        {
-            return;
-        };
-        if let Some(bounds) = self.board_bounds.get()
-        {
-            let projection = self.drawing.projection(bounds,self.zoom);
-            self.selected = self.drawing.entity_at(&projection,mouse.up.position,&self.visibility);
-            cx.notify();
-        }
-    }
-
     fn point_at_sample(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>)
     {
         if let (Some(series), Some(bounds)) = (&self.series, self.chart_bounds.get())
@@ -309,6 +294,12 @@ impl Workspace
         div().w_full().flex().flex_col().gap_2()
             .child(section_title("2D 레이어 표시"))
             .child(div().flex().flex_wrap().gap_2()
+                .child(layer_control("board-snap".into(), "격자·끝점 스냅", self.board_edit.snapping, 35)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cancel_board_drag(cx);
+                        this.board_edit.snapping = !this.board_edit.snapping;
+                        cx.notify();
+                    })))
                 .when(self.drawing.has_board(), |layers| layers.child(
                     layer_control("board-outline".into(),"기판 외곽",!self.visibility.hide_board,36)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -325,6 +316,7 @@ impl Workspace
                             {
                                 this.visibility.hidden_layers.insert(id);
                             }
+                            this.cancel_board_drag(cx);
                             this.clear_hidden_selection();
                             cx.notify();
                         }))
@@ -350,12 +342,15 @@ impl Workspace
         });
         let selection = control("select-conductor", "다음 도형", 2)
             .on_click(cx.listener(|this, _, _, cx| {
+                this.cancel_board_drag(cx);
                 this.selected = this.drawing.next_visible_entity(this.selected,&this.visibility);
                 cx.notify();
             }));
         let unsaved = self.project.head() != self.project.saved_revision();
         let history = self.project.history_status();
         let editing = self.geometry_properties.is_some();
+        let snap = self.board_edit.snapping && !editing;
+        let preview = selected.and_then(|id| self.board_edit.preview(id));
         let show_layers = self.drawing.has_board() || !self.drawing.layers.is_empty();
         let shape_count = self.drawing.visible_shape_count(&self.visibility);
         div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("기판"))
@@ -363,13 +358,34 @@ impl Workspace
             .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
                 .aria_label(format!("기판의 평면 도형 {shape_count}개 · 단위 mm")).w_full().h(px(300.)).overflow_hidden()
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
-                .on_click(cx.listener(Self::select_by_point))
+                .when_some(self.board_edit.focus.as_ref(), |board, focus| board.track_focus(focus))
+                .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_board_drag))
+                .on_mouse_move(cx.listener(Self::move_board_drag))
+                .on_mouse_up(MouseButton::Left, cx.listener(Self::end_board_drag))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(|view, _, _, cx| view.cancel_board_drag(cx)))
+                .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape"
+                    {
+                        view.cancel_board_drag(cx);
+                        cx.stop_propagation();
+                    }
+                }))
                 .child(canvas(move |bounds, _, _| {
                     dimensions.set(Some(bounds));
                 }, move |bounds, _, window, _| {
-                    drawing.paint(window,drawing.projection(bounds,zoom),selected,&visibility);
+                    let projection = drawing.projection(bounds, zoom);
+                    if snap
+                    {
+                        projection.paint_grid(window, bounds);
+                    }
+                    drawing.paint(window, &projection, selected, &visibility);
+                    if let Some(id) = selected.filter(|_| !editing && !unsaved)
+                    {
+                        drawing.paint_endpoints(window, &projection, id, preview);
+                    }
                 }).size_full()))
             .child(label("selected-conductor", selected_label))
+            .when_some(self.board_edit.status(), |board, status| board.child(label("board-endpoint-status", status)))
             .children(self.drawing.omissions.iter().enumerate().map(|(index,message)| {
                 let id = format!("board-scene-omission-{index}");
                 div().id(id.clone()).accessibility_id(id).role(Role::Label).aria_value(message.clone()).child(message.clone())
@@ -377,10 +393,12 @@ impl Workspace
             .child(div().flex().flex_wrap().gap_2()
                 .when(!editing, |actions| actions.child(selection))
                 .child(control("board-zoom-in", "확대", 3).on_click(cx.listener(|this, _, _, cx| {
+                    this.cancel_board_drag(cx);
                     this.zoom = (this.zoom * 1.25).min(16.0);
                     cx.notify();
                 })))
                 .child(control("board-zoom-out", "축소", 4).on_click(cx.listener(|this, _, _, cx| {
+                    this.cancel_board_drag(cx);
                     this.zoom = (this.zoom / 1.25).max(0.25);
                     cx.notify();
                 })))
@@ -473,8 +491,9 @@ impl Workspace
 
 impl Render for Workspace
 {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
+        self.observe_board_window(window, cx);
         if let Some(import) = &self.pcb_import
         {
             return div().id("project-pcb-import").w_full().flex().flex_col().flex_1().min_h_0().child(import.render(&self.project,cx));
@@ -485,6 +504,7 @@ impl Render for Workspace
             .child(label("saved-revision", format!("저장 개정 {}", self.project.saved_revision())))
             .child(div().flex().gap_2()
                 .child(control("show-design", "설계", 16).aria_selected(self.pane == Pane::Design).on_click(cx.listener(|this, _, _, cx| {
+                    this.cancel_board_drag(cx);
                     this.pane = Pane::Design;
                     if !this.results.as_ref().is_some_and(ResultView::keep_state)
                     {
@@ -501,6 +521,7 @@ impl Render for Workspace
                     {
                         this.results = Some(ResultView::open(&this.project, cx));
                     }
+                    this.cancel_board_drag(cx);
                     this.pane = Pane::Results;
                     this.scroll.set_offset(Default::default());
                     cx.notify();
@@ -514,6 +535,7 @@ impl Render for Workspace
                     {
                         this.output = Some(OutputView::open(&this.project,cx));
                     }
+                    this.cancel_board_drag(cx);
                     this.pane = Pane::Output;
                     this.scroll.set_offset(Default::default());
                     OutputView::watch(this,cx);
