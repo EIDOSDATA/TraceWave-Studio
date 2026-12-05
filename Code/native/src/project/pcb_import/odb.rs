@@ -1,10 +1,13 @@
 //! @brief ODB++ ZIP의 보존 원문, 실제 matrix와 단일 보드 프로파일을 분석한다.
 
-use super::manufacturing::{Point,point};
+use super::manufacturing::{Contacts,Point,point};
 use super::*;
 
+mod contacts;
 mod copper;
 mod panel;
+mod placements;
+mod syntax;
 mod zip_input;
 
 use zip_input::Archive;
@@ -18,6 +21,8 @@ pub(super) fn identity() -> Result<Value>
 {
     let source = json!({"entry":sha256(include_bytes!("odb.rs")),"zip":sha256(include_bytes!("odb/zip_input.rs")),
         "panel":sha256(include_bytes!("odb/panel.rs")),"copper":sha256(include_bytes!("odb/copper.rs")),
+        "syntax":sha256(include_bytes!("odb/syntax.rs")),"contacts":sha256(include_bytes!("odb/contacts.rs")),
+        "placements":sha256(include_bytes!("odb/placements.rs")),
         "geometry":sha256(include_bytes!("manufacturing.rs")),"regions":sha256(include_bytes!("manufacturing/regions.rs")),
         "archive_reader":"zip-4.6.1","polygon_validation":"geo-0.34.0","polygon_union":"i_overlay-9.2.1"});
     Ok(json!({"profile_id":"rfad.native-odbpp-parser/0.1","engine":"rust","entry_sha256":source["entry"],
@@ -64,7 +69,10 @@ fn read(raw: &[u8]) -> Result<Value>
     }
     let features = archive.names().filter(|path| path.starts_with(&steps_dir) && path.ends_with("/features")).count();
     let steps_with_eda: Vec<_> = steps.iter().filter(|step| archive.has(&format!("{steps_dir}{step}/eda/data"))).collect();
-    let version = read_version(&mut archive,&format!("{prefix}misc/info"))?;
+    let info_path = format!("{prefix}misc/info");
+    let info = if archive.has(&info_path) {archive.read_text(&info_path)?} else {String::new()};
+    let metadata: BTreeMap<_,_> = info.lines().filter_map(|line| line.split_once('=')).collect();
+    let version = read_version(&metadata);
     let (panels,panel_exclusions) = panel::inspect(&mut archive,&steps_dir,&steps)?;
     let editable = if let [step] = steps.as_slice() && matches_step(&lines,step)
     {
@@ -84,13 +92,21 @@ fn read(raw: &[u8]) -> Result<Value>
     {
         None
     };
-    let copper = if let [step] = steps.as_slice() && editable.is_some()
+    let (copper,parts,placements) = if let [step] = steps.as_slice() && editable.is_some()
     {
-        copper::inspect(&mut archive,&format!("{steps_dir}{step}/"),&matrix)?
+        let base = format!("{steps_dir}{step}/");
+        let eda_path = format!("{base}eda/data");
+        let eda = if archive.has(&eda_path) {archive.read_text(&eda_path)?} else {String::new()};
+        let definitions = syntax::layers(&matrix);
+        let copper = copper::inspect(&mut archive,&base,&definitions,&eda)?;
+        let parts = contacts::inspect(&mut archive,&base,&definitions,&eda,&metadata)?;
+        let kicad = metadata.get("SAVE_APP").is_some_and(|value| value.starts_with("KiCad EDA "));
+        let placements = placements::inspect(&mut archive,&base,&definitions,&eda,kicad,&parts)?;
+        (copper,parts,placements)
     }
     else
     {
-        copper::Copper::default()
+        (copper::Copper::default(),Contacts::default(),Vec::new())
     };
     let (code,mut message) = if !copper.traces.is_empty()
     {
@@ -104,6 +120,11 @@ fn read(raw: &[u8]) -> Result<Value>
     {
         ("odbpp_review_only",REVIEW_ONLY.to_owned())
     };
+    if !parts.pads.is_empty() || !parts.holes.is_empty() || !parts.stack.is_empty() || !placements.is_empty()
+    {
+        message.push_str(&format!(" 선택 가능한 원형 및 사각 패드 {}개, 원형 홀 {}개, 적층 {}개, 실장 위치 {}개.",
+            parts.pads.len(),parts.holes.len(),parts.stack.len(),placements.len()));
+    }
     if !copper.regions.areas.is_empty() || copper.regions.exclusion_count > 0
     {
         message.push_str(&format!(" 적용 가능한 채움 동박 {}개, 제외 {}건.",copper.regions.areas.len(),copper.regions.exclusion_count));
@@ -126,28 +147,22 @@ fn read(raw: &[u8]) -> Result<Value>
     }
     Ok(json!({"schema":"rfad.odbpp-read/0.1","version":version,"source_sha256":sha256(raw),"steps":steps,
         "steps_with_eda":steps_with_eda,"layer_count":layer_count,"feature_files":features,"panels":panels,"panel_exclusions":panel_exclusions,
-        "editable_profile":editable,"editable_traces":copper.traces,"editable_pads":[],"editable_holes":[],"editable_stack":[],
-        "editable_components":[],"editable_regions":copper.regions.areas,"region_exclusions":copper.regions.exclusions,
+        "editable_profile":editable,"editable_traces":copper.traces,"editable_pads":parts.pads,"editable_holes":parts.holes,
+        "editable_stack":parts.stack,"editable_components":placements,"editable_regions":copper.regions.areas,"region_exclusions":copper.regions.exclusions,
         "region_exclusion_count":copper.regions.exclusion_count,
         "losses":[{"code":code,"message":message,"raw_preserved":true}]}))
 }
 
-fn read_version(archive: &mut Archive<'_>, path: &str) -> Result<String>
+fn read_version(fields: &BTreeMap<&str,&str>) -> String
 {
-    if !archive.has(path)
-    {
-        return Ok("unspecified".to_owned());
-    }
-    let info = archive.read_text(path)?;
-    let fields: BTreeMap<_,_> = info.lines().filter_map(|line| line.split_once('=')).collect();
     let version = ["ODB_VERSION_MAJOR","ODB_VERSION_MINOR"].map(|key| fields.get(key).map(|value| value.trim()));
     if let [Some(major),Some(minor)] = version && [major,minor].iter().all(|value| {
         (1..=8).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_digit())
     })
     {
-        return Ok(format!("{major}.{minor}"));
+        return format!("{major}.{minor}");
     }
-    Ok("unspecified".to_owned())
+    "unspecified".to_owned()
 }
 
 fn matches_step(matrix: &[&str], step: &str) -> bool

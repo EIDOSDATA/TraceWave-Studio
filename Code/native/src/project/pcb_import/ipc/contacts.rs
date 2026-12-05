@@ -1,15 +1,7 @@
 //! @brief IPC의 표준 원형·사각 패드, 전체 관통 홀과 명시 적층을 대응한다.
 
 use super::*;
-use crate::project::pcb_import::manufacturing::{angle_remainder,distance,number,point};
-
-#[derive(Default)]
-pub(super) struct Contacts
-{
-    pub pads: Vec<Value>,
-    pub holes: Vec<Value>,
-    pub stack: Vec<Value>,
-}
+use crate::project::pcb_import::manufacturing::{Contacts,MAX_HOLES,MAX_PADS,angle_remainder,number,point};
 
 /// @brief 변환 없는 실제 도체층과 원래 지정한 전체 관통 span만 후보로 제공한다.
 pub(super) fn read(root: Node<'_,'_>, step: Node<'_,'_>, layers: &[Node<'_,'_>],
@@ -64,14 +56,14 @@ pub(super) fn read(root: Node<'_,'_>, step: Node<'_,'_>, layers: &[Node<'_,'_>],
                         result.holes.push(hole);
                     }
                 }
-                if result.pads.len() > 128 || result.holes.len() > 64
+                if result.pads.len() > MAX_PADS || result.holes.len() > MAX_HOLES
                 {
                     return Contacts {stack:result.stack,..Contacts::default()};
                 }
             }
         }
     }
-    connect_holes(&result.pads,&mut result.holes);
+    result.connect_holes();
     result
 }
 
@@ -260,26 +252,4 @@ fn hole(node: Node<'_,'_>, layer: Node<'_,'_>, conductors: &[&str], scale: f64,
     let diameter = number(node.attribute("diameter"),scale).filter(|width| *width > 0.0)?;
     Some(json!({"source_id":source,"net":net,"center_mm":center,"diameter_mm":diameter,"plating":plating,
         "group":group,"span":[from,to],"pads":[]}))
-}
-
-/// @brief 같은 도금 홀의 원래 그룹과 넷, 일치한 중심 위치의 패드만 연결한다.
-fn connect_holes(pads: &[Value], holes: &mut [Value])
-{
-    for hole in holes
-    {
-        if hole["plating"] != "plated" || hole["group"].is_null()
-        {
-            continue;
-        }
-        let center = value_point(&hole["center_mm"]);
-        let matches: Vec<_> = pads.iter().filter(|pad| {
-            pad["group"] == hole["group"] && pad["net"] == hole["net"] && distance(value_point(&pad["center_mm"]),center) <= 1e-6
-        }).map(|pad| pad["source_id"].clone()).collect();
-        hole["pads"] = json!(matches);
-    }
-}
-
-fn value_point(value: &Value) -> Point
-{
-    [value[0].as_f64().expect("읽은 X 좌표"),value[1].as_f64().expect("읽은 Y 좌표")]
 }

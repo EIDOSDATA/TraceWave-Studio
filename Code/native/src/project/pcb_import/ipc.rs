@@ -1,6 +1,6 @@
 //! @brief IPC-2581 Rev C XML의 제조 요약, 닫힌 직선 외곽과 명시 중심선 후보를 읽는다.
 
-use super::manufacturing::{Trace,trace};
+use super::manufacturing::{Contacts,Trace,trace};
 use super::*;
 use roxmltree::{Document,Node,ParsingOptions};
 
@@ -105,7 +105,7 @@ fn read(raw: &[u8]) -> Result<Value>
     }
     else
     {
-        (contacts::Contacts::default(),Vec::new())
+        (Contacts::default(),Vec::new())
     };
     let (code,mut message) = if !traces.is_empty()
     {

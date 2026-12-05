@@ -6,6 +6,44 @@ pub(super) mod regions;
 
 pub(super) type Point = [f64;2];
 
+pub(super) const MAX_PADS: usize = 128;
+pub(super) const MAX_HOLES: usize = 64;
+
+#[derive(Default)]
+pub(super) struct Contacts
+{
+    pub pads: Vec<Value>,
+    pub holes: Vec<Value>,
+    pub stack: Vec<Value>,
+}
+
+impl Contacts
+{
+    /// @brief 동일 그룹·넷의 같은 중심을 공유하는 패드만 도금 홀의 참조에 연결한다.
+    pub(super) fn connect_holes(&mut self)
+    {
+        for hole in &mut self.holes
+        {
+            if hole["plating"] != "plated" || hole["group"].is_null()
+            {
+                continue;
+            }
+            let center = value_point(&hole["center_mm"]);
+            let matches: Vec<_> = self.pads.iter().filter(|pad| {
+                pad["group"] == hole["group"] && pad["net"] == hole["net"]
+                    && distance(value_point(&pad["center_mm"]),center) <= 1e-6
+            }).map(|pad| pad["source_id"].clone()).collect();
+            hole["pads"] = json!(matches);
+        }
+    }
+}
+
+/// @brief 내부에서 이미 확인한 제조 좌표를 다시 읽는다.
+pub(super) fn value_point(value: &Value) -> Point
+{
+    [value[0].as_f64().expect("읽은 X 좌표"),value[1].as_f64().expect("읽은 Y 좌표")]
+}
+
 pub(super) struct Trace<'a>
 {
     pub layer: &'a str,

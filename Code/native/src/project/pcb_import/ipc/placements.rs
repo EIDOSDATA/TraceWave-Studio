@@ -1,6 +1,5 @@
 //! @brief 원문 실장 좌표, 면, 참조 번호와 직접 연결한 패드를 읽는다.
 
-use super::contacts::Contacts;
 use super::*;
 use crate::project::pcb_import::manufacturing::{angle_remainder,point};
 
