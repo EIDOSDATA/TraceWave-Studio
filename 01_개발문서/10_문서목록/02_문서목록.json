@@ -33438,9 +33438,9 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 20937,
-      "working_tree_sha256": "c0c335db8f807d7a26b184c43b05d8714b881c69c7237c1a508d4667912be992",
-      "text_lines": 43,
+      "bytes": 12721,
+      "working_tree_sha256": "f0db1a97848a4106596590d8b2458a1c21d1f8eabd09470383cdc5f06bd57f4f",
+      "text_lines": 48,
       "text_status": "utf8_read"
     },
     {
