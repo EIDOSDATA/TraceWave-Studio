@@ -1,6 +1,7 @@
 //! @brief 완료한 PCB 청크를 봉인하고 원문 해석을 공개 작업 수명과 연결한다.
 
 use super::*;
+use crate::project::drawing::pcb_board::cam::input::{read_xnc_package,xnc_identity};
 use crate::project::drawing::pcb_board::import::{read_package,reader_identity};
 
 impl Project
@@ -45,7 +46,8 @@ impl Project
         let prefix = format!("{}/pcb-imports/{id}",self.api_path()?);
         let sources = self.complete_upload(id,&prefix,&upload.files)?;
         let lookup = external_key(epoch,key)?;
-        let job = Job::accept(digest,Some(self.head()),Operation::PcbImportParse {upload_id:id,runtime:reader_identity()?},now);
+        let runtime = import_reader_identity(&upload.format)?;
+        let job = Job::accept(digest,Some(self.head()),Operation::PcbImportParse {upload_id:id,runtime},now);
         let response = job.ack();
         let mut state = self.state.clone();
         let pending = state.pcb_imports.get_mut(&id).ok_or_else(unknown_upload)?;
@@ -104,16 +106,20 @@ impl Project
     pub(in crate::project) fn execute_pcb_import_parse(&self, job: &Job, id: Uuid, runtime: &Value) -> Result<Value>
     {
         let upload = self.state.pcb_imports.get(&id).ok_or_else(unknown_upload)?;
-        if upload.status != TransferState::Sealed || upload.parse_job_id != Some(job.id) || *runtime != reader_identity()?
+        if upload.status != TransferState::Sealed || upload.parse_job_id != Some(job.id) || *runtime != import_reader_identity(&upload.format)?
         {
-            return Err(Error::Integrity("봉인 원문, 소유 작업 또는 KiCad parser 식별자가 다릅니다."));
+            return Err(Error::Integrity("봉인 원문, 소유 작업 또는 parser 식별자가 다릅니다."));
         }
         let [file] = upload.source_files.as_slice() else
         {
-            return Err(Error::Unsupported("KiCad 입력은 보드 또는 풋프린트 파일 하나만 읽습니다."));
+            return Err(Error::Unsupported("선택한 기판 형식의 원문 파일 하나를 지정하십시오."));
         };
         let raw = self.read_import_artifact(&file.artifact,MAX_BYTES)?;
-        let parsed = read_package(&upload.format,&file.path,&raw)?;
+        let parsed = match upload.format.as_str()
+        {
+            XNC_FORMAT => read_xnc_package(&file.path,&raw,MAX_REPORT_BYTES)?,
+            _ => read_package(&upload.format,&file.path,&raw)?,
+        };
         let report_bytes = canonical_bytes(&parsed)?;
         if report_bytes.len() > MAX_REPORT_BYTES || raw.len()+report_bytes.len() > MAX_BYTES as usize
         {
@@ -151,7 +157,7 @@ impl Project
         };
         let [source] = upload.source_files.as_slice() else
         {
-            return Err(Error::Integrity("완료한 KiCad 보고서의 봉인 원문이 하나여야 합니다."));
+            return Err(Error::Integrity("완료한 PCB 보고서의 봉인 원문이 하나여야 합니다."));
         };
         if result["upload_id"] != json!(id) || result["format"] != upload.format || result["profile"] != PCB_IMPORT_PROFILE
             || result["status"] != "parsed_unapplied" || result["source_files"] != serde_json::to_value(&upload.source_files)?
@@ -176,6 +182,16 @@ impl Project
     }
 }
 
+fn import_reader_identity(format: &str) -> Result<Value>
+{
+    match format
+    {
+        XNC_FORMAT => xnc_identity(),
+        BOARD_FORMAT | FOOTPRINT_FORMAT => reader_identity(),
+        _ => Err(Error::Unsupported("이 선언 형식의 네이티브 원문 읽기가 준비되지 않았습니다.")),
+    }
+}
+
 fn source_prefix(uri: &str) -> Result<&str>
 {
     uri.rsplit_once("/raw/").map(|(prefix,_)| prefix).ok_or(Error::Integrity("봉인 원문의 소유 경로가 다릅니다."))
@@ -190,6 +206,10 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
     for record in records
     {
         let data = &record["data"];
+        if data["schema"] == "rfad.xnc-read/0.1"
+        {
+            continue;
+        }
         if data["schema"] != "rfad.kicad-read/0.1"
         {
             return Err(Error::Unsupported("PCB 원문 대응 형식이 준비되지 않았습니다."));
@@ -242,7 +262,10 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
     }
     let losses = rows(&report["losses"]).map(|row| {
         let code = row["code"].as_str().unwrap_or("unknown");
-        Ok(json!({"id":canonical_hash(row)?,"message":format!("원문에 보존되는 미지원 항목: {code}"),"original":row}))
+        let message = row["message"].as_str().filter(|message| !message.is_empty()
+            && (code.starts_with("cam_") || code.starts_with("xnc_"))).map_or_else(
+                || format!("원문에 보존되는 미지원 항목: {code}"),str::to_owned);
+        Ok(json!({"id":canonical_hash(row)?,"message":message,"original":row}))
     }).collect::<Result<Vec<_>>>()?;
     Ok(json!({"layers":layers.rows,"nets":nets.rows,"losses":losses,"manufacturing_profile_available":false,
         "ipc_profile_available":false,"region_count":0,"contact_count":0,"stack_count":0,"component_count":0}))

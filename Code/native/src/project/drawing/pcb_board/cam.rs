@@ -6,6 +6,7 @@ use crate::{Error, Result, canonical_bytes, canonical_hash};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(in crate::project) mod input;
 mod model;
 mod publication;
 mod reader;

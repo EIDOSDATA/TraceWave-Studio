@@ -408,6 +408,19 @@ fn identifier(value: &str) -> Result<String>
 
 fn decode(value: &str) -> Result<String>
 {
+    if value.chars().any(|ch| !ch.is_ascii() || ch.is_control() || matches!(ch,',' | '%' | '*'))
+    {
+        return Err(INVALID);
+    }
+    decode_escapes(value).map_err(|error| match error {
+        Error::Resource(_) => error,
+        _ => INVALID,
+    })
+}
+
+/// @brief CAM 속성이 지정한 사전 정의 Unicode escape를 실제 코드 포인트로 읽는다.
+pub(super) fn decode_escapes(value: &str) -> Result<String>
+{
     let mut input = value.chars();
     let mut output = String::new();
     while let Some(ch) = input.next()
@@ -418,22 +431,18 @@ fn decode(value: &str) -> Result<String>
             {
                 Some('u') => 4,
                 Some('U') => 8,
-                _ => return Err(INVALID),
+                _ => return Err(Error::Unsupported("지원하지 않는 CAM 속성 escape입니다.")),
             };
             let hex = input.by_ref().take(length).collect::<String>();
-            if hex.len() != length
+            if hex.len() != length || !hex.bytes().all(|byte| byte.is_ascii_hexdigit())
             {
-                return Err(INVALID);
+                return Err(Error::Unsupported("지원하지 않는 CAM 속성 escape입니다."));
             }
-            let code = u32::from_str_radix(&hex,16).map_err(|_| INVALID)?;
-            output.push(char::from_u32(code).ok_or(INVALID)?);
+            let code = u32::from_str_radix(&hex,16).map_err(|_| Error::Unsupported("지원하지 않는 CAM 속성 escape입니다."))?;
+            output.push(char::from_u32(code).ok_or(Error::Schema("CAM 속성의 Unicode 코드 포인트가 유효하지 않습니다."))?);
         }
         else
         {
-            if !ch.is_ascii() || ch.is_control() || matches!(ch,',' | '%' | '*')
-            {
-                return Err(INVALID);
-            }
             output.push(ch);
         }
         if output.len() > MAX_LINE
