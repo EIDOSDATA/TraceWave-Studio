@@ -459,7 +459,7 @@ impl Session
         {
             return domain_result(id, self.solver_view(method, params, now));
         }
-        if matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page")
+        if matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page" | crate::project::DESIGN_RULES_GET)
         {
             return domain_result(id, self.edit_view_query(method, params));
         }
@@ -808,6 +808,14 @@ impl Session
             return Err(Error::Schema("연결된 프로젝트 ID를 사용하십시오."));
         }
         let data = &params["input"];
+        if method == crate::project::DESIGN_RULES_GET
+        {
+            if !fields(data, &["expected_revision", "selection"])
+            {
+                return Err(Error::Schema("규칙 조회에는 기준 개정과 선택이 필요합니다."));
+            }
+            return self.project().public_design_rules(identity(&data["expected_revision"])?, &data["selection"]);
+        }
         if method == "editor.page"
         {
             if !keys_allowed(data, &["expected_revision", "offset", "selection", "include_items"])
@@ -1898,7 +1906,7 @@ fn method_requires_project(method: &str) -> bool
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method) || EXPORT_READS.contains(&method)
         || method == EVIDENCE_METHOD || HANDOFF_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
-        || RF_VALIDATION_READS.contains(&method) || matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page")
+        || RF_VALIDATION_READS.contains(&method) || matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page" | crate::project::DESIGN_RULES_GET)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method)
         || matches!(method, "template.synthesize" | "template.context" | "template.layout_candidates")
@@ -2076,6 +2084,7 @@ fn project_methods() -> Map<String, Value>
     methods.insert("canvas.page".to_owned(), json!({"status":"implemented","extension_profile":crate::project::CANVAS_PAGE_PROFILE}));
     methods.insert("editor.get".to_owned(), json!({"status":"implemented","extension_profile":crate::project::EDITOR_PROFILE}));
     methods.insert("editor.page".to_owned(), json!({"status":"implemented","extension_profile":crate::project::CANVAS_PAGE_PROFILE}));
+    methods.insert(crate::project::DESIGN_RULES_GET.to_owned(), json!({"status":"implemented","extension_profile":crate::project::DESIGN_RULES_PROFILE}));
     methods["template.synthesize"]["api_id"] = json!("API-007");
     for (name, profile) in SUPPORTED
     {

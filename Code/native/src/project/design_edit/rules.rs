@@ -7,13 +7,13 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub(super) const INVALIDATION: &[&str] = &["revision", "design_checks", "assessment", "exports"];
-const RULES: [(&str, &str, bool); 6] = [
-    ("minimum_width", "length", true),
-    ("minimum_clearance", "length", false),
-    ("minimum_edge_clearance", "length", false),
-    ("minimum_tool_hole", "length", true),
-    ("minimum_annular_ring", "length", false),
-    ("maximum_via_aspect_ratio", "dimensionless", true),
+pub(in crate::project) const RULES: [(&str, &str, &str, bool); 6] = [
+    ("minimum_width", "최소 도체 폭", "length", true),
+    ("minimum_clearance", "다른 net의 최소 간격", "length", false),
+    ("minimum_edge_clearance", "도체-기판 외곽 최소 거리", "length", false),
+    ("minimum_tool_hole", "최소 공구 드릴 지름", "length", true),
+    ("minimum_annular_ring", "공구 드릴 기준 최소 환형 링", "length", false),
+    ("maximum_via_aspect_ratio", "최대 관통 비아 종횡비", "dimensionless", true),
 ];
 
 #[derive(Clone, Copy)]
@@ -140,9 +140,9 @@ fn validate(document: &Value, rule: RuleKind, row: &mut Value, field: &str) -> R
         {
             text(&row["version"], 128, &format!("{field}.version"))?;
             let rules = &mut row["rules"];
-            let names = RULES.map(|(name, _, _)| name);
+            let names = RULES.map(|(name, _, _, _)| name);
             require_fields(rules, &names, &[], &format!("{field}.rules"))?;
-            for (key, dimension, positive) in RULES
+            for (key, _, dimension, positive) in RULES
             {
                 let field = format!("{field}.rules.{key}");
                 let raw = &rules[key];

@@ -36,6 +36,8 @@ pub use design_sweep::check_expression_baseline;
 pub(crate) use editor_read::PROFILE as EDITOR_PROFILE;
 pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BYTES, EDIT_VIEW_TRANSPORT, PAGE_ROWS};
 mod design_validation;
+mod design_rule_view;
+pub(crate) use design_rule_view::{GET as DESIGN_RULES_GET, PROFILE as DESIGN_RULES_PROFILE};
 mod drawing;
 pub(crate) use design_validation::{DesignPurpose, PROFILE as DESIGN_VALIDATION_PROFILE};
 mod export_registry;

@@ -5,7 +5,7 @@ mod geometry;
 mod geometry_dependencies;
 mod pattern;
 mod port;
-mod rules;
+pub(super) mod rules;
 mod stack;
 pub(super) use stack::validate_intervals;
 

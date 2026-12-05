@@ -339,7 +339,7 @@ fn quantity_mode(quantity: &Value, parameter: &str) -> &'static str
 }
 
 /// @brief 표시 단위에서 유한하게 표현하지 못하면 원래 SI 값과 안내를 반환한다.
-fn display_quantity<'a>(quantity: &'a Value, unit: Option<&'a str>) -> Result<(String, &'a str, &'static str)>
+pub(in crate::project) fn display_quantity<'a>(quantity: &'a Value, unit: Option<&'a str>) -> Result<(String, &'a str, &'static str)>
 {
     let dimension = quantity["dimension"].as_str().filter(|dimension| unit.is_none() || *dimension == "length")
         .ok_or(Error::Unit("표시할 수량의 물리 차원이 다릅니다."))?;

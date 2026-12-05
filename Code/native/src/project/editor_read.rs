@@ -5,6 +5,7 @@ mod fields;
 
 use super::{Project, canvas_public, canvas_scene};
 pub(super) use edit::{EditorCommand, prepare};
+pub(super) use fields::display_quantity;
 use crate::{Error, Result, canonical_bytes};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
