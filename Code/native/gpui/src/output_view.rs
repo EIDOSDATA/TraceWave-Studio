@@ -1,5 +1,6 @@
 //! @brief 기술 도면의 원본·옵션·종이와 보존된 SVG·STEP 기록을 공용 프로젝트에서 조회한다.
 
+mod detail_area;
 mod paper;
 mod work;
 
@@ -32,6 +33,7 @@ pub(crate) struct OutputView
     format: &'static str,
     scale: Entity<Note>,
     reviewed_scale: Option<String>,
+    area: detail_area::Area,
     preview: Value,
     page: usize,
     previous_page: FocusHandle,
@@ -65,7 +67,7 @@ impl OutputView
             }
         }).detach();
         let mut view = Self {context:Value::Null,history:Value::Null,snapshot:None,mode:Mode::Drawing,
-            options:Value::Null,format:"svg",scale,reviewed_scale:None,preview:Value::Null,page:0,
+            options:Value::Null,format:"svg",scale,reviewed_scale:None,area:detail_area::Area::new(cx),preview:Value::Null,page:0,
             previous_page:cx.focus_handle().tab_index(183).tab_stop(true),next_page:cx.focus_handle().tab_index(184).tab_stop(true),
             detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new()};
         view.refresh(project);
@@ -162,6 +164,7 @@ impl OutputView
             return Err(error);
         }
         self.options["views"] = self.context["default_options"]["views"].clone();
+        self.area.reset_selection();
         self.detail = Value::Null;
         self.details_open = false;
         self.invalidate();
@@ -359,6 +362,13 @@ impl OutputView
             if self.snapshot.is_some()
             {
                 view = view.child(label("output-views-label","도면 뷰".to_owned()));
+                view = view.child(tab("output-detail-edit","상세 영역",120,self.area.is_open())
+                    .on_click(action(cx,|view,_,_| {
+                        view.detail = Value::Null;
+                        view.details_open = false;
+                        view.area.toggle(&view.options);
+                        Ok(())
+                    })));
                 let layers = std::iter::once(("기판 외형",json!({"kind":"outline"}))).chain(rows(&self.context["layers"]).iter()
                     .map(|row| (row["name"].as_str().unwrap_or("이름 미기록 층"),json!({"kind":"layer","layer_id":row["id"]}))))
                     .chain(std::iter::once(("적층 단면",json!({"kind":"stackup"}))));
@@ -388,6 +398,12 @@ impl OutputView
             .when(self.snapshot.is_some(),|line| line.child(control("output-review","출력 내용 검토",180)
                 .on_click(action(cx,|view,project,cx| view.review(project,cx)))))
             .when_some(self.publish_button(cx),|line,button| line.child(button)));
+        let views = rows(&self.options["views"]);
+        if self.mode == Mode::Drawing && self.snapshot.is_some()
+            && (self.area.is_open() || views.iter().any(|view| view["kind"] == "detail"))
+        {
+            view = view.child(self.area.render(rows(&self.context["layers"]),views,cx));
+        }
         if !self.has_review(cx)
         {
             let message = if self.snapshot.is_some() {"출력 내용 검토를 실행하십시오."} else {"출력에 사용할 봉인 원본을 선택하십시오."};
