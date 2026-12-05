@@ -311,7 +311,7 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
         return Err(Error::Resource("도면 쪽 또는 도면 벡터가 저장 상한을 초과했습니다."));
     }
     let shape_count = geometry.iter().filter(|row| row["include_in_export"] == true && row["role"] != "keepout").count();
-    Ok((pages,shape_count,export_omissions(geometry,shapes)))
+    Ok((pages,shape_count,export_omissions(document,geometry,shapes)))
 }
 
 fn validate_options(options: &Value, format: &Value) -> Result<()>
@@ -484,9 +484,17 @@ fn rows(value: &Value) -> Result<&[Value]>
     value.as_array().map(Vec::as_slice).ok_or(Error::Schema("기술 도면의 원래 목록이 유효하지 않습니다."))
 }
 
-fn export_omissions(geometry: &[Value], shapes: &[Value]) -> Vec<Value>
+fn export_omissions(document: &Value, geometry: &[Value], shapes: &[Value]) -> Vec<Value>
 {
-    geometry.iter().filter_map(|row| {
+    let setup = &document["extensions"]["rfad.physical_setup"];
+    let active = &setup["active_scenario_id"];
+    let surfaces = setup["surfaces"].as_array().into_iter().flatten();
+    let parts = setup["parts"].as_array().into_iter().flatten().filter(|part| !active.is_null() && &part["scenario_id"] == active);
+    let physical = surfaces.chain(parts).filter(|row| row["include_in_export"] == false).map(|row| {
+        json!({"id":row["id"],"reason":"include_in_export=false","reason_label":"include_in_export=false",
+            "name":row["name"],"name_state":"stored","label":row["name"]})
+    });
+    physical.chain(geometry.iter().filter_map(|row| {
         let reason = if row["include_in_export"] != true {"include_in_export=false"}
             else if row["role"] == "keepout" {"sidecar_only_keepout_rule"}
             else {return None;};
@@ -494,14 +502,14 @@ fn export_omissions(geometry: &[Value], shapes: &[Value]) -> Vec<Value>
         Some(json!({"id":row["id"],"reason":reason,"reason_label":reason,"name":row["name"],
             "name_state":shape.map_or("unresolved",|shape| shape["name_state"].as_str().unwrap_or("unresolved")),
             "label":shape.map_or("원본 항목 (이름 확인 불가)",|shape| shape["label"].as_str().unwrap_or("원본 항목 (이름 확인 불가)"))}))
-    }).collect()
+    })).collect()
 }
 
 /// @brief 보존한 원본을 읽어 사용자가 제외한 항목의 당시 이름과 사유를 반환한다.
 pub(super) fn drawing_omissions(document: &Value) -> Result<Vec<Value>>
 {
     let scene = super::canvas_scene::canvas_scene(document)?;
-    Ok(export_omissions(rows(&document["geometry"])?,rows(&scene["shapes"])?))
+    Ok(export_omissions(document,rows(&document["geometry"])?,rows(&scene["shapes"])?))
 }
 
 /// @brief 출력 문맥의 도면에서 확인할 수 있는 모델 치수와 기준 홀을 조회한다.

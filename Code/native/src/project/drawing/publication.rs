@@ -162,6 +162,11 @@ fn source_bindings(document: &Value, pages: &[Value]) -> Result<Value>
         let id = original["id"].as_str().ok_or(Error::Integrity("도면의 제조 원본 식별자가 없습니다."))?;
         names.insert(id.to_owned(),original["name"].clone());
     }
+    for original in document["extensions"]["rfad.physical_setup"]["surfaces"].as_array().into_iter().flatten()
+    {
+        let id = original["id"].as_str().ok_or(Error::Integrity("도면의 표면층 원본 식별자가 없습니다."))?;
+        names.insert(id.to_owned(),original["name"].clone());
+    }
     let mut dimensions = BTreeMap::<String,Vec<Value>>::new();
     let mut seen = BTreeSet::new();
     for page in pages

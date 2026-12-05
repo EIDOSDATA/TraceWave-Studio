@@ -24,11 +24,6 @@ impl Layer<'_>
 pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [f64;4], outline: &[Edge],
     geometry: &[Value], shapes: &[Value], mechanical: &mechanical::Mechanical<'_>, vias: &[via::Via<'_>]) -> Result<Vec<Value>>
 {
-    let setup = &document["extensions"]["rfad.physical_setup"];
-    if setup["surfaces"].as_array().is_some_and(|rows| !rows.is_empty())
-    {
-        return Err(Error::Unsupported("표면층이 있는 적층 단면에는 별도의 절삭 투영이 필요합니다."));
-    }
     let stack = rows(&document["stackup"])?.iter().map(|source| {
         let length = |field| crate::inspection::length_mm(document,&source[field])?
             .ok_or(Error::Geometry("적층 단면의 층 높이 또는 두께가 미정입니다."));
@@ -44,7 +39,16 @@ pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [
     let y = (near+far)/2.0;
     let bottom = stack.iter().map(|layer| layer.bottom).reduce(f64::min).ok_or(Error::Geometry("적층 단면에 층이 없습니다."))?;
     let top = stack.iter().map(|layer| layer.bottom+layer.thickness).reduce(f64::max).expect("고정 층이 필요합니다.");
-    let cut = [left,bottom,right,top];
+    let projected = crate::cadrun::drawing_surfaces(document,[bottom,top])?;
+    let surfaces = projected.iter().map(|surface| {
+        let lower = edges::number(&surface["z_min_mm"])?;
+        let upper = lower+edges::positive(&surface["thickness_mm"])?;
+        Ok((surface,[lower,upper]))
+    }).collect::<Result<Vec<_>>>()?;
+    let [bottom_extent,top_extent] = surfaces.iter().fold([bottom,top],|[bottom,top],(_, [lower,upper])| {
+        [bottom.min(*lower),top.max(*upper)]
+    });
+    let cut = [left,bottom_extent,right,top_extent];
     let transform = SheetTransform::fit(paper,cut,false)?;
     let mut primitives = Vec::new();
     let mut dimensions = Vec::new();
@@ -95,6 +99,13 @@ pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [
         let spans = intervals(hole.loops,y)?;
         primitives.extend(spans.into_iter().map(|span| rectangle(span,[bottom,top],hole.id,&Value::Null,hole.net,COPPER,hole.name,&transform)));
     }
+    for (surface,height) in surfaces
+    {
+        let object = &surface["id"];
+        let spans = surface_spans(surface,outline,mechanical,y)?;
+        primitives.extend(spans.into_iter().map(|span| rectangle(span,height,object,&Value::Null,&Value::Null,
+            [181,198,224],"",&transform)));
+    }
     if options["dimensions"] == true
     {
         dimensions.extend(mechanical.dimensions(document,false)?);
@@ -103,6 +114,37 @@ pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [
     let legend = stack.iter().map(|layer| format!("{}: z={} mm, t={} mm",layer.name,display_significant_number(layer.bottom,9),
         display_significant_number(layer.thickness,9))).collect::<Vec<_>>();
     paper_pages(paper,cut,&label,&transform,options,Legend::Section(legend),primitives,dimensions)
+}
+
+/// @brief 피복 범위에서 절삭과 사각 개구에 해당하는 실제 X 구간을 제거한다.
+fn surface_spans(surface: &Value, outline: &[Edge], mechanical: &mechanical::Mechanical<'_>, y: f64) -> Result<Vec<Point>>
+{
+    let boundary = if surface["rectangle_mm"].is_null()
+    {
+        outline.to_vec()
+    }
+    else
+    {
+        let [x,y,width,height] = serde_json::from_value::<[f64;4]>(surface["rectangle_mm"].clone())?;
+        edges::polygon(&[[x,y],[x+width,y],[x+width,y+height],[x,y+height]])
+    };
+    let material = mechanical.apply_surface(vec![boundary],&surface["id"])?;
+    let mut spans = intervals(material.iter().map(Vec::as_slice),y)?;
+    for opening in rows(&surface["openings_mm"])?
+    {
+        let [x,near,width,height] = serde_json::from_value::<[f64;4]>(opening.clone())?;
+        if (near..=near+height).contains(&y)
+        {
+            spans = subtract_interval(spans,[x,x+width]);
+        }
+    }
+    Ok(spans)
+}
+
+fn subtract_interval(spans: Vec<Point>, [left,right]: Point) -> Vec<Point>
+{
+    spans.into_iter().flat_map(|[a,b]| [[a,b.min(left)],[a.max(right),b]])
+        .filter(|[a,b]| b-a > SPAN_EPSILON_MM).collect()
 }
 
 fn rectangle([left,right]: Point, [lower,upper]: Point, source: &Value, identity: &Value, net: &Value,
@@ -139,5 +181,12 @@ mod tests
         let hole = [Edge::Arc {center:[0.0,0.0],radius:1.0,start:0.0,sweep:-360.0}];
         assert_eq!(intervals([outer.as_slice(),hole.as_slice()],0.0).unwrap(),[[-2.0,-1.0],[1.0,2.0]]);
         assert!(intervals([outer.as_slice(),hole.as_slice()],2.0).unwrap().is_empty());
+    }
+
+    /// @brief 피복 개구가 기존 절삭과 겹치는 경우 남은 재료만 이어서 표시한다.
+    #[test]
+    fn opening_intersects_two_existing_surface_spans()
+    {
+        assert_eq!(subtract_interval(vec![[0.0,2.0],[3.0,8.0],[10.0,11.0]],[1.0,5.0]),[[0.0,1.0],[5.0,8.0],[10.0,11.0]]);
     }
 }

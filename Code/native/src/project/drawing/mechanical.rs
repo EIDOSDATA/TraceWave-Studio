@@ -59,18 +59,19 @@ impl<'a> Mechanical<'a>
     }
 
     /// @brief 외곽선은 내부 절삭을, 채워진 재료는 기본 적층의 실제 가공 외벽까지 반영한다.
-    pub(super) fn apply(&self, mut subject: Vec<Vec<Edge>>, outline_only: bool) -> Result<Vec<Vec<Edge>>>
+    pub(super) fn apply(&self, subject: Vec<Vec<Edge>>, outline_only: bool) -> Result<Vec<Vec<Edge>>>
     {
         let holes = if outline_only {&[][..]} else {self.holes.as_slice()};
-        for opening in self.cutouts.iter().chain(holes)
-        {
-            subject = curve_boolean::difference(&subject,&opening.boundary)?;
-            if subject.is_empty()
-            {
-                return Err(Error::Geometry("기계 절삭으로 도면의 원본 재료 전체가 제거됩니다."));
-            }
-        }
-        Ok(subject)
+        remove(subject,self.cutouts.iter().chain(holes).map(|opening| opening.boundary.as_slice()))
+    }
+
+    /// @brief 명시한 피복층만 완성 구멍 치수로 가공한다.
+    pub(super) fn apply_surface(&self, subject: Vec<Vec<Edge>>, surface: &Value) -> Result<Vec<Vec<Edge>>>
+    {
+        let cutters = self.cutouts.iter().chain(&self.holes)
+            .filter(|opening| opening.projected["surface_cut_ids"].as_array().is_some_and(|ids| ids.contains(surface)))
+            .map(|opening| opening.bore.as_deref().unwrap_or(&opening.boundary));
+        remove(subject,cutters)
     }
 
     /// @brief 도면 뷰에 포함된 제조 원본의 치수와 미정 상태를 추가한다.
@@ -87,6 +88,19 @@ impl<'a> Mechanical<'a>
         }
         Ok(output)
     }
+}
+
+fn remove<'a>(mut subject: Vec<Vec<Edge>>, cutters: impl Iterator<Item=&'a [Edge]>) -> Result<Vec<Vec<Edge>>>
+{
+    for cutter in cutters
+    {
+        subject = curve_boolean::difference(&subject,cutter)?;
+        if subject.is_empty()
+        {
+            return Err(Error::Geometry("기계 절삭으로 도면의 원본 재료 전체가 제거됩니다."));
+        }
+    }
+    Ok(subject)
 }
 
 /// @brief 개정의 원래 순서대로 절삭부와 제조 홀의 이름과 치수 출처를 찾는다.

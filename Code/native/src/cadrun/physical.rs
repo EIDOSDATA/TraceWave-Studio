@@ -16,22 +16,64 @@ pub(super) struct Physical
 /// @brief 출력 범위에서 빠진 원본의 ID와 사유를 검토와 부속 파일에 남긴다.
 pub(super) fn project(document: &Value, layers: &[Value], purpose: CadPurpose) -> Result<Physical>
 {
-    let Some(setup) = document["extensions"].get(KEY) else
+    let Some(setup) = setup(document)? else
     {
         return Ok(Physical::default());
     };
-    if setup["schema"] != PROFILE
-    {
-        return Err(Error::Version("지원하지 않는 물리 표면층 원본 버전입니다."));
-    }
-    let rows = setup["surfaces"].as_array().filter(|rows| rows.len() <= 16)
-        .ok_or(Error::Resource("물리 표면층 목록의 상한을 초과했습니다."))?;
     let mut physical = Physical::default();
     step_input::check_sources(setup)?;
     let flag = if purpose == CadPurpose::Geometry {"visible"} else {"include_in_export"};
+    let base = || {
+        let first = layers.first().ok_or(Error::Geometry("표면층을 놓을 기본 적층이 필요합니다."))?;
+        let last = layers.last().expect("기본 적층의 마지막 층이 필요합니다.");
+        Ok([projected(first,"z_min_mm")?,projected(last,"z_min_mm")?+projected(last,"thickness_mm")?])
+    };
+    physical.surfaces = project_surfaces(document,setup,base,flag,&mut physical.omitted)?;
+    let active = &setup["active_scenario_id"];
+    if !active.is_null()
+    {
+        let parts = setup["parts"].as_array().filter(|rows| rows.len() <= 16)
+            .ok_or(Error::Resource("설치 시나리오의 외부 물체 목록 상한을 초과했습니다."))?;
+        for part in parts.iter().filter(|part| part["scenario_id"] == *active)
+        {
+            if !excluded(part,flag,&mut physical.omitted)?
+            {
+                physical.parts.push(project_part(document,part)?);
+            }
+        }
+    }
+    Ok(physical)
+}
+
+/// @brief 기술 도면이 사용할 물리 표면층의 실제 범위와 개구를 반환한다.
+pub(crate) fn drawing_surfaces(document: &Value, base: [f64;2]) -> Result<Vec<Value>>
+{
+    let Some(setup) = setup(document)? else
+    {
+        return Ok(Vec::new());
+    };
+    project_surfaces(document,setup,|| Ok(base),"include_in_export",&mut Vec::new())
+}
+
+fn setup(document: &Value) -> Result<Option<&Value>>
+{
+    let setup = document["extensions"].get(KEY);
+    if setup.is_some_and(|setup| setup["schema"] != PROFILE)
+    {
+        return Err(Error::Version("지원하지 않는 물리 표면층 원본 버전입니다."));
+    }
+    Ok(setup)
+}
+
+fn project_surfaces(document: &Value, setup: &Value, base: impl Fn() -> Result<[f64;2]>, flag: &str,
+    omitted: &mut Vec<Value>) -> Result<Vec<Value>>
+{
+    let rows = setup["surfaces"].as_array().filter(|rows| rows.len() <= 16)
+        .ok_or(Error::Resource("물리 표면층 목록의 상한을 초과했습니다."))?;
+    let mut surfaces = Vec::new();
     for row in rows
     {
-        if excluded(row,flag,&mut physical.omitted)?
+        if excluded(row,flag,omitted)?
         {
             continue;
         }
@@ -41,12 +83,11 @@ pub(super) fn project(document: &Value, layers: &[Value], purpose: CadPurpose) -
         {
             return Err(Error::Geometry("표면층의 외면 간격은 음수일 수 없습니다."));
         }
-        let first = layers.first().ok_or(Error::Geometry("표면층을 놓을 기본 적층이 필요합니다."))?;
-        let last = layers.last().expect("기본 적층의 마지막 층이 필요합니다.");
+        let [bottom,top] = base()?;
         let z = match row["side"].as_str()
         {
-            Some("top") => projected(last,"z_min_mm")? + projected(last,"thickness_mm")? + offset,
-            Some("bottom") => projected(first,"z_min_mm")? - offset - thickness,
+            Some("top") => top + offset,
+            Some("bottom") => bottom - offset - thickness,
             _ => return Err(Error::Schema("표면층의 기판 면은 위 또는 아래여야 합니다.")),
         };
         if z.abs() > 1e6 || (z+thickness).abs() > 1e6 || z+thickness <= z
@@ -66,23 +107,10 @@ pub(super) fn project(document: &Value, layers: &[Value], purpose: CadPurpose) -
         let openings = row["openings"].as_array().filter(|rows| rows.len() <= 8)
             .ok_or(Error::Resource("물리 표면층의 사각 개구는 최대 여덟 개입니다."))?;
         let openings = openings.iter().map(|opening| rect(document,opening)).collect::<Result<Vec<_>>>()?;
-        physical.surfaces.push(json!({"id":row["id"],"kind":row["kind"],"material_id":row["material_id"],
+        surfaces.push(json!({"id":row["id"],"kind":row["kind"],"material_id":row["material_id"],
             "z_min_mm":z,"thickness_mm":thickness,"rectangle_mm":rectangle,"openings_mm":openings}));
     }
-    let active = &setup["active_scenario_id"];
-    if !active.is_null()
-    {
-        let parts = setup["parts"].as_array().filter(|rows| rows.len() <= 16)
-            .ok_or(Error::Resource("설치 시나리오의 외부 물체 목록 상한을 초과했습니다."))?;
-        for part in parts.iter().filter(|part| part["scenario_id"] == *active)
-        {
-            if !excluded(part,flag,&mut physical.omitted)?
-            {
-                physical.parts.push(project_part(document,part)?);
-            }
-        }
-    }
-    Ok(physical)
+    Ok(surfaces)
 }
 
 fn project_part(document: &Value, part: &Value) -> Result<Value>

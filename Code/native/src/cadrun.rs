@@ -19,6 +19,7 @@ mod reception;
 mod physical;
 mod step_input;
 pub(crate) use reception::{StepSource, validate_report as validate_step_report};
+pub(crate) use physical::drawing_surfaces;
 
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
 const CAD_PACKAGE_LIMIT: u64 = 128 * 1024 * 1024;
