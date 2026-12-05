@@ -33,7 +33,19 @@ impl Project
         {
             return Err(Error::Conflict("모든 원문 바이트를 전송한 뒤 읽기를 시작하십시오."));
         }
-        if !PARSE_FORMATS.contains(&upload.format.as_str()) && !vendor::formats().any(|format| format == upload.format)
+        self.check_import_job_slot(&upload.format)?;
+        let prefix = format!("{}/pcb-imports/{id}",self.api_path()?);
+        let sources = self.complete_upload(id,&prefix,&upload.files)?;
+        let lookup = external_key(epoch,key)?;
+        let runtime = import_reader_identity(&upload.format)?;
+        let job = Job::accept(digest,Some(self.head()),Operation::PcbImportParse {upload_id:id,runtime},now);
+        self.publish_import_job(self.state.clone(),id,lookup,job,sources)
+    }
+
+    /// @brief 데스크톱 선택과 공개 전송이 같은 보존 한도와 작업 슬롯을 사용한다.
+    pub(super) fn check_import_job_slot(&self, format: &str) -> Result<()>
+    {
+        if !PARSE_FORMATS.contains(&format) && !vendor::formats().any(|entry| entry == format)
         {
             return Err(Error::Unsupported("이 선언 형식의 네이티브 원문 읽기가 준비되지 않았습니다."));
         }
@@ -45,13 +57,14 @@ impl Project
         {
             return Err(Error::Resource("PCB 원문 읽기와 같은 출력 작업 슬롯 또는 보존 상한을 확인하십시오."));
         }
-        let prefix = format!("{}/pcb-imports/{id}",self.api_path()?);
-        let sources = self.complete_upload(id,&prefix,&upload.files)?;
-        let lookup = external_key(epoch,key)?;
-        let runtime = import_reader_identity(&upload.format)?;
-        let job = Job::accept(digest,Some(self.head()),Operation::PcbImportParse {upload_id:id,runtime},now);
+        Ok(())
+    }
+
+    /// @brief 검증한 바이트, 읽기 작업과 원문 상태를 한 번에 게시한다.
+    pub(super) fn publish_import_job(&mut self, mut state: State, id: Uuid, lookup: Uuid, job: Job,
+        sources: Vec<(SourceFile,Vec<u8>)>) -> Result<Value>
+    {
         let response = job.ack();
-        let mut state = self.state.clone();
         let pending = state.pcb_imports.get_mut(&id).ok_or_else(unknown_upload)?;
         pending.status = TransferState::Sealed;
         pending.parse_job_id = Some(job.id);
@@ -205,7 +218,7 @@ impl Project
     }
 }
 
-fn import_reader_identity(format: &str) -> Result<Value>
+pub(super) fn import_reader_identity(format: &str) -> Result<Value>
 {
     match format
     {

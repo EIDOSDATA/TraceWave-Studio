@@ -15,6 +15,8 @@ use crate::orbit::OrbitView;
 use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
+mod pcb_import;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Pane
 {
@@ -44,6 +46,7 @@ pub struct Workspace
     pub(crate) results: Option<ResultView>,
     pane: Pane,
     output: Option<OutputView>,
+    pcb_import: Option<pcb_import::ImportView>,
     pub(crate) scroll: ScrollHandle,
     pub(crate) orbit: Option<OrbitView>,
     mesh_error: Option<String>,
@@ -128,6 +131,7 @@ impl Workspace
             results: None,
             pane: Pane::Design,
             output: None,
+            pcb_import: None,
             scroll: ScrollHandle::new(),
             orbit,
             mesh_error,
@@ -419,6 +423,10 @@ impl Render for Workspace
 {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
+        if let Some(import) = &self.pcb_import
+        {
+            return div().id("project-pcb-import").w_full().flex().flex_col().flex_1().min_h_0().child(import.render(&self.project,cx));
+        }
         let view = div().w_full().flex_1().min_h_0().id("project-workspace").overflow_y_scroll().track_scroll(&self.scroll)
             .flex().flex_col().gap_3()
             .child(super::heading("project-name", self.title.clone()))
@@ -471,6 +479,17 @@ impl Render for Workspace
                         cx.notify();
                     })),
                 ))
+                .when(self.pane == Pane::Design, |row| row.child(
+                    control("show-pcb-import","PCB 및 CAM 원문 가져오기",23)
+                        .on_click(cx.listener(|workspace,_,window,cx| workspace.open_pcb_import(window,cx)))
+                        .on_key_down(cx.listener(|workspace,event: &gpui::KeyDownEvent,window,cx| {
+                            if matches!(event.keystroke.key.as_str(),"enter" | "space")
+                            {
+                                cx.stop_propagation();
+                                workspace.open_pcb_import(window,cx);
+                            }
+                        })),
+                ))
                 .when(self.pane != Pane::Design && self.project.head() != self.project.saved_revision(), |row| {
                     row.child(control("save-results-revision", "미저장 개정 저장", 19).on_click(cx.listener(|this, _, _, cx| {
                         this.error = this.finish_edit().err().map(|error| error.to_string());
@@ -509,9 +528,9 @@ impl Workspace
     /// @brief 명시적으로 요청한 채택 사본을 연 뒤에만 원본의 작업 보기를 교체한다.
     pub(crate) fn open_adopted_sweep_copy(&mut self, cx: &mut Context<Self>) -> Result<()>
     {
-        if self.project.has_active_desktop_output()?
+        if self.project.has_active_desktop_output()? || self.project.has_active_desktop_pcb_import()
         {
-            return Err(tracewave_core::Error::Conflict("현재 출력 작업이 종료된 뒤 다른 프로젝트를 열 수 있습니다."));
+            return Err(tracewave_core::Error::Conflict("PCB 원문 읽기와 출력이 종료된 뒤 다른 프로젝트를 열 수 있습니다."));
         }
         let (path,expected) = self.project.sweep_selection_copy_location()?;
         let next = Self::open(&path,None)?;
@@ -533,9 +552,9 @@ impl Workspace
 
     fn return_to_original(&mut self, cx: &mut Context<Self>)
     {
-        if self.project.has_active_desktop_output().unwrap_or(true)
+        if self.project.has_active_desktop_output().unwrap_or(true) || self.project.has_active_desktop_pcb_import()
         {
-            self.error = Some("현재 출력 작업이 종료된 뒤 원래 프로젝트로 돌아갈 수 있습니다.".to_owned());
+            self.error = Some("PCB 원문 읽기와 출력이 종료된 뒤 원래 프로젝트로 돌아갈 수 있습니다.".to_owned());
         }
         else if self.results.as_ref().is_some_and(ResultView::has_edit_draft)
         {

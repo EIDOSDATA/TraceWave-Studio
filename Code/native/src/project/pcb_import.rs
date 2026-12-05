@@ -7,6 +7,7 @@ use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
 
 mod adoption;
+mod desktop;
 mod ipc;
 mod manufacturing;
 mod odb;
@@ -15,6 +16,7 @@ mod reception;
 mod vendor;
 use ipc::IPC_FORMAT;
 use odb::ODB_FORMAT;
+pub use desktop::SelectedPcbSources;
 
 pub(crate) const PCB_IMPORT_PROFILE: &str = "rfad.pcb-import/0.1";
 pub(crate) const PCB_IMPORT_CHUNK_BYTES: usize = 256 * 1024;
@@ -128,7 +130,7 @@ pub(crate) fn archive_pcb_import_commands(before: &Value, after: &Value, reason:
 impl Project
 {
     /// @brief 현재 원본의 기판, 좌표계, 층·넷과 저장된 전송 진행을 읽는다.
-    pub(crate) fn pcb_import_context(&self) -> Result<Value>
+    pub fn pcb_import_context(&self) -> Result<Value>
     {
         let document = self.read_revision(self.head())?;
         let uploads: Vec<_> = self.state.pcb_imports.iter().map(|(id,upload)| {
@@ -162,7 +164,7 @@ impl Project
     }
 
     /// @brief 선택 프로젝트가 보존한 전송 파일의 선언과 접수 길이를 반환한다.
-    pub(crate) fn pcb_import_get(&self, id: Uuid) -> Result<Value>
+    pub fn pcb_import_get(&self, id: Uuid) -> Result<Value>
     {
         let upload = self.state.pcb_imports.get(&id).ok_or_else(unknown_upload)?;
         let files: Vec<_> = upload.files.iter().map(|file| {

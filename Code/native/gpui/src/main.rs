@@ -103,11 +103,11 @@ impl Render for Studio
 {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
+        let modal = self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).pcb_import_is_open());
         panel()
-            .child(self.note.clone())
-            .child(button("open-note", "분리 메모 열기", &self.open_button)
-                .on_click(cx.listener(Self::open_note)))
-            .when(self.catalog_path.is_some(), |view| {
+            .when(!modal, |view| view.child(self.note.clone())
+                .child(button("open-note", "분리 메모 열기", &self.open_button).on_click(cx.listener(Self::open_note))))
+            .when(!modal && self.catalog_path.is_some(), |view| {
                 view.child(workspace::control("open-catalog", "제조업체 자료", 2)
                     .on_click(cx.listener(Self::open_catalog)))
             })
@@ -233,15 +233,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                 workspace.resume_output(cx);
                 workspace
             }));
-            cx.new(|cx| Studio {
-                workspace,
-                note,
-                detached_note,
-                detached: None,
-                open_button: cx.focus_handle().tab_index(1).tab_stop(true),
-                catalog_path,
-                catalog_window: None,
-                error: None,
+            cx.new(|cx| {
+                if let Some(workspace) = &workspace
+                {
+                    cx.observe(workspace,|_,_,cx| cx.notify()).detach();
+                }
+                Studio {
+                    workspace,
+                    note,
+                    detached_note,
+                    detached: None,
+                    open_button: cx.focus_handle().tab_index(1).tab_stop(true),
+                    catalog_path,
+                    catalog_window: None,
+                    error: None,
+                }
             })
         }).expect("GPUI 본창을 열 수 없습니다.");
         cx.on_window_closed(move |cx, closed| {

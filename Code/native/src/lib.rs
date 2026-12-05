@@ -27,7 +27,7 @@ pub use mesh::{CadBody, CadMesh};
 pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopOutputRequest, DesktopPackageKind, FieldQuery, PinnedResultQuery,
     PreparedPackageCopy, PreparedResultExport, TargetAssessmentQuery,
     NetworkFileFormat, Project, RadiationObservable, RadiationPattern, RadiationSample, Revision, SelectedCsvColumns, SelectedMeasurementAttachment,
-    SelectedNetworkFile, SelectedTouchstone};
+    SelectedNetworkFile, SelectedPcbSources, SelectedTouchstone};
 pub use protocol::{Session, Transport};
 pub use runtime::{native_cad_worker, native_openems};
 pub use translate::{MoveReceipt, MoveRequest};

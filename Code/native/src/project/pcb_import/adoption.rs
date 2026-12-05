@@ -37,7 +37,7 @@ struct Mapping<'a>
 impl Project
 {
     /// @brief 명시한 대응과 실제 원문을 검토하고 프로젝트나 영수증을 쓰지 않는다.
-    pub(crate) fn pcb_import_preview(&self, input: &Value) -> Result<Value>
+    pub fn pcb_import_preview(&self, input: &Value) -> Result<Value>
     {
         if !fields(input,FIELDS)
         {
@@ -242,10 +242,26 @@ fn prepare_candidate(before: &Value, parsed: &Value, input: &Value, reason: &str
         let new = &row["replacement"]["value"];
         json!({"collection":row["collection"],"id":row["id"],
             "label":new["name"].as_str().unwrap_or("수입 원문"),"before":old,"after":new,
-            "before_display":if old.is_null() {"없음"} else {"원문 객체와 참조 보존"},
-            "after_display":if new.is_null() {"없음"} else {"원문 객체와 참조 보존"},"unit":""})
+            "before_display":review_display(before,old,row["collection"].as_str()),
+            "after_display":review_display(&candidate,new,row["collection"].as_str()),"unit":""})
     }).collect();
     Ok((candidate,Changes {ids:patch.changed_ids,rows,hash}))
+}
+
+/// @brief 적층 변경의 아래 면 위치와 두께를 검토에서 현재와 후보 각각 표시한다.
+fn review_display(document: &Value, row: &Value, collection: Option<&str>) -> String
+{
+    if row.is_null()
+    {
+        return "없음".to_owned();
+    }
+    if collection == Some("stackup")
+    {
+        let text = |key| canvas_scene::quantity(document,&row[key],"length","mm")
+            .map(|value| format!("{value:.6} mm")).unwrap_or_else(|_| "미정".to_owned());
+        return format!("아래 면 {} · 두께 {}",text("z_min"),text("thickness"));
+    }
+    "원문 객체와 참조 보존".to_owned()
 }
 
 fn source_record(id: Uuid, parsed: &Value, result: &Value) -> Result<Value>

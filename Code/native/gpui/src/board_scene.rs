@@ -38,6 +38,12 @@ pub(crate) struct Projection
 
 pub(crate) fn comparison_drawing(before: &Value, after: &Value, show_before: bool) -> Div
 {
+    comparison_drawing_named(before,after,show_before,"sweep-adoption-scene")
+}
+
+/// @brief 두 실제 장면을 공통 배율과 작업 고유 접근성 ID로 표시한다.
+pub(crate) fn comparison_drawing_named(before: &Value, after: &Value, show_before: bool, id: &'static str) -> Div
+{
     let before = Drawing::from_scene(before);
     let after = Drawing::from_scene(after);
     let limits = limits(before.outlines.iter().chain(&after.outlines));
@@ -47,7 +53,7 @@ pub(crate) fn comparison_drawing(before: &Value, after: &Value, show_before: boo
     let board = selected.board;
     let omissions = std::mem::take(&mut selected.omissions);
     let mut pane = div().w_full().flex().flex_col().gap_2()
-        .child(div().id("sweep-adoption-scene").accessibility_id("sweep-adoption-scene")
+        .child(div().id(id).accessibility_id(id)
             .role(Role::Image).aria_label(description).w_full().h(px(232.)).overflow_hidden()
             .border_1().border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff))
             .child(canvas(|_,_,_| {},move |bounds,_,window,_| {
@@ -99,6 +105,17 @@ impl Drawing
             {
                 let label = row["label"].as_str().unwrap_or("도형");
                 omissions.push(format!("{label}의 투영 좌표가 유효하지 않습니다."));
+            }
+        }
+        for row in array(&scene["pcb_features"])
+        {
+            if append_pcb_feature(row,&mut outlines).is_some()
+            {
+                shape_count += 1;
+            }
+            else if let Some(message) = row["diagnostic"]["message_ko"].as_str()
+            {
+                omissions.push(message.to_owned());
             }
         }
         let markers = &scene["port_markers"];
@@ -162,6 +179,53 @@ impl Drawing
     }
 }
 
+/// @brief 코어가 검토한 절삭, 완성 홀, 슬롯과 제조 개구의 실제 경계를 그린다.
+fn append_pcb_feature(row: &Value, outlines: &mut Vec<Outline>) -> Option<()>
+{
+    let shape = &row["shape_mm"];
+    let color = match row["kind"].as_str()?
+    {
+        "hole" | "cutout" => 0x3a4a5b,
+        "aperture" => 0x198064,
+        _ => 0x8b4176,
+    };
+    let mut add = |vertices| outlines.push(Outline {vertices,width_mm:0.0,color,entity:None});
+    match shape["kind"].as_str()?
+    {
+        "circle" => add(arc(xy(&shape["center_mm"])?,scalar(&shape["diameter_mm"])?/2.0,0.0,360.0)),
+        "polygon" =>
+        {
+            add(closed(path(&shape["outer_mm"])?));
+            for hole in array(&shape["holes_mm"])
+            {
+                add(closed(path(hole)?));
+            }
+        }
+        "rectangle" => add(rectangle(xy(&shape["center_mm"])?,xy(&shape["size_mm"])?,scalar(&shape["rotation_deg"])?)),
+        "capsule" =>
+        {
+            let [x,y] = xy(&shape["center_mm"])?;
+            let angle = scalar(&shape["rotation_deg"])?;
+            let radius = scalar(&shape["finished_width_mm"])?/2.0;
+            let distance = scalar(&shape["finished_length_mm"])?/2.0-radius;
+            let (sin,cos) = angle.to_radians().sin_cos();
+            let points = arc([x+distance*cos,y+distance*sin],radius,angle-90.0,180.0).into_iter()
+                .chain(arc([x-distance*cos,y-distance*sin],radius,angle+90.0,180.0)).collect();
+            add(closed(points));
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+fn rectangle(center: Coordinate, size: Coordinate, angle: f64) -> Vec<Coordinate>
+{
+    let (sin,cos) = angle.to_radians().sin_cos();
+    let [x,y] = [size[0]/2.0,size[1]/2.0];
+    [[-x,-y],[x,-y],[x,y],[-x,y],[-x,-y]].into_iter()
+        .map(|[x,y]| [center[0]+x*cos-y*sin,center[1]+x*sin+y*cos]).collect()
+}
+
 fn append_shape(row: &Value, outlines: &mut Vec<Outline>) -> Option<()>
 {
     let color = match (row["role"].as_str(),row["kind"].as_str())
@@ -202,11 +266,7 @@ fn append_shape(row: &Value, outlines: &mut Vec<Outline>) -> Option<()>
             }
             else
             {
-                let (sin,cos) = scalar(&row["rotation"])?.to_radians().sin_cos();
-                let half = [width/2.0,height/2.0];
-                let vertices = [[-half[0],-half[1]],[half[0],-half[1]],[half[0],half[1]],[-half[0],half[1]],[-half[0],-half[1]]]
-                    .into_iter().map(|[x,y]| [center[0]+x*cos-y*sin,center[1]+x*sin+y*cos]).collect();
-                add(vertices,0.0);
+                add(rectangle(center,[width,height],scalar(&row["rotation"])?),0.0);
             }
         }
         "via" =>

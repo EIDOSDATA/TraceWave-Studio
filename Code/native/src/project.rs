@@ -27,6 +27,7 @@ mod handoff_evidence;
 mod output_work;
 mod output_copy;
 mod pcb_import;
+pub use pcb_import::SelectedPcbSources;
 pub(crate) use pcb_import::{PCB_IMPORT_CHUNK_BYTES, PCB_IMPORT_PROFILE, PCB_IMPORT_WORKSPACE_LIMIT, PcbTransfer,
     archive_pcb_import_commands, pcb_import_capabilities};
 mod solver_jobs;
