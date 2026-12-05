@@ -31,7 +31,7 @@ unicode-ident = "1"
 unicode-normalization = "0.1"
 unicode-segmentation = "=1.13.3"
 uuid = { version = "1", features = ["serde", "v4", "v5"] }
-zip = { version = "4", default-features = false }
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }

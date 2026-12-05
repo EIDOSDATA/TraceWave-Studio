@@ -8,8 +8,10 @@ use unicode_normalization::UnicodeNormalization;
 
 mod ipc;
 mod manufacturing;
+mod odb;
 mod reception;
 use ipc::IPC_FORMAT;
+use odb::ODB_FORMAT;
 
 pub(crate) const PCB_IMPORT_PROFILE: &str = "rfad.pcb-import/0.1";
 pub(crate) const PCB_IMPORT_CHUNK_BYTES: usize = 256 * 1024;
@@ -18,7 +20,7 @@ const MAX_FILES: usize = 40;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_UPLOADS: usize = 16;
 const MAX_REPORT_BYTES: usize = 768 * 1024;
-const PARSE_FORMATS: &[&str] = &[BOARD_FORMAT,FOOTPRINT_FORMAT,XNC_FORMAT,GERBER_FORMAT,CAM_FORMAT,IPC_FORMAT];
+const PARSE_FORMATS: &[&str] = &[BOARD_FORMAT,FOOTPRINT_FORMAT,XNC_FORMAT,GERBER_FORMAT,CAM_FORMAT,IPC_FORMAT,ODB_FORMAT];
 const FORMATS: &[&str] = &["gerber_job", "gerber_x2", "ipc2581_revc", "kicad_mod", "kicad_pcb", "odbpp_zip", "xnc"];
 const RENESAS_SOURCE: &str = "https://lpccs-docs.renesas.com/DA14531_HW_Design_Examples/index.html";
 const VENDORS: &[(&str, &str, &str, &str)] = &[

@@ -1,0 +1,232 @@
+//! @brief ODB++ ZIP의 보존 원문, 실제 matrix와 단일 보드 프로파일을 분석한다.
+
+use super::manufacturing::{Point,point};
+use super::*;
+
+mod panel;
+mod zip_input;
+
+use zip_input::Archive;
+
+pub(super) const ODB_FORMAT: &str = "odbpp_zip";
+const PROFILE_ONLY: &str = "같은 보드 외곽을 확인한 뒤 직선 내부 절삭을 반영합니다. 층·넷·홀·부품은 원문에 보존합니다.";
+const REVIEW_ONLY: &str = "지원하는 단일 보드 직선 프로파일이 없어 원문을 읽기만 합니다.";
+
+/// @brief 실제 컨테이너, matrix, 프로파일과 반복 해석 코드의 출처를 고정한다.
+pub(super) fn identity() -> Result<Value>
+{
+    let source = json!({"entry":sha256(include_bytes!("odb.rs")),"zip":sha256(include_bytes!("odb/zip_input.rs")),
+        "panel":sha256(include_bytes!("odb/panel.rs")),"archive_reader":"zip-4.6.1"});
+    Ok(json!({"profile_id":"rfad.native-odbpp-parser/0.1","engine":"rust","entry_sha256":source["entry"],
+        "source_sha256":canonical_hash(&source)?}))
+}
+
+/// @brief 단일 ZIP 원문의 실제 제조 구조를 출처와 함께 반환한다.
+pub(super) fn package(name: &str, raw: &[u8]) -> Result<Value>
+{
+    if name.rsplit_once('.').is_none_or(|(_,extension)| !extension.eq_ignore_ascii_case("zip"))
+    {
+        return Err(Error::Unsupported("ODB++ 데이터셋의 ZIP 원문 하나를 선택하십시오."));
+    }
+    let data = read(raw)?;
+    let losses = data["losses"].as_array().into_iter().flatten().map(|loss| {
+        let mut loss = loss.clone();
+        loss["path"] = json!(name);
+        loss
+    }).collect::<Vec<_>>();
+    Ok(json!({"schema":"rfad.pcb-parse/0.1","format":ODB_FORMAT,"records":[{"path":name,"data":data}],
+        "mapping":[],"losses":losses,"raw_preservation_required":true,"manufacturing_verified":false,"physics_verified":false}))
+}
+
+fn read(raw: &[u8]) -> Result<Value>
+{
+    let mut archive = Archive::open(raw)?;
+    let matrices: Vec<_> = archive.names().filter(|path| *path == "matrix/matrix" || path.ends_with("/matrix/matrix"))
+        .map(str::to_owned).collect();
+    let [matrix_name] = matrices.as_slice() else
+    {
+        return Err(Error::Schema("단일 ODB++ matrix/matrix가 필요합니다."));
+    };
+    let prefix = matrix_name.strip_suffix("matrix/matrix").expect("등록한 matrix 경로가 필요합니다.");
+    let steps_dir = format!("{prefix}steps/");
+    let steps: Vec<_> = archive.names().filter_map(|name| {
+        name.strip_prefix(&steps_dir)?.strip_suffix("/profile").filter(|step| !step.is_empty() && !step.contains('/'))
+    }).map(str::to_owned).collect();
+    let matrix = archive.read_text(matrix_name)?;
+    let lines: Vec<_> = matrix.lines().map(str::trim).collect();
+    let layer_count = lines.iter().filter(|line| **line == "LAYER {").count();
+    if steps.is_empty() || layer_count == 0 || !lines.contains(&"STEP {")
+    {
+        return Err(Error::Schema("ODB++ matrix에서 보드 step과 원문 프로파일을 확인하십시오."));
+    }
+    let features = archive.names().filter(|path| path.starts_with(&steps_dir) && path.ends_with("/features")).count();
+    let steps_with_eda: Vec<_> = steps.iter().filter(|step| archive.has(&format!("{steps_dir}{step}/eda/data"))).collect();
+    let version = read_version(&mut archive,&format!("{prefix}misc/info"))?;
+    let (panels,panel_exclusions) = panel::inspect(&mut archive,&steps_dir,&steps)?;
+    let editable = if let [step] = steps.as_slice() && matches_step(&lines,step)
+    {
+        let header = format!("{steps_dir}{step}/stephdr");
+        let repeats = archive.has(&header) && archive.read_text(&header)?.lines().any(|line| line.trim_start().starts_with("STEP-REPEAT"));
+        if repeats
+        {
+            None
+        }
+        else
+        {
+            let text = archive.read_text(&format!("{steps_dir}{step}/profile"))?;
+            profile(&text,step)
+        }
+    }
+    else
+    {
+        None
+    };
+    let (code,mut message) = if editable.is_some()
+    {
+        ("odbpp_profile_only",PROFILE_ONLY.to_owned())
+    }
+    else
+    {
+        ("odbpp_review_only",REVIEW_ONLY.to_owned())
+    };
+    if !panels.is_empty()
+    {
+        let arrays: Vec<_> = panels.iter().flat_map(|panel| panel["repeats"].as_array().into_iter().flatten()).collect();
+        let instances: u64 = arrays.iter().map(|row| row["count"][0].as_u64().unwrap_or_default()
+            *row["count"][1].as_u64().unwrap_or_default()).sum();
+        message = format!("원본 보드 step을 참조하는 패널 {}개, 반복 배치 {}개와 보드 {instances}개를 확인했습니다.",panels.len(),arrays.len());
+    }
+    if !panel_exclusions.is_empty()
+    {
+        message.push_str(&format!(" 지원하지 않는 패널 구성 {}건은 원문에 보존합니다.",panel_exclusions.len()));
+    }
+    Ok(json!({"schema":"rfad.odbpp-read/0.1","version":version,"source_sha256":sha256(raw),"steps":steps,
+        "steps_with_eda":steps_with_eda,"layer_count":layer_count,"feature_files":features,"panels":panels,"panel_exclusions":panel_exclusions,
+        "editable_profile":editable,"editable_traces":[],"editable_pads":[],"editable_holes":[],"editable_stack":[],
+        "editable_components":[],"editable_regions":[],"region_exclusions":[],"region_exclusion_count":0,
+        "losses":[{"code":code,"message":message,"raw_preserved":true}]}))
+}
+
+fn read_version(archive: &mut Archive<'_>, path: &str) -> Result<String>
+{
+    if !archive.has(path)
+    {
+        return Ok("unspecified".to_owned());
+    }
+    let info = archive.read_text(path)?;
+    let fields: BTreeMap<_,_> = info.lines().filter_map(|line| line.split_once('=')).collect();
+    let version = ["ODB_VERSION_MAJOR","ODB_VERSION_MINOR"].map(|key| fields.get(key).map(|value| value.trim()));
+    if let [Some(major),Some(minor)] = version && [major,minor].iter().all(|value| {
+        (1..=8).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_digit())
+    })
+    {
+        return Ok(format!("{major}.{minor}"));
+    }
+    Ok("unspecified".to_owned())
+}
+
+fn matches_step(matrix: &[&str], step: &str) -> bool
+{
+    let mut blocks = matrix.iter().enumerate().filter(|(_,line)| **line == "STEP {");
+    let Some((start,_)) = blocks.next().filter(|_| blocks.next().is_none()) else
+    {
+        return false;
+    };
+    let Some(end) = matrix[start+1..].iter().position(|line| *line == "}") else
+    {
+        return false;
+    };
+    let mut name = matrix[start+1..start+1+end].iter().filter_map(|line| line.strip_prefix("NAME=").map(str::trim));
+    name.next().is_some_and(|item| folded(item) == folded(step)) && name.next().is_none()
+}
+
+fn profile(text: &str, step: &str) -> Option<Value>
+{
+    let mut rows = text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| line.split_whitespace().collect::<Vec<_>>());
+    let declaration = rows.next()?;
+    let unit = match declaration.as_slice()
+    {
+        [value] => value.strip_prefix("UNITS=")?,
+        _ => return None,
+    };
+    let factor = scale(unit)?;
+    let mut opening = rows.next()?;
+    if opening == ["F","1"]
+    {
+        opening = rows.next()?;
+    }
+    if !matches!(opening.as_slice(),["S","P",number] if !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        return None;
+    }
+    let mut outer = None;
+    let mut holes = Vec::new();
+    let mut current: Option<(&str,Vec<Point>)> = None;
+    let mut ended = false;
+    for row in rows
+    {
+        if ended
+        {
+            return None;
+        }
+        match (row.as_slice(),current.as_mut())
+        {
+            (["OB",x,y,kind @ ("I" | "H")],None) => current = Some((*kind,vec![point(Some(x),Some(y),factor)?])),
+            (["OS",x,y],Some((_,points))) if points.len() < 65 =>
+            {
+                let next = point(Some(x),Some(y),factor)?;
+                if points.last() != Some(&next)
+                {
+                    points.push(next);
+                }
+            }
+            (["OE"],Some(_)) =>
+            {
+                let (kind,mut points) = current.take()?;
+                if points.len() < 4 || points.pop() != points.first().copied()
+                    || points.iter().enumerate().any(|(index,point)| points[..index].contains(point))
+                {
+                    return None;
+                }
+                if kind == "I"
+                {
+                    if outer.replace(points).is_some()
+                    {
+                        return None;
+                    }
+                }
+                else
+                {
+                    holes.push(points);
+                    if holes.len() > 16
+                    {
+                        return None;
+                    }
+                }
+            }
+            (["SE"],None) => ended = true,
+            _ => return None,
+        }
+    }
+    if !ended
+    {
+        return None;
+    }
+    Some(json!({"step":step,"units":unit,"outer_mm":outer?,"cutouts_mm":holes}))
+}
+
+fn scale(unit: &str) -> Option<f64>
+{
+    match unit
+    {
+        "MM" => Some(1.0),
+        "INCH" => Some(25.4),
+        _ => None,
+    }
+}
+
+fn folded(name: &str) -> String
+{
+    name.case_fold().collect()
+}

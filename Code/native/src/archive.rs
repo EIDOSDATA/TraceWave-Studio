@@ -332,7 +332,7 @@ fn verified_archive(path: &Path) -> Result<Verified>
 fn verified_archive_bytes(raw: Vec<u8>) -> Result<Verified>
 {
     let digest = sha256(&raw);
-    let count = central_entry_count(&raw)?;
+    let count = central_entry_count(&raw,3..=MAX_FILES+1)?;
     let mut archive = ZipArchive::new(Cursor::new(raw)).map_err(zip_error)?;
     if archive.len() != count || archive.offset() != 0 || archive.has_overlapping_files().map_err(zip_error)?
     {
@@ -546,7 +546,8 @@ pub(crate) fn publish_project_folder(source: &Path, target: &Path) -> Result<()>
     Ok(())
 }
 
-fn central_entry_count(raw: &[u8]) -> Result<usize>
+/// @brief ZIP 리더가 중복 이름을 합치기 전에 원래 단일 디스크의 항목 수와 범위를 확인한다.
+pub(crate) fn central_entry_count(raw: &[u8], allowed: std::ops::RangeInclusive<usize>) -> Result<usize>
 {
     let start = raw.len().saturating_sub(u16::MAX as usize + 22);
     let trailer = raw[start..].windows(22).enumerate().rfind(|(index, entry)| {
@@ -554,7 +555,7 @@ fn central_entry_count(raw: &[u8]) -> Result<usize>
     }).map(|(_, entry)| entry).ok_or(Error::Integrity("ZIP 중앙 디렉터리 끝 표지가 없습니다."))?;
     let count = word(trailer, 10);
     if word(trailer, 4) != 0 || word(trailer, 6) != 0 || word(trailer, 8) != count
-        || !(3..=MAX_FILES + 1).contains(&count)
+        || !allowed.contains(&count)
     {
         return Err(Error::Resource("보존 ZIP의 항목 수 또는 분할 디스크 구성이 허용 범위를 벗어났습니다."));
     }
