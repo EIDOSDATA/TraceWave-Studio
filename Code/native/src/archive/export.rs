@@ -408,6 +408,10 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
             command["pcb_import"] = json!({"upload_id":upload_id,"review_hash":review_hash,"mapping":mapping,
                 "acknowledged_losses":acknowledged_losses,"reason":reason});
         }
+        if let Some(NativeCommand::Precision {editor,..}) = &record.native_command
+        {
+            command["precision_editor"] = editor.clone();
+        }
         if let Some(NativeCommand::PcbFeatures {editor,..}) = &record.native_command
         {
             command["pcb_editor"] = editor.clone();
@@ -420,6 +424,7 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
             NativeCommand::Metadata {schema_migration:Some(migration),..} |
             NativeCommand::Parameter {schema_migration:Some(migration),..} |
             NativeCommand::Design {schema_migration:Some(migration),..} |
+            NativeCommand::Precision {schema_migration:Some(migration),..} |
             NativeCommand::PcbFeatures {schema_migration:Some(migration),..}) = &record.native_command
         {
             command["schema_migration"] = migration.clone();
@@ -488,6 +493,14 @@ fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, recor
         let before = project.read_revision(edit_parent(parents,new)?)?;
         let after = project.read_revision(new)?;
         return crate::project::template::archive_commands(&before,&after,*instance);
+    }
+    if let Some(NativeCommand::Precision {forward,inverse,..}) = &record.native_command
+    {
+        let new = record.receipt.new_revision;
+        let before = project.read_revision(edit_parent(parents,new)?)?;
+        let after = project.read_revision(new)?;
+        crate::project::precision::archive_commands(&before,&after,forward,inverse)?;
+        return Ok((forward.clone(),inverse.clone()));
     }
     if let Some(NativeCommand::PcbFeatures {forward,inverse,..}) = &record.native_command
     {

@@ -47,6 +47,7 @@ pub(crate) mod project_evidence;
 mod output_work;
 mod output_copy;
 pub(crate) mod pcb_features;
+pub(crate) mod precision;
 mod pcb_import;
 pub use pcb_import::SelectedPcbSources;
 pub(crate) use pcb_import::{PCB_IMPORT_CHUNK_BYTES, PCB_IMPORT_PROFILE, PCB_IMPORT_WORKSPACE_LIMIT, PcbTransfer,
@@ -150,6 +151,15 @@ pub(crate) enum NativeCommand
         inverse: Value,
         editor: Value,
         selection: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema_migration: Option<Value>,
+    },
+    Precision {
+        forward: Value,
+        inverse: Value,
+        editor: Value,
+        selection_ids: Value,
+        origin_id: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         schema_migration: Option<Value>,
     },
@@ -743,7 +753,7 @@ impl Project
             {
                 let mut prior = self.read_revision(archive_basis)?;
                 let schema = template::history_schema(&source,&prior).or_else(|| metadata_edit::metadata_history_schema(&source,&prior));
-                let schema = schema.or(parameter_edit::parameter_history_schema(&source,&prior)?)
+                let schema = schema.or_else(|| precision::history_schema(&source,&prior)).or(parameter_edit::parameter_history_schema(&source,&prior)?)
                     .or(design_edit::design_history_schema(&source,&prior)?);
                 if let Some(schema) = schema
                 {

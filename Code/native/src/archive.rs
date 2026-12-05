@@ -416,6 +416,10 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
     {
         crate::project::template::archive_changed_ids(forward,inverse)?
     }
+    else if crate::project::precision::supported_archive(&command["precision_editor"])
+    {
+        crate::project::precision::archive_commands(&load("old_revision")?,&load("new_revision")?,forward,inverse)?
+    }
     else if command.get("pcb_editor").is_some()
     {
         let before = load("old_revision")?;

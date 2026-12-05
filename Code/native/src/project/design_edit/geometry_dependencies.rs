@@ -5,7 +5,7 @@ use crate::project::footprint_metadata::physical_value;
 use crate::{Error, Result};
 use serde_json::Value;
 
-pub(super) fn check(document: &Value, id: &str, previous: Option<&Value>, next: Option<&Value>) -> Result<()>
+pub(in crate::project) fn check(document: &Value, id: &str, previous: Option<&Value>, next: Option<&Value>) -> Result<()>
 {
     if previous == next
     {

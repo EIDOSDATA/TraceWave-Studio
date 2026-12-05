@@ -462,7 +462,7 @@ fn check_pin_net(owned: &BTreeSet<Uuid>, pads: &[&Value], first: &Value, hole: O
 }
 
 /// @brief 후보 전체에서 직접 편집이 바꾼 소유 관계, 안정 ID, 참조를 다시 대조한다.
-pub(super) fn document(candidate: &Value) -> Result<()>
+pub(in crate::project) fn document(candidate: &Value) -> Result<()>
 {
     let context = Context::new(candidate);
     let mut ids = BTreeSet::new();

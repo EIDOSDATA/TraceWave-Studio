@@ -161,7 +161,7 @@ fn native_kind(record: &super::ReceiptRecord, inverse: bool) -> Value
     match &record.native_command
     {
         Some(NativeCommand::Design {forward,inverse:back,..} | NativeCommand::Parameter {forward,inverse:back,..}
-            | NativeCommand::PcbFeatures {forward,inverse:back,..}) =>
+            | NativeCommand::PcbFeatures {forward,inverse:back,..} | NativeCommand::Precision {forward,inverse:back,..}) =>
             operation_kind(if inverse {back} else {forward}),
         Some(NativeCommand::Template {..}) => json!(super::template::ARCHIVE_COMMAND),
         Some(NativeCommand::PcbImport {..}) => json!("pcb.features.replace"),

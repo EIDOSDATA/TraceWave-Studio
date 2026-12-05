@@ -5,6 +5,7 @@ use super::{pcb_import, *};
 mod candidate;
 mod form;
 mod validation;
+pub(super) use validation::document as validate_document;
 
 pub(crate) const PROFILE: &str = "rfad.pcb-features-editor/0.1";
 pub(crate) const GET: &str = "pcb.features.get";

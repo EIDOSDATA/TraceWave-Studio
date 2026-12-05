@@ -77,7 +77,7 @@ pub(super) fn includes(document: &Value, id: &str) -> Result<bool>
 }
 
 /// @brief 반복의 의존 순서로 사본을 평가하며 공통 ID와 원래 출처를 원자적으로 유지한다.
-pub(super) fn propagate(before: &Value, after: &mut Value) -> Result<Vec<Uuid>>
+pub(in crate::project) fn propagate(before: &Value, after: &mut Value) -> Result<Vec<Uuid>>
 {
     let mut pending = features(before)?;
     if pending.is_empty()
@@ -270,19 +270,7 @@ impl Transform
         }
         let pivot = [read("pivot_x_mm")?, read("pivot_y_mm")?];
         let angle = read("step_deg")? * index as f64;
-        let reduced = angle - (angle / 360.0).round_ties_even() * 360.0;
-        let (sin, cos) = match reduced
-        {
-            0.0 => (0.0, 1.0),
-            90.0 => (1.0, 0.0),
-            -90.0 => (-1.0, 0.0),
-            180.0 | -180.0 => (0.0, -1.0),
-            _ =>
-            {
-                let radians = reduced * (PI / 180.0);
-                (radians.sin(), radians.cos())
-            }
-        };
+        let (sin, cos) = crate::project::precision::transform::rotation_sin_cos(angle);
         Ok(Self::Rotate {pivot, angle, sin, cos})
     }
 
