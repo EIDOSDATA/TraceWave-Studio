@@ -80,11 +80,18 @@ pub(super) struct Store<'a>
 impl Store<'_>
 {
     /// @brief 원문 하나의 안정적인 ID와 수량의 출처가 같은 봉인 기록을 가리킨다.
-    pub(super) fn append(&mut self, section: Section, source: &str, suffix: &str, mut row: Value) -> Result<Uuid>
+    pub(super) fn append(&mut self, section: Section, source: &str, suffix: &str, row: Value) -> Result<Uuid>
+    {
+        self.append_with_source(section,source,suffix,source,row)
+    }
+
+    /// @brief CAM의 원본 태그는 편집 UUID를 바꾸지 않고 출처 참조를 더 정확히 가리킨다.
+    pub(super) fn append_with_source(&mut self, section: Section, source: &str, suffix: &str, reference_id: &str,
+        mut row: Value) -> Result<Uuid>
     {
         let upload = self.upload;
         let id = Uuid::new_v5(&upload,format!("{source}:{}{suffix}",section.command_name()).as_bytes());
-        let reference = reference(upload,source);
+        let reference = reference(upload,reference_id);
         let records = self.records(section)?;
         if records.len() >= section.limit()
         {
@@ -102,11 +109,11 @@ impl Store<'_>
         }
         else
         {
-            row["origin"] = json!({"import_id":upload,"source_object_id":source});
+            row["origin"] = json!({"import_id":upload,"source_object_id":reference_id});
             row["source_refs"] = json!([reference]);
         }
         records.push(row);
-        self.bind(source,section.collection(),id);
+        self.bind(reference_id,section.collection(),id);
         Ok(id)
     }
 

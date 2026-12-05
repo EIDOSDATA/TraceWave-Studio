@@ -4,6 +4,7 @@ use super::*;
 use crate::project::canvas_scene;
 
 mod board;
+mod cam;
 mod kicad;
 mod model;
 mod placement;
@@ -181,10 +182,7 @@ fn prepare_candidate(before: &Value, parsed: &Value, input: &Value, reason: &str
     }
     check_losses(&input["acknowledged_losses"],losses)?;
     let mapping = Mapping::parse(before,&input["mapping"])?;
-    let [source] = parsed["records"].as_array().map(Vec::as_slice).unwrap_or_default() else
-    {
-        return Err(Error::Unsupported("이 가져오기 형식의 여러 원문 적용은 준비되지 않았습니다."));
-    };
+    let records = parsed["records"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut candidate = before.clone();
     if candidate.get("pcb").is_none()
     {
@@ -201,12 +199,19 @@ fn prepare_candidate(before: &Value, parsed: &Value, input: &Value, reason: &str
         return Err(Error::Resource("PCB 설계에 기록한 원문 상한에 도달했습니다."));
     }
     let unbound = record.clone();
-    let bindings = match source["data"]["schema"].as_str()
+    let bindings = match (parsed["format"].as_str(),records)
     {
-        Some("rfad.vendor-pattern-read/0.1") => vendor_regions::append(before,&mut candidate,&mapping,id,&source["data"])?,
-        Some("rfad.kicad-read/0.1") => kicad::append(before,&mut candidate,&mapping,id,field(&source["path"])?,&source["data"])?,
+        (Some(CAM_FORMAT | GERBER_FORMAT | XNC_FORMAT),records) => cam::append(before,&mut candidate,&mapping,id,records)?,
+        (Some(BOARD_FORMAT | FOOTPRINT_FORMAT),[source]) if source["data"]["schema"] == "rfad.kicad-read/0.1" =>
+            kicad::append(before,&mut candidate,&mapping,id,field(&source["path"])?,&source["data"])?,
+        (_,[source]) if source["data"]["schema"] == "rfad.vendor-pattern-read/0.1" =>
+            vendor_regions::append(before,&mut candidate,&mapping,id,&source["data"])?,
         _ => return Err(Error::Unsupported("이 PCB 원문의 네이티브 설계 적용은 준비되지 않았습니다.")),
     };
+    if bindings.is_empty()
+    {
+        return Err(Error::Unsupported("편집 모델로 대응한 원본 객체가 없습니다."));
+    }
     record["bindings"] = json!(bindings);
     let sources = candidate["pcb"]["imports"].as_array_mut().expect("확인한 PCB 원문 기록 목록");
     sources.push(record);
@@ -234,19 +239,19 @@ fn source_record(id: Uuid, parsed: &Value, result: &Value) -> Result<Value>
 {
     let format = field(&parsed["format"])?;
     let records = parsed["records"].as_array().ok_or(Error::Integrity("봉인 PCB 원문의 실제 기록이 필요합니다."))?;
-    let [source] = records.as_slice() else
-    {
-        return Err(Error::Unsupported("지원하는 PCB 가져오기 원문이 하나여야 합니다."));
-    };
-    let data = &source["data"];
     let mut refs = vec![format!("parser-runtime:{}",canonical_hash(&result["runtime"])?)];
     let kind = match format
     {
         BOARD_FORMAT => "kicad_board",
         FOOTPRINT_FORMAT => "kicad_footprint",
+        CAM_FORMAT | GERBER_FORMAT | XNC_FORMAT => format,
         name if vendor::formats().any(|supported| supported == name) =>
         {
-            let card = &data["card"];
+            let [source] = records.as_slice() else
+            {
+                return Err(Error::Integrity("공급사 카드의 봉인 원문이 하나여야 합니다."));
+            };
+            let card = &source["data"]["card"];
             if card != &vendor::expected_card(name)?
             {
                 return Err(Error::Integrity("읽은 공급사 카드와 선택한 카드가 다릅니다."));
@@ -258,7 +263,8 @@ fn source_record(id: Uuid, parsed: &Value, result: &Value) -> Result<Value>
         _ => return Err(Error::Unsupported("이 PCB 원문의 네이티브 설계 적용은 준비되지 않았습니다.")),
     };
     let file_refs: Vec<_> = result["source_files"].as_array().into_iter().flatten().map(|file| &file["artifact"]).collect();
-    let version = data["version"].as_str().unwrap_or("unspecified");
+    let versions: BTreeSet<_> = records.iter().map(|record| record["data"]["version"].as_str().unwrap_or("unspecified")).collect();
+    let version = versions.into_iter().collect::<Vec<_>>().join(", ");
     Ok(json!({"id":id,"format":kind,"format_version":version,"parser_profile":PCB_IMPORT_PROFILE,
         "source_files":file_refs,"report":result["report"],"bindings":[],"source_refs":refs}))
 }
