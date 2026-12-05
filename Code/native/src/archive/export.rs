@@ -408,6 +408,10 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
             command["pcb_import"] = json!({"upload_id":upload_id,"review_hash":review_hash,"mapping":mapping,
                 "acknowledged_losses":acknowledged_losses,"reason":reason});
         }
+        if let Some(NativeCommand::Design {design_rules_editor:Some(editor),..}) = &record.native_command
+        {
+            command["design_rules_editor"] = json!({"selection":editor["selection"],"operation":editor["operation"],"reason":editor["reason"]});
+        }
         if let Some(NativeCommand::Template {schema_migration:Some(migration),..} |
             NativeCommand::Metadata {schema_migration:Some(migration),..} |
             NativeCommand::Parameter {schema_migration:Some(migration),..} |

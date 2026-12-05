@@ -1,13 +1,15 @@
 //! @brief 기대 연결과 제약 원본을 공개 설계 규칙 폼으로 읽는다.
 
-use super::{Project, canvas_scene, design_edit::{rules::RULES, target::BOARD_LIMITS}, editor_read::display_quantity,
-    network_import::quantity::unit_names};
+use super::{DesignKind, Project, canvas_scene, design_edit::{rules::RULES, target::BOARD_LIMITS},
+    editor_read::{display_quantity, finite}, network_import::quantity::{unit_names, unit_scale}};
 use crate::{Error, Result, canonical_bytes};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub(crate) const PROFILE: &str = "rfad.design-rules-editor/0.1";
 pub(crate) const GET: &str = "design.rules.get";
+pub(crate) const APPLY: &str = "design.rules.apply";
 
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -288,4 +290,253 @@ fn profile(value: &Value) -> Value
 fn rows(value: &Value) -> &[Value]
 {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+pub(super) struct RuleChange
+{
+    pub(super) kind: DesignKind,
+    pub(super) payload: Value,
+    pub(super) editor: Value,
+}
+
+/// @brief 선택 섹션과 명시적인 변경 사유를 writer 진입점에서 먼저 확인한다.
+pub(super) fn validate_apply(input: &Value) -> Result<()>
+{
+    check_selection(&input["selection"])?;
+    if !matches!(input["operation"].as_str(), Some("set" | "remove")) || !input["values"].is_object()
+    {
+        return Err(Error::Schema("규칙 변경 operation/values 형식이 다릅니다."));
+    }
+    if input["operation"] == "remove" && input["values"].as_object().is_some_and(|fields| !fields.is_empty())
+    {
+        return Err(Error::Schema("제거 요청에는 빈 values가 필요합니다."));
+    }
+    if input["reason"].as_str().is_none_or(|text| text.trim().is_empty() || text.chars().count() > 512 || text.contains('\0'))
+    {
+        return Err(Error::Schema("설계 문자열이 유효하지 않습니다.").at_field("reason"));
+    }
+    Ok(())
+}
+
+/// @brief 선언된 쓰기 필드와 변경 사유로 원래 도메인 명령 한 건을 구성한다.
+pub(super) fn prepare_apply(document: &Value, input: &Value) -> Result<RuleChange>
+{
+    let selection = &input["selection"];
+    let section = check_selection(selection)?;
+    let view = RuleView::new(document, selection, section)?;
+    let remove = input["operation"] == "remove";
+    let reason = input["reason"].as_str().ok_or(Error::Schema("규칙 변경 사유가 필요합니다."))?;
+    if remove && view.original.is_none()
+    {
+        return Err(Error::Conflict("제거할 규칙 원본이 없습니다."));
+    }
+    let record = if remove { Value::Null } else { edited_record(&view, &input["values"], reason)? };
+    let mut result_selection = selection.clone();
+    let (kind, payload) = match section
+    {
+        Section::Target | Section::Parameter =>
+        {
+            let target = view.target.ok_or(Error::Conflict("제약을 편집할 목표가 없습니다."))?;
+            let constraints = if section == Section::Target
+            {
+                record
+            }
+            else
+            {
+                let mut constraints = target.get("constraints").cloned().unwrap_or_else(empty_constraints);
+                let list = constraints["parameter_bounds"].as_array_mut()
+                    .ok_or(Error::Integrity("저장한 목표의 매개변수 제약 목록이 다릅니다."))?;
+                list.retain(|row| row["parameter_id"] != selection["parameter_id"]);
+                if !remove
+                {
+                    list.push(record);
+                }
+                list.sort_by(|first, second| first["parameter_id"].as_str().cmp(&second["parameter_id"].as_str()));
+                source(&mut constraints, reason)?;
+                constraints
+            };
+            result_selection["record_id"] = Value::Null;
+            (DesignKind::TargetConstraints, json!({"target_id":target["id"], "constraints":constraints}))
+        }
+        _ =>
+        {
+            let id = if selection["record_id"].is_null() { json!(Uuid::new_v4()) } else { selection["record_id"].clone() };
+            let name = if section == Section::Connection { "connection" } else { "manufacturing_profile" };
+            let action = if remove { "remove" } else { "set" };
+            let kind = DesignKind::parse(&format!("{name}.{action}"))
+                .ok_or(Error::Integrity("저장할 설계 규칙 유형이 없습니다."))?;
+            if remove
+            {
+                result_selection["record_id"] = Value::Null;
+                (kind, json!({"id":id}))
+            }
+            else
+            {
+                let mut record = record;
+                record["id"] = id.clone();
+                result_selection["record_id"] = id;
+                (kind, json!({"record":record}))
+            }
+        }
+    };
+    let editor = json!({"selection":selection, "reason":reason, "operation":input["operation"], "result_selection":result_selection});
+    Ok(RuleChange {kind, payload, editor})
+}
+
+fn edited_record(view: &RuleView<'_>, incoming: &Value, reason: &str) -> Result<Value>
+{
+    let descriptors = view.fields()?;
+    if descriptors.is_empty()
+    {
+        return Err(Error::Conflict("목표와 매개변수를 먼저 선택하십시오.").at_field("selection"));
+    }
+    let descriptors: BTreeMap<_, _> = descriptors.iter().filter_map(|field| Some((field["key"].as_str()?, field))).collect();
+    let mut changed = BTreeMap::new();
+    for (key, value) in incoming.as_object().ok_or(Error::Schema("규칙 변경값은 객체여야 합니다."))?
+    {
+        let field = descriptors.get(key.as_str()).filter(|field| field["readonly"] == false)
+            .ok_or_else(|| Error::at_path("E_SCHEMA", "알 수 없거나 읽기 전용인 규칙 필드입니다.", key))?;
+        if !(if field["editor"] == "bool" { value.is_boolean() } else { value.is_string() })
+        {
+            return Err(Error::at_path("E_SCHEMA", "편집 값의 형식이 다릅니다.", key));
+        }
+        if field["editor"] == "choice" && !rows(&field["choices"]).iter().any(|choice| choice["value"] == *value)
+        {
+            return Err(Error::at_path("E_SCHEMA", "지원하는 선택값이 아닙니다.", key));
+        }
+        if *value != field["value"]
+        {
+            changed.insert(key.as_str(), value);
+        }
+    }
+    let value = |key: &str| changed.get(key).copied().or_else(|| descriptors.get(key).map(|field| &field["value"])).unwrap_or(&Value::Null);
+    let mut record = view.original.cloned().unwrap_or_else(|| blank_record(view));
+    match view.section
+    {
+        Section::Target =>
+        {
+            for (key, _) in BOARD_LIMITS
+            {
+                rule_quantity(&mut record[key], key, &value, &changed, reason)?;
+            }
+            record["manufacturing_profile_id"] = optional(value("manufacturing_profile_id"));
+        }
+        Section::Parameter =>
+        {
+            for key in ["minimum", "maximum"]
+            {
+                rule_quantity(&mut record[key], key, &value, &changed, reason)?;
+            }
+            record["integer"] = value("integer").clone();
+        }
+        Section::Connection =>
+        {
+            record["name"] = value("name").clone();
+            record["kind"] = value("kind").clone();
+            record["object_ids"] = json!([optional(value("object_a")), optional(value("object_b"))]);
+        }
+        Section::Manufacturing =>
+        {
+            record["name"] = value("name").clone();
+            record["version"] = value("version").clone();
+            for (key, _, _, _) in RULES
+            {
+                rule_quantity(&mut record["rules"][key], key, &value, &changed, reason)?;
+            }
+        }
+    }
+    if view.original == Some(&record)
+    {
+        return Err(Error::Conflict("변경한 규칙 입력이 없습니다.").at_field("values"));
+    }
+    source(&mut record, reason)?;
+    Ok(record)
+}
+
+fn blank_record(view: &RuleView<'_>) -> Value
+{
+    match view.section
+    {
+        Section::Target => empty_constraints(),
+        Section::Parameter =>
+        {
+            let parameter = view.parameter.unwrap_or(&Value::Null);
+            let quantity = &parameter["quantity"];
+            let empty = missing(quantity["dimension"].as_str().unwrap_or_default(),
+                quantity["display_unit"].as_str().unwrap_or_default(), "not_applicable");
+            json!({"parameter_id":parameter["id"], "minimum":empty, "maximum":empty, "integer":false, "source_refs":[]})
+        }
+        Section::Connection => json!({"id":null,"name":"","kind":"","object_ids":[null,null],"source_refs":[]}),
+        Section::Manufacturing =>
+        {
+            let rules = Value::Object(RULES.into_iter().map(|(key, _, dimension, _)|
+                (key.to_owned(), missing(dimension, if dimension == "length" { "mm" } else { "1" }, "missing"))).collect());
+            json!({"id":null,"name":"","version":"","source_refs":[],"rules":rules})
+        }
+    }
+}
+
+fn empty_constraints() -> Value
+{
+    let mut record = json!({"parameter_bounds":[],"manufacturing_profile_id":null,"source_refs":[]});
+    for (key, _) in BOARD_LIMITS
+    {
+        record[key] = missing("length", "mm", "not_applicable");
+    }
+    record
+}
+
+fn optional(value: &Value) -> Value
+{
+    if value == "" { Value::Null } else { value.clone() }
+}
+
+fn source(record: &mut Value, reason: &str) -> Result<()>
+{
+    let refs = record["source_refs"].as_array_mut().ok_or(Error::Integrity("규칙 출처 목록의 형식이 다릅니다."))?;
+    refs.push(json!(format!("사용자 변경 사유: {reason}")));
+    Ok(())
+}
+
+fn rule_quantity<'a>(record: &mut Value, key: &str, value: &impl Fn(&str) -> &'a Value,
+    changed: &BTreeMap<&str, &Value>, reason: &str) -> Result<()>
+{
+    let prefix = format!("{key}.");
+    let local: Vec<_> = changed.keys().filter_map(|field| field.strip_prefix(&prefix)).collect();
+    if local.is_empty()
+    {
+        return Ok(());
+    }
+    let unit_path = format!("{key}.unit");
+    let unit = value(&unit_path).as_str().unwrap_or_default();
+    let dimension = record["dimension"].as_str().unwrap_or_default();
+    let scale = unit_scale(unit, dimension).ok_or_else(|| Error::at_path("E_UNIT", "수량 차원과 단위가 다릅니다.", &unit_path))?;
+    let mode_path = format!("{key}.mode");
+    let mode = value(&mode_path).as_str().unwrap_or_default();
+    if !matches!(mode, "value" | "missing" | "not_applicable") || mode != "value" && local.contains(&"value")
+    {
+        return Err(Error::at_path("E_SCHEMA", "숫자 변경은 직접 입력을 명시한 경우에만 가능합니다.", &mode_path));
+    }
+    record["display_unit"] = json!(unit);
+    if local == ["unit"]
+    {
+        return Ok(());
+    }
+    if mode == "value"
+    {
+        let input_path = format!("{key}.value");
+        let number = finite(value(&input_path), &input_path)? * scale;
+        if !number.is_finite()
+        {
+            return Err(Error::at_path("E_UNIT", "유한한 숫자를 입력하십시오.", &input_path));
+        }
+        record["value_si"] = json!(number + 0.0);
+        record["status"] = json!("user_entered");
+    }
+    else
+    {
+        record["value_si"] = Value::Null;
+        record["status"] = json!(mode);
+    }
+    source(record, reason)
 }

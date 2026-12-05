@@ -37,7 +37,7 @@ pub(crate) use editor_read::PROFILE as EDITOR_PROFILE;
 pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BYTES, EDIT_VIEW_TRANSPORT, PAGE_ROWS};
 mod design_validation;
 mod design_rule_view;
-pub(crate) use design_rule_view::{GET as DESIGN_RULES_GET, PROFILE as DESIGN_RULES_PROFILE};
+pub(crate) use design_rule_view::{APPLY as DESIGN_RULES_APPLY, GET as DESIGN_RULES_GET, PROFILE as DESIGN_RULES_PROFILE};
 mod drawing;
 pub(crate) use design_validation::{DesignPurpose, PROFILE as DESIGN_VALIDATION_PROFILE};
 mod export_registry;
@@ -140,6 +140,8 @@ pub(crate) enum NativeCommand
         inverse: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         schema_migration: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        design_rules_editor: Option<Value>,
     },
     Parameter {
         forward: Value,
@@ -224,6 +226,7 @@ pub(crate) enum PublicEdit
     DrawingAnnotations { recipe: Value },
     Metadata { kind: MetadataKind, payload: Value },
     Editor { selection: Value, values: Value },
+    DesignRulesEditor { input: Value },
     Parameter { kind: ParameterKind, payload: Value },
     Design { kind: DesignKind, payload: Value },
     TemplateApply { input: Value },
@@ -939,7 +942,7 @@ impl Project
             PublicEdit::Design {kind,payload} => self.commit_design(PendingEdit {
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
-            },request.expected,kind,&payload)?,
+            },request.expected,kind,&payload,None)?,
             PublicEdit::Parameter {kind,payload} => self.commit_parameter(PendingEdit {
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
@@ -964,8 +967,23 @@ impl Project
                 {
                     editor_read::EditorCommand::Metadata(kind, payload) => self.commit_metadata(pending, request.expected, kind, &payload)?,
                     editor_read::EditorCommand::Parameter(kind, payload) => self.commit_parameter(pending, request.expected, kind, &payload)?,
-                    editor_read::EditorCommand::Design(kind, payload) => self.commit_design(pending, request.expected, kind, &payload)?,
+                    editor_read::EditorCommand::Design(kind, payload) => self.commit_design(pending, request.expected, kind, &payload, None)?,
                 }
+            }
+            PublicEdit::DesignRulesEditor {input} =>
+            {
+                design_rule_view::validate_apply(&input)?;
+                if self.head() != request.expected
+                {
+                    return Err(Error::Conflict("규칙 요청의 기준 개정이 현재 개정과 다릅니다."));
+                }
+                let document = self.read_revision(request.expected)?;
+                let command = design_rule_view::prepare_apply(&document, &input)?;
+                let pending = PendingEdit {
+                    request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                    changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+                };
+                self.commit_design(pending, request.expected, command.kind, &command.payload, Some(command.editor))?
             }
             PublicEdit::DrawingAnnotations {recipe} => self.commit_drawing_annotations(PendingEdit {
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
@@ -986,6 +1004,18 @@ impl Project
                 | NativeCommand::Design {schema_migration,..}) => Ok(schema_migration.clone()),
             _ => Err(Error::Integrity("속성 변경 영수증의 명령 유형이 다릅니다.")),
         }
+    }
+
+    /// @brief 이미 접수한 규칙의 선택 결과와 원래 형식 이관 정보를 같은 영수증에서 읽는다.
+    pub(crate) fn committed_rule_selection(&self, epoch: Uuid, key: &str) -> Result<(Value, Option<Value>)>
+    {
+        let key = external_key(epoch, key)?;
+        let record = self.state.receipts.get(&key).ok_or(Error::Integrity("규칙 변경 영수증을 찾을 수 없습니다."))?;
+        let Some(NativeCommand::Design {design_rules_editor:Some(editor),schema_migration,..}) = &record.native_command else
+        {
+            return Err(Error::Integrity("규칙 변경 영수증의 명령 유형이 다릅니다."));
+        };
+        Ok((editor["result_selection"].clone(), schema_migration.clone()))
     }
 
     /// @brief 같은 프로젝트 기록자로 검토된 UI 후보를 적용한다. 저장은 별도 동작이다.

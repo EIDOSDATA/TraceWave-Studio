@@ -132,8 +132,8 @@ struct DesignEdit
 impl Project
 {
     /// @brief 기존 설계 참조가 유지되는 변경만 이력과 영수증에 함께 게시한다.
-    pub(super) fn commit_design(&mut self, mut edit: PendingEdit, expected: Uuid, kind: DesignKind, payload: &Value)
-        -> Result<MoveReceipt>
+    pub(super) fn commit_design(&mut self, mut edit: PendingEdit, expected: Uuid, kind: DesignKind, payload: &Value,
+        design_rules_editor: Option<Value>) -> Result<MoveReceipt>
     {
         if let Some(receipt) = self.replay_or_check(edit.request_key, edit.command_id, expected, &edit.request_hash)?
         {
@@ -186,7 +186,7 @@ impl Project
         edit.changed_ids = changed.changed_ids;
         edit.invalidation_set = Some(invalidation);
         edit.native_command = Some(NativeCommand::Design {forward,
-            inverse: changed.inverse, schema_migration: migration});
+            inverse: changed.inverse, schema_migration: migration, design_rules_editor});
         self.commit_edit(changed.document, edit, history)
     }
 

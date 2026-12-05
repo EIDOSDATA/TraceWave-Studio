@@ -410,7 +410,7 @@ fn numeric(text: &str) -> String
     }
 }
 
-fn finite(value: &Value, key: &str) -> Result<f64>
+pub(in crate::project) fn finite(value: &Value, key: &str) -> Result<f64>
 {
     value.as_str().and_then(|text| numeric(text).parse::<f64>().ok()).filter(|number| number.is_finite())
         .ok_or_else(|| Error::at_path("E_UNIT", "유한한 숫자를 입력하십시오.", key))
