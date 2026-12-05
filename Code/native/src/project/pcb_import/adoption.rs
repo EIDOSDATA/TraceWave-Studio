@@ -96,7 +96,15 @@ impl Project
         review["selection"] = project_selection(self.id());
         review["changes"] = json!(changes.rows);
         review["document_bytes"] = json!(canonical_bytes(&document)?.len());
-        review["conditions"] = json!({"stackup":"현재 적층 및 물성 유지","tool_and_plating":"기록되지 않은 공구와 도금 두께는 미정",
+        let stack = if input["mapping"]["adopt_stack"] == true
+        {
+            "원문 두께 및 아래 면 위치 적용, 기존 재료 유지"
+        }
+        else
+        {
+            "현재 적층 및 물성 유지"
+        };
+        review["conditions"] = json!({"stackup":stack,"tool_and_plating":"기록되지 않은 공구와 도금 두께는 미정",
             "zone":"명시 solid 경계만 보존; 외부 CAD refill 합격 아님"});
         if canonical_bytes(&review)?.len() > MAX_CANDIDATE_BYTES
         {

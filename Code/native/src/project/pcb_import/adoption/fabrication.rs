@@ -1,9 +1,13 @@
-//! @brief IPC-2581C 및 ODB++의 명시 외곽과 배선을 설계 후보에 연결한다.
+//! @brief IPC-2581C 및 ODB++의 명시 제조 레코드를 설계 후보에 연결한다.
 
 use super::model::{self,Section,Store};
 use super::*;
 use crate::project::canvas_scene::{point as stored_point,quantity as stored_quantity};
 use crate::project::pcb_import::manufacturing::{Point,distance};
+
+mod contacts;
+mod regions;
+mod stack;
 
 const BAD_REPORT: Error = Error::Integrity("봉인 제조 자료의 명시 레코드가 필요합니다.");
 const WIDTH_TOLERANCE_MM: f64 = 2e-6;
@@ -50,40 +54,73 @@ pub(super) fn append(candidate: &mut Value, mapping: &Mapping<'_>, upload: Uuid,
     {
         return Err(Error::Unsupported("제조 원본 배선에는 보드의 원래 좌표계를 사용하십시오."));
     }
-    let options = &mapping.fabrication;
-    if options.include_contacts || options.adopt_stack || options.include_components || options.include_regions
-    {
-        return Err(Error::Unsupported("현재 제조 자료 적용은 명시 기판 외곽과 직접 배선을 지원합니다."));
-    }
     let mut store = Store {document:candidate,upload,frame:mapping.frame,bindings:Vec::new()};
     let profile = &data["editable_profile"];
     let edges: Vec<_> = std::iter::once(&profile["outer_mm"]).chain(rows(&profile["cutouts_mm"])?).map(|outline| {
         json!({"kind":"rect","outer_mm":outline})
     }).collect();
     board::apply(&mut store,path,&json!(edges))?;
-    if !mapping.layers.is_empty() || !mapping.nets.is_empty()
+    let options = &mapping.fabrication;
+    if options.adopt_stack
     {
+        stack::adopt(&mut store,mapping,optional_rows(data,"editable_stack")?)?;
+    }
+    let apply_copper = options.include_contacts || options.include_regions || !mapping.layers.is_empty() || !mapping.nets.is_empty();
+    if apply_copper
+    {
+        let pads = selected_rows(data,"editable_pads",options.include_contacts)?;
+        let holes = selected_rows(data,"editable_holes",options.include_contacts)?;
+        let regions = selected_rows(data,"editable_regions",options.include_regions)?;
+        if options.include_regions && regions.is_empty()
+        {
+            return Err(Error::Unsupported("원본에서 적용할 채움 동박을 확인하지 못했습니다."));
+        }
         let traces = optional_rows(data,"editable_traces")?;
-        verify_mapping(mapping,traces)?;
+        verify_mapping(mapping,traces,pads,holes,regions)?;
+        regions::append(&mut store,mapping,regions)?;
+        let pad_ids = contacts::append(&mut store,mapping,pads,holes)?;
+        if options.include_components
+        {
+            contacts::placements(&mut store,optional_rows(data,"editable_components")?,&pad_ids)?;
+        }
         for item in traces
         {
             trace(&mut store,mapping,item)?;
         }
     }
+    else if options.include_components
+    {
+        contacts::placements(&mut store,optional_rows(data,"editable_components")?,&BTreeMap::new())?;
+    }
     store.sort_changed()?;
     Ok(store.bindings)
 }
 
-fn verify_mapping(mapping: &Mapping<'_>, traces: &[Value]) -> Result<()>
+fn verify_mapping(mapping: &Mapping<'_>, traces: &[Value], pads: &[Value], holes: &[Value], regions: &[Value]) -> Result<()>
 {
-    let sources = |key| traces.iter().map(|row| row[key].as_str().ok_or(BAD_REPORT)).collect::<Result<BTreeSet<_>>>();
-    let layers = sources("layer")?;
-    let nets = sources("net")?;
+    let mut layers = BTreeSet::new();
+    let mut nets = BTreeSet::new();
+    for feature in traces.iter().chain(pads).chain(regions)
+    {
+        layers.insert(field(&feature["layer"])?);
+        nets.insert(source_net(feature)?);
+    }
+    for hole in holes
+    {
+        for name in rows(&hole["span"])?
+        {
+            layers.insert(field(name)?);
+        }
+        if hole["plating"] == "plated"
+        {
+            nets.insert(source_net(hole)?);
+        }
+    }
     let targets = mapping.layers.values().collect::<BTreeSet<_>>();
     if layers.iter().copied().ne(mapping.layers.keys().copied()) || nets.iter().copied().ne(mapping.nets.keys().copied())
         || targets.len() != layers.len()
     {
-        return Err(Error::Conflict("지원 배선의 원문 층과 넷을 각각 대응하십시오."));
+        return Err(Error::Conflict("지원 도체 및 홀의 원문 층과 넷을 각각 대응하십시오."));
     }
     Ok(())
 }
@@ -92,7 +129,7 @@ fn trace(store: &mut Store<'_>, mapping: &Mapping<'_>, item: &Value) -> Result<(
 {
     let source = field(&item["source_id"])?;
     let layer = conductor(store.document,mapping,field(&item["layer"])?)?;
-    let net = mapping.net(item["net"].as_str().ok_or(BAD_REPORT)?)?;
+    let net = mapping.net(source_net(item)?)?;
     let width = model::number(&item["width_mm"])?;
     let kind = field(&item["kind"])?;
     let reference = model::reference(store.upload,source);
@@ -179,6 +216,20 @@ fn samples(document: &Value, row: &Value) -> Result<[Point;3]>
 fn optional_rows<'a>(data: &'a Value, key: &str) -> Result<&'a [Value]>
 {
     data.get(key).map_or(Ok(&[]),rows)
+}
+
+fn selected_rows<'a>(data: &'a Value, key: &str, enabled: bool) -> Result<&'a [Value]>
+{
+    if enabled
+    {
+        return optional_rows(data,key);
+    }
+    Ok(&[])
+}
+
+fn source_net(row: &Value) -> Result<&str>
+{
+    row["net"].as_str().ok_or(BAD_REPORT)
 }
 
 fn rows(value: &Value) -> Result<&[Value]>
