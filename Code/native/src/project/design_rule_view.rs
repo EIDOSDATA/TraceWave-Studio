@@ -1,18 +1,14 @@
 //! @brief 기대 연결과 제약 원본을 공개 설계 규칙 폼으로 읽는다.
 
-use super::{Project, canvas_scene, design_edit::rules::RULES, editor_read::display_quantity, network_import::quantity::unit_names};
+use super::{Project, canvas_scene, design_edit::{rules::RULES, target::BOARD_LIMITS}, editor_read::display_quantity,
+    network_import::quantity::unit_names};
 use crate::{Error, Result, canonical_bytes};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub(crate) const PROFILE: &str = "rfad.design-rules-editor/0.1";
 pub(crate) const GET: &str = "design.rules.get";
-const BOARD: [(&str, &str); 4] = [
-    ("board_width_max", "기판 X 최대 크기"),
-    ("board_height_max", "기판 Y 최대 크기"),
-    ("board_diameter_max", "원형 기판 최대 지름"),
-    ("board_thickness_max", "적층 전체 최대 두께"),
-];
+
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section
@@ -220,7 +216,7 @@ impl<'a> RuleView<'a>
     {
         let mut fields = Vec::new();
         let default = missing("length", "mm", "not_applicable");
-        for (key, label) in BOARD
+        for (key, label) in BOARD_LIMITS
         {
             fields.extend(quantity_fields(original.get(key).unwrap_or(&default), key, label)?);
         }

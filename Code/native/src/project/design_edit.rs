@@ -7,6 +7,7 @@ mod pattern;
 mod port;
 pub(super) mod rules;
 mod stack;
+pub(super) mod target;
 pub(super) use stack::validate_intervals;
 
 use super::{Edit, EditTarget, NativeCommand, PendingEdit, Project, editable_archive_hash, external_key};
@@ -27,13 +28,14 @@ pub(crate) enum DesignKind
     Set(Entity),
     Remove(Entity),
     Rule { kind: rules::RuleKind, set: bool },
+    TargetConstraints,
 }
 
 impl DesignKind
 {
     pub(crate) const COMMANDS: &[&str] = &["board.set", "net.set", "net.remove", "material.set", "material.remove",
         "layer.set", "layer.remove", "port.set", "port.remove", "geometry.set", "geometry.remove",
-        "connection.set", "connection.remove", "manufacturing_profile.set", "manufacturing_profile.remove"];
+        "connection.set", "connection.remove", "manufacturing_profile.set", "manufacturing_profile.remove", target::COMMAND];
 
     pub(crate) fn parse(name: &str) -> Option<Self>
     {
@@ -54,6 +56,7 @@ impl DesignKind
             "connection.remove" => Some(Self::Rule {kind: rules::RuleKind::Connection, set: false}),
             "manufacturing_profile.set" => Some(Self::Rule {kind: rules::RuleKind::Manufacturing, set: true}),
             "manufacturing_profile.remove" => Some(Self::Rule {kind: rules::RuleKind::Manufacturing, set: false}),
+            target::COMMAND => Some(Self::TargetConstraints),
             _ => None,
         }
     }
@@ -77,6 +80,7 @@ impl DesignKind
             Self::Set(kind) => format!("{}.set", kind.name()),
             Self::Remove(kind) => format!("{}.remove", kind.name()),
             Self::Rule {kind, set} => format!("{}.{}", kind.name(), if set { "set" } else { "remove" }),
+            Self::TargetConstraints => target::COMMAND.to_owned(),
         }
     }
 }
@@ -136,7 +140,7 @@ impl Project
             return Ok(receipt);
         }
         let before = self.read_revision(expected)?;
-        let mut changed = design_edit(&before, kind, payload)?;
+        let mut changed = design_edit(&before, kind, payload, None)?;
         let mut forward = json!({"type": kind.command(), "payload": payload});
         let pattern_ids = if matches!(kind, DesignKind::Set(Entity::Geometry) | DesignKind::Remove(Entity::Geometry))
         {
@@ -164,7 +168,12 @@ impl Project
             changed.inverse = copper::command(footprint_metadata::command(changed.inverse, metadata), refill.inverse);
         }
         super::constraints::validate(&changed.document)?;
-        let scopes = if matches!(kind, DesignKind::Rule {..}) { rules::INVALIDATION } else { INVALIDATION };
+        let scopes = match kind
+        {
+            DesignKind::Rule {..} => rules::INVALIDATION,
+            DesignKind::TargetConstraints => target::INVALIDATION,
+            _ => INVALIDATION,
+        };
         let invalidation = scopes.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
         let mut history = self.edit_history().clone();
         history.record(Edit {
@@ -195,7 +204,7 @@ impl Project
     }
 }
 
-fn design_edit(before: &Value, kind: DesignKind, payload: &Value) -> Result<DesignEdit>
+fn design_edit(before: &Value, kind: DesignKind, payload: &Value, target_revision: Option<Uuid>) -> Result<DesignEdit>
 {
     let mut document = before.clone();
     document["schema_version"] = json!(SCHEMA);
@@ -205,17 +214,26 @@ fn design_edit(before: &Value, kind: DesignKind, payload: &Value) -> Result<Desi
         DesignKind::Set(entity) => edit_entity(&mut document, payload, entity, true)?,
         DesignKind::Remove(entity) => edit_entity(&mut document, payload, entity, false)?,
         DesignKind::Rule {kind, set} => rules::edit(&mut document, kind, payload, set)?,
+        DesignKind::TargetConstraints => target::edit(&mut document, payload, target_revision)?,
     };
     Ok(DesignEdit { document, changed_ids, inverse })
 }
 
 /// @brief 보존한 정방향·역방향 설계 편집이 실제 개정과 일치하는지 재검증할 사본을 만든다.
-pub(crate) fn apply_design_archive(before: &Value, operation: &Value) -> Result<Value>
+pub(crate) fn apply_design_archive(before: &Value, operation: &Value, expected: &Value) -> Result<Value>
 {
     let (edit, refill) = copper::split(operation);
     let (inner, replay) = footprint_metadata::split(edit);
     let kind = inner["type"].as_str().and_then(DesignKind::parse).ok_or(Error::Unsupported("지원하지 않는 설계 명령입니다."))?;
-    let mut changed = design_edit(before, kind, &inner["payload"])?;
+    let revision = if matches!(kind, DesignKind::TargetConstraints)
+    {
+        Some(target::archived_revision(expected, &inner["payload"])?)
+    }
+    else
+    {
+        None
+    };
+    let mut changed = design_edit(before, kind, &inner["payload"], revision)?;
     if matches!(kind, DesignKind::Set(Entity::Geometry) | DesignKind::Remove(Entity::Geometry))
     {
         let affected = pattern::propagate(before, &mut changed.document)?;
@@ -237,7 +255,7 @@ pub(crate) fn apply_design_archive(before: &Value, operation: &Value) -> Result<
     Ok(changed.document)
 }
 
-/// @brief 보존한 도체·적층 편집의 직접 객체, 풋프린트와 파생 반복 사본의 순서를 복원한다.
+/// @brief 보존한 설계 편집의 직접 객체, 풋프린트와 파생 반복 사본의 순서를 복원한다.
 pub(crate) fn archived_geometry_ids(operation: &Value, before: impl FnOnce() -> Result<Value>) -> Result<Option<Vec<Uuid>>>
 {
     let (edit, _) = copper::split(operation);
@@ -247,6 +265,7 @@ pub(crate) fn archived_geometry_ids(operation: &Value, before: impl FnOnce() -> 
         Some("geometry.set") => &inner["payload"]["geometry"]["id"],
         Some("layer.set") => &inner["payload"]["layer"]["id"],
         Some("geometry.remove" | "layer.remove") => &inner["payload"]["id"],
+        Some(target::COMMAND) => &inner["payload"]["target_id"],
         _ => return Ok(None),
     };
     let mut changed = vec![uuid(field, "command.payload.id")?];
@@ -260,7 +279,7 @@ pub(crate) fn archived_geometry_ids(operation: &Value, before: impl FnOnce() -> 
         if pattern::includes(&before, field.as_str().unwrap_or_default())?
         {
             let kind = inner["type"].as_str().and_then(DesignKind::parse).ok_or(Error::Integrity("반복 편집 명령 유형이 없습니다."))?;
-            let mut direct = design_edit(&before, kind, &inner["payload"])?.document;
+            let mut direct = design_edit(&before, kind, &inner["payload"], None)?.document;
             for id in pattern::propagate(&before, &mut direct)?
             {
                 if !changed.contains(&id)
@@ -302,7 +321,7 @@ pub(super) fn design_history_schema(first: &Value, second: &Value) -> Result<Opt
     let mut candidate = before.clone();
     candidate["schema_version"] = json!(SCHEMA);
     candidate["board"] = after["board"].clone();
-    for key in ["nets", "materials", "stackup", "ports", "geometry", "connections", "manufacturing_profiles"]
+    for key in ["nets", "materials", "stackup", "ports", "geometry", "connections", "manufacturing_profiles", "targets"]
     {
         candidate[key] = after[key].clone();
     }

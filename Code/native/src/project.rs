@@ -716,11 +716,14 @@ impl Project
                     source["schema_version"] = schema.clone();
                     prior["schema_version"] = schema;
                 }
+                let updated_targets = design_edit::target::revised_in_history(&source, &prior, &changed_ids);
+                design_edit::target::align_existing_revisions(&mut prior, &current);
                 if editable_archive_hash(&current)? != editable_archive_hash(&prior)?
                 {
                     return Err(Error::Conflict("현재 편집값이 보존 명령의 기준 원본과 다릅니다."));
                 }
                 let modified_at = current["metadata"]["modified_at"].clone();
+                design_edit::target::renew_changed_revisions(&mut source, &current, &updated_targets);
                 current = source;
                 current["metadata"]["modified_at"] = modified_at;
                 let invalidation = match direction

@@ -450,13 +450,14 @@ fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, recor
         let new = record.receipt.new_revision;
         let before = project.read_revision(edit_parent(parents,new)?)?;
         let after = project.read_revision(new)?;
-        let apply = if matches!(record.native_command, Some(NativeCommand::Parameter {..})) {
-            crate::project::apply_parameter_archive
-        } else {
-            crate::project::apply_design_archive
+        let (expected, mut reopened) = if matches!(record.native_command, Some(NativeCommand::Parameter {..}))
+        {
+            (crate::project::apply_parameter_archive(&before, forward)?, crate::project::apply_parameter_archive(&after, inverse)?)
+        }
+        else
+        {
+            (crate::project::apply_design_archive(&before, forward, &after)?, crate::project::apply_design_archive(&after, inverse, &before)?)
         };
-        let expected = apply(&before,forward)?;
-        let mut reopened = apply(&after,inverse)?;
         reopened["schema_version"] = before["schema_version"].clone();
         if editable_archive_hash(&expected)? != editable_archive_hash(&after)?
             || editable_archive_hash(&reopened)? != editable_archive_hash(&before)?
