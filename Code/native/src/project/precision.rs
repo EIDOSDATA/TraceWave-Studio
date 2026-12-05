@@ -7,6 +7,7 @@ mod centerline;
 mod dimensions;
 mod join;
 mod origin;
+mod planar;
 pub(in crate::project) mod transform;
 
 pub(crate) const PROFILE: &str = "rfad.precision-editor/0.1";
@@ -53,7 +54,8 @@ const OPERATIONS: &[Operation] = &[
 
 const SUPPORTED: &[&str] = &["rotate","mirror","arc_offset","dimension_set","bind_dimension",
     "curve_split","curve_extend","curve_trim","extend_to_boundary","curve_chamfer","line_fillet","curved_fillet",
-    "linear_pattern","circular_pattern","edit_linear_pattern","edit_circular_pattern","detach_pattern","copper_pour","restore_copper_outline"];
+    "linear_pattern","circular_pattern","edit_linear_pattern","edit_circular_pattern","detach_pattern","copper_pour","restore_copper_outline",
+    "union","difference","intersection","offset"];
 
 fn rows(value: &Value) -> &[Value]
 {
@@ -98,7 +100,7 @@ fn bounded(value: Value) -> Result<Value>
 pub(crate) fn capabilities() -> Value
 {
     json!({"profile":PROFILE,"geometry_solver_supported":true,"engine":engine(),"operations":SUPPORTED,"limits":limits(),
-        "preview_required":true,"atomic_apply":true,"constraint_editor":"design.rules.get"})
+        "planar_engine":planar::backend(),"preview_required":true,"atomic_apply":true,"constraint_editor":"design.rules.get"})
 }
 
 struct Input<'a>
@@ -181,9 +183,13 @@ fn reason(document: &Value, selected: &[Value], operation: &str) -> (&'static st
     {
         return (copper::review_reason(document,selected,operation),true);
     }
-    if matches!(operation,"dimension_set" | "bind_dimension" | "arc_offset") && selected.len() != 1
+    if matches!(operation,"dimension_set" | "bind_dimension" | "arc_offset" | "offset") && selected.len() != 1
     {
         return ("이 작업에는 객체 한 개를 선택하십시오.",true);
+    }
+    if planar::is_operation(operation)
+    {
+        return (planar::reason(document,selected,operation),true);
     }
     if matches!(operation,"dimension_set" | "bind_dimension")
     {
@@ -367,7 +373,7 @@ fn view(document: &Value, request: &Input<'_>) -> Result<Value>
         "items":geometry.iter().map(|row| labelled(row,&labels,true)).collect::<Vec<_>>(),
         "selection":selected.iter().map(|row| labelled(row,&labels,false)).collect::<Vec<_>>(),"operations":operations,
         "dimensions":dimension_rows(document,&selected),"parameters":parameters,"limits":limits(),"geometry_solver_supported":true,
-        "planar_engine":{"available":false,"reason":"평면 집합 연산의 네이티브 경로를 준비 중입니다."},
+        "planar_engine":planar::backend(),
         "sketch_solver":null,"constraint_editor":"design.rules.get","constraints_checked":false}))
 }
 
@@ -405,6 +411,12 @@ fn preview(document: &Value, input: &Value, request: &Input<'_>) -> Result<Previ
                 engine[key] = value.clone();
             }
             (previous,next)
+        }
+        else if planar::is_operation(request.operation)
+        {
+            let revised = planar::candidate(document,&original,request.operation,request.values,id)?;
+            engine = planar::backend();
+            (original,revised)
         }
         else if copper::is_operation(request.operation)
         {
@@ -451,6 +463,11 @@ fn preview(document: &Value, input: &Value, request: &Input<'_>) -> Result<Previ
     let extent = &direct["payload"]["replacement_origin"];
     let mut notices = vec![json!({"severity":"info","code":"I_PRECISION_ONLY",
         "message":"명시 기하 편집 후보입니다. 연결/목표 제약/제조 규칙은 적용 후 현재 개정에서 다시 검사하십시오."})];
+    if planar::is_operation(request.operation)
+    {
+        notices.push(json!({"severity":"info","code":"I_PLANAR_REPLACEMENT",
+            "message":"선택 영역을 새 다각형 UUID로 교체합니다. 원본/결과/출처 사본을 보존하며 자동 복구나 단순화는 수행하지 않습니다."}));
+    }
     let scene = super::pcb_import::candidate_scene(&change.document)?;
     for omission in rows(&scene["omissions"])
     {
