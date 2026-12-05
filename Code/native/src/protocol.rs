@@ -474,8 +474,13 @@ impl Session
         }
         if matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page"
             | crate::project::DESIGN_RULES_GET | crate::project::DESIGN_RULES_CHECK | crate::project::project_evidence::METHOD | crate::project::route::REVIEW)
+            || crate::project::target_editor::READS.contains(&method)
         {
             return domain_result(id, self.edit_view_query(method, params));
+        }
+        if method == crate::project::target_editor::APPLY
+        {
+            return domain_result(id,self.target_editor_apply(params,now));
         }
         if RF_VALIDATION_READS.contains(&method) || RF_VALIDATION_MUTATIONS.contains(&method)
         {
@@ -856,6 +861,19 @@ impl Session
     }
 
     /// @brief 현재 개정의 편집기 표시와 페이지 범위를 공통 전송으로 조회한다.
+    fn target_editor_apply(&mut self, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let context = &params["context"];
+        if !fields(context,&["project_id"]) || identity(&context["project_id"])? != self.project().id()
+        {
+            return Err(Error::Conflict("연결된 프로젝트의 목표 편집 원본을 사용하십시오."));
+        }
+        let (key,epoch) = mutation_identity(params)?;
+        let input = &params["input"];
+        let digest = canonical_hash(&json!({"method":crate::project::target_editor::APPLY,"context":context,"input":input}))?;
+        self.project_mut().public_target_editor_apply(epoch,key,digest,input,now)
+    }
+
     fn edit_view_query(&self, method: &str, params: &Value) -> crate::Result<Value>
     {
         if !fields(params, &["contract_version", "context", "input"])
@@ -922,6 +940,10 @@ impl Session
             let include_items = data.get("include_items").map_or(Some(true), Value::as_bool)
                 .ok_or(Error::Schema("목록 포함 여부는 boolean이어야 합니다."))?;
             return self.project().public_editor(identity(&data["expected_revision"])?, &data["selection"], true, Some((offset, include_items)));
+        }
+        if crate::project::target_editor::READS.contains(&method)
+        {
+            return self.project().public_target_editor_read(method,data);
         }
         if method == crate::project::route::REVIEW
         {
@@ -2066,6 +2088,7 @@ fn method_requires_project(method: &str) -> bool
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method) || pcb_features::READS.contains(&method)
         || precision::READS.contains(&method) || crate::project::sketch::READS.contains(&method) || crate::project::smart::READS.contains(&method)
+        || crate::project::target_editor::READS.contains(&method)
         || matches!(method, "template.synthesize" | "template.context" | "template.layout_candidates")
 }
 
@@ -2293,7 +2316,9 @@ fn project_methods() -> Map<String, Value>
         (pcb_features::READS,crate::project::pcb_features::PROFILE), (&[crate::project::pcb_features::APPLY],crate::project::pcb_features::PROFILE),
         (precision::READS,crate::project::precision::PROFILE), (&[crate::project::precision::APPLY],crate::project::precision::PROFILE),
         (crate::project::sketch::READS,crate::project::sketch::PROFILE), (&[crate::project::sketch::APPLY],crate::project::sketch::PROFILE),
-        (crate::project::smart::READS,crate::project::smart::PROFILE), (&[crate::project::smart::APPLY],crate::project::smart::PROFILE)]
+        (crate::project::smart::READS,crate::project::smart::PROFILE), (&[crate::project::smart::APPLY],crate::project::smart::PROFILE),
+        (crate::project::target_editor::READS,crate::project::target_editor::PROFILE),
+        (&[crate::project::target_editor::APPLY],crate::project::target_editor::PROFILE)]
     {
         for name in names
         {
@@ -2463,7 +2488,7 @@ fn is_project_mutation(name: &str) -> bool
         || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name) || RF_VALIDATION_MUTATIONS.contains(&name)
         || MEASUREMENT_MUTATIONS.contains(&name) || pcb_import::MUTATIONS.contains(&name) || name == crate::project::pcb_features::APPLY
         || crate::project::large_results::MUTATIONS.contains(&name) || name == crate::project::precision::APPLY
-        || matches!(name,crate::project::sketch::APPLY | crate::project::smart::APPLY)
+        || matches!(name,crate::project::sketch::APPLY | crate::project::smart::APPLY | crate::project::target_editor::APPLY)
         || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }

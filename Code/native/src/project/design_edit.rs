@@ -32,6 +32,7 @@ pub(crate) enum DesignKind
     Remove(Entity),
     Rule { kind: rules::RuleKind, set: bool },
     TargetConstraints,
+    TargetDefinition {set: bool},
     SolverCondition { insert: bool },
 }
 
@@ -39,7 +40,8 @@ impl DesignKind
 {
     pub(crate) const COMMANDS: &[&str] = &["board.set", "net.set", "net.remove", "material.set", "material.remove",
         "layer.set", "layer.remove", "port.set", "port.remove", "geometry.set", "geometry.remove",
-        "connection.set", "connection.remove", "manufacturing_profile.set", "manufacturing_profile.remove", target::COMMAND];
+        "connection.set", "connection.remove", "manufacturing_profile.set", "manufacturing_profile.remove", target::COMMAND,
+        super::target_editor::SET,super::target_editor::REMOVE];
 
     pub(crate) fn parse(name: &str) -> Option<Self>
     {
@@ -61,6 +63,8 @@ impl DesignKind
             "manufacturing_profile.set" => Some(Self::Rule {kind: rules::RuleKind::Manufacturing, set: true}),
             "manufacturing_profile.remove" => Some(Self::Rule {kind: rules::RuleKind::Manufacturing, set: false}),
             target::COMMAND => Some(Self::TargetConstraints),
+            super::target_editor::SET => Some(Self::TargetDefinition {set:true}),
+            super::target_editor::REMOVE => Some(Self::TargetDefinition {set:false}),
             _ => None,
         }
     }
@@ -95,6 +99,8 @@ impl DesignKind
             Self::Remove(kind) => format!("{}.remove", kind.name()),
             Self::Rule {kind, set} => format!("{}.{}", kind.name(), if set { "set" } else { "remove" }),
             Self::TargetConstraints => target::COMMAND.to_owned(),
+            Self::TargetDefinition {set:true} => super::target_editor::SET.to_owned(),
+            Self::TargetDefinition {set:false} => super::target_editor::REMOVE.to_owned(),
             Self::SolverCondition {insert:true} => solver_conditions::INSERT.to_owned(),
             Self::SolverCondition {insert:false} => solver_conditions::REMOVE.to_owned(),
         }
@@ -188,6 +194,7 @@ impl Project
         {
             DesignKind::Rule {..} => rules::INVALIDATION,
             DesignKind::TargetConstraints => target::INVALIDATION,
+            DesignKind::TargetDefinition {..} => super::target_editor::FLAGS,
             DesignKind::SolverCondition { .. } => solver_conditions::INVALIDATION,
             _ => INVALIDATION,
         };
@@ -232,6 +239,7 @@ fn design_edit(before: &Value, kind: DesignKind, payload: &Value, target_revisio
         DesignKind::Remove(entity) => edit_entity(&mut document, payload, entity, false)?,
         DesignKind::Rule {kind, set} => rules::edit(&mut document, kind, payload, set)?,
         DesignKind::TargetConstraints => target::edit(&mut document, payload, target_revision)?,
+        DesignKind::TargetDefinition {set} => super::target_editor::apply_definition(&mut document,payload,set,target_revision)?,
         DesignKind::SolverCondition {insert} => solver_conditions::edit(&mut document,payload,insert)?,
     };
     Ok(DesignEdit { document, changed_ids, inverse })
@@ -240,6 +248,10 @@ fn design_edit(before: &Value, kind: DesignKind, payload: &Value, target_revisio
 /// @brief 보존한 정방향·역방향 설계 편집이 실제 개정과 일치하는지 재검증할 사본을 만든다.
 pub(crate) fn apply_design_archive(before: &Value, operation: &Value, expected: &Value) -> Result<Value>
 {
+    if matches!(operation["type"].as_str(),Some(super::target_editor::SET | super::target_editor::REMOVE))
+    {
+        return super::target_editor::replay(before,operation,expected);
+    }
     if operation["type"] == super::sketch::COMMAND
     {
         return super::sketch::replay(before,&operation["payload"]);
@@ -288,6 +300,10 @@ pub(crate) fn apply_design_archive(before: &Value, operation: &Value, expected: 
 /// @brief 보존한 설계 편집의 직접 객체, 풋프린트와 파생 반복 사본의 순서를 복원한다.
 pub(crate) fn archived_geometry_ids(operation: &Value, before: impl FnOnce() -> Result<Value>) -> Result<Option<Vec<Uuid>>>
 {
+    if matches!(operation["type"].as_str(),Some(super::target_editor::SET | super::target_editor::REMOVE))
+    {
+        return super::target_editor::command_id(operation).map(|id| Some(vec![id]));
+    }
     if operation["type"] == super::sketch::COMMAND
     {
         return super::sketch::archive_ids(&operation["payload"]).map(Some);
@@ -663,7 +679,7 @@ pub(super) fn check_count(document: &Value, collection: &str) -> Result<()>
 }
 
 /// @brief 설계 명령에서 출처 문자열의 길이와 원문을 같은 규칙으로 검증한다.
-fn validate_strings(value: &Value, path: &str) -> Result<()>
+pub(in crate::project) fn validate_strings(value: &Value, path: &str) -> Result<()>
 {
     let list = value.as_array().filter(|list| list.len() <= 128).ok_or_else(||
         Error::at_path("E_RESOURCE", "출처 또는 가정 목록은 최대 128개여야 합니다.", path))?;

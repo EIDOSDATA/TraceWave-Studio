@@ -100,7 +100,7 @@ fn same_definition(before: &Value, after: &Value) -> bool
     })
 }
 
-fn validate(document: &Value, constraints: &mut Value, field: &str) -> Result<()>
+pub(in crate::project) fn validate(document: &Value, constraints: &mut Value, field: &str) -> Result<()>
 {
     let mut keys = BOARD_LIMITS.map(|(key, _)| key).to_vec();
     keys.extend(["parameter_bounds", "manufacturing_profile_id", "source_refs"]);

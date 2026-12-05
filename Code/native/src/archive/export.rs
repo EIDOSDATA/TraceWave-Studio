@@ -416,6 +416,10 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
         {
             command["pcb_editor"] = editor.clone();
         }
+        if let Some(NativeCommand::TargetEditor {metadata,..}) = &record.native_command
+        {
+            command["target_editor"] = metadata.clone();
+        }
         if let Some(NativeCommand::Design {design_rules_editor:Some(editor),..}) = &record.native_command
         {
             command["design_rules_editor"] = json!({"selection":editor["selection"],"operation":editor["operation"],"reason":editor["reason"]});
@@ -425,6 +429,7 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
             NativeCommand::Parameter {schema_migration:Some(migration),..} |
             NativeCommand::Design {schema_migration:Some(migration),..} |
             NativeCommand::Precision {schema_migration:Some(migration),..} |
+            NativeCommand::TargetEditor {schema_migration:Some(migration),..} |
             NativeCommand::PcbFeatures {schema_migration:Some(migration),..}) = &record.native_command
         {
             command["schema_migration"] = migration.clone();
@@ -459,7 +464,8 @@ fn edit_parent(parents: &BTreeMap<Uuid, Vec<Uuid>>, id: Uuid) -> Result<Uuid>
 fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, record: &ReceiptRecord)
     -> Result<(Value, Value)>
 {
-    if let Some(NativeCommand::Parameter {forward,inverse,..} | NativeCommand::Design {forward,inverse,..}) = &record.native_command
+    if let Some(NativeCommand::Parameter {forward,inverse,..} | NativeCommand::Design {forward,inverse,..}
+        | NativeCommand::TargetEditor {forward,inverse,..}) = &record.native_command
     {
         let new = record.receipt.new_revision;
         let before = project.read_revision(edit_parent(parents,new)?)?;

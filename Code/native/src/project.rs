@@ -50,6 +50,7 @@ mod output_copy;
 pub(crate) mod pcb_features;
 pub(crate) mod precision;
 pub(crate) mod route;
+pub(crate) mod target_editor;
 mod pcb_import;
 pub use pcb_import::SelectedPcbSources;
 pub(crate) use pcb_import::{PCB_IMPORT_CHUNK_BYTES, PCB_IMPORT_PROFILE, PCB_IMPORT_WORKSPACE_LIMIT, PcbTransfer,
@@ -162,6 +163,13 @@ pub(crate) enum NativeCommand
         editor: Value,
         selection_ids: Value,
         origin_id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema_migration: Option<Value>,
+    },
+    TargetEditor {
+        forward: Value,
+        inverse: Value,
+        metadata: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         schema_migration: Option<Value>,
     },

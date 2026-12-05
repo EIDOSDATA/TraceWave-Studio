@@ -95,7 +95,7 @@ impl Project
             let kind = text(&command["type"],"기록 없음");
             let payload = &command["payload"];
             let id = payload.get("id").or_else(|| payload.get("instance_id"))
-                .unwrap_or(&payload["target"]["id"]).as_str().unwrap_or("");
+                .or_else(|| payload.get("target_id")).unwrap_or(&payload["target"]["id"]).as_str().unwrap_or("");
             if let Some(target) = &target_id
                 && (id != target || !matches!(kind,"target.set" | "target.remove" | "target.constraints.set"))
             {
@@ -113,10 +113,18 @@ impl Project
             let object_id = if id.is_empty() {text(&entry["id"],"")} else {id};
             let timestamp = live.and_then(|record| record.public.as_ref())
                 .and_then(|record| Project::output_timestamp(record.expires_at-RETENTION_SECONDS)).unwrap_or_default();
-            let reason = archived.map_or("",|record| text(&record["target_editor"]["reason"],""));
+            let target_editor = archived.map(|record| &record["target_editor"]).or_else(|| {
+                match live.and_then(|record| record.native_command.as_ref())
+                {
+                    Some(NativeCommand::TargetEditor {metadata,..}) => Some(metadata),
+                    _ => None,
+                }
+            });
+            let reason = target_editor.map_or("",|metadata| text(&metadata["reason"],""));
+            let operation = target_editor.map_or("",|metadata| text(&metadata["operation"],""));
             let name = entry["name"].as_str().filter(|name| !name.is_empty())
                 .or_else(|| names.get(object_id).map(String::as_str)).unwrap_or("");
-            context.push(json!({"name":name,"target_id":object_id,"operation":"","timestamp":timestamp,"reason":reason}));
+            context.push(json!({"name":name,"target_id":object_id,"operation":operation,"timestamp":timestamp,"reason":reason}));
         }
         Ok((history,context,if target.is_some() {count} else {edits.len()}))
     }
@@ -127,7 +135,7 @@ impl Project
         let (kind, payload) = match &record.native_command
         {
             Some(NativeCommand::Design {forward,..} | NativeCommand::Parameter {forward,..} | NativeCommand::PcbFeatures {forward,..}
-                | NativeCommand::Precision {forward,..}) => return Ok(forward.clone()),
+                | NativeCommand::Precision {forward,..} | NativeCommand::TargetEditor {forward,..}) => return Ok(forward.clone()),
             Some(NativeCommand::Metadata {kind,..}) => (kind.command(), Value::Null),
             Some(NativeCommand::Template {instance,..}) => (super::template::ARCHIVE_COMMAND, json!({"instance_id":instance})),
             Some(NativeCommand::PcbSelection) => ("pcb_stackup.apply", Value::Null),
