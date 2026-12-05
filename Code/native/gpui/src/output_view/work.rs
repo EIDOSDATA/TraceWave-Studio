@@ -74,6 +74,7 @@ impl OutputView
             {
                 Mode::Drawing => DesktopOutputRequest::Drawing {review:&view.preview},
                 Mode::Step => DesktopOutputRequest::Step {review:&view.preview},
+                Mode::Handoff => return Err(Error::Unsupported("보고서 및 인계의 발행 버튼을 사용하십시오.")),
             };
             let response = project.begin_desktop_output(request,view.work.worker.as_deref())?;
             view.work.pending = Some(response);

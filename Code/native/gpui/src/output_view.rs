@@ -2,6 +2,7 @@
 
 mod annotation_form;
 mod detail_area;
+mod handoff;
 mod paper;
 mod work;
 
@@ -22,6 +23,7 @@ enum Mode
 {
     Drawing,
     Step,
+    Handoff,
 }
 
 pub(crate) struct OutputView
@@ -36,6 +38,7 @@ pub(crate) struct OutputView
     reviewed_scale: Option<String>,
     area: detail_area::Area,
     annotations: annotation_form::Form,
+    handoff: handoff::HandoffView,
     preview: Value,
     page: usize,
     previous_page: FocusHandle,
@@ -71,6 +74,7 @@ impl OutputView
         let mut view = Self {context:Value::Null,history:Value::Null,snapshot:None,mode:Mode::Drawing,
             options:Value::Null,format:"svg",scale,reviewed_scale:None,area:detail_area::Area::new(cx),
             annotations:annotation_form::Form::new(cx),preview:Value::Null,page:0,
+            handoff:handoff::HandoffView::new(),
             previous_page:cx.focus_handle().tab_index(183).tab_stop(true),next_page:cx.focus_handle().tab_index(184).tab_stop(true),
             detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new()};
         view.refresh(project);
@@ -114,17 +118,16 @@ impl OutputView
 
     fn read_history(&mut self, project: &Project, start: usize) -> Result<()>
     {
-        self.history = project.export_list(&json!({"offset":start,"format":self.history_format()}))?;
-        Ok(())
-    }
-
-    fn history_format(&self) -> &'static str
-    {
         match self.mode
         {
-            Mode::Drawing => self.format,
-            Mode::Step => "step",
+            Mode::Drawing | Mode::Step =>
+            {
+                let format = if self.mode == Mode::Drawing {self.format} else {"step"};
+                self.history = project.export_list(&json!({"offset":start,"format":format}))?;
+            }
+            Mode::Handoff => self.handoff.refresh(project),
         }
+        Ok(())
     }
 
     fn select_mode(&mut self, project: &Project, mode: Mode) -> Result<()>
@@ -136,6 +139,10 @@ impl OutputView
             self.details_open = false;
             self.invalidate();
             self.read_history(project,0)?;
+            if mode == Mode::Handoff
+            {
+                self.refresh_handoff_evidence(project,0)?;
+            }
         }
         Ok(())
     }
@@ -162,6 +169,7 @@ impl OutputView
     fn pick_snapshot(&mut self, project: &Project, snapshot: Value, start: usize) -> Result<()>
     {
         let prior = self.snapshot.replace(snapshot);
+        let source_changed = prior.as_ref().map(|value| &value["snapshot_id"]) != self.snapshot.as_ref().map(|value| &value["snapshot_id"]);
         if let Err(error) = self.read_context(project,start)
         {
             self.snapshot = prior;
@@ -171,9 +179,17 @@ impl OutputView
         self.include_annotation_view();
         self.area.reset_selection();
         self.annotations.reset_selection();
+        if source_changed
+        {
+            self.handoff.snapshot_changed();
+        }
         self.detail = Value::Null;
         self.details_open = false;
         self.invalidate();
+        if self.mode == Mode::Handoff
+        {
+            self.refresh_handoff_evidence(project,0)?;
+        }
         Ok(())
     }
 
@@ -240,6 +256,7 @@ impl OutputView
                 preview
             }
             Mode::Step => project.preview_output_step(source,self.work.has_worker())?,
+            Mode::Handoff => return Err(Error::Unsupported("보고서 및 인계 검토를 사용하십시오.")),
         };
         Ok(())
     }
@@ -264,13 +281,16 @@ impl OutputView
                 .child(tab("output-drawing","기술 도면",24,self.mode == Mode::Drawing)
                     .on_click(action(cx,|view,project,_| view.select_mode(project,Mode::Drawing))))
                 .child(tab("output-step","STEP",25,self.mode == Mode::Step)
-                    .on_click(action(cx,|view,project,_| view.select_mode(project,Mode::Step)))))
+                    .on_click(action(cx,|view,project,_| view.select_mode(project,Mode::Step))))
+                .child(tab("output-handoff","보고서 및 인계",26,self.mode == Mode::Handoff)
+                    .on_click(action(cx,|view,project,_| view.select_mode(project,Mode::Handoff)))))
             .when_some(self.work_status(cx),|view,status| view.child(status))
             .when_some(self.error.clone(), |view,error| view.child(alert("output-error",error)))
-            .child(div().w_full().flex().gap_3().items_start()
+            .when(self.mode != Mode::Handoff,|view| view.child(div().w_full().flex().gap_3().items_start()
                 .child(panel().w(px(213.)).flex_shrink_0().child(self.sources(project,cx)).child(self.records(cx)))
                 .child(div().flex_1().min_w_0().child(self.center(cx)))
-                .child(panel().w(px(207.)).flex_shrink_0().child(self.options(cx))))
+                .child(panel().w(px(207.)).flex_shrink_0().child(self.options(cx)))))
+            .when(self.mode == Mode::Handoff,|view| view.child(self.render_handoff(project,cx)))
     }
 
     fn sources(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
@@ -286,7 +306,7 @@ impl OutputView
         let mut view = div().flex().flex_col().gap_2().child(section_title("출력 원본"))
             .child(label("output-current",format!("현재 편집 · {current}")))
             .when(dirty,|view| view.child(label("output-dirty","새 원본을 고정하려면 현재 편집 개정을 저장하십시오.".to_owned())))
-            .when(!dirty,|view| view.child(control("output-seal","저장 개정 고정",26).on_click(action(cx,|view,project,_| view.freeze(project)))))
+            .when(!dirty,|view| view.child(control("output-seal","저장 개정 고정",27).on_click(action(cx,|view,project,_| view.freeze(project)))))
             .child(label("output-source-count",format!("봉인 원본 {}건",self.context["snapshot_total"].as_u64().unwrap_or(0))));
         for (index,snapshot) in rows(&self.context["snapshots"]).iter().enumerate()
         {

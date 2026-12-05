@@ -116,6 +116,16 @@ impl Publication
         }))
     }
 
+    pub(crate) fn prepare_copy(&self, project: &Project, sha256: &str) -> Result<(String,Vec<u8>)>
+    {
+        if sha256 != self.artifact.sha256
+        {
+            return Err(Error::Integrity("전달할 ZIP의 고정 해시가 다릅니다."));
+        }
+        let raw = self.verified_range(project,0,self.artifact.bytes)?;
+        Ok((self.file_name.clone(),raw))
+    }
+
     fn file_path(&self, project: &Project, create: bool) -> Result<PathBuf>
     {
         let folder = project.root.join("publications");

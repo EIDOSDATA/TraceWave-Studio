@@ -8,6 +8,7 @@ use measurement_context::published_entry;
 use measurement_history::registry_rows;
 
 pub(crate) use package::{HANDOFF_PROFILE, PACKAGE_BUILD, PACKAGE_LIST, PACKAGE_PREVIEW, PACKAGE_READ, PACKAGE_RECEIPT};
+pub use package::{DesktopPackageKind, PreparedPackageCopy};
 
 pub(crate) const EVIDENCE_PROFILE: &str = "rfad.handoff-evidence/0.1";
 pub(crate) const EVIDENCE_METHOD: &str = "evidence.query";
@@ -84,7 +85,7 @@ impl Evidence
 impl Project
 {
     /// @brief 조합한 근거 선택의 전체 고정 해시와 공개 페이지를 반환한다.
-    pub(crate) fn handoff_evidence_query(&self, input: &Value) -> Result<Value>
+    pub fn handoff_evidence_query(&self, input: &Value) -> Result<Value>
     {
         let query: Query = serde_json::from_value(input.clone())?;
         let kind_filter = query.kinds.iter().copied().collect::<BTreeSet<_>>();

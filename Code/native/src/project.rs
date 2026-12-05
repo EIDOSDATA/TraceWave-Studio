@@ -62,6 +62,7 @@ pub(crate) use drawing::{DRAWING_BUILD_FORMATS, DRAWING_PROFILE};
 pub(crate) use drawing::annotations::{ANNOTATION_COMMAND, ANNOTATION_EXTENSION, archive_commands as drawing_annotation_archive_commands};
 pub(crate) use handoff_evidence::{EVIDENCE_METHOD, EVIDENCE_PROFILE, HANDOFF_PROFILE, PACKAGE_BUILD, PACKAGE_LIST, PACKAGE_PREVIEW,
     PACKAGE_READ, PACKAGE_RECEIPT};
+pub use handoff_evidence::{DesktopPackageKind, PreparedPackageCopy};
 pub(crate) use design_sweep::{selection_archive_commands, validate_selection};
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
@@ -861,6 +862,12 @@ impl Project
         let name = self.root.file_name().and_then(|value| value.to_str())
             .ok_or(Error::Schema("공개 프로젝트 경로에는 UTF-8 이름이 필요합니다."))?;
         Ok(format!("projects/{name}"))
+    }
+
+    fn protected_workspace(&self) -> &Path
+    {
+        self.root.parent().filter(|parent| parent.file_name().and_then(|part| part.to_str())
+            .is_some_and(|part| part.eq_ignore_ascii_case("projects"))).and_then(Path::parent).unwrap_or(&self.root)
     }
 
     /// @brief 프로젝트 상대 경로의 각 구성 요소가 실제 소유 디렉터리인지 확인한다.

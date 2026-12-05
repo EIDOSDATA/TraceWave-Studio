@@ -101,8 +101,7 @@ impl Project
             "source_revision":revision_info(&result.document)?,"source_snapshot":result.snapshot,
             "source_document_role":result.document_role,"selection_values":result.selection_values(),"historical_assessments":result.assessments,
             "physical_validation":"not_established","numerical_details":numerical_details(&result),"source_unmodified":true});
-        let workspace = self.root.parent().filter(|parent| parent.file_name().and_then(|part| part.to_str())
-            .is_some_and(|part| part.eq_ignore_ascii_case("projects"))).and_then(Path::parent).unwrap_or(&self.root).to_owned();
+        let workspace = self.protected_workspace().to_owned();
         Ok(PreparedResultExport {file_name, bytes, sidecar, workspace})
     }
 

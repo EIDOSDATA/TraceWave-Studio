@@ -1,11 +1,14 @@
 //! @brief 봉인 설계와 선택한 원문으로 읽기 전용 인계의 파일 목록을 계산한다.
 
 mod codec;
+mod desktop;
 mod report;
 
 use super::*;
 use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
+
+pub use desktop::{DesktopPackageKind, PreparedPackageCopy};
 
 pub(crate) const HANDOFF_PROFILE: &str = "rfad.project-handoff/0.1";
 pub(crate) const PACKAGE_PREVIEW: &str = "package.preview";

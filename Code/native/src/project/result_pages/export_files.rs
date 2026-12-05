@@ -23,17 +23,7 @@ pub(super) fn valid_name(name: &str) -> bool
 
 pub(super) fn publish_pair(selected: &Path, workspace: &Path, content: &[u8], sidecar: &Value) -> Result<PathBuf>
 {
-    let name = selected.file_name().and_then(|name| name.to_str()).filter(|name| valid_name(name))
-        .ok_or(Error::Schema("지원하지 않는 교환 파일 이름입니다. 다른 이름을 선택하세요."))?;
-    if !selected.is_absolute()
-    {
-        return Err(Error::Schema("교환 파일에는 절대 경로가 필요합니다."));
-    }
-    let parent = selected.parent().ok_or(Error::Schema("교환 파일을 저장할 폴더가 필요합니다."))?.canonicalize()?;
-    if inside(&parent, workspace)
-    {
-        return Err(Error::Conflict("프로젝트 작업 영역 밖의 폴더를 선택하세요."));
-    }
+    let (parent,name) = target_folder(selected,workspace)?;
     let _directories = hold_target_folder(&parent)?;
     let target = parent.join(name);
     let metadata = parent.join(format!("{name}.conditions.json"));
@@ -69,6 +59,36 @@ pub(super) fn publish_pair(selected: &Path, workspace: &Path, content: &[u8], si
     data_file.commit();
     condition_file.commit();
     Ok(selected.with_file_name(format!("{name}.conditions.json")))
+}
+
+/// @brief 검증 사본 하나를 외부 폴더에 넣으며 기존 파일을 덮어쓰지 않는다.
+pub(in crate::project) fn publish_single(selected: &Path, workspace: &Path, content: &[u8]) -> Result<()>
+{
+    let (parent,name) = target_folder(selected,workspace)?;
+    let _directories = hold_target_folder(&parent)?;
+    let target = parent.join(name);
+    check_missing(&target)?;
+    let mut data = StagedFile::new(&parent)?;
+    data.write(content)?;
+    data.publish(&target).map_err(publish_error)?;
+    data.commit();
+    Ok(())
+}
+
+fn target_folder<'a>(selected: &'a Path, workspace: &Path) -> Result<(PathBuf,&'a str)>
+{
+    let name = selected.file_name().and_then(|name| name.to_str()).filter(|name| valid_name(name))
+        .ok_or(Error::Schema("지원하지 않는 교환 파일 이름입니다. 다른 이름을 선택하세요."))?;
+    if !selected.is_absolute()
+    {
+        return Err(Error::Schema("교환 파일에는 절대 경로가 필요합니다."));
+    }
+    let parent = selected.parent().ok_or(Error::Schema("교환 파일을 저장할 폴더가 필요합니다."))?.canonicalize()?;
+    if inside(&parent, workspace)
+    {
+        return Err(Error::Conflict("프로젝트 작업 영역 밖의 폴더를 선택하세요."));
+    }
+    Ok((parent,name))
 }
 
 fn inside(folder: &Path, workspace: &Path) -> bool

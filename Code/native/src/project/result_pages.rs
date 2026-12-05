@@ -6,7 +6,7 @@ use super::result_conditions::{ComparisonSource, condition_differences};
 use super::result_radiation::{Options as RadiationOptions, PinnedRadiation};
 
 mod export;
-mod export_files;
+pub(in crate::project) mod export_files;
 mod target_assessment;
 pub use export::PreparedResultExport;
 pub use target_assessment::TargetAssessmentQuery;
