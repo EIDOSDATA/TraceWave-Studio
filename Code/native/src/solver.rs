@@ -29,7 +29,7 @@ mod task;
 pub(crate) use plans::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, make_native_plan, native_runtime_identity, prepare_native_plan, solver_digest};
 pub(crate) use field::{FieldMonitor, FieldPage, FieldSamples};
 pub(crate) use radiation::{RadiationFrame, RadiationObservations, RadiationPage, radiation_chart, radiation_observations, verify_transform};
-pub(crate) use reference::prepare_reference_dipole;
+pub(crate) use reference::{PROFILE as NATIVE_REFERENCE_PROFILE, make_plan as make_reference_plan, prepare_reference_dipole};
 pub(crate) use task::{SolverInputs, SolverTask};
 
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
@@ -918,7 +918,7 @@ fn xml_polygon_primitives(xml: &mut String, polygons: &[Vec<[f64; 2]>], z_mm: f6
 
 /// @brief 공통 취소 및 시간 상한으로 해석기의 직접 자식 프로세스를 관리한다.
 fn run_native_child(executable: &Path, directory: &Path, args: &[&str], log_name: &str, failure: &'static str,
-    control: &RunControl<'_>) -> Result<(u32, f64)>
+    limit: Duration, control: &RunControl<'_>) -> Result<(u32, f64)>
 {
     control.check()?;
     let log = File::create(directory.join(log_name))?;
@@ -935,7 +935,7 @@ fn run_native_child(executable: &Path, directory: &Path, args: &[&str], log_name
     loop
     {
         let required = control.check().and_then(|()| {
-            if start.elapsed() >= Duration::from_secs(120)
+            if start.elapsed() >= limit
             {
                 return Err(Error::Resource("네이티브 해석 시간 상한을 초과했습니다."));
             }
@@ -971,7 +971,7 @@ fn transform_column(executable: &Path, directory: &Path, xml: &str, control: &Ru
     }
     fs::write(directory.join(radiation::TRANSFORM_INPUT), xml.as_bytes())?;
     let (pid, elapsed) = run_native_child(executable, directory, &[radiation::TRANSFORM_INPUT], radiation::TRANSFORM_LOG,
-        "네이티브 NF2FF 변환이 실패 상태로 종료했습니다.", control)?;
+        "네이티브 NF2FF 변환이 실패 상태로 종료했습니다.", Duration::from_secs(120), control)?;
     let output = artifact(directory, radiation::FAR_FIELD_FILE)?;
     Ok(json!({"process_id":pid,"state":"completed","elapsed_seconds":elapsed,"hdf5_sha256":output["sha256"]}))
 }
@@ -980,7 +980,7 @@ fn run_column(executable: &Path, directory: &Path, case: &NativeCase, control: &
 {
     let args = ["pcb.xml", "--engine=multithreaded", "--numThreads=2", "--dump-statistics", "--exact-endcriteria"];
     let (pid, elapsed) = run_native_child(executable, directory, &args, "native.log",
-        "openEMS가 실패 상태로 종료했습니다.", control)?;
+        "openEMS가 실패 상태로 종료했습니다.", Duration::from_secs(120), control)?;
     let bytes = read_limited(&directory.join("native.log"), RAW_LIMIT)?;
     let log = String::from_utf8_lossy(&bytes);
     if !log.contains("version v0.37.0") || !log.contains("CSXCAD -- Version: v0.7.0")

@@ -1,17 +1,24 @@
 //! @brief 공개 해석 계획과 준비 결과의 불변 참조를 기록한다.
 
 use super::*;
-use crate::solver::{NATIVE_PCB_PROFILE, SolverInputs, SolverMode, make_native_plan, prepare_native_plan, solver_digest,
-    verify_transform};
+use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_REFERENCE_PROFILE, SolverInputs, SolverMode, make_native_plan,
+    make_reference_plan, prepare_native_plan, solver_digest, verify_transform};
 use std::time::Duration;
 
 impl Project
 {
-    pub(crate) fn solver_plan(&self, snapshot_id: Uuid, hash: &str, settings: Value, executable: &Path) -> Result<Operation>
+    /// @brief 등록한 스냅샷에서 지정한 PCB 또는 고정 PEC 분석 계획을 생성한다.
+    pub(crate) fn solver_plan(&self, snapshot_id: Uuid, hash: &str, profile: &str, settings: Value,
+        executable: &Path) -> Result<Operation>
     {
         let snapshot = self.frozen_snapshot(snapshot_id, hash)?;
         let source = self.frozen_source(&snapshot)?;
-        let plan = make_native_plan(snapshot, source, settings, executable)?;
+        let plan = match profile
+        {
+            NATIVE_PCB_PROFILE => make_native_plan(snapshot, source, settings, executable)?,
+            NATIVE_REFERENCE_PROFILE => make_reference_plan(snapshot, source, settings, executable)?,
+            _ => return Err(Error::Unsupported("네이티브 분석 프로파일을 지원하지 않습니다.")),
+        };
         Ok(Operation::SolverPlan {plan})
     }
 
@@ -298,12 +305,15 @@ impl Project
             return Err(Error::Integrity("완료한 해석 실행의 준비 참조가 없습니다."));
         };
         let prepared = self.read_solver_artifact(prepared_plan)?;
+        let plan = self.read_solver_artifact(&prepared["analysis_plan"])?;
+        let is_reference = plan["analysis_profile"] == NATIVE_REFERENCE_PROFILE;
         let network = self.openems_network(job.run_id)?;
         let provenance = &network["provenance"];
         if provenance["prepared_plan_id"] != prepared_plan["prepared_plan_id"] || provenance["prepared_plan_hash"] != prepared_plan["content_hash"]
             || provenance["analysis_plan_id"] != prepared["analysis_plan"]["plan_id"]
             || provenance["source_hash"] != prepared["snapshot"]["content_hash"]
             || provenance["raw_result_id"] != json!(raw_result_id)
+            || (is_reference && provenance["analysis_profile"] != NATIVE_REFERENCE_PROFILE)
             || (raw_result_id.is_some() && provenance["execution_mode"] != "postprocess_only")
         {
             return Err(Error::Integrity("게시한 복소 결과가 접수한 준비 계획에 속하지 않습니다."));
@@ -313,6 +323,8 @@ impl Project
         let mut artifacts = Vec::new();
         let base = format!("{}/runs/{}", self.api_path()?, job.run_id);
         let mut normalized = None;
+        let mut radiation = None;
+        let mut independent_reference = None;
         for row in record["artifacts"].as_array().ok_or(Error::Integrity("해석 산출물 목록이 없습니다."))?
         {
             let name = row["uri"].as_str().ok_or(Error::Integrity("해석 산출물 이름이 없습니다."))?;
@@ -326,10 +338,21 @@ impl Project
             let item = json!({"uri":format!("{base}/{name}"),"sha256":row["sha256"],"bytes":row["bytes"]});
             let role = match name
             {
-                "network.json" =>
+                "network.json" if is_reference => "network_dataset".to_owned(),
+                "network.json" | "normalized.json" =>
                 {
                     normalized = Some(item.clone());
                     "normalized_result".to_owned()
+                }
+                "radiation.json" if is_reference =>
+                {
+                    radiation = Some(item.clone());
+                    "radiation_result".to_owned()
+                }
+                "independent-reference.json" if is_reference =>
+                {
+                    independent_reference = Some(item.clone());
+                    "independent_reference".to_owned()
                 }
                 "network.s1p" | "network.s2p" => "touchstone".to_owned(),
                 _ => format!("raw/{name}"),
@@ -341,7 +364,15 @@ impl Project
             "uri":format!("{base}/manifest.json"),"sha256":sha256(&bytes),"bytes":bytes.len(),
         })));
         let mut result = json!({"artifact_id":job.run_id,"normalized_result":normalized,"assessment":{},
-            "snapshot":prepared["snapshot"],"profile":NATIVE_PCB_PROFILE});
+            "snapshot":prepared["snapshot"],"profile":plan["analysis_profile"]});
+        if is_reference
+        {
+            result["radiation_result"] = radiation.ok_or(Error::MissingArtifact("고정 PEC의 NF2FF 결과가 필요합니다."))?;
+            result["independent_reference"] = independent_reference
+                .ok_or(Error::MissingArtifact("고정 PEC의 독립 참조 비교가 필요합니다."))?;
+            result["assessment"] = json!({"status": "computed_unvalidated", "physics_validated": false,
+                "converged": true, "finite_samples": true});
+        }
         if let Some(size) = output_size
         {
             result["storage_bytes"] = json!(size);
@@ -377,7 +408,7 @@ impl Project
             event["termination_confirmed"] = json!(true);
         }
         job.artifacts = artifacts;
-        if status == "completed"
+        if status == "completed" && value["profile"] != NATIVE_REFERENCE_PROFILE
         {
             state.latest_solver_job = Some(job.id);
         }
@@ -411,11 +442,25 @@ impl Project
             let name = format!("excitation-{}.xml",index+1);
             super::network_import::reference(&format!("{folder}/{name}"),xml.as_bytes())
         }).collect();
-        let report = json!({
+        let mut report = json!({
             "schema":"rfad.preparation-artifact/0.1","analysis_plan":reference,"snapshot":plan["snapshot"],
             "runtime_identity":plan["runtime_identity"],"native_input":xml,"mesh_statistics":inputs.mesh_statistics,
             "consumption_report":plan["case"]["projection"],"normalization":{"wave_definition":"power","phasor_convention":"exp(+j*omega*t)"},
         });
+        if plan["analysis_profile"] == NATIVE_REFERENCE_PROFILE
+        {
+            report["profile"] = json!(NATIVE_REFERENCE_PROFILE);
+            report["analysis_plan_id"] = plan["plan_id"].clone();
+            report["analysis_plan_hash"] = reference["content_hash"].clone();
+            report["normalization"] = plan["normalization"].clone();
+            report["radiation_recording"] = plan["case"]["radiation_recording"].clone();
+            report["consumption_report"] = json!({
+                "schema": "rfad.openems-reference-consumption/0.1", "analysis_plan_id": plan["plan_id"],
+                "source": "explicit_reference_case", "consumed_case": plan["case"],
+                "project_geometry_consumed": false, "project_materials_consumed": false,
+                "reference_scope": plan["model_report"]["reference_scope"], "fdtd_executed": false, "physics_validated": false
+            });
+        }
         let report_bytes = canonical_bytes(&report)?;
         let preparation = super::network_import::reference(&format!("{folder}/preparation.json"),&report_bytes);
         let prepared = json!({

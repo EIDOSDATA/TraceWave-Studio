@@ -53,6 +53,8 @@ $env:TRACEWAVE_CATALOG = (Resolve-Path -LiteralPath $catalogPath).Path
 
 고정 PEC 다이폴의 준비 입력을 확인할 때는 `pec-dipole-preparation`을 사용한다. 입력에 정규 `project_id`, `case` 값 `pec-dipole-nf2ff`, `grid_mm` 값 3, 2.5 또는 2를 넣는다. 격자와 정규화 규약, openEMS와 nf2ff의 XML을 JSON으로 반환한다. [세 격자의 준비 대조](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#고정-pec-다이폴의-네이티브-준비)
 
+별도 빈 프로젝트의 스냅샷에서 공개 `solver.plan`의 `analysis_profile`을 `rfad.openems.reference-benchmark/0.1`로 지정한다. `settings`에는 같은 `case`와 `grid_mm`를 넣고 `solver.prepare`, `job.submit` 순으로 실행한다. 준비와 계산을 완료한 작업의 참조를 다음 작업에 전달한다. `postprocess_only`는 같은 준비 계획의 완료 결과를 지정하면 봉인한 파형과 NF2FF 결과로 새 후처리 자료를 만든다. [실제 작업의 네이티브 검증](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#고정-pec-다이폴의-실행과-재후처리)
+
 ## 문헌 카드 원문 검증
 
 저장소 루트에서 아래 명령으로 내장 카드의 G031 중첩 ZIP과 Gerber 원문 행, G001·G008·G009의 PDF 식별자를 확인한다.

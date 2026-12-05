@@ -7,7 +7,7 @@ use crate::jobs::{CadPurpose, JobRequest, Operation};
 use crate::mesh::CAD_PROFILE;
 use crate::project::{ANNOTATION_COMMAND, EVIDENCE_METHOD, EVIDENCE_PROFILE, HANDOFF_PROFILE, MAX_RECEIPTS, PACKAGE_BUILD, PACKAGE_LIST,
     PACKAGE_PREVIEW, PACKAGE_READ, PACKAGE_RECEIPT, PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
-use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, RadiationPage};
+use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_REFERENCE_PROFILE, NATIVE_RUNTIME_PROFILE, RadiationPage};
 use crate::workspace::{CreationRequest, Workspace};
 use crate::{Catalog, Error, Project, canonical_bytes, canonical_hash};
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -1217,13 +1217,14 @@ impl Session
             {
                 return Err(Error::Schema("분석 계획에는 스냅샷, 해석·런타임 프로파일 및 명시 설정이 필요합니다."));
             }
-            if data["analysis_profile"] != NATIVE_PCB_PROFILE
-                || !matches!(data["runtime_profile"].as_str(), Some("auto" | NATIVE_RUNTIME_PROFILE))
+            if !matches!(data["runtime_profile"].as_str(), Some("auto" | NATIVE_RUNTIME_PROFILE))
             {
-                return Err(Error::Unsupported("이 네이티브 런타임은 저장 PCB의 한 포트 또는 두 포트 계획을 지원합니다."));
+                return Err(Error::Unsupported("네이티브 해석 런타임 프로파일을 지원하지 않습니다."));
             }
+            let profile = data["analysis_profile"].as_str()
+                .ok_or(Error::Schema("해석 프로파일 이름이 필요합니다."))?;
             let (snapshot, content_hash) = solver_reference(&data["snapshot"], "snapshot_id")?;
-            self.project().solver_plan(snapshot, content_hash, data["settings"].clone(), executable()?)?
+            self.project().solver_plan(snapshot, content_hash, profile, data["settings"].clone(), executable()?)?
         }
         else if method == "solver.prepare"
         {
@@ -2118,7 +2119,7 @@ fn solver_request(name: &str) -> bool
 
 fn solver_capabilities(runtime_configured: bool) -> Value
 {
-    json!({"analysis_profiles":[NATIVE_PCB_PROFILE],"runtime_profiles":[NATIVE_RUNTIME_PROFILE],
+    json!({"analysis_profiles":[NATIVE_PCB_PROFILE,NATIVE_REFERENCE_PROFILE],"runtime_profiles":[NATIVE_RUNTIME_PROFILE],
         "runtime_configured":runtime_configured,"port_count":2,"supported_port_counts":[1,2],
         "execution_modes":["solve_and_postprocess","postprocess_only"]})
 }

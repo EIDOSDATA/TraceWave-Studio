@@ -2,8 +2,18 @@
 
 use super::*;
 use crate::inspection::{decode_reflection, reflection_impedance};
-use crate::solver::{NATIVE_PCB_PROFILE, FieldMonitor, FieldPage, FieldSamples, RadiationObservations, RadiationPage,
-    radiation_chart, radiation_observations};
+use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_REFERENCE_PROFILE, FieldMonitor, FieldPage, FieldSamples,
+    RadiationObservations, RadiationPage, radiation_chart, radiation_observations};
+
+/// @brief 실행 프로파일에 따라 봉인한 방사장과 원래 두 급전 파형의 역할을 읽는다.
+fn radiation_paths(manifest: &Value) -> [&'static str; 3]
+{
+    if manifest["provenance"]["analysis_profile"] == NATIVE_REFERENCE_PROFILE
+    {
+        return ["raw/reference_nf2ff.h5", "raw/port_ut_1", "raw/port_it_1"];
+    }
+    ["excitation-1/pcb_nf2ff.h5", "excitation-1/port_ut_1", "excitation-1/port_it_1"]
+}
 
 struct SolverView<'a>
 {
@@ -106,9 +116,10 @@ impl Project
         let resistance = view.network["z0_ohm"][0][0][0].as_f64()
             .filter(|value| value.is_finite() && *value > 0. && view.network["z0_ohm"][0][0][1] == 0.)
             .ok_or(Error::Integrity("방사 정규화에는 원래 첫 여기의 양의 실수 기준 저항이 필요합니다."))?;
-        let (far, reference) = self.read_solver_raw(view.job, &manifest, "excitation-1/pcb_nf2ff.h5")?;
-        let (voltage, _) = self.read_solver_raw(view.job, &manifest, "excitation-1/port_ut_1")?;
-        let (current, _) = self.read_solver_raw(view.job, &manifest, "excitation-1/port_it_1")?;
+        let [field_path, voltage_path, current_path] = radiation_paths(&manifest);
+        let (far, reference) = self.read_solver_raw(view.job, &manifest, field_path)?;
+        let (voltage, _) = self.read_solver_raw(view.job, &manifest, voltage_path)?;
+        let (current, _) = self.read_solver_raw(view.job, &manifest, current_path)?;
         Ok(RadiationSource {snapshot:&view.operation["snapshot"],recording:recording.clone(),hdf:far,reference,
             waveforms:[voltage,current],resistance})
     }
@@ -119,8 +130,9 @@ impl Project
         let job = self.completed_solver_job(id)?;
         let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(job)?)?;
         let has = |role| job.artifacts.iter().any(|artifact| artifact["role"] == role);
+        let [field_path, ..] = radiation_paths(&manifest);
         Ok((manifest["field_recording"].is_object() && has("raw/excitation-1/pcb_probe_E.h5"),
-            manifest["radiation_recording"].is_object() && has("raw/excitation-1/pcb_nf2ff.h5")))
+            manifest["radiation_recording"].is_object() && has(&format!("raw/{field_path}"))))
     }
 
     /// @brief 변환이 게시된 실행의 실제 첫 여기와 원본 참조를 전력 표에 제공한다.
@@ -273,8 +285,13 @@ impl Project
         let network = self.verified_solver_dataset(job, operation)?;
         let frequencies = network["frequency_hz"].as_array().ok_or(Error::Integrity("해석 결과의 주파수 축이 없습니다."))?;
         let ports = network["port_ids"].as_array().ok_or(Error::Integrity("해석 결과의 포트 축이 없습니다."))?;
-        let scope = if ports.len() == 1 {"user_pcb_single_port_computed_unvalidated"} else {"user_pcb_multiport_computed_unvalidated"};
-        let metadata = json!({"schema":"rfad.openems-result-view/0.1","profile":NATIVE_PCB_PROFILE,
+        let (profile, scope) = match (operation["profile"].as_str(), ports.len())
+        {
+            (Some(NATIVE_REFERENCE_PROFILE), _) => (NATIVE_REFERENCE_PROFILE, "explicit_synthetic_reference"),
+            (_, 1) => (NATIVE_PCB_PROFILE, "user_pcb_single_port_computed_unvalidated"),
+            _ => (NATIVE_PCB_PROFILE, "user_pcb_multiport_computed_unvalidated"),
+        };
+        let metadata = json!({"schema":"rfad.openems-result-view/0.1","profile":profile,
             "assessment":operation["assessment"],
             "normalization":{"wave_definition":network["wave_definition"],"phasor_convention":network["phasor_convention"],
                 "current_orientation":network["current_orientation"]},

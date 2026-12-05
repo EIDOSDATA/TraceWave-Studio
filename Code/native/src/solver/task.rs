@@ -1,6 +1,6 @@
 //! @brief 실제 openEMS 실행을 스테이징하고 작업 기록자가 완료를 게시하게 한다.
 
-use super::{RunControl, RunInput, SolverMode, SolverProgress, StagedSolve, solver_digest};
+use super::{RunControl, RunInput, SolverMode, SolverProgress, StagedSolve, reference, solver_digest};
 use crate::{Error, Result, canonical_bytes};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -17,6 +17,13 @@ pub(crate) struct SolverInputs
     pub xml: Vec<Vec<u8>>,
     pub run: Uuid,
     pub timeout: f64,
+}
+
+/// @brief 같은 작업 감독에서 사용할 사용자 PCB와 고정 참조의 봉인 입력이다.
+enum PlannedRun
+{
+    Pcb(RunInput),
+    Reference(SolverInputs),
 }
 
 pub(crate) struct SolverTask
@@ -42,20 +49,27 @@ impl SolverTask
             .map_err(|_| Error::Resource("해석 시간 예산을 읽을 수 없습니다."))?;
         let deadline = Instant::now().checked_add(timeout).ok_or(Error::Resource("해석 시간 예산이 너무 큽니다."))?;
         let plan = &command.plan;
-        let mut proof = json!({"project_id":plan["snapshot"]["project_id"],"revision_id":plan["snapshot"]["revision_id"],
-            "source_hash":plan["snapshot"]["content_hash"],"analysis_plan_id":plan["plan_id"],
-            "prepared_plan_id":command.prepared_ref["prepared_plan_id"],"prepared_plan_hash":command.prepared_ref["content_hash"]});
-        if let Some(grid) = plan["snapshot"].get("grid_candidate")
+        let input = if plan["analysis_profile"] == reference::PROFILE
         {
-            proof["grid_candidate"] = grid.clone();
+            PlannedRun::Reference(command)
         }
-        let input = RunInput {
-            case:serde_json::from_value(plan["case"]["native"].clone())?,
-            projected:Some(plan["case"]["projection"].clone()),
-            supplied_bytes:canonical_bytes(&plan["case"]["settings"])?,
-            proof,
-            xml:Some(command.xml), run:command.run,
-            nf2ff_sha256:plan["runtime_identity"]["nf2ff_sha256"].as_str().map(str::to_owned),
+        else
+        {
+            let mut proof = json!({"project_id":plan["snapshot"]["project_id"],"revision_id":plan["snapshot"]["revision_id"],
+                "source_hash":plan["snapshot"]["content_hash"],"analysis_plan_id":plan["plan_id"],
+                "prepared_plan_id":command.prepared_ref["prepared_plan_id"],"prepared_plan_hash":command.prepared_ref["content_hash"]});
+            if let Some(grid) = plan["snapshot"].get("grid_candidate")
+            {
+                proof["grid_candidate"] = grid.clone();
+            }
+            PlannedRun::Pcb(RunInput {
+                case:serde_json::from_value(plan["case"]["native"].clone())?,
+                projected:Some(plan["case"]["projection"].clone()),
+                supplied_bytes:canonical_bytes(&plan["case"]["settings"])?,
+                proof,
+                xml:Some(command.xml), run:command.run,
+                nf2ff_sha256:plan["runtime_identity"]["nf2ff_sha256"].as_str().map(str::to_owned),
+            })
         };
         let cancelled = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(SolverProgress::default());
@@ -63,7 +77,11 @@ impl SolverTask
         let visible = Arc::clone(&progress);
         let handle = std::thread::Builder::new().name("tracewave-openems".to_owned()).spawn(move || {
             let control = RunControl {cancelled:&signal, deadline:Some(deadline), progress:Some(&visible)};
-            input.execute(&root, &mode, &expected, &control)
+            match input
+            {
+                PlannedRun::Pcb(input) => input.execute(&root, &mode, &expected, &control),
+                PlannedRun::Reference(input) => reference::execute(&root, &input, &mode, &expected, &control),
+            }
         })?;
         Ok(Self {handle:Some(handle), cancelled, progress, requested:None})
     }

@@ -8,8 +8,15 @@ use uuid::Uuid;
 use super::{comma, radiation, xml_box};
 use crate::{Error, Result, canonical_hash};
 
+mod plan;
+mod result;
+mod run;
+
+pub(crate) use plan::{make_plan, prepare_plan};
+pub(super) use run::execute;
+
 const CASE: &str = "pec-dipole-nf2ff";
-const PROFILE: &str = "rfad.openems.reference-benchmark/0.1";
+pub(crate) const PROFILE: &str = "rfad.openems.reference-benchmark/0.1";
 const RECORDING: &str = "reference_nf2ff";
 const FREQUENCY_HZ: f64 = 2.4e9;
 const BANDWIDTH_HZ: f64 = 0.4e9;
@@ -47,16 +54,12 @@ pub(crate) fn prepare_reference_dipole(input: &Value) -> Result<Value>
     let fields = input.as_object().filter(|obj| obj.len() == 3
         && ["project_id", "case", "grid_mm"].into_iter().all(|name| obj.contains_key(name)))
         .ok_or(Error::Schema("고정 PEC 준비에는 project_id, case, grid_mm 세 필드가 필요합니다."))?;
-    if fields["case"] != CASE
-    {
-        return Err(Error::Unsupported("이 참조 사례의 형상/급전/독립 기준이 확정되지 않아 실행을 지원하지 않습니다."));
-    }
-    let grid_mm = fields["grid_mm"].as_f64().filter(|grid| GRIDS_MM.contains(grid))
-        .ok_or(Error::Unsupported("PEC 다이폴 참조의 내부 격자는 3, 2.5, 2 mm만 지원합니다."))?;
     let project_id = fields["project_id"].as_str()
         .and_then(|value| Uuid::parse_str(value).ok().filter(|id| id.to_string() == value))
         .ok_or(Error::Schema("고정 PEC 준비에는 정규 프로젝트 UUID가 필요합니다."))?;
-    let dipole = FixedDipole::new(project_id, grid_mm);
+    let dipole = FixedDipole::from_settings(project_id, &json!({
+        "case": fields["case"], "grid_mm": fields["grid_mm"]
+    }))?;
     let fixture = dipole.fixture();
     Ok(json!({
         "profile": PROFILE,
@@ -74,6 +77,21 @@ pub(crate) fn prepare_reference_dipole(input: &Value) -> Result<Value>
 
 impl FixedDipole
 {
+    /// @brief 공개 절차의 고정 사례명과 세 격자 값만 계획으로 변환한다.
+    fn from_settings(project_id: Uuid, settings: &Value) -> Result<Self>
+    {
+        let fields = settings.as_object().filter(|fields| fields.len() == 2
+            && fields.contains_key("case") && fields.contains_key("grid_mm"))
+            .ok_or(Error::Schema("RF 참조 설정은 case와 grid_mm 두 필드가 필요합니다."))?;
+        if fields["case"] != CASE
+        {
+            return Err(Error::Unsupported("이 참조 사례의 형상/급전/독립 기준이 확정되지 않아 실행을 지원하지 않습니다."));
+        }
+        let grid_mm = fields["grid_mm"].as_f64().filter(|grid| GRIDS_MM.contains(grid))
+            .ok_or(Error::Unsupported("PEC 다이폴 참조의 내부 격자는 3, 2.5, 2 mm만 지원합니다."))?;
+        Ok(Self::new(project_id, grid_mm))
+    }
+
     /// @brief 반 mm 단위의 정수 집합에서 세 수준의 PML 계면과 중요 좌표를 고정한다.
     fn new(project_id: Uuid, grid_mm: f64) -> Self
     {

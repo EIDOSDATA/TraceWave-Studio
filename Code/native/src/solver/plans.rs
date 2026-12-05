@@ -1,6 +1,6 @@
 //! @brief 고정 PCB 스냅샷에서 네이티브 분석 계획과 각 포트의 여기 입력을 결정한다.
 
-use super::{NativeCase, RAW_LIMIT, pcb, radiation};
+use super::{NativeCase, RAW_LIMIT, pcb, radiation, reference};
 use crate::canonical::sha256;
 use crate::project::read_limited;
 use crate::{Error, Result, canonical_bytes, canonical_hash};
@@ -78,6 +78,10 @@ pub(crate) struct PreparedInputs
 /// @details 예전 계획의 입력을 보존하고 연결 검사 표시가 있는 계획은 검사를 반복한다.
 pub(crate) fn prepare_native_plan(plan: &Value) -> Result<PreparedInputs>
 {
+    if plan["analysis_profile"] == reference::PROFILE
+    {
+        return reference::prepare_plan(plan);
+    }
     if plan["schema"] != "rfad.analysis-plan/0.1" || plan["analysis_profile"] != NATIVE_PCB_PROFILE
         || plan["runtime_profile"] != NATIVE_RUNTIME_PROFILE
         || plan["snapshot"]["content_hash"] != canonical_hash(&plan["source_semantics"])?
