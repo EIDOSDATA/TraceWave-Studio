@@ -21,7 +21,9 @@ use uuid::Uuid;
 
 mod cad_jobs;
 mod canvas_scene;
+mod design_validation;
 mod drawing;
+pub(crate) use design_validation::{DesignPurpose, PROFILE as DESIGN_VALIDATION_PROFILE};
 mod export_registry;
 mod handoff_evidence;
 mod output_work;
@@ -1230,7 +1232,10 @@ impl Project
                     | Operation::PcbCamBuild { .. } | Operation::PcbCamVerify { .. } | Operation::PcbImportParse { .. });
             if operation.state() == "running" && !repeatable
             {
-                pending.add_event("interrupted", now, None);
+                let error = matches!(operation.operation,Operation::DesignValidate {..}).then(|| {
+                    ("error",json!({"domain_code":"E_CONFLICT","message":"이전 프로세스가 완료 전에 종료되었습니다."}))
+                });
+                pending.add_event("interrupted", now, error);
                 self.publish_state(state)?;
                 continue;
             }
@@ -1253,10 +1258,18 @@ impl Project
                         job.artifacts = artifacts;
                     }
                 }
-                Err(error) => job.add_event("failed", now, Some(("error", serde_json::json!({
-                    "code": error.to_string().split_whitespace().next().unwrap_or("E_DISK"),
-                    "message_ko": error.to_string(),
-                })))),
+                Err(error) =>
+                {
+                    let error = if matches!(operation.operation,Operation::DesignValidate {..})
+                    {
+                        design_validation::job_error(&error)
+                    }
+                    else
+                    {
+                        json!({"code":error.to_string().split_whitespace().next().unwrap_or("E_DISK"),"message_ko":error.to_string()})
+                    };
+                    job.add_event("failed",now,Some(("error",error)));
+                }
             }
             self.publish_state(finished)?;
         }
@@ -1295,6 +1308,7 @@ impl Project
         match &job.operation
         {
             Operation::Open { summary } => self.open_document(current_doc, revision, self.saved_revision(), *summary),
+            Operation::DesignValidate { purpose } => design_validation::validate(&current_doc, *purpose),
             Operation::Create { .. } => Err(Error::Integrity("생성 작업은 작업 영역의 기록자에서 실행해야 합니다.")),
             Operation::Cad { .. } | Operation::CadVerify { .. } =>
                 Err(Error::Integrity("CAD 작업은 작업자 기록자에서 실행해야 합니다.")),

@@ -590,7 +590,7 @@ pub(in crate::project) fn profile_shape(document: &Value, shape: &Value) -> Resu
 }
 
 /// @brief 완성 치수의 폐곡선을 만들고 도금 여유는 원형과 슬롯에만 적용한다.
-fn boundary(shape: &Value, offset: f64) -> Result<Vec<Vec<Edge>>>
+pub(in crate::project) fn boundary(shape: &Value, offset: f64) -> Result<Vec<Vec<Edge>>>
 {
     match shape["kind"].as_str()
     {

@@ -212,7 +212,7 @@ pub(crate) fn stack_review(document: &Value, setup: &Value) -> Result<Value>
         "surfaces":surfaces,"full_extent_si":total,"nominal_difference_si":measured.zip(nominal).map(|(measured, nominal)| measured-nominal)}))
 }
 
-fn em_exclusions(setup: &Value) -> Result<Value>
+pub(crate) fn em_exclusions(setup: &Value) -> Result<Value>
 {
     let mut excluded = Vec::new();
     for (section, collection, supported) in [

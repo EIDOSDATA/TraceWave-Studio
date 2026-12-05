@@ -65,6 +65,7 @@ pub(crate) enum Operation
         #[serde(default, skip_serializing_if = "Option::is_none")]
         raw_result_id: Option<Uuid>,
     },
+    DesignValidate { purpose: crate::project::DesignPurpose },
     Save,
     Snapshot { description: String, snapshot_id: Uuid },
 }

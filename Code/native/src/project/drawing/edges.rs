@@ -3,10 +3,10 @@
 use crate::{Error, Result};
 use serde_json::{Value, json};
 
-pub(super) type Point = [f64;2];
+pub(in crate::project) type Point = [f64;2];
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Edge
+pub(in crate::project) enum Edge
 {
     Line {start:Point,end:Point},
     Arc {center:Point,radius:f64,start:f64,sweep:f64},
@@ -190,7 +190,7 @@ pub(super) fn capsule(a: Point, b: Point, radius: f64, angle: f64) -> Vec<Edge>
 }
 
 /// @brief 닫힌 경계의 수평 교차를 세어 점이 채워진 재료에 있는지 확인한다.
-pub(super) fn inside(edges: &[Edge], [x,y]: Point) -> bool
+pub(in crate::project) fn inside(edges: &[Edge], [x,y]: Point) -> bool
 {
     let crossings: usize = edges.iter().map(|&edge| {
         if let Edge::Arc {center:[cx,cy],radius,sweep,..} = edge
@@ -209,7 +209,7 @@ pub(super) fn polar([x,y]: Point, radius: f64, angle: f64) -> Point
     [x+radius*cos,y+radius*sin]
 }
 
-pub(super) fn polygon(vertices: &[Point]) -> Vec<Edge>
+pub(in crate::project) fn polygon(vertices: &[Point]) -> Vec<Edge>
 {
     vertices.iter().zip(vertices.iter().cycle().skip(1)).map(|(&start,&end)| line(start,end)).collect()
 }
@@ -219,7 +219,7 @@ fn line(start: Point, end: Point) -> Edge
     Edge::Line {start,end}
 }
 
-pub(super) fn arc(center: Point, radius: f64, start: f64, sweep: f64) -> Edge
+pub(in crate::project) fn arc(center: Point, radius: f64, start: f64, sweep: f64) -> Edge
 {
     Edge::Arc {center,radius,start,sweep}
 }

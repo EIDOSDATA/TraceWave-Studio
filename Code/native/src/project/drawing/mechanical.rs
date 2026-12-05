@@ -16,7 +16,7 @@ struct Opening<'a>
     bore: Option<Vec<Edge>>,
 }
 
-pub(super) struct Mechanical<'a>
+pub(in crate::project) struct Mechanical<'a>
 {
     cutouts: Vec<Opening<'a>>,
     holes: Vec<Opening<'a>>,
@@ -33,7 +33,7 @@ pub(super) struct PlatedHole<'a>
 impl<'a> Mechanical<'a>
 {
     /// @brief CAD와 같은 원본 좌표 및 완성 치수로 실제 절삭 경계를 만든다.
-    pub(super) fn read(document: &'a Value) -> Result<Self>
+    pub(in crate::project) fn read(document: &'a Value) -> Result<Self>
     {
         let frame = &document["frames"]["board"];
         let cutouts = crate::cadrun::project_openings(document,document["board"].get("cutouts"),frame,false)?;
@@ -78,6 +78,12 @@ impl<'a> Mechanical<'a>
             .filter(|opening| opening.projected["surface_cut_ids"].as_array().is_some_and(|ids| ids.contains(surface)))
             .map(|opening| opening.bore.as_deref().unwrap_or(&opening.boundary));
         remove(subject,cutters)
+    }
+
+    /// @brief 저장한 제조 가공의 재료 제거 경계를 원본 순서로 제공한다.
+    pub(in crate::project) fn cutters(&self) -> impl Iterator<Item = &[Edge]>
+    {
+        self.cutouts.iter().chain(&self.holes).map(|opening| opening.boundary.as_slice())
     }
 
     /// @brief 도면 뷰에 포함된 제조 원본의 치수와 미정 상태를 추가한다.

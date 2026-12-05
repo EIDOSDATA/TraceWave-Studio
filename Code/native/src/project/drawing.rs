@@ -1,8 +1,8 @@
 //! @brief 봉인된 설계로부터 실제 종이 밀리미터의 기술 도면을 미리 검토한다.
 
 pub(super) mod annotations;
-mod edges;
-mod curve_boolean;
+pub(super) mod edges;
+pub(super) mod curve_boolean;
 mod dimensions;
 mod dxf;
 mod dxf_reader;
@@ -11,7 +11,7 @@ mod pdf_font;
 mod pdf_reader;
 mod svg;
 mod svg_reader;
-mod mechanical;
+pub(super) mod mechanical;
 mod via;
 mod stackup;
 mod publication;

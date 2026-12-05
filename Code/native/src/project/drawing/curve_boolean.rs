@@ -273,7 +273,7 @@ fn closed_boundaries(boundaries: &[Edge]) -> Result<Vec<Vec<Edge>>>
 }
 
 /// @brief 원래 재료와 절삭 경계의 교점에서 분할하여 재료의 차집합을 만든다.
-pub(super) fn difference(subject: &[Vec<Edge>], cutter: &[Edge]) -> Result<Vec<Vec<Edge>>>
+pub(in crate::project) fn difference(subject: &[Vec<Edge>], cutter: &[Edge]) -> Result<Vec<Vec<Edge>>>
 {
     let subject = subject.iter().flatten().copied().collect::<Vec<_>>();
     if subject.len().saturating_mul(cutter.len()) > MAX_PAIRS || subject.len()+cutter.len() > MAX_EDGES

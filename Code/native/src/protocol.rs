@@ -43,6 +43,7 @@ const FILE_METHODS: &[(&str, &str)] = &[
     ("project.open", "API-002"),
     ("project.save", "API-004"),
     ("snapshot.create", "API-005"),
+    ("design.validate", "API-006"),
 ];
 const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.search", "catalog.get", "catalog.stackup_draft"];
 const PCB_SELECTION_METHODS: &[&str] = &["pcb.selection.context", "pcb.selection.get", "pcb.selection.preview"];
@@ -762,6 +763,18 @@ impl Session
                     return Err(Error::Unsupported("연결된 원래 경로에 저장할 수 있습니다."));
                 }
                 Operation::Save
+            }
+            else if method == "design.validate"
+            {
+                if !fields(data, &["expected_revision", "purpose", "profile"])
+                {
+                    return Err(Error::Schema("기준 개정과 검증 목적 및 profile을 지정하십시오."));
+                }
+                if data["profile"] != crate::project::DESIGN_VALIDATION_PROFILE
+                {
+                    return Err(Error::Unsupported("초기 설계 검증은 rfad.design/0.1의 geometry/step/em 목적을 지원합니다."));
+                }
+                Operation::DesignValidate { purpose: crate::project::DesignPurpose::parse(&data["purpose"])? }
             }
             else
             {
@@ -2512,6 +2525,50 @@ impl<'de> Visitor<'de> for WireVisitor
 mod tests
 {
     use super::*;
+
+    /// @brief 설계 검증의 접수 개정과 영수증을 다음 편집 및 재시작 이후에도 보존한다.
+    #[test]
+    fn design_validation_uses_the_admitted_revision_after_edit()
+    {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("설계 검증 원본");
+        let document: Value = serde_json::from_slice(include_bytes!("../tests/fixtures/initial.json")).unwrap();
+        let project = Project::create(&path, &document).unwrap();
+        let (project_id, revision) = (project.id(), project.head());
+        let revision_hash = canonical_hash(&document).unwrap();
+        let mut session = Session::new(project, Transport::JsonRpc);
+        let epoch = session.project_mut().issue_epoch(100).unwrap().id;
+        let envelope = |input, key| json!({"contract_version":VERSION,"context":{"project_id":project_id},
+            "input":input,"request_key":key,"request_key_epoch":epoch});
+        let request = envelope(json!({"expected_revision":revision,"purpose":"geometry","profile":"rfad.design/0.1"}), "검증 접수");
+        let admitted = session.rpc(json!(1), "design.validate", &request, 101);
+        let job = admitted["result"]["job_id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(admitted["result"]["state"], "queued");
+        let moved = session.rpc(json!(2), "canvas.apply", &envelope(json!({"expected_revision":revision,
+            "command_id":Uuid::new_v4(),"operation":"translate",
+            "values":{"id":Uuid::from_u128(3),"dx_mm":1,"dy_mm":0}}), "검증 뒤 편집"), 102);
+        assert!(moved.get("result").is_some(), "{moved}");
+        assert_ne!(session.project().head(), revision);
+        session.project_mut().run_pending(103).unwrap();
+        let status = session.project().job_status(job, 0).unwrap();
+        let result = &status["events"][2]["operation_result"];
+        assert_eq!(result["revision_id"], json!(revision));
+        assert_eq!(result["revision_hash"], revision_hash);
+        assert_eq!(result["input_status"], "valid", "{status}");
+        assert_eq!(result["solver_ready"], false);
+        assert_eq!(result["validation_scope"], "input_only");
+        assert_eq!(result["next_validation"], "geometry.build");
+        assert_eq!(session.project().saved_revision(), revision);
+        drop(session);
+
+        let mut reopened = Session::new(Project::open(&path).unwrap(), Transport::JsonRpc);
+        assert_eq!(reopened.rpc(json!(1), "design.validate", &request, 104), admitted);
+        assert_eq!(reopened.project().job_status(job, 0).unwrap(), status);
+        let changed = envelope(json!({"expected_revision":revision,"purpose":"step","profile":"rfad.design/0.1"}), "검증 접수");
+        assert_eq!(reopened.rpc(json!(3), "design.validate", &changed, 105)["error"]["data"]["domain_code"], "E_CONFLICT");
+        let stale = envelope(request["input"].clone(), "새로 접수");
+        assert_eq!(reopened.rpc(json!(4), "design.validate", &stale, 106)["error"]["data"]["domain_code"], "E_CONFLICT");
+    }
 
     #[test]
     fn queued_cancel_preserves_original_receipt_and_saved_revision()
