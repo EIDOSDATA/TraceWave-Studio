@@ -10,14 +10,24 @@ const HOLES: &str = "pcb.holes";
 struct Opening<'a>
 {
     source: &'a Value,
+    name: &'a str,
     projected: Value,
     boundary: Vec<Edge>,
+    bore: Option<Vec<Edge>>,
 }
 
 pub(super) struct Mechanical<'a>
 {
     cutouts: Vec<Opening<'a>>,
     holes: Vec<Opening<'a>>,
+}
+
+pub(super) struct PlatedHole<'a>
+{
+    pub id: &'a Value,
+    pub name: &'a str,
+    pub net: &'a Value,
+    pub loops: [&'a [Edge];2],
 }
 
 impl<'a> Mechanical<'a>
@@ -39,17 +49,16 @@ impl<'a> Mechanical<'a>
         Ok(Self {cutouts:openings(&document["board"]["cutouts"],cutouts)?,holes:openings(hole_records,holes)?})
     }
 
-    /// @brief 도금 외벽을 표시해야 하는 뷰에서 비도금 투영의 오용을 차단한다.
-    pub(super) fn check_hole_plating(&self) -> Result<()>
+    /// @brief 도금 홀의 외벽과 완성 구멍을 같은 원본으로 연결한다.
+    pub(super) fn plated(&self) -> impl Iterator<Item=PlatedHole<'_>>
     {
-        if self.holes.iter().any(|opening| opening.projected["plating"] == "plated")
-        {
-            return Err(Error::Unsupported("도금 제조 홀의 외벽과 연결 도체에는 별도의 도면 투영이 필요합니다."));
-        }
-        Ok(())
+        self.holes.iter().filter_map(|opening| Some(PlatedHole {
+            id:&opening.source["id"],name:opening.name,net:&opening.projected["net_id"],
+            loops:[opening.boundary.as_slice(),opening.bore.as_deref()?],
+        }))
     }
 
-    /// @brief 외곽선은 내부 절삭을, 채워진 재료는 내부 절삭과 비도금 홀을 반영한다.
+    /// @brief 외곽선은 내부 절삭을, 채워진 재료는 기본 적층의 실제 가공 외벽까지 반영한다.
     pub(super) fn apply(&self, mut subject: Vec<Vec<Edge>>, outline_only: bool) -> Result<Vec<Vec<Edge>>>
     {
         let holes = if outline_only {&[][..]} else {self.holes.as_slice()};
@@ -91,27 +100,36 @@ fn openings(source: &Value, projected: Vec<Value>) -> Result<Vec<Opening<'_>>>
     let records = source.as_array().map_or(&[][..],Vec::as_slice);
     records.iter().zip(projected).map(|(source,projected)| {
         let shape = &projected["shape"];
-        let boundary = match shape["kind"].as_str()
-        {
-            Some("circle") => vec![edges::arc(edges::point(&shape["center_mm"])?,edges::positive(&shape["diameter_mm"])?/2.0,0.0,360.0)],
-            Some("capsule") =>
-            {
-                let center = edges::point(&shape["center_mm"])?;
-                let length = edges::positive(&shape["finished_length_mm"])?;
-                let width = edges::positive(&shape["finished_width_mm"])?;
-                if length-width < 1e-5
-                {
-                    return Err(Error::Geometry("슬롯 전체 길이는 폭보다 최소 길이만큼 커야 합니다."));
-                }
-                let angle = edges::number(&shape["rotation_deg"])?;
-                let start = edges::polar(center,(length-width)/2.0,angle+180.0);
-                let end = edges::polar(center,(length-width)/2.0,angle);
-                let axis = (end[1]-start[1]).atan2(end[0]-start[0]).to_degrees();
-                edges::capsule(start,end,width/2.0,axis)
-            }
-            Some("polygon") => edges::polygon(&edges::points(&shape["outer_mm"])?),
-            _ => return Err(Error::Unsupported("지원하지 않는 기계 절삭 경계입니다.")),
-        };
-        Ok(Opening {source,projected,boundary})
+        let name = source["name"].as_str().ok_or(Error::Integrity("도면의 가공 원본 이름이 없습니다."))?;
+        let offset = projected["plating_thickness_mm"].as_f64();
+        let bore = offset.map(|_| boundary(shape,0.0)).transpose()?;
+        let boundary = boundary(shape,offset.unwrap_or(0.0))?;
+        Ok(Opening {source,name,projected,boundary,bore})
     }).collect()
+}
+
+/// @brief 슬롯 중심선은 유지하고 원호 반지름에 외벽 두께를 더한다.
+fn boundary(shape: &Value, offset: f64) -> Result<Vec<Edge>>
+{
+    match shape["kind"].as_str()
+    {
+        Some("circle") => Ok(vec![edges::arc(edges::point(&shape["center_mm"])?,edges::positive(&shape["diameter_mm"])?/2.0+offset,0.0,360.0)]),
+        Some("capsule") =>
+        {
+            let center = edges::point(&shape["center_mm"])?;
+            let length = edges::positive(&shape["finished_length_mm"])?;
+            let width = edges::positive(&shape["finished_width_mm"])?;
+            if length-width < 1e-5
+            {
+                return Err(Error::Geometry("슬롯 전체 길이는 폭보다 최소 길이만큼 커야 합니다."));
+            }
+            let angle = edges::number(&shape["rotation_deg"])?;
+            let start = edges::polar(center,(length-width)/2.0,angle+180.0);
+            let end = edges::polar(center,(length-width)/2.0,angle);
+            let axis = (end[1]-start[1]).atan2(end[0]-start[0]).to_degrees();
+            Ok(edges::capsule(start,end,width/2.0+offset,axis))
+        }
+        Some("polygon") => Ok(edges::polygon(&edges::points(&shape["outer_mm"])?)),
+        _ => Err(Error::Unsupported("지원하지 않는 기계 절삭 경계입니다.")),
+    }
 }

@@ -11,6 +11,7 @@ mod pdf_reader;
 mod svg;
 mod svg_reader;
 mod mechanical;
+mod via;
 mod stackup;
 mod publication;
 mod reception;
@@ -40,10 +41,10 @@ enum View
     Stackup,
 }
 
-struct LayerView
+struct LayerView<'a>
 {
     label: String,
-    layer: Option<Uuid>,
+    layer: Option<&'a Value>,
     substrate: bool,
     mirror: bool,
 }
@@ -227,49 +228,60 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
     let outer_paths = outer_boundaries.iter().map(Vec::as_slice).collect::<Vec<_>>();
     let geometry = rows(&document["geometry"])?;
     let shapes = rows(&scene["shapes"])?;
+    let vias = if views.iter().any(|view| !matches!(view,View::Outline))
+    {
+        via::read(document,geometry,shapes,&outline)?
+    }
+    else
+    {
+        Vec::new()
+    };
     let frame = &document["frames"]["board"]["id"];
     let board_id = &scene["board"]["id"];
     let mut pages = Vec::new();
     for view in views
     {
         let outline_only = matches!(view,View::Outline);
-        if !outline_only
-        {
-            mechanical.check_hole_plating()?;
-        }
         if matches!(view,View::Stackup)
         {
-            let board = mechanical.apply(vec![outline.clone()],false)?;
-            pages.extend(stackup::layout(&paper,document,options,bounds,&board,geometry,shapes,&mechanical)?);
+            pages.extend(stackup::layout(&paper,document,options,bounds,&outline,geometry,shapes,&mechanical,&vias)?);
             continue;
         }
         let layer = resolve_view(document,&view)?;
         let transform = SheetTransform::fit(&paper,bounds,layer.mirror)?;
         let mut paths = vec![path(&outer_paths,board_id,&Value::Null,&Value::Null,None,"",&transform)];
-        if layer.substrate
-        {
-            let substrate = json!(layer.layer);
-            let board = mechanical.apply(vec![outline.clone()],false)?;
-            let slices = board.iter().map(Vec::as_slice).collect::<Vec<_>>();
-            paths.push(path(&slices,board_id,&substrate,&Value::Null,Some([214,233,218]),"",&transform));
-        }
         let mut dimensions = Vec::new();
-        if let Some(layer_id) = layer.layer
+        if let Some(layer_source) = layer.layer
         {
-            let identity = json!(layer_id);
-            if geometry.iter().any(|row| row["kind"] == "via" && row["include_in_export"] == true)
+            let identity = &layer_source["id"];
+            if layer.substrate
             {
-                return Err(Error::Unsupported("비아 구멍과 층의 차집합을 사용하는 도면은 아직 연결되지 않았습니다."));
+                let board = mechanical.apply(via::drill(vec![outline.clone()],&vias,layer_source)?,false)?;
+                let slices = board.iter().map(Vec::as_slice).collect::<Vec<_>>();
+                paths.push(path(&slices,board_id,identity,&Value::Null,Some([214,233,218]),"",&transform));
             }
-            for source in geometry.iter().filter(|row| row["layer_id"] == identity && row["include_in_export"] == true && row["role"] != "keepout")
+            for source in geometry.iter().filter(|row| row["include_in_export"] == true && row["role"] != "keepout")
             {
+                if source["kind"] == "via"
+                {
+                    if options["dimensions"] == true
+                        && let Some(via) = vias.iter().find(|via| via.source["id"] == source["id"] && via.crosses(layer_source))
+                    {
+                        dimensions.extend(dimensions::rows(document,source,via.shape)?);
+                    }
+                    continue;
+                }
+                if &source["layer_id"] != identity
+                {
+                    continue;
+                }
                 if &source["frame_id"] != frame
                 {
                     return Err(Error::Unsupported("기판과 다른 좌표계의 도체를 도면에 표시할 수 없습니다."));
                 }
                 let shape = shapes.iter().find(|row| row["id"] == source["id"])
                     .ok_or(Error::Geometry("선택 층에 치수가 미정이거나 범위를 벗어난 도형이 있습니다."))?;
-                let loops = mechanical.apply(edges::shape(shape)?,false)?;
+                let loops = mechanical.apply(via::drill(edges::shape(shape)?,&vias,layer_source)?,false)?;
                 let slices = loops.iter().map(Vec::as_slice).collect::<Vec<_>>();
                 let name = shape["label"].as_str().unwrap_or_default();
                 paths.push(path(&slices,&source["id"],&source["layer_id"],&source["net_id"],Some(COPPER),name,&transform));
@@ -277,6 +289,14 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
                 {
                     dimensions.extend(dimensions::rows(document,source,shape)?);
                 }
+            }
+            for via in vias.iter().filter(|via| via.crosses(layer_source))
+            {
+                paths.push(path(&via.loops(),&via.source["id"],identity,&via.source["net_id"],Some(COPPER),via.name(),&transform));
+            }
+            for hole in mechanical.plated()
+            {
+                paths.push(path(&hole.loops,hole.id,identity,hole.net,Some(COPPER),hole.name,&transform));
             }
         }
         if options["dimensions"] == true
@@ -392,7 +412,7 @@ fn drawing_options(options: &Value) -> Result<(Paper,Vec<View>)>
     Ok((Paper {width,height,scale},views))
 }
 
-fn resolve_view(document: &Value, view: &View) -> Result<LayerView>
+fn resolve_view<'a>(document: &'a Value, view: &View) -> Result<LayerView<'a>>
 {
     let View::Layer(layer_id) = *view else
     {
@@ -410,7 +430,7 @@ fn resolve_view(document: &Value, view: &View) -> Result<LayerView>
     let mirror = conductors.len() > 1 && conductors.iter().min_by(|a,b| a.1.total_cmp(&b.1))
         .is_some_and(|(row,_)| row["id"] == identity);
     let direction = if mirror {"뒤면에서 봄 / X 반전"} else {"위에서 봄"};
-    Ok(LayerView {label:format!("{name} / {direction}"),layer:Some(layer_id),substrate:layer["role"] == "dielectric",mirror})
+    Ok(LayerView {label:format!("{name} / {direction}"),layer:Some(layer),substrate:layer["role"] == "dielectric",mirror})
 }
 
 struct SheetTransform
@@ -504,24 +524,22 @@ pub(super) fn drawing_annotation_catalog(document: &Value) -> Result<Value>
         };
         let name = shape["label"].as_str().unwrap_or_default();
         if shape["kind"] == "via"
+            && edges::point(&shape["center"]).is_ok()
         {
-            if edges::point(&shape["center"]).is_ok()
-            {
-                datums.push(json!({"id":source["id"],"name":name}));
-            }
-            continue;
+            datums.push(json!({"id":source["id"],"name":name}));
         }
         let Ok(dimensions) = dimensions::rows(document,source,shape) else
         {
             continue;
         };
+        let views = if shape["kind"] == "via" {shape["span_layer_ids"].clone()} else {json!([source["layer_id"]])};
         for row in dimensions
         {
             let prefix = format!("{name} / ");
             let label = row["text"].as_str().and_then(|text| text.strip_prefix(&prefix))
                 .and_then(|text| text.split_once(": ").map(|(label,_)| label)).unwrap_or_default();
             values.push(json!({"source_id":source["id"],"key":row["dimension_key"],"name":name,"label":label,
-                "value":row["value"],"unit":row["unit"],"views":[source["layer_id"]]}));
+                "value":row["value"],"unit":row["unit"],"views":views}));
         }
     }
     datums.sort_by(|a,b| (a["name"].as_str(),a["id"].as_str()).cmp(&(b["name"].as_str(),b["id"].as_str())));

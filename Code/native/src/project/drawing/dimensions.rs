@@ -64,6 +64,15 @@ pub(super) fn rows(document: &Value, source: &Value, shape: &Value) -> Result<Ve
             output.push(label.derived("region.area","구멍을 뺀 도체 면적",area,"mm^2",&[*anchor]));
             output.push(label.derived("region.perimeter","구멍 포함 경계 길이",perimeter,"mm",&[*anchor]));
         }
+        Some("via") =>
+        {
+            let anchors = [edges::point(&shape["center"])?];
+            for (key,display) in [("finished_hole_diameter","완성 구멍 지름"),("plating_thickness","도금 두께"),
+                ("tool_hole_diameter","드릴 지름")]
+            {
+                output.push(label.bound(document,&format!("via.{key}"),display,key,&source[key],shape[key].as_f64(),"mm",&anchors)?);
+            }
+        }
         _ => return Err(Error::Unsupported("이 도형의 연관 도면 치수를 표시할 수 없습니다.")),
     }
     Ok(output)

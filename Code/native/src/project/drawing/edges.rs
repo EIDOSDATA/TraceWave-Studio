@@ -14,6 +14,35 @@ pub(super) enum Edge
 
 impl Edge
 {
+    /// @brief 실제 유한 선 또는 원호까지의 최소 거리를 계산한다.
+    pub(super) fn distance(self, [x,y]: Point) -> f64
+    {
+        let distance = |[px,py]: Point| (x-px).hypot(y-py);
+        match self
+        {
+            Self::Line {start:[ax,ay],end:[bx,by]} =>
+            {
+                let (dx,dy) = (bx-ax,by-ay);
+                let squared = dx*dx+dy*dy;
+                let t = if squared == 0.0 {0.0} else {(((x-ax)*dx+(y-ay)*dy)/squared).clamp(0.0,1.0)};
+                distance([ax+t*dx,ay+t*dy])
+            }
+            Self::Arc {center:[cx,cy],radius,start,sweep} =>
+            {
+                let angle = (y-cy).atan2(x-cx).to_degrees();
+                let delta = ((angle-start)*sweep.signum()).rem_euclid(360.0);
+                if delta <= sweep.abs()
+                {
+                    (distance([cx,cy])-radius).abs()
+                }
+                else
+                {
+                    distance(polar([cx,cy],radius,start)).min(distance(polar([cx,cy],radius,start+sweep)))
+                }
+            }
+        }
+    }
+
     /// @brief 수평 반직선과 경계의 교점을 끝점이 중복되지 않게 기록한다.
     pub(super) fn horizontal_crossings(self, y: f64) -> impl Iterator<Item=f64>
     {

@@ -12,15 +12,22 @@ struct Layer<'a>
     thickness: f64,
 }
 
+impl Layer<'_>
+{
+    fn height(&self) -> [f64;2]
+    {
+        [self.bottom,self.bottom+self.thickness]
+    }
+}
+
 /// @brief 단면의 도체 경계와 실제 층 두께를 같은 축척의 용지에 기록한다.
-pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [f64;4], board: &[Vec<Edge>],
-    geometry: &[Value], shapes: &[Value], mechanical: &mechanical::Mechanical<'_>) -> Result<Vec<Value>>
+pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [f64;4], outline: &[Edge],
+    geometry: &[Value], shapes: &[Value], mechanical: &mechanical::Mechanical<'_>, vias: &[via::Via<'_>]) -> Result<Vec<Value>>
 {
     let setup = &document["extensions"]["rfad.physical_setup"];
     if setup["surfaces"].as_array().is_some_and(|rows| !rows.is_empty())
-        || geometry.iter().any(|row| row["kind"] == "via" && row["include_in_export"] == true)
     {
-        return Err(Error::Unsupported("표면층과 관통 비아가 있는 적층 단면에는 별도의 절삭 투영이 필요합니다."));
+        return Err(Error::Unsupported("표면층이 있는 적층 단면에는 별도의 절삭 투영이 필요합니다."));
     }
     let stack = rows(&document["stackup"])?.iter().map(|source| {
         let length = |field| crate::inspection::length_mm(document,&source[field])?
@@ -39,13 +46,14 @@ pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [
     let top = stack.iter().map(|layer| layer.bottom+layer.thickness).reduce(f64::max).expect("고정 층이 필요합니다.");
     let cut = [left,bottom,right,top];
     let transform = SheetTransform::fit(paper,cut,false)?;
-    let board_intervals = intervals(board.iter().map(Vec::as_slice),y)?;
     let mut primitives = Vec::new();
     let mut dimensions = Vec::new();
     for layer in stack.iter().filter(|layer| layer.source["role"] == "dielectric")
     {
         let identity = &layer.source["id"];
-        primitives.extend(board_intervals.iter().map(|span| rectangle(*span,layer,identity,identity,&Value::Null,
+        let board = mechanical.apply(via::drill(vec![outline.to_vec()],vias,layer.source)?,false)?;
+        let board_intervals = intervals(board.iter().map(Vec::as_slice),y)?;
+        primitives.extend(board_intervals.into_iter().map(|span| rectangle(span,layer.height(),identity,identity,&Value::Null,
             [214,233,218],"",&transform)));
     }
     let frame = &document["frames"]["board"]["id"];
@@ -59,19 +67,33 @@ pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [
             .ok_or(Error::Geometry("선택한 도체가 봉인된 기판 층에 연결되지 않았습니다."))?;
         let shape = shapes.iter().find(|row| row["id"] == source["id"])
             .ok_or(Error::Geometry("적층 단면의 도체 치수 또는 경계가 미정입니다."))?;
-        let loops = mechanical.apply(edges::shape(shape)?,false)?;
-        let spans = intervals(loops.iter().map(Vec::as_slice),y)?;
+        let (spans,height,layer_id) = if source["kind"] == "via"
+        {
+            let barrel = vias.iter().find(|via| via.source["id"] == source["id"])
+                .ok_or(Error::Integrity("봉인 원본에서 투영한 비아를 찾을 수 없습니다."))?;
+            (intervals(barrel.loops(),y)?,barrel.height,&Value::Null)
+        }
+        else
+        {
+            let loops = mechanical.apply(via::drill(edges::shape(shape)?,vias,layer.source)?,false)?;
+            (intervals(loops.iter().map(Vec::as_slice),y)?,layer.height(),&source["layer_id"])
+        };
         if spans.is_empty()
         {
             continue;
         }
         let name = shape["label"].as_str().unwrap_or_default();
-        primitives.extend(spans.into_iter().map(|span| rectangle(span,layer,&source["id"],&source["layer_id"],
+        primitives.extend(spans.into_iter().map(|span| rectangle(span,height,&source["id"],layer_id,
             &source["net_id"],COPPER,name,&transform)));
         if options["dimensions"] == true
         {
             dimensions.extend(dimensions::rows(document,source,shape)?);
         }
+    }
+    for hole in mechanical.plated()
+    {
+        let spans = intervals(hole.loops,y)?;
+        primitives.extend(spans.into_iter().map(|span| rectangle(span,[bottom,top],hole.id,&Value::Null,hole.net,COPPER,hole.name,&transform)));
     }
     if options["dimensions"] == true
     {
@@ -83,10 +105,9 @@ pub(super) fn layout(paper: &Paper, document: &Value, options: &Value, bounds: [
     paper_pages(paper,cut,&label,&transform,options,Legend::Section(legend),primitives,dimensions)
 }
 
-fn rectangle([left,right]: Point, layer: &Layer<'_>, source: &Value, identity: &Value, net: &Value,
+fn rectangle([left,right]: Point, [lower,upper]: Point, source: &Value, identity: &Value, net: &Value,
     fill: [u8;3], name: &str, transform: &SheetTransform) -> Value
 {
-    let [lower,upper] = [layer.bottom,layer.bottom+layer.thickness];
     let vertices = [[left,lower],[right,lower],[right,upper],[left,upper]];
     let edges = std::array::from_fn::<_,4,_>(|index| Edge::Line {start:vertices[index],end:vertices[(index+1)%4]});
     path(&[&edges],source,identity,net,Some(fill),name,transform)
