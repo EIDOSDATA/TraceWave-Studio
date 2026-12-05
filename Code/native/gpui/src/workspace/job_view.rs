@@ -43,6 +43,7 @@ pub(super) struct JobView
     selected: Option<Uuid>,
     filter: Filter,
     offset: usize,
+    notice: Option<String>,
     pub(super) entry_focus: FocusHandle,
 }
 
@@ -50,7 +51,8 @@ impl JobView
 {
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self
     {
-        Self { selected: None, filter: Filter::All, offset: 0, entry_focus: cx.focus_handle().tab_index(24).tab_stop(true) }
+        Self { selected: None, filter: Filter::All, offset: 0, notice: None,
+            entry_focus: cx.focus_handle().tab_index(24).tab_stop(true) }
     }
 
     pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
@@ -74,11 +76,15 @@ impl JobView
                         view.filter = filter;
                         view.offset = 0;
                         view.selected = None;
+                        view.notice = None;
                         workspace.error = None;
                         cx.notify();
                     }
                 }))
         })));
+        view = view.when_some(self.notice.as_ref(), |panel, notice|
+            panel.child(div().id("job-cancel-notice").accessibility_id("job-cancel-notice")
+                .role(Role::Status).aria_label(notice.clone()).child(notice.clone())));
         if count == 0
         {
             return view.child(label("job-list-empty", "이 범위에 접수된 작업이 없습니다.".to_owned()));
@@ -95,6 +101,7 @@ impl JobView
                             if let Some(view) = workspace.jobs.as_mut()
                             {
                                 view.selected = Some(id);
+                                view.notice = None;
                                 workspace.error = None;
                                 cx.notify();
                             }
@@ -115,13 +122,19 @@ impl JobView
             .child(label("job-detail-kind", text(&row["title"]).to_owned()))
             .child(label("job-detail-state", format!("상태 {}", state(&row["state"]))))
             .child(label("job-detail-id", format!("작업 {}", text(&row["id"]))))
+            .when_some(row["run_id"].as_str().filter(|_| row["solver_run"].is_string()), |panel, id|
+                panel.child(label("job-detail-run-id", format!("해석 실행 {id}"))))
             .child(label("job-detail-time", format!("접수 {}", text(&row["accepted_utc"]))))
+            .when_some(row["phase"].as_str().filter(|phase| row["state"].as_str() != Some(*phase)), |panel, phase|
+                panel.child(label("job-detail-phase", format!("실행 단계 {phase}"))))
             .when_some(row["revision"].as_str(), |panel, revision|
                 panel.child(label("job-detail-revision", format!("입력 개정 {revision}"))));
         let Some(id) = identity(&row["id"]) else
         {
             return panel;
         };
+        panel = panel.when(row["can_cancel"] == true, |panel| panel.child(control("job-request-cancel", "작업 취소", 46)
+            .on_click(cx.listener(move |workspace, _, window, cx| workspace.cancel_job_from_list(id, window, cx)))));
         match project.desktop_job_detail(id)
         {
             Ok(detail) =>
@@ -174,6 +187,29 @@ impl Workspace
         cx.notify();
     }
 
+    fn cancel_job_from_list(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    {
+        match self.project.cancel_desktop_job(id)
+        {
+            Ok(detail) =>
+            {
+                if let Some(view) = self.jobs.as_mut()
+                {
+                    view.filter = Filter::All;
+                    let index = self.project.desktop_job_list().iter().position(|row| identity(&row["id"]) == Some(id)).unwrap_or(0);
+                    view.offset = index / PAGE_SIZE * PAGE_SIZE;
+                    view.selected = Some(id);
+                    view.notice = Some(format!("{} · 작업 {id}", state(&detail["state"])));
+                    view.entry_focus.focus(window, cx);
+                    self.scroll.set_offset(Default::default());
+                }
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
     fn open_job_result(&mut self, run: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         if self.results.as_ref().is_some_and(ResultView::has_edit_draft)
@@ -210,6 +246,7 @@ fn page_button(id: &'static str, title: &'static str, index: isize, offset: usiz
         {
             view.offset = offset;
             view.selected = None;
+            view.notice = None;
             view.entry_focus.focus(window, cx);
             cx.notify();
         }
