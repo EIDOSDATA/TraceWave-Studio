@@ -6,19 +6,19 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 const MAX_PAGE: usize = 25;
 const MAX_RESPONSE: usize = 128 * 1024;
 
-struct Page<'a>
+pub(super) struct Page<'a>
 {
-    items: &'a [Value],
+    pub(super) items: &'a [Value],
     identity: String,
     offset: usize,
     total: usize,
 }
 
 #[derive(Clone, Copy)]
-struct Published<'a>
+pub(super) struct Published<'a>
 {
-    job: &'a Job,
-    operation: &'a Value,
+    pub(super) job: &'a Job,
+    pub(super) operation: &'a Value,
     timestamp: i64,
     ordinal: usize,
 }
@@ -154,7 +154,7 @@ impl Project
         }
     }
 
-    fn published_results(&self) -> Result<Vec<Published<'_>>>
+    pub(super) fn published_results(&self) -> Result<Vec<Published<'_>>>
     {
         let mut rows = Vec::new();
         for job in self.state.jobs.values().filter(|job| job.state() == "completed" && matches!(job.operation,Operation::SolverRun {..}))
@@ -180,13 +180,18 @@ impl Project
 
 impl Published<'_>
 {
-    fn label(&self) -> String
+    pub(super) fn label(&self) -> String
+    {
+        self.label_with(&format!("해석 결과 {}",self.ordinal))
+    }
+
+    pub(super) fn label_with(&self, prefix: &str) -> String
     {
         let time = OffsetDateTime::from_unix_timestamp(self.timestamp).ok().and_then(|ts| ts.format(&Rfc3339).ok())
             .map_or_else(|| "기록 시각 표시 범위 초과".to_owned(), |value|
                 format!("완료 {} UTC",value.trim_end_matches('Z')));
         let description = self.operation["snapshot"]["description"].as_str().filter(|text| !text.is_empty()).unwrap_or("설명 미지정");
-        format!("해석 결과 {}, {time}, {description}",self.ordinal)
+        format!("{prefix}, {time}, {description}")
     }
 
     fn catalog_row(&self) -> Value
@@ -200,7 +205,7 @@ impl Published<'_>
 
 impl<'a> Page<'a>
 {
-    fn select(items: &'a [Value], input: &Value) -> Result<Self>
+    pub(super) fn select(items: &'a [Value], input: &Value) -> Result<Self>
     {
         let number = |key| input[key].as_u64().and_then(|value| usize::try_from(value).ok());
         let offset = number("offset").filter(|value| *value == 0 || *value < items.len())
@@ -227,7 +232,7 @@ impl<'a> Page<'a>
         Ok(Self {items:&items[offset..(offset+limit).min(items.len())],identity,offset,total:items.len()})
     }
 
-    fn finish(self, items: Vec<Value>, mut result: Value) -> Result<Value>
+    pub(super) fn finish(self, items: Vec<Value>, mut result: Value) -> Result<Value>
     {
         let next = self.offset + items.len();
         result["items"] = json!(items);

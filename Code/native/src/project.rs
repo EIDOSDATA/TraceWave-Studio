@@ -68,6 +68,7 @@ mod result_metrics;
 mod result_radiation;
 pub use result_radiation::{RadiationObservable, RadiationPattern, RadiationSample};
 mod result_catalog;
+pub(crate) mod project_activity;
 mod network_page;
 mod network_math;
 mod network_import;

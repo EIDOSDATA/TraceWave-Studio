@@ -63,6 +63,12 @@ impl Project
     }
 }
 
+/// @brief 봉인 원본의 탐색 이름을 편집 화면과 같은 순서로 반환한다.
+pub(super) fn editor_items(document: &Value) -> Result<Vec<Value>>
+{
+    Ok(View::new(document)?.items())
+}
+
 struct View<'a>
 {
     document: &'a Value,

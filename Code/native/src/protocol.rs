@@ -69,7 +69,7 @@ const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network
     "network.assessment", "network.assessment.points", "network.export", "network.compare"];
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux",
-    crate::project::solver_evidence::METHOD];
+    crate::project::solver_evidence::METHOD, crate::project::project_activity::METHOD];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity", "sweep.preview", "sweep.list", "sweep.get",
     "sweep.progress", "sweep.page", "sweep.recipe", "sweep.replay_preview", "sweep.result", "sweep.export", "sweep.rank",
@@ -1566,6 +1566,7 @@ impl Session
             crate::project::solver_conditions::READ => self.project().solver_conditions(data),
             crate::project::checkpoint_sources::METHOD => self.project().checkpoint_sources(data),
             crate::project::solver_evidence::METHOD => self.project().solver_evidence(data),
+            crate::project::project_activity::METHOD => self.project().project_activity(data),
             crate::project::solver_preview::METHOD => self.project().preview_solver(data,self.openems.as_deref()),
             "network.preview" if fields(data, &["expected_revision","operation","parameters"]) =>
                 self.project().preview_network_edit(data),
@@ -2235,6 +2236,8 @@ fn project_methods() -> Map<String, Value>
             methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":profile}));
         }
     }
+    methods.insert(crate::project::project_activity::METHOD.to_owned(),
+        json!({"status":"implemented","extension_profile":crate::project::project_activity::PROFILE}));
     for name in MEASUREMENT_READS.iter().chain(MEASUREMENT_MUTATIONS).copied()
     {
         methods[name]["api_id"] = json!("API-022");

@@ -36,22 +36,22 @@ pub(crate) struct StudyCreate<'a>
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Study
 {
-    id: Uuid,
-    name: String,
+    pub(super) id: Uuid,
+    pub(super) name: String,
     pub snapshot: Value,
     specification: Value,
     runtime_identity: Value,
     definition: Value,
     cases: Vec<StudyCase>,
-    created_at: i64,
+    pub(super) created_at: i64,
     #[serde(default)]
-    state: StudyStatus,
+    pub(super) state: StudyStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     current_job: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    assessment: Option<Value>,
+    pub(super) assessment: Option<Value>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

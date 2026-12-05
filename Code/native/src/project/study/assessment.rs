@@ -81,7 +81,7 @@ impl Project
     }
 
     /// @brief 게시된 판정의 해시와 당시 연구 정의 및 결과를 검사한다.
-    pub(super) fn read_study_assessment(&self, study: &Study) -> Result<Option<Value>>
+    pub(in crate::project) fn read_study_assessment(&self, study: &Study) -> Result<Option<Value>>
     {
         let Some(reference) = &study.assessment else
         {

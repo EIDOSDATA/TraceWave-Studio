@@ -17,8 +17,8 @@ const MAX_RECORD_BYTES: usize = 256 * 1024;
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Campaign
 {
-    id: Uuid,
-    name: String,
+    pub(super) id: Uuid,
+    pub(super) name: String,
     definition: Value,
     pub(super) snapshot: Value,
     created_at: i64,
@@ -26,7 +26,7 @@ pub(super) struct Campaign
     cancelled: bool,
     usage: Usage,
     jobs: BTreeMap<String, BTreeMap<execution::Phase, Uuid>>,
-    reports: Vec<Value>,
+    pub(super) reports: Vec<Value>,
 }
 
 pub(crate) struct RfValidationRequest<'a>
@@ -263,7 +263,7 @@ fn page(items: Vec<Value>, input: &Value) -> Result<Value>
 }
 
 /// @brief 참조의 해시와 크기를 확인한 정규 JSON만 조회한다.
-fn verified_json(project: &Project, reference: &Value) -> Result<Value>
+pub(super) fn verified_json(project: &Project, reference: &Value) -> Result<Value>
 {
     let bytes = project.read_artifact_reference(reference, MAX_RECORD_BYTES as u64)?;
     let value = serde_json::from_slice(&bytes)?;
