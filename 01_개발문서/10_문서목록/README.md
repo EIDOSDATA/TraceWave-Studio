@@ -17,12 +17,12 @@ R1 제품 복원은 [제품 재현](../03_제품_재현_안내.md), SDL 비교 �
 
 ## 갱신과 검사
 
-현재 문서 링크, 승인 기준선과 시안 검사는 `Code`에서 PowerShell 7로 실행한다. 구현 감사와 문서 목록을 갱신하는 기존 명령은 CPython 3.12와 Git을 사용한다. 감사 입력을 바꿨으면 먼저 `py -3.12 -X utf8 tools/build_implementation_audit.py`로 생성한 변경을 확인한다. 목록 기준일은 검수 당일의 한국 날짜를 쓴다. 체크 결과는 콘솔에서 확인하며 날짜별로 보관한 검증 기록은 보존한다.
+현재 문서 목록 생성, 링크, 승인 기준선과 시안 검사는 `Code`에서 PowerShell 7로 실행한다. Git이 추적한 참고 자료와 실행 기록, 현행 개발 문서와 편집기 안내를 읽는다. `-OutputDirectory`를 지정하면 검증 사본을 별도 폴더에 쓴다. 목록 기준일은 검수 당일의 한국 날짜를 쓴다. 구현 감사의 기존 명령은 CPython 3.12를 사용한다. 날짜별로 보관한 검증 기록은 보존한다.
 
 ```powershell
 $catalogDate = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Korea Standard Time').ToString('yyyy-MM-dd')
 py -3.12 -X utf8 tools/build_implementation_audit.py --check
-py -3.12 -X utf8 tools/documentation/catalog_documents.py --date $catalogDate
+pwsh -NoProfile -File native/catalog-documents.ps1 -Date $catalogDate
 pwsh -NoProfile -File native/check-documents.ps1
 pwsh -NoProfile -File native/check-approved-screens.ps1
 ```
