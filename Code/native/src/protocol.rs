@@ -602,6 +602,7 @@ impl Session
             "pcb_import_profile":crate::project::pcb_import_capabilities(),
             "pcb_features_profile":crate::project::pcb_features::capabilities(),
             "precision_profile":crate::project::precision::capabilities(),
+            "canvas_profile":crate::project::canvas_edit::capabilities(),
             "template_profile":crate::project::template::capabilities(),
             "edit_view_transport":{"profile":crate::project::EDIT_VIEW_TRANSPORT,"max_dto_bytes":crate::project::EDIT_VIEW_BYTES},
             "edit_view_pages":{"profile":crate::project::CANVAS_PAGE_PROFILE,"max_dto_bytes":crate::project::EDIT_VIEW_BYTES,
@@ -763,7 +764,9 @@ impl Session
                             dy_mm: length(&values["dy_mm"])?,
                         }
                     }
-                    _ => return Err(Error::Unsupported("지원하지 않는 2D 편집 작업입니다.")),
+                    Some(operation) if crate::project::canvas_edit::OPERATIONS.contains(&operation) =>
+                        PublicEdit::Canvas {operation:operation.to_owned(),values:values.clone()},
+                    _ => return Err(Error::Unsupported("지원하지 않는 2D 편집 작업입니다.").at_field("operation")),
                 }
             }
             _ =>
@@ -830,7 +833,7 @@ impl Session
                 response["schema_migration"] = migration;
             }
         }
-        if (method == crate::project::solver_conditions::SAVE || method == "canvas.apply" && data["operation"] == "create_route")
+        if (method == crate::project::solver_conditions::SAVE || method == "canvas.apply" && data["operation"] != "translate")
             && let Some(migration) = self.project().committed_design_migration(epoch,key)?
         {
             response["schema_migration"] = migration;
@@ -2392,6 +2395,7 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
                 "pcb_import_profile":crate::project::pcb_import_capabilities(),
                 "pcb_features_profile":crate::project::pcb_features::capabilities(),
                 "precision_profile":crate::project::precision::capabilities(),
+                "canvas_profile":crate::project::canvas_edit::capabilities(),
                 "template_profile":crate::project::template::capabilities(),
                 "edit_view_transport":{"profile":crate::project::EDIT_VIEW_TRANSPORT,"max_dto_bytes":crate::project::EDIT_VIEW_BYTES},
                 "edit_view_pages":{"profile":crate::project::CANVAS_PAGE_PROFILE,"max_dto_bytes":crate::project::EDIT_VIEW_BYTES,

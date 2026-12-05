@@ -20,6 +20,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 mod cad_jobs;
+pub(crate) mod canvas_edit;
 mod canvas_scene;
 mod canvas_public;
 mod constraints;
@@ -263,6 +264,7 @@ pub(crate) enum PublicEdit
 {
     Move { geometry_id: Uuid, dx_mm: f64, dy_mm: f64 },
     Route {values: Value},
+    Canvas {operation:String,values:Value},
     History(Direction),
     PcbSelection { input: Value, preview_hash: String, catalog: crate::Catalog },
     PhysicalSetup { input: Value, cad: crate::physical_setup::StepAdmission },
@@ -653,6 +655,12 @@ impl Project
             return Ok(receipt);
         }
         let mut document = self.read_revision(self.head())?;
+        if let Some(proposal) = canvas_edit::linked_translation(&document,request)?
+        {
+            let edit = PendingEdit {request_key:request.request_key,request_hash,command_id:request.command_id,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires};
+            return self.store_canvas(edit,request.expected_revision,&document,proposal);
+        }
         if let Some(geometry) = precision::linked_move(&document,request)?
         {
             let edit = PendingEdit {request_key:request.request_key,request_hash,command_id:request.command_id,revision_id:Uuid::new_v4(),
@@ -660,6 +668,7 @@ impl Project
             return self.commit_design(edit,request.expected_revision,DesignKind::Set(design_edit::Entity::Geometry),&json!({"geometry":geometry}),None);
         }
         translate(&mut document, request)?;
+        constraints::validate(&document)?;
         let revision_id = Uuid::new_v4();
         let mut history = self.edit_history().clone();
         history.record(Edit {
@@ -959,6 +968,10 @@ impl Project
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
             },request.expected,&values)?,
+            PublicEdit::Canvas {operation,values} => self.commit_canvas(PendingEdit {
+                request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+            },request.expected,&operation,&values)?,
             PublicEdit::History(direction) =>
             {
                 let command = HistoryRequest { request_key: key, command_id: request.command, expected_revision: request.expected };

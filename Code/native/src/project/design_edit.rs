@@ -245,6 +245,19 @@ fn design_edit(before: &Value, kind: DesignKind, payload: &Value, target_revisio
     Ok(DesignEdit { document, changed_ids, inverse })
 }
 
+/// @brief 새 도체와 구속을 함께 적용하기 전에 도체 원문과 역명령을 만든다.
+pub(super) fn change_drawing_geometry(document: &Value, command: &Value) -> Result<(Value,Value,Vec<Uuid>)>
+{
+    let kind = match command["type"].as_str()
+    {
+        Some("geometry.set") => DesignKind::Set(Entity::Geometry),
+        Some("geometry.remove") => DesignKind::Remove(Entity::Geometry),
+        _ => return Err(Error::Schema("지원하지 않는 그리기 이력입니다.")),
+    };
+    let result = design_edit(document,kind,&command["payload"],None)?;
+    Ok((result.document,result.inverse,result.changed_ids))
+}
+
 /// @brief 보존한 정방향·역방향 설계 편집이 실제 개정과 일치하는지 재검증할 사본을 만든다.
 pub(crate) fn apply_design_archive(before: &Value, operation: &Value, expected: &Value) -> Result<Value>
 {
@@ -261,6 +274,10 @@ pub(crate) fn apply_design_archive(before: &Value, operation: &Value, expected: 
         return super::smart::replay(before,&operation["payload"]);
     }
     let (edit, refill) = copper::split(operation);
+    if edit["type"] == super::canvas_edit::DRAW
+    {
+        return super::canvas_edit::drawing_replay(before,&edit["payload"],refill);
+    }
     if edit["type"] == super::route::PATCH
     {
         return super::route::replay(before,&edit["payload"],refill);
@@ -313,6 +330,10 @@ pub(crate) fn archived_geometry_ids(operation: &Value, before: impl FnOnce() -> 
         return super::smart::archive_ids(&operation["payload"]).map(Some);
     }
     let (edit, _) = copper::split(operation);
+    if edit["type"] == super::canvas_edit::DRAW
+    {
+        return super::canvas_edit::drawing_ids(&edit["payload"]).map(Some);
+    }
     if edit["type"] == super::route::PATCH
     {
         return super::route::patch_ids(&edit["payload"]).map(Some);

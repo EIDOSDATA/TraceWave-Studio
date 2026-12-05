@@ -109,8 +109,7 @@ pub(super) fn edit_page(mut view: Value, offset: usize, row_keys: &[&str], repea
     }
 }
 
-/// @brief 입력한 스케치 관계의 연결 성분과 실제 직접 이동 차단 사유를 표시한다.
-fn mark_translation_groups(document: &Value, scene: &mut Value)
+fn translation_adjacency(document: &Value) -> BTreeMap<&str,BTreeSet<&str>>
 {
     let mut adjacent: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for group in items(&document["extensions"]["rfad.sketch-constraints"]["groups"])
@@ -132,11 +131,33 @@ fn mark_translation_groups(document: &Value, scene: &mut Value)
             }
         }
     }
-    if adjacent.is_empty()
+    adjacent
+}
+
+fn component<'a>(adjacent: &BTreeMap<&'a str,BTreeSet<&'a str>>, seed: &'a str) -> BTreeSet<&'a str>
+{
+    let mut pending = vec![seed];
+    let mut members = BTreeSet::new();
+    while let Some(current) = pending.pop()
     {
-        return;
+        if members.insert(current) && let Some(links) = adjacent.get(current)
+        {
+            pending.extend(links.iter().copied());
+        }
     }
-    let geometry: BTreeMap<_, _> = items(&document["geometry"]).filter_map(|row| Some((row["id"].as_str()?, row))).collect();
+    members
+}
+
+/// @brief 같은 보존 관계에 연결된 도체를 실제 편집에도 사용한다.
+pub(super) fn translation_members<'a>(document: &'a Value, selected: &'a str) -> BTreeSet<&'a str>
+{
+    component(&translation_adjacency(document),selected)
+}
+
+/// @brief 입력한 스케치 관계의 연결 성분과 실제 직접 이동 차단 사유를 표시한다.
+fn mark_translation_groups(document: &Value, scene: &mut Value)
+{
+    let adjacent = translation_adjacency(document);
     let mut component_by_id = BTreeMap::new();
     for &id in adjacent.keys()
     {
@@ -144,17 +165,9 @@ fn mark_translation_groups(document: &Value, scene: &mut Value)
         {
             continue;
         }
-        let mut pending = vec![id];
-        let mut members = BTreeSet::new();
-        while let Some(current) = pending.pop()
-        {
-            if members.insert(current)
-            {
-                pending.extend(adjacent[current].iter().copied());
-            }
-        }
+        let members = component(&adjacent,id);
         let leader = *members.first().expect("연동 도체의 첫 식별자가 필요합니다.");
-        let blocker = translation_block(document, &geometry, &members);
+        let blocker = translation_block(document,&members,true);
         component_by_id.extend(members.into_iter().map(|member| (member, (leader, blocker))));
     }
     for shape in scene["shapes"].as_array_mut().expect("2D 도형 목록이 필요합니다.")
@@ -172,10 +185,11 @@ fn mark_translation_groups(document: &Value, scene: &mut Value)
 }
 
 /// @brief 이동 원본의 리터럴과 급전·비아·그룹 밖 접속을 함께 검사한다.
-fn translation_block(document: &Value, geometry: &BTreeMap<&str, &Value>, members: &BTreeSet<&str>) -> Option<&'static str>
+pub(super) fn translation_block(document: &Value, members: &BTreeSet<&str>, require_movable: bool) -> Option<&'static str>
 {
     let includes = |value: &Value| value.as_str().is_some_and(|id| members.contains(id));
-    if members.iter().any(|id| geometry.get(id).is_none_or(|item| !literal_coordinates(item)))
+    let geometry: BTreeMap<_,_> = items(&document["geometry"]).filter_map(|row| Some((row["id"].as_str()?,row))).collect();
+    if require_movable && members.iter().any(|id| geometry.get(id).is_none_or(|item| !literal_coordinates(item)))
     {
         return Some("연결된 도체에 매개변수에 연결되었거나 미정인 좌표가 있습니다.");
     }

@@ -101,7 +101,7 @@ impl Transform
     }
 }
 
-pub(super) fn visit_points_mut(row: &mut Value, mut visit: impl FnMut(&mut Value) -> Result<()>) -> Result<()>
+pub(in crate::project) fn visit_points_mut(row: &mut Value, mut visit: impl FnMut(&mut Value) -> Result<()>) -> Result<()>
 {
     match row["kind"].as_str()
     {
@@ -185,7 +185,7 @@ pub(super) fn update(document: &Value, old: &mut Value, next: f64, unit: &str, f
     Ok(())
 }
 
-pub(super) fn update_si(old: &mut Value, next: f64)
+pub(in crate::project) fn update_si(old: &mut Value, next: f64)
 {
     if old["value_si"].as_f64() != Some(next)
     {
