@@ -1,6 +1,7 @@
 //! @brief 기술 도면의 원본·옵션·종이와 보존된 SVG·STEP 기록을 공용 프로젝트에서 조회한다.
 
 mod paper;
+mod work;
 
 use crate::note::Note;
 use crate::workspace::{Workspace, control, label, section_title};
@@ -39,7 +40,7 @@ pub(crate) struct OutputView
     details_open: bool,
     error: Option<String>,
     snapshot_key: Option<(Uuid,Uuid)>,
-    cad: bool,
+    work: work::OutputWork,
 }
 
 impl OutputView
@@ -47,15 +48,18 @@ impl OutputView
     /// @brief 현재 원본과 출력 이력을 처음 조회한다.
     pub(crate) fn open(project: &Project, cx: &mut Context<Workspace>) -> Self
     {
-        let cad = std::env::var_os("TRACEWAVE_CAD_WORKER").is_some_and(|path| std::path::Path::new(&path).is_file());
         let scale = cx.new(|cx| Note::new("output-scale","도면 축척",cx).with_value("1".to_owned()).with_tab_index(116));
         cx.observe(&scale, |_,_,cx| cx.notify()).detach();
         let mut view = Self {context:Value::Null,history:Value::Null,snapshot:None,mode:Mode::Drawing,
             options:Value::Null,format:"svg",scale,reviewed_scale:None,preview:Value::Null,page:0,
             previous_page:cx.focus_handle().tab_index(183).tab_stop(true),next_page:cx.focus_handle().tab_index(184).tab_stop(true),
-            detail:Value::Null,details_open:false,error:None,snapshot_key:None,cad};
+            detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new()};
         view.refresh(project);
         view.options = view.context["default_options"].clone();
+        if view.work.format() == Some("step") && let Err(error) = view.select_mode(project,Mode::Step)
+        {
+            view.error = Some(error.to_string());
+        }
         view
     }
 
@@ -71,6 +75,10 @@ impl OutputView
         {
             self.error = Some(error.to_string());
         }
+        if let Err(error) = self.work.refresh(project)
+        {
+            self.error = Some(error.to_string());
+        }
     }
 
     fn read_context(&mut self, project: &Project, start: usize) -> Result<()>
@@ -80,7 +88,7 @@ impl OutputView
         {
             input["snapshot"] = json!({"snapshot_id":source["snapshot_id"],"content_hash":source["content_hash"]});
         }
-        self.context = project.export_context(&input,self.cad)?;
+        self.context = project.export_context(&input,self.work.has_worker())?;
         Ok(())
     }
 
@@ -186,7 +194,7 @@ impl OutputView
                 self.reviewed_scale = Some(scale.to_owned());
                 preview
             }
-            Mode::Step => project.preview_output_step(source,self.cad)?,
+            Mode::Step => project.preview_output_step(source,self.work.has_worker())?,
         };
         Ok(())
     }
@@ -205,6 +213,7 @@ impl OutputView
                     .on_click(action(cx,|view,project,_| view.select_mode(project,Mode::Drawing))))
                 .child(tab("output-step","STEP",25,self.mode == Mode::Step)
                     .on_click(action(cx,|view,project,_| view.select_mode(project,Mode::Step)))))
+            .when_some(self.work_status(cx),|view,status| view.child(status))
             .when_some(self.error.clone(), |view,error| view.child(alert("output-error",error)))
             .child(div().w_full().flex().gap_3().items_start()
                 .child(panel().w(px(213.)).flex_shrink_0().child(self.sources(project,cx)).child(self.records(cx)))
@@ -326,7 +335,7 @@ impl OutputView
         }
         else
         {
-            let status = if self.cad {"OCCT 작업자 연결"} else {"OCCT 작업자 미연결 · 보존 기록 조회 가능"};
+            let status = if self.work.has_worker() {"OCCT 작업자 연결"} else {"OCCT 작업자 미연결 · 보존 기록 조회 가능"};
             view = view.child(label("output-cad-runtime",status.to_owned()));
         }
         view
@@ -340,7 +349,8 @@ impl OutputView
         }
         let mut view = panel().child(div().flex().items_center().flex_wrap().gap_2().child(section_title("출력 검토"))
             .when(self.snapshot.is_some(),|line| line.child(control("output-review","출력 내용 검토",180)
-                .on_click(action(cx,|view,project,cx| view.review(project,cx))))));
+                .on_click(action(cx,|view,project,cx| view.review(project,cx)))))
+            .when_some(self.publish_button(cx),|line,button| line.child(button)));
         if !self.has_review(cx)
         {
             let message = if self.snapshot.is_some() {"출력 내용 검토를 실행하십시오."} else {"출력에 사용할 봉인 원본을 선택하십시오."};
@@ -393,7 +403,8 @@ impl OutputView
         let mut view = panel().child(section_title("보존 출력 상세"))
             .child(label("output-detail-state",format!("{title} · {}",state(&item["state"]))))
             .child(control("output-close-record","검토 화면으로",181)
-                .on_click(action(cx,|view,_,_| {view.detail = Value::Null; Ok(())})));
+                .on_click(action(cx,|view,_,_| {view.detail = Value::Null; Ok(())})))
+            .when_some(self.verify_button(cx),|view,button| view.child(button));
         if item["state"] == "completed"
         {
             let scope = if item["format"] == "step" || result.get("step_schema").is_some()

@@ -23,6 +23,7 @@ mod cad_jobs;
 mod canvas_scene;
 mod drawing;
 mod export_registry;
+mod output_work;
 mod solver_jobs;
 mod solver_view;
 mod result_pages;
@@ -51,6 +52,7 @@ mod design_sweep;
 mod selection_recovery;
 pub use network_page::{ComparisonPoint, ComplexComparison};
 pub use network_import::{NetworkFileFormat, SelectedCsvColumns, SelectedNetworkFile, SelectedTouchstone};
+pub use output_work::DesktopOutputRequest;
 pub use result_pages::{ComparisonQuery, FieldQuery, PinnedResultQuery, PreparedResultExport, TargetAssessmentQuery};
 pub(crate) use network_import::{IMPORT_PROFILE as NETWORK_IMPORT_PROFILE, MAX_IMPORT_BYTES as MAX_NETWORK_IMPORT_BYTES, NETWORK_LIBRARY};
 pub(crate) use study::{StudyControl, StudyCreate};
@@ -212,6 +214,8 @@ struct State
     latest_geometry_job: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     latest_solver_job: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    desktop_output: Option<output_work::DesktopOutput>,
 }
 
 /// @brief 폴더의 잠금을 보유하는 동안 프로젝트를 편집할 수 있다.
@@ -322,6 +326,7 @@ impl Project
             latest_cad_job: None,
             latest_geometry_job: None,
             latest_solver_job: None,
+            desktop_output: None,
         };
         write_revision(&root, revision_id, &raw)?;
         write_state(&root, &state)?;
@@ -939,6 +944,11 @@ impl Project
     /// @brief 저장·열기·스냅샷 작업의 접수 영수증과 대기열을 같은 상태로 게시한다.
     pub(crate) fn admit_job(&mut self, request: JobRequest, now: i64) -> Result<Value>
     {
+        self.admit_job_with_output(request,now,None)
+    }
+
+    fn admit_job_with_output(&mut self, request: JobRequest, now: i64, desktop: Option<output_work::DesktopOutput>) -> Result<Value>
+    {
         let key = external_key(request.epoch, &request.key)?;
         if let Some(ack) = self.replay_job(request.epoch, &request.key, &request.digest, now)?
         {
@@ -965,6 +975,10 @@ impl Project
         let job = Job::accept(request.digest, request.expected, request.operation, now);
         let ack = job.ack();
         let mut state = self.state.clone();
+        if let Some(desktop) = desktop
+        {
+            state.desktop_output = Some(desktop);
+        }
         state.jobs.insert(key, job);
         self.publish_state(state)?;
         Ok(ack)
@@ -1355,6 +1369,7 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
         study_receipts:BTreeMap::new(),
         measurement_attachments:BTreeMap::new(), measurement_receipts:BTreeMap::new(), selection_receipts:BTreeMap::new(),
         latest_cad_job:None, latest_geometry_job:None, latest_solver_job:None,
+        desktop_output:None,
     })
 }
 

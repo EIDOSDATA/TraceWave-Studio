@@ -1,7 +1,7 @@
 //! @brief 네이티브 프로젝트의 CLI 조회와 공개 stdio 진입점이다.
 
 use std::{env, fs::File, io::{self, Read}, path::Path};
-use tracewave_core::{Catalog, Project, Session, Transport, build_project_archive, preview_project_archive,
+use tracewave_core::{Catalog, Project, Session, Transport, build_project_archive, native_cad_worker, native_openems, preview_project_archive,
     restore_project_archive, review_archive_for_restore, review_project_archive};
 
 fn main() -> Result<(), Box<dyn std::error::Error>>
@@ -168,30 +168,13 @@ fn configure_engines(mut session: Session) -> Session
     {
         session = session.with_catalog(Path::new(&path));
     }
-    if let Some(path) = engine_path("TRACEWAVE_CAD_WORKER", "cad", "tracewave-cad-worker")
+    if let Some(path) = native_cad_worker()
     {
         session = session.with_cad_worker(&path);
     }
-    if let Some(path) = engine_path("TRACEWAVE_OPENEMS", "openems", "openEMS")
+    if let Some(path) = native_openems()
     {
         session = session.with_openems(&path);
     }
     session
-}
-
-fn engine_path(variable: &str, directory: &str, stem: &str) -> Option<std::path::PathBuf>
-{
-    if let Some(path) = env::var_os(variable)
-    {
-        return Some(path.into());
-    }
-    let executable = env::current_exe().ok()?;
-    let name = format!("{stem}{}", env::consts::EXE_SUFFIX);
-    let sibling = executable.with_file_name(&name);
-    if sibling.is_file()
-    {
-        return Some(sibling);
-    }
-    let installed = executable.parent()?.parent()?.join(directory).join(name);
-    installed.is_file().then_some(installed)
 }

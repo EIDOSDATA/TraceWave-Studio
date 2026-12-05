@@ -13,6 +13,7 @@ mod pcb_selection;
 mod physical_setup;
 mod project;
 mod protocol;
+mod runtime;
 mod solver;
 mod translate;
 mod workspace;
@@ -23,10 +24,11 @@ pub use catalog::Catalog;
 pub use history::{HistoryRequest, HistoryStatus};
 pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};
 pub use mesh::{CadBody, CadMesh};
-pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, FieldQuery, PinnedResultQuery, PreparedResultExport, TargetAssessmentQuery,
+pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopOutputRequest, FieldQuery, PinnedResultQuery, PreparedResultExport, TargetAssessmentQuery,
     NetworkFileFormat, Project, RadiationObservable, RadiationPattern, RadiationSample, Revision, SelectedCsvColumns, SelectedMeasurementAttachment,
     SelectedNetworkFile, SelectedTouchstone};
 pub use protocol::{Session, Transport};
+pub use runtime::{native_cad_worker, native_openems};
 pub use translate::{MoveReceipt, MoveRequest};
 
 /// @brief 네이티브 코어에서 발생한 오류와 공개 계약에 대응하는 분류다.

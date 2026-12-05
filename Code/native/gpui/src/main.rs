@@ -229,7 +229,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
             let note = cx.new(|cx| Note::new("main-note", "작업 메모", cx));
             note.read(cx).focus.clone().focus(window, cx);
             let detached_note = cx.new(|cx| Note::new("detached-note", "분리 창 메모", cx));
-            let workspace = workspace.map(|workspace| cx.new(|_| workspace));
+            let workspace = workspace.map(|mut workspace| cx.new(|cx| {
+                workspace.resume_output(cx);
+                workspace
+            }));
             cx.new(|cx| Studio {
                 workspace,
                 note,

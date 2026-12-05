@@ -2,7 +2,6 @@
 
 use crate::archive::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ARCHIVE_RECEIVE_MAX,
     ARCHIVE_RECEIVE_METHODS, ARCHIVE_RECEIVE_PROFILE, ArchiveBuildRequest, ReceiveRequest, valid_digest};
-use crate::cadrun::cad_worker_digest;
 use crate::history::Direction;
 use crate::jobs::{CadPurpose, JobRequest, Operation};
 use crate::mesh::CAD_PROFILE;
@@ -781,15 +780,7 @@ impl Session
             {
                 return Ok(ack);
             }
-            let operation = if build
-            {
-                self.project().admit_drawing_build(data)?;
-                Operation::DrawingBuild {input:data.clone()}
-            }
-            else
-            {
-                Operation::CadPreview {preview:self.project().drawing_preview(data)?}
-            };
+            let operation = self.project().drawing_operation(data,build)?;
             return self.project_mut().admit_job(JobRequest {
                 epoch,key:key.to_owned(),digest,expected:None,operation,
             },now);
@@ -828,9 +819,7 @@ impl Session
         }
         else
         {
-            let worker_sha256 = cad_worker_digest(self.available_cad_worker()?)?;
-            let snapshot = self.project().cad_snapshot(id, content_hash,purpose)?;
-            Operation::Cad {snapshot,worker_sha256,purpose}
+            self.project().cad_output_operation(id,content_hash,purpose,self.available_cad_worker()?)?
         };
         self.project_mut().admit_job(JobRequest {
             epoch, key:key.to_owned(), digest, expected:None, operation,
@@ -856,19 +845,10 @@ impl Session
         {
             return Ok(ack);
         }
-        if self.project().is_drawing_output(original_job_id)
-        {
-            self.project().check_drawing_reception(original_job_id,manifest_sha256)?;
-            return self.project_mut().admit_job(JobRequest {
-                epoch,key:key.to_owned(),digest,expected:None,
-                operation:Operation::DrawingVerify {original_job_id,manifest_sha256:manifest_sha256.to_owned()},
-            },now);
-        }
-        let worker_sha256 = cad_worker_digest(self.available_cad_worker()?)?;
-        self.project().step_source(original_job_id,manifest_sha256)?;
+        let worker = if self.project().is_drawing_output(original_job_id) {None} else {Some(self.available_cad_worker()?)};
+        let operation = self.project().output_verification_operation(original_job_id,manifest_sha256,worker)?;
         self.project_mut().admit_job(JobRequest {
-            epoch,key:key.to_owned(),digest,expected:None,
-            operation:Operation::CadVerify {original_job_id,manifest_sha256:manifest_sha256.to_owned(),worker_sha256},
+            epoch,key:key.to_owned(),digest,expected:None,operation,
         },now)
     }
 

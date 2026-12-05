@@ -456,6 +456,7 @@ impl Render for Workspace
                     }
                     this.pane = Pane::Output;
                     this.scroll.set_offset(Default::default());
+                    OutputView::watch(this,cx);
                     cx.notify();
                 })))
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
@@ -508,6 +509,10 @@ impl Workspace
     /// @brief 명시적으로 요청한 채택 사본을 연 뒤에만 원본의 작업 보기를 교체한다.
     pub(crate) fn open_adopted_sweep_copy(&mut self, cx: &mut Context<Self>) -> Result<()>
     {
+        if self.project.has_active_desktop_output()?
+        {
+            return Err(tracewave_core::Error::Conflict("현재 출력 작업이 종료된 뒤 다른 프로젝트를 열 수 있습니다."));
+        }
         let (path,expected) = self.project.sweep_selection_copy_location()?;
         let next = Self::open(&path,None)?;
         if next.project.id() != expected
@@ -528,7 +533,11 @@ impl Workspace
 
     fn return_to_original(&mut self, cx: &mut Context<Self>)
     {
-        if self.results.as_ref().is_some_and(ResultView::has_edit_draft)
+        if self.project.has_active_desktop_output().unwrap_or(true)
+        {
+            self.error = Some("현재 출력 작업이 종료된 뒤 원래 프로젝트로 돌아갈 수 있습니다.".to_owned());
+        }
+        else if self.results.as_ref().is_some_and(ResultView::has_edit_draft)
         {
             self.error = Some("열린 편집 초안을 먼저 적용하거나 닫으십시오.".to_owned());
         }
@@ -552,11 +561,24 @@ impl Workspace
     }
 
     /// @brief 출력 보기가 자체 기록자 없이 현재 본창의 프로젝트를 사용하게 한다.
-    pub(crate) fn edit_output(&mut self, update: impl FnOnce(&mut OutputView, &mut Project))
+    pub(crate) fn edit_output<T>(&mut self, update: impl FnOnce(&mut OutputView, &mut Project) -> T) -> Option<T>
     {
-        if let Some(output) = &mut self.output
+        self.output.as_mut().map(|output| update(output,&mut self.project))
+    }
+
+    /// @brief 종료 전에 접수한 출력이 있으면 같은 프로젝트로 연결하고 작업 상태를 복구한다.
+    pub(crate) fn resume_output(&mut self, cx: &mut Context<Self>)
+    {
+        match self.project.desktop_output()
         {
-            update(output,&mut self.project);
+            Ok(Some(_)) =>
+            {
+                self.output = Some(OutputView::open(&self.project,cx));
+                self.pane = Pane::Output;
+                OutputView::watch(self,cx);
+            }
+            Ok(None) => (),
+            Err(error) => self.error = Some(error.to_string()),
         }
     }
 }
