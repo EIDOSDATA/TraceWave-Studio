@@ -59,7 +59,7 @@ pub(crate) use network_import::{IMPORT_PROFILE as NETWORK_IMPORT_PROFILE, MAX_IM
 pub(crate) use study::{StudyControl, StudyCreate};
 pub(crate) use design_sweep::{DESIGN_SWEEP_PROFILE, MAX_PROCESS_CSV_BYTES};
 pub(crate) use drawing::{DRAWING_BUILD_FORMATS, DRAWING_PROFILE};
-pub(crate) use drawing::pcb_board::BOARD_PROFILE;
+pub(crate) use drawing::pcb_board::{BOARD_FORMAT, BOARD_PROFILE};
 pub(crate) use drawing::annotations::{ANNOTATION_COMMAND, ANNOTATION_EXTENSION, archive_commands as drawing_annotation_archive_commands};
 pub(crate) use handoff_evidence::{EVIDENCE_METHOD, EVIDENCE_PROFILE, HANDOFF_PROFILE, PACKAGE_BUILD, PACKAGE_LIST, PACKAGE_PREVIEW,
     PACKAGE_READ, PACKAGE_RECEIPT};
@@ -1141,7 +1141,8 @@ impl Project
             let pending = state.jobs.get_mut(&key).expect("접수한 작업이 필요합니다.");
             let repeatable = matches!(operation.operation,
                 Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } | Operation::CadPreview { .. }
-                    | Operation::DrawingBuild { .. } | Operation::DrawingVerify { .. });
+                    | Operation::DrawingBuild { .. } | Operation::DrawingVerify { .. }
+                    | Operation::PcbBoardBuild { .. } | Operation::PcbBoardVerify { .. });
             if operation.state() == "running" && !repeatable
             {
                 pending.add_event("interrupted", now, None);
@@ -1185,6 +1186,9 @@ impl Project
             Operation::DrawingBuild { input } => return self.publish_drawing(job.run_id,input),
             Operation::DrawingVerify { original_job_id, manifest_sha256 } =>
                 return self.inspect_drawing(job.run_id,*original_job_id,manifest_sha256),
+            Operation::PcbBoardBuild { input } => return self.publish_pcb_board(job.run_id,input),
+            Operation::PcbBoardVerify { original_job_id, manifest_sha256 } =>
+                return self.verify_pcb_board(job.run_id,*original_job_id,manifest_sha256),
             Operation::SolverPlan { plan } => return self.publish_solver_plan(job.run_id, plan),
             Operation::SolverPrepare { analysis_plan, prepared_id, budget_seconds } =>
                 return self.publish_solver_preparation(job.run_id, analysis_plan, *prepared_id, *budget_seconds, job.output_limit_bytes),
@@ -1205,6 +1209,7 @@ impl Project
             Operation::SolverRun { .. } => Err(Error::Integrity("openEMS 실행은 해석 작업자 기록자에서 실행해야 합니다.")),
             Operation::CadPreview { .. } => unreachable!("STEP 미리보기 자료 요청을 먼저 처리했습니다."),
             Operation::DrawingBuild { .. } | Operation::DrawingVerify { .. } => unreachable!("기술 도면 요청을 먼저 처리했습니다."),
+            Operation::PcbBoardBuild { .. } | Operation::PcbBoardVerify { .. } => unreachable!("KiCad 보드 요청을 먼저 처리했습니다."),
             Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } => unreachable!("해석 입력 게시 요청을 먼저 처리했습니다."),
             Operation::Save =>
             {

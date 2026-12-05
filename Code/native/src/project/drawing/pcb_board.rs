@@ -8,8 +8,13 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+mod sexpr;
+mod writer;
+mod package;
+
 pub(crate) const BOARD_PROFILE: &str = "rfad.exchange.kicad-board/0.1";
-const BOARD_FORMAT: &str = "kicad_pcb";
+pub(crate) const BOARD_FORMAT: &str = "kicad_pcb";
+const BOARD_PRODUCER: &str = "tracewave.kicad-board/0.1";
 const INPUT_BYTES: usize = 1024 * 1024;
 const MAX_SHAPES: usize = 128;
 const MIN_FEATURE_MM: f64 = 1e-5;
@@ -19,14 +24,24 @@ impl Project
     /// @brief 형식과 선택을 검증한 뒤 등록한 스냅샷의 보드만 미리 본다.
     pub(crate) fn pcb_board_preview(&self, input: &Value) -> Result<Value>
     {
-        let identity: Uuid = serde_json::from_value(input["snapshot"]["snapshot_id"].clone())?;
-        let digest = input["snapshot"]["content_hash"].as_str()
-            .filter(|hash| crate::archive::valid_digest(hash))
-            .ok_or(Error::Integrity("PCB 스냅샷의 정규 SHA-256이 필요합니다."))?;
-        let snapshot = self.frozen_snapshot(identity,digest)?;
+        let snapshot = self.board_snapshot(input)?;
         let document = self.frozen_source(&snapshot)?;
         preview(&document,&snapshot,input.get("view_layer_id"))
     }
+
+    fn board_snapshot(&self, input: &Value) -> Result<Value>
+    {
+        let identity: Uuid = serde_json::from_value(input["snapshot"]["snapshot_id"].clone())?;
+        let digest = input["snapshot"]["content_hash"].as_str().filter(|hash| crate::archive::valid_digest(hash))
+            .ok_or(Error::Integrity("PCB 스냅샷의 정규 SHA-256이 필요합니다."))?;
+        self.frozen_snapshot(identity,digest)
+    }
+}
+
+fn review_hash(snapshot: &Value) -> Result<String>
+{
+    canonical_hash(&json!({"profile":BOARD_PROFILE,"format":BOARD_FORMAT,"snapshot":snapshot,"options":{},
+        "producer":BOARD_PRODUCER,"file_version":writer::FORMAT_VERSION}))
 }
 
 /// @brief 화면의 층 선택은 검토한 보드의 내용 해시에 영향을 주지 않는다.
@@ -35,16 +50,22 @@ fn preview(document: &Value, snapshot: &Value, layer: Option<&Value>) -> Result<
     let mut result = json!({"project_id":document["project_id"],"revision_id":snapshot["revision_id"],"snapshot":snapshot,
         "profile":BOARD_PROFILE,"format":BOARD_FORMAT,"options":{},"status":"preview_only","can_build":false,
         "review_hash":null,"pages":[],"issues":[]});
-    match Board::read(document,snapshot).and_then(|board| board.preview(layer))
+    match Board::read(document,snapshot).and_then(|board| {
+        let preview = board.preview(layer)?;
+        Ok((preview,writer::Model::read(&board)))
+    })
     {
-        Ok(value) =>
+        Ok((value,model)) =>
         {
             result.as_object_mut().expect("미리보기 응답이 객체여야 합니다.")
                 .extend(value.as_object().expect("PCB 검토 결과가 객체여야 합니다.").clone());
-            result["review_hash"] = json!(canonical_hash(&json!({"profile":BOARD_PROFILE,"format":BOARD_FORMAT,
-                "snapshot":snapshot,"options":{},"producer":"tracewave.kicad-board-preview/1"}))?);
-            result["runtime_configured"] = json!(false);
-            result["issues"] = json!([diagnostic(&Error::Unsupported("KiCad 보드의 네이티브 파일 발행이 필요합니다."))]);
+            result["review_hash"] = json!(review_hash(snapshot)?);
+            result["runtime_configured"] = json!(true);
+            result["can_build"] = json!(model.is_ok());
+            if let Err(error) = model
+            {
+                result["issues"] = json!([diagnostic(&error)]);
+            }
             result["manufacturing_verified"] = json!(false);
             result["physics_verified"] = json!(false);
             result["notice"] = json!("고정 스냅샷의 출력 검토입니다. 제작 조건과 실측 정확도의 합격을 뜻하지 않습니다.");

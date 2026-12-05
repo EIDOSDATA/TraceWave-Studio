@@ -802,27 +802,29 @@ impl Session
             {
                 identity(layer)?;
             }
-            if data["format"] != "kicad_pcb"
+            if data["format"] != crate::project::BOARD_FORMAT
             {
                 return Err(Error::Unsupported("PCB 교환 profile과 파일 형식이 다릅니다."));
             }
-            if build
+            if build && !data["review_hash"].as_str().is_some_and(valid_digest)
             {
-                if !data["review_hash"].as_str().is_some_and(valid_digest)
-                {
-                    return Err(Error::Integrity("검토한 KiCad 보드의 정규 SHA-256이 필요합니다."));
-                }
-                return Err(Error::Unsupported("KiCad 보드의 네이티브 파일 발행이 필요합니다."));
+                return Err(Error::Integrity("검토한 KiCad 보드의 정규 SHA-256이 필요합니다."));
             }
             let digest = canonical_hash(&json!({"method":method,"context":context,"input":data}))?;
             if let Some(ack) = self.project().replay_job(epoch,key,&digest,now)?
             {
                 return Ok(ack);
             }
-            let preview = self.project().pcb_board_preview(data)?;
-            return self.project_mut().admit_job(JobRequest {
-                epoch,key:key.to_owned(),digest,expected:None,operation:Operation::CadPreview {preview},
-            },now);
+            let operation = if build
+            {
+                self.project().check_pcb_board_build(data)?;
+                Operation::PcbBoardBuild {input:data.clone()}
+            }
+            else
+            {
+                Operation::CadPreview {preview:self.project().pcb_board_preview(data)?}
+            };
+            return self.project_mut().admit_job(JobRequest {epoch,key:key.to_owned(),digest,expected:None,operation},now);
         }
         if matches!(method,"export.preview" | "export.build") && data["profile"] == crate::project::DRAWING_PROFILE
         {
@@ -910,7 +912,14 @@ impl Session
         {
             return Ok(ack);
         }
-        let worker = if self.project().is_drawing_output(original_job_id) {None} else {Some(self.available_cad_worker()?)};
+        let worker = if self.project().is_drawing_output(original_job_id) || self.project().is_pcb_board_output(original_job_id)
+        {
+            None
+        }
+        else
+        {
+            Some(self.available_cad_worker()?)
+        };
         let operation = self.project().output_verification_operation(original_job_id,manifest_sha256,worker)?;
         self.project_mut().admit_job(JobRequest {
             epoch,key:key.to_owned(),digest,expected:None,operation,

@@ -49,6 +49,8 @@ pub(crate) enum Operation
     CadPreview { preview: Value },
     DrawingBuild { input: Value },
     DrawingVerify { original_job_id: Uuid, manifest_sha256: String },
+    PcbBoardBuild { input: Value },
+    PcbBoardVerify { original_job_id: Uuid, manifest_sha256: String },
     CadVerify { original_job_id: Uuid, manifest_sha256: String, worker_sha256: String },
     SolverPlan { plan: Value },
     SolverPrepare { analysis_plan: Value, prepared_id: Uuid, budget_seconds: f64 },

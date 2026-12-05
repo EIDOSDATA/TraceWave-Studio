@@ -50,6 +50,11 @@ impl Project
             self.check_drawing_reception(job,manifest)?;
             return Ok(Operation::DrawingVerify {original_job_id:job,manifest_sha256:manifest.to_owned()});
         }
+        if self.is_pcb_board_output(job)
+        {
+            self.check_pcb_board_reception(job,manifest)?;
+            return Ok(Operation::PcbBoardVerify {original_job_id:job,manifest_sha256:manifest.to_owned()});
+        }
         let worker_sha256 = cad_worker_digest(worker.ok_or(Error::Unsupported("STEP 재검수에는 OCCT 작업자를 연결하십시오."))?)?;
         self.step_source(job,manifest)?;
         Ok(Operation::CadVerify {original_job_id:job,manifest_sha256:manifest.to_owned(),worker_sha256})
