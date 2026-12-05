@@ -1,5 +1,6 @@
 //! @brief 봉인 도면의 기준점과 참조 치수를 검토한다.
 
+mod edit;
 mod evaluation;
 mod layout;
 mod placement;
@@ -12,6 +13,8 @@ use uuid::Uuid;
 
 pub(super) use evaluation::{Evaluation, evaluate};
 pub(super) use layout::{aligned_layout, hole_table_pages, reference_layout};
+pub(crate) use edit::{ANNOTATION_COMMAND, ANNOTATION_EXTENSION, archive_commands};
+pub(in crate::project) use edit::saved_recipe;
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "snake_case")]
@@ -55,7 +58,7 @@ impl Style
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum DatumKind
 {
@@ -64,7 +67,7 @@ pub(super) enum DatumKind
     Hole,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Datum
 {
@@ -72,7 +75,7 @@ pub(super) struct Datum
     pub id: Option<Uuid>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ModelDimension
 {
@@ -80,7 +83,7 @@ pub(super) struct ModelDimension
     pub key: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Pin
 {
@@ -90,7 +93,7 @@ pub(super) struct Pin
     pub point_mm: [f64;2],
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Placement
 {
@@ -99,7 +102,7 @@ pub(super) struct Placement
     pub pins: Vec<Pin>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct PaperSettings
 {
@@ -108,7 +111,7 @@ struct PaperSettings
     scale: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Settings
 {

@@ -106,7 +106,7 @@ impl Project
         let cam = layers.iter().filter(|row| row["role"] == "conductor").map(|row| &row["id"])
             .chain(artwork.iter().filter(|row| row["use_state"] == "used").map(|row| &row["id"])).collect::<Vec<_>>();
         let mut annotations = drawing::drawing_annotation_catalog(&source)?;
-        annotations["saved"] = document["extensions"]["rfad.drawing-annotations"]["recipe"].clone();
+        annotations["saved"] = drawing::annotations::saved_recipe(&document).clone();
         bounded(json!({"project_id":self.id(),"revision_id":document["revision_id"],"project_name":document["metadata"]["name"],
             "revision_label":"현재 편집 개정","layers":layers,"source_snapshot":snapshot,"source_name":source["metadata"]["name"],
             "source_revision_id":source["revision_id"],"source_revision_label":description,

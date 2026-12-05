@@ -433,6 +433,13 @@ fn edit_parent(parents: &BTreeMap<Uuid, Vec<Uuid>>, id: Uuid) -> Result<Uuid>
 fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, record: &ReceiptRecord)
     -> Result<(Value, Value)>
 {
+    if matches!(record.native_command,Some(NativeCommand::DrawingAnnotations))
+    {
+        let new = record.receipt.new_revision;
+        let before = project.read_revision(edit_parent(parents,new)?)?;
+        let after = project.read_revision(new)?;
+        return crate::project::drawing_annotation_archive_commands(&before,&after);
+    }
     if matches!(record.native_command, Some(NativeCommand::SweepSelection { .. }))
     {
         let new = record.receipt.new_revision;

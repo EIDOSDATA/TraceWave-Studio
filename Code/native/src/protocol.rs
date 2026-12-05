@@ -5,7 +5,7 @@ use crate::archive::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ARCHIVE_RECEIV
 use crate::history::Direction;
 use crate::jobs::{CadPurpose, JobRequest, Operation};
 use crate::mesh::CAD_PROFILE;
-use crate::project::{MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
+use crate::project::{ANNOTATION_COMMAND, MAX_RECEIPTS, PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
 use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, RadiationPage};
 use crate::workspace::{CreationRequest, Workspace};
 use crate::{Catalog, Error, Project, canonical_bytes, canonical_hash};
@@ -27,6 +27,7 @@ const MAX_FRAME: usize = 1024 * 1024;
 const MAX_STRING: usize = 8192;
 const MAX_BATCH: usize = 16;
 const MAX_DEPTH: usize = 64;
+const APPLY_COMMAND: &str = "project.apply_command";
 const SUPPORTED: &[(&str, &str)] = &[
     ("canvas.apply", "rfad.canvas/0.1"),
     ("network.apply", crate::project::NETWORK_IMPORT_PROFILE),
@@ -538,7 +539,7 @@ impl Session
             "drawing_profile":{"profile":crate::project::DRAWING_PROFILE,"preview":true,"build_formats":crate::project::DRAWING_BUILD_FORMATS},
             "solver_profile":solver_capabilities(self.openems.is_some()),
             "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
-            "project_profile": {"canvas_operations": ["translate"], "scope": "one open project"},
+            "project_profile": {"canvas_operations": ["translate"],"commands":[ANNOTATION_COMMAND],"scope":"one open project"},
             "idempotency_policy": {
                 "status": "implemented", "mutations_enabled": true, "request_key_epoch": epoch.id,
                 "epoch_expires_at": epoch.expires_at, "receipt_retention_seconds": RETENTION_SECONDS,
@@ -563,6 +564,23 @@ impl Session
         }
         let edit = match method
         {
+            APPLY_COMMAND =>
+            {
+                if !fields(data,&["expected_revision","command_id","type","payload"])
+                {
+                    return Err(Error::Schema("프로젝트 명령에 기준 개정, 명령 ID, 유형과 본문이 필요합니다."));
+                }
+                let kind = data["type"].as_str().ok_or(Error::Schema("프로젝트 명령의 type은 문자열이어야 합니다."))?;
+                if kind != ANNOTATION_COMMAND
+                {
+                    return Err(Error::Unsupported("지원하지 않는 프로젝트 명령입니다."));
+                }
+                if !fields(&data["payload"],&["recipe"])
+                {
+                    return Err(Error::Schema("도면 치수 명령에는 recipe 필드가 필요합니다."));
+                }
+                PublicEdit::DrawingAnnotations {recipe:data["payload"]["recipe"].clone()}
+            }
             "measurement.apply" | "measurement.align" =>
             {
                 if !fields(data, &["expected_revision","draft_time_utc","operation","parameters","command_id","review_hash"])
@@ -1679,7 +1697,10 @@ fn select_workspace_project(workspace: &Workspace, active: &mut Option<Project>,
 
 fn project_methods() -> Map<String, Value>
 {
-    let mut methods = Map::from_iter([("capabilities.get".to_owned(), json!({"status":"implemented","api_id":"API-001"}))]);
+    let mut methods = Map::from_iter([
+        ("capabilities.get".to_owned(),json!({"status":"implemented","api_id":"API-001"})),
+        (APPLY_COMMAND.to_owned(),json!({"status":"implemented","api_id":"API-003"})),
+    ]);
     for (name, profile) in SUPPORTED
     {
         methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":profile}));
@@ -1777,7 +1798,7 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
                 "archive_receive_profile":{"profile":ARCHIVE_RECEIVE_PROFILE,"zip_bytes":ARCHIVE_RECEIVE_MAX,
                     "chunk_bytes":ARCHIVE_CHUNK_BYTES,"preview_required":true,"execution_on_restore":false},
                 "project_profile":{"open_modes":["create","open","recover"],"open_result_modes":["summary"],
-                    "canvas_operations":["translate"],"mutating_batch":false,"mutating_notification":false},
+                    "canvas_operations":["translate"],"commands":[ANNOTATION_COMMAND],"mutating_batch":false,"mutating_notification":false},
                 "idempotency_policy":{"status":"implemented","mutations_enabled":true,"request_key_epoch":epoch.id,
                     "epoch_expires_at":epoch.expires_at,"receipt_retention_seconds":RETENTION_SECONDS,
                     "authority":"workspace_journal","max_receipts":MAX_RECEIPTS},
@@ -1829,7 +1850,7 @@ fn is_mutation(name: &str) -> bool
 
 fn is_project_mutation(name: &str) -> bool
 {
-    name == "job.cancel" || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name) || MEASUREMENT_MUTATIONS.contains(&name)
+    matches!(name,"job.cancel" | APPLY_COMMAND) || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name) || MEASUREMENT_MUTATIONS.contains(&name)
         || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }

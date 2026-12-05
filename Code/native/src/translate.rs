@@ -56,7 +56,7 @@ pub(crate) fn translate(document: &mut Value, request: &MoveRequest) -> Result<(
     let extensions = document["extensions"].as_object()
         .ok_or(Error::Schema("프로젝트 확장 객체가 필요합니다."))?;
     if document.get("pcb").is_some()
-        || extensions.keys().any(|key| key != "rfad.network-library")
+        || extensions.keys().any(|key| !matches!(key.as_str(),"rfad.network-library" | crate::project::ANNOTATION_EXTENSION))
     {
         return Err(Error::Unsupported("연동 편집을 수반할 수 있는 프로젝트입니다."));
     }

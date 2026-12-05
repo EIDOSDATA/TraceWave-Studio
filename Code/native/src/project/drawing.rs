@@ -1,6 +1,6 @@
 //! @brief 봉인된 설계로부터 실제 종이 밀리미터의 기술 도면을 미리 검토한다.
 
-mod annotations;
+pub(super) mod annotations;
 mod edges;
 mod curve_boolean;
 mod dimensions;

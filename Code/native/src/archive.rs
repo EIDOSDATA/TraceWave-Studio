@@ -361,7 +361,15 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid) -> Result<E
 {
     let forward = &command["command"];
     let inverse = &command["inverse_command"];
-    let changed_ids = if forward["type"] == "pcb_stackup.apply" || inverse["type"] == "pcb_stackup.apply"
+    let changed_ids = if forward["type"] == crate::project::ANNOTATION_COMMAND || inverse["type"] == crate::project::ANNOTATION_COMMAND
+    {
+        if forward["type"] != inverse["type"]
+        {
+            return Err(Error::Integrity("도면 치수 설정의 원명령과 역명령의 유형이 다릅니다."));
+        }
+        Vec::new()
+    }
+    else if forward["type"] == "pcb_stackup.apply" || inverse["type"] == "pcb_stackup.apply"
     {
         if forward["type"] != inverse["type"]
         {
@@ -423,7 +431,7 @@ fn archived_invalidation(mut operation: &Value) -> Vec<String>
         "connection.set" | "connection.remove" | "manufacturing_profile.set" | "manufacturing_profile.remove" =>
             scopes.extend(["design_checks", "assessment", "exports"]),
         "solver.conditions.insert" | "solver.conditions.remove" => scopes.push("solver_conditions"),
-        "drawing.annotations.set" => scopes.push("exports"),
+        crate::project::ANNOTATION_COMMAND => scopes.push("exports"),
         "physical_setup.edit" if data["display_only"] == true => scopes.push("geometry"),
         "geometry.precision.apply" =>
             scopes.extend(["geometry", "physics", "network", "design_checks", "metrics", "assessment", "exports"]),

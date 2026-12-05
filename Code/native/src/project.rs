@@ -58,6 +58,7 @@ pub(crate) use network_import::{IMPORT_PROFILE as NETWORK_IMPORT_PROFILE, MAX_IM
 pub(crate) use study::{StudyControl, StudyCreate};
 pub(crate) use design_sweep::{DESIGN_SWEEP_PROFILE, MAX_PROCESS_CSV_BYTES};
 pub(crate) use drawing::{DRAWING_BUILD_FORMATS, DRAWING_PROFILE};
+pub(crate) use drawing::annotations::{ANNOTATION_COMMAND, ANNOTATION_EXTENSION, archive_commands as drawing_annotation_archive_commands};
 pub(crate) use design_sweep::{selection_archive_commands, validate_selection};
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
@@ -99,6 +100,7 @@ pub(crate) enum NativeCommand
     NetworkAssessment { record_id: Uuid, engine: Value },
     Measurement { metadata: Value, dataset_id: Value },
     SweepSelection { copies: Value },
+    DrawingAnnotations,
 }
 
 /// @brief 취소·다시 실행이 참조한 명령을 보존한다.
@@ -162,6 +164,7 @@ pub(crate) enum PublicEdit
     PhysicalSetup { input: Value, cad: crate::physical_setup::StepAdmission },
     NetworkEdit { input: Value },
     Measurement { input: Value },
+    DrawingAnnotations { recipe: Value },
 }
 
 pub(crate) struct PublicRequest
@@ -782,6 +785,10 @@ impl Project
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
             }, &input)?,
+            PublicEdit::DrawingAnnotations {recipe} => self.commit_drawing_annotations(PendingEdit {
+                request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+            },request.expected,&recipe)?,
         };
         Ok((receipt, self.history_status()))
     }
