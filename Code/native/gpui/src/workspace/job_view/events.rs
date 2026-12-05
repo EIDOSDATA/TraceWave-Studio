@@ -1,11 +1,12 @@
 //! @brief 프로젝트에 저장된 작업 이벤트를 검색하고 선택한 기록을 복사한다.
 
-use gpui::{ClipboardItem, Context, Div, Entity, KeyDownEvent, Role, Window, div, prelude::*, rgb};
+use gpui::{ClipboardItem, Context, Div, Entity, KeyDownEvent, Role, Window, div, prelude::*, px, relative, rgb};
 use serde_json::Value;
 use tracewave_core::Project;
 
-use super::{Workspace, control, diagnostics, event_details, identity, label, named_control, section_title, state, text};
+use super::{Workspace, control, diagnostics, event_details, identity, label, section_title, state, text};
 use crate::note::Note;
+use crate::workspace::named_control_frame;
 
 const PAGE_SIZE: usize = 8;
 
@@ -87,31 +88,28 @@ impl EventView
             .child(div().id("job-events-status").accessibility_id("job-events-status").role(Role::Status)
                 .aria_label(status.clone()).child(status));
 
-        let context = self.selected.map(|selected| {
-            let row = &self.rows[selected];
+        let selected = self.selected.map(|index| &self.rows[index]);
+        let context = selected.map(|row| {
             div().w_1_3().min_w_0().flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
                 .child(section_title("작업 문맥"))
                 .child(label("job-events-selected", format!("작업 {} · 이벤트 {}", text(&row["job_id"]), row["seq"])))
                 .child(label("job-events-run", format!("실행 {}", text(&row["run_id"]))))
                 .child(label("job-events-revision", format!("실행 입력 개정 {}", text(&row["revision"]))))
                 .child(label("job-events-current", format!("현재 편집 개정 {}", project.head())))
-                .child(control("job-events-copy", "선택 이벤트 복사", 38).self_start()
-                    .on_click(cx.listener(|workspace, _, _, cx| workspace.copy_job_event(cx))))
-                .when_some(identity(&row["job_id"]), |panel, id| panel.child(
-                    control("job-events-diagnostics", "진단 묶음 검토", 39).self_start()
-                        .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_job_diagnostics(id, window, cx)))))
-                .when(self.copied, |panel| panel.child(div().id("job-events-copied")
-                    .accessibility_id("job-events-copied").role(Role::Status)
-                    .aria_label("선택 이벤트를 복사했습니다.").child("선택 이벤트를 복사했습니다.")))
         });
         let list = div().flex_1().min_w_0().flex().flex_col().gap_1()
-            .when(count > 0, |list| list.child(label("job-events-columns", "시각 · 범위 · 단계 · 설명".to_owned())))
+            .when(count > 0, |list| list.child(div().id("job-events-columns").accessibility_id("job-events-columns")
+                .role(Role::Group).aria_label("UTC 시각, 범위, 단계, 설명").px_2().py_1().bg(rgb(0xe8eff7))
+                .child(event_columns(["UTC 시각", "범위", "단계", "설명"]))))
             .children(self.rows[self.offset..end].iter().enumerate().map(|(index, row)| {
                 let position = self.offset + index;
                 let selected = self.selected == Some(position);
-                named_control(format!("job-events-row-{}-{}", text(&row["job_id"]), row["seq"]),
+                let description = event_details(row);
+                let description = description.trim_start_matches(" · ");
+                named_control_frame(format!("job-events-row-{}-{}", text(&row["job_id"]), row["seq"]),
                     row_label(row), 28 + index as isize).aria_selected(selected)
                     .when(selected, |button| button.bg(rgb(0xdceaf8)))
+                    .child(event_columns([text(&row["utc"]), text(&row["scope"]), event_stage(row), description]))
                     .on_click(cx.listener(move |workspace, _, _, cx| {
                         if let Some(events) = workspace.jobs.as_mut().and_then(|jobs| jobs.events.as_mut())
                         {
@@ -120,7 +118,15 @@ impl EventView
                             cx.notify();
                         }
                     }))
-            }));
+            }))
+            .when_some(selected, |list, row| list.child(div().mt_2().flex().flex_wrap().gap_2()
+                .child(control("job-events-copy", "선택 이벤트 복사", 38)
+                    .on_click(cx.listener(|workspace, _, _, cx| workspace.copy_job_event(cx))))
+                .when_some(identity(&row["job_id"]), |actions, id| actions.child(
+                    control("job-events-diagnostics", "진단 묶음 검토", 39)
+                        .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_job_diagnostics(id, window, cx)))))))
+            .when(self.copied, |list| list.child(div().id("job-events-copied").accessibility_id("job-events-copied")
+                .role(Role::Status).aria_label("선택 이벤트를 복사했습니다.").child("선택 이벤트를 복사했습니다.")));
         view.child(div().w_full().flex().gap_3().items_start().child(list).children(context))
             .child(div().flex().gap_2()
                 .when(self.offset > 0, |panel| panel.child(page_button("job-events-prev", "이전 이벤트", 36,
@@ -198,12 +204,27 @@ fn page_button(id: &'static str, title: &'static str, tab: isize, offset: usize,
     }))
 }
 
+/// @brief 승인안의 작업 이벤트 머리글과 행에 같은 열 폭을 사용한다.
+fn event_columns([time, scope, stage, description]: [&str; 4]) -> Div
+{
+    div().w_full().flex().items_start().gap_2().text_sm()
+        .child(div().w(relative(0.23)).max_w(px(159.)).min_w_0().child(time.to_owned()))
+        .child(div().w(relative(0.17)).max_w(px(115.)).min_w_0().child(scope.to_owned()))
+        .child(div().w(relative(0.12)).max_w(px(82.)).min_w_0().child(stage.to_owned()))
+        .child(div().min_w_0().flex_1().child(description.to_owned()))
+}
+
+/// @brief 별도 작업 단계가 기록됐으면 해당 값을 표시한다.
+fn event_stage(row: &Value) -> &str
+{
+    row["phase"].as_str().filter(|phase| row["state"].as_str() != Some(*phase))
+        .unwrap_or_else(|| state(&row["state"]))
+}
+
 /// @brief 실제 기록의 시각, 작업 범위, 단계와 종료 근거를 하나의 접근성 이름으로 만든다.
 fn row_label(row: &Value) -> String
 {
-    let phase = row["phase"].as_str().filter(|phase| row["state"].as_str() != Some(*phase));
-    let stage = phase.unwrap_or_else(|| state(&row["state"]));
-    format!("{} · {} · {stage}{}", text(&row["utc"]), text(&row["scope"]), event_details(row))
+    format!("{} · {} · {}{}", text(&row["utc"]), text(&row["scope"]), event_stage(row), event_details(row))
 }
 
 /// @brief 모든 검색어가 표시 행이나 원본 식별자에서 확인되는 이벤트만 선택한다.

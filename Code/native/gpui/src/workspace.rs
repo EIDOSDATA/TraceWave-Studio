@@ -775,13 +775,21 @@ pub(crate) fn named_control(
     id: impl Into<gpui::SharedString>, title: impl Into<gpui::SharedString>, tab_index: isize,
 ) -> gpui::Stateful<gpui::Div>
 {
-    let id = id.into();
     let title = title.into();
-    div().id(id.clone()).accessibility_id(id).role(Role::Button).aria_label(title.clone())
+    named_control_frame(id, title.clone(), tab_index).child(title)
+}
+
+/// @brief 사용자 지정 내용에도 공통 버튼의 접근성 이름과 키보드 동작을 적용한다.
+fn named_control_frame(
+    id: impl Into<gpui::SharedString>, title: impl Into<gpui::SharedString>, tab_index: isize,
+) -> gpui::Stateful<gpui::Div>
+{
+    let id = id.into();
+    div().id(id.clone()).accessibility_id(id).role(Role::Button).aria_label(title)
         .tab_index(tab_index).px_2().py_1().rounded(px(4.))
         .border_1().border_color(rgb(0x8298aa))
         .focus(|style| style.border_color(rgb(0x125ca5)))
-        .hover(|style| style.bg(rgb(0xdceaf8))).bg(rgb(0xf8fafc)).cursor_pointer().child(title)
+        .hover(|style| style.bg(rgb(0xdceaf8))).bg(rgb(0xf8fafc)).cursor_pointer()
 }
 
 pub(crate) fn label(id: impl Into<gpui::SharedString>, text: String) -> gpui::Stateful<gpui::Div>
