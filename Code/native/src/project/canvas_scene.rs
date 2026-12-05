@@ -45,7 +45,7 @@ pub(super) fn candidate_canvas_scene(document: &Value) -> Result<Value>
     Ok(view)
 }
 
-fn canvas_scene(document: &Value) -> Result<Value>
+pub(super) fn canvas_scene(document: &Value) -> Result<Value>
 {
     let mut omissions = Vec::new();
     let board = &document["board"];

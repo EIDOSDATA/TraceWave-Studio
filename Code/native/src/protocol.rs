@@ -531,6 +531,7 @@ impl Session
             "runtime": {"os": std::env::consts::OS, "core": "rust"},
             "methods": project_methods(), "tested_envelopes": [],
             "cad_profile":{"profile":CAD_PROFILE,"runtime_configured":self.cad_worker.is_some()},
+            "drawing_profile":{"profile":crate::project::DRAWING_PROFILE,"preview":true,"build":false},
             "solver_profile":solver_capabilities(self.openems.is_some()),
             "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
             "project_profile": {"canvas_operations": ["translate"], "scope": "one open project"},
@@ -754,6 +755,25 @@ impl Session
         let (key, epoch) = mutation_identity(params)?;
         let context = &params["context"];
         let data = &params["input"];
+        if method == "export.preview" && data["profile"] == crate::project::DRAWING_PROFILE
+        {
+            if !fields(context,&["project_id"]) || identity(&context["project_id"])? != self.project().id()
+                || !fields(data,&["snapshot","profile","format","options"])
+                || !fields(&data["snapshot"],&["snapshot_id","content_hash"])
+            {
+                return Err(Error::Schema("기술 도면에는 프로젝트, 등록한 스냅샷과 명시 도면 옵션이 필요합니다."));
+            }
+            identity(&data["snapshot"]["snapshot_id"])?;
+            let digest = canonical_hash(&json!({"method":method,"context":context,"input":data}))?;
+            if let Some(ack) = self.project().replay_job(epoch,key,&digest,now)?
+            {
+                return Ok(ack);
+            }
+            let preview = self.project().drawing_preview(data)?;
+            return self.project_mut().admit_job(JobRequest {
+                epoch,key:key.to_owned(),digest,expected:None,operation:Operation::CadPreview {preview},
+            },now);
+        }
         let (purpose, field, format) = if method == "geometry.build"
         {
             (CadPurpose::Geometry,"projection_kind","brep")
@@ -1689,6 +1709,7 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
                 "contract_version":VERSION,"service_version":env!("CARGO_PKG_VERSION"),
                 "profile":ARCHIVE_RECEIVE_PROFILE,"methods":methods,
                 "cad_profile":{"profile":CAD_PROFILE,"runtime_configured":has_cad_worker},
+                "drawing_profile":{"profile":crate::project::DRAWING_PROFILE,"preview":true,"build":false},
                 "solver_profile":solver_capabilities(has_openems),
                 "archive_receive_profile":{"profile":ARCHIVE_RECEIVE_PROFILE,"zip_bytes":ARCHIVE_RECEIVE_MAX,
                     "chunk_bytes":ARCHIVE_CHUNK_BYTES,"preview_required":true,"execution_on_restore":false},

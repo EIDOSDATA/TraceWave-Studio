@@ -1,0 +1,190 @@
+//! @brief 기술 도면에서 해석형 선과 원호로 원본 평면 경계를 구성한다.
+
+use crate::{Error, Result};
+use serde_json::{Value, json};
+
+pub(super) type Point = [f64;2];
+
+pub(super) enum Edge
+{
+    Line {start:Point,end:Point},
+    Arc {center:Point,radius:f64,start:f64,sweep:f64},
+}
+
+impl Edge
+{
+    /// @brief 종이 축척과 뒤면 반전을 원호의 방향에도 적용한다.
+    pub(super) fn paper(&self, center: Point, scale: f64, mirror: bool) -> Value
+    {
+        let side = if mirror {-1.0} else {1.0};
+        let transform = |[x,y]: Point| [center[0]+scale*x*side,center[1]+scale*y];
+        match *self
+        {
+            Self::Line {start,end} => json!({"kind":"line","start":transform(start),"end":transform(end)}),
+            Self::Arc {center,radius,start,sweep} => json!({"kind":"arc","center":transform(center),"radius":radius*scale,
+                "start_deg":if mirror {180.0-start} else {start},"sweep_deg":sweep*side}),
+        }
+    }
+}
+
+pub(super) fn outline(board: &Value) -> Result<([f64;4],Vec<Edge>)>
+{
+    match board["kind"].as_str()
+    {
+        Some("circle") =>
+        {
+            let center = point(&board["center"])?;
+            let radius = positive(&board["radius"])?;
+            let [x,y] = center;
+            Ok(([x-radius,y-radius,x+radius,y+radius],vec![arc(center,radius,0.0,360.0)]))
+        }
+        Some("polygon") =>
+        {
+            let vertices = points(&board["outer"])?;
+            let [low,high] = vertices.iter().fold([vertices[0];2], |[low,high], &[x,y]| {
+                [[low[0].min(x),low[1].min(y)],[high[0].max(x),high[1].max(y)]]
+            });
+            Ok(([low[0],low[1],high[0],high[1]],polygon(&vertices)))
+        }
+        None if board.is_object() =>
+        {
+            let w = positive(&board["width"])?;
+            let h = positive(&board["height"])?;
+            Ok(([0.0,0.0,w,h],polygon(&[[0.0,0.0],[w,0.0],[w,h],[0.0,h]])))
+        }
+        _ => Err(Error::Geometry("저장 개정에 도면으로 표시할 기판 외곽이 필요합니다.")),
+    }
+}
+
+pub(super) fn shape(row: &Value) -> Result<Vec<Vec<Edge>>>
+{
+    match row["kind"].as_str()
+    {
+        Some("line_path") =>
+        {
+            let a = point(&row["start"])?;
+            let b = point(&row["end"])?;
+            let [dx,dy] = [b[0]-a[0],b[1]-a[1]];
+            if dx.hypot(dy) < 1e-5
+            {
+                return Err(Error::Geometry("길이가 없는 선은 도면으로 출력할 수 없습니다."));
+            }
+            let angle = dy.atan2(dx).to_degrees();
+            let radius = positive(&row["width"])?/2.0;
+            Ok(vec![vec![line(polar(a,radius,angle-90.0),polar(b,radius,angle-90.0)),
+                arc(b,radius,angle-90.0,180.0),line(polar(b,radius,angle+90.0),polar(a,radius,angle+90.0)),
+                arc(a,radius,angle+90.0,180.0)]])
+        }
+        Some("arc_path") => arc_outline(row),
+        Some("pad") =>
+        {
+            let center = point(&row["center"])?;
+            let [w,h] = point(&row["size"])?;
+            if w <= 0.0 || h <= 0.0
+            {
+                return Err(Error::Geometry("패드의 폭과 높이는 양수여야 합니다."));
+            }
+            match row["pad_shape"].as_str()
+            {
+                Some("circle") if w == h => Ok(vec![vec![arc(center,w/2.0,0.0,360.0)]]),
+                Some("rectangle") =>
+                {
+                    let half = [w/2.0,h/2.0];
+                    let (sin,cos) = number(&row["rotation"])?.to_radians().sin_cos();
+                    let vertices = [[-half[0],-half[1]],[half[0],-half[1]],[half[0],half[1]],[-half[0],half[1]]].map(|[x,y]| {
+                        [center[0]+x*cos-y*sin,center[1]+x*sin+y*cos]
+                    });
+                    Ok(vec![polygon(&vertices)])
+                }
+                _ => Err(Error::Geometry("도면으로 출력할 패드의 형상과 지름을 확인할 수 없습니다.")),
+            }
+        }
+        Some("planar_region") =>
+        {
+            let mut loops = vec![polygon(&points(&row["outer"])?)];
+            for hole in row["holes"].as_array().ok_or(Error::Geometry("도체 영역의 안쪽 경계가 유효하지 않습니다."))?
+            {
+                loops.push(polygon(&points(hole)?));
+            }
+            Ok(loops)
+        }
+        _ => Err(Error::Unsupported("선택한 층의 도형은 이 기술 도면에서 표시할 수 없습니다.")),
+    }
+}
+
+fn arc_outline(row: &Value) -> Result<Vec<Vec<Edge>>>
+{
+    let center = point(&row["center"])?;
+    let radius = positive(&row["radius"])?;
+    let half = positive(&row["width"])?/2.0;
+    let start = number(&row["start_angle"])?;
+    let sweep = number(&row["sweep_angle"])?;
+    if !(1e-5..=360.0).contains(&sweep.abs()) || radius-half < 1e-5
+    {
+        return Err(Error::Geometry("원호의 반지름 또는 회전량이 도면 범위를 벗어났습니다."));
+    }
+    if sweep.abs() == 360.0
+    {
+        return Ok(vec![vec![arc(center,radius+half,0.0,360.0)],vec![arc(center,radius-half,0.0,360.0)]]);
+    }
+    if sweep.abs() > 180.0 && radius*((360.0-sweep.abs())/2.0).to_radians().sin() <= half
+    {
+        return Err(Error::Geometry("둥근 끝단이 겹치는 원호의 폐곡선을 만들 수 없습니다."));
+    }
+    let (start,sweep) = if sweep < 0.0 {(start+sweep,-sweep)} else {(start,sweep)};
+    let end = start+sweep;
+    Ok(vec![vec![arc(center,radius+half,start,sweep),arc(polar(center,radius,end),half,end,180.0),
+        arc(center,radius-half,end,-sweep),arc(polar(center,radius,start),half,start+180.0,180.0)]])
+}
+
+fn polar([x,y]: Point, radius: f64, angle: f64) -> Point
+{
+    let (sin,cos) = angle.to_radians().sin_cos();
+    [x+radius*cos,y+radius*sin]
+}
+
+fn polygon(vertices: &[Point]) -> Vec<Edge>
+{
+    vertices.iter().zip(vertices.iter().cycle().skip(1)).map(|(&start,&end)| line(start,end)).collect()
+}
+
+fn line(start: Point, end: Point) -> Edge
+{
+    Edge::Line {start,end}
+}
+
+fn arc(center: Point, radius: f64, start: f64, sweep: f64) -> Edge
+{
+    Edge::Arc {center,radius,start,sweep}
+}
+
+fn points(value: &Value) -> Result<Vec<Point>>
+{
+    value.as_array().filter(|rows| rows.len() >= 3).ok_or(Error::Geometry("도면에는 경계 꼭짓점이 세 개 이상 있어야 합니다."))?
+        .iter().map(point).collect()
+}
+
+pub(super) fn point(value: &Value) -> Result<Point>
+{
+    if !value.as_array().is_some_and(|coordinates| coordinates.len() == 2)
+    {
+        return Err(Error::Geometry("도면의 평면 좌표 두 개가 필요합니다."));
+    }
+    Ok([number(&value[0])?,number(&value[1])?])
+}
+
+pub(super) fn number(value: &Value) -> Result<f64>
+{
+    value.as_f64().filter(|number| number.is_finite() && number.abs() <= 1e6)
+        .ok_or(Error::Geometry("도면 좌표와 치수는 유한한 밀리미터 값이어야 합니다."))
+}
+
+fn positive(value: &Value) -> Result<f64>
+{
+    let value = number(value)?;
+    if value <= 0.0
+    {
+        return Err(Error::Geometry("도면 치수는 양수여야 합니다."));
+    }
+    Ok(value)
+}
