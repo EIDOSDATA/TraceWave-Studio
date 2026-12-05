@@ -12,6 +12,8 @@ pub(super) struct TemplateRow
     pub id: String,
     pub parent: Option<String>,
     pub order: Option<usize>,
+    pub stackup_id: Option<String>,
+    pub template_key: Option<String>,
     pub publisher: String,
     pub kind: String,
     pub source_id: String,
@@ -21,7 +23,7 @@ pub(super) struct TemplateRow
     pub raw_sha256: String,
     pub flags: String,
     pub raw: Value,
-    bytes: usize,
+    pub(super) bytes: usize,
 }
 
 impl SelectionReader
@@ -32,13 +34,15 @@ impl SelectionReader
         let template = self.database.query_row(
             "SELECT template_id,NULL,NULL,substr(publisher,1,257),substr(kind,1,257),substr(source_id,1,257),
                 substr(source_path,1,1025),substr(source_pointer,1,257),substr(source_sha256,1,65),substr(raw_sha256,1,65),
-                substr(flags_json,1,8193),CASE WHEN length(CAST(raw_json AS BLOB))<=?2 THEN raw_json END
+                substr(flags_json,1,8193),CASE WHEN length(CAST(raw_json AS BLOB))<=?2 THEN raw_json END,
+                substr(stackup_id,1,257),substr(template_key,1,513)
              FROM native_templates WHERE template_id=?1", rusqlite::params![id, MAX_ROW], raw_row,
         ).optional()?.ok_or(Error::Resource("선택한 제조사 템플릿이 없습니다."))??;
         let mut statement = self.database.prepare(
             "SELECT component_id,template_id,component_order,substr(publisher,1,257),substr(kind,1,257),substr(source_id,1,257),
                 substr(source_path,1,1025),substr(source_pointer,1,257),substr(source_sha256,1,65),substr(raw_sha256,1,65),
-                substr(flags_json,1,8193),CASE WHEN length(CAST(raw_json AS BLOB))<=?2 THEN raw_json END
+                substr(flags_json,1,8193),CASE WHEN length(CAST(raw_json AS BLOB))<=?2 THEN raw_json END,
+                substr(stackup_id,1,257),NULL
              FROM native_components WHERE template_id=?1 ORDER BY component_order,component_id LIMIT 257",
         )?;
         let components = statement.query_map(rusqlite::params![id, MAX_ROW], raw_row)?;
@@ -113,7 +117,7 @@ fn raw_row(row: &Row<'_>) -> rusqlite::Result<Result<TemplateRow>>
     };
     let data = TemplateRow {id:row.get(0)?,parent:row.get(1)?,order:row.get(2)?,publisher:row.get(3)?,kind:row.get(4)?,
         source_id:row.get(5)?,source_path:row.get(6)?,source_pointer:row.get(7)?,source_sha256:row.get(8)?,raw_sha256:row.get(9)?,
-        flags:row.get(10)?,raw:Value::Null,bytes:text.len()};
+        flags:row.get(10)?,raw:Value::Null,bytes:text.len(),stackup_id:row.get(12)?,template_key:row.get(13)?};
     Ok(check_raw(data, &text))
 }
 

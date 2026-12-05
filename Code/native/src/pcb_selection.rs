@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 mod preview;
 mod materials;
+pub(crate) use materials::TOTAL_TAN_DELTA_MODEL;
 mod layers;
 mod evidence;
 mod placement;

@@ -19,23 +19,30 @@ impl SelectionReader
     pub(super) fn native_draft(&mut self, id: &str) -> Result<Value>
     {
         let (template, components) = self.template(id)?;
+        self.native_draft_from(&template, &components)
+    }
+
+    /// @brief 이미 검증한 원문과 구성 행을 사용해 동일한 적층 초안을 조립한다.
+    pub(super) fn native_draft_from(&mut self, template: &TemplateRow, components: &[TemplateRow]) -> Result<Value>
+    {
+        let id = &template.id;
         let source = self.capture_source(&template.source_id)?;
         let mut draft = NativeDraft {layers:Vec::new(),issues:Vec::new(),evidence:vec![source],nominal:None};
         if template.publisher == "JLCPCB" && matches!(template.kind.as_str(), "jlc_named_template" | "jlc_user_defined_template")
         {
-            jlc::convert(self, &template, &components, &mut draft)?;
+            jlc::convert(self, template, components, &mut draft)?;
         }
         else if template.publisher == "PCBWay" && template.kind == "pcbway_published_template"
         {
-            convert_pcbway(self, &template, &components, &mut draft)?;
+            convert_pcbway(self, template, components, &mut draft)?;
         }
         else if template.kind == "we_altium_native_file"
         {
-            convert_we(self, &template, &components, &mut draft)?;
+            convert_we(self, template, components, &mut draft)?;
         }
         else
         {
-            draft.capture(self, &template, &["/source_id".to_owned()])?;
+            draft.capture(self, template, &["/source_id".to_owned()])?;
             draft.report("unsupported_native_template", "이 원문 형식의 자동 층 구성을 지원하지 않습니다. 층을 직접 정의하십시오.", &[], "blocker");
         }
         draft.report("material_properties_unselected", "Dk, Df와 전도도는 자동 채택하지 않았습니다. 재료 조건을 별도로 선택하십시오.", &[], "warning");

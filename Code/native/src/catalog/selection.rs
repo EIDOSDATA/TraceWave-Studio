@@ -4,11 +4,16 @@ use super::*;
 use crate::canonical::catalog_bytes;
 use std::collections::BTreeMap;
 
+const MAX_READ_ROWS: usize = 512;
+const MAX_READ_BYTES: usize = 1024 * 1024;
+
 pub(crate) struct SelectionReader
 {
     pub(super) database: Connection,
     metadata: Value,
     rows: BTreeMap<(bool, String), ObservationRow>,
+    read_bytes: usize,
+    template_rows: usize,
     evidence: Vec<Value>,
 }
 
@@ -35,7 +40,7 @@ impl Catalog
                 .ok_or(Error::Integrity("카탈로그 선택 개정의 출처 식별자가 완전하지 않습니다."))?;
             context[key] = json!(value);
         }
-        Ok(SelectionReader {database,metadata:context,rows:BTreeMap::new(),evidence:Vec::new()})
+        Ok(SelectionReader {database,metadata:context,rows:BTreeMap::new(),read_bytes:0,template_rows:0,evidence:Vec::new()})
     }
 }
 
@@ -75,28 +80,80 @@ impl SelectionReader
 
     pub(super) fn complete_row(&mut self, observation: bool, id: &str) -> Result<ObservationRow>
     {
+        let row = self.read_row(observation, id)?;
+        if row.text.len() > 8192 || row.text.chars().count() > 4096
+        {
+            return Err(Error::Resource("프로젝트에 보존할 카탈로그 원문 한 건의 크기 상한을 초과했습니다."));
+        }
+        Ok(row)
+    }
+
+    /// @brief 적층을 이미 읽은 경우 물성 관측과 같은 읽기 예산에 반영한다.
+    pub(super) fn reserve_template(&mut self, template: &super::template_rows::TemplateRow,
+        components: &[super::template_rows::TemplateRow]) -> Result<()>
+    {
+        let rows = std::iter::once(template).chain(components);
+        let bytes = rows.clone().map(|row| row.bytes).sum::<usize>();
+        if self.read_bytes + bytes > MAX_READ_BYTES
+        {
+            return Err(Error::Resource("한 선택에서 읽을 원문 크기 상한을 초과했습니다."));
+        }
+        self.read_bytes += bytes;
+        self.template_rows += rows.count();
+        Ok(())
+    }
+
+    /// @brief 적층, 게시 업체 및 출처 ID가 같은 관측만 색인으로 읽는다.
+    pub(super) fn stackup_observations(&mut self, stackup: &str, publisher: &str, source: &str) -> Result<Vec<ObservationRow>>
+    {
+        for key in [stackup, publisher, source]
+        {
+            check_text(key, 256, false)?;
+        }
+        let ids = {
+            let mut statement = self.database.prepare("SELECT record_id FROM observations INDEXED BY observations_stackup
+                WHERE stackup_id=?1 AND publisher=?2 AND source_id=?3 ORDER BY record_id LIMIT ?4")?;
+            statement.query_map(rusqlite::params![stackup,publisher,source,MAX_READ_ROWS+1], |row| row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        if ids.len() > MAX_READ_ROWS
+        {
+            return Err(Error::Resource("선택한 적층의 관측 개수 상한을 초과했습니다."));
+        }
+        ids.iter().map(|id| self.read_row(true, id)).collect()
+    }
+
+    fn read_row(&mut self, observation: bool, id: &str) -> Result<ObservationRow>
+    {
         check_text(id, 256, false)?;
         let key = (observation, id.to_owned());
         if let Some(row) = self.rows.get(&key)
         {
             return Ok(row.clone());
         }
+        if self.rows.len() + self.template_rows >= MAX_READ_ROWS
+        {
+            return Err(Error::Resource("한 선택에서 읽을 원문 행수 상한을 초과했습니다."));
+        }
         let (id_key, query) = if observation
         {
-            ("record_id", "SELECT substr(raw_json,1,4097),substr(raw_sha256,1,65),substr(source_id,1,257),substr(publisher,1,257)
+            ("record_id", "SELECT CASE WHEN length(CAST(raw_json AS BLOB))<=262144 THEN raw_json END,
+                substr(raw_sha256,1,65),substr(source_id,1,257),substr(publisher,1,257)
                 FROM observations WHERE record_id=?")
         }
         else
         {
-            ("source_id", "SELECT substr(raw_json,1,4097),substr(raw_sha256,1,65),NULL,substr(publisher,1,257)
+            ("source_id", "SELECT CASE WHEN length(CAST(raw_json AS BLOB))<=262144 THEN raw_json END,
+                substr(raw_sha256,1,65),NULL,substr(publisher,1,257)
                 FROM sources WHERE source_id=?")
         };
-        let (raw, digest, source, publisher): (String, String, Option<String>, String) = self.database.query_row(query, [id], |row| {
+        let (raw, digest, source, publisher): (Option<String>, String, Option<String>, String) = self.database.query_row(query, [id], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?,row.get(3)?))
         }).optional()?.ok_or(Error::Resource("선택한 카탈로그 관측 또는 출처가 없습니다."))?;
-        if raw.len() > 8192 || raw.chars().count() > 4096
+        let raw = raw.ok_or(Error::Resource("선택한 원문 한 행이 읽기 크기 상한을 초과했습니다."))?;
+        let bytes = self.read_bytes + raw.len() + digest.len() + publisher.len() + source.as_deref().map_or(0, str::len);
+        if bytes > MAX_READ_BYTES
         {
-            return Err(Error::Resource("프로젝트에 보존할 카탈로그 원문 한 건의 크기 상한을 초과했습니다."));
+            return Err(Error::Resource("한 선택에서 읽을 원문 크기 상한을 초과했습니다."));
         }
         if sha256(raw.as_bytes()) != digest
         {
@@ -107,6 +164,7 @@ impl SelectionReader
         {
             return Err(Error::Integrity("선택한 원문의 ID 또는 관측의 출처 연결이 다릅니다."));
         }
+        self.read_bytes = bytes;
         let row = ObservationRow {raw:value,digest,publisher,text:raw};
         self.rows.insert(key, row.clone());
         Ok(row)

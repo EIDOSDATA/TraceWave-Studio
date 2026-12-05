@@ -8,8 +8,8 @@ pub(super) const DRAFT: &str = "rfad.pcb-stackup-draft/0.1";
 pub(crate) struct StackupSource<'a>
 {
     pub catalog: &'a str,
-    id: &'a str,
-    template: bool,
+    pub(super) id: &'a str,
+    pub(super) template: bool,
 }
 
 impl Catalog

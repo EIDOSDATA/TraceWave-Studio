@@ -28375,8 +28375,8 @@
       "path": "01_개발문서/05_기능설계/03_재료/02_기판선택과_적층적용_계약.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 39397,
-      "working_tree_sha256": "7714b6553691cfda6e0b1d9598b9cae7699ac00ef90ff497613cca195c186f3e",
+      "bytes": 39588,
+      "working_tree_sha256": "abfee4f439d3928064c965625d7093ab42faf14708522278302633d7216e3d06",
       "text_lines": 367,
       "text_status": "utf8_read"
     },
@@ -32839,9 +32839,9 @@
       "path": "01_개발문서/07_검증/442_네이티브_SQLite_카탈로그_조회.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 24065,
-      "working_tree_sha256": "07a209efdadf63df685f3dd25338b602eb9e54e0480b91d5c72e7ed84027d223",
-      "text_lines": 132,
+      "bytes": 25947,
+      "working_tree_sha256": "27b86fe1cc71525ea1df34b5628222fad66cf200e75f32073038024fa7182506",
+      "text_lines": 140,
       "text_status": "utf8_read"
     },
     {
@@ -33438,8 +33438,8 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 14826,
-      "working_tree_sha256": "551e34bda655dcd9705372de794126c4c77a39da0f58a7c86faec31ebfb3e829",
+      "bytes": 15033,
+      "working_tree_sha256": "e20605363a2dc72cd2458e0dc2e529b453ad05836292c07c3a004715df30e35c",
       "text_lines": 43,
       "text_status": "utf8_read"
     },

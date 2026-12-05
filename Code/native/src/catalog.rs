@@ -10,8 +10,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod build;
+mod observed_properties;
+pub(crate) use observed_properties::{adoption_reasons, missing_condition, property_conditions};
 mod selection;
 mod stackup;
+mod stackup_match;
+mod stackup_suggestions;
 pub use build::build_pcb_catalog;
 mod template_rows;
 mod template_stackup;

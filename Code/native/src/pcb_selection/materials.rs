@@ -2,12 +2,12 @@
 
 use super::{Error, Result, Value, json, list};
 use super::preview::{decision, number, quantity, strict, text, uuid};
-use crate::catalog::SelectionReader;
+use crate::catalog::{SelectionReader, adoption_reasons, missing_condition, property_conditions};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 pub(super) const LEGACY_MODEL: &str = "isotropic_constant";
-pub(super) const TOTAL_TAN_DELTA_MODEL: &str = "isotropic_constant_total_tan_delta";
+pub(crate) const TOTAL_TAN_DELTA_MODEL: &str = "isotropic_constant_total_tan_delta";
 
 pub(super) struct MaterialSelection
 {
@@ -108,7 +108,7 @@ fn build_material(id: Uuid, item: &Value, mut reader: Option<&mut SelectionReade
         }).transpose()?;
         let evidence = source.as_ref().map(|(_, id)| id.as_str());
         let observed = source.as_ref().and_then(|(record, _)| property.map(|property| (record, property)));
-        let blocked = observed.is_some_and(|(record, property)| adoption_blocked(record, property));
+        let blocked = observed.is_some_and(|(record, property)| !adoption_reasons(record, property).is_empty());
         let (value, basis, status) = match mode
         {
             "missing" => (None,"missing","missing"),
@@ -136,7 +136,7 @@ fn build_material(id: Uuid, item: &Value, mut reader: Option<&mut SelectionReade
         if let Some((record, property)) = observed
         {
             let source_conditions = property_conditions(record, property);
-            if ["frequency_ghz", "method", "axis"].iter().any(|key| missing(&source_conditions[*key]))
+            if ["frequency_ghz", "method", "axis"].iter().any(|key| missing_condition(&source_conditions[*key]))
             {
                 selected.issues.push(issue("W_SOURCE_CONDITIONS_INCOMPLETE", field,
                     "원문 주파수, 시험법 또는 방향에 미정 조건이 있습니다. 다른 물성의 조건으로 채우지 않았습니다."));
@@ -190,53 +190,7 @@ fn property_number(value: &Value, positive: bool) -> Result<f64>
     number(value, positive, false)?.filter(|value| *value >= 0.0).ok_or(Error::Schema("재료 물성에는 유효한 수치가 필요합니다."))
 }
 
-fn adoption_blocked(record: &Value, property: &str) -> bool
-{
-    let kind = record["value_type"].as_str().unwrap_or_default().to_ascii_lowercase();
-    let descriptors = ["value_type", "material_family", "model", "axis", "anisotropy"].iter()
-        .filter_map(|key| record[*key].as_str()).collect::<Vec<_>>().join(" ").to_ascii_lowercase();
-    truthy(&record["data_conflict"]) || record["review_flags"].to_string().contains("published_source_conflict")
-        || (!record["relative_permeability"].is_null() && record["relative_permeability"].as_f64() != Some(1.0))
-        || truthy(&record["anisotropic"]) || ["anisotrop", "orthotrop", "tensor"].iter().any(|value| descriptors.contains(value))
-        || ["epsilon_tensor", "epsilon_r_tensor", "permittivity_tensor"].iter().any(|key| !record[*key].is_null())
-        || (property == "dk" && (kind.contains("effective") || kind.contains("process_and_design")))
-        || ["_min", "_max"].iter().any(|suffix| !record[format!("{property}{suffix}")].is_null())
-        || truthy(&record[format!("{property}_comparison")]) || (property == "df" && truthy(&record["df_limit_operator"]))
-        || kind.contains("range") || (property == "df" && (kind.contains("maximum") || kind.contains("limit")))
-}
 
-fn property_conditions(record: &Value, property: &str) -> Value
-{
-    let mut result = json!({});
-    for field in ["manufacturer", "product", "laminate_manufacturer", "material_form", "construction", "glass_style",
-        "resin_content_pct", "thickness_mm", "axis", "conditioning", "temperature_c", "conditioning_temperature_c", "relative_humidity_pct"]
-    {
-        result[field] = record[field].clone();
-    }
-    let (frequency, method) = if property == "df" {("df_frequency_ghz", "df_method")} else {("frequency_ghz", "method")};
-    result["frequency_ghz"] = record[frequency].clone();
-    result["method"] = record[method].clone();
-    result
-}
-
-fn truthy(value: &Value) -> bool
-{
-    match value
-    {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(value) => value.as_f64() != Some(0.0),
-        Value::String(value) => !value.is_empty(),
-        Value::Array(value) => !value.is_empty(),
-        Value::Object(value) => !value.is_empty(),
-    }
-}
-
-fn missing(value: &Value) -> bool
-{
-    value.is_null() || value.as_str().is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(),
-        "" | "not stated" | "not specified" | "unknown" | "unspecified" | "n/a"))
-}
 
 fn issue(code: &str, field: &str, message: &str) -> Value
 {

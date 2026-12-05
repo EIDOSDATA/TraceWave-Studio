@@ -175,7 +175,7 @@ fn encoded_hash(value: &Value) -> Result<(String,String)>
     Ok((raw,hash))
 }
 
-fn stable_id(kind: &str, parts: &[Value]) -> Result<String>
+pub(super) fn stable_id(kind: &str, parts: &[Value]) -> Result<String>
 {
     let identity = std::iter::once(json!(kind)).chain(parts.iter().cloned()).collect();
     let hash = sha256(&catalog_bytes(&Value::Array(identity))?);

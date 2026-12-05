@@ -49,7 +49,8 @@ const FILE_METHODS: &[(&str, &str)] = &[
     ("snapshot.create", "API-005"),
     ("design.validate", "API-006"),
 ];
-const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.connect", "catalog.search", "catalog.get", "catalog.stackup_draft"];
+const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.connect", "catalog.search", "catalog.get",
+    "catalog.stackup_draft", "catalog.stackup_suggestions"];
 const PCB_SELECTION_METHODS: &[&str] = &["pcb.selection.context", "pcb.selection.get", "pcb.selection.preview"];
 const CAD_METHODS: &[(&str, &str)] = &[
     ("geometry.build", "API-008"), ("export.preview", "API-023"), ("export.build", "API-024"), ("export.verify", "API-025"),
@@ -1789,6 +1790,7 @@ impl Session
             "catalog.search" => self.catalog.search(params["input"].clone()),
             "catalog.get" => self.catalog.get(params["input"].clone()),
             "catalog.stackup_draft" => self.catalog.stackup_draft(&params["input"]),
+            "catalog.stackup_suggestions" => self.catalog.stackup_suggestions(&params["input"]),
             _ => Err(Error::Schema("카탈로그 상태 조회에는 빈 입력이 필요합니다.")),
         }
     }
