@@ -28006,7 +28006,7 @@
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
       "bytes": 5634,
-      "working_tree_sha256": "2c6c35fe3b9aeba7bf2fc791cea5d73274df0d4213bf229dd73ea91cda7b7c08",
+      "working_tree_sha256": "5fe9cbaa3971d14df967e776ffff2d655cd6d5a030dd3ee76ce78b2fed64cc68",
       "text_lines": 55,
       "text_status": "utf8_read"
     },
@@ -28420,9 +28420,9 @@
       "path": "01_개발문서/05_기능설계/04_해석결과/03_사용자기판_단일포트_해석.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 31287,
-      "working_tree_sha256": "66b046c9dc0c5eadd55b7c54c1d89967f37e7b018a83b0f1234b7ec1ea7ec62d",
-      "text_lines": 154,
+      "bytes": 31797,
+      "working_tree_sha256": "cf2e2248629b9309d51b8daff2ed8b3cdcbd57872bdad953c673b3a71768826e",
+      "text_lines": 156,
       "text_status": "utf8_read"
     },
     {
@@ -32794,9 +32794,9 @@
       "path": "01_개발문서/07_검증/438_네이티브_공개요청과_MCP.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 257809,
-      "working_tree_sha256": "7029e5abd46c240c7859ac761dd53c5009bb12a4321cc08728e61e4447f3d003",
-      "text_lines": 1111,
+      "bytes": 259903,
+      "working_tree_sha256": "77b6bcb9b8d06f3894c2f389f751d6e610771681db6916c505154148ab440965",
+      "text_lines": 1119,
       "text_status": "utf8_read"
     },
     {
@@ -33438,8 +33438,8 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 15359,
-      "working_tree_sha256": "829c0f3213bc011488ea32ec361ed489b5666448e2c48b76d9b1337d51d6aa36",
+      "bytes": 15750,
+      "working_tree_sha256": "cfa297e738195822a28b38020b73561d00593c3e1533daaa1c2bde3eb90109e9",
       "text_lines": 43,
       "text_status": "utf8_read"
     },
@@ -33519,8 +33519,8 @@
       "path": "01_개발문서/09_개발계획/README.md",
       "category": "document_navigation",
       "review_scope": "해당 분야의 진입점과 담당 계약 연결",
-      "bytes": 1747,
-      "working_tree_sha256": "37731b35f677cac01626682279da4cfbf63e07ddfbd34bb533dd246bdabb36ff",
+      "bytes": 1861,
+      "working_tree_sha256": "1e7fd7d166c75b84a9b59b2da78fed8b92021476e258f4b0e9be910e468f24bb",
       "text_lines": 14,
       "text_status": "utf8_read"
     },

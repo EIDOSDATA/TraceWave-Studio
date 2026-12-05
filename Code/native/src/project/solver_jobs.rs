@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_REFERENCE_PROFILE, SolverInputs, SolverMode, make_native_plan,
-    make_reference_plan, prepare_native_plan, solver_digest, verify_transform};
+    make_public_pcb_plan, make_reference_plan, prepare_native_plan, solver_digest, verify_transform};
 use std::time::Duration;
 
 impl Project
@@ -16,6 +16,17 @@ impl Project
         let plan = match profile
         {
             NATIVE_PCB_PROFILE => make_native_plan(snapshot, source, settings, executable)?,
+            "rfad.openems.pcb-single-port/0.1" | "rfad.openems.pcb-multiport/0.1" =>
+            {
+                let count = source["ports"].as_array().map_or(0, Vec::len);
+                if (profile == "rfad.openems.pcb-single-port/0.1" && count != 1)
+                    || (profile == "rfad.openems.pcb-multiport/0.1" && count < 2)
+                {
+                    return Err(Error::Schema("공개 해석 프로파일과 실제 급전 수가 다릅니다."));
+                }
+                let native = super::solver_preview::native_settings(&source,&settings)?;
+                make_public_pcb_plan(snapshot,source,native,&settings,executable)?
+            }
             NATIVE_REFERENCE_PROFILE => make_reference_plan(snapshot, source, settings, executable)?,
             _ => return Err(Error::Unsupported("네이티브 분석 프로파일을 지원하지 않습니다.")),
         };

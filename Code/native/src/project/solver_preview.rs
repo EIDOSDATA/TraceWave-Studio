@@ -1,0 +1,101 @@
+//! @brief 현재 저장 개정과 공개 설정에서 네이티브 준비와 같은 격자를 읽는다.
+
+use super::{Project, design_sweep::validate_condition, design_validation::{DesignPurpose, declared_em_diagnostics, job_error, preflight},
+    study::native_pcb_settings};
+use crate::{Error, Result};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::Path;
+
+pub(crate) const METHOD: &str = "solver.preview";
+pub(crate) const PROFILE: &str = "rfad.solver-preview/0.1";
+
+impl Project
+{
+    /// @brief 원본 개정을 검토하고 프로젝트 파일이나 실행 작업을 만들지 않는다.
+    pub(crate) fn preview_solver(&self, input: &Value, executable: Option<&Path>) -> Result<Value>
+    {
+        if !input.as_object().is_some_and(|fields| fields.contains_key("expected_revision") && fields.contains_key("settings")
+            && fields.keys().all(|key| matches!(key.as_str(),"expected_revision" | "settings" | "include_all_diagnostics")))
+        {
+            return Err(Error::Schema("해석 미리보기에 기준 개정과 설정이 필요합니다."));
+        }
+        let all = input.get("include_all_diagnostics").map_or(Some(false), Value::as_bool)
+            .ok_or(Error::Schema("일괄 진단 사용 여부는 참 또는 거짓으로 입력하세요."))?;
+        let expected = crate::physical_setup::identity(&input["expected_revision"])?;
+        if expected != self.head()
+        {
+            return Err(Error::Conflict("해석 입력이 바뀌었습니다. 조건을 다시 확인하세요."));
+        }
+        let document = self.read_revision(expected)?;
+        let executable = executable.ok_or(Error::Unsupported("openEMS 실행 환경의 연결을 확인하세요."))?;
+        let public = &input["settings"];
+        let review = (|| {
+            let settings = native_settings(&document,public)?;
+            let snapshot = self.snapshot_reference(expected,&document,uuid::Uuid::nil(),"",0)?;
+            let plan = crate::solver::make_public_pcb_plan(snapshot,document.clone(),settings,public,executable)?;
+            crate::solver::preview_pcb(&plan)
+        })();
+        match review
+        {
+            Ok(result) => Ok(result),
+            Err(error) if all => Ok(blocking(&document,&error)),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// @brief 계획과 미리보기에서 같은 공개 설정을 네이티브 입력으로 옮긴다.
+pub(super) fn native_settings(document: &Value, public: &Value) -> Result<Value>
+{
+    validate_condition(public)?;
+    let ports = document["ports"].as_array().map_or(0, Vec::len);
+    if ports > 1
+    {
+        for (key,path) in [("field_probe","settings.field_probe"),("power_balance","settings.power_balance"),("radiation","settings.radiation")]
+        {
+            if public.get(key).is_some()
+            {
+                return Err(Error::Unsupported("다중 급전 S 행렬에서는 추가 전계, 방사 또는 손실 기록을 해제하세요.").at_field(path));
+            }
+        }
+    }
+    let unavailable = [("power_balance","settings.power_balance"),("compute_profile","settings.compute_profile"),
+        ("local_mesh","settings.local_mesh"),("via_junctions","settings.via_junctions"),
+        ("material_bands","settings.material_bands"),("symmetry_plane","settings.symmetry_plane")];
+    if let Some((_,path)) = unavailable.into_iter().find(|(key,_)| public.get(*key).is_some())
+    {
+        return Err(Error::Unsupported("선택한 옵션의 네이티브 PCB 격자 계산을 지원하지 않습니다.").at_field(path));
+    }
+    if let Some(violation) = declared_em_diagnostics(document)?.first()
+    {
+        return Err(Error::Diagnostic {code:"E_DESIGN_CONSTRAINT",
+            message:"선언한 설계 제약/연결/제조 규칙 위반을 해결하십시오.", details:violation["details"].clone()});
+    }
+    let name = document["metadata"]["name"].as_str().ok_or(Error::Schema("해석할 프로젝트의 이름이 필요합니다."))?;
+    native_pcb_settings(public,name)
+}
+
+fn blocking(document: &Value, error: &Error) -> Value
+{
+    let mut first = job_error(error);
+    match error
+    {
+        Error::FieldContext {path,..} => first["details"] = json!({"field_path":path}),
+        Error::Diagnostic {details,..} => first["details"] = details.clone(),
+        _ => (),
+    }
+    let mut keys = BTreeSet::new();
+    let mut rows = Vec::new();
+    for row in std::iter::once(first).chain(preflight(document,DesignPurpose::Em).unwrap_or_default())
+    {
+        let key = row["details"]["field_path"].as_str().or(row["code"].as_str()).unwrap_or_default().to_owned();
+        if row["severity"] == "blocking" && keys.insert(key)
+        {
+            rows.push(row);
+        }
+    }
+    let count = rows.len();
+    rows.truncate(128);
+    json!({"revision_id":document["revision_id"],"blocking_diagnostics":rows,"blocking_total":count})
+}

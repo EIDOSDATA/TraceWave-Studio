@@ -11,7 +11,7 @@ use uuid::Uuid;
 pub(crate) const NATIVE_PCB_PROFILE: &str = pcb::SETTINGS_SCHEMA;
 pub(crate) const NATIVE_RUNTIME_PROFILE: &str = "tracewave.openems.native/0.1";
 const PLAN_BYTES: usize = 256 * 1024;
-const MAX_RUN_SECONDS: u64 = 240;
+pub(super) const MAX_RUN_SECONDS: u64 = 240;
 
 /// @brief 구성된 공식 네이티브 프로그램의 바이트를 고정한다.
 pub(crate) fn solver_digest(executable: &Path) -> Result<String>
@@ -66,6 +66,18 @@ pub(crate) fn make_native_plan(snapshot: Value, source: Value, settings: Value, 
         return Err(Error::Resource("네이티브 분석 계획의 크기가 256 KiB를 초과했습니다."));
     }
     Ok(result)
+}
+
+/// @brief 준비와 읽기 전용 검토가 사용자가 요청한 원본 설정을 같은 사례에 보관한다.
+pub(crate) fn make_public_pcb_plan(snapshot: Value, source: Value, settings: Value, public: &Value, executable: &Path) -> Result<Value>
+{
+    let mut plan = make_native_plan(snapshot, source, settings, executable)?;
+    plan["case"]["public_settings"] = public.clone();
+    if canonical_bytes(&plan)?.len() > PLAN_BYTES
+    {
+        return Err(Error::Resource("네이티브 분석 계획의 크기가 256 KiB를 초과했습니다."));
+    }
+    Ok(plan)
 }
 
 pub(crate) struct PreparedInputs

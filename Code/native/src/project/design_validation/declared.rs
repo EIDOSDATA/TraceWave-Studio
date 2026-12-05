@@ -66,6 +66,13 @@ pub(super) fn violations(document: &Value, purpose: DesignPurpose, geometries: &
     }).collect())
 }
 
+/// @brief 해석에 사용한 선분의 공통 거리와 양쪽 최근접점을 계산한다.
+pub(crate) fn native_segment_gap(left: [[f64;2];2], right: [[f64;2];2]) -> (f64,[f64;2],[f64;2])
+{
+    let witness = boundary::separation(boundary::Curve::Segment(left[0],left[1]), boundary::Curve::Segment(right[0],right[1]));
+    (witness.distance,witness.left,witness.right)
+}
+
 fn error_message(error: &str) -> &str
 {
     error.split_once(' ').map_or(error, |(_,message)| message)

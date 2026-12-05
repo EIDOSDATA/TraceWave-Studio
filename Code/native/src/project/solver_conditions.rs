@@ -83,7 +83,8 @@ impl Project
         {
             return Err(Error::Integrity("결과와 원래 해석 계획의 개정 또는 해시가 다릅니다."));
         }
-        Ok(json!({"id":identity,"revision_id":source["revision_id"],"settings":plan["case"]["settings"],
+        let settings = plan["case"].get("public_settings").unwrap_or(&plan["case"]["settings"]);
+        Ok(json!({"id":identity,"revision_id":source["revision_id"],"settings":settings,
             "design":design_context(&source)?,"configuration":solver_condition_comparison::compare(document,&source,offset)?}))
     }
 

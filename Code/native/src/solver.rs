@@ -24,9 +24,13 @@ mod hdf;
 mod radiation;
 mod reference;
 mod plans;
+mod preview;
+mod preview_clearance;
 mod task;
 
-pub(crate) use plans::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, make_native_plan, native_runtime_identity, prepare_native_plan, solver_digest};
+pub(crate) use preview::preview_pcb;
+
+pub(crate) use plans::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, make_native_plan, make_public_pcb_plan, native_runtime_identity, prepare_native_plan, solver_digest};
 pub(crate) use field::{FieldMonitor, FieldPage, FieldSamples};
 pub(crate) use radiation::{RadiationFrame, RadiationObservations, RadiationPage, radiation_chart, radiation_observations, verify_transform};
 pub(crate) use reference::{PROFILE as NATIVE_REFERENCE_PROFILE, make_plan as make_reference_plan, prepare_reference_dipole,

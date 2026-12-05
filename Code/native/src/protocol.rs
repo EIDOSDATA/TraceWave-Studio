@@ -63,7 +63,8 @@ const ARCHIVE_METHODS: &[&str] = &[
 const EXPORT_READS: &[&str] = &["export.context", "export.list", "export.get", "export.receipt"];
 const HANDOFF_METHODS: &[&str] = &[PACKAGE_PREVIEW,PACKAGE_BUILD,PACKAGE_LIST,PACKAGE_READ,PACKAGE_RECEIPT];
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
-const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation", crate::project::solver_conditions::READ];
+const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation",
+    crate::project::solver_conditions::READ, crate::project::solver_preview::METHOD];
 const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network.preview", "network.get", "network.diagnostics",
     "network.assessment", "network.assessment.points", "network.export", "network.compare"];
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
@@ -1552,6 +1553,7 @@ impl Session
         {
             "solver.latest" if empty(data) => Ok(self.project().solver_latest()),
             crate::project::solver_conditions::READ => self.project().solver_conditions(data),
+            crate::project::solver_preview::METHOD => self.project().preview_solver(data,self.openems.as_deref()),
             "network.preview" if fields(data, &["expected_revision","operation","parameters"]) =>
                 self.project().preview_network_edit(data),
             "network.library" if fields(data, &["expected_revision"]) =>
@@ -2192,6 +2194,8 @@ fn project_methods() -> Map<String, Value>
     methods.insert("solver.radiation".to_owned(), json!({"status":"implemented","extension_profile":"rfad.radiation-chart/0.1"}));
     methods.insert(crate::project::solver_conditions::READ.to_owned(),
         json!({"status":"implemented","extension_profile":crate::project::solver_conditions::PROFILE}));
+    methods.insert(crate::project::solver_preview::METHOD.to_owned(),
+        json!({"status":"implemented","extension_profile":crate::project::solver_preview::PROFILE}));
     for name in ["solver.latest", "solver.samples"]
     {
         methods.insert(name.to_owned(), json!({"status":"implemented","extension_profile":"rfad.solver-view/0.1"}));

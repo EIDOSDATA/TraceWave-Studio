@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 mod declared;
 pub(super) use declared::layout_clearance;
+pub(crate) use declared::native_segment_gap;
 
 /// @brief 도메인 검사 결과를 현재 개정에 대한 읽기 요청으로 제공한다.
 pub(super) fn check_rules(document: &Value, data: &Value) -> Result<Value>
@@ -70,6 +71,13 @@ pub(super) fn preflight(document: &Value, purpose: DesignPurpose) -> Result<Vec<
     let mut diagnostics = preflight.diagnostics;
     diagnostics.extend(declared::violations(document, purpose, &geometries)?);
     Ok(diagnostics)
+}
+
+/// @brief 공개 해석에서 선언된 설계 규칙의 확인된 위반만 차단한다.
+pub(super) fn declared_em_diagnostics(document: &Value) -> Result<Vec<Value>>
+{
+    let geometry: Vec<_> = rows(&document["geometry"]).iter().filter(|row| row["include_in_em"] == true).collect();
+    declared::violations(document, DesignPurpose::Em, &geometry)
 }
 
 /// @brief 접수한 원본의 차단 진단만 반환하며 CAD 또는 해석 검증 상태를 바꾸지 않는다.
