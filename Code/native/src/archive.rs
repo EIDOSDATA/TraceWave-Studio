@@ -404,7 +404,7 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
     {
         crate::project::template::archive_changed_ids(forward,inverse)?
     }
-    else if let Some(changed) = crate::project::archived_geometry_ids(forward)?
+    else if let Some(changed) = crate::project::archived_geometry_ids(forward, inverse)?
     {
         changed
     }

@@ -48,8 +48,43 @@ pub(super) fn candidate_canvas_scene(document: &Value) -> Result<Value>
 pub(super) fn canvas_scene(document: &Value) -> Result<Value>
 {
     let mut omissions = Vec::new();
+    let displayed = displayed_board(document, &mut omissions);
+    let layers = rows(&document["stackup"])?;
+    let geometry = rows(&document["geometry"])?;
+    let labels = labels(geometry)?;
+    let mut shapes = Vec::new();
+    for row in geometry
+    {
+        let id = row["id"].as_str().unwrap_or_default();
+        let label = labels.get(id).map_or("", String::as_str);
+        match shape(document,row,layers,label,&mut omissions)
+        {
+            Ok(shape) => shapes.push(shape),
+            Err(reason) => omissions.push(json!({"id":row["id"],"message":reason})),
+        }
+    }
+    let ports = rows(&document["ports"])?;
+    let mut result = json!({"profile":CANVAS_PROFILE,"project_id":document["project_id"],"revision_id":document["revision_id"],
+        "unit":"mm","angle_unit":"deg","ranges":{"max_coordinate_mm":MAX_COORDINATE,
+            "min_line_length_mm":MIN_LINE,"min_abs_sweep_deg":MIN_SWEEP},"board":displayed,"shapes":shapes,"omissions":omissions,
+        "layers":layers.iter().map(|layer| json!({"id":layer["id"],"label":layer["name"],"role":layer["role"]})).collect::<Vec<_>>()});
+    if !ports.is_empty()
+    {
+        let projected: Vec<_> = ports.iter().map(|port| port_marker(document,port)).collect();
+        result["port_marker"] = projected[0].clone();
+        if projected.len() > 1
+        {
+            result["port_markers"] = json!(projected);
+        }
+    }
+    Ok(result)
+}
+
+/// @brief 기판 외곽의 같은 단위와 범위를 2D 표시와 평면 계산에 사용한다.
+pub(super) fn displayed_board(document: &Value, omissions: &mut Vec<Value>) -> Value
+{
     let board = &document["board"];
-    let displayed = if board.is_null()
+    if board.is_null()
     {
         Value::Null
     }
@@ -91,44 +126,27 @@ pub(super) fn canvas_scene(document: &Value) -> Result<Value>
             omissions.push(json!({"id":board["id"],"message":"원형 기판 외곽이 2D 좌표 범위 또는 표현 정밀도를 벗어났습니다."}));
         }
         displayed
-    };
-    let layers = rows(&document["stackup"])?;
-    let geometry = rows(&document["geometry"])?;
-    let labels = labels(geometry)?;
-    let mut shapes = Vec::new();
-    for row in geometry
-    {
-        match shape(document,row,layers,&labels,&mut omissions)
-        {
-            Ok(shape) => shapes.push(shape),
-            Err(reason) => omissions.push(json!({"id":row["id"],"message":reason})),
-        }
     }
-    let ports = rows(&document["ports"])?;
-    let mut result = json!({"profile":CANVAS_PROFILE,"project_id":document["project_id"],"revision_id":document["revision_id"],
-        "unit":"mm","angle_unit":"deg","ranges":{"max_coordinate_mm":MAX_COORDINATE,
-            "min_line_length_mm":MIN_LINE,"min_abs_sweep_deg":MIN_SWEEP},"board":displayed,"shapes":shapes,"omissions":omissions,
-        "layers":layers.iter().map(|layer| json!({"id":layer["id"],"label":layer["name"],"role":layer["role"]})).collect::<Vec<_>>()});
-    if !ports.is_empty()
-    {
-        let projected: Vec<_> = ports.iter().map(|port| port_marker(document,port)).collect();
-        result["port_marker"] = projected[0].clone();
-        if projected.len() > 1
-        {
-            result["port_markers"] = json!(projected);
-        }
-    }
-    Ok(result)
 }
 
-fn shape(document: &Value, source: &Value, layers: &[Value], labels: &BTreeMap<String,String>, omissions: &mut Vec<Value>)
+/// @brief 한 원본 도체의 2D 수량을 도면과 평면 연산이 공유한다.
+pub(super) fn projected_shape(document: &Value, source: &Value) -> Result<Value>
+{
+    let layers = rows(&document["stackup"])?;
+    let id = source["id"].as_str().ok_or(Error::Schema("도형의 식별자가 없습니다."))?;
+    shape(document, source, layers, "", &mut Vec::new())
+        .map_err(|reason| Error::Diagnostic {code: "E_GEOMETRY", message: "구리면 계산에 쓸 도체 치수를 확인하십시오.",
+            details: json!({"field_path": format!("geometry.{id}"), "reason": reason})})
+}
+
+fn shape(document: &Value, source: &Value, layers: &[Value], label: &str, omissions: &mut Vec<Value>)
     -> std::result::Result<Value, String>
 {
     let kind = source["kind"].as_str().ok_or("도형 종류가 없습니다.")?;
     let id = source["id"].as_str().ok_or("도형의 식별자가 없습니다.")?;
     let prefix = format!("geometry.{id}");
     let mut row = json!({"id":id,"kind":kind,"layer_id":source["layer_id"],"role":source["role"]});
-    apply_name(&mut row,source,&labels[id]);
+    apply_name(&mut row,source,label);
     let scalar = |key: &str| displayed_quantity(document, &source[key], "length", "mm", &format!("{prefix}.{key}"));
     let degrees = |key: &str| displayed_quantity(document, &source[key], "angle", "deg", &format!("{prefix}.{key}"));
     let point_at = |key: &str| displayed_point(document, &source[key], &format!("{prefix}.{key}"));

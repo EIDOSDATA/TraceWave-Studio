@@ -163,53 +163,28 @@ fn require_kind(row: &Value, kind: &str, field: &str) -> Result<()>
 
 fn copper(document: &Value, id: &str, previous: Option<&Value>, next: Option<&Value>, physical: bool) -> Result<()>
 {
-    let extension = &document["extensions"];
-    let records = rows(&extension["rfad.precision-origin"]["records"]);
-    let layers = rows(&document["stackup"]);
-    for feature in records.iter().filter(|record| record["operation"] == "copper_pour" && !records.iter().any(|later|
-        matches!(later["operation"].as_str(), Some("copper_pour" | "restore_copper_outline"))
-            && later["engine"]["pour_parent"] == record["id"]))
+    for (owner, _) in super::copper::active(document)
     {
-        let Some(owner) = rows(&feature["selection_ids"]).first().and_then(Value::as_str) else
+        let members = super::copper::registered_members(document, owner);
+        if owner != id && !members.iter().any(|member| member == id)
         {
-            return Err(Error::Integrity("구리면 원본 ID가 없습니다."));
+            continue;
+        }
+        let Some((before, after)) = previous.zip(next) else
+        {
+            return Err(Error::Conflict("원래 경계를 복원한 뒤 자동 채움 영역을 삭제하세요.").at_field("selection_ids"));
         };
-        let members = rows(&extension["rfad.copper-islands"]["owners"][owner]);
-        if owner == id || members.iter().any(|member| member == id)
+        if ["outer", "holes", "net_id", "layer_id"].iter().any(|name| before[*name] != after[*name])
         {
-            let Some((before, after)) = previous.zip(next) else
-            {
-                return Err(Error::Conflict("원래 경계를 복원한 뒤 자동 채움 영역을 삭제하세요.").at_field("selection_ids"));
-            };
-            if ["outer", "holes", "net_id", "layer_id"].iter().any(|name| before[*name] != after[*name])
-            {
-                return Err(Error::Conflict("원래 경계를 복원한 뒤 구리면 외곽, 넷과 층을 편집하세요.").at_field("selection_ids"));
-            }
-            if owner != id && without_name(previous) != without_name(next)
-            {
-                return Err(Error::Conflict("파생 구리 섬의 속성은 원래 채움 정의에서 변경하세요.").at_field("selection_ids"));
-            }
-            if physical
-            {
-                return Err(Error::Unsupported("구리면 재채움을 연결한 뒤 원본의 물리 속성을 편집할 수 있습니다.").at_field("geometry"));
-            }
-            continue;
+            return Err(Error::Conflict("원래 경계를 복원한 뒤 구리면 외곽, 넷과 층을 편집하세요.").at_field("selection_ids"));
         }
-        if !physical
+        if owner != id && without_name(previous) != without_name(next)
         {
-            continue;
+            return Err(Error::Conflict("파생 구리 섬의 속성은 원래 채움 정의에서 변경하세요.").at_field("selection_ids"));
         }
-        let zone = rows(&document["geometry"]).iter().find(|row| row["id"] == owner)
-            .ok_or(Error::Integrity("활성 구리면의 원래 도체를 찾을 수 없습니다."))?;
-        let order = |identity: &Value| layers.iter().find(|layer| layer["id"] == *identity)
-            .and_then(|layer| layer["order"].as_u64());
-        if previous.into_iter().chain(next).any(|row| {
-            row["net_id"] != zone["net_id"] && (row["layer_id"] == zone["layer_id"] || (row["kind"] == "via"
-                && order(&row["layer_id"]).zip(order(&row["end_layer_id"])).zip(order(&zone["layer_id"]))
-                    .is_some_and(|((first,last), layer)| (first..=last).contains(&layer))))
-        })
+        if physical
         {
-            return Err(Error::Unsupported("구리면 재채움을 연결한 뒤 영향이 있는 도체를 편집할 수 있습니다.").at_field("geometry"));
+            return Err(Error::Unsupported("구리면 자체의 물리 속성을 원래 채움 정의에서 편집하십시오.").at_field("geometry"));
         }
     }
     Ok(())

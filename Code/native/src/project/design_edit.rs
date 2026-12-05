@@ -1,5 +1,6 @@
 //! @brief 일반 설계 명령에서 원래 참조와 검증한 값을 한 개정에 저장한다.
 
+mod copper;
 mod geometry;
 mod geometry_dependencies;
 mod port;
@@ -119,10 +120,19 @@ impl Project
         let mut forward = json!({"type": kind.command(), "payload": payload});
         if matches!(kind, DesignKind::Set(Entity::Geometry) | DesignKind::Remove(Entity::Geometry))
         {
+            let refill = copper::propagate(&before, &mut changed.document, changed.changed_ids[0])?;
+            check_count(&changed.document, "geometry")?;
             let metadata = footprint_metadata::update(&before, &mut changed.document, None)?;
-            forward = footprint_metadata::command(forward, footprint_metadata::inverse(&metadata));
+            forward = copper::command(footprint_metadata::command(forward, footprint_metadata::inverse(&metadata)), refill.forward);
             changed.changed_ids.extend(footprint_metadata::changed_ids(&metadata)?);
-            changed.inverse = footprint_metadata::command(changed.inverse, metadata);
+            for id in refill.changed
+            {
+                if !changed.changed_ids.contains(&id)
+                {
+                    changed.changed_ids.push(id);
+                }
+            }
+            changed.inverse = copper::command(footprint_metadata::command(changed.inverse, metadata), refill.inverse);
         }
         let invalidation = INVALIDATION.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
         let mut history = self.edit_history().clone();
@@ -170,20 +180,30 @@ fn design_edit(before: &Value, kind: DesignKind, payload: &Value) -> Result<Desi
 /// @brief 보존한 정방향·역방향 설계 편집이 실제 개정과 일치하는지 재검증할 사본을 만든다.
 pub(crate) fn apply_design_archive(before: &Value, operation: &Value) -> Result<Value>
 {
-    let (inner, replay) = footprint_metadata::split(operation);
+    let (edit, refill) = copper::split(operation);
+    let (inner, replay) = footprint_metadata::split(edit);
     let kind = inner["type"].as_str().and_then(DesignKind::parse).ok_or(Error::Unsupported("지원하지 않는 설계 명령입니다."))?;
     let mut changed = design_edit(before, kind, &inner["payload"])?;
     if matches!(kind, DesignKind::Set(Entity::Geometry) | DesignKind::Remove(Entity::Geometry))
     {
+        if let Some(patches) = refill
+        {
+            copper::replay(before, &mut changed.document, patches)?;
+        }
+        else
+        {
+            copper::propagate(before, &mut changed.document, changed.changed_ids[0])?;
+        }
         footprint_metadata::update(before, &mut changed.document, replay)?;
     }
     Ok(changed.document)
 }
 
 /// @brief 보존 이력에서 도체 ID 뒤에 실제로 수정 상태가 바뀐 풋프린트 ID만 복원한다.
-pub(crate) fn archived_geometry_ids(operation: &Value) -> Result<Option<Vec<Uuid>>>
+pub(crate) fn archived_geometry_ids(operation: &Value, inverse: &Value) -> Result<Option<Vec<Uuid>>>
 {
-    let (inner, replay) = footprint_metadata::split(operation);
+    let (edit, refill) = copper::split(operation);
+    let (inner, replay) = footprint_metadata::split(edit);
     let field = match inner["type"].as_str()
     {
         Some("geometry.set") => &inner["payload"]["geometry"]["id"],
@@ -194,6 +214,27 @@ pub(crate) fn archived_geometry_ids(operation: &Value) -> Result<Option<Vec<Uuid
     if let Some(entries) = replay
     {
         changed.extend(footprint_metadata::changed_ids(rows(entries))?);
+    }
+    if let Some(patches) = refill
+    {
+        let (_, reversed) = copper::split(inverse);
+        for patch in rows(patches)
+        {
+            let mut affected = std::collections::BTreeSet::new();
+            let previous = reversed.into_iter().flat_map(rows).find(|item| item["owner"] == patch["owner"])
+                .ok_or(Error::Integrity("구리면 편집의 역방향 보존 이력이 없습니다."))?;
+            for row in rows(&patch["desired"]["rows"]).iter().chain(rows(&previous["desired"]["rows"]))
+            {
+                affected.insert(uuid(&row["id"], "pcb.copper-islands.id")?);
+            }
+            for id in affected
+            {
+                if !changed.contains(&id)
+                {
+                    changed.push(id);
+                }
+            }
+        }
     }
     Ok(Some(changed))
 }

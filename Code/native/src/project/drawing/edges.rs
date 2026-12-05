@@ -75,7 +75,7 @@ impl Edge
     }
 }
 
-pub(super) fn outline(board: &Value) -> Result<([f64;4],Vec<Edge>)>
+pub(in crate::project) fn outline(board: &Value) -> Result<([f64;4],Vec<Edge>)>
 {
     match board["kind"].as_str()
     {
@@ -104,7 +104,7 @@ pub(super) fn outline(board: &Value) -> Result<([f64;4],Vec<Edge>)>
     }
 }
 
-pub(super) fn shape(row: &Value) -> Result<Vec<Vec<Edge>>>
+pub(in crate::project) fn shape(row: &Value) -> Result<Vec<Vec<Edge>>>
 {
     match row["kind"].as_str()
     {
@@ -203,7 +203,7 @@ pub(in crate::project) fn inside(edges: &[Edge], [x,y]: Point) -> bool
     !crossings.is_multiple_of(2)
 }
 
-pub(super) fn polar([x,y]: Point, radius: f64, angle: f64) -> Point
+pub(in crate::project) fn polar([x,y]: Point, radius: f64, angle: f64) -> Point
 {
     let (sin,cos) = angle.to_radians().sin_cos();
     [x+radius*cos,y+radius*sin]
@@ -230,7 +230,7 @@ pub(super) fn points(value: &Value) -> Result<Vec<Point>>
         .iter().map(point).collect()
 }
 
-pub(super) fn point(value: &Value) -> Result<Point>
+pub(in crate::project) fn point(value: &Value) -> Result<Point>
 {
     if !value.as_array().is_some_and(|coordinates| coordinates.len() == 2)
     {
@@ -245,7 +245,7 @@ pub(super) fn number(value: &Value) -> Result<f64>
         .ok_or(Error::Geometry("도면 좌표와 치수는 유한한 밀리미터 값이어야 합니다."))
 }
 
-pub(super) fn positive(value: &Value) -> Result<f64>
+pub(in crate::project) fn positive(value: &Value) -> Result<f64>
 {
     let value = number(value)?;
     if value <= 0.0
