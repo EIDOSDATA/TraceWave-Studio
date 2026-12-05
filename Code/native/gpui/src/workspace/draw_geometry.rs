@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
-use crate::board_scene::{Coordinate, Curve, Drawing, LayerVisibility, PickedPoint, Projection};
+use crate::board_scene::{Coordinate, Curve, Drawing, Endpoint, LayerVisibility, PickedPoint, Projection};
 use crate::note::Note;
-use super::{Workspace, control, label, named_control, section_title, stroke};
+use super::{Workspace, control, label, layer_control, named_control, section_title, stroke};
 
 #[derive(Clone, Copy)]
 pub(super) enum Tool
@@ -37,6 +37,52 @@ impl Tool
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Relation
+{
+    Horizontal,
+    Vertical,
+    Coincident { id: Uuid, anchor: Endpoint, endpoint: Endpoint },
+}
+
+impl Relation
+{
+    fn label(self) -> &'static str
+    {
+        match self
+        {
+            Self::Horizontal => "수평 구속",
+            Self::Vertical => "수직 구속",
+            Self::Coincident { .. } => "끝점 일치",
+        }
+    }
+
+    fn command(self) -> Value
+    {
+        match self
+        {
+            Self::Horizontal => json!({"kind":"parallel","axis":"x"}),
+            Self::Vertical => json!({"kind":"parallel","axis":"y"}),
+            Self::Coincident { id, anchor, endpoint } =>
+                json!({"kind":"coincident","endpoint":endpoint.key(),"target":{"id":id,"point":anchor.key()}}),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct DraftPoint
+{
+    position: Coordinate,
+    relation: Option<Relation>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Candidate
+{
+    pick: PickedPoint,
+    relation: Option<Relation>,
+}
+
 pub(super) struct Draft
 {
     tool: Tool,
@@ -48,8 +94,9 @@ pub(super) struct Draft
     x: Entity<Note>,
     y: Entity<Note>,
     save_focus: FocusHandle,
-    points: Vec<Coordinate>,
-    cursor: Option<PickedPoint>,
+    points: Vec<DraftPoint>,
+    cursor: Option<Candidate>,
+    constraints: bool,
     clockwise: bool,
     applied: bool,
 }
@@ -63,7 +110,8 @@ impl Draft
         let y = cx.new(|cx| Note::new("draw-y", "다음 점 Y (mm)", cx).with_tab_index(54));
         let save_focus = cx.focus_handle().tab_index(57).tab_stop(true);
         Self { tool, revision, command: Uuid::new_v4(), id: Uuid::new_v4(),
-            layer: None, width, x, y, save_focus, points: Vec::new(), cursor: None, clockwise: false, applied: false }
+            layer: None, width, x, y, save_focus, points: Vec::new(), cursor: None, constraints: false,
+            clockwise: false, applied: false }
     }
 
     fn curve(&self, points: &[Coordinate]) -> Option<Curve>
@@ -76,29 +124,34 @@ impl Draft
         }
     }
 
+    fn coordinates(&self) -> Vec<Coordinate>
+    {
+        self.points.iter().map(|point| point.position).collect()
+    }
+
     fn next(&self) -> Option<&'static str>
     {
         self.tool.steps().get(self.points.len()).copied()
     }
 
-    fn push(&mut self, point: Coordinate, cx: &mut Context<Workspace>) -> Result<()>
+    fn push(&mut self, point: DraftPoint, cx: &mut Context<Workspace>) -> Result<()>
     {
         if self.next().is_none()
         {
             return Err(Error::Conflict("마지막 점을 지운 뒤 새 위치를 입력하십시오."));
         }
-        if point.iter().any(|value| !value.is_finite() || value.abs() > 1e9)
+        if point.position.iter().any(|value| !value.is_finite() || value.abs() > 1e9)
         {
             return Err(Error::Geometry("2D 표시 범위의 유한한 좌표를 입력하십시오."));
         }
-        let mut staged = self.points.clone();
-        staged.push(point);
+        let mut staged = self.coordinates();
+        staged.push(point.position);
         if staged.len() == self.tool.steps().len() && self.curve(&staged).is_none()
             || matches!((self.tool, staged.as_slice()), (Tool::Arc, &[a, b]) if gap(a, b) <= 1e-9)
         {
             return Err(Error::Geometry("서로 다른 위치의 점이나 끝 방향을 지정하십시오."));
         }
-        self.points = staged;
+        self.points.push(point);
         self.cursor = None;
         self.x.update(cx, |note, cx| note.replace_value("", cx));
         self.y.update(cx, |note, cx| note.replace_value("", cx));
@@ -107,11 +160,12 @@ impl Draft
 
     pub(super) fn pick(
         &self, drawing: &Drawing, projection: &Projection, pointer: Point<Pixels>, snapping: bool,
-    ) -> Option<PickedPoint>
+    ) -> Option<Candidate>
     {
         self.next()?;
         let layer = self.layer?;
-        let permitted = |point| match (self.tool, self.points.as_slice())
+        let points = self.coordinates();
+        let permitted = |point| match (self.tool, points.as_slice())
         {
             (Tool::Arc, &[center, start]) =>
             {
@@ -120,7 +174,39 @@ impl Draft
             }
             _ => true,
         };
-        Some(drawing.pick_point(projection, pointer, snapping, Some(layer), None, permitted))
+        let endpoint = match (self.tool, points.len())
+        {
+            (Tool::Line, 0) | (Tool::Arc, 1) => Some(Endpoint::Start),
+            (Tool::Line, 1) | (Tool::Arc, 2) => Some(Endpoint::End),
+            _ => None,
+        };
+        let proposes = self.constraints && endpoint.is_some();
+        let pick = drawing.pick_point(projection, pointer, snapping || proposes, snapping, Some(layer), None, permitted);
+        let mut candidate = Candidate { pick, relation: None };
+        if proposes
+        {
+            if let (Some((id, anchor)), Some(endpoint)) = (pick.anchor, endpoint)
+            {
+                candidate.relation = Some(Relation::Coincident { id, anchor, endpoint });
+            }
+            else if let (Tool::Line, &[start]) = (self.tool, points.as_slice())
+            {
+                let from = projection.apply(start);
+                let movement = pointer - from;
+                let [dx, dy] = [f64::from(movement.x).abs(), f64::from(movement.y).abs()];
+                if dx > 8.0 && dy <= 8.0
+                {
+                    candidate.pick = PickedPoint::free([pick.position[0], start[1]]);
+                    candidate.relation = Some(Relation::Horizontal);
+                }
+                else if dy > 8.0 && dx <= 8.0
+                {
+                    candidate.pick = PickedPoint::free([start[0], pick.position[1]]);
+                    candidate.relation = Some(Relation::Vertical);
+                }
+            }
+        }
+        Some(candidate)
     }
 
     fn quantity(note: &Entity<Note>, cx: &Context<Workspace>) -> Result<f64>
@@ -136,27 +222,33 @@ impl Draft
         {
             return Err(Error::Unit("선폭은 0보다 커야 합니다."));
         }
-        let curve = self.curve(&self.points).ok_or(Error::Geometry("모든 점과 유효한 끝 방향을 지정하십시오."))?;
-        match curve
+        let curve = self.curve(&self.coordinates()).ok_or(Error::Geometry("모든 점과 유효한 끝 방향을 지정하십시오."))?;
+        let (operation, mut values) = match curve
         {
             Curve::Line([start, end]) =>
-                Ok(("create_line", json!({"id":self.id,"layer_id":layer,"width_mm":width,"start":start,"end":end}))),
+                ("create_line", json!({"id":self.id,"layer_id":layer,"width_mm":width,"start":start,"end":end})),
             Curve::Arc { center, radius, start, sweep } =>
-                Ok(("create_arc", json!({"id":self.id,"layer_id":layer,"width_mm":width,"center":center,
-                    "radius_mm":radius,"start_angle_deg":start,"sweep_angle_deg":sweep}))),
+                ("create_arc", json!({"id":self.id,"layer_id":layer,"width_mm":width,"center":center,
+                    "radius_mm":radius,"start_angle_deg":start,"sweep_angle_deg":sweep})),
+        };
+        let relations = self.points.iter().filter_map(|point| point.relation).map(Relation::command).collect::<Vec<_>>();
+        if !relations.is_empty()
+        {
+            values["relations"] = json!(relations);
         }
+        Ok((operation, values))
     }
 
     pub(super) fn picture(&self) -> DraftPicture
     {
-        let mut points = self.points.clone();
+        let mut points = self.coordinates();
         if let Some(cursor) = self.cursor.filter(|_| self.next().is_some())
         {
-            points.push(cursor.position);
+            points.push(cursor.pick.position);
         }
         let route = self.curve(&points).map(Curve::vertices)
             .or_else(|| (matches!(self.tool, Tool::Arc) && points.len() == 2).then_some(points));
-        DraftPicture { points: self.points.clone(), route, cursor: self.cursor }
+        DraftPicture { points: self.coordinates(), route, cursor: self.cursor.map(|candidate| candidate.pick) }
     }
 
     pub(super) fn render(&self, drawing: &Drawing, visibility: &LayerVisibility, cx: &mut Context<Workspace>) -> Div
@@ -173,9 +265,17 @@ impl Draft
                     .on_click(cx.listener(move |view, _, window, cx| {
                         if let Some(draft) = view.geometry_draft.as_mut()
                         {
-                            draft.layer = Some(id);
-                            draft.cursor = None;
-                            draft.width.read(cx).focus.clone().focus(window, cx);
+                            if draft.layer != Some(id) && draft.points.iter().any(|point| point.relation.is_some())
+                            {
+                                view.error = Some("그리기 관계를 지정한 점을 지운 뒤 활성 층을 바꾸십시오.".to_owned());
+                            }
+                            else
+                            {
+                                draft.layer = Some(id);
+                                draft.cursor = None;
+                                view.error = None;
+                                draft.width.read(cx).focus.clone().focus(window, cx);
+                            }
                             cx.notify();
                         }
                     }))
@@ -186,6 +286,16 @@ impl Draft
                     .map_or_else(|| "보이는 도체층을 선택하십시오.".to_owned(), |layer| format!("활성 층 {}", layer.name))))
                 .child(div().id("draw-layer-options").tab_group().tab_index(50).flex().flex_wrap().gap_2().children(layers))
                 .child(self.width.clone())
+                .child(layer_control("draw-constraints".into(), "그리기 구속", self.constraints, 52)
+                    .aria_label("그리기 구속")
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        if let Some(draft) = view.geometry_draft.as_mut()
+                        {
+                            draft.constraints = !draft.constraints;
+                            draft.cursor = None;
+                            cx.notify();
+                        }
+                    })))
                 .when(matches!(self.tool, Tool::Arc), |panel| {
                     let text = if self.clockwise { "시계 방향" } else { "반시계 방향" };
                     panel.child(control("draw-arc-direction", text, 52).on_click(cx.listener(|view, _, _, cx| {
@@ -196,8 +306,18 @@ impl Draft
                         }
                     })))
                 })
-                .children(self.points.iter().zip(self.tool.steps()).enumerate().map(|(index, ([x, y], step))|
-                    label(format!("draw-point-{index}"), format!("{step} · X {x:.6} mm · Y {y:.6} mm"))))
+                .children(self.points.iter().zip(self.tool.steps()).enumerate().map(|(index, (point, step))| {
+                    let [x, y] = point.position;
+                    let mut text = format!("{step} · X {x:.6} mm · Y {y:.6} mm");
+                    if let Some(relation) = point.relation
+                    {
+                        text.push_str(" · ");
+                        text.push_str(relation.label());
+                    }
+                    label(format!("draw-point-{index}"), text)
+                }))
+                .when_some(self.cursor.and_then(|candidate| candidate.relation), |panel, relation|
+                    panel.child(label("draw-relation-candidate", format!("{} 후보", relation.label()))))
                 .when_some(self.next(), |panel, step| panel
                     .child(label("draw-next-point", format!("{step} 지정")))
                     .child(div().flex().flex_wrap().gap_2()
@@ -305,7 +425,8 @@ impl Workspace
         if let Some(cursor) = draft.pick(&self.drawing, &projection, pointer, self.board_edit.snapping)
             && draft.layer.is_some_and(|layer| !self.visibility.hidden_layers.contains(&layer))
         {
-            self.error = draft.push(cursor.position, cx).err().map(|error| error.to_string());
+            let point = DraftPoint { position: cursor.pick.position, relation: cursor.relation };
+            self.error = draft.push(point, cx).err().map(|error| error.to_string());
             if draft.next().is_none()
             {
                 draft.save_focus.focus(window, cx);
@@ -350,7 +471,7 @@ impl Workspace
         };
         let result = (|| -> Result<()> {
             let point = [Draft::quantity(&draft.x, cx)?, Draft::quantity(&draft.y, cx)?];
-            draft.push(point, cx)
+            draft.push(DraftPoint { position: point, relation: None }, cx)
         })();
         if result.is_ok()
         {

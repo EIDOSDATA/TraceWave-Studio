@@ -8,7 +8,7 @@ use super::{Coordinate, Drawing, Projection, arc, identifier, scalar, stroke, xy
 
 const HIT_DIP: f64 = 8.0;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Endpoint
 {
     Start,
@@ -189,11 +189,17 @@ enum Snap
 pub(crate) struct PickedPoint
 {
     pub(crate) position: Coordinate,
+    pub(crate) anchor: Option<(Uuid, Endpoint)>,
     snap: Option<Snap>,
 }
 
 impl PickedPoint
 {
+    pub(crate) fn free(position: Coordinate) -> Self
+    {
+        Self { position, anchor: None, snap: None }
+    }
+
     pub(crate) fn description(self) -> String
     {
         let [x, y] = self.position;
@@ -264,7 +270,7 @@ impl Drawing
         {
             return None;
         }
-        let mut cursor = self.pick_point(projection, position, snapping, path.layer, Some(id),
+        let mut cursor = self.pick_point(projection, position, snapping, snapping, path.layer, Some(id),
             |point| path.curve.contains_candidate(point));
         let curve = path.curve.moved(end, cursor.position)?;
         let target = curve.endpoints()[end.index()];
@@ -274,29 +280,34 @@ impl Drawing
 
     /// @brief 그리기와 끝점 편집에서 같은 화면 좌표와 스냅 우선순위를 사용한다.
     pub(crate) fn pick_point(
-        &self, projection: &Projection, position: Point<Pixels>, snapping: bool, layer: Option<Uuid>,
-        excluded: Option<Uuid>, permitted: impl Fn(Coordinate) -> bool,
+        &self, projection: &Projection, position: Point<Pixels>, snap_endpoints: bool, snap_grid: bool,
+        layer: Option<Uuid>, excluded: Option<Uuid>, permitted: impl Fn(Coordinate) -> bool,
     ) -> PickedPoint
     {
         let pointer = projection.model(position);
-        if snapping
+        let nearby = |candidate| permitted(candidate) && pointer_distance(projection.apply(candidate), position) <= HIT_DIP;
+        if let Some(layer) = layer.filter(|_| snap_endpoints)
         {
-            let nearby = |candidate| permitted(candidate) && pointer_distance(projection.apply(candidate), position) <= HIT_DIP;
-            let other = layer.and_then(|layer| self.paths.iter().filter(|(id, path)|
-                Some(**id) != excluded && path.layer == Some(layer)).flat_map(|(_, path)| path.curve.endpoints())
-                .filter(|candidate| nearby(*candidate)).min_by(|a, b| distance(*a, pointer).total_cmp(&distance(*b, pointer))));
-            if let Some(position) = other
+            let nearest = self.paths.iter().filter(|(id, path)| Some(**id) != excluded && path.layer == Some(layer))
+                .flat_map(|(&id, path)| Endpoint::BOTH.into_iter().zip(path.curve.endpoints()).map(move |(end, point)|
+                    (point, id, end)))
+                .filter(|(candidate, _, _)| nearby(*candidate))
+                .min_by(|(a, _, _), (b, _, _)| distance(*a, pointer).total_cmp(&distance(*b, pointer)));
+            if let Some((position, id, end)) = nearest
             {
-                return PickedPoint { position, snap: Some(Snap::Endpoint) };
+                return PickedPoint { position, anchor: Some((id, end)), snap: Some(Snap::Endpoint) };
             }
+        }
+        if snap_grid
+        {
             let grid = projection.grid_step();
             let rounded = pointer.map(|coordinate| (coordinate / grid).round() * grid);
             if nearby(rounded)
             {
-                return PickedPoint { position: rounded, snap: Some(Snap::Grid) };
+                return PickedPoint { position: rounded, anchor: None, snap: Some(Snap::Grid) };
             }
         }
-        PickedPoint { position: pointer, snap: None }
+        PickedPoint::free(pointer)
     }
 
     /// @brief 선택 도체의 실제 끝점과 미확정 위치를 화면의 서로 다른 표식으로 그린다.
