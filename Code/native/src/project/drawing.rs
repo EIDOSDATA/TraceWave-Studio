@@ -163,8 +163,7 @@ fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<
         Ok((pages,shape_count,omissions)) =>
         {
             let format = DrawingFormat::parse(&input["format"]);
-            let detail = options["views"].as_array().is_some_and(|views| views.iter().any(|view| view["kind"] == "detail"));
-            let mut supported = format.is_some() && !(detail && format == Some(DrawingFormat::Dxf));
+            let mut supported = format.is_some();
             if format == Some(DrawingFormat::Pdf)
             {
                 match pdf_font::Font::load().and_then(|font| {font.check_text(&pages)?; Ok(font)})
@@ -191,10 +190,6 @@ fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<
             if format.is_none()
             {
                 result["issues"] = json!([diagnostic(&Error::Unsupported("선택한 기술 도면 파일의 형식은 아직 게시할 수 없습니다."))]);
-            }
-            else if detail && format == Some(DrawingFormat::Dxf)
-            {
-                result["issues"] = json!([diagnostic(&Error::Unsupported("DXF 상세 뷰는 별도의 공간 필터가 필요합니다."))]);
             }
             result["manufacturing_verified"] = json!(false);
             result["physics_verified"] = json!(false);

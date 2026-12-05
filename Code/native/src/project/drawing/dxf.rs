@@ -1,5 +1,7 @@
 //! @brief 기술 도면을 실제 mm 좌표와 원본 XDATA가 있는 UTF-8 DXF로 기록한다.
 
+mod clip;
+
 use super::{Point, edges, rows};
 use super::edges::Edge as Segment;
 use crate::{Error, Result};
@@ -9,7 +11,7 @@ use std::fmt::{Display, Write};
 
 pub(super) const VERSION: &str = "AC1032";
 pub(super) const APP: &str = "TRACEWAVE";
-const MODEL: &str = "1F";
+pub(super) const MODEL: &str = "1F";
 const PAPER: &str = "20";
 
 struct Writer
@@ -90,7 +92,7 @@ impl Writer
         handle
     }
 
-    fn setup(&mut self, view: [f64;4], primitives: &[Value])
+    fn setup(&mut self, view: [f64;4], primitives: &[Value], clips: &[clip::Clip]) -> Result<()>
     {
         let [x,y,w,h] = view;
         self.section("HEADER");
@@ -163,9 +165,9 @@ impl Writer
             self.entry("APPID",&owner,"AcDbRegAppTableRecord",name);
         }
         self.tag("ENDTAB");
-        let owner = self.table("BLOCK_RECORD",2);
+        let owner = self.table("BLOCK_RECORD",2+clips.len());
         let spaces = [("*Model_Space",MODEL),("*Paper_Space",PAPER)];
-        for (name,handle) in spaces
+        for (name,handle) in spaces.into_iter().chain(clips.iter().map(|clip| (clip.name.as_str(),clip.block.as_str())))
         {
             self.record("BLOCK_RECORD",handle,&owner,"AcDbSymbolTableRecord");
             self.pair(100,"AcDbBlockTableRecord");
@@ -180,27 +182,44 @@ impl Writer
         self.section("BLOCKS");
         for (name,handle) in spaces
         {
-            let block = self.handle();
-            self.record("BLOCK",&block,handle,"AcDbEntity");
-            self.pair(8,"0");
-            self.pair(100,"AcDbBlockBegin");
-            self.pair(2,name);
-            self.pair(70,0);
-            self.flat_point(10,[0.0,0.0]);
-            self.pair(3,name);
-            self.pair(1,"");
-            let end = self.handle();
-            self.record("ENDBLK",&end,handle,"AcDbEntity");
-            self.pair(8,"0");
-            self.pair(100,"AcDbBlockEnd");
+            self.block_start(name,handle);
+            self.block_end(handle);
+        }
+        for clip in clips
+        {
+            self.block_start(&clip.name,&clip.block);
+            self.primitive(&primitives[clip.index],clip.index,&clip.block)?;
+            self.block_end(&clip.block);
         }
         self.tag("ENDSEC");
+        Ok(())
     }
 
-    fn entity(&mut self, item: &Value, kind: &str, class: &str) -> Result<()>
+    fn block_start(&mut self, name: &str, owner: &str)
+    {
+        let block = self.handle();
+        self.record("BLOCK",&block,owner,"AcDbEntity");
+        self.pair(8,"0");
+        self.pair(100,"AcDbBlockBegin");
+        self.pair(2,name);
+        self.pair(70,0);
+        self.flat_point(10,[0.0,0.0]);
+        self.pair(3,name);
+        self.pair(1,"");
+    }
+
+    fn block_end(&mut self, owner: &str)
     {
         let handle = self.handle();
-        self.record(kind,&handle,MODEL,"AcDbEntity");
+        self.record("ENDBLK",&handle,owner,"AcDbEntity");
+        self.pair(8,"0");
+        self.pair(100,"AcDbBlockEnd");
+    }
+
+    fn entity(&mut self, item: &Value, kind: &str, class: &str, owner: &str) -> Result<()>
+    {
+        let handle = self.handle();
+        self.record(kind,&handle,owner,"AcDbEntity");
         self.pair(8,layer(item));
         self.pair(420,color(item)?);
         self.pair(100,class);
@@ -219,9 +238,9 @@ impl Writer
         Ok(())
     }
 
-    fn hatch(&mut self, item: &Value, loops: &[Vec<Segment>]) -> Result<()>
+    fn hatch(&mut self, item: &Value, loops: &[Vec<Segment>], owner: &str) -> Result<()>
     {
-        self.entity(item,"HATCH","AcDbHatch")?;
+        self.entity(item,"HATCH","AcDbHatch",owner)?;
         self.flat_point(10,[0.0,0.0]);
         self.pair(2,"SOLID");
         self.pair(70,1);
@@ -266,9 +285,9 @@ impl Writer
         Ok(())
     }
 
-    fn polyline(&mut self, item: &Value, edges: &[Segment]) -> Result<()>
+    fn polyline(&mut self, item: &Value, edges: &[Segment], owner: &str) -> Result<()>
     {
-        self.entity(item,"LWPOLYLINE","AcDbPolyline")?;
+        self.entity(item,"LWPOLYLINE","AcDbPolyline",owner)?;
         self.pair(90,edges.len());
         self.pair(70,1);
         for edge in edges
@@ -288,12 +307,8 @@ impl Writer
         Ok(())
     }
 
-    fn primitive(&mut self, item: &Value, index: usize) -> Result<()>
+    fn primitive(&mut self, item: &Value, index: usize, owner: &str) -> Result<()>
     {
-        if item.get("clip_rect_mm").is_some()
-        {
-            return Err(Error::Unsupported("상세 영역의 DXF 자르기는 아직 연결되지 않았습니다."));
-        }
         match item["kind"].as_str()
         {
             Some("path") =>
@@ -303,22 +318,22 @@ impl Writer
                 {
                     for (part,ring) in loops.iter().enumerate()
                     {
-                        self.polyline(item,ring)?;
+                        self.polyline(item,ring,owner)?;
                         self.bind(item,index,part)?;
                     }
                     return Ok(());
                 }
-                self.hatch(item,&loops)?;
+                self.hatch(item,&loops,owner)?;
             }
             Some("line") =>
             {
-                self.entity(item,"LINE","AcDbLine")?;
+                self.entity(item,"LINE","AcDbLine",owner)?;
                 self.flat_point(10,edges::point(&item["start"])?);
                 self.flat_point(11,edges::point(&item["end"])?);
             }
             Some("text") =>
             {
-                self.entity(item,"TEXT","AcDbText")?;
+                self.entity(item,"TEXT","AcDbText",owner)?;
                 let position = edges::point(&item["position"])?;
                 self.flat_point(10,position);
                 self.pair(40,edges::number(&item["height_mm"])?);
@@ -341,13 +356,27 @@ pub(super) fn write_page(page: &Value) -> Result<Vec<u8>>
     let view = super::svg::box_mm(&page["view_box_mm"])?;
     let primitives = rows(&page["primitives"])?;
     let mut writer = Writer {body:String::new(),next:256};
-    writer.setup(view,primitives);
+    let clips = primitives.iter().enumerate().filter_map(|(index,item)| Some((index,item.get("clip_rect_mm")?)))
+        .map(|(index,rectangle)| clip::Clip::new(&mut writer,index,rectangle)).collect::<Result<Vec<_>>>()?;
+    writer.setup(view,primitives,&clips)?;
     writer.section("ENTITIES");
+    let mut clipped = clips.iter().peekable();
     for (index,item) in primitives.iter().enumerate()
     {
-        writer.primitive(item,index)?;
+        if let Some(clip) = clipped.next_if(|clip| clip.index == index)
+        {
+            clip.insert(&mut writer,item)?;
+        }
+        else
+        {
+            writer.primitive(item,index,MODEL)?;
+        }
     }
     writer.tag("ENDSEC");
+    if !clips.is_empty()
+    {
+        clip::objects(&mut writer,&clips);
+    }
     writer.tag("EOF");
     Ok(writer.body.into_bytes())
 }

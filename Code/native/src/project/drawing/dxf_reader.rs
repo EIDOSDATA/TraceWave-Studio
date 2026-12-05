@@ -1,5 +1,7 @@
 //! @brief 발행한 DXF에서 실제 엔티티와 해석형 경계를 읽어 고정 도면과 대조한다.
 
+mod clip;
+
 use super::{Point, dxf, edges, rows};
 use crate::{Error, Result};
 use serde_json::{Value,json};
@@ -44,52 +46,75 @@ pub(super) fn read_page(raw: &[u8], page: &Value) -> Result<Value>
     need(close(field(40)?,h) && close(field(41)?,w/h) && same_point([field(12)?,field(22)?],[x+w/2.0,y+h/2.0]))?;
     let mut cursor = Cursor::new(section("ENTITIES")?);
     let primitives = rows(&page["primitives"])?;
+    let mut clipped = if primitives.iter().any(|item| item.get("clip_rect_mm").is_some())
+    {
+        Some(clip::Clipped::read(tables,section("BLOCKS")?,section("OBJECTS")?)?)
+    }
+    else
+    {
+        None
+    };
     let mut entity_count = 0;
     let mut arc_count = 0;
     for (index,item) in primitives.iter().enumerate()
     {
-        let loops = if item["kind"] == "path" {rows(&item["loops"])?} else {&[]};
-        let outlines = item["kind"] == "path" && item["fill"].is_null();
-        let parts = if outlines {loops.len()} else {1};
-        for part in 0..parts
+        let (parts,arcs) = if let Some(rectangle) = item.get("clip_rect_mm")
         {
-            let kind = cursor.take(0)?;
-            let relative = cursor.tags.iter().position(|tag| tag.0 == 0).unwrap_or(cursor.tags.len());
-            let (entity,tail) = cursor.tags.split_at(relative);
-            cursor.tags = tail;
-            let xdata = entity.iter().position(|tag| *tag == (1001,dxf::APP)).ok_or(MISMATCH)?;
-            let mut binding = Cursor::new(&entity[xdata+1..]);
-            need(binding.take(1070)?.parse::<usize>().ok() == Some(index) && binding.take(1070)?.parse::<usize>().ok() == Some(part))?;
-            for key in ["source_id","layer_id","net_id","role"]
-            {
-                need(binding.take(1000)? == item[key].as_str().unwrap_or_default())?;
-            }
-            need(binding.tags.is_empty())?;
-            let mut geometry = Cursor::new(&entity[..xdata]);
-            need(u32::from_str_radix(geometry.take(5)?,16).is_ok())?;
-            geometry.literal(330,"1F")?;
-            geometry.literal(100,"AcDbEntity")?;
-            need(geometry.take(8)? == dxf::layer(item) && geometry.take(420)?.parse::<u32>().ok() == Some(dxf::color(item)?))?;
-            match (item["kind"].as_str(),kind)
-            {
-                (Some("path"),"LWPOLYLINE") if outlines => arc_count += polyline(&mut geometry,&loops[part])?,
-                (Some("path"),"HATCH") if !outlines => arc_count += hatch(&mut geometry,loops)?,
-                (Some("line"),"LINE") =>
-                {
-                    geometry.literal(100,"AcDbLine")?;
-                    need(same_point(geometry.flat(10)?,edges::point(&item["start"])?)
-                        && same_point(geometry.flat(11)?,edges::point(&item["end"])?))?;
-                }
-                (Some("text"),"TEXT") => annotation(&mut geometry,item)?,
-                _ => return Err(MISMATCH),
-            }
-            need(geometry.tags.is_empty())?;
-            entity_count += 1;
+            let (mut block,owner) = clipped.as_mut().ok_or(MISMATCH)?.geometry(&mut cursor,item,index,rectangle)?;
+            let counts = primitive(&mut block,item,index,owner)?;
+            need(block.tags.is_empty())?;
+            counts
         }
+        else
+        {
+            primitive(&mut cursor,item,index,dxf::MODEL)?
+        };
+        entity_count += parts;
+        arc_count += arcs;
     }
-    need(cursor.tags.is_empty())?;
+    need(cursor.tags.is_empty() && clipped.as_ref().is_none_or(clip::Clipped::consumed))?;
     Ok(json!({"reader":"Rust DXF 그룹과 독립 bulge 산술","objects":primitives.len(),"entities":entity_count,
         "analytical_arcs":arc_count,"coordinate_tolerance_mm":EPSILON}))
+}
+
+fn primitive(cursor: &mut Cursor<'_>, item: &Value, index: usize, owner: &str) -> Result<(usize,usize)>
+{
+    let loops = if item["kind"] == "path" {rows(&item["loops"])?} else {&[]};
+    let outlines = item["kind"] == "path" && item["fill"].is_null();
+    let parts = if outlines {loops.len()} else {1};
+    let mut arcs = 0;
+    for part in 0..parts
+    {
+        let (kind,entity) = cursor.record()?;
+        let xdata = entity.iter().position(|tag| *tag == (1001,dxf::APP)).ok_or(MISMATCH)?;
+        let mut binding = Cursor::new(&entity[xdata+1..]);
+        need(binding.take(1070)?.parse::<usize>().ok() == Some(index) && binding.take(1070)?.parse::<usize>().ok() == Some(part))?;
+        for key in ["source_id","layer_id","net_id","role"]
+        {
+            need(binding.take(1000)? == item[key].as_str().unwrap_or_default())?;
+        }
+        need(binding.tags.is_empty())?;
+        let mut geometry = Cursor::new(&entity[..xdata]);
+        need(u32::from_str_radix(geometry.take(5)?,16).is_ok())?;
+        geometry.literal(330,owner)?;
+        geometry.literal(100,"AcDbEntity")?;
+        need(geometry.take(8)? == dxf::layer(item) && geometry.take(420)?.parse::<u32>().ok() == Some(dxf::color(item)?))?;
+        match (item["kind"].as_str(),kind)
+        {
+            (Some("path"),"LWPOLYLINE") if outlines => arcs += polyline(&mut geometry,&loops[part])?,
+            (Some("path"),"HATCH") if !outlines => arcs += hatch(&mut geometry,loops)?,
+            (Some("line"),"LINE") =>
+            {
+                geometry.literal(100,"AcDbLine")?;
+                need(same_point(geometry.flat(10)?,edges::point(&item["start"])?)
+                    && same_point(geometry.flat(11)?,edges::point(&item["end"])?))?;
+            }
+            (Some("text"),"TEXT") => annotation(&mut geometry,item)?,
+            _ => return Err(MISMATCH),
+        }
+        need(geometry.tags.is_empty())?;
+    }
+    Ok((parts,arcs))
 }
 
 fn variable<'a>(tags: &'a [Tag<'a>], name: &str) -> Result<&'a [Tag<'a>]>
@@ -243,6 +268,15 @@ impl<'a> Cursor<'a>
         Self {tags}
     }
 
+    fn record(&mut self) -> Result<(&'a str,&'a [Tag<'a>])>
+    {
+        let kind = self.take(0)?;
+        let end = self.tags.iter().position(|tag| tag.0 == 0).unwrap_or(self.tags.len());
+        let (record,next) = self.tags.split_at(end);
+        self.tags = next;
+        Ok((kind,record))
+    }
+
     fn take(&mut self, code: u16) -> Result<&'a str>
     {
         let (&(actual,value),rest) = self.tags.split_first().ok_or(MISMATCH)?;
@@ -329,5 +363,24 @@ mod tests
         assert!(matches!(read_page(wrong_units.as_bytes(),&page),Err(Error::Integrity(_))));
         let wrong_annotation = text.replacen("한글 & <주석>","한글",1);
         assert!(matches!(read_page(wrong_annotation.as_bytes(),&page),Err(Error::Integrity(_))));
+    }
+
+    /// @brief 상세 블록의 실제 자르기가 꺼지거나 경계가 바뀌면 거절한다.
+    #[test]
+    fn dxf_checks_active_spatial_filter()
+    {
+        let page = json!({"view_box_mm":[0,0,297,210],"primitives":[
+            {"kind":"path","fill":[35,48,64],"role":"geometry","clip_rect_mm":[43,31,8,7],
+                "loops":[[{"kind":"arc","center":[42,35],"radius":4,"start_deg":0,"sweep_deg":360}]]}]});
+        let raw = dxf::write_page(&page).unwrap();
+        assert_eq!(read_page(&raw,&page).unwrap()["analytical_arcs"],2);
+        let text = String::from_utf8(raw).unwrap();
+        for (from,to) in [("\n71\n1\n72\n0\n73\n0\n","\n71\n0\n72\n0\n73\n0\n"),
+            ("\n10\n43\n20\n31\n","\n10\n44\n20\n31\n")]
+        {
+            let changed = text.replacen(from,to,1);
+            assert_ne!(changed,text);
+            assert!(matches!(read_page(changed.as_bytes(),&page),Err(Error::Integrity(_))));
+        }
     }
 }
