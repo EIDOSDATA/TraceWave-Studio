@@ -32830,9 +32830,9 @@
       "path": "01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 26216,
-      "working_tree_sha256": "881840b50890447e2fe5ba95c4c7828dc269332ea8b8c85085ac71d4bed266fe",
-      "text_lines": 126,
+      "bytes": 28977,
+      "working_tree_sha256": "7bc08ac327445ab08cd9f2d6d7b8237ba6a5cc180cbe7c5a55196cd147ad4191",
+      "text_lines": 140,
       "text_status": "utf8_read"
     },
     {
@@ -33438,8 +33438,8 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 20608,
-      "working_tree_sha256": "3c8d00dd3472cf4d2f3787c6c9e61d3f236b7cc46c47b9de56803763f97f1142",
+      "bytes": 20617,
+      "working_tree_sha256": "c70eec90b67678ebcf2adbb8a3d5f814d2002cc96c52c4948e737a1a6d944148",
       "text_lines": 43,
       "text_status": "utf8_read"
     },
@@ -33447,8 +33447,8 @@
       "path": "01_개발문서/09_개발계획/08_새채팅_개발인계.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 3568,
-      "working_tree_sha256": "8315ef0444635c54e1ddafbeb8f19834dfc296554c73497e4497a9986f888098",
+      "bytes": 3557,
+      "working_tree_sha256": "f9398db46caf6cc1228bf9403484fac52343de12e2419710dd309c110c9fe731",
       "text_lines": 47,
       "text_status": "utf8_read"
     },
