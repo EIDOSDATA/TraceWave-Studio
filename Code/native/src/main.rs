@@ -1,8 +1,9 @@
 //! @brief 네이티브 프로젝트의 CLI 조회와 공개 stdio 진입점이다.
 
 use std::{env, fs::File, io::{self, Read}, path::Path};
-use tracewave_core::{Catalog, Project, Session, Transport, build_pcb_catalog, build_project_archive, native_cad_worker, native_openems, preview_project_archive,
-    restore_project_archive, review_archive_for_restore, review_project_archive};
+use tracewave_core::{Catalog, Error, Project, Session, Transport, build_pcb_catalog, build_project_archive,
+    evaluate_rf_reference, native_cad_worker, native_openems, preview_project_archive, restore_project_archive,
+    review_archive_for_restore, review_project_archive};
 
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -87,6 +88,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     }
     if let [command, path, worker] = arguments.as_slice()
     {
+        if command == "rf-reference"
+        {
+            const LIMIT: usize = 4 * 1024 * 1024;
+            let mut raw = Vec::new();
+            File::open(worker)?.take((LIMIT + 1) as u64).read_to_end(&mut raw)?;
+            if raw.len() > LIMIT
+            {
+                return Err(Error::Resource("독립 RF 기준 입력이 4 MiB를 초과했습니다.").to_string().into());
+            }
+            let input = serde_json::from_slice(&raw).map_err(Error::from).map_err(|error| error.to_string())?;
+            let kind = path.to_str().ok_or("독립 RF 기준식 종류가 필요합니다.")?;
+            let report = evaluate_rf_reference(kind, &input).map_err(|error| error.to_string())?;
+            serde_json::to_writer(io::stdout().lock(), &report)?;
+            println!();
+            return Ok(());
+        }
         if command == "archive-review"
         {
             let result = review_archive_for_restore(Path::new(path), Path::new(worker))?;
@@ -125,7 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     }
     let [command, path] = arguments.as_slice() else
     {
-        return Err("사용법 tracewave-core <init|inspect|serve|mcp|cad|assemble|solve|network> <프로젝트 폴더> [입력] 또는 archive-review <보존 ZIP>".into());
+        return Err("사용법 tracewave-core <init|inspect|serve|mcp|cad|assemble|solve|network> <프로젝트 폴더> [입력] 또는 archive-review <보존 ZIP>, rf-reference <기준식> <입력 JSON>".into());
     };
     if command == "archive-review"
     {

@@ -13,6 +13,7 @@ mod pcb_selection;
 mod physical_setup;
 mod project;
 mod protocol;
+mod rf_reference;
 mod runtime;
 mod solver;
 mod translate;
@@ -29,6 +30,7 @@ pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopOu
     NetworkFileFormat, Project, RadiationObservable, RadiationPattern, RadiationSample, Revision, SelectedCsvColumns, SelectedMeasurementAttachment,
     SelectedNetworkFile, SelectedPcbSources, SelectedTouchstone};
 pub use protocol::{Session, Transport};
+pub use rf_reference::evaluate_rf_reference;
 pub use runtime::{native_cad_worker, native_openems};
 pub use translate::{MoveReceipt, MoveRequest};
 

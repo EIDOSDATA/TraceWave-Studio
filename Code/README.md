@@ -39,6 +39,18 @@ $env:TRACEWAVE_CATALOG = (Resolve-Path -LiteralPath $catalogPath).Path
 
 기존 카탈로그를 의도적으로 교체할 때는 `build`의 원문 경로 뒤에 `--replace`를 붙인다. GPUI와 공개 서비스는 같은 경로를 읽는다. [카탈로그 생성과 조회](../01_개발문서/05_기능설계/03_재료/01_기판카탈로그_조회계약.md#오프라인-구축과-실행)
 
+## 독립 RF 기준 계산
+
+빌드한 `$core`에 입력 JSON을 전달한다.
+
+```powershell
+& $core rf-reference halfwave-pattern $thetaInput
+& $core rf-reference dipole-assessment $patternInput
+& $core rf-reference symmetric-sheet $sheetInput
+```
+
+`halfwave-pattern`에는 각도 배열 `theta_deg`를 넣는다. `dipole-assessment`에는 `theta_deg`, 각도별 `normalized_power` 행렬과 `directivity_linear`·`radiation_efficiency`를 담은 `metrics`를 넣는다. `symmetric-sheet`에는 `frequency_hz`, `conductivity_s_per_m`, `thickness_m`, `permeability_h_per_m`를 양수로 명시한다. 계산값과 적용 가정은 JSON으로 출력한다. [RF 기준과 RC10 수치 대조](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#독립-rf-기준식의-rust-이식)
+
 ## 문헌 카드 원문 검증
 
 저장소 루트에서 아래 명령으로 내장 카드의 G031 중첩 ZIP과 Gerber 원문 행, G001·G008·G009의 PDF 식별자를 확인한다.
