@@ -10,6 +10,8 @@ use crate::orbit::OrbitView;
 use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
+mod log;
+
 const PAGE_SIZE: usize = 12;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -46,6 +48,8 @@ pub(super) struct JobView
     filter: Filter,
     offset: usize,
     notice: Option<String>,
+    log: Option<log::LogView>,
+    log_focus: FocusHandle,
     pub(super) entry_focus: FocusHandle,
 }
 
@@ -53,12 +57,18 @@ impl JobView
 {
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self
     {
-        Self { selected: None, filter: Filter::All, offset: 0, notice: None,
+        Self { selected: None, filter: Filter::All, offset: 0, notice: None, log: None,
+            log_focus: cx.focus_handle().tab_index(24).tab_stop(true),
             entry_focus: cx.focus_handle().tab_index(24).tab_stop(true) }
     }
 
     pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(log) = &self.log
+        {
+            return log.render(project, &self.log_focus, cx);
+        }
+
         let jobs = project.desktop_job_list();
         let matching = jobs.iter().filter(|row| self.filter.includes(row)).collect::<Vec<_>>();
         let count = matching.len();
@@ -143,6 +153,7 @@ impl JobView
             {
                 let artifacts = detail["artifacts"].as_array().map_or(0, Vec::len);
                 panel = panel.child(label("job-detail-artifacts", format!("기록 산출물 {artifacts}개")))
+                    .when(row["solver_run"].is_string(), |panel| panel.child(log::buttons(id, row, &detail, cx)))
                     .child(section_title("작업 이벤트"))
                     .child(div().id("job-event-list").accessibility_id("job-event-list").role(Role::Group)
                         .aria_label("작업 이벤트").flex().flex_col().gap_1().children(detail["events"].as_array().into_iter().flatten()
@@ -199,6 +210,7 @@ impl Workspace
         self.cancel_board_drag(cx);
         self.pane = Pane::Jobs;
         let jobs = self.jobs.get_or_insert_with(|| JobView::new(cx));
+        jobs.log = None;
         jobs.entry_focus.focus(window, cx);
         self.scroll.set_offset(Default::default());
         self.error = None;

@@ -321,7 +321,8 @@ impl Project
         self.openems_network(job.run_id)
     }
 
-    fn read_solver_raw(&self, job: &Job, manifest: &Value, relative: &str) -> Result<(Vec<u8>, Value)>
+    /// @brief 실행 매니페스트와 작업에 같은 길이와 해시가 봉인된 원시 파일을 확인한다.
+    pub(super) fn read_solver_raw(&self, job: &Job, manifest: &Value, relative: &str) -> Result<(Vec<u8>, Value)>
     {
         let role = format!("raw/{relative}");
         let artifact = job.artifacts.iter().find(|artifact| artifact["role"] == role)

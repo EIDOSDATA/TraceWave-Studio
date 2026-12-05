@@ -621,9 +621,9 @@ impl Render for Workspace
                 }));
         if let Some(jobs) = self.jobs.as_ref().filter(|_| self.pane == Pane::Jobs)
         {
-            return view.child(jobs.render(&self.project, cx)).when_some(self.error.clone(), |panel, error| {
+            return view.when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
-            });
+            }).child(jobs.render(&self.project, cx));
         }
         if let Some(output) = self.output.as_ref().filter(|_| self.pane == Pane::Output)
         {

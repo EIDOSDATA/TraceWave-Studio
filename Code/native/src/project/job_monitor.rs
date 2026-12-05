@@ -74,8 +74,35 @@ impl Project
                 event["utc"] = event["timestamp"].as_i64().map(utc).into();
             }
         }
+        detail["sealed_logs"] = json!(detail["artifacts"].as_array().into_iter().flatten().filter_map(|artifact|
+            solver_log_path(&artifact["role"])).collect::<Vec<_>>());
         Ok(detail)
     }
+
+    /// @brief 선택한 완료 해석에 속하는 로그의 원본과 봉인 참조를 읽는다.
+    pub fn desktop_job_log(&self, id: Uuid, relative: &str) -> Result<(Vec<u8>, Value)>
+    {
+        let job = self.state.jobs.values().find(|job| job.id == id && job.state() == "completed"
+            && matches!(job.operation, Operation::SolverRun { .. }))
+            .ok_or(Error::MissingArtifact("선택한 완료 해석 작업이 없습니다."))?;
+        let artifact = job.artifacts.iter().find(|artifact| solver_log_path(&artifact["role"]) == Some(relative))
+            .ok_or(Error::MissingArtifact("선택한 작업에 봉인한 로그가 없습니다."))?;
+        let suffix = format!("/runs/{}/{relative}", job.run_id);
+        if !artifact["uri"].as_str().is_some_and(|uri| uri.ends_with(&suffix))
+        {
+            return Err(Error::Integrity("봉인한 로그의 실행 경로가 다릅니다."));
+        }
+        let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(job)?)?;
+        self.read_solver_raw(job, &manifest, relative)
+    }
+}
+
+/// @brief 네이티브 openEMS와 NF2FF가 봉인한 텍스트 로그 역할의 상대 경로를 얻는다.
+fn solver_log_path(role: &Value) -> Option<&str>
+{
+    let path = role.as_str()?.strip_prefix("raw/")?;
+    let name = path.rsplit('/').next()?;
+    matches!(name, "native.log" | "nf2ff.log").then_some(path)
 }
 
 fn active(job: &Job) -> bool
