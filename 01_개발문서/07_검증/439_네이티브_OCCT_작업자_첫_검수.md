@@ -182,3 +182,11 @@ Python 없는 Windows PATH에서 본체와 작업자 빌드 및 시험을 통과
 네이티브 발행 `35bceb7c-b699-4dde-9313-36f5805321db`과 공개 RC10 발행 `2b45ec17-24cd-4788-8abf-94512e1ab178`에서 mm와 inch 말단에 같은 조립 배치를 적용했다. 두 제품의 표시 경계는 X 62.38~70 mm, Y 5~30.08 mm, Z 6~8.54 mm였다. 네이티브 재검수 `bda4191b-4490-4e0e-a86a-7aee3f5add34`에서 두 정의의 실제 부피 24 mm³와 98.322384 mm³, 저장 원본 해시와 두 환산값을 확인했다. 보고서 SHA-256은 `79f980ad287a72a2655a8de4fe2dab2a46ea9893607b7c8176c2ff809e93301c`이다. 공개 RC10의 별도 검수 `586f4ebe-719a-446c-bfac-567949d75d83`에서는 `_step_assembly` 오류를 재현했다.
 
 inch 환산을 25.5로 바꾼 원본은 두 제품의 미리보기에서 `E_UNIT`이었다. 앞서 검증한 단일 mm·inch 원본은 별도 재검수 `33bb3000-b780-4832-b70c-bb3361080927`에서 다시 통과했다. 네이티브 Windows 빌드와 OCCT·openEMS 시험을 통과했다. 저장 개정의 평면 PEC, 유전체와 형상 기반 격자로 openEMS를 실행한 결과는 440에 기록했다. 독립 CAD 제품의 AP242 재수신은 해당 환경을 확보하면 진행한다. [PEC 외곽](440_네이티브_openEMS_두포트_검증.md#저장-pcb의-일반-평면-pec-외곽) · [형상 기반 자동 격자](440_네이티브_openEMS_두포트_검증.md#저장-형상-기반-자동-격자) · [재개 조건](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
+
+## FreeCAD에서 AP242 수신
+
+2026-12-06 KST에 별도 제품 FreeCAD 26.3.0 x86_64의 Windows 압축본을 새 폴더에 풀었다. TraceWave가 OCCT 7.9.3으로 발행한 혼합 단위 AP242 조립을 새 사본과 새 사용자 설정으로 열었다. FreeCAD의 실행 정보는 OCC 8.0.2를 기록했다. 준비한 Qt 플러그인 경로를 지정한 환경에서 실제 FreeCAD 창으로 가져오고 FCStd로 저장했다. [FreeCAD 공식 배포](https://github.com/FreeCAD/FreeCAD/releases/tag/26.3)
+
+- AP242 입력 SHA-256은 `09e9de7b0430900e09315713a5a2fbac954bfffcca6a244ebd71138047206005`였다. FreeCAD 트리에서 `Mixed frame`, `Metric definition`, `Inch definition`을 확인했다. 저장한 FCStd의 SHA-256은 `2051f3663fffe71018aacbf7ed758e7edb66f951dc651b17c7d84694954175c6`이었다.
+- FCStd의 `Document.xml`에서 `Mixed frame`이 두 부품을 참조했다. 배치는 Metric `(0, 0, 0)` mm, Inch `(20, 0, 0)` mm였다. 각 부품의 B-rep는 정점 8개, 모서리 12개, 고체 1개였다. 정점으로 계산한 크기는 `4 × 3 × 2 mm`와 `0.2 × 0.3 × 0.1 mm`, 상자 부피는 `24 mm³`와 `0.006 mm³`였다. 원래 조립 검증의 배치와 부피를 대조했다.
+- FreeCAD와 TraceWave 작업자는 같은 계열의 형상 커널을 사용한다. 다른 커널의 수용을 보려면 해당 CAD 제품과 라이선스를 준비해 이 AP242 원문과 한글 중첩 조립 원문에서 트리, 이름, 위치, 단위와 부피를 다시 대조한다. NIST SFA 5.54는 ASCII 경로에서 실행 옵션을 읽었으며, 이 환경에 없는 IFCsvr 구성요소가 본 분석에 필요하다. [NIST STEP 분석기](https://www.nist.gov/services-resources/software/step-file-analyzer-and-viewer)
