@@ -4,7 +4,7 @@ use super::edges::{self, Edge, Point};
 use crate::{Error, Result};
 use std::collections::BTreeMap;
 
-const TOLERANCE_MM: f64 = 1e-8;
+pub(in crate::project) const TOLERANCE_MM: f64 = 1e-8;
 const MAX_PAIRS: usize = 1_000_000;
 const MAX_EDGES: usize = 4096;
 
@@ -43,7 +43,7 @@ fn normalized_start(angle: f64) -> f64
     angle-(angle/360.0).round_ties_even()*360.0
 }
 
-fn position(edge: Edge, t: f64) -> Point
+pub(in crate::project) fn position(edge: Edge, t: f64) -> Point
 {
     match edge
     {
@@ -52,7 +52,7 @@ fn position(edge: Edge, t: f64) -> Point
     }
 }
 
-fn span(edge: Edge) -> f64
+pub(in crate::project) fn span(edge: Edge) -> f64
 {
     match edge
     {
@@ -62,7 +62,7 @@ fn span(edge: Edge) -> f64
 }
 
 /// @brief 무한 직선과 원의 교점을 실제 선분과 원호의 매개 범위에 한정한다.
-fn parameter(edge: Edge, point: Point) -> Result<Option<f64>>
+pub(in crate::project) fn parameter(edge: Edge, point: Point) -> Result<Option<f64>>
 {
     let distance = span(edge);
     if distance <= TOLERANCE_MM
@@ -96,7 +96,7 @@ fn parameter(edge: Edge, point: Point) -> Result<Option<f64>>
 }
 
 /// @brief 원래의 두 경계에 모두 속하는 교점만 분할 위치로 사용한다.
-fn intersections(first: Edge, second: Edge) -> Result<Vec<[f64;2]>>
+pub(in crate::project) fn intersections(first: Edge, second: Edge) -> Result<Vec<[f64;2]>>
 {
     let points = match (first,second)
     {
@@ -180,7 +180,7 @@ fn intersections(first: Edge, second: Edge) -> Result<Vec<[f64;2]>>
     Ok(result)
 }
 
-fn piece(edge: Edge, start: f64, end: f64) -> Edge
+pub(in crate::project) fn piece(edge: Edge, start: f64, end: f64) -> Edge
 {
     match edge
     {

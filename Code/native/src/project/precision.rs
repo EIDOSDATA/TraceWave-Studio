@@ -2,7 +2,9 @@
 
 use super::*;
 
+mod centerline;
 mod dimensions;
+mod join;
 mod origin;
 pub(in crate::project) mod transform;
 
@@ -48,7 +50,8 @@ const OPERATIONS: &[Operation] = &[
     Operation {name:"offset",label:"영역 오프셋",fields:&["distance_mm","join","mitre_limit"]},
 ];
 
-const SUPPORTED: &[&str] = &["rotate","mirror","arc_offset","dimension_set","bind_dimension"];
+const SUPPORTED: &[&str] = &["rotate","mirror","arc_offset","dimension_set","bind_dimension",
+    "curve_split","curve_extend","curve_trim","extend_to_boundary","curve_chamfer","line_fillet","curved_fillet"];
 
 fn rows(value: &Value) -> &[Value]
 {
@@ -182,6 +185,14 @@ fn reason(document: &Value, selected: &[Value], operation: &str) -> (&'static st
         return (if dimensions::view(document,first).iter().any(|row| row[key] == true)
             {""} else {"선택 객체에 지원하는 직접 치수가 없습니다."},true);
     }
+    if matches!(operation,"curve_split" | "curve_extend" | "curve_trim" | "extend_to_boundary")
+    {
+        return (centerline_reason(document,selected,operation),true);
+    }
+    if matches!(operation,"curve_chamfer" | "line_fillet" | "curved_fillet")
+    {
+        return (join_reason(document,selected,operation),true);
+    }
     if operation == "arc_offset"
     {
         if first["kind"] != "arc_path"
@@ -214,6 +225,76 @@ fn reason(document: &Value, selected: &[Value], operation: &str) -> (&'static st
         }
     }
     ("",true)
+}
+
+fn centerline_reason(document: &Value, selected: &[Value], operation: &str) -> &'static str
+{
+    let single = matches!(operation,"curve_split" | "curve_extend");
+    let is_centerline = |row: &Value| matches!(row["kind"].as_str(),Some("line_path" | "arc_path"));
+    if single
+    {
+        if selected.len() != 1 || !is_centerline(&selected[0])
+        {
+            return "분할하거나 연장할 열린 선 또는 원호 하나를 선택하십시오.";
+        }
+        let id = &selected[0]["id"];
+        let sketch = rows(&document["extensions"]["rfad.sketch-constraints"]["groups"]);
+        if sketch.iter().flat_map(|group| rows(&group["constraints"]).iter().chain(rows(&group["protected"])))
+            .flat_map(|relation| rows(&relation["refs"])).any(|reference| reference["id"] == *id)
+        {
+            return "스케치 구속이 참조하는 도체입니다. 구속을 먼저 편집하십시오.";
+        }
+        return referenced(document,id);
+    }
+    if selected.len() != 2 || !selected.iter().all(is_centerline)
+    {
+        return "편집할 도체와 경계 도체를 선 또는 원호로 두 개 선택하십시오.";
+    }
+    if selected[0]["frame_id"] != selected[1]["frame_id"] || selected[0]["layer_id"] != selected[1]["layer_id"]
+    {
+        return "같은 좌표계와 층의 도체 두 개를 선택하십시오.";
+    }
+    ""
+}
+
+fn join_reason(document: &Value, selected: &[Value], operation: &str) -> &'static str
+{
+    if selected.len() != 2 || !selected.iter().all(|row| matches!(row["kind"].as_str(),Some("line_path" | "arc_path")))
+    {
+        return "공통 끝점을 가진 선·원호 도체 두 개를 선택하십시오.";
+    }
+    let line = |row: &Value| row["kind"] == "line_path";
+    if operation == "line_fillet" && !selected.iter().all(line)
+    {
+        return "공통 끝점을 가진 직선 도체 두 개를 선택하십시오.";
+    }
+    if operation == "curved_fillet" && selected.iter().all(line)
+    {
+        return "하나 이상의 열린 원호를 선택하십시오.";
+    }
+    let fields = ["frame_id","layer_id","net_id","material_ref","role","include_in_em","include_in_export"];
+    if fields.into_iter().any(|key| selected[0][key] != selected[1][key])
+    {
+        return "같은 좌표계, 층, 넷, 재료, 역할, 선폭 및 포함 상태인 도체만 연결할 수 있습니다.";
+    }
+    selected.iter().map(|row| referenced(document,&row["id"])).find(|message| !message.is_empty()).unwrap_or("")
+}
+
+fn referenced(document: &Value, id: &Value) -> &'static str
+{
+    if rows(&document["ports"]).iter().any(|port| port["positive_geometry_id"] == *id || port["reference_geometry_id"] == *id)
+    {
+        return "포트가 참조한 영역입니다. 급전 의미를 자동으로 새 객체에 넘기지 않습니다.";
+    }
+    if rows(&document["connections"]).iter().any(|row| rows(&row["object_ids"]).contains(id))
+    {
+        return "기대 연결이 참조한 영역입니다. 먼저 연결 참조를 명시적으로 정리하십시오.";
+    }
+    if rows(&document["geometry"]).iter().any(|row| rows(&row["pad_ids"]).contains(id))
+    {
+        return "비아가 참조한 패드입니다. 참조를 자동 교체하지 않습니다.";
+    }
+    ""
 }
 
 fn labelled(row: &Value, labels: &BTreeMap<String,String>, include_layer: bool) -> Value
@@ -281,7 +362,7 @@ fn preview(document: &Value, input: &Value, request: &Input<'_>) -> Result<Previ
         let seed = canonical_hash(&json!({"base_content_hash":base_hash,"operation":request.operation,
             "values":request.values,"selection_ids":request.selected}))?;
         let id = Uuid::new_v5(&identity(&document["project_id"])?,format!("precision:{seed}").as_bytes());
-        let mut revised = replacement(document,request,&original)?;
+        let mut revised = replacement(document,request,&original,id)?;
         if original == revised
         {
             return Err(Error::Conflict("현재 원본과 같은 결과입니다. 변경할 값을 입력하십시오.").at_field("values"));
@@ -342,7 +423,7 @@ fn preview(document: &Value, input: &Value, request: &Input<'_>) -> Result<Previ
     Ok(Preview {view:bounded(view)?,change:Some(change),origin:id})
 }
 
-fn replacement(document: &Value, request: &Input<'_>, original: &[Value]) -> Result<Vec<Value>>
+fn replacement(document: &Value, request: &Input<'_>, original: &[Value], origin: Uuid) -> Result<Vec<Value>>
 {
     let values = request.values;
     let row = &original[0];
@@ -350,6 +431,11 @@ fn replacement(document: &Value, request: &Input<'_>, original: &[Value]) -> Res
     {
         "dimension_set" => Ok(vec![dimensions::set(document,row,values)?]),
         "bind_dimension" => Ok(vec![dimensions::bind(document,row,values)?]),
+        "curve_split" => centerline::split(document,row,values,origin),
+        "curve_extend" => centerline::extend(document,row,values),
+        "curve_trim" | "extend_to_boundary" => centerline::edit_to_boundary(document,original,values,request.operation),
+        "curve_chamfer" => join::chamfer(document,original,values,origin),
+        "line_fillet" | "curved_fillet" => join::fillet(document,original,values,request.operation,origin),
         "arc_offset" =>
         {
             let mut output = row.clone();
