@@ -7,6 +7,7 @@ pub(super) use references::{has_active_pour, occupied};
 use super::{Edit, EditTarget, NativeCommand, PendingEdit, Project, editable_archive_hash, external_key};
 use super::design_sweep::expression::{ExpressionProblem, ParameterGraph, expression_record};
 use super::network_import::quantity::unit_scale;
+use super::footprint_metadata;
 use crate::{Error, MoveReceipt, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -73,19 +74,22 @@ impl Project
         }
         let before = self.read_revision(expected)?;
         let id = parameter_id(kind, payload)?;
-        let (document, changed_ids, inverse, migration) = edit_parameter(&before, kind, payload, id)?;
-        let forward = json!({"type": kind.command(), "payload": payload});
+        let mut candidate = edit_parameter(&before, kind, payload, id)?;
+        let metadata = footprint_metadata::update(&before, &mut candidate.document, None)?;
+        let forward = footprint_metadata::command(json!({"type": kind.command(), "payload": payload}), footprint_metadata::inverse(&metadata));
+        let inverse = footprint_metadata::command(candidate.inverse, metadata.clone());
+        candidate.changed_ids.splice(1..1, footprint_metadata::changed_ids(&metadata)?);
         let invalidation = INVALIDATION.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
         let mut history = self.edit_history().clone();
         history.record(Edit {
             before: expected, after: edit.revision_id, command_id: Some(edit.command_id),
-            target: EditTarget::Archive { changed_ids: changed_ids.clone(),
+            target: EditTarget::Archive { changed_ids: candidate.changed_ids.clone(),
                 undo_invalidation: invalidation.clone(), redo_invalidation: invalidation.clone() },
         });
-        edit.changed_ids = changed_ids;
+        edit.changed_ids = candidate.changed_ids;
         edit.invalidation_set = Some(invalidation);
-        edit.native_command = Some(NativeCommand::Parameter { forward, inverse, schema_migration: migration });
-        self.commit_edit(document, edit, history)
+        edit.native_command = Some(NativeCommand::Parameter { forward, inverse, schema_migration: candidate.migration });
+        self.commit_edit(candidate.document, edit, history)
     }
 
     /// @brief 동일 요청의 저장 형식 이관 정보는 최초 유효 응답에서 읽는다.
@@ -115,15 +119,30 @@ fn parameter_id(kind: ParameterKind, payload: &Value) -> Result<Uuid>
 /// @brief 편집 사본에서 수식, 차원, 이름과 기존 설계 참조를 검증한다.
 pub(crate) fn apply_parameter_archive(before: &Value, operation: &Value) -> Result<Value>
 {
-    let kind = operation["type"].as_str().and_then(ParameterKind::parse).ok_or(Error::Unsupported("지원하지 않는 매개변수 명령입니다."))?;
-    let payload = &operation["payload"];
+    let (inner, replay) = footprint_metadata::split(operation);
+    let kind = inner["type"].as_str().and_then(ParameterKind::parse).ok_or(Error::Unsupported("지원하지 않는 매개변수 명령입니다."))?;
+    let payload = &inner["payload"];
     let id = parameter_id(kind, payload)?;
-    let (document, _, _, _) = edit_parameter(before, kind, payload, id)?;
-    Ok(document)
+    let mut candidate = edit_parameter(before, kind, payload, id)?;
+    footprint_metadata::update(before, &mut candidate.document, replay)?;
+    Ok(candidate.document)
 }
 
-fn edit_parameter(before: &Value, kind: ParameterKind, payload: &Value, id: Uuid)
-    -> Result<(Value, Vec<Uuid>, Value, Option<Value>)>
+pub(crate) fn is_parameter_archive(operation: &Value) -> bool
+{
+    let (inner, _) = footprint_metadata::split(operation);
+    inner["type"].as_str().and_then(ParameterKind::parse).is_some()
+}
+
+struct ParameterEdit
+{
+    document: Value,
+    changed_ids: Vec<Uuid>,
+    inverse: Value,
+    migration: Option<Value>,
+}
+
+fn edit_parameter(before: &Value, kind: ParameterKind, payload: &Value, id: Uuid) -> Result<ParameterEdit>
 {
     let mut document = before.clone();
     let id_text = id.to_string();
@@ -186,7 +205,7 @@ fn edit_parameter(before: &Value, kind: ParameterKind, payload: &Value, id: Uuid
     let migration = (before["schema_version"] != schema).then(||
         json!({"from": before["schema_version"], "to": schema, "original_revision": before["revision_id"]}));
     document["schema_version"] = json!(schema);
-    Ok((document, changed, inverse, migration))
+    Ok(ParameterEdit { document, changed_ids: changed, inverse, migration })
 }
 
 fn literal_quantity(raw: &Value) -> Result<Value>
@@ -246,10 +265,16 @@ fn command_for(parameters: &Value, id: &str) -> Value
 /// @brief 파생값 변경 순서와 직접 지정한 매개변수를 ZIP 복원 시 되살린다.
 pub(crate) fn parameter_history_ids(before: &Value, after: &Value, operation: &Value) -> Result<Vec<Uuid>>
 {
-    let primary: Uuid = serde_json::from_value(operation["payload"]["id"].clone())?;
+    let (inner, replay) = footprint_metadata::split(operation);
+    let primary: Uuid = serde_json::from_value(inner["payload"]["id"].clone())?;
     let graph = ParameterGraph::parse(&after["parameters"]).map_err(ExpressionProblem::into_edit_error)?;
     let mut ids = vec![primary];
-    let mut seen = BTreeSet::from([primary]);
+    if let Some(entries) = replay
+    {
+        let entries = entries.as_array().ok_or(Error::Integrity("복원할 풋프린트 이력의 형식이 다릅니다."))?;
+        ids.extend(footprint_metadata::changed_ids(entries)?);
+    }
+    let mut seen: BTreeSet<_> = ids.iter().copied().collect();
     for id in graph.changed_in_order(&before["parameters"], &after["parameters"])
     {
         let id = Uuid::parse_str(id).map_err(|_| Error::Integrity("이력이 참조한 파생 매개변수 UUID가 유효하지 않습니다."))?;

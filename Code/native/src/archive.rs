@@ -404,7 +404,7 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
     {
         crate::project::template::archive_changed_ids(forward,inverse)?
     }
-    else if forward["type"] == "board.set" || forward["type"].as_str().and_then(crate::project::ParameterKind::parse).is_some()
+    else if forward["type"] == "board.set" || crate::project::is_parameter_archive(forward)
     {
         let load = |key: &str| -> Result<Value> {
             let revision: Uuid = serde_json::from_value(command[key].clone())?;

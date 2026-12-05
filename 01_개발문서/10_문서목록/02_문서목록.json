@@ -32794,9 +32794,9 @@
       "path": "01_개발문서/07_검증/438_네이티브_공개요청과_MCP.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 233240,
-      "working_tree_sha256": "eda9142c7822ceefc507fd399820bdc3b9d75d7c5fc2b6574c1bcd142950852c",
-      "text_lines": 977,
+      "bytes": 233700,
+      "working_tree_sha256": "903c38e4d462aa9838b3495f709d0429e2cce72605b1e56e353d87acbe6ac039",
+      "text_lines": 978,
       "text_status": "utf8_read"
     },
     {
