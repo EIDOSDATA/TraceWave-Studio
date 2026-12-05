@@ -126,6 +126,21 @@ impl NetworkView
         }
     }
 
+    /// @brief 현재 회로망 채널에 내보낼 고정 마커가 있는지 확인한다.
+    pub(super) fn has_fixed_markers(&self) -> bool
+    {
+        self.fixed.get(&self.channel).is_some_and(|points| !points.is_empty())
+    }
+
+    /// @brief 열린 결과와 채널을 고정한 마커 표를 코어의 외부 파일 게시에 넘긴다.
+    pub(super) fn prepare_marker_export(&self, project: &Project, detail: &Value)
+        -> tracewave_core::Result<tracewave_core::PreparedResultExport>
+    {
+        let frequencies = self.fixed.get(&self.channel).into_iter()
+            .flat_map(|points| points.keys().map(|bits| f64::from_bits(*bits))).collect();
+        project.prepare_marker_export(&detail["source"], &detail["pin"], self.channel, frequencies)
+    }
+
     /// @brief 열린 결과의 현재 채널에 원본 기록 표본을 고정한다.
     fn fix_exact(&mut self)
     {

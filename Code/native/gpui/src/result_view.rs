@@ -570,7 +570,8 @@ impl ResultView
             return panel.children(self.study.return_to_report(&self.detail["source"], cx))
                 .children(self.sweep.return_to_candidates(&self.detail["source"], cx))
                 .child(self.transform.actions(&self.detail,cx))
-                .child(self.export.render(&self.detail, cx)).child(self.network.render(&self.detail["descriptor"], cx));
+                .child(self.export.render(&self.detail, self.network.has_fixed_markers(), cx))
+                .child(self.network.render(&self.detail["descriptor"], cx));
         }
         if self.tab == Tab::Smith
         {

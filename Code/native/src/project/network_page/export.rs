@@ -54,6 +54,58 @@ impl NetworkPage
         Ok((csv.into_bytes(), mapping))
     }
 
+    /// @brief 한 채널에서 고정한 정확 표본만 주파수 순서대로 CSV에 기록한다.
+    pub(in crate::project) fn export_marker_csv(&self, channel: [usize; 2], mut frequencies_hz: Vec<f64>) -> Result<(Vec<u8>, usize)>
+    {
+        if frequencies_hz.is_empty()
+        {
+            return Err(Error::Schema("내보낼 고정 마커가 없습니다."));
+        }
+        frequencies_hz.sort_by(f64::total_cmp);
+        frequencies_hz.dedup();
+        if frequencies_hz.len() > self.frequency_hz.len()
+        {
+            return Err(Error::Schema("고정 마커가 원본 표본 수를 초과했습니다."));
+        }
+        let fields = ["frequency_hz", "real", "imag", "magnitude", "magnitude_db", "magnitude_db_state",
+            "phase_deg", "phase_state", "group_delay_ns", "group_delay_ns_state", "status"];
+        let mut csv = fields.join(",");
+        csv.push_str(",receiving_z0_ohm_real,receiving_z0_ohm_imag,driven_z0_ohm_real,driven_z0_ohm_imag\n");
+        for frequency in &frequencies_hz
+        {
+            let marker = self.marker(channel, *frequency)?;
+            let point = marker["point"].as_object()
+                .ok_or(Error::Conflict("고정 마커의 원본 주파수 표본이 없습니다."))?;
+            for (index, field) in fields.iter().enumerate()
+            {
+                if index > 0
+                {
+                    csv.push(',');
+                }
+                match &point[*field]
+                {
+                    Value::Number(value) => write!(csv, "{value}").expect("문자열에 수치를 추가할 수 있어야 합니다."),
+                    Value::String(state) => csv.push_str(state),
+                    _ => {}
+                }
+            }
+            for port in channel
+            {
+                for part in 0..2
+                {
+                    csv.push(',');
+                    if let Some(value) = point["z0_ohm"][port][part].as_number()
+                    {
+                        write!(csv, "{value}").expect("문자열에 기준값을 추가할 수 있어야 합니다.");
+                    }
+                }
+            }
+            csv.push('\n');
+        }
+        check_export_size(csv.len())?;
+        Ok((csv.into_bytes(), frequencies_hz.len()))
+    }
+
     /// @brief 유효한 단일종단 S 행렬과 주파수 불변 실수 기준을 Touchstone Full로 내보낸다.
     pub(in crate::project) fn export_touchstone(&self) -> Result<Vec<u8>>
     {

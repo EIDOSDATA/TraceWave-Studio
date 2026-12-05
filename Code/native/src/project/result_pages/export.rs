@@ -95,14 +95,26 @@ impl Project
         {
             self.encode_network_files(&result.dataset,&table,entry,format,"network.bin")?
         };
-        let sidecar = json!({"schema":"rfad.network-export/0.1","export_context_schema":"rfad.result-export-context/0.1",
-            "source":source,"pin":pin,"dataset":entry,"dataset_artifact":result.artifact,
-            "descriptor":table.descriptor(&result.dataset),"provenance":result.dataset["provenance"],"mapping":mapping,
-            "source_revision":revision_info(&result.document)?,"source_snapshot":result.snapshot,
-            "source_document_role":result.document_role,"selection_values":result.selection_values(),"historical_assessments":result.assessments,
-            "physical_validation":"not_established","numerical_details":numerical_details(&result),"source_unmodified":true});
+        let sidecar = pinned_export_context(source, pin, &result, &table, mapping)?;
         let workspace = self.protected_workspace().to_owned();
         Ok(PreparedResultExport {file_name, bytes, sidecar, workspace})
+    }
+
+    /// @brief 같은 원본의 고정 마커, 시도와 기준면을 데스크톱 CSV 게시용으로 준비한다.
+    pub fn prepare_marker_export(
+        &self, source: &Value, pin: &Value, channel: [usize; 2], frequencies_hz: Vec<f64>,
+    ) -> Result<PreparedResultExport>
+    {
+        let result = self.pinned_source(source, pin)?;
+        let table = NetworkPage::decode(&result.dataset)?;
+        let (bytes, count) = table.export_marker_csv(channel, frequencies_hz)?;
+        let mut sidecar = pinned_export_context(source, pin, &result, &table, Value::Null)?;
+        sidecar["schema"] = json!("rfad.network-marker-export/0.1");
+        let [row, column] = channel;
+        sidecar["marker_selection"] = json!({"channel":{"row":row,"column":column},
+            "count":count,"frequency_unit":"Hz","data_sha256":sha256(&bytes)});
+        let workspace = self.protected_workspace().to_owned();
+        Ok(PreparedResultExport {file_name:"network-markers.csv".to_owned(), bytes, sidecar, workspace})
     }
 
     /// @brief 현재 라이브러리와 고정 결과에 같은 교환 형식 및 파일 상한을 적용한다.
@@ -158,6 +170,16 @@ impl Project
             error => error,
         })
     }
+}
+
+fn pinned_export_context(source: &Value, pin: &Value, result: &ResultSource, table: &NetworkPage, mapping: Value) -> Result<Value>
+{
+    Ok(json!({"schema":"rfad.network-export/0.1","export_context_schema":"rfad.result-export-context/0.1",
+        "source":source,"pin":pin,"dataset":result.record["entry"],"dataset_artifact":result.artifact,
+        "descriptor":table.descriptor(&result.dataset),"provenance":result.dataset["provenance"],"mapping":mapping,
+        "source_revision":revision_info(&result.document)?,"source_snapshot":result.snapshot,
+        "source_document_role":result.document_role,"selection_values":result.selection_values(),"historical_assessments":result.assessments,
+        "physical_validation":"not_established","numerical_details":numerical_details(result),"source_unmodified":true}))
 }
 
 fn export_response(file_name: &str, bytes: &[u8], sidecar: Value, identity: Option<(&Value,&Value)>) -> Result<Value>

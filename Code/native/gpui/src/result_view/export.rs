@@ -14,9 +14,16 @@ pub(super) struct ExportView
     notice: Option<(String, bool)>,
 }
 
+#[derive(Clone, Copy)]
+enum ExportKind
+{
+    Network(&'static str),
+    FixedMarkers,
+}
+
 impl ExportView
 {
-    pub(super) fn render(&self, description: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, description: &Value, has_markers: bool, cx: &mut Context<Workspace>) -> Div
     {
         let formats = super::array(&description["available_exports"]);
         let buttons = [
@@ -25,15 +32,18 @@ impl ExportView
             ("result-export-hdf5", "HDF5 저장", "hdf5"),
             ("result-export-source", "보존 원문 저장", "source"),
         ];
-        let controls = buttons.into_iter().enumerate().filter(|(_, (_, _, format))| formats.iter().any(|available| available == *format));
+        let controls = buttons.into_iter().enumerate()
+            .filter(|(_, (_, _, format))| formats.iter().any(|available| available == *format))
+            .map(|(index, (id, label, format))| (index as isize, id, label, ExportKind::Network(format)))
+            .chain(has_markers.then_some((buttons.len() as isize, "result-export-markers", "이 채널 고정 마커 CSV 저장", ExportKind::FixedMarkers)));
         let active = self.pending.is_none();
         div().flex().flex_col().gap_1()
             .child(div().id("result-export-formats").accessibility_id("result-export-formats").role(Role::Group)
                 .aria_label("결과와 당시 조건 내보내기").tab_group().tab_index(39).flex().flex_wrap().gap_2()
-                .children(controls.map(|(index, (id, label, format))| {
-                    control(id, label, index as isize)
+                .children(controls.map(|(index, id, label, kind)| {
+                    control(id, label, index)
                         .when(!active, |button| button.opacity(0.55).tab_stop(false))
-                        .when(active, |button| button.on_click(cx.listener(move |workspace, _, _, cx| begin(workspace, format, cx))))
+                        .when(active, |button| button.on_click(cx.listener(move |workspace, _, _, cx| begin(workspace, kind, cx))))
                 })))
             .when_some(self.notice.as_ref(), |panel, (message, failed)| {
                 panel.child(div().id("result-export-status").accessibility_id("result-export-status")
@@ -42,14 +52,19 @@ impl ExportView
     }
 }
 
-fn begin(workspace: &mut Workspace, format: &'static str, cx: &mut Context<Workspace>)
+fn begin(workspace: &mut Workspace, kind: ExportKind, cx: &mut Context<Workspace>)
 {
     let pending = workspace.update_results(|view, project| {
         if view.export.pending.is_some() || !view.detail.is_object()
         {
             return None;
         }
-        match project.prepare_result_export(&view.detail["source"], &view.detail["pin"], format)
+        let prepared = match kind
+        {
+            ExportKind::Network(format) => project.prepare_result_export(&view.detail["source"], &view.detail["pin"], format),
+            ExportKind::FixedMarkers => view.network.prepare_marker_export(project, &view.detail),
+        };
+        match prepared
         {
             Ok(prepared) =>
             {
