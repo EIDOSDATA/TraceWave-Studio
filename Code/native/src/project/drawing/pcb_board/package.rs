@@ -341,7 +341,7 @@ fn check_file_bytes(files: &[File]) -> Result<()>
     Ok(())
 }
 
-fn check_folder(path: &Path, count: usize) -> Result<()>
+pub(super) fn check_folder(path: &Path, count: usize) -> Result<()>
 {
     if !fs::symlink_metadata(path)?.file_type().is_dir() || path.canonicalize()? != path
     {
@@ -365,18 +365,37 @@ fn check_folder(path: &Path, count: usize) -> Result<()>
 /// @brief 임시 폴더에 전부 저장하고 원래 요청 폴더가 있으면 읽기 검수로 복구한다.
 fn publish_files(parent: &Path, target: &Path, files: &[File]) -> Result<()>
 {
-    check_file_bytes(files)?;
+    let payloads = files.iter().map(|file| (file.kind.name,file.raw.as_slice())).collect::<Vec<_>>();
+    publish_payloads(parent,target,&payloads,".tracewave-kicad-")
+}
+
+/// @brief 승인한 교환 파일만 같은 소유 폴더의 임시 위치에서 원자 발행한다.
+pub(super) fn publish_payloads(parent: &Path, target: &Path, files: &[(&str,&[u8])], prefix: &str) -> Result<()>
+{
+    if files.iter().map(|(_,raw)| raw.len() as u64).sum::<u64>() > PACKAGE_BYTES
+    {
+        return Err(Error::Resource("전체 교환 패키지가 64 MiB 상한을 초과했습니다."));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for (name,_) in files
+    {
+        crate::archive::validate_path(name)?;
+        if name.contains('/') || name.contains('\\') || !seen.insert(name.to_ascii_lowercase())
+        {
+            return Err(Error::Schema("교환 패키지의 파일명은 중복 없는 상대 이름이어야 합니다."));
+        }
+    }
     match fs::symlink_metadata(target)
     {
         Ok(_) => (),
         Err(error) if error.kind() == ErrorKind::NotFound =>
         {
-            let temporary = tempfile::Builder::new().prefix(".tracewave-kicad-").tempdir_in(parent)?;
+            let temporary = tempfile::Builder::new().prefix(prefix).tempdir_in(parent)?;
             let staged = temporary.path().join("publish");
             fs::create_dir(&staged)?;
-            for file in files
+            for (name,raw) in files
             {
-                write_immutable(&staged.join(file.kind.name),&file.raw)?;
+                write_immutable(&staged.join(name),raw)?;
             }
             crate::archive::publish_project_folder(&staged,target)?;
         }

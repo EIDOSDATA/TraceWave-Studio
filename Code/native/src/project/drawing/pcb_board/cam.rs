@@ -6,9 +6,19 @@ use crate::{Error, Result, canonical_bytes, canonical_hash};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod model;
+mod publication;
+mod reader;
+mod writer;
+
 pub(crate) const CAM_PROFILE: &str = "rfad.exchange.cam/0.1";
 pub(crate) const CAM_FORMAT: &str = "gerber_job";
-const PRODUCER: &str = "tracewave.cam-preview/1";
+const PRODUCER: &str = "tracewave.cam/0.1";
+
+fn review_hash(snapshot: &Value, options: &Value) -> Result<String>
+{
+    canonical_hash(&json!({"profile":CAM_PROFILE,"format":CAM_FORMAT,"snapshot":snapshot,"options":options,"producer":PRODUCER}))
+}
 
 impl Project
 {
@@ -23,16 +33,22 @@ impl Project
             "review_hash":null,"pages":[],"issues":[]});
         let order = records(&options["layer_ids"]);
         let layer = input.get("view_layer_id");
-        match Board::read_for(&document,&snapshot,Some(order)).and_then(|board| board.preview_with(layer,false))
+        match Board::read_for(&document,&snapshot,Some(order)).and_then(|board| {
+            let preview = board.preview_with(layer,false)?;
+            Ok((preview,model::Model::read(&board,order)))
+        })
         {
-            Ok(preview) =>
+            Ok((preview,model)) =>
             {
                 result.as_object_mut().expect("CAM 검토 응답은 객체입니다.")
                     .extend(preview.as_object().expect("CAM 화면 내용은 객체입니다.").clone());
-                result["review_hash"] = json!(canonical_hash(&json!({"profile":CAM_PROFILE,"format":CAM_FORMAT,
-                    "snapshot":snapshot,"options":options,"producer":PRODUCER}))?);
-                result["runtime_configured"] = json!(false);
-                result["issues"] = json!([diagnostic(&Error::Unsupported("Gerber · XNC · Job의 네이티브 발행이 필요합니다."))]);
+                result["review_hash"] = json!(review_hash(&snapshot,options)?);
+                result["runtime_configured"] = json!(true);
+                result["can_build"] = json!(model.is_ok());
+                if let Err(error) = model
+                {
+                    result["issues"] = json!([diagnostic(&error)]);
+                }
                 result["manufacturing_verified"] = json!(false);
                 result["physics_verified"] = json!(false);
                 result["notice"] = json!("고정 스냅샷의 출력 검토입니다. 제작 조건과 실측 정확도의 합격을 뜻하지 않습니다.");

@@ -59,6 +59,11 @@ impl Project
                 KiCadFormat::Footprint => Ok(Operation::PcbFootprintVerify {original_job_id:job,manifest_sha256}),
             };
         }
+        if self.is_cam_output(job)
+        {
+            self.check_cam_reception(job,manifest)?;
+            return Ok(Operation::PcbCamVerify {original_job_id:job,manifest_sha256:manifest.to_owned()});
+        }
         let worker_sha256 = cad_worker_digest(worker.ok_or(Error::Unsupported("STEP 재검수에는 OCCT 작업자를 연결하십시오."))?)?;
         self.step_source(job,manifest)?;
         Ok(Operation::CadVerify {original_job_id:job,manifest_sha256:manifest.to_owned(),worker_sha256})

@@ -225,10 +225,12 @@ fn completed_work(job: &Job, result: &Value, revision: Uuid) -> Result<Option<Ev
     {
         Operation::Cad {purpose:CadPurpose::Geometry,..} => ("geometry.build",Value::Null),
         Operation::Cad {purpose:CadPurpose::Step,..} => ("export.build",json!("step")),
-        Operation::DrawingBuild {input} | Operation::PcbBoardBuild {input} | Operation::PcbFootprintBuild {input} =>
+        Operation::DrawingBuild {input} | Operation::PcbBoardBuild {input} | Operation::PcbFootprintBuild {input}
+            | Operation::PcbCamBuild {input} =>
             ("export.build",input["format"].clone()),
         Operation::DrawingVerify {..} | Operation::CadVerify {..}
-            | Operation::PcbBoardVerify {..} | Operation::PcbFootprintVerify {..} => ("export.verify",Value::Null),
+            | Operation::PcbBoardVerify {..} | Operation::PcbFootprintVerify {..} | Operation::PcbCamVerify {..} =>
+            ("export.verify",Value::Null),
         Operation::SolverRun {..} =>
         {
             let artifact = &result["normalized_result"];

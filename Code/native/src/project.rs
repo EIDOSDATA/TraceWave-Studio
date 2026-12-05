@@ -1144,7 +1144,8 @@ impl Project
                 Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } | Operation::CadPreview { .. }
                     | Operation::DrawingBuild { .. } | Operation::DrawingVerify { .. }
                     | Operation::PcbBoardBuild { .. } | Operation::PcbBoardVerify { .. }
-                    | Operation::PcbFootprintBuild { .. } | Operation::PcbFootprintVerify { .. });
+                    | Operation::PcbFootprintBuild { .. } | Operation::PcbFootprintVerify { .. }
+                    | Operation::PcbCamBuild { .. } | Operation::PcbCamVerify { .. });
             if operation.state() == "running" && !repeatable
             {
                 pending.add_event("interrupted", now, None);
@@ -1193,6 +1194,9 @@ impl Project
             Operation::PcbBoardVerify { original_job_id, manifest_sha256 }
                 | Operation::PcbFootprintVerify { original_job_id, manifest_sha256 } =>
                 return self.verify_kicad(job.run_id,*original_job_id,manifest_sha256),
+            Operation::PcbCamBuild { input } => return self.publish_cam(job.run_id,input),
+            Operation::PcbCamVerify { original_job_id, manifest_sha256 } =>
+                return self.verify_cam(job.run_id,*original_job_id,manifest_sha256),
             Operation::SolverPlan { plan } => return self.publish_solver_plan(job.run_id, plan),
             Operation::SolverPrepare { analysis_plan, prepared_id, budget_seconds } =>
                 return self.publish_solver_preparation(job.run_id, analysis_plan, *prepared_id, *budget_seconds, job.output_limit_bytes),
@@ -1216,6 +1220,7 @@ impl Project
             Operation::PcbBoardBuild { .. } | Operation::PcbBoardVerify { .. }
                 | Operation::PcbFootprintBuild { .. } | Operation::PcbFootprintVerify { .. } =>
                 unreachable!("KiCad 요청을 먼저 처리했습니다."),
+            Operation::PcbCamBuild { .. } | Operation::PcbCamVerify { .. } => unreachable!("CAM 요청을 먼저 처리했습니다."),
             Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } => unreachable!("해석 입력 게시 요청을 먼저 처리했습니다."),
             Operation::Save =>
             {

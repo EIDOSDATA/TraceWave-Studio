@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 pub(super) type Point = [f64;2];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Edge
 {
     Line {start:Point,end:Point},
