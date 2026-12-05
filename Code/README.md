@@ -142,7 +142,8 @@ GUI는 준비된 CAD 및 출력 환경을 자동으로 찾는다. 다른 위치�
 .venv/Scripts/python.exe -X utf8 -m unittest discover -s tests -v
 ctest --preset windows-release
 .venv/Scripts/python.exe -X utf8 tools/build_implementation_audit.py --check
-.venv/Scripts/python.exe -X utf8 tools/documentation/check_documents.py
+pwsh -NoProfile -File native/check-documents.ps1
+pwsh -NoProfile -File native/check-approved-screens.ps1
 ```
 
 실제 GUI 시험은 `RFAD_GUI_EXE`, OCCT 시험은 `RFAD_CAD_PYTHON`, WSL 계산은 시험별 실행 조건을 사용한다. 통과와 조건부 제외 건수는 [검증 안내](../01_개발문서/07_검증/README.md)에서 확인한다.
