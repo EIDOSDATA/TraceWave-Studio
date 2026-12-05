@@ -28249,8 +28249,8 @@
       "path": "01_개발문서/05_기능설계/02_설계편집/03_이차원표시와_직접편집.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 13977,
-      "working_tree_sha256": "da0e246cb863d5280aa91795f0ef27e270879173d45fcd064de4b4416c926586",
+      "bytes": 14419,
+      "working_tree_sha256": "4a56818d24e141dd756cf1c24c9e5154e1c68f61c5c3ffdbd34c83b990cbdf85",
       "text_lines": 90,
       "text_status": "utf8_read"
     },
@@ -32794,9 +32794,9 @@
       "path": "01_개발문서/07_검증/438_네이티브_공개요청과_MCP.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 224410,
-      "working_tree_sha256": "19579d051ff968f07643a7477d243fc36bdbf7a751c147d3e5d6afac9c352e4e",
-      "text_lines": 929,
+      "bytes": 225581,
+      "working_tree_sha256": "155ca9946422c20795feb77b26540154a0ab8971836568370b2ae5c42aa93ff1",
+      "text_lines": 937,
       "text_status": "utf8_read"
     },
     {
@@ -33438,8 +33438,8 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 10874,
-      "working_tree_sha256": "b4506fb28e13c9204a24355f2d4e734884e38cc901e9f2fc6b23a7098e73c487",
+      "bytes": 11012,
+      "working_tree_sha256": "f1f147263b07178558369b9dad32ebde954d161bc58cff14929764871640ac44",
       "text_lines": 41,
       "text_status": "utf8_read"
     },

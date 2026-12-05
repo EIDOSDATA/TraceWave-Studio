@@ -21,6 +21,8 @@ use uuid::Uuid;
 
 mod cad_jobs;
 mod canvas_scene;
+mod canvas_public;
+pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BYTES, EDIT_VIEW_TRANSPORT, PAGE_ROWS};
 mod design_validation;
 mod drawing;
 pub(crate) use design_validation::{DesignPurpose, PROFILE as DESIGN_VALIDATION_PROFILE};

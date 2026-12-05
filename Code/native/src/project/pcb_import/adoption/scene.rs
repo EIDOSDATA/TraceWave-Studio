@@ -12,9 +12,16 @@ const FEATURE_LISTS: &[(&str,&str,&str)] = &[
 pub(in crate::project) fn show(document: &Value) -> Result<Value>
 {
     let mut scene = canvas_scene::candidate_canvas_scene(document)?;
+    attach_features(document, &mut scene);
+    Ok(scene)
+}
+
+/// @brief 선택 목록에 공통 PCB 원문과 객체 소유 정보를 붙인다.
+pub(in crate::project) fn attach_features(document: &Value, scene: &mut Value)
+{
     if document.get("pcb").is_none() && document["board"].get("cutouts").is_none()
     {
-        return Ok(scene);
+        return;
     }
     let mut owners = BTreeMap::new();
     for footprint in rows(&document["pcb"]["footprints"])
@@ -65,7 +72,6 @@ pub(in crate::project) fn show(document: &Value) -> Result<Value>
         }
     }
     scene["pcb_features"] = json!(features);
-    Ok(scene)
 }
 
 /// @brief 확인되지 않은 개구는 미정으로 유지하고 명시된 음수·무한 치수는 적용을 차단한다.

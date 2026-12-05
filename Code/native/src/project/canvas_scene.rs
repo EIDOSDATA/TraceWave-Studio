@@ -3,7 +3,7 @@
 use super::*;
 use crate::project::network_import::quantity::unit_scale;
 
-const MAX_CANVAS_BYTES: usize = 60 * 1024;
+pub(super) const MAX_CANVAS_BYTES: usize = 60 * 1024;
 const MAX_COORDINATE: f64 = 1e9;
 const MIN_LINE: f64 = 1e-9;
 const MIN_SWEEP: f64 = 1e-10;
@@ -71,13 +71,14 @@ pub(super) fn canvas_scene(document: &Value) -> Result<Value>
         };
         for key in board_fields
         {
+            let path = format!("board.outline.{key}");
             displayed[*key] = match *key
             {
-                "center" => point(document,&outline[*key]).map(|values| json!(values)),
-                "outer" => loop_points(document,&outline[*key]).map(|values| json!(values)),
-                _ => quantity(document,&outline[*key],"length","mm").map(|value| json!(value)),
-            }.unwrap_or_else(|error| {
-                omissions.push(json!({"id":board["id"],"message":message(&error)}));
+                "center" => displayed_point(document, &outline[*key], &path).map(|values| json!(values)),
+                "outer" => displayed_loop(document, &outline[*key], &path, false).map(|values| json!(values)),
+                _ => displayed_quantity(document, &outline[*key], "length", "mm", &path).map(|value| json!(value)),
+            }.unwrap_or_else(|reason| {
+                omissions.push(json!({"id":board["id"],"message":reason}));
                 Value::Null
             });
         }
@@ -100,11 +101,11 @@ pub(super) fn canvas_scene(document: &Value) -> Result<Value>
         match shape(document,row,layers,&labels,&mut omissions)
         {
             Ok(shape) => shapes.push(shape),
-            Err(error) => omissions.push(json!({"id":row["id"],"message":message(&error)})),
+            Err(reason) => omissions.push(json!({"id":row["id"],"message":reason})),
         }
     }
     let ports = rows(&document["ports"])?;
-    let mut result = json!({"profile":"rfad.canvas/0.1","project_id":document["project_id"],"revision_id":document["revision_id"],
+    let mut result = json!({"profile":CANVAS_PROFILE,"project_id":document["project_id"],"revision_id":document["revision_id"],
         "unit":"mm","angle_unit":"deg","ranges":{"max_coordinate_mm":MAX_COORDINATE,
             "min_line_length_mm":MIN_LINE,"min_abs_sweep_deg":MIN_SWEEP},"board":displayed,"shapes":shapes,"omissions":omissions,
         "layers":layers.iter().map(|layer| json!({"id":layer["id"],"label":layer["name"],"role":layer["role"]})).collect::<Vec<_>>()});
@@ -120,61 +121,68 @@ pub(super) fn canvas_scene(document: &Value) -> Result<Value>
     Ok(result)
 }
 
-fn shape(document: &Value, source: &Value, layers: &[Value], labels: &BTreeMap<String,String>, omissions: &mut Vec<Value>) -> Result<Value>
+fn shape(document: &Value, source: &Value, layers: &[Value], labels: &BTreeMap<String,String>, omissions: &mut Vec<Value>)
+    -> std::result::Result<Value, String>
 {
-    let kind = source["kind"].as_str().ok_or(Error::Schema("도형 종류가 없습니다."))?;
-    let id = source["id"].as_str().ok_or(Error::Schema("도형의 식별자가 없습니다."))?;
+    let kind = source["kind"].as_str().ok_or("도형 종류가 없습니다.")?;
+    let id = source["id"].as_str().ok_or("도형의 식별자가 없습니다.")?;
+    let prefix = format!("geometry.{id}");
     let mut row = json!({"id":id,"kind":kind,"layer_id":source["layer_id"],"role":source["role"]});
     apply_name(&mut row,source,&labels[id]);
-    let scalar = |key: &str| quantity(document,&source[key],"length","mm");
-    let degrees = |key: &str| quantity(document,&source[key],"angle","deg");
+    let scalar = |key: &str| displayed_quantity(document, &source[key], "length", "mm", &format!("{prefix}.{key}"));
+    let degrees = |key: &str| displayed_quantity(document, &source[key], "angle", "deg", &format!("{prefix}.{key}"));
+    let point_at = |key: &str| displayed_point(document, &source[key], &format!("{prefix}.{key}"));
     let direct = |value: &Value| value.get("parameter_id").is_none() && value["value_si"].as_f64().is_some();
     let point_is_literal = |value: &Value| value.as_array().is_some_and(|points| points.iter().all(direct));
+    if matches!(kind, "line_path" | "arc_path")
+    {
+        row["width"] = json!(scalar("width")?);
+    }
     match kind
     {
         "planar_region" =>
         {
-            row["outer"] = json!(loop_points(document,&source["outer"])?);
-            let holes = rows(&source["holes"])?;
-            row["holes"] = json!(holes.iter().map(|hole| loop_points(document,hole)).collect::<Result<Vec<_>>>()?);
-            row["movable"] = json!(rows(&source["outer"])?.iter().chain(holes.iter().flat_map(|hole| hole.as_array().into_iter().flatten()))
+            row["outer"] = json!(displayed_loop(document, &source["outer"], &format!("{prefix}.outer"), true)?);
+            let holes = rows(&source["holes"]).map_err(|error| message(&error))?;
+            row["holes"] = json!(holes.iter().enumerate().map(|(index, hole)|
+                displayed_loop(document, hole, &format!("{prefix}.holes.{index}"), true)).collect::<std::result::Result<Vec<_>, _>>()?);
+            row["movable"] = json!(rows(&source["outer"]).map_err(|error| message(&error))?.iter()
+                .chain(holes.iter().flat_map(|hole| hole.as_array().into_iter().flatten()))
                 .all(point_is_literal));
         }
         "line_path" =>
         {
-            let a = point(document,&source["start"])?;
-            let b = point(document,&source["end"])?;
+            let a = point_at("start")?;
+            let b = point_at("end")?;
             let left = point_is_literal(&source["start"]);
             let right = point_is_literal(&source["end"]);
             if (b[0]-a[0]).hypot(b[1]-a[1]) <= MIN_LINE
             {
-                return Err(Error::Geometry("2D 표시 profile의 선 길이 하한 이하입니다."));
+                return Err(format!("2D 표시 profile의 선 길이 하한 이하입니다: {prefix}"));
             }
             row["start"] = json!(a);
             row["end"] = json!(b);
-            row["width"] = json!(scalar("width")?);
             row["movable"] = json!(left && right);
             row["endpoint_mask"] = json!(u8::from(left) | (u8::from(right)<<1));
         }
         "pad" | "via" | "arc_path" =>
         {
-            row["center"] = json!(point(document,&source["center"])?);
+            row["center"] = json!(point_at("center")?);
             row["movable"] = json!(point_is_literal(&source["center"]));
             if kind == "pad"
             {
                 row["pad_shape"] = source["pad_shape"].clone();
-                row["size"] = json!(point(document,&source["size"])?);
+                row["size"] = json!(point_at("size")?);
                 row["rotation"] = json!(degrees("rotation")?);
             }
             else if kind == "arc_path"
             {
                 row["radius"] = json!(scalar("radius")?);
-                row["width"] = json!(scalar("width")?);
                 row["start_angle"] = json!(degrees("start_angle")?);
                 let angle = degrees("sweep_angle")?;
                 if angle.abs() <= MIN_SWEEP
                 {
-                    return Err(Error::Geometry("2D 표시 profile의 원호 회전량 하한 이하입니다."));
+                    return Err(format!("2D 표시 profile의 원호 회전량 하한 이하입니다: {prefix}.sweep_angle"));
                 }
                 row["sweep_angle"] = json!(angle);
                 row["endpoint_mask"] = json!(if direct(&source["sweep_angle"]) {2 + u8::from(direct(&source["start_angle"]))} else {0});
@@ -182,7 +190,7 @@ fn shape(document: &Value, source: &Value, layers: &[Value], labels: &BTreeMap<S
             else
             {
                 let order = |key: &str| layers.iter().find(|layer| layer["id"] == source[key]).and_then(|layer| layer["order"].as_u64())
-                    .ok_or(Error::Integrity("비아의 적층 참조가 다릅니다."));
+                    .ok_or("비아의 적층 참조가 다릅니다.");
                 let span = order("layer_id")?..=order("end_layer_id")?;
                 row["span_layer_ids"] = json!(layers.iter().filter(|layer| layer["role"] == "conductor"
                     && layer["order"].as_u64().is_some_and(|order| span.contains(&order))).map(|layer| &layer["id"]).collect::<Vec<_>>());
@@ -191,16 +199,16 @@ fn shape(document: &Value, source: &Value, layers: &[Value], labels: &BTreeMap<S
                     row[key] = match scalar(key)
                     {
                         Ok(length) => json!(length),
-                        Err(error) =>
+                        Err(reason) =>
                         {
-                            omissions.push(json!({"id":id,"message":message(&error)}));
+                            omissions.push(json!({"id":id,"message":reason}));
                             Value::Null
                         }
                     };
                 }
             }
         }
-        _ => return Err(Error::Unsupported("지원하지 않는 2D 도형입니다.")),
+        _ => return Err("지원하지 않는 2D 도형입니다.".to_owned()),
     }
     Ok(row)
 }
@@ -212,7 +220,8 @@ fn port_marker(document: &Value, port: &Value) -> Value
     let excitation = &port["excitation_box"];
     if !excitation.is_null()
     {
-        let projected = (|| Ok::<_,Error>((point(document,&excitation["start"])?,point(document,&excitation["stop"])?)))();
+        let projected = (|| Ok::<_, String>((displayed_point(document, &excitation["start"], "excitation_box.start")?,
+            displayed_point(document, &excitation["stop"], "excitation_box.stop")?)))();
         match projected
         {
             Ok((a,b)) =>
@@ -220,7 +229,7 @@ fn port_marker(document: &Value, port: &Value) -> Value
                 marker["point_mm"] = json!([(a[0]+b[0])/2.,(a[1]+b[1])/2.]);
                 marker["reason"] = json!("");
             }
-            Err(error) => marker["reason"] = json!(message(&error)),
+            Err(reason) => marker["reason"] = json!(reason),
         }
     }
     marker
@@ -275,9 +284,59 @@ fn rows(value: &Value) -> Result<&[Value]>
     value.as_array().map(Vec::as_slice).ok_or(Error::Schema("2D 표시 원문의 목록이 다릅니다."))
 }
 
-fn loop_points(document: &Value, raw: &Value) -> Result<Vec<[f64;2]>>
+/// @brief 표시하지 못한 길이·좌표의 원래 필드 경로와 상태를 보존한다.
+fn displayed_quantity(document: &Value, raw: &Value, dimension: &str, unit: &str, field: &str)
+    -> std::result::Result<f64, String>
 {
-    rows(raw)?.iter().map(|value| point(document,value)).collect()
+    quantity(document, raw, dimension, unit).map_err(|error| match error
+    {
+        Error::Geometry("2D 표시 수량이 미정입니다.") =>
+        {
+            let value = raw["parameter_id"].as_str().map_or(raw, |id| &document["parameters"][id]["quantity"]);
+            let status = match value["status"].as_str().unwrap_or("missing")
+            {
+                "missing" => "미정",
+                "not_applicable" => "해당 없음",
+                "unsupported" => "미지원",
+                other => other,
+            };
+            format!("치수에 표시할 값이 없습니다 ({status}): {field}")
+        }
+        Error::Geometry("2D 표시 profile의 좌표/치수 상한을 벗어났습니다.") =>
+            format!("2D 표시 profile의 좌표/치수 상한을 벗어났습니다: {field}"),
+        _ => message(&error),
+    })
+}
+
+/// @brief 모든 명시한 좌표를 검토하고 표시 평면의 X와 Y만 반환한다.
+fn displayed_point(document: &Value, raw: &Value, field: &str) -> std::result::Result<[f64; 2], String>
+{
+    let coordinates = rows(raw).map_err(|error| message(&error))?;
+    let mut projected = [0.0; 2];
+    if coordinates.len() < projected.len()
+    {
+        return Err("2D 표시 좌표에는 X와 Y가 필요합니다.".to_owned());
+    }
+    for (index, coordinate) in coordinates.iter().enumerate()
+    {
+        let value = displayed_quantity(document, coordinate, "length", "mm", &format!("{field}.{index}"))?;
+        if let Some(axis) = projected.get_mut(index)
+        {
+            *axis = value;
+        }
+    }
+    Ok(projected)
+}
+
+/// @brief 외곽과 내부 루프의 원래 점 번호를 진단에 포함한다.
+fn displayed_loop(document: &Value, raw: &Value, field: &str, indexed: bool)
+    -> std::result::Result<Vec<[f64; 2]>, String>
+{
+    rows(raw).map_err(|error| message(&error))?.iter().enumerate().map(|(index, point)|
+    {
+        let path = if indexed { format!("{field}.{index}") } else { field.to_owned() };
+        displayed_point(document, point, &path)
+    }).collect()
 }
 
 pub(super) fn point(document: &Value, raw: &Value) -> Result<[f64;2]>

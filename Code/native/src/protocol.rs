@@ -457,6 +457,10 @@ impl Session
         {
             return domain_result(id, self.solver_view(method, params, now));
         }
+        if matches!(method, "canvas.get" | "canvas.page")
+        {
+            return domain_result(id, self.canvas_query(method, params));
+        }
         if RF_VALIDATION_READS.contains(&method) || RF_VALIDATION_MUTATIONS.contains(&method)
         {
             return domain_result(id, self.rf_validation_request(method, params, now));
@@ -562,6 +566,9 @@ impl Session
             "handoff_profile":handoff::capabilities(),
             "pcb_import_profile":crate::project::pcb_import_capabilities(),
             "template_profile":crate::project::template::capabilities(),
+            "edit_view_transport":{"profile":crate::project::EDIT_VIEW_TRANSPORT,"max_dto_bytes":crate::project::EDIT_VIEW_BYTES},
+            "edit_view_pages":{"profile":crate::project::CANVAS_PAGE_PROFILE,"max_dto_bytes":crate::project::EDIT_VIEW_BYTES,
+                "max_rows":crate::project::PAGE_ROWS},
             "solver_profile":solver_capabilities(self.openems.is_some()),
             "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
             "project_profile": {"canvas_operations": ["translate"],"commands":[ANNOTATION_COMMAND],"scope":"one open project"},
@@ -738,6 +745,45 @@ impl Session
             };
         }
         Ok(response)
+    }
+
+    /// @brief 현재 개정의 편집기 표시와 페이지 범위를 공통 전송으로 조회한다.
+    fn canvas_query(&self, method: &str, params: &Value) -> crate::Result<Value>
+    {
+        if !fields(params, &["contract_version", "context", "input"])
+        {
+            return Err(Error::Schema("2D 조회에는 계약, 프로젝트 및 입력이 필요합니다."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 API 버전입니다."));
+        }
+        let context = &params["context"];
+        if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project().id()
+        {
+            return Err(Error::Schema("연결된 프로젝트 ID를 사용하십시오."));
+        }
+        let data = &params["input"];
+        if method == "canvas.page"
+        {
+            if !fields(data, &["expected_revision", "offset"])
+            {
+                return Err(Error::Schema("편집 표시의 기준 개정과 페이지 위치가 필요합니다."));
+            }
+            let offset = data["offset"].as_u64().and_then(|offset| usize::try_from(offset).ok())
+                .ok_or(Error::Schema("편집 표시에는 0 이상의 페이지 위치가 필요합니다."))?;
+            return self.project().public_canvas(identity(&data["expected_revision"])?, true, Some(offset));
+        }
+        if !keys_allowed(data, &["expected_revision", "display_profile"]) || data.get("expected_revision").is_none()
+        {
+            return Err(Error::Schema("2D 조회의 기준 개정이 필요합니다."));
+        }
+        let extended = data.get("display_profile").is_some();
+        if extended && data["display_profile"] != crate::project::EDIT_VIEW_TRANSPORT
+        {
+            return Err(Error::Version("지원하지 않는 편집 조회 전송 프로필입니다."));
+        }
+        self.project().public_canvas(identity(&data["expected_revision"])?, extended, None)
     }
 
     fn template_query(&self, method: &str, params: &Value) -> crate::Result<Value>
@@ -1789,7 +1835,7 @@ fn method_requires_project(method: &str) -> bool
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method) || EXPORT_READS.contains(&method)
         || method == EVIDENCE_METHOD || HANDOFF_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
-        || RF_VALIDATION_READS.contains(&method)
+        || RF_VALIDATION_READS.contains(&method) || matches!(method, "canvas.get" | "canvas.page")
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method)
         || matches!(method, "template.synthesize" | "template.context" | "template.layout_candidates")
@@ -1956,6 +2002,8 @@ fn project_methods() -> Map<String, Value>
     {
         methods.insert(name.to_owned(),json!({"status":"implemented","extension_profile":crate::project::template::PROFILE}));
     }
+    methods.insert("canvas.get".to_owned(), json!({"status":"implemented","extension_profile":crate::project::CANVAS_PROFILE}));
+    methods.insert("canvas.page".to_owned(), json!({"status":"implemented","extension_profile":crate::project::CANVAS_PAGE_PROFILE}));
     methods["template.synthesize"]["api_id"] = json!("API-007");
     for (name, profile) in SUPPORTED
     {
@@ -2060,6 +2108,9 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
                 "handoff_profile":handoff::capabilities(),
                 "pcb_import_profile":crate::project::pcb_import_capabilities(),
                 "template_profile":crate::project::template::capabilities(),
+                "edit_view_transport":{"profile":crate::project::EDIT_VIEW_TRANSPORT,"max_dto_bytes":crate::project::EDIT_VIEW_BYTES},
+                "edit_view_pages":{"profile":crate::project::CANVAS_PAGE_PROFILE,"max_dto_bytes":crate::project::EDIT_VIEW_BYTES,
+                    "max_rows":crate::project::PAGE_ROWS},
                 "solver_profile":solver_capabilities(has_openems),
                 "archive_receive_profile":{"profile":ARCHIVE_RECEIVE_PROFILE,"zip_bytes":ARCHIVE_RECEIVE_MAX,
                     "chunk_bytes":ARCHIVE_CHUNK_BYTES,"preview_required":true,"execution_on_restore":false},
