@@ -56,6 +56,8 @@ pub enum Error
     Numeric(&'static str),
     #[error("E_GEOMETRY {0}")]
     Geometry(&'static str),
+    #[error("E_PORT {0}")]
+    Port(&'static str),
     #[error("E_CONNECTIVITY {0}")]
     Connectivity(&'static str),
     #[error("E_MATERIAL_UNKNOWN {0}")]
@@ -82,6 +84,17 @@ pub enum Error
     Io(#[from] std::io::Error),
     #[error("E_SCHEMA {0}")]
     Json(#[from] serde_json::Error),
+    #[error("{cause}")]
+    FieldContext { cause: Box<Error>, path: &'static str },
+}
+
+impl Error
+{
+    /// @brief 공개 진단에서 원래 입력 필드 위치를 보존한다.
+    pub(crate) fn at_field(self, path: &'static str) -> Self
+    {
+        Self::FieldContext { cause: Box::new(self), path }
+    }
 }
 
 /// @brief 프로젝트 코어 함수의 결과 형식이다.

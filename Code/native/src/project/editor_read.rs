@@ -1,0 +1,203 @@
+//! @brief 현재 개정의 편집 대상과 선택 속성을 공개 DTO로 반환한다.
+
+mod fields;
+
+use super::{Project, canvas_public, canvas_scene};
+use crate::{Error, Result, canonical_bytes};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
+
+pub(crate) const PROFILE: &str = "rfad.editor/0.1";
+const SINGLE_BYTES: usize = 60 * 1024;
+const PRIMARY: [(&str, &str); 5] = [("material", "materials"), ("layer", "stackup"), ("net", "nets"),
+    ("geometry", "geometry"), ("port", "ports")];
+const PCB: [(&str, &str); 6] = [("cutout", "cutouts"), ("hole", "holes"), ("footprint", "footprints"),
+    ("artwork_layer", "artwork_layers"), ("aperture", "apertures"), ("keepout", "keepouts")];
+
+impl Project
+{
+    /// @brief 같은 개정의 저장과 이력 상태를 표시하고 단일 또는 유한 페이지 계약을 지킨다.
+    pub(crate) fn public_editor(&self, expected: Uuid, selection: &Value, extended: bool, page: Option<(usize, bool)>)
+        -> Result<Value>
+    {
+        if self.head() != expected
+        {
+            let reason = match page
+            {
+                Some(_) => Error::Conflict("편집 표시의 기준 개정이 현재 개정과 다릅니다."),
+                None => Error::Conflict("속성 조회의 기준 개정이 현재 개정과 다릅니다.").at_field("expected_revision"),
+            };
+            return Err(reason);
+        }
+        let document = self.read_revision(expected)?;
+        let view = View::new(&document)?;
+        let mut result = view.selection(selection)?;
+        result["saved_revision"] = json!(self.saved_revision());
+        result["history"] = json!(self.history_status());
+        result["items"] = if page.is_none_or(|(_, include)| include) { json!(view.items()) } else { json!([]) };
+        if let Some((offset, _)) = page
+        {
+            let mut choices = Vec::new();
+            for (index, field) in result["selection"]["fields"].as_array_mut().expect("편집 필드 목록이 필요합니다.").iter_mut().enumerate()
+            {
+                let items = field["choices"].as_array_mut().expect("편집 필드 선택 목록이 필요합니다.");
+                choices.extend(items.drain(..).map(|item| json!([index, item])));
+            }
+            if let Some(items) = result.get_mut("coordinate_choices").and_then(Value::as_array_mut)
+            {
+                choices.extend(items.drain(..).map(|item| json!([-1, item])));
+            }
+            result["view_choices"] = json!(choices);
+            return canvas_public::edit_page(result, offset, &["items", "view_choices"], &["profile", "project_id", "revision_id"]);
+        }
+        let limit = if extended { canvas_public::EDIT_VIEW_BYTES } else { SINGLE_BYTES };
+        if canonical_bytes(&result)?.len() + canvas_public::separator_spaces(&result) > limit
+        {
+            return Err(Error::Resource("선택 속성 DTO가 해당 전송 크기 상한을 초과합니다.").at_field("selection"));
+        }
+        Ok(result)
+    }
+}
+
+struct View<'a>
+{
+    document: &'a Value,
+    labels: BTreeMap<String, String>,
+}
+
+impl<'a> View<'a>
+{
+    fn new(document: &'a Value) -> Result<Self>
+    {
+        Ok(Self { document, labels: canvas_scene::labels(rows(&document["geometry"]))? })
+    }
+
+    /// @brief 원본 이름과 개정에서 계산한 임시 표시 이름을 함께 유지한다.
+    fn label<'b>(&'b self, collection: &str, item: &'b Value) -> &'b str
+    {
+        item["name"].as_str().unwrap_or_else(|| match collection
+        {
+            "board" => "기판 01",
+            "geometry" => item["id"].as_str().and_then(|id| self.labels.get(id)).map(String::as_str).unwrap_or(""),
+            _ => "",
+        })
+    }
+
+    fn item(&self, kind: &str, collection: &str, item: &Value) -> Value
+    {
+        json!({"kind": kind, "id": item["id"], "name": item["name"], "label": self.label(collection, item),
+            "name_state": if item.get("name").is_some() { "stored" } else { "temporary" }})
+    }
+
+    fn items(&self) -> Vec<Value>
+    {
+        let document = self.document;
+        let mut items = vec![json!({"kind": "project", "id": document["project_id"], "name": document["metadata"]["name"],
+            "label": document["metadata"]["name"], "name_state": "stored"})];
+        items.extend(parameters(document).map(|(_, item)| self.item("parameter", "parameters", item)));
+        if !document["board"].is_null()
+        {
+            items.push(self.item("board", "board", &document["board"]));
+        }
+        for (kind, collection) in PRIMARY
+        {
+            items.extend(rows(&document[collection]).iter().map(|item| self.item(kind, collection, item)));
+        }
+        for (kind, collection) in PCB
+        {
+            items.extend(self.pcb_rows(collection).iter().map(|item| self.item(kind, collection, item)));
+        }
+        items
+    }
+
+    fn pcb_rows(&self, collection: &str) -> &[Value]
+    {
+        let parent = if collection == "cutouts" { "board" } else { "pcb" };
+        rows(&self.document[parent][collection])
+    }
+
+    fn selection(&self, selection: &Value) -> Result<Value>
+    {
+        let document = self.document;
+        let (kind, id) = if selection.is_null()
+        {
+            ("project", document["project_id"].as_str().ok_or(Error::Schema("프로젝트 식별자가 없습니다."))?)
+        }
+        else
+        {
+            let keys = selection.as_object().filter(|keys| keys.len() == 2 && keys.contains_key("id") && keys.contains_key("kind"))
+                .ok_or_else(|| Error::Schema("선택에는 kind와 id가 필요합니다.").at_field("selection"))?;
+            let id = keys["id"].as_str().filter(|id| Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == *id))
+                .ok_or_else(|| Error::Schema("선택 식별자가 유효하지 않습니다.").at_field("selection.id"))?;
+            let kind = keys["kind"].as_str().ok_or(Error::Schema("선택 객체의 종류가 필요합니다."))?;
+            (kind, id)
+        };
+        let fields = self.fields(kind, id)?;
+        let coordinate_table = fields.iter().any(|field| field["editor"] == "coordinate_table");
+        let mut result = json!({"profile": PROFILE, "project_id": document["project_id"], "revision_id": document["revision_id"],
+            "metadata": {"name": document["metadata"]["name"], "description": document["metadata"]["description"]},
+            "selection": {"kind": kind, "id": id, "fields": fields}});
+        if let Some(links) = self.port_links(id)?
+        {
+            result["port_links"] = links;
+        }
+        if coordinate_table
+        {
+            result["coordinate_choices"] = json!(self.parameter_choices(Some("length")));
+        }
+        Ok(result)
+    }
+
+    /// @brief 선택한 도체와 급전의 관련 조건을 원래 매개변수에서 읽는다.
+    fn port_links(&self, id: &str) -> Result<Option<Value>>
+    {
+        let ports = rows(&self.document["ports"]);
+        let Some(port) = ports.iter().find(|port| ["id", "positive_geometry_id", "reference_geometry_id"].iter()
+            .any(|key| port[*key] == id)).or_else(|| ports.first())
+        else
+        {
+            return Ok(None);
+        };
+        let scalars = [("reference_impedance_ohm", &port["resistance"], "impedance"),
+            ("frequency_min_hz", &port["validity_hz"]["min"], "frequency"), ("frequency_max_hz", &port["validity_hz"]["max"], "frequency")];
+        let mut links = json!({"id": port["id"], "label": port["name"], "terminal_ids": [port["positive_geometry_id"], port["reference_geometry_id"]],
+            "reference_plane": port["reference_plane"].as_str().unwrap_or("")});
+        let mut sources = BTreeSet::new();
+        for (key, raw, dimension) in scalars
+        {
+            links[key] = json!(super::design_validation::scalar(self.document, raw, dimension)?);
+            let (value, _) = self.quantity(raw)?;
+            sources.extend(rows(&value["source_refs"]).iter().filter_map(Value::as_str));
+        }
+        links["source_ref_count"] = json!(sources.len());
+        Ok(Some(links))
+    }
+
+    /// @brief 표의 선택 값은 이름과 별도로 원래 UUID를 보낸다.
+    fn parameter_choices(&self, dimension: Option<&str>) -> Vec<Value>
+    {
+        parameters(self.document).filter(|(_, value)| dimension.is_none_or(|dimension| value["quantity"]["dimension"] == dimension))
+            .map(|(key, value)| json!({"value": key, "label": value["name"]})).collect()
+    }
+
+    fn quantity<'b>(&'b self, value: &'b Value) -> Result<(&'b Value, &'b str)>
+    {
+        if let Some(id) = value["parameter_id"].as_str()
+        {
+            let quantity = self.document["parameters"][id].get("quantity").ok_or(Error::Schema("참조한 매개변수가 없습니다."))?;
+            return Ok((quantity, id));
+        }
+        Ok((value, ""))
+    }
+}
+
+fn rows(value: &Value) -> &[Value]
+{
+    value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn parameters(document: &Value) -> impl Iterator<Item = (&String, &Value)>
+{
+    document["parameters"].as_object().into_iter().flatten()
+}

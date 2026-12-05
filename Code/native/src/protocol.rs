@@ -457,9 +457,9 @@ impl Session
         {
             return domain_result(id, self.solver_view(method, params, now));
         }
-        if matches!(method, "canvas.get" | "canvas.page")
+        if matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page")
         {
-            return domain_result(id, self.canvas_query(method, params));
+            return domain_result(id, self.edit_view_query(method, params));
         }
         if RF_VALIDATION_READS.contains(&method) || RF_VALIDATION_MUTATIONS.contains(&method)
         {
@@ -748,7 +748,7 @@ impl Session
     }
 
     /// @brief 현재 개정의 편집기 표시와 페이지 범위를 공통 전송으로 조회한다.
-    fn canvas_query(&self, method: &str, params: &Value) -> crate::Result<Value>
+    fn edit_view_query(&self, method: &str, params: &Value) -> crate::Result<Value>
     {
         if !fields(params, &["contract_version", "context", "input"])
         {
@@ -764,6 +764,18 @@ impl Session
             return Err(Error::Schema("연결된 프로젝트 ID를 사용하십시오."));
         }
         let data = &params["input"];
+        if method == "editor.page"
+        {
+            if !keys_allowed(data, &["expected_revision", "offset", "selection", "include_items"])
+            {
+                return Err(Error::Schema("편집 표시의 기준 개정과 페이지 위치가 필요합니다."));
+            }
+            let offset = data["offset"].as_u64().and_then(|offset| usize::try_from(offset).ok())
+                .ok_or(Error::Schema("편집 표시에는 0 이상의 페이지 위치가 필요합니다."))?;
+            let include_items = data.get("include_items").map_or(Some(true), Value::as_bool)
+                .ok_or(Error::Schema("목록 포함 여부는 boolean이어야 합니다."))?;
+            return self.project().public_editor(identity(&data["expected_revision"])?, &data["selection"], true, Some((offset, include_items)));
+        }
         if method == "canvas.page"
         {
             if !fields(data, &["expected_revision", "offset"])
@@ -774,16 +786,23 @@ impl Session
                 .ok_or(Error::Schema("편집 표시에는 0 이상의 페이지 위치가 필요합니다."))?;
             return self.project().public_canvas(identity(&data["expected_revision"])?, true, Some(offset));
         }
-        if !keys_allowed(data, &["expected_revision", "display_profile"]) || data.get("expected_revision").is_none()
+        let allowed: &[_] = if method == "editor.get" { &["expected_revision", "display_profile", "selection"] }
+            else { &["expected_revision", "display_profile"] };
+        if !keys_allowed(data, allowed) || data.get("expected_revision").is_none()
         {
             return Err(Error::Schema("2D 조회의 기준 개정이 필요합니다."));
         }
         let extended = data.get("display_profile").is_some();
         if extended && data["display_profile"] != crate::project::EDIT_VIEW_TRANSPORT
         {
-            return Err(Error::Version("지원하지 않는 편집 조회 전송 프로필입니다."));
+            return Err(Error::Version("지원하지 않는 편집 조회 전송 프로필입니다.").at_field("display_profile"));
         }
-        self.project().public_canvas(identity(&data["expected_revision"])?, extended, None)
+        let expected = identity(&data["expected_revision"])?;
+        if method == "editor.get"
+        {
+            return self.project().public_editor(expected, &data["selection"], extended, None);
+        }
+        self.project().public_canvas(expected, extended, None)
     }
 
     fn template_query(&self, method: &str, params: &Value) -> crate::Result<Value>
@@ -1835,7 +1854,7 @@ fn method_requires_project(method: &str) -> bool
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method) || EXPORT_READS.contains(&method)
         || method == EVIDENCE_METHOD || HANDOFF_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
-        || RF_VALIDATION_READS.contains(&method) || matches!(method, "canvas.get" | "canvas.page")
+        || RF_VALIDATION_READS.contains(&method) || matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page")
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method)
         || matches!(method, "template.synthesize" | "template.context" | "template.layout_candidates")
@@ -2004,6 +2023,8 @@ fn project_methods() -> Map<String, Value>
     }
     methods.insert("canvas.get".to_owned(), json!({"status":"implemented","extension_profile":crate::project::CANVAS_PROFILE}));
     methods.insert("canvas.page".to_owned(), json!({"status":"implemented","extension_profile":crate::project::CANVAS_PAGE_PROFILE}));
+    methods.insert("editor.get".to_owned(), json!({"status":"implemented","extension_profile":crate::project::EDITOR_PROFILE}));
+    methods.insert("editor.page".to_owned(), json!({"status":"implemented","extension_profile":crate::project::CANVAS_PAGE_PROFILE}));
     methods["template.synthesize"]["api_id"] = json!("API-007");
     for (name, profile) in SUPPORTED
     {
@@ -2530,7 +2551,14 @@ fn fault(id: Value, code: i32, message: &str, domain: Option<&str>) -> Value
 
 fn domain_fault(id: Value, error: Error) -> Value
 {
-    let (code, symbol) = match error
+    let mut reason = &error;
+    let mut field = None;
+    while let Error::FieldContext {cause, path} = reason
+    {
+        field.get_or_insert(*path);
+        reason = cause;
+    }
+    let (code, symbol) = match reason
     {
         Error::Version(_) => (1001, "E_VERSION"),
         Error::Resource(_) => (1002, "E_RESOURCE"),
@@ -2541,6 +2569,7 @@ fn domain_fault(id: Value, error: Error) -> Value
         Error::Integrity(_) => (1007, "E_HASH"),
         Error::Unsupported(_) => (1008, "E_UNSUPPORTED"),
         Error::Unit(_) => (1009, "E_UNIT"),
+        Error::Port(_) => (1013, "E_PORT"),
         Error::Geometry(_) => (1012, "E_GEOMETRY"),
         Error::Connectivity(_) => (1013, "E_CONNECTIVITY"),
         Error::MaterialUnknown(_) => (1015, "E_MATERIAL_UNKNOWN"),
@@ -2551,11 +2580,16 @@ fn domain_fault(id: Value, error: Error) -> Value
         Error::Numeric(_) => (1020, "E_NUMERIC"),
         Error::Reference(_) => (1099, "E_REFERENCE"),
         Error::Cancelled(_) => (1099, "E_CANCELLED"),
+        Error::FieldContext {..} => unreachable!("필드 위치를 먼저 추출했습니다."),
     };
-    let text = error.to_string();
+    let text = reason.to_string();
     let message = text.split_once(' ').map_or(text.as_str(), |(_, detail)| detail);
     let mut frame = fault(id, code, message, Some(symbol));
-    let details = if let Error::TemplateBlocked(issues) = &error {json!({"issues":issues})} else {json!({})};
+    let mut details = if let Error::TemplateBlocked(issues) = reason {json!({"issues":issues})} else {json!({})};
+    if let Some(path) = field
+    {
+        details["field_path"] = json!(path);
+    }
     frame["error"]["data"]["diagnostics"] = json!([{
         "code": symbol, "severity": "blocking", "message_ko": message, "entity_ids": [],
         "field_paths": [], "details": details, "suggested_actions": ["현재 상태와 오류 원인을 확인한 후 다시 요청하십시오."],

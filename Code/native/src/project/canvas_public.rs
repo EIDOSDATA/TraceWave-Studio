@@ -32,7 +32,7 @@ impl Project
         mark_translation_groups(&document, &mut scene);
         if let Some(offset) = offset
         {
-            return page(scene, offset);
+            return edit_page(scene, offset, &ROWS, &["profile", "project_id", "revision_id", "unit", "angle_unit"]);
         }
         let limit = if extended { EDIT_VIEW_BYTES } else { canvas_scene::MAX_CANVAS_BYTES };
         if canonical_bytes(&scene)?.len() + separator_spaces(&scene) > limit
@@ -44,7 +44,7 @@ impl Project
 }
 
 /// @brief 기존 단일 응답에 적용했던 JSON 구분자 공백까지 계산한다.
-fn separator_spaces(value: &Value) -> usize
+pub(super) fn separator_spaces(value: &Value) -> usize
 {
     match value
     {
@@ -54,13 +54,13 @@ fn separator_spaces(value: &Value) -> usize
     }
 }
 
-/// @brief 도체, 생략, PCB 항목을 고정 순서에서 잘라 필요한 페이지 필드만 내보낸다.
-fn page(mut scene: Value, offset: usize) -> Result<Value>
+/// @brief 편집의 각 행 목록을 순서대로 잘라 필요한 페이지 필드만 내보낸다.
+pub(super) fn edit_page(mut view: Value, offset: usize, row_keys: &[&str], repeated_fields: &[&str]) -> Result<Value>
 {
-    let scene = scene.as_object_mut().expect("2D 장면의 공개 객체가 필요합니다.");
-    let rows: Vec<_> = ROWS.into_iter().filter_map(|name|
+    let view = view.as_object_mut().expect("편집 페이지의 공개 객체가 필요합니다.");
+    let rows: Vec<_> = row_keys.iter().copied().filter_map(|name|
     {
-        scene.remove(name).and_then(|value| match value
+        view.remove(name).and_then(|value| match value
         {
             Value::Array(rows) => Some((name, rows)),
             _ => None,
@@ -73,12 +73,12 @@ fn page(mut scene: Value, offset: usize) -> Result<Value>
     }
     if offset != 0
     {
-        scene.retain(|key, _| ["profile", "project_id", "revision_id", "unit", "angle_unit"].contains(&key.as_str()));
+        view.retain(|key, _| repeated_fields.contains(&key.as_str()));
     }
     let mut end = total.min(offset + PAGE_ROWS);
     loop
     {
-        let mut result = scene.clone();
+        let mut result = view.clone();
         let mut base = 0;
         for (name, items) in &rows
         {

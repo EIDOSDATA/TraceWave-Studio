@@ -244,7 +244,7 @@ fn apply_name(row: &mut Value, source: &Value, label: &str)
 
 pub(super) fn labels(geometry: &[Value]) -> Result<BTreeMap<String,String>>
 {
-    let mut numbered = BTreeMap::<&str,u64>::new();
+    let mut numbered = BTreeMap::<&str,String>::new();
     let stored: Vec<_> = geometry.iter().filter_map(|row| row["name"].as_str()).collect();
     let mut rows: Vec<_> = geometry.iter().collect();
     rows.sort_by_key(|row| row["id"].as_str());
@@ -255,12 +255,47 @@ pub(super) fn labels(geometry: &[Value]) -> Result<BTreeMap<String,String>>
             return Ok((id.to_owned(),name.to_owned()));
         }
         let prefix = shape_name_prefix(row);
-        let next = numbered.entry(prefix).or_insert_with(|| stored.iter().filter_map(|name| name.strip_prefix(prefix)?
-            .strip_prefix(' ')?.parse::<u64>().ok()).max().unwrap_or(0).saturating_add(1));
-        let name = format!("{prefix} {next:02}");
-        *next = next.saturating_add(1);
+        let next = numbered.entry(prefix).or_insert_with(|| next_number(prefix, stored.iter().copied()));
+        let name = format!("{prefix} {next:0>2}");
+        increment_number(next);
         Ok((id.to_owned(),name))
     }).collect()
+}
+
+/// @brief 기존 이름의 정확한 숫자 접미어 뒤에 첫 후보를 표시한다.
+pub(super) fn numbered_name<'a>(prefix: &str, names: impl Iterator<Item = &'a str>) -> String
+{
+    format!("{prefix} {:0>2}", next_number(prefix, names))
+}
+
+fn next_number<'a>(prefix: &str, names: impl Iterator<Item = &'a str>) -> String
+{
+    let maximum = names.filter_map(|name| name.strip_prefix(prefix)?.strip_prefix(' '))
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .map(|digits| digits.trim_start_matches('0'))
+        .max_by(|first, second| first.len().cmp(&second.len()).then_with(|| first.cmp(second)))
+        .unwrap_or("0");
+    let mut number = maximum.to_owned();
+    increment_number(&mut number);
+    number
+}
+
+fn increment_number(number: &mut String)
+{
+    let mut digits = number.as_bytes().to_vec();
+    for digit in digits.iter_mut().rev()
+    {
+        if *digit != b'9'
+        {
+            *digit += 1;
+            *number = String::from_utf8(digits).expect("십진 숫자만 필요합니다.");
+            return;
+        }
+        *digit = b'0';
+    }
+    number.clear();
+    number.push('1');
+    number.extend(digits.into_iter().map(char::from));
 }
 
 /// @brief 저장 이름과 읽기 전용 후보가 도체 역할의 같은 이름 접두어를 사용한다.

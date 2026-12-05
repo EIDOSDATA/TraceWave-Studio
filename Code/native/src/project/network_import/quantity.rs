@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use super::{Candidate, Problem, has_fields};
 use crate::project::result_conditions::display_number;
 
-const UNITS: &[(&str, &str, f64)] = &[
+pub(in crate::project) const UNITS: &[(&str, &str, f64)] = &[
     ("m", "length", 1.0), ("mm", "length", 1e-3), ("um", "length", 1e-6),
     ("Hz", "frequency", 1.0), ("kHz", "frequency", 1e3), ("MHz", "frequency", 1e6), ("GHz", "frequency", 1e9),
     ("s", "time", 1.0), ("ms", "time", 1e-3), ("us", "time", 1e-6), ("ns", "time", 1e-9),
