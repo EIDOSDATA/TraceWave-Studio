@@ -4,6 +4,7 @@ mod annotation_form;
 mod detail_area;
 mod handoff;
 mod paper;
+mod pcb;
 mod work;
 
 use crate::note::Note;
@@ -23,6 +24,7 @@ enum Mode
 {
     Drawing,
     Step,
+    Pcb,
     Handoff,
 }
 
@@ -39,6 +41,7 @@ pub(crate) struct OutputView
     area: detail_area::Area,
     annotations: annotation_form::Form,
     handoff: handoff::HandoffView,
+    pcb: pcb::State,
     preview: Value,
     page: usize,
     previous_page: FocusHandle,
@@ -74,7 +77,7 @@ impl OutputView
         let mut view = Self {context:Value::Null,history:Value::Null,snapshot:None,mode:Mode::Drawing,
             options:Value::Null,format:"svg",scale,reviewed_scale:None,area:detail_area::Area::new(cx),
             annotations:annotation_form::Form::new(cx),preview:Value::Null,page:0,
-            handoff:handoff::HandoffView::new(),
+            handoff:handoff::HandoffView::new(),pcb:pcb::State::new(),
             previous_page:cx.focus_handle().tab_index(183).tab_stop(true),next_page:cx.focus_handle().tab_index(184).tab_stop(true),
             detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new()};
         view.refresh(project);
@@ -125,6 +128,7 @@ impl OutputView
                 let format = if self.mode == Mode::Drawing {self.format} else {"step"};
                 self.history = project.export_list(&json!({"offset":start,"format":format}))?;
             }
+            Mode::Pcb => self.history = project.export_list(&json!({"offset":start,"format":self.pcb.format()}))?,
             Mode::Handoff => self.handoff.refresh(project),
         }
         Ok(())
@@ -152,6 +156,16 @@ impl OutputView
         if format == "step"
         {
             return self.select_mode(project,Mode::Step);
+        }
+        let prior_pcb_format = self.pcb.format();
+        if self.pcb.set_work_format(format)
+        {
+            if self.pcb.format() != prior_pcb_format
+            {
+                self.invalidate();
+            }
+            self.select_mode(project,Mode::Pcb)?;
+            return self.read_history(project,0);
         }
         if self.format != format
         {
@@ -182,6 +196,7 @@ impl OutputView
         if source_changed
         {
             self.handoff.snapshot_changed();
+            self.pcb.snapshot_changed();
         }
         self.detail = Value::Null;
         self.details_open = false;
@@ -256,6 +271,7 @@ impl OutputView
                 preview
             }
             Mode::Step => project.preview_output_step(source,self.work.has_worker())?,
+            Mode::Pcb => self.pcb.review(project,source,&self.context)?,
             Mode::Handoff => return Err(Error::Unsupported("보고서 및 인계 검토를 사용하십시오.")),
         };
         Ok(())
@@ -270,7 +286,7 @@ impl OutputView
 
     fn has_review(&self, cx: &App) -> bool
     {
-        !self.preview.is_null() && (self.mode == Mode::Step || self.scale.read(cx).committed_value() == self.reviewed_scale.as_deref())
+        !self.preview.is_null() && (self.mode != Mode::Drawing || self.scale.read(cx).committed_value() == self.reviewed_scale.as_deref())
     }
 
     /// @brief 코어와 별도 기록자를 열지 않고 본창의 현재 프로젝트에서 조회한다.
@@ -282,7 +298,9 @@ impl OutputView
                     .on_click(action(cx,|view,project,_| view.select_mode(project,Mode::Drawing))))
                 .child(tab("output-step","STEP",25,self.mode == Mode::Step)
                     .on_click(action(cx,|view,project,_| view.select_mode(project,Mode::Step))))
-                .child(tab("output-handoff","보고서 및 인계",26,self.mode == Mode::Handoff)
+                .child(tab("output-pcb","PCB / CAM",26,self.mode == Mode::Pcb)
+                    .on_click(action(cx,|view,project,_| view.select_mode(project,Mode::Pcb))))
+                .child(tab("output-handoff","보고서 및 인계",27,self.mode == Mode::Handoff)
                     .on_click(action(cx,|view,project,_| view.select_mode(project,Mode::Handoff)))))
             .when_some(self.work_status(cx),|view,status| view.child(status))
             .when_some(self.error.clone(), |view,error| view.child(alert("output-error",error)))
@@ -306,19 +324,19 @@ impl OutputView
         let mut view = div().flex().flex_col().gap_2().child(section_title("출력 원본"))
             .child(label("output-current",format!("현재 편집 · {current}")))
             .when(dirty,|view| view.child(label("output-dirty","새 원본을 고정하려면 현재 편집 개정을 저장하십시오.".to_owned())))
-            .when(!dirty,|view| view.child(control("output-seal","저장 개정 고정",27).on_click(action(cx,|view,project,_| view.freeze(project)))))
+            .when(!dirty,|view| view.child(control("output-seal","저장 개정 고정",28).on_click(action(cx,|view,project,_| view.freeze(project)))))
             .child(label("output-source-count",format!("봉인 원본 {}건",self.context["snapshot_total"].as_u64().unwrap_or(0))));
         for (index,snapshot) in rows(&self.context["snapshots"]).iter().enumerate()
         {
             let selected = self.snapshot.as_ref().is_some_and(|row| row["snapshot_id"] == snapshot["snapshot_id"]);
             let snapshot = snapshot.clone();
-            view = view.child(choice(format!("output-snapshot-{index}"),line(&snapshot),selected,28+index as isize)
+            view = view.child(choice(format!("output-snapshot-{index}"),line(&snapshot),selected,29+index as isize)
                 .on_click(action(cx,move |view,project,_| view.pick_snapshot(project,snapshot.clone(),offset))));
         }
         view.child(div().flex().gap_2()
-            .when(offset > 0,|line| line.child(control("output-snapshot-back","이전 원본",53)
+            .when(offset > 0,|line| line.child(control("output-snapshot-back","이전 원본",54)
                 .on_click(action(cx,move |view,project,_| view.read_context(project,offset.saturating_sub(25))))))
-            .when_some(self.context["snapshot_next_offset"].as_u64(),|line,next| line.child(control("output-snapshot-more","다음 원본",54)
+            .when_some(self.context["snapshot_next_offset"].as_u64(),|line,next| line.child(control("output-snapshot-more","다음 원본",55)
                 .on_click(action(cx,move |view,project,_| view.read_context(project,next as usize))))))
     }
 
@@ -423,10 +441,14 @@ impl OutputView
                 }
             }
         }
-        else
+        else if self.mode == Mode::Step
         {
             let status = if self.work.has_worker() {"OCCT 작업자 연결"} else {"OCCT 작업자 미연결 · 보존 기록 조회 가능"};
             view = view.child(label("output-cad-runtime",status.to_owned()));
+        }
+        else if self.mode == Mode::Pcb
+        {
+            view = view.child(self.manufacturing_basis());
         }
         view
     }
@@ -436,6 +458,10 @@ impl OutputView
         if !self.detail.is_null()
         {
             return self.output_detail(cx);
+        }
+        if self.mode == Mode::Pcb
+        {
+            return self.manufacturing(cx);
         }
         let mut view = panel().child(div().flex().items_center().flex_wrap().gap_2().child(section_title("출력 검토"))
             .when(self.snapshot.is_some(),|line| line.child(control("output-review","출력 내용 검토",180)
@@ -510,6 +536,14 @@ impl OutputView
             let scope = if item["format"] == "step" || result.get("step_schema").is_some()
             {
                 "STEP 형상 확인 · 동일 OCCT 커널"
+            }
+            else if matches!(result["format"].as_str(),Some("kicad_pcb" | "kicad_mod"))
+            {
+                "KiCad 형상과 프로젝트 원본 대조"
+            }
+            else if result["format"] == "gerber_job"
+            {
+                "Gerber · XNC · Job의 전층 및 완성 치수 대조"
             }
             else if item["format"] == "dxf" || result["format"] == "dxf"
             {

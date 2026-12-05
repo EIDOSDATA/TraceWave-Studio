@@ -18,11 +18,65 @@ pub enum DesktopOutputRequest<'a>
 {
     Drawing {review: &'a Value},
     Step {review: &'a Value},
+    Pcb {review: &'a Value},
     Verify {job: Uuid, manifest: &'a str},
 }
 
 impl Project
 {
+    /// @brief 고정된 제조 원본의 공용 계약을 호출하고 데스크톱의 드릴 및 Job 자료를 연결한다.
+    pub fn preview_output_pcb(&self, snapshot: &Value, format: &str, options: &Value, display_layer: Option<Uuid>) -> Result<Value>
+    {
+        let profile = match format
+        {
+            BOARD_FORMAT => BOARD_PROFILE,
+            FOOTPRINT_FORMAT => FOOTPRINT_PROFILE,
+            CAM_FORMAT => CAM_PROFILE,
+            _ => return Err(Error::Unsupported("지원하는 PCB 제조 교환 형식을 선택하십시오.")),
+        };
+        let mut input = json!({"snapshot":snapshot_ref(snapshot),"profile":profile,"format":format,"options":options});
+        if let Some(layer) = display_layer
+        {
+            input["view_layer_id"] = json!(layer);
+        }
+        if let Some(kind) = KiCadFormat::from_profile(&input["profile"])
+        {
+            self.kicad_preview(kind,&input)
+        }
+        else
+        {
+            let mut review = self.pcb_cam_preview(&input)?;
+            if !review["pcb_preview"].is_null()
+            {
+                review["desktop_cam"] = self.desktop_cam_details(&input)?;
+            }
+            Ok(review)
+        }
+    }
+
+    fn pcb_output_operation(&self, input: &Value) -> Result<Operation>
+    {
+        match KiCadFormat::from_profile(&input["profile"])
+        {
+            Some(format) if input["format"] == format.name() =>
+            {
+                self.check_kicad_build(format,input)?;
+                let input = input.clone();
+                match format
+                {
+                    KiCadFormat::Board => Ok(Operation::PcbBoardBuild {input}),
+                    KiCadFormat::Footprint => Ok(Operation::PcbFootprintBuild {input}),
+                }
+            }
+            None if input["profile"] == CAM_PROFILE && input["format"] == CAM_FORMAT =>
+            {
+                self.check_cam_build(input)?;
+                Ok(Operation::PcbCamBuild {input:input.clone()})
+            }
+            _ => Err(Error::Unsupported("검토한 PCB 교환의 프로파일과 실제 형식이 다릅니다.")),
+        }
+    }
+
     /// @brief 기술 도면 공개 요청과 데스크톱 요청이 같은 발행 검사를 사용한다.
     pub(crate) fn drawing_operation(&self, input: &Value, build: bool) -> Result<Operation>
     {
@@ -103,6 +157,17 @@ impl Project
                 let operation = self.cad_output_operation(id,hash,CadPurpose::Step,worker)?;
                 ("export.build",input,operation)
             }
+            DesktopOutputRequest::Pcb {review} =>
+            {
+                if review["project_id"] != json!(self.id()) || review["can_build"] != true
+                {
+                    return Err(Error::Conflict("현재 프로젝트에서 게시할 PCB 제조 원본을 먼저 검토하십시오."));
+                }
+                let input = json!({"snapshot":snapshot_ref(&review["snapshot"]),"profile":review["profile"],
+                    "format":review["format"],"options":review["options"],"review_hash":review["review_hash"]});
+                let operation = self.pcb_output_operation(&input)?;
+                ("export.build",input,operation)
+            }
             DesktopOutputRequest::Verify {job,manifest} =>
             {
                 if !crate::archive::valid_digest(manifest)
@@ -144,6 +209,12 @@ impl Project
                 ("export.verify",format.name())
             }
             Operation::CadVerify {..} => ("export.verify","step"),
+            Operation::PcbBoardBuild {..} => ("export.build",BOARD_FORMAT),
+            Operation::PcbFootprintBuild {..} => ("export.build",FOOTPRINT_FORMAT),
+            Operation::PcbCamBuild {..} => ("export.build",CAM_FORMAT),
+            Operation::PcbBoardVerify {..} => ("export.verify",BOARD_FORMAT),
+            Operation::PcbFootprintVerify {..} => ("export.verify",FOOTPRINT_FORMAT),
+            Operation::PcbCamVerify {..} => ("export.verify",CAM_FORMAT),
             _ => return Err(Error::Integrity("데스크톱 출력의 접수 작업 종류가 다릅니다.")),
         };
         let error = job.events.last().and_then(|event| event.get("error"));

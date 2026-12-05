@@ -39,6 +39,9 @@ impl OutputWork
             "dxf" => Some("dxf"),
             "pdf" => Some("pdf"),
             "step" => Some("step"),
+            "kicad_pcb" => Some("kicad_pcb"),
+            "kicad_mod" => Some("kicad_mod"),
+            "gerber_job" => Some("gerber_job"),
             _ => None,
         }
     }
@@ -63,6 +66,13 @@ impl OutputView
             Mode::Drawing if self.preview["can_build"] == true && self.format == "pdf" => "검토한 PDF 게시",
             Mode::Drawing if self.preview["can_build"] == true => "검토한 SVG 게시",
             Mode::Step if self.work.has_worker() && self.preview["status"] == "preview_only" => "검토한 STEP 게시",
+            Mode::Pcb if self.preview["can_build"] == true => match self.preview["format"].as_str()
+            {
+                Some("kicad_pcb") => "검토한 KiCad 보드 게시",
+                Some("kicad_mod") => "검토한 KiCad 풋프린트 게시",
+                Some("gerber_job") => "검토한 CAM 전층 게시",
+                _ => return None,
+            },
             _ => return None,
         };
         Some(control("output-publish",title,185).on_click(work_action(cx,|view,project,cx| {
@@ -74,6 +84,7 @@ impl OutputView
             {
                 Mode::Drawing => DesktopOutputRequest::Drawing {review:&view.preview},
                 Mode::Step => DesktopOutputRequest::Step {review:&view.preview},
+                Mode::Pcb => DesktopOutputRequest::Pcb {review:&view.preview},
                 Mode::Handoff => return Err(Error::Unsupported("보고서 및 인계의 발행 버튼을 사용하십시오.")),
             };
             let response = project.begin_desktop_output(request,view.work.worker.as_deref())?;

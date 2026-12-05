@@ -184,8 +184,14 @@ impl Paper
 
 pub(super) fn preview(page: Rc<Value>, description: String) -> Div
 {
-    div().child(div().id("output-paper").accessibility_id("output-paper").role(Role::Image).aria_label(description)
-        .w_full().h(px(450.)).overflow_hidden().border_1().border_color(rgb(0x9aafbf)).bg(rgb(0xe3eaf1))
+    preview_panel(page,description,"output-paper",450.)
+}
+
+/// @brief 좁은 제조 검토와 종이에 동일한 벡터 표시를 사용한다.
+pub(super) fn preview_panel(page: Rc<Value>, description: String, id: &'static str, height: f32) -> Div
+{
+    div().child(div().id(id).accessibility_id(id).role(Role::Image).aria_label(description)
+        .w_full().h(px(height)).overflow_hidden().border_1().border_color(rgb(0x9aafbf)).bg(rgb(0xe3eaf1))
         .child(canvas(|_,_,_| (),move |bounds,_,window,cx| {
             if let Some(paper) = Paper::fit(bounds,&page)
             {

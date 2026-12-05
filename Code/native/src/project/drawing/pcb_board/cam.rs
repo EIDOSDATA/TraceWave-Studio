@@ -64,6 +64,35 @@ impl Project
         }
         Ok(result)
     }
+
+    /// @brief 실제 원문의 비아와 가공 홀을 표시하고 Job에서 생성할 파일 목록을 제공한다.
+    pub(in crate::project) fn desktop_cam_details(&self, input: &Value) -> Result<Value>
+    {
+        let snapshot = self.board_snapshot(input)?;
+        let document = self.frozen_source(&snapshot)?;
+        let order = records(&input["options"]["layer_ids"]);
+        let board = Board::read_for(&document,&snapshot,Some(order))?;
+        let mut drills = Vec::new();
+        for hole in &board.holes
+        {
+            let identity = id(hole)?;
+            drills.push(json!({"id":identity,"name":board.names.get(identity),"kind":hole["shape"]["kind"],
+                "plating":hole["plating"]["state"],"tool_diameter_mm":hole["tool_diameter_mm"],
+                "plating_thickness_mm":hole["plating"]["thickness_mm"],
+                "finished_diameter_mm":hole["shape"]["diameter_mm"],
+                "finished_length_mm":hole["shape"]["finished_length_mm"],"finished_width_mm":hole["shape"]["finished_width_mm"]}));
+        }
+        for via in records(&document["geometry"]).iter().filter(|row| row["kind"] == "via" && row["include_in_export"] == true)
+        {
+            let identity = id(via)?;
+            let length = |field: &str| super::quantity(&document,&via[field],"length","mm");
+            drills.push(json!({"id":identity,"name":board.names.get(identity),"kind":"via","plating":"plated",
+                "finished_diameter_mm":length("finished_hole_diameter")?,"tool_diameter_mm":length("tool_hole_diameter")?,
+                "plating_thickness_mm":length("plating_thickness")?}));
+        }
+        let job = model::Model::read(&board,order).ok().map(|model| model.job);
+        Ok(json!({"drills":drills,"job":job}))
+    }
 }
 
 /// @brief 실제 도체와 사용 제조층 전체가 한 번씩 나타나는지 확인하고 파일명을 확정한다.

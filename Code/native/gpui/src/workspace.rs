@@ -592,9 +592,10 @@ pub(crate) fn control(id: &'static str, title: &'static str, tab_index: isize) -
         .hover(|style| style.bg(rgb(0xdceaf8))).bg(rgb(0xf8fafc)).cursor_pointer().child(title)
 }
 
-pub(crate) fn label(id: &'static str, text: String) -> gpui::Stateful<gpui::Div>
+pub(crate) fn label(id: impl Into<gpui::SharedString>, text: String) -> gpui::Stateful<gpui::Div>
 {
-    div().id(id).accessibility_id(id).role(Role::Label).aria_value(text.clone())
+    let id = id.into();
+    div().id(id.clone()).accessibility_id(id).role(Role::Label).aria_value(text.clone())
         .text_sm().text_color(rgb(0x425970)).child(text)
 }
 
