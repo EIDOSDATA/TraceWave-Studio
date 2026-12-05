@@ -51,6 +51,7 @@ pub(crate) use pcb_import::{PCB_IMPORT_CHUNK_BYTES, PCB_IMPORT_PROFILE, PCB_IMPO
     archive_pcb_import_commands, pcb_import_capabilities};
 mod solver_jobs;
 mod solver_view;
+pub(crate) mod checkpoint_sources;
 pub(crate) mod solver_preview;
 pub(crate) use canvas_scene::labels as native_geometry_labels;
 pub(crate) use design_validation::native_segment_gap;
