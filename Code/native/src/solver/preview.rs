@@ -25,6 +25,10 @@ pub(crate) fn preview_pcb(plan: &Value) -> Result<Value>
     let [resource,cost] = costs(&case,points,memory,fields.as_ref(),radiation.as_ref());
     let mut result = json!({"revision_id":document["revision_id"],"settings":settings,"estimated":resource,
         "execution_estimate":cost,"omissions":[],"outputs":[],"mesh":mesh,"model":model});
+    if let Some(rules) = projection["auto_mesh"].get("local_mesh")
+    {
+        result["mesh"]["local_mesh_report"] = rules.clone();
+    }
     if case.ports.len() > 1
     {
         let ports: Vec<_> = case.ports.iter().enumerate().map(|(index,port)| {

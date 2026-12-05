@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 mod graded;
+mod local;
 
 const MIN_CELL_MM: f64 = 0.0001;
 const MIN_AIR_CELLS: usize = 9;
@@ -22,6 +23,8 @@ pub(super) struct Options
     #[serde(default = "one")]
     feature_subdivisions: usize,
     mesh_policy: Option<graded::Policy>,
+    #[serde(default)]
+    local_mesh: Vec<local::Rule>,
 }
 
 fn one() -> usize
@@ -60,6 +63,7 @@ pub(super) fn generate(document: &Value, options: Options, size: [f64; 2], physi
         }
     }
     let physical = [[0., size[0]], [0., size[1]], physical_z];
+    let rules = local::compile(document,&options.local_mesh,&mut critical,physical)?;
     let grading = options.mesh_policy.as_ref().map(|policy|
         policy.resolve(options.grid_mm, options.air_padding_mm, C_MM_S / highest_hz)).transpose()?;
     let mut mesh = [Vec::new(), Vec::new(), Vec::new()];
@@ -68,13 +72,13 @@ pub(super) fn generate(document: &Value, options: Options, size: [f64; 2], physi
         let inner = points.iter().fold([points[0]; 2], |[lower, upper], &point| [lower.min(point), upper.max(point)]);
         let values = if let Some(grading) = &grading
         {
-            grading.extend(axis_lines(points, &options)?, physical[axis])?
+            grading.extend(axis_lines(points,&options,&rules[axis])?, physical[axis])?
         }
         else
         {
             let [low, high] = physical[axis];
             points.extend([low - options.air_padding_mm, high + options.air_padding_mm]);
-            axis_lines(points, &options)?
+            axis_lines(points,&options,&rules[axis])?
         };
         if values.iter().take_while(|value| **value < inner[0] - TOLERANCE_MM).count() < MIN_AIR_CELLS
             || values.iter().rev().take_while(|value| **value > inner[1] + TOLERANCE_MM).count() < MIN_AIR_CELLS
@@ -94,6 +98,10 @@ pub(super) fn generate(document: &Value, options: Options, size: [f64; 2], physi
     if let Some(grading) = grading
     {
         report["mesh_policy"] = grading.report();
+    }
+    if !options.local_mesh.is_empty()
+    {
+        report["local_mesh"] = local::review(&rules,&mesh);
     }
     Ok((mesh, report))
 }
@@ -183,7 +191,7 @@ fn bounds(points: &[[f64; 2]]) -> [[f64; 2]; 2]
 }
 
 /** @brief 비정상적으로 작은 간격과 자원 초과를 할당 전에 거절한다. */
-fn axis_lines(mut points: Vec<f64>, options: &Options) -> Result<Vec<f64>>
+fn axis_lines(mut points: Vec<f64>, options: &Options, rules: &[local::Interval]) -> Result<Vec<f64>>
 {
     if points.iter().any(|point| !point.is_finite() || point.abs() > 1e6)
     {
@@ -198,7 +206,8 @@ fn axis_lines(mut points: Vec<f64>, options: &Options) -> Result<Vec<f64>>
         {
             continue;
         }
-        let count = ((width / options.grid_mm).ceil() as usize).max(options.feature_subdivisions);
+        let maximum = local::width(rules,pair[0],pair[1]).map_or(options.grid_mm,|width| width.min(options.grid_mm));
+        let count = ((width / maximum).ceil() as usize).max(options.feature_subdivisions);
         if count >= GRID_MAX_LINES - lines.len()
         {
             return Err(Error::Resource("자동 격자의 축별 격자선 상한을 초과했습니다."));
@@ -223,14 +232,31 @@ mod tests
 {
     use super::*;
 
+    /// @brief 겹치는 국부 규칙은 우선순위와 같은 경우의 작은 폭으로 결정한다.
+    #[test]
+    fn local_rules_keep_anchors_and_priorities()
+    {
+        let mut anchors = std::array::from_fn(|_| vec![0.,1.,2.]);
+        let options: Options = serde_json::from_value(json!({"grid_mm":0.5,"air_padding_mm":8.,"local_mesh":[
+            {"kind":"gap","name":"좁은 원본","bounds_mm":[[0.5,1.5],[0,2],[0,2]],"priority":10,"max_cell_mm":{"x":0.1}},
+            {"kind":"gap","name":"우선 적용","bounds_mm":[[0.75,1.25],[0,2],[0,2]],"priority":20,"max_cell_mm":{"x":0.25}},
+            {"kind":"gap","name":"동률의 작은 폭","bounds_mm":[[1,1.25],[0,2],[0,2]],"priority":20,"max_cell_mm":{"x":0.125}}
+        ]})).unwrap();
+        let rules = local::compile(&json!({}),&options.local_mesh,&mut anchors,[[0.,2.];3]).unwrap();
+        let lines = axis_lines(anchors[0].clone(),&options,&rules[0]).unwrap();
+        assert!(lines.contains(&0.75) && lines.contains(&1.125));
+        assert!(!lines.contains(&0.875));
+        assert!(rules[1].is_empty() && rules[2].is_empty());
+    }
+
     #[test]
     fn critical_intervals_keep_interfaces_and_bound_allocation()
     {
-        let mut options = Options {grid_mm:0.6, air_padding_mm:8., feature_subdivisions:1, mesh_policy:None};
-        let lines = axis_lines(vec![2.5, 0.5, 0., 1.5, 0.5], &options).unwrap();
+        let mut options = Options {grid_mm:0.6, air_padding_mm:8., feature_subdivisions:1, mesh_policy:None,local_mesh:Vec::new()};
+        let lines = axis_lines(vec![2.5, 0.5, 0., 1.5, 0.5], &options,&[]).unwrap();
         assert_eq!(lines, [0., 0.5, 1., 1.5, 2., 2.5]);
-        assert!(matches!(axis_lines(vec![0., 0.00001, 1.], &options), Err(Error::Geometry(_))));
+        assert!(matches!(axis_lines(vec![0., 0.00001, 1.], &options,&[]), Err(Error::Geometry(_))));
         options.feature_subdivisions = usize::MAX;
-        assert!(matches!(axis_lines(vec![0., 1.], &options), Err(Error::Resource(_))));
+        assert!(matches!(axis_lines(vec![0., 1.], &options,&[]), Err(Error::Resource(_))));
     }
 }

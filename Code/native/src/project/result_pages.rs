@@ -466,7 +466,7 @@ impl Project
 
 impl ResultSource
 {
-    fn producer(&self, source: &Value) -> Result<Option<Uuid>>
+    pub(super) fn producer(&self, source: &Value) -> Result<Option<Uuid>>
     {
         if source["kind"] == "solver"
         {

@@ -32,6 +32,7 @@ struct Settings
     max_timesteps: u32,
     end_criterion: f64,
     mesh_policy: Option<Value>,
+    local_mesh: Option<Value>,
     radiation: Option<Value>,
     field_probe: Option<Value>,
     boundary_conditions: Option<[String; 6]>,
@@ -53,7 +54,7 @@ impl Specification
     /// @brief 검토한 연구 원문과 프로파일의 유한 입력을 읽는다.
     pub(super) fn parse(source: &Value) -> Result<Self>
     {
-        if ["power_balance","compute_profile","local_mesh","via_junctions","material_bands","symmetry_plane"]
+        if ["power_balance","compute_profile","via_junctions","material_bands","symmetry_plane"]
             .iter().any(|key| source["settings"].get(*key).is_some())
         {
             return Err(Error::Unsupported("선택한 손실·국부 격자·수치 연구 옵션은 이 네이티브 연구에서 지원하지 않습니다."));
@@ -125,6 +126,10 @@ impl Settings
         if let Some(policy) = &self.mesh_policy
         {
             settings["auto_mesh"]["mesh_policy"] = policy.clone();
+        }
+        if let Some(local) = &self.local_mesh
+        {
+            settings["auto_mesh"]["local_mesh"] = local.clone();
         }
         if let Some(radiation) = &self.radiation
         {

@@ -111,11 +111,22 @@ pub(crate) fn prepare_native_plan(plan: &Value) -> Result<PreparedInputs>
     let recording = case.resolve_fields()?;
     let surface = case.resolve_radiation()?;
     let xml = (0..case.ports.len()).map(|port| case.xml(port, recording.as_ref(), surface.as_ref())).collect();
-    Ok(PreparedInputs {
-        xml,
-        mesh_statistics:json!({"grid_line_counts":lines,"cells_by_axis":cells,"cells":cells.into_iter().product::<usize>(),
-            "unit":"mm","port_excitations":case.ports.len(),"max_timesteps":case.timesteps}),
-    })
+    let mut mesh_statistics = json!({"grid_line_counts":lines,"cells_by_axis":cells,"cells":cells.into_iter().product::<usize>(),
+        "unit":"mm","port_excitations":case.ports.len(),"max_timesteps":case.timesteps});
+    if let Some(rules) = projection["auto_mesh"].get("local_mesh")
+    {
+        mesh_statistics["local_mesh_report"] = rules.clone();
+    }
+    Ok(PreparedInputs {xml,mesh_statistics})
+}
+
+/// @brief 실제 격자와 필드·방사 기록을 고정 입력에서 같은 투영기로 검토한다.
+pub(crate) fn checked_pcb_mesh(source: &Value, settings: &Value, audit_sheet: bool) -> Result<[Vec<f64>;3]>
+{
+    let (case,_) = project_case(source,settings,audit_sheet)?;
+    case.resolve_fields()?;
+    case.resolve_radiation()?;
+    Ok(case.mesh_mm)
 }
 
 fn project_case(source: &Value, settings: &Value, audit_sheet: bool) -> Result<(NativeCase, Value)>

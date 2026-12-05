@@ -61,11 +61,15 @@ pub(super) fn native_settings(document: &Value, public: &Value) -> Result<Value>
         }
     }
     let unavailable = [("power_balance","settings.power_balance"),("compute_profile","settings.compute_profile"),
-        ("local_mesh","settings.local_mesh"),("via_junctions","settings.via_junctions"),
+        ("via_junctions","settings.via_junctions"),
         ("material_bands","settings.material_bands"),("symmetry_plane","settings.symmetry_plane")];
     if let Some((_,path)) = unavailable.into_iter().find(|(key,_)| public.get(*key).is_some())
     {
         return Err(Error::Unsupported("선택한 옵션의 네이티브 PCB 격자 계산을 지원하지 않습니다.").at_field(path));
+    }
+    if public["local_mesh"].as_array().into_iter().flatten().any(|rule| !matches!(rule["kind"].as_str(),Some("gap" | "port")))
+    {
+        return Err(Error::Unsupported("현재 네이티브 국부 격자는 명시 간극과 저장 급전을 지원합니다.").at_field("settings.local_mesh"));
     }
     if let Some(violation) = declared_em_diagnostics(document)?.first()
     {

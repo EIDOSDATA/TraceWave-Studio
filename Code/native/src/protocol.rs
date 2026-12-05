@@ -69,7 +69,8 @@ const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network
     "network.assessment", "network.assessment.points", "network.export", "network.compare"];
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
     "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux",
-    crate::project::solver_evidence::METHOD, crate::project::project_activity::METHOD];
+    crate::project::solver_evidence::METHOD, crate::project::project_activity::METHOD,
+    crate::project::field_refinement::METHOD];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity", "sweep.preview", "sweep.list", "sweep.get",
     "sweep.progress", "sweep.page", "sweep.recipe", "sweep.replay_preview", "sweep.result", "sweep.export", "sweep.rank",
@@ -1589,6 +1590,7 @@ impl Session
             crate::project::checkpoint_sources::METHOD => self.project().checkpoint_sources(data),
             crate::project::solver_evidence::METHOD => self.project().solver_evidence(data),
             crate::project::project_activity::METHOD => self.project().project_activity(data),
+            crate::project::field_refinement::METHOD => self.project().field_refinement(data),
             method if crate::project::large_results::READS.contains(&method) => self.project().read_large_result(method,data),
             crate::project::solver_preview::METHOD => self.project().preview_solver(data,self.openems.as_deref()),
             "network.preview" if fields(data, &["expected_revision","operation","parameters"]) =>

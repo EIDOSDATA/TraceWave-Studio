@@ -70,6 +70,7 @@ pub use result_radiation::{RadiationObservable, RadiationPattern, RadiationSampl
 mod result_catalog;
 pub(crate) mod large_results;
 pub(crate) mod project_activity;
+pub(crate) mod field_refinement;
 mod network_page;
 mod network_math;
 mod network_import;
