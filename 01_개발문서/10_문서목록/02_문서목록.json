@@ -32749,8 +32749,8 @@
       "path": "01_개발문서/07_검증/433_윈도우_승인_시안_대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 31424,
-      "working_tree_sha256": "f1ac99da59745a7727a1c2d6051ff404122a01362ff86c7c8c99bf985ee1d03a",
+      "bytes": 31492,
+      "working_tree_sha256": "ec6a9c4e603f77577b3db5efa2f205f9b58b24a66903d75c92cb58708cd7a559",
       "text_lines": 104,
       "text_status": "utf8_read"
     },
@@ -32767,8 +32767,8 @@
       "path": "01_개발문서/07_검증/435_GPUI_윈도우_입력과_접근성.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 7129,
-      "working_tree_sha256": "ccc223b9a2ac9b6d935fbfa18699a11af0c196e274ebbe7211f37171e250170b",
+      "bytes": 7195,
+      "working_tree_sha256": "78a55c1f3edde5699452fb93eead66b55299679e66d9f27dc1fb5afc6d18c9d2",
       "text_lines": 46,
       "text_status": "utf8_read"
     },
@@ -32776,9 +32776,9 @@
       "path": "01_개발문서/07_검증/436_GPUI_저장개정_기판과_S11.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 70342,
-      "working_tree_sha256": "5523027c8075b22c59ac04dd300a93fe8b649b3eea18b72c06ddd26783f770cd",
-      "text_lines": 345,
+      "bytes": 71738,
+      "working_tree_sha256": "bca94b3e6212ecc763f0643def3d8a439ece9c07c0530b82a00707f86917b5c3",
+      "text_lines": 353,
       "text_status": "utf8_read"
     },
     {

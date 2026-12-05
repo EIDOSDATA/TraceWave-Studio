@@ -2,7 +2,7 @@
 
 use gpui::{Bounds, Div, Pixels, Point, Role, Window, canvas, div, point, prelude::*, px, rgb};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tracewave_core::BoardDrawing;
 use uuid::Uuid;
 
@@ -19,6 +19,21 @@ struct Outline
     entity: Option<Uuid>,
 }
 
+/// @brief 저장 적층에서 읽은 도체층의 화면 표시 항목이다.
+pub(crate) struct DrawingLayer
+{
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// @brief 저장 개정과 분리된 평면 보기의 표시 상태다.
+#[derive(Clone,Default)]
+pub(crate) struct LayerVisibility
+{
+    pub hidden_layers: BTreeSet<Uuid>,
+    pub hide_board: bool,
+}
+
 pub(crate) struct Drawing
 {
     outlines: Vec<Outline>,
@@ -27,6 +42,8 @@ pub(crate) struct Drawing
     pub omissions: Vec<String>,
     extent: [Coordinate;2],
     names: BTreeMap<Uuid,String>,
+    entity_layers: BTreeMap<Uuid,Vec<Uuid>>,
+    pub layers: Vec<DrawingLayer>,
 }
 
 pub(crate) struct Projection
@@ -57,7 +74,7 @@ pub(crate) fn comparison_drawing_named(before: &Value, after: &Value, show_befor
             .role(Role::Image).aria_label(description).w_full().h(px(232.)).overflow_hidden()
             .border_1().border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff))
             .child(canvas(|_,_,_| {},move |bounds,_,window,_| {
-                selected.paint(window,Projection::fit(bounds,limits,1.0),None);
+                selected.paint(window,Projection::fit(bounds,limits,1.0),None,&LayerVisibility::default());
             }).size_full()));
     if !board
     {
@@ -91,14 +108,31 @@ impl Drawing
         outlines.extend(border.map(|vertices| Outline {vertices,width_mm:0.0,color:0x517491,entity:None}));
         let mut shape_count = 0;
         let mut names = BTreeMap::new();
+        let mut entity_layers = BTreeMap::new();
         for row in array(&scene["shapes"])
         {
             if append_shape(row,&mut outlines).is_some()
             {
                 shape_count += 1;
-                if let Some(id) = shape_id(row) && let Some(name) = row["label"].as_str()
+                if let Some(id) = shape_id(row)
                 {
-                    names.insert(id,name.to_owned());
+                    if let Some(name) = row["label"].as_str()
+                    {
+                        names.insert(id,name.to_owned());
+                    }
+                    let span = array(&row["span_layer_ids"]).iter().filter_map(identifier).collect::<Vec<_>>();
+                    let layers = if span.is_empty()
+                    {
+                        identifier(&row["layer_id"]).into_iter().collect()
+                    }
+                    else
+                    {
+                        span
+                    };
+                    if !layers.is_empty()
+                    {
+                        entity_layers.insert(id,layers);
+                    }
                 }
             }
             else
@@ -131,7 +165,10 @@ impl Drawing
             append_port(&scene["port_marker"],&mut outlines);
         }
         let extent = limits(outlines.iter());
-        Self {outlines,board,shape_count,omissions,extent,names}
+        let layers = array(&scene["layers"]).iter().filter(|row| row["role"] == "conductor")
+            .filter_map(|row| Some(DrawingLayer {id:identifier(&row["id"])?, name:row["label"].as_str()?.to_owned()}))
+            .collect();
+        Self {outlines,board,shape_count,omissions,extent,names,entity_layers,layers}
     }
 
     /// @brief 공통 투영을 읽을 수 없는 개정은 선 도체와 기판 외곽의 정상 표시를 유지한다.
@@ -142,7 +179,8 @@ impl Drawing
             width_mm:row.width_mm,color:0xa86621,entity:Some(row.id)}));
         let extent = limits(outlines.iter());
         let names = board.conductors.iter().map(|row| (row.id,row.name.clone())).collect();
-        Self {outlines,board:!board.outline_mm.is_empty(),shape_count:board.conductors.len(),omissions:vec![reason],extent,names}
+        Self {outlines,board:!board.outline_mm.is_empty(),shape_count:board.conductors.len(),omissions:vec![reason],extent,names,
+            entity_layers:BTreeMap::new(),layers:Vec::new()}
     }
 
     /// @brief 현재 도형을 그릴 때와 클릭 좌표를 해석할 때 같은 투영을 사용한다.
@@ -156,22 +194,46 @@ impl Drawing
         self.names.get(&id).map(String::as_str)
     }
 
-    pub(crate) fn paint(&self, window: &mut Window, projection: Projection, selected: Option<Uuid>)
+    pub(crate) fn has_board(&self) -> bool
     {
+        self.board
+    }
+
+    /// @brief 비아는 걸친 도체층 중 하나라도 표시될 때 평면에서 보인다.
+    pub(crate) fn shows_entity(&self, entity: Uuid, visibility: &LayerVisibility) -> bool
+    {
+        self.entity_layers.get(&entity).is_none_or(|layers| layers.iter().any(|layer| !visibility.hidden_layers.contains(layer)))
+    }
+
+    pub(crate) fn visible_shape_count(&self, visibility: &LayerVisibility) -> usize
+    {
+        let hidden = self.entity_layers.keys().filter(|id| !self.shows_entity(**id,visibility)).count();
+        self.shape_count - hidden
+    }
+
+    pub(crate) fn paint(&self, window: &mut Window, projection: Projection, selected: Option<Uuid>, visibility: &LayerVisibility)
+    {
+        let visible = self.outlines.iter().enumerate().filter(|(index,outline)| {
+            if *index == 0 && self.board && visibility.hide_board
+            {
+                return false;
+            }
+            outline.entity.is_none_or(|id| self.shows_entity(id,visibility))
+        }).map(|(_,outline)| outline);
         if let Some(id) = selected
         {
-            for outline in self.outlines.iter().filter(|outline| outline.entity != Some(id))
+            for outline in visible.clone().filter(|outline| outline.entity != Some(id))
             {
                 outline.paint(window,&projection,outline.color);
             }
-            for outline in self.outlines.iter().filter(|outline| outline.entity == Some(id))
+            for outline in visible.filter(|outline| outline.entity == Some(id))
             {
                 outline.paint(window,&projection,0x136bc6);
             }
         }
         else
         {
-            for outline in &self.outlines
+            for outline in visible
             {
                 outline.paint(window,&projection,outline.color);
             }
@@ -287,7 +349,12 @@ fn append_shape(row: &Value, outlines: &mut Vec<Outline>) -> Option<()>
 
 fn shape_id(row: &Value) -> Option<Uuid>
 {
-    row["id"].as_str().and_then(|text| Uuid::parse_str(text).ok())
+    identifier(&row["id"])
+}
+
+fn identifier(value: &Value) -> Option<Uuid>
+{
+    value.as_str().and_then(|text| Uuid::parse_str(text).ok())
 }
 
 fn append_port(row: &Value, outlines: &mut Vec<Outline>)
@@ -379,4 +446,47 @@ impl Outline
 fn array(value: &Value) -> &[Value]
 {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+/// @brief 번호 대신 저장된 층 ID로 표시를 바꾸고 비아는 연결한 층 범위를 사용한다.
+#[cfg(test)]
+mod tests
+{
+    use super::{Drawing, LayerVisibility};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    #[test]
+    fn visibility_keeps_via_until_its_last_layer_is_hidden()
+    {
+        let top = Uuid::from_u128(1);
+        let bottom = Uuid::from_u128(2);
+        let track = Uuid::from_u128(3);
+        let via = Uuid::from_u128(4);
+        let scene = json!({
+            "board":{"width":15.0,"height":10.0},
+            "layers":[{"id":top,"label":"상부 도체","role":"conductor"},
+                {"id":bottom,"label":"하부 도체","role":"conductor"}],
+            "shapes":[{"id":track,"kind":"line_path","layer_id":top,"start":[1.0,2.0],"end":[4.0,2.0],"width":0.3},
+                {"id":via,"kind":"via","layer_id":top,"span_layer_ids":[top,bottom],"center":[4.0,2.0],"finished_hole_diameter":0.5}]
+        });
+        let drawing = Drawing::from_scene(&scene);
+        let mut visibility = LayerVisibility::default();
+        assert_eq!(drawing.visible_shape_count(&visibility),2);
+
+        visibility.hidden_layers.insert(top);
+        assert!(!drawing.shows_entity(track,&visibility));
+        assert!(drawing.shows_entity(via,&visibility));
+        assert_eq!(drawing.visible_shape_count(&visibility),1);
+        assert!(drawing.has_board());
+
+        visibility.hidden_layers.insert(bottom);
+        assert!(!drawing.shows_entity(via,&visibility));
+        assert_eq!(drawing.visible_shape_count(&visibility),0);
+
+        visibility.hidden_layers.remove(&top);
+        assert!(drawing.shows_entity(track,&visibility));
+        assert!(drawing.shows_entity(via,&visibility));
+        assert_eq!(drawing.visible_shape_count(&visibility),2);
+    }
 }

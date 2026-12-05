@@ -10,7 +10,7 @@ use std::path::Path;
 use std::rc::Rc;
 use tracewave_core::{BoardDrawing, Catalog, HistoryRequest, MoveRequest, NetworkDataset, Project, Reflection, Result};
 use uuid::Uuid;
-use crate::board_scene::Drawing;
+use crate::board_scene::{Drawing, LayerVisibility};
 use crate::orbit::OrbitView;
 use crate::output_view::OutputView;
 use crate::result_view::ResultView;
@@ -31,6 +31,7 @@ pub struct Workspace
     title: SharedString,
     board: Rc<BoardDrawing>,
     drawing: Rc<Drawing>,
+    visibility: LayerVisibility,
     board_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     zoom: f64,
     selected: Option<Uuid>,
@@ -116,6 +117,7 @@ impl Workspace
             title: title.to_owned().into(),
             board: Rc::new(board),
             drawing: Rc::new(drawing),
+            visibility: LayerVisibility::default(),
             board_bounds: Rc::default(),
             zoom: 1.0,
             selected: None,
@@ -215,6 +217,7 @@ impl Workspace
         self.project.save(head)?;
         self.board = Rc::new(board);
         self.drawing = Rc::new(drawing);
+        self.clear_hidden_selection();
         if self.datasets.iter().map(|row| row.id).ne(datasets.iter().map(|row| row.id))
         {
             self.datasets = datasets;
@@ -262,7 +265,7 @@ impl Workspace
         if let Some(bounds) = self.board_bounds.get()
         {
             let projection = self.drawing.projection(bounds,self.zoom);
-            self.selected = self.board.conductors.iter().rev().find(|line| {
+            self.selected = self.board.conductors.iter().rev().filter(|line| self.drawing.shows_entity(line.id,&self.visibility)).find(|line| {
                 let start = projection.apply(line.start_mm);
                 let end = projection.apply(line.end_mm);
                 line_distance(mouse.up.position,start,end) <= ((line.width_mm*projection.scale).clamp(1.4,240.0)*0.5).max(4.0)
@@ -288,9 +291,45 @@ impl Workspace
         }
     }
 
+    fn clear_hidden_selection(&mut self)
+    {
+        if self.selected.is_some_and(|id| !self.drawing.shows_entity(id,&self.visibility))
+        {
+            self.selected = None;
+        }
+    }
+
+    fn layer_panel(&self, cx: &mut Context<Self>) -> impl IntoElement
+    {
+        div().w_full().flex().flex_col().gap_2()
+            .child(section_title("2D 레이어 표시"))
+            .child(div().flex().flex_wrap().gap_2()
+                .when(self.drawing.has_board(), |layers| layers.child(
+                    layer_control("board-outline".into(),"기판 외곽",!self.visibility.hide_board,36)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.visibility.hide_board = !this.visibility.hide_board;
+                            cx.notify();
+                        })),
+                ))
+                .children(self.drawing.layers.iter().enumerate().map(|(index,layer)| {
+                    let id = layer.id;
+                    let visible = !self.visibility.hidden_layers.contains(&id);
+                    layer_control(format!("board-layer-{id}").into(),&layer.name,visible,37 + index as isize)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.visibility.hidden_layers.remove(&id)
+                            {
+                                this.visibility.hidden_layers.insert(id);
+                            }
+                            this.clear_hidden_selection();
+                            cx.notify();
+                        }))
+                })))
+    }
+
     fn board_panel(&self, cx: &mut Context<Self>) -> impl IntoElement
     {
         let drawing = self.drawing.clone();
+        let visibility = self.visibility.clone();
         let dimensions = self.board_bounds.clone();
         let (zoom, selected) = (self.zoom, self.selected);
         let selected_label = self.board.conductors.iter().find(|line| Some(line.id) == selected)
@@ -303,23 +342,26 @@ impl Workspace
             .unwrap_or_else(|| "선택한 도체 없음".to_owned());
         let selection = control("select-conductor", "다음 도체", 2)
             .on_click(cx.listener(|this, _, _, cx| {
-                let lines = &this.board.conductors;
-                let index = lines.iter().position(|line| Some(line.id) == this.selected)
-                    .map_or(0, |index| (index + 1) % lines.len());
-                this.selected = lines.get(index).map(|line| line.id);
+                let mut visible = this.board.conductors.iter().filter(|line| this.drawing.shows_entity(line.id,&this.visibility));
+                let first = visible.clone().next();
+                this.selected = visible.find(|line| Some(line.id) == this.selected)
+                    .and_then(|_| visible.next()).or(first).map(|line| line.id);
                 cx.notify();
             }));
         let unsaved = self.project.head() != self.project.saved_revision();
         let history = self.project.history_status();
+        let show_layers = self.drawing.has_board() || !self.drawing.layers.is_empty();
+        let shape_count = self.drawing.visible_shape_count(&self.visibility);
         div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("기판"))
+            .when(show_layers, |panel| panel.child(self.layer_panel(cx)))
             .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
-                .aria_label(format!("기판의 평면 도형 {}개 · 단위 mm",self.drawing.shape_count)).w_full().h(px(300.)).overflow_hidden()
+                .aria_label(format!("기판의 평면 도형 {shape_count}개 · 단위 mm")).w_full().h(px(300.)).overflow_hidden()
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
                 .on_click(cx.listener(Self::select_by_point))
                 .child(canvas(move |bounds, _, _| {
                     dimensions.set(Some(bounds));
                 }, move |bounds, _, window, _| {
-                    drawing.paint(window,drawing.projection(bounds,zoom),selected);
+                    drawing.paint(window,drawing.projection(bounds,zoom),selected,&visibility);
                 }).size_full()))
             .child(label("selected-conductor", selected_label))
             .children(self.drawing.omissions.iter().enumerate().map(|(index,message)| {
@@ -600,6 +642,19 @@ impl Workspace
             Err(error) => self.error = Some(error.to_string()),
         }
     }
+}
+
+/// @brief 레이어의 화면 표시를 체크 상자와 접근성의 토글 상태로 제공한다.
+fn layer_control(id: SharedString, title: &str, visible: bool, tab_index: isize) -> gpui::Stateful<gpui::Div>
+{
+    let toggled = if visible { gpui::accesskit::Toggled::True } else { gpui::accesskit::Toggled::False };
+    let check = div().flex().items_center().justify_center().size(px(16.)).flex_none().rounded(px(3.))
+        .border_1().border_color(rgb(0x125ca5)).text_xs().text_color(rgb(0xffffff))
+        .when(visible, |check| check.bg(rgb(0x125ca5)).child("✓"));
+    div().id(id.clone()).accessibility_id(id).role(Role::CheckBox).aria_label(format!("{title} 표시")).aria_toggled(toggled)
+        .tab_index(tab_index).flex().items_center().gap_2().px_2().py_1().rounded(px(4.)).border_1().border_color(rgb(0x8298aa))
+        .focus(|style| style.border_color(rgb(0x125ca5))).hover(|style| style.bg(rgb(0xdceaf8)))
+        .bg(rgb(0xf8fafc)).cursor_pointer().child(check).child(title.to_owned())
 }
 
 pub(crate) fn control(id: &'static str, title: &'static str, tab_index: isize) -> gpui::Stateful<gpui::Div>
