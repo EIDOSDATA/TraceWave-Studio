@@ -65,6 +65,8 @@ pub(crate) enum Operation
         #[serde(default, skip_serializing_if = "Option::is_none")]
         raw_result_id: Option<Uuid>,
     },
+    LargeRegister { intake: crate::project::large_results::Intake },
+    LargeTransfer { id: Uuid },
     DesignValidate { purpose: crate::project::DesignPurpose },
     Save,
     Snapshot { description: String, snapshot_id: Uuid },
@@ -74,7 +76,12 @@ impl Operation
 {
     pub fn uses_native_worker(&self) -> bool
     {
-        self.uses_cad_worker() || matches!(self,Self::SolverRun { .. })
+        self.uses_cad_worker() || self.uses_large_worker() || matches!(self,Self::SolverRun { .. })
+    }
+
+    pub fn uses_large_worker(&self) -> bool
+    {
+        matches!(self,Self::LargeRegister {..} | Self::LargeTransfer {..})
     }
 
     pub fn uses_cad_worker(&self) -> bool

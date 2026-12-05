@@ -68,6 +68,7 @@ mod result_metrics;
 mod result_radiation;
 pub use result_radiation::{RadiationObservable, RadiationPattern, RadiationSample};
 mod result_catalog;
+pub(crate) mod large_results;
 pub(crate) mod project_activity;
 mod network_page;
 mod network_math;
@@ -306,6 +307,8 @@ struct State
     latest_solver_job: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     desktop_output: Option<output_work::DesktopOutput>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    large_results: BTreeMap<Uuid, large_results::Record>,
 }
 
 /// @brief 폴더의 잠금을 보유하는 동안 프로젝트를 편집할 수 있다.
@@ -317,6 +320,7 @@ pub struct Project
     archived_commands: BTreeSet<Uuid>,
     active_cad: Option<(Uuid, CadTask)>,
     active_solver: Option<(Uuid, SolverTask)>,
+    active_large: Option<(Uuid, large_results::LargeTask)>,
     _lock: File,
 }
 
@@ -474,6 +478,7 @@ impl Project
             latest_geometry_job: None,
             latest_solver_job: None,
             desktop_output: None,
+            large_results: BTreeMap::new(),
         };
         write_revision(&root, revision_id, &raw)?;
         write_state(&root, &state)?;
@@ -484,6 +489,7 @@ impl Project
             archived_commands: BTreeSet::new(),
             active_cad: None,
             active_solver: None,
+            active_large: None,
             _lock: lock,
         })
     }
@@ -506,6 +512,7 @@ impl Project
             archived_commands,
             active_cad: None,
             active_solver: None,
+            active_large: None,
             _lock: lock,
         };
         project.read_revision(project.head())?;
@@ -1497,6 +1504,8 @@ impl Project
             Operation::Cad { .. } | Operation::CadVerify { .. } =>
                 Err(Error::Integrity("CAD 작업은 작업자 기록자에서 실행해야 합니다.")),
             Operation::SolverRun { .. } => Err(Error::Integrity("openEMS 실행은 해석 작업자 기록자에서 실행해야 합니다.")),
+            Operation::LargeRegister { .. } | Operation::LargeTransfer { .. } =>
+                Err(Error::Integrity("대용량 결과는 전용 I/O 작업에서 실행해야 합니다.")),
             Operation::CadPreview { .. } => unreachable!("STEP 미리보기 자료 요청을 먼저 처리했습니다."),
             Operation::DrawingBuild { .. } | Operation::DrawingVerify { .. } => unreachable!("기술 도면 요청을 먼저 처리했습니다."),
             Operation::PcbBoardBuild { .. } | Operation::PcbBoardVerify { .. }
@@ -1718,7 +1727,7 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
         measurement_attachments:BTreeMap::new(), measurement_receipts:BTreeMap::new(), selection_receipts:BTreeMap::new(),
         pcb_imports:BTreeMap::new(), pcb_import_receipts:BTreeMap::new(),
         latest_cad_job:None, latest_geometry_job:None, latest_solver_job:None,
-        desktop_output:None,
+        desktop_output:None, large_results:BTreeMap::new(),
     })
 }
 

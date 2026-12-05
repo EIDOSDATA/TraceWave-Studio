@@ -217,34 +217,88 @@ impl FieldSamples
     /// @brief 실제 격자에서 지정한 단면·성분의 복소 표본을 다시 계산 없이 반환한다.
     pub(crate) fn page(&self, request: &FieldPage, selection: &Value) -> Result<Value>
     {
-        let normal = axis_index(request.plane.normal_axis)?;
-        let component = axis_index(request.component)?;
-        let [normal_index, stride] = [request.plane.index, request.stride];
-        if normal_index >= self.shape[normal] || request.frequency_index != 0 || !(1..=100_000).contains(&stride)
+        let section = request.section(self.shape,1)?;
+        let coordinates = std::array::from_fn(|axis| self.coordinates(axis,section.component));
+        let mut payload = section.present(selection,coordinates,|component,pos| {
+            let [nx,ny,nz] = self.shape;
+            Ok(self.data[((component*nx+pos[0])*ny+pos[1])*nz+pos[2]])
+        })?;
+        let (_,_,_,unit,basis) = self.monitor.description();
+        payload["unit"] = json!(unit);
+        payload["normalization"] = json!("pulse_fourier_spectrum_native_2dt");
+        payload["frequency_hz"] = json!(self.frequency_hz);
+        payload["source_ref"] = self.source.clone();
+        payload["coordinate_basis"] = json!(basis);
+        Ok(payload)
+    }
+
+    fn coordinates(&self, axis: usize, component: usize) -> &[f64]
+    {
+        if axis == component {&self.component_axis_mm[axis]} else {&self.primary_mm[axis]}
+    }
+}
+
+impl FieldPage
+{
+    /// @brief 실제 주파수와 격자 범위에 맞는 4096표본 이하의 직교 단면을 고른다.
+    pub(crate) fn section(&self, shape: [usize;3], frequencies: usize) -> Result<FieldSection>
+    {
+        let normal = axis_index(self.plane.normal_axis)?;
+        let component = axis_index(self.component)?;
+        let [normal_index,stride] = [self.plane.index,self.stride];
+        if normal_index >= shape[normal] || self.frequency_index >= frequencies || !(1..=100_000).contains(&stride)
         {
             return Err(Error::Schema("필드 단면·주파수·stride 인덱스가 기록 범위를 벗어났습니다."));
         }
         let axes: Vec<_> = (0..3).filter(|axis| *axis != normal).collect();
-        let u = roi(request.roi.u_start, request.roi.u_count, self.shape[axes[0]], stride)?;
-        let v = roi(request.roi.v_start, request.roi.v_count, self.shape[axes[1]], stride)?;
-        let mut values = Vec::with_capacity(v.len());
-        let mut magnitudes = Vec::with_capacity(v.len());
-        let mut phases = Vec::with_capacity(v.len());
-        let mut states = Vec::with_capacity(v.len());
-        let mut peak = 0_f64;
-        for &v_index in &v
+        let u = roi(self.roi.u_start,self.roi.u_count,shape[axes[0]],stride)?;
+        let v = roi(self.roi.v_start,self.roi.v_count,shape[axes[1]],stride)?;
+        if u.len()*v.len() > MAX_FIELD_POINTS
         {
-            let mut samples = Vec::with_capacity(u.len());
-            let mut magnitude = Vec::with_capacity(u.len());
-            let mut phase = Vec::with_capacity(u.len());
-            let mut state = Vec::with_capacity(u.len());
-            for &u_index in &u
+            return Err(Error::Resource("필드 한 응답의 최대 4096표본을 초과했습니다."));
+        }
+        Ok(FieldSection {normal,normal_index,component,axes:[axes[0],axes[1]],u,v})
+    }
+
+    pub(crate) fn frequency_index(&self) -> usize
+    {
+        self.frequency_index
+    }
+}
+
+/// @brief 검증된 실제 표본만 읽어 원본 값과 공통 단면 표시를 연결한다.
+pub(crate) struct FieldSection
+{
+    normal: usize,
+    normal_index: usize,
+    component: usize,
+    axes: [usize;2],
+    u: Vec<usize>,
+    v: Vec<usize>,
+}
+
+impl FieldSection
+{
+    pub(crate) fn present(&self, selection: &Value, coordinates: [&[f64];3],
+        mut read: impl FnMut(usize,[usize;3]) -> Result<Complex>) -> Result<Value>
+    {
+        let mut values = Vec::with_capacity(self.v.len());
+        let mut magnitudes = Vec::with_capacity(self.v.len());
+        let mut phases = Vec::with_capacity(self.v.len());
+        let mut states = Vec::with_capacity(self.v.len());
+        let mut peak = 0_f64;
+        for &v_index in &self.v
+        {
+            let mut samples = Vec::with_capacity(self.u.len());
+            let mut magnitude = Vec::with_capacity(self.u.len());
+            let mut phase = Vec::with_capacity(self.u.len());
+            let mut state = Vec::with_capacity(self.u.len());
+            for &u_index in &self.u
             {
-                let mut pos = [normal_index;3];
-                pos[axes[0]] = u_index;
-                pos[axes[1]] = v_index;
-                let [nx,ny,nz] = self.shape;
-                let [real,imag] = self.data[((component * nx + pos[0]) * ny + pos[1]) * nz + pos[2]];
+                let mut position = [self.normal_index;3];
+                position[self.axes[0]] = u_index;
+                position[self.axes[1]] = v_index;
+                let [real,imag] = read(self.component,position)?;
                 if !real.is_finite() || !imag.is_finite()
                 {
                     samples.push(None);
@@ -265,20 +319,13 @@ impl FieldSamples
             phases.push(phase);
             states.push(state);
         }
-        let (_,_,_,unit,basis) = self.monitor.description();
-        let locations = |axis, indices: &[usize]| indices.iter().map(|index| self.coordinates(axis,component)[*index]).collect::<Vec<_>>();
-        Ok(json!({"selection":selection,"u_axis":AXES[axes[0]],"v_axis":AXES[axes[1]],
-            "normal_position_mm":self.coordinates(normal,component)[normal_index],
-            "u_indices":u,"v_indices":v,"u_coordinates_mm":locations(axes[0], &u),"v_coordinates_mm":locations(axes[1], &v),
-            "values_ri":values,"magnitude":magnitudes,"phase_deg":phases,"state":states,"color":magnitudes,
-            "color_range":[0.,peak],"color_scope":"returned_page_magnitude","unit":unit,"normalization":"pulse_fourier_spectrum_native_2dt",
-            "phase_correction":"none_raw_time_location","frequency_hz":self.frequency_hz,"source_ref":self.source,
-            "coordinate_basis":basis,"interpolation":"none"}))
-    }
-
-    fn coordinates(&self, axis: usize, component: usize) -> &[f64]
-    {
-        if axis == component {&self.component_axis_mm[axis]} else {&self.primary_mm[axis]}
+        let locations = |axis: usize, indices: &[usize]| indices.iter().map(|index| coordinates[axis][*index]).collect::<Vec<_>>();
+        Ok(json!({"selection":selection,"u_axis":AXES[self.axes[0]],"v_axis":AXES[self.axes[1]],
+            "normal_position_mm":coordinates[self.normal][self.normal_index],
+            "u_indices":self.u,"v_indices":self.v,"u_coordinates_mm":locations(self.axes[0],&self.u),
+            "v_coordinates_mm":locations(self.axes[1],&self.v),"values_ri":values,"magnitude":magnitudes,
+            "phase_deg":phases,"state":states,"color":magnitudes,"color_range":[0.,peak],
+            "color_scope":"returned_page_magnitude","phase_correction":"none_raw_time_location","interpolation":"none"}))
     }
 }
 

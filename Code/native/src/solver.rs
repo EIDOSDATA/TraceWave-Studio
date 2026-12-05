@@ -20,7 +20,7 @@ mod pcb;
 mod boundary;
 mod contour;
 mod field;
-mod hdf;
+pub(crate) mod hdf;
 mod radiation;
 mod reference;
 mod plans;

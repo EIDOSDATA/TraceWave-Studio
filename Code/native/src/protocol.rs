@@ -246,6 +246,7 @@ impl Session
                 project.run_pending(now).map_err(io::Error::other)?;
                 project.tick_cad(self.cad_worker.as_deref(), now).map_err(io::Error::other)?;
                 project.tick_solver(self.openems.as_deref(), now).map_err(io::Error::other)?;
+                project.tick_large_results(now).map_err(io::Error::other)?;
                 project.tick_study(self.openems.as_deref(), now).map_err(io::Error::other)?;
                 project.tick_design_sweep(self.openems.as_deref(),now).map_err(io::Error::other)?;
             }
@@ -256,6 +257,7 @@ impl Session
             project.run_pending(now).map_err(io::Error::other)?;
             project.tick_cad(self.cad_worker.as_deref(), now).map_err(io::Error::other)?;
             project.tick_solver(self.openems.as_deref(), now).map_err(io::Error::other)?;
+            project.tick_large_results(now).map_err(io::Error::other)?;
             project.tick_study(self.openems.as_deref(), now).map_err(io::Error::other)?;
             project.tick_design_sweep(self.openems.as_deref(),now).map_err(io::Error::other)?;
         }
@@ -271,6 +273,7 @@ impl Session
             {
                 project.stop_cad(now).map_err(io::Error::other)?;
                 project.stop_solver(now).map_err(io::Error::other)?;
+                project.stop_large_results(now).map_err(io::Error::other)?;
                 project.park_studies(now).map_err(io::Error::other)?;
                 project.park_design_sweeps(now).map_err(io::Error::other)?;
             }
@@ -279,6 +282,7 @@ impl Session
         {
             project.stop_cad(now).map_err(io::Error::other)?;
             project.stop_solver(now).map_err(io::Error::other)?;
+            project.stop_large_results(now).map_err(io::Error::other)?;
             project.park_studies(now).map_err(io::Error::other)?;
             project.park_design_sweeps(now).map_err(io::Error::other)?;
         }
@@ -459,7 +463,8 @@ impl Session
         {
             return domain_result(id, self.physical_setup_get(params));
         }
-        if SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || MEASUREMENT_READS.contains(&method)
+        if crate::project::large_results::READS.contains(&method) || SOLVER_READS.contains(&method)
+            || RESULT_READS.contains(&method) || MEASUREMENT_READS.contains(&method)
             || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method) || SWEEP_SELECTION_READS.contains(&method)
         {
             return domain_result(id, self.solver_view(method, params, now));
@@ -544,6 +549,10 @@ impl Session
         else if solver_request(method)
         {
             self.start_solver(method, params, now)
+        }
+        else if crate::project::large_results::MUTATIONS.contains(&method)
+        {
+            self.start_large_result(method, params, now)
         }
         else if is_file_job(method)
         {
@@ -1547,6 +1556,19 @@ impl Session
         self.project_mut().control_design_sweep(request,executable.as_deref(),busy,now)
     }
 
+    fn start_large_result(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let (key,epoch) = mutation_identity(params)?;
+        let context = &params["context"];
+        if !fields(context,&["project_id"]) || identity(&context["project_id"])? != self.project().id()
+        {
+            return Err(Error::Schema("프로젝트의 대용량 결과는 소유 프로젝트 ID가 필요합니다."));
+        }
+        let data = &params["input"];
+        let digest = canonical_hash(&json!({"method":method,"context":context,"input":data}))?;
+        self.project_mut().admit_large_result(method,data,epoch,key,digest,now)
+    }
+
     fn solver_view(&self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
     {
         let context = &params["context"];
@@ -1567,6 +1589,7 @@ impl Session
             crate::project::checkpoint_sources::METHOD => self.project().checkpoint_sources(data),
             crate::project::solver_evidence::METHOD => self.project().solver_evidence(data),
             crate::project::project_activity::METHOD => self.project().project_activity(data),
+            method if crate::project::large_results::READS.contains(&method) => self.project().read_large_result(method,data),
             crate::project::solver_preview::METHOD => self.project().preview_solver(data,self.openems.as_deref()),
             "network.preview" if fields(data, &["expected_revision","operation","parameters"]) =>
                 self.project().preview_network_edit(data),
@@ -2005,6 +2028,7 @@ fn method_requires_project(method: &str) -> bool
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method) || EXPORT_READS.contains(&method)
         || method == EVIDENCE_METHOD || HANDOFF_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
+        || crate::project::large_results::READS.contains(&method)
         || RF_VALIDATION_READS.contains(&method) || matches!(method, "canvas.get" | "canvas.page" | "editor.get" | "editor.page"
             | crate::project::DESIGN_RULES_GET | crate::project::DESIGN_RULES_CHECK | crate::project::project_evidence::METHOD)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
@@ -2222,6 +2246,8 @@ fn project_methods() -> Map<String, Value>
         (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (EXPORT_READS, crate::project::DRAWING_PROFILE),
         (&[PACKAGE_PREVIEW,PACKAGE_LIST,PACKAGE_READ,PACKAGE_RECEIPT],HANDOFF_PROFILE),
         (RESULT_READS, crate::project::solver_evidence::PROFILE),
+        (crate::project::large_results::READS, crate::project::large_results::PROFILE),
+        (crate::project::large_results::MUTATIONS, crate::project::large_results::PROFILE),
         (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1"),
         (RF_VALIDATION_READS, RF_VALIDATION_PROFILE), (RF_VALIDATION_MUTATIONS, RF_VALIDATION_PROFILE),
         (SWEEP_READS, crate::project::DESIGN_SWEEP_PROFILE),
@@ -2396,6 +2422,7 @@ fn is_project_mutation(name: &str) -> bool
     matches!(name,"job.cancel" | APPLY_COMMAND | PACKAGE_BUILD | crate::project::template::APPLY)
         || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name) || RF_VALIDATION_MUTATIONS.contains(&name)
         || MEASUREMENT_MUTATIONS.contains(&name) || pcb_import::MUTATIONS.contains(&name)
+        || crate::project::large_results::MUTATIONS.contains(&name)
         || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }
@@ -2419,7 +2446,7 @@ fn solver_capabilities(runtime_configured: bool) -> Value
 
 fn project_has_worker(project: &Project) -> bool
 {
-    project.has_cad_work() || project.has_pcb_import_work() || project_has_openems(project)
+    project.has_cad_work() || project.has_pcb_import_work() || project.has_large_work() || project_has_openems(project)
 }
 
 fn project_has_openems(project: &Project) -> bool
