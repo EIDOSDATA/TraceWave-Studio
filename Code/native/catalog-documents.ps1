@@ -159,13 +159,7 @@ foreach ($file in Get-ChildItem -LiteralPath $docs -File -Recurse)
 }
 [void]$paths.Add('README.md')
 [void]$paths.Add('Code/README.md')
-foreach ($folder in Get-ChildItem -LiteralPath (Join-Path $code 'ui') -Directory)
-{
-    if ([IO.File]::Exists((Join-Path $folder.FullName 'README.md')))
-    {
-        [void]$paths.Add("Code/ui/$($folder.Name)/README.md")
-    }
-}
+[void]$paths.Add('Code/native/comparison/README.md')
 
 $counts = [Collections.Generic.SortedDictionary[string,int]]::new([StringComparer]::Ordinal)
 $byHash = [ordered]@{}

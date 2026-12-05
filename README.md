@@ -26,4 +26,4 @@ RC10은 별도 Windows PC에서 설치, 실제 해석과 취소, 제거와 재�
 2. **해석**에서 입력을 검사한다. 누락된 물성이나 급전 연결이 표시되면 해당 입력을 보완한다. 실행이 완료되면 **이 해석의 결과 열기**로 이동한다. 새 작업을 취소한 뒤에도 보존한 원본은 **이전 해석 결과 열기**로 볼 수 있다. [해석과 결과 조회](01_개발문서/05_기능설계/04_해석결과/README.md)
 3. **출력**에서 같은 설계 개정의 도면을 미리 보고 파일을 생성한다. 이 설계를 다른 PC로 옮길 때는 편집 복원용 묶음의 파일 목록을 확인할 수 있다. [도면 검수](01_개발문서/04_화면설계/24_기술도면과_스텝검수_화면.md) [보존 묶음과 복원](01_개발문서/04_화면설계/28_보존묶음_복원_화면.md)
 
-RC10을 소스에서 재현할 때는 [제품 재현 안내](01_개발문서/03_제품_재현_안내.md)와 [wxWidgets 빌드](Code/ui/wxwidgets/README.md)를 사용한다. 이후 Windows SDL 시제품의 빌드와 실기 기록은 [시제품 안내](Code/ui/prototype/README.md)에 있다.
+RC10을 소스에서 재현할 때는 [제품 재현 안내](01_개발문서/03_제품_재현_안내.md)와 [wxWidgets 빌드](https://github.com/EIDOSDATA/TraceWave-Studio/blob/23e6967926cb3c1ead1f361d7d89051861f93f3a/Code/ui/wxwidgets/README.md)를 사용한다. 이후 Windows SDL 시제품의 빌드와 실기 기록은 [시제품 안내](https://github.com/EIDOSDATA/TraceWave-Studio/blob/23e6967926cb3c1ead1f361d7d89051861f93f3a/Code/ui/prototype/README.md)에 있다.

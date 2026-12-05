@@ -37,14 +37,8 @@ $documents = @(Get-ChildItem -LiteralPath $base -Recurse -File -Filter '*.md' | 
 } | Sort-Object FullName | Select-Object -ExpandProperty FullName)
 if (!$ScreenOnly)
 {
-    $documents += @((Join-Path $root 'README.md'), (Join-Path $code 'README.md'))
-    $documents += @(Get-ChildItem -LiteralPath (Join-Path $code 'ui') -Directory | Sort-Object Name | ForEach-Object {
-        $readme = Join-Path $_.FullName 'README.md'
-        if ([IO.File]::Exists($readme))
-        {
-            $readme
-        }
-    })
+    $documents += @((Join-Path $root 'README.md'), (Join-Path $code 'README.md'),
+        (Join-Path $code 'native/comparison/README.md'))
 }
 $missing = [Collections.Generic.List[object]]::new()
 $links = 0

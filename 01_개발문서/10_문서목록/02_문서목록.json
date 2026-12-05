@@ -30,7 +30,7 @@
     "documentation_asset": 10,
     "documentation_validation_record": 1,
     "historical_proposal": 2,
-    "historical_verification": 28,
+    "historical_verification": 21,
     "native_screen_evidence": 107,
     "reference_extracted_text": 1118,
     "reference_guide": 17,
@@ -38,8 +38,8 @@
     "reference_original_or_asset": 809,
     "reference_original_pdf": 1159,
     "reference_support_tool": 14,
-    "repository_guide": 4,
-    "runtime_definition": 18,
+    "repository_guide": 3,
+    "runtime_definition": 2,
     "screen_design_asset": 292,
     "verification_record": 440
   },
@@ -25727,8 +25727,8 @@
       "path": "01_개발문서/02_시스템명세/03_데이터_모델과_파일_형식.md",
       "category": "current_02_시스템명세",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 29816,
-      "working_tree_sha256": "5ec10ec4ff1ded4a90850e83691a9b0658f4e0af11a27783a064485d8f795210",
+      "bytes": 29988,
+      "working_tree_sha256": "c753454e3f5b35df7cf3b3d15cc24471ea2458e17070aff8b909fa7f1ff897f6",
       "text_lines": 222,
       "text_status": "utf8_read"
     },
@@ -25745,8 +25745,8 @@
       "path": "01_개발문서/02_시스템명세/05_해석기_어댑터_계약.md",
       "category": "current_02_시스템명세",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 37205,
-      "working_tree_sha256": "4e53bf92be94d8910f04ce08ad8be4a538065a13d9541848585e3ab4b4321f39",
+      "bytes": 37291,
+      "working_tree_sha256": "f03cee66c24fa56a7fd7d79b829287b5df00d7298a2bf97c877b6d9660721a47",
       "text_lines": 243,
       "text_status": "utf8_read"
     },
@@ -25763,8 +25763,8 @@
       "path": "01_개발문서/02_시스템명세/07_초기구현_계약.md",
       "category": "current_02_시스템명세",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 8057,
-      "working_tree_sha256": "a568537957789bf6104c66b64ac1ede270f1bc55ed45303098eaa5cfd366cf29",
+      "bytes": 8143,
+      "working_tree_sha256": "19bbe691a21afcd1717c62ed48668eff2d76d8f9d18c7c1fd9191c8280b59906",
       "text_lines": 65,
       "text_status": "utf8_read"
     },
@@ -25772,8 +25772,8 @@
       "path": "01_개발문서/02_시스템명세/08_공통구현_계약.md",
       "category": "current_02_시스템명세",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 20522,
-      "working_tree_sha256": "785f4fc1c65396c79f29567ab4ac4cf88c5dde014e57878cae9932b49c7e26fc",
+      "bytes": 21210,
+      "working_tree_sha256": "b565ae5501783ea9ac5e8543650390646fb5a523204b82394cc22b0ca34c61d8",
       "text_lines": 104,
       "text_status": "utf8_read"
     },
@@ -25781,8 +25781,8 @@
       "path": "01_개발문서/02_시스템명세/09_표현식과_설계데이터.md",
       "category": "current_02_시스템명세",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 18001,
-      "working_tree_sha256": "271fc0bac30c055cb50a26c5fdb0586f0d6485e0e853c71f3c0382932004574f",
+      "bytes": 18173,
+      "working_tree_sha256": "2efdcdeab5a5cc3f927ce9abef9bb4c03cf02b7a5ba5156d4d52bdce61fd1a42",
       "text_lines": 101,
       "text_status": "utf8_read"
     },
@@ -25808,8 +25808,8 @@
       "path": "01_개발문서/03_아키텍처/01_소프트웨어_아키텍처.md",
       "category": "current_03_아키텍처",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 32428,
-      "working_tree_sha256": "d6cdae6aa383861730a5735d56244bc3c68efb2a9146ca909fb3c4df90cf2764",
+      "bytes": 32514,
+      "working_tree_sha256": "233d99bdbfd0cd9754ad74aba254269164afeb710774bdc63128e68c6130fcc5",
       "text_lines": 204,
       "text_status": "utf8_read"
     },
@@ -25826,8 +25826,8 @@
       "path": "01_개발문서/03_아키텍처/03_코드구조와_유지보수.md",
       "category": "current_03_아키텍처",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 37716,
-      "working_tree_sha256": "c71ae950634584c89bcf836957db8d32b70b0a9efd6409c7de42848b2b4b67d2",
+      "bytes": 37802,
+      "working_tree_sha256": "61ad250cf93d10746abbfcfb23c29131630d31682e79183c7f5e49b2773a32a7",
       "text_lines": 193,
       "text_status": "utf8_read"
     },
@@ -25862,8 +25862,8 @@
       "path": "01_개발문서/03_아키텍처/07_프로그램_구성과_재현_계약.md",
       "category": "current_03_아키텍처",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 9888,
-      "working_tree_sha256": "3ba9de269338bc81d6487e2d1880db628f1d75752f3c38a0342d5c4976ebad5e",
+      "bytes": 11092,
+      "working_tree_sha256": "70a5277467ef2fbed4d2eb4a5401a8b068c4edf2737ab5e4a8fd2b8160786833",
       "text_lines": 61,
       "text_status": "utf8_read"
     },
@@ -25880,8 +25880,8 @@
       "path": "01_개발문서/03_제품_재현_안내.md",
       "category": "document_navigation",
       "review_scope": "해당 분야의 진입점과 담당 계약 연결",
-      "bytes": 14376,
-      "working_tree_sha256": "cc3780d8bdd2423d3a10f963a80293787220a7a3302fed65170ac33b82a8bd7e",
+      "bytes": 15189,
+      "working_tree_sha256": "f636269e42ddb3eb8a624e6138294a81760fcba55e6615a0cd34260a71d7d019",
       "text_lines": 136,
       "text_status": "utf8_read"
     },
@@ -27969,8 +27969,8 @@
       "path": "01_개발문서/04_화면설계/03_화면별_상세설계.md",
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 21836,
-      "working_tree_sha256": "de546b5ed04a4e1e1f9e6e9e96897c21f7d945c83dd0be0d11c4c2f745bb4e70",
+      "bytes": 21922,
+      "working_tree_sha256": "02ad2ec2b0338580fff17ea8cdc9604eb337afec72c29896127ae5db64448107",
       "text_lines": 196,
       "text_status": "utf8_read"
     },
@@ -27978,8 +27978,8 @@
       "path": "01_개발문서/04_화면설계/04_화면전환_시나리오.md",
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 40092,
-      "working_tree_sha256": "43c61b6de9f2c020836d41a9ac8ac0420caa03ec028ccd3f72d869d6e3a45898",
+      "bytes": 41124,
+      "working_tree_sha256": "6eadd29598916b07543441c335b3a909ec4f03e8a0a91405bb14aea1fa0869cb",
       "text_lines": 253,
       "text_status": "utf8_read"
     },
@@ -27987,8 +27987,8 @@
       "path": "01_개발문서/04_화면설계/05_객체이름과_선택연동.md",
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 23055,
-      "working_tree_sha256": "b81ef9681f8b17caad82b0e0613b576c11c100f9968e11c81f30b3dbbd5bfcd8",
+      "bytes": 24431,
+      "working_tree_sha256": "9073af6d24a2c93735b001eb4ece6e8c34ab9d34525a4a2db10ff2eb460bd973",
       "text_lines": 145,
       "text_status": "utf8_read"
     },
@@ -27996,8 +27996,8 @@
       "path": "01_개발문서/04_화면설계/06_사용성과_접근성.md",
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 24020,
-      "working_tree_sha256": "2ddf9ea5e185ef978ece542161717b43c19fc472b7d25941064473f7eca3c34f",
+      "bytes": 25568,
+      "working_tree_sha256": "07eae55575101719ec174715933e3409a14382d7009fe22344ad3393766f2eb2",
       "text_lines": 99,
       "text_status": "utf8_read"
     },
@@ -28014,8 +28014,8 @@
       "path": "01_개발문서/04_화면설계/08_스튜디오_화면계약.md",
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 31056,
-      "working_tree_sha256": "042694ea876913b138e284d8d64fcbdd20940d80d354424be75b515b477e2735",
+      "bytes": 31916,
+      "working_tree_sha256": "fb1d6259431c439fd6405d1237f787423f1a45cce18a5fb08276255c65949712",
       "text_lines": 208,
       "text_status": "utf8_read"
     },
@@ -28032,8 +28032,8 @@
       "path": "01_개발문서/04_화면설계/10_목표와_형상템플릿_화면.md",
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 10814,
-      "working_tree_sha256": "f9f026b7f2fda2a19c3a25023aae5ab7fb764a6dac45fdf1a3cabe862bbc1f7d",
+      "bytes": 10986,
+      "working_tree_sha256": "3b2e275e11fe456cffc7f00130e2b902ae3532d8cb7a2af7dc4c73f56639331a",
       "text_lines": 77,
       "text_status": "utf8_read"
     },
@@ -28041,8 +28041,8 @@
       "path": "01_개발문서/04_화면설계/11_제조업체와_적층선택_화면.md",
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 11391,
-      "working_tree_sha256": "1ef5c39afbe27fef55326fcb7b10093489de6dfe23e819d64d58856c5cd1431a",
+      "bytes": 11477,
+      "working_tree_sha256": "d2794eed42d8ec6064183f6b125ec730e9980de0ba7d70d4809bb8a57c508682",
       "text_lines": 70,
       "text_status": "utf8_read"
     },
@@ -28066,8 +28066,8 @@
       "path": "01_개발문서/04_화면설계/14_참고도구와_적용근거.md",
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 25612,
-      "working_tree_sha256": "5107f4f4c781080bbc58ef37df9f048f549c0610866f7fa445d2dd6412f9f086",
+      "bytes": 26386,
+      "working_tree_sha256": "667d9a321d1bb188e0aec713eb416c14ca32f69878a77d570a17f88f29849812",
       "text_lines": 105,
       "text_status": "utf8_read"
     },
@@ -28075,8 +28075,8 @@
       "path": "01_개발문서/04_화면설계/15_구현시안_검수.md",
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 26249,
-      "working_tree_sha256": "ca381c20e5fdc05e67b7b9917a4f9599edd1e88de15eaddf01658a1f235d0d0d",
+      "bytes": 26765,
+      "working_tree_sha256": "bab65824351d1717cafe58d32267b94af81587531b9bf4006f8d1c1372a61630",
       "text_lines": 151,
       "text_status": "utf8_read"
     },
@@ -28195,8 +28195,8 @@
       "path": "01_개발문서/04_화면설계/README.md",
       "category": "document_navigation",
       "review_scope": "해당 분야의 진입점과 담당 계약 연결",
-      "bytes": 9404,
-      "working_tree_sha256": "5adb8b82ca2b6a1431f05fbc15459ee1d2d1ff4e1f38136c7293dff6aa9ed9e5",
+      "bytes": 9490,
+      "working_tree_sha256": "10ac57b191bba7ca3348a296f60b0fb9ae32ca93f6d057c9acfc7f4bf17523e9",
       "text_lines": 72,
       "text_status": "utf8_read"
     },
@@ -28213,8 +28213,8 @@
       "path": "01_개발문서/05_기능설계/01_프로젝트/01_프로젝트_명령과_저장.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 21811,
-      "working_tree_sha256": "935887fb8b71089885e754b20743be80d5e55d9451f40503ac439bf5d6fc73b4",
+      "bytes": 22807,
+      "working_tree_sha256": "ae0fccc0c651a8567e31dc520fdb2f8f5f78e682843bad263ae77fa72b5fa28b",
       "text_lines": 142,
       "text_status": "utf8_read"
     },
@@ -28321,8 +28321,8 @@
       "path": "01_개발문서/05_기능설계/02_설계편집/11_목표제약과_연결_설계규칙검사.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 10057,
-      "working_tree_sha256": "535a1616959f3b03fd7237e9d7904f993463437fe00f855c5d6c9b44f579c6e6",
+      "bytes": 10223,
+      "working_tree_sha256": "a98e8055f6db89ecd49b0a94ba19b28f7b1d0669f44c94914666c7e651c7a968",
       "text_lines": 54,
       "text_status": "utf8_read"
     },
@@ -28330,8 +28330,8 @@
       "path": "01_개발문서/05_기능설계/02_설계편집/12_적층과_외부환경.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 19899,
-      "working_tree_sha256": "4ca8a238e87d2bbbbb977e90514b78f43591e55cb203ea1f8dc5810be38ea8a6",
+      "bytes": 20231,
+      "working_tree_sha256": "f5361e9b2ce57ae5328862712abc05c8a156e7326bd2bb50baf6ee100066c683",
       "text_lines": 88,
       "text_status": "utf8_read"
     },
@@ -28339,8 +28339,8 @@
       "path": "01_개발문서/05_기능설계/02_설계편집/13_정밀편집과_평면연산.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 23182,
-      "working_tree_sha256": "1412f576aeb14e9b52f8eed6f8b4a15f5ac5bd5b17431b6b6c1eb54441ab269a",
+      "bytes": 23265,
+      "working_tree_sha256": "aff29343c54d324c34710ccffd5b7a63b25b1969e0f05ab381d84bcae53e4e54",
       "text_lines": 153,
       "text_status": "utf8_read"
     },
@@ -28348,8 +28348,8 @@
       "path": "01_개발문서/05_기능설계/02_설계편집/14_객체이름과_표시계약.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 7492,
-      "working_tree_sha256": "80879e941eb70acda4b5b8a5b55200ad380eeb5b9a3cfb46fdc4ec48de300811",
+      "bytes": 7575,
+      "working_tree_sha256": "4726660866b4b50aed66769b73999774eff556860cd677bcb58c275a1de5385b",
       "text_lines": 56,
       "text_status": "utf8_read"
     },
@@ -28366,8 +28366,8 @@
       "path": "01_개발문서/05_기능설계/03_재료/01_기판카탈로그_조회계약.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 16801,
-      "working_tree_sha256": "b7734928de52faba446ebb42c043c84f02c4343e31c375c5f8ba9781f1e9b416",
+      "bytes": 16884,
+      "working_tree_sha256": "35d737809fd5e6eb7821326a9c0f7fc18b4458cdf85a7f167f5393733d1eda43",
       "text_lines": 156,
       "text_status": "utf8_read"
     },
@@ -28384,8 +28384,8 @@
       "path": "01_개발문서/05_기능설계/03_재료/03_재료손실과_제조사물성.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 14723,
-      "working_tree_sha256": "4c96f6597362945a4de6a8bf14d92078ce929d4033d7b5d29e4134ddb2c3d61c",
+      "bytes": 14889,
+      "working_tree_sha256": "163318ffbfd6439a44f57c7347eda809da26126b6068d41e01bb7c786ec13cc2",
       "text_lines": 91,
       "text_status": "utf8_read"
     },
@@ -28411,8 +28411,8 @@
       "path": "01_개발문서/05_기능설계/04_해석결과/02_해석작업_계약.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 20777,
-      "working_tree_sha256": "286524a359190c941ccf0bd17c94df243ceeae553ec7420ca62e169b3482fa32",
+      "bytes": 21026,
+      "working_tree_sha256": "89e6186c33e5c5c6570a56fb591f63bbbb8819a3436d0d93701e97fd5a5d5589",
       "text_lines": 117,
       "text_status": "utf8_read"
     },
@@ -28420,8 +28420,8 @@
       "path": "01_개발문서/05_기능설계/04_해석결과/03_사용자기판_단일포트_해석.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 33078,
-      "working_tree_sha256": "722e39ffcb72d20ebc95672eeb53448bd81ef907a2ea02be94f7798e2ce76f83",
+      "bytes": 33161,
+      "working_tree_sha256": "de14d0dddd9d53ad6fa9e7d639c9d0ba693c97f7b6e37af4a4f6a5be3d4be7df",
       "text_lines": 158,
       "text_status": "utf8_read"
     },
@@ -28447,8 +28447,8 @@
       "path": "01_개발문서/05_기능설계/04_해석결과/06_공통복소자료와_회로평가.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 29898,
-      "working_tree_sha256": "e634831d9ae2ffa22db183df7e17c8976d4ea31becd72c5c75bcfd52321dc4e5",
+      "bytes": 30147,
+      "working_tree_sha256": "89be4401304629d97cc871694b0f3869c71b47fe9a9a3c7819c265e85939a95e",
       "text_lines": 253,
       "text_status": "utf8_read"
     },
@@ -28582,8 +28582,8 @@
       "path": "01_개발문서/05_기능설계/06_연구/02_후보채택과_새작업사본.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 13552,
-      "working_tree_sha256": "4db05a1596d882cd901d3ddd764e5baec405cbcb1fbb6055bc3e53e1f11eeeac",
+      "bytes": 13718,
+      "working_tree_sha256": "4c1bfaa1269d1a720ee18d570d55df6ccd870dba2382b9be028a807830270892",
       "text_lines": 100,
       "text_status": "utf8_read"
     },
@@ -28645,8 +28645,8 @@
       "path": "01_개발문서/06_분석연구/05_역에프안테나_격자와_경계수렴.md",
       "category": "current_06_분석연구",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 26802,
-      "working_tree_sha256": "c81b560ae0e0680d10ec8f1c51acdfb4481ca617b6d2dee4c4dcadf1ded858d4",
+      "bytes": 26974,
+      "working_tree_sha256": "048b7d1b903b541a731fe8e1a595013ea486844e2eb3ce95631bf72f6ddf8315",
       "text_lines": 157,
       "text_status": "utf8_read"
     },
@@ -28765,8 +28765,8 @@
       "path": "01_개발문서/07_검증/01_구현감사/04_기능구현대조.md",
       "category": "current_traceability",
       "review_scope": "기계 생성/구조 대조; AC 합격 아님",
-      "bytes": 177715,
-      "working_tree_sha256": "cdad5f0645c31aaeec91a5c4b3e823cf753b66a6cf05bfd8c2cdf4d0f745be15",
+      "bytes": 236683,
+      "working_tree_sha256": "2d378588b0a9fec2ae6e97f10f7a5166309d25078dc04eb3b120ad6dd2520654",
       "text_lines": 2134,
       "text_status": "utf8_read"
     },
@@ -29712,8 +29712,8 @@
       "path": "01_개발문서/07_검증/109_대형설계_화면합성_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2580,
-      "working_tree_sha256": "c5f4293c830aa2af10746642b2dbf5072f68875530576e32e57c2d995913e2f8",
+      "bytes": 2666,
+      "working_tree_sha256": "2960bd36574627d050aef0f53cea44b8657490263a6b307ff2084c4e56889a12",
       "text_lines": 22,
       "text_status": "utf8_read"
     },
@@ -30646,8 +30646,8 @@
       "path": "01_개발문서/07_검증/212_윈도우_편집우선_시작과_작업영역검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2417,
-      "working_tree_sha256": "c6856746b12c0e90939f3353d34df09dedd0672a01e72baeea17b3ee4a4b4914",
+      "bytes": 2503,
+      "working_tree_sha256": "a1f5eafd9bcc3f1c4136663e4a8b524448f227ca6f578372234248c54e5821de",
       "text_lines": 16,
       "text_status": "utf8_read"
     },
@@ -30710,8 +30710,8 @@
       "path": "01_개발문서/07_검증/21_후보채택과_원호아이에프에이_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 11256,
-      "working_tree_sha256": "c7bd53e6c3a6caf1cd0ed33ac91bb6dcba7ebaac31120ee16e672f099e46cebe",
+      "bytes": 11514,
+      "working_tree_sha256": "d4fc229eb5fd041ef824cc53940dec009f66867bea1adf9d694d4b36234eba9f",
       "text_lines": 82,
       "text_status": "utf8_read"
     },
@@ -30895,8 +30895,8 @@
       "path": "01_개발문서/07_검증/240_고속로그와_해석취소_교차회귀.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 805,
-      "working_tree_sha256": "170897702118dd07a2e413b629f517832121208b7f80c5b65886eaa68636fffa",
+      "bytes": 891,
+      "working_tree_sha256": "f614ec228b41c70ba6b1f0871f204846b21566c6cac2a160565c5f6ec6e73009",
       "text_lines": 5,
       "text_status": "utf8_read"
     },
@@ -30943,8 +30943,8 @@
       "path": "01_개발문서/07_검증/246_윈도우_유전체케이스_설치해석_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1817,
-      "working_tree_sha256": "79bc641b347678c19da64eb4f1b7e2194e9f86421b1a8b1be6e9d5c8bab29fe4",
+      "bytes": 1989,
+      "working_tree_sha256": "540687ed826c186cad5e72b06bfcedc4ccd8067d0bbc8667174d0c827bb8f9c3",
       "text_lines": 16,
       "text_status": "utf8_read"
     },
@@ -30952,8 +30952,8 @@
       "path": "01_개발문서/07_검증/247_윈도우_비접촉금속_설치해석_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1528,
-      "working_tree_sha256": "6896d0da82a2e7cc0f292cb7a4b72e82430e1e95a7da3c8b805618055f731a96",
+      "bytes": 1614,
+      "working_tree_sha256": "3a911a0b5753364352d7e59d25edd8e5ac39df198a9369d82b38ef28d7d635e4",
       "text_lines": 16,
       "text_status": "utf8_read"
     },
@@ -30961,8 +30961,8 @@
       "path": "01_개발문서/07_검증/248_윈도우_접지금속_설치해석_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1813,
-      "working_tree_sha256": "0cb490d76fefd1769900387601c264601cffd27bfe162ff2c403b38a73a78b51",
+      "bytes": 1985,
+      "working_tree_sha256": "7e193301b3dc76c38817b53006ca7c2318dedc07e7bbd4d06d60c2f29c33ef75",
       "text_lines": 16,
       "text_status": "utf8_read"
     },
@@ -30970,8 +30970,8 @@
       "path": "01_개발문서/07_검증/249_윈도우_솔더마스크_피복과_개구_해석검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1729,
-      "working_tree_sha256": "8c8af0e8a1d490862640ea9e463257215c9cbe62c54975f681c8aa36ed76ba15",
+      "bytes": 1901,
+      "working_tree_sha256": "c92f39b0c962fd21905f50c6fa4442d20260df3908a86a33c907a2e0b129e332",
       "text_lines": 16,
       "text_status": "utf8_read"
     },
@@ -30986,8 +30986,8 @@
       "path": "01_개발문서/07_검증/250_윈도우_기판관통부_해석검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1134,
-      "working_tree_sha256": "a61a5d47c2a67fb569d884c8cb707be02f54f4a655fd4d40c6319c53f3c45e71",
+      "bytes": 1306,
+      "working_tree_sha256": "d07a0af4b9c26c8045c678d2ef23c41baf39b89143ae4d2ed3aa8477ccb697bc",
       "text_lines": 9,
       "text_status": "utf8_read"
     },
@@ -30995,8 +30995,8 @@
       "path": "01_개발문서/07_검증/251_윈도우_다각형기판_해석검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1025,
-      "working_tree_sha256": "1a30f9be817a3689376c5ea23289d7f8ca34ce730ef2bbcc50aaafd29d234ddd",
+      "bytes": 1197,
+      "working_tree_sha256": "8f10c9109ab1fe128940e620452ba73b39184c00104dc72d2cc5899d4d2ac520",
       "text_lines": 7,
       "text_status": "utf8_read"
     },
@@ -31004,8 +31004,8 @@
       "path": "01_개발문서/07_검증/252_윈도우_본드플라이_두께와_해석검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1198,
-      "working_tree_sha256": "0abef3cf928d2fbbd1125d8a7261c54616e68ad0fd4ee5e542bce9fd49fef512",
+      "bytes": 1370,
+      "working_tree_sha256": "6006feb50b26a58a78b69e51556dee39d3e123071b358743472a719b308c3940",
       "text_lines": 9,
       "text_status": "utf8_read"
     },
@@ -31013,8 +31013,8 @@
       "path": "01_개발문서/07_검증/253_윈도우_전도체층_금지영역_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1216,
-      "working_tree_sha256": "cfdba47b3a93172936d949a857cd9bf45892f4ae46c8e49ee73fc7060d6b1eaf",
+      "bytes": 1474,
+      "working_tree_sha256": "64039db06bab87f3ee246a0e824c6703eccb053a977d87bfb9314ce51b64680b",
       "text_lines": 9,
       "text_status": "utf8_read"
     },
@@ -31067,8 +31067,8 @@
       "path": "01_개발문서/07_검증/259_윈도우_원호와_아이에프에이_선택편집_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2194,
-      "working_tree_sha256": "a7dc1d8ff46b2866208a295627c2f71b3f67b4c27ed77909e6f8f8f910e2f31d",
+      "bytes": 2280,
+      "working_tree_sha256": "7980f6b7d5f95c27af836eea1c44fc50f4db133695b582f52a2da9148910a62f",
       "text_lines": 16,
       "text_status": "utf8_read"
     },
@@ -31121,8 +31121,8 @@
       "path": "01_개발문서/07_검증/264_윈도우_급전단자와_진단_선택검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2984,
-      "working_tree_sha256": "c97529528705111e2bfe2b3eac5be7142ca67e68fa1977f79cdd99dc16957e1b",
+      "bytes": 3070,
+      "working_tree_sha256": "45557d746f40ef04d99e468f45efdd737a3e91821c8d61b719914bcb1fa3acc0",
       "text_lines": 15,
       "text_status": "utf8_read"
     },
@@ -31130,8 +31130,8 @@
       "path": "01_개발문서/07_검증/265_윈도우_복소부하와_외부정합_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1698,
-      "working_tree_sha256": "0e962f6177ed591dec684bf40f7b1dee422578600b46be3d68663c77bcd098ce",
+      "bytes": 1870,
+      "working_tree_sha256": "ab3ead50adbd7fc27452c8086740f78368bdf65d8d1465776eb1b6840487cc73",
       "text_lines": 9,
       "text_status": "utf8_read"
     },
@@ -31139,8 +31139,8 @@
       "path": "01_개발문서/07_검증/266_윈도우_스윕후보추적과_독립재실행_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1944,
-      "working_tree_sha256": "f32c53b0a1f2f8c0ac8462f4be095214fa505fc5111867cce8cbe407745371f3",
+      "bytes": 2116,
+      "working_tree_sha256": "7c7602eed732efc84d7af59398ef599c4e90942d61983f1aaa57c502da8aed60",
       "text_lines": 9,
       "text_status": "utf8_read"
     },
@@ -31148,8 +31148,8 @@
       "path": "01_개발문서/07_검증/267_윈도우_설치결과와_방사필드_비교검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1878,
-      "working_tree_sha256": "4ebd73e4ca6948e3ca2dd1eaf36b895007530b7b4f980f630d3856dcb11a1648",
+      "bytes": 2050,
+      "working_tree_sha256": "44bd3e2dcd684e95ed27fe2283e6be90a3811b1c935ad2804c58cca895271682",
       "text_lines": 11,
       "text_status": "utf8_read"
     },
@@ -31157,8 +31157,8 @@
       "path": "01_개발문서/07_검증/268_기가헤르츠_도금관통홀_손실적분_대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2956,
-      "working_tree_sha256": "845acec68b607600963ccc17df000b2f300618ad9e4e2898772688da9af96cb7",
+      "bytes": 3128,
+      "working_tree_sha256": "5f6da64f6ef878f4445e726ed975190a2ac8f53ace3e4ba8a42127b6e5e81e61",
       "text_lines": 19,
       "text_status": "utf8_read"
     },
@@ -31218,8 +31218,8 @@
       "path": "01_개발문서/07_검증/274_지정전류_관통홀과_국부손실_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2996,
-      "working_tree_sha256": "a4f4d2660810ca81b87b92ac5389ad4385d93a217cf22b0e6bc12d00fde5b994",
+      "bytes": 3082,
+      "working_tree_sha256": "92e9e08991f5b8306e65859f0ea22db18084ea37b925d298cbce88664ebbc563",
       "text_lines": 25,
       "text_status": "utf8_read"
     },
@@ -31227,8 +31227,8 @@
       "path": "01_개발문서/07_검증/275_설치튜닝_계산예산과_경과.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1758,
-      "working_tree_sha256": "89bb86d36ba884c7f603e207cb99d86cd90457c8643edb73c1813918a66692d8",
+      "bytes": 1844,
+      "working_tree_sha256": "79a7e13f57aa72f422d8240ce073392b6c367953fa88432e96a0ad17ba45ea0a",
       "text_lines": 9,
       "text_status": "utf8_read"
     },
@@ -31236,8 +31236,8 @@
       "path": "01_개발문서/07_검증/276_동일개정_교환수신_재검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2464,
-      "working_tree_sha256": "245a3fdb5d66fd8ef2e3f4abba0f9914156ace8b66b89c9a1db3ed7da9560999",
+      "bytes": 2722,
+      "working_tree_sha256": "22cf3c8a42ebeb475e2b58d324d578bbee0a4467cf6730e9d75d0d655d9b284a",
       "text_lines": 13,
       "text_status": "utf8_read"
     },
@@ -31245,8 +31245,8 @@
       "path": "01_개발문서/07_검증/277_선택형_측정비교_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1441,
-      "working_tree_sha256": "0c9dfac146e1a6701b36ecf78509efb9514cbf8df57401557adb6e08bfa47016",
+      "bytes": 1527,
+      "working_tree_sha256": "0952c1dcca18e96e87c06f090baabd57e6fca33a68a37cc0c0c6b5dc81c135db",
       "text_lines": 7,
       "text_status": "utf8_read"
     },
@@ -31290,8 +31290,8 @@
       "path": "01_개발문서/07_검증/281_평면_도체_복소확산_독립대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2057,
-      "working_tree_sha256": "e730217d2a1f37a86bbaa50b2a315c53d33722d60a9a1c66e3b3e8b6d87bcd80",
+      "bytes": 2143,
+      "working_tree_sha256": "f92b0b67ff45802466218610c38fc003bc701b9e4db714d03868ad86e3fce3ec",
       "text_lines": 15,
       "text_status": "utf8_read"
     },
@@ -31299,8 +31299,8 @@
       "path": "01_개발문서/07_검증/282_설치_포트_유한기록_전대역_상한.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2331,
-      "working_tree_sha256": "465b7e36a800388d926f145b3522ac4bd05097f2ce1a6c353a16ddc020ebf92e",
+      "bytes": 2417,
+      "working_tree_sha256": "995058b0692ccab99f4edfcee0c52faeccc63dc5a273ade2a1f4fb6e22f41230",
       "text_lines": 18,
       "text_status": "utf8_read"
     },
@@ -31308,8 +31308,8 @@
       "path": "01_개발문서/07_검증/283_윈도우_연속표시_유효표본_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2638,
-      "working_tree_sha256": "28e03f61a3f0a09ab28b3359cd56157f1fa100bd97356a17b2dafdadcb6be7b9",
+      "bytes": 2724,
+      "working_tree_sha256": "f14ee62455a0f22849239f74098884398d1a3f91c4584152a603ec0dfd555873",
       "text_lines": 13,
       "text_status": "utf8_read"
     },
@@ -31324,8 +31324,8 @@
       "path": "01_개발문서/07_검증/285_윈도우_로컬휠_수신과_알원_인계.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 4163,
-      "working_tree_sha256": "60ebbd0f793834608529bdc7e95afa612da5bed05e8b11b61e25b4e248f20702",
+      "bytes": 4249,
+      "working_tree_sha256": "4b1e599f9fd7618e8c665b6b9a42a63ee5b65517b2bd2272ce3fb9adc6ec8afe",
       "text_lines": 24,
       "text_status": "utf8_read"
     },
@@ -31333,8 +31333,8 @@
       "path": "01_개발문서/07_검증/286_동박_면임피던스와_관통홀_귀환_대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 4863,
-      "working_tree_sha256": "dda3251bbca16fa7aba172557e7c9139e60c2c21b2209668b3fcea485f353b15",
+      "bytes": 5035,
+      "working_tree_sha256": "2ea06bd882ce3b280551fdbf9983e3d5228262e399878d418418041d6b8dca8a",
       "text_lines": 27,
       "text_status": "utf8_read"
     },
@@ -31358,8 +31358,8 @@
       "path": "01_개발문서/07_검증/289_수용전력_변화와_관통홀_접합_대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 6428,
-      "working_tree_sha256": "4aff8bf3c79f0eed0c204057cb8b8d2869e3204e3de25466c47aaab8ff0511d0",
+      "bytes": 6686,
+      "working_tree_sha256": "724333e89f56fc7dbb88a35996444ed7bed92cd194235d7d836fa25fadf83674",
       "text_lines": 48,
       "text_status": "utf8_read"
     },
@@ -31381,8 +31381,8 @@
       "path": "01_개발문서/07_검증/291_드래그_부분갱신과_표_지연_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 4951,
-      "working_tree_sha256": "cc3ccfc71b0effe9c4a5bc61aa10e469d2ff81d57019505dac0955d8d3a5f667",
+      "bytes": 5123,
+      "working_tree_sha256": "bd1c251f58871c5bb03a9f42c941fc4c67ba7ed39cfd912da4a7b57a1969d413",
       "text_lines": 38,
       "text_status": "utf8_read"
     },
@@ -31390,8 +31390,8 @@
       "path": "01_개발문서/07_검증/292_입사전력과_기가헤르츠_관통홀_접합검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 4771,
-      "working_tree_sha256": "892383ef3b843ca8322a80fc0860d741461c6b95265401c41cbdf6a2ca24c52c",
+      "bytes": 4943,
+      "working_tree_sha256": "0b59158d47e9944349c1b1f6c80d91af0d824fa0dd5764de3e19a702f73ebc0c",
       "text_lines": 33,
       "text_status": "utf8_read"
     },
@@ -31406,8 +31406,8 @@
       "path": "01_개발문서/07_검증/294_설치후보_격자와_경계_시간창_민감도.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2840,
-      "working_tree_sha256": "5ef020b63da4375e0cc70e951c4f6606e50ea2e001e3f70a5a5d8bfecee14c01",
+      "bytes": 3012,
+      "working_tree_sha256": "192b78cf8d9fdb85bf2f4625d819a8045d247a4a686c8df180e53a3d9d612d4a",
       "text_lines": 18,
       "text_status": "utf8_read"
     },
@@ -31422,8 +31422,8 @@
       "path": "01_개발문서/07_검증/296_엔씨_슬롯과_원본_대응_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2803,
-      "working_tree_sha256": "58101a89dee1a84c6c7085ffc80ac0c41b7649de64304ac369d7103e934e297c",
+      "bytes": 2975,
+      "working_tree_sha256": "b8a3dfba80616e9dbed85de409960a6e7d04051041683cf04e5bf67344d28fd0",
       "text_lines": 15,
       "text_status": "utf8_read"
     },
@@ -31438,8 +31438,8 @@
       "path": "01_개발문서/07_검증/298_선택형_측정_과거보고서_재열기.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1671,
-      "working_tree_sha256": "7bd298a06927fb6d314ce2fd31100d6e6afb0e7ed116a69a1288dd85efcf750d",
+      "bytes": 1757,
+      "working_tree_sha256": "7bb5b38b2019ff0a28caddbb6e2d31b116ef20a1c2b973d88b5f346e5e4c75cd",
       "text_lines": 9,
       "text_status": "utf8_read"
     },
@@ -31447,8 +31447,8 @@
       "path": "01_개발문서/07_검증/299_윈도우_서비스_종료와_복구_회귀.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2086,
-      "working_tree_sha256": "39ecf556dca92abe8362682f0642b87e9759012c94bd0d44d5e63a03c6521e74",
+      "bytes": 2172,
+      "working_tree_sha256": "7765ce3af23274d8395fbce2629683167b77259939d4ab7667241cd9a4e09694",
       "text_lines": 9,
       "text_status": "utf8_read"
     },
@@ -31474,8 +31474,8 @@
       "path": "01_개발문서/07_검증/301_급전격자와_관통홀_표면손실_독립대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 5026,
-      "working_tree_sha256": "3350d8fbcd9c4068fd7f7101fd903c2828354f6e8089c2326727960a24968500",
+      "bytes": 5198,
+      "working_tree_sha256": "11c48a39a1c30b76c20e08003a4d72a1787f4d78e2bb0929ae05d107c1fb84d7",
       "text_lines": 31,
       "text_status": "utf8_read"
     },
@@ -31490,8 +31490,8 @@
       "path": "01_개발문서/07_검증/303_설치후보_단일축_재실행과_정합대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 3569,
-      "working_tree_sha256": "901eed70108390fee8a0076004645aef44b1cd6f8ad7aedaaafa3fe5fb73e48f",
+      "bytes": 3655,
+      "working_tree_sha256": "a56454a22a8a5c006ca962ac7b8d635d37854d0842802f2af755f23e7e03629a",
       "text_lines": 27,
       "text_status": "utf8_read"
     },
@@ -31506,8 +31506,8 @@
       "path": "01_개발문서/07_검증/305_급전구간_밖의_격자와_수용전력_대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 4813,
-      "working_tree_sha256": "1bb944fb1516f9de013a4b30735291f0abdcc9fb5e42ec8ed69b94073cef9051",
+      "bytes": 4985,
+      "working_tree_sha256": "668cfb083e6cadf3dc9c6ca03c666f811b12b9eee265f0d246d16ced97ae2a6f",
       "text_lines": 37,
       "text_status": "utf8_read"
     },
@@ -31522,8 +31522,8 @@
       "path": "01_개발문서/07_검증/307_팔분할_일반격자_손실_수렴검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2935,
-      "working_tree_sha256": "20013f25af670433d836e4cf3c1400afece1f0bb20b2f3329776042c5de31382",
+      "bytes": 3021,
+      "working_tree_sha256": "5d909e76ecc9b20b830fa7975b1c52ac714470fac13f165078c7cbb1f065c4a8",
       "text_lines": 24,
       "text_status": "utf8_read"
     },
@@ -31563,8 +31563,8 @@
       "path": "01_개발문서/07_검증/311_설치후보_격자와_외부경계_대역검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2768,
-      "working_tree_sha256": "10887379577d5633afc511627d1710a207b5790433457b5f3cd0fd2ac8137731",
+      "bytes": 2940,
+      "working_tree_sha256": "2695a24d9d820774db2b9a507db7208750a1808af509929e1b6f59307923bdf1",
       "text_lines": 18,
       "text_status": "utf8_read"
     },
@@ -31705,8 +31705,8 @@
       "path": "01_개발문서/07_검증/326_도면자동치수와_홀표_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 3094,
-      "working_tree_sha256": "8133eecd6a1d8ee38c43020a6d965ba72b0dcf2e5e7c360caddf9dd2d7662c40",
+      "bytes": 3180,
+      "working_tree_sha256": "5787d7704b1e26acced655e342a697a7c6f9b81b7c6cb81d47137b8c5ce654f8",
       "text_lines": 27,
       "text_status": "utf8_read"
     },
@@ -31714,8 +31714,8 @@
       "path": "01_개발문서/07_검증/327_도면치수정렬과_수동위치_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2610,
-      "working_tree_sha256": "7e3b663a58ce2e382ca043d0c4269c31e2a165ef5b83340a78769bcb2f6d191c",
+      "bytes": 2696,
+      "working_tree_sha256": "b01379298dacaa84b6afcfbdae2ae997e18e97bac261c7bca0dceebfd095d555",
       "text_lines": 22,
       "text_status": "utf8_read"
     },
@@ -32007,8 +32007,8 @@
       "path": "01_개발문서/07_검증/357_아이피시와_오디비_출력후보_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2000,
-      "working_tree_sha256": "4197ed6b494c5b44ee63abeaf62285085b2d73abbbef5b07b709a008613bd91d",
+      "bytes": 2086,
+      "working_tree_sha256": "64a511f05a983b41fe85ccbdfd7a5ef6a55677be5695e82a222fd3c8eaa78456",
       "text_lines": 21,
       "text_status": "utf8_read"
     },
@@ -32230,8 +32230,8 @@
       "path": "01_개발문서/07_검증/37_스튜디오_재열기와_유휴성능_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 3826,
-      "working_tree_sha256": "bd2fa285bddab49248b7e0e85b773a5dc9c569ab5cee9ac7f27db055b44ed9dd",
+      "bytes": 3912,
+      "working_tree_sha256": "0729f9cd99f385f53b70875073bab9f91b4bb21202af82e897161721a8b1292f",
       "text_lines": 32,
       "text_status": "utf8_read"
     },
@@ -32426,8 +32426,8 @@
       "path": "01_개발문서/07_검증/39_엠시피와_키캐드_교환_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 3745,
-      "working_tree_sha256": "62bcadaef05fadafba6055559f807fb5493e47866218b365264761155448ced7",
+      "bytes": 3831,
+      "working_tree_sha256": "5dab9f4f64c13fb60fc6f0ff9ae1a6de837e051d83de492556e23b70d5dbd063",
       "text_lines": 29,
       "text_status": "utf8_read"
     },
@@ -32507,8 +32507,8 @@
       "path": "01_개발문서/07_검증/408_동박_피시비의_이중주기_플로케_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 7833,
-      "working_tree_sha256": "f1d53686009480c8cec4b320d4fc47276c96528b004b424e20c9c04af3f84dcc",
+      "bytes": 7919,
+      "working_tree_sha256": "68213789fa1277cc1d486292531ce7bafa5abdf14afe4f2275855170bfb20115",
       "text_lines": 58,
       "text_status": "utf8_read"
     },
@@ -32516,8 +32516,8 @@
       "path": "01_개발문서/07_검증/409_일반_도파관_단면의_티이_티엠_결합_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 5118,
-      "working_tree_sha256": "82f938c1569a920d77d96ef44f4c77259298f28aa79c47c3b94d8000843574ac",
+      "bytes": 5204,
+      "working_tree_sha256": "7e73d4e0ab2a26208ae27bcd46d5865716ecca0d5722bbab715a1a51db62d1b8",
       "text_lines": 33,
       "text_status": "utf8_read"
     },
@@ -32532,8 +32532,8 @@
       "path": "01_개발문서/07_검증/410_아홉_급전과_분포_모드_원문_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 5419,
-      "working_tree_sha256": "9110f322660914ab3b6e4ee47d5603baa04edd6739fdfbb59997c5f0bfd05d93",
+      "bytes": 5505,
+      "working_tree_sha256": "6663f318da51fbc102e0d0ff1f0c763e361cbeab8a2478c68077a76de62f5980",
       "text_lines": 46,
       "text_status": "utf8_read"
     },
@@ -32559,8 +32559,8 @@
       "path": "01_개발문서/07_검증/413_저장_피시비의_분포_모드_포트_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 4715,
-      "working_tree_sha256": "6ee1d6a2c4a6cedf82be3b9dd64b542d50a10530ad3273b59ca2dbdf67d01b75",
+      "bytes": 4801,
+      "working_tree_sha256": "235ea47b61500a4811f70dcc9d1332fac48afde43a307dabe332f7e550f063c2",
       "text_lines": 40,
       "text_status": "utf8_read"
     },
@@ -32586,8 +32586,8 @@
       "path": "01_개발문서/07_검증/416_윈도우_스튜디오와_설치파일_아이콘_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2551,
-      "working_tree_sha256": "12970b9b7209c98e51a1b21b2a719fbf48b71b526f6e493c50af9e989b85f434",
+      "bytes": 2723,
+      "working_tree_sha256": "60733546a110971bf1567a001db68af0ec26796ebe121b67a5c6991466e86746",
       "text_lines": 18,
       "text_status": "utf8_read"
     },
@@ -32595,8 +32595,8 @@
       "path": "01_개발문서/07_검증/417_윈도우_기본_해석과_설치_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 5088,
-      "working_tree_sha256": "c074efd92cec0e9953410dd9a037c7a6dfa42a9fab17f43dcfed652568a03b6f",
+      "bytes": 5174,
+      "working_tree_sha256": "41fbf195b8d661eb8c1cb05a64dc0ebfef4a107b0af74c2d3371853be207467c",
       "text_lines": 27,
       "text_status": "utf8_read"
     },
@@ -32724,8 +32724,8 @@
       "path": "01_개발문서/07_검증/430_알원_비제로_기준선_확정.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 3312,
-      "working_tree_sha256": "3be4f02a4ed33cba7004b599930aade32b031da8e8710518d84df9f1eba4865d",
+      "bytes": 3398,
+      "working_tree_sha256": "ae450d1854736e0b66e1119e276a30743bb026173617f6816d452c95b6dca7f0",
       "text_lines": 30,
       "text_status": "utf8_read"
     },
@@ -32740,8 +32740,8 @@
       "path": "01_개발문서/07_검증/432_창과_렌더러_시제품_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 78370,
-      "working_tree_sha256": "7a57bfe9a59ed6b80d214c249c4bf939ad4f1b9ff0782cb3debb6d08f518aaa6",
+      "bytes": 79746,
+      "working_tree_sha256": "3c2567baab25def19041de01079e86ec29d0149b3d7d7776de49ef1ac579fbef",
       "text_lines": 458,
       "text_status": "utf8_read"
     },
@@ -32830,9 +32830,9 @@
       "path": "01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 24373,
-      "working_tree_sha256": "80a8d2e2e0acdbcad833b58a061bfab0f6586f489e7f9801b9f703b3a537009a",
-      "text_lines": 113,
+      "bytes": 26216,
+      "working_tree_sha256": "881840b50890447e2fe5ba95c4c7828dc269332ea8b8c85085ac71d4bed266fe",
+      "text_lines": 126,
       "text_status": "utf8_read"
     },
     {
@@ -32889,8 +32889,8 @@
       "path": "01_개발문서/07_검증/47_키캐드재저장본_엠시피왕복_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2003,
-      "working_tree_sha256": "e7dffa283a7f591fa507a676f891c8c7f4655d345b46a4e356430534ec69266f",
+      "bytes": 2089,
+      "working_tree_sha256": "4787f944f84ff8dfd4a601c9e45df22f2a81b665c3b420df8d2cc69a8f549f38",
       "text_lines": 12,
       "text_status": "utf8_read"
     },
@@ -32937,8 +32937,8 @@
       "path": "01_개발문서/07_검증/53_윈도우_이차원_표시비용_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2970,
-      "working_tree_sha256": "1d0d08f02773196107f20a83fdc725dbf21b835e070bd175ed2b88f527b3cfa2",
+      "bytes": 3142,
+      "working_tree_sha256": "b389c1340b16ca7bfc8742336603bc4e172b061c5a270d22a396daa73ce95aed",
       "text_lines": 31,
       "text_status": "utf8_read"
     },
@@ -33216,8 +33216,8 @@
       "path": "01_개발문서/07_검증/88_윈도우_통합묶음_수신검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2674,
-      "working_tree_sha256": "165a8d4b6feb3a10f6d3f6dc577056539d387addaed6666f7e5c23b214e5de19",
+      "bytes": 2760,
+      "working_tree_sha256": "5ea05cfbf5d84745b4dc9fd7604ffd73b89af96ea8eddd2ec47c33f873f947cb",
       "text_lines": 19,
       "text_status": "utf8_read"
     },
@@ -33248,8 +33248,8 @@
       "path": "01_개발문서/07_검증/92_윈도우_통합묶음_작업흐름검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2033,
-      "working_tree_sha256": "f9630cb679f36e3d8e0b55e7184375d94a81eefa470613dedaeee99b26c1eb74",
+      "bytes": 2119,
+      "working_tree_sha256": "dc555c16e4da1e04039ace7307364fb03d93624798bb612e297c07c3cf981707",
       "text_lines": 15,
       "text_status": "utf8_read"
     },
@@ -33296,8 +33296,8 @@
       "path": "01_개발문서/07_검증/98_윈도우_취소접수_최적화검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 2862,
-      "working_tree_sha256": "63a969f65ae417f11d0359daf57401ad05a2b6f97b6a14d020158121a54f25e4",
+      "bytes": 2948,
+      "working_tree_sha256": "600f6f9577961a852d0b11fe7b0b9a2430b33369d13d01e91b725623e25db984",
       "text_lines": 24,
       "text_status": "utf8_read"
     },
@@ -33321,9 +33321,9 @@
       "path": "01_개발문서/08_운영환경/01_파이썬_개발환경.md",
       "category": "current_08_운영환경",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 11667,
-      "working_tree_sha256": "f2dc238acfd20fcf25afcbf40261fdcb6b18ffd4fce3c7ee7d8d85dbdd307db3",
-      "text_lines": 89,
+      "bytes": 12203,
+      "working_tree_sha256": "559f7e4b4079572a4254d2f2f33db42f18f19ad1cc8ebb5f4ac1d93b828cd9f8",
+      "text_lines": 91,
       "text_status": "utf8_read"
     },
     {
@@ -33348,8 +33348,8 @@
       "path": "01_개발문서/08_운영환경/04_재부팅후_개발재개.md",
       "category": "current_08_운영환경",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 8693,
-      "working_tree_sha256": "3095486f32f4b87025f4fbb11527ff6e238c7ca6b9401ae3189d7e05394b3fe4",
+      "bytes": 9135,
+      "working_tree_sha256": "79c1b7cffca317724b72d0d7d0f7d680c42631c637eaaf5670d55393b01a6c0c",
       "text_lines": 53,
       "text_status": "utf8_read"
     },
@@ -33357,8 +33357,8 @@
       "path": "01_개발문서/08_운영환경/05_윈도우_내부검증_배포.md",
       "category": "current_08_운영환경",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 12430,
-      "working_tree_sha256": "fb8c4d26d14ec595f9079b0af516298b9dae4b54478726371097c8f84065deaa",
+      "bytes": 13290,
+      "working_tree_sha256": "5d8465d5831c7c2e02eb78bfca306a3f75e0328db605414bb6ce4e13d947fc84",
       "text_lines": 114,
       "text_status": "utf8_read"
     },
@@ -33366,8 +33366,8 @@
       "path": "01_개발문서/08_운영환경/06_내부검증_지원범위와_미결.md",
       "category": "current_08_운영환경",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 4043,
-      "working_tree_sha256": "5e8a740e2bf5addb0070bbe289966880f10f314045b0628ae768d7f29393e569",
+      "bytes": 4129,
+      "working_tree_sha256": "66a7b259b4fe117013b8cf5391fb28e6cbf36df719b2e4791254152375c5ca31",
       "text_lines": 27,
       "text_status": "utf8_read"
     },
@@ -33375,8 +33375,8 @@
       "path": "01_개발문서/08_운영환경/README.md",
       "category": "document_navigation",
       "review_scope": "해당 분야의 진입점과 담당 계약 연결",
-      "bytes": 1648,
-      "working_tree_sha256": "050f9f66d39375bcb10a235329029776b396114d2fb61e81c1cc1e1aa20fdcf4",
+      "bytes": 1734,
+      "working_tree_sha256": "453c4befbd8ae51db8db57904740b4a3cc70a66b75c27315239a3c57026a097d",
       "text_lines": 14,
       "text_status": "utf8_read"
     },
@@ -33393,8 +33393,8 @@
       "path": "01_개발문서/09_개발계획/02_개발착수와_현재상태.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 157255,
-      "working_tree_sha256": "bdd54e23d0a979c94f8a9a01bbff45e928446b10f124376be78e1aa295cf5a02",
+      "bytes": 157513,
+      "working_tree_sha256": "11df01a1d442f5c498958b9e8691812d2ed2976b206c59e158ecb9ec6527e45c",
       "text_lines": 886,
       "text_status": "utf8_read"
     },
@@ -33429,8 +33429,8 @@
       "path": "01_개발문서/09_개발계획/06_비교분석과_기능개발_범위.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 16943,
-      "working_tree_sha256": "1c6c8dba5410773daf99f13800f98b49c1ff342d3b6aff209ec74c7de70b56bc",
+      "bytes": 17287,
+      "working_tree_sha256": "604ea277c4a95d1785bfa044c6d380a910813146df9c561074a5308ad37d7ad8",
       "text_lines": 50,
       "text_status": "utf8_read"
     },
@@ -33438,8 +33438,8 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 20372,
-      "working_tree_sha256": "a5cfa67772545293fce4f3d876c4d730c9803c236f87d9e792dbb696b0c85b2c",
+      "bytes": 20608,
+      "working_tree_sha256": "3c8d00dd3472cf4d2f3787c6c9e61d3f236b7cc46c47b9de56803763f97f1142",
       "text_lines": 43,
       "text_status": "utf8_read"
     },
@@ -33447,8 +33447,8 @@
       "path": "01_개발문서/09_개발계획/08_새채팅_개발인계.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 3453,
-      "working_tree_sha256": "751ea8bd4270d03c5149746f12ca04921e6b778133c86bdf5e662a658eb50488",
+      "bytes": 3568,
+      "working_tree_sha256": "8315ef0444635c54e1ddafbeb8f19834dfc296554c73497e4497a9986f888098",
       "text_lines": 47,
       "text_status": "utf8_read"
     },
@@ -33483,8 +33483,8 @@
       "path": "01_개발문서/09_개발계획/12_전자설계와_제조교환_기능대조.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 28085,
-      "working_tree_sha256": "678022cb3be70d19f4f5ca3aa03af1d53fec5e9beb47ef04cbbd292f95829375",
+      "bytes": 29203,
+      "working_tree_sha256": "4bb7e8b8ad6113c01326e373fd35f69980558f75db1ce56ed4d0a3ff78b09310",
       "text_lines": 84,
       "text_status": "utf8_read"
     },
@@ -33501,8 +33501,8 @@
       "path": "01_개발문서/09_개발계획/14_매트랩과_안테나설계자동화_기능대조.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 19145,
-      "working_tree_sha256": "780b67d5424d9c35192216c7dc9966094591a4ce19d865e7a3a9b578a209adff",
+      "bytes": 19661,
+      "working_tree_sha256": "f8bef7af4709795dd6784b2a0b54b9b94607377ab40d1a2c92790be8672a34d1",
       "text_lines": 51,
       "text_status": "utf8_read"
     },
@@ -33510,8 +33510,8 @@
       "path": "01_개발문서/09_개발계획/15_기능채택과_개발검증_순서.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 47055,
-      "working_tree_sha256": "04ac94607f5c1b0153f53bff665cdb1f7adfc8958fc2c1d0a56a20afb5739e00",
+      "bytes": 47485,
+      "working_tree_sha256": "dfc60ff3fec1c41aa11a72687909d0ce6463fdfaefd7bdc5fe60b35f9f47ccec",
       "text_lines": 252,
       "text_status": "utf8_read"
     },
@@ -33553,8 +33553,8 @@
       "path": "01_개발문서/10_문서목록/README.md",
       "category": "document_catalog",
       "review_scope": "분류/경로 대응",
-      "bytes": 3583,
-      "working_tree_sha256": "223a6b6797711e36a954c7b0d11bc533fb686ef5b596ddfa06aab3f1a8391f42",
+      "bytes": 3669,
+      "working_tree_sha256": "6573c6d100a4f8df3446bf093117c83c322e5b48aaadf20d847d0fa5cb83e255",
       "text_lines": 30,
       "text_status": "utf8_read"
     },
@@ -33589,8 +33589,8 @@
       "path": "01_개발문서/11_검토기록/04_기능계약_검토.md",
       "category": "current_11_검토기록",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 14033,
-      "working_tree_sha256": "81a7fe278c5e82c6ac7012320f60ee929825037f520075ffda20988400c6bed8",
+      "bytes": 15667,
+      "working_tree_sha256": "4764c7f872e8aa99a2695c548f0743986dca5c82fa25d0653f156a8fdca5ad7c",
       "text_lines": 69,
       "text_status": "utf8_read"
     },
@@ -33959,17 +33959,19 @@
       "path": "Code/README.md",
       "category": "repository_guide",
       "review_scope": "개발 문서 진입/현재 상태 검토",
-      "bytes": 27278,
-      "working_tree_sha256": "49920e99b21b70ae310f64585dfdf30d20759b5cc56928df4523bdc92e04f49c",
-      "text_lines": 223,
+      "bytes": 10656,
+      "working_tree_sha256": "927b7ef5c4ae36fe8232f0d913c8ff8870e8814d21c3ca2d1c4389a20f2eb2f8",
+      "text_lines": 127,
       "text_status": "utf8_read"
     },
     {
-      "path": "Code/runtime_profiles/cad-worker-windows-x64.json",
-      "category": "historical_verification",
-      "review_scope": "당시 실행 기록 보존; 새 실행/합격 아님",
-      "bytes": 4466,
-      "working_tree_sha256": "476557125791bb56c6908e8c32a2aa94014ab8a9901b1933dafa79a1c37c4933"
+      "path": "Code/native/comparison/README.md",
+      "category": "repository_guide",
+      "review_scope": "개발 문서 진입/현재 상태 검토",
+      "bytes": 2042,
+      "working_tree_sha256": "e736b682bbcb9770282f45b7e48832984e318cdfa06ed9e89204324cc42c6dd9",
+      "text_lines": 16,
+      "text_status": "utf8_read"
     },
     {
       "path": "Code/runtime_profiles/capacity-and-followup.json",
@@ -33986,13 +33988,6 @@
       "working_tree_sha256": "e2561074d830fe53cdd7f64c8358cc021235d2845cddf7b2f3b55c1848908115"
     },
     {
-      "path": "Code/runtime_profiles/copper-ifa-worker-wsl.json",
-      "category": "historical_verification",
-      "review_scope": "당시 실행 기록 보존; 새 실행/합격 아님",
-      "bytes": 17831,
-      "working_tree_sha256": "2e859402bd7d2f9cf46667d02d79ec65778b5fd5392abefc8f3bc1ed77c96d72"
-    },
-    {
       "path": "Code/runtime_profiles/design-rules.json",
       "category": "historical_verification",
       "review_scope": "당시 실행 기록 보존; 새 실행/합격 아님",
@@ -34005,27 +34000,6 @@
       "review_scope": "당시 실행 기록 보존; 새 실행/합격 아님",
       "bytes": 12133,
       "working_tree_sha256": "e8d26f96deace94ef8b8d140a7c1f18b36db7b19c6d0315c70134ad52fd851bd"
-    },
-    {
-      "path": "Code/runtime_profiles/gui-cad-windows-x64.json",
-      "category": "historical_verification",
-      "review_scope": "당시 실행 기록 보존; 새 실행/합격 아님",
-      "bytes": 2677,
-      "working_tree_sha256": "de2d81d24faa67d8b0de0240ce02a48fe43df73b8a2b04910496c05ab23bb643"
-    },
-    {
-      "path": "Code/runtime_profiles/ifa-convergence-wsl.json",
-      "category": "historical_verification",
-      "review_scope": "당시 실행 기록 보존; 새 실행/합격 아님",
-      "bytes": 168611,
-      "working_tree_sha256": "f70e4e65831bca5d68d7da416b385e4835ba80a99a9808d75e21a0219e607e0f"
-    },
-    {
-      "path": "Code/runtime_profiles/internal-validation-bundle.json",
-      "category": "historical_verification",
-      "review_scope": "당시 실행 기록 보존; 새 실행/합격 아님",
-      "bytes": 517,
-      "working_tree_sha256": "200867807d997679f45303654b4f2f7301eb9b3389fb685c686f43ac179d294b"
     },
     {
       "path": "Code/runtime_profiles/jlc-ro4350b-exploratory.json",
@@ -34047,20 +34021,6 @@
       "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
       "bytes": 7260,
       "working_tree_sha256": "38cb74269b577873eb67b3ada9a6ecb62e1edddf400db15c185bc8302e5f5623"
-    },
-    {
-      "path": "Code/runtime_profiles/openems-worker-wsl.json",
-      "category": "historical_verification",
-      "review_scope": "당시 실행 기록 보존; 새 실행/합격 아님",
-      "bytes": 13098,
-      "working_tree_sha256": "4a54cbff51f2fe7dc3d5be4d80245b44bfaf1eaafafc51350a102b681f0c015a"
-    },
-    {
-      "path": "Code/runtime_profiles/openems-wsl-build.json",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 1483,
-      "working_tree_sha256": "ebb19071c99ff307b170c29af215f596c2cecdf24fcb0e51b7ecbcf5f3c97279"
     },
     {
       "path": "Code/runtime_profiles/pcb-catalog.json",
@@ -34119,13 +34079,6 @@
       "working_tree_sha256": "90348d51d0ab119929363866f5ce9ee431d039c08f1b8abf3b6a56e8e3996fe0"
     },
     {
-      "path": "Code/runtime_profiles/pcb-worker-wsl.json",
-      "category": "historical_verification",
-      "review_scope": "당시 실행 기록 보존; 새 실행/합격 아님",
-      "bytes": 13641,
-      "working_tree_sha256": "ff919a02b7304d609b01cb405e60ab7f34805e3121c455596cce625ff66cd881"
-    },
-    {
       "path": "Code/runtime_profiles/physical-setup.json",
       "category": "historical_verification",
       "review_scope": "당시 실행 기록 보존; 새 실행/합격 아님",
@@ -34145,111 +34098,6 @@
       "review_scope": "당시 실행 기록 보존; 새 실행/합격 아님",
       "bytes": 123796,
       "working_tree_sha256": "bdc62a68fe23714cde5d131a6db141210fafb28589ab533fa94c28bba85197cc"
-    },
-    {
-      "path": "Code/runtime_profiles/python-cad-windows-x64.json",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 16870,
-      "working_tree_sha256": "8a36e2b12920585977c82378756740ddf878007d3f6500b0cfd9f66302c05b76"
-    },
-    {
-      "path": "Code/runtime_profiles/python-cad-windows-x64.txt",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 4451,
-      "working_tree_sha256": "cdf2a9a13cbe45369a2393522466a17cd953bb56b96c035c76b5a8d54a6f3845",
-      "text_lines": 46,
-      "text_status": "utf8_read"
-    },
-    {
-      "path": "Code/runtime_profiles/python-exchange-windows-x64.json",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 4385,
-      "working_tree_sha256": "e45741e416c3df9f728d2250f9b7551803dbf751f3e9dfbb5cb9ff2d1897672e"
-    },
-    {
-      "path": "Code/runtime_profiles/python-exchange-windows-x64.txt",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 1038,
-      "working_tree_sha256": "e4a5ad24bd520e6f57af7fe207f318d437c6b1657256c9d716a5aaf3de5da90a",
-      "text_lines": 11,
-      "text_status": "utf8_read"
-    },
-    {
-      "path": "Code/runtime_profiles/python-network-windows-x64.json",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 18952,
-      "working_tree_sha256": "b3e3aab111856fa3e3eab610afea4787c040d7f7a4a9427d126c2b8b117f92d0"
-    },
-    {
-      "path": "Code/runtime_profiles/python-network-windows-x64.txt",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 1004,
-      "working_tree_sha256": "9ef788ce59ea2aba00b2ac23115dff275a045e0ebd3d4bc3c828286d2e2f7b6b",
-      "text_lines": 11,
-      "text_status": "utf8_read"
-    },
-    {
-      "path": "Code/runtime_profiles/python-openems-linux-x64.json",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 5335,
-      "working_tree_sha256": "1c03782cecf0f19785bd77af640c73d5d4a7baf96762159663bccd7ccc33e8ea"
-    },
-    {
-      "path": "Code/runtime_profiles/python-openems-linux-x64.txt",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 1503,
-      "working_tree_sha256": "26ca6222aa42ade2f4f17397193ab44637c0dfcc5fc3c9864b86270c521f63fc",
-      "text_lines": 16,
-      "text_status": "utf8_read"
-    },
-    {
-      "path": "Code/runtime_profiles/python-openems-windows-x64.json",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 1826,
-      "working_tree_sha256": "f5bee468677a6cc8274f22e307c04d772edf7c52caa910d2108a324b3a2b704a"
-    },
-    {
-      "path": "Code/runtime_profiles/python-openems-windows-x64.txt",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 1219,
-      "working_tree_sha256": "83b8df1e4251000ea627caf4b8a12b429f8c109b2d48d7edfeba928ea6167eeb",
-      "text_lines": 13,
-      "text_status": "utf8_read"
-    },
-    {
-      "path": "Code/runtime_profiles/python-planar-windows-x64.txt",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 500,
-      "working_tree_sha256": "494c9e62faafb96ac97132699ed8988ae4a008b983a5bd0d333f333ed0b13b47",
-      "text_lines": 6,
-      "text_status": "utf8_read"
-    },
-    {
-      "path": "Code/runtime_profiles/python-service-build.json",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 839,
-      "working_tree_sha256": "3db00c1008ecbeef730af27e2eed37ed02fb699da91eadd42db5e4434ea4cd30"
-    },
-    {
-      "path": "Code/runtime_profiles/python-service-build.txt",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 268,
-      "working_tree_sha256": "62ca4093b48300d7cb713c993a9ec33ed68731c41c856e1292df752e6ce0c1c1",
-      "text_lines": 3,
-      "text_status": "utf8_read"
     },
     {
       "path": "Code/runtime_profiles/ro4350b-loss-refinement.json",
@@ -34280,20 +34128,6 @@
       "working_tree_sha256": "e53e372a6611e9a4d03de97dbe158f67b7e9709b42c03c55ae3007c61141dfab"
     },
     {
-      "path": "Code/runtime_profiles/vtk-headless.json",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 4126,
-      "working_tree_sha256": "2ddabaa91f06cbbd0500ba7c28527d4dd54d62dc1214a586ec487bf91faadadf"
-    },
-    {
-      "path": "Code/runtime_profiles/windows-internal-bundle-x64.json",
-      "category": "runtime_definition",
-      "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
-      "bytes": 2500,
-      "working_tree_sha256": "6e0d50394041b69f6a44481ada424bfd38c9df55afabb5fbac95b302f8aee0b8"
-    },
-    {
       "path": "Code/runtime_profiles/wsl-development.json",
       "category": "runtime_definition",
       "review_scope": "빌드, 설치 또는 실행에 사용하는 고정 환경과 의존성",
@@ -34301,29 +34135,11 @@
       "working_tree_sha256": "d7d7fda26b4ef9b6361d33ed2c309c7219537315bc14d47b947fc86f1555a75a"
     },
     {
-      "path": "Code/ui/prototype/README.md",
-      "category": "repository_guide",
-      "review_scope": "개발 문서 진입/현재 상태 검토",
-      "bytes": 25842,
-      "working_tree_sha256": "af98dc475a8b5c38b390c1aff1adf5e7457a142cdea35b3a1a078c387740ff4d",
-      "text_lines": 184,
-      "text_status": "utf8_read"
-    },
-    {
-      "path": "Code/ui/wxwidgets/README.md",
-      "category": "repository_guide",
-      "review_scope": "개발 문서 진입/현재 상태 검토",
-      "bytes": 42546,
-      "working_tree_sha256": "ac7504a364d36ee9c1bc2729f7707b9c0087b4b97f6632c4a58872de85527224",
-      "text_lines": 248,
-      "text_status": "utf8_read"
-    },
-    {
       "path": "README.md",
       "category": "repository_guide",
       "review_scope": "개발 문서 진입/현재 상태 검토",
-      "bytes": 4015,
-      "working_tree_sha256": "293111465dac2b7883505f4cfcd38f91f54e21e33d0eb59ea058f2df64958cef",
+      "bytes": 4199,
+      "working_tree_sha256": "aaa4f4bdd831f927cd5a315fceb0c11ce6259ec66fbae2987df316c843cf13c7",
       "text_lines": 29,
       "text_status": "utf8_read"
     }

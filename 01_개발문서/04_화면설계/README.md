@@ -59,7 +59,7 @@
 
 DrawIO는 각 상자/문자/선을 개별 셀로 편집할 수 있는 비압축 XML이다. 이미지 한 장을 붙여 넣은 파일이 아니다. [draw.io의 XML 편집 설명](https://www.drawio.com/docs/manual/advanced/diagram-source-edit/)과 [SVG 출력 설명](https://www.drawio.com/docs/manual/export/export-to-svg/)에 따라 편집/재출력할 수 있다. SVG에는 HTML foreignObject나 외부 폰트/이미지 의존성을 넣지 않았다.
 
-기존 구조 와이어프레임의 문서 도구 [render_screen_design.py](../../Code/tools/documentation/render_screen_design.py)가 같은 도형 정의에서 DrawIO와 SVG를 만든다. 원본 도형을 코드로 갱신할 때 사용하며, DrawIO에서 수동 수정한 내용을 이 도구가 역으로 읽지는 않는다. 수동 편집을 채택하면 생성기에도 반영하거나 수동 관리로 명시적으로 전환한 뒤 그림을 재출력한다.
+기존 구조 와이어프레임의 문서 도구 [render_screen_design.py](https://github.com/EIDOSDATA/TraceWave-Studio/blob/6fd099136d5c8307f784a91383d358802f63d77b/Code/tools/documentation/render_screen_design.py)가 같은 도형 정의에서 DrawIO와 SVG를 만든다. 원본 도형을 코드로 갱신할 때 사용하며, DrawIO에서 수동 수정한 내용을 이 도구가 역으로 읽지는 않는다. 수동 편집을 채택하면 생성기에도 반영하거나 수동 관리로 명시적으로 전환한 뒤 그림을 재출력한다.
 
 ## 시안의 출처
 
