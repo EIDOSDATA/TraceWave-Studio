@@ -3,6 +3,11 @@
 use super::*;
 use crate::project::canvas_scene;
 
+mod board;
+mod kicad;
+mod model;
+mod placement;
+mod scene;
 mod vendor_regions;
 
 const REVIEW_PROFILE: &str = "rfad.pcb-import-candidate/0.1";
@@ -21,6 +26,7 @@ struct Mapping<'a>
 {
     frame: Uuid,
     layers: BTreeMap<&'a str,Option<&'a str>>,
+    layer_order: Vec<&'a str>,
     nets: BTreeMap<&'a str,Option<&'a str>>,
     placement: &'a Value,
 }
@@ -82,8 +88,8 @@ impl Project
         let review_hash = canonical_hash(&json!({"candidate":changes.hash,"report":result["report"],"runtime":result["runtime"]}))?;
         review["can_apply"] = json!(true);
         review["review_hash"] = json!(review_hash);
-        review["before_scene"] = canvas_scene::candidate_canvas_scene(&before)?;
-        review["scene"] = canvas_scene::candidate_canvas_scene(&document)?;
+        review["before_scene"] = scene::show(&before)?;
+        review["scene"] = scene::show(&document)?;
         review["selection"] = project_selection(self.id());
         review["changes"] = json!(changes.rows);
         review["document_bytes"] = json!(canonical_bytes(&document)?.len());
@@ -179,10 +185,6 @@ fn prepare_candidate(before: &Value, parsed: &Value, input: &Value, reason: &str
     {
         return Err(Error::Unsupported("이 가져오기 형식의 여러 원문 적용은 준비되지 않았습니다."));
     };
-    if source["data"]["schema"] != "rfad.vendor-pattern-read/0.1"
-    {
-        return Err(Error::Unsupported("이 PCB 원문의 네이티브 설계 적용은 준비되지 않았습니다."));
-    }
     let mut candidate = before.clone();
     if candidate.get("pcb").is_none()
     {
@@ -199,10 +201,17 @@ fn prepare_candidate(before: &Value, parsed: &Value, input: &Value, reason: &str
         return Err(Error::Resource("PCB 설계에 기록한 원문 상한에 도달했습니다."));
     }
     let unbound = record.clone();
-    record["bindings"] = json!(vendor_regions::append(before,&mut candidate,&mapping,id,&source["data"])?);
+    let bindings = match source["data"]["schema"].as_str()
+    {
+        Some("rfad.vendor-pattern-read/0.1") => vendor_regions::append(before,&mut candidate,&mapping,id,&source["data"])?,
+        Some("rfad.kicad-read/0.1") => kicad::append(before,&mut candidate,&mapping,id,field(&source["path"])?,&source["data"])?,
+        _ => return Err(Error::Unsupported("이 PCB 원문의 네이티브 설계 적용은 준비되지 않았습니다.")),
+    };
+    record["bindings"] = json!(bindings);
     let sources = candidate["pcb"]["imports"].as_array_mut().expect("확인한 PCB 원문 기록 목록");
     sources.push(record);
     sources.sort_by(|first,second| first["id"].as_str().cmp(&second["id"].as_str()));
+    scene::verify_apertures(&candidate)?;
     if canonical_bytes(&candidate)?.len() > MAX_CANDIDATE_BYTES
     {
         return Err(Error::Resource("수입 후 프로젝트 원문이 512 KiB를 초과합니다."));
@@ -224,25 +233,33 @@ fn prepare_candidate(before: &Value, parsed: &Value, input: &Value, reason: &str
 fn source_record(id: Uuid, parsed: &Value, result: &Value) -> Result<Value>
 {
     let format = field(&parsed["format"])?;
-    if !vendor::formats().any(|supported| supported == format)
-    {
-        return Err(Error::Unsupported("이 PCB 원문의 네이티브 설계 적용은 준비되지 않았습니다."));
-    }
     let records = parsed["records"].as_array().ok_or(Error::Integrity("봉인 PCB 원문의 실제 기록이 필요합니다."))?;
     let [source] = records.as_slice() else
     {
-        return Err(Error::Integrity("공급사 카드의 봉인 원문이 하나여야 합니다."));
+        return Err(Error::Unsupported("지원하는 PCB 가져오기 원문이 하나여야 합니다."));
     };
     let data = &source["data"];
-    let card = &data["card"];
-    if card != &vendor::expected_card(format)?
+    let mut refs = vec![format!("parser-runtime:{}",canonical_hash(&result["runtime"])?)];
+    let kind = match format
     {
-        return Err(Error::Integrity("읽은 공급사 카드와 선택한 카드가 다릅니다."));
-    }
+        BOARD_FORMAT => "kicad_board",
+        FOOTPRINT_FORMAT => "kicad_footprint",
+        name if vendor::formats().any(|supported| supported == name) =>
+        {
+            let card = &data["card"];
+            if card != &vendor::expected_card(name)?
+            {
+                return Err(Error::Integrity("읽은 공급사 카드와 선택한 카드가 다릅니다."));
+            }
+            refs.extend([field(&card["source_url"])?.to_owned(),format!("{} / {}",field(&card["revision"])?,field(&card["member"])?),
+                format!("sha256:{}",field(&card["sha256"])?)]);
+            "vendor_antenna"
+        }
+        _ => return Err(Error::Unsupported("이 PCB 원문의 네이티브 설계 적용은 준비되지 않았습니다.")),
+    };
     let file_refs: Vec<_> = result["source_files"].as_array().into_iter().flatten().map(|file| &file["artifact"]).collect();
-    let refs = [format!("parser-runtime:{}",canonical_hash(&result["runtime"])?),field(&card["source_url"])?.to_owned(),
-        format!("{} / {}",field(&card["revision"])?,field(&card["member"])?),format!("sha256:{}",field(&card["sha256"])? )];
-    Ok(json!({"id":id,"format":"vendor_antenna","format_version":data["version"],"parser_profile":PCB_IMPORT_PROFILE,
+    let version = data["version"].as_str().unwrap_or("unspecified");
+    Ok(json!({"id":id,"format":kind,"format_version":version,"parser_profile":PCB_IMPORT_PROFILE,
         "source_files":file_refs,"report":result["report"],"bindings":[],"source_refs":refs}))
 }
 
@@ -292,8 +309,9 @@ impl<'a> Mapping<'a>
             .filter_map(|row| row["id"].as_str()).collect();
         let allowed_nets: BTreeSet<_> = document["nets"].as_array().into_iter().flatten().filter_map(|row| row["id"].as_str()).collect();
         let layers = map_targets(&mapping["layers"],&allowed_layers,false)?;
+        let layer_order = mapping["layers"].as_array().into_iter().flatten().filter_map(|row| row["source"].as_str()).collect();
         let nets = map_targets(&mapping["nets"],&allowed_nets,true)?;
-        Ok(Self {frame,layers,nets,placement:&mapping["placement"]})
+        Ok(Self {frame,layers,layer_order,nets,placement:&mapping["placement"]})
     }
 
     fn layer(&self, id: &str) -> Result<&'a str>

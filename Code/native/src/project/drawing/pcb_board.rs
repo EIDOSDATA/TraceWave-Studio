@@ -523,6 +523,17 @@ fn footprint(document: &Value, source: &Value) -> Result<Value>
 /// @brief 패드 기반 제조 개구는 설계한 비율과 여유값으로만 평가한다.
 fn aperture(document: &Value, row: &Value) -> Result<Value>
 {
+    aperture_projection(document,row,false)
+}
+
+/// @brief 편집 화면에서는 치수가 미정인 패드 개구도 실제 위치와 함께 표시한다.
+pub(in crate::project) fn aperture_preview(document: &Value, row: &Value) -> Result<Value>
+{
+    aperture_projection(document,row,true)
+}
+
+fn aperture_projection(document: &Value, row: &Value, allow_missing: bool) -> Result<Value>
+{
     let config = &row["definition"];
     if config["mode"] == "explicit_shape"
     {
@@ -530,14 +541,22 @@ fn aperture(document: &Value, row: &Value) -> Result<Value>
     }
     let pad = records(&document["geometry"]).iter().find(|pad| pad["id"] == config["pad_id"])
         .ok_or(Error::Reference("제조 개구의 원본 패드를 찾을 수 없습니다."))?;
-    let margin = known(&quantity(document,&config["margin"],"length","mm")?)?;
-    let ratio = known(&quantity(document,&config["size_ratio"],"dimensionless","1")?)?;
+    let margin = quantity(document,&config["margin"],"length","mm")?;
+    let ratio = quantity(document,&config["size_ratio"],"dimensionless","1")?;
     let size = point(document,&pad["size"])?;
-    let size = [known(&size[0])?,known(&size[1])?].map(|value| value*(1.0+ratio)+2.0*margin);
-    if size.iter().any(|value| !value.is_finite() || *value <= 0.0 || *value > 1e6)
-    {
-        return Err(Error::Geometry("패드 비율과 여유값에서 만든 개구는 양의 유한값이어야 합니다."));
-    }
+    let dimension = |value: &Value| -> Result<Value> {
+        if allow_missing && (value.is_null() || margin.is_null() || ratio.is_null())
+        {
+            return Ok(Value::Null);
+        }
+        let value = known(value)?*(1.0+known(&ratio)?)+2.0*known(&margin)?;
+        if !value.is_finite() || value <= 0.0 || value > 1e6
+        {
+            return Err(Error::Geometry("패드 비율과 여유값에서 만든 개구는 양의 유한값이어야 합니다."));
+        }
+        Ok(json!(value))
+    };
+    let size = [dimension(&size[0])?,dimension(&size[1])?];
     let center = point(document,&pad["center"])?;
     if pad["pad_shape"] == "circle"
     {
@@ -551,7 +570,7 @@ fn aperture(document: &Value, row: &Value) -> Result<Value>
 }
 
 /// @brief 기계 원본과 제조 개구를 공통 길이/각도 단위로 투영한다.
-fn profile_shape(document: &Value, shape: &Value) -> Result<Value>
+pub(in crate::project) fn profile_shape(document: &Value, shape: &Value) -> Result<Value>
 {
     let length = |key: &str| quantity(document,&shape[key],"length","mm");
     let rotation = || quantity(document,&shape["rotation"],"angle","deg");

@@ -109,9 +109,10 @@ pub(crate) fn pcb_import_capabilities() -> Value
 {
     let formats: BTreeSet<_> = FORMATS.iter().copied().chain(VENDORS.iter().map(|row| row.0)).collect();
     let parse_formats: Vec<_> = PARSE_FORMATS.iter().copied().chain(vendor::formats()).collect();
+    let apply_formats: Vec<_> = [BOARD_FORMAT,FOOTPRINT_FORMAT].into_iter().chain(vendor::formats()).collect();
     json!({"profile":PCB_IMPORT_PROFILE,"formats":formats,"parse_formats":parse_formats,"runtime_configured":true,"max_files":MAX_FILES,
         "source_and_report_bytes":MAX_BYTES,"chunk_bytes":PCB_IMPORT_CHUNK_BYTES,"preview_required":true,
-        "atomic_apply":true,"apply_formats":vendor::formats().collect::<Vec<_>>(),"manufacturing_verified":false,"physics_verified":false})
+        "atomic_apply":true,"apply_formats":apply_formats,"manufacturing_verified":false,"physics_verified":false})
 }
 
 /// @brief 보존 ZIP에 원래 PCB의 레코드 교체와 정확한 역방향 명령을 고정한다.
