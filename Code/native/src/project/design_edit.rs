@@ -1,4 +1,7 @@
-//! @brief 기판 외곽과 네트 명령에서 원래 참조와 검증한 값을 한 개정에 저장한다.
+//! @brief 일반 설계 명령에서 원래 참조와 검증한 값을 한 개정에 저장한다.
+
+mod stack;
+pub(super) use stack::validate_intervals;
 
 use super::{Edit, EditTarget, NativeCommand, PendingEdit, Project, editable_archive_hash, external_key};
 use super::parameter_edit::{checked_quantity, has_active_pour, occupied};
@@ -14,32 +17,67 @@ const INVALIDATION: &[&str] = &["revision", "geometry", "physics", "network", "m
 pub(crate) enum DesignKind
 {
     Board,
-    NetSet,
-    NetRemove,
+    Set(Entity),
+    Remove(Entity),
 }
 
 impl DesignKind
 {
-    pub(crate) const COMMANDS: &[&str] = &["board.set", "net.set", "net.remove"];
+    pub(crate) const COMMANDS: &[&str] = &["board.set", "net.set", "net.remove", "material.set", "material.remove", "layer.set", "layer.remove"];
 
     pub(crate) fn parse(name: &str) -> Option<Self>
     {
         match name
         {
             "board.set" => Some(Self::Board),
-            "net.set" => Some(Self::NetSet),
-            "net.remove" => Some(Self::NetRemove),
+            "net.set" => Some(Self::Set(Entity::Net)),
+            "net.remove" => Some(Self::Remove(Entity::Net)),
+            "material.set" => Some(Self::Set(Entity::Material)),
+            "material.remove" => Some(Self::Remove(Entity::Material)),
+            "layer.set" => Some(Self::Set(Entity::Layer)),
+            "layer.remove" => Some(Self::Remove(Entity::Layer)),
             _ => None,
         }
     }
 
-    fn command(self) -> &'static str
+    fn command(self) -> String
     {
         match self
         {
-            Self::Board => "board.set",
-            Self::NetSet => "net.set",
-            Self::NetRemove => "net.remove",
+            Self::Board => "board.set".to_owned(),
+            Self::Set(kind) => format!("{}.set", kind.name()),
+            Self::Remove(kind) => format!("{}.remove", kind.name()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entity
+{
+    Net,
+    Material,
+    Layer,
+}
+
+impl Entity
+{
+    fn name(self) -> &'static str
+    {
+        match self
+        {
+            Self::Net => "net",
+            Self::Material => "material",
+            Self::Layer => "layer",
+        }
+    }
+
+    fn collection(self) -> &'static str
+    {
+        match self
+        {
+            Self::Net => "nets",
+            Self::Material => "materials",
+            Self::Layer => "stackup",
         }
     }
 }
@@ -100,8 +138,8 @@ fn design_edit(before: &Value, kind: DesignKind, payload: &Value) -> Result<Desi
     let (changed_ids, inverse) = match kind
     {
         DesignKind::Board => replace_board(&mut document, payload)?,
-        DesignKind::NetSet => edit_net(&mut document, payload, true)?,
-        DesignKind::NetRemove => edit_net(&mut document, payload, false)?,
+        DesignKind::Set(entity) => edit_entity(&mut document, payload, entity, true)?,
+        DesignKind::Remove(entity) => edit_entity(&mut document, payload, entity, false)?,
     };
     Ok(DesignEdit { document, changed_ids, inverse })
 }
@@ -142,7 +180,10 @@ pub(super) fn design_history_schema(first: &Value, second: &Value) -> Result<Opt
     let mut candidate = before.clone();
     candidate["schema_version"] = json!(SCHEMA);
     candidate["board"] = after["board"].clone();
-    candidate["nets"] = after["nets"].clone();
+    for key in ["nets", "materials", "stackup"]
+    {
+        candidate[key] = after[key].clone();
+    }
     Ok((editable_archive_hash(&candidate)? == editable_archive_hash(after)?).then(|| json!(SCHEMA)))
 }
 
@@ -259,6 +300,20 @@ fn point(document: &Value, raw: &mut Value, field: &str) -> Result<Option<Coord>
 
 fn length(document: &Value, raw: &mut Value, field: &str, positive: bool) -> Result<Option<f64>>
 {
+    scalar(document, raw, "length", field, if positive { NumericRule::Positive } else { NumericRule::Any })
+}
+
+#[derive(Clone, Copy)]
+enum NumericRule
+{
+    Any,
+    Positive,
+    Nonnegative,
+}
+
+/// @brief 서류에 명시한 SI와 매개변수 결합을 유지한 채 차원 및 정의역을 검증한다.
+fn scalar(document: &Value, raw: &mut Value, dimension: &str, field: &str, rule: NumericRule) -> Result<Option<f64>>
+{
     let quantity = if raw.as_object().is_some_and(|object| object.len() == 1 && object.contains_key("parameter_id"))
     {
         let id = uuid(&raw["parameter_id"], &format!("{field}.parameter_id"))?;
@@ -269,45 +324,57 @@ fn length(document: &Value, raw: &mut Value, field: &str, positive: bool) -> Res
         *raw = checked_quantity(raw, field)?;
         raw
     };
-    if quantity["dimension"] != "length"
+    if quantity["dimension"] != dimension
     {
         return Err(Error::at_path("E_UNIT", "필드의 물리 차원과 수량이 일치하지 않습니다.", field));
     }
     let value = quantity["value_si"].as_f64();
-    if positive && value.is_some_and(|number| number <= 0.0)
+    if value.is_some_and(|number| match rule {
+        NumericRule::Any => false,
+        NumericRule::Positive => number <= 0.0,
+        NumericRule::Nonnegative => number < 0.0,
+    })
     {
         return Err(Error::at_path("E_SCHEMA", "수량이 허용된 양수 또는 비음수 범위를 벗어났습니다.", field));
     }
     Ok(value)
 }
 
-fn edit_net(document: &mut Value, payload: &Value, set: bool) -> Result<(Vec<Uuid>, Value)>
+fn edit_entity(document: &mut Value, payload: &Value, entity: Entity, set: bool) -> Result<(Vec<Uuid>, Value)>
 {
+    let kind = entity.name();
+    let collection = entity.collection();
+    require_fields(payload, &[if set { kind } else { "id" }], &[], "command.payload")?;
     let id = if set
     {
-        require_fields(payload, &["net"], &[], "command.payload")?;
-        require_fields(&payload["net"], &["id", "name"], &[], "nets")?;
-        uuid(&payload["net"]["id"], "command.payload.net.id")?
+        uuid(&payload[kind]["id"], &format!("command.payload.{kind}.id"))?
     }
     else
     {
-        require_fields(payload, &["id"], &[], "command.payload")?;
         uuid(&payload["id"], "command.payload.id")?
     };
     let key = id.to_string();
-    let current = rows(&document["nets"]).iter().find(|row| row["id"] == key).cloned();
-    if set
+    let current = rows(&document[collection]).iter().find(|row| row["id"] == key).cloned();
+    let replacement = if set
     {
-        let name = payload["net"]["name"].as_str().filter(|name| !name.trim().is_empty() && name.chars().count() <= 256 && !name.contains('\0'))
-            .ok_or_else(|| Error::Schema("설계 문자열이 유효하지 않습니다.").at_field("nets.name"))?;
+        let mut value = payload[kind].clone();
+        let name = value["name"].as_str().filter(|name| !name.trim().is_empty() && name.chars().count() <= 256 && !name.contains('\0'))
+            .ok_or_else(|| Error::at_path("E_SCHEMA", "설계 문자열이 유효하지 않습니다.", &format!("{collection}.name")))?;
         if current.is_none() && (occupied(document, &key) || document["parameters"].get(&key).is_some())
         {
-            return Err(Error::Conflict("설계 ID가 다른 객체 ID와 충돌합니다.").at_field("nets.id"));
+            return Err(Error::at_path("E_CONFLICT", "설계 ID가 다른 객체 ID와 충돌합니다.", &format!("{collection}.id")));
         }
-        if rows(&document["nets"]).iter().any(|row| row["id"] != key && row["name"] == name)
+        if rows(&document[collection]).iter().any(|row| row["id"] != key && row["name"] == name)
         {
-            return Err(Error::Conflict("동일 collection의 이름이 중복됩니다.").at_field("nets.name"));
+            return Err(Error::at_path("E_CONFLICT", "동일 collection의 이름이 중복됩니다.", &format!("{collection}.name")));
         }
+        match entity
+        {
+            Entity::Net => require_fields(&value, &["id", "name"], &[], collection)?,
+            Entity::Material => stack::material(document, &mut value, &format!("{collection}.{key}"))?,
+            Entity::Layer => stack::layer(document, &mut value, &format!("{collection}.{key}"))?,
+        }
+        Some(value)
     }
     else
     {
@@ -315,42 +382,83 @@ fn edit_net(document: &mut Value, payload: &Value, set: bool) -> Result<(Vec<Uui
         {
             return Err(Error::Schema("제거할 설계 객체가 없습니다.").at_field("command.payload.id"));
         }
-        for row in rows(&document["geometry"])
+        match entity
         {
-            if row["net_id"] == key
-            {
-                return Err(Error::at_path("E_SCHEMA", "참조한 설계 객체가 없거나 제거되었습니다.",
-                    &format!("geometry.{}.net_id", row["id"].as_str().unwrap_or_default())));
-            }
+            Entity::Net => net_references(document, &key)?,
+            Entity::Material => stack::material_references(document, &key)?,
+            Entity::Layer => stack::layer_references(document, &key)?,
         }
-        if rows(&document["pcb"]["holes"]).iter().any(|hole| hole["plating"]["net_id"] == key)
-        {
-            return Err(Error::Schema("도금 홀에서 참조하는 네트를 제거할 수 없습니다.").at_field("pcb.holes.plating.net_id"));
-        }
-    }
-    let nets = document["nets"].as_array_mut().ok_or(Error::Schema("네트 목록이 필요합니다."))?;
-    nets.retain(|row| row["id"] != key);
-    if set
+        None
+    };
+
+    if entity == Entity::Layer && has_active_pour(document)
+        && (current.as_ref().map(|row| (&row["role"], &row["order"])) != replacement.as_ref().map(|row| (&row["role"], &row["order"])))
     {
-        nets.push(payload["net"].clone());
-        nets.sort_by(|left,right| left["id"].as_str().cmp(&right["id"].as_str()));
-        let common = ["materials", "stackup", "nets", "ports"].iter().map(|name| rows(&document[*name]).len()).sum::<usize>();
-        if common > 256
+        return Err(Error::Unsupported("활성 구리면의 재채움을 검증한 뒤 적층 순서 변경을 적용할 수 있습니다.").at_field("stackup"));
+    }
+
+    let entries = document[collection].as_array_mut().ok_or(Error::Schema("설계 객체 목록이 필요합니다."))?;
+    entries.retain(|row| row["id"] != key);
+    if let Some(replacement) = replacement
+    {
+        entries.push(replacement);
+        if entity == Entity::Layer
         {
-            return Err(Error::Resource("형상 외 설계 객체 수 상한 256개를 초과했습니다.").at_field("nets"));
+            entries.sort_by_key(|row| row["order"].as_u64());
         }
-        if document.get("pcb").is_some() || document["board"].get("cutouts").is_some()
+        else
         {
-            let pcb = document["pcb"].as_object().into_iter().flat_map(|collections| collections.values()).map(|value| rows(value).len()).sum::<usize>();
-            if common + pcb + rows(&document["board"]["cutouts"]).len() + rows(&document["geometry"]).len() > 256
-            {
-                return Err(Error::Resource("PCB를 포함한 설계 객체 상한 256개를 초과했습니다.").at_field("pcb"));
-            }
+            entries.sort_by(|left,right| left["id"].as_str().cmp(&right["id"].as_str()));
+        }
+        check_count(document, collection)?;
+    }
+    if entity == Entity::Layer
+    {
+        stack::validate_layers(document)?;
+    }
+    let inverse = current.map_or_else(|| json!({"type": DesignKind::Remove(entity).command(), "payload": {"id": id}}),
+        |row| json!({"type": DesignKind::Set(entity).command(), "payload": {kind: row}}));
+    Ok((vec![id], inverse))
+}
+
+fn net_references(document: &Value, id: &str) -> Result<()>
+{
+    for row in rows(&document["geometry"])
+    {
+        if row["net_id"] == id
+        {
+            return Err(missing_reference("geometry", row, "net_id"));
         }
     }
-    let inverse = current.map_or_else(|| json!({"type": "net.remove", "payload": {"id": id}}),
-        |net| json!({"type": "net.set", "payload": {"net": net}}));
-    Ok((vec![id], inverse))
+    if rows(&document["pcb"]["holes"]).iter().any(|hole| hole["plating"]["net_id"] == id)
+    {
+        return Err(Error::Schema("도금 홀에서 참조하는 네트를 제거할 수 없습니다.").at_field("pcb.holes.plating.net_id"));
+    }
+    Ok(())
+}
+
+fn missing_reference(collection: &str, row: &Value, attribute: &str) -> Error
+{
+    Error::at_path("E_SCHEMA", "참조한 설계 객체가 없거나 제거되었습니다.",
+        &format!("{collection}.{}.{attribute}", row["id"].as_str().unwrap_or_default()))
+}
+
+fn check_count(document: &Value, collection: &str) -> Result<()>
+{
+    let common = ["materials", "stackup", "nets", "ports"].iter().map(|name| rows(&document[*name]).len()).sum::<usize>();
+    if common > 256
+    {
+        return Err(Error::at_path("E_RESOURCE", "형상 외 설계 객체 수 상한 256개를 초과했습니다.", collection));
+    }
+    if document.get("pcb").is_some() || document["board"].get("cutouts").is_some()
+    {
+        let pcb = document["pcb"].as_object().into_iter().flat_map(|collections| collections.values()).map(|value| rows(value).len()).sum::<usize>();
+        if common + pcb + rows(&document["board"]["cutouts"]).len() + rows(&document["geometry"]).len() > 256
+        {
+            return Err(Error::Resource("PCB를 포함한 설계 객체 상한 256개를 초과했습니다.").at_field("pcb"));
+        }
+    }
+    Ok(())
 }
 
 fn require_fields(value: &Value, required: &[&str], optional: &[&str], path: &str) -> Result<()>

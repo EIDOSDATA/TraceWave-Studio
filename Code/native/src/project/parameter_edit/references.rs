@@ -178,29 +178,9 @@ impl ReferenceCheck<'_>
             self.positive(&material["conductivity"], &format!("{base}.conductivity"), false)?;
             self.range(&material["validity_hz"], &format!("{base}.validity_hz"))?;
         }
-        let stack = rows(&self.after["stackup"]);
-        if !stack.iter().any(|row| self.relates(row))
+        if rows(&self.after["stackup"]).iter().any(|row| self.relates(row))
         {
-            return Ok(());
-        }
-        let mut previous: Option<f64> = None;
-        for row in stack
-        {
-            let base = format!("stackup.{}", row["id"].as_str().unwrap_or_default());
-            let thickness = self.positive(&row["thickness"], &format!("{base}.thickness"), true)?;
-            if let Some((lower, thickness)) = self.scalar(&row["z_min"]).zip(thickness)
-            {
-                let upper = lower + thickness;
-                if !upper.is_finite() || upper <= lower
-                {
-                    return Err(Error::at_path("E_SCHEMA", "층의 상부 위치를 float64로 표현할 수 없습니다.", &base));
-                }
-                if previous.is_some_and(|prior| lower < prior - 8.0 * ulp(prior).max(ulp(lower)))
-                {
-                    return Err(Error::at_path("E_GEOMETRY", "적층 순서가 z 위치와 다르거나 층 부피가 겹칩니다.", &base));
-                }
-                previous = Some(upper);
-            }
+            super::super::design_edit::validate_intervals(self.after)?;
         }
         Ok(())
     }
@@ -328,10 +308,4 @@ pub(in crate::project) fn has_active_pour(document: &Value) -> bool
 fn rows(value: &Value) -> &[Value]
 {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
-}
-
-fn ulp(value: f64) -> f64
-{
-    let value = value.abs();
-    if value == f64::MAX { value - value.next_down() } else { value.next_up() - value }
 }
