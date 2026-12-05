@@ -6,12 +6,13 @@ use gpui::{
 };
 use serde_json::Value;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use tracewave_core::{ComparisonPoint, PinnedResultQuery, Project};
 
 use super::{action, action_with_focus, array, status, table};
 use crate::note::Note;
-use crate::workspace::{Workspace, control, stroke};
+use crate::workspace::{Workspace, control, named_control, stroke};
 
 const PAGE_SIZE: usize = 64;
 const MODES: [(&str, &str); 4] = [
@@ -23,6 +24,7 @@ pub(super) struct NetworkView
 {
     page: Value,
     exact: Value,
+    fixed: BTreeMap<[usize; 2], BTreeMap<u64, Value>>,
     input: Entity<Note>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     channel: [usize; 2],
@@ -46,6 +48,7 @@ impl NetworkView
         Self {
             page: Value::Null,
             exact: Value::Null,
+            fixed: BTreeMap::new(),
             input,
             bounds: Rc::default(),
             channel: [0, 0],
@@ -63,6 +66,7 @@ impl NetworkView
         self.channel = [0, 0];
         self.page = Value::Null;
         self.exact = Value::Null;
+        self.fixed.clear();
         self.bounds.set(None);
         self.marker = 0;
         self.error = None;
@@ -122,6 +126,17 @@ impl NetworkView
         }
     }
 
+    /// @brief 열린 결과의 현재 채널에 원본 기록 표본을 고정한다.
+    fn fix_exact(&mut self)
+    {
+        let sample = &self.exact["point"];
+        if let Some(frequency) = sample["frequency_hz"].as_f64()
+        {
+            self.fixed.entry(self.channel).or_default()
+                .entry(frequency.to_bits()).or_insert_with(|| sample.clone());
+        }
+    }
+
     pub(super) fn render(&self, descriptor: &Value, cx: &mut Context<Workspace>) -> Div
     {
         let mut panel = div().w_full().flex().flex_col().gap_2();
@@ -167,6 +182,7 @@ impl NetworkView
         let chart_name = format!("{channel} {mode_name} · 표본 {}–{} / {total}", offset + 1, offset + samples.len());
         let bounds = self.bounds.clone();
         let marker = self.marker;
+        let fixed: Vec<_> = self.fixed.get(&self.channel).into_iter().flat_map(|points| points.keys().copied()).collect();
         let first = plot.points[0].0 / 1e9;
         let last = plot.points[plot.points.len() - 1].0 / 1e9;
         panel
@@ -181,7 +197,7 @@ impl NetworkView
                     }
                 }))
                 .child(canvas(move |box_bounds, _, _| bounds.set(Some(chart_frame(box_bounds))), move |bounds, _, window, _| {
-                    plot.paint(window, chart_frame(bounds), marker, mode == 2);
+                    plot.paint(window, chart_frame(bounds), marker, &fixed, mode == 2);
                 }).size_full()))
             .child(status("network-frequency-span", format!("{first:.9}–{last:.9} GHz · 표본 {}–{} / {total}",
                 offset + 1, offset + samples.len())))
@@ -229,9 +245,20 @@ impl NetworkView
     fn marker_panel(&self, sample: &Value, descriptor: &Value, mode: usize, cx: &mut Context<Workspace>) -> Div
     {
         let input = self.input.clone();
+        let input_focus = self.input.read(cx).focus.clone();
+        let remove_focus = input_focus.clone();
         let exact = &self.exact["point"];
-        let args = [("network-marker", "선택 표본", sample), ("network-exact-marker", "정확한 주파수", exact)];
-        let rows = args.into_iter().filter(|(_, _, sample)| sample.is_object()).map(|(id, title, sample)| {
+        let fixed = self.fixed.get(&self.channel);
+        let can_fix = exact["frequency_hz"].as_f64().is_some_and(|frequency|
+            fixed.is_none_or(|points| !points.contains_key(&frequency.to_bits())));
+        let mut markers = vec![("network-marker".to_owned(), "선택 표본", sample)];
+        if can_fix
+        {
+            markers.push(("network-exact-marker".to_owned(), "정확한 주파수", exact));
+        }
+        markers.extend(fixed.into_iter().flatten().map(|(bits, point)|
+            (format!("network-fixed-marker-{bits}"), "고정 마커", point)));
+        let rows = markers.into_iter().map(|(id, title, sample)| {
             let frequency = sample["frequency_hz"].as_f64().unwrap_or_default() / 1e9;
             let magnitude = metric_text(sample, mode, descriptor);
             let complex = complex_text(&sample["real"], &sample["imag"]);
@@ -244,18 +271,37 @@ impl NetworkView
             {
                 format!("입력 {}\n출력 {}", impedance(&sample["z0_ohm"][column]), impedance(&sample["z0_ohm"][row]))
             };
-            (id.to_owned(), vec![title.to_owned(), format!("{frequency:.9} GHz"), magnitude, complex,
+            (id, vec![title.to_owned(), format!("{frequency:.9} GHz"), magnitude, complex,
                 reference, sample_state(&sample["status"]).to_owned()])
         }).collect();
         div().flex().flex_col().gap_2()
             .child(table("network-marker-table", "고정 회로망 표본", &["마커", "주파수", "표시 값", "복소값", "기준 Z0", "상태"], rows))
-            .child(div().flex().items_center().gap_2()
+            .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(div().w(px(240.)).child(self.input.clone()))
                 .child(control("network-exact-find", "정확한 표본 찾기", 75).on_click(cx.listener(move |workspace, _, _, cx| {
-                    let frequency = input.read(cx).value().trim().to_owned();
-                    workspace.update_results(|view, project| view.network.find_exact(project, &view.detail, &frequency));
-                    cx.notify();
-                }))))
+                    if let Some(frequency) = input.read(cx).committed_value().map(|value| value.trim().to_owned())
+                    {
+                        workspace.update_results(|view, project| view.network.find_exact(project, &view.detail, &frequency));
+                        cx.notify();
+                    }
+                })))
+                .when(can_fix, |line| line.child(control("network-fixed-add", "고정 마커 추가", 76)
+                    .on_click(action_with_focus(cx, move |view, _| {
+                        view.network.fix_exact();
+                        Some(input_focus.clone())
+                    }))))
+                .children(fixed.into_iter().flatten().map(|(&bits, _)| {
+                    let focus = remove_focus.clone();
+                    let frequency = f64::from_bits(bits);
+                    named_control(format!("network-fixed-remove-{bits}"), format!("{frequency} Hz 고정 해제"), 77)
+                        .on_click(action_with_focus(cx, move |view, _| {
+                            if let Some(points) = view.network.fixed.get_mut(&view.network.channel)
+                            {
+                                points.remove(&bits);
+                            }
+                            Some(focus.clone())
+                        }))
+                })))
             .when(self.exact["found"] == false, |panel| panel.child(status("network-exact-missing", "입력한 주파수의 기록 표본이 없습니다.".to_owned())))
             .when_some(self.marker_error.as_ref(), |panel, error| panel.child(alert("network-marker-error", error)))
     }
@@ -363,13 +409,25 @@ impl Plot
         Self { points, horizontal, vertical }
     }
 
-    fn paint(&self, window: &mut Window, bounds: Bounds<Pixels>, marker: usize, phase: bool)
+    fn paint(&self, window: &mut Window, bounds: Bounds<Pixels>, marker: usize, fixed: &[u64], phase: bool)
     {
         Self::grid(window, bounds);
         self.trace(window, bounds, rgb(0x0866d8).into(), |a, b| !phase || (a - b).abs() <= 180., false);
+        for &(frequency, value) in &self.points
+        {
+            if fixed.binary_search(&frequency.to_bits()).is_ok()
+            {
+                self.paint_marker(window, bounds, frequency, value, rgb(0x7540ad).into());
+            }
+        }
         let (frequency, value) = self.points[marker];
+        self.paint_marker(window, bounds, frequency, value, rgb(0xb46417).into());
+    }
+
+    fn paint_marker(&self, window: &mut Window, bounds: Bounds<Pixels>, frequency: f64, value: Option<f64>, color: Hsla)
+    {
         let x = self.project(bounds, frequency, 0.).x;
-        stroke(window, [point(x, bounds.top()), point(x, bounds.bottom())].into_iter(), px(1.), rgb(0xb46417).into());
+        stroke(window, [point(x, bounds.top()), point(x, bounds.bottom())].into_iter(), px(1.), color);
         if let Some(value) = value
         {
             let center = self.project(bounds, frequency, value);

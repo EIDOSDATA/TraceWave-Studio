@@ -678,7 +678,17 @@ fn layer_control(id: SharedString, title: &str, visible: bool, tab_index: isize)
 
 pub(crate) fn control(id: &'static str, title: &'static str, tab_index: isize) -> gpui::Stateful<gpui::Div>
 {
-    div().id(id).accessibility_id(id).role(Role::Button).aria_label(title)
+    named_control(id, title, tab_index)
+}
+
+/// @brief 자료에 따라 이름과 식별자가 달라지는 버튼을 같은 형식으로 만든다.
+pub(crate) fn named_control(
+    id: impl Into<gpui::SharedString>, title: impl Into<gpui::SharedString>, tab_index: isize,
+) -> gpui::Stateful<gpui::Div>
+{
+    let id = id.into();
+    let title = title.into();
+    div().id(id.clone()).accessibility_id(id).role(Role::Button).aria_label(title.clone())
         .tab_index(tab_index).px_2().py_1().rounded(px(4.))
         .border_1().border_color(rgb(0x8298aa))
         .focus(|style| style.border_color(rgb(0x125ca5)))
