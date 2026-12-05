@@ -170,38 +170,53 @@ impl Recording<'_>
     /// @brief 봉인된 각도와 위상 중심 및 여섯 면 파일에서 원거리장 변환 입력을 만든다.
     pub(super) fn transform_xml(&self) -> String
     {
-        let angles = |values: &[usize]| comma(&values.iter().map(|angle| (*angle as f64).to_radians()).collect::<Vec<_>>());
-        let mut xml = format!("<nf2ff Outfile=\"{FAR_FIELD_FILE}\" freq=\"{}\" Radius=\"1\" Center=\"{}\" LegacyHDF5=\"0\">\n",
-            comma(self.frequency_hz), comma(&self.center_m()));
-        let _ = writeln!(xml, "<theta>{}</theta>\n<phi>{}</phi>", angles(&self.theta_deg), angles(&self.phi_deg));
-        for axis in 0..6
-        {
-            let _ = writeln!(xml, "<Planes E_Field=\"{}\" H_Field=\"{}\"/>", SURFACE_FILES[axis], SURFACE_FILES[axis + 6]);
-        }
-        xml.push_str("</nf2ff>\n");
-        xml
+        transform_xml(NAME, self.frequency_hz, &self.theta_deg, &self.phi_deg, self.center_m())
     }
 
+    /// @brief 확인한 폐곡면의 여섯 면에 전계와 자계 기록을 추가한다.
     pub(super) fn write_xml(&self, xml: &mut String)
     {
-        let boxes: [_; 6] = std::array::from_fn(|face| {
-            let axis = face / 2;
-            let mut start = self.start_mm;
-            let mut stop = self.stop_mm;
-            if face % 2 == 0
-            {
-                stop[axis] = start[axis];
-            }
-            else
-            {
-                start[axis] = stop[axis];
-            }
-            [start,stop]
-        });
-        for (name, dump_type) in [("pcb_nf2ff_E",10),("pcb_nf2ff_H",11)]
+        write_surface_xml(xml, NAME, self.frequency_hz, self.start_mm, self.stop_mm);
+    }
+}
+
+/// @brief 지정한 폐곡면과 각도 표본의 공식 nf2ff 실행 입력을 만든다.
+pub(super) fn transform_xml(name: &str, frequency_hz: &[f64], theta_deg: &[usize], phi_deg: &[usize],
+    center_m: [f64; 3]) -> String
+{
+    let angles = |values: &[usize]| comma(&values.iter().map(|angle| (*angle as f64).to_radians()).collect::<Vec<_>>());
+    let mut xml = format!("<nf2ff Outfile=\"{name}.h5\" freq=\"{}\" Radius=\"1\" Center=\"{}\" LegacyHDF5=\"0\">\n",
+        comma(frequency_hz), comma(&center_m));
+    let _ = writeln!(xml, "<theta>{}</theta>\n<phi>{}</phi>", angles(theta_deg), angles(phi_deg));
+    for face in 0..6
+    {
+        let _ = writeln!(xml, "<Planes E_Field=\"{name}_E_{face}.h5\" H_Field=\"{name}_H_{face}.h5\"/>");
+    }
+    xml.push_str("</nf2ff>\n");
+    xml
+}
+
+/// @brief 직육면체 여섯 면에 주파수 영역 전계와 자계를 보간해 기록한다.
+pub(super) fn write_surface_xml(xml: &mut String, name: &str, frequency_hz: &[f64], start_mm: [f64; 3],
+    stop_mm: [f64; 3])
+{
+    let boxes: [_; 6] = std::array::from_fn(|face|
+    {
+        let axis = face / 2;
+        let (mut start, mut stop) = (start_mm, stop_mm);
+        if face % 2 == 0
         {
-            write_dump(xml, name, dump_type, 1, self.frequency_hz, boxes);
+            stop[axis] = start[axis];
         }
+        else
+        {
+            start[axis] = stop[axis];
+        }
+        [start, stop]
+    });
+    for (field, dump_type) in [("E", 10), ("H", 11)]
+    {
+        write_dump(xml, &format!("{name}_{field}"), dump_type, 1, frequency_hz, boxes);
     }
 }
 

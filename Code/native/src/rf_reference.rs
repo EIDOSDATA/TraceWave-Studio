@@ -23,6 +23,7 @@ pub fn evaluate_rf_reference(kind: &str, input: &Value) -> Result<Value>
         "dipole-assessment" =>
             assess_dipole(&input["theta_deg"], &input["normalized_power"], &input["metrics"]),
         "symmetric-sheet" => sheet_reference(input),
+        "pec-dipole-preparation" => crate::solver::prepare_reference_dipole(input),
         _ => Err(Error::Unsupported("독립 RF 기준식 종류가 유효하지 않습니다.")),
     }
 }

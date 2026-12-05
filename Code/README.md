@@ -51,6 +51,8 @@ $env:TRACEWAVE_CATALOG = (Resolve-Path -LiteralPath $catalogPath).Path
 
 `halfwave-pattern`에는 각도 배열 `theta_deg`를 넣는다. `dipole-assessment`에는 `theta_deg`, 각도별 `normalized_power` 행렬과 `directivity_linear`·`radiation_efficiency`를 담은 `metrics`를 넣는다. `symmetric-sheet`에는 `frequency_hz`, `conductivity_s_per_m`, `thickness_m`, `permeability_h_per_m`를 양수로 명시한다. 계산값과 적용 가정은 JSON으로 출력한다. [RF 기준과 RC10 수치 대조](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#독립-rf-기준식의-rust-이식)
 
+고정 PEC 다이폴의 준비 입력을 확인할 때는 `pec-dipole-preparation`을 사용한다. 입력에 정규 `project_id`, `case` 값 `pec-dipole-nf2ff`, `grid_mm` 값 3, 2.5 또는 2를 넣는다. 격자와 정규화 규약, openEMS와 nf2ff의 XML을 JSON으로 반환한다. [세 격자의 준비 대조](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#고정-pec-다이폴의-네이티브-준비)
+
 ## 문헌 카드 원문 검증
 
 저장소 루트에서 아래 명령으로 내장 카드의 G031 중첩 ZIP과 Gerber 원문 행, G001·G008·G009의 PDF 식별자를 확인한다.
