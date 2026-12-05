@@ -189,6 +189,14 @@ impl Project
                 }
             }
         }
+        else if study.specification["field_adaptive"].is_object()
+        {
+            if let Err(error) = self.advance_field_study(&study,entry,executable)
+            {
+                entry.state = StudyStatus::Blocked;
+                entry.message = Some(error.to_string());
+            }
+        }
         else
         {
             match self.seal_study_assessment(&study)

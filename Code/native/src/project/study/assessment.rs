@@ -34,6 +34,10 @@ impl Project
         {
             return Err(Error::Schema("선택한 인접 격자 쌍이 없습니다."));
         }
+        if study.specification["field_adaptive"].is_object()
+        {
+            return self.adaptive_sample_comparison(study,right);
+        }
         let pair = &study.cases[right-1..=right];
         if pair.iter().any(|case| case.result_id.is_none())
         {
@@ -90,7 +94,8 @@ impl Project
         let bytes = self.read_artifact_reference(reference,60 * 1024)?;
         let parsed: Value = serde_json::from_slice(&bytes)?;
         let result_ids: Vec<_> = study.cases.iter().map(|case| case.result_id).collect();
-        if canonical_bytes(&parsed)? != bytes || parsed["schema"] != ASSESSMENT || parsed["study_id"] != json!(study.id)
+        let profile = if study.specification["field_adaptive"].is_object() {super::adaptive::ASSESSMENT} else {ASSESSMENT};
+        if canonical_bytes(&parsed)? != bytes || parsed["schema"] != profile || parsed["study_id"] != json!(study.id)
             || parsed["snapshot"] != study.snapshot || parsed["definition"] != study.definition
             || parsed["case_result_ids"] != json!(result_ids)
         {
@@ -145,7 +150,7 @@ impl Project
         Ok(assessment)
     }
 
-    fn study_samples(&self, study: &Study, case: &StudyCase) -> Result<StudySamples>
+    pub(super) fn study_samples(&self, study: &Study, case: &StudyCase) -> Result<StudySamples>
     {
         let plan = self.verify_study_case(study,case)?;
         let id = case.result_id.ok_or(Error::Conflict("완료한 격자 사례가 필요합니다."))?;

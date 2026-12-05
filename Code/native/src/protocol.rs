@@ -81,7 +81,7 @@ const SWEEP_SELECTION_WORKSPACE: &[&str] = &["sweep.selection.apply", "sweep.sel
 const MEASUREMENT_READS: &[&str] = &["measurement.context", "measurement.history", "measurement.get", "measurement.attachment.read",
     "measurement.quantity", "measurement.receipt", "measurement.preview", "measurement.compare", "measurement.conditions"];
 const MEASUREMENT_MUTATIONS: &[&str] = &["measurement.attachment.add", "measurement.apply", "measurement.align"];
-const STUDY_MUTATIONS: &[&str] = &["study.create", "study.start", "study.resume", "study.cancel"];
+const STUDY_MUTATIONS: &[&str] = &["study.create", "study.create_field", "study.start", "study.resume", "study.cancel"];
 
 /// @brief 표준 입출력 연결의 공개 메시지 종류다.
 #[derive(Clone, Copy, PartialEq)]
@@ -1387,6 +1387,14 @@ impl Session
         if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project().id()
         {
             return Err(Error::Schema("연구 요청에는 소유 프로젝트 ID가 필요합니다."));
+        }
+        if method == "study.create_field"
+        {
+            let (key,epoch) = mutation_identity(params)?;
+            let request = crate::project::StudyCreate {epoch,key,expected:identity(&data["expected_revision"])?,
+                digest:canonical_hash(&json!({"method":method,"context":context,"input":data}))?,specification:data};
+            let executable = self.openems.clone();
+            return self.project_mut().create_field_study(request,executable.as_deref(),now);
         }
         if method == "study.create"
         {

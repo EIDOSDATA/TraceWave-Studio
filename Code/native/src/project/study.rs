@@ -4,6 +4,7 @@ mod specification;
 mod execution;
 mod assessment;
 mod radiation;
+mod adaptive;
 
 use super::*;
 use crate::solver::{make_native_plan, solver_digest, verify_transform};
@@ -66,6 +67,12 @@ struct StudyCase
     result_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attempts: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refinement: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sample_evidence: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    field_decision: Option<Value>,
 }
 
 impl Project
@@ -134,7 +141,7 @@ impl Project
             let artifact = self.seal_solver_file(&folder,&format!("plan-{index}.json"),&canonical_bytes(plan)?)?;
             let analysis_plan = json!({"plan_id":plan["plan_id"],"content_hash":canonical_hash(plan)?,"artifact":artifact});
             cases.push(StudyCase {grid_mm:grid,analysis_plan,estimated_memory_bytes:estimated_memory(plan)?,
-                prepared_plan:None,result_id:None,attempts:Vec::new()});
+                prepared_plan:None,result_id:None,attempts:Vec::new(),refinement:None,sample_evidence:None,field_decision:None});
         }
         let definition = json!({"schema":DEFINITION,"study_id":id,"snapshot":snapshot,"specification":request.specification,
             "preflight_guards":guards,"plans":cases.iter().map(|case| &case.analysis_plan).collect::<Vec<_>>(),"runtime_identity":runtime});
@@ -187,6 +194,14 @@ impl Project
                 let lines: [usize; 3] = serde_json::from_value(plan["resource_estimate"]["grid_line_counts"].clone())?;
                 row["native_grid_points"] = json!(lines.into_iter().product::<usize>());
             }
+            for (key,value) in [("refinement",&case.refinement),("sample_evidence",&case.sample_evidence),
+                ("field_decision",&case.field_decision)]
+            {
+                if let Some(value) = value
+                {
+                    row[key] = value.clone();
+                }
+            }
             rows.push(row);
         }
         let current = study.current_job.and_then(|key| self.state.jobs.get(&key))
@@ -224,10 +239,18 @@ impl Project
     {
         let raw = self.read_artifact_reference(&study.definition,256 * 1024)?;
         let definition: Value = serde_json::from_slice(&raw)?;
-        if canonical_bytes(&definition)? != raw || definition["schema"] != DEFINITION || definition["study_id"] != json!(study.id)
+        let cases_match = if study.specification["field_adaptive"].is_object()
+        {
+            definition["schema"] == adaptive::DEFINITION && study.cases.first().is_some_and(|first| definition["initial_plan"] == first.analysis_plan)
+        }
+        else
+        {
+            definition["schema"] == DEFINITION
+                && definition["plans"] == json!(study.cases.iter().map(|case| &case.analysis_plan).collect::<Vec<_>>())
+        };
+        if canonical_bytes(&definition)? != raw || !cases_match || definition["study_id"] != json!(study.id)
             || definition["snapshot"] != study.snapshot || definition["specification"] != study.specification
             || definition["runtime_identity"] != study.runtime_identity
-            || definition["plans"] != json!(study.cases.iter().map(|case| &case.analysis_plan).collect::<Vec<_>>())
         {
             return Err(Error::Integrity("연구의 불변 정의 또는 사례 참조가 등록 내용과 다릅니다."));
         }
@@ -242,6 +265,10 @@ impl Project
             || plan["case"]["settings"]["auto_mesh"]["grid_mm"] != case.grid_mm || estimated_memory(&plan)? != case.estimated_memory_bytes
         {
             return Err(Error::Integrity("연구의 봉인한 사례 계획과 기준 개정 또는 격자가 다릅니다."));
+        }
+        if let Some(lineage) = &case.refinement
+        {
+            self.verify_field_lineage(lineage,&plan)?;
         }
         if let Some(reference) = &case.prepared_plan
         {
