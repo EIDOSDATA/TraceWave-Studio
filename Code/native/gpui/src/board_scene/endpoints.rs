@@ -44,7 +44,7 @@ impl Endpoint
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Curve
+pub(crate) enum Curve
 {
     Line([Coordinate; 2]),
     Arc { center: Coordinate, radius: f64, start: f64, sweep: f64 },
@@ -73,7 +73,26 @@ impl Curve
         [center[0] + radius * cos, center[1] + radius * sin]
     }
 
-    fn endpoints(self) -> [Coordinate; 2]
+    /// @brief 중심·시작점·끝 방향으로 먼저 정한 반지름의 원호를 구성한다.
+    pub(crate) fn from_arc_points(center: Coordinate, start: Coordinate, end: Coordinate, clockwise: bool) -> Option<Self>
+    {
+        let radius = distance(center, start);
+        let heading = |point: Coordinate| (point[1] - center[1]).atan2(point[0] - center[0]).to_degrees();
+        if radius <= 1e-9 || distance(center, end) <= 1e-9
+        {
+            return None;
+        }
+        let start = heading(start);
+        let turn = (heading(end) - start).rem_euclid(360.0);
+        if turn <= 1e-10 || turn >= 360.0 - 1e-10
+        {
+            return None;
+        }
+        let sweep = if clockwise { turn - 360.0 } else { turn };
+        Some(Self::Arc { center, radius, start, sweep })
+    }
+
+    pub(crate) fn endpoints(self) -> [Coordinate; 2]
     {
         match self
         {
@@ -83,7 +102,7 @@ impl Curve
         }
     }
 
-    pub(super) fn vertices(self) -> Vec<Coordinate>
+    pub(crate) fn vertices(self) -> Vec<Coordinate>
     {
         match self
         {
@@ -159,26 +178,25 @@ impl Path
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Snap
 {
     Endpoint,
     Grid,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct EndpointPreview
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PickedPoint
 {
-    pub(crate) target: Coordinate,
-    curve: Curve,
+    pub(crate) position: Coordinate,
     snap: Option<Snap>,
 }
 
-impl EndpointPreview
+impl PickedPoint
 {
     pub(crate) fn description(self) -> String
     {
-        let [x, y] = self.target;
+        let [x, y] = self.position;
         let anchor = match self.snap
         {
             Some(Snap::Endpoint) => "같은 층 끝점 스냅",
@@ -186,6 +204,40 @@ impl EndpointPreview
             None => "자유 위치",
         };
         format!("{anchor} · X {x:.6} mm · Y {y:.6} mm")
+    }
+
+    pub(crate) fn paint(self, window: &mut Window, projection: &Projection)
+    {
+        let center = projection.apply(self.position);
+        let offset = |x, y| center + point(px(x), px(y));
+        let color = rgb(0x057e71).into();
+        match self.snap
+        {
+            Some(Snap::Endpoint) => stroke(window, [offset(-8., 0.), offset(0., -8.), offset(8., 0.),
+                offset(0., 8.), offset(-8., 0.)].into_iter(), px(2.), color),
+            Some(Snap::Grid) =>
+            {
+                stroke(window, [offset(-8., 0.), offset(8., 0.)].into_iter(), px(2.), color);
+                stroke(window, [offset(0., -8.), offset(0., 8.)].into_iter(), px(2.), color);
+            }
+            None => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct EndpointPreview
+{
+    pub(crate) target: Coordinate,
+    curve: Curve,
+    cursor: PickedPoint,
+}
+
+impl EndpointPreview
+{
+    pub(crate) fn description(self) -> String
+    {
+        self.cursor.description()
     }
 }
 
@@ -212,34 +264,39 @@ impl Drawing
         {
             return None;
         }
+        let mut cursor = self.pick_point(projection, position, snapping, path.layer, Some(id),
+            |point| path.curve.contains_candidate(point));
+        let curve = path.curve.moved(end, cursor.position)?;
+        let target = curve.endpoints()[end.index()];
+        cursor.position = target;
+        (distance(path.curve.endpoints()[end.index()], target) > 1e-9).then_some(EndpointPreview { target, curve, cursor })
+    }
+
+    /// @brief 그리기와 끝점 편집에서 같은 화면 좌표와 스냅 우선순위를 사용한다.
+    pub(crate) fn pick_point(
+        &self, projection: &Projection, position: Point<Pixels>, snapping: bool, layer: Option<Uuid>,
+        excluded: Option<Uuid>, permitted: impl Fn(Coordinate) -> bool,
+    ) -> PickedPoint
+    {
         let pointer = projection.model(position);
-        let grid = projection.grid_step();
-        let nearest = |candidate| {
-            path.curve.contains_candidate(candidate) &&
-                pointer_distance(projection.apply(candidate), position) <= HIT_DIP
-        };
-        let mut target = pointer;
-        let mut snap = None;
         if snapping
         {
-            let other = path.layer.and_then(|layer| self.paths.iter().filter(|(other, path)|
-                **other != id && path.layer == Some(layer)).flat_map(|(_, path)| path.curve.endpoints())
-                .filter(|candidate| nearest(*candidate)).min_by(|a, b| distance(*a, pointer).total_cmp(&distance(*b, pointer))));
-            let rounded = pointer.map(|coordinate| (coordinate / grid).round() * grid);
-            if let Some(candidate) = other
+            let nearby = |candidate| permitted(candidate) && pointer_distance(projection.apply(candidate), position) <= HIT_DIP;
+            let other = layer.and_then(|layer| self.paths.iter().filter(|(id, path)|
+                Some(**id) != excluded && path.layer == Some(layer)).flat_map(|(_, path)| path.curve.endpoints())
+                .filter(|candidate| nearby(*candidate)).min_by(|a, b| distance(*a, pointer).total_cmp(&distance(*b, pointer))));
+            if let Some(position) = other
             {
-                target = candidate;
-                snap = Some(Snap::Endpoint);
+                return PickedPoint { position, snap: Some(Snap::Endpoint) };
             }
-            else if nearest(rounded)
+            let grid = projection.grid_step();
+            let rounded = pointer.map(|coordinate| (coordinate / grid).round() * grid);
+            if nearby(rounded)
             {
-                target = rounded;
-                snap = Some(Snap::Grid);
+                return PickedPoint { position: rounded, snap: Some(Snap::Grid) };
             }
         }
-        let curve = path.curve.moved(end, target)?;
-        let target = curve.endpoints()[end.index()];
-        (distance(path.curve.endpoints()[end.index()], target) > 1e-9).then_some(EndpointPreview { target, curve, snap })
+        PickedPoint { position: pointer, snap: None }
     }
 
     /// @brief 선택 도체의 실제 끝점과 미확정 위치를 화면의 서로 다른 표식으로 그린다.
@@ -271,20 +328,7 @@ impl Drawing
         }
         if let Some(preview) = preview
         {
-            let center = projection.apply(preview.target);
-            let offset = |x, y| center + point(px(x), px(y));
-            let color = rgb(0x057e71).into();
-            match preview.snap
-            {
-                Some(Snap::Endpoint) => stroke(window, [offset(-8., 0.), offset(0., -8.), offset(8., 0.),
-                    offset(0., 8.), offset(-8., 0.)].into_iter(), px(2.), color),
-                Some(Snap::Grid) =>
-                {
-                    stroke(window, [offset(-8., 0.), offset(8., 0.)].into_iter(), px(2.), color);
-                    stroke(window, [offset(0., -8.), offset(0., 8.)].into_iter(), px(2.), color);
-                }
-                None => {}
-            }
+            preview.cursor.paint(window, projection);
         }
     }
 }

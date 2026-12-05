@@ -10,10 +10,10 @@ use crate::workspace::label;
 use crate::workspace::stroke;
 
 mod endpoints;
-pub(crate) use endpoints::{Endpoint, EndpointPreview};
-use endpoints::{Curve, Path};
+pub(crate) use endpoints::{Curve, Endpoint, EndpointPreview, PickedPoint};
+use endpoints::Path;
 
-type Coordinate = [f64;2];
+pub(crate) type Coordinate = [f64;2];
 
 struct Outline
 {

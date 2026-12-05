@@ -65,7 +65,7 @@ impl Workspace
     pub(super) fn begin_board_drag(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
         self.cancel_board_drag(cx);
-        if self.geometry_properties.is_some()
+        if self.geometry_draft.is_some() || self.geometry_properties.is_some()
         {
             return;
         }
@@ -96,6 +96,11 @@ impl Workspace
 
     pub(super) fn move_board_drag(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>)
     {
+        if self.geometry_draft.is_some()
+        {
+            self.draw_hover(event.position, cx);
+            return;
+        }
         if !event.dragging()
         {
             self.cancel_board_drag(cx);

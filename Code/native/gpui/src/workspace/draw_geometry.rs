@@ -1,0 +1,398 @@
+//! @brief 선과 원호의 입력 초안을 편집하고 확인한 형상만 한 개정에 저장한다.
+
+use gpui::{Context, Div, Entity, FocusHandle, Pixels, Point, Window, div, point, prelude::*, px, rgb};
+use serde_json::{Value, json};
+use tracewave_core::{Error, Result};
+use uuid::Uuid;
+
+use crate::board_scene::{Coordinate, Curve, Drawing, LayerVisibility, PickedPoint, Projection};
+use crate::note::Note;
+use super::{Workspace, control, label, named_control, section_title, stroke};
+
+#[derive(Clone, Copy)]
+pub(super) enum Tool
+{
+    Line,
+    Arc,
+}
+
+impl Tool
+{
+    fn title(self) -> &'static str
+    {
+        match self
+        {
+            Self::Line => "선 만들기",
+            Self::Arc => "원호 만들기",
+        }
+    }
+
+    fn steps(self) -> &'static [&'static str]
+    {
+        match self
+        {
+            Self::Line => &["시작점", "끝점"],
+            Self::Arc => &["중심", "시작점", "끝 방향"],
+        }
+    }
+}
+
+pub(super) struct Draft
+{
+    tool: Tool,
+    revision: Uuid,
+    command: Uuid,
+    id: Uuid,
+    layer: Option<Uuid>,
+    width: Entity<Note>,
+    x: Entity<Note>,
+    y: Entity<Note>,
+    save_focus: FocusHandle,
+    points: Vec<Coordinate>,
+    cursor: Option<PickedPoint>,
+    clockwise: bool,
+    applied: bool,
+}
+
+impl Draft
+{
+    fn new(tool: Tool, revision: Uuid, cx: &mut Context<Workspace>) -> Self
+    {
+        let width = cx.new(|cx| Note::new("draw-width", "선폭 (mm)", cx).with_tab_index(51));
+        let x = cx.new(|cx| Note::new("draw-x", "다음 점 X (mm)", cx).with_tab_index(53));
+        let y = cx.new(|cx| Note::new("draw-y", "다음 점 Y (mm)", cx).with_tab_index(54));
+        let save_focus = cx.focus_handle().tab_index(57).tab_stop(true);
+        Self { tool, revision, command: Uuid::new_v4(), id: Uuid::new_v4(),
+            layer: None, width, x, y, save_focus, points: Vec::new(), cursor: None, clockwise: false, applied: false }
+    }
+
+    fn curve(&self, points: &[Coordinate]) -> Option<Curve>
+    {
+        match (self.tool, points)
+        {
+            (Tool::Line, &[a, b]) if gap(a, b) > 1e-9 => Some(Curve::Line([a, b])),
+            (Tool::Arc, &[center, start, end]) => Curve::from_arc_points(center, start, end, self.clockwise),
+            _ => None,
+        }
+    }
+
+    fn next(&self) -> Option<&'static str>
+    {
+        self.tool.steps().get(self.points.len()).copied()
+    }
+
+    fn push(&mut self, point: Coordinate, cx: &mut Context<Workspace>) -> Result<()>
+    {
+        if self.next().is_none()
+        {
+            return Err(Error::Conflict("마지막 점을 지운 뒤 새 위치를 입력하십시오."));
+        }
+        if point.iter().any(|value| !value.is_finite() || value.abs() > 1e9)
+        {
+            return Err(Error::Geometry("2D 표시 범위의 유한한 좌표를 입력하십시오."));
+        }
+        let mut staged = self.points.clone();
+        staged.push(point);
+        if staged.len() == self.tool.steps().len() && self.curve(&staged).is_none()
+            || matches!((self.tool, staged.as_slice()), (Tool::Arc, &[a, b]) if gap(a, b) <= 1e-9)
+        {
+            return Err(Error::Geometry("서로 다른 위치의 점이나 끝 방향을 지정하십시오."));
+        }
+        self.points = staged;
+        self.cursor = None;
+        self.x.update(cx, |note, cx| note.replace_value("", cx));
+        self.y.update(cx, |note, cx| note.replace_value("", cx));
+        Ok(())
+    }
+
+    pub(super) fn pick(
+        &self, drawing: &Drawing, projection: &Projection, pointer: Point<Pixels>, snapping: bool,
+    ) -> Option<PickedPoint>
+    {
+        self.next()?;
+        let layer = self.layer?;
+        let permitted = |point| match (self.tool, self.points.as_slice())
+        {
+            (Tool::Arc, &[center, start]) =>
+            {
+                let radius = gap(center, start);
+                (gap(center, point) - radius).abs() <= radius * 1e-10
+            }
+            _ => true,
+        };
+        Some(drawing.pick_point(projection, pointer, snapping, Some(layer), None, permitted))
+    }
+
+    fn quantity(note: &Entity<Note>, cx: &Context<Workspace>) -> Result<f64>
+    {
+        note.read(cx).committed_value().and_then(|value| value.trim().parse::<f64>().ok())
+            .filter(|value| value.is_finite()).ok_or(Error::Unit("mm 단위의 입력을 유한한 숫자로 확정하십시오."))
+    }
+
+    fn command(&self, layer: Uuid, cx: &Context<Workspace>) -> Result<(&'static str, Value)>
+    {
+        let width = Self::quantity(&self.width, cx)?;
+        if width <= 0.0
+        {
+            return Err(Error::Unit("선폭은 0보다 커야 합니다."));
+        }
+        let curve = self.curve(&self.points).ok_or(Error::Geometry("모든 점과 유효한 끝 방향을 지정하십시오."))?;
+        match curve
+        {
+            Curve::Line([start, end]) =>
+                Ok(("create_line", json!({"id":self.id,"layer_id":layer,"width_mm":width,"start":start,"end":end}))),
+            Curve::Arc { center, radius, start, sweep } =>
+                Ok(("create_arc", json!({"id":self.id,"layer_id":layer,"width_mm":width,"center":center,
+                    "radius_mm":radius,"start_angle_deg":start,"sweep_angle_deg":sweep}))),
+        }
+    }
+
+    pub(super) fn picture(&self) -> DraftPicture
+    {
+        let mut points = self.points.clone();
+        if let Some(cursor) = self.cursor.filter(|_| self.next().is_some())
+        {
+            points.push(cursor.position);
+        }
+        let route = self.curve(&points).map(Curve::vertices)
+            .or_else(|| (matches!(self.tool, Tool::Arc) && points.len() == 2).then_some(points));
+        DraftPicture { points: self.points.clone(), route, cursor: self.cursor }
+    }
+
+    pub(super) fn render(&self, drawing: &Drawing, visibility: &LayerVisibility, cx: &mut Context<Workspace>) -> Div
+    {
+        let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2().border_1().border_color(rgb(0xd0d8e3)).p_3()
+            .child(section_title(self.tool.title()));
+        if !self.applied
+        {
+            let visible_layers = drawing.layers.iter().filter(|layer| !visibility.hidden_layers.contains(&layer.id));
+            let layers = visible_layers.enumerate().map(|(index, layer)| {
+                let id = layer.id;
+                named_control(format!("draw-layer-{id}"), layer.name.clone(), index as isize)
+                    .aria_selected(self.layer == Some(id))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if let Some(draft) = view.geometry_draft.as_mut()
+                        {
+                            draft.layer = Some(id);
+                            draft.cursor = None;
+                            draft.width.read(cx).focus.clone().focus(window, cx);
+                            cx.notify();
+                        }
+                    }))
+            });
+            panel = panel
+                .child(label("draw-active-layer", self.layer.and_then(|id| drawing.layers.iter().find(|layer| layer.id == id))
+                    .filter(|layer| !visibility.hidden_layers.contains(&layer.id))
+                    .map_or_else(|| "보이는 도체층을 선택하십시오.".to_owned(), |layer| format!("활성 층 {}", layer.name))))
+                .child(div().id("draw-layer-options").tab_group().tab_index(50).flex().flex_wrap().gap_2().children(layers))
+                .child(self.width.clone())
+                .when(matches!(self.tool, Tool::Arc), |panel| {
+                    let text = if self.clockwise { "시계 방향" } else { "반시계 방향" };
+                    panel.child(control("draw-arc-direction", text, 52).on_click(cx.listener(|view, _, _, cx| {
+                        if let Some(draft) = view.geometry_draft.as_mut()
+                        {
+                            draft.clockwise = !draft.clockwise;
+                            cx.notify();
+                        }
+                    })))
+                })
+                .children(self.points.iter().zip(self.tool.steps()).enumerate().map(|(index, ([x, y], step))|
+                    label(format!("draw-point-{index}"), format!("{step} · X {x:.6} mm · Y {y:.6} mm"))))
+                .when_some(self.next(), |panel, step| panel
+                    .child(label("draw-next-point", format!("{step} 지정")))
+                    .child(div().flex().flex_wrap().gap_2()
+                        .child(div().w(px(150.)).child(self.x.clone()))
+                        .child(div().w(px(150.)).child(self.y.clone())))
+                    .child(control("draw-add-coordinate", "좌표로 점 지정", 55).on_click(cx.listener(
+                        |view, _, window, cx| view.add_geometry_coordinates(window, cx)))))
+                .when(!self.points.is_empty(), |panel| panel.child(control("draw-remove-point", "마지막 점 지우기", 56)
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        if let Some(draft) = view.geometry_draft.as_mut()
+                        {
+                            draft.points.pop();
+                            draft.cursor = None;
+                            draft.x.read(cx).focus.clone().focus(window, cx);
+                            cx.notify();
+                        }
+                    }))));
+        }
+        let save = if self.applied { "미저장 도형 저장" } else { "도형 추가 후 저장" };
+        panel.child(div().flex().flex_wrap().gap_2()
+            .child(control("draw-save", save, 57).track_focus(&self.save_focus)
+                .on_click(cx.listener(|view, _, window, cx| view.save_geometry_draft(window, cx))))
+            .when(!self.applied, |row| row.child(control("draw-cancel", "취소", 58)
+                .on_click(cx.listener(|view, _, window, cx| view.cancel_geometry_draft(window, cx))))))
+    }
+}
+
+pub(super) struct DraftPicture
+{
+    points: Vec<Coordinate>,
+    route: Option<Vec<Coordinate>>,
+    cursor: Option<PickedPoint>,
+}
+
+impl DraftPicture
+{
+    pub(super) fn paint(&self, window: &mut Window, projection: &Projection)
+    {
+        let color = rgb(0x087f72).into();
+        if let Some(route) = &self.route
+        {
+            stroke(window, route.iter().map(|vertex| projection.apply(*vertex)), px(2.), color);
+        }
+        for &vertex in &self.points
+        {
+            let center = projection.apply(vertex);
+            let offset = |x, y| center + point(px(x), px(y));
+            stroke(window, [offset(-4., 0.), offset(4., 0.)].into_iter(), px(2.), color);
+            stroke(window, [offset(0., -4.), offset(0., 4.)].into_iter(), px(2.), color);
+        }
+        if let Some(cursor) = self.cursor
+        {
+            cursor.paint(window, projection);
+        }
+    }
+}
+
+impl Workspace
+{
+    pub(super) fn begin_geometry_draft(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.cancel_board_drag(cx);
+        let draft = Draft::new(tool, self.project.head(), cx);
+        draft.width.read(cx).focus.clone().focus(window, cx);
+        self.geometry_draft = Some(draft);
+        self.error = None;
+        cx.notify();
+    }
+
+    pub(super) fn cancel_geometry_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.geometry_draft.as_ref().is_some_and(|draft| !draft.applied)
+        {
+            self.close_geometry_draft(window, cx);
+        }
+    }
+
+    fn close_geometry_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(draft) = self.geometry_draft.take()
+        {
+            self.focus_for_drawing_tool(draft.tool).focus(window, cx);
+        }
+        self.error = None;
+        cx.notify();
+    }
+
+    pub(super) fn focus_for_drawing_tool(&self, tool: Tool) -> FocusHandle
+    {
+        let focuses = self.drawing_tool_focus.as_ref().expect("생성 도구의 초점이 필요합니다.");
+        match tool
+        {
+            Tool::Line => focuses[0].clone(),
+            Tool::Arc => focuses[1].clone(),
+        }
+    }
+
+    pub(super) fn draw_click(&mut self, pointer: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let (Some(bounds), Some(draft)) = (self.board_bounds.get(), self.geometry_draft.as_mut()) else
+        {
+            return;
+        };
+        let projection = self.drawing.projection(bounds, self.zoom);
+        if let Some(cursor) = draft.pick(&self.drawing, &projection, pointer, self.board_edit.snapping)
+            && draft.layer.is_some_and(|layer| !self.visibility.hidden_layers.contains(&layer))
+        {
+            self.error = draft.push(cursor.position, cx).err().map(|error| error.to_string());
+            if draft.next().is_none()
+            {
+                draft.save_focus.focus(window, cx);
+            }
+            else if let Some(focus) = &self.board_edit.focus
+            {
+                focus.focus(window, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn draw_hover(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>)
+    {
+        let (Some(bounds), Some(draft)) = (self.board_bounds.get(), self.geometry_draft.as_mut()) else
+        {
+            return;
+        };
+        let projection = self.drawing.projection(bounds, self.zoom);
+        let cursor = draft.pick(&self.drawing, &projection, pointer, self.board_edit.snapping)
+            .filter(|_| draft.layer.is_some_and(|layer| !self.visibility.hidden_layers.contains(&layer)));
+        if cursor != draft.cursor
+        {
+            draft.cursor = cursor;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn clear_drawing_cursor(&mut self, cx: &mut Context<Self>)
+    {
+        if self.geometry_draft.as_mut().is_some_and(|draft| draft.cursor.take().is_some())
+        {
+            cx.notify();
+        }
+    }
+
+    fn add_geometry_coordinates(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(draft) = self.geometry_draft.as_mut() else
+        {
+            return;
+        };
+        let result = (|| -> Result<()> {
+            let point = [Draft::quantity(&draft.x, cx)?, Draft::quantity(&draft.y, cx)?];
+            draft.push(point, cx)
+        })();
+        if result.is_ok()
+        {
+            let focus = if draft.next().is_some() { draft.x.read(cx).focus.clone() } else { draft.save_focus.clone() };
+            focus.focus(window, cx);
+        }
+        self.error = result.err().map(|error| error.to_string());
+        cx.notify();
+    }
+
+    fn save_geometry_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(mut draft) = self.geometry_draft.take() else
+        {
+            return;
+        };
+        let result = (|| -> Result<()> {
+            if !draft.applied
+            {
+                let layer = draft.layer.filter(|layer| !self.visibility.hidden_layers.contains(layer))
+                    .ok_or(Error::Conflict("보이는 도체층을 선택하십시오."))?;
+                let (operation, values) = draft.command(layer, cx)?;
+                self.project.apply_canvas_edit(draft.revision, draft.command, operation, &values)?;
+                draft.applied = true;
+                self.selected = Some(draft.id);
+            }
+            self.finish_edit()
+        })();
+        self.geometry_draft = Some(draft);
+        match result
+        {
+            Ok(()) => self.close_geometry_draft(window, cx),
+            Err(error) =>
+            {
+                self.error = Some(error.to_string());
+                cx.notify();
+            }
+        }
+    }
+}
+
+fn gap(a: Coordinate, b: Coordinate) -> f64
+{
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}

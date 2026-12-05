@@ -16,8 +16,11 @@ use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
 mod board_edit;
+mod draw_geometry;
 mod geometry_properties;
 mod pcb_import;
+
+use draw_geometry::Tool;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Pane
@@ -36,6 +39,8 @@ pub struct Workspace
     visibility: LayerVisibility,
     board_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     board_edit: board_edit::BoardEdit,
+    geometry_draft: Option<draw_geometry::Draft>,
+    drawing_tool_focus: Option<[FocusHandle; 2]>,
     zoom: f64,
     selected: Option<Uuid>,
     geometry_properties: Option<geometry_properties::GeometryProperties>,
@@ -125,6 +130,8 @@ impl Workspace
             visibility: LayerVisibility::default(),
             board_bounds: Rc::default(),
             board_edit: board_edit::BoardEdit::default(),
+            geometry_draft: None,
+            drawing_tool_focus: None,
             zoom: 1.0,
             selected: None,
             geometry_properties: None,
@@ -348,25 +355,40 @@ impl Workspace
             }));
         let unsaved = self.project.head() != self.project.saved_revision();
         let history = self.project.history_status();
-        let editing = self.geometry_properties.is_some();
-        let snap = self.board_edit.snapping && !editing;
+        let drawing_shape = self.geometry_draft.as_ref();
+        let editing = self.geometry_properties.is_some() || drawing_shape.is_some();
+        let snap = self.board_edit.snapping && self.geometry_properties.is_none();
         let preview = selected.and_then(|id| self.board_edit.preview(id));
+        let draft_picture = drawing_shape.map(|draft| draft.picture());
         let show_layers = self.drawing.has_board() || !self.drawing.layers.is_empty();
         let shape_count = self.drawing.visible_shape_count(&self.visibility);
         div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("기판"))
-            .when(show_layers && !editing, |panel| panel.child(self.layer_panel(cx)))
+            .when(show_layers && self.geometry_properties.is_none(), |panel| panel.child(self.layer_panel(cx)))
             .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
                 .aria_label(format!("기판의 평면 도형 {shape_count}개 · 단위 mm")).w_full().h(px(300.)).overflow_hidden()
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
                 .when_some(self.board_edit.focus.as_ref(), |board, focus| board.track_focus(focus))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_board_drag))
+                .on_click(cx.listener(|view, event: &ClickEvent, window, cx| {
+                    if view.geometry_draft.is_some() && let ClickEvent::Mouse(mouse) = event
+                    {
+                        view.draw_click(mouse.up.position, window, cx);
+                    }
+                }))
+                .on_hover(cx.listener(|view, hovered, _, cx| {
+                    if !hovered
+                    {
+                        view.clear_drawing_cursor(cx);
+                    }
+                }))
                 .on_mouse_move(cx.listener(Self::move_board_drag))
                 .on_mouse_up(MouseButton::Left, cx.listener(Self::end_board_drag))
                 .on_mouse_up_out(MouseButton::Left, cx.listener(|view, _, _, cx| view.cancel_board_drag(cx)))
-                .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
+                .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape"
                     {
                         view.cancel_board_drag(cx);
+                        view.cancel_geometry_draft(window, cx);
                         cx.stop_propagation();
                     }
                 }))
@@ -379,6 +401,10 @@ impl Workspace
                         projection.paint_grid(window, bounds);
                     }
                     drawing.paint(window, &projection, selected, &visibility);
+                    if let Some(picture) = &draft_picture
+                    {
+                        picture.paint(window, &projection);
+                    }
                     if let Some(id) = selected.filter(|_| !editing && !unsaved)
                     {
                         drawing.paint_endpoints(window, &projection, id, preview);
@@ -392,6 +418,11 @@ impl Workspace
             }))
             .child(div().flex().flex_wrap().gap_2()
                 .when(!editing, |actions| actions.child(selection))
+                .when(!editing && !unsaved && self.drawing.has_board() && !self.drawing.layers.is_empty(), |actions| actions
+                    .child(control("board-create-line", "선 만들기", 33).track_focus(&self.focus_for_drawing_tool(Tool::Line))
+                        .on_click(cx.listener(|view, _, window, cx| view.begin_geometry_draft(Tool::Line, window, cx))))
+                    .child(control("board-create-arc", "원호 만들기", 34).track_focus(&self.focus_for_drawing_tool(Tool::Arc))
+                        .on_click(cx.listener(|view, _, window, cx| view.begin_geometry_draft(Tool::Arc, window, cx)))))
                 .child(control("board-zoom-in", "확대", 3).on_click(cx.listener(|this, _, _, cx| {
                     this.cancel_board_drag(cx);
                     this.zoom = (this.zoom * 1.25).min(16.0);
@@ -583,7 +614,19 @@ impl Render for Workspace
             });
         }
         self.geometry_property_focus.get_or_insert_with(|| cx.focus_handle().tab_index(46).tab_stop(true));
-        let detail = if let Some(properties) = self.geometry_properties.as_ref()
+        self.drawing_tool_focus.get_or_insert_with(|| [33, 34].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
+        let detail = if let Some(draft) = self.geometry_draft.as_ref()
+        {
+            draft.render(&self.drawing, &self.visibility, cx)
+                .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape"
+                    {
+                        view.cancel_geometry_draft(window, cx);
+                        cx.stop_propagation();
+                    }
+                })).into_any_element()
+        }
+        else if let Some(properties) = self.geometry_properties.as_ref()
         {
             properties.render(cx).into_any_element()
         }
