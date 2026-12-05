@@ -132,6 +132,7 @@ impl Project
             {
                 XNC_FORMAT => read_xnc_package(&file.path,&raw,MAX_REPORT_BYTES)?,
                 GERBER_FORMAT => read_gerber_package(&file.path,&raw,MAX_REPORT_BYTES)?,
+                IPC_FORMAT => ipc::package(&file.path,&raw)?,
                 _ => read_package(&upload.format,&file.path,&raw)?,
             }
         };
@@ -209,6 +210,7 @@ fn import_reader_identity(format: &str) -> Result<Value>
         XNC_FORMAT => xnc_identity(),
         GERBER_FORMAT => gerber_identity(),
         CAM_FORMAT => job_identity(),
+        IPC_FORMAT => ipc::identity(),
         BOARD_FORMAT | FOOTPRINT_FORMAT => reader_identity(),
         _ => Err(Error::Unsupported("이 선언 형식의 네이티브 원문 읽기가 준비되지 않았습니다.")),
     }
@@ -254,6 +256,7 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
     let records = report["records"].as_array().ok_or(Error::Integrity("PCB 읽기 보고서에 원문 레코드가 없습니다."))?;
     let mut layers = Choices::default();
     let mut nets = Choices::default();
+    let mut ipc_profile = false;
     for record in records
     {
         let data = &record["data"];
@@ -265,6 +268,18 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
         {
             let file = record["path"].as_str().ok_or(Error::Integrity("Gerber 원문의 대응 이름이 필요합니다."))?;
             gerber_mapping(file,data,&mut layers,&mut nets)?;
+            continue;
+        }
+        if data["schema"] == "rfad.ipc2581-read/0.1"
+        {
+            ipc_profile = data["editable_profile"].is_object();
+            for row in rows(&data["editable_traces"])
+            {
+                let name = row["layer"].as_str().ok_or(Error::Integrity("IPC 원문의 도체층 이름이 필요합니다."))?;
+                let net = row["net"].as_str().ok_or(Error::Integrity("IPC 원문의 넷 값이 필요합니다."))?;
+                layers.add(name,json!({"source":name,"label":name,"role":"conductor","side":null}))?;
+                add_net(&mut nets,net,(!net.is_empty()).then_some(net))?;
+            }
             continue;
         }
         if data["schema"] != "rfad.kicad-read/0.1"
@@ -319,12 +334,12 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
     let losses = rows(&report["losses"]).map(|row| {
         let code = row["code"].as_str().unwrap_or("unknown");
         let message = row["message"].as_str().filter(|message| !message.is_empty()
-            && (code.starts_with("cam_") || code.starts_with("xnc_"))).map_or_else(
+            && (code.starts_with("cam_") || code.starts_with("xnc_") || code.starts_with("ipc2581_"))).map_or_else(
                 || format!("원문에 보존되는 미지원 항목: {code}"),str::to_owned);
         Ok(json!({"id":canonical_hash(row)?,"message":message,"original":row}))
     }).collect::<Result<Vec<_>>>()?;
-    Ok(json!({"layers":layers.rows,"nets":nets.rows,"losses":losses,"manufacturing_profile_available":false,
-        "ipc_profile_available":false,"region_count":0,"contact_count":0,"stack_count":0,"component_count":0}))
+    Ok(json!({"layers":layers.rows,"nets":nets.rows,"losses":losses,"manufacturing_profile_available":ipc_profile,
+        "ipc_profile_available":ipc_profile,"region_count":0,"contact_count":0,"stack_count":0,"component_count":0}))
 }
 
 /// @brief Gerber 속성에 실제 기록된 제조 역할과 객체별 연결 후보만 제공한다.
