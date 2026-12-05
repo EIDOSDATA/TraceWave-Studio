@@ -244,6 +244,10 @@ pub(crate) fn apply_design_archive(before: &Value, operation: &Value, expected: 
     {
         return super::sketch::replay(before,&operation["payload"]);
     }
+    if operation["type"] == super::smart::COMMAND
+    {
+        return super::smart::replay(before,&operation["payload"]);
+    }
     let (edit, refill) = copper::split(operation);
     let (inner, replay) = footprint_metadata::split(edit);
     let kind = inner["type"].as_str().and_then(DesignKind::archived).ok_or(Error::Unsupported("지원하지 않는 설계 명령입니다."))?;
@@ -283,6 +287,10 @@ pub(crate) fn archived_geometry_ids(operation: &Value, before: impl FnOnce() -> 
     if operation["type"] == super::sketch::COMMAND
     {
         return super::sketch::archive_ids(&operation["payload"]).map(Some);
+    }
+    if operation["type"] == super::smart::COMMAND
+    {
+        return super::smart::archive_ids(&operation["payload"]).map(Some);
     }
     let (edit, _) = copper::split(operation);
     let (inner, replay) = footprint_metadata::split(edit);

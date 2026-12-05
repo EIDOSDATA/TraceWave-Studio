@@ -23,7 +23,7 @@ mod cad_jobs;
 mod canvas_scene;
 mod canvas_public;
 mod constraints;
-pub(crate) use constraints::sketch;
+pub(crate) use constraints::{sketch,smart};
 mod editor_read;
 mod metadata_edit;
 mod parameter_edit;

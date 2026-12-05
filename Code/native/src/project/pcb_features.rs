@@ -118,7 +118,7 @@ pub(crate) fn capabilities() -> Value
         "solver_mechanical_scope":"uncut_rectangular_pcb","manufacturing_verified":false,"measurement_verified":false})
 }
 
-fn owner_map(document: &Value) -> BTreeMap<(&str, &str), &Value>
+pub(super) fn owner_map(document: &Value) -> BTreeMap<(&str, &str), &Value>
 {
     rows(&document["pcb"]["footprints"]).iter().flat_map(|owner|
     {

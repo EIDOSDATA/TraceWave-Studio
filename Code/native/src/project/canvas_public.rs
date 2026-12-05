@@ -27,9 +27,7 @@ impl Project
             }));
         }
         let document = self.read_revision(expected)?;
-        let mut scene = canvas_scene::canvas_scene(&document)?;
-        pcb_import::attach_scene_features(&document, &mut scene);
-        mark_translation_groups(&document, &mut scene);
+        let scene = public_scene(&document)?;
         if let Some(offset) = offset
         {
             return edit_page(scene, offset, &ROWS, &["profile", "project_id", "revision_id", "unit", "angle_unit"]);
@@ -41,6 +39,15 @@ impl Project
         }
         Ok(scene)
     }
+}
+
+/// @brief 미리보기와 공개 조회가 같은 PCB 형상 및 스케치 이동 표시를 공유한다.
+pub(super) fn public_scene(document: &Value) -> Result<Value>
+{
+    let mut scene = canvas_scene::canvas_scene(document)?;
+    pcb_import::attach_scene_features(document,&mut scene);
+    mark_translation_groups(document,&mut scene);
+    Ok(scene)
 }
 
 /// @brief 기존 단일 응답에 적용했던 JSON 구분자 공백까지 계산한다.

@@ -523,6 +523,7 @@ impl Session
         }
         if precision::READS.contains(&method) || method == crate::project::precision::APPLY
             || crate::project::sketch::READS.contains(&method) || method == crate::project::sketch::APPLY
+            || crate::project::smart::READS.contains(&method) || method == crate::project::smart::APPLY
         {
             return domain_result(id,self.precision_request(method,params,now));
         }
@@ -2056,7 +2057,7 @@ fn method_requires_project(method: &str) -> bool
             | crate::project::DESIGN_RULES_GET | crate::project::DESIGN_RULES_CHECK | crate::project::project_evidence::METHOD)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method) || pcb_features::READS.contains(&method)
-        || precision::READS.contains(&method) || crate::project::sketch::READS.contains(&method)
+        || precision::READS.contains(&method) || crate::project::sketch::READS.contains(&method) || crate::project::smart::READS.contains(&method)
         || matches!(method, "template.synthesize" | "template.context" | "template.layout_candidates")
 }
 
@@ -2282,7 +2283,8 @@ fn project_methods() -> Map<String, Value>
         (pcb_import::READS, crate::project::PCB_IMPORT_PROFILE), (pcb_import::MUTATIONS, crate::project::PCB_IMPORT_PROFILE),
         (pcb_features::READS,crate::project::pcb_features::PROFILE), (&[crate::project::pcb_features::APPLY],crate::project::pcb_features::PROFILE),
         (precision::READS,crate::project::precision::PROFILE), (&[crate::project::precision::APPLY],crate::project::precision::PROFILE),
-        (crate::project::sketch::READS,crate::project::sketch::PROFILE), (&[crate::project::sketch::APPLY],crate::project::sketch::PROFILE)]
+        (crate::project::sketch::READS,crate::project::sketch::PROFILE), (&[crate::project::sketch::APPLY],crate::project::sketch::PROFILE),
+        (crate::project::smart::READS,crate::project::smart::PROFILE), (&[crate::project::smart::APPLY],crate::project::smart::PROFILE)]
     {
         for name in names
         {
@@ -2452,7 +2454,7 @@ fn is_project_mutation(name: &str) -> bool
         || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name) || RF_VALIDATION_MUTATIONS.contains(&name)
         || MEASUREMENT_MUTATIONS.contains(&name) || pcb_import::MUTATIONS.contains(&name) || name == crate::project::pcb_features::APPLY
         || crate::project::large_results::MUTATIONS.contains(&name) || name == crate::project::precision::APPLY
-        || name == crate::project::sketch::APPLY
+        || matches!(name,crate::project::sketch::APPLY | crate::project::smart::APPLY)
         || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }

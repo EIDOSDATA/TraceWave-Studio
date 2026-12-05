@@ -2,6 +2,7 @@
 
 pub(crate) mod sketch;
 mod sketch_model;
+pub(crate) mod smart;
 
 use super::design_validation::scalar;
 use crate::{Error, Result, canonical_bytes};
@@ -280,7 +281,7 @@ fn smart_dimensions(document: &Value, extension: &Value) -> Result<()>
         }
         let target = item["target_mm"].as_f64().filter(|value| *value > TOLERANCE && *value <= 1e6)
             .ok_or(Error::Unit("구동 길이 범위를 확인하세요.").at_field("target_mm"))?;
-        let [first, second] = smart_points(document, kind, ids).map_err(|_| Error::Conflict("구동 스마트 치수의 기준을 유지해야 합니다.").at_field("anchors"))?;
+        let [first, second] = smart::positions(document, kind, ids).map_err(|_| Error::Conflict("구동 스마트 치수의 기준을 유지해야 합니다.").at_field("anchors"))?;
         let [x, y, z] = std::array::from_fn(|index| second[index] - first[index]);
         if (x.hypot(y).hypot(z) - target).abs() > TOLERANCE
         {
@@ -288,29 +289,6 @@ fn smart_dimensions(document: &Value, extension: &Value) -> Result<()>
         }
     }
     Ok(())
-}
-
-fn smart_points(document: &Value, kind: &str, ids: &[Value]) -> Result<[[f64; 3]; 2]>
-{
-    if let ("holes", [first, second]) = (kind, ids)
-    {
-        let hole = |id: &Value| -> Result<[f64; 3]> {
-            let fabrication = rows(&document["pcb"]["holes"]).iter().find(|row| row["id"] == *id);
-            let row = find(document, "geometry", id).filter(|row| row["kind"] == "via").or(fabrication)
-                .filter(|row| !document["board"].is_null() && row["frame_id"] == document["board"]["frame_id"])
-                .ok_or(Error::Conflict("기록한 홀이 현재 기판에 없습니다.").at_field("anchors"))?;
-            let [x, y] = point(document, &row.get("shape").unwrap_or(row)["center"])?;
-            Ok([x, y, 0.0])
-        };
-        return Ok([hole(first)?, hole(second)?]);
-    }
-    let port = find(document, "ports", &ids[0]).ok_or(Error::Conflict("급전 양단의 실제 좌표를 먼저 지정하세요.").at_field("anchors"))?;
-    let endpoint = |key: &str| -> Result<[f64; 3]> {
-        let raw = &port["excitation_box"][key];
-        let [x, y] = point(document, raw)?;
-        Ok([x, y, number(document, &raw[2], "length")?])
-    };
-    Ok([endpoint("start")?, endpoint("stop")?])
 }
 
 fn find<'a>(document: &'a Value, collection: &str, id: &Value) -> Option<&'a Value>

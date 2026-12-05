@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::project::precision::{APPLY,GET,PREVIEW};
-use crate::project::sketch;
+use crate::project::{sketch,smart};
 
 pub(super) const READS: &[&str] = &[GET,PREVIEW];
 
@@ -16,17 +16,16 @@ impl Session
         {
             return Err(Error::Conflict("연결된 프로젝트의 정밀 편집 원본을 사용하십시오."));
         }
-        if matches!(method, APPLY | sketch::APPLY)
+        if matches!(method, APPLY | sketch::APPLY | smart::APPLY)
         {
             let (key,epoch) = mutation_identity(params)?;
             let digest = canonical_hash(&json!({"method":method,"context":context,"input":input}))?;
-            return if method == sketch::APPLY
+            let project = self.project_mut();
+            return match method
             {
-                self.project_mut().public_sketch_apply(epoch,key,digest,input,now)
-            }
-            else
-            {
-                self.project_mut().public_precision_apply(epoch,key,digest,input,now)
+                sketch::APPLY => project.public_sketch_apply(epoch,key,digest,input,now),
+                smart::APPLY => project.public_smart_apply(epoch,key,digest,input,now),
+                _ => project.public_precision_apply(epoch,key,digest,input,now),
             };
         }
         if !fields(params,&["contract_version","context","input"])
@@ -40,6 +39,10 @@ impl Session
         if sketch::READS.contains(&method)
         {
             return self.project().public_sketch_read(method,input);
+        }
+        if smart::READS.contains(&method)
+        {
+            return self.project().public_smart_read(method,input);
         }
         self.project().public_precision_read(method,input)
     }

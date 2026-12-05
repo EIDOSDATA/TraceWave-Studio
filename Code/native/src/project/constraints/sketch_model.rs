@@ -154,7 +154,7 @@ impl<'a> Model<'a>
         }
     }
 
-    fn contact_surface(&self, id: &Value) -> Result<f64>
+    pub(super) fn contact_surface(&self, id: &Value) -> Result<f64>
     {
         let level = |row: &Value| -> Result<[f64; 2]> {
             let lower = number(self.document, &row["z_min"], "length")?;

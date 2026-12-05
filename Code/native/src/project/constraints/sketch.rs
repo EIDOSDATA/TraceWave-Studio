@@ -268,19 +268,19 @@ fn relation(kind: &str, refs: &[Value], values: Value) -> Value
     row
 }
 
-fn exact_fields(value: &Value, allowed: &[&str]) -> bool
+pub(super) fn exact_fields(value: &Value, allowed: &[&str]) -> bool
 {
     value.as_object().is_some_and(|fields| fields.len() == allowed.len()
         && allowed.iter().all(|key| fields.contains_key(*key)))
 }
 
-fn uuid(value: &Value, field: &'static str) -> Result<Uuid>
+pub(super) fn uuid(value: &Value, field: &'static str) -> Result<Uuid>
 {
     let text = super::identity(value,field)?;
     Uuid::parse_str(text).map_err(|_| Error::Schema("정규 UUID 문자열이 필요합니다.").at_field(field))
 }
 
-fn hash<'a>(value: &'a Value, field: &'static str) -> Result<&'a str>
+pub(super) fn hash<'a>(value: &'a Value, field: &'static str) -> Result<&'a str>
 {
     value.as_str().filter(|text| crate::archive::valid_digest(text))
         .ok_or(Error::Schema("검토한 제안의 SHA-256을 확인하세요.").at_field(field))
