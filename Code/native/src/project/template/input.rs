@@ -169,14 +169,8 @@ fn target_length(card: &Value, requested: &Value, targets: &[Value]) -> Draft<Op
     {
         return Err(Issue::at("E_SCHEMA","치수를 계산할 설계 목표 한 개를 선택하십시오.","target_refs"));
     };
-    let band = &target["band"];
-    let frequency = band["reference"]["value_si"].as_f64().or_else(|| {
-        let start = band["start"]["value_si"].as_f64()?;
-        let stop = band["end"]["value_si"].as_f64()?;
-        Some(start+(stop-start)/2.0)
-    }).filter(|value| value.is_finite() && *value > 0.0)
+    let (frequency, _, path) = goal_quarter_wave(target)
         .ok_or_else(|| Issue::at("E_UNIT","목표 대역의 양수 주파수가 필요합니다.","target_refs"))?;
-    let path = (C0/4.0)/frequency;
     let value = |name: &str, dimension: &str| {
         let field = format!("explicit_inputs.{name}");
         let quantity = normalize_quantity(&requested[name],dimension,&field)?;
@@ -278,6 +272,27 @@ pub(super) fn normalize(card: &Value, requested: &Value, mode: &str, seed: &Valu
     Ok((inputs,json!({"schema":"rfad.initial-estimate/0.1","request":seed,"recipe":recipe,"frequency":frequency,"length":length,
         "c0_m_per_s":C0,"source_rounded_length_mm":23.0,"base_length_m":base,"conditions_verified":false,"evidence_state":"estimated_seed",
         "summary":format!("초기 추정 {formatted} mm / 조건 가정 / 공진/정합 해 아님 / 해석/수렴/실측 미검증")})))
+}
+
+/// @brief 목표의 명시 기준 주파수 또는 대역 중앙에서 자유공간 4분의 1 파장을 구한다.
+pub(super) fn goal_quarter_wave(target: &Value) -> Option<(f64, &'static str, f64)>
+{
+    let band = &target["band"];
+    let (frequency, source) = if let Some(reference) = band["reference"]["value_si"].as_f64()
+    {
+        (reference, "target_reference")
+    }
+    else
+    {
+        let start = band["start"]["value_si"].as_f64()?;
+        let end = band["end"]["value_si"].as_f64()?;
+        (start + (end - start) / 2.0, "band_midpoint")
+    };
+    if !frequency.is_finite() || frequency <= 0.0
+    {
+        return None;
+    }
+    Some((frequency, source, (C0 / 4.0) / frequency))
 }
 
 pub(super) fn generation(card: &Value, inputs: &Value, estimate: &Value) -> Value
