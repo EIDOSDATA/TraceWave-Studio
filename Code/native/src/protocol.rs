@@ -68,7 +68,8 @@ const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples"
 const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network.preview", "network.get", "network.diagnostics",
     "network.assessment", "network.assessment.points", "network.export", "network.compare"];
 const RESULT_READS: &[&str] = &["result.revisions", "result.sources", "result.describe", "result.page", "result.marker", "result.smith", "result.compare",
-    "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux"];
+    "result.conditions", "result.export", "result.metrics", "result.radiation", "result.field.describe", "result.field.page", "result.field.flux",
+    crate::project::solver_evidence::METHOD];
 const STUDY_READS: &[&str] = &["study.context", "study.list", "study.get", "study.sample_comparison"];
 const SWEEP_READS: &[&str] = &["sweep.context", "sweep.quantity", "sweep.preview", "sweep.list", "sweep.get",
     "sweep.progress", "sweep.page", "sweep.recipe", "sweep.replay_preview", "sweep.result", "sweep.export", "sweep.rank",
@@ -1553,6 +1554,7 @@ impl Session
         {
             "solver.latest" if empty(data) => Ok(self.project().solver_latest()),
             crate::project::solver_conditions::READ => self.project().solver_conditions(data),
+            crate::project::solver_evidence::METHOD => self.project().solver_evidence(data),
             crate::project::solver_preview::METHOD => self.project().preview_solver(data,self.openems.as_deref()),
             "network.preview" if fields(data, &["expected_revision","operation","parameters"]) =>
                 self.project().preview_network_edit(data),
@@ -2203,7 +2205,7 @@ fn project_methods() -> Map<String, Value>
     for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
         (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (EXPORT_READS, crate::project::DRAWING_PROFILE),
         (&[PACKAGE_PREVIEW,PACKAGE_LIST,PACKAGE_READ,PACKAGE_RECEIPT],HANDOFF_PROFILE),
-        (RESULT_READS, "rfad.result-workspace/0.1"),
+        (RESULT_READS, crate::project::solver_evidence::PROFILE),
         (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1"),
         (RF_VALIDATION_READS, RF_VALIDATION_PROFILE), (RF_VALIDATION_MUTATIONS, RF_VALIDATION_PROFILE),
         (SWEEP_READS, crate::project::DESIGN_SWEEP_PROFILE),

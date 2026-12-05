@@ -198,6 +198,12 @@ pub(crate) fn original_snapshots(root: &Path) -> Result<BTreeMap<Uuid,Value>>
     Ok(original_index(root)?.map_or_else(BTreeMap::new, |index| index.snapshots))
 }
 
+/// @brief 받은 프로젝트의 기존 편집 명령과 부모 아티팩트 참조를 그대로 읽는다.
+pub(crate) fn original_edit_commands(root: &Path) -> Result<BTreeMap<Uuid,Value>>
+{
+    Ok(original_index(root)?.map_or_else(BTreeMap::new, |index| index.commands))
+}
+
 pub(crate) type MeasurementPublications = BTreeMap<Uuid, (Uuid, Value, &'static str)>;
 
 /// @brief 보존된 측정 기록 게시 명령에서 본문을 읽을 수 있는 고정 참조를 수집한다.

@@ -65,27 +65,11 @@ impl Project
 
     fn executed_condition(&self, document: &Value, identity: Uuid, offset: usize) -> Result<Value>
     {
-        let job = self.completed_solver_job(identity)?;
-        let operation = job.events.last().and_then(|event| event.get("operation_result"))
-            .filter(|operation| operation["profile"] == NATIVE_PCB_PROFILE)
-            .ok_or(Error::MissingArtifact("이 프로젝트의 사용자 PCB 해석 결과를 찾지 못했습니다."))?;
-        let Operation::SolverRun {prepared_plan,..} = &job.operation else
-        {
-            return Err(Error::Integrity("결과의 준비 계획 참조가 없습니다."));
-        };
-        let prepared = self.read_solver_artifact(prepared_plan)?;
-        let plan = self.read_solver_artifact(&prepared["analysis_plan"])?;
-        let snapshot = &operation["snapshot"];
-        let source = self.frozen_source(snapshot)?;
-        if plan["plan_id"] != prepared["analysis_plan"]["plan_id"] || plan["analysis_profile"] != NATIVE_PCB_PROFILE
-            || prepared["snapshot"] != *snapshot || plan["snapshot"] != *snapshot || plan["source_semantics"] != source
-            || !plan["case"]["settings"].is_object()
-        {
-            return Err(Error::Integrity("결과와 원래 해석 계획의 개정 또는 해시가 다릅니다."));
-        }
-        let settings = plan["case"].get("public_settings").unwrap_or(&plan["case"]["settings"]);
+        let (_,plan) = self.sealed_pcb_result(identity)?;
+        let source = &plan["source_semantics"];
+        let settings = recorded_settings(&plan["case"]);
         Ok(json!({"id":identity,"revision_id":source["revision_id"],"settings":settings,
-            "design":design_context(&source)?,"configuration":solver_condition_comparison::compare(document,&source,offset)?}))
+            "design":design_context(source)?,"configuration":solver_condition_comparison::compare(document,source,offset)?}))
     }
 
     fn list_conditions(&self, document: &Value) -> Result<Value>
@@ -215,6 +199,11 @@ fn validate_library(library: &Value) -> Result<()>
         }
     }
     Ok(())
+}
+
+pub(super) fn recorded_settings(case: &Value) -> &Value
+{
+    case.get("public_settings").unwrap_or(&case["settings"])
 }
 
 pub(super) fn records(document: &Value) -> &[Value]

@@ -504,6 +504,31 @@ impl Project
         }))
     }
 
+    /// @brief 완료 결과의 소유 스냅샷과 봉인된 준비·분석 계획을 대조한다.
+    pub(super) fn sealed_pcb_result(&self, identity: Uuid) -> Result<(Value,Value)>
+    {
+        let job = self.completed_solver_job(identity)?;
+        let operation = job.events.last().and_then(|event| event.get("operation_result"))
+            .filter(|operation| operation["profile"] == NATIVE_PCB_PROFILE)
+            .ok_or(Error::MissingArtifact("이 프로젝트의 사용자 PCB 해석 결과를 찾지 못했습니다."))?;
+        let Operation::SolverRun {prepared_plan,..} = &job.operation else
+        {
+            return Err(Error::Integrity("결과의 준비 계획 참조가 없습니다."));
+        };
+        let prepared = self.read_solver_artifact(prepared_plan)?;
+        let reference = &prepared["analysis_plan"];
+        let plan = self.read_solver_artifact(reference)?;
+        let snapshot = &operation["snapshot"];
+        let source = self.frozen_source(snapshot)?;
+        if operation["artifact_id"] != json!(job.run_id) || plan["plan_id"] != reference["plan_id"]
+            || plan["analysis_profile"] != NATIVE_PCB_PROFILE || prepared["snapshot"] != *snapshot || plan["snapshot"] != *snapshot
+            || plan["source_semantics"] != source || !plan["case"]["settings"].is_object()
+        {
+            return Err(Error::Integrity("결과와 원래 해석 계획의 개정 또는 해시가 다릅니다."));
+        }
+        Ok((reference.clone(),plan))
+    }
+
     pub(super) fn read_solver_artifact(&self, reference: &Value) -> Result<Value>
     {
         let bytes = self.read_artifact_reference(&reference["artifact"], 256 * 1024)?;
