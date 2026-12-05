@@ -221,6 +221,7 @@ pub(crate) enum PublicEdit
     Measurement { input: Value },
     DrawingAnnotations { recipe: Value },
     Metadata { kind: MetadataKind, payload: Value },
+    Editor { selection: Value, values: Value },
     Parameter { kind: ParameterKind, payload: Value },
     Design { kind: DesignKind, payload: Value },
     TemplateApply { input: Value },
@@ -942,12 +943,44 @@ impl Project
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
             },request.expected,kind,&payload)?,
+            PublicEdit::Editor {selection, values} =>
+            {
+                if self.head() != request.expected
+                {
+                    return Err(Error::Conflict("선택 속성의 기준 개정이 현재 개정과 다릅니다.").at_field("expected_revision"));
+                }
+                let document = self.read_revision(request.expected)?;
+                let command = editor_read::prepare(&document, &selection, &values)?;
+                let pending = PendingEdit {
+                    request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                    changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+                };
+                match command
+                {
+                    editor_read::EditorCommand::Metadata(kind, payload) => self.commit_metadata(pending, request.expected, kind, &payload)?,
+                    editor_read::EditorCommand::Parameter(kind, payload) => self.commit_parameter(pending, request.expected, kind, &payload)?,
+                    editor_read::EditorCommand::Design(kind, payload) => self.commit_design(pending, request.expected, kind, &payload)?,
+                }
+            }
             PublicEdit::DrawingAnnotations {recipe} => self.commit_drawing_annotations(PendingEdit {
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
             },request.expected,&recipe)?,
         };
         Ok((receipt, self.history_status()))
+    }
+
+    /// @brief 속성 편집의 요청 재전송에서도 원래 저장 형식 이관 정보를 유지한다.
+    pub(crate) fn committed_editor_migration(&self, epoch: Uuid, key: &str) -> Result<Option<Value>>
+    {
+        let key = external_key(epoch, key)?;
+        let record = self.state.receipts.get(&key).ok_or(Error::Integrity("속성 변경 영수증을 찾을 수 없습니다."))?;
+        match &record.native_command
+        {
+            Some(NativeCommand::Metadata {schema_migration,..} | NativeCommand::Parameter {schema_migration,..}
+                | NativeCommand::Design {schema_migration,..}) => Ok(schema_migration.clone()),
+            _ => Err(Error::Integrity("속성 변경 영수증의 명령 유형이 다릅니다.")),
+        }
     }
 
     /// @brief 같은 프로젝트 기록자로 검토된 UI 후보를 적용한다. 저장은 별도 동작이다.

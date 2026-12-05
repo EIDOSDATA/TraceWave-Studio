@@ -61,6 +61,34 @@ impl View<'_>
     /// @brief 새 객체는 원본에 쓰지 않고 기본 표시와 식별자 충돌만 검사한다.
     fn new_fields(&self, kind: &str, id: &str) -> Result<Vec<Value>>
     {
+        let values = self.new_record_parts(kind, id)?;
+        if kind == "new_parameter"
+        {
+            return self.parameter_fields(&Value::Object(values.into_iter().map(|(key, value)| (key.to_owned(), value)).collect()));
+        }
+        let surface = FieldView { view: self, kind };
+        let mut fields = Vec::new();
+        for (name, value) in values
+        {
+            if name == "validity_hz"
+            {
+                for limit in ["min", "max"]
+                {
+                    surface.walk(&value[limit], &format!("validity_hz.{limit}"),
+                        &format!("유효 주파수 / {}", field_label(limit)), &mut fields)?;
+                }
+            }
+            else
+            {
+                surface.walk(&value, name, field_label(name), &mut fields)?;
+            }
+        }
+        Ok(fields)
+    }
+
+    /// @brief 새 객체의 저장 후보와 조회 폼이 같은 초기값을 사용한다.
+    pub(super) fn new_record_parts(&self, kind: &str, id: &str) -> Result<Vec<(&'static str, Value)>>
+    {
         let document = self.document;
         if document["project_id"] == id || document["revision_id"] == id || document["board"]["id"] == id
             || rows(&document["parent_revision_ids"]).iter().any(|value| value == id) || document["parameters"].get(id).is_some()
@@ -69,13 +97,10 @@ impl View<'_>
         {
             return Err(Error::Conflict("새 식별자가 기존 객체와 충돌합니다.").at_field("selection.id"));
         }
-        if kind == "new_parameter"
-        {
-            return self.parameter_fields(&json!({"name": "", "quantity": missing("length", "mm")}));
-        }
         let frequency = || json!({"min": missing("frequency", "GHz"), "max": missing("frequency", "GHz")});
         let values = match kind
         {
+            "new_parameter" => vec![("id", json!(id)), ("name", json!("")), ("quantity", missing("length", "mm"))],
             "new_net" => vec![("id", json!(id)), ("name", json!(""))],
             "new_material" => vec![("id", json!(id)), ("name", json!("")), ("model", json!("isotropic_constant")),
                 ("epsilon_r", missing("dimensionless", "1")), ("tan_delta", missing("dimensionless", "1")),
@@ -103,24 +128,7 @@ impl View<'_>
                     ("validity_hz", frequency()), ("excitation_box", empty_box())]
             }
         };
-        let surface = FieldView { view: self, kind };
-        let mut fields = Vec::new();
-        for (name, value) in values
-        {
-            if name == "validity_hz"
-            {
-                for limit in ["min", "max"]
-                {
-                    surface.walk(&value[limit], &format!("validity_hz.{limit}"),
-                        &format!("유효 주파수 / {}", field_label(limit)), &mut fields)?;
-                }
-            }
-            else
-            {
-                surface.walk(&value, name, field_label(name), &mut fields)?;
-            }
-        }
-        Ok(fields)
+        Ok(values)
     }
 
     fn parameter_fields(&self, obj: &Value) -> Result<Vec<Value>>
@@ -299,7 +307,7 @@ impl FieldView<'_, '_>
     }
 }
 
-fn find<'a>(items: &'a [Value], id: &str) -> Result<&'a Value>
+pub(super) fn find<'a>(items: &'a [Value], id: &str) -> Result<&'a Value>
 {
     items.iter().find(|item| item["id"] == id).ok_or_else(missing_selection)
 }
@@ -314,7 +322,7 @@ fn missing(dimension: &str, unit: &str) -> Value
     json!({"value_si": null, "dimension": dimension, "display_unit": unit, "status": "missing", "source_refs": []})
 }
 
-fn empty_box() -> Value
+pub(super) fn empty_box() -> Value
 {
     let axis = vec![missing("length", "mm"); 3];
     json!({"start": axis, "stop": axis})

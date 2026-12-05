@@ -1,8 +1,10 @@
 //! @brief 현재 개정의 편집 대상과 선택 속성을 공개 DTO로 반환한다.
 
+mod edit;
 mod fields;
 
 use super::{Project, canvas_public, canvas_scene};
+pub(super) use edit::{EditorCommand, prepare};
 use crate::{Error, Result, canonical_bytes};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};

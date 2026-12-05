@@ -32,8 +32,10 @@ const MAX_STRING: usize = 8192;
 const MAX_BATCH: usize = 16;
 const MAX_DEPTH: usize = 64;
 const APPLY_COMMAND: &str = "project.apply_command";
+const EDITOR_APPLY: &str = "editor.apply";
 const SUPPORTED: &[(&str, &str)] = &[
     ("canvas.apply", "rfad.canvas/0.1"),
+    (EDITOR_APPLY, crate::project::EDITOR_PROFILE),
     ("network.apply", crate::project::NETWORK_IMPORT_PROFILE),
     ("pcb.selection.apply", "rfad.pcb-selection/0.1"),
     ("physical.setup.apply", crate::physical_setup::PROFILE),
@@ -680,6 +682,14 @@ impl Session
                 }
                 PublicEdit::PhysicalSetup {input: data.clone(), cad: self.physical_step_admission(data)?}
             }
+            EDITOR_APPLY =>
+            {
+                if !fields(data, &["expected_revision", "command_id", "selection", "values"])
+                {
+                    return Err(Error::Schema("속성 편집의 기준 개정, 명령 ID, 선택과 변경값이 필요합니다."));
+                }
+                PublicEdit::Editor {selection: data["selection"].clone(), values: data["values"].clone()}
+            }
             "canvas.apply" =>
             {
                 if !fields(data, &["expected_revision", "command_id", "operation", "values"])
@@ -749,6 +759,10 @@ impl Session
         }
         if method == APPLY_COMMAND && data["type"].as_str().and_then(crate::project::DesignKind::parse).is_some()
             && let Some(migration) = self.project().committed_design_migration(epoch,key)?
+        {
+            response["schema_migration"] = migration;
+        }
+        if method == EDITOR_APPLY && let Some(migration) = self.project().committed_editor_migration(epoch, key)?
         {
             response["schema_migration"] = migration;
         }
