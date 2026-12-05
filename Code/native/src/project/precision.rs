@@ -1,6 +1,7 @@
 //! @brief 정밀 편집의 원본 수량, 명시 후보, 적용과 보존 이력을 공개한다.
 
 use super::*;
+use super::design_edit::pattern;
 
 mod centerline;
 mod dimensions;
@@ -51,7 +52,8 @@ const OPERATIONS: &[Operation] = &[
 ];
 
 const SUPPORTED: &[&str] = &["rotate","mirror","arc_offset","dimension_set","bind_dimension",
-    "curve_split","curve_extend","curve_trim","extend_to_boundary","curve_chamfer","line_fillet","curved_fillet"];
+    "curve_split","curve_extend","curve_trim","extend_to_boundary","curve_chamfer","line_fillet","curved_fillet",
+    "linear_pattern","circular_pattern","edit_linear_pattern","edit_circular_pattern","detach_pattern"];
 
 fn rows(value: &Value) -> &[Value]
 {
@@ -209,6 +211,22 @@ fn reason(document: &Value, selected: &[Value], operation: &str) -> (&'static st
         }
         return ("",true);
     }
+    if matches!(operation,"edit_linear_pattern" | "edit_circular_pattern" | "detach_pattern")
+    {
+        return (if pattern::settings(document,selected,operation).is_ok()
+            {""} else {"편집할 반복에 속한 고유한 사본을 선택하세요."},true);
+    }
+    if matches!(operation,"linear_pattern" | "circular_pattern")
+    {
+        if selected.len()*2 > MAX_SELECTION
+        {
+            return ("원본과 복사본을 합쳐 최대 16개까지 지원합니다.",true);
+        }
+        if selected.iter().flat_map(|row| rows(&row["pad_ids"])).any(|pad| object(selected,pad).is_none())
+        {
+            return ("비아를 복사할 때 연결한 모든 패드를 함께 선택하십시오.",true);
+        }
+    }
     for row in selected
     {
         let locked = |quantity: &Value| quantity.get("parameter_id").is_some() || quantity["value_si"].is_null();
@@ -218,8 +236,9 @@ fn reason(document: &Value, selected: &[Value], operation: &str) -> (&'static st
         {
             return ("위치가 미정이거나 매개변수에 연결되어 있습니다. 해당 속성/매개변수를 편집하십시오.",true);
         }
-        if row["kind"] == "arc_path" && (locked(&row["start_angle"]) || operation == "mirror" && locked(&row["sweep_angle"]))
-            || row["kind"] == "pad" && row["pad_shape"] == "rectangle" && locked(&row["rotation"])
+        if operation != "linear_pattern" && (row["kind"] == "arc_path"
+            && (locked(&row["start_angle"]) || operation == "mirror" && locked(&row["sweep_angle"]))
+            || row["kind"] == "pad" && row["pad_shape"] == "rectangle" && locked(&row["rotation"]))
         {
             return ("변환 각도가 미정이거나 매개변수에 연결되어 있습니다. 해당 매개변수를 편집하십시오.",true);
         }
@@ -324,7 +343,13 @@ fn view(document: &Value, request: &Input<'_>) -> Result<Value>
     let labels = super::canvas_scene::labels(geometry)?;
     let operations = OPERATIONS.iter().map(|operation| {
         let (reason,_) = reason(document,&selected,operation.name);
-        json!({"id":operation.name,"label":operation.label,"enabled":reason.is_empty(),"reason":reason})
+        let mut item = json!({"id":operation.name,"label":operation.label,"enabled":reason.is_empty(),"reason":reason});
+        if reason.is_empty() && matches!(operation.name,"edit_linear_pattern" | "edit_circular_pattern")
+            && let Ok(values) = pattern::settings(document,&selected,operation.name)
+        {
+            item["values"] = values.clone();
+        }
+        item
     }).collect::<Vec<_>>();
     let parameters = document["parameters"].as_object().into_iter().flatten().map(|(id,row)|
         json!({"id":id,"label":row["name"],"dimension":row["quantity"]["dimension"],"status":row["quantity"]["status"],
@@ -362,18 +387,26 @@ fn preview(document: &Value, input: &Value, request: &Input<'_>) -> Result<Previ
         let seed = canonical_hash(&json!({"base_content_hash":base_hash,"operation":request.operation,
             "values":request.values,"selection_ids":request.selected}))?;
         let id = Uuid::new_v5(&identity(&document["project_id"])?,format!("precision:{seed}").as_bytes());
-        let mut revised = replacement(document,request,&original,id)?;
-        if original == revised
+        let mut engine = engine();
+        let (original,mut revised) = if pattern::is_pattern(request.operation)
         {
-            return Err(Error::Conflict("현재 원본과 같은 결과입니다. 변경할 값을 입력하십시오.").at_field("values"));
+            let (previous,next,metadata) = pattern::candidate(document,&original,request.operation,request.values,id)?;
+            for (key,value) in metadata.as_object().into_iter().flatten()
+            {
+                engine[key] = value.clone();
+            }
+            (previous,next)
         }
-        for row in &mut revised
+        else
         {
-            super::design_edit::validate_pcb_member_geometry(document,row,"geometry")?;
-            let id = row["id"].as_str().unwrap_or_default();
-            super::design_edit::check_precision_geometry_dependency(document,id,object(&original,&row["id"]),Some(row))?;
-        }
-        let engine = engine();
+            let revised = replacement(document,request,&original,id)?;
+            if original == revised
+            {
+                return Err(Error::Conflict("현재 원본과 같은 결과입니다. 변경할 값을 입력하십시오.").at_field("values"));
+            }
+            (original,revised)
+        };
+        check_replacements(document,&original,&mut revised)?;
         let change = origin::prepare(document,input,&original,&revised,&engine,&base_hash,id)?;
         let size = canonical_bytes(&change.document)?.len();
         if size > 512*1024
@@ -421,6 +454,25 @@ fn preview(document: &Value, input: &Value, request: &Input<'_>) -> Result<Previ
     view["engine"] = engine;
     view["size"] = json!({"document_bytes":size,"document_limit_bytes":512*1024});
     Ok(Preview {view:bounded(view)?,change:Some(change),origin:id})
+}
+
+fn check_replacements(document: &Value, original: &[Value], replacements: &mut [Value]) -> Result<()>
+{
+    let mut view = document.clone();
+    let retained = rows(&document["geometry"]).iter().filter(|row| object(original,&row["id"]).is_none());
+    view["geometry"] = json!(retained.chain(replacements.iter()).collect::<Vec<_>>());
+    let mut names = BTreeSet::new();
+    if rows(&view["geometry"]).iter().filter_map(|row| row["name"].as_str()).any(|name| !names.insert(name))
+    {
+        return Err(Error::Conflict("같은 도체 이름이 이미 있습니다.").at_field("geometry.name"));
+    }
+    for row in replacements
+    {
+        super::design_edit::validate_pcb_member_geometry(&view,row,"geometry")?;
+        let id = row["id"].as_str().unwrap_or_default();
+        super::design_edit::check_precision_geometry_dependency(document,id,object(original,&row["id"]),Some(row))?;
+    }
+    Ok(())
 }
 
 fn replacement(document: &Value, request: &Input<'_>, original: &[Value], origin: Uuid) -> Result<Vec<Value>>
@@ -536,7 +588,8 @@ impl Project
         let invalidation = INVALIDATION.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
         let mut history = self.edit_history().clone();
         history.record(Edit {before:request.expected,after:revision_id,command_id:Some(command_id),target:EditTarget::Archive {
-            changed_ids:change.ids.clone(),undo_invalidation:invalidation.clone(),redo_invalidation:invalidation.clone(),
+            changed_ids:change.ids.clone(),undo_changed_ids:Some(origin::change(&change.document,&change.inverse)?.ids),
+            undo_invalidation:invalidation.clone(),redo_invalidation:invalidation.clone(),
         }});
         let editor = json!({"operation":request.operation,"values":request.values,"review_hash":hash,"reason":input["reason"]});
         let migration = (before["schema_version"] != change.document["schema_version"]).then(||
@@ -577,6 +630,24 @@ fn response(record: &ReceiptRecord) -> Result<Value>
     Ok(response)
 }
 
+/// @brief 정밀 출처를 가진 설계의 직접 이동을 기존 도체 편집·반복 갱신에 연결한다.
+pub(super) fn linked_move(document: &Value, request: &MoveRequest) -> Result<Option<Value>>
+{
+    if document["extensions"].get(origin::EXTENSION).is_none()
+    {
+        return Ok(None);
+    }
+    let offsets = request.offsets_m()?;
+    if offsets == [0.0,0.0]
+    {
+        return Err(Error::Conflict("이동량이 0입니다.").at_field("values"));
+    }
+    let mut row = object(rows(&document["geometry"]),&json!(request.geometry_id)).cloned()
+        .ok_or_else(|| Error::Conflict("선택한 패턴이 없습니다.").at_field("values.id"))?;
+    transform::visit_points_mut(&mut row,|point| crate::translate::translate_point(point,offsets))?;
+    Ok(Some(row))
+}
+
 /// @brief 구형 파일에서 처음 정밀 편집을 한 뒤에는 이력에서 승격한 스키마를 유지한다.
 pub(super) fn history_schema(first: &Value, second: &Value) -> Option<Value>
 {
@@ -598,15 +669,15 @@ pub(crate) fn supported_archive(editor: &Value) -> bool
 }
 
 /// @brief 보존한 명령이 두 개정의 원본과 역방향을 재현할 때만 공개 보존 ZIP에 연결한다.
-pub(crate) fn archive_commands(before: &Value, after: &Value, forward: &Value, inverse: &Value) -> Result<Vec<Uuid>>
+pub(crate) fn archive_commands(before: &Value, after: &Value, forward: &Value, inverse: &Value) -> Result<(Vec<Uuid>,Vec<Uuid>)>
 {
     let replay = origin::change(before,forward)?;
-    let mut previous = origin::change(after,inverse)?.document;
-    previous["schema_version"] = before["schema_version"].clone();
+    let mut previous = origin::change(after,inverse)?;
+    previous.document["schema_version"] = before["schema_version"].clone();
     if editable_archive_hash(&replay.document)? != editable_archive_hash(after)?
-        || editable_archive_hash(&previous)? != editable_archive_hash(before)?
+        || editable_archive_hash(&previous.document)? != editable_archive_hash(before)?
     {
         return Err(Error::Integrity("정밀 편집의 원래 명령과 역명령이 실제 개정과 다릅니다."));
     }
-    Ok(replay.ids)
+    Ok((replay.ids,previous.ids))
 }

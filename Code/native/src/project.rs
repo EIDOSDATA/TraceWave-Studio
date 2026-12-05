@@ -642,6 +642,12 @@ impl Project
             return Ok(receipt);
         }
         let mut document = self.read_revision(self.head())?;
+        if let Some(geometry) = precision::linked_move(&document,request)?
+        {
+            let edit = PendingEdit {request_key:request.request_key,request_hash,command_id:request.command_id,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires};
+            return self.commit_design(edit,request.expected_revision,DesignKind::Set(design_edit::Entity::Geometry),&json!({"geometry":geometry}),None);
+        }
         translate(&mut document, request)?;
         let revision_id = Uuid::new_v4();
         let mut history = self.edit_history().clone();
@@ -749,7 +755,7 @@ impl Project
                 *target = geometry.clone();
                 (vec![geometry_id], None)
             }
-            EditTarget::Archive { changed_ids, undo_invalidation, redo_invalidation } =>
+            EditTarget::Archive { changed_ids, undo_changed_ids, undo_invalidation, redo_invalidation } =>
             {
                 let mut prior = self.read_revision(archive_basis)?;
                 let schema = template::history_schema(&source,&prior).or_else(|| metadata_edit::metadata_history_schema(&source,&prior));
@@ -776,6 +782,11 @@ impl Project
                     Direction::Redo => redo_invalidation,
                 };
                 let invalidation_set = (!invalidation.is_empty()).then_some(invalidation);
+                let changed_ids = match direction
+                {
+                    Direction::Undo => undo_changed_ids.unwrap_or(changed_ids),
+                    Direction::Redo => changed_ids,
+                };
                 (changed_ids, invalidation_set)
             }
         };
@@ -959,7 +970,7 @@ impl Project
                 let mut history = self.edit_history().clone();
                 history.record(Edit {
                     before: request.expected, after: revision, command_id: Some(request.command),
-                    target: EditTarget::Archive {changed_ids: update.changed_ids.clone(),
+                    target: EditTarget::Archive {changed_ids: update.changed_ids.clone(),undo_changed_ids:None,
                         undo_invalidation: update.invalidation.clone(), redo_invalidation: update.invalidation.clone()},
                 });
                 self.commit_edit(update.document, PendingEdit {
@@ -1114,7 +1125,7 @@ impl Project
         edit.changed_ids = selection_changed_ids(self.id(), &selection_payload(&before), &selection_payload(&prepared.document))?;
         let mut history = self.edit_history().clone();
         history.record(Edit {before:expected,after:edit.revision_id,command_id:Some(edit.command_id),target:EditTarget::Archive {
-            changed_ids:edit.changed_ids.clone(),undo_invalidation:Vec::new(),redo_invalidation:Vec::new(),
+            changed_ids:edit.changed_ids.clone(),undo_changed_ids:None,undo_invalidation:Vec::new(),redo_invalidation:Vec::new(),
         }});
         self.commit_edit(prepared.document, edit, history)
     }

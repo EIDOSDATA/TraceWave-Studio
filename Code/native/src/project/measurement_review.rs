@@ -152,7 +152,7 @@ impl Project
         edit.native_command = Some(NativeCommand::Measurement {metadata,dataset_id:preview["dataset_id"].clone()});
         let mut history = self.edit_history().clone();
         history.record(Edit {before:expected,after:edit.revision_id,command_id:Some(edit.command_id),target:EditTarget::Archive {
-            changed_ids:edit.changed_ids.clone(),undo_invalidation:scopes.clone(),redo_invalidation:scopes,
+            changed_ids:edit.changed_ids.clone(),undo_changed_ids:None,undo_invalidation:scopes.clone(),redo_invalidation:scopes,
         }});
         for (uri, raw) in &candidate.files
         {

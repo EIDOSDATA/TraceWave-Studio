@@ -71,34 +71,41 @@ pub(crate) fn translate(document: &mut Value, request: &MoveRequest) -> Result<(
     }
     for point in ["start", "end"]
     {
-        let coordinates = shape[point].as_array_mut()
-            .filter(|coordinates| coordinates.len() == 2)
-            .ok_or(Error::Schema("시작점과 끝점에는 X/Y 좌표가 필요합니다."))?;
-        for (coordinate, offset) in coordinates.iter_mut().zip(offsets)
-        {
-            let number = coordinate["value_si"].as_f64()
-                .ok_or(Error::Conflict("미정이거나 매개변수에 연결된 좌표입니다."))?;
-            if coordinate.get("parameter_id").is_some() || coordinate["dimension"] != "length"
-            {
-                return Err(Error::Conflict("고정 길이 좌표만 이동할 수 있습니다."));
-            }
-            if offset != 0.0
-            {
-                let moved = number + offset;
-                if moved == number
-                {
-                    return Err(Error::Unit("이동량이 좌표의 표현 정밀도보다 작습니다."));
-                }
-                coordinate["value_si"] = Value::Number(Number::from_f64(moved)
-                    .ok_or(Error::Unit("이동 후 좌표가 유한하지 않습니다."))?);
-                coordinate["status"] = Value::String("user_entered".to_owned());
-            }
-        }
+        translate_point(&mut shape[point],offsets)?;
     }
     if shape["start"][0]["value_si"].as_f64() == shape["end"][0]["value_si"].as_f64()
         && shape["start"][1]["value_si"].as_f64() == shape["end"][1]["value_si"].as_f64()
     {
         return Err(Error::Unit("이동 후 선형 도체의 두 끝점이 겹칩니다."));
+    }
+    Ok(())
+}
+
+/// @brief 원래 수량 단위를 유지하며 검증한 SI 거리만 좌표에 더한다.
+pub(crate) fn translate_point(point: &mut Value, offsets: [f64;2]) -> Result<()>
+{
+    let coordinates = point.as_array_mut()
+        .filter(|coordinates| coordinates.len() == 2)
+        .ok_or(Error::Schema("시작점과 끝점에는 X/Y 좌표가 필요합니다."))?;
+    for (coordinate, offset) in coordinates.iter_mut().zip(offsets)
+    {
+        let number = coordinate["value_si"].as_f64()
+            .ok_or(Error::Conflict("미정이거나 매개변수에 연결된 좌표입니다."))?;
+        if coordinate.get("parameter_id").is_some() || coordinate["dimension"] != "length"
+        {
+            return Err(Error::Conflict("고정 길이 좌표만 이동할 수 있습니다."));
+        }
+        if offset != 0.0
+        {
+            let moved = number + offset;
+            if moved == number
+            {
+                return Err(Error::Unit("이동량이 좌표의 표현 정밀도보다 작습니다."));
+            }
+            coordinate["value_si"] = Value::Number(Number::from_f64(moved)
+                .ok_or(Error::Unit("이동 후 좌표가 유한하지 않습니다."))?);
+            coordinate["status"] = Value::String("user_entered".to_owned());
+        }
     }
     Ok(())
 }

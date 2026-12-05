@@ -49,7 +49,7 @@ fn features(document: &Value) -> Result<Vec<Feature<'_>>>
             }
             current = next;
         }
-        if current["operation"] == "detach_pattern" || current["engine"]["linked_pattern"] != true
+        if current["operation"] == "detach_pattern"
         {
             continue;
         }
@@ -73,13 +73,23 @@ fn identifier(raw: &Value) -> Result<&str>
 
 pub(super) fn includes(document: &Value, id: &str) -> Result<bool>
 {
-    Ok(features(document)?.iter().any(|feature| feature.seeds.contains(id)))
+    Ok(features(document)?.iter().any(|feature| feature.head["engine"]["linked_pattern"] == true && feature.seeds.contains(id)))
 }
 
 /// @brief 반복의 의존 순서로 사본을 평가하며 공통 ID와 원래 출처를 원자적으로 유지한다.
 pub(in crate::project) fn propagate(before: &Value, after: &mut Value) -> Result<Vec<Uuid>>
 {
-    let mut pending = features(before)?;
+    let previous = features(before)?;
+    if previous.is_empty()
+    {
+        return Ok(Vec::new());
+    }
+    let active = features(after)?.into_iter().filter(|feature| feature.head["engine"]["linked_pattern"] == true)
+        .map(|feature| Ok((identifier(&feature.root["id"])?.to_owned(),identifier(&feature.head["id"])?.to_owned())))
+        .collect::<Result<BTreeMap<_,_>>>()?;
+    let mut pending = previous.into_iter().filter(|feature|
+        feature.root["id"].as_str().and_then(|root| active.get(root)).is_some_and(|head| feature.head["id"] == head.as_str()))
+        .collect::<Vec<_>>();
     if pending.is_empty()
     {
         return Ok(Vec::new());
@@ -189,67 +199,248 @@ fn protected(document: &Value, feature: &Feature<'_>, id: &str) -> Result<()>
 
 fn regenerate(document: &Value, feature: &Feature<'_>, current: &BTreeMap<String, Value>) -> Result<Vec<(Uuid, Value)>>
 {
-    let values = &feature.head["values"];
-    let count = values["count"].as_f64().filter(|count| count.fract() == 0.0 && *count >= 2.0
-        && *count <= (16 / feature.seeds.len()) as f64)
-        .ok_or(Error::Resource("반복 수는 결과 객체를 포함해 최대 16개여야 합니다.").at_field("count"))? as usize;
-    let excluded: BTreeSet<_> = rows(&values["excluded_instances"]).iter().filter_map(Value::as_u64).collect();
-    let root = Uuid::parse_str(identifier(&feature.root["id"])?).map_err(|_| Error::Integrity("반복 원본 UUID가 올바르지 않습니다."))?;
-    let source = rows(&feature.root["selection_ids"]).iter().map(identifier).collect::<Result<Vec<_>>>()?;
-    let mut seen = source.iter().map(|&id| Ok((id, BTreeSet::from([canonical_hash(&current[id])?]))))
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    let mut patches = Vec::new();
-    let mut actual = BTreeSet::new();
-    for index in 1..count
+    let source = rows(&feature.root["selection_ids"]).iter().map(|id| {
+        current.get(identifier(id)?).ok_or(Error::Integrity("반복 원본을 찾지 못했습니다."))
+    }).collect::<Result<Vec<_>>>()?;
+    let root = Uuid::parse_str(identifier(&feature.root["id"])?).map_err(|_| Error::Integrity("반복 원본 UUID가 다릅니다."))?;
+    let names = feature.copies.iter().map(|id| ((*id).to_owned(),current[*id]["name"].clone())).collect();
+    let (_,copies) = generate(document,&source,&feature.root["operation"],&feature.head["values"],root,&names)?;
+    if copies.len() != feature.copies.len() || copies.iter().any(|(id,_)| !feature.copies.contains(id.to_string().as_str()))
     {
-        if excluded.contains(&((index + 1) as u64))
+        return Err(Error::Integrity("반복의 예약 사본 UUID가 보존 이력과 다릅니다.").at_field(FIELD));
+    }
+    Ok(copies)
+}
+
+type Copies = (Vec<Value>,Vec<(Uuid,Value)>);
+
+/// @brief 같은 원본과 순번에 동일 사본 UUID를 사용해 생성과 자동 갱신을 함께 처리한다.
+fn generate(document: &Value, source: &[&Value], operation: &Value, values: &Value, root: Uuid, names: &BTreeMap<String,Value>) -> Result<Copies>
+{
+    let count = values["count"].as_f64().filter(|count| !source.is_empty() && count.fract() == 0.0 && *count >= 2.0
+        && *count <= (16 / source.len()) as f64)
+        .ok_or_else(|| Error::Resource("반복 수는 원본을 포함한 정수이며 전체 16개 이하여야 합니다.").at_field("count"))? as usize;
+    let excluded = excluded(values,count)?;
+    let included = (0..count).filter(|index| !excluded.contains(&(index+1))).collect::<Vec<_>>();
+    spacing(operation,values,&included)?;
+    let ids = source.iter().map(|row| identifier(&row["id"])).collect::<Result<Vec<_>>>()?;
+    let mut seen = source.iter().zip(&ids).map(|(row,&id)| Ok((id,BTreeSet::from([canonical_hash(row)?]))))
+        .collect::<Result<BTreeMap<_,_>>>()?;
+    let labels = crate::project::canvas_scene::labels(rows(&document["geometry"]))?;
+    let mut used_names = labels.into_values().chain(names.values().filter_map(|name|name.as_str().map(str::to_owned))).collect::<BTreeSet<_>>();
+    let mut copied = Vec::new();
+    for index in included.into_iter().skip(1)
+    {
+        let step = Transform::parse(operation,values,index)?;
+        let assigned = |id: &str| Uuid::new_v5(&root,format!("pattern:{index}:{id}").as_bytes());
+        for (input,&id) in source.iter().zip(&ids)
         {
-            continue;
-        }
-        let step = Transform::parse(&feature.root["operation"], values, index)?;
-        let assigned = |id: &str| Uuid::new_v5(&root, format!("pattern:{index}:{id}").as_bytes());
-        for id in &source
-        {
-            let mut row = current[*id].clone();
-            step.apply(document, &mut row)?;
+            let mut row = (*input).clone();
+            step.apply(document,&mut row)?;
             if !seen.get_mut(id).expect("검증한 반복 원본").insert(canonical_hash(&row)?)
             {
                 return Err(Error::Conflict("반복해도 기존과 같은 위치와 형상이 있습니다.").at_field(FIELD));
             }
-            let identity = assigned(id);
-            let key = identity.to_string();
-            if !feature.copies.contains(key.as_str()) || !actual.insert(key.clone())
-            {
-                return Err(Error::Integrity("반복의 예약 사본 UUID가 보존 이력과 다릅니다.").at_field(FIELD));
-            }
-            row["id"] = json!(identity);
+            let id = assigned(id);
+            row["id"] = json!(id);
             if row.get("pad_ids").is_some()
             {
                 row["pad_ids"] = json!(rows(&row["pad_ids"]).iter().map(|pad| {
                     let pad = identifier(pad)?;
-                    if !feature.seeds.contains(pad)
+                    if !ids.contains(&pad)
                     {
                         return Err(Error::Conflict("비아와 연결 패드를 함께 반복으로 선택하세요.").at_field(FIELD));
                     }
                     Ok(assigned(pad))
                 }).collect::<Result<Vec<_>>>()?);
             }
-            if let Some(name) = current[&key].get("name")
+            if let Some(name) = names.get(&id.to_string())
             {
-                row["name"] = name.clone();
+                if name.is_null()
+                {
+                    row.as_object_mut().expect("반복 사본의 형상 원본").remove("name");
+                }
+                else
+                {
+                    row["name"] = name.clone();
+                }
             }
             else
             {
-                row.as_object_mut().ok_or(Error::Integrity("반복 사본 원본의 형식이 다릅니다."))?.remove("name");
+                let prefix = crate::project::canvas_scene::shape_name_prefix(&row);
+                let name = crate::project::canvas_scene::numbered_name(prefix,used_names.iter().map(String::as_str));
+                used_names.insert(name.clone());
+                row["name"] = json!(name);
             }
-            patches.push((identity, row));
+            copied.push((id,row));
         }
     }
-    if actual.len() != feature.copies.len()
+    Ok((source.iter().map(|row| (*row).clone()).collect(),copied))
+}
+
+fn excluded(values: &Value, count: usize) -> Result<BTreeSet<usize>>
+{
+    let Some(raw) = values.get("excluded_instances")
+    else
     {
-        return Err(Error::Integrity("갱신한 반복 사본의 수가 보존 이력과 다릅니다.").at_field(FIELD));
+        return Ok(BTreeSet::new());
+    };
+    let values = raw.as_array().filter(|indices| indices.len() < count)
+        .ok_or_else(|| Error::Schema("제외 순번에는 원본을 제외한 2~반복 수 사이의 정수를 한 번씩 지정하세요.").at_field("excluded_instances"))?;
+    let mut omitted = BTreeSet::new();
+    for index in values
+    {
+        let index = index.as_u64().map(|index| index as usize).filter(|index| (2..=count).contains(index))
+            .ok_or_else(|| Error::Schema("제외 순번은 원본을 제외한 정수여야 합니다.").at_field("excluded_instances"))?;
+        if !omitted.insert(index)
+        {
+            return Err(Error::Schema("제외 순번을 한 번씩 지정하십시오.").at_field("excluded_instances"));
+        }
     }
-    Ok(patches)
+    Ok(omitted)
+}
+
+fn spacing(operation: &Value, values: &Value, included: &[usize]) -> Result<()>
+{
+    let finite = |field: &'static str| values[field].as_f64().filter(|number| number.is_finite())
+        .ok_or_else(|| Error::Unit("반복에 유한한 수량이 필요합니다.").at_field(field));
+    if operation == "linear_pattern"
+    {
+        let [x,y] = [finite("dx_mm")?,finite("dy_mm")?];
+        if x == 0.0 && y == 0.0
+        {
+            return Err(Error::Conflict("반복 피치를 지정하십시오.").at_field("dx_mm"));
+        }
+        return Ok(());
+    }
+    let step = finite("step_deg")?;
+    if step.abs() <= 0.0 || step.abs() >= 360.0
+    {
+        return Err(Error::Schema("원형 반복 간격의 절댓값은 0보다 크고 360도보다 작아야 합니다.").at_field("step_deg"));
+    }
+    let mut angles = included.iter().map(|index| (step*(*index as f64)).rem_euclid(360.0)).collect::<Vec<_>>();
+    angles.sort_by(f64::total_cmp);
+    angles.push(angles[0]+360.0);
+    if angles.windows(2).any(|pair| pair[1]-pair[0] <= 1e-10)
+    {
+        return Err(Error::Conflict("반복한 회전 위치가 겹칩니다. 개수나 간격을 조정하십시오.").at_field("step_deg"));
+    }
+    Ok(())
+}
+
+
+const CREATE: &[&str] = &["linear_pattern","circular_pattern"];
+const EDIT: &[&str] = &["edit_linear_pattern","edit_circular_pattern","detach_pattern"];
+
+pub(in crate::project) fn is_pattern(operation: &str) -> bool
+{
+    CREATE.contains(&operation) || EDIT.contains(&operation)
+}
+
+pub(in crate::project) fn settings<'a>(document: &'a Value, chosen: &[Value], operation: &str) -> Result<&'a Value>
+{
+    Ok(&matching_feature(document,chosen,operation)?.head["values"])
+}
+
+fn matching_feature<'a>(document: &'a Value, chosen: &[Value], operation: &str) -> Result<Feature<'a>>
+{
+    let kind = operation.strip_prefix("edit_");
+    let mut candidates = features(document)?.into_iter().filter(|pattern| {
+        (kind.is_none() || pattern.root["operation"].as_str() == kind) && !chosen.is_empty()
+            && chosen.iter().all(|row| identifier(&row["id"]).is_ok_and(|id| pattern.seeds.contains(id) || pattern.copies.contains(id)))
+    });
+    let first = candidates.next().filter(|_| candidates.next().is_none())
+        .ok_or_else(|| Error::Conflict("편집할 반복에 속한 고유한 사본을 선택하세요.").at_field(FIELD))?;
+    Ok(first)
+}
+
+/// @brief 생성과 설정 편집을 같은 사본 생성기로 계산하고 원래 순번의 이름과 ID를 보존한다.
+pub(in crate::project) fn candidate(document: &Value, chosen: &[Value], operation: &str, values: &Value, origin: Uuid)
+    -> Result<(Vec<Value>,Vec<Value>,Value)>
+{
+    if CREATE.contains(&operation)
+    {
+        let source = chosen.iter().collect::<Vec<_>>();
+        let (mut output,copies) = generate(document,&source,&json!(operation),values,origin,&BTreeMap::new())?;
+        output.extend(copies.into_iter().map(|(_,row)| row));
+        return Ok((chosen.to_vec(),output,json!({"linked_pattern":true})));
+    }
+    let feature = matching_feature(document,chosen,operation)?;
+    let by_id = rows(&document["geometry"]).iter().map(|row| Ok((identifier(&row["id"])?,row)))
+        .collect::<Result<BTreeMap<_,_>>>()?;
+    let saved = rows(&feature.head["after"]);
+    let expected = saved.iter().map(|row| {
+        by_id.get(identifier(&row["id"])?).copied()
+            .ok_or_else(|| Error::Conflict("반복에 포함된 원본 또는 사본이 삭제되었습니다.").at_field(FIELD))
+    }).collect::<Result<Vec<_>>>()?;
+    let linked = feature.head["engine"]["linked_pattern"] == true;
+    let output = if operation == "detach_pattern"
+    {
+        expected.iter().map(|row| (*row).clone()).collect()
+    }
+    else
+    {
+        if !linked && expected.iter().zip(saved).any(|(a,b)| a["id"].as_str().is_some_and(|id| !feature.seeds.contains(id)) && *a != b)
+        {
+            return Err(Error::Conflict("과거 독립 복사본이 따로 편집되었습니다.").at_field(FIELD));
+        }
+        let root = Uuid::parse_str(identifier(&feature.root["id"])?).map_err(|_| Error::Integrity("반복 원본 UUID가 다릅니다."))?;
+        let stored = names(document,&feature,&expected)?;
+        let source = rows(&feature.root["selection_ids"]).iter().map(|id| {
+            by_id.get(identifier(id)?).copied().ok_or(Error::Integrity("반복의 원래 도체를 찾을 수 없습니다."))
+        }).collect::<Result<Vec<_>>>()?;
+        let (mut result,copies) = generate(document,&source,&feature.root["operation"],values,root,&stored)?;
+        for old in &expected
+        {
+            let id = identifier(&old["id"])?;
+            if feature.copies.contains(id) && copies.iter().find(|(_,row)| row["id"] == id).map(|(_,row)| row) != Some(*old)
+            {
+                protected(document,&feature,id)?;
+            }
+        }
+        result.extend(copies.into_iter().map(|(_,row)| row));
+        if linked && expected.iter().copied().eq(&result) && feature.head["values"] == *values
+        {
+            return Err(Error::Conflict("반복 설정과 배치가 현재 값과 같습니다.").at_field("values"));
+        }
+        result
+    };
+    let engine = json!({"linked_pattern":operation != "detach_pattern","pattern_parent":feature.head["id"]});
+    Ok((expected.into_iter().cloned().collect(),output,engine))
+}
+
+fn names(document: &Value, feature: &Feature<'_>, expected: &[&Value]) -> Result<BTreeMap<String,Value>>
+{
+    let mut names = BTreeMap::new();
+    let mut remember = |row: &Value| -> Result<()> {
+        let id = identifier(&row["id"])?;
+        if !feature.seeds.contains(id) && let Some(name) = row.get("name")
+        {
+            names.entry(id.to_owned()).or_insert_with(|| name.clone());
+        }
+        Ok(())
+    };
+    for row in expected
+    {
+        remember(row)?;
+    }
+    let archived = rows(&document["extensions"][KEY]["records"]);
+    let mut ancestor = Some(feature.head);
+    let mut visited = BTreeSet::new();
+    while let Some(record) = ancestor
+    {
+        if !visited.insert(identifier(&record["id"])?)
+        {
+            return Err(Error::Conflict("반복의 이름 보존 경로에 순환 참조가 있습니다.").at_field(FIELD));
+        }
+        for row in rows(&record["after"]).iter().chain(rows(&record["before"]))
+        {
+            remember(row)?;
+        }
+        let parent = &record["engine"]["pattern_parent"];
+        ancestor = archived.iter().find(|entry| entry["id"] == *parent);
+    }
+    Ok(names)
 }
 
 enum Transform
@@ -262,13 +453,17 @@ impl Transform
 {
     fn parse(kind: &Value, values: &Value, index: usize) -> Result<Self>
     {
-        let read = |key: &str| values[key].as_f64().filter(|value| value.abs() <= 1e6)
-            .ok_or_else(|| Error::at_path("E_SCHEMA", "반복에 유한한 수량이 필요합니다.", key));
+        let read = |key: &str| values[key].as_f64().filter(|value| value.is_finite())
+            .ok_or_else(|| Error::at_path("E_UNIT", "반복에 유한한 수량이 필요합니다.", key));
         if kind == "linear_pattern"
         {
             return Ok(Self::Translate {x: read("dx_mm")? * index as f64, y: read("dy_mm")? * index as f64});
         }
         let pivot = [read("pivot_x_mm")?, read("pivot_y_mm")?];
+        if pivot.iter().any(|coordinate| coordinate.abs() > 1e6)
+        {
+            return Err(Error::Resource("회전 중심이 좌표 상한을 초과했습니다.").at_field("pivot_x_mm"));
+        }
         let angle = read("step_deg")? * index as f64;
         let (sin, cos) = crate::project::precision::transform::rotation_sin_cos(angle);
         Ok(Self::Rotate {pivot, angle, sin, cos})

@@ -97,7 +97,7 @@ impl Project
         let mut history = self.edit_history().clone();
         history.record(Edit {
             before: expected, after: edit.revision_id, command_id: Some(edit.command_id),
-            target: EditTarget::Archive { changed_ids: candidate.changed_ids.clone(),
+            target: EditTarget::Archive { changed_ids: candidate.changed_ids.clone(), undo_changed_ids: None,
                 undo_invalidation: invalidation.clone(), redo_invalidation: invalidation.clone() },
         });
         edit.changed_ids = candidate.changed_ids;

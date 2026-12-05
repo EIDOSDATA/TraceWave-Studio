@@ -99,7 +99,7 @@ impl Project
         let invalidation = vec!["revision".to_owned(),"exports".to_owned()];
         let mut history = self.edit_history().clone();
         history.record(Edit {before:expected,after:edit.revision_id,command_id:Some(edit.command_id),target:EditTarget::Archive {
-            changed_ids:Vec::new(),undo_invalidation:invalidation.clone(),redo_invalidation:invalidation.clone(),
+            changed_ids:Vec::new(),undo_changed_ids:None,undo_invalidation:invalidation.clone(),redo_invalidation:invalidation.clone(),
         }});
         edit.invalidation_set = Some(invalidation);
         edit.native_command = Some(NativeCommand::DrawingAnnotations);

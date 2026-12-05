@@ -404,6 +404,7 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
         let document = root.join("revisions").join(revision.to_string()).join("project.json");
         Ok(serde_json::from_slice(&read_bounded(&document)?)?)
     };
+    let mut undo_changed_ids = None;
     let mut changed_ids = if forward["type"] == crate::project::ANNOTATION_COMMAND || inverse["type"] == crate::project::ANNOTATION_COMMAND
     {
         if forward["type"] != inverse["type"]
@@ -418,7 +419,9 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
     }
     else if crate::project::precision::supported_archive(&command["precision_editor"])
     {
-        crate::project::precision::archive_commands(&load("old_revision")?,&load("new_revision")?,forward,inverse)?
+        let (redo,undo) = crate::project::precision::archive_commands(&load("old_revision")?,&load("new_revision")?,forward,inverse)?;
+        undo_changed_ids = Some(undo);
+        redo
     }
     else if command.get("pcb_editor").is_some()
     {
@@ -480,6 +483,7 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
         command_id:Some(command_id),
         target:EditTarget::Archive {
             changed_ids,
+            undo_changed_ids,
             undo_invalidation: archived_invalidation(inverse),
             redo_invalidation: archived_invalidation(forward),
         },

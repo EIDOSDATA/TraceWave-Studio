@@ -120,7 +120,7 @@ impl Project
         }
         let mut history = History::default();
         history.record(Edit {before:baseline,after:adopted,command_id:Some(command),target:EditTarget::Archive {
-            changed_ids:changed_ids.clone(),undo_invalidation:scopes.clone(),redo_invalidation:scopes.clone(),
+            changed_ids:changed_ids.clone(),undo_changed_ids:None,undo_invalidation:scopes.clone(),redo_invalidation:scopes.clone(),
         }});
         let status = history.status();
         let edit = copy.commit_edit(prepared.adopted,PendingEdit {

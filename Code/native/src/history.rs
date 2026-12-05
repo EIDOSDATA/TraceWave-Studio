@@ -44,6 +44,8 @@ pub(crate) enum EditTarget
     Conductor { geometry_id: Uuid },
     Archive {
         changed_ids: Vec<Uuid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_changed_ids: Option<Vec<Uuid>>,
         #[serde(default)]
         undo_invalidation: Vec<String>,
         #[serde(default)]

@@ -32,7 +32,7 @@ impl Project
         let invalidation: Vec<_> = INVALIDATION.iter().map(|scope| (*scope).to_owned()).collect();
         let mut history = self.edit_history().clone();
         history.record(Edit {before:expected,after:edit.revision_id,command_id:Some(edit.command_id),target:EditTarget::Archive {
-            changed_ids:changed.clone(),undo_invalidation:invalidation.clone(),redo_invalidation:invalidation.clone(),
+            changed_ids:changed.clone(),undo_changed_ids:None,undo_invalidation:invalidation.clone(),redo_invalidation:invalidation.clone(),
         }});
         edit.changed_ids = changed;
         edit.invalidation_set = Some(invalidation);

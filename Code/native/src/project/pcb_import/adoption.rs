@@ -147,7 +147,7 @@ impl Project
         let invalidation: Vec<_> = INVALIDATION.iter().map(|scope| (*scope).to_owned()).collect();
         let mut history = self.edit_history().clone();
         history.record(Edit {before:expected,after:revision_id,command_id:Some(command),target:EditTarget::Archive {
-            changed_ids:prepared.changed_ids.clone(),undo_invalidation:invalidation.clone(),redo_invalidation:invalidation.clone(),
+            changed_ids:prepared.changed_ids.clone(),undo_changed_ids:None,undo_invalidation:invalidation.clone(),redo_invalidation:invalidation.clone(),
         }});
         self.commit_edit(document,PendingEdit {request_key:key,request_hash:digest,command_id:command,revision_id,
             changed_ids:prepared.changed_ids,invalidation_set:Some(invalidation),history_action:None,

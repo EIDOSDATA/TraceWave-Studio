@@ -191,7 +191,7 @@ impl Project
         let invalidation = INVALIDATION.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
         let mut history = self.edit_history().clone();
         history.record(Edit {before:expected,after:revision_id,command_id:Some(command),target:EditTarget::Archive {
-            changed_ids:prepared.changed_ids.clone(),undo_invalidation:invalidation.clone(),redo_invalidation:invalidation.clone(),
+            changed_ids:prepared.changed_ids.clone(),undo_changed_ids:None,undo_invalidation:invalidation.clone(),redo_invalidation:invalidation.clone(),
         }});
         let editor = json!({"operation":input["operation"],"input":input["values"],"reason":input["reason"],"review_hash":review_hash});
         let migration = (before["schema_version"] != document["schema_version"]).then(||

@@ -3,7 +3,7 @@
 pub(super) mod copper;
 mod geometry;
 mod geometry_dependencies;
-mod pattern;
+pub(super) mod pattern;
 mod port;
 pub(super) mod rules;
 mod stack;
@@ -195,7 +195,7 @@ impl Project
         let mut history = self.edit_history().clone();
         history.record(Edit {
             before: expected, after: edit.revision_id, command_id: Some(edit.command_id),
-            target: EditTarget::Archive {changed_ids: changed.changed_ids.clone(),
+            target: EditTarget::Archive {changed_ids: changed.changed_ids.clone(),undo_changed_ids:None,
                 undo_invalidation: invalidation.clone(), redo_invalidation: invalidation.clone()},
         });
         let migration = (before["schema_version"] != SCHEMA).then(||
