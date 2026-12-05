@@ -16,6 +16,7 @@ mod via;
 mod stackup;
 mod publication;
 mod reception;
+pub(super) mod pcb_board;
 
 use super::*;
 use edges::{Edge, Point};

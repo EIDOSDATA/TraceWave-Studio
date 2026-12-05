@@ -233,7 +233,7 @@ fn apply_name(row: &mut Value, source: &Value, label: &str)
     row["label"] = json!(label);
 }
 
-fn labels(geometry: &[Value]) -> Result<BTreeMap<String,String>>
+pub(super) fn labels(geometry: &[Value]) -> Result<BTreeMap<String,String>>
 {
     let mut numbered = BTreeMap::<&str,u64>::new();
     let stored: Vec<_> = geometry.iter().filter_map(|row| row["name"].as_str()).collect();

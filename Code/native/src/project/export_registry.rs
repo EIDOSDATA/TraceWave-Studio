@@ -113,7 +113,7 @@ impl Project
             "profiles":[{"id":DRAWING_PROFILE,"label":"연관 기술 도면","formats":["pdf","svg","dxf"],"build_formats":DRAWING_BUILD_FORMATS,
                     "preview_views":["outline","layer","stackup","detail"],"supported":true},
                 {"id":CAD_PROFILE,"label":"STEP 기계 형상","formats":["step"],"supported":true},
-                {"id":"rfad.exchange.kicad-board/0.1","label":"KiCad 보드","formats":["kicad_pcb"],"supported":false},
+                {"id":BOARD_PROFILE,"label":"KiCad 보드","formats":["kicad_pcb"],"build_formats":[],"supported":true},
                 {"id":"rfad.exchange.kicad-footprint/0.1","label":"KiCad 풋프린트","formats":["kicad_mod"],"supported":false},
                 {"id":"rfad.exchange.cam/0.1","label":"Gerber / XNC / Job","formats":["gerber_job"],"supported":false}],
             "pcb":{"artwork_layers":artwork,"footprints":footprints,"default_cam_layer_ids":cam},

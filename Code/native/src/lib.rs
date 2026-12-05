@@ -42,6 +42,8 @@ pub enum Error
     Version(&'static str),
     #[error("E_CONFLICT {0}")]
     Conflict(&'static str),
+    #[error("E_REFERENCE {0}")]
+    Reference(&'static str),
     #[error("E_RESOURCE {0}")]
     Resource(&'static str),
     #[error("E_UNIT {0}")]

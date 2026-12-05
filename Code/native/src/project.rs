@@ -59,6 +59,7 @@ pub(crate) use network_import::{IMPORT_PROFILE as NETWORK_IMPORT_PROFILE, MAX_IM
 pub(crate) use study::{StudyControl, StudyCreate};
 pub(crate) use design_sweep::{DESIGN_SWEEP_PROFILE, MAX_PROCESS_CSV_BYTES};
 pub(crate) use drawing::{DRAWING_BUILD_FORMATS, DRAWING_PROFILE};
+pub(crate) use drawing::pcb_board::BOARD_PROFILE;
 pub(crate) use drawing::annotations::{ANNOTATION_COMMAND, ANNOTATION_EXTENSION, archive_commands as drawing_annotation_archive_commands};
 pub(crate) use handoff_evidence::{EVIDENCE_METHOD, EVIDENCE_PROFILE, HANDOFF_PROFILE, PACKAGE_BUILD, PACKAGE_LIST, PACKAGE_PREVIEW,
     PACKAGE_READ, PACKAGE_RECEIPT};

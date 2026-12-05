@@ -785,6 +785,45 @@ impl Session
         let (key, epoch) = mutation_identity(params)?;
         let context = &params["context"];
         let data = &params["input"];
+        if matches!(method,"export.preview" | "export.build") && data["profile"] == crate::project::BOARD_PROFILE
+        {
+            let build = method == "export.build";
+            let required: &[&str] = if build {&["snapshot","profile","format","options","review_hash"]}
+                else if data.get("view_layer_id").is_some() {&["snapshot","profile","format","options","view_layer_id"]}
+                else {&["snapshot","profile","format","options"]};
+            if !fields(context,&["project_id"]) || identity(&context["project_id"])? != self.project().id()
+                || !fields(data,required) || !fields(&data["snapshot"],&["snapshot_id","content_hash"])
+                || !empty(&data["options"])
+            {
+                return Err(Error::Schema("KiCad 보드에는 프로젝트, 봉인 스냅샷과 빈 출력 옵션이 필요합니다."));
+            }
+            identity(&data["snapshot"]["snapshot_id"])?;
+            if let Some(layer) = data.get("view_layer_id")
+            {
+                identity(layer)?;
+            }
+            if data["format"] != "kicad_pcb"
+            {
+                return Err(Error::Unsupported("PCB 교환 profile과 파일 형식이 다릅니다."));
+            }
+            if build
+            {
+                if !data["review_hash"].as_str().is_some_and(valid_digest)
+                {
+                    return Err(Error::Integrity("검토한 KiCad 보드의 정규 SHA-256이 필요합니다."));
+                }
+                return Err(Error::Unsupported("KiCad 보드의 네이티브 파일 발행이 필요합니다."));
+            }
+            let digest = canonical_hash(&json!({"method":method,"context":context,"input":data}))?;
+            if let Some(ack) = self.project().replay_job(epoch,key,&digest,now)?
+            {
+                return Ok(ack);
+            }
+            let preview = self.project().pcb_board_preview(data)?;
+            return self.project_mut().admit_job(JobRequest {
+                epoch,key:key.to_owned(),digest,expected:None,operation:Operation::CadPreview {preview},
+            },now);
+        }
         if matches!(method,"export.preview" | "export.build") && data["profile"] == crate::project::DRAWING_PROFILE
         {
             let build = method == "export.build";
@@ -2213,6 +2252,7 @@ fn domain_fault(id: Value, error: Error) -> Value
         Error::MissingArtifact(_) => (1018, "E_MISSING_ARTIFACT"),
         Error::NotFound(_) => (1019, "E_NOT_FOUND"),
         Error::Numeric(_) => (1020, "E_NUMERIC"),
+        Error::Reference(_) => (1099, "E_REFERENCE"),
         Error::Cancelled(_) => (1099, "E_CANCELLED"),
     };
     let text = error.to_string();
