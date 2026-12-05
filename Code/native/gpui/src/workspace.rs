@@ -58,6 +58,8 @@ pub struct Workspace
     result_error: Option<String>,
     pub(crate) results: Option<ResultView>,
     results_tab_focus: Option<FocusHandle>,
+    design_tab_focus: Option<FocusHandle>,
+    output_tab_focus: Option<FocusHandle>,
     jobs: Option<job_view::JobView>,
     pane: Pane,
     output: Option<OutputView>,
@@ -151,6 +153,8 @@ impl Workspace
             result_error: None,
             results: None,
             results_tab_focus: None,
+            design_tab_focus: None,
+            output_tab_focus: None,
             jobs: None,
             pane: Pane::Design,
             output: None,
@@ -532,6 +536,8 @@ impl Render for Workspace
     {
         self.observe_board_window(window, cx);
         let results_focus = self.results_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(17).tab_stop(true)).clone();
+        let design_focus = self.design_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(16).tab_stop(true)).clone();
+        let output_focus = self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true)).clone();
         if let Some(import) = &self.pcb_import
         {
             return div().id("project-pcb-import").w_full().flex().flex_col().flex_1().min_h_0().child(import.render(&self.project,cx));
@@ -541,7 +547,8 @@ impl Render for Workspace
             .child(super::heading("project-name", self.title.clone()))
             .child(label("saved-revision", format!("저장 개정 {}", self.project.saved_revision())))
             .child(div().flex().gap_2()
-                .child(control("show-design", "설계", 16).aria_selected(self.pane == Pane::Design).on_click(cx.listener(|this, _, _, cx| {
+                .child(control("show-design", "설계", 16).track_focus(&design_focus)
+                    .aria_selected(self.pane == Pane::Design).on_click(cx.listener(|this, _, _, cx| {
                     this.cancel_board_drag(cx);
                     this.pane = Pane::Design;
                     if !this.results.as_ref().is_some_and(ResultView::keep_state)
@@ -565,7 +572,8 @@ impl Render for Workspace
                     this.scroll.set_offset(Default::default());
                     cx.notify();
                 })))
-                .child(control("show-output", "출력", 21).aria_selected(self.pane == Pane::Output).on_click(cx.listener(|this, _, _, cx| {
+                .child(control("show-output", "출력", 21).track_focus(&output_focus)
+                    .aria_selected(self.pane == Pane::Output).on_click(cx.listener(|this, _, _, cx| {
                     if let Some(output) = &mut this.output
                     {
                         output.refresh(&this.project);

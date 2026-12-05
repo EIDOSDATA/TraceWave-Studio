@@ -146,6 +146,24 @@ impl Project
             "next_offset":(offset+PAGE_SIZE<count).then_some(offset+PAGE_SIZE)}))
     }
 
+    /// @brief 작업 목록에서 출력의 원래 형식과 검수 대상의 형식을 확인한다.
+    pub fn desktop_output_record_format(&self, id: Uuid) -> Result<&'static str>
+    {
+        let job = self.state.jobs.values().find(|job| job.id == id)
+            .ok_or(Error::Conflict("선택한 출력 기록이 없습니다."))?;
+        let (_,format,_,original) = operation(job).ok_or(Error::Conflict("선택한 작업의 출력 형식이 없습니다."))?;
+        if let Some(original) = original
+        {
+            let (_,format,_,_) = self.state.jobs.values().find(|job| job.id == original).and_then(operation)
+                .ok_or(Error::Integrity("재검수의 원래 출력 형식이 없습니다."))?;
+            Ok(format)
+        }
+        else
+        {
+            Ok(format)
+        }
+    }
+
     /// @brief 소유한 출력과 검수의 봉인 매니페스트 및 보고서를 읽는다.
     pub fn export_get(&self, id: Uuid) -> Result<Value>
     {
@@ -281,7 +299,7 @@ impl Project
     }
 }
 
-fn operation(job: &Job) -> Option<(&'static str,&'static str,&'static str,Option<Uuid>)>
+pub(super) fn operation(job: &Job) -> Option<(&'static str,&'static str,&'static str,Option<Uuid>)>
 {
     Some(match job.operation
     {

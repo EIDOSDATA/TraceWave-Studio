@@ -46,6 +46,11 @@ impl Project
     pub fn read_cad_mesh(&self, manifest_path: &Path) -> Result<CadMesh>
     {
         let manifest: Value = serde_json::from_slice(&read_limited(manifest_path, MIB)?)?;
+        self.decode_cad_mesh(&manifest)
+    }
+
+    pub(crate) fn decode_cad_mesh(&self, manifest: &Value) -> Result<CadMesh>
+    {
         if manifest["schema"] != "rfad.cad-manifest/0.1"
             || manifest["status"] != "generated_unverified"
         {
@@ -66,8 +71,8 @@ impl Project
         {
             return Err(Error::Integrity("CAD 스냅샷의 내용 해시가 저장 개정과 다릅니다."));
         }
-        let mesh_ref = output_reference(&manifest, "display_mesh", run_id, snapshot_id)?;
-        let sidecar_ref = output_reference(&manifest, "sidecar", run_id, snapshot_id)?;
+        let mesh_ref = output_reference(manifest, "display_mesh", run_id, snapshot_id)?;
+        let sidecar_ref = output_reference(manifest, "sidecar", run_id, snapshot_id)?;
         let sidecar: Value = serde_json::from_slice(&self.read_artifact_reference(sidecar_ref, MIB)?)?;
         if sidecar["schema"] != "rfad.step-sidecar/0.1"
             || sidecar["snapshot"] != *snapshot || sidecar["run_id"] != manifest["run_id"]

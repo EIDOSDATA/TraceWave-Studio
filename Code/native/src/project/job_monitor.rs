@@ -1,7 +1,7 @@
 //! @brief 데스크톱 작업 목록에서 영속 작업과 실제 진행 이벤트를 조회한다.
 
 use super::{CadPurpose, Job, Operation, Project};
-use crate::{Error, Result, canonical_hash};
+use crate::{CadMesh, Error, Result, canonical_hash};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -15,6 +15,29 @@ impl Project
         let mut jobs = self.state.jobs.values().collect::<Vec<_>>();
         jobs.sort_by_key(|job| (!active(job), Reverse(job.accepted_at), job.id));
         jobs.into_iter().map(summary).collect()
+    }
+
+    /// @brief 선택 작업의 봉인 매니페스트를 확인하고 바로 그 실행의 CAD 메시를 연다.
+    pub fn desktop_job_cad_mesh(&self, id: Uuid) -> Result<CadMesh>
+    {
+        let job = self.state.jobs.values().find(|job| job.id == id && geometry_completed(job))
+            .ok_or(Error::Conflict("선택한 완료 CAD 형상 작업이 없습니다."))?;
+        let (snapshot, worker_sha256) = match &job.operation
+        {
+            Operation::Cad { snapshot, worker_sha256, .. } => (snapshot, worker_sha256),
+            _ => return Err(Error::Integrity("기록된 CAD 작업 종류가 다릅니다.")),
+        };
+        let reference = result(job)["artifacts"].as_array().into_iter().flatten()
+            .find(|artifact| artifact["role"] == "manifest" && uuid(&artifact["run_id"]) == Some(job.run_id))
+            .ok_or(Error::Integrity("이 실행의 봉인 CAD 매니페스트가 없습니다."))?;
+        let manifest: Value = serde_json::from_slice(&self.read_artifact_reference(reference, 1024 * 1024)?)?;
+        if manifest["snapshot"] != *snapshot || uuid(&manifest["run_id"]) != Some(job.run_id) ||
+            manifest["projection_purpose"].as_str().unwrap_or("geometry") != "geometry" ||
+            manifest["runtime"]["worker_sha256"].as_str() != Some(worker_sha256.as_str())
+        {
+            return Err(Error::Integrity("CAD 매니페스트의 입력 스냅샷, 실행 또는 투영 목적이 다릅니다."));
+        }
+        self.decode_cad_mesh(&manifest)
     }
 
     /// @brief 데스크톱 작업 목록의 취소를 공개 요청과 같은 기록자에 접수한다.
@@ -66,11 +89,21 @@ fn can_cancel(job: &Job) -> bool
         && matches!(job.state(), "preparing" | "running" | "postprocessing"))
 }
 
+fn result(job: &Job) -> &Value
+{
+    job.events.last().and_then(|event| event.get("operation_result")).unwrap_or(&Value::Null)
+}
+
+fn geometry_completed(job: &Job) -> bool
+{
+    job.state() == "completed" && matches!(job.operation, Operation::Cad { purpose: CadPurpose::Geometry, .. })
+}
+
 fn summary(job: &Job) -> Value
 {
     let event = job.events.last().unwrap_or(&Value::Null);
     let operation = &job.operation;
-    let result = &event["operation_result"];
+    let result = result(job);
     let revision = job.revision.or_else(|| uuid(&result["snapshot"]["revision_id"])).or_else(|| match operation
     {
         Operation::Cad { snapshot, .. } => uuid(&snapshot["revision_id"]),
@@ -81,7 +114,8 @@ fn summary(job: &Job) -> Value
         && uuid(&result["artifact_id"]) == Some(job.run_id) && result["normalized_result"].is_object()).then_some(job.run_id);
     json!({"id":job.id,"run_id":job.run_id,"title":title(operation),"state":job.state(),"active":active(job),
         "revision":revision,"accepted_utc":utc(job.accepted_at),"phase":event["phase"],"solver_run":solver_run,
-        "can_cancel":can_cancel(job)})
+        "cad_ready":geometry_completed(job),"output_ready":job.state() == "completed" && !geometry_completed(job)
+            && super::export_registry::operation(job).is_some(),"can_cancel":can_cancel(job)})
 }
 
 fn title(operation: &Operation) -> &'static str

@@ -90,6 +90,18 @@ impl OutputView
         view
     }
 
+    /// @brief 작업 목록이 선택한 발행 또는 재검수의 원본 형식과 상세를 표시한다.
+    pub(crate) fn open_job_record(&mut self, project: &Project, id: Uuid) -> Result<()>
+    {
+        let format = project.desktop_output_record_format(id)?;
+        let detail = project.export_get(id)?;
+        self.select_work_format(project, format)?;
+        self.detail = detail;
+        self.details_open = true;
+        self.error = None;
+        Ok(())
+    }
+
     /// @brief 설계 개정이 바뀌어도 명시적으로 선택한 기존 스냅샷을 유지한다.
     pub(crate) fn refresh(&mut self, project: &Project)
     {

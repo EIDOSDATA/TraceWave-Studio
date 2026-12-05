@@ -70,6 +70,7 @@ impl OrbitView
         });
         div().w_full().flex().flex_col().gap_2().child(section_title("CAD 표시 메시"))
             .child(label("cad-revision", caption))
+            .child(label("cad-run", format!("CAD 실행 {}", self.mesh.run_id)))
             .child(div().id("cad-view").accessibility_id("cad-view").role(Role::Image)
                 .aria_label("CAD 표시 메시").w_full().h(px(300.)).overflow_hidden()
                 .border_1().border_color(rgb(0xd0d8e3)).bg(rgb(0xe9f0f6))

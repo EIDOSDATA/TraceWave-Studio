@@ -6,6 +6,8 @@ use tracewave_core::Project;
 use uuid::Uuid;
 
 use super::{Pane, Workspace, control, label, named_control, section_title};
+use crate::orbit::OrbitView;
+use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
 const PAGE_SIZE: usize = 12;
@@ -171,6 +173,10 @@ impl JobView
         panel.when_some(identity(&row["solver_run"]), |panel, run| panel.child(
             control("job-open-solver-result", "이 해석 결과 열기", 45)
                 .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_job_result(run, window, cx)))))
+            .when(row["cad_ready"] == true, |panel| panel.child(control("job-open-cad-result", "CAD 형상 열기", 45)
+                .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_job_cad(id, window, cx)))))
+            .when(row["output_ready"] == true, |panel| panel.child(control("job-open-output-record", "출력 기록 열기", 45)
+                .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_job_output(id, window, cx)))))
     }
 }
 
@@ -204,6 +210,48 @@ impl Workspace
                     self.scroll.set_offset(Default::default());
                 }
                 self.error = None;
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    fn open_job_cad(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    {
+        match self.project.desktop_job_cad_mesh(id)
+        {
+            Ok(mesh) =>
+            {
+                self.orbit = Some(OrbitView::new(mesh));
+                self.mesh_error = None;
+                self.error = None;
+                self.pane = Pane::Design;
+                self.scroll.scroll_to_top_of_item(4);
+                if let Some(focus) = self.design_tab_focus.as_ref()
+                {
+                    focus.focus(window, cx);
+                }
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    fn open_job_output(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let output = self.output.get_or_insert_with(|| OutputView::open(&self.project, cx));
+        match output.open_job_record(&self.project, id)
+        {
+            Ok(()) =>
+            {
+                self.error = None;
+                self.pane = Pane::Output;
+                self.scroll.set_offset(Default::default());
+                if let Some(focus) = self.output_tab_focus.as_ref()
+                {
+                    focus.focus(window, cx);
+                }
+                OutputView::watch(self, cx);
             }
             Err(error) => self.error = Some(error.to_string()),
         }
