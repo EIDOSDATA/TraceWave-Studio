@@ -49,7 +49,7 @@ const FILE_METHODS: &[(&str, &str)] = &[
     ("snapshot.create", "API-005"),
     ("design.validate", "API-006"),
 ];
-const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.search", "catalog.get", "catalog.stackup_draft"];
+const CATALOG_METHODS: &[&str] = &["catalog.status", "catalog.connect", "catalog.search", "catalog.get", "catalog.stackup_draft"];
 const PCB_SELECTION_METHODS: &[&str] = &["pcb.selection.context", "pcb.selection.get", "pcb.selection.preview"];
 const CAD_METHODS: &[(&str, &str)] = &[
     ("geometry.build", "API-008"), ("export.preview", "API-023"), ("export.build", "API-024"), ("export.verify", "API-025"),
@@ -1770,7 +1770,8 @@ impl Session
         self.project_mut().cancel_job(input.epoch, input.key, input.digest, input.job_id, input.reason, now)
     }
 
-    fn catalog_query(&self, method: &str, params: &Value) -> crate::Result<Value>
+    /// @brief 작업 영역에서 선택한 SQLite는 연결 상태 검증에 성공한 경우에만 채택한다.
+    fn catalog_query(&mut self, method: &str, params: &Value) -> crate::Result<Value>
     {
         if !fields(params, &["contract_version", "context", "input"]) || !empty(&params["context"])
             || !params["input"].is_object()
@@ -1783,12 +1784,37 @@ impl Session
         }
         match method
         {
+            "catalog.connect" => self.connect_catalog(&params["input"]),
             "catalog.status" if empty(&params["input"]) => Ok(self.catalog.status()),
             "catalog.search" => self.catalog.search(params["input"].clone()),
             "catalog.get" => self.catalog.get(params["input"].clone()),
             "catalog.stackup_draft" => self.catalog.stackup_draft(&params["input"]),
             _ => Err(Error::Schema("카탈로그 상태 조회에는 빈 입력이 필요합니다.")),
         }
+    }
+
+    fn connect_catalog(&mut self, input: &Value) -> crate::Result<Value>
+    {
+        if !matches!(self.authority, Authority::Workspace { .. })
+        {
+            return Err(Error::Diagnostic {code:"E_STATE", message:"작업 영역 서비스에서 카탈로그를 연결하십시오.",
+                details:json!({})});
+        }
+        let path = input["database"].as_str().filter(|path| !path.is_empty() && path.chars().count() <= 4096 && !path.contains('\0'))
+            .filter(|_| fields(input, &["database"]))
+            .ok_or(Error::Schema("연결할 카탈로그 파일 경로가 필요합니다."))?;
+        let path = Path::new(path);
+        if !path.is_absolute()
+        {
+            return Err(Error::Schema("카탈로그 파일의 전체 경로를 선택하십시오."));
+        }
+        let candidate = Catalog::new(Some(path));
+        let status = candidate.status();
+        if status["available"] == true
+        {
+            self.catalog = candidate;
+        }
+        Ok(status)
     }
 
     fn pcb_selection_query(&self, method: &str, params: &Value) -> crate::Result<Value>

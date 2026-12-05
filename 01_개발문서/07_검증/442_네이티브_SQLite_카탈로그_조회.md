@@ -7,8 +7,16 @@ Rust와 공개 RC10의 읽기 구현을 같은 파일에서 대조했다. 출처
 Rust가 번들 SQLite를 사용해 읽기 전용 트랜잭션에서 카탈로그 개정과 페이지를 결합한다. 별도 JSON-RPC와 MCP 프로세스가 같은 한글·이모지 원문 조각을 반환했으며 기존 개정과 다른 ID로 후속 페이지를 요청하자 `E_CONFLICT`가 반환됐다. 시험용 SQLite 파일도 두 조회 전후에 바이트가 같았다.
 
 - CLI는 `tracewave-core catalog <SQLite 파일> status` 또는 `tracewave-core catalog <SQLite 파일> search|get <입력 JSON>`을 사용한다.
-- 공개 JSON-RPC와 MCP의 `catalog.status`, `catalog.search`, `catalog.get`은 실행 설정 `TRACEWAVE_CATALOG`에서 인덱스 파일을 얻는다. 조회의 context는 빈 객체다.
+- 공개 JSON-RPC와 MCP의 `catalog.status`, `catalog.search`, `catalog.get`은 실행 설정 `TRACEWAVE_CATALOG`에서 시작 인덱스를 얻는다. 작업 영역 연결에서 `catalog.connect`의 `input.database`에 SQLite 전체 경로를 보내 세션의 인덱스를 변경할 수 있다. 두 조회 모두 빈 context를 사용한다.
 - 격리한 공개 RC10 비교 환경에서 `Code/native/comparison/rc10_catalog.py <tracewave-core.exe> <SQLite 파일>`로 대조를 재현한다.
+
+## 작업 영역의 카탈로그 연결
+
+2026-12-06 KST에 `catalog.connect`를 Rust 작업 영역 JSON-RPC와 MCP에 연결했다. 한글·이모지·특수 문자가 있는 전체 경로의 SQLite와 보존한 제조사 인덱스를 순서대로 연결했다. 공개 RC10과 독립 작업 영역에서 상태, 검색, 상세 원문과 OSH Park 코어 적층 초안의 응답을 진입점별 11건씩 대조했다.
+
+- 파일 누락, 손상과 SQLite 버전 불일치에서는 후보의 검사 상태를 반환하고 기존 인덱스의 검색을 계속 사용할 수 있었다. 상대 경로, NUL 문자, 경로 상한, 잘못된 입력 등 8건을 각각 같은 코드로 거절했다. 작업 영역 없이 프로젝트에 바로 연결한 두 진입점에서는 `E_STATE`를 반환했다.
+- 연결은 세션 설정이며 작업 영역을 다시 열면 실행 설정의 인덱스를 사용한다. 비교 전후 작업 영역과 SQLite 4개의 파일 해시는 같았다. 코어 55개, 공개 과정 3개와 저장 왕복 5개가 통과했다.
+- 공개 작업 영역에서 RC10의 187개 메서드 중 153개가 일치했다. 다음은 제조사 원문 층에 대응하는 물성 제안 조회를 옮기는 일이다. [이식 순서](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
 
 ## 관측치, 적층 및 제조사 원문
 

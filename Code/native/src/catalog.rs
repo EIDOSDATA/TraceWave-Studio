@@ -266,7 +266,7 @@ struct Detail
 
 impl Catalog
 {
-    /// @brief 선택적 경로는 실행 설정에서만 받고 원문 자료 디렉터리를 탐색하지 않는다.
+    /// @brief 실행 설정 또는 작업 영역에서 선택한 경로만 사용한다.
     pub fn new(path: Option<&Path>) -> Self
     {
         Self { path: path.map(Path::to_owned) }
@@ -306,9 +306,19 @@ impl Catalog
                     _ => "invalid",
                 };
                 let message = error.to_string();
-                let (code, diagnostic) = message.split_once(' ').unwrap_or(("E_SCHEMA", &message));
+                let (code, diagnostic, details) = match error
+                {
+                    Error::Schema("카탈로그 SQLite 인덱스의 열 또는 값 형식이 올바르지 않습니다.") =>
+                        ("E_SCHEMA", "카탈로그 인덱스를 읽을 수 없거나 형식이 손상되었습니다.", json!({"state":state})),
+                    _ =>
+                    {
+                        let (code, diagnostic) = message.split_once(' ').unwrap_or(("E_SCHEMA", &message));
+                        let details = if state == "invalid" { json!({}) } else { json!({"state":state}) };
+                        (code, diagnostic, details)
+                    }
+                };
                 view["state"] = json!(state);
-                view["diagnostic"] = json!({"code":code,"message":diagnostic,"details":{"state":state}});
+                view["diagnostic"] = json!({"code":code,"message":diagnostic,"details":details});
             }
         }
         view
@@ -477,7 +487,7 @@ impl Catalog
         let version: i64 = database.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version != 1
         {
-            return Err(Error::Version("지원하지 않는 카탈로그 SQLite 버전입니다."));
+            return Err(Error::Version("지원하지 않는 카탈로그 DB 버전입니다."));
         }
         for table in ["meta", "observation_flags", "native_stackup_links"]
             .into_iter().chain(ENTITIES.map(Entity::table))
