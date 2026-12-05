@@ -6,6 +6,7 @@ use zip::ZipArchive;
 
 mod geometry;
 mod gerber;
+mod qorvo;
 mod renesas;
 mod ti;
 
@@ -28,6 +29,7 @@ enum Family
 {
     Renesas,
     Ti,
+    Qorvo,
 }
 
 const CARDS: &[Card] = &[
@@ -42,6 +44,10 @@ const CARDS: &[Card] = &[
     Card {format:"vendor_ti_cc25xx_dipole",member:"CC25xx_Folded_Dipole.spl",revision:"CC2500EM FD 1.1 / DN004",
         archive_sha256:"6f96cc25788f2f079e80fb9847c51234c8597367f36acee21f09dad0aec5cf04",
         sha256:"1736564ac3d74726cf3c86f2abb11161d3ae56a1bf82de8d91c22a6d2d7ef424",family:Family::Ti},
+    Card {format:"vendor_qorvo_wb003",member:"WB003/Gerber_Files/Mini-Hoe_Antenna_Gerbers.zip",
+        revision:"WB003 Mini-Hoe / Gerber 2017-08-28 / DW1000 채널 5",
+        archive_sha256:"2b31dfc905f148d4fbee25625f11de24f1d613020fbba40ecd85fc478f82973d",
+        sha256:"7fb9bb0efb678225639692f257421e6c42eaa444e8888a27b90a4ced826214d9",family:Family::Qorvo},
 ];
 
 const fn renesas_card(format: &'static str, member: &'static str, sha256: &'static str) -> Card
@@ -76,6 +82,8 @@ pub(super) fn identity(format: &str) -> Result<Value>
         Family::Renesas => json!({"dxf":sha256(include_bytes!("vendor/renesas.rs"))}),
         Family::Ti => json!({"spl":sha256(include_bytes!("vendor/ti.rs")),"composition":sha256(include_bytes!("vendor/gerber.rs")),
             "gerber":crate::project::drawing::pcb_board::cam::input::gerber_identity()?["source_sha256"]}),
+        Family::Qorvo => json!({"wb003":sha256(include_bytes!("vendor/qorvo.rs")),"composition":sha256(include_bytes!("vendor/gerber.rs")),
+            "gerber":crate::project::drawing::pcb_board::cam::input::gerber_identity()?["source_sha256"]}),
     };
     let source = json!({"entry":sha256(include_bytes!("vendor.rs")),"reader":reader,
         "geometry":sha256(include_bytes!("vendor/geometry.rs")),"rings":sha256(include_bytes!("manufacturing/regions.rs")),
@@ -104,14 +112,23 @@ pub(super) fn package(format: &str, name: &str, raw: &[u8]) -> Result<Value>
     };
     let member = member.as_deref().unwrap_or(raw);
     let mut losses = vec![loss("vendor_scope","동박만 가져옵니다. 보드, 급전, 포트, 물성은 기존 값이 유지되며 새 도체의 해석 포함은 꺼져 있습니다.")];
-    let (input,anchor) = match card.family
+    let (input,anchor,members) = match card.family
     {
-        Family::Renesas => (renesas::read(member,card.member,&mut losses)?,[0.0,0.0]),
-        Family::Ti => ti::read(member,card.member,&mut losses)?,
+        Family::Renesas => (renesas::read(member,card.member,&mut losses)?,[0.0,0.0],Vec::new()),
+        Family::Ti =>
+        {
+            let (copper,anchor) = ti::read(member,card.member,&mut losses)?;
+            (copper,anchor,Vec::new())
+        }
+        Family::Qorvo =>
+        {
+            let (copper,members) = qorvo::read(member,&mut losses)?;
+            (copper,[0.0,0.0],members)
+        }
     };
     let regions = geometry::regions(input,&mut losses)?;
     let data = json!({"schema":"rfad.vendor-pattern-read/0.1","version":card.revision,"card":public_card(card)?,
-        "regions":regions,"placement_anchor_mm":anchor,"members":[],"losses":losses});
+        "regions":regions,"placement_anchor_mm":anchor,"members":members,"losses":losses});
     let losses: Vec<_> = losses.into_iter().map(|mut row| {
         row["path"] = json!(name);
         row

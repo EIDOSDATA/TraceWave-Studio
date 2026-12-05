@@ -244,6 +244,12 @@ fn overlay_grid(subject: &IntShapes<i64>, clip: &IntShapes<i64>, rule: OverlayRu
     overlay.overlay(rule,FillRule::Positive)
 }
 
+/// @brief 원래 두 도체의 교차를 같은 격자로 계산하고 각각의 소스 동박은 보존한다.
+pub(super) fn intersection(first: &[Polygon<f64>], second: &[Polygon<f64>]) -> Result<Vec<Polygon<f64>>>
+{
+    from_grid(overlay_grid(&grid_shapes(first),&grid_shapes(second),OverlayRule::Intersect))
+}
+
 fn from_grid(shapes: IntShapes<i64>) -> Result<Vec<Polygon<f64>>>
 {
     shapes.into_iter().map(|loops| {
