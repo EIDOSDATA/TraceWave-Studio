@@ -27,4 +27,4 @@ pwsh -NoProfile -File native/check-documents.ps1
 pwsh -NoProfile -File native/check-approved-screens.ps1
 ```
 
-문서 검사는 현재 Markdown 로컬 링크, DrawIO/SVG 라벨과 연결, PNG 크기 및 승인 사본 27개의 정규화 hash를 확인한다. 보관 원문의 당시 상대 경로는 수정하지 않고 현재 링크 검사에서 제외한다. 외부 URL 최신 상태/모든 렌더러의 heading fragment/native DrawIO 왕복/제품 GUI/RF 수용은 이 검사의 범위가 아니다. 구현 감사 --check는 해당 코드/문서 개정의 입력 hash와 일치해야 하며 미커밋 제품 변경이 있으면 게시 기준 생성물과 달라질 수 있다.
+문서 검사는 현재 Markdown 로컬 링크, DrawIO/SVG 라벨과 연결, PNG 크기 및 승인 사본 27개의 정규화 hash를 확인한다. 보관 원문의 당시 상대 경로는 수정하지 않고 현재 링크 검사에서 제외한다. 외부 URL 최신 상태/모든 렌더러의 heading fragment/native DrawIO 왕복/제품 GUI/RF 수용은 이 검사의 범위가 아니다. 구현 감사는 같은 `$core`와 보고서 경로에 `-Check`를 지정해 다시 실행한다. 해당 개정의 코드·문서 입력과 실행 파일의 공개 응답이 보고서와 일치해야 통과한다.

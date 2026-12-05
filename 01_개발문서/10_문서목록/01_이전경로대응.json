@@ -1,7 +1,7 @@
 {
   "schema": "rfad.documentation-path-map/0.1",
-  "date_kst": "2026-11-16",
-  "reason": "개발 문서 통합과 분야별 한글 폴더; 참고자료는 사용자 복구 후 별도 보존",
+  "date_kst": "2026-12-05",
+  "reason": "2026-11-16 분야별 경로 통합과 2026-12-05 프로젝트 안내 통합. 참고자료는 수집 경로로 보존",
   "paths": {
     "01_Docs/01_RFAD_설계_결정과_범위.md": "01_개발문서/02_시스템명세/01_설계_결정과_범위.md",
     "01_Docs/02_RFAD_원본_검토와_병합.md": "01_개발문서/06_분석연구/01_원본_검토와_병합.md",
@@ -92,7 +92,7 @@
     "Code/docs/features/materials/material_loss_models.md": "01_개발문서/05_기능설계/03_재료/03_재료손실과_제조사물성.md",
     "Code/docs/features/materials/pcb_catalog_contract.md": "01_개발문서/05_기능설계/03_재료/01_기판카탈로그_조회계약.md",
     "Code/docs/features/materials/pcb_selection_contract.md": "01_개발문서/05_기능설계/03_재료/02_기판선택과_적층적용_계약.md",
-    "Code/docs/features/project/README.md": "01_개발문서/05_기능설계/01_프로젝트/README.md",
+    "Code/docs/features/project/README.md": "01_개발문서/05_기능설계/README.md",
     "Code/docs/features/project/project_persistence.md": "01_개발문서/05_기능설계/01_프로젝트/01_프로젝트_명령과_저장.md",
     "Code/docs/ifa_convergence.md": "01_개발문서/06_분석연구/05_역에프안테나_격자와_경계수렴.md",
     "Code/docs/implementation_audit.md": "01_개발문서/07_검증/06_승인요구와_구현대조.md",
@@ -350,7 +350,7 @@
     "01_Docs/features/materials/pcb_selection_contract.md": "01_개발문서/05_기능설계/03_재료/02_기판선택과_적층적용_계약.md",
     "01_Docs/features/materials/README.md": "01_개발문서/05_기능설계/03_재료/README.md",
     "01_Docs/features/project/project_persistence.md": "01_개발문서/05_기능설계/01_프로젝트/01_프로젝트_명령과_저장.md",
-    "01_Docs/features/project/README.md": "01_개발문서/05_기능설계/01_프로젝트/README.md",
+    "01_Docs/features/project/README.md": "01_개발문서/05_기능설계/README.md",
     "01_Docs/screen_design/assets/current-explorer.png": "01_개발문서/04_화면설계/01_그림자료/12_현재_프로젝트탐색.png",
     "01_Docs/screen_design/assets/current-tools.png": "01_개발문서/04_화면설계/01_그림자료/11_현재_도구영역.png",
     "01_Docs/screen_design/assets/edit-lifecycle.png": "01_개발문서/04_화면설계/01_그림자료/02_편집초안과_저장흐름.png",
@@ -548,6 +548,7 @@
     "01_개발문서/12_보관이력/01_승인기준선/01_삼점사/repository_README.md": "01_개발문서/12_보관이력/01_승인기준선/01_삼점사/01_저장소안내원문.md",
     "01_개발문서/12_보관이력/02_초기제안/pcb_material_catalog.md": "01_개발문서/12_보관이력/02_초기제안/02_기판재료_카탈로그_최초제안.md",
     "01_개발문서/12_보관이력/02_초기제안/template_design.md": "01_개발문서/12_보관이력/02_초기제안/01_형상템플릿_최초제안.md",
+    "01_개발문서/05_기능설계/01_프로젝트/README.md": "01_개발문서/05_기능설계/README.md",
     "01_개발문서/documentation_policy.md": "01_개발문서/02_문서관리와_변경규칙.md"
   },
   "directories": {
