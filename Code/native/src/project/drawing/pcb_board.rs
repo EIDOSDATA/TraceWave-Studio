@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 mod sexpr;
+mod fill;
 mod writer;
 mod package;
 
@@ -218,29 +219,7 @@ impl<'a> Board<'a>
         let geometry = records(&self.document["geometry"]);
         let shapes = records(&self.scene["shapes"]);
         let lands = through_lands(&self.holes,&self.footprints,geometry,shapes,&self.conductors)?;
-        let mut cuts = self.cutouts.iter().map(|row| boundary(&row["shape"],0.0)).collect::<Result<Vec<_>>>()?;
-        let mut shells = Vec::new();
-        for hole in &self.holes
-        {
-            let plating = &hole["plating"];
-            if lands.contains(id(hole)?)
-            {
-                cuts.push(boundary(&hole["shape"],0.0)?);
-            }
-            else if plating["state"] == "plated"
-            {
-                let offset = edges::positive(&plating["thickness_mm"])?;
-                let outer = boundary(&hole["shape"],offset)?;
-                let mut shell = outer.clone();
-                shell.extend(boundary(&hole["shape"],0.0)?);
-                shells.push((hole,shell));
-                cuts.push(outer);
-            }
-            else
-            {
-                cuts.push(boundary(&hole["shape"],0.0)?);
-            }
-        }
+        let machining = self.machining(&lands)?;
         for row in geometry.iter().filter(|row| row["include_in_export"] == true)
         {
             let loops = if row["kind"] == "via"
@@ -255,7 +234,7 @@ impl<'a> Board<'a>
             {
                 let shape = shapes.iter().find(|shape| shape["id"] == row["id"])
                     .ok_or(Error::Integrity("봉인 PCB 도체 경계가 없습니다."))?;
-                remove(via::drill(edges::shape(shape)?,vias,selected)?,cuts.iter().cloned().map(Ok))?
+                machining.copper(shape,selected,vias)?
             }
             else
             {
@@ -263,11 +242,37 @@ impl<'a> Board<'a>
             };
             paths.push(self.path(&loops,&row["id"],selected,&row["net_id"],Some(COPPER)));
         }
-        for (hole,shell) in shells
+        for (hole,shell) in &machining.shells
         {
-            paths.push(self.path(&shell,&hole["id"],selected,&hole["plating"]["net_id"],Some(COPPER)));
+            paths.push(self.path(shell,&hole["id"],selected,&hole["plating"]["net_id"],Some(COPPER)));
         }
         Ok(())
+    }
+
+    /// @brief 도금 벽과 관통 랜드의 완성 홀을 분리해 같은 가공 경계를 검토 및 발행에 제공한다.
+    fn machining(&self, lands: &BTreeSet<&str>) -> Result<Machining<'_>>
+    {
+        let mut cuts = self.cutouts.iter().map(|row| boundary(&row["shape"],0.0)).collect::<Result<Vec<_>>>()?;
+        let mut shells = Vec::new();
+        for hole in &self.holes
+        {
+            let plating = &hole["plating"];
+            let bore = boundary(&hole["shape"],0.0)?;
+            if lands.contains(id(hole)?) || plating["state"] != "plated"
+            {
+                cuts.push(bore);
+            }
+            else
+            {
+                let offset = edges::positive(&plating["thickness_mm"])?;
+                let outer = boundary(&hole["shape"],offset)?;
+                let mut shell = outer.clone();
+                shell.extend(bore);
+                shells.push((hole,shell));
+                cuts.push(outer);
+            }
+        }
+        Ok(Machining {cuts,shells})
     }
 
     /// @brief 수신 측 좌표 변환과 분리한 원본 mm 경계 및 원본명을 표시한다.
@@ -278,6 +283,22 @@ impl<'a> Board<'a>
         let name = identity.as_str().and_then(|id| self.names.get(id)).map_or("",String::as_str);
         json!({"kind":"path","loops":loops,"source_id":identity,"source_name":name,"layer_id":layer["id"],"net_id":net,
             "role":"geometry","stroke":INK,"stroke_width_mm":0.12,"fill":fill})
+    }
+}
+
+struct Machining<'a>
+{
+    cuts: Vec<Vec<Vec<Edge>>>,
+    shells: Vec<(&'a Value,Vec<Vec<Edge>>)>,
+}
+
+impl Machining<'_>
+{
+    /// @brief 선택 층에 실제로 있는 비아와 기계 경계를 동일 구리 외곽에서 절삭한다.
+    fn copper(&self, shape: &Value, layer: &Value, vias: &[via::Via<'_>]) -> Result<Vec<Vec<Edge>>>
+    {
+        let drilled = via::drill(edges::shape(shape)?,vias,layer)?;
+        remove(drilled,self.cuts.iter().cloned().map(Ok))
     }
 }
 

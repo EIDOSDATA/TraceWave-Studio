@@ -53,6 +53,30 @@ impl Node
         Self::Symbol(value.to_string())
     }
 
+    /// @brief 파일을 발행하기 전에 독립 읽기와 같은 깊이·노드 상한을 적용한다.
+    pub(super) fn validate_size(&self) -> Result<()>
+    {
+        let mut count = 0;
+        self.count_nodes(0,&mut count)
+    }
+
+    fn count_nodes(&self, depth: usize, count: &mut usize) -> Result<()>
+    {
+        *count += 1;
+        if depth >= MAX_DEPTH || *count > MAX_NODES
+        {
+            return Err(Error::Resource("KiCad 모델의 노드 수 또는 깊이가 읽기 상한을 초과했습니다."));
+        }
+        if let Self::List(nodes) = self
+        {
+            for node in nodes
+            {
+                node.count_nodes(depth+1,count)?;
+            }
+        }
+        Ok(())
+    }
+
     /// @brief 모든 이름의 escape 및 숫자 문법을 유지하면서 보드 최상위 목록을 저장한다.
     pub(super) fn encode(&self) -> Result<Vec<u8>>
     {

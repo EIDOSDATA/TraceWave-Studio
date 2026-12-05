@@ -1,6 +1,6 @@
 //! @brief 고정 PCB의 원래 적층, 구리와 기계 가공을 KiCad 보드 식으로 구성한다.
 
-use super::{Board, Edge, aperture, boundary, edges, id, known, profile_shape, quantity, records, through_lands};
+use super::{Board, Edge, Machining, aperture, boundary, edges, fill, id, known, profile_shape, quantity, records, through_lands, via};
 use super::sexpr::{self, Node};
 use crate::{Error, Result};
 use serde_json::{Value, json};
@@ -33,6 +33,7 @@ struct Counts
     footprints: usize,
     artwork: usize,
     keepouts: usize,
+    regions: Vec<Value>,
 }
 
 #[derive(Clone, Copy)]
@@ -94,7 +95,9 @@ impl Model
         let land_holes = through_lands(&board.holes,&board.footprints,geometry,shapes,&board.conductors)?;
         let bundled = board.holes.iter().filter(|hole| hole["id"].as_str().is_some_and(|id| land_holes.contains(id)))
             .flat_map(|hole| records(&hole["plating"]["pad_ids"])).filter_map(Value::as_str).collect::<BTreeSet<_>>();
-        let mut content = Content {board,nets,shapes,geometry,land_holes,bundled,counts};
+        let machining = board.machining(&land_holes)?;
+        let vias = via::read(doc,geometry,shapes,&board.outline)?;
+        let mut content = Content {board,nets,shapes,geometry,land_holes,bundled,counts,machining,vias};
         for row in geometry.iter().filter(|row| row["include_in_export"] == true)
         {
             let identity = id(row)?;
@@ -102,7 +105,7 @@ impl Model
             {
                 continue;
             }
-            let shape = content.shape(identity)?;
+            let shape = find(shapes,identity)?;
             if row["kind"] == "pad"
             {
                 root.push(wrapper(identity,"TraceWave standalone geometry",content.pad(row,shape,"",Local::BOARD)?)?);
@@ -145,7 +148,9 @@ impl Model
                 root.extend(content.keepout(keepout,Local::BOARD)?);
             }
         }
-        Ok(Self {root:Node::List(root),counts:content.counts})
+        let root = Node::List(root);
+        root.validate_size()?;
+        Ok(Self {root,counts:content.counts})
     }
 
     /// @brief 수신용 보드의 실제 UTF-8 바이트를 생성한다.
@@ -164,7 +169,7 @@ impl Model
         }
         Ok(json!({"reader":"bounded S-expression parser","nodes":nodes,"shapes":self.counts.objects,
             "edge_segments":self.counts.edges,"footprints":self.counts.footprints,"artwork_shapes":self.counts.artwork,
-            "keepout_zones":self.counts.keepouts,"regions":[]}))
+            "keepout_zones":self.counts.keepouts,"regions":self.counts.regions}))
     }
 }
 
@@ -177,6 +182,8 @@ struct Content<'a>
     land_holes: BTreeSet<&'a str>,
     bundled: BTreeSet<&'a str>,
     counts: Counts,
+    machining: Machining<'a>,
+    vias: Vec<via::Via<'a>>,
 }
 
 impl Content<'_>
@@ -193,8 +200,12 @@ impl Content<'_>
     }
 
     /// @brief 원래 선폭·원호 중심선·실제 적층 관통 비아를 편집 가능한 구리로 변환한다.
-    fn copper(&self, original: &Value, shape: &Value) -> Result<Vec<Node>>
+    fn copper(&mut self, original: &Value, shape: &Value) -> Result<Vec<Node>>
     {
+        if original["kind"] == "planar_region"
+        {
+            return Ok(vec![self.region(original,shape)?]);
+        }
         let layer = self.layer(original,"layer_id")?;
         let identity = id(original)?;
         let net = &original["net_id"];
@@ -234,9 +245,41 @@ impl Content<'_>
                 Ok(vec![expr!("via",position("at",edges::point(&shape["center"])?)?,expr!("size",n(drill+2.0*wall)?),
                     expr!("drill",n(drill)?),expr!("layers",q(layer)?,q(end)?),connection()?,uuid(identity)?)])
             }
-            Some("planar_region") => Err(Error::Unsupported("KiCad 영역은 구멍과 절삭을 유지하는 초기 채움 검증이 필요합니다.")),
             _ => Err(Error::Unsupported("편집 가능한 KiCad 보드 구리 형식이 필요합니다.")),
         }
+    }
+
+    /// @brief 편집 경계는 원본 윤곽으로 쓰고 실제 가공 뒤의 구리만 초기 채움으로 기록한다.
+    fn region(&mut self, source: &Value, shape: &Value) -> Result<Node>
+    {
+        let layer = self.layer(source,"layer_id")?;
+        let identity = id(source)?;
+        let net = match source["net_id"].as_str()
+        {
+            Some(id) => self.nets.get(id).map(|record| record.1.as_str())
+                .ok_or(Error::Connectivity("KiCad 구리 영역의 net을 고정 원본에서 찾을 수 없습니다."))?,
+            None => "",
+        };
+        let mut fields = zone(identity,layer,expr!("net",q(net)?))?;
+        fields.push(expr!("fill","yes",expr!("thermal_gap","0"),expr!("thermal_bridge_width","0.001"),
+            expr!("island_removal_mode","1")));
+        let original = edges::shape(shape)?;
+        for border in &original
+        {
+            let points = polygon_points(border,Local::BOARD)?;
+            fields.push(expr!("polygon",pts(&points,Local::BOARD)?));
+        }
+        let actual_layer = find(records(&self.board.document["stackup"]),source["layer_id"].as_str().unwrap_or_default())?;
+        let effective = self.machining.copper(shape,actual_layer,&self.vias)?;
+        let fill = fill::partition(&effective)?;
+        for polygon in &fill.polygons
+        {
+            fields.push(expr!("filled_polygon",expr!("layer",q(layer)?),pts(polygon,Local::BOARD)?));
+        }
+        self.counts.regions.push(json!({"source_id":identity,"boundary_loops":original.len(),
+            "machined_loops":effective.len(),"boundary_vertices":fill.boundary_vertices,
+            "cache_polygons":fill.polygons.len(),"cache_area_mm2":fill.material_mm2}));
+        Ok(Node::List(fields))
     }
 
     /// @brief 실제 단일 도체층에 패드를 쓰고 다른 도체, 마스크 또는 페이스트를 자동 추가하지 않는다.
@@ -422,15 +465,20 @@ impl Content<'_>
             }
             _ =>
             {
-                let [border] = loops.as_slice() else
+                if let [border] = loops.as_slice()
                 {
-                    return Err(Error::Unsupported("내부 구멍이 있는 제조 개구의 분할 검증이 필요합니다."));
-                };
-                let points = border.iter().map(|edge| match edge {
-                    Edge::Line {start,..} => Ok(*start),
-                    _ => Err(Error::Unsupported("지원하지 않는 제조 개구 곡선입니다.")),
-                }).collect::<Result<Vec<_>>>()?;
-                vec![graphic_polygon(identity,&points,layer,local,owned)?]
+                    let points = polygon_points(border,local)?;
+                    vec![graphic_polygon(identity,&points,layer,Local::BOARD,owned)?]
+                }
+                else
+                {
+                    let ordered = loops.iter().map(|border| polygon_points(border,local).map(|p| edges::polygon(&p)))
+                        .collect::<Result<Vec<_>>>()?;
+                    let pieces = fill::partition(&ordered)?;
+                    pieces.polygons.iter().enumerate().map(|(index,polygon)| {
+                        graphic_polygon(&part_id(identity,&format!("polygon{index}"))?,polygon,layer,Local::BOARD,owned)
+                    }).collect::<Result<_>>()?
+                }
             }
         };
         self.counts.artwork += objects.len();
@@ -633,6 +681,15 @@ fn circle(identity: &str, center: Point, end: Point, layer: &str, local: Local, 
     Ok(expr!(if owned {"fp_circle"} else {"gr_circle"},position("center",local.point(center))?,position("end",local.point(end))?,
         expr!("stroke",expr!("width",if filled {"0"} else {"0.05"}),expr!("type","solid")),
         expr!("fill",if filled {"solid"} else {"none"}),expr!("layer",q(layer)?),uuid(identity)?))
+}
+
+/// @brief 직선 다각형의 원래 순서를 유지하며 필요한 경우 부품 상대 원점을 적용한다.
+fn polygon_points(border: &[Edge], local: Local) -> Result<Vec<Point>>
+{
+    border.iter().map(|edge| match edge {
+        Edge::Line {start,..} => Ok(local.point(*start)),
+        _ => Err(Error::Integrity("직선 다각형 원본에 원호가 있습니다.")),
+    }).collect()
 }
 
 fn graphic_polygon(identity: &str, points: &[Point], layer: &str, local: Local, owned: bool) -> Result<Node>

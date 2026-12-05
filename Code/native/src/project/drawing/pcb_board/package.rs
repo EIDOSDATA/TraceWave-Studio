@@ -1,6 +1,6 @@
 //! @brief 봉인 KiCad 보드와 동반 설정을 게시하고 해당 원본으로 새 검수 기록을 만든다.
 
-use super::{BOARD_FORMAT, BOARD_PRODUCER, BOARD_PROFILE, Board, review_hash, writer};
+use super::{BOARD_FORMAT, BOARD_PRODUCER, BOARD_PROFILE, Board, fill, review_hash, writer};
 use crate::project::{Project, write_immutable};
 use crate::canonical::sha256;
 use crate::jobs::{Job, Operation};
@@ -267,7 +267,7 @@ fn verification(reader: &Value) -> Value
             "보드 외곽·트랙·패드·기계 홀·슬롯의 보존","공구·제조·RF 물성의 미정 원문 보존"],
         "reader":reader,"kernel_independent":false,"manufacturing_verified":false,"physics_verified":false,
         "recipient_application_verified":false,
-        "limits":{"coordinate_quantum_mm":1e-6,"manufacturing_tolerance":null,"tool_diameter_inferred":false,
+        "limits":{"coordinate_quantum_mm":fill::QUANTUM_MM,"polygon_cache_chord_mm":fill::CHORD_MM,"manufacturing_tolerance":null,"tool_diameter_inferred":false,
             "kicad_refill_verified_by_this_report":false,"kicad_settings_are_manufacturing_rules":false,
             "original_rf_semantics":"sidecar_only","unknown_receiver_material_defaults":"not_authoritative"}})
 }
