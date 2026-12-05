@@ -51,6 +51,8 @@ pub(crate) use pcb_import::{PCB_IMPORT_CHUNK_BYTES, PCB_IMPORT_PROFILE, PCB_IMPO
     archive_pcb_import_commands, pcb_import_capabilities};
 mod solver_jobs;
 mod solver_view;
+mod solver_condition_comparison;
+pub(crate) mod solver_conditions;
 mod result_pages;
 mod result_conditions;
 mod result_metrics;
