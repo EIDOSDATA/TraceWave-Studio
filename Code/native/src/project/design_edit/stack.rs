@@ -21,20 +21,7 @@ pub(super) fn material(document: &Value, record: &mut Value, path: &str) -> Resu
     frequency_range(document, &mut record["validity_hz"], &format!("{path}.validity_hz"))?;
     for field in ["source_refs", "assumptions"]
     {
-        let target = format!("{path}.{field}");
-        let list = record[field].as_array().filter(|list| list.len() <= 128).ok_or_else(||
-            Error::at_path("E_RESOURCE", "출처 또는 가정 목록은 최대 128개여야 합니다.", &target))?;
-        for text in list
-        {
-            if text.as_str().is_none_or(|text| text.trim().is_empty() || text.chars().count() > 1024 || text.contains('\0'))
-            {
-                return Err(Error::at_path("E_SCHEMA", "설계 문자열이 유효하지 않습니다.", &target));
-            }
-            if text.as_str().is_some_and(|text| text.len() > 4096)
-            {
-                return Err(Error::at_path("E_RESOURCE", "설계 문자열의 UTF-8 길이가 상한을 초과합니다.", &target));
-            }
-        }
+        super::validate_strings(&record[field], &format!("{path}.{field}"))?;
     }
     Ok(())
 }

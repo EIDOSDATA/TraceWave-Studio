@@ -5,6 +5,7 @@ mod geometry;
 mod geometry_dependencies;
 mod pattern;
 mod port;
+mod rules;
 mod stack;
 pub(super) use stack::validate_intervals;
 
@@ -25,12 +26,14 @@ pub(crate) enum DesignKind
     Board,
     Set(Entity),
     Remove(Entity),
+    Rule { kind: rules::RuleKind, set: bool },
 }
 
 impl DesignKind
 {
     pub(crate) const COMMANDS: &[&str] = &["board.set", "net.set", "net.remove", "material.set", "material.remove",
-        "layer.set", "layer.remove", "port.set", "port.remove", "geometry.set", "geometry.remove"];
+        "layer.set", "layer.remove", "port.set", "port.remove", "geometry.set", "geometry.remove",
+        "connection.set", "connection.remove", "manufacturing_profile.set", "manufacturing_profile.remove"];
 
     pub(crate) fn parse(name: &str) -> Option<Self>
     {
@@ -47,6 +50,10 @@ impl DesignKind
             "port.remove" => Some(Self::Remove(Entity::Port)),
             "geometry.set" => Some(Self::Set(Entity::Geometry)),
             "geometry.remove" => Some(Self::Remove(Entity::Geometry)),
+            "connection.set" => Some(Self::Rule {kind: rules::RuleKind::Connection, set: true}),
+            "connection.remove" => Some(Self::Rule {kind: rules::RuleKind::Connection, set: false}),
+            "manufacturing_profile.set" => Some(Self::Rule {kind: rules::RuleKind::Manufacturing, set: true}),
+            "manufacturing_profile.remove" => Some(Self::Rule {kind: rules::RuleKind::Manufacturing, set: false}),
             _ => None,
         }
     }
@@ -69,6 +76,7 @@ impl DesignKind
             Self::Board => "board.set".to_owned(),
             Self::Set(kind) => format!("{}.set", kind.name()),
             Self::Remove(kind) => format!("{}.remove", kind.name()),
+            Self::Rule {kind, set} => format!("{}.{}", kind.name(), if set { "set" } else { "remove" }),
         }
     }
 }
@@ -156,7 +164,8 @@ impl Project
             changed.inverse = copper::command(footprint_metadata::command(changed.inverse, metadata), refill.inverse);
         }
         super::constraints::validate(&changed.document)?;
-        let invalidation = INVALIDATION.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
+        let scopes = if matches!(kind, DesignKind::Rule {..}) { rules::INVALIDATION } else { INVALIDATION };
+        let invalidation = scopes.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
         let mut history = self.edit_history().clone();
         history.record(Edit {
             before: expected, after: edit.revision_id, command_id: Some(edit.command_id),
@@ -195,6 +204,7 @@ fn design_edit(before: &Value, kind: DesignKind, payload: &Value) -> Result<Desi
         DesignKind::Board => replace_board(&mut document, payload)?,
         DesignKind::Set(entity) => edit_entity(&mut document, payload, entity, true)?,
         DesignKind::Remove(entity) => edit_entity(&mut document, payload, entity, false)?,
+        DesignKind::Rule {kind, set} => rules::edit(&mut document, kind, payload, set)?,
     };
     Ok(DesignEdit { document, changed_ids, inverse })
 }
@@ -292,7 +302,7 @@ pub(super) fn design_history_schema(first: &Value, second: &Value) -> Result<Opt
     let mut candidate = before.clone();
     candidate["schema_version"] = json!(SCHEMA);
     candidate["board"] = after["board"].clone();
-    for key in ["nets", "materials", "stackup", "ports", "geometry"]
+    for key in ["nets", "materials", "stackup", "ports", "geometry", "connections", "manufacturing_profiles"]
     {
         candidate[key] = after[key].clone();
     }
@@ -584,6 +594,23 @@ pub(super) fn check_count(document: &Value, collection: &str) -> Result<()>
         if common + pcb + rows(&document["board"]["cutouts"]).len() + rows(&document["geometry"]).len() > 256
         {
             return Err(Error::Resource("PCB를 포함한 설계 객체 상한 256개를 초과했습니다.").at_field("pcb"));
+        }
+    }
+    Ok(())
+}
+
+/// @brief 설계 명령에서 출처 문자열의 길이와 원문을 같은 규칙으로 검증한다.
+fn validate_strings(value: &Value, path: &str) -> Result<()>
+{
+    let list = value.as_array().filter(|list| list.len() <= 128).ok_or_else(||
+        Error::at_path("E_RESOURCE", "출처 또는 가정 목록은 최대 128개여야 합니다.", path))?;
+    for item in list
+    {
+        let text = item.as_str().filter(|text| !text.trim().is_empty() && text.chars().count() <= 1024 && !text.contains('\0'))
+            .ok_or_else(|| Error::at_path("E_SCHEMA", "설계 문자열이 유효하지 않습니다.", path))?;
+        if text.len() > 4096
+        {
+            return Err(Error::at_path("E_RESOURCE", "설계 문자열의 UTF-8 길이가 상한을 초과합니다.", path));
         }
     }
     Ok(())
