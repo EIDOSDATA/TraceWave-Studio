@@ -1,7 +1,7 @@
 //! @brief 네이티브 프로젝트의 CLI 조회와 공개 stdio 진입점이다.
 
 use std::{env, fs::File, io::{self, Read}, path::Path};
-use tracewave_core::{Catalog, Project, Session, Transport, build_project_archive, native_cad_worker, native_openems, preview_project_archive,
+use tracewave_core::{Catalog, Project, Session, Transport, build_pcb_catalog, build_project_archive, native_cad_worker, native_openems, preview_project_archive,
     restore_project_archive, review_archive_for_restore, review_project_archive};
 
 fn main() -> Result<(), Box<dyn std::error::Error>>
@@ -38,6 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
             let value = match (action.to_str(), tail)
             {
                 (Some("status"), []) => catalog.status(),
+                (Some("build"), [source]) => build_pcb_catalog(Path::new(source),Path::new(database),false)?,
+                (Some("build"), [source, replace]) if replace == "--replace" =>
+                    build_pcb_catalog(Path::new(source),Path::new(database),true)?,
                 (Some("search" | "get"), [input]) =>
                 {
                     let mut raw = Vec::new();
@@ -49,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                     let input = serde_json::from_slice(&raw)?;
                     if action == "search" { catalog.search(input)? } else { catalog.get(input)? }
                 }
-                _ => return Err("사용법 tracewave-core catalog <SQLite 파일> <status|search|get> [입력 JSON]".into()),
+                _ => return Err("사용법 tracewave-core catalog <SQLite 파일> <status | search/get <입력 JSON> | build <원문 폴더> [--replace]>".into()),
             };
             serde_json::to_writer(io::stdout().lock(), &value)?;
             println!();

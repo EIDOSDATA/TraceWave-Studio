@@ -26,6 +26,19 @@ Windows x64 개발 셸에서 Rust 1.100.0 MSVC 도구 체인, CMake, Ninja와 OC
 
 Setup은 Windows .NET Framework x64의 C# 컴파일러로 만들며 네이티브 ZIP과 설치 스크립트 및 ZIP의 SHA-256을 내장한다. `-VerifyPackage`는 설치 없이 내장 파일을 검사한다. 설치는 새 전용 폴더에 완료한 뒤 게시하며 제거는 등록 파일을 먼저 대조한다. 별도로 저장한 프로젝트와 사용자 파일을 보존한다. [Setup과 재설치 검수](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#네이티브-windows-setup-생성과-실행)
 
+## 제조사 카탈로그 생성
+
+저장소 루트에서 빌드한 `$core`로 공개 자료 묶음을 SQLite로 생성한다. 생성할 DB는 원문 자료 폴더 밖에 둔다.
+
+```powershell
+$catalogPath = 'Code/.local/pcb-catalog/catalog.sqlite'
+& $core catalog $catalogPath build '00_참고자료/PCB RF ANT/05_PCB_Dielectric_Data_2026'
+& $core catalog $catalogPath status
+$env:TRACEWAVE_CATALOG = (Resolve-Path -LiteralPath $catalogPath).Path
+```
+
+기존 카탈로그를 의도적으로 교체할 때는 `build`의 원문 경로 뒤에 `--replace`를 붙인다. GPUI와 공개 서비스는 같은 경로를 읽는다. [카탈로그 생성과 조회](../01_개발문서/05_기능설계/03_재료/01_기판카탈로그_조회계약.md#오프라인-구축과-실행)
+
 ## 문헌 카드 원문 검증
 
 저장소 루트에서 아래 명령으로 내장 카드의 G031 중첩 ZIP과 Gerber 원문 행, G001·G008·G009의 PDF 식별자를 확인한다.

@@ -9,8 +9,10 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod build;
 mod selection;
 mod stackup;
+pub use build::build_pcb_catalog;
 mod template_rows;
 mod template_stackup;
 pub(crate) use selection::SelectionReader;
