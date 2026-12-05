@@ -136,7 +136,13 @@ pub(in crate::project) fn read_xnc_package(name: &str, raw: &[u8], report_limit:
 /// @brief 단독 Gerber의 해석형 객체와 원래 속성을 소유 파일에 연결한다.
 pub(in crate::project) fn read_gerber_package(name: &str, raw: &[u8], report_limit: usize) -> Result<Value>
 {
-    Ok(single_file_package(GERBER_FORMAT,name,gerber::read(source_text(raw)?,report_limit)?))
+    Ok(single_file_package(GERBER_FORMAT,name,read_gerber_data(raw,report_limit)?))
+}
+
+/// @brief 제조사 원문에서 단위·확장 명령을 정리한 경우에도 같은 Gerber 객체 해석을 이용한다.
+pub(in crate::project) fn read_gerber_data(raw: &[u8], report_limit: usize) -> Result<Value>
+{
+    gerber::read(source_text(raw)?,report_limit)
 }
 
 /// @brief Job의 이름을 선언한 원문 전부와 결합하고 원래 읽기 순서로 보고서를 작성한다.

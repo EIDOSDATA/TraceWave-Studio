@@ -5,7 +5,9 @@ use std::io::{Cursor,Read};
 use zip::ZipArchive;
 
 mod geometry;
+mod gerber;
 mod renesas;
+mod ti;
 
 const MAX_VENDOR_MEMBER: u64 = 1024*1024;
 const RENESAS_ARCHIVE: &str = "65efabf76029e597ed93f478bb11051c3bd575babfd5820789646b2b0b1c6cc2";
@@ -18,6 +20,14 @@ struct Card
     sha256: &'static str,
     archive_sha256: &'static str,
     revision: &'static str,
+    family: Family,
+}
+
+#[derive(Clone,Copy)]
+enum Family
+{
+    Renesas,
+    Ti,
 }
 
 const CARDS: &[Card] = &[
@@ -26,11 +36,17 @@ const CARDS: &[Card] = &[
     renesas_card("vendor_renesas_ifa_v2","ant_ifa-v2.dxf","feb6161dda5a9f543f361dac6be983317dbab622bad8045ff905020b7c3a2d2f"),
     renesas_card("vendor_renesas_ifa_ss","ant_ifa_ss.dxf","868d50e3f5c5d3ee1960d3536661b709ec5ea0cccbca742e7f71bdf5c83830f6"),
     renesas_card("vendor_renesas_zor","ant_zor.dxf","ff4c311ad226c4c38d72a1266355f51208e88e5aba4149378bbb4dfd130bc617"),
+    Card {format:"vendor_ti_cc2511",member:"IFA_USB.spl",revision:"CC2511 USB Dongle 1.3 / AN043",
+        archive_sha256:"554fc9527ba4ad0b35172b1771f4ba9f188725a3e7618560daa51b2f746c2689",
+        sha256:"a3828d60e68a181ae70f20c8b4c442e3280e2da64a94113e227e9d4d35bc04a1",family:Family::Ti},
+    Card {format:"vendor_ti_cc25xx_dipole",member:"CC25xx_Folded_Dipole.spl",revision:"CC2500EM FD 1.1 / DN004",
+        archive_sha256:"6f96cc25788f2f079e80fb9847c51234c8597367f36acee21f09dad0aec5cf04",
+        sha256:"1736564ac3d74726cf3c86f2abb11161d3ae56a1bf82de8d91c22a6d2d7ef424",family:Family::Ti},
 ];
 
 const fn renesas_card(format: &'static str, member: &'static str, sha256: &'static str) -> Card
 {
-    Card {format,member,sha256,archive_sha256:RENESAS_ARCHIVE,revision:"AN-B-027 Rev. 2.5"}
+    Card {format,member,sha256,archive_sha256:RENESAS_ARCHIVE,revision:"AN-B-027 Rev. 2.5",family:Family::Renesas}
 }
 
 pub(super) fn formats() -> impl Iterator<Item=&'static str>
@@ -55,7 +71,13 @@ fn public_card(card: &Card) -> Result<Value>
 pub(super) fn identity(format: &str) -> Result<Value>
 {
     let card = card(format)?;
-    let source = json!({"entry":sha256(include_bytes!("vendor.rs")),"reader":sha256(include_bytes!("vendor/renesas.rs")),
+    let reader = match card.family
+    {
+        Family::Renesas => json!({"dxf":sha256(include_bytes!("vendor/renesas.rs"))}),
+        Family::Ti => json!({"spl":sha256(include_bytes!("vendor/ti.rs")),"composition":sha256(include_bytes!("vendor/gerber.rs")),
+            "gerber":crate::project::drawing::pcb_board::cam::input::gerber_identity()?["source_sha256"]}),
+    };
+    let source = json!({"entry":sha256(include_bytes!("vendor.rs")),"reader":reader,
         "geometry":sha256(include_bytes!("vendor/geometry.rs")),"rings":sha256(include_bytes!("manufacturing/regions.rs")),
         "card":public_card(card)?,
         "archive_reader":"zip-4.6.1","polygon_validation":"geo-0.34.0","polygon_overlay":"i_overlay-9.2.1-i64"});
@@ -82,10 +104,14 @@ pub(super) fn package(format: &str, name: &str, raw: &[u8]) -> Result<Value>
     };
     let member = member.as_deref().unwrap_or(raw);
     let mut losses = vec![loss("vendor_scope","동박만 가져옵니다. 보드, 급전, 포트, 물성은 기존 값이 유지되며 새 도체의 해석 포함은 꺼져 있습니다.")];
-    let input = renesas::read(member,card.member,&mut losses)?;
+    let (input,anchor) = match card.family
+    {
+        Family::Renesas => (renesas::read(member,card.member,&mut losses)?,[0.0,0.0]),
+        Family::Ti => ti::read(member,card.member,&mut losses)?,
+    };
     let regions = geometry::regions(input,&mut losses)?;
     let data = json!({"schema":"rfad.vendor-pattern-read/0.1","version":card.revision,"card":public_card(card)?,
-        "regions":regions,"placement_anchor_mm":[0.0,0.0],"members":[],"losses":losses});
+        "regions":regions,"placement_anchor_mm":anchor,"members":[],"losses":losses});
     let losses: Vec<_> = losses.into_iter().map(|mut row| {
         row["path"] = json!(name);
         row
