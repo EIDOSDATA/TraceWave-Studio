@@ -4,6 +4,9 @@ mod edges;
 mod dimensions;
 mod dxf;
 mod dxf_reader;
+mod pdf;
+mod pdf_font;
+mod pdf_reader;
 mod svg;
 mod svg_reader;
 mod publication;
@@ -14,7 +17,7 @@ use edges::{Edge, Point};
 use crate::project::result_conditions::display_significant_number;
 
 pub(crate) const DRAWING_PROFILE: &str = "rfad.exchange.drawing/0.1";
-pub(crate) const DRAWING_BUILD_FORMATS: [&str;2] = ["svg","dxf"];
+pub(crate) const DRAWING_BUILD_FORMATS: [&str;3] = ["svg","dxf","pdf"];
 const RESPONSE_BYTES: usize = 768 * 1024;
 const INK: [u8;3] = [35,48,64];
 const BLUE: [u8;3] = [36,94,153];
@@ -46,6 +49,7 @@ pub(super) enum DrawingFormat
 {
     Svg,
     Dxf,
+    Pdf,
 }
 
 impl DrawingFormat
@@ -56,38 +60,62 @@ impl DrawingFormat
         {
             "svg" => Some(Self::Svg),
             "dxf" => Some(Self::Dxf),
+            "pdf" => Some(Self::Pdf),
             _ => None,
         }
     }
 
     pub(super) fn name(self) -> &'static str
     {
-        match self {Self::Svg => "svg",Self::Dxf => "dxf"}
+        match self {Self::Svg => "svg",Self::Dxf => "dxf",Self::Pdf => "pdf"}
     }
 
     fn producer(self) -> &'static str
     {
-        match self {Self::Svg => "tracewave-native-svg/0.1",Self::Dxf => "tracewave-native-dxf/0.1"}
+        match self {Self::Svg => "tracewave-native-svg/0.1",Self::Dxf => "tracewave-native-dxf/0.1",Self::Pdf => "tracewave-native-pdf/0.1"}
     }
 
     fn media(self) -> &'static str
     {
-        match self {Self::Svg => "image/svg+xml",Self::Dxf => "image/vnd.dxf"}
+        match self {Self::Svg => "image/svg+xml",Self::Dxf => "image/vnd.dxf",Self::Pdf => "application/pdf"}
     }
 
     fn page_file(self, index: usize) -> String
     {
+        if self == Self::Pdf
+        {
+            return "drawing.pdf".to_owned();
+        }
         format!("drawing-{:02}.{}",index+1,self.name())
     }
 
-    fn write(self, page: &Value) -> Result<Vec<u8>>
+    fn file_count(self, pages: &[Value]) -> usize
     {
-        match self {Self::Svg => svg::write_page(page),Self::Dxf => dxf::write_page(page)}
+        if self == Self::Pdf {1} else {pages.len()}
     }
 
-    fn read(self, raw: &[u8], page: &Value) -> Result<Value>
+    fn write(self, pages: &[Value], index: usize, font: Option<&pdf_font::Font>) -> Result<Vec<u8>>
     {
-        match self {Self::Svg => svg_reader::read_page(raw,page),Self::Dxf => dxf_reader::read_page(raw,page)}
+        match self
+        {
+            Self::Svg => svg::write_page(&pages[index]),
+            Self::Dxf => dxf::write_page(&pages[index]),
+            Self::Pdf =>
+            {
+                let font = font.ok_or(Error::Integrity("검토한 PDF 글꼴이 없습니다."))?;
+                pdf::write_pages(pages,&font.embed(pages)?)
+            }
+        }
+    }
+
+    fn read(self, raw: &[u8], pages: &[Value], index: usize, font: &Value) -> Result<Value>
+    {
+        match self
+        {
+            Self::Svg => svg_reader::read_page(raw,&pages[index]),
+            Self::Dxf => dxf_reader::read_page(raw,&pages[index]),
+            Self::Pdf => pdf_reader::read_pages(raw,pages,font),
+        }
     }
 }
 
@@ -95,6 +123,11 @@ impl Project
 {
     /// @brief 공개 출력 요청의 등록 스냅샷을 검증하고 종이 배치 또는 차단 사유를 반환한다.
     pub(crate) fn drawing_preview(&self, input: &Value) -> Result<Value>
+    {
+        self.drawing_review(input).map(|(preview,_)| preview)
+    }
+
+    fn drawing_review(&self, input: &Value) -> Result<(Value,Option<pdf_font::Font>)>
     {
         let id: Uuid = serde_json::from_value(input["snapshot"]["snapshot_id"].clone())?;
         let hash = input["snapshot"]["content_hash"].as_str().filter(|hash| crate::archive::valid_digest(hash))
@@ -106,9 +139,10 @@ impl Project
     }
 }
 
-fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<Value>
+fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<(Value,Option<pdf_font::Font>)>
 {
     let options = &input["options"];
+    let mut font_resource = None;
     let mut result = json!({"project_id":document["project_id"],"revision_id":snapshot["revision_id"],"snapshot":snapshot,
         "profile":DRAWING_PROFILE,"status":"preview_only","format":input["format"],"options":options,"can_build":false,
         "review_hash":null,"pages":[],"issues":[]});
@@ -116,15 +150,32 @@ fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<
     {
         Ok((pages,shape_count,omissions)) =>
         {
-            let supported = DrawingFormat::parse(&input["format"]).is_some();
+            let format = DrawingFormat::parse(&input["format"]);
+            let mut supported = format.is_some();
+            if format == Some(DrawingFormat::Pdf)
+            {
+                match pdf_font::Font::load().and_then(|font| {font.check_text(&pages)?; Ok(font)})
+                {
+                    Ok(font) =>
+                    {
+                        result["font"] = font.identity();
+                        font_resource = Some(font);
+                    }
+                    Err(error) =>
+                    {
+                        supported = false;
+                        result["issues"] = json!([diagnostic(&error)]);
+                    }
+                }
+            }
             result["can_build"] = json!(supported);
             result["runtime_configured"] = json!(supported);
             result["summary"] = json!({"project_name":document["metadata"]["name"],"page_count":pages.len(),
                 "shape_count":shape_count,"layer_count":rows(&document["stackup"])?.len()});
             result["pages"] = json!(pages);
-            result["review_hash"] = json!(review_digest(snapshot,input,&result["pages"])?);
+            result["review_hash"] = json!(review_digest(snapshot,input,&result["pages"],&result["font"])?);
             result["omissions"] = json!(omissions);
-            if !supported
+            if format.is_none()
             {
                 result["issues"] = json!([diagnostic(&Error::Unsupported("선택한 기술 도면 파일의 형식은 아직 게시할 수 없습니다."))]);
             }
@@ -141,13 +192,18 @@ fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<
     {
         return Err(Error::Resource("기술 도면 응답이 768 KiB 전송 상한을 초과했습니다."));
     }
-    Ok(result)
+    Ok((result,font_resource))
 }
 
-fn review_digest(snapshot: &Value, input: &Value, pages: &Value) -> Result<String>
+fn review_digest(snapshot: &Value, input: &Value, pages: &Value, font: &Value) -> Result<String>
 {
-    canonical_hash(&json!({"profile":DRAWING_PROFILE,"snapshot":snapshot["content_hash"],"format":input["format"],
-        "producer":DrawingFormat::parse(&input["format"]).map(DrawingFormat::producer),"options":input["options"],"pages":pages}))
+    let mut value = json!({"profile":DRAWING_PROFILE,"snapshot":snapshot["content_hash"],"format":input["format"],
+        "producer":DrawingFormat::parse(&input["format"]).map(DrawingFormat::producer),"options":input["options"],"pages":pages});
+    if input["format"] == "pdf"
+    {
+        value["font"] = font.clone();
+    }
+    canonical_hash(&value)
 }
 
 fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(Vec<Value>,usize,Vec<Value>)>

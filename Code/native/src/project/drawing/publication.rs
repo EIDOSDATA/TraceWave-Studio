@@ -37,42 +37,54 @@ impl Project
     /// @brief 공개 발행 요청이 검토한 스냅샷, 종이 벡터와 네이티브 제작기에 연결되는지 확인한다.
     pub(crate) fn admit_drawing_build(&self, input: &Value) -> Result<Value>
     {
+        self.checked_drawing_build(input).map(|(review,_)| review)
+    }
+
+    fn checked_drawing_build(&self, input: &Value) -> Result<(Value,Option<pdf_font::Font>)>
+    {
         if DrawingFormat::parse(&input["format"]).is_none()
         {
-            return Err(Error::Unsupported("현재 네이티브 기술 도면 발행은 SVG와 DXF를 지원합니다."));
+            return Err(Error::Unsupported("현재 네이티브 기술 도면 발행은 SVG, DXF와 PDF를 지원합니다."));
         }
-        let preview = self.drawing_preview(input)?;
+        let (preview,font) = self.drawing_review(input)?;
+        if input["format"] == "pdf" && preview["can_build"] != true && !preview["pages"].as_array().is_none_or(Vec::is_empty)
+        {
+            return Err(Error::Unsupported("PDF 도면을 발행하려면 원문 글리프와 임베딩을 지원하는 TrueType 글꼴이 필요합니다."));
+        }
         if preview["can_build"] != true || preview["review_hash"] != input["review_hash"]
         {
             return Err(Error::Conflict("도면의 검토한 원본, 옵션 또는 네이티브 발행 환경이 다릅니다."));
         }
-        Ok(preview)
+        Ok((preview,font))
     }
 
     /// @brief 동일한 검토 벡터로 파일을 쓰고 기존 폴더와 충돌하면 바이트가 같은 접수만 복구한다.
     pub(in crate::project) fn publish_drawing(&self, run: Uuid, input: &Value) -> Result<Value>
     {
-        let preview = self.admit_drawing_build(input)?;
+        let (preview,font) = self.checked_drawing_build(input)?;
         let format = DrawingFormat::parse(&input["format"]).ok_or(Error::Integrity("검토한 도면 발행 형식이 없습니다."))?;
         let snapshot = &preview["snapshot"];
         let document = self.frozen_source(snapshot)?;
         let pages = rows(&preview["pages"])?;
-        let mut files = Vec::with_capacity(pages.len()+3);
-        let mut readers = Vec::with_capacity(pages.len());
-        for (index,page) in pages.iter().enumerate()
+        let file_count = format.file_count(pages);
+        let mut files = Vec::with_capacity(file_count+3);
+        let mut readers = Vec::with_capacity(file_count);
+        for index in 0..file_count
         {
-            let raw = format.write(page)?;
+            let raw = format.write(pages,index,font.as_ref())?;
             if raw.len() as u64 > FILE_LIMIT
             {
                 return Err(Error::Resource("기술 도면 한 쪽의 최대 파일 크기는 16 MiB입니다."));
             }
-            readers.push(format.read(&raw,page)?);
+            readers.push(format.read(&raw,pages,index,&preview["font"])?);
             files.push(DrawingFile {name:format.page_file(index),role:"drawing",media_type:format.media(),raw});
         }
         let (opening,limits) = match format
         {
             DrawingFormat::Svg => ("XML 재열기",json!({"svg_font_embedded":false,"manufacturing_tolerance":null})),
             DrawingFormat::Dxf => ("DXF 엔티티·구멍 재열기",json!({"dxf_font_embedded":false,"manufacturing_tolerance":null})),
+            DrawingFormat::Pdf => ("PDF 종이·글꼴·구멍 재열기",json!({"pdf_font_embedded":true,"font":preview["font"],
+                "pdf_arc_encoding":"cubic_bezier_maximum_15_deg","manufacturing_tolerance":null})),
         };
         let verification = json!({"schema":"rfad.exchange-verification/0.1","status":"passed_profile","profile":DRAWING_PROFILE,
             "checks":[opening,"실제 밀리미터 용지와 해석형 외곽","치수와 원래 객체 연결"],
@@ -81,8 +93,12 @@ impl Project
             "limits":limits});
         files.push(json_file("validation.json","verification",&verification)?);
         let mut records: Vec<_> = files.iter().map(DrawingFile::record).collect();
-        let frozen_input = json!({"snapshot":snapshot,"profile":DRAWING_PROFILE,"format":format.name(),"options":input["options"],
+        let mut frozen_input = json!({"snapshot":snapshot,"profile":DRAWING_PROFILE,"format":format.name(),"options":input["options"],
             "source_hash":snapshot["content_hash"],"pages":pages,"producer":format.producer(),"review_hash":preview["review_hash"]});
+        if format == DrawingFormat::Pdf
+        {
+            frozen_input["font"] = preview["font"].clone();
+        }
         let sidecar = json!({"schema":"rfad.exchange-sidecar/0.1","snapshot":snapshot,"profile":DRAWING_PROFILE,"run_id":run,
             "input_sha256":canonical_hash(&frozen_input)?,"format":format.name(),"options":input["options"],"source_semantics":document,
             "source_bindings":source_bindings(&document,pages)?,"files":records,"verification":verification,"native_input":frozen_input});
@@ -117,7 +133,7 @@ impl Project
             Err(error) => return Err(error.into()),
         }
         let committed = format!("{artifact_folder}/{run}");
-        verify_published_files(self,&target,&committed,&files,pages,format)?;
+        verify_published_files(self,&target,&committed,&files,pages,format,&preview["font"])?;
         let artifacts: Vec<_> = files.iter().map(|file| file.artifact(&committed,run,snapshot,format)).collect();
         Ok(json!({"snapshot":snapshot,"profile":DRAWING_PROFILE,"format":format.name(),"status":"generated_unverified",
             "verification":verification,"artifacts":artifacts,"prepared_artifacts":artifacts,"kernel_independent":false,
@@ -165,7 +181,8 @@ fn source_bindings(document: &Value, pages: &[Value]) -> Result<Value>
     Ok(json!({"names":names,"dimensions":dimensions}))
 }
 
-fn verify_published_files(project: &Project, folder: &Path, relative: &str, files: &[DrawingFile], pages: &[Value], format: DrawingFormat) -> Result<()>
+fn verify_published_files(project: &Project, folder: &Path, relative: &str, files: &[DrawingFile], pages: &[Value],
+    format: DrawingFormat, font: &Value) -> Result<()>
 {
     if !fs::symlink_metadata(folder)?.file_type().is_dir() || folder.canonicalize()? != folder
     {
@@ -184,9 +201,9 @@ fn verify_published_files(project: &Project, folder: &Path, relative: &str, file
         }
         let reference = json!({"uri":format!("{relative}/{}",file.name),"sha256":sha256(&file.raw),"bytes":file.raw.len()});
         let raw = project.read_artifact_reference(&reference,FILE_LIMIT)?;
-        if let Some(page) = pages.get(index)
+        if index < format.file_count(pages)
         {
-            format.read(&raw,page)?;
+            format.read(&raw,pages,index,font)?;
         }
     }
     Ok(())

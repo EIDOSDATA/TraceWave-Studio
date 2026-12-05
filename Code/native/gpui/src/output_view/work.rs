@@ -37,6 +37,7 @@ impl OutputWork
         {
             "svg" => Some("svg"),
             "dxf" => Some("dxf"),
+            "pdf" => Some("pdf"),
             "step" => Some("step"),
             _ => None,
         }
@@ -59,6 +60,7 @@ impl OutputView
         let title = match self.mode
         {
             Mode::Drawing if self.preview["can_build"] == true && self.format == "dxf" => "검토한 DXF 게시",
+            Mode::Drawing if self.preview["can_build"] == true && self.format == "pdf" => "검토한 PDF 게시",
             Mode::Drawing if self.preview["can_build"] == true => "검토한 SVG 게시",
             Mode::Step if self.work.has_worker() && self.preview["status"] == "preview_only" => "검토한 STEP 게시",
             _ => return None,

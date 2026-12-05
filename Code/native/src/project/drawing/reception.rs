@@ -102,13 +102,14 @@ impl Project
             || frozen["snapshot"] != *snapshot || frozen["source_hash"] != snapshot["content_hash"]
             || frozen["profile"] != DRAWING_PROFILE || frozen["format"] != name || frozen["producer"] != format.producer()
             || frozen["review_hash"] != input["review_hash"] || sidecar["input_sha256"] != canonical_hash(frozen)?
-            || review_digest(snapshot,input,&frozen["pages"])? != input["review_hash"]
+            || review_digest(snapshot,input,&frozen["pages"],&frozen["font"])? != input["review_hash"]
             || rows(&sidecar["files"])? != original_files.get(..original_files.len().saturating_sub(1)).unwrap_or_default()
         {
             return Err(Error::Integrity("도면 원문, 스냅샷, 도면 벡터 또는 검수 파일이 원래 접수와 다릅니다."));
         }
         let pages = rows(&frozen["pages"])?;
-        if pages.is_empty() || pages.len() > 32 || original_files.len() != pages.len()+2
+        let file_count = format.file_count(pages);
+        if pages.is_empty() || pages.len() > 32 || original_files.len() != file_count+2
         {
             return Err(Error::Integrity("기술 도면 파일 목록이 원래 종이 쪽과 다릅니다."));
         }
@@ -119,11 +120,11 @@ impl Project
         {
             return Err(Error::Integrity("도면 재검수 원본 폴더와 파일 목록이 다릅니다."));
         }
-        let mut readers = Vec::with_capacity(pages.len());
+        let mut readers = Vec::with_capacity(file_count);
         for (index,entry) in original_files.iter().enumerate()
         {
-            let (name,kind) = if index < pages.len() {(format.page_file(index),"drawing")}
-                else if index == pages.len() {("validation.json".to_owned(),"verification")}
+            let (name,kind) = if index < file_count {(format.page_file(index),"drawing")}
+                else if index == file_count {("validation.json".to_owned(),"verification")}
                 else {("sidecar.json".to_owned(),"source")};
             let uri = format!("{parent}/{name}");
             let asset = refs.iter().find(|asset| asset["uri"] == uri)
@@ -135,9 +136,9 @@ impl Project
             {
                 return Err(Error::Integrity("도면 매니페스트의 원래 파일 결합이 다릅니다."));
             }
-            if let Some(page) = pages.get(index)
+            if index < file_count
             {
-                readers.push(format.read(&self.read_artifact_reference(asset,FILE_LIMIT)?,page)?);
+                readers.push(format.read(&self.read_artifact_reference(asset,FILE_LIMIT)?,pages,index,&frozen["font"])?);
             }
         }
         let report = json!({"schema":"rfad.exchange-verification/0.1","profile":DRAWING_PROFILE,"status":"passed_profile",

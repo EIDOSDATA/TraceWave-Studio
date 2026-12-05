@@ -323,6 +323,11 @@ impl OutputView
         }
         if self.mode == Mode::Drawing
         {
+            if self.format == "pdf" && self.has_review(cx)
+                && let Some(name) = self.preview["font"]["postscript_name"].as_str()
+            {
+                view = view.child(label("output-pdf-font",format!("PDF 포함 글꼴 · {name}")));
+            }
             view = view.child(div().flex().flex_wrap().gap_1().children(DRAWING_FORMATS.into_iter().enumerate().map(|(index,(id,format,title))| {
                 tab(id,title,110+index as isize,self.format == format).on_click(action(cx,move |view,project,_| {
                     view.select_work_format(project,format)
@@ -445,6 +450,10 @@ impl OutputView
             else if item["format"] == "dxf" || result["format"] == "dxf"
             {
                 "DXF 해석형 경계 및 원본 대조"
+            }
+            else if item["format"] == "pdf" || result["format"] == "pdf"
+            {
+                "PDF 종이·글꼴·좌표 대조"
             }
             else
             {
