@@ -1,9 +1,13 @@
 //! @brief 명시 스냅샷의 자료와 같은 원본에서 완료한 작업을 인계 근거로 열거한다.
 
+mod package;
+
 use super::*;
 use crate::jobs::CadPurpose;
 use measurement_context::published_entry;
 use measurement_history::registry_rows;
+
+pub(crate) use package::{HANDOFF_PROFILE, PACKAGE_PREVIEW};
 
 pub(crate) const EVIDENCE_PROFILE: &str = "rfad.handoff-evidence/0.1";
 pub(crate) const EVIDENCE_METHOD: &str = "evidence.query";
