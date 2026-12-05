@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 mod declared;
+pub(super) use declared::layout_clearance;
 
 pub(crate) const PROFILE: &str = "rfad.design/0.1";
 const MAX_DIAGNOSTICS: usize = 64;

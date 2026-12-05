@@ -761,7 +761,7 @@ impl Session
         {
             return template::get(&data["template_id"],&data["version"]);
         }
-        if !matches!(method, "template.synthesize" | "template.context")
+        if !matches!(method, "template.synthesize" | "template.context" | "template.layout_candidates")
             || !fields(context,&["project_id"]) || identity(&context["project_id"])? != self.project().id()
         {
             return Err(Error::Schema("템플릿 조회의 프로젝트 및 입력 필드를 확인하십시오."));
@@ -773,6 +773,10 @@ impl Session
                 return Err(Error::Schema("템플릿 문맥에는 현재 개정 식별자가 필요합니다."));
             }
             return self.project().template_context(identity(&data["expected_revision"])?);
+        }
+        if method == "template.layout_candidates"
+        {
+            return self.project().template_layouts(data);
         }
         let (expected,instance) = template_candidate_input(data,false)?;
         self.project().template_candidate(expected,instance,data)
@@ -1788,7 +1792,7 @@ fn method_requires_project(method: &str) -> bool
         || RF_VALIDATION_READS.contains(&method)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method)
-        || matches!(method, "template.synthesize" | "template.context")
+        || matches!(method, "template.synthesize" | "template.context" | "template.layout_candidates")
 }
 
 fn create_workspace_project(workspace: &mut Workspace, params: &Value, now: i64) -> crate::Result<Value>

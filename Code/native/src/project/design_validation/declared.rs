@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 mod boundary;
 mod connectivity;
 mod geometry;
+mod layout;
+
+pub(in crate::project) use layout::layout_clearance;
 mod manufacturing;
 
 const BOARD_LIMITS: [(&str, &str); 4] = [

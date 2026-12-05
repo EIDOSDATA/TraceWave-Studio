@@ -4,6 +4,7 @@ use super::{Project, design_validation};
 
 mod adoption;
 mod context;
+mod layout;
 use crate::{Error, Result, canonical_bytes, canonical_hash};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,7 +16,7 @@ mod input;
 mod port;
 
 pub(crate) const PROFILE: &str = "rfad.template-candidate/0.2";
-pub(crate) const METHODS: &[&str] = &["template.list", "template.get", "template.context", "template.synthesize"];
+pub(crate) const METHODS: &[&str] = &["template.list", "template.get", "template.context", "template.layout_candidates", "template.synthesize"];
 pub(crate) const APPLY: &str = "template.apply";
 pub(crate) use adoption::{COMMAND as ARCHIVE_COMMAND, archive_changed_ids, archive_commands};
 pub(super) use adoption::history_schema;

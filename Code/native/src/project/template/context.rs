@@ -41,7 +41,7 @@ impl Project
 }
 
 /// @brief 목표 주파수와 현재 외곽만으로 이상적인 초기 길이의 배치 범위를 표시한다.
-fn goal_layout_note(document: &Value, target: &Value) -> Option<Value>
+pub(super) fn goal_layout_note(document: &Value, target: &Value) -> Option<Value>
 {
     let (frequency, source, path_m) = input::goal_quarter_wave(target)?;
     let length = path_m * 1000.0;

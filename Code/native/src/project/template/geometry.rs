@@ -44,7 +44,7 @@ pub(super) fn existing_ids(document: &Value) -> BTreeSet<&str>
     ids
 }
 
-fn validate_binding(document: &Value, binding: &Value, card: &Value) -> Draft<()>
+pub(super) fn validate_binding(document: &Value, binding: &Value, card: &Value) -> Draft<()>
 {
     fields(binding,&["board_id","frame_id","layer_id","material_id"],"binding")?;
     let board = &document["board"];
