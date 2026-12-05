@@ -48,6 +48,7 @@ mod handoff_evidence;
 pub(crate) mod project_evidence;
 mod output_work;
 mod output_copy;
+mod job_monitor;
 pub(crate) mod pcb_features;
 pub(crate) mod precision;
 pub(crate) mod route;

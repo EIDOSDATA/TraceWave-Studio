@@ -18,6 +18,7 @@ use crate::result_view::ResultView;
 mod board_edit;
 mod draw_geometry;
 mod geometry_properties;
+mod job_view;
 mod pcb_import;
 
 use draw_geometry::Tool;
@@ -28,6 +29,7 @@ enum Pane
     Design,
     Results,
     Output,
+    Jobs,
 }
 
 pub struct Workspace
@@ -55,6 +57,8 @@ pub struct Workspace
     error: Option<String>,
     result_error: Option<String>,
     pub(crate) results: Option<ResultView>,
+    results_tab_focus: Option<FocusHandle>,
+    jobs: Option<job_view::JobView>,
     pane: Pane,
     output: Option<OutputView>,
     pcb_import: Option<pcb_import::ImportView>,
@@ -146,6 +150,8 @@ impl Workspace
             error: None,
             result_error: None,
             results: None,
+            results_tab_focus: None,
+            jobs: None,
             pane: Pane::Design,
             output: None,
             pcb_import: None,
@@ -525,6 +531,7 @@ impl Render for Workspace
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         self.observe_board_window(window, cx);
+        let results_focus = self.results_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(17).tab_stop(true)).clone();
         if let Some(import) = &self.pcb_import
         {
             return div().id("project-pcb-import").w_full().flex().flex_col().flex_1().min_h_0().child(import.render(&self.project,cx));
@@ -543,7 +550,8 @@ impl Render for Workspace
                     }
                     cx.notify();
                 })))
-                .child(control("show-results", "결과", 17).aria_selected(self.pane == Pane::Results).on_click(cx.listener(|this, _, _, cx| {
+                .child(control("show-results", "결과", 17).track_focus(&results_focus)
+                    .aria_selected(self.pane == Pane::Results).on_click(cx.listener(|this, _, _, cx| {
                     if let Some(results) = &mut this.results
                     {
                         results.refresh_active_sweep(&this.project);
@@ -572,6 +580,8 @@ impl Render for Workspace
                     OutputView::watch(this,cx);
                     cx.notify();
                 })))
+                .child(control("show-jobs", "작업", 22).aria_selected(self.pane == Pane::Jobs).on_click(cx.listener(
+                    |view, _, window, cx| view.open_jobs(window, cx))))
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
                     .on_click(cx.listener(|this,_,_,cx| this.return_to_original(cx)))))
                 .when(self.pane == Pane::Design, |row| row.child(
@@ -601,6 +611,12 @@ impl Render for Workspace
                         cx.notify();
                     })))
                 }));
+        if let Some(jobs) = self.jobs.as_ref().filter(|_| self.pane == Pane::Jobs)
+        {
+            return view.child(jobs.render(&self.project, cx)).when_some(self.error.clone(), |panel, error| {
+                panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
+            });
+        }
         if let Some(output) = self.output.as_ref().filter(|_| self.pane == Pane::Output)
         {
             return view.child(output.render(&self.project,cx)).when_some(self.error.clone(), |panel, error| {

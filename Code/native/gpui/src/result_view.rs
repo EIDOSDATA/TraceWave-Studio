@@ -168,6 +168,15 @@ impl ResultView
         self.matching.entry_focus(cx)
     }
 
+    /// @brief 작업 목록에서 선택한 완료 해석의 실제 원본을 결과 화면에 고정한다.
+    pub(crate) fn open_completed_job(&mut self, project: &Project, run: Uuid) -> Option<String>
+    {
+        self.tab = Tab::Network;
+        self.open_scope(project, Scope::Solver);
+        self.select(project, json!({"kind":"solver","artifact_id":run}));
+        self.error.clone()
+    }
+
     /// @brief 설계에서 결과로 돌아올 때 연구와 새 현재 개정의 관계를 다시 확인한다.
     pub(crate) fn refresh_active_sweep(&mut self, project: &Project)
     {

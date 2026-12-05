@@ -1,0 +1,244 @@
+//! @brief Windows 작업 창에서 영속 상태, 이벤트 및 완료한 해석 원본을 연다.
+
+use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
+use serde_json::Value;
+use tracewave_core::Project;
+use uuid::Uuid;
+
+use super::{Pane, Workspace, control, label, named_control, section_title};
+use crate::result_view::ResultView;
+
+const PAGE_SIZE: usize = 12;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Filter
+{
+    #[default]
+    All,
+    Active,
+    Finished,
+}
+
+impl Filter
+{
+    const CHOICES: [(Self, &'static str, &'static str); 3] = [
+        (Self::All, "job-filter-all", "전체"),
+        (Self::Active, "job-filter-active", "진행 중"),
+        (Self::Finished, "job-filter-finished", "종료"),
+    ];
+
+    fn includes(self, row: &Value) -> bool
+    {
+        match self
+        {
+            Self::All => true,
+            Self::Active => row["active"] == true,
+            Self::Finished => row["active"] == false,
+        }
+    }
+}
+
+pub(super) struct JobView
+{
+    selected: Option<Uuid>,
+    filter: Filter,
+    offset: usize,
+    pub(super) entry_focus: FocusHandle,
+}
+
+impl JobView
+{
+    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    {
+        Self { selected: None, filter: Filter::All, offset: 0, entry_focus: cx.focus_handle().tab_index(24).tab_stop(true) }
+    }
+
+    pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
+    {
+        let jobs = project.desktop_job_list();
+        let matching = jobs.iter().filter(|row| self.filter.includes(row)).collect::<Vec<_>>();
+        let count = matching.len();
+        let offset = self.offset.min(count.saturating_sub(1) / PAGE_SIZE * PAGE_SIZE);
+        let page = &matching[offset..(offset + PAGE_SIZE).min(count)];
+        let chosen = self.selected.and_then(|id| page.iter().copied().find(|row| identity(&row["id"]) == Some(id)));
+
+        let mut view = div().w_full().flex().flex_col().gap_2().child(section_title("작업"));
+        view = view.child(div().flex().flex_wrap().gap_2().children(Filter::CHOICES.into_iter().enumerate().map(|(index, (filter, id, title))| {
+            control(id, title, 24 + index as isize)
+                .when(filter == Filter::All, |button| button.track_focus(&self.entry_focus))
+                .aria_selected(filter == self.filter)
+                .when(filter == self.filter, |button| button.bg(rgb(0xdceaf8)))
+                .on_click(cx.listener(move |workspace, _, _, cx| {
+                    if let Some(view) = workspace.jobs.as_mut()
+                    {
+                        view.filter = filter;
+                        view.offset = 0;
+                        view.selected = None;
+                        workspace.error = None;
+                        cx.notify();
+                    }
+                }))
+        })));
+        if count == 0
+        {
+            return view.child(label("job-list-empty", "이 범위에 접수된 작업이 없습니다.".to_owned()));
+        }
+        view.child(label("job-list-range", format!("{}–{} / {count}건", offset + 1, offset + page.len())))
+            .child(div().w_full().flex().gap_3()
+                .child(div().min_w_0().flex_1().flex().flex_col().gap_1().children(page.iter().enumerate().filter_map(|(index, row)| {
+                    let id = identity(&row["id"])?;
+                    let title = format!("{} · {} · {}", text(&row["title"]), state(&row["state"]), text(&row["accepted_utc"]));
+                    let selected = chosen.is_some_and(|entry| entry["id"] == row["id"]);
+                    Some(named_control(format!("job-row-{id}"), title, 30 + index as isize)
+                        .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
+                        .on_click(cx.listener(move |workspace, _, _, cx| {
+                            if let Some(view) = workspace.jobs.as_mut()
+                            {
+                                view.selected = Some(id);
+                                workspace.error = None;
+                                cx.notify();
+                            }
+                        })))
+                })))
+                .child(div().min_w_0().flex_1().flex().flex_col().gap_2().when_some(chosen, |panel, row| {
+                    panel.child(Self::detail(project, row, cx))
+                })))
+            .child(div().flex().gap_2()
+                .when(offset > 0, |line| line.child(page_button("jobs-previous", "이전 작업", 43, offset - PAGE_SIZE, cx)))
+                .when(offset + page.len() < count, |line| line.child(page_button("jobs-next", "다음 작업", 44, offset + PAGE_SIZE, cx))))
+    }
+
+    fn detail(project: &Project, row: &Value, cx: &mut Context<Workspace>) -> Div
+    {
+        let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2().border_1().border_color(rgb(0xd0d8e3)).p_3()
+            .child(section_title("선택 작업"))
+            .child(label("job-detail-kind", text(&row["title"]).to_owned()))
+            .child(label("job-detail-state", format!("상태 {}", state(&row["state"]))))
+            .child(label("job-detail-id", format!("작업 {}", text(&row["id"]))))
+            .child(label("job-detail-time", format!("접수 {}", text(&row["accepted_utc"]))))
+            .when_some(row["revision"].as_str(), |panel, revision|
+                panel.child(label("job-detail-revision", format!("입력 개정 {revision}"))));
+        let Some(id) = identity(&row["id"]) else
+        {
+            return panel;
+        };
+        match project.desktop_job_detail(id)
+        {
+            Ok(detail) =>
+            {
+                let artifacts = detail["artifacts"].as_array().map_or(0, Vec::len);
+                panel = panel.child(label("job-detail-artifacts", format!("기록 산출물 {artifacts}개")))
+                    .child(section_title("작업 이벤트"))
+                    .child(div().id("job-event-list").accessibility_id("job-event-list").role(Role::Group)
+                        .aria_label("작업 이벤트").flex().flex_col().gap_1().children(detail["events"].as_array().into_iter().flatten()
+                            .map(|event| {
+                                let number = event["seq"].as_u64().unwrap_or_default();
+                                let mut message = format!("{number} · {} · {}", state(&event["state"]), text(&event["utc"]));
+                                if let Some(reason) = event["reason"].as_str()
+                                {
+                                    message.push_str(&format!(" · {reason}"));
+                                }
+                                if event["error"].is_object()
+                                {
+                                    message.push_str(&format!(" · {}", text(&event["error"]["code"])));
+                                    if let Some(error) = event["error"]["message_ko"].as_str().or_else(|| event["error"]["message"].as_str())
+                                    {
+                                        message.push_str(&format!(" {error}"));
+                                    }
+                                }
+                                label(format!("job-event-{number}"), message)
+                            })));
+            }
+            Err(error) =>
+            {
+                let message = error.to_string();
+                panel = panel.child(div().id("job-detail-error").role(Role::Alert).aria_label(message.clone()).child(message));
+            }
+        }
+        panel.when_some(identity(&row["solver_run"]), |panel, run| panel.child(
+            control("job-open-solver-result", "이 해석 결과 열기", 45)
+                .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_job_result(run, window, cx)))))
+    }
+}
+
+impl Workspace
+{
+    pub(super) fn open_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.cancel_board_drag(cx);
+        self.pane = Pane::Jobs;
+        let jobs = self.jobs.get_or_insert_with(|| JobView::new(cx));
+        jobs.entry_focus.focus(window, cx);
+        self.scroll.set_offset(Default::default());
+        self.error = None;
+        cx.notify();
+    }
+
+    fn open_job_result(&mut self, run: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.results.as_ref().is_some_and(ResultView::has_edit_draft)
+        {
+            self.error = Some("결과 화면의 편집 초안을 저장하거나 취소한 뒤 다른 해석을 여십시오.".to_owned());
+            cx.notify();
+            return;
+        }
+        let mut results = ResultView::open(&self.project, cx);
+        if let Some(error) = results.open_completed_job(&self.project, run)
+        {
+            self.error = Some(error);
+        }
+        else
+        {
+            self.results = Some(results);
+            self.pane = Pane::Results;
+            self.scroll.set_offset(Default::default());
+            self.error = None;
+            if let Some(focus) = self.results_tab_focus.as_ref()
+            {
+                focus.focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+fn page_button(id: &'static str, title: &'static str, index: isize, offset: usize, cx: &mut Context<Workspace>)
+    -> gpui::Stateful<Div>
+{
+    control(id, title, index).on_click(cx.listener(move |workspace, _, window, cx| {
+        if let Some(view) = workspace.jobs.as_mut()
+        {
+            view.offset = offset;
+            view.selected = None;
+            view.entry_focus.focus(window, cx);
+            cx.notify();
+        }
+    }))
+}
+
+fn identity(value: &Value) -> Option<Uuid>
+{
+    value.as_str().and_then(|text| Uuid::parse_str(text).ok())
+}
+
+fn text(value: &Value) -> &str
+{
+    value.as_str().unwrap_or("미기록")
+}
+
+fn state(value: &Value) -> &str
+{
+    match value.as_str()
+    {
+        Some("queued") => "대기",
+        Some("preparing") => "준비",
+        Some("running") => "실행 중",
+        Some("postprocessing") => "후처리",
+        Some("cancel_requested") => "취소 요청",
+        Some("cancelled") => "취소",
+        Some("completed") => "완료",
+        Some("failed") => "실패",
+        Some("interrupted") => "중단",
+        _ => text(value),
+    }
+}
