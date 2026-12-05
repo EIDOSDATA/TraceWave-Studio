@@ -23,6 +23,8 @@ mod cad_jobs;
 mod canvas_scene;
 mod canvas_public;
 mod editor_read;
+mod metadata_edit;
+pub(crate) use metadata_edit::{MetadataKind, metadata_archive_commands};
 pub(crate) use editor_read::PROFILE as EDITOR_PROFILE;
 pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BYTES, EDIT_VIEW_TRANSPORT, PAGE_ROWS};
 mod design_validation;
@@ -123,6 +125,11 @@ pub(crate) enum NativeCommand
     Measurement { metadata: Value, dataset_id: Value },
     SweepSelection { copies: Value },
     DrawingAnnotations,
+    Metadata {
+        kind: MetadataKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema_migration: Option<Value>,
+    },
     Template {
         instance: Uuid,
         preview_hash: String,
@@ -193,6 +200,7 @@ pub(crate) enum PublicEdit
     NetworkEdit { input: Value },
     Measurement { input: Value },
     DrawingAnnotations { recipe: Value },
+    Metadata { kind: MetadataKind, payload: Value },
     TemplateApply { input: Value },
 }
 
@@ -675,7 +683,7 @@ impl Project
             EditTarget::Archive { changed_ids, undo_invalidation, redo_invalidation } =>
             {
                 let mut prior = self.read_revision(archive_basis)?;
-                if let Some(schema) = template::history_schema(&source,&prior)
+                if let Some(schema) = template::history_schema(&source,&prior).or_else(|| metadata_edit::metadata_history_schema(&source,&prior))
                 {
                     source["schema_version"] = schema.clone();
                     prior["schema_version"] = schema;
@@ -897,6 +905,10 @@ impl Project
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
             }, request.expected, &input)?,
+            PublicEdit::Metadata {kind,payload} => self.commit_metadata(PendingEdit {
+                request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+            },request.expected,kind,&payload)?,
             PublicEdit::DrawingAnnotations {recipe} => self.commit_drawing_annotations(PendingEdit {
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,

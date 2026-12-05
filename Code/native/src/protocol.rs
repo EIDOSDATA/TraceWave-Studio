@@ -571,7 +571,7 @@ impl Session
                 "max_rows":crate::project::PAGE_ROWS},
             "solver_profile":solver_capabilities(self.openems.is_some()),
             "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
-            "project_profile": {"canvas_operations": ["translate"],"commands":[ANNOTATION_COMMAND],"scope":"one open project"},
+            "project_profile": {"canvas_operations": ["translate"],"commands":project_commands(),"scope":"one open project"},
             "idempotency_policy": {
                 "status": "implemented", "mutations_enabled": true, "request_key_epoch": epoch.id,
                 "epoch_expires_at": epoch.expires_at, "receipt_retention_seconds": RETENTION_SECONDS,
@@ -603,15 +603,22 @@ impl Session
                     return Err(Error::Schema("프로젝트 명령에 기준 개정, 명령 ID, 유형과 본문이 필요합니다."));
                 }
                 let kind = data["type"].as_str().ok_or(Error::Schema("프로젝트 명령의 type은 문자열이어야 합니다."))?;
-                if kind != ANNOTATION_COMMAND
+                if let Some(kind) = crate::project::MetadataKind::parse(kind)
+                {
+                    PublicEdit::Metadata {kind,payload:data["payload"].clone()}
+                }
+                else if kind == ANNOTATION_COMMAND
+                {
+                    if !fields(&data["payload"],&["recipe"])
+                    {
+                        return Err(Error::Schema("도면 치수 명령에는 recipe 필드가 필요합니다."));
+                    }
+                    PublicEdit::DrawingAnnotations {recipe:data["payload"]["recipe"].clone()}
+                }
+                else
                 {
                     return Err(Error::Unsupported("지원하지 않는 프로젝트 명령입니다."));
                 }
-                if !fields(&data["payload"],&["recipe"])
-                {
-                    return Err(Error::Schema("도면 치수 명령에는 recipe 필드가 필요합니다."));
-                }
-                PublicEdit::DrawingAnnotations {recipe:data["payload"]["recipe"].clone()}
             }
             "measurement.apply" | "measurement.align" =>
             {
@@ -722,6 +729,11 @@ impl Session
             "invalidation_set": invalidation,
             "history": history,
         });
+        if method == APPLY_COMMAND && data["type"].as_str().and_then(crate::project::MetadataKind::parse).is_some()
+            && let Some(migration) = self.project().committed_metadata_migration(epoch,key)?
+        {
+            response["schema_migration"] = migration;
+        }
         if method == "pcb.selection.apply"
         {
             response["selection_id"] = data["selection_id"].clone();
@@ -2009,6 +2021,12 @@ fn select_workspace_project(workspace: &Workspace, active: &mut Option<Project>,
     Ok(())
 }
 
+/// @brief 두 공개 연결 방식에서 구현된 명령만 표시한다.
+fn project_commands() -> Vec<&'static str>
+{
+    crate::project::MetadataKind::COMMANDS.iter().copied().chain([ANNOTATION_COMMAND]).collect()
+}
+
 fn project_methods() -> Map<String, Value>
 {
     let mut methods = Map::from_iter([
@@ -2136,7 +2154,7 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
                 "archive_receive_profile":{"profile":ARCHIVE_RECEIVE_PROFILE,"zip_bytes":ARCHIVE_RECEIVE_MAX,
                     "chunk_bytes":ARCHIVE_CHUNK_BYTES,"preview_required":true,"execution_on_restore":false},
                 "project_profile":{"open_modes":["create","open","recover"],"open_result_modes":["summary"],
-                    "canvas_operations":["translate"],"commands":[ANNOTATION_COMMAND],"mutating_batch":false,"mutating_notification":false},
+                    "canvas_operations":["translate"],"commands":project_commands(),"mutating_batch":false,"mutating_notification":false},
                 "idempotency_policy":{"status":"implemented","mutations_enabled":true,"request_key_epoch":epoch.id,
                     "epoch_expires_at":epoch.expires_at,"receipt_retention_seconds":RETENTION_SECONDS,
                     "authority":"workspace_journal","max_receipts":MAX_RECEIPTS},

@@ -408,7 +408,8 @@ fn append_commands(project: &Project, revisions: &BTreeMap<Uuid, Reference>, par
             command["pcb_import"] = json!({"upload_id":upload_id,"review_hash":review_hash,"mapping":mapping,
                 "acknowledged_losses":acknowledged_losses,"reason":reason});
         }
-        if let Some(NativeCommand::Template {schema_migration:Some(migration),..}) = &record.native_command
+        if let Some(NativeCommand::Template {schema_migration:Some(migration),..} |
+            NativeCommand::Metadata {schema_migration:Some(migration),..}) = &record.native_command
         {
             command["schema_migration"] = migration.clone();
         }
@@ -442,6 +443,13 @@ fn edit_parent(parents: &BTreeMap<Uuid, Vec<Uuid>>, id: Uuid) -> Result<Uuid>
 fn native_commands(project: &Project, parents: &BTreeMap<Uuid, Vec<Uuid>>, record: &ReceiptRecord)
     -> Result<(Value, Value)>
 {
+    if let Some(NativeCommand::Metadata {kind,..}) = &record.native_command
+    {
+        let new = record.receipt.new_revision;
+        let before = project.read_revision(edit_parent(parents,new)?)?;
+        let after = project.read_revision(new)?;
+        return crate::project::metadata_archive_commands(&before,&after,*kind);
+    }
     if let Some(NativeCommand::Template {instance,..}) = &record.native_command
     {
         let new = record.receipt.new_revision;
