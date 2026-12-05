@@ -1,6 +1,7 @@
 //! @brief 고정 PCB의 원래 적층, 구리와 기계 가공을 KiCad 보드 식으로 구성한다.
 
 use super::{Board, Edge, Machining, aperture, boundary, edges, fill, id, known, profile_shape, quantity, records, through_lands, via};
+use super::footprint::{Placement as Local, Selected};
 use super::sexpr::{self, Node};
 use crate::{Error, Result};
 use serde_json::{Value, json};
@@ -34,27 +35,6 @@ struct Counts
     artwork: usize,
     keepouts: usize,
     regions: Vec<Value>,
-}
-
-#[derive(Clone, Copy)]
-struct Local
-{
-    center: Point,
-    sin: f64,
-    cos: f64,
-}
-
-impl Local
-{
-    const BOARD: Self = Self {center:[0.0,0.0],sin:0.0,cos:1.0};
-
-    /// @brief 한 번만 부품의 역배치를 적용하며 수신기의 Y 방향 변환은 직렬화 경계에 둔다.
-    fn point(self, [x,y]: Point) -> Point
-    {
-        let dx = x-self.center[0];
-        let dy = y-self.center[1];
-        [dx*self.cos+dy*self.sin,-dx*self.sin+dy*self.cos]
-    }
 }
 
 impl Model
@@ -97,7 +77,7 @@ impl Model
             .flat_map(|hole| records(&hole["plating"]["pad_ids"])).filter_map(Value::as_str).collect::<BTreeSet<_>>();
         let machining = board.machining(&land_holes)?;
         let vias = via::read(doc,geometry,shapes,&board.outline)?;
-        let mut content = Content {board,nets,shapes,geometry,land_holes,bundled,counts,machining,vias};
+        let mut content = Content {board,nets,shapes,geometry,land_holes,bundled,counts,machining:Some(machining),vias};
         for row in geometry.iter().filter(|row| row["include_in_export"] == true)
         {
             let identity = id(row)?;
@@ -108,7 +88,7 @@ impl Model
             let shape = find(shapes,identity)?;
             if row["kind"] == "pad"
             {
-                root.push(wrapper(identity,"TraceWave standalone geometry",content.pad(row,shape,"",Local::BOARD)?)?);
+                root.push(wrapper(identity,"TraceWave standalone geometry",content.pad(row,shape,"",Local::BOARD,false)?)?);
                 content.counts.footprints += 1;
                 content.counts.objects += 1;
             }
@@ -124,14 +104,14 @@ impl Model
             let identity = id(row)?;
             if !owners.contains(&("holes",identity))
             {
-                root.push(wrapper(identity,"TraceWave mechanical bore",content.hole(row,"",Local::BOARD)?)?);
+                root.push(wrapper(identity,"TraceWave mechanical bore",content.hole(row,"",Local::BOARD,false)?)?);
                 content.counts.footprints += 1;
                 content.counts.objects += 1;
             }
         }
         for owner in &board.footprints
         {
-            root.push(content.footprint(owner)?);
+            root.push(content.footprint(owner,false)?);
             content.counts.footprints += 1;
         }
         for row in records(&doc["pcb"]["apertures"])
@@ -153,7 +133,22 @@ impl Model
         Ok(Self {root,counts:content.counts})
     }
 
-    /// @brief 수신용 보드의 실제 UTF-8 바이트를 생성한다.
+    /// @brief 원래 부품 하나를 로컬 원점과 독립 핀 번호로 기록한다.
+    pub(super) fn read_footprint(board: &Board<'_>, selected: &Selected<'_>) -> Result<Self>
+    {
+        let geometry = records(&board.document["geometry"]);
+        let shapes = records(&board.scene["shapes"]);
+        stackup(board,records(&board.document["stackup"]))?;
+        let nets = nets(board.document)?;
+        let mut content = Content {board,nets,shapes,geometry,land_holes:BTreeSet::new(),bundled:BTreeSet::new(),
+            counts:Counts::default(),machining:None,vias:Vec::new()};
+        let root = content.footprint(selected.owner,true)?;
+        root.validate_size()?;
+        content.counts.footprints = 1;
+        Ok(Self {root,counts:content.counts})
+    }
+
+    /// @brief 수신용 보드나 단독 부품의 실제 UTF-8 바이트를 생성한다.
     pub(super) fn encode(&self) -> Result<Vec<u8>>
     {
         self.root.encode()
@@ -182,7 +177,7 @@ struct Content<'a>
     land_holes: BTreeSet<&'a str>,
     bundled: BTreeSet<&'a str>,
     counts: Counts,
-    machining: Machining<'a>,
+    machining: Option<Machining<'a>>,
     vias: Vec<via::Via<'a>>,
 }
 
@@ -270,7 +265,8 @@ impl Content<'_>
             fields.push(expr!("polygon",pts(&points,Local::BOARD)?));
         }
         let actual_layer = find(records(&self.board.document["stackup"]),source["layer_id"].as_str().unwrap_or_default())?;
-        let effective = self.machining.copper(shape,actual_layer,&self.vias)?;
+        let machining = self.machining.as_ref().ok_or(Error::Integrity("KiCad 영역에 가공 경계가 필요합니다."))?;
+        let effective = machining.copper(shape,actual_layer,&self.vias)?;
         let fill = fill::partition(&effective)?;
         for polygon in &fill.polygons
         {
@@ -283,20 +279,23 @@ impl Content<'_>
     }
 
     /// @brief 실제 단일 도체층에 패드를 쓰고 다른 도체, 마스크 또는 페이스트를 자동 추가하지 않는다.
-    fn pad(&self, source: &Value, shape: &Value, number: &str, local: Local) -> Result<Node>
+    fn pad(&self, source: &Value, shape: &Value, number: &str, local: Local, standalone: bool) -> Result<Node>
     {
         let center = local.point(edges::point(&shape["center"])?);
         let [w,h] = edges::point(&shape["size"])?;
-        let rotation = known(&shape["rotation"])?;
+        let rotation = known(&shape["rotation"])?-if standalone {local.angle} else {0.0};
         let mut body = vec![Node::from("pad"),q(number)?,Node::from("smd"),pad_kind(shape)?,
             at(center,rotation)?,expr!("size",n(w)?,n(h)?),expr!("layers",q(self.layer(source,"layer_id")?)?)];
-        body.extend(net_reference(&source["net_id"],&self.nets,true)?);
+        if !standalone
+        {
+            body.extend(net_reference(&source["net_id"],&self.nets,true)?);
+        }
         body.push(uuid(id(shape)?)?);
         Ok(Node::List(body))
     }
 
     /// @brief 완성 홀과 슬롯의 실제 드릴 및 도금 외경을 구분해 출력한다.
-    fn hole(&self, hole: &Value, number: &str, local: Local) -> Result<Node>
+    fn hole(&self, hole: &Value, number: &str, local: Local, standalone: bool) -> Result<Node>
     {
         let identity = id(hole)?;
         let shape = &hole["shape"];
@@ -313,7 +312,7 @@ impl Content<'_>
             (size,size)
         };
         let center = local.point(edges::point(&shape["center_mm"])?);
-        let mut angle = shape["rotation_deg"].as_f64().unwrap_or(0.0);
+        let mut angle = shape["rotation_deg"].as_f64().unwrap_or(0.0)-if standalone {local.angle} else {0.0};
         let mut custom = None;
         let (kind,size) = if self.land_holes.contains(identity)
         {
@@ -344,7 +343,10 @@ impl Content<'_>
         let drill = if slot {expr!("drill","oval",n(length)?,n(width)?)} else {expr!("drill",n(width)?)};
         let mut body = vec![Node::from("pad"),q(number)?,Node::from(if plated {"thru_hole"} else {"np_thru_hole"}),kind,
             at(center,angle)?,expr!("size",n(size[0])?,n(size[1])?),drill,expr!("layers",q("*.Cu")?)];
-        body.extend(net_reference(&metal["net_id"],&self.nets,true)?);
+        if !standalone
+        {
+            body.extend(net_reference(&metal["net_id"],&self.nets,true)?);
+        }
         body.push(uuid(identity)?);
         body.extend(custom);
         Ok(Node::List(body))
@@ -360,13 +362,10 @@ impl Content<'_>
     }
 
     /// @brief 부품의 원래 위치와 핀 소유를 유지하며 world 형상을 한 번만 상대 좌표로 바꾼다.
-    fn footprint(&mut self, owner: &Value) -> Result<Node>
+    fn footprint(&mut self, owner: &Value, standalone: bool) -> Result<Node>
     {
         let placement = &owner["placement"];
-        let center = edges::point(&placement["origin_mm"])?;
-        let angle = known(&placement["rotation_deg"])?;
-        let (sin,cos) = angle.to_radians().sin_cos();
-        let local = Local {center,sin,cos};
+        let local = Local::read(placement)?;
         let identity = id(owner)?;
         let side = match placement["side"].as_str()
         {
@@ -375,8 +374,16 @@ impl Content<'_>
             _ => return Err(Error::Geometry("KiCad 풋프린트의 실제 배치 면이 필요합니다.")),
         };
         let name = owner["library_id"].as_str().or(owner["name"].as_str()).ok_or(Error::Integrity("풋프린트 원본 이름이 필요합니다."))?;
-        let mut body = vec![Node::from("footprint"),q(name)?,expr!("layer",q(&format!("{side}.Cu"))?),
-            uuid(identity)?,at(center,angle)?];
+        let mut body = vec![Node::from("footprint"),q(name)?];
+        if standalone
+        {
+            body.extend([expr!("version",Node::integer(FORMAT_VERSION)),expr!("generator",q(GENERATOR)?)]);
+        }
+        body.extend([expr!("layer",q(&format!("{side}.Cu"))?),uuid(identity)?]);
+        if !standalone
+        {
+            body.push(at(local.center,local.angle)?);
+        }
         for (label,key) in [("Reference","reference"),("Value","value")]
         {
             if let Some(value) = owner[key].as_str()
@@ -401,7 +408,7 @@ impl Content<'_>
                     }
                     let number = pins.iter().find(|pin| records(&pin["pad_ids"]).contains(&entry["id"]))
                         .and_then(|pin| pin["number"].as_str()).unwrap_or_default();
-                    body.push(self.pad(source,shape,number,local)?);
+                    body.push(self.pad(source,shape,number,local,standalone)?);
                     self.counts.objects += 1;
                 }
                 Some("holes") =>
@@ -409,7 +416,7 @@ impl Content<'_>
                     let hole = find(&self.board.holes,identity)?;
                     let number = pins.iter().find(|pin| pin["hole_id"] == entry["id"])
                         .and_then(|pin| pin["number"].as_str()).unwrap_or_default();
-                    body.push(self.hole(hole,number,local)?);
+                    body.push(self.hole(hole,number,local,standalone)?);
                     self.counts.objects += 1;
                 }
                 Some("apertures") =>

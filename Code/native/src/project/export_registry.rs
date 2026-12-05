@@ -114,7 +114,7 @@ impl Project
                     "preview_views":["outline","layer","stackup","detail"],"supported":true},
                 {"id":CAD_PROFILE,"label":"STEP 기계 형상","formats":["step"],"supported":true},
                 {"id":BOARD_PROFILE,"label":"KiCad 보드","formats":[BOARD_FORMAT],"build_formats":[BOARD_FORMAT],"supported":true},
-                {"id":"rfad.exchange.kicad-footprint/0.1","label":"KiCad 풋프린트","formats":["kicad_mod"],"supported":false},
+                {"id":FOOTPRINT_PROFILE,"label":"KiCad 풋프린트","formats":[FOOTPRINT_FORMAT],"build_formats":[FOOTPRINT_FORMAT],"supported":true},
                 {"id":"rfad.exchange.cam/0.1","label":"Gerber / XNC / Job","formats":["gerber_job"],"supported":false}],
             "pcb":{"artwork_layers":artwork,"footprints":footprints,"default_cam_layer_ids":cam},
             "runtime_configured":true,"cad_runtime_configured":has_cad_worker,
@@ -154,7 +154,7 @@ impl Project
         let mut item = self.output_item(job)?;
         let result = saved_result(job);
         let drawing = item["profile"] == DRAWING_PROFILE;
-        let pcb = item["profile"] == BOARD_PROFILE;
+        let pcb = KiCadFormat::from_profile(&item["profile"]).is_some();
         let manifest = self.output_json(result,"manifest",drawing || pcb)?;
         let role = if item["operation_method"] == "export.verify" || drawing || pcb {"verification"} else {"validation"};
         let mut report = self.output_json(result,role,drawing || pcb)?;
@@ -259,7 +259,7 @@ impl Project
         let snapshot = match &job.operation
         {
             Operation::Cad {snapshot,..} => snapshot.clone(),
-            Operation::DrawingBuild {input} | Operation::PcbBoardBuild {input} if result.is_null() =>
+            Operation::DrawingBuild {input} | Operation::PcbBoardBuild {input} | Operation::PcbFootprintBuild {input} if result.is_null() =>
             {
                 let id: Uuid = serde_json::from_value(input["snapshot"]["snapshot_id"].clone())?;
                 self.registered_snapshot(id)?.unwrap_or_default()
@@ -296,6 +296,8 @@ fn operation(job: &Job) -> Option<(&'static str,&'static str,&'static str,Option
         Operation::DrawingVerify {original_job_id,..} => ("export.verify","verification",DRAWING_PROFILE,Some(original_job_id)),
         Operation::PcbBoardBuild {..} => ("export.build",BOARD_FORMAT,BOARD_PROFILE,None),
         Operation::PcbBoardVerify {original_job_id,..} => ("export.verify","verification",BOARD_PROFILE,Some(original_job_id)),
+        Operation::PcbFootprintBuild {..} => ("export.build",FOOTPRINT_FORMAT,FOOTPRINT_PROFILE,None),
+        Operation::PcbFootprintVerify {original_job_id,..} => ("export.verify","verification",FOOTPRINT_PROFILE,Some(original_job_id)),
         _ => return None,
     })
 }

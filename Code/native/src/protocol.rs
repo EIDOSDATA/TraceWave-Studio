@@ -785,7 +785,8 @@ impl Session
         let (key, epoch) = mutation_identity(params)?;
         let context = &params["context"];
         let data = &params["input"];
-        if matches!(method,"export.preview" | "export.build") && data["profile"] == crate::project::BOARD_PROFILE
+        if matches!(method,"export.preview" | "export.build")
+            && let Some(format) = crate::project::KiCadFormat::from_profile(&data["profile"])
         {
             let build = method == "export.build";
             let required: &[&str] = if build {&["snapshot","profile","format","options","review_hash"]}
@@ -793,22 +794,36 @@ impl Session
                 else {&["snapshot","profile","format","options"]};
             if !fields(context,&["project_id"]) || identity(&context["project_id"])? != self.project().id()
                 || !fields(data,required) || !fields(&data["snapshot"],&["snapshot_id","content_hash"])
-                || !empty(&data["options"])
             {
-                return Err(Error::Schema("KiCad 보드에는 프로젝트, 봉인 스냅샷과 빈 출력 옵션이 필요합니다."));
+                return Err(Error::Schema("KiCad 출력에는 프로젝트, 봉인 스냅샷과 명시 옵션이 필요합니다."));
+            }
+            let options = &data["options"];
+            match format
+            {
+                crate::project::KiCadFormat::Board if !empty(options) =>
+                    return Err(Error::Schema("KiCad 보드에 빈 옵션이 필요합니다.")),
+                crate::project::KiCadFormat::Footprint =>
+                {
+                    if !fields(options,&["footprint_id"])
+                    {
+                        return Err(Error::Schema("정규 풋프린트 식별자 옵션이 필요합니다."));
+                    }
+                    identity(&options["footprint_id"])?;
+                }
+                _ => (),
             }
             identity(&data["snapshot"]["snapshot_id"])?;
             if let Some(layer) = data.get("view_layer_id")
             {
                 identity(layer)?;
             }
-            if data["format"] != crate::project::BOARD_FORMAT
+            if data["format"] != format.name()
             {
                 return Err(Error::Unsupported("PCB 교환 profile과 파일 형식이 다릅니다."));
             }
             if build && !data["review_hash"].as_str().is_some_and(valid_digest)
             {
-                return Err(Error::Integrity("검토한 KiCad 보드의 정규 SHA-256이 필요합니다."));
+                return Err(Error::Integrity("검토한 KiCad 출력의 정규 SHA-256이 필요합니다."));
             }
             let digest = canonical_hash(&json!({"method":method,"context":context,"input":data}))?;
             if let Some(ack) = self.project().replay_job(epoch,key,&digest,now)?
@@ -817,12 +832,17 @@ impl Session
             }
             let operation = if build
             {
-                self.project().check_pcb_board_build(data)?;
-                Operation::PcbBoardBuild {input:data.clone()}
+                self.project().check_kicad_build(format,data)?;
+                let input = data.clone();
+                match format
+                {
+                    crate::project::KiCadFormat::Board => Operation::PcbBoardBuild {input},
+                    crate::project::KiCadFormat::Footprint => Operation::PcbFootprintBuild {input},
+                }
             }
             else
             {
-                Operation::CadPreview {preview:self.project().pcb_board_preview(data)?}
+                Operation::CadPreview {preview:self.project().kicad_preview(format,data)?}
             };
             return self.project_mut().admit_job(JobRequest {epoch,key:key.to_owned(),digest,expected:None,operation},now);
         }
@@ -912,7 +932,7 @@ impl Session
         {
             return Ok(ack);
         }
-        let worker = if self.project().is_drawing_output(original_job_id) || self.project().is_pcb_board_output(original_job_id)
+        let worker = if self.project().is_drawing_output(original_job_id) || self.project().kicad_output_format(original_job_id).is_some()
         {
             None
         }

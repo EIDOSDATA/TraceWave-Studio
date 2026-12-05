@@ -50,10 +50,14 @@ impl Project
             self.check_drawing_reception(job,manifest)?;
             return Ok(Operation::DrawingVerify {original_job_id:job,manifest_sha256:manifest.to_owned()});
         }
-        if self.is_pcb_board_output(job)
+        if self.kicad_output_format(job).is_some()
         {
-            self.check_pcb_board_reception(job,manifest)?;
-            return Ok(Operation::PcbBoardVerify {original_job_id:job,manifest_sha256:manifest.to_owned()});
+            let manifest_sha256 = manifest.to_owned();
+            return match self.check_kicad_reception(job,manifest)?
+            {
+                KiCadFormat::Board => Ok(Operation::PcbBoardVerify {original_job_id:job,manifest_sha256}),
+                KiCadFormat::Footprint => Ok(Operation::PcbFootprintVerify {original_job_id:job,manifest_sha256}),
+            };
         }
         let worker_sha256 = cad_worker_digest(worker.ok_or(Error::Unsupported("STEP 재검수에는 OCCT 작업자를 연결하십시오."))?)?;
         self.step_source(job,manifest)?;

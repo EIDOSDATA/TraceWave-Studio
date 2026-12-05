@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+mod footprint;
 mod sexpr;
 mod fill;
 mod writer;
@@ -16,18 +17,69 @@ mod package;
 pub(crate) const BOARD_PROFILE: &str = "rfad.exchange.kicad-board/0.1";
 pub(crate) const BOARD_FORMAT: &str = "kicad_pcb";
 const BOARD_PRODUCER: &str = "tracewave.kicad-board/0.1";
+pub(crate) const FOOTPRINT_PROFILE: &str = "rfad.exchange.kicad-footprint/0.1";
+pub(crate) const FOOTPRINT_FORMAT: &str = "kicad_mod";
+const FOOTPRINT_PRODUCER: &str = "tracewave.kicad-footprint/0.1";
+
+/// @brief 파일 구조와 소유 범위를 함께 선택하는 두 KiCad 프로파일이다.
+#[derive(Clone,Copy,PartialEq,Eq)]
+pub(crate) enum KiCadFormat
+{
+    Board,
+    Footprint,
+}
+
+impl KiCadFormat
+{
+    pub(crate) fn from_profile(profile: &Value) -> Option<Self>
+    {
+        match profile.as_str()
+        {
+            Some(BOARD_PROFILE) => Some(Self::Board),
+            Some(FOOTPRINT_PROFILE) => Some(Self::Footprint),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn profile(self) -> &'static str
+    {
+        match self
+        {
+            Self::Board => BOARD_PROFILE,
+            Self::Footprint => FOOTPRINT_PROFILE,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str
+    {
+        match self
+        {
+            Self::Board => BOARD_FORMAT,
+            Self::Footprint => FOOTPRINT_FORMAT,
+        }
+    }
+
+    fn producer(self) -> &'static str
+    {
+        match self
+        {
+            Self::Board => BOARD_PRODUCER,
+            Self::Footprint => FOOTPRINT_PRODUCER,
+        }
+    }
+}
 const INPUT_BYTES: usize = 1024 * 1024;
 const MAX_SHAPES: usize = 128;
 const MIN_FEATURE_MM: f64 = 1e-5;
 
 impl Project
 {
-    /// @brief 형식과 선택을 검증한 뒤 등록한 스냅샷의 보드만 미리 본다.
-    pub(crate) fn pcb_board_preview(&self, input: &Value) -> Result<Value>
+    /// @brief 형식과 선택을 검증한 뒤 등록한 스냅샷의 보드나 부품을 미리 본다.
+    pub(crate) fn kicad_preview(&self, format: KiCadFormat, input: &Value) -> Result<Value>
     {
         let snapshot = self.board_snapshot(input)?;
         let document = self.frozen_source(&snapshot)?;
-        preview(&document,&snapshot,input.get("view_layer_id"))
+        preview(&document,&snapshot,format,&input["options"],input.get("view_layer_id"))
     }
 
     fn board_snapshot(&self, input: &Value) -> Result<Value>
@@ -39,28 +91,32 @@ impl Project
     }
 }
 
-fn review_hash(snapshot: &Value) -> Result<String>
+fn review_hash(snapshot: &Value, format: KiCadFormat, options: &Value) -> Result<String>
 {
-    canonical_hash(&json!({"profile":BOARD_PROFILE,"format":BOARD_FORMAT,"snapshot":snapshot,"options":{},
-        "producer":BOARD_PRODUCER,"file_version":writer::FORMAT_VERSION}))
+    canonical_hash(&json!({"profile":format.profile(),"format":format.name(),"snapshot":snapshot,"options":options,
+        "producer":format.producer(),"file_version":writer::FORMAT_VERSION}))
 }
 
 /// @brief 화면의 층 선택은 검토한 보드의 내용 해시에 영향을 주지 않는다.
-fn preview(document: &Value, snapshot: &Value, layer: Option<&Value>) -> Result<Value>
+fn preview(document: &Value, snapshot: &Value, format: KiCadFormat, options: &Value, layer: Option<&Value>) -> Result<Value>
 {
     let mut result = json!({"project_id":document["project_id"],"revision_id":snapshot["revision_id"],"snapshot":snapshot,
-        "profile":BOARD_PROFILE,"format":BOARD_FORMAT,"options":{},"status":"preview_only","can_build":false,
+        "profile":format.profile(),"format":format.name(),"options":options,"status":"preview_only","can_build":false,
         "review_hash":null,"pages":[],"issues":[]});
-    match Board::read(document,snapshot).and_then(|board| {
-        let preview = board.preview(layer)?;
-        Ok((preview,writer::Model::read(&board)))
+    match Board::read(document,snapshot).and_then(|board| match format {
+        KiCadFormat::Board => Ok((board.preview(layer)?,writer::Model::read(&board))),
+        KiCadFormat::Footprint =>
+        {
+            let selected = footprint::Selected::read(&board,options)?;
+            Ok((selected.preview(&board,layer)?,writer::Model::read_footprint(&board,&selected)))
+        }
     })
     {
         Ok((value,model)) =>
         {
             result.as_object_mut().expect("미리보기 응답이 객체여야 합니다.")
                 .extend(value.as_object().expect("PCB 검토 결과가 객체여야 합니다.").clone());
-            result["review_hash"] = json!(review_hash(snapshot)?);
+            result["review_hash"] = json!(review_hash(snapshot,format,options)?);
             result["runtime_configured"] = json!(true);
             result["can_build"] = json!(model.is_ok());
             if let Err(error) = model
@@ -157,26 +213,37 @@ impl<'a> Board<'a>
         Ok(Self {document,scene,bounds,outline,conductors,targets,cutouts,holes,footprints,names,omissions})
     }
 
-    /// @brief 실제 선택한 층과 사용 상태에 해당하는 평면 및 대응표를 반환한다.
-    fn preview(&self, layer: Option<&Value>) -> Result<Value>
+    /// @brief 전체 보드와 단독 부품이 같은 허용 층과 기본 위쪽 구리를 사용한다.
+    fn view_layer(&self, layer: Option<&Value>) -> Result<&Value>
+    {
+        if let Some(layer) = layer
+        {
+            let artwork = records(&self.document["pcb"]["artwork_layers"]);
+            self.conductors.iter().copied().chain(artwork)
+                .find(|row| &row["id"] == layer && self.targets.contains_key(row["id"].as_str().unwrap_or_default()))
+                .ok_or(Error::Reference("미리볼 제조/도체층이 고정 입력에 없거나 사용 여부가 미정입니다."))
+        }
+        else
+        {
+            Ok(self.conductors.last().copied().expect("적층에 2개 이상 도체가 있어야 합니다."))
+        }
+    }
+
+    fn layer_mapping(&self) -> Vec<Value>
     {
         let artwork = records(&self.document["pcb"]["artwork_layers"]);
-        let mapping = self.conductors.iter().copied().chain(artwork).map(|row| {
+        self.conductors.iter().copied().chain(artwork).map(|row| {
             let target = row["id"].as_str().and_then(|id| self.targets.get(id));
             json!({"id":row["id"],"name":row["name"],"role":row["role"],"side":row["side"],
                 "state":row.get("use_state").map_or(json!("explicit_conductor"),Value::clone),
                 "selected":target.is_some(),"target_label":target})
-        }).collect::<Vec<_>>();
-        let selected = if let Some(layer) = layer
-        {
-            self.conductors.iter().copied().chain(artwork)
-                .find(|row| &row["id"] == layer && self.targets.contains_key(row["id"].as_str().unwrap_or_default()))
-                .ok_or(Error::Reference("미리볼 제조/도체층이 고정 입력에 없거나 사용 여부가 미정입니다."))?
-        }
-        else
-        {
-            self.conductors.last().copied().expect("적층에 2개 이상 도체가 있어야 합니다.")
-        };
+        }).collect()
+    }
+
+    /// @brief 실제 선택한 층과 사용 상태에 해당하는 보드 전체의 평면을 반환한다.
+    fn preview(&self, layer: Option<&Value>) -> Result<Value>
+    {
+        let selected = self.view_layer(layer)?;
         let geometry = records(&self.document["geometry"]);
         let shapes = records(&self.scene["shapes"]);
         let vias = via::read(self.document,geometry,shapes,&self.outline)?;
@@ -198,16 +265,12 @@ impl<'a> Board<'a>
         {
             primitives.push(self.path(&boundary(&row["shape"],0.0)?,&row["id"],selected,&Value::Null,None));
         }
-        let [x,y,right,top] = self.bounds;
-        let rect = [x,y,right-x,top-y];
         let label = format!("{} / 위에서 본 원본 좌표 / 1:1",selected["name"].as_str().unwrap_or_default());
-        let page = json!({"unit":"mm","width_mm":rect[2],"height_mm":rect[3],"view_box_mm":rect,"primitives":primitives,
-            "viewports":[{"rect_mm":rect,"world_bounds_mm":self.bounds,"label":label,"dimensions":[],"primitives":[],
-                "transform":{"scale":1,"x_mm":0,"y_mm":0,"mirror_x":false}}]});
+        let page = preview_page(self.bounds,&label,primitives);
         Ok(json!({"pages":[page],"summary":{"project_name":self.document["metadata"]["name"],"page_count":1,
                 "shape_count":geometry.iter().filter(|row| row["include_in_export"] == true).count(),
                 "layer_count":records(&self.document["stackup"]).len()},
-            "omissions":self.omissions,"pcb_preview":{"view_layer_id":selected["id"],"layers":mapping,
+            "omissions":self.omissions,"pcb_preview":{"view_layer_id":selected["id"],"layers":self.layer_mapping(),
                 "holes":self.holes,"cutouts":self.cutouts,"footprints":self.footprints,"names":self.names,
                 "coordinate_policy":"world_mm_top_view_no_mirror","scale":1,
                 "scope":"source_geometry_preview; recipient_refill_and_file_readback_not_yet_performed"}}))
@@ -284,6 +347,16 @@ impl<'a> Board<'a>
         json!({"kind":"path","loops":loops,"source_id":identity,"source_name":name,"layer_id":layer["id"],"net_id":net,
             "role":"geometry","stroke":INK,"stroke_width_mm":0.12,"fill":fill})
     }
+}
+
+/// @brief 위쪽이 Y 양수인 실제 mm와 선택한 내용으로 공통 검토 페이지를 만든다.
+fn preview_page(bounds: [f64;4], label: &str, primitives: Vec<Value>) -> Value
+{
+    let [x,y,right,top] = bounds;
+    let rect = [x,y,right-x,top-y];
+    json!({"unit":"mm","width_mm":rect[2],"height_mm":rect[3],"view_box_mm":rect,"primitives":primitives,
+        "viewports":[{"rect_mm":rect,"world_bounds_mm":bounds,"label":label,"dimensions":[],"primitives":[],
+            "transform":{"scale":1,"x_mm":0,"y_mm":0,"mirror_x":false}}]})
 }
 
 struct Machining<'a>

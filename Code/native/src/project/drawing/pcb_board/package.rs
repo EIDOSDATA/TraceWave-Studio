@@ -1,6 +1,6 @@
 //! @brief 봉인 KiCad 보드와 동반 설정을 게시하고 해당 원본으로 새 검수 기록을 만든다.
 
-use super::{BOARD_FORMAT, BOARD_PRODUCER, BOARD_PROFILE, Board, fill, review_hash, writer};
+use super::{Board, KiCadFormat, fill, footprint, review_hash, writer};
 use crate::project::{Project, write_immutable};
 use crate::canonical::sha256;
 use crate::jobs::{Job, Operation};
@@ -26,11 +26,42 @@ struct Kind
 }
 
 const BOARD: Kind = Kind {name:"board.kicad_pcb",role:"pcb_geometry",media:"application/x-kicad-pcb"};
+const FOOTPRINT: Kind = Kind {name:"footprint.kicad_mod",role:"pcb_geometry",media:"application/x-kicad-footprint"};
 const SETTINGS: Kind = Kind {name:"board.kicad_pro",role:"recipient_settings",media:JSON};
 const VALIDATION: Kind = Kind {name:"validation.json",role:"verification",media:JSON};
 const SOURCE: Kind = Kind {name:"sidecar.json",role:"source",media:JSON};
 const MANIFEST: Kind = Kind {name:"manifest.json",role:"manifest",media:JSON};
 const RECEPTION: Kind = Kind {name:"verification-report.json",role:"verification",media:JSON};
+
+impl KiCadFormat
+{
+    fn payloads(self) -> &'static [Kind]
+    {
+        match self
+        {
+            Self::Board => &[BOARD,SETTINGS,VALIDATION,SOURCE],
+            Self::Footprint => &[FOOTPRINT,VALIDATION,SOURCE],
+        }
+    }
+
+    fn model(self, board: &Board<'_>, options: &Value) -> Result<(writer::Model,Vec<Value>)>
+    {
+        match self
+        {
+            Self::Board =>
+            {
+                board.preview(None)?;
+                Ok((writer::Model::read(board)?,board.omissions.clone()))
+            }
+            Self::Footprint =>
+            {
+                let selected = footprint::Selected::read(board,options)?;
+                selected.preview(board,None)?;
+                Ok((writer::Model::read_footprint(board,&selected)?,selected.omissions(board)))
+            }
+        }
+    }
+}
 
 struct File
 {
@@ -61,11 +92,11 @@ impl File
             "bytes":self.raw.len(),"sha256":sha256(&self.raw)})
     }
 
-    fn reference(&self, parent: &str, run: Uuid, snapshot: &Value) -> Value
+    fn reference(&self, parent: &str, run: Uuid, snapshot: &Value, format: KiCadFormat) -> Value
     {
         json!({"artifact_id":Uuid::new_v5(&run,self.kind.name.as_bytes()),"uri":format!("{parent}/{}",self.kind.name),
             "role":self.kind.role,"media_type":self.kind.media,"bytes":self.raw.len(),"sha256":sha256(&self.raw),
-            "run_id":run,"snapshot_id":snapshot["snapshot_id"],"producer":BOARD_PRODUCER,"profile_id":BOARD_PROFILE,
+            "run_id":run,"snapshot_id":snapshot["snapshot_id"],"producer":format.producer(),"profile_id":format.profile(),
             "status":"generated_unverified"})
     }
 }
@@ -75,62 +106,65 @@ struct Original<'a>
     job: &'a Job,
     result: &'a Value,
     manifest: Value,
+    format: KiCadFormat,
 }
 
 impl Project
 {
-    /// @brief 오래된 표시 전용 영수증 및 변경된 원본의 검토 토큰으로 파일을 발행하지 않는다.
-    pub(crate) fn check_pcb_board_build(&self, input: &Value) -> Result<()>
+    /// @brief 검토 토큰이 현재 원본과 선택 및 발행 형식에 결합돼 있는지 검사한다.
+    pub(crate) fn check_kicad_build(&self, format: KiCadFormat, input: &Value) -> Result<()>
     {
         let snapshot = self.board_snapshot(input)?;
-        if input["review_hash"].as_str() != Some(review_hash(&snapshot)?.as_str())
+        if input["review_hash"].as_str() != Some(review_hash(&snapshot,format,&input["options"])?.as_str())
         {
-            return Err(Error::Conflict("검토한 KiCad 보드의 원본 또는 발행기가 변경되었습니다."));
+            return Err(Error::Conflict("검토한 KiCad 원본, 부품 선택 또는 발행기가 변경되었습니다."));
         }
         let document = self.frozen_source(&snapshot)?;
         let board = Board::read(&document,&snapshot)?;
-        board.preview(None)?;
-        writer::Model::read(&board)?;
+        format.model(&board,&input["options"])?;
         Ok(())
     }
 
     /// @brief 독립 읽기를 통과한 파일 세트를 원자적으로 게시하고 원래 모델을 연결한다.
-    pub(in crate::project) fn publish_pcb_board(&self, run: Uuid, input: &Value) -> Result<Value>
+    pub(in crate::project) fn publish_kicad(&self, run: Uuid, format: KiCadFormat, input: &Value) -> Result<Value>
     {
         let snapshot = self.board_snapshot(input)?;
-        let digest = review_hash(&snapshot)?;
+        let digest = review_hash(&snapshot,format,&input["options"])?;
         if input["review_hash"] != digest
         {
-            return Err(Error::Conflict("검토한 KiCad 보드의 원본 또는 발행기가 변경되었습니다."));
+            return Err(Error::Conflict("검토한 KiCad 원본, 부품 선택 또는 발행기가 변경되었습니다."));
         }
         let document = self.frozen_source(&snapshot)?;
         let board = Board::read(&document,&snapshot)?;
-        board.preview(None)?;
-        let model = writer::Model::read(&board)?;
-        let geometry = File::new(BOARD,model.encode()?)?;
+        let (model,omissions) = format.model(&board,&input["options"])?;
+        let geometry = File::new(format.payloads()[0],model.encode()?)?;
         let reader = model.verify(&geometry.raw)?;
-        let report = verification(&reader);
-        let settings = File::json(SETTINGS,&writer::project_settings())?;
-        let mut files = vec![geometry,settings,File::json(VALIDATION,&report)?];
-        let captured = json!({"snapshot":snapshot,"profile":BOARD_PROFILE,"format":BOARD_FORMAT,"options":input["options"],
-            "source_hash":snapshot["content_hash"],"producer":BOARD_PRODUCER,"review_hash":digest,"version":writer::FORMAT_VERSION});
+        let report = verification(format,&reader);
+        let mut files = vec![geometry];
+        if format == KiCadFormat::Board
+        {
+            files.push(File::json(SETTINGS,&writer::project_settings())?);
+        }
+        files.push(File::json(VALIDATION,&report)?);
+        let captured = json!({"snapshot":snapshot,"profile":format.profile(),"format":format.name(),"options":input["options"],
+            "source_hash":snapshot["content_hash"],"producer":format.producer(),"review_hash":digest,"version":writer::FORMAT_VERSION});
         let mut records = files.iter().map(File::record).collect::<Vec<_>>();
-        let sidecar = json!({"schema":SIDECAR_SCHEMA,"snapshot":snapshot,"profile":BOARD_PROFILE,"run_id":run,
-            "input_sha256":canonical_hash(&captured)?,"format":BOARD_FORMAT,"options":input["options"],"source_semantics":document,
-            "source_bindings":{"names":board.names,"dimensions":[]},"omissions":board.omissions,"files":records,
+        let sidecar = json!({"schema":SIDECAR_SCHEMA,"snapshot":snapshot,"profile":format.profile(),"run_id":run,
+            "input_sha256":canonical_hash(&captured)?,"format":format.name(),"options":input["options"],"source_semantics":document,
+            "source_bindings":{"names":board.names,"dimensions":[]},"omissions":omissions,"files":records,
             "verification":report,"native_input":captured});
         let source = File::json(SOURCE,&sidecar)?;
         records.push(source.record());
         files.push(source);
-        let manifest = json!({"schema":MANIFEST_SCHEMA,"profile":BOARD_PROFILE,"source_snapshot":snapshot,"run_id":run,
-            "status":"generated_unverified","format":BOARD_FORMAT,"files":records,"verification":report});
+        let manifest = json!({"schema":MANIFEST_SCHEMA,"profile":format.profile(),"source_snapshot":snapshot,"run_id":run,
+            "status":"generated_unverified","format":format.name(),"files":records,"verification":report});
         files.push(File::json(MANIFEST,&manifest)?);
         let artifacts_folder = format!("{}/artifacts",self.api_path()?);
         let parent = self.owned_subfolder(&artifacts_folder)?;
         let target = parent.join(run.to_string());
         publish_files(&parent,&target,&files)?;
         let path = format!("{artifacts_folder}/{run}");
-        let refs = files.iter().map(|file| file.reference(&path,run,&snapshot)).collect::<Vec<_>>();
+        let refs = files.iter().map(|file| file.reference(&path,run,&snapshot,format)).collect::<Vec<_>>();
         for (file,reference) in files.iter().zip(&refs)
         {
             let reopened = self.read_artifact_reference(reference,FILE_BYTES)?;
@@ -138,33 +172,37 @@ impl Project
             {
                 return Err(Error::Integrity("KiCad 보드의 게시 파일 바이트가 원래 검토와 다릅니다."));
             }
-            if file.kind.name == BOARD.name
+            if file.kind.role == BOARD.role
             {
                 model.verify(&reopened)?;
             }
         }
-        Ok(json!({"snapshot":snapshot,"profile":BOARD_PROFILE,"format":BOARD_FORMAT,"status":"generated_unverified",
+        Ok(json!({"snapshot":snapshot,"profile":format.profile(),"format":format.name(),"status":"generated_unverified",
             "artifacts":refs,"prepared_artifacts":refs,"verification":report,"kernel_independent":false,
             "manufacturing_verified":false,"physics_verified":false}))
     }
 
     /// @brief 다른 재검수 형식과 구분되는 현재 프로젝트의 KiCad 작업을 찾는다.
-    pub(crate) fn is_pcb_board_output(&self, id: Uuid) -> bool
+    pub(crate) fn kicad_output_format(&self, id: Uuid) -> Option<KiCadFormat>
     {
-        self.state.jobs.values().any(|job| job.id == id && matches!(job.operation,Operation::PcbBoardBuild {..}))
+        self.state.jobs.values().find(|job| job.id == id).and_then(|job| match job.operation {
+            Operation::PcbBoardBuild {..} => Some(KiCadFormat::Board),
+            Operation::PcbFootprintBuild {..} => Some(KiCadFormat::Footprint),
+            _ => None,
+        })
     }
 
     /// @brief 선택한 KiCad 보드 발행과 매니페스트가 실제 완료 작업의 등록 내용인지 확인한다.
-    pub(crate) fn check_pcb_board_reception(&self, id: Uuid, digest: &str) -> Result<()>
+    pub(crate) fn check_kicad_reception(&self, id: Uuid, digest: &str) -> Result<KiCadFormat>
     {
-        self.pcb_board_original(id,digest).map(|_| ())
+        self.kicad_original(id,digest).map(|original| original.format)
     }
 
-    fn pcb_board_original(&self, id: Uuid, digest: &str) -> Result<Original<'_>>
+    fn kicad_original(&self, id: Uuid, digest: &str) -> Result<Original<'_>>
     {
-        let job = self.state.jobs.values().find(|job| job.id == id && job.state() == "completed"
-            && matches!(job.operation,Operation::PcbBoardBuild {..}))
-            .ok_or(Error::NotFound("현재 프로젝트의 완료된 KiCad 보드 발행이 필요합니다."))?;
+        let format = self.kicad_output_format(id).ok_or(Error::NotFound("현재 프로젝트의 KiCad 출력 작업이 필요합니다."))?;
+        let job = self.state.jobs.values().find(|job| job.id == id && job.state() == "completed")
+            .ok_or(Error::NotFound("현재 프로젝트의 완료된 KiCad 발행이 필요합니다."))?;
         let result = job.events.last().and_then(|event| event.get("operation_result"))
             .ok_or(Error::Integrity("등록한 KiCad 보드 발행에 결과가 없습니다."))?;
         let reference = artifact(result,MANIFEST.role)?;
@@ -174,33 +212,36 @@ impl Project
             return Err(Error::Integrity("KiCad 재검수에 등록된 원래 매니페스트의 위치 또는 해시가 다릅니다."));
         }
         let manifest: Value = serde_json::from_slice(&self.read_artifact_reference(reference,FILE_BYTES)?)?;
-        Ok(Original {job,result,manifest})
+        Ok(Original {job,result,manifest,format})
     }
 
     /// @brief 읽기 검증을 독립 작업에 기록하고 원래 보드와 보고서는 수정하지 않는다.
-    pub(in crate::project) fn verify_pcb_board(&self, run: Uuid, id: Uuid, digest: &str) -> Result<Value>
+    pub(in crate::project) fn verify_kicad(&self, run: Uuid, id: Uuid, digest: &str) -> Result<Value>
     {
-        let original = self.pcb_board_original(id,digest)?;
-        let Operation::PcbBoardBuild {input} = &original.job.operation else
+        let original = self.kicad_original(id,digest)?;
+        let format = original.format;
+        let input = match &original.job.operation
         {
-            return Err(Error::Integrity("KiCad 보드의 재검수 원본 작업이 다릅니다."));
+            Operation::PcbBoardBuild {input} | Operation::PcbFootprintBuild {input} => input,
+            _ => return Err(Error::Integrity("KiCad 재검수 원본 작업이 다릅니다.")),
         };
         let snapshot = &original.result["snapshot"];
         let registered = self.board_snapshot(input)?;
         let manifest = &original.manifest;
-        if snapshot != &registered || manifest["source_snapshot"] != *snapshot || manifest["format"] != BOARD_FORMAT
-            || manifest["profile"] != BOARD_PROFILE || manifest["status"] != "generated_unverified"
+        if snapshot != &registered || manifest["source_snapshot"] != *snapshot || manifest["format"] != format.name()
+            || manifest["profile"] != format.profile() || manifest["status"] != "generated_unverified"
             || manifest["schema"] != MANIFEST_SCHEMA || manifest["run_id"] != json!(original.job.run_id)
         {
             return Err(Error::Integrity("KiCad 보드의 원래 매니페스트와 봉인 개정이 다릅니다."));
         }
-        let entries = manifest["files"].as_array().filter(|rows| rows.len() == 4)
-            .ok_or(Error::Integrity("KiCad 보드의 원래 매니페스트에는 등록 파일 네 개가 필요합니다."))?;
+        let kinds = format.payloads();
+        let entries = manifest["files"].as_array().filter(|rows| rows.len() == kinds.len())
+            .ok_or(Error::Integrity("KiCad 매니페스트와 등록 파일 목록이 다릅니다."))?;
         let original_folder = format!("{}/artifacts/{}",self.api_path()?,original.job.run_id);
         let reader_folder = self.root.join(&original_folder);
-        check_folder(&reader_folder,5)?;
+        check_folder(&reader_folder,kinds.len()+1)?;
         let mut payloads = Vec::new();
-        for (kind,entry) in [BOARD,SETTINGS,VALIDATION,SOURCE].into_iter().zip(entries)
+        for (&kind,entry) in kinds.iter().zip(entries)
         {
             let reference = artifact(original.result,kind.role)?;
             if reference["uri"] != format!("{original_folder}/{}",kind.name) || reference["run_id"] != manifest["run_id"]
@@ -217,28 +258,35 @@ impl Project
         }
         check_file_bytes(&payloads)?;
         let document = self.frozen_source(snapshot)?;
-        let sidecar: Value = serde_json::from_slice(&payloads[3].raw)?;
-        let old_report: Value = serde_json::from_slice(&payloads[2].raw)?;
-        let settings: Value = serde_json::from_slice(&payloads[1].raw)?;
+        let sidecar: Value = serde_json::from_slice(&payloads[kinds.len()-1].raw)?;
+        let old_report: Value = serde_json::from_slice(&payloads[kinds.len()-2].raw)?;
+        if format == KiCadFormat::Board
+        {
+            let settings: Value = serde_json::from_slice(&payloads[1].raw)?;
+            if settings != writer::project_settings()
+            {
+                return Err(Error::Integrity("KiCad 보드의 기술 설정이 원래 값과 다릅니다."));
+            }
+        }
         let saved_input = &sidecar["native_input"];
         if sidecar["schema"] != SIDECAR_SCHEMA || sidecar["snapshot"] != *snapshot || sidecar["run_id"] != manifest["run_id"]
-            || sidecar["profile"] != BOARD_PROFILE || sidecar["format"] != BOARD_FORMAT || sidecar["source_semantics"] != document
-            || sidecar["options"] != input["options"] || saved_input["producer"] != BOARD_PRODUCER
+            || sidecar["profile"] != format.profile() || sidecar["format"] != format.name() || sidecar["source_semantics"] != document
+            || sidecar["options"] != input["options"] || saved_input["producer"] != format.producer()
             || saved_input["snapshot"] != *snapshot || saved_input["review_hash"] != input["review_hash"]
-            || sidecar["input_sha256"] != canonical_hash(saved_input)? || settings != writer::project_settings()
+            || sidecar["input_sha256"] != canonical_hash(saved_input)?
             || sidecar["verification"] != old_report || manifest["verification"] != old_report
-            || original.result["verification"] != old_report || sidecar["files"] != json!(&entries[..3])
+            || original.result["verification"] != old_report || sidecar["files"] != json!(&entries[..kinds.len()-1])
         {
             return Err(Error::Integrity("KiCad 재검수의 원문, 기술 설정 또는 이전 검수 자료가 원래 발행과 다릅니다."));
         }
         let board = Board::read(&document,snapshot)?;
-        if sidecar["source_bindings"]["names"] != json!(board.names) || sidecar["omissions"] != json!(board.omissions)
+        let (model,omissions) = format.model(&board,&input["options"])?;
+        if sidecar["source_bindings"]["names"] != json!(board.names) || sidecar["omissions"] != json!(omissions)
         {
             return Err(Error::Integrity("KiCad 원문 이름과 제외 자료가 봉인된 원본과 다릅니다."));
         }
-        let model = writer::Model::read(&board)?;
         let reader = model.verify(&payloads[0].raw)?;
-        let mut report = verification(&reader);
+        let mut report = verification(format,&reader);
         report["snapshot"] = snapshot.clone();
         report["original_job_id"] = json!(id);
         report["original_run_id"] = json!(original.job.run_id);
@@ -249,21 +297,22 @@ impl Project
         let target = parent.join(run.to_string());
         publish_files(&parent,&target,std::slice::from_ref(&file))?;
         let parent = format!("{artifact_folder}/{run}");
-        let reference = file.reference(&parent,run,snapshot);
+        let reference = file.reference(&parent,run,snapshot,format);
         if self.read_artifact_reference(&reference,FILE_BYTES)? != file.raw
         {
             return Err(Error::Integrity("게시한 KiCad 재검수 보고서의 바이트가 다릅니다."));
         }
-        Ok(json!({"snapshot":snapshot,"profile":BOARD_PROFILE,"format":BOARD_FORMAT,"status":"passed_profile","verification":report,
+        Ok(json!({"snapshot":snapshot,"profile":format.profile(),"format":format.name(),"status":"passed_profile","verification":report,
             "original_job_id":id,"source_manifest_sha256":digest,"artifacts":[reference],"prepared_artifacts":[reference],
             "kernel_independent":false,"manufacturing_verified":false,"physics_verified":false}))
     }
 }
 
-fn verification(reader: &Value) -> Value
+fn verification(format: KiCadFormat, reader: &Value) -> Value
 {
-    json!({"schema":"rfad.exchange-verification/0.1","status":"passed_profile","profile":BOARD_PROFILE,
-        "checks":["원래 PCB 스냅샷과 재료·층·net 대응","독립 S-expression 읽기","공통 원점과 실제 mm",
+    let coordinate = if format == KiCadFormat::Board {"공통 보드 원점과 실제 mm"} else {"부품 로컬 원점과 실제 mm"};
+    json!({"schema":"rfad.exchange-verification/0.1","status":"passed_profile","profile":format.profile(),
+        "checks":["원래 PCB 스냅샷과 재료·층·net 대응","독립 S-expression 읽기",coordinate,
             "보드 외곽·트랙·패드·기계 홀·슬롯의 보존","공구·제조·RF 물성의 미정 원문 보존"],
         "reader":reader,"kernel_independent":false,"manufacturing_verified":false,"physics_verified":false,
         "recipient_application_verified":false,
