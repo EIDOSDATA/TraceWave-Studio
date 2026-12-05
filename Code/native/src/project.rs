@@ -114,6 +114,7 @@ pub(crate) use drawing::annotations::{ANNOTATION_COMMAND, ANNOTATION_EXTENSION, 
 pub(crate) use handoff_evidence::{EVIDENCE_METHOD, EVIDENCE_PROFILE, HANDOFF_PROFILE, PACKAGE_BUILD, PACKAGE_LIST, PACKAGE_PREVIEW,
     PACKAGE_READ, PACKAGE_RECEIPT};
 pub use handoff_evidence::{DesktopPackageKind, PreparedPackageCopy};
+pub use job_monitor::PreparedJobDiagnostics;
 pub(crate) use design_sweep::{selection_archive_commands, validate_selection};
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;

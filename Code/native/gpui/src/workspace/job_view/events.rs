@@ -4,7 +4,7 @@ use gpui::{ClipboardItem, Context, Div, Entity, KeyDownEvent, Role, Window, div,
 use serde_json::Value;
 use tracewave_core::Project;
 
-use super::{Workspace, control, event_details, label, named_control, section_title, state, text};
+use super::{Workspace, control, diagnostics, event_details, identity, label, named_control, section_title, state, text};
 use crate::note::Note;
 
 const PAGE_SIZE: usize = 8;
@@ -16,6 +16,7 @@ pub(super) struct EventView
     offset: usize,
     selected: Option<usize>,
     copied: bool,
+    pub(super) diagnostic: Option<diagnostics::Review>,
 }
 
 impl EventView
@@ -23,7 +24,13 @@ impl EventView
     fn new(project: &Project, cx: &mut Context<Workspace>) -> Self
     {
         let query = cx.new(|cx| Note::new("job-events-query", "작업 또는 메시지 검색", cx).with_tab_index(25));
-        Self { query, rows: project.desktop_job_events(), offset: 0, selected: None, copied: false }
+        Self { query, rows: project.desktop_job_events(), offset: 0, selected: None, copied: false, diagnostic: None }
+    }
+
+    /// @brief 진단 검토를 닫을 때 검색 입력과 기존 검색 결과로 돌아간다.
+    pub(super) fn focus_query(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        self.query.read(cx).focus.clone().focus(window, cx);
     }
 
     /// @brief 현재 작업 이벤트에 확정한 검색어를 적용하고 이전 선택을 해제한다.
@@ -47,6 +54,11 @@ impl EventView
 
     pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(review) = &self.diagnostic
+        {
+            return review.render(cx);
+        }
+
         let end = (self.offset + PAGE_SIZE).min(self.rows.len());
         let count = self.rows.len();
         let status = if count == 0
@@ -85,6 +97,9 @@ impl EventView
                 .child(label("job-events-current", format!("현재 편집 개정 {}", project.head())))
                 .child(control("job-events-copy", "선택 이벤트 복사", 38).self_start()
                     .on_click(cx.listener(|workspace, _, _, cx| workspace.copy_job_event(cx))))
+                .when_some(identity(&row["job_id"]), |panel, id| panel.child(
+                    control("job-events-diagnostics", "진단 묶음 검토", 39).self_start()
+                        .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_job_diagnostics(id, window, cx)))))
                 .when(self.copied, |panel| panel.child(div().id("job-events-copied")
                     .accessibility_id("job-events-copied").role(Role::Status)
                     .aria_label("선택 이벤트를 복사했습니다.").child("선택 이벤트를 복사했습니다.")))
@@ -122,7 +137,7 @@ impl Workspace
         if let Some(jobs) = self.jobs.as_mut()
         {
             let view = EventView::new(&self.project, cx);
-            view.query.read(cx).focus.clone().focus(window, cx);
+            view.focus_query(window, cx);
             jobs.events = Some(view);
             self.error = None;
             self.scroll.set_offset(Default::default());
@@ -141,7 +156,7 @@ impl Workspace
         {
             return false;
         }
-        events.query.read(cx).focus.clone().focus(window, cx);
+        events.focus_query(window, cx);
         self.scroll.set_offset(Default::default());
         cx.notify();
         true
@@ -176,7 +191,7 @@ fn page_button(id: &'static str, title: &'static str, tab: isize, offset: usize,
             events.offset = offset;
             events.selected = None;
             events.copied = false;
-            events.query.read(cx).focus.clone().focus(window, cx);
+            events.focus_query(window, cx);
             workspace.scroll.set_offset(Default::default());
             cx.notify();
         }

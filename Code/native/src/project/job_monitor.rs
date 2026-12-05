@@ -1,13 +1,44 @@
 //! @brief 데스크톱 작업 목록에서 영속 작업과 실제 진행 이벤트를 조회한다.
 
 use super::{CadPurpose, Job, Operation, Project};
+use super::result_pages::export_files::publish_single;
 use crate::{CadMesh, Error, Result, canonical_hash};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
+use std::path::{Path, PathBuf};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 const DESKTOP_CANCEL_REASON: &str = "작업 목록에서 취소";
+
+/// @brief 검토한 그대로 저장할 읽기 전용 데스크톱 진단 묶음이다.
+pub struct PreparedJobDiagnostics
+{
+    filename: String,
+    content: String,
+    workspace: PathBuf,
+}
+
+impl PreparedJobDiagnostics
+{
+    /// @brief 저장 선택기에서 기본으로 제안할 이름이다.
+    pub fn file_name(&self) -> &str
+    {
+        &self.filename
+    }
+
+    /// @brief 미리 보기와 저장에 같은 진단 본문을 사용한다.
+    pub fn content(&self) -> &str
+    {
+        &self.content
+    }
+
+    /// @brief 프로젝트 밖에 같은 바이트를 저장하며 기존 파일을 보존한다.
+    pub fn save_to(&self, path: &Path) -> Result<()>
+    {
+        publish_single(path, &self.workspace, self.content.as_bytes())
+    }
+}
 
 impl Project
 {
@@ -34,6 +65,30 @@ impl Project
             "process_id":event["process_id"].as_u64().or_else(|| event["native_process"]["native_process_id"].as_u64()),
             "termination_confirmed":event["termination_confirmed"],"native_reap_ms":event["native_reap_ms"],
         })).collect()
+    }
+
+    /// @brief 권위 있는 작업 상태와 지정된 진단 필드로 선택 작업의 JSON을 작성한다.
+    pub fn prepare_desktop_job_diagnostics(&self, id: Uuid) -> Result<PreparedJobDiagnostics>
+    {
+        let job = self.state.jobs.values().find(|job| job.id == id)
+            .ok_or(Error::NotFound("진단 묶음을 검토할 작업이 없습니다."))?;
+        let events = job.events.iter().map(diagnostic_event).collect::<Vec<_>>();
+        let data = json!({
+            "schema":"tracewave.desktop-diagnostics/0.1",
+            "runtime":{"platform":std::env::consts::OS,"architecture":std::env::consts::ARCH,
+                "core_version":env!("CARGO_PKG_VERSION")},
+            "project":{"project_id":self.id(),"current_revision":self.head(),"saved_revision":self.saved_revision()},
+            "job":{"job_id":job.id,"run_id":job.run_id,"scope":title(&job.operation),"state":diagnostic_state(job.state()),
+                "accepted_utc":utc(job.accepted_at),"input_revision":input_revision(job),"event_count":events.len()},
+            "events":events,
+        });
+        let mut content = serde_json::to_string_pretty(&data)?;
+        content.push('\n');
+        Ok(PreparedJobDiagnostics {
+            filename: format!("TraceWave-진단-{id}.json"),
+            content,
+            workspace: self.protected_workspace().to_owned(),
+        })
     }
 
     /// @brief 선택 작업의 봉인 매니페스트를 확인하고 바로 그 실행의 CAD 메시를 연다.
@@ -122,6 +177,28 @@ fn solver_log_path(role: &Value) -> Option<&str>
     let path = role.as_str()?.strip_prefix("raw/")?;
     let name = path.rsplit('/').next()?;
     matches!(name, "native.log" | "nf2ff.log").then_some(path)
+}
+
+/// @brief 숫자, 상태 분류와 기록 유무만 진단 파일의 작업 이벤트에 포함한다.
+fn diagnostic_event(event: &Value) -> Value
+{
+    json!({
+        "seq":event["seq"].as_u64(),"utc":event["timestamp"].as_i64().map(utc),
+        "state":event["state"].as_str().and_then(diagnostic_state),
+        "phase":event["phase"].as_str().and_then(diagnostic_state),
+        "process_id":event["process_id"].as_u64().or_else(|| event["native_process"]["native_process_id"].as_u64()),
+        "termination_confirmed":event["termination_confirmed"].as_bool(),
+        "native_reap_ms":event["native_reap_ms"].as_f64(),
+        "error_recorded":event["error"].is_object(),
+        "reason_recorded":event["reason"].is_string(),
+    })
+}
+
+/// @brief 작업 기록에서 알려진 수명 상태만 진단 파일에 옮긴다.
+fn diagnostic_state(value: &str) -> Option<&str>
+{
+    matches!(value, "queued" | "preparing" | "running" | "postprocessing" | "cancel_requested" |
+        "cancelled" | "completed" | "failed" | "interrupted").then_some(value)
 }
 
 /// @brief 검색 및 복사에 사용하는 설명에서 외부 요청자가 입력한 사유 원문을 제거한다.
@@ -220,4 +297,28 @@ fn utc(timestamp: i64) -> String
 {
     OffsetDateTime::from_unix_timestamp(timestamp).ok()
         .and_then(|time| time.format(&Rfc3339).ok()).unwrap_or_else(|| timestamp.to_string())
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn diagnostic_event_uses_only_classified_and_typed_fields()
+    {
+        let event = json!({"seq":4,"timestamp":1,"state":"cancelled","phase":"secret-phase",
+            "process_id":16496,"termination_confirmed":true,"native_reap_ms":13.5985,
+            "reason":"secret-reason","error":{"code":"secret-code","message_ko":"secret-message"},
+            "operation_result":{"path":"secret-path"}});
+        let entry = diagnostic_event(&event);
+        assert_eq!(entry["process_id"], 16496);
+        assert_eq!(entry["state"], "cancelled");
+        assert_eq!(entry["utc"], "1970-01-01T00:00:01Z");
+        assert_eq!(entry["reason_recorded"], true);
+        assert_eq!(entry["error_recorded"], true);
+        assert!(entry["phase"].is_null());
+        assert!(!entry.to_string().contains("secret"));
+        assert_eq!(timeline_reason(&event), Some("별도 취소 사유 기록"));
+    }
 }

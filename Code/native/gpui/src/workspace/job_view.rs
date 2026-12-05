@@ -10,6 +10,7 @@ use crate::orbit::OrbitView;
 use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
+mod diagnostics;
 mod events;
 mod log;
 
