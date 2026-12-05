@@ -22,6 +22,17 @@ pub(super) fn mm(document: &Value, value: &Value) -> Option<f64>
     measure(document, value, "length", "mm")
 }
 
+fn read_measure(document: &Value, raw: &Value, dimension: &str, unit: &str) -> Result<f64>
+{
+    let value = scalar(document, raw, dimension)?.ok_or(Error::Geometry("검사에 필요한 치수가 미정입니다."))?
+        / unit_scale(unit, dimension).ok_or(Error::Unit("검사 단위에서 표현할 수 없는 치수입니다."))?;
+    if !value.is_finite() || value.abs() > MAX_COORDINATE
+    {
+        return Err(Error::Geometry("기본 DRC의 수치 범위를 벗어납니다."));
+    }
+    Ok(value)
+}
+
 fn point(document: &Value, value: &Value) -> Option<Point>
 {
     Some([mm(document, &value[0])?, mm(document, &value[1])?])
@@ -131,10 +142,19 @@ impl<'a> Footprint<'a>
 
     pub(super) fn from_geometry(document: &Value, source: &'a Value, mechanical: Option<&Mechanical<'_>>) -> Option<Self>
     {
-        let length = |field: &str| mm(document, &source[field]);
-        let point = |field: &str| point(document, &source[field]);
-        let angle = |field: &str| measure(document, &source[field], "angle", "rad");
-        let (shape,width,fill) = match source["kind"].as_str()?
+        Self::read_geometry(document, source, mechanical).ok()
+    }
+
+    /// @brief 도체 경계가 미정인 이유를 수량, 지원 범위, 기계 절삭으로 구분한다.
+    pub(super) fn read_geometry(document: &Value, source: &'a Value, mechanical: Option<&Mechanical<'_>>) -> Result<Self>
+    {
+        let length_of = |raw: &Value| read_measure(document, raw, "length", "mm");
+        let length = |field: &str| length_of(&source[field]);
+        let point_of = |raw: &Value| -> Result<Point> { Ok([length_of(&raw[0])?, length_of(&raw[1])?]) };
+        let point = |field: &str| point_of(&source[field]);
+        let polygon = |raw: &Value| -> Result<Vec<Point>> { rows(raw).iter().map(point_of).collect() };
+        let angle = |field: &str| read_measure(document, &source[field], "angle", "rad");
+        let (shape,width,fill) = match source["kind"].as_str().unwrap_or_default()
         {
             "line_path" =>
             {
@@ -143,7 +163,7 @@ impl<'a> Footprint<'a>
                 let distance = dx.hypot(dy);
                 if distance < MIN_FEATURE || width < MIN_FEATURE
                 {
-                    return None;
+                    return Err(Error::Geometry("선의 길이/폭이 기본 DRC 범위보다 작습니다."));
                 }
                 let (theta,half) = (dy.atan2(dx),width/2.0);
                 let normal = [-dy*half/distance,dx*half/distance];
@@ -158,14 +178,14 @@ impl<'a> Footprint<'a>
                 let (stop,half) = (start+sweep,width/2.0);
                 if width.min(radius-half) < MIN_FEATURE || !(1e-12..=TAU).contains(&sweep.abs())
                 {
-                    return None;
+                    return Err(Error::Geometry("단순 annular 원호의 기본 DRC 범위를 벗어납니다."));
                 }
                 let base = Arc {center,radius,start:start.min(stop),sweep:sweep.abs()};
                 let (first,last) = (base.point(start),base.point(stop));
                 let closed = sweep.abs() == TAU;
                 if !closed && sweep.abs() > PI && norm(sub(first,last)) <= width
                 {
-                    return None;
+                    return Err(Error::Geometry("원호 끝 cap 자기 중첩은 기본 DRC에서 미평가입니다."));
                 }
                 let mut shape = vec![Curve::Circular(Arc {radius:radius+half,..base}),Curve::Circular(Arc {radius:radius-half,..base})];
                 if !closed
@@ -182,7 +202,7 @@ impl<'a> Footprint<'a>
                 let (center,inner,plating) = (point("center")?,length("finished_hole_diameter")?/2.0,length("plating_thickness")?);
                 if inner.min(plating) < MIN_FEATURE
                 {
-                    return None;
+                    return Err(Error::Geometry("비아 치수가 기본 DRC 범위보다 작습니다."));
                 }
                 let outer = inner+plating;
                 (vec![Curve::Circular(Arc::circle(center,outer)),Curve::Circular(Arc::circle(center,inner))],
@@ -190,10 +210,10 @@ impl<'a> Footprint<'a>
             }
             "pad" if source["pad_shape"] == "circle" =>
             {
-                let (center,width) = (point("center")?,mm(document,&source["size"][0])?);
+                let (center,width) = (point("center")?,length_of(&source["size"][0])?);
                 if width < MIN_FEATURE
                 {
-                    return None;
+                    return Err(Error::Geometry("패드 치수가 기본 DRC 범위보다 작습니다."));
                 }
                 (vec![Curve::Circular(Arc::circle(center,width/2.0))],Some(width),Fill::Annulus(center,0.0,width/2.0))
             }
@@ -204,7 +224,7 @@ impl<'a> Footprint<'a>
                 let width = sx.min(sy);
                 if width < MIN_FEATURE
                 {
-                    return None;
+                    return Err(Error::Geometry("패드 치수가 기본 DRC 범위보다 작습니다."));
                 }
                 let (sin,cos) = angle("rotation")?.sin_cos();
                 let (x,y) = (sx/2.0,sy/2.0);
@@ -213,22 +233,24 @@ impl<'a> Footprint<'a>
             }
             "planar_region" =>
             {
-                let mut loops = vec![vertices(document,&source["outer"])?];
+                let mut loops = vec![polygon(&source["outer"])?];
                 for hole in rows(&source["holes"])
                 {
-                    loops.push(vertices(document,hole)?);
+                    loops.push(polygon(hole)?);
                 }
                 let width = rectangular_width(&loops);
                 (loops.iter().flat_map(|loop_| segments(loop_)).collect(),width,Fill::Polygon(loops))
             }
-            _ => return None,
+            _ => return Err(Error::Unsupported("검사할 수 없는 도체 형식입니다.")),
         };
-        let shape = Self::new(source,shape,width,fill)?;
+        let shape = Self::new(source,shape,width,fill)
+            .ok_or(Error::Geometry("기본 DRC의 실제 경계 좌표 범위를 벗어납니다."))?;
         if let Some(mechanical) = mechanical
         {
-            return shape.after_cuts(mechanical).ok().flatten();
+            return shape.after_cuts(mechanical)?.ok_or(Error::Unsupported(
+                "기계 절삭으로 나뉜 한 원본의 여러 도체 섬은 객체 단위 연결 검사에서 미평가입니다."));
         }
-        Some(shape)
+        Ok(shape)
     }
 
     pub(super) fn from_pcb_feature(document: &Value, source: &'a Value, raw: &Value) -> Result<Self>

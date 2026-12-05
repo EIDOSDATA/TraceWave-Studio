@@ -2,7 +2,7 @@
 
 use super::boundary::{add, mul, norm, sub};
 use super::geometry::{Footprint, mm};
-use super::{Check, Report, id, rows};
+use super::{Check, Report, Status, id, rows};
 use crate::{Error, Result};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,6 +25,8 @@ pub(super) struct Contacts<'a>
     actual: Components,
     possible: Components,
     pub(super) pairs: Vec<Pair>,
+    near_pairs: usize,
+    boundary_pairs: usize,
 }
 
 struct Components
@@ -84,25 +86,53 @@ impl Contacts<'_>
             let ids = &row["object_ids"];
             let left = ids[0].as_str().and_then(|key| self.indices.get(key)).copied();
             let right = ids[1].as_str().and_then(|key| self.indices.get(key)).copied();
-            let Some((left,right)) = left.zip(right) else
+            let mut status = Status::NotEvaluated;
+            let mut message = "객체 참조/포함 범위 또는 접촉 치수가 미정입니다.";
+            if let Some((left,right)) = left.zip(right)
             {
-                report.unevaluated();
-                continue;
-            };
-            let connected = self.actual.root(left) == self.actual.root(right);
-            if !connected && self.possible.root(left) == self.possible.root(right)
-            {
-                report.unevaluated();
+                let connected = self.actual.root(left) == self.actual.root(right);
+                if connected || self.possible.root(left) != self.possible.root(right)
+                {
+                    status = if connected == (row["kind"] == "connected") { Status::Passed } else { Status::Failed };
+                    message = "기대 연결과 실제 도체 성분을 비교했습니다. 기생 도체의 RF 결합은 별도입니다.";
+                }
             }
-            else if connected != (row["kind"] == "connected")
-            {
-                let rule = format!("expected_{}",row["kind"].as_str().unwrap_or_default());
-                report.failed(Check::new(&rule,"기대 연결과 실제 도체 성분을 비교했습니다. 기생 도체의 RF 결합은 별도입니다.",
-                    rows(ids).iter().filter_map(Value::as_str).collect(),vec![format!("connections.{}",id(row))])
-                    .sources(row["source_refs"].clone()).details(json!({"connection_id":row["id"]})))?;
-            }
+            let rule = format!("expected_{}",row["kind"].as_str().unwrap_or_default());
+            report.add(status, Check::new(&rule,message,rows(ids).iter().filter_map(Value::as_str).collect(),
+                vec![format!("connections.{}",id(row))]).sources(row["source_refs"].clone())
+                .details(json!({"connection_id":row["id"]})))?;
         }
         Ok(())
+    }
+
+    /// @brief 정렬된 UUID로 실제 연결과 가능한 연결 성분을 보고한다.
+    pub(super) fn graph(&mut self, unknown: &[&str]) -> Value
+    {
+        let unresolved: BTreeSet<_> = unknown.iter().copied().collect();
+        let mut groups = Self::groups(&self.indices, &mut self.actual);
+        groups.retain(|group| group.iter().any(|key| !unresolved.contains(key)));
+        let possible = Self::groups(&self.indices, &mut self.possible);
+        json!({"components":groups,"unresolved_object_ids":unresolved,"possible_components":possible,
+            "declared_net_is_connection":false,"parasitic_rf_coupling_evaluated":false})
+    }
+
+    fn groups<'a>(indices: &BTreeMap<&'a str,usize>, links: &mut Components) -> Vec<Vec<&'a str>>
+    {
+        let mut by_root = BTreeMap::<usize,Vec<_>>::new();
+        for (&key,&index) in indices
+        {
+            by_root.entry(links.root(index)).or_default().push(key);
+        }
+        let mut groups: Vec<_> = by_root.into_values().collect();
+        groups.sort_unstable();
+        groups
+    }
+
+    pub(super) fn statistics(&self, resolved: usize, unresolved: usize, omitted: usize) -> Value
+    {
+        json!({"near_pairs":self.near_pairs,"boundary_pairs":self.boundary_pairs,
+            "broad_phase":"sweep_aabb_with_analytic_extrema","automatic_snap_tolerance_mm":0.0,
+            "resolved_shapes":resolved,"unresolved_shapes":unresolved,"omitted_by_inclusion":omitted})
     }
 }
 
@@ -147,6 +177,7 @@ pub(super) fn contacts<'a>(document: &Value, shapes: &[Footprint<'a>], unknown: 
         indices:shapes.iter().map(|shape| id(shape.source)).chain(unknown.iter().copied())
             .enumerate().map(|(index,key)| (key,index)).collect(),
         actual:Components::new(count),possible:Components::new(count),pairs:Vec::new(),
+        near_pairs:0,boundary_pairs:0,
     };
     let mut order: Vec<_> = (0..shapes.len()).collect();
     order.sort_by(|&left,&right| shapes[left].bounds[0].total_cmp(&shapes[right].bounds[0])
@@ -193,7 +224,11 @@ pub(super) fn contacts<'a>(document: &Value, shapes: &[Footprint<'a>], unknown: 
                         || (b_source["kind"] == "via" && rows(&b_source["pad_ids"]).contains(&a_source["id"]));
                     if !explicit
                     {
-                        report.unevaluated();
+                        let ids = vec![id(a_source),id(b_source)];
+                        let paths = ids.iter().map(|key| format!("geometry.{key}")).collect();
+                        report.add(Status::NotEvaluated, Check::new("contact_uncertain",
+                            "미정 층 높이/미세 경계/비아 절삭의 접촉은 확정하지 않습니다.", ids, paths)
+                            .measured(witness.distance).location(Some(location)))?;
                     }
                 }
                 else
@@ -201,7 +236,8 @@ pub(super) fn contacts<'a>(document: &Value, shapes: &[Footprint<'a>], unknown: 
                     contacts.connect(left,right);
                     if a_source["net_id"].is_null() || b_source["net_id"].is_null()
                     {
-                        report.unevaluated();
+                        report.add(Status::NotEvaluated, Check::new("net_contact","실제 접촉 도체의 net이 미정입니다.",
+                            vec![id(a_source),id(b_source)],vec![]).location(Some(location)))?;
                     }
                     else if a_source["net_id"] != b_source["net_id"]
                     {
@@ -226,6 +262,8 @@ pub(super) fn contacts<'a>(document: &Value, shapes: &[Footprint<'a>], unknown: 
             contacts.possible.join(unresolved,index);
         }
     }
+    contacts.near_pairs = tested;
+    contacts.boundary_pairs = MAX_BOUNDARY_PAIRS - budget;
     Ok(contacts)
 }
 
@@ -254,28 +292,29 @@ pub(super) fn vias<'a>(document: &Value, shapes: &[Footprint<'a>], contacts: &mu
         let pads_field = format!("{field}.pad_ids");
         let span = layers.range(&source["layer_id"]).zip(layers.range(&source["end_layer_id"]))
             .map(|((low,_),(_,high))| (low,high));
-        match span
+        let span_check = Check::new("via_span","실제 도체층 z/thickness의 비아 범위를 검사합니다.",
+            vec![identity],vec![field.clone()]);
+        if let Some((low,high)) = span
         {
-            Some((low,high)) if high <= low =>
-            {
-                report.failed(Check::new("via_span","실제 도체층 z/thickness의 비아 범위를 검사합니다.",
-                    vec![identity],vec![field.clone()]).measured(high-low).limit_value(0.0).location(Some(barrel.center)))?;
-            }
-            None => report.unevaluated(),
-            _ => (),
+            let status = if high > low { Status::Passed } else { Status::Failed };
+            report.add(status, span_check.measured(high-low).limit_value(0.0).location(Some(barrel.center)))?;
+        }
+        else
+        {
+            report.add(Status::NotEvaluated, Check {message:"비아 층 높이/두께가 미정입니다.",..span_check})?;
         }
         let tool = mm(document,&source["tool_hole_diameter"]);
         let outer = 2.0*barrel.radius;
-        match tool
+        let tool_check = Check::new("via_tool_relation","공구 드릴과 finished hole + 2*plating 관계를 검사합니다. 자동 보정하지 않습니다.",
+            vec![identity],vec![format!("{field}.tool_hole_diameter")]);
+        if let Some(tool) = tool
         {
-            Some(tool) if (tool-outer).abs() > shape.guard =>
-            {
-                report.failed(Check::new("via_tool_relation","공구 드릴과 finished hole + 2*plating 관계를 검사합니다. 자동 보정하지 않습니다.",
-                    vec![identity],vec![format!("{field}.tool_hole_diameter")]).measured(tool)
-                    .limit_value(outer).location(Some(barrel.center)))?;
-            }
-            None => report.unevaluated(),
-            _ => (),
+            let status = if (tool-outer).abs() <= shape.guard { Status::Passed } else { Status::Failed };
+            report.add(status, tool_check.measured(tool).limit_value(outer).location(Some(barrel.center)))?;
+        }
+        else
+        {
+            report.add(Status::NotEvaluated, Check {message:"공구 드릴 지름이 미정입니다.",..tool_check})?;
         }
         let mut attached = BTreeSet::new();
         let mut rings = Vec::new();
@@ -289,26 +328,31 @@ pub(super) fn vias<'a>(document: &Value, shapes: &[Footprint<'a>], contacts: &mu
             {
                 rings.push(None);
                 unresolved = true;
-                report.unevaluated();
+                report.add(Status::NotEvaluated, Check::new("via_pad_attachment","명시적 pad의 치수/포함 범위가 미정입니다.",
+                    vec![identity,pad_id],vec![pads_field.clone()]))?;
                 continue;
             };
             let margin = pad.edges.iter().map(|edge| edge.from_point(barrel.center).distance).fold(f64::INFINITY,f64::min);
             let inside = pad.contains(barrel.center);
             let signed_margin = if inside {margin} else {-margin};
             rings.push(tool.map(|tool| signed_margin-tool/2.0));
-            let Some(((start,end),(z,top))) = span.zip(layers.range(&pad.source["layer_id"])) else
+            let status = match span.zip(layers.range(&pad.source["layer_id"]))
             {
-                unresolved = true;
-                report.unevaluated();
-                continue;
+                Some(((start,end),(z,top))) if start <= z && top <= end && inside && margin > barrel.radius => Status::Passed,
+                Some(_) => Status::Failed,
+                None => Status::NotEvaluated,
             };
-            if start <= z && top <= end && inside && margin > barrel.radius
+            unresolved |= status == Status::NotEvaluated;
+            report.add(status, Check::new("via_pad_attachment","명시적 pad의 실제 barrel 피복과 층 높이를 검사합니다.",
+                vec![identity,pad_id],vec![pads_field.clone(),format!("geometry.{pad_id}")])
+                .measured(signed_margin-barrel.radius).limit_value(0.0).location(Some(barrel.center)))?;
+            if status == Status::Passed
             {
                 contacts.connect(index,index_pad);
                 attached.insert(pad.source["layer_id"].as_str());
                 if source["net_id"].is_null() || pad.source["net_id"].is_null()
                 {
-                    report.unevaluated();
+                    report.add(Status::NotEvaluated, Check::new("via_pad_net","비아/pad의 net이 미정입니다.",vec![identity,pad_id],vec![]))?;
                 }
                 else if source["net_id"] != pad.source["net_id"]
                 {
@@ -316,23 +360,13 @@ pub(super) fn vias<'a>(document: &Value, shapes: &[Footprint<'a>], contacts: &mu
                         vec![identity,pad_id],vec![pads_field.clone()]))?;
                 }
             }
-            else
-            {
-                report.failed(Check::new("via_pad_attachment","명시적 pad의 실제 barrel 피복과 층 높이를 검사합니다.",
-                    vec![identity,pad_id],vec![pads_field.clone(),format!("geometry.{pad_id}")])
-                    .measured(signed_margin-barrel.radius).limit_value(0.0).location(Some(barrel.center)))?;
-            }
         }
         let endpoints_attached = ["layer_id","end_layer_id"].iter().all(|key| attached.contains(&source[*key].as_str()));
-        if pads.is_empty() || (!endpoints_attached && (span.is_none() || unresolved))
-        {
-            report.unevaluated();
-        }
-        else if !endpoints_attached
-        {
-            report.failed(Check::new("via_endpoint_pads","양 끝 도체층에 실제 부착된 명시적 pad가 필요합니다.",
-                vec![identity],vec![pads_field]))?;
-        }
+        let status = if endpoints_attached { Status::Passed }
+            else if pads.is_empty() || span.is_none() || unresolved { Status::NotEvaluated }
+            else { Status::Failed };
+        report.add(status, Check::new("via_endpoint_pads","양 끝 도체층에 실제 부착된 명시적 pad가 필요합니다.",
+            vec![identity],vec![pads_field]))?;
         let ring = (!rings.is_empty() && rings.iter().all(Option::is_some))
             .then(|| rings.into_iter().flatten().fold(f64::INFINITY,f64::min));
         let aspect = span.zip(tool.filter(|tool| *tool > 0.0)).map(|((low,high),tool)| (high-low)/tool);

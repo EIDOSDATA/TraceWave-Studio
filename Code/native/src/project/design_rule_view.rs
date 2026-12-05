@@ -10,6 +10,7 @@ use uuid::Uuid;
 pub(crate) const PROFILE: &str = "rfad.design-rules-editor/0.1";
 pub(crate) const GET: &str = "design.rules.get";
 pub(crate) const APPLY: &str = "design.rules.apply";
+pub(crate) const CHECK: &str = "design.rules.check";
 
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,6 +59,16 @@ impl Section
 
 impl Project
 {
+    /// @brief 요청한 현재 개정의 제약과 연결 및 제조 규칙을 검사한다.
+    pub(crate) fn public_rule_check(&self, expected: Uuid, data: &Value) -> Result<Value>
+    {
+        if self.head() != expected
+        {
+            return Err(Error::Conflict("규칙 요청의 기준 개정이 현재 개정과 다릅니다."));
+        }
+        super::design_validation::check_rules(&self.read_revision(expected)?, data)
+    }
+
     /// @brief 사용자 규칙과 2D 표시를 요청한 같은 저장 개정에서 읽는다.
     pub(crate) fn public_design_rules(&self, expected: Uuid, selection: &Value) -> Result<Value>
     {

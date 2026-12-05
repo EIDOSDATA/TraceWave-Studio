@@ -8,6 +8,12 @@ use std::collections::BTreeMap;
 mod declared;
 pub(super) use declared::layout_clearance;
 
+/// @brief 도메인 검사 결과를 현재 개정에 대한 읽기 요청으로 제공한다.
+pub(super) fn check_rules(document: &Value, data: &Value) -> Result<Value>
+{
+    declared::check(document, data)
+}
+
 pub(crate) const PROFILE: &str = "rfad.design/0.1";
 const MAX_DIAGNOSTICS: usize = 64;
 

@@ -2,7 +2,7 @@
 
 use super::connectivity::{Contacts, ViaMeasure};
 use super::geometry::{Board, Footprint};
-use super::{Check, Report, id, rows};
+use super::{Check, Report, Status, error_message, id, rows};
 use crate::{Error, Result};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,6 +44,7 @@ pub(super) fn evaluate(profiles: &[&Value], board: Option<&Board>, shapes: &[Foo
                 report.limit(check(vec![],None),None,&limit,maximum,unit,0.0)?;
                 continue;
             }
+            let mut applicable = false;
             if key == "minimum_clearance"
             {
                 for pair in &contacts.pairs
@@ -54,40 +55,57 @@ pub(super) fn evaluate(profiles: &[&Value], board: Option<&Board>, shapes: &[Foo
                     {
                         continue;
                     }
+                    applicable = true;
                     let measured = (!pair.uncertain && !left.is_null() && !right.is_null()).then_some(pair.distance);
                     report.limit(check(vec![id(a.source),id(b.source)],Some(pair.location)),measured,&limit,false,unit,
                         a.guard.max(b.guard))?;
                 }
-                continue;
             }
-            for shape in shapes
+            else
             {
-                let identity = id(shape.source);
-                let via = shape.source["kind"] == "via";
-                let mut location = None;
-                let measured = match key
+                for shape in shapes
                 {
-                    "minimum_width" if !via => shape.width,
-                    "minimum_edge_clearance" => board.and_then(|board| board.clearance(shape)).map(|(distance,position)| {
-                        location = Some(position);
-                        distance
-                    }),
-                    "minimum_tool_hole" if via => vias.get(identity).and_then(|via| via.tool),
-                    "minimum_annular_ring" if via => vias.get(identity).and_then(|via| via.ring),
-                    "maximum_via_aspect_ratio" if via => vias.get(identity).and_then(|via| via.aspect),
-                    _ => continue,
-                };
-                report.limit(check(vec![identity],location),measured,&limit,maximum,unit,if maximum {0.0} else {shape.guard})?;
+                    let identity = id(shape.source);
+                    let via = shape.source["kind"] == "via";
+                    let mut location = None;
+                    let measured = match key
+                    {
+                        "minimum_width" if !via => shape.width,
+                        "minimum_edge_clearance" => board.and_then(|board| board.clearance(shape)).map(|(distance,position)| {
+                            location = Some(position);
+                            distance
+                        }),
+                        "minimum_tool_hole" if via => vias.get(identity).and_then(|via| via.tool),
+                        "minimum_annular_ring" if via => vias.get(identity).and_then(|via| via.ring),
+                        "maximum_via_aspect_ratio" if via => vias.get(identity).and_then(|via| via.aspect),
+                        _ => continue,
+                    };
+                    applicable = true;
+                    report.limit(check(vec![identity],location),measured,&limit,maximum,unit,if maximum {0.0} else {shape.guard})?;
+                }
+            }
+            if !applicable
+            {
+                let (status, message) = if key == "minimum_clearance"
+                    { (Status::Passed, "근접 후보 밖의 다른 net 쌍은 AABB 하한으로 제외했습니다.") }
+                    else { (Status::NotApplicable, "해당 규칙을 적용할 객체가 없습니다.") };
+                report.add(status, Check::new(key,message,vec![],vec![path]).sources(limit["source_refs"].clone())
+                    .details(json!({"profile_id":profile["id"],"version":profile["version"],"label":label})))?;
             }
         }
         if !unknown.is_empty()
         {
-            report.unevaluated();
+            let mut unresolved = unknown.to_vec();
+            unresolved.sort_unstable();
+            report.add(Status::NotEvaluated, Check::new("manufacturing_coverage",
+                "치수 미정/미지원 도체가 있어 전체 제조 규칙 합격을 확정하지 않습니다.", unresolved,
+                vec![format!("manufacturing_profiles.{}",id(profile))]))?;
         }
     }
     if profiles.is_empty()
     {
-        report.unevaluated();
+        report.add(Status::NotEvaluated, Check::new("manufacturing_profile","검사에 적용할 제조 규칙이 지정되지 않았습니다.",
+            vec![],vec!["manufacturing_profiles".into()]))?;
     }
     Ok(())
 }
@@ -101,7 +119,9 @@ pub(super) fn keepouts(document: &Value, shapes: &[Footprint<'_>], report: &mut 
     {
         if hole["plating"]["state"] != "unplated"
         {
-            report.unevaluated();
+            report.add(Status::NotEvaluated, Check::new("mechanical_plated_connectivity",
+                "새 도금 홀/슬롯의 수직 접합은 전용 native 검수와 별도 평가가 필요합니다.",
+                vec![id(hole)],vec!["pcb.holes".into()]))?;
         }
     }
     let mut budget = 200000;
@@ -111,81 +131,73 @@ pub(super) fn keepouts(document: &Value, shapes: &[Footprint<'_>], report: &mut 
         let selected: BTreeSet<_> = if all_layers {orders.values().copied().collect()} else {
             rows(&row["layer_ids"]).iter().filter_map(|layer| orders.get(layer.as_str()?).copied()).collect()
         };
-        let guard = Footprint::from_pcb_feature(document,row,&row["shape"]);
-        let Ok(guard) = guard else
+        if let Err(error) = check_keepout(document,row,shapes,&orders,&selected,all_layers,&mut budget,report)
         {
-            report.unevaluated();
-            continue;
-        };
-        let mut placements = Vec::new();
-        if row["prohibit"]["footprints"] == true
+            let message = error.to_string();
+            report.add(Status::NotEvaluated, Check::new("pcb_keepout",error_message(&message),
+                vec![id(row)],vec!["pcb.keepouts".into()]))?;
+        }
+    }
+    Ok(())
+}
+
+fn check_keepout(document: &Value, row: &Value, shapes: &[Footprint<'_>], orders: &BTreeMap<&str,i64>,
+    selected: &BTreeSet<i64>, all_layers: bool, budget: &mut usize, report: &mut Report<'_>) -> Result<()>
+{
+    let guard = Footprint::from_pcb_feature(document,row,&row["shape"])?;
+    let mut placements = Vec::new();
+    if row["prohibit"]["footprints"] == true
+    {
+        for owner in rows(&document["pcb"]["footprints"])
         {
-            let mut resolved = true;
-            for owner in rows(&document["pcb"]["footprints"])
+            let envelope = &owner["placement_envelope"];
+            if envelope.is_null()
             {
-                let envelope = &owner["placement_envelope"];
-                if envelope.is_null()
-                {
-                    report.unevaluated();
-                    continue;
-                }
-                match Footprint::from_pcb_feature(document,owner,envelope)
-                {
-                    Ok(shape) => placements.push(shape),
-                    Err(_) =>
-                    {
-                        resolved = false;
-                        break;
-                    }
-                }
-            }
-            if !resolved
-            {
-                report.unevaluated();
+                report.add(Status::NotEvaluated, Check::new("footprint_keepout",
+                    "풋프린트 배치 외곽이 미정입니다. 패드 크기로 추정하지 않습니다.",vec![id(row),id(owner)],
+                    vec!["pcb.footprints.placement_envelope".into()]))?;
                 continue;
             }
+            placements.push(Footprint::from_pcb_feature(document,owner,envelope)?);
         }
-        let candidates = shapes.iter().filter(|shape| {
-            let source = shape.source;
-            let role = match source["kind"].as_str()
-            {
-                Some("line_path" | "arc_path") => "tracks",
-                Some("pad") => "pads",
-                Some("via") => "vias",
-                Some("planar_region") => "copper_pours",
-                _ => return false,
-            };
-            let start = source["layer_id"].as_str().and_then(|id| orders.get(id));
-            start.is_some_and(|start| {
-                let stop = source["end_layer_id"].as_str().and_then(|id| orders.get(id)).unwrap_or(start);
-                row["prohibit"][role] == true && start <= stop && selected.range(start..=stop).next().is_some()
-            })
-        }).chain(&placements);
-        for candidate in candidates
+    }
+    let candidates = shapes.iter().filter(|shape| {
+        let source = shape.source;
+        let role = match source["kind"].as_str()
         {
-            let distance = match guard.separation(candidate,&mut budget)
+            Some("line_path" | "arc_path") => "tracks",
+            Some("pad") => "pads",
+            Some("via") => "vias",
+            Some("planar_region") => "copper_pours",
+            _ => return false,
+        };
+        let start = source["layer_id"].as_str().and_then(|id| orders.get(id));
+        start.is_some_and(|start| {
+            let stop = source["end_layer_id"].as_str().and_then(|id| orders.get(id)).unwrap_or(start);
+            row["prohibit"][role] == true && start <= stop && selected.range(start..=stop).next().is_some()
+        })
+    }).chain(&placements);
+    for candidate in candidates
+    {
+        let distance = guard.separation(candidate,budget).inspect_err(|error| {
+            if matches!(error, Error::Resource(_))
             {
-                Ok(witness) => witness,
-                Err(Error::Resource(_)) =>
-                {
-                    report.unevaluated();
-                    budget = 0;
-                    break;
-                }
-                Err(error) => return Err(error),
-            };
-            if distance.distance == 0.0
-            {
-                let scope = if all_layers {"all_conductors"} else {"selected_layers"};
-                report.failed(Check::new("pcb_keepout","금지 영역을 침범했습니다.",
-                    vec![id(row),id(candidate.source)],vec![format!("pcb.keepouts.{}",id(row))])
-                    .measured(0.0).limit_value(0.0).location(Some(distance.left)).details(json!({"scope":scope})))?;
+                *budget = 0;
             }
-            else if distance.distance <= guard.guard.max(candidate.guard)
-            {
-                report.unevaluated();
-            }
+        })?;
+        let (status,message) = if distance.distance == 0.0
+        {
+            (Status::Failed,"금지 영역을 침범했습니다.")
         }
+        else
+        {
+            let status = if distance.distance <= guard.guard.max(candidate.guard) { Status::NotEvaluated } else { Status::Passed };
+            (status,"명시 금지 영역과 실제 제거 후 경계를 비교했습니다.")
+        };
+        let scope = if all_layers {"all_conductors"} else {"selected_layers"};
+        report.add(status, Check::new("pcb_keepout",message,vec![id(row),id(candidate.source)],
+            vec![format!("pcb.keepouts.{}",id(row))]).measured(distance.distance).limit_value(0.0)
+            .location(Some(distance.left)).details(json!({"scope":scope})))?;
     }
     Ok(())
 }
