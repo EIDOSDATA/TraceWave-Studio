@@ -251,7 +251,7 @@ impl Workspace
                 expected_revision: self.project.saved_revision(),
             };
             let receipt = if undo { self.project.undo(&request)? } else { self.project.redo(&request)? };
-            if let Some(id) = receipt.changed_ids.iter().find(|id| self.board.conductors.iter().any(|shape| shape.id == **id))
+            if let Some(id) = receipt.changed_ids.iter().find(|id| self.drawing.has_entity(**id))
             {
                 self.selected = Some(*id);
             }
@@ -274,11 +274,7 @@ impl Workspace
         if let Some(bounds) = self.board_bounds.get()
         {
             let projection = self.drawing.projection(bounds,self.zoom);
-            self.selected = self.board.conductors.iter().rev().filter(|line| self.drawing.shows_entity(line.id,&self.visibility)).find(|line| {
-                let start = projection.apply(line.start_mm);
-                let end = projection.apply(line.end_mm);
-                line_distance(mouse.up.position,start,end) <= ((line.width_mm*projection.scale).clamp(1.4,240.0)*0.5).max(4.0)
-            }).map(|line| line.id);
+            self.selected = self.drawing.entity_at(&projection,mouse.up.position,&self.visibility);
             cx.notify();
         }
     }
@@ -302,7 +298,7 @@ impl Workspace
 
     fn clear_hidden_selection(&mut self)
     {
-        if self.selected.is_some_and(|id| !self.drawing.shows_entity(id,&self.visibility))
+        if self.selected.is_some_and(|id| !self.drawing.has_entity(id) || !self.drawing.shows_entity(id,&self.visibility))
         {
             self.selected = None;
         }
@@ -341,20 +337,20 @@ impl Workspace
         let visibility = self.visibility.clone();
         let dimensions = self.board_bounds.clone();
         let (zoom, selected) = (self.zoom, self.selected);
-        let selected_label = self.board.conductors.iter().find(|line| Some(line.id) == selected)
-            .map(|line| {
-                let identifier = line.id.to_string();
-                let name = self.drawing.name(line.id).unwrap_or(&line.name);
-                let label = if name == identifier {identifier} else {format!("{name} · {identifier}")};
-                format!("{label} · X {:.3} → {:.3} mm",line.start_mm[0],line.end_mm[0])
-            })
-            .unwrap_or_else(|| "선택한 도체 없음".to_owned());
-        let selection = control("select-conductor", "다음 도체", 2)
+        let line = self.board.conductors.iter().find(|line| Some(line.id) == selected);
+        let selected_label = selected.map_or_else(|| "선택한 도형 없음".to_owned(), |id| {
+            let identifier = id.to_string();
+            let name = self.drawing.name(id).or_else(|| line.map(|line| line.name.as_str())).unwrap_or(&identifier);
+            let label = if name == identifier {identifier} else {format!("{name} · {identifier}")};
+            match line
+            {
+                Some(line) => format!("{label} · X {:.3} → {:.3} mm",line.start_mm[0],line.end_mm[0]),
+                None => label,
+            }
+        });
+        let selection = control("select-conductor", "다음 도형", 2)
             .on_click(cx.listener(|this, _, _, cx| {
-                let mut visible = this.board.conductors.iter().filter(|line| this.drawing.shows_entity(line.id,&this.visibility));
-                let first = visible.clone().next();
-                this.selected = visible.find(|line| Some(line.id) == this.selected)
-                    .and_then(|_| visible.next()).or(first).map(|line| line.id);
+                this.selected = this.drawing.next_visible_entity(this.selected,&this.visibility);
                 cx.notify();
             }));
         let unsaved = self.project.head() != self.project.saved_revision();
@@ -388,7 +384,7 @@ impl Workspace
                     this.zoom = (this.zoom / 1.25).max(0.25);
                     cx.notify();
                 })))
-                .when(!editing && (unsaved || selected.is_some()), |actions| {
+                .when(!editing && (unsaved || line.is_some()), |actions| {
                     let text = if unsaved { "미저장 개정 저장" } else { "X +1 mm 이동 후 저장" };
                     actions.child(control("move-conductor", text, 5).on_click(cx.listener(Self::save_move)))
                 })
@@ -708,17 +704,6 @@ fn describe_board(project: &Project, revision: Uuid, board: &BoardDrawing) -> Dr
         Ok(scene) => Drawing::from_scene(&scene),
         Err(error) => Drawing::from_board(board,error.to_string()),
     }
-}
-
-fn line_distance(p: Point<Pixels>, a: Point<Pixels>, b: Point<Pixels>) -> f64
-{
-    let dx = f64::from(b.x - a.x);
-    let dy = f64::from(b.y - a.y);
-    let x = f64::from(p.x - a.x);
-    let y = f64::from(p.y - a.y);
-    let dot = (x * dx + y * dy) / (dx * dx + dy * dy);
-    let t = if dot.is_finite() { dot.clamp(0., 1.) } else { 0. };
-    (x - t * dx).hypot(y - t * dy)
 }
 
 fn chart_area(bounds: Bounds<Pixels>) -> Bounds<Pixels>

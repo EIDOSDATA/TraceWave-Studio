@@ -32,7 +32,10 @@ impl GeometryProperties
     fn new(revision: Uuid, geometry: Uuid, caption: String, definitions: &[Value], cx: &mut Context<Workspace>) -> Self
     {
         let lookup = |key: &str| definitions.iter().find(|field| field["key"] == key);
-        let fields = ["name","width.value","start.0.value","start.1.value","end.0.value","end.1.value"]
+        let fields = ["name","width.value","start.0.value","start.1.value","end.0.value","end.1.value",
+            "center.0.value","center.1.value","radius.value","start_angle.value","sweep_angle.value",
+            "size.0.value","size.1.value","rotation.value","finished_hole_diameter.value",
+            "tool_hole_diameter.value","plating_thickness.value"]
             .into_iter().enumerate().filter_map(|(index,key)| {
                 let definition = lookup(key)?;
                 if definition["readonly"] != false || definition["editor"] != "text"
@@ -99,9 +102,9 @@ impl GeometryProperties
             .children(self.provenance.iter().map(|(key,text)| label(format!("geometry-origin-{key}"),text.clone())))
             .children(self.fields.iter().map(|field| field.note.clone()))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("apply-geometry-properties",button,54)
+                .child(control("apply-geometry-properties",button,66)
                     .on_click(cx.listener(|workspace,_,window,cx| workspace.save_geometry_properties(window,cx))))
-                .when(!self.applied, |actions| actions.child(control("cancel-geometry-properties","취소",55)
+                .when(!self.applied, |actions| actions.child(control("cancel-geometry-properties","취소",67)
                     .on_click(cx.listener(|workspace,_,window,cx| workspace.close_geometry_properties(window,cx))))))
     }
 }

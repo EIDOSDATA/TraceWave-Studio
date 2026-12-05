@@ -17,6 +17,7 @@ struct Outline
     width_mm: f64,
     color: u32,
     entity: Option<Uuid>,
+    pick_interior: bool,
 }
 
 /// @brief 저장 적층에서 읽은 도체층의 화면 표시 항목이다.
@@ -42,6 +43,7 @@ pub(crate) struct Drawing
     pub omissions: Vec<String>,
     extent: [Coordinate;2],
     names: BTreeMap<Uuid,String>,
+    entities: Vec<Uuid>,
     entity_layers: BTreeMap<Uuid,Vec<Uuid>>,
     pub layers: Vec<DrawingLayer>,
 }
@@ -105,10 +107,11 @@ impl Drawing
             }),
         };
         let board = border.is_some();
-        outlines.extend(border.map(|vertices| Outline {vertices,width_mm:0.0,color:0x517491,entity:None}));
+        outlines.extend(border.map(|vertices| Outline {vertices,width_mm:0.0,color:0x517491,entity:None,pick_interior:false}));
         let mut shape_count = 0;
         let mut names = BTreeMap::new();
         let mut entity_layers = BTreeMap::new();
+        let mut entities = Vec::new();
         for row in array(&scene["shapes"])
         {
             if append_shape(row,&mut outlines).is_some()
@@ -116,6 +119,7 @@ impl Drawing
                 shape_count += 1;
                 if let Some(id) = shape_id(row)
                 {
+                    entities.push(id);
                     if let Some(name) = row["label"].as_str()
                     {
                         names.insert(id,name.to_owned());
@@ -168,18 +172,19 @@ impl Drawing
         let layers = array(&scene["layers"]).iter().filter(|row| row["role"] == "conductor")
             .filter_map(|row| Some(DrawingLayer {id:identifier(&row["id"])?, name:row["label"].as_str()?.to_owned()}))
             .collect();
-        Self {outlines,board,shape_count,omissions,extent,names,entity_layers,layers}
+        Self {outlines,board,shape_count,omissions,extent,names,entities,entity_layers,layers}
     }
 
     /// @brief 공통 투영을 읽을 수 없는 개정은 선 도체와 기판 외곽의 정상 표시를 유지한다.
     pub(crate) fn from_board(board: &BoardDrawing, reason: String) -> Self
     {
-        let mut outlines = vec![Outline {vertices:board.outline_mm.clone(),width_mm:0.0,color:0x517491,entity:None}];
+        let mut outlines = vec![Outline {vertices:board.outline_mm.clone(),width_mm:0.0,color:0x517491,entity:None,pick_interior:false}];
         outlines.extend(board.conductors.iter().map(|row| Outline {vertices:vec![row.start_mm,row.end_mm],
-            width_mm:row.width_mm,color:0xa86621,entity:Some(row.id)}));
+            width_mm:row.width_mm,color:0xa86621,entity:Some(row.id),pick_interior:false}));
         let extent = limits(outlines.iter());
         let names = board.conductors.iter().map(|row| (row.id,row.name.clone())).collect();
-        Self {outlines,board:!board.outline_mm.is_empty(),shape_count:board.conductors.len(),omissions:vec![reason],extent,names,
+        let entities = board.conductors.iter().map(|row| row.id).collect();
+        Self {outlines,board:!board.outline_mm.is_empty(),shape_count:board.conductors.len(),omissions:vec![reason],extent,names,entities,
             entity_layers:BTreeMap::new(),layers:Vec::new()}
     }
 
@@ -192,6 +197,30 @@ impl Drawing
     pub(crate) fn name(&self, id: Uuid) -> Option<&str>
     {
         self.names.get(&id).map(String::as_str)
+    }
+
+    pub(crate) fn has_entity(&self, id: Uuid) -> bool
+    {
+        self.entities.contains(&id)
+    }
+
+    /// @brief 보이는 다음 도형을 고르고 끝에서는 처음으로 돌아간다.
+    pub(crate) fn next_visible_entity(&self, selected: Option<Uuid>, visibility: &LayerVisibility) -> Option<Uuid>
+    {
+        let mut choices = self.entities.iter().copied().filter(|id| self.shows_entity(*id,visibility));
+        let first = choices.clone().next();
+        choices.find(|id| Some(*id) == selected).and_then(|_| choices.next()).or(first)
+    }
+
+    /// @brief 실제로 그린 경계와 패드 내부에서 현재 보이는 도형을 찾는다.
+    pub(crate) fn entity_at(&self, projection: &Projection, position: Point<Pixels>, visibility: &LayerVisibility) -> Option<Uuid>
+    {
+        let mut candidates = self.outlines.iter().rev().filter_map(|outline| {
+            let id = outline.entity?;
+            self.shows_entity(id,visibility).then_some((id,outline))
+        });
+        candidates.clone().find(|(_,outline)| outline.near(projection,position)).map(|(id,_)| id)
+            .or_else(|| candidates.find(|(_,outline)| outline.contains(projection,position)).map(|(id,_)| id))
     }
 
     pub(crate) fn has_board(&self) -> bool
@@ -251,7 +280,7 @@ fn append_pcb_feature(row: &Value, outlines: &mut Vec<Outline>) -> Option<()>
         "aperture" => 0x198064,
         _ => 0x8b4176,
     };
-    let mut add = |vertices| outlines.push(Outline {vertices,width_mm:0.0,color,entity:None});
+    let mut add = |vertices| outlines.push(Outline {vertices,width_mm:0.0,color,entity:None,pick_interior:false});
     match shape["kind"].as_str()?
     {
         "circle" => add(arc(xy(&shape["center_mm"])?,scalar(&shape["diameter_mm"])?/2.0,0.0,360.0)),
@@ -299,7 +328,8 @@ fn append_shape(row: &Value, outlines: &mut Vec<Outline>) -> Option<()>
         _ => 0x1264a8,
     };
     let entity = shape_id(row);
-    let mut add = |vertices,width_mm| outlines.push(Outline {vertices,width_mm,color,entity});
+    let pick_interior = row["kind"] == "pad";
+    let mut add = |vertices,width_mm| outlines.push(Outline {vertices,width_mm,color,entity,pick_interior});
     match row["kind"].as_str()?
     {
         "line_path" => add(vec![xy(&row["start"])?,xy(&row["end"])?],scalar(&row["width"])?),
@@ -364,7 +394,7 @@ fn append_port(row: &Value, outlines: &mut Vec<Outline>)
         let mark = 0.22;
         for vertices in [vec![[x-mark,y],[x+mark,y]],vec![[x,y-mark],[x,y+mark]]]
         {
-            outlines.push(Outline {vertices,width_mm:0.0,color:0x8b4176,entity:None});
+            outlines.push(Outline {vertices,width_mm:0.0,color:0x8b4176,entity:None,pick_interior:false});
         }
     }
 }
@@ -436,11 +466,55 @@ impl Projection
 
 impl Outline
 {
+    fn near(&self, projection: &Projection, position: Point<Pixels>) -> bool
+    {
+        let tolerance = ((self.width_mm*projection.scale).clamp(1.4,240.0)*0.5).max(4.0);
+        self.vertices.windows(2).any(|pair| {
+            let start = projection.apply(pair[0]);
+            let end = projection.apply(pair[1]);
+            line_distance(position,start,end) <= tolerance
+        })
+    }
+
+    fn contains(&self, projection: &Projection, position: Point<Pixels>) -> bool
+    {
+        if !self.pick_interior
+        {
+            return false;
+        }
+        let mut inside = false;
+        let x = f64::from(position.x);
+        let y = f64::from(position.y);
+        for pair in self.vertices.windows(2)
+        {
+            let a = projection.apply(pair[0]);
+            let b = projection.apply(pair[1]);
+            let (ax,ay) = (f64::from(a.x),f64::from(a.y));
+            let (bx,by) = (f64::from(b.x),f64::from(b.y));
+            if (ay > y) != (by > y) && x < ax + (y - ay)*(bx - ax)/(by - ay)
+            {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+
     fn paint(&self, window: &mut Window, projection: &Projection, color: u32)
     {
         let width = px((self.width_mm*projection.scale).clamp(1.4,240.0) as f32);
         stroke(window,self.vertices.iter().map(|point| projection.apply(*point)),width,rgb(color).into());
     }
+}
+
+fn line_distance(p: Point<Pixels>, a: Point<Pixels>, b: Point<Pixels>) -> f64
+{
+    let dx = f64::from(b.x - a.x);
+    let dy = f64::from(b.y - a.y);
+    let x = f64::from(p.x - a.x);
+    let y = f64::from(p.y - a.y);
+    let fraction = (x * dx + y * dy) / (dx * dx + dy * dy);
+    let t = if fraction.is_finite() { fraction.clamp(0., 1.) } else { 0. };
+    (x - t * dx).hypot(y - t * dy)
 }
 
 fn array(value: &Value) -> &[Value]
@@ -488,5 +562,34 @@ mod tests
         assert!(drawing.shows_entity(track,&visibility));
         assert!(drawing.shows_entity(via,&visibility));
         assert_eq!(drawing.visible_shape_count(&visibility),2);
+    }
+
+    #[test]
+    fn visible_arc_edges_and_pad_centers_are_selectable()
+    {
+        use gpui::{Bounds, point, px, size};
+
+        let upper = Uuid::from_u128(5);
+        let lower = Uuid::from_u128(6);
+        let arc = Uuid::from_u128(7);
+        let pad = Uuid::from_u128(8);
+        let drawing = Drawing::from_scene(&json!({
+            "board":{"width":15.0,"height":10.0},
+            "shapes":[{"id":arc,"kind":"arc_path","layer_id":upper,"center":[6.0,5.0],
+                "radius":2.0,"start_angle":0.0,"sweep_angle":180.0,"width":0.3},
+                {"id":pad,"kind":"pad","layer_id":lower,"pad_shape":"rectangle",
+                    "center":[11.0,3.0],"size":[3.0,3.0],"rotation":0.0}]
+        }));
+        let projection = drawing.projection(Bounds::new(point(px(0.),px(0.)),size(px(300.),px(300.))),1.0);
+        let mut visibility = LayerVisibility::default();
+
+        assert_eq!(drawing.entity_at(&projection,projection.apply([8.0,5.0]),&visibility),Some(arc));
+        assert_eq!(drawing.entity_at(&projection,projection.apply([6.0,5.0]),&visibility),None);
+        assert_eq!(drawing.entity_at(&projection,projection.apply([11.0,3.0]),&visibility),Some(pad));
+        assert_eq!(drawing.next_visible_entity(Some(arc),&visibility),Some(pad));
+
+        visibility.hidden_layers.insert(upper);
+        assert_eq!(drawing.entity_at(&projection,projection.apply([8.0,5.0]),&visibility),None);
+        assert_eq!(drawing.next_visible_entity(Some(pad),&visibility),Some(pad));
     }
 }
