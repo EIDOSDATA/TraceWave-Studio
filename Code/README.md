@@ -26,6 +26,15 @@ Windows x64 개발 셸에서 Rust 1.100.0 MSVC 도구 체인, CMake, Ninja와 OC
 
 Setup은 Windows .NET Framework x64의 C# 컴파일러로 만들며 네이티브 ZIP과 설치 스크립트 및 ZIP의 SHA-256을 내장한다. `-VerifyPackage`는 설치 없이 내장 파일을 검사한다. 설치는 새 전용 폴더에 완료한 뒤 게시하며 제거는 등록 파일을 먼저 대조한다. 별도로 저장한 프로젝트와 사용자 파일을 보존한다. [Setup과 재설치 검수](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#네이티브-windows-setup-생성과-실행)
 
+## 문헌 카드 원문 검증
+
+저장소 루트에서 아래 명령으로 내장 카드의 G031 중첩 ZIP과 Gerber 원문 행, G001·G008·G009의 PDF 식별자를 확인한다.
+
+```powershell
+pwsh -NoProfile -File Code/native/verify-template-sources.ps1
+pwsh -NoProfile -File Code/native/verify-template-sources.ps1 -Printed
+```
+
 ## 시스템 구성
 
 ### Python 이식 대상
