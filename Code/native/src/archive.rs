@@ -404,14 +404,23 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
     {
         crate::project::template::archive_changed_ids(forward,inverse)?
     }
-    else if forward["type"].as_str().and_then(crate::project::ParameterKind::parse).is_some()
+    else if forward["type"] == "board.set" || forward["type"].as_str().and_then(crate::project::ParameterKind::parse).is_some()
     {
         let load = |key: &str| -> Result<Value> {
             let revision: Uuid = serde_json::from_value(command[key].clone())?;
             let document = root.join("revisions").join(revision.to_string()).join("project.json");
             Ok(serde_json::from_slice(&read_bounded(&document)?)?)
         };
-        crate::project::parameter_history_ids(&load("old_revision")?, &load("new_revision")?, forward)?
+        let before = load("old_revision")?;
+        let after = load("new_revision")?;
+        if forward["type"] == "board.set"
+        {
+            crate::project::board_history_ids(&before, &after)?
+        }
+        else
+        {
+            crate::project::parameter_history_ids(&before, &after, forward)?
+        }
     }
     else if forward["type"] == "pcb_stackup.apply" || inverse["type"] == "pcb_stackup.apply"
     {

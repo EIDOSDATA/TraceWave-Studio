@@ -2,6 +2,8 @@
 
 mod references;
 
+pub(super) use references::{has_active_pour, occupied};
+
 use super::{Edit, EditTarget, NativeCommand, PendingEdit, Project, editable_archive_hash, external_key};
 use super::design_sweep::expression::{ExpressionProblem, ParameterGraph, expression_record};
 use super::network_import::quantity::unit_scale;
@@ -189,9 +191,15 @@ fn edit_parameter(before: &Value, kind: ParameterKind, payload: &Value, id: Uuid
 
 fn literal_quantity(raw: &Value) -> Result<Value>
 {
+    checked_quantity(raw, "command.payload.quantity")
+}
+
+/// @brief 이미 SI로 저장한 원본 수량을 새 입력값으로 재해석하지 않는다.
+pub(super) fn checked_quantity(raw: &Value, path: &str) -> Result<Value>
+{
     if !fields(raw, QUANTITY_KEYS)
     {
-        return Err(Error::Schema("저장 수량의 필드가 다릅니다.").at_field("command.payload.quantity"));
+        return Err(Error::at_path("E_SCHEMA", "저장 수량의 필드가 다릅니다.", path));
     }
     let valid_refs = raw["source_refs"].as_array().is_some_and(|refs| refs.len() <= 128 && refs.iter().all(|reference| {
         reference.as_str().is_some_and(|reference| !reference.trim().is_empty() && reference.chars().count() <= 1024
@@ -199,7 +207,7 @@ fn literal_quantity(raw: &Value) -> Result<Value>
     }));
     if !valid_refs
     {
-        return Err(Error::Schema("출처 참조는 최대 128개 문자열 목록이어야 합니다.").at_field("command.payload.quantity.source_refs"));
+        return Err(Error::at_path("E_SCHEMA", "출처 참조는 최대 128개 문자열 목록이어야 합니다.", &format!("{path}.source_refs")));
     }
     let unit = raw["display_unit"].as_str().unwrap_or_default();
     let dimension = raw["dimension"].as_str().unwrap_or_default();
@@ -208,7 +216,7 @@ fn literal_quantity(raw: &Value) -> Result<Value>
     let number = raw["value_si"].as_f64().filter(|number| number.is_finite());
     if unit_scale(unit, dimension).is_none() || !(numeric && number.is_some() || missing && raw["value_si"].is_null())
     {
-        return Err(Error::Schema("수량 차원, 입력 상태 또는 유한 SI 값이 유효하지 않습니다.").at_field("command.payload.quantity"));
+        return Err(Error::at_path("E_SCHEMA", "수량 차원, 입력 상태 또는 유한 SI 값이 유효하지 않습니다.", path));
     }
     let mut quantity = raw.clone();
     quantity["value_si"] = json!(number.map(|number| number + 0.0));

@@ -611,6 +611,10 @@ impl Session
                 {
                     PublicEdit::Parameter {kind,payload:data["payload"].clone()}
                 }
+                else if let Some(kind) = crate::project::DesignKind::parse(kind)
+                {
+                    PublicEdit::Design {kind,payload:data["payload"].clone()}
+                }
                 else if kind == ANNOTATION_COMMAND
                 {
                     if !fields(&data["payload"],&["recipe"])
@@ -740,6 +744,11 @@ impl Session
         }
         if method == APPLY_COMMAND && data["type"].as_str().and_then(crate::project::ParameterKind::parse).is_some()
             && let Some(migration) = self.project().committed_parameter_migration(epoch,key)?
+        {
+            response["schema_migration"] = migration;
+        }
+        if method == APPLY_COMMAND && data["type"].as_str().and_then(crate::project::DesignKind::parse).is_some()
+            && let Some(migration) = self.project().committed_design_migration(epoch,key)?
         {
             response["schema_migration"] = migration;
         }
@@ -2033,8 +2042,8 @@ fn select_workspace_project(workspace: &Workspace, active: &mut Option<Project>,
 /// @brief 두 공개 연결 방식에서 구현된 명령만 표시한다.
 fn project_commands() -> Vec<&'static str>
 {
-    crate::project::MetadataKind::COMMANDS.iter().chain(crate::project::ParameterKind::COMMANDS).copied()
-        .chain([ANNOTATION_COMMAND]).collect()
+    crate::project::MetadataKind::COMMANDS.iter().chain(crate::project::ParameterKind::COMMANDS)
+        .chain(crate::project::DesignKind::COMMANDS).copied().chain([ANNOTATION_COMMAND]).collect()
 }
 
 fn project_methods() -> Map<String, Value>

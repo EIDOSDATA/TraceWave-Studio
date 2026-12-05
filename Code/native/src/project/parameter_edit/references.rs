@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 const COLLECTIONS: &[&str] = &["materials", "stackup", "nets", "geometry", "ports", "targets", "connections", "manufacturing_profiles"];
 
-pub(super) fn occupied(document: &Value, id: &str) -> bool
+pub(in crate::project) fn occupied(document: &Value, id: &str) -> bool
 {
     document["project_id"] == id || document["revision_id"] == id || document["board"]["id"] == id
         || rows(&document["parent_revision_ids"]).iter().any(|parent| parent == id)
@@ -308,14 +308,21 @@ impl ReferenceCheck<'_>
 
     fn affects_copper_fill(&self) -> bool
     {
-        let records = rows(&self.after["extensions"]["rfad.precision-origin"]["records"]);
+
         let changed_shape = ["board", "stackup", "pcb", "geometry", "ports"].iter().any(|key| self.relates(&self.after[*key]));
-        changed_shape && records.iter().any(|record| {
-            record["operation"] == "copper_pour" && !records.iter().filter(|later| {
-                matches!(later["operation"].as_str(), Some("copper_pour" | "restore_copper_outline"))
-            }).any(|later| later["engine"]["pour_parent"] == record["id"])
-        })
+        changed_shape && has_active_pour(self.after)
     }
+}
+
+/// @brief 저장된 정밀 편집의 후속 기록으로 아직 살아 있는 구리면을 구분한다.
+pub(in crate::project) fn has_active_pour(document: &Value) -> bool
+{
+    let records = rows(&document["extensions"]["rfad.precision-origin"]["records"]);
+    records.iter().any(|record| {
+        record["operation"] == "copper_pour" && !records.iter().filter(|later| {
+            matches!(later["operation"].as_str(), Some("copper_pour" | "restore_copper_outline"))
+        }).any(|later| later["engine"]["pour_parent"] == record["id"])
+    })
 }
 
 fn rows(value: &Value) -> &[Value]

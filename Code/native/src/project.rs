@@ -25,6 +25,8 @@ mod canvas_public;
 mod editor_read;
 mod metadata_edit;
 mod parameter_edit;
+mod design_edit;
+pub(crate) use design_edit::{DesignKind, apply_design_archive, board_history_ids};
 pub(crate) use metadata_edit::{MetadataKind, metadata_archive_commands};
 pub(crate) use parameter_edit::{ParameterKind, apply_parameter_archive, parameter_history_ids};
 pub use design_sweep::check_expression_baseline;
@@ -128,6 +130,12 @@ pub(crate) enum NativeCommand
     Measurement { metadata: Value, dataset_id: Value },
     SweepSelection { copies: Value },
     DrawingAnnotations,
+    Design {
+        forward: Value,
+        inverse: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema_migration: Option<Value>,
+    },
     Parameter {
         forward: Value,
         inverse: Value,
@@ -211,6 +219,7 @@ pub(crate) enum PublicEdit
     DrawingAnnotations { recipe: Value },
     Metadata { kind: MetadataKind, payload: Value },
     Parameter { kind: ParameterKind, payload: Value },
+    Design { kind: DesignKind, payload: Value },
     TemplateApply { input: Value },
 }
 
@@ -694,7 +703,8 @@ impl Project
             {
                 let mut prior = self.read_revision(archive_basis)?;
                 let schema = template::history_schema(&source,&prior).or_else(|| metadata_edit::metadata_history_schema(&source,&prior));
-                let schema = schema.or(parameter_edit::parameter_history_schema(&source,&prior)?);
+                let schema = schema.or(parameter_edit::parameter_history_schema(&source,&prior)?)
+                    .or(design_edit::design_history_schema(&source,&prior)?);
                 if let Some(schema) = schema
                 {
                     source["schema_version"] = schema.clone();
@@ -917,6 +927,10 @@ impl Project
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
             }, request.expected, &input)?,
+            PublicEdit::Design {kind,payload} => self.commit_design(PendingEdit {
+                request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+            },request.expected,kind,&payload)?,
             PublicEdit::Parameter {kind,payload} => self.commit_parameter(PendingEdit {
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
