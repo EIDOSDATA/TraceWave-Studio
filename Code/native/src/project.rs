@@ -22,6 +22,7 @@ use uuid::Uuid;
 mod cad_jobs;
 mod canvas_scene;
 mod drawing;
+mod export_registry;
 mod solver_jobs;
 mod solver_view;
 mod result_pages;
@@ -1085,7 +1086,7 @@ impl Project
             let pending = state.jobs.get_mut(&key).expect("접수한 작업이 필요합니다.");
             let repeatable = matches!(operation.operation,
                 Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } | Operation::CadPreview { .. }
-                    | Operation::DrawingBuild { .. });
+                    | Operation::DrawingBuild { .. } | Operation::DrawingVerify { .. });
             if operation.state() == "running" && !repeatable
             {
                 pending.add_event("interrupted", now, None);
@@ -1127,6 +1128,8 @@ impl Project
         {
             Operation::CadPreview { preview } => return Ok(preview.clone()),
             Operation::DrawingBuild { input } => return self.publish_drawing(job.run_id,input),
+            Operation::DrawingVerify { original_job_id, manifest_sha256 } =>
+                return self.inspect_drawing(job.run_id,*original_job_id,manifest_sha256),
             Operation::SolverPlan { plan } => return self.publish_solver_plan(job.run_id, plan),
             Operation::SolverPrepare { analysis_plan, prepared_id, budget_seconds } =>
                 return self.publish_solver_preparation(job.run_id, analysis_plan, *prepared_id, *budget_seconds, job.output_limit_bytes),
@@ -1146,7 +1149,7 @@ impl Project
                 Err(Error::Integrity("CAD 작업은 작업자 기록자에서 실행해야 합니다.")),
             Operation::SolverRun { .. } => Err(Error::Integrity("openEMS 실행은 해석 작업자 기록자에서 실행해야 합니다.")),
             Operation::CadPreview { .. } => unreachable!("STEP 미리보기 자료 요청을 먼저 처리했습니다."),
-            Operation::DrawingBuild { .. } => unreachable!("기술 도면 발행 요청을 먼저 처리했습니다."),
+            Operation::DrawingBuild { .. } | Operation::DrawingVerify { .. } => unreachable!("기술 도면 요청을 먼저 처리했습니다."),
             Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } => unreachable!("해석 입력 게시 요청을 먼저 처리했습니다."),
             Operation::Save =>
             {

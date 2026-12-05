@@ -5,6 +5,7 @@ mod dimensions;
 mod svg;
 mod svg_reader;
 mod publication;
+mod reception;
 
 use super::*;
 use edges::{Edge, Point};
@@ -66,11 +67,10 @@ fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<
             let svg = input["format"] == "svg";
             result["can_build"] = json!(svg);
             result["runtime_configured"] = json!(svg);
-            result["review_hash"] = json!(canonical_hash(&json!({"profile":DRAWING_PROFILE,"snapshot":snapshot["content_hash"],
-                "format":input["format"],"producer":svg.then_some(SVG_PRODUCER),"options":options,"pages":pages}))?);
             result["summary"] = json!({"project_name":document["metadata"]["name"],"page_count":pages.len(),
                 "shape_count":shape_count,"layer_count":rows(&document["stackup"])?.len()});
             result["pages"] = json!(pages);
+            result["review_hash"] = json!(review_digest(snapshot,input,&result["pages"])?);
             result["omissions"] = json!(omissions);
             if !svg
             {
@@ -90,6 +90,12 @@ fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<
         return Err(Error::Resource("기술 도면 응답이 768 KiB 전송 상한을 초과했습니다."));
     }
     Ok(result)
+}
+
+fn review_digest(snapshot: &Value, input: &Value, pages: &Value) -> Result<String>
+{
+    canonical_hash(&json!({"profile":DRAWING_PROFILE,"snapshot":snapshot["content_hash"],"format":input["format"],
+        "producer":(input["format"] == "svg").then_some(SVG_PRODUCER),"options":input["options"],"pages":pages}))
 }
 
 fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(Vec<Value>,usize,Vec<Value>)>
@@ -335,6 +341,57 @@ fn export_omissions(geometry: &[Value], shapes: &[Value]) -> Vec<Value>
             "name_state":shape.map_or("unresolved",|shape| shape["name_state"].as_str().unwrap_or("unresolved")),
             "label":shape.map_or("원본 항목 (이름 확인 불가)",|shape| shape["label"].as_str().unwrap_or("원본 항목 (이름 확인 불가)"))}))
     }).collect()
+}
+
+/// @brief 보존한 원본을 읽어 사용자가 제외한 항목의 당시 이름과 사유를 반환한다.
+pub(super) fn drawing_omissions(document: &Value) -> Result<Vec<Value>>
+{
+    let scene = super::canvas_scene::canvas_scene(document)?;
+    Ok(export_omissions(rows(&document["geometry"])?,rows(&scene["shapes"])?))
+}
+
+/// @brief 출력 문맥의 도면에서 확인할 수 있는 모델 치수와 기준 홀을 조회한다.
+pub(super) fn drawing_annotation_catalog(document: &Value) -> Result<Value>
+{
+    let mut datums = Vec::new();
+    let mut values = Vec::new();
+    if document["board"].is_null()
+    {
+        return Ok(json!({"datums":datums,"model_dimensions":values}));
+    }
+    let scene = super::canvas_scene::canvas_scene(document)?;
+    let shapes = rows(&scene["shapes"])?;
+    let geometry = rows(&document["geometry"])?;
+    for source in geometry.iter().filter(|row| row["include_in_export"] == true)
+    {
+        let Some(shape) = shapes.iter().find(|row| row["id"] == source["id"]) else
+        {
+            continue;
+        };
+        let name = shape["label"].as_str().unwrap_or_default();
+        if shape["kind"] == "via"
+        {
+            if edges::point(&shape["center"]).is_ok()
+            {
+                datums.push(json!({"id":source["id"],"name":name}));
+            }
+            continue;
+        }
+        let Ok(dimensions) = dimensions::rows(document,source,shape) else
+        {
+            continue;
+        };
+        for row in dimensions
+        {
+            let prefix = format!("{name} / ");
+            let label = row["text"].as_str().and_then(|text| text.strip_prefix(&prefix))
+                .and_then(|text| text.split_once(": ").map(|(label,_)| label)).unwrap_or_default();
+            values.push(json!({"source_id":source["id"],"key":row["dimension_key"],"name":name,"label":label,
+                "value":row["value"],"unit":row["unit"],"views":[source["layer_id"]]}));
+        }
+    }
+    datums.sort_by(|a,b| (a["name"].as_str(),a["id"].as_str()).cmp(&(b["name"].as_str(),b["id"].as_str())));
+    Ok(json!({"datums":datums,"model_dimensions":values}))
 }
 
 fn diagnostic(error: &Error) -> Value

@@ -50,6 +50,7 @@ const ARCHIVE_BUILD: &str = "archive.export.build";
 const ARCHIVE_METHODS: &[&str] = &[
     "archive.export.preview", ARCHIVE_BUILD, "archive.export.list", "archive.export.read", "archive.export.receipt",
 ];
+const EXPORT_READS: &[&str] = &["export.context", "export.list", "export.get", "export.receipt"];
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
 const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network.preview", "network.get", "network.diagnostics",
@@ -482,6 +483,10 @@ impl Session
                 Err(error) => domain_fault(id, error),
             };
         }
+        if EXPORT_READS.contains(&method)
+        {
+            return domain_result(id,self.output_view(method,params,now));
+        }
         if !is_project_mutation(method)
         {
             return fault(id, -32601, "Method not found", None);
@@ -851,12 +856,74 @@ impl Session
         {
             return Ok(ack);
         }
+        if self.project().is_drawing_output(original_job_id)
+        {
+            self.project().check_drawing_reception(original_job_id,manifest_sha256)?;
+            return self.project_mut().admit_job(JobRequest {
+                epoch,key:key.to_owned(),digest,expected:None,
+                operation:Operation::DrawingVerify {original_job_id,manifest_sha256:manifest_sha256.to_owned()},
+            },now);
+        }
         let worker_sha256 = cad_worker_digest(self.available_cad_worker()?)?;
         self.project().step_source(original_job_id,manifest_sha256)?;
         self.project_mut().admit_job(JobRequest {
             epoch,key:key.to_owned(),digest,expected:None,
             operation:Operation::CadVerify {original_job_id,manifest_sha256:manifest_sha256.to_owned(),worker_sha256},
         },now)
+    }
+
+    fn output_view(&self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let context = &params["context"];
+        let input = &params["input"];
+        if !fields(params,&["contract_version","context","input"]) || !fields(context,&["project_id"])
+            || identity(&context["project_id"])? != self.project().id()
+        {
+            return Err(Error::Schema("출력 조회에는 소유 프로젝트 ID와 입력 객체가 필요합니다."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 출력 조회 API 버전입니다."));
+        }
+        match method
+        {
+            "export.context" if keys_allowed(input,&["snapshot_offset","snapshot"]) =>
+            {
+                if let Some(snapshot) = input.get("snapshot")
+                {
+                    if !fields(snapshot,&["snapshot_id","content_hash"])
+                    {
+                        return Err(Error::Schema("출력 조회의 스냅샷 식별자와 해시가 필요합니다."));
+                    }
+                    identity(&snapshot["snapshot_id"])?;
+                }
+                self.project().export_context(input,self.cad_worker.is_some())
+            }
+            "export.list" if keys_allowed(input,&["offset","format"]) => self.project().export_list(input),
+            "export.get" if fields(input,&["job_id"]) => self.project().export_get(identity(&input["job_id"])?),
+            "export.receipt" if fields(input,&["request_key","request_key_epoch"]) =>
+            {
+                let epoch = identity(&input["request_key_epoch"])?;
+                let key = request_key(&input["request_key"])?;
+                let workspace_epoch = match &self.authority
+                {
+                    Authority::Workspace {workspace,..} =>
+                    {
+                        let request = external_key(epoch,key)?;
+                        if workspace.has_request(request) || workspace.receiver.projects()?.iter().any(|(_,_,project)| {
+                            project.project_id != self.project().id() && project.requests.contains(&request)
+                        })
+                        {
+                            return Err(Error::Conflict("다른 작업 영역 기능이나 프로젝트의 출력 요청 키입니다."));
+                        }
+                        workspace.receiver.epoch(now).map(|epoch| epoch.id)
+                    }
+                    Authority::Project(_) => None,
+                };
+                self.project().export_receipt(epoch,key,workspace_epoch,now)
+            }
+            _ => Err(Error::Schema("출력 조회의 입력 필드가 유효하지 않습니다.")),
+        }
     }
 
     fn available_cad_worker(&self) -> crate::Result<&Path>
@@ -1482,7 +1549,7 @@ impl Session
 fn method_requires_project(method: &str) -> bool
 {
     matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get") || is_project_mutation(method)
-        || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method)
+        || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method) || EXPORT_READS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method)
@@ -1655,7 +1722,8 @@ fn project_methods() -> Map<String, Value>
         methods.insert(name.to_owned(), json!({"status":"implemented","extension_profile":"rfad.solver-view/0.1"}));
     }
     for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
-        (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (RESULT_READS, "rfad.result-workspace/0.1"),
+        (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (EXPORT_READS, crate::project::DRAWING_PROFILE),
+        (RESULT_READS, "rfad.result-workspace/0.1"),
         (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1"),
         (SWEEP_READS, crate::project::DESIGN_SWEEP_PROFILE),
         (SWEEP_MUTATIONS, crate::project::DESIGN_SWEEP_PROFILE),

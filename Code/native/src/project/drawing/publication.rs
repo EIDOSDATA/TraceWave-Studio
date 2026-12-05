@@ -3,17 +3,17 @@
 use super::*;
 use std::io::ErrorKind;
 
-const FILE_LIMIT: u64 = 16*1024*1024;
-const PACKAGE_LIMIT: u64 = 64*1024*1024;
-const MANIFEST_SCHEMA: &str = "rfad.exchange-package/0.1";
-const JSON: &str = "application/json";
+pub(super) const FILE_LIMIT: u64 = 16*1024*1024;
+pub(super) const PACKAGE_LIMIT: u64 = 64*1024*1024;
+pub(super) const MANIFEST_SCHEMA: &str = "rfad.exchange-package/0.1";
+pub(super) const JSON: &str = "application/json";
 
-struct DrawingFile
+pub(super) struct DrawingFile
 {
     name: String,
     role: &'static str,
     media_type: &'static str,
-    raw: Vec<u8>,
+    pub(super) raw: Vec<u8>,
 }
 
 impl DrawingFile
@@ -23,7 +23,7 @@ impl DrawingFile
         json!({"path":self.name,"role":self.role,"media_type":self.media_type,"bytes":self.raw.len(),"sha256":sha256(&self.raw)})
     }
 
-    fn artifact(&self, parent: &str, run: Uuid, snapshot: &Value) -> Value
+    pub(super) fn artifact(&self, parent: &str, run: Uuid, snapshot: &Value) -> Value
     {
         json!({"artifact_id":Uuid::new_v5(&run,self.name.as_bytes()),"uri":format!("{parent}/{}",self.name),
             "role":self.role,"media_type":self.media_type,"bytes":self.raw.len(),"sha256":sha256(&self.raw),
@@ -119,7 +119,7 @@ impl Project
     }
 }
 
-fn json_file(name: &str, role: &'static str, value: &Value) -> Result<DrawingFile>
+pub(super) fn json_file(name: &str, role: &'static str, value: &Value) -> Result<DrawingFile>
 {
     let raw = canonical_bytes(value)?;
     if raw.len() as u64 > FILE_LIMIT
