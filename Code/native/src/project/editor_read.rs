@@ -3,12 +3,13 @@
 mod edit;
 mod fields;
 
-use super::{Project, canvas_public, canvas_scene};
-pub(super) use edit::{EditorCommand, finite, prepare};
+use super::{PendingEdit, Project, canvas_public, canvas_scene};
+pub(super) use edit::finite;
 pub(super) use fields::display_quantity;
-use crate::{Error, Result, canonical_bytes};
+use crate::{Error, MoveReceipt, Result, canonical_bytes, canonical_hash};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub(crate) const PROFILE: &str = "rfad.editor/0.1";
@@ -20,6 +21,55 @@ const PCB: [(&str, &str); 6] = [("cutout", "cutouts"), ("hole", "holes"), ("foot
 
 impl Project
 {
+    /// @brief 현재 2D 선택의 도체 속성을 공개 편집 필드와 같은 형식으로 조회한다.
+    pub fn geometry_property_fields(&self, expected: Uuid, id: Uuid) -> Result<Vec<Value>>
+    {
+        self.check_editor_revision(expected)?;
+        let document = self.read_revision(expected)?;
+        View::new(&document)?.fields("geometry",&id.to_string())
+    }
+
+    /// @brief 데스크톱의 도체 속성 편집을 공용 개정과 취소 기록에 연결한다.
+    pub fn apply_geometry_properties(&mut self, expected: Uuid, id: Uuid, command: Uuid, values: &Value) -> Result<MoveReceipt>
+    {
+        let selection = json!({"kind":"geometry","id":id});
+        let request_key = Uuid::new_v5(&command,b"desktop.geometry.properties");
+        let request_hash = canonical_hash(&json!({"expected_revision":expected,"selection":selection,"values":values}))?;
+        self.reject_other_response_key(request_key,&request_hash,OffsetDateTime::now_utc().unix_timestamp())?;
+        if let Some(receipt) = self.replay_or_check(request_key,command,expected,&request_hash)?
+        {
+            return Ok(receipt);
+        }
+        let pending = PendingEdit {
+            request_key,request_hash,command_id:command,revision_id:Uuid::new_v4(),changed_ids:Vec::new(),
+            invalidation_set:None,history_action:None,native_command:None,public_expires_at:None,
+        };
+        self.commit_editor(pending,expected,&selection,values)
+    }
+
+    /// @brief 공개 요청과 데스크톱의 속성 변경에 동일한 원본 검사와 기록을 적용한다.
+    pub(super) fn commit_editor(&mut self, pending: PendingEdit, expected: Uuid, selection: &Value, values: &Value)
+        -> Result<MoveReceipt>
+    {
+        self.check_editor_revision(expected)?;
+        let document = self.read_revision(expected)?;
+        match edit::prepare(&document,selection,values)?
+        {
+            edit::EditorCommand::Metadata(kind,payload) => self.commit_metadata(pending,expected,kind,&payload),
+            edit::EditorCommand::Parameter(kind,payload) => self.commit_parameter(pending,expected,kind,&payload),
+            edit::EditorCommand::Design(kind,payload) => self.commit_design(pending,expected,kind,&payload,None),
+        }
+    }
+
+    fn check_editor_revision(&self, expected: Uuid) -> Result<()>
+    {
+        if self.head() != expected
+        {
+            return Err(Error::Conflict("선택 속성의 기준 개정이 현재 개정과 다릅니다.").at_field("expected_revision"));
+        }
+        Ok(())
+    }
+
     /// @brief 같은 개정의 저장과 이력 상태를 표시하고 단일 또는 유한 페이지 계약을 지킨다.
     pub(crate) fn public_editor(&self, expected: Uuid, selection: &Value, extended: bool, page: Option<(usize, bool)>)
         -> Result<Value>

@@ -1031,25 +1031,10 @@ impl Project
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
             },request.expected,kind,&payload)?,
-            PublicEdit::Editor {selection, values} =>
-            {
-                if self.head() != request.expected
-                {
-                    return Err(Error::Conflict("선택 속성의 기준 개정이 현재 개정과 다릅니다.").at_field("expected_revision"));
-                }
-                let document = self.read_revision(request.expected)?;
-                let command = editor_read::prepare(&document, &selection, &values)?;
-                let pending = PendingEdit {
-                    request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
-                    changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
-                };
-                match command
-                {
-                    editor_read::EditorCommand::Metadata(kind, payload) => self.commit_metadata(pending, request.expected, kind, &payload)?,
-                    editor_read::EditorCommand::Parameter(kind, payload) => self.commit_parameter(pending, request.expected, kind, &payload)?,
-                    editor_read::EditorCommand::Design(kind, payload) => self.commit_design(pending, request.expected, kind, &payload, None)?,
-                }
-            }
+            PublicEdit::Editor {selection, values} => self.commit_editor(PendingEdit {
+                request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+            },request.expected,&selection,&values)?,
             PublicEdit::DesignRulesEditor {input} =>
             {
                 design_rule_view::validate_apply(&input)?;

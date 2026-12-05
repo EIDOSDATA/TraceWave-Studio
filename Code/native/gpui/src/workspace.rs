@@ -1,7 +1,7 @@
 //! @brief 저장된 2D 기판과 S11을 그리고 사용자 동작을 프로젝트 코어에 연결한다.
 
 use gpui::{
-    Bounds, ClickEvent, Context, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, Role, ScrollHandle, SharedString,
+    Bounds, ClickEvent, Context, FocusHandle, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, Role, ScrollHandle, SharedString,
     Window, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
@@ -15,6 +15,7 @@ use crate::orbit::OrbitView;
 use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
+mod geometry_properties;
 mod pcb_import;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -35,6 +36,8 @@ pub struct Workspace
     board_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     zoom: f64,
     selected: Option<Uuid>,
+    geometry_properties: Option<geometry_properties::GeometryProperties>,
+    geometry_property_focus: Option<FocusHandle>,
     datasets: Vec<NetworkDataset>,
     solved: Vec<NetworkDataset>,
     solved_error: Option<String>,
@@ -121,6 +124,8 @@ impl Workspace
             board_bounds: Rc::default(),
             zoom: 1.0,
             selected: None,
+            geometry_properties: None,
+            geometry_property_focus: None,
             datasets,
             solved,
             solved_error,
@@ -258,6 +263,10 @@ impl Workspace
 
     fn select_by_point(&mut self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>)
     {
+        if self.geometry_properties.is_some()
+        {
+            return;
+        }
         let gpui::ClickEvent::Mouse(mouse) = event else
         {
             return;
@@ -350,10 +359,11 @@ impl Workspace
             }));
         let unsaved = self.project.head() != self.project.saved_revision();
         let history = self.project.history_status();
+        let editing = self.geometry_properties.is_some();
         let show_layers = self.drawing.has_board() || !self.drawing.layers.is_empty();
         let shape_count = self.drawing.visible_shape_count(&self.visibility);
         div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("기판"))
-            .when(show_layers, |panel| panel.child(self.layer_panel(cx)))
+            .when(show_layers && !editing, |panel| panel.child(self.layer_panel(cx)))
             .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
                 .aria_label(format!("기판의 평면 도형 {shape_count}개 · 단위 mm")).w_full().h(px(300.)).overflow_hidden()
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
@@ -368,8 +378,8 @@ impl Workspace
                 let id = format!("board-scene-omission-{index}");
                 div().id(id.clone()).accessibility_id(id).role(Role::Label).aria_value(message.clone()).child(message.clone())
             }))
-            .child(div().flex().gap_2()
-                .child(selection)
+            .child(div().flex().flex_wrap().gap_2()
+                .when(!editing, |actions| actions.child(selection))
                 .child(control("board-zoom-in", "확대", 3).on_click(cx.listener(|this, _, _, cx| {
                     this.zoom = (this.zoom * 1.25).min(16.0);
                     cx.notify();
@@ -378,15 +388,19 @@ impl Workspace
                     this.zoom = (this.zoom / 1.25).max(0.25);
                     cx.notify();
                 })))
-                .when(unsaved || selected.is_some(), |actions| {
+                .when(!editing && (unsaved || selected.is_some()), |actions| {
                     let text = if unsaved { "미저장 개정 저장" } else { "X +1 mm 이동 후 저장" };
                     actions.child(control("move-conductor", text, 5).on_click(cx.listener(Self::save_move)))
                 })
-                .when(!unsaved && history.can_undo, |actions| actions.child(
+                .when_some(self.geometry_property_focus.clone().filter(|_| !editing && !unsaved && selected.is_some()), |actions, focus| {
+                    actions.child(control("open-geometry-properties", "속성 편집", 46).track_focus(&focus)
+                        .on_click(cx.listener(|this, _, window, cx| this.open_geometry_properties(window,cx))))
+                })
+                .when(!editing && !unsaved && history.can_undo, |actions| actions.child(
                     control("undo-conductor", "실행 취소", 14)
                         .on_click(cx.listener(|view, _, _, cx| view.history_command(true, cx))),
                 ))
-                .when(!unsaved && history.can_redo, |actions| actions.child(
+                .when(!editing && !unsaved && history.can_redo, |actions| actions.child(
                     control("redo-conductor", "다시 실행", 15)
                         .on_click(cx.listener(|view, _, _, cx| view.history_command(false, cx))),
                 )))
@@ -550,9 +564,18 @@ impl Render for Workspace
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });
         }
+        self.geometry_property_focus.get_or_insert_with(|| cx.focus_handle().tab_index(46).tab_stop(true));
+        let detail = if let Some(properties) = self.geometry_properties.as_ref()
+        {
+            properties.render(cx).into_any_element()
+        }
+        else
+        {
+            self.chart_panel(cx).into_any_element()
+        };
         view
             .child(div().w_full().grid().grid_cols(2).gap_4()
-                .child(self.board_panel(cx)).child(self.chart_panel(cx)))
+                .child(self.board_panel(cx)).child(detail))
             .when_some(self.orbit.as_ref(), |view, orbit| {
                 view.child(orbit.render(self.project.saved_revision(), cx))
             })
