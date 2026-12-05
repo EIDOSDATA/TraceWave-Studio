@@ -4,6 +4,7 @@ mod note;
 mod board_scene;
 mod orbit;
 mod workspace;
+mod output_view;
 mod catalog_view;
 mod result_view;
 

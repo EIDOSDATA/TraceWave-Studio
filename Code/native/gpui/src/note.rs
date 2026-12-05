@@ -122,6 +122,13 @@ impl Note
         self
     }
 
+    /// @brief 이 입력을 둘러싼 작업 흐름에 따라 창 안의 탭 순서를 지정한다.
+    pub(crate) fn with_tab_index(mut self, index: isize) -> Self
+    {
+        self.focus = self.focus.tab_index(index);
+        self
+    }
+
     /// @brief Windows IME 조합을 포함한 현재 표시 입력을 읽는다.
     pub(crate) fn value(&self) -> &str
     {

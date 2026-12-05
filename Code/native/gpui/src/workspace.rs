@@ -12,7 +12,16 @@ use tracewave_core::{BoardDrawing, Catalog, HistoryRequest, MoveRequest, Network
 use uuid::Uuid;
 use crate::board_scene::Drawing;
 use crate::orbit::OrbitView;
+use crate::output_view::OutputView;
 use crate::result_view::ResultView;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pane
+{
+    Design,
+    Results,
+    Output,
+}
 
 pub struct Workspace
 {
@@ -33,7 +42,8 @@ pub struct Workspace
     error: Option<String>,
     result_error: Option<String>,
     pub(crate) results: Option<ResultView>,
-    results_visible: bool,
+    pane: Pane,
+    output: Option<OutputView>,
     pub(crate) scroll: ScrollHandle,
     pub(crate) orbit: Option<OrbitView>,
     mesh_error: Option<String>,
@@ -116,7 +126,8 @@ impl Workspace
             error: None,
             result_error: None,
             results: None,
-            results_visible: false,
+            pane: Pane::Design,
+            output: None,
             scroll: ScrollHandle::new(),
             orbit,
             mesh_error,
@@ -413,15 +424,15 @@ impl Render for Workspace
             .child(super::heading("project-name", self.title.clone()))
             .child(label("saved-revision", format!("저장 개정 {}", self.project.saved_revision())))
             .child(div().flex().gap_2()
-                .child(control("show-design", "설계", 16).on_click(cx.listener(|this, _, _, cx| {
-                    this.results_visible = false;
+                .child(control("show-design", "설계", 16).aria_selected(self.pane == Pane::Design).on_click(cx.listener(|this, _, _, cx| {
+                    this.pane = Pane::Design;
                     if !this.results.as_ref().is_some_and(ResultView::keep_state)
                     {
                         this.results = None;
                     }
                     cx.notify();
                 })))
-                .child(control("show-results", "결과", 17).on_click(cx.listener(|this, _, _, cx| {
+                .child(control("show-results", "결과", 17).aria_selected(self.pane == Pane::Results).on_click(cx.listener(|this, _, _, cx| {
                     if let Some(results) = &mut this.results
                     {
                         results.refresh_active_sweep(&this.project);
@@ -430,28 +441,48 @@ impl Render for Workspace
                     {
                         this.results = Some(ResultView::open(&this.project, cx));
                     }
-                    this.results_visible = true;
+                    this.pane = Pane::Results;
+                    this.scroll.set_offset(Default::default());
+                    cx.notify();
+                })))
+                .child(control("show-output", "출력", 21).aria_selected(self.pane == Pane::Output).on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(output) = &mut this.output
+                    {
+                        output.refresh(&this.project);
+                    }
+                    else
+                    {
+                        this.output = Some(OutputView::open(&this.project,cx));
+                    }
+                    this.pane = Pane::Output;
+                    this.scroll.set_offset(Default::default());
                     cx.notify();
                 })))
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
                     .on_click(cx.listener(|this,_,_,cx| this.return_to_original(cx)))))
-                .when(!self.results_visible, |row| row.child(
+                .when(self.pane == Pane::Design, |row| row.child(
                     control("show-matching", "외부 정합망", 18).on_click(cx.listener(|this, _, window, cx| {
                         let results = this.results.get_or_insert_with(|| ResultView::open(&this.project, cx));
                         let focus = results.open_matching(&this.project,cx);
-                        this.results_visible = true;
+                        this.pane = Pane::Results;
                         this.scroll.set_offset(Default::default());
                         focus.focus(window,cx);
                         cx.notify();
                     })),
                 ))
-                .when(self.results_visible && self.project.head() != self.project.saved_revision(), |row| {
+                .when(self.pane != Pane::Design && self.project.head() != self.project.saved_revision(), |row| {
                     row.child(control("save-results-revision", "미저장 개정 저장", 19).on_click(cx.listener(|this, _, _, cx| {
                         this.error = this.finish_edit().err().map(|error| error.to_string());
                         cx.notify();
                     })))
                 }));
-        if let Some(results) = self.results.as_ref().filter(|_| self.results_visible)
+        if let Some(output) = self.output.as_ref().filter(|_| self.pane == Pane::Output)
+        {
+            return view.child(output.render(&self.project,cx)).when_some(self.error.clone(), |panel, error| {
+                panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
+            });
+        }
+        if let Some(results) = self.results.as_ref().filter(|_| self.pane == Pane::Results)
         {
             return view.child(results.render(cx)).when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
@@ -518,6 +549,15 @@ impl Workspace
     pub(crate) fn edit_results<T>(&mut self, update: impl FnOnce(&mut ResultView, &mut Project) -> T) -> Option<T>
     {
         self.results.as_mut().map(|results| update(results, &mut self.project))
+    }
+
+    /// @brief 출력 보기가 자체 기록자 없이 현재 본창의 프로젝트를 사용하게 한다.
+    pub(crate) fn edit_output(&mut self, update: impl FnOnce(&mut OutputView, &mut Project))
+    {
+        if let Some(output) = &mut self.output
+        {
+            update(output,&mut self.project);
+        }
     }
 }
 

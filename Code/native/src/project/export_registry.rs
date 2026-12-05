@@ -2,15 +2,70 @@
 
 use super::*;
 use crate::mesh::CAD_PROFILE;
-use crate::jobs::CadPurpose;
+use crate::jobs::{CadPurpose, JobRequest};
+use time::OffsetDateTime;
 
 const PAGE_SIZE: usize = 25;
 const JSON_LIMIT: u64 = 768*1024;
 
 impl Project
 {
+    /// @brief 출력 작업 공간이 마지막으로 저장한 현재 개정의 명시 스냅샷을 접수한다.
+    pub fn seal_output_revision(&mut self, expected: Uuid, request: Uuid) -> Result<Value>
+    {
+        if self.saved_revision() != expected || self.head() != expected
+        {
+            return Err(Error::Conflict("출력 원본을 고정하려면 현재 개정을 먼저 저장하십시오."));
+        }
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let description = "출력 작업 공간의 저장 개정";
+        let digest = canonical_hash(&json!({"method":"snapshot.create","context":{"project_id":self.id()},
+            "input":{"expected_revision":expected,"description":description}}))?;
+        let epoch = self.issue_epoch(now)?.id;
+        let ack = self.admit_job(JobRequest {epoch,key:request.to_string(),digest,expected:Some(expected),
+            operation:Operation::Snapshot {description:description.to_owned(),snapshot_id:Uuid::new_v4()}},now)?;
+        let id: Uuid = serde_json::from_value(ack["job_id"].clone())?;
+        self.run_pending_matching(now, |job| job.id == id)?;
+        let status = self.job_status(id,0)?;
+        if status["state"] != "completed"
+        {
+            return Err(Error::Conflict("저장 개정을 고정할 수 없습니다. 출력 스냅샷 목록에서 상태를 확인하십시오."));
+        }
+        let result = &status["events"].as_array().and_then(|rows| rows.last())
+            .ok_or(Error::Integrity("출력 원본의 완료 응답이 없습니다."))?["operation_result"];
+        let id: Uuid = serde_json::from_value(result["snapshot_id"].clone())?;
+        self.registered_snapshot(id)?.ok_or(Error::Integrity("방금 고정한 출력 원본을 찾을 수 없습니다."))
+    }
+
+    /// @brief 봉인 원본과 옵션을 공용 도면 배치에 전달한다.
+    pub fn preview_output_drawing(&self, snapshot: &Value, format: &str, options: &Value) -> Result<Value>
+    {
+        self.drawing_preview(&json!({"profile":DRAWING_PROFILE,"snapshot":{"snapshot_id":snapshot["snapshot_id"],
+            "content_hash":snapshot["content_hash"]},"format":format,"options":options}))
+    }
+
+    /// @brief 봉인 원본의 STEP 투영과 포함 범위를 공용 형상 검토로 조회한다.
+    pub fn preview_output_step(&self, snapshot: &Value, has_cad_worker: bool) -> Result<Value>
+    {
+        let id: Uuid = serde_json::from_value(snapshot["snapshot_id"].clone())?;
+        let digest = snapshot["content_hash"].as_str().ok_or(Error::Integrity("봉인 STEP 원본의 내용 해시가 필요합니다."))?;
+        let snapshot = self.frozen_snapshot(id,digest)?;
+        let document = self.frozen_source(&snapshot)?;
+        let mut preview = crate::cadrun::step_preview(&document,&snapshot,has_cad_worker)?;
+        preview["omissions"] = json!(step_omissions(&preview["omissions"],&step_names(&document)));
+        Ok(preview)
+    }
+
+    /// @brief 저장한 Unix 시각을 출력 화면 계약의 UTC 표기로 변환한다.
+    pub fn output_timestamp(seconds: i64) -> Option<String>
+    {
+        let time = OffsetDateTime::from_unix_timestamp(seconds).ok()?;
+        Some(format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",time.year(),u8::from(time.month()),time.day(),
+            time.hour(),time.minute(),time.second()))
+    }
+
     /// @brief 현재 또는 선택한 스냅샷의 층과 실제 출력 지원 범위를 반환한다.
-    pub(crate) fn export_context(&self, input: &Value, has_cad_worker: bool) -> Result<Value>
+    pub fn export_context(&self, input: &Value, has_cad_worker: bool) -> Result<Value>
     {
         let offset = page_offset(input,"snapshot_offset",1024)?;
         let document = self.read_revision(self.head())?;
@@ -71,7 +126,7 @@ impl Project
     }
 
     /// @brief 발행과 재검수만 열거하고 원래 형식에 따라 함께 조회한다.
-    pub(crate) fn export_list(&self, input: &Value) -> Result<Value>
+    pub fn export_list(&self, input: &Value) -> Result<Value>
     {
         let offset = page_offset(input,"offset",512)?;
         let selected = input.get("format").filter(|value| !value.is_null()).map(|value| value.as_str().filter(|format| {
@@ -92,7 +147,7 @@ impl Project
     }
 
     /// @brief 소유한 출력과 검수의 봉인 매니페스트 및 보고서를 읽는다.
-    pub(crate) fn export_get(&self, id: Uuid) -> Result<Value>
+    pub fn export_get(&self, id: Uuid) -> Result<Value>
     {
         let job = self.state.jobs.values().find(|job| job.id == id && operation(job).is_some())
             .ok_or(Error::Conflict("현재 프로젝트에 출력 또는 재검수 작업이 없습니다."))?;
@@ -247,12 +302,7 @@ fn saved_result(job: &Job) -> &Value
 /// @brief 몸체와 제외 항목에 봉인 원본의 이름과 식별자를 붙인다.
 fn step_display(report: &mut Value, sidecar: &Value, document: &Value) -> Result<Vec<Value>>
 {
-    let setup = &document["extensions"]["rfad.physical_setup"];
-    let groups = [&document["geometry"],&document["stackup"],&document["ports"],&setup["surfaces"],&setup["parts"],
-        &document["pcb"]["holes"],&document["board"]["cutouts"]];
-    let names = groups.into_iter().flat_map(|rows| rows.as_array().into_iter().flatten())
-        .chain(std::iter::once(&document["board"]))
-        .filter_map(|row| Some((row["id"].as_str()?,row["name"].as_str()?))).collect::<BTreeMap<_,_>>();
+    let names = step_names(document);
     let mapped = list(&sidecar["body_map"])?.iter().filter_map(|row| Some((row["id"].as_str()?,row)))
         .collect::<BTreeMap<_,_>>();
     let validation = if report.get("verification").is_some() {&mut report["verification"]} else {report};
@@ -279,12 +329,27 @@ fn step_display(report: &mut Value, sidecar: &Value, document: &Value) -> Result
         body["label"] = json!(if labels.is_empty() {format!("출력 바디 {}",index+1)} else {labels.join(" / ")});
         body["source_entity_ids"] = json!(ids);
     }
-    Ok(sidecar["omissions"].as_array().into_iter().flatten().map(|row| {
+    Ok(step_omissions(&sidecar["omissions"],&names))
+}
+
+fn step_names(document: &Value) -> BTreeMap<&str,&str>
+{
+    let setup = &document["extensions"]["rfad.physical_setup"];
+    let groups = [&document["geometry"],&document["stackup"],&document["ports"],&setup["surfaces"],&setup["parts"],
+        &document["pcb"]["holes"],&document["board"]["cutouts"]];
+    groups.into_iter().flat_map(|rows| rows.as_array().into_iter().flatten())
+        .chain(std::iter::once(&document["board"]))
+        .filter_map(|row| Some((row["id"].as_str()?,row["name"].as_str()?))).collect()
+}
+
+fn step_omissions(value: &Value, names: &BTreeMap<&str,&str>) -> Vec<Value>
+{
+    value.as_array().into_iter().flatten().map(|row| {
         let name = row["id"].as_str().and_then(|id| names.get(id).copied());
         json!({"id":row["id"],"reason":row["reason"],"reason_label":row["reason"],"name":name,
             "name_state":if name.is_some() {"stored"} else {"unresolved"},
             "label":name.unwrap_or("원본 항목 (이름 확인 불가)")})
-    }).collect())
+    }).collect()
 }
 
 fn list(value: &Value) -> Result<&[Value]>

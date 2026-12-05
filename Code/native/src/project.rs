@@ -1076,8 +1076,14 @@ impl Project
     /// @brief 중단 상태를 기록하고 접수한 자료 작업을 원자적으로 완료한다.
     pub(crate) fn run_pending(&mut self, now: i64) -> Result<()>
     {
+        self.run_pending_matching(now, |_| true)
+    }
+
+    fn run_pending_matching(&mut self, now: i64, matches_job: impl Fn(&Job) -> bool) -> Result<()>
+    {
         while let Some((key, job)) = self.state.jobs.iter()
             .filter(|(_, job)| !job.operation.uses_native_worker() && matches!(job.state(), "queued" | "running"))
+            .filter(|(_, job)| matches_job(job))
             .min_by_key(|(_, job)| job.accepted_at)
         {
             let key = *key;
