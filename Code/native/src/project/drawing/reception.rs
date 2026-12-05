@@ -141,10 +141,18 @@ impl Project
                 readers.push(format.read(&self.read_artifact_reference(asset,FILE_LIMIT)?,pages,index,&frozen["font"])?);
             }
         }
-        let report = json!({"schema":"rfad.exchange-verification/0.1","profile":DRAWING_PROFILE,"status":"passed_profile",
+        let mut report = json!({"schema":"rfad.exchange-verification/0.1","profile":DRAWING_PROFILE,"status":"passed_profile",
             "snapshot":snapshot,"original_job_id":original,"original_run_id":source.job.run_id,"source_manifest_sha256":digest,
             "reader":{"formats":readers,"separate_writer_and_reader_paths":true},"kernel_independent":false,
             "manufacturing_verified":false,"physics_verified":false,"recipient_application_verified":false});
+        if let Some(review) = validation.get("annotation_review")
+        {
+            if pages.iter().find_map(|page| page.get("annotation_review")) != Some(review)
+            {
+                return Err(Error::Integrity("치수 검토가 봉인한 종이와 다릅니다."));
+            }
+            report["annotation_review"] = review.clone();
+        }
         let file = json_file("verification-report.json","verification",&report)?;
         let target = format!("{}/artifacts/{run}",self.api_path()?);
         let path = self.owned_subfolder(&target)?.join("verification-report.json");

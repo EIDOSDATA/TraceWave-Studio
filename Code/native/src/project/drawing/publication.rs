@@ -86,11 +86,15 @@ impl Project
             DrawingFormat::Pdf => ("PDF 종이·글꼴·구멍 재열기",json!({"pdf_font_embedded":true,"font":preview["font"],
                 "pdf_arc_encoding":"cubic_bezier_maximum_15_deg","manufacturing_tolerance":null})),
         };
-        let verification = json!({"schema":"rfad.exchange-verification/0.1","status":"passed_profile","profile":DRAWING_PROFILE,
+        let mut verification = json!({"schema":"rfad.exchange-verification/0.1","status":"passed_profile","profile":DRAWING_PROFILE,
             "checks":[opening,"실제 밀리미터 용지와 해석형 외곽","치수와 원래 객체 연결"],
             "reader":{"formats":readers,"separate_writer_and_reader_paths":true},
             "kernel_independent":false,"manufacturing_verified":false,"physics_verified":false,"recipient_application_verified":false,
             "limits":limits});
+        if let Some(review) = preview.get("annotation_review")
+        {
+            verification["annotation_review"] = review.clone();
+        }
         files.push(json_file("validation.json","verification",&verification)?);
         let mut records: Vec<_> = files.iter().map(DrawingFile::record).collect();
         let mut frozen_input = json!({"snapshot":snapshot,"profile":DRAWING_PROFILE,"format":format.name(),"options":input["options"],

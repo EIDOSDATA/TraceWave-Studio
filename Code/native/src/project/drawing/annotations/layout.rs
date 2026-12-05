@@ -1,5 +1,9 @@
 //! @brief 검토한 참조 치수와 개별 가공 홀을 실제 종이 밀리미터에 놓는다.
 
+mod aligned;
+
+pub(in crate::project::drawing) use aligned::aligned_layout;
+
 use super::{Settings, Style, evaluation::Evaluation};
 use crate::project::drawing::{BLUE, Paper, Point, SheetTransform, display_significant_number, edges, page, rows, rule, text};
 use crate::{Error, Result};

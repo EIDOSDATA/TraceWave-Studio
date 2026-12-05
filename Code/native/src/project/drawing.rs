@@ -667,9 +667,19 @@ fn paper_pages(paper: &Paper, bounds: [f64;4], label: &str, transform: &SheetTra
     primitives.extend([rule([ax,ay],[ax+9.0*side,ay],BLUE,0.18),rule([ax,ay],[ax,ay+7.0],BLUE,0.18),
         text(ax+10.0*side,ay-1.0,"+X",2.5,"left"),text(ax-2.0,ay+8.0,if section {"+Z"} else {"+Y"},2.5,"left")]);
     let mut notes = Vec::new();
+    let mut dimension_placements = None;
     if let Some((settings,evaluated)) = &mut annotations
     {
-        notes = annotations::reference_layout(&mut primitives,evaluated,settings,transform,bounds)?;
+        if let Some(placement) = &settings.placement
+        {
+            let (aligned,positions) = annotations::aligned_layout(&mut primitives,evaluated,settings,placement,transform,bounds)?;
+            notes = aligned;
+            dimension_placements = Some(positions);
+        }
+        else
+        {
+            notes = annotations::reference_layout(&mut primitives,evaluated,settings,transform,bounds)?;
+        }
         dimensions = std::mem::take(&mut evaluated.dimensions);
     }
     else if options["dimensions"] == true
@@ -719,6 +729,10 @@ fn paper_pages(paper: &Paper, bounds: [f64;4], label: &str, transform: &SheetTra
     if let Some((_,evaluated)) = &annotations
     {
         pages[0]["annotation_review"] = evaluated.report.clone();
+    }
+    if let Some(placements) = dimension_placements
+    {
+        pages[0]["dimension_placements"] = placements;
     }
     for lines in lines.get(capacity..).unwrap_or_default().chunks(capacity)
     {

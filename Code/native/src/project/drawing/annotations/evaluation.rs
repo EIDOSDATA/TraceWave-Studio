@@ -33,6 +33,7 @@ struct Rows
     values: Vec<Value>,
     identities: BTreeMap<(String,String),usize>,
     report: Value,
+    with_placement: bool,
 }
 
 impl Rows
@@ -56,6 +57,10 @@ impl Rows
             self.identities.insert(key,self.values.len());
             let mut row = row;
             row["origins"] = json!([origin]);
+            if self.with_placement
+            {
+                row["placement_source_id"] = physical.clone();
+            }
             self.values.push(row);
         }
     }
@@ -82,7 +87,7 @@ pub(in crate::project::drawing) fn evaluate(document: &Value, board: &Value, sha
         DatumKind::BoardMin => Some([bounds[0],bounds[1]]),
         DatumKind::Hole => current.map(|hole| hole.center),
     };
-    let mut output = Rows {values:Vec::new(),identities:BTreeMap::new(),report:json!({
+    let mut output = Rows {values:Vec::new(),identities:BTreeMap::new(),with_placement:settings.placement.is_some(),report:json!({
         "style":settings.style.id(),"datum_mm":datum,"missing":[],"duplicates":[],"not_applicable":[],
         "dimension_count":0,"hole_count":if settings.hole_table {holes.len()} else {0}
     })};
