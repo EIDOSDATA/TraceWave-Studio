@@ -785,6 +785,55 @@ impl Session
         let (key, epoch) = mutation_identity(params)?;
         let context = &params["context"];
         let data = &params["input"];
+        if matches!(method,"export.preview" | "export.build") && data["profile"] == crate::project::CAM_PROFILE
+        {
+            let build = method == "export.build";
+            let required: &[&str] = if build {&["snapshot","profile","format","options","review_hash"]}
+                else if data.get("view_layer_id").is_some() {&["snapshot","profile","format","options","view_layer_id"]}
+                else {&["snapshot","profile","format","options"]};
+            if !fields(context,&["project_id"]) || identity(&context["project_id"])? != self.project().id()
+                || !fields(data,required) || !fields(&data["snapshot"],&["snapshot_id","content_hash"])
+                || !fields(&data["options"],&["layer_ids"])
+            {
+                return Err(Error::Schema("CAM 출력에는 프로젝트, 봉인 스냅샷과 명시한 층 목록이 필요합니다."));
+            }
+            identity(&data["snapshot"]["snapshot_id"])?;
+            if let Some(layer) = data.get("view_layer_id")
+            {
+                identity(layer)?;
+            }
+            if data["format"] != crate::project::CAM_FORMAT
+            {
+                return Err(Error::Unsupported("CAM profile과 파일 형식이 다릅니다."));
+            }
+            let order = data["options"]["layer_ids"].as_array().filter(|rows| (1..=36).contains(&rows.len()))
+                .ok_or(Error::Resource("CAM은 명시한 1~36개 사용 층이 필요합니다."))?;
+            let mut unique = std::collections::BTreeSet::new();
+            for layer in order
+            {
+                if !unique.insert(identity(layer)?)
+                {
+                    return Err(Error::Schema("CAM 출력 층이 중복되었습니다."));
+                }
+            }
+            if build
+            {
+                if !data["review_hash"].as_str().is_some_and(valid_digest)
+                {
+                    return Err(Error::Integrity("검토한 CAM 출력의 정규 SHA-256이 필요합니다."));
+                }
+                return Err(Error::Unsupported("Gerber · XNC · Job의 네이티브 발행이 필요합니다."));
+            }
+            let digest = canonical_hash(&json!({"method":method,"context":context,"input":data}))?;
+            if let Some(ack) = self.project().replay_job(epoch,key,&digest,now)?
+            {
+                return Ok(ack);
+            }
+            let preview = self.project().pcb_cam_preview(data)?;
+            return self.project_mut().admit_job(JobRequest {
+                epoch,key:key.to_owned(),digest,expected:None,operation:Operation::CadPreview {preview},
+            },now);
+        }
         if matches!(method,"export.preview" | "export.build")
             && let Some(format) = crate::project::KiCadFormat::from_profile(&data["profile"])
         {

@@ -115,7 +115,7 @@ impl Project
                 {"id":CAD_PROFILE,"label":"STEP 기계 형상","formats":["step"],"supported":true},
                 {"id":BOARD_PROFILE,"label":"KiCad 보드","formats":[BOARD_FORMAT],"build_formats":[BOARD_FORMAT],"supported":true},
                 {"id":FOOTPRINT_PROFILE,"label":"KiCad 풋프린트","formats":[FOOTPRINT_FORMAT],"build_formats":[FOOTPRINT_FORMAT],"supported":true},
-                {"id":"rfad.exchange.cam/0.1","label":"Gerber / XNC / Job","formats":["gerber_job"],"supported":false}],
+                {"id":CAM_PROFILE,"label":"Gerber / XNC / Job","formats":[CAM_FORMAT],"build_formats":[],"supported":true}],
             "pcb":{"artwork_layers":artwork,"footprints":footprints,"default_cam_layer_ids":cam},
             "runtime_configured":true,"cad_runtime_configured":has_cad_worker,
             "snapshots":snapshots.iter().skip(offset).take(PAGE_SIZE).collect::<Vec<_>>(),"snapshot_offset":offset,

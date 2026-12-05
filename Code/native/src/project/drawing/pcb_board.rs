@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+pub(in crate::project) mod cam;
 mod footprint;
 mod sexpr;
 mod fill;
@@ -160,6 +161,12 @@ impl<'a> Board<'a>
     /// @brief 적층과 실제 제조 원문을 검토할 수 있는 입력을 구성한다.
     fn read(document: &'a Value, snapshot: &Value) -> Result<Self>
     {
+        Self::read_for(document,snapshot,None)
+    }
+
+    /// @brief CAM의 명시 층 순서와 KiCad의 구리 층 대응을 같은 원본에서 각각 계산한다.
+    fn read_for(document: &'a Value, snapshot: &Value, cam_layers: Option<&[Value]>) -> Result<Self>
+    {
         let scene = canvas_scene::canvas_scene(document)?;
         let (bounds,outline) = edges::outline(&scene["board"])?;
         let frame = &document["frames"]["board"];
@@ -168,7 +175,7 @@ impl<'a> Board<'a>
         {
             return Err(Error::Unsupported("KiCad 검토에는 항등 기판 좌표계가 필요합니다."));
         }
-        let conductors = conductor_layers(document)?;
+        let conductors = conductor_layers(document,cam_layers.is_none())?;
         let pcb = &document["pcb"];
         let cutouts = records(&document["board"]["cutouts"]).iter()
             .map(|row| opening(document,row,false)).collect::<Result<Vec<_>>>()?;
@@ -202,8 +209,21 @@ impl<'a> Board<'a>
         {
             names.insert(id(row)?.to_owned(),row["name"].as_str().unwrap_or_default().to_owned());
         }
-        let targets = layer_targets(&conductors,records(&pcb["artwork_layers"]))?;
-        let omissions = omissions(document,shapes);
+        let artwork = records(&pcb["artwork_layers"]);
+        let mut omissions = omissions(document,shapes);
+        let targets = if let Some(order) = cam_layers
+        {
+            if holes.iter().any(|row| row["plating"]["state"] == "plated" && row["plating"]["thickness_mm"].is_null())
+            {
+                return Err(Error::Geometry("CAM에는 도금 홀의 실제 도금 두께가 필요합니다."));
+            }
+            omissions.extend(cam::omissions(pcb));
+            cam::layer_targets(&conductors,artwork,order)?
+        }
+        else
+        {
+            layer_targets(&conductors,artwork)?
+        };
         let input = json!({"source_semantics":document,"snapshot":snapshot,"shapes":shapes,"layers":document["stackup"],
             "names":names,"cutouts":cutouts,"holes":holes,"footprints":footprints,"omissions":omissions});
         if canonical_bytes(&input)?.len() > INPUT_BYTES
@@ -225,7 +245,9 @@ impl<'a> Board<'a>
         }
         else
         {
-            Ok(self.conductors.last().copied().expect("적층에 2개 이상 도체가 있어야 합니다."))
+            self.conductors.last().copied().or_else(|| records(&self.document["pcb"]["artwork_layers"]).iter().rev()
+                .find(|row| row["use_state"] == "used"))
+                .ok_or(Error::Geometry("PCB 교환에는 명시된 도체 또는 사용 제조층이 필요합니다."))
         }
     }
 
@@ -243,6 +265,11 @@ impl<'a> Board<'a>
     /// @brief 실제 선택한 층과 사용 상태에 해당하는 보드 전체의 평면을 반환한다.
     fn preview(&self, layer: Option<&Value>) -> Result<Value>
     {
+        self.preview_with(layer,true)
+    }
+
+    fn preview_with(&self, layer: Option<&Value>, kicad_lands: bool) -> Result<Value>
+    {
         let selected = self.view_layer(layer)?;
         let geometry = records(&self.document["geometry"]);
         let shapes = records(&self.scene["shapes"]);
@@ -251,7 +278,7 @@ impl<'a> Board<'a>
         let mut primitives = vec![self.path(&outer,&self.scene["board"]["id"],selected,&Value::Null,None)];
         if selected["role"] == "conductor"
         {
-            self.copper(selected,&vias,&mut primitives)?;
+            self.copper(selected,&vias,kicad_lands,&mut primitives)?;
         }
         else
         {
@@ -277,11 +304,11 @@ impl<'a> Board<'a>
     }
 
     /// @brief 원본 순서의 도체에 실제 가공 경계를 적용하고 관통 벽을 별도로 표시한다.
-    fn copper(&self, selected: &Value, vias: &[via::Via<'_>], paths: &mut Vec<Value>) -> Result<()>
+    fn copper(&self, selected: &Value, vias: &[via::Via<'_>], kicad_lands: bool, paths: &mut Vec<Value>) -> Result<()>
     {
         let geometry = records(&self.document["geometry"]);
         let shapes = records(&self.scene["shapes"]);
-        let lands = through_lands(&self.holes,&self.footprints,geometry,shapes,&self.conductors)?;
+        let lands = if kicad_lands {through_lands(&self.holes,&self.footprints,geometry,shapes,&self.conductors)?} else {BTreeSet::new()};
         let machining = self.machining(&lands)?;
         for row in geometry.iter().filter(|row| row["include_in_export"] == true)
         {
@@ -376,7 +403,7 @@ impl Machining<'_>
 }
 
 /// @brief 유전체를 포함한 명시 적층만 사용하고 도체 층수는 KiCad 보드의 허용 범위로 검사한다.
-fn conductor_layers(document: &Value) -> Result<Vec<&Value>>
+fn conductor_layers(document: &Value, kicad: bool) -> Result<Vec<&Value>>
 {
     let layers = records(&document["stackup"]);
     let mut ends = None::<f64>;
@@ -412,7 +439,7 @@ fn conductor_layers(document: &Value) -> Result<Vec<&Value>>
     {
         return Err(Error::Geometry("KiCad 기판에는 실제 위치와 두께를 입력한 유전체 층이 필요합니다."));
     }
-    if !(2..=32).contains(&conductors.len()) || !conductors.len().is_multiple_of(2)
+    if kicad && (!(2..=32).contains(&conductors.len()) || !conductors.len().is_multiple_of(2))
     {
         return Err(Error::Unsupported("KiCad 교환은 짝수 2~32개 명시 구리층을 지원합니다."));
     }
