@@ -138,3 +138,13 @@ ZIP에서 고지 파일 하나를 바꾸면 최종 설치 경로를 게시하기
 | 재설치한 GPUI | 실제 본창의 UI Automation에서 같은 저장 개정, 과거 결과명 `Windows 검토한 openEMS 복소 자료`, 기준면 `x=5.0 mm`, 첫 표본 2 GHz의 `-0.933660828234 +0.347518186231j`를 확인했다. 이 실행 파일의 SHA-256은 `d252c42629eab3a8ca1f41fcd29c17084b9ef7b53d13488cb5d2f168ad0e1358`이다. |
 
 다음은 이 설치본의 GPUI 두 창에서 한글 입력과 접근성을 확인하고 승인 시안 84개의 화면별 검수를 진행하는 작업이다. [입력과 접근성](435_GPUI_윈도우_입력과_접근성.md) · [실행 순서](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
+
+## Linux X11과 Wayland 창 검수
+
+2026-12-06 KST에 Canonical의 Ubuntu 24.04 x64 이미지 SHA-256 `2a790896740b14d637dbdc583cce1ba081ac53b9e9cdb46dc09a2f73abbd9934`을 확인했다. 작업 폴더에 별도 `TraceWave-Validation` WSL2 배포판을 만들었다. 기본 배포판은 기존 `Ubuntu-24.04`였으며, 기존 두 배포판은 각각 등록된 D: 경로의 VHDX를 찾지 못했다. 새 배포판에서 커널 `6.18.58.1`, WSLg `1.0.79`, `DISPLAY=:0`과 `wayland-0` 소켓을 확인했다. [Canonical 이미지](https://cloud-images.ubuntu.com/wsl/releases/24.04/current/) · [Microsoft WSL 배포판 가져오기](https://learn.microsoft.com/en-us/windows/wsl/basic-commands#import-a-distribution)
+
+- GPUI의 Linux 대상에 X11과 Wayland 기능을 지정하고 Cargo.lock을 갱신했다. Rust 1.100.0에서 Python 실행 명령 없는 도구 경로로 새 Linux 디버그 빌드와 GPUI 시험 5개를 통과했다. Windows에서도 같은 lock으로 기존 GPUI 시험 5개가 통과했다. Linux 실행 파일 SHA-256은 `be2dadae13a4f2af96bedd8ed2a880d079951a3c24cb728cf9d8dcf23f6560c1`이다.
+- Vulkan 1.3.275 환경에서 Mesa `llvmpipe`(LLVM 20.1.2)를 사용했다. X11과 Wayland 두 프로세스가 `libvulkan_lvp.so`를 적재했고, 각각 `DISPLAY`와 `WAYLAND_DISPLAY`만 제공했다. X11은 X.Org 트리의 1140 × 810 창과 실제 화면을 확인했고 상부 도체 표시를 끄면 기판을 다시 그렸다. Wayland는 `xdg_toplevel`, 실제 `wl_buffer` 첨부와 표면 게시를 확인했고 별도 분리 메모 창을 열었다.
+- 두 창에서 같은 저장 설계의 한글 화면, 기판과 과거 S11을 표시했다. 이전 복소 결과 SHA-256 `5dbbd6d71ab2a84ffd036ba94d3964a52c1e78dabacba3558676dd55cca44d16`을 유지했다.
+
+제2 Windows는 별도 호스트와 서명 가능한 실행 파일·코드 서명 자격이 준비될 때 설치, 제거·재설치, 서명과 과거 결과를 확인한다. 현재 Windows 계정의 코드 서명 인증서 수는 0개였다. macOS는 Metal을 사용할 수 있는 Mac에서 같은 저장 설계로 본창과 분리 창을 연다. [외부 환경 검수 순서](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)

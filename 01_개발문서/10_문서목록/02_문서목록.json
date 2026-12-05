@@ -32830,9 +32830,9 @@
       "path": "01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 28977,
-      "working_tree_sha256": "7bc08ac327445ab08cd9f2d6d7b8237ba6a5cc180cbe7c5a55196cd147ad4191",
-      "text_lines": 140,
+      "bytes": 31221,
+      "working_tree_sha256": "c808b3f6db9310783818538c907f65a90e97cc6b1b5cd19302800bdc0c0b055d",
+      "text_lines": 150,
       "text_status": "utf8_read"
     },
     {
@@ -33438,8 +33438,8 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 12721,
-      "working_tree_sha256": "f0db1a97848a4106596590d8b2458a1c21d1f8eabd09470383cdc5f06bd57f4f",
+      "bytes": 12808,
+      "working_tree_sha256": "927d1cda0213f2682ae18e6fe68d190c753ac42bee7a66c7fe79af2259d57bdf",
       "text_lines": 48,
       "text_status": "utf8_read"
     },
