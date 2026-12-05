@@ -49,7 +49,7 @@ pub(super) struct JobView
     selected: Option<Uuid>,
     filter: Filter,
     offset: usize,
-    notice: Option<String>,
+    cancel_notice: Option<Uuid>,
     log: Option<log::LogView>,
     events: Option<events::EventView>,
     log_focus: FocusHandle,
@@ -60,7 +60,7 @@ impl JobView
 {
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self
     {
-        Self { selected: None, filter: Filter::All, offset: 0, notice: None, log: None, events: None,
+        Self { selected: None, filter: Filter::All, offset: 0, cancel_notice: None, log: None, events: None,
             log_focus: cx.focus_handle().tab_index(24).tab_stop(true),
             entry_focus: cx.focus_handle().tab_index(24).tab_stop(true) }
     }
@@ -96,16 +96,20 @@ impl JobView
                         view.filter = filter;
                         view.offset = 0;
                         view.selected = None;
-                        view.notice = None;
+                        view.cancel_notice = None;
                         workspace.error = None;
                         cx.notify();
                     }
                 }))
         })).child(control("jobs-open-events", "로그와 진단", 27)
             .on_click(cx.listener(|workspace, _, window, cx| workspace.open_job_events(window, cx)))));
-        view = view.when_some(self.notice.as_ref(), |panel, notice|
-            panel.child(div().id("job-cancel-notice").accessibility_id("job-cancel-notice")
-                .role(Role::Status).aria_label(notice.clone()).child(notice.clone())));
+        if let Some((id, job)) = self.cancel_notice.and_then(|id| jobs.iter()
+            .find(|row| identity(&row["id"]) == Some(id)).map(|row| (id, row)))
+        {
+            let notice = format!("{} · 작업 {id}", state(&job["state"]));
+            view = view.child(div().id("job-cancel-notice").accessibility_id("job-cancel-notice")
+                .role(Role::Status).aria_label(notice.clone()).child(notice));
+        }
         if count == 0
         {
             return view.child(label("job-list-empty", "이 범위에 접수된 작업이 없습니다.".to_owned()));
@@ -122,7 +126,7 @@ impl JobView
                             if let Some(view) = workspace.jobs.as_mut()
                             {
                                 view.selected = Some(id);
-                                view.notice = None;
+                                view.cancel_notice = None;
                                 workspace.error = None;
                                 cx.notify();
                             }
@@ -208,7 +212,7 @@ impl Workspace
     {
         match self.project.cancel_desktop_job(id)
         {
-            Ok(detail) =>
+            Ok(_) =>
             {
                 if let Some(view) = self.jobs.as_mut()
                 {
@@ -216,7 +220,7 @@ impl Workspace
                     let index = self.project.desktop_job_list().iter().position(|row| identity(&row["id"]) == Some(id)).unwrap_or(0);
                     view.offset = index / PAGE_SIZE * PAGE_SIZE;
                     view.selected = Some(id);
-                    view.notice = Some(format!("{} · 작업 {id}", state(&detail["state"])));
+                    view.cancel_notice = Some(id);
                     view.entry_focus.focus(window, cx);
                     self.scroll.set_offset(Default::default());
                 }
@@ -305,7 +309,7 @@ fn page_button(id: &'static str, title: &'static str, index: isize, offset: usiz
         {
             view.offset = offset;
             view.selected = None;
-            view.notice = None;
+            view.cancel_notice = None;
             view.entry_focus.focus(window, cx);
             cx.notify();
         }
