@@ -1,6 +1,8 @@
 //! @brief 공개 내장 카드에서 원본을 수정하지 않고 명시 설계 후보를 생성한다.
 
 use super::{Project, design_validation};
+
+mod adoption;
 use crate::{Error, Result, canonical_bytes, canonical_hash};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +15,9 @@ mod port;
 
 pub(crate) const PROFILE: &str = "rfad.template-candidate/0.2";
 pub(crate) const METHODS: &[&str] = &["template.list", "template.get", "template.synthesize"];
+pub(crate) const APPLY: &str = "template.apply";
+pub(crate) use adoption::{COMMAND as ARCHIVE_COMMAND, archive_changed_ids, archive_commands};
+pub(super) use adoption::history_schema;
 pub(crate) const CANDIDATE_FIELDS: &[&str] = &["expected_revision", "mode", "template", "instance_id",
     "target_refs", "binding", "explicit_inputs", "port"];
 const ARC: &str = "builtin.explicit_arc";
@@ -35,6 +40,15 @@ fn cards() -> &'static [Value]
     static CARDS: OnceLock<Vec<Value>> = OnceLock::new();
     CARDS.get_or_init(|| serde_json::from_str(include_str!("template/cards.json"))
         .expect("공개 RC10의 내장 카드 자료가 필요합니다."))
+}
+
+/// @brief 공개 합성·적용 및 출처 사본에 대한 실제 기능 범위를 보고한다.
+pub(crate) fn capabilities() -> Value
+{
+    json!({"profile":PROFILE,"modes":["explicit_geometry","initial_estimate"],"preview_required":true,
+        "atomic_apply":true,"source_copies_in_project":true,"geometry_generator":true,"seed_synthesizer":true,
+        "seed_scope":"G001: ideal free-space quarter-wave or source-scoped nWP008 at 2.45 GHz; no RF performance solution",
+        "physics_validated":false,"measurement_validated":false})
 }
 
 pub(crate) fn list() -> Value
@@ -72,6 +86,28 @@ mod tests
             assert_eq!(published,canonical_hash(&Value::Object(semantic)).unwrap());
         }
     }
+
+    /// @brief 출처 사본만 바꾼 후 인스턴스 해시를 다시 쓰더라도 원래 문서 해시를 대조한다.
+    #[test]
+    fn saved_origin_requires_the_original_document_hash()
+    {
+        let source = json!({"metadata":{"description":"원래 출처"}});
+        let mut record = json!({"id":Uuid::new_v4(),"source_document":source,
+            "source_document_hash":canonical_hash(&source).unwrap()});
+        record["record_hash"] = json!(canonical_hash(&record).unwrap());
+        let mut document = json!({"extensions":{ORIGIN_KEY:{"schema":ORIGIN_SCHEMA,"instances":[record]}}});
+        assert_eq!(preserved_origins(&document).ok().unwrap().len(),1);
+        let record = &mut document["extensions"][ORIGIN_KEY]["instances"][0];
+        record["source_document"]["metadata"]["description"] = json!("바뀐 출처");
+        record.as_object_mut().unwrap().remove("record_hash");
+        record["record_hash"] = json!(canonical_hash(record).unwrap());
+        let Some(error) = preserved_origins(&document).err() else
+        {
+            panic!("이전 출처의 변조가 거절되어야 합니다.");
+        };
+        assert_eq!(error.code,"E_HASH");
+        assert_eq!(error.details["field_path"],"template_origin.source_document_hash");
+    }
 }
 
 impl Project
@@ -84,21 +120,42 @@ impl Project
             return Err(Error::Conflict("템플릿 요청의 기준 개정이 현재 개정과 다릅니다."));
         }
         let document = self.read_revision(expected)?;
-        let mut output = output_base(&document,instance);
-        match prepare(&document,instance,data)
-        {
-            Ok(candidate) =>
-            {
-                output.as_object_mut().expect("템플릿 응답은 object입니다.").extend(candidate);
-                if canonical_bytes(&output)?.len() > MAX_RESULT_BYTES
-                {
-                    return Ok(blocked(output_base(&document,instance),Issue::plain("E_RESOURCE","템플릿 후보 응답이 256 KiB를 초과했습니다.")));
-                }
-            }
-            Err(issue) => output = blocked(output,issue),
-        }
-        Ok(output)
+        Ok(review(&document,instance,data)?.response)
     }
+}
+
+struct Review
+{
+    response: Value,
+    document: Option<Value>,
+}
+
+/// @brief 같은 검토 함수가 공개 읽기 결과와 원자 적용에 사용할 원본을 만든다.
+fn review(document: &Value, instance: Uuid, data: &Value) -> Result<Review>
+{
+    let mut response = output_base(document,instance);
+    let document = match prepare(document,instance,data)
+    {
+        Ok((fields,candidate)) =>
+        {
+            response.as_object_mut().expect("템플릿 응답은 object입니다.").extend(fields);
+            if canonical_bytes(&response)?.len() > MAX_RESULT_BYTES
+            {
+                response = blocked(output_base(document,instance),Issue::plain("E_RESOURCE","템플릿 후보 응답이 256 KiB를 초과했습니다."));
+                None
+            }
+            else
+            {
+                Some(candidate)
+            }
+        }
+        Err(issue) =>
+        {
+            response = blocked(response,issue);
+            None
+        }
+    };
+    Ok(Review {response,document})
 }
 
 fn output_base(document: &Value, instance: Uuid) -> Value
@@ -204,7 +261,7 @@ fn targets(document: &Value, references: &Value) -> Draft<Vec<Value>>
     }).collect()
 }
 
-fn prepare(document: &Value, instance: Uuid, data: &Value) -> Draft<Map<String, Value>>
+fn prepare(document: &Value, instance: Uuid, data: &Value) -> Draft<(Map<String, Value>, Value)>
 {
     let reference = &data["template"];
     fields(reference,&["template_id","version","content_hash"],"template")?;
@@ -215,7 +272,7 @@ fn prepare(document: &Value, instance: Uuid, data: &Value) -> Draft<Map<String, 
         return Err(Issue::at("E_CONFLICT","선택한 템플릿 내용이 변경되었습니다. 다시 조회하십시오.","template.content_hash"));
     }
     let target_snapshots = targets(document,&data["target_refs"])?;
-    let instances = rows(&document["extensions"][ORIGIN_KEY]["instances"]);
+    let instances = preserved_origins(document)?;
     if instances.len() >= MAX_INSTANCES || instances.iter().any(|row| row["id"] == json!(instance))
     {
         return Err(Issue::plain("E_CONFLICT","인스턴스가 이미 존재하거나 템플릿 8개 상한에 도달했습니다."));
@@ -293,7 +350,48 @@ fn prepare(document: &Value, instance: Uuid, data: &Value) -> Draft<Map<String, 
         "input_checks":{"scope":"input_only","input_status":if diagnostic_count == 0 {"valid"} else {"blocked"},
             "solver_ready":false,"diagnostics":diagnostics,"diagnostic_count":diagnostic_count},
         "size":{"document_bytes":size,"document_limit_bytes":MAX_DOCUMENT_BYTES}});
-    Ok(report.as_object().cloned().expect("템플릿 후보는 object입니다."))
+    let Value::Object(report) = report else
+    {
+        unreachable!("템플릿 후보는 object입니다.");
+    };
+    Ok((report,candidate))
+}
+
+/// @brief 이전 템플릿 출처를 해시와 순서로 검증한 후 동일한 사본을 유지한다.
+fn preserved_origins(document: &Value) -> Draft<&[Value]>
+{
+    let Some(origin) = document["extensions"].get(ORIGIN_KEY) else
+    {
+        return Ok(&[]);
+    };
+    fields(origin,&["schema","instances"],"extensions.rfad.template-origin")?;
+    if origin["schema"] != ORIGIN_SCHEMA
+    {
+        return Err(Issue::at("E_VERSION","지원하지 않는 템플릿 출처 profile입니다.","extensions.rfad.template-origin"));
+    }
+    let instances = origin["instances"].as_array().filter(|records| (1..=MAX_INSTANCES).contains(&records.len()))
+        .ok_or_else(|| Issue::at("E_RESOURCE","템플릿 출처 사본은 1~8개여야 합니다.","template_origin.instances"))?;
+    let mut previous = None;
+    for record in instances
+    {
+        let id = identity(&record["id"],"template_origin.instance.id")?;
+        if previous.is_some_and(|previous| previous >= id)
+        {
+            return Err(Issue::at("E_CONFLICT","템플릿 출처 인스턴스는 중복 없는 UUID 순서여야 합니다.","template_origin.instances"));
+        }
+        previous = Some(id);
+        let mut semantic = record.as_object().ok_or_else(|| Issue::at("E_SCHEMA","템플릿 출처의 형식이 다릅니다.","template_origin.instance"))?.clone();
+        let published = semantic.remove("record_hash");
+        if published != Some(json!(canonical_hash(&Value::Object(semantic))?))
+        {
+            return Err(Issue::at("E_HASH","과거 템플릿 출처의 내용과 해시가 다릅니다.","template_origin.record_hash"));
+        }
+        if record["source_document_hash"] != json!(canonical_hash(&record["source_document"])?)
+        {
+            return Err(Issue::at("E_HASH","과거 템플릿의 최초 원본과 해시가 다릅니다.","template_origin.source_document_hash"));
+        }
+    }
+    Ok(instances)
 }
 
 fn object_ids(objects: &Value) -> Value

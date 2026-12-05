@@ -556,6 +556,7 @@ impl Session
             "drawing_profile":{"profile":crate::project::DRAWING_PROFILE,"preview":true,"build_formats":crate::project::DRAWING_BUILD_FORMATS},
             "handoff_profile":handoff::capabilities(),
             "pcb_import_profile":crate::project::pcb_import_capabilities(),
+            "template_profile":crate::project::template::capabilities(),
             "solver_profile":solver_capabilities(self.openems.is_some()),
             "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
             "project_profile": {"canvas_operations": ["translate"],"commands":[ANNOTATION_COMMAND],"scope":"one open project"},
@@ -626,6 +627,11 @@ impl Session
                 }
                 PublicEdit::NetworkEdit {input:data.clone()}
             }
+            crate::project::template::APPLY =>
+            {
+                template_candidate_input(data,true)?;
+                PublicEdit::TemplateApply {input:data.clone()}
+            }
             "pcb.selection.apply" =>
             {
                 if !fields(data, &["expected_revision", "selection_id", "specification", "command_id", "preview_hash"])
@@ -690,6 +696,10 @@ impl Session
         {
             return self.project().committed_measurement_record(epoch, key);
         }
+        if method == crate::project::template::APPLY
+        {
+            return self.project().committed_template(epoch,key);
+        }
         let invalidation = receipt.invalidation_set.as_ref().map_or_else(
             || json!(["revision", "geometry", "physics", "network", "metrics", "assessment", "exports"]),
             |scopes| json!(scopes),
@@ -727,7 +737,7 @@ impl Session
 
     fn template_query(&self, method: &str, params: &Value) -> crate::Result<Value>
     {
-        use crate::project::template::{self, CANDIDATE_FIELDS};
+        use crate::project::template;
         if !fields(params,&["contract_version","context","input"])
         {
             return Err(Error::Schema("템플릿 조회의 요청 필드를 확인하십시오."));
@@ -751,21 +761,7 @@ impl Session
         {
             return Err(Error::Schema("템플릿 조회의 프로젝트 및 입력 필드를 확인하십시오."));
         }
-        let mut expected_fields = CANDIDATE_FIELDS.to_vec();
-        if data.get("seed").is_some()
-        {
-            expected_fields.push("seed");
-        }
-        if !fields(data,&expected_fields)
-        {
-            return Err(Error::Schema("템플릿 후보의 필수 입력을 지정하십시오."));
-        }
-        let expected = identity(&data["expected_revision"])?;
-        let instance = identity(&data["instance_id"])?;
-        if !matches!(data["mode"].as_str(),Some("explicit_geometry" | "initial_estimate"))
-        {
-            return Err(Error::Unsupported("지원하지 않는 템플릿 후보 방식입니다."));
-        }
+        let (expected,instance) = template_candidate_input(data,false)?;
         self.project().template_candidate(expected,instance,data)
     }
 
@@ -1908,9 +1904,9 @@ fn project_methods() -> Map<String, Value>
         (EVIDENCE_METHOD.to_owned(),json!({"status":"implemented","api_id":"API-027","extension_profile":EVIDENCE_PROFILE})),
         (PACKAGE_BUILD.to_owned(),json!({"status":"implemented","api_id":"API-026","extension_profile":HANDOFF_PROFILE})),
     ]);
-    for name in crate::project::template::METHODS
+    for name in crate::project::template::METHODS.iter().copied().chain([crate::project::template::APPLY])
     {
-        methods.insert((*name).to_owned(),json!({"status":"implemented","extension_profile":crate::project::template::PROFILE}));
+        methods.insert(name.to_owned(),json!({"status":"implemented","extension_profile":crate::project::template::PROFILE}));
     }
     methods["template.synthesize"]["api_id"] = json!("API-007");
     for (name, profile) in SUPPORTED
@@ -1951,8 +1947,10 @@ fn project_methods() -> Map<String, Value>
             methods.insert((*name).to_owned(), json!({"status":"implemented","extension_profile":profile}));
         }
     }
-    methods.insert("measurement.align".to_owned(),json!({"status":"implemented","api_id":"API-022",
-        "extension_profile":crate::project::MEASUREMENT_PROFILE}));
+    for name in MEASUREMENT_READS.iter().chain(MEASUREMENT_MUTATIONS).copied()
+    {
+        methods[name]["api_id"] = json!("API-022");
+    }
     methods
 }
 
@@ -2012,6 +2010,7 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
                 "drawing_profile":{"profile":crate::project::DRAWING_PROFILE,"preview":true,"build_formats":crate::project::DRAWING_BUILD_FORMATS},
                 "handoff_profile":handoff::capabilities(),
                 "pcb_import_profile":crate::project::pcb_import_capabilities(),
+                "template_profile":crate::project::template::capabilities(),
                 "solver_profile":solver_capabilities(has_openems),
                 "archive_receive_profile":{"profile":ARCHIVE_RECEIVE_PROFILE,"zip_bytes":ARCHIVE_RECEIVE_MAX,
                     "chunk_bytes":ARCHIVE_CHUNK_BYTES,"preview_required":true,"execution_on_restore":false},
@@ -2047,6 +2046,38 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
     }
 }
 
+fn template_candidate_input(data: &Value, apply: bool) -> crate::Result<(Uuid,Uuid)>
+{
+    let mut expected_fields = crate::project::template::CANDIDATE_FIELDS.to_vec();
+    if data.get("seed").is_some()
+    {
+        expected_fields.push("seed");
+    }
+    if apply
+    {
+        expected_fields.extend(["command_id","preview_hash"]);
+    }
+    if !fields(data,&expected_fields)
+    {
+        return Err(Error::Schema("템플릿 후보의 필수 입력을 지정하십시오."));
+    }
+    let expected = identity(&data["expected_revision"])?;
+    let instance = identity(&data["instance_id"])?;
+    if !matches!(data["mode"].as_str(),Some("explicit_geometry" | "initial_estimate"))
+    {
+        return Err(Error::Unsupported("지원하지 않는 템플릿 후보 방식입니다."));
+    }
+    if apply
+    {
+        identity(&data["command_id"])?;
+        if !data["preview_hash"].as_str().is_some_and(valid_digest)
+        {
+            return Err(Error::Schema("적용에는 검토한 preview_hash가 필요합니다."));
+        }
+    }
+    Ok((expected,instance))
+}
+
 fn tool(name: &str) -> Value
 {
     let mutation = is_mutation(name);
@@ -2068,7 +2099,8 @@ fn is_mutation(name: &str) -> bool
 
 fn is_project_mutation(name: &str) -> bool
 {
-    matches!(name,"job.cancel" | APPLY_COMMAND | PACKAGE_BUILD) || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name)
+    matches!(name,"job.cancel" | APPLY_COMMAND | PACKAGE_BUILD | crate::project::template::APPLY)
+        || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name)
         || MEASUREMENT_MUTATIONS.contains(&name) || pcb_import::MUTATIONS.contains(&name)
         || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
@@ -2402,7 +2434,7 @@ fn domain_fault(id: Value, error: Error) -> Value
     {
         Error::Version(_) => (1001, "E_VERSION"),
         Error::Resource(_) => (1002, "E_RESOURCE"),
-        Error::Schema(_) | Error::Json(_) => (1003, "E_SCHEMA"),
+        Error::Schema(_) | Error::TemplateBlocked(_) | Error::Json(_) => (1003, "E_SCHEMA"),
         Error::Conflict(_) | Error::IdempotencyConflict(_) => (1004, "E_CONFLICT"),
         Error::IdempotencyExpired(_) => (1005, "E_IDEMPOTENCY_EXPIRED"),
         Error::Io(_) => (1006, "E_DISK"),
@@ -2423,9 +2455,10 @@ fn domain_fault(id: Value, error: Error) -> Value
     let text = error.to_string();
     let message = text.split_once(' ').map_or(text.as_str(), |(_, detail)| detail);
     let mut frame = fault(id, code, message, Some(symbol));
+    let details = if let Error::TemplateBlocked(issues) = &error {json!({"issues":issues})} else {json!({})};
     frame["error"]["data"]["diagnostics"] = json!([{
         "code": symbol, "severity": "blocking", "message_ko": message, "entity_ids": [],
-        "field_paths": [], "details": {}, "suggested_actions": ["현재 상태와 오류 원인을 확인한 후 다시 요청하십시오."],
+        "field_paths": [], "details": details, "suggested_actions": ["현재 상태와 오류 원인을 확인한 후 다시 요청하십시오."],
         "recoverable": !matches!(code, 1001 | 1007),
     }]);
     frame

@@ -400,6 +400,10 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid) -> Result<E
         }
         Vec::new()
     }
+    else if forward["type"] == crate::project::template::ARCHIVE_COMMAND || inverse["type"] == crate::project::template::ARCHIVE_COMMAND
+    {
+        crate::project::template::archive_changed_ids(forward,inverse)?
+    }
     else if forward["type"] == "pcb_stackup.apply" || inverse["type"] == "pcb_stackup.apply"
     {
         if forward["type"] != inverse["type"]

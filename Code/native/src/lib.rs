@@ -38,6 +38,8 @@ pub enum Error
 {
     #[error("E_SCHEMA {0}")]
     Schema(&'static str),
+    #[error("E_SCHEMA 템플릿을 적용하기 전에 차단 입력을 해결하십시오.")]
+    TemplateBlocked(serde_json::Value),
     #[error("E_VERSION {0}")]
     Version(&'static str),
     #[error("E_CONFLICT {0}")]

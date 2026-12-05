@@ -116,6 +116,12 @@ pub(crate) enum NativeCommand
     Measurement { metadata: Value, dataset_id: Value },
     SweepSelection { copies: Value },
     DrawingAnnotations,
+    Template {
+        instance: Uuid,
+        preview_hash: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schema_migration: Option<Value>,
+    },
 }
 
 /// @brief 취소·다시 실행이 참조한 명령을 보존한다.
@@ -180,6 +186,7 @@ pub(crate) enum PublicEdit
     NetworkEdit { input: Value },
     Measurement { input: Value },
     DrawingAnnotations { recipe: Value },
+    TemplateApply { input: Value },
 }
 
 pub(crate) struct PublicRequest
@@ -632,7 +639,7 @@ impl Project
             Direction::Undo => (edit.after, edit.before),
             Direction::Redo => (edit.before, edit.after),
         };
-        let source = self.read_revision(overlaid)?;
+        let mut source = self.read_revision(overlaid)?;
         let mut current = self.read_revision(self.head())?;
         let (changed_ids, invalidation_set) = match edit.target
         {
@@ -650,7 +657,12 @@ impl Project
             }
             EditTarget::Archive { changed_ids, undo_invalidation, redo_invalidation } =>
             {
-                let prior = self.read_revision(archive_basis)?;
+                let mut prior = self.read_revision(archive_basis)?;
+                if let Some(schema) = template::history_schema(&source,&prior)
+                {
+                    source["schema_version"] = schema.clone();
+                    prior["schema_version"] = schema;
+                }
                 if editable_archive_hash(&current)? != editable_archive_hash(&prior)?
                 {
                     return Err(Error::Conflict("현재 편집값이 보존 명령의 기준 원본과 다릅니다."));
@@ -864,6 +876,10 @@ impl Project
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
             }, &input)?,
+            PublicEdit::TemplateApply {input} => self.commit_template(PendingEdit {
+                request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+            }, request.expected, &input)?,
             PublicEdit::DrawingAnnotations {recipe} => self.commit_drawing_annotations(PendingEdit {
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
