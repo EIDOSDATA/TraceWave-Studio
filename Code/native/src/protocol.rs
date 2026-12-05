@@ -37,6 +37,7 @@ const SUPPORTED: &[(&str, &str)] = &[
     ("canvas.apply", "rfad.canvas/0.1"),
     (EDITOR_APPLY, crate::project::EDITOR_PROFILE),
     (crate::project::DESIGN_RULES_APPLY, crate::project::DESIGN_RULES_PROFILE),
+    (crate::project::solver_conditions::SAVE, crate::project::solver_conditions::PROFILE),
     ("network.apply", crate::project::NETWORK_IMPORT_PROFILE),
     ("pcb.selection.apply", "rfad.pcb-selection/0.1"),
     ("physical.setup.apply", crate::physical_setup::PROFILE),
@@ -685,6 +686,14 @@ impl Session
                 }
                 PublicEdit::PhysicalSetup {input: data.clone(), cad: self.physical_step_admission(data)?}
             }
+            crate::project::solver_conditions::SAVE =>
+            {
+                if !fields(data, &["expected_revision", "command_id", "name", "settings"])
+                {
+                    return Err(Error::Schema("해석 조건에 기준 개정, 명령 ID, 이름과 설정이 필요합니다."));
+                }
+                PublicEdit::SolverConditions {input:data.clone()}
+            }
             crate::project::DESIGN_RULES_APPLY =>
             {
                 if !fields(data, &["expected_revision", "command_id", "selection", "operation", "values", "reason"])
@@ -785,6 +794,11 @@ impl Session
             {
                 response["schema_migration"] = migration;
             }
+        }
+        if method == crate::project::solver_conditions::SAVE
+            && let Some(migration) = self.project().committed_design_migration(epoch,key)?
+        {
+            response["schema_migration"] = migration;
         }
         if method == "pcb.selection.apply"
         {

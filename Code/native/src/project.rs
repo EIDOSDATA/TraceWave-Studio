@@ -52,6 +52,7 @@ pub(crate) use pcb_import::{PCB_IMPORT_CHUNK_BYTES, PCB_IMPORT_PROFILE, PCB_IMPO
 mod solver_jobs;
 mod solver_view;
 mod solver_condition_comparison;
+mod solver_condition_settings;
 pub(crate) mod solver_conditions;
 mod result_pages;
 mod result_conditions;
@@ -230,6 +231,7 @@ pub(crate) enum PublicEdit
     Metadata { kind: MetadataKind, payload: Value },
     Editor { selection: Value, values: Value },
     DesignRulesEditor { input: Value },
+    SolverConditions { input: Value },
     Parameter { kind: ParameterKind, payload: Value },
     Design { kind: DesignKind, payload: Value },
     TemplateApply { input: Value },
@@ -987,6 +989,19 @@ impl Project
                     changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
                 };
                 self.commit_design(pending, request.expected, command.kind, &command.payload, Some(command.editor))?
+            }
+            PublicEdit::SolverConditions {input} =>
+            {
+                if self.head() != request.expected
+                {
+                    return Err(Error::Conflict("해석 조건 조회 또는 저장의 기준 개정이 바뀌었습니다."));
+                }
+                let document = self.read_revision(request.expected)?;
+                let payload = solver_conditions::prepare(&document,&input,request.command)?;
+                self.commit_design(PendingEdit {
+                    request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                    changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+                },request.expected,DesignKind::SolverCondition {insert:true},&payload,None)?
             }
             PublicEdit::DrawingAnnotations {recipe} => self.commit_drawing_annotations(PendingEdit {
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),

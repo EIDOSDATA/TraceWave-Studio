@@ -4,6 +4,7 @@ mod circuit_preview;
 mod numerical_preview;
 mod native_execution;
 mod numerical_settings;
+pub(super) use numerical_settings::validate_condition;
 mod grid_preview;
 mod grid_execution;
 pub(super) mod expression;

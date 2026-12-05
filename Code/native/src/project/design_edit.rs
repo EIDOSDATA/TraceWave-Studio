@@ -11,7 +11,7 @@ pub(super) mod target;
 pub(super) use stack::validate_intervals;
 
 use super::{Edit, EditTarget, NativeCommand, PendingEdit, Project, editable_archive_hash, external_key};
-use super::footprint_metadata;
+use super::{footprint_metadata, solver_conditions};
 use super::parameter_edit::{checked_quantity, occupied};
 use crate::{Error, MoveReceipt, Result};
 use geo::{Area, Coord, LineString, Polygon, Validation};
@@ -29,6 +29,7 @@ pub(crate) enum DesignKind
     Remove(Entity),
     Rule { kind: rules::RuleKind, set: bool },
     TargetConstraints,
+    SolverCondition { insert: bool },
 }
 
 impl DesignKind
@@ -61,6 +62,16 @@ impl DesignKind
         }
     }
 
+    fn archived(name: &str) -> Option<Self>
+    {
+        match name
+        {
+            solver_conditions::INSERT => Some(Self::SolverCondition {insert:true}),
+            solver_conditions::REMOVE => Some(Self::SolverCondition {insert:false}),
+            _ => Self::parse(name),
+        }
+    }
+
     fn copper_trigger(self, ids: &[Uuid]) -> Option<copper::Trigger<'_>>
     {
         match self
@@ -81,6 +92,8 @@ impl DesignKind
             Self::Remove(kind) => format!("{}.remove", kind.name()),
             Self::Rule {kind, set} => format!("{}.{}", kind.name(), if set { "set" } else { "remove" }),
             Self::TargetConstraints => target::COMMAND.to_owned(),
+            Self::SolverCondition {insert:true} => solver_conditions::INSERT.to_owned(),
+            Self::SolverCondition {insert:false} => solver_conditions::REMOVE.to_owned(),
         }
     }
 }
@@ -172,6 +185,7 @@ impl Project
         {
             DesignKind::Rule {..} => rules::INVALIDATION,
             DesignKind::TargetConstraints => target::INVALIDATION,
+            DesignKind::SolverCondition { .. } => solver_conditions::INVALIDATION,
             _ => INVALIDATION,
         };
         let invalidation = scopes.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
@@ -215,6 +229,7 @@ fn design_edit(before: &Value, kind: DesignKind, payload: &Value, target_revisio
         DesignKind::Remove(entity) => edit_entity(&mut document, payload, entity, false)?,
         DesignKind::Rule {kind, set} => rules::edit(&mut document, kind, payload, set)?,
         DesignKind::TargetConstraints => target::edit(&mut document, payload, target_revision)?,
+        DesignKind::SolverCondition {insert} => solver_conditions::edit(&mut document,payload,insert)?,
     };
     Ok(DesignEdit { document, changed_ids, inverse })
 }
@@ -224,7 +239,7 @@ pub(crate) fn apply_design_archive(before: &Value, operation: &Value, expected: 
 {
     let (edit, refill) = copper::split(operation);
     let (inner, replay) = footprint_metadata::split(edit);
-    let kind = inner["type"].as_str().and_then(DesignKind::parse).ok_or(Error::Unsupported("지원하지 않는 설계 명령입니다."))?;
+    let kind = inner["type"].as_str().and_then(DesignKind::archived).ok_or(Error::Unsupported("지원하지 않는 설계 명령입니다."))?;
     let revision = if matches!(kind, DesignKind::TargetConstraints)
     {
         Some(target::archived_revision(expected, &inner["payload"])?)
@@ -266,6 +281,8 @@ pub(crate) fn archived_geometry_ids(operation: &Value, before: impl FnOnce() -> 
         Some("layer.set") => &inner["payload"]["layer"]["id"],
         Some("geometry.remove" | "layer.remove") => &inner["payload"]["id"],
         Some(target::COMMAND) => &inner["payload"]["target_id"],
+        Some(solver_conditions::INSERT) => &inner["payload"]["record"]["id"],
+        Some(solver_conditions::REMOVE) => &inner["payload"]["id"],
         _ => return Ok(None),
     };
     let mut changed = vec![uuid(field, "command.payload.id")?];

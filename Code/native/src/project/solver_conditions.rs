@@ -2,12 +2,18 @@
 
 use super::{Operation, Project, canvas_scene::labels, design_validation::scalar,
     result_conditions::display_significant_number, solver_condition_comparison};
-use crate::{Error, Result, canonical_hash, physical_setup, solver::NATIVE_PCB_PROFILE};
+use crate::{Error, Result, archive::valid_digest, canonical_bytes, canonical_hash, physical_setup, solver::NATIVE_PCB_PROFILE};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use unicode_casefold::UnicodeCaseFold;
 use uuid::Uuid;
 
 pub(crate) const PROFILE: &str = "rfad.solver-conditions/0.1";
 pub(crate) const READ: &str = "solver.conditions";
+pub(crate) const SAVE: &str = "solver.conditions.save";
+pub(crate) const INSERT: &str = "solver.conditions.insert";
+pub(crate) const REMOVE: &str = "solver.conditions.remove";
+pub(super) const INVALIDATION: &[&str] = &["revision","solver_conditions"];
 const KEY: &str = "rfad.solver-conditions";
 
 pub(super) fn rows(value: &Value) -> &[Value]
@@ -117,6 +123,97 @@ impl Project
         Ok(json!({"revision_id":document["revision_id"],"design":design_context(document)?,
             "saved":records(document),"results":results,"local_mesh_targets":targets,"junction_materials":materials}))
     }
+}
+
+
+/// @brief 현재 개정의 원래 급전과 설치 조건을 포함한 저장 명령 입력을 만든다.
+pub(super) fn prepare(document: &Value, input: &Value, command: Uuid) -> Result<Value>
+{
+    name(&input["name"])?;
+    super::design_sweep::validate_condition(&input["settings"])?;
+    Ok(json!({"record":{"id":command,"name":input["name"],"revision_id":document["revision_id"],
+        "settings":input["settings"],"design":design_context(document)?}}))
+}
+
+fn name(value: &Value) -> Result<&str>
+{
+    value.as_str().filter(|name| super::solver_condition_settings::valid_name(name,96))
+        .ok_or(Error::Schema("조건 이름은 양끝 공백이나 줄바꿈 없이 입력하세요.").at_field("condition.name"))
+}
+
+/// @brief 이름과 ID가 겹치지 않는 명시 조건 목록을 적재 상한 안에서 개정에 기록한다.
+pub(super) fn edit(document: &mut Value, payload: &Value, insert: bool) -> Result<(Vec<Uuid>,Value)>
+{
+    let mut records = records(document).to_vec();
+    let field = if insert { "record" } else { "id" };
+    if !payload.as_object().is_some_and(|payload| payload.len() == 1 && payload.contains_key(field))
+    {
+        return Err(Error::Schema("해석 조건 원명령의 필드가 올바르지 않습니다."));
+    }
+    let (identity,inverse) = if insert
+    {
+        let record = &payload["record"];
+        let id = physical_setup::identity(&record["id"])?;
+        records.push(record.clone());
+        (id,json!({"type":REMOVE,"payload":{"id":id}}))
+    }
+    else
+    {
+        let id = physical_setup::identity(&payload["id"])?;
+        let index = records.iter().position(|row| row["id"] == json!(id))
+            .ok_or(Error::Conflict("삭제할 해석 조건을 찾지 못했습니다.").at_field("condition.id"))?;
+        let previous = records.remove(index);
+        (id,json!({"type":INSERT,"payload":{"record":previous}}))
+    };
+    let extensions = document["extensions"].as_object_mut().ok_or(Error::Schema("프로젝트 확장 원본이 필요합니다."))?;
+    if records.is_empty()
+    {
+        extensions.remove(KEY);
+    }
+    else
+    {
+        let library = json!({"profile":PROFILE,"records":records});
+        validate_library(&library)?;
+        extensions.insert(KEY.to_owned(),library);
+    }
+    Ok((vec![identity],inverse))
+}
+
+fn validate_library(library: &Value) -> Result<()>
+{
+    let records = rows(&library["records"]);
+    if records.len() > 32 || canonical_bytes(library)?.len() > 32 * 1024
+    {
+        return Err(Error::Resource("프로젝트마다 최대 32개와 총 32 KiB까지 해석 조건을 저장할 수 있습니다.").at_field(KEY));
+    }
+    let mut ids = BTreeSet::new();
+    let mut names = BTreeSet::new();
+    for row in records
+    {
+        if !row.as_object().is_some_and(|record| record.len() == 5
+            && ["id","name","revision_id","settings","design"].iter().all(|key| record.contains_key(*key)))
+        {
+            return Err(Error::Schema("봉인한 해석 조건의 필드가 올바르지 않습니다.").at_field(KEY));
+        }
+        let id = physical_setup::identity(&row["id"])?;
+        let name = name(&row["name"])?;
+        if !ids.insert(id) || !names.insert(name.case_fold().collect::<String>())
+        {
+            return Err(Error::Conflict("같은 이름의 해석 조건이 있습니다. 다른 이름을 입력하세요.").at_field("condition.name"));
+        }
+        physical_setup::identity(&row["revision_id"])?;
+        super::design_sweep::validate_condition(&row["settings"])?;
+        let design = &row["design"];
+        if !design.as_object().is_some_and(|design| design.len() == 4)
+            || ["ports","installation"].into_iter().any(|kind| {
+                !design[format!("{kind}_label")].as_str().is_some_and(|name| !name.trim().is_empty() && name.chars().count() <= 256)
+                || !design[format!("{kind}_sha256")].as_str().is_some_and(valid_digest)
+            })
+        {
+            return Err(Error::Schema("봉인한 해석 구성의 표시 이름 또는 SHA-256이 올바르지 않습니다.").at_field(KEY));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn records(document: &Value) -> &[Value]

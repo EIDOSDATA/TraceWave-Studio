@@ -106,6 +106,27 @@ pub(super) fn assign(settings: &mut Value, field: &NumericalField, quantity: &Va
 /// @brief 후보가 유지한 원문 주파수, 격자, 방사 및 기록 설정을 유한한 계약으로 검사한다.
 pub(super) fn validate(settings: &Value) -> std::result::Result<(), SettingsError>
 {
+    validate_base(settings, false)
+}
+
+pub(in crate::project) fn validate_condition(settings: &Value) -> Result<()>
+{
+    use crate::project::solver_condition_settings;
+    if !fields(settings,REQUIRED,OPTIONAL)
+    {
+        return Err(Error::Schema("PCB 해석 설정의 필수 필드가 다릅니다.").at_field("settings"));
+    }
+    solver_condition_settings::validate_definitions(settings)?;
+    validate_base(settings,true).map_err(|(error,field)| error.at_field(field))?;
+    if let Some(mesh) = settings.get("local_mesh")
+    {
+        solver_condition_settings::validate_local_mesh(mesh)?;
+    }
+    solver_condition_settings::validate_compute(settings)
+}
+
+fn validate_base(settings: &Value, saving: bool) -> std::result::Result<(), SettingsError>
+{
     if settings.is_null()
     {
         return Err((Error::Unsupported("EM 실행을 위한 명시 설정이 미정입니다."),"settings"));
@@ -181,6 +202,10 @@ pub(super) fn validate(settings: &Value) -> std::result::Result<(), SettingsErro
     }
     radiation(settings,[start,stop])?;
     field_probe(settings,[start,stop])?;
+    if saving
+    {
+        return Ok(());
+    }
     for (id,path) in [("local_mesh","settings.local_mesh"),("via_junctions","settings.via_junctions"),
         ("material_bands","settings.material_bands"),("symmetry_plane","settings.symmetry_plane"),
         ("compute_profile","settings.compute_profile")]
