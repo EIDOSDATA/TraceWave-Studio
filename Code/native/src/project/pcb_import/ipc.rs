@@ -4,6 +4,9 @@ use super::manufacturing::{Trace,trace};
 use super::*;
 use roxmltree::{Document,Node,ParsingOptions};
 
+mod contacts;
+mod placements;
+
 pub(super) const IPC_FORMAT: &str = "ipc2581_revc";
 
 const NAMESPACE: &str = "http://webstds.ipc.org/2581";
@@ -18,7 +21,8 @@ type Point = [f64;2];
 pub(super) fn identity() -> Result<Value>
 {
     let source = json!({"reader":sha256(include_bytes!("ipc.rs")),
-        "trace":sha256(include_bytes!("manufacturing.rs")),"xml_engine":"roxmltree-0.21.2"});
+        "trace":sha256(include_bytes!("manufacturing.rs")),"contacts":sha256(include_bytes!("ipc/contacts.rs")),
+        "placements":sha256(include_bytes!("ipc/placements.rs")),"xml_engine":"roxmltree-0.21.2"});
     Ok(json!({"profile_id":"rfad.native-ipc2581c-parser/0.1","engine":"rust","entry_sha256":source["reader"],
         "source_sha256":canonical_hash(&source)?}))
 }
@@ -82,7 +86,17 @@ fn read(raw: &[u8]) -> Result<Value>
     }
     let editable = if let [step] = steps.as_slice() { editable_profile(*step,scale)? } else { None };
     let traces = if editable.is_some() { editable_traces(steps[0],&layers,scale)? } else { Vec::new() };
-    let (code,message) = if !traces.is_empty()
+    let (parts,placements) = if editable.is_some()
+    {
+        let collected = contacts::read(root,steps[0],&layers,&stackups,scale);
+        let placements = placements::read(root,steps[0],&layers,scale,&collected);
+        (collected,placements)
+    }
+    else
+    {
+        (contacts::Contacts::default(),Vec::new())
+    };
+    let (code,mut message) = if !traces.is_empty()
     {
         ("ipc2581_partial_copper",format!("외곽과 절삭을 대조합니다. 층과 넷을 지정하면 둥근 직선 및 원호 동박 {}개를 반영합니다. 나머지 제조 정보는 원문에 보존합니다.",traces.len()))
     }
@@ -94,6 +108,11 @@ fn read(raw: &[u8]) -> Result<Value>
     {
         ("ipc2581_review_only",REVIEW_ONLY.to_owned())
     };
+    if !parts.pads.is_empty() || !parts.holes.is_empty() || !parts.stack.is_empty() || !placements.is_empty()
+    {
+        message.push_str(&format!(" 선택 가능한 원형 및 사각 패드 {}개, 원형 홀 {}개, 적층 {}개, 실장 위치 {}개.",
+            parts.pads.len(),parts.holes.len(),parts.stack.len(),placements.len()));
+    }
     let sections: BTreeSet<_> = root.children().filter(|item| item.is_element() && item.tag_name().namespace() == Some(NAMESPACE))
         .map(|item| item.tag_name().name()).collect();
     let layer_rows: Vec<_> = layers.iter().map(|node| fields(*node,&["name","layerFunction","side","polarity"])).collect();
@@ -110,7 +129,8 @@ fn read(raw: &[u8]) -> Result<Value>
     Ok(json!({"schema":"rfad.ipc2581-read/0.1","version":"C","units":units,"source_sha256":sha256(raw),
         "writer":writer,"sections":sections,"samples_per_step_limit":SAMPLE_LIMIT,"layers":layer_rows,"stackups":stack_rows,
         "steps":step_rows,"editable_profile":editable,"editable_traces":traces,"editable_regions":[],"region_exclusions":[],
-        "region_exclusion_count":0,"editable_components":[],"editable_pads":[],"editable_holes":[],"editable_stack":[],
+        "region_exclusion_count":0,"editable_components":placements,"editable_pads":parts.pads,
+        "editable_holes":parts.holes,"editable_stack":parts.stack,
         "losses":[{"code":code,"message":message,"raw_preserved":true}]}))
 }
 
@@ -218,9 +238,7 @@ fn editable_traces(step: Node<'_,'_>, layers: &[Node<'_,'_>], scale: f64) -> Res
             && node.attribute("layerFunction") == Some("CONDUCTOR") && node.attribute("polarity") == Some("POSITIVE")
     }).filter_map(|node| node.attribute("name")).collect();
     let features: Vec<_> = children(step,"LayerFeature").collect();
-    let excluded: BTreeSet<_> = features.iter().filter(|item| {
-        item.descendants().any(|node| node.attribute("polarity").is_some_and(|polarity| polarity != "POSITIVE"))
-    }).filter_map(|node| node.attribute("layerRef")).collect();
+    let excluded = negative_features(&features);
     let mut output = Vec::new();
     for (layer_index,feature) in features.into_iter().enumerate()
     {
@@ -318,6 +336,14 @@ fn read_trace(node: Node<'_,'_>, layer: &str, net: &str, source: String, scale: 
 fn tag(node: Node<'_,'_>, name: &str) -> bool
 {
     node.has_tag_name((NAMESPACE,name))
+}
+
+/// @brief 같은 제조층에 음극성 객체가 섞인 범위를 변환 후보 전체에서 제외한다.
+fn negative_features<'a,'i>(features: &[Node<'a,'i>]) -> BTreeSet<&'a str>
+{
+    features.iter().filter(|item| {
+        item.descendants().any(|node| node.attribute("polarity").is_some_and(|polarity| polarity != "POSITIVE"))
+    }).filter_map(|node| node.attribute("layerRef")).collect()
 }
 
 fn element_children<'a,'i>(node: Node<'a,'i>) -> impl Iterator<Item=Node<'a,'i>>

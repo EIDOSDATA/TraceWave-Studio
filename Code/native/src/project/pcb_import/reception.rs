@@ -257,6 +257,9 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
     let mut layers = Choices::default();
     let mut nets = Choices::default();
     let mut ipc_profile = false;
+    let mut contact_count = 0;
+    let mut stack_count = 0;
+    let mut component_count = 0;
     for record in records
     {
         let data = &record["data"];
@@ -275,11 +278,35 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
             ipc_profile = data["editable_profile"].is_object();
             for row in rows(&data["editable_traces"])
             {
-                let name = row["layer"].as_str().ok_or(Error::Integrity("IPC 원문의 도체층 이름이 필요합니다."))?;
-                let net = row["net"].as_str().ok_or(Error::Integrity("IPC 원문의 넷 값이 필요합니다."))?;
-                layers.add(name,json!({"source":name,"label":name,"role":"conductor","side":null}))?;
-                add_net(&mut nets,net,(!net.is_empty()).then_some(net))?;
+                manufacturing_layer(&mut layers,&row["layer"])?;
+                manufacturing_net(&mut nets,&row["net"])?;
             }
+            let earlier_layers = layers.rows.len();
+            let earlier_nets = nets.rows.len();
+            for pad in rows(&data["editable_pads"])
+            {
+                manufacturing_layer(&mut layers,&pad["layer"])?;
+                manufacturing_net(&mut nets,&pad["net"])?;
+                contact_count += 1;
+            }
+            for hole in rows(&data["editable_holes"])
+            {
+                for name in rows(&hole["span"])
+                {
+                    manufacturing_layer(&mut layers,name)?;
+                }
+                if hole["plating"] == "plated"
+                {
+                    manufacturing_net(&mut nets,&hole["net"])?;
+                }
+                contact_count += 1;
+            }
+            for row in layers.rows[earlier_layers..].iter_mut().chain(&mut nets.rows[earlier_nets..])
+            {
+                row["contacts_only"] = json!(true);
+            }
+            stack_count += rows(&data["editable_stack"]).count();
+            component_count += rows(&data["editable_components"]).count();
             continue;
         }
         if data["schema"] != "rfad.kicad-read/0.1"
@@ -339,7 +366,19 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
         Ok(json!({"id":canonical_hash(row)?,"message":message,"original":row}))
     }).collect::<Result<Vec<_>>>()?;
     Ok(json!({"layers":layers.rows,"nets":nets.rows,"losses":losses,"manufacturing_profile_available":ipc_profile,
-        "ipc_profile_available":ipc_profile,"region_count":0,"contact_count":0,"stack_count":0,"component_count":0}))
+        "ipc_profile_available":ipc_profile,"region_count":0,"contact_count":contact_count,"stack_count":stack_count,"component_count":component_count}))
+}
+
+fn manufacturing_layer(layers: &mut Choices, value: &Value) -> Result<()>
+{
+    let name = value.as_str().ok_or(Error::Integrity("제조 원문의 도체층 이름이 필요합니다."))?;
+    layers.add(name,json!({"source":name,"label":name,"role":"conductor","side":null}))
+}
+
+fn manufacturing_net(nets: &mut Choices, value: &Value) -> Result<()>
+{
+    let name = value.as_str().ok_or(Error::Integrity("제조 원문의 넷 값이 필요합니다."))?;
+    add_net(nets,name,(!name.is_empty()).then_some(name))
 }
 
 /// @brief Gerber 속성에 실제 기록된 제조 역할과 객체별 연결 후보만 제공한다.

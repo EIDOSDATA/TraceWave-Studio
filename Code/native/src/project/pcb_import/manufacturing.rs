@@ -49,7 +49,25 @@ pub(super) fn trace(input: Trace<'_>) -> Option<Value>
     Some(entry)
 }
 
-fn distance(a: Point, b: Point) -> f64
+pub(super) fn distance(a: Point, b: Point) -> f64
 {
     (a[0]-b[0]).hypot(a[1]-b[1])
+}
+
+/// @brief 좌표와 치수는 원문에 명시한 유한한 값이 있는 경우에만 옮긴다.
+pub(super) fn number(raw: Option<&str>, scale: f64) -> Option<f64>
+{
+    let value = raw?.trim().parse::<f64>().ok()?*scale;
+    (value.is_finite() && value.abs() <= 1e6).then_some(value)
+}
+
+pub(super) fn point(x: Option<&str>, y: Option<&str>, scale: f64) -> Option<Point>
+{
+    Some([number(x,scale)?,number(y,scale)?])
+}
+
+/// @brief 배치각은 반 회전에서 원문의 최근접 짝수 회전 기준을 유지한다.
+pub(super) fn angle_remainder(angle: f64) -> f64
+{
+    angle-(angle/360.0).round_ties_even()*360.0
 }
