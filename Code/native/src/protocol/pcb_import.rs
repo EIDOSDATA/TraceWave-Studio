@@ -6,10 +6,11 @@ use crate::project::{PCB_IMPORT_WORKSPACE_LIMIT, PcbTransfer};
 const BEGIN: &str = "pcb.import.begin";
 const CHUNK: &str = "pcb.import.chunk";
 const ABANDON: &str = "pcb.import.abandon";
+pub(super) const PARSE: &str = "pcb.import.parse";
 const CONTEXT: &str = "pcb.import.context";
 const GET: &str = "pcb.import.get";
 const RECEIPT: &str = "pcb.import.receipt";
-pub(super) const MUTATIONS: &[&str] = &[BEGIN,CHUNK,ABANDON];
+pub(super) const MUTATIONS: &[&str] = &[BEGIN,CHUNK,ABANDON,PARSE];
 pub(super) const READS: &[&str] = &[CONTEXT,GET,RECEIPT];
 
 impl Session
@@ -30,6 +31,12 @@ impl Session
         if MUTATIONS.contains(&method)
         {
             let (key,epoch) = mutation_identity(params)?;
+            let digest = canonical_hash(&json!({"method":method,"context":context,"input":input}))?;
+            if method == PARSE && fields(input,&["upload_id"])
+            {
+                let upload = identity(&input["upload_id"])?;
+                return self.project_mut().admit_pcb_import_parse(epoch,key,digest,upload,now);
+            }
             let transfer = match method
             {
                 BEGIN if fields(input,&["format","files"]) =>
@@ -51,7 +58,6 @@ impl Session
                 ABANDON if fields(input,&["upload_id"]) => PcbTransfer::Abandon(identity(&input["upload_id"])?),
                 _ => return Err(Error::Schema("PCB 전송의 입력 필드가 다릅니다.")),
             };
-            let digest = canonical_hash(&json!({"method":method,"context":context,"input":input}))?;
             return self.project_mut().pcb_import_transfer(epoch,key,digest,transfer,now);
         }
         if !fields(params,&["contract_version","context","input"])
@@ -82,6 +88,47 @@ impl Session
                 self.project().pcb_import_receipt(key,now)
             }
             _ => Err(Error::Schema("PCB 원문 조회의 입력 필드가 다릅니다.")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    /// @brief 다른 프로젝트의 대기 중인 출력과 PCB 원문 읽기가 같은 작업 슬롯을 점유한다.
+    #[test]
+    fn workspace_import_and_export_share_the_durable_slot()
+    {
+        for (operation,method) in [
+            (Operation::DrawingBuild {input:Value::Null},PARSE),
+            (Operation::PcbImportParse {upload_id:Uuid::new_v4(),runtime:Value::Null},"export.build"),
+        ]
+        {
+            let workspace = tempfile::tempdir().unwrap();
+            let root = workspace.path().join("projects");
+            std::fs::create_dir(&root).unwrap();
+            let mut document: Value = serde_json::from_slice(include_bytes!("../../tests/fixtures/initial.json")).unwrap();
+            let source = root.join("슬롯을 사용하는 원본");
+            {
+                let mut owner = Project::create(&source,&document).unwrap();
+                let epoch = owner.issue_epoch(100).unwrap();
+                owner.admit_job(JobRequest {epoch:epoch.id,key:"보존한 준비 작업".to_owned(),
+                    digest:"기존 접수".to_owned(),expected:None,operation},101).unwrap();
+            }
+            let other = Uuid::new_v4();
+            document["project_id"] = json!(other);
+            Project::create(&root.join("다른 프로젝트"),&document).unwrap();
+            let mut session = Session::new_workspace(workspace.path(),Transport::JsonRpc).unwrap();
+            let capability = session.rpc(json!(1),"capabilities.get",&json!({
+                "contract_version":VERSION,"context":{},"input":{},
+            }),102);
+            let result = session.rpc(json!(2),method,&json!({
+                "contract_version":VERSION,"context":{"project_id":other},"input":{"upload_id":Uuid::new_v4()},
+                "request_key":"새 접수","request_key_epoch":capability["result"]["idempotency_policy"]["request_key_epoch"],
+            }),103);
+            assert_eq!(result["error"]["data"]["domain_code"],"E_RESOURCE");
         }
     }
 }

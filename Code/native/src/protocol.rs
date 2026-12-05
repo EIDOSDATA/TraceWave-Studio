@@ -1808,6 +1808,13 @@ fn select_workspace_project(workspace: &Workspace, active: &mut Option<Project>,
         {
             return Err(Error::IdempotencyExpired("작업 영역에서 발급한 epoch가 필요합니다."));
         }
+        if !location.requests.contains(&key) && projects.iter().any(|(_,_,other)| {
+            other.project_id != location.project_id && (method == pcb_import::PARSE && other.exchange_pending
+                || matches!(method,"export.build" | "export.verify") && other.pcb_reading)
+        })
+        {
+            return Err(Error::Resource("작업 영역의 다른 프로젝트가 PCB/CAM 출력 또는 읽기 슬롯을 사용 중입니다."));
+        }
     }
     if !active.as_ref().is_some_and(|project| &project.root == path)
     {
@@ -2017,7 +2024,7 @@ fn solver_capabilities(runtime_configured: bool) -> Value
 
 fn project_has_worker(project: &Project) -> bool
 {
-    project.has_cad_work() || project_has_openems(project)
+    project.has_cad_work() || project.has_pcb_import_work() || project_has_openems(project)
 }
 
 fn project_has_openems(project: &Project) -> bool

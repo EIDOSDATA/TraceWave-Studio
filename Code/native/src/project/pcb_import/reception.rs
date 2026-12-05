@@ -1,0 +1,304 @@
+//! @brief 완료한 PCB 청크를 봉인하고 원문 해석을 공개 작업 수명과 연결한다.
+
+use super::*;
+use crate::project::drawing::pcb_board::import::{read_package,reader_identity};
+
+impl Project
+{
+    /// @brief 다른 프로젝트를 여는 동안에도 접수한 읽기 작업을 유지한다.
+    pub(crate) fn has_pcb_import_work(&self) -> bool
+    {
+        self.state.jobs.values().any(|job| {
+            matches!(job.operation,Operation::PcbImportParse {..}) && matches!(job.state(),"queued" | "running" | "cancel_requested")
+        })
+    }
+
+    /// @brief 전체 원문 해시를 검증한 뒤 보존 원문과 원래 접수 영수증을 같은 상태에 연결한다.
+    pub(crate) fn admit_pcb_import_parse(&mut self, epoch: Uuid, key: &str, digest: String, id: Uuid, now: i64) -> Result<Value>
+    {
+        if let Some(response) = self.replay_job(epoch,key,&digest,now)?
+        {
+            return Ok(response);
+        }
+        self.check_epoch(epoch,now)?;
+        let upload = self.state.pcb_imports.get(&id).ok_or_else(unknown_upload)?;
+        if upload.status != TransferState::Uploading || upload.parse_job_id.is_some()
+        {
+            return Err(Error::Conflict("이미 봉인되었거나 폐기된 PCB 전송입니다."));
+        }
+        if upload.files.iter().any(|file| file.received != file.bytes)
+        {
+            return Err(Error::Conflict("모든 원문 바이트를 전송한 뒤 읽기를 시작하십시오."));
+        }
+        if !PARSE_FORMATS.contains(&upload.format.as_str())
+        {
+            return Err(Error::Unsupported("이 선언 형식의 네이티브 원문 읽기가 준비되지 않았습니다."));
+        }
+        if self.state.jobs.len() >= MAX_JOBS || self.receipt_count() >= MAX_RECEIPTS
+            || self.state.jobs.values().filter(|job| job.state() == "queued").count() >= MAX_QUEUE
+            || self.state.jobs.values().any(|job| {
+                job.operation.uses_exchange_slot() && matches!(job.state(),"queued" | "running" | "cancel_requested")
+            })
+        {
+            return Err(Error::Resource("PCB 원문 읽기와 같은 출력 작업 슬롯 또는 보존 상한을 확인하십시오."));
+        }
+        let prefix = format!("{}/pcb-imports/{id}",self.api_path()?);
+        let sources = self.complete_upload(id,&prefix,&upload.files)?;
+        let lookup = external_key(epoch,key)?;
+        let job = Job::accept(digest,Some(self.head()),Operation::PcbImportParse {upload_id:id,runtime:reader_identity()?},now);
+        let response = job.ack();
+        let mut state = self.state.clone();
+        let pending = state.pcb_imports.get_mut(&id).ok_or_else(unknown_upload)?;
+        pending.status = TransferState::Sealed;
+        pending.parse_job_id = Some(job.id);
+        pending.source_files = sources.iter().map(|(source,_)| source.clone()).collect();
+        state.jobs.insert(lookup,job);
+        check_size(&serde_json::to_vec(&state)?)?;
+        for (file,raw) in sources
+        {
+            self.seal_project_source(&file.artifact.uri,&raw)?;
+        }
+        self.publish_state(state)?;
+        Ok(response)
+    }
+
+    /// @brief 선언한 파일·오프셋의 순서와 각 불변 청크를 대조하고 전체 해시를 확인한다.
+    fn complete_upload(&self, id: Uuid, prefix: &str, files: &[UploadFile]) -> Result<Vec<(SourceFile,Vec<u8>)>>
+    {
+        let mut sources = Vec::with_capacity(files.len());
+        let mut total = 0u64;
+        for (index,file) in files.iter().enumerate()
+        {
+            total = total.checked_add(file.bytes).filter(|total| *total <= MAX_BYTES)
+                .ok_or(Error::Resource("원문 봉인 합계가 16 MiB를 초과했습니다."))?;
+            let name = json!(file.path);
+            let name = source_filename(&name)?;
+            let mut raw = Vec::with_capacity(file.bytes as usize);
+            for chunk in &file.chunks
+            {
+                let suffix = format!("/pcb-imports/{id}/chunks/{index}/{}-{}.bin",raw.len(),chunk.sha256);
+                if !chunk.uri.ends_with(&suffix) || !crate::archive::valid_digest(&chunk.sha256)
+                    || (raw.len() as u64).checked_add(chunk.bytes).is_none_or(|count| count > file.bytes)
+                {
+                    return Err(Error::Integrity("청크의 원래 위치, 길이 또는 해시가 다릅니다."));
+                }
+                raw.extend(self.read_import_artifact(chunk,PCB_IMPORT_CHUNK_BYTES as u64)?);
+            }
+            let hash = sha256(&raw);
+            if raw.len() as u64 != file.bytes || hash != file.sha256
+            {
+                return Err(Error::Integrity("전송 전체 길이 또는 선언 SHA-256이 다릅니다."));
+            }
+            sources.push((SourceFile {path:name.to_owned(),artifact:Artifact {
+                uri:format!("{prefix}/raw/{name}"),bytes:file.bytes,sha256:hash,
+            }},raw));
+        }
+        if sources.is_empty()
+        {
+            return Err(Error::Integrity("봉인할 PCB 전송의 원문 파일이 없습니다."));
+        }
+        Ok(sources)
+    }
+
+    /// @brief 편집 작업과 분리된 읽기 작업에서 고정 원문 보고서를 검증해 게시한다.
+    pub(in crate::project) fn execute_pcb_import_parse(&self, job: &Job, id: Uuid, runtime: &Value) -> Result<Value>
+    {
+        let upload = self.state.pcb_imports.get(&id).ok_or_else(unknown_upload)?;
+        if upload.status != TransferState::Sealed || upload.parse_job_id != Some(job.id) || *runtime != reader_identity()?
+        {
+            return Err(Error::Integrity("봉인 원문, 소유 작업 또는 KiCad parser 식별자가 다릅니다."));
+        }
+        let [file] = upload.source_files.as_slice() else
+        {
+            return Err(Error::Unsupported("KiCad 입력은 보드 또는 풋프린트 파일 하나만 읽습니다."));
+        };
+        let raw = self.read_import_artifact(&file.artifact,MAX_BYTES)?;
+        let parsed = read_package(&upload.format,&file.path,&raw)?;
+        let report_bytes = canonical_bytes(&parsed)?;
+        if report_bytes.len() > MAX_REPORT_BYTES || raw.len()+report_bytes.len() > MAX_BYTES as usize
+        {
+            return Err(Error::Resource("PCB 원문과 읽기 보고서 합계 또는 보고서 응답 상한을 초과했습니다."));
+        }
+        let loss_count = parsed["losses"].as_array().map_or(0,Vec::len);
+        let prefix = source_prefix(&file.artifact.uri)?;
+        let report = Artifact {uri:format!("{prefix}/parsed/{}.json",job.run_id),
+            bytes:report_bytes.len() as u64,sha256:sha256(&report_bytes)};
+        let artifacts = [&report,&file.artifact];
+        let result = json!({"profile":PCB_IMPORT_PROFILE,"upload_id":id,"format":upload.format,"status":"parsed_unapplied",
+            "report":report,"source_files":upload.source_files,"runtime":runtime,"loss_count":loss_count,
+            "artifacts":artifacts,"manufacturing_verified":false,"physics_verified":false});
+        self.seal_project_source(&report.uri,&report_bytes)?;
+        Ok(result)
+    }
+
+    fn read_import_artifact(&self, item: &Artifact, limit: u64) -> Result<Vec<u8>>
+    {
+        crate::archive::validate_path(&item.uri)?;
+        let path = self.root.join(&item.uri);
+        if !fs::symlink_metadata(&path)?.file_type().is_file() || path.canonicalize()? != path
+        {
+            return Err(Error::Integrity("PCB 보존 원문이 실제 소유한 일반 파일과 다릅니다."));
+        }
+        self.read_artifact_reference(&serde_json::to_value(item)?,limit)
+    }
+
+    /// @brief 재열기 때 parser를 실행하지 않고 이전 작업의 보고서와 출처를 검증한다.
+    pub(super) fn read_pcb_import_report(&self, id: Uuid, upload: &Upload, job: &Job, result: &Value) -> Result<Value>
+    {
+        let Operation::PcbImportParse {upload_id,runtime} = &job.operation else
+        {
+            return Err(Error::Integrity("PCB 원문 읽기 작업의 종류가 다릅니다."));
+        };
+        let [source] = upload.source_files.as_slice() else
+        {
+            return Err(Error::Integrity("완료한 KiCad 보고서의 봉인 원문이 하나여야 합니다."));
+        };
+        if result["upload_id"] != json!(id) || result["format"] != upload.format || result["profile"] != PCB_IMPORT_PROFILE
+            || result["status"] != "parsed_unapplied" || result["source_files"] != serde_json::to_value(&upload.source_files)?
+            || *upload_id != id || result["runtime"] != *runtime
+        {
+            return Err(Error::Integrity("PCB 읽기 결과와 원래 출처가 다릅니다."));
+        }
+        let report: Artifact = serde_json::from_value(result["report"].clone())?;
+        let prefix = source_prefix(&source.artifact.uri)?;
+        if report.uri != format!("{prefix}/parsed/{}.json",job.run_id)
+        {
+            return Err(Error::Integrity("PCB 읽기 보고서의 소유 경로가 다릅니다."));
+        }
+        let bytes = self.read_import_artifact(&report,MAX_REPORT_BYTES as u64)?;
+        let parsed: Value = serde_json::from_slice(&bytes)?;
+        if parsed["schema"] != "rfad.pcb-parse/0.1" || parsed["format"] != upload.format || parsed["raw_preservation_required"] != true
+            || parsed["manufacturing_verified"] != false || parsed["physics_verified"] != false
+        {
+            return Err(Error::Integrity("봉인한 PCB 원문 읽기 보고서의 형식이 다릅니다."));
+        }
+        Ok(parsed)
+    }
+}
+
+fn source_prefix(uri: &str) -> Result<&str>
+{
+    uri.rsplit_once("/raw/").map(|(prefix,_)| prefix).ok_or(Error::Integrity("봉인 원문의 소유 경로가 다릅니다."))
+}
+
+/// @brief 원문 파일의 실제 층명·넷과 확인할 손실을 대응 폼의 기존 계약으로 반환한다.
+pub(super) fn mapping_sources(report: &Value) -> Result<Value>
+{
+    let records = report["records"].as_array().ok_or(Error::Integrity("PCB 읽기 보고서에 원문 레코드가 없습니다."))?;
+    let mut layers = Choices::default();
+    let mut nets = Choices::default();
+    for record in records
+    {
+        let data = &record["data"];
+        if data["schema"] != "rfad.kicad-read/0.1"
+        {
+            return Err(Error::Unsupported("PCB 원문 대응 형식이 준비되지 않았습니다."));
+        }
+        let conductor: Vec<_> = rows(&data["layers"]).filter_map(|row| row["name"].as_str())
+            .filter(|name| name.ends_with(".Cu")).collect();
+        let conductor = if conductor.is_empty() {vec!["F.Cu","B.Cu"]} else {conductor};
+        for item in rows(&data["shapes"])
+        {
+            if item["pad_type"] != "np_thru_hole"
+            {
+                let names: Vec<_> = if let Some(names) = item["layers"].as_array()
+                {
+                    names.iter().filter_map(Value::as_str).collect()
+                }
+                else
+                {
+                    item["layer"].as_str().into_iter().collect()
+                };
+                let all_copper = names.contains(&"*.Cu");
+                for name in names
+                {
+                    add_material_layer(&mut layers,name)?;
+                }
+                if all_copper
+                {
+                    for name in &conductor
+                    {
+                        add_material_layer(&mut layers,name)?;
+                    }
+                }
+            }
+            let code = item["net_code"].as_u64().unwrap_or(0).to_string();
+            let name = &item["net_name"];
+            let label = format!("{} (코드 {code})",name.as_str().unwrap_or("이름과 연결 미정"));
+            nets.add(&code,json!({"source":code,"label":label,"source_name":name}))?;
+        }
+        for item in rows(&data["keepouts"])
+        {
+            let name = item["layer"].as_str().ok_or(Error::Integrity("금지 영역에 원문 층이 필요합니다."))?;
+            layers.add(name,json!({"source":name,"label":name,"role":"conductor","side":null}))?;
+        }
+        for item in rows(&data["artwork"])
+        {
+            if let Some(name) = item["layer"].as_str().filter(|name| name.ends_with(".Mask") || name.ends_with(".Paste"))
+            {
+                add_material_layer(&mut layers,name)?;
+            }
+        }
+    }
+    let losses = rows(&report["losses"]).map(|row| {
+        let code = row["code"].as_str().unwrap_or("unknown");
+        Ok(json!({"id":canonical_hash(row)?,"message":format!("원문에 보존되는 미지원 항목: {code}"),"original":row}))
+    }).collect::<Result<Vec<_>>>()?;
+    Ok(json!({"layers":layers.rows,"nets":nets.rows,"losses":losses,"manufacturing_profile_available":false,
+        "ipc_profile_available":false,"region_count":0,"contact_count":0,"stack_count":0,"component_count":0}))
+}
+
+fn add_material_layer(layers: &mut Choices, name: &str) -> Result<()>
+{
+    if name.starts_with("*.")
+    {
+        return Ok(());
+    }
+    let (role,side) = if name.ends_with(".Cu")
+    {
+        ("conductor",None)
+    }
+    else if name.ends_with(".Mask") || name.ends_with(".Paste")
+    {
+        let role = if name.ends_with(".Mask") {"solder_mask"} else {"solder_paste"};
+        (role,Some(if name.starts_with("F.") {"top"} else {"bottom"}))
+    }
+    else
+    {
+        return Ok(());
+    };
+    layers.add(name,json!({"source":name,"label":name,"role":role,"side":side}))
+}
+
+/// @brief 최초 출현 순서를 보존하며 원문 코드 또는 이름의 중복 정의를 대조한다.
+#[derive(Default)]
+struct Choices
+{
+    rows: Vec<Value>,
+    keys: BTreeMap<String,usize>,
+}
+
+impl Choices
+{
+    fn add(&mut self, key: &str, item: Value) -> Result<()>
+    {
+        if let Some(index) = self.keys.get(key)
+        {
+            if self.rows[*index] != item
+            {
+                return Err(Error::Conflict("같은 파일 층 또는 넷의 원래 대응이 다릅니다."));
+            }
+        }
+        else
+        {
+            self.keys.insert(key.to_owned(),self.rows.len());
+            self.rows.push(item);
+        }
+        Ok(())
+    }
+}
+
+fn rows(value: &Value) -> impl Iterator<Item=&Value>
+{
+    value.as_array().into_iter().flatten()
+}

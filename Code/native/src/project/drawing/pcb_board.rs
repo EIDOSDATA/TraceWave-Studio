@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 pub(in crate::project) mod cam;
 mod footprint;
+pub(in crate::project) mod import;
 mod sexpr;
 mod fill;
 mod writer;

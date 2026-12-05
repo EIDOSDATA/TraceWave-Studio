@@ -4,7 +4,7 @@ use crate::archive::{ARCHIVE_EXPORT_PROFILE, ArchiveBuildRequest, Publication};
 use crate::cadrun::CadTask;
 use crate::canonical::{canonical_bytes, canonical_hash, sha256};
 use crate::history::{Direction, Edit, EditTarget, HISTORY_LIMIT, History, HistoryRequest, HistoryStatus};
-use crate::jobs::{Job, JobRequest, MAX_JOBS, MAX_QUEUE, Operation};
+use crate::jobs::{CadPurpose, Job, JobRequest, MAX_JOBS, MAX_QUEUE, Operation};
 use crate::solver::SolverTask;
 use crate::translate::{MoveReceipt, MoveRequest, translate};
 use crate::{Error, Result};
@@ -254,12 +254,53 @@ pub(crate) struct ProjectLocation
     pub requests: BTreeSet<Uuid>,
     pub selection_receipts: BTreeMap<Uuid, SelectionReceipt>,
     pub pcb_import_count: usize,
+    pub exchange_pending: bool,
+    pub pcb_reading: bool,
 }
 
 #[derive(Deserialize)]
 struct IndexedJob
 {
     id: Uuid,
+    #[serde(default)]
+    operation: IndexedOperation,
+    #[serde(default)]
+    events: Vec<IndexedEvent>,
+}
+
+#[derive(Default, Deserialize)]
+struct IndexedOperation
+{
+    operation: String,
+    #[serde(default)]
+    purpose: CadPurpose,
+}
+
+#[derive(Deserialize)]
+struct IndexedEvent
+{
+    state: String,
+}
+
+impl IndexedJob
+{
+    /// @brief 다른 소유 프로젝트가 점유한 작업 슬롯을 저장된 작업 종류와 마지막 상태에서 구한다.
+    fn active_exchange(&self) -> Option<&str>
+    {
+        let state = self.events.last()?.state.as_str();
+        if !matches!(state,"queued" | "running" | "cancel_requested")
+        {
+            return None;
+        }
+        let kind = self.operation.operation.as_str();
+        match kind
+        {
+            "cad" if self.operation.purpose == CadPurpose::Step => Some(kind),
+            "cad_verify" | "drawing_build" | "drawing_verify" | "pcb_board_build" | "pcb_board_verify"
+            | "pcb_footprint_build" | "pcb_footprint_verify" | "pcb_cam_build" | "pcb_cam_verify" | "pcb_import_parse" => Some(kind),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -301,12 +342,14 @@ pub(crate) fn project_location(path: &Path) -> Result<Option<ProjectLocation>>
         return Err(Error::Version("지원하지 않는 작업 영역 프로젝트 저장 형식입니다."));
     }
     let jobs = state.jobs.values().map(|job| job.id).collect();
+    let exchange_pending = state.jobs.values().any(|job| job.active_exchange().is_some());
+    let pcb_reading = state.jobs.values().any(|job| job.active_exchange() == Some("pcb_import_parse"));
     let requests = state.receipts.into_keys().chain(state.jobs.into_keys()).chain(state.cancellations.into_keys())
         .chain(state.archive_receipts.into_keys()).chain(state.study_receipts.into_keys())
         .chain(state.measurement_receipts.into_keys()).chain(state.pcb_import_receipts.into_keys())
         .chain(state.selection_receipts.keys().copied()).collect();
     Ok(Some(ProjectLocation {project_id:state.project_id, jobs, requests, selection_receipts:state.selection_receipts,
-        pcb_import_count:state.pcb_imports.len()}))
+        pcb_import_count:state.pcb_imports.len(),exchange_pending,pcb_reading}))
 }
 
 impl Project
@@ -1015,6 +1058,10 @@ impl Project
         {
             return Err(Error::Resource("이미 이 프로젝트의 CAD 작업을 실행 중입니다."));
         }
+        if request.operation.uses_exchange_slot() && self.has_pcb_import_work()
+        {
+            return Err(Error::Resource("이미 이 프로젝트에서 PCB 원문을 읽고 있습니다."));
+        }
         if matches!(request.operation, Operation::SolverRun { .. }) && (self.has_solver_work() || self.has_study_work())
         {
             return Err(Error::Resource("이미 이 프로젝트의 openEMS 작업을 실행 중입니다."));
@@ -1169,7 +1216,7 @@ impl Project
                     | Operation::DrawingBuild { .. } | Operation::DrawingVerify { .. }
                     | Operation::PcbBoardBuild { .. } | Operation::PcbBoardVerify { .. }
                     | Operation::PcbFootprintBuild { .. } | Operation::PcbFootprintVerify { .. }
-                    | Operation::PcbCamBuild { .. } | Operation::PcbCamVerify { .. });
+                    | Operation::PcbCamBuild { .. } | Operation::PcbCamVerify { .. } | Operation::PcbImportParse { .. });
             if operation.state() == "running" && !repeatable
             {
                 pending.add_event("interrupted", now, None);
@@ -1221,6 +1268,8 @@ impl Project
             Operation::PcbCamBuild { input } => return self.publish_cam(job.run_id,input),
             Operation::PcbCamVerify { original_job_id, manifest_sha256 } =>
                 return self.verify_cam(job.run_id,*original_job_id,manifest_sha256),
+            Operation::PcbImportParse { upload_id,runtime } =>
+                return self.execute_pcb_import_parse(job,*upload_id,runtime),
             Operation::SolverPlan { plan } => return self.publish_solver_plan(job.run_id, plan),
             Operation::SolverPrepare { analysis_plan, prepared_id, budget_seconds } =>
                 return self.publish_solver_preparation(job.run_id, analysis_plan, *prepared_id, *budget_seconds, job.output_limit_bytes),
@@ -1245,6 +1294,7 @@ impl Project
                 | Operation::PcbFootprintBuild { .. } | Operation::PcbFootprintVerify { .. } =>
                 unreachable!("KiCad 요청을 먼저 처리했습니다."),
             Operation::PcbCamBuild { .. } | Operation::PcbCamVerify { .. } => unreachable!("CAM 요청을 먼저 처리했습니다."),
+            Operation::PcbImportParse { .. } => unreachable!("PCB 원문 읽기 요청을 먼저 처리했습니다."),
             Operation::SolverPlan { .. } | Operation::SolverPrepare { .. } => unreachable!("해석 입력 게시 요청을 먼저 처리했습니다."),
             Operation::Save =>
             {

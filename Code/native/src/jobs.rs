@@ -55,6 +55,7 @@ pub(crate) enum Operation
     PcbFootprintVerify { original_job_id: Uuid, manifest_sha256: String },
     PcbCamBuild { input: Value },
     PcbCamVerify { original_job_id: Uuid, manifest_sha256: String },
+    PcbImportParse { upload_id: Uuid, runtime: Value },
     CadVerify { original_job_id: Uuid, manifest_sha256: String, worker_sha256: String },
     SolverPlan { plan: Value },
     SolverPrepare { analysis_plan: Value, prepared_id: Uuid, budget_seconds: f64 },
@@ -78,6 +79,16 @@ impl Operation
     pub fn uses_cad_worker(&self) -> bool
     {
         matches!(self,Self::Cad { .. } | Self::CadVerify { .. })
+    }
+
+    /// @brief PCB 읽기와 같은 교환 슬롯을 쓰는 보존 작업을 구분한다.
+    pub fn uses_exchange_slot(&self) -> bool
+    {
+        matches!(self,Self::Cad {purpose:CadPurpose::Step,..} | Self::CadVerify {..}
+            | Self::DrawingBuild {..} | Self::DrawingVerify {..}
+            | Self::PcbBoardBuild {..} | Self::PcbBoardVerify {..}
+            | Self::PcbFootprintBuild {..} | Self::PcbFootprintVerify {..}
+            | Self::PcbCamBuild {..} | Self::PcbCamVerify {..} | Self::PcbImportParse {..})
     }
 }
 
@@ -140,7 +151,12 @@ impl Job
 
     pub fn ack(&self) -> Value
     {
-        json!({"job_id": self.id, "state": "queued", "events_cursor": 1})
+        let mut response = json!({"job_id": self.id, "state": "queued", "events_cursor": 1});
+        if let Operation::PcbImportParse {upload_id,..} = &self.operation
+        {
+            response["upload_id"] = json!(upload_id);
+        }
+        response
     }
 
     pub fn status(&self, cursor: usize) -> Option<Value>

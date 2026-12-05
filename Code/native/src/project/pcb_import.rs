@@ -5,12 +5,16 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use unicode_casefold::UnicodeCaseFold;
 use unicode_normalization::UnicodeNormalization;
 
+mod reception;
+
 pub(crate) const PCB_IMPORT_PROFILE: &str = "rfad.pcb-import/0.1";
 pub(crate) const PCB_IMPORT_CHUNK_BYTES: usize = 256 * 1024;
 pub(crate) const PCB_IMPORT_WORKSPACE_LIMIT: usize = 64;
 const MAX_FILES: usize = 40;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_UPLOADS: usize = 16;
+const MAX_REPORT_BYTES: usize = 768 * 1024;
+const PARSE_FORMATS: &[&str] = &[BOARD_FORMAT,FOOTPRINT_FORMAT];
 const FORMATS: &[&str] = &["gerber_job", "gerber_x2", "ipc2581_revc", "kicad_mod", "kicad_pcb", "odbpp_zip", "xnc"];
 const RENESAS_SOURCE: &str = "https://lpccs-docs.renesas.com/DA14531_HW_Design_Examples/index.html";
 const VENDORS: &[(&str, &str, &str, &str)] = &[
@@ -42,6 +46,10 @@ pub(super) struct Upload
     status: TransferState,
     created_at: i64,
     files: Vec<UploadFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parse_job_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    source_files: Vec<SourceFile>,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -50,6 +58,7 @@ enum TransferState
 {
     Uploading,
     Abandoned,
+    Sealed,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -59,15 +68,22 @@ struct UploadFile
     bytes: u64,
     sha256: String,
     received: u64,
-    chunks: Vec<Chunk>,
+    chunks: Vec<Artifact>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-struct Chunk
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+struct Artifact
 {
     uri: String,
     bytes: u64,
     sha256: String,
+}
+
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+struct SourceFile
+{
+    path: String,
+    artifact: Artifact,
 }
 
 /// @brief 전송만 변경하는 공개 요청의 원문을 검증할 때까지 빌려 쓴다.
@@ -81,7 +97,7 @@ pub(crate) enum PcbTransfer<'a>
 pub(crate) fn pcb_import_capabilities() -> Value
 {
     let formats: BTreeSet<_> = FORMATS.iter().copied().chain(VENDORS.iter().map(|row| row.0)).collect();
-    json!({"profile":PCB_IMPORT_PROFILE,"formats":formats,"runtime_configured":false,"max_files":MAX_FILES,
+    json!({"profile":PCB_IMPORT_PROFILE,"formats":formats,"parse_formats":PARSE_FORMATS,"runtime_configured":true,"max_files":MAX_FILES,
         "source_and_report_bytes":MAX_BYTES,"chunk_bytes":PCB_IMPORT_CHUNK_BYTES,"preview_required":true,
         "atomic_apply":false,"manufacturing_verified":false,"physics_verified":false})
 }
@@ -102,7 +118,7 @@ impl Project
             {
                 name.clone()
             };
-            Ok(json!({"upload_id":id,"format":upload.format,"status":upload.status,"parse_job_id":null,
+            Ok(json!({"upload_id":id,"format":upload.format,"status":upload.status,"parse_job_id":upload.parse_job_id,
                 "applied_revision":null,"created_at":upload.created_at,"label":label}))
         }).collect::<Result<_>>()?;
         let vendors: Vec<_> = VENDORS.iter().map(|(format,label,description,source_url)| {
@@ -114,7 +130,7 @@ impl Project
             "artwork_layers":project_fields(&document["pcb"]["artwork_layers"],&["id","name","role","side","use_state"]),
             "nets":project_fields(&document["nets"],&["id","name"]),"uploads":uploads,
             "limits":{"files":MAX_FILES,"source_and_report_bytes":MAX_BYTES,"chunk_bytes":PCB_IMPORT_CHUNK_BYTES},
-            "vendor_patterns":vendors,"runtime_configured":false});
+            "vendor_patterns":vendors,"runtime_configured":true});
         if canonical_bytes(&result)?.len() > 512 * 1024
         {
             return Err(Error::Resource("가져오기 작업과 현재 층·넷이 공개 조회 상한을 초과했습니다."));
@@ -129,14 +145,40 @@ impl Project
         let files: Vec<_> = upload.files.iter().map(|file| {
             json!({"path":file.path,"bytes":file.bytes,"sha256":file.sha256,"received":file.received})
         }).collect();
-        Ok(json!({"profile":PCB_IMPORT_PROFILE,"upload_id":id,"format":upload.format,"status":upload.status,
-            "files":files,"parse_job_id":null,"parse_state":null,"result":null,"applied_revision":null,"error":null}))
+        let job = upload.parse_job_id.map(|id| self.state.jobs.values().find(|job| job.id == id)
+            .ok_or(Error::Integrity("봉인 원문과 연결한 읽기 작업이 없습니다."))).transpose()?;
+        let completed_job = job.filter(|job| job.state() == "completed");
+        let completed = completed_job.and_then(|job| job.events.last())
+            .and_then(|event| event.get("operation_result"));
+        let error = job.and_then(|job| job.events.iter().rev().find_map(|event| event.get("error")));
+        let mut result = json!({"profile":PCB_IMPORT_PROFILE,"upload_id":id,"format":upload.format,"status":upload.status,
+            "files":files,"parse_job_id":upload.parse_job_id,"parse_state":job.map(Job::state),
+            "result":completed,"applied_revision":null,"error":error});
+        if let (Some(job),Some(completed)) = (completed_job,completed)
+        {
+            let report = self.read_pcb_import_report(id,upload,job,completed)?;
+            result["mapping_sources"] = reception::mapping_sources(&report)?;
+            result["parsed"] = report;
+        }
+        if canonical_bytes(&result)?.len() > MAX_REPORT_BYTES
+        {
+            return Err(Error::Resource("PCB 읽기 보고서와 원문 대응의 조회 상한을 초과했습니다."));
+        }
+        Ok(result)
     }
 
     /// @brief 다른 출처의 요청과 구분해 같은 epoch와 키의 전송 응답을 다시 제공한다.
     pub(crate) fn pcb_import_receipt(&self, key: Uuid, now: i64) -> Result<Value>
     {
         let receipt = self.state.pcb_import_receipts.get(&key);
+        if let Some(job) = self.state.jobs.get(&key)
+        {
+            if matches!(job.operation,Operation::PcbImportParse {..})
+            {
+                let (status,response) = if job.expires_at > now {("found",Some(job.ack()))} else {("expired",None)};
+                return Ok(json!({"authoritative":true,"status":status,"response":response,"may_resubmit":false}));
+            }
+        }
         if receipt.is_none() && (self.response_receipt(key).is_some() || self.state.receipts.contains_key(&key)
             || self.state.jobs.contains_key(&key))
         {
@@ -183,7 +225,8 @@ impl Project
                     return Err(Error::Resource("가져오기 원문 보존은 작업영역 64개/프로젝트 16개입니다."));
                 }
                 let id = Uuid::new_v4();
-                state.pcb_imports.insert(id,Upload {format,status:TransferState::Uploading,created_at:now,files});
+                state.pcb_imports.insert(id,Upload {format,status:TransferState::Uploading,created_at:now,files,
+                    parse_job_id:None,source_files:Vec::new()});
                 json!({"upload_id":id,"status":"uploading","chunk_bytes":PCB_IMPORT_CHUNK_BYTES})
             }
             PcbTransfer::Chunk {upload:id,path,offset,content} =>
@@ -202,7 +245,7 @@ impl Project
                 let received = file.received.checked_add(bytes).filter(|length| *length <= file.bytes).ok_or_else(wrong_progress)?;
                 let sha256 = sha256(&raw);
                 let uri = format!("{}/pcb-imports/{id}/chunks/{index}/{offset}-{sha256}.bin",self.api_path()?);
-                file.chunks.push(Chunk {uri:uri.clone(),bytes,sha256});
+                file.chunks.push(Artifact {uri:uri.clone(),bytes,sha256});
                 file.received = received;
                 pending_chunk = Some((uri,raw));
                 json!({"upload_id":id,"path":file.path,"received":received,"complete":received == file.bytes})
