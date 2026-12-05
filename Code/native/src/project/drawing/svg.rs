@@ -12,20 +12,37 @@ pub(super) fn write_page(page: &Value) -> Result<Vec<u8>>
     let view = box_mm(&page["view_box_mm"])?;
     let [x,y,width,height] = view;
     let mut output = String::new();
-    write!(output,"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"{NAMESPACE}\" version=\"1.1\" width=\"{width}mm\" height=\"{height}mm\" viewBox=\"{x} {} {width} {height}\">\n<defs/>\n",-y-height)
+    write!(output,"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"{NAMESPACE}\" version=\"1.1\" width=\"{width}mm\" height=\"{height}mm\" viewBox=\"{x} {} {width} {height}\">\n",-y-height)
         .expect("SVG 문자열 쓰기");
-    for (index,item) in rows(&page["primitives"])?.iter().enumerate()
+    let primitives = rows(&page["primitives"])?;
+    if primitives.iter().any(|item| item.get("clip_rect_mm").is_some())
     {
-        if item.get("clip_rect_mm").is_some()
+        output.push_str("<defs>\n");
+        for (index,rectangle) in primitives.iter().enumerate().filter_map(|(index,item)| Some((index,item.get("clip_rect_mm")?)))
         {
-            return Err(Error::Unsupported("상세 영역의 SVG 자르기는 아직 연결되지 않았습니다."));
+            let [x,y,w,h] = box_mm(rectangle)?;
+            writeln!(output,"<clipPath id=\"clip{index}\" clipPathUnits=\"userSpaceOnUse\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"/></clipPath>")
+                .expect("SVG 상세 영역 쓰기");
         }
+        output.push_str("</defs>\n");
+    }
+    else
+    {
+        output.push_str("<defs/>\n");
+    }
+    for (index,item) in primitives.iter().enumerate()
+    {
         let kind = item["kind"].as_str().ok_or(Error::Integrity("SVG 벡터 종류가 없습니다."))?;
         if !matches!(kind,"path" | "line" | "text")
         {
             return Err(Error::Unsupported("SVG에서 지원하지 않는 도면 벡터입니다."));
         }
-        write!(output,"<g transform=\"scale(1,-1)\"><{kind} id=\"p{index}\"").expect("SVG 문자열 쓰기");
+        output.push_str("<g transform=\"scale(1,-1)\"");
+        if item.get("clip_rect_mm").is_some()
+        {
+            write!(output," clip-path=\"url(#clip{index})\"").expect("SVG 상세 영역 참조 쓰기");
+        }
+        write!(output,"><{kind} id=\"p{index}\"").expect("SVG 문자열 쓰기");
         for (attribute,field) in [("data-source-id","source_id"),("data-layer-id","layer_id"),("data-net-id","net_id"),("data-role","role")]
         {
             let value = escaped(item[field].as_str().unwrap_or_default())?;

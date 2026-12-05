@@ -1,6 +1,6 @@
 //! @brief 공용 코어의 종이 좌표와 벡터만 GPUI에서 표시한다.
 
-use gpui::{App, Bounds, Div, Hsla, PathBuilder, Pixels, Point, Role, SharedString, TextAlign, TextRun, Window,
+use gpui::{App, Bounds, ContentMask, Div, Hsla, PathBuilder, Pixels, Point, Role, SharedString, TextAlign, TextRun, Window,
     canvas, div, fill, point, prelude::*, px, rgb, size};
 use serde_json::Value;
 use std::rc::Rc;
@@ -51,36 +51,54 @@ impl Paper
         window.paint_quad(fill(bounds,rgb(0xffffff)));
         for item in rows(&page["primitives"])
         {
-            match item["kind"].as_str()
+            if let Some(rectangle) = item.get("clip_rect_mm")
             {
-                Some("line") =>
+                let values = [rectangle[0].as_f64(),rectangle[1].as_f64(),rectangle[2].as_f64(),rectangle[3].as_f64()];
+                if let [Some(x),Some(y),Some(width),Some(height)] = values
+                    && width > 0.0 && height > 0.0
                 {
-                    if let Some((start,end)) = coordinate(&item["start"]).zip(coordinate(&item["end"]))
-                        && let Some((color,width)) = paint_color(&item["stroke"]).zip(item["stroke_width_mm"].as_f64())
-                    {
-                        let mut path = PathBuilder::stroke(self.length(width));
-                        path.move_to(self.position(start));
-                        path.line_to(self.position(end));
-                        if let Ok(path) = path.build()
-                        {
-                            window.paint_path(path,color);
-                        }
-                    }
+                    let bounds = Bounds::new(self.position([x,y+height]),size(self.length(width),self.length(height)));
+                    window.with_content_mask(Some(ContentMask {bounds}),|window| self.paint_item(item,window,cx));
                 }
-                Some("path") =>
-                {
-                    if let Some(color) = paint_color(&item["fill"])
-                    {
-                        self.paint_loops(item, PathBuilder::fill(),color,window);
-                    }
-                    if let Some((color,width)) = paint_color(&item["stroke"]).zip(item["stroke_width_mm"].as_f64())
-                    {
-                        self.paint_loops(item,PathBuilder::stroke(self.length(width)),color,window);
-                    }
-                }
-                Some("text") => self.paint_text(item,window,cx),
-                _ => (),
             }
+            else
+            {
+                self.paint_item(item,window,cx);
+            }
+        }
+    }
+
+    fn paint_item(&self, item: &Value, window: &mut Window, cx: &mut App)
+    {
+        match item["kind"].as_str()
+        {
+            Some("line") =>
+            {
+                if let Some((start,end)) = coordinate(&item["start"]).zip(coordinate(&item["end"]))
+                    && let Some((color,width)) = paint_color(&item["stroke"]).zip(item["stroke_width_mm"].as_f64())
+                {
+                    let mut path = PathBuilder::stroke(self.length(width));
+                    path.move_to(self.position(start));
+                    path.line_to(self.position(end));
+                    if let Ok(path) = path.build()
+                    {
+                        window.paint_path(path,color);
+                    }
+                }
+            }
+            Some("path") =>
+            {
+                if let Some(color) = paint_color(&item["fill"])
+                {
+                    self.paint_loops(item, PathBuilder::fill(),color,window);
+                }
+                if let Some((color,width)) = paint_color(&item["stroke"]).zip(item["stroke_width_mm"].as_f64())
+                {
+                    self.paint_loops(item,PathBuilder::stroke(self.length(width)),color,window);
+                }
+            }
+            Some("text") => self.paint_text(item,window,cx),
+            _ => (),
         }
     }
 

@@ -24,20 +24,46 @@ pub(super) fn read_page(raw: &[u8], page: &Value) -> Result<Value>
     require(parsed_view.len() == 4 && parsed_view.iter().zip([x,-y-h,w,h]).all(|(&actual,expected)| close(actual,expected)))?;
     let mut groups = root.children().filter(Node::is_element);
     let definitions = groups.next().ok_or(MISMATCH)?;
-    require(definitions.has_tag_name((NAMESPACE,"defs")) && definitions.children().all(|node| !node.is_element()))?;
+    require(definitions.has_tag_name((NAMESPACE,"defs")) && definitions.attributes().len() == 0)?;
+    let mut clips = definitions.children().filter(Node::is_element);
     let primitives = rows(&page["primitives"])?;
     for (index,expected) in primitives.iter().enumerate()
     {
         let group = groups.next().ok_or(MISMATCH)?;
-        require(group.has_tag_name((NAMESPACE,"g")) && group.attribute("transform") == Some("scale(1,-1)")
-            && group.attributes().len() == 1)?;
+        require(group.has_tag_name((NAMESPACE,"g")) && group.attribute("transform") == Some("scale(1,-1)"))?;
+        if let Some(rectangle) = expected.get("clip_rect_mm")
+        {
+            let identity = format!("clip{index}");
+            require(group.attributes().len() == 2 && group.attribute("clip-path") == Some(format!("url(#{identity})").as_str()))?;
+            check_clip(clips.next().ok_or(MISMATCH)?,&identity,rectangle)?;
+        }
+        else
+        {
+            require(group.attributes().len() == 1)?;
+        }
         let mut children = group.children().filter(Node::is_element);
         let element = children.next().ok_or(MISMATCH)?;
         require(children.next().is_none() && element.children().all(|node| !node.is_element()))?;
         check_element(element,expected,index)?;
     }
-    require(groups.next().is_none())?;
+    require(groups.next().is_none() && clips.next().is_none())?;
     Ok(json!({"reader":"Rust XML parser 및 별도 SVG M/L/A/Z 검증","objects":primitives.len(),"coordinate_tolerance_mm":EPSILON}))
+}
+
+/// @brief 실제 XML 자르기 정의와 참조가 봉인한 종이 좌표와 같은지 확인한다.
+fn check_clip(node: Node<'_,'_>, identity: &str, expected: &Value) -> Result<()>
+{
+    require(node.has_tag_name((NAMESPACE,"clipPath")) && node.attribute("id") == Some(identity)
+        && node.attribute("clipPathUnits") == Some("userSpaceOnUse") && node.attributes().len() == 2)?;
+    let mut children = node.children().filter(Node::is_element);
+    let rectangle = children.next().ok_or(MISMATCH)?;
+    require(rectangle.has_tag_name((NAMESPACE,"rect")) && rectangle.attributes().len() == 4
+        && rectangle.children().all(|node| !node.is_element()) && children.next().is_none())?;
+    for (field,value) in ["x","y","width","height"].into_iter().zip(super::svg::box_mm(expected)?)
+    {
+        require(close(number(rectangle,field)?,value))?;
+    }
+    Ok(())
 }
 
 fn check_element(node: Node<'_,'_>, expected: &Value, index: usize) -> Result<()>

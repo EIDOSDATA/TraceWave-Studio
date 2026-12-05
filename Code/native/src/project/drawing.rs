@@ -38,6 +38,7 @@ enum View
 {
     Outline,
     Layer(Uuid),
+    Detail {layer:Uuid,bounds:[f64;4],label:String},
     Stackup,
 }
 
@@ -51,7 +52,7 @@ struct LayerView<'a>
 
 enum Legend<'a>
 {
-    Plane(&'a Value),
+    Plane {board:&'a Value,outline:[f64;4],detail:bool},
     Section(Vec<String>),
 }
 
@@ -162,7 +163,8 @@ fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<
         Ok((pages,shape_count,omissions)) =>
         {
             let format = DrawingFormat::parse(&input["format"]);
-            let mut supported = format.is_some();
+            let detail = options["views"].as_array().is_some_and(|views| views.iter().any(|view| view["kind"] == "detail"));
+            let mut supported = format.is_some() && !(detail && format == Some(DrawingFormat::Dxf));
             if format == Some(DrawingFormat::Pdf)
             {
                 match pdf_font::Font::load().and_then(|font| {font.check_text(&pages)?; Ok(font)})
@@ -189,6 +191,10 @@ fn drawing_preview(document: &Value, snapshot: &Value, input: &Value) -> Result<
             if format.is_none()
             {
                 result["issues"] = json!([diagnostic(&Error::Unsupported("선택한 기술 도면 파일의 형식은 아직 게시할 수 없습니다."))]);
+            }
+            else if detail && format == Some(DrawingFormat::Dxf)
+            {
+                result["issues"] = json!([diagnostic(&Error::Unsupported("DXF 상세 뷰는 별도의 공간 필터가 필요합니다."))]);
             }
             result["manufacturing_verified"] = json!(false);
             result["physics_verified"] = json!(false);
@@ -247,8 +253,17 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
             pages.extend(stackup::layout(&paper,document,options,bounds,&outline,geometry,shapes,&mechanical,&vias)?);
             continue;
         }
-        let layer = resolve_view(document,&view)?;
-        let transform = SheetTransform::fit(&paper,bounds,layer.mirror)?;
+        let mut layer = resolve_view(document,&view)?;
+        let (page_bounds,detail) = if let View::Detail {bounds,label,..} = view
+        {
+            layer.label = format!("{label} / 명시 영역 상세 / {}",layer.label);
+            (bounds,true)
+        }
+        else
+        {
+            (bounds,false)
+        };
+        let transform = SheetTransform::fit(&paper,page_bounds,layer.mirror)?;
         let mut paths = vec![path(&outer_paths,board_id,&Value::Null,&Value::Null,None,"",&transform)];
         let mut dimensions = Vec::new();
         if let Some(layer_source) = layer.layer
@@ -303,7 +318,16 @@ fn create_layout(document: &Value, snapshot: &Value, input: &Value) -> Result<(V
         {
             dimensions.extend(mechanical.dimensions(document,outline_only)?);
         }
-        pages.extend(paper_pages(&paper,bounds,&layer.label,&transform,options,Legend::Plane(&scene["board"]),paths,dimensions)?);
+        if detail
+        {
+            let rectangle = json!(transform.clipping_rectangle(page_bounds));
+            for geometry in &mut paths
+            {
+                geometry["clip_rect_mm"] = rectangle.clone();
+            }
+        }
+        pages.extend(paper_pages(&paper,page_bounds,&layer.label,&transform,options,
+            Legend::Plane {board:&scene["board"],outline:bounds,detail},paths,dimensions)?);
     }
     title_pages(&mut pages,document,snapshot,&paper,options)?;
     if pages.len() > 32 || pages.iter().map(|page| page["primitives"].as_array().map_or(0,Vec::len)).sum::<usize>() > 12_000
@@ -406,7 +430,9 @@ fn drawing_options(options: &Value) -> Result<(Paper,Vec<View>)>
         Some("layer") if row.as_object().is_some_and(|values| values.len() == 2) =>
             Ok(View::Layer(serde_json::from_value(row["layer_id"].clone())?)),
         Some("stackup") => Ok(View::Stackup),
-        Some("detail") => Err(Error::Unsupported("상세 영역 도면은 별도의 투영이 필요합니다.")),
+        Some("detail") => Ok(View::Detail {layer:serde_json::from_value(row["layer_id"].clone())?,
+            bounds:serde_json::from_value(row["bounds_mm"].clone())?,
+            label:row["label"].as_str().ok_or(Error::Schema("상세 범위의 이름이 필요합니다."))?.to_owned()}),
         _ => Err(Error::Schema("기술 도면의 외형 또는 소유 층 뷰를 명시하십시오.")),
     }).collect::<Result<_>>()?;
     Ok((Paper {width,height,scale},views))
@@ -414,9 +440,10 @@ fn drawing_options(options: &Value) -> Result<(Paper,Vec<View>)>
 
 fn resolve_view<'a>(document: &'a Value, view: &View) -> Result<LayerView<'a>>
 {
-    let View::Layer(layer_id) = *view else
+    let layer_id = match view
     {
-        return Ok(LayerView {label:"기판 외형".to_owned(),layer:None,substrate:false,mirror:false});
+        View::Layer(id) | View::Detail {layer:id,..} => id,
+        _ => return Ok(LayerView {label:"기판 외형".to_owned(),layer:None,substrate:false,mirror:false}),
     };
     let identity = json!(layer_id);
     let layers = rows(&document["stackup"])?;
@@ -468,6 +495,13 @@ impl SheetTransform
     {
         let side = if self.mirror {-1.0} else {1.0};
         [self.center[0]+side*self.scale*x,self.center[1]+self.scale*y]
+    }
+
+    /// @brief 반전된 뒷면에서도 실제 축척의 왼쪽 아래 자르기 영역을 반환한다.
+    fn clipping_rectangle(&self, [left,bottom,right,top]: [f64;4]) -> [f64;4]
+    {
+        let [x,y] = self.point([if self.mirror {right} else {left},bottom]);
+        [x,y,(right-left)*self.scale,(top-bottom)*self.scale]
     }
 }
 
@@ -575,6 +609,7 @@ fn paper_pages(paper: &Paper, bounds: [f64;4], label: &str, transform: &SheetTra
         text(16.0,42.0,"50 mm / 모델 길이",2.8,"left"),text(w-74.0,h-27.0,"연관 치수 / 원본 값",3.2,"left")]);
     let side = if transform.mirror {-1.0} else {1.0};
     let section = matches!(legend,Legend::Section(_));
+    let dimension_lines = matches!(legend,Legend::Plane {detail:false,..});
     let ax = 20.0;
     let ay = h-32.0;
     primitives.extend([rule([ax,ay],[ax+9.0*side,ay],BLUE,0.18),rule([ax,ay],[ax,ay+7.0],BLUE,0.18),
@@ -584,9 +619,9 @@ fn paper_pages(paper: &Paper, bounds: [f64;4], label: &str, transform: &SheetTra
     {
         match legend
         {
-            Legend::Plane(board) =>
+            Legend::Plane {board,outline,..} =>
             {
-                let [x0,y0,x1,y1] = bounds;
+                let [x0,y0,x1,y1] = outline;
                 notes.push(format!("외형 X 범위: {} mm",display_significant_number(x1-x0,9)));
                 notes.push(format!("외형 Y 범위: {} mm",display_significant_number(y1-y0,9)));
                 if board["kind"] == "circle"
@@ -608,7 +643,7 @@ fn paper_pages(paper: &Paper, bounds: [f64;4], label: &str, transform: &SheetTra
     {
         primitives.push(text(w-74.0,h-34.0-index as f64*4.4,line,2.8,"left"));
     }
-    if !section && let Some(row) = dimensions.iter().find(|row| dimension_anchors(row,transform).is_some())
+    if dimension_lines && let Some(row) = dimensions.iter().find(|row| dimension_anchors(row,transform).is_some())
         && let Some([a,b]) = dimension_anchors(row,transform)
     {
         let start = [a[0],a[1]+3.0];
