@@ -109,7 +109,7 @@ pub(crate) fn pcb_import_capabilities() -> Value
 {
     let formats: BTreeSet<_> = FORMATS.iter().copied().chain(VENDORS.iter().map(|row| row.0)).collect();
     let parse_formats: Vec<_> = PARSE_FORMATS.iter().copied().chain(vendor::formats()).collect();
-    let apply_formats: Vec<_> = [BOARD_FORMAT,FOOTPRINT_FORMAT,XNC_FORMAT,GERBER_FORMAT,CAM_FORMAT]
+    let apply_formats: Vec<_> = [BOARD_FORMAT,FOOTPRINT_FORMAT,XNC_FORMAT,GERBER_FORMAT,CAM_FORMAT,IPC_FORMAT,ODB_FORMAT]
         .into_iter().chain(vendor::formats()).collect();
     json!({"profile":PCB_IMPORT_PROFILE,"formats":formats,"parse_formats":parse_formats,"runtime_configured":true,"max_files":MAX_FILES,
         "source_and_report_bytes":MAX_BYTES,"chunk_bytes":PCB_IMPORT_CHUNK_BYTES,"preview_required":true,

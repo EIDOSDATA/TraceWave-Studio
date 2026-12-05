@@ -5,6 +5,7 @@ use crate::project::canvas_scene;
 
 mod board;
 mod cam;
+mod fabrication;
 mod kicad;
 mod model;
 mod placement;
@@ -30,6 +31,7 @@ struct Mapping<'a>
     layer_order: Vec<&'a str>,
     nets: BTreeMap<&'a str,Option<&'a str>>,
     placement: &'a Value,
+    fabrication: fabrication::Options,
 }
 
 impl Project
@@ -181,7 +183,8 @@ fn prepare_candidate(before: &Value, parsed: &Value, input: &Value, reason: &str
         return Err(Error::Schema("PCB 원문 반영의 이유를 명시하십시오."));
     }
     check_losses(&input["acknowledged_losses"],losses)?;
-    let mapping = Mapping::parse(before,&input["mapping"])?;
+    let format = parsed["format"].as_str();
+    let mapping = Mapping::parse(before,&input["mapping"],matches!(format,Some(IPC_FORMAT | ODB_FORMAT)))?;
     let records = parsed["records"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut candidate = before.clone();
     if candidate.get("pcb").is_none()
@@ -199,8 +202,10 @@ fn prepare_candidate(before: &Value, parsed: &Value, input: &Value, reason: &str
         return Err(Error::Resource("PCB 설계에 기록한 원문 상한에 도달했습니다."));
     }
     let unbound = record.clone();
-    let bindings = match (parsed["format"].as_str(),records)
+    let bindings = match (format,records)
     {
+        (Some(IPC_FORMAT | ODB_FORMAT),[source]) =>
+            fabrication::append(&mut candidate,&mapping,id,field(&source["path"])?,&source["data"])?,
         (Some(CAM_FORMAT | GERBER_FORMAT | XNC_FORMAT),records) => cam::append(before,&mut candidate,&mapping,id,records)?,
         (Some(BOARD_FORMAT | FOOTPRINT_FORMAT),[source]) if source["data"]["schema"] == "rfad.kicad-read/0.1" =>
             kicad::append(before,&mut candidate,&mapping,id,field(&source["path"])?,&source["data"])?,
@@ -244,7 +249,7 @@ fn source_record(id: Uuid, parsed: &Value, result: &Value) -> Result<Value>
     {
         BOARD_FORMAT => "kicad_board",
         FOOTPRINT_FORMAT => "kicad_footprint",
-        CAM_FORMAT | GERBER_FORMAT | XNC_FORMAT => format,
+        CAM_FORMAT | GERBER_FORMAT | XNC_FORMAT | IPC_FORMAT | ODB_FORMAT => format,
         name if vendor::formats().any(|supported| supported == name) =>
         {
             let [source] = records.as_slice() else
@@ -298,9 +303,11 @@ fn check_losses(input: &Value, losses: &Value) -> Result<()>
 
 impl<'a> Mapping<'a>
 {
-    fn parse(document: &'a Value, mapping: &'a Value) -> Result<Self>
+    fn parse(document: &'a Value, mapping: &'a Value, fabrication: bool) -> Result<Self>
     {
-        if !fields(mapping,&["board_id","frame_id","layers","nets","placement"])
+        let mut keys = vec!["board_id","frame_id","layers","nets","placement"];
+        let options = if fabrication {fabrication::Options::parse(mapping,&mut keys)?} else {fabrication::Options::default()};
+        if !fields(mapping,&keys)
         {
             return Err(Error::Schema("PCB 원문의 기판, 좌표계, 층·넷 및 배치 대응이 필요합니다."));
         }
@@ -317,7 +324,7 @@ impl<'a> Mapping<'a>
         let layers = map_targets(&mapping["layers"],&allowed_layers,false)?;
         let layer_order = mapping["layers"].as_array().into_iter().flatten().filter_map(|row| row["source"].as_str()).collect();
         let nets = map_targets(&mapping["nets"],&allowed_nets,true)?;
-        Ok(Self {frame,layers,layer_order,nets,placement:&mapping["placement"]})
+        Ok(Self {frame,layers,layer_order,nets,placement:&mapping["placement"],fabrication:options})
     }
 
     fn layer(&self, id: &str) -> Result<&'a str>
