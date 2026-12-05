@@ -18,11 +18,13 @@ Windows x64 개발 셸에서 Rust 1.100.0 MSVC 도구 체인, CMake, Ninja와 OC
 ```powershell
 .\Code\native\package-windows.ps1 -Core $core -Studio $studio -CadWorker $cad `
     -CadRuntimeDirectories $runtimeDlls -OpenEms $openEms -NoticeFiles $notices -OutputZip $package
-.\Code\native\install-windows.ps1 -InstallPath $installRoot -Package $package -ExpectedSha256 $sha256
-.\Code\native\install-windows.ps1 -InstallPath $installRoot -Remove
+.\Code\native\build-windows-setup.ps1 -Package $package -OutputSetup $setup
+& $setup -VerifyPackage -NoPause
+& $setup -InstallPath $installRoot -NoPause
+& $setup -InstallPath $installRoot -Remove -NoPause
 ```
 
-설치 스크립트는 등록된 파일의 길이와 SHA-256을 확인하고 새 전용 폴더를 게시한다. 제거는 설치 파일을 사전 대조하고 별도로 저장한 프로젝트와 사용자 파일을 보존한다. [설치·재설치 검수](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#내부-검수-zip-설치와-재설치)
+Setup은 Windows .NET Framework x64의 C# 컴파일러로 만들며 네이티브 ZIP과 설치 스크립트 및 ZIP의 SHA-256을 내장한다. `-VerifyPackage`는 설치 없이 내장 파일을 검사한다. 설치는 새 전용 폴더에 완료한 뒤 게시하며 제거는 등록 파일을 먼저 대조한다. 별도로 저장한 프로젝트와 사용자 파일을 보존한다. [Setup과 재설치 검수](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#네이티브-windows-setup-생성과-실행)
 
 ## 시스템 구성
 

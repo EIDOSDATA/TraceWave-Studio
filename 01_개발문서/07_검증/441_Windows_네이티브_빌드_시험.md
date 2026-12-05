@@ -20,3 +20,10 @@ ZIP에서 고지 파일 하나를 바꾸면 최종 설치 경로를 게시하기
 내부 ZIP `TraceWave-Studio-Native-NF2FF.zip`의 SHA-256은 `226e38ffffb0bc0b4db6f9a18aef3802d0626e70a022803044b3ca6e1c05b156`이다. 파일 91개 중 PE 89개의 전이 가져오기에서 Python DLL 참조는 0건이었다. 공식 `nf2ff.exe`와 `nf2ff.dll`을 함께 넣었으며 실행 파일 SHA-256은 `93fe893797d64892a153be3dbbe2db90cad3c03954b9af77cac3dd942328032c`이다.
 
 현재 Windows 호스트의 한글 경로에 설치한 Rust 코어와 공식 native 엔진으로 2포트 방사 해석을 완료했다. Windows 시스템 경로만 둔 PATH에서 실행했고 결과의 원거리장 HDF5 두 파일을 재열었다. 별도 검수의 실제 NF2FF 자식을 취소하고 기존 프로젝트 원본 결과를 검증했다. [방사 계산 검증](440_네이티브_openEMS_두포트_검증.md)
+
+## 네이티브 Windows Setup 생성과 실행
+
+- PowerShell로 Windows x64 후보 ZIP의 매니페스트, 항목 길이와 SHA-256을 스트림에서 확인한 뒤 .NET Framework의 C# 컴파일러로 ZIP·해시·설치 스크립트를 단일 실행 파일에 넣었다. Windows PowerShell 5.1의 내장 설치 명령은 지정한 경로에만 게시하고 등록된 파일을 대조한 후 제거한다. 새 파일과 기존 설치 실행 파일의 덮어쓰기를 차단했다.
+- Windows 시스템 경로만 남긴 PATH에서 `python`, `python3`, `py`는 찾을 수 없었다. 93개 항목 ZIP의 SHA-256은 `225db972d02c834b6855640337a4a1050c7f8b6b0ebc29863bbaccb78b442452`, 76,925,952바이트 Setup.exe의 SHA-256은 `d2d9c52b008db46ece758cfa13bc5af24004991c49043409e7fc8825eae92e64`였다. `-VerifyPackage`로 내장한 93개 항목을 설치 전에 다시 확인했다. 별도 복사본에서 고지 바이트 변조와 Python 런타임 파일명을 거절했다.
+- 한글 전용 폴더에 설치해 포함된 OCCT 작업자로 CAD를 게시했고, openEMS로 두 여기와 31개 주파수의 복소 네트워크를 생성했다. 저장 개정 `1a3c9963-8fa1-4dd2-b315-f84e17d1fbe1`의 외부 프로젝트 32개 파일은 제거·재설치 전후 경로와 SHA-256이 일치했다. 재설치한 GPUI가 같은 저장 개정과 과거 S11을 표시했다. 네트워크 SHA-256은 `811041e47b73ce090b99a20ea0ba11362a09df955aa4dda559b47f842f60be4b`였다.
+- 별도 Windows 호스트의 설치 및 서명 검증은 해당 환경에서 재개한다. 다음은 문서 링크, 승인 기준선과 시안 검증을 Python 없이 실행하는 일이다.

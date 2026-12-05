@@ -7,28 +7,29 @@
     @param Package 설치할 ZIP 파일이다.
 .PARAMETER ExpectedSha256
     @param ExpectedSha256 패키지 생성 시 기록한 선택적 ZIP SHA-256이다.
+.PARAMETER VerifyPackage
+    @param VerifyPackage 파일을 설치하지 않고 ZIP 항목, 길이와 해시를 확인한다.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Install')]
 param(
-    [Parameter(Mandatory)]
+    [Parameter(Mandatory, ParameterSetName = 'Install')]
+    [Parameter(Mandatory, ParameterSetName = 'Remove')]
     [string] $InstallPath,
     [Parameter(Mandatory, ParameterSetName = 'Install')]
+    [Parameter(Mandatory, ParameterSetName = 'Verify')]
     [string] $Package,
     [Parameter(ParameterSetName = 'Install')]
+    [Parameter(ParameterSetName = 'Verify')]
     [ValidatePattern('^[a-fA-F0-9]{64}$')]
     [string] $ExpectedSha256,
     [Parameter(Mandatory, ParameterSetName = 'Remove')]
-    [switch] $Remove
+    [switch] $Remove,
+    [Parameter(Mandatory, ParameterSetName = 'Verify')]
+    [switch] $VerifyPackage
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$root = [IO.Path]::GetFullPath($InstallPath).TrimEnd('\', '/')
-$parent = Split-Path -Parent $root
-if (!$parent -or !$root -or $root -eq $parent -or $root.Length -le 3)
-{
-    throw '볼륨 루트 아래의 전용 설치 폴더가 필요합니다.'
-}
 
 function Assert-PlainPath([string] $Path)
 {
@@ -52,6 +53,7 @@ function Read-Manifest([string] $Json)
     foreach ($file in $manifest.files)
     {
         if ($file.uri -notmatch '^(?:(?:bin|cad|openems)/[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:exe|dll)|notices/[A-Za-z0-9][A-Za-z0-9_.-]*\.txt)$' -or
+            $file.uri -match '/(?:python[^/]*\.(?:exe|dll)|pyw?\.exe|pip[^/]*\.exe)$' -or
             $file.sha256 -notmatch '^[a-f0-9]{64}$' -or $file.bytes -lt 1 -or $file.bytes -gt 268435456 -or
             $index.ContainsKey($file.uri))
         {
@@ -84,47 +86,53 @@ function Assert-Hash([string] $Path, $Reference)
     }
 }
 
-function Copy-Entry($Entry, [string] $Path)
+function Read-Entry($Entry, [IO.Stream] $Target)
 {
     $source = $Entry.Open()
+    $digest = [Security.Cryptography.SHA256]::Create()
     try
     {
-        $output = [IO.File]::Open($Path, [IO.FileMode]::CreateNew)
-        try
+        $buffer = [byte[]]::new(65536)
+        $remaining = $Entry.Length
+        while ($remaining -gt 0)
         {
-            $buffer = [byte[]]::new(65536)
-            $remaining = $Entry.Length
-            while ($remaining -gt 0)
+            $read = $source.Read($buffer, 0, [int][Math]::Min($buffer.Length, $remaining))
+            if ($read -eq 0)
             {
-                $read = $source.Read($buffer, 0, [int][Math]::Min($buffer.Length, $remaining))
-                if ($read -eq 0)
-                {
-                    throw "압축 자료가 표시한 길이보다 짧습니다. $($Entry.FullName)"
-                }
-                $output.Write($buffer, 0, $read)
-                $remaining -= $read
+                throw "압축 자료가 표시한 길이보다 짧습니다. $($Entry.FullName)"
             }
-            if ($source.ReadByte() -ne -1)
-            {
-                throw "압축 자료가 표시한 길이를 넘습니다. $($Entry.FullName)"
-            }
+            $Target.Write($buffer, 0, $read)
+            [void]$digest.TransformBlock($buffer, 0, $read, $buffer, 0)
+            $remaining -= $read
         }
-        finally
+        if ($source.ReadByte() -ne -1)
         {
-            $output.Dispose()
+            throw "압축 자료가 표시한 길이를 넘습니다. $($Entry.FullName)"
         }
+        [void]$digest.TransformFinalBlock([byte[]]::new(0), 0, 0)
+        return [BitConverter]::ToString($digest.Hash).Replace('-', '').ToLowerInvariant()
     }
     finally
     {
+        $digest.Dispose()
         $source.Dispose()
     }
 }
 
-Assert-PlainPath $root
-Assert-PlainPath $parent
-$manifestPath = Join-Path $root 'manifest.json'
+if (!$VerifyPackage)
+{
+    $root = [IO.Path]::GetFullPath($InstallPath).TrimEnd('\', '/')
+    $parent = Split-Path -Parent $root
+    if (!$parent -or !$root -or $root -eq $parent -or $root.Length -le 3)
+    {
+        throw '볼륨 루트 아래의 전용 설치 폴더가 필요합니다.'
+    }
+    Assert-PlainPath $root
+    Assert-PlainPath $parent
+}
 if ($Remove)
 {
+    $manifestPath = Join-Path $root 'manifest.json'
     Assert-PlainPath $manifestPath
     if ((Get-Item -LiteralPath $manifestPath).Length -gt 1048576)
     {
@@ -163,7 +171,7 @@ if ($Remove)
     return
 }
 
-if (Test-Path -LiteralPath $root)
+if (!$VerifyPackage -and (Test-Path -LiteralPath $root))
 {
     throw '전용 설치 폴더가 이미 있습니다.'
 }
@@ -172,8 +180,7 @@ if ($ExpectedSha256 -and (Get-FileHash -Algorithm SHA256 -LiteralPath $bundle).H
 {
     throw '패키지 SHA-256이 빌드 기록과 다릅니다.'
 }
-[void][IO.Directory]::CreateDirectory($parent)
-$stage = Join-Path $parent ('.tracewave-install-' + [guid]::NewGuid().ToString('N'))
+$stage = $null
 $zip = [IO.Compression.ZipFile]::OpenRead($bundle)
 try
 {
@@ -182,13 +189,28 @@ try
     {
         throw '크기가 제한된 패키지 매니페스트가 필요합니다.'
     }
-    [void][IO.Directory]::CreateDirectory($stage)
-    $stageManifest = Join-Path $stage 'manifest.json'
-    Copy-Entry $metadata $stageManifest
-    $files = Read-Manifest ([IO.File]::ReadAllText($stageManifest))
+    $manifestBuffer = [IO.MemoryStream]::new()
+    try
+    {
+        [void](Read-Entry $metadata $manifestBuffer)
+        $manifestBytes = $manifestBuffer.ToArray()
+    }
+    finally
+    {
+        $manifestBuffer.Dispose()
+    }
+    $manifestText = [Text.UTF8Encoding]::new($false, $true).GetString($manifestBytes).TrimStart([char]0xfeff)
+    $files = Read-Manifest $manifestText
     if ($zip.Entries.Count -ne $files.Count + 1)
     {
         throw 'ZIP 항목 수가 패키지 매니페스트와 다릅니다.'
+    }
+    if (!$VerifyPackage)
+    {
+        [void][IO.Directory]::CreateDirectory($parent)
+        $stage = Join-Path $parent ('.tracewave-install-' + [guid]::NewGuid().ToString('N'))
+        [void][IO.Directory]::CreateDirectory($stage)
+        [IO.File]::WriteAllBytes((Join-Path $stage 'manifest.json'), $manifestBytes)
     }
     foreach ($file in $files.Values)
     {
@@ -197,10 +219,34 @@ try
         {
             throw "ZIP 항목 또는 길이가 다릅니다. $($file.uri)"
         }
-        $path = Join-Path $stage $file.uri
-        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path))
-        Copy-Entry $entry $path
-        Assert-Hash $path $file
+        if ($VerifyPackage)
+        {
+            $hash = Read-Entry $entry ([IO.Stream]::Null)
+        }
+        else
+        {
+            $path = Join-Path $stage $file.uri
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path))
+            $target = [IO.File]::Open($path, [IO.FileMode]::CreateNew)
+            try
+            {
+                $hash = Read-Entry $entry $target
+            }
+            finally
+            {
+                $target.Dispose()
+            }
+            Assert-Hash $path $file
+        }
+        if ($hash -ne $file.sha256)
+        {
+            throw "ZIP 항목의 SHA-256이 다릅니다. $($file.uri)"
+        }
+    }
+    if ($VerifyPackage)
+    {
+        [pscustomobject]@{ Files = $files.Count }
+        return
     }
     [IO.Directory]::Move($stage, $root)
     Get-Item -LiteralPath $root
@@ -208,7 +254,7 @@ try
 finally
 {
     $zip.Dispose()
-    if (Test-Path -LiteralPath $stage -PathType Container)
+    if ($stage -and (Test-Path -LiteralPath $stage -PathType Container))
     {
         $actual = (Resolve-Path -LiteralPath $stage).Path
         $destinationParent = (Resolve-Path -LiteralPath $parent).Path
