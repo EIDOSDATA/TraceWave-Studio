@@ -56,6 +56,7 @@ pub(crate) use measurement_attachment::MAX_MEASUREMENT_ATTACHMENT_BYTES;
 pub use measurement_attachment::SelectedMeasurementAttachment;
 pub(crate) use measurement_history::MEASUREMENT_PROFILE;
 mod study;
+mod rf_validation;
 pub(crate) mod template;
 mod design_sweep;
 mod selection_recovery;
@@ -65,6 +66,8 @@ pub use output_work::DesktopOutputRequest;
 pub use result_pages::{ComparisonQuery, FieldQuery, PinnedResultQuery, PreparedResultExport, TargetAssessmentQuery};
 pub(crate) use network_import::{IMPORT_PROFILE as NETWORK_IMPORT_PROFILE, MAX_IMPORT_BYTES as MAX_NETWORK_IMPORT_BYTES, NETWORK_LIBRARY};
 pub(crate) use study::{StudyControl, StudyCreate};
+pub(crate) use rf_validation::{MUTATIONS as RF_VALIDATION_MUTATIONS, READS as RF_VALIDATION_READS,
+    RF_VALIDATION_PROFILE, RfValidationRequest};
 pub(crate) use design_sweep::{DESIGN_SWEEP_PROFILE, MAX_PROCESS_CSV_BYTES};
 pub(crate) use drawing::{DRAWING_BUILD_FORMATS, DRAWING_PROFILE};
 pub(crate) use drawing::pcb_board::{BOARD_FORMAT, BOARD_PROFILE, FOOTPRINT_FORMAT, FOOTPRINT_PROFILE, KiCadFormat};
@@ -228,6 +231,10 @@ struct State
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     study_receipts: BTreeMap<Uuid, ResponseReceipt>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    rf_validations: BTreeMap<Uuid, rf_validation::Campaign>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    rf_validation_receipts: BTreeMap<Uuid, ResponseReceipt>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     measurement_attachments: BTreeMap<Uuid, Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     measurement_receipts: BTreeMap<Uuid, ResponseReceipt>,
@@ -332,6 +339,8 @@ struct IndexedProject
     #[serde(default)]
     study_receipts: BTreeMap<Uuid, serde::de::IgnoredAny>,
     #[serde(default)]
+    rf_validation_receipts: BTreeMap<Uuid, serde::de::IgnoredAny>,
+    #[serde(default)]
     measurement_receipts: BTreeMap<Uuid, serde::de::IgnoredAny>,
     #[serde(default)]
     selection_receipts: BTreeMap<Uuid, SelectionReceipt>,
@@ -359,6 +368,7 @@ pub(crate) fn project_location(path: &Path) -> Result<Option<ProjectLocation>>
     let pcb_reading = state.jobs.values().any(|job| job.active_exchange() == Some("pcb_import_parse"));
     let requests = state.receipts.into_keys().chain(state.jobs.into_keys()).chain(state.cancellations.into_keys())
         .chain(state.archive_receipts.into_keys()).chain(state.study_receipts.into_keys())
+        .chain(state.rf_validation_receipts.into_keys())
         .chain(state.measurement_receipts.into_keys()).chain(state.pcb_import_receipts.into_keys())
         .chain(state.selection_receipts.keys().copied()).collect();
     Ok(Some(ProjectLocation {project_id:state.project_id, jobs, requests, selection_receipts:state.selection_receipts,
@@ -399,6 +409,8 @@ impl Project
             studies: BTreeMap::new(),
             design_sweeps: BTreeMap::new(),
             study_receipts: BTreeMap::new(),
+            rf_validations: BTreeMap::new(),
+            rf_validation_receipts: BTreeMap::new(),
             measurement_attachments: BTreeMap::new(),
             measurement_receipts: BTreeMap::new(),
             pcb_imports: BTreeMap::new(),
@@ -512,6 +524,7 @@ impl Project
             None
         }).chain(self.state.studies.values().map(|study| &study.snapshot))
             .chain(self.state.design_sweeps.values().map(|sweep| &sweep.snapshot))
+            .chain(self.state.rf_validations.values().map(|campaign| &campaign.snapshot))
     }
 
     /// @brief 이전 개정도 파일 해시와 식별자를 검증한 후 읽는다.
@@ -1053,6 +1066,7 @@ impl Project
             || self.state.cancellations.contains_key(&key) || self.state.study_receipts.contains_key(&key)
             || self.state.measurement_receipts.contains_key(&key)
             || self.state.selection_receipts.contains_key(&key) || self.state.pcb_import_receipts.contains_key(&key)
+            || self.state.rf_validation_receipts.contains_key(&key)
         {
             return Err(Error::Conflict("다른 기능에서 발급한 영수증입니다."));
         }
@@ -1073,6 +1087,18 @@ impl Project
     }
 
     fn admit_job_with_output(&mut self, request: JobRequest, now: i64, desktop: Option<output_work::DesktopOutput>) -> Result<Value>
+    {
+        self.admit_job_with_state(request, now, |state, _|
+        {
+            if let Some(desktop) = desktop
+            {
+                state.desktop_output = Some(desktop);
+            }
+        })
+    }
+
+    /// @brief 작업과 해당 작업을 소유하는 상태 변경을 하나의 게시로 처리한다.
+    fn admit_job_with_state(&mut self, request: JobRequest, now: i64, update: impl FnOnce(&mut State, &mut Job)) -> Result<Value>
     {
         let key = external_key(request.epoch, &request.key)?;
         if let Some(ack) = self.replay_job(request.epoch, &request.key, &request.digest, now)?
@@ -1101,13 +1127,10 @@ impl Project
         {
             return Err(Error::Resource("작업 보존 또는 대기열 상한에 도달했습니다."));
         }
-        let job = Job::accept(request.digest, request.expected, request.operation, now);
-        let ack = job.ack();
+        let mut job = Job::accept(request.digest, request.expected, request.operation, now);
         let mut state = self.state.clone();
-        if let Some(desktop) = desktop
-        {
-            state.desktop_output = Some(desktop);
-        }
+        update(&mut state, &mut job);
+        let ack = job.ack();
         state.jobs.insert(key, job);
         self.publish_state(state)?;
         Ok(ack)
@@ -1148,8 +1171,7 @@ impl Project
             return Ok(record.response.clone());
         }
         if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
-            || self.state.archive_receipts.contains_key(&key) || self.state.study_receipts.contains_key(&key)
-            || self.state.measurement_receipts.contains_key(&key)
+            || self.response_receipt(key).is_some()
         {
             return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
         }
@@ -1214,14 +1236,14 @@ impl Project
         self.state.cancellations.get(&key).or_else(|| self.state.archive_receipts.get(&key))
             .or_else(|| self.state.study_receipts.get(&key)).or_else(|| self.state.measurement_receipts.get(&key))
             .or_else(|| self.state.selection_receipts.get(&key).map(|receipt| &receipt.delivery))
-            .or_else(|| self.state.pcb_import_receipts.get(&key))
+            .or_else(|| self.state.pcb_import_receipts.get(&key)).or_else(|| self.state.rf_validation_receipts.get(&key))
     }
 
     fn receipt_count(&self) -> usize
     {
         self.state.receipts.len() + self.state.jobs.len() + self.state.cancellations.len() + self.state.archive_receipts.len()
             + self.state.study_receipts.len() + self.state.measurement_receipts.len() + self.state.selection_receipts.len()
-            + self.state.pcb_import_receipts.len()
+            + self.state.pcb_import_receipts.len() + self.state.rf_validation_receipts.len()
     }
 
     /// @brief 중단 상태를 기록하고 접수한 자료 작업을 원자적으로 완료한다.
@@ -1247,7 +1269,8 @@ impl Project
                     | Operation::PcbBoardBuild { .. } | Operation::PcbBoardVerify { .. }
                     | Operation::PcbFootprintBuild { .. } | Operation::PcbFootprintVerify { .. }
                     | Operation::PcbCamBuild { .. } | Operation::PcbCamVerify { .. } | Operation::PcbImportParse { .. });
-            if operation.state() == "running" && !repeatable
+            let campaign_step = state.rf_validations.values().any(|record| record.owns_job(key));
+            if operation.state() == "running" && (!repeatable || campaign_step)
             {
                 let error = matches!(operation.operation,Operation::DesignValidate {..}).then(|| {
                     ("error",json!({"domain_code":"E_CONFLICT","message":"이전 프로세스가 완료 전에 종료되었습니다."}))
@@ -1533,7 +1556,7 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
         version:STATE_VERSION.to_owned(), project_id, head, saved, revisions, history:Some(history),
         receipts:BTreeMap::new(), epoch:None, jobs:BTreeMap::new(), cancellations:BTreeMap::new(),
         publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), studies:BTreeMap::new(), design_sweeps:BTreeMap::new(),
-        study_receipts:BTreeMap::new(),
+        study_receipts:BTreeMap::new(), rf_validations:BTreeMap::new(), rf_validation_receipts:BTreeMap::new(),
         measurement_attachments:BTreeMap::new(), measurement_receipts:BTreeMap::new(), selection_receipts:BTreeMap::new(),
         pcb_imports:BTreeMap::new(), pcb_import_receipts:BTreeMap::new(),
         latest_cad_job:None, latest_geometry_job:None, latest_solver_job:None,

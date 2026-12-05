@@ -55,6 +55,10 @@ $env:TRACEWAVE_CATALOG = (Resolve-Path -LiteralPath $catalogPath).Path
 
 별도 빈 프로젝트의 스냅샷에서 공개 `solver.plan`의 `analysis_profile`을 `rfad.openems.reference-benchmark/0.1`로 지정한다. `settings`에는 같은 `case`와 `grid_mm`를 넣고 `solver.prepare`, `job.submit` 순으로 실행한다. 준비와 계산을 완료한 작업의 참조를 다음 작업에 전달한다. `postprocess_only`는 같은 준비 계획의 완료 결과를 지정하면 봉인한 파형과 NF2FF 결과로 새 후처리 자료를 만든다. [실제 작업의 네이티브 검증](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#고정-pec-다이폴의-실행과-재후처리)
 
+## 공개 RF 검증 캠페인
+
+공개 JSON-RPC와 MCP에서 `rf.validation.preview`로 빈 프로젝트의 예상 개정과 이름을 검토한다. 같은 이름·개정과 `review_hash`를 `rf.validation.create`에 전달한다. 각 `dipole-1`부터 `dipole-3`까지 `plan`과 `prepare`를 완료한 뒤 `solve`와 `postprocess`를 명시적으로 접수한다. `rf.validation.assess`가 별도 불변 판정을 발행하며, `rf.validation.get`에 보고서 ID를 주면 openEMS를 연결하지 않은 세션에서도 읽을 수 있다. [공개 입력과 예산](../01_개발문서/05_기능설계/04_해석결과/08_독립참조와_유한검증_계약.md#4-공개-rpc와-화면-조회-흐름) · [실제 실행과 재열기](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#공개-rf-검증-캠페인)
+
 ## 문헌 카드 원문 검증
 
 저장소 루트에서 아래 명령으로 내장 카드의 G031 중첩 ZIP과 Gerber 원문 행, G001·G008·G009의 PDF 식별자를 확인한다.

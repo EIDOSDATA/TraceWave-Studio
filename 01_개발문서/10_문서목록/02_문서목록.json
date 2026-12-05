@@ -28465,9 +28465,9 @@
       "path": "01_개발문서/05_기능설계/04_해석결과/08_독립참조와_유한검증_계약.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 19721,
-      "working_tree_sha256": "ca18b9d8072288c1e174379340c3dd4a4d816e8a7d4d8562ab11f6afe13c8de9",
-      "text_lines": 195,
+      "bytes": 20215,
+      "working_tree_sha256": "0e6d54043e2317e134f4231504fe668c815fd7c5a76851eee3b723e36afbfdb5",
+      "text_lines": 198,
       "text_status": "utf8_read"
     },
     {
@@ -32830,9 +32830,9 @@
       "path": "01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 18427,
-      "working_tree_sha256": "ddd9878049b2e91dace96b7845acc67d8e6dddf2479c100b4c47530074f4cc47",
-      "text_lines": 83,
+      "bytes": 21446,
+      "working_tree_sha256": "162e3800d4c3169a58f08b0af682fe59baa827c476dd53df68cb19afa7b224cd",
+      "text_lines": 97,
       "text_status": "utf8_read"
     },
     {
@@ -33438,17 +33438,17 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 10281,
-      "working_tree_sha256": "625ea3f2d0217137734c28253f8b20dd172ec902847014f9040a3b60cd048861",
-      "text_lines": 39,
+      "bytes": 10503,
+      "working_tree_sha256": "d8706d1900983992042a32be6a62f8c7edf12c3a3de5e4c421e5d6f6a0f8151e",
+      "text_lines": 41,
       "text_status": "utf8_read"
     },
     {
       "path": "01_개발문서/09_개발계획/08_새채팅_개발인계.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 3558,
-      "working_tree_sha256": "936707f27bd3ba9949af4c1b7ac47618072af53cde84f35317fded3452610fe2",
+      "bytes": 3453,
+      "working_tree_sha256": "751ea8bd4270d03c5149746f12ca04921e6b778133c86bdf5e662a658eb50488",
       "text_lines": 47,
       "text_status": "utf8_read"
     },
@@ -33959,9 +33959,9 @@
       "path": "Code/README.md",
       "category": "repository_guide",
       "review_scope": "개발 문서 진입/현재 상태 검토",
-      "bytes": 24417,
-      "working_tree_sha256": "c1dc4a03caa48a4e943f632b4e6f0b9feedaa57434fabef0ac5c25adb8e96fd9",
-      "text_lines": 190,
+      "bytes": 25249,
+      "working_tree_sha256": "70d2c4d2910b8254b0d82e334fc4dd072ea2750d0b0750615aba92263fcf80c1",
+      "text_lines": 194,
       "text_status": "utf8_read"
     },
     {

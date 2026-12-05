@@ -7,12 +7,12 @@ use serde_json::{Value, json};
 
 use crate::{Error, Result};
 
-const DIPOLE_DIRECTIVITY: f64 = 1.6409;
-const MAXIMUM_PATTERN_ERROR: f64 = 0.15;
-const RELATIVE_DIRECTIVITY_ERROR: f64 = 0.1;
-const EFFICIENCY_ERROR: f64 = 0.15;
-const DIPOLE_SOURCE: &str = "https://radiance.ece.utoronto.ca/ece422/notes/07-halfwave.pdf";
-const SHEET_SOURCE: &str = "https://fab.cba.mit.edu/classes/862.25/notes/circuits.pdf";
+pub(crate) const DIPOLE_DIRECTIVITY: f64 = 1.6409;
+pub(crate) const MAXIMUM_PATTERN_ERROR: f64 = 0.15;
+pub(crate) const RELATIVE_DIRECTIVITY_ERROR: f64 = 0.1;
+pub(crate) const EFFICIENCY_ERROR: f64 = 0.15;
+pub(crate) const DIPOLE_SOURCE: &str = "https://radiance.ece.utoronto.ca/ece422/notes/07-halfwave.pdf";
+pub(crate) const SHEET_SOURCE: &str = "https://fab.cba.mit.edu/classes/862.25/notes/circuits.pdf";
 
 /// @brief 로컬 검증 명령이 지정한 기준식의 입력과 보고서 형식을 연결한다.
 pub fn evaluate_rf_reference(kind: &str, input: &Value) -> Result<Value>

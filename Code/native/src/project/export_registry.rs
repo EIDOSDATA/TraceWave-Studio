@@ -243,7 +243,7 @@ impl Project
         else if self.state.receipts.contains_key(&request) || self.state.cancellations.contains_key(&request)
             || self.state.archive_receipts.contains_key(&request) || self.state.study_receipts.contains_key(&request)
             || self.state.measurement_receipts.contains_key(&request) || self.state.selection_receipts.contains_key(&request)
-            || self.state.pcb_import_receipts.contains_key(&request)
+            || self.state.pcb_import_receipts.contains_key(&request) || self.state.rf_validation_receipts.contains_key(&request)
         {
             return Err(Error::Conflict("같은 요청 키가 출력 이외의 작업에 사용되었습니다."));
         }

@@ -6,7 +6,8 @@ use crate::history::Direction;
 use crate::jobs::{CadPurpose, JobRequest, Operation};
 use crate::mesh::CAD_PROFILE;
 use crate::project::{ANNOTATION_COMMAND, EVIDENCE_METHOD, EVIDENCE_PROFILE, HANDOFF_PROFILE, MAX_RECEIPTS, PACKAGE_BUILD, PACKAGE_LIST,
-    PACKAGE_PREVIEW, PACKAGE_READ, PACKAGE_RECEIPT, PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
+    PACKAGE_PREVIEW, PACKAGE_READ, PACKAGE_RECEIPT, PublicEdit, PublicRequest, RETENTION_SECONDS,
+    RF_VALIDATION_MUTATIONS, RF_VALIDATION_PROFILE, RF_VALIDATION_READS, RfValidationRequest, external_key};
 use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_REFERENCE_PROFILE, NATIVE_RUNTIME_PROFILE, RadiationPage};
 use crate::workspace::{CreationRequest, Workspace};
 use crate::{Catalog, Error, Project, canonical_bytes, canonical_hash};
@@ -455,6 +456,10 @@ impl Session
             || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method) || SWEEP_SELECTION_READS.contains(&method)
         {
             return domain_result(id, self.solver_view(method, params, now));
+        }
+        if RF_VALIDATION_READS.contains(&method) || RF_VALIDATION_MUTATIONS.contains(&method)
+        {
+            return domain_result(id, self.rf_validation_request(method, params, now));
         }
         if STUDY_READS.contains(&method) || STUDY_MUTATIONS.contains(&method)
         {
@@ -1140,6 +1145,35 @@ impl Session
         Ok(self.project().latest_cad())
     }
 
+    /// @brief JSON-RPC와 MCP가 동일한 프로젝트에서 RF 검증 캠페인을 관리한다.
+    fn rf_validation_request(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
+    {
+        let context = &params["context"];
+        let input = &params["input"];
+        if !fields(context, &["project_id"]) || identity(&context["project_id"])? != self.project().id()
+        {
+            return Err(Error::Schema("RF 검증에는 소유 프로젝트 ID가 필요합니다."));
+        }
+        if RF_VALIDATION_MUTATIONS.contains(&method)
+        {
+            let (key, epoch) = mutation_identity(params)?;
+            let digest = canonical_hash(&json!({"method": method, "context": context, "input": input}))?;
+            let request = RfValidationRequest {epoch, key, digest, input};
+            let engine = self.openems.clone();
+            let busy = matches!(&self.authority, Authority::Workspace {background, ..} if background.values().any(project_has_openems));
+            return self.project_mut().rf_validation_mutate(method, request, engine.as_deref(), busy, now);
+        }
+        if !fields(params, &["contract_version", "context", "input"])
+        {
+            return Err(Error::Schema("RF 검증 조회에는 계약, 프로젝트 및 명시 입력이 필요합니다."));
+        }
+        if params["contract_version"] != VERSION
+        {
+            return Err(Error::Version("지원하지 않는 RF 검증 조회 계약입니다."));
+        }
+        self.project().rf_validation_read(method, input, self.openems.as_deref(), now)
+    }
+
     fn study_request(&mut self, method: &str, params: &Value, now: i64) -> crate::Result<Value>
     {
         let context = &params["context"];
@@ -1743,6 +1777,7 @@ fn method_requires_project(method: &str) -> bool
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method) || EXPORT_READS.contains(&method)
         || method == EVIDENCE_METHOD || HANDOFF_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
+        || RF_VALIDATION_READS.contains(&method)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method) || pcb_import::READS.contains(&method)
         || method == "template.synthesize"
@@ -1936,6 +1971,7 @@ fn project_methods() -> Map<String, Value>
         (&[PACKAGE_PREVIEW,PACKAGE_LIST,PACKAGE_READ,PACKAGE_RECEIPT],HANDOFF_PROFILE),
         (RESULT_READS, "rfad.result-workspace/0.1"),
         (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1"),
+        (RF_VALIDATION_READS, RF_VALIDATION_PROFILE), (RF_VALIDATION_MUTATIONS, RF_VALIDATION_PROFILE),
         (SWEEP_READS, crate::project::DESIGN_SWEEP_PROFILE),
         (SWEEP_MUTATIONS, crate::project::DESIGN_SWEEP_PROFILE),
         (SWEEP_SELECTION_READS, "rfad.sweep-selection/0.1"),
@@ -2101,7 +2137,7 @@ fn is_mutation(name: &str) -> bool
 fn is_project_mutation(name: &str) -> bool
 {
     matches!(name,"job.cancel" | APPLY_COMMAND | PACKAGE_BUILD | crate::project::template::APPLY)
-        || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name)
+        || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name) || RF_VALIDATION_MUTATIONS.contains(&name)
         || MEASUREMENT_MUTATIONS.contains(&name) || pcb_import::MUTATIONS.contains(&name)
         || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
@@ -2613,6 +2649,91 @@ impl<'de> Visitor<'de> for WireVisitor
 mod tests
 {
     use super::*;
+
+    /// @brief 실행기 없는 캠페인의 판정 해시와 공개 재전송을 프로세스 재시작 뒤에도 검증한다.
+    #[test]
+    fn rf_validation_preserves_review_report_and_receipts()
+    {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("독립 검증 프로젝트");
+        let project_id = Uuid::new_v4();
+        let revision = Uuid::new_v4();
+        let document = json!({"schema_version": "rfad.project/0.6", "project_id": project_id, "revision_id": revision,
+            "parent_revision_ids": [], "metadata": {"name": "독립 검증 프로젝트"},
+            "frames": {"world": {"handedness": "right", "translation_si": [0.0, 0.0, 0.0],
+                "rotation": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]}}});
+        let project = Project::create(&path, &document).unwrap();
+        let mut session = Session::new(project, Transport::JsonRpc);
+        let epoch = session.project_mut().issue_epoch(100).unwrap().id;
+        let read = |input| json!({"contract_version": VERSION, "context": {"project_id": project_id}, "input": input});
+        let request = |input, key|
+        {
+            let mut request = read(input);
+            request["request_key"] = json!(key);
+            request["request_key_epoch"] = json!(epoch);
+            request
+        };
+        let preview = session.rpc(json!(1), "rf.validation.preview", &read(json!({
+            "expected_revision": revision, "name": "빈 합성 사례"
+        })), 101);
+        assert_eq!(preview["result"]["execution_available"], false);
+        let create = request(json!({"expected_revision": revision, "name": "빈 합성 사례",
+            "review_hash": preview["result"]["review_hash"]}), "고정 검증 접수");
+        let created = session.rpc(json!(2), "rf.validation.create", &create, 102);
+        let id = &created["result"]["validation_id"];
+        assert!(id.is_string(), "{created}");
+        assert_eq!(session.project().snapshots().count(), 1);
+        let advance = request(json!({"validation_id": id, "case_id": "dipole-1", "phase": "plan"}), "실행기 없음");
+        let blocked = session.rpc(json!(3), "rf.validation.advance", &advance, 103);
+        assert_eq!(blocked["error"]["data"]["domain_code"], "E_VERSION");
+        let assess = request(json!({"validation_id": id}), "판정 접수");
+        let first = session.rpc(json!(4), "rf.validation.assess", &assess, 104)["result"].clone();
+        assert_eq!(first["status"], "partial_evidence");
+        let report = read(json!({"validation_id": id, "report_id": first["report_id"]}));
+        drop(session);
+        let mut session = Session::new(Project::open(&path).unwrap(), Transport::JsonRpc);
+        assert_eq!(session.rpc(json!(5), "rf.validation.assess", &assess, 105)["result"], first);
+        let mut reopened = session.rpc(json!(6), "rf.validation.get", &report, 106)["result"].clone();
+        assert_eq!(reopened["rows"].as_array().unwrap().len(), 9);
+        assert_eq!(reopened["assessment_hash"], first["assessment_hash"]);
+        reopened["assessment_hash"] = Value::Null;
+        assert_eq!(json!(canonical_hash(&reopened).unwrap()), first["assessment_hash"]);
+        let artifact = path.join(first["artifact"]["uri"].as_str().unwrap());
+        let mut bytes = std::fs::read(&artifact).unwrap();
+        bytes[0] = b' ';
+        std::fs::write(artifact, bytes).unwrap();
+        let corrupt = session.rpc(json!(7), "rf.validation.get", &report, 107);
+        assert_eq!(corrupt["error"]["data"]["domain_code"], "E_HASH");
+
+        let executable = directory.path().join(format!("openEMS{}", std::env::consts::EXE_SUFFIX));
+        let transform = executable.with_file_name(format!("nf2ff{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&executable, b"openEMS fixture identity").unwrap();
+        std::fs::write(&transform, b"nf2ff fixture identity").unwrap();
+        session.openems = Some(executable.clone());
+        let input = json!({"expected_revision": revision, "name": "시간 예산 경계"});
+        let preview = session.rpc(json!(8), "rf.validation.preview", &read(input.clone()), 108);
+        let mut input = input;
+        input["review_hash"] = preview["result"]["review_hash"].clone();
+        let created = session.rpc(json!(9), "rf.validation.create", &request(input, "시간 예산 접수"), 109);
+        let id = &created["result"]["validation_id"];
+        assert!(id.is_string(), "{created}");
+        let plan = request(json!({"validation_id": id, "case_id": "dipole-1", "phase": "plan"}), "첫 예약");
+        let accepted = session.rpc(json!(10), "rf.validation.advance", &plan, 110);
+        assert_eq!(accepted["result"]["phase"], "plan");
+        std::fs::write(&transform, b"changed nf2ff identity").unwrap();
+        let advance = request(json!({"validation_id": id, "case_id": "dipole-2", "phase": "plan"}), "새 예약");
+        let changed = session.rpc(json!(11), "rf.validation.advance", &advance, 111);
+        assert_eq!(changed["error"]["data"]["domain_code"], "E_VERSION");
+        std::fs::write(&transform, b"nf2ff fixture identity").unwrap();
+        let exceeded = session.rpc(json!(12), "rf.validation.advance", &advance, 10911);
+        assert_eq!(exceeded["error"]["data"]["domain_code"], "E_RESOURCE");
+        assert_eq!(session.rpc(json!(13), "rf.validation.advance", &plan, 10911)["result"], accepted["result"]);
+        let view = session.rpc(json!(14), "rf.validation.get", &read(json!({"validation_id": id, "report_id": null})), 10911);
+        assert_eq!(view["result"]["usage"]["native_solves"]["value"], 0);
+        assert_eq!(view["result"]["usage"]["worker_calls"]["value"], 0);
+        assert_eq!(view["result"]["usage"]["wall_seconds"]["value"], 10801);
+        assert!(view["result"]["cases"][1]["phase_states"].as_object().unwrap().is_empty());
+    }
 
     /// @brief 설계 검증의 접수 개정과 영수증을 다음 편집 및 재시작 이후에도 보존한다.
     #[test]

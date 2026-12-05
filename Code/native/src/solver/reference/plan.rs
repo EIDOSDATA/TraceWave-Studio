@@ -67,7 +67,7 @@ pub(super) fn validated_fixture(plan: &Value) -> Result<FixedDipole>
 }
 
 /// @brief 일반 설계를 암묵적으로 소비하지 않도록 봉인 원본과 빈 항등 좌표계 조건을 검사한다.
-fn validate_source(source: &Value, snapshot: &Value) -> Result<Uuid>
+pub(crate) fn validate_source(source: &Value, snapshot: &Value) -> Result<Uuid>
 {
     let source_fields = source.as_object().ok_or(Error::Schema("고정 PEC의 프로젝트 원본이 필요합니다."))?;
     for key in ["project_id", "revision_id", "schema_version"]

@@ -12,7 +12,7 @@ mod plan;
 mod result;
 mod run;
 
-pub(crate) use plan::{make_plan, prepare_plan};
+pub(crate) use plan::{make_plan, prepare_plan, validate_source};
 pub(super) use run::execute;
 
 const CASE: &str = "pec-dipole-nf2ff";
@@ -73,6 +73,12 @@ pub(crate) fn prepare_reference_dipole(input: &Value) -> Result<Value>
         "fdtd_executed": false,
         "physics_validated": false
     }))
+}
+
+/// @brief 캠페인의 검토 해시에 반영할 정확한 고정 입력을 반환한다.
+pub(crate) fn reference_fixture(project_id: Uuid, settings: &Value) -> Result<Value>
+{
+    Ok(FixedDipole::from_settings(project_id, settings)?.fixture())
 }
 
 impl FixedDipole
