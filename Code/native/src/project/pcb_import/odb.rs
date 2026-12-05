@@ -3,6 +3,7 @@
 use super::manufacturing::{Point,point};
 use super::*;
 
+mod copper;
 mod panel;
 mod zip_input;
 
@@ -12,11 +13,13 @@ pub(super) const ODB_FORMAT: &str = "odbpp_zip";
 const PROFILE_ONLY: &str = "같은 보드 외곽을 확인한 뒤 직선 내부 절삭을 반영합니다. 층·넷·홀·부품은 원문에 보존합니다.";
 const REVIEW_ONLY: &str = "지원하는 단일 보드 직선 프로파일이 없어 원문을 읽기만 합니다.";
 
-/// @brief 실제 컨테이너, matrix, 프로파일과 반복 해석 코드의 출처를 고정한다.
+/// @brief 실제 컨테이너, 보드 구조와 동박 해석 코드의 출처를 고정한다.
 pub(super) fn identity() -> Result<Value>
 {
     let source = json!({"entry":sha256(include_bytes!("odb.rs")),"zip":sha256(include_bytes!("odb/zip_input.rs")),
-        "panel":sha256(include_bytes!("odb/panel.rs")),"archive_reader":"zip-4.6.1"});
+        "panel":sha256(include_bytes!("odb/panel.rs")),"copper":sha256(include_bytes!("odb/copper.rs")),
+        "geometry":sha256(include_bytes!("manufacturing.rs")),"regions":sha256(include_bytes!("manufacturing/regions.rs")),
+        "archive_reader":"zip-4.6.1","polygon_validation":"geo-0.34.0","polygon_union":"i_overlay-9.2.1"});
     Ok(json!({"profile_id":"rfad.native-odbpp-parser/0.1","engine":"rust","entry_sha256":source["entry"],
         "source_sha256":canonical_hash(&source)?}))
 }
@@ -81,7 +84,19 @@ fn read(raw: &[u8]) -> Result<Value>
     {
         None
     };
-    let (code,mut message) = if editable.is_some()
+    let copper = if let [step] = steps.as_slice() && editable.is_some()
+    {
+        copper::inspect(&mut archive,&format!("{steps_dir}{step}/"),&matrix)?
+    }
+    else
+    {
+        copper::Copper::default()
+    };
+    let (code,mut message) = if !copper.traces.is_empty()
+    {
+        ("odbpp_partial_copper",format!("외곽과 절삭을 대조합니다. 층과 넷을 지정하면 EDA 배선 참조가 있는 직선 및 원호 {}개를 반영합니다. 나머지 제조 정보는 원문에 보존합니다.",copper.traces.len()))
+    }
+    else if editable.is_some()
     {
         ("odbpp_profile_only",PROFILE_ONLY.to_owned())
     }
@@ -89,6 +104,15 @@ fn read(raw: &[u8]) -> Result<Value>
     {
         ("odbpp_review_only",REVIEW_ONLY.to_owned())
     };
+    if !copper.regions.areas.is_empty() || copper.regions.exclusion_count > 0
+    {
+        message.push_str(&format!(" 적용 가능한 채움 동박 {}개, 제외 {}건.",copper.regions.areas.len(),copper.regions.exclusion_count));
+        for reason in &copper.regions.reasons
+        {
+            message.push(' ');
+            message.push_str(reason);
+        }
+    }
     if !panels.is_empty()
     {
         let arrays: Vec<_> = panels.iter().flat_map(|panel| panel["repeats"].as_array().into_iter().flatten()).collect();
@@ -102,8 +126,9 @@ fn read(raw: &[u8]) -> Result<Value>
     }
     Ok(json!({"schema":"rfad.odbpp-read/0.1","version":version,"source_sha256":sha256(raw),"steps":steps,
         "steps_with_eda":steps_with_eda,"layer_count":layer_count,"feature_files":features,"panels":panels,"panel_exclusions":panel_exclusions,
-        "editable_profile":editable,"editable_traces":[],"editable_pads":[],"editable_holes":[],"editable_stack":[],
-        "editable_components":[],"editable_regions":[],"region_exclusions":[],"region_exclusion_count":0,
+        "editable_profile":editable,"editable_traces":copper.traces,"editable_pads":[],"editable_holes":[],"editable_stack":[],
+        "editable_components":[],"editable_regions":copper.regions.areas,"region_exclusions":copper.regions.exclusions,
+        "region_exclusion_count":copper.regions.exclusion_count,
         "losses":[{"code":code,"message":message,"raw_preserved":true}]}))
 }
 

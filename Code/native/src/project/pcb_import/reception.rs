@@ -259,7 +259,7 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
     let mut layers = Choices::default();
     let mut nets = Choices::default();
     let mut ipc_profile = false;
-    let mut odb_profile = false;
+    let mut manufacturing_profile = false;
     let mut contact_count = 0;
     let mut stack_count = 0;
     let mut component_count = 0;
@@ -267,11 +267,6 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
     for record in records
     {
         let data = &record["data"];
-        if data["schema"] == "rfad.odbpp-read/0.1"
-        {
-            odb_profile = data["editable_profile"].is_object();
-            continue;
-        }
         if matches!(data["schema"].as_str(),Some("rfad.xnc-read/0.1" | "rfad.gerber-job-read/0.1"))
         {
             continue;
@@ -282,9 +277,10 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
             gerber_mapping(file,data,&mut layers,&mut nets)?;
             continue;
         }
-        if data["schema"] == "rfad.ipc2581-read/0.1"
+        if matches!(data["schema"].as_str(),Some("rfad.ipc2581-read/0.1" | "rfad.odbpp-read/0.1"))
         {
-            ipc_profile = data["editable_profile"].is_object();
+            manufacturing_profile = data["editable_profile"].is_object();
+            ipc_profile = manufacturing_profile && data["schema"] == "rfad.ipc2581-read/0.1";
             for row in rows(&data["editable_traces"])
             {
                 manufacturing_layer(&mut layers,&row["layer"])?;
@@ -384,7 +380,7 @@ pub(super) fn mapping_sources(report: &Value) -> Result<Value>
                 || format!("원문에 보존되는 미지원 항목: {code}"),str::to_owned);
         Ok(json!({"id":canonical_hash(row)?,"message":message,"original":row}))
     }).collect::<Result<Vec<_>>>()?;
-    Ok(json!({"layers":layers.rows,"nets":nets.rows,"losses":losses,"manufacturing_profile_available":ipc_profile || odb_profile,
+    Ok(json!({"layers":layers.rows,"nets":nets.rows,"losses":losses,"manufacturing_profile_available":manufacturing_profile,
         "ipc_profile_available":ipc_profile,"region_count":region_count,"contact_count":contact_count,"stack_count":stack_count,
         "component_count":component_count}))
 }
