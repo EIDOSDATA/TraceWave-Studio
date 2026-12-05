@@ -1,10 +1,13 @@
 //! @brief 일반 설계 명령에서 원래 참조와 검증한 값을 한 개정에 저장한다.
 
+mod geometry;
+mod geometry_dependencies;
 mod port;
 mod stack;
 pub(super) use stack::validate_intervals;
 
 use super::{Edit, EditTarget, NativeCommand, PendingEdit, Project, editable_archive_hash, external_key};
+use super::footprint_metadata;
 use super::parameter_edit::{checked_quantity, has_active_pour, occupied};
 use crate::{Error, MoveReceipt, Result};
 use geo::{Area, Coord, LineString, Polygon, Validation};
@@ -24,7 +27,8 @@ pub(crate) enum DesignKind
 
 impl DesignKind
 {
-    pub(crate) const COMMANDS: &[&str] = &["board.set", "net.set", "net.remove", "material.set", "material.remove", "layer.set", "layer.remove", "port.set", "port.remove"];
+    pub(crate) const COMMANDS: &[&str] = &["board.set", "net.set", "net.remove", "material.set", "material.remove",
+        "layer.set", "layer.remove", "port.set", "port.remove", "geometry.set", "geometry.remove"];
 
     pub(crate) fn parse(name: &str) -> Option<Self>
     {
@@ -39,6 +43,8 @@ impl DesignKind
             "layer.remove" => Some(Self::Remove(Entity::Layer)),
             "port.set" => Some(Self::Set(Entity::Port)),
             "port.remove" => Some(Self::Remove(Entity::Port)),
+            "geometry.set" => Some(Self::Set(Entity::Geometry)),
+            "geometry.remove" => Some(Self::Remove(Entity::Geometry)),
             _ => None,
         }
     }
@@ -61,6 +67,7 @@ pub(crate) enum Entity
     Material,
     Layer,
     Port,
+    Geometry,
 }
 
 impl Entity
@@ -73,6 +80,7 @@ impl Entity
             Self::Material => "material",
             Self::Layer => "layer",
             Self::Port => "port",
+            Self::Geometry => "geometry",
         }
     }
 
@@ -84,6 +92,7 @@ impl Entity
             Self::Material => "materials",
             Self::Layer => "stackup",
             Self::Port => "ports",
+            Self::Geometry => "geometry",
         }
     }
 }
@@ -106,7 +115,15 @@ impl Project
             return Ok(receipt);
         }
         let before = self.read_revision(expected)?;
-        let changed = design_edit(&before, kind, payload)?;
+        let mut changed = design_edit(&before, kind, payload)?;
+        let mut forward = json!({"type": kind.command(), "payload": payload});
+        if matches!(kind, DesignKind::Set(Entity::Geometry) | DesignKind::Remove(Entity::Geometry))
+        {
+            let metadata = footprint_metadata::update(&before, &mut changed.document, None)?;
+            forward = footprint_metadata::command(forward, footprint_metadata::inverse(&metadata));
+            changed.changed_ids.extend(footprint_metadata::changed_ids(&metadata)?);
+            changed.inverse = footprint_metadata::command(changed.inverse, metadata);
+        }
         let invalidation = INVALIDATION.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
         let mut history = self.edit_history().clone();
         history.record(Edit {
@@ -118,7 +135,7 @@ impl Project
             json!({"from": before["schema_version"], "to": SCHEMA, "original_revision": expected}));
         edit.changed_ids = changed.changed_ids;
         edit.invalidation_set = Some(invalidation);
-        edit.native_command = Some(NativeCommand::Design {forward: json!({"type": kind.command(), "payload": payload}),
+        edit.native_command = Some(NativeCommand::Design {forward,
             inverse: changed.inverse, schema_migration: migration});
         self.commit_edit(changed.document, edit, history)
     }
@@ -153,8 +170,32 @@ fn design_edit(before: &Value, kind: DesignKind, payload: &Value) -> Result<Desi
 /// @brief 보존한 정방향·역방향 설계 편집이 실제 개정과 일치하는지 재검증할 사본을 만든다.
 pub(crate) fn apply_design_archive(before: &Value, operation: &Value) -> Result<Value>
 {
-    let kind = operation["type"].as_str().and_then(DesignKind::parse).ok_or(Error::Unsupported("지원하지 않는 설계 명령입니다."))?;
-    Ok(design_edit(before, kind, &operation["payload"])?.document)
+    let (inner, replay) = footprint_metadata::split(operation);
+    let kind = inner["type"].as_str().and_then(DesignKind::parse).ok_or(Error::Unsupported("지원하지 않는 설계 명령입니다."))?;
+    let mut changed = design_edit(before, kind, &inner["payload"])?;
+    if matches!(kind, DesignKind::Set(Entity::Geometry) | DesignKind::Remove(Entity::Geometry))
+    {
+        footprint_metadata::update(before, &mut changed.document, replay)?;
+    }
+    Ok(changed.document)
+}
+
+/// @brief 보존 이력에서 도체 ID 뒤에 실제로 수정 상태가 바뀐 풋프린트 ID만 복원한다.
+pub(crate) fn archived_geometry_ids(operation: &Value) -> Result<Option<Vec<Uuid>>>
+{
+    let (inner, replay) = footprint_metadata::split(operation);
+    let field = match inner["type"].as_str()
+    {
+        Some("geometry.set") => &inner["payload"]["geometry"]["id"],
+        Some("geometry.remove") => &inner["payload"]["id"],
+        _ => return Ok(None),
+    };
+    let mut changed = vec![uuid(field, "command.payload.id")?];
+    if let Some(entries) = replay
+    {
+        changed.extend(footprint_metadata::changed_ids(rows(entries))?);
+    }
+    Ok(Some(changed))
 }
 
 /// @brief 현재 설계의 보존 이력에서 외곽을 바꾼 두 기판 ID의 순서를 복원한다.
@@ -186,9 +227,13 @@ pub(super) fn design_history_schema(first: &Value, second: &Value) -> Result<Opt
     let mut candidate = before.clone();
     candidate["schema_version"] = json!(SCHEMA);
     candidate["board"] = after["board"].clone();
-    for key in ["nets", "materials", "stackup", "ports"]
+    for key in ["nets", "materials", "stackup", "ports", "geometry"]
     {
         candidate[key] = after[key].clone();
+    }
+    if let Some(pcb) = after.get("pcb")
+    {
+        candidate["pcb"] = pcb.clone();
     }
     Ok((editable_archive_hash(&candidate)? == editable_archive_hash(after)?).then(|| json!(SCHEMA)))
 }
@@ -364,13 +409,20 @@ fn edit_entity(document: &mut Value, payload: &Value, entity: Entity, set: bool)
     let replacement = if set
     {
         let mut value = payload[kind].clone();
-        let name = value["name"].as_str().filter(|name| !name.trim().is_empty() && name.chars().count() <= 256 && !name.contains('\0'))
-            .ok_or_else(|| Error::at_path("E_SCHEMA", "설계 문자열이 유효하지 않습니다.", &format!("{collection}.name")))?;
+        let name = if entity == Entity::Geometry && value.get("name").is_none()
+        {
+            None
+        }
+        else
+        {
+            Some(value["name"].as_str().filter(|name| !name.trim().is_empty() && name.chars().count() <= 256 && !name.contains('\0'))
+                .ok_or_else(|| Error::at_path("E_SCHEMA", "설계 문자열이 유효하지 않습니다.", &format!("{collection}.name")))?)
+        };
         if current.is_none() && (occupied(document, &key) || document["parameters"].get(&key).is_some())
         {
             return Err(Error::at_path("E_CONFLICT", "설계 ID가 다른 객체 ID와 충돌합니다.", &format!("{collection}.id")));
         }
-        if rows(&document[collection]).iter().any(|row| row["id"] != key && row["name"] == name)
+        if name.is_some_and(|name| rows(&document[collection]).iter().any(|row| row["id"] != key && row["name"] == name))
         {
             return Err(Error::at_path("E_CONFLICT", "동일 collection의 이름이 중복됩니다.", &format!("{collection}.name")));
         }
@@ -384,6 +436,7 @@ fn edit_entity(document: &mut Value, payload: &Value, entity: Entity, set: bool)
             Entity::Material => stack::material(document, &mut value, &format!("{collection}.{key}"))?,
             Entity::Layer => stack::layer(document, &mut value, &format!("{collection}.{key}"))?,
             Entity::Port => port::validate(document, &mut value, &format!("{collection}.{key}"))?,
+            Entity::Geometry => geometry::validate(document, &mut value, &format!("{collection}.{key}"))?,
         }
         Some(value)
     }
@@ -399,6 +452,7 @@ fn edit_entity(document: &mut Value, payload: &Value, entity: Entity, set: bool)
             Entity::Material => stack::material_references(document, &key)?,
             Entity::Layer => stack::layer_references(document, &key)?,
             Entity::Port => port::references(document, &key)?,
+            Entity::Geometry => geometry::references(document, &key)?,
         }
         None
     };
@@ -409,6 +463,10 @@ fn edit_entity(document: &mut Value, payload: &Value, entity: Entity, set: bool)
         return Err(Error::Unsupported("활성 구리면의 재채움을 검증한 뒤 적층 순서 변경을 적용할 수 있습니다.").at_field("stackup"));
     }
 
+    if entity == Entity::Geometry
+    {
+        geometry_dependencies::check(document, &key, current.as_ref(), replacement.as_ref())?;
+    }
     let entries = document[collection].as_array_mut().ok_or(Error::Schema("설계 객체 목록이 필요합니다."))?;
     entries.retain(|row| row["id"] != key);
     if let Some(replacement) = replacement
@@ -424,7 +482,7 @@ fn edit_entity(document: &mut Value, payload: &Value, entity: Entity, set: bool)
         }
         check_count(document, collection)?;
     }
-    if entity == Entity::Layer
+    if matches!(entity, Entity::Layer | Entity::Geometry)
     {
         stack::validate_layers(document)?;
     }
@@ -457,6 +515,10 @@ fn missing_reference(collection: &str, row: &Value, attribute: &str) -> Error
 
 fn check_count(document: &Value, collection: &str) -> Result<()>
 {
+    if rows(&document["geometry"]).len() > 10_000
+    {
+        return Err(Error::Resource("2D 형상 수 상한 10000개를 초과했습니다.").at_field("geometry"));
+    }
     let common = ["materials", "stackup", "nets", "ports"].iter().map(|name| rows(&document[*name]).len()).sum::<usize>();
     if common > 256
     {

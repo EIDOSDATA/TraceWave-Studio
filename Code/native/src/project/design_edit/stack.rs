@@ -196,8 +196,13 @@ pub(super) fn validate_layers(document: &Value) -> Result<()>
             }
             for pin in rows(&row["pad_ids"])
             {
-                let pad = geometry.iter().find(|item| item["id"] == *pin);
-                let order = pad.and_then(|pad| layer(&pad["layer_id"])).and_then(|layer| layer["order"].as_u64());
+                let pad = geometry.iter().find(|item| item["id"] == *pin)
+                    .ok_or_else(|| missing_reference("geometry", row, "pad_ids"))?;
+                if pad["kind"] != "pad"
+                {
+                    return Err(Error::at_path("E_GEOMETRY", "비아 패드 참조는 pad 형상이어야 합니다.", &format!("{path}.pad_ids")));
+                }
+                let order = layer(&pad["layer_id"]).and_then(|layer| layer["order"].as_u64());
                 if order.is_none_or(|order| !(lower..=upper).contains(&order))
                 {
                     return Err(Error::at_path("E_GEOMETRY", "비아 패드가 연결 층 범위를 벗어났습니다.", &format!("{path}.pad_ids")));
@@ -216,7 +221,7 @@ pub(super) fn validate_layers(document: &Value) -> Result<()>
     Ok(())
 }
 
-fn ulp(value: f64) -> f64
+pub(super) fn ulp(value: f64) -> f64
 {
     let value = value.abs();
     if value == f64::MAX { value - value.next_down() } else { value.next_up() - value }

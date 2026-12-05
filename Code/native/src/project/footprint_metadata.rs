@@ -119,7 +119,7 @@ fn member<'a>(document: &'a Value, collection: &str, id: &Value) -> Option<&'a V
 }
 
 /// @brief 이름, 단위 표기와 출처를 건드리지 않고 참조가 실제 소비하는 SI 값의 변화를 읽는다.
-fn physical_value(document: &Value, value: &Value) -> Result<Value>
+pub(super) fn physical_value(document: &Value, value: &Value) -> Result<Value>
 {
     match value
     {
