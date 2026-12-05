@@ -1,6 +1,8 @@
 //! @brief 공개 발행의 봉인 파일, 고정 식별자 및 범위 조회를 관리한다.
 
 use super::{Error, MAX_ZIP, PROFILE, PathBuf, Project, Reference, Result, Value, export, fs, json, validate_path};
+use crate::canonical::sha256;
+use crate::project::HANDOFF_PROFILE;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
@@ -11,7 +13,7 @@ use uuid::Uuid;
 
 pub(crate) const ARCHIVE_EXPORT_PROFILE: &str = PROFILE;
 pub(crate) const ARCHIVE_CHUNK_BYTES: u64 = 128 * 1024;
-const MAX_PACKAGES: usize = 32;
+pub(crate) const MAX_PUBLICATIONS: usize = 32;
 
 /// @brief 공개 발행에 고정할 개정, 포함 범위, 검토 및 요청 키다.
 pub(crate) struct ArchiveBuildRequest<'a>
@@ -28,10 +30,12 @@ pub(crate) struct ArchiveBuildRequest<'a>
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Publication
 {
-    profile: String,
+    pub profile: String,
     project_id: Uuid,
     pub package_id: Uuid,
     revision_id: Uuid,
+    #[serde(default,skip_serializing_if = "Option::is_none")]
+    snapshot_id: Option<Uuid>,
     artifact: Reference,
     review_hash: String,
     file_name: String,
@@ -50,7 +54,7 @@ impl Publication
             existing.verified_range(project, 0, 0)?;
             return Ok(existing.clone());
         }
-        if stored.len() >= MAX_PACKAGES
+        if stored.len() >= MAX_PUBLICATIONS
         {
             return Err(Error::Resource("보존 ZIP 발행 목록이 32개에 도달했습니다."));
         }
@@ -58,6 +62,7 @@ impl Publication
         let file = format!("{identity}.rfad.zip");
         let publication = Self {
             profile:PROFILE.to_owned(), project_id:project.id(), package_id:identity, revision_id:request.expected,
+            snapshot_id:None,
             artifact:Reference {uri:format!("{}/handoff/{file}", project.api_path()?),
                 bytes:encoded.raw.len() as u64, sha256:encoded.sha256},
             review_hash:request.review_hash.to_owned(),
@@ -67,6 +72,28 @@ impl Publication
         let output = publication.file_path(project, true)?;
         export::publish_file(&output, &encoded.raw, true)?;
         Ok(publication)
+    }
+
+    /// @brief 조회 전용 묶음의 불변 식별자에 검증한 ZIP을 한 번 게시한다.
+    pub(crate) fn publish_handoff(project: &Project, snapshot: &Value, review: &str, raw: &[u8]) -> Result<Self>
+    {
+        let identity = Self::handoff_id(project.id(),review);
+        let revision_id: Uuid = serde_json::from_value(snapshot["revision_id"].clone())?;
+        let publication = Self {
+            profile:HANDOFF_PROFILE.to_owned(),project_id:project.id(),package_id:identity,revision_id,
+            snapshot_id:Some(serde_json::from_value(snapshot["snapshot_id"].clone())?),
+            artifact:Reference {uri:format!("{}/handoff/{identity}.rfad.zip",project.api_path()?),
+                bytes:raw.len() as u64,sha256:sha256(raw)},review_hash:review.to_owned(),
+            file_name:format!("TraceWave-{}.rfad.zip",&revision_id.to_string()[..8]),chunk_bytes:ARCHIVE_CHUNK_BYTES,
+        };
+        let output = publication.file_path(project,true)?;
+        export::publish_file(&output,raw,true)?;
+        Ok(publication)
+    }
+
+    pub(crate) fn handoff_id(project: Uuid, review: &str) -> Uuid
+    {
+        Uuid::new_v5(&project,format!("handoff:{review}").as_bytes())
     }
 
     pub fn read(&self, project: &Project, sha256: &str, offset: u64) -> Result<Value>
@@ -83,7 +110,7 @@ impl Publication
         let end = (offset + ARCHIVE_CHUNK_BYTES).min(total);
         let raw = self.verified_range(project, offset, end)?;
         Ok(json!({
-            "profile":PROFILE,"project_id":project.id(),"package_id":self.package_id,
+            "profile":self.profile,"project_id":project.id(),"package_id":self.package_id,
             "sha256":sha256,"total":total,"offset":offset,"next_offset":(end < total).then_some(end),
             "content_base64":STANDARD.encode(raw),
         }))
@@ -101,10 +128,10 @@ impl Publication
                 Err(error) => return Err(error.into()),
             }
         }
-        let folder = folder.canonicalize()?;
         validate_path(&self.artifact.uri)?;
-        if folder.parent() != Some(project.root.as_path()) || !folder.is_dir()
-            || self.project_id != project.id() || self.profile != PROFILE
+        if folder.canonicalize()? != folder || !folder.is_dir()
+            || self.project_id != project.id() || !matches!(self.profile.as_str(),PROFILE | HANDOFF_PROFILE)
+            || (self.snapshot_id.is_some() != (self.profile == HANDOFF_PROFILE))
             || !self.artifact.uri.starts_with("projects/")
             || !self.artifact.uri.ends_with(&format!("/handoff/{}.rfad.zip", self.package_id))
         {
@@ -114,7 +141,7 @@ impl Publication
     }
 
     /// @brief 같은 읽기 스트림에서 전체 봉인과 요청 바이트를 함께 확인한다.
-    fn verified_range(&self, project: &Project, start: u64, end: u64) -> Result<Vec<u8>>
+    pub(crate) fn verified_range(&self, project: &Project, start: u64, end: u64) -> Result<Vec<u8>>
     {
         let path = self.file_path(project, false)?;
         if !fs::symlink_metadata(&path)?.file_type().is_file()

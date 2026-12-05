@@ -1,5 +1,6 @@
 //! @brief 봉인 설계와 선택한 원문으로 읽기 전용 인계의 파일 목록을 계산한다.
 
+mod codec;
 mod report;
 
 use super::*;
@@ -8,6 +9,10 @@ use unicode_normalization::UnicodeNormalization;
 
 pub(crate) const HANDOFF_PROFILE: &str = "rfad.project-handoff/0.1";
 pub(crate) const PACKAGE_PREVIEW: &str = "package.preview";
+pub(crate) const PACKAGE_BUILD: &str = "package.build";
+pub(crate) const PACKAGE_LIST: &str = "package.list";
+pub(crate) const PACKAGE_READ: &str = "package.read";
+pub(crate) const PACKAGE_RECEIPT: &str = "package.receipt";
 const MANIFEST: &str = "manifest.json";
 const MAX_FILES: usize = 512;
 const MAX_PACKAGE: u64 = 8 * 1024 * 1024;
@@ -48,11 +53,13 @@ struct Reference
 struct Members
 {
     files: BTreeMap<String,Reference>,
+    contents: BTreeMap<String,Vec<u8>>,
+    solver_runs: BTreeMap<String,Uuid>,
 }
 
 impl Members
 {
-    fn include(&mut self, reference: &Value, owner: &str) -> Result<()>
+    fn include(&mut self, reference: &Value, owner: &str) -> Result<String>
     {
         let relative = reference["uri"].as_str().filter(|path| path.strip_prefix(owner).is_some_and(|tail| tail.starts_with('/')))
             .ok_or(Error::Integrity("인계 원문의 경로가 선택 프로젝트에 속하지 않습니다."))?;
@@ -61,12 +68,15 @@ impl Members
             .ok_or(Error::Integrity("인계 원문에 정규 바이트 수가 필요합니다."))?;
         let digest = reference["sha256"].as_str().filter(|value| crate::archive::valid_digest(value))
             .ok_or(Error::Integrity("인계 원문에 정규 SHA-256이 필요합니다."))?;
-        self.add(Reference {uri,bytes,sha256:digest.to_owned()})
+        self.add(Reference {uri:uri.clone(),bytes,sha256:digest.to_owned()})?;
+        Ok(uri)
     }
 
-    fn inline(&mut self, name: &str, raw: &[u8]) -> Result<()>
+    fn inline(&mut self, name: &str, raw: Vec<u8>) -> Result<()>
     {
-        self.add(Reference {uri:name.to_owned(),bytes:raw.len() as u64,sha256:sha256(raw)})
+        self.add(Reference {uri:name.to_owned(),bytes:raw.len() as u64,sha256:sha256(&raw)})?;
+        self.contents.insert(name.to_owned(),raw);
+        Ok(())
     }
 
     fn add(&mut self, reference: Reference) -> Result<()>
@@ -108,10 +118,75 @@ impl Members
     }
 }
 
+struct Prepared
+{
+    preview: Value,
+    plan: Vec<u8>,
+    members: Members,
+    snapshot: Value,
+}
+
 impl Project
 {
     /// @brief 보고서와 원문 사본을 발행하기 전에 고정 목록·바이트 수·검토 해시를 계산한다.
     pub(crate) fn handoff_package_preview(&self, input: &Value) -> Result<Value>
+    {
+        Ok(self.prepare_handoff_package(input)?.preview)
+    }
+
+    /// @brief 같은 검토를 다시 구성해 정규 인계 파일과 접수 영수증을 원자적으로 공개한다.
+    pub(crate) fn publish_handoff_package(&mut self, epoch: Uuid, key: &str, digest: String, input: &Value,
+        review: &str, now: i64) -> Result<Value>
+    {
+        let key = external_key(epoch,key)?;
+        if let Some(record) = self.state.archive_receipts.get(&key)
+        {
+            check_cached_request(record.expires_at,&record.digest,&digest,now)?;
+            return Ok(record.response.clone());
+        }
+        self.reject_other_response_key(key,&digest,now)?;
+        if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
+        {
+            return Err(Error::Conflict("다른 편집 또는 작업의 요청 키입니다."));
+        }
+        self.check_epoch(epoch,now)?;
+        if self.receipt_count() >= MAX_RECEIPTS
+        {
+            return Err(Error::Resource("인계 발행 영수증 보존 상한에 도달했습니다."));
+        }
+        let candidate = self.prepare_handoff_package(input)?;
+        if candidate.preview["review_hash"] != review
+        {
+            return Err(Error::Conflict("인계 검토 이후 원본 또는 포함 범위가 바뀌었습니다."));
+        }
+        let identity = Publication::handoff_id(self.id(),review);
+        let publication = if let Some(saved) = self.state.publications.get(&identity)
+        {
+            if saved.profile != HANDOFF_PROFILE
+            {
+                return Err(Error::Integrity("인계 파일 식별자의 발행 형식이 다릅니다."));
+            }
+            saved.verified_range(self,0,0)?;
+            saved.clone()
+        }
+        else
+        {
+            if self.state.publications.len() >= crate::archive::MAX_PUBLICATIONS
+            {
+                return Err(Error::Resource("인계 및 프로젝트 보존 ZIP은 최대 32개입니다."));
+            }
+            let raw = codec::pack(self,&candidate)?;
+            Publication::publish_handoff(self,&candidate.snapshot,review,&raw)?
+        };
+        let response = serde_json::to_value(&publication)?;
+        let mut state = self.state.clone();
+        state.publications.insert(identity,publication);
+        state.archive_receipts.insert(key,ResponseReceipt {digest,expires_at:now+RETENTION_SECONDS,response:response.clone()});
+        self.publish_state(state)?;
+        Ok(response)
+    }
+
+    fn prepare_handoff_package(&self, input: &Value) -> Result<Prepared>
     {
         let request: Request = serde_json::from_value(input.clone())?;
         let include = matches!(request.inclusion,Inclusion::IncludeSelectedFiles);
@@ -149,7 +224,8 @@ impl Project
             return Err(Error::Integrity("인계의 프로젝트 상대 경로가 다릅니다."));
         }
         let mut members = Members::default();
-        members.include(&snapshot["artifact"],&owner)?;
+        let snapshot_path = members.include(&snapshot["artifact"],&owner)?;
+        members.inline(&snapshot_path,canonical_bytes(&document)?)?;
         let mut items = Vec::with_capacity(index.len());
         for item in &index
         {
@@ -168,20 +244,21 @@ impl Project
         report["inclusion"] = input["inclusion"].clone();
         report["rights_confirmed"] = json!(request.rights_confirmed);
         report["solver_details"] = json!(details);
-        members.inline("report.json",&canonical_bytes(&report)?)?;
-        members.inline("report.md",&report::markdown(&report,&details,graph.is_some())?)?;
-        members.inline("project-index.json",&canonical_bytes(&json!({"schema":"rfad.handoff-index/0.1","snapshot":snapshot,
+        members.inline("report.json",canonical_bytes(&report)?)?;
+        members.inline("report.md",report::markdown(&report,&details,graph.is_some())?)?;
+        members.inline("project-index.json",canonical_bytes(&json!({"schema":"rfad.handoff-index/0.1","snapshot":snapshot,
             "project_path":owner,"view_only":true,"active_restore_supported":false}))?)?;
         if let Some(graph) = graph
         {
-            members.inline(report::GRAPH_FILE,&graph)?;
+            members.inline(report::GRAPH_FILE,graph)?;
         }
         members.validate_names()?;
         let files = members.files.values().collect::<Vec<_>>();
         let plan = json!({"schema":HANDOFF_PROFILE,"project_id":document["project_id"],"project_path":owner,
             "snapshot_id":snapshot["snapshot_id"],"revision_id":document["revision_id"],"content_hash":snapshot["content_hash"],
             "files":files,"limitations":LIMITATIONS});
-        let plan_bytes = canonical_bytes(&plan)?.len() as u64;
+        let raw_plan = canonical_bytes(&plan)?;
+        let plan_bytes = raw_plan.len() as u64;
         let name_overhead = |name: &str| 76+2*name.len() as u64;
         let size = 22+name_overhead(MANIFEST)+plan_bytes+files.iter().map(|file| name_overhead(&file.uri)+file.bytes).sum::<u64>();
         if plan_bytes > 256 * 1024 || size > MAX_PACKAGE
@@ -189,10 +266,11 @@ impl Project
             return Err(Error::Resource("인계 발행은 ZIP 8 MiB까지 지원합니다. 원문 선택을 줄이십시오."));
         }
         let review = canonical_hash(&json!({"input":input,"manifest":plan}))?;
-        bounded(json!({"profile":HANDOFF_PROFILE,"project_id":document["project_id"],"snapshot_id":snapshot["snapshot_id"],
+        let preview = bounded(json!({"profile":HANDOFF_PROFILE,"project_id":document["project_id"],"snapshot_id":snapshot["snapshot_id"],
             "revision_id":document["revision_id"],"content_hash":snapshot["content_hash"],"review_hash":review,"files":files,
             "estimated_bytes":size,"limitations":LIMITATIONS,"read_only_handoff":true,"evidence_count":items.len(),
-            "included_count":included,"preview_records":&items[..items.len().min(MAX_PAGE)]}))
+            "included_count":included,"preview_records":&items[..items.len().min(MAX_PAGE)]}))?;
+        Ok(Prepared {preview,plan:raw_plan,members,snapshot})
     }
 }
 
@@ -232,7 +310,11 @@ fn cover(item: &Evidence, copy: bool, owner: &str, members: &mut Members) -> Res
     {
         return Ok("external_storage_reference_only");
     }
-    members.include(&item.artifact,owner)?;
+    let key = members.include(&item.artifact,owner)?;
+    if item.kind == Kind::SolverResult
+    {
+        members.solver_runs.insert(key,item.id);
+    }
     if item.kind == Kind::Network
     {
         for field in ["original","normalized_hdf5"]

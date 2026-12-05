@@ -60,7 +60,8 @@ pub(crate) use study::{StudyControl, StudyCreate};
 pub(crate) use design_sweep::{DESIGN_SWEEP_PROFILE, MAX_PROCESS_CSV_BYTES};
 pub(crate) use drawing::{DRAWING_BUILD_FORMATS, DRAWING_PROFILE};
 pub(crate) use drawing::annotations::{ANNOTATION_COMMAND, ANNOTATION_EXTENSION, archive_commands as drawing_annotation_archive_commands};
-pub(crate) use handoff_evidence::{EVIDENCE_METHOD, EVIDENCE_PROFILE, HANDOFF_PROFILE, PACKAGE_PREVIEW};
+pub(crate) use handoff_evidence::{EVIDENCE_METHOD, EVIDENCE_PROFILE, HANDOFF_PROFILE, PACKAGE_BUILD, PACKAGE_LIST, PACKAGE_PREVIEW,
+    PACKAGE_READ, PACKAGE_RECEIPT};
 pub(crate) use design_sweep::{selection_archive_commands, validate_selection};
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
@@ -921,28 +922,45 @@ impl Project
     /// @brief 현재 소유 프로젝트에 게시된 보존 묶음을 고정 순서로 반환한다.
     pub(crate) fn archive_publications(&self) -> Value
     {
-        json!({"profile":ARCHIVE_EXPORT_PROFILE,"project_id":self.id(),
-            "items":self.state.publications.values().collect::<Vec<_>>()})
+        self.publication_list(ARCHIVE_EXPORT_PROFILE)
     }
 
     pub(crate) fn archive_chunk(&self, id: Uuid, sha256: &str, offset: u64) -> Result<Value>
     {
-        self.state.publications.get(&id)
-            .ok_or(Error::Conflict("해당 프로젝트에 게시된 보존 ZIP을 찾을 수 없습니다."))?
-            .read(self, sha256, offset)
+        self.publication_chunk(ARCHIVE_EXPORT_PROFILE,id,sha256,offset)
     }
 
     pub(crate) fn archive_receipt(&self, epoch: Uuid, key: &str, now: i64) -> Result<Value>
+    {
+        self.publication_receipt(ARCHIVE_EXPORT_PROFILE,epoch,key,now)
+    }
+
+    pub(crate) fn publication_list(&self, profile: &str) -> Value
+    {
+        json!({"profile":profile,"project_id":self.id(),
+            "items":self.state.publications.values().filter(|record| record.profile == profile).collect::<Vec<_>>()})
+    }
+
+    pub(crate) fn publication_chunk(&self, profile: &str, id: Uuid, sha256: &str, offset: u64) -> Result<Value>
+    {
+        self.state.publications.get(&id).filter(|record| record.profile == profile)
+            .ok_or(Error::Conflict("해당 프로젝트와 형식에 게시된 ZIP을 찾을 수 없습니다."))?
+            .read(self,sha256,offset)
+    }
+
+    pub(crate) fn publication_receipt(&self, profile: &str, epoch: Uuid, key: &str, now: i64) -> Result<Value>
     {
         let key = external_key(epoch, key)?;
         if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
             || self.state.cancellations.contains_key(&key) || self.state.study_receipts.contains_key(&key)
             || self.state.measurement_receipts.contains_key(&key)
+            || self.state.selection_receipts.contains_key(&key)
         {
             return Err(Error::Conflict("다른 기능에서 발급한 영수증입니다."));
         }
         let (status, response) = match self.state.archive_receipts.get(&key)
         {
+            Some(record) if record.response["profile"] != profile => return Err(Error::Conflict("다른 발행 형식의 영수증입니다.")),
             Some(record) if record.expires_at > now => ("found", Some(&record.response)),
             Some(_) => ("expired", None),
             None => ("unresolved", None),

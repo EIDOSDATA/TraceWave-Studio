@@ -5,8 +5,8 @@ use crate::archive::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ARCHIVE_RECEIV
 use crate::history::Direction;
 use crate::jobs::{CadPurpose, JobRequest, Operation};
 use crate::mesh::CAD_PROFILE;
-use crate::project::{ANNOTATION_COMMAND, EVIDENCE_METHOD, EVIDENCE_PROFILE, HANDOFF_PROFILE, MAX_RECEIPTS, PACKAGE_PREVIEW,
-    PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
+use crate::project::{ANNOTATION_COMMAND, EVIDENCE_METHOD, EVIDENCE_PROFILE, HANDOFF_PROFILE, MAX_RECEIPTS, PACKAGE_BUILD, PACKAGE_LIST,
+    PACKAGE_PREVIEW, PACKAGE_READ, PACKAGE_RECEIPT, PublicEdit, PublicRequest, RETENTION_SECONDS, external_key};
 use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, RadiationPage};
 use crate::workspace::{CreationRequest, Workspace};
 use crate::{Catalog, Error, Project, canonical_bytes, canonical_hash};
@@ -21,6 +21,7 @@ use std::time::Duration;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+mod handoff;
 mod physical;
 
 const VERSION: &str = "rfad.api/2.0";
@@ -52,6 +53,7 @@ const ARCHIVE_METHODS: &[&str] = &[
     "archive.export.preview", ARCHIVE_BUILD, "archive.export.list", "archive.export.read", "archive.export.receipt",
 ];
 const EXPORT_READS: &[&str] = &["export.context", "export.list", "export.get", "export.receipt"];
+const HANDOFF_METHODS: &[&str] = &[PACKAGE_PREVIEW,PACKAGE_BUILD,PACKAGE_LIST,PACKAGE_READ,PACKAGE_RECEIPT];
 const SOLVER_METHODS: &[(&str, &str)] = &[("solver.plan", "API-011"), ("solver.prepare", "API-012"), ("job.submit", "API-013")];
 const SOLVER_READS: &[&str] = &["result.open", "solver.latest", "solver.samples", "solver.radiation"];
 const NETWORK_READS: &[&str] = &["network.library", "network.quantity", "network.preview", "network.get", "network.diagnostics",
@@ -484,7 +486,11 @@ impl Session
                 Err(error) => domain_fault(id, error),
             };
         }
-        if EXPORT_READS.contains(&method) || matches!(method,EVIDENCE_METHOD | PACKAGE_PREVIEW)
+        if HANDOFF_METHODS.contains(&method)
+        {
+            return domain_result(id,self.handoff_request(method,params,now));
+        }
+        if EXPORT_READS.contains(&method) || method == EVIDENCE_METHOD
         {
             return domain_result(id,self.output_view(method,params,now));
         }
@@ -538,6 +544,7 @@ impl Session
             "methods": project_methods(), "tested_envelopes": [],
             "cad_profile":{"profile":CAD_PROFILE,"runtime_configured":self.cad_worker.is_some()},
             "drawing_profile":{"profile":crate::project::DRAWING_PROFILE,"preview":true,"build_formats":crate::project::DRAWING_BUILD_FORMATS},
+            "handoff_profile":handoff::capabilities(),
             "solver_profile":solver_capabilities(self.openems.is_some()),
             "features": [{"name":"project.persistence","status":"implemented","evidence":[]}],
             "project_profile": {"canvas_operations": ["translate"],"commands":[ANNOTATION_COMMAND],"scope":"one open project"},
@@ -887,7 +894,6 @@ impl Session
         match method
         {
             EVIDENCE_METHOD => self.project().handoff_evidence_query(input),
-            PACKAGE_PREVIEW => self.project().handoff_package_preview(input),
             "export.context" if keys_allowed(input,&["snapshot_offset","snapshot"]) =>
             {
                 if let Some(snapshot) = input.get("snapshot")
@@ -1551,7 +1557,7 @@ fn method_requires_project(method: &str) -> bool
 {
     matches!(method, "job.status" | "cad.latest" | "physical.step.preview" | "physical.setup.get") || is_project_mutation(method)
         || PCB_SELECTION_METHODS.contains(&method) || ARCHIVE_METHODS.contains(&method) || EXPORT_READS.contains(&method)
-        || matches!(method,EVIDENCE_METHOD | PACKAGE_PREVIEW)
+        || method == EVIDENCE_METHOD || HANDOFF_METHODS.contains(&method)
         || SOLVER_READS.contains(&method) || RESULT_READS.contains(&method) || STUDY_READS.contains(&method)
         || MEASUREMENT_READS.contains(&method) || NETWORK_READS.contains(&method) || SWEEP_READS.contains(&method)
         || SWEEP_SELECTION_READS.contains(&method)
@@ -1705,7 +1711,7 @@ fn project_methods() -> Map<String, Value>
         ("capabilities.get".to_owned(),json!({"status":"implemented","api_id":"API-001"})),
         (APPLY_COMMAND.to_owned(),json!({"status":"implemented","api_id":"API-003"})),
         (EVIDENCE_METHOD.to_owned(),json!({"status":"implemented","api_id":"API-027","extension_profile":EVIDENCE_PROFILE})),
-        (PACKAGE_PREVIEW.to_owned(),json!({"status":"implemented","extension_profile":HANDOFF_PROFILE})),
+        (PACKAGE_BUILD.to_owned(),json!({"status":"implemented","api_id":"API-026","extension_profile":HANDOFF_PROFILE})),
     ]);
     for (name, profile) in SUPPORTED
     {
@@ -1730,6 +1736,7 @@ fn project_methods() -> Map<String, Value>
     }
     for (names, profile) in [(CATALOG_METHODS, "rfad.catalog/0.1"), (PCB_SELECTION_METHODS, "rfad.pcb-selection/0.1"),
         (ARCHIVE_METHODS, ARCHIVE_EXPORT_PROFILE), (EXPORT_READS, crate::project::DRAWING_PROFILE),
+        (&[PACKAGE_PREVIEW,PACKAGE_LIST,PACKAGE_READ,PACKAGE_RECEIPT],HANDOFF_PROFILE),
         (RESULT_READS, "rfad.result-workspace/0.1"),
         (STUDY_READS, "rfad.project-study/0.1"), (STUDY_MUTATIONS, "rfad.project-study/0.1"),
         (SWEEP_READS, crate::project::DESIGN_SWEEP_PROFILE),
@@ -1800,6 +1807,7 @@ fn receive_archive(workspace: &mut Workspace, method: &str, params: &Value, now:
                 "profile":ARCHIVE_RECEIVE_PROFILE,"methods":methods,
                 "cad_profile":{"profile":CAD_PROFILE,"runtime_configured":has_cad_worker},
                 "drawing_profile":{"profile":crate::project::DRAWING_PROFILE,"preview":true,"build_formats":crate::project::DRAWING_BUILD_FORMATS},
+                "handoff_profile":handoff::capabilities(),
                 "solver_profile":solver_capabilities(has_openems),
                 "archive_receive_profile":{"profile":ARCHIVE_RECEIVE_PROFILE,"zip_bytes":ARCHIVE_RECEIVE_MAX,
                     "chunk_bytes":ARCHIVE_CHUNK_BYTES,"preview_required":true,"execution_on_restore":false},
@@ -1856,7 +1864,8 @@ fn is_mutation(name: &str) -> bool
 
 fn is_project_mutation(name: &str) -> bool
 {
-    matches!(name,"job.cancel" | APPLY_COMMAND) || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name) || MEASUREMENT_MUTATIONS.contains(&name)
+    matches!(name,"job.cancel" | APPLY_COMMAND | PACKAGE_BUILD) || STUDY_MUTATIONS.contains(&name) || SWEEP_MUTATIONS.contains(&name)
+        || MEASUREMENT_MUTATIONS.contains(&name)
         || cad_request(name) || name == ARCHIVE_BUILD || is_file_job(name)
         || solver_request(name) || SUPPORTED.iter().any(|(method, _)| *method == name)
 }

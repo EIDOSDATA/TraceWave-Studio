@@ -96,7 +96,7 @@ pub(super) fn encode(prepared: Prepared) -> Result<Encoded>
 }
 
 /// @brief 같은 RC10 검토에서 공개 ZIP의 2.0 헤더와 파일 해시를 유지한다.
-fn normalize_zip_version(raw: &mut [u8]) -> Result<()>
+pub(crate) fn normalize_zip_version(raw: &mut [u8]) -> Result<()>
 {
     let mut archive = ZipArchive::new(Cursor::new(&*raw)).map_err(zip_error)?;
     let headers: Vec<_> = (0..archive.len()).map(|index| {

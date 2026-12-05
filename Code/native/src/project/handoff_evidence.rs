@@ -7,7 +7,7 @@ use crate::jobs::CadPurpose;
 use measurement_context::published_entry;
 use measurement_history::registry_rows;
 
-pub(crate) use package::{HANDOFF_PROFILE, PACKAGE_PREVIEW};
+pub(crate) use package::{HANDOFF_PROFILE, PACKAGE_BUILD, PACKAGE_LIST, PACKAGE_PREVIEW, PACKAGE_READ, PACKAGE_RECEIPT};
 
 pub(crate) const EVIDENCE_PROFILE: &str = "rfad.handoff-evidence/0.1";
 pub(crate) const EVIDENCE_METHOD: &str = "evidence.query";

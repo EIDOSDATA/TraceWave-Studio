@@ -5,7 +5,8 @@ mod publication;
 mod receive;
 
 pub use export::{build_project_archive, preview_project_archive};
-pub(crate) use publication::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, ArchiveBuildRequest, Publication};
+pub(crate) use export::normalize_zip_version;
+pub(crate) use publication::{ARCHIVE_CHUNK_BYTES, ARCHIVE_EXPORT_PROFILE, MAX_PUBLICATIONS, ArchiveBuildRequest, Publication};
 pub(crate) use receive::{ARCHIVE_RECEIVE_PROFILE, ARCHIVE_RECEIVE_METHODS, ARCHIVE_RECEIVE_MAX, ReceiveRequest, Receiver};
 
 use crate::canonical::sha256;
