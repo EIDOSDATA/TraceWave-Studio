@@ -10,6 +10,7 @@ use crate::orbit::OrbitView;
 use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
+mod events;
 mod log;
 
 const PAGE_SIZE: usize = 12;
@@ -49,6 +50,7 @@ pub(super) struct JobView
     offset: usize,
     notice: Option<String>,
     log: Option<log::LogView>,
+    events: Option<events::EventView>,
     log_focus: FocusHandle,
     pub(super) entry_focus: FocusHandle,
 }
@@ -57,7 +59,7 @@ impl JobView
 {
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self
     {
-        Self { selected: None, filter: Filter::All, offset: 0, notice: None, log: None,
+        Self { selected: None, filter: Filter::All, offset: 0, notice: None, log: None, events: None,
             log_focus: cx.focus_handle().tab_index(24).tab_stop(true),
             entry_focus: cx.focus_handle().tab_index(24).tab_stop(true) }
     }
@@ -67,6 +69,11 @@ impl JobView
         if let Some(log) = &self.log
         {
             return log.render(project, &self.log_focus, cx);
+        }
+
+        if let Some(events) = &self.events
+        {
+            return events.render(project, cx);
         }
 
         let jobs = project.desktop_job_list();
@@ -93,7 +100,8 @@ impl JobView
                         cx.notify();
                     }
                 }))
-        })));
+        })).child(control("jobs-open-events", "로그와 진단", 27)
+            .on_click(cx.listener(|workspace, _, window, cx| workspace.open_job_events(window, cx)))));
         view = view.when_some(self.notice.as_ref(), |panel, notice|
             panel.child(div().id("job-cancel-notice").accessibility_id("job-cancel-notice")
                 .role(Role::Status).aria_label(notice.clone()).child(notice.clone())));
@@ -159,31 +167,8 @@ impl JobView
                         .aria_label("작업 이벤트").flex().flex_col().gap_1().children(detail["events"].as_array().into_iter().flatten()
                             .map(|event| {
                                 let number = event["seq"].as_u64().unwrap_or_default();
-                                let mut message = format!("{number} · {} · {}", state(&event["state"]), text(&event["utc"]));
-                                if let Some(reason) = event["reason"].as_str()
-                                {
-                                    message.push_str(&format!(" · {reason}"));
-                                }
-                                if let Some(pid) = event["process_id"].as_u64().or_else(|| event["native_process"]["native_process_id"].as_u64())
-                                {
-                                    message.push_str(&format!(" · 작업자 PID {pid}"));
-                                }
-                                if event["termination_confirmed"] == true
-                                {
-                                    message.push_str(" · 프로세스 종료 확인");
-                                    if let Some(milliseconds) = event["native_reap_ms"].as_f64()
-                                    {
-                                        message.push_str(&format!(" ({milliseconds:.3} ms)"));
-                                    }
-                                }
-                                if event["error"].is_object()
-                                {
-                                    message.push_str(&format!(" · {}", text(&event["error"]["code"])));
-                                    if let Some(error) = event["error"]["message_ko"].as_str().or_else(|| event["error"]["message"].as_str())
-                                    {
-                                        message.push_str(&format!(" {error}"));
-                                    }
-                                }
+                                let message = format!("{number} · {} · {}{}", state(&event["state"]), text(&event["utc"]),
+                                    event_details(event));
                                 label(format!("job-event-{number}"), message)
                             })));
             }
@@ -211,6 +196,7 @@ impl Workspace
         self.pane = Pane::Jobs;
         let jobs = self.jobs.get_or_insert_with(|| JobView::new(cx));
         jobs.log = None;
+        jobs.events = None;
         jobs.entry_focus.focus(window, cx);
         self.scroll.set_offset(Default::default());
         self.error = None;
@@ -333,6 +319,37 @@ fn identity(value: &Value) -> Option<Uuid>
 fn text(value: &Value) -> &str
 {
     value.as_str().unwrap_or("미기록")
+}
+
+/// @brief 같은 영속 이벤트를 작업 상세와 검색 결과에서 일관된 설명으로 읽는다.
+fn event_details(event: &Value) -> String
+{
+    let mut message = String::new();
+    if let Some(reason) = event["reason"].as_str()
+    {
+        message.push_str(&format!(" · {reason}"));
+    }
+    if let Some(pid) = event["process_id"].as_u64().or_else(|| event["native_process"]["native_process_id"].as_u64())
+    {
+        message.push_str(&format!(" · 작업자 PID {pid}"));
+    }
+    if event["termination_confirmed"] == true
+    {
+        message.push_str(" · 프로세스 종료 확인");
+        if let Some(milliseconds) = event["native_reap_ms"].as_f64()
+        {
+            message.push_str(&format!(" ({milliseconds:.3} ms)"));
+        }
+    }
+    if event["error"].is_object()
+    {
+        message.push_str(&format!(" · {}", text(&event["error"]["code"])));
+        if let Some(error) = event["error"]["message_ko"].as_str().or_else(|| event["error"]["message"].as_str())
+        {
+            message.push_str(&format!(" {error}"));
+        }
+    }
+    message
 }
 
 fn state(value: &Value) -> &str

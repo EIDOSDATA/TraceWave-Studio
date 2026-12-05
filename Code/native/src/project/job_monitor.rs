@@ -7,6 +7,8 @@ use std::cmp::Reverse;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
+const DESKTOP_CANCEL_REASON: &str = "작업 목록에서 취소";
+
 impl Project
 {
     /// @brief 접수된 작업을 진행 중인 순서와 실제 기록 시각으로 정렬해 반환한다.
@@ -15,6 +17,23 @@ impl Project
         let mut jobs = self.state.jobs.values().collect::<Vec<_>>();
         jobs.sort_by_key(|job| (!active(job), Reverse(job.accepted_at), job.id));
         jobs.into_iter().map(summary).collect()
+    }
+
+    /// @brief 영속 작업의 이벤트를 최신순으로 읽고 조회에 필요한 원본 식별자를 함께 반환한다.
+    pub fn desktop_job_events(&self) -> Vec<Value>
+    {
+        let mut events = self.state.jobs.values().flat_map(|job| job.events.iter().map(move |event| (job, event)))
+            .collect::<Vec<_>>();
+        events.sort_unstable_by_key(|(job, event)| (Reverse(event["timestamp"].as_i64()), Reverse(job.accepted_at),
+            job.id, Reverse(event["seq"].as_u64())));
+        events.into_iter().map(|(job, event)| json!({
+            "job_id":job.id,"run_id":job.run_id,"scope":title(&job.operation),"revision":input_revision(job),
+            "seq":event["seq"],"utc":event["timestamp"].as_i64().map(utc),"state":event["state"],
+            "phase":event["phase"],"reason":timeline_reason(event),"error":event["error"]["code"].as_str().map(
+                |code| json!({"code":code})),
+            "process_id":event["process_id"].as_u64().or_else(|| event["native_process"]["native_process_id"].as_u64()),
+            "termination_confirmed":event["termination_confirmed"],"native_reap_ms":event["native_reap_ms"],
+        })).collect()
     }
 
     /// @brief 선택 작업의 봉인 매니페스트를 확인하고 바로 그 실행의 CAD 메시를 연다.
@@ -56,7 +75,7 @@ impl Project
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let epoch = self.issue_epoch(now)?.id;
         let key = format!("gpui-job-cancel-{}", Uuid::new_v4());
-        let reason = "작업 목록에서 취소";
+        let reason = DESKTOP_CANCEL_REASON;
         let digest = canonical_hash(&json!({"method":"job.cancel","context":{"project_id":self.id()},
             "input":{"job_id":id,"reason":reason}}))?;
         self.cancel_job(epoch, &key, digest, id, reason, now)?;
@@ -105,6 +124,17 @@ fn solver_log_path(role: &Value) -> Option<&str>
     matches!(name, "native.log" | "nf2ff.log").then_some(path)
 }
 
+/// @brief 검색 및 복사에 사용하는 설명에서 외부 요청자가 입력한 사유 원문을 제거한다.
+fn timeline_reason(event: &Value) -> Option<&'static str>
+{
+    match event["reason"].as_str()
+    {
+        Some(DESKTOP_CANCEL_REASON) => Some(DESKTOP_CANCEL_REASON),
+        Some(_) => Some("별도 취소 사유 기록"),
+        None => None,
+    }
+}
+
 fn active(job: &Job) -> bool
 {
     matches!(job.state(), "queued" | "preparing" | "running" | "postprocessing" | "cancel_requested")
@@ -126,17 +156,23 @@ fn geometry_completed(job: &Job) -> bool
     job.state() == "completed" && matches!(job.operation, Operation::Cad { purpose: CadPurpose::Geometry, .. })
 }
 
+/// @brief 접수 당시 고정한 개정이나 완료한 실행의 입력 스냅샷 개정을 반환한다.
+fn input_revision(job: &Job) -> Option<Uuid>
+{
+    job.revision.or_else(|| uuid(&result(job)["snapshot"]["revision_id"])).or_else(|| match &job.operation
+    {
+        Operation::Cad { snapshot, .. } => uuid(&snapshot["revision_id"]),
+        Operation::SolverPlan { plan } => uuid(&plan["snapshot"]["revision_id"]),
+        _ => None,
+    })
+}
+
 fn summary(job: &Job) -> Value
 {
     let event = job.events.last().unwrap_or(&Value::Null);
     let operation = &job.operation;
     let result = result(job);
-    let revision = job.revision.or_else(|| uuid(&result["snapshot"]["revision_id"])).or_else(|| match operation
-    {
-        Operation::Cad { snapshot, .. } => uuid(&snapshot["revision_id"]),
-        Operation::SolverPlan { plan } => uuid(&plan["snapshot"]["revision_id"]),
-        _ => None,
-    });
+    let revision = input_revision(job);
     let solver_run = (job.state() == "completed" && matches!(operation, Operation::SolverRun { .. })
         && uuid(&result["artifact_id"]) == Some(job.run_id) && result["normalized_result"].is_object()).then_some(job.run_id);
     json!({"id":job.id,"run_id":job.run_id,"title":title(operation),"state":job.state(),"active":active(job),
