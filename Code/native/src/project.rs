@@ -25,6 +25,7 @@ mod drawing;
 mod export_registry;
 mod handoff_evidence;
 mod output_work;
+mod output_copy;
 mod solver_jobs;
 mod solver_view;
 mod result_pages;

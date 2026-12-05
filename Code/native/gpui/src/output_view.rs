@@ -530,7 +530,8 @@ impl OutputView
             .child(label("output-detail-state",format!("{title} · {}",state(&item["state"]))))
             .child(control("output-close-record","검토 화면으로",181)
                 .on_click(action(cx,|view,_,_| {view.detail = Value::Null; Ok(())})))
-            .when_some(self.verify_button(cx),|view,button| view.child(button));
+            .when_some(self.verify_button(cx),|view,button| view.child(button))
+            .when_some(self.pcb_copy_control(cx),|view,controls| view.child(controls));
         if item["state"] == "completed"
         {
             let scope = if item["format"] == "step" || result.get("step_schema").is_some()

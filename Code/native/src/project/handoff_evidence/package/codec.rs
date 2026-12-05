@@ -1,8 +1,8 @@
 //! @brief 인계 목록과 모든 파일의 길이·SHA-256을 확인한 ZIP만 반환한다.
 
 use super::*;
-use std::io::{Cursor, ErrorKind, Read, Write};
-use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+use std::io::{Cursor, ErrorKind, Write};
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const SNAPSHOT_LIMIT: u64 = 512 * 1024;
 
@@ -76,30 +76,11 @@ fn source_io(error: std::io::Error) -> Error
 /// @brief 발행 전에 ZIP 리더에서 봉인 manifest와 전체 사본을 다시 읽는다.
 fn verify(raw: &[u8], candidate: &Prepared) -> Result<()>
 {
-    let mut archive = ZipArchive::new(Cursor::new(raw)).map_err(zip_error)?;
-    if archive.len() != candidate.members.files.len()+1
-    {
-        return Err(Error::Integrity("인계 ZIP과 검토의 파일 수가 다릅니다."));
-    }
-    let first = Reference {uri:MANIFEST.to_owned(),bytes:candidate.plan.len() as u64,sha256:sha256(&candidate.plan)};
-    for (index,expected) in std::iter::once(&first).chain(candidate.members.files.values()).enumerate()
-    {
-        let mut file = archive.by_index(index).map_err(zip_error)?;
-        if file.name_raw() != expected.uri.as_bytes() || file.is_dir() || file.is_symlink() || file.encrypted()
-            || file.compression() != CompressionMethod::Stored || file.size() != expected.bytes
-            || file.compressed_size() != expected.bytes
-            || file.unix_mode().is_some_and(|mode| !matches!(mode & 0o170000,0 | 0o100000))
-        {
-            return Err(Error::Integrity("인계 ZIP 파일의 구조가 검토와 다릅니다."));
-        }
-        let mut bytes = Vec::with_capacity(expected.bytes as usize);
-        file.read_to_end(&mut bytes).map_err(|_| Error::Integrity("인계 ZIP에서 봉인 파일을 다시 읽을 수 없습니다."))?;
-        if bytes.len() as u64 != expected.bytes || sha256(&bytes) != expected.sha256
-        {
-            return Err(Error::Integrity("인계 ZIP의 원래 파일 해시 또는 내용이 다릅니다."));
-        }
-    }
-    Ok(())
+    let manifest = sha256(&candidate.plan);
+    let expected = std::iter::once((MANIFEST,candidate.plan.len() as u64,manifest.as_str()))
+        .chain(candidate.members.files.values().map(|file| (file.uri.as_str(),file.bytes,file.sha256.as_str())))
+        .collect::<Vec<_>>();
+    crate::archive::verify_stored_members(raw,expected.into_iter())
 }
 
 fn zip_error(_: zip::result::ZipError) -> Error

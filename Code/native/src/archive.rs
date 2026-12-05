@@ -24,6 +24,36 @@ use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 use zip::{CompressionMethod, ZipArchive};
 
+/// @brief 실제 저장 ZIP의 순서, 일반 파일 구조와 원래 해시를 모두 재확인한다.
+pub(crate) fn verify_stored_members<'a>(raw: &[u8], members: impl ExactSizeIterator<Item=(&'a str,u64,&'a str)>) -> Result<()>
+{
+    let mut archive = ZipArchive::new(Cursor::new(raw))
+        .map_err(|_| Error::Integrity("교환 ZIP의 저장 형식을 다시 읽을 수 없습니다."))?;
+    if archive.len() != members.len()
+    {
+        return Err(Error::Integrity("교환 ZIP의 저장 파일 수가 검토와 다릅니다."));
+    }
+    for (index,(name,size,digest)) in members.enumerate()
+    {
+        let mut file = archive.by_index(index).map_err(|_| Error::Integrity("교환 ZIP의 원래 파일을 찾을 수 없습니다."))?;
+        if file.name_raw() != name.as_bytes() || file.is_dir() || file.is_symlink() || file.encrypted()
+            || file.compression() != CompressionMethod::Stored || file.size() != size || file.compressed_size() != size
+            || file.unix_mode().is_some_and(|mode| !matches!(mode & 0o170000,0 | 0o100000))
+        {
+            return Err(Error::Integrity("교환 ZIP 파일의 이름, 종류 또는 길이가 검토와 다릅니다."));
+        }
+        let mut bytes = Vec::new();
+        file.by_ref().take(size+1).read_to_end(&mut bytes)
+            .map_err(|_| Error::Integrity("교환 ZIP에서 봉인 파일을 다시 읽을 수 없습니다."))?;
+        if bytes.len() as u64 != size || sha256(&bytes) != digest
+        {
+            return Err(Error::Integrity("교환 ZIP 내부 파일의 원래 SHA-256 또는 내용이 다릅니다."));
+        }
+    }
+    Ok(())
+}
+
+
 const PROFILE: &str = "rfad.project-archive/0.1";
 const MANIFEST: &str = "manifest.json";
 const INDEX: &str = "restore-index.json";

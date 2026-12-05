@@ -33,6 +33,11 @@ pub struct PreparedPackageCopy
 
 impl PreparedPackageCopy
 {
+    pub(in crate::project) fn new(file_name: String, raw: Vec<u8>, workspace: PathBuf) -> Self
+    {
+        Self {file_name,raw,workspace}
+    }
+
     /// @brief Windows 저장 선택기에 원래 발행의 제안 이름을 제공한다.
     pub fn file_name(&self) -> &str
     {
@@ -113,6 +118,6 @@ impl Project
         let entry = self.state.publications.get(&package).filter(|entry| entry.profile == kind.profile())
             .ok_or(Error::Conflict("선택한 형식에 저장할 발행 기록이 없습니다."))?;
         let (file_name,raw) = entry.prepare_copy(self,digest)?;
-        Ok(PreparedPackageCopy {file_name,raw,workspace:self.protected_workspace().to_owned()})
+        Ok(PreparedPackageCopy::new(file_name,raw,self.protected_workspace().to_owned()))
     }
 }

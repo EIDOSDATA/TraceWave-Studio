@@ -20,13 +20,15 @@ pub(super) struct State
     footprint_mode: bool,
     footprint: Option<Uuid>,
     display: Option<Uuid>,
+    saving: Option<(Uuid,Uuid)>,
+    copy_status: Option<(Uuid,String,bool)>,
 }
 
 impl State
 {
     pub(super) fn new() -> Self
     {
-        Self {tab:Tab::KiCad,footprint_mode:false,footprint:None,display:None}
+        Self {tab:Tab::KiCad,footprint_mode:false,footprint:None,display:None,saving:None,copy_status:None}
     }
 
     pub(super) fn format(&self) -> &'static str
@@ -317,6 +319,41 @@ impl OutputView
         view
     }
 
+
+    /// @brief 보존한 원래 발행에서만 검증 사본 저장 동작을 연다.
+    pub(super) fn pcb_copy_control(&self, cx: &mut Context<Workspace>) -> Option<Div>
+    {
+        let id = uuid(&self.detail["job_id"])?;
+        if self.mode != Mode::Pcb || self.detail["operation_method"] != "export.build"
+            || self.detail["state"] != "completed" || self.detail["verification"]["status"] != "passed_profile"
+        {
+            return None;
+        }
+        let mut area = div().flex().flex_col().gap_2();
+        if self.pcb.saving.is_none()
+        {
+            area = area.child(control("pcb-save-copy","검증 사본 ZIP 저장",190)
+                .on_click(cx.listener(move |workspace,_,_,cx| begin_pcb_copy(workspace,id,cx))));
+        }
+        else if self.pcb.saving.is_some_and(|(_,owner)| owner == id)
+        {
+            area = area.child(label("pcb-save-copy-progress","제조 검증 사본을 저장하는 중입니다.".to_owned()));
+        }
+        if let Some((_,text,error)) = self.pcb.copy_status.as_ref().filter(|(owner,_,_)| *owner == id)
+        {
+            if *error
+            {
+                area = area.child(alert("pcb-save-copy-error",text.clone()));
+            }
+            else
+            {
+                area = area.child(div().id("pcb-save-copy-status").accessibility_id("pcb-save-copy-status")
+                    .role(Role::Status).aria_label(text.clone()).text_sm().child(text.clone()));
+            }
+        }
+        Some(area)
+    }
+
     fn job_rows(&self) -> Div
     {
         let job = &self.preview["desktop_cam"]["job"];
@@ -336,6 +373,65 @@ impl OutputView
         }
         section
     }
+}
+
+
+/// @brief 선택한 원래 발행의 검증 바이트를 Windows 저장 선택기로 넘긴다.
+fn begin_pcb_copy(workspace: &mut Workspace, owner: Uuid, cx: &mut Context<Workspace>)
+{
+    let pending = workspace.edit_output(|view,project| {
+        if view.pcb.saving.is_some() || uuid(&view.detail["job_id"]) != Some(owner)
+        {
+            return None;
+        }
+        let digest = view.detail["manifest_sha256"].as_str()?;
+        match project.desktop_pcb_copy(owner,digest)
+        {
+            Ok(copy) =>
+            {
+                let token = Uuid::new_v4();
+                view.pcb.saving = Some((token,owner));
+                view.pcb.copy_status = None;
+                Some((token,copy))
+            }
+            Err(error) =>
+            {
+                view.pcb.copy_status = Some((owner,error.to_string(),true));
+                None
+            }
+        }
+    }).flatten();
+    let Some((token,copy)) = pending else
+    {
+        cx.notify();
+        return;
+    };
+    let receiver = cx.prompt_for_new_path(std::path::Path::new(""),Some(copy.file_name()));
+    cx.spawn(async move |entity,cx| {
+        let (message,failed) = match receiver.await
+        {
+            Ok(Ok(Some(path))) => cx.background_executor().spawn(async move {
+                match copy.save_to(&path)
+                {
+                    Ok(()) => (format!("제조 검증 사본을 저장했습니다. {}",path.display()),false),
+                    Err(error) => (error.to_string(),true),
+                }
+            }).await,
+            Ok(Err(error)) => (format!("저장 경로를 열 수 없습니다. {error}"),true),
+            _ => ("제조 검증 사본 저장을 취소했습니다.".to_owned(),false),
+        };
+        let _ = entity.update(cx,|workspace,cx| {
+            workspace.edit_output(|view,_| {
+                if view.pcb.saving == Some((token,owner))
+                {
+                    view.pcb.saving = None;
+                    view.pcb.copy_status = Some((owner,message,failed));
+                }
+            });
+            cx.notify();
+        });
+    }).detach();
+    cx.notify();
 }
 
 fn uuid(value: &Value) -> Option<Uuid>
