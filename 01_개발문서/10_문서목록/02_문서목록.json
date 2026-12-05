@@ -1,6 +1,6 @@
 {
   "schema": "rfad.documentation-inventory/0.1",
-  "date_kst": "2026-12-05",
+  "date_kst": "2026-12-06",
   "scope": "current_development_docs_and_preserved_reference_files",
   "exclusions": [
     "Git/build/venv/.local",
@@ -28240,9 +28240,9 @@
       "path": "01_개발문서/05_기능설계/02_설계편집/02_속성편집과_실행취소.md",
       "category": "current_05_기능설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 13553,
-      "working_tree_sha256": "9ded6db13ca0a4003ea4d042fc132fac7ecce18a78018f4218b68a93e667642c",
-      "text_lines": 59,
+      "bytes": 14009,
+      "working_tree_sha256": "23b0e74400e91222f8c021f6f1a7eb3b156fd3cea1b85e53628945d62cd4cbb0",
+      "text_lines": 61,
       "text_status": "utf8_read"
     },
     {
@@ -32794,9 +32794,9 @@
       "path": "01_개발문서/07_검증/438_네이티브_공개요청과_MCP.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 235094,
-      "working_tree_sha256": "321aa0ed146e771c0c4b6971e9a13b3f3d53ced30cbe21ed78b5e6d27ab4ba4d",
-      "text_lines": 986,
+      "bytes": 236882,
+      "working_tree_sha256": "871c994c29efd9a247ecd48ec6bc298ff000ba51b8d940e1752f3f9b93904ba0",
+      "text_lines": 995,
       "text_status": "utf8_read"
     },
     {
@@ -33438,8 +33438,8 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 12308,
-      "working_tree_sha256": "c3b1ddb502692723387051178dd027621701012b24994bc96df3aa4ea8dc3eeb",
+      "bytes": 12456,
+      "working_tree_sha256": "ddacd29636dc864b9ac7c7f352e93ac4c9be90f40ff9957954b22ba57f7808e5",
       "text_lines": 43,
       "text_status": "utf8_read"
     },

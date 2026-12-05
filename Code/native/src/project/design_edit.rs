@@ -1,5 +1,6 @@
 //! @brief 일반 설계 명령에서 원래 참조와 검증한 값을 한 개정에 저장한다.
 
+mod port;
 mod stack;
 pub(super) use stack::validate_intervals;
 
@@ -23,7 +24,7 @@ pub(crate) enum DesignKind
 
 impl DesignKind
 {
-    pub(crate) const COMMANDS: &[&str] = &["board.set", "net.set", "net.remove", "material.set", "material.remove", "layer.set", "layer.remove"];
+    pub(crate) const COMMANDS: &[&str] = &["board.set", "net.set", "net.remove", "material.set", "material.remove", "layer.set", "layer.remove", "port.set", "port.remove"];
 
     pub(crate) fn parse(name: &str) -> Option<Self>
     {
@@ -36,6 +37,8 @@ impl DesignKind
             "material.remove" => Some(Self::Remove(Entity::Material)),
             "layer.set" => Some(Self::Set(Entity::Layer)),
             "layer.remove" => Some(Self::Remove(Entity::Layer)),
+            "port.set" => Some(Self::Set(Entity::Port)),
+            "port.remove" => Some(Self::Remove(Entity::Port)),
             _ => None,
         }
     }
@@ -57,6 +60,7 @@ pub(crate) enum Entity
     Net,
     Material,
     Layer,
+    Port,
 }
 
 impl Entity
@@ -68,6 +72,7 @@ impl Entity
             Self::Net => "net",
             Self::Material => "material",
             Self::Layer => "layer",
+            Self::Port => "port",
         }
     }
 
@@ -78,6 +83,7 @@ impl Entity
             Self::Net => "nets",
             Self::Material => "materials",
             Self::Layer => "stackup",
+            Self::Port => "ports",
         }
     }
 }
@@ -180,7 +186,7 @@ pub(super) fn design_history_schema(first: &Value, second: &Value) -> Result<Opt
     let mut candidate = before.clone();
     candidate["schema_version"] = json!(SCHEMA);
     candidate["board"] = after["board"].clone();
-    for key in ["nets", "materials", "stackup"]
+    for key in ["nets", "materials", "stackup", "ports"]
     {
         candidate[key] = after[key].clone();
     }
@@ -368,11 +374,16 @@ fn edit_entity(document: &mut Value, payload: &Value, entity: Entity, set: bool)
         {
             return Err(Error::at_path("E_CONFLICT", "동일 collection의 이름이 중복됩니다.", &format!("{collection}.name")));
         }
+        if entity == Entity::Port && current.is_none() && rows(&document["ports"]).len() >= 12
+        {
+            return Err(Error::Unsupported("현재 설계는 최대 12개의 lumped 급전을 지원합니다.").at_field("ports"));
+        }
         match entity
         {
             Entity::Net => require_fields(&value, &["id", "name"], &[], collection)?,
             Entity::Material => stack::material(document, &mut value, &format!("{collection}.{key}"))?,
             Entity::Layer => stack::layer(document, &mut value, &format!("{collection}.{key}"))?,
+            Entity::Port => port::validate(document, &mut value, &format!("{collection}.{key}"))?,
         }
         Some(value)
     }
@@ -387,6 +398,7 @@ fn edit_entity(document: &mut Value, payload: &Value, entity: Entity, set: bool)
             Entity::Net => net_references(document, &key)?,
             Entity::Material => stack::material_references(document, &key)?,
             Entity::Layer => stack::layer_references(document, &key)?,
+            Entity::Port => port::references(document, &key)?,
         }
         None
     };

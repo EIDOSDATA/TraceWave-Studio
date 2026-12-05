@@ -1457,13 +1457,10 @@ impl Project
         {
             return Err(Error::Resource("큰 원본은 summary로 여십시오."));
         }
-        if document["targets"].as_array().is_some_and(|targets| !targets.is_empty())
-        {
-            return Err(Error::Unsupported("공개 열기의 목표 상태 이식이 필요합니다."));
-        }
+        let targets = document["targets"].as_array().into_iter().flatten().map(target_input_status).collect::<Vec<_>>();
         let mut result = json!({
             "project_id":self.id(),"revision_id":revision.id,"revision_hash":revision.sha256,
-            "saved_revision":saved,"diagnostics":[],"target_input_statuses":[],
+            "saved_revision":saved,"diagnostics":[],"target_input_statuses":targets,
         });
         if !summary
         {
@@ -1583,6 +1580,23 @@ fn document_ids(document: &Value) -> Result<(Uuid, Uuid)>
         serde_json::from_value(document["project_id"].clone())?,
         serde_json::from_value(document["revision_id"].clone())?,
     ))
+}
+
+/// @brief 프로젝트 열기에서 목표의 입력만 표시하고 해석과 판정 상태를 변경하지 않는다.
+fn target_input_status(target: &Value) -> Value
+{
+    let numeric = |value: &Value| !value["value_si"].is_null();
+    let criteria = target["criteria"].as_array().into_iter().flatten().collect::<Vec<_>>();
+    let metrics: serde_json::Map<String, Value> = ["s11_db", "radiation_efficiency", "total_efficiency", "fractional_bandwidth"]
+        .into_iter().map(|metric| {
+            let entered = criteria.iter().any(|criterion| criterion["metric"] == metric && !criterion["limit"]["value"].is_null());
+            (metric.to_owned(), json!(if entered { "not_evaluated" } else { "missing_target" }))
+        }).collect();
+    let missing = [("port_id", target["port_id"].is_null()), ("reference_impedance", !numeric(&target["reference_impedance"])),
+        ("reference_plane", target["reference_plane"].is_null()), ("band.reference", !numeric(&target["band"]["reference"]))]
+        .into_iter().filter_map(|(name, missing)| missing.then_some(name)).collect::<Vec<_>>();
+    json!({"id":target["id"], "revision_id":target["revision_id"], "metrics":metrics,
+        "missing_conditions":missing, "evaluation_status":"not_evaluated"})
 }
 
 pub(crate) fn editable_archive_hash(document: &Value) -> Result<String>
