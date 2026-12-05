@@ -1,10 +1,7 @@
 """! @brief 원문 좌표/출처와 현재 설계, 기하 생성 및 RF 검증 상태의 분리를 검사한다."""
 
 from copy import deepcopy
-import importlib.util
 import math
-from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -39,26 +36,6 @@ def literature_input(document, *, x="15", y="15"):
 
 class LiteratureDomainTests(unittest.TestCase):
     """! @brief 독립 원문 수치, 연결 방식과 악성 사본 반례를 검사한다."""
-
-    def test_original_archive_members_and_snippets_match_card(self):
-        """! @brief 추출 JSON만 신뢰하지 않고 실제 중첩 ZIP의 원문 bytes를 대조한다."""
-        code = Path(__file__).resolve().parents[1]
-        path = code / "tools/verify_literature_sources.py"
-        spec = importlib.util.spec_from_file_location("literature_source_verifier", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        if not module.source_path(code.parent, g031.ARCHIVE_PATH).is_file():
-            self.skipTest("G031 원본 archive를 포함한 저장소에서 실행합니다.")
-        result = module.verify(code.parent)
-        self.assertEqual(len(result["members"]), 3)
-        self.assertEqual(result["members"][0]["gerber_spans_checked"], 3)
-        self.assertFalse(result["whole_board_reproduced"])
-        with tempfile.TemporaryDirectory() as directory:
-            source = Path(directory) / g031.ARCHIVE_PATH
-            source.parent.mkdir(parents=True)
-            source.write_bytes(b"different source bytes")
-            with self.assertRaisesRegex(ValueError, "archive"):
-                module.verify(Path(directory))
 
     def test_source_card_is_versioned_without_changing_old_cards(self):
         """! @brief 기존 0.1 카드와 신규 출처 카드의 schema 및 검증 주장을 구분한다."""

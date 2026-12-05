@@ -66,6 +66,7 @@ $env:TRACEWAVE_CATALOG = (Resolve-Path -LiteralPath $catalogPath).Path
 ```powershell
 pwsh -NoProfile -File Code/native/verify-template-sources.ps1
 pwsh -NoProfile -File Code/native/verify-template-sources.ps1 -Printed
+pwsh -NoProfile -File Code/native/test-template-sources.ps1
 ```
 
 ## 시스템 구성
