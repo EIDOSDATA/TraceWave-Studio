@@ -10,7 +10,7 @@ use crate::workspace::label;
 use crate::workspace::stroke;
 
 mod endpoints;
-pub(crate) use endpoints::{Curve, Endpoint, EndpointPreview, PickedPoint};
+pub(crate) use endpoints::{Anchor, Curve, Endpoint, EndpointPreview, PickedPoint, SnapTargets};
 use endpoints::Path;
 
 pub(crate) type Coordinate = [f64;2];
@@ -599,6 +599,35 @@ mod tests
 
         let grid = drawing.endpoint_preview(source,Endpoint::End,&projection,projection.apply([8.1,4.0]),true).unwrap();
         assert_eq!(grid.target,[8.0,4.0]);
+    }
+
+    #[test]
+    fn midpoint_and_tangent_follow_the_recorded_geometry()
+    {
+        use super::{Anchor, Endpoint, SnapTargets};
+        use gpui::{Bounds, point, px, size};
+
+        let layer = Uuid::from_u128(20);
+        let line = Uuid::from_u128(21);
+        let arc = Uuid::from_u128(22);
+        let drawing = Drawing::from_scene(&json!({
+            "board":{"width":15.0,"height":10.0},
+            "shapes":[{"id":line,"kind":"line_path","layer_id":layer,
+                "start":[2.0,2.0],"end":[10.0,4.0],"width":0.3},
+                {"id":arc,"kind":"arc_path","layer_id":layer,"center":[8.0,6.0],
+                    "radius":2.0,"start_angle":0.0,"sweep_angle":90.0,"width":0.3}]
+        }));
+        let projection = drawing.projection(Bounds::new(point(px(0.),px(0.)),size(px(300.),px(300.))),1.0);
+        let targets = SnapTargets { endpoints: true, midpoints: true, grid: false };
+        let pick = drawing.pick_point(&projection,projection.apply([6.1,3.0]),targets,Some(layer),None,|_|true);
+        assert_eq!(pick.position,[6.0,3.0]);
+        assert!(matches!(pick.anchor,Some(Anchor::Midpoint { id }) if id == line));
+
+        let tangent = drawing.tangent_point(arc,Endpoint::Start,&projection,projection.apply([10.1,8.0])).unwrap();
+        assert_eq!(tangent[0],10.0);
+        assert!((tangent[1] - 8.0).abs() < 1e-6);
+        assert!(drawing.tangent_point(arc,Endpoint::Start,&projection,projection.apply([11.0,9.0])).is_none());
+        assert!(drawing.tangent_point(line,Endpoint::Start,&projection,projection.apply([2.0,5.0])).is_none());
     }
 
     #[test]

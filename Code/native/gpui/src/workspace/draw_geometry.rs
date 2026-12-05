@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
-use crate::board_scene::{Coordinate, Curve, Drawing, Endpoint, LayerVisibility, PickedPoint, Projection};
+use crate::board_scene::{Anchor, Coordinate, Curve, Drawing, Endpoint, LayerVisibility, PickedPoint, Projection, SnapTargets};
 use crate::note::Note;
 use super::{Workspace, control, label, layer_control, named_control, section_title, stroke};
 
@@ -43,6 +43,8 @@ enum Relation
     Horizontal,
     Vertical,
     Coincident { id: Uuid, anchor: Endpoint, endpoint: Endpoint },
+    Midpoint { id: Uuid, endpoint: Endpoint },
+    Tangent { id: Uuid, anchor: Endpoint },
 }
 
 impl Relation
@@ -54,6 +56,8 @@ impl Relation
             Self::Horizontal => "수평 구속",
             Self::Vertical => "수직 구속",
             Self::Coincident { .. } => "끝점 일치",
+            Self::Midpoint { .. } => "선분 중점",
+            Self::Tangent { .. } => "원호 접선",
         }
     }
 
@@ -65,6 +69,8 @@ impl Relation
             Self::Vertical => json!({"kind":"parallel","axis":"y"}),
             Self::Coincident { id, anchor, endpoint } =>
                 json!({"kind":"coincident","endpoint":endpoint.key(),"target":{"id":id,"point":anchor.key()}}),
+            Self::Midpoint { id, endpoint } => json!({"kind":"midpoint","endpoint":endpoint.key(),"target":{"id":id,"point":"start"}}),
+            Self::Tangent { id, anchor } => json!({"kind":"tangent","endpoint":"start","target":{"id":id,"point":anchor.key()}}),
         }
     }
 }
@@ -181,16 +187,25 @@ impl Draft
             _ => None,
         };
         let proposes = self.constraints && endpoint.is_some();
-        let pick = drawing.pick_point(projection, pointer, snapping || proposes, snapping, Some(layer), None, permitted);
+        let targets = SnapTargets { endpoints: snapping || proposes, midpoints: proposes, grid: snapping };
+        let pick = drawing.pick_point(projection, pointer, targets, Some(layer), None, permitted);
         let mut candidate = Candidate { pick, relation: None };
-        if proposes
+        if let Some(endpoint) = endpoint.filter(|_| proposes)
         {
-            if let (Some((id, anchor)), Some(endpoint)) = (pick.anchor, endpoint)
+            candidate.relation = match pick.anchor
             {
-                candidate.relation = Some(Relation::Coincident { id, anchor, endpoint });
-            }
-            else if let (Tool::Line, &[start]) = (self.tool, points.as_slice())
+                Some(Anchor::Endpoint { id, end }) => Some(Relation::Coincident { id, anchor:end, endpoint }),
+                Some(Anchor::Midpoint { id }) => Some(Relation::Midpoint { id, endpoint }),
+                None => None,
+            };
+            if candidate.relation.is_none() && let (Tool::Line, &[start]) = (self.tool, self.points.as_slice())
             {
+                if let Some(Relation::Coincident { id, anchor, endpoint: Endpoint::Start }) = start.relation
+                    && let Some(point) = drawing.tangent_point(id, anchor, projection, pointer)
+                {
+                    return Some(Candidate { pick: PickedPoint::free(point), relation: Some(Relation::Tangent { id, anchor }) });
+                }
+                let start = start.position;
                 let from = projection.apply(start);
                 let movement = pointer - from;
                 let [dx, dy] = [f64::from(movement.x).abs(), f64::from(movement.y).abs()];
