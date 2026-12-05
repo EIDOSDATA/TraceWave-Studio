@@ -1,5 +1,6 @@
 //! @brief 일반 편집에서 이미 저장한 스케치 관계와 구동 치수의 물리값을 확인한다.
 
+pub(crate) mod sketch;
 mod sketch_model;
 
 use super::design_validation::scalar;
@@ -148,7 +149,7 @@ fn relation_residual(model: &Model<'_>, row: &Value, kind: &str, refs: &[Value])
         "contact" => model.contact(row, &refs[0], shape(0)?)?,
         "scalar" =>
         {
-            let delta = shape(0)?.field(&row["field"])? - value;
+            let delta = shape(0)?.field(row["field"].as_str().unwrap_or_default())? - value;
             match row["field"].as_str()
             {
                 Some("start" | "rotation") => wrapped(delta),
@@ -185,7 +186,14 @@ fn relation_residual(model: &Model<'_>, row: &Value, kind: &str, refs: &[Value])
             let position = dot([x, y], [px, py]) / length;
             let normal = (x * py - y * px) / length;
             let outside = 0.0f64.max(-position).max(position - length);
-            outside.hypot(normal)
+            if outside > 0.0
+            {
+                outside.hypot(normal)
+            }
+            else
+            {
+                normal
+            }
         }
         "concentric" | "equal_radius" =>
         {
@@ -344,5 +352,10 @@ fn subtraction(a: [f64; 2], b: [f64; 2]) -> [f64; 2]
 
 fn wrapped(angle: f64) -> f64
 {
-    (angle + PI).rem_euclid(TAU) - PI
+    let mut turn = angle % TAU;
+    if turn.abs() > PI || turn.abs() == PI && (angle/TAU).trunc() % 2.0 != 0.0
+    {
+        turn -= TAU.copysign(turn);
+    }
+    turn
 }

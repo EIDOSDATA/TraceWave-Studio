@@ -240,6 +240,10 @@ fn design_edit(before: &Value, kind: DesignKind, payload: &Value, target_revisio
 /// @brief 보존한 정방향·역방향 설계 편집이 실제 개정과 일치하는지 재검증할 사본을 만든다.
 pub(crate) fn apply_design_archive(before: &Value, operation: &Value, expected: &Value) -> Result<Value>
 {
+    if operation["type"] == super::sketch::COMMAND
+    {
+        return super::sketch::replay(before,&operation["payload"]);
+    }
     let (edit, refill) = copper::split(operation);
     let (inner, replay) = footprint_metadata::split(edit);
     let kind = inner["type"].as_str().and_then(DesignKind::archived).ok_or(Error::Unsupported("지원하지 않는 설계 명령입니다."))?;
@@ -276,6 +280,10 @@ pub(crate) fn apply_design_archive(before: &Value, operation: &Value, expected: 
 /// @brief 보존한 설계 편집의 직접 객체, 풋프린트와 파생 반복 사본의 순서를 복원한다.
 pub(crate) fn archived_geometry_ids(operation: &Value, before: impl FnOnce() -> Result<Value>) -> Result<Option<Vec<Uuid>>>
 {
+    if operation["type"] == super::sketch::COMMAND
+    {
+        return super::sketch::archive_ids(&operation["payload"]).map(Some);
+    }
     let (edit, _) = copper::split(operation);
     let (inner, replay) = footprint_metadata::split(edit);
     let field = match inner["type"].as_str()

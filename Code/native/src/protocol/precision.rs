@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::project::precision::{APPLY,GET,PREVIEW};
+use crate::project::sketch;
 
 pub(super) const READS: &[&str] = &[GET,PREVIEW];
 
@@ -15,11 +16,18 @@ impl Session
         {
             return Err(Error::Conflict("연결된 프로젝트의 정밀 편집 원본을 사용하십시오."));
         }
-        if method == APPLY
+        if matches!(method, APPLY | sketch::APPLY)
         {
             let (key,epoch) = mutation_identity(params)?;
             let digest = canonical_hash(&json!({"method":method,"context":context,"input":input}))?;
-            return self.project_mut().public_precision_apply(epoch,key,digest,input,now);
+            return if method == sketch::APPLY
+            {
+                self.project_mut().public_sketch_apply(epoch,key,digest,input,now)
+            }
+            else
+            {
+                self.project_mut().public_precision_apply(epoch,key,digest,input,now)
+            };
         }
         if !fields(params,&["contract_version","context","input"])
         {
@@ -28,6 +36,10 @@ impl Session
         if params["contract_version"] != VERSION
         {
             return Err(Error::Version("지원하지 않는 정밀 편집 API입니다."));
+        }
+        if sketch::READS.contains(&method)
+        {
+            return self.project().public_sketch_read(method,input);
         }
         self.project().public_precision_read(method,input)
     }

@@ -100,7 +100,7 @@ fn bounded(value: Value) -> Result<Value>
 pub(crate) fn capabilities() -> Value
 {
     json!({"profile":PROFILE,"geometry_solver_supported":true,"engine":engine(),"operations":SUPPORTED,"limits":limits(),
-        "planar_engine":planar::backend(),"preview_required":true,"atomic_apply":true,"constraint_editor":"design.rules.get"})
+        "planar_engine":planar::backend(),"sketch_solver":super::sketch::capabilities(),"preview_required":true,"atomic_apply":true,"constraint_editor":"design.rules.get"})
 }
 
 struct Input<'a>
@@ -374,7 +374,7 @@ fn view(document: &Value, request: &Input<'_>) -> Result<Value>
         "selection":selected.iter().map(|row| labelled(row,&labels,false)).collect::<Vec<_>>(),"operations":operations,
         "dimensions":dimension_rows(document,&selected),"parameters":parameters,"limits":limits(),"geometry_solver_supported":true,
         "planar_engine":planar::backend(),
-        "sketch_solver":null,"constraint_editor":"design.rules.get","constraints_checked":false}))
+        "sketch_solver":super::sketch::capabilities(),"constraint_editor":"design.rules.get","constraints_checked":false}))
 }
 
 struct Preview

@@ -3,11 +3,13 @@
 use super::{TOLERANCE, find, number, point, rows, subtraction};
 use crate::{Error, Result};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 pub(super) struct Model<'a>
 {
     document: &'a Value,
+    overrides: BTreeMap<String,Shape>,
 }
 
 #[derive(Clone, Copy)]
@@ -22,11 +24,15 @@ impl<'a> Model<'a>
 {
     pub(super) fn new(document: &'a Value) -> Self
     {
-        Self { document }
+        Self {document,overrides:BTreeMap::new()}
     }
 
     pub(super) fn shape(&self, id: &Value) -> Result<Shape>
     {
+        if let Some(shape) = id.as_str().and_then(|id| self.overrides.get(id))
+        {
+            return Ok(*shape);
+        }
         let row = self.source(id)?;
         let point_at = |field: &str| point(self.document, &row[field]);
         match row["kind"].as_str()
@@ -61,7 +67,24 @@ impl<'a> Model<'a>
         }
     }
 
-    fn source(&self, id: &Value) -> Result<&Value>
+    /// @brief 중심 차분과 구동 치수 풀이에서만 좌표의 작업 사본을 갱신한다.
+    pub(super) fn set_shape(&mut self, id: &Value, shape: Shape)
+    {
+        if let Some(id) = id.as_str()
+        {
+            self.overrides.insert(id.to_owned(),shape);
+        }
+    }
+
+    pub(super) fn set_field(&mut self, id: &Value, field: &str, value: f64) -> Result<()>
+    {
+        let mut shape = self.shape(id)?;
+        *shape.field_mut(field)? = value;
+        self.set_shape(id,shape);
+        Ok(())
+    }
+
+    pub(super) fn source(&self, id: &Value) -> Result<&Value>
     {
         let board = &self.document["board"];
         find(self.document, "geometry", id).filter(|row| !board.is_null() && row["frame_id"] == board["frame_id"])
@@ -175,18 +198,25 @@ impl Shape
         }
     }
 
-    pub(super) fn field(self, field: &Value) -> Result<f64>
+    pub(super) fn field(mut self, field: &str) -> Result<f64>
     {
-        let value = match (self, field.as_str())
+        self.field_mut(field).map(|value| *value)
+    }
+
+    fn field_mut(&mut self, field: &str) -> Result<&mut f64>
+    {
+        let value = match (self, field)
         {
-            (Self::Line {start: [x, _], ..}, Some("sx")) | (Self::Line {end: [x, _], ..}, Some("ex")) => x,
-            (Self::Line {start: [_, y], ..}, Some("sy")) | (Self::Line {end: [_, y], ..}, Some("ey")) => y,
-            (Self::Arc {center: [x, _], ..} | Self::Pad {center: [x, _], ..}, Some("cx")) => x,
-            (Self::Arc {center: [_, y], ..} | Self::Pad {center: [_, y], ..}, Some("cy")) => y,
-            (Self::Arc {radius, ..}, Some("radius")) => radius,
-            (Self::Arc {start, ..}, Some("start")) => start,
-            (Self::Arc {sweep, ..}, Some("sweep")) => sweep,
-            (Self::Pad {rotation: Some(rotation), ..}, Some("rotation")) => rotation,
+            (Self::Line {start, ..}, "sx") => &mut start[0],
+            (Self::Line {start, ..}, "sy") => &mut start[1],
+            (Self::Line {end, ..}, "ex") => &mut end[0],
+            (Self::Line {end, ..}, "ey") => &mut end[1],
+            (Self::Arc {center, ..} | Self::Pad {center, ..}, "cx") => &mut center[0],
+            (Self::Arc {center, ..} | Self::Pad {center, ..}, "cy") => &mut center[1],
+            (Self::Arc {radius, ..}, "radius") => radius,
+            (Self::Arc {start, ..}, "start") => start,
+            (Self::Arc {sweep, ..}, "sweep") => sweep,
+            (Self::Pad {rotation: Some(rotation), ..}, "rotation") => rotation,
             _ => return Err(Error::Conflict("스케치 치수가 가리키는 필드가 없습니다.").at_field("constraints")),
         };
         Ok(value)
