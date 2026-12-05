@@ -52,6 +52,7 @@ pub(super) fn change(before: &Value, operation: &Value) -> Result<Change>
     let mut document = before.clone();
     document["schema_version"] = json!("rfad.project/0.6");
     let (mut ids,inverse) = apply_payload(&mut document,&command["payload"])?;
+    copper::update_explicit_members(&mut document,&command["payload"],&inverse["payload"])?;
     let mut derived = design_edit::propagate_connected_pattern(before,&mut document)?;
     let inputs = [ids.as_slice(),derived.as_slice()].concat();
     let mut refill = if let Some(restoration) = pour_replay

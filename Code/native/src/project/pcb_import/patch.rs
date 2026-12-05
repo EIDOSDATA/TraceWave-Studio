@@ -100,3 +100,72 @@ fn indexed<'a>(document: &'a Value, path: &str) -> Result<BTreeMap<Uuid,&'a Valu
     }
     Ok(rows)
 }
+
+/// @brief 저장한 PCB 레코드 변경을 다시 읽을 때 당시 존재 상태와 실제 역방향을 검증한다.
+pub(in crate::project) fn apply(before: &Value, value: &Value) -> Result<Value>
+{
+    let operation = value["operation"].as_str().ok_or(Error::Integrity("PCB 변경 원문의 작업이 없습니다."))?;
+    let reason = value["reason"].as_str().ok_or(Error::Integrity("PCB 변경 원문의 사유가 없습니다."))?;
+    let changes = value["changes"].as_array().filter(|changes| (1..=MAX_CHANGES).contains(&changes.len()))
+        .ok_or(Error::Resource("PCB 변경 원본의 보존 개수 상한을 초과했습니다."))?;
+    let containers = &value["container_presence"];
+    if containers["expected"] != presence(before)
+    {
+        return Err(Error::Integrity("PCB 변경의 원래 컨테이너 존재 상태가 다릅니다."));
+    }
+    let mut after = before.clone();
+    for copy in changes
+    {
+        let name = copy["collection"].as_str().filter(|path| COLLECTIONS.contains(path))
+            .ok_or(Error::Schema("PCB 변경 원문의 목록이 다릅니다."))?;
+        let id: Uuid = serde_json::from_value(copy["id"].clone())?;
+        let original = indexed(before,name)?;
+        let current = original.get(&id);
+        if copy["expected"] != json!({"present":current.is_some(),"value":current})
+        {
+            return Err(Error::Integrity("PCB 변경에 연결한 예상 원문이 다릅니다."));
+        }
+        let records = if let Some((parent,list)) = name.split_once('.')
+        {
+            if parent == "pcb" && after.get("pcb").is_none()
+            {
+                after["pcb"] = empty_pcb();
+            }
+            else if parent == "board" && after["board"].get("cutouts").is_none()
+            {
+                after["board"]["cutouts"] = json!([]);
+            }
+            &mut after[parent][list]
+        }
+        else
+        {
+            &mut after[name]
+        };
+        let records = records.as_array_mut().ok_or(Error::Schema("PCB 변경의 원래 목록이 없습니다."))?;
+        records.retain(|row| row["id"] != copy["id"]);
+        if copy["replacement"]["present"] == true
+        {
+            if copy["replacement"]["value"]["id"] != copy["id"]
+            {
+                return Err(Error::Integrity("PCB 교체 원문과 변경 식별자가 다릅니다."));
+            }
+            records.push(copy["replacement"]["value"].clone());
+        }
+        records.sort_by(|first,second| first["id"].as_str().cmp(&second["id"].as_str()));
+    }
+    let target = &containers["replacement"];
+    if target["pcb"] == false
+    {
+        after.as_object_mut().expect("확인한 PCB 프로젝트 객체").remove("pcb");
+    }
+    if target["board_cutouts"] == false && let Some(board) = after["board"].as_object_mut()
+    {
+        board.remove("cutouts");
+    }
+    if build(before,&after,operation,reason)?.payload != *value
+    {
+        return Err(Error::Integrity("보존한 PCB 변경을 같은 정규 레코드로 재현할 수 없습니다."));
+    }
+    after["schema_version"] = json!("rfad.project/0.6");
+    Ok(after)
+}

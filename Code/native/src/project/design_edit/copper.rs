@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 const KEY: &str = "rfad.copper-islands";
+const FILL: &str = "copper_pour";
+const RESTORE: &str = "restore_copper_outline";
 const RECORDS: &str = "rfad.precision-origin";
 const REPLAY: &str = "pcb.copper-pour.replay";
 const FIELD: &str = "selection_ids";
@@ -118,6 +120,7 @@ pub(in crate::project) fn split(operation: &Value) -> (&Value, Option<&Value>)
 pub(in crate::project) enum Trigger<'a>
 {
     Geometry(&'a [Uuid]),
+    Pcb(&'a [Uuid]),
     Board,
     Stack,
     Parameters,
@@ -139,6 +142,7 @@ impl Trigger<'_>
         let outline = |document: &Value| json!([document["board"]["outline"], document["board"]["frame_id"]]);
         let stack = |document: &Value| rows(&document["stackup"]).iter()
             .map(|row| json!([row["id"], row["role"], row["order"]])).collect::<Vec<_>>();
+        let obstacles = |document: &Value| json!([document["board"]["cutouts"],document["pcb"]["holes"],document["pcb"]["keepouts"],document["ports"]]);
         let physical_changed = |extract: fn(&Value) -> Value| -> Result<bool> {
             Ok(physical_value(before, &extract(before))? != physical_value(after, &extract(after))?)
         };
@@ -150,8 +154,12 @@ impl Trigger<'_>
         let mut scope = RefillScope::default();
         match self
         {
-            Self::Geometry(ids) =>
+            Self::Geometry(ids) | Self::Pcb(ids) =>
             {
+                if matches!(self,Self::Pcb(_))
+                {
+                    scope.obstacles = physical_changed(obstacles)?;
+                }
                 for id in ids
                 {
                     let id = id.to_string();
@@ -166,7 +174,7 @@ impl Trigger<'_>
             Self::Parameters =>
             {
                 scope.boundary = physical_changed(outline)?;
-                scope.obstacles = physical_changed(|doc| json!([doc["board"]["cutouts"], doc["pcb"]["holes"], doc["pcb"]["keepouts"], doc["ports"]]))?;
+                scope.obstacles = physical_changed(obstacles)?;
                 for row in rows(&before["geometry"])
                 {
                     let id = row["id"].as_str().ok_or(Error::Integrity("재채움 전파에 원래 도체 UUID가 필요합니다."))?;
@@ -184,7 +192,8 @@ impl Trigger<'_>
 /// @brief 변경 전후의 원문과 파생 도체를 같은 편집 명령의 정방향과 역방향에 봉인한다.
 pub(in crate::project) fn propagate(before: &Value, after: &mut Value, trigger: Trigger<'_>) -> Result<FillHistory>
 {
-    let mut zones = active(before).peekable();
+    let current = active(after).map(|(owner,record)| (owner.to_owned(),record["id"].clone())).collect::<BTreeMap<_,_>>();
+    let mut zones = active(before).filter(|(owner,record)| current.get(*owner) == Some(&record["id"])).peekable();
     if zones.peek().is_none()
     {
         return Ok(FillHistory::default());
@@ -319,11 +328,16 @@ fn apply_snapshot(document: &mut Value, owner: &str, old: &Value, desired: &Valu
     keep.append(&mut parts);
     keep.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
     *list = keep;
-    let owners = document["extensions"][KEY]["owners"].as_object().cloned().unwrap_or_default();
-    let mut owners = owners;
-    if keep_registered
+    store_members(document,owner,keep_registered.then_some(next.as_slice()))?;
+    Ok(previous.into_iter().chain(next).collect::<BTreeSet<_>>().into_iter().collect())
+}
+
+fn store_members(document: &mut Value, owner: &str, members: Option<&[Uuid]>) -> Result<()>
+{
+    let mut owners = document["extensions"][KEY]["owners"].as_object().cloned().unwrap_or_default();
+    if let Some(members) = members
     {
-        owners.insert(owner.to_owned(), json!(next));
+        owners.insert(owner.to_owned(),json!(members));
     }
     else
     {
@@ -337,7 +351,7 @@ fn apply_snapshot(document: &mut Value, owner: &str, old: &Value, desired: &Valu
     {
         document["extensions"][KEY] = json!({"schema":"rfad.copper-islands/0.1", "owners":owners});
     }
-    Ok(previous.into_iter().chain(next).collect::<BTreeSet<_>>().into_iter().collect())
+    Ok(())
 }
 
 fn refill(document: &Value, owner: &str, record: &Value, current: &Value) -> Result<Value>
@@ -346,6 +360,12 @@ fn refill(document: &Value, owner: &str, record: &Value, current: &Value) -> Res
     let original = original_outline(document, &current_rows[0], record)?;
     let obstacles = obstacles(document, &original)?;
     let parts = fill_geometry::fill(document, &original, &record["values"], obstacles)?;
+    if parts.len() == 1 && parts[0] == fill_geometry::original_outline(document,&original)?
+    {
+        check_removed_members(document,current_rows,std::slice::from_ref(&original))?;
+        let registered = current["registered"] == true || record["engine"]["island_scheme"] == 1;
+        return Ok(json!({"registered":registered,"rows":[original]}));
+    }
     let ids = assign(document, owner, current_rows, &parts)?;
     let mut output = Vec::new();
     let labels = canvas_scene::labels(rows(&document["geometry"]))?;
@@ -369,6 +389,13 @@ fn refill(document: &Value, owner: &str, record: &Value, current: &Value) -> Res
     }
     let order = slots(identity(&original["id"])?);
     output.sort_by_key(|row| identity(&row["id"]).ok().and_then(|id| order.iter().position(|slot| *slot == id)));
+    check_removed_members(document,current_rows,&output)?;
+    let registered = current["registered"] == true || output.len() > 1 || record["engine"]["island_scheme"] == 1;
+    Ok(json!({"registered":registered,"rows":output}))
+}
+
+fn check_removed_members(document: &Value, current_rows: &[Value], output: &[Value]) -> Result<()>
+{
     let kept = output.iter().map(|row| &row["id"]).collect::<Vec<_>>();
     if current_rows.iter().filter(|row| !kept.contains(&&row["id"])).any(|row| {
         rows(&document["connections"]).iter().any(|rule| rows(&rule["object_ids"]).contains(&row["id"]))
@@ -377,8 +404,112 @@ fn refill(document: &Value, owner: &str, record: &Value, current: &Value) -> Res
     {
         return Err(Error::Conflict("급전 또는 기대 연결이 참조한 동박 섬이 사라집니다.").at_field(FIELD));
     }
-    let registered = current["registered"] == true || output.len() > 1 || record["engine"]["island_scheme"] == 1;
-    Ok(json!({"registered":registered, "rows":output}))
+    Ok(())
+}
+
+
+/// @brief 활성 섬의 원래 넷, 외곽과 간격을 편집 후보에 제공한다.
+pub(in crate::project) fn review_values<'a>(document: &'a Value, row: &Value) -> Option<&'a Value>
+{
+    let identity = row["id"].as_str()?;
+    let owner = owner_of(document,identity);
+    active(document).find(|(id,_)| *id == owner).map(|(_,record)| &record["values"])
+}
+
+fn owner_of<'a>(document: &'a Value, identity: &'a str) -> &'a str
+{
+    document["extensions"][KEY]["owners"].as_object().into_iter().flatten()
+        .find(|(_,members)| rows(members).iter().any(|id| id == identity))
+        .map_or(identity,|(owner,_)| owner.as_str())
+}
+
+pub(in crate::project) fn is_operation(operation: &str) -> bool
+{
+    matches!(operation,FILL | RESTORE)
+}
+
+pub(in crate::project) fn review_reason(document: &Value, selected: &[Value], operation: &str) -> &'static str
+{
+    if !matches!(selected,[row] if row["kind"] == "planar_region" && !row["net_id"].is_null())
+    {
+        return "넷이 지정된 다각형 구리 영역을 하나 선택하세요.";
+    }
+    if operation == RESTORE && review_values(document,&selected[0]).is_none()
+    {
+        return "활성 구리면 채움이 없습니다.";
+    }
+    ""
+}
+
+/// @brief 기존 재채움과 같은 네이티브 계산기로 정의를 만들거나 원래 외곽을 복원한다.
+pub(in crate::project) fn edit_candidate(document: &Value, selected: &[Value], operation: &str, values: &Value)
+    -> Result<(Vec<Value>,Vec<Value>,Value)>
+{
+    let reason = review_reason(document,selected,operation);
+    if !reason.is_empty()
+    {
+        return Err(Error::Conflict(reason).at_field(FIELD));
+    }
+    let id = selected[0]["id"].as_str().ok_or(Error::Schema("구리면 ID가 필요합니다."))?;
+    let owner = owner_of(document,id);
+    let current = snapshot(document,owner)?;
+    let old = rows(&current["rows"]);
+    let source = &old[0];
+    let previous = active(document).find(|(key,_)| *key == owner).map(|(_,record)| record);
+    let outline = previous.map_or_else(|| json!({"outer":source["outer"],"holes":source["holes"]}),|record|record["engine"]["outline"].clone());
+    let mut engine = json!({"name":"rfad.copper-pour","version":"0.2","outline":outline,"island_scheme":1,
+        "pour_parent":previous.map(|entry| &entry["id"])});
+    let record = json!({"engine":engine,"values":values});
+    if operation == RESTORE
+    {
+        let original = original_outline(document,source,&record)?;
+        let polygon = fill_geometry::original_outline(document,&original)?;
+        if terminal_points(document,&source["id"])?.iter().any(|point| Euclidean.distance(point,&polygon) >= 1e-10)
+        {
+            return Err(Error::Conflict("원래 외곽에 기존 급전 단자를 유지할 수 없습니다.").at_field("ports"));
+        }
+        let output = vec![original];
+        check_removed_members(document,old,&output)?;
+        return Ok((old.to_vec(),output,engine));
+    }
+    if previous.is_some_and(|previous| previous["values"] == *values)
+    {
+        return Err(Error::Conflict("현재 구리면의 간격과 근사 허용값이 같습니다.").at_field("values"));
+    }
+    if std::iter::once(&outline["outer"]).chain(rows(&outline["holes"])).flat_map(rows).flat_map(rows)
+        .any(|value| value.get("parameter_id").is_some())
+    {
+        return Err(Error::Conflict("원래 외곽의 좌표에 연결된 매개변수를 확인하십시오.").at_field(FIELD));
+    }
+    let output = refill(document,owner,&record,&current)?;
+    engine["backend"] = json!({"name":"geo","version":"0.34.0","available":true,"reason":""});
+    Ok((old.to_vec(),rows(&output["rows"]).to_vec(),engine))
+}
+
+/// @brief 명령의 정방향과 역방향에서 현재 활성 정의에 맞는 섬 목록을 복원한다.
+pub(in crate::project) fn update_explicit_members(document: &mut Value, payload: &Value, reverse: &Value) -> Result<()>
+{
+    let new = &payload["replacement_origin"];
+    let record = if new.is_null() {&reverse["replacement_origin"]} else {new};
+    if !record["operation"].as_str().is_some_and(is_operation)
+    {
+        return Ok(());
+    }
+    let owner = record["selection_ids"][0].as_str().ok_or(Error::Integrity("구리면 정의의 원래 소유 ID가 없습니다."))?;
+    let Some((_,active)) = active(document).find(|(key,_)| *key == owner)
+    else
+    {
+        return store_members(document,owner,None);
+    };
+    let ids = rows(&payload["replacement_objects"]).iter().map(|row| identity(&row["id"])).collect::<Result<Vec<_>>>()?;
+    let owner_id = Uuid::parse_str(owner).map_err(|_| Error::Integrity("구리면 정의의 UUID가 유효하지 않습니다."))?;
+    let slots = slots(owner_id);
+    if ids.first() != Some(&owner_id) || ids.iter().any(|id| !slots.contains(id))
+    {
+        return Err(Error::Integrity("구리면 정의와 실제 섬 슬롯이 다릅니다."));
+    }
+    let registered = ids.len() > 1 || active["engine"]["island_scheme"] == 1;
+    store_members(document,owner,registered.then_some(ids.as_slice()))
 }
 
 fn original_outline(document: &Value, source: &Value, record: &Value) -> Result<Value>

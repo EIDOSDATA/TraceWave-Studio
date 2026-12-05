@@ -1,7 +1,7 @@
 //! @brief 정밀 편집의 원본 수량, 명시 후보, 적용과 보존 이력을 공개한다.
 
 use super::*;
-use super::design_edit::pattern;
+use super::design_edit::{copper,pattern};
 
 mod centerline;
 mod dimensions;
@@ -53,7 +53,7 @@ const OPERATIONS: &[Operation] = &[
 
 const SUPPORTED: &[&str] = &["rotate","mirror","arc_offset","dimension_set","bind_dimension",
     "curve_split","curve_extend","curve_trim","extend_to_boundary","curve_chamfer","line_fillet","curved_fillet",
-    "linear_pattern","circular_pattern","edit_linear_pattern","edit_circular_pattern","detach_pattern"];
+    "linear_pattern","circular_pattern","edit_linear_pattern","edit_circular_pattern","detach_pattern","copper_pour","restore_copper_outline"];
 
 fn rows(value: &Value) -> &[Value]
 {
@@ -176,6 +176,10 @@ fn reason(document: &Value, selected: &[Value], operation: &str) -> (&'static st
     if !SUPPORTED.contains(&operation)
     {
         return ("이 작업의 네이티브 경로를 준비 중입니다.",false);
+    }
+    if copper::is_operation(operation)
+    {
+        return (copper::review_reason(document,selected,operation),true);
     }
     if matches!(operation,"dimension_set" | "bind_dimension" | "arc_offset") && selected.len() != 1
     {
@@ -349,6 +353,11 @@ fn view(document: &Value, request: &Input<'_>) -> Result<Value>
         {
             item["values"] = values.clone();
         }
+        if reason.is_empty() && operation.name == "copper_pour"
+            && let Some(values) = selected.first().and_then(|row| copper::review_values(document,row))
+        {
+            item["values"] = values.clone();
+        }
         item
     }).collect::<Vec<_>>();
     let parameters = document["parameters"].as_object().into_iter().flatten().map(|(id,row)|
@@ -397,6 +406,12 @@ fn preview(document: &Value, input: &Value, request: &Input<'_>) -> Result<Previ
             }
             (previous,next)
         }
+        else if copper::is_operation(request.operation)
+        {
+            let (previous,next,backend) = copper::edit_candidate(document,&original,request.operation,request.values)?;
+            engine = backend;
+            (previous,next)
+        }
         else
         {
             let revised = replacement(document,request,&original,id)?;
@@ -406,7 +421,7 @@ fn preview(document: &Value, input: &Value, request: &Input<'_>) -> Result<Previ
             }
             (original,revised)
         };
-        check_replacements(document,&original,&mut revised)?;
+        check_replacements(document,&original,&mut revised,request.operation)?;
         let change = origin::prepare(document,input,&original,&revised,&engine,&base_hash,id)?;
         let size = canonical_bytes(&change.document)?.len();
         if size > 512*1024
@@ -456,7 +471,7 @@ fn preview(document: &Value, input: &Value, request: &Input<'_>) -> Result<Previ
     Ok(Preview {view:bounded(view)?,change:Some(change),origin:id})
 }
 
-fn check_replacements(document: &Value, original: &[Value], replacements: &mut [Value]) -> Result<()>
+fn check_replacements(document: &Value, original: &[Value], replacements: &mut [Value], operation: &str) -> Result<()>
 {
     let mut view = document.clone();
     let retained = rows(&document["geometry"]).iter().filter(|row| object(original,&row["id"]).is_none());
@@ -470,7 +485,10 @@ fn check_replacements(document: &Value, original: &[Value], replacements: &mut [
     {
         super::design_edit::validate_pcb_member_geometry(&view,row,"geometry")?;
         let id = row["id"].as_str().unwrap_or_default();
-        super::design_edit::check_precision_geometry_dependency(document,id,object(original,&row["id"]),Some(row))?;
+        if !copper::is_operation(operation)
+        {
+            super::design_edit::check_precision_geometry_dependency(document,id,object(original,&row["id"]),Some(row))?;
+        }
     }
     Ok(())
 }

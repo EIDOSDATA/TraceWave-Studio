@@ -1,6 +1,6 @@
 //! @brief 기판 가공·제조·부품 원본의 공개 조회와 검토, 적용 영수증을 연결한다.
 
-use super::{pcb_import, *};
+use super::{design_edit::copper, pcb_import, *};
 
 mod candidate;
 mod form;
@@ -185,20 +185,35 @@ impl Project
         self.replay_or_check(key,command,expected,&digest)?;
         let before = self.pcb_feature_revision(input)?;
         let prepared = candidate::prepare(&before,input,section,action)?;
-        let document = prepared.document.filter(|_| prepared.review["review_hash"] == review_hash)
+        let mut document = prepared.document.filter(|_| prepared.review["review_hash"] == review_hash)
             .ok_or_else(|| Error::Conflict("PCB 후보가 바뀌었거나 적용할 수 없습니다. 다시 검토하십시오.").at_field("review_hash"))?;
+        let mut changed_ids = prepared.changed_ids;
+        let derived = copper::propagate(&before,&mut document,copper::Trigger::Pcb(&changed_ids))?;
+        if !derived.changed.is_empty()
+        {
+            validation::document(&document)?;
+            for id in derived.changed
+            {
+                if !changed_ids.contains(&id)
+                {
+                    changed_ids.push(id);
+                }
+            }
+        }
+        let forward = copper::command(prepared.forward,derived.forward);
+        let inverse = copper::command(prepared.inverse,derived.inverse);
         let revision_id = Uuid::new_v4();
         let invalidation = INVALIDATION.iter().map(|scope| (*scope).to_owned()).collect::<Vec<_>>();
         let mut history = self.edit_history().clone();
         history.record(Edit {before:expected,after:revision_id,command_id:Some(command),target:EditTarget::Archive {
-            changed_ids:prepared.changed_ids.clone(),undo_changed_ids:None,undo_invalidation:invalidation.clone(),redo_invalidation:invalidation.clone(),
+            changed_ids:changed_ids.clone(),undo_changed_ids:None,undo_invalidation:invalidation.clone(),redo_invalidation:invalidation.clone(),
         }});
         let editor = json!({"operation":input["operation"],"input":input["values"],"reason":input["reason"],"review_hash":review_hash});
         let migration = (before["schema_version"] != document["schema_version"]).then(||
             json!({"from":before["schema_version"],"to":document["schema_version"],"original_revision":expected}));
         self.commit_edit(document,PendingEdit {request_key:key,request_hash:digest,command_id:command,revision_id,
-            changed_ids:prepared.changed_ids,invalidation_set:Some(invalidation),history_action:None,public_expires_at:Some(now+RETENTION_SECONDS),
-            native_command:Some(NativeCommand::PcbFeatures {forward:prepared.forward,inverse:prepared.inverse,editor,
+            changed_ids,invalidation_set:Some(invalidation),history_action:None,public_expires_at:Some(now+RETENTION_SECONDS),
+            native_command:Some(NativeCommand::PcbFeatures {forward,inverse,editor,
                 schema_migration:migration,selection:prepared.review["selection"].clone()}),
         },history)?;
         apply_response(self.state.receipts.get(&key).ok_or(Error::Integrity("PCB 적용 영수증이 원자 기록에 없습니다."))?)
@@ -254,16 +269,27 @@ fn apply_response(record: &ReceiptRecord) -> Result<Value>
 /// @brief ZIP에 쓸 당시 레코드 변경과 역명령이 실제 개정 쌍을 재현하는지 확인한다.
 pub(crate) fn archive_commands(before: &Value, after: &Value, forward: &Value, inverse: &Value) -> Result<(Value,Value)>
 {
-    let operation = forward["payload"]["operation"].as_str()
-        .ok_or(Error::Integrity("PCB 정방향 명령의 작업이 없습니다."))?;
-    let reason = forward["payload"]["reason"].as_str()
-        .ok_or(Error::Integrity("PCB 정방향 명령의 이유가 없습니다."))?;
-    let first = pcb_import::patch::build(before,after,operation,reason)?;
-    let second = pcb_import::patch::build(after,before,"history.restore",reason)?;
-    if forward["type"] != COMMAND || inverse["type"] != COMMAND
-        || first.payload != forward["payload"] || second.payload != inverse["payload"]
+    let first = archive_document(before,forward)?;
+    let mut previous = archive_document(after,inverse)?;
+    previous["schema_version"] = before["schema_version"].clone();
+    if editable_archive_hash(&first)? != editable_archive_hash(after)? || editable_archive_hash(&previous)? != editable_archive_hash(before)?
     {
         return Err(Error::Integrity("PCB 개정 쌍과 당시의 정방향·역방향 레코드가 다릅니다."));
     }
     Ok((forward.clone(),inverse.clone()))
+}
+
+fn archive_document(before: &Value, operation: &Value) -> Result<Value>
+{
+    let (command,patches) = copper::split(operation);
+    if command["type"] != COMMAND
+    {
+        return Err(Error::Integrity("PCB 원문 교체의 보존 명령이 필요합니다."));
+    }
+    let mut document = pcb_import::patch::apply(before,&command["payload"])?;
+    if let Some(patches) = patches
+    {
+        copper::replay(before,&mut document,patches)?;
+    }
+    Ok(document)
 }
