@@ -74,7 +74,7 @@ pub(super) fn buttons(job: Uuid, row: &Value, detail: &Value, cx: &mut Context<W
             let path = log.as_str()?.to_owned();
             let run = text(&row["run_id"]).to_owned();
             let input = text(&row["revision"]).to_owned();
-            Some(named_control(format!("job-open-log-{index}"), format!("{path} 열기"), 47 + index as isize)
+            Some(named_control(format!("job-open-log-{index}"), format!("{path} 열기"), 48 + index as isize)
                 .on_click(cx.listener(move |workspace, _, window, cx| {
                     workspace.open_job_log(job, &run, &input, &path, window, cx);
                 })))
