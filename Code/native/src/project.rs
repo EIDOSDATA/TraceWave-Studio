@@ -126,6 +126,7 @@ pub(crate) use design_sweep::{selection_archive_commands, validate_selection};
 
 const MAX_DOCUMENT_BYTES: u64 = 24 * 1024 * 1024;
 const STATE_FILE: &str = "state.json";
+const WRITE_LOCK_FILE: &str = ".write.lock";
 const STATE_VERSION: &str = "tracewave.native-project/0.1";
 pub(crate) const RETENTION_SECONDS: i64 = 7 * 24 * 60 * 60;
 pub(crate) const MAX_RECEIPTS: usize = 2048;
@@ -1777,7 +1778,7 @@ pub(crate) fn lock(root: &Path) -> Result<File>
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(".write.lock"))?;
+        .open(root.join(WRITE_LOCK_FILE))?;
     match file.try_lock()
     {
         Ok(()) => Ok(file),

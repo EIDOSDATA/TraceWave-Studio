@@ -73,9 +73,9 @@ impl Studio
         {
             "새 프로젝트를 만들 상위 폴더 선택"
         }
-        else if self.recovery.is_some()
+        else if let Some(recovery) = &self.recovery
         {
-            "복구 후보를 확인할 프로젝트 폴더 선택"
+            recovery.picker_prompt()
         }
         else
         {

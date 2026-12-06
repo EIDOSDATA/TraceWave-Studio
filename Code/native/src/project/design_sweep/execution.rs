@@ -76,7 +76,7 @@ impl Project
 {
     pub(crate) fn has_design_sweep_work(&self) -> bool
     {
-        self.state.design_sweeps.values().any(|entry| entry.run.status.active())
+        self.state.design_sweeps.values().any(SavedDesignSweep::has_active_work)
     }
 
     /// @brief 실제 실행 슬롯과 원래 시간 예산을 조회 시점에도 적용한다.

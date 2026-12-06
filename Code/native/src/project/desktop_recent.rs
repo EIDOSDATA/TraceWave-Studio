@@ -1,6 +1,6 @@
 //! @brief 로컬 최근 프로젝트 목록과 저장 개정의 읽기 전용 확인을 관리한다.
 
-use super::{DesktopProjectHeader, read_limited, write_atomic_state};
+use super::{DesktopProjectHeader, WRITE_LOCK_FILE, read_limited, write_atomic_state};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -113,7 +113,7 @@ fn saved_entry(root: PathBuf) -> Result<RecentEntry>
 /// @brief 이미 존재하는 잠금 파일만 잠깐 조회하고 일반 폴더에 새 파일을 만들지 않는다.
 fn writer_locked(root: &Path) -> Result<bool>
 {
-    let file = match File::open(root.join(".write.lock"))
+    let file = match File::open(root.join(WRITE_LOCK_FILE))
     {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),

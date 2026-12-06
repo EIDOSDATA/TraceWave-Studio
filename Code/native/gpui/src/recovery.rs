@@ -11,7 +11,10 @@ pub(super) struct RecoveryView
 {
     session: Uuid,
     pick: FocusHandle,
+    copy: FocusHandle,
+    picking_target: bool,
     loading: bool,
+    publishing: bool,
     report: Option<(PathBuf, DesktopRecoveryPreview)>,
 }
 
@@ -19,19 +22,41 @@ impl RecoveryView
 {
     fn new(cx: &mut Context<Studio>) -> Self
     {
-        Self { session: Uuid::new_v4(), pick: cx.focus_handle().tab_index(6).tab_stop(true), loading: false, report: None }
+        Self { session: Uuid::new_v4(), pick: cx.focus_handle().tab_index(6).tab_stop(true),
+            copy: cx.focus_handle().tab_index(7).tab_stop(true), picking_target: false,
+            loading: false, publishing: false, report: None }
+    }
+
+    pub(super) fn picker_prompt(&self) -> &'static str
+    {
+        if self.picking_target
+        {
+            "복구 사본을 만들 상위 폴더 선택"
+        }
+        else
+        {
+            "복구 후보를 확인할 프로젝트 폴더 선택"
+        }
     }
 
     /// @brief 두 개정의 기록과 실제로 다른 수량을 나란히 표시한다.
     pub(super) fn render(&self, cx: &mut Context<Studio>) -> Div
     {
-        let panel = div().w_full().flex_1().min_h_0().flex().flex_col().gap_2()
-            .child(section_title("저장본과 복구 후보"))
-            .child(div().flex().flex_wrap().gap_2()
-                .when(!self.loading, |actions| actions.child(
-                    control("recovery-select-project", "프로젝트 폴더 선택", 6).track_focus(&self.pick)
-                        .on_click(cx.listener(Studio::choose_project))))
-                .child(control("recovery-close", "닫기", 7).on_click(cx.listener(Studio::close_recovery))));
+        let mut panel = div().w_full().flex_1().min_h_0().flex().flex_col().gap_2()
+            .child(section_title("저장본과 복구 후보"));
+        if self.publishing
+        {
+            return panel.child(status("복구 사본 저장 중"));
+        }
+        let verified = self.report.as_ref().is_some_and(|(_, report)| matches!(report.candidate, DesktopRecoveryCandidate::Verified { .. }));
+        panel = panel.child(div().flex().flex_wrap().gap_2()
+            .when(!self.loading, |actions| actions.child(
+                control("recovery-select-project", "프로젝트 폴더 선택", 6).track_focus(&self.pick)
+                    .on_click(cx.listener(Studio::choose_project))))
+            .when(verified, |actions| actions.child(
+                control("recovery-copy-candidate", "복구 사본 만들어 열기", 7).track_focus(&self.copy)
+                    .on_click(cx.listener(Studio::choose_recovery_destination))))
+            .child(control("recovery-close", "닫기", 8).on_click(cx.listener(Studio::close_recovery))));
         if self.loading
         {
             return panel.child(status("저장 개정 확인 중"));
@@ -59,10 +84,9 @@ impl RecoveryView
                 .accessibility_id("recovery-candidate-error").role(Role::Alert).aria_label(error.clone()).child(error.clone())));
         match &report.candidate
         {
-            DesktopRecoveryCandidate::Verified { revision, changes, count } =>
+            DesktopRecoveryCandidate::Verified { changes, count, .. } =>
             {
-                let rows = rows.child(compare_row("recovery-names", "프로젝트 이름", &saved.name, &revision.name))
-                    .children(changes.iter().enumerate().map(|(index, row)|
+                let rows = rows.children(changes.iter().enumerate().map(|(index, row)|
                         compare_row(format!("recovery-change-{index}"), &row.field, &row.saved, &row.candidate)));
                 let summary = if *count > changes.len()
                 {
@@ -73,6 +97,7 @@ impl RecoveryView
                     format!("차이 {count}건")
                 };
                 panel.child(status(&summary)).child(rows)
+                    .child(label("recovery-copy-location", "선택한 상위 폴더 안에 원본과 같은 이름의 복구 사본을 만듭니다.".to_owned()))
             }
             DesktopRecoveryCandidate::Absent => panel.child(status("등록된 미저장 개정이 없습니다.")).child(rows),
             DesktopRecoveryCandidate::Unreadable { .. } => panel.child(rows),
@@ -104,6 +129,20 @@ impl Studio
         {
             return;
         };
+        if std::mem::take(&mut recovery.picking_target)
+        {
+            match chosen
+            {
+                Ok(Some(parent)) => self.publish_recovery_candidate(parent, window, cx),
+                other =>
+                {
+                    self.error = other.err();
+                    focus.focus(window, cx);
+                    cx.notify();
+                }
+            }
+            return;
+        }
         let path = match chosen
         {
             Ok(Some(path)) => path,
@@ -143,9 +182,70 @@ impl Studio
         cx.notify();
     }
 
-    fn close_recovery(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 검증한 후보에 대해 별도 복구 사본의 상위 폴더를 지정한다.
+    fn choose_recovery_destination(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>)
     {
         if self.choosing_project
+        {
+            return;
+        }
+        if let Some(recovery) = &mut self.recovery
+        {
+            recovery.picking_target = true;
+            self.choose_project(event, window, cx);
+        }
+    }
+
+    fn publish_recovery_candidate(&mut self, parent: PathBuf, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(recovery) = &mut self.recovery else
+        {
+            return;
+        };
+        let Some((source, report)) = recovery.report.clone() else
+        {
+            return;
+        };
+        recovery.publishing = true;
+        cx.spawn_in(window, async move |entity, cx| {
+            let result = cx.background_executor().spawn(async move { report.publish_candidate(&source, &parent) }).await;
+            let _ = cx.update(|window, cx| {
+                let _ = entity.update(cx, |studio, cx| studio.finish_recovery_copy(result, window, cx));
+            });
+        }).detach();
+        cx.notify();
+    }
+
+    /// @brief 사본의 저장 개정이 게시된 뒤 같은 편집 흐름으로 진입한다.
+    fn finish_recovery_copy(&mut self, result: tracewave_core::Result<PathBuf>, window: &mut Window, cx: &mut Context<Self>)
+    {
+        match result
+        {
+            Ok(path) =>
+            {
+                self.recovery = None;
+                if let Err(error) = self.open_selected_project(&path, window, cx)
+                {
+                    self.error = Some(format!("복구 사본을 저장했습니다. {error}"));
+                    self.project_button.focus(window, cx);
+                }
+            }
+            Err(error) =>
+            {
+                if let Some(recovery) = &mut self.recovery
+                {
+                    recovery.publishing = false;
+                    recovery.copy.focus(window, cx);
+                }
+                self.error = Some(error.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    fn close_recovery(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.choosing_project || self.recovery.as_ref().is_some_and(|view| view.publishing)
         {
             return;
         }

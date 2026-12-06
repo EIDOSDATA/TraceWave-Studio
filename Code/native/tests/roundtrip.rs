@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
-use tracewave_core::{Error, HistoryRequest, MoveRequest, Project, canonical_bytes, canonical_hash};
+use tracewave_core::{DesktopRecoveryPreview, Error, HistoryRequest, MoveRequest, Project, canonical_bytes, canonical_hash};
 use uuid::Uuid;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/initial.json");
@@ -436,6 +436,42 @@ fn history_survives_reopen_and_previous_store_layout()
     assert_eq!(project.history_status().undo_count, 1);
     assert!(!project.history_status().can_redo);
     assert_eq!(fs::read_dir(path.join("revisions")).unwrap().count(), 4);
+}
+
+/// @brief 검토한 미저장 개정의 바이트와 중복 명령 영수증을 독립 복구본에 보존한다.
+#[test]
+fn desktop_candidate_recovery_preserves_source_and_receipt()
+{
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("원본");
+    let parent = directory.path().join("복구 대상");
+    fs::create_dir(&parent).unwrap();
+    let mut project = Project::create(&source, &fixture()).unwrap();
+    let saved = project.saved_revision();
+    project.move_conductor(&test_move(&project)).unwrap();
+    let stale = DesktopRecoveryPreview::read(&source).unwrap();
+    let request = test_move(&project);
+    let candidate = project.move_conductor(&request).unwrap();
+    let reviewed = DesktopRecoveryPreview::read(&source).unwrap();
+    assert!(matches!(reviewed.publish_candidate(&source, &parent), Err(Error::Conflict(_))));
+    drop(project);
+
+    let state_path = source.join("state.json");
+    let before = fs::read(&state_path).unwrap();
+    assert!(matches!(stale.publish_candidate(&source, &parent), Err(Error::Conflict(_))));
+    assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
+    let destination = reviewed.publish_candidate(&source, &parent).unwrap();
+    assert!(matches!(reviewed.publish_candidate(&source, &parent), Err(Error::Conflict(_))));
+    assert_eq!(fs::read(&state_path).unwrap(), before);
+    let mut reopened = Project::open(&destination).unwrap();
+    assert_eq!(reopened.head(), candidate.new_revision);
+    assert_eq!(reopened.saved_revision(), candidate.new_revision);
+    assert_eq!(reopened.read_revision(saved).unwrap(), fixture());
+    assert_eq!(reopened.move_conductor(&request).unwrap(), candidate);
+    assert_eq!(reopened.head(), candidate.new_revision);
+    let original = Project::open(&source).unwrap();
+    assert_eq!(original.head(), candidate.new_revision);
+    assert_eq!(original.saved_revision(), saved);
 }
 
 #[test]

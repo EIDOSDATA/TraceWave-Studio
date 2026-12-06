@@ -48,6 +48,11 @@ pub(in crate::project) struct SavedDesignSweep
 
 impl SavedDesignSweep
 {
+    pub(in crate::project) fn has_active_work(&self) -> bool
+    {
+        self.run.status.active()
+    }
+
     pub(super) fn counts(&self) -> Value
     {
         let mut completed = 0;

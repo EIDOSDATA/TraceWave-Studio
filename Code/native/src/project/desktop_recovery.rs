@@ -7,19 +7,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use uuid::Uuid;
 
+mod copy;
+
 const CHANGE_ROWS: usize = 24;
 const OBJECTS: [(&str, &str); 6] = [
     ("geometry", "도형"), ("stackup", "층"), ("materials", "재료"),
     ("nets", "네트"), ("ports", "급전"), ("targets", "목표"),
 ];
 
+/// @brief 검증한 저장 개정의 원본 식별자와 기록 시각이다.
+#[derive(Clone)]
 pub struct DesktopRecoveryRevision
 {
     pub id: Uuid,
+    sha256: String,
     pub name: String,
     pub modified_at: Option<String>,
 }
 
+/// @brief 같은 입력이 두 개정에서 갖는 원래 값을 표시한다.
+#[derive(Clone)]
 pub struct DesktopRecoveryChange
 {
     pub field: String,
@@ -27,6 +34,8 @@ pub struct DesktopRecoveryChange
     pub candidate: String,
 }
 
+/// @brief 현재 등록 개정이 저장본과 다른 경우의 조회 결과다.
+#[derive(Clone)]
 pub enum DesktopRecoveryCandidate
 {
     Absent,
@@ -35,8 +44,10 @@ pub enum DesktopRecoveryCandidate
 }
 
 /// @brief 한 번 읽은 상태에 등록된 정상 저장본과 후보를 검증한 조회 결과다.
+#[derive(Clone)]
 pub struct DesktopRecoveryPreview
 {
+    project: Uuid,
     pub saved: DesktopRecoveryRevision,
     pub candidate: DesktopRecoveryCandidate,
 }
@@ -55,7 +66,8 @@ impl DesktopRecoveryPreview
         else
         {
             match state.read_document(path, state.head).and_then(|document| {
-                Ok((revision(state.head, &document)?, document))
+                let hash = state.revisions[&state.head].sha256.clone();
+                Ok((revision(state.head, hash, &document)?, document))
             })
             {
                 Ok((revision, document)) =>
@@ -66,15 +78,16 @@ impl DesktopRecoveryPreview
                 Err(error) => DesktopRecoveryCandidate::Unreadable { id: state.head, error: error.to_string() },
             }
         };
-        Ok(Self { saved: revision(state.saved, &saved)?, candidate })
+        let hash = state.revisions[&state.saved].sha256.clone();
+        Ok(Self { project: state.project_id, saved: revision(state.saved, hash, &saved)?, candidate })
     }
 }
 
-fn revision(id: Uuid, document: &Value) -> Result<DesktopRecoveryRevision>
+fn revision(id: Uuid, sha256: String, document: &Value) -> Result<DesktopRecoveryRevision>
 {
     let name = document["metadata"]["name"].as_str().ok_or(Error::Schema("프로젝트 이름이 필요합니다."))?.to_owned();
     let modified_at = document["metadata"]["modified_at"].as_str().map(str::to_owned);
-    Ok(DesktopRecoveryRevision { id, name, modified_at })
+    Ok(DesktopRecoveryRevision { id, sha256, name, modified_at })
 }
 
 #[derive(Default)]
@@ -115,7 +128,13 @@ fn compare(saved: &Value, candidate: &Value) -> Changes
     {
         if key != "modified_at"
         {
-            changes.push(format!("프로젝트 정보 · {key}"), saved["metadata"].get(&key), candidate["metadata"].get(&key));
+            let label = match key.as_str()
+            {
+                "name" => "프로젝트 이름".to_owned(),
+                "description" => "프로젝트 설명".to_owned(),
+                _ => format!("프로젝트 정보 · {key}"),
+            };
+            changes.push(label, saved["metadata"].get(&key), candidate["metadata"].get(&key));
         }
     }
     for key in changed_fields(saved, candidate)
