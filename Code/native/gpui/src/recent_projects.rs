@@ -1,16 +1,17 @@
 //! @brief 시작 화면에서 최근 프로젝트, 저장 개정과 경로 상태를 찾아 연다.
 
-use gpui::{ClickEvent, Context, Div, KeyboardButton, Role, Window, div, prelude::*, relative, rgb};
+use gpui::{ClickEvent, Context, Div, FocusHandle, KeyboardButton, Role, Window, div, prelude::*, relative, rgb};
 use std::path::{Path, PathBuf};
 use tracewave_core::{DesktopRecentProject, DesktopRecentStatus};
 
-use crate::{Studio, note::Note, workspace::{control, named_control_frame, section_title}};
+use crate::{Studio, note::Note, project_open_error, workspace::{Workspace, control, named_control_frame, section_title}};
 
 pub(super) struct RecentProjects
 {
     settings: Option<PathBuf>,
     projects: Vec<DesktopRecentProject>,
     selected: Option<PathBuf>,
+    relocation: Option<DesktopRecentProject>,
     search: gpui::Entity<Note>,
     loading: bool,
     error: Option<String>,
@@ -22,7 +23,12 @@ impl RecentProjects
     {
         let search = cx.new(|cx| Note::new("recent-project-search", "프로젝트 이름 또는 경로 검색", cx).with_tab_index(6));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
-        Self { settings: settings_directory(), projects: Vec::new(), selected: None, search, loading: false, error: None }
+        Self { settings: settings_directory(), projects: Vec::new(), selected: None, relocation: None, search, loading: false, error: None }
+    }
+
+    pub(super) fn is_relocating(&self) -> bool
+    {
+        self.relocation.is_some()
     }
 
     /// @brief 저장 원본에 기록된 개정 시각과 실제 폴더 상태를 행과 선택 문맥에 표시한다.
@@ -64,6 +70,7 @@ impl RecentProjects
                 let short_path = abbreviated_path(&project.path);
                 let short_date = abbreviated_date(date);
                 let target = project.path.clone();
+                let missing = matches!(project.status, DesktopRecentStatus::Missing);
                 named_control_frame(format!("recent-project-{index}"), name, 7 + index as isize)
                     .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
                     .child(columns(&project.name, &short_path, &short_date, status))
@@ -75,7 +82,11 @@ impl RecentProjects
                             ClickEvent::Mouse(event) => event.up.click_count == 2,
                             _ => false,
                         };
-                        if open
+                        if open && missing
+                        {
+                            studio.choose_recent_relocation(&target, event, window, cx);
+                        }
+                        else if open
                         {
                             studio.open_recent_project(&target, window, cx);
                         }
@@ -89,8 +100,10 @@ impl RecentProjects
             .when_some(selected, |panel, project| {
                 let open = if matches!(project.status, DesktopRecentStatus::Missing)
                 {
-                    control("recent-project-locate", "다른 폴더에서 열기", 19)
-                        .on_click(cx.listener(Studio::choose_project))
+                    let path = project.path.clone();
+                    control("recent-project-locate", "이동한 폴더 찾기", 19)
+                        .on_click(cx.listener(move |studio, event, window, cx|
+                            studio.choose_recent_relocation(&path, event, window, cx)))
                 }
                 else
                 {
@@ -134,13 +147,24 @@ impl Studio
     /// @brief 프로젝트가 열린 뒤에만 앱의 로컬 최근 경로를 기록한다.
     pub(super) fn remember_recent_project(&mut self, project: &Path, cx: &mut Context<Self>)
     {
+        self.remember_recent_location(project, None, cx);
+    }
+
+    fn remember_recent_location(&mut self, project: &Path, previous: Option<DesktopRecentProject>, cx: &mut Context<Self>)
+    {
         let Some(settings) = self.recent.settings.clone() else
         {
             return;
         };
         let project = project.to_owned();
         cx.spawn(async move |entity, cx| {
-            let result = cx.background_executor().spawn(async move { DesktopRecentProject::remember(&settings, &project) }).await;
+            let result = cx.background_executor().spawn(async move {
+                match previous
+                {
+                    Some(entry) => entry.remember_relocated(&settings, &project),
+                    None => DesktopRecentProject::remember(&settings, &project),
+                }
+            }).await;
             if let Err(error) = result
             {
                 let _ = entity.update(cx, |studio, cx| {
@@ -149,6 +173,56 @@ impl Studio
                 });
             }
         }).detach();
+    }
+
+    /// @brief 선택한 최근 항목을 폴더 선택이 끝날 때까지 기억한다.
+    fn choose_recent_relocation(&mut self, path: &Path, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.choosing_project || self.workspace.is_some()
+        {
+            return;
+        }
+        self.recent.relocation = self.recent.projects.iter().find(|item|
+            item.path == path && matches!(item.status, DesktopRecentStatus::Missing)).cloned();
+        if self.recent.is_relocating()
+        {
+            self.choose_project(event, window, cx);
+        }
+    }
+
+    /// @brief 선택한 위치의 프로젝트가 맞는 경우에만 최근 경로를 바꾸고 작업 영역을 연다.
+    pub(super) fn finish_recent_relocation(&mut self, selection: std::result::Result<Option<PathBuf>, String>,
+        focus: &FocusHandle, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(previous) = self.recent.relocation.take() else
+        {
+            return;
+        };
+        match selection
+        {
+            Ok(Some(path)) =>
+            {
+                match previous.open_relocated(&path).and_then(|project| Workspace::from_project(project, None))
+                {
+                    Ok(workspace) =>
+                    {
+                        self.focus_project_workspace(workspace, window, cx);
+                        self.remember_recent_location(&path, Some(previous), cx);
+                    }
+                    Err(error) =>
+                    {
+                        self.error = Some(project_open_error(&path, error));
+                        focus.focus(window, cx);
+                    }
+                }
+            }
+            other =>
+            {
+                self.error = other.err();
+                focus.focus(window, cx);
+            }
+        }
+        cx.notify();
     }
 
     fn open_recent_project(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>)

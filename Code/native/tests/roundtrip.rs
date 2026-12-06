@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
-use tracewave_core::{DesktopRecoveryPreview, Error, HistoryRequest, MoveRequest, Project, canonical_bytes, canonical_hash};
+use tracewave_core::{DesktopRecentProject, DesktopRecentStatus, DesktopRecoveryPreview, Error, HistoryRequest, MoveRequest, Project,
+    canonical_bytes, canonical_hash};
 use uuid::Uuid;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/initial.json");
@@ -516,6 +517,43 @@ fn desktop_candidate_recovery_preserves_source_and_receipt()
     assert_eq!(recovered.move_conductor(&request).unwrap(), candidate);
     assert_eq!(recovered.head(), saved);
     assert_eq!(tracewave_core::preview_project_archive(&recovered, true).unwrap()["revision_id"], json!(saved));
+}
+
+/// @brief 이전 형식의 최근 항목도 같은 저장 개정으로 확인하고 다른 프로젝트로 바뀐 경로는 보존한다.
+#[test]
+fn desktop_recent_relocation_checks_identity_and_updates_path()
+{
+    let directory = tempfile::tempdir().unwrap();
+    let settings = directory.path().join("앱 상태");
+    let source = directory.path().join("이전 경로");
+    let destination = directory.path().join("새 경로");
+    let other = directory.path().join("다른 프로젝트");
+    let original = fixture();
+    let mut unrelated = original.clone();
+    unrelated["project_id"] = json!(Uuid::new_v4());
+    unrelated["revision_id"] = json!(Uuid::new_v4());
+
+    drop(Project::create(&source, &original).unwrap());
+    DesktopRecentProject::remember(&settings, &source).unwrap();
+    let settings_path = settings.join("recent-projects.json");
+    let mut settings_data = read_json(&settings_path);
+    settings_data[0].as_object_mut().unwrap().remove("project_id");
+    fs::write(&settings_path, serde_json::to_vec(&settings_data).unwrap()).unwrap();
+    fs::rename(&source, &destination).unwrap();
+    drop(Project::create(&other, &unrelated).unwrap());
+
+    let entry = DesktopRecentProject::load(&settings).unwrap().remove(0);
+    assert!(matches!(entry.status, DesktopRecentStatus::Missing));
+    assert!(matches!(entry.open_relocated(&other), Err(Error::Conflict(_))));
+    let moved = entry.open_relocated(&destination).unwrap();
+    assert_eq!(moved.read_revision(moved.saved_revision()).unwrap(), original);
+    drop(moved);
+
+    drop(Project::create(&source, &unrelated).unwrap());
+    DesktopRecentProject::remember(&settings, &source).unwrap();
+    entry.remember_relocated(&settings, &destination).unwrap();
+    let paths = DesktopRecentProject::load(&settings).unwrap().into_iter().map(|item| item.path).collect::<Vec<_>>();
+    assert_eq!(paths, [destination.canonicalize().unwrap(), source.canonicalize().unwrap()]);
 }
 
 #[test]

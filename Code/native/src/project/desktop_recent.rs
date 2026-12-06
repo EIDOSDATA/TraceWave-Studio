@@ -1,7 +1,7 @@
 //! @brief 로컬 최근 프로젝트 목록과 저장 개정의 읽기 전용 확인을 관리한다.
 
-use super::{DesktopProjectHeader, WRITE_LOCK_FILE, read_limited, write_atomic_state};
-use crate::{Error, Result};
+use super::{DesktopProjectHeader, WRITE_LOCK_FILE, read_limited, read_verified_revision, write_atomic_state};
+use crate::{Error, Project, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
@@ -28,9 +28,12 @@ struct RecentEntry
     name: String,
     saved_revision: Uuid,
     revision_time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_id: Option<Uuid>,
 }
 
 /// @brief 최근에 연 경로와 그 경로에서 마지막으로 확인한 저장 개정을 표시한다.
+#[derive(Clone)]
 pub struct DesktopRecentProject
 {
     pub path: PathBuf,
@@ -38,6 +41,7 @@ pub struct DesktopRecentProject
     pub saved_revision: Uuid,
     pub revision_time: Option<String>,
     pub status: DesktopRecentStatus,
+    project_id: Option<Uuid>,
 }
 
 impl DesktopRecentProject
@@ -51,22 +55,73 @@ impl DesktopRecentProject
     /// @brief 열기에 성공한 경로를 최근 목록에 올리고 동시에 열린 앱의 목록 갱신을 직렬화한다.
     pub fn remember(settings: &Path, project: &Path) -> Result<()>
     {
+        Self::remember_at(settings, project, None)
+    }
+
+    /// @brief 같은 프로젝트가 열린 뒤 최근 목록의 이전 경로를 새 경로로 연결한다.
+    pub fn remember_relocated(&self, settings: &Path, project: &Path) -> Result<()>
+    {
+        Self::remember_at(settings, project, Some(self))
+    }
+
+    fn remember_at(settings: &Path, project: &Path, previous: Option<&Self>) -> Result<()>
+    {
         let entry = saved_entry(project.canonicalize()?)?;
         fs::create_dir_all(settings)?;
         let guard = OpenOptions::new().read(true).write(true).create(true).truncate(false)
             .open(settings.join(RECENT_LOCK))?;
         guard.lock()?;
         let mut entries = read_recent(settings)?;
-        entries.retain(|item| item.path != entry.path);
+        entries.retain(|item| item.path != entry.path && !previous.is_some_and(|previous| {
+            item.path == previous.path && match (item.project_id, previous.project_id)
+            {
+                (Some(current), Some(expected)) => current == expected,
+                _ => item.saved_revision == previous.saved_revision,
+            }
+        }));
         entries.insert(0, entry);
         entries.truncate(MAX_RECENT);
         write_atomic_state(settings, RECENT_FILE, &entries)
+    }
+
+    /// @brief 이전에 확인한 저장 개정과 소유 프로젝트를 새 폴더에서 같은 기록자 잠금으로 확인한다.
+    pub fn open_relocated(&self, path: &Path) -> Result<Project>
+    {
+        let root = path.canonicalize()?;
+        let header = DesktopProjectHeader::read(&root)?;
+        if self.project_id.is_some_and(|id| id != header.project_id)
+        {
+            return Err(Error::Conflict("최근 항목과 다른 프로젝트입니다."));
+        }
+        header.read_document(&root, self.saved_revision).map_err(|error| match error
+        {
+            Error::Integrity(_) if !header.revisions.contains_key(&self.saved_revision) =>
+                Error::Conflict("최근 항목의 저장 개정을 선택한 위치에서 찾을 수 없습니다."),
+            error => error,
+        })?;
+        Project::open_checked(&root, |state| {
+            if state.project_id != header.project_id || state.saved != header.saved || state.head != header.head
+            {
+                return Err(Error::Conflict("새 위치의 프로젝트 상태가 바뀌었습니다. 다시 선택하십시오."));
+            }
+            let revision = state.revisions.get(&self.saved_revision)
+                .filter(|revision| revision.sha256 == header.revisions[&self.saved_revision].sha256)
+                .ok_or(Error::Conflict("최근 항목의 저장 개정이 검토 뒤 바뀌었습니다."))?;
+            read_verified_revision(&root, state.project_id, self.saved_revision, revision)?;
+            if state.head != state.saved
+            {
+                return Err(Error::Conflict("새 위치에 미저장 개정이 있습니다. 복구 후보 확인에서 해당 폴더를 선택하십시오."));
+            }
+            Ok(())
+        })
     }
 
     fn inspect(cached: RecentEntry) -> Self
     {
         let (entry, status) = match saved_entry(cached.path.clone())
         {
+            Ok(entry) if cached.project_id.is_some() && cached.project_id != entry.project_id =>
+                (cached, DesktopRecentStatus::Missing),
             Ok(entry) =>
             {
                 let status = match writer_locked(&entry.path)
@@ -81,7 +136,7 @@ impl DesktopRecentProject
             Err(_) => (cached, DesktopRecentStatus::Invalid),
         };
         Self { path: entry.path, name: entry.name, saved_revision: entry.saved_revision,
-            revision_time: entry.revision_time, status }
+            revision_time: entry.revision_time, status, project_id: entry.project_id }
     }
 }
 
@@ -107,7 +162,7 @@ fn saved_entry(root: PathBuf) -> Result<RecentEntry>
     let document = state.read_document(&root, state.saved)?;
     let name = document["metadata"]["name"].as_str().ok_or(Error::Schema("프로젝트 이름이 필요합니다."))?.to_owned();
     let revision_time = document["metadata"]["modified_at"].as_str().map(str::to_owned);
-    Ok(RecentEntry { path: root, name, saved_revision: state.saved, revision_time })
+    Ok(RecentEntry { path: root, name, saved_revision: state.saved, revision_time, project_id: Some(state.project_id) })
 }
 
 /// @brief 이미 존재하는 잠금 파일만 잠깐 조회하고 일반 폴더에 새 파일을 만들지 않는다.

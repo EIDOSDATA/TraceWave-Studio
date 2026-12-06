@@ -77,6 +77,10 @@ impl Studio
         {
             recovery.picker_prompt()
         }
+        else if self.recent.is_relocating()
+        {
+            "같은 프로젝트의 새 폴더 선택"
+        }
         else
         {
             "저장 프로젝트 폴더 선택"
@@ -119,6 +123,11 @@ impl Studio
             self.read_recovery_selection(chosen, focus, window, cx);
             return;
         }
+        if self.recent.is_relocating()
+        {
+            self.finish_recent_relocation(chosen, focus, window, cx);
+            return;
+        }
         match chosen
         {
             Ok(Some(path)) =>
@@ -149,8 +158,13 @@ impl Studio
 
     fn activate_project_workspace(&mut self, path: &Path, workspace: Workspace, window: &mut Window, cx: &mut Context<Self>)
     {
-        self.attach_workspace(workspace, cx).update(cx, |workspace, cx| workspace.focus_opened(window, cx));
+        self.focus_project_workspace(workspace, window, cx);
         self.remember_recent_project(path, cx);
+    }
+
+    fn focus_project_workspace(&mut self, workspace: Workspace, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.attach_workspace(workspace, cx).update(cx, |workspace, cx| workspace.focus_opened(window, cx));
         self.error = None;
     }
 
