@@ -13,6 +13,10 @@ pub(crate) const GET: &str = "design.rules.get";
 pub(crate) const APPLY: &str = "design.rules.apply";
 pub(crate) const CHECK: &str = "design.rules.check";
 
+const CONNECTION_KINDS: [(&str, &str); 4] = [
+    ("", "선택 필요"), ("connected", "연결 필요"), ("isolated", "의도적 분리"), ("parasitic", "기생 도체의 DC 분리"),
+];
+
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section
@@ -167,6 +171,33 @@ impl Project
         };
         Ok(json!({"revision_id":expected,"target_id":target,"target_name":record["name"],
             "items":items,"selection":selection}))
+    }
+
+    /// @brief 저장한 기대 관계와 양쪽 도체를 같은 개정에서 읽는다.
+    pub fn desktop_saved_connections(&self, expected: Uuid) -> Result<Value>
+    {
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("기대 연결을 조회할 저장 개정이 바뀌었습니다."));
+        }
+
+        let document = self.read_revision(expected)?;
+        let connections = Section::Connection.records(&document);
+        let geometry = rows(&document["geometry"]);
+        let labels = if connections.is_empty() { BTreeMap::new() } else { canvas_scene::labels(geometry)? };
+        let records = connections.iter().map(|record| {
+            let kind = record["kind"].as_str().unwrap_or_default();
+            let label = CONNECTION_KINDS.iter().find(|(key, _)| *key == kind).map_or("미정", |(_, label)| *label);
+            let endpoints = [0, 1].map(|index| {
+                let id = &record["object_ids"][index];
+                let name = id.as_str().and_then(|id| labels.get(id));
+                json!({"id":id,"label":name})
+            });
+            json!({"id":record["id"],"name":record["name"],"kind":kind,"relation":label,
+                "endpoints":endpoints,"source_refs":record["source_refs"]})
+        }).collect::<Vec<_>>();
+
+        Ok(json!({"revision_id":expected,"records":records,"evaluation_status":"not_evaluated"}))
     }
 
     /// @brief 선택한 저장 목표와 그 연결 제조 규칙을 같은 저장 개정에서 검사한다.
@@ -398,10 +429,9 @@ impl<'a> RuleView<'a>
             let id = row["id"].as_str()?;
             Some(choice(id, labels.get(id).map_or("", String::as_str)))
         }));
-        let kinds = [("", "선택 필요"), ("connected", "연결 필요"), ("isolated", "의도적 분리"), ("parasitic", "기생 도체의 DC 분리")];
         Ok(vec![
             text("name", "연결 의도 이름", &original["name"]),
-            field("kind", "연결 의도", string(&original["kind"]), "choice", kinds.into_iter().map(|(value, label)| choice(value, label)).collect(), false),
+            field("kind", "연결 의도", string(&original["kind"]), "choice", CONNECTION_KINDS.into_iter().map(|(value, label)| choice(value, label)).collect(), false),
             field("object_a", "첫 도체", string(&original["object_ids"][0]), "choice", objects.clone(), false),
             field("object_b", "둘째 도체", string(&original["object_ids"][1]), "choice", objects, false)])
     }

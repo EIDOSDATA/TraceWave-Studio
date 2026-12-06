@@ -31,6 +31,7 @@ pub(super) struct TargetConstraints
     first_check_focus: FocusHandle,
     parameters_focus: FocusHandle,
     parameters: Option<ParameterConstraints>,
+    connections_focus: FocusHandle,
     previous_check_focus: FocusHandle,
     next_check_focus: FocusHandle,
     check: Option<Rc<Value>>,
@@ -41,6 +42,16 @@ pub(super) struct TargetConstraints
 
 impl TargetConstraints
 {
+    pub(super) fn connections_focus(&self) -> &FocusHandle
+    {
+        &self.connections_focus
+    }
+
+    pub(super) fn set_error(&mut self, error: String)
+    {
+        self.error = Some(error);
+    }
+
     pub(super) fn render(&self, pending: Option<Uuid>, history: &[Rc<Value>], cx: &mut Context<Workspace>) -> Div
     {
         if let Some(draft) = &self.draft
@@ -108,7 +119,9 @@ impl TargetConstraints
                 .when(pending.is_none(), |row| row.child(control("target-rule-check-run", "기판 한계 검사", 67)
                     .on_click(cx.listener(|view, _, window, cx| view.run_target_constraint_check(window, cx)))))
                 .child(control("target-parameters-open", "매개변수 제약", 70).track_focus(&self.parameters_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.open_target_parameter_constraints(window, cx)))))
+                    .on_click(cx.listener(|view, _, window, cx| view.open_target_parameter_constraints(window, cx))))
+                .child(control("target-constraints-connections-open", "기대 연결과 분리", 71).track_focus(&self.connections_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.open_connections(window, cx)))))
             .when_some(pending, |panel, pending| panel.child(label("target-rule-pending", format!("적용한 미저장 개정 {pending}"))))
             .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("target-rule-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
@@ -154,6 +167,7 @@ impl Workspace
                         let mut constraints = TargetConstraints {
                             report, return_focus, edit_focus, first_check_focus, draft: None, error: None,
                             parameters_focus: cx.focus_handle().tab_index(70).tab_stop(true), parameters: None,
+                            connections_focus: cx.focus_handle().tab_index(71).tab_stop(true),
                             previous_check_focus: cx.focus_handle().tab_index(68).tab_stop(true),
                             next_check_focus: cx.focus_handle().tab_index(69).tab_stop(true),
                             check: None, selected_check: None,

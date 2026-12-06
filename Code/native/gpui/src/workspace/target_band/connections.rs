@@ -1,0 +1,194 @@
+//! @brief 저장한 기대 연결과 분리, 대상 도체 및 출처를 조회한다.
+
+use super::{Workspace, control, label, rows, section_title, text, uuid};
+use crate::workspace::named_control_frame;
+use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
+use serde_json::Value;
+use uuid::Uuid;
+
+const PAGE: usize = 8;
+
+pub(super) struct Connections
+{
+    report: Value,
+    selected: Option<Uuid>,
+    offset: usize,
+    back: FocusHandle,
+    previous: FocusHandle,
+    next: FocusHandle,
+}
+
+impl Connections
+{
+    fn new(report: Value, cx: &mut Context<Workspace>) -> Self
+    {
+        let selected = rows(&report["records"]).first().and_then(|row| uuid(&row["id"]));
+        Self { report, selected, offset: 0, back: cx.focus_handle().tab_index(65).tab_stop(true),
+            previous: cx.focus_handle().tab_index(66).tab_stop(true), next: cx.focus_handle().tab_index(67).tab_stop(true) }
+    }
+
+    pub(super) fn render(&self, from_constraints: bool, cx: &mut Context<Workspace>) -> Div
+    {
+        let back = if from_constraints { "기판 제약으로 돌아가기" } else { "목표로 돌아가기" };
+        let records = rows(&self.report["records"]);
+        let end = (self.offset + PAGE).min(records.len());
+        let panel = div().w_full().flex().flex_col().gap_2().child(section_title("설계 규칙 / 기대 연결과 분리"))
+            .child(div().flex().child(control("connection-rules-back", back, 65).track_focus(&self.back)
+                .on_click(cx.listener(|view, _, window, cx| view.close_connections(window, cx)))))
+            .child(label("connection-rules-revision", format!("저장 개정 {}", text(&self.report["revision_id"]))));
+
+        if records.is_empty()
+        {
+            return panel.child(label("connection-rules-empty", "저장 개정에 기대 연결 규칙이 없습니다.".to_owned()));
+        }
+
+        let status = if self.report["evaluation_status"] == "not_evaluated" { "미평가" } else { "미정" };
+        let header = columns(&["대상 A", "기대 관계", "대상 B", "전기 연결 검사"]).px_2().bg(rgb(0xe3ebf4));
+        let panel = panel.child(label("connection-rules-count", format!("기대 연결 {}~{end} / {}개", self.offset + 1, records.len())))
+            .child(div().flex().flex_wrap().gap_2()
+                .when(self.offset > 0, |panel| panel.child(control("connection-rules-previous", "이전 연결 규칙", 66)
+                    .track_focus(&self.previous)
+                    .on_click(cx.listener(|view, _, window, cx| view.page_connections(true, window, cx)))))
+                .when(end < records.len(), |panel| panel.child(control("connection-rules-next", "다음 연결 규칙", 67)
+                    .track_focus(&self.next)
+                    .on_click(cx.listener(|view, _, window, cx| view.page_connections(false, window, cx))))));
+        let table = div().id("connection-rules-list").accessibility_id("connection-rules-list")
+                .role(Role::Group).aria_label("저장 기대 연결과 분리").flex().flex_col().gap_1().child(header)
+                .min_w_0().flex_basis(px(600.)).flex_grow(2.)
+                .children(records[self.offset..end].iter().enumerate().filter_map(|(index, record)| {
+                    let id = uuid(&record["id"])?;
+                    let name = text(&record["name"]);
+                    let relation = text(&record["relation"]);
+                    let from = endpoint_label(&record["endpoints"][0]);
+                    let to = endpoint_label(&record["endpoints"][1]);
+                    let caption = format!("{name} · 대상 A {from} · {relation} · 대상 B {to} · {status}");
+                    let active = self.selected == Some(id);
+                    Some(named_control_frame(format!("connection-rule-{id}"), caption, 72 + index as isize)
+                        .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
+                        .child(columns(&[from, relation, to, status]))
+                        .on_click(cx.listener(move |view, _, _, cx| view.select_connection(id, cx))))
+                }));
+        let record = records.iter().find(|row| uuid(&row["id"]) == self.selected);
+        panel.child(div().flex().flex_wrap().gap_3().items_start().child(table)
+            .when_some(record, |panel, record| panel.child(details(record))))
+    }
+
+    fn page(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        let count = rows(&self.report["records"]).len();
+        if backwards
+        {
+            self.offset = self.offset.saturating_sub(PAGE);
+        }
+        else if self.offset + PAGE < count
+        {
+            self.offset += PAGE;
+        }
+
+        self.selected = rows(&self.report["records"]).get(self.offset).and_then(|row| uuid(&row["id"]));
+        if self.offset == 0
+        {
+            self.next.focus(window, cx);
+        }
+        else if self.offset + PAGE >= count
+        {
+            self.previous.focus(window, cx);
+        }
+    }
+}
+
+fn columns(values: &[&str]) -> Div
+{
+    div().flex().gap_2().children(values.iter().map(|value| div().flex_1().min_w_0().p_1().child((*value).to_owned())))
+}
+
+fn endpoint_label(value: &Value) -> &str
+{
+    value["label"].as_str().or_else(|| value["id"].as_str()).unwrap_or("미정")
+}
+
+fn details(record: &Value) -> gpui::Stateful<Div>
+{
+    let sources = rows(&record["source_refs"]);
+    div().id("connection-rule-detail").accessibility_id("connection-rule-detail").role(Role::Group)
+        .aria_label("선택한 기대 연결").flex().flex_col().gap_2().min_w_0().flex_basis(px(290.)).flex_grow(1.)
+        .p_2().border_1().border_color(rgb(0xd0d8e3))
+        .child(section_title(text(&record["name"]).to_owned()))
+        .child(label("connection-rule-id", format!("규칙 ID · {}", text(&record["id"]))))
+        .child(label("connection-rule-relation", format!("기대 관계 · {}", text(&record["relation"]))))
+        .children(["대상 A", "대상 B"].into_iter().enumerate().map(|(index, title)| {
+            let value = &record["endpoints"][index];
+            let name = endpoint_label(value);
+            let caption = value["id"].as_str().filter(|id| *id != name)
+                .map_or_else(|| format!("{title} · {name}"), |id| format!("{title} · {name} · {id}"));
+            label(format!("connection-rule-endpoint-{index}"), caption)
+        }))
+        .when(!sources.is_empty(), |panel| panel.child(section_title("기대 관계 출처"))
+            .children(sources.iter().enumerate().filter_map(|(index, source)| {
+                Some(label(format!("connection-rule-source-{index}"), source.as_str()?.to_owned()))
+            })))
+}
+
+impl Workspace
+{
+    pub(super) fn open_connections(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(band) = &mut self.target_band
+        {
+            let revision = self.project.saved_revision();
+            match self.project.desktop_saved_connections(revision)
+            {
+                Ok(report) =>
+                {
+                    let connections = Connections::new(report, cx);
+                    connections.back.focus(window, cx);
+                    band.connections = Some(connections);
+                    band.edit_error = None;
+                    self.scroll.set_offset(Default::default());
+                }
+                Err(error) =>
+                {
+                    if let Some(constraints) = &mut band.constraints
+                    {
+                        constraints.set_error(error.to_string());
+                    }
+                    else
+                    {
+                        band.edit_error = Some(error.to_string());
+                    }
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    fn close_connections(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(band) = &mut self.target_band
+        {
+            band.connections = None;
+            let focus = band.constraints.as_ref().map_or(&band.connections_focus, |constraints| constraints.connections_focus());
+            focus.focus(window, cx);
+            self.scroll.set_offset(Default::default());
+            cx.notify();
+        }
+    }
+
+    fn select_connection(&mut self, id: Uuid, cx: &mut Context<Self>)
+    {
+        if let Some(view) = self.target_band.as_mut().and_then(|band| band.connections.as_mut())
+        {
+            view.selected = Some(id);
+            cx.notify();
+        }
+    }
+
+    fn page_connections(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(view) = self.target_band.as_mut().and_then(|band| band.connections.as_mut())
+        {
+            view.page(backwards, window, cx);
+            cx.notify();
+        }
+    }
+}
