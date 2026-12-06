@@ -169,9 +169,14 @@ impl Project
         let saved = self.saved_revision();
         let document = self.read_revision(saved)?;
         let targets = rows(&document["targets"]);
-        let identity = requested.and_then(|id| targets.iter().find(|item| item["id"] == json!(id)))
-            .or_else(|| targets.first()).map_or(&Value::Null, |target| &target["id"]);
-        self.target_editor_document(&document, saved, identity, &Value::Null)
+        let target = requested.and_then(|id| targets.iter().find(|item| item["id"] == json!(id))).or_else(|| targets.first());
+        let identity = target.map_or(&Value::Null, |target| &target["id"]);
+        let mut report = self.target_editor_document(&document, saved, identity, &Value::Null)?;
+        if let Some(frequency) = target.and_then(|target| target.pointer("/observation/frequency"))
+        {
+            report["observation_frequency"] = frequency.clone();
+        }
+        Ok(report)
     }
 
     /// @brief 기존 목표와 독립된 직접 입력 또는 원문 프리셋 초안을 읽는다.

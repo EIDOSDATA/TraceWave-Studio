@@ -10,6 +10,7 @@ mod conditions;
 mod create;
 mod criteria;
 mod edit;
+mod observation;
 mod samples;
 use edit::{BandDraft, BandEdit};
 
@@ -43,6 +44,7 @@ pub(super) struct TargetBandView
     remove_focus: FocusHandle,
     criteria_focus: FocusHandle,
     conditions_focus: FocusHandle,
+    observation_focus: FocusHandle,
     creation_focus: FocusHandle,
     direct_creation_focus: FocusHandle,
     creation_picker: bool,
@@ -62,6 +64,7 @@ impl TargetBandView
             rename_focus: cx.focus_handle().tab_index(105).tab_stop(true), remove_focus: cx.focus_handle().tab_index(106).tab_stop(true),
             criteria_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             conditions_focus: cx.focus_handle().tab_index(103).tab_stop(true),
+            observation_focus: cx.focus_handle().tab_index(104).tab_stop(true),
             creation_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             direct_creation_focus: cx.focus_handle().tab_index(110).tab_stop(true), creation_picker: false,
             draft: None, pending: None, pending_selection: None, edit_error: None }
@@ -154,8 +157,11 @@ impl TargetBandView
                 .child(control("target-criteria-edit", "성능 기준 편집", 102).track_focus(&self.criteria_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Criteria, window, cx))))
                 .child(control("target-conditions-edit", "평가 조건 편집", 103).track_focus(&self.conditions_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Conditions, window, cx))));
-            return self.edit_status(panel.child(edit).child(self.render_criteria(report, fields)).child(self.render_conditions(fields)));
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Conditions, window, cx))))
+                .child(control("target-observation-edit", "방사 관측 편집", 104).track_focus(&self.observation_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Observation, window, cx))));
+            return self.edit_status(panel.child(edit).child(self.render_criteria(report, fields))
+                .child(self.render_conditions(fields)).child(self.render_observation(report, fields)));
         }
         let controls = self.render_controls(report, selected.is_some(), cx);
         let data = div().id("target-band-range").accessibility_id("target-band-range").role(Role::Group)
@@ -379,6 +385,13 @@ fn project_field<'a>(fields: &'a Value, key: &str) -> &'a Value
 fn field<'a>(fields: &'a Value, key: &str) -> &'a Value
 {
     &project_field(fields, key)["value"]
+}
+
+fn project_choices<'a>(fields: &'a Value, key: &str) -> impl Iterator<Item = (&'a str, &'a str)>
+{
+    rows(&project_field(fields, key)["choices"]).iter().filter_map(|row| {
+        Some((row["value"].as_str()?, row["label"].as_str()?))
+    })
 }
 
 fn source_status(value: &str) -> &str

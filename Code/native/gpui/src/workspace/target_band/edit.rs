@@ -1,6 +1,6 @@
 //! @brief 저장 목표의 주파수 초안에서 달라진 값과 단위만 Rust 편집에 보낸다.
 
-use super::{FREQUENCIES, Workspace, conditions::ConditionsDraft, criteria::CriteriaDraft, field, rows, samples::SampleDraft, text, uuid};
+use super::{FREQUENCIES, Workspace, conditions::ConditionsDraft, criteria::CriteriaDraft, field, observation::ObservationDraft, rows, samples::SampleDraft, text, uuid};
 use crate::{note::Note, workspace::{control, label, scroll_focus, section_title}};
 use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, Subscription, Window, div, prelude::*, px, rgb};
 use serde_json::{Map, Value, json};
@@ -57,6 +57,7 @@ pub(super) enum BandEdit
     Samples,
     Criteria,
     Conditions,
+    Observation,
     Rename,
     Remove,
 }
@@ -67,6 +68,7 @@ enum BandFields
     Samples(SampleDraft),
     Criteria(CriteriaDraft),
     Conditions(ConditionsDraft),
+    Observation(ObservationDraft),
     Rename(Entity<Note>),
     Remove(String),
     NewTarget
@@ -134,8 +136,17 @@ impl BandDraft
         match &mut self.fields
         {
             BandFields::Samples(samples) | BandFields::NewTarget { samples, .. } => Some(samples),
-            BandFields::Frequencies(_) | BandFields::Criteria(_) | BandFields::Conditions(_) | BandFields::Rename(_) | BandFields::Remove(_) => None,
+            BandFields::Frequencies(_) | BandFields::Criteria(_) | BandFields::Conditions(_) | BandFields::Observation(_) | BandFields::Rename(_) | BandFields::Remove(_) => None,
         }
+    }
+
+    pub(super) fn observation_mut(&mut self) -> Option<&mut ObservationDraft>
+    {
+        if let BandFields::Observation(observation) = &mut self.fields
+        {
+            return Some(observation);
+        }
+        None
     }
 
     pub(super) fn conditions_mut(&mut self) -> Option<&mut ConditionsDraft>
@@ -164,6 +175,7 @@ impl BandDraft
             BandFields::Samples(samples) => samples.render(cx),
             BandFields::Criteria(criteria) => criteria.render(cx),
             BandFields::Conditions(conditions) => conditions.render(cx),
+            BandFields::Observation(observation) => observation.render(cx),
             BandFields::Rename(name) => div().flex().flex_col().gap_2()
                 .child(section_title("목표 이름 변경")).child(name.clone()),
             BandFields::Remove(name) => div().flex().flex_col().gap_2()
@@ -184,6 +196,7 @@ impl BandDraft
         {
             BandFields::Criteria(_) => "성능 기준 적용",
             BandFields::Conditions(_) => "평가 조건 적용",
+            BandFields::Observation(_) => "방사 관측 적용",
             BandFields::Rename(_) => "이름 변경 적용",
             BandFields::Remove(_) => "목표 삭제 적용",
             BandFields::NewTarget { .. } => "새 목표 적용",
@@ -194,6 +207,7 @@ impl BandDraft
             BandFields::NewTarget { anchors, .. } => Some(anchors[2].clone()),
             BandFields::Criteria(criteria) => Some(criteria.actions_anchor.clone()),
             BandFields::Conditions(conditions) => Some(conditions.actions_anchor.clone()),
+            BandFields::Observation(observation) => Some(observation.actions_anchor.clone()),
             _ => None,
         };
         let actions = div().id("target-band-draft-actions").anchor_scroll(anchor).flex().flex_col().gap_2()
@@ -263,6 +277,7 @@ impl BandDraft
             BandFields::Samples(samples) => samples.changes(cx)?,
             BandFields::Criteria(criteria) => criteria.changes(cx)?,
             BandFields::Conditions(conditions) => conditions.changes(cx)?,
+            BandFields::Observation(observation) => observation.changes(cx)?,
             BandFields::Rename(name) => Map::from_iter([("name".to_owned(), Self::entered_name(name, cx)?)]),
             BandFields::Remove(_) => Map::new(),
             BandFields::NewTarget { name, frequencies, samples, .. } =>
@@ -343,6 +358,12 @@ impl Workspace
                 let conditions = ConditionsDraft::new(fields, &focus, self.scroll.clone(), window, cx);
                 (BandFields::Conditions(conditions), band.conditions_focus.clone())
             }
+            BandEdit::Observation =>
+            {
+                let focus = reason.read(cx).focus.clone();
+                let observation = ObservationDraft::new(fields, &focus, self.scroll.clone(), window, cx);
+                (BandFields::Observation(observation), band.observation_focus.clone())
+            }
             BandEdit::Rename =>
             {
                 let original = text(field(fields, "name")).to_owned();
@@ -377,7 +398,7 @@ impl Workspace
                         band.edit_error = frequencies[index].select_unit(display, cx).err().map(|error| error.to_string());
                         cx.notify();
                     }
-                    BandFields::Samples(_) | BandFields::Criteria(_) | BandFields::Conditions(_) | BandFields::Rename(_) | BandFields::Remove(_) => {}
+                    BandFields::Samples(_) | BandFields::Criteria(_) | BandFields::Conditions(_) | BandFields::Observation(_) | BandFields::Rename(_) | BandFields::Remove(_) => {}
                 }
             }
         }

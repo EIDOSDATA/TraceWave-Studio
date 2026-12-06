@@ -1,6 +1,6 @@
 //! @brief 저장 목표의 포트, 기준 임피던스와 기준면을 조회하고 같은 편집 명령에 전달한다.
 
-use super::{BandDraft, TargetBandView, Workspace, edit::write_quantity_value, field, label, named_control, project_field, rows,
+use super::{BandDraft, TargetBandView, Workspace, edit::write_quantity_value, field, label, named_control, project_choices, rows,
     section_title, source_status, text};
 use crate::{note::Note, workspace::scroll_focus};
 use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
@@ -16,19 +16,12 @@ fn input_text<'a>(fields: &'a Value, key: &str) -> &'a str
     field(fields, key).as_str().unwrap_or_default()
 }
 
-fn port_options(fields: &Value) -> impl Iterator<Item = (&str, &str)>
-{
-    rows(&project_field(fields, PORT)["choices"]).iter().filter_map(|row| {
-        Some((row["value"].as_str()?, row["label"].as_str()?))
-    })
-}
-
 impl TargetBandView
 {
     pub(super) fn render_conditions(&self, fields: &Value) -> Div
     {
         let port_id = input_text(fields, PORT);
-        let port = port_options(fields).find(|(id, _)| *id == port_id).map_or("미정", |(_, name)| name);
+        let port = project_choices(fields, PORT).find(|(id, _)| *id == port_id).map_or("미정", |(_, name)| name);
         let plane = input_text(fields, PLANE);
         let value = input_text(fields, "reference_impedance.value");
         let impedance = if value.is_empty() { "미정".to_owned() } else { format!("{value} Ω") };
@@ -73,7 +66,7 @@ impl ConditionsDraft
     pub(super) fn new(fields: &Value, reason: &FocusHandle, scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let port = input_text(fields, PORT).to_owned();
-        let options = port_options(fields).map(|(id, name)| Port {
+        let options = project_choices(fields, PORT).map(|(id, name)| Port {
             id: id.to_owned(), name: name.to_owned(), focus: cx.focus_handle().tab_index(120).tab_stop(true),
         }).collect::<Vec<_>>();
         let initial_impedance = input_text(fields, "reference_impedance.value").to_owned();
