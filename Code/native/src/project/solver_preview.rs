@@ -5,13 +5,50 @@ use super::{Project, design_sweep::validate_condition, design_validation::{Desig
 use crate::{Error, Result};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
 
 pub(crate) const METHOD: &str = "solver.preview";
 pub(crate) const PROFILE: &str = "rfad.solver-preview/0.1";
 
+pub struct PreparedSolverPreview
+{
+    document: Value,
+    snapshot: Value,
+    settings: Value,
+    executable: PathBuf,
+}
+
+impl PreparedSolverPreview
+{
+    /// @brief 작업을 게시하지 않고 화면과 독립적으로 네이티브 격자와 진단을 계산한다.
+    pub fn compute(self) -> Value
+    {
+        match preview_document(&self.document, &self.settings, &self.executable, || Ok(self.snapshot))
+        {
+            Ok(report) => report,
+            Err(error) => blocking(&self.document, &error),
+        }
+    }
+}
+
 impl Project
 {
+    /// @brief 같은 저장 개정의 설계와 이름 있는 조건을 고정하여 화면 작업에 넘긴다.
+    pub fn desktop_prepare_solver_preview(&self, expected: Uuid, condition: Uuid) -> Result<PreparedSolverPreview>
+    {
+        if expected != self.saved_revision()
+        {
+            return Err(Error::Conflict("미리 볼 저장 개정이 바뀌었습니다."));
+        }
+        let document = self.read_revision(expected)?;
+        let settings = super::solver_conditions::records(&document).iter().find(|row| row["id"] == json!(condition))
+            .ok_or(Error::MissingArtifact("선택한 저장 해석 조건이 없습니다."))?["settings"].clone();
+        let executable = crate::native_openems().ok_or(Error::Unsupported("openEMS 실행 환경의 연결을 확인하세요."))?;
+        let snapshot = self.snapshot_reference(expected, &document, Uuid::nil(), "", 0)?;
+        Ok(PreparedSolverPreview { document, snapshot, settings, executable })
+    }
+
     /// @brief 원본 개정을 검토하고 프로젝트 파일이나 실행 작업을 만들지 않는다.
     pub(crate) fn preview_solver(&self, input: &Value, executable: Option<&Path>) -> Result<Value>
     {
@@ -30,12 +67,7 @@ impl Project
         let document = self.read_revision(expected)?;
         let executable = executable.ok_or(Error::Unsupported("openEMS 실행 환경의 연결을 확인하세요."))?;
         let public = &input["settings"];
-        let review = (|| {
-            let settings = native_settings(&document,public)?;
-            let snapshot = self.snapshot_reference(expected,&document,uuid::Uuid::nil(),"",0)?;
-            let plan = crate::solver::make_public_pcb_plan(snapshot,document.clone(),settings,public,executable)?;
-            crate::solver::preview_pcb(&plan)
-        })();
+        let review = preview_document(&document, public, executable, || self.snapshot_reference(expected, &document, Uuid::nil(), "", 0));
         match review
         {
             Ok(result) => Ok(result),
@@ -43,6 +75,13 @@ impl Project
             Err(error) => Err(error),
         }
     }
+}
+
+fn preview_document(document: &Value, public: &Value, executable: &Path, snapshot: impl FnOnce() -> Result<Value>) -> Result<Value>
+{
+    let settings = native_settings(document, public)?;
+    let plan = crate::solver::make_public_pcb_plan(snapshot()?, document.clone(), settings, public, executable)?;
+    crate::solver::preview_pcb(&plan)
 }
 
 /// @brief 계획과 미리보기에서 같은 공개 설정을 네이티브 입력으로 옮긴다.

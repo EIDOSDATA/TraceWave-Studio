@@ -28,7 +28,7 @@ pub use mesh::{CadBody, CadMesh};
 pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopOutputRequest, DesktopPackageKind,
     DesktopRecentProject, DesktopRecentStatus, DesktopRecoveryCandidate, DesktopRecoveryJob, DesktopRecoveryPreview, DesktopRecoveryWork,
     DesktopRuleInput, FieldQuery, PinnedResultQuery,
-    LengthDisplayUnit, PreparedJobDiagnostics, PreparedPackageCopy, PreparedResultExport, TargetAssessmentQuery,
+    LengthDisplayUnit, PreparedJobDiagnostics, PreparedPackageCopy, PreparedResultExport, PreparedSolverPreview, TargetAssessmentQuery,
     NetworkFileFormat, Project, RadiationObservable, RadiationPattern, RadiationSample, Revision, SelectedCsvColumns, SelectedMeasurementAttachment,
     SelectedNetworkFile, SelectedPcbSources, SelectedTouchstone};
 pub use protocol::{Session, Transport};

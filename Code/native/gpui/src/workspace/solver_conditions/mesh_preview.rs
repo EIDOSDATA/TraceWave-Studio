@@ -1,0 +1,192 @@
+//! @brief 선택한 저장 조건의 실제 계산 격자를 화면 작업으로 읽고 축별로 나타낸다.
+
+use super::{AXES, Workspace, label, named_control, rows, section_title, shown, text};
+use crate::result_view::table_with_spans;
+use gpui::{Bounds, Context, Div, Role, canvas, div, fill, point, prelude::*, px, rgb, size};
+use serde_json::Value;
+use uuid::Uuid;
+
+pub(super) enum MeshPreview
+{
+    Running(Uuid),
+    Ready { report: Value, axis: usize },
+    Failed(String),
+}
+
+impl MeshPreview
+{
+    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let pane = div().w_full().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
+            .child(section_title("계산 격자 미리보기"));
+        match self
+        {
+            Self::Running(_) => pane.child(div().id("solver-mesh-running").accessibility_id("solver-mesh-running")
+                .role(Role::Status).aria_label("격자를 계산 중입니다.").child("격자를 계산 중입니다.")),
+            Self::Failed(error) => pane.child(div().id("solver-mesh-error").accessibility_id("solver-mesh-error")
+                .role(Role::Alert).aria_label(error.clone()).child(error.clone())),
+            Self::Ready { report, axis } if report["mesh"].is_object() => pane.child(mesh_detail(report, *axis, cx)),
+            Self::Ready { report, .. } => pane.child(blockers(report)),
+        }
+    }
+}
+
+fn blockers(report: &Value) -> Div
+{
+    let issues = rows(&report["blocking_diagnostics"]);
+    let pane = div().flex().flex_col().gap_2()
+        .child(label("solver-mesh-revision", format!("미리보기 개정 {}", text(&report["revision_id"]))))
+        .child(label("solver-mesh-blocking-total", format!("계산 차단 {}건", shown(&report["blocking_total"], ""))));
+    let title = "격자 계산 차단";
+    let data = issues.iter().enumerate().map(|(index, issue)| {
+        let message = text(&issue["message_ko"]);
+        let path = issue["details"]["field_path"].as_str().unwrap_or("");
+        (format!("solver-mesh-blocker-{index}"), vec![text(&issue["code"]).to_owned(), message.to_owned(), path.to_owned()])
+    }).collect();
+    pane.child(table_with_spans("solver-mesh-blockers", title, &["코드", "진단", "입력 위치"], &[1, 4, 2], data))
+}
+
+fn mesh_detail(report: &Value, active: usize, cx: &mut Context<Workspace>) -> Div
+{
+    let (key, axis_name) = AXES[active];
+    let mesh = &report["mesh"];
+    let axis = &mesh["axes"][key];
+    let lines: Vec<_> = rows(&mesh["lines_mm"][key]).iter().filter_map(Value::as_f64).collect();
+    let inner = range(&axis["pml_inner_mm"]);
+    let model = range(&mesh["model_bounds_mm"][active]);
+    let comparisons = [
+        ("격자선", format!("{}개", lines.len())),
+        ("최소 셀 폭", shown(&axis["min_cell_mm"], "mm")),
+        ("최대 셀 폭", shown(&axis["max_cell_mm"], "mm")),
+        ("최소면 경계", boundary(axis, 0)),
+        ("최대면 경계", boundary(axis, 1)),
+    ];
+    let data = comparisons.into_iter().enumerate().map(|(index, (title, value))|
+        (format!("solver-mesh-axis-row-{index}"), vec![title.to_owned(), value])).collect();
+    div().flex().flex_col().gap_2()
+        .child(label("solver-mesh-revision", format!("미리보기 개정 {}", text(&report["revision_id"]))))
+        .child(label("solver-mesh-estimate", format!("예상 격자점 {} · 예상 메모리 {}",
+            shown(&report["estimated"]["estimated_grid_points"], "개"),
+            shown(&report["estimated"]["estimated_memory_bytes"], "바이트"))))
+        .child(div().flex().flex_wrap().gap_2().children(AXES.iter().enumerate().map(|(index, (_, title))| {
+            named_control(format!("solver-preview-axis-{index}"), format!("{title}축"), 56 + index as isize)
+                .aria_selected(active == index).when(active == index, |button| button.bg(rgb(0xdceaf8)))
+                .on_click(cx.listener(move |view, _, _, cx| view.select_solver_mesh_axis(index, cx)))
+        })))
+        .child(grid_strip(axis_name, lines, model, inner, [axis["pml_cells"][0].as_u64(), axis["pml_cells"][1].as_u64()]))
+        .child(table_with_spans("solver-mesh-axis", "선택 축 격자와 경계", &["측정 항목", "계산 값"], &[2, 3], data))
+        .child(label("solver-mesh-digest", format!("계산 격자 SHA-256 {}", text(&mesh["lines_sha256"]))))
+}
+
+fn boundary(axis: &Value, side: usize) -> String
+{
+    let mode = text(&axis["boundary_modes"][side]);
+    let position = shown(&axis["pml_inner_mm"][side], "mm");
+    if axis["pml_cells"][side].as_u64().is_some_and(|cells| cells > 0)
+    {
+        return format!("{mode} · 안쪽 {position}");
+    }
+    format!("{mode} · 위치 {position}")
+}
+
+fn range(value: &Value) -> Option<[f64; 2]>
+{
+    Some([value[0].as_f64()?, value[1].as_f64()?])
+}
+
+fn grid_strip(axis: &str, lines: Vec<f64>, model: Option<[f64; 2]>, inner: Option<[f64; 2]>, pml: [Option<u64>; 2]) -> Div
+{
+    let ends = lines.first().copied().zip(lines.last().copied()).filter(|(start, stop)| start < stop);
+    let Some((start, stop)) = ends else
+    {
+        return div().child(label("solver-mesh-lines-empty", "표시할 계산 격자선이 없습니다.".to_owned()));
+    };
+    let label_text = format!("{axis}축 · 격자선 {}개 · {start}에서 {stop} mm", lines.len());
+    div().flex().flex_col().gap_1()
+        .child(label("solver-mesh-lines-caption", label_text.clone()))
+        .child(label("solver-mesh-lines-legend", "연한 파랑은 기판 범위, 주황색 선은 PML 안쪽 위치입니다.".to_owned()))
+        .child(div().id("solver-mesh-lines").accessibility_id("solver-mesh-lines").role(Role::Image)
+            .aria_label(label_text).w_full().h(px(52.)).border_1().border_color(rgb(0xd0d8e3))
+            .child(canvas(|_, _, _| (), move |bounds, _, window, _| {
+                let left = bounds.left() + px(8.);
+                let width = (bounds.size.width - px(16.)).max(px(1.));
+                let x = |mm: f64| left + width * ((mm - start) / (stop - start)) as f32;
+                let top = bounds.top() + px(8.);
+                let height = (bounds.size.height - px(16.)).max(px(1.));
+                let rect = |at, w| Bounds::new(point(at, top), size(w, height));
+                if let Some([low, high]) = model
+                {
+                    window.paint_quad(fill(rect(x(low), (x(high) - x(low)).max(px(1.))), rgb(0xdceaf8)));
+                }
+                for &position in &lines
+                {
+                    window.paint_quad(fill(rect(x(position), px(1.)), rgb(0x8291a3)));
+                }
+                if let Some(positions) = inner
+                {
+                    for (position, cells) in positions.into_iter().zip(pml)
+                    {
+                        if cells.is_some_and(|cells| cells > 0)
+                        {
+                            window.paint_quad(fill(rect(x(position), px(2.)), rgb(0xc06a19)));
+                        }
+                    }
+                }
+            }).size_full()))
+}
+
+impl Workspace
+{
+    /// @brief 입력이 고정된 미리보기를 배경에서 계산하고 같은 선택인 경우에만 표시한다.
+    pub(super) fn start_solver_mesh_preview(&mut self, cx: &mut Context<Self>)
+    {
+        let Some(view) = &mut self.conditions else
+        {
+            return;
+        };
+        let Some((revision, condition)) = view.revision().zip(view.selected) else
+        {
+            return;
+        };
+        if matches!(view.preview, Some(MeshPreview::Running(_)))
+        {
+            return;
+        }
+        let prepared = match self.project.desktop_prepare_solver_preview(revision, condition)
+        {
+            Ok(prepared) => prepared,
+            Err(error) =>
+            {
+                view.preview = Some(MeshPreview::Failed(error.to_string()));
+                cx.notify();
+                return;
+            }
+        };
+        let request = Uuid::new_v4();
+        let project = self.project.id();
+        view.preview = Some(MeshPreview::Running(request));
+        cx.spawn(async move |entity, cx| {
+            let report = cx.background_executor().spawn(async move { prepared.compute() }).await;
+            let _ = entity.update(cx, |workspace, cx| {
+                let Some(view) = &mut workspace.conditions else { return; };
+                if workspace.project.id() != project || workspace.project.saved_revision() != revision || view.selected != Some(condition)
+                    || !matches!(&view.preview, Some(MeshPreview::Running(current)) if *current == request)
+                {
+                    return;
+                }
+                view.preview = Some(MeshPreview::Ready { report, axis: 0 });
+                cx.notify();
+            });
+        }).detach();
+        cx.notify();
+    }
+
+    fn select_solver_mesh_axis(&mut self, index: usize, cx: &mut Context<Self>)
+    {
+        if let Some(MeshPreview::Ready { axis, .. }) = self.conditions.as_mut().and_then(|view| view.preview.as_mut())
+        {
+            *axis = index;
+            cx.notify();
+        }
+    }
+}

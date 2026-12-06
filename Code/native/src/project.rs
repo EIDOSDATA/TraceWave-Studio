@@ -68,6 +68,7 @@ mod solver_jobs;
 mod solver_view;
 pub(crate) mod checkpoint_sources;
 pub(crate) mod solver_preview;
+pub use solver_preview::PreparedSolverPreview;
 pub(crate) use canvas_scene::labels as native_geometry_labels;
 pub(crate) use design_validation::native_segment_gap;
 mod solver_condition_comparison;

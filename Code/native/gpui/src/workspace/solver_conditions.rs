@@ -7,6 +7,9 @@ use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
 
+mod mesh_preview;
+use mesh_preview::MeshPreview;
+
 const PAGE: usize = 8;
 const FACES: [&str; 6] = ["X 최소", "X 최대", "Y 최소", "Y 최대", "Z 최소", "Z 최대"];
 const AXES: [(&str, &str); 3] = [("x", "X"), ("y", "Y"), ("z", "Z")];
@@ -20,6 +23,7 @@ pub(super) struct ConditionsView
     focus: FocusHandle,
     previous: FocusHandle,
     next: FocusHandle,
+    preview: Option<MeshPreview>,
     error: Option<String>,
 }
 
@@ -28,7 +32,7 @@ impl ConditionsView
     fn new(cx: &mut Context<Workspace>) -> Self
     {
         Self {
-            revision: None, report: Value::Null, selected: None, offset: 0, error: None,
+            revision: None, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
             focus: cx.focus_handle().tab_index(31).tab_stop(true),
             previous: cx.focus_handle().tab_index(32).tab_stop(true),
             next: cx.focus_handle().tab_index(33).tab_stop(true),
@@ -43,6 +47,10 @@ impl ConditionsView
     pub(super) fn refresh(&mut self, project: &Project)
     {
         let saved = project.saved_revision();
+        if self.revision != Some(saved)
+        {
+            self.preview = None;
+        }
         self.revision = Some(saved);
         match project.desktop_saved_solver_conditions(saved)
         {
@@ -60,6 +68,7 @@ impl ConditionsView
                 self.report = Value::Null;
                 self.selected = None;
                 self.offset = 0;
+                self.preview = None;
                 self.error = Some(error.to_string());
             }
         }
@@ -98,18 +107,23 @@ impl ConditionsView
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(conditions) = &mut view.conditions
                         {
-                            conditions.selected = Some(id);
-                            cx.notify();
+                            if conditions.selected != Some(id)
+                            {
+                                conditions.selected = Some(id);
+                                conditions.preview = None;
+                                cx.notify();
+                            }
                         }
                     })))
             }));
-        let detail = list.iter().find(|row| uuid(&row["id"]) == self.selected).map(condition_detail);
+        let detail = list.iter().find(|row| uuid(&row["id"]) == self.selected)
+            .map(|condition| condition_detail(condition, self.preview.as_ref(), cx));
         pane.child(div().w_full().flex().flex_wrap().gap_4().child(sources)
             .children(detail))
     }
 }
 
-fn condition_detail(condition: &Value) -> Div
+fn condition_detail(condition: &Value, preview: Option<&MeshPreview>, cx: &mut Context<Workspace>) -> Div
 {
     let settings = &condition["settings"];
     let mesh = &settings["mesh_policy"];
@@ -131,6 +145,9 @@ fn condition_detail(condition: &Value) -> Div
         .child(section_title(text(&condition["name"]).to_owned()))
         .child(label("solver-condition-selected-id", format!("조건 ID {}", text(&condition["id"]))))
         .child(label("solver-condition-source-revision", format!("조건의 입력 개정 {}", text(&condition["revision_id"]))))
+        .child(div().flex().child(control("solver-preview-open", "격자 미리보기", 42)
+            .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx)))))
+        .when_some(preview, |card, preview| card.child(preview.render(cx)))
         .child(section_title("격자"))
         .child(table_with_spans("solver-condition-grid", "저장 격자", &["수량", "저장 값"], &[2, 1], spacing))
         .child(section_title("경계"))
