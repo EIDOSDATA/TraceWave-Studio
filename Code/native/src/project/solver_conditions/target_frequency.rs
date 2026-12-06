@@ -2,7 +2,7 @@
 
 use super::{Project, records, rows};
 use crate::project::{design_sweep::validate_condition, design_validation::job_error, target_editor::solver_band};
-use crate::{Error, Result};
+use crate::{Error, Result, canonical_hash, physical_setup};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -24,8 +24,7 @@ impl Project
             "current":source["settings"]["frequency_hz"],"targets":options});
         if let Some(target) = target
         {
-            let target = targets.iter().find(|row| row["id"] == json!(target))
-                .ok_or(Error::MissingArtifact("선택한 목표가 저장 개정에 없습니다."))?;
+            let target = stored_target(&document, target)?;
             let proposed = solver_band(target)?;
             let mut settings = source["settings"].clone();
             settings["frequency_hz"] = proposed.clone();
@@ -45,6 +44,45 @@ impl Project
         }
         Ok(report)
     }
+}
+
+pub(super) struct TargetAdoption
+{
+    pub(super) frequency_hz: Value,
+    pub(super) source: Value,
+}
+
+fn stored_target(document: &Value, target: Uuid) -> Result<&Value>
+{
+    rows(&document["targets"]).iter().find(|row| row["id"] == json!(target))
+        .ok_or(Error::MissingArtifact("선택한 목표가 저장 개정에 없습니다."))
+}
+
+/// @brief 대상 원문 해시와 목표·기준 조건을 저장 명령에 고정한다.
+pub(super) fn adoption(document: &Value, condition: &Value, target: Uuid) -> Result<TargetAdoption>
+{
+    let target = stored_target(document, target)?;
+    let frequency_hz = solver_band(target)?;
+    let source = json!({"target_id":target["id"],"target_revision_id":target["revision_id"],
+        "target_band_sha256":canonical_hash(&target["band"])?,"source_condition_id":condition["id"]});
+    Ok(TargetAdoption { frequency_hz, source })
+}
+
+/// @brief 적용과 이력 재생에서 원문과 일치한 대역만 바뀌었는지 확인한다.
+pub(super) fn verify_adoption(document: &Value, record: &Value, source: &Value) -> Result<()>
+{
+    let condition_id = physical_setup::identity(&source["source_condition_id"])?;
+    let target_id = physical_setup::identity(&source["target_id"])?;
+    let condition = records(document).iter().find(|row| row["id"] == json!(condition_id))
+        .ok_or(Error::MissingArtifact("목표 채택의 기준 해석 조건이 없습니다."))?;
+    let adoption = adoption(document, condition, target_id)?;
+    let mut wanted = condition["settings"].clone();
+    wanted["frequency_hz"] = adoption.frequency_hz;
+    if *source != adoption.source || record["settings"] != wanted
+    {
+        return Err(Error::Integrity("목표 채택의 출처 또는 해석 조건이 원문과 다릅니다."));
+    }
+    Ok(())
 }
 
 fn compare_bands(current: &Value, candidate: &Value) -> Value

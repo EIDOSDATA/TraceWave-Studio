@@ -1,21 +1,25 @@
 //! @brief 저장 목표의 원문을 선택해 해석 대역과 달라지는 항목을 확인한다.
 
 use super::{Workspace, control, label, named_control, rows, section_title, shown, table_with_spans, text, uuid};
-use crate::workspace::scroll_focus;
-use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
+use crate::{note::Note, workspace::scroll_focus};
+use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::Value;
-use tracewave_core::Result;
+use tracewave_core::{Error, Result};
+use uuid::Uuid;
 
 pub(super) struct TargetComparison
 {
     report: Option<Result<Value>>,
+    draft: Option<AdoptionDraft>,
     open: FocusHandle,
     close: FocusHandle,
     detail: FocusHandle,
+    adopt: FocusHandle,
     open_anchor: ScrollAnchor,
     panel_anchor: ScrollAnchor,
     detail_anchor: ScrollAnchor,
-    _scroll: [Subscription; 3],
+    adopt_anchor: ScrollAnchor,
+    _scroll: [Subscription; 4],
 }
 
 impl TargetComparison
@@ -25,20 +29,24 @@ impl TargetComparison
         let open = cx.focus_handle().tab_index(42).tab_stop(true);
         let close = cx.focus_handle().tab_index(43).tab_stop(true);
         let detail = cx.focus_handle().tab_index(80).tab_stop(true);
+        let adopt = cx.focus_handle().tab_index(81).tab_stop(true);
         let open_anchor = ScrollAnchor::for_handle(scroll.clone());
         let panel_anchor = ScrollAnchor::for_handle(scroll.clone());
         let detail_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let adopt_anchor = ScrollAnchor::for_handle(scroll.clone());
         let reveal = [
             scroll_focus(&open, &open_anchor, window, cx),
             scroll_focus(&close, &panel_anchor, window, cx),
             scroll_focus(&detail, &detail_anchor, window, cx),
+            scroll_focus(&adopt, &adopt_anchor, window, cx),
         ];
-        Self { report: None, open, close, detail, open_anchor, panel_anchor, detail_anchor, _scroll: reveal }
+        Self { report: None, draft: None, open, close, detail, adopt, open_anchor, panel_anchor, detail_anchor, adopt_anchor, _scroll: reveal }
     }
 
     pub(super) fn clear(&mut self)
     {
         self.report = None;
+        self.draft = None;
     }
 
     pub(super) fn open_button(&self, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
@@ -82,8 +90,14 @@ impl TargetComparison
                     .on_click(cx.listener(move |view, _, _, cx| view.select_solver_target_comparison(id, cx))))
             }));
         Some(panel.child(label("solver-target-comparison-revision", format!("저장 개정 {}", text(&report["revision_id"]))))
-            .child(options)
-            .when(active.is_some(), |pane| pane.child(self.comparison_detail(report))))
+            .when(self.draft.is_none(), |pane| pane.child(options))
+            .when(active.is_some(), |pane| pane.child(self.comparison_detail(report)))
+            .when(active.is_some() && !report["blocking"].is_object() && self.draft.is_none(), |pane| {
+                pane.child(div().id("solver-target-adoption-action").anchor_scroll(Some(self.adopt_anchor.clone())).flex()
+                    .child(control("solver-target-adoption-open", "새 조건으로 채택", 81).track_focus(&self.adopt)
+                        .on_click(cx.listener(|view, _, window, cx| view.open_solver_target_adoption(window, cx)))))
+            })
+            .when_some(self.draft.as_ref(), |pane, draft| pane.child(draft.render(cx))))
     }
 
     /// @brief 선택한 목표의 원본 개정, 표시 단위, 출처와 차이의 첫 위치를 표시한다.
@@ -141,6 +155,52 @@ impl TargetComparison
     }
 }
 
+struct AdoptionDraft
+{
+    revision: Uuid,
+    condition: Uuid,
+    target: Uuid,
+    command: Uuid,
+    name: Entity<Note>,
+    anchor: ScrollAnchor,
+    _scroll: Subscription,
+    error: Option<String>,
+}
+
+impl AdoptionDraft
+{
+    fn new(revision: Uuid, condition: Uuid, target: Uuid, scroll: &ScrollHandle, window: &mut Window,
+        cx: &mut Context<Workspace>) -> Self
+    {
+        let name = cx.new(|cx| Note::new("solver-target-adoption-name", "새 해석 조건 이름", cx).with_tab_index(81));
+        let anchor = ScrollAnchor::for_handle(scroll.clone());
+        let focus = name.read(cx).focus.clone();
+        let reveal = scroll_focus(&focus, &anchor, window, cx);
+        Self { revision, condition, target, command: Uuid::new_v4(), name, anchor, _scroll: reveal, error: None }
+    }
+
+    fn render(&self, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
+    {
+        div().id("solver-target-adoption").anchor_scroll(Some(self.anchor.clone())).flex().flex_col().gap_2()
+            .child(self.name.clone())
+            .when_some(self.error.as_ref(), |pane, error| pane.child(div().id("solver-target-adoption-error")
+                .accessibility_id("solver-target-adoption-error").role(Role::Alert).aria_label(error.clone()).child(error.clone())))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(control("solver-target-adoption-apply", "목표 대역 적용", 82)
+                    .on_click(cx.listener(|view, _, window, cx| view.apply_solver_target_adoption(window, cx))))
+                .child(control("solver-target-adoption-cancel", "채택 취소", 83)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_solver_target_adoption(window, cx)))))
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && view.conditions.as_ref().and_then(|view| view.target_comparison.draft.as_ref())
+                    .is_some_and(|draft| draft.name.read(cx).committed_value().is_some())
+                {
+                    view.cancel_solver_target_adoption(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+    }
+}
+
 impl Workspace
 {
     fn open_solver_target_comparison(&mut self, window: &mut Window, cx: &mut Context<Self>)
@@ -170,6 +230,78 @@ impl Workspace
         };
         view.target_comparison.report = Some(self.project.desktop_solver_target_comparison(revision, condition, Some(target)));
         cx.notify();
+    }
+
+    fn open_solver_target_adoption(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(view) = &mut self.conditions else
+        {
+            return;
+        };
+        let Some((revision, condition)) = view.revision().zip(view.selected) else
+        {
+            return;
+        };
+        let Some(Ok(report)) = &view.target_comparison.report else
+        {
+            return;
+        };
+        let Some(target) = uuid(&report["target"]["id"]).filter(|_| !report["blocking"].is_object()) else
+        {
+            return;
+        };
+        let draft = AdoptionDraft::new(revision, condition, target, &self.scroll, window, cx);
+        draft.name.read(cx).focus.clone().focus(window, cx);
+        view.target_comparison.draft = Some(draft);
+        cx.notify();
+    }
+
+    fn apply_solver_target_adoption(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(view) = &mut self.conditions else
+        {
+            return;
+        };
+        let Some(draft) = &mut view.target_comparison.draft else
+        {
+            return;
+        };
+        let Some(name) = draft.name.read(cx).committed_value() else
+        {
+            return;
+        };
+        match self.project.apply_desktop_solver_target_band(draft.revision, draft.condition, draft.target, draft.command, name)
+        {
+            Ok(receipt) =>
+            {
+                view.pending = Some((draft.command, receipt.new_revision));
+                view.target_comparison.clear();
+                self.scroll.set_offset(Default::default());
+                if let Some(focus) = &self.save_revision_focus
+                {
+                    focus.focus(window, cx);
+                }
+            }
+            Err(error) =>
+            {
+                draft.error = Some(error.to_string());
+                if let Error::FieldContext { path: "condition.name", .. } = error
+                {
+                    draft.name.read(cx).focus.clone().focus(window, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn cancel_solver_target_adoption(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(view) = &mut self.conditions
+        {
+            view.target_comparison.draft = None;
+            view.target_comparison.adopt.focus(window, cx);
+            cx.notify();
+        }
     }
 
     fn close_solver_target_comparison(&mut self, window: &mut Window, cx: &mut Context<Self>)
