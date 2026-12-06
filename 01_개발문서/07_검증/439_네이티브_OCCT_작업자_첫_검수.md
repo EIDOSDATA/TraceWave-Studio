@@ -200,4 +200,22 @@ Python 없이 Rust 코어·공개 요청·저장 왕복 75개, GPUI 13개, 실�
 
 - AP242 입력 SHA-256은 `09e9de7b0430900e09315713a5a2fbac954bfffcca6a244ebd71138047206005`였다. FreeCAD 트리에서 `Mixed frame`, `Metric definition`, `Inch definition`을 확인했다. 저장한 FCStd의 SHA-256은 `2051f3663fffe71018aacbf7ed758e7edb66f951dc651b17c7d84694954175c6`이었다.
 - FCStd의 `Document.xml`에서 `Mixed frame`이 두 부품을 참조했다. 배치는 Metric `(0, 0, 0)` mm, Inch `(20, 0, 0)` mm였다. 각 부품의 B-rep는 정점 8개, 모서리 12개, 고체 1개였다. 정점으로 계산한 크기는 `4 × 3 × 2 mm`와 `0.2 × 0.3 × 0.1 mm`, 상자 부피는 `24 mm³`와 `0.006 mm³`였다. 원래 조립 검증의 배치와 부피를 대조했다.
-- FreeCAD와 TraceWave 작업자는 같은 계열의 형상 커널을 사용한다. 다른 커널의 수용을 보려면 해당 CAD 제품과 라이선스를 준비해 이 AP242 원문과 한글 중첩 조립 원문에서 트리, 이름, 위치, 단위와 부피를 다시 대조한다. NIST SFA 5.54는 ASCII 경로에서 실행 옵션을 읽었으며, 이 환경에 없는 IFCsvr 구성요소가 본 분석에 필요하다. [NIST STEP 분석기](https://www.nist.gov/services-resources/software/step-file-analyzer-and-viewer)
+- FreeCAD와 TraceWave 작업자는 같은 계열의 형상 커널을 사용한다. NIST SFA 5.54의 전체 분석은 IFCsvr 구성요소가 필요하다. 별도 커널의 수신은 아래에 기록했다. [NIST STEP 분석기](https://www.nist.gov/services-resources/software/step-file-analyzer-and-viewer)
+
+## BRL-CAD에서 AP242 수신
+
+2026-12-07 KST Ubuntu 24.04 WSL2에 BRL-CAD 7.46.0 Linux x86_64 압축본을 별도 임시 경로에 풀었다. 배포본 SHA-256은 `451479ecf84f503a7f8af17701e08ff5b3f98a91634c8ec6d0f41c45e3d4698a`로 공식 배포와 일치했다. `step-g`가 OpenNURBS 형상 구조를 검사했다. MGED와 NIRT는 Debian의 `libssl1.1`을 검수 프로세스 경로에서 로드했다. [BRL-CAD 배포](https://github.com/BRL-CAD/brlcad/releases/tag/rel-7-46-0) · [STEP 가져오기 명령](https://www.brlcad.org/docs/html/man1/step-g.html)
+
+`--strict --exact --repair none --reject-invalid-objs`에서 원문 다섯 개는 모두 종료 코드 3을 반환했다. OpenNURBS에서 각 면의 단일 `FACE_BOUND`를 외곽으로 판정하지 못해 B-rep 검증에 실패했다. 같은 설정에서 BRL-CAD의 AP242 매핑 조립 대조 자료는 코드 0으로 변환됐다. 원본을 같은 해시로 다시 읽어 `--repair safe --reject-invalid-objs`를 적용하자 다섯 건이 코드 0으로 끝났고 기록된 무효 B-rep, 누락 형상과 추정 곡선은 모두 0개였다. 보정 기록에는 외곽 지정과 닫힌 면 경계 방향 조정이 포함됐다. [BRL-CAD의 대조 자료](https://github.com/BRL-CAD/brlcad/blob/50cbf6e521a8de34129e0fb93c1f200962bc3e39/src/conv/step/ap242/tests/ap242_mapped_assembly.stp)
+
+| 입력 | SHA-256 | 작성한 B-rep 정의 / 보정 건수 | 독립 광선 대조 |
+| --- | --- | ---: | --- |
+| FreeCAD에서 수신했던 mm 파일 | `09e9de7b0430900e09315713a5a2fbac954bfffcca6a244ebd71138047206005` | 2 / 18 | 두 번째 부품 원점 X 20 mm, 24와 0.006 mm³ |
+| mm·inch가 함께 있는 원본 | `526733d37081ca9026f561e9c0a1b89b76cf77dcdda5a406e35e3f3803106d25` | 2 / 18 | 두 번째 부품 원점 X 20 mm, 24와 98.322384 mm³ |
+| 혼합 단위 조립을 배치한 TraceWave 발행본 | `fcc44f39b0317e6597ee3126718530bd4fee47fee4b79f97e9e74c7c7e89ea2a` | 5 / 73 | 부품 원점 `(70, 5, 6)`과 `(70, 25, 6)` mm, Z축 90° 회전. 두 부품은 24와 98.322384 mm³ |
+| 한글 중첩 조립 원본 | `230ffdb2a6c733e8d0dc845628ed1e5e70f6ca23b51797541514c9b7e4466b59` | 1 / 9 | 공유한 정의를 두 번 배치, 각 24 mm³ |
+| 한글 중첩 조립을 배치한 TraceWave 발행본 | `e12148a733005f60e7e0344b5ad29b1d04a29aade549f3f9b2d94c9fcc1c9097` | 4 / 64 | 말단 원점 `(67, 5, 8)`과 `(67, 25, 8)` mm. 두 부품은 각 24 mm³ |
+
+MGED에서 원본과 발행본의 조립 행렬과 정의 공유를 읽었다. 한글 조립의 객체 식별자에는 코드포인트 표기를 사용했고, ‘공유 부품’, ‘왼쪽’, ‘오른쪽’은 원래 이름 속성에 남았다. 직육면체 10개의 중앙을 세 축으로 통과하는 광선 30개를 NIRT로 쏴 교점 좌표를 기준과 0.000001 mm 이내에서 대조했다. 그 길이로 상자 부피를 구했다. 별도의 격자 표본 부피는 관찰값으로만 보존했다. 광선 기록 SHA-256은 `c2575706fde622a9ddb2521dabad0e41ae157202050b5a628bde23b19b379772`다. 다섯 STEP 파일의 원본 SHA-256을 유지했다.
+
+다른 커널에서 보정을 거쳐 조립과 형상을 수신했다. 보정 없이 교환하려면 동일 파일로 면의 외곽과 방향을 해석하는 차이를 조사하고 다른 수신 도구에서도 판정한다. 제2 Windows와 macOS 실기의 재개 조건은 07 계획을 따른다. [실행 순서](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
