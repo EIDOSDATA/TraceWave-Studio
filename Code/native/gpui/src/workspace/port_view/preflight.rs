@@ -1,0 +1,205 @@
+//! @brief 선택 급전의 해석 전 차단 진단과 해당 편집 입력을 연결한다.
+
+use super::{QUANTITIES, Workspace, control, field, label, named_control, rows, section_title, text, uuid};
+use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use uuid::Uuid;
+
+const PAGE: usize = 8;
+
+#[derive(Clone, Copy)]
+enum Input
+{
+    Quantity(&'static str),
+    Terminals,
+}
+
+pub(super) struct Preflight
+{
+    reports: BTreeMap<Uuid, Value>,
+    offset: usize,
+    selected: Option<usize>,
+    focus: FocusHandle,
+    pub(super) input_focus: FocusHandle,
+    previous: FocusHandle,
+    next: FocusHandle,
+}
+
+impl Preflight
+{
+    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    {
+        Self { reports: BTreeMap::new(), offset: 0, selected: None,
+            focus: cx.focus_handle().tab_index(96).tab_stop(true), input_focus: cx.focus_handle().tab_index(107).tab_stop(true),
+            previous: cx.focus_handle().tab_index(97).tab_stop(true),
+            next: cx.focus_handle().tab_index(98).tab_stop(true) }
+    }
+
+    pub(super) fn reset_rows(&mut self)
+    {
+        self.offset = 0;
+        self.selected = None;
+    }
+
+    pub(super) fn render(&self, port: &Value, saved: &Value, clean: bool, cx: &mut Context<Workspace>) -> Div
+    {
+        let panel = div().flex().flex_col().gap_2().child(section_title("해석 전 입력"))
+            .when(clean, |panel| panel.child(div().flex().child(control("port-preflight-run", "급전 입력 검사", 95)
+                .on_click(cx.listener(|view, _, window, cx| view.run_port_preflight(window, cx))))));
+        let Some(id) = uuid(&port["id"]) else
+        {
+            return panel;
+        };
+        let Some(report) = self.reports.get(&id) else
+        {
+            return panel.child(label("port-preflight-state", "선택 급전의 입력을 검사하지 않았습니다.".to_owned()));
+        };
+        let current = clean && &report["revision_id"] == saved;
+        let revision = uuid(&report["revision_id"]);
+        let caption = if current { "검사 개정" } else { "이전 검사 개정" };
+        let diagnostics = rows(&report["diagnostics"]);
+        let total = report["diagnostic_count"].as_u64().unwrap_or_default();
+        let result = div().id("port-preflight-report").accessibility_id("port-preflight-report")
+            .role(Role::Group).aria_label("선택 급전의 해석 전 입력 검사").track_focus(&self.focus)
+            .flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
+            .focus(|style| style.border_color(rgb(0x125ca5)))
+            .child(label("port-preflight-revision", format!("{caption} {} · EM 입력", text(&report["revision_id"]))))
+            .child(label("port-preflight-state", format!("선택 급전 관련 차단 {total}개 · 프로젝트 차단 {}개",
+                report["project_diagnostic_count"])))
+            .when((diagnostics.len() as u64) < total, |report| report.child(label("port-preflight-truncated",
+                format!("관련 진단 {}개를 표시합니다.", diagnostics.len()))));
+        if diagnostics.is_empty()
+        {
+            return panel.child(result);
+        }
+        let end = (self.offset + PAGE).min(diagnostics.len());
+        let selected = self.selected.unwrap_or(self.offset);
+        let range = self.offset..end;
+        let list = result.child(div().flex().flex_wrap().gap_2()
+            .child(label("port-preflight-page", format!("{}~{end} / {}개", self.offset + 1, diagnostics.len())))
+            .when(self.offset > 0, |row| row.child(control("port-preflight-previous", "이전 진단", 97)
+                .track_focus(&self.previous).on_click(cx.listener(|view, _, window, cx| view.page_port_preflight(false, window, cx)))))
+            .when(end < diagnostics.len(), |row| row.child(control("port-preflight-next", "다음 진단", 98)
+                .track_focus(&self.next).on_click(cx.listener(|view, _, window, cx| view.page_port_preflight(true, window, cx))))))
+            .children(range.clone().map(|index| {
+                let row = &diagnostics[index];
+                let title = format!("{} · {}", text(&row["code"]), text(&row["message_ko"]));
+                named_control(format!("port-preflight-row-{index}"), title, 99 + (index - self.offset) as isize)
+                    .aria_selected(selected == index).when(selected == index, |button| button.bg(rgb(0xdceaf8)))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Some(ports) = &mut view.port_view
+                        {
+                            ports.preflight.selected = Some(index);
+                            cx.notify();
+                        }
+                    }))
+            }));
+        let row = &diagnostics[if range.contains(&selected) { selected } else { self.offset }];
+        panel.child(list
+            .children(rows(&row["field_paths"]).iter().enumerate().filter_map(|(index, path)| {
+                Some(label(format!("port-preflight-path-{index}"), path.as_str()?.to_owned()))
+            }))
+            .when_some(revision.filter(|_| current).zip(input_for(port, row, id)), |result, (revision, input)| {
+                result.child(div().flex().child(control("port-preflight-input", "관련 입력 열기", 107)
+                    .track_focus(&self.input_focus).on_click(cx.listener(move |view, _, window, cx| view.open_port_preflight_input(revision, id, input, window, cx)))))
+            }))
+    }
+}
+
+/// @brief 같은 포트의 실제 경로가 가리키는 편집 버튼만 제공한다.
+fn input_for(port: &Value, row: &Value, id: Uuid) -> Option<Input>
+{
+    if row["code"] != "E_PORT"
+    {
+        return None;
+    }
+    let prefix = format!("ports.{id}");
+    rows(&row["field_paths"]).iter().filter_map(Value::as_str).find_map(|path| {
+        if path == prefix
+        {
+            return Some(Input::Terminals);
+        }
+        let key = path.strip_prefix(&prefix)?.strip_prefix('.')?;
+        let (key, _) = QUANTITIES.into_iter().find(|(name, _)| *name == key)?;
+        (field(port, &format!("{key}.mode")) != "parameter").then_some(Input::Quantity(key))
+    })
+}
+
+impl Workspace
+{
+    fn run_port_preflight(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(ports) = &mut self.port_view
+        {
+            if let (Some(id), Some(revision)) = (ports.selected, uuid(&ports.report["revision_id"]))
+            {
+                match self.project.desktop_check_saved_port_input(revision, id)
+                {
+                    Ok(report) =>
+                    {
+                        ports.preflight.reports.insert(id, report);
+                        ports.preflight.reset_rows();
+                        ports.preflight.focus.focus(window, cx);
+                        ports.error = None;
+                    }
+                    Err(error) => ports.error = Some(error.to_string()),
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn page_port_preflight(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(ports) = &mut self.port_view
+        {
+            if let Some(report) = ports.selected.and_then(|port| ports.preflight.reports.get(&port))
+            {
+                let count = rows(&report["diagnostics"]).len();
+                let results = &mut ports.preflight;
+                if forward && results.offset + PAGE < count
+                {
+                    results.offset += PAGE;
+                }
+                if !forward
+                {
+                    results.offset = results.offset.saturating_sub(PAGE);
+                }
+                results.selected = None;
+                if results.offset == 0
+                {
+                    results.next.focus(window, cx);
+                }
+                else if results.offset + PAGE >= count
+                {
+                    results.previous.focus(window, cx);
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn open_port_preflight_input(&mut self, revision: Uuid, port: Uuid, input: Input, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.project.head() != revision || self.project.saved_revision() != revision
+            || self.port_view.as_ref().and_then(|view| view.selected) != Some(port)
+        {
+            if let Some(ports) = &mut self.port_view
+            {
+                ports.error = Some("현재 저장 개정의 선택 급전을 다시 검사하십시오.".to_owned());
+                cx.notify();
+            }
+            return;
+        }
+        match input
+        {
+            Input::Quantity(key) => self.begin_port_draft_at(Some(key), window, cx),
+            Input::Terminals => self.begin_port_terminal_draft(window, cx),
+        }
+        if let Some(ports) = &mut self.port_view
+        {
+            ports.from_preflight = ports.editing();
+        }
+    }
+}

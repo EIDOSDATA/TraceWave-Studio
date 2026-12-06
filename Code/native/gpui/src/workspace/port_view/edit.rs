@@ -64,12 +64,14 @@ impl Draft
         Ok(Self { id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(), quantities, reference_plane })
     }
 
-    fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    fn focus(&self, requested: Option<&str>, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        let input = self.quantities.iter().find_map(|quantity| match quantity
-        {
-            Quantity::Editable(input) => Some(input),
-            Quantity::Reference(_) => None,
+        let input = QUANTITIES.iter().zip(&self.quantities).find_map(|((key, _), quantity)| {
+            match quantity
+            {
+                Quantity::Editable(input) if requested.is_none_or(|selected| selected == *key) => Some(input),
+                _ => None,
+            }
         }).unwrap_or(&self.reference_plane);
         input.note.read(cx).focus.clone().focus(window, cx);
     }
@@ -144,6 +146,12 @@ impl Workspace
 {
     pub(super) fn begin_port_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        self.begin_port_draft_at(None, window, cx);
+    }
+
+    /// @brief 검사 경로가 가리킨 수량이 있으면 그 입력부터 편집한다.
+    pub(super) fn begin_port_draft_at(&mut self, requested: Option<&str>, window: &mut Window, cx: &mut Context<Self>)
+    {
         if let Some(view) = &mut self.port_view
         {
             let result = (|| {
@@ -160,8 +168,9 @@ impl Workspace
             {
                 Ok(draft) =>
                 {
-                    draft.focus(window, cx);
+                    draft.focus(requested, window, cx);
                     view.draft = Some(draft);
+                    view.from_preflight = false;
                     view.error = None;
                     self.scroll.set_offset(Default::default());
                 }
@@ -192,6 +201,7 @@ impl Workspace
                 {
                     view.draft = None;
                     view.terminal_draft = None;
+                    view.from_preflight = false;
                     view.pending = Some(receipt.new_revision);
                     view.error = None;
                     self.error = self.sync_design(false).err().map(|error| error.to_string());
@@ -212,8 +222,17 @@ impl Workspace
         {
             view.draft = None;
             view.error = None;
-            view.edit_focus.focus(window, cx);
-            self.scroll.set_offset(Default::default());
+            if view.from_preflight
+            {
+                view.from_preflight = false;
+                view.preflight.input_focus.focus(window, cx);
+                self.scroll.scroll_to_bottom();
+            }
+            else
+            {
+                view.edit_focus.focus(window, cx);
+                self.scroll.set_offset(Default::default());
+            }
             cx.notify();
         }
     }

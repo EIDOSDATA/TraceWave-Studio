@@ -160,6 +160,7 @@ impl Workspace
                 {
                     draft.side_focus[0].focus(window, cx);
                     view.terminal_draft = Some(draft);
+                    view.from_preflight = false;
                     view.error = None;
                     self.scroll.set_offset(Default::default());
                 }
@@ -305,8 +306,17 @@ impl Workspace
         {
             view.terminal_draft = None;
             view.error = None;
-            view.terminal_focus.focus(window, cx);
-            self.scroll.set_offset(Default::default());
+            if view.from_preflight
+            {
+                view.from_preflight = false;
+                view.preflight.input_focus.focus(window, cx);
+                self.scroll.scroll_to_bottom();
+            }
+            else
+            {
+                view.terminal_focus.focus(window, cx);
+                self.scroll.set_offset(Default::default());
+            }
             cx.notify();
         }
     }

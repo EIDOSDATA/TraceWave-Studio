@@ -8,7 +8,9 @@ use uuid::Uuid;
 
 mod connection_check;
 mod edit;
+mod preflight;
 mod terminal_edit;
+use preflight::Preflight;
 use connection_check::ConnectionCheck;
 use edit::Draft;
 use terminal_edit::TerminalDraft;
@@ -45,6 +47,8 @@ pub(super) struct PortView
     draft: Option<Draft>,
     terminal_draft: Option<TerminalDraft>,
     connection: ConnectionCheck,
+    preflight: Preflight,
+    from_preflight: bool,
     pending: Option<Uuid>,
     error: Option<String>,
 }
@@ -56,7 +60,7 @@ impl PortView
         let mut view = Self { report: Value::Null, selected: None, section: Section::Definition,
             focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: cx.focus_handle().tab_index(89).tab_stop(true),
             terminal_focus: cx.focus_handle().tab_index(90).tab_stop(true),
-            draft: None, terminal_draft: None, connection: ConnectionCheck::new(cx), pending: None, error: None };
+            draft: None, terminal_draft: None, connection: ConnectionCheck::new(cx), preflight: Preflight::new(cx), from_preflight: false, pending: None, error: None };
         view.refresh(report);
         view
     }
@@ -117,6 +121,7 @@ impl PortView
                         if let Some(ports) = &mut view.port_view
                         {
                             ports.selected = Some(id);
+                            ports.preflight.reset_rows();
                             ports.error = None;
                             cx.notify();
                         }
@@ -145,7 +150,8 @@ impl PortView
                 Section::Terminals => terminals(port, revision.filter(|_| current), cx).when(current, |panel| {
                     panel.child(div().flex().child(control("ports-edit-terminals", "단자 편집", 90).track_focus(&self.terminal_focus)
                         .on_click(cx.listener(|view, _, window, cx| view.begin_port_terminal_draft(window, cx)))))
-                }).child(self.connection.render(self.selected, &self.report["revision_id"], current, cx)),
+                }).child(self.connection.render(self.selected, &self.report["revision_id"], current, cx))
+                    .child(self.preflight.render(port, &self.report["revision_id"], current, cx)),
                 Section::Sources => sources(port),
             })
     }

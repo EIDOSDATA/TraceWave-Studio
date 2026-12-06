@@ -112,6 +112,36 @@ impl Project
             "actual_components":actual,"relation":relation,"reason":reason}))
     }
 
+    /// @brief 공통 해석 전 검사의 차단 진단 중 선택 포트와 양단에 연결된 항목을 반환한다.
+    pub fn desktop_check_saved_port_input(&self, expected: Uuid, port: Uuid) -> Result<Value>
+    {
+        self.check_editor_revision(expected)?;
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("급전 입력을 검사할 개정을 먼저 저장하십시오."));
+        }
+        let document = self.read_revision(expected)?;
+        let identity = port.to_string();
+        let port = rows(&document["ports"]).iter().find(|row| row["id"] == identity)
+            .ok_or(Error::Conflict("검사할 포트가 저장 개정에 없습니다."))?;
+        let diagnostics = super::design_validation::preflight(&document, super::design_validation::DesignPurpose::Em)?;
+        let total = diagnostics.len();
+        let terminals = [&port["positive_geometry_id"], &port["reference_geometry_id"]];
+        let prefix = format!("ports.{identity}");
+        let geometry_prefixes = terminals.iter().filter_map(|id| id.as_str()).map(|id| format!("geometry.{id}")).collect::<Vec<_>>();
+        let within = |path: &str, root: &str| path == root || path.strip_prefix(root).is_some_and(|tail| tail.starts_with('.'));
+        let mut related = diagnostics.into_iter().filter(|row| {
+            rows(&row["entity_ids"]).iter().any(|id| terminals.contains(&id))
+                || rows(&row["field_paths"]).iter().filter_map(Value::as_str).any(|path| {
+                    within(path, &prefix) || geometry_prefixes.iter().any(|prefix| within(path, prefix))
+                })
+        }).collect::<Vec<_>>();
+        let count = related.len();
+        related.truncate(64);
+        Ok(json!({"revision_id":expected,"port_id":identity,"project_diagnostic_count":total,
+            "diagnostic_count":count,"diagnostics":related}))
+    }
+
     /// @brief 선택한 급전의 초안을 공개 속성 편집과 같은 검증과 이력에 적용한다.
     pub fn apply_desktop_port_properties(&mut self, expected: Uuid, id: Uuid, command: Uuid, values: &Value) -> Result<MoveReceipt>
     {
