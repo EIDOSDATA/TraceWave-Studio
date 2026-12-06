@@ -14,7 +14,7 @@ impl Project
         {
             return Err(Error::Unsupported("복소 변환 검토가 필요합니다."));
         }
-        let PreparedNetwork {preview,document,files} = self.preview_network_candidate(input)?;
+        let PreparedNetwork {preview,document,files,..} = self.preview_network_candidate(input)?;
         if preview["can_apply"] != true
         {
             return Ok((preview,Vec::new()));

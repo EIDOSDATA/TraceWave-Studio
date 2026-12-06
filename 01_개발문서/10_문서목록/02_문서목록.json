@@ -1,6 +1,6 @@
 {
   "schema": "rfad.documentation-inventory/0.1",
-  "date_kst": "2026-12-06",
+  "date_kst": "2026-12-07",
   "scope": "current_development_docs_and_preserved_reference_files",
   "exclusions": [
     "Git/build/venv/.local",
@@ -32749,8 +32749,8 @@
       "path": "01_개발문서/07_검증/433_윈도우_승인_시안_대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 58470,
-      "working_tree_sha256": "643f5ac1bf9564edd31d0d451a08fa112a0771a838332c3923961db4e80826d9",
+      "bytes": 58580,
+      "working_tree_sha256": "2861eb96e74255f32a7a7b924f17ed29b7ab79d6e2796186d094e7e6237d1d34",
       "text_lines": 116,
       "text_status": "utf8_read"
     },
@@ -32776,9 +32776,9 @@
       "path": "01_개발문서/07_검증/436_GPUI_저장개정_기판과_S11.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 296801,
-      "working_tree_sha256": "553e70bbfcb3d5ce6535663604919ff028ec25ab7b4c02d906458abb8beebdbd",
-      "text_lines": 1330,
+      "bytes": 299430,
+      "working_tree_sha256": "e204d1a7d136142d0f5a837b57c48c35142e49d50ac1000bbd23b8e03dbc355b",
+      "text_lines": 1339,
       "text_status": "utf8_read"
     },
     {
@@ -33438,8 +33438,8 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 14059,
-      "working_tree_sha256": "5d67313f8caca4738f3c41c52eec4898593d5b96ce519feb88a1e8f692f77e06",
+      "bytes": 14061,
+      "working_tree_sha256": "1df6e4a1c903badfb99f2d67422a24597268ae730e7a9495537c87f70b5f646c",
       "text_lines": 54,
       "text_status": "utf8_read"
     },
@@ -33447,8 +33447,8 @@
       "path": "01_개발문서/09_개발계획/08_새채팅_개발인계.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 4109,
-      "working_tree_sha256": "e39a2aac8c5ea4a7973439d2f70ad25ecf210687c92d9e025ce59e611346f2d6",
+      "bytes": 4103,
+      "working_tree_sha256": "a88e30776a227fbf0baf9bab0e6ef61fdf9b5c6d3fbc960529bc9a6c6ebb248d",
       "text_lines": 48,
       "text_status": "utf8_read"
     },

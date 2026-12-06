@@ -6,9 +6,9 @@ use std::rc::Rc;
 use tracewave_core::{Error, NetworkFileFormat, Project, SelectedCsvColumns, SelectedNetworkFile};
 use uuid::Uuid;
 
-use super::{Scope, Tab, action, array, status, table};
+use super::{Scope, Tab, action, action_with_focus, array, status, table};
 use super::network::{impedance, sample_state, scalar};
-use crate::workspace::{Workspace, control};
+use crate::workspace::{Workspace, control, section_title};
 
 const ROWS_PER_PAGE: usize = 4;
 
@@ -17,6 +17,7 @@ pub(super) struct Draft
     file: Rc<SelectedNetworkFile>,
     format: ImportFormat,
     review: Value,
+    interpretation: Value,
     command: Uuid,
     offset: usize,
     mapping_offset: usize,
@@ -141,10 +142,17 @@ impl ImportView
                         .on_click(cx.listener(|workspace, _, window, cx| super::measurement::editor::begin_import(workspace,window,cx))))
             })
             .when(idle && (preview.is_some() || self.csv_file.is_some()), |row| {
-                row.child(control("touchstone-reset", "검토 취소", 45).on_click(action(cx, |view, _| {
+                row.child(control("touchstone-reset", "검토 취소", 46).on_click(action_with_focus(cx, |view, _| {
+                    let focus = match view.import.draft.as_ref().map(|draft| &draft.format)
+                    {
+                        Some(ImportFormat::Touchstone) => view.import.file_focus.clone(),
+                        Some(ImportFormat::Hdf5) => view.import.hdf5_focus.clone(),
+                        _ => view.import.csv_focus.clone(),
+                    };
                     view.import.draft = None;
                     view.import.csv_file = None;
                     view.import.notice = None;
+                    Some(focus)
                 })))
             })
             .when(idle && self.registered.is_some(), |row| {
@@ -157,7 +165,11 @@ impl ImportView
                     }
                 })))
             });
-        let mut panel = div().flex().flex_col().gap_2().child(buttons)
+        let mut panel = div().flex().flex_col().gap_2()
+            .child(status("import-source-preservation", "등록할 때 원문과 변환 조건을 함께 보존합니다.".to_owned()))
+            .child(div().id("import-file-choices").accessibility_id("import-file-choices")
+                .role(Role::Group).aria_label("파일과 형식").flex().flex_col().gap_2()
+                .child(section_title("파일과 형식")).child(buttons))
             .when_some(self.notice.as_ref(), |panel,(message, failed)| {
                 panel.child(div().id("touchstone-notice").accessibility_id("touchstone-notice")
                     .role(if *failed {Role::Alert} else {Role::Status}).aria_label(message.clone()).child(message.clone()))
@@ -172,12 +184,16 @@ impl ImportView
             {
                 let revision = draft.review["revision_id"].as_str().unwrap_or_default();
                 let reviewed = if draft.invalidated {"이전 검토 · 다시 선택 필요"} else {"검토 완료"};
-                panel = panel.child(status("touchstone-review", format!("{reviewed} · 입력 개정 {revision}")));
+                panel = panel.child(status("touchstone-review", format!("{reviewed} · 입력 개정 {revision}")))
+                    .when(matches!(draft.format, ImportFormat::Touchstone), |panel| {
+                        panel.child(draft.touchstone_format())
+                    });
                 if let ImportFormat::Csv(columns) = &draft.format
                 {
                     panel = panel.child(draft.mapping(columns,cx));
                 }
-                panel = panel.child(draft.samples(cx)).child(draft.conditions());
+                panel = panel.child(section_title("가져오기 검토"))
+                    .child(draft.conditions()).child(draft.samples(cx));
             }
             else
             {
@@ -291,6 +307,42 @@ impl Draft
                             draft.offset = end;
                         }
                     })))))
+    }
+
+    /// @brief 원문 옵션과 파서가 적용한 기본값을 사용자가 검토한다.
+    fn touchstone_format(&self) -> Div
+    {
+        let options = &self.interpretation["options"];
+        let fields = [
+            ("frequency_unit", "주파수 단위"),
+            ("complex_format", "복소수 표현"),
+            ("reference_ohm", "옵션 행의 참조 임피던스"),
+        ];
+        let defaults = array(&options["defaulted_options"]);
+        let rows = fields.into_iter().map(|(key, label)| {
+            let value = &options[key];
+            let text = value.as_str().map_or_else(|| {
+                value.as_f64().map_or("미정".to_owned(), |ohm| format!("{ohm} Ω"))
+            }, str::to_owned);
+            let origin = if value.is_null()
+            {
+                "미정"
+            }
+            else if defaults.iter().any(|value| value == key)
+            {
+                "기본값 적용"
+            }
+            else
+            {
+                "파일에서 읽음"
+            };
+            (format!("import-format-{key}"), vec![label.to_owned(), text, origin.to_owned()])
+        }).collect();
+        let version = self.interpretation["format_version"].as_str().unwrap_or("미정");
+        div().flex().flex_col().gap_1()
+            .child(status("import-format-version", format!("Touchstone {version} · {}포트",
+                array(&self.review["descriptor"]["port_ids"]).len())))
+            .child(table("import-format-options", "Touchstone 원문 옵션", &["파일 항목", "읽은 값", "값의 출처"], rows))
     }
 
     fn conditions(&self) -> Div
@@ -486,9 +538,12 @@ impl ImportView
     fn inspect(&mut self, project: &Project, file: Rc<SelectedNetworkFile>, format: ImportFormat)
     {
         self.draft = None;
-        match project.preview_selected_network_file(&file, format.core())
+        match project.preview_selected_network_file_with_interpretation(&file, format.core())
         {
-            Ok(review) => self.draft = Some(Draft {file,format,review,command:Uuid::new_v4(),offset:0,mapping_offset:0,invalidated:false}),
+            Ok((review, interpretation)) =>
+            {
+                self.draft = Some(Draft {file,format,review,interpretation,command:Uuid::new_v4(),offset:0,mapping_offset:0,invalidated:false});
+            }
             Err(error) => self.notice = Some((error.to_string(), true)),
         }
     }

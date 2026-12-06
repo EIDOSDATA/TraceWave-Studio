@@ -311,6 +311,21 @@ impl Workspace
         self.sync_design(true)
     }
 
+    /// @brief 결과 영역의 단축키와 저장 단추에서 같은 편집 개정을 저장한다.
+    fn save_pending_revision(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let focus = self.target_constraints_save_focus();
+        self.error = self.finish_edit().err().map(|error| error.to_string());
+        if self.error.is_none()
+        {
+            if let Some(focus) = focus
+            {
+                focus.focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// @brief 적용한 이름을 먼저 표시하고 저장 명령은 기존 개정 경계에서 처리한다.
     fn sync_design(&mut self, save: bool) -> Result<()>
     {
@@ -769,16 +784,7 @@ impl Render for Workspace
                             this.save_solver_conditions(window, cx);
                             return;
                         }
-                        let focus = this.target_constraints_save_focus();
-                        this.error = this.finish_edit().err().map(|error| error.to_string());
-                        if this.error.is_none()
-                        {
-                            if let Some(focus) = focus
-                            {
-                                focus.focus(window, cx);
-                            }
-                        }
-                        cx.notify();
+                        this.save_pending_revision(window, cx);
                     })))
                 }));
         if self.pane == Pane::TargetBand
@@ -874,7 +880,14 @@ impl Render for Workspace
         }
         if let Some(results) = self.results.as_ref().filter(|_| self.pane == Pane::Results)
         {
-            let contents = view.child(results.render(cx)).when_some(self.error.clone(), |panel, error| {
+            let contents = view.on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.modifiers.control && event.keystroke.key == "s"
+                    && workspace.project.head() != workspace.project.saved_revision()
+                {
+                    cx.stop_propagation();
+                    workspace.save_pending_revision(window, cx);
+                }
+            })).child(results.render(cx)).when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });
             return self.with_job_dock(contents, cx);

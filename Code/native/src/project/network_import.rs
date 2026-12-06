@@ -113,6 +113,7 @@ impl Problem
 struct PreparedNetwork
 {
     preview: Value,
+    file_interpretation: Value,
     document: Value,
     files: BTreeMap<String, Vec<u8>>,
 }
@@ -321,6 +322,14 @@ impl Project
         self.preview_network_import(&file.input(self.head(), format))
     }
 
+    /// @brief 가져오기 화면에서 파서가 읽은 원문 형식과 검토 결과를 함께 표시한다.
+    pub fn preview_selected_network_file_with_interpretation(&self, file: &SelectedNetworkFile,
+        format: NetworkFileFormat<'_>) -> Result<(Value, Value)>
+    {
+        let prepared = self.preview_network_candidate(&file.input(self.head(), format))?;
+        Ok((prepared.preview, prepared.file_interpretation))
+    }
+
     /// @brief 선택한 원문과 측정 초안을 한 개정의 원자 후보로 검토한다.
     pub fn preview_selected_measurement_import(&self, file: &SelectedNetworkFile, format: NetworkFileFormat<'_>,
         record: &Value) -> Result<Value>
@@ -396,7 +405,7 @@ impl Project
                 }
                 let field_key = if input["operation"] == "remove" { "field" } else { "field_path" };
                 rejected["issues"] = json!([error.issue(field_key)]);
-                Ok(PreparedNetwork {preview:rejected,document:Value::Null,files:BTreeMap::new()})
+                Ok(PreparedNetwork {preview:rejected,file_interpretation:Value::Null,document:Value::Null,files:BTreeMap::new()})
             }
         }
     }
@@ -604,7 +613,7 @@ impl Project
             Some("remove") => self.prepare_network_removal(&document,parameters)?,
             _ => self.network_import_candidate(&document,parameters,&input_hash)?,
         };
-        let NetworkCandidate {library,output,files} = match candidate
+        let NetworkCandidate {library,mut output,files} = match candidate
         {
             Ok(prepared) => prepared,
             Err(problem) => return Ok(Err(problem)),
@@ -616,8 +625,10 @@ impl Project
         }
         let review_hash = canonical_hash(&json!({"profile":IMPORT_PROFILE,"base":input_hash,"operation":operation,
             "parameters":parameters,"replacement":document["extensions"][NETWORK_LIBRARY],"engine":output["engine"]}))?;
+        let output = output.as_object_mut().expect("검토 결과는 객체여야 합니다.");
+        let file_interpretation = output.remove("file_interpretation").unwrap_or(Value::Null);
         let mut preview = base.clone();
-        preview.as_object_mut().expect("검토 응답은 객체여야 합니다.").extend(output.as_object().expect("검토 결과는 객체여야 합니다.").clone());
+        preview.as_object_mut().expect("검토 응답은 객체여야 합니다.").append(output);
         preview["operation"] = operation.clone();
         preview["review_hash"] = json!(review_hash);
         preview["can_apply"] = json!(true);
@@ -628,7 +639,7 @@ impl Project
         {
             return Ok(Err(Problem::new("E_RESOURCE", "네트워크 결과의 응답 상한을 초과했습니다.", "network")));
         }
-        Ok(Ok(PreparedNetwork {preview, document, files}))
+        Ok(Ok(PreparedNetwork {preview, file_interpretation, document, files}))
     }
 
     fn network_import_candidate(&self, document: &Value, parameters: &Value, base_hash: &str) -> Result<Candidate<NetworkCandidate>>
@@ -639,7 +650,7 @@ impl Project
             Err(problem) => return Ok(Err(problem)),
         };
         let output = json!({"record_id":entry["id"],"descriptor":table.descriptor(&dataset),"page":table.page([0,0],0,201)?,
-            "assessment":null,"diagnostics":[],"engine":engine});
+            "assessment":null,"diagnostics":[],"engine":engine,"file_interpretation":dataset["provenance"]["parser"]});
         Ok(Ok(NetworkCandidate {library,output,files}))
     }
 

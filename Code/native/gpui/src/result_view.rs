@@ -566,7 +566,7 @@ impl ResultView
             Tab::Compare => "결과와 후보 비교",
             Tab::Studies => "수렴 연구 보고서",
             Tab::Sweep => "설계 스윕 후보",
-            Tab::Import => "복소 자료 가져오기",
+            Tab::Import => "측정 자료 가져오기",
             Tab::Measurement => "시료와 교정 기록",
             Tab::Targets => "목표 평가",
             Tab::Advanced => "고급 분석 지원 범위",
