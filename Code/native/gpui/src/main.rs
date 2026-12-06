@@ -8,6 +8,7 @@ mod output_view;
 mod catalog_view;
 mod result_view;
 mod new_project;
+mod recent_projects;
 
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, TitlebarOptions, Window,
@@ -15,6 +16,7 @@ use gpui::{
 };
 use note::Note;
 use new_project::NewProject;
+use recent_projects::RecentProjects;
 use std::path::{Path, PathBuf};
 use workspace::Workspace;
 use catalog_view::CatalogView;
@@ -33,6 +35,7 @@ struct Studio
     project_button: FocusHandle,
     new_project_button: FocusHandle,
     new_project: Option<NewProject>,
+    recent: RecentProjects,
     choosing_project: bool,
     catalog_path: Option<PathBuf>,
     catalog_window: Option<WindowHandle<CatalogView>>,
@@ -63,6 +66,7 @@ impl Studio
         self.choosing_project = true;
         self.error = None;
         let prompt = if self.new_project.is_some() { "새 프로젝트를 만들 상위 폴더 선택" } else { "저장 프로젝트 폴더 선택" };
+        let focus = window.focused(cx).unwrap_or_else(|| self.project_button.clone());
         let chooser = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -77,15 +81,15 @@ impl Studio
                 Err(_) => Ok(None),
             };
             let _ = cx.update(|window, cx| {
-                let _ = entity.update(cx, |studio, cx| studio.finish_project_selection(chosen, window, cx));
+                let _ = entity.update(cx, |studio, cx| studio.finish_project_selection(chosen, &focus, window, cx));
             });
         }).detach();
         cx.notify();
     }
 
     /// @brief 실패와 취소는 시작 화면으로 돌아오고 열기에 성공한 경우에만 설계 화면으로 진입한다.
-    fn finish_project_selection(&mut self, chosen: Result<Option<PathBuf>, String>, window: &mut Window,
-        cx: &mut Context<Self>)
+    fn finish_project_selection(&mut self, chosen: Result<Option<PathBuf>, String>, focus: &FocusHandle,
+        window: &mut Window, cx: &mut Context<Self>)
     {
         self.choosing_project = false;
         if let Some(draft) = &mut self.new_project
@@ -101,14 +105,14 @@ impl Studio
                 if let Err(error) = self.open_selected_project(&path, window, cx)
                 {
                     self.error = Some(error);
-                    self.project_button.focus(window, cx);
+                    focus.focus(window, cx);
                 }
             }
-            Ok(None) => self.project_button.focus(window, cx),
+            Ok(None) => focus.focus(window, cx),
             Err(error) =>
             {
                 self.error = Some(error);
-                self.project_button.focus(window, cx);
+                focus.focus(window, cx);
             }
         }
         cx.notify();
@@ -119,6 +123,7 @@ impl Studio
     {
         let workspace = Workspace::open(path, None).map_err(|error| project_open_error(path, error))?;
         self.attach_workspace(workspace, cx).update(cx, |workspace, cx| workspace.focus_opened(window, cx));
+        self.remember_recent_project(path, cx);
         self.error = None;
         Ok(())
     }
@@ -189,9 +194,10 @@ impl Studio
 
 impl Render for Studio
 {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         let modal = self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).pcb_import_is_open());
+        let compact = window.viewport_size().width < px(780.);
         panel()
             .when(!modal, |view| view.child(self.note.clone())
                 .child(button("open-note", "분리 메모 열기", &self.open_button).on_click(cx.listener(Self::open_note))))
@@ -201,13 +207,16 @@ impl Render for Studio
             })
             .when(self.workspace.is_none(), |view| view
                 .when_some(self.new_project.as_ref(), |view, draft| view.child(draft.render(cx)))
-                .when(self.new_project.is_none(), |view| view.child(div().w_full().flex().flex_col().items_start().gap_2()
-                    .child(heading("startup-projects", "프로젝트".into()))
-                    .child(div().flex().flex_wrap().gap_2()
+                .when(self.new_project.is_none(), |view| view.child(div().w_full().flex_1().min_h_0().flex().gap_4()
+                    .when(compact, |panel| panel.flex_col())
+                    .child(div().flex().gap_2()
+                        .when(compact, |actions| actions.flex_wrap())
+                        .when(!compact, |actions| actions.flex_col().flex_none().w(px(160.)))
                         .child(workspace::control("open-saved-project", "프로젝트 열기", 3).track_focus(&self.project_button)
                             .on_click(cx.listener(Self::choose_project)))
                         .child(workspace::control("start-new-project", "새 프로젝트", 4).track_focus(&self.new_project_button)
-                            .on_click(cx.listener(Self::begin_new_project))))))
+                            .on_click(cx.listener(Self::begin_new_project))))
+                    .child(self.recent.render(cx))))
                 .when(self.choosing_project, |view| view.child(div().id("project-picker-status")
                     .role(gpui::Role::Status).aria_label("폴더 선택 중").child("폴더 선택 중"))))
             .when_some(self.error.clone(), |view, error| {
@@ -308,11 +317,12 @@ fn window_options(title: &str, bounds: Bounds<gpui::Pixels>) -> WindowOptions
 /// @brief 폴더에 저장본이 없을 때 경로를 안내하고 코어 검증 오류를 보존한다.
 fn project_open_error(path: &Path, error: tracewave_core::Error) -> String
 {
+    let path = recent_projects::display_path(path);
     if matches!(&error, tracewave_core::Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound)
     {
-        return format!("{}에서 저장 프로젝트의 파일을 찾을 수 없습니다.", path.display());
+        return format!("{path}에서 저장 프로젝트의 파일을 찾을 수 없습니다.");
     }
-    format!("{} 열기 실패. {error}", path.display())
+    format!("{path} 열기 실패. {error}")
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>>
@@ -341,6 +351,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                     project_button: cx.focus_handle().tab_index(3).tab_stop(true),
                     new_project_button: cx.focus_handle().tab_index(4).tab_stop(true),
                     new_project: None,
+                    recent: RecentProjects::new(cx),
                     choosing_project: false,
                     catalog_path,
                     catalog_window: None,
@@ -349,6 +360,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                 if let Some(workspace) = workspace
                 {
                     studio.attach_workspace(workspace, cx);
+                    if let Some(path) = path.as_deref()
+                    {
+                        studio.remember_recent_project(Path::new(path), cx);
+                    }
+                }
+                else
+                {
+                    studio.load_recent_projects(cx);
                 }
                 studio
             })

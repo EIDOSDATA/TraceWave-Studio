@@ -39,6 +39,8 @@ pub(crate) use editor_read::PROFILE as EDITOR_PROFILE;
 pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BYTES, EDIT_VIEW_TRANSPORT, PAGE_ROWS};
 mod design_validation;
 mod design_rule_view;
+mod desktop_recent;
+pub use desktop_recent::{DesktopRecentProject, DesktopRecentStatus};
 pub use design_rule_view::DesktopRuleInput;
 pub(crate) use design_rule_view::{APPLY as DESIGN_RULES_APPLY, CHECK as DESIGN_RULES_CHECK, GET as DESIGN_RULES_GET,
     PROFILE as DESIGN_RULES_PROFILE};
@@ -632,18 +634,7 @@ impl Project
     /// @brief 이전 개정도 파일 해시와 식별자를 검증한 후 읽는다.
     pub fn read_revision(&self, id: Uuid) -> Result<Value>
     {
-        let revision = self.revision(id)?;
-        let raw = read_bounded(&revision_path(&self.root, id))?;
-        if revision.id != id || revision.bytes != raw.len() as u64 || revision.sha256 != sha256(&raw)
-        {
-            return Err(Error::Integrity("개정 파일의 해시나 크기가 다릅니다."));
-        }
-        let document = serde_json::from_slice(&raw)?;
-        if document_ids(&document)? != (self.id(), id) || canonical_bytes(&document)? != raw
-        {
-            return Err(Error::Integrity("개정 식별자나 정규 바이트가 다릅니다."));
-        }
-        Ok(document)
+        read_verified_revision(&self.root, self.id(), id, self.revision(id)?)
     }
 
     /// @brief 평행 이동을 적용하고 적용 결과와 영수증을 함께 게시한다.
@@ -1828,6 +1819,22 @@ fn encode_revision(id: Uuid, document: &Value) -> Result<(Revision, Vec<u8>)>
         bytes: raw.len() as u64,
     };
     Ok((revision, raw))
+}
+
+/// @brief 열린 기록자와 읽기 전용 조회가 동일한 개정 해시와 정규 원본을 검증한다.
+fn read_verified_revision(root: &Path, project: Uuid, id: Uuid, revision: &Revision) -> Result<Value>
+{
+    let raw = read_bounded(&revision_path(root, id))?;
+    if revision.id != id || revision.bytes != raw.len() as u64 || revision.sha256 != sha256(&raw)
+    {
+        return Err(Error::Integrity("개정 파일의 해시나 크기가 다릅니다."));
+    }
+    let document = serde_json::from_slice(&raw)?;
+    if document_ids(&document)? != (project, id) || canonical_bytes(&document)? != raw
+    {
+        return Err(Error::Integrity("개정 식별자나 정규 바이트가 다릅니다."));
+    }
+    Ok(document)
 }
 
 fn revision_path(root: &Path, id: Uuid) -> PathBuf

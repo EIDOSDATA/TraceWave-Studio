@@ -811,7 +811,7 @@ pub(crate) fn named_control(
 }
 
 /// @brief 사용자 지정 내용에도 공통 버튼의 접근성 이름과 키보드 동작을 적용한다.
-fn named_control_frame(
+pub(crate) fn named_control_frame(
     id: impl Into<gpui::SharedString>, title: impl Into<gpui::SharedString>, tab_index: isize,
 ) -> gpui::Stateful<gpui::Div>
 {
