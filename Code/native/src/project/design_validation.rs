@@ -9,6 +9,7 @@ use super::Project;
 
 mod declared;
 pub(super) use declared::{layout_clearance,route};
+pub(in crate::project) use declared::check_connections;
 pub(crate) use declared::native_segment_gap;
 
 impl Project

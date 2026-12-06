@@ -7,9 +7,11 @@ use serde_json::Value;
 use tracewave_core::HistoryStatus;
 use uuid::Uuid;
 
+mod check;
 mod draft;
 mod edit;
 mod remove;
+use check::Verification;
 use draft::Draft;
 use remove::Removal;
 
@@ -38,6 +40,7 @@ pub(super) struct Connections
     draft: Option<Draft>,
     removal: Option<Removal>,
     pending: Option<Applied>,
+    verification: Verification,
     error: Option<String>,
 }
 
@@ -47,11 +50,11 @@ impl Connections
     {
         let selected = rows(&report["records"]).first().and_then(|row| uuid(&row["id"]));
         Self { report, selected, offset: 0, back: cx.focus_handle().tab_index(65).tab_stop(true),
-            previous: cx.focus_handle().tab_index(66).tab_stop(true), next: cx.focus_handle().tab_index(67).tab_stop(true),
+            previous: cx.focus_handle().tab_index(78).tab_stop(true), next: cx.focus_handle().tab_index(79).tab_stop(true),
             new_focus: cx.focus_handle().tab_index(68).tab_stop(true), edit_focus: cx.focus_handle().tab_index(69).tab_stop(true),
             remove_focus: cx.focus_handle().tab_index(70).tab_stop(true),
-            undo_focus: cx.focus_handle().tab_index(83).tab_stop(true), redo_focus: cx.focus_handle().tab_index(84).tab_stop(true),
-            draft: None, removal: None, pending: None, error: None }
+            undo_focus: cx.focus_handle().tab_index(71).tab_stop(true), redo_focus: cx.focus_handle().tab_index(72).tab_stop(true),
+            draft: None, removal: None, pending: None, verification: Verification::new(cx), error: None }
     }
 
     pub(super) fn render(&self, from_constraints: bool, history: Option<&HistoryStatus>, cx: &mut Context<Workspace>) -> Div
@@ -78,10 +81,10 @@ impl Connections
                         .on_click(cx.listener(|view, _, window, cx| view.begin_connection_draft(false, window, cx))))
                         .child(control("connection-rules-remove", "선택한 연결 삭제", 70).track_focus(&self.remove_focus)
                             .on_click(cx.listener(|view, _, window, cx| view.begin_connection_removal(window, cx)))))
-                    .when(history.can_undo, |row| row.child(control("connection-rules-undo", "프로젝트 실행 취소", 83)
+                    .when(history.can_undo, |row| row.child(control("connection-rules-undo", "프로젝트 실행 취소", 71)
                         .track_focus(&self.undo_focus)
                         .on_click(cx.listener(|view, _, window, cx| view.run_connection_history(true, window, cx)))))
-                    .when(history.can_redo, |row| row.child(control("connection-rules-redo", "프로젝트 다시 실행", 84)
+                    .when(history.can_redo, |row| row.child(control("connection-rules-redo", "프로젝트 다시 실행", 72)
                         .track_focus(&self.redo_focus)
                         .on_click(cx.listener(|view, _, window, cx| view.run_connection_history(false, window, cx)))))))
             .child(label("connection-rules-revision", format!("저장 개정 {}", text(&self.report["revision_id"]))))
@@ -95,14 +98,16 @@ impl Connections
             return panel.child(label("connection-rules-empty", "저장 개정에 기대 연결 규칙이 없습니다.".to_owned()));
         }
 
-        let status = if self.report["evaluation_status"] == "not_evaluated" { "미평가" } else { "미정" };
+        let saved = &self.report["revision_id"];
+        let ready = history.is_some() && self.pending.is_none();
+        let panel = panel.child(self.verification.render(saved, ready, cx));
         let header = columns(&["연결 이름", "대상 A", "기대 관계", "대상 B", "전기 연결 검사"]).px_2().bg(rgb(0xe3ebf4));
         let panel = panel.child(label("connection-rules-count", format!("기대 연결 {}~{end} / {}개", self.offset + 1, records.len())))
             .child(div().flex().flex_wrap().gap_2()
-                .when(self.offset > 0, |panel| panel.child(control("connection-rules-previous", "이전 연결 규칙", 66)
+                .when(self.offset > 0, |panel| panel.child(control("connection-rules-previous", "이전 연결 규칙", 78)
                     .track_focus(&self.previous)
                     .on_click(cx.listener(|view, _, window, cx| view.page_connections(true, window, cx)))))
-                .when(end < records.len(), |panel| panel.child(control("connection-rules-next", "다음 연결 규칙", 67)
+                .when(end < records.len(), |panel| panel.child(control("connection-rules-next", "다음 연결 규칙", 79)
                     .track_focus(&self.next)
                     .on_click(cx.listener(|view, _, window, cx| view.page_connections(false, window, cx))))));
         let table = div().id("connection-rules-list").accessibility_id("connection-rules-list")
@@ -114,16 +119,17 @@ impl Connections
                     let relation = text(&record["relation"]);
                     let from = endpoint_label(&record["endpoints"][0]);
                     let to = endpoint_label(&record["endpoints"][1]);
+                    let status = check::status(self.verification.row_for(record, saved, ready));
                     let caption = format!("{name} · 대상 A {from} · {relation} · 대상 B {to} · {status}");
                     let active = self.selected == Some(id);
-                    Some(named_control_frame(format!("connection-rule-{id}"), caption, 72 + index as isize)
+                    Some(named_control_frame(format!("connection-rule-{id}"), caption, 80 + index as isize)
                         .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
                         .child(columns(&[name, from, relation, to, status]))
                         .on_click(cx.listener(move |view, _, _, cx| view.select_connection(id, cx))))
                 }));
         let record = records.iter().find(|row| uuid(&row["id"]) == self.selected);
         panel.child(div().flex().flex_wrap().gap_3().items_start().child(table)
-            .when_some(record, |panel, record| panel.child(details(record))))
+            .when_some(record, |panel, record| panel.child(details(record, self.verification.row_for(record, saved, ready)))))
     }
 
     fn page(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Workspace>)
@@ -160,7 +166,7 @@ fn endpoint_label(value: &Value) -> &str
     value["label"].as_str().or_else(|| value["id"].as_str()).unwrap_or("미정")
 }
 
-fn details(record: &Value) -> gpui::Stateful<Div>
+fn details(record: &Value, result: Option<&Value>) -> gpui::Stateful<Div>
 {
     let sources = rows(&record["source_refs"]);
     div().id("connection-rule-detail").accessibility_id("connection-rule-detail").role(Role::Group)
@@ -176,6 +182,7 @@ fn details(record: &Value) -> gpui::Stateful<Div>
                 .map_or_else(|| format!("{title} · {name}"), |id| format!("{title} · {name} · {id}"));
             label(format!("connection-rule-endpoint-{index}"), caption)
         }))
+        .when_some(result, |panel, result| panel.child(check::detail(record, result)))
         .when(!sources.is_empty(), |panel| panel.child(section_title("기대 관계 출처"))
             .children(sources.iter().enumerate().filter_map(|(index, source)| {
                 Some(label(format!("connection-rule-source-{index}"), source.as_str()?.to_owned()))

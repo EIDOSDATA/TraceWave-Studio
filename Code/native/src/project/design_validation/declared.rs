@@ -34,6 +34,14 @@ enum Status
     NotApplicable,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReportMode
+{
+    Full,
+    Blocking,
+    Connections,
+}
+
 impl Status
 {
     fn name(self) -> &'static str
@@ -59,7 +67,7 @@ pub(super) fn violations(document: &Value, purpose: DesignPurpose, geometries: &
     }
     let targets = target_ids(document);
     let scope = Scope {purpose, targets, manufacturing_profile: None};
-    let (report, _, _) = evaluate(document, scope, geometries, false)?;
+    let (report, _, _) = evaluate(document, scope, geometries, ReportMode::Blocking)?;
     Ok(report.issues.into_iter().flatten().filter(|check| check["status"] == "failed" && (declared || check["rule"] == "pcb_keepout")).map(|check| {
         json!({"code":"E_DESIGN_CONSTRAINT","severity":"blocking","message_ko":check["message"],
             "entity_ids":check["object_ids"],"field_paths":check["field_paths"],"details":check,
@@ -94,6 +102,16 @@ struct Scope<'a>
 /// @brief 선택한 현재 개정의 규칙 판정과 검사 범위를 계산한다.
 pub(super) fn check(document: &Value, data: &Value) -> Result<Value>
 {
+    check_with(document, data, ReportMode::Full)
+}
+
+pub(in crate::project) fn check_connections(document: &Value, inclusion: &str) -> Result<Value>
+{
+    check_with(document, &json!({"inclusion":inclusion,"target_ids":[],"manufacturing_profile_id":null}), ReportMode::Connections)
+}
+
+fn check_with(document: &Value, data: &Value, mode: ReportMode) -> Result<Value>
+{
     let purpose = match data["inclusion"].as_str()
     {
         Some("all") => DesignPurpose::Geometry,
@@ -124,14 +142,14 @@ pub(super) fn check(document: &Value, data: &Value) -> Result<Value>
     let geometries: Vec<_> = rows(&document["geometry"]).iter().filter(|row| {
         purpose.inclusions().1.is_none_or(|flag| row[flag] == true)
     }).collect();
-    let (report, connectivity, statistics) = evaluate(document, Scope {purpose, targets, manufacturing_profile}, &geometries, true)?;
+    let (report, connectivity, statistics) = evaluate(document, Scope {purpose, targets, manufacturing_profile}, &geometries, mode)?;
     report.result(connectivity, statistics)
 }
 
-fn evaluate<'a>(document: &'a Value, scope: Scope<'_>, geometries: &[&'a Value], full: bool) -> Result<(Report<'a>, Value, Value)>
+fn evaluate<'a>(document: &'a Value, scope: Scope<'_>, geometries: &[&'a Value], mode: ReportMode) -> Result<(Report<'a>, Value, Value)>
 {
     let mut report = Report::new(document, json!({"inclusion":scope.purpose.inclusions().0,
-        "target_ids":scope.targets,"manufacturing_profile_id":scope.manufacturing_profile}), full);
+        "target_ids":scope.targets,"manufacturing_profile_id":scope.manufacturing_profile}), mode);
     let profiles = constraints(document, &scope, &mut report)?;
     let board = Board::read(document);
     let cutting = !rows(&document["board"]["cutouts"]).is_empty() || !rows(&document["pcb"]["holes"]).is_empty();
@@ -176,7 +194,7 @@ fn evaluate<'a>(document: &'a Value, scope: Scope<'_>, geometries: &[&'a Value],
     contacts.expected(document,&mut report)?;
     manufacturing::evaluate(&profiles,board.as_ref(),&shapes,&contacts,&vias,&unknown,&mut report)?;
     manufacturing::keepouts(document,&shapes,&mut report)?;
-    if full
+    if mode != ReportMode::Blocking
     {
         let stats = contacts.statistics(shapes.len(), unknown.len(), rows(&document["geometry"]).len()-geometries.len());
         let connectivity = contacts.graph(&unknown);
@@ -332,7 +350,7 @@ struct Report<'a>
 {
     document: &'a Value,
     scope: Value,
-    full: bool,
+    mode: ReportMode,
     counts: [usize; 4],
     checks: Vec<Value>,
     issues: Vec<Option<Value>>,
@@ -340,9 +358,9 @@ struct Report<'a>
 
 impl<'a> Report<'a>
 {
-    fn new(document: &'a Value, scope: Value, full: bool) -> Self
+    fn new(document: &'a Value, scope: Value, mode: ReportMode) -> Self
     {
-        Self { document, scope, full, counts: [0; 4], checks: Vec::new(), issues: Vec::new() }
+        Self { document, scope, mode, counts: [0; 4], checks: Vec::new(), issues: Vec::new() }
     }
 
     fn failed(&mut self, check: Check<'_>) -> Result<()>
@@ -352,8 +370,12 @@ impl<'a> Report<'a>
 
     fn add(&mut self, status: Status, check: Check<'_>) -> Result<()>
     {
+        if self.mode == ReportMode::Connections && check.details["connection_id"].is_null()
+        {
+            return Ok(());
+        }
         self.counts[status as usize] += 1;
-        let retain_check = self.full && self.checks.len() < MAX_CHECKS;
+        let retain_check = self.mode != ReportMode::Blocking && self.checks.len() < MAX_CHECKS;
         let issue_index = match status
         {
             Status::Failed if self.issues.len() == MAX_ISSUES =>
@@ -365,7 +387,7 @@ impl<'a> Report<'a>
         {
             return Ok(());
         }
-        if !self.full && status == Status::NotEvaluated
+        if self.mode == ReportMode::Blocking && status == Status::NotEvaluated
         {
             self.store_issue(issue_index, None);
             return Ok(());
@@ -447,6 +469,10 @@ impl<'a> Report<'a>
             "checks":self.checks,"issues":self.issues,"connectivity":connectivity,"statistics":statistics,
             "geometry_method":"analytic_segments_circular_arcs_float64","numeric_guard_is_metrology_uncertainty":false,
             "automatic_repair":false,"solver_ready":false,"physics_verified":false,"manufacturing_verified":false});
+        if self.mode == ReportMode::Connections
+        {
+            return Ok(result);
+        }
         while canonical_bytes(&result)?.len() > MAX_DTO_BYTES
         {
             let key = if rows(&result["checks"]).is_empty() { "issues" } else { "checks" };
@@ -468,10 +494,29 @@ mod tests
     use super::*;
 
     #[test]
+    fn desktop_connection_results_keep_expected_status_after_many_geometry_checks() -> Result<()>
+    {
+        let document = json!({"project_id":"project","revision_id":"revision"});
+        let mut report = Report::new(&document, json!({"inclusion":"all"}), ReportMode::Connections);
+        for _ in 0..MAX_CHECKS + 1
+        {
+            report.add(Status::Passed, Check::new("board_containment", "", Vec::new(), Vec::new()))?;
+        }
+
+        report.add(Status::Passed, Check::new("expected_isolated", "", Vec::new(), vec!["connections.rule".to_owned()])
+            .details(json!({"connection_id":"rule"})))?;
+        let result = report.result(Value::Null, Value::Null)?;
+        assert_eq!(result["counts"]["passed"], 1);
+        assert_eq!(result["checks"][0]["details"]["connection_id"], "rule");
+        assert_eq!(result["checks_truncated"], false);
+        Ok(())
+    }
+
+    #[test]
     fn report_counts_preserve_failures_when_rows_are_truncated() -> Result<()>
     {
         let document = json!({"project_id":"project","revision_id":"revision"});
-        let mut report = Report::new(&document, json!({"inclusion":"all"}), true);
+        let mut report = Report::new(&document, json!({"inclusion":"all"}), ReportMode::Full);
         for _ in 0..MAX_CHECKS
         {
             report.add(Status::NotEvaluated, Check::new("unknown","치수가 미정입니다.",vec![],vec![]))?;

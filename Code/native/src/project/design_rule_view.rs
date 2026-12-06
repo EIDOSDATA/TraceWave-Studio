@@ -229,6 +229,16 @@ impl Project
         self.submit_desktop_rule_edit(expected, command, b"desktop.design.rules.connection", &edit)
     }
 
+    /// @brief 저장 개정의 지정 범위에서 기대 관계만 모아 실제 도체의 접촉과 비교한다.
+    pub fn desktop_check_saved_connections(&self, expected: Uuid, inclusion: &str) -> Result<Value>
+    {
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("기대 연결을 검사할 저장 개정이 바뀌었습니다."));
+        }
+        super::design_validation::check_connections(&self.read_revision(expected)?, inclusion)
+    }
+
     /// @brief 선택한 저장 목표와 그 연결 제조 규칙을 같은 저장 개정에서 검사한다.
     pub fn desktop_check_saved_target_constraints(&self, expected: Uuid, target: Uuid) -> Result<Value>
     {
