@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 mod check;
 mod draft;
+mod parameter_draft;
 mod parameters;
 use draft::{ConstraintDraft, LimitMode};
 use parameters::ParameterConstraints;
@@ -46,7 +47,7 @@ impl TargetConstraints
         }
         if let Some(parameters) = &self.parameters
         {
-            return parameters.render(&self.return_focus, self.error.as_deref(), cx);
+            return parameters.render(&self.return_focus, self.error.as_deref(), pending, cx);
         }
         let fields = &self.report["fields"];
         let name = text(&self.report["target_name"]);
@@ -273,7 +274,10 @@ impl Workspace
         let band = self.target_band.as_ref()?;
         if self.pane == Pane::TargetBand && band.pending_constraints
         {
-            return Some(band.constraints.as_ref().map_or(&band.constraints_focus, |rules| &rules.edit_focus).clone());
+            let focus = band.constraints.as_ref().map_or(&band.constraints_focus, |rules| {
+                rules.parameters.as_ref().map_or(&rules.edit_focus, |parameters| &parameters.edit_focus)
+            });
+            return Some(focus.clone());
         }
         None
     }
@@ -295,6 +299,10 @@ impl Workspace
                 {
                     let selected = uuid(&rules.report["target_id"]).ok_or(Error::Integrity("열린 목표 제약의 대상이 없습니다."))?;
                     rules.report = self.project.desktop_saved_target_constraints(saved, selected)?;
+                    if let Some(parameters) = &mut rules.parameters
+                    {
+                        parameters.refresh_saved(&self.project, saved, selected)?;
+                    }
                 }
                 band.report = self.project.desktop_saved_target(band.selected().or(Some(target)));
                 band.revision = saved;

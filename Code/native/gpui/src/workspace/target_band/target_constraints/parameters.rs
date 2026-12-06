@@ -1,9 +1,11 @@
 //! @brief 저장한 매개변수의 수식, 평가값과 선택 목표의 제약을 조회한다.
 
 use super::{Workspace, control, field, label, project_field, rows, section_title, source_status, text, uuid};
+use super::{draft::LimitMode, parameter_draft::ParameterDraft};
 use crate::workspace::named_control;
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
+use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
 const PAGE_SIZE: usize = 12;
@@ -13,6 +15,8 @@ pub(super) struct ParameterConstraints
     report: Value,
     offset: usize,
     board: FocusHandle,
+    pub(super) edit_focus: FocusHandle,
+    draft: Option<ParameterDraft>,
     previous: FocusHandle,
     next: FocusHandle,
 }
@@ -22,11 +26,23 @@ impl ParameterConstraints
     fn new(report: Value, cx: &mut Context<Workspace>) -> Self
     {
         Self { report, offset: 0, board: cx.focus_handle().tab_index(66).tab_stop(true),
+            edit_focus: cx.focus_handle().tab_index(94).tab_stop(true), draft: None,
             previous: cx.focus_handle().tab_index(92).tab_stop(true), next: cx.focus_handle().tab_index(93).tab_stop(true) }
     }
 
-    pub(super) fn render(&self, back: &FocusHandle, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn refresh_saved(&mut self, project: &Project, saved: Uuid, target: Uuid) -> Result<()>
     {
+        let selection = uuid(&self.report["selection"]["id"]);
+        self.report = project.desktop_saved_target_parameter_constraints(saved, target, selection)?;
+        Ok(())
+    }
+
+    pub(super) fn render(&self, back: &FocusHandle, error: Option<&str>, pending: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
+    {
+        if let Some(draft) = &self.draft
+        {
+            return draft.render(error, cx);
+        }
         let revision = text(&self.report["revision_id"]);
         let target = text(&self.report["target_name"]);
         let panel = div().w_full().flex().flex_col().gap_2().child(section_title("설계 규칙 / 매개변수 제약"))
@@ -37,6 +53,7 @@ impl ParameterConstraints
                     .on_click(cx.listener(|view, _, window, cx| view.close_target_parameter_constraints(window, cx)))))
             .child(label("target-parameters-target", format!("목표 · {target} · {}", text(&self.report["target_id"]))))
             .child(label("target-parameters-revision", format!("저장 개정 {revision}")))
+            .when_some(pending, |panel, pending| panel.child(label("target-parameter-rule-pending", format!("적용한 미저장 개정 {pending}"))))
             .when_some(error, |panel, error| panel.child(div().id("target-parameters-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())));
         let items = rows(&self.report["items"]);
@@ -61,6 +78,9 @@ impl ParameterConstraints
                     .on_click(cx.listener(|view, _, window, cx| view.page_target_parameters(true, window, cx)))))
                 .when(end < items.len(), |panel| panel.child(control("target-parameters-next", "다음 매개변수", 93).track_focus(&self.next)
                     .on_click(cx.listener(|view, _, window, cx| view.page_target_parameters(false, window, cx))))))
+            .when(pending.is_none() && selected.is_some(), |panel| panel.child(div().flex().child(
+                control("target-parameter-edit", "매개변수 한계 편집", 94).track_focus(&self.edit_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_parameter_constraint(window, cx))))))
             .child(self.render_selected())
     }
 
@@ -207,6 +227,112 @@ impl Workspace
         {
             parameters.page(backwards, window, cx);
             cx.notify();
+        }
+    }
+}
+
+impl Workspace
+{
+    fn begin_target_parameter_constraint(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+        {
+            if let Some(parameters) = &mut rules.parameters
+            {
+                let selection = &parameters.report["selection"];
+                if uuid(&parameters.report["revision_id"]) == Some(self.project.head()) && uuid(&selection["id"]).is_some()
+                {
+                    parameters.draft = Some(ParameterDraft::new(selection, self.scroll.clone(), window, cx));
+                    self.scroll.set_offset(Default::default());
+                    rules.error = None;
+                }
+                else
+                {
+                    rules.error = Some("선택한 매개변수와 현재 저장 개정을 확인하십시오.".to_owned());
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn set_parameter_limit_mode(&mut self, index: usize, mode: LimitMode, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+        {
+            if let Some(draft) = rules.parameters.as_mut().and_then(|parameters| parameters.draft.as_mut())
+            {
+                draft.set_mode(index, mode, window, cx);
+                rules.error = None;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn toggle_parameter_integer_constraint(&mut self, cx: &mut Context<Self>)
+    {
+        if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+        {
+            if let Some(draft) = rules.parameters.as_mut().and_then(|parameters| parameters.draft.as_mut())
+            {
+                draft.toggle_integer();
+                rules.error = None;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn apply_target_parameter_constraint(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(band) = &mut self.target_band
+        {
+            if let Some(rules) = &mut band.constraints
+            {
+                if let Some(parameters) = &mut rules.parameters
+                {
+                    let result = (|| {
+                        let draft = parameters.draft.as_ref().ok_or(Error::Conflict("열린 매개변수 제약 초안이 없습니다."))?;
+                        let expected = uuid(&parameters.report["revision_id"]).ok_or(Error::Integrity("매개변수 제약의 저장 개정이 없습니다."))?;
+                        let target = uuid(&parameters.report["target_id"]).ok_or(Error::Integrity("제약을 작성할 목표가 없습니다."))?;
+                        let parameter = uuid(&parameters.report["selection"]["id"]).ok_or(Error::Integrity("제약을 작성할 매개변수가 없습니다."))?;
+                        let (values, reason) = draft.changes(cx)?;
+                        let receipt = self.project.apply_desktop_parameter_constraint(expected, target, parameter, draft.command, &values, &reason)?;
+                        Ok::<_, Error>((target, receipt.new_revision))
+                    })();
+                    match result
+                    {
+                        Ok((target, revision)) =>
+                        {
+                            parameters.draft = None;
+                            rules.error = None;
+                            band.pending = Some(revision);
+                            band.pending_selection = Some(target);
+                            band.pending_constraints = true;
+                            self.scroll.set_offset(Default::default());
+                            if let Some(focus) = &self.save_revision_focus
+                            {
+                                focus.focus(window, cx);
+                            }
+                        }
+                        Err(error) => rules.error = Some(error.to_string()),
+                    }
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    pub(super) fn cancel_target_parameter_constraint(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+        {
+            if let Some(parameters) = &mut rules.parameters
+            {
+                parameters.draft = None;
+                rules.error = None;
+                self.scroll.set_offset(Default::default());
+                parameters.edit_focus.focus(window, cx);
+                cx.notify();
+            }
         }
     }
 }

@@ -157,7 +157,7 @@ impl Project
                     json!({"symbol":symbol,"id":id,"name":original.map(|parameter| &parameter["name"])})
                 }).collect::<Vec<_>>();
             json!({"id":parameter["id"],"name":parameter["name"],"expression":parameter["expression"]["text"],
-                "bindings":bindings,"evaluated":{"value":value,"unit":unit,"display_note":note,"status":quantity["status"],
+                "bindings":bindings,"evaluated":{"value":value,"unit":unit,"dimension":quantity["dimension"],"display_note":note,"status":quantity["status"],
                     "sources":quantity["source_refs"]},"fields":view.fields()?,"exists":view.original.is_some()})
         }
         else
@@ -210,6 +210,16 @@ impl Project
         let selection = json!({"section":"target","record_id":null,"target_id":target,"parameter_id":null});
         let edit = json!({"selection":selection,"operation":"set","values":values,"reason":reason});
         self.submit_desktop_rule_edit(expected, command, b"desktop.design.rules.target", &edit)
+    }
+
+    /// @brief 목표 매개변수 제약만 바꾸고 기존 매개변수와 식의 평가값을 보존한다.
+    pub fn apply_desktop_parameter_constraint(
+        &mut self, expected: Uuid, target: Uuid, parameter: Uuid, command: Uuid, values: &Value, reason: &str,
+    ) -> Result<MoveReceipt>
+    {
+        let selection = json!({"section":"parameter","record_id":null,"target_id":target,"parameter_id":parameter});
+        let edit = json!({"selection":selection,"operation":"set","values":values,"reason":reason});
+        self.submit_desktop_rule_edit(expected, command, b"desktop.design.rules.parameter", &edit)
     }
 
     fn submit_desktop_rule_edit(&mut self, expected: Uuid, command: Uuid, namespace: &[u8], edit: &Value) -> Result<MoveReceipt>

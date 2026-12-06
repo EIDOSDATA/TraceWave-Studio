@@ -50,7 +50,7 @@ impl LimitMode
     }
 }
 
-struct LimitDraft
+pub(super) struct LimitDraft
 {
     title: String,
     unit: String,
@@ -61,6 +61,88 @@ struct LimitDraft
     modes: [FocusHandle; 3],
     anchor: ScrollAnchor,
     _scroll_focus: [Subscription; 4],
+}
+
+impl LimitDraft
+{
+    pub(super) fn new(fields: &Value, key: &str, base: isize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    {
+        let value_key = format!("{key}.value");
+        let title = text(&project_field(fields, &value_key)["label"]).to_owned();
+        let unit = text(field(fields, &format!("{key}.unit"))).to_owned();
+        let mode = LimitMode::load(text(field(fields, &format!("{key}.mode"))));
+        let initial_value = field(fields, &value_key).as_str().unwrap_or_default().to_owned();
+        let input = cx.new(|cx| Note::new(format!("target-rule-draft-{key}"), format!("{title} ({unit})"), cx)
+            .with_tab_index(base + 3).with_value(initial_value.clone()));
+        let modes = std::array::from_fn(|option| cx.focus_handle().tab_index(base + option as isize).tab_stop(true));
+        let anchor = ScrollAnchor::for_handle(scroll.clone());
+        let input_focus = input.read(cx).focus.clone();
+        let scroll_focus = std::array::from_fn(|index| {
+            if let Some(mode) = modes.get(index)
+            {
+                scroll_focus_if(mode, &anchor, Window::last_input_was_keyboard, window, cx)
+            }
+            else
+            {
+                scroll_focus(&input_focus, &anchor, window, cx)
+            }
+        });
+        Self { title, unit, initial_mode: mode, mode, initial_value, input, modes, anchor, _scroll_focus: scroll_focus }
+    }
+
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        self.modes[0].focus(window, cx);
+    }
+
+    pub(super) fn set_mode(&mut self, mode: LimitMode, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        self.mode = mode;
+        if mode == LimitMode::Value
+        {
+            self.input.read(cx).focus.clone().focus(window, cx);
+        }
+    }
+
+    pub(super) fn render(
+        &self, key: &str, base: isize, activate: impl Fn(&mut Workspace, LimitMode, &mut Window, &mut Context<Workspace>) + Copy + 'static,
+        cx: &mut Context<Workspace>,
+    ) -> gpui::Stateful<Div>
+    {
+        let modes = div().flex().flex_wrap().gap_1().children([LimitMode::Value, LimitMode::Missing, LimitMode::NotApplicable]
+            .into_iter().enumerate().map(|(position, mode)| {
+                let selected = self.mode == mode;
+                named_control(format!("target-rule-draft-{key}-{}", mode.key()), mode.label(), base + position as isize)
+                    .track_focus(&self.modes[position]).role(Role::RadioButton)
+                    .aria_label(format!("{} {}", self.title, mode.label())).aria_selected(selected)
+                    .aria_toggled(if selected { gpui::accesskit::Toggled::True } else { gpui::accesskit::Toggled::False })
+                    .when(selected, |button| button.bg(rgb(0xdceaf8)))
+                    .on_click(cx.listener(move |view, _, window, cx| activate(view, mode, window, cx)))
+            }));
+        div().id(format!("target-rule-draft-group-{key}")).anchor_scroll(Some(self.anchor.clone()))
+            .accessibility_id(format!("target-rule-draft-group-{key}")).role(Role::Group).aria_label(self.title.clone())
+            .flex_1().min_w(px(360.)).flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
+            .child(label(format!("target-rule-draft-title-{key}"), format!("{} · {}", self.title, self.unit)))
+            .child(modes).when(self.mode == LimitMode::Value, |card| card.child(self.input.clone()))
+    }
+
+    pub(super) fn write_changes(&self, key: &str, values: &mut Map<String, Value>, cx: &Context<Workspace>) -> Result<()>
+    {
+        if self.mode != self.initial_mode
+        {
+            values.insert(format!("{key}.mode"), json!(self.mode.key()));
+        }
+        if self.mode == LimitMode::Value
+        {
+            let value = self.input.read(cx).committed_value().map(str::trim)
+                .ok_or(Error::Schema("한계 입력 조합을 마치십시오."))?;
+            if value != self.initial_value
+            {
+                values.insert(format!("{key}.value"), json!(value));
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(super) struct ConstraintDraft
@@ -79,37 +161,14 @@ impl ConstraintDraft
 {
     pub(super) fn new(fields: &Value, scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let limits = std::array::from_fn(|index| {
-            let key = BOARD_LIMITS[index];
-            let value_key = format!("{key}.value");
-            let title = text(&project_field(fields, &value_key)["label"]).to_owned();
-            let unit = text(field(fields, &format!("{key}.unit"))).to_owned();
-            let mode = LimitMode::load(text(field(fields, &format!("{key}.mode"))));
-            let initial_value = field(fields, &value_key).as_str().unwrap_or_default().to_owned();
-            let base = 120 + index as isize * 5;
-            let input = cx.new(|cx| Note::new(format!("target-rule-draft-{key}"), format!("{title} ({unit})"), cx)
-                .with_tab_index(base + 3).with_value(initial_value.clone()));
-            let modes = std::array::from_fn(|option| cx.focus_handle().tab_index(base + option as isize).tab_stop(true));
-            let anchor = ScrollAnchor::for_handle(scroll.clone());
-            let input_focus = input.read(cx).focus.clone();
-            let scroll_focus = std::array::from_fn(|index| {
-                if let Some(mode) = modes.get(index)
-                {
-                    scroll_focus_if(mode, &anchor, Window::last_input_was_keyboard, window, cx)
-                }
-                else
-                {
-                    scroll_focus(&input_focus, &anchor, window, cx)
-                }
-            });
-            LimitDraft { title, unit, initial_mode: mode, mode, initial_value, input, modes, anchor, _scroll_focus: scroll_focus }
-        });
+        let limits = std::array::from_fn(|index| LimitDraft::new(fields, BOARD_LIMITS[index],
+            120 + index as isize * 5, &scroll, window, cx));
         let profile = field(fields, MANUFACTURING).as_str().unwrap_or_default().to_owned();
         let profiles = project_choices(fields, MANUFACTURING).map(|(id, name)| (id.to_owned(), name.to_owned())).collect();
         let reason = cx.new(|cx| Note::new("target-rule-draft-reason", "변경 사유", cx).with_tab_index(170));
         let actions_anchor = ScrollAnchor::for_handle(scroll);
         let scroll_focus = scroll_focus(&reason.read(cx).focus.clone(), &actions_anchor, window, cx);
-        limits[0].modes[0].focus(window, cx);
+        limits[0].focus(window, cx);
         Self { command: Uuid::new_v4(), limits, initial_profile: profile.clone(), profile, profiles, reason, actions_anchor,
             _scroll_focus: scroll_focus }
     }
@@ -117,22 +176,8 @@ impl ConstraintDraft
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
         let limits = div().flex().flex_wrap().gap_2().children(self.limits.iter().enumerate().map(|(index, limit)| {
-            let key = BOARD_LIMITS[index];
-            let modes = div().flex().flex_wrap().gap_1().children([LimitMode::Value, LimitMode::Missing, LimitMode::NotApplicable]
-                .into_iter().enumerate().map(|(position, mode)| {
-                    let selected = limit.mode == mode;
-                    named_control(format!("target-rule-draft-{key}-{}", mode.key()), mode.label(), 120 + index as isize * 5 + position as isize)
-                        .track_focus(&limit.modes[position]).role(Role::RadioButton)
-                        .aria_label(format!("{} {}", limit.title, mode.label())).aria_selected(selected)
-                        .aria_toggled(if selected { gpui::accesskit::Toggled::True } else { gpui::accesskit::Toggled::False })
-                        .when(selected, |button| button.bg(rgb(0xdceaf8)))
-                        .on_click(cx.listener(move |view, _, window, cx| view.set_constraint_mode(index, mode, window, cx)))
-                }));
-            div().id(format!("target-rule-draft-group-{key}")).anchor_scroll(Some(limit.anchor.clone()))
-                .accessibility_id(format!("target-rule-draft-group-{key}")).role(Role::Group).aria_label(limit.title.clone())
-                .flex_1().min_w(px(360.)).flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
-                .child(label(format!("target-rule-draft-title-{key}"), format!("{} · {}", limit.title, limit.unit)))
-                .child(modes).when(limit.mode == LimitMode::Value, |card| card.child(limit.input.clone()))
+            limit.render(BOARD_LIMITS[index], 120 + index as isize * 5,
+                move |view, mode, window, cx| view.set_constraint_mode(index, mode, window, cx), cx)
         }));
         let manufacturing = div().id("target-rule-draft-profiles").accessibility_id("target-rule-draft-profiles")
             .role(Role::Group).aria_label("연결 제조 규칙").flex().flex_wrap().gap_2()
@@ -158,12 +203,7 @@ impl ConstraintDraft
 
     pub(super) fn set_mode(&mut self, index: usize, mode: LimitMode, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        let limit = &mut self.limits[index];
-        limit.mode = mode;
-        if mode == LimitMode::Value
-        {
-            limit.input.read(cx).focus.clone().focus(window, cx);
-        }
+        self.limits[index].set_mode(mode, window, cx);
     }
 
     pub(super) fn set_manufacturing(&mut self, index: usize)
@@ -176,19 +216,7 @@ impl ConstraintDraft
         let mut values = Map::new();
         for (key, limit) in BOARD_LIMITS.into_iter().zip(&self.limits)
         {
-            if limit.mode != limit.initial_mode
-            {
-                values.insert(format!("{key}.mode"), json!(limit.mode.key()));
-            }
-            if limit.mode == LimitMode::Value
-            {
-                let value = limit.input.read(cx).committed_value().map(str::trim)
-                    .ok_or(Error::Schema("한계 입력 조합을 마치십시오."))?;
-                if value != limit.initial_value
-                {
-                    values.insert(format!("{key}.value"), json!(value));
-                }
-            }
+            limit.write_changes(key, &mut values, cx)?;
         }
         if self.profile != self.initial_profile
         {
