@@ -7,7 +7,8 @@ use tracewave_core::{Project, Result};
 use uuid::Uuid;
 
 mod edit;
-use edit::BandDraft;
+mod samples;
+use edit::{BandDraft, BandEdit};
 
 const PAGE_ROWS: usize = 16;
 const FREQUENCIES: [(&str, &str); 3] =
@@ -26,6 +27,7 @@ pub(super) struct TargetBandView
     previous: FocusHandle,
     next: FocusHandle,
     edit_focus: FocusHandle,
+    samples_focus: FocusHandle,
     draft: Option<BandDraft>,
     pending: Option<Uuid>,
     edit_error: Option<String>,
@@ -36,8 +38,9 @@ impl TargetBandView
     pub(super) fn open(project: &Project, target: Option<Uuid>, cx: &mut Context<Workspace>) -> Self
     {
         Self { revision: project.saved_revision(), report: project.desktop_saved_target(target), offset: 0, sources: false,
-            previous: cx.focus_handle().tab_index(103).tab_stop(true), next: cx.focus_handle().tab_index(104).tab_stop(true),
-            edit_focus: cx.focus_handle().tab_index(105).tab_stop(true), draft: None, pending: None, edit_error: None }
+            previous: cx.focus_handle().tab_index(105).tab_stop(true), next: cx.focus_handle().tab_index(106).tab_stop(true),
+            edit_focus: cx.focus_handle().tab_index(103).tab_stop(true), samples_focus: cx.focus_handle().tab_index(104).tab_stop(true),
+            draft: None, pending: None, edit_error: None }
     }
 
     pub(super) fn revision(&self) -> Uuid
@@ -103,7 +106,12 @@ impl TargetBandView
                     .child(label(format!("target-{key}"), format!("{name} · {number} {unit}")))
                     .child(label(format!("target-{key}-state"), status.to_owned()))
             }));
-        let mut panel = panel.child(selection).child(data);
+        let controls = div().flex().flex_wrap().gap_2()
+            .child(control("target-band-edit", "대역 값과 단위 편집", 103).track_focus(&self.edit_focus)
+                .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Frequencies, window, cx))))
+            .child(control("target-band-sample-edit", "표본 편집", 104).track_focus(&self.samples_focus)
+                .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Samples, window, cx))));
+        let mut panel = panel.child(selection).child(controls).child(data);
         let kind = field(fields, "sampling.kind");
         if kind == "linear"
         {
@@ -120,10 +128,8 @@ impl TargetBandView
         }
         panel = panel.when_some(self.pending, |panel, id| panel.child(label("target-band-pending", format!("적용한 미저장 개정 {id}"))))
             .when_some(self.edit_error.as_ref(), |panel, error| panel.child(div().id("target-band-edit-error")
-                .role(Role::Alert).aria_label(error.clone()).child(error.clone())))
-            .child(control("target-band-edit", "대역 값과 단위 편집", 105).track_focus(&self.edit_focus)
-                .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(window, cx))));
-        panel.child(control("target-band-sources", "출처 보기", 106).aria_selected(self.sources)
+                .role(Role::Alert).aria_label(error.clone()).child(error.clone())));
+        panel.child(control("target-band-sources", "출처 보기", 107).aria_selected(self.sources)
             .on_click(cx.listener(|view, _, _, cx| {
                 if let Some(band) = &mut view.target_band
                 {
@@ -147,9 +153,9 @@ impl TargetBandView
                         .child(label(format!("target-band-sample-{index}"), format!("{} · {}", index + 1, text(value))))
                 })))
             .child(div().flex().gap_2()
-                .when(self.offset > 0, |row| row.child(control("target-band-prev", "이전 표본", 103).track_focus(&self.previous)
+                .when(self.offset > 0, |row| row.child(control("target-band-prev", "이전 표본", 105).track_focus(&self.previous)
                     .on_click(cx.listener(|view, _, window, cx| view.target_sample_page(true, window, cx)))))
-                .when(end < total, |row| row.child(control("target-band-next", "다음 표본", 104).track_focus(&self.next)
+                .when(end < total, |row| row.child(control("target-band-next", "다음 표본", 106).track_focus(&self.next)
                     .on_click(cx.listener(|view, _, window, cx| view.target_sample_page(false, window, cx))))))
     }
 

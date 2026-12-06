@@ -1,8 +1,8 @@
 //! @brief 저장 목표의 주파수 초안에서 달라진 값과 단위만 Rust 편집에 보낸다.
 
-use super::{FREQUENCIES, Workspace, field, text};
+use super::{FREQUENCIES, Workspace, field, samples::SampleDraft, text};
 use crate::{note::Note, workspace::{control, label, section_title}};
-use gpui::{Context, Div, Entity, Role, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Entity, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
@@ -51,35 +51,72 @@ impl QuantityDraft
     }
 }
 
+pub(super) enum BandEdit
+{
+    Frequencies,
+    Samples,
+}
+
+enum BandFields
+{
+    Frequencies([QuantityDraft; 3]),
+    Samples(SampleDraft),
+}
+
 pub(super) struct BandDraft
 {
     target: Uuid,
     expected: Uuid,
     request: Uuid,
-    frequencies: [QuantityDraft; 3],
+    fields: BandFields,
+    return_focus: FocusHandle,
     reason: Entity<Note>,
 }
 
 impl BandDraft
 {
-    fn new(target: Uuid, expected: Uuid, fields: &Value, cx: &mut Context<Workspace>) -> Self
+    fn quantities(fields: &Value, cx: &mut Context<Workspace>) -> [QuantityDraft; 3]
     {
-        let frequencies = std::array::from_fn(|index| {
+        std::array::from_fn(|index| {
             let (key, title) = FREQUENCIES[index];
             let initial = field(fields, &format!("{key}.value")).as_str().unwrap_or_default().to_owned();
             let unit = text(field(fields, &format!("{key}.unit"))).to_owned();
             let input = cx.new(|cx| Note::new(format!("target-draft-{key}"), title, cx)
                 .with_tab_index(110 + (index as isize * 5)).with_value(initial.clone()));
             QuantityDraft { unchanged_value: initial.clone(), initial, original_unit: unit.clone(), unit, input }
-        });
-        let reason = cx.new(|cx| Note::new("target-draft-reason", "변경 사유", cx).with_tab_index(125));
-        Self { target, expected, request: Uuid::new_v4(), frequencies, reason }
+        })
+    }
+
+    pub(super) fn samples_mut(&mut self) -> Option<&mut SampleDraft>
+    {
+        match &mut self.fields
+        {
+            BandFields::Samples(samples) => Some(samples),
+            BandFields::Frequencies(_) => None,
+        }
     }
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
+        let fields = match &self.fields
+        {
+            BandFields::Frequencies(frequencies) => Self::render_quantities(frequencies, cx),
+            BandFields::Samples(samples) => samples.render(cx),
+        };
+        div().w_full().flex().flex_col().gap_2().child(fields).child(self.reason.clone())
+            .when_some(error, |panel, error| panel.child(div().id("target-band-draft-error")
+                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+            .child(div().flex().gap_2()
+                .child(control("target-draft-apply", "대역 변경 적용", 151)
+                    .on_click(cx.listener(|view, _, window, cx| view.apply_target_band_edit(window, cx))))
+                .child(control("target-draft-cancel", "취소", 152)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_target_band_edit(window, cx)))))
+    }
+
+    fn render_quantities(frequencies: &[QuantityDraft; 3], cx: &mut Context<Workspace>) -> Div
+    {
         div().w_full().flex().flex_col().gap_2().child(section_title("주파수 초안"))
-            .child(div().flex().flex_wrap().gap_2().children(self.frequencies.iter().enumerate().map(|(index, draft)| {
+            .child(div().flex().flex_wrap().gap_2().children(frequencies.iter().enumerate().map(|(index, draft)| {
                 let (key, title) = FREQUENCIES[index];
                 div().id(format!("target-draft-group-{key}")).role(Role::Group).aria_label(title)
                     .flex_1().min_w(px(220.)).flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
@@ -94,20 +131,12 @@ impl BandDraft
                     })))
             })))
             .child(label("target-band-draft-hint", "숫자를 바꾸면 선택한 단위로 적용합니다. 단위만 바꾸면 현재 물리량을 유지합니다.".to_owned()))
-            .child(self.reason.clone())
-            .when_some(error, |panel, error| panel.child(div().id("target-band-draft-error")
-                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
-            .child(div().flex().gap_2()
-                .child(control("target-draft-apply", "대역 변경 적용", 126)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_target_band_edit(window, cx))))
-                .child(control("target-draft-cancel", "취소", 127)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_target_band_edit(window, cx)))))
     }
 
-    fn changes(&self, cx: &Context<Workspace>) -> Result<(Value, String)>
+    fn quantity_changes(frequencies: &[QuantityDraft; 3], cx: &Context<Workspace>) -> Result<Map<String, Value>>
     {
         let mut values = Map::new();
-        for (index, draft) in self.frequencies.iter().enumerate()
+        for (index, draft) in frequencies.iter().enumerate()
         {
             let key = FREQUENCIES[index].0;
             let entered = draft.input.read(cx).committed_value().map(str::trim)
@@ -132,6 +161,16 @@ impl BandDraft
                 values.insert(format!("{key}.unit"), json!(draft.unit));
             }
         }
+        Ok(values)
+    }
+
+    fn changes(&self, cx: &Context<Workspace>) -> Result<(Value, String)>
+    {
+        let values = match &self.fields
+        {
+            BandFields::Frequencies(frequencies) => Self::quantity_changes(frequencies, cx)?,
+            BandFields::Samples(samples) => samples.changes(cx)?,
+        };
         let reason = self.reason.read(cx).committed_value().map(str::trim)
             .ok_or(Error::Schema("변경 사유의 한글 조합을 마치십시오."))?.to_owned();
         Ok((Value::Object(values), reason))
@@ -140,7 +179,7 @@ impl BandDraft
 
 impl Workspace
 {
-    pub(super) fn begin_target_band_edit(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn begin_target_band_edit(&mut self, edit: BandEdit, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(band) = &mut self.target_band else
         {
@@ -156,9 +195,26 @@ impl Workspace
         {
             return;
         };
-        let draft = BandDraft::new(target, band.revision, &report["selection"]["fields"], cx);
-        draft.frequencies[0].input.read(cx).focus.clone().focus(window, cx);
-        band.draft = Some(draft);
+        let fields = &report["selection"]["fields"];
+        let (fields, return_focus) = match edit
+        {
+            BandEdit::Frequencies =>
+            {
+                let frequencies = BandDraft::quantities(fields, cx);
+                frequencies[0].input.read(cx).focus.clone().focus(window, cx);
+                (BandFields::Frequencies(frequencies), band.edit_focus.clone())
+            }
+            BandEdit::Samples =>
+            {
+                let maximum = report["limits"]["max_samples_per_target"].as_u64().unwrap_or_default() as usize;
+                let samples = SampleDraft::new(fields, maximum, self.scroll.clone(), cx);
+                samples.focus(window, cx);
+                (BandFields::Samples(samples), band.samples_focus.clone())
+            }
+        };
+        let reason = cx.new(|cx| Note::new("target-draft-reason", "변경 사유", cx).with_tab_index(150));
+        self.scroll.set_offset(Default::default());
+        band.draft = Some(BandDraft { target, expected: band.revision, request: Uuid::new_v4(), fields, return_focus, reason });
         band.edit_error = None;
         cx.notify();
     }
@@ -167,9 +223,9 @@ impl Workspace
     {
         if let Some(band) = &mut self.target_band
         {
-            if let Some(draft) = &mut band.draft
+            if let Some(BandDraft { fields: BandFields::Frequencies(frequencies), .. }) = &mut band.draft
             {
-                band.edit_error = draft.frequencies[index].select_unit(display, cx).err().map(|error| error.to_string());
+                band.edit_error = frequencies[index].select_unit(display, cx).err().map(|error| error.to_string());
                 cx.notify();
             }
         }
@@ -210,11 +266,13 @@ impl Workspace
     {
         if let Some(band) = &mut self.target_band
         {
-            band.draft = None;
-            band.edit_error = None;
-            self.scroll.set_offset(Default::default());
-            band.edit_focus.focus(window, cx);
-            cx.notify();
+            if let Some(draft) = band.draft.take()
+            {
+                band.edit_error = None;
+                self.scroll.set_offset(Default::default());
+                draft.return_focus.focus(window, cx);
+                cx.notify();
+            }
         }
     }
 }
