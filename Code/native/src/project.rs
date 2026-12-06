@@ -534,8 +534,13 @@ impl Project
     pub fn open(path: &Path) -> Result<Self>
     {
         let root = path.canonicalize()?;
+        let state_path = root.join(STATE_FILE);
+        if !fs::metadata(&state_path)?.is_file()
+        {
+            return Err(Error::Schema("선택한 위치에 저장 상태 파일이 없습니다."));
+        }
         let lock = lock(&root)?;
-        let state: State = serde_json::from_slice(&read_bounded(&root.join(STATE_FILE))?)?;
+        let state: State = serde_json::from_slice(&read_bounded(&state_path)?)?;
         if state.version != STATE_VERSION
         {
             return Err(Error::Version("지원하지 않는 네이티브 저장 형식입니다."));

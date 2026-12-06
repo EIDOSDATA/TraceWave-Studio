@@ -752,6 +752,20 @@ impl Workspace
         self.output.as_mut().map(|output| update(output,&mut self.project))
     }
 
+    /// @brief 시작 화면에서 진입한 뒤 현재 작업 화면 탭에 초점을 둔다.
+    pub(crate) fn focus_opened(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let focus = if self.pane == Pane::Output
+        {
+            self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true))
+        }
+        else
+        {
+            self.design_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(16).tab_stop(true))
+        };
+        focus.focus(window, cx);
+    }
+
     /// @brief 종료 전에 접수한 출력이 있으면 같은 프로젝트로 연결하고 작업 상태를 복구한다.
     pub(crate) fn resume_output(&mut self, cx: &mut Context<Self>)
     {

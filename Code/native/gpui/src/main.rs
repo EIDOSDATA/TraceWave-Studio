@@ -9,7 +9,7 @@ mod catalog_view;
 mod result_view;
 
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, SharedString, TitlebarOptions, Window,
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, TitlebarOptions, Window,
     WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use note::Note;
@@ -28,6 +28,8 @@ struct Studio
     detached_note: Entity<Note>,
     detached: Option<WindowHandle<Detached>>,
     open_button: FocusHandle,
+    project_button: FocusHandle,
+    choosing_project: bool,
     catalog_path: Option<PathBuf>,
     catalog_window: Option<WindowHandle<CatalogView>>,
     error: Option<String>,
@@ -35,6 +37,73 @@ struct Studio
 
 impl Studio
 {
+    /// @brief 같은 본창에서 저장 프로젝트의 상태와 출력 작업을 관찰한다.
+    fn attach_workspace(&mut self, mut workspace: Workspace, cx: &mut Context<Self>) -> Entity<Workspace>
+    {
+        let workspace = cx.new(move |cx| {
+            workspace.resume_output(cx);
+            workspace
+        });
+        cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
+        self.workspace = Some(workspace.clone());
+        workspace
+    }
+
+    /// @brief 시작 화면의 폴더 선택을 저장 개정의 검증과 본창 진입에 연결한다.
+    fn choose_project(&mut self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.choosing_project || self.workspace.is_some()
+        {
+            return;
+        }
+        self.choosing_project = true;
+        self.error = None;
+        let chooser = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("저장 프로젝트 폴더 선택".into()),
+        });
+        cx.spawn_in(window, async move |entity, cx| {
+            let chosen = match chooser.await
+            {
+                Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
+                Ok(Err(error)) => Err(format!("프로젝트 폴더를 선택할 수 없습니다. {error}")),
+                Err(_) => Ok(None),
+            };
+            let _ = cx.update(|window, cx| {
+                let _ = entity.update(cx, |studio, cx| studio.finish_project_selection(chosen, window, cx));
+            });
+        }).detach();
+        cx.notify();
+    }
+
+    /// @brief 실패와 취소는 시작 화면으로 돌아오고 열기에 성공한 경우에만 설계 화면으로 진입한다.
+    fn finish_project_selection(&mut self, chosen: Result<Option<PathBuf>, String>, window: &mut Window,
+        cx: &mut Context<Self>)
+    {
+        self.choosing_project = false;
+        let workspace = chosen.and_then(|path| path.map(|path| {
+            Workspace::open(&path, None).map_err(|error| project_open_error(&path, error))
+        }).transpose());
+        match workspace
+        {
+            Ok(Some(workspace)) =>
+            {
+                self.attach_workspace(workspace, cx)
+                    .update(cx, |workspace, cx| workspace.focus_opened(window, cx));
+                self.error = None;
+            }
+            Ok(None) => self.project_button.focus(window, cx),
+            Err(error) =>
+            {
+                self.error = Some(error);
+                self.project_button.focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// @brief 제조업체 원문을 별도 창에서 열고 현재 프로젝트의 검토에 연결한다.
     fn open_catalog(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>)
     {
@@ -111,6 +180,12 @@ impl Render for Studio
                 view.child(workspace::control("open-catalog", "제조업체 자료", 2)
                     .on_click(cx.listener(Self::open_catalog)))
             })
+            .when(self.workspace.is_none(), |view| view.child(div().w_full().flex().flex_col().items_start().gap_2()
+                .child(heading("startup-projects", "프로젝트".into()))
+                .child(workspace::control("open-saved-project", "프로젝트 열기", 3).track_focus(&self.project_button)
+                    .on_click(cx.listener(Self::choose_project)))
+                .when(self.choosing_project, |launcher| launcher.child(div().id("project-picker-status")
+                    .role(gpui::Role::Status).aria_label("폴더 선택 중").child("폴더 선택 중")))))
             .when_some(self.error.clone(), |view, error| {
                 view.child(div().id("note-error").role(gpui::Role::Alert)
                     .aria_label(error.clone()).child(error))
@@ -206,6 +281,16 @@ fn window_options(title: &str, bounds: Bounds<gpui::Pixels>) -> WindowOptions
     }
 }
 
+/// @brief 폴더에 저장본이 없을 때 경로를 안내하고 코어 검증 오류를 보존한다.
+fn project_open_error(path: &Path, error: tracewave_core::Error) -> String
+{
+    if matches!(&error, tracewave_core::Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound)
+    {
+        return format!("{}에서 저장 프로젝트의 파일을 찾을 수 없습니다.", path.display());
+    }
+    format!("{} 열기 실패. {error}", path.display())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
     let mut arguments = std::env::args_os().skip(1);
@@ -215,39 +300,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     let workspace = path.as_ref().map(|path| {
         Workspace::open(Path::new(path), cad_manifest.as_deref().map(Path::new))
     }).transpose()?;
-    let window_size = if workspace.is_some()
-    {
-        size(px(1140.), px(810.))
-    }
-    else
-    {
-        size(px(620.), px(335.))
-    };
+    let window_size = size(px(1140.), px(810.));
     gpui_platform::application().run(move |cx| {
         let bounds = Bounds::centered(None, window_size, cx);
         let main = cx.open_window(window_options(MAIN_TITLE, bounds), move |window, cx| {
             let note = cx.new(|cx| Note::new("main-note", "작업 메모", cx));
             note.read(cx).focus.clone().focus(window, cx);
             let detached_note = cx.new(|cx| Note::new("detached-note", "분리 창 메모", cx));
-            let workspace = workspace.map(|mut workspace| cx.new(|cx| {
-                workspace.resume_output(cx);
-                workspace
-            }));
             cx.new(|cx| {
-                if let Some(workspace) = &workspace
-                {
-                    cx.observe(workspace,|_,_,cx| cx.notify()).detach();
-                }
-                Studio {
-                    workspace,
+                let mut studio = Studio {
+                    workspace: None,
                     note,
                     detached_note,
                     detached: None,
                     open_button: cx.focus_handle().tab_index(1).tab_stop(true),
+                    project_button: cx.focus_handle().tab_index(3).tab_stop(true),
+                    choosing_project: false,
                     catalog_path,
                     catalog_window: None,
                     error: None,
+                };
+                if let Some(workspace) = workspace
+                {
+                    studio.attach_workspace(workspace, cx);
                 }
+                studio
             })
         }).expect("GPUI 본창을 열 수 없습니다.");
         cx.on_window_closed(move |cx, closed| {
