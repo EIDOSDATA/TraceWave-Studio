@@ -25,6 +25,7 @@ pub(super) use job_view::job_state_label;
 mod pcb_import;
 mod problems_view;
 mod solver_conditions;
+mod solver_run;
 mod target_band;
 
 use draw_geometry::Tool;
@@ -83,6 +84,7 @@ pub struct Workspace
     save_revision_focus: Option<FocusHandle>,
     target_band: Option<target_band::TargetBandView>,
     conditions: Option<Box<solver_conditions::ConditionsView>>,
+    solver_execution: Option<solver_run::SolverExecution>,
     rule_results: Option<target_band::RuleResults>,
     jobs: Option<job_view::JobView>,
     job_dock: job_view::JobDock,
@@ -199,6 +201,7 @@ impl Workspace
             save_revision_focus: None,
             target_band: None,
             conditions: None,
+            solver_execution: None,
             rule_results: None,
             jobs: None,
             job_dock: job_view::JobDock::default(),
@@ -800,7 +803,7 @@ impl Render for Workspace
                     cx.stop_propagation();
                     workspace.save_solver_conditions(window, cx);
                 }
-            })).child(conditions.render(saved_is_current, cx));
+            })).child(conditions.render(saved_is_current, self.solver_execution.as_ref(), cx));
             return self.with_job_dock(contents, cx);
         }
         if self.pane == Pane::Cad
@@ -941,6 +944,10 @@ impl Workspace
     /// @brief 명시적으로 요청한 채택 사본을 연 뒤에만 원본의 작업 보기를 교체한다.
     pub(crate) fn open_adopted_sweep_copy(&mut self, cx: &mut Context<Self>) -> Result<()>
     {
+        if self.project.desktop_active_solver_run().is_some()
+        {
+            return Err(tracewave_core::Error::Conflict("openEMS 작업이 종료된 뒤 다른 프로젝트를 열 수 있습니다."));
+        }
         if self.project.has_active_desktop_output()? || self.project.has_active_desktop_pcb_import()
         {
             return Err(tracewave_core::Error::Conflict("PCB 원문 읽기와 출력이 종료된 뒤 다른 프로젝트를 열 수 있습니다."));
@@ -958,6 +965,7 @@ impl Workspace
         }
         let original = std::mem::replace(self,next);
         self.previous = Some(Box::new(original));
+        self.resume_solver_execution(cx);
         self.scroll.set_offset(Default::default());
         cx.notify();
         Ok(())
@@ -965,7 +973,11 @@ impl Workspace
 
     fn return_to_original(&mut self, cx: &mut Context<Self>)
     {
-        if self.project.has_active_desktop_output().unwrap_or(true) || self.project.has_active_desktop_pcb_import()
+        if self.project.desktop_active_solver_run().is_some()
+        {
+            self.error = Some("openEMS 작업이 종료된 뒤 원래 프로젝트로 돌아갈 수 있습니다.".to_owned());
+        }
+        else if self.project.has_active_desktop_output().unwrap_or(true) || self.project.has_active_desktop_pcb_import()
         {
             self.error = Some("PCB 원문 읽기와 출력이 종료된 뒤 원래 프로젝트로 돌아갈 수 있습니다.".to_owned());
         }

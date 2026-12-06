@@ -53,6 +53,7 @@ impl Studio
     {
         let workspace = cx.new(move |cx| {
             workspace.resume_output(cx);
+            workspace.resume_solver_execution(cx);
             workspace
         });
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();

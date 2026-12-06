@@ -88,10 +88,17 @@ impl Project
         Ok(())
     }
 
+    /// @brief 다시 연 프로젝트에서도 접수한 openEMS 작업을 찾아 수명을 이어서 처리한다.
+    pub fn desktop_active_solver_run(&self) -> Option<Uuid>
+    {
+        self.state.jobs.values().find(|job| matches!(job.operation, Operation::SolverRun { .. })
+            && matches!(job.state(), "queued" | "preparing" | "running" | "postprocessing" | "cancel_requested"))
+            .map(|job| job.id)
+    }
+
     pub(crate) fn has_solver_work(&self) -> bool
     {
-        self.state.jobs.values().any(|job| matches!(job.operation, Operation::SolverRun { .. })
-            && matches!(job.state(), "queued" | "preparing" | "running" | "postprocessing" | "cancel_requested"))
+        self.desktop_active_solver_run().is_some()
     }
 
     pub(crate) fn tick_solver(&mut self, executable: Option<&Path>, now: i64) -> Result<()>

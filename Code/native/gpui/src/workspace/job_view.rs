@@ -242,6 +242,21 @@ impl Workspace
         cx.notify();
     }
 
+    /// @brief 해석 확인 화면에서 가리킨 영속 작업을 상세 보기 대상으로 선택한다.
+    pub(super) fn open_solver_job(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.open_jobs(window, cx);
+        if let Some(view) = self.jobs.as_mut()
+        {
+            view.filter = Filter::All;
+            let index = self.project.desktop_job_list().iter().position(|row| identity(&row["id"]) == Some(id)).unwrap_or(0);
+            view.offset = index / PAGE_SIZE * PAGE_SIZE;
+            view.selected = Some(id);
+            view.cancel_notice = None;
+            view.queried = None;
+        }
+    }
+
     fn cancel_job_from_list(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         match self.project.cancel_desktop_job(id)
@@ -321,7 +336,7 @@ impl Workspace
         cx.notify();
     }
 
-    fn open_job_result(&mut self, run: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn open_job_result(&mut self, run: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         if self.results.as_ref().is_some_and(ResultView::has_edit_draft)
         {

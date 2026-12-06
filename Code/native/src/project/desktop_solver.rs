@@ -1,4 +1,4 @@
-//! @brief Windows 해석 준비의 스냅샷과 분석·CSXCAD 입력을 공용 작업 이력에 봉인한다.
+//! @brief 데스크톱 해석의 입력 준비와 네이티브 실행을 공용 작업 이력에 기록한다.
 
 use super::{JobRequest, Operation, Project, solver_conditions::{records, rows}, solver_jobs::public_pcb_plan};
 use crate::{Error, Result, canonical_hash, native_openems, physical_setup};
@@ -100,9 +100,55 @@ impl Project
         let operation = self.solver_prepare(plan_id, hash, budget, &preparation.executable)?;
         let (prepare_job, ready) = self.run_preparation_job(preparation.command, "solver.prepare", &input, preparation.revision, operation)?;
         Ok(json!({"revision_id":preparation.revision,"condition_id":preparation.condition,"condition_name":preparation.name,
+            "command_id":preparation.command,"budget_seconds":budget,
             "snapshot":snapshot,"snapshot_job":preparation.snapshot_job,"plan_job":plan_job,"prepare_job":prepare_job,
             "analysis_plan":analysis,"prepared_plan":ready["prepared_plan"],"preparation_artifact":ready["preparation_artifact"],
             "mesh_statistics":ready["mesh_statistics"]}))
+    }
+
+    /// @brief 선택한 개정의 봉인 준비를 실제 openEMS 작업으로 한 번 접수한다.
+    pub fn start_desktop_solver_run(&mut self, revision: Uuid, prepared: Uuid, hash: &str, budget: f64, command: Uuid)
+        -> Result<Uuid>
+    {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let input = json!({"expected_revision":revision,
+            "task_plan":{"kind":"em_analysis","execution_mode":"solve_and_postprocess",
+                "prepared_plan":{"prepared_plan_id":prepared,"content_hash":hash}},
+            "budget":{"timeout_seconds":budget}});
+        let digest = canonical_hash(&json!({"method":"job.submit","context":{"project_id":self.id()},"input":input}))?;
+        let epoch = self.issue_epoch(now)?.id;
+        let key = format!("gpui-solver-run-{command}");
+        if let Some(receipt) = self.replay_job(epoch, &key, &digest, now)?
+        {
+            return physical_setup::identity(&receipt["job_id"]);
+        }
+        if revision != self.saved_revision() || revision != self.head()
+        {
+            return Err(Error::Conflict("현재 저장 개정으로 해석 입력을 다시 준비하십시오."));
+        }
+        let executable = native_openems();
+        let operation = self.solver_submission(prepared, hash, budget, executable.as_deref(), None)?;
+        if let Operation::SolverRun { prepared_plan, .. } = &operation
+        {
+            let sealed = self.read_solver_artifact(prepared_plan)?;
+            if sealed["snapshot"]["revision_id"] != json!(revision)
+            {
+                return Err(Error::Conflict("봉인한 해석 입력이 현재 저장 개정과 다릅니다."));
+            }
+        }
+        let receipt = self.admit_job(JobRequest { epoch, key, digest, expected:Some(revision), operation }, now)?;
+        physical_setup::identity(&receipt["job_id"])
+    }
+
+    /// @brief 지정 작업의 네이티브 작업자를 진행시키고 공용 작업의 영속 상태를 반환한다.
+    pub fn tick_desktop_solver_run(&mut self, job: Uuid) -> Result<Value>
+    {
+        if self.desktop_active_solver_run() == Some(job)
+        {
+            let executable = native_openems();
+            self.tick_solver(executable.as_deref(), OffsetDateTime::now_utc().unix_timestamp())?;
+        }
+        self.job_status(job, 0)
     }
 
     fn run_preparation_job(&mut self, command: Uuid, method: &str, input: &Value, revision: Uuid,

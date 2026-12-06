@@ -159,7 +159,8 @@ impl ConditionsView
         }
     }
 
-    pub(super) fn render(&self, saved_is_current: bool, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, saved_is_current: bool, execution: Option<&super::solver_run::SolverExecution>,
+        cx: &mut Context<Workspace>) -> Div
     {
         let pane = div().flex().flex_col().gap_2()
             .child(div().id("solver-conditions-heading").accessibility_id("solver-conditions-heading").role(Role::Group)
@@ -197,7 +198,8 @@ impl ConditionsView
                 .aria_label(error.clone()).child(error.clone()));
         }
         let controls = saved_is_current && !self.target_comparison.is_open() && !self.historical.is_open();
-        let pane = pane.child(self.preparation.render(controls && self.selected.is_some(), cx))
+        let selection = if controls { self.revision().zip(self.selected) } else { None };
+        let pane = pane.child(self.preparation.render(selection, execution, cx))
             .when(controls, |pane| pane.child(self.creation.button(cx)));
         let list = rows(&self.report["saved"]);
         if list.is_empty()
