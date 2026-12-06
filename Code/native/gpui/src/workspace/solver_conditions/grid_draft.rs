@@ -1,0 +1,177 @@
+//! @brief 기존 격자 조건의 두 길이 값을 수정하고 새 이름의 조건으로 적용한다.
+
+use super::{Workspace, control, label, section_title, text, uuid};
+use crate::note::Note;
+use gpui::{Context, Div, Entity, KeyDownEvent, Role, Window, div, prelude::*, px};
+use serde_json::Value;
+use tracewave_core::{Error, MoveReceipt, Project, Result};
+use uuid::Uuid;
+
+const FIELDS: [(&str, &str, &str, &str); 3] = [
+    ("solver-grid-name", "새 조건 이름", "name", "condition.name"),
+    ("solver-grid-size", "최대 셀 크기 (mm)", "grid_mm", "settings.grid_mm"),
+    ("solver-grid-padding", "공기 여유 (mm)", "air_padding_mm", "settings.air_padding_mm"),
+];
+
+pub(super) struct GridDraft
+{
+    revision: Uuid,
+    source: Uuid,
+    source_name: String,
+    command: Uuid,
+    inputs: [Entity<Note>; 3],
+}
+
+impl GridDraft
+{
+    fn new(record: &Value, revision: Uuid, cx: &mut Context<Workspace>) -> Result<Self>
+    {
+        let source = uuid(&record["id"]).ok_or(Error::Integrity("격자 초안의 기준 조건 ID가 없습니다."))?;
+        let inputs = std::array::from_fn(|index| {
+            let (id, title, key, _) = FIELDS[index];
+            let value = &record["settings"][key];
+            let initial = if value.is_number() { value.to_string() } else { String::new() };
+            cx.new(|cx| Note::new(id, title, cx).with_tab_index(44 + index as isize).with_value(initial))
+        });
+        Ok(Self { revision, source, source_name: text(&record["name"]).to_owned(), command: Uuid::new_v4(), inputs })
+    }
+
+    fn apply(&self, project: &mut Project, cx: &Context<Workspace>) -> Result<MoveReceipt>
+    {
+        let [name, grid, padding] = self.inputs.each_ref().map(|input| input.read(cx).committed_value());
+        let (Some(name), Some(grid), Some(padding)) = (name, grid, padding) else
+        {
+            return Err(Error::Conflict("입력 중인 문자 조합을 완료하십시오."));
+        };
+        let number = |input: &str, path| input.trim().parse::<f64>().ok().filter(|number| number.is_finite())
+            .ok_or_else(|| Error::FieldContext { cause: Box::new(Error::Unit("밀리미터 단위의 유한한 숫자를 입력하십시오.")), path });
+        project.apply_desktop_solver_grid(self.revision, self.source, self.command, name,
+            number(grid, FIELDS[1].3)?, number(padding, FIELDS[2].3)?)
+    }
+
+    pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
+    {
+        div().flex().flex_col().gap_2()
+            .child(section_title("새 격자 조건 편집"))
+            .child(label("solver-grid-source", format!("기준 조건 {}", self.source_name)))
+            .child(div().flex().flex_wrap().gap_2().children(self.inputs.iter().map(|input|
+                div().flex_1().min_w(px(175.)).child(input.clone()))))
+            .when_some(error, |pane, error| pane.child(div().id("solver-grid-error").accessibility_id("solver-grid-error")
+                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+            .child(div().flex().gap_2()
+                .child(control("solver-grid-apply", "새 조건 적용", 47)
+                    .on_click(cx.listener(|view, _, window, cx| view.apply_grid_draft(window, cx))))
+                .child(control("solver-grid-cancel", "취소", 48)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_grid_draft(window, cx)))))
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && view.conditions.as_ref().and_then(|view| view.grid_draft.as_ref())
+                    .is_some_and(|draft| draft.inputs.iter().all(|input| input.read(cx).committed_value().is_some()))
+                {
+                    view.cancel_grid_draft(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+    }
+
+    fn focus_error(&self, error: &Error, window: &mut Window, cx: &mut Context<Workspace>) -> String
+    {
+        if let Error::FieldContext { path, .. } = error
+        {
+            if let Some(index) = FIELDS.iter().position(|(_, _, _, key)| key == path)
+            {
+                self.inputs[index].read(cx).focus.clone().focus(window, cx);
+            }
+            return format!("{error} · {path}");
+        }
+        error.to_string()
+    }
+}
+
+impl Workspace
+{
+    pub(super) fn open_grid_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(view) = &mut self.conditions else
+        {
+            return;
+        };
+        let Some(revision) = view.revision().filter(|revision| *revision == self.project.head()) else
+        {
+            return;
+        };
+        let Some(record) = super::rows(&view.report["saved"]).iter().find(|record| uuid(&record["id"]) == view.selected) else
+        {
+            return;
+        };
+        match GridDraft::new(record, revision, cx)
+        {
+            Ok(draft) =>
+            {
+                self.scroll.set_offset(Default::default());
+                draft.inputs[0].read(cx).focus.clone().focus(window, cx);
+                view.grid_draft = Some(draft);
+                view.error = None;
+            }
+            Err(error) => view.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    fn apply_grid_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(view) = &mut self.conditions else
+        {
+            return;
+        };
+        let Some(draft) = &view.grid_draft else
+        {
+            return;
+        };
+        match draft.apply(&mut self.project, cx)
+        {
+            Ok(receipt) =>
+            {
+                view.pending_grid = Some((draft.command, receipt.new_revision));
+                view.grid_draft = None;
+                view.error = None;
+                if let Some(focus) = &self.save_revision_focus
+                {
+                    focus.focus(window, cx);
+                }
+            }
+            Err(error) => view.error = Some(draft.focus_error(&error, window, cx)),
+        }
+        cx.notify();
+    }
+
+    fn cancel_grid_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(view) = &mut self.conditions
+        {
+            view.grid_draft = None;
+            view.error = None;
+            view.grid_focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// @brief 프로젝트 저장 뒤 새 조건의 ID를 선택하고 저장 조건 제목으로 돌아간다.
+    pub(in crate::workspace) fn save_solver_conditions(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let status = self.finish_edit();
+        if let Some(view) = &mut self.conditions
+        {
+            match status
+            {
+                Ok(()) =>
+                {
+                    view.refresh(&self.project);
+                    self.scroll.set_offset(Default::default());
+                    view.focus.focus(window, cx);
+                }
+                Err(error) => view.error = Some(error.to_string()),
+            }
+        }
+        cx.notify();
+    }
+}

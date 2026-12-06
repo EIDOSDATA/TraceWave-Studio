@@ -1,10 +1,11 @@
 //! @brief 현재 개정의 저장 해석 조건과 실행이 봉인한 원래 조건을 공개한다.
 
-use super::{Operation, Project, canvas_scene::labels, design_validation::scalar,
+use super::{DesignKind, MoveReceipt, Operation, PendingEdit, Project, canvas_scene::labels, design_validation::scalar,
     result_conditions::display_significant_number, solver_condition_comparison};
 use crate::{Error, Result, archive::valid_digest, canonical_bytes, canonical_hash, physical_setup, solver::NATIVE_PCB_PROFILE};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use time::OffsetDateTime;
 use unicode_casefold::UnicodeCaseFold;
 use uuid::Uuid;
 
@@ -32,6 +33,47 @@ impl Project
         }
         let document = self.read_revision(expected)?;
         self.list_conditions(&document)
+    }
+
+    /// @brief 저장 조건의 격자 두 수량을 바꾼 새 이름의 조건을 현재 개정에 적용한다.
+    pub fn apply_desktop_solver_grid(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
+        grid_mm: f64, air_padding_mm: f64) -> Result<MoveReceipt>
+    {
+        let key = Uuid::new_v5(&command, b"desktop.solver.grid");
+        let hash = canonical_hash(&json!({"expected_revision":expected,"source":source,"name":name,
+            "grid_mm":grid_mm,"air_padding_mm":air_padding_mm}))?;
+        self.reject_other_response_key(key, &hash, OffsetDateTime::now_utc().unix_timestamp())?;
+        if let Some(receipt) = self.replay_or_check(key, command, expected, &hash)?
+        {
+            return Ok(receipt);
+        }
+        if expected != self.saved_revision()
+        {
+            return Err(Error::Conflict("격자 편집의 기준이 될 현재 저장 개정이 바뀌었습니다."));
+        }
+        let document = self.read_revision(expected)?;
+        let source = records(&document).iter().find(|row| row["id"] == json!(source))
+            .ok_or(Error::MissingArtifact("기준 해석 조건이 저장 개정에 없습니다."))?;
+        let mut settings = source["settings"].clone();
+        settings["grid_mm"] = json!(grid_mm);
+        settings["air_padding_mm"] = json!(air_padding_mm);
+        self.commit_solver_condition(PendingEdit {
+            request_key: key, request_hash: hash, command_id: command, revision_id: Uuid::new_v4(),
+            changed_ids: Vec::new(), invalidation_set: None, history_action: None, native_command: None,
+            public_expires_at: None,
+        }, expected, &json!({"name":name,"settings":settings}))
+    }
+
+    /// @brief 공개 요청과 Windows 격자 초안에 같은 이름·설정 검사와 개정 이력을 적용한다.
+    pub(super) fn commit_solver_condition(&mut self, pending: PendingEdit, expected: Uuid, input: &Value) -> Result<MoveReceipt>
+    {
+        if self.head() != expected
+        {
+            return Err(Error::Conflict("해석 조건 조회 또는 저장의 기준 개정이 바뀌었습니다."));
+        }
+        let document = self.read_revision(expected)?;
+        let payload = prepare(&document, input, pending.command_id)?;
+        self.commit_design(pending, expected, DesignKind::SolverCondition { insert: true }, &payload, None)
     }
 
     /// @brief 현재 개정, 저장 조건 또는 실제 결과의 비교를 같은 읽기 진입점에서 제공한다.

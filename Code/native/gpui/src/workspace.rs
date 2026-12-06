@@ -748,6 +748,11 @@ impl Render for Workspace
                 ))
                 .when(self.pane != Pane::Design && self.project.head() != self.project.saved_revision(), |row| {
                     row.child(control("save-results-revision", "미저장 개정 저장", 19).track_focus(&save_focus).on_click(cx.listener(|this, _, window, cx| {
+                        if this.pane == Pane::Conditions
+                        {
+                            this.save_solver_conditions(window, cx);
+                            return;
+                        }
                         let focus = this.target_constraints_save_focus();
                         this.error = this.finish_edit().err().map(|error| error.to_string());
                         if this.error.is_none()
@@ -787,7 +792,15 @@ impl Render for Workspace
             {
                 conditions.refresh(&self.project);
             }
-            let contents = view.child(conditions.render(cx));
+            let saved_is_current = self.project.head() == self.project.saved_revision();
+            let contents = view.on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.modifiers.control && event.keystroke.key == "s"
+                    && workspace.project.head() != workspace.project.saved_revision()
+                {
+                    cx.stop_propagation();
+                    workspace.save_solver_conditions(window, cx);
+                }
+            })).child(conditions.render(saved_is_current, cx));
             return self.with_job_dock(contents, cx);
         }
         if self.pane == Pane::Cad

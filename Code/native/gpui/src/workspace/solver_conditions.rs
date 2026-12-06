@@ -7,7 +7,9 @@ use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
 
+mod grid_draft;
 mod mesh_preview;
+use grid_draft::GridDraft;
 use mesh_preview::MeshPreview;
 
 const PAGE: usize = 8;
@@ -24,6 +26,9 @@ pub(super) struct ConditionsView
     previous: FocusHandle,
     next: FocusHandle,
     preview: Option<MeshPreview>,
+    grid_draft: Option<GridDraft>,
+    pending_grid: Option<(Uuid, Uuid)>,
+    grid_focus: FocusHandle,
     error: Option<String>,
 }
 
@@ -33,6 +38,8 @@ impl ConditionsView
     {
         Self {
             revision: None, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
+            grid_draft: None, pending_grid: None,
+            grid_focus: cx.focus_handle().tab_index(43).tab_stop(true),
             focus: cx.focus_handle().tab_index(31).tab_stop(true),
             previous: cx.focus_handle().tab_index(32).tab_stop(true),
             next: cx.focus_handle().tab_index(33).tab_stop(true),
@@ -47,17 +54,23 @@ impl ConditionsView
     pub(super) fn refresh(&mut self, project: &Project)
     {
         let saved = project.saved_revision();
-        if self.revision != Some(saved)
+        let preferred = if self.revision != Some(saved)
         {
             self.preview = None;
+            self.pending_grid.take().map(|(condition, _)| condition)
         }
+        else
+        {
+            None
+        };
         self.revision = Some(saved);
         match project.desktop_saved_solver_conditions(saved)
         {
             Ok(report) =>
             {
                 let list = rows(&report["saved"]);
-                let index = list.iter().position(|row| uuid(&row["id"]) == self.selected).unwrap_or_default();
+                let index = preferred.into_iter().chain(self.selected).find_map(|id|
+                    list.iter().position(|row| uuid(&row["id"]) == Some(id))).unwrap_or_default();
                 self.selected = list.get(index).and_then(|row| uuid(&row["id"]));
                 self.offset = index / PAGE * PAGE;
                 self.report = report;
@@ -74,12 +87,18 @@ impl ConditionsView
         }
     }
 
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, saved_is_current: bool, cx: &mut Context<Workspace>) -> Div
     {
         let pane = div().flex().flex_col().gap_2()
             .child(div().id("solver-conditions-heading").accessibility_id("solver-conditions-heading").role(Role::Group)
                 .aria_label("해석 조건 / 격자와 경계").track_focus(&self.focus).child(section_title("해석 조건 / 격자와 경계")))
-            .child(label("solver-conditions-revision", format!("현재 저장 개정 {}", text(&self.report["revision_id"]))));
+            .child(label("solver-conditions-revision", format!("현재 저장 개정 {}", text(&self.report["revision_id"]))))
+            .when_some(self.pending_grid, |pane, (_, revision)| pane.child(label("solver-condition-pending",
+                format!("새 격자 조건 적용 개정 {revision} · 프로젝트 저장 대기"))));
+        if let Some(draft) = &self.grid_draft
+        {
+            return pane.child(draft.render(self.error.as_deref(), cx));
+        }
         if let Some(error) = &self.error
         {
             return pane.child(div().id("solver-conditions-error").accessibility_id("solver-conditions-error").role(Role::Alert)
@@ -117,13 +136,13 @@ impl ConditionsView
                     })))
             }));
         let detail = list.iter().find(|row| uuid(&row["id"]) == self.selected)
-            .map(|condition| condition_detail(condition, self.preview.as_ref(), cx));
+            .map(|condition| condition_detail(condition, self.preview.as_ref(), saved_is_current.then_some(&self.grid_focus), cx));
         pane.child(div().w_full().flex().flex_wrap().gap_4().child(sources)
             .children(detail))
     }
 }
 
-fn condition_detail(condition: &Value, preview: Option<&MeshPreview>, cx: &mut Context<Workspace>) -> Div
+fn condition_detail(condition: &Value, preview: Option<&MeshPreview>, edit_focus: Option<&FocusHandle>, cx: &mut Context<Workspace>) -> Div
 {
     let settings = &condition["settings"];
     let mesh = &settings["mesh_policy"];
@@ -145,8 +164,10 @@ fn condition_detail(condition: &Value, preview: Option<&MeshPreview>, cx: &mut C
         .child(section_title(text(&condition["name"]).to_owned()))
         .child(label("solver-condition-selected-id", format!("조건 ID {}", text(&condition["id"]))))
         .child(label("solver-condition-source-revision", format!("조건의 입력 개정 {}", text(&condition["revision_id"]))))
-        .child(div().flex().child(control("solver-preview-open", "격자 미리보기", 42)
-            .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx)))))
+        .child(div().flex().flex_wrap().gap_2().child(control("solver-preview-open", "격자 미리보기", 42)
+            .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx))))
+            .when_some(edit_focus, |row, focus| row.child(control("solver-grid-draft-open", "새 격자 조건 편집", 43)
+                .track_focus(focus).on_click(cx.listener(|view, _, window, cx| view.open_grid_draft(window, cx))))))
         .when_some(preview, |card, preview| card.child(preview.render(cx)))
         .child(section_title("격자"))
         .child(table_with_spans("solver-condition-grid", "저장 격자", &["수량", "저장 값"], &[2, 1], spacing))

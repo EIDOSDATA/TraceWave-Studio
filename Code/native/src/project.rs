@@ -1067,19 +1067,10 @@ impl Project
                     changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
                 },request.expected,&input)?
             }
-            PublicEdit::SolverConditions {input} =>
-            {
-                if self.head() != request.expected
-                {
-                    return Err(Error::Conflict("해석 조건 조회 또는 저장의 기준 개정이 바뀌었습니다."));
-                }
-                let document = self.read_revision(request.expected)?;
-                let payload = solver_conditions::prepare(&document,&input,request.command)?;
-                self.commit_design(PendingEdit {
-                    request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
-                    changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
-                },request.expected,DesignKind::SolverCondition {insert:true},&payload,None)?
-            }
+            PublicEdit::SolverConditions {input} => self.commit_solver_condition(PendingEdit {
+                request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
+                changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
+            },request.expected,&input)?,
             PublicEdit::DrawingAnnotations {recipe} => self.commit_drawing_annotations(PendingEdit {
                 request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
