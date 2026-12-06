@@ -346,7 +346,7 @@ impl Workspace
             if draft.new_name.is_some()
             {
                 let result = values.and_then(|values| self.project.apply_desktop_new_port(revision, id, command, &values));
-                self.finish_port_apply(result, Some(id), window, cx);
+                self.finish_port_apply(result, id, window, cx);
             }
             else
             {

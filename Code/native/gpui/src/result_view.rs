@@ -784,7 +784,7 @@ fn table(
     table_with_spans(id,title,columns,&[],rows)
 }
 
-fn table_with_spans(
+pub(crate) fn table_with_spans(
     id: &'static str, title: &'static str, columns: &[&'static str], spans: &[u16], rows: Vec<(String, Vec<String>)>,
 ) -> Stateful<Div>
 {

@@ -7,6 +7,7 @@ use tracewave_core::Project;
 use uuid::Uuid;
 
 mod binding_edit;
+mod change_review;
 mod connection_check;
 mod edit;
 mod excitation_edit;
@@ -16,6 +17,7 @@ mod sources;
 mod terminal_edit;
 use preflight::Preflight;
 use binding_edit::BindingDraft;
+use change_review::PendingPort;
 use connection_check::ConnectionCheck;
 use edit::Draft;
 use excitation_edit::{ExcitationDraft, ExcitationInput};
@@ -57,6 +59,8 @@ pub(super) struct PortView
     region_focus: FocusHandle,
     excitation_focus: FocusHandle,
     binding_focus: FocusHandle,
+    review_focus: FocusHandle,
+    review_heading: FocusHandle,
     draft: Option<Draft>,
     terminal_draft: Option<TerminalDraft>,
     region_draft: Option<RegionDraft>,
@@ -66,8 +70,8 @@ pub(super) struct PortView
     preflight: Preflight,
     sources: SourcesView,
     from_preflight: bool,
-    pending: Option<Uuid>,
-    pending_selection: Option<Uuid>,
+    pending: Option<PendingPort>,
+    review_open: bool,
     error: Option<String>,
 }
 
@@ -80,9 +84,10 @@ impl PortView
             terminal_focus: cx.focus_handle().tab_index(90).tab_stop(true), create_focus: cx.focus_handle().tab_index(71).tab_stop(true),
             region_focus: cx.focus_handle().tab_index(90).tab_stop(true),
             excitation_focus: cx.focus_handle().tab_index(91).tab_stop(true), binding_focus: cx.focus_handle().tab_index(92).tab_stop(true),
+            review_focus: cx.focus_handle().tab_index(84).tab_stop(true), review_heading: cx.focus_handle().tab_index(70).tab_stop(true),
             draft: None, terminal_draft: None, region_draft: None, excitation_draft: None, binding_draft: None, connection: ConnectionCheck::new(cx),
             preflight: Preflight::new(cx), sources: SourcesView::new(cx), from_preflight: false, pending: None,
-            pending_selection: None, error: None };
+            review_open: false, error: None };
         view.refresh(report);
         view
     }
@@ -90,17 +95,20 @@ impl PortView
     pub(super) fn refresh(&mut self, report: Value)
     {
         let ports = rows(&report["ports"]);
-        if self.pending.is_some() && uuid(&report["revision_id"]) == self.pending
+        if report["revision_id"] != self.report["revision_id"]
         {
-            self.pending = None;
-            self.selected = self.pending_selection.take().or(self.selected);
+            if let Some(pending) = self.pending.take()
+            {
+                if pending.created && uuid(&report["revision_id"]) == Some(pending.revision)
+                {
+                    self.selected = Some(pending.port);
+                }
+            }
+            self.review_open = false;
+            self.sources.reset();
         }
         self.selected = self.selected.filter(|id| ports.iter().any(|port| uuid(&port["id"]) == Some(*id)))
             .or_else(|| ports.first().and_then(|port| uuid(&port["id"])));
-        if self.report["revision_id"] != report["revision_id"]
-        {
-            self.sources.reset();
-        }
         self.report = report;
         self.error = None;
     }
@@ -138,6 +146,11 @@ impl PortView
         {
             return draft.render(self.error.as_deref(), cx);
         }
+        let pending = self.pending.as_ref().filter(|pending| pending.current(project));
+        if let Some(change) = pending.filter(|_| self.review_open)
+        {
+            return change.render(&self.review_heading, cx);
+        }
         let revision = uuid(&self.report["revision_id"]);
         let current = revision.is_some_and(|revision| revision == project.saved_revision() && revision == project.head());
         let ports = rows(&self.report["ports"]);
@@ -149,9 +162,11 @@ impl PortView
                 .when(current, |header| header.child(control("ports-new", "새 집중 포트", 71).track_focus(&self.create_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.begin_new_port(window, cx))))))
             .when_some(revision, |panel, revision| panel.child(label("ports-revision", format!("저장 개정 {revision}"))))
-            .when(!current && self.pending.is_none(), |panel| panel.child(label("ports-unsaved", "저장 개정의 급전을 조회 중입니다.".to_owned())))
-            .when_some(self.pending, |panel, pending| panel.child(label("ports-pending",
-                format!("적용한 미저장 급전 개정 {pending}"))))
+            .when(!current && pending.is_none(), |panel| panel.child(label("ports-unsaved", "저장 개정의 급전을 조회 중입니다.".to_owned())))
+            .when_some(pending, |panel, pending| panel.child(label("ports-pending",
+                format!("적용한 미저장 급전 개정 {}", pending.revision)))
+                .child(div().flex().child(control("port-review-open", "급전 변경 검토", 84)
+                    .track_focus(&self.review_focus).on_click(cx.listener(|view, _, window, cx| view.open_port_change_review(window, cx))))))
             .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("ports-error").accessibility_id("ports-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())));
         let Some(port) = ports.iter().find(|port| uuid(&port["id"]) == self.selected) else

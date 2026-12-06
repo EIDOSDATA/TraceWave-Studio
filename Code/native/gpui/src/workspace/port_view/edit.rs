@@ -234,10 +234,10 @@ impl Workspace
         window: &mut Window, cx: &mut Context<Self>)
     {
         let result = values.and_then(|values| self.project.apply_desktop_port_properties(revision, id, command, &values));
-        self.finish_port_apply(result, None, window, cx);
+        self.finish_port_apply(result, id, window, cx);
     }
 
-    pub(super) fn finish_port_apply(&mut self, result: Result<MoveReceipt>, new_port: Option<Uuid>,
+    pub(super) fn finish_port_apply(&mut self, result: Result<MoveReceipt>, id: Uuid,
         window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.port_view
@@ -252,8 +252,8 @@ impl Workspace
                     view.excitation_draft = None;
                     view.binding_draft = None;
                     view.from_preflight = false;
-                    view.pending = Some(receipt.new_revision);
-                    view.pending_selection = new_port;
+                    view.pending = Some(super::change_review::PendingPort::new(&self.project, &view.report, receipt.new_revision, id));
+                    view.review_open = false;
                     view.error = None;
                     self.error = self.sync_design(false).err().map(|error| error.to_string());
                     if let Some(focus) = &self.board_save_focus

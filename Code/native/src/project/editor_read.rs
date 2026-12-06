@@ -44,29 +44,19 @@ impl Project
         }
         let document = self.read_revision(expected)?;
         let view = View::new(&document)?;
-        let ports = rows(&document["ports"]).iter().map(|port| {
-            let id = port["id"].as_str().ok_or(Error::Integrity("저장 급전의 ID가 없습니다."))?;
-            let terminal = |terminal: &Value| {
-                let raw = rows(&document["geometry"]).iter().find(|row| row["id"] == *terminal);
-                let layer = raw.and_then(|row| rows(&document["stackup"]).iter().find(|layer| layer["id"] == row["layer_id"]));
-                json!({"id":terminal,"name":raw.map(|row| view.label("geometry", row)),
-                    "layer":layer.map(|row| &row["name"]),"included_in_em":raw.map(|row| &row["include_in_em"])})
-            };
-            let fields = view.fields("port", id)?;
-            let sources = ["resistance", "validity_hz.min", "validity_hz.max"].into_iter().map(|key| {
-                let raw = match key
-                {
-                    "resistance" => &port["resistance"],
-                    "validity_hz.min" => &port["validity_hz"]["min"],
-                    _ => &port["validity_hz"]["max"],
-                };
-                Ok((key, view.quantity(raw)?.0["source_refs"].clone()))
-            }).collect::<Result<BTreeMap<_, _>>>()?;
-            Ok(json!({"id":port["id"],"name":port["name"],"kind":port["kind"],"fields":fields,"sources":sources,
-                "reference_plane":port["reference_plane"],"terminals":[terminal(&port["positive_geometry_id"]),
-                    terminal(&port["reference_geometry_id"])],"marker":canvas_scene::port_marker(&document,port)}))
-        }).collect::<Result<Vec<_>>>()?;
+        let ports = rows(&document["ports"]).iter().map(|port| desktop_port_row(&view, port)).collect::<Result<Vec<_>>>()?;
         Ok(json!({"revision_id":expected,"ports":ports}))
+    }
+
+    /// @brief 미저장 후보의 급전 하나를 동일한 표시 필드로 읽으며 후보를 기록하지 않는다.
+    pub fn desktop_applied_port(&self, expected: Uuid, id: Uuid) -> Result<Value>
+    {
+        self.check_editor_revision(expected)?;
+        let document = self.read_revision(expected)?;
+        let identity = id.to_string();
+        let port = rows(&document["ports"]).iter().find(|port| port["id"] == identity)
+            .ok_or(Error::Conflict("미저장 개정에 검토할 급전이 없습니다."))?;
+        desktop_port_row(&View::new(&document)?, port)
     }
 
     /// @brief 저장한 포트 양단을 공통 DRC의 실제 및 가능 연결 그래프에서 찾는다.
@@ -305,6 +295,27 @@ impl Project
         }
         Ok(result)
     }
+}
+
+/// @brief 저장본과 후보의 급전을 같은 단위·참조·단자 형식으로 표시한다.
+fn desktop_port_row(view: &View<'_>, port: &Value) -> Result<Value>
+{
+    let document = view.document;
+    let id = port["id"].as_str().ok_or(Error::Integrity("급전의 ID가 없습니다."))?;
+    let terminal = |terminal: &Value| {
+        let raw = rows(&document["geometry"]).iter().find(|row| row["id"] == *terminal);
+        let layer = raw.and_then(|row| rows(&document["stackup"]).iter().find(|layer| layer["id"] == row["layer_id"]));
+        json!({"id":terminal,"name":raw.map(|row| view.label("geometry", row)),
+            "layer":layer.map(|row| &row["name"]),"included_in_em":raw.map(|row| &row["include_in_em"])})
+    };
+    let fields = view.fields("port", id)?;
+    let quantities = [("resistance", &port["resistance"]), ("validity_hz.min", &port["validity_hz"]["min"]),
+        ("validity_hz.max", &port["validity_hz"]["max"])];
+    let sources = quantities.into_iter().map(|(key, raw)| Ok((key, view.quantity(raw)?.0["source_refs"].clone())))
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    Ok(json!({"id":port["id"],"name":port["name"],"kind":port["kind"],"fields":fields,"sources":sources,
+        "reference_plane":port["reference_plane"],"terminals":[terminal(&port["positive_geometry_id"]),
+            terminal(&port["reference_geometry_id"])],"marker":canvas_scene::port_marker(document, port)}))
 }
 
 /// @brief 봉인 원본의 탐색 이름을 편집 화면과 같은 순서로 반환한다.
