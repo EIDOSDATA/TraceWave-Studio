@@ -71,18 +71,19 @@ pub(super) struct BindingDraft
 
 impl BindingDraft
 {
-    fn new(port: &Value, revision: Uuid, cx: &mut Context<Workspace>) -> Result<Self>
+    fn new(port: &Value, revision: Uuid, key: Option<&str>, cx: &mut Context<Workspace>) -> Result<Self>
     {
         let id = uuid(&port["id"]).ok_or(Error::Integrity("편집할 포트의 ID가 없습니다."))?;
         let quantities: Vec<_> = QUANTITIES.into_iter().chain(COORDINATES.map(|(key, _, title)| (key, title)))
             .map(|(key, title)| Quantity::new(port, key, title)).collect();
+        let active = key.and_then(|key| quantities.iter().position(|quantity| quantity.key == key)).unwrap_or_default();
         let input_focus = (0..quantities.len()).map(|i| cx.focus_handle().tab_index(92 + i as isize).tab_stop(true)).collect();
         let mut draft = Self {
             id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(), quantities, active: 0,
             changes: BTreeMap::new(), offset: 0, input_focus, previous: cx.focus_handle().tab_index(101).tab_stop(true),
             next: cx.focus_handle().tab_index(102).tab_stop(true),
         };
-        draft.select_quantity(0);
+        draft.select_quantity(active);
         Ok(draft)
     }
 
@@ -196,8 +197,8 @@ impl BindingDraft
 
 impl Workspace
 {
-    /// @brief 같은 저장 개정의 수량과 차원이 일치하는 매개변수 후보를 연다.
-    pub(super) fn begin_port_binding(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 같은 저장 개정의 수량을 열고 진단이 있으면 해당 수량의 참조에 초점을 둔다.
+    pub(super) fn begin_port_binding(&mut self, key: Option<&str>, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.port_view
         {
@@ -209,7 +210,7 @@ impl Workspace
                 }
                 let port = rows(&view.report["ports"]).iter().find(|port| uuid(&port["id"]) == view.selected)
                     .ok_or(Error::Conflict("편집할 포트를 선택하십시오."))?;
-                BindingDraft::new(port, revision, cx)
+                BindingDraft::new(port, revision, key, cx)
             })();
             match result
             {
@@ -217,6 +218,7 @@ impl Workspace
                 {
                     draft.input_focus[draft.active].focus(window, cx);
                     view.binding_draft = Some(draft);
+                    view.from_preflight = false;
                     view.error = None;
                     self.scroll.set_offset(Default::default());
                 }
@@ -286,8 +288,17 @@ impl Workspace
         {
             view.binding_draft = None;
             view.error = None;
-            view.binding_focus.focus(window, cx);
-            self.scroll.set_offset(Default::default());
+            if view.from_preflight
+            {
+                view.from_preflight = false;
+                view.preflight.input_focus.focus(window, cx);
+                self.scroll.scroll_to_bottom();
+            }
+            else
+            {
+                view.binding_focus.focus(window, cx);
+                self.scroll.set_offset(Default::default());
+            }
             cx.notify();
         }
     }

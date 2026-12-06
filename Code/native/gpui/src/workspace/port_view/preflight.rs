@@ -13,6 +13,7 @@ enum Input
 {
     Quantity(&'static str),
     Region(Option<usize>),
+    Binding(&'static str),
     Excitation(super::excitation_edit::ExcitationInput),
     Terminals,
 }
@@ -141,12 +142,16 @@ fn input_for(port: &Value, row: &Value, id: Uuid) -> Option<Input>
         {
             return Some(Input::Region(None));
         }
-        if let Some(coordinate) = super::region_edit::diagnostic_coordinate(port, key)
+        let (key, direct) = if let Some((coordinate, key)) = super::region_edit::diagnostic_coordinate(key)
         {
-            return Some(Input::Region(Some(coordinate)));
+            (key, Input::Region(Some(coordinate)))
         }
-        let (key, _) = QUANTITIES.into_iter().find(|(name, _)| *name == key)?;
-        (field(port, &format!("{key}.mode")) != "parameter").then_some(Input::Quantity(key))
+        else
+        {
+            let (key, _) = QUANTITIES.into_iter().find(|(name, _)| *name == key)?;
+            (key, Input::Quantity(key))
+        };
+        Some(if field(port, &format!("{key}.mode")) == "parameter" { Input::Binding(key) } else { direct })
     })
 }
 
@@ -220,6 +225,7 @@ impl Workspace
         {
             Input::Quantity(key) => self.begin_port_draft_at(Some(key), window, cx),
             Input::Region(coordinate) => self.begin_port_region_draft(coordinate, window, cx),
+            Input::Binding(key) => self.begin_port_binding(Some(key), window, cx),
             Input::Excitation(field) => self.begin_port_excitation_draft(field, window, cx),
             Input::Terminals => self.begin_port_terminal_draft(window, cx),
         }

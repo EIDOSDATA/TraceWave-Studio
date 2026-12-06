@@ -16,12 +16,10 @@ pub(super) const COORDINATES: [(&str, &str, &str); 6] = [
     ("excitation_box.stop.2", "excitation_box.stop[2]", "끝 Z"),
 ];
 
-/// @brief 검사 경로가 가리키는 직접 수량의 입력을 찾는다.
-pub(super) fn diagnostic_coordinate(port: &Value, path: &str) -> Option<usize>
+/// @brief 검사 경로가 가리키는 축의 공개 편집 키와 순번을 찾는다.
+pub(super) fn diagnostic_coordinate(path: &str) -> Option<(usize, &'static str)>
 {
-    COORDINATES.iter().position(|(key, diagnostic, _)| {
-        *diagnostic == path && field(port, &format!("{key}.mode")) != "parameter"
-    })
+    COORDINATES.iter().enumerate().find_map(|(index, (key, diagnostic, _))| (*diagnostic == path).then_some((index, *key)))
 }
 
 pub(super) fn summary(port: &Value) -> Div

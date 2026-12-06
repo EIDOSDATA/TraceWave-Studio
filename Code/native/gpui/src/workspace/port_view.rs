@@ -203,7 +203,7 @@ impl PortView
                         .child(control("ports-edit-excitation", "여기 방향과 극성 편집", 91).track_focus(&self.excitation_focus)
                             .on_click(cx.listener(|view, _, window, cx| view.begin_port_excitation_draft(ExcitationInput::Direction, window, cx))))
                         .child(control("ports-edit-binding", "급전 매개변수 연결", 92).track_focus(&self.binding_focus)
-                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_binding(window, cx)))))
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_binding(None, window, cx)))))
                 }).child(region_edit::summary(port)),
                 Section::Terminals => terminals(port, revision.filter(|_| current), cx).when(current, |panel| {
                     panel.child(div().flex().child(control("ports-edit-terminals", "단자 편집", 90).track_focus(&self.terminal_focus)
