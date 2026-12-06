@@ -2,7 +2,7 @@
 
 mod references;
 
-pub(super) use references::occupied;
+pub(super) use references::{occupied, related_conductors};
 
 use super::{Edit, EditTarget, NativeCommand, PendingEdit, Project, editable_archive_hash, external_key};
 use super::design_sweep::expression::{ExpressionProblem, ParameterGraph, expression_record};

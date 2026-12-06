@@ -2,8 +2,8 @@
 
 use crate::{Error, Result};
 use geo::{Coord, LineString, Polygon, Validation};
-use serde_json::Value;
-use std::collections::BTreeSet;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 const COLLECTIONS: &[&str] = &["materials", "stackup", "nets", "geometry", "ports", "targets", "connections", "manufacturing_profiles"];
@@ -16,6 +16,42 @@ pub(in crate::project) fn occupied(document: &Value, id: &str) -> bool
         || COLLECTIONS.iter().any(|key| rows(&document[*key]).iter().any(|item| item["id"] == id))
         || rows(&document["board"]["cutouts"]).iter().any(|item| item["id"] == id)
         || document["pcb"].as_object().into_iter().flat_map(|tables| tables.values()).flat_map(rows).any(|item| item["id"] == id)
+}
+
+/// @brief 선택한 매개변수 또는 그 파생 수식의 값을 사용하는 저장 도체를 원본 순서로 읽는다.
+pub(in crate::project) fn related_conductors(document: &Value, parameter: &str) -> Vec<Value>
+{
+    let mut dependents = BTreeMap::<&str, Vec<&str>>::new();
+    for (id, record) in document["parameters"].as_object().into_iter().flatten()
+    {
+        for dependency in rows(&record["expression"]["dependencies"]).iter().filter_map(Value::as_str)
+        {
+            dependents.entry(dependency).or_default().push(id);
+        }
+    }
+
+    let mut related = BTreeSet::from([parameter]);
+    let mut pending = vec![parameter];
+    while let Some(id) = pending.pop()
+    {
+        for dependent in dependents.get(id).into_iter().flatten().copied()
+        {
+            if related.insert(dependent)
+            {
+                pending.push(dependent);
+            }
+        }
+    }
+
+    rows(&document["geometry"]).iter().filter(|row| contains_parameter(row, &|id| related.contains(id)))
+        .map(|row| json!({"id":row["id"],"name":row["name"],"kind":row["kind"]})).collect()
+}
+
+fn contains_parameter(value: &Value, includes: &impl Fn(&str) -> bool) -> bool
+{
+    value["parameter_id"].as_str().is_some_and(includes)
+        || value.as_object().is_some_and(|fields| fields.values().any(|child| contains_parameter(child, includes)))
+        || value.as_array().is_some_and(|items| items.iter().any(|child| contains_parameter(child, includes)))
 }
 
 pub(super) fn validate(before: &Value, after: &Value, changes: &[Uuid]) -> Result<()>
@@ -103,9 +139,7 @@ impl ReferenceCheck<'_>
 
     fn relates(&self, value: &Value) -> bool
     {
-        value["parameter_id"].as_str().is_some_and(|id| self.changed.contains(id))
-            || value.as_object().is_some_and(|fields| fields.values().any(|child| self.relates(child)))
-            || value.as_array().is_some_and(|items| items.iter().any(|child| self.relates(child)))
+        contains_parameter(value, &|id| self.changed.contains(id))
     }
 
     fn scalar(&self, value: &Value) -> Option<f64>
@@ -287,4 +321,34 @@ impl ReferenceCheck<'_>
 fn rows(value: &Value) -> &[Value]
 {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn related_conductors_follow_saved_expression_dependencies()
+    {
+        let document = json!({
+            "parameters": {
+                "base": {},
+                "derived": {"expression": {"dependencies": ["base"]}},
+                "nested": {"expression": {"dependencies": ["derived"]}},
+                "independent": {}
+            },
+            "geometry": [
+                {"id": "first", "kind": "pad", "center": [{"parameter_id": "base"}, {"value_si": 0.001}]},
+                {"id": "second", "kind": "line_path", "width": {"parameter_id": "nested"}},
+                {"id": "third", "kind": "pad", "size": [{"parameter_id": "independent"}, {"value_si": 0.002}]},
+                {"id": "fourth", "kind": "line_path", "name": "base", "width": {"value_si": 0.001}}
+            ]
+        });
+        let ids = |parameter| related_conductors(&document, parameter).into_iter()
+            .map(|row| row["id"].clone()).collect::<Vec<_>>();
+        assert_eq!(ids("base"), vec![json!("first"), json!("second")]);
+        assert_eq!(ids("derived"), vec![json!("second")]);
+        assert_eq!(ids("independent"), vec![json!("third")]);
+    }
 }

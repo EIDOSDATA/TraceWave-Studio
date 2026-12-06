@@ -157,7 +157,8 @@ impl Project
                     json!({"symbol":symbol,"id":id,"name":original.map(|parameter| &parameter["name"])})
                 }).collect::<Vec<_>>();
             json!({"id":parameter["id"],"name":parameter["name"],"expression":parameter["expression"]["text"],
-                "bindings":bindings,"evaluated":{"value":value,"unit":unit,"dimension":quantity["dimension"],"display_note":note,"status":quantity["status"],
+                "bindings":bindings,"related_conductors":super::parameter_edit::related_conductors(&document, parameter["id"].as_str().unwrap_or_default()),
+                "evaluated":{"value":value,"unit":unit,"dimension":quantity["dimension"],"display_note":note,"status":quantity["status"],
                     "sources":quantity["source_refs"]},"fields":view.fields()?,"exists":view.original.is_some()})
         }
         else

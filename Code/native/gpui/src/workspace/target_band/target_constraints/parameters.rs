@@ -1,7 +1,8 @@
 //! @brief 저장한 매개변수의 수식, 평가값과 선택 목표의 제약을 조회한다.
 
 use super::{Workspace, control, field, label, project_field, rows, section_title, source_status, text, uuid};
-use super::{draft::LimitMode, parameter_check::ParameterField, parameter_draft::ParameterDraft};
+use super::{draft::LimitMode, parameter_check::ParameterField, parameter_draft::ParameterDraft,
+    related_conductors::RelatedConductors};
 use crate::workspace::named_control;
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
@@ -17,6 +18,7 @@ pub(super) struct ParameterConstraints
     board: FocusHandle,
     pub(super) edit_focus: FocusHandle,
     pub(super) check_focus: FocusHandle,
+    pub(super) conductors: RelatedConductors,
     draft: Option<ParameterDraft>,
     previous: FocusHandle,
     next: FocusHandle,
@@ -28,13 +30,18 @@ impl ParameterConstraints
     {
         Self { report, offset: 0, board: cx.focus_handle().tab_index(66).tab_stop(true),
             edit_focus: cx.focus_handle().tab_index(94).tab_stop(true),
-            check_focus: cx.focus_handle().tab_index(140).tab_stop(true), draft: None,
+            check_focus: cx.focus_handle().tab_index(140).tab_stop(true), conductors: RelatedConductors::new(cx), draft: None,
             previous: cx.focus_handle().tab_index(92).tab_stop(true), next: cx.focus_handle().tab_index(93).tab_stop(true) }
     }
 
     pub(super) fn selected_parameter(&self) -> Option<Uuid>
     {
         uuid(&self.report["selection"]["id"])
+    }
+
+    pub(super) fn conductor_items(&self) -> &Value
+    {
+        &self.report["selection"]["related_conductors"]
     }
 
     pub(super) fn has_draft(&self) -> bool
@@ -46,6 +53,7 @@ impl ParameterConstraints
     {
         let selection = uuid(&self.report["selection"]["id"]);
         self.report = project.desktop_saved_target_parameter_constraints(saved, target, selection)?;
+        self.conductors.reset();
         Ok(())
     }
 
@@ -224,6 +232,7 @@ impl Workspace
                         Ok(report) =>
                         {
                             parameters.report = report;
+                            parameters.conductors.reset();
                             rules.error = None;
                         }
                         Err(error) => rules.error = Some(error.to_string()),
@@ -231,6 +240,17 @@ impl Workspace
                     cx.notify();
                 }
             }
+        }
+    }
+
+    pub(super) fn page_target_parameter_conductors(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(parameters) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+            .and_then(|rules| rules.parameters.as_mut())
+        {
+            let count = rows(parameters.conductor_items()).len();
+            parameters.conductors.page(count, backwards, window, cx);
+            cx.notify();
         }
     }
 

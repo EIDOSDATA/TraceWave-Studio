@@ -1,6 +1,6 @@
 //! @brief 선택한 매개변수의 검사 판정과 편집 경로를 저장 개정에 연결한다.
 
-use super::{Workspace, label, rows, section_title, text};
+use super::{Workspace, label, rows, section_title, text, uuid};
 use super::check::{number, result_status};
 use super::parameters::ParameterConstraints;
 use gpui::{Context, Div, Role, div, prelude::*, px, rgb};
@@ -84,6 +84,7 @@ impl ParameterConstraints
                 .child(label(format!("target-parameter-check-{key}-values"), comparison))
                 .child(label(format!("target-parameter-check-{key}-message"), text(&row["message"]).to_owned()))
         }));
+        let conductors_revision = (current && pending.is_none() && !paths.is_empty()).then(|| uuid(saved)).flatten();
         let revision_label = if current { "검사 개정" } else { "이전 검사 개정" };
         div().child(div().id("target-parameter-check-result").accessibility_id("target-parameter-check-result")
             .role(Role::Group).aria_label("선택 매개변수의 제약 검사").track_focus(&self.check_focus)
@@ -101,6 +102,9 @@ impl ParameterConstraints
             .child(cards)
             .when(!paths.is_empty(), |panel| panel.child(section_title("문제 경로"))
                 .children(paths.into_iter().enumerate().map(|(index, path)| label(format!("target-parameter-check-path-{index}"), path.to_owned()))))
-            .child(fixes))
+            .child(fixes)
+            .when_some(conductors_revision, |panel, revision| {
+                panel.child(self.conductors.render(self.conductor_items(), revision, cx))
+            }))
     }
 }
