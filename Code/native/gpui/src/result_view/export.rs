@@ -21,6 +21,7 @@ enum ExportKind
 {
     Network(&'static str),
     FixedMarkers,
+    Radiation,
 }
 
 impl ExportView
@@ -65,10 +66,29 @@ impl ExportView
                         .when(!active, |button| button.opacity(0.55).tab_stop(false))
                         .when(active, |button| button.on_click(cx.listener(move |workspace, _, _, cx| begin(workspace, kind, cx))))
                 })))
-            .when_some(self.notice.as_ref(), |panel, (message, failed)| {
-                panel.child(div().id("result-export-status").accessibility_id("result-export-status")
-                    .role(if *failed {Role::Alert} else {Role::Status}).aria_label(message.clone()).child(message.clone()))
-            })
+            .children(self.status())
+    }
+
+    /// @brief 같은 외부 파일 게시 흐름으로 선택한 편파 표를 저장한다.
+    pub(super) fn render_radiation(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let active = self.pending.is_none();
+        div().flex().flex_col().gap_1()
+            .child(div().id("radiation-export-controls").anchor_scroll(Some(self.anchor.clone()))
+                .child(control("radiation-export", "현재 θ의 전체 φ 표 CSV 저장", 78).track_focus(&self.focus[0])
+                    .when(!active, |button| button.opacity(0.55).tab_stop(false))
+                    .when(active, |button| button.on_click(cx.listener(|workspace, _, _, cx| {
+                        begin(workspace, ExportKind::Radiation, cx);
+                    })))))
+            .children(self.status())
+    }
+
+    fn status(&self) -> Option<gpui::Stateful<Div>>
+    {
+        self.notice.as_ref().map(|(message, failed)| {
+            div().id("result-export-status").accessibility_id("result-export-status")
+                .role(if *failed {Role::Alert} else {Role::Status}).aria_label(message.clone()).child(message.clone())
+        })
     }
 }
 
@@ -83,6 +103,9 @@ fn begin(workspace: &mut Workspace, kind: ExportKind, cx: &mut Context<Workspace
         {
             ExportKind::Network(format) => project.prepare_result_export(&view.detail["source"], &view.detail["pin"], format),
             ExportKind::FixedMarkers => view.network.prepare_marker_export(project, &view.detail),
+            ExportKind::Radiation => project.prepare_radiation_export(
+                &view.detail["source"], &view.detail["pin"], view.frequency, view.radiation.theta(),
+            ),
         };
         match prepared
         {

@@ -1,10 +1,10 @@
 //! @brief 같은 실행의 직접 각도 표본과 관측 목표를 표시한다.
 
-use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
+use gpui::{ClipboardItem, Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, rgb};
 use serde_json::{Value, json};
 use tracewave_core::Project;
 
-use super::{action, action_with_focus, array, status, table};
+use super::{action, action_with_focus, array, export::ExportView, status, table};
 use crate::workspace::{Workspace, control, scroll_focus, section_title};
 
 const PHI_PAGE_SIZE: usize = 5;
@@ -14,6 +14,9 @@ pub(super) struct RadiationView
     page: Value,
     theta: usize,
     phi_offset: usize,
+    selected_phi: usize,
+    copied: bool,
+    show_conditions: bool,
     target: usize,
     error: Option<String>,
     previous_theta: FocusHandle,
@@ -36,6 +39,9 @@ impl RadiationView
             page: Value::Null,
             theta: 0,
             phi_offset: 0,
+            selected_phi: 0,
+            copied: false,
+            show_conditions: false,
             target: 0,
             error: None,
             previous_theta: cx.focus_handle().tab_index(35).tab_stop(true),
@@ -53,6 +59,9 @@ impl RadiationView
         self.page = Value::Null;
         self.theta = 0;
         self.phi_offset = 0;
+        self.selected_phi = 0;
+        self.copied = false;
+        self.show_conditions = false;
         self.target = 0;
         self.error = None;
     }
@@ -61,13 +70,27 @@ impl RadiationView
     pub(super) fn select_direction(&mut self, theta: usize, phi: usize) -> FocusHandle
     {
         self.theta = theta;
-        self.phi_offset = phi / PHI_PAGE_SIZE * PHI_PAGE_SIZE;
+        self.select_phi(phi);
         self.table_focus.clone()
+    }
+
+    /// @brief 현재 편파 표와 같은 직접 θ 위치를 돌려준다.
+    pub(super) fn theta(&self) -> usize
+    {
+        self.theta
+    }
+
+    fn select_phi(&mut self, phi: usize)
+    {
+        self.selected_phi = phi;
+        self.phi_offset = phi / PHI_PAGE_SIZE * PHI_PAGE_SIZE;
+        self.copied = false;
     }
 
     /// @brief 주파수와 직접 각도 행을 원본 고정 식별자로 다시 확인한다.
     pub(super) fn read(&mut self, project: &Project, detail: &Value, frequency: usize)
     {
+        self.copied = false;
         let mut query = json!({"frequency_index":frequency,"theta_offset":self.theta,"theta_limit":1});
         if let Some(target) = array(&detail["radiation_targets"]).get(self.target)
         {
@@ -88,7 +111,7 @@ impl RadiationView
         }
     }
 
-    pub(super) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, detail: &Value, conditions: Stateful<Div>, export: &ExportView, cx: &mut Context<Workspace>) -> Div
     {
         let mut panel = div().w_full().flex().flex_col().gap_2();
         if let Some(error) = &self.error
@@ -103,6 +126,10 @@ impl RadiationView
         let theta_count = self.page["theta_count"].as_u64().unwrap_or_default() as usize;
         let phi = array(&self.page["phi_deg"]);
         let phi_end = (self.phi_offset + PHI_PAGE_SIZE).min(phi.len());
+        if phi_end == 0
+        {
+            return panel.child(status("radiation-state", "방사 표본 미기록".to_owned()));
+        }
         panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
             .child(status("radiation-theta", format!("θ {theta}° · {} / {theta_count}", self.theta + 1)))
             .when(self.theta > 0, |line| line.child(
@@ -127,7 +154,7 @@ impl RadiationView
                     control("radiation-phi-prev", "이전 φ 묶음", 37).track_focus(&self.previous_phi)
                         .on_click(action_with_focus(cx, |view, _| {
                             let radiation = &mut view.radiation;
-                            radiation.phi_offset = radiation.phi_offset.saturating_sub(PHI_PAGE_SIZE);
+                            radiation.select_phi(radiation.phi_offset.saturating_sub(PHI_PAGE_SIZE));
                             (radiation.phi_offset == 0).then(|| radiation.next_phi.clone())
                         })),
                 ))
@@ -135,7 +162,7 @@ impl RadiationView
                     control("radiation-phi-next", "다음 φ 묶음", 38).track_focus(&self.next_phi)
                         .on_click(action_with_focus(cx, |view, _| {
                             let radiation = &mut view.radiation;
-                            radiation.phi_offset += PHI_PAGE_SIZE;
+                            radiation.select_phi(radiation.phi_offset + PHI_PAGE_SIZE);
                             (radiation.phi_offset + PHI_PAGE_SIZE >= array(&radiation.page["phi_deg"]).len())
                                 .then(|| radiation.previous_phi.clone())
                         })),
@@ -147,7 +174,50 @@ impl RadiationView
                 &["φ", "Eθ", "Eφ", "RHCP", "LHCP", "축비 / 상대 위상"], rows))
             .child(status("radiation-convention",
                 "직접 NF2FF 표본 · 복소 전계 V·s/m · openEMS 원편파 규약 · 독립 물리 검증 미확립".to_owned()))
+            .child(self.sample_controls(phi.len(), cx))
+            .child(control("radiation-show-conditions",
+                if self.show_conditions {"원본 조건 닫기"} else {"원본 조건 보기"}, 45)
+                .aria_expanded(self.show_conditions)
+                .on_click(action(cx, |view, _| view.radiation.show_conditions = !view.radiation.show_conditions)))
+            .when(self.show_conditions, |panel| panel.child(conditions))
+            .child(export.render_radiation(cx))
             .child(self.observation(array(&detail["radiation_targets"]).len(), cx))))
+    }
+
+    /// @brief 방향별 복소 표본 하나를 원래 수치 정밀도의 JSON으로 복사한다.
+    fn sample_controls(&self, count: usize, cx: &mut Context<Workspace>) -> Div
+    {
+        let index = self.selected_phi;
+        let azimuth = number(&self.page["phi_deg"][index], 1., "°");
+        div().flex().flex_wrap().items_center().gap_2()
+            .child(status("radiation-selected-phi", format!("선택 φ {azimuth} · {} / {count}", index + 1)))
+            .when(index > 0, |row| row.child(control("radiation-sample-prev", "이전 φ 표본", 42)
+                .on_click(action(cx, move |view, _| view.radiation.select_phi(index - 1)))))
+            .when(index + 1 < count, |row| row.child(control("radiation-sample-next", "다음 φ 표본", 43)
+                .on_click(action(cx, move |view, _| view.radiation.select_phi(index + 1)))))
+            .child(control("radiation-copy-sample", "선택 표본 복사", 44)
+                .on_click(cx.listener(|workspace, _, _, cx| {
+                    let text = workspace.update_results(|view, _| {
+                        let radiation = &mut view.radiation;
+                        let index = radiation.selected_phi;
+                        let page = &radiation.page;
+                        radiation.copied = true;
+                        json!({
+                            "source":page["source"],"pin":page["pin"],"frequency_hz":page["frequency_hz"][view.frequency],
+                            "theta_deg":page["theta_deg"][0],"phi_deg":page["phi_deg"][index],
+                            "electric_field_unit":page["electric_field_unit"],"e_theta_ri":page["e_theta"][0][index],
+                            "e_phi_ri":page["e_phi"][0][index],"polarization":page["polarization"][0][index],
+                            "polarization_convention":page["polarization_convention"],"status":page["status"]
+                        }).to_string()
+                    });
+                    if let Some(text) = text
+                    {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                    cx.notify();
+                })))
+            .when(self.copied, |row| row.child(div().id("radiation-copy-status").role(Role::Status)
+                .aria_label("선택 표본을 복사했습니다.").child("선택 표본을 복사했습니다.")))
     }
 
     fn observation(&self, count: usize, cx: &mut Context<Workspace>) -> Div

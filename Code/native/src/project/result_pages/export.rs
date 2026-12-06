@@ -117,6 +117,29 @@ impl Project
         Ok(PreparedResultExport {file_name:"network-markers.csv".to_owned(), bytes, sidecar, workspace})
     }
 
+    /// @brief 고정 NF2FF 결과에서 선택한 주파수와 θ의 전체 직접 φ 표본을 내보낸다.
+    pub fn prepare_radiation_export(
+        &self, source: &Value, pin: &Value, frequency: usize, theta: usize,
+    ) -> Result<PreparedResultExport>
+    {
+        let request = json!({"frequency_index":frequency,"theta_offset":theta,"theta_limit":1});
+        let page = self.read_pinned_radiation(source, pin, &request)?;
+        let (bytes, count) = radiation_csv(&page, frequency)?;
+        let sidecar = json!({
+            "schema":"rfad.radiation-polarization-export/0.1","source":source,"pin":pin,
+            "snapshot":page["snapshot"],"source_refs":page["source_refs"],"reference_scope":page["reference_scope"],
+            "frequency_index":frequency,"frequency_hz":page["frequency_hz"][frequency],
+            "theta_index":theta,"theta_deg":page["theta_deg"][0],"phi_count":count,
+            "angle_unit":"degree","electric_field_unit":page["electric_field_unit"],
+            "axial_ratio_unit":"dB","polarization_convention":page["polarization_convention"],
+            "center_m":page["center_m"],"radius_m":page["radius_m"],
+            "interpolation":page["interpolation"],"status":page["status"],"physics_validated":page["physics_validated"],
+            "data_sha256":sha256(&bytes)
+        });
+        let workspace = self.protected_workspace().to_owned();
+        Ok(PreparedResultExport {file_name:"편파-수치.csv".to_owned(), bytes, sidecar, workspace})
+    }
+
     /// @brief 현재 라이브러리와 고정 결과에 같은 교환 형식 및 파일 상한을 적용한다.
     fn encode_network_files(&self, dataset: &Value, table: &NetworkPage, entry: &Value, format: &str, source_name: &str)
         -> Result<(Vec<u8>,String,Value)>
@@ -169,6 +192,64 @@ impl Project
                 Error::MissingArtifact("봉인한 결과 내보내기 파일이 없습니다."),
             error => error,
         })
+    }
+}
+
+/// @brief 기록한 수치 정밀도를 유지하고 정의되지 않은 물리량은 상태와 빈 셀로 구분한다.
+fn radiation_csv(page: &Value, frequency: usize) -> Result<(Vec<u8>,usize)>
+{
+    let phi = page["phi_deg"].as_array().filter(|samples| !samples.is_empty())
+        .ok_or(Error::Resource("내보낼 직접 φ 표본이 없습니다."))?;
+    let mut csv = concat!(
+        "frequency_hz,theta_deg,phi_deg,e_theta_re,e_theta_im,e_phi_re,e_phi_im,",
+        "rhcp_re,rhcp_im,lhcp_re,lhcp_im,axial_ratio_db,axial_ratio_state,relative_phase_deg,relative_phase_state\n"
+    ).to_owned();
+    for (index, azimuth) in phi.iter().enumerate()
+    {
+        let e_theta = &page["e_theta"][0][index];
+        let e_phi = &page["e_phi"][0][index];
+        let polar = &page["polarization"][0][index];
+        let right = &polar["rhcp_ri"];
+        let left = &polar["lhcp_ri"];
+        let cells = [
+            &page["frequency_hz"][frequency], &page["theta_deg"][0], azimuth,
+            &e_theta[0], &e_theta[1], &e_phi[0], &e_phi[1], &right[0], &right[1], &left[0], &left[1],
+            &polar["axial_ratio_db"], &polar["axial_ratio_state"], &polar["relative_phase_deg"], &polar["relative_phase_state"],
+        ];
+        csv.push_str(&cells.map(|value| match value
+        {
+            Value::Null => String::new(),
+            Value::String(state) => state.to_owned(),
+            _ => value.to_string(),
+        }).join(","));
+        csv.push('\n');
+    }
+    Ok((csv.into_bytes(), phi.len()))
+}
+
+#[cfg(test)]
+mod radiation_export_tests
+{
+    use super::*;
+
+    /// @brief 선편파의 무한 축비와 정의되지 않은 위상을 실제 0과 구분한다.
+    #[test]
+    fn radiation_csv_keeps_all_angles_and_undefined_states()
+    {
+        let page = json!({"frequency_hz":[2.8e9,3.4e9],"theta_deg":[30],"phi_deg":[0,30],
+            "e_theta":[[[1,0],[1,0]]],"e_phi":[[[0,0],[0,1]]],
+            "polarization":[[{"rhcp_ri":[1,0],"lhcp_ri":[1,0],"axial_ratio_db":null,
+                "axial_ratio_state":"infinite_linear","relative_phase_deg":null,"relative_phase_state":"undefined_zero_component"},
+                {"rhcp_ri":[0,0],"lhcp_ri":[1,0],"axial_ratio_db":0,"axial_ratio_state":"circular",
+                "relative_phase_deg":90,"relative_phase_state":"defined"}]]});
+        let (bytes,count) = radiation_csv(&page,1).unwrap();
+        let csv = std::str::from_utf8(&bytes).unwrap();
+        let rows = csv.lines().skip(1).collect::<Vec<_>>();
+        assert_eq!(count,2);
+        assert_eq!(rows,[
+            "3400000000.0,30,0,1,0,0,0,1,0,1,0,,infinite_linear,,undefined_zero_component",
+            "3400000000.0,30,30,1,0,0,1,0,0,1,0,0,circular,90,defined",
+        ]);
     }
 }
 

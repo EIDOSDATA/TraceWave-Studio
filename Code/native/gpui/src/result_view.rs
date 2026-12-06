@@ -690,7 +690,12 @@ impl ResultView
         panel = panel.child(self.frequency_controls(samples.len(), frequency, cx));
         match self.tab
         {
-            Tab::Polarization => panel.child(self.radiation.render(&self.detail, cx)),
+            Tab::Polarization =>
+            {
+                let conditions = source_conditions("polarization", &self.detail, div(),
+                    power::reference(&self.detail["descriptor"]));
+                panel.child(self.radiation.render(&self.detail, conditions, &self.export, cx))
+            }
             Tab::Pattern =>
             {
                 let scope = if self.pattern.show_surface { "surface" } else { "cut" };
