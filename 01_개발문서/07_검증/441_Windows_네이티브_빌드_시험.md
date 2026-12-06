@@ -139,6 +139,13 @@ ZIP에서 고지 파일 하나를 바꾸면 최종 설치 경로를 게시하기
 
 다음은 이 설치본의 GPUI 두 창에서 한글 입력과 접근성을 확인하고 승인 시안 84개의 화면별 검수를 진행하는 작업이다. [입력과 접근성](435_GPUI_윈도우_입력과_접근성.md) · [실행 순서](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
 
+## 시안 84 이후 Windows Setup 재검수
+
+- 2026-12-07 KST에 시안 84를 포함한 Windows x64 디버그 검수 빌드로 Setup을 다시 만들었다. 실제 .NET Setup으로 내장 ZIP의 93개 항목을 확인하고 한글 전용 폴더에 설치했다. 최초 조립의 고지 목록에서 OCCT 라이선스와 예외 문서가 빠진 것을 확인한 뒤 공급 배포본의 두 문서를 넣어 다시 제작했다. 최종 ZIP SHA-256은 `db5c6fab8eea58650ee22414e7e36175745fca06781a9af4e95134df39355771`, 85,306,880바이트 Setup의 SHA-256은 `5d074442d1e3e15fcad8fe618f371cca13a9dd58b6fa478781392e8185902323`이다.
+- Windows 시스템 경로만 두고 실행한 설치본의 환경 진단에서 설치 폴더의 OCCT 7.9.3 임시 형상과 openEMS 0.37.0·CSXCAD 0.7.0 응답을 확인했다. 설치한 GPUI SHA-256은 `3ad55232b35859a10d88576871f484ade2e08ea66028cc1dd1688256c4053682`로 검수 빌드와 같았다.
+- 제거와 재설치 전후 설치 파일 94개와 별도 두 포트 프로젝트 154개의 전체 경로·SHA-256이 같았다. 재설치한 실제 본창에서 저장 개정 `cdc09624-bd05-46e4-8889-0b64855c220e`와 ‘openEMS 101점 두 포트 등록’을 열었다. 기존 S11의 2 GHz 표본은 `-0.118335859 +0.0593064603j`, `-17.56450236 dB`, P1 기준 50 Ω였다. 같은 원본의 A/B 비교 그림에서 실선과 파선, 공통 주파수 8/8과 복소 차이 계산 8/8을 확인했다.
+- 이 PC의 Setup은 Authenticode `NotSigned` 상태다. 현재 Windows 인증서 저장소에 유효한 코드 서명 개인 키가 없었고 Windows Sandbox 실행 파일도 없었다. 별도 Windows 호스트의 설치·제거·재설치, 서명과 macOS Metal 검수는 환경을 준비한 뒤 재개한다. [Windows 실기와 승인 시안](435_GPUI_윈도우_입력과_접근성.md) · [실행 순서](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
+
 ## Linux X11과 Wayland 창 검수
 
 2026-12-06 KST에 Canonical의 Ubuntu 24.04 x64 이미지 SHA-256 `2a790896740b14d637dbdc583cce1ba081ac53b9e9cdb46dc09a2f73abbd9934`을 확인했다. 작업 폴더에 별도 `TraceWave-Validation` WSL2 배포판을 만들었다. 기본 배포판은 기존 `Ubuntu-24.04`였으며, 기존 두 배포판은 각각 등록된 D: 경로의 VHDX를 찾지 못했다. 새 배포판에서 커널 `6.18.58.1`, WSLg `1.0.79`, `DISPLAY=:0`과 `wayland-0` 소켓을 확인했다. [Canonical 이미지](https://cloud-images.ubuntu.com/wsl/releases/24.04/current/) · [Microsoft WSL 배포판 가져오기](https://learn.microsoft.com/en-us/windows/wsl/basic-commands#import-a-distribution)
