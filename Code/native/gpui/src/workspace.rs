@@ -26,6 +26,7 @@ mod pcb_import;
 mod problems_view;
 mod solver_conditions;
 mod solver_run;
+mod study_progress;
 mod target_band;
 
 use draw_geometry::Tool;
@@ -43,6 +44,7 @@ enum Pane
     Conditions,
     SolverReview,
     GridStudy,
+    StudyProgress,
 }
 
 pub struct Workspace
@@ -88,6 +90,8 @@ pub struct Workspace
     conditions: Option<Box<solver_conditions::ConditionsView>>,
     solver_execution: Option<solver_run::SolverExecution>,
     grid_study: Option<Box<solver_conditions::GridStudy>>,
+    study_progress: Option<Box<study_progress::StudyProgress>>,
+    study_watch: Option<Uuid>,
     rule_results: Option<target_band::RuleResults>,
     jobs: Option<job_view::JobView>,
     job_dock: job_view::JobDock,
@@ -206,6 +210,8 @@ impl Workspace
             conditions: None,
             solver_execution: None,
             grid_study: None,
+            study_progress: None,
+            study_watch: None,
             rule_results: None,
             jobs: None,
             job_dock: job_view::JobDock::default(),
@@ -795,6 +801,10 @@ impl Render for Workspace
             let history = (self.project.head() == saved).then(|| self.project.history_status());
             return self.with_job_dock(view.child(self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.").render(history.as_ref(), cx)), cx);
         }
+        if let Some(study) = self.study_progress.as_ref().filter(|_| self.pane == Pane::StudyProgress)
+        {
+            return self.with_job_dock(view.child(study.render(&self.project, self.grid_study.is_some(), cx)), cx);
+        }
         if let Some(study) = self.grid_study.as_ref().filter(|_| self.pane == Pane::GridStudy)
         {
             let revision = (self.project.head() == self.project.saved_revision()).then(|| self.project.saved_revision());
@@ -963,7 +973,7 @@ impl Workspace
     /// @brief 명시적으로 요청한 채택 사본을 연 뒤에만 원본의 작업 보기를 교체한다.
     pub(crate) fn open_adopted_sweep_copy(&mut self, cx: &mut Context<Self>) -> Result<()>
     {
-        if self.project.desktop_active_solver_run().is_some()
+        if self.project.desktop_active_solver_run().is_some() || self.project.desktop_active_grid_study().is_some()
         {
             return Err(tracewave_core::Error::Conflict("openEMS 작업이 종료된 뒤 다른 프로젝트를 열 수 있습니다."));
         }
@@ -992,7 +1002,7 @@ impl Workspace
 
     fn return_to_original(&mut self, cx: &mut Context<Self>)
     {
-        if self.project.desktop_active_solver_run().is_some()
+        if self.project.desktop_active_solver_run().is_some() || self.project.desktop_active_grid_study().is_some()
         {
             self.error = Some("openEMS 작업이 종료된 뒤 원래 프로젝트로 돌아갈 수 있습니다.".to_owned());
         }

@@ -6,7 +6,7 @@ mod assessment;
 mod radiation;
 mod adaptive;
 mod desktop;
-pub use desktop::{DesktopStudyInput, DesktopStudyPlan};
+pub use desktop::{DesktopStudyAction, DesktopStudyInput, DesktopStudyPlan};
 
 use super::*;
 use crate::solver::{make_native_plan, solver_digest, verify_transform};

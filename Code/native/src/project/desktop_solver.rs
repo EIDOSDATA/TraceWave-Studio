@@ -154,7 +154,9 @@ impl Project
     /// @brief 본창을 닫기 전에 소유한 openEMS 작업자를 회수하고 종료 이벤트를 저장한다.
     pub fn stop_desktop_solver(&mut self) -> Result<()>
     {
-        self.stop_solver(OffsetDateTime::now_utc().unix_timestamp())
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        self.stop_solver(now)?;
+        self.park_studies(now)
     }
 
     fn run_preparation_job(&mut self, command: Uuid, method: &str, input: &Value, revision: Uuid,

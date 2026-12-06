@@ -736,7 +736,7 @@ fn source_button(id: String, title: String, index: usize, selected: bool) -> Sta
         .cursor_pointer().text_sm().child(title)
 }
 
-fn power_table(items: &[&Value]) -> Stateful<Div>
+pub(crate) fn power_table(items: &[&Value]) -> Stateful<Div>
 {
     table("result-power-table", "전력과 효율 표", &["성분", "기록 값", "기준", "상태"],
         items.iter().map(|row| power_row(row)).collect())

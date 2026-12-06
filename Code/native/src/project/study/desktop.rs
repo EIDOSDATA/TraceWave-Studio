@@ -1,6 +1,7 @@
 //! @brief 데스크톱의 격자 연구 입력을 읽고 검사 후 같은 개정에 계획을 봉인한다.
 
-use super::{Project, StudyCreate, StudyPlans, Specification, estimated_memory, initial_specification, solver_digest, verify_transform};
+use super::{Project, StudyControl, StudyCreate, StudyPlans, Specification, estimated_memory, initial_specification,
+    solver_digest, verify_transform};
 use crate::{Error, Result, canonical_hash, native_openems, solver::MAX_RUN_SECONDS};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -15,6 +16,28 @@ struct InputOwner
     command: Uuid,
     specification: Value,
     reference: Value,
+}
+
+/// @brief 본창이 사용자 입력으로 접수할 수 있는 연구 제어이다.
+#[derive(Clone, Copy)]
+pub enum DesktopStudyAction
+{
+    Start,
+    Cancel,
+    Resume,
+}
+
+impl DesktopStudyAction
+{
+    fn method(self) -> &'static str
+    {
+        match self
+        {
+            Self::Start => "study.start",
+            Self::Cancel => "study.cancel",
+            Self::Resume => "study.resume",
+        }
+    }
 }
 
 pub struct DesktopStudyInput
@@ -71,6 +94,76 @@ impl DesktopStudyPlan
 
 impl Project
 {
+    /// @brief 다른 화면에서도 진행할 수 있도록 현재 연구의 식별자를 읽는다.
+    pub fn desktop_active_grid_study(&self) -> Option<Uuid>
+    {
+        self.state.studies.values().find(|study| study.state.active()).map(|study| study.id)
+    }
+
+    /// @brief 공개 연구의 동일한 영수증과 네이티브 슬롯을 사용해 제어 요청을 접수한다.
+    pub fn control_desktop_study(&mut self, study: Uuid, action: DesktopStudyAction, command: Uuid) -> Result<Value>
+    {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let epoch = self.issue_epoch(now)?.id;
+        let key = format!("gpui-grid-study-control-{command}");
+        let method = action.method();
+        let digest = canonical_hash(&json!({"method":method,"context":{"project_id":self.id()},"input":{"study_id":study}}))?;
+        let executable = native_openems();
+        self.control_study(StudyControl {method,id:study,epoch,key:&key,digest}, executable.as_deref(), false, now)
+    }
+
+    /// @brief 해당 연구가 소유한 준비 작업과 openEMS의 영속 상태만 한 차례 진행한다.
+    pub fn tick_desktop_study(&mut self, id: Uuid) -> Result<()>
+    {
+        if self.desktop_active_grid_study() != Some(id)
+        {
+            return Ok(());
+        }
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let executable = native_openems();
+        let job = self.state.studies.get(&id).and_then(|study| study.current_job)
+            .and_then(|key| self.state.jobs.get(&key)).map(|job| job.id);
+        if let Some(id) = job
+        {
+            self.run_pending_matching(now, |row| row.id == id)?;
+            self.tick_solver(executable.as_deref(), now)?;
+        }
+        self.tick_study(executable.as_deref(), now)
+    }
+
+    /// @brief 현재 또는 최근 후보 시도의 작업 상태와 봉인 산출물 참조를 읽는다.
+    pub fn desktop_study_progress(&self, id: Uuid) -> Result<Value>
+    {
+        let study = self.state.studies.get(&id).ok_or(Error::MissingArtifact("현재 프로젝트의 연구를 찾을 수 없습니다."))?;
+        let cases = study.cases.iter().map(|case| {
+            let job = case.attempts.last().and_then(|owner| self.state.jobs.get(owner));
+            let preparing = job.filter(|job| matches!(job.operation, crate::project::Operation::SolverPrepare { .. }));
+            let solving = job.filter(|job| matches!(job.operation, crate::project::Operation::SolverRun { .. }));
+            let prepare = if case.prepared_plan.is_some()
+            {
+                "completed"
+            }
+            else
+            {
+                preparing.map_or("queued", |job| job.state())
+            };
+            let solve = if case.result_id.is_some()
+            {
+                "completed"
+            }
+            else
+            {
+                solving.map_or("queued", |job| job.state())
+            };
+            json!({"grid_mm":case.grid_mm,"prepare":prepare,"solve":solve,"result_id":case.result_id,
+                "attempt_count":case.attempts.len(),"job_id":job.map(|job| job.id)})
+        }).collect::<Vec<_>>();
+        let current = study.current_job.and_then(|key| self.state.jobs.get(&key));
+        Ok(json!({"study_id":id,"name":study.name,"state":study.state,"active":study.state.active(),"snapshot":study.snapshot,
+            "message":study.message,"cases":cases,"current_job":current.map(|job| job.id),
+            "current_events":current.map(|job| job.events.len()),"current_revision":self.saved_revision()}))
+    }
+
     /// @brief 선택한 저장 조건의 원문에서 편집 초안을 시작한다.
     pub fn desktop_study_seed(&self, revision: Uuid, condition: Uuid) -> Result<Value>
     {

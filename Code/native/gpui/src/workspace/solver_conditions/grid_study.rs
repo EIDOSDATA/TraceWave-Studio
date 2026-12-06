@@ -1,6 +1,6 @@
 //! @brief 저장 해석 조건으로 격자 연구 초안을 편집하고 검토한 계획을 해당 개정에 고정한다.
 
-use super::{Pane, Workspace, control, label, rows, section_title, shown, table_with_spans, termination::output_number, text};
+use super::{Pane, Workspace, control, label, rows, section_title, shown, table_with_spans, termination::output_number, text, uuid};
 use crate::{note::Note, workspace::scroll_focus};
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, SharedString, Subscription,
     Window, div, prelude::*, rgb};
@@ -219,7 +219,10 @@ impl GridStudy
             if let PlanStatus::Saved(receipt) = &self.status
             {
                 pane = pane.child(message("grid-study-saved", Role::Status, format!(
-                    "연구 저장 완료 · 연구 {} · 스냅샷 {}", text(&receipt["study_id"]), text(&receipt["snapshot"]["snapshot_id"]))));
+                    "연구 저장 완료 · 연구 {} · 스냅샷 {}", text(&receipt["study_id"]), text(&receipt["snapshot"]["snapshot_id"]))))
+                    .when_some(uuid(&receipt["study_id"]), |pane, id| pane.child(div().flex()
+                        .child(control("grid-study-open-progress", "저장한 연구 진행 열기", 62)
+                            .on_click(cx.listener(move |view, _, window, cx| view.open_study_progress(Some(id), window, cx))))));
             }
         }
         else
@@ -385,6 +388,12 @@ impl Workspace
                 }
             }
         }
+        self.return_to_grid_study(window, cx);
+    }
+
+    /// @brief 보존한 초안으로 돌아갈 때 첫 입력에 키보드 초점을 복원한다.
+    pub(in crate::workspace) fn return_to_grid_study(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
         self.pane = Pane::GridStudy;
         self.scroll.set_offset(Default::default());
         if let Some(study) = &self.grid_study

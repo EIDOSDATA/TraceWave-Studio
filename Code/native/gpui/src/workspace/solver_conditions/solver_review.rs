@@ -143,6 +143,8 @@ impl ConditionsView
                     bar.child(control("solver-input-study", "새 격자 연구", 39)
                         .on_click(cx.listener(|view, _, window, cx| view.open_grid_study(window, cx))))
                 })
+                .child(control("solver-input-study-progress", "연구 진행", 40)
+                    .on_click(cx.listener(|view, _, window, cx| view.open_study_progress(None, window, cx))))
                 .when(checked.is_some() && !mesh, |bar| {
                     bar.child(control("solver-input-ports", "급전 정의 열기", 33)
                         .on_click(cx.listener(|view, _, window, cx| {
