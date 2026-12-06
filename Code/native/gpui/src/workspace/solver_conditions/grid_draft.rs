@@ -9,8 +9,10 @@ use serde_json::Value;
 use tracewave_core::{DesktopGridSettings, Error, MoveReceipt, Project, Result};
 use uuid::Uuid;
 
+mod air;
 mod boundary;
 mod local_mesh;
+use air::AirDraft;
 use boundary::BoundaryDraft;
 use local_mesh::LocalMeshDraft;
 
@@ -29,6 +31,7 @@ pub(super) struct GridDraft
     source_name: String,
     command: Uuid,
     inputs: [Entity<Note>; FIELDS.len()],
+    air: AirDraft,
     boundary: BoundaryDraft,
     local: LocalMeshDraft,
     apply_focus: FocusHandle,
@@ -46,14 +49,15 @@ impl GridDraft
             let (id, title, key, _) = FIELDS[index];
             let value = &record["settings"][key];
             let initial = if value.is_number() { value.to_string() } else { String::new() };
-            cx.new(|cx| Note::new(id, title, cx).with_tab_index(40 + index as isize).with_value(initial))
+            cx.new(|cx| Note::new(id, title, cx).with_tab_index(34 + index as isize).with_value(initial))
         });
+        let air = AirDraft::new(&record["settings"]["mesh_policy"], cx);
         let boundary = BoundaryDraft::new(&record["settings"]["boundary_conditions"], scroll.clone(), window, cx);
         let local = LocalMeshDraft::new(rows(&record["settings"]["local_mesh"]), targets, scroll.clone(), cx);
         let apply_focus = cx.focus_handle().tab_index(90).tab_stop(true);
         let actions = ScrollAnchor::for_handle(scroll);
         let reveal = scroll_focus(&apply_focus, &actions, window, cx);
-        Ok(Self { revision, source, source_name: text(&record["name"]).to_owned(), command: Uuid::new_v4(), inputs, boundary,
+        Ok(Self { revision, source, source_name: text(&record["name"]).to_owned(), command: Uuid::new_v4(), inputs, air, boundary,
             local, apply_focus, actions, _scroll: reveal })
     }
 
@@ -66,7 +70,7 @@ impl GridDraft
         };
         let number = |input: &str, path| input.trim().parse::<f64>().ok().filter(|number| number.is_finite())
             .ok_or_else(|| Error::FieldContext { cause: Box::new(Error::Unit("밀리미터 단위의 유한한 숫자를 입력하십시오.")), path });
-        if self.local.composing(cx)
+        if self.local.composing(cx) || self.air.composing(cx)
         {
             return Err(Error::Conflict("입력 중인 문자 조합을 완료하십시오."));
         }
@@ -87,6 +91,7 @@ impl GridDraft
             air_padding_mm: number(padding, FIELDS[2].3)?,
             curve_tolerance_mm: number(curve, FIELDS[3].3)?,
             feature_subdivisions,
+            graded_air: self.air.value(cx)?,
             boundary_conditions: self.boundary.values()?,
             local_mesh: local.as_deref(),
         })
@@ -99,6 +104,7 @@ impl GridDraft
             .child(label("solver-grid-source", format!("기준 조건 {}", self.source_name)))
             .child(div().flex().flex_wrap().gap_2().children(self.inputs.iter().map(|input|
                 div().flex_1().min_w(px(175.)).child(input.clone()))))
+            .child(self.air.render(cx))
             .child(self.boundary.render(cx))
             .child(self.local.render(cx))
             .when_some(error, |pane, error| pane.child(div().id("solver-grid-error").accessibility_id("solver-grid-error")
@@ -127,6 +133,10 @@ impl GridDraft
             else if *path == boundary::FIELD_PATH
             {
                 self.boundary.focus_error(window, cx);
+            }
+            else if let Some(focus) = self.air.error_focus(path, cx)
+            {
+                focus.focus(window, cx);
             }
             return format!("{error} · {path}");
         }
@@ -210,7 +220,8 @@ impl Workspace
         {
             return;
         };
-        if draft.local.composing(cx) || draft.inputs.iter().any(|input| input.read(cx).committed_value().is_none())
+        if draft.local.composing(cx) || draft.air.composing(cx)
+            || draft.inputs.iter().any(|input| input.read(cx).committed_value().is_none())
         {
             return;
         }

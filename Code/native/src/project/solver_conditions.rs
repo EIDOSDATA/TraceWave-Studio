@@ -30,8 +30,17 @@ pub struct DesktopGridSettings<'a>
     pub air_padding_mm: f64,
     pub curve_tolerance_mm: f64,
     pub feature_subdivisions: Option<u64>,
+    pub graded_air: Option<DesktopGradedAir>,
     pub boundary_conditions: Option<[&'a str; 6]>,
     pub local_mesh: Option<&'a [Value]>,
+}
+
+/// @brief 공기 격자의 셀 폭과 인접 셀 성장률을 설정한다.
+#[derive(serde::Serialize)]
+pub struct DesktopGradedAir
+{
+    pub air_cell_mm: f64,
+    pub growth_ratio: f64,
 }
 
 impl Project
@@ -89,6 +98,21 @@ impl Project
             {
                 settings.insert(field.to_owned(), value);
             }
+        }
+        if let Some(air) = changes.graded_air
+        {
+            let original = settings.get("mesh_policy").unwrap_or(&Value::Null);
+            let same_number = |key: &str, value| {
+                let previous = &original[key];
+                if previous.as_f64() == Some(value) { previous.clone() } else { json!(value) }
+            };
+            let policy = json!({"kind":"graded_air","air_cell_mm":same_number("air_cell_mm",air.air_cell_mm),
+                "growth_ratio":same_number("growth_ratio",air.growth_ratio)});
+            settings.insert("mesh_policy".to_owned(), policy);
+        }
+        else
+        {
+            settings.remove("mesh_policy");
         }
         if let Some(rules) = changes.local_mesh
         {
