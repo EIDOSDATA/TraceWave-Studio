@@ -1,11 +1,10 @@
 //! @brief 선택한 도체 범위에서 각 기대 관계의 저장 개정 판정을 표시한다.
 
 use super::{Workspace, control, label, rows, section_title, text, uuid};
+use super::super::RULE_INCLUSIONS as SCOPES;
 use crate::workspace::named_control;
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
-
-const SCOPES: [(&str, &str); 3] = [("all", "전체 도체"), ("em", "EM 포함"), ("export", "출력 포함")];
 
 pub(super) struct Verification
 {

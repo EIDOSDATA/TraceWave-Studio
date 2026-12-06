@@ -21,6 +21,7 @@ use edit::{BandDraft, BandEdit};
 use manufacturing::Manufacturing;
 use target_constraints::TargetConstraints;
 
+const RULE_INCLUSIONS: [(&str, &str); 3] = [("all", "전체 도체"), ("em", "EM 포함"), ("export", "출력 포함")];
 const PAGE_ROWS: usize = 16;
 const FREQUENCIES: [(&str, &str); 3] =
 [

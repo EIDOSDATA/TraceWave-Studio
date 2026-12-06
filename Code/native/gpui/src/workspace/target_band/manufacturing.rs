@@ -7,8 +7,10 @@ use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+mod check;
 mod editor;
 mod unit;
+use check::Verification;
 use editor::Draft;
 use unit::UnitDraft;
 
@@ -31,6 +33,7 @@ pub(super) struct Manufacturing
     draft: Option<Draft>,
     unit: Option<UnitDraft>,
     pending: Option<Applied>,
+    verification: Verification,
     error: Option<String>,
 }
 
@@ -43,8 +46,8 @@ impl Manufacturing
             .or_else(|| records.first().and_then(|row| uuid(&row["id"])));
         Self { report, selected, limit: None, back: cx.focus_handle().tab_index(65).tab_stop(true),
             new_focus: cx.focus_handle().tab_index(66).tab_stop(true), edit_focus: cx.focus_handle().tab_index(67).tab_stop(true),
-            unit_focus: cx.focus_handle().tab_index(86).tab_stop(true),
-            draft: None, unit: None, pending: None, error: None }
+            unit_focus: cx.focus_handle().tab_index(88).tab_stop(true),
+            draft: None, unit: None, pending: None, verification: Verification::new(cx), error: None }
     }
 
     pub(super) fn render(&self, from_constraints: bool, clean: bool, cx: &mut Context<Workspace>) -> Div
@@ -91,14 +94,16 @@ impl Manufacturing
                     .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
                     .on_click(cx.listener(move |view, _, _, cx| view.select_manufacturing_rule(id, cx))))
             }));
-        let panel = panel.child(profiles);
+        let clean = clean && self.pending.is_none();
+        let panel = panel.child(profiles).child(self.verification.render(self.selected, &self.report["revision_id"], clean, cx));
         let record = records.iter().find(|record| uuid(&record["id"]) == self.selected);
-        panel.when_some(record, |panel, record| panel.child(self.selected_record(record, clean && self.pending.is_none(), cx)))
+        panel.when_some(record, |panel, record| panel.child(self.selected_record(record, clean, cx)))
     }
 
     fn selected_record(&self, record: &Value, clean: bool, cx: &mut Context<Workspace>) -> Div
     {
         let fields = &record["fields"];
+        let report = self.verification.current(self.selected, &self.report["revision_id"], clean);
         let limits = rows(fields).iter().filter_map(|descriptor| descriptor["key"].as_str()?.strip_suffix(".value")
             .map(|key| Limit::read(fields, descriptor, key))).collect::<Vec<_>>();
         let picked = self.limit.as_deref().or_else(|| limits.first().map(|limit| limit.key));
@@ -109,17 +114,18 @@ impl Manufacturing
             .children(limits.iter().enumerate().map(|(index, limit)| {
                 let active = Some(limit.key) == picked;
                 let key = limit.key.to_owned();
-                let caption = if limit.verdict == "적용 안 함"
+                let verdict = check::verdict(report, limit.key, limit.verdict);
+                let caption = if verdict == "적용 안 함" && limit.verdict == "적용 안 함"
                 {
-                    format!("{} · {} · {}", limit.title, limit.source, limit.verdict)
+                    format!("{} · {} · {}", limit.title, limit.source, verdict)
                 }
                 else
                 {
-                    format!("{} · {} {} · {} · {}", limit.title, limit.value, limit.unit, limit.source, limit.verdict)
+                    format!("{} · {} {} · {} · {}", limit.title, limit.value, limit.unit, limit.source, verdict)
                 };
-                named_control_frame(format!("manufacturing-limit-{}", limit.key), caption, 78 + index as isize)
+                named_control_frame(format!("manufacturing-limit-{}", limit.key), caption, 82 + index as isize)
                     .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
-                    .child(columns([limit.title, &limit.value, limit.unit, limit.source, limit.verdict]))
+                    .child(columns([limit.title, &limit.value, limit.unit, limit.source, verdict]))
                     .on_click(cx.listener(move |view, _, _, cx| view.select_manufacturing_limit(&key, cx)))
             }));
         let targets = rows(&record["targets"]);
@@ -136,9 +142,10 @@ impl Manufacturing
                 panel.child(section_title(format!("{} 출처", limit.title)))
                     .child(sources(limit.sources, "", "manufacturing-limit-source"))
                     .when(!limit.note.is_empty(), |panel| panel.child(label("manufacturing-limit-note", limit.note.to_owned())))
+                    .when_some(report, |panel, report| panel.child(check::detail(report, limit.key)))
                     .when(clean && project_choices(fields, &format!("{}.unit", limit.key)).count() > 1, |panel| {
                         let key = limit.key.to_owned();
-                        panel.child(div().flex().child(control("manufacturing-limit-change-unit", "선택한 한계 표시 단위 변경", 86)
+                        panel.child(div().flex().child(control("manufacturing-limit-change-unit", "선택한 한계 표시 단위 변경", 88)
                             .track_focus(&self.unit_focus)
                             .on_click(cx.listener(move |view, _, window, cx| view.begin_manufacturing_unit(&key, window, cx)))))
                     })
@@ -155,7 +162,7 @@ struct Limit<'a>
     value: String,
     unit: &'a str,
     source: &'a str,
-    verdict: &'a str,
+    verdict: &'static str,
     sources: &'a Value,
     note: &'a str,
 }

@@ -40,6 +40,7 @@ enum ReportMode
     Full,
     Blocking,
     Connections,
+    Manufacturing,
 }
 
 impl Status
@@ -108,6 +109,11 @@ pub(super) fn check(document: &Value, data: &Value) -> Result<Value>
 pub(in crate::project) fn check_connections(document: &Value, inclusion: &str) -> Result<Value>
 {
     check_with(document, &json!({"inclusion":inclusion,"target_ids":[],"manufacturing_profile_id":null}), ReportMode::Connections)
+}
+
+pub(in crate::project) fn check_manufacturing(document: &Value, profile: uuid::Uuid, inclusion: &str) -> Result<Value>
+{
+    check_with(document, &json!({"inclusion":inclusion,"target_ids":[],"manufacturing_profile_id":profile}), ReportMode::Manufacturing)
 }
 
 fn check_with(document: &Value, data: &Value, mode: ReportMode) -> Result<Value>
@@ -352,6 +358,7 @@ struct Report<'a>
     scope: Value,
     mode: ReportMode,
     counts: [usize; 4],
+    rules: BTreeMap<String, [usize; 4]>,
     checks: Vec<Value>,
     issues: Vec<Option<Value>>,
 }
@@ -360,7 +367,7 @@ impl<'a> Report<'a>
 {
     fn new(document: &'a Value, scope: Value, mode: ReportMode) -> Self
     {
-        Self { document, scope, mode, counts: [0; 4], checks: Vec::new(), issues: Vec::new() }
+        Self { document, scope, mode, counts: [0; 4], rules: BTreeMap::new(), checks: Vec::new(), issues: Vec::new() }
     }
 
     fn failed(&mut self, check: Check<'_>) -> Result<()>
@@ -373,6 +380,23 @@ impl<'a> Report<'a>
         if self.mode == ReportMode::Connections && check.details["connection_id"].is_null()
         {
             return Ok(());
+        }
+        if self.mode == ReportMode::Manufacturing
+        {
+            if check.details["profile_id"].is_null() && check.rule != "manufacturing_coverage"
+            {
+                return Ok(());
+            }
+            if let Some(counts) = self.rules.get_mut(check.rule)
+            {
+                counts[status as usize] += 1;
+            }
+            else
+            {
+                let mut counts = [0; 4];
+                counts[status as usize] = 1;
+                self.rules.insert(check.rule.to_owned(), counts);
+            }
         }
         self.counts[status as usize] += 1;
         let retain_check = self.mode != ReportMode::Blocking && self.checks.len() < MAX_CHECKS;
@@ -457,18 +481,22 @@ impl<'a> Report<'a>
 
     fn result(self, connectivity: Value, statistics: Value) -> Result<Value>
     {
-        let [passed, failed, not_evaluated, not_applicable] = self.counts;
+        let [_, failed, not_evaluated, _] = self.counts;
         let check_count: usize = self.counts.iter().sum();
         let issue_count = failed + not_evaluated;
         let status = if failed > 0 { Status::Failed } else if not_evaluated > 0 { Status::NotEvaluated } else { Status::Passed };
         let mut result = json!({"profile":"rfad.design-checks/0.1","project_id":self.document["project_id"],
             "revision_id":self.document["revision_id"],"revision_hash":canonical_hash(self.document)?,
-            "scope":self.scope,"status":status.name(),"counts":{"passed":passed,"failed":failed,
-            "not_evaluated":not_evaluated,"not_applicable":not_applicable},"check_count":check_count,"issue_count":issue_count,
+            "scope":self.scope,"status":status.name(),"counts":json_counts(self.counts),"check_count":check_count,"issue_count":issue_count,
             "checks_truncated":check_count > self.checks.len(),"issues_truncated":issue_count > self.issues.len(),
             "checks":self.checks,"issues":self.issues,"connectivity":connectivity,"statistics":statistics,
             "geometry_method":"analytic_segments_circular_arcs_float64","numeric_guard_is_metrology_uncertainty":false,
             "automatic_repair":false,"solver_ready":false,"physics_verified":false,"manufacturing_verified":false});
+        if self.mode == ReportMode::Manufacturing
+        {
+            result["rule_counts"] = Value::Object(self.rules.into_iter().map(|(key, counts)| (key, json_counts(counts))).collect());
+            return Ok(result);
+        }
         if self.mode == ReportMode::Connections
         {
             return Ok(result);
@@ -486,6 +514,11 @@ impl<'a> Report<'a>
         }
         Ok(result)
     }
+}
+
+fn json_counts([passed, failed, not_evaluated, not_applicable]: [usize; 4]) -> Value
+{
+    json!({"passed":passed,"failed":failed,"not_evaluated":not_evaluated,"not_applicable":not_applicable})
 }
 
 #[cfg(test)]
@@ -509,6 +542,28 @@ mod tests
         assert_eq!(result["counts"]["passed"], 1);
         assert_eq!(result["checks"][0]["details"]["connection_id"], "rule");
         assert_eq!(result["checks_truncated"], false);
+        Ok(())
+    }
+
+    #[test]
+    fn desktop_manufacturing_rules_count_past_the_display_limit() -> Result<()>
+    {
+        let document = json!({"project_id":"project","revision_id":"revision"});
+        let mut report = Report::new(&document, json!({"inclusion":"all"}), ReportMode::Manufacturing);
+        report.add(Status::Failed, Check::new("board_containment", "", Vec::new(), Vec::new()))?;
+        let width = || Check::new("minimum_width", "", Vec::new(), vec!["manufacturing_profiles.profile.rules.minimum_width".to_owned()])
+            .details(json!({"profile_id":"profile"}));
+        for _ in 0..MAX_CHECKS + 1
+        {
+            report.add(Status::Passed, width())?;
+        }
+        report.add(Status::Failed, width())?;
+        let result = report.result(Value::Null, Value::Null)?;
+        assert_eq!(result["rule_counts"]["minimum_width"]["passed"], MAX_CHECKS + 1);
+        assert_eq!(result["rule_counts"]["minimum_width"]["failed"], 1);
+        assert_eq!(result["counts"]["failed"], 1);
+        assert_eq!(result["checks_truncated"], true);
+        assert_eq!(result["issues"][0]["rule"], "minimum_width");
         Ok(())
     }
 

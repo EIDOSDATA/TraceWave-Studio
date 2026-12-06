@@ -191,6 +191,16 @@ impl Project
         Ok(json!({"revision_id":expected,"records":records}))
     }
 
+    /// @brief 저장 개정, 제조 규칙 하나와 지정 범위에서 기본 DRC 규칙별 판정을 계산한다.
+    pub fn desktop_check_saved_manufacturing(&self, expected: Uuid, profile: Uuid, inclusion: &str) -> Result<Value>
+    {
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("제조 규칙을 검사할 저장 개정이 바뀌었습니다."));
+        }
+        super::design_validation::check_manufacturing(&self.read_revision(expected)?, profile, inclusion)
+    }
+
     /// @brief 기존 제조 규칙 또는 새 규칙의 기본 입력 서술자를 조회한다.
     pub fn desktop_manufacturing_edit_fields(&self, expected: Uuid, record: Option<Uuid>) -> Result<Vec<Value>>
     {
