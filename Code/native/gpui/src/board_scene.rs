@@ -456,7 +456,7 @@ fn limits<'a>(outlines: impl Iterator<Item=&'a Outline>) -> [Coordinate;2]
 
 impl Projection
 {
-    fn fit(bounds: Bounds<Pixels>, [min,max]: [Coordinate;2], zoom: f64) -> Self
+    pub(crate) fn fit(bounds: Bounds<Pixels>, [min,max]: [Coordinate;2], zoom: f64) -> Self
     {
         let center = [(min[0]+max[0])/2.0,(min[1]+max[1])/2.0];
         let width = f64::from((bounds.size.width-px(32.0)).max(px(1.0)));

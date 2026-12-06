@@ -1,19 +1,43 @@
 //! @brief 저장 설계의 실행 전 입력과 네이티브 지원 범위를 같은 개정에서 검토한다.
 
-use super::{ConditionsView, MeshPreview, Pane, Workspace, control, label, mesh_preview::blockers, rows, section_title, shown,
-    table_with_spans, text, uuid};
+use super::{ConditionsView, MeshPreview, Pane, Workspace, control, label, mesh_preview::blockers, mesh_review, rows,
+    section_title, shown, table_with_spans, text, uuid};
 use crate::workspace::{scroll_focus, solver_run::SolverExecution};
 use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 
 pub(super) struct InputReview
 {
+    page: ReviewPage,
     heading: FocusHandle,
     report: FocusHandle,
     materials: FocusHandle,
+    plot: FocusHandle,
+    resources: FocusHandle,
     report_anchor: ScrollAnchor,
     materials_anchor: ScrollAnchor,
-    _scroll: [Subscription; 2],
+    plot_anchor: ScrollAnchor,
+    resources_anchor: ScrollAnchor,
+    _scroll: [Subscription; 4],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ReviewPage
+{
+    Input,
+    Mesh,
+}
+
+impl ReviewPage
+{
+    fn heading(self) -> &'static str
+    {
+        match self
+        {
+            Self::Input => "해석 실행 전 검토",
+            Self::Mesh => "메시와 자원",
+        }
+    }
 }
 
 impl InputReview
@@ -23,15 +47,67 @@ impl InputReview
         let heading = cx.focus_handle().tab_index(30).tab_stop(true);
         let report = cx.focus_handle().tab_index(34).tab_stop(true);
         let materials = cx.focus_handle().tab_index(35).tab_stop(true);
+        let plot = cx.focus_handle().tab_index(36).tab_stop(true);
+        let resources = cx.focus_handle().tab_index(37).tab_stop(true);
         let report_anchor = ScrollAnchor::for_handle(scroll.clone());
         let materials_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let reveal = [scroll_focus(&report, &report_anchor, window, cx), scroll_focus(&materials, &materials_anchor, window, cx)];
-        Self { heading, report, materials, report_anchor, materials_anchor, _scroll: reveal }
+        let plot_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let resources_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let reveal = [
+            scroll_focus(&report, &report_anchor, window, cx),
+            scroll_focus(&materials, &materials_anchor, window, cx),
+            scroll_focus(&plot, &plot_anchor, window, cx),
+            scroll_focus(&resources, &resources_anchor, window, cx),
+        ];
+        Self { page: ReviewPage::Input, heading, report, materials, plot, resources, report_anchor, materials_anchor,
+            plot_anchor, resources_anchor, _scroll: reveal }
     }
 
     pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
         self.heading.focus(window, cx);
+    }
+
+    fn tabs(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let pages = [("solver-review-input-tab", "입력 검사", ReviewPage::Input),
+            ("solver-review-mesh-tab", "메시 / 자원", ReviewPage::Mesh)];
+        div().child(div().id("solver-review-tabs").accessibility_id("solver-review-tabs").role(Role::TabList)
+            .aria_label("해석 실행 전 검토 탭").flex().gap_2().children(pages.into_iter().enumerate().map(|(index, (id, label, page))| {
+                let selected = self.page == page;
+                control(id, label, 28 + index as isize).role(Role::Tab).aria_selected(selected)
+                    .when(selected, |control| control.bg(rgb(0xdceaf8)))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if let Some(conditions) = view.conditions.as_mut()
+                        {
+                            conditions.review.page = page;
+                            view.scroll.set_offset(Default::default());
+                            conditions.review.focus(window, cx);
+                            cx.notify();
+                        }
+                    }))
+            })))
+    }
+
+    fn mesh(&self, report: &Value, cx: &mut Context<Workspace>) -> Div
+    {
+        div().flex().flex_col().gap_2()
+            .child(div().flex().gap_3()
+                .child(div().id("solver-review-mesh-plot-focus").accessibility_id("solver-review-mesh-plot-focus")
+                    .role(Role::Group).aria_label("계산 격자와 형상").track_focus(&self.plot)
+                    .anchor_scroll(Some(self.plot_anchor.clone())).min_w_0().flex_1().child(mesh_review::plot(report)))
+                .child(mesh_review::features(report)))
+            .child(div().id("solver-review-mesh-resources-focus").accessibility_id("solver-review-mesh-resources-focus")
+                .role(Role::Group).aria_label("해석 자원과 세부 격자").track_focus(&self.resources)
+                .anchor_scroll(Some(self.resources_anchor.clone())).child(mesh_review::resources(report)))
+            .child(control("solver-review-mesh-detail", "축별 격자와 경계 열기", 38)
+                .on_click(cx.listener(|view, _, window, cx| {
+                    if let Some(conditions) = view.conditions.as_mut()
+                    {
+                        conditions.section = super::Section::Grid;
+                    }
+                    view.open_solver_conditions(window, cx);
+                })))
     }
 }
 
@@ -50,11 +126,12 @@ impl ConditionsView
             _ => None,
         };
         let checked = report.filter(|report| report["model"].is_object() && report["desktop_scope"].is_object());
-        let summary = self.input_overview(checked, condition, preview, saved_is_current);
-        let right = input_source(project_name, self.report["revision_id"].as_str(), checked);
+        let heading = self.review.page.heading();
+        let mesh = self.review.page == ReviewPage::Mesh;
         let panel = div().flex().flex_col().gap_2()
+            .child(self.review.tabs(cx))
             .child(div().id("solver-input-heading").accessibility_id("solver-input-heading").role(Role::Group)
-                .aria_label("해석 실행 전 검토").track_focus(&self.review.heading).child(section_title("해석 실행 전 검토")))
+                .aria_label(heading).track_focus(&self.review.heading).child(section_title(heading)))
             .child(div().flex().flex_wrap().gap_2()
                 .when(saved_is_current && current.is_some(), |bar| {
                     bar.child(control("solver-input-check", "현재 입력 검사", 31)
@@ -62,16 +139,27 @@ impl ConditionsView
                 })
                 .child(control("solver-input-conditions", "해석 조건 입력", 32)
                     .on_click(cx.listener(|view, _, window, cx| view.open_solver_conditions(window, cx))))
-                .when(checked.is_some(), |bar| {
+                .when(checked.is_some() && !mesh, |bar| {
                     bar.child(control("solver-input-ports", "급전 정의 열기", 33)
                         .on_click(cx.listener(|view, _, window, cx| {
                             view.pane = Pane::Design;
                             view.open_saved_ports(window, cx);
                         })))
-                }))
-            .child(div().flex().gap_3()
-                .child(div().min_w_0().flex_1().child(summary))
-                .child(right));
+                }));
+        if mesh
+        {
+            return match checked
+            {
+                Some(report) => panel.child(self.review.mesh(report, cx)),
+                None if current.is_some() && saved_is_current && preview.is_none() => panel.child(
+                    review_message("solver-review-mesh-waiting", Role::Status, "현재 입력 검사 뒤 계산 격자와 자원을 볼 수 있습니다.".to_owned())),
+                None => panel.child(self.input_overview(None, condition, preview, saved_is_current)),
+            };
+        }
+        let summary = self.input_overview(checked, condition, preview, saved_is_current);
+        let right = input_source(project_name, self.report["revision_id"].as_str(), checked);
+        let panel = panel.child(div().flex().gap_3()
+            .child(div().min_w_0().flex_1().child(summary)).child(right));
         let allowed = checked.and(current);
         panel.when(allowed.is_some() || execution.is_some(), |panel| panel.child(self.preparation.render(allowed, execution, cx)))
     }
