@@ -331,7 +331,7 @@ impl Workspace
                 band.refresh_rule_panels(&self.project, saved, band.selected())?;
                 if let Some(view) = &mut band.connections
                 {
-                    view.refresh_saved(&self.project, saved)?;
+                    view.refresh_saved(&self.project, saved, None)?;
                 }
             }
         }
@@ -341,22 +341,30 @@ impl Workspace
 
 impl TargetBandView
 {
-    fn refresh_rule_panels(&mut self, project: &Project, saved: Uuid, target: Option<Uuid>) -> Result<()>
+    pub(super) fn refresh_rule_panels(&mut self, project: &Project, saved: Uuid, target: Option<Uuid>) -> Result<()>
     {
+        let report = project.desktop_saved_target(self.selected().or(target));
         if let Some(rules) = &mut self.constraints
         {
             let selected = uuid(&rules.report["target_id"]).ok_or(Error::Integrity("열린 목표 제약의 대상이 없습니다."))?;
-            rules.report = project.desktop_saved_target_constraints(saved, selected)?;
-            if let Some(parameters) = &mut rules.parameters
+            if report.as_ref().is_ok_and(|report| rows(&report["items"]).iter().any(|row| uuid(&row["id"]) == Some(selected)))
             {
-                parameters.refresh_saved(project, saved, selected)?;
+                rules.report = project.desktop_saved_target_constraints(saved, selected)?;
+                if let Some(parameters) = &mut rules.parameters
+                {
+                    parameters.refresh_saved(project, saved, selected)?;
+                }
+            }
+            else if report.is_ok()
+            {
+                self.constraints = None;
             }
         }
         if let (Some(draft), Some(target)) = (&mut self.draft, target)
         {
             draft.rebase_after_constraints(self.revision, saved, target);
         }
-        self.report = project.desktop_saved_target(self.selected().or(target));
+        self.report = report;
         self.revision = saved;
         Ok(())
     }

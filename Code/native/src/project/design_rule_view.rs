@@ -221,6 +221,14 @@ impl Project
         self.submit_desktop_rule_edit(expected, command, b"desktop.design.rules.connection", &edit)
     }
 
+    /// @brief 기존 규칙 원본을 보존 이력에 남기고 선택한 기대 관계를 삭제한다.
+    pub fn remove_desktop_connection(&mut self, expected: Uuid, record: Uuid, command: Uuid, reason: &str) -> Result<MoveReceipt>
+    {
+        let edit = json!({"selection":{"section":"connection","record_id":record,"target_id":null,"parameter_id":null},
+            "operation":"remove","reason":reason,"values":{}});
+        self.submit_desktop_rule_edit(expected, command, b"desktop.design.rules.connection", &edit)
+    }
+
     /// @brief 선택한 저장 목표와 그 연결 제조 규칙을 같은 저장 개정에서 검사한다.
     pub fn desktop_check_saved_target_constraints(&self, expected: Uuid, target: Uuid) -> Result<Value>
     {

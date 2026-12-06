@@ -4,13 +4,23 @@ use super::{Workspace, control, label, rows, section_title, text, uuid};
 use crate::workspace::named_control_frame;
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
+use tracewave_core::HistoryStatus;
 use uuid::Uuid;
 
 mod draft;
 mod edit;
+mod remove;
 use draft::Draft;
+use remove::Removal;
 
 const PAGE: usize = 8;
+
+struct Applied
+{
+    revision: Uuid,
+    record: Uuid,
+    removed: bool,
+}
 
 pub(super) struct Connections
 {
@@ -22,8 +32,12 @@ pub(super) struct Connections
     next: FocusHandle,
     new_focus: FocusHandle,
     edit_focus: FocusHandle,
+    remove_focus: FocusHandle,
+    undo_focus: FocusHandle,
+    redo_focus: FocusHandle,
     draft: Option<Draft>,
-    pending: Option<(Uuid, Uuid)>,
+    removal: Option<Removal>,
+    pending: Option<Applied>,
     error: Option<String>,
 }
 
@@ -35,14 +49,20 @@ impl Connections
         Self { report, selected, offset: 0, back: cx.focus_handle().tab_index(65).tab_stop(true),
             previous: cx.focus_handle().tab_index(66).tab_stop(true), next: cx.focus_handle().tab_index(67).tab_stop(true),
             new_focus: cx.focus_handle().tab_index(68).tab_stop(true), edit_focus: cx.focus_handle().tab_index(69).tab_stop(true),
-            draft: None, pending: None, error: None }
+            remove_focus: cx.focus_handle().tab_index(70).tab_stop(true),
+            undo_focus: cx.focus_handle().tab_index(83).tab_stop(true), redo_focus: cx.focus_handle().tab_index(84).tab_stop(true),
+            draft: None, removal: None, pending: None, error: None }
     }
 
-    pub(super) fn render(&self, from_constraints: bool, clean: bool, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, from_constraints: bool, history: Option<&HistoryStatus>, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(draft) = &self.draft
         {
             return draft.render(self.error.as_deref(), cx);
+        }
+        if let Some(removal) = &self.removal
+        {
+            return removal.render(self.error.as_deref(), cx);
         }
         let back = if from_constraints { "기판 제약으로 돌아가기" } else { "목표로 돌아가기" };
         let records = rows(&self.report["records"]);
@@ -51,13 +71,22 @@ impl Connections
             .child(div().flex().flex_wrap().gap_2()
                 .when(self.pending.is_none(), |row| row.child(control("connection-rules-back", back, 65).track_focus(&self.back)
                     .on_click(cx.listener(|view, _, window, cx| view.close_connections(window, cx)))))
-                .when(clean && self.pending.is_none(), |row| row
+                .when_some(history.filter(|_| self.pending.is_none()), |row, history| row
                     .child(control("connection-rules-new", "새 기대 연결", 68).track_focus(&self.new_focus)
                         .on_click(cx.listener(|view, _, window, cx| view.begin_connection_draft(true, window, cx))))
                     .when(self.selected.is_some(), |row| row.child(control("connection-rules-edit", "선택한 연결 편집", 69).track_focus(&self.edit_focus)
-                        .on_click(cx.listener(|view, _, window, cx| view.begin_connection_draft(false, window, cx)))))))
+                        .on_click(cx.listener(|view, _, window, cx| view.begin_connection_draft(false, window, cx))))
+                        .child(control("connection-rules-remove", "선택한 연결 삭제", 70).track_focus(&self.remove_focus)
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_connection_removal(window, cx)))))
+                    .when(history.can_undo, |row| row.child(control("connection-rules-undo", "프로젝트 실행 취소", 83)
+                        .track_focus(&self.undo_focus)
+                        .on_click(cx.listener(|view, _, window, cx| view.run_connection_history(true, window, cx)))))
+                    .when(history.can_redo, |row| row.child(control("connection-rules-redo", "프로젝트 다시 실행", 84)
+                        .track_focus(&self.redo_focus)
+                        .on_click(cx.listener(|view, _, window, cx| view.run_connection_history(false, window, cx)))))))
             .child(label("connection-rules-revision", format!("저장 개정 {}", text(&self.report["revision_id"]))))
-            .when_some(self.pending, |panel, (revision, _)| panel.child(label("connection-rule-pending", format!("적용한 미저장 개정 {revision}"))))
+            .when_some(self.pending.as_ref(), |panel, pending| panel.child(label("connection-rule-pending",
+                format!("적용한 미저장 개정 {}", pending.revision))))
             .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("connection-rules-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())));
 
@@ -67,7 +96,7 @@ impl Connections
         }
 
         let status = if self.report["evaluation_status"] == "not_evaluated" { "미평가" } else { "미정" };
-        let header = columns(&["대상 A", "기대 관계", "대상 B", "전기 연결 검사"]).px_2().bg(rgb(0xe3ebf4));
+        let header = columns(&["연결 이름", "대상 A", "기대 관계", "대상 B", "전기 연결 검사"]).px_2().bg(rgb(0xe3ebf4));
         let panel = panel.child(label("connection-rules-count", format!("기대 연결 {}~{end} / {}개", self.offset + 1, records.len())))
             .child(div().flex().flex_wrap().gap_2()
                 .when(self.offset > 0, |panel| panel.child(control("connection-rules-previous", "이전 연결 규칙", 66)
@@ -89,7 +118,7 @@ impl Connections
                     let active = self.selected == Some(id);
                     Some(named_control_frame(format!("connection-rule-{id}"), caption, 72 + index as isize)
                         .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
-                        .child(columns(&[from, relation, to, status]))
+                        .child(columns(&[name, from, relation, to, status]))
                         .on_click(cx.listener(move |view, _, _, cx| view.select_connection(id, cx))))
                 }));
         let record = records.iter().find(|row| uuid(&row["id"]) == self.selected);
@@ -191,7 +220,8 @@ impl Workspace
         if let Some(band) = &mut self.target_band
         {
             band.connections = None;
-            let focus = band.constraints.as_ref().map_or(&band.connections_focus, |constraints| constraints.connections_focus());
+            let root = if band.draft.is_some() { &band.constraints_focus } else { &band.connections_focus };
+            let focus = band.constraints.as_ref().map_or(root, |constraints| constraints.connections_focus());
             focus.focus(window, cx);
             self.scroll.set_offset(Default::default());
             cx.notify();

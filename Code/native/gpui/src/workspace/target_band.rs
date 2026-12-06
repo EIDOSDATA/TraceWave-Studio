@@ -4,7 +4,7 @@ use super::{Pane, Workspace, control, label, named_control, section_title};
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 use std::rc::Rc;
-use tracewave_core::{Project, Result};
+use tracewave_core::{HistoryStatus, Project, Result};
 use uuid::Uuid;
 
 mod conditions;
@@ -115,11 +115,11 @@ impl TargetBandView
         self.report.as_ref().ok().map_or(&[], |report| rows(field(&report["selection"]["fields"], "sampling.explicit")))
     }
 
-    pub(super) fn render(&self, clean: bool, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, history: Option<&HistoryStatus>, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(connections) = &self.connections
         {
-            return connections.render(self.constraints.is_some(), clean, cx);
+            return connections.render(self.constraints.is_some(), history, cx);
         }
         if let Some(constraints) = &self.constraints
         {

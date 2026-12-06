@@ -1,6 +1,6 @@
 //! @brief 기대 연결 초안, 공용 적용과 저장 개정 갱신을 이어 준다.
 
-use super::{Connections, Draft, Workspace, rows, uuid, PAGE};
+use super::{Applied, Connections, Draft, Workspace, rows, uuid, PAGE};
 use gpui::{Context, FocusHandle, Window};
 use serde_json::Value;
 use tracewave_core::{Error, Project, Result};
@@ -10,25 +10,29 @@ impl Connections
 {
     pub(in crate::workspace::target_band) fn editing(&self) -> bool
     {
-        self.draft.is_some() || self.pending.is_some()
+        self.draft.is_some() || self.removal.is_some() || self.pending.is_some()
     }
 
     pub(in crate::workspace::target_band) fn applied(&self) -> Option<Uuid>
     {
-        self.pending.map(|(revision, _)| revision)
+        self.pending.as_ref().map(|pending| pending.revision)
     }
 
     pub(in crate::workspace::target_band) fn save_focus(&self) -> FocusHandle
     {
-        self.edit_focus.clone()
+        let last_removed = self.pending.as_ref().is_some_and(|pending| pending.removed)
+            && rows(&self.report["records"]).len() == 1;
+        if last_removed { self.new_focus.clone() } else { self.edit_focus.clone() }
     }
 
-    pub(in crate::workspace::target_band) fn refresh_saved(&mut self, project: &Project, saved: Uuid) -> Result<()>
+    pub(in crate::workspace::target_band) fn refresh_saved(&mut self, project: &Project, saved: Uuid, preferred: Option<Uuid>) -> Result<()>
     {
         let report = project.desktop_saved_connections(saved)?;
-        let record = self.pending.map(|(_, record)| record);
+        let record = preferred.or_else(|| self.pending.as_ref().map(|pending| pending.record));
         let records = rows(&report["records"]);
-        let index = records.iter().position(|row| uuid(&row["id"]) == record).unwrap_or_default();
+        let index = [record, self.selected].into_iter().flatten().find_map(|id| {
+            records.iter().position(|row| uuid(&row["id"]) == Some(id))
+        }).unwrap_or(self.offset.min(records.len().saturating_sub(1)));
         self.selected = records.get(index).and_then(|row| uuid(&row["id"]));
         self.offset = (index / PAGE) * PAGE;
         self.report = report;
@@ -83,7 +87,7 @@ impl Workspace
                 let receipt = self.project.apply_desktop_connection(saved, draft.record, draft.command, &values, &reason)?;
                 let record = draft.record.or_else(|| receipt.changed_ids.first().copied())
                     .ok_or(Error::Integrity("적용한 기대 연결의 규칙 ID가 없습니다."))?;
-                Ok::<_, Error>((receipt.new_revision, record))
+                Ok::<_, Error>(Applied { revision: receipt.new_revision, record, removed: false })
             })();
             match result
             {
@@ -100,6 +104,30 @@ impl Workspace
                 }
                 Err(error) => view.error = Some(error.to_string()),
             }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn run_connection_history(&mut self, undo: bool, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let result = self.apply_history_edit(undo).and_then(|receipt| {
+            if let Some(band) = &mut self.target_band
+            {
+                let rebase = band.selected().filter(|target| !receipt.changed_ids.contains(target));
+                band.refresh_rule_panels(&self.project, receipt.new_revision, rebase)?;
+                if let Some(view) = &mut band.connections
+                {
+                    view.refresh_saved(&self.project, receipt.new_revision, receipt.changed_ids.first().copied())?;
+                    let focus = if undo { &view.redo_focus } else { &view.undo_focus };
+                    focus.focus(window, cx);
+                }
+            }
+            self.scroll.set_offset(Default::default());
+            Ok(())
+        });
+        if let Some(view) = self.target_band.as_mut().and_then(|band| band.connections.as_mut())
+        {
+            view.error = result.err().map(|error| error.to_string());
             cx.notify();
         }
     }
