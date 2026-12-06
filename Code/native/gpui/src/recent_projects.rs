@@ -236,7 +236,7 @@ impl Studio
 }
 
 /// @brief 운영체제의 사용자 상태 위치를 쓰고 검수나 동시 설치의 별도 위치도 허용한다.
-fn settings_directory() -> Option<PathBuf>
+pub(super) fn settings_directory() -> Option<PathBuf>
 {
     if let Some(path) = std::env::var_os("TRACEWAVE_STUDIO_STATE_DIR").filter(|value| !value.is_empty())
     {

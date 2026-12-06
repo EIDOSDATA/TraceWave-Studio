@@ -116,8 +116,9 @@ impl EnvironmentView
 
 impl Render for EnvironmentView
 {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
+        crate::preferences::scale(window,cx);
         let status = if self.checking
         {
             "연결 검사 중"

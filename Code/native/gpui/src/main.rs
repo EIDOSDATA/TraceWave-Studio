@@ -11,6 +11,7 @@ mod new_project;
 mod recent_projects;
 mod recovery;
 mod environment;
+mod preferences;
 
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, TitlebarOptions, Window,
@@ -43,6 +44,9 @@ struct Studio
     recovery_button: FocusHandle,
     environment_button: FocusHandle,
     environment_window: Option<WindowHandle<environment::EnvironmentView>>,
+    preferences_button: FocusHandle,
+    preferences_window: Option<WindowHandle<preferences::PreferencesView>>,
+    toolbar_focus: FocusHandle,
     choosing_project: bool,
     catalog_path: Option<PathBuf>,
     catalog_window: Option<WindowHandle<CatalogView>>,
@@ -51,6 +55,77 @@ struct Studio
 
 impl Studio
 {
+    /// @brief 본창의 메모, 도구와 현재 프로젝트 영역 사이에서 초점을 이동한다.
+    fn focus_region(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let stroke = &event.keystroke;
+        if stroke.key != "f6" || stroke.modifiers.control || stroke.modifiers.alt || stroke.modifiers.platform
+        {
+            return;
+        }
+        cx.stop_propagation();
+        let note = self.note.read(cx).focus.clone();
+        let region = if note.is_focused(window)
+        {
+            0
+        }
+        else if self.toolbar_focus.contains_focused(window,cx)
+        {
+            1
+        }
+        else
+        {
+            2
+        };
+        let offset = if stroke.modifiers.shift {2} else {1};
+        match (region + offset) % 3
+        {
+            0 => note.focus(window,cx),
+            1 => self.preferences_button.focus(window,cx),
+            _ =>
+            {
+                if let Some(workspace) = &self.workspace
+                {
+                    workspace.update(cx, |workspace, cx| workspace.focus_opened(window,cx));
+                }
+                else
+                {
+                    self.project_button.focus(window,cx);
+                }
+            }
+        }
+    }
+
+    /// @brief 현재 프로젝트를 유지한 채 사용자별 환경설정을 편집한다.
+    fn open_preferences(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(open) = self.preferences_window
+        {
+            if open.update(cx, |_, window, _| window.activate_window()).is_ok()
+            {
+                return;
+            }
+        }
+        let bounds = Bounds::centered(None, size(px(710.),px(580.)),cx);
+        match cx.open_window(window_options("TraceWave Studio · 환경설정",bounds), |window, cx| {
+            let view = cx.new(|cx| preferences::PreferencesView::new(window,cx));
+            let owner = view.downgrade();
+            window.on_window_should_close(cx, move |_, cx| {
+                owner.update(cx, |view, _| view.can_close()).unwrap_or(true)
+            });
+            view
+        })
+        {
+            Ok(window) =>
+            {
+                self.preferences_window = Some(window);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(format!("환경설정 창을 열 수 없습니다. {error}")),
+        }
+        cx.notify();
+    }
+
     /// @brief 작업 중인 본창과 같은 실행 환경을 별도 창에서 확인한다.
     fn open_environment(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>)
     {
@@ -265,6 +340,7 @@ impl Render for Studio
 {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
+        preferences::scale(window,cx);
         let modal = self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).pcb_import_is_open());
         let compact = window.viewport_size().width < px(780.);
         let picker_status = if self.recovery.as_ref().is_some_and(RecoveryView::picks_archive)
@@ -276,14 +352,16 @@ impl Render for Studio
             "폴더 선택 중"
         };
         panel()
+            .when(!modal, |view| view.on_key_down(cx.listener(Self::focus_region)))
             .when(!modal, |view| view.child(self.note.clone())
-                .child(button("open-note", "분리 메모 열기", &self.open_button).on_click(cx.listener(Self::open_note))))
-            .when(!modal && self.catalog_path.is_some(), |view| {
-                view.child(workspace::control("open-catalog", "제조업체 자료", 2)
-                    .on_click(cx.listener(Self::open_catalog)))
-            })
-            .when(!modal, |view| view.child(workspace::control("open-environment", "환경 / 진단", 15)
-                .track_focus(&self.environment_button).on_click(cx.listener(Self::open_environment))))
+                .child(div().flex().flex_wrap().items_center().gap_2().track_focus(&self.toolbar_focus)
+                    .child(button("open-note", "분리 메모 열기", &self.open_button).on_click(cx.listener(Self::open_note)))
+                    .when(self.catalog_path.is_some(), |row| row.child(workspace::control("open-catalog", "제조업체 자료", 2)
+                        .on_click(cx.listener(Self::open_catalog))))
+                    .child(workspace::control("open-environment", "환경 / 진단", 15)
+                        .track_focus(&self.environment_button).on_click(cx.listener(Self::open_environment)))
+                    .child(workspace::control("open-preferences", "환경설정", 15)
+                        .track_focus(&self.preferences_button).on_click(cx.listener(Self::open_preferences)))))
             .when(self.workspace.is_none(), |view| view
                 .when_some(self.new_project.as_ref(), |view, draft| view.child(draft.render(cx)))
                 .when_some(self.recovery.as_ref(), |view, recovery| view.child(recovery.render(cx)))
@@ -317,8 +395,9 @@ struct Detached
 
 impl Render for Detached
 {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
+        preferences::scale(window,cx);
         panel()
             .child(self.note.clone())
             .child(button("close-note", "분리 메모 닫기", &self.close_button)
@@ -332,7 +411,7 @@ fn heading(id: &'static str, label: SharedString) -> impl IntoElement
         .role(gpui::Role::Heading)
         .aria_level(1)
         .aria_label(label.clone())
-        .text_size(px(24.))
+        .text_size(gpui::rems(1.5))
         .child(label)
 }
 
@@ -418,6 +497,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     }).transpose()?;
     let window_size = size(px(1140.), px(810.));
     gpui_platform::application().run(move |cx| {
+        preferences::initialize(cx);
         let bounds = Bounds::centered(None, window_size, cx);
         let main = cx.open_window(window_options(MAIN_TITLE, bounds), move |window, cx| {
             let note = cx.new(|cx| Note::new("main-note", "작업 메모", cx));
@@ -438,6 +518,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                     recovery_button: cx.focus_handle().tab_index(5).tab_stop(true),
                     environment_button: cx.focus_handle().tab_index(15).tab_stop(true),
                     environment_window: None,
+                    preferences_button: cx.focus_handle().tab_index(15).tab_stop(true),
+                    preferences_window: None,
+                    toolbar_focus: cx.focus_handle(),
                     choosing_project: false,
                     catalog_path,
                     catalog_window: None,
@@ -491,6 +574,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                 {
                     view.environment_window = None;
                     view.environment_button.focus(window, cx);
+                    window.activate_window();
+                    cx.notify();
+                }
+                if view.preferences_window.is_some_and(|preferences| preferences.window_id() == closed)
+                {
+                    view.preferences_window = None;
+                    view.preferences_button.focus(window, cx);
                     window.activate_window();
                     cx.notify();
                 }

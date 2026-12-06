@@ -787,6 +787,15 @@ impl Render for Workspace
                         this.save_pending_revision(window, cx);
                     })))
                 }));
+        let view = view.when(crate::preferences::current(cx).keyboard_hints, |view| {
+            let hints = match self.pane
+            {
+                Pane::Design => "F6 영역 이동 · Ctrl+S 저장 · F2 도체 이름 · Esc 입력 취소",
+                Pane::Conditions | Pane::SolverReview | Pane::Results | Pane::Output => "F6 영역 이동 · Ctrl+S 저장 · Tab 초점 이동",
+                _ => "F6 영역 이동 · Tab / Shift+Tab 초점 이동",
+            };
+            view.child(label("workspace-keyboard-hints", hints.to_owned()))
+        });
         if self.pane == Pane::TargetBand
         {
             let saved = self.project.saved_revision();
@@ -1060,6 +1069,7 @@ impl Workspace
         {
             Pane::Output => self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true)),
             Pane::Cad => self.cad_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(23).tab_stop(true)),
+            Pane::Results => self.results_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(17).tab_stop(true)),
             _ => self.design_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(16).tab_stop(true)),
         };
         focus.focus(window, cx);

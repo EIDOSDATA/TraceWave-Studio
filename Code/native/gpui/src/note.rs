@@ -221,6 +221,10 @@ impl Note
         if self.text.composition.is_some()
         {
             // @brief 조합 중의 편집 키는 Windows IME가 처리한다.
+            if key == "f6"
+            {
+                cx.stop_propagation();
+            }
             return;
         }
         let selection = self.text.selection();
@@ -382,6 +386,7 @@ impl Render for Note
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         let entity = cx.entity();
+        let strong_focus = crate::preferences::current(cx).strong_input_focus;
         div().w_full().flex().flex_col().gap(px(7.)).child(self.name.clone())
             .child(div().id(self.id.clone())
                 .accessibility_id(self.id.clone())
@@ -389,7 +394,16 @@ impl Render for Note
                 .aria_label(self.name.clone())
                 .aria_value(self.text.content.clone())
                 .track_focus(&self.focus)
-                .focus(|style| style.border_color(rgb(0x24679a)))
+                .focus(move |style| {
+                    if strong_focus
+                    {
+                        style.border_4().border_color(rgb(0x172e4a))
+                    }
+                    else
+                    {
+                        style.border_color(rgb(0x24679a))
+                    }
+                })
                 .on_key_down(cx.listener(Self::key_down))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::clicked))
                 .on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {
@@ -403,7 +417,7 @@ impl Render for Note
                 })
                 .w_full().p(px(10.)).border_2().border_color(rgb(0x91a7ba))
                 .rounded(px(5.)).bg(rgb(0xffffff)).overflow_hidden()
-                .text_size(px(19.)).line_height(px(27.))
+                .text_size(gpui::rems(19. / 16.)).line_height(gpui::rems(27. / 16.))
                 .child(NoteElement(cx.entity())))
     }
 }
