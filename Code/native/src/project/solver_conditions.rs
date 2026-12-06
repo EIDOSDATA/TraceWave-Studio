@@ -31,6 +31,7 @@ pub struct DesktopGridSettings<'a>
     pub curve_tolerance_mm: f64,
     pub feature_subdivisions: Option<u64>,
     pub graded_air: Option<DesktopGradedAir>,
+    pub pec_plane: Option<DesktopPecPlane>,
     pub boundary_conditions: Option<[&'a str; 6]>,
     pub local_mesh: Option<&'a [Value]>,
 }
@@ -41,6 +42,14 @@ pub struct DesktopGradedAir
 {
     pub air_cell_mm: f64,
     pub growth_ratio: f64,
+}
+
+/// @brief X 또는 Y축에 수직인 명시 급전 PEC 대칭면이다.
+#[derive(serde::Serialize)]
+pub struct DesktopPecPlane
+{
+    pub axis: &'static str,
+    pub position_mm: f64,
 }
 
 impl Project
@@ -99,20 +108,29 @@ impl Project
                 settings.insert(field.to_owned(), value);
             }
         }
+        let preserve_number = |previous: &Value, value| {
+            if previous.as_f64() == Some(value) { previous.clone() } else { json!(value) }
+        };
         if let Some(air) = changes.graded_air
         {
             let original = settings.get("mesh_policy").unwrap_or(&Value::Null);
-            let same_number = |key: &str, value| {
-                let previous = &original[key];
-                if previous.as_f64() == Some(value) { previous.clone() } else { json!(value) }
-            };
-            let policy = json!({"kind":"graded_air","air_cell_mm":same_number("air_cell_mm",air.air_cell_mm),
-                "growth_ratio":same_number("growth_ratio",air.growth_ratio)});
+            let policy = json!({"kind":"graded_air","air_cell_mm":preserve_number(&original["air_cell_mm"],air.air_cell_mm),
+                "growth_ratio":preserve_number(&original["growth_ratio"],air.growth_ratio)});
             settings.insert("mesh_policy".to_owned(), policy);
         }
         else
         {
             settings.remove("mesh_policy");
+        }
+        if let Some(plane) = changes.pec_plane
+        {
+            let original = settings.get("symmetry_plane").unwrap_or(&Value::Null);
+            let position = preserve_number(&original["position_mm"], plane.position_mm);
+            settings.insert("symmetry_plane".to_owned(), json!({"axis":plane.axis,"position_mm":position,"wall":"PEC"}));
+        }
+        else
+        {
+            settings.remove("symmetry_plane");
         }
         if let Some(rules) = changes.local_mesh
         {
