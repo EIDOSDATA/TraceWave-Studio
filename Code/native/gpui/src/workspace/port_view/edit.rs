@@ -250,6 +250,7 @@ impl Workspace
                     view.terminal_draft = None;
                     view.region_draft = None;
                     view.excitation_draft = None;
+                    view.binding_draft = None;
                     view.from_preflight = false;
                     view.pending = Some(receipt.new_revision);
                     view.pending_selection = new_port;

@@ -6,6 +6,7 @@ use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
 
+mod binding_edit;
 mod connection_check;
 mod edit;
 mod excitation_edit;
@@ -14,6 +15,7 @@ mod region_edit;
 mod sources;
 mod terminal_edit;
 use preflight::Preflight;
+use binding_edit::BindingDraft;
 use connection_check::ConnectionCheck;
 use edit::Draft;
 use excitation_edit::{ExcitationDraft, ExcitationInput};
@@ -54,10 +56,12 @@ pub(super) struct PortView
     create_focus: FocusHandle,
     region_focus: FocusHandle,
     excitation_focus: FocusHandle,
+    binding_focus: FocusHandle,
     draft: Option<Draft>,
     terminal_draft: Option<TerminalDraft>,
     region_draft: Option<RegionDraft>,
     excitation_draft: Option<ExcitationDraft>,
+    binding_draft: Option<BindingDraft>,
     connection: ConnectionCheck,
     preflight: Preflight,
     sources: SourcesView,
@@ -75,8 +79,8 @@ impl PortView
             focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: cx.focus_handle().tab_index(89).tab_stop(true),
             terminal_focus: cx.focus_handle().tab_index(90).tab_stop(true), create_focus: cx.focus_handle().tab_index(71).tab_stop(true),
             region_focus: cx.focus_handle().tab_index(90).tab_stop(true),
-            excitation_focus: cx.focus_handle().tab_index(91).tab_stop(true), draft: None, terminal_draft: None,
-            region_draft: None, excitation_draft: None, connection: ConnectionCheck::new(cx),
+            excitation_focus: cx.focus_handle().tab_index(91).tab_stop(true), binding_focus: cx.focus_handle().tab_index(92).tab_stop(true),
+            draft: None, terminal_draft: None, region_draft: None, excitation_draft: None, binding_draft: None, connection: ConnectionCheck::new(cx),
             preflight: Preflight::new(cx), sources: SourcesView::new(cx), from_preflight: false, pending: None,
             pending_selection: None, error: None };
         view.refresh(report);
@@ -103,7 +107,8 @@ impl PortView
 
     pub(super) fn editing(&self) -> bool
     {
-        self.draft.is_some() || self.terminal_draft.is_some() || self.region_draft.is_some() || self.excitation_draft.is_some()
+        self.draft.is_some() || self.terminal_draft.is_some() || self.region_draft.is_some()
+            || self.excitation_draft.is_some() || self.binding_draft.is_some()
     }
 
     pub(super) fn showing_sources(&self) -> bool
@@ -126,6 +131,10 @@ impl PortView
             return draft.render(self.error.as_deref(), cx);
         }
         if let Some(draft) = &self.excitation_draft
+        {
+            return draft.render(self.error.as_deref(), cx);
+        }
+        if let Some(draft) = &self.binding_draft
         {
             return draft.render(self.error.as_deref(), cx);
         }
@@ -192,7 +201,9 @@ impl PortView
                         .child(control("ports-edit-region", "급전 영역 편집", 90).track_focus(&self.region_focus)
                             .on_click(cx.listener(|view, _, window, cx| view.begin_port_region_draft(None, window, cx))))
                         .child(control("ports-edit-excitation", "여기 방향과 극성 편집", 91).track_focus(&self.excitation_focus)
-                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_excitation_draft(ExcitationInput::Direction, window, cx)))))
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_excitation_draft(ExcitationInput::Direction, window, cx))))
+                        .child(control("ports-edit-binding", "급전 매개변수 연결", 92).track_focus(&self.binding_focus)
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_binding(window, cx)))))
                 }).child(region_edit::summary(port)),
                 Section::Terminals => terminals(port, revision.filter(|_| current), cx).when(current, |panel| {
                     panel.child(div().flex().child(control("ports-edit-terminals", "단자 편집", 90).track_focus(&self.terminal_focus)

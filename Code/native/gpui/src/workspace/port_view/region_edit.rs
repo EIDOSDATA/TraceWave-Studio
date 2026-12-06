@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
-const COORDINATES: [(&str, &str, &str); 6] = [
+pub(super) const COORDINATES: [(&str, &str, &str); 6] = [
     ("excitation_box.start.0", "excitation_box.start[0]", "시작 X"),
     ("excitation_box.start.1", "excitation_box.start[1]", "시작 Y"),
     ("excitation_box.start.2", "excitation_box.start[2]", "시작 Z"),
