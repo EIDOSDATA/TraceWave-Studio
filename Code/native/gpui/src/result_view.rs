@@ -71,6 +71,14 @@ enum Tab
     Matching,
 }
 
+pub(crate) enum PortResultReference<'a>
+{
+    NoResult,
+    Unmatched,
+    Matching { result: &'a Value, plane: &'a Value, z0: String, frequency: &'a Value, variable: bool,
+        revision_title: &'static str },
+}
+
 pub(crate) struct ResultView
 {
     scope: Scope,
@@ -166,6 +174,44 @@ impl ResultView
         self.tab = Tab::Matching;
         self.matching.open(project);
         self.matching.entry_focus(cx)
+    }
+
+    /// @brief 결과에서 사용자가 이미 선택한 복소 자료를 유지하고 회로망 탭을 연다.
+    pub(crate) fn open_port_network(&mut self, project: &Project)
+    {
+        self.tab = Tab::Network;
+        if self.scope == Scope::Revisions && self.detail.is_null()
+        {
+            self.open_scope(project, Scope::Current);
+        }
+        self.load_view(project);
+    }
+
+    /// @brief 봉인한 결과의 포트 UUID가 일치할 때 첫 표본의 기준 임피던스와 입력 개정을 반환한다.
+    pub(crate) fn port_result_reference(&self, port: Uuid, saved_revision: &Value) -> PortResultReference<'_>
+    {
+        if self.detail.is_null()
+        {
+            return PortResultReference::NoResult;
+        }
+        let descriptor = &self.detail["descriptor"];
+        let key = port.to_string();
+        let Some(index) = array(&descriptor["port_ids"]).iter().position(|value| value == &key) else
+        {
+            return PortResultReference::Unmatched;
+        };
+        let revision_title = match self.detail["source_document_role"].as_str()
+        {
+            Some("calculation_snapshot") if self.detail["source_revision"]["id"] != *saved_revision => "과거 결과의 입력 개정",
+            Some("calculation_snapshot") => "결과 입력 개정",
+            Some("library_anchor") => "결과 보관 개정",
+            _ => "결과 원본 개정",
+        };
+        PortResultReference::Matching {
+            result: &self.detail, plane: &descriptor["reference_planes"][index],
+            z0: network::impedance(&descriptor["z0_ohm"][index]), frequency: &descriptor["frequency_min_hz"],
+            variable: descriptor["z0_frequency_dependent"] == true, revision_title,
+        }
     }
 
     /// @brief 작업 목록에서 선택한 완료 해석의 실제 원본을 결과 화면에 고정한다.

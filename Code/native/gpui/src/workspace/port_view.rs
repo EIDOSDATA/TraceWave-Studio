@@ -10,12 +10,15 @@ mod connection_check;
 mod edit;
 mod preflight;
 mod region_edit;
+mod sources;
 mod terminal_edit;
 use preflight::Preflight;
 use connection_check::ConnectionCheck;
 use edit::Draft;
 use region_edit::RegionDraft;
+use sources::SourcesView;
 use terminal_edit::TerminalDraft;
+use crate::result_view::ResultView;
 
 const QUANTITIES: [(&str, &str); 3] = [
     ("resistance", "포트 저항"), ("validity_hz.min", "유효 대역 하한"), ("validity_hz.max", "유효 대역 상한"),
@@ -52,6 +55,7 @@ pub(super) struct PortView
     region_draft: Option<RegionDraft>,
     connection: ConnectionCheck,
     preflight: Preflight,
+    sources: SourcesView,
     from_preflight: bool,
     pending: Option<Uuid>,
     error: Option<String>,
@@ -65,7 +69,7 @@ impl PortView
             focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: cx.focus_handle().tab_index(89).tab_stop(true),
             terminal_focus: cx.focus_handle().tab_index(90).tab_stop(true), region_focus: cx.focus_handle().tab_index(90).tab_stop(true),
             draft: None, terminal_draft: None, region_draft: None, connection: ConnectionCheck::new(cx),
-            preflight: Preflight::new(cx), from_preflight: false, pending: None, error: None };
+            preflight: Preflight::new(cx), sources: SourcesView::new(cx), from_preflight: false, pending: None, error: None };
         view.refresh(report);
         view
     }
@@ -75,6 +79,10 @@ impl PortView
         let ports = rows(&report["ports"]);
         self.selected = self.selected.filter(|id| ports.iter().any(|port| uuid(&port["id"]) == Some(*id)))
             .or_else(|| ports.first().and_then(|port| uuid(&port["id"])));
+        if self.report["revision_id"] != report["revision_id"]
+        {
+            self.sources.reset();
+        }
         self.report = report;
         if uuid(&self.report["revision_id"]) == self.pending
         {
@@ -88,7 +96,12 @@ impl PortView
         self.draft.is_some() || self.terminal_draft.is_some() || self.region_draft.is_some()
     }
 
-    pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn showing_sources(&self) -> bool
+    {
+        self.section == Section::Sources && !self.editing()
+    }
+
+    pub(super) fn render(&self, project: &Project, results: Option<&ResultView>, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(draft) = &self.draft
         {
@@ -129,6 +142,10 @@ impl PortView
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(ports) = &mut view.port_view
                         {
+                            if ports.selected != Some(id)
+                            {
+                                ports.sources.reset();
+                            }
                             ports.selected = Some(id);
                             ports.preflight.reset_rows();
                             ports.error = None;
@@ -164,7 +181,7 @@ impl PortView
                         .on_click(cx.listener(|view, _, window, cx| view.begin_port_terminal_draft(window, cx)))))
                 }).child(self.connection.render(self.selected, &self.report["revision_id"], current, cx))
                     .child(self.preflight.render(port, &self.report["revision_id"], current, cx)),
-                Section::Sources => sources(port),
+                Section::Sources => self.sources.render(port, &self.report["revision_id"], results, cx),
             })
     }
 }
@@ -240,22 +257,6 @@ fn terminals(port: &Value, revision: Option<Uuid>, cx: &mut Context<Workspace>) 
                             .aria_label(format!("{title} · {name} · 2D 설계에서 찾기 · {id}"))
                             .on_click(cx.listener(move |view, _, window, cx| view.locate_port_terminal(revision, id, window, cx))))
                     }))
-        }))
-}
-
-fn sources(port: &Value) -> Div
-{
-    div().flex().flex_col().gap_2()
-        .child(label("port-design-reference-plane", format!("급전 기준면 · {}", text(&port["reference_plane"]))))
-        .child(label("port-connector-state", "실장 커넥터 · 미정".to_owned()))
-        .child(label("port-measurement-reference-plane", "측정 기준면 · 미정".to_owned()))
-        .children(QUANTITIES.into_iter().map(|(key, title)| {
-            let records = rows(&port["sources"][key]);
-            div().flex().flex_col().gap_1().child(section_title(format!("{title} 출처")))
-                .when(records.is_empty(), |group| group.child(label(format!("port-source-{key}-empty"), "미지정".to_owned())))
-                .children(records.iter().enumerate().filter_map(|(index, record)| {
-                    Some(label(format!("port-source-{key}-{index}"), record.as_str()?.to_owned()))
-                }))
         }))
 }
 

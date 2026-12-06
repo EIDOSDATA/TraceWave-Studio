@@ -680,7 +680,11 @@ impl Render for Workspace
                     this.cancel_board_drag(cx);
                     this.board_edit.clear_checked_location();
                     this.pane = Pane::Design;
-                    if !this.results.as_ref().is_some_and(ResultView::keep_state)
+                    if this.port_view.as_ref().is_some_and(port_view::PortView::showing_sources)
+                    {
+                        this.scroll.set_offset(Default::default());
+                    }
+                    else if !this.results.as_ref().is_some_and(ResultView::keep_state)
                     {
                         this.results = None;
                     }
@@ -688,17 +692,7 @@ impl Render for Workspace
                 })))
                 .child(control("show-results", "결과", 17).track_focus(&results_focus)
                     .aria_selected(self.pane == Pane::Results).on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(results) = &mut this.results
-                    {
-                        results.refresh_active_sweep(&this.project);
-                    }
-                    else
-                    {
-                        this.results = Some(ResultView::open(&this.project, cx));
-                    }
-                    this.cancel_board_drag(cx);
-                    this.pane = Pane::Results;
-                    this.scroll.set_offset(Default::default());
+                    this.show_result_list(cx);
                     cx.notify();
                 })))
                 .child(control("show-output", "출력", 21).track_focus(&output_focus)
@@ -852,7 +846,7 @@ impl Render for Workspace
         }
         else if let Some(ports) = &self.port_view
         {
-            ports.render(&self.project, cx).into_any_element()
+            ports.render(&self.project, self.results.as_ref(), cx).into_any_element()
         }
         else if let Some(list) = &self.name_list
         {
@@ -886,6 +880,36 @@ impl Render for Workspace
 
 impl Workspace
 {
+    fn show_result_list(&mut self, cx: &mut Context<Self>)
+    {
+        if let Some(results) = &mut self.results
+        {
+            results.refresh_active_sweep(&self.project);
+        }
+        else
+        {
+            self.results = Some(ResultView::open(&self.project, cx));
+        }
+        self.cancel_board_drag(cx);
+        self.pane = Pane::Results;
+        self.scroll.set_offset(Default::default());
+    }
+
+    /// @brief 급전 출처에서 결과 원본과 복소 회로망 표본을 선택하도록 이동한다.
+    fn open_port_reference_results(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.show_result_list(cx);
+        if let Some(results) = &mut self.results
+        {
+            results.open_port_network(&self.project);
+        }
+        if let Some(focus) = &self.results_tab_focus
+        {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
     /// @brief 명시적으로 요청한 채택 사본을 연 뒤에만 원본의 작업 보기를 교체한다.
     pub(crate) fn open_adopted_sweep_copy(&mut self, cx: &mut Context<Self>) -> Result<()>
     {
