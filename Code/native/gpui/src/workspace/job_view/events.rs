@@ -4,7 +4,7 @@ use gpui::{ClipboardItem, Context, Div, Entity, KeyDownEvent, Role, Window, div,
 use serde_json::Value;
 use tracewave_core::Project;
 
-use super::{Workspace, control, diagnostics, event_details, identity, label, section_title, state, text};
+use super::{Workspace, context, control, diagnostics, event_details, identity, label, section_title, state, text};
 use crate::note::Note;
 use crate::workspace::named_control_frame;
 
@@ -96,6 +96,8 @@ impl EventView
                 .child(label("job-events-run", format!("실행 {}", text(&row["run_id"]))))
                 .child(label("job-events-revision", format!("실행 입력 개정 {}", text(&row["revision"]))))
                 .child(label("job-events-current", format!("현재 편집 개정 {}", project.head())))
+                .child(label("job-events-selected-state", format!("선택 이벤트 상태 {}", state(&row["state"]))))
+                .when_some(identity(&row["job_id"]), |panel, id| panel.child(context::read_job_authority(project, id)))
         });
         let list = div().flex_1().min_w_0().flex().flex_col().gap_1()
             .when(count > 0, |list| list.child(div().id("job-events-columns").accessibility_id("job-events-columns")

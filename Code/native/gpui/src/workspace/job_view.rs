@@ -10,6 +10,7 @@ use crate::orbit::OrbitView;
 use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
+mod context;
 mod diagnostics;
 mod dock;
 mod events;
@@ -196,6 +197,7 @@ impl JobView
                         .aria_label(status.clone()).child(status)))
                     .when(row["active"] == true && latest["progress_basis"] == "indeterminate", |panel| panel.child(
                         label("job-detail-progress", "진행률 미제공".to_owned())))
+                    .child(context::job_authority("job-detail", &detail, false))
                     .child(label("job-detail-artifacts", format!("기록 산출물 {artifacts}개")))
                     .when(row["solver_run"].is_string(), |panel| panel.child(log::buttons(id, row, &detail, cx)))
                     .child(section_title("작업 이벤트"))
@@ -410,6 +412,12 @@ fn text(value: &Value) -> &str
     value.as_str().unwrap_or("미기록")
 }
 
+/// @brief 작업자 시작 또는 종료 이벤트가 기록한 PID를 읽는다.
+fn event_pid(event: &Value) -> Option<u64>
+{
+    event["process_id"].as_u64().or_else(|| event["native_process"]["native_process_id"].as_u64())
+}
+
 /// @brief 같은 영속 이벤트를 작업 상세와 검색 결과에서 일관된 설명으로 읽는다.
 fn event_details(event: &Value) -> String
 {
@@ -418,7 +426,7 @@ fn event_details(event: &Value) -> String
     {
         message.push_str(&format!(" · {reason}"));
     }
-    if let Some(pid) = event["process_id"].as_u64().or_else(|| event["native_process"]["native_process_id"].as_u64())
+    if let Some(pid) = event_pid(event)
     {
         message.push_str(&format!(" · 작업자 PID {pid}"));
     }
