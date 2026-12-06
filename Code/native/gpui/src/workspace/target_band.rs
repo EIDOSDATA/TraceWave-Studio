@@ -29,6 +29,8 @@ pub(super) struct TargetBandView
     next: FocusHandle,
     edit_focus: FocusHandle,
     samples_focus: FocusHandle,
+    rename_focus: FocusHandle,
+    remove_focus: FocusHandle,
     creation_focus: FocusHandle,
     direct_creation_focus: FocusHandle,
     creation_picker: bool,
@@ -43,8 +45,9 @@ impl TargetBandView
     pub(super) fn open(project: &Project, target: Option<Uuid>, cx: &mut Context<Workspace>) -> Self
     {
         Self { revision: project.saved_revision(), report: project.desktop_saved_target(target), offset: 0, sources: false,
-            previous: cx.focus_handle().tab_index(105).tab_stop(true), next: cx.focus_handle().tab_index(106).tab_stop(true),
+            previous: cx.focus_handle().tab_index(109).tab_stop(true), next: cx.focus_handle().tab_index(110).tab_stop(true),
             edit_focus: cx.focus_handle().tab_index(103).tab_stop(true), samples_focus: cx.focus_handle().tab_index(104).tab_stop(true),
+            rename_focus: cx.focus_handle().tab_index(105).tab_stop(true), remove_focus: cx.focus_handle().tab_index(106).tab_stop(true),
             creation_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             direct_creation_focus: cx.focus_handle().tab_index(110).tab_stop(true), creation_picker: false,
             draft: None, pending: None, pending_selection: None, edit_error: None }
@@ -96,14 +99,13 @@ impl TargetBandView
             return panel.child(self.render_creation_picker(report, cx));
         }
         let items = rows(&report["items"]);
-        let create = control("target-band-create", "새 목표", 102).track_focus(&self.creation_focus)
-            .on_click(cx.listener(|view, _, window, cx| view.open_target_creation(window, cx)));
+        let selected = self.selected();
+        let controls = self.render_controls(report, selected.is_some(), cx);
         if items.is_empty()
         {
-            return self.edit_status(panel.child(label("target-band-empty", "저장 목표가 없습니다.".to_owned())).child(create));
+            return self.edit_status(panel.child(label("target-band-empty", "저장 목표가 없습니다.".to_owned())).child(controls));
         }
 
-        let selected = self.selected();
         let selection = div().w_full().flex().flex_wrap().gap_2()
             .children(items.iter().enumerate().filter_map(|(index, item)| {
                 let target = uuid(&item["id"])?;
@@ -124,11 +126,6 @@ impl TargetBandView
                     .child(label(format!("target-{key}"), format!("{name} · {number} {unit}")))
                     .child(label(format!("target-{key}-state"), status.to_owned()))
             }));
-        let controls = div().flex().flex_wrap().gap_2().child(create)
-            .child(control("target-band-edit", "대역 값과 단위 편집", 103).track_focus(&self.edit_focus)
-                .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Frequencies, window, cx))))
-            .child(control("target-band-sample-edit", "표본 편집", 104).track_focus(&self.samples_focus)
-                .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Samples, window, cx))));
         let mut panel = panel.child(selection).child(controls).child(data);
         let kind = field(fields, "sampling.kind");
         if kind == "linear"
@@ -144,7 +141,7 @@ impl TargetBandView
         {
             panel = panel.child(label("target-band-sampling", "주파수 표본 방식 · 미정".to_owned()));
         }
-        self.edit_status(panel).child(control("target-band-sources", "출처 보기", 107).aria_selected(self.sources)
+        self.edit_status(panel).child(control("target-band-sources", "출처 보기", 111).aria_selected(self.sources)
             .on_click(cx.listener(|view, _, _, cx| {
                 if let Some(band) = &mut view.target_band
                 {
@@ -152,6 +149,30 @@ impl TargetBandView
                     cx.notify();
                 }
             }))).when(self.sources, |panel| panel.child(self.render_sources(fields)))
+    }
+
+    fn render_controls(&self, report: &Value, selected: bool, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
+    {
+        let history = &report["history"];
+        div().id("target-band-actions").accessibility_id("target-band-actions").role(Role::Group)
+            .aria_label("목표 편집과 프로젝트 이력").flex().flex_wrap().gap_2()
+            .child(control("target-band-create", "새 목표", 102).track_focus(&self.creation_focus)
+                .on_click(cx.listener(|view, _, window, cx| view.open_target_creation(window, cx))))
+            .when(selected, |row| row
+                .child(control("target-band-edit", "대역 값과 단위 편집", 103).track_focus(&self.edit_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Frequencies, window, cx))))
+                .child(control("target-band-sample-edit", "표본 편집", 104).track_focus(&self.samples_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Samples, window, cx))))
+                .child(control("target-band-rename", "이름 변경", 105).track_focus(&self.rename_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Rename, window, cx))))
+                .child(control("target-band-remove", "목표 삭제", 106).track_focus(&self.remove_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Remove, window, cx)))))
+            .when(self.pending.is_none() && history["can_undo"] == true, |row| row.child(
+                control("target-band-undo", "실행 취소", 107).aria_description("프로젝트의 마지막 편집을 되돌립니다.")
+                    .on_click(cx.listener(|view, _, window, cx| view.target_history(true, window, cx)))))
+            .when(self.pending.is_none() && history["can_redo"] == true, |row| row.child(
+                control("target-band-redo", "다시 실행", 108).aria_description("프로젝트에서 가장 최근에 취소한 편집을 다시 적용합니다.")
+                    .on_click(cx.listener(|view, _, window, cx| view.target_history(false, window, cx)))))
     }
 
     fn edit_status(&self, panel: Div) -> Div
@@ -175,9 +196,9 @@ impl TargetBandView
                         .child(label(format!("target-band-sample-{index}"), format!("{} · {}", index + 1, text(value))))
                 })))
             .child(div().flex().gap_2()
-                .when(self.offset > 0, |row| row.child(control("target-band-prev", "이전 표본", 105).track_focus(&self.previous)
+                .when(self.offset > 0, |row| row.child(control("target-band-prev", "이전 표본", 109).track_focus(&self.previous)
                     .on_click(cx.listener(|view, _, window, cx| view.target_sample_page(true, window, cx)))))
-                .when(end < total, |row| row.child(control("target-band-next", "다음 표본", 106).track_focus(&self.next)
+                .when(end < total, |row| row.child(control("target-band-next", "다음 표본", 110).track_focus(&self.next)
                     .on_click(cx.listener(|view, _, window, cx| view.target_sample_page(false, window, cx))))))
     }
 
@@ -227,6 +248,38 @@ impl Workspace
             selected.pending_selection = band.pending_selection;
         }
         self.target_band = Some(selected);
+        cx.notify();
+    }
+
+    fn target_history(&mut self, undo: bool, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let selected = self.target_band.as_ref().and_then(TargetBandView::selected);
+        match self.apply_history_edit(undo)
+        {
+            Ok(receipt) =>
+            {
+                let mut updated = TargetBandView::open(&self.project, selected, cx);
+                if let Ok(report) = &updated.report
+                {
+                    let restored = rows(&report["items"]).iter().filter_map(|row| uuid(&row["id"]))
+                        .find(|id| receipt.changed_ids.contains(id));
+                    if restored.is_some() && restored != updated.selected()
+                    {
+                        updated = TargetBandView::open(&self.project, restored, cx);
+                    }
+                }
+                self.scroll.set_offset(Default::default());
+                updated.creation_focus.focus(window, cx);
+                self.target_band = Some(updated);
+            }
+            Err(error) =>
+            {
+                if let Some(band) = &mut self.target_band
+                {
+                    band.edit_error = Some(error.to_string());
+                }
+            }
+        }
         cx.notify();
     }
 

@@ -267,6 +267,14 @@ impl Project
         self.apply_desktop_target_request(command, &input)
     }
 
+    /// @brief 선택한 목표를 제거하고 이전 원본과 역명령을 보존한다.
+    pub fn remove_desktop_target(&mut self, expected: Uuid, target: Uuid, command: Uuid, reason: &str) -> Result<Value>
+    {
+        let input = json!({"expected_revision":expected,"target_id":target,"command_id":command,
+            "operation":"remove","values":{},"reason":reason});
+        self.apply_desktop_target_request(command, &input)
+    }
+
     fn apply_desktop_target_request(&mut self, command: Uuid, input: &Value) -> Result<Value>
     {
         let request = validate_input(input)?;

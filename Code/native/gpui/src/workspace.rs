@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
-use tracewave_core::{BoardDrawing, Catalog, HistoryRequest, MoveRequest, NetworkDataset, Project, Reflection, Result};
+use tracewave_core::{BoardDrawing, Catalog, HistoryRequest, MoveReceipt, MoveRequest, NetworkDataset, Project, Reflection, Result};
 use uuid::Uuid;
 use crate::board_scene::{Drawing, LayerVisibility};
 use crate::orbit::OrbitView;
@@ -285,22 +285,26 @@ impl Workspace
         Ok(())
     }
 
+    /// @brief 프로젝트 편집 이력을 적용하고 패널이 사용하는 새 저장 개정을 읽는다.
+    fn apply_history_edit(&mut self, undo: bool) -> Result<MoveReceipt>
+    {
+        let request = HistoryRequest {
+            request_key: Uuid::new_v4(),
+            command_id: Uuid::new_v4(),
+            expected_revision: self.project.saved_revision(),
+        };
+        let receipt = if undo { self.project.undo(&request)? } else { self.project.redo(&request)? };
+        if let Some(id) = receipt.changed_ids.iter().find(|id| self.drawing.has_entity(**id))
+        {
+            self.selected = Some(*id);
+        }
+        self.finish_edit()?;
+        Ok(receipt)
+    }
+
     fn history_command(&mut self, undo: bool, cx: &mut Context<Self>)
     {
-        let status = (|| -> Result<()> {
-            let request = HistoryRequest {
-                request_key: Uuid::new_v4(),
-                command_id: Uuid::new_v4(),
-                expected_revision: self.project.saved_revision(),
-            };
-            let receipt = if undo { self.project.undo(&request)? } else { self.project.redo(&request)? };
-            if let Some(id) = receipt.changed_ids.iter().find(|id| self.drawing.has_entity(**id))
-            {
-                self.selected = Some(*id);
-            }
-            self.finish_edit()
-        })();
-        self.error = status.err().map(|error| error.to_string());
+        self.error = self.apply_history_edit(undo).err().map(|error| error.to_string());
         cx.notify();
     }
 

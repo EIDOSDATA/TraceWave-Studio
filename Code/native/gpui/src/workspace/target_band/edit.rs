@@ -55,12 +55,16 @@ pub(super) enum BandEdit
 {
     Frequencies,
     Samples,
+    Rename,
+    Remove,
 }
 
 enum BandFields
 {
     Frequencies([QuantityDraft; 3]),
     Samples(SampleDraft),
+    Rename(Entity<Note>),
+    Remove(String),
     NewTarget
     {
         name: Entity<Note>,
@@ -126,7 +130,7 @@ impl BandDraft
         match &mut self.fields
         {
             BandFields::Samples(samples) | BandFields::NewTarget { samples, .. } => Some(samples),
-            BandFields::Frequencies(_) => None,
+            BandFields::Frequencies(_) | BandFields::Rename(_) | BandFields::Remove(_) => None,
         }
     }
 
@@ -136,6 +140,12 @@ impl BandDraft
         {
             BandFields::Frequencies(frequencies) => Self::render_quantities(frequencies, cx),
             BandFields::Samples(samples) => samples.render(cx),
+            BandFields::Rename(name) => div().flex().flex_col().gap_2()
+                .child(section_title("목표 이름 변경")).child(name.clone()),
+            BandFields::Remove(name) => div().flex().flex_col().gap_2()
+                .child(section_title("삭제할 저장 목표"))
+                .child(label("target-removal-name", name.clone()))
+                .when_some(self.target, |panel, id| panel.child(label("target-removal-id", id.to_string()))),
             BandFields::NewTarget { name, frequencies, samples, sources, anchors, .. } =>
             {
                 div().w_full().flex().flex_col().gap_2().child(name.clone())
@@ -146,7 +156,13 @@ impl BandDraft
                     .child(samples.render(cx).id("target-new-samples").anchor_scroll(Some(anchors[1].clone())))
             }
         };
-        let action = if self.target.is_some() { "대역 변경 적용" } else { "새 목표 적용" };
+        let action = match &self.fields
+        {
+            BandFields::Rename(_) => "이름 변경 적용",
+            BandFields::Remove(_) => "목표 삭제 적용",
+            BandFields::NewTarget { .. } => "새 목표 적용",
+            _ => "대역 변경 적용",
+        };
         let anchor = match &self.fields
         {
             BandFields::NewTarget { anchors, .. } => Some(anchors[2].clone()),
@@ -215,19 +231,26 @@ impl BandDraft
         Ok(values)
     }
 
+    fn entered_name(name: &Entity<Note>, cx: &Context<Workspace>) -> Result<Value>
+    {
+        let name = name.read(cx).committed_value().map(str::trim)
+            .filter(|name| !name.is_empty()).ok_or(Error::Schema("목표 이름을 입력하십시오."))?;
+        Ok(json!(name))
+    }
+
     fn changes(&self, cx: &Context<Workspace>) -> Result<(Value, String)>
     {
         let values = match &self.fields
         {
             BandFields::Frequencies(frequencies) => Self::quantity_changes(frequencies, cx)?,
             BandFields::Samples(samples) => samples.changes(cx)?,
+            BandFields::Rename(name) => Map::from_iter([("name".to_owned(), Self::entered_name(name, cx)?)]),
+            BandFields::Remove(_) => Map::new(),
             BandFields::NewTarget { name, frequencies, samples, .. } =>
             {
-                let name = name.read(cx).committed_value().map(str::trim)
-                    .filter(|name| !name.is_empty()).ok_or(Error::Schema("목표 이름을 입력하십시오."))?;
                 let mut combined = Self::quantity_changes(frequencies, cx)?;
                 combined.extend(samples.changes(cx)?);
-                combined.insert("name".to_owned(), json!(name));
+                combined.insert("name".to_owned(), Self::entered_name(name, cx)?);
                 combined
             }
         };
@@ -256,6 +279,7 @@ impl Workspace
             return;
         };
         let fields = &report["selection"]["fields"];
+        let reason = cx.new(|cx| Note::new("target-draft-reason", "변경 사유", cx).with_tab_index(170));
         let (fields, return_focus) = match edit
         {
             BandEdit::Frequencies =>
@@ -271,8 +295,19 @@ impl Workspace
                 samples.focus(window, cx);
                 (BandFields::Samples(samples), band.samples_focus.clone())
             }
+            BandEdit::Rename =>
+            {
+                let original = text(field(fields, "name")).to_owned();
+                let name = cx.new(|cx| Note::new("target-draft-name", "목표 이름", cx).with_tab_index(109).with_value(original));
+                name.read(cx).focus.clone().focus(window, cx);
+                (BandFields::Rename(name), band.rename_focus.clone())
+            }
+            BandEdit::Remove =>
+            {
+                reason.read(cx).focus.clone().focus(window, cx);
+                (BandFields::Remove(text(field(fields, "name")).to_owned()), band.remove_focus.clone())
+            }
         };
-        let reason = cx.new(|cx| Note::new("target-draft-reason", "변경 사유", cx).with_tab_index(170));
         self.scroll.set_offset(Default::default());
         band.draft = Some(BandDraft {
             target: Some(target), preset: None, expected: band.revision, request: Uuid::new_v4(), fields, return_focus, reason,
@@ -294,7 +329,7 @@ impl Workspace
                         band.edit_error = frequencies[index].select_unit(display, cx).err().map(|error| error.to_string());
                         cx.notify();
                     }
-                    BandFields::Samples(_) => {}
+                    BandFields::Samples(_) | BandFields::Rename(_) | BandFields::Remove(_) => {}
                 }
             }
         }
@@ -313,6 +348,10 @@ impl Workspace
         let result = draft.changes(cx).and_then(|(values, reason)| {
             match draft.target
             {
+                Some(target) if matches!(&draft.fields, BandFields::Remove(_)) =>
+                {
+                    self.project.remove_desktop_target(draft.expected, target, draft.request, &reason)
+                }
                 Some(target) => self.project.apply_desktop_target_edit(draft.expected, target, draft.request, &values, &reason),
                 None => self.project.create_desktop_target(draft.expected, draft.request, draft.preset.as_deref(), &values, &reason),
             }
