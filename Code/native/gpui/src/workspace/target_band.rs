@@ -13,6 +13,7 @@ mod create;
 mod criteria;
 mod edit;
 mod departure;
+mod evidence;
 mod manufacturing;
 mod observation;
 mod rule_results;
@@ -39,6 +40,7 @@ pub(super) enum TargetSection
 {
     Band,
     Criteria,
+    History,
 }
 
 pub(super) struct TargetBandView
@@ -48,6 +50,7 @@ pub(super) struct TargetBandView
     report: Result<Value>,
     offset: usize,
     sources: bool,
+    evidence: Option<Result<Value>>,
     previous: FocusHandle,
     next: FocusHandle,
     edit_focus: FocusHandle,
@@ -79,7 +82,8 @@ impl TargetBandView
 {
     pub(super) fn open(project: &Project, target: Option<Uuid>, section: TargetSection, cx: &mut Context<Workspace>) -> Self
     {
-        Self { revision: project.saved_revision(), section, report: project.desktop_saved_target(target), offset: 0, sources: false,
+        let mut view = Self { revision: project.saved_revision(), section, report: project.desktop_saved_target(target), offset: 0, sources: false,
+            evidence: None,
             previous: cx.focus_handle().tab_index(109).tab_stop(true), next: cx.focus_handle().tab_index(110).tab_stop(true),
             edit_focus: cx.focus_handle().tab_index(103).tab_stop(true), samples_focus: cx.focus_handle().tab_index(104).tab_stop(true),
             rename_focus: cx.focus_handle().tab_index(105).tab_stop(true), remove_focus: cx.focus_handle().tab_index(106).tab_stop(true),
@@ -92,7 +96,12 @@ impl TargetBandView
             rule_results_focus: cx.focus_handle().tab_index(69).tab_stop(true),
             creation_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             direct_creation_focus: cx.focus_handle().tab_index(110).tab_stop(true), creation_picker: false,
-            draft: None, pending: None, pending_selection: None, pending_constraints: false, edit_error: None }
+            draft: None, pending: None, pending_selection: None, pending_constraints: false, edit_error: None };
+        if section == TargetSection::History
+        {
+            view.read_evidence(project);
+        }
+        view
     }
 
     pub(super) fn revision(&self) -> Uuid
@@ -146,6 +155,7 @@ impl TargetBandView
         {
             TargetSection::Band => "대역과 주파수 표본",
             TargetSection::Criteria => "목표 성능 기준",
+            TargetSection::History => "목표 출처와 변경 이력",
         };
         let panel = div().w_full().flex().flex_col().gap_2().child(section_title(name));
         if let Some(draft) = &self.draft
@@ -184,7 +194,11 @@ impl TargetBandView
             .child(control("target-manufacturing-open", "제조 규칙", 68).track_focus(&self.manufacturing_focus)
                 .on_click(cx.listener(|view, _, window, cx| view.open_manufacturing_rules(window, cx))))
             .child(control("target-rule-results-open", "검사 결과", 69).track_focus(&self.rule_results_focus)
-                .on_click(cx.listener(|view, _, window, cx| view.open_rule_results(false, window, cx))));
+                .on_click(cx.listener(|view, _, window, cx| view.open_rule_results(false, window, cx))))
+            .child(control("target-section-history", "출처 / 변경 이력", 64)
+                .aria_selected(self.section == TargetSection::History)
+                .when(self.section == TargetSection::History, |button| button.bg(rgb(0xdceaf8)))
+                .on_click(cx.listener(|view, _, _, cx| view.select_target_section(TargetSection::History, cx))));
         let panel = panel.child(sections);
         if items.is_empty()
         {
@@ -204,6 +218,10 @@ impl TargetBandView
             }));
         let fields = &report["selection"]["fields"];
         let panel = panel.child(selection);
+        if self.section == TargetSection::History
+        {
+            return self.edit_status(panel.child(self.render_evidence(fields, cx)));
+        }
         if self.section == TargetSection::Criteria
         {
             let edit = div().flex().flex_wrap().gap_2()
@@ -362,6 +380,10 @@ impl Workspace
         if let Some(band) = &mut self.target_band
         {
             band.section = section;
+            if section == TargetSection::History
+            {
+                band.read_evidence(&self.project);
+            }
             self.scroll.set_offset(Default::default());
             cx.notify();
         }

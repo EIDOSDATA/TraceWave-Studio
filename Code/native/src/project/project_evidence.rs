@@ -17,6 +17,20 @@ const RECENT: usize = 24;
 
 impl Project
 {
+    /// @brief 저장한 목표 원문과 현재 적용 이력의 기준 개정을 구분해 화면에 제공한다.
+    pub fn desktop_target_evidence(&self, expected: Uuid, target: Uuid) -> Result<Value>
+    {
+        if expected != self.saved_revision()
+        {
+            return Err(Error::Conflict("목표 출처의 저장 개정이 바뀌었습니다."));
+        }
+        let saved = self.read_revision(expected)?;
+        let records = records::adopted(&saved,Some(target))?;
+        let (history,history_context,history_total) = self.evidence_history(&saved,Some(target))?;
+        Ok(json!({"saved_revision":expected,"history_revision":self.head(),"records":records,
+            "history":history,"history_context":history_context,"history_total":history_total}))
+    }
+
     /// @brief 현재 개정, 저장 개정, 출처 및 복구 차이를 읽기 전용으로 조회한다.
     pub(crate) fn project_evidence(&self, expected: Uuid, target: Option<Uuid>) -> Result<Value>
     {
