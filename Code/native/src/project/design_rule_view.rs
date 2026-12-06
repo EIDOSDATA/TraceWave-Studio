@@ -110,6 +110,24 @@ impl DesktopRuleInput
 
 impl Project
 {
+    /// @brief 선택한 저장 목표의 제약을 초안과 독립된 같은 저장 개정에서 읽는다.
+    pub fn desktop_saved_target_constraints(&self, expected: Uuid, target: Uuid) -> Result<Value>
+    {
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("목표 제약을 참조한 저장 개정이 바뀌었습니다."));
+        }
+        let document = self.read_revision(expected)?;
+        let identity = json!(target);
+        let record = rows(&document["targets"]).iter().find(|row| row["id"] == identity)
+            .ok_or(Error::Conflict("저장 개정에 선택한 목표가 없습니다."))?;
+        let selection = json!({"section":"target","record_id":null,"target_id":target,"parameter_id":null});
+        let view = RuleView::new(&document, &selection, Section::Target)?;
+        Ok(json!({"revision_id":expected,"target_id":target,"target_name":record["name"],
+            "target_revision":record["revision_id"],"fields":view.fields()?,
+            "exists":view.original.is_some(),"evaluation_status":"not_evaluated"}))
+    }
+
     /// @brief 검사 개정에서 지정된 단일 규칙 수량의 기존 편집 서술자를 조회한다.
     pub fn desktop_rule_quantity_fields(&self, expected: Uuid, input: DesktopRuleInput) -> Result<Vec<Value>>
     {

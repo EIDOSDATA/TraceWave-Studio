@@ -12,7 +12,9 @@ mod criteria;
 mod edit;
 mod observation;
 mod samples;
+mod target_constraints;
 use edit::{BandDraft, BandEdit};
+use target_constraints::TargetConstraints;
 
 const PAGE_ROWS: usize = 16;
 const FREQUENCIES: [(&str, &str); 3] =
@@ -45,6 +47,8 @@ pub(super) struct TargetBandView
     criteria_focus: FocusHandle,
     conditions_focus: FocusHandle,
     observation_focus: FocusHandle,
+    constraints_focus: FocusHandle,
+    constraints: Option<TargetConstraints>,
     creation_focus: FocusHandle,
     direct_creation_focus: FocusHandle,
     creation_picker: bool,
@@ -65,6 +69,7 @@ impl TargetBandView
             criteria_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             conditions_focus: cx.focus_handle().tab_index(103).tab_stop(true),
             observation_focus: cx.focus_handle().tab_index(104).tab_stop(true),
+            constraints_focus: cx.focus_handle().tab_index(105).tab_stop(true), constraints: None,
             creation_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             direct_creation_focus: cx.focus_handle().tab_index(110).tab_stop(true), creation_picker: false,
             draft: None, pending: None, pending_selection: None, edit_error: None }
@@ -77,7 +82,7 @@ impl TargetBandView
 
     pub(super) fn has_draft(&self) -> bool
     {
-        self.draft.is_some() || self.creation_picker
+        self.draft.is_some() || self.creation_picker || self.constraints.is_some()
     }
 
     pub(super) fn selected(&self) -> Option<Uuid>
@@ -97,6 +102,10 @@ impl TargetBandView
 
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(constraints) = &self.constraints
+        {
+            return constraints.render(cx);
+        }
         let name = match self.section
         {
             TargetSection::Band => "대역과 주파수 표본",
@@ -105,7 +114,9 @@ impl TargetBandView
         let panel = div().w_full().flex().flex_col().gap_2().child(section_title(name));
         if let Some(draft) = &self.draft
         {
-            return panel.child(draft.render(self.edit_error.as_deref(), cx));
+            return panel.when(self.section == TargetSection::Criteria, |panel| {
+                panel.child(div().flex().child(self.constraints_button(cx)))
+            }).child(draft.render(self.edit_error.as_deref(), cx));
         }
         let report = match &self.report
         {
@@ -159,7 +170,8 @@ impl TargetBandView
                 .child(control("target-conditions-edit", "평가 조건 편집", 103).track_focus(&self.conditions_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Conditions, window, cx))))
                 .child(control("target-observation-edit", "방사 관측 편집", 104).track_focus(&self.observation_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Observation, window, cx))));
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Observation, window, cx))))
+                .child(self.constraints_button(cx));
             return self.edit_status(panel.child(edit).child(self.render_criteria(report, fields))
                 .child(self.render_conditions(fields)).child(self.render_observation(report, fields)));
         }
