@@ -17,6 +17,7 @@ mod historical;
 mod independent_loss;
 mod mesh_preview;
 mod output_review;
+mod preparation;
 mod radiation_draft;
 mod radiation_recording;
 mod target_comparison;
@@ -29,6 +30,7 @@ use historical::HistoricalComparison;
 use independent_loss::LossDraft;
 use mesh_preview::MeshPreview;
 use output_review::ReviewFocus;
+use preparation::PreparationView;
 use radiation_draft::RadiationDraft;
 use target_comparison::TargetComparison;
 use termination::TerminationDraft;
@@ -85,6 +87,7 @@ pub(super) struct ConditionsView
     target_comparison: TargetComparison,
     historical: HistoricalComparison,
     creation: ConditionCreation,
+    preparation: PreparationView,
     error: Option<String>,
 }
 
@@ -105,6 +108,7 @@ impl ConditionsView
             target_comparison: TargetComparison::new(scroll, window, cx),
             historical: HistoricalComparison::new(scroll, window, cx),
             creation: ConditionCreation::new(scroll, window, cx),
+            preparation: PreparationView::new(scroll, window, cx),
             focus: cx.focus_handle().tab_index(31).tab_stop(true),
             previous: cx.focus_handle().tab_index(32).tab_stop(true),
             next: cx.focus_handle().tab_index(33).tab_stop(true),
@@ -192,8 +196,9 @@ impl ConditionsView
             return pane.child(div().id("solver-conditions-error").accessibility_id("solver-conditions-error").role(Role::Alert)
                 .aria_label(error.clone()).child(error.clone()));
         }
-        let pane = pane.when(saved_is_current && !self.target_comparison.is_open() && !self.historical.is_open(),
-            |pane| pane.child(self.creation.button(cx)));
+        let controls = saved_is_current && !self.target_comparison.is_open() && !self.historical.is_open();
+        let pane = pane.child(self.preparation.render(controls && self.selected.is_some(), cx))
+            .when(controls, |pane| pane.child(self.creation.button(cx)));
         let list = rows(&self.report["saved"]);
         if list.is_empty()
         {

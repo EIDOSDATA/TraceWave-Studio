@@ -25,7 +25,7 @@ pub use catalog::{Catalog, build_pcb_catalog};
 pub use history::{HistoryRequest, HistoryStatus};
 pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};
 pub use mesh::{CadBody, CadMesh};
-pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopGradedAir, DesktopGridSettings, DesktopOutputRequest, DesktopPackageKind, DesktopPecPlane,
+pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopGradedAir, DesktopGridSettings, DesktopOutputRequest, DesktopPackageKind, DesktopPecPlane, DesktopSolverPlan, DesktopSolverPreparation,
     DesktopRecentProject, DesktopRecentStatus, DesktopRecoveryCandidate, DesktopRecoveryJob, DesktopRecoveryPreview, DesktopRecoveryWork,
     DesktopRuleInput, FieldQuery, PinnedResultQuery,
     LengthDisplayUnit, PreparedJobDiagnostics, PreparedPackageCopy, PreparedResultExport, PreparedSolverPreview, TargetAssessmentQuery,

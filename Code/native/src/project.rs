@@ -64,10 +64,12 @@ mod pcb_import;
 pub use pcb_import::SelectedPcbSources;
 pub(crate) use pcb_import::{PCB_IMPORT_CHUNK_BYTES, PCB_IMPORT_PROFILE, PCB_IMPORT_WORKSPACE_LIMIT, PcbTransfer,
     archive_pcb_import_commands, pcb_import_capabilities};
+mod desktop_solver;
 mod solver_jobs;
 mod solver_view;
 pub(crate) mod checkpoint_sources;
 pub(crate) mod solver_preview;
+pub use desktop_solver::{DesktopSolverPlan, DesktopSolverPreparation};
 pub use solver_preview::PreparedSolverPreview;
 pub(crate) use canvas_scene::labels as native_geometry_labels;
 pub(crate) use design_validation::native_segment_gap;
