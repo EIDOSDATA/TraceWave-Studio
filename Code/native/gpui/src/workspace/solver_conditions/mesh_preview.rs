@@ -7,11 +7,12 @@ use serde_json::Value;
 use uuid::Uuid;
 
 mod clearance;
+mod local_mesh;
 
 pub(super) enum MeshPreview
 {
     Running(Uuid),
-    Ready { report: Value, axis: usize, interval: Option<usize>, gap: Option<usize> },
+    Ready { report: Value, axis: usize, interval: Option<usize>, gap: Option<usize>, rule: Option<usize> },
     Failed(String),
 }
 
@@ -27,8 +28,8 @@ impl MeshPreview
                 .role(Role::Status).aria_label("격자를 계산 중입니다.").child("격자를 계산 중입니다.")),
             Self::Failed(error) => pane.child(div().id("solver-mesh-error").accessibility_id("solver-mesh-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone())),
-            Self::Ready { report, axis, interval, gap } if report["mesh"].is_object() =>
-                pane.child(mesh_detail(report, *axis, *interval, *gap, cx)),
+            Self::Ready { report, axis, interval, gap, rule } if report["mesh"].is_object() =>
+                pane.child(mesh_detail(report, *axis, *interval, *gap, *rule, cx)),
             Self::Ready { report, .. } => pane.child(blockers(report)),
         }
     }
@@ -49,7 +50,8 @@ fn blockers(report: &Value) -> Div
     pane.child(table_with_spans("solver-mesh-blockers", title, &["코드", "진단", "입력 위치"], &[1, 4, 2], data))
 }
 
-fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, gap: Option<usize>, cx: &mut Context<Workspace>) -> Div
+fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, gap: Option<usize>, rule: Option<usize>,
+    cx: &mut Context<Workspace>) -> Div
 {
     let (key, axis_name) = AXES[active];
     let mesh = &report["mesh"];
@@ -58,6 +60,7 @@ fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, gap: Opti
     let inner = range(&axis["pml_inner_mm"]);
     let model = range(&mesh["model_bounds_mm"][active]);
     let intervals = rows(&mesh["interval_report"]["intervals"]);
+    let rules = rows(&mesh["local_mesh_report"]["rules"]);
     let selected_interval = selected.and_then(|index| intervals.get(index));
     let highlighted = selected_interval.and_then(|interval| range(&interval["bounds_mm"]));
     let comparisons = [
@@ -87,6 +90,7 @@ fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, gap: Opti
         .when_some(selected_interval, |pane, interval| pane.child(interval_detail(interval)))
         .child(table_with_spans("solver-mesh-axis", "선택 축 격자와 경계", &["측정 항목", "계산 값"], &[2, 3], data))
         .child(label("solver-mesh-digest", format!("계산 격자 SHA-256 {}", text(&mesh["lines_sha256"]))))
+        .when(!rules.is_empty(), |pane| pane.child(local_mesh::render(rules, &report["model"]["included"], rule, cx)))
         .when(mesh["planar_clearances"].is_object(), |pane| pane.child(clearance::render(&mesh["planar_clearances"], gap, cx)))
 }
 
@@ -245,7 +249,7 @@ impl Workspace
                 {
                     return;
                 }
-                view.preview = Some(MeshPreview::Ready { report, axis: 0, interval: None, gap: None });
+                view.preview = Some(MeshPreview::Ready { report, axis: 0, interval: None, gap: None, rule: None });
                 cx.notify();
             });
         }).detach();
