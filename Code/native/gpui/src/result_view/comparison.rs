@@ -98,7 +98,7 @@ impl ComparisonView
         None
     }
 
-    fn has_record(&self) -> bool
+    pub(super) fn has_record(&self) -> bool
     {
         self.original.iter().any(|detail| detail["record_ref"].is_object())
     }
@@ -313,8 +313,8 @@ impl ComparisonView
                         })),
                 )))
             .child(if self.show_conditions { conditions(rows) } else { self.differences(rows) })
-            .when(measured, |panel| panel.child(status("comparison-measurement-scope",
-                "제출 조건 비교 · 불확도 전파와 독립 실측 판정 미수행".to_owned())))
+            .when(measured && self.show_conditions, |panel| panel.child(status("comparison-measurement-scope",
+                "불확도 전파 미수행 · 실측 일치 판정 보류".to_owned())))
     }
 
     /// @brief 주파수 표본 범위와 고정 비교의 근거를 그래프 및 표 곁에 표시한다.
@@ -338,14 +338,13 @@ impl ComparisonView
         };
         let common = rows.iter().filter(|row| row["right_index"].is_u64()).count();
         let comparable = rows.iter().filter(|row| row["status"] == "comparable").count();
-        let conditions = div().id("comparison-summary").accessibility_id("comparison-summary").role(Role::Group)
-            .aria_label("고정 원본 비교 조건").w(px(234.)).max_w_full().flex_none().flex().flex_col().gap_2().p_2()
-            .bg(rgb(0xf8fafc)).border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3))
-            .child(section_title("비교 조건"))
+        let context = &page["measurement_context"];
+        let conditions = comparison_conditions_panel().child(section_title(if context.is_object() { "측정 조건" } else { "비교 조건" }))
             .child(status("comparison-math", comparability.to_owned()))
             .child(status("comparison-common", format!("이 페이지 공통 주파수 {common} / {}개", rows.len())))
             .child(status("comparison-comparable", format!("복소 차이 계산 {comparable} / {}개", rows.len())))
-            .when(page["measurement_context"].is_null(), |view| {
+            .when(context.is_object(), |view| view.child(measurement_context(context)))
+            .when(context.is_null(), |view| {
                 view.child(status("comparison-physics", "독립 물리 비교 검증 미확립".to_owned()))
             })
             .when(self.original.iter().any(|detail| detail["source"]["kind"] == "sweep"), |view| {
@@ -359,6 +358,47 @@ impl ComparisonView
                 .child(conditions))
             .child(difference_table(rows, &self.trace, unit))
     }
+}
+
+pub(in crate::result_view) fn comparison_conditions_panel() -> gpui::Stateful<Div>
+{
+    div().id("comparison-summary").accessibility_id("comparison-summary").role(Role::Group)
+        .aria_label("고정 원본 비교 조건").w(px(234.)).max_w_full().flex_none().flex().flex_col().gap_2().p_2()
+        .bg(rgb(0xf8fafc)).border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3))
+}
+
+/// @brief 비교의 실제 고정 기록과 보고서에 함께 보존된 측정 조건을 표시한다.
+pub(in crate::result_view) fn measurement_context(context: &Value) -> Div
+{
+    let mut panel = div().flex().flex_col().gap_2();
+    for (side, label) in [("left", "기준 A"), ("right", "비교 B")]
+    {
+        let source = &context[side];
+        let summary = &source["summary"];
+        if source["record"].is_null()
+        {
+            panel = panel.child(status(format!("comparison-{side}-specimen"), format!("{label} · 측정 기록 미지정")));
+            continue;
+        }
+        let field = |key: &str| summary[key].as_str().unwrap_or("미정");
+        let class = match summary["data_class"].as_str()
+        {
+            Some("synthetic_fixture") => "합성 검증 자료",
+            Some("measurement") => "사용자 제출 측정",
+            _ => "자료 분류 미정",
+        };
+        panel = panel.child(status(format!("comparison-{side}-specimen"), format!("{label} · 시료 {} · {class}", field("specimen"))))
+            .child(status(format!("comparison-{side}-calibration"), format!("교정 {} · 기준면 {}", field("calibration"), field("reference_planes"))))
+            .child(status(format!("comparison-{side}-uncertainty"), format!("불확도 {}", field("uncertainty"))))
+            .when(summary["context_status"] == "incompatible_scope", |view| {
+                view.child(status(format!("comparison-{side}-scope"), "교정 범위 또는 기준면 차이".to_owned()))
+            });
+    }
+    panel.when(context["physical_acceptance"] == "not_established", |view| {
+        view.child(status("comparison-measurement-acceptance", "실측 일치 판정 보류".to_owned()))
+    }).when(context["uncertainty_propagation"] == "not_performed", |view| {
+        view.child(status("comparison-measurement-uncertainty", "불확도 전파 미수행".to_owned()))
+    })
 }
 
 fn split_hash(hash: &str) -> String

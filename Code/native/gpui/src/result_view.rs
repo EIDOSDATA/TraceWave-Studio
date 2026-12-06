@@ -563,6 +563,7 @@ impl ResultView
             Tab::Pattern if self.pattern.show_surface => "3D 방사 패턴",
             Tab::Pattern => "방사 절단면",
             Tab::Field => "필드 단면",
+            Tab::Compare if self.comparison.has_record() => "측정 비교",
             Tab::Compare => "결과와 후보 비교",
             Tab::Studies => "수렴 연구 보고서",
             Tab::Sweep => "설계 스윕 후보",

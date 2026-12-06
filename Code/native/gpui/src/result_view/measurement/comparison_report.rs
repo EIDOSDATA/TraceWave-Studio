@@ -1,13 +1,13 @@
 //! @brief 고정 측정 비교 보고서를 검토하고 최초 생성 개정의 봉인 내용을 표시한다.
 
-use gpui::{App, ClickEvent, Context, Div, FocusHandle, Role, ScrollHandle, Stateful, Window, div, prelude::*, rgb};
+use gpui::{App, ClickEvent, Context, Div, FocusHandle, Role, ScrollHandle, Stateful, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
 use super::editor::{AnchoredControl, Input, Review, focus, reveal_focus};
 use super::{array, identity, status, table};
-use crate::result_view::comparison::{conditions, difference_text};
+use crate::result_view::comparison::{comparison_conditions_panel, conditions, difference_text, measurement_context};
 use crate::result_view::{Tab, action, source_button};
 use crate::workspace::{Workspace, control, section_title};
 
@@ -118,7 +118,7 @@ impl Draft
                 panel = panel.child(status("comparison-report-preview-count",format!("복소 표본 {}개 · 비교 가능 {}개 · 계산 영수증 {}건",
                     integer(&preview["total"]),integer(&preview["comparable_points"]),array(&candidate["engine"]["executions"]).len())))
                     .child(status("comparison-report-preview-range",format!("검토 표본 1–{} / {}개",points.len().min(PAGE_SIZE),points.len())))
-                    .child(points_table(&points[..points.len().min(PAGE_SIZE)],0));
+                    .child(report_points(&points[..points.len().min(PAGE_SIZE)], 0, &candidate["context_assessment"]));
             }
             panel = panel.children(array(&candidate["issues"]).iter().enumerate().map(|(index,issue)| {
                 let id = format!("comparison-report-issue-{index}");
@@ -315,7 +315,7 @@ impl History
         {
             return panel.child(conditions(rows));
         }
-        panel.child(points_table(rows,offset))
+        panel.child(report_points(rows, offset, &self.summary["comparison"]["measurement_context"]))
     }
 }
 
@@ -439,6 +439,14 @@ fn section(project: &Project, reference: &Value, section: &str, offset: usize) -
     let digest = reference["sha256"].as_str().ok_or(Error::Integrity("비교 보고서의 SHA-256이 없습니다."))?;
     let request = json!({"collection":"comparisons","section":section,"offset":offset,"limit":PAGE_SIZE});
     project.read_measurement_history(revision,id,digest,&request)
+}
+
+fn report_points(rows: &[Value], offset: usize, context: &Value) -> Div
+{
+    div().flex().flex_wrap().items_start().gap_3()
+        .child(div().flex_1().min_w(px(320.)).child(points_table(rows, offset)))
+        .when(context.is_object(), |panel| panel.child(comparison_conditions_panel()
+            .child(section_title("측정 조건")).child(measurement_context(context))))
 }
 
 fn points_table(rows: &[Value], offset: usize) -> Stateful<Div>
