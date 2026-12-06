@@ -1,12 +1,14 @@
 //! @brief 선택한 도체의 원본 속성을 확인하고 저장 개정의 편집을 검토한다.
 
-use gpui::{Context, Div, Entity, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Entity, FocusHandle, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
 use crate::note::Note;
 use super::{Pane, Workspace, control, label, section_title};
+
+mod source;
 
 const FIELD_KEYS: [&str; 17] = ["name","width.value","start.0.value","start.1.value","end.0.value","end.1.value",
     "center.0.value","center.1.value","radius.value","start_angle.value","sweep_angle.value",
@@ -38,6 +40,8 @@ pub(super) struct GeometryProperties
     fields: Vec<DraftField>,
     from_problem: bool,
     applied: bool,
+    source: Option<source::SourceView>,
+    source_entry: FocusHandle,
 }
 
 impl GeometryProperties
@@ -85,7 +89,8 @@ impl GeometryProperties
                 Some((key,format!("{title} {display}")))
             }).collect();
         Self {revision,geometry,command:Uuid::new_v4(),caption,provenance,fields,
-            from_problem:requested.is_some(),applied:false}
+            from_problem:requested.is_some(),applied:false,source:None,
+            source_entry:cx.focus_handle().tab_index(68).tab_stop(true)}
     }
 
     fn changes(&self, cx: &Context<Workspace>) -> Result<Value>
@@ -113,6 +118,10 @@ impl GeometryProperties
 
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(source) = &self.source
+        {
+            return source.render(&self.caption,cx);
+        }
         let button = if self.applied { "미저장 속성 저장" } else { "적용 후 저장" };
         div().w_full().min_w_0().flex().flex_col().gap_2().border_1().border_color(rgb(0xd0d8e3)).p_3()
             .child(section_title("도체 속성"))
@@ -123,7 +132,10 @@ impl GeometryProperties
                 .child(control("apply-geometry-properties",button,66)
                     .on_click(cx.listener(|workspace,_,window,cx| workspace.save_geometry_properties(window,cx))))
                 .when(!self.applied, |actions| actions.child(control("cancel-geometry-properties","취소",67)
-                    .on_click(cx.listener(|workspace,_,window,cx| workspace.close_geometry_properties(window,cx))))))
+                    .on_click(cx.listener(|workspace,_,window,cx| workspace.close_geometry_properties(window,cx)))))
+                .when(!self.from_problem, |actions| actions.child(control("geometry-open-source","출처와 채택 이력",68)
+                    .track_focus(&self.source_entry)
+                    .on_click(cx.listener(|workspace,_,window,cx| workspace.open_geometry_source(window,cx))))))
     }
 }
 

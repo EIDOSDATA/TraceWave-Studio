@@ -472,7 +472,7 @@ fn field_label(label: &str) -> &str
     }
 }
 
-fn value_label(label: &str) -> &str
+pub(in crate::project) fn value_label(label: &str) -> &str
 {
     match label
     {

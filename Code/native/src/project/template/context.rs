@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use std::f64::consts::PI;
 use uuid::Uuid;
 
+mod desktop_source;
+
 impl Project
 {
     /// @brief 현재 개정을 고정하고 사용자 치수와 출처를 변경하지 않은 템플릿 문맥을 제공한다.

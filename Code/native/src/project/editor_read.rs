@@ -5,7 +5,7 @@ mod fields;
 
 use super::{PendingEdit, Project, canvas_public, canvas_scene};
 pub(super) use edit::finite;
-pub(super) use fields::display_quantity;
+pub(super) use fields::{display_quantity, value_label as editor_value_label};
 use crate::{Error, MoveReceipt, Result, canonical_bytes, canonical_hash};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};

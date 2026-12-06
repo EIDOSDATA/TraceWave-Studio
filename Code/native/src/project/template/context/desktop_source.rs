@@ -1,0 +1,88 @@
+//! @brief 선택 도체의 문헌 근거, 채택 값과 현재 개정의 값을 조회한다.
+
+use super::{Project, preserved_origins, rows};
+use crate::project::{editor_read::editor_value_label, project_evidence::display, read_limited};
+use crate::{Error, Result, canonical::sha256};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+const PDF_LIMIT: u64 = 32 * 1024 * 1024;
+
+impl Project
+{
+    /// @brief 도체 UUID에 해당하는 봉인 템플릿을 확인하고 당시 수량과 현재 수량을 비교한다.
+    pub fn desktop_geometry_source(&self, revision: Uuid, geometry: Uuid) -> Result<Value>
+    {
+        if self.head() != revision
+        {
+            return Err(Error::Conflict("출처를 조회할 현재 개정이 바뀌었습니다."));
+        }
+        let document = self.read_revision(revision)?;
+        let selected = rows(&document["geometry"]).iter().find(|row| row["id"] == json!(geometry))
+            .ok_or(Error::NotFound("출처를 확인할 도체가 현재 개정에 없습니다."))?;
+        let origins = preserved_origins(&document)
+            .map_err(|_| Error::Integrity("봉인한 템플릿 출처의 내용과 해시가 다릅니다."))?;
+        let mut result = json!({"revision_id":revision,"geometry_id":geometry,"source_ref":selected["source_ref"]});
+        if let Some(record) = origins.iter().find(|origin| rows(&origin["objects"]["geometry"]).iter()
+            .any(|object| object["id"] == selected["id"]))
+        {
+            result["adoption"] = geometry_adoption(&document,record)?;
+        }
+        Ok(result)
+    }
+
+    /// @brief 사용자가 고른 문헌 파일을 봉인한 PDF 해시와 대조한 뒤 열 경로를 반환한다.
+    pub fn verify_desktop_geometry_source_pdf(&self, revision: Uuid, geometry: Uuid, path: &Path) -> Result<PathBuf>
+    {
+        let source = self.desktop_geometry_source(revision,geometry)?;
+        let digest = source["adoption"]["evidence"]["sha256"].as_str()
+            .ok_or(Error::Unsupported("선택한 출처에 직접 검증할 PDF 해시가 없습니다."))?;
+        let path = path.canonicalize()?;
+        if !path.is_file() || !path.extension().and_then(|value| value.to_str()).is_some_and(|value| value.eq_ignore_ascii_case("pdf"))
+        {
+            return Err(Error::Schema("봉인 출처와 대조할 PDF 파일을 선택하십시오."));
+        }
+        let bytes = read_limited(&path,PDF_LIMIT)?;
+        if !bytes.starts_with(b"%PDF-") || sha256(&bytes) != digest
+        {
+            return Err(Error::Integrity("선택한 PDF의 바이트가 저장된 출처 해시와 다릅니다."));
+        }
+        Ok(path)
+    }
+}
+
+/// @brief 템플릿의 입력 역할 UUID로 채택 시점과 현재 개정의 같은 매개변수를 찾는다.
+fn geometry_adoption(document: &Value, record: &Value) -> Result<Value>
+{
+    let instance: Uuid = serde_json::from_value(record["id"].clone())?;
+    let card = &record["card"];
+    let fields: Vec<_> = rows(&card["input_fields"]).iter().filter_map(|field| {
+        let key = field["key"].as_str()?;
+        let id = super::super::geometry::object_id(instance,&format!("parameter:{key}"));
+        let adopted = &record["inputs"][key];
+        let original = &card["reference_inputs"][key]["quantity"];
+        let current = document["parameters"].get(&id).map(|parameter| &parameter["quantity"]);
+        let status = match current
+        {
+            None => "현재 개정에 없음",
+            Some(value) if value != adopted => "채택 이후 변경",
+            Some(_) => "채택 값 유지",
+        };
+        Some(json!({"label":field["label"],"parameter_id":id,"original":quantity_label(original),"adopted":quantity_label(adopted),
+            "current":current.map_or_else(|| "현재 개정에 없음".to_owned(),quantity_label),"status":status}))
+    }).collect();
+    Ok(json!({"label":card["name"],"instance_id":instance,"base_revision":record["base_revision"],
+        "source_hash":record["source_document_hash"],"record_hash":record["record_hash"],"source":card["source"],
+        "evidence":card["evidence"],"assumptions":card["assumptions"],"limitations":card["limitations"],"values":fields}))
+}
+
+fn quantity_label(quantity: &Value) -> String
+{
+    let formatted = display(quantity);
+    match formatted.rsplit_once(" / ")
+    {
+        Some((value,state)) => format!("{value} / {}",editor_value_label(state)),
+        None => formatted,
+    }
+}
