@@ -1,6 +1,6 @@
 //! @brief 저장 제조 규칙의 버전, 한계, 연결 목표와 출처를 같은 개정에서 조회한다.
 
-use super::{Workspace, control, field, label, rows, section_title, source_status, text, uuid};
+use super::{Workspace, control, field, label, project_choices, rows, section_title, source_status, text, uuid};
 use super::target_constraints::number;
 use crate::workspace::{named_control, named_control_frame};
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
@@ -8,7 +8,16 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod editor;
+mod unit;
 use editor::Draft;
+use unit::UnitDraft;
+
+struct Applied
+{
+    revision: Uuid,
+    record: Uuid,
+    limit: Option<String>,
+}
 
 pub(super) struct Manufacturing
 {
@@ -18,8 +27,10 @@ pub(super) struct Manufacturing
     back: FocusHandle,
     new_focus: FocusHandle,
     edit_focus: FocusHandle,
+    unit_focus: FocusHandle,
     draft: Option<Draft>,
-    pending: Option<(Uuid, Uuid)>,
+    unit: Option<UnitDraft>,
+    pending: Option<Applied>,
     error: Option<String>,
 }
 
@@ -32,7 +43,8 @@ impl Manufacturing
             .or_else(|| records.first().and_then(|row| uuid(&row["id"])));
         Self { report, selected, limit: None, back: cx.focus_handle().tab_index(65).tab_stop(true),
             new_focus: cx.focus_handle().tab_index(66).tab_stop(true), edit_focus: cx.focus_handle().tab_index(67).tab_stop(true),
-            draft: None, pending: None, error: None }
+            unit_focus: cx.focus_handle().tab_index(86).tab_stop(true),
+            draft: None, unit: None, pending: None, error: None }
     }
 
     pub(super) fn render(&self, from_constraints: bool, clean: bool, cx: &mut Context<Workspace>) -> Div
@@ -40,6 +52,10 @@ impl Manufacturing
         if let Some(draft) = &self.draft
         {
             return draft.render(self.error.as_deref(), cx);
+        }
+        if let Some(unit) = &self.unit
+        {
+            return unit.render(self.error.as_deref(), cx);
         }
         let back = if from_constraints { "기판 제약으로 돌아가기" } else { "목표로 돌아가기" };
         let records = rows(&self.report["records"]);
@@ -54,7 +70,8 @@ impl Manufacturing
                         .track_focus(&self.edit_focus)
                         .on_click(cx.listener(|view, _, window, cx| view.begin_manufacturing_draft(false, window, cx)))))))
             .child(label("manufacturing-rules-revision", format!("저장 개정 {}", text(&self.report["revision_id"]))))
-            .when_some(self.pending, |panel, (revision, _)| panel.child(label("manufacturing-rule-pending", format!("적용한 미저장 개정 {revision}"))))
+            .when_some(self.pending.as_ref(), |panel, pending| panel.child(label("manufacturing-rule-pending",
+                format!("적용한 미저장 개정 {}", pending.revision))))
             .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("manufacturing-rules-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())));
 
@@ -76,10 +93,10 @@ impl Manufacturing
             }));
         let panel = panel.child(profiles);
         let record = records.iter().find(|record| uuid(&record["id"]) == self.selected);
-        panel.when_some(record, |panel, record| panel.child(self.selected_record(record, cx)))
+        panel.when_some(record, |panel, record| panel.child(self.selected_record(record, clean && self.pending.is_none(), cx)))
     }
 
-    fn selected_record(&self, record: &Value, cx: &mut Context<Workspace>) -> Div
+    fn selected_record(&self, record: &Value, clean: bool, cx: &mut Context<Workspace>) -> Div
     {
         let fields = &record["fields"];
         let limits = rows(fields).iter().filter_map(|descriptor| descriptor["key"].as_str()?.strip_suffix(".value")
@@ -119,6 +136,12 @@ impl Manufacturing
                 panel.child(section_title(format!("{} 출처", limit.title)))
                     .child(sources(limit.sources, "", "manufacturing-limit-source"))
                     .when(!limit.note.is_empty(), |panel| panel.child(label("manufacturing-limit-note", limit.note.to_owned())))
+                    .when(clean && project_choices(fields, &format!("{}.unit", limit.key)).count() > 1, |panel| {
+                        let key = limit.key.to_owned();
+                        panel.child(div().flex().child(control("manufacturing-limit-change-unit", "선택한 한계 표시 단위 변경", 86)
+                            .track_focus(&self.unit_focus)
+                            .on_click(cx.listener(move |view, _, window, cx| view.begin_manufacturing_unit(&key, window, cx)))))
+                    })
             });
 
         div().flex().flex_wrap().gap_3().items_start().child(table).child(details)

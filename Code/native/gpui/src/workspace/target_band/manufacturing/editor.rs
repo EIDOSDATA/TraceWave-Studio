@@ -1,6 +1,6 @@
 //! @brief 제조 규칙 초안의 변경값을 공용 규칙 검증과 저장 개정에 연결한다.
 
-use super::{Manufacturing, Workspace, control, field, rows, section_title, uuid};
+use super::{Applied, Manufacturing, Workspace, control, field, rows, section_title, uuid};
 use super::super::target_constraints::{LimitDraft, LimitMode};
 use crate::{note::Note, workspace::scroll_focus};
 use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
@@ -81,25 +81,34 @@ impl Manufacturing
 {
     pub(in crate::workspace::target_band) fn editing(&self) -> bool
     {
-        self.draft.is_some() || self.pending.is_some()
+        self.draft.is_some() || self.unit.is_some() || self.pending.is_some()
     }
 
     pub(in crate::workspace::target_band) fn applied(&self) -> Option<Uuid>
     {
-        self.pending.map(|(revision, _)| revision)
+        self.pending.as_ref().map(|pending| pending.revision)
     }
 
     pub(in crate::workspace::target_band) fn save_focus(&self) -> FocusHandle
     {
-        self.edit_focus.clone()
+        if self.pending.as_ref().is_some_and(|pending| pending.limit.is_some())
+        {
+            self.unit_focus.clone()
+        }
+        else
+        {
+            self.edit_focus.clone()
+        }
     }
 
     pub(in crate::workspace::target_band) fn refresh_saved(&mut self, project: &Project, saved: Uuid) -> Result<()>
     {
         self.report = project.desktop_saved_manufacturing(saved)?;
-        self.selected = self.pending.map(|(_, record)| record).or(self.selected);
-        self.limit = None;
-        self.pending = None;
+        if let Some(pending) = self.pending.take()
+        {
+            self.selected = Some(pending.record);
+            self.limit = pending.limit;
+        }
         self.error = None;
         Ok(())
     }
@@ -143,19 +152,27 @@ impl Workspace
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
         {
             let result = (|| {
-                let draft = view.draft.as_ref().ok_or(Error::Conflict("열린 제조 규칙 초안이 없습니다."))?;
                 let saved = uuid(&view.report["revision_id"]).ok_or(Error::Integrity("제조 규칙의 저장 개정이 없습니다."))?;
-                let (values, reason) = draft.changes(cx)?;
-                let receipt = self.project.apply_desktop_manufacturing(saved, draft.record, draft.command, &values, &reason)?;
-                let record = draft.record.or_else(|| receipt.changed_ids.first().copied())
+                let (record, command, limit, (values, reason)) = if let Some(unit) = &view.unit
+                {
+                    (Some(unit.record), unit.command, Some(unit.key.clone()), unit.changes(cx)?)
+                }
+                else
+                {
+                    let draft = view.draft.as_ref().ok_or(Error::Conflict("열린 제조 규칙 초안이 없습니다."))?;
+                    (draft.record, draft.command, None, draft.changes(cx)?)
+                };
+                let receipt = self.project.apply_desktop_manufacturing(saved, record, command, &values, &reason)?;
+                let record = record.or_else(|| receipt.changed_ids.first().copied())
                     .ok_or(Error::Integrity("적용한 제조 규칙의 ID가 없습니다."))?;
-                Ok::<_, Error>((receipt.new_revision, record))
+                Ok::<_, Error>(Applied { revision: receipt.new_revision, record, limit })
             })();
             match result
             {
                 Ok(pending) =>
                 {
                     view.draft = None;
+                    view.unit = None;
                     view.pending = Some(pending);
                     view.error = None;
                     self.scroll.set_offset(Default::default());
