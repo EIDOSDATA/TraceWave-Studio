@@ -174,6 +174,14 @@ impl Project
         self.target_editor_document(&document, saved, identity, &Value::Null)
     }
 
+    /// @brief 기존 목표와 독립된 직접 입력 또는 원문 프리셋 초안을 읽는다.
+    pub fn desktop_target_draft(&self, preset: Option<&str>) -> Result<Value>
+    {
+        let saved = self.saved_revision();
+        let document = self.read_revision(saved)?;
+        self.target_editor_document(&document, saved, &Value::Null, &json!(preset))
+    }
+
     /// @brief 같은 목표 원본과 표시 필드를 프로젝트 개정에 연결한다.
     fn target_editor_document(&self, document: &Value, expected: Uuid, identity: &Value, preset: &Value) -> Result<Value>
     {
@@ -247,7 +255,21 @@ impl Project
     {
         let input = json!({"expected_revision":expected,"target_id":target,"command_id":command,
             "operation":"set","values":values,"reason":reason});
-        let request = validate_input(&input)?;
+        self.apply_desktop_target_request(command, &input)
+    }
+
+    /// @brief 새 목표를 기존 영수증, 출처, 실행 취소 기록과 함께 한 번 게시한다.
+    pub fn create_desktop_target(&mut self, expected: Uuid, command: Uuid, preset: Option<&str>, values: &Value, reason: &str)
+        -> Result<Value>
+    {
+        let input = json!({"expected_revision":expected,"target_id":null,"command_id":command,
+            "operation":"set","values":values,"reason":reason,"preset_id":preset});
+        self.apply_desktop_target_request(command, &input)
+    }
+
+    fn apply_desktop_target_request(&mut self, command: Uuid, input: &Value) -> Result<Value>
+    {
+        let request = validate_input(input)?;
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let digest = canonical_hash(&json!({"method":APPLY,"context":{"project_id":self.id()},"input":input}))?;
         self.reject_other_response_key(command, &digest, now)?;

@@ -385,6 +385,57 @@ fn public_transports_share_the_persisted_receipt()
     assert_eq!(project.history_status().undo_count, 1);
 }
 
+/// @brief 데스크톱 목표 생성 재전송과 저장 영수증의 공개 조회를 같은 원본에서 검증한다.
+#[test]
+fn desktop_target_creation_keeps_one_command_across_reopen_and_public_reads()
+{
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("원문 프리셋 생성 영수증");
+    let original: Value = serde_json::from_slice(include_bytes!("fixtures/initial.json")).unwrap();
+    let mut project = Project::create(&path, &original).unwrap();
+    let initial = project.head();
+    let project_id = project.id();
+    let command = Uuid::new_v4();
+    let reason = "LoRa 채널 원문 대조";
+    let preset = Some("lorawan-eu868/0.1");
+    let values = json!({});
+    let receipt = project.create_desktop_target(initial, command, preset, &values, reason).unwrap();
+    assert_eq!(project.create_desktop_target(initial, command, preset, &values, reason).unwrap(), receipt);
+    assert!(project.create_desktop_target(initial, command, preset, &values, "다른 변경 사유").is_err());
+    assert_eq!(project.saved_revision(), initial);
+    let pending = project.head();
+    let original_targets = original["targets"].as_array().map_or(0, Vec::len);
+    assert_eq!(project.read_revision(pending).unwrap()["targets"].as_array().unwrap().len(), original_targets + 1);
+    project.save(pending).unwrap();
+    drop(project);
+
+    let mut project = Project::open(&path).unwrap();
+    assert_eq!(project.create_desktop_target(initial, command, preset, &values, reason).unwrap(), receipt);
+    assert_eq!(project.read_revision(initial).unwrap(), original);
+    assert_eq!(project.saved_revision(), pending);
+    assert_eq!(project.history_status().undo_count, 1);
+    drop(project);
+
+    let arguments = json!({"context":{"project_id":project_id},"input":{"command_id":command}});
+    let mut params = arguments.clone();
+    params["contract_version"] = json!("rfad.api/2.0");
+    let mut json_rpc = Client::start("serve", &path);
+    let response = json_rpc.call(rpc("target.editor.receipt", params));
+    let recorded = &response["result"];
+    assert_eq!(recorded["applied"], true, "{response}");
+    assert_eq!(recorded["target_id"], receipt["target_id"]);
+    assert_eq!(recorded["new_revision"], receipt["new_revision"]);
+    assert_eq!(recorded["reason"], reason);
+    drop(json_rpc);
+
+    let mut mcp = Client::start("mcp", &path);
+    mcp.call(rpc("initialize", json!({"protocolVersion":"2025-11-25"})));
+    mcp.send(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let result = mcp.call(rpc("tools/call", json!({"name":"target.editor.receipt","arguments":arguments})));
+    assert_eq!(result["result"]["isError"], false, "{result}");
+    assert_eq!(result["result"]["structuredContent"], *recorded);
+}
+
 #[test]
 fn file_jobs_keep_ack_cursor_and_snapshot_across_restart()
 {

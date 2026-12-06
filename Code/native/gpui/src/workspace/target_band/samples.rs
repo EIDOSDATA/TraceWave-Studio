@@ -58,21 +58,26 @@ impl SampleDraft
         Self {
             initial_kind, kind,
             count: cx.new(|cx| Note::new("target-samples-count", "등간격 표본 수", cx)
-                .with_tab_index(112).with_value(initial_count.clone())),
-            entry: cx.new(|cx| Note::new("target-samples-entry", "선택한 표본의 값과 단위", cx).with_tab_index(133)),
+                .with_tab_index(132).with_value(initial_count.clone())),
+            entry: cx.new(|cx| Note::new("target-samples-entry", "선택한 표본의 값과 단위", cx).with_tab_index(153)),
             initial_count,
             lines: initial_lines.clone(),
             initial_lines,
             selected: None, offset: 0, maximum,
             kinds: [
-                cx.focus_handle().tab_index(110).tab_stop(true),
-                cx.focus_handle().tab_index(111).tab_stop(true),
+                cx.focus_handle().tab_index(130).tab_stop(true),
+                cx.focus_handle().tab_index(131).tab_stop(true),
             ],
-            previous: cx.focus_handle().tab_index(130).tab_stop(true),
-            next: cx.focus_handle().tab_index(131).tab_stop(true),
-            add: cx.focus_handle().tab_index(134).tab_stop(true),
+            previous: cx.focus_handle().tab_index(150).tab_stop(true),
+            next: cx.focus_handle().tab_index(151).tab_stop(true),
+            add: cx.focus_handle().tab_index(154).tab_stop(true),
             scroll,
         }
+    }
+
+    pub(super) fn first_choice(&self) -> &FocusHandle
+    {
+        &self.kinds[0]
     }
 
     pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
@@ -92,7 +97,7 @@ impl SampleDraft
                     {
                         Kind::Linear => "target-sample-linear",
                         Kind::Explicit => "target-sample-explicit",
-                    }, title, 110 + index as isize).track_focus(&self.kinds[index])
+                    }, title, 130 + index as isize).track_focus(&self.kinds[index])
                         .role(Role::RadioButton).aria_selected(selected)
                         .aria_toggled(if selected { gpui::accesskit::Toggled::True } else { gpui::accesskit::Toggled::False })
                         .when(selected, |button| button.bg(rgb(0xdceaf8)))
@@ -117,26 +122,26 @@ impl SampleDraft
                 let selected = self.selected == Some(index);
                 let title = if selected { "편집 중" } else if value.is_empty() { "미입력" } else { value };
                 named_control(format!("target-samples-row-{index}"), format!("{} · {title}", index + 1),
-                    120 + (index - self.offset) as isize).aria_selected(selected)
+                    140 + (index - self.offset) as isize).aria_selected(selected)
                     .when(selected, |button| button.bg(rgb(0xdceaf8)))
                     .on_click(cx.listener(move |view, _, window, cx| view.change_samples(|samples, cx| {
                         samples.select(index, window, cx)
                     }, cx)))
             }));
         let actions = div().flex().flex_wrap().gap_2()
-            .when(self.lines.len() < self.maximum, |row| row.child(control("target-samples-add", "표본 추가", 134)
+            .when(self.lines.len() < self.maximum, |row| row.child(control("target-samples-add", "표본 추가", 154)
                 .track_focus(&self.add)
                 .on_click(cx.listener(|view, _, window, cx| view.change_samples(|samples, cx| samples.add(window, cx), cx)))))
-            .when(self.selected.is_some(), |row| row.child(control("target-samples-delete", "선택한 표본 삭제", 135)
+            .when(self.selected.is_some(), |row| row.child(control("target-samples-delete", "선택한 표본 삭제", 155)
                 .on_click(cx.listener(|view, _, window, cx| view.change_samples(|samples, cx| samples.delete(window, cx), cx)))));
         div().w_full().flex().flex_col().gap_2()
             .child(label("target-samples-summary", format!("명시 표본 {first}~{end} / {}개", self.lines.len())))
             .child(list)
             .child(div().flex().gap_2()
-                .when(self.offset > 0, |row| row.child(control("target-samples-previous", "이전 표본", 130)
+                .when(self.offset > 0, |row| row.child(control("target-samples-previous", "이전 표본", 150)
                     .track_focus(&self.previous)
                     .on_click(cx.listener(|view, _, window, cx| view.change_samples(|samples, cx| samples.page(true, window, cx), cx)))))
-                .when(end < self.lines.len(), |row| row.child(control("target-samples-next", "다음 표본", 131)
+                .when(end < self.lines.len(), |row| row.child(control("target-samples-next", "다음 표본", 151)
                     .track_focus(&self.next)
                     .on_click(cx.listener(|view, _, window, cx| view.change_samples(|samples, cx| samples.page(false, window, cx), cx))))))
             .when_some(self.selected, |panel, index| panel

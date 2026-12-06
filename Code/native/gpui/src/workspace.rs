@@ -656,7 +656,7 @@ impl Render for Workspace
             let saved = self.project.saved_revision();
             if self.target_band.as_ref().is_none_or(|band| band.revision() != saved && !band.has_draft())
             {
-                let target = self.target_band.as_ref().and_then(target_band::TargetBandView::selected);
+                let target = self.target_band.as_ref().and_then(target_band::TargetBandView::selection_after_save);
                 self.target_band = Some(target_band::TargetBandView::open(&self.project, target, cx));
             }
             return self.with_job_dock(view.child(self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.").render(cx)), cx);
@@ -930,6 +930,19 @@ pub(crate) fn named_control_frame(
         .border_1().border_color(rgb(0x8298aa))
         .focus(|style| style.border_color(rgb(0x125ca5)))
         .hover(|style| style.bg(rgb(0xdceaf8))).bg(rgb(0xf8fafc)).cursor_pointer()
+}
+
+/// @brief 입력 초점이 바뀌면 연결한 영역을 스크롤 뷰에 표시한다.
+pub(crate) fn scroll_focus(
+    handle: &FocusHandle, anchor: &gpui::ScrollAnchor, window: &mut Window, cx: &mut Context<Workspace>,
+) -> gpui::Subscription
+{
+    let anchor = anchor.clone();
+    cx.on_focus(handle, window, move |_, window, cx| {
+        anchor.scroll_to(window, cx);
+        window.on_next_frame(|window, _| window.refresh());
+        cx.notify();
+    })
 }
 
 pub(crate) fn label(id: impl Into<gpui::SharedString>, text: String) -> gpui::Stateful<gpui::Div>

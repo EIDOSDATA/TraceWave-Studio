@@ -6,6 +6,7 @@ use serde_json::Value;
 use tracewave_core::{Project, Result};
 use uuid::Uuid;
 
+mod create;
 mod edit;
 mod samples;
 use edit::{BandDraft, BandEdit};
@@ -28,8 +29,12 @@ pub(super) struct TargetBandView
     next: FocusHandle,
     edit_focus: FocusHandle,
     samples_focus: FocusHandle,
+    creation_focus: FocusHandle,
+    direct_creation_focus: FocusHandle,
+    creation_picker: bool,
     draft: Option<BandDraft>,
     pending: Option<Uuid>,
+    pending_selection: Option<Uuid>,
     edit_error: Option<String>,
 }
 
@@ -40,7 +45,9 @@ impl TargetBandView
         Self { revision: project.saved_revision(), report: project.desktop_saved_target(target), offset: 0, sources: false,
             previous: cx.focus_handle().tab_index(105).tab_stop(true), next: cx.focus_handle().tab_index(106).tab_stop(true),
             edit_focus: cx.focus_handle().tab_index(103).tab_stop(true), samples_focus: cx.focus_handle().tab_index(104).tab_stop(true),
-            draft: None, pending: None, edit_error: None }
+            creation_focus: cx.focus_handle().tab_index(102).tab_stop(true),
+            direct_creation_focus: cx.focus_handle().tab_index(110).tab_stop(true), creation_picker: false,
+            draft: None, pending: None, pending_selection: None, edit_error: None }
     }
 
     pub(super) fn revision(&self) -> Uuid
@@ -50,12 +57,17 @@ impl TargetBandView
 
     pub(super) fn has_draft(&self) -> bool
     {
-        self.draft.is_some()
+        self.draft.is_some() || self.creation_picker
     }
 
     pub(super) fn selected(&self) -> Option<Uuid>
     {
         self.report.as_ref().ok().and_then(|report| uuid(&report["selection"]["id"]))
+    }
+
+    pub(super) fn selection_after_save(&self) -> Option<Uuid>
+    {
+        self.pending_selection.or_else(|| self.selected())
     }
 
     fn explicit(&self) -> &[Value]
@@ -79,10 +91,16 @@ impl TargetBandView
                 return panel.child(div().id("target-band-error").role(Role::Alert).aria_label(error.clone()).child(error));
             }
         };
+        if self.creation_picker
+        {
+            return panel.child(self.render_creation_picker(report, cx));
+        }
         let items = rows(&report["items"]);
+        let create = control("target-band-create", "새 목표", 102).track_focus(&self.creation_focus)
+            .on_click(cx.listener(|view, _, window, cx| view.open_target_creation(window, cx)));
         if items.is_empty()
         {
-            return panel.child(label("target-band-empty", "저장 목표가 없습니다.".to_owned()));
+            return self.edit_status(panel.child(label("target-band-empty", "저장 목표가 없습니다.".to_owned())).child(create));
         }
 
         let selected = self.selected();
@@ -106,7 +124,7 @@ impl TargetBandView
                     .child(label(format!("target-{key}"), format!("{name} · {number} {unit}")))
                     .child(label(format!("target-{key}-state"), status.to_owned()))
             }));
-        let controls = div().flex().flex_wrap().gap_2()
+        let controls = div().flex().flex_wrap().gap_2().child(create)
             .child(control("target-band-edit", "대역 값과 단위 편집", 103).track_focus(&self.edit_focus)
                 .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Frequencies, window, cx))))
             .child(control("target-band-sample-edit", "표본 편집", 104).track_focus(&self.samples_focus)
@@ -126,10 +144,7 @@ impl TargetBandView
         {
             panel = panel.child(label("target-band-sampling", "주파수 표본 방식 · 미정".to_owned()));
         }
-        panel = panel.when_some(self.pending, |panel, id| panel.child(label("target-band-pending", format!("적용한 미저장 개정 {id}"))))
-            .when_some(self.edit_error.as_ref(), |panel, error| panel.child(div().id("target-band-edit-error")
-                .role(Role::Alert).aria_label(error.clone()).child(error.clone())));
-        panel.child(control("target-band-sources", "출처 보기", 107).aria_selected(self.sources)
+        self.edit_status(panel).child(control("target-band-sources", "출처 보기", 107).aria_selected(self.sources)
             .on_click(cx.listener(|view, _, _, cx| {
                 if let Some(band) = &mut view.target_band
                 {
@@ -137,6 +152,13 @@ impl TargetBandView
                     cx.notify();
                 }
             }))).when(self.sources, |panel| panel.child(self.render_sources(fields)))
+    }
+
+    fn edit_status(&self, panel: Div) -> Div
+    {
+        panel.when_some(self.pending, |panel, id| panel.child(label("target-band-pending", format!("적용한 미저장 개정 {id}"))))
+            .when_some(self.edit_error.as_ref(), |panel, error| panel.child(div().id("target-band-edit-error")
+                .role(Role::Alert).aria_label(error.clone()).child(error.clone())))
     }
 
     fn render_explicit(&self, cx: &mut Context<Workspace>) -> Div
@@ -198,7 +220,13 @@ impl Workspace
 
     fn select_saved_target(&mut self, target: Uuid, cx: &mut Context<Self>)
     {
-        self.target_band = Some(TargetBandView::open(&self.project, Some(target), cx));
+        let mut selected = TargetBandView::open(&self.project, Some(target), cx);
+        if let Some(band) = &self.target_band
+        {
+            selected.pending = band.pending;
+            selected.pending_selection = band.pending_selection;
+        }
+        self.target_band = Some(selected);
         cx.notify();
     }
 

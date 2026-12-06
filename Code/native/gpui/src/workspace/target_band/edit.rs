@@ -1,8 +1,8 @@
 //! @brief 저장 목표의 주파수 초안에서 달라진 값과 단위만 Rust 편집에 보낸다.
 
-use super::{FREQUENCIES, Workspace, field, samples::SampleDraft, text};
-use crate::{note::Note, workspace::{control, label, section_title}};
-use gpui::{Context, Div, Entity, FocusHandle, Role, Window, div, prelude::*, px, rgb};
+use super::{FREQUENCIES, Workspace, field, rows, samples::SampleDraft, text, uuid};
+use crate::{note::Note, workspace::{control, label, scroll_focus, section_title}};
+use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, Subscription, Window, div, prelude::*, px, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
@@ -61,11 +61,21 @@ enum BandFields
 {
     Frequencies([QuantityDraft; 3]),
     Samples(SampleDraft),
+    NewTarget
+    {
+        name: Entity<Note>,
+        frequencies: [QuantityDraft; 3],
+        samples: SampleDraft,
+        sources: Vec<String>,
+        anchors: [ScrollAnchor; 3],
+        _scroll_focus: [Subscription; 3],
+    },
 }
 
 pub(super) struct BandDraft
 {
-    target: Uuid,
+    target: Option<Uuid>,
+    preset: Option<String>,
     expected: Uuid,
     request: Uuid,
     fields: BandFields,
@@ -87,11 +97,35 @@ impl BandDraft
         })
     }
 
+    pub(super) fn new_target(
+        report: &Value, preset: Option<&str>, expected: Uuid, return_focus: FocusHandle,
+        scroll: gpui::ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>,
+    ) -> Self
+    {
+        let fields = &report["selection"]["fields"];
+        let maximum = report["limits"]["max_samples_per_target"].as_u64().unwrap_or_default() as usize;
+        let original_name = field(fields, "name").as_str().unwrap_or_default().to_owned();
+        let name = cx.new(|cx| Note::new("target-draft-name", "목표 이름", cx).with_tab_index(109).with_value(original_name));
+        name.read(cx).focus.clone().focus(window, cx);
+        let sources = rows(field(fields, "source_refs")).iter().filter_map(|value| value.as_str().map(str::to_owned)).collect();
+        let frequencies = Self::quantities(fields, cx);
+        let samples = SampleDraft::new(fields, maximum, scroll.clone(), cx);
+        let reason = cx.new(|cx| Note::new("target-draft-reason", "변경 사유", cx).with_tab_index(170));
+        let anchors = std::array::from_fn(|_| ScrollAnchor::for_handle(scroll.clone()));
+        let scroll_focus = [
+            scroll_focus(&frequencies[0].input.read(cx).focus.clone(), &anchors[0], window, cx),
+            scroll_focus(samples.first_choice(), &anchors[1], window, cx),
+            scroll_focus(&reason.read(cx).focus.clone(), &anchors[2], window, cx),
+        ];
+        let fields = BandFields::NewTarget { name, frequencies, samples, sources, anchors, _scroll_focus: scroll_focus };
+        Self { target: None, preset: preset.map(str::to_owned), expected, request: Uuid::new_v4(), fields, return_focus, reason }
+    }
+
     pub(super) fn samples_mut(&mut self) -> Option<&mut SampleDraft>
     {
         match &mut self.fields
         {
-            BandFields::Samples(samples) => Some(samples),
+            BandFields::Samples(samples) | BandFields::NewTarget { samples, .. } => Some(samples),
             BandFields::Frequencies(_) => None,
         }
     }
@@ -102,15 +136,32 @@ impl BandDraft
         {
             BandFields::Frequencies(frequencies) => Self::render_quantities(frequencies, cx),
             BandFields::Samples(samples) => samples.render(cx),
+            BandFields::NewTarget { name, frequencies, samples, sources, anchors, .. } =>
+            {
+                div().w_full().flex().flex_col().gap_2().child(name.clone())
+                    .when(!sources.is_empty(), |panel| panel.child(section_title("프리셋 출처"))
+                        .children(sources.iter().enumerate().map(|(index, value)|
+                            label(format!("target-new-source-{index}"), value.clone()))))
+                    .child(Self::render_quantities(frequencies, cx).id("target-new-quantities").anchor_scroll(Some(anchors[0].clone())))
+                    .child(samples.render(cx).id("target-new-samples").anchor_scroll(Some(anchors[1].clone())))
+            }
         };
-        div().w_full().flex().flex_col().gap_2().child(fields).child(self.reason.clone())
+        let action = if self.target.is_some() { "대역 변경 적용" } else { "새 목표 적용" };
+        let anchor = match &self.fields
+        {
+            BandFields::NewTarget { anchors, .. } => Some(anchors[2].clone()),
+            _ => None,
+        };
+        let actions = div().id("target-band-draft-actions").anchor_scroll(anchor).flex().flex_col().gap_2()
+            .child(self.reason.clone())
             .when_some(error, |panel, error| panel.child(div().id("target-band-draft-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
             .child(div().flex().gap_2()
-                .child(control("target-draft-apply", "대역 변경 적용", 151)
+                .child(control("target-draft-apply", action, 171)
                     .on_click(cx.listener(|view, _, window, cx| view.apply_target_band_edit(window, cx))))
-                .child(control("target-draft-cancel", "취소", 152)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_target_band_edit(window, cx)))))
+                .child(control("target-draft-cancel", "취소", 172)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_target_band_edit(window, cx)))));
+        div().w_full().flex().flex_col().gap_2().child(fields).child(actions)
     }
 
     fn render_quantities(frequencies: &[QuantityDraft; 3], cx: &mut Context<Workspace>) -> Div
@@ -170,6 +221,15 @@ impl BandDraft
         {
             BandFields::Frequencies(frequencies) => Self::quantity_changes(frequencies, cx)?,
             BandFields::Samples(samples) => samples.changes(cx)?,
+            BandFields::NewTarget { name, frequencies, samples, .. } =>
+            {
+                let name = name.read(cx).committed_value().map(str::trim)
+                    .filter(|name| !name.is_empty()).ok_or(Error::Schema("목표 이름을 입력하십시오."))?;
+                let mut combined = Self::quantity_changes(frequencies, cx)?;
+                combined.extend(samples.changes(cx)?);
+                combined.insert("name".to_owned(), json!(name));
+                combined
+            }
         };
         let reason = self.reason.read(cx).committed_value().map(str::trim)
             .ok_or(Error::Schema("변경 사유의 한글 조합을 마치십시오."))?.to_owned();
@@ -212,9 +272,11 @@ impl Workspace
                 (BandFields::Samples(samples), band.samples_focus.clone())
             }
         };
-        let reason = cx.new(|cx| Note::new("target-draft-reason", "변경 사유", cx).with_tab_index(150));
+        let reason = cx.new(|cx| Note::new("target-draft-reason", "변경 사유", cx).with_tab_index(170));
         self.scroll.set_offset(Default::default());
-        band.draft = Some(BandDraft { target, expected: band.revision, request: Uuid::new_v4(), fields, return_focus, reason });
+        band.draft = Some(BandDraft {
+            target: Some(target), preset: None, expected: band.revision, request: Uuid::new_v4(), fields, return_focus, reason,
+        });
         band.edit_error = None;
         cx.notify();
     }
@@ -223,10 +285,17 @@ impl Workspace
     {
         if let Some(band) = &mut self.target_band
         {
-            if let Some(BandDraft { fields: BandFields::Frequencies(frequencies), .. }) = &mut band.draft
+            if let Some(draft) = &mut band.draft
             {
-                band.edit_error = frequencies[index].select_unit(display, cx).err().map(|error| error.to_string());
-                cx.notify();
+                match &mut draft.fields
+                {
+                    BandFields::Frequencies(frequencies) | BandFields::NewTarget { frequencies, .. } =>
+                    {
+                        band.edit_error = frequencies[index].select_unit(display, cx).err().map(|error| error.to_string());
+                        cx.notify();
+                    }
+                    BandFields::Samples(_) => {}
+                }
             }
         }
     }
@@ -242,13 +311,18 @@ impl Workspace
             return;
         };
         let result = draft.changes(cx).and_then(|(values, reason)| {
-            self.project.apply_desktop_target_edit(draft.expected, draft.target, draft.request, &values, &reason)
+            match draft.target
+            {
+                Some(target) => self.project.apply_desktop_target_edit(draft.expected, target, draft.request, &values, &reason),
+                None => self.project.create_desktop_target(draft.expected, draft.request, draft.preset.as_deref(), &values, &reason),
+            }
         });
         match result
         {
-            Ok(_) =>
+            Ok(receipt) =>
             {
                 band.pending = Some(self.project.head());
+                band.pending_selection = uuid(&receipt["target_id"]);
                 band.draft = None;
                 band.edit_error = None;
                 self.scroll.set_offset(Default::default());

@@ -3,7 +3,7 @@
 use super::{MeasurementView, array, status, submitted_quantity};
 use crate::note::Note;
 use crate::result_view::{Scope, Tab, import::Draft as ImportDraft};
-use crate::workspace::{Workspace, control, section_title};
+use crate::workspace::{Workspace, control, scroll_focus, section_title};
 use gpui::{App, ClickEvent, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, SharedString, Stateful, Subscription, Window,
     div, prelude::*, px, rgb};
 use serde_json::{Value, json};
@@ -622,13 +622,4 @@ pub(in crate::result_view) fn focus(next: Option<FocusHandle>, window: &mut Wind
         focus.focus(window,cx);
     }
     cx.notify();
-}
-
-fn scroll_focus(handle: &FocusHandle, anchor: &ScrollAnchor, window: &mut Window, cx: &mut Context<Workspace>) -> Subscription
-{
-    let anchor = anchor.clone();
-    cx.on_focus(handle,window,move |_,window,cx| {
-        anchor.scroll_to(window,cx);
-        cx.notify();
-    })
 }
