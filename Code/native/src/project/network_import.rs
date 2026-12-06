@@ -17,6 +17,7 @@ mod remove;
 use super::*;
 use crate::project::network_page::NetworkPage;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use std::sync::Arc;
 
 pub(crate) const MAX_IMPORT_BYTES: usize = 512 * 1024;
 pub(crate) const IMPORT_PROFILE: &str = "rfad.network-workspace/0.1";
@@ -203,6 +204,12 @@ impl SelectedNetworkFile
         (self.raw.len(), &self.sha256)
     }
 
+    /// @brief 사용자가 지정한 구분자로 CSV의 첫 머리글을 같은 파서로 읽는다.
+    pub fn desktop_csv_column_names(&self, delimiter: &str) -> Result<Vec<String>>
+    {
+        csv::column_names(&self.raw,delimiter)
+    }
+
     fn input(&self, revision: Uuid, format: NetworkFileFormat<'_>) -> Value
     {
         let mapping = match format
@@ -233,9 +240,9 @@ impl SelectedNetworkFile
             NetworkFileFormat::Hdf5 => "정규 HDF5 원문이 검토 뒤 바뀌었거나 없어졌습니다. 파일을 다시 선택하세요.",
         };
         self.check_original(changed)?;
-        if let NetworkFileFormat::Csv(columns) = format
+        if let NetworkFileFormat::Csv(columns) = format && let Some(original) = &columns.original
         {
-            columns.original.check_original("CSV 열 대응이 검토 뒤 바뀌었거나 없어졌습니다. 대응표를 다시 선택하세요.")?;
+            original.check_original("CSV 열 대응이 검토 뒤 바뀌었거나 없어졌습니다. 대응표를 다시 선택하세요.")?;
         }
         Ok(())
     }
@@ -259,15 +266,19 @@ impl SelectedNetworkFile
     }
 }
 
-/// @brief 사용자가 직접 선택한 CSV의 열 대응표와 대응표 원본이다.
+/// @brief 파일 또는 편집 화면에서 제공한 CSV 열 대응과 연결된 원래 파일이다.
+#[derive(Clone)]
 pub struct SelectedCsvColumns
 {
-    original: SelectedNetworkFile,
+    original: Option<Arc<SelectedNetworkFile>>,
     mapping: Value,
 }
 
 impl SelectedCsvColumns
 {
+    /// @brief CSV 복소 행렬에서 지원하는 포트 개수의 상한이다.
+    pub const MAX_PORTS: usize = text::MAX_PORTS;
+
     /// @brief 명시 JSON 대응표 또는 공개 교환의 조건 파일에서 대응표를 읽는다.
     pub fn open(path: PathBuf) -> Result<Self>
     {
@@ -279,13 +290,19 @@ impl SelectedCsvColumns
         {
             return Err(Error::Schema("선택한 JSON 파일에 CSV 열 대응이 없습니다."));
         }
-        Ok(Self {original, mapping})
+        Ok(Self {original:Some(Arc::new(original)), mapping})
+    }
+
+    /// @brief 화면에서 명시한 대응을 만들고 불러온 파일이 있으면 원문 검증을 이어간다.
+    pub fn desktop_mapping(mapping: Value, seed: Option<&Self>) -> Self
+    {
+        Self { original:seed.and_then(|columns| columns.original.clone()), mapping }
     }
 
     /// @brief 열 대응의 원래 파일 이름과 사용자가 제공한 값을 반환한다.
     pub fn description(&self) -> (&str, &Value)
     {
-        (self.original.name(), &self.mapping)
+        (self.original.as_deref().map_or("화면에서 입력", SelectedNetworkFile::name), &self.mapping)
     }
 }
 

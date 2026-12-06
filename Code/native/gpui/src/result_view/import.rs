@@ -1,6 +1,6 @@
 //! @brief 복소 자료 원문과 CSV 열 대응을 검토하고 저장 개정에 등록한다.
 
-use gpui::{Context, Div, FocusHandle, PathPromptOptions, Role, div, prelude::*};
+use gpui::{Context, Div, FocusHandle, PathPromptOptions, Role, Stateful, Window, div, prelude::*};
 use serde_json::Value;
 use std::rc::Rc;
 use tracewave_core::{Error, NetworkFileFormat, Project, SelectedCsvColumns, SelectedNetworkFile};
@@ -11,6 +11,8 @@ use super::network::{impedance, sample_state, scalar};
 use crate::workspace::{Workspace, control, section_title};
 
 const ROWS_PER_PAGE: usize = 4;
+
+mod csv_editor;
 
 pub(super) struct Draft
 {
@@ -29,11 +31,13 @@ pub(super) struct ImportView
     pending: Option<Uuid>,
     draft: Option<Draft>,
     csv_file: Option<Rc<SelectedNetworkFile>>,
+    csv_editor: Option<csv_editor::CsvEditor>,
     registered: Option<Value>,
     notice: Option<(String, bool)>,
     file_focus: FocusHandle,
     csv_focus: FocusHandle,
     mapping_focus: FocusHandle,
+    mapping_edit_focus: FocusHandle,
     hdf5_focus: FocusHandle,
     measurement_focus: FocusHandle,
     open_focus: FocusHandle,
@@ -94,10 +98,11 @@ impl ImportView
 
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self
     {
-        Self {pending:None,draft:None,csv_file:None,registered:None,notice:None,
+        Self {pending:None,draft:None,csv_file:None,csv_editor:None,registered:None,notice:None,
             file_focus:cx.focus_handle().tab_index(40).tab_stop(true),
             csv_focus:cx.focus_handle().tab_index(41).tab_stop(true),
             mapping_focus:cx.focus_handle().tab_index(42).tab_stop(true),
+            mapping_edit_focus:cx.focus_handle().tab_index(42).tab_stop(true),
             hdf5_focus:cx.focus_handle().tab_index(43).tab_stop(true),
             measurement_focus:cx.focus_handle().tab_index(45).tab_stop(true),
             open_focus:cx.focus_handle().tab_index(46).tab_stop(true)}
@@ -110,7 +115,7 @@ impl ImportView
 
     pub(super) fn take_measurement_import(&mut self) -> Option<Draft>
     {
-        if self.pending.is_none() && self.draft.as_ref().is_some_and(Draft::eligible)
+        if self.pending.is_none() && self.csv_editor.is_none() && self.draft.as_ref().is_some_and(Draft::eligible)
         {
             self.csv_file = None;
             return self.draft.take();
@@ -133,6 +138,14 @@ impl ImportView
 
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some((editor,file)) = self.csv_editor.as_ref().zip(self.csv_file.as_ref())
+        {
+            let (bytes,digest) = file.source();
+            return div().flex().flex_col().gap_2()
+                .child(status("csv-source-file",format!("{} · {bytes}바이트",file.name())))
+                .child(status("csv-source-sha256",format!("원문 SHA-256 {digest}")))
+                .child(editor.render(cx));
+        }
         let idle = self.pending.is_none();
         let preview = self.draft.as_ref();
         let buttons = div().flex().flex_wrap().gap_2()
@@ -140,6 +153,9 @@ impl ImportView
             .child(file_control(cx, FileChoice::Csv, "csv-file-select", "CSV 파일 선택", 41, &self.csv_focus, idle))
             .when(self.csv_file.is_some(), |row| {
                 row.child(file_control(cx, FileChoice::Columns, "csv-columns-select", "CSV 열 대응 선택", 42, &self.mapping_focus, idle))
+                    .when(idle, |row| row.child(control("csv-columns-edit","CSV 열 대응 직접 입력",42)
+                        .track_focus(&self.mapping_edit_focus)
+                        .on_click(cx.listener(|workspace,_,window,cx| open_csv_editor(workspace,window,cx)))))
             })
             .child(file_control(cx, FileChoice::Hdf5, "hdf5-file-select", "정규 HDF5 파일 선택", 43, &self.hdf5_focus, idle))
             .when(idle && preview.is_some_and(Draft::eligible), |row| {
@@ -203,14 +219,7 @@ impl ImportView
             }
             else
             {
-                for (index, issue) in array(&draft.review["issues"]).iter().enumerate()
-                {
-                    let line = issue["details"]["line"].as_u64().map_or(String::new(), |line| format!(" · {line}행"));
-                    let message = format!("{} {}{line}", issue["code"].as_str().unwrap_or_default(),
-                        issue["message"].as_str().unwrap_or_default());
-                    let id = format!("touchstone-issue-{index}");
-                    panel = panel.child(div().id(id.clone()).accessibility_id(id).role(Role::Alert).aria_label(message.clone()).child(message));
-                }
+                panel = panel.children(review_issues(&draft.review));
             }
         }
         else if let Some(file) = &self.csv_file
@@ -218,10 +227,47 @@ impl ImportView
             let (bytes,digest) = file.source();
             panel = panel.child(status("csv-source-file", format!("{} · {bytes}바이트",file.name())))
                 .child(status("csv-source-sha256",format!("원문 SHA-256 {digest}")))
-                .child(status("csv-await-columns", "검토할 열 대응 JSON 또는 교환 조건 파일을 선택하세요.".to_owned()));
+                .child(status("csv-await-columns", "열 대응을 직접 입력하거나 JSON 또는 교환 조건 파일을 선택하세요.".to_owned()));
         }
         panel
     }
+}
+
+fn review_issues(review: &Value) -> Vec<Stateful<Div>>
+{
+    array(&review["issues"]).iter().enumerate().map(|(index,issue)| {
+        let line = issue["details"]["line"].as_u64().map_or(String::new(), |line| format!(" · {line}행"));
+        let message = format!("{} {}{line}", issue["code"].as_str().unwrap_or_default(),
+            issue["message"].as_str().unwrap_or_default());
+        let id = format!("touchstone-issue-{index}");
+        div().id(id.clone()).accessibility_id(id).role(Role::Alert).aria_label(message.clone()).child(message)
+    }).collect()
+}
+
+fn open_csv_editor(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let scroll = workspace.scroll.clone();
+    let focus = workspace.update_results(|view,_| {
+        let import = &mut view.import;
+        if import.pending.is_some() || import.csv_file.is_none()
+        {
+            return None;
+        }
+        let seed = import.draft.as_ref().and_then(|draft| match &draft.format
+        {
+            ImportFormat::Csv(columns) => Some(columns.clone()),
+            _ => None,
+        });
+        let editor = csv_editor::CsvEditor::new(seed,import.csv_file.as_ref()?,&scroll,window,cx);
+        let focus = editor.refocus(cx);
+        import.csv_editor = Some(editor);
+        Some(focus)
+    }).flatten();
+    if let Some(focus) = focus
+    {
+        focus.focus(window,cx);
+    }
+    cx.notify();
 }
 
 impl Draft
@@ -558,7 +604,7 @@ impl ImportView
 fn register(workspace: &mut Workspace, _: &gpui::ClickEvent, window: &mut gpui::Window, cx: &mut Context<Workspace>)
 {
     let next = workspace.edit_results(|view, project| {
-        if view.import.pending.is_some()
+        if view.import.pending.is_some() || view.import.csv_editor.is_some()
         {
             return None;
         }

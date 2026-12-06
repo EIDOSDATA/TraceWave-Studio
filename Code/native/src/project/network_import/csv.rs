@@ -10,6 +10,44 @@ const MAX_COLUMNS: usize = 1 + 2 * MAX_PORTS * MAX_PORTS;
 const REQUIRED: &[&str] = &["delimiter","header","frequency_column","frequency_unit","parameter_kind","complex_format",
     "value_unit","port_count","pairs","ignored_columns"];
 
+fn selected_delimiter(value: &str) -> Option<char>
+{
+    match value
+    {
+        "," => Some(','),
+        ";" => Some(';'),
+        "\t" => Some('\t'),
+        _ => None,
+    }
+}
+
+/// @brief 구분자를 확정한 뒤에만 CSV 원문의 열 이름을 조회한다.
+pub(super) fn column_names(raw: &[u8], separator: &str) -> Result<Vec<String>>
+{
+    let delimiter = selected_delimiter(separator).ok_or(Error::Schema("CSV 구분자를 지정하세요."))?;
+    let source = TextSource::read(raw).map_err(problem_error)?;
+    let (line,first) = source.lines.into_iter().find(|(_,text)| !text.trim().is_empty())
+        .ok_or(Error::Schema("CSV에서 열 이름 행을 찾을 수 없습니다."))?;
+    let mut row = Row::default();
+    row.read(first,delimiter,line).map_err(problem_error)?;
+    if row.state == FieldState::Quoted
+    {
+        return Err(problem_error(quote_error(line)));
+    }
+    checked_header(row.finish(),line).map_err(problem_error)
+}
+
+fn checked_header(header: Vec<String>, line: usize) -> Candidate<Vec<String>>
+{
+    if !(1..=MAX_COLUMNS).contains(&header.len()) || header.iter().any(|cell| {
+        cell.chars().count() > 256 || cell.chars().any(|ch| ch < ' ')
+    })
+    {
+        return Err(text::file_error("E_SCHEMA", "CSV 헤더의 길이 또는 제어 문자가 지원 범위를 벗어납니다.", line));
+    }
+    Ok(header)
+}
+
 struct Mapping<'a>
 {
     delimiter: char,
@@ -35,13 +73,7 @@ impl<'a> Mapping<'a>
         {
             return Err(Problem::new("E_SCHEMA", "CSV 열 대응 필드가 누락되거나 알 수 없는 필드가 있습니다.", "mapping"));
         }
-        let delimiter = value["delimiter"].as_str().and_then(|symbol| match symbol
-        {
-            "," => Some(','),
-            ";" => Some(';'),
-            "\t" => Some('\t'),
-            _ => None,
-        });
+        let delimiter = value["delimiter"].as_str().and_then(selected_delimiter);
         let (Some(delimiter),Some(header)) = (delimiter,value["header"].as_bool()) else
         {
             return Err(Problem::new("E_SCHEMA", "CSV 구분자와 header 여부를 명시해야 합니다.", "mapping"));
@@ -178,11 +210,7 @@ pub(super) fn parse(raw: &[u8], declarations: &Value) -> Candidate<Value>
         }
         if mapping.header && record == 0
         {
-            if row.iter().any(|cell| cell.chars().count() > 256 || cell.chars().any(|ch| ch < ' '))
-            {
-                return Err(text::file_error("E_SCHEMA", "CSV 헤더의 길이 또는 제어 문자가 지원 범위를 벗어납니다.", line));
-            }
-            headers = row;
+            headers = checked_header(row,line)?;
             continue;
         }
         if frequencies.len() == MAX_SAMPLES
