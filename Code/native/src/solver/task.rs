@@ -101,7 +101,9 @@ impl SolverTask
     pub fn termination(&self) -> Value
     {
         let pid = self.progress.terminated_id.load(Ordering::Acquire);
-        json!({"native_process_id":(pid != 0).then_some(pid),"termination_confirmed":true,
+        let last = self.progress.process_id.load(Ordering::Acquire);
+        let exited = self.progress.exited_id.load(Ordering::Acquire);
+        json!({"native_process_id":(pid != 0).then_some(pid),"termination_confirmed":last == exited,
             "native_reap_ms":self.requested.map(|time| time.elapsed().as_secs_f64() * 1000.0)})
     }
 

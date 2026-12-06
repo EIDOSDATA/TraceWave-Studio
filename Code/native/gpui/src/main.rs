@@ -423,6 +423,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                 {
                     studio.load_recent_projects(cx);
                 }
+                let owner = cx.weak_entity();
+                window.on_window_should_close(cx, move |_, cx| {
+                    owner.update(cx, |studio, cx| {
+                        studio.workspace.as_ref().is_none_or(|workspace| {
+                            workspace.update(cx, |workspace, cx| workspace.stop_solver_for_close(cx))
+                        })
+                    }).unwrap_or(true)
+                });
                 studio
             })
         }).expect("GPUI 본창을 열 수 없습니다.");

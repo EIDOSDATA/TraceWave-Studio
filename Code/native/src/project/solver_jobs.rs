@@ -178,6 +178,7 @@ impl Project
     {
         if let Some((key, mut task)) = self.active_solver.take()
         {
+            task.request_cancel(Instant::now());
             task.stop();
             let state = if self.state.jobs[&key].state() == "cancel_requested" { "cancelled" } else { "interrupted" };
             self.finish_solver(key, now, state, task.termination(), Vec::new())?;

@@ -59,6 +59,21 @@ impl Workspace
         cx.notify();
     }
 
+    /// @brief 본창 종료 전 작업자 회수와 상태 저장을 완료하고 기록 실패를 본창에 표시한다.
+    pub(crate) fn stop_solver_for_close(&mut self, cx: &mut Context<Self>) -> bool
+    {
+        match self.project.stop_desktop_solver()
+        {
+            Ok(()) => true,
+            Err(error) =>
+            {
+                self.error = Some(error.to_string());
+                cx.notify();
+                false
+            }
+        }
+    }
+
     fn poll_solver_execution(&mut self, id: Uuid, cx: &mut Context<Self>) -> bool
     {
         let Some(execution) = self.solver_execution.as_mut().filter(|execution| execution.id == id) else

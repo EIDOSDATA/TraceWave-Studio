@@ -142,6 +142,7 @@ pub(crate) enum SolverMode
 struct SolverProgress
 {
     process_id: AtomicU32,
+    exited_id: AtomicU32,
     terminated_id: AtomicU32,
 }
 
@@ -936,6 +937,7 @@ fn run_native_child(executable: &Path, directory: &Path, args: &[&str], log_name
     let pid = process.id();
     if let Some(progress) = control.progress
     {
+        progress.exited_id.store(0, Ordering::Release);
         progress.process_id.store(pid, Ordering::Release);
     }
     loop
@@ -949,21 +951,30 @@ fn run_native_child(executable: &Path, directory: &Path, args: &[&str], log_name
         });
         if let Err(error) = required
         {
-            if process.stop()?
+            let killed = process.stop()?;
+            if let Some(progress) = control.progress
             {
-                if let Some(progress) = control.progress
+                progress.exited_id.store(pid, Ordering::Release);
+                if killed
                 {
                     progress.terminated_id.store(pid, Ordering::Release);
                 }
             }
             return Err(error);
         }
-        match process.try_wait()?
+        if let Some(status) = process.try_wait()?
         {
-            Some(status) if status.success() => break,
-            Some(_) => return Err(Error::Solver(failure)),
-            None => std::thread::sleep(Duration::from_millis(20)),
+            if let Some(progress) = control.progress
+            {
+                progress.exited_id.store(pid, Ordering::Release);
+            }
+            if !status.success()
+            {
+                return Err(Error::Solver(failure));
+            }
+            break;
         }
+        std::thread::sleep(Duration::from_millis(20));
     }
     Ok((pid, start.elapsed().as_secs_f64()))
 }
