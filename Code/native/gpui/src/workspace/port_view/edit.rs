@@ -173,33 +173,37 @@ impl Workspace
 
     fn apply_port_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(view) = &mut self.port_view else
+        if let Some(draft) = self.port_view.as_ref().and_then(|view| view.draft.as_ref())
         {
-            return;
-        };
-        let Some(draft) = &view.draft else
-        {
-            return;
-        };
-        let result = draft.values(cx).and_then(|values| {
-            self.project.apply_desktop_port_properties(draft.revision, draft.id, draft.command, &values)
-        });
-        match result
-        {
-            Ok(receipt) =>
-            {
-                view.draft = None;
-                view.pending = Some(receipt.new_revision);
-                view.error = None;
-                self.error = self.sync_design(false).err().map(|error| error.to_string());
-                if let Some(focus) = &self.board_save_focus
-                {
-                    focus.focus(window, cx);
-                }
-            }
-            Err(error) => view.error = Some(error.to_string()),
+            self.apply_port_changes(draft.revision, draft.id, draft.command, draft.values(cx), window, cx);
         }
-        cx.notify();
+    }
+
+    /// @brief 급전 조건과 단자 편집은 한 번에 개정 하나를 적용하고 공통 저장으로 넘긴다.
+    pub(super) fn apply_port_changes(&mut self, revision: Uuid, id: Uuid, command: Uuid, values: Result<Value>,
+        window: &mut Window, cx: &mut Context<Self>)
+    {
+        let result = values.and_then(|values| self.project.apply_desktop_port_properties(revision, id, command, &values));
+        if let Some(view) = &mut self.port_view
+        {
+            match result
+            {
+                Ok(receipt) =>
+                {
+                    view.draft = None;
+                    view.terminal_draft = None;
+                    view.pending = Some(receipt.new_revision);
+                    view.error = None;
+                    self.error = self.sync_design(false).err().map(|error| error.to_string());
+                    if let Some(focus) = &self.board_save_focus
+                    {
+                        focus.focus(window, cx);
+                    }
+                }
+                Err(error) => view.error = Some(error.to_string()),
+            }
+            cx.notify();
+        }
     }
 
     fn cancel_port_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)

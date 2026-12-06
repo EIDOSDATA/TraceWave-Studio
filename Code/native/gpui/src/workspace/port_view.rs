@@ -7,7 +7,9 @@ use tracewave_core::Project;
 use uuid::Uuid;
 
 mod edit;
+mod terminal_edit;
 use edit::Draft;
+use terminal_edit::TerminalDraft;
 
 const QUANTITIES: [(&str, &str); 3] = [
     ("resistance", "포트 저항"), ("validity_hz.min", "유효 대역 하한"), ("validity_hz.max", "유효 대역 상한"),
@@ -37,7 +39,9 @@ pub(super) struct PortView
     section: Section,
     focus: FocusHandle,
     edit_focus: FocusHandle,
+    terminal_focus: FocusHandle,
     draft: Option<Draft>,
+    terminal_draft: Option<TerminalDraft>,
     pending: Option<Uuid>,
     error: Option<String>,
 }
@@ -48,7 +52,8 @@ impl PortView
     {
         let mut view = Self { report: Value::Null, selected: None, section: Section::Definition,
             focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: cx.focus_handle().tab_index(89).tab_stop(true),
-            draft: None, pending: None, error: None };
+            terminal_focus: cx.focus_handle().tab_index(90).tab_stop(true),
+            draft: None, terminal_draft: None, pending: None, error: None };
         view.refresh(report);
         view
     }
@@ -68,12 +73,16 @@ impl PortView
 
     pub(super) fn editing(&self) -> bool
     {
-        self.draft.is_some()
+        self.draft.is_some() || self.terminal_draft.is_some()
     }
 
     pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(draft) = &self.draft
+        {
+            return draft.render(self.error.as_deref(), cx);
+        }
+        if let Some(draft) = &self.terminal_draft
         {
             return draft.render(self.error.as_deref(), cx);
         }
@@ -130,7 +139,10 @@ impl PortView
                     panel.child(div().flex().child(control("ports-edit", "포트 조건 편집", 89).track_focus(&self.edit_focus)
                         .on_click(cx.listener(|view, _, window, cx| view.begin_port_draft(window, cx)))))
                 }),
-                Section::Terminals => terminals(port, revision.filter(|_| current), cx),
+                Section::Terminals => terminals(port, revision.filter(|_| current), cx).when(current, |panel| {
+                    panel.child(div().flex().child(control("ports-edit-terminals", "단자 편집", 90).track_focus(&self.terminal_focus)
+                        .on_click(cx.listener(|view, _, window, cx| view.begin_port_terminal_draft(window, cx)))))
+                }),
                 Section::Sources => sources(port),
             })
     }

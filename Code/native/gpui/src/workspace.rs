@@ -472,9 +472,13 @@ impl Workspace
                 .when_some(self.board_edit.focus.as_ref(), |board, focus| board.track_focus(focus))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_board_drag))
                 .on_click(cx.listener(|view, event: &ClickEvent, window, cx| {
-                    if view.geometry_draft.is_some() && let ClickEvent::Mouse(mouse) = event
+                    if let ClickEvent::Mouse(mouse) = event
                     {
-                        view.draw_click(mouse.up.position, window, cx);
+                        let picked = view.pick_port_terminal_at(mouse.up.position, window, cx);
+                        if !picked && view.geometry_draft.is_some()
+                        {
+                            view.draw_click(mouse.up.position, window, cx);
+                        }
                     }
                 }))
                 .on_hover(cx.listener(|view, hovered, _, cx| {
@@ -489,8 +493,11 @@ impl Workspace
                 .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape"
                     {
-                        view.cancel_board_drag(cx);
-                        view.cancel_geometry_draft(window, cx);
+                        if !view.cancel_port_terminal_pick(window, cx)
+                        {
+                            view.cancel_board_drag(cx);
+                            view.cancel_geometry_draft(window, cx);
+                        }
                         cx.stop_propagation();
                     }
                     else if event.keystroke.key == "f2"
