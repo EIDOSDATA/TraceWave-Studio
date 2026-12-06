@@ -2,12 +2,15 @@
 
 use gpui::{ClickEvent, Context, Div, FocusHandle, KeyboardButton, Role, Window, div, prelude::*, relative, rgb};
 use serde_json::Value;
-use tracewave_core::Project;
+use tracewave_core::{DesktopRuleInput, Project};
 use uuid::Uuid;
 
 use super::{Pane, Workspace, control, geometry_properties::has_geometry_input, job_view::JobDock, label,
     named_control, named_control_frame, section_title};
 use crate::board_scene::{Drawing, LayerVisibility};
+
+mod rule_editor;
+use rule_editor::RuleEditor;
 
 const PURPOSES: [(&str, &str, &str); 3] = [
     ("geometry", "problems-geometry", "형상"),
@@ -23,11 +26,19 @@ struct GeometryInput
     field: String,
 }
 
+#[derive(Clone)]
+enum ProblemInput
+{
+    Geometry(GeometryInput),
+    Rule(DesktopRuleInput),
+}
+
 pub(super) struct ProblemView
 {
     purpose: usize,
     report: Option<Value>,
-    inputs: Vec<Option<GeometryInput>>,
+    inputs: Vec<Option<ProblemInput>>,
+    rule_editor: Option<RuleEditor>,
     selected: Option<usize>,
     offset: usize,
     check_focus: FocusHandle,
@@ -37,7 +48,7 @@ impl ProblemView
 {
     fn new(cx: &mut Context<Workspace>) -> Self
     {
-        Self { purpose: 0, report: None, inputs: Vec::new(), selected: None, offset: 0,
+        Self { purpose: 0, report: None, inputs: Vec::new(), rule_editor: None, selected: None, offset: 0,
             check_focus: cx.focus_handle().tab_index(24).tab_stop(true) }
     }
 
@@ -77,6 +88,10 @@ impl ProblemView
     pub(super) fn render(&self, project: &Project, drawing: &Drawing, visibility: &LayerVisibility,
         cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(editor) = &self.rule_editor
+        {
+            return editor.render(cx);
+        }
         let mut panel = div().w_full().flex().flex_col().gap_2().child(section_title("문제와 위치 이동"))
             .child(div().flex().flex_wrap().gap_2()
                 .child(control("problems-check", "현재 입력 검사", 24).track_focus(&self.check_focus)
@@ -169,7 +184,7 @@ impl ProblemView
                         {
                             if let Some(input) = &input
                             {
-                                workspace.open_geometry_input_from_problem(revision, input.geometry, &input.field, window, cx);
+                                workspace.open_problem_input(revision, input, window, cx);
                                 return;
                             }
                             if let Some(id) = target
@@ -190,9 +205,15 @@ impl ProblemView
                 .child(label("problems-current-revision", format!("현재 편집 개정 {}", project.head())))
                 .when(!fields.is_empty(), |panel| panel.child(label("problems-fields", fields.join(" · "))))
                 .when_some(limit_values(row), |panel, values| panel.child(label("problems-limits", values)))
-                .when_some(input, |panel, input| panel.child(control("problems-open-geometry-input", "입력란으로 이동", 39)
-                    .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_geometry_input_from_problem(
-                        revision, input.geometry, &input.field, window, cx)))))
+                .when_some(input, |panel, input| {
+                    let id = match input
+                    {
+                        ProblemInput::Geometry(_) => "problems-open-geometry-input",
+                        ProblemInput::Rule(_) => "problems-open-rule-input",
+                    };
+                    panel.child(control(id, "입력란으로 이동", 39).on_click(cx.listener(
+                        move |workspace, _, window, cx| workspace.open_problem_input(revision, &input, window, cx))))
+                })
                 .when(current, |panel| panel.children(targets.enumerate().map(|(index, id)| {
                     let title = drawing.name(id).map_or_else(|| id.to_string(), str::to_owned);
                     named_control(format!("problems-locate-{id}"), format!("{title} 위치로 이동"), 40 + index as isize)
@@ -216,7 +237,14 @@ impl Workspace
         self.pane = Pane::Problems;
         self.job_dock = JobDock::Problems;
         let view = self.problems.get_or_insert_with(|| ProblemView::new(cx));
-        view.check_focus.focus(window, cx);
+        if let Some(editor) = &view.rule_editor
+        {
+            editor.focus(window, cx);
+        }
+        else
+        {
+            view.check_focus.focus(window, cx);
+        }
         self.error = None;
         self.scroll.set_offset(Default::default());
         cx.notify();
@@ -230,7 +258,7 @@ impl Workspace
             let result = self.project.desktop_design_problems(PURPOSES[view.purpose].0).and_then(|report| {
                 let document = self.project.read_revision(self.project.head())?;
                 let inputs = report["diagnostics"].as_array().into_iter().flatten()
-                    .map(|row| geometry_input(row, &document)).collect();
+                    .map(|row| problem_input(row, &document)).collect();
                 Ok((report, inputs))
             });
             match result
@@ -246,6 +274,17 @@ impl Workspace
                 Err(error) => self.error = Some(error.to_string()),
             }
             cx.notify();
+        }
+    }
+
+    /// @brief 검사 경로에 대응하는 도체 속성 또는 제한 수량을 연다.
+    fn open_problem_input(&mut self, revision: Uuid, input: &ProblemInput, window: &mut Window, cx: &mut Context<Self>)
+    {
+        match input
+        {
+            ProblemInput::Geometry(input) => self.open_geometry_input_from_problem(
+                revision, input.geometry, &input.field, window, cx),
+            ProblemInput::Rule(input) => self.open_rule_input_from_problem(revision, *input, window, cx),
         }
     }
 
@@ -275,6 +314,17 @@ impl Workspace
         }
         cx.notify();
     }
+}
+
+/// @brief 진단이 직접 가리키는 경우에만 편집 입력을 제공한다.
+fn problem_input(row: &Value, document: &Value) -> Option<ProblemInput>
+{
+    if let Some(input) = geometry_input(row, document)
+    {
+        return Some(ProblemInput::Geometry(input));
+    }
+    row["field_paths"].as_array()?.iter().filter_map(Value::as_str)
+        .find_map(|path| DesktopRuleInput::from_path(document, path)).map(ProblemInput::Rule)
 }
 
 /// @brief 검사 경로를 현재 문서의 직접 입력 수량과 대조한다.

@@ -25,7 +25,7 @@ pub use catalog::{Catalog, build_pcb_catalog};
 pub use history::{HistoryRequest, HistoryStatus};
 pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};
 pub use mesh::{CadBody, CadMesh};
-pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopOutputRequest, DesktopPackageKind, FieldQuery, PinnedResultQuery,
+pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopOutputRequest, DesktopPackageKind, DesktopRuleInput, FieldQuery, PinnedResultQuery,
     PreparedJobDiagnostics, PreparedPackageCopy, PreparedResultExport, TargetAssessmentQuery,
     NetworkFileFormat, Project, RadiationObservable, RadiationPattern, RadiationSample, Revision, SelectedCsvColumns, SelectedMeasurementAttachment,
     SelectedNetworkFile, SelectedPcbSources, SelectedTouchstone};

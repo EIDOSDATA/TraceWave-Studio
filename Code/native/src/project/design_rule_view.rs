@@ -1,10 +1,11 @@
 //! @brief 기대 연결과 제약 원본을 공개 설계 규칙 폼으로 읽는다.
 
-use super::{DesignKind, Project, canvas_scene, design_edit::{rules::RULES, target::BOARD_LIMITS},
+use super::{DesignKind, PendingEdit, Project, canvas_scene, design_edit::{rules::RULES, target::BOARD_LIMITS},
     editor_read::{display_quantity, finite}, network_import::quantity::{unit_names, unit_scale}};
-use crate::{Error, Result, canonical_bytes};
+use crate::{Error, MoveReceipt, Result, canonical_bytes, canonical_hash};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub(crate) const PROFILE: &str = "rfad.design-rules-editor/0.1";
@@ -57,15 +58,114 @@ impl Section
     }
 }
 
+/// @brief 검사 경로가 가리키는 기존 제조 규칙 또는 기판 목표의 단일 수량이다.
+#[derive(Clone, Copy)]
+pub struct DesktopRuleInput
+{
+    section: Section,
+    owner: Uuid,
+    field: &'static str,
+}
+
+impl DesktopRuleInput
+{
+    /// @brief 현재 문서에서 저장된 수량을 정확히 가리키는 검사 경로만 연결한다.
+    pub fn from_path(document: &Value, path: &str) -> Option<Self>
+    {
+        let mut parts = path.split('.');
+        let collection = parts.next()?;
+        let owner_key = parts.next()?;
+        let group = parts.next()?;
+        let field = parts.next()?;
+        if parts.next().is_some()
+        {
+            return None;
+        }
+        let (section, field) = match (collection, group)
+        {
+            ("manufacturing_profiles", "rules") =>
+                (Section::Manufacturing, RULES.iter().find(|rule| rule.0 == field)?.0),
+            ("targets", "constraints") =>
+                (Section::Target, BOARD_LIMITS.iter().find(|limit| limit.0 == field)?.0),
+            _ => return None,
+        };
+        let record = rows(document.get(collection)?).iter().find(|record| record["id"] == owner_key)?;
+        record.get(group)?.get(field)?.get("value_si")?;
+        Some(Self { section, owner: Uuid::parse_str(owner_key).ok()?, field })
+    }
+
+    /// @brief 단일 수량의 원래 규칙 양식 키다.
+    pub fn field(&self) -> &'static str
+    {
+        self.field
+    }
+
+    fn selection(&self) -> Value
+    {
+        let section = if self.section == Section::Manufacturing { "manufacturing_profile" } else { "target" };
+        json!({"section":section,"record_id":(self.section == Section::Manufacturing).then_some(self.owner),
+            "target_id":(self.section == Section::Target).then_some(self.owner),"parameter_id":null})
+    }
+}
+
 impl Project
 {
-    /// @brief 요청한 현재 개정의 제약과 연결 및 제조 규칙을 검사한다.
-    pub(crate) fn public_rule_check(&self, expected: Uuid, data: &Value) -> Result<Value>
+    /// @brief 검사 개정에서 지정된 단일 규칙 수량의 기존 편집 서술자를 조회한다.
+    pub fn desktop_rule_quantity_fields(&self, expected: Uuid, input: DesktopRuleInput) -> Result<Vec<Value>>
+    {
+        self.check_rule_revision(expected)?;
+        let document = self.read_revision(expected)?;
+        let selection = input.selection();
+        let view = RuleView::new(&document, &selection, input.section)?;
+        let prefix = format!("{}.", input.field);
+        Ok(view.fields()?.into_iter()
+            .filter(|field| field["key"].as_str().is_some_and(|key| key.starts_with(&prefix))).collect())
+    }
+
+    /// @brief 원래 표시 단위와 명시된 변경 사유로 한 수량을 공용 규칙 편집 이력에 저장한다.
+    pub fn apply_desktop_rule_value(&mut self, expected: Uuid, command: Uuid, input: DesktopRuleInput,
+        value: &str, reason: &str) -> Result<MoveReceipt>
+    {
+        let field = input.field;
+        let edit = json!({"selection":input.selection(),"operation":"set","reason":reason,
+            "values":{format!("{field}.mode"):"value",format!("{field}.value"):value}});
+        let request_key = Uuid::new_v5(&command,b"desktop.design.rules.value");
+        let request_hash = canonical_hash(&json!({"expected_revision":expected,"input":edit}))?;
+        self.reject_other_response_key(request_key,&request_hash,OffsetDateTime::now_utc().unix_timestamp())?;
+        if let Some(receipt) = self.replay_or_check(request_key,command,expected,&request_hash)?
+        {
+            return Ok(receipt);
+        }
+        let pending = PendingEdit {
+            request_key,request_hash,command_id:command,revision_id:Uuid::new_v4(),changed_ids:Vec::new(),
+            invalidation_set:None,history_action:None,native_command:None,public_expires_at:None,
+        };
+        self.commit_rule_editor(pending, expected, &edit)
+    }
+
+    /// @brief 공개 요청과 데스크톱의 단일 수량 변경을 같은 검증과 개정 기록으로 처리한다.
+    pub(super) fn commit_rule_editor(&mut self, pending: PendingEdit, expected: Uuid, input: &Value) -> Result<MoveReceipt>
+    {
+        validate_apply(input)?;
+        self.check_rule_revision(expected)?;
+        let document = self.read_revision(expected)?;
+        let change = prepare_apply(&document, input)?;
+        self.commit_design(pending, expected, change.kind, &change.payload, Some(change.editor))
+    }
+
+    fn check_rule_revision(&self, expected: Uuid) -> Result<()>
     {
         if self.head() != expected
         {
             return Err(Error::Conflict("규칙 요청의 기준 개정이 현재 개정과 다릅니다."));
         }
+        Ok(())
+    }
+
+    /// @brief 요청한 현재 개정의 제약과 연결 및 제조 규칙을 검사한다.
+    pub(crate) fn public_rule_check(&self, expected: Uuid, data: &Value) -> Result<Value>
+    {
+        self.check_rule_revision(expected)?;
         super::design_validation::check_rules(&self.read_revision(expected)?, data)
     }
 
@@ -73,10 +173,7 @@ impl Project
     pub(crate) fn public_design_rules(&self, expected: Uuid, selection: &Value) -> Result<Value>
     {
         let section = check_selection(selection)?;
-        if self.head() != expected
-        {
-            return Err(Error::Conflict("규칙 요청의 기준 개정이 현재 개정과 다릅니다."));
-        }
+        self.check_rule_revision(expected)?;
         let document = self.read_revision(expected)?;
         let view = RuleView::new(&document, selection, section)?;
         let records: Vec<_> = section.records(&document).iter().map(|row| json!({"id":row["id"], "label":row["name"]})).collect();

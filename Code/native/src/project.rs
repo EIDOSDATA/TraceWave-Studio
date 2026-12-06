@@ -39,6 +39,7 @@ pub(crate) use editor_read::PROFILE as EDITOR_PROFILE;
 pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BYTES, EDIT_VIEW_TRANSPORT, PAGE_ROWS};
 mod design_validation;
 mod design_rule_view;
+pub use design_rule_view::DesktopRuleInput;
 pub(crate) use design_rule_view::{APPLY as DESIGN_RULES_APPLY, CHECK as DESIGN_RULES_CHECK, GET as DESIGN_RULES_GET,
     PROFILE as DESIGN_RULES_PROFILE};
 mod drawing;
@@ -1039,18 +1040,10 @@ impl Project
             },request.expected,&selection,&values)?,
             PublicEdit::DesignRulesEditor {input} =>
             {
-                design_rule_view::validate_apply(&input)?;
-                if self.head() != request.expected
-                {
-                    return Err(Error::Conflict("규칙 요청의 기준 개정이 현재 개정과 다릅니다."));
-                }
-                let document = self.read_revision(request.expected)?;
-                let command = design_rule_view::prepare_apply(&document, &input)?;
-                let pending = PendingEdit {
+                self.commit_rule_editor(PendingEdit {
                     request_key:key,request_hash:request.digest,command_id:request.command,revision_id:Uuid::new_v4(),
                     changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:expires,
-                };
-                self.commit_design(pending, request.expected, command.kind, &command.payload, Some(command.editor))?
+                },request.expected,&input)?
             }
             PublicEdit::SolverConditions {input} =>
             {
