@@ -118,7 +118,7 @@ pub(crate) struct ResultView
 impl ResultView
 {
     /// @brief 현재 프로젝트의 결과 목록을 첫 페이지에서 연다.
-    pub(crate) fn open(project: &Project, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(crate) fn open(project: &Project, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Box<Self>
     {
         let previous_frequency = cx.focus_handle().tab_index(33).tab_stop(true);
         let next_frequency = cx.focus_handle().tab_index(34).tab_stop(true);
@@ -147,7 +147,7 @@ impl ResultView
             import: ImportView::new(cx),
             measurement: MeasurementView::new(cx),
             target_assessment: TargetAssessmentView::new(scroll, window, cx),
-            advanced: AdvancedView::default(),
+            advanced: AdvancedView::new(scroll, window, cx),
             matching: MatchingView::new(cx),
             transform: TransformView::new(cx),
             revisions_focus: cx.focus_handle().tab_index(22).tab_stop(true),
@@ -161,7 +161,7 @@ impl ResultView
             error: None,
         };
         view.read_list(project, 0, Value::Null);
-        view
+        Box::new(view)
     }
 
     /// @brief 설계 보기 전환 후에도 진행 중인 편집이나 스윕 후보의 선택을 유지한다.

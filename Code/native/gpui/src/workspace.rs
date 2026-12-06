@@ -80,7 +80,8 @@ pub struct Workspace
     sample: Option<usize>,
     error: Option<String>,
     result_error: Option<String>,
-    pub(crate) results: Option<ResultView>,
+    /// @brief 결과 화면을 열 때만 별도로 할당하고 본창 상태에서 수명을 관리한다.
+    pub(crate) results: Option<Box<ResultView>>,
     results_tab_focus: Option<FocusHandle>,
     design_tab_focus: Option<FocusHandle>,
     cad_tab_focus: Option<FocusHandle>,
@@ -701,7 +702,7 @@ impl Render for Workspace
                     {
                         this.scroll.set_offset(Default::default());
                     }
-                    else if !this.results.as_ref().is_some_and(ResultView::keep_state)
+                    else if !this.results.as_deref().is_some_and(ResultView::keep_state)
                     {
                         this.results = None;
                     }
@@ -906,7 +907,7 @@ impl Render for Workspace
         }
         else if let Some(ports) = &self.port_view
         {
-            ports.render(&self.project, self.results.as_ref(), cx).into_any_element()
+            ports.render(&self.project, self.results.as_deref(), cx).into_any_element()
         }
         else if let Some(list) = &self.name_list
         {
@@ -1010,7 +1011,7 @@ impl Workspace
         {
             self.error = Some("PCB 원문 읽기와 출력이 종료된 뒤 원래 프로젝트로 돌아갈 수 있습니다.".to_owned());
         }
-        else if self.results.as_ref().is_some_and(ResultView::has_edit_draft)
+        else if self.results.as_deref().is_some_and(ResultView::has_edit_draft)
         {
             self.error = Some("열린 편집 초안을 먼저 적용하거나 닫으십시오.".to_owned());
         }

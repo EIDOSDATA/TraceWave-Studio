@@ -1,10 +1,13 @@
 //! @brief 고정 결과의 근거와 고급 분석별 지원 단계 및 필요 자료를 표시한다.
 
-use gpui::{Context, Div, Role, Stateful, div, prelude::*, rgb};
+use gpui::{
+    Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window,
+    div, prelude::*, px, rgb,
+};
 use serde_json::Value;
 
 use super::{action, array, network::impedance, status, table_with_spans};
-use crate::workspace::{Workspace, control, section_title};
+use crate::workspace::{Workspace, control, scroll_focus_if, section_title};
 
 struct Analysis
 {
@@ -59,21 +62,36 @@ const ANALYSES: [Analysis; 5] = [
     },
 ];
 
-#[derive(Default)]
 pub(super) struct AdvancedView
 {
     selected: Option<usize>,
+    scope_focus: [FocusHandle; ANALYSES.len()],
+    row_scroll: [ScrollAnchor; ANALYSES.len()],
+    _scroll: [Subscription; ANALYSES.len()],
 }
 
 impl AdvancedView
 {
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    {
+        let scope_focus = std::array::from_fn(|index| cx.focus_handle().tab_index(42 + index as isize).tab_stop(true));
+        let row_scroll = std::array::from_fn(|_| ScrollAnchor::for_handle(scroll.clone()));
+        let subscriptions = std::array::from_fn(|index| {
+            scroll_focus_if(&scope_focus[index], &row_scroll[index], Window::last_input_was_keyboard, window, cx)
+        });
+        Self { selected: None, scope_focus, row_scroll, _scroll: subscriptions }
+    }
+
     /// @brief 선택 원본의 조건과 분석 지원 범위를 함께 표시한다.
     pub(super) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> Div
     {
-        div().flex().flex_col().gap_3()
-            .child(source_conditions(detail))
+        let table = div().flex_1().min_w(px(350.)).flex().flex_col().gap_3()
             .child(status("advanced-r1", "현재 R1 평면 PCB 해석은 아래 고급 분석 입력 없이 실행할 수 있습니다.".to_owned()))
             .child(self.support_table(cx))
+            .when(detail.is_object(), |panel| panel.child(port_conditions(&detail["descriptor"])));
+        div().flex().flex_wrap().items_start().gap_3()
+            .child(table)
+            .child(source_conditions(detail))
     }
 
     fn support_table(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
@@ -91,7 +109,7 @@ impl AdvancedView
             .children(ANALYSES.iter().enumerate().map(|(index, analysis)| {
                 let id = analysis.id;
                 let selected = self.selected == Some(index);
-                analysis_row(format!("{id}-row"), index + 1)
+                analysis_row(format!("{id}-row"), index + 1).anchor_scroll(Some(self.row_scroll[index].clone()))
                     .bg(rgb(if selected { 0xe5eefc } else if index % 2 == 0 { 0xffffff } else { 0xf4f6f9 }))
                     .child(analysis_cell(&format!("{id}-0"), 0, Role::Cell)
                         .aria_label(analysis.name).child(analysis.name))
@@ -103,7 +121,8 @@ impl AdvancedView
                     .child(analysis_cell(&format!("{id}-2"), 2, Role::Cell)
                         .aria_label(analysis.stage).child(analysis.stage))
                     .child(analysis_cell(&format!("{id}-action"), 3, Role::Cell).child(
-                        control(id, analysis.button, 42 + index as isize).aria_selected(selected)
+                        control(id, "설명 보기", 42 + index as isize).aria_label(analysis.button)
+                            .aria_expanded(selected).track_focus(&self.scope_focus[index])
                             .on_click(action(cx, move |view, _| {
                                 view.advanced.selected = (view.advanced.selected != Some(index)).then_some(index);
                             })),
@@ -125,9 +144,13 @@ fn analysis_cell(id: &str, column: usize, role: Role) -> Stateful<Div>
         .col_span([2, 4, 2, 3][column])
 }
 
-fn source_conditions(detail: &Value) -> Div
+fn source_conditions(detail: &Value) -> Stateful<Div>
 {
-    let panel = div().flex().flex_col().gap_2().child(section_title("결과 조건"));
+    let panel = div().id("advanced-result-conditions").accessibility_id("advanced-result-conditions")
+        .role(Role::Group).aria_label("선택한 결과 조건")
+        .w(px(234.)).max_w_full().flex_none().flex().flex_col().gap_2().p_2()
+        .bg(rgb(0xf8fafc)).border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3))
+        .child(section_title("결과 조건"));
     if detail.is_null()
     {
         return panel.child(status("advanced-select-source", "결과 원본을 선택하면 당시 조건을 확인할 수 있습니다.".to_owned()));
@@ -152,6 +175,11 @@ fn source_conditions(detail: &Value) -> Div
     let measurement = validation_state(&states["measurement"]);
     panel.child(status("advanced-source", shown(&detail["label"]).to_owned()))
         .child(status("advanced-revision", condition))
+        .when(detail["source"]["kind"] == "solver", |panel| {
+            panel.when_some(detail["source"]["artifact_id"].as_str(), |panel, id| {
+                panel.child(status("advanced-run", format!("실행 {id}")))
+            })
+        })
         .when_some(detail["source"]["snapshot_id"].as_str(), |panel, id| {
             panel.child(status("advanced-snapshot", format!("보존 스냅샷 {id}")))
         })
@@ -164,7 +192,6 @@ fn source_conditions(detail: &Value) -> Div
             panel.child(status("advanced-input-snapshot", format!("원래 입력 스냅샷 {id}")))
         })
         .child(status("advanced-data", format!("{kind} 복소 자료 · {}포트 · 주파수 {samples}개 · 미유효 행렬값 {missing}개", ports.len())))
-        .child(port_conditions(descriptor))
         .child(status("advanced-recordings", format!("방사 조회 {radiation} · 내부 필드 조회 {fields}")))
         .child(status("advanced-validation", format!("수치 검증 {numerical} · 물리 검증 {physical} · 제작 {fabrication} · 측정 {measurement}")))
         .child(status("advanced-digest", format!("자료 SHA-256 {}", shown(&detail["pin"]["dataset_sha256"]))))

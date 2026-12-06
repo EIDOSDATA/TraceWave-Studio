@@ -338,7 +338,7 @@ impl Workspace
 
     pub(super) fn open_job_result(&mut self, run: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.results.as_ref().is_some_and(ResultView::has_edit_draft)
+        if self.results.as_deref().is_some_and(ResultView::has_edit_draft)
         {
             self.error = Some("결과 화면의 편집 초안을 저장하거나 취소한 뒤 다른 해석을 여십시오.".to_owned());
             cx.notify();
