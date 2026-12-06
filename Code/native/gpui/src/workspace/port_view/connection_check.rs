@@ -22,9 +22,9 @@ impl ConnectionCheck
         Self { scope: 0, reports: BTreeMap::new(), focus: cx.focus_handle().tab_index(94).tab_stop(true) }
     }
 
-    pub(super) fn render(&self, port: Option<Uuid>, saved: &Value, clean: bool, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, port: &Value, saved: &Value, clean: bool, cx: &mut Context<Workspace>) -> Div
     {
-        let report = port.and_then(|port| self.reports.get(&(port, self.scope)));
+        let report = uuid(&port["id"]).and_then(|id| self.reports.get(&(id, self.scope)));
         let choices = SCOPES.into_iter().enumerate().map(|(index, (key, title))| {
             let selected = self.scope == index;
             named_control(format!("port-connection-scope-{key}"), title, 91 + index as isize)
@@ -40,6 +40,7 @@ impl ConnectionCheck
                 }))
         });
         let panel = div().flex().flex_col().gap_2().child(section_title("양단 전기 연결"))
+            .child(expectation_list(&port["connection_expectations"], "port-expectations", "기대 연결"))
             .child(div().flex().flex_wrap().gap_2().children(choices)
                 .when(clean, |row| row.child(control("port-connection-run", "양단 DC 연결 검사", 93)
                     .on_click(cx.listener(|view, _, window, cx| view.run_port_connection(window, cx))))));
@@ -62,11 +63,29 @@ impl ConnectionCheck
             .child(label("port-terminal-check-state", format!("{title} · {assessment}")))
             .child(label("port-connection-revision", format!("{kind} {} · {}", text(&report["revision_id"]), SCOPES[self.scope].1)))
             .child(label("port-connection-reason", text(&report["reason"]).to_owned()))
-            .children(["신호", "반환"].into_iter().enumerate().filter_map(|(index, title)| {
+            .children(["신호", "반환"].into_iter().enumerate().map(|(index, title)| {
                 let ids = rows(&report["actual_components"][index]);
-                (!ids.is_empty()).then(|| label(format!("port-connection-component-{index}"), format!("{title} 연결 성분 · {}개 도체", ids.len())))
-            })))
+                div().flex().flex_col().gap_1()
+                    .when(!current, |row| row.child(label(format!("port-connection-terminal-{index}"),
+                        format!("이전 {title} 단자 · {}", text(&report["terminal_ids"][index])))))
+                    .when(!ids.is_empty(), |row| row.child(label(format!("port-connection-component-{index}"),
+                        format!("{title} 연결 성분 · {}개 도체", ids.len()))))
+            }))
+            .when(!current, |panel| panel.child(expectation_list(&report["expectations"], "port-previous-expectations", "이전 검사 개정의 기대 연결"))))
     }
+}
+
+/// @brief 같은 단자 쌍에 대한 여러 저장 선언을 검사 상태와 분리해 읽을 수 있게 한다.
+fn expectation_list(value: &Value, id: &'static str, title: &'static str) -> impl IntoElement
+{
+    let entries = rows(value);
+    div().id(id).accessibility_id(id).role(Role::Group).aria_label(title).flex().flex_col().gap_1()
+        .child(section_title(title))
+        .when(entries.is_empty(), |list| list.child(label(format!("{id}-empty"), "양단 기대 연결 미지정".to_owned())))
+        .children(entries.iter().map(|rule| {
+            let rule_id = text(&rule["id"]);
+            label(format!("{id}-{rule_id}"), format!("{} · {} · {rule_id}", text(&rule["relation"]), text(&rule["name"])))
+        }))
 }
 
 impl Workspace

@@ -240,7 +240,7 @@ impl Project
         let labels = if connections.is_empty() { BTreeMap::new() } else { canvas_scene::labels(geometry)? };
         let records = connections.iter().map(|record| {
             let kind = record["kind"].as_str().unwrap_or_default();
-            let label = CONNECTION_KINDS.iter().find(|(key, _)| *key == kind).map_or("미정", |(_, label)| *label);
+            let label = connection_kind_label(kind);
             let endpoints = [0, 1].map(|index| {
                 let id = &record["object_ids"][index];
                 let name = id.as_str().and_then(|id| labels.get(id));
@@ -833,6 +833,12 @@ fn blank_record(view: &RuleView<'_>) -> Value
             json!({"id":null,"name":"","version":"","source_refs":[],"rules":rules})
         }
     }
+}
+
+/// @brief 저장한 연결 종류를 규칙 편집과 급전 조회에서 같은 이름으로 표시한다.
+pub(super) fn connection_kind_label(kind: &str) -> &'static str
+{
+    CONNECTION_KINDS.iter().find(|(key, _)| *key == kind).map_or("미정", |(_, label)| *label)
 }
 
 fn connection_kinds() -> Vec<Value>

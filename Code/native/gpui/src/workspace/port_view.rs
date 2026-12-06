@@ -223,7 +223,7 @@ impl PortView
                 Section::Terminals => terminals(port, revision.filter(|_| current), cx).when(current, |panel| {
                     panel.child(div().flex().child(control("ports-edit-terminals", "단자 편집", 90).track_focus(&self.terminal_focus)
                         .on_click(cx.listener(|view, _, window, cx| view.begin_port_terminal_draft(window, cx)))))
-                }).child(self.connection.render(self.selected, &self.report["revision_id"], current, cx))
+                }).child(self.connection.render(port, &self.report["revision_id"], current, cx))
                     .child(self.preflight.render(port, &self.report["revision_id"], current, cx)),
                 Section::Sources => self.sources.render(port, &self.report["revision_id"], results, cx),
             })

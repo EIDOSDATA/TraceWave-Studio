@@ -99,7 +99,8 @@ impl Project
             ("not_evaluated", "치수 또는 접촉이 미정인 경로가 있습니다.")
         };
         Ok(json!({"revision_id":expected,"port_id":identity,"inclusion":inclusion,"terminal_ids":terminals,
-            "actual_components":actual,"relation":relation,"reason":reason}))
+            "actual_components":actual,"relation":relation,"reason":reason,
+            "expectations":port_connection_expectations(&document, port)}))
     }
 
     /// @brief 공통 해석 전 검사의 차단 진단 중 선택 포트와 양단에 연결된 항목을 반환한다.
@@ -315,7 +316,36 @@ fn desktop_port_row(view: &View<'_>, port: &Value) -> Result<Value>
         .collect::<Result<BTreeMap<_, _>>>()?;
     Ok(json!({"id":port["id"],"name":port["name"],"kind":port["kind"],"fields":fields,"sources":sources,
         "reference_plane":port["reference_plane"],"terminals":[terminal(&port["positive_geometry_id"]),
-            terminal(&port["reference_geometry_id"])],"marker":canvas_scene::port_marker(document, port)}))
+            terminal(&port["reference_geometry_id"])],"marker":canvas_scene::port_marker(document, port),
+        "connection_expectations":port_connection_expectations(document, port)}))
+}
+
+/// @brief 두 단자 ID를 모두 지정한 규칙만 찾아 저장한 선언을 하나씩 반환한다.
+fn port_connection_expectations(document: &Value, port: &Value) -> Vec<Value>
+{
+    let (Some(signal), Some(reference)) = (port["positive_geometry_id"].as_str(), port["reference_geometry_id"].as_str()) else
+    {
+        return Vec::new();
+    };
+    if signal == reference
+    {
+        return Vec::new();
+    }
+
+    rows(&document["connections"]).iter().filter_map(|rule| {
+        let [first, second] = rows(&rule["object_ids"]) else
+        {
+            return None;
+        };
+        if !((first == signal && second == reference) || (first == reference && second == signal))
+        {
+            return None;
+        }
+
+        let kind = rule["kind"].as_str().unwrap_or_default();
+        Some(json!({"id":rule["id"],"name":rule["name"],
+            "relation":super::design_rule_view::connection_kind_label(kind)}))
+    }).collect()
 }
 
 /// @brief 봉인 원본의 탐색 이름을 편집 화면과 같은 순서로 반환한다.
