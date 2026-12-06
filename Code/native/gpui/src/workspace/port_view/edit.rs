@@ -15,7 +15,7 @@ pub(super) struct Input
 
 impl Input
 {
-    fn new(key: &str, title: String, initial: String, order: isize, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(key: &str, title: String, initial: String, order: isize, cx: &mut Context<Workspace>) -> Self
     {
         let note = cx.new(|cx| Note::new(format!("port-draft-{key}"), title, cx)
             .with_value(initial.clone()).with_tab_index(order));
@@ -27,9 +27,20 @@ impl Input
         self.note.read(cx).focus.clone().focus(window, cx);
     }
 
-    fn committed<'a>(&self, cx: &'a Context<Workspace>) -> Result<&'a str>
+    pub(super) fn committed<'a>(&self, cx: &'a Context<Workspace>) -> Result<&'a str>
     {
         self.note.read(cx).committed_value().ok_or(Error::Conflict("급전 입력의 한글 조합을 먼저 마치십시오."))
+    }
+
+    pub(super) fn changed<'a>(&self, cx: &'a Context<Workspace>) -> Result<Option<&'a str>>
+    {
+        let value = self.committed(cx)?;
+        Ok((value != self.initial).then_some(value))
+    }
+
+    pub(super) fn render(&self) -> Entity<Note>
+    {
+        self.note.clone()
     }
 }
 
@@ -73,8 +84,7 @@ impl Quantity
     {
         if let Some(input) = self.input()
         {
-            let value = input.committed(cx)?;
-            if value != input.initial
+            if let Some(value) = input.changed(cx)?
             {
                 values.insert(format!("{key}.mode"), json!(if value.is_empty() { "missing" } else { "value" }));
                 if !value.is_empty()
@@ -90,7 +100,7 @@ impl Quantity
     {
         match self
         {
-            Self::Editable(input) => div().child(input.note.clone()),
+            Self::Editable(input) => div().child(input.render()),
             Self::Reference(value) => div().child(label(format!("port-draft-reference-{key}"), value.clone())),
         }
     }
@@ -135,8 +145,7 @@ impl Draft
         {
             quantity.write_value(key, &mut values, cx)?;
         }
-        let reference = self.reference_plane.committed(cx)?;
-        if reference != self.reference_plane.initial
+        if let Some(reference) = self.reference_plane.changed(cx)?
         {
             values.insert("reference_plane".to_owned(), json!(reference));
         }
@@ -156,7 +165,7 @@ impl Draft
             .child(label("port-draft-identity", format!("{} · {}", self.name, self.id)))
             .children(QUANTITIES.iter().zip(&self.quantities).map(|((key, _), quantity)| quantity.render(key)))
             .child(label("port-draft-quantity-hint", "수량을 비워 두면 미정으로 적용합니다.".to_owned()))
-            .child(self.reference_plane.note.clone())
+            .child(self.reference_plane.render())
             .when_some(error, |panel, error| panel.child(div().id("port-draft-error").accessibility_id("port-draft-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
             .child(div().flex().flex_wrap().gap_2()
@@ -234,6 +243,7 @@ impl Workspace
                     view.draft = None;
                     view.terminal_draft = None;
                     view.region_draft = None;
+                    view.excitation_draft = None;
                     view.from_preflight = false;
                     view.pending = Some(receipt.new_revision);
                     view.error = None;

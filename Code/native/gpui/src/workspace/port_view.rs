@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 mod connection_check;
 mod edit;
+mod excitation_edit;
 mod preflight;
 mod region_edit;
 mod sources;
@@ -15,6 +16,7 @@ mod terminal_edit;
 use preflight::Preflight;
 use connection_check::ConnectionCheck;
 use edit::Draft;
+use excitation_edit::ExcitationDraft;
 use region_edit::RegionDraft;
 use sources::SourcesView;
 use terminal_edit::TerminalDraft;
@@ -50,9 +52,11 @@ pub(super) struct PortView
     edit_focus: FocusHandle,
     terminal_focus: FocusHandle,
     region_focus: FocusHandle,
+    excitation_focus: FocusHandle,
     draft: Option<Draft>,
     terminal_draft: Option<TerminalDraft>,
     region_draft: Option<RegionDraft>,
+    excitation_draft: Option<ExcitationDraft>,
     connection: ConnectionCheck,
     preflight: Preflight,
     sources: SourcesView,
@@ -68,7 +72,8 @@ impl PortView
         let mut view = Self { report: Value::Null, selected: None, section: Section::Definition,
             focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: cx.focus_handle().tab_index(89).tab_stop(true),
             terminal_focus: cx.focus_handle().tab_index(90).tab_stop(true), region_focus: cx.focus_handle().tab_index(90).tab_stop(true),
-            draft: None, terminal_draft: None, region_draft: None, connection: ConnectionCheck::new(cx),
+            excitation_focus: cx.focus_handle().tab_index(91).tab_stop(true), draft: None, terminal_draft: None,
+            region_draft: None, excitation_draft: None, connection: ConnectionCheck::new(cx),
             preflight: Preflight::new(cx), sources: SourcesView::new(cx), from_preflight: false, pending: None, error: None };
         view.refresh(report);
         view
@@ -93,7 +98,7 @@ impl PortView
 
     pub(super) fn editing(&self) -> bool
     {
-        self.draft.is_some() || self.terminal_draft.is_some() || self.region_draft.is_some()
+        self.draft.is_some() || self.terminal_draft.is_some() || self.region_draft.is_some() || self.excitation_draft.is_some()
     }
 
     pub(super) fn showing_sources(&self) -> bool
@@ -112,6 +117,10 @@ impl PortView
             return draft.render(self.error.as_deref(), cx);
         }
         if let Some(draft) = &self.region_draft
+        {
+            return draft.render(self.error.as_deref(), cx);
+        }
+        if let Some(draft) = &self.excitation_draft
         {
             return draft.render(self.error.as_deref(), cx);
         }
@@ -174,7 +183,9 @@ impl PortView
                         .child(control("ports-edit", "포트 조건 편집", 89).track_focus(&self.edit_focus)
                             .on_click(cx.listener(|view, _, window, cx| view.begin_port_draft(window, cx))))
                         .child(control("ports-edit-region", "급전 영역 편집", 90).track_focus(&self.region_focus)
-                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_region_draft(None, window, cx)))))
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_region_draft(None, window, cx))))
+                        .child(control("ports-edit-excitation", "여기 방향과 극성 편집", 91).track_focus(&self.excitation_focus)
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_excitation_draft(window, cx)))))
                 }).child(region_edit::summary(port)),
                 Section::Terminals => terminals(port, revision.filter(|_| current), cx).when(current, |panel| {
                     panel.child(div().flex().child(control("ports-edit-terminals", "단자 편집", 90).track_focus(&self.terminal_focus)
@@ -209,8 +220,6 @@ fn field<'a>(port: &'a Value, key: &str) -> &'a Value
 fn definition(port: &Value) -> Div
 {
     let kind = if port["kind"] == "lumped" { "집중 포트" } else { text(&port["kind"]) };
-    let polarity = if field(port, "polarity") == "1" { "+1" } else { text(field(port, "polarity")) };
-    let direction = ["direction.0", "direction.1", "direction.2"].map(|key| text(field(port, key)));
     div().flex().flex_col().gap_1().child(label("port-definition-kind", format!("포트 종류 · {kind}")))
         .child(label("port-definition-id", format!("고유 ID {}", text(&port["id"]))))
         .children(QUANTITIES.into_iter().map(|(key, title)| {
@@ -225,9 +234,7 @@ fn definition(port: &Value) -> Div
             };
             label(format!("port-definition-{key}"), format!("{title} · {number}"))
         }))
-        .child(label("port-definition-polarity", format!("극성 · {polarity}")))
-        .child(label("port-definition-direction", format!("급전 방향 · X {} · Y {} · Z {}",
-            direction[0], direction[1], direction[2])))
+        .child(excitation_edit::summary(port))
 }
 
 fn terminals(port: &Value, revision: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
@@ -239,6 +246,7 @@ fn terminals(port: &Value, revision: Option<Uuid>, cx: &mut Context<Workspace>) 
         _ => format!("2D 급전 중심 미정 · {}", text(&marker["reason"])),
     };
     div().flex().flex_col().gap_2().child(label("port-marker-position", marker_text))
+        .child(excitation_edit::summary(port))
         .children(["신호 단자", "반환 단자"].into_iter().enumerate().map(|(index, title)| {
             let terminal = &port["terminals"][index];
             let name = text(&terminal["name"]);
