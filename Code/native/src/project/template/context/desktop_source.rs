@@ -32,6 +32,21 @@ impl Project
         Ok(result)
     }
 
+    /// @brief 현재 도체에서 부모 개정의 실제 편집을 봉인 결과와 같은 규칙으로 조회한다.
+    pub fn desktop_geometry_history(&self, revision: Uuid, geometry: Uuid, offset: usize) -> Result<Value>
+    {
+        if self.head() != revision
+        {
+            return Err(Error::Conflict("변경 이력을 조회할 현재 개정이 바뀌었습니다."));
+        }
+        let document = self.read_revision(revision)?;
+        if !rows(&document["geometry"]).iter().any(|row| row["id"] == json!(geometry))
+        {
+            return Err(Error::NotFound("변경 이력을 확인할 도체가 현재 개정에 없습니다."));
+        }
+        self.solver_edit_history(&document, geometry, offset)
+    }
+
     /// @brief 사용자가 고른 문헌 파일을 봉인한 PDF 해시와 대조한 뒤 열 경로를 반환한다.
     pub fn verify_desktop_geometry_source_pdf(&self, revision: Uuid, geometry: Uuid, path: &Path) -> Result<PathBuf>
     {

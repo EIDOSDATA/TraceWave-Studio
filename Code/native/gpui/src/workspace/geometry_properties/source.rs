@@ -7,17 +7,22 @@ use uuid::Uuid;
 
 use super::{Workspace, control, label, section_title};
 
+mod history;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page
 {
     Values,
     Assumptions,
+    History,
 }
 
 pub(super) struct SourceView
 {
     report: Value,
+    revision: Uuid,
     page: Page,
+    history: history::View,
     focus: FocusHandle,
     pdf_focus: FocusHandle,
     picking: Option<Uuid>,
@@ -44,7 +49,7 @@ impl SourceView
                             .track_focus(&self.pdf_focus)
                             .on_click(cx.listener(|workspace,_,window,cx| workspace.choose_geometry_source_pdf(window,cx))))
                     })
-                .child(control("geometry-source-copy","상세 복사",50)
+                .child(control("geometry-source-copy",if self.page == Page::History {"변경 정보 복사"} else {"상세 복사"},50)
                     .on_click(cx.listener(|workspace,_,_,cx| workspace.copy_geometry_source(cx)))))
             .when_some(self.notice.as_ref(),|panel,(message,failed)| panel.child(div().id("geometry-source-notice")
                 .accessibility_id("geometry-source-notice").role(if *failed {Role::Alert} else {Role::Status})
@@ -56,28 +61,30 @@ impl SourceView
                     cx.stop_propagation();
                 }
             }));
+        let tabs = [("geometry-source-values", "원문 / 채택값", Page::Values),
+            ("geometry-source-assumptions", "가정 / 생략", Page::Assumptions), ("geometry-source-history", "변경 이력", Page::History)];
+        panel = panel.when(!record.is_null(), |panel| {
+            panel.child(label("geometry-source-base",format!("채택 전 개정 {}",text(&record["base_revision"]))))
+        }).child(div().id("geometry-source-tabs").accessibility_id("geometry-source-tabs").role(Role::TabList)
+                .aria_label("도체 출처 상세").flex().flex_wrap().gap_2()
+                .children(tabs.into_iter().enumerate().filter(|(_, (_, _, page))| *page != Page::Assumptions || !record.is_null())
+                    .map(|(index, (id, title, page))| {
+                    let selected = self.page == page;
+                    control(id,title,51 + index as isize).role(Role::Tab).aria_selected(selected)
+                        .when(selected, |tab| tab.bg(rgb(0xdceaf8)))
+                        .on_click(cx.listener(move |workspace,_,_,cx| {
+                            workspace.open_geometry_source_page(page, cx);
+                        }))
+                })));
+        if self.page == Page::History
+        {
+            return panel.child(self.history.render(record, cx));
+        }
         if record.is_null()
         {
             return panel.child(label("geometry-source-ref",format!("저장 출처 · {}",text(&self.report["source_ref"]))))
                 .child(label("geometry-source-no-adoption","이 도체에 연결된 템플릿 채택 기록이 없습니다.".to_owned()));
         }
-        let tabs = [("geometry-source-values", "원문 / 채택값", Page::Values),
-            ("geometry-source-assumptions", "가정 / 생략", Page::Assumptions)];
-        panel = panel.child(label("geometry-source-base",format!("채택 전 개정 {}",text(&record["base_revision"]))))
-            .child(div().id("geometry-source-tabs").accessibility_id("geometry-source-tabs").role(Role::TabList)
-                .aria_label("도체 출처 상세").flex().flex_wrap().gap_2()
-                .children(tabs.into_iter().enumerate().map(|(index, (id, title, page))| {
-                    let selected = self.page == page;
-                    control(id,title,51 + index as isize).role(Role::Tab).aria_selected(selected)
-                        .when(selected, |tab| tab.bg(rgb(0xdceaf8)))
-                        .on_click(cx.listener(move |workspace,_,_,cx| {
-                            if let Some(view) = workspace.geometry_properties.as_mut().and_then(|editor| editor.source.as_mut())
-                            {
-                                view.page = page;
-                                cx.notify();
-                            }
-                        }))
-                })));
         if self.page == Page::Assumptions
         {
             return panel.child(assumptions(record));
@@ -159,19 +166,40 @@ impl Workspace
         {
             return;
         };
-        match self.project.desktop_geometry_source(self.project.head(),editor.geometry)
+        let revision = self.project.head();
+        match self.project.desktop_geometry_source(revision,editor.geometry)
         {
             Ok(report) =>
             {
                 let focus = cx.focus_handle().tab_index(48).tab_stop(true);
                 focus.focus(window,cx);
                 let pdf_focus = cx.focus_handle().tab_index(49).tab_stop(true);
-                editor.source = Some(SourceView {report,page:Page::Values,focus,pdf_focus,picking:None,notice:None});
+                editor.source = Some(SourceView {report,revision,page:Page::Values,history:history::View::new(cx),
+                    focus,pdf_focus,picking:None,notice:None});
                 self.error = None;
             }
             Err(error) => self.error = Some(error.to_string()),
         }
         cx.notify();
+    }
+
+    fn open_geometry_source_page(&mut self, page: Page, cx: &mut Context<Self>)
+    {
+        if let Some(editor) = &mut self.geometry_properties
+            && let Some(view) = &mut editor.source
+        {
+            view.page = page;
+            view.notice = None;
+            if page == Page::History && view.history.page.is_null()
+            {
+                match self.project.desktop_geometry_history(view.revision, editor.geometry, 0)
+                {
+                    Ok(history) => view.history.page = history,
+                    Err(error) => view.notice = Some((error.to_string(), true)),
+                }
+            }
+            cx.notify();
+        }
     }
 
     fn close_geometry_source(&mut self, window: &mut Window, cx: &mut Context<Self>)
@@ -186,11 +214,28 @@ impl Workspace
 
     fn copy_geometry_source(&mut self, cx: &mut Context<Self>)
     {
-        if let Some(view) = self.geometry_properties.as_mut().and_then(|editor| editor.source.as_mut())
-            && let Ok(text) = serde_json::to_string_pretty(&view.report)
+        let Some(view) = self.geometry_properties.as_mut().and_then(|editor| editor.source.as_mut()) else
         {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            view.notice = Some(("출처 상세를 복사했습니다.".to_owned(),false));
+            return;
+        };
+        let (data, notice) = if view.page == Page::History
+        {
+            let Some(change) = view.history.selected() else
+            {
+                view.notice = Some(("복사할 변경 정보가 없습니다.".to_owned(), false));
+                cx.notify();
+                return;
+            };
+            (change, "변경 정보를 복사했습니다.")
+        }
+        else
+        {
+            (&view.report, "출처 상세를 복사했습니다.")
+        };
+        if let Ok(contents) = serde_json::to_string_pretty(data)
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(contents));
+            view.notice = Some((notice.to_owned(),false));
             cx.notify();
         }
     }
