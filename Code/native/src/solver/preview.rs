@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 const AXES: [&str; 3] = ["x","y","z"];
 const VACUUM_SPEED_M_S: f64 = 299_792_458.0;
 
-pub(crate) fn preview_pcb(plan: &Value) -> Result<Value>
+pub(crate) fn preview_pcb(plan: &Value, include_radiation_recording: bool) -> Result<Value>
 {
     let document = &plan["source_semantics"];
     let sealed = &plan["case"];
@@ -40,6 +40,13 @@ pub(crate) fn preview_pcb(plan: &Value) -> Result<Value>
     if let Some(fields) = fields
     {
         result["field_recording"] = fields.report();
+    }
+    if include_radiation_recording
+    {
+        if let Some(radiation) = radiation
+        {
+            result["radiation_recording"] = radiation.report();
+        }
     }
     if canonical_bytes(&result)?.len() > 512 * 1024
     {

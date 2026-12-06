@@ -24,7 +24,7 @@ impl PreparedSolverPreview
     /// @brief 작업을 게시하지 않고 화면과 독립적으로 네이티브 격자와 진단을 계산한다.
     pub fn compute(self) -> Value
     {
-        match preview_document(&self.document, &self.settings, &self.executable, || Ok(self.snapshot))
+        match preview_document(&self.document, &self.settings, &self.executable, true, || Ok(self.snapshot))
         {
             Ok(report) => report,
             Err(error) => blocking(&self.document, &error),
@@ -67,7 +67,7 @@ impl Project
         let document = self.read_revision(expected)?;
         let executable = executable.ok_or(Error::Unsupported("openEMS 실행 환경의 연결을 확인하세요."))?;
         let public = &input["settings"];
-        let review = preview_document(&document, public, executable, || self.snapshot_reference(expected, &document, Uuid::nil(), "", 0));
+        let review = preview_document(&document, public, executable, false, || self.snapshot_reference(expected, &document, Uuid::nil(), "", 0));
         match review
         {
             Ok(result) => Ok(result),
@@ -77,11 +77,12 @@ impl Project
     }
 }
 
-fn preview_document(document: &Value, public: &Value, executable: &Path, snapshot: impl FnOnce() -> Result<Value>) -> Result<Value>
+fn preview_document(document: &Value, public: &Value, executable: &Path, include_radiation_recording: bool,
+    snapshot: impl FnOnce() -> Result<Value>) -> Result<Value>
 {
     let settings = native_settings(document, public)?;
     let plan = crate::solver::make_public_pcb_plan(snapshot()?, document.clone(), settings, public, executable)?;
-    crate::solver::preview_pcb(&plan)
+    crate::solver::preview_pcb(&plan, include_radiation_recording)
 }
 
 /// @brief 계획과 미리보기에서 같은 공개 설정을 네이티브 입력으로 옮긴다.

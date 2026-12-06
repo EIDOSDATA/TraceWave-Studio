@@ -12,6 +12,7 @@ mod field_recording;
 mod grid_draft;
 use field_draft::FieldDraft;
 mod mesh_preview;
+mod radiation_recording;
 mod termination;
 use grid_draft::GridDraft;
 use mesh_preview::MeshPreview;

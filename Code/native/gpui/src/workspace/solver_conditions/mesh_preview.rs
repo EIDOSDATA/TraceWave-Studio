@@ -20,7 +20,7 @@ impl MeshPreview
 {
     pub(super) fn render(&self, section: Section, cx: &mut Context<Workspace>) -> Div
     {
-        let heading = if section == Section::Output { "실제 필드 기록 범위" } else { "계산 격자 미리보기" };
+        let heading = if section == Section::Output { "실제 계산 기록" } else { "계산 격자 미리보기" };
         let pane = div().w_full().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
             .child(section_title(heading));
         match self
@@ -30,7 +30,9 @@ impl MeshPreview
             Self::Failed(error) => pane.child(div().id("solver-mesh-error").accessibility_id("solver-mesh-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone())),
             Self::Ready { report, .. } if section == Section::Output && report["mesh"].is_object() =>
-                pane.child(super::field_recording::calculated(report)),
+                pane.child(label("solver-output-preview-revision", format!("미리보기 개정 {}", text(&report["revision_id"]))))
+                    .when(report["field_recording"].is_object(), |pane| pane.child(super::field_recording::calculated(&report["field_recording"])))
+                    .when(report["radiation_recording"].is_object(), |pane| pane.child(super::radiation_recording::calculated(&report["radiation_recording"]))),
             Self::Ready { report, axis, interval, gap, rule } if report["mesh"].is_object() =>
                 pane.child(mesh_detail(report, *axis, *interval, *gap, *rule, cx)),
             Self::Ready { report, .. } => pane.child(blockers(report)),

@@ -1,6 +1,7 @@
 //! @brief 저장 조건의 계산 단계와 에너지 종료 비율을 읽고 새 조건으로 적용한다.
 
-use super::{MeshPreview, Workspace, condition_card, control, field_recording, label, rows, section_title, shown, table_with_spans, text, uuid};
+use super::{MeshPreview, Section, Workspace, condition_card, control, field_recording, label, radiation_recording, rows,
+    section_title, shown, table_with_spans, text, uuid};
 use crate::note::Note;
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, px};
 use serde_json::Value;
@@ -20,11 +21,25 @@ pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>,
     let data = FIELDS[1..].iter().map(|(id, title, key, _)| {
         ((*id).to_owned(), vec![(*title).to_owned(), shown(&settings[key], "")])
     }).collect();
+    let field = settings["field_probe"].is_object();
+    let radiation = settings["radiation"].is_object();
+    let preview_button = match (field, radiation)
+    {
+        (true, true) => Some(("solver-output-preview-open", "필드·방사 기록 미리보기")),
+        (true, false) => Some(("solver-field-preview-open", "필드 기록 미리보기")),
+        (false, true) => Some(("solver-radiation-preview-open", "방사 기록 미리보기")),
+        (false, false) => None,
+    };
     condition_card(condition).when_some(edit, |card, (termination, _)| card.child(div().flex()
         .child(control("solver-stop-edit", "새 종료 조건 편집", 43).track_focus(termination)
             .on_click(cx.listener(|view, _, window, cx| view.open_termination_draft(window, cx))))))
         .child(table_with_spans("solver-stop-values", "저장 종료 조건", &["종료 항목", "저장 값"], &[2, 1], data))
-        .child(field_recording::saved(&settings["field_probe"], preview, edit.map(|(_, field)| field), cx))
+        .child(field_recording::saved(&settings["field_probe"], edit.map(|(_, field)| field), cx))
+        .child(radiation_recording::saved(&settings["radiation"]))
+        .when_some(preview_button, |card, (id, title)| card
+            .child(div().flex().child(control(id, title, 45)
+                .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx)))))
+            .when_some(preview, |card, preview| card.child(preview.render(Section::Output, cx))))
 }
 
 pub(super) struct TerminationDraft
