@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use tracewave_core::{ComparisonPoint, PinnedResultQuery, Project};
 
-use super::{action, action_with_focus, advanced::validation_state, array, status, table};
+use super::{action, action_with_focus, array, source_conditions, status, table};
 use crate::note::Note;
-use crate::workspace::{Workspace, control, named_control, scroll_focus, section_title, stroke};
+use crate::workspace::{Workspace, control, named_control, scroll_focus, stroke};
 
 const PAGE_SIZE: usize = 64;
 const MODES: [(&str, &str); 4] = [
@@ -280,20 +280,12 @@ impl NetworkView
             .child(self.marker_panel(sample, descriptor, mode, cx))
     }
 
-    /// @brief 표시 포트와 같은 표본의 기준 임피던스 및 원래 검증 상태를 모아 표시한다.
+    /// @brief 현재 채널의 입출력 포트와 표본에서 사용한 기준 임피던스를 표시한다.
     fn conditions(&self, detail: &Value, sample: &Value, identity: Div) -> gpui::Stateful<Div>
     {
-        let descriptor = &detail["descriptor"];
-        let names = array(&descriptor["port_names"]);
+        let names = array(&detail["descriptor"]["port_names"]);
         let [row, column] = self.channel;
         let port = |index: usize| format!("{} / {}", names[index].as_str().unwrap_or("미정"), impedance(&sample["z0_ohm"][index]));
-        let source = match detail["source"]["kind"].as_str()
-        {
-            Some("solver") => "완료 해석 원본",
-            Some("sweep") => "설계 스윕 후보",
-            _ if detail["source"]["snapshot_id"].is_string() => "보존 스냅샷 자료",
-            _ => "저장 개정 자료",
-        };
         let reference = if row == column
         {
             format!("포트 / Z0 {}", port(row))
@@ -302,21 +294,7 @@ impl NetworkView
         {
             format!("출력 포트 / Z0 {} · 입력 포트 / Z0 {}", port(row), port(column))
         };
-        let states = &detail["states"];
-        div().id("network-result-conditions").accessibility_id("network-result-conditions")
-            .role(Role::Group).aria_label("선택한 결과 조건")
-            .w(px(234.)).max_w_full().flex_none().flex().flex_col().gap_2().p_2()
-            .bg(rgb(0xf8fafc)).border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3))
-            .child(section_title("결과 조건"))
-            .child(status("network-result-origin", source.to_owned()))
-            .child(identity)
-            .child(status("network-result-reference", reference))
-            .when(descriptor["z0_frequency_dependent"] == true, |panel| panel.child(status("network-result-variable-reference",
-                "기준 임피던스는 선택 표본의 주파수에 해당합니다.".to_owned())))
-            .child(status("network-result-validation", format!("수치 {} · 물리 {}",
-                validation_state(&states["numerical"]), validation_state(&states["physics"]))))
-            .child(status("network-result-physical-evidence", format!("제작 {} · 측정 {}",
-                validation_state(&states["manufacturing"]), validation_state(&states["measurement"]))))
+        source_conditions("network", detail, identity, reference)
     }
 
     fn pick(&mut self, x: Pixels)

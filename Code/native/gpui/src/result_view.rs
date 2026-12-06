@@ -124,7 +124,7 @@ impl ResultView
             frequency: 0,
             tab: Tab::Network,
             network: NetworkView::new(scroll, window, cx),
-            smith: SmithView::new(cx),
+            smith: SmithView::new(scroll, window, cx),
             radiation: RadiationView::new(cx),
             pattern: PatternView::new(cx),
             field: FieldView::new(),
@@ -633,14 +633,15 @@ impl ResultView
                 .child(self.export.render(&self.detail, self.network.has_fixed_markers(), cx))
                 .child(self.transform.actions(&self.detail,cx));
         }
+        if self.tab == Tab::Smith
+        {
+            return panel.child(self.transform.actions(&self.detail,cx))
+                .child(self.smith.render(&self.detail, self.source_identity(), cx));
+        }
         panel = panel.child(self.source_identity());
         if self.tab == Tab::Field
         {
             return panel.child(self.field.render(cx));
-        }
-        if self.tab == Tab::Smith
-        {
-            return panel.child(self.transform.actions(&self.detail,cx)).child(self.smith.render(&self.detail, cx));
         }
         if self.metrics["status"] == "unavailable"
         {
@@ -727,6 +728,36 @@ fn action_with_focus(
 fn array(value: &Value) -> &[Value]
 {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+/// @brief 차트 곁에 같은 봉인 자료와 선택 포트의 조건을 표시한다.
+fn source_conditions(scope: &'static str, detail: &Value, identity: Div, reference: String) -> Stateful<Div>
+{
+    let source = match detail["source"]["kind"].as_str()
+    {
+        Some("solver") => "완료 해석 원본",
+        Some("sweep") => "설계 스윕 후보",
+        _ if detail["source"]["snapshot_id"].is_string() => "보존 스냅샷 자료",
+        _ => "저장 개정 자료",
+    };
+    let states = &detail["states"];
+    let id = format!("{scope}-result-conditions");
+    let validation = advanced::validation_state;
+    div().id(id.clone()).accessibility_id(id).role(Role::Group).aria_label("선택한 결과 조건")
+        .w(px(234.)).max_w_full().flex_none().flex().flex_col().gap_2().p_2()
+        .bg(rgb(0xf8fafc)).border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3))
+        .child(section_title("결과 조건"))
+        .child(status(format!("{scope}-result-origin"), source.to_owned()))
+        .child(identity)
+        .child(status(format!("{scope}-result-reference"), reference))
+        .when(detail["descriptor"]["z0_frequency_dependent"] == true, |panel| {
+            panel.child(status(format!("{scope}-result-variable-reference"),
+                "기준 임피던스는 선택 표본의 주파수에 해당합니다.".to_owned()))
+        })
+        .child(status(format!("{scope}-result-validation"), format!("수치 {} · 물리 {}",
+            validation(&states["numerical"]), validation(&states["physics"]))))
+        .child(status(format!("{scope}-result-physical-evidence"), format!("제작 {} · 측정 {}",
+            validation(&states["manufacturing"]), validation(&states["measurement"]))))
 }
 
 fn status(id: impl Into<gpui::SharedString>, text: String) -> Stateful<Div>

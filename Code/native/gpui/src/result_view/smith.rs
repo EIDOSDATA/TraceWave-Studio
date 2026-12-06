@@ -1,7 +1,7 @@
 //! @brief 기록된 대각 S 채널과 정합 구동점의 Smith 궤적을 표시한다.
 
 use gpui::{
-    Bounds, ClickEvent, Context, Div, FocusHandle, Pixels, Point, Role, Window, canvas, div, fill,
+    Bounds, ClickEvent, Context, Div, FocusHandle, Pixels, Point, Role, ScrollAnchor, ScrollHandle, Subscription, Window, canvas, div, fill,
     point, prelude::*, px, rgb, size,
 };
 use serde_json::Value;
@@ -9,9 +9,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use tracewave_core::{PinnedResultQuery, Project};
 
-use super::{action, action_with_focus, array, status, table};
+use super::{action, action_with_focus, array, source_conditions, status, table};
 use super::network::{impedance, sample_state, scalar};
-use crate::workspace::{Workspace, control, stroke};
+use crate::workspace::{Workspace, control, scroll_focus, stroke};
 
 const PAGE_SIZE: usize = 64;
 const MAX_EXTENT: f64 = 2.;
@@ -23,23 +23,45 @@ pub(super) struct SmithView
     admittance: bool,
     marker: usize,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    chart_focus: FocusHandle,
+    chart_anchor: ScrollAnchor,
+    marker_focus: FocusHandle,
+    marker_anchor: ScrollAnchor,
     previous_page: FocusHandle,
     next_page: FocusHandle,
+    _scroll: [Subscription; 4],
     error: Option<String>,
 }
 
 impl SmithView
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
+        let chart_focus = cx.focus_handle().tab_index(75).tab_stop(true);
+        let marker_focus = cx.focus_handle().tab_index(82).tab_stop(true);
+        let previous_page = cx.focus_handle().tab_index(78).tab_stop(true);
+        let next_page = cx.focus_handle().tab_index(79).tab_stop(true);
+        let chart_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let marker_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let subscriptions = [
+            scroll_focus(&chart_focus, &chart_anchor, window, cx),
+            scroll_focus(&marker_focus, &marker_anchor, window, cx),
+            scroll_focus(&previous_page, &marker_anchor, window, cx),
+            scroll_focus(&next_page, &marker_anchor, window, cx),
+        ];
         Self {
             page: Value::Null,
             port: 0,
             admittance: false,
             marker: 0,
             bounds: Rc::default(),
-            previous_page: cx.focus_handle().tab_index(78).tab_stop(true),
-            next_page: cx.focus_handle().tab_index(79).tab_stop(true),
+            chart_focus,
+            chart_anchor,
+            marker_focus,
+            marker_anchor,
+            previous_page,
+            next_page,
+            _scroll: subscriptions,
             error: None,
         }
     }
@@ -82,24 +104,31 @@ impl SmithView
         }
     }
 
-    pub(super) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, detail: &Value, identity: Div, cx: &mut Context<Workspace>) -> Div
     {
-        let mut panel = div().w_full().flex().flex_col().gap_2();
+        let panel = div().w_full().flex().flex_col().gap_2();
         if let Some(error) = &self.error
         {
-            return panel.child(div().id("smith-error").accessibility_id("smith-error")
+            return panel.child(identity).child(div().id("smith-error").accessibility_id("smith-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone()));
         }
         if detail["available_views"]["smith"] != true
         {
-            return panel.child(status("smith-unavailable", "Smith 차트에는 기록된 대각 S 채널이 필요합니다.".to_owned()));
+            return panel.child(identity).child(status("smith-unavailable", "Smith 차트에는 기록된 대각 S 채널이 필요합니다.".to_owned()));
         }
         let points = array(&self.page["points"]);
         let Some(sample) = points.get(self.marker) else
         {
-            return panel;
+            return panel.child(identity);
         };
-        let mode = if self.admittance { "정규화 어드미턴스" } else { "정규화 임피던스" };
+        let mode = if self.admittance
+        {
+            "정규화 어드미턴스"
+        }
+        else
+        {
+            "정규화 임피던스"
+        };
         let descriptor = &detail["descriptor"];
         let name = descriptor["port_names"][self.port].as_str().unwrap_or("포트 이름 미정");
         let plane = descriptor["reference_planes"][self.port].as_str().unwrap_or("미정");
@@ -111,15 +140,16 @@ impl SmithView
         let count = points.len();
         let first = frequency(&points[0]);
         let last = frequency(&points[count - 1]);
-        panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
-            .child(status("smith-channel", channel.clone()))
-            .when(ports > 1, |line| line.child(
-                control("smith-port-next", "다음 포트", 76).on_click(action(cx, move |view, project| {
-                    view.smith.port = (view.smith.port + 1) % ports;
-                    view.smith.marker = 0;
-                    view.smith.read(project, &view.detail, 0);
-                })),
-            )))
+        let controls = div().flex().flex_col().gap_2()
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(status("smith-channel", channel.clone()))
+                .when(ports > 1, |line| line.child(
+                    control("smith-port-next", "다음 포트", 76).on_click(action(cx, move |view, project| {
+                        view.smith.port = (view.smith.port + 1) % ports;
+                        view.smith.marker = 0;
+                        view.smith.read(project, &view.detail, 0);
+                    })),
+                )))
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(status("smith-mode", mode.to_owned()))
                 .child(control("smith-grid-mode", "임피던스 / 어드미턴스", 77).on_click(action(cx, move |view, project| {
@@ -131,9 +161,10 @@ impl SmithView
         let chart = Chart::new(&values, self.admittance);
         let bounds = self.bounds.clone();
         let marker = self.marker;
-        panel.child(div().id("smith-chart").accessibility_id("smith-chart")
-            .role(Role::Image).aria_label(title).w_full().h(px(270.))
+        let plot = div().id("smith-chart").accessibility_id("smith-chart").role(Role::Image)
+            .aria_label(title).track_focus(&self.chart_focus).w_full().h(px(270.))
             .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
+            .focus(|style| style.border_color(rgb(0x125ca5)))
             .on_click(cx.listener(|workspace, event: &ClickEvent, _, cx| {
                 if let ClickEvent::Mouse(event) = event
                 {
@@ -143,10 +174,18 @@ impl SmithView
             }))
             .child(canvas(move |bounds_value, _, _| bounds.set(Some(bounds_value)), move |bounds, _, window, _| {
                 chart.paint(window, bounds, &values, marker);
-            }).size_full()))
-            .child(status("smith-frequency-span", format!("{first:.9}–{last:.9} GHz · 표본 {}–{} / {total}",
-                offset + 1, offset + count)))
-            .child(div().flex().flex_wrap().gap_2()
+            }).size_full());
+        let reference = format!("포트 / Z0 {name} / {}", impedance(&sample["z0_ohm"]));
+        panel.child(div().id("smith-chart-area").anchor_scroll(Some(self.chart_anchor.clone()))
+            .flex().flex_col().gap_2().child(controls)
+            .child(div().flex().flex_wrap().items_start().gap_3()
+                .child(div().flex_1().min_w(px(310.)).flex().flex_col().gap_2()
+                    .child(plot)
+                    .child(status("smith-frequency-span", format!("{first:.9}–{last:.9} GHz · 표본 {}–{} / {total}",
+                        offset + 1, offset + count))))
+                .child(source_conditions("smith", detail, identity, reference))))
+            .child(div().id("smith-marker-area").anchor_scroll(Some(self.marker_anchor.clone())).flex().flex_col().gap_2()
+                .child(div().flex().flex_wrap().gap_2()
                 .when(offset > 0, |line| line.child(
                     control("smith-page-prev", "이전 페이지", 78).track_focus(&self.previous_page)
                         .on_click(action_with_focus(cx, move |view, project| {
@@ -170,7 +209,9 @@ impl SmithView
                     .child(control("smith-sample-next", "다음 기록", 81).on_click(action(cx, move |view, _| {
                         view.smith.marker = (view.smith.marker + 1) % count;
                     })))))
-            .child(marker_table(sample, self.admittance))
+                .child(div().id("smith-marker-focus").accessibility_id("smith-marker-focus").role(Role::Group)
+                    .aria_label("Smith 선택 표본").track_focus(&self.marker_focus)
+                    .child(marker_table(sample, self.admittance))))
     }
 
     fn pick(&mut self, cursor: Point<Pixels>)
@@ -214,12 +255,23 @@ fn marker_table(sample: &Value, admittance: bool) -> Div
         _ => "단위원 상태 미정",
     };
     let caption = format!("{region} · {}", sample_state(&sample["status"]));
+    let origin = match sample["origin"].as_str()
+    {
+        Some("computed") => "계산 표본",
+        Some("measured") => "측정 표본",
+        Some("imported") => "가져온 표본",
+        Some("interpolated") => "보간 표본",
+        Some("derived") => "파생 표본",
+        Some("synthetic") => "합성 표본",
+        _ => "출처 미정",
+    };
     let rows = [
         ("smith-marker-frequency", "주파수", format!("{:.9} GHz", frequency(sample))),
         ("smith-marker-reference", "기준 Z0", impedance(&sample["z0_ohm"])),
         ("smith-marker-gamma", "반사계수 Γ", complex(&sample["gamma_ri"], "무차원", &Value::Null)),
         ("smith-marker-normalized", "정규화 구동점", complex(&sample[normalized], "무차원", &sample[n_state])),
         ("smith-marker-physical", title, complex(&sample[physical], unit, &sample[p_state])),
+        ("smith-marker-origin", "자료", origin.to_owned()),
     ].into_iter().map(|(id, label, value)| (id.to_owned(), vec![label.to_owned(), value])).collect();
     div().flex().flex_col().gap_2()
         .child(table("smith-marker-table", "Smith 기록 표본", &["항목", "선택 값"], rows))
