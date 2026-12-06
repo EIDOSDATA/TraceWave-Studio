@@ -4,6 +4,7 @@ use gpui::{Context, Div, Role, Stateful, Window, div, prelude::*, relative, rgb}
 use uuid::Uuid;
 
 use super::{Pane, Workspace, control, event_details, identity, label, named_control_frame, row_action, state, text};
+use crate::workspace::TargetDeparture;
 
 const PREVIEW_COUNT: usize = 2;
 const JOB_COLUMNS: [f32; 4] = [0.28, 0.24, 0.16, 0.27];
@@ -47,15 +48,10 @@ impl Workspace
                 JobDock::Events => "로그 펼쳐 보기",
                 JobDock::Problems => "문제 펼쳐 보기",
             }, 2205).on_click(cx.listener(|workspace, _, window, cx| {
-                match workspace.job_dock
+                let dock = workspace.job_dock;
+                if !workspace.request_target_departure(TargetDeparture::ExpandDock(dock),window,cx)
                 {
-                    JobDock::Problems => workspace.open_problems(window, cx),
-                    JobDock::Jobs => workspace.open_jobs(window, cx),
-                    JobDock::Events =>
-                    {
-                        workspace.open_jobs(window, cx);
-                        workspace.open_job_events(window, cx);
-                    }
+                    workspace.expand_job_dock(dock,window,cx);
                 }
             }))));
         let preview = match self.job_dock
@@ -90,7 +86,12 @@ impl Workspace
                 let title = format!("{task} · 입력 개정 {revision} · 상태 {status} · {action}");
                 Some(named_control_frame(format!("job-dock-row-{id}"), title, 2203 + index as isize)
                     .child(columns([task, revision.split('-').next().unwrap_or(revision), status, action], JOB_COLUMNS))
-                    .on_click(cx.listener(move |workspace, _, window, cx| workspace.expand_dock_job(id, window, cx))))
+                    .on_click(cx.listener(move |workspace, _, window, cx| {
+                        if !workspace.request_target_departure(TargetDeparture::SelectDockJob(id),window,cx)
+                        {
+                            workspace.expand_dock_job(id,window,cx);
+                        }
+                    })))
             }))
     }
 
@@ -114,8 +115,23 @@ impl Workspace
             }))
     }
 
+    /// @brief 하단 요약에서 선택한 목록을 기존 전체 화면으로 연다.
+    pub(in crate::workspace) fn expand_job_dock(&mut self, dock: JobDock, window: &mut Window, cx: &mut Context<Self>)
+    {
+        match dock
+        {
+            JobDock::Problems => self.open_problems(window,cx),
+            JobDock::Jobs => self.open_jobs(window,cx),
+            JobDock::Events =>
+            {
+                self.open_jobs(window,cx);
+                self.open_job_events(window,cx);
+            }
+        }
+    }
+
     /// @brief 요약에서 누른 실제 작업을 전체 목록에서 바로 선택한다.
-    fn expand_dock_job(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    pub(in crate::workspace) fn expand_dock_job(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         self.open_jobs(window, cx);
         if let Some(view) = self.jobs.as_mut()

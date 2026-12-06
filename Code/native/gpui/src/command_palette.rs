@@ -188,7 +188,7 @@ impl Studio
         cx.stop_propagation();
     }
 
-    fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(palette) = self.command_palette.take()
         {

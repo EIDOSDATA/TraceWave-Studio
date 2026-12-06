@@ -278,7 +278,7 @@ impl BandDraft
         Ok(json!(name))
     }
 
-    fn changes(&self, cx: &Context<Workspace>) -> Result<(Value, String)>
+    pub(super) fn changes(&self, cx: &Context<Workspace>) -> Result<(Value, String)>
     {
         let values = match &self.fields
         {
@@ -300,6 +300,25 @@ impl BandDraft
         let reason = self.reason.read(cx).committed_value().map(str::trim)
             .ok_or(Error::Schema("변경 사유의 한글 조합을 마치십시오."))?.to_owned();
         Ok((Value::Object(values), reason))
+    }
+
+    /// @brief 계속 편집할 때 현재 초안의 대표 입력란으로 돌아간다.
+    pub(super) fn review_focus(&self, cx: &Context<Workspace>) -> FocusHandle
+    {
+        match &self.fields
+        {
+            BandFields::Rename(name) | BandFields::NewTarget {name, ..} => name.read(cx).focus.clone(),
+            BandFields::Frequencies(rows) => rows[0].input.read(cx).focus.clone(),
+            BandFields::Samples(samples) => samples.first_choice().clone(),
+            BandFields::Criteria(criteria) => criteria.review_focus(cx),
+            BandFields::Conditions(_) | BandFields::Observation(_) | BandFields::Remove(_) => self.reason.read(cx).focus.clone(),
+        }
+    }
+
+    /// @brief 기존 목표의 값만 비교 기준으로 사용한다.
+    pub(super) fn compares_saved_target(&self) -> bool
+    {
+        self.target.is_some()
     }
 }
 
@@ -413,7 +432,7 @@ impl Workspace
         }
     }
 
-    fn apply_target_band_edit(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn apply_target_band_edit(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(band) = &mut self.target_band else
         {
@@ -454,6 +473,14 @@ impl Workspace
     }
 
     fn cancel_target_band_edit(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if !self.request_target_departure(super::TargetDeparture::Dismiss,window,cx)
+        {
+            self.discard_target_band_edit(window,cx);
+        }
+    }
+
+    pub(super) fn discard_target_band_edit(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(band) = &mut self.target_band
         {

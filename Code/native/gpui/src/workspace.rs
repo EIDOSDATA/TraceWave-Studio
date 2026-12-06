@@ -31,6 +31,7 @@ mod study_progress;
 mod target_band;
 
 use draw_geometry::Tool;
+use target_band::{PendingTargetInput, TargetDeparture};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Pane
@@ -89,6 +90,7 @@ pub struct Workspace
     output_tab_focus: Option<FocusHandle>,
     save_revision_focus: Option<FocusHandle>,
     target_band: Option<target_band::TargetBandView>,
+    target_departure: Option<PendingTargetInput>,
     conditions: Option<Box<solver_conditions::ConditionsView>>,
     solver_execution: Option<solver_run::SolverExecution>,
     grid_study: Option<Box<solver_conditions::GridStudy>>,
@@ -109,6 +111,64 @@ pub struct Workspace
 
 impl Workspace
 {
+    /// @brief 미적용 목표 입력이 있으면 이동 결정을 먼저 표시한다.
+    fn request_navigation(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if pane == self.pane || !self.request_target_departure(TargetDeparture::Navigate(pane),window,cx)
+        {
+            self.navigate_main(pane,window,cx);
+        }
+    }
+
+    /// @brief 본창의 작업 보기를 열고 기존 작업 및 저장 상태를 표시한다.
+    fn navigate_main(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>)
+    {
+        match pane
+        {
+            Pane::Design => self.show_design(cx),
+            Pane::Results => self.show_result_list(window,cx),
+            Pane::Output =>
+            {
+                if let Some(output) = &mut self.output
+                {
+                    output.refresh(&self.project);
+                }
+                else
+                {
+                    self.output = Some(OutputView::open(&self.project, &self.scroll, window,cx));
+                }
+                self.cancel_board_drag(cx);
+                self.pane = Pane::Output;
+                self.scroll.set_offset(Default::default());
+                OutputView::watch(self,cx);
+            }
+            Pane::Jobs => self.open_jobs(window,cx),
+            Pane::Problems => self.open_problems(window,cx),
+            Pane::Cad => self.open_cad_view(window,cx),
+            Pane::TargetBand => self.open_target_band(cx),
+            Pane::Conditions => self.open_solver_conditions(window,cx),
+            Pane::SolverReview => self.open_solver_review(window,cx),
+            Pane::GridStudy | Pane::StudyProgress => {}
+        }
+        if matches!(pane,Pane::Design | Pane::Results | Pane::Output)
+        {
+            self.focus_opened(window,cx);
+        }
+        cx.notify();
+    }
+
+    /// @brief 차단 화면이 열려 있는 동안 본창 도구의 실행을 막는다.
+    pub(crate) fn has_input_review(&self) -> bool
+    {
+        self.target_departure.is_some()
+    }
+
+    /// @brief Window 닫기 요청에서도 같은 입력 확인 뒤 작업자를 회수한다.
+    pub(crate) fn prepare_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool
+    {
+        !self.request_target_departure(TargetDeparture::CloseWindow,window,cx) && self.stop_solver_for_close(cx)
+    }
+
     /// @brief 직접 편집을 시작하기 전에 열려 있는 설계 초안을 검사한다.
     fn design_is_editing(&self) -> bool
     {
@@ -233,6 +293,7 @@ impl Workspace
             output_tab_focus: None,
             save_revision_focus: None,
             target_band: None,
+            target_departure: None,
             conditions: None,
             solver_execution: None,
             grid_study: None,
@@ -723,6 +784,11 @@ impl Render for Workspace
         let output_focus = self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true)).clone();
         let cad_focus = self.cad_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(23).tab_stop(true)).clone();
         let save_focus = self.save_revision_focus.get_or_insert_with(|| cx.focus_handle().tab_index(19).tab_stop(true)).clone();
+        if let Some(review) = &self.target_departure
+        {
+            return div().id("project-target-input-review").w_full().flex_1().min_h_0().overflow_y_scroll()
+                .track_scroll(&self.scroll).child(div().w_full().flex().justify_center().py_8().child(review.render(cx)));
+        }
         if let Some(import) = &self.pcb_import
         {
             return div().id("project-pcb-import").w_full().flex().flex_col().flex_1().min_h_0().child(import.render(&self.project,cx));
@@ -734,40 +800,30 @@ impl Render for Workspace
             .child(div().flex().flex_wrap().gap_2()
                 .child(control("show-design", "설계", 16).track_focus(&design_focus)
                     .aria_selected(self.pane == Pane::Design)
-                    .on_click(cx.listener(|view, _, _, cx| view.show_design(cx))))
+                    .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Design,window,cx))))
                 .child(control("show-results", "결과", 17).track_focus(&results_focus)
-                    .aria_selected(self.pane == Pane::Results).on_click(cx.listener(|this, _, window, cx| {
-                    this.show_result_list(window, cx);
-                    cx.notify();
-                })))
+                    .aria_selected(self.pane == Pane::Results)
+                    .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Results,window,cx))))
                 .child(control("show-output", "출력", 21).track_focus(&output_focus)
-                    .aria_selected(self.pane == Pane::Output).on_click(cx.listener(|this, _, window, cx| {
-                    if let Some(output) = &mut this.output
-                    {
-                        output.refresh(&this.project);
-                    }
-                    else
-                    {
-                        this.output = Some(OutputView::open(&this.project, &this.scroll, window, cx));
-                    }
-                    this.cancel_board_drag(cx);
-                    this.pane = Pane::Output;
-                    this.scroll.set_offset(Default::default());
-                    OutputView::watch(this,cx);
-                    cx.notify();
-                })))
+                    .aria_selected(self.pane == Pane::Output)
+                    .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Output,window,cx))))
                 .child(control("show-jobs", "작업", 22).aria_selected(self.pane == Pane::Jobs).on_click(cx.listener(
-                    |view, _, window, cx| view.open_jobs(window, cx))))
+                    |view, _, window, cx| view.request_navigation(Pane::Jobs,window,cx))))
                 .child(control("show-cad", "3D 형상", 23).track_focus(&cad_focus).aria_selected(self.pane == Pane::Cad)
-                    .on_click(cx.listener(|view, _, window, cx| view.open_cad_view(window, cx))))
+                    .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Cad,window,cx))))
                 .child(control("show-target-band", "목표", 25).aria_selected(self.pane == Pane::TargetBand)
                     .on_click(cx.listener(|view, _, _, cx| view.open_target_band(cx))))
                 .child(control("show-solver-conditions", "해석 조건", 26).aria_selected(self.pane == Pane::Conditions)
-                    .on_click(cx.listener(|view, _, window, cx| view.open_solver_conditions(window, cx))))
+                    .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Conditions,window,cx))))
                 .child(control("show-solver-review", "실행 전 검토", 27).aria_selected(self.pane == Pane::SolverReview)
-                    .on_click(cx.listener(|view, _, window, cx| view.open_solver_review(window, cx))))
+                    .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::SolverReview,window,cx))))
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
-                    .on_click(cx.listener(|this,_,_,cx| this.return_to_original(cx)))))
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        if !view.request_target_departure(TargetDeparture::OriginalProject,window,cx)
+                        {
+                            view.return_to_original(cx);
+                        }
+                    }))))
                 .when(self.pane == Pane::Design, |row| row.child(
                     control("show-matching", "외부 정합망", 18).on_click(cx.listener(|this, _, window, cx| {
                         let results = this.results.get_or_insert_with(|| ResultView::open(&this.project, &this.scroll, window, cx));

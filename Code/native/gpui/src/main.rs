@@ -348,7 +348,10 @@ impl Render for Studio
         {
             return panel().child(palette.render(self,cx));
         }
-        let modal = self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).pcb_import_is_open());
+        let modal = self.workspace.as_ref().is_some_and(|workspace| {
+            let workspace = workspace.read(cx);
+            workspace.pcb_import_is_open() || workspace.has_input_review()
+        });
         let compact = window.viewport_size().width < px(780.);
         let picker_status = if self.recovery.as_ref().is_some_and(RecoveryView::picks_archive)
         {
@@ -551,10 +554,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                     studio.load_recent_projects(cx);
                 }
                 let owner = cx.weak_entity();
-                window.on_window_should_close(cx, move |_, cx| {
+                window.on_window_should_close(cx, move |window, cx| {
                     owner.update(cx, |studio, cx| {
+                        studio.close_command_palette(window,cx);
                         studio.workspace.as_ref().is_none_or(|workspace| {
-                            workspace.update(cx, |workspace, cx| workspace.stop_solver_for_close(cx))
+                            workspace.update(cx, |workspace, cx| workspace.prepare_window_close(window,cx))
                         })
                     }).unwrap_or(true)
                 });

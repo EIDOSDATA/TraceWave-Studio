@@ -60,18 +60,10 @@ impl Workspace
                 self.open_object_name("geometry",self.selected,focus,window,cx);
             }
             Properties => self.open_geometry_properties(window,cx),
-            Design =>
-            {
-                self.show_design(cx);
-                self.focus_opened(window,cx);
-            }
-            Results =>
-            {
-                self.show_result_list(window,cx);
-                self.focus_opened(window,cx);
-            }
-            Review => self.open_solver_review(window,cx),
-            Jobs => self.open_jobs(window,cx),
+            Design => self.request_navigation(Pane::Design,window,cx),
+            Results => self.request_navigation(Pane::Results,window,cx),
+            Review => self.request_navigation(Pane::SolverReview,window,cx),
+            Jobs => self.request_navigation(Pane::Jobs,window,cx),
             Preferences | Environment => {}
         }
         cx.notify();

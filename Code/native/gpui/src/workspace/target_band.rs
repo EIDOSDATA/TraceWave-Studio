@@ -12,6 +12,7 @@ mod connections;
 mod create;
 mod criteria;
 mod edit;
+mod departure;
 mod manufacturing;
 mod observation;
 mod rule_results;
@@ -20,6 +21,7 @@ pub(super) use rule_results::RuleResults;
 mod target_constraints;
 use connections::Connections;
 use edit::{BandDraft, BandEdit};
+pub(super) use departure::{PendingTargetInput, TargetDeparture};
 use manufacturing::Manufacturing;
 use target_constraints::TargetConstraints;
 
