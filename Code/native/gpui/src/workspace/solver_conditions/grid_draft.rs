@@ -6,7 +6,7 @@ use crate::workspace::scroll_focus;
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
     div, prelude::*, px};
 use serde_json::Value;
-use tracewave_core::{Error, MoveReceipt, Project, Result};
+use tracewave_core::{DesktopGridSettings, Error, MoveReceipt, Project, Result};
 use uuid::Uuid;
 
 mod boundary;
@@ -14,10 +14,12 @@ mod local_mesh;
 use boundary::BoundaryDraft;
 use local_mesh::LocalMeshDraft;
 
-const FIELDS: [(&str, &str, &str, &str); 3] = [
+const FIELDS: [(&str, &str, &str, &str); 5] = [
     ("solver-grid-name", "새 조건 이름", "name", "condition.name"),
     ("solver-grid-size", "최대 셀 크기 (mm)", "grid_mm", "settings.grid_mm"),
     ("solver-grid-padding", "공기 여유 (mm)", "air_padding_mm", "settings.air_padding_mm"),
+    ("solver-grid-curve", "곡선 근사 오차 (mm)", "curve_tolerance_mm", "settings.curve_tolerance_mm"),
+    ("solver-grid-subdivisions", "최소 분할 (개, 비우면 미정)", "feature_subdivisions", "settings.feature_subdivisions"),
 ];
 
 pub(super) struct GridDraft
@@ -26,7 +28,7 @@ pub(super) struct GridDraft
     source: Uuid,
     source_name: String,
     command: Uuid,
-    inputs: [Entity<Note>; 3],
+    inputs: [Entity<Note>; FIELDS.len()],
     boundary: BoundaryDraft,
     local: LocalMeshDraft,
     apply_focus: FocusHandle,
@@ -44,7 +46,7 @@ impl GridDraft
             let (id, title, key, _) = FIELDS[index];
             let value = &record["settings"][key];
             let initial = if value.is_number() { value.to_string() } else { String::new() };
-            cx.new(|cx| Note::new(id, title, cx).with_tab_index(44 + index as isize).with_value(initial))
+            cx.new(|cx| Note::new(id, title, cx).with_tab_index(40 + index as isize).with_value(initial))
         });
         let boundary = BoundaryDraft::new(&record["settings"]["boundary_conditions"], scroll.clone(), window, cx);
         let local = LocalMeshDraft::new(rows(&record["settings"]["local_mesh"]), targets, scroll.clone(), cx);
@@ -57,8 +59,8 @@ impl GridDraft
 
     fn apply(&self, project: &mut Project, cx: &Context<Workspace>) -> Result<MoveReceipt>
     {
-        let [name, grid, padding] = self.inputs.each_ref().map(|input| input.read(cx).committed_value());
-        let (Some(name), Some(grid), Some(padding)) = (name, grid, padding) else
+        let [Some(name), Some(grid), Some(padding), Some(curve), Some(subdivisions)] =
+            self.inputs.each_ref().map(|input| input.read(cx).committed_value()) else
         {
             return Err(Error::Conflict("입력 중인 문자 조합을 완료하십시오."));
         };
@@ -68,9 +70,26 @@ impl GridDraft
         {
             return Err(Error::Conflict("입력 중인 문자 조합을 완료하십시오."));
         }
+        let subdivisions = subdivisions.trim();
+        let feature_subdivisions = if subdivisions.is_empty()
+        {
+            None
+        }
+        else
+        {
+            Some(subdivisions.parse::<u64>().map_err(|_| Error::FieldContext {
+                cause: Box::new(Error::Unit("최소 분할 수를 정수로 입력하십시오.")), path: FIELDS[4].3,
+            })?)
+        };
         let local = self.local.changed_rules(cx)?;
-        project.apply_desktop_solver_grid(self.revision, self.source, self.command, name,
-            [number(grid, FIELDS[1].3)?, number(padding, FIELDS[2].3)?], self.boundary.values()?, local.as_deref())
+        project.apply_desktop_solver_grid(self.revision, self.source, self.command, name, DesktopGridSettings {
+            grid_mm: number(grid, FIELDS[1].3)?,
+            air_padding_mm: number(padding, FIELDS[2].3)?,
+            curve_tolerance_mm: number(curve, FIELDS[3].3)?,
+            feature_subdivisions,
+            boundary_conditions: self.boundary.values()?,
+            local_mesh: local.as_deref(),
+        })
     }
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div

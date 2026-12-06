@@ -82,7 +82,7 @@ pub struct Workspace
     output_tab_focus: Option<FocusHandle>,
     save_revision_focus: Option<FocusHandle>,
     target_band: Option<target_band::TargetBandView>,
-    conditions: Option<solver_conditions::ConditionsView>,
+    conditions: Option<Box<solver_conditions::ConditionsView>>,
     rule_results: Option<target_band::RuleResults>,
     jobs: Option<job_view::JobView>,
     job_dock: job_view::JobDock,

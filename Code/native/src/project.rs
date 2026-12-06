@@ -74,6 +74,7 @@ pub(crate) use design_validation::native_segment_gap;
 mod solver_condition_comparison;
 mod solver_condition_settings;
 pub(crate) mod solver_conditions;
+pub use solver_conditions::DesktopGridSettings;
 pub(crate) mod solver_evidence;
 mod solver_evidence_history;
 mod solver_evidence_sources;

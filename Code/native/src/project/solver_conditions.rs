@@ -22,6 +22,18 @@ pub(super) fn rows(value: &Value) -> &[Value]
     value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
+/// @brief 새 이름으로 적용할 데스크톱 격자의 수량, 경계와 선택적 국부 규칙 변경이다.
+#[derive(serde::Serialize)]
+pub struct DesktopGridSettings<'a>
+{
+    pub grid_mm: f64,
+    pub air_padding_mm: f64,
+    pub curve_tolerance_mm: f64,
+    pub feature_subdivisions: Option<u64>,
+    pub boundary_conditions: Option<[&'a str; 6]>,
+    pub local_mesh: Option<&'a [Value]>,
+}
+
 impl Project
 {
     /// @brief 데스크톱은 저장 개정의 조건만 공용 조회에서 읽는다.
@@ -37,11 +49,10 @@ impl Project
 
     /// @brief 저장 조건의 격자 수량과 경계 및 변경한 국부 규칙을 새 이름의 조건에 적용한다.
     pub fn apply_desktop_solver_grid(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
-        [grid_mm, air_padding_mm]: [f64; 2], boundaries: Option<[&str; 6]>, local_mesh: Option<&[Value]>) -> Result<MoveReceipt>
+        changes: DesktopGridSettings<'_>) -> Result<MoveReceipt>
     {
         let key = Uuid::new_v5(&command, b"desktop.solver.grid");
-        let hash = canonical_hash(&json!({"expected_revision":expected,"source":source,"name":name,
-            "grid_mm":grid_mm,"air_padding_mm":air_padding_mm,"boundary_conditions":boundaries,"local_mesh":local_mesh}))?;
+        let hash = canonical_hash(&json!({"expected_revision":expected,"source":source,"name":name,"settings":changes}))?;
         self.reject_other_response_key(key, &hash, OffsetDateTime::now_utc().unix_timestamp())?;
         if let Some(receipt) = self.replay_or_check(key, command, expected, &hash)?
         {
@@ -55,22 +66,31 @@ impl Project
         let source = records(&document).iter().find(|row| row["id"] == json!(source))
             .ok_or(Error::MissingArtifact("기준 해석 조건이 저장 개정에 없습니다."))?;
         let mut settings = source["settings"].as_object().cloned().ok_or(Error::Integrity("기준 해석 설정의 원문이 없습니다."))?;
-        for (field, edited) in [("grid_mm", grid_mm), ("air_padding_mm", air_padding_mm)]
+        let quantities = [
+            ("grid_mm", changes.grid_mm),
+            ("air_padding_mm", changes.air_padding_mm),
+            ("curve_tolerance_mm", changes.curve_tolerance_mm),
+        ];
+        for (field, edited) in quantities
         {
             if settings.get(field).and_then(Value::as_f64) != Some(edited)
             {
                 settings.insert(field.to_owned(), json!(edited));
             }
         }
-        if let Some(boundaries) = boundaries
+        for (field, value) in [("boundary_conditions", json!(changes.boundary_conditions)),
+            ("feature_subdivisions", json!(changes.feature_subdivisions))]
         {
-            settings.insert("boundary_conditions".to_owned(), json!(boundaries));
+            if value.is_null()
+            {
+                settings.remove(field);
+            }
+            else
+            {
+                settings.insert(field.to_owned(), value);
+            }
         }
-        else
-        {
-            settings.remove("boundary_conditions");
-        }
-        if let Some(rules) = local_mesh
+        if let Some(rules) = changes.local_mesh
         {
             settings.insert("local_mesh".to_owned(), json!(rules));
         }

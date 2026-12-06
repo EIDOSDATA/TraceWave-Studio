@@ -236,7 +236,7 @@ impl Workspace
     {
         self.cancel_board_drag(cx);
         self.pane = Pane::Conditions;
-        let conditions = self.conditions.get_or_insert_with(|| ConditionsView::new(cx));
+        let conditions = self.conditions.get_or_insert_with(|| Box::new(ConditionsView::new(cx)));
         conditions.refresh(&self.project);
         self.scroll.set_offset(Default::default());
         conditions.focus.focus(window, cx);
