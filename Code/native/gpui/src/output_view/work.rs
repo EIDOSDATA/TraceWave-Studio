@@ -115,7 +115,8 @@ impl OutputView
         let job = id(pending)?;
         let active = pending["active"] == true;
         let name = if pending["operation_method"] == "export.verify" {"별도 재검수"} else {"출력 게시"};
-        let format = pending["format"].as_str().unwrap_or("").to_ascii_uppercase();
+        let format = pending["format"].as_str().unwrap_or("");
+        let format = pcb::format_title(format).map_or_else(|| format.to_ascii_uppercase(),str::to_owned);
         let phase = state(&pending["state"]);
         let mut row = panel().child(label("output-work-status",format!("{format} {name} · {phase}")));
         if let Some(error) = pending["error"]["message_ko"].as_str()

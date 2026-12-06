@@ -380,7 +380,8 @@ impl OutputView
             {
                 continue;
             };
-            let title = format!("{} · {} · {}",row["label"].as_str().unwrap_or("출력"),state(&row["state"]),date(&row["created_at"]));
+            let name = self.record_title(row);
+            let title = format!("{name} · {} · {}",state(&row["state"]),date(&row["created_at"]));
             records = records.child(choice(format!("output-record-{index}"),title,row["job_id"] == self.detail["job_id"],80+index as isize)
                 .on_click(action(cx,move |view,project,_| {
                     view.detail = project.export_get(id)?;
@@ -563,10 +564,21 @@ impl OutputView
             .child(omissions(&self.preview["omissions"]))
     }
 
+    /// @brief 제조 출력과 재검수의 동일한 형식 이름을 보존 기록에 표시한다.
+    fn record_title(&self, item: &Value) -> String
+    {
+        if self.mode == Mode::Pcb && let Some(format) = pcb::format_title(self.pcb.format())
+        {
+            let action = if item["operation_method"] == "export.verify" {"재검수"} else {"출력"};
+            return format!("{format} {action}");
+        }
+        item["label"].as_str().unwrap_or("출력").to_owned()
+    }
+
     fn output_detail(&self, cx: &mut Context<Workspace>) -> Div
     {
         let item = &self.detail;
-        let title = item["label"].as_str().unwrap_or("출력");
+        let title = self.record_title(item);
         let result = &item["result"];
         let report = &item["report"];
         let step = item["format"] == "step" || result.get("step_schema").is_some();

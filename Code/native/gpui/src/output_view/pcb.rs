@@ -14,6 +14,18 @@ enum Tab
 const TABS: [(&str,&str,Tab);4] = [("pcb-kicad","KiCad",Tab::KiCad),("pcb-gerber","Gerber",Tab::Gerber),
     ("pcb-drill","드릴",Tab::Drill),("pcb-job","Job / 묶음",Tab::Job)];
 
+/// @brief 제조 형식의 화면 이름을 교환 검토와 보존 기록에 맞춘다.
+pub(super) fn format_title(format: &str) -> Option<&'static str>
+{
+    match format
+    {
+        "kicad_pcb" => Some("KiCad 보드"),
+        "kicad_mod" => Some("KiCad 풋프린트"),
+        "gerber_job" => Some("Gerber · XNC · Job"),
+        _ => None,
+    }
+}
+
 pub(super) struct State
 {
     tab: Tab,
@@ -272,19 +284,15 @@ impl OutputView
                 table = table.child(label(format!("pcb-layer-unused-{index}"),title));
             }
         }
-        let label = if meta["coordinate_policy"] == "footprint_local_mm_y_up_no_mirror"
-        {
-            "선택한 풋프린트의 로컬 좌표 미리보기"
-        }
-        else
-        {
-            "고정 PCB의 선택 층 미리보기"
-        };
         let mut result = div().flex().flex_wrap().gap_3().items_start().child(table);
         if let Some(page) = rows(&self.preview["pages"]).first()
         {
-            result = result.child(div().flex_1().min_w(px(260.))
-                .child(paper::preview_panel(Rc::new(page.clone()),label.to_owned(),"pcb-preview-image",238.,None)));
+            let label = rows(&page["viewports"]).first().and_then(|viewport| viewport["label"].as_str())
+                .filter(|name| !name.trim().is_empty()).unwrap_or("봉인 원본의 PCB 미리보기");
+            result = result.child(div().id("pcb-preview-area").anchor_scroll(Some(self.paper_anchor.clone()))
+                .flex_1().min_w(px(260.))
+                .child(paper::preview_panel(Rc::new(page.clone()),label.to_owned(),"pcb-preview-image",238.,
+                    Some(&self.paper_focus))));
         }
         result
     }
