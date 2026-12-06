@@ -136,13 +136,15 @@ impl ConditionsView
                     })))
             }));
         let detail = list.iter().find(|row| uuid(&row["id"]) == self.selected)
-            .map(|condition| condition_detail(condition, self.preview.as_ref(), saved_is_current.then_some(&self.grid_focus), cx));
+            .map(|condition| condition_detail(condition, rows(&self.report["local_mesh_targets"]), self.preview.as_ref(),
+                saved_is_current.then_some(&self.grid_focus), cx));
         pane.child(div().w_full().flex().flex_wrap().gap_4().child(sources)
             .children(detail))
     }
 }
 
-fn condition_detail(condition: &Value, preview: Option<&MeshPreview>, edit_focus: Option<&FocusHandle>, cx: &mut Context<Workspace>) -> Div
+fn condition_detail(condition: &Value, targets: &[Value], preview: Option<&MeshPreview>, edit_focus: Option<&FocusHandle>,
+    cx: &mut Context<Workspace>) -> Div
 {
     let settings = &condition["settings"];
     let mesh = &settings["mesh_policy"];
@@ -178,17 +180,20 @@ fn condition_detail(condition: &Value, preview: Option<&MeshPreview>, edit_focus
             card.child(label("solver-condition-symmetry", format!("저장 대칭면 · {}축 {} · {}",
                 text(&plane["axis"]).to_uppercase(), shown(&plane["position_mm"], "mm"), text(&plane["wall"]))))
         })
-        .when(!rows(&settings["local_mesh"]).is_empty(), |card| card.child(local_mesh(settings)))
+        .when(!rows(&settings["local_mesh"]).is_empty(), |card| card.child(local_mesh(settings, targets)))
 }
 
-fn local_mesh(settings: &Value) -> Div
+fn local_mesh(settings: &Value, targets: &[Value]) -> Div
 {
     let entries = rows(&settings["local_mesh"]).iter().enumerate().map(|(index, rule)| {
+        let identity = text(&rule["object_id"]);
+        let source = targets.iter().find(|row| row["kind"] == rule["kind"] && row["id"] == rule["object_id"]
+            && row["opening_sha256"] == rule["opening_sha256"]);
+        let object = source.map_or_else(|| identity.to_owned(), |row| format!("{} · {identity}", text(&row["name"])));
         let target = match rule["kind"].as_str()
         {
-            Some("port") => format!("급전 · {}", text(&rule["object_id"])),
-            Some("via") => format!("비아 · {}", text(&rule["object_id"])),
-            Some("surface_opening") => format!("표면층 개구 · {}", text(&rule["object_id"])),
+            Some("port" | "via") => object,
+            Some("surface_opening") => format!("{object} · SHA-256 {}", text(&rule["opening_sha256"])),
             Some("gap") => format!("간극 · {}", text(&rule["name"])),
             _ => text(&rule["kind"]).to_owned(),
         };

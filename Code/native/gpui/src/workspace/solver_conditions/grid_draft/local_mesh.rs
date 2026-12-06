@@ -2,13 +2,13 @@
 
 use super::{Workspace, control, label, section_title, text, uuid};
 use crate::{note::Note, workspace::named_control};
-use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Entity, FocusHandle, ScrollAnchor, ScrollHandle, Stateful, Window, div, prelude::*, px};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
-use uuid::Uuid;
-
 mod gap;
+mod object;
 use gap::GapTarget;
+use object::{ObjectDraft, ObjectKind};
 
 const AXES: [(&str, &str); 3] = [("x", "X"), ("y", "Y"), ("z", "Z")];
 const FIELD_PREFIX: &str = "settings.local_mesh";
@@ -16,9 +16,9 @@ const FIELD_PREFIX: &str = "settings.local_mesh";
 pub(super) struct LocalMeshDraft
 {
     saved: Vec<Value>,
-    ports: Vec<(Uuid, String)>,
+    targets: Vec<Value>,
     edit: Option<RuleDraft>,
-    add_focus: FocusHandle,
+    add_object_focus: [FocusHandle; ObjectKind::ALL.len()],
     add_gap_focus: FocusHandle,
     edit_focus: Vec<FocusHandle>,
     anchor: ScrollAnchor,
@@ -34,7 +34,7 @@ struct RuleDraft
 
 enum RuleTarget
 {
-    Port { selected: Option<Uuid>, choices: Vec<FocusHandle> },
+    Object(ObjectDraft),
     Gap(GapTarget),
 }
 
@@ -42,11 +42,10 @@ impl LocalMeshDraft
 {
     pub(super) fn new(saved: &[Value], targets: &[Value], scroll: ScrollHandle, cx: &mut Context<Workspace>) -> Self
     {
-        let ports = targets.iter().filter(|target| target["kind"] == "port")
-            .filter_map(|target| Some((uuid(&target["id"])?, text(&target["name"]).to_owned()))).collect();
-        let edit_focus = (0..saved.len()).map(|index| cx.focus_handle().tab_index(62 + index as isize).tab_stop(true)).collect();
-        Self { saved: saved.to_vec(), ports, edit: None, add_focus: cx.focus_handle().tab_index(60).tab_stop(true),
-            add_gap_focus: cx.focus_handle().tab_index(61).tab_stop(true), edit_focus, anchor: ScrollAnchor::for_handle(scroll) }
+        let edit_focus = (0..saved.len()).map(|index| cx.focus_handle().tab_index(64 + index as isize).tab_stop(true)).collect();
+        let add_object_focus = std::array::from_fn(|index| cx.focus_handle().tab_index(60 + index as isize).tab_stop(true));
+        Self { saved: saved.to_vec(), targets: targets.to_vec(), edit: None, add_object_focus,
+            add_gap_focus: cx.focus_handle().tab_index(63).tab_stop(true), edit_focus, anchor: ScrollAnchor::for_handle(scroll) }
     }
 
     /// @brief 편집한 규칙만 바꾸고 다른 종류와 사용자가 저장한 원문을 그대로 보낸다.
@@ -93,7 +92,7 @@ impl LocalMeshDraft
         }
         let target_focus = match &edit.target
         {
-            RuleTarget::Port { choices, .. } if path.ends_with(".object_id") => choices.first().cloned(),
+            RuleTarget::Object(target) if path.ends_with(".object_id") || path.ends_with(".opening_sha256") => target.choice_focus(),
             RuleTarget::Gap(gap) => gap.focus_error(path, cx),
             _ => None,
         };
@@ -123,34 +122,39 @@ impl LocalMeshDraft
             .flex().flex_col().gap_2().child(section_title("국부 격자"));
         if let Some(edit) = &self.edit
         {
-            return pane.child(edit.render(&self.ports, cx));
+            return pane.child(edit.render(cx));
         }
         pane.child(div().flex().flex_wrap().gap_2().children(self.saved.iter().enumerate().map(|(index, rule)| {
-            let target = match rule["kind"].as_str()
+            let kind = ObjectKind::ALL.into_iter().find(|kind| rule["kind"] == kind.key());
+            let gap = rule["kind"] == "gap";
+            let target = if gap
             {
-                Some("port") =>
-                {
-                    let id = uuid(&rule["object_id"]);
-                    self.ports.iter().find(|(key, _)| Some(*key) == id).map_or(text(&rule["object_id"]), |(_, label)| label)
-                }
-                Some("gap") => text(&rule["name"]),
-                _ => text(&rule["object_id"]),
+                text(&rule["name"])
+            }
+            else
+            {
+                self.targets.iter().find(|entry| entry["kind"] == rule["kind"] && entry["id"] == rule["object_id"]
+                    && entry["opening_sha256"] == rule["opening_sha256"])
+                    .map_or(text(&rule["object_id"]), |entry| text(&entry["name"]))
             };
             let width = AXES.iter().filter(|(axis, _)| rule["max_cell_mm"][axis].is_number())
                 .map(|(axis, title)| format!("{title} {} mm", rule["max_cell_mm"][axis])).collect::<Vec<_>>().join(", ");
             let summary = format!("{target} · {width} · 우선순위 {}", rule["priority"]);
-            let gap = rule["kind"] == "gap";
-            let editable = gap || (rule["kind"] == "port" && !self.ports.is_empty());
-            div().when(editable, |item| item.child(named_control(format!("solver-local-mesh-edit-{index}"), summary.clone(), 62 + index as isize)
+            let editable = gap || kind.is_some();
+            div().when(editable, |item| item.child(named_control(format!("solver-local-mesh-edit-{index}"), summary.clone(), 64 + index as isize)
                 .track_focus(&self.edit_focus[index]).on_click(cx.listener(move |view, _, window, cx|
-                    view.open_local_rule(Some(index), gap, window, cx)))))
+                    view.open_local_rule(Some(index), kind, window, cx)))))
                 .when(!editable, |item| item.child(label(format!("solver-local-mesh-source-{index}"), summary)))
         })))
         .when(self.saved.len() < 16, |pane| pane.child(div().flex().flex_wrap().gap_2()
-            .when(!self.ports.is_empty(), |buttons| buttons.child(control("solver-local-mesh-add", "급전 규칙 추가", 60)
-                .track_focus(&self.add_focus).on_click(cx.listener(|view, _, window, cx| view.open_local_rule(None, false, window, cx)))))
-            .child(control("solver-local-gap-add", "명시 간극 추가", 61).track_focus(&self.add_gap_focus)
-                .on_click(cx.listener(|view, _, window, cx| view.open_local_rule(None, true, window, cx))))))
+            .children(ObjectKind::ALL.into_iter().enumerate().filter(|(_, kind)| self.targets.iter().any(|target| target["kind"] == kind.key()))
+                .map(|(index, kind)| {
+                    let (id, title) = kind.add_title();
+                    control(id, title, 60 + index as isize).track_focus(&self.add_object_focus[index])
+                        .on_click(cx.listener(move |view, _, window, cx| view.open_local_rule(None, Some(kind), window, cx)))
+                }))
+            .child(control("solver-local-gap-add", "명시 간극 추가", 63).track_focus(&self.add_gap_focus)
+                .on_click(cx.listener(|view, _, window, cx| view.open_local_rule(None, None, window, cx))))))
     }
 }
 
@@ -181,11 +185,7 @@ impl RuleDraft
         let error = |message: &'static str, field: &str| issue(self.index, message, field);
         let mut fields = match &self.target
         {
-            RuleTarget::Port { selected, .. } =>
-            {
-                let id = selected.ok_or_else(|| error("국부 격자의 급전을 선택하십시오.", "object_id"))?;
-                Map::from_iter([("kind".to_owned(), json!("port")), ("object_id".to_owned(), json!(id))])
-            }
+            RuleTarget::Object(target) => target.fields(self.index)?,
             RuleTarget::Gap(gap) => gap.fields(self.index, previous, cx)?,
         };
         let priority = self.priority.read(cx).committed_value().and_then(|raw| raw.trim().parse::<u8>().ok())
@@ -211,19 +211,12 @@ impl RuleDraft
         Ok(Value::Object(fields))
     }
 
-    fn render(&self, ports: &[(Uuid, String)], cx: &mut Context<Workspace>) -> Div
+    fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
         let target = match &self.target
         {
             RuleTarget::Gap(gap) => gap.render(),
-            RuleTarget::Port { selected, choices } => div().flex().flex_wrap().gap_2().children(ports.iter().enumerate().map(|(index, (id, name))| {
-                let id = *id;
-                let active = *selected == Some(id);
-                named_control(format!("solver-local-target-{id}"), name.clone(), 60 + index as isize)
-                    .aria_label(format!("급전 {name} · {id}")).role(Role::RadioButton)
-                    .track_focus(&choices[index]).aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(cx.listener(move |view, _, _, cx| view.set_local_port_target(id, cx)))
-            })),
+            RuleTarget::Object(object) => object.render(cx),
         };
         div().flex().flex_col().gap_2().child(target)
             .child(div().flex().flex_wrap().gap_2().children(self.widths.iter().chain(std::iter::once(&self.priority))
@@ -235,7 +228,7 @@ impl RuleDraft
 
 impl Workspace
 {
-    fn open_local_rule(&mut self, index: Option<usize>, gap: bool, window: &mut Window, cx: &mut Context<Self>)
+    fn open_local_rule(&mut self, index: Option<usize>, kind: Option<ObjectKind>, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.conditions
         {
@@ -244,21 +237,20 @@ impl Workspace
                 let local = &mut grid.local;
                 let slot = index.unwrap_or(local.saved.len());
                 let previous = local.saved.get(slot).unwrap_or(&Value::Null);
-                let target = if gap
+                let target = if let Some(kind) = kind
                 {
-                    RuleTarget::Gap(GapTarget::new(previous, cx))
+                    RuleTarget::Object(ObjectDraft::new(kind, &local.targets, previous, cx))
                 }
                 else
                 {
-                    let choices = (0..local.ports.len()).map(|index| cx.focus_handle().tab_index(60 + index as isize).tab_stop(true)).collect();
-                    RuleTarget::Port { selected: uuid(&previous["object_id"]), choices }
+                    RuleTarget::Gap(GapTarget::new(previous, cx))
                 };
                 let edit = RuleDraft::new(slot, previous, target, cx);
                 let focus = match &edit.target
                 {
                     RuleTarget::Gap(gap) => Some(gap.name_focus(cx)),
-                    RuleTarget::Port { selected: Some(_), .. } => Some(edit.widths[0].read(cx).focus.clone()),
-                    RuleTarget::Port { choices, .. } => choices.first().cloned(),
+                    RuleTarget::Object(object) if object.has_selection() => Some(edit.widths[0].read(cx).focus.clone()),
+                    RuleTarget::Object(object) => object.choice_focus(),
                 };
                 local.edit = Some(edit);
                 local.anchor.scroll_to(window, cx);
@@ -280,7 +272,15 @@ impl Workspace
             {
                 if let Some(edit) = grid.local.edit.take()
                 {
-                    let add = if matches!(edit.target, RuleTarget::Gap(_)) { &grid.local.add_gap_focus } else { &grid.local.add_focus };
+                    let add = match edit.target
+                    {
+                        RuleTarget::Gap(_) => &grid.local.add_gap_focus,
+                        RuleTarget::Object(object) =>
+                        {
+                            let index = ObjectKind::ALL.iter().position(|kind| *kind == object.kind).unwrap_or_default();
+                            &grid.local.add_object_focus[index]
+                        }
+                    };
                     grid.local.edit_focus.get(edit.index).unwrap_or(add).focus(window, cx);
                 }
                 view.error = None;
@@ -289,17 +289,4 @@ impl Workspace
         }
     }
 
-    fn set_local_port_target(&mut self, target: Uuid, cx: &mut Context<Self>)
-    {
-        if let Some(view) = &mut self.conditions
-        {
-            if let Some(RuleTarget::Port { selected, .. }) = view.grid_draft.as_mut().and_then(|grid| grid.local.edit.as_mut())
-                .map(|edit| &mut edit.target)
-            {
-                *selected = Some(target);
-                view.error = None;
-                cx.notify();
-            }
-        }
-    }
 }
