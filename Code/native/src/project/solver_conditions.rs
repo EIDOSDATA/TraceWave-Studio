@@ -63,6 +63,7 @@ enum RecordingKind
 {
     Field,
     Radiation,
+    PowerBalance,
 }
 
 impl RecordingKind
@@ -73,6 +74,7 @@ impl RecordingKind
         {
             Self::Field => (b"desktop.solver.field", "field_probe"),
             Self::Radiation => (b"desktop.solver.radiation", "radiation"),
+            Self::PowerBalance => (b"desktop.solver.power_balance", "power_balance"),
         }
     }
 }
@@ -119,6 +121,14 @@ impl Project
     {
         self.apply_desktop_solver_condition(expected, source, command, name,
             DesktopConditionEdit::Recording(RecordingKind::Radiation, radiation))
+    }
+
+    /// @brief 저장 조건에서 독립 손실의 상대 잔차 기준을 바꾸거나 제거한다.
+    pub fn apply_desktop_solver_power_balance(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
+        power_balance: Option<&Value>) -> Result<MoveReceipt>
+    {
+        self.apply_desktop_solver_condition(expected, source, command, name,
+            DesktopConditionEdit::Recording(RecordingKind::PowerBalance, power_balance))
     }
 
     fn apply_desktop_solver_condition(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,

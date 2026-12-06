@@ -11,6 +11,7 @@ mod field_draft;
 mod field_recording;
 mod grid_draft;
 mod independent_loss;
+use independent_loss::LossDraft;
 use field_draft::FieldDraft;
 mod mesh_preview;
 mod radiation_draft;
@@ -59,11 +60,13 @@ pub(super) struct ConditionsView
     termination_draft: Option<TerminationDraft>,
     field_draft: Option<FieldDraft>,
     radiation_draft: Option<RadiationDraft>,
+    loss_draft: Option<LossDraft>,
     pending: Option<(Uuid, Uuid)>,
     grid_focus: FocusHandle,
     termination_focus: FocusHandle,
     field_focus: FocusHandle,
     radiation_focus: FocusHandle,
+    loss_focus: FocusHandle,
     error: Option<String>,
 }
 
@@ -73,11 +76,12 @@ impl ConditionsView
     {
         Self {
             revision: None, section: Section::Grid, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
-            grid_draft: None, termination_draft: None, field_draft: None, radiation_draft: None, pending: None,
+            grid_draft: None, termination_draft: None, field_draft: None, radiation_draft: None, loss_draft: None, pending: None,
             grid_focus: cx.focus_handle().tab_index(43).tab_stop(true),
             termination_focus: cx.focus_handle().tab_index(43).tab_stop(true),
             field_focus: cx.focus_handle().tab_index(44).tab_stop(true),
             radiation_focus: cx.focus_handle().tab_index(45).tab_stop(true),
+            loss_focus: cx.focus_handle().tab_index(46).tab_stop(true),
             focus: cx.focus_handle().tab_index(31).tab_stop(true),
             previous: cx.focus_handle().tab_index(32).tab_stop(true),
             next: cx.focus_handle().tab_index(33).tab_stop(true),
@@ -149,6 +153,10 @@ impl ConditionsView
         {
             return pane.child(draft.render(self.error.as_deref(), cx));
         }
+        if let Some(draft) = &self.loss_draft
+        {
+            return pane.child(draft.render(self.error.as_deref(), cx));
+        }
         if let Some(error) = &self.error
         {
             return pane.child(div().id("solver-conditions-error").accessibility_id("solver-conditions-error").role(Role::Alert)
@@ -192,7 +200,8 @@ impl ConditionsView
                     saved_is_current.then_some(&self.grid_focus), cx),
                 Section::Output => termination::condition_output(condition, self.preview.as_ref(),
                     saved_is_current.then_some(termination::OutputEdit {
-                        termination: &self.termination_focus, field: &self.field_focus, radiation: &self.radiation_focus,
+                        termination: &self.termination_focus, field: &self.field_focus,
+                        radiation: &self.radiation_focus, loss: &self.loss_focus,
                     }), cx),
             });
         pane.child(self.section_tabs(cx)).child(div().w_full().flex().flex_wrap().gap_4().child(sources)

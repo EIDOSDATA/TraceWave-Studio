@@ -20,6 +20,7 @@ pub(super) struct OutputEdit<'a>
     pub termination: &'a FocusHandle,
     pub field: &'a FocusHandle,
     pub radiation: &'a FocusHandle,
+    pub loss: &'a FocusHandle,
 }
 
 pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>, edit: Option<OutputEdit<'_>>,
@@ -45,9 +46,9 @@ pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>,
         .child(table_with_spans("solver-stop-values", "저장 종료 조건", &["종료 항목", "저장 값"], &[2, 1], data))
         .child(field_recording::saved(&settings["field_probe"], edit.map(|edit| edit.field), cx))
         .child(radiation_recording::saved(&settings["radiation"], edit.map(|edit| edit.radiation), cx))
-        .child(independent_loss::saved(settings))
+        .child(independent_loss::saved(settings, edit.map(|edit| edit.loss), cx))
         .when_some(preview_button, |card, (id, title)| card
-            .child(div().flex().child(control(id, title, 46)
+            .child(div().flex().child(control(id, title, 47)
                 .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx)))))
             .when_some(preview, |card, preview| card.child(preview.render(Section::Output, cx))))
 }
