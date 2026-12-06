@@ -357,10 +357,11 @@ impl Draft
                 {
                     panel = panel.child(status("measurement-review-range",format!("교정 대역 {}–{} Hz",values[0],values[1])));
                 }
-                if self.is_import()
+                if let Some(import) = &self.import
                 {
                     let count = candidate["page"]["total"].as_u64().unwrap_or(0);
-                    panel = panel.child(status("measurement-import-reviewed",format!("복소 자료 {count}개 표본과 측정 기록을 함께 등록합니다.")));
+                    panel = panel.child(status("measurement-import-reviewed",format!("복소 자료 {count}개 표본과 측정 기록을 함께 등록합니다.")))
+                        .child(import.combined_review(candidate));
                 }
                 panel = panel.child(self.quantities.review(&self.source,review));
                 panel = panel.child(section_review::record(&candidate["record"]));

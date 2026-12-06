@@ -298,6 +298,40 @@ impl Draft
         project.apply_selected_measurement_import(&self.file,self.format.core(),input,hash,command)
     }
 
+    /// @brief 동시 등록 후보의 원문·정규 자료 참조와 검토에 사용한 CSV 대응을 보여 준다.
+    pub(super) fn combined_review(&self, candidate: &Value) -> Div
+    {
+        let descriptor = &candidate["descriptor"];
+        let anchor = &candidate["record"]["data_anchor"];
+        let (description,_) = self.description();
+        let samples = descriptor["sample_count"].as_u64().map_or_else(
+            || "미정".to_owned(), |count| format!("{count}개"));
+        let frequency = descriptor["frequency_min_hz"].as_f64().zip(descriptor["frequency_max_hz"].as_f64()).map_or_else(
+            || "미정".to_owned(), |(low,high)| format!("{low}–{high} Hz"));
+        let digest = |key: &str| anchor[key]["sha256"].as_str().unwrap_or("미정").to_owned();
+        let mut values = vec![
+            ("source","원본 파일과 형식",description),
+            ("raw","보존 원문 SHA-256",digest("raw")),
+            ("normalized","정규 HDF5 SHA-256",digest("normalized_hdf5")),
+            ("range","주파수와 표본",format!("{frequency} · {samples}")),
+        ];
+        if let ImportFormat::Csv(columns) = &self.format
+        {
+            let (_,mapping) = columns.description();
+            let unit = mapping["frequency_unit"].as_str().unwrap_or("미정");
+            let format = mapping["complex_format"].as_str().unwrap_or("미정");
+            values.push(("mapping","입력한 CSV 열과 포트",format!("주파수 열 {} · {unit} · {format} · 복소 열 쌍 {}개",
+                mapping["frequency_column"],array(&mapping["pairs"]).len())));
+        }
+        let rows = values.into_iter().map(|(id,label,value)| (format!("measurement-import-review-{id}"),vec![label.to_owned(),value]))
+            .collect();
+        div().flex().flex_col().gap_2()
+            .child(section_title("보존할 자료와 포트 조건"))
+            .child(super::table_with_spans("measurement-import-review-source","동시 등록할 원문과 변환 자료",
+                &["검토 항목","읽은 값"],&[2,4],rows))
+            .child(self.conditions())
+    }
+
     fn samples(&self, cx: &mut Context<Workspace>) -> Div
     {
         let detail = &self.review["descriptor"];
