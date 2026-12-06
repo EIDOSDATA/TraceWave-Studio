@@ -1,6 +1,6 @@
 //! @brief 저장된 PCB 채택 시점의 출처와 이후 편집의 차이를 조회한다.
 
-use crate::canonical::sha256;
+use crate::canonical::{catalog_bytes, sha256};
 use crate::{Error, Project, Result, canonical_bytes};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,6 +122,37 @@ impl Project
         bounded(json!({"profile":PROFILE,"project_id":self.id(),"revision_id":self.head(),
             "selection":selected,"modified_since_selection":modified,"changed_selected_fields":changes,"readiness":"not_assessed"}))
     }
+}
+
+/// @brief 저장 급전의 PCB 채택 이유와 현재 값의 일치 여부를 출처 화면에 제공한다.
+pub(crate) fn port_adoption_evidence(document: &Value, port: &Value) -> Result<Vec<Value>>
+{
+    let Some(selected) = selection(document)? else
+    {
+        return Ok(Vec::new());
+    };
+    let history = selected.get("history").map_or(Ok(&[][..]), list)?;
+    let mut evidence = Vec::new();
+    for record in std::iter::once(selected).chain(history)
+    {
+        for decision in list(&record["decisions"])?
+        {
+            let target = &decision["target"];
+            if target["collection"] != "ports" || target["id"] != port["id"]
+            {
+                continue;
+            }
+
+            let field = target["field"].as_str().ok_or(Error::Integrity("PCB 채택의 급전 필드가 없습니다."))?;
+            let original = decision["value_json"].as_str().ok_or(Error::Integrity("PCB 채택 당시의 급전 값이 없습니다."))?;
+            let current = field.split('.').try_fold(port, |item, part| item.get(part));
+            let encoded = current.map(catalog_bytes).transpose()?;
+            evidence.push(json!({"selection_id":record["id"],"field":field,"basis":decision["basis"],
+                "reason":decision["reason"],"evidence_id":decision["evidence_id"],"pointer":decision["source_pointer"],
+                "matches_current":encoded.as_deref() == Some(original.as_bytes())}));
+        }
+    }
+    Ok(evidence)
 }
 
 fn layer_view(document: &Value, layer: &Value) -> Result<Value>

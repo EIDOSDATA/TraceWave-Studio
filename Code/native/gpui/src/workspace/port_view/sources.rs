@@ -77,6 +77,10 @@ impl SourcesView
                 .child(section_title("저장 급전 출처 상세")))
             .child(label("port-source-revision", format!("입력 개정 {}", text(revision))))
             .child(label("port-source-port-id", format!("급전 ID {}", text(&port["id"]))))
+            .child(div().flex().flex_col().gap_1()
+                .child(section_title("저장 급전 기준면"))
+                .child(label("port-source-plane-value", text(&port["reference_plane"]).to_owned()))
+                .child(label("port-source-plane-path", format!("입력 경로 ports.{}.reference_plane", text(&port["id"])))))
             .children(QUANTITIES.into_iter().map(|(key, title)| {
                 let refs = rows(&port["sources"][key]);
                 let method = match field(port, &format!("{key}.mode")).as_str()
@@ -98,6 +102,7 @@ impl SourcesView
                         Some(label(format!("port-source-{key}-{index}"), record.as_str()?.to_owned()))
                     }))
             }))
+            .when(!rows(&port["adoption_evidence"]).is_empty(), |panel| panel.child(adoption_evidence(port)))
             .child(control("port-source-details-close", "출처 상세 닫기", 93)
                 .on_click(cx.listener(|view, _, window, cx| view.toggle_port_source_details(window, cx))))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
@@ -108,6 +113,34 @@ impl SourcesView
                 }
             }))
     }
+}
+
+/// @brief 같은 급전의 PCB 채택 위치와 저장 이유를 현재 값에 대조해 표시한다.
+fn adoption_evidence(port: &Value) -> Div
+{
+    div().flex().flex_col().gap_2().child(section_title("PCB 채택 근거"))
+        .children(rows(&port["adoption_evidence"]).iter().enumerate().map(|(index, decision)| {
+            let state = if decision["matches_current"] == true { "저장 값과 일치" } else { "저장 값과 다름" };
+            let basis = match text(&decision["basis"])
+            {
+                "user_override" => "사용자 입력",
+                "missing" => "미정",
+                basis => basis,
+            };
+            let field = text(&decision["field"]);
+            let title = if field == "excitation_box" { "급전 영역" } else { field };
+            div().flex().flex_col().gap_1()
+                .child(label(format!("port-adoption-state-{index}"), format!("{title} · {basis} · {state}")))
+                .child(label(format!("port-adoption-field-{index}"), format!("입력 경로 ports.{}.{field}", text(&port["id"]))))
+                .child(label(format!("port-adoption-reason-{index}"), format!("채택 이유 · {}", text(&decision["reason"]))))
+                .child(label(format!("port-adoption-selection-{index}"), format!("채택 기록 {}", text(&decision["selection_id"]))))
+                .when_some(decision["evidence_id"].as_str(), |row, id| {
+                    row.child(label(format!("port-adoption-source-{index}"), format!("출처 ID {id}")))
+                })
+                .when_some(decision["pointer"].as_str(), |row, pointer| {
+                    row.child(label(format!("port-adoption-pointer-{index}"), format!("원문 위치 {pointer}")))
+                })
+        }))
 }
 
 fn quantity_value(port: &Value, key: &str) -> String

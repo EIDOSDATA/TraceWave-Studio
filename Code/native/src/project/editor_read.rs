@@ -317,7 +317,8 @@ fn desktop_port_row(view: &View<'_>, port: &Value) -> Result<Value>
     Ok(json!({"id":port["id"],"name":port["name"],"kind":port["kind"],"fields":fields,"sources":sources,
         "reference_plane":port["reference_plane"],"terminals":[terminal(&port["positive_geometry_id"]),
             terminal(&port["reference_geometry_id"])],"marker":canvas_scene::port_marker(document, port),
-        "connection_expectations":port_connection_expectations(document, port)}))
+        "connection_expectations":port_connection_expectations(document, port),
+        "adoption_evidence":crate::pcb_selection::port_adoption_evidence(document, port)?}))
 }
 
 /// @brief 두 단자 ID를 모두 지정한 규칙만 찾아 저장한 선언을 하나씩 반환한다.
