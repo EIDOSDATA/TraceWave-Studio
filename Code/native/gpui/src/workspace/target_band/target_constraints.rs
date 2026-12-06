@@ -9,7 +9,9 @@ use uuid::Uuid;
 
 mod check;
 mod draft;
+mod parameters;
 use draft::{ConstraintDraft, LimitMode};
+use parameters::ParameterConstraints;
 
 const BOARD_LIMITS: [&str; 4] = [
     "board_width_max",
@@ -24,6 +26,8 @@ pub(super) struct TargetConstraints
     return_focus: FocusHandle,
     edit_focus: FocusHandle,
     first_check_focus: FocusHandle,
+    parameters_focus: FocusHandle,
+    parameters: Option<ParameterConstraints>,
     previous_check_focus: FocusHandle,
     next_check_focus: FocusHandle,
     check: Option<Rc<Value>>,
@@ -39,6 +43,10 @@ impl TargetConstraints
         if let Some(draft) = &self.draft
         {
             return draft.render(self.error.as_deref(), cx);
+        }
+        if let Some(parameters) = &self.parameters
+        {
+            return parameters.render(&self.return_focus, self.error.as_deref(), cx);
         }
         let fields = &self.report["fields"];
         let name = text(&self.report["target_name"]);
@@ -89,7 +97,9 @@ impl TargetConstraints
                     .track_focus(&self.edit_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.begin_target_constraint_edit(window, cx)))))
                 .when(pending.is_none(), |row| row.child(control("target-rule-check-run", "기판 한계 검사", 67)
-                    .on_click(cx.listener(|view, _, window, cx| view.run_target_constraint_check(window, cx))))))
+                    .on_click(cx.listener(|view, _, window, cx| view.run_target_constraint_check(window, cx)))))
+                .child(control("target-parameters-open", "매개변수 제약", 70).track_focus(&self.parameters_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.open_target_parameter_constraints(window, cx)))))
             .when_some(pending, |panel, pending| panel.child(label("target-rule-pending", format!("적용한 미저장 개정 {pending}"))))
             .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("target-rule-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
@@ -134,6 +144,7 @@ impl Workspace
                         let first_check_focus = cx.focus_handle().tab_index(140).tab_stop(true);
                         let mut constraints = TargetConstraints {
                             report, return_focus, edit_focus, first_check_focus, draft: None, error: None,
+                            parameters_focus: cx.focus_handle().tab_index(70).tab_stop(true), parameters: None,
                             previous_check_focus: cx.focus_handle().tab_index(68).tab_stop(true),
                             next_check_focus: cx.focus_handle().tab_index(69).tab_stop(true),
                             check: None, selected_check: None,

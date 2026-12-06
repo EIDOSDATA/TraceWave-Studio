@@ -1,0 +1,212 @@
+//! @brief 저장한 매개변수의 수식, 평가값과 선택 목표의 제약을 조회한다.
+
+use super::{Workspace, control, field, label, project_field, rows, section_title, source_status, text, uuid};
+use crate::workspace::named_control;
+use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
+use serde_json::Value;
+use uuid::Uuid;
+
+const PAGE_SIZE: usize = 12;
+
+pub(super) struct ParameterConstraints
+{
+    report: Value,
+    offset: usize,
+    board: FocusHandle,
+    previous: FocusHandle,
+    next: FocusHandle,
+}
+
+impl ParameterConstraints
+{
+    fn new(report: Value, cx: &mut Context<Workspace>) -> Self
+    {
+        Self { report, offset: 0, board: cx.focus_handle().tab_index(66).tab_stop(true),
+            previous: cx.focus_handle().tab_index(92).tab_stop(true), next: cx.focus_handle().tab_index(93).tab_stop(true) }
+    }
+
+    pub(super) fn render(&self, back: &FocusHandle, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
+    {
+        let revision = text(&self.report["revision_id"]);
+        let target = text(&self.report["target_name"]);
+        let panel = div().w_full().flex().flex_col().gap_2().child(section_title("설계 규칙 / 매개변수 제약"))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(control("target-constraints-back", "성능 기준으로 돌아가기", 65).track_focus(back)
+                    .on_click(cx.listener(|view, _, window, cx| view.close_target_constraints(window, cx))))
+                .child(control("target-parameters-board", "기판 제약으로 돌아가기", 66).track_focus(&self.board)
+                    .on_click(cx.listener(|view, _, window, cx| view.close_target_parameter_constraints(window, cx)))))
+            .child(label("target-parameters-target", format!("목표 · {target} · {}", text(&self.report["target_id"]))))
+            .child(label("target-parameters-revision", format!("저장 개정 {revision}")))
+            .when_some(error, |panel, error| panel.child(div().id("target-parameters-error")
+                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())));
+        let items = rows(&self.report["items"]);
+        if items.is_empty()
+        {
+            return panel.child(label("target-parameters-empty", "저장 개정에 매개변수가 없습니다.".to_owned()));
+        }
+        let selected = uuid(&self.report["selection"]["id"]);
+        let end = (self.offset + PAGE_SIZE).min(items.len());
+        panel.child(label("target-parameters-count", format!("매개변수 {}~{end} / {}개", self.offset + 1, items.len())))
+            .child(div().id("target-parameters-list").accessibility_id("target-parameters-list").role(Role::Group).aria_label("저장 매개변수")
+                .flex().flex_wrap().gap_2().children(items[self.offset..end].iter().enumerate().filter_map(|(index, item)| {
+                    let id = uuid(&item["id"])?;
+                    let name = item["name"].as_str()?.to_owned();
+                    let active = selected == Some(id);
+                    Some(named_control(format!("target-parameter-option-{id}"), name, 75 + index as isize)
+                        .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
+                        .on_click(cx.listener(move |view, _, _, cx| view.select_target_parameter(id, cx))))
+                })))
+            .child(div().flex().flex_wrap().gap_2()
+                .when(self.offset > 0, |panel| panel.child(control("target-parameters-prev", "이전 매개변수", 92).track_focus(&self.previous)
+                    .on_click(cx.listener(|view, _, window, cx| view.page_target_parameters(true, window, cx)))))
+                .when(end < items.len(), |panel| panel.child(control("target-parameters-next", "다음 매개변수", 93).track_focus(&self.next)
+                    .on_click(cx.listener(|view, _, window, cx| view.page_target_parameters(false, window, cx))))))
+            .child(self.render_selected())
+    }
+
+    fn render_selected(&self) -> gpui::Stateful<Div>
+    {
+        let selection = &self.report["selection"];
+        let name = text(&selection["name"]);
+        let stored = &selection["evaluated"];
+        let value = stored["value"].as_str().filter(|value| !value.is_empty());
+        let display = value.map_or_else(|| "미정".to_owned(), |value| format!("{value} {}", text(&stored["unit"])));
+        let input = if let Some(formula) = selection["expression"].as_str()
+        {
+            format!("표현식 · {formula}")
+        }
+        else if value.is_some()
+        {
+            "입력 방식 · 직접 입력".to_owned()
+        }
+        else
+        {
+            "입력 방식 · 미정".to_owned()
+        };
+        let bindings = rows(&selection["bindings"]);
+        let fields = &selection["fields"];
+        let bounds = div().id("target-parameter-bounds").accessibility_id("target-parameter-bounds")
+            .role(Role::Group).aria_label("선택 목표의 매개변수 제약").flex().flex_col().gap_2()
+            .child(section_title("선택 목표의 제약")).children(["minimum", "maximum"].into_iter().map(|key| {
+                let description = format!("{key}.value");
+                let name = text(&project_field(fields, &description)["label"]);
+                let value = match text(field(fields, &format!("{key}.mode")))
+                {
+                    "value" => format!("{} {}", text(field(fields, &description)), text(field(fields, &format!("{key}.unit")))),
+                    "missing" => "한계 미정".to_owned(),
+                    _ => "적용 안 함".to_owned(),
+                };
+                div().flex().flex_col().gap_1()
+                    .child(label(format!("target-parameter-bound-{key}"), format!("{name} · {value}")))
+                    .children(rows(field(fields, &format!("{key}.source_refs"))).iter().enumerate().filter_map(|(index, source)| {
+                        Some(label(format!("target-parameter-bound-{key}-source-{index}"), source.as_str()?.to_owned()))
+                    }))
+            }))
+            .child(label("target-parameter-integer", format!("정수 제약 · {}",
+                if field(fields, "integer") == &Value::Bool(true) { "사용" } else { "적용 안 함" })))
+            .children(rows(field(fields, "source_refs")).iter().enumerate().filter_map(|(index, source)| {
+                Some(label(format!("target-parameter-bound-source-{index}"), source.as_str()?.to_owned()))
+            }));
+        div().id("target-parameter-selection").accessibility_id("target-parameter-selection").role(Role::Group)
+            .aria_label(name.to_owned()).flex().flex_col().gap_2()
+            .child(section_title(name))
+            .child(label("target-parameter-value", format!("현재 평가값 · {display}")))
+            .child(label("target-parameter-expression", input))
+            .child(label("target-parameter-value-status", source_status(text(&stored["status"])).to_owned()))
+            .when_some(stored["display_note"].as_str().filter(|value| !value.is_empty()), |panel, note| {
+                panel.child(label("target-parameter-value-note", note.to_owned()))
+            })
+            .children(bindings.iter().enumerate().map(|(index, binding)| {
+                label(format!("target-parameter-binding-{index}"), format!("변수 {} · {}", text(&binding["symbol"]), text(&binding["name"])))
+            }))
+            .children(rows(&stored["sources"]).iter().enumerate().filter_map(|(index, source)| {
+                Some(label(format!("target-parameter-value-source-{index}"), source.as_str()?.to_owned()))
+            }))
+            .child(div().p_2().border_1().border_color(rgb(0xd0d8e3)).child(bounds))
+    }
+
+    fn page(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        let last = rows(&self.report["items"]).len().saturating_sub(1) / PAGE_SIZE * PAGE_SIZE;
+        self.offset = if backwards { self.offset.saturating_sub(PAGE_SIZE) } else { (self.offset + PAGE_SIZE).min(last) };
+        if self.offset == 0
+        {
+            self.next.focus(window, cx);
+        }
+        else if self.offset == last
+        {
+            self.previous.focus(window, cx);
+        }
+    }
+}
+
+impl Workspace
+{
+    pub(super) fn open_target_parameter_constraints(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+        {
+            if let (Some(revision), Some(target)) = (uuid(&rules.report["revision_id"]), uuid(&rules.report["target_id"]))
+            {
+                match self.project.desktop_saved_target_parameter_constraints(revision, target, None)
+                {
+                    Ok(report) =>
+                    {
+                        let parameters = ParameterConstraints::new(report, cx);
+                        parameters.board.focus(window, cx);
+                        self.scroll.set_offset(Default::default());
+                        rules.parameters = Some(parameters);
+                        rules.error = None;
+                    }
+                    Err(error) => rules.error = Some(error.to_string()),
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn close_target_parameter_constraints(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+        {
+            rules.parameters = None;
+            rules.error = None;
+            self.scroll.set_offset(Default::default());
+            rules.parameters_focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn select_target_parameter(&mut self, id: Uuid, cx: &mut Context<Self>)
+    {
+        if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+        {
+            if let Some(parameters) = &mut rules.parameters
+            {
+                if let (Some(revision), Some(target)) = (uuid(&rules.report["revision_id"]), uuid(&rules.report["target_id"]))
+                {
+                    match self.project.desktop_saved_target_parameter_constraints(revision, target, Some(id))
+                    {
+                        Ok(report) =>
+                        {
+                            parameters.report = report;
+                            rules.error = None;
+                        }
+                        Err(error) => rules.error = Some(error.to_string()),
+                    }
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn page_target_parameters(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(parameters) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+            .and_then(|rules| rules.parameters.as_mut())
+        {
+            parameters.page(backwards, window, cx);
+            cx.notify();
+        }
+    }
+}

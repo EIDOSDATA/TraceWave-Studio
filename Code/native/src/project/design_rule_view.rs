@@ -128,6 +128,46 @@ impl Project
             "exists":view.original.is_some(),"evaluation_status":"not_evaluated"}))
     }
 
+    /// @brief 저장된 매개변수 평가값·표현식과 선택한 목표의 제약을 같은 개정에서 읽는다.
+    pub fn desktop_saved_target_parameter_constraints(&self, expected: Uuid, target: Uuid, requested: Option<Uuid>)
+        -> Result<Value>
+    {
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("매개변수 제약을 참조한 저장 개정이 바뀌었습니다."));
+        }
+        let document = self.read_revision(expected)?;
+        let identity = json!(target);
+        let record = rows(&document["targets"]).iter().find(|row| row["id"] == identity)
+            .ok_or(Error::Conflict("저장 개정에 선택한 목표가 없습니다."))?;
+        let parameters = document["parameters"].as_object();
+        let items = parameters.into_iter().flat_map(|table| table.values())
+            .map(|parameter| json!({"id":parameter["id"],"name":parameter["name"]})).collect::<Vec<_>>();
+        let parameter = requested.and_then(|id| parameters?.get(&id.to_string()))
+            .or_else(|| parameters?.values().next());
+        let selection = if let Some(parameter) = parameter
+        {
+            let identity = json!({"section":"parameter","record_id":null,"target_id":target,"parameter_id":parameter["id"]});
+            let view = RuleView::new(&document, &identity, Section::Parameter)?;
+            let quantity = &parameter["quantity"];
+            let (value, unit, note) = display_quantity(quantity, None)?;
+            let bindings = parameter["expression"]["bindings"].as_object().into_iter().flatten()
+                .map(|(symbol, id)| {
+                    let original = id.as_str().and_then(|id| document["parameters"].get(id));
+                    json!({"symbol":symbol,"id":id,"name":original.map(|parameter| &parameter["name"])})
+                }).collect::<Vec<_>>();
+            json!({"id":parameter["id"],"name":parameter["name"],"expression":parameter["expression"]["text"],
+                "bindings":bindings,"evaluated":{"value":value,"unit":unit,"display_note":note,"status":quantity["status"],
+                    "sources":quantity["source_refs"]},"fields":view.fields()?,"exists":view.original.is_some()})
+        }
+        else
+        {
+            Value::Null
+        };
+        Ok(json!({"revision_id":expected,"target_id":target,"target_name":record["name"],
+            "items":items,"selection":selection}))
+    }
+
     /// @brief 선택한 저장 목표와 그 연결 제조 규칙을 같은 저장 개정에서 검사한다.
     pub fn desktop_check_saved_target_constraints(&self, expected: Uuid, target: Uuid) -> Result<Value>
     {
