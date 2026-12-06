@@ -7,9 +7,17 @@ use uuid::Uuid;
 
 use super::{Workspace, control, label, section_title};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page
+{
+    Values,
+    Assumptions,
+}
+
 pub(super) struct SourceView
 {
     report: Value,
+    page: Page,
     focus: FocusHandle,
     pdf_focus: FocusHandle,
     picking: Option<Uuid>,
@@ -53,8 +61,28 @@ impl SourceView
             return panel.child(label("geometry-source-ref",format!("저장 출처 · {}",text(&self.report["source_ref"]))))
                 .child(label("geometry-source-no-adoption","이 도체에 연결된 템플릿 채택 기록이 없습니다.".to_owned()));
         }
+        let tabs = [("geometry-source-values", "원문 / 채택값", Page::Values),
+            ("geometry-source-assumptions", "가정 / 생략", Page::Assumptions)];
         panel = panel.child(label("geometry-source-base",format!("채택 전 개정 {}",text(&record["base_revision"]))))
-            .child(div().bg(rgb(0xe8eff7)).p_2().child(columns(["입력","원문","채택 당시","현재 값","상태"])));
+            .child(div().id("geometry-source-tabs").accessibility_id("geometry-source-tabs").role(Role::TabList)
+                .aria_label("도체 출처 상세").flex().flex_wrap().gap_2()
+                .children(tabs.into_iter().enumerate().map(|(index, (id, title, page))| {
+                    let selected = self.page == page;
+                    control(id,title,51 + index as isize).role(Role::Tab).aria_selected(selected)
+                        .when(selected, |tab| tab.bg(rgb(0xdceaf8)))
+                        .on_click(cx.listener(move |workspace,_,_,cx| {
+                            if let Some(view) = workspace.geometry_properties.as_mut().and_then(|editor| editor.source.as_mut())
+                            {
+                                view.page = page;
+                                cx.notify();
+                            }
+                        }))
+                })));
+        if self.page == Page::Assumptions
+        {
+            return panel.child(assumptions(record));
+        }
+        panel = panel.child(div().bg(rgb(0xe8eff7)).p_2().child(columns(["입력","원문","채택 당시","현재 값","상태"])));
         for (index,row) in rows(&record["values"]).iter().enumerate()
         {
             let values = ["label","original","adopted","current","status"].map(|key| text(&row[key]));
@@ -78,12 +106,48 @@ impl SourceView
             .when_some(record["source"]["scope"].as_str(),|panel,scope| {
                 panel.child(label("geometry-source-scope",scope.to_owned()))
             })
-            .children([(&evidence["source_reported"],"원문"),(&evidence["omitted"],"생략"),(&evidence["unknown"],"미정"),
-                (&record["assumptions"],"가정"),(&record["limitations"],"범위")]
-                .into_iter().enumerate().flat_map(|(group,(items,heading))| rows(items).iter().enumerate().map(move |(index,item)| {
-                    label(format!("geometry-source-note-{group}-{index}"),format!("{heading} · {}",text(item)))
-                })))
+            .children(rows(&evidence["source_reported"]).iter().enumerate().map(|(index,item)| {
+                label(format!("geometry-source-observation-{index}"),format!("원문 · {}",text(item)))
+            }))
     }
+}
+
+/// @brief 문헌 적용 조건, 사용자가 남긴 가정과 생성 당시 미정 항목을 구분한다.
+fn assumptions(record: &Value) -> Div
+{
+    let evidence = &record["evidence"];
+    let estimate = &record["estimate"];
+    let shape_count = record["generated_geometry_count"].as_u64().unwrap_or(0);
+    let port_count = record["generated_port_count"].as_u64().unwrap_or(0);
+    div().flex().flex_col().gap_2().child(section_title("생성 당시 조건"))
+        .child(label("geometry-source-generated",format!("생성 도체 {shape_count}개 · 생성 포트 {port_count}개")))
+        .when(!estimate.is_null(), |panel| {
+            let verified = match estimate["conditions_verified"].as_bool()
+            {
+                Some(true) => "확인 기록 있음",
+                Some(false) => "미검증",
+                None => "미정",
+            };
+            panel.child(label("geometry-source-estimate-recipe",text(&estimate["recipe"]["label"]).to_owned()))
+                .child(label("geometry-source-estimate-size",format!("주파수 {} · 초기 길이 {}",
+                    text(&estimate["frequency"]),text(&estimate["length"]))))
+                .child(label("geometry-source-estimate-condition",format!("채택 당시 조건 확인 · {verified}")))
+                .children(rows(&estimate["recipe"]["conditions"]).iter().enumerate().map(|(index,item)| {
+                    label(format!("geometry-source-estimate-clause-{index}"),text(item).to_owned())
+                }))
+                .child(label("geometry-source-user-assumption",format!("사용자 가정 · {}",text(&estimate["user_assumption"]))))
+        })
+        .children([
+            ("adoption", "채택 가정", &record["assumptions"]),
+            ("omitted", "생성에서 생략", &evidence["omitted"]),
+            ("unknown", "생성 당시 미정", &evidence["unknown"]),
+            ("scope", "검증 범위", &record["limitations"]),
+        ].into_iter().filter(|(_,_,items)| !rows(items).is_empty()).map(|(key,heading,items)| {
+            div().flex().flex_col().gap_1().child(section_title(heading))
+                .children(rows(items).iter().enumerate().map(move |(index,item)| {
+                    label(format!("geometry-source-{key}-{index}"),text(item).to_owned())
+                }))
+        }))
 }
 
 impl Workspace
@@ -102,7 +166,7 @@ impl Workspace
                 let focus = cx.focus_handle().tab_index(48).tab_stop(true);
                 focus.focus(window,cx);
                 let pdf_focus = cx.focus_handle().tab_index(49).tab_stop(true);
-                editor.source = Some(SourceView {report,focus,pdf_focus,picking:None,notice:None});
+                editor.source = Some(SourceView {report,page:Page::Values,focus,pdf_focus,picking:None,notice:None});
                 self.error = None;
             }
             Err(error) => self.error = Some(error.to_string()),

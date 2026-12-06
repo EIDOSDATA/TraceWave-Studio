@@ -72,9 +72,16 @@ fn geometry_adoption(document: &Value, record: &Value) -> Result<Value>
         Some(json!({"label":field["label"],"parameter_id":id,"original":quantity_label(original),"adopted":quantity_label(adopted),
             "current":current.map_or_else(|| "현재 개정에 없음".to_owned(),quantity_label),"status":status}))
     }).collect();
+    let estimate = record.get("initial_estimate").filter(|value| value.is_object()).map(|estimate| {
+        json!({"recipe":estimate["recipe"],"frequency":quantity_label(&estimate["frequency"]),
+            "length":quantity_label(&estimate["length"]),"user_assumption":estimate["request"]["assumption"],
+            "conditions_verified":estimate["conditions_verified"]})
+    });
     Ok(json!({"label":card["name"],"instance_id":instance,"base_revision":record["base_revision"],
         "source_hash":record["source_document_hash"],"record_hash":record["record_hash"],"source":card["source"],
-        "evidence":card["evidence"],"assumptions":card["assumptions"],"limitations":card["limitations"],"values":fields}))
+        "evidence":card["evidence"],"assumptions":card["assumptions"],"limitations":card["limitations"],"values":fields,
+        "estimate":estimate,"generated_geometry_count":rows(&record["objects"]["geometry"]).len(),
+        "generated_port_count":rows(&record["objects"]["ports"]).len()}))
 }
 
 fn quantity_label(quantity: &Value) -> String
