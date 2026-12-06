@@ -139,6 +139,10 @@ impl ConditionsView
                 })
                 .child(control("solver-input-conditions", "해석 조건 입력", 32)
                     .on_click(cx.listener(|view, _, window, cx| view.open_solver_conditions(window, cx))))
+                .when(saved_is_current && current.is_some(), |bar| {
+                    bar.child(control("solver-input-study", "새 격자 연구", 39)
+                        .on_click(cx.listener(|view, _, window, cx| view.open_grid_study(window, cx))))
+                })
                 .when(checked.is_some() && !mesh, |bar| {
                     bar.child(control("solver-input-ports", "급전 정의 열기", 33)
                         .on_click(cx.listener(|view, _, window, cx| {

@@ -105,6 +105,7 @@ pub(crate) use measurement_attachment::MAX_MEASUREMENT_ATTACHMENT_BYTES;
 pub use measurement_attachment::SelectedMeasurementAttachment;
 pub(crate) use measurement_history::MEASUREMENT_PROFILE;
 mod study;
+pub use study::{DesktopStudyInput, DesktopStudyPlan};
 mod rf_validation;
 pub(crate) mod template;
 mod design_sweep;

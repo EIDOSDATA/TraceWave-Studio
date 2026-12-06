@@ -5,6 +5,8 @@ mod execution;
 mod assessment;
 mod radiation;
 mod adaptive;
+mod desktop;
+pub use desktop::{DesktopStudyInput, DesktopStudyPlan};
 
 use super::*;
 use crate::solver::{make_native_plan, solver_digest, verify_transform};
@@ -75,6 +77,40 @@ struct StudyCase
     field_decision: Option<Value>,
 }
 
+struct StudyPlans
+{
+    spec: Specification,
+    source: Value,
+    snapshot: Value,
+    plans: Vec<Value>,
+    runtime: Value,
+    guards: Vec<Value>,
+}
+
+impl StudyPlans
+{
+    fn build(spec: Specification, source: Value, snapshot: Value, executable: &Path, timeout: Option<f64>) -> Result<Self>
+    {
+        let plans = spec.native_inputs()?.into_iter().map(|settings| {
+            let mut plan = make_native_plan(snapshot.clone(), source.clone(), settings, executable)?;
+            if let Some(seconds) = timeout
+            {
+                let limit = plan["resource_estimate"]["max_wall_time_seconds"].as_f64()
+                    .ok_or(Error::Integrity("연구 후보의 실행 시간 한도를 읽을 수 없습니다."))?;
+                if !seconds.is_finite() || seconds <= 0.0 || seconds > limit
+                {
+                    return Err(Error::Resource("후보별 시간 한도는 네이티브 실행 예산 이내여야 합니다."));
+                }
+                plan["resource_estimate"]["max_wall_time_seconds"] = json!(seconds);
+            }
+            Ok(plan)
+        }).collect::<Result<Vec<_>>>()?;
+        let runtime = plans[0]["runtime_identity"].clone();
+        let guards = verify_plans(&plans, &runtime, &snapshot)?;
+        Ok(Self { spec, source, snapshot, plans, runtime, guards })
+    }
+}
+
 impl Project
 {
     /// @brief 현재 개정과 사용자가 수정할 수치 초기값을 읽는다.
@@ -101,11 +137,26 @@ impl Project
     /// @brief 현재 설계를 수정하지 않고 사양·후보를 검수한 다음 원래 개정과 함께 고정한다.
     pub(crate) fn create_study(&mut self, request: StudyCreate<'_>, executable: Option<&Path>, now: i64) -> Result<Value>
     {
+        let (key, cached) = self.check_study_create(&request, now)?;
+        if let Some(response) = cached
+        {
+            return Ok(response);
+        }
+        let executable = executable.ok_or(Error::Unsupported("연구 생성에는 구성한 네이티브 openEMS가 필요합니다."))?;
+        let spec = Specification::parse(request.specification)?;
+        let source = self.read_revision(request.expected)?;
+        let snapshot = self.study_snapshot(request.expected, &source, &spec, now)?;
+        let plans = StudyPlans::build(spec, source, snapshot, executable, None)?;
+        self.publish_study(request, key, plans, None, now)
+    }
+
+    fn check_study_create(&self, request: &StudyCreate<'_>, now: i64) -> Result<(Uuid, Option<Value>)>
+    {
         let key = external_key(request.epoch,request.key)?;
         if let Some(record) = self.state.study_receipts.get(&key)
         {
             check_cached_request(record.expires_at,&record.digest,&request.digest,now)?;
-            return Ok(record.response.clone());
+            return Ok((key, Some(record.response.clone())));
         }
         self.reject_other_response_key(key,&request.digest,now)?;
         if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
@@ -121,18 +172,22 @@ impl Project
         {
             return Err(Error::Conflict("연구를 작성한 프로젝트 개정이 바뀌었습니다."));
         }
-        let executable = executable.ok_or(Error::Unsupported("연구 생성에는 구성한 네이티브 openEMS가 필요합니다."))?;
-        let spec = Specification::parse(request.specification)?;
-        let source = self.read_revision(request.expected)?;
+        Ok((key, None))
+    }
+
+    fn study_snapshot(&self, revision: Uuid, source: &Value, spec: &Specification, now: i64) -> Result<Value>
+    {
         if source["ports"].as_array().is_none_or(|ports| ports.len() != 1)
         {
             return Err(Error::Unsupported("이 격자 연구는 한 개의 저장 집중 포트를 사용합니다."));
         }
-        let snapshot = self.snapshot_reference(request.expected,&source,Uuid::new_v4(),&format!("일반 프로젝트 연구: {}",spec.name),now)?;
-        let plans: Vec<_> = spec.native_inputs()?.into_iter()
-            .map(|settings| make_native_plan(snapshot.clone(),source.clone(),settings,executable)).collect::<Result<_>>()?;
-        let runtime = plans[0]["runtime_identity"].clone();
-        let guards = verify_plans(&plans, &runtime, &snapshot)?;
+        self.snapshot_reference(revision, source, Uuid::new_v4(), &format!("일반 프로젝트 연구: {}", spec.name), now)
+    }
+
+    fn publish_study(&mut self, request: StudyCreate<'_>, key: Uuid, verified: StudyPlans, origin: Option<&Value>, now: i64)
+        -> Result<Value>
+    {
+        let StudyPlans { spec, source, snapshot, plans, runtime, guards } = verified;
         let id = Uuid::new_v4();
         let folder = self.solver_folder(id)?;
         let mut cases = Vec::with_capacity(plans.len());
@@ -143,8 +198,12 @@ impl Project
             cases.push(StudyCase {grid_mm:grid,analysis_plan,estimated_memory_bytes:estimated_memory(plan)?,
                 prepared_plan:None,result_id:None,attempts:Vec::new(),refinement:None,sample_evidence:None,field_decision:None});
         }
-        let definition = json!({"schema":DEFINITION,"study_id":id,"snapshot":snapshot,"specification":request.specification,
+        let mut definition = json!({"schema":DEFINITION,"study_id":id,"snapshot":snapshot,"specification":request.specification,
             "preflight_guards":guards,"plans":cases.iter().map(|case| &case.analysis_plan).collect::<Vec<_>>(),"runtime_identity":runtime});
+        if let Some(origin) = origin
+        {
+            definition["desktop_input"] = origin.clone();
+        }
         let definition = self.seal_solver_file(&folder,"definition.json",&canonical_bytes(&definition)?)?;
         self.seal_snapshot(&snapshot,&source)?;
         let entry = Study {id,name:spec.name,snapshot:snapshot.clone(),specification:request.specification.clone(),
@@ -254,7 +313,16 @@ impl Project
         {
             return Err(Error::Integrity("연구의 불변 정의 또는 사례 참조가 등록 내용과 다릅니다."));
         }
-        self.frozen_source(&study.snapshot)?;
+        let source = self.frozen_source(&study.snapshot)?;
+        if let Some(origin) = definition.get("desktop_input")
+        {
+            let id = crate::physical_setup::identity(&origin["condition_id"])?;
+            let record = desktop::saved_condition(&source, id)?;
+            if origin["condition_sha256"] != canonical_hash(record)?
+            {
+                return Err(Error::Integrity("봉인한 연구의 저장 조건 출처가 다릅니다."));
+            }
+        }
         Ok(definition)
     }
 

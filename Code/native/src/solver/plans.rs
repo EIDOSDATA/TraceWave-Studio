@@ -11,7 +11,7 @@ use uuid::Uuid;
 pub(crate) const NATIVE_PCB_PROFILE: &str = pcb::SETTINGS_SCHEMA;
 pub(crate) const NATIVE_RUNTIME_PROFILE: &str = "tracewave.openems.native/0.1";
 const PLAN_BYTES: usize = 256 * 1024;
-pub(super) const MAX_RUN_SECONDS: u64 = 240;
+pub(crate) const MAX_RUN_SECONDS: u64 = 240;
 
 /// @brief 구성된 공식 네이티브 프로그램의 바이트를 고정한다.
 pub(crate) fn solver_digest(executable: &Path) -> Result<String>

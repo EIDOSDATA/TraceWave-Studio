@@ -42,6 +42,7 @@ enum Pane
     TargetBand,
     Conditions,
     SolverReview,
+    GridStudy,
 }
 
 pub struct Workspace
@@ -86,6 +87,7 @@ pub struct Workspace
     target_band: Option<target_band::TargetBandView>,
     conditions: Option<Box<solver_conditions::ConditionsView>>,
     solver_execution: Option<solver_run::SolverExecution>,
+    grid_study: Option<solver_conditions::GridStudy>,
     rule_results: Option<target_band::RuleResults>,
     jobs: Option<job_view::JobView>,
     job_dock: job_view::JobDock,
@@ -203,6 +205,7 @@ impl Workspace
             target_band: None,
             conditions: None,
             solver_execution: None,
+            grid_study: None,
             rule_results: None,
             jobs: None,
             job_dock: job_view::JobDock::default(),
@@ -791,6 +794,11 @@ impl Render for Workspace
             }
             let history = (self.project.head() == saved).then(|| self.project.history_status());
             return self.with_job_dock(view.child(self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.").render(history.as_ref(), cx)), cx);
+        }
+        if let Some(study) = self.grid_study.as_ref().filter(|_| self.pane == Pane::GridStudy)
+        {
+            let revision = (self.project.head() == self.project.saved_revision()).then(|| self.project.saved_revision());
+            return self.with_job_dock(view.child(study.render(revision, cx)), cx);
         }
         if let Some(conditions) = self.conditions.as_mut().filter(|_| matches!(self.pane, Pane::Conditions | Pane::SolverReview))
         {

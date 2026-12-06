@@ -13,6 +13,8 @@ mod field_draft;
 mod field_recording;
 mod frequency;
 mod grid_draft;
+mod grid_study;
+pub(super) use grid_study::GridStudy;
 mod historical;
 mod independent_loss;
 mod mesh_preview;
