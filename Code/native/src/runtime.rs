@@ -1,11 +1,11 @@
 //! @brief 네이티브 실행 파일을 명시 설정과 설치 위치에서 찾는다.
 
 use crate::native_process::WorkerProcess;
-use crate::project::{read_limited, write_atomic_state};
+use crate::project::{read_limited, write_atomic_state, write_immutable};
 use crate::solver::{CSXCAD_VERSION, OPENEMS_VERSION};
 use crate::{Error, Result as CoreResult};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{PoisonError, RwLock};
@@ -37,6 +37,7 @@ struct StoredPaths
 }
 
 /// @brief 프로젝트에 기록을 만들지 않고 확인한 작업자 응답이다.
+#[derive(Clone)]
 pub struct DesktopRuntimeCheck
 {
     pub cad: Result<String,String>,
@@ -122,6 +123,29 @@ impl DesktopRuntimeCheck
     pub fn core_version() -> &'static str
     {
         env!("CARGO_PKG_VERSION")
+    }
+
+    /// @brief 선택한 검사 시각, 도구 응답과 경로를 새 JSON 파일에 보존한다.
+    pub fn save_report(&self, target: &Path, paths: &DesktopRuntimePaths, scope: &str, gui_version: &str) -> CoreResult<()>
+    {
+        if !target.is_absolute() || target.file_name().is_none()
+        {
+            return Err(Error::Schema("진단 기록을 저장할 파일의 절대 경로를 선택하십시오."));
+        }
+        let worker = |path: &Option<PathBuf>, argument: &str, outcome: &Result<String,String>| {
+            let (status, detail) = match outcome
+            {
+                Ok(response) => ("confirmed", response),
+                Err(reason) => ("needs_attention", reason),
+            };
+            json!({"path":path,"probe":argument,"status":status,"detail":detail})
+        };
+        let report = json!({"schema":"rfad.desktop-runtime-diagnostics/0.1","checked_at":self.checked_at,
+            "scope":scope,"platform":env::consts::OS,"architecture":env::consts::ARCH,
+            "gpui_version":gui_version,"core_version":Self::core_version(),
+            "cad":worker(&paths.cad,"--probe",&self.cad),"openems":worker(&paths.openems,"--help",&self.openems),
+            "physics_validation":"not_assessed"});
+        write_immutable(target, &serde_json::to_vec_pretty(&report)?)
     }
 }
 

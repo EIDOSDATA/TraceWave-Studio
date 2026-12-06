@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, Div, PathPromptOptions, Role, Window, div, prelude::*};
 use tracewave_core::{DesktopRuntimeCheck, DesktopRuntimePaths};
 
-use super::EnvironmentView;
+use super::{EnvironmentView, diagnosis::{Record, Scope}};
 use crate::recent_projects::{display_path, settings_directory};
 use crate::workspace::{control, label, named_control, section_title};
 
@@ -57,23 +57,28 @@ impl Editor
         self.choosing || self.saving
     }
 
-    fn can_save(&self, checked_paths: Option<&DesktopRuntimePaths>, latest: Option<&DesktopRuntimeCheck>) -> bool
+    pub(super) fn dirty(&self) -> bool
+    {
+        self.saved.as_ref().is_some_and(|saved| *saved != self.draft)
+    }
+
+    fn can_save(&self, latest: Option<&Record>) -> bool
     {
         let Some(saved) = &self.saved else
         {
             return false;
         };
-        self.draft != *saved && checked_paths == Some(&self.draft.resolve())
-            && latest.is_some_and(|checked| valid_edits(&self.draft,saved,checked))
+        self.draft != *saved && latest.is_some_and(|record| record.paths == self.draft.resolve()
+            && valid_edits(&self.draft,saved,&record.check))
     }
 
-    pub(super) fn render(&self, active: &DesktopRuntimePaths, checked_paths: Option<&DesktopRuntimePaths>,
-        latest: Option<&DesktopRuntimeCheck>, checking: bool, cx: &mut Context<EnvironmentView>) -> Div
+    pub(super) fn render(&self, active: &DesktopRuntimePaths, latest: Option<&Record>, checking: bool,
+        cx: &mut Context<EnvironmentView>) -> Div
     {
         let editable = self.saved.is_some() && !self.busy() && !checking;
-        let dirty = self.saved.as_ref().is_some_and(|saved| *saved != self.draft);
+        let dirty = self.dirty();
         let effective = self.draft.resolve();
-        let checked = latest.filter(|_| checked_paths == Some(&effective));
+        let checked = latest.filter(|record| record.paths == effective).map(|record| &record.check);
         div().w_full().flex().flex_col().gap_2()
             .child(section_title("경로와 연결"))
             .child(label("environment-path-priority","우선 순위 · 사용자 선택 · 환경 변수 · 설치 위치".to_owned()))
@@ -103,7 +108,7 @@ impl Editor
             .when_some(self.notice.as_ref(), |panel,(message,failed)| panel.child(
                 div().id("environment-path-notice").accessibility_id("environment-path-notice")
                     .role(if *failed {Role::Alert} else {Role::Status}).aria_label(message.clone()).child(message.clone())))
-            .when(editable && self.can_save(checked_paths,latest), |panel| {
+            .when(editable && self.can_save(latest), |panel| {
                 panel.child(control("environment-save-paths","경로 설정 저장",11)
                     .on_click(cx.listener(|view,_,_,cx| view.save_worker_paths(cx))))
             })
@@ -178,7 +183,7 @@ impl EnvironmentView
     /// @brief 저장 직전에 작업자 응답을 재확인하고 사용자 파일을 쓴 뒤 새 작업에 적용한다.
     fn save_worker_paths(&mut self, cx: &mut Context<Self>)
     {
-        if self.runtime.busy() || self.checking || !self.runtime.can_save(self.checked_paths.as_ref(),self.latest.as_ref())
+        if self.runtime.busy() || self.checking || !self.runtime.can_save(self.diagnosis.latest())
         {
             return;
         }
@@ -205,8 +210,7 @@ impl EnvironmentView
             }).await;
             let _ = entity.update(cx, |view,cx| {
                 view.runtime.saving = false;
-                view.checked_paths = Some(effective);
-                view.latest = Some(checked);
+                view.diagnosis.add(effective,checked,Scope::Save);
                 view.runtime.notice = Some(match outcome
                 {
                     Ok(()) =>

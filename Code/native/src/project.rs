@@ -1915,7 +1915,7 @@ fn write_revision(root: &Path, id: Uuid, raw: &[u8]) -> Result<()>
     write_immutable(&path, raw)
 }
 
-fn write_immutable(path: &Path, raw: &[u8]) -> Result<()>
+pub(crate) fn write_immutable(path: &Path, raw: &[u8]) -> Result<()>
 {
     let folder = path.parent().expect("개정 파일은 개정 폴더에 속합니다.");
     fs::create_dir_all(folder)?;

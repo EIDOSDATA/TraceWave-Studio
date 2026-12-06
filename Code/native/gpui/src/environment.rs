@@ -5,6 +5,7 @@ use tracewave_core::{DesktopRuntimeCheck, DesktopRuntimePaths};
 
 use crate::workspace::{control, label, section_title};
 
+mod diagnosis;
 mod paths;
 
 pub(super) use paths::initialize_paths;
@@ -20,8 +21,7 @@ enum Section
 pub(super) struct EnvironmentView
 {
     paths: DesktopRuntimePaths,
-    latest: Option<DesktopRuntimeCheck>,
-    checked_paths: Option<DesktopRuntimePaths>,
+    diagnosis: diagnosis::View,
     runtime: paths::Editor,
     checking: bool,
     section: Section,
@@ -35,28 +35,33 @@ impl EnvironmentView
     {
         let check_focus = cx.focus_handle().tab_index(1).tab_stop(true);
         check_focus.focus(window, cx);
-        Self {paths:DesktopRuntimePaths::read(),latest:None,checked_paths:None,runtime:paths::Editor::new(),
+        Self {paths:DesktopRuntimePaths::read(),diagnosis:diagnosis::View::default(),runtime:paths::Editor::new(),
             checking:false,section:Section::Components,check_focus}
     }
 
     /// @brief 파일 확인과 제한 시간이 있는 작업자 호출을 배경에서 실행한다.
     fn check(&mut self, cx: &mut Context<Self>)
     {
-        if self.checking || self.runtime.busy()
+        if self.checking || self.runtime.busy() || self.diagnosis.saving
         {
             return;
         }
-        let draft = if self.section == Section::Paths { Some(self.runtime.draft.resolve()) } else { None };
+        let (paths,scope) = if self.section == Section::Paths && self.runtime.dirty()
+        {
+            (self.runtime.draft.resolve(), diagnosis::Scope::Candidate)
+        }
+        else
+        {
+            (self.paths.clone(), diagnosis::Scope::Active)
+        };
         self.checking = true;
         cx.spawn(async move |entity, cx| {
             let (paths, checked) = cx.background_executor().spawn(async move {
-                let paths = draft.unwrap_or_else(DesktopRuntimePaths::read);
                 let checked = paths.check();
                 (paths, checked)
             }).await;
             let _ = entity.update(cx, |view, cx| {
-                view.checked_paths = Some(paths);
-                view.latest = Some(checked);
+                view.diagnosis.add(paths,checked,scope);
                 view.checking = false;
                 cx.notify();
             });
@@ -66,12 +71,12 @@ impl EnvironmentView
 
     pub(super) fn can_close(&self) -> bool
     {
-        !self.runtime.busy()
+        !self.runtime.busy() && !self.diagnosis.saving
     }
 
     fn components(&self) -> Div
     {
-        let checked = self.latest.as_ref().filter(|_| self.checked_paths.as_ref() == Some(&self.paths));
+        let checked = self.diagnosis.latest().filter(|record| record.paths == self.paths).map(|record| &record.check);
         div().w_full().flex().flex_col().gap_2()
             .child(section_title("구성 요소"))
             .child(component("gui", "GPUI 본창", Some(Ok(env!("CARGO_PKG_VERSION"))), "본창과 분리 창의 입력을 확인하십시오."))
@@ -80,20 +85,6 @@ impl EnvironmentView
                 "설치된 작업자와 OCCT 라이브러리 경로를 확인하십시오."))
             .child(component("openems", "openEMS / CSXCAD", checked.map(|row| row.openems.as_deref()),
                 "설치된 openEMS와 같은 배포본의 CSXCAD 라이브러리를 확인하십시오."))
-    }
-
-    fn diagnosis(&self) -> Div
-    {
-        div().w_full().flex().flex_col().gap_2()
-            .child(section_title("이 창의 마지막 검사"))
-            .when_some(self.latest.as_ref(), |rows, checked| rows
-                .child(label("environment-checked-at", format!("검사 시간  {}", checked.checked_at)))
-                .when(self.checked_paths.as_ref() != Some(&self.paths), |rows|
-                    rows.child(label("environment-check-scope","미적용 후보 경로의 검사".to_owned())))
-                .child(component("cad", "OCCT CAD 작업자", Some(checked.cad.as_deref()), "CAD 실행 파일과 OCCT 라이브러리 경로를 확인하십시오."))
-                .child(component("openems", "openEMS / CSXCAD", Some(checked.openems.as_deref()),
-                    "openEMS 실행 파일과 CSXCAD 라이브러리 경로를 확인하십시오.")))
-            .when(self.latest.is_none(), |rows| rows.child(label("environment-no-check", "연결 검사를 실행하십시오.".to_owned())))
     }
 
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement
@@ -126,9 +117,9 @@ impl Render for EnvironmentView
         {
             "연결 검사 중"
         }
-        else if let Some(checked) = &self.latest
+        else if let Some(record) = self.diagnosis.latest()
         {
-            if checked.cad.is_ok() && checked.openems.is_ok()
+            if record.check.cad.is_ok() && record.check.openems.is_ok()
             {
                 "연결 검사 완료 · 두 작업자 응답 확인"
             }
@@ -153,8 +144,8 @@ impl Render for EnvironmentView
             .child(div().id("environment-body").flex_1().min_h_0().w_full().overflow_y_scroll().child(match self.section
             {
                 Section::Components => self.components(),
-                Section::Paths => self.runtime.render(&self.paths,self.checked_paths.as_ref(),self.latest.as_ref(),self.checking,cx),
-                Section::Diagnosis => self.diagnosis(),
+                Section::Paths => self.runtime.render(&self.paths,self.diagnosis.latest(),self.checking,cx),
+                Section::Diagnosis => self.diagnosis.render(cx),
             }))
             .when(self.can_close(), |panel| {
                 panel.child(control("environment-close", "환경 진단 닫기", 5).on_click(|_, window, _| window.remove_window()))
