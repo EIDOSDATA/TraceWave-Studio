@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 mod field_draft;
 mod field_recording;
+mod frequency;
 mod grid_draft;
 mod independent_loss;
 mod mesh_preview;
@@ -17,6 +18,7 @@ mod radiation_draft;
 mod radiation_recording;
 mod termination;
 use field_draft::FieldDraft;
+use frequency::FrequencyView;
 use grid_draft::GridDraft;
 use independent_loss::LossDraft;
 use mesh_preview::MeshPreview;
@@ -31,6 +33,7 @@ const AXES: [(&str, &str); 3] = [("x", "X"), ("y", "Y"), ("z", "Z")];
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section
 {
+    Frequency,
     Grid,
     Output,
 }
@@ -41,6 +44,7 @@ impl Section
     {
         match self
         {
+            Self::Frequency => "해석 조건 / 주파수",
             Self::Grid => "해석 조건 / 격자와 경계",
             Self::Output => "해석 조건 / 종료와 기록 출력",
         }
@@ -70,6 +74,7 @@ pub(super) struct ConditionsView
     radiation_focus: FocusHandle,
     loss_focus: FocusHandle,
     review_focus: ReviewFocus,
+    frequency: FrequencyView,
     error: Option<String>,
 }
 
@@ -78,7 +83,7 @@ impl ConditionsView
     fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self {
-            revision: None, section: Section::Grid, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
+            revision: None, section: Section::Frequency, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
             grid_draft: None, termination_draft: None, field_draft: None, radiation_draft: None, loss_draft: None, pending: None,
             grid_focus: cx.focus_handle().tab_index(43).tab_stop(true),
             termination_focus: cx.focus_handle().tab_index(43).tab_stop(true),
@@ -86,6 +91,7 @@ impl ConditionsView
             radiation_focus: cx.focus_handle().tab_index(45).tab_stop(true),
             loss_focus: cx.focus_handle().tab_index(46).tab_stop(true),
             review_focus: ReviewFocus::new(scroll, window, cx),
+            frequency: FrequencyView::new(scroll, window, cx),
             focus: cx.focus_handle().tab_index(31).tab_stop(true),
             previous: cx.focus_handle().tab_index(32).tab_stop(true),
             next: cx.focus_handle().tab_index(33).tab_stop(true),
@@ -103,6 +109,7 @@ impl ConditionsView
         let preferred = if self.revision != Some(saved)
         {
             self.preview = None;
+            self.frequency.reset();
             self.pending.take().map(|(condition, _)| condition)
         }
         else
@@ -192,6 +199,7 @@ impl ConditionsView
                             {
                                 conditions.selected = Some(id);
                                 conditions.preview = None;
+                                conditions.frequency.reset();
                                 cx.notify();
                             }
                         }
@@ -200,6 +208,7 @@ impl ConditionsView
         let detail = list.iter().find(|row| uuid(&row["id"]) == self.selected)
             .map(|condition| match self.section
             {
+                Section::Frequency => self.frequency.render(condition, cx),
                 Section::Grid => condition_detail(condition, rows(&self.report["local_mesh_targets"]), self.preview.as_ref(),
                     saved_is_current.then_some(&self.grid_focus), cx),
                 Section::Output => termination::condition_output(condition, self.preview.as_ref(), &self.review_focus,
@@ -215,12 +224,14 @@ impl ConditionsView
     fn section_tabs(&self, cx: &mut Context<Workspace>) -> Div
     {
         let tabs = [
+            ("solver-conditions-frequency-tab", "주파수", Section::Frequency),
             ("solver-conditions-grid-tab", "격자와 경계", Section::Grid),
             ("solver-conditions-output-tab", "종료와 기록 출력", Section::Output),
         ];
-        div().flex().flex_wrap().gap_2().children(tabs.into_iter().enumerate().map(|(index, (id, title, section))| {
+        div().child(div().id("solver-conditions-tabs").accessibility_id("solver-conditions-tabs").role(Role::TabList)
+            .aria_label("해석 조건 탭").flex().flex_wrap().gap_2().children(tabs.into_iter().enumerate().map(|(index, (id, title, section))| {
             let selected = self.section == section;
-            control(id, title, 29 + index as isize).role(Role::Tab).aria_selected(selected)
+            control(id, title, 28 + index as isize).role(Role::Tab).aria_selected(selected)
                 .when(selected, |button| button.bg(rgb(0xdceaf8)))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if let Some(conditions) = &mut view.conditions
@@ -230,7 +241,7 @@ impl ConditionsView
                         cx.notify();
                     }
                 }))
-        }))
+        })))
     }
 }
 
