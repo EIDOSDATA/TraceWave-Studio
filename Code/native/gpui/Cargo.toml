@@ -13,6 +13,9 @@ tracewave-core = { path = ".." }
 unicode-segmentation = "1"
 uuid = { version = "1", features = ["v4"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["UI_ViewManagement", "Win32_Graphics_Gdi"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "7030decbf6a4e3f62c78a0ef3fa30aac6d5f6fe3", default-features = false, features = ["wayland", "x11"] }
 

@@ -84,6 +84,7 @@ impl JobView
         }
 
         let jobs = project.desktop_job_list();
+        let show_symbols = !crate::preferences::current(cx).hide_status_symbols;
         let matching = jobs.iter().filter(|row| self.filter.includes(row)).collect::<Vec<_>>();
         let count = matching.len();
         let selected_page = self.cancel_notice.and_then(|id| matching.iter()
@@ -135,13 +136,21 @@ impl JobView
                     let short_revision = revision.split('-').next().unwrap_or(revision);
                     let phase = state(&row["phase"]);
                     let status = state(&row["state"]);
+                    let visible_status = if show_symbols
+                    {
+                        format!("{} {status}", job_state_symbol(row["state"].as_str()))
+                    }
+                    else
+                    {
+                        status.to_owned()
+                    };
                     let action = row_action(row);
                     let title = format!("{} · 입력 개정 {revision} · 현재 단계 {phase} · 상태 {status} · {action} · 접수 {}",
                         text(&row["title"]), text(&row["accepted_utc"]));
                     let selected = chosen.is_some_and(|entry| entry["id"] == row["id"]);
                     Some(named_control_frame(format!("job-row-{id}"), title, 32 + index as isize)
                         .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
-                        .child(job_columns([text(&row["title"]), short_revision, phase, status, action]))
+                        .child(job_columns([text(&row["title"]), short_revision, phase, &visible_status, action]))
                         .on_click(cx.listener(move |workspace, _, _, cx| {
                             if let Some(view) = workspace.jobs.as_mut()
                             {
@@ -470,6 +479,19 @@ fn event_details(event: &Value) -> String
 fn state(value: &Value) -> &str
 {
     job_state_label(value.as_str())
+}
+
+/// @brief 색상 대신 작업 상태에 대응하는 글자 기호를 표시한다.
+fn job_state_symbol(state: Option<&str>) -> &'static str
+{
+    match state
+    {
+        Some("completed") => "✓",
+        Some("failed" | "interrupted" | "cancel_requested") => "!",
+        Some("cancelled") => "×",
+        Some("preparing" | "running" | "postprocessing") => "▶",
+        _ => "○",
+    }
 }
 
 /// @brief 제품의 영속 작업 상태를 화면에서 읽는 이름으로 바꾼다.

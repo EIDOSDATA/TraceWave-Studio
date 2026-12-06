@@ -2,14 +2,16 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, Context, Div, Entity, FocusHandle, Global, Role, Subscription, Window, div, prelude::*, px, rgb};
+use gpui::{App, Context, Div, Entity, FocusHandle, Global, Role, ScrollHandle, Subscription, Window, div, prelude::*, px, rgb};
 use tracewave_core::DesktopPreferences;
 
 use crate::note::Note;
 use crate::recent_projects::settings_directory;
-use crate::workspace::{control, label, named_control_frame, section_title};
+use crate::workspace::{label, section_title};
 
+mod accessibility;
 mod keyboard;
+pub(crate) use accessibility::{SystemColors, system_colors};
 pub(crate) use keyboard::Command as ShortcutCommand;
 
 #[derive(Default)]
@@ -51,6 +53,7 @@ pub(super) struct PreferencesView
     writing: bool,
     display_focus: FocusHandle,
     section: Section,
+    body_scroll: ScrollHandle,
     shortcut_query: Entity<Note>,
     shortcut_selection: ShortcutCommand,
     capturing_shortcut: bool,
@@ -71,13 +74,14 @@ impl PreferencesView
             Ok(saved) => (Some(saved), None),
             Err(error) => (None, Some((error,true))),
         };
+        cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
         let display_focus = cx.focus_handle().tab_index(1).tab_stop(true);
         display_focus.focus(window,cx);
         let shortcut_query = cx.new(|cx| Note::new("preferences-key-query", "명령 검색 · 이름 또는 단축키", cx).with_tab_index(10));
         let observe_shortcut_query = cx.observe(&shortcut_query, |_, _, cx| cx.notify());
         Self {
             directory, saved, draft: saved.unwrap_or_else(|| current(cx)), writing: false, display_focus,
-            section: Section::Display, shortcut_query, shortcut_selection: ShortcutCommand::Palette,
+            section: Section::Display, body_scroll: ScrollHandle::new(), shortcut_query, shortcut_selection: ShortcutCommand::Palette,
             capturing_shortcut: false, capture_button: cx.focus_handle().tab_index(20).tab_stop(true),
             _observe_shortcut_query: observe_shortcut_query, status,
         }
@@ -135,21 +139,18 @@ impl PreferencesView
         }
     }
 
-    fn content(&self, scale_factor: f32, cx: &mut Context<Self>) -> Div
+    fn content(&self, scale_factor: f32, colors: Option<SystemColors>, cx: &mut Context<Self>) -> Div
     {
         let contents = div().flex().flex_col().gap_3().w_full();
         match self.section
         {
             Section::Display => contents
                 .child(section_title("글자와 컨트롤 크기"))
-                .child(label("preferences-dpi",format!("현재 디스플레이 배율 {:.0}%",100. * scale_factor)))
-                .child(toggle("preferences-large", "앱 글자와 컨트롤 125%", self.draft.larger_controls)
-                    .on_click(cx.listener(|view, _, _, cx| view.edit(|draft| draft.larger_controls = !draft.larger_controls,cx)))),
-            Section::Keyboard => self.keyboard_content(contents, cx),
-            Section::Accessibility => contents
-                .child(section_title("색상과 접근성"))
-                .child(toggle("preferences-focus", "텍스트 입력의 초점 테두리 강조", self.draft.strong_input_focus)
-                    .on_click(cx.listener(|view, _, _, cx| view.edit(|draft| draft.strong_input_focus = !draft.strong_input_focus,cx)))),
+                .child(accessibility::system_label("preferences-dpi", format!("현재 디스플레이 배율 {:.0}%", 100. * scale_factor), colors))
+                .child(toggle("preferences-large", "앱 글자와 컨트롤 125%", self.draft.larger_controls, 4, colors)
+                    .on_click(cx.listener(|view, _, _, cx| view.edit(|draft| draft.larger_controls = !draft.larger_controls, cx)))),
+            Section::Keyboard => self.keyboard_content(contents, colors, cx),
+            Section::Accessibility => self.accessibility_content(contents, scale_factor, colors, cx),
         }
     }
 }
@@ -159,6 +160,7 @@ impl Render for PreferencesView
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         scale(window,cx);
+        let colors = system_colors(current(cx));
         let dirty = self.saved.is_some_and(|saved| saved != self.draft);
         let status = self.status.as_ref().map_or_else(|| {
             if dirty {"미적용 환경설정".to_owned()} else {"저장된 환경설정".to_owned()}
@@ -171,16 +173,20 @@ impl Render for PreferencesView
             (Section::Accessibility,"색상 / 접근성","preferences-accessibility"),
         ].into_iter().enumerate()
         {
-            tabs = tabs.child(control(id,title,1 + index as isize).role(Role::Tab).aria_selected(self.section == section)
+            let selected = self.section == section;
+            let tab = accessibility::system_control(id, title, 1 + index as isize, colors, selected).role(Role::Tab).aria_selected(selected)
                 .when(section == Section::Display, |tab| tab.track_focus(&self.display_focus))
-                .when(self.section == section, |tab| tab.bg(rgb(0xdceaf8)))
+                .when(colors.is_none() && selected, |tab| tab.bg(rgb(0xdceaf8)));
+            tabs = tabs.child(tab
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.section = section;
+                    view.body_scroll.set_offset(Default::default());
                     view.capturing_shortcut = false;
                     cx.notify();
                 })));
         }
         super::panel()
+            .when_some(colors, |panel, colors| panel.bg(rgb(colors.background)).text_color(rgb(colors.foreground)))
             .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
                 if view.capturing_shortcut && view.capture_button.is_focused(window)
                 {
@@ -192,34 +198,45 @@ impl Render for PreferencesView
                     cx.stop_propagation();
                     window.remove_window();
                 }
+                else if matches!(event.keystroke.key.as_str(), "pageup" | "pagedown")
+                {
+                    let scroll = &view.body_scroll;
+                    let step = scroll.bounds().size.height * 0.85;
+                    let delta = if event.keystroke.key == "pageup" {step} else {-step};
+                    let offset = scroll.offset();
+                    let y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+                    scroll.set_offset(gpui::point(offset.x, y));
+                    cx.stop_propagation();
+                    cx.notify();
+                }
             }))
             .child(super::heading("preferences-title","환경설정 / 화면과 키보드".into()))
             .child(tabs)
-            .child(div().id("preferences-body").w_full().min_h_0().flex_1().overflow_y_scroll()
-                .child(self.content(window.scale_factor(),cx)))
+            .child(div().id("preferences-body").w_full().min_h_0().flex_1().overflow_y_scroll().track_scroll(&self.body_scroll)
+                .child(self.content(window.scale_factor(), colors, cx)))
             .child(div().id("preferences-status").accessibility_id("preferences-status")
                 .role(if self.status.as_ref().is_some_and(|status| status.1) {Role::Alert} else {Role::Status})
                 .aria_label(status.clone()).child(status))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("preferences-default","기본값",25)
+                .child(accessibility::system_control("preferences-default", "기본값", 25, colors, false)
                     .on_click(cx.listener(|view, _, _, cx| view.edit(|draft| *draft = DesktopPreferences::default(),cx))))
-                .child(control("preferences-cancel",if dirty {"변경 취소"} else {"닫기"},26)
+                .child(accessibility::system_control("preferences-cancel", if dirty {"변경 취소"} else {"닫기"}, 26, colors, false)
                     .on_click(cx.listener(|view, _, window, _| {
                         if view.can_close()
                         {
                             window.remove_window();
                         }
                     })))
-                .child(control("preferences-apply","설정 적용",27)
-                    .when(!dirty || self.writing, |button| button.text_color(rgb(0x627386)))
+                .child(accessibility::system_control("preferences-apply", "설정 적용", 27, colors, false)
+                    .when(colors.is_none() && (!dirty || self.writing), |button| button.text_color(rgb(0x627386)))
                     .on_click(cx.listener(|view, _, _, cx| view.apply(cx)))))
     }
 }
 
 /// @brief 설정값을 글자와 UI Automation의 체크 상태로 함께 보여준다.
-fn toggle(id: &'static str, title: &'static str, checked: bool) -> gpui::Stateful<Div>
+fn toggle(id: &'static str, title: &'static str, checked: bool, order: isize, colors: Option<SystemColors>) -> gpui::Stateful<Div>
 {
     let state = if checked {gpui::accesskit::Toggled::True} else {gpui::accesskit::Toggled::False};
-    named_control_frame(id,title,4).role(Role::CheckBox).aria_toggled(state)
+    accessibility::system_frame(id, title, order, colors, false).role(Role::CheckBox).aria_toggled(state)
         .child(format!("{}  {title}", if checked {"✓"} else {"□"}))
 }

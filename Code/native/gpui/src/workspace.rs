@@ -1320,12 +1320,20 @@ pub(crate) fn named_control_frame(
     id: impl Into<gpui::SharedString>, title: impl Into<gpui::SharedString>, tab_index: isize,
 ) -> gpui::Stateful<gpui::Div>
 {
-    let id = id.into();
-    div().id(id.clone()).accessibility_id(id).role(Role::Button).aria_label(title)
-        .tab_index(tab_index).px_2().py_1().rounded(px(4.))
+    control_frame_base(id, title, tab_index)
         .border_1().border_color(rgb(0x8298aa))
         .focus(|style| style.border_color(rgb(0x125ca5)))
-        .hover(|style| style.bg(rgb(0xdceaf8))).bg(rgb(0xf8fafc)).cursor_pointer()
+        .hover(|style| style.bg(rgb(0xdceaf8))).bg(rgb(0xf8fafc))
+}
+
+/// @brief 상호작용 색상을 적용하기 전에 버튼의 크기와 접근성 의미를 만든다.
+pub(crate) fn control_frame_base(
+    id: impl Into<gpui::SharedString>, title: impl Into<gpui::SharedString>, tab_index: isize,
+) -> gpui::Stateful<gpui::Div>
+{
+    let id = id.into();
+    div().id(id.clone()).accessibility_id(id).role(Role::Button).aria_label(title)
+        .tab_index(tab_index).px_2().py_1().rounded(px(4.)).cursor_pointer()
 }
 
 /// @brief 입력 초점이 바뀌면 연결한 영역을 스크롤 뷰에 표시한다.

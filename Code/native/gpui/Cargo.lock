@@ -5408,6 +5408,7 @@ dependencies = [
  "tracewave-core",
  "unicode-segmentation",
  "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]

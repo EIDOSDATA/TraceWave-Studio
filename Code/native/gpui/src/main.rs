@@ -311,7 +311,10 @@ impl Studio
         let bounds = Bounds::centered(None, size(px(430.), px(220.)), cx);
         match cx.open_window(window_options(NOTE_TITLE, bounds), move |window, cx| {
             note.read(cx).focus.clone().focus(window, cx);
-            cx.new(|cx| Detached { note, close_button: cx.focus_handle().tab_index(1).tab_stop(true) })
+            cx.new(|cx| {
+                cx.observe_window_activation(window, |_, _, cx| cx.refresh_windows()).detach();
+                Detached { note, close_button: cx.focus_handle().tab_index(1).tab_stop(true) }
+            })
         })
         {
             Ok(window) =>
@@ -560,6 +563,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
             note.read(cx).focus.clone().focus(window, cx);
             let detached_note = cx.new(|cx| Note::new("detached-note", "분리 창 메모", cx));
             cx.new(|cx| {
+                cx.observe_window_activation(window, |_, _, cx| cx.refresh_windows()).detach();
                 let mut studio = Studio {
                     workspace: None,
                     note,

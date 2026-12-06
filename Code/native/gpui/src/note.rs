@@ -388,24 +388,19 @@ impl Render for Note
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         let entity = cx.entity();
-        let strong_focus = crate::preferences::current(cx).strong_input_focus;
-        div().w_full().flex().flex_col().gap(px(7.)).child(self.name.clone())
+        let preferences = crate::preferences::current(cx);
+        let colors = crate::preferences::system_colors(preferences);
+        let focus_color = colors.map_or(if preferences.strong_input_focus {0x172e4a} else {0x24679a}, |colors| colors.selection);
+        div().w_full().flex().flex_col().gap(px(7.))
+            .when_some(colors, |note, colors| note.bg(rgb(colors.background)).text_color(rgb(colors.foreground)))
+            .child(self.name.clone())
             .child(div().id(self.id.clone())
                 .accessibility_id(self.id.clone())
                 .role(gpui::Role::TextInput)
                 .aria_label(self.name.clone())
                 .aria_value(self.text.content.clone())
                 .track_focus(&self.focus)
-                .focus(move |style| {
-                    if strong_focus
-                    {
-                        style.border_4().border_color(rgb(0x172e4a))
-                    }
-                    else
-                    {
-                        style.border_color(rgb(0x24679a))
-                    }
-                })
+                .focus(move |style| style.border_color(rgb(focus_color)))
                 .on_key_down(cx.listener(Self::key_down))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::clicked))
                 .on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {
@@ -417,14 +412,16 @@ impl Render for Note
                         });
                     }
                 })
-                .w_full().p(px(10.)).border_2().border_color(rgb(0x91a7ba))
-                .rounded(px(5.)).bg(rgb(0xffffff)).overflow_hidden()
+                .w_full().border_2().p(px(10.))
+                .when(preferences.strong_input_focus || colors.is_some(), |input| input.border_4().p(px(8.)))
+                .border_color(rgb(colors.map_or(0x91a7ba, |colors| colors.foreground)))
+                .rounded(px(5.)).bg(rgb(colors.map_or(0xffffff, |colors| colors.background))).overflow_hidden()
                 .text_size(gpui::rems(19. / 16.)).line_height(gpui::rems(27. / 16.))
-                .child(NoteElement(cx.entity())))
+                .child(NoteElement(cx.entity(), colors)))
     }
 }
 
-struct NoteElement(Entity<Note>);
+struct NoteElement(Entity<Note>, Option<crate::preferences::SystemColors>);
 
 impl Element for NoteElement
 {
@@ -459,40 +456,52 @@ impl Element for NoteElement
         let note = self.0.read(cx);
         let style = window.text_style();
         let text: SharedString = note.text.content.clone().into();
-        let run = |len, underline| TextRun {
-            len, color: style.color, font: style.font(), underline,
-            background_color: None, strikethrough: None,
-        };
-        let mut runs = vec![run(text.len(), None)];
-        if let Some(marked) = note.text.marked_range()
+        let focus = note.focus.clone();
+        let focused = focus.is_focused(window);
+        let selection = note.text.selection();
+        let selection_text = self.1.filter(|_| focused && !selection.is_empty())
+            .map(|colors| rgb(colors.selection_text).into());
+        let marked = note.text.marked_range();
+        let mut cuts = vec![0, text.len()];
+        if let Some(range) = &marked
         {
-            runs = vec![
-                run(marked.start, None),
-                run(marked.len(), Some(UnderlineStyle { color: Some(style.color), thickness: px(1.), wavy: false })),
-                run(text.len() - marked.end, None),
-            ];
-            runs.retain(|run| run.len > 0);
+            cuts.extend([range.start, range.end]);
         }
+        if selection_text.is_some()
+        {
+            cuts.extend([selection.start, selection.end]);
+        }
+        cuts.sort_unstable();
+        let runs = cuts.windows(2).filter_map(|pair| {
+            let start = pair[0];
+            let end = pair[1];
+            if start == end
+            {
+                return None;
+            }
+            let color = selection_text.filter(|_| selection.start <= start && end <= selection.end).unwrap_or(style.color);
+            let underline = marked.as_ref().filter(|marked| marked.start <= start && end <= marked.end)
+                .map(|_| UnderlineStyle { color: Some(color), thickness: px(1.), wavy: false });
+            Some(TextRun { len: end - start, color, font: style.font(), underline, background_color: None, strikethrough: None })
+        }).collect::<Vec<_>>();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line = window.text_system().shape_line(text, font_size, &runs, None);
         let caret_x = line.x_for_index(note.text.caret);
         let shift = (caret_x - (bounds.size.width - px(2.))).max(px(0.));
         let origin = point(bounds.left() - shift, bounds.top());
-        let focus = note.focus.clone();
-        let selection = note.text.selection();
-        if focus.is_focused(window)
+        if focused
         {
             if selection.is_empty()
             {
                 let caret = Bounds::new(point(origin.x + caret_x, origin.y), size(px(1.5), bounds.size.height));
-                window.paint_quad(fill(caret, rgb(0x123857)));
+                window.paint_quad(fill(caret, rgb(self.1.map_or(0x123857, |colors| colors.foreground))));
             }
             else
             {
                 let left = origin.x + line.x_for_index(selection.start);
                 let right = origin.x + line.x_for_index(selection.end);
                 let selected = Bounds::new(point(left.min(right), origin.y), size((right - left).abs(), bounds.size.height));
-                window.paint_quad(fill(selected, rgb(0xc3ddf5)));
+                window.paint_quad(fill(selected, rgb(self.1.map_or(0xc3ddf5, |colors| colors.selection))));
             }
         }
         let _ = line.paint(origin, window.line_height(), gpui::TextAlign::Left, None, window, cx);

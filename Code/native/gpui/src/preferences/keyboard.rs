@@ -3,7 +3,8 @@
 use gpui::{Context, Div, Keystroke, Role, Window, div, prelude::*, rgb};
 use tracewave_core::DesktopShortcuts;
 
-use super::{PreferencesView, control, label, named_control_frame, section_title, toggle};
+use super::{PreferencesView, SystemColors, section_title, toggle};
+use super::accessibility::{system_control, system_frame, system_label};
 
 /// @brief 본창과 설정 창에서 같은 단축키 정의를 사용한다.
 #[derive(Clone, Copy, PartialEq)]
@@ -149,7 +150,7 @@ impl PreferencesView
         cx.notify();
     }
 
-    pub(super) fn keyboard_content(&self, contents: Div, cx: &mut Context<Self>) -> Div
+    pub(super) fn keyboard_content(&self, contents: Div, colors: Option<SystemColors>, cx: &mut Context<Self>) -> Div
     {
         let query = self.shortcut_query.read(cx).value().trim().to_lowercase();
         let keys = self.draft.shortcuts;
@@ -170,9 +171,10 @@ impl PreferencesView
                 continue;
             }
             let selected = self.shortcut_selection == command;
-            rows = rows.child(named_control_frame(format!("preferences-shortcut-{id}"), format!("{title} · {key} · {scope}"), 12 + count)
-                .aria_selected(selected).when(selected, |row| row.bg(rgb(0xdceaf8)))
-                .child(format!("{title} · {key} · {scope}"))
+            let row = system_frame(format!("preferences-shortcut-{id}"), format!("{title} · {key} · {scope}"), 12 + count, colors, selected)
+                .aria_selected(selected).when(colors.is_none() && selected, |row| row.bg(rgb(0xdceaf8)))
+                .child(format!("{title} · {key} · {scope}"));
+            rows = rows.child(row
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.shortcut_selection = command;
                     view.capturing_shortcut = false;
@@ -186,25 +188,25 @@ impl PreferencesView
         contents
             .child(section_title("키보드"))
             .child(self.shortcut_query.clone())
-            .child(rows.when(count == 0, |rows| rows.child(label("preferences-shortcut-empty", "일치하는 명령 없음".to_owned()))))
-            .child(label("preferences-shortcut-selection", format!("선택한 명령 · {title} · {}", command.shortcut(keys))))
+            .child(rows.when(count == 0, |rows| rows.child(system_label("preferences-shortcut-empty", "일치하는 명령 없음".to_owned(), colors))))
+            .child(system_label("preferences-shortcut-selection", format!("선택한 명령 · {title} · {}", command.shortcut(keys)), colors))
             .when(command.number(keys).is_some() && self.saved.is_some() && !self.writing, |contents| {
                 contents.child(div().flex().flex_wrap().gap_2()
-                    .child(control("preferences-key-capture", if self.capturing_shortcut {"새 키를 누르십시오 · Esc 취소"} else {"키 입력 받기"}, 20)
+                    .child(system_control("preferences-key-capture", if self.capturing_shortcut {"새 키를 누르십시오 · Esc 취소"} else {"키 입력 받기"}, 20, colors, false)
                         .track_focus(&self.capture_button).on_click(cx.listener(|view, _, window, cx| {
                             view.capturing_shortcut = true;
                             view.status = None;
                             view.capture_button.focus(window, cx);
                             cx.notify();
                         })))
-                    .child(control("preferences-key-restore", "선택 명령 기본값 복원", 21).on_click(cx.listener(|view, _, _, cx| {
+                    .child(system_control("preferences-key-restore", "선택 명령 기본값 복원", 21, colors, false).on_click(cx.listener(|view, _, _, cx| {
                         if let Some(key) = view.shortcut_selection.number(DesktopShortcuts::default())
                         {
                             view.set_shortcut(key, cx);
                         }
                     }))))
             })
-            .child(toggle("preferences-hints", "작업 영역에 단축키 안내 표시", self.draft.keyboard_hints).tab_index(22)
+            .child(toggle("preferences-hints", "작업 영역에 단축키 안내 표시", self.draft.keyboard_hints, 22, colors)
                 .on_click(cx.listener(|view, _, _, cx| view.edit(|draft| draft.keyboard_hints = !draft.keyboard_hints, cx))))
     }
 }

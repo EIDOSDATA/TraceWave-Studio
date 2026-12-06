@@ -619,7 +619,8 @@ fn magnitude_plot(
     b.vertical = vertical;
     let range = format!("{}…{} {unit}", scalar(vertical[0]), scalar(vertical[1])).trim_end().to_owned();
     let labels = names.into_iter().zip(counts).enumerate().filter_map(|(index,(name,count))| {
-        Some((index,format!("{} · {count}개",name?)))
+        let line = ["실선", "파선"][index];
+        Some((index,format!("{} · {line} · {count}개",name?)))
     }).collect::<Vec<_>>();
     let legend = labels.iter().map(|(_,text)| text.as_str()).collect::<Vec<_>>().join(" · ");
     let [first, last] = a.horizontal.map(|frequency| frequency / 1e9);

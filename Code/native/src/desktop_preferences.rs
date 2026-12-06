@@ -19,6 +19,8 @@ pub struct DesktopPreferences
     pub larger_controls: bool,
     pub keyboard_hints: bool,
     pub strong_input_focus: bool,
+    pub use_studio_colors: bool,
+    pub hide_status_symbols: bool,
     pub shortcuts: DesktopShortcuts,
 }
 
