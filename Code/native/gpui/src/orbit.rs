@@ -10,6 +10,9 @@ use std::rc::Rc;
 use tracewave_core::{CadMesh, Project, Result};
 use uuid::Uuid;
 
+mod section;
+use section::{Plane, SectionView};
+
 pub(crate) struct OrbitView
 {
     mesh: Rc<CadMesh>,
@@ -17,6 +20,7 @@ pub(crate) struct OrbitView
     camera: Camera,
     layers: Vec<(Uuid, String)>,
     hidden_layers: Rc<BTreeSet<Uuid>>,
+    section: Option<SectionView>,
     frame: Rc<RefCell<Option<Frame>>>,
     chosen: Option<usize>,
 }
@@ -34,6 +38,7 @@ impl OrbitView
             camera: Camera { azimuth: 0.0, elevation: 0.42, zoom: 1.0 },
             layers,
             hidden_layers: Rc::default(),
+            section: None,
             frame: Rc::default(),
             chosen: None,
         })
@@ -51,9 +56,13 @@ impl OrbitView
         let layout_mesh = self.mesh.clone();
         let paint_mesh = self.mesh.clone();
         let hidden = self.hidden_layers.clone();
-        let visible_bodies = self.mesh.bodies.iter().filter(|body| !hidden.contains(&body.identity.layer_id)).count();
+        let section = self.section.as_ref().and_then(SectionView::plane);
+        let visible_bodies = self.mesh.bodies.iter().filter(|body|
+            !hidden.contains(&body.identity.layer_id)
+                && section.is_none_or(|plane| body.vertices.iter().any(|vertex| plane.contains(vertex)))).count();
         let camera = self.camera;
         let envelope = self.envelope;
+        let section_controls = self.section.as_ref().map(|section| section.render(envelope, cx));
         let chosen = self.chosen;
         let click = cx.listener(|workspace, event: &ClickEvent, _, cx| {
             if let (Some(orbit), ClickEvent::Mouse(event)) = (&mut workspace.orbit, event)
@@ -92,6 +101,16 @@ impl OrbitView
         div().w_full().flex().flex_col().gap_2().child(section_title("CAD 표시 메시"))
             .child(label("cad-revision", caption))
             .child(label("cad-run", format!("CAD 실행 {}", self.mesh.run_id)))
+            .child(div().flex().child(control("cad-section-toggle", "단면", 15)
+                .aria_selected(self.section.is_some()).when(self.section.is_some(), |button| button.bg(rgb(0xdceaf8)))
+                .on_click(cx.listener(|workspace, _, _, cx| {
+                    if let Some(orbit) = &mut workspace.orbit
+                    {
+                        orbit.section = if orbit.section.is_some() { None } else { Some(SectionView::new(orbit.envelope, cx)) };
+                        orbit.refresh_section(cx);
+                    }
+                }))))
+            .when_some(section_controls, |panel, controls| panel.child(controls))
             .child(div().id("cad-layer-list").accessibility_id("cad-layer-list").role(Role::Group)
                 .aria_label("3D 레이어 표시").flex().flex_wrap().gap_2()
                 .children(self.layers.iter().enumerate().map(|(index, (id, title))| {
@@ -114,7 +133,7 @@ impl OrbitView
                     let mut frame = create.borrow_mut();
                     if !frame.as_ref().is_some_and(|frame| frame.bounds == bounds && frame.camera == camera)
                     {
-                        *frame = Some(project(&layout_mesh, bounds, envelope, camera, &hidden));
+                        *frame = Some(project(&layout_mesh, bounds, envelope, camera, &hidden, section));
                     }
                 }, move |_, _, window, _| {
                     if let Some(frame) = draw.borrow().as_ref()
@@ -184,6 +203,8 @@ fn source_layers(mesh: &CadMesh, document: &Value) -> Vec<(Uuid, String)>
 struct Envelope
 {
     center: [f64; 3],
+    low: [f64; 3],
+    high: [f64; 3],
     diameter: f64,
 }
 
@@ -202,7 +223,7 @@ impl Envelope
             });
         let center = std::array::from_fn(|i| (hi[i] + lo[i]) * 0.5);
         let diameter = (hi[0] - lo[0]).hypot(hi[1] - lo[1]).hypot(hi[2] - lo[2]).max(1e-6);
-        Self { center, diameter }
+        Self { center, low: lo, high: hi, diameter }
     }
 }
 
@@ -234,9 +255,11 @@ struct Frame
     bounds: Bounds<Pixels>,
     camera: Camera,
     triangles: Vec<Triangle>,
+    cut_lines: Vec<[Vertex; 2]>,
 }
 
-fn project(mesh: &CadMesh, bounds: Bounds<Pixels>, envelope: Envelope, camera: Camera, hidden: &BTreeSet<Uuid>) -> Frame
+fn project(mesh: &CadMesh, bounds: Bounds<Pixels>, envelope: Envelope, camera: Camera,
+    hidden: &BTreeSet<Uuid>, section: Option<Plane>) -> Frame
 {
     let (sin, cos) = camera.azimuth.sin_cos();
     let (lift, inclination) = camera.elevation.sin_cos();
@@ -253,16 +276,35 @@ fn project(mesh: &CadMesh, bounds: Bounds<Pixels>, envelope: Envelope, camera: C
         }
     };
     let mut triangles = Vec::new();
+    let mut cut_lines = Vec::new();
     for (index, body) in mesh.bodies.iter().enumerate().filter(|(_, body)| !hidden.contains(&body.identity.layer_id))
     {
         let vertices: Vec<_> = body.vertices.iter().map(project_vertex).collect();
-        triangles.extend(body.triangles.iter().map(|[a, b, c]| {
-            let vertices = [vertices[*a], vertices[*b], vertices[*c]];
-            Triangle { vertices, body: index, depth: vertices.iter().map(|v| v.depth).sum::<f64>() / 3.0 }
-        }));
+        for face in &body.triangles
+        {
+            let visible = face.map(|i| vertices[i]);
+            if let Some(plane) = section
+            {
+                let polygon = plane.clip(face.map(|i| body.vertices[i]), visible);
+                for end in 2..polygon.size
+                {
+                    triangles.push(triangle(index, [polygon.points[0], polygon.points[end - 1], polygon.points[end]]));
+                }
+                cut_lines.extend(polygon.cut_line);
+            }
+            else
+            {
+                triangles.push(triangle(index, visible));
+            }
+        }
     }
     triangles.sort_by(|a, b| a.depth.total_cmp(&b.depth));
-    Frame { bounds, camera, triangles }
+    Frame { bounds, camera, triangles, cut_lines }
+}
+
+fn triangle(body: usize, vertices: [Vertex; 3]) -> Triangle
+{
+    Triangle { body, vertices, depth: vertices.iter().map(|vertex| vertex.depth).sum::<f64>() / 3.0 }
 }
 
 fn paint(window: &mut Window, mesh: &CadMesh, frame: &Frame, selected: Option<usize>)
@@ -286,6 +328,20 @@ fn paint(window: &mut Window, mesh: &CadMesh, frame: &Frame, selected: Option<us
         if let Ok(path) = path.build()
         {
             window.paint_path(path, rgb(color));
+        }
+    }
+    if !frame.cut_lines.is_empty()
+    {
+        let mut line = PathBuilder::stroke(px(1.4));
+        for segment in &frame.cut_lines
+        {
+            let [start, end] = segment.map(|vertex| point(px(vertex.x as f32), px(vertex.y as f32)));
+            line.move_to(start);
+            line.line_to(end);
+        }
+        if let Ok(path) = line.build()
+        {
+            window.paint_path(path, rgb(0x145695));
         }
     }
 }
@@ -339,6 +395,7 @@ mod tests
             bounds: Bounds::default(),
             camera: Camera { azimuth: 0.0, elevation: 0.0, zoom: 1.0 },
             triangles: vec![triangle(2, [3.0, 0.0, 0.0], 1.0), triangle(6, [1.5, 1.5, 1.5], 1.5)],
+            cut_lines: Vec::new(),
         };
         assert_eq!(hit(&frame, point(px(1.), px(1.))), Some(2));
         assert_eq!(hit(&frame, point(px(8.), px(1.))), Some(6));
