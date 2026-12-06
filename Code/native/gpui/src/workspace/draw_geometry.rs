@@ -2,7 +2,7 @@
 
 use gpui::{Context, Div, Entity, FocusHandle, Pixels, Point, Window, div, point, prelude::*, px, rgb};
 use serde_json::{Value, json};
-use tracewave_core::{Error, Result};
+use tracewave_core::{Error, LengthDisplayUnit, Result};
 use uuid::Uuid;
 
 use crate::board_scene::{Anchor, Coordinate, Curve, Drawing, Endpoint, LayerVisibility, PickedPoint, Projection, SnapTargets};
@@ -96,6 +96,7 @@ pub(super) struct Draft
     command: Uuid,
     id: Uuid,
     layer: Option<Uuid>,
+    unit: LengthDisplayUnit,
     width: Entity<Note>,
     x: Entity<Note>,
     y: Entity<Note>,
@@ -109,14 +110,15 @@ pub(super) struct Draft
 
 impl Draft
 {
-    fn new(tool: Tool, revision: Uuid, cx: &mut Context<Workspace>) -> Self
+    fn new(tool: Tool, revision: Uuid, unit: LengthDisplayUnit, cx: &mut Context<Workspace>) -> Self
     {
-        let width = cx.new(|cx| Note::new("draw-width", "선폭 (mm)", cx).with_tab_index(51));
-        let x = cx.new(|cx| Note::new("draw-x", "다음 점 X (mm)", cx).with_tab_index(53));
-        let y = cx.new(|cx| Note::new("draw-y", "다음 점 Y (mm)", cx).with_tab_index(54));
+        let symbol = unit.symbol();
+        let width = cx.new(|cx| Note::new("draw-width", format!("선폭 ({symbol})"), cx).with_tab_index(51));
+        let x = cx.new(|cx| Note::new("draw-x", format!("다음 점 X ({symbol})"), cx).with_tab_index(53));
+        let y = cx.new(|cx| Note::new("draw-y", format!("다음 점 Y ({symbol})"), cx).with_tab_index(54));
         let save_focus = cx.focus_handle().tab_index(57).tab_stop(true);
         Self { tool, revision, command: Uuid::new_v4(), id: Uuid::new_v4(),
-            layer: None, width, x, y, save_focus, points: Vec::new(), cursor: None, constraints: false,
+            layer: None, unit, width, x, y, save_focus, points: Vec::new(), cursor: None, constraints: false,
             clockwise: false, applied: false }
     }
 
@@ -224,15 +226,17 @@ impl Draft
         Some(candidate)
     }
 
-    fn quantity(note: &Entity<Note>, cx: &Context<Workspace>) -> Result<f64>
+    /// @brief 키보드 입력은 표시 단위에서 공용 형상 편집의 밀리미터로 한 번만 환산한다.
+    fn quantity_mm(&self, note: &Entity<Note>, cx: &Context<Workspace>) -> Result<f64>
     {
         note.read(cx).committed_value().and_then(|value| value.trim().parse::<f64>().ok())
-            .filter(|value| value.is_finite()).ok_or(Error::Unit("mm 단위의 입력을 유한한 숫자로 확정하십시오."))
+            .map(|value| self.unit.to_mm(value)).filter(|value| value.is_finite())
+            .ok_or(Error::Unit("표시 단위의 입력을 유한한 숫자로 확정하십시오."))
     }
 
     fn command(&self, layer: Uuid, cx: &Context<Workspace>) -> Result<(&'static str, Value)>
     {
-        let width = Self::quantity(&self.width, cx)?;
+        let width = self.quantity_mm(&self.width, cx)?;
         if width <= 0.0
         {
             return Err(Error::Unit("선폭은 0보다 커야 합니다."));
@@ -322,8 +326,9 @@ impl Draft
                     })))
                 })
                 .children(self.points.iter().zip(self.tool.steps()).enumerate().map(|(index, (point, step))| {
-                    let [x, y] = point.position;
-                    let mut text = format!("{step} · X {x:.6} mm · Y {y:.6} mm");
+                    let [x, y] = point.position.map(|value| self.unit.from_mm(value));
+                    let symbol = self.unit.symbol();
+                    let mut text = format!("{step} · X {x:.6} {symbol} · Y {y:.6} {symbol}");
                     if let Some(relation) = point.relation
                     {
                         text.push_str(" · ");
@@ -395,7 +400,7 @@ impl Workspace
     pub(super) fn begin_geometry_draft(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>)
     {
         self.cancel_board_drag(cx);
-        let draft = Draft::new(tool, self.project.head(), cx);
+        let draft = Draft::new(tool, self.project.head(), self.length_unit, cx);
         draft.width.read(cx).focus.clone().focus(window, cx);
         self.geometry_draft = Some(draft);
         self.error = None;
@@ -485,7 +490,7 @@ impl Workspace
             return;
         };
         let result = (|| -> Result<()> {
-            let point = [Draft::quantity(&draft.x, cx)?, Draft::quantity(&draft.y, cx)?];
+            let point = [draft.quantity_mm(&draft.x, cx)?, draft.quantity_mm(&draft.y, cx)?];
             draft.push(DraftPoint { position: point, relation: None }, cx)
         })();
         if result.is_ok()

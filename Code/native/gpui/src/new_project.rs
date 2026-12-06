@@ -2,9 +2,9 @@
 
 use gpui::{ClickEvent, Context, Div, Entity, FocusHandle, Role, Window, div, prelude::*, rgb};
 use std::path::PathBuf;
-use tracewave_core::Project;
+use tracewave_core::{LengthDisplayUnit, Project};
 
-use crate::{Studio, heading, note::Note, workspace::{control, label}};
+use crate::{Studio, heading, note::Note, workspace::{control, label, named_control}};
 
 pub(super) struct NewProject
 {
@@ -12,6 +12,7 @@ pub(super) struct NewProject
     folder_name: Entity<Note>,
     folder_button: FocusHandle,
     parent: Option<PathBuf>,
+    length_unit: LengthDisplayUnit,
     publishing: bool,
 }
 
@@ -23,7 +24,7 @@ impl NewProject
         let folder_name = cx.new(|cx| Note::new("new-project-folder-name", "폴더 이름 (비우면 프로젝트 이름)", cx)
             .with_tab_index(7));
         Self { name, folder_name, folder_button: cx.focus_handle().tab_index(6).tab_stop(true),
-            parent: None, publishing: false }
+            parent: None, length_unit: LengthDisplayUnit::default(), publishing: false }
     }
 
     /// @brief 선택한 상위 폴더를 표시하고 취소나 오류일 때는 폴더 단추로 돌아간다.
@@ -68,10 +69,26 @@ impl NewProject
             .child(div().child(control("new-project-choose-parent", "폴더 선택", 6).track_focus(&self.folder_button)
                 .on_click(cx.listener(Studio::choose_project))))
             .child(self.folder_name.clone())
+            .child(div().id("new-project-length-unit").accessibility_id("new-project-length-unit").role(Role::Group)
+                .aria_label("표시 길이 단위").flex().flex_wrap().items_center().gap_2()
+                .child("표시 길이 단위")
+                .children(LengthDisplayUnit::CHOICES.into_iter().enumerate().map(|(index, unit)| {
+                    let symbol = unit.symbol();
+                    let selected = self.length_unit == unit;
+                    named_control(format!("new-project-unit-{symbol}"), symbol, 8 + index as isize)
+                        .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
+                        .on_click(cx.listener(move |studio, _, _, cx| {
+                            if let Some(draft) = &mut studio.new_project
+                            {
+                                draft.length_unit = unit;
+                                cx.notify();
+                            }
+                        }))
+                })))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("create-new-project", "프로젝트 만들기", 8)
+                .child(control("create-new-project", "프로젝트 만들기", 11)
                     .on_click(cx.listener(Studio::create_new_project)))
-                .child(control("cancel-new-project", "취소", 9)
+                .child(control("cancel-new-project", "취소", 12)
                     .on_click(cx.listener(Studio::cancel_new_project))))
     }
 }
@@ -135,11 +152,12 @@ impl Studio
         };
         let folder = if folder.is_empty() { name.to_owned() } else { folder.to_owned() };
         let name = name.to_owned();
+        let length_unit = draft.length_unit;
         self.error = None;
         draft.publishing = true;
         cx.spawn_in(window, async move |entity, cx| {
             let result = cx.background_executor().spawn(async move {
-                Project::create_desktop_blank(&parent, &folder, &name)
+                Project::create_desktop_blank(&parent, &folder, &name, length_unit)
             }).await;
             let _ = cx.update(|window, cx| {
                 let _ = entity.update(cx, |studio, cx| studio.finish_new_project(result, window, cx));

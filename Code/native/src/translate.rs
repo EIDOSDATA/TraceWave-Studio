@@ -1,6 +1,6 @@
 //! @brief 직접 입력한 선형 도체의 위치를 원본의 SI 단위에서 변경한다.
 
-use crate::{Error, Result};
+use crate::{Error, LengthDisplayUnit, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
 use uuid::Uuid;
@@ -56,7 +56,10 @@ pub(crate) fn translate(document: &mut Value, request: &MoveRequest) -> Result<(
     let extensions = document["extensions"].as_object()
         .ok_or(Error::Schema("프로젝트 확장 객체가 필요합니다."))?;
     if document.get("pcb").is_some()
-        || extensions.keys().any(|key| !matches!(key.as_str(),"rfad.network-library" | crate::project::ANNOTATION_EXTENSION))
+        || extensions.iter().any(|(key, value)| {
+            !matches!(key.as_str(), "rfad.network-library" | crate::project::ANNOTATION_EXTENSION)
+                && !LengthDisplayUnit::is_view_extension(key, value)
+        })
     {
         return Err(Error::Unsupported("연동 편집을 수반할 수 있는 프로젝트입니다."));
     }

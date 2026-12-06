@@ -318,6 +318,35 @@ fn initial_revision()
 }
 
 #[test]
+fn display_length_preference_does_not_change_translation()
+{
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("표시 단위 편집");
+    let mut original = fixture();
+    let extension = "rfad.desktop-view";
+    original["extensions"][extension] = json!({"schema":"rfad.desktop-view/0.1","length_display_unit":"um"});
+    let mut project = Project::create(&path, &original).unwrap();
+    let before = project.head();
+    let request = test_move(&project);
+    let receipt = project.move_conductor(&request).unwrap();
+    project.save(receipt.new_revision).unwrap();
+    drop(project);
+
+    let mut reopened = Project::open(&path).unwrap();
+    let moved = reopened.read_revision(receipt.new_revision).unwrap();
+    assert_eq!(reopened.read_revision(before).unwrap(), original);
+    assert_eq!(moved["extensions"], original["extensions"]);
+    assert_eq!(moved["geometry"][0]["start"][0]["value_si"], 0.002);
+    assert_eq!(moved["geometry"][0]["width"], original["geometry"][0]["width"]);
+    assert_eq!(reopened.move_conductor(&request).unwrap(), receipt);
+
+    original["extensions"][extension]["unknown_ref"] = json!(request.geometry_id);
+    let mut unknown = Project::create(&folder.path().join("미지 표시 확장"), &original).unwrap();
+    let request = test_move(&unknown);
+    assert!(matches!(unknown.move_conductor(&request), Err(Error::Unsupported(_))));
+}
+
+#[test]
 fn move_save_reopen_and_replay()
 {
     let initial = fixture();

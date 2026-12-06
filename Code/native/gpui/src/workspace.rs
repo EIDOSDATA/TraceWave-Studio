@@ -38,6 +38,7 @@ pub struct Workspace
 {
     project: Project,
     title: SharedString,
+    length_unit: tracewave_core::LengthDisplayUnit,
     board: Rc<BoardDrawing>,
     drawing: Rc<Drawing>,
     visibility: LayerVisibility,
@@ -135,6 +136,7 @@ impl Workspace
         let mut view = Self {
             project,
             title: title.to_owned().into(),
+            length_unit: tracewave_core::LengthDisplayUnit::from_document(&document),
             board: Rc::new(board),
             drawing: Rc::new(drawing),
             visibility: LayerVisibility::default(),
@@ -352,6 +354,8 @@ impl Workspace
         let visibility = self.visibility.clone();
         let dimensions = self.board_bounds.clone();
         let (zoom, selected) = (self.zoom, self.selected);
+        let unit = self.length_unit;
+        let symbol = unit.symbol();
         let line = self.board.conductors.iter().find(|line| Some(line.id) == selected);
         let selected_label = selected.map_or_else(|| "선택한 도형 없음".to_owned(), |id| {
             let identifier = id.to_string();
@@ -359,7 +363,8 @@ impl Workspace
             let label = if name == identifier {identifier} else {format!("{name} · {identifier}")};
             match line
             {
-                Some(line) => format!("{label} · X {:.3} → {:.3} mm",line.start_mm[0],line.end_mm[0]),
+                Some(line) => format!("{label} · X {:.3} → {:.3} {symbol}",
+                    unit.from_mm(line.start_mm[0]), unit.from_mm(line.end_mm[0])),
                 None => label,
             }
         });
@@ -378,10 +383,10 @@ impl Workspace
         let draft_picture = drawing_shape.map(|draft| draft.picture());
         let show_layers = self.drawing.has_board() || !self.drawing.layers.is_empty();
         let shape_count = self.drawing.visible_shape_count(&self.visibility);
-        div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("기판"))
+        div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title(format!("기판 · {symbol}")))
             .when(show_layers && self.geometry_properties.is_none(), |panel| panel.child(self.layer_panel(cx)))
             .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
-                .aria_label(format!("기판의 평면 도형 {shape_count}개 · 단위 mm")).w_full().h(px(300.)).overflow_hidden()
+                .aria_label(format!("기판의 평면 도형 {shape_count}개 · 단위 {symbol}")).w_full().h(px(300.)).overflow_hidden()
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
                 .when_some(self.board_edit.focus.as_ref(), |board, focus| board.track_focus(focus))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_board_drag))
@@ -830,9 +835,10 @@ pub(crate) fn label(id: impl Into<gpui::SharedString>, text: String) -> gpui::St
         .text_sm().text_color(rgb(0x425970)).child(text)
 }
 
-pub(crate) fn section_title(name: &'static str) -> gpui::Stateful<gpui::Div>
+pub(crate) fn section_title(name: impl Into<SharedString>) -> gpui::Stateful<gpui::Div>
 {
-    div().id(name).role(Role::Heading).aria_level(2).aria_label(name).text_lg().child(name)
+    let name = name.into();
+    div().id(name.clone()).role(Role::Heading).aria_level(2).aria_label(name.clone()).text_lg().child(name)
 }
 
 fn describe_board(project: &Project, revision: Uuid, board: &BoardDrawing) -> Drawing

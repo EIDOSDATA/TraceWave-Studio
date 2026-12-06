@@ -4,7 +4,7 @@ use crate::archive::{Receiver, publish_project_folder, validate_path};
 use crate::jobs::{Job, MAX_JOBS, MAX_QUEUE, Operation};
 use crate::project::{MAX_RECEIPTS, RETENTION_SECONDS, ResponseReceipt, check_cached_request, external_key,
     read_limited, write_atomic_state};
-use crate::{Error, Project, Result, canonical_bytes};
+use crate::{Error, LengthDisplayUnit, Project, Result, canonical_bytes};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -297,7 +297,7 @@ impl Workspace
 impl Project
 {
     /// @brief 선택한 폴더 아래에 빈 설계의 첫 저장 개정을 원자적으로 게시한다.
-    pub fn create_desktop_blank(parent: &Path, folder: &str, name: &str) -> Result<PathBuf>
+    pub fn create_desktop_blank(parent: &Path, folder: &str, name: &str, unit: LengthDisplayUnit) -> Result<PathBuf>
     {
         validate_project_name(name)?;
         if folder.contains('/') || validate_path(folder).is_err()
@@ -310,7 +310,8 @@ impl Project
             return Err(Error::Conflict("기존 프로젝트 경로를 덮어쓸 수 없습니다."));
         }
         let target = parent.join(folder);
-        let initial = initial_document(name, OffsetDateTime::now_utc().unix_timestamp())?;
+        let mut initial = initial_document(name, OffsetDateTime::now_utc().unix_timestamp())?;
+        unit.write_preference(&mut initial);
         publish_initial_project(&target, &initial, |_| Ok(()))?;
         Ok(target)
     }

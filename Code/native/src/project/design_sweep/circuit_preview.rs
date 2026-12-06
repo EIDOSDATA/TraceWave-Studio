@@ -193,7 +193,7 @@ pub(super) fn physical_model(document: &Value) -> Result<Value>
     {
         for (key,value) in extensions
         {
-            if !EXCLUDED_EXTENSIONS.contains(&key.as_str())
+            if !EXCLUDED_EXTENSIONS.contains(&key.as_str()) && !crate::LengthDisplayUnit::is_view_extension(key, value)
             {
                 model["extensions"][key] = physical(value,document)?;
             }

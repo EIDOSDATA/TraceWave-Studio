@@ -40,7 +40,9 @@ pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BY
 mod design_validation;
 mod design_rule_view;
 mod desktop_recent;
+mod display_unit;
 pub use desktop_recent::{DesktopRecentProject, DesktopRecentStatus};
+pub use display_unit::LengthDisplayUnit;
 pub use design_rule_view::DesktopRuleInput;
 pub(crate) use design_rule_view::{APPLY as DESIGN_RULES_APPLY, CHECK as DESIGN_RULES_CHECK, GET as DESIGN_RULES_GET,
     PROFILE as DESIGN_RULES_PROFILE};

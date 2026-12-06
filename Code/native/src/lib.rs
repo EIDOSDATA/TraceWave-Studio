@@ -27,7 +27,7 @@ pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, Reflec
 pub use mesh::{CadBody, CadMesh};
 pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopOutputRequest, DesktopPackageKind,
     DesktopRecentProject, DesktopRecentStatus, DesktopRuleInput, FieldQuery, PinnedResultQuery,
-    PreparedJobDiagnostics, PreparedPackageCopy, PreparedResultExport, TargetAssessmentQuery,
+    LengthDisplayUnit, PreparedJobDiagnostics, PreparedPackageCopy, PreparedResultExport, TargetAssessmentQuery,
     NetworkFileFormat, Project, RadiationObservable, RadiationPattern, RadiationSample, Revision, SelectedCsvColumns, SelectedMeasurementAttachment,
     SelectedNetworkFile, SelectedPcbSources, SelectedTouchstone};
 pub use protocol::{Session, Transport};

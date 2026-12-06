@@ -330,7 +330,8 @@ impl Project
         let extensions = document["extensions"].as_object_mut().ok_or(Error::Integrity("복사할 설계 확장 목록이 없습니다."))?;
         let known = ["rfad.template-origin","rfad.precision-origin","rfad.pcb-selection","rfad.physical_setup",ORIGIN,
             LIBRARY,"rfad.solver-conditions","rfad.smart-dimensions","rfad.sketch-constraints","rfad.drawing-annotations"];
-        if extensions.keys().any(|key| !known.contains(&key.as_str()))
+        if extensions.iter().any(|(key, value)| !known.contains(&key.as_str())
+            && !crate::LengthDisplayUnit::is_view_extension(key, value))
         {
             return Err(Error::Unsupported("미지 확장의 복사 소유권을 확인할 수 없습니다."));
         }
