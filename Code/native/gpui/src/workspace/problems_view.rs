@@ -5,7 +5,8 @@ use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
 
-use super::{Pane, Workspace, control, job_view::JobDock, label, named_control, named_control_frame, section_title};
+use super::{Pane, Workspace, control, geometry_properties::has_geometry_input, job_view::JobDock, label,
+    named_control, named_control_frame, section_title};
 use crate::board_scene::{Drawing, LayerVisibility};
 
 const PURPOSES: [(&str, &str, &str); 3] = [
@@ -15,10 +16,18 @@ const PURPOSES: [(&str, &str, &str); 3] = [
 ];
 const PAGE_SIZE: usize = 8;
 
+#[derive(Clone)]
+struct GeometryInput
+{
+    geometry: Uuid,
+    field: String,
+}
+
 pub(super) struct ProblemView
 {
     purpose: usize,
     report: Option<Value>,
+    inputs: Vec<Option<GeometryInput>>,
     selected: Option<usize>,
     offset: usize,
     check_focus: FocusHandle,
@@ -28,7 +37,7 @@ impl ProblemView
 {
     fn new(cx: &mut Context<Workspace>) -> Self
     {
-        Self { purpose: 0, report: None, selected: None, offset: 0,
+        Self { purpose: 0, report: None, inputs: Vec::new(), selected: None, offset: 0,
             check_focus: cx.focus_handle().tab_index(24).tab_stop(true) }
     }
 
@@ -82,6 +91,7 @@ impl ProblemView
                                 {
                                     view.purpose = index;
                                     view.report = None;
+                                    view.inputs.clear();
                                     view.selected = None;
                                     view.offset = 0;
                                 }
@@ -125,16 +135,18 @@ impl ProblemView
             .children(rows[self.offset..end].iter().enumerate().map(|(index, row)| {
                 let position = self.offset + index;
                 let selected = self.selected == Some(position);
+                let input = self.inputs.get(position).and_then(Option::as_ref).cloned();
                 let mut targets = visible_targets(row, drawing, visibility);
                 let first = targets.next();
                 let multiple = targets.next().is_some();
                 let target = first.filter(|_| !multiple);
                 let subject = problem_subject(row, drawing);
-                let action = match (current, first.is_some(), multiple)
+                let action = match (current, input.is_some(), first.is_some(), multiple)
                 {
-                    (false, _, _) => "재검사",
-                    (true, true, true) => "대상 선택",
-                    (true, true, false) => "위치 이동",
+                    (false, _, _, _) => "재검사",
+                    (true, true, _, _) => "입력란 이동",
+                    (true, false, true, true) => "대상 선택",
+                    (true, false, true, false) => "위치 이동",
                     _ => "상세",
                 };
                 let title = format!("{} · 대상 {subject} · 검사 개정 {revision} · {action}", diagnostic_title(row));
@@ -153,14 +165,23 @@ impl ProblemView
                             ClickEvent::Mouse(event) => event.up.click_count == 2,
                             _ => false,
                         };
-                        if let Some(id) = target.filter(|_| jump && current)
+                        if jump && current
                         {
-                            workspace.locate_problem(revision, id, window, cx);
+                            if let Some(input) = &input
+                            {
+                                workspace.open_geometry_input_from_problem(revision, input.geometry, &input.field, window, cx);
+                                return;
+                            }
+                            if let Some(id) = target
+                            {
+                                workspace.locate_problem(revision, id, window, cx);
+                            }
                         }
                         cx.notify();
                     }))
             }));
-        let context = self.selected.and_then(|index| rows.get(index)).map(|row| {
+        let context = self.selected.and_then(|index| rows.get(index).map(|row| (index, row))).map(|(index, row)| {
+            let input = current.then(|| self.inputs.get(index).and_then(Option::as_ref).cloned()).flatten();
             let fields = row["field_paths"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>();
             let targets = visible_targets(row, drawing, visibility);
             div().w(relative(0.37)).min_w_0().flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
@@ -169,6 +190,9 @@ impl ProblemView
                 .child(label("problems-current-revision", format!("현재 편집 개정 {}", project.head())))
                 .when(!fields.is_empty(), |panel| panel.child(label("problems-fields", fields.join(" · "))))
                 .when_some(limit_values(row), |panel, values| panel.child(label("problems-limits", values)))
+                .when_some(input, |panel, input| panel.child(control("problems-open-geometry-input", "입력란으로 이동", 39)
+                    .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_geometry_input_from_problem(
+                        revision, input.geometry, &input.field, window, cx)))))
                 .when(current, |panel| panel.children(targets.enumerate().map(|(index, id)| {
                     let title = drawing.name(id).map_or_else(|| id.to_string(), str::to_owned);
                     named_control(format!("problems-locate-{id}"), format!("{title} 위치로 이동"), 40 + index as isize)
@@ -203,11 +227,18 @@ impl Workspace
     {
         if let Some(view) = self.problems.as_mut()
         {
-            match self.project.desktop_design_problems(PURPOSES[view.purpose].0)
+            let result = self.project.desktop_design_problems(PURPOSES[view.purpose].0).and_then(|report| {
+                let document = self.project.read_revision(self.project.head())?;
+                let inputs = report["diagnostics"].as_array().into_iter().flatten()
+                    .map(|row| geometry_input(row, &document)).collect();
+                Ok((report, inputs))
+            });
+            match result
             {
-                Ok(report) =>
+                Ok((report, inputs)) =>
                 {
                     view.report = Some(report);
+                    view.inputs = inputs;
                     view.offset = 0;
                     view.selected = None;
                     self.error = None;
@@ -244,6 +275,29 @@ impl Workspace
         }
         cx.notify();
     }
+}
+
+/// @brief 검사 경로를 현재 문서의 직접 입력 수량과 대조한다.
+fn geometry_input(row: &Value, document: &Value) -> Option<GeometryInput>
+{
+    row["field_paths"].as_array()?.iter().filter_map(Value::as_str).find_map(|path| {
+        let (owner, field) = path.strip_prefix("geometry.")?.split_once('.')?;
+        let geometry = Uuid::parse_str(owner).ok()?;
+        let shape = document["geometry"].as_array()?.iter().find(|shape| shape["id"] == owner)?;
+        let path = field.replace('[', ".").replace(']', "");
+        let key = format!("{path}.value");
+        if !has_geometry_input(&key)
+        {
+            return None;
+        }
+        let value = path.split('.').try_fold(shape, |value, segment| match segment.parse::<usize>()
+        {
+            Ok(index) => value.get(index),
+            Err(_) => value.get(segment),
+        })?;
+        value.get("value_si")?;
+        Some(GeometryInput { geometry, field: key })
+    })
 }
 
 /// @brief 검사 대상으로 실제 기록된 표시 중 기판 객체를 찾는다.
@@ -341,4 +395,25 @@ fn page_button(id: &'static str, title: &'static str, order: isize, offset: usiz
             cx.notify();
         }
     }))
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_direct_quantity_problems_open_geometry_inputs()
+    {
+        let id = Uuid::from_u128(3);
+        let document = json!({"geometry":[{"id":id,"width":{"value_si":null},
+            "start":[{"parameter_id":Uuid::from_u128(4)},{"value_si":null}]}]});
+        let path = |field: &str| json!({"field_paths":[format!("geometry.{id}.{field}")]});
+        let input = geometry_input(&path("width"), &document).expect("직접 선폭 입력");
+        assert_eq!(input.geometry, id);
+        assert_eq!(input.field, "width.value");
+        assert!(geometry_input(&path("start[0]"), &document).is_none());
+        assert_eq!(geometry_input(&path("start[1]"), &document).unwrap().field, "start.1.value");
+    }
 }
