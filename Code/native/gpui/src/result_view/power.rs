@@ -98,7 +98,7 @@ fn matching(metrics: &Value, frequency: f64) -> impl Iterator<Item = &Value>
     array(&metrics["table_rows"]).iter().filter(move |row| row["frequency_hz"].as_f64() == Some(frequency))
 }
 
-fn reference(descriptor: &Value) -> String
+pub(super) fn reference(descriptor: &Value) -> String
 {
     if descriptor["z0_frequency_dependent"] == true
     {

@@ -137,8 +137,8 @@ impl ResultView
             network: NetworkView::new(scroll, window, cx),
             smith: SmithView::new(scroll, window, cx),
             power: power::PowerView::new(scroll, window, cx),
-            radiation: RadiationView::new(cx),
-            pattern: PatternView::new(cx),
+            radiation: RadiationView::new(scroll, window, cx),
+            pattern: PatternView::new(scroll, window, cx),
             field: FieldView::new(),
             comparison: ComparisonView::new(cx),
             study: StudyView::new(cx),
@@ -656,7 +656,8 @@ impl ResultView
         {
             return panel.child(self.power.render(self, cx));
         }
-        panel = panel.child(self.source_identity());
+        let cut = self.tab == Tab::Pattern && !self.pattern.show_surface;
+        panel = panel.when(!cut, |panel| panel.child(self.source_identity()));
         if self.tab == Tab::Field
         {
             return panel.child(self.field.render(cx));
@@ -669,8 +670,8 @@ impl ResultView
                 Tab::Pattern => "방사 패턴 미기록",
                 Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
             };
-            return panel.child(status("result-power-state", message.to_owned()))
-                .child(warnings(&self.metrics));
+            return panel.when(cut, |panel| panel.child(self.source_identity()))
+                .child(status("result-power-state", message.to_owned())).child(warnings(&self.metrics));
         }
         let samples = array(&self.metrics["rows"]);
         let Some(sample) = samples.get(self.frequency) else
@@ -685,7 +686,12 @@ impl ResultView
         match self.tab
         {
             Tab::Polarization => panel.child(self.radiation.render(&self.detail, cx)),
-            Tab::Pattern => panel.child(self.pattern.render(cx)),
+            Tab::Pattern =>
+            {
+                let conditions = cut.then(|| source_conditions("cut", &self.detail, self.source_identity(),
+                    power::reference(&self.detail["descriptor"])));
+                panel.child(self.pattern.render(conditions, cx))
+            }
             Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
         }
     }

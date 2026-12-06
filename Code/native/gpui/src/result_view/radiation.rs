@@ -1,11 +1,11 @@
 //! @brief 같은 실행의 직접 각도 표본과 관측 목표를 표시한다.
 
-use gpui::{Context, Div, FocusHandle, Role, div, prelude::*, rgb};
+use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::{Value, json};
 use tracewave_core::Project;
 
 use super::{action, action_with_focus, array, status, table};
-use crate::workspace::{Workspace, control, section_title};
+use crate::workspace::{Workspace, control, scroll_focus, section_title};
 
 const PHI_PAGE_SIZE: usize = 5;
 
@@ -20,12 +20,18 @@ pub(super) struct RadiationView
     next_theta: FocusHandle,
     previous_phi: FocusHandle,
     next_phi: FocusHandle,
+    table_focus: FocusHandle,
+    table_anchor: ScrollAnchor,
+    _table_scroll: Subscription,
 }
 
 impl RadiationView
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
+        let table_focus = cx.focus_handle().tab_index(41).tab_stop(true);
+        let table_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let subscription = scroll_focus(&table_focus, &table_anchor, window, cx);
         Self {
             page: Value::Null,
             theta: 0,
@@ -36,6 +42,9 @@ impl RadiationView
             next_theta: cx.focus_handle().tab_index(36).tab_stop(true),
             previous_phi: cx.focus_handle().tab_index(37).tab_stop(true),
             next_phi: cx.focus_handle().tab_index(38).tab_stop(true),
+            table_focus,
+            table_anchor,
+            _table_scroll: subscription,
         }
     }
 
@@ -46,6 +55,14 @@ impl RadiationView
         self.phi_offset = 0;
         self.target = 0;
         self.error = None;
+    }
+
+    /// @brief 차트의 직접 θ와 φ를 포함하는 편파 표를 초기 선택한다.
+    pub(super) fn select_direction(&mut self, theta: usize, phi: usize) -> FocusHandle
+    {
+        self.theta = theta;
+        self.phi_offset = phi / PHI_PAGE_SIZE * PHI_PAGE_SIZE;
+        self.table_focus.clone()
     }
 
     /// @brief 주파수와 직접 각도 행을 원본 고정 식별자로 다시 확인한다.
@@ -124,12 +141,13 @@ impl RadiationView
                         })),
                 )));
         let rows = (self.phi_offset..phi_end).map(|index| polarization_row(&self.page, index)).collect();
-        panel
-            .child(table("radiation-samples", "원거리장 편파 표",
+        div().child(div().id("radiation-sample-area").accessibility_id("radiation-sample-area").role(Role::Group)
+            .aria_label("기록한 각도의 편파 수치").track_focus(&self.table_focus).anchor_scroll(Some(self.table_anchor.clone()))
+            .child(panel.child(table("radiation-samples", "원거리장 편파 표",
                 &["φ", "Eθ", "Eφ", "RHCP", "LHCP", "축비 / 상대 위상"], rows))
             .child(status("radiation-convention",
                 "직접 NF2FF 표본 · 복소 전계 V·s/m · openEMS 원편파 규약 · 독립 물리 검증 미확립".to_owned()))
-            .child(self.observation(array(&detail["radiation_targets"]).len(), cx))
+            .child(self.observation(array(&detail["radiation_targets"]).len(), cx))))
     }
 
     fn observation(&self, count: usize, cx: &mut Context<Workspace>) -> Div
