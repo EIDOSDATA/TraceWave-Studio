@@ -20,7 +20,7 @@ impl RecentProjects
 {
     pub(super) fn new(cx: &mut Context<Studio>) -> Self
     {
-        let search = cx.new(|cx| Note::new("recent-project-search", "프로젝트 이름 또는 경로 검색", cx).with_tab_index(5));
+        let search = cx.new(|cx| Note::new("recent-project-search", "프로젝트 이름 또는 경로 검색", cx).with_tab_index(6));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         Self { settings: settings_directory(), projects: Vec::new(), selected: None, search, loading: false, error: None }
     }
@@ -64,7 +64,7 @@ impl RecentProjects
                 let short_path = abbreviated_path(&project.path);
                 let short_date = abbreviated_date(date);
                 let target = project.path.clone();
-                named_control_frame(format!("recent-project-{index}"), name, 6 + index as isize)
+                named_control_frame(format!("recent-project-{index}"), name, 7 + index as isize)
                     .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
                     .child(columns(&project.name, &short_path, &short_date, status))
                     .on_click(cx.listener(move |studio, event: &ClickEvent, window, cx| {
@@ -153,7 +153,7 @@ impl Studio
 
     fn open_recent_project(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.workspace.is_none() && !self.choosing_project && self.new_project.is_none()
+        if self.workspace.is_none() && !self.choosing_project && self.new_project.is_none() && self.recovery.is_none()
         {
             self.error = self.open_selected_project(path, window, cx).err();
             cx.notify();

@@ -9,6 +9,7 @@ mod catalog_view;
 mod result_view;
 mod new_project;
 mod recent_projects;
+mod recovery;
 
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, TitlebarOptions, Window,
@@ -17,6 +18,7 @@ use gpui::{
 use note::Note;
 use new_project::NewProject;
 use recent_projects::RecentProjects;
+use recovery::RecoveryView;
 use std::path::{Path, PathBuf};
 use workspace::Workspace;
 use catalog_view::CatalogView;
@@ -36,6 +38,8 @@ struct Studio
     new_project_button: FocusHandle,
     new_project: Option<NewProject>,
     recent: RecentProjects,
+    recovery: Option<RecoveryView>,
+    recovery_button: FocusHandle,
     choosing_project: bool,
     catalog_path: Option<PathBuf>,
     catalog_window: Option<WindowHandle<CatalogView>>,
@@ -65,7 +69,18 @@ impl Studio
         }
         self.choosing_project = true;
         self.error = None;
-        let prompt = if self.new_project.is_some() { "새 프로젝트를 만들 상위 폴더 선택" } else { "저장 프로젝트 폴더 선택" };
+        let prompt = if self.new_project.is_some()
+        {
+            "새 프로젝트를 만들 상위 폴더 선택"
+        }
+        else if self.recovery.is_some()
+        {
+            "복구 후보를 확인할 프로젝트 폴더 선택"
+        }
+        else
+        {
+            "저장 프로젝트 폴더 선택"
+        };
         let focus = window.focused(cx).unwrap_or_else(|| self.project_button.clone());
         let chooser = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -96,6 +111,11 @@ impl Studio
         {
             self.error = draft.finish_folder_selection(chosen, window, cx);
             cx.notify();
+            return;
+        }
+        if self.recovery.is_some()
+        {
+            self.read_recovery_selection(chosen, focus, window, cx);
             return;
         }
         match chosen
@@ -207,7 +227,8 @@ impl Render for Studio
             })
             .when(self.workspace.is_none(), |view| view
                 .when_some(self.new_project.as_ref(), |view, draft| view.child(draft.render(cx)))
-                .when(self.new_project.is_none(), |view| view.child(div().w_full().flex_1().min_h_0().flex().gap_4()
+                .when_some(self.recovery.as_ref(), |view, recovery| view.child(recovery.render(cx)))
+                .when(self.new_project.is_none() && self.recovery.is_none(), |view| view.child(div().w_full().flex_1().min_h_0().flex().gap_4()
                     .when(compact, |panel| panel.flex_col())
                     .child(div().flex().gap_2()
                         .when(compact, |actions| actions.flex_wrap())
@@ -215,7 +236,9 @@ impl Render for Studio
                         .child(workspace::control("open-saved-project", "프로젝트 열기", 3).track_focus(&self.project_button)
                             .on_click(cx.listener(Self::choose_project)))
                         .child(workspace::control("start-new-project", "새 프로젝트", 4).track_focus(&self.new_project_button)
-                            .on_click(cx.listener(Self::begin_new_project))))
+                            .on_click(cx.listener(Self::begin_new_project)))
+                        .child(workspace::control("startup-recovery", "복구 후보 확인", 5).track_focus(&self.recovery_button)
+                            .on_click(cx.listener(Self::begin_recovery))))
                     .child(self.recent.render(cx))))
                 .when(self.choosing_project, |view| view.child(div().id("project-picker-status")
                     .role(gpui::Role::Status).aria_label("폴더 선택 중").child("폴더 선택 중"))))
@@ -352,6 +375,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                     new_project_button: cx.focus_handle().tab_index(4).tab_stop(true),
                     new_project: None,
                     recent: RecentProjects::new(cx),
+                    recovery: None,
+                    recovery_button: cx.focus_handle().tab_index(5).tab_stop(true),
                     choosing_project: false,
                     catalog_path,
                     catalog_window: None,

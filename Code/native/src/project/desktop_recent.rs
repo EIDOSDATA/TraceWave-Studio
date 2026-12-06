@@ -1,9 +1,8 @@
 //! @brief 로컬 최근 프로젝트 목록과 저장 개정의 읽기 전용 확인을 관리한다.
 
-use super::{Revision, STATE_FILE, STATE_VERSION, read_limited, read_verified_revision, write_atomic_state};
+use super::{DesktopProjectHeader, read_limited, write_atomic_state};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -102,25 +101,10 @@ fn read_recent(settings: &Path) -> Result<Vec<RecentEntry>>
     Ok(entries)
 }
 
-#[derive(Deserialize)]
-struct SavedHeader
-{
-    version: String,
-    project_id: Uuid,
-    saved: Uuid,
-    revisions: BTreeMap<Uuid, Revision>,
-}
-
 fn saved_entry(root: PathBuf) -> Result<RecentEntry>
 {
-    let raw = read_limited(&root.join(STATE_FILE), super::MAX_DOCUMENT_BYTES)?;
-    let state: SavedHeader = serde_json::from_slice(&raw)?;
-    if state.version != STATE_VERSION
-    {
-        return Err(Error::Version("지원하지 않는 저장 프로젝트 형식입니다."));
-    }
-    let revision = state.revisions.get(&state.saved).ok_or(Error::Integrity("저장 개정을 찾을 수 없습니다."))?;
-    let document = read_verified_revision(&root, state.project_id, state.saved, revision)?;
+    let state = DesktopProjectHeader::read(&root)?;
+    let document = state.read_document(&root, state.saved)?;
     let name = document["metadata"]["name"].as_str().ok_or(Error::Schema("프로젝트 이름이 필요합니다."))?.to_owned();
     let revision_time = document["metadata"]["modified_at"].as_str().map(str::to_owned);
     Ok(RecentEntry { path: root, name, saved_revision: state.saved, revision_time })

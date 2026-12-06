@@ -40,8 +40,10 @@ pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BY
 mod design_validation;
 mod design_rule_view;
 mod desktop_recent;
+mod desktop_recovery;
 mod display_unit;
 pub use desktop_recent::{DesktopRecentProject, DesktopRecentStatus};
+pub use desktop_recovery::{DesktopRecoveryCandidate, DesktopRecoveryPreview};
 pub use display_unit::LengthDisplayUnit;
 pub use design_rule_view::DesktopRuleInput;
 pub(crate) use design_rule_view::{APPLY as DESIGN_RULES_APPLY, CHECK as DESIGN_RULES_CHECK, GET as DESIGN_RULES_GET,
@@ -1821,6 +1823,36 @@ fn encode_revision(id: Uuid, document: &Value) -> Result<(Revision, Vec<u8>)>
         bytes: raw.len() as u64,
     };
     Ok((revision, raw))
+}
+
+/// @brief 기록자의 상태를 변경하지 않고 저장 및 현재 개정의 등록 파일을 찾는다.
+#[derive(Deserialize)]
+struct DesktopProjectHeader
+{
+    version: String,
+    project_id: Uuid,
+    head: Uuid,
+    saved: Uuid,
+    revisions: BTreeMap<Uuid, Revision>,
+}
+
+impl DesktopProjectHeader
+{
+    fn read(root: &Path) -> Result<Self>
+    {
+        let header: Self = serde_json::from_slice(&read_bounded(&root.join(STATE_FILE))?)?;
+        if header.version != STATE_VERSION
+        {
+            return Err(Error::Version("지원하지 않는 네이티브 저장 형식입니다."));
+        }
+        Ok(header)
+    }
+
+    fn read_document(&self, root: &Path, id: Uuid) -> Result<Value>
+    {
+        let revision = self.revisions.get(&id).ok_or(Error::Integrity("등록한 개정을 찾을 수 없습니다."))?;
+        read_verified_revision(root, self.project_id, id, revision)
+    }
 }
 
 /// @brief 열린 기록자와 읽기 전용 조회가 동일한 개정 해시와 정규 원본을 검증한다.
