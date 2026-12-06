@@ -10,6 +10,7 @@ mod result_view;
 mod new_project;
 mod recent_projects;
 mod recovery;
+mod environment;
 
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, TitlebarOptions, Window,
@@ -40,6 +41,8 @@ struct Studio
     recent: RecentProjects,
     recovery: Option<RecoveryView>,
     recovery_button: FocusHandle,
+    environment_button: FocusHandle,
+    environment_window: Option<WindowHandle<environment::EnvironmentView>>,
     choosing_project: bool,
     catalog_path: Option<PathBuf>,
     catalog_window: Option<WindowHandle<CatalogView>>,
@@ -48,6 +51,31 @@ struct Studio
 
 impl Studio
 {
+    /// @brief 작업 중인 본창과 같은 실행 환경을 별도 창에서 확인한다.
+    fn open_environment(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(open) = self.environment_window
+        {
+            if open.update(cx, |_, window, _| window.activate_window()).is_ok()
+            {
+                return;
+            }
+        }
+        let bounds = Bounds::centered(None, size(px(750.), px(675.)), cx);
+        match cx.open_window(window_options("TraceWave Studio · 환경 진단", bounds), |window, cx| {
+            cx.new(|cx| environment::EnvironmentView::new(window,cx))
+        })
+        {
+            Ok(window) =>
+            {
+                self.environment_window = Some(window);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(format!("환경 진단 창을 열 수 없습니다. {error}")),
+        }
+        cx.notify();
+    }
+
     /// @brief 같은 본창에서 저장 프로젝트의 상태와 출력 작업을 관찰한다.
     fn attach_workspace(&mut self, mut workspace: Workspace, window: &mut Window, cx: &mut Context<Self>) -> Entity<Workspace>
     {
@@ -254,6 +282,8 @@ impl Render for Studio
                 view.child(workspace::control("open-catalog", "제조업체 자료", 2)
                     .on_click(cx.listener(Self::open_catalog)))
             })
+            .when(!modal, |view| view.child(workspace::control("open-environment", "환경 / 진단", 15)
+                .track_focus(&self.environment_button).on_click(cx.listener(Self::open_environment))))
             .when(self.workspace.is_none(), |view| view
                 .when_some(self.new_project.as_ref(), |view, draft| view.child(draft.render(cx)))
                 .when_some(self.recovery.as_ref(), |view, recovery| view.child(recovery.render(cx)))
@@ -406,6 +436,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                     recent: RecentProjects::new(cx),
                     recovery: None,
                     recovery_button: cx.focus_handle().tab_index(5).tab_stop(true),
+                    environment_button: cx.focus_handle().tab_index(15).tab_stop(true),
+                    environment_window: None,
                     choosing_project: false,
                     catalog_path,
                     catalog_window: None,
@@ -452,6 +484,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                 {
                     view.catalog_window = None;
                     view.note.read(cx).focus.clone().focus(window, cx);
+                    window.activate_window();
+                    cx.notify();
+                }
+                if view.environment_window.is_some_and(|environment| environment.window_id() == closed)
+                {
+                    view.environment_window = None;
+                    view.environment_button.focus(window, cx);
                     window.activate_window();
                     cx.notify();
                 }

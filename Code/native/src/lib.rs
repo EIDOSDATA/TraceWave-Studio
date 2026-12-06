@@ -34,7 +34,7 @@ pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopGr
 pub use protocol::{Session, Transport};
 pub use rf_reference::evaluate_rf_reference;
 pub use project::check_expression_baseline;
-pub use runtime::{native_cad_worker, native_openems};
+pub use runtime::{DesktopRuntimeCheck, DesktopRuntimePaths, native_cad_worker, native_openems};
 pub use translate::{MoveReceipt, MoveRequest};
 
 /// @brief 네이티브 코어에서 발생한 오류와 공개 계약에 대응하는 분류다.

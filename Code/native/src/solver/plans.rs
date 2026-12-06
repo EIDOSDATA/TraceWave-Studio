@@ -10,6 +10,8 @@ use uuid::Uuid;
 
 pub(crate) const NATIVE_PCB_PROFILE: &str = pcb::SETTINGS_SCHEMA;
 pub(crate) const NATIVE_RUNTIME_PROFILE: &str = "tracewave.openems.native/0.1";
+pub(crate) const OPENEMS_VERSION: &str = "0.37.0";
+pub(crate) const CSXCAD_VERSION: &str = "0.7.0";
 const PLAN_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_RUN_SECONDS: u64 = 240;
 
@@ -22,8 +24,8 @@ pub(crate) fn solver_digest(executable: &Path) -> Result<String>
 /// @brief 검토와 실제 계획이 같은 openEMS 및 필요한 NF2FF 파일을 고정한다.
 pub(crate) fn native_runtime_identity(executable: &Path, radiation: bool) -> Result<Value>
 {
-    let mut identity = json!({"runtime_profile":NATIVE_RUNTIME_PROFILE,"engine":"openEMS","openems_version":"0.37.0",
-        "csxcad_version":"0.7.0","engine_sha256":solver_digest(executable)?});
+    let mut identity = json!({"runtime_profile":NATIVE_RUNTIME_PROFILE,"engine":"openEMS","openems_version":OPENEMS_VERSION,
+        "csxcad_version":CSXCAD_VERSION,"engine_sha256":solver_digest(executable)?});
     if radiation
     {
         identity["nf2ff_sha256"] = json!(solver_digest(&radiation::executable(executable)?)?);

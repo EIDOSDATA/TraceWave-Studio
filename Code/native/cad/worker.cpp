@@ -1327,6 +1327,14 @@ int run(int argc, Char* argv[])
     try
     {
         Message::DefaultMessenger()->ChangePrinters().Clear();
+        if (argc == 2 && fs::path(argv[1]) == "--probe")
+        {
+            BRepPrimAPI_MakeBox builder(1., 1., 1.);
+            const auto& box = builder.Shape();
+            require(!box.IsNull() && BRepCheck_Analyzer(box).IsValid(), "OCCT 연결 검사 형상이 유효하지 않습니다.");
+            std::cout << Json({{"probe", "tracewave.cad.probe/1"}, {"occt", OCC_VERSION_COMPLETE}}).dump() << '\n';
+            return 0;
+        }
         if (argc == 4 && fs::path(argv[1]) == "assemble")
         {
             assemble_step(fs::path(argv[2]), fs::path(argv[3]));
@@ -1341,7 +1349,7 @@ int run(int argc, Char* argv[])
             inspect_step(fs::path(argv[2]), fs::path(argv[3]));
             return 0;
         }
-        require(argc == 3, "사용법 tracewave-cad-worker [assemble|verify|inspect-step] <입력> <출력>");
+        require(argc == 3, "사용법 tracewave-cad-worker --probe 또는 [assemble|verify|inspect-step] <입력> <출력>");
         return execute(fs::path(argv[1]), fs::path(argv[2]));
     }
     catch (const ContactError& error)
