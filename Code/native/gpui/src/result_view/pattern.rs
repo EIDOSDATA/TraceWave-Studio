@@ -33,6 +33,7 @@ pub(super) struct PatternView
     theta: usize,
     pub(super) show_surface: bool,
     surface: SurfaceView,
+    mode_focus: [FocusHandle; 2],
     previous_theta: FocusHandle,
     next_theta: FocusHandle,
     chart_focus: FocusHandle,
@@ -47,10 +48,10 @@ impl PatternView
 {
     pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let chart_focus = cx.focus_handle().tab_index(47).tab_stop(true);
-        let marker_focus = cx.focus_handle().tab_index(54).tab_stop(true);
-        let previous_theta = cx.focus_handle().tab_index(52).tab_stop(true);
-        let next_theta = cx.focus_handle().tab_index(53).tab_stop(true);
+        let chart_focus = cx.focus_handle().tab_index(53).tab_stop(true);
+        let marker_focus = cx.focus_handle().tab_index(56).tab_stop(true);
+        let previous_theta = cx.focus_handle().tab_index(54).tab_stop(true);
+        let next_theta = cx.focus_handle().tab_index(55).tab_stop(true);
         let chart_anchor = ScrollAnchor::for_handle(scroll.clone());
         let marker_anchor = ScrollAnchor::for_handle(scroll.clone());
         let subscriptions = [
@@ -67,6 +68,7 @@ impl PatternView
             theta: 0,
             show_surface: false,
             surface: SurfaceView::default(),
+            mode_focus: [41, 42].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)),
             previous_theta,
             next_theta,
             chart_focus,
@@ -106,18 +108,24 @@ impl PatternView
         }
     }
 
-    pub(super) fn render(&self, conditions: Option<Stateful<Div>>, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, conditions: Stateful<Div>, cx: &mut Context<Workspace>) -> Div
     {
         let mode = self.show_surface;
         let mut panel = div().w_full().flex().flex_col().gap_2()
             .child(div().flex().gap_2()
                 .child(control("radiation-mode-cut", "2D 절단면", 41).aria_selected(!mode)
-                    .when(!mode, |button| button.bg(rgb(0xe5eefc)))
-                    .on_click(action(cx, |view, _| view.pattern.show_surface = false)))
+                    .track_focus(&self.mode_focus[0]).when(!mode, |button| button.bg(rgb(0xe5eefc)))
+                    .on_click(action_with_focus(cx, |view, _| {
+                        view.pattern.show_surface = false;
+                        Some(view.pattern.mode_focus[0].clone())
+                    })))
                 .child(control("radiation-mode-3d", "3D 패턴", 42).aria_selected(mode)
-                    .when(mode, |button| button.bg(rgb(0xe5eefc)))
-                    .on_click(action(cx, |view, _| view.pattern.show_surface = true)))
-                .child(control("radiation-mode-values", "편파 / 수치 표", 48)
+                    .track_focus(&self.mode_focus[1]).when(mode, |button| button.bg(rgb(0xe5eefc)))
+                    .on_click(action_with_focus(cx, |view, _| {
+                        view.pattern.show_surface = true;
+                        Some(view.pattern.mode_focus[1].clone())
+                    })))
+                .child(control("radiation-mode-values", "편파 / 수치 표", 43)
                     .on_click(action_with_focus(cx, |view, project| {
                         let focus = view.radiation.select_direction(view.pattern.theta, view.pattern.plane);
                         view.tab = Tab::Polarization;
@@ -126,12 +134,12 @@ impl PatternView
                     }))));
         if let Some(error) = &self.error
         {
-            return panel.children(conditions).child(div().id("radiation-cut-error").accessibility_id("radiation-cut-error")
+            return panel.child(conditions).child(div().id("radiation-cut-error").accessibility_id("radiation-cut-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone()));
         }
         let Some(pattern) = &self.pattern else
         {
-            return panel.children(conditions).child(status("radiation-cut-state", "방사 절단면 미기록".to_owned()));
+            return panel.child(conditions).child(status("radiation-cut-state", "방사 패턴 미기록".to_owned()));
         };
         let phi = pattern.phi_deg[self.plane];
         let theta = pattern.theta_deg[self.theta];
@@ -151,11 +159,11 @@ impl PatternView
         };
         panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
             .child(status("radiation-cut-mode", format!("{name} · {scale}")))
-            .child(control("radiation-cut-observable", "다음 관측량", 43).on_click(action(cx, |view, project| {
+            .child(control("radiation-cut-observable", "다음 관측량", 44).on_click(action(cx, |view, project| {
                 view.pattern.observable = (view.pattern.observable + 1) % SERIES.len();
                 view.load_radiation(project);
             })))
-            .child(control("radiation-cut-scale", "선형 / dB", 44).on_click(action(cx, |view, _| {
+            .child(control("radiation-cut-scale", "선형 / dB", 45).on_click(action(cx, |view, _| {
                 view.pattern.decibels = !view.pattern.decibels;
             }))));
         let description = format!("방사 극좌표 · {name} · {scale} · 30도 눈금 · 선택 평면 φ {phi}도");
@@ -171,15 +179,19 @@ impl PatternView
                     status("radiation-cut-orthogonal-plane", format!("직교 φ {}°", pattern.phi_deg[other])).text_color(rgb(0x9a4819)),
                 ))
                 .when(phi_count > 1, |line| line
-                    .child(control("radiation-cut-phi-prev", previous_phi, 45).on_click(action(cx, move |view, _| {
+                    .child(control("radiation-cut-phi-prev", previous_phi, 46).on_click(action(cx, move |view, _| {
                         view.pattern.plane = (view.pattern.plane + phi_count - 1) % phi_count;
                     })))
-                    .child(control("radiation-cut-phi-next", next_phi, 46).on_click(action(cx, move |view, _| {
+                    .child(control("radiation-cut-phi-next", next_phi, 47).on_click(action(cx, move |view, _| {
                         view.pattern.plane = (view.pattern.plane + 1) % phi_count;
                     })))));
         panel = if mode
         {
-            panel.child(self.surface.render(draw, [marker, selected], decibels, scale, cx))
+            panel.child(div().id("radiation-pattern-figure-area").anchor_scroll(Some(self.chart_anchor.clone()))
+                .flex().flex_wrap().items_start().gap_3()
+                .child(div().flex_1().min_w(px(310.))
+                    .child(self.surface.render(draw, [marker, selected], decibels, scale, &self.chart_focus, cx)))
+                .child(conditions))
         }
         else
         {
@@ -190,36 +202,33 @@ impl PatternView
                 .child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
                     paint_chart(window, cx, bounds, &draw, selected, comparison, marker, decibels);
                 }).size_full());
-            panel.child(div().flex().flex_wrap().items_start().gap_3()
+            panel.child(div().id("radiation-pattern-figure-area").anchor_scroll(Some(self.chart_anchor.clone()))
+                .flex().flex_wrap().items_start().gap_3()
                 .child(div().flex_1().min_w(px(310.)).flex().flex_col().gap_2().child(chart)
                     .child(status("radiation-cut-axis", "위쪽 θ 0° · 오른쪽 90° · 아래쪽 180° · 왼쪽 반대 φ".to_owned())))
-                .children(conditions))
+                .child(conditions))
         };
         let markers = div().id("radiation-cut-marker-area").accessibility_id("radiation-cut-marker-area")
-            .role(Role::Group).aria_label("기록한 절단면의 각도와 값")
+            .role(Role::Group).aria_label("기록한 방사 방향의 각도와 값")
             .track_focus(&self.marker_focus).anchor_scroll(Some(self.marker_anchor.clone())).flex().flex_col().gap_2()
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(status("radiation-cut-marker", format!("기록 θ {theta}° · {} / {theta_count}", self.theta + 1)))
                 .when(self.theta > 0, |line| line.child(
-                    control("radiation-cut-theta-prev", "이전 θ 표본", 52).track_focus(&self.previous_theta)
+                    control("radiation-cut-theta-prev", "이전 θ 표본", 54).track_focus(&self.previous_theta)
                         .on_click(action_with_focus(cx, |view, _| {
                             view.pattern.theta = view.pattern.theta.saturating_sub(1);
                             (view.pattern.theta == 0).then(|| view.pattern.next_theta.clone())
                         })),
                 ))
                 .when(self.theta + 1 < theta_count, |line| line.child(
-                    control("radiation-cut-theta-next", "다음 θ 표본", 53).track_focus(&self.next_theta)
+                    control("radiation-cut-theta-next", "다음 θ 표본", 55).track_focus(&self.next_theta)
                         .on_click(action_with_focus(cx, move |view, _| {
                             view.pattern.theta += 1;
                             (view.pattern.theta + 1 == theta_count).then(|| view.pattern.previous_theta.clone())
                         })),
                 )))
             .child(status("radiation-cut-primary", sample_at(pattern, self.theta, self.plane)));
-        if mode
-        {
-            return panel.child(markers);
-        }
-        let markers = markers
+        let markers = markers.when(!mode, |markers| markers
             .child(status("radiation-cut-opposite", angle_index(pattern, phi + 180.).map_or_else(
                 || "반대쪽 절단면 미기록".to_owned(), |other| sample_at(pattern, self.theta, other),
             )))
@@ -227,9 +236,8 @@ impl PatternView
                 .child(status("radiation-cut-comparison", sample_at(pattern, self.theta, other)))
                 .when_some(angle_index(pattern, phi + 270.), |panel, opposite| panel.child(
                     status("radiation-cut-comparison-opposite", sample_at(pattern, self.theta, opposite)),
-                )));
-        div().child(div().id("radiation-cut-workspace").anchor_scroll(Some(self.chart_anchor.clone()))
-            .child(panel.child(markers)))
+                ))));
+        panel.child(markers)
     }
 }
 

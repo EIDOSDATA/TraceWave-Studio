@@ -560,6 +560,7 @@ impl ResultView
             Tab::Power => "전력과 손실",
             Tab::Polarization => "편파와 방사 수치",
             Tab::Pattern if self.pattern.show_surface => "3D 방사 패턴",
+            Tab::Pattern if self.pattern.show_surface => "3D 방사 패턴",
             Tab::Pattern => "방사 절단면",
             Tab::Field => "필드 단면",
             Tab::Compare => "결과와 후보 비교",
@@ -656,8 +657,8 @@ impl ResultView
         {
             return panel.child(self.power.render(self, cx));
         }
-        let cut = self.tab == Tab::Pattern && !self.pattern.show_surface;
-        panel = panel.when(!cut, |panel| panel.child(self.source_identity()));
+        let pattern = self.tab == Tab::Pattern;
+        panel = panel.when(!pattern, |panel| panel.child(self.source_identity()));
         if self.tab == Tab::Field
         {
             return panel.child(self.field.render(cx));
@@ -670,7 +671,7 @@ impl ResultView
                 Tab::Pattern => "방사 패턴 미기록",
                 Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
             };
-            return panel.when(cut, |panel| panel.child(self.source_identity()))
+            return panel.when(pattern, |panel| panel.child(self.source_identity()))
                 .child(status("result-power-state", message.to_owned())).child(warnings(&self.metrics));
         }
         let samples = array(&self.metrics["rows"]);
@@ -688,8 +689,9 @@ impl ResultView
             Tab::Polarization => panel.child(self.radiation.render(&self.detail, cx)),
             Tab::Pattern =>
             {
-                let conditions = cut.then(|| source_conditions("cut", &self.detail, self.source_identity(),
-                    power::reference(&self.detail["descriptor"])));
+                let scope = if self.pattern.show_surface { "surface" } else { "cut" };
+                let conditions = source_conditions(scope, &self.detail, self.source_identity(),
+                    power::reference(&self.detail["descriptor"]));
                 panel.child(self.pattern.render(conditions, cx))
             }
             Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),

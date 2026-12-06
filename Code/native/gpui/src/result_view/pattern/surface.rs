@@ -1,13 +1,13 @@
 //! @brief 기록 격자의 3D 방사 망을 정투영하고 선택한 각도에 표식을 그린다.
 
 use gpui::{
-    Bounds, Context, Div, PathBuilder, Pixels, Point, Rgba, Role, Window, canvas, div, fill, point,
+    App, Bounds, Context, Div, FocusHandle, PathBuilder, Pixels, Point, Rgba, Role, Window, canvas, div, fill, point,
     prelude::*, px, rgb, size,
 };
 use std::rc::Rc;
 use tracewave_core::RadiationPattern;
 
-use super::{action, radius, status};
+use super::{FLOOR_DB, action, paint_tick, radius, status};
 use crate::workspace::{Workspace, control, stroke};
 
 const COLORS: usize = 12;
@@ -31,14 +31,24 @@ impl SurfaceView
 {
     pub(super) fn render(
         self, pattern: Rc<RadiationPattern>, marker: [usize; 2], decibels: bool,
-        scale: String, cx: &mut Context<Workspace>,
+        scale: String, focus: &FocusHandle, cx: &mut Context<Workspace>,
     ) -> Div
     {
         let [theta, phi] = marker;
         let theta_deg = pattern.theta_deg[theta];
         let phi_deg = pattern.phi_deg[phi];
-        let caption = format!("3D 방사 격자 · θ {}개 · φ {}개 · 선택 θ {theta_deg}°, φ {phi_deg}°",
+        let caption = format!("3D 방사 격자 · θ {}개 · φ {}개 · 선택 θ {theta_deg}°, φ {phi_deg}° · {scale}",
             pattern.theta_deg.len(), pattern.phi_deg.len());
+        let (minimum, maximum) = if decibels
+        {
+            let peak = pattern.peak_dbi.unwrap_or(0.);
+            let unit = if pattern.peak_dbi.is_some() { "dBi" } else { "dB" };
+            (format!("{:.2} {unit}", peak + FLOOR_DB), format!("{peak:.2} {unit}"))
+        }
+        else
+        {
+            ("0".to_owned(), "1".to_owned())
+        };
         let rotations = [
             ("radiation-surface-left", "왼쪽 회전", -15., 0.),
             ("radiation-surface-right", "오른쪽 회전", 15., 0.),
@@ -48,29 +58,36 @@ impl SurfaceView
         div().w_full().flex().flex_col().gap_2()
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .children(rotations.into_iter().enumerate().map(|(index, (id, text, yaw, pitch))| {
-                    control(id, text, 47 + index as isize).on_click(action(cx, move |view, _| {
+                    control(id, text, 48 + index as isize).on_click(action(cx, move |view, _| {
                         let camera = &mut view.pattern.surface;
                         camera.yaw = (camera.yaw + yaw).rem_euclid(360.);
                         camera.pitch = (camera.pitch + pitch).clamp(-90., 90.);
                     }))
                 }))
-                .child(control("radiation-surface-reset", "보기 초기화", 51).on_click(action(cx, |view, _| {
+                .child(control("radiation-surface-reset", "보기 초기화", 52).on_click(action(cx, |view, _| {
                     view.pattern.surface = Self::default();
                 }))))
             .child(status("radiation-surface-camera", format!("정투영 · 회전 {:.0}° · 고도 {:.0}°", self.yaw, self.pitch)))
             .child(div().id("radiation-surface-chart").accessibility_id("radiation-surface-chart")
-                .role(Role::Image).aria_label(caption).w_full().h(px(295.))
+                .role(Role::Image).aria_label(caption).track_focus(focus).w_full().h(px(295.))
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
-                .child(canvas(|_, _, _| (), move |bounds, _, window, _| {
-                    self.paint(window, bounds, &pattern, marker, decibels);
+                .focus(|style| style.border_color(rgb(0x125ca5)))
+                .child(canvas(|_, _, _| (), move |bounds, _, window, cx| {
+                    self.paint(window, cx, bounds, &pattern, marker, decibels);
                 }).size_full()))
             .child(status("radiation-surface-scale", format!("반경과 색 · {scale}")))
-            .child(div().flex().h(px(8.)).children((0..COLORS).map(|index| div().flex_1().bg(color(index)))))
-            .child(status("radiation-surface-basis", "X 빨강 · Y 초록 · Z 파랑 · 점은 선택한 기록 방향".to_owned()))
+            .child(div().flex().items_center().gap_2()
+                .child(status("radiation-surface-minimum", minimum))
+                .child(div().flex().flex_1().h(px(8.)).children((0..COLORS).map(|index| div().flex_1().bg(color(index)))))
+                .child(status("radiation-surface-maximum", maximum)))
+            .child(status("radiation-surface-basis", "X 빨강 · Y 초록 · Z 파랑 · 점은 선택한 NF2FF 기록 방향".to_owned()))
     }
 
     /// @brief 표시 반경만 사용해 화면에 투영하며 격자 이음은 인접 기록 사이에 둔다.
-    fn paint(self, window: &mut Window, bounds: Bounds<Pixels>, pattern: &RadiationPattern, marker: [usize; 2], decibels: bool)
+    fn paint(
+        self, window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>,
+        pattern: &RadiationPattern, marker: [usize; 2], decibels: bool,
+    )
     {
         let axes = self.axes();
         let scale = (bounds.size.width.min(bounds.size.height) * 0.5 - px(18.)).max(px(1.));
@@ -122,9 +139,11 @@ impl SurfaceView
             }
         }
         let origin = point(bounds.left() + px(34.), bounds.bottom() - px(34.));
-        for (axis, color) in [([1., 0., 0.], 0xab3026), ([0., 1., 0.], 0x197c45), ([0., 0., 1.], 0x165cca)]
+        for (axis, color, label) in [([1., 0., 0.], 0xab3026, "X"), ([0., 1., 0.], 0x197c45, "Y"), ([0., 0., 1.], 0x165cca, "Z")]
         {
-            stroke(window, [origin, origin + project(axis) * 0.21].into_iter(), px(2.), rgb(color).into());
+            let delta = project(axis);
+            stroke(window, [origin, origin + delta * 0.21].into_iter(), px(2.), rgb(color).into());
+            paint_tick(window, cx, origin + delta * 0.31, label.to_owned());
         }
         let selected = points[marker[0] * n_phi + marker[1]].0;
         window.paint_quad(fill(Bounds::new(selected - point(px(4.), px(4.)), size(px(8.), px(8.))), rgb(0xffffff)));
