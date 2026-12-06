@@ -197,7 +197,7 @@ impl Workspace
         }
         if draft.local.is_editing()
         {
-            self.cancel_local_port_rule(window, cx);
+            self.cancel_local_rule(window, cx);
         }
         else
         {
