@@ -132,9 +132,9 @@ impl Workspace
         let mut mesh_error = None;
         if let Some(manifest) = cad_manifest
         {
-            match project.read_cad_mesh(manifest)
+            match project.read_cad_mesh(manifest).and_then(|mesh| OrbitView::new(mesh, &project))
             {
-                Ok(mesh) => orbit = Some(OrbitView::new(mesh)),
+                Ok(view) => orbit = Some(view),
                 Err(error) => mesh_error = Some(error.to_string()),
             }
         }
@@ -794,7 +794,7 @@ impl Workspace
 }
 
 /// @brief 레이어의 화면 표시를 체크 상자와 접근성의 토글 상태로 제공한다.
-fn layer_control(id: SharedString, title: &str, visible: bool, tab_index: isize) -> gpui::Stateful<gpui::Div>
+pub(crate) fn layer_control(id: SharedString, title: &str, visible: bool, tab_index: isize) -> gpui::Stateful<gpui::Div>
 {
     let toggled = if visible { gpui::accesskit::Toggled::True } else { gpui::accesskit::Toggled::False };
     let check = div().flex().items_center().justify_center().size(px(16.)).flex_none().rounded(px(3.))

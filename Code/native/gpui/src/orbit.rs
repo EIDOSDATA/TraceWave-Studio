@@ -1,10 +1,12 @@
 //! @brief 검증한 CAD 메시를 회전·확대하고 점 깊이로 앞쪽 몸체를 선택한다.
 
-use crate::workspace::{Workspace, control, label, section_title};
+use crate::workspace::{Workspace, control, label, layer_control, section_title};
 use gpui::{Bounds, ClickEvent, Context, PathBuilder, Pixels, Point, Role, Window, canvas, div, point, prelude::*, px, rgb};
+use serde_json::Value;
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use tracewave_core::CadMesh;
+use tracewave_core::{CadMesh, Project, Result};
 use uuid::Uuid;
 
 pub(crate) struct OrbitView
@@ -12,22 +14,28 @@ pub(crate) struct OrbitView
     mesh: Rc<CadMesh>,
     envelope: Envelope,
     camera: Camera,
+    layers: Vec<(Uuid, String)>,
+    hidden_layers: Rc<BTreeSet<Uuid>>,
     frame: Rc<RefCell<Option<Frame>>>,
     chosen: Option<usize>,
 }
 
 impl OrbitView
 {
-    pub(crate) fn new(mesh: CadMesh) -> Self
+    pub(crate) fn new(mesh: CadMesh, project: &Project) -> Result<Self>
     {
+        let source = project.read_revision(mesh.revision_id)?;
+        let layers = source_layers(&mesh, &source);
         let envelope = Envelope::from_mesh(&mesh);
-        Self {
+        Ok(Self {
             mesh: Rc::new(mesh),
             envelope,
             camera: Camera { azimuth: 0.0, elevation: 0.42, zoom: 1.0 },
+            layers,
+            hidden_layers: Rc::default(),
             frame: Rc::default(),
             chosen: None,
-        }
+        })
     }
 
     pub(crate) fn render(&self, saved: Uuid, cx: &mut Context<Workspace>) -> impl IntoElement
@@ -36,6 +44,8 @@ impl OrbitView
         let draw = self.frame.clone();
         let layout_mesh = self.mesh.clone();
         let paint_mesh = self.mesh.clone();
+        let hidden = self.hidden_layers.clone();
+        let visible_bodies = self.mesh.bodies.iter().filter(|body| !hidden.contains(&body.identity.layer_id)).count();
         let camera = self.camera;
         let envelope = self.envelope;
         let chosen = self.chosen;
@@ -71,15 +81,29 @@ impl OrbitView
         div().w_full().flex().flex_col().gap_2().child(section_title("CAD 표시 메시"))
             .child(label("cad-revision", caption))
             .child(label("cad-run", format!("CAD 실행 {}", self.mesh.run_id)))
+            .child(div().id("cad-layer-list").accessibility_id("cad-layer-list").role(Role::Group)
+                .aria_label("3D 레이어 표시").flex().flex_wrap().gap_2()
+                .children(self.layers.iter().enumerate().map(|(index, (id, title))| {
+                    let id = *id;
+                    layer_control(format!("cad-layer-{id}").into(), title, !self.hidden_layers.contains(&id), 24 + index as isize)
+                        .on_click(cx.listener(move |workspace: &mut Workspace, _, _, cx| {
+                            if let Some(orbit) = &mut workspace.orbit
+                            {
+                                orbit.toggle_layer(id);
+                                cx.notify();
+                            }
+                        }))
+                })))
             .child(div().id("cad-view").accessibility_id("cad-view").role(Role::Image)
-                .aria_label("CAD 표시 메시").w_full().h(px(300.)).overflow_hidden()
+                .aria_label(format!("CAD 표시 메시 · 몸체 {}개 중 {visible_bodies}개 표시", self.mesh.bodies.len()))
+                .w_full().h(px(300.)).overflow_hidden()
                 .border_1().border_color(rgb(0xd0d8e3)).bg(rgb(0xe9f0f6))
                 .on_click(click)
                 .child(canvas(move |bounds, _, _| {
                     let mut frame = create.borrow_mut();
                     if !frame.as_ref().is_some_and(|frame| frame.bounds == bounds && frame.camera == camera)
                     {
-                        *frame = Some(project(&layout_mesh, bounds, envelope, camera));
+                        *frame = Some(project(&layout_mesh, bounds, envelope, camera, &hidden));
                     }
                 }, move |_, _, window, _| {
                     if let Some(frame) = draw.borrow().as_ref()
@@ -95,6 +119,52 @@ impl OrbitView
                 .child(control("cad-reduce", "CAD 축소", 13).on_click(move_camera(0., 0., 0.8))))
             .child(label("cad-picked", selection))
     }
+
+    /// @brief 화면 투영과 선택만 갱신하고 봉인한 메시나 계산 설정에는 기록하지 않는다.
+    fn toggle_layer(&mut self, id: Uuid)
+    {
+        let hidden = Rc::make_mut(&mut self.hidden_layers);
+        if !hidden.remove(&id)
+        {
+            hidden.insert(id);
+            if self.chosen.is_some_and(|body| self.mesh.bodies[body].identity.layer_id == id)
+            {
+                self.chosen = None;
+            }
+        }
+        *self.frame.borrow_mut() = None;
+    }
+}
+
+/// @brief 메시가 만들어진 개정의 레이어 이름을 사용하고 표시할 몸체가 있는 항목을 추린다.
+fn source_layers(mesh: &CadMesh, document: &Value) -> Vec<(Uuid, String)>
+{
+    let mut remaining: BTreeMap<_, _> = mesh.bodies.iter().map(|body| (body.identity.layer_id, body.identity.role.as_str())).collect();
+    let mut layers = Vec::new();
+    let stack = document["stackup"].as_array().into_iter().flatten();
+    let surfaces = document["extensions"]["rfad.physical_setup"]["surfaces"].as_array().into_iter().flatten();
+    for layer in stack.chain(surfaces)
+    {
+        let id = layer["id"].as_str().and_then(|id| Uuid::parse_str(id).ok());
+        if let (Some(id), Some(title)) = (id, layer["name"].as_str().filter(|title| !title.is_empty()))
+        {
+            if remaining.remove(&id).is_some()
+            {
+                layers.push((id, title.to_owned()));
+            }
+        }
+    }
+    layers.extend(remaining.into_iter().map(|(id, role)| {
+        let title = match role
+        {
+            "conductor" => "도체",
+            "dielectric" => "유전체",
+            "surface" => "표면 피복",
+            _ => "CAD 레이어",
+        };
+        (id, format!("{title} · {id}"))
+    }));
+    layers
 }
 
 #[derive(Clone, Copy)]
@@ -153,7 +223,7 @@ struct Frame
     triangles: Vec<Triangle>,
 }
 
-fn project(mesh: &CadMesh, bounds: Bounds<Pixels>, envelope: Envelope, camera: Camera) -> Frame
+fn project(mesh: &CadMesh, bounds: Bounds<Pixels>, envelope: Envelope, camera: Camera, hidden: &BTreeSet<Uuid>) -> Frame
 {
     let (sin, cos) = camera.azimuth.sin_cos();
     let (lift, inclination) = camera.elevation.sin_cos();
@@ -170,7 +240,7 @@ fn project(mesh: &CadMesh, bounds: Bounds<Pixels>, envelope: Envelope, camera: C
         }
     };
     let mut triangles = Vec::new();
-    for (index, body) in mesh.bodies.iter().enumerate()
+    for (index, body) in mesh.bodies.iter().enumerate().filter(|(_, body)| !hidden.contains(&body.identity.layer_id))
     {
         let vertices: Vec<_> = body.vertices.iter().map(project_vertex).collect();
         triangles.extend(body.triangles.iter().map(|[a, b, c]| {

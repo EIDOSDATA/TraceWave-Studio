@@ -286,11 +286,11 @@ impl Workspace
 
     fn open_job_cad(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
-        match self.project.desktop_job_cad_mesh(id)
+        match self.project.desktop_job_cad_mesh(id).and_then(|mesh| OrbitView::new(mesh, &self.project))
         {
-            Ok(mesh) =>
+            Ok(orbit) =>
             {
-                self.orbit = Some(OrbitView::new(mesh));
+                self.orbit = Some(orbit);
                 self.mesh_error = None;
                 self.error = None;
                 self.pane = Pane::Design;
