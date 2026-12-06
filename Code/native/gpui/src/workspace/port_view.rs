@@ -6,8 +6,10 @@ use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
 
+mod connection_check;
 mod edit;
 mod terminal_edit;
+use connection_check::ConnectionCheck;
 use edit::Draft;
 use terminal_edit::TerminalDraft;
 
@@ -42,6 +44,7 @@ pub(super) struct PortView
     terminal_focus: FocusHandle,
     draft: Option<Draft>,
     terminal_draft: Option<TerminalDraft>,
+    connection: ConnectionCheck,
     pending: Option<Uuid>,
     error: Option<String>,
 }
@@ -53,7 +56,7 @@ impl PortView
         let mut view = Self { report: Value::Null, selected: None, section: Section::Definition,
             focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: cx.focus_handle().tab_index(89).tab_stop(true),
             terminal_focus: cx.focus_handle().tab_index(90).tab_stop(true),
-            draft: None, terminal_draft: None, pending: None, error: None };
+            draft: None, terminal_draft: None, connection: ConnectionCheck::new(cx), pending: None, error: None };
         view.refresh(report);
         view
     }
@@ -142,7 +145,7 @@ impl PortView
                 Section::Terminals => terminals(port, revision.filter(|_| current), cx).when(current, |panel| {
                     panel.child(div().flex().child(control("ports-edit-terminals", "단자 편집", 90).track_focus(&self.terminal_focus)
                         .on_click(cx.listener(|view, _, window, cx| view.begin_port_terminal_draft(window, cx)))))
-                }),
+                }).child(self.connection.render(self.selected, &self.report["revision_id"], current, cx)),
                 Section::Sources => sources(port),
             })
     }
@@ -220,7 +223,6 @@ fn terminals(port: &Value, revision: Option<Uuid>, cx: &mut Context<Workspace>) 
                             .on_click(cx.listener(move |view, _, window, cx| view.locate_port_terminal(revision, id, window, cx))))
                     }))
         }))
-        .child(label("port-terminal-check-state", "전기 연결 · 미평가".to_owned()))
 }
 
 fn sources(port: &Value) -> Div

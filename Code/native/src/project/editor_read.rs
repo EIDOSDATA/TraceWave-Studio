@@ -69,6 +69,49 @@ impl Project
         Ok(json!({"revision_id":expected,"ports":ports}))
     }
 
+    /// @brief 저장한 포트 양단을 공통 DRC의 실제 및 가능 연결 그래프에서 찾는다.
+    pub fn desktop_check_saved_port_connection(&self, expected: Uuid, port: Uuid, inclusion: &str) -> Result<Value>
+    {
+        self.check_editor_revision(expected)?;
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("급전 양단을 검사할 개정을 먼저 저장하십시오."));
+        }
+        let document = self.read_revision(expected)?;
+        let identity = port.to_string();
+        let port = rows(&document["ports"]).iter().find(|row| row["id"] == identity)
+            .ok_or(Error::Conflict("검사할 포트가 저장 개정에 없습니다."))?;
+        let terminals = [&port["positive_geometry_id"], &port["reference_geometry_id"]];
+        let report = super::design_validation::check_rules(&document, &json!({
+            "inclusion":inclusion,"target_ids":[],"manufacturing_profile_id":null,
+        }))?;
+        let connectivity = &report["connectivity"];
+        let actual = terminals.map(|id| contact_component(&connectivity["components"], id));
+        let possible = terminals.map(|id| contact_component(&connectivity["possible_components"], id));
+        let (relation, reason) = if actual[0].is_some() && actual[0] == actual[1]
+        {
+            ("connected", "양단이 실제로 같은 도체 연결 성분에 있습니다.")
+        }
+        else if terminals.iter().any(|terminal| terminal.is_null())
+        {
+            ("not_evaluated", "저장된 단자 도체가 미정입니다.")
+        }
+        else if possible.iter().any(Option::is_none)
+        {
+            ("not_evaluated", "단자 도체가 검사 범위에 없거나 개정에 기록되지 않았습니다.")
+        }
+        else if possible[0] != possible[1]
+        {
+            ("separated", "양단은 실제와 가능한 연결 그래프에서 서로 다른 성분에 있습니다.")
+        }
+        else
+        {
+            ("not_evaluated", "치수 또는 접촉이 미정인 경로가 있습니다.")
+        };
+        Ok(json!({"revision_id":expected,"port_id":identity,"inclusion":inclusion,"terminal_ids":terminals,
+            "actual_components":actual,"relation":relation,"reason":reason}))
+    }
+
     /// @brief 선택한 급전의 초안을 공개 속성 편집과 같은 검증과 이력에 적용한다.
     pub fn apply_desktop_port_properties(&mut self, expected: Uuid, id: Uuid, command: Uuid, values: &Value) -> Result<MoveReceipt>
     {
@@ -332,6 +375,11 @@ impl<'a> View<'a>
         }
         Ok((value, ""))
     }
+}
+
+fn contact_component<'a>(groups: &'a Value, id: &Value) -> Option<&'a Value>
+{
+    rows(groups).iter().find(|group| rows(group).contains(id))
 }
 
 fn rows(value: &Value) -> &[Value]
