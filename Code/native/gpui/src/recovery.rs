@@ -7,14 +7,22 @@ use uuid::Uuid;
 
 use crate::{Studio, project_open_error, recent_projects::display_path, workspace::{Workspace, control, job_state_label, label, section_title}};
 
+#[derive(Clone, Copy)]
+enum RecoveryCopy
+{
+    Candidate,
+    Saved,
+}
+
 pub(super) struct RecoveryView
 {
     session: Uuid,
     pick: FocusHandle,
     refresh: FocusHandle,
     original: FocusHandle,
+    saved_copy: FocusHandle,
     copy: FocusHandle,
-    picking_target: bool,
+    picking_target: Option<RecoveryCopy>,
     loading: bool,
     publishing: bool,
     report: Option<(PathBuf, DesktopRecoveryPreview)>,
@@ -26,19 +34,18 @@ impl RecoveryView
     {
         Self { session: Uuid::new_v4(), pick: cx.focus_handle().tab_index(6).tab_stop(true),
             refresh: cx.focus_handle().tab_index(7).tab_stop(true), original: cx.focus_handle().tab_index(8).tab_stop(true),
-            copy: cx.focus_handle().tab_index(8).tab_stop(true), picking_target: false,
+            saved_copy: cx.focus_handle().tab_index(8).tab_stop(true),
+            copy: cx.focus_handle().tab_index(9).tab_stop(true), picking_target: None,
             loading: false, publishing: false, report: None }
     }
 
     pub(super) fn picker_prompt(&self) -> &'static str
     {
-        if self.picking_target
+        match self.picking_target
         {
-            "복구 사본을 만들 상위 폴더 선택"
-        }
-        else
-        {
-            "복구 후보를 확인할 프로젝트 폴더 선택"
+            Some(RecoveryCopy::Candidate) => "복구 사본을 만들 상위 폴더 선택",
+            Some(RecoveryCopy::Saved) => "정상 저장본 사본을 만들 상위 폴더 선택",
+            None => "복구 후보를 확인할 프로젝트 폴더 선택",
         }
     }
 
@@ -65,10 +72,14 @@ impl RecoveryView
             .when(can_open_original, |actions| actions.child(
                 control("recovery-open-original", "원본 열기", 8).track_focus(&self.original)
                     .on_click(cx.listener(Studio::open_recovery_original))))
-            .when(can_copy, |actions| actions.child(
-                control("recovery-copy-candidate", "복구 사본 만들어 열기", 8).track_focus(&self.copy)
-                    .on_click(cx.listener(Studio::choose_recovery_destination))))
-            .child(control("recovery-close", "닫기", 9).on_click(cx.listener(Studio::close_recovery))));
+            .when(can_copy, |actions| actions
+                .child(control("recovery-copy-saved", "정상 저장본 사본 열기", 8).track_focus(&self.saved_copy)
+                    .on_click(cx.listener(|studio, event, window, cx|
+                        studio.choose_recovery_destination(event, RecoveryCopy::Saved, window, cx))))
+                .child(control("recovery-copy-candidate", "복구 사본 만들어 열기", 9).track_focus(&self.copy)
+                    .on_click(cx.listener(|studio, event, window, cx|
+                        studio.choose_recovery_destination(event, RecoveryCopy::Candidate, window, cx)))))
+            .child(control("recovery-close", "닫기", 10).on_click(cx.listener(Studio::close_recovery))));
         if self.loading
         {
             return panel.child(status("저장 개정 확인 중"));
@@ -137,7 +148,7 @@ impl RecoveryView
                 };
                 panel.child(status(&summary)).child(rows)
                     .when(can_copy, |panel| panel.child(label("recovery-copy-location",
-                        "선택한 상위 폴더 안에 원본과 같은 이름의 복구 사본을 만듭니다.".to_owned())))
+                        "선택한 상위 폴더에 원본과 같은 폴더 이름으로 사본을 만듭니다. 정상 저장본 사본의 실행 취소와 다시 실행은 새로 시작합니다.".to_owned())))
             }
             DesktopRecoveryCandidate::Absent => panel.child(status("등록된 미저장 개정이 없습니다.")).child(rows),
             DesktopRecoveryCandidate::Unreadable { .. } => panel.child(rows),
@@ -169,11 +180,11 @@ impl Studio
         {
             return;
         };
-        if std::mem::take(&mut recovery.picking_target)
+        if let Some(selection) = recovery.picking_target.take()
         {
             match chosen
             {
-                Ok(Some(parent)) => self.publish_recovery_candidate(parent, window, cx),
+                Ok(Some(parent)) => self.publish_recovery_copy(parent, selection, window, cx),
                 other =>
                 {
                     self.error = other.err();
@@ -285,8 +296,8 @@ impl Studio
         cx.notify();
     }
 
-    /// @brief 검증한 후보에 대해 별도 복구 사본의 상위 폴더를 지정한다.
-    fn choose_recovery_destination(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 검토한 개정의 독립 사본을 만들 상위 폴더를 지정한다.
+    fn choose_recovery_destination(&mut self, event: &ClickEvent, selection: RecoveryCopy, window: &mut Window, cx: &mut Context<Self>)
     {
         if self.choosing_project
         {
@@ -294,12 +305,12 @@ impl Studio
         }
         if let Some(recovery) = &mut self.recovery
         {
-            recovery.picking_target = true;
+            recovery.picking_target = Some(selection);
             self.choose_project(event, window, cx);
         }
     }
 
-    fn publish_recovery_candidate(&mut self, parent: PathBuf, window: &mut Window, cx: &mut Context<Self>)
+    fn publish_recovery_copy(&mut self, parent: PathBuf, selection: RecoveryCopy, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(recovery) = &mut self.recovery else
         {
@@ -310,17 +321,29 @@ impl Studio
             return;
         };
         recovery.publishing = true;
+        let focus = match selection
+        {
+            RecoveryCopy::Candidate => recovery.copy.clone(),
+            RecoveryCopy::Saved => recovery.saved_copy.clone(),
+        };
         cx.spawn_in(window, async move |entity, cx| {
-            let result = cx.background_executor().spawn(async move { report.publish_candidate(&source, &parent) }).await;
+            let result = cx.background_executor().spawn(async move {
+                match selection
+                {
+                    RecoveryCopy::Candidate => report.publish_candidate(&source, &parent),
+                    RecoveryCopy::Saved => report.publish_saved(&source, &parent),
+                }
+            }).await;
             let _ = cx.update(|window, cx| {
-                let _ = entity.update(cx, |studio, cx| studio.finish_recovery_copy(result, window, cx));
+                let _ = entity.update(cx, |studio, cx| studio.finish_recovery_copy(result, &focus, window, cx));
             });
         }).detach();
         cx.notify();
     }
 
     /// @brief 사본의 저장 개정이 게시된 뒤 같은 편집 흐름으로 진입한다.
-    fn finish_recovery_copy(&mut self, result: tracewave_core::Result<PathBuf>, window: &mut Window, cx: &mut Context<Self>)
+    fn finish_recovery_copy(&mut self, result: tracewave_core::Result<PathBuf>, focus: &FocusHandle, window: &mut Window,
+        cx: &mut Context<Self>)
     {
         match result
         {
@@ -338,7 +361,7 @@ impl Studio
                 if let Some(recovery) = &mut self.recovery
                 {
                     recovery.publishing = false;
-                    recovery.copy.focus(window, cx);
+                    focus.focus(window, cx);
                 }
                 self.error = Some(error.to_string());
             }

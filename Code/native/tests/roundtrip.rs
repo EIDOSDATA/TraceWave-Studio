@@ -475,6 +475,23 @@ fn desktop_candidate_recovery_preserves_source_and_receipt()
     assert_eq!(reopened.read_revision(saved).unwrap(), fixture());
     assert_eq!(reopened.move_conductor(&request).unwrap(), candidate);
     assert_eq!(reopened.head(), candidate.new_revision);
+
+    let saved_parent = directory.path().join("정상 개정 대상");
+    fs::create_dir(&saved_parent).unwrap();
+    let saved_copy = reviewed.publish_saved(&source, &saved_parent).unwrap();
+    let mut saved_copy = Project::open(&saved_copy).unwrap();
+    assert_eq!(saved_copy.head(), saved);
+    assert_eq!(saved_copy.saved_revision(), saved);
+    assert_eq!(saved_copy.read_revision(saved).unwrap(), fixture());
+    assert_eq!(saved_copy.read_revision(candidate.new_revision).unwrap(),
+        reopened.read_revision(candidate.new_revision).unwrap());
+    assert!(!saved_copy.history_status().can_undo);
+    assert!(!saved_copy.history_status().can_redo);
+    assert_eq!(saved_copy.move_conductor(&request).unwrap(), candidate);
+    assert_eq!(saved_copy.head(), saved);
+    let applied = saved_copy.move_conductor(&test_move(&saved_copy)).unwrap();
+    assert_eq!(saved_copy.read_revision(applied.new_revision).unwrap()["parent_revision_ids"], json!([saved]));
+    assert_eq!(fs::read(&state_path).unwrap(), before);
     let original = Project::open(&source).unwrap();
     assert_eq!(original.head(), candidate.new_revision);
     assert_eq!(original.saved_revision(), saved);

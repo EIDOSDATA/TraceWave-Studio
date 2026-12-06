@@ -1,13 +1,21 @@
-//! @brief 확인한 미저장 개정과 기존 산출물을 원본과 독립된 프로젝트에 게시한다.
+//! @brief 검토한 개정을 원본에서 열거나 보존 산출물과 함께 독립 사본에 게시한다.
 
 use super::{DesktopRecoveryCandidate, DesktopRecoveryPreview, work::unfinished_work};
 use crate::archive::publish_project_folder;
+use crate::history::History;
 use crate::project::{STATE_FILE, STATE_VERSION, State, WRITE_LOCK_FILE, read_bounded, read_verified_revision, write_atomic_state};
 use crate::{Error, Project, Result};
 use serde_json::{Value, json};
 use std::fs::{self, File, Metadata, TryLockError};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy)]
+enum CopyRevision
+{
+    Candidate,
+    Saved,
+}
 
 impl DesktopRecoveryPreview
 {
@@ -30,6 +38,17 @@ impl DesktopRecoveryPreview
 
     /// @brief 검토한 후보를 선택한 상위 폴더 안의 같은 이름을 쓰는 독립 복구본으로 연다.
     pub fn publish_candidate(&self, source: &Path, parent: &Path) -> Result<PathBuf>
+    {
+        self.publish_copy(source, parent, CopyRevision::Candidate)
+    }
+
+    /// @brief 검토한 정상 저장 개정을 선택하고 독립된 사본의 실행 취소 이력을 새로 시작한다.
+    pub fn publish_saved(&self, source: &Path, parent: &Path) -> Result<PathBuf>
+    {
+        self.publish_copy(source, parent, CopyRevision::Saved)
+    }
+
+    fn publish_copy(&self, source: &Path, parent: &Path, selection: CopyRevision) -> Result<PathBuf>
     {
         let DesktopRecoveryCandidate::Verified { revision, .. } = &self.candidate else
         {
@@ -71,10 +90,20 @@ impl DesktopRecoveryPreview
         let staged = staging.path().join(name);
         fs::create_dir(&staged)?;
         copy_files(&root, &staged)?;
-        raw["saved"] = json!(revision.id);
+        let restored = match selection
+        {
+            CopyRevision::Candidate => revision.id,
+            CopyRevision::Saved =>
+            {
+                raw["head"] = json!(self.saved.id);
+                raw["history"] = json!(History::default());
+                self.saved.id
+            }
+        };
+        raw["saved"] = json!(restored);
         write_atomic_state(&staged, STATE_FILE, &raw)?;
         let copy = Project::open(&staged)?;
-        if copy.head() != revision.id || copy.saved_revision() != revision.id
+        if copy.head() != restored || copy.saved_revision() != restored
         {
             return Err(Error::Integrity("복구 사본의 현재 개정과 저장 개정이 다릅니다."));
         }
