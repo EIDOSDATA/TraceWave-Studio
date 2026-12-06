@@ -1,6 +1,7 @@
 //! @brief 저장 조건의 계산 단계와 에너지 종료 비율을 읽고 새 조건으로 적용한다.
 
-use super::{MeshPreview, Section, Workspace, condition_card, control, field_recording, independent_loss, label, radiation_recording, rows,
+use super::{MeshPreview, Section, Workspace, condition_card, control, field_recording, independent_loss, label, output_review,
+    radiation_recording, rows,
     section_title, shown, table_with_spans, text, uuid};
 use crate::note::Note;
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, px};
@@ -23,8 +24,8 @@ pub(super) struct OutputEdit<'a>
     pub loss: &'a FocusHandle,
 }
 
-pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>, edit: Option<OutputEdit<'_>>,
-    cx: &mut Context<Workspace>) -> Div
+pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>, review_focus: &output_review::ReviewFocus,
+    edit: Option<OutputEdit<'_>>, cx: &mut Context<Workspace>) -> Div
 {
     let settings = &condition["settings"];
     let data = FIELDS[1..].iter().map(|(id, title, key, _)| {
@@ -32,25 +33,26 @@ pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>,
     }).collect();
     let field = settings["field_probe"].is_object();
     let radiation = settings["radiation"].is_object();
-    let preview_button = match (settings["power_balance"].is_object(), field, radiation)
+    let preview_id = match (settings["power_balance"].is_object(), field, radiation)
     {
-        (true, _, _) => Some(("solver-loss-preview-open", "기록 지원 검사")),
-        (false, true, true) => Some(("solver-output-preview-open", "필드·방사 기록 미리보기")),
-        (false, true, false) => Some(("solver-field-preview-open", "필드 기록 미리보기")),
-        (false, false, true) => Some(("solver-radiation-preview-open", "방사 기록 미리보기")),
-        (false, false, false) => None,
+        (true, _, _) => "solver-loss-preview-open",
+        (false, true, true) => "solver-output-preview-open",
+        (false, true, false) => "solver-field-preview-open",
+        (false, false, true) => "solver-radiation-preview-open",
+        (false, false, false) => "solver-output-budget-open",
     };
-    condition_card(condition).when_some(edit, |card, edit| card.child(div().flex()
-        .child(control("solver-stop-edit", "새 종료 조건 편집", 43).track_focus(edit.termination)
-            .on_click(cx.listener(|view, _, window, cx| view.open_termination_draft(window, cx))))))
-        .child(table_with_spans("solver-stop-values", "저장 종료 조건", &["종료 항목", "저장 값"], &[2, 1], data))
+    let termination = div().flex().flex_col().gap_2().min_w(px(245.)).flex_1()
+        .when_some(edit, |pane, edit| pane.child(div().flex()
+            .child(control("solver-stop-edit", "새 종료 조건 편집", 43).track_focus(edit.termination)
+                .on_click(cx.listener(|view, _, window, cx| view.open_termination_draft(window, cx))))))
+        .child(table_with_spans("solver-stop-values", "저장 종료 조건", &["종료 항목", "저장 값"], &[2, 1], data));
+    condition_card(condition).child(div().flex().flex_wrap().gap_3()
+        .child(termination).child(div().min_w(px(245.)).flex_1().child(output_review::overview(settings))))
         .child(field_recording::saved(&settings["field_probe"], edit.map(|edit| edit.field), cx))
         .child(radiation_recording::saved(&settings["radiation"], edit.map(|edit| edit.radiation), cx))
         .child(independent_loss::saved(settings, edit.map(|edit| edit.loss), cx))
-        .when_some(preview_button, |card, (id, title)| card
-            .child(div().flex().child(control(id, title, 47)
-                .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx)))))
-            .when_some(preview, |card, preview| card.child(preview.render(Section::Output, cx))))
+        .child(review_focus.button(preview_id, cx))
+        .when_some(preview, |card, preview| card.child(review_focus.result(preview.render(Section::Output, cx))))
 }
 
 /// @brief 입력하지 않은 자릿수를 다시 만들지 않고 JSON의 수 표현을 읽는다.

@@ -20,7 +20,7 @@ impl MeshPreview
 {
     pub(super) fn render(&self, section: Section, cx: &mut Context<Workspace>) -> Div
     {
-        let heading = if section == Section::Output { "실제 계산 기록" } else { "계산 격자 미리보기" };
+        let heading = if section == Section::Output { "기록 조건 상세 검토" } else { "계산 격자 미리보기" };
         let pane = div().w_full().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
             .child(section_title(heading));
         match self
@@ -31,22 +31,23 @@ impl MeshPreview
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone())),
             Self::Ready { report, .. } if section == Section::Output && report["mesh"].is_object() =>
                 pane.child(label("solver-output-preview-revision", format!("미리보기 개정 {}", text(&report["revision_id"]))))
+                    .child(super::output_review::budget(report))
                     .when(report["field_recording"].is_object(), |pane| pane.child(super::field_recording::calculated(&report["field_recording"])))
                     .when(report["radiation_recording"].is_object(), |pane| pane.child(super::radiation_recording::calculated(&report["radiation_recording"]))),
             Self::Ready { report, axis, interval, gap, rule } if report["mesh"].is_object() =>
                 pane.child(mesh_detail(report, *axis, *interval, *gap, *rule, cx)),
-            Self::Ready { report, .. } => pane.child(blockers(report)),
+            Self::Ready { report, .. } => pane.child(blockers(report, section)),
         }
     }
 }
 
-fn blockers(report: &Value) -> Div
+fn blockers(report: &Value, section: Section) -> Div
 {
     let issues = rows(&report["blocking_diagnostics"]);
     let pane = div().flex().flex_col().gap_2()
         .child(label("solver-mesh-revision", format!("미리보기 개정 {}", text(&report["revision_id"]))))
         .child(label("solver-mesh-blocking-total", format!("계산 차단 {}건", shown(&report["blocking_total"], ""))));
-    let title = "격자 계산 차단";
+    let title = if section == Section::Output { "기록 준비 차단" } else { "격자 계산 차단" };
     let data = issues.iter().enumerate().map(|(index, issue)| {
         let message = text(&issue["message_ko"]);
         let path = issue["details"]["field_path"].as_str().unwrap_or("");

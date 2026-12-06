@@ -2,7 +2,7 @@
 
 use super::{Pane, Workspace, control, label, named_control, section_title};
 use crate::result_view::table_with_spans;
-use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FocusHandle, Role, ScrollHandle, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
@@ -11,15 +11,17 @@ mod field_draft;
 mod field_recording;
 mod grid_draft;
 mod independent_loss;
-use independent_loss::LossDraft;
-use field_draft::FieldDraft;
 mod mesh_preview;
+mod output_review;
 mod radiation_draft;
 mod radiation_recording;
 mod termination;
-use radiation_draft::RadiationDraft;
+use field_draft::FieldDraft;
 use grid_draft::GridDraft;
+use independent_loss::LossDraft;
 use mesh_preview::MeshPreview;
+use output_review::ReviewFocus;
+use radiation_draft::RadiationDraft;
 use termination::TerminationDraft;
 
 const PAGE: usize = 8;
@@ -67,12 +69,13 @@ pub(super) struct ConditionsView
     field_focus: FocusHandle,
     radiation_focus: FocusHandle,
     loss_focus: FocusHandle,
+    review_focus: ReviewFocus,
     error: Option<String>,
 }
 
 impl ConditionsView
 {
-    fn new(cx: &mut Context<Workspace>) -> Self
+    fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self {
             revision: None, section: Section::Grid, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
@@ -82,6 +85,7 @@ impl ConditionsView
             field_focus: cx.focus_handle().tab_index(44).tab_stop(true),
             radiation_focus: cx.focus_handle().tab_index(45).tab_stop(true),
             loss_focus: cx.focus_handle().tab_index(46).tab_stop(true),
+            review_focus: ReviewFocus::new(scroll, window, cx),
             focus: cx.focus_handle().tab_index(31).tab_stop(true),
             previous: cx.focus_handle().tab_index(32).tab_stop(true),
             next: cx.focus_handle().tab_index(33).tab_stop(true),
@@ -198,7 +202,7 @@ impl ConditionsView
             {
                 Section::Grid => condition_detail(condition, rows(&self.report["local_mesh_targets"]), self.preview.as_ref(),
                     saved_is_current.then_some(&self.grid_focus), cx),
-                Section::Output => termination::condition_output(condition, self.preview.as_ref(),
+                Section::Output => termination::condition_output(condition, self.preview.as_ref(), &self.review_focus,
                     saved_is_current.then_some(termination::OutputEdit {
                         termination: &self.termination_focus, field: &self.field_focus,
                         radiation: &self.radiation_focus, loss: &self.loss_focus,
@@ -332,7 +336,7 @@ impl Workspace
     {
         self.cancel_board_drag(cx);
         self.pane = Pane::Conditions;
-        let conditions = self.conditions.get_or_insert_with(|| Box::new(ConditionsView::new(cx)));
+        let conditions = self.conditions.get_or_insert_with(|| Box::new(ConditionsView::new(&self.scroll, window, cx)));
         conditions.refresh(&self.project);
         self.scroll.set_offset(Default::default());
         conditions.focus.focus(window, cx);
