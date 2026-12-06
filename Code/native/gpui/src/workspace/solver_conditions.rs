@@ -1,4 +1,4 @@
-//! @brief 저장 해석 조건의 격자 수량과 경계의 명시값을 같은 개정에서 조회한다.
+//! @brief 같은 저장 개정의 격자·경계와 종료·기록 조건을 조회한다.
 
 use super::{Pane, Workspace, control, label, named_control, section_title};
 use crate::result_view::table_with_spans;
@@ -9,16 +9,38 @@ use uuid::Uuid;
 
 mod grid_draft;
 mod mesh_preview;
+mod termination;
 use grid_draft::GridDraft;
 use mesh_preview::MeshPreview;
+use termination::TerminationDraft;
 
 const PAGE: usize = 8;
 const FACES: [&str; 6] = ["X 최소", "X 최대", "Y 최소", "Y 최대", "Z 최소", "Z 최대"];
 const AXES: [(&str, &str); 3] = [("x", "X"), ("y", "Y"), ("z", "Z")];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section
+{
+    Grid,
+    Output,
+}
+
+impl Section
+{
+    fn heading(self) -> &'static str
+    {
+        match self
+        {
+            Self::Grid => "해석 조건 / 격자와 경계",
+            Self::Output => "해석 조건 / 종료와 기록 출력",
+        }
+    }
+}
+
 pub(super) struct ConditionsView
 {
     revision: Option<Uuid>,
+    section: Section,
     report: Value,
     selected: Option<Uuid>,
     offset: usize,
@@ -27,8 +49,10 @@ pub(super) struct ConditionsView
     next: FocusHandle,
     preview: Option<MeshPreview>,
     grid_draft: Option<GridDraft>,
-    pending_grid: Option<(Uuid, Uuid)>,
+    termination_draft: Option<TerminationDraft>,
+    pending: Option<(Uuid, Uuid)>,
     grid_focus: FocusHandle,
+    termination_focus: FocusHandle,
     error: Option<String>,
 }
 
@@ -37,9 +61,10 @@ impl ConditionsView
     fn new(cx: &mut Context<Workspace>) -> Self
     {
         Self {
-            revision: None, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
-            grid_draft: None, pending_grid: None,
+            revision: None, section: Section::Grid, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
+            grid_draft: None, termination_draft: None, pending: None,
             grid_focus: cx.focus_handle().tab_index(43).tab_stop(true),
+            termination_focus: cx.focus_handle().tab_index(43).tab_stop(true),
             focus: cx.focus_handle().tab_index(31).tab_stop(true),
             previous: cx.focus_handle().tab_index(32).tab_stop(true),
             next: cx.focus_handle().tab_index(33).tab_stop(true),
@@ -57,7 +82,7 @@ impl ConditionsView
         let preferred = if self.revision != Some(saved)
         {
             self.preview = None;
-            self.pending_grid.take().map(|(condition, _)| condition)
+            self.pending.take().map(|(condition, _)| condition)
         }
         else
         {
@@ -91,11 +116,15 @@ impl ConditionsView
     {
         let pane = div().flex().flex_col().gap_2()
             .child(div().id("solver-conditions-heading").accessibility_id("solver-conditions-heading").role(Role::Group)
-                .aria_label("해석 조건 / 격자와 경계").track_focus(&self.focus).child(section_title("해석 조건 / 격자와 경계")))
+                .aria_label(self.section.heading()).track_focus(&self.focus).child(section_title(self.section.heading())))
             .child(label("solver-conditions-revision", format!("현재 저장 개정 {}", text(&self.report["revision_id"]))))
-            .when_some(self.pending_grid, |pane, (_, revision)| pane.child(label("solver-condition-pending",
-                format!("새 격자 조건 적용 개정 {revision} · 프로젝트 저장 대기"))));
+            .when_some(self.pending, |pane, (_, revision)| pane.child(label("solver-condition-pending",
+                format!("새 조건 적용 개정 {revision} · 프로젝트 저장 대기"))));
         if let Some(draft) = &self.grid_draft
+        {
+            return pane.child(draft.render(self.error.as_deref(), cx));
+        }
+        if let Some(draft) = &self.termination_draft
         {
             return pane.child(draft.render(self.error.as_deref(), cx));
         }
@@ -136,11 +165,44 @@ impl ConditionsView
                     })))
             }));
         let detail = list.iter().find(|row| uuid(&row["id"]) == self.selected)
-            .map(|condition| condition_detail(condition, rows(&self.report["local_mesh_targets"]), self.preview.as_ref(),
-                saved_is_current.then_some(&self.grid_focus), cx));
-        pane.child(div().w_full().flex().flex_wrap().gap_4().child(sources)
+            .map(|condition| match self.section
+            {
+                Section::Grid => condition_detail(condition, rows(&self.report["local_mesh_targets"]), self.preview.as_ref(),
+                    saved_is_current.then_some(&self.grid_focus), cx),
+                Section::Output => termination::condition_output(condition, saved_is_current.then_some(&self.termination_focus), cx),
+            });
+        pane.child(self.section_tabs(cx)).child(div().w_full().flex().flex_wrap().gap_4().child(sources)
             .children(detail))
     }
+
+    fn section_tabs(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let tabs = [
+            ("solver-conditions-grid-tab", "격자와 경계", Section::Grid),
+            ("solver-conditions-output-tab", "종료와 기록 출력", Section::Output),
+        ];
+        div().flex().flex_wrap().gap_2().children(tabs.into_iter().enumerate().map(|(index, (id, title, section))| {
+            let selected = self.section == section;
+            control(id, title, 29 + index as isize).role(Role::Tab).aria_selected(selected)
+                .when(selected, |button| button.bg(rgb(0xdceaf8)))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if let Some(conditions) = &mut view.conditions
+                    {
+                        conditions.section = section;
+                        view.scroll.set_offset(Default::default());
+                        cx.notify();
+                    }
+                }))
+        }))
+    }
+}
+
+fn condition_card(condition: &Value) -> Div
+{
+    div().min_w(px(290.)).flex_1().flex().flex_col().gap_2()
+        .child(section_title(text(&condition["name"]).to_owned()))
+        .child(label("solver-condition-selected-id", format!("조건 ID {}", text(&condition["id"]))))
+        .child(label("solver-condition-source-revision", format!("조건의 입력 개정 {}", text(&condition["revision_id"]))))
 }
 
 fn condition_detail(condition: &Value, targets: &[Value], preview: Option<&MeshPreview>, edit_focus: Option<&FocusHandle>,
@@ -162,11 +224,7 @@ fn condition_detail(condition: &Value, targets: &[Value], preview: Option<&MeshP
         let value = text(&settings["boundary_conditions"][index]);
         (format!("solver-condition-face-{index}"), vec![(*title).to_owned(), value.to_owned()])
     }).collect();
-    div().min_w(px(290.)).flex_1().flex().flex_col().gap_2()
-        .child(section_title(text(&condition["name"]).to_owned()))
-        .child(label("solver-condition-selected-id", format!("조건 ID {}", text(&condition["id"]))))
-        .child(label("solver-condition-source-revision", format!("조건의 입력 개정 {}", text(&condition["revision_id"]))))
-        .child(div().flex().flex_wrap().gap_2().child(control("solver-preview-open", "격자 미리보기", 42)
+    condition_card(condition).child(div().flex().flex_wrap().gap_2().child(control("solver-preview-open", "격자 미리보기", 42)
             .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx))))
             .when_some(edit_focus, |row, focus| row.child(control("solver-grid-draft-open", "새 격자 조건 편집", 43)
                 .track_focus(focus).on_click(cx.listener(|view, _, window, cx| view.open_grid_draft(window, cx))))))

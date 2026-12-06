@@ -52,6 +52,12 @@ pub struct DesktopPecPlane
     pub position_mm: f64,
 }
 
+enum DesktopConditionEdit<'a>
+{
+    Grid(DesktopGridSettings<'a>),
+    Termination { max_timesteps: u64, end_criterion: f64 },
+}
+
 impl Project
 {
     /// @brief 데스크톱은 저장 개정의 조건만 공용 조회에서 읽는다.
@@ -69,7 +75,27 @@ impl Project
     pub fn apply_desktop_solver_grid(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
         changes: DesktopGridSettings<'_>) -> Result<MoveReceipt>
     {
-        let key = Uuid::new_v5(&command, b"desktop.solver.grid");
+        self.apply_desktop_solver_condition(expected, source, command, name, DesktopConditionEdit::Grid(changes))
+    }
+
+    /// @brief 저장 조건에서 계산 단계와 에너지 종료 비율만 바꿔 새 이름으로 적용한다.
+    pub fn apply_desktop_solver_termination(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
+        max_timesteps: u64, end_criterion: f64) -> Result<MoveReceipt>
+    {
+        self.apply_desktop_solver_condition(expected, source, command, name,
+            DesktopConditionEdit::Termination { max_timesteps, end_criterion })
+    }
+
+    fn apply_desktop_solver_condition(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
+        edit: DesktopConditionEdit<'_>) -> Result<MoveReceipt>
+    {
+        let (method, changes) = match &edit
+        {
+            DesktopConditionEdit::Grid(values) => (b"desktop.solver.grid".as_slice(), json!(values)),
+            DesktopConditionEdit::Termination { max_timesteps, end_criterion } =>
+                (b"desktop.solver.termination".as_slice(), json!({"max_timesteps":max_timesteps,"end_criterion":end_criterion})),
+        };
+        let key = Uuid::new_v5(&command, method);
         let hash = canonical_hash(&json!({"expected_revision":expected,"source":source,"name":name,"settings":changes}))?;
         self.reject_other_response_key(key, &hash, OffsetDateTime::now_utc().unix_timestamp())?;
         if let Some(receipt) = self.replay_or_check(key, command, expected, &hash)?
@@ -78,63 +104,20 @@ impl Project
         }
         if expected != self.saved_revision()
         {
-            return Err(Error::Conflict("격자 편집의 기준이 될 현재 저장 개정이 바뀌었습니다."));
+            return Err(Error::Conflict("해석 조건 편집의 기준이 될 현재 저장 개정이 바뀌었습니다."));
         }
         let document = self.read_revision(expected)?;
         let source = records(&document).iter().find(|row| row["id"] == json!(source))
             .ok_or(Error::MissingArtifact("기준 해석 조건이 저장 개정에 없습니다."))?;
         let mut settings = source["settings"].as_object().cloned().ok_or(Error::Integrity("기준 해석 설정의 원문이 없습니다."))?;
-        let quantities = [
-            ("grid_mm", changes.grid_mm),
-            ("air_padding_mm", changes.air_padding_mm),
-            ("curve_tolerance_mm", changes.curve_tolerance_mm),
-        ];
-        for (field, edited) in quantities
+        match edit
         {
-            if settings.get(field).and_then(Value::as_f64) != Some(edited)
+            DesktopConditionEdit::Grid(changes) => update_grid_settings(&mut settings, changes),
+            DesktopConditionEdit::Termination { max_timesteps, end_criterion } =>
             {
-                settings.insert(field.to_owned(), json!(edited));
+                settings.insert("max_timesteps".to_owned(), json!(max_timesteps));
+                settings.insert("end_criterion".to_owned(), json!(end_criterion));
             }
-        }
-        for (field, value) in [("boundary_conditions", json!(changes.boundary_conditions)),
-            ("feature_subdivisions", json!(changes.feature_subdivisions))]
-        {
-            if value.is_null()
-            {
-                settings.remove(field);
-            }
-            else
-            {
-                settings.insert(field.to_owned(), value);
-            }
-        }
-        let preserve_number = |previous: &Value, value| {
-            if previous.as_f64() == Some(value) { previous.clone() } else { json!(value) }
-        };
-        if let Some(air) = changes.graded_air
-        {
-            let original = settings.get("mesh_policy").unwrap_or(&Value::Null);
-            let policy = json!({"kind":"graded_air","air_cell_mm":preserve_number(&original["air_cell_mm"],air.air_cell_mm),
-                "growth_ratio":preserve_number(&original["growth_ratio"],air.growth_ratio)});
-            settings.insert("mesh_policy".to_owned(), policy);
-        }
-        else
-        {
-            settings.remove("mesh_policy");
-        }
-        if let Some(plane) = changes.pec_plane
-        {
-            let original = settings.get("symmetry_plane").unwrap_or(&Value::Null);
-            let position = preserve_number(&original["position_mm"], plane.position_mm);
-            settings.insert("symmetry_plane".to_owned(), json!({"axis":plane.axis,"position_mm":position,"wall":"PEC"}));
-        }
-        else
-        {
-            settings.remove("symmetry_plane");
-        }
-        if let Some(rules) = changes.local_mesh
-        {
-            settings.insert("local_mesh".to_owned(), json!(rules));
         }
         self.commit_solver_condition(PendingEdit {
             request_key: key, request_hash: hash, command_id: command, revision_id: Uuid::new_v4(),
@@ -242,6 +225,63 @@ impl Project
     }
 }
 
+
+/// @brief 변경되지 않은 수량의 원문을 보존하며 격자 편집 항목만 교체한다.
+fn update_grid_settings(settings: &mut serde_json::Map<String, Value>, changes: DesktopGridSettings<'_>)
+{
+    let quantities = [
+        ("grid_mm", changes.grid_mm),
+        ("air_padding_mm", changes.air_padding_mm),
+        ("curve_tolerance_mm", changes.curve_tolerance_mm),
+    ];
+    for (field, edited) in quantities
+    {
+        if settings.get(field).and_then(Value::as_f64) != Some(edited)
+        {
+            settings.insert(field.to_owned(), json!(edited));
+        }
+    }
+    for (field, value) in [("boundary_conditions", json!(changes.boundary_conditions)),
+        ("feature_subdivisions", json!(changes.feature_subdivisions))]
+    {
+        if value.is_null()
+        {
+            settings.remove(field);
+        }
+        else
+        {
+            settings.insert(field.to_owned(), value);
+        }
+    }
+    let preserve_number = |previous: &Value, value| {
+        if previous.as_f64() == Some(value) { previous.clone() } else { json!(value) }
+    };
+    if let Some(air) = changes.graded_air
+    {
+        let original = settings.get("mesh_policy").unwrap_or(&Value::Null);
+        let policy = json!({"kind":"graded_air","air_cell_mm":preserve_number(&original["air_cell_mm"],air.air_cell_mm),
+            "growth_ratio":preserve_number(&original["growth_ratio"],air.growth_ratio)});
+        settings.insert("mesh_policy".to_owned(), policy);
+    }
+    else
+    {
+        settings.remove("mesh_policy");
+    }
+    if let Some(plane) = changes.pec_plane
+    {
+        let original = settings.get("symmetry_plane").unwrap_or(&Value::Null);
+        let position = preserve_number(&original["position_mm"], plane.position_mm);
+        settings.insert("symmetry_plane".to_owned(), json!({"axis":plane.axis,"position_mm":position,"wall":"PEC"}));
+    }
+    else
+    {
+        settings.remove("symmetry_plane");
+    }
+    if let Some(rules) = changes.local_mesh
+    {
+        settings.insert("local_mesh".to_owned(), json!(rules));
+    }
+}
 
 /// @brief 현재 개정의 원래 급전과 설치 조건을 포함한 저장 명령 입력을 만든다.
 fn prepare(document: &Value, input: &Value, command: Uuid) -> Result<Value>

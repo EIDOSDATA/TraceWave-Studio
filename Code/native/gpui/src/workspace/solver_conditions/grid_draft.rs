@@ -202,7 +202,7 @@ impl Workspace
         {
             Ok(receipt) =>
             {
-                view.pending_grid = Some((draft.command, receipt.new_revision));
+                view.pending = Some((draft.command, receipt.new_revision));
                 view.grid_draft = None;
                 view.error = None;
                 self.scroll.set_offset(Default::default());
