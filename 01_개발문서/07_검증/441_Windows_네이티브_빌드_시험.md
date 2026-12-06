@@ -154,4 +154,11 @@ ZIP에서 고지 파일 하나를 바꾸면 최종 설치 경로를 게시하기
 - Vulkan 1.3.275 환경에서 Mesa `llvmpipe`(LLVM 20.1.2)를 사용했다. X11과 Wayland 두 프로세스가 `libvulkan_lvp.so`를 적재했고, 각각 `DISPLAY`와 `WAYLAND_DISPLAY`만 제공했다. X11은 X.Org 트리의 1140 × 810 창과 실제 화면을 확인했고 상부 도체 표시를 끄면 기판을 다시 그렸다. Wayland는 `xdg_toplevel`, 실제 `wl_buffer` 첨부와 표면 게시를 확인했고 별도 분리 메모 창을 열었다.
 - 두 창에서 같은 저장 설계의 한글 화면, 기판과 과거 S11을 표시했다. 이전 복소 결과 SHA-256 `5dbbd6d71ab2a84ffd036ba94d3964a52c1e78dabacba3558676dd55cca44d16`을 유지했다.
 
+### 시안 84 이후의 Linux 회귀
+
+2026-12-07 KST에 `b87dbacb`의 `Code`를 별도 경로에 풀어 동일한 Cargo.lock과 Rust 1.100.0, Python 없는 PATH로 Linux 디버그 빌드와 GPUI 시험 14개를 통과했다. 실행 파일 SHA-256은 `7f982985eb5c4b4d255513cada3ce9eb99c5c46fd2a8ef9b78fc2c826e8a1b33`이다.
+
+- WSLg의 X11 모드에서 `DISPLAY=:0`만 제공한 1140×810 창의 한글 기판을 열었다. Wayland 모드에서 `WAYLAND_DISPLAY=wayland-0`만 제공하고 본창과 분리 메모 창의 `xdg_toplevel`과 각각에 실제 `wl_buffer`를 연결한 기록을 확인했다. 두 모드가 모두 Mesa의 `libvulkan_lvp.so`를 적재했다.
+- 두 모드에서 저장 개정 `f4ba667f-9e8e-4c03-b3df-8ccf57dd1064`의 ‘Windows 검토한 openEMS 복소 자료’와 S11 곡선을 열었다. 검수 사본의 파일 95개는 원본과 동일했고 해당 과거 복소 결과 SHA-256은 `5dbbd6d71ab2a84ffd036ba94d3964a52c1e78dabacba3558676dd55cca44d16`이었다.
+
 제2 Windows는 별도 호스트와 서명 가능한 실행 파일·코드 서명 자격이 준비될 때 설치, 제거·재설치, 서명과 과거 결과를 확인한다. 현재 Windows 계정의 코드 서명 인증서 수는 0개였다. macOS는 Metal을 사용할 수 있는 Mac에서 같은 저장 설계로 본창과 분리 창을 연다. [외부 환경 검수 순서](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
