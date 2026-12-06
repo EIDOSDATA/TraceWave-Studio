@@ -198,7 +198,10 @@ impl Project
         {
             return Err(Error::Conflict("제조 규칙을 검사할 저장 개정이 바뀌었습니다."));
         }
-        super::design_validation::check_manufacturing(&self.read_revision(expected)?, profile, inclusion)
+        let document = self.read_revision(expected)?;
+        let mut report = super::design_validation::check_manufacturing(&document, profile, inclusion)?;
+        report["conductor_labels"] = json!(canvas_scene::labels(rows(&document["geometry"]))?);
+        Ok(report)
     }
 
     /// @brief 기존 제조 규칙 또는 새 규칙의 기본 입력 서술자를 조회한다.

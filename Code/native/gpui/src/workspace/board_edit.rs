@@ -4,7 +4,7 @@ use gpui::{Context, FocusHandle, MouseDownEvent, MouseMoveEvent, MouseUpEvent, P
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::board_scene::{Endpoint, EndpointPreview};
+use crate::board_scene::{Coordinate, Endpoint, EndpointPreview};
 use super::{Pane, Workspace};
 
 struct Drag
@@ -16,6 +16,13 @@ struct Drag
     preview: Option<EndpointPreview>,
 }
 
+struct CheckedPoint
+{
+    revision: Uuid,
+    entity: Uuid,
+    point: Coordinate,
+}
+
 #[derive(Default)]
 pub(super) struct BoardEdit
 {
@@ -23,10 +30,28 @@ pub(super) struct BoardEdit
     pub(super) focus: Option<FocusHandle>,
     activation: Option<Subscription>,
     drag: Option<Drag>,
+    checked_point: Option<CheckedPoint>,
 }
 
 impl BoardEdit
 {
+    /// @brief 표시 중인 검사 도체와 같은 개정의 실제 검증 좌표를 돌려준다.
+    pub(super) fn checked_location(&self, revision: Uuid, selected: Option<Uuid>) -> Option<Coordinate>
+    {
+        let checked = self.checked_point.as_ref()?;
+        (checked.revision == revision && Some(checked.entity) == selected).then_some(checked.point)
+    }
+
+    pub(super) fn mark_checked_location(&mut self, revision: Uuid, entity: Uuid, point: Option<Coordinate>)
+    {
+        self.checked_point = point.map(|point| CheckedPoint { revision, entity, point });
+    }
+
+    pub(super) fn clear_checked_location(&mut self)
+    {
+        self.checked_point = None;
+    }
+
     pub(super) fn preview(&self, selected: Uuid) -> Option<EndpointPreview>
     {
         self.drag.as_ref().filter(|drag| drag.id == selected).and_then(|drag| drag.preview)
@@ -65,6 +90,7 @@ impl Workspace
     pub(super) fn begin_board_drag(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
         self.cancel_board_drag(cx);
+        self.board_edit.clear_checked_location();
         if self.geometry_draft.is_some() || self.geometry_properties.is_some()
         {
             return;

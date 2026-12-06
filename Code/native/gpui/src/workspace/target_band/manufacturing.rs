@@ -9,9 +9,11 @@ use uuid::Uuid;
 
 mod check;
 mod editor;
+mod issues;
 mod unit;
 use check::Verification;
 use editor::Draft;
+use issues::Issues;
 use unit::UnitDraft;
 
 struct Applied
@@ -34,6 +36,7 @@ pub(super) struct Manufacturing
     unit: Option<UnitDraft>,
     pending: Option<Applied>,
     verification: Verification,
+    issues: Issues,
     error: Option<String>,
 }
 
@@ -47,7 +50,7 @@ impl Manufacturing
         Self { report, selected, limit: None, back: cx.focus_handle().tab_index(65).tab_stop(true),
             new_focus: cx.focus_handle().tab_index(66).tab_stop(true), edit_focus: cx.focus_handle().tab_index(67).tab_stop(true),
             unit_focus: cx.focus_handle().tab_index(88).tab_stop(true),
-            draft: None, unit: None, pending: None, verification: Verification::new(cx), error: None }
+            draft: None, unit: None, pending: None, verification: Verification::new(cx), issues: Issues::new(cx), error: None }
     }
 
     pub(super) fn render(&self, from_constraints: bool, clean: bool, cx: &mut Context<Workspace>) -> Div
@@ -142,13 +145,13 @@ impl Manufacturing
                 panel.child(section_title(format!("{} 출처", limit.title)))
                     .child(sources(limit.sources, "", "manufacturing-limit-source"))
                     .when(!limit.note.is_empty(), |panel| panel.child(label("manufacturing-limit-note", limit.note.to_owned())))
-                    .when_some(report, |panel, report| panel.child(check::detail(report, limit.key)))
                     .when(clean && project_choices(fields, &format!("{}.unit", limit.key)).count() > 1, |panel| {
                         let key = limit.key.to_owned();
                         panel.child(div().flex().child(control("manufacturing-limit-change-unit", "선택한 한계 표시 단위 변경", 88)
                             .track_focus(&self.unit_focus)
                             .on_click(cx.listener(move |view, _, window, cx| view.begin_manufacturing_unit(&key, window, cx)))))
                     })
+                    .when_some(report, |panel, report| panel.child(self.issues.render(report, limit.key, cx)))
             });
 
         div().flex().flex_wrap().gap_3().items_start().child(table).child(details)
@@ -265,6 +268,7 @@ impl Workspace
         {
             view.selected = Some(id);
             view.limit = None;
+            view.issues.reset();
             view.error = None;
             cx.notify();
         }
@@ -275,6 +279,7 @@ impl Workspace
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
         {
             view.limit = Some(key.to_owned());
+            view.issues.reset();
             cx.notify();
         }
     }

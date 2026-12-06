@@ -109,6 +109,7 @@ impl Manufacturing
             self.selected = Some(pending.record);
             self.limit = pending.limit;
         }
+        self.issues.reset();
         self.error = None;
         Ok(())
     }

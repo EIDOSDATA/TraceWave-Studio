@@ -326,6 +326,7 @@ impl Workspace
             return;
         }
         self.cancel_board_drag(cx);
+        self.board_edit.clear_checked_location();
         self.selected = Some(id);
         self.pane = Pane::Design;
         self.error = None;

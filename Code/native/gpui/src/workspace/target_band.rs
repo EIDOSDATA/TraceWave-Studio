@@ -328,6 +328,7 @@ impl Workspace
     pub(super) fn open_target_band(&mut self, cx: &mut Context<Self>)
     {
         self.cancel_board_drag(cx);
+        self.board_edit.clear_checked_location();
         self.pane = Pane::TargetBand;
         self.scroll.set_offset(Default::default());
         cx.notify();

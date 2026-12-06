@@ -1,7 +1,6 @@
 //! @brief 저장한 제조 규칙 하나의 범위별 DRC 판정과 비교 수치를 표시한다.
 
-use super::super::{RULE_INCLUSIONS as SCOPES, Workspace, control, label, rows, section_title, text, uuid};
-use super::super::target_constraints::number;
+use super::super::{RULE_INCLUSIONS as SCOPES, Workspace, control, label, section_title, text, uuid};
 use crate::workspace::named_control;
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
@@ -105,32 +104,6 @@ pub(super) fn verdict(report: Option<&Value>, key: &str, initial: &'static str) 
     }
 }
 
-pub(super) fn detail(report: &Value, key: &str) -> Div
-{
-    let counts = &report["rule_counts"][key];
-    let passed = count(counts, "passed");
-    let failed = count(counts, "failed");
-    let unknown = count(counts, "not_evaluated");
-    let panel = div().flex().flex_col().gap_1()
-        .child(label("manufacturing-limit-check-counts", format!("만족 {passed} · 위반 {failed} · 미평가 {unknown}")));
-
-    let details = rows(&report["issues"]).iter().chain(rows(&report["checks"])).filter(|row| row["rule"] == key);
-    let row = details.clone().find(|row| row["status"] == "failed").or_else(|| details.clone().next());
-    panel.when_some(row, |panel, row| {
-        let unit = match text(&row["unit"])
-        {
-            "1" | "미정" => "",
-            unit => unit,
-        };
-        panel.child(label("manufacturing-limit-comparison", format!("측정값 {} · 한계 {}",
-            number(&row["measured"], unit).trim_end(), number(&row["limit"], unit).trim_end())))
-            .child(label("manufacturing-limit-check-message", text(&row["message"]).to_owned()))
-            .children(rows(&row["field_paths"]).iter().enumerate().filter_map(|(index, path)| {
-                Some(label(format!("manufacturing-limit-check-path-{index}"), path.as_str()?.to_owned()))
-            }))
-    })
-}
-
 impl Workspace
 {
     fn select_manufacturing_check_scope(&mut self, scope: usize, cx: &mut Context<Self>)
@@ -138,6 +111,7 @@ impl Workspace
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
         {
             view.verification.scope = scope;
+            view.issues.reset();
             view.error = None;
             cx.notify();
         }
@@ -155,6 +129,7 @@ impl Workspace
                     Ok(report) =>
                     {
                         view.verification.reports[scope] = Some(report);
+                        view.issues.reset();
                         view.error = None;
                         view.verification.focus.focus(window, cx);
                     }

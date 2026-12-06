@@ -390,6 +390,7 @@ impl Workspace
         let selection = control("select-conductor", "다음 도형", 2)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.cancel_board_drag(cx);
+                this.board_edit.clear_checked_location();
                 this.selected = this.drawing.next_visible_entity(this.selected,&this.visibility);
                 cx.notify();
             }));
@@ -400,6 +401,7 @@ impl Workspace
         let snap = self.board_edit.snapping && self.geometry_properties.is_none();
         let preview = selected.and_then(|id| self.board_edit.preview(id));
         let draft_picture = drawing_shape.map(|draft| draft.picture());
+        let checked_point = (!editing && !unsaved).then(|| self.board_edit.checked_location(self.project.saved_revision(), selected)).flatten();
         let show_layers = self.drawing.has_board() || !self.drawing.layers.is_empty();
         let shape_count = self.drawing.visible_shape_count(&self.visibility);
         div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title(format!("기판 · {symbol}")))
@@ -449,8 +451,14 @@ impl Workspace
                     {
                         drawing.paint_endpoints(window, &projection, id, preview);
                     }
+                    if let Some(location) = checked_point
+                    {
+                        paint_checked_location(window, projection.apply(location));
+                    }
                 }).size_full()))
             .child(label("selected-conductor", selected_label))
+            .when_some(checked_point, |board, [x, y]| board.child(label("board-checked-location",
+                format!("검사 위치 · X {:.4} {symbol} · Y {:.4} {symbol}", unit.from_mm(x), unit.from_mm(y)))))
             .when_some(self.board_edit.status(), |board, status| board.child(label("board-endpoint-status", status)))
             .children(self.drawing.omissions.iter().enumerate().map(|(index,message)| {
                 let id = format!("board-scene-omission-{index}");
@@ -582,6 +590,7 @@ impl Render for Workspace
                 .child(control("show-design", "설계", 16).track_focus(&design_focus)
                     .aria_selected(self.pane == Pane::Design).on_click(cx.listener(|this, _, _, cx| {
                     this.cancel_board_drag(cx);
+                    this.board_edit.clear_checked_location();
                     this.pane = Pane::Design;
                     if !this.results.as_ref().is_some_and(ResultView::keep_state)
                     {
@@ -1035,6 +1044,21 @@ fn paint_curve(window: &mut Window, bounds: Bounds<Pixels>, curve: &Reflection, 
         let x = at_x(curve.samples[index].frequency_hz);
         stroke(window, [point(x, bounds.top()), point(x, bounds.bottom())].into_iter(),
             px(1.), rgb(0xb46417).into());
+    }
+}
+
+/// @brief 코어가 반환한 검사 위치를 기판 도면에 표시한다.
+fn paint_checked_location(window: &mut Window, center: Point<Pixels>)
+{
+    let radius = px(7.);
+    let horizontal = [point(center.x - radius, center.y), point(center.x + radius, center.y)];
+    let vertical = [point(center.x, center.y - radius), point(center.x, center.y + radius)];
+    for (width, color) in [(5., 0xffffff), (2.5, 0xa84900)]
+    {
+        for line in [horizontal, vertical]
+        {
+            stroke(window, line.into_iter(), px(width), rgb(color).into());
+        }
     }
 }
 
