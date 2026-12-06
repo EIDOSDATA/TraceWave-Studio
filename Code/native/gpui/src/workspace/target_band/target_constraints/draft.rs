@@ -95,6 +95,19 @@ impl LimitDraft
         self.modes[0].focus(window, cx);
     }
 
+    /// @brief 이미 직접 입력하는 한계의 숫자 입력란을 연다.
+    pub(super) fn focus_value(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        if self.mode == LimitMode::Value
+        {
+            self.input.read(cx).focus.clone().focus(window, cx);
+        }
+        else
+        {
+            self.focus(window, cx);
+        }
+    }
+
     pub(super) fn set_mode(&mut self, mode: LimitMode, window: &mut Window, cx: &mut Context<Workspace>)
     {
         self.mode = mode;

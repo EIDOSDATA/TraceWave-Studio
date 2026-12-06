@@ -2,8 +2,9 @@
 
 use super::{Workspace, control, field, label, section_title, text};
 use super::draft::{LimitDraft, LimitMode};
+use super::parameter_check::ParameterField;
 use crate::{note::Note, workspace::scroll_focus};
-use gpui::{Context, Div, Entity, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
@@ -18,6 +19,7 @@ pub(super) struct ParameterDraft
     integer_allowed: bool,
     initial_integer: bool,
     integer: bool,
+    integer_focus: FocusHandle,
     reason: Entity<Note>,
     actions_anchor: ScrollAnchor,
     _scroll_focus: Subscription,
@@ -38,7 +40,7 @@ impl ParameterDraft
         let scroll_focus = scroll_focus(&reason.read(cx).focus.clone(), &actions_anchor, window, cx);
         limits[0].focus(window, cx);
         Self { command: Uuid::new_v4(), name, limits, integer_allowed, initial_integer, integer: initial_integer,
-            reason, actions_anchor, _scroll_focus: scroll_focus }
+            integer_focus: cx.focus_handle().tab_index(150).tab_stop(true), reason, actions_anchor, _scroll_focus: scroll_focus }
     }
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
@@ -52,7 +54,7 @@ impl ParameterDraft
             .child(label("target-parameter-draft-name", self.name.clone()))
             .child(limits)
             .when(self.integer_allowed, |panel| panel.child(div().flex().child(
-                control("target-parameter-draft-integer", integer_text, 150).role(Role::CheckBox)
+                control("target-parameter-draft-integer", integer_text, 150).role(Role::CheckBox).track_focus(&self.integer_focus)
                     .aria_label("무차원 정수 제약")
                     .aria_toggled(if self.integer { gpui::accesskit::Toggled::True } else { gpui::accesskit::Toggled::False })
                     .when(self.integer, |button| button.bg(rgb(0xdceaf8)))
@@ -68,6 +70,16 @@ impl ParameterDraft
                         .on_click(cx.listener(|view, _, window, cx| view.apply_target_parameter_constraint(window, cx))))
                     .child(control("target-parameter-draft-cancel", "취소", 172)
                         .on_click(cx.listener(|view, _, window, cx| view.cancel_target_parameter_constraint(window, cx))))))
+    }
+
+    pub(super) fn focus_field(&self, field: ParameterField, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        match field
+        {
+            ParameterField::Minimum => self.limits[0].focus_value(window, cx),
+            ParameterField::Maximum => self.limits[1].focus_value(window, cx),
+            ParameterField::Integer => self.integer_focus.focus(window, cx),
+        }
     }
 
     pub(super) fn set_mode(&mut self, index: usize, mode: LimitMode, window: &mut Window, cx: &mut Context<Workspace>)

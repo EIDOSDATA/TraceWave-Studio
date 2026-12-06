@@ -1,7 +1,7 @@
 //! @brief 저장한 매개변수의 수식, 평가값과 선택 목표의 제약을 조회한다.
 
 use super::{Workspace, control, field, label, project_field, rows, section_title, source_status, text, uuid};
-use super::{draft::LimitMode, parameter_draft::ParameterDraft};
+use super::{draft::LimitMode, parameter_check::ParameterField, parameter_draft::ParameterDraft};
 use crate::workspace::named_control;
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
@@ -16,6 +16,7 @@ pub(super) struct ParameterConstraints
     offset: usize,
     board: FocusHandle,
     pub(super) edit_focus: FocusHandle,
+    pub(super) check_focus: FocusHandle,
     draft: Option<ParameterDraft>,
     previous: FocusHandle,
     next: FocusHandle,
@@ -26,8 +27,19 @@ impl ParameterConstraints
     fn new(report: Value, cx: &mut Context<Workspace>) -> Self
     {
         Self { report, offset: 0, board: cx.focus_handle().tab_index(66).tab_stop(true),
-            edit_focus: cx.focus_handle().tab_index(94).tab_stop(true), draft: None,
+            edit_focus: cx.focus_handle().tab_index(94).tab_stop(true),
+            check_focus: cx.focus_handle().tab_index(140).tab_stop(true), draft: None,
             previous: cx.focus_handle().tab_index(92).tab_stop(true), next: cx.focus_handle().tab_index(93).tab_stop(true) }
+    }
+
+    pub(super) fn selected_parameter(&self) -> Option<Uuid>
+    {
+        uuid(&self.report["selection"]["id"])
+    }
+
+    pub(super) fn has_draft(&self) -> bool
+    {
+        self.draft.is_some()
     }
 
     pub(super) fn refresh_saved(&mut self, project: &Project, saved: Uuid, target: Uuid) -> Result<()>
@@ -78,9 +90,11 @@ impl ParameterConstraints
                     .on_click(cx.listener(|view, _, window, cx| view.page_target_parameters(true, window, cx)))))
                 .when(end < items.len(), |panel| panel.child(control("target-parameters-next", "다음 매개변수", 93).track_focus(&self.next)
                     .on_click(cx.listener(|view, _, window, cx| view.page_target_parameters(false, window, cx))))))
-            .when(pending.is_none() && selected.is_some(), |panel| panel.child(div().flex().child(
-                control("target-parameter-edit", "매개변수 한계 편집", 94).track_focus(&self.edit_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_parameter_constraint(window, cx))))))
+            .when(pending.is_none() && selected.is_some(), |panel| panel.child(div().flex().flex_wrap().gap_2()
+                .child(control("target-parameter-edit", "매개변수 한계 편집", 94).track_focus(&self.edit_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_parameter_constraint_at(None, window, cx))))
+                .child(control("target-parameter-check-run", "매개변수 제약 검사", 95)
+                    .on_click(cx.listener(|view, _, window, cx| view.run_target_constraint_check(window, cx))))))
             .child(self.render_selected())
     }
 
@@ -233,7 +247,7 @@ impl Workspace
 
 impl Workspace
 {
-    fn begin_target_parameter_constraint(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn begin_target_parameter_constraint_at(&mut self, field: Option<ParameterField>, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
         {
@@ -242,7 +256,12 @@ impl Workspace
                 let selection = &parameters.report["selection"];
                 if uuid(&parameters.report["revision_id"]) == Some(self.project.head()) && uuid(&selection["id"]).is_some()
                 {
-                    parameters.draft = Some(ParameterDraft::new(selection, self.scroll.clone(), window, cx));
+                    let draft = ParameterDraft::new(selection, self.scroll.clone(), window, cx);
+                    if let Some(field) = field
+                    {
+                        draft.focus_field(field, window, cx);
+                    }
+                    parameters.draft = Some(draft);
                     self.scroll.set_offset(Default::default());
                     rules.error = None;
                 }

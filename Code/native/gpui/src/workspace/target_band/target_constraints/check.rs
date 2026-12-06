@@ -12,7 +12,7 @@ fn target_of(report: &Value) -> Option<Uuid>
     uuid(&report["scope"]["target_ids"][0])
 }
 
-fn result_status(status: &Value) -> &'static str
+pub(super) fn result_status(status: &Value) -> &'static str
 {
     match status.as_str()
     {
@@ -23,7 +23,7 @@ fn result_status(status: &Value) -> &'static str
     }
 }
 
-fn number(value: &Value, unit: &str) -> String
+pub(super) fn number(value: &Value, unit: &str) -> String
 {
     let Some(number) = value.as_f64() else
     {
@@ -67,11 +67,8 @@ impl TargetConstraints
         {
             return div().child(label("target-constraints-evaluation", "제약 평가 · 미평가".to_owned()));
         };
-        let target = target_of(report);
         let revision = &report["revision_id"];
         let earlier = revision != &self.report["revision_id"];
-        let target_history = history.iter().filter(|report| target_of(report) == target).collect::<Vec<_>>();
-        let position = target_history.iter().position(|entry| entry["revision_id"] == *revision).unwrap_or_default();
         let mut selected = None;
         let table = div().id("target-rule-checks").accessibility_id("target-rule-checks").role(Role::Group)
             .aria_label("기판 한계 검사 결과").flex().flex_wrap().gap_2()
@@ -104,13 +101,7 @@ impl TargetConstraints
             .when(report["checks_truncated"] == true || report["issues_truncated"] == true, |panel| {
                 panel.child(label("target-rule-check-truncated", "응답 크기 상한으로 전체 검사 행 일부가 생략됐습니다.".to_owned()))
             })
-            .child(div().flex().flex_wrap().gap_2()
-                .when(position > 0, |panel| panel.child(control("target-rule-check-previous", "이전 검사", 68)
-                    .track_focus(&self.previous_check_focus)
-                    .on_click(cx.listener(move |view, _, window, cx| view.select_target_constraint_check(position - 1, window, cx)))))
-                .when(position + 1 < target_history.len(), |panel| panel.child(control("target-rule-check-next", "다음 검사", 69)
-                    .track_focus(&self.next_check_focus)
-                    .on_click(cx.listener(move |view, _, window, cx| view.select_target_constraint_check(position + 1, window, cx))))))
+            .child(self.render_check_history(history, cx))
             .when(board_rows(report).next().is_none(), |panel| panel.child(label("target-rule-check-empty",
                 "이 목표에 검사할 기판 한계가 없습니다.".to_owned())))
             .child(table)
@@ -122,6 +113,25 @@ impl TargetConstraints
                         Some(label(format!("target-rule-check-path-{index}"), path.as_str()?.to_owned()))
                     })))
             })
+    }
+
+    pub(super) fn render_check_history(&self, history: &[Rc<Value>], cx: &mut Context<Workspace>) -> Div
+    {
+        let Some(report) = &self.check else
+        {
+            return div();
+        };
+        let target = target_of(report);
+        let revision = &report["revision_id"];
+        let target_history = history.iter().filter(|report| target_of(report) == target).collect::<Vec<_>>();
+        let position = target_history.iter().position(|entry| entry["revision_id"] == *revision).unwrap_or_default();
+        div().flex().flex_wrap().gap_2()
+            .when(position > 0, |panel| panel.child(control("target-rule-check-previous", "이전 검사", 68)
+                .track_focus(&self.previous_check_focus)
+                .on_click(cx.listener(move |view, _, window, cx| view.select_target_constraint_check(position - 1, window, cx)))))
+            .when(position + 1 < target_history.len(), |panel| panel.child(control("target-rule-check-next", "다음 검사", 69)
+                .track_focus(&self.next_check_focus)
+                .on_click(cx.listener(move |view, _, window, cx| view.select_target_constraint_check(position + 1, window, cx)))))
     }
 }
 
@@ -142,7 +152,11 @@ impl Workspace
                             let report = Rc::new(report);
                             band.rule_checks.retain(|old| target_of(old) != Some(target) || old["revision_id"] != report["revision_id"]);
                             band.rule_checks.push(report.clone());
-                            if board_rows(&report).next().is_some()
+                            if let Some(parameters) = &rules.parameters
+                            {
+                                parameters.check_focus.focus(window, cx);
+                            }
+                            else if board_rows(&report).next().is_some()
                             {
                                 rules.first_check_focus.focus(window, cx);
                             }

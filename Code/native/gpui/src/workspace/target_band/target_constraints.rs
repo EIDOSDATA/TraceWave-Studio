@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 mod check;
 mod draft;
+mod parameter_check;
 mod parameter_draft;
 mod parameters;
 use draft::{ConstraintDraft, LimitMode};
@@ -47,7 +48,13 @@ impl TargetConstraints
         }
         if let Some(parameters) = &self.parameters
         {
-            return parameters.render(&self.return_focus, self.error.as_deref(), pending, cx);
+            let pane = parameters.render(&self.return_focus, self.error.as_deref(), pending, cx);
+            if let Some(report) = self.check.as_deref().filter(|_| !parameters.has_draft())
+            {
+                return pane.child(parameters.render_parameter_check(
+                    report, &self.report["revision_id"], pending, self.render_check_history(history, cx), cx));
+            }
+            return pane;
         }
         let fields = &self.report["fields"];
         let name = text(&self.report["target_name"]);
