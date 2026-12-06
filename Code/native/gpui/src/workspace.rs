@@ -19,6 +19,7 @@ mod board_edit;
 mod draw_geometry;
 mod geometry_properties;
 mod job_view;
+pub(super) use job_view::job_state_label;
 mod pcb_import;
 mod problems_view;
 

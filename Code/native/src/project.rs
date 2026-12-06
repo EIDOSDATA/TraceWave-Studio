@@ -43,7 +43,7 @@ mod desktop_recent;
 mod desktop_recovery;
 mod display_unit;
 pub use desktop_recent::{DesktopRecentProject, DesktopRecentStatus};
-pub use desktop_recovery::{DesktopRecoveryCandidate, DesktopRecoveryPreview};
+pub use desktop_recovery::{DesktopRecoveryCandidate, DesktopRecoveryJob, DesktopRecoveryPreview, DesktopRecoveryWork};
 pub use display_unit::LengthDisplayUnit;
 pub use design_rule_view::DesktopRuleInput;
 pub(crate) use design_rule_view::{APPLY as DESIGN_RULES_APPLY, CHECK as DESIGN_RULES_CHECK, GET as DESIGN_RULES_GET,
@@ -1841,7 +1841,12 @@ impl DesktopProjectHeader
 {
     fn read(root: &Path) -> Result<Self>
     {
-        let header: Self = serde_json::from_slice(&read_bounded(&root.join(STATE_FILE))?)?;
+        Self::parse(&read_bounded(&root.join(STATE_FILE))?)
+    }
+
+    fn parse(raw: &[u8]) -> Result<Self>
+    {
+        let header: Self = serde_json::from_slice(raw)?;
         if header.version != STATE_VERSION
         {
             return Err(Error::Version("지원하지 않는 네이티브 저장 형식입니다."));

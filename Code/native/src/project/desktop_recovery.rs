@@ -1,6 +1,6 @@
 //! @brief 저장 개정과 등록된 미저장 개정을 쓰기 없이 대조한다.
 
-use super::{DesktopProjectHeader, editor_read::display_quantity, solver_evidence_sources::changed_fields};
+use super::{DesktopProjectHeader, STATE_FILE, editor_read::display_quantity, read_bounded, solver_evidence_sources::changed_fields};
 use crate::{Error, Result};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,6 +8,9 @@ use std::path::Path;
 use uuid::Uuid;
 
 mod copy;
+mod work;
+
+pub use work::{DesktopRecoveryJob, DesktopRecoveryWork};
 
 const CHANGE_ROWS: usize = 24;
 const OBJECTS: [(&str, &str); 6] = [
@@ -50,6 +53,7 @@ pub struct DesktopRecoveryPreview
     project: Uuid,
     pub saved: DesktopRecoveryRevision,
     pub candidate: DesktopRecoveryCandidate,
+    pub work: std::result::Result<DesktopRecoveryWork, String>,
 }
 
 impl DesktopRecoveryPreview
@@ -57,7 +61,8 @@ impl DesktopRecoveryPreview
     /// @brief 프로젝트를 쓰기 모드로 열지 않고 두 원본의 해시와 차이를 확인한다.
     pub fn read(path: &Path) -> Result<Self>
     {
-        let state = DesktopProjectHeader::read(path)?;
+        let raw = read_bounded(&path.join(STATE_FILE))?;
+        let state = DesktopProjectHeader::parse(&raw)?;
         let saved = state.read_document(path, state.saved)?;
         let candidate = if state.saved == state.head
         {
@@ -79,7 +84,8 @@ impl DesktopRecoveryPreview
             }
         };
         let hash = state.revisions[&state.saved].sha256.clone();
-        Ok(Self { project: state.project_id, saved: revision(state.saved, hash, &saved)?, candidate })
+        let work = DesktopRecoveryWork::read(&raw).map_err(|error| error.to_string());
+        Ok(Self { project: state.project_id, saved: revision(state.saved, hash, &saved)?, candidate, work })
     }
 }
 

@@ -2,15 +2,16 @@
 
 use gpui::{ClickEvent, Context, Div, FocusHandle, Role, Window, div, prelude::*, relative, rgb};
 use std::path::PathBuf;
-use tracewave_core::{DesktopRecoveryCandidate, DesktopRecoveryPreview};
+use tracewave_core::{DesktopRecoveryCandidate, DesktopRecoveryJob, DesktopRecoveryPreview};
 use uuid::Uuid;
 
-use crate::{Studio, recent_projects::display_path, workspace::{control, label, section_title}};
+use crate::{Studio, recent_projects::display_path, workspace::{control, job_state_label, label, section_title}};
 
 pub(super) struct RecoveryView
 {
     session: Uuid,
     pick: FocusHandle,
+    refresh: FocusHandle,
     copy: FocusHandle,
     picking_target: bool,
     loading: bool,
@@ -23,7 +24,7 @@ impl RecoveryView
     fn new(cx: &mut Context<Studio>) -> Self
     {
         Self { session: Uuid::new_v4(), pick: cx.focus_handle().tab_index(6).tab_stop(true),
-            copy: cx.focus_handle().tab_index(7).tab_stop(true), picking_target: false,
+            refresh: cx.focus_handle().tab_index(7).tab_stop(true), copy: cx.focus_handle().tab_index(8).tab_stop(true), picking_target: false,
             loading: false, publishing: false, report: None }
     }
 
@@ -48,15 +49,20 @@ impl RecoveryView
         {
             return panel.child(status("복구 사본 저장 중"));
         }
-        let verified = self.report.as_ref().is_some_and(|(_, report)| matches!(report.candidate, DesktopRecoveryCandidate::Verified { .. }));
+        let can_copy = self.report.as_ref().is_some_and(|(_, report)|
+            matches!(report.candidate, DesktopRecoveryCandidate::Verified { .. })
+                && report.work.as_ref().is_ok_and(|work| !work.has_unfinished_work()));
         panel = panel.child(div().flex().flex_wrap().gap_2()
             .when(!self.loading, |actions| actions.child(
                 control("recovery-select-project", "프로젝트 폴더 선택", 6).track_focus(&self.pick)
                     .on_click(cx.listener(Studio::choose_project))))
-            .when(verified, |actions| actions.child(
-                control("recovery-copy-candidate", "복구 사본 만들어 열기", 7).track_focus(&self.copy)
+            .when(self.report.is_some(), |actions| actions.child(
+                control("recovery-refresh", "다시 읽기", 7).track_focus(&self.refresh)
+                    .on_click(cx.listener(Studio::refresh_recovery))))
+            .when(can_copy, |actions| actions.child(
+                control("recovery-copy-candidate", "복구 사본 만들어 열기", 8).track_focus(&self.copy)
                     .on_click(cx.listener(Studio::choose_recovery_destination))))
-            .child(control("recovery-close", "닫기", 8).on_click(cx.listener(Studio::close_recovery))));
+            .child(control("recovery-close", "닫기", 9).on_click(cx.listener(Studio::close_recovery))));
         if self.loading
         {
             return panel.child(status("저장 개정 확인 중"));
@@ -73,15 +79,42 @@ impl RecoveryView
             DesktopRecoveryCandidate::Verified { revision, .. } =>
                 (revision.id.to_string(), revision.modified_at.as_deref().unwrap_or("기록 없음"), None),
         };
-        let rows = div().id("recovery-comparison").flex().flex_col().gap_1().min_h_0().overflow_y_scroll()
+        let mut rows = div().id("recovery-comparison").flex().flex_col().gap_1().min_h_0().overflow_y_scroll()
             .child(div().id("recovery-columns").accessibility_id("recovery-columns").role(Role::Group)
                 .aria_label("항목, 정상 저장본, 복구 후보").p_2().bg(rgb(0xe8eff7))
                 .child(columns("항목", "정상 저장본", "복구 후보")))
             .child(compare_row("recovery-revisions", "입력 개정", &saved.id.to_string(), &extension.0))
             .child(compare_row("recovery-times", "개정 시각", saved.modified_at.as_deref().unwrap_or("기록 없음"), extension.1));
-        let panel = panel.child(label("recovery-project", saved.name.clone())).child(label("recovery-path", display_path(path)))
-            .when_some(extension.2, |panel, error| panel.child(div().id("recovery-candidate-error")
-                .accessibility_id("recovery-candidate-error").role(Role::Alert).aria_label(error.clone()).child(error.clone())));
+        panel = panel.child(label("recovery-project", saved.name.clone())).child(label("recovery-path", display_path(path)))
+            .when_some(extension.2, |panel, error| panel.child(alert("recovery-candidate-error", error.clone())));
+        match &report.work
+        {
+            Ok(work) =>
+            {
+                let saved_job = recorded_job(work.saved_job.as_ref());
+                let candidate_job = if matches!(report.candidate, DesktopRecoveryCandidate::Absent)
+                {
+                    "해당 없음".to_owned()
+                }
+                else
+                {
+                    recorded_job(work.candidate_job.as_ref())
+                };
+                rows = rows.child(compare_row("recovery-work", "개정의 작업 기록", &saved_job, &candidate_job));
+                panel = panel.child(label("recovery-work-source", format!("작업 기록 조회 · {} · 로컬 프로젝트",
+                    work.observed_at)));
+                if work.has_unfinished_work()
+                {
+                    panel = panel.child(alert("recovery-work-unfinished", format!(
+                        "종료 상태 확인 필요 · 작업 {}건 · 격자 연구 {}건 · 설계 탐색 {}건. 종료 후 다시 읽으십시오.",
+                        work.unfinished_jobs, work.unfinished_studies, work.unfinished_sweeps)));
+                }
+            }
+            Err(error) =>
+            {
+                panel = panel.child(alert("recovery-work-error", format!("작업 기록을 확인할 수 없습니다. {error}")));
+            }
+        }
         match &report.candidate
         {
             DesktopRecoveryCandidate::Verified { changes, count, .. } =>
@@ -97,7 +130,8 @@ impl RecoveryView
                     format!("차이 {count}건")
                 };
                 panel.child(status(&summary)).child(rows)
-                    .child(label("recovery-copy-location", "선택한 상위 폴더 안에 원본과 같은 이름의 복구 사본을 만듭니다.".to_owned()))
+                    .when(can_copy, |panel| panel.child(label("recovery-copy-location",
+                        "선택한 상위 폴더 안에 원본과 같은 이름의 복구 사본을 만듭니다.".to_owned())))
             }
             DesktopRecoveryCandidate::Absent => panel.child(status("등록된 미저장 개정이 없습니다.")).child(rows),
             DesktopRecoveryCandidate::Unreadable { .. } => panel.child(rows),
@@ -154,8 +188,31 @@ impl Studio
                 return;
             }
         };
+        self.load_recovery_report(path, false, window, cx);
+    }
+
+    /// @brief 원본에 쓰지 않고 선택한 프로젝트의 최신 기록을 다시 읽는다.
+    fn refresh_recovery(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.choosing_project
+        {
+            return;
+        }
+        if let Some((path, _)) = self.recovery.as_ref().and_then(|view| view.report.as_ref())
+        {
+            self.load_recovery_report(path.clone(), true, window, cx);
+        }
+    }
+
+    fn load_recovery_report(&mut self, path: PathBuf, refresh: bool, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(recovery) = &mut self.recovery else
+        {
+            return;
+        };
         recovery.loading = true;
         recovery.report = None;
+        self.error = None;
         let session = recovery.session;
         cx.spawn_in(window, async move |entity, cx| {
             let (path, result) = cx.background_executor().spawn(async move {
@@ -169,11 +226,19 @@ impl Studio
                         return;
                     };
                     recovery.loading = false;
-                    recovery.pick.focus(window, cx);
                     match result
                     {
-                        Ok(report) => recovery.report = Some((path, report)),
-                        Err(error) => studio.error = Some(format!("저장본을 확인할 수 없습니다. {error}")),
+                        Ok(report) =>
+                        {
+                            recovery.report = Some((path, report));
+                            let focus = if refresh { &recovery.refresh } else { &recovery.pick };
+                            focus.focus(window, cx);
+                        }
+                        Err(error) =>
+                        {
+                            studio.error = Some(format!("저장본을 확인할 수 없습니다. {error}"));
+                            recovery.pick.focus(window, cx);
+                        }
                     }
                     cx.notify();
                 });
@@ -270,6 +335,37 @@ fn compare_row(id: impl Into<gpui::SharedString>, field: &str, saved: &str, cand
     div().id(id.clone()).accessibility_id(id).role(Role::Group)
         .aria_label(format!("{field} · 정상 저장본 {saved} · 복구 후보 {candidate}"))
         .p_2().border_1().border_color(rgb(0xd0d8e3)).child(columns(field, saved, candidate))
+}
+
+fn recorded_job(job: Option<&DesktopRecoveryJob>) -> String
+{
+    let Some(job) = job else
+    {
+        return "연결된 작업 기록 없음".to_owned();
+    };
+    let mut text = format!("{} · {}", job.title, job_state_label(Some(&job.state)));
+    if let Some(utc) = &job.recorded_at
+    {
+        text.push_str(&format!(" · {utc}"));
+    }
+    if let Some(pid) = job.process_id
+    {
+        text.push_str(&format!(" · 작업자 PID {pid}"));
+    }
+    if job.termination_confirmed
+    {
+        text.push_str(" · 프로세스 종료 확인");
+    }
+    else if job.process_id.is_some()
+    {
+        text.push_str(" · 종료 확인 기록 없음");
+    }
+    text
+}
+
+fn alert(id: &'static str, message: String) -> gpui::Stateful<Div>
+{
+    div().id(id).accessibility_id(id).role(Role::Alert).aria_label(message.clone()).child(message)
 }
 
 fn status(text: &str) -> gpui::Stateful<Div>

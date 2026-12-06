@@ -1,6 +1,6 @@
 //! @brief 확인한 미저장 개정과 기존 산출물을 원본과 독립된 프로젝트에 게시한다.
 
-use super::{DesktopRecoveryCandidate, DesktopRecoveryPreview};
+use super::{DesktopRecoveryCandidate, DesktopRecoveryPreview, work::unfinished_work};
 use crate::archive::publish_project_folder;
 use crate::project::{STATE_FILE, STATE_VERSION, State, WRITE_LOCK_FILE, read_bounded, read_verified_revision, write_atomic_state};
 use crate::{Error, Project, Result};
@@ -47,9 +47,7 @@ impl DesktopRecoveryPreview
         {
             return Err(Error::Conflict("복구 후보 또는 저장 개정이 검토 뒤 바뀌었습니다."));
         }
-        if state.jobs.values().any(|job| matches!(job.state(), "queued" | "preparing" | "running" | "postprocessing" | "cancel_requested"))
-            || state.studies.values().any(|study| study.state.active())
-            || state.design_sweeps.values().any(|sweep| sweep.has_active_work())
+        if unfinished_work(&state).into_iter().any(|count| count != 0)
         {
             return Err(Error::Conflict("끝나지 않은 작업의 상태를 확인한 뒤 복구본을 만드십시오."));
         }

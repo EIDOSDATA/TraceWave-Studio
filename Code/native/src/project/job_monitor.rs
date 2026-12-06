@@ -86,7 +86,7 @@ impl Project
             "seq":event["seq"],"utc":event["timestamp"].as_i64().map(utc),"state":event["state"],
             "phase":event["phase"],"reason":timeline_reason(event),"error":event["error"]["code"].as_str().map(
                 |code| json!({"code":code})),
-            "process_id":event["process_id"].as_u64().or_else(|| event["native_process"]["native_process_id"].as_u64()),
+            "process_id":event_pid(event),
             "termination_confirmed":event["termination_confirmed"],"native_reap_ms":event["native_reap_ms"],
         })).collect()
     }
@@ -210,7 +210,7 @@ fn diagnostic_event(event: &Value) -> Value
         "seq":event["seq"].as_u64(),"utc":event["timestamp"].as_i64().map(utc),
         "state":event["state"].as_str().and_then(diagnostic_state),
         "phase":event["phase"].as_str().and_then(diagnostic_state),
-        "process_id":event["process_id"].as_u64().or_else(|| event["native_process"]["native_process_id"].as_u64()),
+        "process_id":event_pid(event),
         "termination_confirmed":event["termination_confirmed"].as_bool(),
         "native_reap_ms":event["native_reap_ms"].as_f64(),
         "error_recorded":event["error"].is_object(),
@@ -236,7 +236,7 @@ fn timeline_reason(event: &Value) -> Option<&'static str>
     }
 }
 
-fn active(job: &Job) -> bool
+pub(super) fn active(job: &Job) -> bool
 {
     matches!(job.state(), "queued" | "preparing" | "running" | "postprocessing" | "cancel_requested")
 }
@@ -258,7 +258,7 @@ fn geometry_completed(job: &Job) -> bool
 }
 
 /// @brief 접수 당시 고정한 개정이나 완료한 실행의 입력 스냅샷 개정을 반환한다.
-fn input_revision(job: &Job) -> Option<Uuid>
+pub(super) fn input_revision(job: &Job) -> Option<Uuid>
 {
     job.revision.or_else(|| uuid(&result(job)["snapshot"]["revision_id"])).or_else(|| match &job.operation
     {
@@ -282,7 +282,7 @@ fn summary(job: &Job) -> Value
             && super::export_registry::operation(job).is_some(),"can_cancel":can_cancel(job)})
 }
 
-fn title(operation: &Operation) -> &'static str
+pub(super) fn title(operation: &Operation) -> &'static str
 {
     match operation
     {
@@ -312,12 +312,18 @@ fn title(operation: &Operation) -> &'static str
     }
 }
 
+/// @brief 작업자 시작 또는 종료 기록에 들어 있는 프로세스 식별자를 읽는다.
+pub(super) fn event_pid(event: &Value) -> Option<u64>
+{
+    event["process_id"].as_u64().or_else(|| event["native_process"]["native_process_id"].as_u64())
+}
+
 fn uuid(value: &Value) -> Option<Uuid>
 {
     value.as_str().and_then(|text| Uuid::parse_str(text).ok())
 }
 
-fn utc(timestamp: i64) -> String
+pub(super) fn utc(timestamp: i64) -> String
 {
     OffsetDateTime::from_unix_timestamp(timestamp).ok()
         .and_then(|time| time.format(&Rfc3339).ok()).unwrap_or_else(|| timestamp.to_string())

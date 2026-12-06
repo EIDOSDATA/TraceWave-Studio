@@ -451,7 +451,13 @@ fn event_details(event: &Value) -> String
 
 fn state(value: &Value) -> &str
 {
-    match value.as_str()
+    job_state_label(value.as_str())
+}
+
+/// @brief 제품의 영속 작업 상태를 화면에서 읽는 이름으로 바꾼다.
+pub(crate) fn job_state_label(state: Option<&str>) -> &str
+{
+    match state
     {
         Some("queued") => "대기",
         Some("preparing") => "준비",
@@ -462,6 +468,7 @@ fn state(value: &Value) -> &str
         Some("completed") => "완료",
         Some("failed") => "실패",
         Some("interrupted") => "중단",
-        _ => text(value),
+        Some(state) => state,
+        None => "미기록",
     }
 }
