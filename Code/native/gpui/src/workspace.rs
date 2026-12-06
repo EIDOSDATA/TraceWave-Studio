@@ -21,6 +21,7 @@ mod compact_design;
 mod draw_geometry;
 mod geometry_properties;
 mod job_view;
+mod literature;
 mod object_name;
 mod port_view;
 pub(super) use job_view::job_state_label;
@@ -105,6 +106,7 @@ pub struct Workspace
     pane: Pane,
     output: Option<OutputView>,
     pcb_import: Option<pcb_import::ImportView>,
+    literature: Option<literature::LiteratureView>,
     pub(crate) scroll: ScrollHandle,
     pub(crate) orbit: Option<OrbitView>,
     mesh_error: Option<String>,
@@ -296,6 +298,7 @@ impl Workspace
             output_tab_focus: None,
             save_revision_focus: None,
             target_band: None,
+            literature: None,
             target_departure: None,
             conditions: None,
             solver_execution: None,
@@ -833,6 +836,10 @@ impl Render for Workspace
         {
             return div().id("project-pcb-import").w_full().flex().flex_col().flex_1().min_h_0().child(import.render(&self.project,cx));
         }
+        if let Some(literature) = &self.literature
+        {
+            return div().id("project-literature").w_full().flex().flex_col().flex_1().min_h_0().child(literature.render(cx));
+        }
         let view = div().w_full().flex_1().min_h_0().id("project-workspace").overflow_y_scroll().track_scroll(&self.scroll)
             .flex().flex_col().gap_3()
             .child(super::heading("project-name", self.title.clone()))
@@ -865,6 +872,9 @@ impl Render for Workspace
                         }
                     }))))
                 .when(self.pane == Pane::Design, |row| row.child(
+                    control("show-literature","문헌 후보",32)
+                        .on_click(cx.listener(|workspace,_,window,cx| workspace.open_literature(window,cx))),
+                ).child(
                     control("show-matching", "외부 정합망", 18).on_click(cx.listener(|this, _, window, cx| {
                         let results = this.results.get_or_insert_with(|| ResultView::open(&this.project, &this.scroll, window, cx));
                         let focus = results.open_matching(&this.project,cx);

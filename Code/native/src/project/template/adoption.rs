@@ -11,6 +11,16 @@ const INVALIDATION: &[&str] = &["revision","geometry","physics","network","metri
 
 impl Project
 {
+    /// @brief 바뀌지 않은 본창 검토를 기존 편집 이력과 개정 기록자로 한 번 적용한다.
+    pub fn apply_desktop_template(&mut self, command: Uuid, input: &Value) -> Result<MoveReceipt>
+    {
+        let expected = serde_json::from_value(input["expected_revision"].clone())?;
+        let digest = canonical_hash(&json!({"method":"template.apply","project_id":self.id(),"input":input}))?;
+        let edit = PendingEdit {request_key:command,request_hash:digest,command_id:command,revision_id:Uuid::new_v4(),
+            changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:None,public_expires_at:None};
+        self.commit_template(edit,expected,input)
+    }
+
     /// @brief 검토 해시를 다시 계산한 후 생성 객체와 출처 및 이력을 하나의 변경으로 저장한다.
     pub(in crate::project) fn commit_template(&mut self, mut edit: PendingEdit, expected: Uuid, input: &Value)
         -> Result<MoveReceipt>

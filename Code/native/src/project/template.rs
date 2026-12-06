@@ -115,6 +115,20 @@ mod tests
 
 impl Project
 {
+    /// @brief 본창에서 지원 카드와 기존 도체 층을 현재 개정에 고정해 조회한다.
+    pub fn desktop_template_context(&self) -> Result<Value>
+    {
+        self.template_context(self.head())
+    }
+
+    /// @brief 본창의 입력을 공개 합성과 같은 검토 및 초기식으로 계산한다.
+    pub fn preview_desktop_template(&self, data: &Value) -> Result<Value>
+    {
+        let expected = serde_json::from_value(data["expected_revision"].clone())?;
+        let instance = serde_json::from_value(data["instance_id"].clone())?;
+        self.template_candidate(expected,instance,data)
+    }
+
     /// @brief 현재 원본과 명시 요청으로 비교 가능한 후보만 만들고 작업이나 영수증을 발행하지 않는다.
     pub(crate) fn template_candidate(&self, expected: Uuid, instance: Uuid, data: &Value) -> Result<Value>
     {
