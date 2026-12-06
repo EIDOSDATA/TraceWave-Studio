@@ -12,6 +12,7 @@ mod recent_projects;
 mod recovery;
 mod environment;
 mod preferences;
+mod command_palette;
 
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, TitlebarOptions, Window,
@@ -47,6 +48,8 @@ struct Studio
     preferences_button: FocusHandle,
     preferences_window: Option<WindowHandle<preferences::PreferencesView>>,
     toolbar_focus: FocusHandle,
+    command_button: FocusHandle,
+    command_palette: Option<command_palette::Palette>,
     choosing_project: bool,
     catalog_path: Option<PathBuf>,
     catalog_window: Option<WindowHandle<CatalogView>>,
@@ -97,7 +100,7 @@ impl Studio
     }
 
     /// @brief 현재 프로젝트를 유지한 채 사용자별 환경설정을 편집한다.
-    fn open_preferences(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>)
+    fn show_preferences(&mut self, cx: &mut Context<Self>)
     {
         if let Some(open) = self.preferences_window
         {
@@ -127,7 +130,7 @@ impl Studio
     }
 
     /// @brief 작업 중인 본창과 같은 실행 환경을 별도 창에서 확인한다.
-    fn open_environment(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>)
+    fn show_environment(&mut self, cx: &mut Context<Self>)
     {
         if let Some(open) = self.environment_window
         {
@@ -341,6 +344,10 @@ impl Render for Studio
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         preferences::scale(window,cx);
+        if let Some(palette) = &self.command_palette
+        {
+            return panel().child(palette.render(self,cx));
+        }
         let modal = self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).pcb_import_is_open());
         let compact = window.viewport_size().width < px(780.);
         let picker_status = if self.recovery.as_ref().is_some_and(RecoveryView::picks_archive)
@@ -353,15 +360,18 @@ impl Render for Studio
         };
         panel()
             .when(!modal, |view| view.on_key_down(cx.listener(Self::focus_region)))
+            .when(!modal, |view| view.on_key_down(cx.listener(Self::open_palette_from_key)))
             .when(!modal, |view| view.child(self.note.clone())
                 .child(div().flex().flex_wrap().items_center().gap_2().track_focus(&self.toolbar_focus)
                     .child(button("open-note", "분리 메모 열기", &self.open_button).on_click(cx.listener(Self::open_note)))
                     .when(self.catalog_path.is_some(), |row| row.child(workspace::control("open-catalog", "제조업체 자료", 2)
                         .on_click(cx.listener(Self::open_catalog))))
                     .child(workspace::control("open-environment", "환경 / 진단", 15)
-                        .track_focus(&self.environment_button).on_click(cx.listener(Self::open_environment)))
+                        .track_focus(&self.environment_button).on_click(cx.listener(|studio, _, _, cx| studio.show_environment(cx))))
                     .child(workspace::control("open-preferences", "환경설정", 15)
-                        .track_focus(&self.preferences_button).on_click(cx.listener(Self::open_preferences)))))
+                        .track_focus(&self.preferences_button).on_click(cx.listener(|studio, _, _, cx| studio.show_preferences(cx))))
+                    .child(workspace::control("open-commands", "명령 찾기", 15)
+                        .track_focus(&self.command_button).on_click(cx.listener(|studio, _, window, cx| studio.open_command_palette(window,cx))))))
             .when(self.workspace.is_none(), |view| view
                 .when_some(self.new_project.as_ref(), |view, draft| view.child(draft.render(cx)))
                 .when_some(self.recovery.as_ref(), |view, recovery| view.child(recovery.render(cx)))
@@ -521,6 +531,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                     preferences_button: cx.focus_handle().tab_index(15).tab_stop(true),
                     preferences_window: None,
                     toolbar_focus: cx.focus_handle(),
+                    command_button: cx.focus_handle().tab_index(15).tab_stop(true),
+                    command_palette: None,
                     choosing_project: false,
                     catalog_path,
                     catalog_window: None,

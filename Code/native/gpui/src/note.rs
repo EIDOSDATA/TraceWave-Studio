@@ -221,7 +221,7 @@ impl Note
         if self.text.composition.is_some()
         {
             // @brief 조합 중의 편집 키는 Windows IME가 처리한다.
-            if key == "f6"
+            if key == "f6" || key == "p" && stroke.modifiers.control && stroke.modifiers.shift
             {
                 cx.stop_propagation();
             }

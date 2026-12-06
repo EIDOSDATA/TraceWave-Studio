@@ -16,6 +16,7 @@ use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
 mod board_edit;
+mod commands;
 mod draw_geometry;
 mod geometry_properties;
 mod job_view;
@@ -108,6 +109,30 @@ pub struct Workspace
 
 impl Workspace
 {
+    /// @brief 직접 편집을 시작하기 전에 열려 있는 설계 초안을 검사한다.
+    fn design_is_editing(&self) -> bool
+    {
+        self.geometry_properties.is_some() || self.geometry_draft.is_some() || self.object_name.is_some()
+            || self.port_view.as_ref().is_some_and(port_view::PortView::editing)
+    }
+
+    /// @brief 아직 확인할 결과가 있는 경우를 제외하고 2D 설계 보기로 돌아간다.
+    fn show_design(&mut self, cx: &mut Context<Self>)
+    {
+        self.cancel_board_drag(cx);
+        self.board_edit.clear_checked_location();
+        self.pane = Pane::Design;
+        if self.port_view.as_ref().is_some_and(port_view::PortView::showing_sources)
+        {
+            self.scroll.set_offset(Default::default());
+        }
+        else if !self.results.as_deref().is_some_and(ResultView::keep_state)
+        {
+            self.results = None;
+        }
+        cx.notify();
+    }
+
     /// @brief 현재 프로젝트를 바꾸지 않고 제조업체 원문을 후보 문서에 연결한다.
     pub(crate) fn review_pcb_source(&self, source: &Value, catalog: &Catalog) -> Result<(Value,Value)>
     {
@@ -488,8 +513,7 @@ impl Workspace
         let unsaved = self.project.head() != self.project.saved_revision();
         let history = self.project.history_status();
         let drawing_shape = self.geometry_draft.as_ref();
-        let editing = self.geometry_properties.is_some() || drawing_shape.is_some() || self.object_name.is_some()
-            || self.port_view.as_ref().is_some_and(port_view::PortView::editing);
+        let editing = self.design_is_editing();
         let snap = self.board_edit.snapping && self.geometry_properties.is_none();
         let preview = selected.and_then(|id| self.board_edit.preview(id));
         let draft_picture = drawing_shape.map(|draft| draft.picture());
@@ -709,20 +733,8 @@ impl Render for Workspace
             .child(label("saved-revision", format!("저장 개정 {}", self.project.saved_revision())))
             .child(div().flex().flex_wrap().gap_2()
                 .child(control("show-design", "설계", 16).track_focus(&design_focus)
-                    .aria_selected(self.pane == Pane::Design).on_click(cx.listener(|this, _, _, cx| {
-                    this.cancel_board_drag(cx);
-                    this.board_edit.clear_checked_location();
-                    this.pane = Pane::Design;
-                    if this.port_view.as_ref().is_some_and(port_view::PortView::showing_sources)
-                    {
-                        this.scroll.set_offset(Default::default());
-                    }
-                    else if !this.results.as_deref().is_some_and(ResultView::keep_state)
-                    {
-                        this.results = None;
-                    }
-                    cx.notify();
-                })))
+                    .aria_selected(self.pane == Pane::Design)
+                    .on_click(cx.listener(|view, _, _, cx| view.show_design(cx))))
                 .child(control("show-results", "결과", 17).track_focus(&results_focus)
                     .aria_selected(self.pane == Pane::Results).on_click(cx.listener(|this, _, window, cx| {
                     this.show_result_list(window, cx);

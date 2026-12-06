@@ -136,6 +136,7 @@ impl PreferencesView
                     .on_click(cx.listener(|view, _, _, cx| view.edit(|draft| draft.keyboard_hints = !draft.keyboard_hints,cx))))
                 .child(label("preferences-shortcut-tab","Tab / Shift+Tab  ·  다음 / 이전 컨트롤".to_owned()))
                 .child(label("preferences-shortcut-region","F6 / Shift+F6  ·  본창의 다음 / 이전 영역".to_owned()))
+                .child(label("preferences-shortcut-commands","Ctrl+Shift+P  ·  명령 찾기".to_owned()))
                 .child(label("preferences-shortcut-save","Ctrl+S  ·  현재 작업의 개정 저장".to_owned()))
                 .child(label("preferences-shortcut-rename","F2  ·  2D에서 선택 도체 이름 편집".to_owned()))
                 .child(label("preferences-shortcut-cancel","Esc  ·  현재 입력이나 도구 취소".to_owned())),

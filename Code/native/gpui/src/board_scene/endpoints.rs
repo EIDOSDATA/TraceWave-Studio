@@ -265,6 +265,12 @@ impl EndpointPreview
 
 impl Drawing
 {
+    /// @brief 선택된 도체에 편집할 수 있는 끝점이 있는지 확인한다.
+    pub(crate) fn has_editable_endpoint(&self, id: Uuid) -> bool
+    {
+        self.paths.get(&id).is_some_and(|path| Endpoint::BOTH.into_iter().any(|end| path.permits(end)))
+    }
+
     /// @brief 선택된 도체의 편집 가능한 손잡이 중 포인터에 가장 가까운 끝을 찾는다.
     pub(crate) fn endpoint_at(&self, id: Uuid, projection: &Projection, position: Point<Pixels>) -> Option<Endpoint>
     {
