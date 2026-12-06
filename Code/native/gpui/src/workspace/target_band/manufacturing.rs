@@ -1,0 +1,226 @@
+//! @brief 저장 제조 규칙의 버전, 한계, 연결 목표와 출처를 같은 개정에서 조회한다.
+
+use super::{Workspace, control, field, label, rows, section_title, source_status, text, uuid};
+use super::target_constraints::number;
+use crate::workspace::{named_control, named_control_frame};
+use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+pub(super) struct Manufacturing
+{
+    report: Value,
+    selected: Option<Uuid>,
+    limit: Option<String>,
+    back: FocusHandle,
+}
+
+impl Manufacturing
+{
+    fn new(report: Value, preferred: Option<Uuid>, cx: &mut Context<Workspace>) -> Self
+    {
+        let records = rows(&report["records"]);
+        let selected = preferred.filter(|id| records.iter().any(|row| uuid(&row["id"]) == Some(*id)))
+            .or_else(|| records.first().and_then(|row| uuid(&row["id"])));
+        Self { report, selected, limit: None, back: cx.focus_handle().tab_index(65).tab_stop(true) }
+    }
+
+    pub(super) fn render(&self, from_constraints: bool, cx: &mut Context<Workspace>) -> Div
+    {
+        let back = if from_constraints { "기판 제약으로 돌아가기" } else { "목표로 돌아가기" };
+        let records = rows(&self.report["records"]);
+        let panel = div().w_full().flex().flex_col().gap_2().child(section_title("설계 규칙 / 제조 규칙"))
+            .child(div().flex().child(control("manufacturing-rules-back", back, 65).track_focus(&self.back)
+                .on_click(cx.listener(|view, _, window, cx| view.close_manufacturing_rules(window, cx)))))
+            .child(label("manufacturing-rules-revision", format!("저장 개정 {}", text(&self.report["revision_id"]))));
+
+        if records.is_empty()
+        {
+            return panel.child(label("manufacturing-rules-empty", "저장 개정에 제조 규칙이 없습니다.".to_owned()));
+        }
+
+        let profiles = div().id("manufacturing-rules-list").accessibility_id("manufacturing-rules-list")
+            .role(Role::Group).aria_label("저장 제조 규칙").flex().flex_wrap().gap_2()
+            .children(records.iter().enumerate().filter_map(|(index, record)| {
+                let id = uuid(&record["id"])?;
+                let name = text(&record["name"]);
+                let version = text(&record["version"]);
+                let active = self.selected == Some(id);
+                Some(named_control(format!("manufacturing-rule-{id}"), format!("{name} · {version}"), 67 + index as isize)
+                    .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
+                    .on_click(cx.listener(move |view, _, _, cx| view.select_manufacturing_rule(id, cx))))
+            }));
+        let panel = panel.child(profiles);
+        let record = records.iter().find(|record| uuid(&record["id"]) == self.selected);
+        panel.when_some(record, |panel, record| panel.child(self.selected_record(record, cx)))
+    }
+
+    fn selected_record(&self, record: &Value, cx: &mut Context<Workspace>) -> Div
+    {
+        let fields = &record["fields"];
+        let limits = rows(fields).iter().filter_map(|descriptor| descriptor["key"].as_str()?.strip_suffix(".value")
+            .map(|key| Limit::read(fields, descriptor, key))).collect::<Vec<_>>();
+        let picked = self.limit.as_deref().or_else(|| limits.first().map(|limit| limit.key));
+        let selected = limits.iter().find(|limit| Some(limit.key) == picked);
+        let table = div().id("manufacturing-limits").accessibility_id("manufacturing-limits")
+            .role(Role::Group).aria_label("저장 제조 한계").min_w_0().flex_basis(px(600.)).flex_grow(2.).flex().flex_col().gap_1()
+            .child(columns(["항목", "한계", "단위", "근거 상태", "현재 판정"]).px_2().bg(rgb(0xe3ebf4)))
+            .children(limits.iter().enumerate().map(|(index, limit)| {
+                let active = Some(limit.key) == picked;
+                let key = limit.key.to_owned();
+                let caption = if limit.verdict == "적용 안 함"
+                {
+                    format!("{} · {} · {}", limit.title, limit.source, limit.verdict)
+                }
+                else
+                {
+                    format!("{} · {} {} · {} · {}", limit.title, limit.value, limit.unit, limit.source, limit.verdict)
+                };
+                named_control_frame(format!("manufacturing-limit-{}", limit.key), caption, 76 + index as isize)
+                    .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
+                    .child(columns([limit.title, &limit.value, limit.unit, limit.source, limit.verdict]))
+                    .on_click(cx.listener(move |view, _, _, cx| view.select_manufacturing_limit(&key, cx)))
+            }));
+        let targets = rows(&record["targets"]);
+        let details = div().min_w_0().flex_basis(px(290.)).flex_grow(1.).flex().flex_col().gap_2().p_2()
+            .border_1().border_color(rgb(0xd0d8e3)).child(section_title(text(&record["name"]).to_owned()))
+            .child(label("manufacturing-rule-version", format!("자료 개정 · {}", text(&record["version"]))))
+            .child(label("manufacturing-rule-id", format!("규칙 ID · {}", text(&record["id"]))))
+            .when(!targets.is_empty(), |panel| panel.child(section_title("연결한 목표"))
+                .children(targets.iter().enumerate().map(|(index, target)| {
+                    label(format!("manufacturing-rule-target-{index}"), format!("{} · {}", text(&target["name"]), text(&target["id"])))
+                })))
+            .child(sources(field(fields, "source_refs"), "제조 규칙 출처", "manufacturing-rule-source"))
+            .when_some(selected, |panel, limit| {
+                panel.child(section_title(format!("{} 출처", limit.title)))
+                    .child(sources(limit.sources, "", "manufacturing-limit-source"))
+                    .when(!limit.note.is_empty(), |panel| panel.child(label("manufacturing-limit-note", limit.note.to_owned())))
+            });
+
+        div().flex().flex_wrap().gap_3().items_start().child(table).child(details)
+    }
+}
+
+struct Limit<'a>
+{
+    key: &'a str,
+    title: &'a str,
+    value: String,
+    unit: &'a str,
+    source: &'a str,
+    verdict: &'a str,
+    sources: &'a Value,
+    note: &'a str,
+}
+
+impl<'a> Limit<'a>
+{
+    fn read(fields: &'a Value, descriptor: &'a Value, key: &'a str) -> Self
+    {
+        let mode = text(field(fields, &format!("{key}.mode")));
+        let sources = field(fields, &format!("{key}.source_refs"));
+        let source = if rows(sources).is_empty() { "미지정" } else { "출처 있음" };
+        let (value, source, verdict) = match mode
+        {
+            "value" =>
+            {
+                let original = text(&descriptor["value"]);
+                let value = original.parse::<f64>().map_or_else(|_| original.to_owned(), |value| {
+                    number(&json!(value), "").trim_end().to_owned()
+                });
+                (value, source_status(text(field(fields, &format!("{key}.status")))), "미평가")
+            }
+            "not_applicable" => ("—".to_owned(), source, "적용 안 함"),
+            _ => ("미정".to_owned(), source, "미평가"),
+        };
+        let unit = match text(field(fields, &format!("{key}.unit")))
+        {
+            "1" => "무차원",
+            unit => unit,
+        };
+        Self { key, title: text(&descriptor["label"]), value, unit, source, verdict,
+            sources, note: field(fields, &format!("{key}.display_note")).as_str().unwrap_or_default() }
+    }
+}
+
+fn columns(values: [&str; 5]) -> Div
+{
+    div().flex().gap_2().children(values.into_iter().zip([2.2, 0.95, 0.65, 0.85, 1.0]).map(|(value, weight)| {
+        div().flex_basis(px(0.)).flex_grow(weight).min_w_0().p_1().child(value.to_owned())
+    }))
+}
+
+fn sources(values: &Value, title: &str, prefix: &str) -> Div
+{
+    let values = rows(values);
+    div().flex().flex_col().gap_1().when(!title.is_empty(), |panel| panel.child(section_title(title.to_owned())))
+        .when(values.is_empty(), |panel| panel.child(label(format!("{prefix}-empty"), "저장 출처가 없습니다.".to_owned())))
+        .children(values.iter().enumerate().filter_map(|(index, source)| {
+            Some(label(format!("{prefix}-{index}"), source.as_str()?.to_owned()))
+        }))
+}
+
+impl Workspace
+{
+    pub(super) fn open_manufacturing_rules(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(band) = &mut self.target_band
+        {
+            let preferred = band.constraints.as_ref().and_then(|constraints| constraints.linked_manufacturing());
+            match self.project.desktop_saved_manufacturing(self.project.saved_revision())
+            {
+                Ok(report) =>
+                {
+                    let view = Manufacturing::new(report, preferred, cx);
+                    view.back.focus(window, cx);
+                    band.manufacturing = Some(view);
+                    band.edit_error = None;
+                    self.scroll.set_offset(Default::default());
+                }
+                Err(error) =>
+                {
+                    if let Some(constraints) = &mut band.constraints
+                    {
+                        constraints.set_error(error.to_string());
+                    }
+                    else
+                    {
+                        band.edit_error = Some(error.to_string());
+                    }
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    fn close_manufacturing_rules(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(band) = &mut self.target_band
+        {
+            band.manufacturing = None;
+            let focus = band.constraints.as_ref().map_or(&band.manufacturing_focus, |constraints| constraints.manufacturing_focus());
+            focus.focus(window, cx);
+            self.scroll.set_offset(Default::default());
+            cx.notify();
+        }
+    }
+
+    fn select_manufacturing_rule(&mut self, id: Uuid, cx: &mut Context<Self>)
+    {
+        if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
+        {
+            view.selected = Some(id);
+            view.limit = None;
+            cx.notify();
+        }
+    }
+
+    fn select_manufacturing_limit(&mut self, key: &str, cx: &mut Context<Self>)
+    {
+        if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
+        {
+            view.limit = Some(key.to_owned());
+            cx.notify();
+        }
+    }
+}

@@ -173,6 +173,24 @@ impl Project
             "items":items,"selection":selection}))
     }
 
+    /// @brief 저장 제조 규칙의 버전·수량·출처와 해당 규칙을 참조하는 목표를 읽는다.
+    pub fn desktop_saved_manufacturing(&self, expected: Uuid) -> Result<Value>
+    {
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("제조 규칙을 조회할 저장 개정이 바뀌었습니다."));
+        }
+        let document = self.read_revision(expected)?;
+        let records = Section::Manufacturing.records(&document).iter().map(|row| {
+            let selection = json!({"section":"manufacturing_profile","record_id":row["id"],"target_id":null,"parameter_id":null});
+            let fields = RuleView::new(&document, &selection, Section::Manufacturing)?.fields()?;
+            let targets = rows(&document["targets"]).iter().filter(|target| target["constraints"]["manufacturing_profile_id"] == row["id"])
+                .map(|target| json!({"id":target["id"],"name":target["name"]})).collect::<Vec<_>>();
+            Ok(json!({"id":row["id"],"name":row["name"],"version":row["version"],"fields":fields,"targets":targets}))
+        }).collect::<Result<Vec<_>>>()?;
+        Ok(json!({"revision_id":expected,"records":records}))
+    }
+
     /// @brief 저장한 기대 관계와 양쪽 도체를 같은 개정에서 읽는다.
     pub fn desktop_saved_connections(&self, expected: Uuid) -> Result<Value>
     {

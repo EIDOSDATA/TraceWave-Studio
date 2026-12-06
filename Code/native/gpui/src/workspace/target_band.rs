@@ -12,11 +12,13 @@ mod connections;
 mod create;
 mod criteria;
 mod edit;
+mod manufacturing;
 mod observation;
 mod samples;
 mod target_constraints;
 use connections::Connections;
 use edit::{BandDraft, BandEdit};
+use manufacturing::Manufacturing;
 use target_constraints::TargetConstraints;
 
 const PAGE_ROWS: usize = 16;
@@ -54,6 +56,8 @@ pub(super) struct TargetBandView
     constraints: Option<TargetConstraints>,
     connections_focus: FocusHandle,
     connections: Option<Connections>,
+    manufacturing_focus: FocusHandle,
+    manufacturing: Option<Manufacturing>,
     rule_checks: Vec<Rc<Value>>,
     creation_focus: FocusHandle,
     direct_creation_focus: FocusHandle,
@@ -78,6 +82,7 @@ impl TargetBandView
             observation_focus: cx.focus_handle().tab_index(104).tab_stop(true),
             constraints_focus: cx.focus_handle().tab_index(105).tab_stop(true), constraints: None, rule_checks: Vec::new(),
             connections_focus: cx.focus_handle().tab_index(67).tab_stop(true), connections: None,
+            manufacturing_focus: cx.focus_handle().tab_index(68).tab_stop(true), manufacturing: None,
             creation_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             direct_creation_focus: cx.focus_handle().tab_index(110).tab_stop(true), creation_picker: false,
             draft: None, pending: None, pending_selection: None, pending_constraints: false, edit_error: None }
@@ -117,6 +122,10 @@ impl TargetBandView
 
     pub(super) fn render(&self, history: Option<&HistoryStatus>, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(manufacturing) = &self.manufacturing
+        {
+            return manufacturing.render(self.constraints.is_some(), cx);
+        }
         if let Some(connections) = &self.connections
         {
             return connections.render(self.constraints.is_some(), history, cx);
@@ -163,7 +172,9 @@ impl TargetBandView
                 .when(self.section == TargetSection::Criteria, |button| button.bg(rgb(0xdceaf8)))
                 .on_click(cx.listener(|view, _, _, cx| view.select_target_section(TargetSection::Criteria, cx))))
             .child(control("target-connections-open", "기대 연결과 분리", 67).track_focus(&self.connections_focus)
-                .on_click(cx.listener(|view, _, window, cx| view.open_connections(window, cx))));
+                .on_click(cx.listener(|view, _, window, cx| view.open_connections(window, cx))))
+            .child(control("target-manufacturing-open", "제조 규칙", 68).track_focus(&self.manufacturing_focus)
+                .on_click(cx.listener(|view, _, window, cx| view.open_manufacturing_rules(window, cx))));
         let panel = panel.child(sections);
         if items.is_empty()
         {

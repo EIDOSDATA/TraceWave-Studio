@@ -13,6 +13,7 @@ mod parameter_check;
 mod related_conductors;
 mod parameter_draft;
 mod parameters;
+pub(super) use check::number;
 use draft::{ConstraintDraft, LimitMode};
 use parameters::ParameterConstraints;
 
@@ -32,6 +33,7 @@ pub(super) struct TargetConstraints
     parameters_focus: FocusHandle,
     parameters: Option<ParameterConstraints>,
     connections_focus: FocusHandle,
+    manufacturing_focus: FocusHandle,
     previous_check_focus: FocusHandle,
     next_check_focus: FocusHandle,
     check: Option<Rc<Value>>,
@@ -45,6 +47,16 @@ impl TargetConstraints
     pub(super) fn connections_focus(&self) -> &FocusHandle
     {
         &self.connections_focus
+    }
+
+    pub(super) fn manufacturing_focus(&self) -> &FocusHandle
+    {
+        &self.manufacturing_focus
+    }
+
+    pub(super) fn linked_manufacturing(&self) -> Option<Uuid>
+    {
+        uuid(field(&self.report["fields"], "manufacturing_profile_id"))
     }
 
     pub(super) fn set_error(&mut self, error: String)
@@ -121,7 +133,9 @@ impl TargetConstraints
                 .child(control("target-parameters-open", "매개변수 제약", 70).track_focus(&self.parameters_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.open_target_parameter_constraints(window, cx))))
                 .child(control("target-constraints-connections-open", "기대 연결과 분리", 71).track_focus(&self.connections_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.open_connections(window, cx)))))
+                    .on_click(cx.listener(|view, _, window, cx| view.open_connections(window, cx))))
+                .child(control("target-constraints-manufacturing-open", "제조 규칙", 72).track_focus(&self.manufacturing_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.open_manufacturing_rules(window, cx)))))
             .when_some(pending, |panel, pending| panel.child(label("target-rule-pending", format!("적용한 미저장 개정 {pending}"))))
             .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("target-rule-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
@@ -168,6 +182,7 @@ impl Workspace
                             report, return_focus, edit_focus, first_check_focus, draft: None, error: None,
                             parameters_focus: cx.focus_handle().tab_index(70).tab_stop(true), parameters: None,
                             connections_focus: cx.focus_handle().tab_index(71).tab_stop(true),
+                            manufacturing_focus: cx.focus_handle().tab_index(72).tab_stop(true),
                             previous_check_focus: cx.focus_handle().tab_index(68).tab_stop(true),
                             next_check_focus: cx.focus_handle().tab_index(69).tab_stop(true),
                             check: None, selected_check: None,

@@ -23,7 +23,7 @@ pub(super) fn result_status(status: &Value) -> &'static str
     }
 }
 
-pub(super) fn number(value: &Value, unit: &str) -> String
+pub(in crate::workspace::target_band) fn number(value: &Value, unit: &str) -> String
 {
     let Some(number) = value.as_f64() else
     {
