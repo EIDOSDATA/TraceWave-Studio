@@ -12,8 +12,10 @@ mod field_recording;
 mod grid_draft;
 use field_draft::FieldDraft;
 mod mesh_preview;
+mod radiation_draft;
 mod radiation_recording;
 mod termination;
+use radiation_draft::RadiationDraft;
 use grid_draft::GridDraft;
 use mesh_preview::MeshPreview;
 use termination::TerminationDraft;
@@ -55,10 +57,12 @@ pub(super) struct ConditionsView
     grid_draft: Option<GridDraft>,
     termination_draft: Option<TerminationDraft>,
     field_draft: Option<FieldDraft>,
+    radiation_draft: Option<RadiationDraft>,
     pending: Option<(Uuid, Uuid)>,
     grid_focus: FocusHandle,
     termination_focus: FocusHandle,
     field_focus: FocusHandle,
+    radiation_focus: FocusHandle,
     error: Option<String>,
 }
 
@@ -68,10 +72,11 @@ impl ConditionsView
     {
         Self {
             revision: None, section: Section::Grid, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
-            grid_draft: None, termination_draft: None, field_draft: None, pending: None,
+            grid_draft: None, termination_draft: None, field_draft: None, radiation_draft: None, pending: None,
             grid_focus: cx.focus_handle().tab_index(43).tab_stop(true),
             termination_focus: cx.focus_handle().tab_index(43).tab_stop(true),
             field_focus: cx.focus_handle().tab_index(44).tab_stop(true),
+            radiation_focus: cx.focus_handle().tab_index(45).tab_stop(true),
             focus: cx.focus_handle().tab_index(31).tab_stop(true),
             previous: cx.focus_handle().tab_index(32).tab_stop(true),
             next: cx.focus_handle().tab_index(33).tab_stop(true),
@@ -139,6 +144,10 @@ impl ConditionsView
         {
             return pane.child(draft.render(self.error.as_deref(), cx));
         }
+        if let Some(draft) = &self.radiation_draft
+        {
+            return pane.child(draft.render(self.error.as_deref(), cx));
+        }
         if let Some(error) = &self.error
         {
             return pane.child(div().id("solver-conditions-error").accessibility_id("solver-conditions-error").role(Role::Alert)
@@ -181,7 +190,9 @@ impl ConditionsView
                 Section::Grid => condition_detail(condition, rows(&self.report["local_mesh_targets"]), self.preview.as_ref(),
                     saved_is_current.then_some(&self.grid_focus), cx),
                 Section::Output => termination::condition_output(condition, self.preview.as_ref(),
-                    saved_is_current.then_some((&self.termination_focus, &self.field_focus)), cx),
+                    saved_is_current.then_some(termination::OutputEdit {
+                        termination: &self.termination_focus, field: &self.field_focus, radiation: &self.radiation_focus,
+                    }), cx),
             });
         pane.child(self.section_tabs(cx)).child(div().w_full().flex().flex_wrap().gap_4().child(sources)
             .children(detail))

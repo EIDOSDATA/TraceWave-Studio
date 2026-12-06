@@ -1,13 +1,16 @@
 //! @brief 저장한 NF2FF 조건과 실제 폐곡면의 기록 영역을 표시한다.
 
-use super::{AXES, label, rows, section_title, shown, table_with_spans};
-use gpui::{Div, div, prelude::*};
+use super::{AXES, Workspace, control, label, rows, section_title, shown, table_with_spans};
+use gpui::{Context, Div, FocusHandle, div, prelude::*};
 use serde_json::Value;
 
 /// @brief 생략한 거리에는 네이티브 자동 배치 방식을 표시한다.
-pub(super) fn saved(request: &Value) -> Div
+pub(super) fn saved(request: &Value, edit: Option<&FocusHandle>, cx: &mut Context<Workspace>) -> Div
 {
-    let pane = div().flex().flex_col().gap_2().child(section_title("NF2FF 방사 기록"));
+    let pane = div().flex().flex_col().gap_2().child(section_title("NF2FF 방사 기록"))
+        .when_some(edit, |pane, focus| pane.child(div().flex()
+            .child(control("solver-radiation-edit", "새 방사 기록 조건 편집", 45).track_focus(focus)
+                .on_click(cx.listener(|view, _, window, cx| view.open_radiation_draft(window, cx))))));
     if !request.is_object()
     {
         return pane.child(label("solver-radiation-unset", "저장된 방사 기록이 없습니다.".to_owned()));

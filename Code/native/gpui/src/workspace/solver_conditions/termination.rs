@@ -14,8 +14,16 @@ const FIELDS: [(&str, &str, &str, &str); 3] = [
     ("solver-stop-energy", "종료 에너지 비율", "end_criterion", "settings.end_criterion"),
 ];
 
-pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>,
-    edit: Option<(&FocusHandle, &FocusHandle)>, cx: &mut Context<Workspace>) -> Div
+#[derive(Clone, Copy)]
+pub(super) struct OutputEdit<'a>
+{
+    pub termination: &'a FocusHandle,
+    pub field: &'a FocusHandle,
+    pub radiation: &'a FocusHandle,
+}
+
+pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>, edit: Option<OutputEdit<'_>>,
+    cx: &mut Context<Workspace>) -> Div
 {
     let settings = &condition["settings"];
     let data = FIELDS[1..].iter().map(|(id, title, key, _)| {
@@ -30,16 +38,27 @@ pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>,
         (false, true) => Some(("solver-radiation-preview-open", "방사 기록 미리보기")),
         (false, false) => None,
     };
-    condition_card(condition).when_some(edit, |card, (termination, _)| card.child(div().flex()
-        .child(control("solver-stop-edit", "새 종료 조건 편집", 43).track_focus(termination)
+    condition_card(condition).when_some(edit, |card, edit| card.child(div().flex()
+        .child(control("solver-stop-edit", "새 종료 조건 편집", 43).track_focus(edit.termination)
             .on_click(cx.listener(|view, _, window, cx| view.open_termination_draft(window, cx))))))
         .child(table_with_spans("solver-stop-values", "저장 종료 조건", &["종료 항목", "저장 값"], &[2, 1], data))
-        .child(field_recording::saved(&settings["field_probe"], edit.map(|(_, field)| field), cx))
-        .child(radiation_recording::saved(&settings["radiation"]))
+        .child(field_recording::saved(&settings["field_probe"], edit.map(|edit| edit.field), cx))
+        .child(radiation_recording::saved(&settings["radiation"], edit.map(|edit| edit.radiation), cx))
         .when_some(preview_button, |card, (id, title)| card
-            .child(div().flex().child(control(id, title, 45)
+            .child(div().flex().child(control(id, title, 46)
                 .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx)))))
             .when_some(preview, |card, preview| card.child(preview.render(Section::Output, cx))))
+}
+
+/// @brief 입력하지 않은 자릿수를 다시 만들지 않고 JSON의 수 표현을 읽는다.
+pub(super) fn output_number(input: &str, path: &'static str) -> Result<Value>
+{
+    let input = input.trim();
+    serde_json::from_str::<serde_json::Number>(input).ok()
+        .or_else(|| input.parse::<f64>().ok().and_then(serde_json::Number::from_f64))
+        .map(Value::Number).ok_or_else(|| Error::FieldContext {
+            cause: Box::new(Error::Unit("유한한 수를 입력하십시오.")), path,
+        })
 }
 
 pub(super) struct TerminationDraft

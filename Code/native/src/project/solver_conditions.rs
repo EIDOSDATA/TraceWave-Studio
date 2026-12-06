@@ -56,7 +56,25 @@ enum DesktopConditionEdit<'a>
 {
     Grid(DesktopGridSettings<'a>),
     Termination { max_timesteps: u64, end_criterion: f64 },
-    FieldRecording(Option<&'a Value>),
+    Recording(RecordingKind, Option<&'a Value>),
+}
+
+enum RecordingKind
+{
+    Field,
+    Radiation,
+}
+
+impl RecordingKind
+{
+    fn identity(&self) -> (&'static [u8], &'static str)
+    {
+        match self
+        {
+            Self::Field => (b"desktop.solver.field", "field_probe"),
+            Self::Radiation => (b"desktop.solver.radiation", "radiation"),
+        }
+    }
 }
 
 impl Project
@@ -91,7 +109,16 @@ impl Project
     pub fn apply_desktop_solver_field(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
         field_probe: Option<&Value>) -> Result<MoveReceipt>
     {
-        self.apply_desktop_solver_condition(expected, source, command, name, DesktopConditionEdit::FieldRecording(field_probe))
+        self.apply_desktop_solver_condition(expected, source, command, name,
+            DesktopConditionEdit::Recording(RecordingKind::Field, field_probe))
+    }
+
+    /// @brief 저장 조건에서 NF2FF 방사 기록만 교체하거나 제거하고 새 이름으로 적용한다.
+    pub fn apply_desktop_solver_radiation(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
+        radiation: Option<&Value>) -> Result<MoveReceipt>
+    {
+        self.apply_desktop_solver_condition(expected, source, command, name,
+            DesktopConditionEdit::Recording(RecordingKind::Radiation, radiation))
     }
 
     fn apply_desktop_solver_condition(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
@@ -102,8 +129,11 @@ impl Project
             DesktopConditionEdit::Grid(values) => (b"desktop.solver.grid".as_slice(), json!(values)),
             DesktopConditionEdit::Termination { max_timesteps, end_criterion } =>
                 (b"desktop.solver.termination".as_slice(), json!({"max_timesteps":max_timesteps,"end_criterion":end_criterion})),
-            DesktopConditionEdit::FieldRecording(probe) =>
-                (b"desktop.solver.field".as_slice(), json!({"remove":probe.is_none(),"field_probe":probe})),
+            DesktopConditionEdit::Recording(kind, value) =>
+            {
+                let (method, setting) = kind.identity();
+                (method, json!({"remove":value.is_none(),(setting):value}))
+            }
         };
         let key = Uuid::new_v5(&command, method);
         let hash = canonical_hash(&json!({"expected_revision":expected,"source":source,"name":name,"settings":changes}))?;
@@ -128,13 +158,17 @@ impl Project
                 settings.insert("max_timesteps".to_owned(), json!(max_timesteps));
                 settings.insert("end_criterion".to_owned(), json!(end_criterion));
             }
-            DesktopConditionEdit::FieldRecording(Some(probe)) =>
+            DesktopConditionEdit::Recording(kind, value) =>
             {
-                settings.insert("field_probe".to_owned(), probe.clone());
-            }
-            DesktopConditionEdit::FieldRecording(None) =>
-            {
-                settings.remove("field_probe");
+                let (_, setting) = kind.identity();
+                if let Some(value) = value
+                {
+                    settings.insert(setting.to_owned(), value.clone());
+                }
+                else
+                {
+                    settings.remove(setting);
+                }
             }
         }
         self.commit_solver_condition(PendingEdit {

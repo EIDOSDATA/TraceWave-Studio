@@ -1,6 +1,6 @@
 //! @brief 필드 기록의 주파수와 영역을 새 저장 조건으로 편집한다.
 
-use super::{AXES, Workspace, control, label, rows, section_title, text, uuid};
+use super::{AXES, Workspace, control, label, rows, section_title, termination::output_number, text, uuid};
 use crate::{note::Note, workspace::scroll_focus};
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
     div, prelude::*, px, rgb};
@@ -182,19 +182,7 @@ impl FieldDraft
     /// @brief 같은 원문 숫자 표현을 보존하고 입력한 새 값만 유한한 수로 만든다.
     fn number(&self, index: usize, cx: &Context<Workspace>) -> Result<Value>
     {
-        let binding = self.inputs[index].read(cx);
-        let input = binding.value().trim();
-        if let Ok(value) = serde_json::from_str::<Value>(input)
-        {
-            if value.is_number()
-            {
-                return Ok(value);
-            }
-        }
-        input.parse::<f64>().ok().and_then(serde_json::Number::from_f64).map(Value::Number)
-            .ok_or_else(|| Error::FieldContext {
-                cause: Box::new(Error::Unit("유한한 수를 입력하십시오.")), path: FIELDS[index].2,
-            })
+        output_number(self.inputs[index].read(cx).value(), FIELDS[index].2)
     }
 
     fn probe(&self, cx: &Context<Workspace>) -> Result<Option<Value>>
