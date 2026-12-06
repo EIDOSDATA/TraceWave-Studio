@@ -30,7 +30,7 @@ pub(crate) mod staging;
 mod task;
 
 pub(crate) use pcb::unsupported_pcb_excitation;
-pub(crate) use preview::preview_pcb;
+pub(crate) use preview::{preview_pcb, sealed_pcb_grid};
 
 pub(crate) use plans::{checked_pcb_mesh, MAX_RUN_SECONDS,NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, make_native_plan, make_public_pcb_plan, native_runtime_identity, prepare_native_plan, solver_digest};
 pub(crate) use plans::{CSXCAD_VERSION, OPENEMS_VERSION};

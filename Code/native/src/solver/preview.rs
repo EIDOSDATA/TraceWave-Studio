@@ -8,6 +8,20 @@ use std::collections::BTreeMap;
 const AXES: [&str; 3] = ["x","y","z"];
 const VACUUM_SPEED_M_S: f64 = 299_792_458.0;
 
+/// @brief 준비에 봉인한 계산 격자의 해시와 여섯 면을 데스크톱에 제공한다.
+pub(crate) fn sealed_pcb_grid(plan: &Value) -> Result<Value>
+{
+    let case: NativeCase = serde_json::from_value(plan["case"]["native"].clone())?;
+    let lines = grid_lines(&case.mesh_mm);
+    Ok(json!({"lines_sha256":canonical_hash(&lines)?,"faces":case.boundaries(),
+        "grid_line_counts":case.mesh_mm.each_ref().map(Vec::len)}))
+}
+
+fn grid_lines(mesh: &[Vec<f64>;3]) -> Value
+{
+    Value::Object(AXES.into_iter().zip(mesh).map(|(axis,values)| (axis.to_owned(),json!(values))).collect())
+}
+
 pub(crate) fn preview_pcb(plan: &Value, include_radiation_recording: bool) -> Result<Value>
 {
     let document = &plan["source_semantics"];
@@ -96,7 +110,6 @@ fn mesh_review(case: &NativeCase, sealed: &Value, bounds: [[f64;2];3], public: &
     let report = &sealed["projection"]["auto_mesh"];
     let boundary = case.boundaries();
     let mut axes = Map::new();
-    let mut lines = Map::new();
     let mut intervals = Vec::new();
     let mut reciprocal_squared = 0.0;
     for (index,axis) in AXES.into_iter().enumerate()
@@ -111,7 +124,6 @@ fn mesh_review(case: &NativeCase, sealed: &Value, bounds: [[f64;2];3], public: &
         let maximum = steps.map(|(_,width)| width).fold(0.0,f64::max);
         reciprocal_squared += minimum.recip().powi(2);
         intervals.push(interval("minimum_cell",index,[values[start],values[start+1]],values,"settings.grid_mm"));
-        lines.insert(axis.to_owned(),json!(values));
         axes.insert(axis.to_owned(),json!({"pml_inner_mm":inner,"air_before_pml_mm":[bounds[index][0]-inner[0],inner[1]-bounds[index][1]],
             "min_cell_mm":minimum,"max_cell_mm":maximum,"boundary_modes":modes,"pml_cells":pml}));
     }
@@ -124,7 +136,7 @@ fn mesh_review(case: &NativeCase, sealed: &Value, bounds: [[f64;2];3], public: &
     let frequency = report["max_excitation_hz"].as_f64().ok_or(Error::Integrity("격자 여기 주파수 기록이 없습니다."))?;
     let count = intervals.len();
     let dt = 1e-3 / (VACUUM_SPEED_M_S*reciprocal_squared.sqrt());
-    let lines = Value::Object(lines);
+    let lines = grid_lines(&case.mesh_mm);
     let clearance = super::preview_clearance::report(&model["included"], &case.mesh_mm, public["grid_mm"].as_f64().unwrap_or_default())?;
     Ok(json!({"lines_mm":lines,"model_bounds_mm":bounds,"axes":axes,"quality_reference":{"max_excitation_hz":frequency,
         "max_epsilon_r":report["max_epsilon_r"],"vacuum_wavelength_mm":VACUUM_SPEED_M_S / frequency * 1000.0,

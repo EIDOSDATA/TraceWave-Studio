@@ -281,10 +281,9 @@ impl Project
         {
             return Err(Error::Resource("해석 시간 예산이 불변 분석 계획의 상한을 넘었습니다."));
         }
-        let bytes = self.read_artifact_reference(&prepared["preparation_artifact"], 4 * 1024 * 1024)?;
-        let report: Value = serde_json::from_slice(&bytes)?;
-        if report["analysis_plan"] != prepared["analysis_plan"] || report["snapshot"] != prepared["snapshot"]
-            || report["runtime_identity"] != prepared["runtime_identity"] || report["schema"] != "rfad.preparation-artifact/0.1"
+        let report = self.read_pcb_preparation_report(&prepared["preparation_artifact"], &prepared["analysis_plan"],
+            &prepared["snapshot"])?;
+        if report["runtime_identity"] != prepared["runtime_identity"]
         {
             return Err(Error::Integrity("준비 산출물이 분석 계획의 봉인 기록과 다릅니다."));
         }
@@ -554,6 +553,19 @@ impl Project
             return Err(Error::Integrity("결과와 원래 해석 계획의 개정 또는 해시가 다릅니다."));
         }
         Ok((reference.clone(),plan))
+    }
+
+    /// @brief 포트별 네이티브 입력을 참조하는 준비 보고서의 해시와 원래 계획·스냅샷을 검증한다.
+    pub(super) fn read_pcb_preparation_report(&self, report: &Value, analysis: &Value, snapshot: &Value) -> Result<Value>
+    {
+        let bytes = self.read_artifact_reference(report, 4 * 1024 * 1024)?;
+        let report: Value = serde_json::from_slice(&bytes)?;
+        if report["analysis_plan"] != *analysis || report["snapshot"] != *snapshot
+            || report["schema"] != "rfad.preparation-artifact/0.1"
+        {
+            return Err(Error::Integrity("준비 산출물이 분석 계획의 봉인 기록과 다릅니다."));
+        }
+        Ok(report)
     }
 
     pub(super) fn read_solver_artifact(&self, reference: &Value) -> Result<Value>

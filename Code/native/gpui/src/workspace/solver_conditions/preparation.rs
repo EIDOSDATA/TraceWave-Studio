@@ -114,6 +114,7 @@ impl PreparationView
                 .aria_label(message.clone()).child(message))
             .child(table_with_spans("solver-preparation-references", "봉인 준비 입력", &["참조", "ID"], &[2, 5], data))
             .child(label("solver-prepare-report-sha", format!("준비 보고서 SHA-256 {}", text(&report["preparation_artifact"]["sha256"]))))
+            .child(sealed_grid(report))
             .when(may_run, |pane| {
                 pane.child(div().id("solver-run-start-anchor").anchor_scroll(Some(self.run_anchor.clone()))
                     .flex().flex_col().gap_2()
@@ -143,6 +144,26 @@ impl PreparationView
                         .on_click(cx.listener(move |view, _, window, cx| view.open_job_result(result, window, cx)))))
             })
     }
+}
+
+/// @brief 실제 준비 계획에 들어간 격자와 작업자가 읽을 포트별 XML의 해시를 보여 준다.
+fn sealed_grid(report: &Value) -> Div
+{
+    let grid = &report["sealed_grid"];
+    let axes = super::AXES.iter().enumerate().map(|(index, (_, axis))| {
+        (format!("solver-prepared-axis-{index}"), vec![format!("{axis}축"),
+            shown(&grid["grid_line_counts"][index], "개"), text(&grid["faces"][index*2]).to_owned(),
+            text(&grid["faces"][index*2+1]).to_owned()])
+    }).collect();
+    let inputs = rows(&report["native_input"]).iter().enumerate().map(|(index, input)| {
+        (format!("solver-prepared-xml-{index}"), vec![format!("급전 {} XML",index+1), text(&input["sha256"]).to_owned()])
+    }).collect();
+    div().flex().flex_col().gap_2()
+        .child(table_with_spans("solver-prepared-grid", "봉인한 격자와 여섯 경계",
+            &["축", "격자선", "최소면 경계", "최대면 경계"], &[1, 2, 2, 2], axes))
+        .child(label("solver-prepared-grid-sha", format!("준비 격자 SHA-256 {}", text(&grid["lines_sha256"]))))
+        .child(table_with_spans("solver-prepared-xml", "포트별 네이티브 입력",
+            &["입력", "SHA-256"], &[2, 7], inputs))
 }
 
 fn failure(error: &Error) -> String

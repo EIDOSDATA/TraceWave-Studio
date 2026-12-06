@@ -91,6 +91,7 @@ impl Project
             "analysis_profile":preparation.profile,"runtime_profile":"auto","settings":plan["case"]["public_settings"]});
         let budget = plan["resource_estimate"]["max_wall_time_seconds"].as_f64()
             .ok_or(Error::Integrity("계획의 준비 시간 상한이 없습니다."))?;
+        let grid = crate::solver::sealed_pcb_grid(&plan)?;
         let (plan_job, result) = self.run_preparation_job(preparation.command, "solver.plan", &plan_input, preparation.revision,
             Operation::SolverPlan { plan })?;
         let analysis = &result["analysis_plan"];
@@ -99,11 +100,13 @@ impl Project
         let input = json!({"analysis_plan":{"plan_id":plan_id,"content_hash":hash},"budget":{"timeout_seconds":budget}});
         let operation = self.solver_prepare(plan_id, hash, budget, &preparation.executable)?;
         let (prepare_job, ready) = self.run_preparation_job(preparation.command, "solver.prepare", &input, preparation.revision, operation)?;
+        let report = self.read_pcb_preparation_report(&ready["preparation_artifact"], analysis, snapshot)?;
+        let xml = &report["native_input"];
         Ok(json!({"revision_id":preparation.revision,"condition_id":preparation.condition,"condition_name":preparation.name,
             "command_id":preparation.command,"budget_seconds":budget,
             "snapshot":snapshot,"snapshot_job":preparation.snapshot_job,"plan_job":plan_job,"prepare_job":prepare_job,
             "analysis_plan":analysis,"prepared_plan":ready["prepared_plan"],"preparation_artifact":ready["preparation_artifact"],
-            "mesh_statistics":ready["mesh_statistics"]}))
+            "mesh_statistics":ready["mesh_statistics"],"sealed_grid":grid,"native_input":xml}))
     }
 
     /// @brief 선택한 개정의 봉인 준비를 실제 openEMS 작업으로 한 번 접수한다.
