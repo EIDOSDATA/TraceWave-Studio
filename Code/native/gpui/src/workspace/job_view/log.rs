@@ -43,7 +43,7 @@ impl LogView
         let page_status = format!("{} / {} 페이지", self.page + 1, self.pages.len());
         div().w_full().flex().flex_col().gap_2()
             .child(section_title("로그와 진단"))
-            .child(control("job-log-back", "선택 작업으로 돌아가기", 24).self_start().track_focus(focus)
+            .child(control("job-log-back", "선택 작업으로 돌아가기", 28).self_start().track_focus(focus)
                 .on_click(cx.listener(|workspace, _, window, cx| workspace.open_jobs(window, cx))))
             .child(label("job-log-job", format!("작업 {}", self.job)))
             .child(label("job-log-run", format!("해석 실행 {}", self.run)))
@@ -56,9 +56,9 @@ impl LogView
                 "원문에 UTF-8로 표시할 수 없는 바이트가 있어 대체 문자를 사용했습니다.".to_owned())))
             .child(div().flex().gap_2()
                 .when(self.page > 0, |panel| panel.child(page_button(
-                    "job-log-previous", "이전 로그 페이지", 25, self.page - 1, cx)))
+                    "job-log-previous", "이전 로그 페이지", 29, self.page - 1, cx)))
                 .when(self.page + 1 < self.pages.len(), |panel| panel.child(page_button(
-                    "job-log-next", "다음 로그 페이지", 26, self.page + 1, cx))))
+                    "job-log-next", "다음 로그 페이지", 30, self.page + 1, cx))))
             .child(div().id("job-log-page").accessibility_id("job-log-page").role(Role::Status)
                 .aria_label(page_status.clone()).child(page_status))
             .child(label("job-log-content", content.to_owned()).font_family("Consolas").p_3()
@@ -74,7 +74,7 @@ pub(super) fn buttons(job: Uuid, row: &Value, detail: &Value, cx: &mut Context<W
             let path = log.as_str()?.to_owned();
             let run = text(&row["run_id"]).to_owned();
             let input = text(&row["revision"]).to_owned();
-            Some(named_control(format!("job-open-log-{index}"), format!("{path} 열기"), 48 + index as isize)
+            Some(named_control(format!("job-open-log-{index}"), format!("{path} 열기"), 49 + index as isize)
                 .on_click(cx.listener(move |workspace, _, window, cx| {
                     workspace.open_job_log(job, &run, &input, &path, window, cx);
                 })))

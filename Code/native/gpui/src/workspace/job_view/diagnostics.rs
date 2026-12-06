@@ -24,10 +24,10 @@ impl Review
         div().w_full().flex().flex_col().gap_2()
             .child(section_title("진단 묶음 검토"))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("job-diagnostics-back", "이벤트로 돌아가기", 24).track_focus(&self.focus)
+                .child(control("job-diagnostics-back", "이벤트로 돌아가기", 28).track_focus(&self.focus)
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.close_job_diagnostics(window, cx))))
                 .when(self.pending.is_none(), |row| row.child(
-                    control("job-diagnostics-save", "이 진단을 JSON 파일로 저장", 25)
+                    control("job-diagnostics-save", "이 진단을 JSON 파일로 저장", 29)
                         .on_click(cx.listener(|workspace, _, window, cx| workspace.save_job_diagnostics(window, cx))))))
             .when_some(self.notice.as_ref(), |view, (message, failed)| view.child(div().id("job-diagnostics-status")
                 .accessibility_id("job-diagnostics-status").role(if *failed { Role::Alert } else { Role::Status })
@@ -51,7 +51,7 @@ impl Workspace
         {
             Ok(bundle) =>
             {
-                let focus = cx.focus_handle().tab_index(24).tab_stop(true);
+                let focus = cx.focus_handle().tab_index(28).tab_stop(true);
                 focus.focus(window, cx);
                 events.diagnostic = Some(Review { bundle: Arc::new(bundle), focus, pending: None, notice: None });
                 self.error = None;

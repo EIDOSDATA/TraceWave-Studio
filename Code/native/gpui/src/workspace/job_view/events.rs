@@ -24,7 +24,7 @@ impl EventView
 {
     fn new(project: &Project, cx: &mut Context<Workspace>) -> Self
     {
-        let query = cx.new(|cx| Note::new("job-events-query", "작업 또는 메시지 검색", cx).with_tab_index(25));
+        let query = cx.new(|cx| Note::new("job-events-query", "작업 또는 메시지 검색", cx).with_tab_index(29));
         Self { query, rows: project.desktop_job_events(), offset: 0, selected: None, copied: false, diagnostic: None }
     }
 
@@ -72,7 +72,7 @@ impl EventView
         };
         let view = div().w_full().flex().flex_col().gap_2()
             .child(section_title("로그와 진단"))
-            .child(control("job-events-back", "작업 목록으로 돌아가기", 24).self_start()
+            .child(control("job-events-back", "작업 목록으로 돌아가기", 28).self_start()
                 .on_click(cx.listener(|workspace, _, window, cx| workspace.open_jobs(window, cx))))
             .child(div().child(self.query.clone()).on_key_down(cx.listener(
                 |workspace, event: &KeyDownEvent, window, cx| {
@@ -81,7 +81,7 @@ impl EventView
                         cx.stop_propagation();
                     }
                 })))
-            .child(control("job-events-search", "저장된 이벤트 검색", 26).self_start()
+            .child(control("job-events-search", "저장된 이벤트 검색", 30).self_start()
                 .on_click(cx.listener(|workspace, _, window, cx| {
                     workspace.search_job_events(window, cx);
                 })))
@@ -109,7 +109,7 @@ impl EventView
                 let description = event_details(row);
                 let description = description.trim_start_matches(" · ");
                 named_control_frame(format!("job-events-row-{}-{}", text(&row["job_id"]), row["seq"]),
-                    row_label(row), 28 + index as isize).aria_selected(selected)
+                    row_label(row), 32 + index as isize).aria_selected(selected)
                     .when(selected, |button| button.bg(rgb(0xdceaf8)))
                     .child(event_columns([text(&row["utc"]), text(&row["scope"]), event_stage(row), description]))
                     .on_click(cx.listener(move |workspace, _, _, cx| {
@@ -122,18 +122,18 @@ impl EventView
                     }))
             }))
             .when_some(selected, |list, row| list.child(div().mt_2().flex().flex_wrap().gap_2()
-                .child(control("job-events-copy", "선택 이벤트 복사", 38)
+                .child(control("job-events-copy", "선택 이벤트 복사", 42)
                     .on_click(cx.listener(|workspace, _, _, cx| workspace.copy_job_event(cx))))
                 .when_some(identity(&row["job_id"]), |actions, id| actions.child(
-                    control("job-events-diagnostics", "진단 묶음 검토", 39)
+                    control("job-events-diagnostics", "진단 묶음 검토", 43)
                         .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_job_diagnostics(id, window, cx)))))))
             .when(self.copied, |list| list.child(div().id("job-events-copied").accessibility_id("job-events-copied")
                 .role(Role::Status).aria_label("선택 이벤트를 복사했습니다.").child("선택 이벤트를 복사했습니다.")));
         view.child(div().w_full().flex().gap_3().items_start().child(list).children(context))
             .child(div().flex().gap_2()
-                .when(self.offset > 0, |panel| panel.child(page_button("job-events-prev", "이전 이벤트", 36,
+                .when(self.offset > 0, |panel| panel.child(page_button("job-events-prev", "이전 이벤트", 40,
                     self.offset - PAGE_SIZE, cx)))
-                .when(end < count, |panel| panel.child(page_button("job-events-next", "다음 이벤트", 37, end, cx))))
+                .when(end < count, |panel| panel.child(page_button("job-events-next", "다음 이벤트", 41, end, cx))))
     }
 }
 

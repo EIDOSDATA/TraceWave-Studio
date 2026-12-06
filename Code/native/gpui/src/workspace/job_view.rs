@@ -66,7 +66,7 @@ impl JobView
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self
     {
         Self { selected: None, filter: Filter::All, offset: 0, cancel_notice: None, queried: None, log: None, events: None,
-            log_focus: cx.focus_handle().tab_index(24).tab_stop(true),
+            log_focus: cx.focus_handle().tab_index(28).tab_stop(true),
             entry_focus: cx.focus_handle().tab_index(28).tab_stop(true) }
     }
 
