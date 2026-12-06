@@ -20,6 +20,7 @@ mod draw_geometry;
 mod geometry_properties;
 mod job_view;
 mod object_name;
+mod port_view;
 pub(super) use job_view::job_state_label;
 mod pcb_import;
 mod problems_view;
@@ -52,6 +53,8 @@ pub struct Workspace
     object_name: Option<object_name::NameEdit>,
     name_list: Option<object_name::NameList>,
     name_list_focus: Option<FocusHandle>,
+    port_view: Option<port_view::PortView>,
+    port_view_focus: Option<FocusHandle>,
     board_name_focus: Option<FocusHandle>,
     board_save_focus: Option<FocusHandle>,
     conductor_name_focus: Option<FocusHandle>,
@@ -165,6 +168,8 @@ impl Workspace
             object_name: None,
             name_list: None,
             name_list_focus: None,
+            port_view: None,
+            port_view_focus: None,
             board_name_focus: None,
             board_save_focus: None,
             conductor_name_focus: None,
@@ -329,6 +334,10 @@ impl Workspace
         }
         if save
         {
+            if let Some(ports) = &mut self.port_view
+            {
+                ports.refresh(self.project.desktop_saved_ports(head)?);
+            }
             self.update_saved_target_constraints()?;
         }
         Ok(())
@@ -549,6 +558,10 @@ impl Workspace
                     actions.child(control("open-geometry-properties", "속성 편집", 46).track_focus(&focus)
                         .on_click(cx.listener(|this, _, window, cx| this.open_geometry_properties(window,cx))))
                 })
+                .when(!editing, |actions| actions.when_some(self.port_view_focus.as_ref(), |actions, focus| {
+                    actions.child(control("ports-open", "급전 / 포트", 42).track_focus(focus)
+                        .on_click(cx.listener(|view, _, window, cx| view.open_saved_ports(window, cx))))
+                }))
                 .when(!editing && !unsaved, |actions| actions
                     .when_some(self.name_list_focus.as_ref(), |actions, focus| actions.child(control("object-names-open", "객체 이름", 43)
                         .track_focus(focus).on_click(cx.listener(|view, _, window, cx| view.open_name_list(window, cx)))))
@@ -807,6 +820,7 @@ impl Render for Workspace
         self.drawing_tool_focus.get_or_insert_with(|| [33, 34].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
         self.board_save_focus.get_or_insert_with(|| cx.focus_handle().tab_index(5).tab_stop(true));
         self.name_list_focus.get_or_insert_with(|| cx.focus_handle().tab_index(43).tab_stop(true));
+        self.port_view_focus.get_or_insert_with(|| cx.focus_handle().tab_index(42).tab_stop(true));
         self.board_name_focus.get_or_insert_with(|| cx.focus_handle().tab_index(44).tab_stop(true));
         self.conductor_name_focus.get_or_insert_with(|| cx.focus_handle().tab_index(45).tab_stop(true));
         let detail = if let Some(name) = self.object_name.as_ref()
@@ -827,6 +841,10 @@ impl Render for Workspace
         else if let Some(properties) = self.geometry_properties.as_ref()
         {
             properties.render(cx).into_any_element()
+        }
+        else if let Some(ports) = &self.port_view
+        {
+            ports.render(&self.project, cx).into_any_element()
         }
         else if let Some(list) = &self.name_list
         {

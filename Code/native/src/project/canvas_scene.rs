@@ -231,7 +231,7 @@ fn shape(document: &Value, source: &Value, layers: &[Value], label: &str, omissi
     Ok(row)
 }
 
-fn port_marker(document: &Value, port: &Value) -> Value
+pub(super) fn port_marker(document: &Value, port: &Value) -> Value
 {
     let mut marker = json!({"id":port["id"],"terminal_ids":[port["positive_geometry_id"],port["reference_geometry_id"]],
         "point_mm":null,"reason":"급전 시작/끝 좌표가 미정입니다."});

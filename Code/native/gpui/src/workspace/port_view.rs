@@ -1,0 +1,259 @@
+//! @brief 현재 저장 개정의 급전 조건과 같은 개정에 연결된 단자를 표시한다.
+
+use super::{Workspace, control, label, named_control, section_title};
+use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
+use serde_json::Value;
+use tracewave_core::Project;
+use uuid::Uuid;
+
+const QUANTITIES: [(&str, &str); 3] = [
+    ("resistance", "포트 저항"), ("validity_hz.min", "유효 대역 하한"), ("validity_hz.max", "유효 대역 상한"),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section
+{
+    Definition,
+    Terminals,
+    Sources,
+}
+
+impl Section
+{
+    const ITEMS: [(Self, &'static str, &'static str); 3] = [
+        (Self::Definition, "definition", "포트 정의"),
+        (Self::Terminals, "terminals", "단자 / 연결"),
+        (Self::Sources, "sources", "출처 / 기준면"),
+    ];
+}
+
+pub(super) struct PortView
+{
+    report: Value,
+    selected: Option<Uuid>,
+    section: Section,
+    focus: FocusHandle,
+    error: Option<String>,
+}
+
+impl PortView
+{
+    fn new(report: Value, cx: &mut Context<Workspace>) -> Self
+    {
+        let mut view = Self { report: Value::Null, selected: None, section: Section::Definition,
+            focus: cx.focus_handle().tab_index(69).tab_stop(true), error: None };
+        view.refresh(report);
+        view
+    }
+
+    pub(super) fn refresh(&mut self, report: Value)
+    {
+        let ports = rows(&report["ports"]);
+        self.selected = self.selected.filter(|id| ports.iter().any(|port| uuid(&port["id"]) == Some(*id)))
+            .or_else(|| ports.first().and_then(|port| uuid(&port["id"])));
+        self.report = report;
+        self.error = None;
+    }
+
+    pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
+    {
+        let revision = uuid(&self.report["revision_id"]);
+        let current = revision.is_some_and(|revision| revision == project.saved_revision() && revision == project.head());
+        let ports = rows(&self.report["ports"]);
+        let pane = div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("급전 / 포트"))
+            .child(div().id("ports-header").accessibility_id("ports-header").role(Role::Group).aria_label("저장된 급전 포트")
+                .track_focus(&self.focus).flex().flex_wrap().gap_2()
+                .child(control("ports-close", "닫기", 70)
+                    .on_click(cx.listener(|view, _, window, cx| view.close_saved_ports(window, cx)))))
+            .when_some(revision, |panel, revision| panel.child(label("ports-revision", format!("저장 개정 {revision}"))))
+            .when(!current, |panel| panel.child(label("ports-unsaved", "저장 개정의 급전을 조회 중입니다.".to_owned())))
+            .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("ports-error").accessibility_id("ports-error")
+                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())));
+        let Some(port) = ports.iter().find(|port| uuid(&port["id"]) == self.selected) else
+        {
+            return pane.child(label("ports-empty", "저장된 급전 포트가 없습니다.".to_owned()));
+        };
+        pane.child(div().id("ports-list").accessibility_id("ports-list").role(Role::Group).aria_label("저장 급전 선택")
+            .flex().flex_wrap().gap_2().children(ports.iter().enumerate().filter_map(|(index, port)| {
+                let id = uuid(&port["id"])?;
+                let selected = self.selected == Some(id);
+                Some(named_control(format!("port-option-{id}"), text(&port["name"]).to_owned(), 71 + index as isize)
+                    .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Some(ports) = &mut view.port_view
+                        {
+                            ports.selected = Some(id);
+                            ports.error = None;
+                            cx.notify();
+                        }
+                    })))
+            })))
+            .child(div().id("ports-sections").accessibility_id("ports-sections").role(Role::Group).aria_label("급전 조건 보기")
+                .flex().flex_wrap().gap_2().children(Section::ITEMS.into_iter().enumerate().map(|(index, (section, key, title))| {
+                    let selected = self.section == section;
+                    named_control(format!("ports-section-{key}"), title, 85 + index as isize)
+                        .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if let Some(ports) = &mut view.port_view
+                            {
+                                ports.section = section;
+                                ports.error = None;
+                                cx.notify();
+                            }
+                        }))
+                })))
+            .child(match self.section
+            {
+                Section::Definition => definition(port),
+                Section::Terminals => terminals(port, revision.filter(|_| current), cx),
+                Section::Sources => sources(port),
+            })
+    }
+}
+
+fn rows(value: &Value) -> &[Value]
+{
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn uuid(value: &Value) -> Option<Uuid>
+{
+    Uuid::parse_str(value.as_str()?).ok()
+}
+
+fn text(value: &Value) -> &str
+{
+    value.as_str().filter(|text| !text.is_empty()).unwrap_or("미정")
+}
+
+fn field<'a>(port: &'a Value, key: &str) -> &'a Value
+{
+    rows(&port["fields"]).iter().find(|row| row["key"] == key).map_or(&Value::Null, |row| &row["value"])
+}
+
+fn definition(port: &Value) -> Div
+{
+    let kind = if port["kind"] == "lumped" { "집중 포트" } else { text(&port["kind"]) };
+    let polarity = if field(port, "polarity") == "1" { "+1" } else { text(field(port, "polarity")) };
+    let direction = ["direction.0", "direction.1", "direction.2"].map(|key| text(field(port, key)));
+    div().flex().flex_col().gap_1().child(label("port-definition-kind", format!("포트 종류 · {kind}")))
+        .child(label("port-definition-id", format!("고유 ID {}", text(&port["id"]))))
+        .children(QUANTITIES.into_iter().map(|(key, title)| {
+            let raw = field(port, &format!("{key}.value"));
+            let number = if raw.as_str().is_some_and(|value| !value.is_empty())
+            {
+                format!("{} {}", text(raw), text(field(port, &format!("{key}.unit"))))
+            }
+            else
+            {
+                "미정".to_owned()
+            };
+            label(format!("port-definition-{key}"), format!("{title} · {number}"))
+        }))
+        .child(label("port-definition-polarity", format!("극성 · {polarity}")))
+        .child(label("port-definition-direction", format!("급전 방향 · X {} · Y {} · Z {}",
+            direction[0], direction[1], direction[2])))
+}
+
+fn terminals(port: &Value, revision: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
+{
+    let marker = &port["marker"];
+    let marker_text = match (marker["point_mm"][0].as_f64(), marker["point_mm"][1].as_f64())
+    {
+        (Some(x), Some(y)) => format!("2D 급전 중심 · X {x:.4} mm · Y {y:.4} mm"),
+        _ => format!("2D 급전 중심 미정 · {}", text(&marker["reason"])),
+    };
+    div().flex().flex_col().gap_2().child(label("port-marker-position", marker_text))
+        .children(["신호 단자", "반환 단자"].into_iter().enumerate().map(|(index, title)| {
+            let terminal = &port["terminals"][index];
+            let name = text(&terminal["name"]);
+            let layer = text(&terminal["layer"]);
+            let em = match terminal["included_in_em"].as_bool()
+            {
+                Some(true) => "EM 포함",
+                Some(false) => "EM 제외",
+                _ => "EM 포함 미정",
+            };
+            div().flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
+                .child(label(format!("port-terminal-{index}"), format!("{title} · {name} · {layer} · {em}")))
+                .when_some(uuid(&terminal["id"]), |card, id| card.child(label(format!("port-terminal-id-{index}"), id.to_string()))
+                    .when_some(revision.filter(|_| terminal["name"].is_string()), |card, revision| {
+                        card.child(named_control(format!("port-locate-{id}"), format!("{title} 위치"), 88 + index as isize)
+                            .aria_label(format!("{title} · {name} · 2D 설계에서 찾기 · {id}"))
+                            .on_click(cx.listener(move |view, _, window, cx| view.locate_port_terminal(revision, id, window, cx))))
+                    }))
+        }))
+        .child(label("port-terminal-check-state", "전기 연결 · 미평가".to_owned()))
+}
+
+fn sources(port: &Value) -> Div
+{
+    div().flex().flex_col().gap_2()
+        .child(label("port-design-reference-plane", format!("급전 기준면 · {}", text(&port["reference_plane"]))))
+        .child(label("port-connector-state", "실장 커넥터 · 미정".to_owned()))
+        .child(label("port-measurement-reference-plane", "측정 기준면 · 미정".to_owned()))
+        .children(QUANTITIES.into_iter().map(|(key, title)| {
+            let records = rows(&port["sources"][key]);
+            div().flex().flex_col().gap_1().child(section_title(format!("{title} 출처")))
+                .when(records.is_empty(), |group| group.child(label(format!("port-source-{key}-empty"), "미지정".to_owned())))
+                .children(records.iter().enumerate().filter_map(|(index, record)| {
+                    Some(label(format!("port-source-{key}-{index}"), record.as_str()?.to_owned()))
+                }))
+        }))
+}
+
+impl Workspace
+{
+    /// @brief 조회 중인 저장 개정을 명시하고 기본 급전 정의에 초점을 둔다.
+    pub(super) fn open_saved_ports(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.cancel_board_drag(cx);
+        match self.project.desktop_saved_ports(self.project.saved_revision())
+        {
+            Ok(report) =>
+            {
+                if let Some(ports) = &mut self.port_view
+                {
+                    ports.refresh(report);
+                }
+                else
+                {
+                    self.port_view = Some(PortView::new(report, cx));
+                }
+                if let Some(ports) = &self.port_view
+                {
+                    ports.focus.focus(window, cx);
+                }
+                self.name_list = None;
+                self.error = None;
+                self.scroll.set_offset(Default::default());
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    fn close_saved_ports(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.port_view = None;
+        if let Some(focus) = &self.port_view_focus
+        {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn locate_port_terminal(&mut self, revision: Uuid, terminal: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let error = self.locate_checked_conductor(revision, terminal, window, cx);
+        if let Some(ports) = &mut self.port_view
+        {
+            ports.error = error;
+            if ports.error.is_some()
+            {
+                self.scroll.set_offset(Default::default());
+            }
+            cx.notify();
+        }
+    }
+}

@@ -35,6 +35,40 @@ impl Project
         self.apply_desktop_properties(expected, command, b"desktop.geometry.properties", &json!({"kind":"geometry","id":id}), values)
     }
 
+    /// @brief 저장 급전의 조건과 전기 단자 및 평면에 나타나는 급전 영역을 한 개정에서 읽는다.
+    pub fn desktop_saved_ports(&self, expected: Uuid) -> Result<Value>
+    {
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("급전 포트를 조회할 저장 개정이 바뀌었습니다."));
+        }
+        let document = self.read_revision(expected)?;
+        let view = View::new(&document)?;
+        let ports = rows(&document["ports"]).iter().map(|port| {
+            let id = port["id"].as_str().ok_or(Error::Integrity("저장 급전의 ID가 없습니다."))?;
+            let terminal = |terminal: &Value| {
+                let raw = rows(&document["geometry"]).iter().find(|row| row["id"] == *terminal);
+                let layer = raw.and_then(|row| rows(&document["stackup"]).iter().find(|layer| layer["id"] == row["layer_id"]));
+                json!({"id":terminal,"name":raw.map(|row| view.label("geometry", row)),
+                    "layer":layer.map(|row| &row["name"]),"included_in_em":raw.map(|row| &row["include_in_em"])})
+            };
+            let fields = view.fields("port", id)?;
+            let sources = ["resistance", "validity_hz.min", "validity_hz.max"].into_iter().map(|key| {
+                let raw = match key
+                {
+                    "resistance" => &port["resistance"],
+                    "validity_hz.min" => &port["validity_hz"]["min"],
+                    _ => &port["validity_hz"]["max"],
+                };
+                Ok((key, view.quantity(raw)?.0["source_refs"].clone()))
+            }).collect::<Result<BTreeMap<_, _>>>()?;
+            Ok(json!({"id":port["id"],"name":port["name"],"kind":port["kind"],"fields":fields,"sources":sources,
+                "reference_plane":port["reference_plane"],"terminals":[terminal(&port["positive_geometry_id"]),
+                    terminal(&port["reference_geometry_id"])],"marker":canvas_scene::port_marker(&document,port)}))
+        }).collect::<Result<Vec<_>>>()?;
+        Ok(json!({"revision_id":expected,"ports":ports}))
+    }
+
     /// @brief 공용 속성 계약에서 이름을 편집할 수 있는 객체의 종류와 기존 식별자를 읽는다.
     pub fn desktop_rename_items(&self, expected: Uuid) -> Result<Vec<Value>>
     {
