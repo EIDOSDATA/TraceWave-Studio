@@ -154,20 +154,37 @@ impl Project
             return Err(Error::Conflict("목표 조회의 기준 개정이 현재 개정과 다릅니다.").at_field("expected_revision"));
         }
         let document = self.read_revision(expected)?;
-        let target = selected(&document,&input["target_id"],&input["preset_id"])?;
-        let items = rows(&document["targets"]).iter().map(|item| {
-            Ok(json!({"id":item["id"],"label":item["name"],"summary":fields::summary(item)?}))
-        }).collect::<Result<Vec<_>>>()?;
-        let result = json!({"profile":PROFILE,"project_id":self.id(),"revision_id":expected,"saved_revision":self.saved_revision(),
-            "history":self.history_status(),"items":items,"selection":{"id":input["target_id"],"preset_id":input["preset_id"],
-                "fields":fields::fields_for(&document,&target)?},"band_presets":presets::choices(),"input_status":fields::status(&target),
-            "limits":{"max_targets":MAX_TARGETS,"max_samples_per_target":MAX_SAMPLES,"max_dto_bytes":MAX_DTO_BYTES},
-            "evaluation_supported":false,"changes_solver_settings":false});
+        let result = self.target_editor_document(&document, expected, &input["target_id"], &input["preset_id"])?;
         if canonical_bytes(&result)?.len() > MAX_DTO_BYTES
         {
             return Err(Error::Resource("목표 편집 표시가 60 KiB 상한을 초과했습니다. 원본은 보존되며 출처/표본을 생략하지 않습니다.").at_field("target_id"));
         }
         Ok(result)
+    }
+
+    /// @brief 저장 개정의 목표·대역·표본과 출처를 데스크톱 화면에 제공한다.
+    pub fn desktop_saved_target(&self, requested: Option<Uuid>) -> Result<Value>
+    {
+        let saved = self.saved_revision();
+        let document = self.read_revision(saved)?;
+        let targets = rows(&document["targets"]);
+        let identity = requested.and_then(|id| targets.iter().find(|item| item["id"] == json!(id)))
+            .or_else(|| targets.first()).map_or(&Value::Null, |target| &target["id"]);
+        self.target_editor_document(&document, saved, identity, &Value::Null)
+    }
+
+    /// @brief 같은 목표 원본과 표시 필드를 프로젝트 개정에 연결한다.
+    fn target_editor_document(&self, document: &Value, expected: Uuid, identity: &Value, preset: &Value) -> Result<Value>
+    {
+        let target = selected(document, identity, preset)?;
+        let items = rows(&document["targets"]).iter().map(|item| {
+            Ok(json!({"id":item["id"],"label":item["name"],"summary":fields::summary(item)?}))
+        }).collect::<Result<Vec<_>>>()?;
+        Ok(json!({"profile":PROFILE,"project_id":self.id(),"revision_id":expected,"saved_revision":self.saved_revision(),
+            "history":self.history_status(),"items":items,"selection":{"id":identity,"preset_id":preset,
+                "fields":fields::fields_for(document,&target)?},"band_presets":presets::choices(),"input_status":fields::status(&target),
+            "limits":{"max_targets":MAX_TARGETS,"max_samples_per_target":MAX_SAMPLES,"max_dto_bytes":MAX_DTO_BYTES},
+            "evaluation_supported":false,"changes_solver_settings":false}))
     }
 
     /// @brief 원래 목표 편집 명령의 적용 여부를 현재 개정 및 ZIP의 보존 명령과 함께 읽는다.

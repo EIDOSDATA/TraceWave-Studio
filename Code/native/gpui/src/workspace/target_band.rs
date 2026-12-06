@@ -1,0 +1,227 @@
+//! @brief 저장 목표의 대역, 표본과 출처를 원래 개정에서 조회한다.
+
+use super::{Pane, Workspace, control, label, named_control, section_title};
+use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
+use serde_json::Value;
+use tracewave_core::{Project, Result};
+use uuid::Uuid;
+
+const PAGE_ROWS: usize = 16;
+const FREQUENCIES: [(&str, &str); 3] =
+[
+    ("band.start", "시작 주파수"),
+    ("band.end", "종료 주파수"),
+    ("band.reference", "기준 주파수"),
+];
+
+pub(super) struct TargetBandView
+{
+    revision: Uuid,
+    report: Result<Value>,
+    offset: usize,
+    sources: bool,
+    previous: FocusHandle,
+    next: FocusHandle,
+}
+
+impl TargetBandView
+{
+    pub(super) fn open(project: &Project, target: Option<Uuid>, cx: &mut Context<Workspace>) -> Self
+    {
+        Self { revision: project.saved_revision(), report: project.desktop_saved_target(target), offset: 0, sources: false,
+            previous: cx.focus_handle().tab_index(103).tab_stop(true), next: cx.focus_handle().tab_index(104).tab_stop(true) }
+    }
+
+    pub(super) fn revision(&self) -> Uuid
+    {
+        self.revision
+    }
+
+    pub(super) fn selected(&self) -> Option<Uuid>
+    {
+        self.report.as_ref().ok().and_then(|report| uuid(&report["selection"]["id"]))
+    }
+
+    fn explicit(&self) -> &[Value]
+    {
+        self.report.as_ref().ok().map_or(&[], |report| rows(field(&report["selection"]["fields"], "sampling.explicit")))
+    }
+
+    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let panel = div().w_full().flex().flex_col().gap_2().child(section_title("대역과 주파수 표본"));
+        let report = match &self.report
+        {
+            Ok(report) => report,
+            Err(error) =>
+            {
+                let error = error.to_string();
+                return panel.child(div().id("target-band-error").role(Role::Alert).aria_label(error.clone()).child(error));
+            }
+        };
+        let items = rows(&report["items"]);
+        if items.is_empty()
+        {
+            return panel.child(label("target-band-empty", "저장 목표가 없습니다.".to_owned()));
+        }
+
+        let selected = self.selected();
+        let selection = div().w_full().flex().flex_wrap().gap_2()
+            .children(items.iter().enumerate().filter_map(|(index, item)| {
+                let target = uuid(&item["id"])?;
+                let name = item["label"].as_str()?.to_owned();
+                let active = selected == Some(target);
+                Some(named_control(format!("target-band-option-{target}"), name, 70 + index as isize)
+                    .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
+                    .on_click(cx.listener(move |view, _, _, cx| view.select_saved_target(target, cx))))
+            }));
+        let fields = &report["selection"]["fields"];
+        let data = div().id("target-band-range").accessibility_id("target-band-range").role(Role::Group)
+            .aria_label("저장 목표의 주파수").w_full().flex().flex_wrap().gap_2()
+            .children(FREQUENCIES.into_iter().map(|(key, name)| {
+                let number = field(fields, &format!("{key}.value")).as_str().filter(|value| !value.is_empty()).unwrap_or("미정");
+                let unit = text(field(fields, &format!("{key}.unit")));
+                let status = source_status(text(field(fields, &format!("{key}.status"))));
+                div().flex_1().min_w(px(172.)).flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
+                    .child(label(format!("target-{key}"), format!("{name} · {number} {unit}")))
+                    .child(label(format!("target-{key}-state"), status.to_owned()))
+            }));
+        let mut panel = panel.child(selection).child(data);
+        let kind = field(fields, "sampling.kind");
+        if kind == "linear"
+        {
+            let count = field(fields, "sampling.count").as_str().filter(|value| !value.is_empty()).unwrap_or("미정");
+            panel = panel.child(label("target-band-sampling", format!("주파수 표본 · 등간격 · 표본 수 {count}")));
+        }
+        else if kind == "explicit"
+        {
+            panel = panel.child(self.render_explicit(cx));
+        }
+        else
+        {
+            panel = panel.child(label("target-band-sampling", "주파수 표본 방식 · 미정".to_owned()));
+        }
+        panel.child(control("target-band-sources", "출처 보기", 105).aria_selected(self.sources)
+            .on_click(cx.listener(|view, _, _, cx| {
+                if let Some(band) = &mut view.target_band
+                {
+                    band.sources = !band.sources;
+                    cx.notify();
+                }
+            }))).when(self.sources, |panel| panel.child(self.render_sources(fields)))
+    }
+
+    fn render_explicit(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let total = self.explicit().len();
+        let end = (self.offset + PAGE_ROWS).min(total);
+        let first = if total == 0 { 0 } else { self.offset + 1 };
+        div().flex().flex_col().gap_1()
+            .child(label("target-band-sampling", format!("명시 표본 {first}~{end} / {total}개")))
+            .child(div().id("target-band-markers").accessibility_id("target-band-markers").role(Role::Group)
+                .aria_label("명시 주파수 표본").flex().flex_wrap().gap_1()
+                .children(self.explicit().iter().enumerate().skip(self.offset).take(PAGE_ROWS).map(|(index, value)| {
+                    div().w(px(165.)).p_1().bg(rgb(0xecf2f8))
+                        .child(label(format!("target-band-sample-{index}"), format!("{} · {}", index + 1, text(value))))
+                })))
+            .child(div().flex().gap_2()
+                .when(self.offset > 0, |row| row.child(control("target-band-prev", "이전 표본", 103).track_focus(&self.previous)
+                    .on_click(cx.listener(|view, _, window, cx| view.target_sample_page(true, window, cx)))))
+                .when(end < total, |row| row.child(control("target-band-next", "다음 표본", 104).track_focus(&self.next)
+                    .on_click(cx.listener(|view, _, window, cx| view.target_sample_page(false, window, cx))))))
+    }
+
+    fn render_sources(&self, fields: &Value) -> Div
+    {
+        let mut sources = div().id("target-band-source-list").flex().flex_col().gap_1();
+        let mut has_entries = false;
+        for (key, title) in FREQUENCIES.into_iter()
+            .chain([("source_refs", "목표 출처"), ("sampling.provenance", "명시 표본 출처")])
+        {
+            let entries = match key
+            {
+                "source_refs" | "sampling.provenance" => rows(field(fields, key)),
+                _ => rows(field(fields, &format!("{key}.source_refs"))),
+            };
+            if !entries.is_empty()
+            {
+                has_entries = true;
+                sources = sources.child(section_title(title)).children(entries.iter().enumerate().map(|(index, entry)|
+                    label(format!("target-band-source-{key}-{index}"), text(entry).to_owned())));
+            }
+        }
+        if !has_entries
+        {
+            sources = sources.child(label("target-band-source-empty", "기록된 목표 출처가 없습니다.".to_owned()));
+        }
+        div().child(sources)
+    }
+}
+
+impl Workspace
+{
+    pub(super) fn open_target_band(&mut self, cx: &mut Context<Self>)
+    {
+        self.cancel_board_drag(cx);
+        self.pane = Pane::TargetBand;
+        self.scroll.set_offset(Default::default());
+        cx.notify();
+    }
+
+    fn select_saved_target(&mut self, target: Uuid, cx: &mut Context<Self>)
+    {
+        self.target_band = Some(TargetBandView::open(&self.project, Some(target), cx));
+        cx.notify();
+    }
+
+    fn target_sample_page(&mut self, backward: bool, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(band) = &mut self.target_band
+        {
+            let total = band.explicit().len();
+            let last = total.saturating_sub(1) / PAGE_ROWS * PAGE_ROWS;
+            band.offset = if backward { band.offset.saturating_sub(PAGE_ROWS) } else { (band.offset + PAGE_ROWS).min(last) };
+            if band.offset == 0
+            {
+                band.next.focus(window, cx);
+            }
+            else if band.offset == last
+            {
+                band.previous.focus(window, cx);
+            }
+            cx.notify();
+        }
+    }
+}
+
+fn rows(value: &Value) -> &[Value]
+{
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn uuid(value: &Value) -> Option<Uuid>
+{
+    value.as_str().and_then(|value| Uuid::parse_str(value).ok())
+}
+
+fn text(value: &Value) -> &str
+{
+    value.as_str().unwrap_or("미정")
+}
+
+fn field<'a>(fields: &'a Value, key: &str) -> &'a Value
+{
+    rows(fields).iter().find(|field| field["key"] == key).map_or(&Value::Null, |field| &field["value"])
+}
+
+fn source_status(value: &str) -> &str
+{
+    match value
+    {
+        "user_entered" => "사용자 입력",
+        "source_default" => "출처 기본값",
+        "estimated" => "추정",
+        "missing" => "미정",
+        value => value,
+    }
+}

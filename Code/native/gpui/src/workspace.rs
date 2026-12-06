@@ -22,6 +22,7 @@ mod job_view;
 pub(super) use job_view::job_state_label;
 mod pcb_import;
 mod problems_view;
+mod target_band;
 
 use draw_geometry::Tool;
 
@@ -34,6 +35,7 @@ enum Pane
     Jobs,
     Problems,
     Cad,
+    TargetBand,
 }
 
 pub struct Workspace
@@ -66,6 +68,7 @@ pub struct Workspace
     design_tab_focus: Option<FocusHandle>,
     cad_tab_focus: Option<FocusHandle>,
     output_tab_focus: Option<FocusHandle>,
+    target_band: Option<target_band::TargetBandView>,
     jobs: Option<job_view::JobView>,
     job_dock: job_view::JobDock,
     problems: Option<problems_view::ProblemView>,
@@ -170,6 +173,7 @@ impl Workspace
             design_tab_focus: None,
             cad_tab_focus: None,
             output_tab_focus: None,
+            target_band: None,
             jobs: None,
             job_dock: job_view::JobDock::default(),
             problems: None,
@@ -613,6 +617,8 @@ impl Render for Workspace
                     |view, _, window, cx| view.open_jobs(window, cx))))
                 .child(control("show-cad", "3D 형상", 23).track_focus(&cad_focus).aria_selected(self.pane == Pane::Cad)
                     .on_click(cx.listener(|view, _, window, cx| view.open_cad_view(window, cx))))
+                .child(control("show-target-band", "목표", 25).aria_selected(self.pane == Pane::TargetBand)
+                    .on_click(cx.listener(|view, _, _, cx| view.open_target_band(cx))))
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
                     .on_click(cx.listener(|this,_,_,cx| this.return_to_original(cx)))))
                 .when(self.pane == Pane::Design, |row| row.child(
@@ -642,6 +648,16 @@ impl Render for Workspace
                         cx.notify();
                     })))
                 }));
+        if self.pane == Pane::TargetBand
+        {
+            let saved = self.project.saved_revision();
+            if self.target_band.as_ref().is_none_or(|band| band.revision() != saved)
+            {
+                let target = self.target_band.as_ref().and_then(target_band::TargetBandView::selected);
+                self.target_band = Some(target_band::TargetBandView::open(&self.project, target, cx));
+            }
+            return self.with_job_dock(view.child(self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.").render(cx)), cx);
+        }
         if self.pane == Pane::Cad
         {
             let contents = view
