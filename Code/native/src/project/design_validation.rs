@@ -17,7 +17,28 @@ impl Project
     pub fn desktop_design_problems(&self, purpose: &str) -> Result<Value>
     {
         let document = self.read_revision(self.head())?;
-        validate(&document, DesignPurpose::parse(&json!(purpose))?)
+        let purpose = DesignPurpose::parse(&json!(purpose))?;
+        let mut result = validate(&document, purpose)?;
+        result["blocking_count"] = result["diagnostic_count"].clone();
+        match check_rules(&document, &json!({"inclusion":purpose.inclusions().0}))
+        {
+            Ok(rules) =>
+            {
+                let pending = rules["counts"]["not_evaluated"].as_u64().unwrap_or_default();
+                let combined = result["diagnostic_count"].as_u64().unwrap_or_default() + pending;
+                let diagnostics = result["diagnostics"].as_array_mut().expect("입력 진단 목록");
+                diagnostics.extend(rows(&rules["issues"]).iter().filter(|issue| issue["status"] == "not_evaluated")
+                    .map(|issue| json!({"code":"DRC","severity":"warning","message_ko":issue["message"],
+                        "entity_ids":issue["object_ids"],"field_paths":issue["field_paths"],"details":issue})));
+                diagnostics.truncate(MAX_DIAGNOSTICS);
+                let displayed = diagnostics.len() as u64;
+                result["not_evaluated_count"] = json!(pending);
+                result["diagnostic_count"] = json!(combined);
+                result["diagnostics_truncated"] = json!(displayed < combined);
+            }
+            Err(error) => result["rule_check_error"] = json!(error.to_string()),
+        }
+        Ok(result)
     }
 }
 
