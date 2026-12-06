@@ -540,6 +540,12 @@ impl Project
     /// @brief 단일 기록자 잠금을 얻고 현재 개정과 저장 개정의 무결성을 확인한다.
     pub fn open(path: &Path) -> Result<Self>
     {
+        Self::open_checked(path, |_| Ok(()))
+    }
+
+    /// @brief 기록자 잠금 안에서 열기 전제 조건을 검사한 뒤 프로젝트를 초기화한다.
+    fn open_checked(path: &Path, check: impl FnOnce(&State) -> Result<()>) -> Result<Self>
+    {
         let root = path.canonicalize()?;
         let state_path = root.join(STATE_FILE);
         if !fs::metadata(&state_path)?.is_file()
@@ -552,6 +558,7 @@ impl Project
         {
             return Err(Error::Version("지원하지 않는 네이티브 저장 형식입니다."));
         }
+        check(&state)?;
         let (original_path, archived_commands) = crate::archive::archive_origin(&root)?;
         let mut project = Self {
             root,

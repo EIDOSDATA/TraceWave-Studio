@@ -5,13 +5,14 @@ use std::path::PathBuf;
 use tracewave_core::{DesktopRecoveryCandidate, DesktopRecoveryJob, DesktopRecoveryPreview};
 use uuid::Uuid;
 
-use crate::{Studio, recent_projects::display_path, workspace::{control, job_state_label, label, section_title}};
+use crate::{Studio, project_open_error, recent_projects::display_path, workspace::{Workspace, control, job_state_label, label, section_title}};
 
 pub(super) struct RecoveryView
 {
     session: Uuid,
     pick: FocusHandle,
     refresh: FocusHandle,
+    original: FocusHandle,
     copy: FocusHandle,
     picking_target: bool,
     loading: bool,
@@ -24,7 +25,8 @@ impl RecoveryView
     fn new(cx: &mut Context<Studio>) -> Self
     {
         Self { session: Uuid::new_v4(), pick: cx.focus_handle().tab_index(6).tab_stop(true),
-            refresh: cx.focus_handle().tab_index(7).tab_stop(true), copy: cx.focus_handle().tab_index(8).tab_stop(true), picking_target: false,
+            refresh: cx.focus_handle().tab_index(7).tab_stop(true), original: cx.focus_handle().tab_index(8).tab_stop(true),
+            copy: cx.focus_handle().tab_index(8).tab_stop(true), picking_target: false,
             loading: false, publishing: false, report: None }
     }
 
@@ -49,9 +51,10 @@ impl RecoveryView
         {
             return panel.child(status("복구 사본 저장 중"));
         }
-        let can_copy = self.report.as_ref().is_some_and(|(_, report)|
-            matches!(report.candidate, DesktopRecoveryCandidate::Verified { .. })
-                && report.work.as_ref().is_ok_and(|work| !work.has_unfinished_work()));
+        let ready = self.report.as_ref().map(|(_, report)| report)
+            .filter(|report| report.work.as_ref().is_ok_and(|work| !work.has_unfinished_work()));
+        let can_open_original = ready.is_some_and(|report| matches!(report.candidate, DesktopRecoveryCandidate::Absent));
+        let can_copy = ready.is_some_and(|report| matches!(report.candidate, DesktopRecoveryCandidate::Verified { .. }));
         panel = panel.child(div().flex().flex_wrap().gap_2()
             .when(!self.loading, |actions| actions.child(
                 control("recovery-select-project", "프로젝트 폴더 선택", 6).track_focus(&self.pick)
@@ -59,6 +62,9 @@ impl RecoveryView
             .when(self.report.is_some(), |actions| actions.child(
                 control("recovery-refresh", "다시 읽기", 7).track_focus(&self.refresh)
                     .on_click(cx.listener(Studio::refresh_recovery))))
+            .when(can_open_original, |actions| actions.child(
+                control("recovery-open-original", "원본 열기", 8).track_focus(&self.original)
+                    .on_click(cx.listener(Studio::open_recovery_original))))
             .when(can_copy, |actions| actions.child(
                 control("recovery-copy-candidate", "복구 사본 만들어 열기", 8).track_focus(&self.copy)
                     .on_click(cx.listener(Studio::choose_recovery_destination))))
@@ -244,6 +250,38 @@ impl Studio
                 });
             });
         }).detach();
+        cx.notify();
+    }
+
+    /// @brief 검토한 정상 저장 개정을 확인한 기록자로 본창을 연다.
+    fn open_recovery_original(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.choosing_project
+        {
+            return;
+        }
+        let Some(view) = &self.recovery else
+        {
+            return;
+        };
+        let Some((path, report)) = &view.report else
+        {
+            return;
+        };
+        let path = path.clone();
+        match report.open_original(&path).and_then(|project| Workspace::from_project(project, None))
+        {
+            Ok(workspace) =>
+            {
+                self.recovery = None;
+                self.activate_project_workspace(&path, workspace, window, cx);
+            }
+            Err(error) =>
+            {
+                self.error = Some(project_open_error(&path, error));
+                view.original.focus(window, cx);
+            }
+        }
         cx.notify();
     }
 

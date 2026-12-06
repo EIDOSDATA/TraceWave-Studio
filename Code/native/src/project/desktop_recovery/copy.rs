@@ -11,6 +11,23 @@ use std::path::{Path, PathBuf};
 
 impl DesktopRecoveryPreview
 {
+    /// @brief 미저장 개정이 없었던 프로젝트에서 검토한 저장 개정과 작업 상태를 잠금 안에서 다시 확인한다.
+    pub fn open_original(&self, source: &Path) -> Result<Project>
+    {
+        if !matches!(self.candidate, DesktopRecoveryCandidate::Absent)
+        {
+            return Err(Error::Conflict("미저장 개정이 등록되어 있어 원본을 바로 열 수 없습니다."));
+        }
+        Project::open_checked(source, |state| {
+            if state.project_id != self.project || state.head != self.saved.id || state.saved != self.saved.id
+                || state.revisions.get(&state.saved).is_none_or(|item| item.sha256 != self.saved.sha256)
+            {
+                return Err(Error::Conflict("저장 개정이나 미저장 후보가 검토 뒤 바뀌었습니다. 다시 읽으십시오."));
+            }
+            require_finished_work(state)
+        })
+    }
+
     /// @brief 검토한 후보를 선택한 상위 폴더 안의 같은 이름을 쓰는 독립 복구본으로 연다.
     pub fn publish_candidate(&self, source: &Path, parent: &Path) -> Result<PathBuf>
     {
@@ -47,10 +64,7 @@ impl DesktopRecoveryPreview
         {
             return Err(Error::Conflict("복구 후보 또는 저장 개정이 검토 뒤 바뀌었습니다."));
         }
-        if unfinished_work(&state).into_iter().any(|count| count != 0)
-        {
-            return Err(Error::Conflict("끝나지 않은 작업의 상태를 확인한 뒤 복구본을 만드십시오."));
-        }
+        require_finished_work(&state)?;
         read_verified_revision(&root, state.project_id, state.saved, &state.revisions[&state.saved])?;
         read_verified_revision(&root, state.project_id, state.head, &state.revisions[&state.head])?;
         let staging = tempfile::Builder::new().prefix(".tracewave-recovery-").tempdir_in(&parent)?;
@@ -72,6 +86,16 @@ impl DesktopRecoveryPreview
         publish_project_folder(&staged, &target)?;
         Ok(target)
     }
+}
+
+/// @brief 원본을 열거나 복구하기 전에 작업의 영속 상태를 점검한다.
+fn require_finished_work(state: &State) -> Result<()>
+{
+    if unfinished_work(state).into_iter().any(|count| count != 0)
+    {
+        return Err(Error::Conflict("끝나지 않은 작업의 상태를 확인한 뒤 복구 화면을 다시 읽으십시오."));
+    }
+    Ok(())
 }
 
 /// @brief 원본에 이미 설치된 잠금만 사용해 기록자와 복구 사본의 복사가 겹치지 않게 한다.

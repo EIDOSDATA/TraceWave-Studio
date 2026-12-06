@@ -446,8 +446,13 @@ fn desktop_candidate_recovery_preserves_source_and_receipt()
     let source = directory.path().join("원본");
     let parent = directory.path().join("복구 대상");
     fs::create_dir(&parent).unwrap();
-    let mut project = Project::create(&source, &fixture()).unwrap();
+    let project = Project::create(&source, &fixture()).unwrap();
     let saved = project.saved_revision();
+    let normal = DesktopRecoveryPreview::read(&source).unwrap();
+    assert!(matches!(normal.open_original(&source), Err(Error::Conflict(_))));
+    drop(project);
+    let mut project = normal.open_original(&source).unwrap();
+    assert_eq!(project.head(), saved);
     project.move_conductor(&test_move(&project)).unwrap();
     let stale = DesktopRecoveryPreview::read(&source).unwrap();
     let request = test_move(&project);
@@ -458,6 +463,7 @@ fn desktop_candidate_recovery_preserves_source_and_receipt()
 
     let state_path = source.join("state.json");
     let before = fs::read(&state_path).unwrap();
+    assert!(matches!(normal.open_original(&source), Err(Error::Conflict(_))));
     assert!(matches!(stale.publish_candidate(&source, &parent), Err(Error::Conflict(_))));
     assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
     let destination = reviewed.publish_candidate(&source, &parent).unwrap();

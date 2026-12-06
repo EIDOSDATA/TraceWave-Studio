@@ -142,10 +142,15 @@ impl Studio
     fn open_selected_project(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String>
     {
         let workspace = Workspace::open(path, None).map_err(|error| project_open_error(path, error))?;
+        self.activate_project_workspace(path, workspace, window, cx);
+        Ok(())
+    }
+
+    fn activate_project_workspace(&mut self, path: &Path, workspace: Workspace, window: &mut Window, cx: &mut Context<Self>)
+    {
         self.attach_workspace(workspace, cx).update(cx, |workspace, cx| workspace.focus_opened(window, cx));
         self.remember_recent_project(path, cx);
         self.error = None;
-        Ok(())
     }
 
     /// @brief 제조업체 원문을 별도 창에서 열고 현재 프로젝트의 검토에 연결한다.

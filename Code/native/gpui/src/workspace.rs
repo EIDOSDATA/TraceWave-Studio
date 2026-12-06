@@ -111,7 +111,11 @@ impl Workspace
 
     pub fn open(path: &Path, cad_manifest: Option<&Path>) -> Result<Self>
     {
-        let project = Project::open(path)?;
+        Self::from_project(Project::open(path)?, cad_manifest)
+    }
+
+    pub(crate) fn from_project(project: Project, cad_manifest: Option<&Path>) -> Result<Self>
+    {
         let saved = project.saved_revision();
         let document = project.read_revision(saved)?;
         let title = document["metadata"]["name"].as_str()
