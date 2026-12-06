@@ -27,16 +27,23 @@ pub(super) struct HandoffView
     saving: Option<Uuid>,
     notice: Option<(String,bool)>,
     show_report: bool,
+    report_focus: FocusHandle,
+    report_anchor: ScrollAnchor,
+    _report_scroll: Subscription,
     file_page: usize,
     report_page: usize,
 }
 
 impl HandoffView
 {
-    pub(super) fn new() -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
+        let report_focus = cx.focus_handle().tab_index(190).tab_stop(true);
+        let report_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let report_scroll = scroll_focus_if(&report_focus, &report_anchor, Window::last_input_was_keyboard, window, cx);
         Self {kind:Kind::Handoff,evidence:Value::Null,selected:Vec::new(),include_sources:false,rights:false,review:None,request:None,
-            history:Value::Null,published:Value::Null,saving:None,notice:None,show_report:false,file_page:0,report_page:0}
+            history:Value::Null,published:Value::Null,saving:None,notice:None,show_report:false,
+            report_focus,report_anchor,_report_scroll:report_scroll,file_page:0,report_page:0}
     }
 
     pub(super) fn refresh(&mut self, project: &Project)
@@ -205,7 +212,8 @@ impl OutputView
             options = options.child(label("handoff-scope",format!("선택 원문 {}건 · 제작 및 실측 검증 미확립",form.selected.len())));
             if let Some(source) = &self.snapshot
             {
-                options = options.child(label("handoff-source",format!("고정 원본 {}",text_value(&source["snapshot_id"]))))
+                options = options.child(label("handoff-source-revision",format!("봉인 입력 개정 {}",text_value(&source["revision_id"]))))
+                    .child(label("handoff-source",format!("고정 원본 {}",text_value(&source["snapshot_id"]))))
                     .child(label("handoff-source-hash",format!("내용 SHA-256 {}",text_value(&source["content_hash"]))));
             }
         }
@@ -354,32 +362,45 @@ impl OutputView
                     view.handoff.show_report = !view.handoff.show_report;
                     Ok(())
                 })))))
-            .when(form.show_report,|table| table.child(render_report(candidate,form.report_page,cx)))
+            .when(form.show_report,|table| table.child(render_report(candidate,form,cx)))
             .children(rows(&candidate["omitted_preview"]).iter().map(|row| {
                 div().text_sm().child(format!("{} · {}",text_value(&row["uri"]),text_value(&row["reason"])))
             }))
     }
 }
 
-fn render_report(candidate: &Value, start: usize, cx: &mut Context<Workspace>) -> Div
+/// @brief 봉인 보고서의 줄 범위와 원문을 키보드 및 UI Automation에 노출한다.
+fn render_report(candidate: &Value, form: &HandoffView, cx: &mut Context<Workspace>) -> Stateful<Div>
 {
+    let start = form.report_page;
     let markdown = candidate["report_markdown"].as_str().unwrap_or_default();
     let total = markdown.lines().count();
     let end = (start+REPORT_PAGE).min(total);
-    div().flex().flex_col().gap_1().text_sm()
-        .child(label("handoff-report-lines",format!("보고서 {}–{}줄 / {}줄",start+1,end,total)))
-        .children(markdown.lines().skip(start).take(REPORT_PAGE).map(|line| div().child(line.to_owned())))
+    let range = format!("보고서 {}–{}줄 / {}줄",start+1,end,total);
+    div().id("handoff-report").accessibility_id("handoff-report").role(Role::Group).aria_label(range.clone())
+        .track_focus(&form.report_focus).anchor_scroll(Some(form.report_anchor.clone()))
+        .focus(|style| style.border_color(rgb(0x125ca5)))
+        .border_1().border_color(rgb(0xd3dce5)).p_2().flex().flex_col().gap_1().text_sm()
+        .child(label("handoff-report-lines",range))
+        .children(markdown.lines().skip(start).take(REPORT_PAGE).enumerate().filter(|(_,line)| !line.trim().is_empty())
+            .map(|(index,line)| label(format!("handoff-report-line-{}",start+index+1),line.to_owned())))
         .child(div().flex().flex_wrap().gap_1()
-            .when(start > 0,|row| row.child(control("handoff-report-back","이전 보고서 줄",190)
-                .on_click(action(cx,move |view,_,_| {
-                    view.handoff.report_page = start.saturating_sub(REPORT_PAGE);
-                    Ok(())
-                }))))
-            .when(end < total,|row| row.child(control("handoff-report-more","다음 보고서 줄",191)
-                .on_click(action(cx,move |view,_,_| {
-                    view.handoff.report_page = end;
-                    Ok(())
-                })))))
+            .when(start > 0,|row| row.child(control("handoff-report-back","이전 보고서 줄",191)
+                .on_click(report_page_action(cx,start.saturating_sub(REPORT_PAGE)))))
+            .when(end < total,|row| row.child(control("handoff-report-more","다음 보고서 줄",192)
+                .on_click(report_page_action(cx,end)))))
+}
+
+/// @brief 페이지를 바꾼 뒤 새 보고서 본문으로 초점을 돌린다.
+fn report_page_action(cx: &mut Context<Workspace>, start: usize) -> impl Fn(&ClickEvent,&mut Window,&mut App) + 'static
+{
+    cx.listener(move |workspace,_,window,cx| {
+        workspace.edit_output(|view,_| {
+            view.handoff.report_page = start;
+            view.handoff.report_focus.focus(window,cx);
+        });
+        cx.notify();
+    })
 }
 
 fn begin_copy(workspace: &mut Workspace, cx: &mut Context<Workspace>)

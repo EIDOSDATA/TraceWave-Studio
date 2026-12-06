@@ -92,7 +92,7 @@ impl OutputView
         let mut view = Self {context:Value::Null,history:Value::Null,snapshot:None,mode:Mode::Drawing,
             options:Value::Null,format:"svg",scale,reviewed_scale:None,area:detail_area::Area::new(cx),
             annotations:annotation_form::Form::new(cx),preview:Value::Null,page:0,
-            handoff:handoff::HandoffView::new(),pcb:pcb::State::new(),
+            handoff:handoff::HandoffView::new(scroll,window,cx),pcb:pcb::State::new(),
             previous_page,next_page,paper_focus,paper_anchor,_paper_scroll:paper_scroll,
             detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new()};
         view.refresh(project);
