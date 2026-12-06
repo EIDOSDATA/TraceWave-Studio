@@ -2,6 +2,7 @@
 
 use super::super::{Workspace, label, rows, section_title, text, uuid};
 use super::super::target_constraints::number;
+use super::super::rule_results::check_location;
 use crate::{board_scene::Coordinate, workspace::{named_control, named_control_frame}};
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
@@ -113,19 +114,9 @@ fn comparison(row: &Value) -> String
     format!("측정값 {} · 한계 {}", number(&row["measured"], unit).trim_end(), number(&row["limit"], unit).trim_end())
 }
 
-fn location(row: &Value) -> Option<Coordinate>
-{
-    let [x, y] = rows(&row["location_mm"]) else
-    {
-        return None;
-    };
-    let point = [x.as_f64()?, y.as_f64()?];
-    point.iter().all(|value| value.is_finite()).then_some(point)
-}
-
 fn detail(row: &Value, revision: Option<Uuid>, report: &Value, cx: &mut Context<Workspace>) -> Div
 {
-    let point = location(row);
+    let point = check_location(row);
     div().flex().flex_col().gap_1().child(label("manufacturing-limit-comparison", comparison(row)))
         .child(label("manufacturing-limit-check-message", text(&row["message"]).to_owned()))
         .children(rows(&row["field_paths"]).iter().enumerate().filter_map(|(index, path)| {

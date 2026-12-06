@@ -295,6 +295,34 @@ impl Project
         Ok(report)
     }
 
+    /// @brief 통합 결과 표에 사용할 저장 개정 검사와 그 개정의 객체 이름을 읽는다.
+    pub fn desktop_check_saved_design_rules(&self, expected: Uuid, target: Option<Uuid>, inclusion: &str) -> Result<Value>
+    {
+        self.check_rule_revision(expected)?;
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("설계 규칙을 검사하기 전에 현재 개정을 저장하십시오."));
+        }
+        let document = self.read_revision(expected)?;
+        let targets = target.map(|id| [id]);
+        let mut report = super::design_validation::check_rules(&document, &json!({
+            "inclusion":inclusion,"target_ids":targets,"manufacturing_profile_id":null,
+        }))?;
+        let conductors = canvas_scene::labels(rows(&document["geometry"]))?;
+        let mut objects = conductors.clone();
+        for object in rows(&document["targets"]).iter().chain(document["parameters"].as_object().into_iter()
+            .flat_map(|table| table.values())).chain(std::iter::once(&document["board"]))
+        {
+            if let (Some(id), Some(name)) = (object["id"].as_str(), object["name"].as_str())
+            {
+                objects.insert(id.to_owned(), name.to_owned());
+            }
+        }
+        report["conductor_labels"] = json!(conductors);
+        report["object_labels"] = json!(objects);
+        Ok(report)
+    }
+
     /// @brief 선택한 저장 목표와 그 연결 제조 규칙을 같은 저장 개정에서 검사한다.
     pub fn desktop_check_saved_target_constraints(&self, expected: Uuid, target: Uuid) -> Result<Value>
     {

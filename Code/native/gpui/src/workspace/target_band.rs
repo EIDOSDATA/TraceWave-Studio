@@ -14,7 +14,9 @@ mod criteria;
 mod edit;
 mod manufacturing;
 mod observation;
+mod rule_results;
 mod samples;
+pub(super) use rule_results::RuleResults;
 mod target_constraints;
 use connections::Connections;
 use edit::{BandDraft, BandEdit};
@@ -58,6 +60,7 @@ pub(super) struct TargetBandView
     connections_focus: FocusHandle,
     connections: Option<Connections>,
     manufacturing_focus: FocusHandle,
+    pub(super) rule_results_focus: FocusHandle,
     manufacturing: Option<Manufacturing>,
     rule_checks: Vec<Rc<Value>>,
     creation_focus: FocusHandle,
@@ -84,6 +87,7 @@ impl TargetBandView
             constraints_focus: cx.focus_handle().tab_index(105).tab_stop(true), constraints: None, rule_checks: Vec::new(),
             connections_focus: cx.focus_handle().tab_index(67).tab_stop(true), connections: None,
             manufacturing_focus: cx.focus_handle().tab_index(68).tab_stop(true), manufacturing: None,
+            rule_results_focus: cx.focus_handle().tab_index(69).tab_stop(true),
             creation_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             direct_creation_focus: cx.focus_handle().tab_index(110).tab_stop(true), creation_picker: false,
             draft: None, pending: None, pending_selection: None, pending_constraints: false, edit_error: None }
@@ -176,7 +180,9 @@ impl TargetBandView
             .child(control("target-connections-open", "기대 연결과 분리", 67).track_focus(&self.connections_focus)
                 .on_click(cx.listener(|view, _, window, cx| view.open_connections(window, cx))))
             .child(control("target-manufacturing-open", "제조 규칙", 68).track_focus(&self.manufacturing_focus)
-                .on_click(cx.listener(|view, _, window, cx| view.open_manufacturing_rules(window, cx))));
+                .on_click(cx.listener(|view, _, window, cx| view.open_manufacturing_rules(window, cx))))
+            .child(control("target-rule-results-open", "검사 결과", 69).track_focus(&self.rule_results_focus)
+                .on_click(cx.listener(|view, _, window, cx| view.open_rule_results(false, window, cx))));
         let panel = panel.child(sections);
         if items.is_empty()
         {

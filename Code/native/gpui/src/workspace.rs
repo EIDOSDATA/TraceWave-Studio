@@ -70,6 +70,7 @@ pub struct Workspace
     output_tab_focus: Option<FocusHandle>,
     save_revision_focus: Option<FocusHandle>,
     target_band: Option<target_band::TargetBandView>,
+    rule_results: Option<target_band::RuleResults>,
     jobs: Option<job_view::JobView>,
     job_dock: job_view::JobDock,
     problems: Option<problems_view::ProblemView>,
@@ -176,6 +177,7 @@ impl Workspace
             output_tab_focus: None,
             save_revision_focus: None,
             target_band: None,
+            rule_results: None,
             jobs: None,
             job_dock: job_view::JobDock::default(),
             problems: None,
@@ -685,6 +687,10 @@ impl Render for Workspace
                     next.preserve_rule_check_history(previous);
                 }
                 self.target_band = Some(next);
+            }
+            if let Some(results) = self.rule_results.as_ref().filter(|results| results.is_open())
+            {
+                return self.with_job_dock(view.child(results.render(&self.project, cx)), cx);
             }
             let history = (self.project.head() == saved).then(|| self.project.history_status());
             return self.with_job_dock(view.child(self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.").render(history.as_ref(), cx)), cx);
