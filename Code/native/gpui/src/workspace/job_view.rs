@@ -317,7 +317,7 @@ impl Workspace
 
     fn open_job_output(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
-        let output = self.output.get_or_insert_with(|| OutputView::open(&self.project, cx));
+        let output = self.output.get_or_insert_with(|| OutputView::open(&self.project, &self.scroll, window, cx));
         match output.open_job_record(&self.project, id)
         {
             Ok(()) =>

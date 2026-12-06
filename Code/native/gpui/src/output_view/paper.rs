@@ -1,6 +1,6 @@
 //! @brief 공용 코어의 종이 좌표와 벡터만 GPUI에서 표시한다.
 
-use gpui::{App, Bounds, ContentMask, Div, Hsla, PathBuilder, Pixels, Point, Role, SharedString, TextAlign, TextRun, Window,
+use gpui::{App, Bounds, ContentMask, Div, FocusHandle, Hsla, PathBuilder, Pixels, Point, Role, SharedString, TextAlign, TextRun, Window,
     canvas, div, fill, point, prelude::*, px, rgb, size};
 use serde_json::Value;
 use std::rc::Rc;
@@ -182,16 +182,13 @@ impl Paper
     }
 }
 
-pub(super) fn preview(page: Rc<Value>, description: String) -> Div
-{
-    preview_panel(page,description,"output-paper",450.)
-}
-
-/// @brief 좁은 제조 검토와 종이에 동일한 벡터 표시를 사용한다.
-pub(super) fn preview_panel(page: Rc<Value>, description: String, id: &'static str, height: f32) -> Div
+pub(super) fn preview_panel(
+    page: Rc<Value>, description: String, id: &'static str, height: f32, focus: Option<&FocusHandle>,
+) -> Div
 {
     div().child(div().id(id).accessibility_id(id).role(Role::Image).aria_label(description)
         .w_full().h(px(height)).overflow_hidden().border_1().border_color(rgb(0x9aafbf)).bg(rgb(0xe3eaf1))
+        .when_some(focus, |paper, focus| paper.track_focus(focus).focus(|style| style.border_color(rgb(0x125ca5))))
         .child(canvas(|_,_,_| (),move |bounds,_,window,cx| {
             if let Some(paper) = Paper::fit(bounds,&page)
             {

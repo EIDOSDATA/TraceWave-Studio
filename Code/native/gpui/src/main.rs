@@ -49,10 +49,10 @@ struct Studio
 impl Studio
 {
     /// @brief 같은 본창에서 저장 프로젝트의 상태와 출력 작업을 관찰한다.
-    fn attach_workspace(&mut self, mut workspace: Workspace, cx: &mut Context<Self>) -> Entity<Workspace>
+    fn attach_workspace(&mut self, mut workspace: Workspace, window: &mut Window, cx: &mut Context<Self>) -> Entity<Workspace>
     {
         let workspace = cx.new(move |cx| {
-            workspace.resume_output(cx);
+            workspace.resume_output(window, cx);
             workspace.resume_solver_execution(cx);
             workspace
         });
@@ -165,7 +165,7 @@ impl Studio
 
     fn focus_project_workspace(&mut self, workspace: Workspace, window: &mut Window, cx: &mut Context<Self>)
     {
-        self.attach_workspace(workspace, cx).update(cx, |workspace, cx| workspace.focus_opened(window, cx));
+        self.attach_workspace(workspace, window, cx).update(cx, |workspace, cx| workspace.focus_opened(window, cx));
         self.error = None;
     }
 
@@ -413,7 +413,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                 };
                 if let Some(workspace) = workspace
                 {
-                    studio.attach_workspace(workspace, cx);
+                    studio.attach_workspace(workspace, window, cx);
                     if let Some(path) = path.as_deref()
                     {
                         studio.remember_recent_project(Path::new(path), cx);

@@ -284,7 +284,7 @@ impl OutputView
         if let Some(page) = rows(&self.preview["pages"]).first()
         {
             result = result.child(div().flex_1().min_w(px(260.))
-                .child(paper::preview_panel(Rc::new(page.clone()),label.to_owned(),"pcb-preview-image",238.)));
+                .child(paper::preview_panel(Rc::new(page.clone()),label.to_owned(),"pcb-preview-image",238.,None)));
         }
         result
     }

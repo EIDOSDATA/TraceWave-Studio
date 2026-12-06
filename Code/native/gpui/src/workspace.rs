@@ -729,14 +729,14 @@ impl Render for Workspace
                     cx.notify();
                 })))
                 .child(control("show-output", "출력", 21).track_focus(&output_focus)
-                    .aria_selected(self.pane == Pane::Output).on_click(cx.listener(|this, _, _, cx| {
+                    .aria_selected(self.pane == Pane::Output).on_click(cx.listener(|this, _, window, cx| {
                     if let Some(output) = &mut this.output
                     {
                         output.refresh(&this.project);
                     }
                     else
                     {
-                        this.output = Some(OutputView::open(&this.project,cx));
+                        this.output = Some(OutputView::open(&this.project, &this.scroll, window, cx));
                     }
                     this.cancel_board_drag(cx);
                     this.pane = Pane::Output;
@@ -1123,13 +1123,13 @@ impl Workspace
     }
 
     /// @brief 종료 전에 접수한 출력이 있으면 같은 프로젝트로 연결하고 작업 상태를 복구한다.
-    pub(crate) fn resume_output(&mut self, cx: &mut Context<Self>)
+    pub(crate) fn resume_output(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         match self.project.desktop_output()
         {
             Ok(Some(_)) =>
             {
-                self.output = Some(OutputView::open(&self.project,cx));
+                self.output = Some(OutputView::open(&self.project, &self.scroll, window, cx));
                 if self.pane != Pane::Cad
                 {
                     self.pane = Pane::Output;

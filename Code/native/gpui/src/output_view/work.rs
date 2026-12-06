@@ -75,7 +75,7 @@ impl OutputView
             },
             _ => return None,
         };
-        Some(control("output-publish",title,185).on_click(work_action(cx,|view,project,cx| {
+        Some(control("output-publish",title,186).on_click(work_action(cx,|view,project,cx| {
             if !view.has_review(cx)
             {
                 return Err(Error::Conflict("출력 조건이 변경되었습니다. 현재 원본과 옵션으로 다시 검토하십시오."));

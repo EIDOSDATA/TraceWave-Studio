@@ -8,8 +8,11 @@ mod pcb;
 mod work;
 
 use crate::note::Note;
-use crate::workspace::{Workspace, control, label, section_title};
-use gpui::{App, ClickEvent, Context, Div, Entity, FocusHandle, Role, SharedString, Stateful, Window, div, prelude::*, px, rgb};
+use crate::workspace::{Workspace, control, label, scroll_focus_if, section_title};
+use gpui::{
+    App, ClickEvent, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle,
+    SharedString, Stateful, Subscription, Window, div, prelude::*, px, rgb,
+};
 use serde_json::{Value, json};
 use std::rc::Rc;
 use tracewave_core::{Error, Project, Result};
@@ -46,6 +49,9 @@ pub(crate) struct OutputView
     page: usize,
     previous_page: FocusHandle,
     next_page: FocusHandle,
+    paper_focus: FocusHandle,
+    paper_anchor: ScrollAnchor,
+    _paper_scroll: [Subscription; 3],
     detail: Value,
     details_open: bool,
     error: Option<String>,
@@ -56,8 +62,17 @@ pub(crate) struct OutputView
 impl OutputView
 {
     /// @brief 현재 원본과 출력 이력을 처음 조회한다.
-    pub(crate) fn open(project: &Project, cx: &mut Context<Workspace>) -> Self
+    pub(crate) fn open(project: &Project, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
+        let previous_page = cx.focus_handle().tab_index(183).tab_stop(true);
+        let next_page = cx.focus_handle().tab_index(184).tab_stop(true);
+        let paper_focus = cx.focus_handle().tab_index(185).tab_stop(true);
+        let paper_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let paper_scroll = [
+            scroll_focus_if(&previous_page, &paper_anchor, Window::last_input_was_keyboard, window, cx),
+            scroll_focus_if(&next_page, &paper_anchor, Window::last_input_was_keyboard, window, cx),
+            scroll_focus_if(&paper_focus, &paper_anchor, Window::last_input_was_keyboard, window, cx),
+        ];
         let scale = cx.new(|cx| Note::new("output-scale","도면 축척",cx).with_value("1".to_owned()).with_tab_index(117));
         cx.observe(&scale, |workspace,note,cx| {
             let changed = workspace.edit_output(|view,_| {
@@ -78,7 +93,7 @@ impl OutputView
             options:Value::Null,format:"svg",scale,reviewed_scale:None,area:detail_area::Area::new(cx),
             annotations:annotation_form::Form::new(cx),preview:Value::Null,page:0,
             handoff:handoff::HandoffView::new(),pcb:pcb::State::new(),
-            previous_page:cx.focus_handle().tab_index(183).tab_stop(true),next_page:cx.focus_handle().tab_index(184).tab_stop(true),
+            previous_page,next_page,paper_focus,paper_anchor,_paper_scroll:paper_scroll,
             detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new()};
         view.refresh(project);
         view.options = view.context["default_options"].clone();
@@ -384,11 +399,14 @@ impl OutputView
     {
         let mut view = div().flex().flex_col().gap_2().child(section_title("출력 기준"))
             .child(label("output-physics","제작·실측 적합성 미확립".to_owned()));
-        if self.snapshot.is_some()
+        if let Some(snapshot) = &self.snapshot
         {
             let source = self.context["source_name"].as_str().unwrap_or("봉인 원본");
             let name = self.context["source_revision_label"].as_str().unwrap_or("보존된 출력 스냅샷");
-            view = view.child(label("output-selected",format!("선택 원본 · {source} · {name}")));
+            view = view.child(label("output-selected",format!("선택 원본 · {source} · {name}")))
+                .when_some(snapshot["revision_id"].as_str(), |panel, revision| {
+                    panel.child(label("output-selected-revision", format!("출력 입력 개정 {revision}")))
+                });
         }
         if self.mode == Mode::Drawing
         {
@@ -513,15 +531,25 @@ impl OutputView
         {
             return view;
         };
-        let caption = format!("종이 {} × {} mm · {} / {}쪽",page["width_mm"],page["height_mm"],self.page+1,pages.len());
-        let heading = rows(&page["viewports"]).first().and_then(|view| view["label"].as_str()).unwrap_or("연관 기술 도면");
+        let first_view = rows(&page["viewports"]).first();
+        let heading = first_view.and_then(|view| view["label"].as_str())
+            .or_else(|| rows(&page["primitives"]).iter().find_map(|item| item["text"].as_str()))
+            .unwrap_or("연관 기술 도면");
+        let mut caption = format!("종이 {} × {} mm · {} / {}쪽",
+            page["width_mm"], page["height_mm"], self.page + 1, pages.len());
+        if let Some(scale) = first_view.and_then(|view| view["transform"]["scale"].as_f64())
+        {
+            caption.push_str(&format!(" · 첫 뷰 축척 {scale}:1"));
+        }
         let count = pages.len();
-        view.child(div().flex().items_center().flex_wrap().gap_2().child(label("output-paper-caption",caption.clone()))
+        view.child(div().id("output-paper-area").anchor_scroll(Some(self.paper_anchor.clone())).flex().flex_col().gap_2()
+            .child(div().flex().items_center().flex_wrap().gap_2().child(label("output-paper-caption",caption.clone()))
                 .when(self.page > 0, |nav| nav.child(control("output-previous-page","이전 쪽",183).track_focus(&self.previous_page)
                     .on_click(page_action(cx,false,count))))
                 .when(self.page+1 < count, |nav| nav.child(control("output-next-page","다음 쪽",184).track_focus(&self.next_page)
                     .on_click(page_action(cx,true,count)))))
-            .child(paper::preview(Rc::new(page.clone()),format!("{heading} · {caption}")))
+            .child(paper::preview_panel(Rc::new(page.clone()), format!("{heading} · {caption}"), "output-paper", 450.,
+                Some(&self.paper_focus))))
             .child(div().flex().flex_col().gap_1().children(rows(&page["title_rows"]).iter().filter_map(|row| {
                 let value = row["value"].as_str()?;
                 if value.starts_with("개정 ") || value.starts_with("스냅샷 ")
