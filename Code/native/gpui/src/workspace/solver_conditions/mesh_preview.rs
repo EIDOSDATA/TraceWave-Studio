@@ -6,10 +6,12 @@ use gpui::{Bounds, Context, Div, Role, canvas, div, fill, point, prelude::*, px,
 use serde_json::Value;
 use uuid::Uuid;
 
+mod clearance;
+
 pub(super) enum MeshPreview
 {
     Running(Uuid),
-    Ready { report: Value, axis: usize, interval: Option<usize> },
+    Ready { report: Value, axis: usize, interval: Option<usize>, gap: Option<usize> },
     Failed(String),
 }
 
@@ -25,7 +27,8 @@ impl MeshPreview
                 .role(Role::Status).aria_label("격자를 계산 중입니다.").child("격자를 계산 중입니다.")),
             Self::Failed(error) => pane.child(div().id("solver-mesh-error").accessibility_id("solver-mesh-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone())),
-            Self::Ready { report, axis, interval } if report["mesh"].is_object() => pane.child(mesh_detail(report, *axis, *interval, cx)),
+            Self::Ready { report, axis, interval, gap } if report["mesh"].is_object() =>
+                pane.child(mesh_detail(report, *axis, *interval, *gap, cx)),
             Self::Ready { report, .. } => pane.child(blockers(report)),
         }
     }
@@ -46,7 +49,7 @@ fn blockers(report: &Value) -> Div
     pane.child(table_with_spans("solver-mesh-blockers", title, &["코드", "진단", "입력 위치"], &[1, 4, 2], data))
 }
 
-fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, cx: &mut Context<Workspace>) -> Div
+fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, gap: Option<usize>, cx: &mut Context<Workspace>) -> Div
 {
     let (key, axis_name) = AXES[active];
     let mesh = &report["mesh"];
@@ -63,6 +66,8 @@ fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, cx: &mut 
         ("최대 셀 폭", shown(&axis["max_cell_mm"], "mm")),
         ("최소면 경계", boundary(axis, 0)),
         ("최대면 경계", boundary(axis, 1)),
+        ("기판과 최소면 사이", boundary_clearance(axis, 0)),
+        ("기판과 최대면 사이", boundary_clearance(axis, 1)),
     ];
     let data = comparisons.into_iter().enumerate().map(|(index, (title, value))|
         (format!("solver-mesh-axis-row-{index}"), vec![title.to_owned(), value])).collect();
@@ -82,6 +87,7 @@ fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, cx: &mut 
         .when_some(selected_interval, |pane, interval| pane.child(interval_detail(interval)))
         .child(table_with_spans("solver-mesh-axis", "선택 축 격자와 경계", &["측정 항목", "계산 값"], &[2, 3], data))
         .child(label("solver-mesh-digest", format!("계산 격자 SHA-256 {}", text(&mesh["lines_sha256"]))))
+        .when(mesh["planar_clearances"].is_object(), |pane| pane.child(clearance::render(&mesh["planar_clearances"], gap, cx)))
 }
 
 /// @brief 계산 사례와 같은 순서로 들어 있는 급전 이름과 구간을 연결해 선택 항목으로 표시한다.
@@ -132,6 +138,17 @@ fn boundary(axis: &Value, side: usize) -> String
         return format!("{mode} · 안쪽 {position}");
     }
     format!("{mode} · 위치 {position}")
+}
+
+/// @brief 기판 끝에서 경계 또는 PML 안쪽까지의 계산 여유를 읽는다.
+fn boundary_clearance(axis: &Value, side: usize) -> String
+{
+    let value = shown(&axis["air_before_pml_mm"][side], "mm");
+    if axis["pml_cells"][side].as_u64().is_some_and(|cells| cells > 0)
+    {
+        return format!("{value} · PML 안쪽까지");
+    }
+    value
 }
 
 fn range(value: &Value) -> Option<[f64; 2]>
@@ -228,7 +245,7 @@ impl Workspace
                 {
                     return;
                 }
-                view.preview = Some(MeshPreview::Ready { report, axis: 0, interval: None });
+                view.preview = Some(MeshPreview::Ready { report, axis: 0, interval: None, gap: None });
                 cx.notify();
             });
         }).detach();
@@ -250,7 +267,7 @@ impl Workspace
 
     fn select_solver_mesh_interval(&mut self, index: usize, cx: &mut Context<Self>)
     {
-        let Some(MeshPreview::Ready { report, axis, interval }) = self.conditions.as_mut().and_then(|view| view.preview.as_mut())
+        let Some(MeshPreview::Ready { report, axis, interval, .. }) = self.conditions.as_mut().and_then(|view| view.preview.as_mut())
         else
         {
             return;
