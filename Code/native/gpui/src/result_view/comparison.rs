@@ -1,13 +1,15 @@
 //! @brief 기준과 비교 원본을 고정하고 정확 주파수의 차이와 조건을 읽는다.
 
-use gpui::{Context, Div, FocusHandle, Role, div, prelude::*};
+use gpui::{
+    Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, px, rgb,
+};
 use serde_json::{Value, json};
 use tracewave_core::{ComparisonPoint, ComparisonQuery, ComplexComparison, Project};
 
 use super::{action, action_with_focus, array, source_button, status, table};
 use super::measurement::comparison_report::{self, ReportView};
 use super::network::{comparison_plot, scalar};
-use crate::workspace::{Workspace, control};
+use crate::workspace::{Workspace, control, scroll_focus_if, section_title};
 
 const PAGE_SIZE: usize = 8;
 
@@ -22,14 +24,28 @@ pub(super) struct ComparisonView
     trace: Vec<ComparisonPoint>,
     previous: FocusHandle,
     next: FocusHandle,
+    chart_focus: FocusHandle,
+    page_scroll: ScrollAnchor,
+    chart_scroll: ScrollAnchor,
+    _scroll: [Subscription; 3],
     error: Option<String>,
     pub(super) report: ReportView,
 }
 
 impl ComparisonView
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
+        let previous = cx.focus_handle().tab_index(104).tab_stop(true);
+        let next = cx.focus_handle().tab_index(105).tab_stop(true);
+        let chart_focus = cx.focus_handle().tab_index(106).tab_stop(true);
+        let page_scroll = ScrollAnchor::for_handle(scroll.clone());
+        let chart_scroll = ScrollAnchor::for_handle(scroll.clone());
+        let subscriptions = [
+            scroll_focus_if(&previous, &page_scroll, Window::last_input_was_keyboard, window, cx),
+            scroll_focus_if(&next, &page_scroll, Window::last_input_was_keyboard, window, cx),
+            scroll_focus_if(&chart_focus, &chart_scroll, Window::last_input_was_keyboard, window, cx),
+        ];
         Self {
             original: [Value::Null, Value::Null],
             channel: [0, 0],
@@ -38,8 +54,12 @@ impl ComparisonView
             show_conditions: false,
             page: Value::Null,
             trace: Vec::new(),
-            previous: cx.focus_handle().tab_index(104).tab_stop(true),
-            next: cx.focus_handle().tab_index(105).tab_stop(true),
+            previous,
+            next,
+            chart_focus,
+            page_scroll,
+            chart_scroll,
+            _scroll: subscriptions,
             error: None,
             report: ReportView::new(cx),
         }
@@ -277,7 +297,7 @@ impl ComparisonView
         let next = self.page["next_offset"].as_u64();
         let range = if rows.is_empty() { format!("0 / {total}건") } else { format!("{}–{} / {total}건", offset + 1, offset + rows.len()) };
         panel.child(status("comparison-range", range))
-            .child(div().flex().gap_2()
+            .child(div().id("comparison-page-controls").anchor_scroll(Some(self.page_scroll.clone())).flex().gap_2()
                 .when(offset > 0, |line| line.child(
                     control("comparison-page-prev", "이전 비교 페이지", 104).track_focus(&self.previous)
                         .on_click(action_with_focus(cx, move |view, project| {
@@ -292,9 +312,52 @@ impl ComparisonView
                             view.comparison.page["next_offset"].is_null().then(|| view.comparison.previous.clone())
                         })),
                 )))
-            .child(if self.show_conditions { conditions(rows) } else { differences(rows, &self.page, &self.trace) })
+            .child(if self.show_conditions { conditions(rows) } else { self.differences(rows) })
             .when(measured, |panel| panel.child(status("comparison-measurement-scope",
                 "제출 조건 비교 · 불확도 전파와 독립 실측 판정 미수행".to_owned())))
+    }
+
+    /// @brief 주파수 표본 범위와 고정 비교의 근거를 그래프 및 표 곁에 표시한다.
+    fn differences(&self, rows: &[Value]) -> Div
+    {
+        let page = &self.page;
+        let unit = match (page["parameter_kind"].as_str(), page["unit"].as_str())
+        {
+            (Some("S"), _) => "dB",
+            (_, Some("ohm")) => "Ω",
+            (_, Some(unit)) => unit,
+            _ => "",
+        };
+        let comparability = if page["math_comparability"]["status"] == "not_comparable"
+        {
+            "회로망 비교 조건 불일치"
+        }
+        else
+        {
+            "같은 주파수의 직접 표본 비교"
+        };
+        let common = rows.iter().filter(|row| row["right_index"].is_u64()).count();
+        let comparable = rows.iter().filter(|row| row["status"] == "comparable").count();
+        let conditions = div().id("comparison-summary").accessibility_id("comparison-summary").role(Role::Group)
+            .aria_label("고정 원본 비교 조건").w(px(234.)).max_w_full().flex_none().flex().flex_col().gap_2().p_2()
+            .bg(rgb(0xf8fafc)).border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3))
+            .child(section_title("비교 조건"))
+            .child(status("comparison-math", comparability.to_owned()))
+            .child(status("comparison-common", format!("이 페이지 공통 주파수 {common} / {}개", rows.len())))
+            .child(status("comparison-comparable", format!("복소 차이 계산 {comparable} / {}개", rows.len())))
+            .when(page["measurement_context"].is_null(), |view| {
+                view.child(status("comparison-physics", "독립 물리 비교 검증 미확립".to_owned()))
+            })
+            .when(self.original.iter().any(|detail| detail["source"]["kind"] == "sweep"), |view| {
+                view.child(status("comparison-candidate-adoption", "후보 채택은 설계 스윕에서 변경 내용을 검토한 뒤 적용합니다.".to_owned()))
+            });
+        div().flex().flex_col().gap_2()
+            .child(div().id("comparison-chart-area").anchor_scroll(Some(self.chart_scroll.clone()))
+                .flex().flex_wrap().items_start().gap_3()
+                .when(!self.trace.is_empty(), |view| view.child(div().min_w(px(300.)).flex_1()
+                    .child(comparison_plot(&self.trace, unit, &self.chart_focus))))
+                .child(conditions))
+            .child(difference_table(rows, &self.trace, unit))
     }
 }
 
@@ -325,15 +388,8 @@ pub(super) fn conditions(rows: &[Value]) -> Div
     div().child(table("comparison-condition-table", "두 원본의 기록 조건", &["조건", "기준 A", "비교 B", "상태"], items))
 }
 
-fn differences(rows: &[Value], page: &Value, trace: &[ComparisonPoint]) -> Div
+fn difference_table(rows: &[Value], trace: &[ComparisonPoint], unit: &str) -> gpui::Stateful<Div>
 {
-    let unit = match (page["parameter_kind"].as_str(), page["unit"].as_str())
-    {
-        (Some("S"), _) => "dB",
-        (_, Some("ohm")) => "Ω",
-        (_, Some(unit)) => unit,
-        _ => "",
-    };
     let items = rows.iter().enumerate().map(|(position, row)| {
         let delta = difference_text(&row["difference_ri"]);
         let reason = row["reason"].as_str().unwrap_or_default();
@@ -344,21 +400,8 @@ fn differences(rows: &[Value], page: &Value, trace: &[ComparisonPoint]) -> Div
             value.map_or_else(|| "미정".to_owned(), |number| format!("{} {unit}", scalar(number)).trim_end().to_owned()));
         (format!("comparison-sample-{index}"), vec![format!("{frequency:.9} GHz"), left, right, delta, reason.to_owned()])
     }).collect();
-    let status_text = if page["math_comparability"]["status"] == "not_comparable"
-    {
-        "회로망 비교 조건 불일치"
-    }
-    else
-    {
-        "같은 주파수의 직접 표본 비교"
-    };
-    div().flex().flex_col().gap_2()
-        .child(status("comparison-math", status_text.to_owned()))
-        .when(!trace.is_empty(), |view| view.child(comparison_plot(trace, unit)))
-        .child(table("comparison-difference-table", "두 원본의 복소 차이",
-            &["주파수", "기준 A 크기", "비교 B 크기", "차이 B−A", "표본 상태"], items))
-        .when(page["measurement_context"].is_null(), |view|
-            view.child(status("comparison-physics", "독립 물리 비교 검증 미확립".to_owned())))
+    table("comparison-difference-table", "두 원본의 복소 차이",
+        &["주파수", "기준 A 크기", "비교 B 크기", "차이 B−A", "표본 상태"], items)
 }
 
 pub(super) fn difference_text(pair: &Value) -> String

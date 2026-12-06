@@ -554,14 +554,15 @@ impl Plot
 }
 
 /// @brief 두 원본을 같은 축에 놓고 빠진 주파수에서는 비교 궤적을 끊는다.
-pub(super) fn comparison_plot(points: &[ComparisonPoint], unit: &str) -> Div
+pub(super) fn comparison_plot(points: &[ComparisonPoint], unit: &str, focus: &FocusHandle) -> Div
 {
-    comparison_plot_named(points, unit, ["기준 A", "비교 B 공통 표본"])
+    magnitude_plot(points, unit, [Some("기준 A"), Some("비교 B 공통 표본")],
+        ["comparison-plot-state", "comparison-plot-range", "comparison-traces"], Some(focus))
 }
 
 pub(super) fn comparison_plot_named(points: &[ComparisonPoint], unit: &str, names: [&str; 2]) -> Div
 {
-    magnitude_plot(points,unit,names.map(Some),["comparison-plot-state","comparison-plot-range","comparison-traces"])
+    magnitude_plot(points, unit, names.map(Some), ["comparison-plot-state", "comparison-plot-range", "comparison-traces"], None)
 }
 
 /// @brief 단위가 다른 원본과 후보를 각각의 물리량 축으로 표시한다.
@@ -571,7 +572,7 @@ pub(super) fn transform_plot(points: &[ComparisonPoint], units: [&str;2]) -> Div
     if units[0] == units[1]
     {
         return magnitude_plot(points,units[0],labels.map(Some),
-            ["network-transform-plot-state","network-transform-plot-range","network-transform-traces"]);
+            ["network-transform-plot-state","network-transform-plot-range","network-transform-traces"], None);
     }
     let keys = [["network-transform-source-plot-state","network-transform-source-plot-range","network-transform-source-traces"],
         ["network-transform-target-plot-state","network-transform-target-plot-range","network-transform-target-traces"]];
@@ -583,12 +584,14 @@ pub(super) fn transform_plot(points: &[ComparisonPoint], units: [&str;2]) -> Div
         }).collect::<Vec<_>>();
         let mut names = [None;2];
         names[index] = Some(labels[index]);
-        div().min_w_0().flex_1().child(magnitude_plot(&samples,units[index],names,keys[index]))
+        div().min_w_0().flex_1().child(magnitude_plot(&samples, units[index], names, keys[index], None))
     }))
 }
 
-fn magnitude_plot(points: &[ComparisonPoint], unit: &str, names: [Option<&str>;2], [empty,range_id,plot_id]: [&'static str;3])
-    -> Div
+fn magnitude_plot(
+    points: &[ComparisonPoint], unit: &str, names: [Option<&str>; 2],
+    [empty, range_id, plot_id]: [&'static str; 3], focus: Option<&FocusHandle>,
+) -> Div
 {
     if points.is_empty()
     {
@@ -619,23 +622,49 @@ fn magnitude_plot(points: &[ComparisonPoint], unit: &str, names: [Option<&str>;2
         Some((index,format!("{} · {count}개",name?)))
     }).collect::<Vec<_>>();
     let legend = labels.iter().map(|(_,text)| text.as_str()).collect::<Vec<_>>().join(" · ");
-    let caption = format!("고정 원본 주파수 궤적 · {legend} · 축 {range}");
+    let [first, last] = a.horizontal.map(|frequency| frequency / 1e9);
+    let frequency_span = format!("주파수 {first:.9}–{last:.9} GHz");
+    let caption = format!("고정 원본 주파수 궤적 · {legend} · {frequency_span} · 크기 축 {range}");
+    let horizontal_ticks = axis_ticks(a.horizontal);
+    let vertical_ticks = axis_ticks(vertical);
     let blue = rgb(0x0866d8);
     let orange = rgb(0xb46417);
-    div().flex().flex_col().gap_2()
+    let chart = div().id(plot_id).accessibility_id(plot_id).role(Role::Image).aria_label(caption)
+        .w_full().h(px(205.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
+        .when_some(focus, |chart, focus| chart.track_focus(focus).focus(|style| style.border_color(rgb(0x125ca5))))
+        .child(canvas(|_, _, _| (), move |bounds, _, window, _| {
+            let bounds = chart_frame(bounds);
+            Plot::grid(window, bounds);
+            a.trace(window, bounds, blue.into(), |_, _| true, false);
+            a.dots(window, bounds, blue.into());
+            b.trace(window, bounds, orange.into(), |_, _| true, true);
+            b.dots(window, bounds, orange.into());
+        }).size_full());
+    let mut view = div().flex().flex_col().gap_2()
         .child(div().flex().flex_wrap().gap_4()
-            .children(labels.into_iter().map(|(index,text)| div().text_color([blue,orange][index]).child(text)))
-            .child(status(range_id, format!("크기 축 {range}"))))
-        .child(div().id(plot_id).accessibility_id(plot_id).role(Role::Image).aria_label(caption)
-            .w_full().h(px(205.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
-            .child(canvas(|_, _, _| (), move |bounds, _, window, _| {
-                let bounds = chart_frame(bounds);
-                Plot::grid(window, bounds);
-                a.trace(window, bounds, blue.into(), |_, _| true, false);
-                a.dots(window, bounds, blue.into());
-                b.trace(window, bounds, orange.into(), |_, _| true, true);
-                b.dots(window, bounds, orange.into());
-            }).size_full()))
+            .children(labels.into_iter().map(|(index, text)| div().text_color([blue, orange][index]).child(text)))
+            .child(status(range_id, format!("크기 축 {range}"))));
+    if focus.is_some()
+    {
+        view = view.child(div().flex().gap_1()
+            .child(div().w(px(50.)).flex_none().flex().flex_col().justify_between().py_2()
+                .children(vertical_ticks.into_iter().rev().enumerate().map(|(index, value)| {
+                    status(format!("{plot_id}-y-{index}"), axis_number(value)).text_xs().whitespace_nowrap()
+                })))
+            .child(div().flex_1().min_w_0().child(chart)))
+            .child(div().ml(px(50.)).px_2().flex()
+                .when(horizontal_ticks.len() > 1, |axis| axis.justify_between())
+                .when(horizontal_ticks.len() == 1, |axis| axis.justify_center())
+                .children(horizontal_ticks.into_iter().enumerate().map(|(index, value)| {
+                    status(format!("{plot_id}-x-{index}"), axis_number(value / 1e9)).text_xs().whitespace_nowrap()
+                })))
+            .child(status("comparison-frequency-span", frequency_span));
+    }
+    else
+    {
+        view = view.child(chart);
+    }
+    view
 }
 
 fn dash(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, color: Hsla)

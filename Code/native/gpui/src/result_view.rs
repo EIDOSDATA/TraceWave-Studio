@@ -140,7 +140,7 @@ impl ResultView
             radiation: RadiationView::new(scroll, window, cx),
             pattern: PatternView::new(scroll, window, cx),
             field: FieldView::new(scroll, window, cx),
-            comparison: ComparisonView::new(cx),
+            comparison: ComparisonView::new(scroll, window, cx),
             study: StudyView::new(cx),
             sweep: SweepView::new(cx),
             export: ExportView::new(scroll, window, cx),
