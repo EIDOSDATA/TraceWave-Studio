@@ -282,7 +282,7 @@ impl Workspace
             }
             self.load_curve();
         }
-        Ok(())
+        self.update_saved_target_constraints()
     }
 
     /// @brief 프로젝트 편집 이력을 적용하고 패널이 사용하는 새 저장 개정을 읽는다.
@@ -650,8 +650,16 @@ impl Render for Workspace
                         })),
                 ))
                 .when(self.pane != Pane::Design && self.project.head() != self.project.saved_revision(), |row| {
-                    row.child(control("save-results-revision", "미저장 개정 저장", 19).track_focus(&save_focus).on_click(cx.listener(|this, _, _, cx| {
+                    row.child(control("save-results-revision", "미저장 개정 저장", 19).track_focus(&save_focus).on_click(cx.listener(|this, _, window, cx| {
+                        let focus = this.target_constraints_save_focus();
                         this.error = this.finish_edit().err().map(|error| error.to_string());
+                        if this.error.is_none()
+                        {
+                            if let Some(focus) = focus
+                            {
+                                focus.focus(window, cx);
+                            }
+                        }
                         cx.notify();
                     })))
                 }));

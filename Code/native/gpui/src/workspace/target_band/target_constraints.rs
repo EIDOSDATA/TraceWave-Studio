@@ -1,8 +1,13 @@
 //! @brief 선택한 목표의 저장 제약을 검토하고 이전 목표 초안으로 돌아간다.
 
-use super::{TargetBandView, Workspace, control, field, label, project_choices, project_field, rows, section_title, source_status, text};
+use super::{Pane, TargetBandView, Workspace, control, field, label, project_choices, project_field, rows, section_title, source_status, text, uuid};
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
+use tracewave_core::{Error, Result};
+use uuid::Uuid;
+
+mod draft;
+use draft::{ConstraintDraft, LimitMode};
 
 const BOARD_LIMITS: [&str; 4] = [
     "board_width_max",
@@ -15,12 +20,19 @@ pub(super) struct TargetConstraints
 {
     report: Value,
     return_focus: FocusHandle,
+    edit_focus: FocusHandle,
+    draft: Option<ConstraintDraft>,
+    error: Option<String>,
 }
 
 impl TargetConstraints
 {
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, pending: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(draft) = &self.draft
+        {
+            return draft.render(self.error.as_deref(), cx);
+        }
         let fields = &self.report["fields"];
         let name = text(&self.report["target_name"]);
         let target_id = text(&self.report["target_id"]);
@@ -62,9 +74,16 @@ impl TargetConstraints
         let sources = rows(field(fields, "source_refs"));
         div().w_full().flex().flex_col().gap_2()
             .child(section_title("설계 규칙 / 목표 제약"))
-            .child(div().flex().child(control("target-constraints-back", "성능 기준으로 돌아가기", 65)
-                .track_focus(&self.return_focus)
-                .on_click(cx.listener(|view, _, window, cx| view.close_target_constraints(window, cx)))))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(control("target-constraints-back", "성능 기준으로 돌아가기", 65)
+                    .track_focus(&self.return_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.close_target_constraints(window, cx))))
+                .when(pending.is_none(), |row| row.child(control("target-constraints-edit", "기판 제약 편집", 66)
+                    .track_focus(&self.edit_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_constraint_edit(window, cx))))))
+            .when_some(pending, |panel, pending| panel.child(label("target-rule-pending", format!("적용한 미저장 개정 {pending}"))))
+            .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("target-rule-error")
+                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
             .child(label("target-constraints-target", format!("목표 · {name} · {target_id}")))
             .child(label("target-constraints-revision", format!("저장 개정 {revision}")))
             .child(label("target-constraints-evaluation", evaluation.to_owned()))
@@ -101,7 +120,8 @@ impl Workspace
                         let return_focus = cx.focus_handle().tab_index(65).tab_stop(true);
                         self.scroll.set_offset(Default::default());
                         return_focus.focus(window, cx);
-                        band.constraints = Some(TargetConstraints { report, return_focus });
+                        let edit_focus = cx.focus_handle().tab_index(66).tab_stop(true);
+                        band.constraints = Some(TargetConstraints { report, return_focus, edit_focus, draft: None, error: None });
                     }
                     Err(error) => band.edit_error = Some(error.to_string()),
                 }
@@ -119,5 +139,138 @@ impl Workspace
             band.constraints_focus.focus(window, cx);
             cx.notify();
         }
+    }
+}
+
+impl Workspace
+{
+    fn begin_target_constraint_edit(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+        {
+            if uuid(&rules.report["revision_id"]) == Some(self.project.head())
+            {
+                rules.error = None;
+                self.scroll.set_offset(Default::default());
+                rules.draft = Some(ConstraintDraft::new(&rules.report["fields"], self.scroll.clone(), window, cx));
+            }
+            else
+            {
+                rules.error = Some("먼저 미저장 개정을 저장하거나 복구에서 검토하십시오.".to_owned());
+            }
+            cx.notify();
+        }
+    }
+
+    fn set_constraint_mode(&mut self, index: usize, mode: LimitMode, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+        {
+            if let Some(draft) = &mut rules.draft
+            {
+                draft.set_mode(index, mode, window, cx);
+                rules.error = None;
+                cx.notify();
+            }
+        }
+    }
+
+    fn set_constraint_manufacturing(&mut self, index: usize, cx: &mut Context<Self>)
+    {
+        if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+        {
+            if let Some(draft) = &mut rules.draft
+            {
+                draft.set_manufacturing(index);
+                rules.error = None;
+                cx.notify();
+            }
+        }
+    }
+
+    fn apply_target_constraints(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(band) = &mut self.target_band
+        {
+            if let Some(rules) = &mut band.constraints
+            {
+                let result = (|| {
+                    let draft = rules.draft.as_ref().ok_or(Error::Conflict("열린 목표 제약 초안이 없습니다."))?;
+                    let expected = uuid(&rules.report["revision_id"]).ok_or(Error::Integrity("목표 제약의 저장 개정이 없습니다."))?;
+                    let target = uuid(&rules.report["target_id"]).ok_or(Error::Integrity("제약을 작성할 목표가 없습니다."))?;
+                    let (values, reason) = draft.changes(cx)?;
+                    let receipt = self.project.apply_desktop_target_constraints(expected, target, draft.command, &values, &reason)?;
+                    Ok::<_, Error>((target, receipt.new_revision))
+                })();
+                match result
+                {
+                    Ok((target, revision)) =>
+                    {
+                        rules.draft = None;
+                        rules.error = None;
+                        band.pending = Some(revision);
+                        band.pending_selection = Some(target);
+                        band.pending_constraints = true;
+                        self.scroll.set_offset(Default::default());
+                        if let Some(focus) = &self.save_revision_focus
+                        {
+                            focus.focus(window, cx);
+                        }
+                    }
+                    Err(error) => rules.error = Some(error.to_string()),
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn cancel_target_constraint_edit(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+        {
+            rules.draft = None;
+            rules.error = None;
+            self.scroll.set_offset(Default::default());
+            rules.edit_focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(in crate::workspace) fn target_constraints_save_focus(&self) -> Option<FocusHandle>
+    {
+        let band = self.target_band.as_ref()?;
+        if self.pane == Pane::TargetBand && band.pending_constraints
+        {
+            return Some(band.constraints.as_ref().map_or(&band.constraints_focus, |rules| &rules.edit_focus).clone());
+        }
+        None
+    }
+
+    /// @brief 실제 저장된 제약 개정과 겹치지 않는 D10 초안의 기준을 같은 목표에서 이어 간다.
+    pub(in crate::workspace) fn update_saved_target_constraints(&mut self) -> Result<()>
+    {
+        let saved = self.project.saved_revision();
+        if let Some(band) = &mut self.target_band
+        {
+            if band.pending_constraints && band.pending == Some(saved)
+            {
+                let target = band.pending_selection.ok_or(Error::Integrity("저장한 목표 제약의 편집 대상이 없습니다."))?;
+                if let Some(draft) = &mut band.draft
+                {
+                    draft.rebase_after_constraints(band.revision, saved, target);
+                }
+                if let Some(rules) = &mut band.constraints
+                {
+                    let selected = uuid(&rules.report["target_id"]).ok_or(Error::Integrity("열린 목표 제약의 대상이 없습니다."))?;
+                    rules.report = self.project.desktop_saved_target_constraints(saved, selected)?;
+                }
+                band.report = self.project.desktop_saved_target(band.selected().or(Some(target)));
+                band.revision = saved;
+                band.pending = None;
+                band.pending_selection = None;
+                band.pending_constraints = false;
+            }
+        }
+        Ok(())
     }
 }

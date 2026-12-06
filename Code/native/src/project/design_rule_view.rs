@@ -147,7 +147,21 @@ impl Project
         let field = input.field;
         let edit = json!({"selection":input.selection(),"operation":"set","reason":reason,
             "values":{format!("{field}.mode"):"value",format!("{field}.value"):value}});
-        let request_key = Uuid::new_v5(&command,b"desktop.design.rules.value");
+        self.submit_desktop_rule_edit(expected, command, b"desktop.design.rules.value", &edit)
+    }
+
+    /// @brief 기판 한계와 제조 규칙 연결을 한 목표의 규칙 개정으로 기록한다.
+    pub fn apply_desktop_target_constraints(&mut self, expected: Uuid, target: Uuid, command: Uuid, values: &Value, reason: &str)
+        -> Result<MoveReceipt>
+    {
+        let selection = json!({"section":"target","record_id":null,"target_id":target,"parameter_id":null});
+        let edit = json!({"selection":selection,"operation":"set","values":values,"reason":reason});
+        self.submit_desktop_rule_edit(expected, command, b"desktop.design.rules.target", &edit)
+    }
+
+    fn submit_desktop_rule_edit(&mut self, expected: Uuid, command: Uuid, namespace: &[u8], edit: &Value) -> Result<MoveReceipt>
+    {
+        let request_key = Uuid::new_v5(&command,namespace);
         let request_hash = canonical_hash(&json!({"expected_revision":expected,"input":edit}))?;
         self.reject_other_response_key(request_key,&request_hash,OffsetDateTime::now_utc().unix_timestamp())?;
         if let Some(receipt) = self.replay_or_check(request_key,command,expected,&request_hash)?
@@ -158,7 +172,7 @@ impl Project
             request_key,request_hash,command_id:command,revision_id:Uuid::new_v4(),changed_ids:Vec::new(),
             invalidation_set:None,history_action:None,native_command:None,public_expires_at:None,
         };
-        self.commit_rule_editor(pending, expected, &edit)
+        self.commit_rule_editor(pending, expected, edit)
     }
 
     /// @brief 공개 요청과 데스크톱의 단일 수량 변경을 같은 검증과 개정 기록으로 처리한다.

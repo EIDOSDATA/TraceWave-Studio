@@ -55,6 +55,7 @@ pub(super) struct TargetBandView
     draft: Option<BandDraft>,
     pending: Option<Uuid>,
     pending_selection: Option<Uuid>,
+    pending_constraints: bool,
     edit_error: Option<String>,
 }
 
@@ -72,7 +73,7 @@ impl TargetBandView
             constraints_focus: cx.focus_handle().tab_index(105).tab_stop(true), constraints: None,
             creation_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             direct_creation_focus: cx.focus_handle().tab_index(110).tab_stop(true), creation_picker: false,
-            draft: None, pending: None, pending_selection: None, edit_error: None }
+            draft: None, pending: None, pending_selection: None, pending_constraints: false, edit_error: None }
     }
 
     pub(super) fn revision(&self) -> Uuid
@@ -104,7 +105,7 @@ impl TargetBandView
     {
         if let Some(constraints) = &self.constraints
         {
-            return constraints.render(cx);
+            return constraints.render(self.pending, cx);
         }
         let name = match self.section
         {
@@ -307,6 +308,7 @@ impl Workspace
         {
             selected.pending = band.pending;
             selected.pending_selection = band.pending_selection;
+            selected.pending_constraints = band.pending_constraints;
         }
         self.target_band = Some(selected);
         cx.notify();

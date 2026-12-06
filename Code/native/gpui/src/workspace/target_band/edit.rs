@@ -140,6 +140,15 @@ impl BandDraft
         }
     }
 
+    /// @brief 제약만 바뀐 뒤에도 같은 저장 목표에 대한 입력 초안을 이어 간다.
+    pub(super) fn rebase_after_constraints(&mut self, previous: Uuid, saved: Uuid, target: Uuid)
+    {
+        if self.expected == previous && self.target == Some(target)
+        {
+            self.expected = saved;
+        }
+    }
+
     pub(super) fn observation_mut(&mut self) -> Option<&mut ObservationDraft>
     {
         if let BandFields::Observation(observation) = &mut self.fields
