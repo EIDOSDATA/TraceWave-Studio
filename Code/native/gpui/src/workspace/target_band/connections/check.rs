@@ -21,7 +21,7 @@ impl Verification
         Self { scope: 0, reports: Default::default(), focus: cx.focus_handle().tab_index(77).tab_stop(true) }
     }
 
-    fn current<'a>(&'a self, saved: &Value, clean: bool) -> Option<&'a Value>
+    pub(super) fn current<'a>(&'a self, saved: &Value, clean: bool) -> Option<&'a Value>
     {
         self.reports[self.scope].as_ref().filter(|report| clean && report["revision_id"] == *saved)
     }
@@ -104,6 +104,7 @@ impl Workspace
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.connections.as_mut())
         {
             view.verification.scope = scope;
+            view.components.reset();
             view.error = None;
             cx.notify();
         }
@@ -121,6 +122,7 @@ impl Workspace
                     Ok(report) =>
                     {
                         view.verification.reports[scope] = Some(report);
+                        view.components.reset();
                         view.error = None;
                         view.verification.focus.focus(window, cx);
                     }

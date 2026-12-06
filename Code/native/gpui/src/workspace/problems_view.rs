@@ -300,6 +300,22 @@ impl Workspace
         self.locate_board_entity(id, window, cx);
     }
 
+    /// @brief 검사 개정과 표시 중인 레이어를 확인하고 2D 설계에서 도체를 선택한다.
+    pub(super) fn locate_checked_conductor(&mut self, revision: Uuid, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
+        -> Option<String>
+    {
+        if self.project.head() != revision
+        {
+            return Some("현재 저장 개정을 검사한 뒤 도체 위치를 여십시오.".to_owned());
+        }
+        if !self.drawing.shows_entity(id, &self.visibility)
+        {
+            return Some("설계 화면에서 해당 도체의 레이어를 표시하십시오.".to_owned());
+        }
+        self.locate_board_entity(id, window, cx);
+        self.error.take()
+    }
+
     /// @brief 현재 편집 초안을 보존하면서 2D 설계에 같은 형상 객체를 표시한다.
     pub(super) fn locate_board_entity(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {

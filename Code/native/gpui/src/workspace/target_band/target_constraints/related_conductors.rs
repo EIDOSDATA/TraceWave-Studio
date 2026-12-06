@@ -91,19 +91,7 @@ impl Workspace
 {
     fn locate_target_parameter_conductor(&mut self, revision: Uuid, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
-        let error = if self.project.head() != revision
-        {
-            Some("현재 저장 개정을 검사한 뒤 도체 위치를 여십시오.".to_owned())
-        }
-        else if !self.drawing.shows_entity(id, &self.visibility)
-        {
-            Some("설계 화면에서 해당 도체의 레이어를 표시하십시오.".to_owned())
-        }
-        else
-        {
-            self.locate_board_entity(id, window, cx);
-            self.error.take()
-        };
+        let error = self.locate_checked_conductor(revision, id, window, cx);
         if let Some(conductors) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
             .and_then(|rules| rules.parameters.as_mut()).map(|parameter| &mut parameter.conductors)
         {

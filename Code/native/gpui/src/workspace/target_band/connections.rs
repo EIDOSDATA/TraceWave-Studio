@@ -8,10 +8,12 @@ use tracewave_core::HistoryStatus;
 use uuid::Uuid;
 
 mod check;
+mod components;
 mod draft;
 mod edit;
 mod remove;
 use check::Verification;
+use components::Components;
 use draft::Draft;
 use remove::Removal;
 
@@ -41,6 +43,7 @@ pub(super) struct Connections
     removal: Option<Removal>,
     pending: Option<Applied>,
     verification: Verification,
+    components: Components,
     error: Option<String>,
 }
 
@@ -54,7 +57,7 @@ impl Connections
             new_focus: cx.focus_handle().tab_index(68).tab_stop(true), edit_focus: cx.focus_handle().tab_index(69).tab_stop(true),
             remove_focus: cx.focus_handle().tab_index(70).tab_stop(true),
             undo_focus: cx.focus_handle().tab_index(71).tab_stop(true), redo_focus: cx.focus_handle().tab_index(72).tab_stop(true),
-            draft: None, removal: None, pending: None, verification: Verification::new(cx), error: None }
+            draft: None, removal: None, pending: None, verification: Verification::new(cx), components: Components::new(cx), error: None }
     }
 
     pub(super) fn render(&self, from_constraints: bool, history: Option<&HistoryStatus>, cx: &mut Context<Workspace>) -> Div
@@ -129,7 +132,13 @@ impl Connections
                 }));
         let record = records.iter().find(|row| uuid(&row["id"]) == self.selected);
         panel.child(div().flex().flex_wrap().gap_3().items_start().child(table)
-            .when_some(record, |panel, record| panel.child(details(record, self.verification.row_for(record, saved, ready)))))
+            .when_some(record, |panel, record| {
+                let result = self.verification.row_for(record, saved, ready);
+                let current = self.verification.current(saved, ready).zip(uuid(saved));
+                panel.child(details(record, result).when_some(current, |detail, (report, revision)| {
+                    detail.child(self.components.render(record, report, revision, cx))
+                }))
+            }))
     }
 
     fn page(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Workspace>)
@@ -145,6 +154,7 @@ impl Connections
         }
 
         self.selected = rows(&self.report["records"]).get(self.offset).and_then(|row| uuid(&row["id"]));
+        self.components.reset();
         if self.offset == 0
         {
             self.next.focus(window, cx);
@@ -240,6 +250,7 @@ impl Workspace
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.connections.as_mut())
         {
             view.selected = Some(id);
+            view.components.reset();
             view.error = None;
             cx.notify();
         }

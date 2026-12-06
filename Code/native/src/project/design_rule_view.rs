@@ -236,7 +236,10 @@ impl Project
         {
             return Err(Error::Conflict("기대 연결을 검사할 저장 개정이 바뀌었습니다."));
         }
-        super::design_validation::check_connections(&self.read_revision(expected)?, inclusion)
+        let document = self.read_revision(expected)?;
+        let mut report = super::design_validation::check_connections(&document, inclusion)?;
+        report["conductor_labels"] = json!(canvas_scene::labels(rows(&document["geometry"]))?);
+        Ok(report)
     }
 
     /// @brief 선택한 저장 목표와 그 연결 제조 규칙을 같은 저장 개정에서 검사한다.
