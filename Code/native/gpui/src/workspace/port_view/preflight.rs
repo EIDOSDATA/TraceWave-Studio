@@ -12,6 +12,7 @@ const PAGE: usize = 8;
 enum Input
 {
     Quantity(&'static str),
+    Region(Option<usize>),
     Terminals,
 }
 
@@ -121,6 +122,14 @@ fn input_for(port: &Value, row: &Value, id: Uuid) -> Option<Input>
             return Some(Input::Terminals);
         }
         let key = path.strip_prefix(&prefix)?.strip_prefix('.')?;
+        if key == "excitation_box"
+        {
+            return Some(Input::Region(None));
+        }
+        if let Some(coordinate) = super::region_edit::diagnostic_coordinate(port, key)
+        {
+            return Some(Input::Region(Some(coordinate)));
+        }
         let (key, _) = QUANTITIES.into_iter().find(|(name, _)| *name == key)?;
         (field(port, &format!("{key}.mode")) != "parameter").then_some(Input::Quantity(key))
     })
@@ -195,6 +204,7 @@ impl Workspace
         match input
         {
             Input::Quantity(key) => self.begin_port_draft_at(Some(key), window, cx),
+            Input::Region(coordinate) => self.begin_port_region_draft(coordinate, window, cx),
             Input::Terminals => self.begin_port_terminal_draft(window, cx),
         }
         if let Some(ports) = &mut self.port_view

@@ -9,10 +9,12 @@ use uuid::Uuid;
 mod connection_check;
 mod edit;
 mod preflight;
+mod region_edit;
 mod terminal_edit;
 use preflight::Preflight;
 use connection_check::ConnectionCheck;
 use edit::Draft;
+use region_edit::RegionDraft;
 use terminal_edit::TerminalDraft;
 
 const QUANTITIES: [(&str, &str); 3] = [
@@ -44,8 +46,10 @@ pub(super) struct PortView
     focus: FocusHandle,
     edit_focus: FocusHandle,
     terminal_focus: FocusHandle,
+    region_focus: FocusHandle,
     draft: Option<Draft>,
     terminal_draft: Option<TerminalDraft>,
+    region_draft: Option<RegionDraft>,
     connection: ConnectionCheck,
     preflight: Preflight,
     from_preflight: bool,
@@ -59,8 +63,9 @@ impl PortView
     {
         let mut view = Self { report: Value::Null, selected: None, section: Section::Definition,
             focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: cx.focus_handle().tab_index(89).tab_stop(true),
-            terminal_focus: cx.focus_handle().tab_index(90).tab_stop(true),
-            draft: None, terminal_draft: None, connection: ConnectionCheck::new(cx), preflight: Preflight::new(cx), from_preflight: false, pending: None, error: None };
+            terminal_focus: cx.focus_handle().tab_index(90).tab_stop(true), region_focus: cx.focus_handle().tab_index(90).tab_stop(true),
+            draft: None, terminal_draft: None, region_draft: None, connection: ConnectionCheck::new(cx),
+            preflight: Preflight::new(cx), from_preflight: false, pending: None, error: None };
         view.refresh(report);
         view
     }
@@ -80,7 +85,7 @@ impl PortView
 
     pub(super) fn editing(&self) -> bool
     {
-        self.draft.is_some() || self.terminal_draft.is_some()
+        self.draft.is_some() || self.terminal_draft.is_some() || self.region_draft.is_some()
     }
 
     pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
@@ -90,6 +95,10 @@ impl PortView
             return draft.render(self.error.as_deref(), cx);
         }
         if let Some(draft) = &self.terminal_draft
+        {
+            return draft.render(self.error.as_deref(), cx);
+        }
+        if let Some(draft) = &self.region_draft
         {
             return draft.render(self.error.as_deref(), cx);
         }
@@ -144,9 +153,12 @@ impl PortView
             .child(match self.section
             {
                 Section::Definition => definition(port).when(current, |panel| {
-                    panel.child(div().flex().child(control("ports-edit", "포트 조건 편집", 89).track_focus(&self.edit_focus)
-                        .on_click(cx.listener(|view, _, window, cx| view.begin_port_draft(window, cx)))))
-                }),
+                    panel.child(div().flex().flex_wrap().gap_2()
+                        .child(control("ports-edit", "포트 조건 편집", 89).track_focus(&self.edit_focus)
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_draft(window, cx))))
+                        .child(control("ports-edit-region", "급전 영역 편집", 90).track_focus(&self.region_focus)
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_region_draft(None, window, cx)))))
+                }).child(region_edit::summary(port)),
                 Section::Terminals => terminals(port, revision.filter(|_| current), cx).when(current, |panel| {
                     panel.child(div().flex().child(control("ports-edit-terminals", "단자 편집", 90).track_focus(&self.terminal_focus)
                         .on_click(cx.listener(|view, _, window, cx| view.begin_port_terminal_draft(window, cx)))))

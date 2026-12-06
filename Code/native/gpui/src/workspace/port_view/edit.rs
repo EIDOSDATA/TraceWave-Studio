@@ -1,4 +1,4 @@
-//! @brief 저장 급전의 저항, 주파수 범위와 기준면만 수정하는 초안을 보존한다.
+//! @brief 저장 급전의 조건을 수정하고 급전 양식에서 수량 입력과 개정 적용을 공유한다.
 
 use super::{QUANTITIES, Workspace, control, field, label, section_title, text, uuid};
 use crate::note::Note;
@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
-struct Input
+pub(super) struct Input
 {
     initial: String,
     note: Entity<Note>,
@@ -22,16 +22,78 @@ impl Input
         Self { initial, note }
     }
 
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        self.note.read(cx).focus.clone().focus(window, cx);
+    }
+
     fn committed<'a>(&self, cx: &'a Context<Workspace>) -> Result<&'a str>
     {
-        self.note.read(cx).committed_value().ok_or(Error::Conflict("포트 조건의 한글 입력 조합을 먼저 마치십시오."))
+        self.note.read(cx).committed_value().ok_or(Error::Conflict("급전 입력의 한글 조합을 먼저 마치십시오."))
     }
 }
 
-enum Quantity
+pub(super) enum Quantity
 {
     Editable(Input),
     Reference(String),
+}
+
+impl Quantity
+{
+    /// @brief 저장 단위를 표시하고 매개변수 참조 수량은 읽기 전용으로 유지한다.
+    pub(super) fn new(port: &Value, key: &str, title: &str, order: isize, cx: &mut Context<Workspace>) -> Self
+    {
+        let value = field(port, &format!("{key}.value")).as_str().unwrap_or_default();
+        let unit = text(field(port, &format!("{key}.unit")));
+        if field(port, &format!("{key}.mode")) == "parameter"
+        {
+            let raw = if value.is_empty() { "미정".to_owned() } else { format!("{value} {unit}") };
+            return Self::Reference(format!("{title} · {raw} · 매개변수 참조"));
+        }
+        Self::Editable(Input::new(key, format!("{title} ({unit})"), value.to_owned(), order, cx))
+    }
+
+    pub(super) fn input(&self) -> Option<&Input>
+    {
+        match self
+        {
+            Self::Editable(input) => Some(input),
+            Self::Reference(_) => None,
+        }
+    }
+
+    pub(super) fn committed(&self, cx: &Context<Workspace>) -> bool
+    {
+        self.input().is_none_or(|input| input.committed(cx).is_ok())
+    }
+
+    /// @brief 변경한 직접 수량만 전송하고 비운 값은 기존 편집 계약의 미정 모드로 적용한다.
+    pub(super) fn write_value(&self, key: &str, values: &mut Map<String, Value>, cx: &Context<Workspace>) -> Result<()>
+    {
+        if let Some(input) = self.input()
+        {
+            let value = input.committed(cx)?;
+            if value != input.initial
+            {
+                values.insert(format!("{key}.mode"), json!(if value.is_empty() { "missing" } else { "value" }));
+                if !value.is_empty()
+                {
+                    values.insert(format!("{key}.value"), json!(value));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn render(&self, key: &str) -> Div
+    {
+        match self
+        {
+            Self::Editable(input) => div().child(input.note.clone()),
+            Self::Reference(value) => div().child(label(format!("port-draft-reference-{key}"), value.clone())),
+        }
+    }
 }
 
 pub(super) struct Draft
@@ -51,13 +113,7 @@ impl Draft
         let id = uuid(&port["id"]).ok_or(Error::Integrity("편집할 포트의 ID가 없습니다."))?;
         let quantities = std::array::from_fn(|index| {
             let (key, title) = QUANTITIES[index];
-            let value = field(port, &format!("{key}.value")).as_str().unwrap_or_default();
-            let unit = text(field(port, &format!("{key}.unit")));
-            if field(port, &format!("{key}.mode")) == "parameter"
-            {
-                return Quantity::Reference(format!("{title} · {} · 매개변수 참조", if value.is_empty() { "미정".to_owned() } else { format!("{value} {unit}") }));
-            }
-            Quantity::Editable(Input::new(key, format!("{title} ({unit})"), value.to_owned(), 92 + index as isize, cx))
+            Quantity::new(port, key, title, 92 + index as isize, cx)
         });
         let reference = port["reference_plane"].as_str().unwrap_or_default().to_owned();
         let reference_plane = Input::new("reference-plane", "급전 기준면".to_owned(), reference, 95, cx);
@@ -66,14 +122,10 @@ impl Draft
 
     fn focus(&self, requested: Option<&str>, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        let input = QUANTITIES.iter().zip(&self.quantities).find_map(|((key, _), quantity)| {
-            match quantity
-            {
-                Quantity::Editable(input) if requested.is_none_or(|selected| selected == *key) => Some(input),
-                _ => None,
-            }
-        }).unwrap_or(&self.reference_plane);
-        input.note.read(cx).focus.clone().focus(window, cx);
+        let input = QUANTITIES.iter().zip(&self.quantities)
+            .filter(|((key, _), _)| requested.is_none_or(|selected| selected == *key))
+            .find_map(|(_, quantity)| quantity.input()).unwrap_or(&self.reference_plane);
+        input.focus(window, cx);
     }
 
     fn values(&self, cx: &Context<Workspace>) -> Result<Value>
@@ -81,20 +133,7 @@ impl Draft
         let mut values = Map::new();
         for ((key, _), quantity) in QUANTITIES.into_iter().zip(&self.quantities)
         {
-            let Quantity::Editable(input) = quantity else
-            {
-                continue;
-            };
-            let value = input.committed(cx)?;
-            if value == input.initial
-            {
-                continue;
-            }
-            values.insert(format!("{key}.mode"), json!(if value.is_empty() { "missing" } else { "value" }));
-            if !value.is_empty()
-            {
-                values.insert(format!("{key}.value"), json!(value));
-            }
+            quantity.write_value(key, &mut values, cx)?;
         }
         let reference = self.reference_plane.committed(cx)?;
         if reference != self.reference_plane.initial
@@ -110,19 +149,12 @@ impl Draft
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
-        let committed = self.reference_plane.committed(cx).is_ok() && self.quantities.iter().all(|quantity| match quantity
-        {
-            Quantity::Editable(input) => input.committed(cx).is_ok(),
-            Quantity::Reference(_) => true,
-        });
+        let committed = self.reference_plane.committed(cx).is_ok()
+            && self.quantities.iter().all(|quantity| quantity.committed(cx));
         div().w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
             .child(section_title("포트 조건 편집"))
             .child(label("port-draft-identity", format!("{} · {}", self.name, self.id)))
-            .children(self.quantities.iter().enumerate().map(|(index, quantity)| match quantity
-            {
-                Quantity::Editable(input) => div().child(input.note.clone()),
-                Quantity::Reference(value) => div().child(label(format!("port-draft-reference-{index}"), value.clone())),
-            }))
+            .children(QUANTITIES.iter().zip(&self.quantities).map(|((key, _), quantity)| quantity.render(key)))
             .child(label("port-draft-quantity-hint", "수량을 비워 두면 미정으로 적용합니다.".to_owned()))
             .child(self.reference_plane.note.clone())
             .when_some(error, |panel, error| panel.child(div().id("port-draft-error").accessibility_id("port-draft-error")
@@ -188,7 +220,7 @@ impl Workspace
         }
     }
 
-    /// @brief 급전 조건과 단자 편집은 한 번에 개정 하나를 적용하고 공통 저장으로 넘긴다.
+    /// @brief 급전 편집은 한 번에 개정 하나를 적용하고 공통 저장으로 넘긴다.
     pub(super) fn apply_port_changes(&mut self, revision: Uuid, id: Uuid, command: Uuid, values: Result<Value>,
         window: &mut Window, cx: &mut Context<Self>)
     {
@@ -201,6 +233,7 @@ impl Workspace
                 {
                     view.draft = None;
                     view.terminal_draft = None;
+                    view.region_draft = None;
                     view.from_preflight = false;
                     view.pending = Some(receipt.new_revision);
                     view.error = None;
