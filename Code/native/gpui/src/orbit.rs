@@ -147,9 +147,15 @@ impl OrbitView
                 .child(control("cad-tilt", "위로 회전", 11).on_click(move_camera(0., 0.18, 1.)))
                 .child(control("cad-enlarge", "CAD 확대", 12).on_click(move_camera(0., 0., 1.25)))
                 .child(control("cad-reduce", "CAD 축소", 13).on_click(move_camera(0., 0., 0.8))))
-            .child(label("cad-picked", selection))
-            .when_some(target, |panel, source| panel.child(control("cad-show-source", "2D 설계에서 원본 찾기", 14)
-                .on_click(cx.listener(move |workspace, _, window, cx| workspace.locate_cad_source(source, window, cx)))))
+            .child(div().id("cad-picked").accessibility_id("cad-picked").role(Role::Status).aria_label(selection.clone()).child(selection))
+            .child(div().id("cad-body-navigation").role(Role::Group).aria_label("보이는 3D 몸체 선택").flex().flex_wrap().gap_2()
+                .when(visible_bodies != 0, |actions| actions
+                    .child(control("cad-body-previous", "이전 몸체 선택", 76)
+                        .on_click(cx.listener(|workspace, _, _, cx| workspace.step_cad_body(true, cx))))
+                    .child(control("cad-body-next", "다음 몸체 선택", 77)
+                        .on_click(cx.listener(|workspace, _, _, cx| workspace.step_cad_body(false, cx)))))
+                .when_some(target, |actions, source| actions.child(control("cad-show-source", "2D 설계에서 원본 찾기", 78)
+                    .on_click(cx.listener(move |workspace, _, window, cx| workspace.locate_cad_source(source, window, cx))))))
     }
 
     /// @brief 화면 투영과 선택만 갱신하고 봉인한 메시나 계산 설정에는 기록하지 않는다.
@@ -165,6 +171,32 @@ impl OrbitView
             }
         }
         *self.frame.borrow_mut() = None;
+    }
+}
+
+impl Workspace
+{
+    /// @brief 현재 화면에 투영된 몸체만 봉인 메시의 순서대로 선택한다.
+    fn step_cad_body(&mut self, backward: bool, cx: &mut Context<Self>)
+    {
+        if let Some(orbit) = &mut self.orbit
+        {
+            orbit.chosen = orbit.frame.borrow().as_ref()
+                .and_then(|frame| adjacent_body(&frame.visible_bodies, orbit.chosen, backward));
+            cx.notify();
+        }
+    }
+}
+
+fn adjacent_body(ordered: &[usize], selected: Option<usize>, backward: bool) -> Option<usize>
+{
+    let index = selected.and_then(|id| ordered.iter().position(|body| *body == id));
+    match (index, backward)
+    {
+        (None, true) | (Some(0), true) => ordered.last().copied(),
+        (Some(index), true) => ordered.get(index - 1).copied(),
+        (None, false) => ordered.first().copied(),
+        (Some(index), false) => ordered.get(index + 1).or_else(|| ordered.first()).copied(),
     }
 }
 
@@ -256,6 +288,7 @@ struct Frame
     camera: Camera,
     triangles: Vec<Triangle>,
     cut_lines: Vec<[Vertex; 2]>,
+    visible_bodies: Vec<usize>,
 }
 
 fn project(mesh: &CadMesh, bounds: Bounds<Pixels>, envelope: Envelope, camera: Camera,
@@ -277,8 +310,10 @@ fn project(mesh: &CadMesh, bounds: Bounds<Pixels>, envelope: Envelope, camera: C
     };
     let mut triangles = Vec::new();
     let mut cut_lines = Vec::new();
+    let mut visible_bodies = Vec::new();
     for (index, body) in mesh.bodies.iter().enumerate().filter(|(_, body)| !hidden.contains(&body.identity.layer_id))
     {
+        let first_triangle = triangles.len();
         let vertices: Vec<_> = body.vertices.iter().map(project_vertex).collect();
         for face in &body.triangles
         {
@@ -297,9 +332,13 @@ fn project(mesh: &CadMesh, bounds: Bounds<Pixels>, envelope: Envelope, camera: C
                 triangles.push(triangle(index, visible));
             }
         }
+        if triangles.len() > first_triangle
+        {
+            visible_bodies.push(index);
+        }
     }
     triangles.sort_by(|a, b| a.depth.total_cmp(&b.depth));
-    Frame { bounds, camera, triangles, cut_lines }
+    Frame { bounds, camera, triangles, cut_lines, visible_bodies }
 }
 
 fn triangle(body: usize, vertices: [Vertex; 3]) -> Triangle
@@ -380,6 +419,19 @@ mod tests
     use super::*;
 
     #[test]
+    fn body_navigation_wraps_in_mesh_order_and_skips_hidden_indices()
+    {
+        let visible = [0, 3, 8];
+        assert_eq!(adjacent_body(&visible, None, false), Some(0));
+        assert_eq!(adjacent_body(&visible, Some(3), false), Some(8));
+        assert_eq!(adjacent_body(&visible, Some(8), false), Some(0));
+        assert_eq!(adjacent_body(&visible, Some(0), true), Some(8));
+        assert_eq!(adjacent_body(&visible, Some(8), true), Some(3));
+        assert_eq!(adjacent_body(&visible, Some(2), true), Some(8));
+        assert_eq!(adjacent_body(&[], Some(2), false), None);
+    }
+
+    #[test]
     fn overlapping_faces_use_cursor_depth()
     {
         let triangle = |body, [a, b, c]: [f64; 3], depth| Triangle {
@@ -396,6 +448,7 @@ mod tests
             camera: Camera { azimuth: 0.0, elevation: 0.0, zoom: 1.0 },
             triangles: vec![triangle(2, [3.0, 0.0, 0.0], 1.0), triangle(6, [1.5, 1.5, 1.5], 1.5)],
             cut_lines: Vec::new(),
+            visible_bodies: vec![2, 6],
         };
         assert_eq!(hit(&frame, point(px(1.), px(1.))), Some(2));
         assert_eq!(hit(&frame, point(px(8.), px(1.))), Some(6));
