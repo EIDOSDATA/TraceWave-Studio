@@ -45,18 +45,42 @@ impl Project
     /// @brief 접수된 작업을 진행 중인 순서와 실제 기록 시각으로 정렬해 반환한다.
     pub fn desktop_job_list(&self) -> Vec<Value>
     {
+        self.desktop_job_preview(usize::MAX)
+    }
+
+    /// @brief 하단 요약에 쓸 작업을 전체 목록과 같은 기준으로 고른다.
+    pub fn desktop_job_preview(&self, limit: usize) -> Vec<Value>
+    {
         let mut jobs = self.state.jobs.values().collect::<Vec<_>>();
-        jobs.sort_by_key(|job| (!active(job), Reverse(job.accepted_at), job.id));
+        let order = |job: &&Job| (!active(job), Reverse(job.accepted_at), job.id);
+        if jobs.len() > limit
+        {
+            jobs.select_nth_unstable_by_key(limit, order);
+            jobs.truncate(limit);
+        }
+        jobs.sort_unstable_by_key(order);
         jobs.into_iter().map(summary).collect()
     }
 
     /// @brief 영속 작업의 이벤트를 최신순으로 읽고 조회에 필요한 원본 식별자를 함께 반환한다.
     pub fn desktop_job_events(&self) -> Vec<Value>
     {
+        self.desktop_event_preview(usize::MAX)
+    }
+
+    /// @brief 하단 로그에 표시할 최근 이벤트만 고른다.
+    pub fn desktop_event_preview(&self, limit: usize) -> Vec<Value>
+    {
         let mut events = self.state.jobs.values().flat_map(|job| job.events.iter().map(move |event| (job, event)))
             .collect::<Vec<_>>();
-        events.sort_unstable_by_key(|(job, event)| (Reverse(event["timestamp"].as_i64()), Reverse(job.accepted_at),
-            job.id, Reverse(event["seq"].as_u64())));
+        let order = |(job, event): &(&Job, &Value)| (Reverse(event["timestamp"].as_i64()), Reverse(job.accepted_at),
+            job.id, Reverse(event["seq"].as_u64()));
+        if events.len() > limit
+        {
+            events.select_nth_unstable_by_key(limit, order);
+            events.truncate(limit);
+        }
+        events.sort_unstable_by_key(order);
         events.into_iter().map(|(job, event)| json!({
             "job_id":job.id,"run_id":job.run_id,"scope":title(&job.operation),"revision":input_revision(job),
             "seq":event["seq"],"utc":event["timestamp"].as_i64().map(utc),"state":event["state"],

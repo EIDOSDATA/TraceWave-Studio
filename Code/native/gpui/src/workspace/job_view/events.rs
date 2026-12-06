@@ -142,6 +142,7 @@ impl Workspace
     {
         if let Some(jobs) = self.jobs.as_mut()
         {
+            self.job_dock = super::JobDock::Events;
             let view = EventView::new(&self.project, cx);
             view.focus_query(window, cx);
             jobs.events = Some(view);

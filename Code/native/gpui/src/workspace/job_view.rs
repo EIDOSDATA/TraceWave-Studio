@@ -11,8 +11,11 @@ use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
 mod diagnostics;
+mod dock;
 mod events;
 mod log;
+
+pub(super) use dock::JobDock;
 
 const PAGE_SIZE: usize = 12;
 
@@ -227,6 +230,7 @@ impl Workspace
     {
         self.cancel_board_drag(cx);
         self.pane = Pane::Jobs;
+        self.job_dock = JobDock::Jobs;
         let jobs = self.jobs.get_or_insert_with(|| JobView::new(cx));
         jobs.log = None;
         jobs.events = None;

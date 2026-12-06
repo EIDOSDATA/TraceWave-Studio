@@ -61,6 +61,7 @@ pub struct Workspace
     design_tab_focus: Option<FocusHandle>,
     output_tab_focus: Option<FocusHandle>,
     jobs: Option<job_view::JobView>,
+    job_dock: job_view::JobDock,
     pane: Pane,
     output: Option<OutputView>,
     pcb_import: Option<pcb_import::ImportView>,
@@ -156,6 +157,7 @@ impl Workspace
             design_tab_focus: None,
             output_tab_focus: None,
             jobs: None,
+            job_dock: job_view::JobDock::default(),
             pane: Pane::Design,
             output: None,
             pcb_import: None,
@@ -621,21 +623,24 @@ impl Render for Workspace
                 }));
         if let Some(jobs) = self.jobs.as_ref().filter(|_| self.pane == Pane::Jobs)
         {
-            return view.when_some(self.error.clone(), |panel, error| {
+            let contents = view.when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             }).child(jobs.render(&self.project, cx));
+            return self.with_job_dock(contents, cx);
         }
         if let Some(output) = self.output.as_ref().filter(|_| self.pane == Pane::Output)
         {
-            return view.child(output.render(&self.project,cx)).when_some(self.error.clone(), |panel, error| {
+            let contents = view.child(output.render(&self.project,cx)).when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });
+            return self.with_job_dock(contents, cx);
         }
         if let Some(results) = self.results.as_ref().filter(|_| self.pane == Pane::Results)
         {
-            return view.child(results.render(cx)).when_some(self.error.clone(), |panel, error| {
+            let contents = view.child(results.render(cx)).when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });
+            return self.with_job_dock(contents, cx);
         }
         self.geometry_property_focus.get_or_insert_with(|| cx.focus_handle().tab_index(46).tab_stop(true));
         self.drawing_tool_focus.get_or_insert_with(|| [33, 34].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
@@ -658,7 +663,7 @@ impl Render for Workspace
         {
             self.chart_panel(cx).into_any_element()
         };
-        view
+        let contents = view
             .child(div().w_full().grid().grid_cols(2).gap_4()
                 .child(self.board_panel(cx)).child(detail))
             .when_some(self.orbit.as_ref(), |view, orbit| {
@@ -669,7 +674,8 @@ impl Render for Workspace
             })
             .when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
-            })
+            });
+        self.with_job_dock(contents, cx)
     }
 }
 
