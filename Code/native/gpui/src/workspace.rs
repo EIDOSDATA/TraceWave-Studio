@@ -20,6 +20,7 @@ mod draw_geometry;
 mod geometry_properties;
 mod job_view;
 mod pcb_import;
+mod problems_view;
 
 use draw_geometry::Tool;
 
@@ -30,6 +31,7 @@ enum Pane
     Results,
     Output,
     Jobs,
+    Problems,
 }
 
 pub struct Workspace
@@ -62,6 +64,7 @@ pub struct Workspace
     output_tab_focus: Option<FocusHandle>,
     jobs: Option<job_view::JobView>,
     job_dock: job_view::JobDock,
+    problems: Option<problems_view::ProblemView>,
     pane: Pane,
     output: Option<OutputView>,
     pcb_import: Option<pcb_import::ImportView>,
@@ -158,6 +161,7 @@ impl Workspace
             output_tab_focus: None,
             jobs: None,
             job_dock: job_view::JobDock::default(),
+            problems: None,
             pane: Pane::Design,
             output: None,
             pcb_import: None,
@@ -621,6 +625,13 @@ impl Render for Workspace
                         cx.notify();
                     })))
                 }));
+        if let Some(problems) = self.problems.as_ref().filter(|_| self.pane == Pane::Problems)
+        {
+            let contents = view.when_some(self.error.clone(), |panel, error| {
+                panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
+            }).child(problems.render(&self.project, &self.drawing, &self.visibility, cx));
+            return self.with_job_dock(contents, cx);
+        }
         if let Some(jobs) = self.jobs.as_ref().filter(|_| self.pane == Pane::Jobs)
         {
             let contents = view.when_some(self.error.clone(), |panel, error| {

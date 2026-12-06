@@ -15,6 +15,7 @@ pub(in crate::workspace) enum JobDock
     #[default]
     Jobs,
     Events,
+    Problems,
 }
 
 impl Workspace
@@ -22,13 +23,16 @@ impl Workspace
     /// @brief 작업·로그 요약을 작업 화면 스크롤의 바깥 아래에 고정한다.
     pub(in crate::workspace) fn with_job_dock(&self, contents: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div>
     {
-        let expanded = self.pane == Pane::Jobs && self.jobs.as_ref().is_some_and(|view| match self.job_dock
+        let expanded = match self.job_dock
         {
-            JobDock::Jobs => view.events.is_none() && view.log.is_none(),
-            JobDock::Events => view.events.is_some(),
-        });
+            JobDock::Problems => self.pane == Pane::Problems,
+            JobDock::Jobs => self.pane == Pane::Jobs && self.jobs.as_ref().is_some_and(|view|
+                view.events.is_none() && view.log.is_none()),
+            JobDock::Events => self.pane == Pane::Jobs && self.jobs.as_ref().is_some_and(|view| view.events.is_some()),
+        };
         let tabs = div().flex().flex_wrap().gap_2()
-            .children([(JobDock::Jobs, "job-dock-jobs", "작업"), (JobDock::Events, "job-dock-events", "로그")]
+            .children([(JobDock::Problems, "job-dock-problems", "문제"),
+                (JobDock::Jobs, "job-dock-jobs", "작업"), (JobDock::Events, "job-dock-events", "로그")]
                 .into_iter().enumerate().map(|(index, (tab, id, title))| {
                     control(id, title, 2200 + index as isize).aria_selected(tab == self.job_dock)
                         .when(tab == self.job_dock, |button| button.bg(rgb(0xdceaf8)))
@@ -41,18 +45,26 @@ impl Workspace
             {
                 JobDock::Jobs => "작업 펼쳐 보기",
                 JobDock::Events => "로그 펼쳐 보기",
-            }, 2204).on_click(cx.listener(|workspace, _, window, cx| {
-                let tab = workspace.job_dock;
-                workspace.open_jobs(window, cx);
-                if tab == JobDock::Events
+                JobDock::Problems => "문제 펼쳐 보기",
+            }, 2205).on_click(cx.listener(|workspace, _, window, cx| {
+                match workspace.job_dock
                 {
-                    workspace.open_job_events(window, cx);
+                    JobDock::Problems => workspace.open_problems(window, cx),
+                    JobDock::Jobs => workspace.open_jobs(window, cx),
+                    JobDock::Events =>
+                    {
+                        workspace.open_jobs(window, cx);
+                        workspace.open_job_events(window, cx);
+                    }
                 }
             }))));
         let preview = match self.job_dock
         {
             JobDock::Jobs => self.dock_jobs(cx),
             JobDock::Events => self.dock_events(),
+            JobDock::Problems => self.problems.as_ref().map_or_else(
+                || div().child(label("job-dock-problem-empty", "검사한 입력이 없습니다.".to_owned())),
+                |problems| problems.render_preview(&self.project)),
         };
         div().id("project-with-job-dock").w_full().flex().flex_col().flex_1().min_h_0().gap_2().child(contents)
             .child(div().id("job-dock").accessibility_id("job-dock").role(Role::Group)
@@ -76,7 +88,7 @@ impl Workspace
                 let status = state(&row["state"]);
                 let action = row_action(row);
                 let title = format!("{task} · 입력 개정 {revision} · 상태 {status} · {action}");
-                Some(named_control_frame(format!("job-dock-row-{id}"), title, 2202 + index as isize)
+                Some(named_control_frame(format!("job-dock-row-{id}"), title, 2203 + index as isize)
                     .child(columns([task, revision.split('-').next().unwrap_or(revision), status, action], JOB_COLUMNS))
                     .on_click(cx.listener(move |workspace, _, window, cx| workspace.expand_dock_job(id, window, cx))))
             }))

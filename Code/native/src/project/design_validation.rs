@@ -5,9 +5,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+use super::Project;
+
 mod declared;
 pub(super) use declared::{layout_clearance,route};
 pub(crate) use declared::native_segment_gap;
+
+impl Project
+{
+    /// @brief 현재 편집 개정을 읽어 데스크톱과 공개 검증에서 사용하는 같은 진단을 반환한다.
+    pub fn desktop_design_problems(&self, purpose: &str) -> Result<Value>
+    {
+        let document = self.read_revision(self.head())?;
+        validate(&document, DesignPurpose::parse(&json!(purpose))?)
+    }
+}
 
 /// @brief 도메인 검사 결과를 현재 개정에 대한 읽기 요청으로 제공한다.
 pub(super) fn check_rules(document: &Value, data: &Value) -> Result<Value>
