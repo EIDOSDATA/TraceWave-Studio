@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::path::Path;
 use uuid::Uuid;
 
-use crate::workspace::{Workspace, control, scroll_focus};
+use crate::workspace::{Workspace, control, scroll_focus_if};
 
 pub(super) struct ExportView
 {
@@ -29,7 +29,9 @@ impl ExportView
     {
         let focus = std::array::from_fn(|index| cx.focus_handle().tab_index(78 + index as isize).tab_stop(true));
         let anchor = ScrollAnchor::for_handle(scroll.clone());
-        let subscriptions = std::array::from_fn(|index| scroll_focus(&focus[index], &anchor, window, cx));
+        let subscriptions = std::array::from_fn(|index| {
+            scroll_focus_if(&focus[index], &anchor, Window::last_input_was_keyboard, window, cx)
+        });
         Self { pending:None, notice:None, focus, anchor, _scroll:subscriptions }
     }
 

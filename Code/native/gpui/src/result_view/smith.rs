@@ -11,7 +11,7 @@ use tracewave_core::{PinnedResultQuery, Project};
 
 use super::{action, action_with_focus, array, source_conditions, status, table};
 use super::network::{impedance, sample_state, scalar};
-use crate::workspace::{Workspace, control, scroll_focus, stroke};
+use crate::workspace::{Workspace, control, scroll_focus, scroll_focus_if, stroke};
 
 const PAGE_SIZE: usize = 64;
 const MAX_EXTENT: f64 = 2.;
@@ -44,10 +44,10 @@ impl SmithView
         let chart_anchor = ScrollAnchor::for_handle(scroll.clone());
         let marker_anchor = ScrollAnchor::for_handle(scroll.clone());
         let subscriptions = [
-            scroll_focus(&chart_focus, &chart_anchor, window, cx),
+            scroll_focus_if(&chart_focus, &chart_anchor, Window::last_input_was_keyboard, window, cx),
             scroll_focus(&marker_focus, &marker_anchor, window, cx),
-            scroll_focus(&previous_page, &marker_anchor, window, cx),
-            scroll_focus(&next_page, &marker_anchor, window, cx),
+            scroll_focus_if(&previous_page, &marker_anchor, Window::last_input_was_keyboard, window, cx),
+            scroll_focus_if(&next_page, &marker_anchor, Window::last_input_was_keyboard, window, cx),
         ];
         Self {
             page: Value::Null,

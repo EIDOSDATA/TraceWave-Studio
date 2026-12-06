@@ -2,6 +2,7 @@
 
 mod radiation;
 mod pattern;
+mod power;
 mod field;
 mod network;
 mod smith;
@@ -17,7 +18,7 @@ mod matching;
 mod transform;
 
 use gpui::{
-    ClickEvent, Context, Div, FocusHandle, Role, ScrollHandle, Stateful, Window, div, prelude::*, px, rgb,
+    ClickEvent, Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
 use tracewave_core::Project;
@@ -89,6 +90,7 @@ pub(crate) struct ResultView
     tab: Tab,
     network: NetworkView,
     smith: SmithView,
+    power: power::PowerView,
     radiation: RadiationView,
     pattern: PatternView,
     field: FieldView,
@@ -108,6 +110,8 @@ pub(crate) struct ResultView
     next_page: FocusHandle,
     previous_frequency: FocusHandle,
     next_frequency: FocusHandle,
+    frequency_anchor: ScrollAnchor,
+    _frequency_scroll: [Subscription; 2],
     error: Option<String>,
 }
 
@@ -116,6 +120,13 @@ impl ResultView
     /// @brief 현재 프로젝트의 결과 목록을 첫 페이지에서 연다.
     pub(crate) fn open(project: &Project, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
+        let previous_frequency = cx.focus_handle().tab_index(33).tab_stop(true);
+        let next_frequency = cx.focus_handle().tab_index(34).tab_stop(true);
+        let frequency_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let frequency_scroll = [
+            crate::workspace::scroll_focus_if(&previous_frequency, &frequency_anchor, Window::last_input_was_keyboard, window, cx),
+            crate::workspace::scroll_focus_if(&next_frequency, &frequency_anchor, Window::last_input_was_keyboard, window, cx),
+        ];
         let mut view = Self {
             scope: Scope::Current,
             page: Value::Null,
@@ -125,6 +136,7 @@ impl ResultView
             tab: Tab::Network,
             network: NetworkView::new(scroll, window, cx),
             smith: SmithView::new(scroll, window, cx),
+            power: power::PowerView::new(scroll, window, cx),
             radiation: RadiationView::new(cx),
             pattern: PatternView::new(cx),
             field: FieldView::new(),
@@ -142,8 +154,10 @@ impl ResultView
             back_focus: cx.focus_handle().tab_index(24).tab_stop(true),
             previous_page: cx.focus_handle().tab_index(31).tab_stop(true),
             next_page: cx.focus_handle().tab_index(32).tab_stop(true),
-            previous_frequency: cx.focus_handle().tab_index(33).tab_stop(true),
-            next_frequency: cx.focus_handle().tab_index(34).tab_stop(true),
+            previous_frequency,
+            next_frequency,
+            frequency_anchor,
+            _frequency_scroll: frequency_scroll,
             error: None,
         };
         view.read_list(project, 0, Value::Null);
@@ -638,6 +652,10 @@ impl ResultView
             return panel.child(self.transform.actions(&self.detail,cx))
                 .child(self.smith.render(&self.detail, self.source_identity(), cx));
         }
+        if self.tab == Tab::Power
+        {
+            return panel.child(self.power.render(self, cx));
+        }
         panel = panel.child(self.source_identity());
         if self.tab == Tab::Field
         {
@@ -647,10 +665,9 @@ impl ResultView
         {
             let message = match self.tab
             {
-                Tab::Power => "전력과 효율 미기록",
                 Tab::Polarization => "방사 편파 미기록",
                 Tab::Pattern => "방사 패턴 미기록",
-                Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
+                Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
             };
             return panel.child(status("result-power-state", message.to_owned()))
                 .child(warnings(&self.metrics));
@@ -664,39 +681,38 @@ impl ResultView
         {
             return panel.child(status("result-power-state", "기록 주파수 미정".to_owned()));
         };
-        panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
-                .child(status("result-frequency", format!("관측 주파수 {:.9} GHz", frequency / 1e9)))
-                .when(self.frequency > 0, |line| line.child(
-                    control("result-frequency-prev", "이전 주파수", 33).track_focus(&self.previous_frequency)
-                        .on_click(action_with_focus(cx, |view, project| {
-                            view.frequency = view.frequency.saturating_sub(1);
-                            view.load_radiation(project);
-                            (view.frequency == 0).then(|| view.next_frequency.clone())
-                        })),
-                ))
-                .when(self.frequency + 1 < samples.len(), |line| line.child(
-                    control("result-frequency-next", "다음 주파수", 34).track_focus(&self.next_frequency)
-                        .on_click(action_with_focus(cx, |view, project| {
-                            view.frequency += 1;
-                            view.load_radiation(project);
-                            (view.frequency + 1 == array(&view.metrics["rows"]).len())
-                                .then(|| view.previous_frequency.clone())
-                        })),
-                )));
+        panel = panel.child(self.frequency_controls(samples.len(), frequency, cx));
         match self.tab
         {
-            Tab::Power => {}
-            Tab::Polarization => return panel.child(self.radiation.render(&self.detail, cx)),
-            Tab::Pattern => return panel.child(self.pattern.render(cx)),
-            Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
+            Tab::Polarization => panel.child(self.radiation.render(&self.detail, cx)),
+            Tab::Pattern => panel.child(self.pattern.render(cx)),
+            Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
         }
-        let rows = array(&self.metrics["table_rows"]).iter()
-            .filter(|row| row["frequency_hz"].as_f64() == Some(frequency)).collect::<Vec<_>>();
-        panel.child(power_table(&rows))
-            .child(status("result-power-state", "독립 물리 검증 미확립".to_owned()))
-            .children(array(&sample["reasons"]).iter().filter_map(Value::as_str).enumerate()
-                .map(|(index, text)| status(format!("result-power-reason-{index}"), text.to_owned())))
-            .child(warnings(&self.metrics))
+    }
+
+    /// @brief 원본에 봉인된 관측 주파수를 선택하고 이동 버튼 초점을 유지한다.
+    fn frequency_controls(&self, count: usize, frequency: f64, cx: &mut Context<Workspace>) -> Stateful<Div>
+    {
+        div().id("result-frequency-controls").anchor_scroll(Some(self.frequency_anchor.clone()))
+            .flex().flex_wrap().items_center().gap_2()
+            .child(status("result-frequency", format!("관측 주파수 {:.9} GHz", frequency / 1e9)))
+            .when(self.frequency > 0, |line| line.child(
+                control("result-frequency-prev", "이전 주파수", 33).track_focus(&self.previous_frequency)
+                    .on_click(action_with_focus(cx, |view, project| {
+                        view.frequency = view.frequency.saturating_sub(1);
+                        view.load_radiation(project);
+                        (view.frequency == 0).then(|| view.next_frequency.clone())
+                    })),
+            ))
+            .when(self.frequency + 1 < count, |line| line.child(
+                control("result-frequency-next", "다음 주파수", 34).track_focus(&self.next_frequency)
+                    .on_click(action_with_focus(cx, |view, project| {
+                        view.frequency += 1;
+                        view.load_radiation(project);
+                        (view.frequency + 1 == array(&view.metrics["rows"]).len())
+                            .then(|| view.previous_frequency.clone())
+                    })),
+            ))
     }
 }
 

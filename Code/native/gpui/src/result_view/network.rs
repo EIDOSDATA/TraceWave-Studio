@@ -12,7 +12,7 @@ use tracewave_core::{ComparisonPoint, PinnedResultQuery, Project};
 
 use super::{action, action_with_focus, array, source_conditions, status, table};
 use crate::note::Note;
-use crate::workspace::{Workspace, control, named_control, scroll_focus, stroke};
+use crate::workspace::{Workspace, control, named_control, scroll_focus_if, stroke};
 
 const PAGE_SIZE: usize = 64;
 const MODES: [(&str, &str); 4] = [
@@ -54,8 +54,8 @@ impl NetworkView
         let chart_anchor = ScrollAnchor::for_handle(scroll.clone());
         let marker_anchor = ScrollAnchor::for_handle(scroll.clone());
         let scroll = [
-            scroll_focus(&chart_focus, &chart_anchor, window, cx),
-            scroll_focus(&field_focus, &marker_anchor, window, cx),
+            scroll_focus_if(&chart_focus, &chart_anchor, Window::last_input_was_keyboard, window, cx),
+            scroll_focus_if(&field_focus, &marker_anchor, Window::last_input_was_keyboard, window, cx),
         ];
         Self {
             page: Value::Null,
