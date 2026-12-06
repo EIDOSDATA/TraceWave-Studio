@@ -708,8 +708,8 @@ impl Render for Workspace
                     cx.notify();
                 })))
                 .child(control("show-results", "결과", 17).track_focus(&results_focus)
-                    .aria_selected(self.pane == Pane::Results).on_click(cx.listener(|this, _, _, cx| {
-                    this.show_result_list(cx);
+                    .aria_selected(self.pane == Pane::Results).on_click(cx.listener(|this, _, window, cx| {
+                    this.show_result_list(window, cx);
                     cx.notify();
                 })))
                 .child(control("show-output", "출력", 21).track_focus(&output_focus)
@@ -742,7 +742,7 @@ impl Render for Workspace
                     .on_click(cx.listener(|this,_,_,cx| this.return_to_original(cx)))))
                 .when(self.pane == Pane::Design, |row| row.child(
                     control("show-matching", "외부 정합망", 18).on_click(cx.listener(|this, _, window, cx| {
-                        let results = this.results.get_or_insert_with(|| ResultView::open(&this.project, cx));
+                        let results = this.results.get_or_insert_with(|| ResultView::open(&this.project, &this.scroll, window, cx));
                         let focus = results.open_matching(&this.project,cx);
                         this.pane = Pane::Results;
                         this.scroll.set_offset(Default::default());
@@ -940,7 +940,7 @@ impl Render for Workspace
 
 impl Workspace
 {
-    fn show_result_list(&mut self, cx: &mut Context<Self>)
+    fn show_result_list(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(results) = &mut self.results
         {
@@ -948,7 +948,7 @@ impl Workspace
         }
         else
         {
-            self.results = Some(ResultView::open(&self.project, cx));
+            self.results = Some(ResultView::open(&self.project, &self.scroll, window, cx));
         }
         self.cancel_board_drag(cx);
         self.pane = Pane::Results;
@@ -958,7 +958,7 @@ impl Workspace
     /// @brief 급전 출처에서 결과 원본과 복소 회로망 표본을 선택하도록 이동한다.
     fn open_port_reference_results(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        self.show_result_list(cx);
+        self.show_result_list(window, cx);
         if let Some(results) = &mut self.results
         {
             results.open_port_network(&self.project);

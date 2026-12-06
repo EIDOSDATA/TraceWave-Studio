@@ -200,7 +200,7 @@ fn recorded(value: &Value) -> &'static str
     }
 }
 
-fn validation_state(value: &Value) -> &str
+pub(super) fn validation_state(value: &Value) -> &str
 {
     match value.as_str()
     {

@@ -344,7 +344,7 @@ impl Workspace
             cx.notify();
             return;
         }
-        let mut results = ResultView::open(&self.project, cx);
+        let mut results = ResultView::open(&self.project, &self.scroll, window, cx);
         if let Some(error) = results.open_completed_job(&self.project, run)
         {
             self.error = Some(error);

@@ -17,7 +17,7 @@ mod matching;
 mod transform;
 
 use gpui::{
-    ClickEvent, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb,
+    ClickEvent, Context, Div, FocusHandle, Role, ScrollHandle, Stateful, Window, div, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
 use tracewave_core::Project;
@@ -114,7 +114,7 @@ pub(crate) struct ResultView
 impl ResultView
 {
     /// @brief 현재 프로젝트의 결과 목록을 첫 페이지에서 연다.
-    pub(crate) fn open(project: &Project, cx: &mut Context<Workspace>) -> Self
+    pub(crate) fn open(project: &Project, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let mut view = Self {
             scope: Scope::Current,
@@ -123,7 +123,7 @@ impl ResultView
             metrics: Value::Null,
             frequency: 0,
             tab: Tab::Network,
-            network: NetworkView::new(cx),
+            network: NetworkView::new(scroll, window, cx),
             smith: SmithView::new(cx),
             radiation: RadiationView::new(cx),
             pattern: PatternView::new(cx),
@@ -131,7 +131,7 @@ impl ResultView
             comparison: ComparisonView::new(cx),
             study: StudyView::new(cx),
             sweep: SweepView::new(cx),
-            export: ExportView::default(),
+            export: ExportView::new(scroll, window, cx),
             import: ImportView::new(cx),
             measurement: MeasurementView::new(cx),
             target_assessment: TargetAssessmentView::new(cx),
@@ -235,7 +235,7 @@ impl ResultView
     fn open_scope(&mut self, project: &Project, scope: Scope)
     {
         self.scope = scope;
-        self.export = ExportView::default();
+        self.export.reset();
         self.transform.reset_selection();
         self.page = Value::Null;
         self.detail = Value::Null;
@@ -298,7 +298,7 @@ impl ResultView
     /// @brief 표의 원본과 고정 식별자를 코어에 보내고 기록된 관측값만 읽는다.
     fn select(&mut self, project: &Project, source: Value)
     {
-        self.export = ExportView::default();
+        self.export.reset();
         self.transform.reset_selection();
         self.detail = Value::Null;
         self.metrics = Value::Null;
@@ -512,6 +512,31 @@ impl ResultView
                 )))
     }
 
+    /// @brief 선택한 자료의 봉인 식별자와 입력 당시의 기준면을 표시한다.
+    fn source_identity(&self) -> Div
+    {
+        let revision = &self.detail["source_revision"];
+        let revision_id = revision["id"].as_str().unwrap_or_default();
+        let revision_status = if self.detail["is_current_design"] == true
+        {
+            "현재 설계"
+        }
+        else
+        {
+            "과거 설계"
+        };
+        let planes = array(&self.detail["descriptor"]["reference_planes"]).iter()
+            .filter_map(Value::as_str).collect::<Vec<_>>();
+        div().flex().flex_col().gap_2()
+            .child(status("result-selection", self.detail["label"].as_str().unwrap_or_default().to_owned()))
+            .child(status("result-revision", format!("입력 개정 {revision_id} · {revision_status}")))
+            .when_some(self.detail["source"]["snapshot_id"].as_str(), |panel, id|
+                panel.child(status("result-snapshot", format!("보존 스냅샷 {id}"))))
+            .child(status("result-dataset-digest", format!("자료 SHA-256 {}",
+                self.detail["pin"]["dataset_sha256"].as_str().unwrap_or_default())))
+            .when(!planes.is_empty(), |panel| panel.child(status("result-plane", format!("기준면 {}", planes.join(", ")))))
+    }
+
     fn result(&self, cx: &mut Context<Workspace>) -> Div
     {
         let heading = match self.tab
@@ -600,33 +625,18 @@ impl ResultView
         {
             return panel.child(status("result-power-state", "결과 원본을 선택하십시오.".to_owned()));
         }
-        let revision = &self.detail["source_revision"];
-        let revision_id = revision["id"].as_str().unwrap_or_default();
-        let revision_status = if self.detail["is_current_design"] == true { "현재 설계" } else { "과거 설계" };
-        panel = panel
-            .child(status("result-selection", self.detail["label"].as_str().unwrap_or_default().to_owned()))
-            .child(status("result-revision", format!("입력 개정 {revision_id} · {revision_status}")))
-            .when_some(self.detail["source"]["snapshot_id"].as_str(), |panel, id|
-                panel.child(status("result-snapshot", format!("보존 스냅샷 {id}"))))
-            .child(status("result-dataset-digest", format!("자료 SHA-256 {}",
-                self.detail["pin"]["dataset_sha256"].as_str().unwrap_or_default())));
-        let planes = array(&self.detail["descriptor"]["reference_planes"]).iter()
-            .filter_map(Value::as_str).collect::<Vec<_>>();
-        if !planes.is_empty()
-        {
-            panel = panel.child(status("result-plane", format!("기준면 {}", planes.join(", "))));
-        }
-        if self.tab == Tab::Field
-        {
-            return panel.child(self.field.render(cx));
-        }
         if self.tab == Tab::Network
         {
             return panel.children(self.study.return_to_report(&self.detail["source"], cx))
                 .children(self.sweep.return_to_candidates(&self.detail["source"], cx))
-                .child(self.transform.actions(&self.detail,cx))
+                .child(self.network.render(&self.detail, self.source_identity(), cx))
                 .child(self.export.render(&self.detail, self.network.has_fixed_markers(), cx))
-                .child(self.network.render(&self.detail["descriptor"], cx));
+                .child(self.transform.actions(&self.detail,cx));
+        }
+        panel = panel.child(self.source_identity());
+        if self.tab == Tab::Field
+        {
+            return panel.child(self.field.render(cx));
         }
         if self.tab == Tab::Smith
         {

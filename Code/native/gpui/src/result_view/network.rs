@@ -1,7 +1,7 @@
 //! @brief 고정한 복소 회로망 채널과 기록 주파수의 정확한 마커를 표시한다.
 
 use gpui::{
-    Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, Pixels, Point, Role, Window,
+    Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, Pixels, Point, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
     canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use serde_json::Value;
@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use tracewave_core::{ComparisonPoint, PinnedResultQuery, Project};
 
-use super::{action, action_with_focus, array, status, table};
+use super::{action, action_with_focus, advanced::validation_state, array, status, table};
 use crate::note::Note;
-use crate::workspace::{Workspace, control, named_control, stroke};
+use crate::workspace::{Workspace, control, named_control, scroll_focus, section_title, stroke};
 
 const PAGE_SIZE: usize = 64;
 const MODES: [(&str, &str); 4] = [
@@ -30,6 +30,10 @@ pub(super) struct NetworkView
     channel: [usize; 2],
     mode: usize,
     marker: usize,
+    chart_focus: FocusHandle,
+    chart_anchor: ScrollAnchor,
+    marker_anchor: ScrollAnchor,
+    _scroll: [Subscription; 2],
     previous_page: FocusHandle,
     next_page: FocusHandle,
     error: Option<String>,
@@ -38,13 +42,21 @@ pub(super) struct NetworkView
 
 impl NetworkView
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let input = cx.new(|cx| {
             let mut note = Note::new("network-exact-frequency", "정확한 주파수 Hz", cx);
             note.focus = note.focus.tab_index(74);
             note
         });
+        let chart_focus = cx.focus_handle().tab_index(66).tab_stop(true);
+        let field_focus = input.read(cx).focus.clone();
+        let chart_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let marker_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let scroll = [
+            scroll_focus(&chart_focus, &chart_anchor, window, cx),
+            scroll_focus(&field_focus, &marker_anchor, window, cx),
+        ];
         Self {
             page: Value::Null,
             exact: Value::Null,
@@ -54,6 +66,10 @@ impl NetworkView
             channel: [0, 0],
             mode: 0,
             marker: 0,
+            chart_focus,
+            chart_anchor,
+            marker_anchor,
+            _scroll: scroll,
             previous_page: cx.focus_handle().tab_index(70).tab_stop(true),
             next_page: cx.focus_handle().tab_index(71).tab_stop(true),
             error: None,
@@ -152,18 +168,19 @@ impl NetworkView
         }
     }
 
-    pub(super) fn render(&self, descriptor: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, detail: &Value, identity: Div, cx: &mut Context<Workspace>) -> Div
     {
         let mut panel = div().w_full().flex().flex_col().gap_2();
         if let Some(error) = &self.error
         {
-            return panel.child(alert("network-page-error", error));
+            return panel.child(identity).child(alert("network-page-error", error));
         }
         let samples = array(&self.page["samples"]);
         let Some(sample) = samples.get(self.marker) else
         {
-            return panel;
+            return panel.child(identity);
         };
+        let descriptor = &detail["descriptor"];
         let names = array(&descriptor["port_names"]);
         let [row, column] = self.channel;
         let kind = self.page["parameter_kind"].as_str().unwrap_or_default();
@@ -200,22 +217,42 @@ impl NetworkView
         let fixed: Vec<_> = self.fixed.get(&self.channel).into_iter().flat_map(|points| points.keys().copied()).collect();
         let first = plot.points[0].0 / 1e9;
         let last = plot.points[plot.points.len() - 1].0 / 1e9;
+        let x_ticks = axis_ticks(plot.horizontal);
+        let y_ticks = axis_ticks(plot.vertical);
+        let chart = div().id("network-chart").accessibility_id("network-chart")
+            .role(Role::Image).aria_label(chart_name).track_focus(&self.chart_focus)
+            .w_full().h(px(226.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
+            .focus(|style| style.border_color(rgb(0x125ca5)))
+            .on_click(cx.listener(|workspace, event: &ClickEvent, _, cx| {
+                if let ClickEvent::Mouse(event) = event
+                {
+                    workspace.update_results(|view, _| view.network.pick(event.up.position.x));
+                    cx.notify();
+                }
+            }))
+            .child(canvas(move |box_bounds, _, _| bounds.set(Some(chart_frame(box_bounds))), move |bounds, _, window, _| {
+                plot.paint(window, chart_frame(bounds), marker, &fixed, mode == 2);
+            }).size_full());
+        let axes = div().flex().flex_col().gap_1()
+            .child(status("network-y-units", format!("{channel} · {mode_name}")))
+            .child(div().flex().gap_1()
+                .child(div().w(px(60.)).flex_none().flex().flex_col().py_2()
+                    .when(y_ticks.len() > 1, |axis| axis.justify_between())
+                    .when(y_ticks.len() == 1, |axis| axis.justify_center())
+                    .children(y_ticks.into_iter().rev().enumerate().map(|(index, value)|
+                        status(format!("network-y-tick-{index}"), axis_number(value)).text_xs().whitespace_nowrap())))
+                .child(div().flex_1().min_w_0().child(chart)))
+            .child(div().ml(px(60.)).px_2().flex()
+                .when(x_ticks.len() > 1, |axis| axis.justify_between())
+                .when(x_ticks.len() == 1, |axis| axis.justify_center())
+                .children(x_ticks.into_iter().enumerate().map(|(index, value)|
+                    status(format!("network-x-tick-{index}"), axis_number(value / 1e9)).text_xs().whitespace_nowrap())))
+            .child(status("network-frequency-span", format!("주파수 {first:.9}–{last:.9} GHz · 표본 {}–{} / {total}",
+                offset + 1, offset + samples.len())));
         panel
-            .child(div().id("network-chart").accessibility_id("network-chart")
-                .role(Role::Image).aria_label(chart_name)
-                .w_full().h(px(226.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
-                .on_click(cx.listener(|workspace, event: &ClickEvent, _, cx| {
-                    if let ClickEvent::Mouse(event) = event
-                    {
-                        workspace.update_results(|view, _| view.network.pick(event.up.position.x));
-                        cx.notify();
-                    }
-                }))
-                .child(canvas(move |box_bounds, _, _| bounds.set(Some(chart_frame(box_bounds))), move |bounds, _, window, _| {
-                    plot.paint(window, chart_frame(bounds), marker, &fixed, mode == 2);
-                }).size_full()))
-            .child(status("network-frequency-span", format!("{first:.9}–{last:.9} GHz · 표본 {}–{} / {total}",
-                offset + 1, offset + samples.len())))
+            .child(div().id("network-chart-area").anchor_scroll(Some(self.chart_anchor.clone())).flex().flex_wrap().items_start().gap_3()
+                .child(div().flex_1().min_w(px(310.)).child(axes))
+                .child(self.conditions(detail, sample, identity)))
             .child(div().flex().flex_wrap().gap_2()
                 .when(offset > 0, |line| line.child(
                     control("network-page-prev", "이전 페이지", 70).track_focus(&self.previous_page)
@@ -243,6 +280,45 @@ impl NetworkView
             .child(self.marker_panel(sample, descriptor, mode, cx))
     }
 
+    /// @brief 표시 포트와 같은 표본의 기준 임피던스 및 원래 검증 상태를 모아 표시한다.
+    fn conditions(&self, detail: &Value, sample: &Value, identity: Div) -> gpui::Stateful<Div>
+    {
+        let descriptor = &detail["descriptor"];
+        let names = array(&descriptor["port_names"]);
+        let [row, column] = self.channel;
+        let port = |index: usize| format!("{} / {}", names[index].as_str().unwrap_or("미정"), impedance(&sample["z0_ohm"][index]));
+        let source = match detail["source"]["kind"].as_str()
+        {
+            Some("solver") => "완료 해석 원본",
+            Some("sweep") => "설계 스윕 후보",
+            _ if detail["source"]["snapshot_id"].is_string() => "보존 스냅샷 자료",
+            _ => "저장 개정 자료",
+        };
+        let reference = if row == column
+        {
+            format!("포트 / Z0 {}", port(row))
+        }
+        else
+        {
+            format!("출력 포트 / Z0 {} · 입력 포트 / Z0 {}", port(row), port(column))
+        };
+        let states = &detail["states"];
+        div().id("network-result-conditions").accessibility_id("network-result-conditions")
+            .role(Role::Group).aria_label("선택한 결과 조건")
+            .w(px(234.)).max_w_full().flex_none().flex().flex_col().gap_2().p_2()
+            .bg(rgb(0xf8fafc)).border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3))
+            .child(section_title("결과 조건"))
+            .child(status("network-result-origin", source.to_owned()))
+            .child(identity)
+            .child(status("network-result-reference", reference))
+            .when(descriptor["z0_frequency_dependent"] == true, |panel| panel.child(status("network-result-variable-reference",
+                "기준 임피던스는 선택 표본의 주파수에 해당합니다.".to_owned())))
+            .child(status("network-result-validation", format!("수치 {} · 물리 {}",
+                validation_state(&states["numerical"]), validation_state(&states["physics"]))))
+            .child(status("network-result-physical-evidence", format!("제작 {} · 측정 {}",
+                validation_state(&states["manufacturing"]), validation_state(&states["measurement"]))))
+    }
+
     fn pick(&mut self, x: Pixels)
     {
         let samples = array(&self.page["samples"]);
@@ -257,7 +333,7 @@ impl NetworkView
         }
     }
 
-    fn marker_panel(&self, sample: &Value, descriptor: &Value, mode: usize, cx: &mut Context<Workspace>) -> Div
+    fn marker_panel(&self, sample: &Value, descriptor: &Value, mode: usize, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
         let input = self.input.clone();
         let input_focus = self.input.read(cx).focus.clone();
@@ -289,7 +365,7 @@ impl NetworkView
             (id, vec![title.to_owned(), format!("{frequency:.9} GHz"), magnitude, complex,
                 reference, sample_state(&sample["status"]).to_owned()])
         }).collect();
-        div().flex().flex_col().gap_2()
+        div().id("network-marker-area").anchor_scroll(Some(self.marker_anchor.clone())).flex().flex_col().gap_2()
             .child(table("network-marker-table", "고정 회로망 표본", &["마커", "주파수", "표시 값", "복소값", "기준 Z0", "상태"], rows))
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(div().w(px(240.)).child(self.input.clone()))
@@ -613,6 +689,31 @@ fn at_fraction(value: f64, range: [f64; 2]) -> f32
     {
         ((value * 0.5 - low * 0.5) / (high * 0.5 - low * 0.5)) as f32
     }
+}
+
+fn axis_number(value: f64) -> String
+{
+    if value == 0.
+    {
+        return "0".to_owned();
+    }
+    if !(1e-3..1e4).contains(&value.abs())
+    {
+        return format!("{value:.2e}");
+    }
+    format!("{value:.4}").trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn axis_ticks([low, high]: [f64; 2]) -> Vec<f64>
+{
+    if low == high
+    {
+        return vec![low];
+    }
+    (0..=4).map(|index| {
+        let fraction = f64::from(index) / 4.;
+        low * (1. - fraction) + high * fraction
+    }).collect()
 }
 
 fn chart_frame(bounds: Bounds<Pixels>) -> Bounds<Pixels>

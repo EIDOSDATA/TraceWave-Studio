@@ -1,17 +1,19 @@
 //! @brief 고정 결과의 저장 경로 선택과 실제 교환 파일 게시 상태를 보여 준다.
 
-use gpui::{Context, Div, Role, div, prelude::*};
+use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::Value;
 use std::path::Path;
 use uuid::Uuid;
 
-use crate::workspace::{Workspace, control};
+use crate::workspace::{Workspace, control, scroll_focus};
 
-#[derive(Default)]
 pub(super) struct ExportView
 {
     pending: Option<Uuid>,
     notice: Option<(String, bool)>,
+    focus: [FocusHandle; 5],
+    anchor: ScrollAnchor,
+    _scroll: [Subscription; 5],
 }
 
 #[derive(Clone, Copy)]
@@ -23,6 +25,21 @@ enum ExportKind
 
 impl ExportView
 {
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    {
+        let focus = std::array::from_fn(|index| cx.focus_handle().tab_index(78 + index as isize).tab_stop(true));
+        let anchor = ScrollAnchor::for_handle(scroll.clone());
+        let subscriptions = std::array::from_fn(|index| scroll_focus(&focus[index], &anchor, window, cx));
+        Self { pending:None, notice:None, focus, anchor, _scroll:subscriptions }
+    }
+
+    /// @brief 원본을 바꾸면 이전 출력 요청과 표시를 지우고 키보드 위치는 유지한다.
+    pub(super) fn reset(&mut self)
+    {
+        self.pending = None;
+        self.notice = None;
+    }
+
     pub(super) fn render(&self, description: &Value, has_markers: bool, cx: &mut Context<Workspace>) -> Div
     {
         let formats = super::array(&description["available_exports"]);
@@ -39,9 +56,10 @@ impl ExportView
         let active = self.pending.is_none();
         div().flex().flex_col().gap_1()
             .child(div().id("result-export-formats").accessibility_id("result-export-formats").role(Role::Group)
-                .aria_label("결과와 당시 조건 내보내기").tab_group().tab_index(39).flex().flex_wrap().gap_2()
+                .aria_label("결과와 당시 조건 내보내기")
+                .anchor_scroll(Some(self.anchor.clone())).flex().flex_wrap().gap_2()
                 .children(controls.map(|(index, id, label, kind)| {
-                    control(id, label, index)
+                    control(id, label, 78 + index).track_focus(&self.focus[index as usize])
                         .when(!active, |button| button.opacity(0.55).tab_stop(false))
                         .when(active, |button| button.on_click(cx.listener(move |workspace, _, _, cx| begin(workspace, kind, cx))))
                 })))
