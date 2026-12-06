@@ -1,7 +1,7 @@
 //! @brief 과거 결과의 원래 주파수와 구성 개정을 선택한 저장 조건에 대조한다.
 
-use super::{Workspace, control, frequency::{band_comparison_rows, first_difference}, label, named_control, rows, section_title,
-    table_with_spans, text, uuid};
+use super::{Workspace, band_adoption::{AdoptionDraft, AdoptionKind}, control, frequency::{band_comparison_rows, first_difference},
+    label, named_control, rows, section_title, table_with_spans, text, uuid};
 use crate::workspace::scroll_focus;
 use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::Value;
@@ -16,17 +16,20 @@ pub(super) struct HistoricalComparison
     opened: bool,
     selected: Option<Uuid>,
     report: Option<Result<Value>>,
+    pub(super) draft: Option<AdoptionDraft>,
     results_offset: usize,
     configuration_offset: usize,
     open: FocusHandle,
     close: FocusHandle,
     detail: FocusHandle,
+    pub(super) adopt: FocusHandle,
     result_pages: [FocusHandle; 2],
     config_pages: [FocusHandle; 2],
     open_anchor: ScrollAnchor,
     choices_anchor: ScrollAnchor,
     detail_anchor: ScrollAnchor,
     config_anchor: ScrollAnchor,
+    adopt_anchor: ScrollAnchor,
     _scroll: Vec<Subscription>,
 }
 
@@ -38,6 +41,7 @@ impl HistoricalComparison
         let choices_anchor = ScrollAnchor::for_handle(scroll.clone());
         let detail_anchor = ScrollAnchor::for_handle(scroll.clone());
         let config_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let adopt_anchor = ScrollAnchor::for_handle(scroll.clone());
         let mut subscriptions = Vec::new();
         let mut focus = |tab, anchor: &ScrollAnchor| {
             let handle = cx.focus_handle().tab_index(tab).tab_stop(true);
@@ -49,8 +53,9 @@ impl HistoricalComparison
         let result_pages = std::array::from_fn(|index| focus(44 + index as isize, &choices_anchor));
         let detail = focus(54, &detail_anchor);
         let config_pages = std::array::from_fn(|index| focus(55 + index as isize, &config_anchor));
-        Self { opened:false, selected:None, report:None, results_offset:0, configuration_offset:0, open, close, detail, result_pages,
-            config_pages, open_anchor, choices_anchor, detail_anchor, config_anchor, _scroll:subscriptions }
+        let adopt = focus(57, &adopt_anchor);
+        Self { opened:false, selected:None, report:None, draft:None, results_offset:0, configuration_offset:0, open, close, detail, adopt,
+            result_pages, config_pages, open_anchor, choices_anchor, detail_anchor, config_anchor, adopt_anchor, _scroll:subscriptions }
     }
 
     pub(super) fn clear(&mut self)
@@ -58,6 +63,7 @@ impl HistoricalComparison
         self.opened = false;
         self.selected = None;
         self.report = None;
+        self.draft = None;
         self.results_offset = 0;
         self.configuration_offset = 0;
     }
@@ -84,11 +90,12 @@ impl HistoricalComparison
         {
             return Some(div().child(choices.child(label("solver-historical-empty", "비교할 완료 해석이 없습니다.".to_owned()))));
         }
-        let choices = choices.child(self.result_choices(results, cx));
+        let choices = choices.when(self.draft.is_none(), |choices| choices.child(self.result_choices(results, cx)));
         let panel = div().flex().flex_col().gap_3().child(choices);
         Some(match &self.report
         {
-            Some(Ok(report)) => panel.child(self.details(report, cx)),
+            Some(Ok(report)) => panel.child(self.details(report, cx))
+                .when(report.get("historical").is_some(), |pane| pane.child(self.adoption(report, cx))),
             Some(Err(error)) =>
             {
                 let error = format!("과거 해석의 원래 입력을 열 수 없습니다. {error}");
@@ -140,6 +147,27 @@ impl HistoricalComparison
             });
         pane.when(band.is_none(), |pane| pane.child(label("solver-historical-band-unavailable", "과거 주파수 원문을 확인할 수 없습니다.".to_owned())))
             .child(self.configuration(&history["configuration"], cx))
+    }
+
+    fn adoption(&self, report: &Value, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
+    {
+        let pane = div().id("solver-executed-adoption-action").anchor_scroll(Some(self.adopt_anchor.clone())).flex().flex_col().gap_2();
+        if let Some(draft) = &self.draft
+        {
+            return pane.child(draft.render(cx));
+        }
+        if let Some(diagnostic) = report.get("blocking")
+        {
+            let mut message = format!("{} {}", text(&diagnostic["code"]), text(&diagnostic["message_ko"]));
+            if let Some(path) = diagnostic["details"]["field_path"].as_str()
+            {
+                message.push_str(&format!(" · {path}"));
+            }
+            return pane.child(div().id("solver-executed-adoption-blocked").accessibility_id("solver-executed-adoption-blocked")
+                .role(Role::Alert).aria_label(message.clone()).child(message));
+        }
+        pane.child(div().flex().child(control("solver-executed-adoption-open", "과거 대역을 새 조건으로 재사용", 57)
+            .track_focus(&self.adopt).on_click(cx.listener(|view, _, window, cx| view.open_solver_executed_adoption(window, cx)))))
     }
 
     /// @brief 두 입력 개정의 급전·설치·정합 차이만 요청 순서로 읽는다.
@@ -197,6 +225,30 @@ impl Workspace
             view.historical.close.focus(window, cx);
             cx.notify();
         }
+    }
+
+    fn open_solver_executed_adoption(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(view) = &mut self.conditions else
+        {
+            return;
+        };
+        let Some((revision, condition)) = view.revision().zip(view.selected) else
+        {
+            return;
+        };
+        let Some(Ok(report)) = &view.historical.report else
+        {
+            return;
+        };
+        let Some(result) = view.historical.selected.filter(|_| report["historical"].is_object() && report.get("blocking").is_none()) else
+        {
+            return;
+        };
+        let draft = AdoptionDraft::new(revision, condition, result, AdoptionKind::Executed, &self.scroll, window, cx);
+        draft.focus(window, cx);
+        view.historical.draft = Some(draft);
+        cx.notify();
     }
 
     fn close_solver_history(&mut self, window: &mut Window, cx: &mut Context<Self>)

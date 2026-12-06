@@ -7,6 +7,7 @@ use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
 
+mod band_adoption;
 mod field_draft;
 mod field_recording;
 mod frequency;

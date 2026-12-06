@@ -26,24 +26,31 @@ impl Project
         {
             let target = stored_target(&document, target)?;
             let proposed = solver_band(target)?;
-            let mut settings = source["settings"].clone();
-            settings["frequency_hz"] = proposed.clone();
             report["comparison"] = compare_bands(&report["current"], &proposed);
+            if let Some(diagnostic) = band_diagnostic(&source["settings"], &proposed)
+            {
+                report["blocking"] = diagnostic;
+            }
             report["candidate"] = proposed;
             report["target"] = json!({"id":target["id"],"name":target["name"],"revision_id":target["revision_id"],
                 "source_refs":target["source_refs"],"start":target["band"]["start"],"stop":target["band"]["end"]});
-            if let Err(error) = validate_condition(&settings)
-            {
-                let mut diagnostic = job_error(&error);
-                if let Error::FieldContext { path, .. } = error
-                {
-                    diagnostic["details"]["field_path"] = json!(path);
-                }
-                report["blocking"] = diagnostic;
-            }
         }
         Ok(report)
     }
+}
+
+/// @brief 기존의 나머지 설정을 유지한 경우 적용할 수 없는 대역과 이유를 함께 반환한다.
+pub(super) fn band_diagnostic(settings: &Value, proposed: &Value) -> Option<Value>
+{
+    let mut settings = settings.clone();
+    settings["frequency_hz"] = proposed.clone();
+    let error = validate_condition(&settings).err()?;
+    let mut diagnostic = job_error(&error);
+    if let Error::FieldContext { path, .. } = error
+    {
+        diagnostic["details"]["field_path"] = json!(path);
+    }
+    Some(diagnostic)
 }
 
 pub(super) struct TargetAdoption

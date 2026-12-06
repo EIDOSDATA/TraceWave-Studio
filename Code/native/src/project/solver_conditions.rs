@@ -61,6 +61,7 @@ enum DesktopConditionEdit<'a>
     Termination { max_timesteps: u64, end_criterion: f64 },
     Recording(RecordingKind, Option<&'a Value>),
     TargetBand(Uuid),
+    ExecutedBand(Uuid),
 }
 
 enum RecordingKind
@@ -142,6 +143,13 @@ impl Project
         self.apply_desktop_solver_condition(expected, source, command, name, DesktopConditionEdit::TargetBand(target))
     }
 
+    /// @brief 해시를 확인한 과거 실행의 주파수만 새 조건으로 재사용한다.
+    pub fn apply_desktop_solver_executed_band(&mut self, expected: Uuid, source: Uuid, result: Uuid, command: Uuid,
+        name: &str) -> Result<MoveReceipt>
+    {
+        self.apply_desktop_solver_condition(expected, source, command, name, DesktopConditionEdit::ExecutedBand(result))
+    }
+
     fn apply_desktop_solver_condition(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
         edit: DesktopConditionEdit<'_>) -> Result<MoveReceipt>
     {
@@ -156,6 +164,7 @@ impl Project
                 (method, json!({"remove":value.is_none(),(setting):value}))
             }
             DesktopConditionEdit::TargetBand(target) => (b"desktop.solver.target_band".as_slice(), json!({"target_id":target})),
+            DesktopConditionEdit::ExecutedBand(result) => (b"desktop.solver.executed_band".as_slice(), json!({"artifact_id":result})),
         };
         let key = Uuid::new_v5(&command, method);
         let hash = canonical_hash(&json!({"expected_revision":expected,"source":source,"name":name,"settings":changes}))?;
@@ -172,7 +181,7 @@ impl Project
         let source = records(&document).iter().find(|row| row["id"] == json!(source))
             .ok_or(Error::MissingArtifact("기준 해석 조건이 저장 개정에 없습니다."))?;
         let mut settings = source["settings"].as_object().cloned().ok_or(Error::Integrity("기준 해석 설정의 원문이 없습니다."))?;
-        let mut target_source = None;
+        let mut command_source = None;
         match edit
         {
             DesktopConditionEdit::Grid(changes) => update_grid_settings(&mut settings, changes),
@@ -197,14 +206,20 @@ impl Project
             {
                 let adoption = target_frequency::adoption(&document, source, target)?;
                 settings.insert("frequency_hz".to_owned(), adoption.frequency_hz);
-                target_source = Some(adoption.source);
+                command_source = Some(("target_source", adoption.source));
+            }
+            DesktopConditionEdit::ExecutedBand(result) =>
+            {
+                let adoption = self.historical_adoption(source, result)?;
+                settings.insert("frequency_hz".to_owned(), adoption.frequency_hz);
+                command_source = Some(("executed_source", adoption.source));
             }
         }
         self.commit_solver_condition_with_source(PendingEdit {
             request_key: key, request_hash: hash, command_id: command, revision_id: Uuid::new_v4(),
             changed_ids: Vec::new(), invalidation_set: None, history_action: None, native_command: None,
             public_expires_at: None,
-        }, expected, &json!({"name":name,"settings":settings}), target_source)
+        }, expected, &json!({"name":name,"settings":settings}), command_source)
     }
 
     /// @brief 공개 요청과 Windows 해석 조건 편집에 같은 이름·설정 검사와 개정 이력을 적용한다.
@@ -214,7 +229,7 @@ impl Project
     }
 
     fn commit_solver_condition_with_source(&mut self, pending: PendingEdit, expected: Uuid, input: &Value,
-        target_source: Option<Value>) -> Result<MoveReceipt>
+        command_source: Option<(&'static str, Value)>) -> Result<MoveReceipt>
     {
         if self.head() != expected
         {
@@ -222,9 +237,9 @@ impl Project
         }
         let document = self.read_revision(expected)?;
         let mut payload = prepare(&document, input, pending.command_id)?;
-        if let Some(source) = target_source
+        if let Some((key, source)) = command_source
         {
-            payload["target_source"] = source;
+            payload[key] = source;
         }
         self.commit_design(pending, expected, DesignKind::SolverCondition { insert: true }, &payload, None)
     }
@@ -398,8 +413,9 @@ pub(super) fn edit(document: &mut Value, payload: &Value, insert: bool) -> Resul
 {
     let mut records = records(document).to_vec();
     let field = if insert { "record" } else { "id" };
-    if !payload.as_object().is_some_and(|payload| payload.contains_key(field)
-        && payload.keys().all(|key| key == field || insert && key == "target_source"))
+    let maximum_fields = if insert { 2 } else { 1 };
+    if !payload.as_object().is_some_and(|payload| payload.contains_key(field) && payload.len() <= maximum_fields
+        && payload.keys().all(|key| key == field || insert && matches!(key.as_str(), "target_source" | "executed_source")))
     {
         return Err(Error::Schema("해석 조건 원명령의 필드가 올바르지 않습니다."));
     }
@@ -410,6 +426,10 @@ pub(super) fn edit(document: &mut Value, payload: &Value, insert: bool) -> Resul
         if let Some(source) = payload.get("target_source")
         {
             target_frequency::verify_adoption(document, record, source)?;
+        }
+        if let Some(source) = payload.get("executed_source")
+        {
+            historical::verify_adoption(document, record, source)?;
         }
         records.push(record.clone());
         (id,json!({"type":REMOVE,"payload":{"id":id}}))
