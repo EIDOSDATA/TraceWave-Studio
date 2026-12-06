@@ -9,6 +9,8 @@ use time::OffsetDateTime;
 use unicode_casefold::UnicodeCaseFold;
 use uuid::Uuid;
 
+mod target_frequency;
+
 pub(crate) const PROFILE: &str = "rfad.solver-conditions/0.1";
 pub(crate) const READ: &str = "solver.conditions";
 pub(crate) const SAVE: &str = "solver.conditions.save";

@@ -4,6 +4,7 @@ mod domain;
 mod fields;
 mod presets;
 mod values;
+pub(super) use domain::solver_band;
 
 use super::{Edit,EditTarget,NativeCommand,PendingEdit,Project,ReceiptRecord,RETENTION_SECONDS,
     check_cached_request,external_key};

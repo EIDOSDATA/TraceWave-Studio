@@ -1,6 +1,6 @@
 //! @brief 같은 해석 조건에서 저장 대역, 등간격 개수와 명시 직접 표본을 읽는다.
 
-use super::{Workspace, condition_card, control, label, rows, shown, table_with_spans};
+use super::{TargetComparison, Workspace, condition_card, control, label, rows, shown, table_with_spans};
 use crate::workspace::scroll_focus;
 use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::Value;
@@ -32,10 +32,14 @@ impl FrequencyView
         self.offset = 0;
     }
 
-    pub(super) fn render(&self, condition: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, condition: &Value, target: &TargetComparison, cx: &mut Context<Workspace>) -> Div
     {
         let band = &condition["settings"]["frequency_hz"];
         let pane = condition_card(condition);
+        if let Some(comparison) = target.render(cx)
+        {
+            return pane.child(comparison);
+        }
         if !band.is_object()
         {
             return pane.child(label("solver-frequency-unset", "저장된 주파수 대역이 없습니다.".to_owned()));
@@ -49,6 +53,7 @@ impl FrequencyView
             ("solver-frequency-kind".to_owned(), vec!["표본 방식".to_owned(), method.to_owned(), String::new()]),
         ];
         pane.child(table_with_spans("solver-frequency-band", "저장 주파수 대역", &["항목", "저장 값", "GHz"], &[3, 3, 2], data))
+            .child(target.open_button(cx))
             .when(!points.is_empty(), |pane| pane.child(self.samples(points, cx)))
     }
 

@@ -1,0 +1,66 @@
+//! @brief 저장한 목표 원문과 해석 조건의 주파수 차이 및 적용 가능성을 조회한다.
+
+use super::{Project, records, rows};
+use crate::project::{design_sweep::validate_condition, design_validation::job_error, target_editor::solver_band};
+use crate::{Error, Result};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+impl Project
+{
+    /// @brief 조회한 두 원문을 같은 저장 개정에 고정하고 설정과 작업을 변경하지 않는다.
+    pub fn desktop_solver_target_comparison(&self, expected: Uuid, condition: Uuid, target: Option<Uuid>) -> Result<Value>
+    {
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("목표 대역과 비교할 저장 개정이 바뀌었습니다."));
+        }
+        let document = self.read_revision(expected)?;
+        let source = records(&document).iter().find(|row| row["id"] == json!(condition))
+            .ok_or(Error::MissingArtifact("비교할 해석 조건이 저장 개정에 없습니다."))?;
+        let targets = rows(&document["targets"]);
+        let options: Vec<_> = targets.iter().map(|row| json!({"id":row["id"],"name":row["name"]})).collect();
+        let mut report = json!({"revision_id":expected,"condition_id":condition,
+            "current":source["settings"]["frequency_hz"],"targets":options});
+        if let Some(target) = target
+        {
+            let target = targets.iter().find(|row| row["id"] == json!(target))
+                .ok_or(Error::MissingArtifact("선택한 목표가 저장 개정에 없습니다."))?;
+            let proposed = solver_band(target)?;
+            let mut settings = source["settings"].clone();
+            settings["frequency_hz"] = proposed.clone();
+            report["comparison"] = compare_bands(&report["current"], &proposed);
+            report["candidate"] = proposed;
+            report["target"] = json!({"id":target["id"],"name":target["name"],"revision_id":target["revision_id"],
+                "source_refs":target["source_refs"],"start":target["band"]["start"],"stop":target["band"]["end"]});
+            if let Err(error) = validate_condition(&settings)
+            {
+                let mut diagnostic = job_error(&error);
+                if let Error::FieldContext { path, .. } = error
+                {
+                    diagnostic["details"]["field_path"] = json!(path);
+                }
+                report["blocking"] = diagnostic;
+            }
+        }
+        Ok(report)
+    }
+}
+
+fn compare_bands(current: &Value, candidate: &Value) -> Value
+{
+    let existing = rows(&current["points"]);
+    let proposed = rows(&candidate["points"]);
+    let mut different = (0..existing.len().max(proposed.len()))
+        .filter(|&index| existing.get(index).and_then(Value::as_f64) != proposed.get(index).and_then(Value::as_f64));
+    let first = different.next();
+    let changed_count = first.map_or(0, |_| different.count() + 1);
+    json!({
+        "start":current["start"].as_f64() != candidate["start"].as_f64(),
+        "stop":current["stop"].as_f64() != candidate["stop"].as_f64(),
+        "count":current["count"] != candidate["count"],
+        "method":existing.is_empty() != proposed.is_empty(),
+        "changed_points":changed_count,
+        "first_point_difference":first.map(|index| json!({"position":index+1,"current":existing.get(index),"candidate":proposed.get(index)})),
+    })
+}

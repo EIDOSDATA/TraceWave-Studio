@@ -85,6 +85,19 @@ fn band(target: &Value) -> Result<[f64;2]>
     Ok([start,end])
 }
 
+/// @brief 목표의 대역과 직접 주파수를 해석 조건에 쓰이는 Hz 표현으로 읽는다.
+pub(in crate::project) fn solver_band(target: &Value) -> Result<Value>
+{
+    let [start,stop] = band(target)?;
+    let sampling = &target["band"]["sampling"];
+    if sampling["kind"] == "linear"
+    {
+        return Ok(json!({"start":start,"stop":stop,"count":sampling["count"]}));
+    }
+    let points: Vec<_> = rows(&sampling["frequencies"]).iter().map(|point| &point["value_si"]).collect();
+    Ok(json!({"start":start,"stop":stop,"count":points.len(),"points":points}))
+}
+
 fn observation(target: &Value, [start,end]: [f64;2]) -> Result<()>
 {
     let Some(point) = target.get("observation")
