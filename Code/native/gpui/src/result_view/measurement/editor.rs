@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 mod attachment;
 mod planes;
+mod section_review;
 pub(super) mod processing;
 mod quantity_edit;
 pub(super) mod uncertainty;
@@ -185,7 +186,7 @@ impl Draft
         let actions_scroll = [scroll_focus(&review_focus,&actions_anchor,window,cx),scroll_focus(&apply_focus,&actions_anchor,window,cx)];
         Ok(Self {source:source.clone(),import:None,previous_record,revision,stamp:stamp.to_owned(),command:Uuid::new_v4(),name,reason,
             text_inputs,averages,start,stop,quantities,classification:original_classification.clone(),original_classification,evidence:"declared",calibration_ports,
-            attachments:attachment::Attachments::new(&view.page["attachments"],&record["attachments"],cx),
+            attachments:attachment::Attachments::new(&view.page["attachments"],&record["attachments"],scroll,window,cx),
             uncertainty,processing,
             review:None,review_focus,apply_focus,actions_anchor,_actions_scroll:actions_scroll})
     }
@@ -297,6 +298,7 @@ impl Draft
             panel = panel.child(status("measurement-edit-origin",format!("고정 결과 개정 {origin}")));
         }
         panel = panel
+            .child(section_review::navigation(self.is_import(),cx))
             .child(input_pair(&self.name,&self.reason))
             .child(div().flex().flex_wrap().gap_2().children(CLASSIFICATIONS.iter().enumerate().map(|(index,(id,label,value))| {
                 control(id,label,82 + index as isize).aria_selected(self.classification == *value)
@@ -361,6 +363,7 @@ impl Draft
                     panel = panel.child(status("measurement-import-reviewed",format!("복소 자료 {count}개 표본과 측정 기록을 함께 등록합니다.")));
                 }
                 panel = panel.child(self.quantities.review(&self.source,review));
+                panel = panel.child(section_review::record(&candidate["record"]));
                 panel = panel.child(self.calibration_ports.review(candidate));
                 panel = panel.child(uncertainty::review(&self.source,review));
                 panel = panel.child(processing::review(candidate));

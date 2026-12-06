@@ -1,11 +1,20 @@
 //! @brief Windows 파일 선택으로 측정 첨부를 검토하고 초안에 연결한다.
 
-use super::{array, focus, status};
+use super::{array, focus, scroll_focus, status};
 use crate::workspace::{Workspace, control, section_title};
-use gpui::{App, ClickEvent, Context, Div, FocusHandle, PathPromptOptions, Role, Window, div, prelude::*};
+use gpui::{ClickEvent, Context, Div, FocusHandle, PathPromptOptions, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
+    div, prelude::*};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result, SelectedMeasurementAttachment};
 use uuid::Uuid;
+
+const CHOICES: [(&str, &str, &str); 5] = [
+    ("calibration","measurement-pick-calibration","교정 원문 선택"),
+    ("specimen","measurement-pick-specimen","시료 원문 선택"),
+    ("environment","measurement-pick-environment","환경 원문 선택"),
+    ("other","measurement-pick-uncertainty","불확도 근거 원문 선택"),
+    ("processing","measurement-pick-processing","외부 처리 원문 선택"),
+];
 
 struct RawFile
 {
@@ -22,15 +31,27 @@ pub(super) struct Attachments
     inherited: Vec<Value>,
     linked: Vec<Value>,
     show_known: bool,
-    focus: FocusHandle,
+    pick_focus: [FocusHandle; CHOICES.len()],
+    pick_anchor: ScrollAnchor,
+    _pick_scroll: [Subscription; CHOICES.len()],
 }
 
 impl Attachments
 {
-    pub(super) fn new(known: &Value, inherited: &Value, cx: &App) -> Self
+    pub(super) fn new(known: &Value, inherited: &Value, scroll: &ScrollHandle, window: &mut Window,
+        cx: &mut Context<Workspace>) -> Self
     {
+        let pick_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let pick_focus = CHOICES.map(|_| cx.focus_handle().tab_index(89).tab_stop(true));
+        let pick_scroll = std::array::from_fn(|index| scroll_focus(&pick_focus[index],&pick_anchor,window,cx));
         Self {pending:None,selected:None,known:array(known).to_vec(),inherited:array(inherited).to_vec(),linked:Vec::new(),
-            show_known:false,focus:cx.focus_handle().tab_index(89).tab_stop(true)}
+            show_known:false,pick_focus,pick_anchor,_pick_scroll:pick_scroll}
+    }
+
+    pub(super) fn focus_for(&self, role: &str) -> FocusHandle
+    {
+        let index = CHOICES.iter().position(|(candidate,_,_)| *candidate == role).unwrap_or(0);
+        self.pick_focus[index].clone()
     }
 
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
@@ -42,12 +63,10 @@ impl Attachments
         }
         else
         {
-            let mut buttons = div().flex().flex_wrap().gap_2()
-                .child(pick_control("measurement-pick-calibration","교정 원문 선택","calibration",cx).track_focus(&self.focus))
-                .child(pick_control("measurement-pick-specimen","시료 원문 선택","specimen",cx))
-                .child(pick_control("measurement-pick-environment","환경 원문 선택","environment",cx))
-                .child(pick_control("measurement-pick-uncertainty","불확도 근거 원문 선택","other",cx))
-                .child(pick_control("measurement-pick-processing","외부 처리 원문 선택","processing",cx));
+            let mut buttons = div().id("measurement-attachment-choices").anchor_scroll(Some(self.pick_anchor.clone()))
+                .flex().flex_wrap().gap_2().children(CHOICES.into_iter().zip(&self.pick_focus).map(|((role,id,title),focus)| {
+                    pick_control(id,title,role,cx).track_focus(focus)
+                }));
             if !self.known.is_empty()
             {
                 buttons = buttons.child(control("measurement-link-known","보관한 원문",89).aria_selected(self.show_known)
@@ -217,9 +236,9 @@ fn discard(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &
 {
     let next = workspace.edit_results(|view, _| {
         let draft = view.measurement.editor.as_mut()?;
-        draft.attachments.selected = None;
+        let selected = draft.attachments.selected.take()?;
         view.measurement.notice = None;
-        Some(draft.attachments.focus.clone())
+        Some(draft.attachments.focus_for(selected.role))
     }).flatten();
     focus(next,window,cx);
 }
@@ -287,6 +306,7 @@ fn register(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: 
         let view = &mut result.measurement;
         let draft = view.editor.as_mut()?;
         let selected = draft.attachments.selected.take()?;
+        let origin = draft.attachments.focus_for(selected.role);
         match project.register_measurement_attachment_file(&selected.file,selected.role,draft.revision,selected.command)
         {
             Ok(descriptor) =>
@@ -312,7 +332,7 @@ fn register(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: 
                 }
             }
         }
-        Some(draft.attachments.focus.clone())
+        Some(origin)
     }).flatten();
     focus(next,window,cx);
 }
