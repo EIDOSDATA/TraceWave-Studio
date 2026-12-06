@@ -17,6 +17,7 @@ use crate::result_view::ResultView;
 
 mod board_edit;
 mod commands;
+mod compact_design;
 mod draw_geometry;
 mod geometry_properties;
 mod job_view;
@@ -59,6 +60,7 @@ pub struct Workspace
     visibility: LayerVisibility,
     board_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     board_edit: board_edit::BoardEdit,
+    compact_design: compact_design::CompactDesign,
     object_name: Option<object_name::NameEdit>,
     name_list: Option<object_name::NameList>,
     name_list_focus: Option<FocusHandle>,
@@ -263,6 +265,7 @@ impl Workspace
             visibility: LayerVisibility::default(),
             board_bounds: Rc::default(),
             board_edit: board_edit::BoardEdit::default(),
+            compact_design: compact_design::CompactDesign::default(),
             object_name: None,
             name_list: None,
             name_list_focus: None,
@@ -510,17 +513,33 @@ impl Workspace
         }
     }
 
-    fn layer_panel(&self, cx: &mut Context<Self>) -> impl IntoElement
+    /// @brief 현재 표시 중인 도형을 순서대로 선택하고 탐색 도구의 초점을 유지한다.
+    fn select_next_shape(&self, id: &'static str, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div>
+    {
+        control(id, "다음 도형", 2).on_click(cx.listener(|this, _, _, cx| {
+            this.cancel_board_drag(cx);
+            this.board_edit.clear_checked_location();
+            this.selected = this.drawing.next_visible_entity(this.selected,&this.visibility);
+            cx.notify();
+        }))
+    }
+
+    fn snap_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div>
+    {
+        layer_control("board-snap".into(), "격자·끝점 스냅", self.board_edit.snapping, 35)
+            .aria_label("격자·끝점 스냅").on_click(cx.listener(|this, _, _, cx| {
+                this.cancel_board_drag(cx);
+                this.board_edit.snapping = !this.board_edit.snapping;
+                cx.notify();
+            }))
+    }
+
+    fn layer_panel(&self, show_snap: bool, cx: &mut Context<Self>) -> impl IntoElement
     {
         div().w_full().flex().flex_col().gap_2()
             .child(section_title("2D 레이어 표시"))
             .child(div().flex().flex_wrap().gap_2()
-                .child(layer_control("board-snap".into(), "격자·끝점 스냅", self.board_edit.snapping, 35)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.cancel_board_drag(cx);
-                        this.board_edit.snapping = !this.board_edit.snapping;
-                        cx.notify();
-                    })))
+                .when(show_snap, |layers| layers.child(self.snap_control(cx)))
                 .when(self.drawing.has_board(), |layers| layers.child(
                     layer_control("board-outline".into(),"기판 외곽",!self.visibility.hide_board,36)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -544,8 +563,9 @@ impl Workspace
                 })))
     }
 
-    fn board_panel(&self, cx: &mut Context<Self>) -> impl IntoElement
+    fn board_panel(&self, compact_height: Option<Pixels>, cx: &mut Context<Self>) -> impl IntoElement
     {
+        let compact = compact_height.is_some();
         let drawing = self.drawing.clone();
         let visibility = self.visibility.clone();
         let dimensions = self.board_bounds.clone();
@@ -564,13 +584,7 @@ impl Workspace
                 None => label,
             }
         });
-        let selection = control("select-conductor", "다음 도형", 2)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.cancel_board_drag(cx);
-                this.board_edit.clear_checked_location();
-                this.selected = this.drawing.next_visible_entity(this.selected,&this.visibility);
-                cx.notify();
-            }));
+        let selection = self.select_next_shape("select-conductor",cx);
         let unsaved = self.project.head() != self.project.saved_revision();
         let history = self.project.history_status();
         let drawing_shape = self.geometry_draft.as_ref();
@@ -582,10 +596,41 @@ impl Workspace
         let show_layers = self.drawing.has_board() || !self.drawing.layers.is_empty();
         let shape_count = self.drawing.visible_shape_count(&self.visibility);
         let board_title = self.drawing.board_name.as_deref().unwrap_or("기판");
+        let action_bar = div().id("board-drawing-tools").accessibility_id("board-drawing-tools")
+            .role(Role::Group).aria_label("2D 도구").flex().flex_wrap().gap_2()
+            .when(!editing, |actions| actions.child(selection))
+            .when(!editing && !unsaved && self.drawing.has_board() && !self.drawing.layers.is_empty(), |actions| actions
+                .child(control("board-create-line", "선 만들기", 33).track_focus(&self.focus_for_drawing_tool(Tool::Line))
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_geometry_draft(Tool::Line, window, cx))))
+                .child(control("board-create-arc", "원호 만들기", 34).track_focus(&self.focus_for_drawing_tool(Tool::Arc))
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_geometry_draft(Tool::Arc, window, cx)))))
+            .when(compact && drawing_shape.is_some_and(draw_geometry::Draft::can_input_point), |actions| actions
+                .child(control("board-input-coordinates", "좌표 입력", 34)
+                    .on_click(cx.listener(|view, _, window, cx| view.focus_geometry_coordinates(window,cx)))))
+            .when(compact, |actions| actions.child(control("board-fit", "전체 보기", 3).on_click(cx.listener(|view, _, _, cx| {
+                view.cancel_board_drag(cx);
+                view.zoom = 1.0;
+                cx.notify();
+            }))))
+            .child(control("board-zoom-in", "확대", 3).on_click(cx.listener(|view, _, _, cx| {
+                view.cancel_board_drag(cx);
+                view.zoom = (view.zoom * 1.25).min(16.0);
+                cx.notify();
+            })))
+            .child(control("board-zoom-out", "축소", 4).on_click(cx.listener(|view, _, _, cx| {
+                view.cancel_board_drag(cx);
+                view.zoom = (view.zoom / 1.25).max(0.25);
+                cx.notify();
+            })))
+            .when(compact && show_layers && self.geometry_properties.is_none(), |actions| actions.child(self.snap_control(cx)));
+
+        let (above, below) = if compact { (Some(action_bar),None) } else { (None,Some(action_bar)) };
         div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title(format!("{board_title} · {symbol}")))
-            .when(show_layers && self.geometry_properties.is_none(), |panel| panel.child(self.layer_panel(cx)))
+            .when(!compact && show_layers && self.geometry_properties.is_none(), |panel| panel.child(self.layer_panel(true,cx)))
+            .children(above)
             .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
-                .aria_label(format!("기판의 평면 도형 {shape_count}개 · 단위 {symbol}")).w_full().h(px(300.)).overflow_hidden()
+                .aria_label(format!("기판의 평면 도형 {shape_count}개 · 단위 {symbol}"))
+                .w_full().h(compact_height.unwrap_or(px(300.))).overflow_hidden()
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
                 .when_some(self.board_edit.focus.as_ref(), |board, focus| board.track_focus(focus))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_board_drag))
@@ -657,33 +702,15 @@ impl Workspace
                 let id = format!("board-scene-omission-{index}");
                 div().id(id.clone()).accessibility_id(id).role(Role::Label).aria_value(message.clone()).child(message.clone())
             }))
+            .children(below)
             .child(div().flex().flex_wrap().gap_2()
-                .when(!editing, |actions| actions.child(selection))
-                .when(!editing && !unsaved && self.drawing.has_board() && !self.drawing.layers.is_empty(), |actions| actions
-                    .child(control("board-create-line", "선 만들기", 33).track_focus(&self.focus_for_drawing_tool(Tool::Line))
-                        .on_click(cx.listener(|view, _, window, cx| view.begin_geometry_draft(Tool::Line, window, cx))))
-                    .child(control("board-create-arc", "원호 만들기", 34).track_focus(&self.focus_for_drawing_tool(Tool::Arc))
-                        .on_click(cx.listener(|view, _, window, cx| view.begin_geometry_draft(Tool::Arc, window, cx)))))
-                .child(control("board-zoom-in", "확대", 3).on_click(cx.listener(|this, _, _, cx| {
-                    this.cancel_board_drag(cx);
-                    this.zoom = (this.zoom * 1.25).min(16.0);
-                    cx.notify();
-                })))
-                .child(control("board-zoom-out", "축소", 4).on_click(cx.listener(|this, _, _, cx| {
-                    this.cancel_board_drag(cx);
-                    this.zoom = (this.zoom / 1.25).max(0.25);
-                    cx.notify();
-                })))
                 .when(!editing && (unsaved || line.is_some()), |actions| {
                     let text = if unsaved { "미저장 개정 저장" } else { "X +1 mm 이동 후 저장" };
                     actions.child(control("move-conductor", text, 5)
                         .when_some(self.board_save_focus.as_ref().filter(|_| unsaved), |button, focus| button.track_focus(focus))
                         .on_click(cx.listener(Self::save_move)))
                 })
-                .when_some(self.geometry_property_focus.clone().filter(|_| !editing && !unsaved && selected.is_some()), |actions, focus| {
-                    actions.child(control("open-geometry-properties", "속성 편집", 46).track_focus(&focus)
-                        .on_click(cx.listener(|this, _, window, cx| this.open_geometry_properties(window,cx))))
-                })
+                .when(!compact, |actions| actions.children(self.geometry_property_button(cx)))
                 .when(!editing, |actions| actions.when_some(self.port_view_focus.as_ref(), |actions, focus| {
                     actions.child(control("ports-open", "급전 / 포트", 42).track_focus(focus)
                         .on_click(cx.listener(|view, _, window, cx| view.open_saved_ports(window, cx))))
@@ -703,6 +730,17 @@ impl Workspace
                     control("redo-conductor", "다시 실행", 15)
                         .on_click(cx.listener(|view, _, _, cx| view.history_command(false, cx))),
                 )))
+    }
+
+    /// @brief 현재 저장 개정의 선택된 도형에 같은 속성 편집 진입점을 제공한다.
+    fn geometry_property_button(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>>
+    {
+        let editable = !self.design_is_editing() && self.project.head() == self.project.saved_revision()
+            && self.selected.is_some();
+        self.geometry_property_focus.as_ref().filter(|_| editable).map(|focus| {
+            control("open-geometry-properties", "속성 편집", 46).track_focus(focus)
+                .on_click(cx.listener(|view, _, window, cx| view.open_geometry_properties(window,cx)))
+        })
     }
 
     fn chart_panel(&self, cx: &mut Context<Self>) -> impl IntoElement
@@ -779,6 +817,8 @@ impl Render for Workspace
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         self.observe_board_window(window, cx);
+        let viewport = window.viewport_size();
+        let compact = self.compact_design.update(viewport.width,cx);
         let results_focus = self.results_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(17).tab_stop(true)).clone();
         let design_focus = self.design_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(16).tab_stop(true)).clone();
         let output_focus = self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true)).clone();
@@ -1003,6 +1043,10 @@ impl Render for Workspace
         {
             list.render(self.project.head() == self.project.saved_revision(), cx).into_any_element()
         }
+        else if compact
+        {
+            div().into_any_element()
+        }
         else
         {
             self.chart_panel(cx).into_any_element()
@@ -1019,9 +1063,14 @@ impl Render for Workspace
                 cx.stop_propagation();
                 cx.notify();
             }
-        })).child(div().w_full().grid().grid_cols(2).gap_4()
-                .child(self.board_panel(cx)).child(detail))
-
+        })).child(if compact
+            {
+                self.compact_board(viewport,detail,window,cx).into_any_element()
+            }
+            else
+            {
+                div().w_full().grid().grid_cols(2).gap_4().child(self.board_panel(None,cx)).child(detail).into_any_element()
+            })
             .when_some(self.error.clone().filter(|_| self.object_name.is_none()), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });

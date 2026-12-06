@@ -196,6 +196,7 @@ impl Workspace
                     first.note.read(cx).focus.clone().focus(window, cx);
                 }
                 self.geometry_properties = Some(editor);
+                self.compact_design.edit_properties();
                 self.error = None;
             }
             Err(error) => self.error = Some(error.to_string()),

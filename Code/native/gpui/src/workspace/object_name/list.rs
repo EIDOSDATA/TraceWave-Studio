@@ -164,6 +164,7 @@ impl Workspace
                     list.group.focus(window, cx);
                 }
                 self.port_view = None;
+                self.compact_design.edit_properties();
                 self.scroll.set_offset(Default::default());
                 self.error = None;
             }

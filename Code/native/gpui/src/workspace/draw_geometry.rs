@@ -1,6 +1,6 @@
 //! @brief 선과 원호의 입력 초안을 편집하고 확인한 형상만 한 개정에 저장한다.
 
-use gpui::{Context, Div, Entity, FocusHandle, Pixels, Point, Window, div, point, prelude::*, px, rgb};
+use gpui::{Context, Div, Entity, FocusHandle, Pixels, Point, ScrollAnchor, Subscription, Window, div, point, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use tracewave_core::{Error, LengthDisplayUnit, Result};
 use uuid::Uuid;
@@ -101,6 +101,9 @@ pub(super) struct Draft
     x: Entity<Note>,
     y: Entity<Note>,
     save_focus: FocusHandle,
+    coordinates_anchor: ScrollAnchor,
+    save_anchor: ScrollAnchor,
+    _focus_scroll: [Subscription; 3],
     points: Vec<DraftPoint>,
     cursor: Option<Candidate>,
     constraints: bool,
@@ -110,15 +113,27 @@ pub(super) struct Draft
 
 impl Draft
 {
-    fn new(tool: Tool, revision: Uuid, unit: LengthDisplayUnit, cx: &mut Context<Workspace>) -> Self
+    fn new(tool: Tool, revision: Uuid, unit: LengthDisplayUnit, scroll: gpui::ScrollHandle, window: &mut Window,
+        cx: &mut Context<Workspace>) -> Self
     {
         let symbol = unit.symbol();
         let width = cx.new(|cx| Note::new("draw-width", format!("선폭 ({symbol})"), cx).with_tab_index(51));
         let x = cx.new(|cx| Note::new("draw-x", format!("다음 점 X ({symbol})"), cx).with_tab_index(53));
         let y = cx.new(|cx| Note::new("draw-y", format!("다음 점 Y ({symbol})"), cx).with_tab_index(54));
         let save_focus = cx.focus_handle().tab_index(57).tab_stop(true);
+        let coordinates_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let save_anchor = ScrollAnchor::for_handle(scroll);
+        let x_focus = x.read(cx).focus.clone();
+        let y_focus = y.read(cx).focus.clone();
+        let reveal = |window: &Window| super::compact_design::stacked_width(window.viewport_size().width);
+        let subscriptions = [
+            super::scroll_focus_if(&x_focus,&coordinates_anchor,reveal,window,cx),
+            super::scroll_focus_if(&y_focus,&coordinates_anchor,reveal,window,cx),
+            super::scroll_focus_if(&save_focus,&save_anchor,reveal,window,cx),
+        ];
         Self { tool, revision, command: Uuid::new_v4(), id: Uuid::new_v4(),
-            layer: None, unit, width, x, y, save_focus, points: Vec::new(), cursor: None, constraints: false,
+            layer: None, unit, width, x, y, save_focus, coordinates_anchor, save_anchor, _focus_scroll: subscriptions,
+            points: Vec::new(), cursor: None, constraints: false,
             clockwise: false, applied: false }
     }
 
@@ -135,6 +150,12 @@ impl Draft
     fn coordinates(&self) -> Vec<Coordinate>
     {
         self.points.iter().map(|point| point.position).collect()
+    }
+
+    /// @brief 현재 단계에서 다음 좌표를 입력할 수 있는지 확인한다.
+    pub(super) fn can_input_point(&self) -> bool
+    {
+        !self.applied && self.next().is_some()
     }
 
     fn next(&self) -> Option<&'static str>
@@ -340,8 +361,8 @@ impl Draft
                     panel.child(label("draw-relation-candidate", format!("{} 후보", relation.label()))))
                 .when_some(self.next(), |panel, step| panel
                     .child(label("draw-next-point", format!("{step} 지정")))
-                    .child(div().flex().flex_wrap().gap_2()
-                        .child(div().w(px(150.)).child(self.x.clone()))
+                    .child(div().id("draw-coordinates-anchor").anchor_scroll(Some(self.coordinates_anchor.clone()))
+                        .flex().flex_wrap().gap_2().child(div().w(px(150.)).child(self.x.clone()))
                         .child(div().w(px(150.)).child(self.y.clone())))
                     .child(control("draw-add-coordinate", "좌표로 점 지정", 55).on_click(cx.listener(
                         |view, _, window, cx| view.add_geometry_coordinates(window, cx)))))
@@ -357,7 +378,7 @@ impl Draft
                     }))));
         }
         let save = if self.applied { "미저장 도형 저장" } else { "도형 추가 후 저장" };
-        panel.child(div().flex().flex_wrap().gap_2()
+        panel.child(div().id("draw-save-anchor").anchor_scroll(Some(self.save_anchor.clone())).flex().flex_wrap().gap_2()
             .child(control("draw-save", save, 57).track_focus(&self.save_focus)
                 .on_click(cx.listener(|view, _, window, cx| view.save_geometry_draft(window, cx))))
             .when(!self.applied, |row| row.child(control("draw-cancel", "취소", 58)
@@ -400,11 +421,23 @@ impl Workspace
     pub(super) fn begin_geometry_draft(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>)
     {
         self.cancel_board_drag(cx);
-        let draft = Draft::new(tool, self.project.head(), self.length_unit, cx);
+        let draft = Draft::new(tool, self.project.head(), self.length_unit, self.scroll.clone(), window, cx);
         draft.width.read(cx).focus.clone().focus(window, cx);
         self.geometry_draft = Some(draft);
+        self.compact_design.edit_properties();
         self.error = None;
         cx.notify();
+    }
+
+    /// @brief 새 점 좌표의 원래 입력란을 열고 X 값에 초점을 준다.
+    pub(super) fn focus_geometry_coordinates(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(draft) = self.geometry_draft.as_ref().filter(|draft| draft.can_input_point())
+        {
+            self.compact_design.show_properties();
+            draft.x.read(cx).focus.clone().focus(window,cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn cancel_geometry_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
@@ -420,6 +453,10 @@ impl Workspace
         if let Some(draft) = self.geometry_draft.take()
         {
             self.focus_for_drawing_tool(draft.tool).focus(window, cx);
+            if super::compact_design::stacked_width(window.viewport_size().width)
+            {
+                self.scroll.set_offset(Default::default());
+            }
         }
         self.error = None;
         cx.notify();

@@ -130,6 +130,7 @@ impl Workspace
             {
                 editor.name.read(cx).focus.clone().focus(window, cx);
                 self.object_name = Some(editor);
+                self.compact_design.edit_properties();
                 self.error = None;
                 self.scroll.set_offset(Default::default());
             }

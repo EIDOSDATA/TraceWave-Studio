@@ -119,6 +119,7 @@ impl Workspace
             self.selected = self.drawing.entity_at(&projection, position, &self.visibility);
             if self.selected.is_some()
             {
+                self.compact_design.show_properties();
                 if let Some(focus) = &self.board_edit.focus
                 {
                     focus.focus(window, cx);

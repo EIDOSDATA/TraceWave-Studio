@@ -328,6 +328,7 @@ impl Workspace
                     ports.focus.focus(window, cx);
                 }
                 self.name_list = None;
+                self.compact_design.edit_properties();
                 self.error = None;
                 self.scroll.set_offset(Default::default());
             }
