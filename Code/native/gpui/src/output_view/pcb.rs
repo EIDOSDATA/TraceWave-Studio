@@ -161,6 +161,10 @@ impl OutputView
         let verified = !self.detail.is_null() && self.detail["verification"]["status"] == "passed_profile";
         let receiver = self.detail["verification"]["recipient_application_verified"] == true;
         div().flex().flex_col().gap_2()
+            .when(self.pcb.tab == Tab::Gerber, |basis| basis.child(label(
+                "pcb-gerber-profile",
+                format!("Gerber X2 · {}", self.preview["profile"].as_str().unwrap_or("검토 전")),
+            )))
             .child(label("pcb-origin",coordinate.to_owned()))
             .child(label("pcb-view-direction","위에서 본 실제 좌표 · 1:1".to_owned()))
             .child(label("pcb-profile-status",if verified {"파일 독립 읽기 통과"} else {"파일 독립 읽기 기록 미선택"}.to_owned()))
@@ -209,7 +213,10 @@ impl OutputView
         }
         match self.pcb.tab
         {
-            Tab::KiCad | Tab::Gerber => contents.child(self.pcb_picture(cx)).child(omissions(&self.preview["omissions"])),
+            Tab::KiCad => contents.child(self.pcb_picture(cx)).child(omissions(&self.preview["omissions"])),
+            Tab::Gerber => contents.child(self.pcb_picture(cx))
+                .child(label("pcb-gerber-evidence", "외부 파일은 명시 형상과 속성을 담습니다. 급전과 편집 조건은 원본 조건 파일에 보존합니다.".to_owned()))
+                .child(omissions(&self.preview["omissions"])),
             Tab::Drill => contents.child(self.drill_rows()),
             Tab::Job => contents.child(self.job_rows()).child(omissions(&self.preview["omissions"])),
         }
@@ -257,8 +264,11 @@ impl OutputView
     {
         let meta = &self.preview["pcb_preview"];
         let active = uuid(&meta["view_layer_id"]);
+        let cam = self.pcb.tab == Tab::Gerber;
+        let files = rows(&self.preview["desktop_cam"]["job"]["FilesAttributes"]);
+        let heading = if cam {"원본 층 · 파일 역할 · 생성 파일 · 상태"} else {"원본 층 · 대상 층 · 포함 상태"};
         let mut table = div().flex().flex_col().gap_1().min_w(px(250.)).flex_1()
-            .child(label("pcb-layer-heading","원본 층 · 파일 또는 대상 층 · 포함 상태".to_owned()));
+            .child(label("pcb-layer-heading",heading.to_owned()));
         for (index,row) in rows(&meta["layers"]).iter().enumerate()
         {
             let Some(id) = uuid(&row["id"]) else
@@ -266,14 +276,23 @@ impl OutputView
                 continue;
             };
             let name = row["name"].as_str().unwrap_or("원본 층");
-            let target = row["target_label"].as_str().unwrap_or("지정 없음");
+            let target = row["target_label"].as_str().unwrap_or(if cam {"생성 파일 없음"} else {"지정 없음"});
             let status = match row["state"].as_str()
             {
                 Some("not_used") => "사용 안 함",
                 Some("unknown") => "사용 미정",
                 _ => "포함",
             };
-            let title = format!("{name} · {target} · {status}");
+            let file = files.iter().find(|file| file["Path"] == target);
+            let title = if let Some(file) = file
+            {
+                let (role, polarity) = cam_file_attributes(file);
+                format!("{name} · {role} · {target} · {polarity} · {status}")
+            }
+            else
+            {
+                format!("{name} · {target} · {status}")
+            };
             if row["selected"] == true
             {
                 table = table.child(choice(format!("pcb-layer-{index}"),title,active == Some(id),220+index as isize)
@@ -283,6 +302,11 @@ impl OutputView
             {
                 table = table.child(label(format!("pcb-layer-unused-{index}"),title));
             }
+        }
+        if cam && let Some(file) = files.iter().find(|file| file["Path"] == "outline.gbr")
+        {
+            let (role,polarity) = cam_file_attributes(file);
+            table = table.child(label("pcb-gerber-outline",format!("기판 외곽 · {role} · outline.gbr · {polarity} · 포함")));
         }
         let mut result = div().flex().flex_wrap().gap_3().items_start().child(table);
         if let Some(page) = rows(&self.preview["pages"]).first()
@@ -370,9 +394,8 @@ impl OutputView
         for (index,row) in files.iter().enumerate()
         {
             let path = row["Path"].as_str().unwrap_or("파일 이름 미정");
-            let role = row["FileFunction"].as_str().unwrap_or("역할 미정");
-            let polarity = if row["FilePolarity"] == "Negative" {"음"} else {"양"};
-            section = section.child(label(format!("pcb-cam-file-{index}"),format!("{path} · {role} · {polarity} 극성")));
+            let (role, polarity) = cam_file_attributes(row);
+            section = section.child(label(format!("pcb-cam-file-{index}"),format!("{path} · {role} · {polarity}")));
         }
         if !files.is_empty()
         {
@@ -383,6 +406,18 @@ impl OutputView
     }
 }
 
+/// @brief 같은 Job 자료의 파일 역할과 극성을 Gerber 및 묶음에서 보여 준다.
+fn cam_file_attributes(file: &Value) -> (&str,&str)
+{
+    let role = file["FileFunction"].as_str().unwrap_or("역할 미정");
+    let polarity = match file["FilePolarity"].as_str()
+    {
+        Some("Positive") => "양 극성",
+        Some("Negative") => "음 극성",
+        _ => "극성 미정",
+    };
+    (role,polarity)
+}
 
 /// @brief 선택한 원래 발행의 검증 바이트를 Windows 저장 선택기로 넘긴다.
 fn begin_pcb_copy(workspace: &mut Workspace, owner: Uuid, cx: &mut Context<Workspace>)
