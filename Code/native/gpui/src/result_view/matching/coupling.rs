@@ -1,6 +1,6 @@
 //! @brief 검토한 고정 부하와 외부 정합망의 실제 표본·전력 진단을 연결한다.
 
-use gpui::{App, ClickEvent, Context, Div, FocusHandle, Window, div, prelude::*};
+use gpui::{App, ClickEvent, Context, Div, FocusHandle, Role, Window, div, prelude::*};
 use serde_json::{Value, json};
 use tracewave_core::{ComparisonPoint, Error, PinnedResultQuery, Project, Result};
 use uuid::Uuid;
@@ -65,7 +65,7 @@ impl View
         self.stored = None;
     }
 
-    pub(super) fn render_load(&self, library: &Value, circuit: Option<&Value>, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render_load(&self, library: &Value, circuit: Option<&Value>, page_focus: &FocusHandle, cx: &mut Context<Workspace>) -> Div
     {
         let entries = array(&library["datasets"]);
         let mut panel = div().flex().flex_col().gap_2().child(section_title("고정 부하 선택"));
@@ -102,14 +102,23 @@ impl View
             return panel.child(status("matching-load-empty","결합할 고정 복소 자료를 선택하십시오.".to_owned()));
         };
         panel.child(load.conditions())
-            .child(single_table(&load.page,&load.details["descriptor"]["parameter_kind"]))
             .when_some(circuit, |panel, circuit| {
-                panel.child(status("matching-load-circuit",format!("회로 {} · 요구 부하 기준면 {}",show(&circuit["name"]),
-                    show(&circuit["definition"]["load_reference_plane"]))))
+                let expected = &circuit["definition"]["load_reference_plane"];
+                let actual = &load.details["descriptor"]["reference_planes"][0];
+                let plane_status = match (expected.as_str(), actual.as_str())
+                {
+                    (Some(expected), Some(actual)) if expected == actual => "일치",
+                    (Some(_), Some(_)) => "불일치",
+                    _ => "미정",
+                };
+                panel.child(status("matching-load-circuit",format!("회로 {} · 요구 부하 기준면 {} · 기준면 이름 {plane_status}",
+                    show(&circuit["name"]),show(expected))))
                     .when(self.draft.is_none(), |panel| panel.child(
                         control("matching-begin-coupling","입력 확인과 결합 검토",91).on_click(cx.listener(begin)),
                     ))
             })
+            .child(load.input_samples(page_focus, cx))
+            .child(load.input_origin())
     }
 
     pub(super) fn render_result(&self, library: &Value, circuit: &Value, cx: &mut Context<Workspace>) -> Div
@@ -167,8 +176,70 @@ impl Source
                 show(&descriptor["wave_definition"]),show(&descriptor["phasor_convention"]),show(&descriptor["port_modes"][0]),
                 show(&descriptor["current_orientation"][0]))))
             .child(status("matching-load-digest",format!("고정 복소 자료 SHA-256 {}",show(&self.details["pin"]["dataset_sha256"]))))
-            .child(status("matching-load-frequency-policy","원래 주파수와 순서 사용".to_owned()))
+            .child(status("matching-load-frequency-policy","기록된 주파수의 순서와 Hz 단위 사용 · 보간 및 외삽 없음".to_owned()))
     }
+
+    /// @brief 고정한 부하의 원래 복소 표본을 제한된 페이지로 읽는다.
+    fn input_samples(&self, focus: &FocusHandle, cx: &mut Context<Workspace>) -> Div
+    {
+        let offset = number(&self.page["offset"]);
+        let total = number(&self.page["total"]);
+        let end = offset + array(&self.page["samples"]).len();
+        let last = total.saturating_sub(1) / PAGE_SIZE * PAGE_SIZE;
+        let next = self.page["next_offset"].as_u64();
+        let caption = if end == offset + 1 { format!("입력 표본 {end} / {total}개") }
+            else { format!("입력 표본 {}–{end} / {total}개", offset + 1) };
+        div().flex().flex_col().gap_2()
+            .child(single_table(&self.page, &self.details["descriptor"]["parameter_kind"]))
+            .child(status("matching-load-page", caption.clone()).role(Role::Group).aria_label(caption).track_focus(focus))
+            .child(div().flex().flex_wrap().gap_2()
+                .when(offset > PAGE_SIZE, |bar| bar.child(input_page_button("matching-load-first", "첫 입력 표본", 86, 0, true, cx)))
+                .when(offset > 0, |bar| bar.child(input_page_button("matching-load-prev", "이전 입력 표본", 87,
+                    offset.saturating_sub(PAGE_SIZE), offset <= PAGE_SIZE, cx)))
+                .when_some(next, |bar, next| bar.child(input_page_button("matching-load-next", "다음 입력 표본", 88,
+                    next as usize, next as usize == last, cx)))
+                .when(end.saturating_add(PAGE_SIZE) < total, |bar| {
+                    bar.child(input_page_button("matching-load-last", "마지막 입력 표본", 89, last, true, cx))
+                }))
+    }
+
+    /// @brief 선택한 데이터의 등록 ID와 보존 원본의 참조를 읽기 전용으로 표시한다.
+    fn input_origin(&self) -> Div
+    {
+        let raw = &self.entry["raw"];
+        div().flex().flex_col().gap_1().child(section_title("입력 원본"))
+            .child(status("matching-load-id",format!("등록 ID {}",show(&self.entry["id"]))))
+            .child(status("matching-load-created",format!("등록 기준 개정 {}",show(&self.entry["created_revision"]))))
+            .when(!raw.is_null(), |panel| panel
+                .child(status("matching-load-raw-uri",format!("보존 경로 {}",show(&raw["uri"]))))
+                .child(status("matching-load-raw-sha",format!("입력 원본 SHA-256 {}",show(&raw["sha256"])))))
+            .children(array(&self.entry["inputs"]).iter().enumerate().map(|(index, source)| {
+                status(format!("matching-load-parent-{index}"),format!("상위 자료 ID {}",show(source)))
+            }))
+    }
+}
+
+/// @brief 선택한 부하의 고정 식별자로 페이지를 조회하고 성공한 페이지를 갱신한다.
+fn input_page_button(id: &'static str, title: &'static str, tab: isize, offset: usize, boundary: bool,
+    cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
+{
+    control(id,title,tab).on_click(action_with_focus(cx, move |view, project| {
+        let load = view.matching.coupling.load.as_mut()?;
+        match samples(project,&load.details,offset,PAGE_SIZE)
+        {
+            Ok(page) =>
+            {
+                load.page = page;
+                view.matching.notice = None;
+                boundary.then(|| view.matching.load_page_focus.clone())
+            }
+            Err(error) =>
+            {
+                view.matching.notice = Some((error.to_string(),true));
+                None
+            }
+        }
+    }))
 }
 
 impl Draft

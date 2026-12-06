@@ -30,6 +30,7 @@ pub(super) struct MatchingView
     notice: Option<(String, bool)>,
     new_focus: FocusHandle,
     load_focus: FocusHandle,
+    load_page_focus: FocusHandle,
     result_focus: FocusHandle,
 }
 
@@ -40,6 +41,7 @@ impl MatchingView
         Self {library:Value::Null, selected:Value::Null, draft:None, coupling:coupling::View::default(),page:Page::Setup,notice:None,
             new_focus:cx.focus_handle().tab_index(40).tab_stop(true),
             load_focus:cx.focus_handle().tab_index(43).tab_stop(true),
+            load_page_focus:cx.focus_handle().tab_index(85).tab_stop(true),
             result_focus:cx.focus_handle().tab_index(44).tab_stop(true)}
     }
 
@@ -131,7 +133,7 @@ impl MatchingView
         })));
         match self.page
         {
-            Page::Load => return panel.child(self.coupling.render_load(&self.library, self.selected(), cx)),
+            Page::Load => return panel.child(self.coupling.render_load(&self.library, self.selected(), &self.load_page_focus, cx)),
             Page::Result => return panel.child(self.coupling.render_result(&self.library, &self.selected, cx)),
             Page::Setup => (),
         }
