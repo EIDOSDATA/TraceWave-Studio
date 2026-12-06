@@ -146,12 +146,7 @@ impl Project
     /// @brief 복원한 해석 투영이 최초 실행의 원문과 같은 축과 표본을 보존했는지 확인한다.
     pub(in crate::project) fn verify_native_solver_projection(&self, entry: &Value, dataset: &Value) -> Result<()>
     {
-        let reference = &entry["raw"];
-        let prefix = format!("{}/",self.api_path()?);
-        if reference["uri"].as_str().is_none_or(|uri| !uri.starts_with(&prefix))
-        {
-            return Err(Error::Integrity("해석 투영 원문이 현재 프로젝트에 속하지 않습니다."));
-        }
+        let reference = projection_reference(entry)?;
         let raw = self.assessment_input_artifact(reference,ARTIFACT_LIMIT as u64)?;
         verify_bundle(&raw,self.id())?;
         if projected_network(&raw,reference,&dataset["provenance"]["host_source"])? != *dataset
@@ -160,6 +155,22 @@ impl Project
         }
         Ok(())
     }
+}
+
+/// @brief 보존 URI의 원래 폴더 이름을 쓰되 원문과 정규 자료가 같은 등록 ID에 속하는지 확인한다.
+fn projection_reference(entry: &Value) -> Result<&Value>
+{
+    let id: Uuid = serde_json::from_value(entry["id"].clone())
+        .map_err(|_| Error::Integrity("등록한 해석 투영의 ID가 유효하지 않습니다."))?;
+    let reference = &entry["raw"];
+    let origin = reference["uri"].as_str().and_then(|uri| uri.strip_prefix("projects/"))
+        .and_then(|uri| uri.split_once('/'));
+    if origin.is_none_or(|(project, path)| project.is_empty() || path != format!("network/{id}/{RAW_FILE}")
+        || entry["dataset"]["uri"] != format!("projects/{project}/network/{id}/dataset.json"))
+    {
+        return Err(Error::Integrity("해석 투영 원문과 정규 자료의 등록 경로가 다릅니다."));
+    }
+    Ok(reference)
 }
 
 fn solver_id(value: &Value) -> Result<Uuid>
@@ -202,4 +213,53 @@ fn projected_network(bundle: &Value, raw: &Value, host: &Value) -> Result<Value>
     let sources = dataset["source_refs"].as_array_mut().ok_or(Error::Integrity("해석 복소 자료의 출처 배열 형식이 다릅니다."))?;
     sources.push(json!(format!("solver artifact: {}",solver_id(&bundle["artifact_id"])?)));
     Ok(dataset)
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    #[test]
+    fn projection_opens_after_project_folder_rename()
+    {
+        let temp = tempfile::tempdir().unwrap();
+        let original = temp.path().join("등록한 설계");
+        let copy = temp.path().join("이름을 바꾼 설계");
+        let document = serde_json::from_slice(include_bytes!("../../../tests/fixtures/initial.json")).unwrap();
+        let project = Project::create(&original, &document).unwrap();
+        let id = Uuid::new_v4();
+        let run = Uuid::new_v4();
+        let network = json!({"provenance":{"project_id":project.id(),"revision_id":project.head(),"run_id":run},
+            "source_refs":[]});
+        let bundle = json!({"schema":SCHEMA,"project_id":project.id(),"artifact_id":run,
+            "snapshot":{"project_id":project.id(),"revision_id":project.head()},
+            "normalized_result":reference("기록된 실행",&canonical_bytes(&network).unwrap()),"network":network,"radiation_summary":null});
+        let folder = format!("{}/network/{id}", project.api_path().unwrap());
+        let raw_path = format!("{folder}/{RAW_FILE}");
+        let bytes = canonical_bytes(&bundle).unwrap();
+        let raw = reference(&raw_path, &bytes);
+        let dataset = projected_network(&bundle, &raw, &Value::Null).unwrap();
+        let entry = json!({"id":id,"raw":raw,"dataset":reference(&format!("{folder}/dataset.json"),&canonical_bytes(&dataset).unwrap())});
+        fs::create_dir_all(original.join(&folder)).unwrap();
+        fs::write(original.join(&raw_path), &bytes).unwrap();
+        project.verify_native_solver_projection(&entry, &dataset).unwrap();
+        drop(project);
+
+        fs::rename(&original, &copy).unwrap();
+        let project = Project::open(&copy).unwrap();
+        project.verify_native_solver_projection(&entry, &dataset).unwrap();
+
+        let mut wrong_record = entry.clone();
+        wrong_record["id"] = json!(Uuid::new_v4());
+        assert!(matches!(project.verify_native_solver_projection(&wrong_record, &dataset), Err(Error::Integrity(_))));
+        let mut wrong_bundle = bundle;
+        wrong_bundle["project_id"] = json!(Uuid::new_v4());
+        let wrong_bytes = canonical_bytes(&wrong_bundle).unwrap();
+        fs::write(copy.join(&raw_path), &wrong_bytes).unwrap();
+        assert!(matches!(project.verify_native_solver_projection(&entry, &dataset), Err(Error::Integrity(_))));
+        let mut wrong_project = entry;
+        wrong_project["raw"] = reference(&raw_path, &wrong_bytes);
+        assert!(matches!(project.verify_native_solver_projection(&wrong_project, &dataset), Err(Error::Integrity(_))));
+    }
 }
