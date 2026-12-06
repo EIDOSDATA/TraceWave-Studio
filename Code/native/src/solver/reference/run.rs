@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::{END_CRITERION, FREQUENCY_HZ, MAX_TIMESTEPS, PROFILE, RECORDING, plan, result};
 use crate::canonical::sha256;
 use crate::solver::{RAW_LIMIT, RUN_SCHEMA, RunControl, SolverInputs, SolverMode, StagedSolve, artifact,
-    radiation, read_run_file, run_native_child, solver_digest};
+    radiation, read_run_file, run_native_child, solver_digest, staging};
 use crate::{Error, Result, canonical_bytes};
 
 const RAW_DIRECTORY: &str = "raw";
@@ -34,7 +34,7 @@ pub(in crate::solver) fn execute(root: &Path, command: &SolverInputs, mode: &Sol
     {
         return Err(Error::Integrity("고정 PEC의 실행 XML이 검토한 조건과 다릅니다."));
     }
-    let stage = tempfile::Builder::new().prefix("openems-reference-").tempdir_in(root)?;
+    let stage = staging::create(root,command.run)?;
     let output = stage.path().join("output");
     let raw = output.join(RAW_DIRECTORY);
     fs::create_dir_all(&raw)?;

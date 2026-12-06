@@ -67,7 +67,7 @@ impl JobView
     {
         Self { selected: None, filter: Filter::All, offset: 0, cancel_notice: None, queried: None, log: None, events: None,
             log_focus: cx.focus_handle().tab_index(24).tab_stop(true),
-            entry_focus: cx.focus_handle().tab_index(24).tab_stop(true) }
+            entry_focus: cx.focus_handle().tab_index(28).tab_stop(true) }
     }
 
     pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
@@ -93,7 +93,7 @@ impl JobView
 
         let mut view = div().w_full().flex().flex_col().gap_2().child(section_title("작업과 취소"));
         view = view.child(div().flex().flex_wrap().gap_2().children(Filter::CHOICES.into_iter().enumerate().map(|(index, (filter, id, title))| {
-            control(id, title, 24 + index as isize)
+            control(id, title, 28 + index as isize)
                 .when(filter == Filter::All, |button| button.track_focus(&self.entry_focus))
                 .aria_selected(filter == self.filter)
                 .when(filter == self.filter, |button| button.bg(rgb(0xdceaf8)))
@@ -109,7 +109,7 @@ impl JobView
                         cx.notify();
                     }
                 }))
-        })).child(control("jobs-open-events", "로그와 진단", 27)
+        })).child(control("jobs-open-events", "로그와 진단", 31)
             .on_click(cx.listener(|workspace, _, window, cx| workspace.open_job_events(window, cx)))));
         if let Some((id, job)) = self.cancel_notice.and_then(|id| jobs.iter()
             .find(|row| identity(&row["id"]) == Some(id)).map(|row| (id, row)))
@@ -138,7 +138,7 @@ impl JobView
                     let title = format!("{} · 입력 개정 {revision} · 현재 단계 {phase} · 상태 {status} · {action} · 접수 {}",
                         text(&row["title"]), text(&row["accepted_utc"]));
                     let selected = chosen.is_some_and(|entry| entry["id"] == row["id"]);
-                    Some(named_control_frame(format!("job-row-{id}"), title, 30 + index as isize)
+                    Some(named_control_frame(format!("job-row-{id}"), title, 32 + index as isize)
                         .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
                         .child(job_columns([text(&row["title"]), short_revision, phase, status, action]))
                         .on_click(cx.listener(move |workspace, _, _, cx| {
@@ -155,8 +155,8 @@ impl JobView
                 .when_some(chosen, |panel, row| panel.child(div().w(relative(0.37)).min_w_0()
                     .child(Self::detail(project, row, self.queried, cx)))))
             .child(div().flex().gap_2()
-                .when(offset > 0, |line| line.child(page_button("jobs-previous", "이전 작업", 43, offset - PAGE_SIZE, cx)))
-                .when(offset + page.len() < count, |line| line.child(page_button("jobs-next", "다음 작업", 44, offset + PAGE_SIZE, cx))))
+                .when(offset > 0, |line| line.child(page_button("jobs-previous", "이전 작업", 44, offset - PAGE_SIZE, cx)))
+                .when(offset + page.len() < count, |line| line.child(page_button("jobs-next", "다음 작업", 45, offset + PAGE_SIZE, cx))))
     }
 
     fn detail(project: &Project, row: &Value, queried: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
@@ -177,9 +177,9 @@ impl JobView
             return panel;
         };
         panel = panel.child(div().flex().flex_wrap().gap_2()
-            .when(row["can_cancel"] == true, |actions| actions.child(control("job-request-cancel", "작업 취소", 46)
+            .when(row["can_cancel"] == true, |actions| actions.child(control("job-request-cancel", "작업 취소", 47)
                 .on_click(cx.listener(move |workspace, _, window, cx| workspace.cancel_job_from_list(id, window, cx)))))
-            .child(control("job-refresh-state", "현재 상태 조회", 47)
+            .child(control("job-refresh-state", "현재 상태 조회", 48)
                 .on_click(cx.listener(move |workspace, _, _, cx| workspace.refresh_job_from_list(id, cx)))));
         match project.desktop_job_detail(id)
         {
@@ -217,11 +217,11 @@ impl JobView
             }
         }
         panel.when_some(identity(&row["solver_run"]), |panel, run| panel.child(
-            control("job-open-solver-result", "이 해석 결과 열기", 45)
+            control("job-open-solver-result", "이 해석 결과 열기", 46)
                 .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_job_result(run, window, cx)))))
-            .when(row["cad_ready"] == true, |panel| panel.child(control("job-open-cad-result", "CAD 형상 열기", 45)
+            .when(row["cad_ready"] == true, |panel| panel.child(control("job-open-cad-result", "CAD 형상 열기", 46)
                 .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_job_cad(id, window, cx)))))
-            .when(row["output_ready"] == true, |panel| panel.child(control("job-open-output-record", "출력 기록 열기", 45)
+            .when(row["output_ready"] == true, |panel| panel.child(control("job-open-output-record", "출력 기록 열기", 46)
                 .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_job_output(id, window, cx)))))
     }
 }

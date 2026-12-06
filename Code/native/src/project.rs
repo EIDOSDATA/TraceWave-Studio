@@ -598,6 +598,8 @@ impl Project
         }
         project.park_studies(time::OffsetDateTime::now_utc().unix_timestamp())?;
         project.park_design_sweeps(time::OffsetDateTime::now_utc().unix_timestamp())?;
+        #[cfg(windows)]
+        project.reclaim_solver_stages();
         Ok(project)
     }
 

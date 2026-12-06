@@ -26,6 +26,7 @@ mod reference;
 mod plans;
 mod preview;
 mod preview_clearance;
+pub(crate) mod staging;
 mod task;
 
 pub(crate) use pcb::unsupported_pcb_excitation;
@@ -273,7 +274,7 @@ impl RunInput
             .chain(surface.iter().flat_map(|_| radiation::SURFACE_FILES))
             .chain(transform_xml.iter().flat_map(|_| radiation::TRANSFORM_FILES)).collect();
         let case_bytes = if projected.is_some() { canonical_bytes(&serde_json::to_value(&case)?)? } else { supplied_bytes.clone() };
-        let stage = tempfile::Builder::new().prefix("openems-").tempdir_in(root)?;
+        let stage = staging::create(root,run)?;
         let output = stage.path().join("output");
         fs::create_dir(&output)?;
         fs::write(output.join("case.json"), &case_bytes)?;

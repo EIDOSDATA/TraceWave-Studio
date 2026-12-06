@@ -158,11 +158,11 @@ impl Project
             }
             return self.finish_solver(key, now, "interrupted", json!({"reason":"이전 연결에서 해석 작업이 중단됐습니다."}), Vec::new());
         }
+        self.solver_event(key, "preparing", now, None)?;
         match self.launch_solver(executable, &job)
         {
             Ok(task) =>
             {
-                self.solver_event(key, "preparing", now, None)?;
                 if matches!(job.operation, Operation::SolverRun {raw_result_id:Some(_), ..})
                 {
                     self.solver_event(key, "postprocessing", now, None)?;
@@ -206,6 +206,19 @@ impl Project
         })();
         self.finish_solver_result(key,now,recovered)?;
         Ok(true)
+    }
+
+    /// @brief 단일 기록자를 얻은 뒤 이전 호스트가 시작한 해석의 미게시 폴더만 회수한다.
+    #[cfg(windows)]
+    pub(super) fn reclaim_solver_stages(&self)
+    {
+        let started = self.state.jobs.values().filter(|job| matches!(job.operation,Operation::SolverRun {..})
+            && job.events.iter().any(|event| event["state"] == "preparing"))
+            .map(|job| job.run_id).collect::<BTreeSet<_>>();
+        if !started.is_empty()
+        {
+            crate::solver::staging::reclaim(&self.root,&started);
+        }
     }
 
     fn launch_solver(&self, executable: Option<&Path>, job: &Job) -> Result<SolverTask>
