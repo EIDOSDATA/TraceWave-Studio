@@ -91,8 +91,27 @@ impl Project
                 "finished_diameter_mm":length("finished_hole_diameter")?,"tool_diameter_mm":length("tool_hole_diameter")?,
                 "plating_thickness_mm":length("plating_thickness")?}));
         }
-        let job = model::Model::read(&board,order).ok().map(|model| model.job);
-        Ok(json!({"drills":drills,"job":job}))
+        let model = model::Model::read(&board,order).ok();
+        if let Some(model) = &model
+        {
+            let mut output_by_object = BTreeMap::new();
+            for (file,set) in &model.drills
+            {
+                for object in &set.objects
+                {
+                    output_by_object.insert(object.id.as_str(),json!({"file":file,"function":set.function,
+                        "finished_width_mm":object.width as f64/model::UNITS}));
+                }
+            }
+            for row in &mut drills
+            {
+                if let Some(output) = row["id"].as_str().and_then(|source| output_by_object.remove(source))
+                {
+                    row["output"] = output;
+                }
+            }
+        }
+        Ok(json!({"drills":drills,"job":model.map(|model| model.job)}))
     }
 }
 

@@ -165,6 +165,10 @@ impl OutputView
                 "pcb-gerber-profile",
                 format!("Gerber X2 · {}", self.preview["profile"].as_str().unwrap_or("검토 전")),
             )))
+            .when(self.pcb.tab == Tab::Drill, |basis| basis.child(label(
+                "pcb-drill-profile",
+                format!("XNC / Excellon · {}", self.preview["profile"].as_str().unwrap_or("검토 전")),
+            )))
             .child(label("pcb-origin",coordinate.to_owned()))
             .child(label("pcb-view-direction","위에서 본 실제 좌표 · 1:1".to_owned()))
             .child(label("pcb-profile-status",if verified {"파일 독립 읽기 통과"} else {"파일 독립 읽기 기록 미선택"}.to_owned()))
@@ -325,7 +329,7 @@ impl OutputView
     {
         let drills = rows(&self.preview["desktop_cam"]["drills"]);
         let mut view = div().flex().flex_col().gap_1()
-            .child(label("pcb-drill-heading","원본 객체 · 도금 · 공구 · 완성 홀과 슬롯".to_owned()))
+            .child(label("pcb-drill-heading","원본 객체 · 도금 · 공구 · 완성 치수 · 출력 파일 역할".to_owned()))
             .when(drills.is_empty(),|view| view.child(label("pcb-drill-empty","고정 원본에 드릴 객체가 없습니다.".to_owned())));
         for (index,row) in drills.iter().enumerate()
         {
@@ -346,9 +350,18 @@ impl OutputView
                 format!("완성 지름 {}",mm(&row["finished_diameter_mm"]))
             };
             let wall = if row["plating"] == "plated" {format!(" · 도금 두께 {}",mm(&row["plating_thickness_mm"]))} else {String::new()};
-            view = view.child(label(format!("pcb-drill-row-{index}"),format!("{name} · {state} · 공구 {tool} · {complete}{wall}")));
+            let output = &row["output"];
+            let file = output["file"].as_str().map_or_else(|| "생성 파일 미확정".to_owned(), |file| {
+                let function = output["function"].as_str().unwrap_or("역할 미정");
+                let width = mm(&output["finished_width_mm"]);
+                format!("{file} · {function} · XNC 치수 {width}")
+            });
+            view = view.child(label(format!("pcb-drill-row-{index}"),
+                format!("{name} · {state} · 공구 {tool} · {complete}{wall} · {file}")));
         }
-        view
+        view.child(label("pcb-drill-dimensions",
+            "XNC에 완성 지름과 슬롯 폭을 기록합니다. 원본의 공구 지름과 도금 두께는 조건 파일에 보존합니다.".to_owned()))
+            .child(omissions(&self.preview["omissions"]))
     }
 
 
