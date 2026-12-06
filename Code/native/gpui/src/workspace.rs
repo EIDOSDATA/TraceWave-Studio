@@ -455,7 +455,8 @@ impl Workspace
         let unsaved = self.project.head() != self.project.saved_revision();
         let history = self.project.history_status();
         let drawing_shape = self.geometry_draft.as_ref();
-        let editing = self.geometry_properties.is_some() || drawing_shape.is_some() || self.object_name.is_some();
+        let editing = self.geometry_properties.is_some() || drawing_shape.is_some() || self.object_name.is_some()
+            || self.port_view.as_ref().is_some_and(port_view::PortView::editing);
         let snap = self.board_edit.snapping && self.geometry_properties.is_none();
         let preview = selected.and_then(|id| self.board_edit.preview(id));
         let draft_picture = drawing_shape.map(|draft| draft.picture());

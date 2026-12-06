@@ -69,6 +69,12 @@ impl Project
         Ok(json!({"revision_id":expected,"ports":ports}))
     }
 
+    /// @brief 선택한 급전의 초안을 공개 속성 편집과 같은 검증과 이력에 적용한다.
+    pub fn apply_desktop_port_properties(&mut self, expected: Uuid, id: Uuid, command: Uuid, values: &Value) -> Result<MoveReceipt>
+    {
+        self.apply_desktop_properties(expected, command, b"desktop.port.properties", &json!({"kind":"port","id":id}), values)
+    }
+
     /// @brief 공용 속성 계약에서 이름을 편집할 수 있는 객체의 종류와 기존 식별자를 읽는다.
     pub fn desktop_rename_items(&self, expected: Uuid) -> Result<Vec<Value>>
     {

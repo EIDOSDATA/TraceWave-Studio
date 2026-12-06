@@ -1,0 +1,216 @@
+//! @brief 저장 급전의 저항, 주파수 범위와 기준면만 수정하는 초안을 보존한다.
+
+use super::{QUANTITIES, Workspace, control, field, label, section_title, text, uuid};
+use crate::note::Note;
+use gpui::{Context, Div, Entity, KeyDownEvent, Role, Window, div, prelude::*, rgb};
+use serde_json::{Map, Value, json};
+use tracewave_core::{Error, Result};
+use uuid::Uuid;
+
+struct Input
+{
+    initial: String,
+    note: Entity<Note>,
+}
+
+impl Input
+{
+    fn new(key: &str, title: String, initial: String, order: isize, cx: &mut Context<Workspace>) -> Self
+    {
+        let note = cx.new(|cx| Note::new(format!("port-draft-{key}"), title, cx)
+            .with_value(initial.clone()).with_tab_index(order));
+        Self { initial, note }
+    }
+
+    fn committed<'a>(&self, cx: &'a Context<Workspace>) -> Result<&'a str>
+    {
+        self.note.read(cx).committed_value().ok_or(Error::Conflict("포트 조건의 한글 입력 조합을 먼저 마치십시오."))
+    }
+}
+
+enum Quantity
+{
+    Editable(Input),
+    Reference(String),
+}
+
+pub(super) struct Draft
+{
+    id: Uuid,
+    revision: Uuid,
+    command: Uuid,
+    name: String,
+    quantities: [Quantity; QUANTITIES.len()],
+    reference_plane: Input,
+}
+
+impl Draft
+{
+    fn new(port: &Value, revision: Uuid, cx: &mut Context<Workspace>) -> Result<Self>
+    {
+        let id = uuid(&port["id"]).ok_or(Error::Integrity("편집할 포트의 ID가 없습니다."))?;
+        let quantities = std::array::from_fn(|index| {
+            let (key, title) = QUANTITIES[index];
+            let value = field(port, &format!("{key}.value")).as_str().unwrap_or_default();
+            let unit = text(field(port, &format!("{key}.unit")));
+            if field(port, &format!("{key}.mode")) == "parameter"
+            {
+                return Quantity::Reference(format!("{title} · {} · 매개변수 참조", if value.is_empty() { "미정".to_owned() } else { format!("{value} {unit}") }));
+            }
+            Quantity::Editable(Input::new(key, format!("{title} ({unit})"), value.to_owned(), 92 + index as isize, cx))
+        });
+        let reference = port["reference_plane"].as_str().unwrap_or_default().to_owned();
+        let reference_plane = Input::new("reference-plane", "급전 기준면".to_owned(), reference, 95, cx);
+        Ok(Self { id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(), quantities, reference_plane })
+    }
+
+    fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        let input = self.quantities.iter().find_map(|quantity| match quantity
+        {
+            Quantity::Editable(input) => Some(input),
+            Quantity::Reference(_) => None,
+        }).unwrap_or(&self.reference_plane);
+        input.note.read(cx).focus.clone().focus(window, cx);
+    }
+
+    fn values(&self, cx: &Context<Workspace>) -> Result<Value>
+    {
+        let mut values = Map::new();
+        for ((key, _), quantity) in QUANTITIES.into_iter().zip(&self.quantities)
+        {
+            let Quantity::Editable(input) = quantity else
+            {
+                continue;
+            };
+            let value = input.committed(cx)?;
+            if value == input.initial
+            {
+                continue;
+            }
+            values.insert(format!("{key}.mode"), json!(if value.is_empty() { "missing" } else { "value" }));
+            if !value.is_empty()
+            {
+                values.insert(format!("{key}.value"), json!(value));
+            }
+        }
+        let reference = self.reference_plane.committed(cx)?;
+        if reference != self.reference_plane.initial
+        {
+            values.insert("reference_plane".to_owned(), json!(reference));
+        }
+        if values.is_empty()
+        {
+            return Err(Error::Conflict("변경할 포트 조건을 입력하십시오."));
+        }
+        Ok(Value::Object(values))
+    }
+
+    pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
+    {
+        let committed = self.reference_plane.committed(cx).is_ok() && self.quantities.iter().all(|quantity| match quantity
+        {
+            Quantity::Editable(input) => input.committed(cx).is_ok(),
+            Quantity::Reference(_) => true,
+        });
+        div().w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
+            .child(section_title("포트 조건 편집"))
+            .child(label("port-draft-identity", format!("{} · {}", self.name, self.id)))
+            .children(self.quantities.iter().enumerate().map(|(index, quantity)| match quantity
+            {
+                Quantity::Editable(input) => div().child(input.note.clone()),
+                Quantity::Reference(value) => div().child(label(format!("port-draft-reference-{index}"), value.clone())),
+            }))
+            .child(label("port-draft-quantity-hint", "수량을 비워 두면 미정으로 적용합니다.".to_owned()))
+            .child(self.reference_plane.note.clone())
+            .when_some(error, |panel, error| panel.child(div().id("port-draft-error").accessibility_id("port-draft-error")
+                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(control("port-draft-apply", "포트 조건 적용", 96)
+                    .on_click(cx.listener(|view, _, window, cx| view.apply_port_draft(window, cx))))
+                .child(control("port-draft-cancel", "취소", 97)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_draft(window, cx)))))
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                if committed && event.keystroke.key == "escape"
+                {
+                    view.cancel_port_draft(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+    }
+}
+
+impl Workspace
+{
+    pub(super) fn begin_port_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(view) = &mut self.port_view
+        {
+            let result = (|| {
+                let revision = uuid(&view.report["revision_id"]).ok_or(Error::Integrity("포트의 저장 개정이 없습니다."))?;
+                if revision != self.project.head() || revision != self.project.saved_revision()
+                {
+                    return Err(Error::Conflict("현재 개정을 저장한 뒤 포트 조건을 편집하십시오."));
+                }
+                let port = super::rows(&view.report["ports"]).iter().find(|port| uuid(&port["id"]) == view.selected)
+                    .ok_or(Error::Conflict("편집할 포트를 선택하십시오."))?;
+                Draft::new(port, revision, cx)
+            })();
+            match result
+            {
+                Ok(draft) =>
+                {
+                    draft.focus(window, cx);
+                    view.draft = Some(draft);
+                    view.error = None;
+                    self.scroll.set_offset(Default::default());
+                }
+                Err(error) => view.error = Some(error.to_string()),
+            }
+            cx.notify();
+        }
+    }
+
+    fn apply_port_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(view) = &mut self.port_view else
+        {
+            return;
+        };
+        let Some(draft) = &view.draft else
+        {
+            return;
+        };
+        let result = draft.values(cx).and_then(|values| {
+            self.project.apply_desktop_port_properties(draft.revision, draft.id, draft.command, &values)
+        });
+        match result
+        {
+            Ok(receipt) =>
+            {
+                view.draft = None;
+                view.pending = Some(receipt.new_revision);
+                view.error = None;
+                self.error = self.sync_design(false).err().map(|error| error.to_string());
+                if let Some(focus) = &self.board_save_focus
+                {
+                    focus.focus(window, cx);
+                }
+            }
+            Err(error) => view.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    fn cancel_port_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(view) = &mut self.port_view
+        {
+            view.draft = None;
+            view.error = None;
+            view.edit_focus.focus(window, cx);
+            self.scroll.set_offset(Default::default());
+            cx.notify();
+        }
+    }
+}

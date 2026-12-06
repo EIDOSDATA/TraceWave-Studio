@@ -6,6 +6,9 @@ use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
 
+mod edit;
+use edit::Draft;
+
 const QUANTITIES: [(&str, &str); 3] = [
     ("resistance", "포트 저항"), ("validity_hz.min", "유효 대역 하한"), ("validity_hz.max", "유효 대역 상한"),
 ];
@@ -33,6 +36,9 @@ pub(super) struct PortView
     selected: Option<Uuid>,
     section: Section,
     focus: FocusHandle,
+    edit_focus: FocusHandle,
+    draft: Option<Draft>,
+    pending: Option<Uuid>,
     error: Option<String>,
 }
 
@@ -41,7 +47,8 @@ impl PortView
     fn new(report: Value, cx: &mut Context<Workspace>) -> Self
     {
         let mut view = Self { report: Value::Null, selected: None, section: Section::Definition,
-            focus: cx.focus_handle().tab_index(69).tab_stop(true), error: None };
+            focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: cx.focus_handle().tab_index(89).tab_stop(true),
+            draft: None, pending: None, error: None };
         view.refresh(report);
         view
     }
@@ -52,11 +59,24 @@ impl PortView
         self.selected = self.selected.filter(|id| ports.iter().any(|port| uuid(&port["id"]) == Some(*id)))
             .or_else(|| ports.first().and_then(|port| uuid(&port["id"])));
         self.report = report;
+        if uuid(&self.report["revision_id"]) == self.pending
+        {
+            self.pending = None;
+        }
         self.error = None;
+    }
+
+    pub(super) fn editing(&self) -> bool
+    {
+        self.draft.is_some()
     }
 
     pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(draft) = &self.draft
+        {
+            return draft.render(self.error.as_deref(), cx);
+        }
         let revision = uuid(&self.report["revision_id"]);
         let current = revision.is_some_and(|revision| revision == project.saved_revision() && revision == project.head());
         let ports = rows(&self.report["ports"]);
@@ -66,7 +86,9 @@ impl PortView
                 .child(control("ports-close", "닫기", 70)
                     .on_click(cx.listener(|view, _, window, cx| view.close_saved_ports(window, cx)))))
             .when_some(revision, |panel, revision| panel.child(label("ports-revision", format!("저장 개정 {revision}"))))
-            .when(!current, |panel| panel.child(label("ports-unsaved", "저장 개정의 급전을 조회 중입니다.".to_owned())))
+            .when(!current && self.pending.is_none(), |panel| panel.child(label("ports-unsaved", "저장 개정의 급전을 조회 중입니다.".to_owned())))
+            .when_some(self.pending, |panel, pending| panel.child(label("ports-pending",
+                format!("적용한 미저장 급전 개정 {pending}"))))
             .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("ports-error").accessibility_id("ports-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())));
         let Some(port) = ports.iter().find(|port| uuid(&port["id"]) == self.selected) else
@@ -104,7 +126,10 @@ impl PortView
                 })))
             .child(match self.section
             {
-                Section::Definition => definition(port),
+                Section::Definition => definition(port).when(current, |panel| {
+                    panel.child(div().flex().child(control("ports-edit", "포트 조건 편집", 89).track_focus(&self.edit_focus)
+                        .on_click(cx.listener(|view, _, window, cx| view.begin_port_draft(window, cx)))))
+                }),
                 Section::Terminals => terminals(port, revision.filter(|_| current), cx),
                 Section::Sources => sources(port),
             })
@@ -207,6 +232,10 @@ impl Workspace
     /// @brief 조회 중인 저장 개정을 명시하고 기본 급전 정의에 초점을 둔다.
     pub(super) fn open_saved_ports(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.port_view.as_ref().is_some_and(PortView::editing)
+        {
+            return;
+        }
         self.cancel_board_drag(cx);
         match self.project.desktop_saved_ports(self.project.saved_revision())
         {

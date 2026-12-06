@@ -92,6 +92,7 @@ impl Workspace
         self.cancel_board_drag(cx);
         self.board_edit.clear_checked_location();
         if self.geometry_draft.is_some() || self.geometry_properties.is_some() || self.object_name.is_some()
+            || self.port_view.as_ref().is_some_and(super::port_view::PortView::editing)
         {
             return;
         }
