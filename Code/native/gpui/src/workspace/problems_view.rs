@@ -49,7 +49,7 @@ impl ProblemView
     fn new(cx: &mut Context<Workspace>) -> Self
     {
         Self { purpose: 0, report: None, inputs: Vec::new(), rule_editor: None, selected: None, offset: 0,
-            check_focus: cx.focus_handle().tab_index(24).tab_stop(true) }
+            check_focus: cx.focus_handle().tab_index(28).tab_stop(true) }
     }
 
     fn rows(&self) -> &[Value]
@@ -94,10 +94,10 @@ impl ProblemView
         }
         let mut panel = div().w_full().flex().flex_col().gap_2().child(section_title("문제와 위치 이동"))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("problems-check", "현재 입력 검사", 24).track_focus(&self.check_focus)
+                .child(control("problems-check", "현재 입력 검사", 28).track_focus(&self.check_focus)
                     .on_click(cx.listener(|workspace, _, _, cx| workspace.check_problems(cx))))
                 .children(PURPOSES.into_iter().enumerate().map(|(index, (_, id, title))| {
-                    control(id, title, 25 + index as isize).aria_selected(index == self.purpose)
+                    control(id, title, 29 + index as isize).aria_selected(index == self.purpose)
                         .when(index == self.purpose, |button| button.bg(rgb(0xdceaf8)))
                         .on_click(cx.listener(move |workspace, _, window, cx| {
                             if let Some(view) = workspace.problems.as_mut()
@@ -165,7 +165,7 @@ impl ProblemView
                     _ => "상세",
                 };
                 let title = format!("{} · 대상 {subject} · 검사 개정 {revision} · {action}", diagnostic_title(row));
-                named_control_frame(format!("problems-row-{position}"), title, 28 + index as isize)
+                named_control_frame(format!("problems-row-{position}"), title, 32 + index as isize)
                     .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
                     .child(problem_columns([severity(row), &subject, message(row), &revision_short[..8], action]))
                     .on_click(cx.listener(move |workspace, event: &ClickEvent, window, cx| {
@@ -180,7 +180,16 @@ impl ProblemView
                             ClickEvent::Mouse(event) => event.up.click_count == 2,
                             _ => false,
                         };
-                        if jump && current
+                        if jump && !current
+                        {
+                            if let Some(view) = workspace.problems.as_ref()
+                            {
+                                view.check_focus.focus(window, cx);
+                            }
+                            workspace.check_problems(cx);
+                            return;
+                        }
+                        if jump
                         {
                             if let Some(input) = &input
                             {
@@ -211,20 +220,20 @@ impl ProblemView
                         ProblemInput::Geometry(_) => "problems-open-geometry-input",
                         ProblemInput::Rule(_) => "problems-open-rule-input",
                     };
-                    panel.child(control(id, "입력란으로 이동", 39).on_click(cx.listener(
+                    panel.child(control(id, "입력란으로 이동", 42).on_click(cx.listener(
                         move |workspace, _, window, cx| workspace.open_problem_input(revision, &input, window, cx))))
                 })
                 .when(current, |panel| panel.children(targets.enumerate().map(|(index, id)| {
                     let title = drawing.name(id).map_or_else(|| id.to_string(), str::to_owned);
-                    named_control(format!("problems-locate-{id}"), format!("{title} 위치로 이동"), 40 + index as isize)
+                    named_control(format!("problems-locate-{id}"), format!("{title} 위치로 이동"), 43 + index as isize)
                         .on_click(cx.listener(move |workspace, _, window, cx| workspace.locate_problem(revision, id, window, cx)))
                 })))
         });
         panel.child(div().flex().gap_3().items_start().child(list).children(context))
             .child(div().flex().gap_2()
-                .when(self.offset > 0, |line| line.child(page_button("problems-prev", "이전 문제", 36,
+                .when(self.offset > 0, |line| line.child(page_button("problems-prev", "이전 문제", 40,
                     self.offset - PAGE_SIZE, cx)))
-                .when(end < rows.len(), |line| line.child(page_button("problems-next", "다음 문제", 37, end, cx))))
+                .when(end < rows.len(), |line| line.child(page_button("problems-next", "다음 문제", 41, end, cx))))
     }
 }
 
