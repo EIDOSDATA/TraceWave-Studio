@@ -1,6 +1,6 @@
 //! @brief 선택한 저장 조건의 실제 계산 격자를 화면 작업으로 읽고 축별로 나타낸다.
 
-use super::{AXES, Workspace, label, named_control, rows, section_title, shown, text};
+use super::{AXES, Section, Workspace, label, named_control, rows, section_title, shown, text};
 use crate::result_view::table_with_spans;
 use gpui::{Bounds, Context, Div, Role, canvas, div, fill, point, prelude::*, px, rgb, size};
 use serde_json::Value;
@@ -18,16 +18,19 @@ pub(super) enum MeshPreview
 
 impl MeshPreview
 {
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, section: Section, cx: &mut Context<Workspace>) -> Div
     {
+        let heading = if section == Section::Output { "실제 필드 기록 범위" } else { "계산 격자 미리보기" };
         let pane = div().w_full().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
-            .child(section_title("계산 격자 미리보기"));
+            .child(section_title(heading));
         match self
         {
             Self::Running(_) => pane.child(div().id("solver-mesh-running").accessibility_id("solver-mesh-running")
                 .role(Role::Status).aria_label("격자를 계산 중입니다.").child("격자를 계산 중입니다.")),
             Self::Failed(error) => pane.child(div().id("solver-mesh-error").accessibility_id("solver-mesh-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone())),
+            Self::Ready { report, .. } if section == Section::Output && report["mesh"].is_object() =>
+                pane.child(super::field_recording::calculated(report)),
             Self::Ready { report, axis, interval, gap, rule } if report["mesh"].is_object() =>
                 pane.child(mesh_detail(report, *axis, *interval, *gap, *rule, cx)),
             Self::Ready { report, .. } => pane.child(blockers(report)),

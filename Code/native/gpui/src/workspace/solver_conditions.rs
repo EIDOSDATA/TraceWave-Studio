@@ -8,6 +8,7 @@ use tracewave_core::Project;
 use uuid::Uuid;
 
 mod grid_draft;
+mod field_recording;
 mod mesh_preview;
 mod termination;
 use grid_draft::GridDraft;
@@ -169,7 +170,8 @@ impl ConditionsView
             {
                 Section::Grid => condition_detail(condition, rows(&self.report["local_mesh_targets"]), self.preview.as_ref(),
                     saved_is_current.then_some(&self.grid_focus), cx),
-                Section::Output => termination::condition_output(condition, saved_is_current.then_some(&self.termination_focus), cx),
+                Section::Output => termination::condition_output(condition, self.preview.as_ref(),
+                    saved_is_current.then_some(&self.termination_focus), cx),
             });
         pane.child(self.section_tabs(cx)).child(div().w_full().flex().flex_wrap().gap_4().child(sources)
             .children(detail))
@@ -228,7 +230,7 @@ fn condition_detail(condition: &Value, targets: &[Value], preview: Option<&MeshP
             .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx))))
             .when_some(edit_focus, |row, focus| row.child(control("solver-grid-draft-open", "새 격자 조건 편집", 43)
                 .track_focus(focus).on_click(cx.listener(|view, _, window, cx| view.open_grid_draft(window, cx))))))
-        .when_some(preview, |card, preview| card.child(preview.render(cx)))
+        .when_some(preview, |card, preview| card.child(preview.render(Section::Grid, cx)))
         .child(section_title("격자"))
         .child(table_with_spans("solver-condition-grid", "저장 격자", &["수량", "저장 값"], &[2, 1], spacing))
         .child(section_title("경계"))

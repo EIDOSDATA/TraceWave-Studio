@@ -1,6 +1,6 @@
 //! @brief 저장 조건의 계산 단계와 에너지 종료 비율을 읽고 새 조건으로 적용한다.
 
-use super::{Workspace, condition_card, control, label, rows, section_title, shown, table_with_spans, text, uuid};
+use super::{MeshPreview, Workspace, condition_card, control, field_recording, label, rows, section_title, shown, table_with_spans, text, uuid};
 use crate::note::Note;
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, px};
 use serde_json::Value;
@@ -13,7 +13,8 @@ const FIELDS: [(&str, &str, &str, &str); 3] = [
     ("solver-stop-energy", "종료 에너지 비율", "end_criterion", "settings.end_criterion"),
 ];
 
-pub(super) fn condition_output(condition: &Value, edit: Option<&FocusHandle>, cx: &mut Context<Workspace>) -> Div
+pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>, edit: Option<&FocusHandle>,
+    cx: &mut Context<Workspace>) -> Div
 {
     let settings = &condition["settings"];
     let data = FIELDS[1..].iter().map(|(id, title, key, _)| {
@@ -23,6 +24,7 @@ pub(super) fn condition_output(condition: &Value, edit: Option<&FocusHandle>, cx
         .child(control("solver-stop-edit", "새 종료 조건 편집", 43).track_focus(focus)
             .on_click(cx.listener(|view, _, window, cx| view.open_termination_draft(window, cx))))))
         .child(table_with_spans("solver-stop-values", "저장 종료 조건", &["종료 항목", "저장 값"], &[2, 1], data))
+        .child(field_recording::saved(&settings["field_probe"], preview, cx))
 }
 
 pub(super) struct TerminationDraft
