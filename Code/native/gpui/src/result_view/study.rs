@@ -2,13 +2,16 @@
 
 mod historical;
 
-use gpui::{ClickEvent, Context, Div, FocusHandle, Role, Window, div, prelude::*, px};
+use gpui::{
+    ClickEvent, Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription,
+    Window, div, prelude::*, px, rgb,
+};
 use serde_json::{Value, json};
 use tracewave_core::Project;
 use uuid::Uuid;
 
 use super::{Scope, Tab, action, action_with_focus, array, source_button, status, table, table_with_spans};
-use crate::workspace::{Workspace, control, section_title};
+use crate::workspace::{Workspace, control, scroll_focus_if, section_title};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Selection
@@ -27,12 +30,18 @@ pub(super) struct StudyView
     tab_focus: FocusHandle,
     return_focus: FocusHandle,
     show_historical_sources: bool,
+    historical_focus: FocusHandle,
+    historical_anchor: ScrollAnchor,
+    _historical_scroll: Subscription,
 }
 
 impl StudyView
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
+        let historical_focus = cx.focus_handle().tab_index(49).tab_stop(true);
+        let historical_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let historical_scroll = scroll_focus_if(&historical_focus, &historical_anchor, Window::last_input_was_keyboard, window, cx);
         Self {
             entries: Value::Null,
             selected: None,
@@ -42,6 +51,9 @@ impl StudyView
             tab_focus: cx.focus_handle().tab_index(7).tab_stop(true),
             return_focus: cx.focus_handle().tab_index(40).tab_stop(true),
             show_historical_sources: false,
+            historical_focus,
+            historical_anchor,
+            _historical_scroll: historical_scroll,
         }
     }
 
@@ -100,7 +112,7 @@ impl StudyView
     {
         if self.selected == Some(Selection::Historical)
         {
-            return historical::render(self.show_historical_sources, cx);
+            return historical::render(self.show_historical_sources, &self.historical_focus, &self.historical_anchor, cx);
         }
         let report = &self.report;
         let panel = div().flex().flex_col().gap_3();
@@ -117,10 +129,15 @@ impl StudyView
         let snapshot = report["snapshot"]["snapshot_id"].as_str().unwrap_or("미기록");
         let relation = if report["source_revision_matches_current"] == true { "현재 설계" } else { "과거 설계" };
         let cases = array(&report["cases"]);
-        panel.child(status("study-name", report["name"].as_str().unwrap_or("격자 연구").to_owned()))
+        let evidence = report_evidence()
             .child(status("study-status", format!("{} · 읽기 전용", study_state(&report["state"]))))
             .child(status("study-revision", format!("입력 개정 {revision} · {relation}")))
             .child(status("study-snapshot", format!("입력 스냅샷 {snapshot}")))
+            .when_some(report["assessment_artifact"]["sha256"].as_str(), |panel, digest| {
+                panel.child(status("study-report-digest", format!("판정 파일 SHA-256 {digest}")))
+            })
+            .child(status("study-validation", "독립 물리 검증 미확립 · 제작 미검증 · 실측 미검증".to_owned()));
+        let results = div().flex_1().min_w(px(365.)).flex().flex_col().gap_3()
             .child(case_table(cases))
             .child(div().flex().flex_wrap().gap_2().children(cases.iter().enumerate().filter_map(|(index, case)| {
                 let id = identity(&case["result_id"])?;
@@ -128,7 +145,9 @@ impl StudyView
                     .on_click(cx.listener(move |workspace, event, window, cx| {
                         open_run(workspace, event, window, cx, id);
                     })))
-            })))
+            })));
+        panel.child(status("study-name", report["name"].as_str().unwrap_or("격자 연구").to_owned()))
+            .child(div().flex().flex_wrap().items_start().gap_3().child(results).child(evidence))
             .child(assessment(report))
     }
 
@@ -187,8 +206,6 @@ fn assessment(report: &Value) -> Div
     {
         return panel.child(status("study-no-assessment", "게시된 당시 판정이 없습니다.".to_owned()));
     }
-    let artifact = &report["assessment_artifact"];
-    let digest = artifact["sha256"].as_str().unwrap_or("미기록");
     let profile = &report["specification"];
     let minimum_levels = ["port_profile", "radiation_profile"].into_iter()
         .filter_map(|key| profile[key]["minimum_levels"].as_u64()).max();
@@ -198,7 +215,6 @@ fn assessment(report: &Value) -> Div
         verdict(&saved["radiation_mesh_stability"]), verdict(&saved["all_axes_convergence"]));
     let loss = format!("총 에너지 수지 {} · 개별 손실 수렴 {}", verdict(&saved["reference_energy_closure"]),
         verdict(&saved["individual_loss_stability"]));
-    let evidence = format!("판정 파일 SHA-256 {digest}");
     panel.child(status("study-levels", format!("완료 수준 {completed}개 · 최소 요구 수준 {minimum}개")))
         .child(status("study-convergence", convergence))
         .child(comparison_table(&saved["comparisons"]))
@@ -206,8 +222,14 @@ fn assessment(report: &Value) -> Div
         .when(saved["reference_radiation_budget"].is_object(), |panel| {
             panel.child(budget_table(&saved["reference_radiation_budget"]))
         })
-        .child(status("study-validation", "독립 물리 검증 미확립 · 제작 미검증 · 실측 미검증".to_owned()))
-        .child(status("study-report-digest", evidence))
+}
+
+fn report_evidence() -> Stateful<Div>
+{
+    div().id("study-report-evidence").accessibility_id("study-report-evidence").role(Role::Group)
+        .aria_label("수렴 연구 보고서 근거").w(px(234.)).max_w_full().flex_none().flex().flex_col().gap_2().p_2()
+        .bg(rgb(0xf8fafc)).border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3))
+        .child(section_title("보고서 근거"))
 }
 
 fn comparison_table(pairs: &Value) -> gpui::Stateful<Div>

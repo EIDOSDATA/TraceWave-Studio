@@ -141,7 +141,7 @@ impl ResultView
             pattern: PatternView::new(scroll, window, cx),
             field: FieldView::new(scroll, window, cx),
             comparison: ComparisonView::new(scroll, window, cx),
-            study: StudyView::new(cx),
+            study: StudyView::new(scroll, window, cx),
             sweep: SweepView::new(cx),
             export: ExportView::new(scroll, window, cx),
             import: ImportView::new(cx),

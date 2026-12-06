@@ -1,17 +1,19 @@
 //! @brief 보존된 RO4350B 도체 손실 판정과 원본 참조를 그대로 표시한다.
 
-use gpui::{Context, Div, Role, div, prelude::*};
+use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, div, prelude::*, px};
 use serde_json::Value;
 use std::sync::LazyLock;
 
-use super::{action, array, ghz, status, table_with_spans, verdict};
+use super::{action, array, ghz, report_evidence, status, table_with_spans, verdict};
 use crate::workspace::{Workspace, control, section_title};
 
 const SOURCE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
     "/../../runtime_profiles/ro4350b-loss-refinement.json"));
 static REPORT: LazyLock<Result<Value, serde_json::Error>> = LazyLock::new(|| serde_json::from_str(SOURCE));
 
-pub(super) fn render(show_sources: bool, cx: &mut Context<Workspace>) -> Div
+pub(super) fn render(
+    show_sources: bool, focus: &FocusHandle, anchor: &ScrollAnchor, cx: &mut Context<Workspace>,
+) -> Div
 {
     let panel = div().flex().flex_col().gap_2().child(section_title("RO4350B 도체 손실 정밀 연구"));
     let Ok(report) = REPORT.as_ref() else
@@ -38,18 +40,21 @@ pub(super) fn render(show_sources: bool, cx: &mut Context<Workspace>) -> Div
             .max_by(|(left, _), (right, _)| left.total_cmp(right)).map(|(_, row)| row)
     });
     let sources_label = if show_sources { "원본 근거 접기" } else { "원본 근거 보기" };
-    panel.child(status("study-historical-state", format!("보존 보고서 · {base} · 읽기 전용")))
+    let evidence = report_evidence()
+        .child(status("study-historical-state", format!("보존 보고서 · {base} · 읽기 전용")))
         .child(status("study-historical-criteria", limit))
-        .child(case_table(&ordered))
         .child(status("study-historical-verdict", format!("저장 당시 개별 손실 수렴 {}", verdict(&saved["status"]))))
+        .child(status("study-historical-validation", "독립 물리 검증 미확립 · 제작 미검증 · 실측 미검증".to_owned()));
+    panel.child(div().flex().flex_wrap().items_start().gap_3()
+        .child(div().min_w(px(340.)).flex_1().child(case_table(&ordered))).child(evidence))
         .when_some(criteria, |panel, row| {
             let local = format!("{}의 마지막 국부 도체 손실 변화 {} · 최초 기준 판정 {}",
                 ghz(&row["frequency_hz"]), percent(&row["relative_delta"]), verdict(&row["status"]));
             panel.child(status("study-historical-local", local)).child(comparison_table(comparisons, &ordered, row))
         })
         .child(status("study-historical-followup", "후속 기록 · 2026-11-22 고정 사례의 차이를 사용자가 허용해 해당 반복 계산을 종료했습니다.".to_owned()))
-        .child(status("study-historical-validation", "독립 물리 검증 미확립 · 제작 미검증 · 실측 미검증".to_owned()))
-        .child(control("study-historical-sources", sources_label, 49).aria_selected(show_sources)
+        .child(control("study-historical-sources", sources_label, 49).aria_expanded(show_sources)
+            .track_focus(focus).anchor_scroll(Some(anchor.clone()))
             .on_click(action(cx, |view, _| {
                 view.study.show_historical_sources = !view.study.show_historical_sources;
             })))
