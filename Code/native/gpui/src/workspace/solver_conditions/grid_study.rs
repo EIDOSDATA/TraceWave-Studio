@@ -8,7 +8,9 @@ use serde_json::{Number, Value, json};
 use tracewave_core::{DesktopStudyPlan, Error, Result};
 use uuid::Uuid;
 
+mod criteria;
 mod recording;
+use criteria::StudyCriteria;
 use recording::StudyRecording;
 
 const FIELD_NAMES: [(&str, &str, &str); 10] = [
@@ -29,6 +31,7 @@ enum StudyPage
 {
     Setup,
     Recording,
+    Criteria,
 }
 
 struct Field
@@ -92,6 +95,7 @@ pub(in crate::workspace) struct GridStudy
     fields: [Field; FIELD_NAMES.len()],
     page: StudyPage,
     recording: StudyRecording,
+    criteria: StudyCriteria,
     levels: Vec<Field>,
     graded_air: bool,
     plan_focus: FocusHandle,
@@ -124,6 +128,7 @@ impl GridStudy
         });
         let first = Self::level(0, settings["grid_mm"].to_string(), scroll, window, cx);
         let recording = StudyRecording::new(settings, scroll, window, cx);
+        let criteria = StudyCriteria::new(&template, scroll, window, cx);
         let plan_focus = cx.focus_handle().tab_index(62).tab_stop(true);
         let plan_anchor = ScrollAnchor::for_handle(scroll.clone());
         let actions_anchor = ScrollAnchor::for_handle(scroll.clone());
@@ -133,7 +138,8 @@ impl GridStudy
             reveal.push(scroll_focus(&focus, &actions_anchor, window, cx));
             focus
         });
-        Self { revision, condition, name, template, fields, page:StudyPage::Setup, recording, levels:vec![first], graded_air, plan_focus, plan_anchor,
+        Self { revision, condition, name, template, fields, page:StudyPage::Setup, recording, criteria, levels:vec![first],
+            graded_air, plan_focus, plan_anchor,
             actions, actions_anchor, _reveal:reveal, status:PlanStatus::Empty, error:None }
     }
 
@@ -177,6 +183,7 @@ impl GridStudy
             settings.remove("mesh_policy");
         }
         self.recording.apply_to(&mut specification["settings"], cx)?;
+        self.criteria.apply_to(&mut specification, cx)?;
         let timeout = self.number(7, cx)?.as_f64().ok_or(Error::Unit("후보별 시간 한도를 초로 입력하십시오."))?;
         Ok(StudyValues { specification, timeout })
     }
@@ -217,10 +224,10 @@ impl GridStudy
         }
         else
         {
-            let setup = self.page == StudyPage::Setup;
             pane = pane.child(self.tabs(cx))
-                .when(!setup, |pane| pane.child(self.recording.render(cx)))
-                .when(setup, |pane| pane.child(div().flex().gap_3()
+                .when(self.page == StudyPage::Recording, |pane| pane.child(self.recording.render(cx)))
+                .when(self.page == StudyPage::Criteria, |pane| pane.child(self.criteria.render(cx)))
+                .when(self.page == StudyPage::Setup, |pane| pane.child(div().flex().gap_3()
                 .child(div().min_w_0().flex_1().flex().flex_col().gap_2().child(self.fields[0].input.clone())
                     .child(section_title("격자 수준 / 거친 격자부터"))
                     .children(self.levels.iter().map(Field::render))
@@ -262,7 +269,8 @@ impl GridStudy
                     .on_click(cx.listener(|view, _, window, cx| view.publish_grid_study(window, cx))))))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && view.grid_study.as_ref().is_some_and(|study| {
-                    study.fields.iter().chain(&study.levels).all(|field| field.entered(cx).is_ok()) && !study.recording.composing(cx)
+                    study.fields.iter().chain(&study.levels).all(|field| field.entered(cx).is_ok())
+                        && !study.recording.composing(cx) && !study.criteria.composing(cx)
                 })
                 {
                     view.close_grid_study(window, cx);
@@ -274,11 +282,12 @@ impl GridStudy
     fn tabs(&self, cx: &mut Context<Workspace>) -> Div
     {
         let tabs = [("grid-study-tab-setup", "격자 / 해석 조건", StudyPage::Setup),
-            ("grid-study-tab-recording", "방사 / 독립 손실", StudyPage::Recording)];
+            ("grid-study-tab-recording", "방사 / 독립 손실", StudyPage::Recording),
+            ("grid-study-tab-criteria", "초기 판정 기준", StudyPage::Criteria)];
         div().child(div().id("grid-study-tabs").accessibility_id("grid-study-tabs").role(Role::TabList)
             .aria_label("프로젝트 연구 탭").flex().gap_2().children(tabs.into_iter().enumerate().map(|(index, (id, title, page))| {
                 let selected = self.page == page;
-                control(id, title, 39 + index as isize).role(Role::Tab).aria_selected(selected)
+                control(id, title, 38 + index as isize).role(Role::Tab).aria_selected(selected)
                     .when(selected, |control| control.bg(rgb(0xdceaf8)))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(study) = &mut view.grid_study
@@ -303,6 +312,10 @@ impl GridStudy
             else if self.recording.focus_error(path, window, cx)
             {
                 self.page = StudyPage::Recording;
+            }
+            else if self.criteria.focus_error(path, window, cx)
+            {
+                self.page = StudyPage::Criteria;
             }
             detail.push_str(&format!(" · {path}"));
         }
