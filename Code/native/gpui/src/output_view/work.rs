@@ -1,14 +1,13 @@
 //! @brief 검토한 출력을 접수하고 원래 작업의 완료·취소·재시작을 표시한다.
 
 use super::*;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 use tracewave_core::{DesktopOutputRequest, native_cad_worker};
 
 pub(super) struct OutputWork
 {
     pending: Option<Value>,
-    worker: Option<PathBuf>,
     watching: bool,
 }
 
@@ -16,13 +15,12 @@ impl OutputWork
 {
     pub(super) fn new() -> Self
     {
-        let worker = native_cad_worker();
-        Self {pending:None,worker,watching:false}
+        Self {pending:None,watching:false}
     }
 
     pub(super) fn has_worker(&self) -> bool
     {
-        self.worker.as_deref().is_some_and(Path::is_file)
+        native_cad_worker().as_deref().is_some_and(Path::is_file)
     }
 
     pub(super) fn refresh(&mut self, project: &Project) -> Result<()>
@@ -87,7 +85,7 @@ impl OutputView
                 Mode::Pcb => DesktopOutputRequest::Pcb {review:&view.preview},
                 Mode::Handoff => return Err(Error::Unsupported("보고서 및 인계의 발행 버튼을 사용하십시오.")),
             };
-            let response = project.begin_desktop_output(request,view.work.worker.as_deref())?;
+            let response = project.begin_desktop_output(request,native_cad_worker().as_deref())?;
             view.work.pending = Some(response);
             Ok(())
         })))
@@ -104,7 +102,7 @@ impl OutputView
             let job = id(&view.detail).ok_or(Error::Integrity("재검수할 원래 출력 작업 ID가 없습니다."))?;
             let manifest = view.detail["manifest_sha256"].as_str().ok_or(Error::Integrity("다시 읽을 매니페스트 해시가 없습니다."))?;
             let request = DesktopOutputRequest::Verify {job,manifest};
-            view.work.pending = Some(project.begin_desktop_output(request,view.work.worker.as_deref())?);
+            view.work.pending = Some(project.begin_desktop_output(request,native_cad_worker().as_deref())?);
             Ok(())
         })))
     }
@@ -198,7 +196,7 @@ impl OutputView
 
     fn progress(&mut self, project: &mut Project, job: Uuid) -> bool
     {
-        match project.tick_desktop_output(job,self.work.worker.as_deref())
+        match project.tick_desktop_output(job,native_cad_worker().as_deref())
         {
             Ok(pending) =>
             {

@@ -139,10 +139,7 @@ impl Studio
                 return;
             }
         }
-        let bounds = Bounds::centered(None, size(px(750.), px(675.)), cx);
-        match cx.open_window(window_options("TraceWave Studio · 환경 진단", bounds), |window, cx| {
-            cx.new(|cx| environment::EnvironmentView::new(window,cx))
-        })
+        match open_environment_window(cx)
         {
             Ok(window) =>
             {
@@ -499,18 +496,46 @@ fn project_open_error(path: &Path, error: tracewave_core::Error) -> String
     format!("{path} 열기 실패. {error}")
 }
 
+/// @brief 본창 메뉴와 독립 진단 진입점이 같은 환경 창을 사용한다.
+fn open_environment_window(cx: &mut App) -> gpui::Result<WindowHandle<environment::EnvironmentView>>
+{
+    let bounds = Bounds::centered(None, size(px(750.), px(675.)), cx);
+    cx.open_window(window_options("TraceWave Studio · 환경 진단", bounds), |window, cx| {
+        let view = cx.new(|cx| environment::EnvironmentView::new(window,cx));
+        let owner = view.downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            owner.update(cx, |view, _| view.can_close()).unwrap_or(true)
+        });
+        view
+    })
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
     let mut arguments = std::env::args_os().skip(1);
     let path = arguments.next();
+    let environment_only = path.as_deref().is_some_and(|arg| arg == "--environment");
+    let path = path.filter(|_| !environment_only);
     let cad_manifest = arguments.next();
     let catalog_path = std::env::var_os("TRACEWAVE_CATALOG").map(PathBuf::from);
+    environment::initialize_paths();
     let workspace = path.as_ref().map(|path| {
         Workspace::open(Path::new(path), cad_manifest.as_deref().map(Path::new))
     }).transpose()?;
     let window_size = size(px(1140.), px(810.));
     gpui_platform::application().run(move |cx| {
         preferences::initialize(cx);
+        if environment_only
+        {
+            let environment = open_environment_window(cx).expect("GPUI 환경 진단 창을 열 수 없습니다.");
+            cx.on_window_closed(move |cx, closed| {
+                if environment.window_id() == closed
+                {
+                    cx.quit();
+                }
+            }).detach();
+            return;
+        }
         let bounds = Bounds::centered(None, window_size, cx);
         let main = cx.open_window(window_options(MAIN_TITLE, bounds), move |window, cx| {
             let note = cx.new(|cx| Note::new("main-note", "작업 메모", cx));

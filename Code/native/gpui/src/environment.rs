@@ -5,6 +5,10 @@ use tracewave_core::{DesktopRuntimeCheck, DesktopRuntimePaths};
 
 use crate::workspace::{control, label, section_title};
 
+mod paths;
+
+pub(super) use paths::initialize_paths;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Section
 {
@@ -17,6 +21,8 @@ pub(super) struct EnvironmentView
 {
     paths: DesktopRuntimePaths,
     latest: Option<DesktopRuntimeCheck>,
+    checked_paths: Option<DesktopRuntimePaths>,
+    runtime: paths::Editor,
     checking: bool,
     section: Section,
     check_focus: FocusHandle,
@@ -29,25 +35,27 @@ impl EnvironmentView
     {
         let check_focus = cx.focus_handle().tab_index(1).tab_stop(true);
         check_focus.focus(window, cx);
-        Self {paths:DesktopRuntimePaths::read(), latest:None, checking:false, section:Section::Components, check_focus}
+        Self {paths:DesktopRuntimePaths::read(),latest:None,checked_paths:None,runtime:paths::Editor::new(),
+            checking:false,section:Section::Components,check_focus}
     }
 
     /// @brief 파일 확인과 제한 시간이 있는 작업자 호출을 배경에서 실행한다.
     fn check(&mut self, cx: &mut Context<Self>)
     {
-        if self.checking
+        if self.checking || self.runtime.busy()
         {
             return;
         }
+        let draft = if self.section == Section::Paths { Some(self.runtime.draft.resolve()) } else { None };
         self.checking = true;
         cx.spawn(async move |entity, cx| {
-            let (paths, checked) = cx.background_executor().spawn(async {
-                let paths = DesktopRuntimePaths::read();
+            let (paths, checked) = cx.background_executor().spawn(async move {
+                let paths = draft.unwrap_or_else(DesktopRuntimePaths::read);
                 let checked = paths.check();
                 (paths, checked)
             }).await;
             let _ = entity.update(cx, |view, cx| {
-                view.paths = paths;
+                view.checked_paths = Some(paths);
                 view.latest = Some(checked);
                 view.checking = false;
                 cx.notify();
@@ -56,9 +64,14 @@ impl EnvironmentView
         cx.notify();
     }
 
+    pub(super) fn can_close(&self) -> bool
+    {
+        !self.runtime.busy()
+    }
+
     fn components(&self) -> Div
     {
-        let checked = self.latest.as_ref();
+        let checked = self.latest.as_ref().filter(|_| self.checked_paths.as_ref() == Some(&self.paths));
         div().w_full().flex().flex_col().gap_2()
             .child(section_title("구성 요소"))
             .child(component("gui", "GPUI 본창", Some(Ok(env!("CARGO_PKG_VERSION"))), "본창과 분리 창의 입력을 확인하십시오."))
@@ -69,24 +82,14 @@ impl EnvironmentView
                 "설치된 openEMS와 같은 배포본의 CSXCAD 라이브러리를 확인하십시오."))
     }
 
-    fn paths(&self) -> Div
-    {
-        let cad = self.paths.cad.as_deref().map(crate::recent_projects::display_path);
-        let solver = self.paths.openems.as_deref().map(crate::recent_projects::display_path);
-        div().w_full().flex().flex_col().gap_2()
-            .child(section_title("경로와 연결"))
-            .child(label("environment-path-cad", format!("OCCT CAD 작업자  {}", cad.as_deref().unwrap_or("경로 미구성"))))
-            .child(label("environment-path-openems", format!("openEMS  {}", solver.as_deref().unwrap_or("경로 미구성"))))
-            .child(label("environment-path-config", "명시 설정  TRACEWAVE_CAD_WORKER · TRACEWAVE_OPENEMS".to_owned()))
-            .child(label("environment-path-install", "기본 검색  본체와 같은 폴더 · 설치 루트의 cad 및 openems 폴더".to_owned()))
-    }
-
     fn diagnosis(&self) -> Div
     {
         div().w_full().flex().flex_col().gap_2()
             .child(section_title("이 창의 마지막 검사"))
             .when_some(self.latest.as_ref(), |rows, checked| rows
                 .child(label("environment-checked-at", format!("검사 시간  {}", checked.checked_at)))
+                .when(self.checked_paths.as_ref() != Some(&self.paths), |rows|
+                    rows.child(label("environment-check-scope","미적용 후보 경로의 검사".to_owned())))
                 .child(component("cad", "OCCT CAD 작업자", Some(checked.cad.as_deref()), "CAD 실행 파일과 OCCT 라이브러리 경로를 확인하십시오."))
                 .child(component("openems", "openEMS / CSXCAD", Some(checked.openems.as_deref()),
                     "openEMS 실행 파일과 CSXCAD 라이브러리 경로를 확인하십시오.")))
@@ -150,10 +153,12 @@ impl Render for EnvironmentView
             .child(div().id("environment-body").flex_1().min_h_0().w_full().overflow_y_scroll().child(match self.section
             {
                 Section::Components => self.components(),
-                Section::Paths => self.paths(),
+                Section::Paths => self.runtime.render(&self.paths,self.checked_paths.as_ref(),self.latest.as_ref(),self.checking,cx),
                 Section::Diagnosis => self.diagnosis(),
             }))
-            .child(control("environment-close", "환경 진단 닫기", 5).on_click(|_, window, _| window.remove_window()))
+            .when(self.can_close(), |panel| {
+                panel.child(control("environment-close", "환경 진단 닫기", 5).on_click(|_, window, _| window.remove_window()))
+            })
     }
 }
 
