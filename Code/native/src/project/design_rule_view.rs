@@ -296,7 +296,8 @@ impl Project
     }
 
     /// @brief 통합 결과 표에 사용할 저장 개정 검사와 그 개정의 객체 이름을 읽는다.
-    pub fn desktop_check_saved_design_rules(&self, expected: Uuid, target: Option<Uuid>, inclusion: &str) -> Result<Value>
+    pub fn desktop_check_saved_design_rules(&self, expected: Uuid, target: Option<Uuid>, inclusion: &str)
+        -> Result<(Value, BTreeMap<String, DesktopRuleInput>)>
     {
         self.check_rule_revision(expected)?;
         if self.saved_revision() != expected
@@ -320,7 +321,13 @@ impl Project
         }
         report["conductor_labels"] = json!(conductors);
         report["object_labels"] = json!(objects);
-        Ok(report)
+        let inputs = rows(&report["issues"]).iter().chain(rows(&report["checks"])).filter_map(|row| {
+            let id = row["id"].as_str()?;
+            let input = rows(&row["field_paths"]).iter().filter_map(Value::as_str)
+                .find_map(|path| DesktopRuleInput::from_path(&document, path))?;
+            Some((id.to_owned(), input))
+        }).collect();
+        Ok((report, inputs))
     }
 
     /// @brief 선택한 저장 목표와 그 연결 제조 규칙을 같은 저장 개정에서 검사한다.

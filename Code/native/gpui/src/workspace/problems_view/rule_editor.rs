@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::note::Note;
 use super::{Workspace, control, label, section_title};
 
-pub(super) struct RuleEditor
+pub(in crate::workspace) struct RuleEditor
 {
     revision: Uuid,
     command: Uuid,
@@ -23,7 +23,7 @@ pub(super) struct RuleEditor
 
 impl RuleEditor
 {
-    fn new(revision: Uuid, input: DesktopRuleInput, fields: &[Value], cx: &mut Context<Workspace>) -> Result<Self>
+    pub(in crate::workspace) fn new(revision: Uuid, input: DesktopRuleInput, fields: &[Value], cx: &mut Context<Workspace>) -> Result<Self>
     {
         let lookup = |suffix: &str, property: &str| {
             let key = format!("{}.{suffix}", input.field());
@@ -47,13 +47,20 @@ impl RuleEditor
     }
 
     /// @brief 새 한계를 입력할 수량란에 포커스를 둔다.
-    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    pub(in crate::workspace) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
         self.value.read(cx).focus.clone().focus(window, cx);
     }
 
     /// @brief 검사 개정, 원래 출처와 사유를 값 입력과 함께 표시한다.
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(in crate::workspace) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        self.render_with(Workspace::save_problem_rule, Workspace::close_problem_rule, cx)
+    }
+
+    /// @brief 검사 결과 화면과 문제 탭이 같은 수량 입력을 각자의 돌아가기 동작과 함께 사용한다.
+    pub(in crate::workspace) fn render_with(&self, apply: fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
+        cancel: fn(&mut Workspace, &mut Window, &mut Context<Workspace>), cx: &mut Context<Workspace>) -> Div
     {
         let save = if self.applied { "미저장 규칙 저장" } else { "적용 후 저장" };
         div().w_full().min_w_0().flex().flex_col().gap_2().border_1().border_color(rgb(0xd0d8e3)).p_3()
@@ -63,9 +70,9 @@ impl RuleEditor
             .child(self.reason.clone())
             .child(div().flex().flex_wrap().gap_2()
                 .child(control("apply-problem-rule", save, 50)
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.save_problem_rule(window, cx))))
+                    .on_click(cx.listener(move |workspace, _, window, cx| apply(workspace, window, cx))))
                 .when(!self.applied, |actions| actions.child(control("cancel-problem-rule", "취소", 51)
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.close_problem_rule(window, cx))))))
+                    .on_click(cx.listener(move |workspace, _, window, cx| cancel(workspace, window, cx))))))
             .when(!self.sources.is_empty(), |panel| panel.child(section_title("저장된 출처"))
                 .children(self.sources.iter().enumerate().map(|(index, source)|
                     label(format!("problem-rule-source-{index}"), source.clone()))))
@@ -86,6 +93,18 @@ impl RuleEditor
             return Err(Error::Schema("규칙 변경 사유를 입력하십시오."));
         }
         Ok((value, reason))
+    }
+
+    /// @brief 변경을 한 번 적용하고 저장 실패 뒤에는 같은 미저장 개정을 다시 저장한다.
+    pub(in crate::workspace) fn save(&mut self, workspace: &mut Workspace, cx: &Context<Workspace>) -> Result<()>
+    {
+        if !self.applied
+        {
+            let (value, reason) = self.changes(cx)?;
+            workspace.project.apply_desktop_rule_value(self.revision, self.command, self.input, value, reason)?;
+            self.applied = true;
+        }
+        workspace.finish_edit()
     }
 }
 
@@ -122,16 +141,7 @@ impl Workspace
         {
             return;
         };
-        let result = (|| -> Result<()> {
-            if !editor.applied
-            {
-                let (value, reason) = editor.changes(cx)?;
-                self.project.apply_desktop_rule_value(editor.revision, editor.command, editor.input, value, reason)?;
-                editor.applied = true;
-            }
-            self.finish_edit()
-        })();
-        match result
+        match editor.save(self, cx)
         {
             Ok(()) => self.open_problems(window, cx),
             Err(error) =>

@@ -2,11 +2,11 @@
 
 use super::{RULE_INCLUSIONS, TargetBandView, Workspace, control, label, named_control, rows, section_title, text, uuid};
 use super::target_constraints::number;
-use crate::{board_scene::Coordinate, workspace::named_control_frame};
-use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, relative, rgb};
+use crate::{board_scene::Coordinate, workspace::{named_control_frame, problems_view::rule_editor::RuleEditor}};
+use gpui::{ClipboardItem, Context, Div, FocusHandle, Role, Window, div, prelude::*, relative, rgb};
 use serde_json::Value;
-use std::collections::BTreeSet;
-use tracewave_core::Project;
+use std::collections::{BTreeMap, BTreeSet};
+use tracewave_core::{DesktopRuleInput, Error, Project};
 use uuid::Uuid;
 
 const PAGE: usize = 8;
@@ -16,6 +16,7 @@ struct Entry
     target: Option<Uuid>,
     scope: usize,
     report: Value,
+    inputs: BTreeMap<String, DesktopRuleInput>,
 }
 
 pub(in crate::workspace) struct RuleResults
@@ -29,6 +30,8 @@ pub(in crate::workspace) struct RuleResults
     include_passed: bool,
     offset: usize,
     selected: Option<String>,
+    editor: Option<RuleEditor>,
+    copied: bool,
     error: Option<String>,
     run: FocusHandle,
     table: FocusHandle,
@@ -41,7 +44,7 @@ impl RuleResults
     fn new(cx: &mut Context<Workspace>) -> Self
     {
         Self { open: false, from_constraints: false, target: None, scope: 0, history: Vec::new(), shown: None,
-            include_passed: false, offset: 0, selected: None, error: None,
+            include_passed: false, offset: 0, selected: None, editor: None, copied: false, error: None,
             run: cx.focus_handle().tab_index(74).tab_stop(true), table: cx.focus_handle().tab_index(78).tab_stop(true),
             previous: cx.focus_handle().tab_index(79).tab_stop(true), next: cx.focus_handle().tab_index(80).tab_stop(true) }
     }
@@ -62,6 +65,7 @@ impl RuleResults
     {
         self.offset = 0;
         self.selected = None;
+        self.copied = false;
         self.error = None;
     }
 
@@ -74,6 +78,12 @@ impl RuleResults
 
     pub(in crate::workspace) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(editor) = &self.editor
+        {
+            return div().flex().flex_col().gap_2()
+                .child(editor.render_with(Workspace::save_rule_result_input, Workspace::close_rule_result_input, cx))
+                .when_some(self.error.as_deref(), |panel, error| panel.child(rule_error(error)));
+        }
         let saved = project.saved_revision();
         let head = project.head();
         let panel = div().w_full().flex().flex_col().gap_2()
@@ -99,8 +109,7 @@ impl RuleResults
                     .track_focus(&self.run).on_click(cx.listener(|view, _, window, cx| view.run_rule_results(window, cx))))))
             .when(head != saved, |panel| panel.child(label("rule-results-unsaved",
                 "현재 편집 개정을 저장한 뒤 다시 검사할 수 있습니다.".to_owned())))
-            .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("rule-results-error")
-                .accessibility_id("rule-results-error").role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())));
+            .when_some(self.error.as_deref(), |panel, error| panel.child(rule_error(error)));
 
         let Some(index) = self.shown else
         {
@@ -136,11 +145,12 @@ impl RuleResults
             .child(label("rule-results-counts", format!("만족 {} · 위반 {} · 미평가 {} · 적용 안 함 {}",
                 counts["passed"], counts["failed"], counts["not_evaluated"], counts["not_applicable"])))
             .child(history)
-            .child(self.render_table(report, revision.filter(|_| current), cx)))
+            .child(self.render_table(entry, revision.filter(|_| current), cx)))
     }
 
-    fn render_table(&self, report: &Value, current: Option<Uuid>, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
+    fn render_table(&self, entry: &Entry, current: Option<Uuid>, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
+        let report = &entry.report;
         let checks = report_rows(report, self.include_passed);
         let total = report[if self.include_passed { "check_count" } else { "issue_count" }].as_u64().unwrap_or_default();
         let table = div().id("rule-results-table").accessibility_id("rule-results-table")
@@ -173,7 +183,13 @@ impl RuleResults
                 let rule = rule_name(text(&row["rule"]));
                 let subject = subject(row, report);
                 let message = text(&row["message"]);
-                let action = if current.is_some() && conductors(row, report).next().is_some() { "2D 위치" } else { "상세" };
+                let action = match (current.is_some(), entry.inputs.contains_key(&id), conductors(row, report).next().is_some())
+                {
+                    (true, true, true) => "입력 / 2D 위치",
+                    (true, true, false) => "관련 입력",
+                    (true, false, true) => "2D 위치",
+                    _ => "상세",
+                };
                 let title = format!("{verdict} · {rule} · {subject} · {message} · {action}");
                 let active = row["id"] == selected["id"];
                 named_control_frame(format!("rule-results-row-{id}"), title, 81 + index as isize)
@@ -183,13 +199,22 @@ impl RuleResults
                         if let Some(results) = &mut view.rule_results
                         {
                             results.selected = Some(id.clone());
+                            results.copied = false;
                             results.error = None;
                             cx.notify();
                         }
                     }))
             }))
-            .child(detail(selected, report, current, cx))
+            .child(detail(selected, entry, current, cx))
+            .when(self.copied, |table| table.child(div().id("rule-results-copied").accessibility_id("rule-results-copied")
+                .role(Role::Status).aria_label("선택 결과를 복사했습니다.").child("선택 결과를 복사했습니다.")))
     }
+}
+
+fn rule_error(error: &str) -> gpui::Stateful<Div>
+{
+    div().id("rule-results-error").accessibility_id("rule-results-error")
+        .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())
 }
 
 fn report_rows(report: &Value, include_passed: bool) -> Vec<&Value>
@@ -294,8 +319,9 @@ fn columns([status, rule, target, description, action]: [&str; 5]) -> Div
         .child(div().w(relative(0.10)).min_w_0().child(action.to_owned()))
 }
 
-fn detail(row: &Value, report: &Value, current: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
+fn detail(row: &Value, entry: &Entry, current: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
 {
+    let report = &entry.report;
     let point = check_location(row);
     let unit = row["unit"].as_str().filter(|unit| *unit != "1").unwrap_or_default();
     let comparison = format!("측정값 {} · 한계 {}", number(&row["measured"], unit).trim_end(), number(&row["limit"], unit).trim_end());
@@ -311,12 +337,53 @@ fn detail(row: &Value, report: &Value, current: Option<Uuid>, cx: &mut Context<W
         .children(rows(&row["source_refs"]).iter().enumerate().filter_map(|(index, value)| {
             Some(label(format!("rule-results-source-{index}"), value.as_str()?.to_owned()))
         }))
-        .when_some(current, |detail, revision| detail.child(div().flex().flex_wrap().gap_2()
-            .children(conductors(row, report).enumerate().map(|(index, (id, name))| {
-                named_control(format!("rule-results-locate-{id}"), format!("{name} 위치"), 90 + index as isize)
-                    .aria_label(format!("{name} · 2D 설계에서 찾기 · {id}"))
-                    .on_click(cx.listener(move |view, _, window, cx| view.locate_rule_result(revision, id, point, window, cx)))
-            }))))
+        .child(div().flex().flex_wrap().gap_2()
+            .when_some(current, |actions, revision| actions
+                .children(conductors(row, report).enumerate().map(|(index, (id, name))| {
+                    named_control(format!("rule-results-locate-{id}"), format!("{name} 위치"), 90 + index as isize)
+                        .aria_label(format!("{name} · 2D 설계에서 찾기 · {id}"))
+                        .on_click(cx.listener(move |view, _, window, cx| view.locate_rule_result(revision, id, point, window, cx)))
+                }))
+                .when_some(entry.inputs.get(text(&row["id"])).copied(), |actions, input| {
+                    actions.child(control("rule-results-open-input", "관련 입력 열기", 100)
+                        .on_click(cx.listener(move |view, _, window, cx| view.open_rule_result_input(revision, input, window, cx))))
+                }))
+            .child(control("rule-results-copy", "선택 결과 복사", 101).on_click({
+                let value = copy_text(row, entry);
+                cx.listener(move |view, _, _, cx| view.copy_rule_result(&value, cx))
+            })))
+}
+
+/// @brief 선택 기준과 원래 수치·출처·대상을 함께 복사한다.
+fn copy_text(row: &Value, entry: &Entry) -> String
+{
+    let report = &entry.report;
+    let status = verdict(row);
+    let rule = rule_name(text(&row["rule"]));
+    let scope = RULE_INCLUSIONS[entry.scope].1;
+    let names = subject(row, report);
+    let unit = row["unit"].as_str().filter(|unit| *unit != "1").unwrap_or_default();
+    let mut lines = vec![
+        format!("검사 개정 {}", text(&report["revision_id"])),
+        format!("개정 SHA-256 {}", text(&report["revision_hash"])),
+        format!("검사 범위 {scope}"),
+        format!("{status} · {rule} · {names}"),
+        text(&row["message"]).to_owned(),
+    ];
+    if !row["measured"].is_null() || !row["limit"].is_null()
+    {
+        let exact = |key| if row[key].is_null() { "미정".to_owned() } else { format!("{} {unit}", row[key]).trim_end().to_owned() };
+        lines.push(format!("측정값 {} · 한계 {}", exact("measured"), exact("limit")));
+    }
+    if let Some([x, y]) = check_location(row)
+    {
+        lines.push(format!("검사 위치 · X {x} mm · Y {y} mm"));
+    }
+    for (key, title) in [("object_ids", "대상 ID"), ("field_paths", "입력 경로"), ("source_refs", "출처")]
+    {
+        lines.extend(rows(&row[key]).iter().filter_map(Value::as_str).map(|value| format!("{title} {value}")));
+    }
+    lines.join("\n")
 }
 
 impl Workspace
@@ -363,12 +430,12 @@ impl Workspace
             let saved = self.project.saved_revision();
             match self.project.desktop_check_saved_design_rules(saved, results.target, RULE_INCLUSIONS[results.scope].0)
             {
-                Ok(report) =>
+                Ok((report, inputs)) =>
                 {
                     let target = results.target;
                     let scope = results.scope;
                     results.history.retain(|entry| entry.target != target || entry.scope != scope || entry.report["revision_id"] != report["revision_id"]);
-                    results.history.push(Entry { target, scope, report });
+                    results.history.push(Entry { target, scope, report, inputs });
                     results.show_latest();
                     results.table.focus(window, cx);
                 }
@@ -407,6 +474,7 @@ impl Workspace
                 results.offset = results.offset.saturating_sub(PAGE);
             }
             results.selected = None;
+            results.copied = false;
             results.error = None;
             if results.offset == 0
             {
@@ -416,6 +484,77 @@ impl Workspace
             {
                 results.previous.focus(window, cx);
             }
+            cx.notify();
+        }
+    }
+
+    fn open_rule_result_input(&mut self, revision: Uuid, input: DesktopRuleInput, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(results) = &mut self.rule_results
+        {
+            let editor = if self.project.head() != revision || self.project.saved_revision() != revision
+            {
+                Err(Error::Conflict("현재 저장 개정을 다시 검사한 뒤 관련 입력을 여십시오."))
+            }
+            else
+            {
+                self.project.desktop_rule_quantity_fields(revision, input)
+                    .and_then(|fields| RuleEditor::new(revision, input, &fields, cx))
+            };
+            match editor
+            {
+                Ok(editor) =>
+                {
+                    editor.focus(window, cx);
+                    self.scroll.set_offset(Default::default());
+                    results.editor = Some(editor);
+                    results.error = None;
+                }
+                Err(error) => results.error = Some(error.to_string()),
+            }
+            cx.notify();
+        }
+    }
+
+    fn save_rule_result_input(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(mut editor) = self.rule_results.as_mut().and_then(|results| results.editor.take()) else
+        {
+            return;
+        };
+        match editor.save(self, cx)
+        {
+            Ok(()) => self.close_rule_result_input(window, cx),
+            Err(error) =>
+            {
+                if let Some(results) = &mut self.rule_results
+                {
+                    results.editor = Some(editor);
+                    results.error = Some(error.to_string());
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn close_rule_result_input(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(results) = &mut self.rule_results
+        {
+            results.editor = None;
+            results.error = None;
+            results.copied = false;
+            results.table.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn copy_rule_result(&mut self, value: &str, cx: &mut Context<Self>)
+    {
+        cx.write_to_clipboard(ClipboardItem::new_string(value.to_owned()));
+        if let Some(results) = &mut self.rule_results
+        {
+            results.copied = true;
             cx.notify();
         }
     }

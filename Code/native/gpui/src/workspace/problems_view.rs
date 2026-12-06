@@ -9,7 +9,7 @@ use super::{Pane, Workspace, control, geometry_properties::has_geometry_input, j
     named_control, named_control_frame, section_title};
 use crate::board_scene::{Drawing, LayerVisibility};
 
-mod rule_editor;
+pub(super) mod rule_editor;
 use rule_editor::RuleEditor;
 
 const PURPOSES: [(&str, &str, &str); 3] = [
