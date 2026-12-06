@@ -13,18 +13,18 @@ const FIELDS: [(&str, &str, &str, &str); 3] = [
     ("solver-stop-energy", "종료 에너지 비율", "end_criterion", "settings.end_criterion"),
 ];
 
-pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>, edit: Option<&FocusHandle>,
-    cx: &mut Context<Workspace>) -> Div
+pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>,
+    edit: Option<(&FocusHandle, &FocusHandle)>, cx: &mut Context<Workspace>) -> Div
 {
     let settings = &condition["settings"];
     let data = FIELDS[1..].iter().map(|(id, title, key, _)| {
         ((*id).to_owned(), vec![(*title).to_owned(), shown(&settings[key], "")])
     }).collect();
-    condition_card(condition).when_some(edit, |card, focus| card.child(div().flex()
-        .child(control("solver-stop-edit", "새 종료 조건 편집", 43).track_focus(focus)
+    condition_card(condition).when_some(edit, |card, (termination, _)| card.child(div().flex()
+        .child(control("solver-stop-edit", "새 종료 조건 편집", 43).track_focus(termination)
             .on_click(cx.listener(|view, _, window, cx| view.open_termination_draft(window, cx))))))
         .child(table_with_spans("solver-stop-values", "저장 종료 조건", &["종료 항목", "저장 값"], &[2, 1], data))
-        .child(field_recording::saved(&settings["field_probe"], preview, cx))
+        .child(field_recording::saved(&settings["field_probe"], preview, edit.map(|(_, field)| field), cx))
 }
 
 pub(super) struct TerminationDraft

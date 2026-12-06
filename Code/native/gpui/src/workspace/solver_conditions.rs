@@ -7,8 +7,10 @@ use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
 
-mod grid_draft;
+mod field_draft;
 mod field_recording;
+mod grid_draft;
+use field_draft::FieldDraft;
 mod mesh_preview;
 mod termination;
 use grid_draft::GridDraft;
@@ -51,9 +53,11 @@ pub(super) struct ConditionsView
     preview: Option<MeshPreview>,
     grid_draft: Option<GridDraft>,
     termination_draft: Option<TerminationDraft>,
+    field_draft: Option<FieldDraft>,
     pending: Option<(Uuid, Uuid)>,
     grid_focus: FocusHandle,
     termination_focus: FocusHandle,
+    field_focus: FocusHandle,
     error: Option<String>,
 }
 
@@ -63,9 +67,10 @@ impl ConditionsView
     {
         Self {
             revision: None, section: Section::Grid, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
-            grid_draft: None, termination_draft: None, pending: None,
+            grid_draft: None, termination_draft: None, field_draft: None, pending: None,
             grid_focus: cx.focus_handle().tab_index(43).tab_stop(true),
             termination_focus: cx.focus_handle().tab_index(43).tab_stop(true),
+            field_focus: cx.focus_handle().tab_index(44).tab_stop(true),
             focus: cx.focus_handle().tab_index(31).tab_stop(true),
             previous: cx.focus_handle().tab_index(32).tab_stop(true),
             next: cx.focus_handle().tab_index(33).tab_stop(true),
@@ -129,6 +134,10 @@ impl ConditionsView
         {
             return pane.child(draft.render(self.error.as_deref(), cx));
         }
+        if let Some(draft) = &self.field_draft
+        {
+            return pane.child(draft.render(self.error.as_deref(), cx));
+        }
         if let Some(error) = &self.error
         {
             return pane.child(div().id("solver-conditions-error").accessibility_id("solver-conditions-error").role(Role::Alert)
@@ -171,7 +180,7 @@ impl ConditionsView
                 Section::Grid => condition_detail(condition, rows(&self.report["local_mesh_targets"]), self.preview.as_ref(),
                     saved_is_current.then_some(&self.grid_focus), cx),
                 Section::Output => termination::condition_output(condition, self.preview.as_ref(),
-                    saved_is_current.then_some(&self.termination_focus), cx),
+                    saved_is_current.then_some((&self.termination_focus, &self.field_focus)), cx),
             });
         pane.child(self.section_tabs(cx)).child(div().w_full().flex().flex_wrap().gap_4().child(sources)
             .children(detail))

@@ -1,13 +1,16 @@
 //! @brief 저장한 전기장·자기장 기록 범위와 실제 계산 격자의 기록 위치를 조회한다.
 
 use super::{AXES, MeshPreview, Section, Workspace, control, label, rows, section_title, shown, table_with_spans, text};
-use gpui::{Context, Div, div, prelude::*};
+use gpui::{Context, Div, FocusHandle, div, prelude::*};
 use serde_json::Value;
 
 /// @brief 공개 기록 설정의 미정 여부와 사용자가 지정한 법선·축 범위를 표시한다.
-pub(super) fn saved(probe: &Value, preview: Option<&MeshPreview>, cx: &mut Context<Workspace>) -> Div
+pub(super) fn saved(probe: &Value, preview: Option<&MeshPreview>, edit: Option<&FocusHandle>, cx: &mut Context<Workspace>) -> Div
 {
-    let pane = div().flex().flex_col().gap_2().child(section_title("필드 기록"));
+    let pane = div().flex().flex_col().gap_2().child(section_title("필드 기록"))
+        .when_some(edit, |pane, focus| pane.child(div().flex()
+            .child(control("solver-field-edit", "새 필드 기록 조건 편집", 44).track_focus(focus)
+                .on_click(cx.listener(|view, _, window, cx| view.open_field_draft(window, cx))))));
     if !probe.is_object()
     {
         return pane.child(label("solver-field-unset", "저장된 필드 기록이 없습니다.".to_owned()));
@@ -32,7 +35,7 @@ pub(super) fn saved(probe: &Value, preview: Option<&MeshPreview>, cx: &mut Conte
         (format!("solver-field-axis-{axis}"), vec![format!("{axis}축"), limit])
     }));
     pane.child(table_with_spans("solver-field-saved", "저장 필드 기록 조건", &["기록 항목", "저장 값"], &[2, 3], data))
-        .child(div().flex().child(control("solver-field-preview-open", "필드 기록 미리보기", 44)
+        .child(div().flex().child(control("solver-field-preview-open", "필드 기록 미리보기", 45)
             .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx)))))
         .when_some(preview, |pane, preview| pane.child(preview.render(Section::Output, cx)))
 }
