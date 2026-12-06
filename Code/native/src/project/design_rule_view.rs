@@ -200,6 +200,27 @@ impl Project
         Ok(json!({"revision_id":expected,"records":records,"evaluation_status":"not_evaluated"}))
     }
 
+    /// @brief 저장 도체의 안정 ID와 표시 이름을 연결 규칙 초안에 제공한다.
+    pub fn desktop_connection_choices(&self, expected: Uuid) -> Result<Value>
+    {
+        self.check_rule_revision(expected)?;
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("미저장 변경을 저장한 뒤 기대 연결을 편집하십시오."));
+        }
+        let document = self.read_revision(expected)?;
+        Ok(json!({"objects":connection_objects(&document)?,"kinds":connection_kinds()}))
+    }
+
+    /// @brief 기존 규칙 편집 검증과 개정 기록으로 데스크톱의 기대 관계를 적용한다.
+    pub fn apply_desktop_connection(&mut self, expected: Uuid, record: Option<Uuid>, command: Uuid, values: &Value, reason: &str)
+        -> Result<MoveReceipt>
+    {
+        let edit = json!({"selection":{"section":"connection","record_id":record,"target_id":null,"parameter_id":null},
+            "operation":"set","reason":reason,"values":values});
+        self.submit_desktop_rule_edit(expected, command, b"desktop.design.rules.connection", &edit)
+    }
+
     /// @brief 선택한 저장 목표와 그 연결 제조 규칙을 같은 저장 개정에서 검사한다.
     pub fn desktop_check_saved_target_constraints(&self, expected: Uuid, target: Uuid) -> Result<Value>
     {
@@ -423,15 +444,10 @@ impl<'a> RuleView<'a>
 
     fn connection(&self, original: &Value) -> Result<Vec<Value>>
     {
-        let labels = canvas_scene::labels(rows(&self.document["geometry"]))?;
-        let mut objects = vec![choice("", "미정")];
-        objects.extend(rows(&self.document["geometry"]).iter().filter_map(|row| {
-            let id = row["id"].as_str()?;
-            Some(choice(id, labels.get(id).map_or("", String::as_str)))
-        }));
+        let objects = connection_objects(self.document)?;
         Ok(vec![
             text("name", "연결 의도 이름", &original["name"]),
-            field("kind", "연결 의도", string(&original["kind"]), "choice", CONNECTION_KINDS.into_iter().map(|(value, label)| choice(value, label)).collect(), false),
+            field("kind", "연결 의도", string(&original["kind"]), "choice", connection_kinds(), false),
             field("object_a", "첫 도체", string(&original["object_ids"][0]), "choice", objects.clone(), false),
             field("object_b", "둘째 도체", string(&original["object_ids"][1]), "choice", objects, false)])
     }
@@ -708,6 +724,23 @@ fn blank_record(view: &RuleView<'_>) -> Value
             json!({"id":null,"name":"","version":"","source_refs":[],"rules":rules})
         }
     }
+}
+
+fn connection_kinds() -> Vec<Value>
+{
+    CONNECTION_KINDS.into_iter().map(|(value, label)| choice(value, label)).collect()
+}
+
+fn connection_objects(document: &Value) -> Result<Vec<Value>>
+{
+    let geometry = rows(&document["geometry"]);
+    let labels = canvas_scene::labels(geometry)?;
+    let mut objects = vec![choice("", "미정")];
+    objects.extend(geometry.iter().filter_map(|row| {
+        let id = row["id"].as_str()?;
+        Some(choice(id, labels.get(id).map_or("", String::as_str)))
+    }));
+    Ok(objects)
 }
 
 fn empty_constraints() -> Value

@@ -91,6 +91,7 @@ impl TargetBandView
     pub(super) fn has_draft(&self) -> bool
     {
         self.draft.is_some() || self.creation_picker || self.constraints.is_some()
+            || self.connections.as_ref().is_some_and(Connections::editing)
     }
 
     pub(super) fn selected(&self) -> Option<Uuid>
@@ -114,11 +115,11 @@ impl TargetBandView
         self.report.as_ref().ok().map_or(&[], |report| rows(field(&report["selection"]["fields"], "sampling.explicit")))
     }
 
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, clean: bool, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(connections) = &self.connections
         {
-            return connections.render(self.constraints.is_some(), cx);
+            return connections.render(self.constraints.is_some(), clean, cx);
         }
         if let Some(constraints) = &self.constraints
         {

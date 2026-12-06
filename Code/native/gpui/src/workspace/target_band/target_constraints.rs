@@ -4,7 +4,7 @@ use super::{Pane, TargetBandView, Workspace, control, field, label, project_choi
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 use std::rc::Rc;
-use tracewave_core::{Error, Result};
+use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
 mod check;
@@ -294,7 +294,15 @@ impl Workspace
     pub(in crate::workspace) fn target_constraints_save_focus(&self) -> Option<FocusHandle>
     {
         let band = self.target_band.as_ref()?;
-        if self.pane == Pane::TargetBand && band.pending_constraints
+        if self.pane != Pane::TargetBand
+        {
+            return None;
+        }
+        if let Some(connections) = band.connections.as_ref().filter(|connections| connections.applied().is_some())
+        {
+            return Some(connections.save_focus());
+        }
+        if band.pending_constraints
         {
             let focus = band.constraints.as_ref().map_or(&band.constraints_focus, |rules| {
                 rules.parameters.as_ref().map_or(&rules.edit_focus, |parameters| &parameters.edit_focus)
@@ -313,26 +321,43 @@ impl Workspace
             if band.pending_constraints && band.pending == Some(saved)
             {
                 let target = band.pending_selection.ok_or(Error::Integrity("저장한 목표 제약의 편집 대상이 없습니다."))?;
-                if let Some(draft) = &mut band.draft
-                {
-                    draft.rebase_after_constraints(band.revision, saved, target);
-                }
-                if let Some(rules) = &mut band.constraints
-                {
-                    let selected = uuid(&rules.report["target_id"]).ok_or(Error::Integrity("열린 목표 제약의 대상이 없습니다."))?;
-                    rules.report = self.project.desktop_saved_target_constraints(saved, selected)?;
-                    if let Some(parameters) = &mut rules.parameters
-                    {
-                        parameters.refresh_saved(&self.project, saved, selected)?;
-                    }
-                }
-                band.report = self.project.desktop_saved_target(band.selected().or(Some(target)));
-                band.revision = saved;
+                band.refresh_rule_panels(&self.project, saved, Some(target))?;
                 band.pending = None;
                 band.pending_selection = None;
                 band.pending_constraints = false;
             }
+            if band.connections.as_ref().is_some_and(|view| view.applied() == Some(saved))
+            {
+                band.refresh_rule_panels(&self.project, saved, band.selected())?;
+                if let Some(view) = &mut band.connections
+                {
+                    view.refresh_saved(&self.project, saved)?;
+                }
+            }
         }
+        Ok(())
+    }
+}
+
+impl TargetBandView
+{
+    fn refresh_rule_panels(&mut self, project: &Project, saved: Uuid, target: Option<Uuid>) -> Result<()>
+    {
+        if let Some(rules) = &mut self.constraints
+        {
+            let selected = uuid(&rules.report["target_id"]).ok_or(Error::Integrity("열린 목표 제약의 대상이 없습니다."))?;
+            rules.report = project.desktop_saved_target_constraints(saved, selected)?;
+            if let Some(parameters) = &mut rules.parameters
+            {
+                parameters.refresh_saved(project, saved, selected)?;
+            }
+        }
+        if let (Some(draft), Some(target)) = (&mut self.draft, target)
+        {
+            draft.rebase_after_constraints(self.revision, saved, target);
+        }
+        self.report = project.desktop_saved_target(self.selected().or(target));
+        self.revision = saved;
         Ok(())
     }
 }

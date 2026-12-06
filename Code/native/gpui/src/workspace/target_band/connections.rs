@@ -6,6 +6,10 @@ use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 use uuid::Uuid;
 
+mod draft;
+mod edit;
+use draft::Draft;
+
 const PAGE: usize = 8;
 
 pub(super) struct Connections
@@ -16,6 +20,11 @@ pub(super) struct Connections
     back: FocusHandle,
     previous: FocusHandle,
     next: FocusHandle,
+    new_focus: FocusHandle,
+    edit_focus: FocusHandle,
+    draft: Option<Draft>,
+    pending: Option<(Uuid, Uuid)>,
+    error: Option<String>,
 }
 
 impl Connections
@@ -24,18 +33,33 @@ impl Connections
     {
         let selected = rows(&report["records"]).first().and_then(|row| uuid(&row["id"]));
         Self { report, selected, offset: 0, back: cx.focus_handle().tab_index(65).tab_stop(true),
-            previous: cx.focus_handle().tab_index(66).tab_stop(true), next: cx.focus_handle().tab_index(67).tab_stop(true) }
+            previous: cx.focus_handle().tab_index(66).tab_stop(true), next: cx.focus_handle().tab_index(67).tab_stop(true),
+            new_focus: cx.focus_handle().tab_index(68).tab_stop(true), edit_focus: cx.focus_handle().tab_index(69).tab_stop(true),
+            draft: None, pending: None, error: None }
     }
 
-    pub(super) fn render(&self, from_constraints: bool, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, from_constraints: bool, clean: bool, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(draft) = &self.draft
+        {
+            return draft.render(self.error.as_deref(), cx);
+        }
         let back = if from_constraints { "기판 제약으로 돌아가기" } else { "목표로 돌아가기" };
         let records = rows(&self.report["records"]);
         let end = (self.offset + PAGE).min(records.len());
         let panel = div().w_full().flex().flex_col().gap_2().child(section_title("설계 규칙 / 기대 연결과 분리"))
-            .child(div().flex().child(control("connection-rules-back", back, 65).track_focus(&self.back)
-                .on_click(cx.listener(|view, _, window, cx| view.close_connections(window, cx)))))
-            .child(label("connection-rules-revision", format!("저장 개정 {}", text(&self.report["revision_id"]))));
+            .child(div().flex().flex_wrap().gap_2()
+                .when(self.pending.is_none(), |row| row.child(control("connection-rules-back", back, 65).track_focus(&self.back)
+                    .on_click(cx.listener(|view, _, window, cx| view.close_connections(window, cx)))))
+                .when(clean && self.pending.is_none(), |row| row
+                    .child(control("connection-rules-new", "새 기대 연결", 68).track_focus(&self.new_focus)
+                        .on_click(cx.listener(|view, _, window, cx| view.begin_connection_draft(true, window, cx))))
+                    .when(self.selected.is_some(), |row| row.child(control("connection-rules-edit", "선택한 연결 편집", 69).track_focus(&self.edit_focus)
+                        .on_click(cx.listener(|view, _, window, cx| view.begin_connection_draft(false, window, cx)))))))
+            .child(label("connection-rules-revision", format!("저장 개정 {}", text(&self.report["revision_id"]))))
+            .when_some(self.pending, |panel, (revision, _)| panel.child(label("connection-rule-pending", format!("적용한 미저장 개정 {revision}"))))
+            .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("connection-rules-error")
+                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())));
 
         if records.is_empty()
         {
@@ -179,6 +203,7 @@ impl Workspace
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.connections.as_mut())
         {
             view.selected = Some(id);
+            view.error = None;
             cx.notify();
         }
     }

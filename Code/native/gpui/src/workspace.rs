@@ -677,7 +677,8 @@ impl Render for Workspace
                 }
                 self.target_band = Some(next);
             }
-            return self.with_job_dock(view.child(self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.").render(cx)), cx);
+            let clean = self.project.head() == saved;
+            return self.with_job_dock(view.child(self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.").render(clean, cx)), cx);
         }
         if self.pane == Pane::Cad
         {
