@@ -32776,8 +32776,8 @@
       "path": "01_개발문서/07_검증/436_GPUI_저장개정_기판과_S11.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 369519,
-      "working_tree_sha256": "5b051234f0f69a09f68f19e7560f35a945f0aa9e31840e7ebac53dc12ce3e1f6",
+      "bytes": 369836,
+      "working_tree_sha256": "618c68a5233c34c090793221d418cd1250fddf60bf6f05ea1152d8542f33fc4c",
       "text_lines": 1625,
       "text_status": "utf8_read"
     },
@@ -32830,8 +32830,8 @@
       "path": "01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 36629,
-      "working_tree_sha256": "7c3ad6d8b9f97b7c633675c480f40bcb6412ce57d7ffaa01356ce162b5f88b34",
+      "bytes": 36840,
+      "working_tree_sha256": "9428a13c934b8130e1ce1a39e6228255e020f01050981c4c4f5d2b8cecf59372",
       "text_lines": 180,
       "text_status": "utf8_read"
     },
