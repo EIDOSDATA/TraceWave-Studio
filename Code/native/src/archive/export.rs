@@ -174,6 +174,9 @@ fn prepare(project: &Project, include_sources: bool) -> Result<Prepared>
         None => project.api_path()?,
     };
     validate_path(&path)?;
+    commands.retain(|_, command| !["old_revision", "new_revision"].into_iter().any(|key|
+        quarantined_revision(project, &command[key])));
+    snapshots.retain(|_, snapshot| !quarantined_revision(project, &snapshot["revision_id"]));
     let mut files = Members::default();
     let mut revisions = BTreeMap::new();
     let mut parents = BTreeMap::new();
@@ -192,6 +195,10 @@ fn prepare(project: &Project, include_sources: bool) -> Result<Prepared>
         let mut snapshot = snapshot.clone();
         let id: Uuid = serde_json::from_value(snapshot["snapshot_id"].clone())?;
         let revision: Uuid = serde_json::from_value(snapshot["revision_id"].clone())?;
+        if project.revision_is_quarantined(revision)
+        {
+            continue;
+        }
         let relative = format!("snapshots/{revision}/{id}/project.json");
         if snapshot["artifact"]["uri"] != relative
         {
@@ -268,6 +275,12 @@ fn prepare(project: &Project, include_sources: bool) -> Result<Prepared>
         "files":manifest.files.iter().take(32).collect::<Vec<_>>(),"file_count":manifest.files.len()+1,
     });
     Ok(Prepared {manifest:raw, files, review})
+}
+
+fn quarantined_revision(project: &Project, value: &Value) -> bool
+{
+    value.as_str().and_then(|value| Uuid::parse_str(value).ok())
+        .is_some_and(|id| project.revision_is_quarantined(id))
 }
 
 struct RegisteredSources<'a>

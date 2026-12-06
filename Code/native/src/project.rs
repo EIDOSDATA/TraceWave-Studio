@@ -308,6 +308,8 @@ struct State
     head: Uuid,
     saved: Uuid,
     revisions: BTreeMap<Uuid, Revision>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    quarantined_revisions: BTreeSet<Uuid>,
     #[serde(default)]
     receipts: BTreeMap<Uuid, ReceiptRecord>,
     #[serde(default)]
@@ -500,6 +502,7 @@ impl Project
             head: revision_id,
             saved: revision_id,
             revisions: BTreeMap::from([(revision_id, revision)]),
+            quarantined_revisions: BTreeSet::new(),
             receipts: BTreeMap::new(),
             history: Some(History::default()),
             epoch: None,
@@ -622,12 +625,18 @@ impl Project
 
     pub(crate) fn revision_ids(&self) -> impl Iterator<Item = Uuid> + '_
     {
-        self.state.revisions.keys().copied()
+        self.state.revisions.keys().copied().filter(|id| !self.revision_is_quarantined(*id))
     }
 
     pub(crate) fn edit_receipts(&self) -> impl Iterator<Item = &ReceiptRecord>
     {
-        self.state.receipts.values()
+        self.state.receipts.values().filter(|record| !self.revision_is_quarantined(record.receipt.new_revision))
+    }
+
+    /// @brief 복구 때 별도로 보존한 손상 개정인지 확인한다.
+    pub(crate) fn revision_is_quarantined(&self, id: Uuid) -> bool
+    {
+        self.state.quarantined_revisions.contains(&id)
     }
 
     pub(crate) fn snapshots(&self) -> impl Iterator<Item = &Value>
@@ -646,6 +655,10 @@ impl Project
     /// @brief 이전 개정도 파일 해시와 식별자를 검증한 후 읽는다.
     pub fn read_revision(&self, id: Uuid) -> Result<Value>
     {
+        if self.revision_is_quarantined(id)
+        {
+            return Err(Error::Integrity("복구 때 격리한 손상 개정입니다."));
+        }
         read_verified_revision(&self.root, self.id(), id, self.revision(id)?)
     }
 
@@ -1768,7 +1781,7 @@ pub(crate) fn register_archive_state(root: &Path, project_id: Uuid, head: Uuid, 
 {
     write_state(root, &State {
         version:STATE_VERSION.to_owned(), project_id, head, saved, revisions, history:Some(history),
-        receipts:BTreeMap::new(), epoch:None, jobs:BTreeMap::new(), cancellations:BTreeMap::new(),
+        quarantined_revisions:BTreeSet::new(), receipts:BTreeMap::new(), epoch:None, jobs:BTreeMap::new(), cancellations:BTreeMap::new(),
         publications:BTreeMap::new(), archive_receipts:BTreeMap::new(), studies:BTreeMap::new(), design_sweeps:BTreeMap::new(),
         study_receipts:BTreeMap::new(), rf_validations:BTreeMap::new(), rf_validation_receipts:BTreeMap::new(),
         measurement_attachments:BTreeMap::new(), measurement_receipts:BTreeMap::new(), selection_receipts:BTreeMap::new(),

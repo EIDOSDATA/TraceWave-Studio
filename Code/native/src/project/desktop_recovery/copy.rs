@@ -4,6 +4,7 @@ use super::{DesktopRecoveryCandidate, DesktopRecoveryPreview, work::unfinished_w
 use crate::archive::publish_project_folder;
 use crate::history::History;
 use crate::project::{STATE_FILE, STATE_VERSION, State, WRITE_LOCK_FILE, read_bounded, read_verified_revision, write_atomic_state};
+use uuid::Uuid;
 use crate::{Error, Project, Result};
 use serde_json::{Value, json};
 use std::fs::{self, File, Metadata, TryLockError};
@@ -50,9 +51,11 @@ impl DesktopRecoveryPreview
 
     fn publish_copy(&self, source: &Path, parent: &Path, selection: CopyRevision) -> Result<PathBuf>
     {
-        let DesktopRecoveryCandidate::Verified { revision, .. } = &self.candidate else
+        let head = match (&self.candidate, selection)
         {
-            return Err(Error::Conflict("검증한 복구 후보가 없습니다."));
+            (DesktopRecoveryCandidate::Verified { revision, .. }, _) => revision.id,
+            (DesktopRecoveryCandidate::Unreadable { id, .. }, CopyRevision::Saved) => *id,
+            _ => return Err(Error::Conflict("선택할 복구 후보 또는 독립 정상 저장본이 없습니다.")),
         };
         let root = source.canonicalize()?;
         let parent = parent.canonicalize()?;
@@ -78,21 +81,21 @@ impl DesktopRecoveryPreview
         let mut raw: Value = serde_json::from_slice(&before)?;
         let state: State = serde_json::from_value(raw.clone())?;
         if state.version != STATE_VERSION || state.project_id != self.project || state.saved != self.saved.id
-            || state.head != revision.id || state.revisions.get(&state.saved).is_none_or(|item| item.sha256 != self.saved.sha256)
-            || state.revisions.get(&state.head).is_none_or(|item| item.sha256 != revision.sha256)
+            || state.head != head || state.revisions.get(&state.saved).is_none_or(|item| item.sha256 != self.saved.sha256)
+            || state.revisions.get(&head).map(|item| &item.sha256) != self.head_hash.as_ref()
         {
             return Err(Error::Conflict("복구 후보 또는 저장 개정이 검토 뒤 바뀌었습니다."));
         }
         require_finished_work(&state)?;
         read_verified_revision(&root, state.project_id, state.saved, &state.revisions[&state.saved])?;
-        read_verified_revision(&root, state.project_id, state.head, &state.revisions[&state.head])?;
+        let quarantined = inspect_copy_head(&root, &state, &self.candidate)?;
         let staging = tempfile::Builder::new().prefix(".tracewave-recovery-").tempdir_in(&parent)?;
         let staged = staging.path().join(name);
         fs::create_dir(&staged)?;
         copy_files(&root, &staged)?;
         let restored = match selection
         {
-            CopyRevision::Candidate => revision.id,
+            CopyRevision::Candidate => head,
             CopyRevision::Saved =>
             {
                 raw["head"] = json!(self.saved.id);
@@ -101,6 +104,12 @@ impl DesktopRecoveryPreview
             }
         };
         raw["saved"] = json!(restored);
+        if let Some(id) = quarantined
+        {
+            let mut excluded = state.quarantined_revisions;
+            excluded.insert(id);
+            raw["quarantined_revisions"] = json!(excluded);
+        }
         write_atomic_state(&staged, STATE_FILE, &raw)?;
         let copy = Project::open(&staged)?;
         if copy.head() != restored || copy.saved_revision() != restored
@@ -114,6 +123,29 @@ impl DesktopRecoveryPreview
         }
         publish_project_folder(&staged, &target)?;
         Ok(target)
+    }
+}
+
+/// @brief 검토한 손상이 재현되면 파일과 영수증은 복사하고 해당 개정은 유효 개정에서 격리한다.
+fn inspect_copy_head(root: &Path, state: &State, candidate: &DesktopRecoveryCandidate) -> Result<Option<Uuid>>
+{
+    let head = state.head;
+    let document = state.revisions.get(&head).ok_or(Error::Integrity("후보 개정의 등록 파일 참조가 없습니다."))
+        .and_then(|reference| {
+            let document = read_verified_revision(root, state.project_id, head, reference)?;
+            super::revision(head, reference.sha256.clone(), &document)
+        });
+    match candidate
+    {
+        DesktopRecoveryCandidate::Verified { .. } => document.map(|_| None),
+        DesktopRecoveryCandidate::Unreadable { .. } => match document
+        {
+            Ok(_) => Err(Error::Conflict("손상 후보의 상태가 검토 뒤 달라졌습니다. 다시 읽으십시오.")),
+            Err(Error::Integrity(_) | Error::Json(_) | Error::Schema(_)) => Ok(Some(head)),
+            Err(Error::Io(error)) if error.kind() == ErrorKind::NotFound => Ok(Some(head)),
+            Err(error) => Err(error),
+        },
+        DesktopRecoveryCandidate::Absent => Err(Error::Conflict("등록된 미저장 개정이 없습니다.")),
     }
 }
 

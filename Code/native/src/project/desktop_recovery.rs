@@ -51,6 +51,7 @@ pub enum DesktopRecoveryCandidate
 pub struct DesktopRecoveryPreview
 {
     project: Uuid,
+    head_hash: Option<String>,
     pub saved: DesktopRecoveryRevision,
     pub candidate: DesktopRecoveryCandidate,
     pub work: std::result::Result<DesktopRecoveryWork, String>,
@@ -84,8 +85,9 @@ impl DesktopRecoveryPreview
             }
         };
         let hash = state.revisions[&state.saved].sha256.clone();
+        let head_hash = state.revisions.get(&state.head).map(|revision| revision.sha256.clone());
         let work = DesktopRecoveryWork::read(&raw).map_err(|error| error.to_string());
-        Ok(Self { project: state.project_id, saved: revision(state.saved, hash, &saved)?, candidate, work })
+        Ok(Self { project: state.project_id, head_hash, saved: revision(state.saved, hash, &saved)?, candidate, work })
     }
 }
 

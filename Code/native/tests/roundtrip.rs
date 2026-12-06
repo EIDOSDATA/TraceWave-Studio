@@ -495,6 +495,27 @@ fn desktop_candidate_recovery_preserves_source_and_receipt()
     let original = Project::open(&source).unwrap();
     assert_eq!(original.head(), candidate.new_revision);
     assert_eq!(original.saved_revision(), saved);
+    drop(original);
+
+    let candidate_file = format!("revisions/{}/project.json", candidate.new_revision);
+    let mut damaged = fs::read(source.join(&candidate_file)).unwrap();
+    damaged.push(b' ');
+    fs::write(source.join(&candidate_file), &damaged).unwrap();
+    let damaged_review = DesktopRecoveryPreview::read(&source).unwrap();
+    let quarantined_parent = directory.path().join("손상 후보 검수");
+    fs::create_dir(&quarantined_parent).unwrap();
+    assert!(matches!(damaged_review.publish_candidate(&source, &quarantined_parent), Err(Error::Conflict(_))));
+    let quarantined = damaged_review.publish_saved(&source, &quarantined_parent).unwrap();
+    assert_eq!(fs::read(quarantined.join(&candidate_file)).unwrap(), damaged);
+    assert_eq!(fs::read(source.join(&candidate_file)).unwrap(), damaged);
+    assert_eq!(fs::read(&state_path).unwrap(), before);
+    let mut recovered = Project::open(&quarantined).unwrap();
+    assert_eq!(recovered.head(), saved);
+    assert_eq!(recovered.saved_revision(), saved);
+    assert!(matches!(recovered.read_revision(candidate.new_revision), Err(Error::Integrity(_))));
+    assert_eq!(recovered.move_conductor(&request).unwrap(), candidate);
+    assert_eq!(recovered.head(), saved);
+    assert_eq!(tracewave_core::preview_project_archive(&recovered, true).unwrap()["revision_id"], json!(saved));
 }
 
 #[test]

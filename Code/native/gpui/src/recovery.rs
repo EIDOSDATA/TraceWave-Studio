@@ -61,6 +61,7 @@ impl RecoveryView
         let ready = self.report.as_ref().map(|(_, report)| report)
             .filter(|report| report.work.as_ref().is_ok_and(|work| !work.has_unfinished_work()));
         let can_open_original = ready.is_some_and(|report| matches!(report.candidate, DesktopRecoveryCandidate::Absent));
+        let can_copy_saved = ready.is_some_and(|report| !matches!(report.candidate, DesktopRecoveryCandidate::Absent));
         let can_copy = ready.is_some_and(|report| matches!(report.candidate, DesktopRecoveryCandidate::Verified { .. }));
         panel = panel.child(div().flex().flex_wrap().gap_2()
             .when(!self.loading, |actions| actions.child(
@@ -72,10 +73,11 @@ impl RecoveryView
             .when(can_open_original, |actions| actions.child(
                 control("recovery-open-original", "원본 열기", 8).track_focus(&self.original)
                     .on_click(cx.listener(Studio::open_recovery_original))))
-            .when(can_copy, |actions| actions
+            .when(can_copy_saved, |actions| actions
                 .child(control("recovery-copy-saved", "정상 저장본 사본 열기", 8).track_focus(&self.saved_copy)
                     .on_click(cx.listener(|studio, event, window, cx|
-                        studio.choose_recovery_destination(event, RecoveryCopy::Saved, window, cx))))
+                        studio.choose_recovery_destination(event, RecoveryCopy::Saved, window, cx)))))
+            .when(can_copy, |actions| actions
                 .child(control("recovery-copy-candidate", "복구 사본 만들어 열기", 9).track_focus(&self.copy)
                     .on_click(cx.listener(|studio, event, window, cx|
                         studio.choose_recovery_destination(event, RecoveryCopy::Candidate, window, cx)))))
@@ -151,7 +153,9 @@ impl RecoveryView
                         "선택한 상위 폴더에 원본과 같은 폴더 이름으로 사본을 만듭니다. 정상 저장본 사본의 실행 취소와 다시 실행은 새로 시작합니다.".to_owned())))
             }
             DesktopRecoveryCandidate::Absent => panel.child(status("등록된 미저장 개정이 없습니다.")).child(rows),
-            DesktopRecoveryCandidate::Unreadable { .. } => panel.child(rows),
+            DesktopRecoveryCandidate::Unreadable { .. } => panel.child(rows)
+                .when(can_copy_saved, |panel| panel.child(label("recovery-quarantine-description",
+                    "정상 저장본 사본에 손상 개정 기록을 따로 보존합니다. 실행 취소와 다시 실행은 새로 시작합니다.".to_owned()))),
         }
     }
 }
