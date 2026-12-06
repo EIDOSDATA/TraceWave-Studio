@@ -297,6 +297,12 @@ impl Workspace
             cx.notify();
             return;
         }
+        self.locate_board_entity(id, window, cx);
+    }
+
+    /// @brief 현재 편집 초안을 보존하면서 2D 설계에 같은 형상 객체를 표시한다.
+    pub(super) fn locate_board_entity(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    {
         if self.geometry_draft.is_some() || self.geometry_properties.is_some()
         {
             self.error = Some("설계 화면에서 열린 형상 편집을 마친 뒤 위치를 여십시오.".to_owned());
@@ -308,7 +314,7 @@ impl Workspace
         self.pane = Pane::Design;
         self.error = None;
         self.scroll.scroll_to_top_of_item(3);
-        if let Some(focus) = self.board_edit.focus.as_ref()
+        if let Some(focus) = self.board_edit.focus.as_ref().or(self.design_tab_focus.as_ref())
         {
             focus.focus(window, cx);
         }

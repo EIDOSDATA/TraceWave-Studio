@@ -293,12 +293,7 @@ impl Workspace
                 self.orbit = Some(orbit);
                 self.mesh_error = None;
                 self.error = None;
-                self.pane = Pane::Design;
-                self.scroll.scroll_to_top_of_item(4);
-                if let Some(focus) = self.design_tab_focus.as_ref()
-                {
-                    focus.focus(window, cx);
-                }
+                self.open_cad_view(window, cx);
             }
             Err(error) => self.error = Some(error.to_string()),
         }

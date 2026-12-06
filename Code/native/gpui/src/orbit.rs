@@ -1,5 +1,6 @@
 //! @brief 검증한 CAD 메시를 회전·확대하고 점 깊이로 앞쪽 몸체를 선택한다.
 
+use crate::board_scene::Drawing;
 use crate::workspace::{Workspace, control, label, layer_control, section_title};
 use gpui::{Bounds, ClickEvent, Context, PathBuilder, Pixels, Point, Role, Window, canvas, div, point, prelude::*, px, rgb};
 use serde_json::Value;
@@ -38,7 +39,12 @@ impl OrbitView
         })
     }
 
-    pub(crate) fn render(&self, saved: Uuid, cx: &mut Context<Workspace>) -> impl IntoElement
+    pub(crate) fn revision(&self) -> Uuid
+    {
+        self.mesh.revision_id
+    }
+
+    pub(crate) fn render(&self, saved: Uuid, drawing: &Drawing, cx: &mut Context<Workspace>) -> impl IntoElement
     {
         let create = self.frame.clone();
         let draw = self.frame.clone();
@@ -73,6 +79,11 @@ impl OrbitView
         {
             format!("이전 개정의 CAD · {}", self.mesh.revision_id)
         };
+        let target = chosen.and_then(|index| {
+            let mut sources = self.mesh.bodies[index].identity.source_entity_ids.iter().copied().filter(|id| drawing.has_entity(*id));
+            let source = sources.next()?;
+            sources.next().is_none().then_some(source)
+        });
         let selection = self.chosen.map_or_else(|| "선택한 몸체 없음".to_owned(), |index| {
             let identity = &self.mesh.bodies[index].identity;
             let sources = identity.source_entity_ids.iter().map(Uuid::to_string).collect::<Vec<_>>();
@@ -118,6 +129,8 @@ impl OrbitView
                 .child(control("cad-enlarge", "CAD 확대", 12).on_click(move_camera(0., 0., 1.25)))
                 .child(control("cad-reduce", "CAD 축소", 13).on_click(move_camera(0., 0., 0.8))))
             .child(label("cad-picked", selection))
+            .when_some(target, |panel, source| panel.child(control("cad-show-source", "2D 설계에서 원본 찾기", 14)
+                .on_click(cx.listener(move |workspace, _, window, cx| workspace.locate_cad_source(source, window, cx)))))
     }
 
     /// @brief 화면 투영과 선택만 갱신하고 봉인한 메시나 계산 설정에는 기록하지 않는다.

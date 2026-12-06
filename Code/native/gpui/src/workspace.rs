@@ -33,6 +33,7 @@ enum Pane
     Output,
     Jobs,
     Problems,
+    Cad,
 }
 
 pub struct Workspace
@@ -63,6 +64,7 @@ pub struct Workspace
     pub(crate) results: Option<ResultView>,
     results_tab_focus: Option<FocusHandle>,
     design_tab_focus: Option<FocusHandle>,
+    cad_tab_focus: Option<FocusHandle>,
     output_tab_focus: Option<FocusHandle>,
     jobs: Option<job_view::JobView>,
     job_dock: job_view::JobDock,
@@ -138,6 +140,7 @@ impl Workspace
                 Err(error) => mesh_error = Some(error.to_string()),
             }
         }
+        let pane = if orbit.is_some() { Pane::Cad } else { Pane::Design };
         let mut view = Self {
             project,
             title: title.to_owned().into(),
@@ -165,11 +168,12 @@ impl Workspace
             results: None,
             results_tab_focus: None,
             design_tab_focus: None,
+            cad_tab_focus: None,
             output_tab_focus: None,
             jobs: None,
             job_dock: job_view::JobDock::default(),
             problems: None,
-            pane: Pane::Design,
+            pane,
             output: None,
             pcb_import: None,
             scroll: ScrollHandle::new(),
@@ -554,6 +558,7 @@ impl Render for Workspace
         let results_focus = self.results_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(17).tab_stop(true)).clone();
         let design_focus = self.design_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(16).tab_stop(true)).clone();
         let output_focus = self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true)).clone();
+        let cad_focus = self.cad_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(23).tab_stop(true)).clone();
         if let Some(import) = &self.pcb_import
         {
             return div().id("project-pcb-import").w_full().flex().flex_col().flex_1().min_h_0().child(import.render(&self.project,cx));
@@ -606,6 +611,8 @@ impl Render for Workspace
                 })))
                 .child(control("show-jobs", "작업", 22).aria_selected(self.pane == Pane::Jobs).on_click(cx.listener(
                     |view, _, window, cx| view.open_jobs(window, cx))))
+                .child(control("show-cad", "3D 형상", 23).track_focus(&cad_focus).aria_selected(self.pane == Pane::Cad)
+                    .on_click(cx.listener(|view, _, window, cx| view.open_cad_view(window, cx))))
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
                     .on_click(cx.listener(|this,_,_,cx| this.return_to_original(cx)))))
                 .when(self.pane == Pane::Design, |row| row.child(
@@ -619,7 +626,7 @@ impl Render for Workspace
                     })),
                 ))
                 .when(self.pane == Pane::Design, |row| row.child(
-                    control("show-pcb-import","PCB 및 CAM 원문 가져오기",23)
+                    control("show-pcb-import","PCB 및 CAM 원문 가져오기",24)
                         .on_click(cx.listener(|workspace,_,window,cx| workspace.open_pcb_import(window,cx)))
                         .on_key_down(cx.listener(|workspace,event: &gpui::KeyDownEvent,window,cx| {
                             if matches!(event.keystroke.key.as_str(),"enter" | "space")
@@ -635,6 +642,21 @@ impl Render for Workspace
                         cx.notify();
                     })))
                 }));
+        if self.pane == Pane::Cad
+        {
+            let contents = view
+                .when_some(self.orbit.as_ref(), |panel, orbit| panel.child(orbit.render(self.project.saved_revision(), &self.drawing, cx)))
+                .when_some(self.mesh_error.clone(), |panel, error| {
+                    panel.child(div().id("mesh-error").role(Role::Alert).aria_label(error.clone()).child(error))
+                })
+                .when_some(self.error.clone(), |panel, error| {
+                    panel.child(div().id("cad-source-error").role(Role::Alert).aria_label(error.clone()).child(error))
+                })
+                .when(self.orbit.is_none() && self.mesh_error.is_none(), |panel| {
+                    panel.child(label("cad-empty", "완료한 CAD 형상이 없습니다.".to_owned()))
+                });
+            return self.with_job_dock(contents, cx);
+        }
         if let Some(problems) = self.problems.as_ref().filter(|_| self.pane == Pane::Problems)
         {
             let contents = view.when_some(self.error.clone(), |panel, error| {
@@ -687,12 +709,7 @@ impl Render for Workspace
         let contents = view
             .child(div().w_full().grid().grid_cols(2).gap_4()
                 .child(self.board_panel(cx)).child(detail))
-            .when_some(self.orbit.as_ref(), |view, orbit| {
-                view.child(orbit.render(self.project.saved_revision(), cx))
-            })
-            .when_some(self.mesh_error.clone(), |view, error| {
-                view.child(div().id("mesh-error").role(Role::Alert).aria_label(error.clone()).child(error))
-            })
+
             .when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });
@@ -765,15 +782,70 @@ impl Workspace
     /// @brief 시작 화면에서 진입한 뒤 현재 작업 화면 탭에 초점을 둔다.
     pub(crate) fn focus_opened(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        let focus = if self.pane == Pane::Output
+        let focus = match self.pane
         {
-            self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true))
-        }
-        else
-        {
-            self.design_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(16).tab_stop(true))
+            Pane::Output => self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true)),
+            Pane::Cad => self.cad_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(23).tab_stop(true)),
+            _ => self.design_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(16).tab_stop(true)),
         };
         focus.focus(window, cx);
+    }
+
+    /// @brief 3D 면을 열 때 필요한 첫 메시만 완료 작업에서 확인하고 기존 보기 상태를 유지한다.
+    fn open_cad_view(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.cancel_board_drag(cx);
+        if self.orbit.is_none()
+        {
+            match self.project.desktop_latest_geometry_mesh().and_then(|mesh|
+                mesh.map(|mesh| OrbitView::new(mesh, &self.project)).transpose())
+            {
+                Ok(orbit) =>
+                {
+                    self.orbit = orbit;
+                    self.mesh_error = None;
+                }
+                Err(error) => self.mesh_error = Some(error.to_string()),
+            }
+        }
+        self.pane = Pane::Cad;
+        self.error = None;
+        self.scroll.set_offset(Default::default());
+        self.focus_opened(window, cx);
+        cx.notify();
+    }
+
+    /// @brief 봉인할 당시와 같은 원본 도체가 남아 있을 때 2D 설계에서 해당 객체를 선택한다.
+    pub(crate) fn locate_cad_source(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(orbit) = &self.orbit else
+        {
+            return;
+        };
+        let read = (|| {
+            let original = self.project.read_revision(orbit.revision())?;
+            let current = self.project.read_revision(self.project.head())?;
+            let name = id.to_string();
+            let original = geometry_in(&original, &name).ok_or(tracewave_core::Error::Integrity("CAD에 연결한 도체 원본을 찾을 수 없습니다."))?;
+            if geometry_in(&current, &name) != Some(original)
+            {
+                return Err(tracewave_core::Error::Conflict("현재 설계에서 CAD의 원본 도체가 바뀌었습니다."));
+            }
+            if !self.drawing.shows_entity(id, &self.visibility)
+            {
+                return Err(tracewave_core::Error::Conflict("2D 설계에서 해당 도체의 레이어를 표시하십시오."));
+            }
+            Ok(())
+        })();
+        match read
+        {
+            Ok(()) => self.locate_board_entity(id, window, cx),
+            Err(error) =>
+            {
+                self.error = Some(error.to_string());
+                cx.notify();
+            }
+        }
     }
 
     /// @brief 종료 전에 접수한 출력이 있으면 같은 프로젝트로 연결하고 작업 상태를 복구한다.
@@ -784,13 +856,21 @@ impl Workspace
             Ok(Some(_)) =>
             {
                 self.output = Some(OutputView::open(&self.project,cx));
-                self.pane = Pane::Output;
+                if self.pane != Pane::Cad
+                {
+                    self.pane = Pane::Output;
+                }
                 OutputView::watch(self,cx);
             }
             Ok(None) => (),
             Err(error) => self.error = Some(error.to_string()),
         }
     }
+}
+
+fn geometry_in<'a>(document: &'a Value, id: &str) -> Option<&'a Value>
+{
+    document["geometry"].as_array()?.iter().find(|item| item["id"].as_str() == Some(id))
 }
 
 /// @brief 레이어의 화면 표시를 체크 상자와 접근성의 토글 상태로 제공한다.

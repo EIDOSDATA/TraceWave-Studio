@@ -115,6 +115,14 @@ impl Project
         })
     }
 
+    /// @brief 3D 보기에서 최근 완료한 형상 계산의 봉인 메시를 연다.
+    pub fn desktop_latest_geometry_mesh(&self) -> Result<Option<CadMesh>>
+    {
+        let latest = self.state.latest_geometry_job.or_else(|| self.state.jobs.values().filter(|job| geometry_completed(job))
+            .max_by_key(|job| (job.accepted_at, job.id)).map(|job| job.id));
+        latest.map(|id| self.desktop_job_cad_mesh(id)).transpose()
+    }
+
     /// @brief 선택 작업의 봉인 매니페스트를 확인하고 바로 그 실행의 CAD 메시를 연다.
     pub fn desktop_job_cad_mesh(&self, id: Uuid) -> Result<CadMesh>
     {
