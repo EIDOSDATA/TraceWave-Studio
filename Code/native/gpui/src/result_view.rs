@@ -139,7 +139,7 @@ impl ResultView
             power: power::PowerView::new(scroll, window, cx),
             radiation: RadiationView::new(scroll, window, cx),
             pattern: PatternView::new(scroll, window, cx),
-            field: FieldView::new(),
+            field: FieldView::new(scroll, window, cx),
             comparison: ComparisonView::new(cx),
             study: StudyView::new(cx),
             sweep: SweepView::new(cx),
@@ -657,12 +657,14 @@ impl ResultView
         {
             return panel.child(self.power.render(self, cx));
         }
-        let pattern = self.tab == Tab::Pattern;
-        panel = panel.when(!pattern, |panel| panel.child(self.source_identity()));
         if self.tab == Tab::Field
         {
-            return panel.child(self.field.render(cx));
+            let conditions = source_conditions("field", &self.detail, self.source_identity(),
+                power::reference(&self.detail["descriptor"]));
+            return panel.child(self.field.render(conditions, cx));
         }
+        let pattern = self.tab == Tab::Pattern;
+        panel = panel.when(!pattern, |panel| panel.child(self.source_identity()));
         if self.metrics["status"] == "unavailable"
         {
             let message = match self.tab

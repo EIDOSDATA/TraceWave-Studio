@@ -1,13 +1,16 @@
 //! @brief 봉인한 복소 E/H를 성분별 Yee 좌표의 단면과 직접 표본으로 표시한다.
 
-use gpui::{Bounds, ClickEvent, Context, Div, Pixels, Point, Role, Window, canvas, div, fill, point, prelude::*, px, rgb, size};
+use gpui::{
+    Bounds, ClickEvent, Context, Div, FocusHandle, Pixels, Point, Role, ScrollAnchor, ScrollHandle,
+    Stateful, Subscription, Window, canvas, div, fill, point, prelude::*, px, rgb, size,
+};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
 use tracewave_core::{FieldQuery, Project};
 
 use super::{action, array, source_button, status};
-use crate::workspace::{Workspace, control};
+use crate::workspace::{Workspace, control, scroll_focus_if};
 
 const AXES: [&str; 3] = ["x", "y", "z"];
 const AXIS_NAMES: [&str; 3] = ["X", "Y", "Z"];
@@ -27,12 +30,26 @@ pub(super) struct FieldView
     plane: usize,
     marker: usize,
     error: Option<String>,
+    chart_focus: FocusHandle,
+    marker_focus: [FocusHandle; 2],
+    chart_anchor: ScrollAnchor,
+    marker_anchor: ScrollAnchor,
+    _scroll: [Subscription; 3],
 }
 
 impl FieldView
 {
-    pub(super) fn new() -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
+        let chart_focus = cx.focus_handle().tab_index(65).tab_stop(true);
+        let marker_focus = [66, 67].map(|index| cx.focus_handle().tab_index(index).tab_stop(true));
+        let chart_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let marker_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let subscriptions = [
+            scroll_focus_if(&chart_focus, &chart_anchor, Window::last_input_was_keyboard, window, cx),
+            scroll_focus_if(&marker_focus[0], &marker_anchor, Window::last_input_was_keyboard, window, cx),
+            scroll_focus_if(&marker_focus[1], &marker_anchor, Window::last_input_was_keyboard, window, cx),
+        ];
         Self {
             description: Value::Null,
             slice: Value::Null,
@@ -43,6 +60,11 @@ impl FieldView
             plane: 0,
             marker: 0,
             error: None,
+            chart_focus,
+            marker_focus,
+            chart_anchor,
+            marker_anchor,
+            _scroll: subscriptions,
         }
     }
 
@@ -128,7 +150,7 @@ impl FieldView
         }
     }
 
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, conditions: Stateful<Div>, cx: &mut Context<Workspace>) -> Div
     {
         let mut panel = div().w_full().flex().flex_col().gap_2();
         if let Some(error) = &self.error
@@ -138,7 +160,7 @@ impl FieldView
         }
         if self.description["status"] == "unavailable"
         {
-            return panel.child(status("field-state", "내부 E/H 필드 미기록".to_owned()));
+            return panel.child(status("field-state", "내부 E/H 필드 미기록".to_owned())).child(conditions);
         }
         let components = self.components().enumerate().map(|(index, (_, component))| {
             let name = component["label"].as_str().unwrap_or_default().to_owned();
@@ -161,7 +183,7 @@ impl FieldView
         panel = panel.child(div().flex().flex_wrap().gap_2().children(planes));
         let (Some(image), Some((monitor, component))) = (&self.image, self.components().nth(self.component)) else
         {
-            return panel;
+            return panel.child(conditions);
         };
         let frequency = self.slice["frequency_hz"].as_f64().unwrap_or_default() / 1e9;
         let axis = AXIS_NAMES[self.normal];
@@ -177,7 +199,20 @@ impl FieldView
         };
         let [u, v] = image.counts();
         let stride = self.slice["selection"]["stride"].as_u64().unwrap_or_default();
-        let caption = format!("{name} 단면 · {axis} {position} mm · 기록 표본 {u}×{v}");
+        let [u_axis, v_axis] = IN_PLANE_AXES[self.normal].map(str::to_ascii_uppercase);
+        let extent = format!("{u_axis} {}…{} mm · {v_axis} {}…{} mm",
+            image.u[0], image.u[u - 1], image.v[0], image.v[v - 1]);
+        let caption = format!("{name} 단면 · {axis} {position} mm · 기록 표본 {u}×{v} · {extent}");
+        let graph = div().flex_1().min_w(px(300.)).flex().flex_col().gap_2()
+            .child(status("field-extent", extent))
+            .child(status("field-axis-directions", format!("오른쪽 +{u_axis} · 위쪽 +{v_axis}")))
+            .child(self.heatmap(image.clone(), caption, cx))
+            .child(status("field-scale", format!("단면 크기 축 0 … {:.8e} {unit}", image.peak)))
+            .child(div().flex().items_center().gap_2()
+                .child(status("field-scale-minimum", "0".to_owned()))
+                .child(div().flex().flex_1().h(px(8.)).children((0..RAMP_STEPS)
+                    .map(|index| div().flex_1().bg(heat(index as f64 / (RAMP_STEPS - 1) as f64)))))
+                .child(status("field-scale-maximum", "1".to_owned())));
         panel
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(status("field-plane", format!("{name} · {axis} {position} mm · {} / {plane_count}", self.plane + 1)))
@@ -191,10 +226,8 @@ impl FieldView
                         view.field.read_slice(project, &view.detail);
                     })))))
             .child(status("field-frequency", format!("기록 {frequency:.9} GHz · {u}×{v} 표본 · 격자 간격 {stride}칸")))
-            .child(self.heatmap(image.clone(), caption, cx))
-            .child(status("field-scale", format!("단면 크기 축 0 … {:.8e} {unit}", image.peak)))
-            .child(div().flex().h(px(8.)).children((0..RAMP_STEPS)
-                .map(|index| div().flex_1().bg(heat(index as f64 / (RAMP_STEPS - 1) as f64)))))
+            .child(div().id("field-figure-area").anchor_scroll(Some(self.chart_anchor.clone()))
+                .flex().flex_wrap().items_start().gap_3().child(graph).child(conditions))
             .child(self.sample(image, unit, cx))
     }
 
@@ -203,7 +236,9 @@ impl FieldView
         let bounds_slot = self.bounds.clone();
         let marker = self.marker;
         div().child(div().id("field-heatmap").accessibility_id("field-heatmap")
-            .role(Role::Image).aria_label(caption).w_full().h(px(250.)).bg(rgb(0xf3f7fb))
+            .role(Role::Image).aria_label(caption).track_focus(&self.chart_focus)
+            .w_full().h(px(250.)).bg(rgb(0xf3f7fb))
+            .border_1().border_color(rgb(0xd0d8e3)).focus(|style| style.border_color(rgb(0x125ca5)))
             .on_click(cx.listener(|workspace, event: &ClickEvent, _, cx| {
                 if let ClickEvent::Mouse(event) = event
                 {
@@ -250,19 +285,21 @@ impl FieldView
             .map_or_else(|| "위상 미정".to_owned(), |degree| format!("위상 {degree:.8}°"));
         let magnitude = self.slice["magnitude"][v][u].as_f64()
             .map_or_else(|| "크기 미정".to_owned(), |value| format!("크기 {value:.8e} {unit}"));
-        div().flex().flex_col().gap_2()
+        div().child(div().id("field-marker-area").accessibility_id("field-marker-area")
+            .role(Role::Group).aria_label("기록한 필드 표본")
+            .anchor_scroll(Some(self.marker_anchor.clone())).flex().flex_col().gap_2()
             .child(div().flex().flex_wrap().gap_2().items_center()
                 .child(status("field-marker-coordinates", coordinate))
                 .when(total > 1, |line| line
-                    .child(control("field-marker-prev", "이전 표본", 65).on_click(action(cx, move |view, _| {
+                    .child(control("field-marker-prev", "이전 표본", 66).track_focus(&self.marker_focus[0]).on_click(action(cx, move |view, _| {
                         view.field.marker = (view.field.marker + total - 1) % total;
                     })))
-                    .child(control("field-marker-next", "다음 표본", 66).on_click(action(cx, move |view, _| {
+                    .child(control("field-marker-next", "다음 표본", 67).track_focus(&self.marker_focus[1]).on_click(action(cx, move |view, _| {
                         view.field.marker = (view.field.marker + 1) % total;
                     })))))
             .child(status("field-marker-value", sample))
             .child(status("field-marker-magnitude", magnitude))
-            .child(status("field-marker-phase", phase))
+            .child(status("field-marker-phase", phase)))
     }
 }
 
