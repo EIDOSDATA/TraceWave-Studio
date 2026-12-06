@@ -474,7 +474,8 @@ impl OutputView
         else if self.mode == Mode::Step
         {
             let status = if self.work.has_worker() {"OCCT 작업자 연결"} else {"OCCT 작업자 미연결 · 보존 기록 조회 가능"};
-            view = view.child(label("output-cad-runtime",status.to_owned()));
+            view = view.child(label("output-cad-runtime",status.to_owned()))
+                .child(label("output-step-basis","STEP AP242 · mm · 프로젝트 원점".to_owned()));
         }
         else if self.mode == Mode::Pcb
         {
@@ -521,7 +522,8 @@ impl OutputView
         }
         if self.mode == Mode::Step
         {
-            return view.child(label("output-step-count",format!("포함 형상 {}개 · 층 {}개 · 표면 {}개 · 환경 {}개",
+            return view.child(label("output-step-verification-pending","STEP 게시 후 별도 형상 재검수를 실행할 수 있습니다.".to_owned()))
+                .child(label("output-step-count",format!("포함 형상 {}개 · 층 {}개 · 표면 {}개 · 환경 {}개",
                 self.preview["shape_count"].as_u64().unwrap_or(0),self.preview["layer_count"].as_u64().unwrap_or(0),
                 self.preview["surface_count"].as_u64().unwrap_or(0),self.preview["environment_count"].as_u64().unwrap_or(0))))
                 .child(omissions(&self.preview["omissions"]));
@@ -566,6 +568,8 @@ impl OutputView
         let item = &self.detail;
         let title = item["label"].as_str().unwrap_or("출력");
         let result = &item["result"];
+        let report = &item["report"];
+        let step = item["format"] == "step" || result.get("step_schema").is_some();
         let mut view = panel().child(section_title("보존 출력 상세"))
             .child(label("output-detail-state",format!("{title} · {}",state(&item["state"]))))
             .child(control("output-close-record","검토 화면으로",181)
@@ -574,9 +578,20 @@ impl OutputView
             .when_some(self.pcb_copy_control(cx),|view,controls| view.child(controls));
         if item["state"] == "completed"
         {
-            let scope = if item["format"] == "step" || result.get("step_schema").is_some()
+            let scope = if step
             {
-                "STEP 형상 확인 · 동일 OCCT 커널"
+                if report["verification"]["status"] == "passed_same_kernel"
+                {
+                    "별도 STEP 형상 재검수 통과 · 동일 OCCT 커널"
+                }
+                else if report["status"] == "passed_same_kernel"
+                {
+                    "게시 시 STEP 형상 확인 통과 · 동일 OCCT 커널"
+                }
+                else
+                {
+                    "STEP 형상 확인 · 동일 OCCT 커널"
+                }
             }
             else if matches!(result["format"].as_str(),Some("kicad_pcb" | "kicad_mod"))
             {
@@ -599,24 +614,32 @@ impl OutputView
                 "SVG 좌표 및 원본 대조"
             };
             view = view.child(label("output-detail-scope",scope.to_owned()));
+            if step && let (Some(bodies), Some(solids)) = (result["body_count"].as_u64(), result["solid_count"].as_u64())
+            {
+                view = view.child(label("output-step-solids",format!("AP242 · 몸체 {bodies}개 · 솔리드 {solids}개")));
+            }
         }
         if let Some(error) = item["error"]["message_ko"].as_str()
         {
             view = view.child(alert("output-record-error",error.to_owned()));
         }
-        for artifact in rows(&result["artifacts"])
+        for (index,artifact) in rows(&result["artifacts"]).iter().enumerate()
         {
             if let Some(name) = artifact["uri"].as_str().and_then(|path| path.rsplit('/').next())
             {
-                view = view.child(div().text_sm().child(format!("{name} · {} 바이트",artifact["bytes"])));
+                view = view.child(label(format!("output-artifact-{index}"),format!("{name} · {} 바이트",artifact["bytes"])));
+                if step && self.details_open && let Some(digest) = artifact["sha256"].as_str()
+                {
+                    view = view.child(label(format!("output-artifact-sha-{index}"),format!("{name} SHA-256 {digest}")));
+                }
             }
         }
-        let report = &item["report"];
         let bodies = report.get("bodies").unwrap_or(&report["verification"]["bodies"]);
-        for body in rows(bodies)
+        for (index,body) in rows(bodies).iter().enumerate()
         {
             let count = body["solid_count"].as_u64().map_or_else(|| "미정".to_owned(),|number| number.to_string());
-            view = view.child(div().text_sm().child(format!("{} · 솔리드 {count}",body["label"].as_str().unwrap_or("출력 바디"))));
+            view = view.child(label(format!("output-step-body-{index}"),format!("{} · 솔리드 {count}",
+                body["label"].as_str().unwrap_or("출력 바디"))));
         }
         view.child(omissions(&item["omissions"]))
             .child(control("output-toggle-evidence","개정과 해시",182).aria_expanded(self.details_open)
@@ -624,7 +647,16 @@ impl OutputView
             .when(self.details_open,|view| view
                 .child(label("output-record-revision",format!("개정 {}",item["snapshot"]["revision_id"].as_str().unwrap_or("미기록"))))
                 .child(label("output-record-manifest",format!("매니페스트 SHA-256 {}",
-                    item["manifest_sha256"].as_str().or_else(|| result["source_manifest_sha256"].as_str()).unwrap_or("미기록")))))
+                    item["manifest_sha256"].as_str().or_else(|| result["source_manifest_sha256"].as_str()).unwrap_or("미기록"))))
+                .when_some(result["source_manifest_sha256"].as_str(),|view,digest| {
+                    view.child(label("output-source-manifest",format!("원래 게시 매니페스트 SHA-256 {digest}")))
+                })
+                .when_some(item["manifest"]["runtime"]["version"].as_str(),|view,version| {
+                    view.child(label("output-step-runtime-version",format!("OCCT 작업자 {version}")))
+                })
+                .when_some(report["verification"]["reader"].as_str(),|view,reader| {
+                    view.child(label("output-step-reader",format!("별도 읽기 도구 {reader}")))
+                }))
     }
 }
 
@@ -695,11 +727,11 @@ fn omissions(value: &Value) -> Div
     let rows = rows(value);
     div().flex().flex_col().gap_1().when(!rows.is_empty(),|view| view
         .child(label("output-omissions-count",format!("출력 제외 {}개",rows.len())))
-        .children(rows.iter().map(|row| {
+        .children(rows.iter().enumerate().map(|(index,row)| {
             let name = row["label"].as_str().unwrap_or("이름 미기록");
             let reason = row["reason_label"].as_str().or_else(|| row["reason"].as_str()).unwrap_or("사유 미기록");
             let reason = if reason == "include_in_export=false" {"출력 제외로 설정"} else {reason};
-            div().text_sm().child(format!("{name} · {reason}"))
+            label(format!("output-omission-{index}"),format!("{name} · {reason}"))
         })))
 }
 
