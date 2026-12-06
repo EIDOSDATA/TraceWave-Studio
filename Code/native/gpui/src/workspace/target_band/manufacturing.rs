@@ -7,12 +7,20 @@ use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+mod editor;
+use editor::Draft;
+
 pub(super) struct Manufacturing
 {
     report: Value,
     selected: Option<Uuid>,
     limit: Option<String>,
     back: FocusHandle,
+    new_focus: FocusHandle,
+    edit_focus: FocusHandle,
+    draft: Option<Draft>,
+    pending: Option<(Uuid, Uuid)>,
+    error: Option<String>,
 }
 
 impl Manufacturing
@@ -22,17 +30,33 @@ impl Manufacturing
         let records = rows(&report["records"]);
         let selected = preferred.filter(|id| records.iter().any(|row| uuid(&row["id"]) == Some(*id)))
             .or_else(|| records.first().and_then(|row| uuid(&row["id"])));
-        Self { report, selected, limit: None, back: cx.focus_handle().tab_index(65).tab_stop(true) }
+        Self { report, selected, limit: None, back: cx.focus_handle().tab_index(65).tab_stop(true),
+            new_focus: cx.focus_handle().tab_index(66).tab_stop(true), edit_focus: cx.focus_handle().tab_index(67).tab_stop(true),
+            draft: None, pending: None, error: None }
     }
 
-    pub(super) fn render(&self, from_constraints: bool, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, from_constraints: bool, clean: bool, cx: &mut Context<Workspace>) -> Div
     {
+        if let Some(draft) = &self.draft
+        {
+            return draft.render(self.error.as_deref(), cx);
+        }
         let back = if from_constraints { "기판 제약으로 돌아가기" } else { "목표로 돌아가기" };
         let records = rows(&self.report["records"]);
         let panel = div().w_full().flex().flex_col().gap_2().child(section_title("설계 규칙 / 제조 규칙"))
-            .child(div().flex().child(control("manufacturing-rules-back", back, 65).track_focus(&self.back)
-                .on_click(cx.listener(|view, _, window, cx| view.close_manufacturing_rules(window, cx)))))
-            .child(label("manufacturing-rules-revision", format!("저장 개정 {}", text(&self.report["revision_id"]))));
+            .child(div().flex().flex_wrap().gap_2()
+                .when(self.pending.is_none(), |row| row.child(control("manufacturing-rules-back", back, 65).track_focus(&self.back)
+                    .on_click(cx.listener(|view, _, window, cx| view.close_manufacturing_rules(window, cx)))))
+                .when(clean && self.pending.is_none(), |row| row
+                    .child(control("manufacturing-rules-new", "새 제조 규칙", 66).track_focus(&self.new_focus)
+                        .on_click(cx.listener(|view, _, window, cx| view.begin_manufacturing_draft(true, window, cx))))
+                    .when(self.selected.is_some(), |row| row.child(control("manufacturing-rules-edit", "선택한 제조 규칙 편집", 67)
+                        .track_focus(&self.edit_focus)
+                        .on_click(cx.listener(|view, _, window, cx| view.begin_manufacturing_draft(false, window, cx)))))))
+            .child(label("manufacturing-rules-revision", format!("저장 개정 {}", text(&self.report["revision_id"]))))
+            .when_some(self.pending, |panel, (revision, _)| panel.child(label("manufacturing-rule-pending", format!("적용한 미저장 개정 {revision}"))))
+            .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("manufacturing-rules-error")
+                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())));
 
         if records.is_empty()
         {
@@ -46,7 +70,7 @@ impl Manufacturing
                 let name = text(&record["name"]);
                 let version = text(&record["version"]);
                 let active = self.selected == Some(id);
-                Some(named_control(format!("manufacturing-rule-{id}"), format!("{name} · {version}"), 67 + index as isize)
+                Some(named_control(format!("manufacturing-rule-{id}"), format!("{name} · {version}"), 69 + index as isize)
                     .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
                     .on_click(cx.listener(move |view, _, _, cx| view.select_manufacturing_rule(id, cx))))
             }));
@@ -76,7 +100,7 @@ impl Manufacturing
                 {
                     format!("{} · {} {} · {} · {}", limit.title, limit.value, limit.unit, limit.source, limit.verdict)
                 };
-                named_control_frame(format!("manufacturing-limit-{}", limit.key), caption, 76 + index as isize)
+                named_control_frame(format!("manufacturing-limit-{}", limit.key), caption, 78 + index as isize)
                     .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
                     .child(columns([limit.title, &limit.value, limit.unit, limit.source, limit.verdict]))
                     .on_click(cx.listener(move |view, _, _, cx| view.select_manufacturing_limit(&key, cx)))
@@ -211,6 +235,7 @@ impl Workspace
         {
             view.selected = Some(id);
             view.limit = None;
+            view.error = None;
             cx.notify();
         }
     }

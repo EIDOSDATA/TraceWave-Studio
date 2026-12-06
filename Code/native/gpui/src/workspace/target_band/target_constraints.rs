@@ -14,7 +14,8 @@ mod related_conductors;
 mod parameter_draft;
 mod parameters;
 pub(super) use check::number;
-use draft::{ConstraintDraft, LimitMode};
+use draft::ConstraintDraft;
+pub(super) use draft::{LimitDraft, LimitMode};
 use parameters::ParameterConstraints;
 
 const BOARD_LIMITS: [&str; 4] = [
@@ -313,6 +314,10 @@ impl Workspace
         {
             return None;
         }
+        if let Some(manufacturing) = band.manufacturing.as_ref().filter(|manufacturing| manufacturing.applied().is_some())
+        {
+            return Some(manufacturing.save_focus());
+        }
         if let Some(connections) = band.connections.as_ref().filter(|connections| connections.applied().is_some())
         {
             return Some(connections.save_focus());
@@ -340,6 +345,14 @@ impl Workspace
                 band.pending = None;
                 band.pending_selection = None;
                 band.pending_constraints = false;
+            }
+            if band.manufacturing.as_ref().is_some_and(|view| view.applied() == Some(saved))
+            {
+                band.refresh_rule_panels(&self.project, saved, band.selected())?;
+                if let Some(view) = &mut band.manufacturing
+                {
+                    view.refresh_saved(&self.project, saved)?;
+                }
             }
             if band.connections.as_ref().is_some_and(|view| view.applied() == Some(saved))
             {

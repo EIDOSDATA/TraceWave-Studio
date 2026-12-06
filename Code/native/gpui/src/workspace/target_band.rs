@@ -97,6 +97,7 @@ impl TargetBandView
     {
         self.draft.is_some() || self.creation_picker || self.constraints.is_some()
             || self.connections.as_ref().is_some_and(Connections::editing)
+            || self.manufacturing.as_ref().is_some_and(Manufacturing::editing)
     }
 
     pub(super) fn selected(&self) -> Option<Uuid>
@@ -124,7 +125,7 @@ impl TargetBandView
     {
         if let Some(manufacturing) = &self.manufacturing
         {
-            return manufacturing.render(self.constraints.is_some(), cx);
+            return manufacturing.render(self.constraints.is_some(), history.is_some(), cx);
         }
         if let Some(connections) = &self.connections
         {

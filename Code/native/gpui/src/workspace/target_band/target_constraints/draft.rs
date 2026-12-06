@@ -10,7 +10,7 @@ use uuid::Uuid;
 const MANUFACTURING: &str = "manufacturing_profile_id";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum LimitMode
+pub(in crate::workspace::target_band) enum LimitMode
 {
     Value,
     Missing,
@@ -50,7 +50,7 @@ impl LimitMode
     }
 }
 
-pub(super) struct LimitDraft
+pub(in crate::workspace::target_band) struct LimitDraft
 {
     title: String,
     unit: String,
@@ -65,7 +65,7 @@ pub(super) struct LimitDraft
 
 impl LimitDraft
 {
-    pub(super) fn new(fields: &Value, key: &str, base: isize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(in crate::workspace::target_band) fn new(fields: &Value, key: &str, base: isize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let value_key = format!("{key}.value");
         let title = text(&project_field(fields, &value_key)["label"]).to_owned();
@@ -108,7 +108,7 @@ impl LimitDraft
         }
     }
 
-    pub(super) fn set_mode(&mut self, mode: LimitMode, window: &mut Window, cx: &mut Context<Workspace>)
+    pub(in crate::workspace::target_band) fn set_mode(&mut self, mode: LimitMode, window: &mut Window, cx: &mut Context<Workspace>)
     {
         self.mode = mode;
         if mode == LimitMode::Value
@@ -117,7 +117,7 @@ impl LimitDraft
         }
     }
 
-    pub(super) fn render(
+    pub(in crate::workspace::target_band) fn render(
         &self, key: &str, base: isize, activate: impl Fn(&mut Workspace, LimitMode, &mut Window, &mut Context<Workspace>) + Copy + 'static,
         cx: &mut Context<Workspace>,
     ) -> gpui::Stateful<Div>
@@ -139,7 +139,7 @@ impl LimitDraft
             .child(modes).when(self.mode == LimitMode::Value, |card| card.child(self.input.clone()))
     }
 
-    pub(super) fn write_changes(&self, key: &str, values: &mut Map<String, Value>, cx: &Context<Workspace>) -> Result<()>
+    pub(in crate::workspace::target_band) fn write_changes(&self, key: &str, values: &mut Map<String, Value>, cx: &Context<Workspace>) -> Result<()>
     {
         if self.mode != self.initial_mode
         {
