@@ -24,7 +24,8 @@ impl PreparedSolverPreview
     /// @brief 작업을 게시하지 않고 화면과 독립적으로 네이티브 격자와 진단을 계산한다.
     pub fn compute(self) -> Value
     {
-        match preview_document(&self.document, &self.settings, &self.executable, true, || Ok(self.snapshot))
+        match super::solver_jobs::public_pcb_plan(self.snapshot, self.document.clone(), self.settings, &self.executable)
+            .and_then(|plan| desktop_review(&plan))
         {
             Ok(report) => report,
             Err(error) => blocking(&self.document, &error),
@@ -75,6 +76,29 @@ impl Project
             Err(error) => Err(error),
         }
     }
+}
+
+/// @brief 계산에 쓰인 재료 및 실행 환경 정보를 데스크톱 검토에 덧붙인다.
+fn desktop_review(plan: &Value) -> Result<Value>
+{
+    let mut report = crate::solver::preview_pcb(plan, true)?;
+    let projection = &plan["case"]["projection"];
+    let mut used = BTreeSet::new();
+    for source in projection["property_sources"].as_array().into_iter().flatten()
+    {
+        if let Some(id) = source["conducting_sheet"]["material_id"].as_str().or(source["material_id"].as_str())
+        {
+            used.insert(id);
+        }
+    }
+    let materials = plan["source_semantics"]["materials"].as_array().into_iter().flatten()
+        .filter(|row| row["id"].as_str().is_some_and(|id| used.contains(id)))
+        .map(|row| json!({"id":row["id"],"name":row["name"],"source_refs":row["source_refs"],
+            "epsilon_r":row["epsilon_r"],"tan_delta":row["tan_delta"],"conductivity":row["conductivity"]}))
+        .collect::<Vec<_>>();
+    report["desktop_scope"] = json!({"runtime":plan["runtime_identity"],"model_report":plan["model_report"],
+        "materials":materials});
+    Ok(report)
 }
 
 fn preview_document(document: &Value, public: &Value, executable: &Path, include_radiation_recording: bool,

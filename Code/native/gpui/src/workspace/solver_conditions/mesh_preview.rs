@@ -36,24 +36,27 @@ impl MeshPreview
                     .when(report["radiation_recording"].is_object(), |pane| pane.child(super::radiation_recording::calculated(&report["radiation_recording"]))),
             Self::Ready { report, axis, interval, gap, rule } if report["mesh"].is_object() =>
                 pane.child(mesh_detail(report, *axis, *interval, *gap, *rule, cx)),
-            Self::Ready { report, .. } => pane.child(blockers(report, section)),
+            Self::Ready { report, .. } =>
+            {
+                let title = if section == Section::Output { "기록 준비 차단" } else { "격자 계산 차단" };
+                pane.child(blockers(report, title))
+            }
         }
     }
 }
 
-fn blockers(report: &Value, section: Section) -> Div
+pub(super) fn blockers(report: &Value, title: &'static str) -> Div
 {
     let issues = rows(&report["blocking_diagnostics"]);
     let pane = div().flex().flex_col().gap_2()
         .child(label("solver-mesh-revision", format!("미리보기 개정 {}", text(&report["revision_id"]))))
         .child(label("solver-mesh-blocking-total", format!("계산 차단 {}건", shown(&report["blocking_total"], ""))));
-    let title = if section == Section::Output { "기록 준비 차단" } else { "격자 계산 차단" };
     let data = issues.iter().enumerate().map(|(index, issue)| {
         let message = text(&issue["message_ko"]);
         let path = issue["details"]["field_path"].as_str().unwrap_or("");
         (format!("solver-mesh-blocker-{index}"), vec![text(&issue["code"]).to_owned(), message.to_owned(), path.to_owned()])
     }).collect();
-    pane.child(table_with_spans("solver-mesh-blockers", title, &["코드", "진단", "입력 위치"], &[1, 4, 2], data))
+    pane.child(table_with_spans("solver-mesh-blockers", title, &["코드", "진단", "입력 위치"], &[2, 5, 3], data))
 }
 
 fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, gap: Option<usize>, rule: Option<usize>,

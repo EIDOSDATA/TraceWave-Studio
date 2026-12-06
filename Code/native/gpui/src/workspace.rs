@@ -41,6 +41,7 @@ enum Pane
     Cad,
     TargetBand,
     Conditions,
+    SolverReview,
 }
 
 pub struct Workspace
@@ -681,7 +682,7 @@ impl Render for Workspace
             .flex().flex_col().gap_3()
             .child(super::heading("project-name", self.title.clone()))
             .child(label("saved-revision", format!("저장 개정 {}", self.project.saved_revision())))
-            .child(div().flex().gap_2()
+            .child(div().flex().flex_wrap().gap_2()
                 .child(control("show-design", "설계", 16).track_focus(&design_focus)
                     .aria_selected(self.pane == Pane::Design).on_click(cx.listener(|this, _, _, cx| {
                     this.cancel_board_drag(cx);
@@ -726,6 +727,8 @@ impl Render for Workspace
                     .on_click(cx.listener(|view, _, _, cx| view.open_target_band(cx))))
                 .child(control("show-solver-conditions", "해석 조건", 26).aria_selected(self.pane == Pane::Conditions)
                     .on_click(cx.listener(|view, _, window, cx| view.open_solver_conditions(window, cx))))
+                .child(control("show-solver-review", "실행 전 검토", 27).aria_selected(self.pane == Pane::SolverReview)
+                    .on_click(cx.listener(|view, _, window, cx| view.open_solver_review(window, cx))))
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
                     .on_click(cx.listener(|this,_,_,cx| this.return_to_original(cx)))))
                 .when(self.pane == Pane::Design, |row| row.child(
@@ -751,7 +754,7 @@ impl Render for Workspace
                 ))
                 .when(self.pane != Pane::Design && self.project.head() != self.project.saved_revision(), |row| {
                     row.child(control("save-results-revision", "미저장 개정 저장", 19).track_focus(&save_focus).on_click(cx.listener(|this, _, window, cx| {
-                        if this.pane == Pane::Conditions
+                        if matches!(this.pane, Pane::Conditions | Pane::SolverReview)
                         {
                             this.save_solver_conditions(window, cx);
                             return;
@@ -789,13 +792,21 @@ impl Render for Workspace
             let history = (self.project.head() == saved).then(|| self.project.history_status());
             return self.with_job_dock(view.child(self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.").render(history.as_ref(), cx)), cx);
         }
-        if let Some(conditions) = self.conditions.as_mut().filter(|_| self.pane == Pane::Conditions)
+        if let Some(conditions) = self.conditions.as_mut().filter(|_| matches!(self.pane, Pane::Conditions | Pane::SolverReview))
         {
             if conditions.revision() != Some(self.project.saved_revision())
             {
                 conditions.refresh(&self.project);
             }
             let saved_is_current = self.project.head() == self.project.saved_revision();
+            let pane = if self.pane == Pane::SolverReview
+            {
+                conditions.render_solver_review(&self.title, saved_is_current, self.solver_execution.as_ref(), cx)
+            }
+            else
+            {
+                conditions.render(saved_is_current, self.solver_execution.as_ref(), cx)
+            };
             let contents = view.on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.control && event.keystroke.key == "s"
                     && workspace.project.head() != workspace.project.saved_revision()
@@ -803,7 +814,7 @@ impl Render for Workspace
                     cx.stop_propagation();
                     workspace.save_solver_conditions(window, cx);
                 }
-            })).child(conditions.render(saved_is_current, self.solver_execution.as_ref(), cx));
+            })).child(pane);
             return self.with_job_dock(contents, cx);
         }
         if self.pane == Pane::Cad

@@ -18,6 +18,7 @@ mod independent_loss;
 mod mesh_preview;
 mod output_review;
 mod preparation;
+mod solver_review;
 mod radiation_draft;
 mod radiation_recording;
 mod target_comparison;
@@ -88,6 +89,7 @@ pub(super) struct ConditionsView
     historical: HistoricalComparison,
     creation: ConditionCreation,
     preparation: PreparationView,
+    review: solver_review::InputReview,
     error: Option<String>,
 }
 
@@ -109,6 +111,7 @@ impl ConditionsView
             historical: HistoricalComparison::new(scroll, window, cx),
             creation: ConditionCreation::new(scroll, window, cx),
             preparation: PreparationView::new(scroll, window, cx),
+            review: solver_review::InputReview::new(scroll, window, cx),
             focus: cx.focus_handle().tab_index(31).tab_stop(true),
             previous: cx.focus_handle().tab_index(32).tab_stop(true),
             next: cx.focus_handle().tab_index(33).tab_stop(true),

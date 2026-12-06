@@ -265,7 +265,14 @@ impl Workspace
                 {
                     view.refresh(&self.project);
                     self.scroll.set_offset(Default::default());
-                    view.focus.focus(window, cx);
+                    if self.pane == super::Pane::SolverReview
+                    {
+                        view.review.focus(window, cx);
+                    }
+                    else
+                    {
+                        view.focus.focus(window, cx);
+                    }
                 }
                 Err(error) => view.error = Some(error.to_string()),
             }
