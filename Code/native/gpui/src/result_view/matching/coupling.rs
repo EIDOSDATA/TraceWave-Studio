@@ -46,6 +46,7 @@ struct Stored
     result: Source,
     load: Source,
     diagnostics: Value,
+    basis: Value,
 }
 
 impl View
@@ -271,7 +272,7 @@ impl Draft
                 let candidate = &review.candidate;
                 let basis = &candidate["matching_conditions"];
                 let load_page = if candidate["load_page"].is_null() { &self.page } else { &candidate["load_page"] };
-                panel.child(conditions(basis)).child(curves(load_page,&candidate["page"]))
+                panel.child(conditions(basis, &candidate["descriptor"])).child(curves(load_page,&candidate["page"]))
                     .child(result_table(load_page,&candidate["page"],&candidate["diagnostics"],"부하 S11"))
             })
     }
@@ -288,11 +289,20 @@ impl Stored
         let page = if s_parameters {"부하 S11"} else {"원래 부하 Z (Ω)"};
         let detail = format!("파생 자료 {} · 원본 부하 {}",show(&self.result.entry["name"]),show(&self.load.entry["name"]));
         let source = &self.result.details;
+        let assessments = array(&source["historical_assessments"]);
         div().flex().flex_col().gap_2()
             .child(status("matching-result-source",detail))
             .child(status("matching-result-digest",format!("파생 복소 자료 SHA-256 {}",show(&source["pin"]["dataset_sha256"]))))
-            .child(status("matching-result-planes",format!("부하 기준면 {} · 회로 입력 기준면 {}",
-                show(&self.load.details["descriptor"]["reference_planes"][0]),show(&source["descriptor"]["reference_planes"][0]))))
+            .child(status("matching-result-created",format!("결합 입력 개정 {}", show(&self.result.entry["created_revision"]))))
+            .child(status("matching-result-load-digest",format!("원래 부하 SHA-256 {}", show(&self.load.details["pin"]["dataset_sha256"]))))
+            .child(conditions(&self.basis, &source["descriptor"]))
+            .when(assessments.is_empty(), |panel| {
+                panel.child(status("matching-result-assessment-empty", "저장 목표 평가 미정".to_owned()))
+            })
+            .children(assessments.iter().enumerate().map(|(index, entry)| {
+                status(format!("matching-result-assessment-{index}"), format!("평가 {} · 목표 개정 {}",
+                    show(&entry["name"]), show(&entry["target_revision_id"])))
+            }))
             .when(s_parameters, |panel| panel.child(curves(&self.load.page,&self.result.page)))
             .child(result_table(&self.load.page,&self.result.page,&self.diagnostics["diagnostics"],page))
             .child(status("matching-result-page",format!("{}–{} / {count}개",offset + 1, offset + array(&self.result.page["samples"]).len())))
@@ -425,8 +435,18 @@ fn open_stored(matching: &mut super::MatchingView, project: &Project, entry: &Va
         let original = array(&matching.library["datasets"]).iter().find(|source| source["id"] == entry["inputs"][0])
             .ok_or(Error::Integrity("결합 결과의 원래 부하 참조가 없습니다."))?;
         let load = Source::open(project,original)?;
+        let mut basis = project.desktop_matching_conditions(&result.details["source"], &result.details["pin"])?;
+        if !basis["source_hash"].is_null() && basis["source_hash"] != load.details["pin"]["dataset_sha256"]
+        {
+            return Err(Error::Integrity("저장 결합 조건의 부하 해시가 입력 복소 자료와 다릅니다."));
+        }
+        if basis.is_null()
+        {
+            basis = json!({"load_reference_plane":load.details["descriptor"]["reference_planes"][0],
+                "input_reference_plane":result.details["descriptor"]["reference_planes"][0]});
+        }
         let rows = diagnostics(project,&result,0)?;
-        Ok::<_, Error>(Stored {result, load, diagnostics:rows})
+        Ok::<_, Error>(Stored {result, load, diagnostics:rows, basis})
     })();
     match value
     {
@@ -473,10 +493,21 @@ fn diagnostics(project: &Project, result: &Source, offset: usize) -> Result<Valu
         &json!({"offset":offset,"limit":PAGE_SIZE}))
 }
 
-fn conditions(basis: &Value) -> gpui::Stateful<Div>
+/// @brief 미리보기와 저장 결과의 기준면, Z0와 기록된 모델 범위를 공통 형식으로 표시한다.
+fn conditions(basis: &Value, descriptor: &Value) -> Div
 {
-    status("matching-preview-planes",format!("단위 입사 전력 · 부하 기준면 {} · 회로 입력 기준면 {}",
-        show(&basis["load_reference_plane"]),show(&basis["input_reference_plane"])))
+    let z0 = impedance(&descriptor["z0_ohm"][0]);
+    let reference = if descriptor["z0_frequency_dependent"] == true { "첫 표본 Z0" } else { "Z0" };
+    div().flex().flex_col().gap_1().child(section_title("결합 계산 조건"))
+        .child(status("matching-basis-planes",format!("부하 기준면 {} · 회로 입력 기준면 {}",
+            show(&basis["load_reference_plane"]),show(&basis["input_reference_plane"]))))
+        .child(status("matching-basis-impedance",format!("{reference} · {z0}")))
+        .when(basis["power_basis"] == "unit_incident_power_at_each_input", |panel| {
+            panel.child(status("matching-basis-power", "표본마다 단위 입사 전력 기준".to_owned()))
+        })
+        .when(basis["loss_model"] == "ideal_rlc_only", |panel| {
+            panel.child(status("matching-basis-model", "이상 RLC · 부품 기생성분 미입력 · 방사 효율 미평가".to_owned()))
+        })
 }
 
 fn curves(load: &Value, result: &Value) -> Div
@@ -514,7 +545,7 @@ fn result_table(load: &Value, result: &Value, diagnostic: &Value, original: &'st
             percent(&budget["ideal_circuit_loss_fraction"])])
     }).collect();
     table_with_spans("matching-coupled-samples","원래 복소값과 결합 복소값·단위 입사 전력",
-        &["주파수",original,"결합 S11","상태","부하 수용","반사","회로 소산"],&[2,5,5,2,2,2,2],rows)
+        &["주파수",original,"결합 S11","상태","부하 수용","반사","회로 소산"],&[2,5,5,2,3,3,3],rows)
 }
 
 fn number(value: &Value) -> usize

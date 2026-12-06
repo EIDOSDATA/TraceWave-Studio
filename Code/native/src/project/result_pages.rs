@@ -117,6 +117,21 @@ impl Project
         Ok(result.record["entry"].clone())
     }
 
+    /// @brief 선택한 저장 정합 결과에 기록된 원래 결합 조건을 읽는다.
+    pub fn desktop_matching_conditions(&self, source: &Value, pin: &Value) -> Result<Value>
+    {
+        if source["kind"] != "network"
+        {
+            return Err(Error::Unsupported("저장 정합망의 복소 자료가 필요합니다."));
+        }
+        let result = self.pinned_source(source,pin)?;
+        if result.record["entry"]["circuit_id"].is_null()
+        {
+            return Err(Error::Conflict("선택한 자료에 결합 회로가 연결되지 않았습니다."));
+        }
+        Ok(result.dataset["provenance"]["matching_conditions"].clone())
+    }
+
     fn network_diagnostics_page(&self, artifact: &Value, input: &Value) -> Result<Value>
     {
         let diagnosed = if artifact.is_null()
