@@ -16,7 +16,7 @@ mod terminal_edit;
 use preflight::Preflight;
 use connection_check::ConnectionCheck;
 use edit::Draft;
-use excitation_edit::ExcitationDraft;
+use excitation_edit::{ExcitationDraft, ExcitationInput};
 use region_edit::RegionDraft;
 use sources::SourcesView;
 use terminal_edit::TerminalDraft;
@@ -185,7 +185,7 @@ impl PortView
                         .child(control("ports-edit-region", "급전 영역 편집", 90).track_focus(&self.region_focus)
                             .on_click(cx.listener(|view, _, window, cx| view.begin_port_region_draft(None, window, cx))))
                         .child(control("ports-edit-excitation", "여기 방향과 극성 편집", 91).track_focus(&self.excitation_focus)
-                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_excitation_draft(window, cx)))))
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_excitation_draft(ExcitationInput::Direction, window, cx)))))
                 }).child(region_edit::summary(port)),
                 Section::Terminals => terminals(port, revision.filter(|_| current), cx).when(current, |panel| {
                     panel.child(div().flex().child(control("ports-edit-terminals", "단자 편집", 90).track_focus(&self.terminal_focus)

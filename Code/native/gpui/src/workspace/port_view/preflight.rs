@@ -13,6 +13,7 @@ enum Input
 {
     Quantity(&'static str),
     Region(Option<usize>),
+    Excitation(super::excitation_edit::ExcitationInput),
     Terminals,
 }
 
@@ -66,8 +67,10 @@ impl Preflight
             .flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
             .focus(|style| style.border_color(rgb(0x125ca5)))
             .child(label("port-preflight-revision", format!("{caption} {} · EM 입력", text(&report["revision_id"]))))
-            .child(label("port-preflight-state", format!("선택 급전 관련 차단 {total}개 · 프로젝트 차단 {}개",
-                report["project_diagnostic_count"])))
+            .child(label("port-preflight-state", format!("EM 입력 차단 · 선택 급전 {}개 · 프로젝트 {}개",
+                report["port_input_diagnostic_count"], report["project_diagnostic_count"])))
+            .child(label("port-preflight-pcb-state", format!("PCB 여기 지원 범위 차단 · 선택 급전 {}개 · 프로젝트 {}개",
+                report["solver_port_diagnostic_count"], report["solver_project_diagnostic_count"])))
             .when((diagnostics.len() as u64) < total, |report| report.child(label("port-preflight-truncated",
                 format!("관련 진단 {}개를 표시합니다.", diagnostics.len()))));
         if diagnostics.is_empty()
@@ -111,11 +114,23 @@ impl Preflight
 /// @brief 같은 포트의 실제 경로가 가리키는 편집 버튼만 제공한다.
 fn input_for(port: &Value, row: &Value, id: Uuid) -> Option<Input>
 {
+    let prefix = format!("ports.{id}");
+    if row["code"] == "E_UNSUPPORTED" && row["details"]["scope"] == "pcb_excitation"
+    {
+        return rows(&row["field_paths"]).iter().filter_map(Value::as_str).find_map(|path| {
+            let key = path.strip_prefix(&prefix)?.strip_prefix('.')?;
+            match key
+            {
+                "direction" => Some(Input::Excitation(super::excitation_edit::ExcitationInput::Direction)),
+                "polarity" => Some(Input::Excitation(super::excitation_edit::ExcitationInput::Polarity)),
+                _ => None,
+            }
+        });
+    }
     if row["code"] != "E_PORT"
     {
         return None;
     }
-    let prefix = format!("ports.{id}");
     rows(&row["field_paths"]).iter().filter_map(Value::as_str).find_map(|path| {
         if path == prefix
         {
@@ -205,6 +220,7 @@ impl Workspace
         {
             Input::Quantity(key) => self.begin_port_draft_at(Some(key), window, cx),
             Input::Region(coordinate) => self.begin_port_region_draft(coordinate, window, cx),
+            Input::Excitation(field) => self.begin_port_excitation_draft(field, window, cx),
             Input::Terminals => self.begin_port_terminal_draft(window, cx),
         }
         if let Some(ports) = &mut self.port_view

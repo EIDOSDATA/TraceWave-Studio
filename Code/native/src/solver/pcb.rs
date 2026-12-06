@@ -571,11 +571,22 @@ fn check_round_bounds(start: [f64; 2], end: [f64; 2], radius: f64, size: [f64; 2
     Ok(())
 }
 
+/// @brief PCB 설정의 현재 여기 지원 범위를 계획과 데스크톱 입력 검사에서 공유한다.
+pub(crate) fn unsupported_pcb_excitation(source: &Value) -> Result<Vec<(&'static str, &'static str)>>
+{
+    let direction: [f64; 3] = serde_json::from_value(source["direction"].clone())?;
+    let checks = [
+        (source["kind"] == "lumped", "kind", "PCB 해석은 집중 포트를 지원합니다."),
+        (direction == [0., 0., 1.], "direction", "PCB 해석의 여기 방향은 X 0, Y 0, Z +1이어야 합니다."),
+        (source["polarity"] == 1, "polarity", "PCB 해석의 급전 극성은 +1이어야 합니다."),
+    ];
+    Ok(checks.into_iter().filter(|(supported, _, _)| !supported).map(|(_, field, message)| (field, message)).collect())
+}
+
 fn make_port(document: &Value, source: &Value, mesh: &[Vec<f64>; 3], band: [f64; 2], heights: [f64; 2],
     electrodes: &BTreeMap<Uuid, Electrode>) -> Result<Port>
 {
-    let direction: [f64; 3] = serde_json::from_value(source["direction"].clone())?;
-    if source["kind"] != "lumped" || direction != [0.,0.,1.] || source["polarity"] != 1
+    if !unsupported_pcb_excitation(source)?.is_empty()
     {
         return Err(Error::Unsupported("하부 기준 도체에서 상부 도체로 향하는 수직 집중 포트가 필요합니다."));
     }

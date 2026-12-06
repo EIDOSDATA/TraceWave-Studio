@@ -28,6 +28,7 @@ mod preview;
 mod preview_clearance;
 mod task;
 
+pub(crate) use pcb::unsupported_pcb_excitation;
 pub(crate) use preview::preview_pcb;
 
 pub(crate) use plans::{checked_pcb_mesh,NATIVE_PCB_PROFILE, NATIVE_RUNTIME_PROFILE, make_native_plan, make_public_pcb_plan, native_runtime_identity, prepare_native_plan, solver_digest};

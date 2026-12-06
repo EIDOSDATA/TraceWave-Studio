@@ -2,7 +2,7 @@
 
 use super::{Workspace, control, field, label, named_control, rows, section_title, text, uuid};
 use super::edit::Input;
-use gpui::{Context, Div, KeyDownEvent, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
@@ -19,6 +19,13 @@ pub(super) fn summary(port: &Value) -> Div
             direction[0], direction[1], direction[2])))
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ExcitationInput
+{
+    Direction,
+    Polarity,
+}
+
 pub(super) struct ExcitationDraft
 {
     id: Uuid,
@@ -28,6 +35,7 @@ pub(super) struct ExcitationDraft
     direction: [Input; 3],
     initial_polarity: Option<i8>,
     polarity: Option<i8>,
+    polarity_focus: [FocusHandle; 2],
 }
 
 impl ExcitationDraft
@@ -42,7 +50,21 @@ impl ExcitationDraft
         });
         let polarity = field(port, "polarity").as_str().and_then(|value| value.parse().ok());
         Ok(Self { id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(),
-            direction, initial_polarity: polarity, polarity })
+            direction, initial_polarity: polarity, polarity,
+            polarity_focus: [95, 96].map(|order| cx.focus_handle().tab_index(order).tab_stop(true)) })
+    }
+
+    fn focus(&self, field: ExcitationInput, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        match field
+        {
+            ExcitationInput::Direction => self.direction[0].focus(window, cx),
+            ExcitationInput::Polarity =>
+            {
+                let index = POLARITIES.iter().position(|(value, _)| Some(*value) == self.polarity).unwrap_or(0);
+                self.polarity_focus[index].focus(window, cx);
+            }
+        }
     }
 
     fn values(&self, cx: &Context<Workspace>) -> Result<Value>
@@ -82,6 +104,7 @@ impl ExcitationDraft
                     let selected = self.polarity == Some(polarity);
                     named_control(format!("port-excitation-polarity-{index}"), title, 95 + index as isize)
                         .role(Role::RadioButton).aria_label(format!("극성 {title}")).aria_selected(selected)
+                        .track_focus(&self.polarity_focus[index])
                         .when(selected, |option| option.bg(rgb(0xdceaf8)))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             if let Some(draft) = view.port_view.as_mut().and_then(|view| view.excitation_draft.as_mut())
@@ -110,8 +133,8 @@ impl ExcitationDraft
 
 impl Workspace
 {
-    /// @brief 같은 저장 개정의 급전으로 초안을 열고 여기 방향 X에 초점을 둔다.
-    pub(super) fn begin_port_excitation_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 같은 저장 개정의 급전으로 초안을 열고 요청한 입력에 초점을 둔다.
+    pub(super) fn begin_port_excitation_draft(&mut self, field: ExcitationInput, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.port_view
         {
@@ -129,7 +152,7 @@ impl Workspace
             {
                 Ok(draft) =>
                 {
-                    draft.direction[0].focus(window, cx);
+                    draft.focus(field, window, cx);
                     view.excitation_draft = Some(draft);
                     view.from_preflight = false;
                     view.error = None;
@@ -155,8 +178,17 @@ impl Workspace
         {
             view.excitation_draft = None;
             view.error = None;
-            view.excitation_focus.focus(window, cx);
-            self.scroll.set_offset(Default::default());
+            if view.from_preflight
+            {
+                view.from_preflight = false;
+                view.preflight.input_focus.focus(window, cx);
+                self.scroll.scroll_to_bottom();
+            }
+            else
+            {
+                view.excitation_focus.focus(window, cx);
+                self.scroll.set_offset(Default::default());
+            }
             cx.notify();
         }
     }

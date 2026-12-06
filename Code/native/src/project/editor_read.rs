@@ -122,7 +122,8 @@ impl Project
         }
         let document = self.read_revision(expected)?;
         let identity = port.to_string();
-        let port = rows(&document["ports"]).iter().find(|row| row["id"] == identity)
+        let ports = rows(&document["ports"]);
+        let port = ports.iter().find(|row| row["id"] == identity)
             .ok_or(Error::Conflict("검사할 포트가 저장 개정에 없습니다."))?;
         let diagnostics = super::design_validation::preflight(&document, super::design_validation::DesignPurpose::Em)?;
         let total = diagnostics.len();
@@ -136,10 +137,26 @@ impl Project
                     within(path, &prefix) || geometry_prefixes.iter().any(|prefix| within(path, prefix))
                 })
         }).collect::<Vec<_>>();
+        let port_count = related.len();
+        let mut solver_total = 0;
+        for saved_port in ports
+        {
+            for (field, message) in crate::solver::unsupported_pcb_excitation(saved_port)?
+            {
+                solver_total += 1;
+                if saved_port["id"] == identity
+                {
+                    related.push(json!({"code":"E_UNSUPPORTED","severity":"blocking","message_ko":message,
+                        "entity_ids":[identity],"field_paths":[format!("{prefix}.{field}")],
+                        "details":{"scope":"pcb_excitation","analysis_profile":crate::solver::NATIVE_PCB_PROFILE}}));
+                }
+            }
+        }
         let count = related.len();
         related.truncate(64);
         Ok(json!({"revision_id":expected,"port_id":identity,"project_diagnostic_count":total,
-            "diagnostic_count":count,"diagnostics":related}))
+            "port_input_diagnostic_count":port_count,"solver_project_diagnostic_count":solver_total,
+            "solver_port_diagnostic_count":count-port_count,"diagnostic_count":count,"diagnostics":related}))
     }
 
     /// @brief 선택한 급전의 초안을 공개 속성 편집과 같은 검증과 이력에 적용한다.
