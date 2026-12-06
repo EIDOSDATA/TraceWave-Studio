@@ -7,6 +7,7 @@ use tracewave_core::{Project, Result};
 use uuid::Uuid;
 
 mod create;
+mod criteria;
 mod edit;
 mod samples;
 use edit::{BandDraft, BandEdit};
@@ -19,9 +20,17 @@ const FREQUENCIES: [(&str, &str); 3] =
     ("band.reference", "기준 주파수"),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TargetSection
+{
+    Band,
+    Criteria,
+}
+
 pub(super) struct TargetBandView
 {
     revision: Uuid,
+    pub(super) section: TargetSection,
     report: Result<Value>,
     offset: usize,
     sources: bool,
@@ -42,9 +51,9 @@ pub(super) struct TargetBandView
 
 impl TargetBandView
 {
-    pub(super) fn open(project: &Project, target: Option<Uuid>, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn open(project: &Project, target: Option<Uuid>, section: TargetSection, cx: &mut Context<Workspace>) -> Self
     {
-        Self { revision: project.saved_revision(), report: project.desktop_saved_target(target), offset: 0, sources: false,
+        Self { revision: project.saved_revision(), section, report: project.desktop_saved_target(target), offset: 0, sources: false,
             previous: cx.focus_handle().tab_index(109).tab_stop(true), next: cx.focus_handle().tab_index(110).tab_stop(true),
             edit_focus: cx.focus_handle().tab_index(103).tab_stop(true), samples_focus: cx.focus_handle().tab_index(104).tab_stop(true),
             rename_focus: cx.focus_handle().tab_index(105).tab_stop(true), remove_focus: cx.focus_handle().tab_index(106).tab_stop(true),
@@ -80,7 +89,12 @@ impl TargetBandView
 
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
-        let panel = div().w_full().flex().flex_col().gap_2().child(section_title("대역과 주파수 표본"));
+        let name = match self.section
+        {
+            TargetSection::Band => "대역과 주파수 표본",
+            TargetSection::Criteria => "목표 성능 기준",
+        };
+        let panel = div().w_full().flex().flex_col().gap_2().child(section_title(name));
         if let Some(draft) = &self.draft
         {
             return panel.child(draft.render(self.edit_error.as_deref(), cx));
@@ -100,10 +114,22 @@ impl TargetBandView
         }
         let items = rows(&report["items"]);
         let selected = self.selected();
-        let controls = self.render_controls(report, selected.is_some(), cx);
+        let sections = div().id("target-sections").accessibility_id("target-sections").role(Role::Group)
+            .aria_label("목표 설정 보기").flex().flex_wrap().gap_2()
+            .child(control("target-section-band", "대역과 표본", 65)
+                .aria_selected(self.section == TargetSection::Band)
+                .when(self.section == TargetSection::Band, |button| button.bg(rgb(0xdceaf8)))
+                .on_click(cx.listener(|view, _, _, cx| view.select_target_section(TargetSection::Band, cx))))
+            .child(control("target-section-criteria", "성능 기준", 66)
+                .aria_selected(self.section == TargetSection::Criteria)
+                .when(self.section == TargetSection::Criteria, |button| button.bg(rgb(0xdceaf8)))
+                .on_click(cx.listener(|view, _, _, cx| view.select_target_section(TargetSection::Criteria, cx))));
+        let panel = panel.child(sections);
         if items.is_empty()
         {
-            return self.edit_status(panel.child(label("target-band-empty", "저장 목표가 없습니다.".to_owned())).child(controls));
+            let panel = panel.child(label("target-band-empty", "저장 목표가 없습니다.".to_owned()));
+            let controls = self.render_controls(report, false, cx);
+            return self.edit_status(panel.child(controls));
         }
 
         let selection = div().w_full().flex().flex_wrap().gap_2()
@@ -116,6 +142,12 @@ impl TargetBandView
                     .on_click(cx.listener(move |view, _, _, cx| view.select_saved_target(target, cx))))
             }));
         let fields = &report["selection"]["fields"];
+        let panel = panel.child(selection);
+        if self.section == TargetSection::Criteria
+        {
+            return self.edit_status(panel.child(self.render_criteria(report, fields)));
+        }
+        let controls = self.render_controls(report, selected.is_some(), cx);
         let data = div().id("target-band-range").accessibility_id("target-band-range").role(Role::Group)
             .aria_label("저장 목표의 주파수").w_full().flex().flex_wrap().gap_2()
             .children(FREQUENCIES.into_iter().map(|(key, name)| {
@@ -126,7 +158,7 @@ impl TargetBandView
                     .child(label(format!("target-{key}"), format!("{name} · {number} {unit}")))
                     .child(label(format!("target-{key}-state"), status.to_owned()))
             }));
-        let mut panel = panel.child(selection).child(controls).child(data);
+        let mut panel = panel.child(controls).child(data);
         let kind = field(fields, "sampling.kind");
         if kind == "linear"
         {
@@ -241,7 +273,8 @@ impl Workspace
 
     fn select_saved_target(&mut self, target: Uuid, cx: &mut Context<Self>)
     {
-        let mut selected = TargetBandView::open(&self.project, Some(target), cx);
+        let section = self.target_band.as_ref().map_or(TargetSection::Band, |band| band.section);
+        let mut selected = TargetBandView::open(&self.project, Some(target), section, cx);
         if let Some(band) = &self.target_band
         {
             selected.pending = band.pending;
@@ -251,6 +284,16 @@ impl Workspace
         cx.notify();
     }
 
+    fn select_target_section(&mut self, section: TargetSection, cx: &mut Context<Self>)
+    {
+        if let Some(band) = &mut self.target_band
+        {
+            band.section = section;
+            self.scroll.set_offset(Default::default());
+            cx.notify();
+        }
+    }
+
     fn target_history(&mut self, undo: bool, window: &mut Window, cx: &mut Context<Self>)
     {
         let selected = self.target_band.as_ref().and_then(TargetBandView::selected);
@@ -258,14 +301,14 @@ impl Workspace
         {
             Ok(receipt) =>
             {
-                let mut updated = TargetBandView::open(&self.project, selected, cx);
+                let mut updated = TargetBandView::open(&self.project, selected, TargetSection::Band, cx);
                 if let Ok(report) = &updated.report
                 {
                     let restored = rows(&report["items"]).iter().filter_map(|row| uuid(&row["id"]))
                         .find(|id| receipt.changed_ids.contains(id));
                     if restored.is_some() && restored != updated.selected()
                     {
-                        updated = TargetBandView::open(&self.project, restored, cx);
+                        updated = TargetBandView::open(&self.project, restored, TargetSection::Band, cx);
                     }
                 }
                 self.scroll.set_offset(Default::default());

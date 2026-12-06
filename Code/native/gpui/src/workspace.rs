@@ -661,7 +661,8 @@ impl Render for Workspace
             if self.target_band.as_ref().is_none_or(|band| band.revision() != saved && !band.has_draft())
             {
                 let target = self.target_band.as_ref().and_then(target_band::TargetBandView::selection_after_save);
-                self.target_band = Some(target_band::TargetBandView::open(&self.project, target, cx));
+                let section = self.target_band.as_ref().map_or(target_band::TargetSection::Band, |band| band.section);
+                self.target_band = Some(target_band::TargetBandView::open(&self.project, target, section, cx));
             }
             return self.with_job_dock(view.child(self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.").render(cx)), cx);
         }
