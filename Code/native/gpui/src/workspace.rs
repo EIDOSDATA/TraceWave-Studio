@@ -24,6 +24,7 @@ mod port_view;
 pub(super) use job_view::job_state_label;
 mod pcb_import;
 mod problems_view;
+mod solver_conditions;
 mod target_band;
 
 use draw_geometry::Tool;
@@ -38,6 +39,7 @@ enum Pane
     Problems,
     Cad,
     TargetBand,
+    Conditions,
 }
 
 pub struct Workspace
@@ -80,6 +82,7 @@ pub struct Workspace
     output_tab_focus: Option<FocusHandle>,
     save_revision_focus: Option<FocusHandle>,
     target_band: Option<target_band::TargetBandView>,
+    conditions: Option<solver_conditions::ConditionsView>,
     rule_results: Option<target_band::RuleResults>,
     jobs: Option<job_view::JobView>,
     job_dock: job_view::JobDock,
@@ -195,6 +198,7 @@ impl Workspace
             output_tab_focus: None,
             save_revision_focus: None,
             target_band: None,
+            conditions: None,
             rule_results: None,
             jobs: None,
             job_dock: job_view::JobDock::default(),
@@ -717,6 +721,8 @@ impl Render for Workspace
                     .on_click(cx.listener(|view, _, window, cx| view.open_cad_view(window, cx))))
                 .child(control("show-target-band", "목표", 25).aria_selected(self.pane == Pane::TargetBand)
                     .on_click(cx.listener(|view, _, _, cx| view.open_target_band(cx))))
+                .child(control("show-solver-conditions", "해석 조건", 26).aria_selected(self.pane == Pane::Conditions)
+                    .on_click(cx.listener(|view, _, window, cx| view.open_solver_conditions(window, cx))))
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
                     .on_click(cx.listener(|this,_,_,cx| this.return_to_original(cx)))))
                 .when(self.pane == Pane::Design, |row| row.child(
@@ -774,6 +780,15 @@ impl Render for Workspace
             }
             let history = (self.project.head() == saved).then(|| self.project.history_status());
             return self.with_job_dock(view.child(self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.").render(history.as_ref(), cx)), cx);
+        }
+        if let Some(conditions) = self.conditions.as_mut().filter(|_| self.pane == Pane::Conditions)
+        {
+            if conditions.revision() != Some(self.project.saved_revision())
+            {
+                conditions.refresh(&self.project);
+            }
+            let contents = view.child(conditions.render(cx));
+            return self.with_job_dock(contents, cx);
         }
         if self.pane == Pane::Cad
         {

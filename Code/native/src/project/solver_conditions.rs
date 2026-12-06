@@ -23,6 +23,17 @@ pub(super) fn rows(value: &Value) -> &[Value]
 
 impl Project
 {
+    /// @brief 데스크톱은 저장 개정의 조건만 공용 조회에서 읽는다.
+    pub fn desktop_saved_solver_conditions(&self, expected: Uuid) -> Result<Value>
+    {
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("해석 조건을 읽을 저장 개정이 바뀌었습니다."));
+        }
+        let document = self.read_revision(expected)?;
+        self.list_conditions(&document)
+    }
+
     /// @brief 현재 개정, 저장 조건 또는 실제 결과의 비교를 같은 읽기 진입점에서 제공한다.
     pub(crate) fn solver_conditions(&self, input: &Value) -> Result<Value>
     {
