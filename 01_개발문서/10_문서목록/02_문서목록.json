@@ -32749,8 +32749,8 @@
       "path": "01_개발문서/07_검증/433_윈도우_승인_시안_대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 56185,
-      "working_tree_sha256": "1cf73c4c4be3b088bcee1d712af451663f018d0dba8c19690c89ed8c5bf4e13f",
+      "bytes": 56416,
+      "working_tree_sha256": "304b22904aac6d397de548209bad54bdf307d81646efa454d03f01be8e68d101",
       "text_lines": 116,
       "text_status": "utf8_read"
     },
@@ -32857,9 +32857,9 @@
       "path": "01_개발문서/07_검증/444_네이티브_격자_연구_검증.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 14489,
-      "working_tree_sha256": "10f270afdb2bafd1b5eef76ad80a6ab9070a7ad2af85d6acd8a6bc3427cecff6",
-      "text_lines": 65,
+      "bytes": 16820,
+      "working_tree_sha256": "914bf878be33e522a684feae7c851bb906006771a60ae9b05d009c3975eb63d4",
+      "text_lines": 74,
       "text_status": "utf8_read"
     },
     {

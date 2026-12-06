@@ -87,7 +87,7 @@ pub struct Workspace
     target_band: Option<target_band::TargetBandView>,
     conditions: Option<Box<solver_conditions::ConditionsView>>,
     solver_execution: Option<solver_run::SolverExecution>,
-    grid_study: Option<solver_conditions::GridStudy>,
+    grid_study: Option<Box<solver_conditions::GridStudy>>,
     rule_results: Option<target_band::RuleResults>,
     jobs: Option<job_view::JobView>,
     job_dock: job_view::JobDock,

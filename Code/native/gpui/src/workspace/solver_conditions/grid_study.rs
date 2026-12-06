@@ -8,6 +8,9 @@ use serde_json::{Number, Value, json};
 use tracewave_core::{DesktopStudyPlan, Error, Result};
 use uuid::Uuid;
 
+mod recording;
+use recording::StudyRecording;
+
 const FIELD_NAMES: [(&str, &str, &str); 10] = [
     ("name", "연구 이름", "name"),
     ("start", "시작 주파수 (GHz)", "settings.frequency_hz.start"),
@@ -20,6 +23,13 @@ const FIELD_NAMES: [(&str, &str, &str); 10] = [
     ("air-cell", "공기 최대 셀 (mm)", "settings.mesh_policy.air_cell_mm"),
     ("air-growth", "공기 격자 성장률", "settings.mesh_policy.growth_ratio"),
 ];
+
+#[derive(Clone, Copy, PartialEq)]
+enum StudyPage
+{
+    Setup,
+    Recording,
+}
 
 struct Field
 {
@@ -80,6 +90,8 @@ pub(in crate::workspace) struct GridStudy
     name: String,
     template: Value,
     fields: [Field; FIELD_NAMES.len()],
+    page: StudyPage,
+    recording: StudyRecording,
     levels: Vec<Field>,
     graded_air: bool,
     plan_focus: FocusHandle,
@@ -111,6 +123,7 @@ impl GridStudy
             Field::new(format!("grid-study-{id}"), title.into(), entered[index].clone(), tab, scroll, window, cx)
         });
         let first = Self::level(0, settings["grid_mm"].to_string(), scroll, window, cx);
+        let recording = StudyRecording::new(settings, scroll, window, cx);
         let plan_focus = cx.focus_handle().tab_index(62).tab_stop(true);
         let plan_anchor = ScrollAnchor::for_handle(scroll.clone());
         let actions_anchor = ScrollAnchor::for_handle(scroll.clone());
@@ -120,7 +133,7 @@ impl GridStudy
             reveal.push(scroll_focus(&focus, &actions_anchor, window, cx));
             focus
         });
-        Self { revision, condition, name, template, fields, levels:vec![first], graded_air, plan_focus, plan_anchor,
+        Self { revision, condition, name, template, fields, page:StudyPage::Setup, recording, levels:vec![first], graded_air, plan_focus, plan_anchor,
             actions, actions_anchor, _reveal:reveal, status:PlanStatus::Empty, error:None }
     }
 
@@ -163,6 +176,7 @@ impl GridStudy
         {
             settings.remove("mesh_policy");
         }
+        self.recording.apply_to(&mut specification["settings"], cx)?;
         let timeout = self.number(7, cx)?.as_f64().ok_or(Error::Unit("후보별 시간 한도를 초로 입력하십시오."))?;
         Ok(StudyValues { specification, timeout })
     }
@@ -203,7 +217,10 @@ impl GridStudy
         }
         else
         {
-            pane = pane.child(div().flex().gap_3()
+            let setup = self.page == StudyPage::Setup;
+            pane = pane.child(self.tabs(cx))
+                .when(!setup, |pane| pane.child(self.recording.render(cx)))
+                .when(setup, |pane| pane.child(div().flex().gap_3()
                 .child(div().min_w_0().flex_1().flex().flex_col().gap_2().child(self.fields[0].input.clone())
                     .child(section_title("격자 수준 / 거친 격자부터"))
                     .children(self.levels.iter().map(Field::render))
@@ -225,7 +242,7 @@ impl GridStudy
                         .on_click(cx.listener(|view, _, window, cx| view.toggle_study_air(window, cx)))))
                     .when(self.graded_air, |column| {
                         column.child(field_pair(&self.fields[8], &self.fields[9]))
-                    })))
+                    }))))
                 .when(!active, |pane| pane.child(message("grid-study-stale", Role::Alert,
                     "현재 저장 개정이 바뀌었습니다. 연구 초안을 다시 여십시오.".to_owned())))
                 .when(working, |pane| pane.child(message("grid-study-working", Role::Status, "격자 수준의 실행 입력을 검사 중입니다.".to_owned())))
@@ -245,13 +262,32 @@ impl GridStudy
                     .on_click(cx.listener(|view, _, window, cx| view.publish_grid_study(window, cx))))))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && view.grid_study.as_ref().is_some_and(|study| {
-                    study.fields.iter().chain(&study.levels).all(|field| field.entered(cx).is_ok())
+                    study.fields.iter().chain(&study.levels).all(|field| field.entered(cx).is_ok()) && !study.recording.composing(cx)
                 })
                 {
                     view.close_grid_study(window, cx);
                     cx.stop_propagation();
                 }
             }))
+    }
+
+    fn tabs(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let tabs = [("grid-study-tab-setup", "격자 / 해석 조건", StudyPage::Setup),
+            ("grid-study-tab-recording", "방사 / 독립 손실", StudyPage::Recording)];
+        div().child(div().id("grid-study-tabs").accessibility_id("grid-study-tabs").role(Role::TabList)
+            .aria_label("프로젝트 연구 탭").flex().gap_2().children(tabs.into_iter().enumerate().map(|(index, (id, title, page))| {
+                let selected = self.page == page;
+                control(id, title, 39 + index as isize).role(Role::Tab).aria_selected(selected)
+                    .when(selected, |control| control.bg(rgb(0xdceaf8)))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Some(study) = &mut view.grid_study
+                        {
+                            study.page = page;
+                            cx.notify();
+                        }
+                    }))
+            })))
     }
 
     fn show_error(&mut self, error: &Error, window: &mut Window, cx: &mut Context<Workspace>)
@@ -261,7 +297,12 @@ impl GridStudy
         {
             if let Some(index) = FIELD_NAMES.iter().position(|(_, _, key)| key == path)
             {
+                self.page = StudyPage::Setup;
                 self.fields[index].focus(window, cx);
+            }
+            else if self.recording.focus_error(path, window, cx)
+            {
+                self.page = StudyPage::Recording;
             }
             detail.push_str(&format!(" · {path}"));
         }
@@ -307,6 +348,7 @@ fn plan_table(report: &Value) -> Div
             &[1, 2, 2, 2, 3], data))
         .child(label("grid-study-review-budget", format!("후보별 상한 {} · 첫 실행의 해석 상한 합계 {}",
             shown(&report["case_timeout_seconds"], "초"), shown(&report["first_pass_timeout_seconds"], "초"))))
+        .when(report["radiation"].is_object(), |pane| pane.child(recording::confirmed_surface(&report["radiation"])))
 }
 
 impl Workspace
@@ -321,7 +363,7 @@ impl Workspace
         {
             match self.project.desktop_study_seed(revision, condition)
             {
-                Ok(seed) => self.grid_study = Some(GridStudy::new(seed, revision, condition, &self.scroll, window, cx)),
+                Ok(seed) => self.grid_study = Some(Box::new(GridStudy::new(seed, revision, condition, &self.scroll, window, cx))),
                 Err(error) =>
                 {
                     self.error = Some(error.to_string());
