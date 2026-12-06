@@ -40,6 +40,7 @@ pub(super) struct TargetBandView
     samples_focus: FocusHandle,
     rename_focus: FocusHandle,
     remove_focus: FocusHandle,
+    criteria_focus: FocusHandle,
     creation_focus: FocusHandle,
     direct_creation_focus: FocusHandle,
     creation_picker: bool,
@@ -57,6 +58,7 @@ impl TargetBandView
             previous: cx.focus_handle().tab_index(109).tab_stop(true), next: cx.focus_handle().tab_index(110).tab_stop(true),
             edit_focus: cx.focus_handle().tab_index(103).tab_stop(true), samples_focus: cx.focus_handle().tab_index(104).tab_stop(true),
             rename_focus: cx.focus_handle().tab_index(105).tab_stop(true), remove_focus: cx.focus_handle().tab_index(106).tab_stop(true),
+            criteria_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             creation_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             direct_creation_focus: cx.focus_handle().tab_index(110).tab_stop(true), creation_picker: false,
             draft: None, pending: None, pending_selection: None, edit_error: None }
@@ -145,7 +147,10 @@ impl TargetBandView
         let panel = panel.child(selection);
         if self.section == TargetSection::Criteria
         {
-            return self.edit_status(panel.child(self.render_criteria(report, fields)));
+            let edit = div().flex().child(control("target-criteria-edit", "성능 기준 편집", 102)
+                .track_focus(&self.criteria_focus)
+                .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Criteria, window, cx))));
+            return self.edit_status(panel.child(edit).child(self.render_criteria(report, fields)));
         }
         let controls = self.render_controls(report, selected.is_some(), cx);
         let data = div().id("target-band-range").accessibility_id("target-band-range").role(Role::Group)

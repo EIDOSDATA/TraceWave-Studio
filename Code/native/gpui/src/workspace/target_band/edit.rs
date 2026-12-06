@@ -1,6 +1,6 @@
 //! @brief 저장 목표의 주파수 초안에서 달라진 값과 단위만 Rust 편집에 보낸다.
 
-use super::{FREQUENCIES, Workspace, field, rows, samples::SampleDraft, text, uuid};
+use super::{FREQUENCIES, Workspace, criteria::CriteriaDraft, field, rows, samples::SampleDraft, text, uuid};
 use crate::{note::Note, workspace::{control, label, scroll_focus, section_title}};
 use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, Subscription, Window, div, prelude::*, px, rgb};
 use serde_json::{Map, Value, json};
@@ -55,6 +55,7 @@ pub(super) enum BandEdit
 {
     Frequencies,
     Samples,
+    Criteria,
     Rename,
     Remove,
 }
@@ -63,6 +64,7 @@ enum BandFields
 {
     Frequencies([QuantityDraft; 3]),
     Samples(SampleDraft),
+    Criteria(CriteriaDraft),
     Rename(Entity<Note>),
     Remove(String),
     NewTarget
@@ -130,8 +132,17 @@ impl BandDraft
         match &mut self.fields
         {
             BandFields::Samples(samples) | BandFields::NewTarget { samples, .. } => Some(samples),
-            BandFields::Frequencies(_) | BandFields::Rename(_) | BandFields::Remove(_) => None,
+            BandFields::Frequencies(_) | BandFields::Criteria(_) | BandFields::Rename(_) | BandFields::Remove(_) => None,
         }
+    }
+
+    pub(super) fn criteria_mut(&mut self) -> Option<&mut CriteriaDraft>
+    {
+        if let BandFields::Criteria(criteria) = &mut self.fields
+        {
+            return Some(criteria);
+        }
+        None
     }
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
@@ -140,6 +151,7 @@ impl BandDraft
         {
             BandFields::Frequencies(frequencies) => Self::render_quantities(frequencies, cx),
             BandFields::Samples(samples) => samples.render(cx),
+            BandFields::Criteria(criteria) => criteria.render(cx),
             BandFields::Rename(name) => div().flex().flex_col().gap_2()
                 .child(section_title("목표 이름 변경")).child(name.clone()),
             BandFields::Remove(name) => div().flex().flex_col().gap_2()
@@ -158,6 +170,7 @@ impl BandDraft
         };
         let action = match &self.fields
         {
+            BandFields::Criteria(_) => "성능 기준 적용",
             BandFields::Rename(_) => "이름 변경 적용",
             BandFields::Remove(_) => "목표 삭제 적용",
             BandFields::NewTarget { .. } => "새 목표 적용",
@@ -166,6 +179,7 @@ impl BandDraft
         let anchor = match &self.fields
         {
             BandFields::NewTarget { anchors, .. } => Some(anchors[2].clone()),
+            BandFields::Criteria(criteria) => Some(criteria.actions_anchor.clone()),
             _ => None,
         };
         let actions = div().id("target-band-draft-actions").anchor_scroll(anchor).flex().flex_col().gap_2()
@@ -244,6 +258,7 @@ impl BandDraft
         {
             BandFields::Frequencies(frequencies) => Self::quantity_changes(frequencies, cx)?,
             BandFields::Samples(samples) => samples.changes(cx)?,
+            BandFields::Criteria(criteria) => criteria.changes(cx)?,
             BandFields::Rename(name) => Map::from_iter([("name".to_owned(), Self::entered_name(name, cx)?)]),
             BandFields::Remove(_) => Map::new(),
             BandFields::NewTarget { name, frequencies, samples, .. } =>
@@ -295,6 +310,12 @@ impl Workspace
                 samples.focus(window, cx);
                 (BandFields::Samples(samples), band.samples_focus.clone())
             }
+            BandEdit::Criteria =>
+            {
+                let focus = reason.read(cx).focus.clone();
+                let criteria = CriteriaDraft::new(fields, &focus, self.scroll.clone(), window, cx);
+                (BandFields::Criteria(criteria), band.criteria_focus.clone())
+            }
             BandEdit::Rename =>
             {
                 let original = text(field(fields, "name")).to_owned();
@@ -329,7 +350,7 @@ impl Workspace
                         band.edit_error = frequencies[index].select_unit(display, cx).err().map(|error| error.to_string());
                         cx.notify();
                     }
-                    BandFields::Samples(_) | BandFields::Rename(_) | BandFields::Remove(_) => {}
+                    BandFields::Samples(_) | BandFields::Criteria(_) | BandFields::Rename(_) | BandFields::Remove(_) => {}
                 }
             }
         }

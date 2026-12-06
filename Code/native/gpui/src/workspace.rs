@@ -942,11 +942,22 @@ pub(crate) fn scroll_focus(
     handle: &FocusHandle, anchor: &gpui::ScrollAnchor, window: &mut Window, cx: &mut Context<Workspace>,
 ) -> gpui::Subscription
 {
+    scroll_focus_if(handle, anchor, |_| true, window, cx)
+}
+
+/// @brief 지정한 입력 방식에서만 초점 위치를 스크롤 뷰에 표시한다.
+pub(crate) fn scroll_focus_if(
+    handle: &FocusHandle, anchor: &gpui::ScrollAnchor, reveal: fn(&Window) -> bool, window: &mut Window, cx: &mut Context<Workspace>,
+) -> gpui::Subscription
+{
     let anchor = anchor.clone();
     cx.on_focus(handle, window, move |_, window, cx| {
-        anchor.scroll_to(window, cx);
-        window.on_next_frame(|window, _| window.refresh());
-        cx.notify();
+        if reveal(window)
+        {
+            anchor.scroll_to(window, cx);
+            window.on_next_frame(|window, _| window.refresh());
+            cx.notify();
+        }
     })
 }
 
