@@ -6,6 +6,9 @@ use serde_json::Value;
 use tracewave_core::{Project, Result};
 use uuid::Uuid;
 
+mod edit;
+use edit::BandDraft;
+
 const PAGE_ROWS: usize = 16;
 const FREQUENCIES: [(&str, &str); 3] =
 [
@@ -22,6 +25,10 @@ pub(super) struct TargetBandView
     sources: bool,
     previous: FocusHandle,
     next: FocusHandle,
+    edit_focus: FocusHandle,
+    draft: Option<BandDraft>,
+    pending: Option<Uuid>,
+    edit_error: Option<String>,
 }
 
 impl TargetBandView
@@ -29,12 +36,18 @@ impl TargetBandView
     pub(super) fn open(project: &Project, target: Option<Uuid>, cx: &mut Context<Workspace>) -> Self
     {
         Self { revision: project.saved_revision(), report: project.desktop_saved_target(target), offset: 0, sources: false,
-            previous: cx.focus_handle().tab_index(103).tab_stop(true), next: cx.focus_handle().tab_index(104).tab_stop(true) }
+            previous: cx.focus_handle().tab_index(103).tab_stop(true), next: cx.focus_handle().tab_index(104).tab_stop(true),
+            edit_focus: cx.focus_handle().tab_index(105).tab_stop(true), draft: None, pending: None, edit_error: None }
     }
 
     pub(super) fn revision(&self) -> Uuid
     {
         self.revision
+    }
+
+    pub(super) fn has_draft(&self) -> bool
+    {
+        self.draft.is_some()
     }
 
     pub(super) fn selected(&self) -> Option<Uuid>
@@ -50,6 +63,10 @@ impl TargetBandView
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
         let panel = div().w_full().flex().flex_col().gap_2().child(section_title("대역과 주파수 표본"));
+        if let Some(draft) = &self.draft
+        {
+            return panel.child(draft.render(self.edit_error.as_deref(), cx));
+        }
         let report = match &self.report
         {
             Ok(report) => report,
@@ -101,7 +118,12 @@ impl TargetBandView
         {
             panel = panel.child(label("target-band-sampling", "주파수 표본 방식 · 미정".to_owned()));
         }
-        panel.child(control("target-band-sources", "출처 보기", 105).aria_selected(self.sources)
+        panel = panel.when_some(self.pending, |panel, id| panel.child(label("target-band-pending", format!("적용한 미저장 개정 {id}"))))
+            .when_some(self.edit_error.as_ref(), |panel, error| panel.child(div().id("target-band-edit-error")
+                .role(Role::Alert).aria_label(error.clone()).child(error.clone())))
+            .child(control("target-band-edit", "대역 값과 단위 편집", 105).track_focus(&self.edit_focus)
+                .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(window, cx))));
+        panel.child(control("target-band-sources", "출처 보기", 106).aria_selected(self.sources)
             .on_click(cx.listener(|view, _, _, cx| {
                 if let Some(band) = &mut view.target_band
                 {

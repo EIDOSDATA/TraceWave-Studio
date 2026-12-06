@@ -68,6 +68,7 @@ pub struct Workspace
     design_tab_focus: Option<FocusHandle>,
     cad_tab_focus: Option<FocusHandle>,
     output_tab_focus: Option<FocusHandle>,
+    save_revision_focus: Option<FocusHandle>,
     target_band: Option<target_band::TargetBandView>,
     jobs: Option<job_view::JobView>,
     job_dock: job_view::JobDock,
@@ -173,6 +174,7 @@ impl Workspace
             design_tab_focus: None,
             cad_tab_focus: None,
             output_tab_focus: None,
+            save_revision_focus: None,
             target_band: None,
             jobs: None,
             job_dock: job_view::JobDock::default(),
@@ -563,6 +565,7 @@ impl Render for Workspace
         let design_focus = self.design_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(16).tab_stop(true)).clone();
         let output_focus = self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true)).clone();
         let cad_focus = self.cad_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(23).tab_stop(true)).clone();
+        let save_focus = self.save_revision_focus.get_or_insert_with(|| cx.focus_handle().tab_index(19).tab_stop(true)).clone();
         if let Some(import) = &self.pcb_import
         {
             return div().id("project-pcb-import").w_full().flex().flex_col().flex_1().min_h_0().child(import.render(&self.project,cx));
@@ -643,7 +646,7 @@ impl Render for Workspace
                         })),
                 ))
                 .when(self.pane != Pane::Design && self.project.head() != self.project.saved_revision(), |row| {
-                    row.child(control("save-results-revision", "미저장 개정 저장", 19).on_click(cx.listener(|this, _, _, cx| {
+                    row.child(control("save-results-revision", "미저장 개정 저장", 19).track_focus(&save_focus).on_click(cx.listener(|this, _, _, cx| {
                         this.error = this.finish_edit().err().map(|error| error.to_string());
                         cx.notify();
                     })))
@@ -651,7 +654,7 @@ impl Render for Workspace
         if self.pane == Pane::TargetBand
         {
             let saved = self.project.saved_revision();
-            if self.target_band.as_ref().is_none_or(|band| band.revision() != saved)
+            if self.target_band.as_ref().is_none_or(|band| band.revision() != saved && !band.has_draft())
             {
                 let target = self.target_band.as_ref().and_then(target_band::TargetBandView::selected);
                 self.target_band = Some(target_band::TargetBandView::open(&self.project, target, cx));

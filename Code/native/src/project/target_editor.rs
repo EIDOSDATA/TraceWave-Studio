@@ -7,8 +7,9 @@ mod values;
 
 use super::{Edit,EditTarget,NativeCommand,PendingEdit,Project,ReceiptRecord,RETENTION_SECONDS,
     check_cached_request,external_key};
-use crate::{Error,Result,canonical_bytes};
-use serde_json::{Value,json};
+use crate::{Error, Result, canonical_bytes, canonical_hash};
+use serde_json::{Value, json};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub(crate) const PROFILE: &str = "rfad.target-editor/0.1";
@@ -237,6 +238,34 @@ impl Project
             return Err(Error::Conflict("같은 키가 다른 작업을 가리킵니다."));
         }
         self.check_epoch(epoch,now)?;
+        self.commit_target_editor(request, key, digest, now)
+    }
+
+    /// @brief 화면에서 변경한 목표 필드를 공개 편집과 같은 검증 및 영수증 경로로 적용한다.
+    pub fn apply_desktop_target_edit(&mut self, expected: Uuid, target: Uuid, command: Uuid, values: &Value, reason: &str)
+        -> Result<Value>
+    {
+        let input = json!({"expected_revision":expected,"target_id":target,"command_id":command,
+            "operation":"set","values":values,"reason":reason});
+        let request = validate_input(&input)?;
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let digest = canonical_hash(&json!({"method":APPLY,"context":{"project_id":self.id()},"input":input}))?;
+        self.reject_other_response_key(command, &digest, now)?;
+        if let Some(record) = self.state.receipts.get(&command)
+        {
+            let public = record.public.as_ref().ok_or(Error::Conflict("이미 사용한 요청 키입니다."))?;
+            check_cached_request(public.expires_at, &record.request_hash, &digest, now)?;
+            return response(record);
+        }
+        if self.state.jobs.contains_key(&command)
+        {
+            return Err(Error::Conflict("같은 키가 다른 작업을 가리킵니다."));
+        }
+        self.commit_target_editor(request, command, digest, now)
+    }
+
+    fn commit_target_editor(&mut self, request: Apply<'_>, key: Uuid, digest: String, now: i64) -> Result<Value>
+    {
         self.replay_or_check(key,request.command,request.revision,&digest)?;
         let before = self.read_revision(request.revision)?;
         let original = selected(&before,request.id,request.preset)?;
