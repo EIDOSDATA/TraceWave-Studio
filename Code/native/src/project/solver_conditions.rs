@@ -35,13 +35,13 @@ impl Project
         self.list_conditions(&document)
     }
 
-    /// @brief 저장 조건의 격자 두 수량을 바꾼 새 이름의 조건을 현재 개정에 적용한다.
+    /// @brief 저장 조건의 격자 두 수량과 여섯 면 경계를 새 이름의 조건에 적용한다.
     pub fn apply_desktop_solver_grid(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
-        grid_mm: f64, air_padding_mm: f64) -> Result<MoveReceipt>
+        [grid_mm, air_padding_mm]: [f64; 2], boundaries: Option<[&str; 6]>) -> Result<MoveReceipt>
     {
         let key = Uuid::new_v5(&command, b"desktop.solver.grid");
         let hash = canonical_hash(&json!({"expected_revision":expected,"source":source,"name":name,
-            "grid_mm":grid_mm,"air_padding_mm":air_padding_mm}))?;
+            "grid_mm":grid_mm,"air_padding_mm":air_padding_mm,"boundary_conditions":boundaries}))?;
         self.reject_other_response_key(key, &hash, OffsetDateTime::now_utc().unix_timestamp())?;
         if let Some(receipt) = self.replay_or_check(key, command, expected, &hash)?
         {
@@ -54,9 +54,22 @@ impl Project
         let document = self.read_revision(expected)?;
         let source = records(&document).iter().find(|row| row["id"] == json!(source))
             .ok_or(Error::MissingArtifact("기준 해석 조건이 저장 개정에 없습니다."))?;
-        let mut settings = source["settings"].clone();
-        settings["grid_mm"] = json!(grid_mm);
-        settings["air_padding_mm"] = json!(air_padding_mm);
+        let mut settings = source["settings"].as_object().cloned().ok_or(Error::Integrity("기준 해석 설정의 원문이 없습니다."))?;
+        for (field, edited) in [("grid_mm", grid_mm), ("air_padding_mm", air_padding_mm)]
+        {
+            if settings.get(field).and_then(Value::as_f64) != Some(edited)
+            {
+                settings.insert(field.to_owned(), json!(edited));
+            }
+        }
+        if let Some(boundaries) = boundaries
+        {
+            settings.insert("boundary_conditions".to_owned(), json!(boundaries));
+        }
+        else
+        {
+            settings.remove("boundary_conditions");
+        }
         self.commit_solver_condition(PendingEdit {
             request_key: key, request_hash: hash, command_id: command, revision_id: Uuid::new_v4(),
             changed_ids: Vec::new(), invalidation_set: None, history_action: None, native_command: None,
@@ -165,7 +178,7 @@ impl Project
 
 
 /// @brief 현재 개정의 원래 급전과 설치 조건을 포함한 저장 명령 입력을 만든다.
-pub(super) fn prepare(document: &Value, input: &Value, command: Uuid) -> Result<Value>
+fn prepare(document: &Value, input: &Value, command: Uuid) -> Result<Value>
 {
     name(&input["name"])?;
     super::design_sweep::validate_condition(&input["settings"])?;

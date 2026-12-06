@@ -1,11 +1,14 @@
-//! @brief 기존 격자 조건의 두 길이 값을 수정하고 새 이름의 조건으로 적용한다.
+//! @brief 기존 격자 수량과 경계를 편집하고 새 이름의 조건으로 적용한다.
 
 use super::{Workspace, control, label, section_title, text, uuid};
 use crate::note::Note;
-use gpui::{Context, Div, Entity, KeyDownEvent, Role, Window, div, prelude::*, px};
+use gpui::{Context, Div, Entity, KeyDownEvent, Role, ScrollHandle, Window, div, prelude::*, px};
 use serde_json::Value;
 use tracewave_core::{Error, MoveReceipt, Project, Result};
 use uuid::Uuid;
+
+mod boundary;
+use boundary::BoundaryDraft;
 
 const FIELDS: [(&str, &str, &str, &str); 3] = [
     ("solver-grid-name", "새 조건 이름", "name", "condition.name"),
@@ -20,11 +23,12 @@ pub(super) struct GridDraft
     source_name: String,
     command: Uuid,
     inputs: [Entity<Note>; 3],
+    boundary: BoundaryDraft,
 }
 
 impl GridDraft
 {
-    fn new(record: &Value, revision: Uuid, cx: &mut Context<Workspace>) -> Result<Self>
+    fn new(record: &Value, revision: Uuid, scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
     {
         let source = uuid(&record["id"]).ok_or(Error::Integrity("격자 초안의 기준 조건 ID가 없습니다."))?;
         let inputs = std::array::from_fn(|index| {
@@ -33,7 +37,8 @@ impl GridDraft
             let initial = if value.is_number() { value.to_string() } else { String::new() };
             cx.new(|cx| Note::new(id, title, cx).with_tab_index(44 + index as isize).with_value(initial))
         });
-        Ok(Self { revision, source, source_name: text(&record["name"]).to_owned(), command: Uuid::new_v4(), inputs })
+        let boundary = BoundaryDraft::new(&record["settings"]["boundary_conditions"], scroll, window, cx);
+        Ok(Self { revision, source, source_name: text(&record["name"]).to_owned(), command: Uuid::new_v4(), inputs, boundary })
     }
 
     fn apply(&self, project: &mut Project, cx: &Context<Workspace>) -> Result<MoveReceipt>
@@ -46,7 +51,7 @@ impl GridDraft
         let number = |input: &str, path| input.trim().parse::<f64>().ok().filter(|number| number.is_finite())
             .ok_or_else(|| Error::FieldContext { cause: Box::new(Error::Unit("밀리미터 단위의 유한한 숫자를 입력하십시오.")), path });
         project.apply_desktop_solver_grid(self.revision, self.source, self.command, name,
-            number(grid, FIELDS[1].3)?, number(padding, FIELDS[2].3)?)
+            [number(grid, FIELDS[1].3)?, number(padding, FIELDS[2].3)?], self.boundary.values()?)
     }
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
@@ -56,12 +61,13 @@ impl GridDraft
             .child(label("solver-grid-source", format!("기준 조건 {}", self.source_name)))
             .child(div().flex().flex_wrap().gap_2().children(self.inputs.iter().map(|input|
                 div().flex_1().min_w(px(175.)).child(input.clone()))))
+            .child(self.boundary.render(cx))
             .when_some(error, |pane, error| pane.child(div().id("solver-grid-error").accessibility_id("solver-grid-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
             .child(div().flex().gap_2()
-                .child(control("solver-grid-apply", "새 조건 적용", 47)
+                .child(control("solver-grid-apply", "새 조건 적용", 60).track_focus(&self.boundary.apply_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.apply_grid_draft(window, cx))))
-                .child(control("solver-grid-cancel", "취소", 48)
+                .child(control("solver-grid-cancel", "취소", 61)
                     .on_click(cx.listener(|view, _, window, cx| view.cancel_grid_draft(window, cx)))))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && view.conditions.as_ref().and_then(|view| view.grid_draft.as_ref())
@@ -73,13 +79,17 @@ impl GridDraft
             }))
     }
 
-    fn focus_error(&self, error: &Error, window: &mut Window, cx: &mut Context<Workspace>) -> String
+    fn focus_error(&mut self, error: &Error, window: &mut Window, cx: &mut Context<Workspace>) -> String
     {
         if let Error::FieldContext { path, .. } = error
         {
             if let Some(index) = FIELDS.iter().position(|(_, _, _, key)| key == path)
             {
                 self.inputs[index].read(cx).focus.clone().focus(window, cx);
+            }
+            else if *path == boundary::FIELD_PATH
+            {
+                self.boundary.focus_error(window, cx);
             }
             return format!("{error} · {path}");
         }
@@ -103,7 +113,7 @@ impl Workspace
         {
             return;
         };
-        match GridDraft::new(record, revision, cx)
+        match GridDraft::new(record, revision, self.scroll.clone(), window, cx)
         {
             Ok(draft) =>
             {
@@ -123,7 +133,7 @@ impl Workspace
         {
             return;
         };
-        let Some(draft) = &view.grid_draft else
+        let Some(draft) = &mut view.grid_draft else
         {
             return;
         };
