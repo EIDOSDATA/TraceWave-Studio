@@ -9,7 +9,7 @@ use uuid::Uuid;
 pub(super) enum MeshPreview
 {
     Running(Uuid),
-    Ready { report: Value, axis: usize },
+    Ready { report: Value, axis: usize, interval: Option<usize> },
     Failed(String),
 }
 
@@ -25,7 +25,7 @@ impl MeshPreview
                 .role(Role::Status).aria_label("격자를 계산 중입니다.").child("격자를 계산 중입니다.")),
             Self::Failed(error) => pane.child(div().id("solver-mesh-error").accessibility_id("solver-mesh-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone())),
-            Self::Ready { report, axis } if report["mesh"].is_object() => pane.child(mesh_detail(report, *axis, cx)),
+            Self::Ready { report, axis, interval } if report["mesh"].is_object() => pane.child(mesh_detail(report, *axis, *interval, cx)),
             Self::Ready { report, .. } => pane.child(blockers(report)),
         }
     }
@@ -46,7 +46,7 @@ fn blockers(report: &Value) -> Div
     pane.child(table_with_spans("solver-mesh-blockers", title, &["코드", "진단", "입력 위치"], &[1, 4, 2], data))
 }
 
-fn mesh_detail(report: &Value, active: usize, cx: &mut Context<Workspace>) -> Div
+fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, cx: &mut Context<Workspace>) -> Div
 {
     let (key, axis_name) = AXES[active];
     let mesh = &report["mesh"];
@@ -54,6 +54,9 @@ fn mesh_detail(report: &Value, active: usize, cx: &mut Context<Workspace>) -> Di
     let lines: Vec<_> = rows(&mesh["lines_mm"][key]).iter().filter_map(Value::as_f64).collect();
     let inner = range(&axis["pml_inner_mm"]);
     let model = range(&mesh["model_bounds_mm"][active]);
+    let intervals = rows(&mesh["interval_report"]["intervals"]);
+    let selected_interval = selected.and_then(|index| intervals.get(index));
+    let highlighted = selected_interval.and_then(|interval| range(&interval["bounds_mm"]));
     let comparisons = [
         ("격자선", format!("{}개", lines.len())),
         ("최소 셀 폭", shown(&axis["min_cell_mm"], "mm")),
@@ -73,9 +76,51 @@ fn mesh_detail(report: &Value, active: usize, cx: &mut Context<Workspace>) -> Di
                 .aria_selected(active == index).when(active == index, |button| button.bg(rgb(0xdceaf8)))
                 .on_click(cx.listener(move |view, _, _, cx| view.select_solver_mesh_axis(index, cx)))
         })))
-        .child(grid_strip(axis_name, lines, model, inner, [axis["pml_cells"][0].as_u64(), axis["pml_cells"][1].as_u64()]))
+        .child(interval_controls(report, intervals, selected, cx))
+        .child(grid_strip(axis_name, lines, model, highlighted, inner,
+            [axis["pml_cells"][0].as_u64(), axis["pml_cells"][1].as_u64()]))
+        .when_some(selected_interval, |pane, interval| pane.child(interval_detail(interval)))
         .child(table_with_spans("solver-mesh-axis", "선택 축 격자와 경계", &["측정 항목", "계산 값"], &[2, 3], data))
         .child(label("solver-mesh-digest", format!("계산 격자 SHA-256 {}", text(&mesh["lines_sha256"]))))
+}
+
+/// @brief 계산 사례와 같은 순서로 들어 있는 급전 이름과 구간을 연결해 선택 항목으로 표시한다.
+fn interval_controls(report: &Value, intervals: &[Value], selected: Option<usize>, cx: &mut Context<Workspace>) -> Div
+{
+    let mut ports = rows(&report["model"]["included"]).iter().filter(|entry| entry["role"] == "port");
+    let controls = intervals.iter().enumerate().map(|(index, interval)| {
+        let axis = text(&interval["axis"]).to_uppercase();
+        let title = match interval["kind"].as_str()
+        {
+            Some("minimum_cell") => format!("{axis}축 최소 셀"),
+            Some("feed_gap") => ports.next().map_or_else(|| "급전 간극".to_owned(),
+                |port| format!("{} · {} 급전 간극", text(&port["native_property"]), text(&port["name"]))),
+            _ => text(&interval["kind"]).to_owned(),
+        };
+        let active = selected == Some(index);
+        named_control(format!("solver-preview-interval-{index}"), title, 59 + index as isize)
+            .aria_selected(active).when(active, |button| button.bg(rgb(0xd9ece1)))
+            .on_click(cx.listener(move |view, _, _, cx| view.select_solver_mesh_interval(index, cx)))
+    });
+    div().flex().flex_col().gap_1().child(section_title("계산 구간"))
+        .child(div().flex().flex_wrap().gap_2().children(controls))
+}
+
+/// @brief 계산된 좌표와 실제 교차·포함 셀 수를 단위와 함께 읽을 수 있게 나타낸다.
+fn interval_detail(interval: &Value) -> Div
+{
+    let items = [
+        ("축", text(&interval["axis"]).to_uppercase()),
+        ("시작 좌표", shown(&interval["bounds_mm"][0], "mm")),
+        ("끝 좌표", shown(&interval["bounds_mm"][1], "mm")),
+        ("구간 폭", shown(&interval["width_mm"], "mm")),
+        ("구간과 겹치는 셀", shown(&interval["cells"], "개")),
+        ("구간에 완전히 포함된 셀", shown(&interval["full_cells"], "개")),
+        ("관련 설정", text(&interval["setting_path"]).to_owned()),
+    ];
+    let data = items.into_iter().enumerate().map(|(index, (label, value))|
+        (format!("solver-mesh-interval-row-{index}"), vec![label.to_owned(), value])).collect();
+    div().child(table_with_spans("solver-mesh-interval", "선택 계산 구간", &["구간 항목", "계산 값"], &[2, 3], data))
 }
 
 fn boundary(axis: &Value, side: usize) -> String
@@ -94,17 +139,22 @@ fn range(value: &Value) -> Option<[f64; 2]>
     Some([value[0].as_f64()?, value[1].as_f64()?])
 }
 
-fn grid_strip(axis: &str, lines: Vec<f64>, model: Option<[f64; 2]>, inner: Option<[f64; 2]>, pml: [Option<u64>; 2]) -> Div
+fn grid_strip(axis: &str, lines: Vec<f64>, model: Option<[f64; 2]>, highlighted: Option<[f64; 2]>,
+    inner: Option<[f64; 2]>, pml: [Option<u64>; 2]) -> Div
 {
     let ends = lines.first().copied().zip(lines.last().copied()).filter(|(start, stop)| start < stop);
     let Some((start, stop)) = ends else
     {
         return div().child(label("solver-mesh-lines-empty", "표시할 계산 격자선이 없습니다.".to_owned()));
     };
-    let label_text = format!("{axis}축 · 격자선 {}개 · {start}에서 {stop} mm", lines.len());
+    let mut label_text = format!("{axis}축 · 격자선 {}개 · {start}에서 {stop} mm", lines.len());
+    if let Some([low, high]) = highlighted
+    {
+        label_text.push_str(&format!(" · 선택 구간 {low}에서 {high} mm"));
+    }
     div().flex().flex_col().gap_1()
         .child(label("solver-mesh-lines-caption", label_text.clone()))
-        .child(label("solver-mesh-lines-legend", "연한 파랑은 기판 범위, 주황색 선은 PML 안쪽 위치입니다.".to_owned()))
+        .child(label("solver-mesh-lines-legend", "연한 파랑은 기판 범위, 초록은 선택 구간, 주황색 선은 PML 안쪽 위치입니다.".to_owned()))
         .child(div().id("solver-mesh-lines").accessibility_id("solver-mesh-lines").role(Role::Image)
             .aria_label(label_text).w_full().h(px(52.)).border_1().border_color(rgb(0xd0d8e3))
             .child(canvas(|_, _, _| (), move |bounds, _, window, _| {
@@ -117,6 +167,10 @@ fn grid_strip(axis: &str, lines: Vec<f64>, model: Option<[f64; 2]>, inner: Optio
                 if let Some([low, high]) = model
                 {
                     window.paint_quad(fill(rect(x(low), (x(high) - x(low)).max(px(1.))), rgb(0xdceaf8)));
+                }
+                if let Some([low, high]) = highlighted
+                {
+                    window.paint_quad(fill(rect(x(low), (x(high) - x(low)).max(px(2.))), rgb(0x5d9876)));
                 }
                 for &position in &lines
                 {
@@ -174,7 +228,7 @@ impl Workspace
                 {
                     return;
                 }
-                view.preview = Some(MeshPreview::Ready { report, axis: 0 });
+                view.preview = Some(MeshPreview::Ready { report, axis: 0, interval: None });
                 cx.notify();
             });
         }).detach();
@@ -183,9 +237,32 @@ impl Workspace
 
     fn select_solver_mesh_axis(&mut self, index: usize, cx: &mut Context<Self>)
     {
-        if let Some(MeshPreview::Ready { axis, .. }) = self.conditions.as_mut().and_then(|view| view.preview.as_mut())
+        if let Some(MeshPreview::Ready { axis, interval, .. }) = self.conditions.as_mut().and_then(|view| view.preview.as_mut())
         {
-            *axis = index;
+            if *axis != index
+            {
+                *axis = index;
+                *interval = None;
+                cx.notify();
+            }
+        }
+    }
+
+    fn select_solver_mesh_interval(&mut self, index: usize, cx: &mut Context<Self>)
+    {
+        let Some(MeshPreview::Ready { report, axis, interval }) = self.conditions.as_mut().and_then(|view| view.preview.as_mut())
+        else
+        {
+            return;
+        };
+        let Some(entry) = rows(&report["mesh"]["interval_report"]["intervals"]).get(index) else
+        {
+            return;
+        };
+        if let Some(target) = AXES.iter().position(|(key, _)| entry["axis"] == *key)
+        {
+            *axis = target;
+            *interval = Some(index);
             cx.notify();
         }
     }
