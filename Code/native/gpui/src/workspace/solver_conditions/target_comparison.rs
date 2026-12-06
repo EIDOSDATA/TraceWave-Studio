@@ -43,6 +43,11 @@ impl TargetComparison
         Self { report: None, draft: None, open, close, detail, adopt, open_anchor, panel_anchor, detail_anchor, adopt_anchor, _scroll: reveal }
     }
 
+    pub(super) fn is_open(&self) -> bool
+    {
+        self.report.is_some()
+    }
+
     pub(super) fn clear(&mut self)
     {
         self.report = None;

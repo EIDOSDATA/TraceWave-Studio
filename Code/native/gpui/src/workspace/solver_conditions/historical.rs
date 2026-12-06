@@ -58,6 +58,11 @@ impl HistoricalComparison
             result_pages, config_pages, open_anchor, choices_anchor, detail_anchor, config_anchor, adopt_anchor, _scroll:subscriptions }
     }
 
+    pub(super) fn is_open(&self) -> bool
+    {
+        self.opened
+    }
+
     pub(super) fn clear(&mut self)
     {
         self.opened = false;

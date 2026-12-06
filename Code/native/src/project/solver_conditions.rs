@@ -97,6 +97,29 @@ impl Project
         self.list_conditions(&document)
     }
 
+    /// @brief 저장 개정에 사용자가 입력한 첫 조건 또는 추가 조건을 같은 변경 이력에 적용한다.
+    pub fn create_desktop_solver_condition(&mut self, expected: Uuid, command: Uuid, name: &str, settings: &Value)
+        -> Result<MoveReceipt>
+    {
+        let key = Uuid::new_v5(&command, b"desktop.solver.create");
+        let input = json!({"name":name,"settings":settings});
+        let hash = canonical_hash(&json!({"expected_revision":expected,"input":input}))?;
+        self.reject_other_response_key(key, &hash, OffsetDateTime::now_utc().unix_timestamp())?;
+        if let Some(receipt) = self.replay_or_check(key, command, expected, &hash)?
+        {
+            return Ok(receipt);
+        }
+        if expected != self.saved_revision()
+        {
+            return Err(Error::Conflict("새 해석 조건의 기준 저장 개정이 바뀌었습니다."));
+        }
+        self.commit_solver_condition(PendingEdit {
+            request_key: key, request_hash: hash, command_id: command, revision_id: Uuid::new_v4(),
+            changed_ids: Vec::new(), invalidation_set: None, history_action: None, native_command: None,
+            public_expires_at: None,
+        }, expected, &input)
+    }
+
     /// @brief 저장 조건의 격자 수량과 경계 및 변경한 국부 규칙을 새 이름의 조건에 적용한다.
     pub fn apply_desktop_solver_grid(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
         changes: DesktopGridSettings<'_>) -> Result<MoveReceipt>

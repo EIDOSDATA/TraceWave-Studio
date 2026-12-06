@@ -8,6 +8,7 @@ use tracewave_core::Project;
 use uuid::Uuid;
 
 mod band_adoption;
+mod condition_creation;
 mod field_draft;
 mod field_recording;
 mod frequency;
@@ -20,6 +21,7 @@ mod radiation_draft;
 mod radiation_recording;
 mod target_comparison;
 mod termination;
+use condition_creation::ConditionCreation;
 use field_draft::FieldDraft;
 use frequency::FrequencyView;
 use grid_draft::GridDraft;
@@ -82,6 +84,7 @@ pub(super) struct ConditionsView
     frequency: FrequencyView,
     target_comparison: TargetComparison,
     historical: HistoricalComparison,
+    creation: ConditionCreation,
     error: Option<String>,
 }
 
@@ -101,6 +104,7 @@ impl ConditionsView
             frequency: FrequencyView::new(scroll, window, cx),
             target_comparison: TargetComparison::new(scroll, window, cx),
             historical: HistoricalComparison::new(scroll, window, cx),
+            creation: ConditionCreation::new(scroll, window, cx),
             focus: cx.focus_handle().tab_index(31).tab_stop(true),
             previous: cx.focus_handle().tab_index(32).tab_stop(true),
             next: cx.focus_handle().tab_index(33).tab_stop(true),
@@ -159,6 +163,10 @@ impl ConditionsView
             .child(label("solver-conditions-revision", format!("현재 저장 개정 {}", text(&self.report["revision_id"]))))
             .when_some(self.pending, |pane, (_, revision)| pane.child(label("solver-condition-pending",
                 format!("새 조건 적용 개정 {revision} · 프로젝트 저장 대기"))));
+        if let Some(draft) = self.creation.render(cx)
+        {
+            return pane.child(draft);
+        }
         if let Some(draft) = &self.grid_draft
         {
             return pane.child(draft.render(self.error.as_deref(), cx));
@@ -184,6 +192,8 @@ impl ConditionsView
             return pane.child(div().id("solver-conditions-error").accessibility_id("solver-conditions-error").role(Role::Alert)
                 .aria_label(error.clone()).child(error.clone()));
         }
+        let pane = pane.when(saved_is_current && !self.target_comparison.is_open() && !self.historical.is_open(),
+            |pane| pane.child(self.creation.button(cx)));
         let list = rows(&self.report["saved"]);
         if list.is_empty()
         {
