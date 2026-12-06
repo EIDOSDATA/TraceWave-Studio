@@ -6,12 +6,25 @@ use gpui::{ClipboardItem, Context, Div, Entity, FocusHandle, KeyDownEvent, Role,
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
+mod list;
+pub(super) use list::NameList;
+
+const KINDS: [(&str, &str); 8] = [
+    ("project", "프로젝트"), ("board", "기판"), ("parameter", "매개변수"), ("material", "재료"),
+    ("layer", "적층"), ("net", "네트"), ("port", "포트"), ("geometry", "도체"),
+];
+
+fn object_kind(key: &str) -> Option<(&'static str, &'static str)>
+{
+    KINDS.into_iter().find(|(kind, _)| *kind == key)
+}
+
 pub(super) struct NameEdit
 {
     revision: Uuid,
     command: Uuid,
     id: Uuid,
-    geometry: bool,
+    kind: &'static str,
     label: String,
     temporary: bool,
     name: Entity<Note>,
@@ -27,7 +40,7 @@ impl NameEdit
         let committed = name.committed_value().is_some();
         let input_focus = name.focus.clone();
         let id = self.id;
-        let kind = if self.geometry { "도체" } else { "기판" };
+        let kind = object_kind(self.kind).map_or("객체", |(_, label)| label);
         div().id("object-name-editor").accessibility_id("object-name-editor").role(Role::Group).aria_label("이름 바꾸기")
             .w_full().min_w_0().flex().flex_col().gap_2().border_1().border_color(rgb(0xd0d8e3)).p_3()
             .child(section_title("이름 바꾸기"))
@@ -75,18 +88,19 @@ impl Workspace
         let mouse_focus = focus.clone();
         let key_focus = focus.clone();
         control(id, title, order).track_focus(focus)
-            .on_click(cx.listener(move |view, _, window, cx| view.open_object_name(geometry, mouse_focus.clone(), window, cx)))
+            .on_click(cx.listener(move |view, _, window, cx| view.open_object_name(if geometry.is_some() { "geometry" } else { "board" }, geometry, mouse_focus.clone(), window, cx)))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "f2"
                 {
-                    view.open_object_name(geometry, key_focus.clone(), window, cx);
+                    view.open_object_name(if geometry.is_some() { "geometry" } else { "board" }, geometry, key_focus.clone(), window, cx);
                     cx.stop_propagation();
                 }
             }))
     }
 
     /// @brief 현재 개정에 있는 원래 이름과 진입점을 보존한 채 입력을 연다.
-    pub(super) fn open_object_name(&mut self, geometry: Option<Uuid>, return_focus: FocusHandle, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn open_object_name(&mut self, kind: &'static str, selected: Option<Uuid>, return_focus: FocusHandle,
+        window: &mut Window, cx: &mut Context<Self>)
     {
         if self.geometry_draft.is_some() || self.geometry_properties.is_some() || self.object_name.is_some()
         {
@@ -101,13 +115,13 @@ impl Workspace
         self.cancel_board_drag(cx);
         let revision = self.project.head();
         let result = (|| -> Result<NameEdit> {
-            let response = self.project.desktop_rename_target(revision, geometry)?;
+            let response = self.project.desktop_rename_target(revision, kind, selected)?;
             let id = response["id"].as_str().and_then(|id| Uuid::parse_str(id).ok())
                 .ok_or(Error::Integrity("이름을 변경할 객체의 ID가 없습니다."))?;
             let label = response["label"].as_str().ok_or(Error::Integrity("객체의 표시 이름이 없습니다."))?.to_owned();
             let name = cx.new(|cx| Note::new("object-name-value", "새 표시 이름", cx)
                 .with_value(label.clone()).select_initial_value().with_tab_index(50));
-            Ok(NameEdit { revision, command: Uuid::new_v4(), id, geometry: geometry.is_some(),
+            Ok(NameEdit { revision, command: Uuid::new_v4(), id, kind,
                 label, temporary: response["name_state"] == "temporary", name, return_focus, applied: false })
         })();
         match result
@@ -136,7 +150,7 @@ impl Workspace
             {
                 let name = editor.name.read(cx).committed_value()
                     .ok_or(Error::Conflict("이름의 한글 입력 조합을 먼저 마치십시오."))?;
-                self.project.apply_desktop_object_name(editor.revision, editor.command, editor.geometry, editor.id, name)?;
+                self.project.apply_desktop_object_name(editor.revision, editor.command, editor.kind, editor.id, name)?;
                 editor.applied = true;
             }
             self.sync_design(false)

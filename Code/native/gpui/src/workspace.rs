@@ -50,6 +50,8 @@ pub struct Workspace
     board_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     board_edit: board_edit::BoardEdit,
     object_name: Option<object_name::NameEdit>,
+    name_list: Option<object_name::NameList>,
+    name_list_focus: Option<FocusHandle>,
     board_name_focus: Option<FocusHandle>,
     board_save_focus: Option<FocusHandle>,
     conductor_name_focus: Option<FocusHandle>,
@@ -161,6 +163,8 @@ impl Workspace
             board_bounds: Rc::default(),
             board_edit: board_edit::BoardEdit::default(),
             object_name: None,
+            name_list: None,
+            name_list_focus: None,
             board_name_focus: None,
             board_save_focus: None,
             conductor_name_focus: None,
@@ -291,13 +295,21 @@ impl Workspace
         let board = self.project.board_drawing(head)?;
         let drawing = describe_board(&self.project,head,&board);
         let datasets = self.project.network_datasets(head)?;
+        let document = self.project.read_revision(head)?;
+        let title = document["metadata"]["name"].as_str()
+            .ok_or(tracewave_core::Error::Schema("프로젝트 이름이 필요합니다."))?;
         let selection = self.selected_dataset().map(|(data, solved)| (data.id, solved));
         if save
         {
             self.project.save(head)?;
         }
+        self.title = title.to_owned().into();
         self.board = Rc::new(board);
         self.drawing = Rc::new(drawing);
+        if let Some(list) = &mut self.name_list
+        {
+            list.refresh(self.project.desktop_rename_items(head)?);
+        }
         self.clear_hidden_selection();
         if self.datasets.iter().map(|row| row.id).ne(datasets.iter().map(|row| row.id))
         {
@@ -475,7 +487,7 @@ impl Workspace
                     {
                         if let (Some(id), Some(focus)) = (view.selected, view.board_edit.focus.clone())
                         {
-                            view.open_object_name(Some(id), focus, window, cx);
+                            view.open_object_name("geometry", Some(id), focus, window, cx);
                             cx.stop_propagation();
                         }
                     }
@@ -538,6 +550,8 @@ impl Workspace
                         .on_click(cx.listener(|this, _, window, cx| this.open_geometry_properties(window,cx))))
                 })
                 .when(!editing && !unsaved, |actions| actions
+                    .when_some(self.name_list_focus.as_ref(), |actions, focus| actions.child(control("object-names-open", "객체 이름", 43)
+                        .track_focus(focus).on_click(cx.listener(|view, _, window, cx| view.open_name_list(window, cx)))))
                     .when_some(self.board_name_focus.as_ref().filter(|_| self.drawing.board_name.is_some()),
                         |actions, focus| actions.child(self.name_button(None, focus, cx)))
                     .when_some(self.conductor_name_focus.as_ref().zip(selected),
@@ -792,6 +806,7 @@ impl Render for Workspace
         self.geometry_property_focus.get_or_insert_with(|| cx.focus_handle().tab_index(46).tab_stop(true));
         self.drawing_tool_focus.get_or_insert_with(|| [33, 34].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
         self.board_save_focus.get_or_insert_with(|| cx.focus_handle().tab_index(5).tab_stop(true));
+        self.name_list_focus.get_or_insert_with(|| cx.focus_handle().tab_index(43).tab_stop(true));
         self.board_name_focus.get_or_insert_with(|| cx.focus_handle().tab_index(44).tab_stop(true));
         self.conductor_name_focus.get_or_insert_with(|| cx.focus_handle().tab_index(45).tab_stop(true));
         let detail = if let Some(name) = self.object_name.as_ref()
@@ -812,6 +827,10 @@ impl Render for Workspace
         else if let Some(properties) = self.geometry_properties.as_ref()
         {
             properties.render(cx).into_any_element()
+        }
+        else if let Some(list) = &self.name_list
+        {
+            list.render(self.project.head() == self.project.saved_revision(), cx).into_any_element()
         }
         else
         {

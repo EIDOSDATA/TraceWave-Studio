@@ -35,34 +35,41 @@ impl Project
         self.apply_desktop_properties(expected, command, b"desktop.geometry.properties", &json!({"kind":"geometry","id":id}), values)
     }
 
-    /// @brief 기판 또는 선택한 도체의 안정 식별자와 원래 표시 이름을 읽는다.
-    pub fn desktop_rename_target(&self, expected: Uuid, geometry: Option<Uuid>) -> Result<Value>
+    /// @brief 공용 속성 계약에서 이름을 편집할 수 있는 객체의 종류와 기존 식별자를 읽는다.
+    pub fn desktop_rename_items(&self, expected: Uuid) -> Result<Vec<Value>>
     {
         self.check_editor_revision(expected)?;
         let document = self.read_revision(expected)?;
         let view = View::new(&document)?;
-        if let Some(id) = geometry
+        Ok(view.items().into_iter().filter(|item| {
+            matches!(item["kind"].as_str(), Some("project" | "board" | "geometry" | "parameter" | "layer" | "material" | "net" | "port"))
+        }).collect())
+    }
+
+    /// @brief 선택한 객체의 안정 식별자와 원래 표시 이름을 같은 개정에서 읽는다.
+    pub fn desktop_rename_target(&self, expected: Uuid, kind: &str, id: Option<Uuid>) -> Result<Value>
+    {
+        self.check_editor_revision(expected)?;
+        let document = self.read_revision(expected)?;
+        let view = View::new(&document)?;
+        if kind == "board" && id.is_none() && !document["board"].is_null()
         {
-            let identity = id.to_string();
-            let record = rows(&document["geometry"]).iter().find(|row| row["id"] == identity)
-                .ok_or(Error::Conflict("이름을 변경할 도체가 현재 개정에 없습니다."))?;
-            Ok(view.item("geometry", "geometry", record))
+            return Ok(view.item(kind, "board", &document["board"]));
         }
-        else if !document["board"].is_null()
+        let identity = id.ok_or(Error::Conflict("이름을 변경할 객체를 선택하십시오."))?.to_string();
+        let item = view.items().into_iter().find(|item| item["kind"] == kind && item["id"] == identity)
+            .ok_or(Error::Conflict("이름을 변경할 객체가 현재 개정에 없습니다."))?;
+        if !view.fields(kind, &identity)?.iter().any(|field| field["key"] == "name" && field["readonly"] == false)
         {
-            Ok(view.item("board", "board", &document["board"]))
+            return Err(Error::Conflict("이 객체는 이름을 편집할 수 없습니다."));
         }
-        else
-        {
-            Err(Error::Conflict("이름을 변경할 기판이 현재 개정에 없습니다."))
-        }
+        Ok(item)
     }
 
     /// @brief 데스크톱의 이름 편집을 공용 속성 검사와 되돌리기 이력에 적용한다.
-    pub fn apply_desktop_object_name(&mut self, expected: Uuid, command: Uuid, geometry: bool, id: Uuid, name: &str)
+    pub fn apply_desktop_object_name(&mut self, expected: Uuid, command: Uuid, kind: &str, id: Uuid, name: &str)
         -> Result<MoveReceipt>
     {
-        let kind = if geometry { "geometry" } else { "board" };
         self.apply_desktop_properties(expected, command, b"desktop.object.name", &json!({"kind":kind,"id":id}), &json!({"name":name}))
     }
 
