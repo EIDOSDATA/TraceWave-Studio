@@ -582,6 +582,7 @@ impl OutputView
         let result = &item["result"];
         let report = &item["report"];
         let step = item["format"] == "step" || result.get("step_schema").is_some();
+        let cam = item["profile"] == "rfad.exchange.cam/0.1";
         let mut view = panel().child(section_title("보존 출력 상세"))
             .child(label("output-detail-state",format!("{title} · {}",state(&item["state"]))))
             .child(control("output-close-record","검토 화면으로",181)
@@ -609,7 +610,7 @@ impl OutputView
             {
                 "KiCad 형상과 프로젝트 원본 대조"
             }
-            else if result["format"] == "gerber_job"
+            else if cam
             {
                 "Gerber · XNC · Job의 전층 및 완성 치수 대조"
             }
@@ -626,6 +627,14 @@ impl OutputView
                 "SVG 좌표 및 원본 대조"
             };
             view = view.child(label("output-detail-scope",scope.to_owned()));
+            if cam && report["status"] == "passed_profile"
+            {
+                let reader = &report["reader"];
+                if let (Some(files),Some(holes)) = (reader["files"].as_u64(),reader["holes"].as_u64())
+                {
+                    view = view.child(label("output-cam-verification",format!("형식 검수 통과 · 제조 파일 {files}개 · 완성 홀과 슬롯 {holes}개")));
+                }
+            }
             if step && let (Some(bodies), Some(solids)) = (result["body_count"].as_u64(), result["solid_count"].as_u64())
             {
                 view = view.child(label("output-step-solids",format!("AP242 · 몸체 {bodies}개 · 솔리드 {solids}개")));
@@ -639,8 +648,17 @@ impl OutputView
         {
             if let Some(name) = artifact["uri"].as_str().and_then(|path| path.rsplit('/').next())
             {
-                view = view.child(label(format!("output-artifact-{index}"),format!("{name} · {} 바이트",artifact["bytes"])));
-                if step && self.details_open && let Some(digest) = artifact["sha256"].as_str()
+                let bytes = &artifact["bytes"];
+                let title = if cam
+                {
+                    format!("{name} · {} · {bytes} 바이트",pcb::cam_artifact_role(artifact))
+                }
+                else
+                {
+                    format!("{name} · {bytes} 바이트")
+                };
+                view = view.child(label(format!("output-artifact-{index}"),title));
+                if (step || cam) && self.details_open && let Some(digest) = artifact["sha256"].as_str()
                 {
                     view = view.child(label(format!("output-artifact-sha-{index}"),format!("{name} SHA-256 {digest}")));
                 }
