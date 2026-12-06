@@ -1,6 +1,7 @@
 //! @brief 저장 목표의 원문을 선택해 해석 대역과 달라지는 항목을 확인한다.
 
-use super::{Workspace, control, label, named_control, rows, section_title, shown, table_with_spans, text, uuid};
+use super::{Workspace, control, frequency::{band_comparison_rows, first_difference}, label, named_control, rows,
+    section_title, table_with_spans, text, uuid};
 use crate::{note::Note, workspace::scroll_focus};
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::Value;
@@ -103,20 +104,8 @@ impl TargetComparison
     /// @brief 선택한 목표의 원본 개정, 표시 단위, 출처와 차이의 첫 위치를 표시한다.
     fn comparison_detail(&self, report: &Value) -> gpui::Stateful<Div>
     {
-        let current = &report["current"];
-        let proposed = &report["candidate"];
         let comparison = &report["comparison"];
-        let method = |band: &Value| if band["points"].is_array() { "명시 직접 표본".to_owned() } else { "등간격".to_owned() };
-        let items = [
-            ("start", "시작 주파수", shown(&current["start"], "Hz"), shown(&proposed["start"], "Hz")),
-            ("stop", "끝 주파수", shown(&current["stop"], "Hz"), shown(&proposed["stop"], "Hz")),
-            ("count", "표본 수", shown(&current["count"], "개"), shown(&proposed["count"], "개")),
-            ("method", "표본 방식", method(current), method(proposed)),
-        ];
-        let data = items.into_iter().map(|(key, title, current, target)| {
-            let change = if comparison[key].as_bool() == Some(true) { "변경" } else { "같음" };
-            (format!("solver-target-compare-{key}"), vec![title.to_owned(), current, target, change.to_owned()])
-        }).collect();
+        let data = band_comparison_rows("solver-target-compare", &report["current"], &report["candidate"], comparison);
         let target = &report["target"];
         let start_unit = text(&target["start"]["display_unit"]);
         let stop_unit = text(&target["stop"]["display_unit"]);
@@ -124,7 +113,7 @@ impl TargetComparison
             else { format!("목표 원문 단위 {start_unit} / {stop_unit}") };
         let references = rows(&target["source_refs"]).iter().chain(rows(&target["start"]["source_refs"]))
             .chain(rows(&target["stop"]["source_refs"])).filter_map(Value::as_str).collect::<std::collections::BTreeSet<_>>();
-        let difference = &comparison["first_point_difference"];
+        let difference = first_difference(comparison, "목표");
         let diagnostic = &report["blocking"];
         div().id("solver-target-comparison-result").accessibility_id("solver-target-comparison-result")
             .anchor_scroll(Some(self.detail_anchor.clone())).track_focus(&self.detail).role(Role::Group)
@@ -136,12 +125,7 @@ impl TargetComparison
                 label(format!("solver-target-comparison-source-{index}"), source.to_owned())))
             .child(table_with_spans("solver-target-comparison-table", "현재 대역과 선택 목표",
                 &["항목", "해석 조건", "저장 목표", "비교"], &[2, 2, 2, 1], data))
-            .when(difference.is_object(), |pane| {
-                let point = |value: &Value| if value.is_null() { "없음".to_owned() } else { shown(value, "Hz") };
-                pane.child(label("solver-target-comparison-first-point", format!("명시 목록에서 달라진 위치 {} · 처음 {}번 · 현재 {} · 목표 {}",
-                    shown(&comparison["changed_points"], "개"), shown(&difference["position"], ""),
-                    point(&difference["current"]), point(&difference["candidate"]))))
-            })
+            .when_some(difference, |pane, difference| pane.child(label("solver-target-comparison-first-point", difference)))
             .when(diagnostic.is_object(), |pane| {
                 let mut error = format!("{} {}", text(&diagnostic["code"]), text(&diagnostic["message_ko"]));
                 if let Some(path) = diagnostic["details"]["field_path"].as_str()

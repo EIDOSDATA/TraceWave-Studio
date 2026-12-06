@@ -1,6 +1,6 @@
 //! @brief 같은 해석 조건에서 저장 대역, 등간격 개수와 명시 직접 표본을 읽는다.
 
-use super::{TargetComparison, Workspace, condition_card, control, label, rows, shown, table_with_spans};
+use super::{HistoricalComparison, TargetComparison, Workspace, condition_card, control, label, rows, shown, table_with_spans};
 use crate::workspace::scroll_focus;
 use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::Value;
@@ -20,8 +20,8 @@ impl FrequencyView
 {
     pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let previous = cx.focus_handle().tab_index(43).tab_stop(true);
-        let next = cx.focus_handle().tab_index(44).tab_stop(true);
+        let previous = cx.focus_handle().tab_index(44).tab_stop(true);
+        let next = cx.focus_handle().tab_index(45).tab_stop(true);
         let anchor = ScrollAnchor::for_handle(scroll.clone());
         let reveal = [scroll_focus(&previous, &anchor, window, cx), scroll_focus(&next, &anchor, window, cx)];
         Self { offset: 0, previous, next, anchor, _scroll: reveal }
@@ -32,7 +32,8 @@ impl FrequencyView
         self.offset = 0;
     }
 
-    pub(super) fn render(&self, condition: &Value, target: &TargetComparison, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, condition: &Value, target: &TargetComparison, history: &HistoricalComparison,
+        cx: &mut Context<Workspace>) -> Div
     {
         let band = &condition["settings"]["frequency_hz"];
         let pane = condition_card(condition);
@@ -53,7 +54,7 @@ impl FrequencyView
             ("solver-frequency-kind".to_owned(), vec!["표본 방식".to_owned(), method.to_owned(), String::new()]),
         ];
         pane.child(table_with_spans("solver-frequency-band", "저장 주파수 대역", &["항목", "저장 값", "GHz"], &[3, 3, 2], data))
-            .child(target.open_button(cx))
+            .child(div().flex().flex_wrap().gap_2().child(target.open_button(cx)).child(history.open_button(cx)))
             .when(!points.is_empty(), |pane| pane.child(self.samples(points, cx)))
     }
 
@@ -72,12 +73,45 @@ impl FrequencyView
             .child(div().id("solver-frequency-page-controls").role(Role::Group).aria_label("명시 직접 표본 페이지")
                 .flex().flex_wrap().gap_2()
                 .child(label("solver-frequency-page", format!("{page} / {total}개")))
-                .when(start > 0, |pane| pane.child(control("solver-frequency-prev", "이전 표본", 43).track_focus(&self.previous)
+                .when(start > 0, |pane| pane.child(control("solver-frequency-prev", "이전 표본", 44).track_focus(&self.previous)
                     .on_click(cx.listener(move |view, _, window, cx| view.page_solver_frequency(false, total, window, cx)))))
-                .when(stop < total, |pane| pane.child(control("solver-frequency-next", "다음 표본", 44).track_focus(&self.next)
+                .when(stop < total, |pane| pane.child(control("solver-frequency-next", "다음 표본", 45).track_focus(&self.next)
                     .on_click(cx.listener(move |view, _, window, cx| view.page_solver_frequency(true, total, window, cx))))))
             .child(table_with_spans("solver-frequency-points", "명시 직접 표본", &["번호", "저장 원문 (Hz)", "GHz"], &[1, 3, 2], data))
     }
+}
+
+/// @brief 저장 대역과 출처 대역을 같은 단위로 읽고 비교 상태를 표에 넣는다.
+pub(super) fn band_comparison_rows(prefix: &str, current: &Value, source: &Value, comparison: &Value) -> Vec<(String, Vec<String>)>
+{
+    let method = |band: &Value| {
+        if band["recorded_only"] == true { "봉인 표본" } else if band["points"].is_array() { "명시 직접 표본" } else { "등간격" }
+    };
+    [
+        ("start", "시작 주파수", shown(&current["start"], "Hz"), shown(&source["start"], "Hz")),
+        ("stop", "끝 주파수", shown(&current["stop"], "Hz"), shown(&source["stop"], "Hz")),
+        ("count", "표본 수", shown(&current["count"], "개"), shown(&source["count"], "개")),
+        ("method", "표본 방식", method(current).to_owned(), method(source).to_owned()),
+    ].into_iter().map(|(key, title, current, source)| {
+        let change = match comparison[key].as_bool()
+        {
+            Some(true) => "변경",
+            Some(false) => "같음",
+            None => "미정",
+        };
+        (format!("{prefix}-{key}"), vec![title.to_owned(), current, source, change.to_owned()])
+    }).collect()
+}
+
+pub(super) fn first_difference(comparison: &Value, source: &str) -> Option<String>
+{
+    let difference = &comparison["first_point_difference"];
+    difference.is_object().then(|| {
+        let point = |value: &Value| if value.is_null() { "없음".to_owned() } else { shown(value, "Hz") };
+        format!("명시 목록에서 달라진 위치 {} · 처음 {}번 · 현재 {} · {source} {}",
+            shown(&comparison["changed_points"], "개"), shown(&difference["position"], ""),
+            point(&difference["current"]), point(&difference["candidate"]))
+    })
 }
 
 /// @brief 표시용 GHz 변환은 옆 열의 Hz 원문에 영향을 주지 않는다.

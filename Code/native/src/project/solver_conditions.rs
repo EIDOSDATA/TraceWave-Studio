@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 use unicode_casefold::UnicodeCaseFold;
 use uuid::Uuid;
 
+mod historical;
 mod target_frequency;
 
 pub(crate) const PROFILE: &str = "rfad.solver-conditions/0.1";
@@ -244,7 +245,7 @@ impl Project
             .ok_or(Error::Schema("한 가지 해석 조건 또는 결과와 유효한 비교 시작 위치를 지정하세요."))? as usize;
         match (data.get("artifact_id"),data.get("condition_id"))
         {
-            (Some(result),None) => self.executed_condition(&document, physical_setup::identity(result)?, offset),
+            (Some(result),None) => self.executed_condition(Some(&document), physical_setup::identity(result)?, offset),
             (None,Some(condition)) => self.saved_condition(&document, physical_setup::identity(condition)?, offset),
             (None,None) if !data.contains_key("configuration_offset") => self.list_conditions(&document),
             _ => Err(Error::Schema("한 가지 해석 조건 또는 결과와 유효한 비교 시작 위치를 지정하세요.")),
@@ -268,13 +269,17 @@ impl Project
         Ok(result)
     }
 
-    fn executed_condition(&self, document: &Value, identity: Uuid, offset: usize) -> Result<Value>
+    fn executed_condition(&self, document: Option<&Value>, identity: Uuid, offset: usize) -> Result<Value>
     {
         let (_,plan) = self.sealed_pcb_result(identity)?;
         let source = &plan["source_semantics"];
         let settings = recorded_settings(&plan["case"]);
+        let configuration = document.map_or_else(|| Ok(json!({"items":[],"total":0,"next_offset":null,
+            "unavailable":"저장 조건의 입력 개정을 찾을 수 없습니다."})), |document| {
+            solver_condition_comparison::compare(document, source, offset)
+        })?;
         Ok(json!({"id":identity,"revision_id":source["revision_id"],"settings":settings,
-            "design":design_context(source)?,"configuration":solver_condition_comparison::compare(document,source,offset)?}))
+            "design":design_context(source)?,"configuration":configuration}))
     }
 
     fn list_conditions(&self, document: &Value) -> Result<Value>

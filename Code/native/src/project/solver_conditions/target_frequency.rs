@@ -85,7 +85,7 @@ pub(super) fn verify_adoption(document: &Value, record: &Value, source: &Value) 
     Ok(())
 }
 
-fn compare_bands(current: &Value, candidate: &Value) -> Value
+pub(super) fn compare_bands(current: &Value, candidate: &Value) -> Value
 {
     let existing = rows(&current["points"]);
     let proposed = rows(&candidate["points"]);

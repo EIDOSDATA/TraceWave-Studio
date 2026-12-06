@@ -11,6 +11,7 @@ mod field_draft;
 mod field_recording;
 mod frequency;
 mod grid_draft;
+mod historical;
 mod independent_loss;
 mod mesh_preview;
 mod output_review;
@@ -21,6 +22,7 @@ mod termination;
 use field_draft::FieldDraft;
 use frequency::FrequencyView;
 use grid_draft::GridDraft;
+use historical::HistoricalComparison;
 use independent_loss::LossDraft;
 use mesh_preview::MeshPreview;
 use output_review::ReviewFocus;
@@ -78,6 +80,7 @@ pub(super) struct ConditionsView
     review_focus: ReviewFocus,
     frequency: FrequencyView,
     target_comparison: TargetComparison,
+    historical: HistoricalComparison,
     error: Option<String>,
 }
 
@@ -96,6 +99,7 @@ impl ConditionsView
             review_focus: ReviewFocus::new(scroll, window, cx),
             frequency: FrequencyView::new(scroll, window, cx),
             target_comparison: TargetComparison::new(scroll, window, cx),
+            historical: HistoricalComparison::new(scroll, window, cx),
             focus: cx.focus_handle().tab_index(31).tab_stop(true),
             previous: cx.focus_handle().tab_index(32).tab_stop(true),
             next: cx.focus_handle().tab_index(33).tab_stop(true),
@@ -115,6 +119,7 @@ impl ConditionsView
             self.preview = None;
             self.frequency.reset();
             self.target_comparison.clear();
+            self.historical.clear();
             self.pending.take().map(|(condition, _)| condition)
         }
         else
@@ -206,6 +211,7 @@ impl ConditionsView
                                 conditions.preview = None;
                                 conditions.frequency.reset();
                                 conditions.target_comparison.clear();
+                                conditions.historical.clear();
                                 cx.notify();
                             }
                         }
@@ -214,7 +220,16 @@ impl ConditionsView
         let detail = list.iter().find(|row| uuid(&row["id"]) == self.selected)
             .map(|condition| match self.section
             {
-                Section::Frequency => self.frequency.render(condition, &self.target_comparison, cx),
+                Section::Frequency => {
+                    if let Some(historical) = self.historical.render(rows(&self.report["results"]), cx)
+                    {
+                        condition_card(condition).child(historical)
+                    }
+                    else
+                    {
+                        self.frequency.render(condition, &self.target_comparison, &self.historical, cx)
+                    }
+                }
                 Section::Grid => condition_detail(condition, rows(&self.report["local_mesh_targets"]), self.preview.as_ref(),
                     saved_is_current.then_some(&self.grid_focus), cx),
                 Section::Output => termination::condition_output(condition, self.preview.as_ref(), &self.review_focus,
