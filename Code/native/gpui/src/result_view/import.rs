@@ -86,6 +86,12 @@ enum Chosen
 
 impl ImportView
 {
+    /// @brief 결과 없음에서 파일 가져오기로 들어갈 때 첫 파일 선택에 초점을 둔다.
+    pub(super) fn source_focus(&self) -> FocusHandle
+    {
+        self.file_focus.clone()
+    }
+
     pub(super) fn new(cx: &mut Context<Workspace>) -> Self
     {
         Self {pending:None,draft:None,csv_file:None,registered:None,notice:None,

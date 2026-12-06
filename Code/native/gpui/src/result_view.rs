@@ -16,6 +16,7 @@ mod study;
 mod sweep;
 mod matching;
 mod transform;
+mod empty;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, px, rgb,
@@ -412,7 +413,7 @@ impl ResultView
         }
     }
 
-    pub(crate) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(crate) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(dialog) = self.transform.dialog(cx)
         {
@@ -430,7 +431,7 @@ impl ResultView
                     .when(self.tab == Tab::Sweep, |side| side.child(self.sweep.render_list(cx)))
                     .when(self.tab == Tab::Matching, |side| side.child(self.matching.render_list(cx)))
                     .when(self.tab == Tab::Targets, |side| side.child(self.target_assessment.list(&self.detail,cx))))
-                .child(self.result(cx)))
+                .child(self.result(project,cx)))
             .when_some(self.error.as_ref(), |panel, error| panel.child(
                 div().id("results-error").accessibility_id("results-error").role(Role::Alert)
                     .aria_label(error.clone()).child(error.clone()),
@@ -551,7 +552,7 @@ impl ResultView
             .when(!planes.is_empty(), |panel| panel.child(status("result-plane", format!("기준면 {}", planes.join(", ")))))
     }
 
-    fn result(&self, cx: &mut Context<Workspace>) -> Div
+    fn result(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
     {
         let heading = match self.tab
         {
@@ -639,7 +640,7 @@ impl ResultView
         }
         if self.detail.is_null()
         {
-            return panel.child(status("result-power-state", "결과 원본을 선택하십시오.".to_owned()));
+            return panel.child(self.unselected(project,cx));
         }
         if self.tab == Tab::Network
         {
@@ -675,7 +676,7 @@ impl ResultView
                 Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
             };
             return panel.when(pattern, |panel| panel.child(self.source_identity()))
-                .child(status("result-power-state", message.to_owned())).child(warnings(&self.metrics));
+                .child(empty::recording_status("result-power-state",message)).child(warnings(&self.metrics));
         }
         let samples = array(&self.metrics["rows"]);
         let Some(sample) = samples.get(self.frequency) else

@@ -292,7 +292,7 @@ fn review_message(id: &'static str, role: Role, message: String) -> gpui::Statef
 impl Workspace
 {
     /// @brief 저장 조건과 같은 검사 상태로 이동하고 실제 접수는 명시 동작에 맡긴다.
-    pub(in crate::workspace) fn open_solver_review(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(crate) fn open_solver_review(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         self.cancel_board_drag(cx);
         self.pane = Pane::SolverReview;

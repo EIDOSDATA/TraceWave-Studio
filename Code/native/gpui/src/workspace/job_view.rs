@@ -243,7 +243,7 @@ impl Workspace
     }
 
     /// @brief 해석 확인 화면에서 가리킨 영속 작업을 상세 보기 대상으로 선택한다.
-    pub(super) fn open_solver_job(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    pub(crate) fn open_solver_job(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         self.open_jobs(window, cx);
         if let Some(view) = self.jobs.as_mut()

@@ -160,7 +160,7 @@ impl FieldView
         }
         if self.description["status"] == "unavailable"
         {
-            return panel.child(status("field-state", "내부 E/H 필드 미기록".to_owned())).child(conditions);
+            return panel.child(super::empty::recording_status("field-state","내부 E/H 필드 미기록")).child(conditions);
         }
         let components = self.components().enumerate().map(|(index, (_, component))| {
             let name = component["label"].as_str().unwrap_or_default().to_owned();

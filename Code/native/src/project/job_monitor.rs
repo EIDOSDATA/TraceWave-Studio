@@ -11,6 +11,18 @@ use uuid::Uuid;
 
 const DESKTOP_CANCEL_REASON: &str = "작업 목록에서 취소";
 
+/// @brief 아직 결과가 표시되지 않을 때 조회할 실제 해석 작업과 상태다.
+pub struct DesktopSolverAttempt
+{
+    pub job: Uuid,
+    pub revision: Option<Uuid>,
+    pub title: &'static str,
+    pub state: String,
+    pub active: bool,
+    pub is_run: bool,
+    pub error_code: Option<String>,
+}
+
 /// @brief 검토한 그대로 저장할 읽기 전용 데스크톱 진단 묶음이다.
 pub struct PreparedJobDiagnostics
 {
@@ -42,6 +54,45 @@ impl PreparedJobDiagnostics
 
 impl Project
 {
+    /// @brief 입력 개정에 해당하는 진행 중 작업 또는 최신 해석 작업을 읽는다.
+    pub fn desktop_solver_attempt(&self, revision: Option<Uuid>) -> Option<DesktopSolverAttempt>
+    {
+        let mut candidates: Vec<_> = self.state.jobs.values().filter_map(|job| {
+            let order = match job.operation
+            {
+                Operation::SolverPlan { .. } => 0,
+                Operation::SolverPrepare { .. } => 1,
+                Operation::SolverRun { .. } => 2,
+                _ => return None,
+            };
+            Some((order,job))
+        }).collect();
+        candidates.sort_unstable_by_key(|(order,job)| Reverse((active(job),job.accepted_at,*order,job.id)));
+        let (job, input) = candidates.into_iter().find_map(|(_,job)| {
+            let input = self.desktop_input_revision(job);
+            (revision.is_none() || input == revision).then_some((job,input))
+        })?;
+        let error_code = job.events.last().and_then(|event| event["error"]["code"].as_str()).map(str::to_owned);
+        Some(DesktopSolverAttempt {job:job.id, revision:input, title:title(&job.operation),
+            state:job.state().to_owned(), active:active(job),
+            is_run:matches!(job.operation,Operation::SolverRun { .. }), error_code})
+    }
+
+    /// @brief 결과 게시 전에 종료한 공개 작업도 봉인 준비 파일에서 입력 개정을 찾는다.
+    fn desktop_input_revision(&self, job: &Job) -> Option<Uuid>
+    {
+        input_revision(job).or_else(|| {
+            let reference = match &job.operation
+            {
+                Operation::SolverPrepare {analysis_plan,..} => analysis_plan,
+                Operation::SolverRun {prepared_plan,..} => prepared_plan,
+                _ => return None,
+            };
+            let plan = self.read_solver_artifact(reference).ok()?;
+            uuid(&plan["snapshot"]["revision_id"])
+        })
+    }
+
     /// @brief 접수된 작업을 진행 중인 순서와 실제 기록 시각으로 정렬해 반환한다.
     pub fn desktop_job_list(&self) -> Vec<Value>
     {
@@ -59,7 +110,7 @@ impl Project
             jobs.truncate(limit);
         }
         jobs.sort_unstable_by_key(order);
-        jobs.into_iter().map(summary).collect()
+        jobs.into_iter().map(|job| summary(job,self.desktop_input_revision(job))).collect()
     }
 
     /// @brief 영속 작업의 이벤트를 최신순으로 읽고 조회에 필요한 원본 식별자를 함께 반환한다.
@@ -103,7 +154,7 @@ impl Project
                 "core_version":env!("CARGO_PKG_VERSION")},
             "project":{"project_id":self.id(),"current_revision":self.head(),"saved_revision":self.saved_revision()},
             "job":{"job_id":job.id,"run_id":job.run_id,"scope":title(&job.operation),"state":diagnostic_state(job.state()),
-                "accepted_utc":utc(job.accepted_at),"input_revision":input_revision(job),"event_count":events.len()},
+                "accepted_utc":utc(job.accepted_at),"input_revision":self.desktop_input_revision(job),"event_count":events.len()},
             "events":events,
         });
         let mut content = serde_json::to_string_pretty(&data)?;
@@ -276,12 +327,11 @@ pub(super) fn input_revision(job: &Job) -> Option<Uuid>
     })
 }
 
-fn summary(job: &Job) -> Value
+fn summary(job: &Job, revision: Option<Uuid>) -> Value
 {
     let event = job.events.last().unwrap_or(&Value::Null);
     let operation = &job.operation;
     let result = result(job);
-    let revision = input_revision(job);
     let solver_run = (job.state() == "completed" && matches!(operation, Operation::SolverRun { .. })
         && uuid(&result["artifact_id"]) == Some(job.run_id) && result["normalized_result"].is_object()).then_some(job.run_id);
     json!({"id":job.id,"run_id":job.run_id,"title":title(operation),"state":job.state(),"active":active(job),

@@ -110,6 +110,10 @@ impl Workspace
     /// @brief 새 완료 결과를 추가해도 설계에서 읽고 있던 곡선과 표본을 유지한다.
     pub(super) fn refresh_solver_datasets(&mut self)
     {
+        if let Some(results) = &mut self.results
+        {
+            results.refresh_unselected_sources(&self.project);
+        }
         let picked = self.selected_dataset().map(|(entry, solved)| (entry.id, solved));
         match self.project.openems_datasets()
         {

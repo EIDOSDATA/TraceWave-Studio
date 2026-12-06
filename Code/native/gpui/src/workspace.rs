@@ -964,7 +964,7 @@ impl Render for Workspace
                     cx.stop_propagation();
                     workspace.save_pending_revision(window, cx);
                 }
-            })).child(results.render(cx)).when_some(self.error.clone(), |panel, error| {
+            })).child(results.render(&self.project,cx)).when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });
             return self.with_job_dock(contents, cx);
@@ -1036,6 +1036,7 @@ impl Workspace
         if let Some(results) = &mut self.results
         {
             results.refresh_active_sweep(&self.project);
+            results.refresh_unselected_sources(&self.project);
         }
         else
         {

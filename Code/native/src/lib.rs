@@ -29,7 +29,7 @@ pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, Reflec
 pub use mesh::{CadBody, CadMesh};
 pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopGradedAir, DesktopGridSettings, DesktopOutputRequest, DesktopPackageKind, DesktopPecPlane, DesktopSolverPlan, DesktopSolverPreparation,
     DesktopEditAuthority, DesktopRecoveredEdit, DesktopRecentProject, DesktopRecentStatus, DesktopRecoveryCandidate, DesktopRecoveryJob, DesktopRecoveryPreview, DesktopRecoveryWork,
-    DesktopRuleInput, DesktopStudyAction, DesktopStudyInput, DesktopStudyPlan, FieldQuery, PinnedResultQuery,
+    DesktopRuleInput, DesktopSolverAttempt, DesktopStudyAction, DesktopStudyInput, DesktopStudyPlan, FieldQuery, PinnedResultQuery,
     LengthDisplayUnit, PreparedJobDiagnostics, PreparedPackageCopy, PreparedResultExport, PreparedSolverPreview, TargetAssessmentQuery,
     NetworkFileFormat, Project, RadiationObservable, RadiationPattern, RadiationSample, Revision, SelectedCsvColumns, SelectedMeasurementAttachment,
     SelectedNetworkFile, SelectedPcbSources, SelectedTouchstone};

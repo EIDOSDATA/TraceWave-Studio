@@ -47,7 +47,8 @@ impl PowerView
                 .child(self.efficiency_table(metrics, frequency))
                 .children(array(&sample["reasons"]).iter().filter_map(Value::as_str).enumerate()
                     .map(|(index, text)| status(format!("result-power-reason-{index}"), text.to_owned()))),
-            _ => main.child(status("result-power-state", "전력과 효율 미기록".to_owned())),
+            _ if view.error.is_none() => main.child(super::empty::recording_status("result-power-state","전력과 효율 미기록")),
+            _ => main,
         };
         div().flex().flex_wrap().items_start().gap_3()
             .child(main.child(warnings(metrics)))
