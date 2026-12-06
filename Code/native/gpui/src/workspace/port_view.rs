@@ -51,6 +51,7 @@ pub(super) struct PortView
     focus: FocusHandle,
     edit_focus: FocusHandle,
     terminal_focus: FocusHandle,
+    create_focus: FocusHandle,
     region_focus: FocusHandle,
     excitation_focus: FocusHandle,
     draft: Option<Draft>,
@@ -62,6 +63,7 @@ pub(super) struct PortView
     sources: SourcesView,
     from_preflight: bool,
     pending: Option<Uuid>,
+    pending_selection: Option<Uuid>,
     error: Option<String>,
 }
 
@@ -71,10 +73,12 @@ impl PortView
     {
         let mut view = Self { report: Value::Null, selected: None, section: Section::Definition,
             focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: cx.focus_handle().tab_index(89).tab_stop(true),
-            terminal_focus: cx.focus_handle().tab_index(90).tab_stop(true), region_focus: cx.focus_handle().tab_index(90).tab_stop(true),
+            terminal_focus: cx.focus_handle().tab_index(90).tab_stop(true), create_focus: cx.focus_handle().tab_index(71).tab_stop(true),
+            region_focus: cx.focus_handle().tab_index(90).tab_stop(true),
             excitation_focus: cx.focus_handle().tab_index(91).tab_stop(true), draft: None, terminal_draft: None,
             region_draft: None, excitation_draft: None, connection: ConnectionCheck::new(cx),
-            preflight: Preflight::new(cx), sources: SourcesView::new(cx), from_preflight: false, pending: None, error: None };
+            preflight: Preflight::new(cx), sources: SourcesView::new(cx), from_preflight: false, pending: None,
+            pending_selection: None, error: None };
         view.refresh(report);
         view
     }
@@ -82,6 +86,11 @@ impl PortView
     pub(super) fn refresh(&mut self, report: Value)
     {
         let ports = rows(&report["ports"]);
+        if self.pending.is_some() && uuid(&report["revision_id"]) == self.pending
+        {
+            self.pending = None;
+            self.selected = self.pending_selection.take().or(self.selected);
+        }
         self.selected = self.selected.filter(|id| ports.iter().any(|port| uuid(&port["id"]) == Some(*id)))
             .or_else(|| ports.first().and_then(|port| uuid(&port["id"])));
         if self.report["revision_id"] != report["revision_id"]
@@ -89,10 +98,6 @@ impl PortView
             self.sources.reset();
         }
         self.report = report;
-        if uuid(&self.report["revision_id"]) == self.pending
-        {
-            self.pending = None;
-        }
         self.error = None;
     }
 
@@ -131,7 +136,9 @@ impl PortView
             .child(div().id("ports-header").accessibility_id("ports-header").role(Role::Group).aria_label("저장된 급전 포트")
                 .track_focus(&self.focus).flex().flex_wrap().gap_2()
                 .child(control("ports-close", "닫기", 70)
-                    .on_click(cx.listener(|view, _, window, cx| view.close_saved_ports(window, cx)))))
+                    .on_click(cx.listener(|view, _, window, cx| view.close_saved_ports(window, cx))))
+                .when(current, |header| header.child(control("ports-new", "새 집중 포트", 71).track_focus(&self.create_focus)
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_new_port(window, cx))))))
             .when_some(revision, |panel, revision| panel.child(label("ports-revision", format!("저장 개정 {revision}"))))
             .when(!current && self.pending.is_none(), |panel| panel.child(label("ports-unsaved", "저장 개정의 급전을 조회 중입니다.".to_owned())))
             .when_some(self.pending, |panel, pending| panel.child(label("ports-pending",
@@ -146,7 +153,7 @@ impl PortView
             .flex().flex_wrap().gap_2().children(ports.iter().enumerate().filter_map(|(index, port)| {
                 let id = uuid(&port["id"])?;
                 let selected = self.selected == Some(id);
-                Some(named_control(format!("port-option-{id}"), text(&port["name"]).to_owned(), 71 + index as isize)
+                Some(named_control(format!("port-option-{id}"), text(&port["name"]).to_owned(), 72 + index as isize)
                     .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(ports) = &mut view.port_view

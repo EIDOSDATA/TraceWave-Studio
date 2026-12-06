@@ -32,9 +32,11 @@ impl SourcesView
             (Some(view), Some(id)) => view.port_result_reference(id, revision),
             _ => PortResultReference::NoResult,
         };
+        let resistance = quantity_value(port, "resistance");
+        let status = input_status(port, "resistance");
+        let caption = if resistance == status { resistance } else { format!("{resistance} · {status}") };
         div().flex().flex_col().gap_2().child(section_title(format!("{}의 기준 정보", text(&port["name"]))))
-            .child(label("port-source-physical-resistance", format!("물리 포트 저항 · {} · {}",
-                quantity_value(port, "resistance"), input_status(port, "resistance"))))
+            .child(label("port-source-physical-resistance", format!("물리 포트 저항 · {caption}")))
             .child(self.result_reference(result, cx))
             .child(label("port-design-reference-plane", format!("급전 기준면 · {}", text(&port["reference_plane"]))))
             .child(label("port-connector-state", "실장 커넥터 · 미정".to_owned()))
@@ -84,9 +86,11 @@ impl SourcesView
                     _ => "미정",
                 };
                 let parameter = field(port, &format!("{key}.parameter_id")).as_str().filter(|value| !value.is_empty());
+                let value = quantity_value(port, key);
+                let status = input_status(port, key);
+                let caption = if value == method && method == status { value } else { format!("{value} · {method} · {status}") };
                 div().flex().flex_col().gap_1().child(section_title(format!("{title} 출처")))
-                    .child(label(format!("port-source-{key}-value"), format!("{} · {method} · {}",
-                        quantity_value(port, key), input_status(port, key))))
+                    .child(label(format!("port-source-{key}-value"), caption))
                     .child(label(format!("port-source-{key}-path"), format!("입력 경로 ports.{}.{key}", text(&port["id"]))))
                     .when_some(parameter, |row, id| row.child(label(format!("port-source-{key}-parameter"), format!("매개변수 ID {id}"))))
                     .when(refs.is_empty(), |row| row.child(label(format!("port-source-{key}-empty"), "미지정".to_owned())))

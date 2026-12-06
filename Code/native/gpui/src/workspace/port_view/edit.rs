@@ -4,7 +4,7 @@ use super::{QUANTITIES, Workspace, control, field, label, section_title, text, u
 use crate::note::Note;
 use gpui::{Context, Div, Entity, KeyDownEvent, Role, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
-use tracewave_core::{Error, Result};
+use tracewave_core::{Error, MoveReceipt, Result};
 use uuid::Uuid;
 
 pub(super) struct Input
@@ -234,6 +234,12 @@ impl Workspace
         window: &mut Window, cx: &mut Context<Self>)
     {
         let result = values.and_then(|values| self.project.apply_desktop_port_properties(revision, id, command, &values));
+        self.finish_port_apply(result, None, window, cx);
+    }
+
+    pub(super) fn finish_port_apply(&mut self, result: Result<MoveReceipt>, new_port: Option<Uuid>,
+        window: &mut Window, cx: &mut Context<Self>)
+    {
         if let Some(view) = &mut self.port_view
         {
             match result
@@ -246,6 +252,7 @@ impl Workspace
                     view.excitation_draft = None;
                     view.from_preflight = false;
                     view.pending = Some(receipt.new_revision);
+                    view.pending_selection = new_port;
                     view.error = None;
                     self.error = self.sync_design(false).err().map(|error| error.to_string());
                     if let Some(focus) = &self.board_save_focus

@@ -1,6 +1,7 @@
 //! @brief 저장 포트의 양단을 안정 ID로 고르고 도면 선택을 같은 초안에 반영한다.
 
 use super::{Workspace, control, field, label, named_control, rows, section_title, text, uuid};
+use super::edit::Input;
 use gpui::{Context, Div, FocusHandle, KeyDownEvent, Pixels, Point, Role, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
@@ -17,6 +18,7 @@ pub(super) struct TerminalDraft
     revision: Uuid,
     command: Uuid,
     name: String,
+    new_name: Option<Input>,
     original: [Option<Uuid>; 2],
     terminals: [Option<Uuid>; 2],
     choices: Vec<(Uuid, String)>,
@@ -30,7 +32,7 @@ pub(super) struct TerminalDraft
 
 impl TerminalDraft
 {
-    fn new(port: &Value, revision: Uuid, cx: &mut Context<Workspace>) -> Result<Self>
+    fn new(port: &Value, revision: Uuid, create: bool, cx: &mut Context<Workspace>) -> Result<Self>
     {
         let id = uuid(&port["id"]).ok_or(Error::Integrity("편집할 포트의 ID가 없습니다."))?;
         let terminals = TERMINALS.map(|(key, _)| uuid(field(port, key)));
@@ -39,7 +41,9 @@ impl TerminalDraft
         let choices = rows(&definition["choices"]).iter().filter_map(|choice| {
             Some((uuid(&choice["value"])?, choice["label"].as_str()?.to_owned()))
         }).collect();
-        Ok(Self { port: id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(),
+        let name = text(&port["name"]).to_owned();
+        let new_name = create.then(|| Input::new("new-port-name", "포트 표시 이름".to_owned(), name.clone(), 91, cx));
+        Ok(Self { port: id, revision, command: Uuid::new_v4(), name, new_name,
             original: terminals, terminals, choices, active: None, drawing_pick: false, offset: 0,
             side_focus: [92, 93].map(|order| cx.focus_handle().tab_index(order).tab_stop(true)),
             previous: cx.focus_handle().tab_index(96).tab_stop(true), next: cx.focus_handle().tab_index(97).tab_stop(true) })
@@ -50,9 +54,17 @@ impl TerminalDraft
         self.choices.iter().find(|(candidate, _)| Some(*candidate) == id).map_or("미정", |(_, name)| name)
     }
 
-    fn values(&self) -> Result<Value>
+    fn values(&self, cx: &Context<Workspace>) -> Result<Value>
     {
         let mut values = Map::new();
+        if let Some(name) = &self.new_name
+        {
+            values.insert("name".to_owned(), json!(name.committed(cx)?));
+            if self.terminals.iter().any(Option::is_none)
+            {
+                return Err(Error::Port("신호 단자와 반환 단자의 도체를 각각 선택하십시오."));
+            }
+        }
         for (index, (key, _)) in TERMINALS.into_iter().enumerate()
         {
             if self.terminals[index] != self.original[index]
@@ -70,9 +82,13 @@ impl TerminalDraft
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
+        let create = self.new_name.is_some();
+        let committed = self.new_name.as_ref().is_none_or(|name| name.committed(cx).is_ok());
         div().w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
-            .child(section_title("급전 단자 편집"))
-            .child(label("port-terminal-draft-port", format!("{} · {}", self.name, self.port)))
+            .child(section_title(if create { "새 집중 포트" } else { "급전 단자 편집" }))
+            .child(label("port-terminal-draft-port", if create { format!("새 급전 ID {}", self.port) } else { format!("{} · {}", self.name, self.port) }))
+            .when_some(self.new_name.as_ref(), |panel, name| panel.child(name.render())
+                .child(label("port-terminal-new-details", "저항, 유효 대역과 급전 영역은 미정으로 시작합니다.".to_owned())))
             .children(TERMINALS.into_iter().enumerate().map(|(side, (_, title))| {
                 let id = self.terminals[side];
                 div().flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
@@ -86,12 +102,12 @@ impl TerminalDraft
             .when_some(error, |panel, error| panel.child(div().id("port-terminal-draft-error")
                 .accessibility_id("port-terminal-draft-error").role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("port-terminal-draft-apply", "포트 단자 적용", 108)
+                .child(control("port-terminal-draft-apply", if create { "새 포트 적용" } else { "포트 단자 적용" }, 108)
                     .on_click(cx.listener(|view, _, window, cx| view.apply_port_terminal_draft(window, cx))))
                 .child(control("port-terminal-draft-cancel", "취소", 109)
                     .on_click(cx.listener(|view, _, window, cx| view.cancel_port_terminal_draft(window, cx)))))
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape"
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                if committed && event.keystroke.key == "escape"
                 {
                     if !view.cancel_port_terminal_pick(window, cx)
                     {
@@ -140,6 +156,35 @@ impl TerminalDraft
 
 impl Workspace
 {
+    /// @brief 공용 편집의 초기값에 안정 ID를 부여하고 같은 양단 선택에서 새 포트를 연다.
+    pub(super) fn begin_new_port(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(view) = &mut self.port_view
+        {
+            let result = (|| {
+                let revision = uuid(&view.report["revision_id"]).ok_or(Error::Integrity("포트의 저장 개정이 없습니다."))?;
+                let new_port = self.project.desktop_new_port(revision, Uuid::new_v4())?;
+                TerminalDraft::new(&new_port, revision, true, cx)
+            })();
+            match result
+            {
+                Ok(draft) =>
+                {
+                    if let Some(name) = &draft.new_name
+                    {
+                        name.focus(window, cx);
+                    }
+                    view.terminal_draft = Some(draft);
+                    view.from_preflight = false;
+                    view.error = None;
+                    self.scroll.set_offset(Default::default());
+                }
+                Err(error) => view.error = Some(error.to_string()),
+            }
+            cx.notify();
+        }
+    }
+
     pub(super) fn begin_port_terminal_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.port_view
@@ -152,7 +197,7 @@ impl Workspace
                 }
                 let port = rows(&view.report["ports"]).iter().find(|port| uuid(&port["id"]) == view.selected)
                     .ok_or(Error::Conflict("편집할 포트를 선택하십시오."))?;
-                TerminalDraft::new(port, revision, cx)
+                TerminalDraft::new(port, revision, false, cx)
             })();
             match result
             {
@@ -296,7 +341,17 @@ impl Workspace
     {
         if let Some(draft) = self.port_view.as_ref().and_then(|view| view.terminal_draft.as_ref())
         {
-            self.apply_port_changes(draft.revision, draft.port, draft.command, draft.values(), window, cx);
+            let (revision, id, command) = (draft.revision, draft.port, draft.command);
+            let values = draft.values(cx);
+            if draft.new_name.is_some()
+            {
+                let result = values.and_then(|values| self.project.apply_desktop_new_port(revision, id, command, &values));
+                self.finish_port_apply(result, Some(id), window, cx);
+            }
+            else
+            {
+                self.apply_port_changes(revision, id, command, values, window, cx);
+            }
         }
     }
 
@@ -304,7 +359,7 @@ impl Workspace
     {
         if let Some(view) = &mut self.port_view
         {
-            view.terminal_draft = None;
+            let create = view.terminal_draft.take().is_some_and(|draft| draft.new_name.is_some());
             view.error = None;
             if view.from_preflight
             {
@@ -314,7 +369,8 @@ impl Workspace
             }
             else
             {
-                view.terminal_focus.focus(window, cx);
+                let focus = if create { &view.create_focus } else { &view.terminal_focus };
+                focus.focus(window, cx);
                 self.scroll.set_offset(Default::default());
             }
             cx.notify();

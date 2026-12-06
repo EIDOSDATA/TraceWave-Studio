@@ -159,6 +159,27 @@ impl Project
             "solver_port_diagnostic_count":count-port_count,"diagnostic_count":count,"diagnostics":related}))
     }
 
+    /// @brief 새 집중 포트의 기본값과 도체 후보를 공개 편집과 동일한 저장 개정에서 읽는다.
+    pub fn desktop_new_port(&self, expected: Uuid, id: Uuid) -> Result<Value>
+    {
+        self.check_editor_revision(expected)?;
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("현재 개정을 저장한 뒤 새 집중 포트를 만드십시오."));
+        }
+        let document = self.read_revision(expected)?;
+        let fields = View::new(&document)?.fields("new_port", &id.to_string())?;
+        let name = fields.iter().find(|field| field["key"] == "name")
+            .ok_or(Error::Integrity("새 집중 포트의 기본 이름이 없습니다."))?["value"].clone();
+        Ok(json!({"id":id,"name":name,"fields":fields}))
+    }
+
+    /// @brief 새 집중 포트는 공개 새 객체 편집과 같은 검증과 이력을 사용한다.
+    pub fn apply_desktop_new_port(&mut self, expected: Uuid, id: Uuid, command: Uuid, values: &Value) -> Result<MoveReceipt>
+    {
+        self.apply_desktop_properties(expected, command, b"desktop.new_port", &json!({"kind":"new_port","id":id}), values)
+    }
+
     /// @brief 선택한 급전의 초안을 공개 속성 편집과 같은 검증과 이력에 적용한다.
     pub fn apply_desktop_port_properties(&mut self, expected: Uuid, id: Uuid, command: Uuid, values: &Value) -> Result<MoveReceipt>
     {
