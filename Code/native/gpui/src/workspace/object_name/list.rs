@@ -131,7 +131,7 @@ impl NameList
                         .child(div().flex_1().min_w_0().child(name)))
                     .on_click(cx.listener(move |view, _, _, cx| view.select_name_item(selection, cx)))
                     .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                        if clean && event.keystroke.key == "f2"
+                        if clean && crate::preferences::ShortcutCommand::Rename.matches(crate::preferences::current(cx).shortcuts, &event.keystroke)
                         {
                             view.select_name_item(selection, cx);
                             view.open_object_name(selection.kind, Some(selection.id), focus.clone(), window, cx);

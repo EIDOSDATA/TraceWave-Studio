@@ -62,7 +62,7 @@ impl Studio
     fn focus_region(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
         let stroke = &event.keystroke;
-        if stroke.key != "f6" || stroke.modifiers.control || stroke.modifiers.alt || stroke.modifiers.platform
+        if !preferences::ShortcutCommand::Region.matches(preferences::current(cx).shortcuts, stroke)
         {
             return;
         }
@@ -109,15 +109,7 @@ impl Studio
                 return;
             }
         }
-        let bounds = Bounds::centered(None, size(px(710.),px(580.)),cx);
-        match cx.open_window(window_options("TraceWave Studio · 환경설정",bounds), |window, cx| {
-            let view = cx.new(|cx| preferences::PreferencesView::new(window,cx));
-            let owner = view.downgrade();
-            window.on_window_should_close(cx, move |_, cx| {
-                owner.update(cx, |view, _| view.can_close()).unwrap_or(true)
-            });
-            view
-        })
+        match open_preferences_window(cx)
         {
             Ok(window) =>
             {
@@ -510,12 +502,27 @@ fn open_environment_window(cx: &mut App) -> gpui::Result<WindowHandle<environmen
     })
 }
 
+/// @brief 본창과 독립 환경설정 진입점이 같은 설정 창을 사용한다.
+fn open_preferences_window(cx: &mut App) -> gpui::Result<WindowHandle<preferences::PreferencesView>>
+{
+    let bounds = Bounds::centered(None, size(px(710.), px(580.)), cx);
+    cx.open_window(window_options("TraceWave Studio · 환경설정", bounds), |window, cx| {
+        let view = cx.new(|cx| preferences::PreferencesView::new(window, cx));
+        let owner = view.downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            owner.update(cx, |view, _| view.can_close()).unwrap_or(true)
+        });
+        view
+    })
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>>
 {
     let mut arguments = std::env::args_os().skip(1);
     let path = arguments.next();
     let environment_only = path.as_deref().is_some_and(|arg| arg == "--environment");
-    let path = path.filter(|_| !environment_only);
+    let preferences_only = path.as_deref().is_some_and(|arg| arg == "--preferences");
+    let path = path.filter(|_| !environment_only && !preferences_only);
     let cad_manifest = arguments.next();
     let catalog_path = std::env::var_os("TRACEWAVE_CATALOG").map(PathBuf::from);
     environment::initialize_paths();
@@ -525,11 +532,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     let window_size = size(px(1140.), px(810.));
     gpui_platform::application().run(move |cx| {
         preferences::initialize(cx);
-        if environment_only
+        let standalone = if environment_only
         {
-            let environment = open_environment_window(cx).expect("GPUI 환경 진단 창을 열 수 없습니다.");
+            Some(open_environment_window(cx).expect("GPUI 환경 진단 창을 열 수 없습니다.").window_id())
+        }
+        else if preferences_only
+        {
+            Some(open_preferences_window(cx).expect("GPUI 환경설정 창을 열 수 없습니다.").window_id())
+        }
+        else
+        {
+            None
+        };
+        if let Some(standalone) = standalone
+        {
             cx.on_window_closed(move |cx, closed| {
-                if environment.window_id() == closed
+                if standalone == closed
                 {
                     cx.quit();
                 }

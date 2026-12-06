@@ -35,7 +35,7 @@ const ITEMS: [Item; 11] = [
     Item {command:Command::Arc, id:"command-arc", title:"원호 만들기", area:"설계 / 도형", aliases:"arc 곡선 생성"},
     Item {command:Command::Line, id:"command-line", title:"선 만들기", area:"설계 / 도형", aliases:"line 선분 직선 생성"},
     Item {command:Command::Endpoints, id:"command-endpoints", title:"선택 도형의 끝점 찾기", area:"설계 / 편집", aliases:"endpoint 선 원호 손잡이"},
-    Item {command:Command::Rename, id:"command-rename", title:"선택 도체 이름 바꾸기", area:"설계 / 선택", aliases:"rename 원호 표시 이름 변경 f2"},
+    Item {command:Command::Rename, id:"command-rename", title:"선택 도체 이름 바꾸기", area:"설계 / 선택", aliases:"rename 원호 표시 이름 변경"},
     Item {command:Command::Properties, id:"command-properties", title:"선택 도형 속성 편집", area:"설계 / 속성", aliases:"properties 선폭 좌표"},
     Item {command:Command::Design, id:"command-design", title:"2D 설계 열기", area:"설계", aliases:"board 설계 기판"},
     Item {command:Command::Review, id:"command-review", title:"해석 실행 전 검토", area:"해석", aliases:"원호 solver 메시 자원 입력 검사"},
@@ -45,12 +45,14 @@ const ITEMS: [Item; 11] = [
     Item {command:Command::Environment, id:"command-environment", title:"작업자 연결 진단", area:"환경 / 진단", aliases:"environment occt openems csxcad"},
 ];
 
-fn matches(query: &str) -> Vec<&'static Item>
+fn matches(query: &str, shortcuts: tracewave_core::DesktopShortcuts) -> Vec<&'static Item>
 {
     let query = query.to_lowercase();
+    let rename = crate::preferences::ShortcutCommand::Rename.shortcut(shortcuts).to_lowercase();
     ITEMS.iter().filter(|item| {
         query.split_whitespace().all(|term| item.title.to_lowercase().contains(term)
-            || item.area.to_lowercase().contains(term) || item.aliases.contains(term))
+            || item.area.to_lowercase().contains(term) || item.aliases.contains(term)
+            || item.command == Command::Rename && rename == term)
     }).collect()
 }
 
@@ -68,7 +70,7 @@ impl Palette
 {
     fn choices(&self, cx: &Context<Studio>) -> Vec<&'static Item>
     {
-        matches(self.query.read(cx).value())
+        matches(self.query.read(cx).value(), crate::preferences::current(cx).shortcuts)
     }
 
     fn selected_index(&self, choices: &[&Item]) -> usize
@@ -148,8 +150,7 @@ impl Studio
 
     pub(super) fn open_palette_from_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
-        let key = &event.keystroke;
-        if key.key == "p" && key.modifiers.control && key.modifiers.shift && !key.modifiers.alt && !key.modifiers.platform
+        if crate::preferences::ShortcutCommand::Palette.matches(crate::preferences::current(cx).shortcuts, &event.keystroke)
         {
             cx.stop_propagation();
             self.open_command_palette(window,cx);
@@ -259,10 +260,11 @@ mod tests
     #[test]
     fn matches_hangul_and_aliases()
     {
-        let arc = matches("원호");
+        let keys = tracewave_core::DesktopShortcuts::default();
+        let arc = matches("원호", keys);
         assert_eq!(arc.len(),4);
-        assert!(matches("arc 설계").iter().any(|row| row.command == Command::Arc));
-        assert!(matches("OCCT 진단").iter().any(|row| row.command == Command::Environment));
-        assert!(matches("검수 일치 없음").is_empty());
+        assert!(matches("arc 설계", keys).iter().any(|row| row.command == Command::Arc));
+        assert!(matches("OCCT 진단", keys).iter().any(|row| row.command == Command::Environment));
+        assert!(matches("검수 일치 없음", keys).is_empty());
     }
 }

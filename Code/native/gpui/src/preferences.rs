@@ -2,11 +2,15 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, Context, Div, FocusHandle, Global, Role, Window, div, prelude::*, px, rgb};
+use gpui::{App, Context, Div, Entity, FocusHandle, Global, Role, Subscription, Window, div, prelude::*, px, rgb};
 use tracewave_core::DesktopPreferences;
 
+use crate::note::Note;
 use crate::recent_projects::settings_directory;
 use crate::workspace::{control, label, named_control_frame, section_title};
+
+mod keyboard;
+pub(crate) use keyboard::Command as ShortcutCommand;
 
 #[derive(Default)]
 struct Applied(DesktopPreferences);
@@ -47,6 +51,11 @@ pub(super) struct PreferencesView
     writing: bool,
     display_focus: FocusHandle,
     section: Section,
+    shortcut_query: Entity<Note>,
+    shortcut_selection: ShortcutCommand,
+    capturing_shortcut: bool,
+    capture_button: FocusHandle,
+    _observe_shortcut_query: Subscription,
     status: Option<(String,bool)>,
 }
 
@@ -64,8 +73,14 @@ impl PreferencesView
         };
         let display_focus = cx.focus_handle().tab_index(1).tab_stop(true);
         display_focus.focus(window,cx);
-        Self {directory, saved, draft:saved.unwrap_or_else(|| current(cx)), writing:false, display_focus,
-            section:Section::Display, status}
+        let shortcut_query = cx.new(|cx| Note::new("preferences-key-query", "명령 검색 · 이름 또는 단축키", cx).with_tab_index(10));
+        let observe_shortcut_query = cx.observe(&shortcut_query, |_, _, cx| cx.notify());
+        Self {
+            directory, saved, draft: saved.unwrap_or_else(|| current(cx)), writing: false, display_focus,
+            section: Section::Display, shortcut_query, shortcut_selection: ShortcutCommand::Palette,
+            capturing_shortcut: false, capture_button: cx.focus_handle().tab_index(20).tab_stop(true),
+            _observe_shortcut_query: observe_shortcut_query, status,
+        }
     }
 
     pub(super) fn can_close(&self) -> bool
@@ -130,16 +145,7 @@ impl PreferencesView
                 .child(label("preferences-dpi",format!("현재 디스플레이 배율 {:.0}%",100. * scale_factor)))
                 .child(toggle("preferences-large", "앱 글자와 컨트롤 125%", self.draft.larger_controls)
                     .on_click(cx.listener(|view, _, _, cx| view.edit(|draft| draft.larger_controls = !draft.larger_controls,cx)))),
-            Section::Keyboard => contents
-                .child(section_title("키보드"))
-                .child(toggle("preferences-hints", "작업 영역에 단축키 안내 표시", self.draft.keyboard_hints)
-                    .on_click(cx.listener(|view, _, _, cx| view.edit(|draft| draft.keyboard_hints = !draft.keyboard_hints,cx))))
-                .child(label("preferences-shortcut-tab","Tab / Shift+Tab  ·  다음 / 이전 컨트롤".to_owned()))
-                .child(label("preferences-shortcut-region","F6 / Shift+F6  ·  본창의 다음 / 이전 영역".to_owned()))
-                .child(label("preferences-shortcut-commands","Ctrl+Shift+P  ·  명령 찾기".to_owned()))
-                .child(label("preferences-shortcut-save","Ctrl+S  ·  현재 작업의 개정 저장".to_owned()))
-                .child(label("preferences-shortcut-rename","F2  ·  2D에서 선택 도체 이름 편집".to_owned()))
-                .child(label("preferences-shortcut-cancel","Esc  ·  현재 입력이나 도구 취소".to_owned())),
+            Section::Keyboard => self.keyboard_content(contents, cx),
             Section::Accessibility => contents
                 .child(section_title("색상과 접근성"))
                 .child(toggle("preferences-focus", "텍스트 입력의 초점 테두리 강조", self.draft.strong_input_focus)
@@ -170,12 +176,18 @@ impl Render for PreferencesView
                 .when(self.section == section, |tab| tab.bg(rgb(0xdceaf8)))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.section = section;
+                    view.capturing_shortcut = false;
                     cx.notify();
                 })));
         }
         super::panel()
             .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && view.can_close()
+                if view.capturing_shortcut && view.capture_button.is_focused(window)
+                {
+                    cx.stop_propagation();
+                    view.capture_key(&event.keystroke, window, cx);
+                }
+                else if event.keystroke.key == "escape" && view.can_close()
                 {
                     cx.stop_propagation();
                     window.remove_window();
@@ -189,16 +201,16 @@ impl Render for PreferencesView
                 .role(if self.status.as_ref().is_some_and(|status| status.1) {Role::Alert} else {Role::Status})
                 .aria_label(status.clone()).child(status))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("preferences-default","기본값",5)
+                .child(control("preferences-default","기본값",25)
                     .on_click(cx.listener(|view, _, _, cx| view.edit(|draft| *draft = DesktopPreferences::default(),cx))))
-                .child(control("preferences-cancel",if dirty {"변경 취소"} else {"닫기"},6)
+                .child(control("preferences-cancel",if dirty {"변경 취소"} else {"닫기"},26)
                     .on_click(cx.listener(|view, _, window, _| {
                         if view.can_close()
                         {
                             window.remove_window();
                         }
                     })))
-                .child(control("preferences-apply","설정 적용",7)
+                .child(control("preferences-apply","설정 적용",27)
                     .when(!dirty || self.writing, |button| button.text_color(rgb(0x627386)))
                     .on_click(cx.listener(|view, _, _, cx| view.apply(cx)))))
     }

@@ -90,7 +90,7 @@ impl Workspace
         control(id, title, order).track_focus(focus)
             .on_click(cx.listener(move |view, _, window, cx| view.open_object_name(if geometry.is_some() { "geometry" } else { "board" }, geometry, mouse_focus.clone(), window, cx)))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "f2"
+                if crate::preferences::ShortcutCommand::Rename.matches(crate::preferences::current(cx).shortcuts, &event.keystroke)
                 {
                     view.open_object_name(if geometry.is_some() { "geometry" } else { "board" }, geometry, key_focus.clone(), window, cx);
                     cx.stop_propagation();

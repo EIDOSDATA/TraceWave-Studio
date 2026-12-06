@@ -666,7 +666,7 @@ impl Workspace
                         }
                         cx.stop_propagation();
                     }
-                    else if event.keystroke.key == "f2"
+                    else if crate::preferences::ShortcutCommand::Rename.matches(crate::preferences::current(cx).shortcuts, &event.keystroke)
                     {
                         if let (Some(id), Some(focus)) = (view.selected, view.board_edit.focus.clone())
                         {
@@ -905,14 +905,17 @@ impl Render for Workspace
                         this.save_pending_revision(window, cx);
                     })))
                 }));
-        let view = view.when(crate::preferences::current(cx).keyboard_hints, |view| {
+        let preferences = crate::preferences::current(cx);
+        let view = view.when(preferences.keyboard_hints, |view| {
+            use crate::preferences::ShortcutCommand::{Region, Rename};
+            let region = Region.shortcut(preferences.shortcuts);
             let hints = match self.pane
             {
-                Pane::Design => "F6 영역 이동 · Ctrl+S 저장 · F2 도체 이름 · Esc 입력 취소",
-                Pane::Conditions | Pane::SolverReview | Pane::Results | Pane::Output => "F6 영역 이동 · Ctrl+S 저장 · Tab 초점 이동",
-                _ => "F6 영역 이동 · Tab / Shift+Tab 초점 이동",
+                Pane::Design => format!("{region} 영역 이동 · Ctrl+S 저장 · {} 도체 이름 · Esc 입력 취소", Rename.shortcut(preferences.shortcuts)),
+                Pane::Conditions | Pane::SolverReview | Pane::Results | Pane::Output => format!("{region} 영역 이동 · Ctrl+S 저장 · Tab 초점 이동"),
+                _ => format!("{region} 영역 이동 · Tab / Shift+Tab 초점 이동"),
             };
-            view.child(label("workspace-keyboard-hints", hints.to_owned()))
+            view.child(label("workspace-keyboard-hints", hints))
         });
         if self.pane == Pane::TargetBand
         {

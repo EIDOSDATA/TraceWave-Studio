@@ -221,7 +221,9 @@ impl Note
         if self.text.composition.is_some()
         {
             // @brief 조합 중의 편집 키는 Windows IME가 처리한다.
-            if key == "f6" || key == "p" && stroke.modifiers.control && stroke.modifiers.shift
+            let shortcuts = crate::preferences::current(cx).shortcuts;
+            use crate::preferences::ShortcutCommand::{Palette, Region, Rename};
+            if [Palette, Region, Rename].into_iter().any(|command| command.matches(shortcuts, stroke))
             {
                 cx.stop_propagation();
             }

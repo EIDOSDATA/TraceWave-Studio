@@ -24,7 +24,7 @@ pub use canonical::{canonical_bytes, canonical_hash};
 pub use archive::{build_project_archive, preview_project_archive, restore_project_archive, review_archive_for_restore, review_project_archive};
 pub use catalog::{Catalog, build_pcb_catalog};
 pub use history::{HistoryRequest, HistoryStatus};
-pub use desktop_preferences::DesktopPreferences;
+pub use desktop_preferences::{DesktopPreferences, DesktopShortcuts};
 pub use inspection::{BoardDrawing, Conductor, NetworkDataset, Reflection, ReflectionSample};
 pub use mesh::{CadBody, CadMesh};
 pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopGradedAir, DesktopGridSettings, DesktopOutputRequest, DesktopPackageKind, DesktopPecPlane, DesktopSolverPlan, DesktopSolverPreparation,
