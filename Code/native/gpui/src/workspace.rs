@@ -670,7 +670,12 @@ impl Render for Workspace
             {
                 let target = self.target_band.as_ref().and_then(target_band::TargetBandView::selection_after_save);
                 let section = self.target_band.as_ref().map_or(target_band::TargetSection::Band, |band| band.section);
-                self.target_band = Some(target_band::TargetBandView::open(&self.project, target, section, cx));
+                let mut next = target_band::TargetBandView::open(&self.project, target, section, cx);
+                if let Some(previous) = &self.target_band
+                {
+                    next.preserve_rule_check_history(previous);
+                }
+                self.target_band = Some(next);
             }
             return self.with_job_dock(view.child(self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.").render(cx)), cx);
         }

@@ -3,6 +3,7 @@
 use super::{Pane, Workspace, control, label, named_control, section_title};
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
+use std::rc::Rc;
 use tracewave_core::{Project, Result};
 use uuid::Uuid;
 
@@ -49,6 +50,7 @@ pub(super) struct TargetBandView
     observation_focus: FocusHandle,
     constraints_focus: FocusHandle,
     constraints: Option<TargetConstraints>,
+    rule_checks: Vec<Rc<Value>>,
     creation_focus: FocusHandle,
     direct_creation_focus: FocusHandle,
     creation_picker: bool,
@@ -70,7 +72,7 @@ impl TargetBandView
             criteria_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             conditions_focus: cx.focus_handle().tab_index(103).tab_stop(true),
             observation_focus: cx.focus_handle().tab_index(104).tab_stop(true),
-            constraints_focus: cx.focus_handle().tab_index(105).tab_stop(true), constraints: None,
+            constraints_focus: cx.focus_handle().tab_index(105).tab_stop(true), constraints: None, rule_checks: Vec::new(),
             creation_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             direct_creation_focus: cx.focus_handle().tab_index(110).tab_stop(true), creation_picker: false,
             draft: None, pending: None, pending_selection: None, pending_constraints: false, edit_error: None }
@@ -91,6 +93,12 @@ impl TargetBandView
         self.report.as_ref().ok().and_then(|report| uuid(&report["selection"]["id"]))
     }
 
+    /// @brief 같은 프로젝트에서 조회하는 목표를 바꿔도 기존 검사 개정을 유지한다.
+    pub(super) fn preserve_rule_check_history(&mut self, previous: &Self)
+    {
+        self.rule_checks = previous.rule_checks.clone();
+    }
+
     pub(super) fn selection_after_save(&self) -> Option<Uuid>
     {
         self.pending_selection.or_else(|| self.selected())
@@ -105,7 +113,7 @@ impl TargetBandView
     {
         if let Some(constraints) = &self.constraints
         {
-            return constraints.render(self.pending, cx);
+            return constraints.render(self.pending, &self.rule_checks, cx);
         }
         let name = match self.section
         {
@@ -309,6 +317,7 @@ impl Workspace
             selected.pending = band.pending;
             selected.pending_selection = band.pending_selection;
             selected.pending_constraints = band.pending_constraints;
+            selected.preserve_rule_check_history(band);
         }
         self.target_band = Some(selected);
         cx.notify();
@@ -340,6 +349,10 @@ impl Workspace
                     {
                         updated = TargetBandView::open(&self.project, restored, TargetSection::Band, cx);
                     }
+                }
+                if let Some(previous) = &self.target_band
+                {
+                    updated.preserve_rule_check_history(previous);
                 }
                 self.scroll.set_offset(Default::default());
                 updated.creation_focus.focus(window, cx);

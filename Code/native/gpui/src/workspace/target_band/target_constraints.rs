@@ -3,9 +3,11 @@
 use super::{Pane, TargetBandView, Workspace, control, field, label, project_choices, project_field, rows, section_title, source_status, text, uuid};
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
+use std::rc::Rc;
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
+mod check;
 mod draft;
 use draft::{ConstraintDraft, LimitMode};
 
@@ -21,13 +23,18 @@ pub(super) struct TargetConstraints
     report: Value,
     return_focus: FocusHandle,
     edit_focus: FocusHandle,
+    first_check_focus: FocusHandle,
+    previous_check_focus: FocusHandle,
+    next_check_focus: FocusHandle,
+    check: Option<Rc<Value>>,
+    selected_check: Option<String>,
     draft: Option<ConstraintDraft>,
     error: Option<String>,
 }
 
 impl TargetConstraints
 {
-    pub(super) fn render(&self, pending: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, pending: Option<Uuid>, history: &[Rc<Value>], cx: &mut Context<Workspace>) -> Div
     {
         if let Some(draft) = &self.draft
         {
@@ -80,19 +87,22 @@ impl TargetConstraints
                     .on_click(cx.listener(|view, _, window, cx| view.close_target_constraints(window, cx))))
                 .when(pending.is_none(), |row| row.child(control("target-constraints-edit", "기판 제약 편집", 66)
                     .track_focus(&self.edit_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_constraint_edit(window, cx))))))
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_constraint_edit(window, cx)))))
+                .when(pending.is_none(), |row| row.child(control("target-rule-check-run", "기판 한계 검사", 67)
+                    .on_click(cx.listener(|view, _, window, cx| view.run_target_constraint_check(window, cx))))))
             .when_some(pending, |panel, pending| panel.child(label("target-rule-pending", format!("적용한 미저장 개정 {pending}"))))
             .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("target-rule-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
             .child(label("target-constraints-target", format!("목표 · {name} · {target_id}")))
             .child(label("target-constraints-revision", format!("저장 개정 {revision}")))
-            .child(label("target-constraints-evaluation", evaluation.to_owned()))
+            .when(self.check.is_none(), |panel| panel.child(label("target-constraints-evaluation", evaluation.to_owned())))
             .child(label("target-constraints-manufacturing-profile", format!("연결 제조 규칙 · {profile}")))
             .child(quantities)
             .when(!sources.is_empty(), |panel| panel.child(section_title("제약 출처"))
                 .children(sources.iter().enumerate().filter_map(|(index, source)| {
                     Some(label(format!("target-constraints-source-{index}"), source.as_str()?.to_owned()))
                 })))
+            .when(self.check.is_some(), |panel| panel.child(self.render_check(history, cx)))
     }
 }
 
@@ -121,7 +131,18 @@ impl Workspace
                         self.scroll.set_offset(Default::default());
                         return_focus.focus(window, cx);
                         let edit_focus = cx.focus_handle().tab_index(66).tab_stop(true);
-                        band.constraints = Some(TargetConstraints { report, return_focus, edit_focus, draft: None, error: None });
+                        let first_check_focus = cx.focus_handle().tab_index(140).tab_stop(true);
+                        let mut constraints = TargetConstraints {
+                            report, return_focus, edit_focus, first_check_focus, draft: None, error: None,
+                            previous_check_focus: cx.focus_handle().tab_index(68).tab_stop(true),
+                            next_check_focus: cx.focus_handle().tab_index(69).tab_stop(true),
+                            check: None, selected_check: None,
+                        };
+                        if let Some(check) = TargetConstraints::prior_check(&band.rule_checks, target)
+                        {
+                            constraints.set_check(check);
+                        }
+                        band.constraints = Some(constraints);
                     }
                     Err(error) => band.edit_error = Some(error.to_string()),
                 }

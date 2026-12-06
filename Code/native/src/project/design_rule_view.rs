@@ -128,6 +128,19 @@ impl Project
             "exists":view.original.is_some(),"evaluation_status":"not_evaluated"}))
     }
 
+    /// @brief 선택한 저장 목표와 그 연결 제조 규칙을 같은 저장 개정에서 검사한다.
+    pub fn desktop_check_saved_target_constraints(&self, expected: Uuid, target: Uuid) -> Result<Value>
+    {
+        if self.saved_revision() != expected
+        {
+            return Err(Error::Conflict("검사할 저장 개정이 바뀌었습니다."));
+        }
+        let document = self.read_revision(expected)?;
+        super::design_validation::check_rules(&document, &json!({
+            "inclusion":"all","target_ids":[target],"manufacturing_profile_id":null,
+        }))
+    }
+
     /// @brief 검사 개정에서 지정된 단일 규칙 수량의 기존 편집 서술자를 조회한다.
     pub fn desktop_rule_quantity_fields(&self, expected: Uuid, input: DesktopRuleInput) -> Result<Vec<Value>>
     {
