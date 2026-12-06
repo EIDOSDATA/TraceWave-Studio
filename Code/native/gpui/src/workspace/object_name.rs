@@ -1,0 +1,176 @@
+//! @brief 선택한 기판 또는 도체의 표시 이름을 고유 ID와 함께 편집한다.
+
+use super::{Workspace, control, label, section_title};
+use crate::note::Note;
+use gpui::{ClipboardItem, Context, Div, Entity, FocusHandle, KeyDownEvent, Role, Stateful, Window, div, prelude::*, rgb};
+use tracewave_core::{Error, Result};
+use uuid::Uuid;
+
+pub(super) struct NameEdit
+{
+    revision: Uuid,
+    command: Uuid,
+    id: Uuid,
+    geometry: bool,
+    label: String,
+    temporary: bool,
+    name: Entity<Note>,
+    return_focus: FocusHandle,
+    applied: bool,
+}
+
+impl NameEdit
+{
+    pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Stateful<Div>
+    {
+        let name = self.name.read(cx);
+        let committed = name.committed_value().is_some();
+        let input_focus = name.focus.clone();
+        let id = self.id;
+        let kind = if self.geometry { "도체" } else { "기판" };
+        div().id("object-name-editor").accessibility_id("object-name-editor").role(Role::Group).aria_label("이름 바꾸기")
+            .w_full().min_w_0().flex().flex_col().gap_2().border_1().border_color(rgb(0xd0d8e3)).p_3()
+            .child(section_title("이름 바꾸기"))
+            .child(label("object-name-target", format!("{kind} · {}", self.label)))
+            .when(self.temporary, |panel| panel.child(label("object-name-temporary", "이름 미지정 · 임시 표시".to_owned())))
+            .child(self.name.clone())
+            .when_some(error, |panel, error| panel.child(div().id("object-name-error").accessibility_id("object-name-error")
+                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+            .child(label("object-name-id", format!("고유 ID {id}")))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(control("object-name-copy-id", "고유 ID 복사", 52).on_click(cx.listener(move |_, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()));
+                })))
+                .child(control("object-name-apply", if self.applied { "적용한 이름 다시 확인" } else { "이름 변경" }, 53)
+                    .on_click(cx.listener(|view, _, window, cx| view.apply_object_name(window, cx))))
+                .when(!self.applied, |actions| actions.child(control("object-name-cancel", "취소", 54)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_object_name(window, cx))))))
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                if committed && event.keystroke.key == "escape"
+                {
+                    view.cancel_object_name(window, cx);
+                    cx.stop_propagation();
+                }
+                else if committed && event.keystroke.key == "enter" && input_focus.is_focused(window)
+                {
+                    view.apply_object_name(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+    }
+}
+
+impl Workspace
+{
+    pub(super) fn name_button(&self, geometry: Option<Uuid>, focus: &FocusHandle, cx: &mut Context<Self>) -> Stateful<Div>
+    {
+        let (id, title, order) = if geometry.is_some()
+        {
+            ("rename-conductor", "도체 이름 변경", 45)
+        }
+        else
+        {
+            ("rename-board", "기판 이름 변경", 44)
+        };
+        let mouse_focus = focus.clone();
+        let key_focus = focus.clone();
+        control(id, title, order).track_focus(focus)
+            .on_click(cx.listener(move |view, _, window, cx| view.open_object_name(geometry, mouse_focus.clone(), window, cx)))
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "f2"
+                {
+                    view.open_object_name(geometry, key_focus.clone(), window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+    }
+
+    /// @brief 현재 개정에 있는 원래 이름과 진입점을 보존한 채 입력을 연다.
+    pub(super) fn open_object_name(&mut self, geometry: Option<Uuid>, return_focus: FocusHandle, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.geometry_draft.is_some() || self.geometry_properties.is_some() || self.object_name.is_some()
+        {
+            return;
+        }
+        if self.project.head() != self.project.saved_revision()
+        {
+            self.error = Some("적용한 개정을 저장한 뒤 이름을 변경하십시오.".to_owned());
+            cx.notify();
+            return;
+        }
+        self.cancel_board_drag(cx);
+        let revision = self.project.head();
+        let result = (|| -> Result<NameEdit> {
+            let response = self.project.desktop_rename_target(revision, geometry)?;
+            let id = response["id"].as_str().and_then(|id| Uuid::parse_str(id).ok())
+                .ok_or(Error::Integrity("이름을 변경할 객체의 ID가 없습니다."))?;
+            let label = response["label"].as_str().ok_or(Error::Integrity("객체의 표시 이름이 없습니다."))?.to_owned();
+            let name = cx.new(|cx| Note::new("object-name-value", "새 표시 이름", cx)
+                .with_value(label.clone()).select_initial_value().with_tab_index(50));
+            Ok(NameEdit { revision, command: Uuid::new_v4(), id, geometry: geometry.is_some(),
+                label, temporary: response["name_state"] == "temporary", name, return_focus, applied: false })
+        })();
+        match result
+        {
+            Ok(editor) =>
+            {
+                editor.name.read(cx).focus.clone().focus(window, cx);
+                self.object_name = Some(editor);
+                self.error = None;
+                self.scroll.set_offset(Default::default());
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// @brief 이름만 새 개정에 적용하고 주 창의 저장 흐름으로 돌아간다.
+    fn apply_object_name(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(mut editor) = self.object_name.take() else
+        {
+            return;
+        };
+        let result = (|| -> Result<()> {
+            if !editor.applied
+            {
+                let name = editor.name.read(cx).committed_value()
+                    .ok_or(Error::Conflict("이름의 한글 입력 조합을 먼저 마치십시오."))?;
+                self.project.apply_desktop_object_name(editor.revision, editor.command, editor.geometry, editor.id, name)?;
+                editor.applied = true;
+            }
+            self.sync_design(false)
+        })();
+        match result
+        {
+            Ok(()) =>
+            {
+                self.error = None;
+                if let Some(focus) = &self.board_save_focus
+                {
+                    focus.focus(window, cx);
+                }
+            }
+            Err(error) =>
+            {
+                editor.name.read(cx).focus.clone().focus(window, cx);
+                self.object_name = Some(editor);
+                self.error = Some(error.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    fn cancel_object_name(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.object_name.as_ref().is_some_and(|editor| !editor.applied)
+        {
+            if let Some(editor) = self.object_name.take()
+            {
+                editor.return_focus.focus(window, cx);
+            }
+            self.error = None;
+            cx.notify();
+        }
+    }
+}

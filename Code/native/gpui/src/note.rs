@@ -159,6 +159,14 @@ impl Note
         self
     }
 
+    /// @brief 새 이름을 입력할 수 있도록 초기 내용 전체를 선택한다.
+    pub(crate) fn select_initial_value(mut self) -> Self
+    {
+        self.text.anchor = 0;
+        self.text.caret = self.text.content.len();
+        self
+    }
+
     /// @brief 이 입력을 둘러싼 작업 흐름에 따라 창 안의 탭 순서를 지정한다.
     pub(crate) fn with_tab_index(mut self, index: isize) -> Self
     {

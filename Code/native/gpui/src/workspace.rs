@@ -19,6 +19,7 @@ mod board_edit;
 mod draw_geometry;
 mod geometry_properties;
 mod job_view;
+mod object_name;
 pub(super) use job_view::job_state_label;
 mod pcb_import;
 mod problems_view;
@@ -48,6 +49,10 @@ pub struct Workspace
     visibility: LayerVisibility,
     board_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     board_edit: board_edit::BoardEdit,
+    object_name: Option<object_name::NameEdit>,
+    board_name_focus: Option<FocusHandle>,
+    board_save_focus: Option<FocusHandle>,
+    conductor_name_focus: Option<FocusHandle>,
     geometry_draft: Option<draw_geometry::Draft>,
     drawing_tool_focus: Option<[FocusHandle; 2]>,
     zoom: f64,
@@ -155,6 +160,10 @@ impl Workspace
             visibility: LayerVisibility::default(),
             board_bounds: Rc::default(),
             board_edit: board_edit::BoardEdit::default(),
+            object_name: None,
+            board_name_focus: None,
+            board_save_focus: None,
+            conductor_name_focus: None,
             geometry_draft: None,
             drawing_tool_focus: None,
             zoom: 1.0,
@@ -233,10 +242,11 @@ impl Workspace
         }
     }
 
-    fn save_move(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>)
+    fn save_move(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>)
     {
+        let unsaved = self.project.head() != self.project.saved_revision();
         let status = (|| -> Result<()> {
-            if self.project.head() == self.project.saved_revision()
+            if !unsaved
             {
                 let Some(geometry_id) = self.selected else
                 {
@@ -253,18 +263,39 @@ impl Workspace
             }
             self.finish_edit()
         })();
+        if unsaved && status.is_ok()
+        {
+            self.focus_saved_design(window, cx);
+        }
         self.error = status.err().map(|error| error.to_string());
         cx.notify();
     }
 
+    fn focus_saved_design(&self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(focus) = &self.board_edit.focus
+        {
+            focus.focus(window, cx);
+        }
+    }
+
     fn finish_edit(&mut self) -> Result<()>
+    {
+        self.sync_design(true)
+    }
+
+    /// @brief 적용한 이름을 먼저 표시하고 저장 명령은 기존 개정 경계에서 처리한다.
+    fn sync_design(&mut self, save: bool) -> Result<()>
     {
         let head = self.project.head();
         let board = self.project.board_drawing(head)?;
         let drawing = describe_board(&self.project,head,&board);
         let datasets = self.project.network_datasets(head)?;
         let selection = self.selected_dataset().map(|(data, solved)| (data.id, solved));
-        self.project.save(head)?;
+        if save
+        {
+            self.project.save(head)?;
+        }
         self.board = Rc::new(board);
         self.drawing = Rc::new(drawing);
         self.clear_hidden_selection();
@@ -284,7 +315,11 @@ impl Workspace
             }
             self.load_curve();
         }
-        self.update_saved_target_constraints()
+        if save
+        {
+            self.update_saved_target_constraints()?;
+        }
+        Ok(())
     }
 
     /// @brief 프로젝트 편집 이력을 적용하고 패널이 사용하는 새 저장 개정을 읽는다.
@@ -399,14 +434,15 @@ impl Workspace
         let unsaved = self.project.head() != self.project.saved_revision();
         let history = self.project.history_status();
         let drawing_shape = self.geometry_draft.as_ref();
-        let editing = self.geometry_properties.is_some() || drawing_shape.is_some();
+        let editing = self.geometry_properties.is_some() || drawing_shape.is_some() || self.object_name.is_some();
         let snap = self.board_edit.snapping && self.geometry_properties.is_none();
         let preview = selected.and_then(|id| self.board_edit.preview(id));
         let draft_picture = drawing_shape.map(|draft| draft.picture());
         let checked_point = (!editing && !unsaved).then(|| self.board_edit.checked_location(self.project.saved_revision(), selected)).flatten();
         let show_layers = self.drawing.has_board() || !self.drawing.layers.is_empty();
         let shape_count = self.drawing.visible_shape_count(&self.visibility);
-        div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title(format!("기판 · {symbol}")))
+        let board_title = self.drawing.board_name.as_deref().unwrap_or("기판");
+        div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title(format!("{board_title} · {symbol}")))
             .when(show_layers && self.geometry_properties.is_none(), |panel| panel.child(self.layer_panel(cx)))
             .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
                 .aria_label(format!("기판의 평면 도형 {shape_count}개 · 단위 {symbol}")).w_full().h(px(300.)).overflow_hidden()
@@ -434,6 +470,14 @@ impl Workspace
                         view.cancel_board_drag(cx);
                         view.cancel_geometry_draft(window, cx);
                         cx.stop_propagation();
+                    }
+                    else if event.keystroke.key == "f2"
+                    {
+                        if let (Some(id), Some(focus)) = (view.selected, view.board_edit.focus.clone())
+                        {
+                            view.open_object_name(Some(id), focus, window, cx);
+                            cx.stop_propagation();
+                        }
                     }
                 }))
                 .child(canvas(move |bounds, _, _| {
@@ -485,12 +529,19 @@ impl Workspace
                 })))
                 .when(!editing && (unsaved || line.is_some()), |actions| {
                     let text = if unsaved { "미저장 개정 저장" } else { "X +1 mm 이동 후 저장" };
-                    actions.child(control("move-conductor", text, 5).on_click(cx.listener(Self::save_move)))
+                    actions.child(control("move-conductor", text, 5)
+                        .when_some(self.board_save_focus.as_ref().filter(|_| unsaved), |button, focus| button.track_focus(focus))
+                        .on_click(cx.listener(Self::save_move)))
                 })
                 .when_some(self.geometry_property_focus.clone().filter(|_| !editing && !unsaved && selected.is_some()), |actions, focus| {
                     actions.child(control("open-geometry-properties", "속성 편집", 46).track_focus(&focus)
                         .on_click(cx.listener(|this, _, window, cx| this.open_geometry_properties(window,cx))))
                 })
+                .when(!editing && !unsaved, |actions| actions
+                    .when_some(self.board_name_focus.as_ref().filter(|_| self.drawing.board_name.is_some()),
+                        |actions, focus| actions.child(self.name_button(None, focus, cx)))
+                    .when_some(self.conductor_name_focus.as_ref().zip(selected),
+                        |actions, (focus, id)| actions.child(self.name_button(Some(id), focus, cx))))
                 .when(!editing && !unsaved && history.can_undo, |actions| actions.child(
                     control("undo-conductor", "실행 취소", 14)
                         .on_click(cx.listener(|view, _, _, cx| view.history_command(true, cx))),
@@ -740,7 +791,14 @@ impl Render for Workspace
         }
         self.geometry_property_focus.get_or_insert_with(|| cx.focus_handle().tab_index(46).tab_stop(true));
         self.drawing_tool_focus.get_or_insert_with(|| [33, 34].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
-        let detail = if let Some(draft) = self.geometry_draft.as_ref()
+        self.board_save_focus.get_or_insert_with(|| cx.focus_handle().tab_index(5).tab_stop(true));
+        self.board_name_focus.get_or_insert_with(|| cx.focus_handle().tab_index(44).tab_stop(true));
+        self.conductor_name_focus.get_or_insert_with(|| cx.focus_handle().tab_index(45).tab_stop(true));
+        let detail = if let Some(name) = self.object_name.as_ref()
+        {
+            name.render(self.error.as_deref(), cx).into_any_element()
+        }
+        else if let Some(draft) = self.geometry_draft.as_ref()
         {
             draft.render(&self.drawing, &self.visibility, cx)
                 .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
@@ -759,11 +817,22 @@ impl Render for Workspace
         {
             self.chart_panel(cx).into_any_element()
         };
-        let contents = view
-            .child(div().w_full().grid().grid_cols(2).gap_4()
+        let contents = view.on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx| {
+            if event.keystroke.modifiers.control && event.keystroke.key == "s"
+                && workspace.object_name.is_none() && workspace.project.head() != workspace.project.saved_revision()
+            {
+                workspace.error = workspace.finish_edit().err().map(|error| error.to_string());
+                if workspace.error.is_none()
+                {
+                    workspace.focus_saved_design(window, cx);
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }
+        })).child(div().w_full().grid().grid_cols(2).gap_4()
                 .child(self.board_panel(cx)).child(detail))
 
-            .when_some(self.error.clone(), |panel, error| {
+            .when_some(self.error.clone().filter(|_| self.object_name.is_none()), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });
         self.with_job_dock(contents, cx)

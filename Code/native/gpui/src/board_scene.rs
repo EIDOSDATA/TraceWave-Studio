@@ -43,6 +43,7 @@ pub(crate) struct Drawing
 {
     outlines: Vec<Outline>,
     board: bool,
+    pub(crate) board_name: Option<String>,
     pub shape_count: usize,
     pub omissions: Vec<String>,
     extent: [Coordinate;2],
@@ -111,6 +112,7 @@ impl Drawing
                 vec![[0.0,0.0],[width,0.0],[width,height],[0.0,height],[0.0,0.0]]
             }),
         };
+        let board_name = board["label"].as_str().map(str::to_owned);
         let board = border.is_some();
         outlines.extend(border.map(|vertices| Outline {vertices,width_mm:0.0,color:0x517491,entity:None,pick_interior:false}));
         let mut shape_count = 0;
@@ -182,7 +184,7 @@ impl Drawing
         let layers = array(&scene["layers"]).iter().filter(|row| row["role"] == "conductor")
             .filter_map(|row| Some(DrawingLayer {id:identifier(&row["id"])?, name:row["label"].as_str()?.to_owned()}))
             .collect();
-        Self {outlines,board,shape_count,omissions,extent,names,entities,entity_layers,paths,layers}
+        Self {outlines,board,board_name,shape_count,omissions,extent,names,entities,entity_layers,paths,layers}
     }
 
     /// @brief 공통 투영을 읽을 수 없는 개정은 선 도체와 기판 외곽의 정상 표시를 유지한다.
@@ -194,7 +196,7 @@ impl Drawing
         let extent = limits(outlines.iter());
         let names = board.conductors.iter().map(|row| (row.id,row.name.clone())).collect();
         let entities = board.conductors.iter().map(|row| row.id).collect();
-        Self {outlines,board:!board.outline_mm.is_empty(),shape_count:board.conductors.len(),omissions:vec![reason],extent,names,entities,
+        Self {outlines,board:!board.outline_mm.is_empty(),board_name:None,shape_count:board.conductors.len(),omissions:vec![reason],extent,names,entities,
             entity_layers:BTreeMap::new(),paths:BTreeMap::new(),layers:Vec::new()}
     }
 

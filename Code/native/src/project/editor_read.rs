@@ -32,8 +32,44 @@ impl Project
     /// @brief 데스크톱의 도체 속성 편집을 공용 개정과 취소 기록에 연결한다.
     pub fn apply_geometry_properties(&mut self, expected: Uuid, id: Uuid, command: Uuid, values: &Value) -> Result<MoveReceipt>
     {
-        let selection = json!({"kind":"geometry","id":id});
-        let request_key = Uuid::new_v5(&command,b"desktop.geometry.properties");
+        self.apply_desktop_properties(expected, command, b"desktop.geometry.properties", &json!({"kind":"geometry","id":id}), values)
+    }
+
+    /// @brief 기판 또는 선택한 도체의 안정 식별자와 원래 표시 이름을 읽는다.
+    pub fn desktop_rename_target(&self, expected: Uuid, geometry: Option<Uuid>) -> Result<Value>
+    {
+        self.check_editor_revision(expected)?;
+        let document = self.read_revision(expected)?;
+        let view = View::new(&document)?;
+        if let Some(id) = geometry
+        {
+            let identity = id.to_string();
+            let record = rows(&document["geometry"]).iter().find(|row| row["id"] == identity)
+                .ok_or(Error::Conflict("이름을 변경할 도체가 현재 개정에 없습니다."))?;
+            Ok(view.item("geometry", "geometry", record))
+        }
+        else if !document["board"].is_null()
+        {
+            Ok(view.item("board", "board", &document["board"]))
+        }
+        else
+        {
+            Err(Error::Conflict("이름을 변경할 기판이 현재 개정에 없습니다."))
+        }
+    }
+
+    /// @brief 데스크톱의 이름 편집을 공용 속성 검사와 되돌리기 이력에 적용한다.
+    pub fn apply_desktop_object_name(&mut self, expected: Uuid, command: Uuid, geometry: bool, id: Uuid, name: &str)
+        -> Result<MoveReceipt>
+    {
+        let kind = if geometry { "geometry" } else { "board" };
+        self.apply_desktop_properties(expected, command, b"desktop.object.name", &json!({"kind":kind,"id":id}), &json!({"name":name}))
+    }
+
+    fn apply_desktop_properties(&mut self, expected: Uuid, command: Uuid, namespace: &[u8], selection: &Value, values: &Value)
+        -> Result<MoveReceipt>
+    {
+        let request_key = Uuid::new_v5(&command, namespace);
         let request_hash = canonical_hash(&json!({"expected_revision":expected,"selection":selection,"values":values}))?;
         self.reject_other_response_key(request_key,&request_hash,OffsetDateTime::now_utc().unix_timestamp())?;
         if let Some(receipt) = self.replay_or_check(request_key,command,expected,&request_hash)?
@@ -44,7 +80,7 @@ impl Project
             request_key,request_hash,command_id:command,revision_id:Uuid::new_v4(),changed_ids:Vec::new(),
             invalidation_set:None,history_action:None,native_command:None,public_expires_at:None,
         };
-        self.commit_editor(pending,expected,&selection,values)
+        self.commit_editor(pending,expected,selection,values)
     }
 
     /// @brief 공개 요청과 데스크톱의 속성 변경에 동일한 원본 검사와 기록을 적용한다.

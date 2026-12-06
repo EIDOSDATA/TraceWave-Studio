@@ -91,7 +91,7 @@ impl Workspace
     {
         self.cancel_board_drag(cx);
         self.board_edit.clear_checked_location();
-        if self.geometry_draft.is_some() || self.geometry_properties.is_some()
+        if self.geometry_draft.is_some() || self.geometry_properties.is_some() || self.object_name.is_some()
         {
             return;
         }
@@ -116,6 +116,13 @@ impl Workspace
         else
         {
             self.selected = self.drawing.entity_at(&projection, position, &self.visibility);
+            if self.selected.is_some()
+            {
+                if let Some(focus) = &self.board_edit.focus
+                {
+                    focus.focus(window, cx);
+                }
+            }
         }
         cx.notify();
     }
