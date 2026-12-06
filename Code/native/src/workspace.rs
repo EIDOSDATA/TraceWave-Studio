@@ -155,11 +155,7 @@ impl Workspace
         }
         self.check_key(key, request.epoch, now)?;
         project_slug(request.path)?;
-        if request.name.trim().is_empty() || request.name.chars().count() > 256
-            || request.name.len() > 4096 || request.name.contains('\0')
-        {
-            return Err(Error::Schema("새 프로젝트의 이름은 UTF-8 원문으로 1~256자여야 합니다."));
-        }
+        validate_project_name(request.name)?;
         if self.state.jobs.len() >= MAX_JOBS || self.receipt_count() >= MAX_RECEIPTS
             || self.state.jobs.values().filter(|job| job.state() == "queued").count() >= MAX_QUEUE
         {
@@ -269,13 +265,7 @@ impl Workspace
         {
             return Err(Error::Resource("작업 영역의 프로젝트 수가 32개에 도달했습니다."));
         }
-        let staging = tempfile::Builder::new().prefix(".tracewave-create-").tempdir_in(folder)?;
-        let source = staging.path().join(slug);
-        let project = Project::create(&source, initial)?;
-        let result = project.open_revision_result(revision, revision, *summary)?;
-        drop(project);
-        publish_project_folder(&source, &target)?;
-        Ok(result)
+        publish_initial_project(&target, initial, |project| project.open_revision_result(revision, revision, *summary))
     }
 
     fn check_key(&self, key: Uuid, epoch: Uuid, now: i64) -> Result<()>
@@ -302,6 +292,50 @@ impl Workspace
         self.state = state;
         Ok(())
     }
+}
+
+impl Project
+{
+    /// @brief 선택한 폴더 아래에 빈 설계의 첫 저장 개정을 원자적으로 게시한다.
+    pub fn create_desktop_blank(parent: &Path, folder: &str, name: &str) -> Result<PathBuf>
+    {
+        validate_project_name(name)?;
+        if folder.contains('/') || validate_path(folder).is_err()
+        {
+            return Err(Error::Schema("새 프로젝트 폴더 이름을 확인하십시오."));
+        }
+        let parent = parent.canonicalize()?;
+        if existing_alias(&parent, folder)?.is_some()
+        {
+            return Err(Error::Conflict("기존 프로젝트 경로를 덮어쓸 수 없습니다."));
+        }
+        let target = parent.join(folder);
+        let initial = initial_document(name, OffsetDateTime::now_utc().unix_timestamp())?;
+        publish_initial_project(&target, &initial, |_| Ok(()))?;
+        Ok(target)
+    }
+}
+
+/// @brief 공개 생성 작업과 데스크톱 폴더 생성은 준비된 프로젝트만 목적지에 게시한다.
+fn publish_initial_project<T>(target: &Path, initial: &Value, prepare: impl FnOnce(&Project) -> Result<T>) -> Result<T>
+{
+    let folder = target.parent().ok_or(Error::Schema("새 프로젝트의 상위 폴더가 필요합니다."))?;
+    let staging = tempfile::Builder::new().prefix(".tracewave-create-").tempdir_in(folder)?;
+    let source = staging.path().join("project");
+    let project = Project::create(&source, initial)?;
+    let result = prepare(&project)?;
+    drop(project);
+    publish_project_folder(&source, target)?;
+    Ok(result)
+}
+
+fn validate_project_name(name: &str) -> Result<()>
+{
+    if name.trim().is_empty() || name.chars().count() > 256 || name.len() > 4096 || name.contains('\0')
+    {
+        return Err(Error::Schema("새 프로젝트의 이름은 UTF-8 원문으로 1~256자여야 합니다."));
+    }
+    Ok(())
 }
 
 fn project_slug(path: &str) -> Result<&str>

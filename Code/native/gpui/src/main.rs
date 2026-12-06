@@ -7,12 +7,14 @@ mod workspace;
 mod output_view;
 mod catalog_view;
 mod result_view;
+mod new_project;
 
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, SharedString, TitlebarOptions, Window,
     WindowBounds, WindowHandle, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use note::Note;
+use new_project::NewProject;
 use std::path::{Path, PathBuf};
 use workspace::Workspace;
 use catalog_view::CatalogView;
@@ -29,6 +31,8 @@ struct Studio
     detached: Option<WindowHandle<Detached>>,
     open_button: FocusHandle,
     project_button: FocusHandle,
+    new_project_button: FocusHandle,
+    new_project: Option<NewProject>,
     choosing_project: bool,
     catalog_path: Option<PathBuf>,
     catalog_window: Option<WindowHandle<CatalogView>>,
@@ -58,11 +62,12 @@ impl Studio
         }
         self.choosing_project = true;
         self.error = None;
+        let prompt = if self.new_project.is_some() { "새 프로젝트를 만들 상위 폴더 선택" } else { "저장 프로젝트 폴더 선택" };
         let chooser = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("저장 프로젝트 폴더 선택".into()),
+            prompt: Some(prompt.into()),
         });
         cx.spawn_in(window, async move |entity, cx| {
             let chosen = match chooser.await
@@ -83,16 +88,21 @@ impl Studio
         cx: &mut Context<Self>)
     {
         self.choosing_project = false;
-        let workspace = chosen.and_then(|path| path.map(|path| {
-            Workspace::open(&path, None).map_err(|error| project_open_error(&path, error))
-        }).transpose());
-        match workspace
+        if let Some(draft) = &mut self.new_project
         {
-            Ok(Some(workspace)) =>
+            self.error = draft.finish_folder_selection(chosen, window, cx);
+            cx.notify();
+            return;
+        }
+        match chosen
+        {
+            Ok(Some(path)) =>
             {
-                self.attach_workspace(workspace, cx)
-                    .update(cx, |workspace, cx| workspace.focus_opened(window, cx));
-                self.error = None;
+                if let Err(error) = self.open_selected_project(&path, window, cx)
+                {
+                    self.error = Some(error);
+                    self.project_button.focus(window, cx);
+                }
             }
             Ok(None) => self.project_button.focus(window, cx),
             Err(error) =>
@@ -102,6 +112,15 @@ impl Studio
             }
         }
         cx.notify();
+    }
+
+    /// @brief 새로 만들거나 직접 선택한 저장 프로젝트를 같은 경로로 열고 초점을 연결한다.
+    fn open_selected_project(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String>
+    {
+        let workspace = Workspace::open(path, None).map_err(|error| project_open_error(path, error))?;
+        self.attach_workspace(workspace, cx).update(cx, |workspace, cx| workspace.focus_opened(window, cx));
+        self.error = None;
+        Ok(())
     }
 
     /// @brief 제조업체 원문을 별도 창에서 열고 현재 프로젝트의 검토에 연결한다.
@@ -180,12 +199,17 @@ impl Render for Studio
                 view.child(workspace::control("open-catalog", "제조업체 자료", 2)
                     .on_click(cx.listener(Self::open_catalog)))
             })
-            .when(self.workspace.is_none(), |view| view.child(div().w_full().flex().flex_col().items_start().gap_2()
-                .child(heading("startup-projects", "프로젝트".into()))
-                .child(workspace::control("open-saved-project", "프로젝트 열기", 3).track_focus(&self.project_button)
-                    .on_click(cx.listener(Self::choose_project)))
-                .when(self.choosing_project, |launcher| launcher.child(div().id("project-picker-status")
-                    .role(gpui::Role::Status).aria_label("폴더 선택 중").child("폴더 선택 중")))))
+            .when(self.workspace.is_none(), |view| view
+                .when_some(self.new_project.as_ref(), |view, draft| view.child(draft.render(cx)))
+                .when(self.new_project.is_none(), |view| view.child(div().w_full().flex().flex_col().items_start().gap_2()
+                    .child(heading("startup-projects", "프로젝트".into()))
+                    .child(div().flex().flex_wrap().gap_2()
+                        .child(workspace::control("open-saved-project", "프로젝트 열기", 3).track_focus(&self.project_button)
+                            .on_click(cx.listener(Self::choose_project)))
+                        .child(workspace::control("start-new-project", "새 프로젝트", 4).track_focus(&self.new_project_button)
+                            .on_click(cx.listener(Self::begin_new_project))))))
+                .when(self.choosing_project, |view| view.child(div().id("project-picker-status")
+                    .role(gpui::Role::Status).aria_label("폴더 선택 중").child("폴더 선택 중"))))
             .when_some(self.error.clone(), |view, error| {
                 view.child(div().id("note-error").role(gpui::Role::Alert)
                     .aria_label(error.clone()).child(error))
@@ -315,6 +339,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                     detached: None,
                     open_button: cx.focus_handle().tab_index(1).tab_stop(true),
                     project_button: cx.focus_handle().tab_index(3).tab_stop(true),
+                    new_project_button: cx.focus_handle().tab_index(4).tab_stop(true),
+                    new_project: None,
                     choosing_project: false,
                     catalog_path,
                     catalog_window: None,
