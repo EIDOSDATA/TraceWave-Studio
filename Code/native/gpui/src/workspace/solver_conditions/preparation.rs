@@ -119,6 +119,8 @@ impl PreparationView
                 pane.child(div().id("solver-run-start-anchor").anchor_scroll(Some(self.run_anchor.clone()))
                     .flex().flex_col().gap_2()
                     .child(label("solver-run-budget", format!("해석 실행 시간 한도 {}", shown(&report["budget_seconds"], "초"))))
+                    .child(label("solver-excitation-wall-limit", format!("급전 하나의 계산 시간 한도 {}",
+                        shown(&report["excitation_wall_limit_seconds"], "초"))))
                     .child(div().flex().child(control("solver-run-start", "openEMS 해석 실행", 97).track_focus(&self.run)
                         .on_click(cx.listener(|view, _, window, cx| view.start_condition_execution(window, cx))))))
             })
@@ -138,6 +140,7 @@ impl PreparationView
                 pane.child(div().id("solver-run-error").accessibility_id("solver-run-error")
                     .role(Role::Alert).aria_label(error.clone()).child(error))
             })
+            .when_some(last.and_then(crate::workspace::job_view::solver_termination::failure), |pane, evidence| pane.child(evidence))
             .when_some(result, |pane, result| {
                 pane.child(div().flex()
                     .child(control("solver-run-result", "완료 해석 결과 열기", 98).track_focus(&self.result)

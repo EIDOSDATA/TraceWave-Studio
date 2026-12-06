@@ -75,6 +75,7 @@ pub(super) fn budget(report: &Value) -> Div
         ("steps", "최대 계산 단계", shown(&estimate["max_timesteps"], "단계")),
         ("threads", "계산 스레드", shown(&estimate["num_threads"], "개")),
         ("time-limit", "실행 시간 한도 최댓값", shown(&estimate["plan_wall_limit_seconds"], "초")),
+        ("excitation-limit", "급전 하나의 계산 시간 한도", shown(&estimate["excitation_wall_limit_seconds"], "초")),
         ("file-limit", "개별 원문 최대 크기", shown(&report["estimated"]["max_artifact_bytes"], "바이트")),
         ("package-limit", "묶음 용량 한도", shown(&estimate["package_limit_bytes"], "바이트")),
     ].into_iter().map(|(id, title, value)| (format!("solver-output-budget-{id}"), vec![title.to_owned(), value])).collect();

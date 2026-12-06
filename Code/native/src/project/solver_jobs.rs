@@ -422,9 +422,17 @@ impl Project
         match result
         {
             Ok((value, artifacts)) => self.finish_solver(key, now, "completed", value, artifacts),
-            Err(error) => self.finish_solver(key, now, "failed", json!({
-                "code":error.to_string().split_whitespace().next().unwrap_or("E_DISK"),"message_ko":error.to_string(),
-            }), Vec::new()),
+            Err(error) =>
+            {
+                let message = error.to_string();
+                let mut value = json!({"code":message.split_whitespace().next().unwrap_or("E_DISK"),"message_ko":message});
+                if let Error::Diagnostic { details, .. } = &error
+                    && let Some(termination) = details.get("native_termination")
+                {
+                    value["details"] = json!({"native_termination":termination});
+                }
+                self.finish_solver(key, now, "failed", value, Vec::new())
+            }
         }
     }
 

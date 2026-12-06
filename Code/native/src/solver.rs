@@ -42,6 +42,7 @@ pub(crate) use task::{SolverInputs, SolverTask};
 
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
 const RAW_LIMIT: u64 = 16 * 1024 * 1024;
+pub(crate) const PCB_EXCITATION_LIMIT_SECONDS: u64 = 120;
 const GRID_MAX_LINES: usize = 257;
 const GRID_MAX_CELLS: usize = 1_000_000;
 const RUN_SCHEMA: &str = "tracewave.openems-run/0.1";
@@ -306,7 +307,7 @@ impl RunInput
                 SolverMode::OpenEms(executable) =>
                 {
                     fs::write(directory.join("pcb.xml"), source)?;
-                    let stats = run_column(executable, &directory, &case, control)?;
+                    let stats = run_column(executable, &directory, &case, driven+1, control)?;
                     let transformed = nf2ff_executable.as_ref().zip(transform_xml.as_ref())
                         .map(|(exe, xml)| transform_column(exe, &directory, xml, control)).transpose()?;
                     (stats, transformed)
@@ -995,11 +996,11 @@ fn transform_column(executable: &Path, directory: &Path, xml: &str, control: &Ru
     Ok(json!({"process_id":pid,"state":"completed","elapsed_seconds":elapsed,"hdf5_sha256":output["sha256"]}))
 }
 
-fn run_column(executable: &Path, directory: &Path, case: &NativeCase, control: &RunControl<'_>) -> Result<Value>
+fn run_column(executable: &Path, directory: &Path, case: &NativeCase, port: usize, control: &RunControl<'_>) -> Result<Value>
 {
     let args = ["pcb.xml", "--engine=multithreaded", "--numThreads=2", "--dump-statistics", "--exact-endcriteria"];
     let (pid, elapsed) = run_native_child(executable, directory, &args, "native.log",
-        "openEMS가 실패 상태로 종료했습니다.", Duration::from_secs(120), control)?;
+        "openEMS가 실패 상태로 종료했습니다.", Duration::from_secs(PCB_EXCITATION_LIMIT_SECONDS), control)?;
     let bytes = read_limited(&directory.join("native.log"), RAW_LIMIT)?;
     let log = String::from_utf8_lossy(&bytes);
     if !log.contains("version v0.37.0") || !log.contains("CSXCAD -- Version: v0.7.0")
@@ -1011,7 +1012,12 @@ fn run_column(executable: &Path, directory: &Path, case: &NativeCase, control: &
         .ok_or(Error::Solver("네이티브 해석의 종료 반복 수가 없습니다."))?;
     if steps >= case.timesteps || log.contains("Max. number of timesteps was reached before the end-criteria")
     {
-        return Err(Error::Solver("네이티브 해석이 잔류 에너지 조건에 도달하지 못했습니다."));
+        return Err(Error::Diagnostic {
+            code:"E_SOLVER", message:"네이티브 해석이 잔류 에너지 조건에 도달하지 못했습니다.",
+            details:json!({"native_termination":{"state":"energy_threshold_unmet","excited_port":port,
+                "process_id":pid,"timesteps":steps,"max_timesteps":case.timesteps,
+                "target_energy_ratio":case.end_criterion,"elapsed_seconds":elapsed}}),
+        });
     }
     Ok(json!({"process_id":pid,"state":"end_criterion_reached","timesteps":steps,
         "elapsed_seconds":elapsed}))

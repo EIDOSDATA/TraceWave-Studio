@@ -98,6 +98,7 @@ fn desktop_review(plan: &Value) -> Result<Value>
         .collect::<Vec<_>>();
     report["desktop_scope"] = json!({"runtime":plan["runtime_identity"],"model_report":plan["model_report"],
         "materials":materials});
+    report["execution_estimate"]["excitation_wall_limit_seconds"] = json!(crate::solver::PCB_EXCITATION_LIMIT_SECONDS);
     Ok(report)
 }
 

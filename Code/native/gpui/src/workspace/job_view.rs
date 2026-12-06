@@ -15,6 +15,7 @@ mod diagnostics;
 mod dock;
 mod events;
 mod log;
+pub(super) mod solver_termination;
 
 pub(super) use dock::JobDock;
 
@@ -199,6 +200,11 @@ impl JobView
                         label("job-detail-progress", "진행률 미제공".to_owned())))
                     .child(context::job_authority("job-detail", &detail, false))
                     .child(label("job-detail-artifacts", format!("기록 산출물 {artifacts}개")))
+                    .when_some(detail["native_termination_error"].as_str(), |panel, error| panel.child(
+                        label("job-termination-read-error", format!("봉인 종료 근거를 읽을 수 없습니다. {error}"))))
+                    .when(detail["native_termination"].is_object(), |panel| panel.child(
+                        solver_termination::completed(&detail["native_termination"])))
+                    .when_some(solver_termination::failure(latest), |panel, evidence| panel.child(evidence))
                     .when(row["solver_run"].is_string(), |panel| panel.child(log::buttons(id, row, &detail, cx)))
                     .child(section_title("작업 이벤트"))
                     .child(div().id("job-event-list").accessibility_id("job-event-list").role(Role::Group)
@@ -450,10 +456,12 @@ fn event_details(event: &Value) -> String
     }
     if event["error"].is_object()
     {
-        message.push_str(&format!(" · {}", text(&event["error"]["code"])));
+        let code = text(&event["error"]["code"]);
+        message.push_str(&format!(" · {code}"));
         if let Some(error) = event["error"]["message_ko"].as_str().or_else(|| event["error"]["message"].as_str())
         {
-            message.push_str(&format!(" {error}"));
+            let detail = error.strip_prefix(code).and_then(|value| value.strip_prefix(' ')).unwrap_or(error);
+            message.push_str(&format!(" {detail}"));
         }
     }
     message

@@ -233,7 +233,51 @@ impl Project
         }
         detail["sealed_logs"] = json!(detail["artifacts"].as_array().into_iter().flatten().filter_map(|artifact|
             solver_log_path(&artifact["role"])).collect::<Vec<_>>());
+        if let Some(job) = self.state.jobs.values().find(|job| job.id == id
+            && job.state() == "completed" && matches!(job.operation, Operation::SolverRun { .. }))
+        {
+            match self.desktop_solver_termination(job)
+            {
+                Ok(Some(termination)) => detail["native_termination"] = termination,
+                Ok(None) => {},
+                Err(error) => detail["native_termination_error"] = json!(error.to_string()),
+            }
+        }
         Ok(detail)
+    }
+
+    /// @brief 완료한 PCB 결과는 과거 봉인 입력과 포트별 실제 계산 단계에서 종료 근거를 읽는다.
+    fn desktop_solver_termination(&self, job: &Job) -> Result<Option<Value>>
+    {
+        let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(job)?)?;
+        if manifest["schema"] != "tracewave.openems-run/0.1"
+        {
+            return Ok(None);
+        }
+        let (bytes, _) = self.read_solver_raw(job,&manifest,"case.json")?;
+        let case: Value = serde_json::from_slice(&bytes)?;
+        let Some(limit) = case["timesteps"].as_u64() else
+        {
+            return Err(Error::Integrity("봉인한 최대 계산 단계가 없습니다."));
+        };
+        let Some(ratio) = case["end_criterion"].as_f64() else
+        {
+            return Err(Error::Integrity("봉인한 잔류 에너지 기준이 없습니다."));
+        };
+        let rows: Vec<_> = manifest["runs"].as_array().into_iter().flatten().filter_map(|row| {
+            let stats = &row["statistics"];
+            let (port, steps) = (row["excited_port"].as_u64()?,stats["timesteps"].as_u64()?);
+            (stats["state"] == "end_criterion_reached" && steps < limit).then(|| json!({
+                "state":stats["state"],"excited_port":port,"timesteps":steps,"max_timesteps":limit,
+                "target_energy_ratio":ratio,"elapsed_seconds":stats["elapsed_seconds"],
+            }))
+        }).collect();
+        if rows.is_empty()
+        {
+            return Ok(None);
+        }
+        let reused = manifest["provenance"]["execution_mode"] == "postprocess_only";
+        Ok(Some(json!({"runs":rows,"reused":reused})))
     }
 
     /// @brief 선택한 완료 해석에 속하는 로그의 원본과 봉인 참조를 읽는다.

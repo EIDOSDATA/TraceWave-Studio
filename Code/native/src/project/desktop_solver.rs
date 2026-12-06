@@ -104,6 +104,7 @@ impl Project
         let xml = &report["native_input"];
         Ok(json!({"revision_id":preparation.revision,"condition_id":preparation.condition,"condition_name":preparation.name,
             "command_id":preparation.command,"budget_seconds":budget,
+            "excitation_wall_limit_seconds":crate::solver::PCB_EXCITATION_LIMIT_SECONDS,
             "snapshot":snapshot,"snapshot_job":preparation.snapshot_job,"plan_job":plan_job,"prepare_job":prepare_job,
             "analysis_plan":analysis,"prepared_plan":ready["prepared_plan"],"preparation_artifact":ready["preparation_artifact"],
             "mesh_statistics":ready["mesh_statistics"],"sealed_grid":grid,"native_input":xml}))
