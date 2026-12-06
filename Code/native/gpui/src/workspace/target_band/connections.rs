@@ -4,7 +4,8 @@ use super::{Workspace, control, label, rows, section_title, text, uuid};
 use crate::workspace::named_control_frame;
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
-use tracewave_core::HistoryStatus;
+use tracewave_core::{Error, HistoryStatus, Result};
+use super::rule_results::LinkedForm;
 use uuid::Uuid;
 
 mod check;
@@ -32,6 +33,7 @@ pub(super) struct Connections
     selected: Option<Uuid>,
     offset: usize,
     back: FocusHandle,
+    from_results: bool,
     previous: FocusHandle,
     next: FocusHandle,
     new_focus: FocusHandle,
@@ -57,7 +59,7 @@ impl Connections
             new_focus: cx.focus_handle().tab_index(68).tab_stop(true), edit_focus: cx.focus_handle().tab_index(69).tab_stop(true),
             remove_focus: cx.focus_handle().tab_index(70).tab_stop(true),
             undo_focus: cx.focus_handle().tab_index(71).tab_stop(true), redo_focus: cx.focus_handle().tab_index(72).tab_stop(true),
-            draft: None, removal: None, pending: None, verification: Verification::new(cx), components: Components::new(cx), error: None }
+            draft: None, removal: None, pending: None, from_results: false, verification: Verification::new(cx), components: Components::new(cx), error: None }
     }
 
     pub(super) fn render(&self, from_constraints: bool, history: Option<&HistoryStatus>, cx: &mut Context<Workspace>) -> Div
@@ -70,7 +72,8 @@ impl Connections
         {
             return removal.render(self.error.as_deref(), cx);
         }
-        let back = if from_constraints { "기판 제약으로 돌아가기" } else { "목표로 돌아가기" };
+        let back = if self.from_results { "검사 결과로 돌아가기" }
+            else if from_constraints { "기판 제약으로 돌아가기" } else { "목표로 돌아가기" };
         let records = rows(&self.report["records"]);
         let end = (self.offset + PAGE).min(records.len());
         let panel = div().w_full().flex().flex_col().gap_2().child(section_title("설계 규칙 / 기대 연결과 분리"))
@@ -232,8 +235,32 @@ impl Workspace
         }
     }
 
+    /// @brief 검사에 기록된 기대 연결만 선택해 현재 저장 개정의 원래 편집을 연다.
+    pub(super) fn open_connection_from_rule_results(&mut self, revision: Uuid, id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Result<()>
+    {
+        let report = self.project.desktop_saved_connections(revision)?;
+        let mut connections = Connections::new(report, cx);
+        let index = rows(&connections.report["records"]).iter().position(|row| uuid(&row["id"]) == Some(id))
+            .ok_or(Error::Conflict("검사에 기록된 기대 연결이 저장 개정에 없습니다."))?;
+        connections.selected = Some(id);
+        connections.offset = (index / PAGE) * PAGE;
+        connections.from_results = true;
+        let band = self.target_band.as_mut().ok_or(Error::Conflict("설계 규칙 화면을 먼저 여십시오."))?;
+        band.connections = Some(connections);
+        self.begin_connection_draft(false, window, cx);
+        Ok(())
+    }
+
     fn close_connections(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.return_to_rule_results(LinkedForm::Connection, window, cx)
+        {
+            if let Some(band) = &mut self.target_band
+            {
+                band.connections = None;
+            }
+            return;
+        }
         if let Some(band) = &mut self.target_band
         {
             band.connections = None;

@@ -4,6 +4,7 @@ use super::{Workspace, control, field, label, project_field, rows, section_title
 use super::{draft::LimitMode, parameter_check::ParameterField, parameter_draft::ParameterDraft,
     related_conductors::RelatedConductors};
 use crate::workspace::named_control;
+use super::super::rule_results::LinkedForm;
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use tracewave_core::{Error, Project, Result};
@@ -20,6 +21,7 @@ pub(super) struct ParameterConstraints
     pub(super) check_focus: FocusHandle,
     pub(super) conductors: RelatedConductors,
     draft: Option<ParameterDraft>,
+    from_results: bool,
     previous: FocusHandle,
     next: FocusHandle,
 }
@@ -30,7 +32,7 @@ impl ParameterConstraints
     {
         Self { report, offset: 0, board: cx.focus_handle().tab_index(66).tab_stop(true),
             edit_focus: cx.focus_handle().tab_index(94).tab_stop(true),
-            check_focus: cx.focus_handle().tab_index(140).tab_stop(true), conductors: RelatedConductors::new(cx), draft: None,
+            check_focus: cx.focus_handle().tab_index(140).tab_stop(true), conductors: RelatedConductors::new(cx), draft: None, from_results: false,
             previous: cx.focus_handle().tab_index(92).tab_stop(true), next: cx.focus_handle().tab_index(93).tab_stop(true) }
     }
 
@@ -67,9 +69,10 @@ impl ParameterConstraints
         let target = text(&self.report["target_name"]);
         let panel = div().w_full().flex().flex_col().gap_2().child(section_title("설계 규칙 / 매개변수 제약"))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("target-constraints-back", "성능 기준으로 돌아가기", 65).track_focus(back)
-                    .on_click(cx.listener(|view, _, window, cx| view.close_target_constraints(window, cx))))
-                .child(control("target-parameters-board", "기판 제약으로 돌아가기", 66).track_focus(&self.board)
+                .when(!self.from_results, |row| row.child(control("target-constraints-back", "성능 기준으로 돌아가기", 65).track_focus(back)
+                    .on_click(cx.listener(|view, _, window, cx| view.close_target_constraints(window, cx)))))
+                .child(control("target-parameters-board",
+                    if self.from_results { "검사 결과로 돌아가기" } else { "기판 제약으로 돌아가기" }, 66).track_focus(&self.board)
                     .on_click(cx.listener(|view, _, window, cx| view.close_target_parameter_constraints(window, cx)))))
             .child(label("target-parameters-target", format!("목표 · {target} · {}", text(&self.report["target_id"]))))
             .child(label("target-parameters-revision", format!("저장 개정 {revision}")))
@@ -207,8 +210,52 @@ impl Workspace
         }
     }
 
+    /// @brief 검사에 기록된 매개변수의 한계 또는 정수 조건에 기존 편집 초점을 둔다.
+    pub(in crate::workspace::target_band) fn open_parameter_from_rule_results(
+        &mut self, revision: Uuid, target: Uuid, parameter: Uuid, field: ParameterField, window: &mut Window, cx: &mut Context<Self>,
+    ) -> Result<()>
+    {
+        let report = self.project.desktop_saved_target_parameter_constraints(revision, target, Some(parameter))?;
+        if uuid(&report["selection"]["id"]) != Some(parameter)
+        {
+            return Err(Error::Conflict("검사에 기록된 매개변수가 저장 개정에 없습니다."));
+        }
+        let band = self.target_band.as_ref().ok_or(Error::Conflict("검사 목표가 선택되지 않았습니다."))?;
+        if band.selected() != Some(target)
+        {
+            return Err(Error::Conflict("검사에 기록된 목표를 선택하십시오."));
+        }
+        if band.constraints.is_none()
+        {
+            self.open_target_constraints(window, cx);
+        }
+        let rules = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+            .ok_or(Error::Conflict("검사 목표의 제약을 열 수 없습니다."))?;
+        let mut parameters = ParameterConstraints::new(report, cx);
+        parameters.from_results = true;
+        if let Some(index) = rows(&parameters.report["items"]).iter().position(|item| uuid(&item["id"]) == Some(parameter))
+        {
+            parameters.offset = (index / PAGE_SIZE) * PAGE_SIZE;
+        }
+        rules.parameters = Some(parameters);
+        self.begin_target_parameter_constraint_at(Some(field), window, cx);
+        Ok(())
+    }
+
     fn close_target_parameter_constraints(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.return_to_rule_results(LinkedForm::Parameter, window, cx)
+        {
+            if let Some(band) = &mut self.target_band
+            {
+                if let Some(rules) = &mut band.constraints
+                {
+                    rules.parameters = None;
+                    rules.error = None;
+                }
+            }
+            return;
+        }
         if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
         {
             rules.parameters = None;
@@ -362,6 +409,11 @@ impl Workspace
 
     pub(super) fn cancel_target_parameter_constraint(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.rule_results_linked_to(LinkedForm::Parameter)
+        {
+            self.close_target_parameter_constraints(window, cx);
+            return;
+        }
         if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
         {
             if let Some(parameters) = &mut rules.parameters

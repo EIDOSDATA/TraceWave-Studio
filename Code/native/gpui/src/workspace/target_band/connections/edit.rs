@@ -2,6 +2,7 @@
 
 use super::{Applied, Connections, Draft, Workspace, rows, uuid, PAGE};
 use gpui::{Context, FocusHandle, Window};
+use super::super::rule_results::LinkedForm;
 use serde_json::Value;
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
@@ -135,6 +136,11 @@ impl Workspace
 
     pub(super) fn cancel_connection_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.rule_results_linked_to(LinkedForm::Connection)
+        {
+            self.close_connections(window, cx);
+            return;
+        }
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.connections.as_mut())
         {
             if let Some(draft) = view.draft.take()

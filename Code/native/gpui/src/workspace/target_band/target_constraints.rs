@@ -14,6 +14,7 @@ mod related_conductors;
 mod parameter_draft;
 mod parameters;
 pub(super) use check::number;
+pub(super) use parameter_check::ParameterField;
 use draft::ConstraintDraft;
 pub(super) use draft::{LimitDraft, LimitMode};
 use parameters::ParameterConstraints;
@@ -167,7 +168,7 @@ impl TargetBandView
 
 impl Workspace
 {
-    fn open_target_constraints(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn open_target_constraints(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(band) = &mut self.target_band
         {

@@ -1,15 +1,30 @@
 //! @brief 한 저장 개정의 기판·연결·제조 규칙 검사 결과를 원래 증거와 함께 탐색한다.
 
 use super::{RULE_INCLUSIONS, TargetBandView, Workspace, control, label, named_control, rows, section_title, text, uuid};
-use super::target_constraints::number;
+use super::target_constraints::{ParameterField, number};
 use crate::{board_scene::Coordinate, workspace::{named_control_frame, problems_view::rule_editor::RuleEditor}};
 use gpui::{ClipboardItem, Context, Div, FocusHandle, Role, Window, div, prelude::*, relative, rgb};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use tracewave_core::{DesktopRuleInput, Error, Project};
+use tracewave_core::{DesktopRuleInput, Error, Project, Result};
 use uuid::Uuid;
 
 const PAGE: usize = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LinkedForm
+{
+    Parameter,
+    Connection,
+}
+
+#[derive(Clone, Copy)]
+enum Input
+{
+    Quantity(DesktopRuleInput),
+    Parameter { target: Uuid, parameter: Uuid, field: ParameterField },
+    Connection(Uuid),
+}
 
 struct Entry
 {
@@ -31,6 +46,7 @@ pub(in crate::workspace) struct RuleResults
     offset: usize,
     selected: Option<String>,
     editor: Option<RuleEditor>,
+    linked_form: Option<LinkedForm>,
     copied: bool,
     error: Option<String>,
     run: FocusHandle,
@@ -44,7 +60,7 @@ impl RuleResults
     fn new(cx: &mut Context<Workspace>) -> Self
     {
         Self { open: false, from_constraints: false, target: None, scope: 0, history: Vec::new(), shown: None,
-            include_passed: false, offset: 0, selected: None, editor: None, copied: false, error: None,
+            include_passed: false, offset: 0, selected: None, editor: None, linked_form: None, copied: false, error: None,
             run: cx.focus_handle().tab_index(74).tab_stop(true), table: cx.focus_handle().tab_index(78).tab_stop(true),
             previous: cx.focus_handle().tab_index(79).tab_stop(true), next: cx.focus_handle().tab_index(80).tab_stop(true) }
     }
@@ -183,7 +199,7 @@ impl RuleResults
                 let rule = rule_name(text(&row["rule"]));
                 let subject = subject(row, report);
                 let message = text(&row["message"]);
-                let action = match (current.is_some(), entry.inputs.contains_key(&id), conductors(row, report).next().is_some())
+                let action = match (current.is_some(), related_input(row, entry).is_some(), conductors(row, report).next().is_some())
                 {
                     (true, true, true) => "입력 / 2D 위치",
                     (true, true, false) => "관련 입력",
@@ -215,6 +231,31 @@ fn rule_error(error: &str) -> gpui::Stateful<Div>
 {
     div().id("rule-results-error").accessibility_id("rule-results-error")
         .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())
+}
+
+/// @brief 검사 행이 명시한 규칙 ID와 객체를 해당 편집 입력으로 연결한다.
+fn related_input(row: &Value, entry: &Entry) -> Option<Input>
+{
+    if let Some(input) = entry.inputs.get(text(&row["id"]))
+    {
+        return Some(Input::Quantity(*input));
+    }
+    let field = match text(&row["rule"])
+    {
+        "parameter_minimum" => ParameterField::Minimum,
+        "parameter_maximum" => ParameterField::Maximum,
+        "parameter_integer" => ParameterField::Integer,
+        "expected_connected" | "expected_isolated" | "expected_parasitic" =>
+        {
+            return uuid(&row["details"]["connection_id"]).map(Input::Connection);
+        }
+        _ => return None,
+    };
+    let [target, parameter] = rows(&row["object_ids"]) else
+    {
+        return None;
+    };
+    Some(Input::Parameter { target: uuid(target)?, parameter: uuid(parameter)?, field })
 }
 
 fn report_rows(report: &Value, include_passed: bool) -> Vec<&Value>
@@ -344,7 +385,7 @@ fn detail(row: &Value, entry: &Entry, current: Option<Uuid>, cx: &mut Context<Wo
                         .aria_label(format!("{name} · 2D 설계에서 찾기 · {id}"))
                         .on_click(cx.listener(move |view, _, window, cx| view.locate_rule_result(revision, id, point, window, cx)))
                 }))
-                .when_some(entry.inputs.get(text(&row["id"])).copied(), |actions, input| {
+                .when_some(related_input(row, entry), |actions, input| {
                     actions.child(control("rule-results-open-input", "관련 입력 열기", 100)
                         .on_click(cx.listener(move |view, _, window, cx| view.open_rule_result_input(revision, input, window, cx))))
                 }))
@@ -488,32 +529,86 @@ impl Workspace
         }
     }
 
-    fn open_rule_result_input(&mut self, revision: Uuid, input: DesktopRuleInput, window: &mut Window, cx: &mut Context<Self>)
+    fn open_rule_result_input(&mut self, revision: Uuid, input: Input, window: &mut Window, cx: &mut Context<Self>)
     {
+        let opened = self.prepare_rule_result_input(revision, input, window, cx);
         if let Some(results) = &mut self.rule_results
         {
-            let editor = if self.project.head() != revision || self.project.saved_revision() != revision
+            match opened
             {
-                Err(Error::Conflict("현재 저장 개정을 다시 검사한 뒤 관련 입력을 여십시오."))
-            }
-            else
-            {
-                self.project.desktop_rule_quantity_fields(revision, input)
-                    .and_then(|fields| RuleEditor::new(revision, input, &fields, cx))
-            };
-            match editor
-            {
-                Ok(editor) =>
+                Ok(form) =>
                 {
-                    editor.focus(window, cx);
-                    self.scroll.set_offset(Default::default());
-                    results.editor = Some(editor);
                     results.error = None;
+                    results.linked_form = form;
+                    results.open = form.is_none();
                 }
                 Err(error) => results.error = Some(error.to_string()),
             }
             cx.notify();
         }
+    }
+
+    fn prepare_rule_result_input(&mut self, revision: Uuid, input: Input, window: &mut Window, cx: &mut Context<Self>)
+        -> Result<Option<LinkedForm>>
+    {
+        if self.project.head() != revision || self.project.saved_revision() != revision
+        {
+            return Err(Error::Conflict("현재 저장 개정을 다시 검사한 뒤 관련 입력을 여십시오."));
+        }
+        match input
+        {
+            Input::Quantity(input) =>
+            {
+                let fields = self.project.desktop_rule_quantity_fields(revision, input)?;
+                let editor = RuleEditor::new(revision, input, &fields, cx)?;
+                if let Some(results) = &mut self.rule_results
+                {
+                    editor.focus(window, cx);
+                    results.editor = Some(editor);
+                    self.scroll.set_offset(Default::default());
+                }
+                Ok(None)
+            }
+            Input::Parameter { target, parameter, field } =>
+            {
+                self.open_parameter_from_rule_results(revision, target, parameter, field, window, cx)?;
+                Ok(Some(LinkedForm::Parameter))
+            }
+            Input::Connection(id) =>
+            {
+                self.open_connection_from_rule_results(revision, id, window, cx)?;
+                Ok(Some(LinkedForm::Connection))
+            }
+        }
+    }
+
+    pub(super) fn rule_results_linked_to(&self, form: LinkedForm) -> bool
+    {
+        self.rule_results.as_ref().is_some_and(|results| results.linked_form == Some(form))
+    }
+
+    /// @brief 입력을 닫으면 검사 범위와 선택된 검사 행을 복원한다.
+    pub(super) fn return_to_rule_results(&mut self, form: LinkedForm, window: &mut Window, cx: &mut Context<Self>) -> bool
+    {
+        let Some(results) = self.rule_results.as_mut().filter(|results| results.linked_form == Some(form)) else
+        {
+            return false;
+        };
+        results.open = true;
+        results.linked_form = None;
+        results.error = None;
+        results.copied = false;
+        if form == LinkedForm::Parameter && !results.from_constraints
+        {
+            if let Some(band) = &mut self.target_band
+            {
+                band.constraints = None;
+            }
+        }
+        self.scroll.set_offset(Default::default());
+        results.table.focus(window, cx);
+        cx.notify();
+        true
     }
 
     fn save_rule_result_input(&mut self, window: &mut Window, cx: &mut Context<Self>)

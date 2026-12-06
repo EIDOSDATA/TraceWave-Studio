@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 #[derive(Clone, Copy)]
-pub(super) enum ParameterField
+pub(in crate::workspace::target_band) enum ParameterField
 {
     Minimum,
     Maximum,
