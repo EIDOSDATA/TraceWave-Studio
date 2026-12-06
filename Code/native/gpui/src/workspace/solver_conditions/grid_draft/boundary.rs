@@ -15,9 +15,8 @@ pub(super) struct BoundaryDraft
     values: [Option<&'static str>; FACES.len()],
     active: usize,
     face_focus: [FocusHandle; FACES.len()],
-    pub(super) apply_focus: FocusHandle,
     anchor: ScrollAnchor,
-    _scroll: [Subscription; 2],
+    _scroll: Subscription,
 }
 
 impl BoundaryDraft
@@ -27,10 +26,9 @@ impl BoundaryDraft
         let values = std::array::from_fn(|index| MODES.into_iter().find(|mode| raw[index] == *mode));
         let face_focus: [FocusHandle; FACES.len()] = std::array::from_fn(|index|
             cx.focus_handle().tab_index(47 + index as isize).tab_stop(true));
-        let apply_focus = cx.focus_handle().tab_index(60).tab_stop(true);
         let anchor = ScrollAnchor::for_handle(scroll);
-        let reveal = [scroll_focus(&face_focus[0], &anchor, window, cx), scroll_focus(&apply_focus, &anchor, window, cx)];
-        Self { values, active: 0, face_focus, apply_focus, anchor, _scroll: reveal }
+        let reveal = scroll_focus(&face_focus[0], &anchor, window, cx);
+        Self { values, active: 0, face_focus, anchor, _scroll: reveal }
     }
 
     /// @brief 여섯 경계를 전부 지정한 경우에만 공개 조건에 배열을 전달한다.

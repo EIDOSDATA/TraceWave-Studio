@@ -1,14 +1,18 @@
 //! @brief 기존 격자 수량과 경계를 편집하고 새 이름의 조건으로 적용한다.
 
-use super::{Workspace, control, label, section_title, text, uuid};
+use super::{Workspace, control, label, rows, section_title, text, uuid};
 use crate::note::Note;
-use gpui::{Context, Div, Entity, KeyDownEvent, Role, ScrollHandle, Window, div, prelude::*, px};
+use crate::workspace::scroll_focus;
+use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
+    div, prelude::*, px};
 use serde_json::Value;
 use tracewave_core::{Error, MoveReceipt, Project, Result};
 use uuid::Uuid;
 
 mod boundary;
+mod local_mesh;
 use boundary::BoundaryDraft;
+use local_mesh::LocalMeshDraft;
 
 const FIELDS: [(&str, &str, &str, &str); 3] = [
     ("solver-grid-name", "새 조건 이름", "name", "condition.name"),
@@ -24,11 +28,16 @@ pub(super) struct GridDraft
     command: Uuid,
     inputs: [Entity<Note>; 3],
     boundary: BoundaryDraft,
+    local: LocalMeshDraft,
+    apply_focus: FocusHandle,
+    actions: ScrollAnchor,
+    _scroll: Subscription,
 }
 
 impl GridDraft
 {
-    fn new(record: &Value, revision: Uuid, scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
+    fn new(record: &Value, targets: &[Value], revision: Uuid, scroll: ScrollHandle, window: &mut Window,
+        cx: &mut Context<Workspace>) -> Result<Self>
     {
         let source = uuid(&record["id"]).ok_or(Error::Integrity("격자 초안의 기준 조건 ID가 없습니다."))?;
         let inputs = std::array::from_fn(|index| {
@@ -37,8 +46,13 @@ impl GridDraft
             let initial = if value.is_number() { value.to_string() } else { String::new() };
             cx.new(|cx| Note::new(id, title, cx).with_tab_index(44 + index as isize).with_value(initial))
         });
-        let boundary = BoundaryDraft::new(&record["settings"]["boundary_conditions"], scroll, window, cx);
-        Ok(Self { revision, source, source_name: text(&record["name"]).to_owned(), command: Uuid::new_v4(), inputs, boundary })
+        let boundary = BoundaryDraft::new(&record["settings"]["boundary_conditions"], scroll.clone(), window, cx);
+        let local = LocalMeshDraft::new(rows(&record["settings"]["local_mesh"]), targets, scroll.clone(), cx);
+        let apply_focus = cx.focus_handle().tab_index(90).tab_stop(true);
+        let actions = ScrollAnchor::for_handle(scroll);
+        let reveal = scroll_focus(&apply_focus, &actions, window, cx);
+        Ok(Self { revision, source, source_name: text(&record["name"]).to_owned(), command: Uuid::new_v4(), inputs, boundary,
+            local, apply_focus, actions, _scroll: reveal })
     }
 
     fn apply(&self, project: &mut Project, cx: &Context<Workspace>) -> Result<MoveReceipt>
@@ -50,8 +64,13 @@ impl GridDraft
         };
         let number = |input: &str, path| input.trim().parse::<f64>().ok().filter(|number| number.is_finite())
             .ok_or_else(|| Error::FieldContext { cause: Box::new(Error::Unit("밀리미터 단위의 유한한 숫자를 입력하십시오.")), path });
+        if self.local.composing(cx)
+        {
+            return Err(Error::Conflict("입력 중인 문자 조합을 완료하십시오."));
+        }
+        let local = self.local.changed_rules(cx)?;
         project.apply_desktop_solver_grid(self.revision, self.source, self.command, name,
-            [number(grid, FIELDS[1].3)?, number(padding, FIELDS[2].3)?], self.boundary.values()?)
+            [number(grid, FIELDS[1].3)?, number(padding, FIELDS[2].3)?], self.boundary.values()?, local.as_deref())
     }
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
@@ -62,19 +81,18 @@ impl GridDraft
             .child(div().flex().flex_wrap().gap_2().children(self.inputs.iter().map(|input|
                 div().flex_1().min_w(px(175.)).child(input.clone()))))
             .child(self.boundary.render(cx))
+            .child(self.local.render(cx))
             .when_some(error, |pane, error| pane.child(div().id("solver-grid-error").accessibility_id("solver-grid-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
-            .child(div().flex().gap_2()
-                .child(control("solver-grid-apply", "새 조건 적용", 60).track_focus(&self.boundary.apply_focus)
+            .child(div().id("solver-grid-actions").anchor_scroll(Some(self.actions.clone())).flex().gap_2()
+                .child(control("solver-grid-apply", "새 조건 적용", 90).track_focus(&self.apply_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.apply_grid_draft(window, cx))))
-                .child(control("solver-grid-cancel", "취소", 61)
+                .child(control("solver-grid-cancel", "취소", 91)
                     .on_click(cx.listener(|view, _, window, cx| view.cancel_grid_draft(window, cx)))))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && view.conditions.as_ref().and_then(|view| view.grid_draft.as_ref())
-                    .is_some_and(|draft| draft.inputs.iter().all(|input| input.read(cx).committed_value().is_some()))
+                if event.keystroke.key == "escape"
                 {
-                    view.cancel_grid_draft(window, cx);
-                    cx.stop_propagation();
+                    view.escape_grid_draft(window, cx);
                 }
             }))
     }
@@ -92,6 +110,14 @@ impl GridDraft
                 self.boundary.focus_error(window, cx);
             }
             return format!("{error} · {path}");
+        }
+        if let Error::Diagnostic { details, .. } = error
+        {
+            if let Some(path) = details["field_path"].as_str()
+            {
+                self.local.focus_error(path, window, cx);
+                return format!("{error} · {path}");
+            }
         }
         error.to_string()
     }
@@ -113,7 +139,7 @@ impl Workspace
         {
             return;
         };
-        match GridDraft::new(record, revision, self.scroll.clone(), window, cx)
+        match GridDraft::new(record, rows(&view.report["local_mesh_targets"]), revision, self.scroll.clone(), window, cx)
         {
             Ok(draft) =>
             {
@@ -144,14 +170,40 @@ impl Workspace
                 view.pending_grid = Some((draft.command, receipt.new_revision));
                 view.grid_draft = None;
                 view.error = None;
+                self.scroll.set_offset(Default::default());
                 if let Some(focus) = &self.save_revision_focus
                 {
                     focus.focus(window, cx);
                 }
             }
-            Err(error) => view.error = Some(draft.focus_error(&error, window, cx)),
+            Err(error) =>
+            {
+                self.scroll.set_offset(Default::default());
+                view.error = Some(draft.focus_error(&error, window, cx));
+            }
         }
         cx.notify();
+    }
+
+    fn escape_grid_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(draft) = self.conditions.as_ref().and_then(|view| view.grid_draft.as_ref()) else
+        {
+            return;
+        };
+        if draft.local.composing(cx) || draft.inputs.iter().any(|input| input.read(cx).committed_value().is_none())
+        {
+            return;
+        }
+        if draft.local.is_editing()
+        {
+            self.cancel_local_port_rule(window, cx);
+        }
+        else
+        {
+            self.cancel_grid_draft(window, cx);
+        }
+        cx.stop_propagation();
     }
 
     fn cancel_grid_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)

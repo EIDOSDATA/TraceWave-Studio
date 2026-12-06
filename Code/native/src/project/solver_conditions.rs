@@ -35,13 +35,13 @@ impl Project
         self.list_conditions(&document)
     }
 
-    /// @brief 저장 조건의 격자 두 수량과 여섯 면 경계를 새 이름의 조건에 적용한다.
+    /// @brief 저장 조건의 격자 수량과 경계 및 변경한 국부 규칙을 새 이름의 조건에 적용한다.
     pub fn apply_desktop_solver_grid(&mut self, expected: Uuid, source: Uuid, command: Uuid, name: &str,
-        [grid_mm, air_padding_mm]: [f64; 2], boundaries: Option<[&str; 6]>) -> Result<MoveReceipt>
+        [grid_mm, air_padding_mm]: [f64; 2], boundaries: Option<[&str; 6]>, local_mesh: Option<&[Value]>) -> Result<MoveReceipt>
     {
         let key = Uuid::new_v5(&command, b"desktop.solver.grid");
         let hash = canonical_hash(&json!({"expected_revision":expected,"source":source,"name":name,
-            "grid_mm":grid_mm,"air_padding_mm":air_padding_mm,"boundary_conditions":boundaries}))?;
+            "grid_mm":grid_mm,"air_padding_mm":air_padding_mm,"boundary_conditions":boundaries,"local_mesh":local_mesh}))?;
         self.reject_other_response_key(key, &hash, OffsetDateTime::now_utc().unix_timestamp())?;
         if let Some(receipt) = self.replay_or_check(key, command, expected, &hash)?
         {
@@ -69,6 +69,10 @@ impl Project
         else
         {
             settings.remove("boundary_conditions");
+        }
+        if let Some(rules) = local_mesh
+        {
+            settings.insert("local_mesh".to_owned(), json!(rules));
         }
         self.commit_solver_condition(PendingEdit {
             request_key: key, request_hash: hash, command_id: command, revision_id: Uuid::new_v4(),
