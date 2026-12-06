@@ -82,9 +82,10 @@ impl Studio
             "저장 프로젝트 폴더 선택"
         };
         let focus = window.focused(cx).unwrap_or_else(|| self.project_button.clone());
+        let picks_archive = self.recovery.as_ref().is_some_and(RecoveryView::picks_archive);
         let chooser = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
+            files: picks_archive,
+            directories: !picks_archive,
             multiple: false,
             prompt: Some(prompt.into()),
         });
@@ -223,6 +224,14 @@ impl Render for Studio
     {
         let modal = self.workspace.as_ref().is_some_and(|workspace| workspace.read(cx).pcb_import_is_open());
         let compact = window.viewport_size().width < px(780.);
+        let picker_status = if self.recovery.as_ref().is_some_and(RecoveryView::picks_archive)
+        {
+            "ZIP 파일 선택 중"
+        }
+        else
+        {
+            "폴더 선택 중"
+        };
         panel()
             .when(!modal, |view| view.child(self.note.clone())
                 .child(button("open-note", "분리 메모 열기", &self.open_button).on_click(cx.listener(Self::open_note))))
@@ -246,7 +255,7 @@ impl Render for Studio
                             .on_click(cx.listener(Self::begin_recovery))))
                     .child(self.recent.render(cx))))
                 .when(self.choosing_project, |view| view.child(div().id("project-picker-status")
-                    .role(gpui::Role::Status).aria_label("폴더 선택 중").child("폴더 선택 중"))))
+                    .role(gpui::Role::Status).aria_label(picker_status).child(picker_status))))
             .when_some(self.error.clone(), |view, error| {
                 view.child(div().id("note-error").role(gpui::Role::Alert)
                     .aria_label(error.clone()).child(error))

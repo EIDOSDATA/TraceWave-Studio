@@ -168,6 +168,16 @@ pub(crate) fn archive_origin(root: &Path) -> Result<(Option<String>, BTreeSet<Uu
     })
 }
 
+/// @brief 복원한 ZIP의 색인에서 해당 산출물의 누락을 원래 참조와 대조한다.
+pub(crate) fn artifact_was_omitted(root: &Path, reference: &Value) -> Result<bool>
+{
+    Ok(original_index(root)?.is_some_and(|index| index.omitted.iter().any(|item| {
+        reference["uri"].as_str() == Some(item.reference.uri.as_str())
+            && reference["sha256"].as_str() == Some(item.reference.sha256.as_str())
+            && reference["bytes"].as_u64() == Some(item.reference.bytes)
+    })))
+}
+
 pub(crate) fn original_snapshot(root: &Path, id: Uuid) -> Result<Option<Value>>
 {
     Ok(original_index(root)?.and_then(|mut index| index.snapshots.remove(&id)))

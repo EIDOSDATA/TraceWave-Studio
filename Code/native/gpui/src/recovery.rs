@@ -7,6 +7,9 @@ use uuid::Uuid;
 
 use crate::{Studio, project_open_error, recent_projects::display_path, workspace::{Workspace, control, job_state_label, label, section_title}};
 
+mod archive;
+use archive::ArchiveRecovery;
+
 #[derive(Clone, Copy)]
 enum RecoveryCopy
 {
@@ -23,6 +26,7 @@ pub(super) struct RecoveryView
     saved_copy: FocusHandle,
     copy: FocusHandle,
     picking_target: Option<RecoveryCopy>,
+    archive: ArchiveRecovery,
     loading: bool,
     publishing: bool,
     report: Option<(PathBuf, DesktopRecoveryPreview)>,
@@ -36,11 +40,20 @@ impl RecoveryView
             refresh: cx.focus_handle().tab_index(7).tab_stop(true), original: cx.focus_handle().tab_index(8).tab_stop(true),
             saved_copy: cx.focus_handle().tab_index(8).tab_stop(true),
             copy: cx.focus_handle().tab_index(9).tab_stop(true), picking_target: None,
-            loading: false, publishing: false, report: None }
+            archive: ArchiveRecovery::new(cx), loading: false, publishing: false, report: None }
+    }
+
+    pub(super) fn picks_archive(&self) -> bool
+    {
+        self.archive.picks_archive()
     }
 
     pub(super) fn picker_prompt(&self) -> &'static str
     {
+        if let Some(prompt) = self.archive.picker_prompt()
+        {
+            return prompt;
+        }
         match self.picking_target
         {
             Some(RecoveryCopy::Candidate) => "복구 사본을 만들 상위 폴더 선택",
@@ -81,14 +94,19 @@ impl RecoveryView
                 .child(control("recovery-copy-candidate", "복구 사본 만들어 열기", 9).track_focus(&self.copy)
                     .on_click(cx.listener(|studio, event, window, cx|
                         studio.choose_recovery_destination(event, RecoveryCopy::Candidate, window, cx)))))
-            .child(control("recovery-close", "닫기", 10).on_click(cx.listener(Studio::close_recovery))));
+            .when(!self.loading, |actions| self.archive.controls(actions, cx))
+            .child(control("recovery-close", "닫기", 13).on_click(cx.listener(Studio::close_recovery))));
         if self.loading
         {
-            return panel.child(status("저장 개정 확인 중"));
+            return panel.child(status("복구 자료 확인 중"));
+        }
+        if let Some(archive) = self.archive.render()
+        {
+            return panel.child(archive);
         }
         let Some((path, report)) = &self.report else
         {
-            return panel.child(status("비교할 프로젝트 폴더를 선택하십시오."));
+            return panel.child(status("비교할 프로젝트 폴더나 복원할 보존 ZIP을 선택하십시오."));
         };
         let saved = &report.saved;
         let extension = match &report.candidate
@@ -184,6 +202,11 @@ impl Studio
         {
             return;
         };
+        if let Some(pick) = recovery.archive.take_pick()
+        {
+            self.read_archive_selection(chosen, pick, focus, window, cx);
+            return;
+        }
         if let Some(selection) = recovery.picking_target.take()
         {
             match chosen
@@ -233,6 +256,7 @@ impl Studio
         };
         recovery.loading = true;
         recovery.report = None;
+        recovery.archive.clear();
         self.error = None;
         let session = recovery.session;
         cx.spawn_in(window, async move |entity, cx| {

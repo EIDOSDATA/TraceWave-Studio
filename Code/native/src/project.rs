@@ -1674,7 +1674,16 @@ impl Project
         let id = dataset.to_string();
         let record = records.iter().find(|record| record["id"].as_str() == Some(&id))
             .ok_or(Error::Schema("이 개정에 등록되지 않은 복소 자료입니다."))?;
-        self.read_artifact_reference(&record[kind], 8 * 1024 * 1024)
+        let reference = &record[kind];
+        match self.read_artifact_reference(reference, 8 * 1024 * 1024)
+        {
+            Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound && self.original_path.is_some()
+                && crate::archive::artifact_was_omitted(&self.root, reference)? =>
+            {
+                Err(Error::MissingArtifact("이 복소 결과의 원문은 보존 ZIP에서 빠져 있습니다. 원래 프로젝트에서 확인하십시오."))
+            }
+            result => result,
+        }
     }
 
     /// @brief 프로젝트 상대 참조의 바이트 수와 SHA-256을 검증한다.
