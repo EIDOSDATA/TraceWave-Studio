@@ -8,8 +8,10 @@ use std::path::Path;
 use uuid::Uuid;
 
 mod copy;
+mod authority;
 mod work;
 
+pub use authority::{DesktopEditAuthority, DesktopRecoveredEdit};
 pub use work::{DesktopRecoveryJob, DesktopRecoveryWork};
 
 const CHANGE_ROWS: usize = 24;

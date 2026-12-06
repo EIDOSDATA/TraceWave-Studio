@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::{Studio, project_open_error, recent_projects::display_path, workspace::{Workspace, control, job_state_label, label, section_title}};
 
 mod archive;
+mod authority;
 use archive::ArchiveRecovery;
 
 #[derive(Clone, Copy)]
@@ -25,6 +26,8 @@ pub(super) struct RecoveryView
     original: FocusHandle,
     saved_copy: FocusHandle,
     copy: FocusHandle,
+    authority_focus: FocusHandle,
+    authority: Option<authority::EditAuthority>,
     picking_target: Option<RecoveryCopy>,
     archive: ArchiveRecovery,
     loading: bool,
@@ -40,6 +43,7 @@ impl RecoveryView
             refresh: cx.focus_handle().tab_index(7).tab_stop(true), original: cx.focus_handle().tab_index(8).tab_stop(true),
             saved_copy: cx.focus_handle().tab_index(8).tab_stop(true),
             copy: cx.focus_handle().tab_index(9).tab_stop(true), picking_target: None,
+            authority_focus: cx.focus_handle().tab_index(10).tab_stop(true), authority: None,
             archive: ArchiveRecovery::new(cx), loading: false, publishing: false, report: None }
     }
 
@@ -67,6 +71,10 @@ impl RecoveryView
     {
         let mut panel = div().w_full().flex_1().min_h_0().flex().flex_col().gap_2()
             .child(section_title("저장본과 복구 후보"));
+        if let (Some(view), Some((path, _))) = (&self.authority, &self.report)
+        {
+            return panel.child(view.render(path,cx));
+        }
         if self.publishing
         {
             return panel.child(status("복구 사본 저장 중"));
@@ -94,6 +102,8 @@ impl RecoveryView
                 .child(control("recovery-copy-candidate", "복구 사본 만들어 열기", 9).track_focus(&self.copy)
                     .on_click(cx.listener(|studio, event, window, cx|
                         studio.choose_recovery_destination(event, RecoveryCopy::Candidate, window, cx)))))
+            .when(self.report.is_some(), |actions| actions.child(control("recovery-edit-authority","편집 영수증 확인",10)
+                .track_focus(&self.authority_focus).on_click(cx.listener(|studio, _, window, cx| studio.open_edit_authority(window,cx)))))
             .when(!self.loading, |actions| self.archive.controls(actions, cx))
             .child(control("recovery-close", "닫기", 13).on_click(cx.listener(Studio::close_recovery))));
         if self.loading
@@ -256,6 +266,7 @@ impl Studio
         };
         recovery.loading = true;
         recovery.report = None;
+        recovery.authority = None;
         recovery.archive.clear();
         self.error = None;
         let session = recovery.session;

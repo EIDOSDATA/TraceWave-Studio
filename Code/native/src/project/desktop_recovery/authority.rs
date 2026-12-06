@@ -1,0 +1,83 @@
+//! @brief 실행 요청을 다시 보내지 않고 하나의 기록자 상태에서 편집 영수증과 개정을 확인한다.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde::Deserialize;
+use uuid::Uuid;
+
+use super::super::{DesktopProjectHeader, NativeCommand, ReceiptRecord, STATE_FILE, read_bounded};
+use crate::{Error, Result, canonical_hash};
+
+/// @brief 접수한 편집 영수증을 검증한 결과다.
+pub struct DesktopRecoveredEdit
+{
+    pub revision: Uuid,
+    pub parents: Vec<Uuid>,
+    pub revision_hash: String,
+    pub file_hash: String,
+    pub changes: usize,
+    pub template_instance: Option<Uuid>,
+}
+
+/// @brief 같은 상태 파일에서 읽은 저장 개정, 최신 개정과 해당 명령의 영수증이다.
+pub struct DesktopEditAuthority
+{
+    pub project: Uuid,
+    pub command: Uuid,
+    pub saved: Uuid,
+    pub head: Uuid,
+    pub receipt: Option<DesktopRecoveredEdit>,
+}
+
+#[derive(Deserialize)]
+struct Journal
+{
+    receipts: BTreeMap<Uuid,ReceiptRecord>,
+    #[serde(default)]
+    quarantined_revisions: BTreeSet<Uuid>,
+}
+
+impl DesktopEditAuthority
+{
+    /// @brief 단일 상태 사본의 현재·저장 개정과 영수증에 등록된 개정 원본을 검증한다.
+    pub fn read(path: &Path, command: Uuid) -> Result<Self>
+    {
+        let raw = read_bounded(&path.join(STATE_FILE))?;
+        let header = DesktopProjectHeader::parse(&raw)?;
+        let journal: Journal = serde_json::from_slice(&raw)?;
+        header.read_document(path,header.saved)?;
+        if header.saved != header.head
+        {
+            header.read_document(path,header.head)?;
+        }
+        let mut matches = journal.receipts.into_values().filter(|entry| entry.command_id == command);
+        let receipt = matches.next().map(|entry| {
+            let receipt = entry.receipt;
+            let revision = receipt.new_revision;
+            if matches.next().is_some() || receipt.project_id != header.project_id
+                || journal.quarantined_revisions.contains(&revision)
+            {
+                return Err(Error::Integrity("명령 영수증과 프로젝트의 등록 개정이 일치하지 않습니다."));
+            }
+            let document = header.read_document(path,revision)?;
+            if canonical_hash(&document)? != receipt.revision_hash
+            {
+                return Err(Error::Integrity("영수증의 정규 개정 해시가 다릅니다."));
+            }
+            let file_hash = header.revisions[&revision].sha256.clone();
+            let parents = serde_json::from_value(document["parent_revision_ids"].clone())?;
+            let template_instance = if let Some(NativeCommand::Template {instance,..}) = entry.native_command
+            {
+                Some(instance)
+            }
+            else
+            {
+                None
+            };
+            Ok(DesktopRecoveredEdit {revision, parents, revision_hash:receipt.revision_hash, file_hash,
+                changes:receipt.changed_ids.len(), template_instance})
+        }).transpose()?;
+        Ok(Self {project:header.project_id, command, saved:header.saved, head:header.head, receipt})
+    }
+}
