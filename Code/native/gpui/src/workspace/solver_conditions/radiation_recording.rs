@@ -59,7 +59,7 @@ pub(super) fn calculated(recording: &Value) -> Div
             &headers[..columns], &[1, 2, 2, 4, 4][..columns], axes))
 }
 
-fn frequencies(value: &Value) -> String
+pub(super) fn frequencies(value: &Value) -> String
 {
     rows(value).iter().map(|value| shown(value, "Hz")).collect::<Vec<_>>().join(", ")
 }

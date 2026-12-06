@@ -10,6 +10,7 @@ use uuid::Uuid;
 mod field_draft;
 mod field_recording;
 mod grid_draft;
+mod independent_loss;
 use field_draft::FieldDraft;
 mod mesh_preview;
 mod radiation_draft;

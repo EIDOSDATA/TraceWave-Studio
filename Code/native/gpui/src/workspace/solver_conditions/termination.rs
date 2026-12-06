@@ -1,6 +1,6 @@
 //! @brief 저장 조건의 계산 단계와 에너지 종료 비율을 읽고 새 조건으로 적용한다.
 
-use super::{MeshPreview, Section, Workspace, condition_card, control, field_recording, label, radiation_recording, rows,
+use super::{MeshPreview, Section, Workspace, condition_card, control, field_recording, independent_loss, label, radiation_recording, rows,
     section_title, shown, table_with_spans, text, uuid};
 use crate::note::Note;
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, px};
@@ -31,12 +31,13 @@ pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>,
     }).collect();
     let field = settings["field_probe"].is_object();
     let radiation = settings["radiation"].is_object();
-    let preview_button = match (field, radiation)
+    let preview_button = match (settings["power_balance"].is_object(), field, radiation)
     {
-        (true, true) => Some(("solver-output-preview-open", "필드·방사 기록 미리보기")),
-        (true, false) => Some(("solver-field-preview-open", "필드 기록 미리보기")),
-        (false, true) => Some(("solver-radiation-preview-open", "방사 기록 미리보기")),
-        (false, false) => None,
+        (true, _, _) => Some(("solver-loss-preview-open", "기록 지원 검사")),
+        (false, true, true) => Some(("solver-output-preview-open", "필드·방사 기록 미리보기")),
+        (false, true, false) => Some(("solver-field-preview-open", "필드 기록 미리보기")),
+        (false, false, true) => Some(("solver-radiation-preview-open", "방사 기록 미리보기")),
+        (false, false, false) => None,
     };
     condition_card(condition).when_some(edit, |card, edit| card.child(div().flex()
         .child(control("solver-stop-edit", "새 종료 조건 편집", 43).track_focus(edit.termination)
@@ -44,6 +45,7 @@ pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>,
         .child(table_with_spans("solver-stop-values", "저장 종료 조건", &["종료 항목", "저장 값"], &[2, 1], data))
         .child(field_recording::saved(&settings["field_probe"], edit.map(|edit| edit.field), cx))
         .child(radiation_recording::saved(&settings["radiation"], edit.map(|edit| edit.radiation), cx))
+        .child(independent_loss::saved(settings))
         .when_some(preview_button, |card, (id, title)| card
             .child(div().flex().child(control(id, title, 46)
                 .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx)))))
