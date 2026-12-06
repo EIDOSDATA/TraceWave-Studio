@@ -1,13 +1,13 @@
 //! @brief 선택한 결과의 고정 목표 평가, 당시 기준과 실제 표본을 표시한다.
 
-use gpui::{Context, Div, FocusHandle, Role, div, prelude::*, px};
+use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 use tracewave_core::{Project, TargetAssessmentQuery};
 use uuid::Uuid;
 
 use super::network::{impedance, scalar};
 use super::{action, action_with_focus, array, source_button, status, table_with_spans};
-use crate::workspace::{Workspace, control, section_title};
+use crate::workspace::{Workspace, control, scroll_focus, scroll_focus_if, section_title};
 
 const PAGE_SIZE: usize = 201;
 
@@ -22,6 +22,11 @@ pub(super) struct TargetAssessmentView
     previous: FocusHandle,
     next: FocusHandle,
     launch: FocusHandle,
+    original: Option<Value>,
+    original_button: FocusHandle,
+    original_body: FocusHandle,
+    original_anchor: ScrollAnchor,
+    _original_scroll: [Subscription; 2],
     draft: Option<review::Draft>,
     notice: Option<String>,
     error: Option<String>,
@@ -29,11 +34,19 @@ pub(super) struct TargetAssessmentView
 
 impl TargetAssessmentView
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
+        let original_button = cx.focus_handle().tab_index(67).tab_stop(true);
+        let original_body = cx.focus_handle().tab_index(68).tab_stop(true);
+        let original_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let subscriptions = [
+            scroll_focus_if(&original_button, &original_anchor, Window::last_input_was_keyboard, window, cx),
+            scroll_focus(&original_body, &original_anchor, window, cx),
+        ];
         Self {selected:None,summary:Value::Null,page:Value::Null,criterion:0,draft:None,notice:None,error:None,
             previous:cx.focus_handle().tab_index(84).tab_stop(true),next:cx.focus_handle().tab_index(85).tab_stop(true),
-            launch:cx.focus_handle().tab_index(71).tab_stop(true)}
+            launch:cx.focus_handle().tab_index(71).tab_stop(true),original:None,original_button,original_body,
+            original_anchor,_original_scroll:subscriptions}
     }
 
     pub(super) fn has_draft(&self) -> bool
@@ -49,6 +62,7 @@ impl TargetAssessmentView
         self.criterion = 0;
         self.notice = None;
         self.error = None;
+        self.original = None;
     }
 
     fn open(&mut self, project: &Project, source: &Value, id: Uuid)
@@ -105,7 +119,7 @@ impl TargetAssessmentView
         panel
     }
 
-    pub(super) fn render(&self, source: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, source: &Value, identity: Div, cx: &mut Context<Workspace>) -> Div
     {
         let mut panel = div().w_full().flex().flex_col().gap_2();
         if let Some(error) = &self.error
@@ -131,16 +145,95 @@ impl TargetAssessmentView
         }
         if self.summary.is_null()
         {
-            return panel;
+            return panel.when(source.is_object(), |panel| panel.child(identity));
         }
         let report = &self.summary["assessment"];
         let criteria = array(&report["criteria"]);
         let name = text(&self.summary["entry"]["name"]);
         panel.child(status("target-assessment-summary",format!("{name} · {}",decision(&report["status"]))))
+            .when_some(frequency_band(report), |panel, span| panel.child(status("target-assessment-band-range", span)))
+            .child(div().id("target-original-area").anchor_scroll(Some(self.original_anchor.clone())).flex().flex_col().gap_2()
+                .child(div().flex().child(self.original_controls(cx)))
+                .when_some(self.original.as_ref(), |panel, original| panel.child(self.original_panel(original, cx))))
             .child(div().flex().flex_wrap().gap_3()
                 .child(div().min_w(px(380.)).flex_1().flex().flex_col().gap_2()
                     .child(self.criteria(criteria,cx)).child(self.sample_table(report,cx)))
                 .child(provenance(&self.summary,source)))
+    }
+
+    fn read_original(&mut self, project: &Project, source: &Value, id: Uuid, offset: usize)
+    {
+        match project.read_desktop_target_original(&source["source"], &source["pin"], id, offset)
+        {
+            Ok(page) =>
+            {
+                self.original = Some(page);
+                self.error = None;
+            }
+            Err(error) =>
+            {
+                self.error = Some(error.to_string());
+            }
+        }
+    }
+
+    fn original_controls(&self, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
+    {
+        let label = if self.original.is_some()
+        {
+            "목표 원문 닫기"
+        }
+        else
+        {
+            "목표 원문 보기"
+        };
+        control("target-assessment-original-open", label, 67).track_focus(&self.original_button)
+            .aria_selected(self.original.is_some())
+            .on_click(cx.listener(|workspace, _, window, cx| {
+                let next = workspace.update_results(|view, project| {
+                    let assessment = &mut view.target_assessment;
+                    if assessment.original.take().is_some()
+                    {
+                        return Some(assessment.original_button.clone());
+                    }
+                    let id = assessment.selected?;
+                    assessment.read_original(project, &view.detail, id, 0);
+                    assessment.original.as_ref().map(|_| assessment.original_body.clone())
+                }).flatten();
+                if let Some(focus) = next
+                {
+                    window.on_next_frame(move |window, cx| {
+                        focus.focus(window, cx);
+                        window.refresh();
+                    });
+                }
+                cx.notify();
+            }))
+    }
+
+    fn original_panel(&self, original: &Value, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
+    {
+        let navigation = [("target-original-prev", "이전 원문", "previous_offset"),
+            ("target-original-next", "다음 원문", "next_offset")];
+        let controls = navigation.into_iter().enumerate().filter_map(|(index, (id, title, key))| {
+            let offset = original[key].as_u64()? as usize;
+            Some(control(id, title, 69 + index as isize).on_click(action_with_focus(cx, move |view, project| {
+                let assessment = &mut view.target_assessment;
+                let id = assessment.selected?;
+                assessment.read_original(project, &view.detail, id, offset);
+                Some(assessment.original_body.clone())
+            })))
+        });
+        div().id("target-original-body").accessibility_id("target-original-body").role(Role::Group)
+            .aria_label("봉인한 목표의 원문").track_focus(&self.original_body)
+            .flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
+            .child(section_title("봉인한 당시 목표"))
+            .child(status("target-original-revision", format!("목표 개정 {}", text(&original["target_revision_id"]))))
+            .child(status("target-original-hash", format!("원문 SHA-256 {}", text(&original["sha256"]))))
+            .child(status("target-original-page", format!("JSON 표시 {}–{} / {}자",
+                number(&original["offset"]) + 1, number(&original["end"]), number(&original["total"]))))
+            .child(div().flex().gap_2().children(controls))
+            .child(status("target-original-content", text(&original["text"]).to_owned()).font_family("Consolas"))
     }
 
     fn criteria(&self, criteria: &[Value], cx: &mut Context<Workspace>) -> Div
@@ -227,6 +320,14 @@ fn sample_cells(point: &Value, scale: f64, unit: &str, metric_unit: &Value) -> V
     vec![hz,value,decision(&point["status"]).to_owned(),reason]
 }
 
+fn frequency_band(report: &Value) -> Option<String>
+{
+    let low = report["frequency_min_hz"].as_f64()?;
+    let high = report["frequency_max_hz"].as_f64()?;
+    let (scale, unit) = frequency_unit(&report["frequency_max_hz"]);
+    Some(format!("평가 표본 범위 {}–{} {unit}", scalar(low / scale), scalar(high / scale)))
+}
+
 fn estimated_span(criterion: &Value, scale: f64, unit: &str) -> Option<String>
 {
     let estimate = &criterion["sampled_estimate"];
@@ -251,7 +352,12 @@ fn provenance(summary: &Value, source: &Value) -> Div
     let plane = port.and_then(|index| descriptor["reference_planes"][index].as_str()).unwrap_or("미정");
     let reference = port.map_or_else(|| "미정".to_owned(),|index| impedance(&descriptor["z0_ohm"][index]));
     let reference_label = if descriptor["z0_frequency_dependent"] == true {"첫 표본 Z0"} else {"자료 Z0"};
-    let changed = if summary["target_changed"] == true {"당시 평가와 현재 목표 개정이 다릅니다."} else {"현재 목표 개정과 일치합니다."};
+    let changed = match summary["current_target_revision"].as_str()
+    {
+        None => "현재 목표 개정 미기록".to_owned(),
+        Some(current) if summary["target_changed"] == true => format!("현재 목표 {current} · 당시와 다름"),
+        Some(current) => format!("현재 목표 {current} · 당시와 일치"),
+    };
     let refs = |rows: &Value| {
         let lines = array(rows).iter().filter_map(Value::as_str).collect::<Vec<_>>();
         if lines.is_empty() {"미정".to_owned()} else {lines.join(" · ")}
@@ -259,8 +365,10 @@ fn provenance(summary: &Value, source: &Value) -> Div
     div().w(px(224.)).flex_none().flex().flex_col().gap_2()
         .child(section_title("당시 목표와 원본"))
         .child(status("target-assessment-original-target",format!("목표 {} · 개정 {}",text(&target["name"]),text(&assessment["target_revision_id"]))))
-        .child(status("target-assessment-current-target",format!("{changed} 현재 개정 {}",text(&summary["current_target_revision"]))))
+        .child(status("target-assessment-current-target",changed))
         .child(status("target-assessment-project-revision",format!("평가 입력 개정 {}",text(&evidence["project_revision"]))))
+        .child(status("target-assessment-result-revision",format!("자료 입력 개정 {}",text(&source["source_revision"]["id"]))))
+        .child(status("target-assessment-result-digest",format!("복소 원본 SHA-256 {}",text(&source["pin"]["dataset_sha256"]))))
         .child(status("target-assessment-port",format!("자료 포트 {port_name} · 기준면 {plane}")))
         .child(status("target-assessment-basis",format!("요청 기준면 {} · {reference_label} {reference}",text(&context["reference_plane"]))))
         .child(status("target-assessment-target-refs",format!("목표 출처 {}",refs(&assessment["source_refs"]))))

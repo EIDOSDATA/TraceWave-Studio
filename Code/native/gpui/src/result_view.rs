@@ -146,7 +146,7 @@ impl ResultView
             export: ExportView::new(scroll, window, cx),
             import: ImportView::new(cx),
             measurement: MeasurementView::new(cx),
-            target_assessment: TargetAssessmentView::new(cx),
+            target_assessment: TargetAssessmentView::new(scroll, window, cx),
             advanced: AdvancedView::default(),
             matching: MatchingView::new(cx),
             transform: TransformView::new(cx),
@@ -625,7 +625,7 @@ impl ResultView
         }
         if self.tab == Tab::Targets
         {
-            return panel.child(self.target_assessment.render(&self.detail,cx));
+            return panel.child(self.target_assessment.render(&self.detail, self.source_identity(), cx));
         }
         if self.tab == Tab::Advanced
         {

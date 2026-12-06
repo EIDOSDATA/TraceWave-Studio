@@ -6,6 +6,13 @@ const SCHEMA: &str = "rfad.target-assessment/0.1";
 const ARTIFACT_LIMIT: u64 = 8 * 1024 * 1024;
 const TARGET_LIMIT: usize = 64 * 1024;
 const POINT_PREVIEW: usize = 8;
+const ORIGINAL_PAGE_CHARS: usize = 2048;
+
+enum AssessmentRead
+{
+    View(TargetAssessmentQuery),
+    Original { offset: usize },
+}
 
 pub enum TargetAssessmentQuery
 {
@@ -51,7 +58,7 @@ impl Project
         let current = self.read_revision(expected)?;
         let entries = &current["extensions"][crate::project::NETWORK_LIBRARY]["assessments"];
         let entry = entry(entries.as_array().into_iter().flatten(), id)?;
-        self.target_assessment(entry, &current, None, query)
+        self.target_assessment(entry, &current, None, AssessmentRead::View(query))
     }
 
     /// @brief 선택한 복소 원본과 평가의 당시 자료를 함께 검증하고 사용자가 고른 부분을 반환한다.
@@ -60,10 +67,19 @@ impl Project
         let source = self.pinned_source(source, pin)?;
         let entry = entry(source.assessments.iter(), id)?;
         let current = self.read_revision(self.head())?;
-        self.target_assessment(entry, &current, Some(&source), query)
+        self.target_assessment(entry, &current, Some(&source), AssessmentRead::View(query))
     }
 
-    fn target_assessment(&self, entry: &Value, current: &Value, source: Option<&ResultSource>, query: TargetAssessmentQuery) -> Result<Value>
+    /// @brief GPUI에서 고정 원본과 평가의 해시를 검사한 뒤 당시 목표 JSON의 한 페이지를 읽는다.
+    pub fn read_desktop_target_original(&self, source: &Value, pin: &Value, id: Uuid, offset: usize) -> Result<Value>
+    {
+        let source = self.pinned_source(source, pin)?;
+        let entry = entry(source.assessments.iter(), id)?;
+        let current = self.read_revision(self.head())?;
+        self.target_assessment(entry, &current, Some(&source), AssessmentRead::Original {offset})
+    }
+
+    fn target_assessment(&self, entry: &Value, current: &Value, source: Option<&ResultSource>, query: AssessmentRead) -> Result<Value>
     {
         let artifact = &entry["artifact"];
         let prefix = format!("{}/", self.api_path()?);
@@ -98,7 +114,7 @@ impl Project
         }
         let output = match query
         {
-            TargetAssessmentQuery::Summary =>
+            AssessmentRead::View(TargetAssessmentQuery::Summary) =>
             {
                 let revision = current["targets"].as_array().into_iter().flatten()
                     .find(|target| target["id"] == entry["target_id"]).map(|target| &target["revision_id"]);
@@ -107,7 +123,7 @@ impl Project
                 json!({"profile":crate::project::NETWORK_IMPORT_PROFILE,"entry":entry,"assessment":report,
                     "current_target_revision":revision,"target_changed":changed})
             }
-            TargetAssessmentQuery::Points {criterion, offset, limit} =>
+            AssessmentRead::View(TargetAssessmentQuery::Points {criterion, offset, limit}) =>
             {
                 let criteria = report["criteria"].as_array().ok_or(Error::Integrity("봉인한 평가의 기준 목록이 없습니다."))?;
                 let selected = criteria.get(criterion).ok_or(Error::Schema("평가 기준의 위치가 범위를 벗어났습니다."))?;
@@ -119,6 +135,21 @@ impl Project
                 let end = (offset + limit).min(points.len());
                 json!({"profile":crate::project::NETWORK_IMPORT_PROFILE,"points":&points[offset..end],
                     "offset":offset,"total":points.len(),"next_offset":(end < points.len()).then_some(end)})
+            }
+            AssessmentRead::Original {offset} =>
+            {
+                let content = serde_json::to_string_pretty(target)?;
+                let total = content.chars().count();
+                if offset >= total
+                {
+                    return Err(Error::Schema("당시 목표 원문의 시작 위치가 범위를 벗어났습니다."));
+                }
+                let page: String = content.chars().skip(offset).take(ORIGINAL_PAGE_CHARS).collect();
+                let end = offset + page.chars().count();
+                json!({"target_revision_id":target["revision_id"],"sha256":report["target_hash"],"text":page,
+                    "offset":offset,"end":end,"total":total,
+                    "previous_offset":(offset > 0).then_some(offset.saturating_sub(ORIGINAL_PAGE_CHARS)),
+                    "next_offset":(end < total).then_some(end)})
             }
         };
         bounded_result(output)
