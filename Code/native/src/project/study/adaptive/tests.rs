@@ -2,7 +2,8 @@
 
 use super::{Limits, Project, Uuid, json};
 use std::fs;
-use std::path::{Path, PathBuf};
+use crate::project::recorded_fixture::copy_project;
+use std::path::PathBuf;
 
 /// @brief 한도 경계는 허용하고 초과값, 빈 회차와 정수가 아닌 규칙 수를 거절한다.
 #[test]
@@ -24,26 +25,6 @@ fn adaptive_budget_bounds_are_inclusive()
     let mut invalid = input;
     invalid["max_rules"] = json!(1.5);
     assert!(Limits::read(&invalid).is_err());
-}
-
-/// @brief 잠금과 링크를 제외한 보존 사본을 임시 위치에 복사한다.
-fn copy_project(source: &Path, target: &Path)
-{
-    fs::create_dir(target).unwrap();
-    for entry in fs::read_dir(source).unwrap()
-    {
-        let entry = entry.unwrap();
-        let kind = entry.file_type().unwrap();
-        let destination = target.join(entry.file_name());
-        if kind.is_dir()
-        {
-            copy_project(&entry.path(), &destination);
-        }
-        else if kind.is_file() && entry.file_name() != ".write.lock"
-        {
-            fs::copy(entry.path(), destination).unwrap();
-        }
-    }
 }
 
 /// @brief 실제 전계에서 새 후보를 만든 연구와 147 MiB 및 한 점 선택의 종료 사유를 분리한다.

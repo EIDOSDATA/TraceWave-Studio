@@ -1,5 +1,7 @@
 //! @brief 해석 결과의 직접 방사 표본을 GUI 그래프의 기록 각도 격자로 투영한다.
 
+mod cut;
+
 use crate::solver::RadiationObservations;
 use crate::{Error, Result};
 

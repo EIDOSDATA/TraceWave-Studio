@@ -72,6 +72,8 @@ mod solver_view;
 pub(crate) mod checkpoint_sources;
 pub(crate) mod solver_preview;
 #[cfg(test)]
+mod recorded_fixture;
+#[cfg(test)]
 mod solver_review_fixture;
 pub use desktop_solver::{DesktopSolverPlan, DesktopSolverPreparation};
 pub use solver_preview::PreparedSolverPreview;
