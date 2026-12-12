@@ -32785,9 +32785,9 @@
       "path": "01_개발문서/07_검증/437_Rust_개정_이력과_저장_복구.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 18635,
-      "working_tree_sha256": "74774f3102716acddfebef7991fe81b47e956de442be5cc3d2e9db77332a0c7b",
-      "text_lines": 129,
+      "bytes": 20787,
+      "working_tree_sha256": "ec18dbf32fc7917809b3f2571f59482ce22a0dc4785408bbd6326e022c987015",
+      "text_lines": 140,
       "text_status": "utf8_read"
     },
     {
@@ -33438,8 +33438,8 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 16289,
-      "working_tree_sha256": "f62903131b3120d22705133f55324353717bc3f1cccf080fde8bf0c7e3beaccb",
+      "bytes": 16244,
+      "working_tree_sha256": "ce64955dacda9fb5e8f771c729a83d7117059181a61e7970917a4cfa328b0a63",
       "text_lines": 70,
       "text_status": "utf8_read"
     },
@@ -33447,8 +33447,8 @@
       "path": "01_개발문서/09_개발계획/08_새채팅_개발인계.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 5787,
-      "working_tree_sha256": "f91bbe35fe00614c54dca33c55bff0f0a703a3ef1c5e43e5186dad485a4127da",
+      "bytes": 5746,
+      "working_tree_sha256": "d54f87711ff2bbb0780861147f40b2c84e8857ef18ae29d554a24801e2709189",
       "text_lines": 56,
       "text_status": "utf8_read"
     },

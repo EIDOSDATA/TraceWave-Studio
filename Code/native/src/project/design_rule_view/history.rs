@@ -20,6 +20,7 @@ pub(super) enum Kind
     Target,
     Connections,
     Manufacturing,
+    Integrated,
 }
 
 /// @brief 보고서 본문과 소유 개정을 함께 대조하기 위한 목록 항목이다.
@@ -103,7 +104,7 @@ impl Index
 impl Entry
 {
     /// @brief 임의의 보고서를 접수하지 않고 코어 검사 결과의 소유자와 개정 해시를 확인한다.
-    fn from_report(project: &Project, kind: Kind, report: &Value, report_id: String) -> Result<Self>
+    fn from_report(project: &Project, kind: Kind, report: &Value, report_id: String) -> Result<(Self, Value)>
     {
         let revision_id: Uuid = serde_json::from_value(report["revision_id"].clone())?;
         let document = project.read_revision(revision_id)?;
@@ -113,14 +114,15 @@ impl Entry
         {
             return Err(Error::Integrity("규칙 검사 결과와 프로젝트의 저장 개정이 다릅니다."));
         }
-        Ok(Self
+        let entry = Self
         {
             report_id,
             kind,
             revision_id,
             revision_hash,
             scope: report["scope"].clone(),
-        })
+        };
+        Ok((entry, document))
     }
 }
 
@@ -129,7 +131,7 @@ pub(super) fn record(project: &Project, kind: Kind, report: &Value) -> Result<()
 {
     let raw = canonical_bytes(&json!({"kind": kind, "report": report}))?;
     check_size(&raw)?;
-    let entry = Entry::from_report(project, kind, report, sha256(&raw))?;
+    let (entry, _) = Entry::from_report(project, kind, report, sha256(&raw))?;
     if entry.revision_id != project.saved_revision()
     {
         return Err(Error::Conflict("저장 개정이 바뀌어 검사 결과를 보존할 수 없습니다."));
@@ -182,6 +184,12 @@ impl Project
     /// @brief 재계산 없이 당시의 검사 원문을 읽고 저장 개정과 본문 해시를 대조한다.
     pub fn desktop_rule_report(&self, report_id: &str) -> Result<Value>
     {
+        self.read_rule_report(report_id, None).map(|(report, _)| report)
+    }
+
+    /// @brief 원문을 검증할 때 읽은 개정을 입력 경로 복원에도 그대로 사용한다.
+    pub(super) fn read_rule_report(&self, report_id: &str, expected: Option<Kind>) -> Result<(Value, Value)>
+    {
         let folder = self.root.join(FOLDER);
         let index = Index::load(&folder, self.id())?;
         let entry = index.entries.into_iter().find(|entry| entry.report_id == report_id)
@@ -199,10 +207,15 @@ impl Project
         let mut body: Value = serde_json::from_slice(&raw)?;
         let kind = serde_json::from_value(body["kind"].take())?;
         let report = body["report"].take();
-        if Entry::from_report(self, kind, &report, report_id.to_owned())? != entry
+        let (actual, document) = Entry::from_report(self, kind, &report, report_id.to_owned())?;
+        if actual != entry
         {
             return Err(Error::Integrity("규칙 검사 목록의 대상이나 검사 범위가 다릅니다."));
         }
-        Ok(report)
+        if expected.is_some_and(|required| actual.kind != required)
+        {
+            return Err(Error::Conflict("요청한 종류의 설계 검사 보고서가 아닙니다."));
+        }
+        Ok((report, document))
     }
 }

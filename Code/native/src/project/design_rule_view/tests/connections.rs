@@ -16,7 +16,7 @@ const OPEN: Uuid = Uuid::from_u128(2414);
 const DIRECT: Uuid = Uuid::from_u128(2415);
 
 /// @brief 선의 입력 순서를 섞어도 UUID별로 같은 두 성분을 얻을 수 있게 한다.
-fn source() -> Value
+pub(super) fn source() -> Value
 {
     let mut document = super::initial();
     let line = |id: Uuid, name: &str, start: f64, end: f64|

@@ -2,6 +2,7 @@
 
 mod board;
 mod connections;
+mod integrated;
 mod manufacturing;
 mod parameters;
 mod process_conditions;

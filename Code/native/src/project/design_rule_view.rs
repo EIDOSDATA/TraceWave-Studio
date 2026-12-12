@@ -9,6 +9,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 mod history;
+mod integrated;
+mod quantity_input;
+
+pub use quantity_input::DesktopRuleInput;
+
 #[cfg(test)]
 mod tests;
 
@@ -63,56 +68,6 @@ impl Section
             Self::Parameter => matches!(key, "target_id" | "parameter_id"),
             Self::Connection | Self::Manufacturing => key == "record_id",
         }
-    }
-}
-
-/// @brief 검사 경로가 가리키는 기존 제조 규칙 또는 기판 목표의 단일 수량이다.
-#[derive(Clone, Copy)]
-pub struct DesktopRuleInput
-{
-    section: Section,
-    owner: Uuid,
-    field: &'static str,
-}
-
-impl DesktopRuleInput
-{
-    /// @brief 현재 문서에서 저장된 수량을 정확히 가리키는 검사 경로만 연결한다.
-    pub fn from_path(document: &Value, path: &str) -> Option<Self>
-    {
-        let mut parts = path.split('.');
-        let collection = parts.next()?;
-        let owner_key = parts.next()?;
-        let group = parts.next()?;
-        let field = parts.next()?;
-        if parts.next().is_some()
-        {
-            return None;
-        }
-        let (section, field) = match (collection, group)
-        {
-            ("manufacturing_profiles", "rules") =>
-                (Section::Manufacturing, RULES.iter().find(|rule| rule.0 == field)?.0),
-            ("targets", "constraints") =>
-                (Section::Target, BOARD_LIMITS.iter().find(|limit| limit.0 == field)?.0),
-            _ => return None,
-        };
-        let record = rows(document.get(collection)?).iter().find(|record| record["id"] == owner_key)?;
-        record.get(group)?.get(field)?.get("value_si")?;
-        Some(Self { section, owner: Uuid::parse_str(owner_key).ok()?, field })
-    }
-
-    /// @brief 단일 수량의 원래 규칙 양식 키다.
-    pub fn field(&self) -> &'static str
-    {
-        self.field
-    }
-
-    fn selection(&self) -> Value
-    {
-        let section = if self.section == Section::Manufacturing { "manufacturing_profile" } else { "target" };
-        json!({"section":section,"record_id":(self.section == Section::Manufacturing).then_some(self.owner),
-            "target_id":(self.section == Section::Target).then_some(self.owner),"parameter_id":null})
     }
 }
 
@@ -302,41 +257,6 @@ impl Project
         Ok(report)
     }
 
-    /// @brief 통합 결과 표에 사용할 저장 개정 검사와 그 개정의 객체 이름을 읽는다.
-    pub fn desktop_check_saved_design_rules(&self, expected: Uuid, target: Option<Uuid>, inclusion: &str)
-        -> Result<(Value, BTreeMap<String, DesktopRuleInput>)>
-    {
-        self.check_rule_revision(expected)?;
-        if self.saved_revision() != expected
-        {
-            return Err(Error::Conflict("설계 규칙을 검사하기 전에 현재 개정을 저장하십시오."));
-        }
-        let document = self.read_revision(expected)?;
-        let targets = target.map(|id| [id]);
-        let mut report = super::design_validation::check_rules(&document, &json!({
-            "inclusion":inclusion,"target_ids":targets,"manufacturing_profile_id":null,
-        }))?;
-        let conductors = canvas_scene::labels(rows(&document["geometry"]))?;
-        let mut objects = conductors.clone();
-        for object in rows(&document["targets"]).iter().chain(document["parameters"].as_object().into_iter()
-            .flat_map(|table| table.values())).chain(std::iter::once(&document["board"]))
-        {
-            if let (Some(id), Some(name)) = (object["id"].as_str(), object["name"].as_str())
-            {
-                objects.insert(id.to_owned(), name.to_owned());
-            }
-        }
-        report["conductor_labels"] = json!(conductors);
-        report["object_labels"] = json!(objects);
-        let inputs = rows(&report["issues"]).iter().chain(rows(&report["checks"])).filter_map(|row| {
-            let id = row["id"].as_str()?;
-            let input = rows(&row["field_paths"]).iter().filter_map(Value::as_str)
-                .find_map(|path| DesktopRuleInput::from_path(&document, path))?;
-            Some((id.to_owned(), input))
-        }).collect();
-        Ok((report, inputs))
-    }
-
     /// @brief 선택한 저장 목표와 그 연결 제조 규칙을 같은 저장 개정에서 검사한다.
     pub fn desktop_check_saved_target_constraints(&self, expected: Uuid, target: Uuid) -> Result<Value>
     {
@@ -350,28 +270,6 @@ impl Project
         }))?;
         history::record(self, history::Kind::Target, &report)?;
         Ok(report)
-    }
-
-    /// @brief 검사 개정에서 지정된 단일 규칙 수량의 기존 편집 서술자를 조회한다.
-    pub fn desktop_rule_quantity_fields(&self, expected: Uuid, input: DesktopRuleInput) -> Result<Vec<Value>>
-    {
-        self.check_rule_revision(expected)?;
-        let document = self.read_revision(expected)?;
-        let selection = input.selection();
-        let view = RuleView::new(&document, &selection, input.section)?;
-        let prefix = format!("{}.", input.field);
-        Ok(view.fields()?.into_iter()
-            .filter(|field| field["key"].as_str().is_some_and(|key| key.starts_with(&prefix))).collect())
-    }
-
-    /// @brief 원래 표시 단위와 명시된 변경 사유로 한 수량을 공용 규칙 편집 이력에 저장한다.
-    pub fn apply_desktop_rule_value(&mut self, expected: Uuid, command: Uuid, input: DesktopRuleInput,
-        value: &str, reason: &str) -> Result<MoveReceipt>
-    {
-        let field = input.field;
-        let edit = json!({"selection":input.selection(),"operation":"set","reason":reason,
-            "values":{format!("{field}.mode"):"value",format!("{field}.value"):value}});
-        self.submit_desktop_rule_edit(expected, command, b"desktop.design.rules.value", &edit)
     }
 
     /// @brief 기판 한계와 제조 규칙 연결을 한 목표의 규칙 개정으로 기록한다.
