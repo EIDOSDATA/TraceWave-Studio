@@ -49,6 +49,26 @@ impl Project
         }
     }
 
+    /// @brief 결합 검토와 적용에서 고정 부하의 가져온 원본과 등록된 정규 파일을 다시 확인한다.
+    fn read_fixed_load(&self, entry: &Value) -> Result<Value>
+    {
+        let source = self.read_network_source(entry)?;
+        if entry["kind"] == "imported"
+        {
+            let raw = &entry["raw"];
+            if raw.is_null() || source["provenance"]["source_sha256"] != raw["sha256"]
+            {
+                return Err(Error::Integrity("가져온 부하의 원본 참조와 정규 자료의 출처가 다릅니다."));
+            }
+            self.measurement_artifact(raw, MAX_IMPORT_BYTES as u64)?;
+        }
+        if !entry["normalized_hdf5"].is_null()
+        {
+            self.measurement_artifact(&entry["normalized_hdf5"], ARTIFACT_LIMIT as u64)?;
+        }
+        Ok(source)
+    }
+
     fn circuit_application(&self, document: &Value, parameters: &Value, base: &str) -> Result<NetworkCandidate>
     {
         let mut library = library(document).map_err(problem_error)?;
@@ -59,7 +79,7 @@ impl Project
         let definition = &circuit["definition"];
         validate_definition(definition).map_err(problem_error)?;
         let path = self.api_path()?;
-        let source = self.read_network_source(input)?;
+        let source = self.read_fixed_load(input)?;
         let calculation = circuit_engine();
         let Coupled {mut dataset, converted_load, diagnostics} = couple(&source, definition, &calculation)?;
         let (host, mut files) = self.circuit_sources()?;

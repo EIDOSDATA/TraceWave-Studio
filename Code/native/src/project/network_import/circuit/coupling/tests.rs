@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod fixed_load;
 mod masked_load;
 
 /// @brief 검증 기록 436의 직렬 저항, 병렬 인덕터와 미실장 커패시터를 표시 단위로 입력한다.
