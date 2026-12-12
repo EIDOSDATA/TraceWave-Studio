@@ -10,6 +10,7 @@ use super::Project;
 pub(super) mod board_limits;
 mod declared;
 mod ports;
+mod problems;
 pub(in crate::project) use declared::parameter_bounds;
 pub(super) use declared::{layout_clearance,route};
 pub(in crate::project) use declared::{check_connections, check_manufacturing};
@@ -42,6 +43,7 @@ impl Project
             }
             Err(error) => result["rule_check_error"] = json!(error.to_string()),
         }
+        problems::attach_locations(&document, &mut result)?;
         Ok(result)
     }
 }
