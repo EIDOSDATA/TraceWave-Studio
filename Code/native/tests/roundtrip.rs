@@ -1,5 +1,7 @@
 //! @brief Windows 한글 경로의 초기 개정과 실제 저장 및 재사용을 검증한다.
 
+mod ap242;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
