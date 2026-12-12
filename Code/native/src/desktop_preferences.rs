@@ -55,6 +55,7 @@ impl DesktopPreferences
     }
 
     /// @brief 사용자가 편집을 시작할 때 읽은 설정과 비교하고 전체 파일을 원자적으로 교체한다.
+    /// @details 동시 편집 검사가 끝난 뒤 값이 같으면 구형 파일의 생략 필드와 원문을 보존한다.
     /// @return 다른 창이 저장 중이면 대기하지 않고 초안을 재시도할 수 있는 충돌을 반환한다.
     pub fn apply(self, settings: &Path, expected: Self) -> Result<()>
     {
@@ -64,6 +65,10 @@ impl DesktopPreferences
         {
             return Err(Error::Conflict("다른 창에서 환경설정을 바꿨습니다. 설정 창을 다시 여십시오."));
         }
+        if self == expected && settings.join(FILE).is_file()
+        {
+            return Ok(());
+        }
         write_atomic_state(settings, FILE, &Stored {schema:SCHEMA, preferences:self})
     }
 }
@@ -71,6 +76,7 @@ impl DesktopPreferences
 #[cfg(test)]
 mod tests
 {
+    mod accessibility;
     mod persistence;
 
     use std::fs;
