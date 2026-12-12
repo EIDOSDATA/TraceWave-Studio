@@ -6,6 +6,7 @@ use super::result_conditions::{ComparisonSource, condition_differences};
 use super::result_radiation::{Options as RadiationOptions, PinnedRadiation};
 
 mod analysis_conditions;
+mod matching;
 #[cfg(test)]
 mod comparison;
 mod export;
@@ -106,7 +107,14 @@ impl Project
         {
             return Err(Error::Integrity("정렬 이력과 진단의 복소 자료 원문 참조가 다릅니다."));
         }
-        self.network_diagnostics_page(&source.record["entry"]["diagnostics"],input)
+        let entry = &source.record["entry"];
+        let page = self.network_diagnostics_page(&entry["diagnostics"], input)?;
+        if !entry["circuit_id"].is_null()
+        {
+            matching::conditions(self, &source)?;
+            matching::check_page(&source.dataset, &page)?;
+        }
+        Ok(page)
     }
 
     /// @brief 화면이 선택한 복소 자료의 원래 해시와 진단 참조를 읽는다.
@@ -132,7 +140,7 @@ impl Project
         {
             return Err(Error::Conflict("선택한 자료에 결합 회로가 연결되지 않았습니다."));
         }
-        Ok(result.dataset["provenance"]["matching_conditions"].clone())
+        matching::conditions(self, &result)
     }
 
     fn network_diagnostics_page(&self, artifact: &Value, input: &Value) -> Result<Value>
