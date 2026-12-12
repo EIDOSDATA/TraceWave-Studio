@@ -9,6 +9,9 @@ use uuid::Uuid;
 use super::super::{DesktopProjectHeader, NativeCommand, ReceiptRecord, STATE_FILE, read_bounded};
 use crate::{Error, Result, canonical_hash};
 
+#[cfg(test)]
+mod tests;
+
 /// @brief 접수한 편집 영수증을 검증한 결과다.
 pub struct DesktopRecoveredEdit
 {
@@ -66,9 +69,19 @@ impl DesktopEditAuthority
                 return Err(Error::Integrity("영수증의 정규 개정 해시가 다릅니다."));
             }
             let file_hash = header.revisions[&revision].sha256.clone();
-            let parents = serde_json::from_value(document["parent_revision_ids"].clone())?;
-            let template_instance = if let Some(NativeCommand::Template {instance,..}) = entry.native_command
+            let parents: Vec<Uuid> = serde_json::from_value(document["parent_revision_ids"].clone())?;
+            let [parent] = parents.as_slice() else
             {
+                return Err(Error::Integrity("편집 영수증의 입력 개정이 하나로 고정되지 않았습니다."));
+            };
+            if *parent == revision || journal.quarantined_revisions.contains(parent)
+            {
+                return Err(Error::Integrity("편집 영수증의 입력 개정을 확인할 수 없습니다."));
+            }
+            let before = header.read_document(path, *parent)?;
+            let template_instance = if let Some(NativeCommand::Template { instance, preview_hash, .. }) = entry.native_command
+            {
+                crate::project::template::verify_receipt(&before, &document, instance, &preview_hash, &receipt.changed_ids)?;
                 Some(instance)
             }
             else

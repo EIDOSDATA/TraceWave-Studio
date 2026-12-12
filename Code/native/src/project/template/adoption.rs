@@ -83,6 +83,29 @@ fn changed_ids(objects: &Value) -> Result<Vec<Uuid>>
         .map(|id| serde_json::from_value(id.clone())).collect::<std::result::Result<_,_>>()?)
 }
 
+/// @brief 최초 검토와 응답 유실 조회에 동일한 정규 해시 계약을 사용한다.
+pub(super) fn preview_hash(project: &Value, expected: &Value, payload: &Value) -> Result<String>
+{
+    canonical_hash(&json!({"project_id": project, "expected_revision": expected, "payload": payload}))
+}
+
+/// @brief 현재 카드에 의존하지 않고 입력 개정과 적용 당시의 출처에서 명령 및 변경 대상을 검증한다.
+pub(in crate::project) fn verify_receipt(before: &Value, after: &Value, instance: Uuid, review: &str,
+    changes: &[Uuid]) -> Result<()>
+{
+    let record = instance_record(after, instance)
+        .ok_or(Error::Integrity("템플릿 영수증에 대응하는 인스턴스가 접수 개정에 없습니다."))?;
+    let payload = json!({"instance_id": instance, "expected_instance_hash": null, "replacement": record});
+    if instance_record(before, instance).is_some() || record["base_revision"] != before["revision_id"]
+        || record["base_content_hash"] != canonical_hash(before)?
+        || preview_hash(&before["project_id"], &before["revision_id"], &payload)? != review
+        || !record["objects"]["parameters"].is_object() || changed_ids(&record["objects"])? != changes
+    {
+        return Err(Error::Integrity("템플릿의 원래 입력, 검토 해시 또는 생성 객체와 영수증이 다릅니다."));
+    }
+    Ok(())
+}
+
 /// @brief ZIP 복원 시 원래 생성 객체만 이력의 변경 목록으로 되살린다.
 pub(crate) fn archive_changed_ids(forward: &Value, inverse: &Value) -> Result<Vec<Uuid>>
 {

@@ -20,7 +20,7 @@ pub(crate) const PROFILE: &str = "rfad.template-candidate/0.2";
 pub(crate) const METHODS: &[&str] = &["template.list", "template.get", "template.context", "template.layout_candidates", "template.synthesize"];
 pub(crate) const APPLY: &str = "template.apply";
 pub(crate) use adoption::{COMMAND as ARCHIVE_COMMAND, archive_changed_ids, archive_commands};
-pub(super) use adoption::history_schema;
+pub(super) use adoption::{history_schema, verify_receipt};
 pub(crate) const CANDIDATE_FIELDS: &[&str] = &["expected_revision", "mode", "template", "instance_id",
     "target_refs", "binding", "explicit_inputs", "port"];
 const ARC: &str = "builtin.explicit_arc";
@@ -330,8 +330,7 @@ fn prepare(document: &Value, instance: Uuid, data: &Value) -> Draft<(Map<String,
     {
         return Err(Issue::plain("E_RESOURCE","템플릿 출처를 포함한 프로젝트가 문서 크기 상한을 초과했습니다."));
     }
-    let digest = canonical_hash(&json!({"project_id":document["project_id"],"expected_revision":data["expected_revision"],
-        "payload":payload}))?;
+    let digest = adoption::preview_hash(&document["project_id"], &data["expected_revision"], &payload)?;
     let mut diagnostics = design_validation::preflight(&candidate,design_validation::DesignPurpose::Em)?;
     let ids = object_ids(&record["objects"]);
     for diagnostic in &diagnostics
