@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+mod recording;
 mod setup;
 
 struct InputOwner
@@ -187,12 +188,8 @@ impl Project
         {
             return Err(Error::Resource("후보별 시간 한도는 네이티브 실행 예산 이내여야 합니다."));
         }
+        recording::validate(&specification["settings"])?;
         let executable = native_openems().ok_or(Error::Unsupported("연구 생성에는 네이티브 openEMS가 필요합니다."))?;
-        if specification["settings"].get("power_balance").is_some()
-        {
-            return Err(Error::Unsupported("현재 네이티브 격자 연구는 유전체와 도체의 독립 손실 적분을 지원하지 않습니다.")
-                .at_field("settings.power_balance"));
-        }
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let spec = Specification::parse(&specification)?;
         let source = self.read_revision(revision)?;
