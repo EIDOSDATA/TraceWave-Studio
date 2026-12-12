@@ -1,5 +1,7 @@
 //! @brief 완료한 불변 openEMS 실행의 공개 파일 참조와 원래 S11 표본을 읽는다.
 
+mod recordings;
+
 use super::*;
 use crate::inspection::{decode_reflection, reflection_impedance};
 use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_REFERENCE_PROFILE, FieldMonitor, FieldPage, FieldSamples,
@@ -111,7 +113,7 @@ impl Project
     {
         let view = self.solver_view(id)?;
         let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(view.job)?)?;
-        let recording = manifest.get("radiation_recording")
+        let recording = recordings::declared(&manifest, "radiation_recording")?
             .ok_or(Error::MissingArtifact("완료 결과에 봉인한 NF2FF 방사 기록이 없습니다."))?;
         let resistance = view.network["z0_ohm"][0][0][0].as_f64()
             .filter(|value| value.is_finite() && *value > 0. && view.network["z0_ohm"][0][0][1] == 0.)
@@ -122,28 +124,6 @@ impl Project
         let (current, _) = self.read_solver_raw(view.job, &manifest, current_path)?;
         Ok(RadiationSource {snapshot:&view.operation["snapshot"],recording:recording.clone(),hdf:far,reference,
             waveforms:[voltage,current],resistance})
-    }
-
-    /// @brief 각 필드와 전력 표에 필요한 실제 기록의 게시 여부를 확인한다.
-    pub(super) fn solver_recordings(&self, id: Uuid) -> Result<(bool,bool)>
-    {
-        let job = self.completed_solver_job(id)?;
-        let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(job)?)?;
-        let has = |role| job.artifacts.iter().any(|artifact| artifact["role"] == role);
-        let [field_path, ..] = radiation_paths(&manifest);
-        Ok((manifest["field_recording"].is_object() && has("raw/excitation-1/pcb_probe_E.h5"),
-            manifest["radiation_recording"].is_object() && has(&format!("raw/{field_path}"))))
-    }
-
-    /// @brief 변환이 게시된 실행의 실제 첫 여기와 원본 참조를 전력 표에 제공한다.
-    pub(super) fn solver_power_metrics(&self, id: Uuid) -> Result<Option<(RadiationObservations,Value)>>
-    {
-        if !self.solver_recordings(id)?.1
-        {
-            return Ok(None);
-        }
-        let evidence = self.solver_radiation_evidence(id)?;
-        Ok(Some((evidence.observations,evidence.reference)))
     }
 
     pub(super) fn solver_radiation_evidence(&self, id: Uuid) -> Result<RadiationEvidence>
@@ -158,8 +138,7 @@ impl Project
     {
         let job = self.completed_solver_job(id)?;
         let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(job)?)?;
-        let field = &manifest["field_recording"];
-        if !field.is_object()
+        let Some(field) = recordings::declared(&manifest, "field_recording")? else
         {
             return match query
             {
@@ -167,7 +146,7 @@ impl Project
                 FieldQuery::Page(_) => Err(Error::MissingArtifact("이 실행에는 표시할 복소 E/H 필드가 기록되지 않았습니다.")),
                 FieldQuery::Flux {..} => Err(Error::Unsupported("면 적분에는 봉인된 복소 E/H 체적이 필요합니다.")),
             };
-        }
+        };
         let (case, _) = self.read_solver_raw(job, &manifest, "case.json")?;
         let (settings, _) = self.read_solver_raw(job, &manifest, "settings.json")?;
         let (projection, _) = self.read_solver_raw(job, &manifest, "projection.json")?;
