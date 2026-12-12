@@ -4,7 +4,7 @@ TraceWave Studio의 네이티브 개발판은 Rust + GPUI 본체, C++ OCCT 작�
 
 ## Windows 네이티브 Preview 빌드
 
-Windows x64 개발 셸에서 Rust 1.100.0 MSVC 도구 체인, CMake, Ninja와 OCCT 7.9.3을 준비한다. `$occtCmake`은 OCCT의 `OpenCASCADEConfig.cmake` 폴더, `$runtimeDlls`는 OCCT와 공급 배포본의 실행 DLL 폴더 배열, `$openEms`는 네이티브 openEMS 0.37.0 실행 파일 경로다.
+Windows x64 개발 셸에서 저장소 루트를 열고 Rust 1.100.0 MSVC 도구 체인, CMake, Ninja와 OCCT 7.9.3을 준비한다. `$buildRoot`는 산출물 폴더, `$occtCmake`는 OCCT의 `OpenCASCADEConfig.cmake` 폴더, `$runtimeDlls`는 OCCT와 공급 배포본의 실행 DLL 폴더 배열, `$openEms`는 네이티브 openEMS 0.37.0 실행 파일 경로다.
 
 ```powershell
 .\Code\native\build-windows.ps1 -BuildRoot $buildRoot -OcctCmakeDirectory $occtCmake `
@@ -13,18 +13,25 @@ Windows x64 개발 셸에서 Rust 1.100.0 MSVC 도구 체인, CMake, Ninja와 OC
 
 기본 빌드에서 Rust 코어와 GPUI는 각각 `core/debug`, `gpui/debug`에 있고 OCCT Release 작업자는 `cad`에 있다. `-Verify`는 코어·GPUI 시험, 독립 STEP을 쓰는 OCCT 조립 시험과 해석기 경로를 제공했을 때 두 실제 openEMS 시험을 실행한다. `-Offline`은 Cargo 및 CMake의 의존성이 채워진 빌드 환경에서 사용한다. Windows SDK와 clang-cl을 별도 배치한 환경에서는 `-CMakeToolchainFile`로 링크 및 리소스 컴파일러를 지정할 수 있다. [클린 빌드 및 바이너리 검사](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md)
 
-내부 검수 ZIP을 만들려면 PE 가져오기 표를 읽는 `llvm-readobj`와 공급 고지 파일을 준비한다. 아래의 `$core`, `$studio`, `$cad`는 빌드한 세 실행 파일 경로다.
+내부 검수 ZIP을 만들 때는 `llvm-readobj`로 PE 의존성을 읽는다. `$notices`에는 OCCT 라이선스와 예외 문서를 포함해 이름이 서로 다른 공급자 고지 파일의 경로를 배열로 지정한다. `$package`와 `$setup`은 새 ZIP과 EXE의 전체 경로다. 기본 Debug 빌드의 예는 다음과 같다.
 
 ```powershell
+$core = Join-Path $buildRoot 'core/debug/tracewave-core.exe'
+$studio = Join-Path $buildRoot 'gpui/debug/tracewave-studio-preview.exe'
+$cad = Join-Path $buildRoot 'cad/tracewave-cad-worker.exe'
 .\Code\native\package-windows.ps1 -Core $core -Studio $studio -CadWorker $cad `
     -CadRuntimeDirectories $runtimeDlls -OpenEms $openEms -NoticeFiles $notices -OutputZip $package
 .\Code\native\build-windows-setup.ps1 -Package $package -OutputSetup $setup
 & $setup -VerifyPackage -NoPause
+if ($LASTEXITCODE -ne 0)
+{
+    throw '내장 패키지 검증에 실패했습니다.'
+}
+$installRoot = Join-Path $env:LOCALAPPDATA 'TraceWave Studio Native'
 & $setup -InstallPath $installRoot -NoPause
-& $setup -InstallPath $installRoot -Remove -NoPause
 ```
 
-Setup은 Windows .NET Framework x64의 C# 컴파일러로 만들며 네이티브 ZIP과 설치 스크립트 및 ZIP의 SHA-256을 내장한다. `-VerifyPackage`는 설치 없이 내장 파일을 검사한다. 설치는 새 전용 폴더에 완료한 뒤 게시하며 제거는 등록 파일을 먼저 대조한다. 별도로 저장한 프로젝트와 사용자 파일을 보존한다. [Setup과 재설치 검수](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#네이티브-windows-setup-생성과-실행)
+Setup은 Windows .NET Framework x64의 C# 컴파일러로 만들며 네이티브 ZIP과 설치 스크립트, ZIP의 SHA-256을 내장한다. `-VerifyPackage`로 설치 전에 내장 파일을 검사한다. 설치 경로에는 아직 존재하지 않는 전용 폴더를 지정한다. [설치본 실행과 제거](#실행) · [시안 84 이후 같은 PC에서 재설치한 결과](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#시안-84-이후-windows-setup-재검수)
 
 ## 제조사 카탈로그 생성
 
@@ -77,6 +84,8 @@ pwsh -NoProfile -File Code/native/verify-rf-campaign.ps1 `
 
 새 작업 영역으로 시작한다. 재개할 때는 같은 작업 영역과 보고서의 `project_id`, `validation_id`를 `-ProjectId`, `-ValidationId`로 지정한다. 이전 단계는 완료 상태일 때 건너뛰고, 진행 중이거나 종료에 실패한 단계는 오류로 반환한다. `-Report`에는 매번 새 파일을 지정한다.
 
+고정 PEC 다이폴은 세 격자에서 실행했다. 평면 도체와 유한 급전은 각각 세 건의 계획 요청을 `E_UNSUPPORTED`로 거절한다. [물리 입력과 측정 자료의 재개 조건](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#6단계-rf-사례의-실행-조건-재확인)
+
 ## 표현식과 UUID 그래프 비교
 
 공개 `r1-rc10` 비교 환경에서 만든 표현식 기준 JSON을 현행 코어의 `expression-check`로 검증한다. 기준 생성은 공개 RC10의 `Code/tools/check_expression_portability.py --generate`를 사용한다.
@@ -102,22 +111,33 @@ pwsh -NoProfile -File Code/native/test-template-sources.ps1
 | 구성 | 저장소 경로 |
 | --- | --- |
 | 편집·저장·개정·공개 서비스 | Rust 코어 `Code/native` |
-| Windows 화면 | GPUI `Code/native/gpui` |
+| Windows·Linux 화면 | GPUI `Code/native/gpui` |
 | STEP과 메시 생성 | 직접 OCCT를 호출하는 C++ 작업자 `Code/native/cad` |
 | 전자기 해석 | Rust 입력·후처리와 네이티브 openEMS/CSXCAD |
 | RC10 비교 | [고정 RC10 설치·소스와 독립 비교](native/comparison/README.md) |
 
-### Python 이식 대상
+<a id="python-이식-대상"></a>
 
-개발·빌드·시험·설치의 실행 경로는 위 Windows 네이티브 절차를 따른다. 비교 스크립트는 `Code/native/comparison`에서 독립 RC10 사본을 사용할 때 실행한다. 이전 wxWidgets·SDL3 및 Python 서비스의 소스와 검증 도구는 이식 직전 개정에 보존했다. 외부 제조사·문헌 원본과 RF 검증 자료를 `00_참고자료` 및 검증 기록에서 찾을 수 있다. [비교 원문과 해시](native/comparison/README.md) · [남은 작업과 완료 조건](../01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
+### Python 비교 환경 분리
+
+제품·빌드·시험·설치 경로의 Python 이식을 마쳤다. `Code/native/comparison`의 스크립트는 공개 RC10의 독립 사본에서만 사용한다. 이전 wxWidgets·SDL3 및 Python 서비스와 검증 도구는 이식 직전 개정에 보존했다. [비교 원문과 해시](native/comparison/README.md) · [제품 트리 검증](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md#제품-트리의-rc10-격리)
 
 ## 실행
 
-Windows에서 Setup으로 설치한 뒤 시작 메뉴의 TraceWave Studio를 연다. 개발 산출물로 실행할 때는 같은 빌드의 Rust 코어, GPUI, OCCT 작업자 및 검증할 openEMS를 지정한다. [Windows 빌드와 해석 및 설치 실행](../01_개발문서/07_검증/441_Windows_네이티브_빌드_시험.md)
+네이티브 Preview는 설치 폴더의 `bin`에서 실행한다. `$installRoot`는 설치 때 지정한 경로다. `-InstallPath`를 생략했다면 기본값은 `%LOCALAPPDATA%\TraceWave Studio Native`다.
+
+```powershell
+$preview = Join-Path $installRoot 'bin/tracewave-studio-preview.exe'
+& $preview
+```
+
+프로젝트를 열기 전에 작업자 경로와 연결 상태를 확인하려면 `& $preview --environment`, 사용자 설정만 열려면 `& $preview --preferences`를 실행한다. 개발 빌드에서는 `$preview` 대신 빌드한 `$studio`를 사용한다. [환경 진단과 설정](../01_개발문서/07_검증/436_GPUI_저장개정_기판과_S11.md#ui23environment-실제-작업자-연결과-오류-복구)
+
+제거할 때는 창을 닫고 같은 Setup으로 `& $setup -InstallPath $installRoot -Remove -NoPause`를 실행한다. 설치 목록에 있는 파일은 해시를 확인한 뒤 제거한다. 등록되지 않은 파일이 남은 폴더는 보존하므로 재설치 전 경로를 확인한다. [설치 및 제거 스크립트](native/install-windows.ps1)
 
 ## 시험과 기록
 
-`build-windows.ps1 -Verify`는 Rust 코어와 GPUI의 저장·공개 요청 회귀 및 OCCT 시험을 실행한다. 선택한 네이티브 해석기와 준비 조건으로 실제 openEMS 시험을 할 수 있다. 문서와 출처는 아래 스크립트로 검사한다.
+빌드 시험은 [Windows 빌드](#windows-네이티브-preview-빌드)의 `-Verify`로 실행한다. 문서와 문헌 출처는 아래 명령으로 검사한다.
 
 ```powershell
 pwsh -NoProfile -File Code/native/check-documents.ps1

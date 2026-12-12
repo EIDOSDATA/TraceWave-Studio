@@ -13,18 +13,23 @@
 
 R1 제품 복원은 [제품 재현](../03_제품_재현_안내.md), SDL 비교 시제품 실행은 [시제품 빌드](https://github.com/EIDOSDATA/TraceWave-Studio/blob/23e6967926cb3c1ead1f361d7d89051861f93f3a/Code/ui/prototype/README.md), GPUI 개발은 [GPUI 기술 구성](../03_아키텍처/01_소프트웨어_아키텍처.md#gpui-stack) 및 [GPUI 이식 순서](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)에서 시작한다. 옛 `Code/docs` 경로는 위의 이전 경로 대응표에서, 당시 코드와 실행 자료는 각 기록의 Git 개정에서 찾는다.
 
-기계 목록의 working_tree_sha256은 현재 파일 바이트이며 승인 manifest의 LF 정규화 hash나 Git blob hash와 다르다. 같은 바이트라도 출처/이력 역할이 다르면 자동 삭제하지 않는다. PDF 파일 목록을 만들었다는 사실은 전 페이지 기술 내용 검토가 아니다. 알려진 출처 문제는 [분석 검토](../11_검토기록/05_해석과_참고자료_검토.md)에 유지한다.
+기계 목록의 `working_tree_sha256`은 줄바꿈까지 포함한 작업 트리 바이트로 계산한다. 승인 원문의 해시는 LF 정규화 후 비교한다. 같은 바이트가 여러 출처나 이력에서 쓰이면 각 경로를 유지한다. PDF의 열람·추출 범위와 출처 확인 사항은 [참고자료 분류](05_참고자료분류.md)와 [분석 검토](../11_검토기록/05_해석과_참고자료_검토.md)에 있다.
 
 ## 갱신과 검사
 
-현재 문서 목록 생성, 링크, 승인 기준선과 시안 검사 및 구현 감사는 `Code`에서 PowerShell 7로 실행한다. Git이 추적한 참고 자료와 실행 기록, 현행 개발 문서와 편집기 안내를 읽는다. `-OutputDirectory`를 지정하면 목록 사본을 별도 폴더에 쓴다. 목록 기준일은 검수 당일의 한국 날짜를 쓴다. `$core`는 현재 빌드의 `tracewave-core`이고 `$auditReport`는 현행 JSON의 출력 경로다. 날짜별로 보관한 검증 기록은 보존한다.
+저장소의 `Code`에서 PowerShell 7로 실행한다. 아래 예시는 [Windows 빌드 절차](../../Code/README.md#windows-네이티브-preview-빌드)에서 설정한 `$core`를 사용한다. 구현 감사를 다시 만들 때는 임시 경로에서 재현성까지 확인한다. 기존 감사 보고서는 유지한다.
 
 ```powershell
+$auditReport = Join-Path ([IO.Path]::GetTempPath()) ('tracewave-audit-' + [guid]::NewGuid() + '.json')
 $catalogDate = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Korea Standard Time').ToString('yyyy-MM-dd')
 pwsh -NoProfile -File native/audit-implementation.ps1 -Core $core -Report $auditReport
+pwsh -NoProfile -File native/audit-implementation.ps1 -Core $core -Report $auditReport -Check
 pwsh -NoProfile -File native/catalog-documents.ps1 -Date $catalogDate
 pwsh -NoProfile -File native/check-documents.ps1
 pwsh -NoProfile -File native/check-approved-screens.ps1
 ```
 
-문서 검사는 현재 Markdown 로컬 링크, DrawIO/SVG 라벨과 연결, PNG 크기 및 승인 사본 27개의 정규화 hash를 확인한다. 보관 원문의 당시 상대 경로는 수정하지 않고 현재 링크 검사에서 제외한다. 외부 URL 최신 상태/모든 렌더러의 heading fragment/native DrawIO 왕복/제품 GUI/RF 수용은 이 검사의 범위가 아니다. 구현 감사는 같은 `$core`와 보고서 경로에 `-Check`를 지정해 다시 실행한다. 해당 개정의 코드·문서 입력과 실행 파일의 공개 응답이 보고서와 일치해야 통과한다.
+- **목록**은 검수일의 한국 날짜로 갱신한다. `-OutputDirectory`를 지정하면 원본을 유지하면서 별도 폴더에 결과를 쓸 수 있다. 집계와 기계 목록 자체는 집계 대상에서 제외한다.
+- **문서 검사**는 현행 Markdown의 로컬 경로, 전환도의 DrawIO·SVG 라벨과 연결, PNG 크기, 승인 사본 27개의 정규화 해시를 확인한다. 보관 원문의 상대 경로는 당시 구조를 유지한다. 바뀐 절로 이동하는 링크와 외부 주소는 별도로 확인한다.
+- **시안 검사**는 승인된 84개 시안과 보존한 검증 자료를 대조한다. 실제 GPUI 조작과 접근성은 [화면별 검수표](../07_검증/433_윈도우_승인_시안_대조.md)에서 추적한다.
+- **구현 감사**의 `-Check`는 현재 문서·코드와 실행 파일의 공개 응답으로 같은 보고서를 재현하는지 확인한다. 기능별 수용은 [실행 증거](../07_검증/README.md)로 판단한다.

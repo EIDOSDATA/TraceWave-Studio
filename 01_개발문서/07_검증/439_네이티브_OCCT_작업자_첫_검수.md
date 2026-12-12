@@ -1,5 +1,7 @@
 # 네이티브 OCCT 작업자 첫 검수
 
+**AP242 수신 결과**는 사용한 원본과 커널에 따라 구분한다. [FreeCAD](#freecad에서-ap242-수신)에서는 mm 파일을 열었고, [BRL-CAD](#brl-cad에서-ap242-수신)에서는 그 파일과 [mm·inch 원본](#mminch를-함께-선언한-외부-step-조립)을 포함한 다섯 파일을 대조했다. BRL-CAD는 보정 후 5건을 수신했고 무보정 검사는 5건 모두 실패했다.
+
 2026-12-04 KST에 Windows 11 Pro x64 빌드 26300에서 실행했다. OCCT 7.9.3 Windows x64 배포 ZIP을 사용했고 파일 SHA-256은 `afbef3457fbc4a2bdca0608e0fe284392f51e4c2c42ccbfb9df7168d8e4eb9b3`였다. CMake 4.4.3, clang-cl 23.1.7, Rust 1.100.0 MSVC와 LLD로 빌드했다. CAD 작업자 실행과 네이티브 대조 시험의 PATH에서 Python을 제외했다. [공식 OCCT 배포](https://github.com/Open-Cascade-SAS/OCCT/releases/tag/V7_9_3)
 
 - Rust 코어가 저장 개정에서 기판·적층·도체의 mm 투영을 만들고 C++ 작업자 프로세스를 실행했다. 작업자는 OCCT 호출로 유전체와 라운드 끝단 선·원호 도체를 만들고 STEP AP242, B-rep, 표시 메시와 재수신 검증 결과를 기록했다.
@@ -109,7 +111,7 @@ mm 고체 `5cd60e0d-e8d6-4b64-9c6f-e9536d5a2f41`의 원본 SHA-256은 `a2909cd85
 
 영문 이름을 쓴 같은 형상의 사본에서 네이티브 발행 `b9d0c4a5-edc9-48a6-8968-c227b305040c`과 공개 RC10 발행 `6ef4d7a6-858b-4f25-9af9-c137cea7f933`의 몸체 수, 공유 정의 한 개와 두 배치 및 메시 경계 X 64~67 mm, Y 5~29 mm, Z 8~10 mm가 일치했다. 네이티브 별도 재검수 `e7918672-dcb7-4a3f-bca3-748d8cd9d9cb`는 통과했다. 공개 RC10의 별도 재검수 `f2176d10-1df5-4fe6-98cf-72465c50ef24`는 `_step_assembly` 오류, 한글 원본의 발행 `75853d64-70a6-4ae4-87f7-43602f598baf`은 ASCII 읽기 오류를 동반한 `E_GEOMETRY`를 반환했다.
 
-Python 없는 Windows PATH에서 본체와 작업자 빌드 및 시험을 통과했다. 실제 OCCT 회귀 네 건에 저장 개정부터 한글 조립 트리를 재수신하는 시험을 포함했다. 독립 커널 수용에는 동일 AP242 파일을 열어 치수와 형상을 확인할 별도 CAD 제품이 필요하다.
+Python 없는 Windows PATH에서 본체와 작업자 빌드 및 시험을 통과했다. 실제 OCCT 회귀 네 건에 저장 개정부터 한글 조립 트리를 재수신하는 시험을 포함했다. 한글 조립의 별도 커널 수신과 보정 내역은 [BRL-CAD 검수](#brl-cad에서-ap242-수신)에 기록했다.
 
 ## 공개 외부 STEP 미리보기
 
@@ -181,7 +183,7 @@ Python 없는 Windows PATH에서 본체와 작업자 빌드 및 시험을 통과
 
 네이티브 발행 `35bceb7c-b699-4dde-9313-36f5805321db`과 공개 RC10 발행 `2b45ec17-24cd-4788-8abf-94512e1ab178`에서 mm와 inch 말단에 같은 조립 배치를 적용했다. 두 제품의 표시 경계는 X 62.38~70 mm, Y 5~30.08 mm, Z 6~8.54 mm였다. 네이티브 재검수 `bda4191b-4490-4e0e-a86a-7aee3f5add34`에서 두 정의의 실제 부피 24 mm³와 98.322384 mm³, 저장 원본 해시와 두 환산값을 확인했다. 보고서 SHA-256은 `79f980ad287a72a2655a8de4fe2dab2a46ea9893607b7c8176c2ff809e93301c`이다. 공개 RC10의 별도 검수 `586f4ebe-719a-446c-bfac-567949d75d83`에서는 `_step_assembly` 오류를 재현했다.
 
-inch 환산을 25.5로 바꾼 원본은 두 제품의 미리보기에서 `E_UNIT`이었다. 앞서 검증한 단일 mm·inch 원본은 별도 재검수 `33bb3000-b780-4832-b70c-bb3361080927`에서 다시 통과했다. 네이티브 Windows 빌드와 OCCT·openEMS 시험을 통과했다. 저장 개정의 평면 PEC, 유전체와 형상 기반 격자로 openEMS를 실행한 결과는 440에 기록했다. 독립 CAD 제품의 AP242 재수신은 해당 환경을 확보하면 진행한다. [PEC 외곽](440_네이티브_openEMS_두포트_검증.md#저장-pcb의-일반-평면-pec-외곽) · [형상 기반 자동 격자](440_네이티브_openEMS_두포트_검증.md#저장-형상-기반-자동-격자) · [재개 조건](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
+inch 환산을 25.5로 바꾼 원본은 두 제품의 미리보기에서 `E_UNIT`이었다. 앞서 검증한 단일 mm·inch 원본은 별도 재검수 `33bb3000-b780-4832-b70c-bb3361080927`에서 다시 통과했다. 네이티브 Windows 빌드와 OCCT·openEMS 시험을 통과했다. 저장 개정의 평면 PEC, 유전체와 형상 기반 격자로 openEMS를 실행한 결과는 440에 기록했다. 같은 원본과 배치 후 발행본의 치수 대조는 [BRL-CAD의 수신 결과](#brl-cad에서-ap242-수신)에 있다. [PEC 외곽](440_네이티브_openEMS_두포트_검증.md#저장-pcb의-일반-평면-pec-외곽) · [형상 기반 자동 격자](440_네이티브_openEMS_두포트_검증.md#저장-형상-기반-자동-격자) · [재개 조건](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
 
 ## S50.step 승인 배치의 AP242 게시와 별도 재수신
 
@@ -192,21 +194,23 @@ inch 환산을 25.5로 바꾼 원본은 두 제품의 미리보기에서 `E_UNIT
 - 별도 재검수 `f6b183f1-e425-4868-9692-5bd8abadfd67`에서 OCCT STEPCAFControl_Reader가 `passed_same_kernel`을 반환했다. 선형 허용차는 0.000001 mm였고 접촉 상자와 하부가 열린 케이스의 부피는 각각 2.25 mm³와 240 mm³였다. 보고서 SHA-256 `bcc9be56710011c05ee945a2f3b77bbb437150d12c9e61fc0f9a7ec7b4cf8baa`, 원래 게시 매니페스트 SHA-256 `30465105d59de64d0e2e4aaf8d8874385f05ae396a3c7e104cab6e34992e4392`을 화면과 디스크에서 대조했다.
 - 두 작업의 등록 산출물 8개와 기존 파일 19개의 해시를 확인했다. 프로젝트 재실행 뒤 보존 출력 목록에서 새 재검수 보고서를 열어 동일 커널 검사 통과와 몸체·솔리드 수를 다시 읽었다. 당시 저장 개정과 기존 공개 보존 결과가 유지됐다.
 
-Python 없이 Rust 코어·공개 요청·저장 왕복 75개, GPUI 13개, 실제 OCCT 중첩 조립과 공개 STEP 미리보기·재전송 2개 및 Windows 빌드를 통과했다. 출력 화면 안의 전용 정투영과 전체 배치, 내레이터 발화, 독립 커널 수신은 남아 있다. 다음은 시안 51에서 KiCad·Gerber·XNC 제조 교환 조건과 보존 기록을 확인한다.
+Python 없이 Rust 코어·공개 요청·저장 왕복 75개, GPUI 13개, 실제 OCCT 중첩 조립과 공개 STEP 미리보기·재전송 2개 및 Windows 빌드를 통과했다. 출력 화면 안의 전용 정투영과 전체 배치, 내레이터 발화는 추가 검수가 필요하다. 시안 51의 제조 교환 기록은 [KiCad·Gerber·XNC 검수](438_네이티브_공개요청과_MCP.md#windows-gpui에서-같은-저장-개정의-pcb-제조-교환)에 있다.
 
 ## FreeCAD에서 AP242 수신
 
-2026-12-06 KST에 별도 제품 FreeCAD 26.3.0 x86_64의 Windows 압축본을 새 폴더에 풀었다. TraceWave가 OCCT 7.9.3으로 발행한 혼합 단위 AP242 조립을 새 사본과 새 사용자 설정으로 열었다. FreeCAD의 실행 정보는 OCC 8.0.2를 기록했다. 준비한 Qt 플러그인 경로를 지정한 환경에서 실제 FreeCAD 창으로 가져오고 FCStd로 저장했다. [FreeCAD 공식 배포](https://github.com/FreeCAD/FreeCAD/releases/tag/26.3)
+2026-12-06 KST에 별도 제품 FreeCAD 26.3.0 x86_64의 Windows 압축본을 새 폴더에 풀었다. TraceWave가 OCCT 7.9.3으로 발행한 **mm 단위 AP242 조립**의 사본을 새 사용자 설정으로 열었다. FreeCAD의 실행 정보는 OCC 8.0.2를 기록했다. 준비한 Qt 플러그인 경로를 지정한 환경에서 실제 FreeCAD 창으로 가져오고 FCStd로 저장했다. [FreeCAD 공식 배포](https://github.com/FreeCAD/FreeCAD/releases/tag/26.3)
 
 - AP242 입력 SHA-256은 `09e9de7b0430900e09315713a5a2fbac954bfffcca6a244ebd71138047206005`였다. FreeCAD 트리에서 `Mixed frame`, `Metric definition`, `Inch definition`을 확인했다. 저장한 FCStd의 SHA-256은 `2051f3663fffe71018aacbf7ed758e7edb66f951dc651b17c7d84694954175c6`이었다.
-- FCStd의 `Document.xml`에서 `Mixed frame`이 두 부품을 참조했다. 배치는 Metric `(0, 0, 0)` mm, Inch `(20, 0, 0)` mm였다. 각 부품의 B-rep는 정점 8개, 모서리 12개, 고체 1개였다. 정점으로 계산한 크기는 `4 × 3 × 2 mm`와 `0.2 × 0.3 × 0.1 mm`, 상자 부피는 `24 mm³`와 `0.006 mm³`였다. 원래 조립 검증의 배치와 부피를 대조했다.
+- FCStd의 `Document.xml`에서 `Mixed frame`이 두 부품을 참조했다. 배치는 Metric `(0, 0, 0)` mm, Inch `(20, 0, 0)` mm였다. 각 부품의 B-rep는 정점 8개, 모서리 12개, 고체 1개였다. 정점으로 계산한 크기는 `4 × 3 × 2 mm`와 `0.2 × 0.3 × 0.1 mm`, 상자 부피는 `24 mm³`와 `0.006 mm³`였다. `Inch definition`은 부품 이름이다. 이 파일의 두 번째 부품은 mm 치수로 저장됐다. 별도 [mm·inch 원본](#mminch를-함께-선언한-외부-step-조립)의 두 번째 부품 부피는 98.322384 mm³다.
 - FreeCAD와 TraceWave 작업자는 같은 계열의 형상 커널을 사용한다. NIST SFA 5.54의 전체 분석은 IFCsvr 구성요소가 필요하다. 별도 커널의 수신은 아래에 기록했다. [NIST STEP 분석기](https://www.nist.gov/services-resources/software/step-file-analyzer-and-viewer)
 
 ## BRL-CAD에서 AP242 수신
 
 2026-12-07 KST Ubuntu 24.04 WSL2에 BRL-CAD 7.46.0 Linux x86_64 압축본을 별도 임시 경로에 풀었다. 배포본 SHA-256은 `451479ecf84f503a7f8af17701e08ff5b3f98a91634c8ec6d0f41c45e3d4698a`로 공식 배포와 일치했다. `step-g`가 OpenNURBS 형상 구조를 검사했다. MGED와 NIRT는 Debian의 `libssl1.1`을 검수 프로세스 경로에서 로드했다. [BRL-CAD 배포](https://github.com/BRL-CAD/brlcad/releases/tag/rel-7-46-0) · [STEP 가져오기 명령](https://www.brlcad.org/docs/html/man1/step-g.html)
 
-`--strict --exact --repair none --reject-invalid-objs`에서 원문 다섯 개는 모두 종료 코드 3을 반환했다. OpenNURBS에서 각 면의 단일 `FACE_BOUND`를 외곽으로 판정하지 못해 B-rep 검증에 실패했다. 같은 설정에서 BRL-CAD의 AP242 매핑 조립 대조 자료는 코드 0으로 변환됐다. 원본을 같은 해시로 다시 읽어 `--repair safe --reject-invalid-objs`를 적용하자 다섯 건이 코드 0으로 끝났고 기록된 무효 B-rep, 누락 형상과 추정 곡선은 모두 0개였다. 보정 기록에는 외곽 지정과 닫힌 면 경계 방향 조정이 포함됐다. [BRL-CAD의 대조 자료](https://github.com/BRL-CAD/brlcad/blob/50cbf6e521a8de34129e0fb93c1f200962bc3e39/src/conv/step/ap242/tests/ap242_mapped_assembly.stp)
+`--strict --exact --repair none --reject-invalid-objs`에서 시험 파일 다섯 개는 모두 종료 코드 3을 반환했다. OpenNURBS에서 각 면의 단일 `FACE_BOUND`를 외곽으로 판정하지 못해 B-rep 검증에 실패했다. 같은 설정에서 BRL-CAD의 AP242 매핑 조립 대조 자료는 코드 0으로 변환됐다.
+
+같은 해시의 파일을 다시 읽어 `--repair safe --reject-invalid-objs`를 적용하자 다섯 건이 코드 0으로 끝났고 기록된 무효 B-rep, 누락 형상과 추정 곡선은 모두 0개였다. 보정 기록에는 외곽 지정과 닫힌 면 경계 방향 조정이 포함됐다. [BRL-CAD의 대조 자료](https://github.com/BRL-CAD/brlcad/blob/50cbf6e521a8de34129e0fb93c1f200962bc3e39/src/conv/step/ap242/tests/ap242_mapped_assembly.stp)
 
 | 입력 | SHA-256 | 작성한 B-rep 정의 / 보정 건수 | 독립 광선 대조 |
 | --- | --- | ---: | --- |
@@ -216,6 +220,8 @@ Python 없이 Rust 코어·공개 요청·저장 왕복 75개, GPUI 13개, 실�
 | 한글 중첩 조립 원본 | `230ffdb2a6c733e8d0dc845628ed1e5e70f6ca23b51797541514c9b7e4466b59` | 1 / 9 | 공유한 정의를 두 번 배치, 각 24 mm³ |
 | 한글 중첩 조립을 배치한 TraceWave 발행본 | `e12148a733005f60e7e0344b5ad29b1d04a29aade549f3f9b2d94c9fcc1c9097` | 4 / 64 | 말단 원점 `(67, 5, 8)`과 `(67, 25, 8)` mm. 두 부품은 각 24 mm³ |
 
-MGED에서 원본과 발행본의 조립 행렬과 정의 공유를 읽었다. 한글 조립의 객체 식별자에는 코드포인트 표기를 사용했고, ‘공유 부품’, ‘왼쪽’, ‘오른쪽’은 원래 이름 속성에 남았다. 직육면체 10개의 중앙을 세 축으로 통과하는 광선 30개를 NIRT로 쏴 교점 좌표를 기준과 0.000001 mm 이내에서 대조했다. 그 길이로 상자 부피를 구했다. 별도의 격자 표본 부피는 관찰값으로만 보존했다. 광선 기록 SHA-256은 `c2575706fde622a9ddb2521dabad0e41ae157202050b5a628bde23b19b379772`다. 다섯 STEP 파일의 원본 SHA-256을 유지했다.
+MGED에서 원본과 발행본의 조립 행렬과 정의 공유를 읽었다. 한글 조립의 객체 식별자에는 코드포인트 표기를 사용했고, ‘공유 부품’, ‘왼쪽’, ‘오른쪽’은 원래 이름 속성에 남았다. 직육면체 10개의 중앙을 세 축으로 통과하는 광선 30개의 교점 좌표를 NIRT로 구해 기준과 0.000001 mm 이내에서 대조했다. 그 길이로 상자 부피를 구했다. 별도의 격자 표본 부피는 관찰값으로만 보존했다. 광선 기록 SHA-256은 `c2575706fde622a9ddb2521dabad0e41ae157202050b5a628bde23b19b379772`다. 다섯 STEP 파일의 원본 SHA-256을 유지했다.
 
-다른 커널에서 보정을 거쳐 조립과 형상을 수신했다. 진단용 사본 두 개에서 단일 경계를 `FACE_OUTER_BOUND`로 바꾼 뒤에는 외곽 유형 오류 대신 닫힌 셸이 솔리드로 검증되지 않는 오류가 남았고 두 건 모두 종료 코드 3이었다. 원본과 제품 출력은 그대로 보존했다. 무보정 교환 재개 시 면 방향과 닫힌 셸의 모서리 사용을 다른 수신 도구와 대조한다. 제2 Windows와 macOS 실기의 재개 조건은 07 계획을 따른다. [실행 순서](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
+**무보정 수신의 남은 문제**는 면 경계와 닫힌 셸이다. 진단용 사본 두 개에서 단일 경계를 `FACE_OUTER_BOUND`로 바꾼 뒤에는 외곽 유형 오류 대신 닫힌 셸이 솔리드로 검증되지 않는 오류가 남았고 두 건 모두 종료 코드 3이었다. 원본과 제품 출력은 그대로 보존했다.
+
+무보정 교환을 다시 검사할 때는 면 방향과 닫힌 셸의 모서리 사용을 다른 수신 도구와 대조한다. [실행 순서](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
