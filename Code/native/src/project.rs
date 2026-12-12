@@ -39,6 +39,7 @@ pub(crate) use editor_read::PROFILE as EDITOR_PROFILE;
 pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BYTES, EDIT_VIEW_TRANSPORT, PAGE_ROWS};
 mod design_validation;
 mod design_rule_view;
+mod desktop_physical;
 mod desktop_recent;
 mod desktop_recovery;
 mod display_unit;
