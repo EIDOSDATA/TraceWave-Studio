@@ -25,7 +25,7 @@ impl Project
         if let Some(target) = target
         {
             let target = stored_target(&document, target)?;
-            let proposed = solver_band(target)?;
+            let proposed = candidate_band(target)?;
             report["comparison"] = compare_bands(&report["current"], &proposed);
             if let Some(diagnostic) = band_diagnostic(&source["settings"], &proposed)
             {
@@ -65,11 +65,35 @@ fn stored_target(document: &Value, target: Uuid) -> Result<&Value>
         .ok_or(Error::MissingArtifact("선택한 목표가 저장 개정에 없습니다."))
 }
 
+/// @brief 목표와 네이티브 선형 조건의 연산 순서가 다른 경우에만 목표의 정확한 표본을 제시한다.
+fn candidate_band(target: &Value) -> Result<Value>
+{
+    let mut band = solver_band(target)?;
+    if target["band"]["sampling"]["kind"] != "linear"
+    {
+        return Ok(band);
+    }
+    let Some(count) = band["count"].as_u64().filter(|n| (3..=201).contains(n)) else
+    {
+        return Ok(band);
+    };
+    let (Some(start), Some(stop)) = (band["start"].as_f64(), band["stop"].as_f64()) else
+    {
+        return Ok(band);
+    };
+    let requested = crate::project::network_page::assessment_frequencies(&target["band"])?;
+    if requested != crate::project::study::linear_samples(start, stop, count as usize)
+    {
+        band["points"] = json!(requested);
+    }
+    Ok(band)
+}
+
 /// @brief 대상 원문 해시와 목표·기준 조건을 저장 명령에 고정한다.
 pub(super) fn adoption(document: &Value, condition: &Value, target: Uuid) -> Result<TargetAdoption>
 {
     let target = stored_target(document, target)?;
-    let frequency_hz = solver_band(target)?;
+    let frequency_hz = candidate_band(target)?;
     let source = json!({"target_id":target["id"],"target_revision_id":target["revision_id"],
         "target_band_sha256":canonical_hash(&target["band"])?,"source_condition_id":condition["id"]});
     Ok(TargetAdoption { frequency_hz, source })
@@ -85,11 +109,24 @@ pub(super) fn verify_adoption(document: &Value, record: &Value, source: &Value) 
     let adoption = adoption(document, condition, target_id)?;
     let mut wanted = condition["settings"].clone();
     wanted["frequency_hz"] = adoption.frequency_hz;
-    if *source != adoption.source || record["settings"] != wanted
+    if *source != adoption.source
     {
-        return Err(Error::Integrity("목표 채택의 출처 또는 해석 조건이 원문과 다릅니다."));
+        return Err(Error::Integrity("저장된 목표 출처가 원문과 다릅니다."));
     }
-    Ok(())
+    if record["settings"] == wanted
+    {
+        return Ok(());
+    }
+    let target = stored_target(document, target_id)?;
+    if target["band"]["sampling"]["kind"] == "linear" && wanted["frequency_hz"].get("points").is_some()
+    {
+        wanted["frequency_hz"] = solver_band(target)?;
+        if record["settings"] == wanted
+        {
+            return Ok(());
+        }
+    }
+    Err(Error::Integrity("목표에서 채택한 해석 조건이 원문과 다릅니다."))
 }
 
 pub(super) fn compare_bands(current: &Value, candidate: &Value) -> Value

@@ -1,6 +1,7 @@
 //! @brief 해석 조건의 첫 저장과 목표·봉인 주파수 재사용을 같은 원본에서 확인한다.
 
 mod historical;
+mod linear;
 mod targets;
 
 use crate::Project;

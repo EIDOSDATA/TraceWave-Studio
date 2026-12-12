@@ -11,7 +11,7 @@ pub use desktop::{DesktopStudyAction, DesktopStudyInput, DesktopStudyPlan};
 use super::*;
 use crate::solver::{make_native_plan, solver_digest, verify_transform};
 use specification::{Specification, initial_specification};
-pub(super) use specification::native_pcb_settings;
+pub(super) use specification::{linear_samples, native_pcb_settings};
 pub(crate) use execution::StudyControl;
 pub(super) use execution::StudyStatus;
 

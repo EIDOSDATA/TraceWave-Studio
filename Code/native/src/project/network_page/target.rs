@@ -190,7 +190,8 @@ fn checked_criteria(input: &Value) -> Result<&[Value]>
     Ok(criteria)
 }
 
-fn frequencies(band: &Value) -> Result<Vec<f64>>
+/// @brief 공개 평가에 사용한 원래 등간격 계산 순서와 명시 표본을 반환한다.
+pub(in crate::project) fn frequencies(band: &Value) -> Result<Vec<f64>>
 {
     let hz = |value: &Value| {
         literal_quantity(value,"frequency")?;

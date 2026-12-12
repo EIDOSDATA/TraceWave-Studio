@@ -143,6 +143,15 @@ impl Settings
     }
 }
 
+/// @brief 기존 네이티브 선형 조건의 간격을 먼저 정하고 끝점은 저장값으로 고정한다.
+pub(in crate::project) fn linear_samples(start: f64, stop: f64, count: usize) -> Vec<f64>
+{
+    let step = (stop - start) / (count - 1) as f64;
+    let mut points: Vec<_> = (0..count - 1).map(|index| start + index as f64 * step).collect();
+    points.push(stop);
+    points
+}
+
 impl FrequencyBand
 {
     fn samples(&self) -> Result<Vec<f64>>
@@ -168,10 +177,7 @@ impl FrequencyBand
             }
             return Ok(points.clone());
         }
-        let step = (self.stop - self.start) / (self.count - 1) as f64;
-        let mut points: Vec<_> = (0..self.count - 1).map(|index| self.start + index as f64 * step).collect();
-        points.push(self.stop);
-        Ok(points)
+        Ok(linear_samples(self.start, self.stop, self.count))
     }
 }
 
