@@ -189,9 +189,9 @@ impl Project
         let rows = summary["metrics"].as_array().filter(|rows| (1..=1001).contains(&rows.len()))
             .ok_or(Error::Integrity("원본 방사 표본이 유효하지 않습니다."))?;
         let total = rows.iter().map(|row| {
-            let incident = row["incident_power_w_s2"].as_f64().filter(|value| *value > 0.0)?;
-            let fraction = row["radiated_power_w_s2"].as_f64()? / incident;
-            fraction.is_finite().then_some(fraction)
+            let incident = row["incident_power_w_s2"].as_f64()?;
+            let radiated = row["radiated_power_w_s2"].as_f64()?;
+            crate::project::result_metrics::efficiency::total(radiated, incident)
         }).collect::<Vec<_>>();
         Ok(json!({"dataset_hash":canonical_hash(dataset)?,"source_refs":[entry["raw"]["sha256"]],"physics_validated":false,
             "frequency_hz":rows.iter().map(|row| &row["frequency_hz"]).collect::<Vec<_>>(),
@@ -240,6 +240,7 @@ fn host_manifest() -> Value
         ("network_import/assessment.rs",include_str!("assessment.rs")),
         ("network_page.rs",include_str!("../network_page.rs")),
         ("network_page/target.rs",include_str!("../network_page/target.rs")),
+        ("result_metrics/efficiency.rs",include_str!("../result_metrics/efficiency.rs")),
     ];
     let sources = sources.into_iter().map(|(name,source)| (name,json!({"sha256":sha256(source.as_bytes()),"source":source})))
         .collect::<BTreeMap<_,_>>();

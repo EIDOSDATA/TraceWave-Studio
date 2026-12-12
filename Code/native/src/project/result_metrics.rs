@@ -1,5 +1,9 @@
 //! @brief 봉인된 방사 전력에서 공개 효율과 전력 표를 기록 주파수별로 구성한다.
 
+pub(super) mod efficiency;
+#[cfg(test)]
+mod tests;
+
 use crate::solver::RadiationObservations;
 use crate::{Error, Result};
 use serde_json::{Value, json};
@@ -55,8 +59,15 @@ pub(super) fn view(source: &Value, pin: &Value, states: Value, reference_scope: 
                 .ok_or(Error::Integrity("방사 결과에 유효한 봉인 전력 수치가 필요합니다.")));
         let [incident,accepted,radiated] = values;
         let (incident,accepted,radiated) = (incident?,accepted?,radiated?);
-        let total_efficiency = radiated/incident;
-        let total_state = if total_efficiency.is_finite() {STATE} else {"overflow"};
+        let total_efficiency = efficiency::total(radiated, incident);
+        let total_state = if total_efficiency.is_some()
+        {
+            STATE
+        }
+        else
+        {
+            "overflow"
+        };
         let mut reasons = vec!["독립 흡수 적분이 미기록 상태여서 개별 손실과 잔차는 미정입니다."];
         if power["power_balance_status"] == "requires_review"
         {
@@ -64,12 +75,12 @@ pub(super) fn view(source: &Value, pin: &Value, states: Value, reference_scope: 
         }
         if total_state == "overflow"
         {
-            reasons.push("총 효율이 숫자 표현 범위를 초과했습니다. 원래 입사 전력과 방사 전력은 보존됩니다.");
+            reasons.push("총 효율이 숫자 표현 범위를 벗어났습니다. 원래 입사 전력과 방사 전력은 보존됩니다.");
         }
         let row = json!({"frequency_hz":frame.frequency_hz,"power_unit":POWER_UNIT,"absolute_power_w":null,
             "incident":incident,"reflected":incident-accepted,"accepted":accepted,"radiated":radiated,"independent_losses":[],
             "residual":null,"relative_residual":null,"radiation_efficiency":power["radiation_efficiency"],
-            "total_efficiency":total_efficiency.is_finite().then_some(total_efficiency),"total_efficiency_state":total_state,
+            "total_efficiency":total_efficiency,"total_efficiency_state":total_state,
             "directivity_dbi":power["directivity_dbi"],"gain_dbi":power["gain_dbi"],"realized_gain_dbi":power["realized_gain_dbi"],
             "status":STATE,"numerical_balance_status":"not_recorded","power_order_status":power["power_balance_status"],
             "reasons":reasons,"source_refs":[reference]});
