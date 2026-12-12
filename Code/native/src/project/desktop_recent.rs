@@ -3,7 +3,7 @@
 use super::{DesktopProjectHeader, WRITE_LOCK_FILE, read_limited, read_verified_revision, write_atomic_state};
 use crate::{Error, Project, Result};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{File, TryLockError};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -67,10 +67,7 @@ impl DesktopRecentProject
     fn remember_at(settings: &Path, project: &Path, previous: Option<&Self>) -> Result<()>
     {
         let entry = saved_entry(project.canonicalize()?)?;
-        fs::create_dir_all(settings)?;
-        let guard = OpenOptions::new().read(true).write(true).create(true).truncate(false)
-            .open(settings.join(RECENT_LOCK))?;
-        guard.lock()?;
+        let _guard = crate::settings_lock::acquire(settings, RECENT_LOCK)?;
         let mut entries = read_recent(settings)?;
         entries.retain(|item| item.path != entry.path && !previous.is_some_and(|previous| {
             item.path == previous.path && match (item.project_id, previous.project_id)

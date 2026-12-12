@@ -16,6 +16,7 @@ mod project;
 mod protocol;
 mod rf_reference;
 mod runtime;
+mod settings_lock;
 mod solver;
 mod translate;
 mod workspace;

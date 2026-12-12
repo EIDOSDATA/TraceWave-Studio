@@ -3,7 +3,6 @@
 use crate::project::{read_limited, write_atomic_state};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -89,12 +88,11 @@ impl DesktopPreferences
     }
 
     /// @brief 사용자가 편집을 시작할 때 읽은 설정과 비교하고 전체 파일을 원자적으로 교체한다.
+    /// @return 다른 창이 저장 중이면 대기하지 않고 초안을 재시도할 수 있는 충돌을 반환한다.
     pub fn apply(self, settings: &Path, expected: Self) -> Result<()>
     {
         self.shortcuts.validate()?;
-        fs::create_dir_all(settings)?;
-        let guard = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(settings.join(LOCK))?;
-        guard.lock()?;
+        let _guard = crate::settings_lock::acquire(settings, LOCK)?;
         if Self::read(settings)? != expected
         {
             return Err(Error::Conflict("다른 창에서 환경설정을 바꿨습니다. 설정 창을 다시 여십시오."));
@@ -106,6 +104,10 @@ impl DesktopPreferences
 #[cfg(test)]
 mod tests
 {
+    mod persistence;
+
+    use std::fs;
+
     use super::*;
 
     /// @brief 이전 사용자의 파일은 기존 값과 기본 단축키를 유지하고 충돌한 설정은 저장하지 않는다.

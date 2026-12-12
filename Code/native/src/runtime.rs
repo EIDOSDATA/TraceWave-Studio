@@ -89,9 +89,7 @@ impl DesktopRuntimePaths
     pub fn save(&self, settings: &Path, expected: &Self) -> CoreResult<()>
     {
         self.validate()?;
-        fs::create_dir_all(settings)?;
-        let lock = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(settings.join(PATHS_LOCK))?;
-        lock.lock()?;
+        let _guard = crate::settings_lock::acquire(settings, PATHS_LOCK)?;
         if &Self::read_saved(settings)? != expected
         {
             return Err(Error::Conflict("다른 창에서 작업자 경로가 바뀌었습니다. 창을 다시 열어 확인하십시오."));
