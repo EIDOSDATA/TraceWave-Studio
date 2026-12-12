@@ -5,6 +5,9 @@ use crate::project::network_math::{Complex, ONE, CONDITION_LIMIT, MINIMUM_SINGUL
     add, divide, divide_real, magnitude, multiply_real, product, real_references, require_basis, subtract};
 use std::f64::consts::TAU;
 
+#[cfg(test)]
+mod tests;
+
 const POWER_TOLERANCE: f64 = 1e-8;
 
 struct Coupled
@@ -137,9 +140,16 @@ fn couple(source: &Value, definition: &Value, engine: &Value) -> Result<Coupled>
     }).collect::<Result<Vec<_>>>()?;
     let conversion = if source["parameter_kind"] == "Z"
     {
-        let rows = frequencies.iter().zip(&references).enumerate().map(|(index, (&hz, &z0))| {
-            let sample = load_value(source, index)?;
-            let (value, mut diagnostic) = convert_z(sample, z0);
+        let rows = frequencies.iter().zip(&references).enumerate().map(|(index, (&hz, &z0))|
+        {
+            let (value, mut diagnostic) = match load_value(source, index)?
+            {
+                Some(input) => convert_z(input, z0),
+                None => (None, json!({
+                    "status":source["sample_status"][index][0][0],
+                    "condition_number":null,"relative_residual":null
+                })),
+            };
             diagnostic["frequency_hz"] = json!(hz);
             Ok((value, diagnostic))
         }).collect::<Result<Vec<_>>>()?;
@@ -197,13 +207,10 @@ fn derived(source: &Value, rows: &[(Option<Complex>, Value)], options: Value, en
     Ok(result)
 }
 
-fn convert_z(sample: Option<Complex>, z0: f64) -> (Option<Complex>, Value)
+/// @brief 유효한 원본 Z만 S로 변환해 새 수치 오류와 기존 마스크 원인을 구분한다.
+fn convert_z(input: Complex, z0: f64) -> (Option<Complex>, Value)
 {
     let failed = |state, condition| (None, json!({"status":state,"condition_number":condition,"relative_residual":null}));
-    let Some(input) = sample else
-    {
-        return failed("missing", None);
-    };
     let reference = [z0, 0.0];
     let divisor = add(input, reference);
     let strength = magnitude(divisor);
