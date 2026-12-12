@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::f64::consts::PI;
 use uuid::Uuid;
 
+mod assumptions;
 mod desktop_source;
 
 impl Project
@@ -110,6 +111,7 @@ pub(in crate::project) fn project_evidence_records(document: &Value) -> Result<V
         {
             assumptions.extend(rows(&evidence[key]).iter().map(|item| json!(format!("{caption}: {}",display(item)))));
         }
+        assumptions::append(record, &mut notes, &mut assumptions);
         let lines = |items: &[Value]| items.iter().take(20).map(display).collect::<Vec<_>>().join("\n");
         records.push(json!({"label":card["name"],"values":values,"source":lines(&notes),"assumptions":lines(&assumptions)}));
     }
