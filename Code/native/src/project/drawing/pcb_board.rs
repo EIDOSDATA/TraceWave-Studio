@@ -15,6 +15,7 @@ mod sexpr;
 mod fill;
 mod writer;
 mod package;
+mod registration;
 
 pub(crate) const BOARD_PROFILE: &str = "rfad.exchange.kicad-board/0.1";
 pub(crate) const BOARD_FORMAT: &str = "kicad_pcb";

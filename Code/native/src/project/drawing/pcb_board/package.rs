@@ -206,12 +206,14 @@ impl Project
         let result = job.events.last().and_then(|event| event.get("operation_result"))
             .ok_or(Error::Integrity("등록한 KiCad 보드 발행에 결과가 없습니다."))?;
         let reference = artifact(result,MANIFEST.role)?;
-        if reference["sha256"] != digest || reference["uri"] != format!("{}/artifacts/{}/{}",self.api_path()?,job.run_id,MANIFEST.name)
+        let folder = format!("{}/artifacts/{}", self.api_path()?, job.run_id);
+        if reference["sha256"] != digest || reference["uri"] != format!("{folder}/{}", MANIFEST.name)
             || reference["run_id"] != json!(job.run_id)
         {
             return Err(Error::Integrity("KiCad 재검수에 등록된 원래 매니페스트의 위치 또는 해시가 다릅니다."));
         }
         let manifest: Value = serde_json::from_slice(&self.read_artifact_reference(reference,FILE_BYTES)?)?;
+        super::registration::check(result, &manifest, &folder, job.run_id, format.producer())?;
         Ok(Original {job,result,manifest,format})
     }
 

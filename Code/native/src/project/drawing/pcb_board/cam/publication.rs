@@ -157,6 +157,7 @@ impl Project
             return Err(Error::Integrity("CAM 검수의 원래 매니페스트 위치 또는 SHA-256이 다릅니다."));
         }
         let manifest: Value = serde_json::from_slice(&self.read_artifact_reference(reference,model::FILE_LIMIT as u64)?)?;
+        super::super::registration::check(result, &manifest, &prefix, job.run_id, PRODUCER)?;
         Ok((job,result,manifest))
     }
 
