@@ -17,7 +17,7 @@ fn blocked_cases() -> impl Iterator<Item = (String, &'static str)>
 }
 
 /// @brief 공개 요청을 직렬화하고 전송 방식에 따른 응답 포장만 걷어낸다.
-fn call(session: &mut Session, method: &str, input: Value, key: Option<&str>, now: i64) -> Result<Value, Value>
+pub(super) fn call(session: &mut Session, method: &str, input: Value, key: Option<&str>, now: i64) -> Result<Value, Value>
 {
     let mut args = json!({"context": {"project_id": session.project().id()}, "input": input});
     if let Some(key) = key

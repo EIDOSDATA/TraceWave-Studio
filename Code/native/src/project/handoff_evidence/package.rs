@@ -58,6 +58,7 @@ struct Members
     files: BTreeMap<String,Reference>,
     contents: BTreeMap<String,Vec<u8>>,
     solver_runs: BTreeMap<String,Uuid>,
+    rf_reports: BTreeMap<String, rf_reports::Binding>,
 }
 
 impl Members
@@ -248,7 +249,7 @@ impl Project
         report["rights_confirmed"] = json!(request.rights_confirmed);
         report["solver_details"] = json!(details);
         members.inline("report.json",canonical_bytes(&report)?)?;
-        members.inline("report.md",report::markdown(&report,&details,graph.is_some())?)?;
+        members.inline("report.md",report::markdown(self, &report, &details, graph.is_some())?)?;
         members.inline("project-index.json",canonical_bytes(&json!({"schema":"rfad.handoff-index/0.1","snapshot":snapshot,
             "project_path":owner,"view_only":true,"active_restore_supported":false}))?)?;
         if let Some(graph) = graph
@@ -317,6 +318,10 @@ fn cover(item: &Evidence, copy: bool, owner: &str, members: &mut Members) -> Res
     if item.kind == Kind::SolverResult
     {
         members.solver_runs.insert(key,item.id);
+    }
+    else if item.kind == Kind::VerificationReport
+    {
+        members.rf_reports.insert(key, rf_reports::Binding::from_row(item));
     }
     if item.kind == Kind::Network
     {

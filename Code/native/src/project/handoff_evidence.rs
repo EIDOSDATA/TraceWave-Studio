@@ -1,6 +1,7 @@
 //! @brief 명시 스냅샷의 자료와 같은 원본에서 완료한 작업을 인계 근거로 열거한다.
 
 mod package;
+mod rf_reports;
 
 use super::*;
 use crate::jobs::CadPurpose;
@@ -151,6 +152,7 @@ impl Project
         let mut rows = vec![Evidence::row(Kind::Snapshot,id,revision,document["metadata"]["name"].clone(),
             json!("sealed"),snapshot["artifact"].clone(),json!({"content_hash":snapshot["content_hash"],"schema_version":document["schema_version"]}))];
         design_rows(&mut rows,document,revision)?;
+        rf_reports::append(self, snapshot, revision, &mut rows)?;
         let origin = self.measurement_publications()?;
         for (collection,kind) in [("records",Kind::Measurement),("alignments",Kind::Alignment),("comparisons",Kind::Comparison)]
         {

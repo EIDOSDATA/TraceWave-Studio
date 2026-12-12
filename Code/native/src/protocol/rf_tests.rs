@@ -4,6 +4,7 @@ use super::{Project, Session, Transport, Uuid, VERSION, Value, canonical_bytes, 
 use std::path::{Path, PathBuf};
 
 mod blocked;
+mod handoff;
 mod receipts;
 
 /// @brief 각 시험에 독립 개정과 항등 좌표계를 부여한다.

@@ -23,6 +23,10 @@ pub(super) fn pack(project: &Project, candidate: &Prepared) -> Result<Vec<u8>>
         {
             return Err(Error::Integrity("인계 원문의 실제 길이 또는 SHA-256이 검토와 다릅니다."));
         }
+        if let Some(binding) = candidate.members.rf_reports.get(name)
+        {
+            binding.verify(&project.api_path()?, &candidate.snapshot, &raw)?;
+        }
         archive.start_file(name,options).map_err(zip_error)?;
         archive.write_all(&raw)?;
     }

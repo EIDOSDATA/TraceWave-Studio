@@ -1,5 +1,7 @@
 //! @brief 검증한 고정 주파수 표본과 설계 근거에서 인계 보고서를 만든다.
 
+mod exchange;
+
 use super::*;
 use crate::inspection::decode_reflection;
 use crate::project::result_conditions::display_significant_number as significant;
@@ -83,7 +85,7 @@ fn solver_detail(project: &Project, row: &Evidence) -> Result<Detail>
 }
 
 /// @brief 계정과 도구 없이 읽을 수 있는 같은 고정 근거의 UTF-8 표를 작성한다.
-pub(super) fn markdown(report: &Value, details: &SolverReport, graph: bool) -> Result<Vec<u8>>
+pub(super) fn markdown(project: &Project, report: &Value, details: &SolverReport, graph: bool) -> Result<Vec<u8>>
 {
     let fixed = |key: &str| report[key].as_str().unwrap_or_default();
     let mut lines = vec!["# TraceWave Studio 인계 보고서".to_owned(),String::new(),
@@ -91,9 +93,14 @@ pub(super) fn markdown(report: &Value, details: &SolverReport, graph: bool) -> R
         format!("스냅샷 `{}`",fixed("snapshot_id")),format!("내용 SHA256 `{}`",fixed("content_hash")),
         String::new(),"제작 및 실측 검증 미확립".to_owned(),String::new(),
         "| 종류 | 이름 | 기록 상태 | 파일 사본 |".to_owned(),"| --- | --- | --- | --- |".to_owned()];
+    let outputs = exchange::Outputs::new(project);
     for row in rows_or_empty(&report["items"])?
     {
-        let cells = ["kind","name","status","copy_state"].map(|key| label(row[key].as_str().unwrap_or_default()));
+        let mut cells = ["kind","name","status","copy_state"].map(|key| label(row[key].as_str().unwrap_or_default()));
+        if let Some(name) = outputs.label(row)
+        {
+            cells[1] = label(&name);
+        }
         lines.push(format!("| {} |",cells.join(" | ")));
     }
     if details.total > 0
