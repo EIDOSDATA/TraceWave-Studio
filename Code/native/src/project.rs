@@ -284,6 +284,7 @@ pub(crate) enum PublicEdit
     History(Direction),
     PcbSelection { input: Value, preview_hash: String, catalog: crate::Catalog },
     PhysicalSetup { input: Value, cad: crate::physical_setup::StepAdmission },
+    InstallationConditions { input: Value },
     NetworkEdit { input: Value },
     Measurement { input: Value },
     DrawingAnnotations { recipe: Value },
@@ -1014,7 +1015,7 @@ impl Project
                 changed_ids:Vec::new(),invalidation_set:None,history_action:None,native_command:Some(NativeCommand::PcbSelection),
                 public_expires_at:expires,
             }, request.expected, &input, &preview_hash, &catalog)?,
-            PublicEdit::PhysicalSetup {input, cad} =>
+            edit @ (PublicEdit::PhysicalSetup { .. } | PublicEdit::InstallationConditions { .. }) =>
             {
                 if let Some(receipt) = self.replay_or_check(key, request.command, request.expected, &request.digest)?
                 {
@@ -1025,7 +1026,21 @@ impl Project
                 {
                     return Err(Error::Version("현재 저장 형식의 개정에서 물리 구성을 편집할 수 있습니다."));
                 }
-                let update = crate::physical_setup::prepare(&before, &input, cad)?;
+                let update = match edit
+                {
+                    PublicEdit::PhysicalSetup { input, cad } =>
+                    {
+                        crate::physical_setup::prepare(&before, &input, cad)?
+                    }
+                    PublicEdit::InstallationConditions { input } =>
+                    {
+                        crate::physical_setup::conditions::prepare(&before, &input)?
+                    }
+                    _ =>
+                    {
+                        unreachable!("물리 구성 변경 분기에서 다른 편집 종류를 받았습니다.")
+                    }
+                };
                 let revision = Uuid::new_v4();
                 let mut history = self.edit_history().clone();
                 history.record(Edit {

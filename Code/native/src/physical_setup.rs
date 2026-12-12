@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use uuid::Uuid;
 
+pub(crate) mod conditions;
 mod view;
 pub(crate) mod placement;
 pub(crate) mod replacements;
@@ -709,6 +710,10 @@ pub(crate) fn validate(document: &Value, setup: &Value) -> Result<()>
         for row in rows(setup, collection)?
         {
             text(&row["name"], 128)?;
+            if section == Section::Scenario
+            {
+                conditions::validate_scenario(row)?;
+            }
             if section == Section::Part
             {
                 if !scenarios.iter().any(|scenario| scenario["id"] == row["scenario_id"])
