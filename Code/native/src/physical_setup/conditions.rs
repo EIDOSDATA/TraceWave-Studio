@@ -8,15 +8,19 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+pub(crate) mod archive;
 mod edit;
+mod storage;
 mod validation;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use edit::prepare;
+pub(crate) use storage::{store, validate_extension};
 pub(crate) use validation::validate_scenario;
 use validation::check_value;
 
+pub(crate) const EXTENSION: &str = "tracewave.installation_conditions";
 const CONDITIONS: &str = "installation_conditions";
 const FIELDS: [(&str, &str, Option<&str>); 6] = [
     ("environment", "주변 환경", None),
@@ -38,8 +42,7 @@ fn review(document: &Value, scenario: Uuid, required: &[&str]) -> Result<Value>
         }
     }
     let setup = model(document)?;
-    let row = record(&setup, Section::Scenario, Some(scenario))?;
-    validate_scenario(&row)?;
+    let row = storage::scenario_record(document, &setup, scenario)?;
     let mut fields = Vec::new();
     let mut missing = Vec::new();
     let mut missing_required = Vec::new();

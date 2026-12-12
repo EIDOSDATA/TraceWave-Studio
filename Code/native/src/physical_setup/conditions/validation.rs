@@ -44,6 +44,12 @@ pub(crate) fn validate_scenario(row: &Value) -> Result<()>
     {
         return Ok(());
     };
+    check_fields(original)
+}
+
+/// @brief 이전 형식과 시나리오별 확장에 같은 수량과 출처 규칙을 적용한다.
+pub(super) fn check_fields(original: &Value) -> Result<()>
+{
     let fields = original.as_object().ok_or(Error::Schema("설치 조건 원본은 객체여야 합니다."))?;
     for (key, entry) in fields
     {

@@ -327,8 +327,13 @@ impl Project
         {
             return Err(Error::Unsupported("PCB 가공 및 스케치 관계의 채택 화면 투영이 아직 연결되지 않았습니다."));
         }
+        let conditions = crate::physical_setup::conditions::EXTENSION;
+        if document["extensions"].get(conditions).is_some()
+        {
+            crate::physical_setup::model(&document)?;
+        }
         let extensions = document["extensions"].as_object_mut().ok_or(Error::Integrity("복사할 설계 확장 목록이 없습니다."))?;
-        let known = ["rfad.template-origin","rfad.precision-origin","rfad.pcb-selection","rfad.physical_setup",ORIGIN,
+        let known = ["rfad.template-origin","rfad.precision-origin","rfad.pcb-selection","rfad.physical_setup",conditions,ORIGIN,
             LIBRARY,"rfad.solver-conditions","rfad.smart-dimensions","rfad.sketch-constraints","rfad.drawing-annotations"];
         if extensions.iter().any(|(key, value)| !known.contains(&key.as_str())
             && !crate::LengthDisplayUnit::is_view_extension(key, value))

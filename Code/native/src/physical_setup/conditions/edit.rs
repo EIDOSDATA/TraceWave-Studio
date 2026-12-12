@@ -14,8 +14,7 @@ pub(crate) fn prepare(document: &Value, input: &Value) -> Result<SetupUpdate>
     let changes = input["changes"].as_object()
         .ok_or(Error::Schema("설치 조건의 변경 항목이 필요합니다."))?;
     let mut setup = model(document)?;
-    let previous = record(&setup, Section::Scenario, Some(scenario))?;
-    validate_scenario(&previous)?;
+    let previous = storage::scenario_record(document, &setup, scenario)?;
     let mut updated = previous.clone();
     for (key, value) in changes
     {
@@ -44,9 +43,11 @@ pub(crate) fn prepare(document: &Value, input: &Value) -> Result<SetupUpdate>
         return Err(Error::Schema("설치 시나리오의 기존 입력 출처 목록을 확인하십시오."));
     }
     updated["source_refs"] = add_source(&previous["source_refs"], reason)?;
+    let fields = updated.as_object_mut().ok_or(Error::Schema("시나리오는 객체여야 합니다."))?.remove(CONDITIONS);
     replace(&mut setup, Section::Scenario, Some(scenario), updated)?;
-    validate(document, &setup)?;
     let mut edited = document.clone();
+    store(&mut edited, scenario, fields.as_ref())?;
+    validate(&edited, &setup)?;
     edited["extensions"][KEY] = setup;
     Ok(SetupUpdate
     {

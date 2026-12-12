@@ -119,6 +119,10 @@ pub(crate) fn model(document: &Value) -> Result<Value>
 {
     let Some(setup) = document["extensions"].get(KEY) else
     {
+        if document["extensions"].get(conditions::EXTENSION).is_some()
+        {
+            return Err(Error::Integrity("물리 구성이 없는 개정에 설치 조건이 남아 있습니다."));
+        }
         return Ok(json!({"schema":PROFILE,"stack":null,"active_scenario_id":null,"surfaces":[],"scenarios":[],"parts":[]}));
     };
     if setup["schema"] != PROFILE
@@ -129,6 +133,7 @@ pub(crate) fn model(document: &Value) -> Result<Value>
     {
         rows(setup, collection)?;
     }
+    conditions::validate_extension(document, setup)?;
     Ok(setup.clone())
 }
 
@@ -517,8 +522,13 @@ pub(crate) fn prepare(document: &Value, input: &Value, cad: StepAdmission) -> Re
         updated["id"] = json!(id);
     }
     replace(&mut setup, section, id, updated)?;
-    validate(document, &setup)?;
     let mut source = document.clone();
+    if remove && section == Section::Scenario
+    {
+        let scenario = id.ok_or(Error::Schema("제거할 시나리오 ID가 필요합니다."))?;
+        conditions::store(&mut source, scenario, None)?;
+    }
+    validate(&source, &setup)?;
     source["extensions"][KEY] = setup;
     Ok(SetupUpdate {
         document: source,
@@ -684,6 +694,7 @@ fn check_quantities(document: &Value, row: &Value, fields: &[&str]) -> Result<()
 
 pub(crate) fn validate(document: &Value, setup: &Value) -> Result<()>
 {
+    conditions::validate_extension(document, setup)?;
     let scenarios = rows(setup, "scenarios")?;
     let parts = rows(setup, "parts")?;
     if !setup["active_scenario_id"].is_null() && !scenarios.iter().any(|row| row["id"] == setup["active_scenario_id"])
@@ -751,7 +762,7 @@ pub(crate) fn validate(document: &Value, setup: &Value) -> Result<()>
     crate::cadrun::validate_saved_step_sources(setup)
 }
 
-/// @brief 두 불변 개정에서 단일 물리 구성의 공개 RC10 명령과 정확한 역명령을 복원한다.
+/// @brief 두 개정에서 물리 구성 또는 설치 조건의 원명령과 역명령을 복원한다.
 pub(crate) fn archive_commands(before: &Value, after: &Value, changed: &[Uuid], display_only: bool)
     -> Result<(Value, Value)>
 {
@@ -773,6 +784,14 @@ pub(crate) fn archive_commands(before: &Value, after: &Value, changed: &[Uuid], 
         [] => (Section::Activation, None),
         _ => return Err(Error::Integrity("한 물리 구성 명령의 변경 ID 수가 다릅니다.")),
     };
+    if before["extensions"].get(conditions::EXTENSION) != after["extensions"].get(conditions::EXTENSION)
+    {
+        let (Section::Scenario, Some(scenario), false) = (section, id, display_only) else
+        {
+            return Err(Error::Integrity("설치 조건 변경은 시나리오 한 건에만 기록할 수 있습니다."));
+        };
+        return conditions::archive::commands(before, after, scenario);
+    }
     let archived_row = |setup: &Value| -> Result<Value> {
         match record(setup, section, id)
         {

@@ -4,6 +4,8 @@ use super::*;
 use crate::HistoryRequest;
 use crate::physical_setup::{self, PROFILE, StepAdmission};
 
+mod compatibility;
+
 const FIRST: Uuid = Uuid::from_u128(101);
 const SECOND: Uuid = Uuid::from_u128(102);
 const REASON: &str = "시나리오별 사용자 명시 입력";
@@ -136,22 +138,22 @@ fn unit_boundaries_and_clear_preserve_provenance()
             },
         });
         document = prepare(&document, &edit).unwrap().document;
-        let row = &document["extensions"][KEY]["scenarios"][0];
-        assert_eq!(row[CONDITIONS]["humidity"]["value"]["number"], humidity);
-        assert_eq!(row[CONDITIONS]["temperature"]["source_refs"].as_array().unwrap().len(), 1);
+        let fields = &document["extensions"][EXTENSION][FIRST.to_string()];
+        assert_eq!(fields["humidity"]["value"]["number"], humidity);
+        assert_eq!(fields["temperature"]["source_refs"].as_array().unwrap().len(), 1);
     }
     let reset = json!({"record_id": FIRST, "reason": "온도 원문 철회", "changes": {"temperature": null}});
     let edited = prepare(&document, &reset).unwrap().document;
-    let before = &document["extensions"][KEY]["scenarios"][0];
-    let after = &edited["extensions"][KEY]["scenarios"][0];
-    assert_eq!(after[CONDITIONS]["humidity"], before[CONDITIONS]["humidity"]);
-    assert_eq!(after[CONDITIONS]["measurement_calibration"], before[CONDITIONS]["measurement_calibration"]);
-    assert_eq!(after[CONDITIONS]["temperature"]["source_refs"].as_array().unwrap().len(), 2);
+    let before = &document["extensions"][EXTENSION][FIRST.to_string()];
+    let after = &edited["extensions"][EXTENSION][FIRST.to_string()];
+    assert_eq!(after["humidity"], before["humidity"]);
+    assert_eq!(after["measurement_calibration"], before["measurement_calibration"]);
+    assert_eq!(after["temperature"]["source_refs"].as_array().unwrap().len(), 2);
     assert_eq!(review(&edited, FIRST, &["temperature"]).unwrap()["missing_required"], json!(["temperature"]));
     assert!(prepare(&edited, &reset).is_err());
     let mut corrupt = after.clone();
-    corrupt[CONDITIONS]["humidity"]["value"]["unit"] = json!("mm");
-    assert!(validate_scenario(&corrupt).is_err());
+    corrupt["humidity"]["value"]["unit"] = json!("mm");
+    assert!(validation::check_fields(&corrupt).is_err());
     let mut previous = document.clone();
     previous["schema_version"] = json!("rfad.project/0.5");
     assert!(prepare(&previous, &reset).is_err());
@@ -181,8 +183,8 @@ fn public_scenario_shape_is_unchanged()
     assert!(physical_setup::prepare(&document, &public, cad()).is_err());
     public["changes"] = json!({"name": "기존 계약의 이름 변경"});
     let renamed = physical_setup::prepare(&document, &public, cad()).unwrap().document;
-    assert_eq!(renamed["extensions"][KEY]["scenarios"][0][CONDITIONS],
-        document["extensions"][KEY]["scenarios"][0][CONDITIONS]);
+    assert!(renamed["extensions"][KEY]["scenarios"][0].get(CONDITIONS).is_none());
+    assert_eq!(renamed["extensions"][EXTENSION], document["extensions"][EXTENSION]);
 }
 
 /// @brief 저장·재열기·재전송과 보존 ZIP 복원 후 취소·다시 실행까지 원본과 과거 결과를 대조한다.
@@ -205,16 +207,20 @@ fn installation_conditions_round_trip_and_archive_history()
     let stored = project.read_revision(revision).unwrap();
     let mut expected = original["extensions"].clone();
     expected[KEY]["scenarios"][0] = stored["extensions"][KEY]["scenarios"][0].clone();
+    expected[EXTENSION] = stored["extensions"][EXTENSION].clone();
     assert_eq!(stored["extensions"], expected);
     assert_eq!(stored["environment"], original["environment"]);
     assert_eq!(stored["measurement_sets"], original["measurement_sets"]);
     assert_eq!(stored["materials"], original["materials"]);
     let selected = &stored["extensions"][KEY]["scenarios"][0];
     assert_eq!(selected["source_refs"][0], "원본 도면 1");
-    assert_eq!(selected[CONDITIONS]["environment"]["value"], change()["environment"]);
-    assert!(selected[CONDITIONS].get("humidity").is_none());
+    let fields = &stored["extensions"][EXTENSION][FIRST.to_string()];
+    assert_eq!(fields["environment"]["value"], change()["environment"]);
+    assert!(fields.get("humidity").is_none());
     let (forward, reverse) = physical_setup::archive_commands(&original, &stored, &[FIRST], false).unwrap();
-    assert_eq!(forward["type"], "physical_setup.edit");
+    assert_eq!(forward["type"], archive::COMMAND);
+    assert_eq!(forward["payload"]["conditions"], *fields);
+    assert_eq!(reverse["payload"].get("conditions"), Some(&Value::Null));
     assert_eq!(forward["payload"]["record"], *selected);
     assert_eq!(reverse["payload"]["record"], original["extensions"][KEY]["scenarios"][0]);
     project.save(revision).unwrap();
@@ -252,4 +258,16 @@ fn installation_conditions_round_trip_and_archive_history()
     assert_eq!(restored.read_revision(redo.new_revision).unwrap()["extensions"], stored["extensions"]);
     assert_eq!(restored.saved_revision(), revision);
     assert_eq!(restored.read_revision(first).unwrap(), original);
+
+    restored.save(redo.new_revision).unwrap();
+    let repacked = folder.path().join("설치 이력 재보존.zip");
+    let review = crate::preview_project_archive(&restored, true).unwrap();
+    crate::build_project_archive(&restored, true, review["review_hash"].as_str().unwrap(), &repacked).unwrap();
+    let another = folder.path().join("실행 취소 이력 포함");
+    let target = crate::review_archive_for_restore(&repacked, &another).unwrap();
+    crate::restore_project_archive(&repacked, &another, target["review_hash"].as_str().unwrap()).unwrap();
+    let copy = Project::open(&another).unwrap();
+    assert_eq!(copy.saved_revision(), redo.new_revision);
+    assert_eq!(copy.read_revision(undo.new_revision).unwrap()["extensions"], original["extensions"]);
+    assert_eq!(copy.read_revision(redo.new_revision).unwrap()["extensions"], stored["extensions"]);
 }

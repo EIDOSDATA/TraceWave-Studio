@@ -1,6 +1,7 @@
 //! @brief 공개 프로젝트 보존 ZIP의 봉인 파일과 개정·이력·스냅샷 연결을 읽는다.
 
 mod export;
+mod installation;
 mod publication;
 mod receive;
 
@@ -11,6 +12,7 @@ pub(crate) use receive::{ARCHIVE_RECEIVE_PROFILE, ARCHIVE_RECEIVE_METHODS, ARCHI
 
 use crate::canonical::sha256;
 use crate::history::{Edit, EditTarget, History};
+use crate::physical_setup::conditions;
 use crate::project::{read_bounded, read_limited, register_archive_state};
 use crate::{Error, Project, Result, Revision, canonical_bytes, canonical_hash};
 use serde::{Deserialize, Serialize};
@@ -137,6 +139,7 @@ struct RevisionMeta
     schema: String,
     content_hash: String,
     parents: Vec<Uuid>,
+    installation_hash: Option<String>,
 }
 
 fn original_index(root: &Path) -> Result<Option<Index>>
@@ -415,7 +418,11 @@ fn archive_edit(command_id: Uuid, command: &Value, project_id: Uuid, root: &Path
         Ok(serde_json::from_slice(&read_bounded(&document)?)?)
     };
     let mut undo_changed_ids = None;
-    let mut changed_ids = if forward["type"] == crate::project::ANNOTATION_COMMAND || inverse["type"] == crate::project::ANNOTATION_COMMAND
+    let mut changed_ids = if forward["type"] == conditions::archive::COMMAND
+    {
+        vec![crate::physical_setup::identity(&forward["payload"]["record_id"])?]
+    }
+    else if forward["type"] == crate::project::ANNOTATION_COMMAND || inverse["type"] == crate::project::ANNOTATION_COMMAND
     {
         if forward["type"] != inverse["type"]
         {
@@ -751,7 +758,14 @@ fn verify_index(archive: &mut Archive, manifest: &Manifest, verified: &BTreeMap<
             "rfad.project/0.1" | "rfad.project/0.2" | "rfad.project/0.3" | "rfad.project/0.4" | "rfad.project/0.5" | "rfad.project/0.6"))
             .ok_or(Error::Version("지원하지 않는 봉인 설계 원본 형식입니다."))?;
         let parents = serde_json::from_value(document["parent_revision_ids"].clone())?;
-        revisions.insert(*id, RevisionMeta {schema:schema.to_owned(), content_hash:canonical_hash(&document)?, parents});
+        let installation_hash = installation::hash(&document)?;
+        revisions.insert(*id, RevisionMeta
+        {
+            schema: schema.to_owned(),
+            content_hash: canonical_hash(&document)?,
+            parents,
+            installation_hash,
+        });
         visit_document_sources(&document, &mut inspected_measurements, &mut |reference, read| {
             match sources.reference(&reference)?
             {
@@ -760,6 +774,7 @@ fn verify_index(archive: &mut Archive, manifest: &Manifest, verified: &BTreeMap<
             }
         })?;
     }
+    installation::verify_commands(archive, index, &revisions)?;
     let current = project.revisions.get(&manifest.revision_id).filter(|reference| **reference == project.current)
         .ok_or(Error::Integrity("색인의 현재 개정이 봉인 파일과 다릅니다."))?;
     if current.bytes == 0 || revisions[&manifest.revision_id].content_hash != manifest.content_hash
