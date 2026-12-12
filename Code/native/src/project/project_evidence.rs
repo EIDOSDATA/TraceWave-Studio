@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 mod records;
 mod recovery;
+mod target_history;
 pub(super) use records::display;
 
 pub(crate) const METHOD: &str = "project.evidence";
@@ -127,13 +128,7 @@ impl Project
             let object_id = if id.is_empty() {text(&entry["id"],"")} else {id};
             let timestamp = live.and_then(|record| record.public.as_ref())
                 .and_then(|record| Project::output_timestamp(record.expires_at-RETENTION_SECONDS)).unwrap_or_default();
-            let target_editor = archived.map(|record| &record["target_editor"]).or_else(|| {
-                match live.and_then(|record| record.native_command.as_ref())
-                {
-                    Some(NativeCommand::TargetEditor {metadata,..}) => Some(metadata),
-                    _ => None,
-                }
-            });
+            let target_editor = target_history::editor(kind, object_id, archived, live);
             let reason = target_editor.map_or("",|metadata| text(&metadata["reason"],""));
             let operation = target_editor.map_or("",|metadata| text(&metadata["operation"],""));
             let name = entry["name"].as_str().filter(|name| !name.is_empty())
