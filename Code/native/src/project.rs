@@ -24,6 +24,7 @@ pub(crate) mod canvas_edit;
 mod canvas_scene;
 mod canvas_public;
 mod constraints;
+mod contact_graph;
 pub(crate) use constraints::{sketch,smart};
 mod editor_read;
 mod metadata_edit;

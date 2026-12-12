@@ -18,6 +18,7 @@ const PROFILE: &str = "tracewave.rule-history/1";
 pub(super) enum Kind
 {
     Target,
+    Connections,
 }
 
 /// @brief 보고서 본문과 소유 개정을 함께 대조하기 위한 목록 항목이다.

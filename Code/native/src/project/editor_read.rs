@@ -76,28 +76,9 @@ impl Project
             "inclusion":inclusion,"target_ids":[],"manufacturing_profile_id":null,
         }))?;
         let connectivity = &report["connectivity"];
-        let actual = terminals.map(|id| contact_component(&connectivity["components"], id));
-        let possible = terminals.map(|id| contact_component(&connectivity["possible_components"], id));
-        let (relation, reason) = if actual[0].is_some() && actual[0] == actual[1]
-        {
-            ("connected", "양단이 실제로 같은 도체 연결 성분에 있습니다.")
-        }
-        else if terminals.iter().any(|terminal| terminal.is_null())
-        {
-            ("not_evaluated", "저장된 단자 도체가 미정입니다.")
-        }
-        else if possible.iter().any(Option::is_none)
-        {
-            ("not_evaluated", "단자 도체가 검사 범위에 없거나 개정에 기록되지 않았습니다.")
-        }
-        else if possible[0] != possible[1]
-        {
-            ("separated", "양단은 실제와 가능한 연결 그래프에서 서로 다른 성분에 있습니다.")
-        }
-        else
-        {
-            ("not_evaluated", "치수 또는 접촉이 미정인 경로가 있습니다.")
-        };
+        let pair = super::contact_graph::inspect(connectivity, terminals);
+        let actual = pair.actual.map(|index| index.map(|i| &connectivity["components"][i]));
+        let (relation, reason) = (pair.relation, pair.reason);
         Ok(json!({"revision_id":expected,"port_id":identity,"inclusion":inclusion,"terminal_ids":terminals,
             "actual_components":actual,"relation":relation,"reason":reason,
             "expectations":port_connection_expectations(&document, port)}))
@@ -485,11 +466,6 @@ impl<'a> View<'a>
         }
         Ok((value, ""))
     }
-}
-
-fn contact_component<'a>(groups: &'a Value, id: &Value) -> Option<&'a Value>
-{
-    rows(groups).iter().find(|group| rows(group).contains(id))
 }
 
 fn rows(value: &Value) -> &[Value]

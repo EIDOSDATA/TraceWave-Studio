@@ -296,6 +296,8 @@ impl Project
         let document = self.read_revision(expected)?;
         let mut report = super::design_validation::check_connections(&document, inclusion)?;
         report["conductor_labels"] = json!(canvas_scene::labels(rows(&document["geometry"]))?);
+        report["connection_evidence"] = super::contact_graph::connections(&document, &report["connectivity"])?;
+        history::record(self, history::Kind::Connections, &report)?;
         Ok(report)
     }
 
