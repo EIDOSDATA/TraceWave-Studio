@@ -1,6 +1,6 @@
 //! @brief 현재 개정의 저장 해석 조건과 실행이 봉인한 원래 조건을 공개한다.
 
-use super::{DesignKind, MoveReceipt, Operation, PendingEdit, Project, canvas_scene::labels, design_validation::scalar,
+use super::{DesignKind, MoveReceipt, Operation, PendingEdit, Project, design_validation::scalar,
     result_conditions::display_significant_number, solver_condition_comparison};
 use crate::{Error, Result, archive::valid_digest, canonical_bytes, canonical_hash, physical_setup, solver::NATIVE_PCB_PROFILE};
 use serde_json::{Value, json};
@@ -10,6 +10,7 @@ use unicode_casefold::UnicodeCaseFold;
 use uuid::Uuid;
 
 mod historical;
+mod mesh_targets;
 mod target_frequency;
 
 #[cfg(test)]
@@ -210,7 +211,14 @@ impl Project
         let mut command_source = None;
         match edit
         {
-            DesktopConditionEdit::Grid(changes) => update_grid_settings(&mut settings, changes),
+            DesktopConditionEdit::Grid(changes) =>
+            {
+                if let Some(rules) = changes.local_mesh
+                {
+                    mesh_targets::validate_edits(&document, &source["settings"]["local_mesh"], rules)?;
+                }
+                update_grid_settings(&mut settings, changes);
+            }
             DesktopConditionEdit::Termination { max_timesteps, end_criterion } =>
             {
                 settings.insert("max_timesteps".to_owned(), json!(max_timesteps));
@@ -334,27 +342,7 @@ impl Project
             .collect();
         results.sort_by(|left,right| right["snapshot_time"].as_i64().cmp(&left["snapshot_time"].as_i64())
             .then_with(|| right["id"].as_str().cmp(&left["id"].as_str())));
-        let mut targets: Vec<_> = rows(&document["ports"]).iter().map(|row| {
-            json!({"kind":"port","id":row["id"],"name":row["name"]})
-        }).collect();
-        let geometry = rows(&document["geometry"]);
-        let names = labels(geometry)?;
-        for row in geometry.iter().filter(|row| row["kind"] == "via" && row["include_in_em"] == true)
-        {
-            let id = row["id"].as_str().unwrap_or_default();
-            targets.push(json!({"kind":"via","id":id,"name":names.get(id)}));
-        }
-        let model = physical_setup::model(document)?;
-        for row in rows(&model["surfaces"]).iter().filter(|row| row["include_in_em"] == true
-            && matches!(row["kind"].as_str(),Some("solder_mask" | "coverlay" | "adhesive" | "bondply" | "coating")))
-        {
-            let name = row["name"].as_str().unwrap_or_default();
-            for (index,opening) in rows(&row["openings"]).iter().enumerate()
-            {
-                targets.push(json!({"kind":"surface_opening","id":row["id"],"opening_sha256":canonical_hash(opening)?,
-                    "name":format!("{name}의 개구 {}",index+1)}));
-            }
-        }
+        let targets = mesh_targets::list(document)?;
         let materials: Vec<_> = rows(&document["materials"]).iter().map(|row| json!({"id":row["id"],"name":row["name"]})).collect();
         Ok(json!({"revision_id":document["revision_id"],"design":design_context(document)?,
             "saved":records(document),"results":results,"local_mesh_targets":targets,"junction_materials":materials}))

@@ -2,6 +2,7 @@
 
 mod historical;
 mod linear;
+mod mesh;
 mod targets;
 
 use crate::Project;
