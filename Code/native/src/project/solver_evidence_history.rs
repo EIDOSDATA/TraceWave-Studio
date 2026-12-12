@@ -6,6 +6,10 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+mod command;
+#[cfg(test)]
+mod tests;
+
 const PAGE_REVISIONS: usize = 12;
 const PAGE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_OFFSET: usize = 2048;
@@ -26,7 +30,7 @@ impl Project
             return Err(Error::Schema("편집 이력의 개정 위치가 범위를 벗어났습니다."));
         }
         let archived = original_edit_commands(&self.root)?;
-        let live: BTreeMap<_,_> = self.edit_receipts().map(|record| (record.command_id,record)).collect();
+        let mut command_ids = BTreeSet::new();
         let mut by_revision = BTreeMap::<Uuid,CommandLink<'_>>::new();
         for (&id,record) in &archived
         {
@@ -36,9 +40,14 @@ impl Project
                 return Err(Error::Integrity("보존된 두 명령이 같은 해석 부모 방향에 연결됩니다."));
             }
         }
-        for (&id,record) in &live
+        for record in self.edit_receipts()
         {
-            if !archived.contains_key(&id) && by_revision.insert(record.receipt.new_revision,CommandLink::Live(record)).is_some()
+            if !command_ids.insert(record.command_id)
+            {
+                return Err(Error::Integrity("하나의 편집 명령에 영수증이 둘 이상 있습니다."));
+            }
+            if !archived.contains_key(&record.command_id)
+                && by_revision.insert(record.receipt.new_revision, CommandLink::Live(record)).is_some()
             {
                 return Err(Error::Integrity("같은 해석 부모 방향에 겹치는 명령 영수증이 있습니다."));
             }
@@ -92,7 +101,7 @@ impl Project
                 let after = shape(&document,object);
                 if before != after
                 {
-                    let (id,kind,history) = command_fields(command,&live,&archived);
+                    let (id, kind, history) = command::fields(command, &by_revision)?;
                     let mut row = changed(before,after)?;
                     row["revision_id"] = json!(revision);
                     row["parent_revision_id"] = json!(parent);
@@ -125,53 +134,7 @@ fn page(rows: Vec<Value>, status: &str, next: Option<usize>, boundary: Option<Uu
     json!({"rows":rows,"status":status,"next_offset":next,"boundary_revision_id":boundary})
 }
 
-fn command_fields(link: Option<&CommandLink<'_>>, live: &BTreeMap<Uuid,&super::ReceiptRecord>,
-    archived: &BTreeMap<Uuid,Value>) -> (Value,Value,Value)
-{
-    match link
-    {
-        Some(CommandLink::Original {id,record}) => (json!(id),operation_kind(&record["command"]),record["history_action"].clone()),
-        Some(CommandLink::Live(record)) =>
-        {
-            if let Some(action) = &record.history_action
-            {
-                let undo = matches!(action.direction,Direction::Undo);
-                let kind = action.target_command.and_then(|target| live.get(&target).map(|record| native_kind(record,undo))
-                    .or_else(|| archived.get(&target).map(|record| operation_kind(&record[if undo {"inverse_command"} else {"command"}]))))
-                    .unwrap_or_default();
-                return (json!(record.command_id),kind,json!({"direction":action.direction,"target_command_id":action.target_command}));
-            }
-            (json!(record.command_id),native_kind(record,false),Value::Null)
-        }
-        None => (Value::Null,Value::Null,Value::Null),
-    }
-}
-
-fn operation_kind(command: &Value) -> Value
-{
-    if command["type"] == "pcb.features.replay"
-    {
-        return command["payload"]["command"]["type"].clone();
-    }
-    command["type"].clone()
-}
-
-fn native_kind(record: &super::ReceiptRecord, inverse: bool) -> Value
-{
-    match &record.native_command
-    {
-        Some(NativeCommand::Design {forward,inverse:back,..} | NativeCommand::Parameter {forward,inverse:back,..}
-            | NativeCommand::PcbFeatures {forward,inverse:back,..} | NativeCommand::Precision {forward,inverse:back,..}
-            | NativeCommand::TargetEditor {forward,inverse:back,..}) =>
-            operation_kind(if inverse {back} else {forward}),
-        Some(NativeCommand::Template {..}) => json!(super::template::ARCHIVE_COMMAND),
-        Some(NativeCommand::PcbImport {..}) => json!("pcb.features.replace"),
-        Some(NativeCommand::PcbSelection) => json!("pcb_stackup.apply"),
-        None => json!("geometry.set"),
-        _ => Value::Null,
-    }
-}
-
+/// @brief 도체의 변경 필드를 정렬하고 큰 값은 원문 해시와 크기로 남긴다.
 fn changed(before: Option<&Value>,after: Option<&Value>) -> Result<Value>
 {
     let action = if before.is_none() {"added"} else if after.is_none() {"removed"} else {"edited"};
