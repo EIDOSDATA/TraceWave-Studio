@@ -5,6 +5,9 @@ use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive, Zero};
 use serde_json::{Value, json};
 
+#[cfg(test)]
+mod circular_tests;
+
 pub(super) type Complex = [f64; 2];
 
 pub(super) struct Polarization
@@ -53,6 +56,12 @@ pub(super) fn analyze(theta: Complex, phi: Complex, azimuth: f64) -> Result<Pola
         {
             report["axial_ratio_state"] = json!("infinite_linear");
         }
+        else if scale.is_finite() && is_circular(theta, phi)
+        {
+            report["axial_ratio"] = json!(1.0);
+            report["axial_ratio_db"] = json!(0.0);
+            report["axial_ratio_state"] = json!("circular");
+        }
         else
         {
             let t = theta.map(|v| v/scale);
@@ -65,10 +74,10 @@ pub(super) fn analyze(theta: Complex, phi: Complex, azimuth: f64) -> Result<Pola
             let ratio = (rational(major_squared)?*&magnitude*&magnitude/exact).to_f64().unwrap_or(f64::INFINITY);
             if ratio.is_finite()
             {
-                let circular = norm([t[0]-p[1],t[1]+p[0]]).min(norm([t[0]+p[1],t[1]-p[0]])) == 0.;
+                let ratio = ratio.max(1.0);
                 report["axial_ratio"] = json!(ratio);
-                report["axial_ratio_db"] = json!(20.*ratio.log10());
-                report["axial_ratio_state"] = json!(if circular {"circular"} else {"elliptical"});
+                report["axial_ratio_db"] = json!(20.0 * ratio.log10());
+                report["axial_ratio_state"] = json!("elliptical");
             }
             else
             {
@@ -77,6 +86,12 @@ pub(super) fn analyze(theta: Complex, phi: Complex, azimuth: f64) -> Result<Pola
         }
     }
     Ok(Polarization {right,left,report})
+}
+
+/// @brief 정규화로 서로 다른 성분이 같아지기 전에 원래 두 복소 전계가 정확히 ±90도 회전 관계인지 판정한다.
+fn is_circular([tr, ti]: Complex, [pr, pi]: Complex) -> bool
+{
+    (tr == pi && ti == -pr) || (tr == -pi && ti == pr)
 }
 
 /// @brief 같은 개방 경계 규약으로 우원편파와 좌원편파 복소 성분을 반환한다.
