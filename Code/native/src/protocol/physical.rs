@@ -2,8 +2,8 @@
 
 use super::{Authority, Error, Project, Session, Uuid, VERSION, Value, fields, identity, json};
 use crate::Result;
-use crate::cadrun::{cad_worker_digest, inspect_step, prepare_step, saved_step_bytes};
-use crate::physical_setup::{ReviewedStep, Section, StepAdmission, model, read, record};
+use crate::cadrun::{cad_worker_digest, inspect_step, prepare_step};
+use crate::physical_setup::{ReviewedStep, Section, StepAdmission, read};
 use std::collections::VecDeque;
 
 const MAX_PREVIEWS: usize = 16;
@@ -75,13 +75,7 @@ impl Session
         let (source, bytes) = if saved
         {
             let id = identity(&input["record_id"])?;
-            let document = self.project().read_revision(revision)?;
-            let record = record(&model(&document)?, Section::Part, Some(id))?;
-            if record["kind"] != "step" || record["step"].is_null()
-            {
-                return Err(Error::Schema("저장된 외부 STEP 원본이 없습니다."));
-            }
-            (record["step"].clone(), saved_step_bytes(&record["step"])?)
+            self.project().saved_part_step(revision, id)?
         }
         else
         {

@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 mod selection;
+mod step;
 
 /// @brief 검토와 적용이 같은 입력만 허용하도록 하고 임의 STEP 토큰은 차단한다.
 fn physical_input(edit: &Value) -> Result<Value>

@@ -3,6 +3,7 @@
 mod stack;
 mod surface;
 mod activation;
+mod part;
 
 use super::*;
 use crate::HistoryRequest;
@@ -22,4 +23,16 @@ fn history_request(expected_revision: Uuid) -> HistoryRequest
         command_id: Uuid::new_v4(),
         expected_revision,
     }
+}
+
+/// @brief 물리 구성의 길이 수량에 원본과 변경 사유를 구별할 고정 출처를 남긴다.
+fn fixture_length(mm: f64) -> Value
+{
+    json!({
+        "dimension": "length",
+        "display_unit": "mm",
+        "status": "user_entered",
+        "value_si": mm * 0.001,
+        "source_refs": ["제조 원문"],
+    })
 }

@@ -2,18 +2,6 @@
 
 use super::*;
 
-/// @brief 개구와 표면층의 수량에 원본과 변경 사유를 구별할 고정 출처를 남긴다.
-fn surface_length(mm: f64) -> Value
-{
-    json!({
-        "dimension": "length",
-        "display_unit": "mm",
-        "status": "user_entered",
-        "value_si": mm * 0.001,
-        "source_refs": ["제조 원문"],
-    })
-}
-
 /// @brief 표면 두께와 첫 개구 폭은 각각 별도 매개변수에 연결하고 둘째 개구의 Y는 미정으로 둔다.
 fn surface_source(id: Uuid) -> Value
 {
@@ -23,7 +11,7 @@ fn surface_source(id: Uuid) -> Value
     for (key, name, mm) in [(thickness, "공급처 두께", 0.015), (width, "급전 개구 폭", 3.0)]
     {
         source["parameters"][key.to_string()] = json!({
-            "id": key, "name": name, "quantity": surface_length(mm),
+            "id": key, "name": name, "quantity": fixture_length(mm),
         });
     }
     let missing = source["stackup"][0]["z_min"].clone();
@@ -36,11 +24,11 @@ fn surface_source(id: Uuid) -> Value
         "surfaces": [{
             "id": id, "name": "상면 원본", "kind": "solder_mask", "side": "top", "coverage": "board",
             "visible": true, "include_in_export": false, "include_in_em": false, "material_id": null,
-            "offset": surface_length(0.0), "thickness": {"parameter_id": thickness},
+            "offset": fixture_length(0.0), "thickness": {"parameter_id": thickness},
             "x": missing, "y": missing, "width": missing, "height": missing,
             "openings": [
-                {"x": surface_length(1.0), "y": surface_length(2.0), "width": {"parameter_id": width}, "height": surface_length(4.0)},
-                {"x": surface_length(8.0), "y": missing, "width": surface_length(2.0), "height": surface_length(3.0)}
+                {"x": fixture_length(1.0), "y": fixture_length(2.0), "width": {"parameter_id": width}, "height": fixture_length(4.0)},
+                {"x": fixture_length(8.0), "y": missing, "width": fixture_length(2.0), "height": fixture_length(3.0)}
             ],
             "source_refs": ["표면층 원문"]
         }]
@@ -74,8 +62,8 @@ fn surface_creation_replays_after_save_and_removal_can_be_undone()
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("하면 본드플라이");
     let mut source = initial();
-    source["stackup"][0]["z_min"] = surface_length(0.0);
-    source["stackup"][0]["thickness"] = surface_length(0.035);
+    source["stackup"][0]["z_min"] = fixture_length(0.0);
+    source["stackup"][0]["thickness"] = fixture_length(0.035);
     let material = Uuid::from_u128(1801);
     source["materials"] = json!([{
         "id": material, "name": "본드플라이 시험 재료", "source_refs": ["재료 원문"]
@@ -258,7 +246,7 @@ fn surface_referenced_by_a_cutout_or_hole_cannot_be_removed()
         let mut feature = json!({
             "id": Uuid::from_u128(1805),
             "frame_id": source["board"]["frame_id"],
-            "shape": {"kind":"circle", "center":[surface_length(12.0), surface_length(12.0)], "diameter":surface_length(0.8)},
+            "shape": {"kind":"circle", "center":[fixture_length(12.0), fixture_length(12.0)], "diameter":fixture_length(0.8)},
             "name":"기판 관통부", "origin":null, "source_refs":["가공 원문"], "surface_cut_ids":[id]
         });
         if hole
