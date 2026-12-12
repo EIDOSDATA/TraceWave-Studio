@@ -205,6 +205,7 @@ impl Project
         let document = self.read_revision(expected)?;
         let mut report = super::design_validation::check_manufacturing(&document, profile, inclusion)?;
         report["conductor_labels"] = json!(canvas_scene::labels(rows(&document["geometry"]))?);
+        history::record(self, history::Kind::Manufacturing, &report)?;
         Ok(report)
     }
 

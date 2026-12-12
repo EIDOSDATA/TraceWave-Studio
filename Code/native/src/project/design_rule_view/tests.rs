@@ -2,7 +2,9 @@
 
 mod board;
 mod connections;
+mod manufacturing;
 mod parameters;
+mod process_conditions;
 
 use crate::Project;
 use serde_json::{Value, json};

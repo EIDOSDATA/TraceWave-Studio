@@ -360,7 +360,8 @@ impl<'a> Report<'a>
         }
         if self.mode == ReportMode::Manufacturing
         {
-            if check.details["profile_id"].is_null() && check.rule != "manufacturing_coverage"
+            if check.details["profile_id"].is_null()
+                && !matches!(check.rule, "manufacturing_coverage" | "via_tool_relation")
             {
                 return Ok(());
             }

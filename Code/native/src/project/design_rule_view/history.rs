@@ -19,6 +19,7 @@ pub(super) enum Kind
 {
     Target,
     Connections,
+    Manufacturing,
 }
 
 /// @brief 보고서 본문과 소유 개정을 함께 대조하기 위한 목록 항목이다.
