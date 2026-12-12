@@ -11,6 +11,9 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 
 mod quantity_inputs;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) const RECORD_LIMIT: u64 = 64 * 1024;
 const ATTACHMENT_LIMIT: u64 = MAX_MEASUREMENT_ATTACHMENT_BYTES as u64;
 const EVIDENCE_SECTIONS: &[&str] = &["specimen", "acquisition", "calibration", "fixture", "environment", "uncertainty", "attachments"];
@@ -218,11 +221,12 @@ impl Project
         Ok(())
     }
 
+    /// @brief 등록 키, 설명의 식별자와 원문 경로가 같은 첨부를 가리키는지 확인한다.
     fn verified_attachment_descriptor(&self, descriptor: &Value, id: Uuid) -> Result<()>
     {
         let artifact = &descriptor["artifact"];
         self.validate_attachment_reference(artifact, Some(id))?;
-        if !has_fields(descriptor, &["id","name","role","media_type","artifact"])
+        if !has_fields(descriptor, &["id","name","role","media_type","artifact"]) || descriptor["id"] != json!(id)
             || !valid_text(&descriptor["name"], 256) || !descriptor["media_type"].as_str().is_some_and(super::measurement_attachment::valid_media_type)
             || !matches!(descriptor["role"].as_str(), Some("calibration" | "specimen" | "environment" | "processing" | "other"))
         {
@@ -273,6 +277,7 @@ impl Project
         Ok(())
     }
 
+    /// @brief 첨부 목록과 총량 계산에 쓰기 전에 소유 프로젝트와 개별 원문의 바이트 상한을 검사한다.
     fn validate_attachment_reference(&self, artifact: &Value, expected: Option<Uuid>) -> Result<()>
     {
         let directory = format!("{}/measurement-attachments/", self.api_path()?);
@@ -284,6 +289,10 @@ impl Project
             || !artifact["sha256"].as_str().is_some_and(crate::archive::valid_digest)
         {
             return Err(Error::Integrity("측정 첨부 원문의 소유권 또는 고정 참조가 다릅니다."));
+        }
+        if artifact["bytes"].as_u64().is_none_or(|bytes| !(1..=ATTACHMENT_LIMIT).contains(&bytes))
+        {
+            return Err(Error::Resource("산출물 참조의 크기가 상한을 벗어났습니다."));
         }
         Ok(())
     }
