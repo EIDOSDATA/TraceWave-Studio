@@ -9,6 +9,7 @@ use super::Project;
 
 pub(super) mod board_limits;
 mod declared;
+mod ports;
 pub(in crate::project) use declared::parameter_bounds;
 pub(super) use declared::{layout_clearance,route};
 pub(in crate::project) use declared::{check_connections, check_manufacturing};
@@ -90,6 +91,13 @@ impl DesignPurpose
 /// @brief 공개 설계 검증과 템플릿 후보가 동일한 목적별 입력 검사를 사용한다.
 pub(super) fn preflight(document: &Value, purpose: DesignPurpose) -> Result<Vec<Value>>
 {
+    preflight_with_port(document, purpose, None)
+}
+
+/// @brief 저장 급전 검사에서만 해당 급전의 대역 위반 경로를 추가한다.
+pub(super) fn preflight_with_port(document: &Value, purpose: DesignPurpose, selected_port: Option<&str>)
+    -> Result<Vec<Value>>
+{
     let mut preflight = Preflight { document, diagnostics: Vec::new() };
     preflight.board()?;
     let geometries: Vec<_> = rows(&document["geometry"]).iter()
@@ -101,7 +109,7 @@ pub(super) fn preflight(document: &Value, purpose: DesignPurpose) -> Result<Vec<
     }
     if purpose == DesignPurpose::Em
     {
-        preflight.electrical(&geometries)?;
+        preflight.electrical(&geometries, selected_port)?;
     }
     preflight.physical(purpose)?;
     let mut diagnostics = preflight.diagnostics;
@@ -188,13 +196,19 @@ struct Preflight<'a>
     diagnostics: Vec<Value>,
 }
 
+/// @brief 공개 입력 검사와 선택 포트 검사에서 같은 차단 진단 형식을 사용한다.
+fn blocking_input(code: &str, field: &str, message: &str) -> Value
+{
+    json!({"code":code,"severity":"blocking","message_ko":message,
+        "entity_ids":[],"field_paths":[field],"details":{"field_path":field},
+        "suggested_actions":["현재 상태와 오류 원인을 확인한 후 다시 요청하십시오."],"recoverable":true})
+}
+
 impl Preflight<'_>
 {
     fn missing(&mut self, code: &str, field: &str, message: &str)
     {
-        self.diagnostics.push(json!({"code":code,"severity":"blocking","message_ko":message,
-            "entity_ids":[],"field_paths":[field],"details":{"field_path":field},
-            "suggested_actions":["현재 상태와 오류 원인을 확인한 후 다시 요청하십시오."],"recoverable":true}));
+        self.diagnostics.push(blocking_input(code, field, message));
     }
 
     fn required(&mut self, raw: &Value, dimension: &str, field: &str, code: &str) -> Result<()>
@@ -336,7 +350,7 @@ impl Preflight<'_>
         Ok(())
     }
 
-    fn electrical(&mut self, geometries: &[&Value]) -> Result<()>
+    fn electrical(&mut self, geometries: &[&Value], selected_port: Option<&str>) -> Result<()>
     {
         let materials: BTreeMap<_, _> = rows(&self.document["materials"]).iter().map(|row| (id(row), row)).collect();
         let mut used = BTreeMap::<&str, MaterialUse>::new();
@@ -406,7 +420,7 @@ impl Preflight<'_>
             }
             self.required_band(&material["validity_hz"], &prefix, "E_MATERIAL_RANGE")?;
         }
-        self.ports(geometries, &bands)
+        self.ports(geometries, &bands, selected_port)
     }
 
     fn required_band(&mut self, value: &Value, prefix: &str, code: &str) -> Result<()>
@@ -422,50 +436,6 @@ impl Preflight<'_>
     {
         Ok(scalar(self.document, &value["min"], "frequency")?
             .zip(scalar(self.document, &value["max"], "frequency")?))
-    }
-
-    fn ports(&mut self, geometries: &[&Value], bands: &[(&str, Option<(f64, f64)>)]) -> Result<()>
-    {
-        let ports = rows(&self.document["ports"]);
-        if ports.is_empty()
-        {
-            self.missing("E_PORT", "ports", "단일 급전 포트가 필요합니다.");
-        }
-        for port in ports
-        {
-            let prefix = format!("ports.{}", id(port));
-            if let Some(excitation) = port.get("excitation_box")
-            {
-                for key in ["start", "stop"]
-                {
-                    self.coordinates(&excitation[key], &format!("{prefix}.excitation_box.{key}"), "E_PORT")?;
-                }
-            }
-            else
-            {
-                self.missing("E_PORT", &format!("{prefix}.excitation_box"),
-                    "실제 급전 시작/끝 좌표를 지정해야 합니다.");
-            }
-            self.required(&port["resistance"], "impedance", &format!("{prefix}.resistance"), "E_PORT")?;
-            self.required_band(&port["validity_hz"], &prefix, "E_PORT")?;
-            if ["positive_geometry_id", "reference_geometry_id"].iter()
-                .any(|key| !geometries.iter().any(|row| row["id"] == port[*key]))
-            {
-                self.missing("E_PORT", &prefix, "포트의 두 도체를 EM 모델에 포함해야 합니다.");
-            }
-            if let Some((lower, upper)) = self.band(&port["validity_hz"])?
-            {
-                for (identity, band) in bands
-                {
-                    if band.is_some_and(|(minimum, maximum)| lower < minimum || upper > maximum)
-                    {
-                        self.missing("E_MATERIAL_RANGE", &format!("materials.{identity}.validity_hz"),
-                            "포트 검증 대역이 재료 모델의 유효 대역을 벗어납니다.");
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 
     fn physical(&mut self, purpose: DesignPurpose) -> Result<()>

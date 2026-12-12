@@ -4,6 +4,9 @@ mod edit;
 mod fields;
 mod rename;
 
+#[cfg(test)]
+mod tests;
+
 use super::{PendingEdit, Project, canvas_public, canvas_scene};
 pub(super) use edit::finite;
 pub(super) use fields::{display_quantity, value_label as editor_value_label};
@@ -98,7 +101,8 @@ impl Project
         let ports = rows(&document["ports"]);
         let port = ports.iter().find(|row| row["id"] == identity)
             .ok_or(Error::Conflict("검사할 포트가 저장 개정에 없습니다."))?;
-        let diagnostics = super::design_validation::preflight(&document, super::design_validation::DesignPurpose::Em)?;
+        let diagnostics = super::design_validation::preflight_with_port(&document,
+            super::design_validation::DesignPurpose::Em, Some(&identity))?;
         let total = diagnostics.len();
         let terminals = [&port["positive_geometry_id"], &port["reference_geometry_id"]];
         let prefix = format!("ports.{identity}");
