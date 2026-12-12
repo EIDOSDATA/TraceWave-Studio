@@ -190,7 +190,7 @@ fn statistics_and_termination(raw: &Path, points: usize) -> Result<(Value, Value
     let steps = values[2] as u32;
     let log = String::from_utf8(read_run_file(raw, LOG, RAW_LIMIT)?)
         .map_err(|_| Error::Solver("고정 PEC 종료 로그 인코딩이 다릅니다."))?;
-    if !log.contains("version v0.37.0") || !log.contains("CSXCAD -- Version: v0.7.0")
+    if crate::runtime::versions::openems_identity(&log).is_err()
     {
         return Err(Error::Version("고정 PEC 검증에 openEMS 0.37.0과 CSXCAD 0.7.0이 필요합니다."));
     }

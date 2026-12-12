@@ -1003,7 +1003,7 @@ fn run_column(executable: &Path, directory: &Path, case: &NativeCase, port: usiz
         "openEMS가 실패 상태로 종료했습니다.", Duration::from_secs(PCB_EXCITATION_LIMIT_SECONDS), control)?;
     let bytes = read_limited(&directory.join("native.log"), RAW_LIMIT)?;
     let log = String::from_utf8_lossy(&bytes);
-    if !log.contains("version v0.37.0") || !log.contains("CSXCAD -- Version: v0.7.0")
+    if crate::runtime::versions::openems_identity(&log).is_err()
     {
         return Err(Error::Version("openEMS 0.37.0과 CSXCAD 0.7.0의 고정 실행이 필요합니다."));
     }
