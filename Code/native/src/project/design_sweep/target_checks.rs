@@ -2,14 +2,8 @@
 
 use super::*;
 use crate::project::network_import::quantity::unit_scale;
-use crate::physical_setup::{model, stack_review};
+use crate::project::design_validation::board_limits::{BOARD_LIMITS, board_sizes};
 
-const BOARD_LIMITS: [(&str,&str);4] = [
-    ("board_width_max","기판 X 최대 크기"),
-    ("board_height_max","기판 Y 최대 크기"),
-    ("board_diameter_max","원형 기판 최대 지름"),
-    ("board_thickness_max","적층 전체 최대 두께"),
-];
 const MAX_ISSUES: usize = 128;
 
 /// @brief 모든 수치 후보가 공유하는 목표 제약 검사를 원본에서 한 번 계산한다.
@@ -176,49 +170,4 @@ fn bounded_issue(row: &mut Value, raw: &Value, maximum: bool, convert: impl FnOn
     row["message"] = json!(message);
     row["limit"] = json!(limit);
     row["source_refs"] = raw["source_refs"].clone();
-}
-
-fn board_sizes(document: &Value) -> Result<[Option<f64>;4]>
-{
-    let outline = &document["board"]["outline"];
-    let length = |raw: &Value| {
-        let quantity = if let Some(key) = raw["parameter_id"].as_str()
-        {
-            &document["parameters"][key]["quantity"]
-        }
-        else
-        {
-            raw
-        };
-        if quantity["dimension"] != "length"
-        {
-            return None;
-        }
-        quantity["value_si"].as_f64().map(|value| value / 1e-3).filter(|value| value.abs() <= 1e6)
-    };
-    let [width,height,diameter] = if outline["kind"] == "circle"
-    {
-        [length(&outline["radius"]).map(|radius| radius * 2.);3]
-    }
-    else
-    {
-        [length(&outline["width"]),length(&outline["height"]),None]
-    };
-    let layers = document["stackup"].as_array().ok_or(Error::Integrity("적층 목록이 없습니다."))?;
-    let heights: Option<Vec<_>> = layers.iter().map(|layer| {
-        length(&layer["z_min"]).zip(length(&layer["thickness"])).map(|(z,thickness)| (z,z+thickness))
-    }).collect();
-    let setup = model(document)?;
-    let thickness = match heights.filter(|rows| !rows.is_empty())
-    {
-        Some(rows) if setup["surfaces"].as_array().is_some_and(Vec::is_empty) =>
-        {
-            let minimum = rows.iter().map(|row| row.0).fold(f64::INFINITY,f64::min);
-            let maximum = rows.iter().map(|row| row.1).fold(f64::NEG_INFINITY,f64::max);
-            Some(maximum - minimum)
-        }
-        Some(_) => stack_review(document,&setup)?["full_extent_si"].as_f64().map(|value| value * 1000.),
-        None => None,
-    };
-    Ok([width,height,diameter,thickness])
 }

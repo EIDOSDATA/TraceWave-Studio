@@ -146,6 +146,8 @@ pub(super) fn numerical_engine() -> Value
             "solver.rs":sha256(include_bytes!("../../solver.rs")),
             "study_specification.rs":sha256(include_bytes!("../study/specification.rs")),
             "target_checks.rs":sha256(include_bytes!("target_checks.rs")),
+            "board_limits.rs":sha256(include_bytes!("../design_validation/board_limits.rs")),
+            "target_constraints.rs":sha256(include_bytes!("../design_edit/target.rs")),
             "physical_view.rs":sha256(include_bytes!("../../physical_setup/view.rs")),
             "preview_input.rs":sha256(include_bytes!("preview_input.rs")),
             "circuit_preview.rs":sha256(include_bytes!("circuit_preview.rs")),

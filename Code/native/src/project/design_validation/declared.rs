@@ -3,8 +3,9 @@
 use super::{DesignPurpose, id, rows};
 use crate::project::drawing::mechanical::Mechanical;
 use crate::project::network_import::quantity::unit_scale;
-use crate::{Error, Result, canonical_bytes, canonical_hash, physical_setup};
-use geometry::{Board, Footprint, mm};
+use crate::{Error, Result, canonical_bytes, canonical_hash};
+use super::board_limits::{BOARD_LIMITS, board_sizes};
+use geometry::{Board, Footprint};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,10 +18,6 @@ pub(in crate::project) use layout::layout_clearance;
 mod manufacturing;
 pub(in crate::project) mod route;
 
-const BOARD_LIMITS: [(&str, &str); 4] = [
-    ("board_width_max","기판 X 최대 크기"), ("board_height_max","기판 Y 최대 크기"),
-    ("board_diameter_max","원형 기판 최대 지름"), ("board_thickness_max","적층 전체 최대 두께"),
-];
 const MAX_CHECKS: usize = 256;
 const MAX_ISSUES: usize = 128;
 const MAX_DTO_BYTES: usize = 256 * 1024;
@@ -212,7 +209,7 @@ fn evaluate<'a>(document: &'a Value, scope: Scope<'_>, geometries: &[&'a Value],
 fn constraints<'a>(document: &'a Value, scope: &Scope<'_>, report: &mut Report<'_>) -> Result<Vec<&'a Value>>
 {
     let mut profiles: BTreeSet<_> = scope.manufacturing_profile.into_iter().collect();
-    let sizes = board_sizes(document);
+    let sizes = board_sizes(document)?;
     for target in rows(&document["targets"]).iter().filter(|target| scope.targets.contains(id(target)))
     {
         let Some(rules) = target.get("constraints") else
@@ -268,28 +265,6 @@ fn constraints<'a>(document: &'a Value, scope: &Scope<'_>, report: &mut Report<'
     let known: BTreeMap<_,_> = rows(&document["manufacturing_profiles"]).iter().map(|profile| (id(profile),profile)).collect();
     profiles.into_iter().map(|profile| known.get(profile).copied()
         .ok_or(crate::Error::Conflict("제약이 참조한 제조 규칙이 없습니다."))).collect()
-}
-
-fn board_sizes(document: &Value) -> [Option<f64>; 4]
-{
-    let outline = &document["board"]["outline"];
-    let diameter = (outline["kind"] == "circle").then(|| mm(document,&outline["radius"]).map(|radius| 2.0*radius)).flatten();
-    let width = diameter.or_else(|| mm(document,&outline["width"]));
-    let height = diameter.or_else(|| mm(document,&outline["height"]));
-    let layers: Option<Vec<_>> = rows(&document["stackup"]).iter().map(|row| {
-        mm(document,&row["z_min"]).zip(mm(document,&row["thickness"]))
-    }).collect();
-    let thickness = layers.filter(|layers| !layers.is_empty()).and_then(|layers| {
-        let setup = physical_setup::model(document).ok()?;
-        if !rows(&setup["surfaces"]).is_empty()
-        {
-            return physical_setup::stack_review(document,&setup).ok()?["full_extent_si"].as_f64();
-        }
-        let low = layers.iter().map(|(z,_)| *z).fold(f64::INFINITY,f64::min);
-        let high = layers.iter().map(|(z,t)| z+t).fold(f64::NEG_INFINITY,f64::max);
-        Some(high-low)
-    });
-    [width,height,diameter,thickness]
 }
 
 /// @brief 공개 보고서의 상세 위치, 위반 수치와 원본 출처를 보존한다.

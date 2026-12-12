@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use super::Project;
 
+pub(super) mod board_limits;
 mod declared;
 pub(super) use declared::{layout_clearance,route};
 pub(in crate::project) use declared::{check_connections, check_manufacturing};

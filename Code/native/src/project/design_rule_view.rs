@@ -8,6 +8,10 @@ use std::collections::BTreeMap;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+mod history;
+#[cfg(test)]
+mod tests;
+
 pub(crate) const PROFILE: &str = "rfad.design-rules-editor/0.1";
 pub(crate) const GET: &str = "design.rules.get";
 pub(crate) const APPLY: &str = "design.rules.apply";
@@ -338,9 +342,11 @@ impl Project
             return Err(Error::Conflict("검사할 저장 개정이 바뀌었습니다."));
         }
         let document = self.read_revision(expected)?;
-        super::design_validation::check_rules(&document, &json!({
+        let report = super::design_validation::check_rules(&document, &json!({
             "inclusion":"all","target_ids":[target],"manufacturing_profile_id":null,
-        }))
+        }))?;
+        history::record(self, history::Kind::Target, &report)?;
+        Ok(report)
     }
 
     /// @brief 검사 개정에서 지정된 단일 규칙 수량의 기존 편집 서술자를 조회한다.
