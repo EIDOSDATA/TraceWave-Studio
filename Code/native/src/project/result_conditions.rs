@@ -3,6 +3,8 @@
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+mod references;
+
 pub(super) struct ComparisonSource<'a>
 {
     pub document: &'a Value,
@@ -36,7 +38,7 @@ pub(super) fn condition_differences([left, right]: [ComparisonSource<'_>; 2]) ->
     {
         rows.push(condition(field, label, [known(&left.dataset[field]), known(&right.dataset[field])], &affects_math));
     }
-    let impedance = [&left.dataset["z0_ohm"], &right.dataset["z0_ohm"]];
+    let impedance = [&left.dataset["z0_ohm"], &right.dataset["z0_ohm"]].map(references::known_impedance);
     rows.push(condition("z0_ohm", "기준 임피던스", impedance, &ConditionDisplay {
         affects_math:true, unit:Some("ohm"), shown:Some(impedance.map(impedance_display)),
     }));
@@ -85,8 +87,10 @@ fn condition(field: &str, label: &str, values: [&Value; 2], options: &ConditionD
     {
         (true, true) => ("both_unknown", "두 자료 모두 해당 조건이 미정입니다."),
         (true, false) | (false, true) => ("one_unknown", "한쪽 조건이 미정입니다."),
-        _ if equivalent(left, right) => ("equal", "기록된 조건이 같습니다. 물리 검증 완료를 뜻하지 않습니다."),
-        _ => ("different", "기록된 조건이 다릅니다. 비교 목적과 적용 범위를 확인하세요."),
+        _ if !equivalent(left, right) => ("different", "기록된 조건이 다릅니다. 비교 목적과 적용 범위를 확인하세요."),
+        _ if references::has_unresolved_reference(field, left) =>
+            ("both_unknown", "두 자료 모두 일부 포트 또는 주파수의 기준이 미정이므로 전체 일치를 판단할 수 없습니다."),
+        _ => ("equal", "기록된 조건이 같습니다. 물리 검증 완료를 뜻하지 않습니다."),
     };
     let shown = options.shown.clone().unwrap_or_else(|| values.map(|value| display(value, 0)));
     let state_for = |value: &Value| if value.is_null() {"missing"} else {"recorded"};
