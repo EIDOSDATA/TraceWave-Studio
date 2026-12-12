@@ -714,6 +714,7 @@ impl Project
                 "measurement_quantity.rs":sha256(include_bytes!("measurement_quantity.rs")),
                 "measurement_form.rs":sha256(include_bytes!("measurement_form.rs")),
                 "network_page.rs":sha256(include_bytes!("network_page.rs")),
+                "network_page/delay.rs":sha256(include_bytes!("network_page/delay.rs")),
                 "network_page/export.rs":sha256(include_bytes!("network_page/export.rs"))}});
         let manifest_bytes = canonical_bytes(&manifest)?;
         let manifest_path = format!("{project_path}/host-calculation-sources/{}.json", sha256(&manifest_bytes));

@@ -4,10 +4,10 @@ use crate::{Error, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::f64::consts::{PI, TAU};
 use uuid::Uuid;
 
 mod compare;
+mod delay;
 mod export;
 mod target;
 pub use compare::{ComparisonPoint, ComplexComparison};
@@ -247,47 +247,6 @@ impl NetworkPage
         None
     }
 
-    fn group_delay(&self, index: usize, row: usize, column: usize) -> (Option<f64>, &'static str)
-    {
-        if !self.is_s()
-        {
-            return (None, "not_applicable");
-        }
-        let sign = match self.phasor_convention.as_str()
-        {
-            "exp(+j*omega*t)" => -1.0,
-            "exp(-j*omega*t)" => 1.0,
-            _ => return (None, "unknown_phasor"),
-        };
-        let Some(center) = self.value(index, row, column).and_then(phase) else
-        {
-            return (None, "phase_unavailable");
-        };
-        let mut slopes = Vec::with_capacity(2);
-        let next = (index + 1 < self.frequency_hz.len()).then_some(index + 1);
-        for neighbor in [index.checked_sub(1), next].into_iter().flatten()
-        {
-            let Some(nearby) = self.value(neighbor, row, column).and_then(phase) else
-            {
-                return (None, "phase_unavailable");
-            };
-            let delta = (nearby - center + PI).rem_euclid(TAU) - PI;
-            if (delta.abs() - PI).abs() <= 1e-10
-            {
-                return (None, "ambiguous_phase_step");
-            }
-            let width = self.frequency_hz[neighbor] - self.frequency_hz[index];
-            slopes.push((width.abs(), delta / width));
-        }
-        let estimate = match slopes.as_slice()
-        {
-            [(_, slope)] => *slope,
-            [(left, first), (right, second)] => first * (right / (left + right)) + second * (left / (left + right)),
-            _ => return (None, "insufficient_samples"),
-        };
-        finite_state(sign * estimate * (1e9 / TAU), "finite")
-    }
-
     fn quality(&self, index: usize) -> (Option<f64>, &'static str, Option<f64>, &'static str)
     {
         let ports = self.port_ids.len();
@@ -491,6 +450,9 @@ fn jacobi_max(matrix: &mut [Vec<f64>]) -> f64
     }
     matrix.iter().enumerate().fold(0.0_f64, |largest, (index, row)| largest.max(row[index]))
 }
+
+#[cfg(test)]
+mod markers;
 
 #[cfg(test)]
 mod tests
