@@ -3,6 +3,7 @@
 mod touchstone;
 mod text;
 mod csv;
+mod columns;
 mod hdf5;
 mod hdf5_links;
 mod assessment;
@@ -17,7 +18,7 @@ mod remove;
 use super::*;
 use crate::project::network_page::NetworkPage;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::sync::Arc;
+pub use columns::SelectedCsvColumns;
 
 pub(crate) const MAX_IMPORT_BYTES: usize = 512 * 1024;
 pub(crate) const IMPORT_PROFILE: &str = "rfad.network-workspace/0.1";
@@ -210,15 +211,16 @@ impl SelectedNetworkFile
         csv::column_names(&self.raw,delimiter)
     }
 
-    fn input(&self, revision: Uuid, format: NetworkFileFormat<'_>) -> Value
+    /// @brief 원문에 연결된 열 대응을 확인한 뒤 공개 가져오기 입력을 구성한다.
+    fn input(&self, revision: Uuid, format: NetworkFileFormat<'_>) -> Result<Value>
     {
         let mapping = match format
         {
-            NetworkFileFormat::Csv(columns) => &columns.mapping,
+            NetworkFileFormat::Csv(columns) => columns.mapping_for(self)?,
             _ => &Value::Null,
         };
-        json!({"expected_revision":revision,"operation":"import","parameters":{"name":self.name,"file_name":self.name,
-            "format":format.token(),"source_base64":STANDARD.encode(&self.raw),"mapping":mapping,"declarations":{}}})
+        Ok(json!({"expected_revision":revision,"operation":"import","parameters":{"name":self.name,"file_name":self.name,
+            "format":format.token(),"source_base64":STANDARD.encode(&self.raw),"mapping":mapping,"declarations":{}}}))
     }
 
     pub(super) fn check_original(&self, changed: &'static str) -> Result<()>
@@ -240,9 +242,9 @@ impl SelectedNetworkFile
             NetworkFileFormat::Hdf5 => "정규 HDF5 원문이 검토 뒤 바뀌었거나 없어졌습니다. 파일을 다시 선택하세요.",
         };
         self.check_original(changed)?;
-        if let NetworkFileFormat::Csv(columns) = format && let Some(original) = &columns.original
+        if let NetworkFileFormat::Csv(columns) = format
         {
-            original.check_original("CSV 열 대응이 검토 뒤 바뀌었거나 없어졌습니다. 대응표를 다시 선택하세요.")?;
+            columns.check_original()?;
         }
         Ok(())
     }
@@ -256,53 +258,13 @@ impl SelectedNetworkFile
         }
         let revision = serde_json::from_value(record["expected_revision"].clone())?;
         let mut input = record.clone();
-        input["parameters"]["network"] = self.input(revision,format)["parameters"].take();
+        input["parameters"]["network"] = self.input(revision,format)?["parameters"].take();
         Ok(input)
     }
 
     pub(super) fn bytes(&self) -> &[u8]
     {
         &self.raw
-    }
-}
-
-/// @brief 파일 또는 편집 화면에서 제공한 CSV 열 대응과 연결된 원래 파일이다.
-#[derive(Clone)]
-pub struct SelectedCsvColumns
-{
-    original: Option<Arc<SelectedNetworkFile>>,
-    mapping: Value,
-}
-
-impl SelectedCsvColumns
-{
-    /// @brief CSV 복소 행렬에서 지원하는 포트 개수의 상한이다.
-    pub const MAX_PORTS: usize = text::MAX_PORTS;
-
-    /// @brief 명시 JSON 대응표 또는 공개 교환의 조건 파일에서 대응표를 읽는다.
-    pub fn open(path: PathBuf) -> Result<Self>
-    {
-        let original = SelectedNetworkFile::open_with_limit(path, 1024 * 1024)?;
-        let bytes = original.raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&original.raw);
-        let document = crate::protocol::unique_json(bytes)?;
-        let mapping = if document["schema"] == "rfad.network-export/0.1" {document["mapping"].clone()} else {document};
-        if !mapping.is_object()
-        {
-            return Err(Error::Schema("선택한 JSON 파일에 CSV 열 대응이 없습니다."));
-        }
-        Ok(Self {original:Some(Arc::new(original)), mapping})
-    }
-
-    /// @brief 화면에서 명시한 대응을 만들고 불러온 파일이 있으면 원문 검증을 이어간다.
-    pub fn desktop_mapping(mapping: Value, seed: Option<&Self>) -> Self
-    {
-        Self { original:seed.and_then(|columns| columns.original.clone()), mapping }
-    }
-
-    /// @brief 열 대응의 원래 파일 이름과 사용자가 제공한 값을 반환한다.
-    pub fn description(&self) -> (&str, &Value)
-    {
-        (self.original.as_deref().map_or("화면에서 입력", SelectedNetworkFile::name), &self.mapping)
     }
 }
 
@@ -336,14 +298,14 @@ impl Project
     /// @brief 선택 원문과 형식으로 현재 개정의 공개 검토를 실행한다.
     pub fn preview_selected_network_file(&self, file: &SelectedNetworkFile, format: NetworkFileFormat<'_>) -> Result<Value>
     {
-        self.preview_network_import(&file.input(self.head(), format))
+        self.preview_network_import(&file.input(self.head(), format)?)
     }
 
     /// @brief 가져오기 화면에서 파서가 읽은 원문 형식과 검토 결과를 함께 표시한다.
     pub fn preview_selected_network_file_with_interpretation(&self, file: &SelectedNetworkFile,
         format: NetworkFileFormat<'_>) -> Result<(Value, Value)>
     {
-        let prepared = self.preview_network_candidate(&file.input(self.head(), format))?;
+        let prepared = self.preview_network_candidate(&file.input(self.head(), format)?)?;
         Ok((prepared.preview, prepared.file_interpretation))
     }
 
@@ -370,7 +332,7 @@ impl Project
             return Err(Error::Conflict("현재 프로젝트의 검토를 먼저 완료하세요."));
         }
         let expected = serde_json::from_value(review["revision_id"].clone())?;
-        let mut input = file.input(expected, format);
+        let mut input = file.input(expected, format)?;
         input["review_hash"] = review["review_hash"].clone();
         let request_key = Uuid::new_v5(&command, format!("tracewave-{}-import", format.token()).as_bytes());
         let request_hash = canonical_hash(&json!({"method":"network.apply","input":input}))?;
@@ -705,6 +667,7 @@ impl Project
             "sources":{"network_import.rs":sha256(include_bytes!("network_import.rs")),
                 "touchstone.rs":sha256(include_bytes!("network_import/touchstone.rs")),
                 "csv.rs":sha256(include_bytes!("network_import/csv.rs")),
+                "columns.rs":sha256(include_bytes!("network_import/columns.rs")),
                 "hdf5.rs":sha256(include_bytes!("network_import/hdf5.rs")),
                 "hdf5_links.rs":sha256(include_bytes!("network_import/hdf5_links.rs")),
                 "text.rs":sha256(include_bytes!("network_import/text.rs")),
