@@ -1,7 +1,11 @@
 //! @brief 실제 네이티브 해석 사례의 격자, 체적 및 급전 입력을 공개 검토 화면으로 옮긴다.
 
-use super::{NativeCase, RAW_LIMIT, Region, boundary::{Boundary, PML_CELLS},
-    plans::MAX_RUN_SECONDS};
+mod resources;
+#[cfg(test)]
+mod tests;
+
+use super::{NativeCase, Region, boundary::{Boundary, PML_CELLS}};
+use resources::GridReview;
 use crate::{Error, Result, canonical_bytes, canonical_hash};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -11,7 +15,7 @@ const VACUUM_SPEED_M_S: f64 = 299_792_458.0;
 /// @brief 준비에 봉인한 계산 격자의 해시와 여섯 면을 데스크톱에 제공한다.
 pub(crate) fn sealed_pcb_grid(plan: &Value) -> Result<Value>
 {
-    let case: NativeCase = serde_json::from_value(plan["case"]["native"].clone())?;
+    let case = GridReview::read(plan)?.case;
     let lines = grid_lines(&case.mesh_mm);
     Ok(json!({"lines_sha256":canonical_hash(&lines)?,"faces":case.boundaries(),
         "grid_line_counts":case.mesh_mm.each_ref().map(Vec::len)}))
@@ -28,15 +32,14 @@ pub(crate) fn preview_pcb(plan: &Value, include_radiation_recording: bool) -> Re
     let sealed = &plan["case"];
     let settings = &sealed["public_settings"];
     let projection = &sealed["projection"];
-    let case: NativeCase = serde_json::from_value(sealed["native"].clone())?;
+    let review = GridReview::read(plan)?;
+    let case = &review.case;
     let fields = case.resolve_fields()?;
     let radiation = case.resolve_radiation()?;
     let bounds: [[f64;2];3] = serde_json::from_value(projection["auto_mesh"]["physical_board_bounds_mm"].clone())?;
-    let model = included_model(document,&case,projection)?;
-    let mesh = mesh_review(&case,sealed,bounds,settings,&model)?;
-    let points = case.mesh_mm.iter().map(Vec::len).product::<usize>();
-    let memory = 128 * 1024 * 1024 + points * 160;
-    let [resource,cost] = costs(&case,points,memory,fields.as_ref(),radiation.as_ref());
+    let model = included_model(document, case, projection)?;
+    let mesh = mesh_review(case, sealed, bounds, settings, &model)?;
+    let [resource, cost] = review.costs(fields.as_ref(), radiation.as_ref());
     let mut result = json!({"revision_id":document["revision_id"],"settings":settings,"estimated":resource,
         "execution_estimate":cost,"omissions":[],"outputs":[],"mesh":mesh,"model":model});
     if let Some(rules) = projection["auto_mesh"].get("local_mesh")
@@ -67,42 +70,6 @@ pub(crate) fn preview_pcb(plan: &Value, include_radiation_recording: bool) -> Re
         return Err(Error::Resource("네이티브 해석 미리보기의 크기가 512 KiB를 초과했습니다."));
     }
     Ok(result)
-}
-
-fn costs(case: &NativeCase, points: usize, memory: usize, fields: Option<&super::field::Recording>,
-    radiation: Option<&super::radiation::Recording<'_>>) -> [Value; 2]
-{
-    let ports = case.ports.len();
-    let steps = case.timesteps as usize;
-    let work = points * steps * ports;
-    let mut bytes = 64 * 1024 + 8 * steps + 24 * case.mesh_mm.iter().map(Vec::len).sum::<usize>();
-    if let Some(recording) = fields
-    {
-        let field = recording.report();
-        bytes += 64 * 1024 + 24 * field["point_count"].as_u64().unwrap_or_default() as usize;
-        if field["magnetic"].is_object()
-        {
-            bytes += 64 * 1024 + 24 * field["magnetic"]["point_count"].as_u64().unwrap_or_default() as usize;
-        }
-    }
-    if let Some(recording) = radiation
-    {
-        let surface = recording.report();
-        let counts: Vec<_> = case.mesh_mm.iter().enumerate().map(|(axis, lines)| {
-            let lo = surface["start_mm"][axis].as_f64().unwrap_or(f64::NEG_INFINITY);
-            let hi = surface["stop_mm"][axis].as_f64().unwrap_or(f64::INFINITY);
-            lines.partition_point(|&value| value <= hi) - lines.partition_point(|&value| value < lo)
-        }).collect();
-        let area = counts[0]*counts[1] + counts[1]*counts[2] + counts[0]*counts[2];
-        bytes += 12 * 16 * 1024 + 96 * area * surface["frequency_hz"].as_array().map_or(0,Vec::len);
-    }
-    let package_limit = Value::Null;
-    [json!({"kind":"initial_estimate_not_measured","estimated_grid_points":points,"estimated_memory_bytes":memory,
-        "max_wall_time_seconds":MAX_RUN_SECONDS,"max_output_bytes":package_limit,"max_artifact_bytes":RAW_LIMIT}),
-     json!({"schema":"rfad.pcb-execution-cost/0.1","time_basis":"reference_throughput_at_max_timesteps",
-        "wall_seconds_low":work as f64 / 25_500_000.0,"wall_seconds_high":work as f64 / 8_500_000.0,
-        "memory_bytes":memory,"raw_output_bytes":bytes*ports*ports,"max_timesteps":steps,"num_threads":2,
-        "plan_wall_limit_seconds":MAX_RUN_SECONDS,"package_limit_bytes":package_limit})]
 }
 
 fn mesh_review(case: &NativeCase, sealed: &Value, bounds: [[f64;2];3], public: &Value, model: &Value) -> Result<Value>
