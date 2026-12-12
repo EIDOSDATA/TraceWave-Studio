@@ -1,5 +1,9 @@
 //! @brief 같은 기록 주파수의 복소 S11과 임피던스에서 격자 쌍을 비교한다.
 
+mod resonance;
+#[cfg(test)]
+mod tests;
+
 use super::{Project, Study, StudyCase, StudyStatus, radiation};
 use crate::inspection::{Reflection, ReflectionSample, decode_reflection, reflection_impedance};
 use crate::solver::RadiationObservations;
@@ -15,12 +19,6 @@ pub(super) struct StudySamples
     pub impedance: Vec<[f64; 2]>,
     pub source_assessment: Value,
     radiation: Option<RadiationObservations>,
-}
-
-struct Resonance
-{
-    report: Value,
-    bracket: Option<[f64; 3]>,
 }
 
 impl Project
@@ -238,33 +236,14 @@ pub(super) fn compare(left: &StudySamples, right: &StudySamples, profile: &Value
                 "within_threshold":s <= threshold}));
         }
     }
-    let left_resonance = resonance(&first.samples)?;
-    let right_resonance = resonance(&second.samples)?;
     let s_passed = worst_s11 <= threshold;
-    let mut resonance = json!({"left":left_resonance.report,"right":right_resonance.report,"status":"not_established",
-        "sampled_relative_shift":null,"bracket_max_relative_shift":null});
-    let mut status = if s_passed {"not_established"} else {"failed"};
-    if let (Some([a0,a,a1]),Some([b0,b,b1])) = (left_resonance.bracket,right_resonance.bracket)
+    let resonance = resonance::assess(&first.samples, &second.samples, resonance_limit)?;
+    let status = match (s_passed, resonance["status"].as_str())
     {
-        let relative = (a / b - 1.).abs();
-        let bound = (a0 / b1 - 1.).abs().max((a1 / b0 - 1.).abs());
-        let resonance_status = if relative > resonance_limit {"failed"} else if bound <= resonance_limit {"passed"} else {"not_established"};
-        resonance["sampled_relative_shift"] = json!(relative);
-        resonance["bracket_max_relative_shift"] = json!(bound);
-        resonance["status"] = json!(resonance_status);
-        if resonance_status == "not_established"
-        {
-            resonance["reason"] = json!("frequency_resolution_cannot_bound_resonance_shift");
-        }
-        if !s_passed || resonance_status == "failed"
-        {
-            status = "failed";
-        }
-        else if resonance_status == "passed"
-        {
-            status = "established";
-        }
-    }
+        (false, _) | (_, Some("failed")) => "failed",
+        (true, Some("passed")) => "established",
+        _ => "not_established",
+    };
     let mut report = json!({"status":status,"acceptance_profile":profile,"sample_count":first.samples.len(),
         "metrics":{"max_s11_complex_delta":worst_s11,"max_impedance_complex_delta_ohm":worst_impedance,
             "max_s11_db_delta":worst_db,"s11_db_undefined_pair_count":first.samples.len()-db_count,"worst_s11_frequency_hz":worst_frequency},
@@ -290,22 +269,4 @@ fn distance([ar,ai]: [f64; 2], [br,bi]: [f64; 2]) -> Result<f64>
         return Err(Error::Resource("격자 표본의 복소 차이가 유한 범위를 벗어났습니다."));
     }
     Ok(value)
-}
-
-fn resonance(samples: &[ReflectionSample]) -> Result<Resonance>
-{
-    let magnitudes: Vec<_> = samples.iter().map(|sample| complex(sample).map(|[re,im]| re.hypot(im))).collect::<Result<_>>()?;
-    let smallest = magnitudes.iter().copied().fold(f64::INFINITY,f64::min);
-    let minima: Vec<_> = magnitudes.windows(3).enumerate().filter(|(_, triple)| triple[1] < triple[0] && triple[1] < triple[2])
-        .map(|(index,_)| index+1).collect();
-    if let [index] = minima.as_slice()
-        && magnitudes[*index] == smallest && magnitudes.iter().filter(|&&value| value == smallest).count() == 1
-    {
-        let index = *index;
-        let bracket = [samples[index-1].frequency_hz,samples[index].frequency_hz,samples[index+1].frequency_hz];
-        return Ok(Resonance {report:json!({"status":"bracketed","frequency_hz":bracket[1],"sample_index":index,
-            "bracket_hz":[bracket[0],bracket[2]],"s11_magnitude":smallest}),bracket:Some(bracket)});
-    }
-    let reason = if minima.len() > 1 {"multiple_local_minima"} else {"no_unique_interior_global_minimum"};
-    Ok(Resonance {report:json!({"status":"not_established","reason":reason,"interior_minimum_count":minima.len()}),bracket:None})
 }
