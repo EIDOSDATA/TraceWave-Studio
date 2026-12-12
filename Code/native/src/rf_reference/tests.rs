@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod diffusion;
+
 /// @brief 반파장 도선의 축과 대칭 및 구면 Simpson 적분으로 기준 지향성을 확인한다.
 #[test]
 fn integrated_dipole_directivity()
