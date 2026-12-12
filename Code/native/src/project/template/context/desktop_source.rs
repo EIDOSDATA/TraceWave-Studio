@@ -1,6 +1,6 @@
-//! @brief 선택 도체의 문헌 근거, 채택 값과 현재 개정의 값을 조회한다.
+//! @brief 내장 카드와 선택 도체의 문헌 근거를 확인하고 채택 값과 현재 값을 조회한다.
 
-use super::{Project, preserved_origins, rows};
+use super::{Project, cards, preserved_origins, rows};
 use crate::project::{editor_read::editor_value_label, project_evidence::display, read_limited};
 use crate::{Error, Result, canonical::sha256};
 use serde_json::{Value, json};
@@ -51,20 +51,38 @@ impl Project
     pub fn verify_desktop_geometry_source_pdf(&self, revision: Uuid, geometry: Uuid, path: &Path) -> Result<PathBuf>
     {
         let source = self.desktop_geometry_source(revision,geometry)?;
-        let digest = source["adoption"]["evidence"]["sha256"].as_str()
-            .ok_or(Error::Unsupported("선택한 출처에 직접 검증할 PDF 해시가 없습니다."))?;
-        let path = path.canonicalize()?;
-        if !path.is_file() || !path.extension().and_then(|value| value.to_str()).is_some_and(|value| value.eq_ignore_ascii_case("pdf"))
-        {
-            return Err(Error::Schema("봉인 출처와 대조할 PDF 파일을 선택하십시오."));
-        }
-        let bytes = read_limited(&path,PDF_LIMIT)?;
-        if !bytes.starts_with(b"%PDF-") || sha256(&bytes) != digest
-        {
-            return Err(Error::Integrity("선택한 PDF의 바이트가 저장된 출처 해시와 다릅니다."));
-        }
-        Ok(path)
+        verify_source_pdf(&source["adoption"]["evidence"], path)
     }
+
+    /// @brief 후보 적용 전 현재 개정에서 고른 내장 카드의 원문 PDF를 대조한다.
+    pub fn verify_desktop_template_source_pdf(&self, revision: Uuid, template_id: &str, path: &Path) -> Result<PathBuf>
+    {
+        if self.head() != revision
+        {
+            return Err(Error::Conflict("출처를 조회할 현재 개정이 바뀌었습니다."));
+        }
+        let card = cards().iter().find(|card| card["template_id"] == template_id)
+            .ok_or(Error::Unsupported("지원하지 않는 템플릿입니다."))?;
+        verify_source_pdf(&card["evidence"], path)
+    }
+}
+
+/// @brief 직접 보관한 PDF의 형식과 원문 해시를 확인한다. 압축 파일의 해시는 대신 쓰지 않는다.
+fn verify_source_pdf(evidence: &Value, path: &Path) -> Result<PathBuf>
+{
+    let digest = evidence["sha256"].as_str()
+        .ok_or(Error::Unsupported("선택한 출처에 직접 검증할 PDF 해시가 없습니다."))?;
+    let path = path.canonicalize()?;
+    if !path.is_file() || !path.extension().and_then(|value| value.to_str()).is_some_and(|value| value.eq_ignore_ascii_case("pdf"))
+    {
+        return Err(Error::Schema("봉인 출처와 대조할 PDF 파일을 선택하십시오."));
+    }
+    let bytes = read_limited(&path, PDF_LIMIT)?;
+    if !bytes.starts_with(b"%PDF-") || sha256(&bytes) != digest
+    {
+        return Err(Error::Integrity("선택한 PDF의 바이트가 저장된 출처 해시와 다릅니다."));
+    }
+    Ok(path)
 }
 
 /// @brief 템플릿의 입력 역할 UUID로 채택 시점과 현재 개정의 같은 매개변수를 찾는다.
@@ -106,5 +124,35 @@ fn quantity_label(quantity: &Value) -> String
     {
         Some((value,state)) => format!("{value} / {}",editor_value_label(state)),
         None => formatted,
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use std::fs;
+
+    /// @brief 출처가 일치하는 파일만 허용하고 카드 선택 단계에서 개정과 원문을 보호한다.
+    #[test]
+    fn template_source_checks_revision_and_document_before_adoption()
+    {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("원문 사본.PDF");
+        let bytes = b"%PDF-1.4\n%%EOF\n";
+        fs::write(&path, bytes).unwrap();
+        let evidence = json!({"sha256": sha256(bytes)});
+        assert_eq!(verify_source_pdf(&evidence, &path).unwrap(), path.canonicalize().unwrap());
+        fs::write(&path, b"%PDF-1.5\n%%EOF\n").unwrap();
+        assert!(matches!(verify_source_pdf(&evidence, &path), Err(Error::Integrity(_))));
+
+        let revision = Uuid::new_v4();
+        let document = json!({"schema_version": "rfad.project/0.6", "project_id": Uuid::new_v4(), "revision_id": revision});
+        let project = Project::create(&folder.path().join("카드 조회"), &document).unwrap();
+        let verify = |id, card| project.verify_desktop_template_source_pdf(id, card, &path);
+        assert!(matches!(verify(Uuid::nil(), "literature.g001_nwp008_monopole"), Err(Error::Conflict(_))));
+        assert!(matches!(verify(revision, "literature.g031_pca20006_arc"), Err(Error::Unsupported(_))));
+        assert!(matches!(verify(revision, "literature.g001_nwp008_monopole"), Err(Error::Integrity(_))));
+        assert_eq!(project.head(), revision);
     }
 }

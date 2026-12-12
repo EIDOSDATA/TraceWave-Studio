@@ -1,168 +1,285 @@
-//! @brief G001 문헌 출처와 명시 입력을 네이티브 후보 검토에 연결한다.
+//! @brief 기하 카드의 원문과 카드별 편집 초안을 분리하고 검토한 후보만 적용한다.
+
+mod cards;
 
 use super::{Workspace, control, label, named_control, scroll_focus, section_title};
 use crate::note::Note;
-use gpui::{App, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, rgb};
+use gpui::{App, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::{Value, json};
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
 const G001: &str = "literature.g001_nwp008_monopole";
-const INPUTS: [(&str,&str,&str,&str);6] = [
-    ("offset_x","배치 기준 X","mm",""),
-    ("offset_y","배치 기준 Y","mm",""),
-    ("length","도체 전체 길이","mm",""),
-    ("width","선폭","mm",""),
-    ("frequency","초기식 주파수","GHz","2.45"),
-    ("assumption","사용자 가정과 적용 사유","",""),
-];
+
+struct Field
+{
+    note: Entity<Note>,
+    anchor: ScrollAnchor,
+    from_card: bool,
+    _changed: Subscription,
+    _focused: Subscription,
+}
+
+struct Draft
+{
+    fields: Vec<Field>,
+    binding: Option<usize>,
+    recipe: Option<usize>,
+}
 
 pub(super) struct LiteratureView
 {
     context: Value,
-    card: Value,
-    binding: Option<usize>,
-    recipe: Option<usize>,
-    card_length: bool,
-    card_width: bool,
-    inputs: [Entity<Note>;6],
-    preview: Option<(Value,Value,Uuid)>,
+    selected: usize,
+    drafts: Vec<Draft>,
+    editing: bool,
+    details: bool,
+    search: Entity<Note>,
+    _search_changed: Subscription,
+    picking: Option<Uuid>,
+    notice: Option<String>,
+    preview: Option<(Value, Value, Uuid)>,
     error: Option<String>,
     review_focus: FocusHandle,
     scroll: ScrollHandle,
-    anchors: [ScrollAnchor;6],
-    _changes: [Subscription;6],
-    _field_scroll: [Subscription;6],
+    card_scroll: ScrollHandle,
+}
+
+/// @brief 입력한 수량과 원문 치수 선택을 별개의 값으로 보존한다.
+fn dimension(field: &Value, text: &str, from_card: bool, estimated: bool) -> Value
+{
+    if estimated && field["key"] == "length"
+    {
+        json!({"source":"initial_estimate"})
+    }
+    else if from_card
+    {
+        json!({"source":"card"})
+    }
+    else
+    {
+        json!({"value":text, "unit":field["display_unit"]})
+    }
+}
+
+impl Draft
+{
+    /// @brief 각 카드의 입력 순서와 단위는 Rust 코어가 보낸 명세를 따른다.
+    fn new(card: &Value, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    {
+        let mut fields = Vec::new();
+        let mut add = |key: &str, name: String, initial: &str, from_card: bool|
+        {
+            let tab = 100 + fields.len() as isize * 3;
+            let note = cx.new(|cx|
+            {
+                Note::new(format!("literature-input-{key}"), name, cx)
+                    .with_tab_index(tab + 2).with_value(initial.to_owned())
+            });
+            let anchor = ScrollAnchor::for_handle(scroll.clone());
+            let focused = scroll_focus(&note.read(cx).focus.clone(), &anchor, window, cx);
+            let changed = cx.observe(&note, |workspace, _, cx|
+            {
+                if let Some(view) = &mut workspace.literature
+                {
+                    view.invalidate_if_changed(cx);
+                }
+                cx.notify();
+            });
+            fields.push(Field { note, anchor, from_card, _changed: changed, _focused: focused });
+        };
+        for field in rows(&card["input_fields"])
+        {
+            let key = string(&field["key"]);
+            let name = format!("{} · {}", string(&field["label"]), string(&field["display_unit"]));
+            add(key, name, "", !card["reference_inputs"][key].is_null());
+        }
+        if !rows(&card["seed_recipes"]).is_empty()
+        {
+            add("frequency", "초기식 주파수 · GHz".into(), "2.45", false);
+            add("assumption", "사용자 가정과 적용 사유".into(), "", false);
+        }
+        Self { fields, binding: None, recipe: None }
+    }
 }
 
 impl LiteratureView
 {
+    /// @brief 개정과 카드 목록을 한 번에 읽고 사용자 입력 없이 프로젝트를 변경하지 않는다.
     fn open(project: &Project, window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
     {
         let context = project.desktop_template_context()?;
-        let card = rows(&context["cards"]).iter().find(|card| card["template_id"] == G001)
-            .ok_or(Error::Integrity("내장 G001 문헌 카드를 읽지 못했습니다."))?.clone();
-        let inputs = std::array::from_fn(|index| {
-            let (key,title,unit,initial) = INPUTS[index];
-            let name = if unit.is_empty() {title.to_owned()} else {format!("{title} · {unit}")};
-            cx.new(|cx| Note::new(format!("literature-input-{key}"),name,cx)
-                .with_tab_index(62+index as isize).with_value(initial.to_owned()))
-        });
-        let changes = std::array::from_fn(|index| cx.observe(&inputs[index], |_,_,cx| cx.notify()));
+        let cards = rows(&context["cards"]);
+        let selected = cards.iter().position(|card| card["template_id"] == G001)
+            .ok_or(Error::Integrity("내장 G001 문헌 카드를 읽지 못했습니다."))?;
         let scroll = ScrollHandle::new();
-        let anchors = std::array::from_fn(|_| ScrollAnchor::for_handle(scroll.clone()));
-        let field_scroll = std::array::from_fn(|index| {
-            let focus = inputs[index].read(cx).focus.clone();
-            scroll_focus(&focus,&anchors[index],window,cx)
-        });
-        Ok(Self {context,card,binding:None,recipe:None,card_length:true,card_width:true,
-            inputs,preview:None,error:None,review_focus:cx.focus_handle().tab_index(72).tab_stop(true),
-            scroll,anchors,_changes:changes,_field_scroll:field_scroll})
+        let drafts = cards.iter().map(|card| Draft::new(card, &scroll, window, cx)).collect();
+        let search = cx.new(|cx| Note::new("literature-search", "카드 이름 또는 문헌 번호", cx).with_tab_index(32));
+        let changed = cx.observe(&search, |_, _, cx| cx.notify());
+        Ok(Self {
+            context, selected, drafts, editing: false, details: false, search, _search_changed: changed,
+            picking: None, notice: None, preview: None, error: None, scroll, card_scroll: ScrollHandle::new(),
+            review_focus: cx.focus_handle().tab_index(160).tab_stop(true),
+        })
     }
 
-    /// @brief 화면의 현재 입력을 검토 해시에 포함되는 명시 수량과 선택으로 구성한다.
-    fn request(&self, cx: &App) -> Value
+    /// @brief 선택한 카드의 원문 사본은 편집 초안과 독립적으로 조회한다.
+    fn card(&self) -> &Value
     {
-        let quantity = |index: usize| json!({"value":self.inputs[index].read(cx).value(),"unit":INPUTS[index].2});
-        let recipe = self.recipe.and_then(|index| rows(&self.card["seed_recipes"]).get(index));
-        let length = if recipe.is_some()
+        &self.context["cards"][self.selected]
+    }
+
+    /// @brief 화면에 활성화된 입력의 조합이 끝났을 때만 후보 요청을 구성한다.
+    fn request(&self, cx: &App) -> Option<Value>
+    {
+        let card = self.card();
+        let draft = &self.drafts[self.selected];
+        let recipe = draft.recipe.and_then(|index| rows(&card["seed_recipes"]).get(index));
+        let fields = rows(&card["input_fields"]);
+        let mut values = json!({});
+        for (index, field) in fields.iter().enumerate()
         {
-            json!({"source":"initial_estimate"})
+            let item = &draft.fields[index];
+            let key = string(&field["key"]);
+            let mut value = "";
+            if !item.from_card && !(recipe.is_some() && key == "length")
+            {
+                value = item.note.read(cx).committed_value()?;
+            }
+            values[key] = dimension(field, value, item.from_card, recipe.is_some());
         }
-        else if self.card_length
+        let binding = draft.binding.and_then(|index| rows(&self.context["bindings"]).get(index)).unwrap_or(&Value::Null);
+        let mode = if recipe.is_some()
         {
-            json!({"source":"card"})
+            "initial_estimate"
         }
         else
         {
-            quantity(2)
+            "explicit_geometry"
         };
-        let width = if self.card_width {json!({"source":"card"})} else {quantity(3)};
-        let binding = self.binding.and_then(|index| rows(&self.context["bindings"]).get(index)).unwrap_or(&Value::Null);
-        let mut input = json!({"expected_revision":self.context["expected_revision"],"instance_id":self.context["new_instance_id"],
-            "mode":if recipe.is_some() {"initial_estimate"} else {"explicit_geometry"},
-            "template":{"template_id":self.card["template_id"],"version":self.card["version"],"content_hash":self.card["content_hash"]},
-            "binding":{"board_id":self.context["board"]["id"],"frame_id":self.context["frame_id"],
-                "layer_id":binding["layer_id"],"material_id":binding["material_id"]},
-            "target_refs":[],"port":null,"explicit_inputs":{"offset_x":quantity(0),"offset_y":quantity(1),"length":length,"width":width}});
+        let mut input = json!({"expected_revision":self.context["expected_revision"], "instance_id":self.context["new_instance_id"],
+            "mode":mode,
+            "template":{"template_id":card["template_id"], "version":card["version"], "content_hash":card["content_hash"]},
+            "binding":{"board_id":self.context["board"]["id"], "frame_id":self.context["frame_id"],
+                "layer_id":binding["layer_id"], "material_id":binding["material_id"]},
+            "target_refs":[], "port":null, "explicit_inputs":values});
         if let Some(recipe) = recipe
         {
-            input["seed"] = json!({"recipe_id":recipe["id"],"frequency":quantity(4),"assumption":self.inputs[5].read(cx).value()});
+            input["seed"] = json!({"recipe_id":recipe["id"],
+                "frequency":{"value":draft.fields[fields.len()].note.read(cx).committed_value()?, "unit":"GHz"},
+                "assumption":draft.fields[fields.len()+1].note.read(cx).committed_value()?});
         }
-        input
+        Some(input)
     }
 
+    /// @brief 편집 중 과거 값으로 돌아와도 폐기한 적용 권한을 복원하지 않는다.
+    fn invalidate_if_changed(&mut self, cx: &App)
+    {
+        if let Some((before, _, _)) = &self.preview
+        {
+            if self.request(cx).as_ref() != Some(before)
+            {
+                self.preview = None;
+            }
+        }
+    }
+
+    /// @brief 선택한 카드에만 속하는 명시 치수와 초기식 선택지를 렌더링한다.
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
-        let card_name = self.card["name"].as_str().unwrap_or("G001");
-        let recipe = self.recipe.and_then(|index| rows(&self.card["seed_recipes"]).get(index));
-        let current = self.request(cx);
-        let reviewed = self.preview.as_ref().filter(|(input,_,_)| input == &current);
-        let mut panel = div().flex().flex_col().gap_2()
-            .child(label("literature-card",card_name.to_owned()))
-            .child(label("literature-card-source",format!("{} · {}",string(&self.card["evidence"]["geometry_id"]),string(&self.card["evidence"]["locator"]))))
-            .child(label("literature-card-digest",format!("원문 SHA-256 {}",string(&self.card["evidence"]["sha256"]))))
-            .child(section_title("배치와 입력"))
-            .child(div().flex().flex_wrap().gap_2().children(rows(&self.context["bindings"]).iter().enumerate().map(|(index,row)| {
-                named_control(format!("literature-layer-{index}"),string(&row["label"]).to_owned(),33+index as isize)
-                    .aria_selected(self.binding == Some(index)).when(self.binding == Some(index), |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(change(cx,move |view| view.binding=Some(index)))
-            })))
-            .children([self.input(0),self.input(1)])
-            .child(section_title("길이 방식"))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(control("literature-explicit-card","문헌 길이 23 mm",52).aria_selected(self.recipe.is_none() && self.card_length)
-                    .when(self.recipe.is_none() && self.card_length, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(change(cx,|view| { view.recipe=None; view.card_length=true; })))
-                .child(control("literature-explicit-user","사용자 길이",53).aria_selected(self.recipe.is_none() && !self.card_length)
-                    .when(self.recipe.is_none() && !self.card_length, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(change(cx,|view| { view.recipe=None; view.card_length=false; })))
-                .children(rows(&self.card["seed_recipes"]).iter().enumerate().map(|(index,row)| {
-                    named_control(format!("literature-recipe-{index}"),string(&row["label"]).to_owned(),54+index as isize)
-                        .aria_selected(self.recipe == Some(index)).when(self.recipe == Some(index), |button| button.bg(rgb(0xdceaf8)))
-                        .on_click(change(cx,move |view| view.recipe=Some(index)))
-                })))
-            .when(self.recipe.is_none() && !self.card_length, |panel| panel.child(self.input(2)))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(control("literature-width-card","문헌 선폭 1.5 mm",58).aria_selected(self.card_width)
-                    .when(self.card_width, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(change(cx,|view| view.card_width=true)))
-                .child(control("literature-width-user","사용자 선폭",59).aria_selected(!self.card_width)
-                    .when(!self.card_width, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(change(cx,|view| view.card_width=false))))
-            .when(!self.card_width, |panel| panel.child(self.input(3)));
-        if let Some(recipe) = recipe
+        if !self.editing
         {
-            panel = panel.child(self.input(4)).child(self.input(5))
-                .child(label("literature-formula",format!("{} · {}",string(&recipe["formula"]),string(&recipe["frequency_scope"]))))
-                .children(rows(&recipe["conditions"]).iter().enumerate().map(|(index,item)| {
-                    label(format!("literature-condition-{index}"),string(item).to_owned())
+            return self.render_cards(cx);
+        }
+        let card = self.card();
+        let draft = &self.drafts[self.selected];
+        let fields = rows(&card["input_fields"]);
+        let mut panel = div().flex().flex_col().gap_2()
+            .child(section_title("배치할 도체층"))
+            .child(div().flex().flex_wrap().gap_2().children(rows(&self.context["bindings"]).iter().enumerate().map(|(index, row)|
+            {
+                named_control(format!("literature-layer-{index}"), string(&row["label"]).to_owned(), 33 + index as isize)
+                    .aria_selected(draft.binding == Some(index)).when(draft.binding == Some(index), |b| b.bg(rgb(0xdceaf8)))
+                    .on_click(change(cx, move |draft| draft.binding = Some(index)))
+            })));
+        if rows(&self.context["bindings"]).is_empty()
+        {
+            panel = panel.child(label("literature-no-layer", "기판에 도체층을 먼저 지정하십시오.".into()));
+        }
+        if !rows(&card["seed_recipes"]).is_empty()
+        {
+            panel = panel.child(section_title("후보 방식"))
+                .child(div().flex().flex_wrap().gap_2()
+                    .child(control("literature-explicit", "명시 치수", 80)
+                        .aria_selected(draft.recipe.is_none()).when(draft.recipe.is_none(), |b| b.bg(rgb(0xdceaf8)))
+                        .on_click(change(cx, |draft| draft.recipe = None)))
+                    .children(rows(&card["seed_recipes"]).iter().enumerate().map(|(index, row)|
+                    {
+                        named_control(format!("literature-recipe-{index}"), string(&row["label"]).to_owned(), 81 + index as isize)
+                            .aria_selected(draft.recipe == Some(index)).when(draft.recipe == Some(index), |b| b.bg(rgb(0xdceaf8)))
+                            .on_click(change(cx, move |draft| draft.recipe = Some(index)))
+                    })));
+        }
+        for (index, field) in fields.iter().enumerate()
+        {
+            let key = string(&field["key"]);
+            let source = &card["reference_inputs"][key];
+            let item = &draft.fields[index];
+            if key == "length" && draft.recipe.is_some()
+            {
+                continue;
+            }
+            if !source.is_null()
+            {
+                let original = format!("{} · 원문 {} {}", string(&field["label"]), string(&source["display_value"]),
+                    string(&field["display_unit"]));
+                let tab = 100 + index as isize * 3;
+                panel = panel.child(div().flex().flex_wrap().gap_2()
+                    .child(named_control(format!("literature-original-{key}"), original, tab)
+                        .aria_selected(item.from_card).when(item.from_card, |b| b.bg(rgb(0xdceaf8)))
+                        .on_click(change(cx, move |draft| draft.fields[index].from_card = true)))
+                    .child(named_control(format!("literature-custom-{key}"), format!("{} 직접 입력", string(&field["label"])), tab + 1)
+                        .aria_selected(!item.from_card).when(!item.from_card, |b| b.bg(rgb(0xdceaf8)))
+                        .on_click(change(cx, move |draft| draft.fields[index].from_card = false))));
+            }
+            if !item.from_card
+            {
+                panel = panel.child(input_box(index, item));
+            }
+        }
+        if let Some(index) = draft.recipe
+        {
+            let recipe = &card["seed_recipes"][index];
+            panel = panel.child(input_box(fields.len(), &draft.fields[fields.len()]))
+                .child(input_box(fields.len()+1, &draft.fields[fields.len()+1]))
+                .child(label("literature-formula", format!("{} · {}", string(&recipe["formula"]), string(&recipe["frequency_scope"]))))
+                .children(rows(&recipe["conditions"]).iter().enumerate().map(|(index, item)|
+                {
+                    label(format!("literature-condition-{index}"), string(item).to_owned())
                 }));
         }
-        if let Some((_,response,_)) = reviewed
+        let current = self.request(cx);
+        let reviewed = self.preview.as_ref().filter(|(input, _, _)| Some(input) == current.as_ref());
+        if let Some((_, response, _)) = reviewed
         {
             panel = panel.child(self.evidence(response));
         }
         div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
-            .child(section_title("G001 문헌 후보와 초기식"))
+            .child(section_title(format!("입력 / 초기식   ·   {}", string(&card["name"]))))
             .child(div().id("literature-scroll").flex_1().min_h_0().overflow_y_scroll()
                 .track_scroll(&self.scroll).child(panel))
-            .when_some(self.error.as_ref(), |panel,error| panel.child(div().id("literature-error")
+            .when_some(self.error.as_ref(), |panel, error| panel.child(div().id("literature-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone())))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("literature-review","후보 검토",72).track_focus(&self.review_focus)
-                    .on_click(cx.listener(|workspace,_,_,cx| workspace.review_literature(cx))))
-                .when(reviewed.is_some_and(|(_,response,_)| response["can_apply"] == true), |row| row.child(
-                    control("literature-apply","검토한 도체 적용",73)
-                        .on_click(cx.listener(|workspace,_,window,cx| workspace.apply_literature(window,cx)))))
-                .child(control("literature-close","설계로 돌아가기",74)
-                    .on_click(cx.listener(|workspace,_,window,cx| workspace.close_literature(window,cx)))))
-    }
-
-    fn input(&self, index: usize) -> Stateful<Div>
-    {
-        div().id(format!("literature-field-{index}")).anchor_scroll(Some(self.anchors[index].clone()))
-            .child(self.inputs[index].clone())
+                .child(control("literature-back", "카드 선택", 159)
+                    .on_click(cx.listener(|workspace, _, window, cx| workspace.show_cards(window, cx))))
+                .child(control("literature-review", "후보 검토", 160).track_focus(&self.review_focus)
+                    .on_click(cx.listener(|workspace, _, _, cx| workspace.review_literature(cx))))
+                .when(reviewed.is_some_and(|(_, response, _)| response["can_apply"] == true), |row| row.child(
+                    control("literature-apply", "검토한 도체 적용", 161)
+                        .on_click(cx.listener(|workspace, _, window, cx| workspace.apply_literature(window, cx)))))
+                .child(control("literature-close", "설계로 돌아가기", 162)
+                    .on_click(cx.listener(|workspace, _, window, cx| workspace.close_literature(window, cx)))))
     }
 
     /// @brief 검토에서 반환된 숫자와 차단 근거를 같은 패널에 표시한다.
@@ -200,13 +317,14 @@ impl LiteratureView
 
 impl Workspace
 {
+    /// @brief 문헌 카드 검색에 초점을 두고 전체 목록을 연다.
     pub(super) fn open_literature(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         match LiteratureView::open(&self.project,window,cx)
         {
             Ok(view) =>
             {
-                let focus = view.inputs[0].read(cx).focus.clone();
+                let focus = view.search.read(cx).focus.clone();
                 focus.focus(window,cx);
                 self.literature = Some(view);
             }
@@ -215,11 +333,18 @@ impl Workspace
         cx.notify();
     }
 
+    /// @brief 검토는 개정 변경 없이 실행하고 결과별 명령 키를 보관한다.
     fn review_literature(&mut self, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.literature
         {
-            let input = view.request(cx);
+            let Some(input) = view.request(cx) else
+            {
+                view.preview = None;
+                view.error = Some("한글 입력을 확정한 뒤 다시 검토하십시오.".into());
+                cx.notify();
+                return;
+            };
             view.error = None;
             view.preview = match self.project.preview_desktop_template(&input)
             {
@@ -238,10 +363,17 @@ impl Workspace
         cx.notify();
     }
 
+    /// @brief 검토한 요청과 현재 입력이 일치해야 한 번만 적용한다.
     fn apply_literature(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(view) = &mut self.literature else {return;};
-        let input = view.request(cx);
+        let Some(view) = &mut self.literature else
+        {
+            return;
+        };
+        let Some(input) = view.request(cx) else
+        {
+            return;
+        };
         let Some((_,preview,command)) = view.preview.as_ref().filter(|(previous,preview,_)| *previous == input && preview["can_apply"] == true)
         else
         {
@@ -263,6 +395,7 @@ impl Workspace
         }
     }
 
+    /// @brief 카드와 입력 초안을 닫고 본창에 초점을 복원한다.
     fn close_literature(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         self.literature=None;
@@ -271,15 +404,24 @@ impl Workspace
     }
 }
 
-fn change(cx: &mut Context<Workspace>, edit: impl Fn(&mut LiteratureView)+'static)
-    -> impl Fn(&gpui::ClickEvent,&mut Window,&mut App)+'static
+/// @brief 편집란이 초점을 받으면 해당 줄로 스크롤한다.
+fn input_box(index: usize, field: &Field) -> gpui::Stateful<Div>
 {
-    cx.listener(move |workspace,_,_,cx| {
+    div().id(format!("literature-field-{index}")).anchor_scroll(Some(field.anchor.clone()))
+        .child(field.note.clone())
+}
+
+/// @brief 원문과 사용자 치수 선택을 변경하면 이전 검토를 폐기한다.
+fn change(cx: &mut Context<Workspace>, edit: impl Fn(&mut Draft) + 'static)
+    -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static
+{
+    cx.listener(move |workspace, _, _, cx|
+    {
         if let Some(view) = &mut workspace.literature
         {
-            edit(view);
-            view.preview=None;
-            view.error=None;
+            edit(&mut view.drafts[view.selected]);
+            view.preview = None;
+            view.error = None;
             cx.notify();
         }
     })
