@@ -6,6 +6,12 @@ mod assessment;
 mod radiation;
 mod adaptive;
 mod desktop;
+
+#[cfg(test)]
+mod recorded;
+#[cfg(test)]
+mod historical;
+
 pub use desktop::{DesktopStudyAction, DesktopStudyInput, DesktopStudyPlan};
 
 use super::*;
