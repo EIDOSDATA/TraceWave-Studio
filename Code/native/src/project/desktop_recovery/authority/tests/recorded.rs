@@ -40,7 +40,8 @@ fn recorded_g001_receipt_survives_replay_expiry_and_recovery() -> Result<()>
     assert_eq!(receipt.file_hash, "be1e2fe811c62aa088db05fd8e1195468663f070d90ef714d078e7abbdfe6fc9");
     let request = || -> Result<PublicRequest>
     {
-        Ok(PublicRequest {
+        Ok(PublicRequest
+        {
             epoch: serde_json::from_value(params["request_key_epoch"].clone())?,
             key: params["request_key"].as_str().unwrap().to_owned(),
             digest: canonical_hash(&json!({"method":frame["method"], "context":params["context"], "input":input}))?,

@@ -104,7 +104,8 @@ fn rf_handoff_rejects_mismatched_report_ownership() -> Result<()>
         "profile": RF_VALIDATION_PROFILE, "snapshot": snapshot, "report_id": id,
         "status": "partial_evidence", "validation_id": campaign, "created_at": 123
     });
-    let mut binding = Binding {
+    let mut binding = Binding
+    {
         report_id: id,
         status: source["status"].clone(),
         detail: json!({"validation_id": campaign, "created_at": 123, "assessment_hash": canonical_hash(&source)?}),

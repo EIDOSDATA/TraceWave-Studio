@@ -114,7 +114,8 @@ fn historical_receipt_requires_its_own_verified_parent_revision() -> Result<()>
     let mut moved = Vec::new();
     for _ in 0..3
     {
-        let request = MoveRequest {
+        let request = MoveRequest
+        {
             request_key: Uuid::new_v4(), command_id: Uuid::new_v4(),
             expected_revision: project.head(), geometry_id: Uuid::from_u128(3),
             dx_mm: 1.0, dy_mm: 0.0,

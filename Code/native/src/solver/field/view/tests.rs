@@ -29,7 +29,8 @@ fn recorded(monitor: FieldMonitor, lines: [Vec<f64>;3]) -> Result<FieldSamples>
     {
         component_axis_mm[axis] = layout::component_axis(&recording, axis, magnetic, &lines[axis], &primary_mm[axis])?;
     }
-    Ok(FieldSamples {
+    Ok(FieldSamples
+    {
         monitor, shape, primary_mm, component_axis_mm, frequency_hz:2.5e9,
         source:json!({"path":monitor.file()}),
         data:vec![[0.0,0.0]; 3 * shape.iter().product::<usize>()],

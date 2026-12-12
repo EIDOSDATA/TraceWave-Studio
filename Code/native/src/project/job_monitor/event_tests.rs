@@ -11,7 +11,8 @@ mod recorded;
 fn queue_and_cancel(project: &mut Project, operation: Operation, now: i64) -> Result<Uuid>
 {
     let epoch = project.issue_epoch(now)?.id;
-    let receipt = project.admit_job(JobRequest {
+    let receipt = project.admit_job(JobRequest
+    {
         epoch,
         key: format!("진단 접수 {now}"),
         digest: canonical_hash(&json!(operation))?,
@@ -48,10 +49,12 @@ fn events_and_diagnostics_bind_only_to_their_own_sealed_plan() -> Result<()>
     let reference = json!({
         "prepared_plan_id":prepared_id, "content_hash":canonical_hash(&prepared)?, "artifact":prepared_file
     });
-    let preparation = queue_and_cancel(&mut project, Operation::SolverPrepare {
+    let preparation = queue_and_cancel(&mut project, Operation::SolverPrepare
+    {
         analysis_plan: analysis, prepared_id, budget_seconds: 10.0,
     }, 100)?;
-    let execution = queue_and_cancel(&mut project, Operation::SolverRun {
+    let execution = queue_and_cancel(&mut project, Operation::SolverRun
+    {
         prepared_plan: reference, budget_seconds: 10.0, raw_result_id: None,
     }, 110)?;
     drop(project);

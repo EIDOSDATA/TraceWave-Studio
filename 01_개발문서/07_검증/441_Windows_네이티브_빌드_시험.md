@@ -238,3 +238,80 @@ ZIP에서 고지 파일 하나를 바꾸면 최종 설치 경로를 게시하기
 모든 상대차가 기존 상한 0.001 미만이었다. 이 입력은 대칭 도체 기준식에 한정한다. 여섯 RF 모델의 양면 여기·대칭면·접촉·물성·기준면과 비교 허용차는 해당 사례의 원본 근거가 있을 때 확정한다. 실제 해석이나 실측의 수용 판정은 유지했다.
 
 다음 작업은 모듈별 중괄호 배치를 점검하고 모든 고정 자료와 작업자를 포함한 전체 회귀를 다시 실행하는 것이다.
+
+## Windows Rust 코어 전체 회귀
+
+2026-12-13 KST에 `Dev-GPUI-Native`의 시안별 Rust 변경과 AP242 수신 로그·대칭 도체 시험을 함께 검증했다. 이번 변경의 기준 개정은 `4e5c8dbb`다. Rust 1.100.0 Windows x64 MSVC에서 잠금 파일과 로컬 의존성으로 실행했다. 새 모듈과 시험의 중괄호·들여쓰기를 점검하고 여러 줄에 걸친 초기화 표현식의 중괄호 배치를 통일했다.
+
+| 대상 | 기본 실행 통과 | 기본 제외 | 자료 포함 통과 | 자료 포함 실패·제외 |
+| --- | ---: | ---: | ---: | ---: |
+| 라이브러리 | 275 | 69 | 344 | 0 |
+| 공개 요청 | 4 | 2 | 6 | 0 |
+| 저장·교환 왕복 | 12 | 8 | 20 | 0 |
+| 네이티브 해석 작업자 | 0 | 2 | 2 | 0 |
+| **합계** | **291** | **81** | **372** | **0** |
+
+두 실행은 같은 시험 묶음이다. 합산하지 않는다. 두 실행 모두 실패는 0개였다.
+
+- 공개 RC10의 고정 자료를 독립 사본으로 복제했다. Rust에서 도체를 1 mm 이동한 뒤 재열기와 같은 요청의 재전송을 확인했다. 최초 개정 `7c2bd15f-8c3b-430e-968a-6ea9aac897e1`, 저장 개정 `52f7ed5d-d7f6-48df-ae7c-d8bdb2d7beb9`, 끝점은 (2, 2)와 (11, 2) mm였다. 같은 명령으로 두 번 이동하지 않았고 과거 자료가 유지됐다. 공개 RC10 서비스나 Python은 이번에 실행하지 않았다.
+- 실제 OCCT 작업자에서 STEP 왕복과 비아 접촉을 확인했다. openEMS에서 40,000셀을 계획한 기판의 두 준비 XML이 실제 입력과 일치했고 복소 차이는 0이었다. 대칭 도체의 독립 차분은 별도 산술 시험이다.
+- 승인 PNG 84개, 원본 참고 자료, GPUI 소스는 기준 개정과 같았다. `check-approved-screens.ps1`에서 승인 시안 84개와 관련 파일 252개의 기존 기록을 대조했다. 추가 GPUI 조작, 새 설치본과 다른 장비에서의 수용을 이 시험에 포함하지 않았다.
+
+### 전체 회귀의 재현 조건
+
+저장소 루트에서 실행한다. 첫 명령은 기본 시험, 두 번째는 고정 자료와 실제 작업자를 모두 준비한 경우다.
+
+```powershell
+cargo test --locked --offline --manifest-path Code/native/Cargo.toml --no-fail-fast
+cargo test --locked --offline --manifest-path Code/native/Cargo.toml --no-fail-fast -- --include-ignored --nocapture
+```
+
+작업자, STEP·AP242와 RC10의 여섯 환경 변수는 [기존 전체 회귀 환경](#rc10-고정-자료로-실행한-rust-전체-회귀)을 따른다. AP242 폴더에는 [원본과 로그 20개](439_네이티브_OCCT_작업자_첫_검수.md#ap242-고체와-과거-수신-로그)가 필요하다. 아래는 나머지 검수 자료다. `00_참고자료`는 저장소 기준이고 나머지는 외부 검수 자료의 상위 작업 폴더 기준이다. 자료를 사용할 수 없는 환경에서는 해당 시험을 미실행으로 기록한다. 기존 파일을 수정하거나 같은 이름의 임의 자료로 교체하지 않는다.
+
+| 환경 변수 | 파일 또는 폴더 |
+| --- | --- |
+| `TRACEWAVE_S20_REVIEW` | `교환-검수/해석조건-Windows-실행전준비-재검수` |
+| `TRACEWAVE_D21_ADAPTIVE` | `fs1796496125754/Rust 실제 실행` |
+| `TRACEWAVE_D22_CUT` | `교환-검수/해석-Windows-방사절단면-승인배치` |
+| `TRACEWAVE_S30_ADVANCED` | `교환-검수/해석-Windows-고급분석-승인배치` |
+| `TRACEWAVE_S40_COMPARE` | `교환-검수/해석-Windows-결과비교-승인배치` |
+| `TRACEWAVE_S40_IMPORT` | `교환-검수/해석-Windows-측정가져오기-승인배치` |
+| `TRACEWAVE_D23_REPORT` | `교환-검수/해석-Windows-수렴보고서-승인배치` |
+| `TRACEWAVE_S50_STEP` | `교환-검수/출력-Windows-STEP-승인배치` |
+| `TRACEWAVE_S50_PCB` | `교환-검수/출력-Windows-PCB-CAM-승인배치` |
+| `TRACEWAVE_S50_REPORT` | `교환-검수/출력-Windows-보고서인계-승인배치` |
+| `TRACEWAVE_P10` | `교환-검수/작업-Windows-문제위치-승인배치` |
+| `TRACEWAVE_P12_LOGS` | `p12-진단-검토` |
+| `TRACEWAVE_G031_ARCHIVE` | `00_참고자료/PCB RF ANT/01_RF_Antenna_Vendor_Guides_CAD/Reference_CAD/NORDIC_PCA20006_CAD__nRF51822_Bluetooth_Smart_Beacon_Kit_PCA20006_PCB400059_hardware_files.zip` |
+| `TRACEWAVE_P11_REOPEN` | `교환-검수/해석조건-Windows-openEMS-종료복구` |
+| `TRACEWAVE_UI01_DIRTY` | `교환-검수/목표-Windows-미적용입력-승인배치` |
+| `TRACEWAVE_UI01_UNKNOWN` | `교환-검수/G001-Windows-응답유실-승인배치` |
+| `TRACEWAVE_S30_EMPTY` | `교환-검수/해석-Windows-결과없음-미기록-승인배치` |
+| `TRACEWAVE_D20_PEC` | `교환-검수/급전-PEC-대칭면-초안` |
+| `TRACEWAVE_D20_MESH` | `교환-검수/비아와-표면층-개구-국부격자` |
+| `TRACEWAVE_D20_OUTPUT` | `교환-검수/해석-Windows-종료근거-승인배치` |
+| `TRACEWAVE_S40_MAPPING` | `교환-검수/측정-Windows-직접열대응-승인배치` |
+| `TRACEWAVE_S40_CALIBRATION` | `교환-검수/측정-Windows-시료교정-승인배치` |
+| `TRACEWAVE_S40_IMPORT_REVIEW` | `교환-검수/측정-Windows-가져오기검토-승인배치` |
+| `TRACEWAVE_S30_POLARIZATION` | `교환-검수/방사-Windows-편파수치-승인배치` |
+| `TRACEWAVE_S50_GERBER` | `교환-검수/출력-Windows-Gerber-승인배치` |
+| `TRACEWAVE_S50_DRILL_PARTIAL` | `교환-검수/부분관통-Windows-드릴-승인배치` |
+| `TRACEWAVE_S50_DRILL` | `교환-검수/출력-Windows-드릴-승인배치` |
+| `TRACEWAVE_S50_JOB` | `교환-검수/출력-Windows-제조묶음-승인배치` |
+| `TRACEWAVE_D10_HISTORY` | `교환-검수/목표출처-Windows-이력-승인배치` |
+| `TRACEWAVE_D11_INPUT` | `교환-검수/G001-Windows-초기식-승인배치` |
+| `TRACEWAVE_S11_TERMINALS` | 검수 자료의 상위 작업 폴더 |
+| `TRACEWAVE_S11_REFERENCE` | `교환-검수/급전-출처와-결과-분리` |
+| `TRACEWAVE_S11_MATCHING_INPUT` | `시안77 정합 입력` |
+| `TRACEWAVE_S11_MATCHING_RESULTS` | `시안78 정합 결과` |
+| `TRACEWAVE_UI24_PDF` | `00_참고자료/PCB RF ANT/01_RF_Antenna_Vendor_Guides_CAD/Printed_antenna_geometry` |
+| `TRACEWAVE_UI24_ASSUMPTIONS` | `시안79 문헌 조건` |
+| `TRACEWAVE_UI24_HISTORY` | 검수 자료의 상위 작업 폴더 |
+| `TRACEWAVE_UI23_PATHS` | `시안81 작업자 경로` |
+| `TRACEWAVE_UI23_DIAGNOSTICS` | `시안82 환경 진단 기록` |
+| `TRACEWAVE_UI01_KEYS` | `시안83 키보드 설정` |
+| `TRACEWAVE_UI01_ACCESSIBILITY` | `시안84 색상과 접근성` |
+
+### 남은 검증
+
+[07 계획의 단계별 재개 조건](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)에 따라 GPUI 검수, 별도 Windows·Mac과 독립 CAD 수신, 조건이 확정된 RF 모델 순으로 이어간다. 실제 계측은 같은 시료와 교정 자료를 대조할 때만 필요하다.

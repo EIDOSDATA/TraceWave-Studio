@@ -28,7 +28,8 @@ fn approved_target_correction_retains_all_targets_and_solver_samples()
     assert_eq!(project.saved_revision(), approved_id);
     assert_eq!(approved["targets"][0]["id"], json!(target));
     assert_eq!(approved["targets"][0]["criteria"][0]["limit"]["value"].as_f64(), Some(-10.0));
-    let undo = project.undo(&HistoryRequest {
+    let undo = project.undo(&HistoryRequest
+    {
         request_key: Uuid::new_v4(),
         command_id: Uuid::new_v4(),
         expected_revision: approved_id,

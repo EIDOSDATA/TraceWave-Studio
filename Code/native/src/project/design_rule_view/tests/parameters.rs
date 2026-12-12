@@ -10,7 +10,9 @@ fn prepared(path: &Path, dimension: &str, unit: &str, value: f64) -> (Project, U
 {
     let mut document = initial();
     document["parameters"][PARAMETER.to_string()] = json!({
-        "id": PARAMETER, "name": "설계값", "quantity": {
+        "id": PARAMETER, "name": "설계값",
+        "quantity":
+        {
             "value_si": value, "dimension": dimension, "display_unit": unit,
             "status": "user_entered", "source_refs": ["설계 원문"]
         }
