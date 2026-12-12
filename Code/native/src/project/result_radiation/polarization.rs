@@ -1,4 +1,4 @@
-//! @brief 원래 복소 전계의 정확한 행렬식으로 편파 및 표시 좌표를 계산한다.
+//! @brief 원래 복소 전계의 정확한 행렬식으로 편파 상태를 계산한다.
 
 use crate::{Error, Result};
 use num_rational::BigRational;
@@ -86,26 +86,6 @@ pub(super) fn circular_components([tr,ti]: Complex, [pr,pi]: Complex, azimuth: f
     let (sin,cos) = azimuth.to_radians().sin_cos();
     [product([cos,sin],[tr/divisor-pi/divisor,ti/divisor+pr/divisor]),
         product([cos,-sin],[tr/divisor+pi/divisor,ti/divisor-pr/divisor])]
-}
-
-/// @brief 저장한 진폭을 유지하면서 선택한 dB 표시 바닥값을 좌표에만 적용한다.
-pub(super) fn projection(amplitude: f64, theta: f64, phi: f64, db_scale: bool, floor: f64) -> Value
-{
-    let db = (amplitude > 0.).then(|| 20.*amplitude.log10());
-    let (radius,color) = if db_scale
-    {
-        let visible = db.map_or(floor,|value| floor.max(value));
-        ((visible-floor)/-floor,visible)
-    }
-    else
-    {
-        (amplitude,amplitude)
-    };
-    let (t_sin,t_cos) = theta.to_radians().sin_cos();
-    let (p_sin,p_cos) = phi.to_radians().sin_cos();
-    json!({"xyz":[radius*t_sin*p_cos,radius*t_sin*p_sin,radius*t_cos],"radius":radius,"color":color,
-        "amplitude":amplitude,"db":db,"db_state":if db.is_some() {"finite"} else {"negative_infinity"},
-        "clipped":db_scale && db.is_none_or(|value| value < floor)})
 }
 
 pub(super) fn norm([re,im]: Complex) -> f64

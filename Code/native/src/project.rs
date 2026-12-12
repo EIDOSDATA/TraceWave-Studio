@@ -90,7 +90,7 @@ mod result_pages;
 mod result_conditions;
 mod result_metrics;
 mod result_radiation;
-pub use result_radiation::{RadiationObservable, RadiationPattern, RadiationSample};
+pub use result_radiation::{RadiationObservable, RadiationPattern, RadiationSample, RadiationSurfacePoint};
 mod result_catalog;
 pub(crate) mod large_results;
 pub(crate) mod project_activity;

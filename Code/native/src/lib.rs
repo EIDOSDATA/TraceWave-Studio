@@ -31,7 +31,8 @@ pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopGr
     DesktopEditAuthority, DesktopRecoveredEdit, DesktopRecentProject, DesktopRecentStatus, DesktopRecoveryCandidate, DesktopRecoveryJob, DesktopRecoveryPreview, DesktopRecoveryWork,
     DesktopRuleInput, DesktopSolverAttempt, DesktopStudyAction, DesktopStudyInput, DesktopStudyPlan, FieldQuery, PinnedResultQuery,
     LengthDisplayUnit, PreparedJobDiagnostics, PreparedPackageCopy, PreparedResultExport, PreparedSolverPreview, TargetAssessmentQuery,
-    NetworkFileFormat, Project, RadiationObservable, RadiationPattern, RadiationSample, Revision, SelectedCsvColumns, SelectedMeasurementAttachment,
+    NetworkFileFormat, Project, RadiationObservable, RadiationPattern, RadiationSample, RadiationSurfacePoint,
+    Revision, SelectedCsvColumns, SelectedMeasurementAttachment,
     SelectedNetworkFile, SelectedPcbSources, SelectedTouchstone};
 pub use protocol::{Session, Transport};
 pub use rf_reference::evaluate_rf_reference;

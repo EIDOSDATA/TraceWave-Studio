@@ -1,17 +1,20 @@
 //! @brief 봉인한 RF 결과의 직접 각도, 편파와 3차원 표시 페이지를 만든다.
 
 mod polarization;
+mod projection;
 mod target;
 mod pattern;
 
 use crate::solver::RadiationObservations;
 use crate::{Error, Result, canonical_bytes};
-use polarization::{analyze, convention, norm, projection};
+use polarization::{analyze, convention, norm};
+use projection::{projection, supported_floor};
 use serde_json::{Value, json};
 
 pub(super) use target::targets;
 pub(super) use pattern::from_observations;
 pub use pattern::{RadiationObservable, RadiationPattern, RadiationSample};
+pub use projection::RadiationSurfacePoint;
 
 const PAGE_BYTES: usize = 128 * 1024;
 const ARRAYS: [&str; 7] = ["theta_deg","e_theta","e_phi","normalized_power","directivity","polarization","projection"];
@@ -57,7 +60,7 @@ impl<'a> Options<'a>
         let scale = label("display_scale","linear_amplitude")?;
         let basis = label("polarization_basis","theta_phi")?;
         let floor = data.get("floor_db").map_or(Some(-40.), Value::as_f64)
-            .filter(|value| (-120. ..= -10.).contains(value)).ok_or(Error::Schema("방사 표시 dB 바닥은 -120에서 -10 사이여야 합니다."))?;
+            .filter(supported_floor).ok_or(Error::Schema("방사 표시 dB 바닥은 -120에서 -10 사이여야 합니다."))?;
         if !matches!(observable,"total" | "e_theta" | "e_phi" | "rhcp" | "lhcp" | "directivity" | "gain" | "realized_gain")
             || !matches!(scale,"linear_amplitude" | "db_amplitude") || !matches!(basis,"theta_phi" | "theta_co" | "phi_co")
         {
