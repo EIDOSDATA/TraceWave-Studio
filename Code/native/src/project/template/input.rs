@@ -5,6 +5,9 @@ use crate::project::{network_import::quantity::unit_scale, result_conditions::di
 use serde_json::{Map, Value, json};
 use std::f64::consts::TAU;
 
+#[cfg(test)]
+mod tests;
+
 const C0: f64 = 299792458.0;
 const QUANTITY_FIELDS: &[&str] = &["value_si", "dimension", "display_unit", "status", "source_refs"];
 
@@ -102,7 +105,7 @@ fn parse_number(entered: &str) -> Option<f64>
     {
         return None;
     }
-    entered.replace('_',"").parse::<f64>().ok().filter(|value| value.is_finite())
+    crate::project::network_import::parse_network_number(&entered.replace('_', "")).ok()
 }
 
 fn normalize_inputs(card: &Value, requested: &Value, calculated: Option<(&str, &str, &Value)>) -> Draft<Value>
@@ -253,7 +256,8 @@ pub(super) fn normalize(card: &Value, requested: &Value, mode: &str, seed: &Valu
     }
     let base = (C0/hz)*recipe["kappa"].as_f64().expect("공개 카드의 초기식 계수가 필요합니다.")/4.0;
     let value = base*(1.0+recipe["extension"].as_f64().expect("공개 카드의 조정 계수가 필요합니다."));
-    if !value.is_finite()
+    let millimeters = value * 1000.0;
+    if !millimeters.is_finite()
     {
         return Err(Issue::at("E_UNIT","초기 길이가 유한 수량 범위를 벗어납니다.","seed.frequency"));
     }
@@ -268,7 +272,11 @@ pub(super) fn normalize(card: &Value, requested: &Value, mode: &str, seed: &Valu
     {
         return Err(Issue::at("E_UNSUPPORTED","nWP008 보정의 선폭 조건은 원문 1.5 mm입니다.","explicit_inputs.width"));
     }
-    let formatted = display_significant_number(value*1000.0,9);
+    if inputs["offset_y"]["value_si"].as_f64().is_some_and(|origin| origin + value == origin)
+    {
+        return Err(Issue::at("E_GEOMETRY", "추정 길이를 더한 끝점이 배치 시작점과 같습니다.", "seed.frequency"));
+    }
+    let formatted = display_significant_number(millimeters, 9);
     Ok((inputs,json!({"schema":"rfad.initial-estimate/0.1","request":seed,"recipe":recipe,"frequency":frequency,"length":length,
         "c0_m_per_s":C0,"source_rounded_length_mm":23.0,"base_length_m":base,"conditions_verified":false,"evidence_state":"estimated_seed",
         "summary":format!("초기 추정 {formatted} mm / 조건 가정 / 공진/정합 해 아님 / 해석/수렴/실측 미검증")})))
