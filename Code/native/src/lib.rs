@@ -34,7 +34,7 @@ pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopGr
     LengthDisplayUnit, PreparedJobDiagnostics, PreparedPackageCopy, PreparedResultExport, PreparedSolverPreview, TargetAssessmentQuery,
     NetworkFileFormat, Project, RadiationObservable, RadiationPattern, RadiationSample, RadiationSurfacePoint,
     Revision, SelectedCsvColumns, SelectedMeasurementAttachment,
-    SelectedNetworkFile, SelectedPcbSources, SelectedTouchstone};
+    SelectedNetworkFile, SelectedNetworkReview, SelectedPcbSources, SelectedTouchstone};
 pub use protocol::{Session, Transport};
 pub use rf_reference::evaluate_rf_reference;
 pub use project::check_expression_baseline;

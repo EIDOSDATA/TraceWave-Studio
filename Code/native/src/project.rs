@@ -118,7 +118,7 @@ pub(crate) mod template;
 mod design_sweep;
 mod selection_recovery;
 pub use network_page::{ComparisonPoint, ComplexComparison};
-pub use network_import::{NetworkFileFormat, SelectedCsvColumns, SelectedNetworkFile, SelectedTouchstone};
+pub use network_import::{NetworkFileFormat, SelectedCsvColumns, SelectedNetworkFile, SelectedNetworkReview, SelectedTouchstone};
 pub use output_work::DesktopOutputRequest;
 pub use result_pages::{ComparisonQuery, FieldQuery, PinnedResultQuery, PreparedResultExport, TargetAssessmentQuery};
 pub(crate) use network_import::{IMPORT_PROFILE as NETWORK_IMPORT_PROFILE, MAX_IMPORT_BYTES as MAX_NETWORK_IMPORT_BYTES, NETWORK_LIBRARY};

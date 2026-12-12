@@ -4,6 +4,7 @@ mod touchstone;
 mod text;
 mod csv;
 mod columns;
+mod mapping;
 mod hdf5;
 mod hdf5_links;
 mod assessment;
@@ -19,6 +20,7 @@ use super::*;
 use crate::project::network_page::NetworkPage;
 use base64::{Engine, engine::general_purpose::STANDARD};
 pub use columns::SelectedCsvColumns;
+pub use mapping::SelectedNetworkReview;
 
 pub(crate) const MAX_IMPORT_BYTES: usize = 512 * 1024;
 pub(crate) const IMPORT_PROFILE: &str = "rfad.network-workspace/0.1";
@@ -145,6 +147,7 @@ pub struct SelectedNetworkFile
     name: String,
     raw: Vec<u8>,
     sha256: String,
+    port_declarations: Value,
 }
 
 /// @brief Touchstone 가져오기에서 확보한 복소 자료 원문이다.
@@ -190,7 +193,7 @@ impl SelectedNetworkFile
         }
         let raw = read_limited(&path, limit as u64)?;
         let sha256 = sha256(&raw);
-        Ok(Self {path, name, raw, sha256})
+        Ok(Self {path, name, raw, sha256, port_declarations:json!({})})
     }
 
     /// @brief 사용자가 선택한 원문의 파일 이름을 반환한다.
@@ -220,7 +223,7 @@ impl SelectedNetworkFile
             _ => &Value::Null,
         };
         Ok(json!({"expected_revision":revision,"operation":"import","parameters":{"name":self.name,"file_name":self.name,
-            "format":format.token(),"source_base64":STANDARD.encode(&self.raw),"mapping":mapping,"declarations":{}}}))
+            "format":format.token(),"source_base64":STANDARD.encode(&self.raw),"mapping":mapping,"declarations":self.port_declarations}}))
     }
 
     pub(super) fn check_original(&self, changed: &'static str) -> Result<()>
@@ -668,6 +671,7 @@ impl Project
                 "touchstone.rs":sha256(include_bytes!("network_import/touchstone.rs")),
                 "csv.rs":sha256(include_bytes!("network_import/csv.rs")),
                 "columns.rs":sha256(include_bytes!("network_import/columns.rs")),
+                "mapping.rs":sha256(include_bytes!("network_import/mapping.rs")),
                 "hdf5.rs":sha256(include_bytes!("network_import/hdf5.rs")),
                 "hdf5_links.rs":sha256(include_bytes!("network_import/hdf5_links.rs")),
                 "text.rs":sha256(include_bytes!("network_import/text.rs")),
