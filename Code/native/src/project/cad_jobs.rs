@@ -8,6 +8,9 @@ use crate::mesh::CAD_PROFILE;
 
 mod reception;
 
+#[cfg(test)]
+mod lifecycle;
+
 impl Project
 {
     /// @brief 실제 봉인 파일의 원본을 확인하고 공개 CAD 입력의 경계를 검증한다.
@@ -102,10 +105,9 @@ impl Project
         let job = job.clone();
         if job.state() != "queued"
         {
-            let manifest = self.root.join(format!("{}/artifacts/{}/manifest.json", self.api_path()?, job.run_id));
-            if job.state() == "running" && manifest.is_file()
+            if self.recover_published_cad(key, now)?
             {
-                return self.finish_cad_result(key, now, self.cad_outcome(&job, &manifest));
+                return Ok(());
             }
             return self.finish_cad(key, "interrupted", now, json!("이전 연결의 CAD 작업이 완료되기 전에 종료됐습니다."));
         }
@@ -126,14 +128,44 @@ impl Project
         }
     }
 
+    /// @brief 파일 게시 후 호스트가 종료된 경우 매니페스트를 검증해 원래 작업의 마지막 상태를 복구한다.
+    pub(super) fn recover_published_cad(&mut self, key: Uuid, now: i64) -> Result<bool>
+    {
+        let job = self.state.jobs.get(&key).ok_or(Error::Integrity("복구할 CAD 작업을 찾을 수 없습니다."))?;
+        if !job.operation.uses_cad_worker() || job.state() != "running"
+        {
+            return Ok(false);
+        }
+        let manifest = self.root.join(format!("{}/artifacts/{}/manifest.json", self.api_path()?, job.run_id));
+        if !manifest.is_file()
+        {
+            return Ok(false);
+        }
+        let result = self.cad_outcome(job, &manifest);
+        self.finish_cad_result(key, now, result)?;
+        Ok(true)
+    }
+
     pub(crate) fn stop_cad(&mut self, now: i64) -> Result<()>
     {
         if let Some((key, mut task)) = self.active_cad.take()
         {
             let pid = task.pid();
-            task.stop()?;
-            let status = if self.state.jobs[&key].state() == "cancel_requested" { "cancelled" } else { "interrupted" };
-            self.finish_cad(key, status, now, json!({"native_process_id":pid,"process_reaped":true}))?;
+            let started = Instant::now();
+            let terminated = task.stop()?;
+            let elapsed = task.reap_ms().unwrap_or_else(|| started.elapsed().as_secs_f64() * 1000.);
+            let status = if self.state.jobs[&key].state() == "cancel_requested"
+            {
+                "cancelled"
+            }
+            else
+            {
+                "interrupted"
+            };
+            self.finish_cad(key, status, now, json!({
+                "native_process_id":pid,"process_reaped":true,"termination_requested":terminated,
+                "native_reap_ms":elapsed
+            }))?;
         }
         Ok(())
     }
@@ -276,7 +308,7 @@ impl Project
         let reap_ms = result["native_reap_ms"].as_f64();
         let confirmed = result["process_reaped"] == true;
         job.add_event(status, now, Some((name, result)));
-        if status == "cancelled" && confirmed
+        if matches!(status, "cancelled" | "interrupted") && confirmed
         {
             let event = job.events.last_mut().expect("취소 종료 이벤트가 필요합니다.");
             event["termination_confirmed"] = json!(true);

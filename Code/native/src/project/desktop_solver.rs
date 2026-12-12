@@ -162,11 +162,14 @@ impl Project
         self.job_status(job, 0)
     }
 
-    /// @brief 본창을 닫기 전에 소유한 openEMS 작업자를 회수하고 종료 이벤트를 저장한다.
+    /// @brief 본창을 닫기 전에 실행 중인 openEMS와 OCCT 작업자를 회수하고 종료 이벤트를 저장한다.
     pub fn stop_desktop_solver(&mut self) -> Result<()>
     {
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        self.stop_solver(now)?;
+        let solver = self.stop_solver(now);
+        let cad = self.stop_cad(now);
+        solver?;
+        cad?;
         self.park_studies(now)
     }
 

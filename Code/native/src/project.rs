@@ -20,6 +20,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 mod cad_jobs;
+mod cancellation;
 pub(crate) mod canvas_edit;
 mod canvas_scene;
 mod canvas_public;
@@ -1406,6 +1407,7 @@ impl Project
             return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
         }
         self.check_epoch(epoch, now)?;
+        self.recover_before_cancel(id, now)?;
         let mut state = self.state.clone();
         let (owner, job) = state.jobs.iter_mut().find(|(_, job)| job.id == id)
             .ok_or(Error::Schema("취소할 작업을 찾을 수 없습니다."))?;
