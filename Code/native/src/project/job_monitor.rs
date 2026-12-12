@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
+#[cfg(test)]
+mod event_tests;
+
 const DESKTOP_CANCEL_REASON: &str = "작업 목록에서 취소";
 
 /// @brief 아직 결과가 표시되지 않을 때 조회할 실제 해석 작업과 상태다.
@@ -119,7 +122,7 @@ impl Project
         self.desktop_event_preview(usize::MAX)
     }
 
-    /// @brief 하단 로그에 표시할 최근 이벤트만 고른다.
+    /// @brief 최근 이벤트를 고른 뒤 각 작업의 원래 입력 개정을 한 번만 확인한다.
     pub fn desktop_event_preview(&self, limit: usize) -> Vec<Value>
     {
         let mut events = self.state.jobs.values().flat_map(|job| job.events.iter().map(move |event| (job, event)))
@@ -132,14 +135,19 @@ impl Project
             events.truncate(limit);
         }
         events.sort_unstable_by_key(order);
-        events.into_iter().map(|(job, event)| json!({
-            "job_id":job.id,"run_id":job.run_id,"scope":title(&job.operation),"revision":input_revision(job),
-            "seq":event["seq"],"utc":event["timestamp"].as_i64().map(utc),"state":event["state"],
-            "phase":event["phase"],"reason":timeline_reason(event),"error":event["error"]["code"].as_str().map(
-                |code| json!({"code":code})),
-            "process_id":event_pid(event),
-            "termination_confirmed":event["termination_confirmed"],"native_reap_ms":event["native_reap_ms"],
-        })).collect()
+        let mut revisions = std::collections::BTreeMap::new();
+        events.into_iter().map(|(job, event)|
+        {
+            let revision = *revisions.entry(job.id).or_insert_with(|| self.desktop_input_revision(job));
+            json!({
+                "job_id":job.id, "run_id":job.run_id, "scope":title(&job.operation), "revision":revision,
+                "seq":event["seq"], "utc":event["timestamp"].as_i64().map(utc), "state":event["state"],
+                "phase":event["phase"], "reason":timeline_reason(event),
+                "error":event["error"]["code"].as_str().map(|code| json!({"code":code})),
+                "process_id":event_pid(event), "termination_confirmed":event["termination_confirmed"],
+                "native_reap_ms":event["native_reap_ms"],
+            })
+        }).collect()
     }
 
     /// @brief 권위 있는 작업 상태와 지정된 진단 필드로 선택 작업의 JSON을 작성한다.
