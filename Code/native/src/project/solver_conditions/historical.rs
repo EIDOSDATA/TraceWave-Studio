@@ -1,5 +1,8 @@
 //! @brief 선택한 해석 조건과 과거 해석 결과의 봉인 입력을 비교한다.
 
+mod band;
+
+use band::{recorded_band, reusable_band, verify_original_band};
 use super::{Project, recorded_settings, records, target_frequency::{band_diagnostic, compare_bands}};
 use crate::{Error, Result, archive::valid_digest, canonical_hash, physical_setup};
 use serde_json::{Value, json};
@@ -77,10 +80,12 @@ pub(super) struct HistoricalAdoption
 pub(super) fn verify_adoption(document: &Value, record: &Value, source: &Value) -> Result<()>
 {
     if !source.as_object().is_some_and(|source| source.len() == 7 && source.contains_key("frequency_hz"))
-        || ["analysis_plan_content_hash", "original_band_sha256"].into_iter().any(|key| !source[key].as_str().is_some_and(valid_digest))
+        || !source["analysis_plan_content_hash"].as_str().is_some_and(valid_digest)
     {
         return Err(Error::Integrity("과거 대역 재사용의 원본 참조가 올바르지 않습니다."));
     }
+    let digest = source["original_band_sha256"].as_str().ok_or(Error::Integrity("과거 해석 대역의 원문 해시가 없습니다."))?;
+    verify_original_band(&source["frequency_hz"], digest)?;
     for key in ["artifact_id", "result_revision_id", "analysis_plan_id"]
     {
         physical_setup::identity(&source[key])?;
@@ -95,24 +100,4 @@ pub(super) fn verify_adoption(document: &Value, record: &Value, source: &Value) 
         return Err(Error::Integrity("과거 대역 외의 해석 조건이 기준 원문과 다릅니다."));
     }
     Ok(())
-}
-
-fn reusable_band(mut recorded: Value) -> Value
-{
-    if let Some(band) = recorded.as_object_mut()
-    {
-        band.remove("recorded_only");
-    }
-    recorded
-}
-
-/// @brief 이전 자료에 주파수 벡터만 있으면 보존한 표본을 읽고 방식은 미정으로 남긴다.
-fn recorded_band(band: &Value) -> Option<Value>
-{
-    if band["start"].is_number() && band["stop"].is_number() && band["count"].as_u64().is_some()
-    {
-        return Some(band.clone());
-    }
-    let points = band.as_array().filter(|points| !points.is_empty() && points.iter().all(Value::is_number))?;
-    Some(json!({"start":points.first()?,"stop":points.last()?,"count":points.len(),"points":points,"recorded_only":true}))
 }

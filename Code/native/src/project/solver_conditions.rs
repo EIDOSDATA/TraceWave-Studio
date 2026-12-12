@@ -12,6 +12,9 @@ use uuid::Uuid;
 mod historical;
 mod target_frequency;
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) const PROFILE: &str = "rfad.solver-conditions/0.1";
 pub(crate) const READ: &str = "solver.conditions";
 pub(crate) const SAVE: &str = "solver.conditions.save";
