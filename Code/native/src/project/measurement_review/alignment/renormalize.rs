@@ -55,7 +55,18 @@ pub(super) fn run(dataset: &mut Value, references: &Value, input_hash: &str, ope
     dataset["values_ri"] = Value::Array(values);
     dataset["valid_mask"] = json!(masks);
     dataset["sample_status"] = Value::Array(statuses);
-    dataset["sample_origin"] = json!(vec!["derived";diagnostics.len()]);
+    let origins = (0..diagnostics.len()).map(|index|
+    {
+        if origin[index] == "interpolated"
+        {
+            "interpolated"
+        }
+        else
+        {
+            "derived"
+        }
+    }).collect::<Vec<_>>();
+    dataset["sample_origin"] = json!(origins);
     dataset["z0_ohm"] = references.clone();
     let lineage = json!({"kind":"renormalize","source_sample_origin":origin,"engine":engine,"input_hash":input_hash});
     Ok((lineage,diagnostics))

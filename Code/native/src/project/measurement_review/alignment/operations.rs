@@ -1,5 +1,10 @@
 //! @brief 포트 순열 및 선형 RI 보간의 정규 입력과 고정 계보를 만든다.
 
+mod range;
+
+#[cfg(test)]
+mod tests;
+
 use super::super::values::{fields, refs, text};
 use super::super::super::network_import::{parse_network_number, validate_source_json};
 use super::renormalize;
@@ -48,7 +53,7 @@ pub(super) fn normalize(input: &Value, dataset: &Value) -> Result<Value>
             "linear_ri" =>
             {
                 fields(item, &["kind","frequencies","max_gap"])?;
-                let frequencies = normalize_frequencies(&item["frequencies"])?;
+                let frequencies = normalize_frequencies(&item["frequencies"], &dataset["frequency_hz"])?;
                 let gap = frequency(&item["max_gap"])?
                     .filter(|gap| *gap > 0.0).ok_or(Error::Schema("보간의 최대 간격은 양수여야 합니다."))?;
                 if frequencies.first().is_some_and(|value| *value < 0.0)
@@ -121,7 +126,7 @@ pub(super) fn run(original: &Value, specification: &Value, engine: &Value) -> Re
     Ok(json!({"dataset":result,"lineage":lineage,"diagnostics":diagnostics,"engine":engine}))
 }
 
-fn normalize_frequencies(input: &Value) -> Result<Vec<f64>>
+fn normalize_frequencies(input: &Value, source: &Value) -> Result<Vec<f64>>
 {
     match input["mode"].as_str()
     {
@@ -141,17 +146,7 @@ fn normalize_frequencies(input: &Value) -> Result<Vec<f64>>
                 .filter(|start| *start >= 0.0).ok_or(Error::Unit("증가하는 주파수 범위의 양 끝을 명시하십시오."))?;
             let stop = frequency(&input["stop"])?
                 .filter(|stop| *stop > start).ok_or(Error::Unit("증가하는 주파수 범위의 양 끝을 명시하십시오."))?;
-            let mut result = (0..count).map(|index| {
-                let weight = index as f64 / (count - 1) as f64;
-                (1.0 - weight) * start + weight * stop
-            }).collect::<Vec<_>>();
-            result[0] = start;
-            result[count - 1] = stop;
-            if result.iter().any(|number| !number.is_finite())
-            {
-                return Err(Error::Numeric("명시 주파수 범위가 유한 수치를 벗어났습니다."));
-            }
-            Ok(result)
+            range::samples(start, stop, count, source)
         }
         _ => Err(Error::Schema("지원하지 않는 주파수 입력 방식입니다.")),
     }

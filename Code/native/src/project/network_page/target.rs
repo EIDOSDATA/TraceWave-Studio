@@ -213,12 +213,7 @@ pub(in crate::project) fn frequencies(band: &Value) -> Result<Vec<f64>>
             let end = hz(&band["end"])?;
             let count = grid["count"].as_u64().filter(|value| (2..=1001).contains(value))
                 .ok_or(Error::Resource("선형 목표 표본 수가 범위를 벗어났습니다."))? as usize;
-            (0..count).map(|index| match index
-            {
-                0 => start,
-                index if index == count - 1 => end,
-                _ => start + (end - start) * (index as f64 / (count - 1) as f64),
-            }).collect()
+            linear_targets(start, end, count)
         }
         _ => return Err(Error::Unsupported("지원하는 목표 표본 방식은 명시 또는 선형입니다.")),
     };
@@ -322,4 +317,15 @@ impl<'a> Efficiencies<'a>
         let index = self.frequencies.binary_search_by(|value| value.total_cmp(&frequency)).ok()?;
         self.data[metric][index].as_f64().filter(|value| (0.0..=1.0).contains(value))
     }
+}
+
+/// @brief 순서를 고정한 목표 주파수 계산을 측정 정렬의 원본 축 대조와 공유한다.
+pub(in crate::project) fn linear_targets(start: f64, end: f64, count: usize) -> Vec<f64>
+{
+    (0..count).map(|index| match index
+    {
+        0 => start,
+        index if index == count - 1 => end,
+        _ => start + (end - start) * (index as f64 / (count - 1) as f64),
+    }).collect()
 }

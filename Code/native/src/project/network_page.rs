@@ -11,7 +11,7 @@ mod delay;
 mod export;
 mod smith;
 mod target;
-pub(super) use target::frequencies as assessment_frequencies;
+pub(super) use target::{frequencies as assessment_frequencies, linear_targets};
 pub use compare::{ComparisonPoint, ComplexComparison};
 pub(super) use export::NETWORK_EXPORT_LIMIT;
 pub(super) use export::{Hdf5Array, hdf5_profile};

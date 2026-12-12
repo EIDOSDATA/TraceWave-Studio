@@ -1,5 +1,8 @@
 //! @brief 측정 정렬과 비교 보고서를 최초 생성 개정의 봉인 파일에서 읽는다.
 
+#[cfg(test)]
+mod tests;
+
 use super::*;
 
 pub(crate) const MEASUREMENT_PROFILE: &str = "rfad.measurement-workspace/0.1";
