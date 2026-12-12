@@ -8,12 +8,14 @@ use serde_json::{Value,json};
 const EPSILON: f64 = 1e-6;
 const MISMATCH: Error = Error::Integrity("저장한 SVG의 좌표, 모양 또는 원본 연결이 종이 도면과 다릅니다.");
 
+/// @brief 원본의 종이 크기와 도형을 대조하고 문서 전체의 표시를 바꾸는 속성과 처리 명령을 거부한다.
 pub(super) fn read_page(raw: &[u8], page: &Value) -> Result<Value>
 {
     let text = std::str::from_utf8(raw).map_err(|_| Error::Integrity("기술 도면 SVG는 UTF-8이어야 합니다."))?;
     let parsed = Document::parse(text).map_err(|_| Error::Integrity("발행한 SVG를 독립 XML 읽기로 열 수 없습니다."))?;
     let root = parsed.root_element();
-    require(root.has_tag_name((NAMESPACE,"svg")) && root.attribute("version") == Some("1.1"))?;
+    require(root.has_tag_name((NAMESPACE, "svg")) && root.attribute("version") == Some("1.1")
+        && root.attributes().len() == 4 && parsed.descendants().all(|node| !node.is_pi()))?;
     let [x,y,w,h] = super::svg::box_mm(&page["view_box_mm"])?;
     for (field,value) in [("width",w),("height",h)]
     {

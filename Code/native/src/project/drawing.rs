@@ -17,6 +17,8 @@ mod stackup;
 mod publication;
 mod reception;
 pub(super) mod pcb_board;
+#[cfg(test)]
+mod title_tests;
 
 use super::*;
 use edges::{Edge, Point};
@@ -768,6 +770,7 @@ fn page(width: f64, height: f64, viewports: Vec<Value>, primitives: Vec<Value>) 
         "primitives":primitives,"title_rows":[],"notes":[]})
 }
 
+/// @brief 각 쪽의 필수 표제와 사용자가 선택한 안내문을 같은 원문으로 기록하고 그린다.
 fn title_pages(pages: &mut [Value], document: &Value, snapshot: &Value, paper: &Paper, options: &Value) -> Result<()>
 {
     let name = document["metadata"]["name"].as_str().ok_or(Error::Integrity("도면 표제의 원래 설계 이름이 없습니다."))?;
@@ -785,9 +788,15 @@ fn title_pages(pages: &mut [Value], document: &Value, snapshot: &Value, paper: &
         page["title_rows"] = json!(title.iter().map(|line| json!({"label":"원본","value":line})).collect::<Vec<_>>());
         if options["notes"] == true
         {
-            let notice = "제작/측정 조건: 원문 확인, 미기록 값은 미정 / CAD 수치 공차 1e-06 mm";
-            page["notes"] = json!([notice,"출력 형식 검사는 RF 성능 또는 제작 적합성 검증이 아닙니다."]);
-            add.push(text(12.0,7.0,notice,2.5,"left"));
+            let notices = [
+                "제작/측정 조건: 원문 확인, 미기록 값은 미정 / CAD 수치 공차 1e-06 mm",
+                "출력 형식 검사는 RF 성능 또는 제작 적합성 검증이 아닙니다.",
+            ];
+            page["notes"] = json!(notices);
+            for (line, notice) in notices.into_iter().enumerate()
+            {
+                add.push(text(12.0, 12.0 - line as f64 * 5.0, notice, 2.5, "left"));
+            }
         }
         page["primitives"].as_array_mut().expect("도면 쪽의 벡터 목록").extend(add);
     }
