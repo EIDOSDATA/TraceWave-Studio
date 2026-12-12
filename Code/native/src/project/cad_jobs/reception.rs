@@ -3,6 +3,9 @@
 use super::*;
 use crate::cadrun::{StepSource, validate_step_report};
 
+#[cfg(test)]
+mod recorded;
+
 impl Project
 {
     /// @brief 원본 작업과 매니페스트 해시를 대조하고 검수에 사용할 STEP과 B-rep를 읽는다.
@@ -55,6 +58,7 @@ impl Project
         {
             return Err(Error::Integrity("STEP 부속 파일의 단위, 원본 또는 검증 기록이 다릅니다."));
         }
+        crate::cadrun::validate_step_placement(&sidecar["body_map"], &validation)?;
         let body_ids: Vec<_> = sidecar["body_map"].as_array().into_iter().flatten().filter_map(|body| body["id"].as_str()).collect();
         if body_ids.is_empty() || body_ids.len() > 256 || result["body_count"].as_u64() != Some(body_ids.len() as u64)
         {

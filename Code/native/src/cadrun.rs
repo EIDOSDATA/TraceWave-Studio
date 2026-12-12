@@ -16,6 +16,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 mod reception;
+mod placement;
+pub(crate) use placement::check_publication as validate_step_placement;
 mod physical;
 mod step_input;
 pub(crate) use reception::{StepSource, validate_report as validate_step_report};
@@ -249,6 +251,7 @@ impl CadTask
             return Err(Error::Integrity("CAD 재수신 검증이 실행이나 표시 몸체와 다릅니다."));
         }
         step_input::check_report(&worker_input,&validation)?;
+        placement::check_publication(&maps, &validation)?;
         let mut sidecar = json!({
             "schema":"rfad.step-sidecar/0.1","profile":CAD_PROFILE,"unit":"mm",
             "status":"generated_unverified","snapshot":snapshot,"run_id":run,
