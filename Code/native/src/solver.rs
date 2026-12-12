@@ -28,6 +28,7 @@ mod preview;
 mod preview_clearance;
 pub(crate) mod staging;
 mod task;
+mod termination;
 
 pub(crate) use pcb::unsupported_pcb_excitation;
 pub(crate) use preview::{preview_pcb, sealed_pcb_grid};
@@ -1007,20 +1008,7 @@ fn run_column(executable: &Path, directory: &Path, case: &NativeCase, port: usiz
     {
         return Err(Error::Version("openEMS 0.37.0과 CSXCAD 0.7.0의 고정 실행이 필요합니다."));
     }
-    let steps = log.lines().find_map(|line| line.trim().strip_prefix("Time for "))
-        .and_then(|line| line.split_whitespace().next()).and_then(|count| count.parse::<u32>().ok())
-        .ok_or(Error::Solver("네이티브 해석의 종료 반복 수가 없습니다."))?;
-    if steps >= case.timesteps || log.contains("Max. number of timesteps was reached before the end-criteria")
-    {
-        return Err(Error::Diagnostic {
-            code:"E_SOLVER", message:"네이티브 해석이 잔류 에너지 조건에 도달하지 못했습니다.",
-            details:json!({"native_termination":{"state":"energy_threshold_unmet","excited_port":port,
-                "process_id":pid,"timesteps":steps,"max_timesteps":case.timesteps,
-                "target_energy_ratio":case.end_criterion,"elapsed_seconds":elapsed}}),
-        });
-    }
-    Ok(json!({"process_id":pid,"state":"end_criterion_reached","timesteps":steps,
-        "elapsed_seconds":elapsed}))
+    termination::pcb_column(directory, &log, case.timesteps, case.end_criterion, port, pid, elapsed)
 }
 
 fn artifact(root: &Path, name: &str) -> Result<Value>

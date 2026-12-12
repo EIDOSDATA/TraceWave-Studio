@@ -194,39 +194,13 @@ fn statistics_and_termination(raw: &Path, points: usize) -> Result<(Value, Value
     {
         return Err(Error::Version("고정 PEC 검증에 openEMS 0.37.0과 CSXCAD 0.7.0이 필요합니다."));
     }
-    let lower = log.to_ascii_lowercase();
-    if ["checkabortcond", "aborting simulation", "max. number of timesteps was reached", "fallback to pec"]
-        .into_iter().any(|token| lower.contains(token))
-        || !log.contains("Exact-endcriteria: evaluating the end criteria every ")
-    {
-        return Err(failure);
-    }
-    let prefix = "RunFDTD: end-criteria of -";
-    let mut stops = log.lines().filter_map(|line| line.trim().strip_prefix(prefix));
-    let evidence = stops.next().and_then(termination_fields);
-    let Some([goal, iterations, decay]) = evidence.filter(|_| stops.next().is_none()) else
+    let Some(([goal, iterations, decay], decay_db)) = crate::solver::termination::reached(&log, steps, END_CRITERION) else
     {
         return Err(failure);
     };
-    let target_db = -10.0 * END_CRITERION.log10();
-    let goal_db = goal.parse::<f64>().unwrap_or(f64::NAN);
-    let decay_db = decay.parse::<f64>().unwrap_or(f64::NAN);
-    if !goal_db.is_finite() || (goal_db - target_db).abs() > 0.011
-        || decay_db.is_nan() || decay_db + 0.011 < target_db || iterations.parse::<u32>().ok() != Some(steps)
-    {
-        return Err(failure);
-    }
     let statistics = json!({"native_cells": points, "timestep_seconds": values[1], "iterations": steps, "raw_values": values});
     let termination = json!({"status": "end_criterion_reached", "iterations": steps, "target_energy_ratio": END_CRITERION,
         "reported_decay_db": decay_db.is_finite().then_some(decay_db), "reported_zero_energy": decay_db.is_infinite(),
         "evidence": [goal, iterations, decay], "exact_endcriterion_schedule": true});
     Ok((statistics, termination))
-}
-
-/// @brief 로그에 기록된 목표 dB, 종료 반복, 감쇠 dB의 원문을 유지한다.
-fn termination_fields(line: &str) -> Option<[&str; 3]>
-{
-    let (goal, rest) = line.split_once("dB reached after ")?;
-    let (iterations, decay) = rest.split_once(" timesteps (-")?;
-    Some([goal, iterations, decay.strip_suffix("dB)")?])
 }
