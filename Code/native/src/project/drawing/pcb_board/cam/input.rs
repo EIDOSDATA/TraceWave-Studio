@@ -12,6 +12,9 @@ mod gerber;
 mod job;
 mod xnc;
 
+#[cfg(test)]
+mod tests;
+
 pub(in crate::project) const XNC_FORMAT: &str = "xnc";
 pub(in crate::project) const GERBER_FORMAT: &str = "gerber_x2";
 
@@ -92,7 +95,13 @@ impl Attributes
             return Err(Error::Resource("CAM 속성 값이 유한 상한을 벗어났습니다."));
         }
         let values = values.iter().map(|part| decode_escapes(part)).collect::<Result<Vec<_>>>()?;
-        target.insert((*key).to_owned(),values);
+        if operation == "TF" && matches!(*key, ".FileFunction" | ".FilePolarity")
+            && let Some(previous) = target.get(*key)
+            && !previous.iter().map(|value| value.trim()).eq(values.iter().map(|value| value.trim()))
+        {
+            return Err(Error::Conflict("같은 CAM 파일에 서로 다른 파일 역할 또는 이미지 극성이 선언됐습니다."));
+        }
+        target.insert((*key).to_owned(), values);
         Ok(())
     }
 }

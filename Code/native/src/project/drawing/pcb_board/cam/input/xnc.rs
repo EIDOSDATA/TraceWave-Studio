@@ -256,7 +256,7 @@ impl Reader
             return Err(Error::Schema("XNC M30 종료가 누락됐습니다."));
         }
         let unit = self.unit.ok_or(Error::Schema("XNC 단위 선언이 필요합니다."))?;
-        let plating = match self.attributes.file.get(".FileFunction").and_then(|row| row.first()).map(String::as_str)
+        let plating = match self.attributes.file.get(".FileFunction").and_then(|row| row.first()).map(|role| role.trim())
         {
             Some("Plated") => "plated",
             Some("NonPlated") => "unplated",
