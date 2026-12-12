@@ -1,20 +1,8 @@
 //! @brief 436의 두 승인 개정을 원본 해시 확인 후 독립 프로젝트에서 다시 검토한다.
 
 use super::*;
-use crate::canonical::sha256;
+use crate::project::solver_review_fixture;
 use std::fs;
-
-/// @brief 사용자 검수 폴더의 개정 문서만 읽고 잠금과 작업 이력은 임시 사본에 한정한다.
-fn source(folder: &str, revision: &str, digest: &str) -> Value
-{
-    let base = PathBuf::from(std::env::var_os("TRACEWAVE_S20_REVIEW").unwrap());
-    let file = base.join(folder).join("revisions").join(revision).join("project.json");
-    let bytes = fs::read(file).unwrap();
-    assert_eq!(sha256(&bytes), digest);
-    let document: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(document["revision_id"], revision);
-    document
-}
 
 /// @brief 승인 조건의 네이티브 계산 결과를 공개 검사와 비교하고 두 읽기에서 작업이 없음을 확인한다.
 fn compare(project: &Project, condition: Uuid) -> Value
@@ -44,11 +32,9 @@ fn compare(project: &Project, condition: Uuid) -> Value
 fn recorded_s20_review_and_explicit_preparation()
 {
     let root = tempfile::tempdir().unwrap();
-    let normal = source("단일 급전", "09a61a73-9027-4c25-afcf-7eff877b43f8",
-        "85ca7403c038dda7d19a2d6f594efeab8e9094272799b76926312ebf36143385");
+    let (normal, condition) = solver_review_fixture::single_port();
     let path = root.path().join("실행 전 검토");
     let mut project = Project::create(&path, &normal).unwrap();
-    let condition = Uuid::parse_str("473fac4b-7d14-4d80-ae94-c2411c45edb4").unwrap();
     let review = compare(&project, condition);
     let model = review["model"]["included"].as_array().unwrap();
     for (role, count) in [("dielectric", 1), ("conductor", 4), ("port", 1)]
@@ -100,10 +86,9 @@ fn recorded_s20_review_and_explicit_preparation()
     assert_eq!(edited.saved_revision(), receipt.new_revision);
     assert_eq!(edited.read_revision(revision).unwrap(), normal);
 
-    let blocked = source("기록 차단", "3fd6a8f3-28a7-43f3-b883-f36a3da961b8",
-        "fd99e72cc6e07560526305d685e3ec2ae6a53cab205182991204ab26bd32dc32");
+    let (blocked, condition) = solver_review_fixture::unsupported_loss();
     let project = Project::create(&root.path().join("차단 입력"), &blocked).unwrap();
-    let review = compare(&project, Uuid::parse_str("480e85d3-a451-4660-aaca-91644555cb75").unwrap());
+    let review = compare(&project, condition);
     assert_eq!(review["blocking_total"], 1);
     assert_eq!(review["blocking_diagnostics"][0]["code"], "E_UNSUPPORTED");
     assert_eq!(review["blocking_diagnostics"][0]["details"]["field_path"], "settings.power_balance");

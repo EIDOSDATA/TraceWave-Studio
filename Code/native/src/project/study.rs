@@ -309,6 +309,7 @@ impl Project
         };
         if canonical_bytes(&definition)? != raw || !cases_match || definition["study_id"] != json!(study.id)
             || definition["snapshot"] != study.snapshot || definition["specification"] != study.specification
+            || definition["specification"]["name"].as_str() != Some(study.name.as_str())
             || definition["runtime_identity"] != study.runtime_identity
         {
             return Err(Error::Integrity("연구의 불변 정의 또는 사례 참조가 등록 내용과 다릅니다."));

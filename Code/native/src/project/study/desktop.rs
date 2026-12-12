@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+mod setup;
+
 struct InputOwner
 {
     project: Uuid,
@@ -70,15 +72,7 @@ impl DesktopStudyInput
     {
         let Self { owner, spec, source, snapshot, executable, timeout } = self;
         let plans = StudyPlans::build(spec, source, snapshot, &executable, Some(timeout))?;
-        let cases = plans.plans.iter().zip(&plans.spec.grid_levels_mm).map(|(plan, grid)| {
-            let resource = &plan["resource_estimate"];
-            let lines: [u64; 3] = serde_json::from_value(resource["grid_line_counts"].clone())?;
-            Ok(json!({"grid_mm":grid,"grid_points":lines.into_iter().product::<u64>(),
-                "cells":resource["cells"],"memory_bytes":estimated_memory(plan)?}))
-        }).collect::<Result<Vec<_>>>()?;
-        let report = json!({"revision_id":owner.revision,"cases":cases,"case_timeout_seconds":timeout,
-            "first_pass_timeout_seconds":timeout * cases.len() as f64,"preflight_guards":plans.guards,
-            "radiation":plans.plans[0]["case"]["projection"]["radiation_recording"]});
+        let report = setup::report(&owner, &plans, timeout)?;
         Ok(DesktopStudyPlan { owner, plans, report })
     }
 }
@@ -218,7 +212,7 @@ impl Project
             return Err(Error::Conflict("연구를 검토한 프로젝트 사본이 다릅니다."));
         }
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        let epoch = self.issue_epoch(now)?.id;
+        let epoch = setup::publication_epoch(self, &owner, now)?;
         let key = format!("gpui-grid-study-{}", owner.command);
         let digest = canonical_hash(&json!({"method":"study.create","context":{"project_id":self.id()},"input":{
             "expected_revision":owner.revision,"specification":owner.specification,"desktop_input":owner.reference}}))?;
