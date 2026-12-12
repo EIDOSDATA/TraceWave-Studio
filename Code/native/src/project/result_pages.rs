@@ -6,6 +6,8 @@ use super::result_conditions::{ComparisonSource, condition_differences};
 use super::result_radiation::{Options as RadiationOptions, PinnedRadiation};
 
 mod analysis_conditions;
+#[cfg(test)]
+mod comparison;
 mod export;
 pub(in crate::project) mod export_files;
 mod target_assessment;

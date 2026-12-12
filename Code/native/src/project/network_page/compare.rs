@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 pub struct ComplexComparison
 {
     pub channel: [usize; 2],
@@ -145,10 +148,17 @@ impl NetworkPage
         }
         let [row, column] = query.channel;
         let [right_row, right_column] = [query.right_port_order[row], query.right_port_order[column]];
-        let magnitude = |table: &Self, value: Option<Pair>| -> Option<f64> {
-            let [real, imaginary] = value?;
-            let norm = real.hypot(imaginary);
-            let value = if table.is_s() { 20. * norm.log10() } else { norm };
+        let magnitude = |table: &Self, value: Option<Pair>| -> Option<f64>
+        {
+            let norm = pair_magnitude(value?);
+            let value = if table.is_s()
+            {
+                20. * norm.log10()
+            }
+            else
+            {
+                norm
+            };
             value.is_finite().then_some(value)
         };
         page["points"].as_array().into_iter().flatten().enumerate().map(|(index, point)| {
