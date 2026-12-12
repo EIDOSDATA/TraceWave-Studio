@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+mod progress;
 mod recording;
 mod setup;
 
@@ -124,39 +125,6 @@ impl Project
             self.tick_solver(executable.as_deref(), now)?;
         }
         self.tick_study(executable.as_deref(), now)
-    }
-
-    /// @brief 현재 또는 최근 후보 시도의 작업 상태와 봉인 산출물 참조를 읽는다.
-    pub fn desktop_study_progress(&self, id: Uuid) -> Result<Value>
-    {
-        let study = self.state.studies.get(&id).ok_or(Error::MissingArtifact("현재 프로젝트의 연구를 찾을 수 없습니다."))?;
-        let cases = study.cases.iter().map(|case| {
-            let job = case.attempts.last().and_then(|owner| self.state.jobs.get(owner));
-            let preparing = job.filter(|job| matches!(job.operation, crate::project::Operation::SolverPrepare { .. }));
-            let solving = job.filter(|job| matches!(job.operation, crate::project::Operation::SolverRun { .. }));
-            let prepare = if case.prepared_plan.is_some()
-            {
-                "completed"
-            }
-            else
-            {
-                preparing.map_or("queued", |job| job.state())
-            };
-            let solve = if case.result_id.is_some()
-            {
-                "completed"
-            }
-            else
-            {
-                solving.map_or("queued", |job| job.state())
-            };
-            json!({"grid_mm":case.grid_mm,"prepare":prepare,"solve":solve,"result_id":case.result_id,
-                "attempt_count":case.attempts.len(),"job_id":job.map(|job| job.id)})
-        }).collect::<Vec<_>>();
-        let current = study.current_job.and_then(|key| self.state.jobs.get(&key));
-        Ok(json!({"study_id":id,"name":study.name,"state":study.state,"active":study.state.active(),"snapshot":study.snapshot,
-            "message":study.message,"cases":cases,"current_job":current.map(|job| job.id),
-            "current_events":current.map(|job| job.events.len()),"current_revision":self.saved_revision()}))
     }
 
     /// @brief 선택한 저장 조건의 원문에서 편집 초안을 시작한다.

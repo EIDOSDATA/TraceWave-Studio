@@ -4,6 +4,8 @@ use super::{assessment::compare, *};
 use crate::solver::{make_public_pcb_plan,native_runtime_identity};
 
 mod region;
+#[cfg(test)]
+mod tests;
 
 pub(super) const DEFINITION: &str = "rfad.field-study-definition/0.1";
 pub(super) const ASSESSMENT: &str = "rfad.field-study-assessment/0.1";
