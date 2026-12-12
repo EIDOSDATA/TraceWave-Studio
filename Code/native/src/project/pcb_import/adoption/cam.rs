@@ -6,6 +6,7 @@ use crate::project::pcb_import::manufacturing::{Point,distance};
 use crate::project::pcb_import::manufacturing::regions::polygon;
 use geo::{Area,Validation};
 
+mod drill_span;
 mod profile;
 
 const BAD_REPORT: Error = Error::Integrity("봉인 CAM 원문의 기하 레코드가 필요합니다.");
@@ -18,6 +19,7 @@ pub(super) fn append(before: &Value, candidate: &mut Value, mapping: &Mapping<'_
     {
         return Err(Error::Unsupported("CAM world 좌표를 임의 재배치하지 않습니다."));
     }
+    drill_span::check(before, records)?;
     let mut store = Store {document:candidate,upload,frame:mapping.frame,bindings:Vec::new()};
     for record in records
     {
