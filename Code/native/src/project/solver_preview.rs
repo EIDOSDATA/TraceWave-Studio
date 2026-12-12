@@ -8,6 +8,12 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+mod scope;
+use scope::desktop_review;
+
+#[cfg(test)]
+mod tests;
+
 pub(crate) const METHOD: &str = "solver.preview";
 pub(crate) const PROFILE: &str = "rfad.solver-preview/0.1";
 
@@ -78,30 +84,6 @@ impl Project
     }
 }
 
-/// @brief 계산에 쓰인 재료 및 실행 환경 정보를 데스크톱 검토에 덧붙인다.
-fn desktop_review(plan: &Value) -> Result<Value>
-{
-    let mut report = crate::solver::preview_pcb(plan, true)?;
-    let projection = &plan["case"]["projection"];
-    let mut used = BTreeSet::new();
-    for source in projection["property_sources"].as_array().into_iter().flatten()
-    {
-        if let Some(id) = source["conducting_sheet"]["material_id"].as_str().or(source["material_id"].as_str())
-        {
-            used.insert(id);
-        }
-    }
-    let materials = plan["source_semantics"]["materials"].as_array().into_iter().flatten()
-        .filter(|row| row["id"].as_str().is_some_and(|id| used.contains(id)))
-        .map(|row| json!({"id":row["id"],"name":row["name"],"source_refs":row["source_refs"],
-            "epsilon_r":row["epsilon_r"],"tan_delta":row["tan_delta"],"conductivity":row["conductivity"]}))
-        .collect::<Vec<_>>();
-    report["desktop_scope"] = json!({"runtime":plan["runtime_identity"],"model_report":plan["model_report"],
-        "materials":materials});
-    report["execution_estimate"]["excitation_wall_limit_seconds"] = json!(crate::solver::PCB_EXCITATION_LIMIT_SECONDS);
-    Ok(report)
-}
-
 fn preview_document(document: &Value, public: &Value, executable: &Path, include_radiation_recording: bool,
     snapshot: impl FnOnce() -> Result<Value>) -> Result<Value>
 {
@@ -145,21 +127,36 @@ pub(super) fn native_settings(document: &Value, public: &Value) -> Result<Value>
     native_pcb_settings(public,name)
 }
 
+/// @brief 첫 차단의 원문과 객체 경로를 보존하고 같은 규칙 판정 ID는 한 번만 보고한다.
 fn blocking(document: &Value, error: &Error) -> Value
 {
     let mut first = job_error(error);
+    let diagnostics = preflight(document, DesignPurpose::Em).unwrap_or_default();
     match error
     {
-        Error::FieldContext {path,..} => first["details"] = json!({"field_path":path}),
-        Error::Diagnostic {details,..} => first["details"] = details.clone(),
+        Error::FieldContext { path, .. } =>
+        {
+            first["details"] = json!({"field_path":path});
+            first["field_paths"] = json!([path]);
+        }
+        Error::Diagnostic { code: "E_DESIGN_CONSTRAINT", details, .. } =>
+        {
+            first["details"] = details.clone();
+            if let Some(row) = diagnostics.iter().find(|row| row["details"] == *details)
+            {
+                first = row.clone();
+            }
+        }
+        Error::Diagnostic { details, .. } => first["details"] = details.clone(),
         _ => (),
     }
     let mut keys = BTreeSet::new();
     let mut rows = Vec::new();
-    for row in std::iter::once(first).chain(preflight(document,DesignPurpose::Em).unwrap_or_default())
+    for row in std::iter::once(first).chain(diagnostics)
     {
-        let key = row["details"]["field_path"].as_str().or(row["code"].as_str()).unwrap_or_default().to_owned();
-        if row["severity"] == "blocking" && keys.insert(key)
+        let code = row["code"].as_str().unwrap_or_default();
+        let key = row["details"]["id"].as_str().or(row["details"]["field_path"].as_str()).unwrap_or_default();
+        if row["severity"] == "blocking" && keys.insert((code.to_owned(), key.to_owned()))
         {
             rows.push(row);
         }

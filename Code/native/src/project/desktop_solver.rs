@@ -7,6 +7,9 @@ use std::path::PathBuf;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+#[cfg(test)]
+mod tests;
+
 struct Preparation
 {
     project: Uuid,
@@ -85,6 +88,10 @@ impl Project
         if self.id() != preparation.project || self.root != preparation.root
         {
             return Err(Error::Conflict("해석 준비를 시작한 프로젝트 사본이 바뀌었습니다."));
+        }
+        if preparation.revision != self.saved_revision() || preparation.revision != self.head()
+        {
+            return Err(Error::Conflict("해석 준비 중 설계가 바뀌었습니다. 현재 저장 개정으로 다시 준비하십시오."));
         }
         let snapshot = &preparation.snapshot;
         let plan_input = json!({"snapshot":{"snapshot_id":snapshot["snapshot_id"],"content_hash":snapshot["content_hash"]},
