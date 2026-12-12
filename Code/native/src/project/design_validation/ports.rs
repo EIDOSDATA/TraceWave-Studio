@@ -1,5 +1,7 @@
 //! @brief 저장 포트의 미정 입력과 사용 재료별 유효 대역을 같은 검사에서 판단한다.
 
+mod terminals;
+
 use super::{Preflight, blocking_input, id, rows};
 use crate::Result;
 use serde_json::{Value, json};
@@ -32,14 +34,13 @@ impl Preflight<'_>
             }
             self.required(&port["resistance"], "impedance", &format!("{prefix}.resistance"), "E_PORT")?;
             self.required_band(&port["validity_hz"], &prefix, "E_PORT")?;
-            if ["positive_geometry_id", "reference_geometry_id"].iter()
-                .any(|key| !geometries.iter().any(|row| row["id"] == port[*key]))
+            let selected = (selected_port == Some(id(port))).then_some(prefix.as_str());
+            if let Some(diagnostic) = terminals::missing(self.document, geometries, port, &prefix, selected.is_some())
             {
-                self.missing("E_PORT", &prefix, "포트의 두 도체를 EM 모델에 포함해야 합니다.");
+                self.diagnostics.push(diagnostic);
             }
             if let Some((lower, upper)) = self.band(&port["validity_hz"])?
             {
-                let selected = (selected_port == Some(id(port))).then_some(prefix.as_str());
                 for &(identity, band) in bands
                 {
                     if let Some((minimum, maximum)) = band

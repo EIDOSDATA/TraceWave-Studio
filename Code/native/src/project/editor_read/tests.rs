@@ -1,6 +1,7 @@
 //! @brief 급전 편집·판정 시험용 원본에 공통 반환 단자와 독립 신호 단자를 배치한다.
 
 mod ports;
+mod terminals;
 
 use serde_json::{Value, json};
 use uuid::Uuid;
