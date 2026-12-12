@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-const PDF_LIMIT: u64 = 32 * 1024 * 1024;
+const SOURCE_LIMIT: u64 = 32 * 1024 * 1024;
+
+mod archive;
 
 impl Project
 {
@@ -57,13 +59,19 @@ impl Project
     /// @brief 후보 적용 전 현재 개정에서 고른 내장 카드의 원문 PDF를 대조한다.
     pub fn verify_desktop_template_source_pdf(&self, revision: Uuid, template_id: &str, path: &Path) -> Result<PathBuf>
     {
+        verify_source_pdf(self.template_source_evidence(revision, template_id)?, path)
+    }
+
+    /// @brief 직접 PDF와 ZIP 내부 출처에 동일한 개정 및 내장 카드 선택 기준을 적용한다.
+    fn template_source_evidence(&self, revision: Uuid, template_id: &str) -> Result<&'static Value>
+    {
         if self.head() != revision
         {
             return Err(Error::Conflict("출처를 조회할 현재 개정이 바뀌었습니다."));
         }
         let card = cards().iter().find(|card| card["template_id"] == template_id)
             .ok_or(Error::Unsupported("지원하지 않는 템플릿입니다."))?;
-        verify_source_pdf(&card["evidence"], path)
+        Ok(&card["evidence"])
     }
 }
 
@@ -77,7 +85,7 @@ fn verify_source_pdf(evidence: &Value, path: &Path) -> Result<PathBuf>
     {
         return Err(Error::Schema("봉인 출처와 대조할 PDF 파일을 선택하십시오."));
     }
-    let bytes = read_limited(&path, PDF_LIMIT)?;
+    let bytes = read_limited(&path, SOURCE_LIMIT)?;
     if !bytes.starts_with(b"%PDF-") || sha256(&bytes) != digest
     {
         return Err(Error::Integrity("선택한 PDF의 바이트가 저장된 출처 해시와 다릅니다."));
