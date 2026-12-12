@@ -10,10 +10,24 @@ use std::collections::{BTreeMap,BTreeSet};
 type Values = BTreeMap<String,Value>;
 type Changed = BTreeSet<String>;
 
+#[cfg(test)]
+mod tests;
+
+/// @brief 입력한 값이 표현 범위보다 작아 0으로 반올림되면 원래 필드에서 정정을 요청한다.
 fn number(value: &Value, key: &str) -> Result<f64>
 {
-    value.as_str().and_then(|text| text.trim().parse::<f64>().ok()).filter(|value| value.is_finite())
-        .ok_or_else(|| Error::at_path("E_UNIT","유한한 숫자를 입력하십시오.",key))
+    let text = value.as_str().unwrap_or_default().trim();
+    let number = text.parse::<f64>().ok().filter(|number| number.is_finite())
+        .ok_or_else(|| Error::at_path("E_UNIT", "유한한 숫자를 입력하십시오.", key))?;
+    if number == 0.0
+    {
+        let mantissa = text.split(['e', 'E']).next().unwrap_or_default();
+        if mantissa.bytes().any(|digit| matches!(digit, b'1'..=b'9'))
+        {
+            return Err(Error::at_path("E_UNIT", "입력한 수가 너무 작아 0과 구분할 수 없습니다.", key));
+        }
+    }
+    Ok(number)
 }
 
 pub(super) fn sources(original: &Value, reason: &str) -> Value
