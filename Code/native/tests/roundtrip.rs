@@ -1,6 +1,7 @@
 //! @brief Windows 한글 경로의 초기 개정과 실제 저장 및 재사용을 검증한다.
 
 mod ap242;
+mod rc10;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -606,43 +607,6 @@ fn prior_document_is_preserved_when_edit_is_unavailable()
 }
 
 #[test]
-#[ignore = "공개 RC10의 CAD 게시 결과와 봉인 파일이 필요합니다."]
-fn published_rc10_mesh()
-{
-    let evidence = std::env::var_os("TRACEWAVE_RC10_CAD_EVIDENCE").unwrap();
-    let evidence = Path::new(&evidence);
-    let native = evidence.join("Rust CAD");
-    let manifest_path = evidence.join("manifest.json");
-    let initial = read_json(&evidence.join("initial.json"));
-    let project = Project::create(&native, &initial).unwrap();
-    let mut manifest = read_json(&manifest_path);
-    for file in manifest["artifacts"].as_array().unwrap()
-    {
-        if !matches!(file["role"].as_str(), Some("display_mesh" | "sidecar"))
-        {
-            continue;
-        }
-        let relative = file["uri"].as_str().unwrap();
-        let destination = native.join(relative);
-        fs::create_dir_all(destination.parent().unwrap()).unwrap();
-        fs::copy(evidence.join("RC10 CAD").join(relative), destination).unwrap();
-    }
-    let mesh = project.read_cad_mesh(&manifest_path).unwrap();
-    assert_eq!(mesh.revision_id, project.head());
-    let bodies = mesh.bodies.len();
-    let triangles: usize = mesh.bodies.iter().map(|body| body.triangles.len()).sum();
-    assert!(bodies > 1 && triangles > 10);
-    assert_eq!(serde_json::json!(mesh.run_id), manifest["run_id"]);
-    let input = &mut manifest["artifacts"].as_array_mut().unwrap().iter_mut()
-        .find(|entry| entry["role"] == "display_mesh").unwrap()["sha256"];
-    *input = serde_json::json!("00");
-    let tampered = evidence.join("tampered-manifest.json");
-    fs::write(&tampered, canonical_bytes(&manifest).unwrap()).unwrap();
-    assert!(matches!(project.read_cad_mesh(&tampered), Err(Error::Integrity(_))));
-    println!("CAD 실행 {}, 개정 {}, 몸체 {bodies}, 삼각형 {triangles}", mesh.run_id, mesh.revision_id);
-}
-
-#[test]
 #[ignore = "OCCT 작업자와 공개 RC10의 고정 CAD 원본이 필요합니다."]
 fn native_occt_roundtrip()
 {
@@ -803,84 +767,4 @@ fn native_occt_via_contacts()
     pad["size"] = serde_json::json!([mm(0.3),mm(0.3)]);
     let invalid = Project::create(&fixture.path().join("도금 슬롯 패드 여유 없음"), &document).unwrap();
     assert!(matches!(invalid.build_cad(Path::new(&worker)), Err(Error::Connectivity(_))));
-}
-
-#[test]
-#[ignore = "공개 RC10에서 획득한 비교 증거 폴더가 필요합니다."]
-fn public_rc10()
-{
-    let evidence = std::env::var_os("TRACEWAVE_RC10_EVIDENCE").unwrap();
-    let evidence = Path::new(&evidence);
-    let path = evidence.join("Rust 작업 영역").join("도체 이동");
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let initial = read_json(&evidence.join("initial.json"));
-    let rc10 = read_json(&evidence.join("request.json"));
-    let reference = read_json(&evidence.join("result.json"));
-    let mut project = Project::create(&path, &initial).unwrap();
-    let first = project.head();
-    let request = MoveRequest {
-        request_key: serde_json::from_value(rc10["request_key"].clone()).unwrap(),
-        command_id: serde_json::from_value(rc10["input"]["command_id"].clone()).unwrap(),
-        expected_revision: serde_json::from_value(rc10["input"]["expected_revision"].clone()).unwrap(),
-        geometry_id: serde_json::from_value(rc10["input"]["values"]["id"].clone()).unwrap(),
-        dx_mm: rc10["input"]["values"]["dx_mm"].as_f64().unwrap(),
-        dy_mm: rc10["input"]["values"]["dy_mm"].as_f64().unwrap(),
-    };
-    let dataset = serde_json::from_value(initial["extensions"]["rfad.network-library"]["datasets"][0]["id"].clone()).unwrap();
-    let mut artifacts = Vec::new();
-    for (kind, entry) in reference["artifacts"].as_object().unwrap()
-    {
-        let relative = entry["uri"].as_str().unwrap();
-        let file = path.join(relative);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::copy(evidence.join("artifacts").join(relative), &file).unwrap();
-        artifacts.push((kind, project.read_network_artifact(first, dataset, kind).unwrap(), file));
-    }
-    let receipt = project.move_conductor(&request).unwrap();
-    let saved = project.save(receipt.new_revision).unwrap().clone();
-    drop(project);
-
-    let mut project = Project::open(&path).unwrap();
-    let reopened = project.read_revision(project.saved_revision()).unwrap();
-    assert_eq!(project.saved_revision(), receipt.new_revision);
-    assert_eq!(project.head(), project.saved_revision());
-    let datasets = project.network_datasets(saved.id).unwrap();
-    assert_eq!(datasets[0].id, dataset);
-    let curve = project.reflection(saved.id, dataset).unwrap();
-    assert_eq!(curve.reference_plane.as_deref(), Some("시험 기준면"));
-    assert_eq!(curve.sample_index(1.5e9), Some(0));
-    assert_eq!(curve.sample_index(1.500000001e9), Some(1));
-    assert_eq!(curve.samples[0].value, Some([0.125, -0.25]));
-    assert_eq!(curve.samples[1].value, Some([-0.375, 0.5]));
-    assert_eq!(canonical_hash(&reopened).unwrap(), receipt.revision_hash);
-    let mut mapped = reopened.clone();
-    let expected = read_json(&evidence.join("moved.json"));
-    mapped["revision_id"] = expected["revision_id"].clone();
-    mapped["metadata"]["modified_at"] = expected["metadata"]["modified_at"].clone();
-    assert_eq!(canonical_bytes(&mapped).unwrap(), fs::read(evidence.join("moved.json")).unwrap());
-    let rc10_receipt = read_json(&evidence.join("receipt.json"));
-    assert_eq!(canonical_hash(&mapped).unwrap(), rc10_receipt["revision_hash"].as_str().unwrap());
-    assert_eq!(serde_json::json!(receipt.changed_ids), rc10_receipt["changed_ids"]);
-    assert_eq!(serde_json::json!(receipt.project_id), rc10_receipt["project_id"]);
-    assert_eq!(project.move_conductor(&request).unwrap(), receipt);
-    assert_eq!(project.revision(project.saved_revision()).unwrap(), &saved);
-    assert_eq!(fs::read_dir(path.join("revisions")).unwrap().count(), 2);
-    assert_eq!(canonical_bytes(&project.read_revision(first).unwrap()).unwrap(), fs::read(evidence.join("initial.json")).unwrap());
-    for (kind, bytes, file) in artifacts
-    {
-        assert_eq!(project.read_network_artifact(first, dataset, kind).unwrap(), bytes);
-        assert_eq!(project.read_network_artifact(saved.id, dataset, kind).unwrap(), bytes);
-        if kind == "dataset"
-        {
-            let content: Value = serde_json::from_slice(&bytes).unwrap();
-            let samples = reference["page"]["samples"].as_array().unwrap();
-            for (index, sample) in samples.iter().enumerate()
-            {
-                assert_eq!(content["frequency_hz"][index], sample["frequency_hz"]);
-                assert_eq!(content["values_ri"][index][0][0], serde_json::json!([sample["real"], sample["imag"]]));
-            }
-        }
-        assert_eq!(fs::read(file).unwrap(), bytes);
-    }
-    println!("최초 개정 {first}, 저장 개정 {}, SHA-256 {}, 좌표 {:?} m", saved.id, saved.sha256, coordinates(&reopened));
 }

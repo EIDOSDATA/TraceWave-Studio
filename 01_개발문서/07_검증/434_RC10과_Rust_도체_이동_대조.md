@@ -30,7 +30,7 @@
 cargo test --locked --manifest-path Code/native/Cargo.toml
 ```
 
-RC10과 대조할 때는 해시를 대조한 공개 설치 파일의 `studio.zip` 리소스를 풀고 `$rc10Code`를 그 안의 `Code` 경로로 지정한다. `$rc10Python`은 고정 NumPy·h5py를 설치한 비교 전용 Python, `$caseRoot`는 아직 존재하지 않는 시험 경로다. 단계마다 새 `$caseRoot`를 사용한다.
+RC10과 대조할 때는 해시를 대조한 공개 설치 파일의 `studio.zip` 리소스를 풀고 `$rc10Code`를 그 안의 `Code` 경로로 지정한다. `$rc10Python`은 고정 NumPy·h5py를 설치한 비교 전용 Python, `$caseRoot`는 아직 존재하지 않는 시험 경로다. 공개 RC10에서 비교 자료를 새로 생성할 때마다 새 `$caseRoot`를 사용한다. 이미 획득한 자료로 [Rust 대조 시험](../../Code/native/tests/rc10/conductor.rs)을 반복할 때는 기존 폴더를 그대로 지정한다. Rust는 매번 임시 프로젝트를 만들고 입력 폴더에 쓰지 않는다.
 
 ```powershell
 $env:PYTHONPATH = Join-Path $rc10Code 'src'
@@ -44,5 +44,7 @@ cargo test --locked --manifest-path Code/native/Cargo.toml public_rc10 -- --igno
 <a id="이어갈-작업"></a>
 
 ## 후속 검수
+
+2026-12-13 KST에는 위에 보관한 공개 RC10 산출물의 독립 사본을 사용해 Rust에서 두 번 대조했다. 공통 최초 개정에서 X를 1 mm 옮겨 각각 `4c7c755e-03bb-43d1-b11a-11b0fa81c7e5`와 `c1250868-05a0-407d-b9d7-80c47624d8a8`로 저장했다. 매번 재열기·재전송 후에도 끝점은 (2, 2)와 (11, 2) mm였다. 개정 파일 수는 각 2개였고 같은 요청의 영수증과 이전 S11 자료가 유지됐다. [전체 Rust 시험과 입력 보존](441_Windows_네이티브_빌드_시험.md#rc10-고정-자료로-실행한-rust-전체-회귀)
 
 이 사례는 0.6 원본의 독립 선형 도체를 사용했다. 이후 Windows GPUI의 두 창에서 입력·초점을 확인하고, 실행 취소·다시 실행과 JSON-RPC에서 접수한 요청을 MCP에서 재전송하는 경우, 영수증 만료 시점도 검증했다. [435 입력과 접근성](435_GPUI_윈도우_입력과_접근성.md) · [437 개정 복구](437_Rust_개정_이력과_저장_복구.md) · [438 공개 요청과 만료](438_네이티브_공개요청과_MCP.md) · [남은 작업 순서](../09_개발계획/07_현행버전_완료후_리팩토링.md#지금-이어갈-작업)
