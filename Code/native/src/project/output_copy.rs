@@ -1,5 +1,10 @@
 //! @brief 소유한 제조 출력의 등록 전체 파일을 원자 저장 가능한 검증 ZIP으로 준비한다.
 
+mod verification;
+
+#[cfg(test)]
+mod tests;
+
 use super::*;
 use crate::archive::{normalize_zip_version, verify_stored_members};
 use std::io::Cursor;
@@ -31,11 +36,20 @@ impl Project
         let result = &item["result"];
         let manifest = &item["manifest"];
         if item["state"] != "completed" || item["manifest_sha256"] != manifest_hash
-            || item["operation_method"] != "export.build" || result["verification"]["status"] != "passed_profile"
+            || item["operation_method"] != "export.build"
             || manifest["schema"] != "rfad.exchange-package/0.1" || manifest["source_snapshot"] != result["snapshot"]
             || result["snapshot"]["project_id"] != json!(self.id()) || manifest["profile"] != item["profile"] || manifest["format"] != item["format"]
         {
             return Err(Error::Integrity("검증 사본의 제조 발행과 원래 매니페스트의 결합이 다릅니다."));
+        }
+        verification::check(&item)?;
+        if self.is_cam_output(job)
+        {
+            self.check_cam_reception(job, manifest_hash)?;
+        }
+        else
+        {
+            self.check_kicad_reception(job, manifest_hash)?;
         }
         let artifacts = result["artifacts"].as_array().filter(|rows| (2..=MAX_FILES).contains(&rows.len()))
             .ok_or(Error::Integrity("보존한 제조 발행의 실제 전체 파일 목록이 필요합니다."))?;
