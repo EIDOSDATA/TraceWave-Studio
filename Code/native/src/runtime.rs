@@ -11,6 +11,7 @@ use std::sync::{PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, thread};
 
+mod paths;
 pub(crate) mod versions;
 use versions::{cad_version, openems_versions};
 
@@ -70,7 +71,7 @@ impl DesktopRuntimePaths
     /// @brief 프로젝트 바깥의 사용자 설정을 읽고 처음 실행 시 자동 검색을 사용한다.
     pub fn read_saved(settings: &Path) -> CoreResult<Self>
     {
-        let bytes = match read_limited(&settings.join(PATHS_FILE), 64 * 1024)
+        let bytes = match read_limited(&settings.join(PATHS_FILE), paths::BYTE_LIMIT)
         {
             Ok(bytes) => bytes,
             Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
@@ -94,7 +95,8 @@ impl DesktopRuntimePaths
         {
             return Err(Error::Conflict("다른 창에서 작업자 경로가 바뀌었습니다. 창을 다시 열어 확인하십시오."));
         }
-        write_atomic_state(settings, PATHS_FILE, &StoredPaths {schema:PATHS_SCHEMA,paths:self.clone()})
+        let stored = StoredPaths::for_save(self)?;
+        write_atomic_state(settings, PATHS_FILE, &stored)
     }
 
     fn validate(&self) -> CoreResult<()>
