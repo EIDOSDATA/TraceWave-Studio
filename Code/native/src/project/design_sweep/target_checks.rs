@@ -1,10 +1,13 @@
 //! @brief 고정한 수치 연구 원본에서 사용자가 명시한 목표의 공간과 매개변수 한계를 검사한다.
 
 use super::*;
-use crate::project::network_import::quantity::unit_scale;
+use crate::project::design_validation::parameter_bounds::ParameterValue;
 use crate::project::design_validation::board_limits::{BOARD_LIMITS, board_sizes};
 
 const MAX_ISSUES: usize = 128;
+
+#[cfg(test)]
+mod tests;
 
 /// @brief 모든 수치 후보가 공유하는 목표 제약 검사를 원본에서 한 번 계산한다.
 pub(super) struct TargetChecks
@@ -46,32 +49,20 @@ impl TargetChecks
                 let key = bound["parameter_id"].as_str().ok_or(Error::Integrity("매개변수 참조 ID가 없습니다."))?;
                 let quantity = document["parameters"].get(key).and_then(|row| row.get("quantity"))
                     .ok_or(Error::Integrity("제약이 참조한 매개변수가 없습니다."))?;
-                let dimension = quantity["dimension"].as_str().ok_or(Error::Integrity("범위 수량의 차원이 없습니다."))?;
-                let unit = if dimension == "length"
-                {
-                    "mm"
-                }
-                else
-                {
-                    quantity["display_unit"].as_str().ok_or(Error::Integrity("범위 수량의 표시 단위가 없습니다."))?
-                };
-                let scale = unit_scale(unit,dimension).ok_or(Error::Integrity("범위 수량의 단위가 유효하지 않습니다."))?;
-                let measured = quantity["value_si"].as_f64().map(|value| value / scale).filter(|value| value.is_finite());
-                let objects = json!([id,key]);
+                let value = ParameterValue::read(quantity)?;
+                let measured = value.measured;
+                let objects = json!([id, key]);
                 let path = format!("parameters.{key}");
-                for (rule,field,maximum) in [("parameter_minimum","minimum",false),("parameter_maximum","maximum",true)]
+                for (rule, field, maximum) in [("parameter_minimum", "minimum", false), ("parameter_maximum", "maximum", true)]
                 {
-                    let mut row = issue(rule,objects.clone(),json!([format!("{base}.parameter_bounds"),path]),unit,measured,json!({}));
-                    bounded_issue(&mut row,&bound[field],maximum,|value| {
-                        if unit == "mm"
-                        {
-                            value * 1000.
-                        }
-                        else
-                        {
-                            value / scale
-                        }
-                    });
+                    let raw = &bound[field];
+                    let (status, message, limit) = value.compare(raw, maximum)?;
+                    let mut row = issue(rule, objects.clone(), json!([format!("{base}.parameter_bounds"), path]),
+                        value.unit, measured, json!({}));
+                    row["status"] = json!(status.name());
+                    row["message"] = json!(message);
+                    row["limit"] = json!(limit);
+                    row["source_refs"] = raw["source_refs"].clone();
                     report.add(row);
                 }
                 if bound["integer"] == true && measured.is_none_or(|value| value.fract() != 0.)

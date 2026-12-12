@@ -2,7 +2,7 @@
 
 use super::{DesignPurpose, id, rows};
 use crate::project::drawing::mechanical::Mechanical;
-use crate::project::network_import::quantity::unit_scale;
+use self::parameter_bounds::ParameterValue;
 use crate::{Error, Result, canonical_bytes, canonical_hash};
 use super::board_limits::{BOARD_LIMITS, board_sizes};
 use geometry::{Board, Footprint};
@@ -16,6 +16,7 @@ mod layout;
 
 pub(in crate::project) use layout::layout_clearance;
 mod manufacturing;
+pub(in crate::project) mod parameter_bounds;
 pub(in crate::project) mod route;
 
 const MAX_CHECKS: usize = 256;
@@ -23,7 +24,7 @@ const MAX_ISSUES: usize = 128;
 const MAX_DTO_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Status
+pub(in crate::project) enum Status
 {
     Passed,
     Failed,
@@ -42,7 +43,7 @@ enum ReportMode
 
 impl Status
 {
-    fn name(self) -> &'static str
+    pub(in crate::project) fn name(self) -> &'static str
     {
         match self
         {
@@ -228,21 +229,22 @@ fn constraints<'a>(document: &'a Value, scope: &Scope<'_>, report: &mut Report<'
             let parameter_id = row["parameter_id"].as_str().unwrap_or_default();
             let parameter = &document["parameters"][parameter_id];
             let raw = &parameter["quantity"];
-            let dimension = raw["dimension"].as_str().unwrap_or_default();
-            let unit = if dimension == "length" {"mm"} else {raw["display_unit"].as_str().unwrap_or_default()};
-            let scale = unit_scale(unit,dimension);
-            let actual = raw["value_si"].as_f64().zip(scale).map(|(value,scale)| value/scale);
-            for (key,rule,maximum) in [("minimum","parameter_minimum",false),("maximum","parameter_maximum",true)]
+            let quantity = ParameterValue::read(raw)?;
+            let actual = quantity.measured;
+            for (key, rule, maximum) in [("minimum", "parameter_minimum", false), ("maximum", "parameter_maximum", true)]
             {
                 let limit = &row[key];
-                let mut converted = limit.clone();
-                if unit != "mm" && unit != "1"
+                let (status, message, threshold) = quantity.compare(limit, maximum)?;
+                let check = Check::new(rule, message, vec![id(target), parameter_id],
+                    vec![format!("{prefix}.parameter_bounds"), format!("parameters.{parameter_id}")]);
+                report.add(status, Check
                 {
-                    converted["value_si"] = json!(limit["value_si"].as_f64().zip(scale).map(|(value,scale)| value/scale));
-                }
-                let check = Check::new(rule,"",vec![id(target),parameter_id],
-                    vec![format!("{prefix}.parameter_bounds"),format!("parameters.{parameter_id}")]);
-                report.limit(check,actual,&converted,maximum,unit,0.0)?;
+                    measured: actual,
+                    limit: threshold,
+                    sources: limit["source_refs"].clone(),
+                    unit: quantity.unit,
+                    ..check
+                })?;
             }
             if row["integer"] == true
             {

@@ -1,6 +1,7 @@
 //! @brief 설계 규칙 시험이 공유하는 저장 기판과 독립 목표를 구성한다.
 
 mod board;
+mod parameters;
 
 use crate::Project;
 use serde_json::{Value, json};
