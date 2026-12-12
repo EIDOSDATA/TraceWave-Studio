@@ -74,3 +74,33 @@ fn symmetric_sheet_dc_and_thick_limits()
         Err(Error::Resource(_))));
     assert!(matches!(sheet_reference(&json!({"frequency_hz": false})), Err(Error::Schema(_))));
 }
+
+/// @brief 검증 기록 441의 35 µm 기준식과 해석·실측 미확립 상태를 재현한다.
+#[test]
+fn sheet_arithmetic_preserves_validation_scope()
+{
+    let input = json!({
+        "frequency_hz": 2400000000_u64,
+        "conductivity_s_per_m": 58000000,
+        "thickness_m": 3.5e-5,
+        "permeability_h_per_m": 1.2566370614359173e-6,
+    });
+    let reference = sheet_reference(&input).unwrap();
+    let depth = reference["skin_depth_m"].as_f64().unwrap();
+    assert!((depth - 1.3489644791432656e-6).abs() < 1e-17);
+    let impedance = &reference["sheet_impedance_ohm"];
+    assert!((impedance[0].as_f64().unwrap() - 0.006390597965024934).abs() < 1e-14);
+    assert!((impedance[1].as_f64().unwrap() - 0.006390597964924782).abs() < 1e-14);
+    assert_eq!(reference["current_definition"], "total_peak_surface_current_density_A_per_m");
+    assert_eq!(reference["applicability"], "requires_explicit_excitation_and_boundary_validation");
+    for key in ["native_executed", "physics_validated", "measurement_validated"]
+    {
+        assert_eq!(reference[key], false);
+    }
+    for key in input.as_object().unwrap().keys()
+    {
+        let mut missing = input.clone();
+        missing.as_object_mut().unwrap().remove(key);
+        assert!(matches!(sheet_reference(&missing), Err(Error::Schema(_))));
+    }
+}
