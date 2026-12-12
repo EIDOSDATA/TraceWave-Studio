@@ -6,6 +6,8 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+pub(in crate::project) mod batch;
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

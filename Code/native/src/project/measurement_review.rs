@@ -3,6 +3,7 @@
 mod values;
 mod report;
 mod alignment;
+mod publication;
 
 use super::measurement_history::{MEASUREMENT_PROFILE, REGISTRY, RESPONSE_LIMIT, registry_rows};
 use super::measurement_record::{RECORD_LIMIT, assessments, record_summary};
@@ -154,6 +155,13 @@ impl Project
         history.record(Edit {before:expected,after:edit.revision_id,command_id:Some(edit.command_id),target:EditTarget::Archive {
             changed_ids:edit.changed_ids.clone(),undo_changed_ids:None,undo_invalidation:scopes.clone(),redo_invalidation:scopes,
         }});
+        if preview["operation"] == "import_record"
+        {
+            return self.commit_edit_with_publication(candidate.document, edit, history, |project, id, raw, state|
+            {
+                project.publish_measurement_import(&candidate.files, id, raw, state)
+            });
+        }
         for (uri, raw) in &candidate.files
         {
             self.seal_project_source(uri, raw)?;
@@ -328,7 +336,8 @@ impl Project
         Ok(MeasurementOutput {entry,output,network,files})
     }
 
-    fn verify_existing_measurement_source(&self, uri: &str, raw: &[u8]) -> Result<()>
+    /// @brief 참조가 이미 있으면 원문과 대조하고 재사용 여부를 돌려준다.
+    fn verify_existing_measurement_source(&self, uri: &str, raw: &[u8]) -> Result<bool>
     {
         crate::archive::validate_path(uri)?;
         let mut path = self.root.clone();
@@ -339,12 +348,12 @@ impl Project
             {
                 Ok(metadata) if !metadata.is_symlink() && path.canonicalize()? == path => (),
                 Ok(_) => return Err(Error::Integrity("원문의 봉인 경로가 원래 프로젝트 폴더를 벗어났습니다.")),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
                 Err(error) => return Err(error.into()),
             }
         }
         self.read_artifact_reference(&reference(uri, raw), raw.len() as u64)?;
-        Ok(())
+        Ok(true)
     }
 
     fn prepare_pinned_measurement_source(&self, parameters: &Value, expected: Uuid, rows: &[Value]) -> Result<RecordSource>

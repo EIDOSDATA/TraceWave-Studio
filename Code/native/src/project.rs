@@ -892,7 +892,18 @@ impl Project
         Ok(history)
     }
 
-    fn commit_edit(&mut self, mut document: Value, edit: PendingEdit, history: History) -> Result<MoveReceipt>
+    fn commit_edit(&mut self, document: Value, edit: PendingEdit, history: History) -> Result<MoveReceipt>
+    {
+        self.commit_edit_with_publication(document, edit, history, |project, id, raw, state|
+        {
+            write_revision(&project.root, id, raw)?;
+            write_state(&project.root, state)
+        })
+    }
+
+    /// @brief 개정·영수증을 한 번 구성하고 파일 게시가 모두 끝난 뒤 메모리의 상태를 교체한다.
+    fn commit_edit_with_publication(&mut self, mut document: Value, edit: PendingEdit, history: History,
+        publish: impl FnOnce(&Self, Uuid, &[u8], &State) -> Result<()>) -> Result<MoveReceipt>
     {
         let id = edit.revision_id;
         let modified_at = document["metadata"]["modified_at"]
@@ -937,8 +948,7 @@ impl Project
             public,
         });
         state.history = Some(history);
-        write_revision(&self.root, id, &raw)?;
-        write_state(&self.root, &state)?;
+        publish(self, id, &raw, &state)?;
         self.state = state;
         Ok(receipt)
     }
