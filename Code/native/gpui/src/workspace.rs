@@ -164,13 +164,14 @@ impl Workspace
     /// @brief 차단 화면이 열려 있는 동안 본창 도구의 실행을 막는다.
     pub(crate) fn has_input_review(&self) -> bool
     {
-        self.target_departure.is_some()
+        self.target_departure.is_some() || self.literature.is_some()
     }
 
     /// @brief Window 닫기 요청에서도 같은 입력 확인 뒤 작업자를 회수한다.
     pub(crate) fn prepare_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool
     {
-        !self.request_target_departure(TargetDeparture::CloseWindow,window,cx) && self.stop_solver_for_close(cx)
+        !self.block_literature_close(true, window, cx) &&
+            !self.request_target_departure(TargetDeparture::CloseWindow, window, cx) && self.stop_solver_for_close(cx)
     }
 
     /// @brief 직접 편집을 시작하기 전에 열려 있는 설계 초안을 검사한다.
@@ -838,7 +839,7 @@ impl Render for Workspace
         }
         if let Some(literature) = &self.literature
         {
-            return div().id("project-literature").w_full().flex().flex_col().flex_1().min_h_0().child(literature.render(cx));
+            return div().id("project-literature").w_full().flex().flex_col().flex_1().min_h_0().child(literature.surface(cx));
         }
         let view = div().w_full().flex_1().min_h_0().id("project-workspace").overflow_y_scroll().track_scroll(&self.scroll)
             .flex().flex_col().gap_3()

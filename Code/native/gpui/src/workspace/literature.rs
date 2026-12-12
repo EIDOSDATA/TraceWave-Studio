@@ -1,6 +1,8 @@
 //! @brief 기하 카드의 원문과 카드별 편집 초안을 분리하고 검토한 후보만 적용한다.
 
 mod cards;
+mod departure;
+mod review;
 
 use super::{Workspace, control, label, named_control, scroll_focus, section_title};
 use crate::note::Note;
@@ -16,6 +18,8 @@ struct Field
     note: Entity<Note>,
     anchor: ScrollAnchor,
     from_card: bool,
+    initial_source: bool,
+    initial: String,
     _changed: Subscription,
     _focused: Subscription,
 }
@@ -25,6 +29,7 @@ struct Draft
     fields: Vec<Field>,
     binding: Option<usize>,
     recipe: Option<usize>,
+    target: Option<usize>,
 }
 
 pub(super) struct LiteratureView
@@ -41,6 +46,11 @@ pub(super) struct LiteratureView
     preview: Option<(Value, Value, Uuid)>,
     error: Option<String>,
     review_focus: FocusHandle,
+    stay_focus: FocusHandle,
+    closing: Option<bool>,
+    before: Value,
+    show_before: bool,
+    refresh_error: Option<String>,
     scroll: ScrollHandle,
     card_scroll: ScrollHandle,
 }
@@ -86,7 +96,10 @@ impl Draft
                 }
                 cx.notify();
             });
-            fields.push(Field { note, anchor, from_card, _changed: changed, _focused: focused });
+            fields.push(Field {
+                note, anchor, from_card, initial_source: from_card, initial: initial.to_owned(),
+                _changed: changed, _focused: focused,
+            });
         };
         for field in rows(&card["input_fields"])
         {
@@ -99,7 +112,7 @@ impl Draft
             add("frequency", "초기식 주파수 · GHz".into(), "2.45", false);
             add("assumption", "사용자 가정과 적용 사유".into(), "", false);
         }
-        Self { fields, binding: None, recipe: None }
+        Self { fields, binding: None, recipe: None, target: None }
     }
 }
 
@@ -120,6 +133,8 @@ impl LiteratureView
             context, selected, drafts, editing: false, details: false, search, _search_changed: changed,
             picking: None, notice: None, preview: None, error: None, scroll, card_scroll: ScrollHandle::new(),
             review_focus: cx.focus_handle().tab_index(160).tab_stop(true),
+            stay_focus: cx.focus_handle().tab_index(70).tab_stop(true),
+            closing: None, before: Value::Null, show_before: false, refresh_error: None,
         })
     }
 
@@ -149,6 +164,7 @@ impl LiteratureView
             values[key] = dimension(field, value, item.from_card, recipe.is_some());
         }
         let binding = draft.binding.and_then(|index| rows(&self.context["bindings"]).get(index)).unwrap_or(&Value::Null);
+        let targets = review::target_refs(&self.context["targets"], draft.target)?;
         let mode = if recipe.is_some()
         {
             "initial_estimate"
@@ -162,7 +178,7 @@ impl LiteratureView
             "template":{"template_id":card["template_id"], "version":card["version"], "content_hash":card["content_hash"]},
             "binding":{"board_id":self.context["board"]["id"], "frame_id":self.context["frame_id"],
                 "layer_id":binding["layer_id"], "material_id":binding["material_id"]},
-            "target_refs":[], "port":null, "explicit_inputs":values});
+            "target_refs":targets, "port":null, "explicit_inputs":values});
         if let Some(recipe) = recipe
         {
             input["seed"] = json!({"recipe_id":recipe["id"],
@@ -187,6 +203,27 @@ impl LiteratureView
     /// @brief 선택한 카드에만 속하는 명시 치수와 초기식 선택지를 렌더링한다.
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
+        if self.closing.is_some()
+        {
+            return self.confirm_departure(cx);
+        }
+        if let Some(error) = &self.refresh_error
+        {
+            return div().flex().flex_col().gap_3().p_3()
+                .child(section_title("도체 적용 완료 · 재조회 필요"))
+                .child(label("literature-reload-error", error.clone()))
+                .child(control("literature-reload", "다시 조회", 160).track_focus(&self.review_focus)
+                    .on_click(cx.listener(|workspace, _, window, cx| workspace.reload_applied(window, cx))))
+                .child(control("literature-close", "설계로 돌아가기", 162)
+                    .on_click(cx.listener(|workspace, _, window, cx| workspace.close_literature(window, cx))));
+        }
+        if let Some((input, review, _)) = &self.preview
+        {
+            if self.request(cx).as_ref() == Some(input)
+            {
+                return self.render_review(input, review, cx);
+            }
+        }
         if !self.editing
         {
             return self.render_cards(cx);
@@ -206,6 +243,7 @@ impl LiteratureView
         {
             panel = panel.child(label("literature-no-layer", "기판에 도체층을 먼저 지정하십시오.".into()));
         }
+        panel = panel.child(self.target_controls(cx));
         if !rows(&card["seed_recipes"]).is_empty()
         {
             panel = panel.child(section_title("후보 방식"))
@@ -258,12 +296,6 @@ impl LiteratureView
                     label(format!("literature-condition-{index}"), string(item).to_owned())
                 }));
         }
-        let current = self.request(cx);
-        let reviewed = self.preview.as_ref().filter(|(input, _, _)| Some(input) == current.as_ref());
-        if let Some((_, response, _)) = reviewed
-        {
-            panel = panel.child(self.evidence(response));
-        }
         div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
             .child(section_title(format!("입력 / 초기식   ·   {}", string(&card["name"]))))
             .child(div().id("literature-scroll").flex_1().min_h_0().overflow_y_scroll()
@@ -275,9 +307,6 @@ impl LiteratureView
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.show_cards(window, cx))))
                 .child(control("literature-review", "후보 검토", 160).track_focus(&self.review_focus)
                     .on_click(cx.listener(|workspace, _, _, cx| workspace.review_literature(cx))))
-                .when(reviewed.is_some_and(|(_, response, _)| response["can_apply"] == true), |row| row.child(
-                    control("literature-apply", "검토한 도체 적용", 161)
-                        .on_click(cx.listener(|workspace, _, window, cx| workspace.apply_literature(window, cx)))))
                 .child(control("literature-close", "설계로 돌아가기", 162)
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.close_literature(window, cx)))))
     }
@@ -285,18 +314,13 @@ impl LiteratureView
     /// @brief 검토에서 반환된 숫자와 차단 근거를 같은 패널에 표시한다.
     fn evidence(&self, review: &Value) -> Div
     {
-        let mut panel = div().flex().flex_col().gap_1().child(section_title("고정 개정의 검토 결과"))
+        let panel = div().flex().flex_col().gap_1().child(section_title("고정 개정의 검토 결과"))
             .when_some(review["preview_hash"].as_str(), |panel,hash| panel
                 .child(label("literature-hash",format!("검토 SHA-256 {hash}"))))
             .when_some(review["generation"]["summary"].as_str(), |panel,summary| panel
                 .child(label("literature-generation",summary.to_owned())));
-        let estimate = &review["initial_estimate"];
-        if let (Some(length),Some(c0),Some(rounded)) = (estimate["length"]["value_si"].as_f64(),
-            estimate["c0_m_per_s"].as_f64(),estimate["source_rounded_length_mm"].as_f64())
+        panel.children(rows(&review["issues"]).iter().enumerate().map(|(index, issue)|
         {
-            panel = panel.child(label("literature-estimate",format!("계산 길이 {:.7} mm · c0 {c0} m/s · 원문 반올림 {rounded} mm",length*1000.)));
-        }
-        panel.children(rows(&review["issues"]).iter().enumerate().map(|(index,issue)| {
             let command = format!("{} · {}",string(&issue["code"]),string(&issue["message"]));
             let field = match issue["details"]["field_path"].as_str()
             {
@@ -307,6 +331,7 @@ impl LiteratureView
                 Some("explicit_inputs.length") => Some("도체 전체 길이"),
                 Some("explicit_inputs.width") => Some("선폭"),
                 Some("binding.layer_id") => Some("도체층"),
+                Some("target_refs") => Some("연결할 목표"),
                 _ => None,
             };
             let message = field.map_or(command.clone(),|field| format!("{field} · {command}"));
@@ -346,19 +371,33 @@ impl Workspace
                 return;
             };
             view.error = None;
+            view.show_before = false;
             view.preview = match self.project.preview_desktop_template(&input)
             {
-                Ok(response) => Some((input,response,Uuid::new_v4())),
+                Ok(response) =>
+                {
+                    if response["can_apply"] == true
+                    {
+                        match self.project.design_scene(self.project.head())
+                        {
+                            Ok(scene) => view.before = scene,
+                            Err(error) =>
+                            {
+                                view.preview = None;
+                                view.error = Some(error.to_string());
+                                cx.notify();
+                                return;
+                            }
+                        }
+                    }
+                    Some((input, response, Uuid::new_v4()))
+                }
                 Err(error) =>
                 {
                     view.error=Some(error.to_string());
                     None
                 }
             };
-            if view.preview.is_some()
-            {
-                view.scroll.scroll_to_bottom();
-            }
         }
         cx.notify();
     }
@@ -381,22 +420,53 @@ impl Workspace
         };
         let mut input = input;
         input["preview_hash"] = preview["preview_hash"].clone();
-        match self.project.apply_desktop_template(*command,&input).and_then(|_| self.sync_design(false))
+        if let Err(error) = self.project.apply_desktop_template(*command, &input)
         {
-            Ok(()) => self.close_literature(window,cx),
-            Err(error) =>
-            {
-                if let Some(view) = &mut self.literature
-                {
-                    view.error=Some(error.to_string());
-                }
-                cx.notify();
-            }
+            view.error = Some(error.to_string());
+            cx.notify();
+            return;
         }
+        view.preview = None;
+        view.drafts[view.selected] = Draft::new(view.card(), &view.scroll, window, cx);
+        self.reload_applied(window, cx);
     }
 
-    /// @brief 카드와 입력 초안을 닫고 본창에 초점을 복원한다.
-    fn close_literature(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 적용한 명령을 재실행하지 않고 설계와 남은 입력의 기준 개정만 갱신한다.
+    fn reload_applied(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let result = self.sync_design(false).and_then(|_| self.project.desktop_template_context());
+        let Some(view) = &mut self.literature else
+        {
+            return;
+        };
+        match result
+        {
+            Ok(_) if !view.has_other_edits(cx) =>
+            {
+                self.finish_literature(window, cx);
+                return;
+            }
+            Ok(context) if context["cards"] == view.context["cards"] &&
+                context["bindings"] == view.context["bindings"] && context["targets"] == view.context["targets"] =>
+            {
+                view.context = context;
+                view.refresh_error = None;
+                self.show_cards(window, cx);
+                if let Some(view) = &mut self.literature
+                {
+                    view.notice = Some("도체를 적용했습니다. 다른 카드의 미적용 입력은 유지했습니다. 설계 화면에서 개정을 저장하십시오.".into());
+                }
+                return;
+            }
+            Ok(_) => view.refresh_error = Some("기준 카드·층·목표가 변경되어 미적용 초안의 연결을 중단했습니다.".into()),
+            Err(error) => view.refresh_error = Some(format!("적용된 개정을 다시 읽지 못했습니다. {error}")),
+        }
+        view.review_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// @brief 적용 또는 폐기 확인을 마친 뒤 본창에 초점을 복원한다.
+    fn finish_literature(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         self.literature=None;
         self.focus_opened(window,cx);

@@ -224,7 +224,7 @@ impl LiteratureView
 impl Workspace
 {
     /// @brief 카드 선택을 유지한 채 각 카드의 독립된 입력 초안으로 이동한다.
-    fn edit_card(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn edit_card(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.literature
         {

@@ -1,0 +1,199 @@
+//! @brief 문헌 후보의 입력, 기판 위 형상과 해석 전 진단을 분리해 표시한다.
+
+use super::{LiteratureView, Workspace, change, control, label, named_control, rows, section_title, string};
+use crate::board_scene::comparison_drawing_named;
+use gpui::{Context, Div, Role, div, prelude::*, relative, rgb};
+use serde_json::{Value, json};
+
+/// @brief 선택한 목표의 고정 개정만 요청에 포함한다. 잘못된 선택은 무연결로 바꾸지 않는다.
+pub(super) fn target_refs(targets: &Value, selected: Option<usize>) -> Option<Value>
+{
+    let Some(index) = selected else
+    {
+        return Some(json!([]));
+    };
+    let target = rows(targets).get(index)?;
+    Some(json!([{"id":target["id"].as_str()?, "revision_id":target["revision_id"].as_str()?}]))
+}
+
+/// @brief 후보의 원문 치수와 입력한 값을 출처에 맞는 단위로 읽는다.
+fn input_summary(card: &Value, input: &Value) -> Vec<String>
+{
+    rows(&card["input_fields"]).iter().filter_map(|field|
+    {
+        let key = string(&field["key"]);
+        let value = &input["explicit_inputs"][key];
+        let text = match value["source"].as_str()
+        {
+            Some("initial_estimate") => return None,
+            Some("card") => format!("원문 {}", string(&card["reference_inputs"][key]["display_value"])),
+            _ => format!("직접 입력 {}", string(&value["value"])),
+        };
+        Some(format!("{}   {text} {}", string(&field["label"]), string(&field["display_unit"])))
+    }).collect()
+}
+
+/// @brief 설계 입력 검사와 도체 생성 가능 여부를 따로 판단한다.
+fn diagnostics(review: &Value) -> String
+{
+    let checks = &review["input_checks"];
+    let mut codes = Vec::new();
+    for row in rows(&checks["diagnostics"])
+    {
+        let code = string(&row["code"]);
+        if !codes.contains(&code)
+        {
+            codes.push(code);
+        }
+    }
+    let count = checks["diagnostic_count"].as_u64().unwrap_or_default();
+    if count == 0
+    {
+        return "해석 입력 진단 0건 · 해석 미수행 · 수렴과 실측 미검증".into();
+    }
+    format!("해석 입력 확인 필요 {count}건 · {} · 해석 미수행 · 수렴과 실측 미검증", codes.join(", "))
+}
+
+impl LiteratureView
+{
+    /// @brief 목표를 연결해도 주파수와 도체 치수는 사용자 입력을 유지한다.
+    pub(super) fn target_controls(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let targets = rows(&self.context["targets"]);
+        let selected = self.drafts[self.selected].target;
+        if targets.is_empty()
+        {
+            return div().child(label("literature-target-empty", "연결할 목표 없음 · 목표 없이 검토 가능".into()));
+        }
+        div().flex().flex_col().gap_1().child(section_title("연결할 목표"))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(control("literature-target-none", "연결 안 함", 50).aria_selected(selected.is_none())
+                    .when(selected.is_none(), |b| b.bg(rgb(0xdceaf8)))
+                    .on_click(change(cx, |draft| draft.target = None)))
+                .children(targets.iter().enumerate().map(|(index, target)|
+                {
+                    let name = format!("{} · 개정 {}", string(&target["name"]), string(&target["revision_id"]));
+                    named_control(format!("literature-target-{index}"), name, 51 + index as isize)
+                        .aria_selected(selected == Some(index))
+                        .when(selected == Some(index), |b| b.bg(rgb(0xdceaf8)))
+                        .on_click(change(cx, move |draft| draft.target = Some(index)))
+                })))
+    }
+
+    /// @brief 검토 당시의 사본을 기준으로 입력과 실제 코어 도형을 같은 축척에서 대조한다.
+    pub(super) fn render_review(&self, input: &Value, review: &Value, cx: &mut Context<Workspace>) -> Div
+    {
+        let card = self.card();
+        let draft = &self.drafts[self.selected];
+        let layer = draft.binding.map(|i| string(&self.context["bindings"][i]["label"])).unwrap_or("미선택");
+        let target = draft.target.map(|i|
+        {
+            let row = &self.context["targets"][i];
+            format!("{} · 개정 {}", string(&row["name"]), string(&row["revision_id"]))
+        }).unwrap_or_else(|| "연결 안 함".into());
+        let mut left = div().flex().flex_col().gap_2().min_w_0().w(relative(0.38))
+            .child(section_title("검토한 입력"))
+            .child(label("literature-review-layer", format!("도체층   {layer}")))
+            .child(label("literature-review-target", format!("목표   {target}")));
+        if let Some(i) = draft.recipe
+        {
+            let recipe = &card["seed_recipes"][i];
+            left = left.child(label("literature-review-method", format!("조건부 초기 추정 · {}", string(&recipe["label"]))))
+                .child(label("literature-review-frequency", format!("주파수   {} GHz", string(&input["seed"]["frequency"]["value"]))))
+                .child(label("literature-review-assumption", format!("사용자 가정   {}", string(&input["seed"]["assumption"]))));
+        }
+        else
+        {
+            left = left.child(label("literature-review-method", "명시 치수".into()));
+        }
+        left = left.children(input_summary(card, input).into_iter().enumerate().map(|(index, line)|
+        {
+            label(format!("literature-review-input-{index}"), line)
+        })).child(div().p_2().bg(rgb(0xfff5e5)).child(label("literature-review-conditions",
+            "실제 물성·접지·급전 조건은 별도로 확인하십시오. 기판·접지·포트를 자동 생성하지 않습니다.".into())));
+        let mut right = div().flex().flex_col().flex_1().min_w_0().gap_2();
+        let allowed = review["can_apply"] == true;
+        if allowed
+        {
+            let count = rows(&review["generated_ids"]["geometry"]).len();
+            let drawing = comparison_drawing_named(&self.before, &review["scene"], self.show_before, "literature-candidate-scene");
+            let toggle = if self.show_before
+            {
+                "후보 형상 보기"
+            }
+            else
+            {
+                "적용 전 보기"
+            };
+            right = right.child(div().flex().items_center().justify_between()
+                .child(section_title(format!("생성할 도체 {count}개")))
+                .child(control("literature-compare", toggle, 150).on_click(cx.listener(|workspace, _, _, cx|
+                {
+                    if let Some(view) = &mut workspace.literature
+                    {
+                        view.show_before = !view.show_before;
+                        cx.notify();
+                    }
+                }))))
+                .child(drawing);
+            let estimate = &review["initial_estimate"];
+            if let Some(length) = estimate["length"]["value_si"].as_f64()
+            {
+                if let Some(original) = estimate["source_rounded_length_mm"].as_f64()
+                {
+                    right = right.child(label("literature-reference-length", format!("원문 길이   {original} mm · 반올림 보존")));
+                }
+                right = right.child(label("literature-estimate", format!("계산 길이   {:.7} mm · 초기 추정", length * 1000.)));
+            }
+            right = right.child(label("literature-review-checks", diagnostics(review)));
+        }
+        else
+        {
+            right = right.child(section_title("입력 확인 필요 · 적용 불가"));
+        }
+        let detail = div().flex().flex_col().gap_3()
+            .child(div().flex().gap_3().child(left).child(right))
+            .child(self.evidence(review));
+        div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
+            .child(section_title(format!("후보 검토   ·   {}", string(&card["name"]))))
+            .child(label("literature-review-status", "미리보기 중에는 프로젝트가 변경되지 않습니다. 입력을 수정하면 다시 검토해야 합니다.".into()))
+            .child(div().id("literature-review-scroll").overflow_y_scroll().min_h_0().flex_1().child(detail))
+            .when_some(self.error.as_ref(), |p, message| p.child(div().id("literature-apply-error")
+                .role(Role::Alert).aria_label(message.clone()).child(message.clone())))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(control("literature-back-to-input", "입력 수정", 159)
+                    .on_click(cx.listener(|workspace, _, window, cx| workspace.edit_card(window, cx))))
+                .child(control("literature-refresh", "다시 미리보기", 160).track_focus(&self.review_focus)
+                    .on_click(cx.listener(|workspace, _, _, cx| workspace.review_literature(cx))))
+                .when(allowed, |p| p.child(control("literature-apply", "검토한 도체 적용", 161)
+                    .on_click(cx.listener(|workspace, _, window, cx| workspace.apply_literature(window, cx)))))
+                .child(control("literature-close", "설계로 돌아가기", 162)
+                    .on_click(cx.listener(|workspace, _, window, cx| workspace.close_literature(window, cx)))))
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    /// @brief 선택한 목표의 이름이나 표시 정보가 공개 참조 형식에 섞이지 않는지 확인한다.
+    #[test]
+    fn fixed_target_reference()
+    {
+        let targets = json!([{"id":"a","revision_id":"b","name":"대역"}]);
+        assert_eq!(target_refs(&targets, None), Some(json!([])));
+        assert_eq!(target_refs(&targets, Some(0)), Some(json!([{"id":"a","revision_id":"b"}])));
+        assert_eq!(target_refs(&targets, Some(1)), None);
+    }
+
+    /// @brief 해석용 차단 진단은 전체 건수를 보존하고 반복 코드는 한 번 표시한다.
+    #[test]
+    fn blocked_input_is_not_a_geometry_error()
+    {
+        let text = diagnostics(&json!({"can_apply":true, "input_checks":{"diagnostic_count":5,
+            "diagnostics":[{"code":"E_PORT"},{"code":"E_PORT"},{"code":"E_MATERIAL_UNKNOWN"}]}}));
+        assert!(text.contains("5건") && text.contains("해석 미수행"));
+        assert_eq!(text.matches("E_PORT").count(), 1);
+    }
+}
