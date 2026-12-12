@@ -1,6 +1,9 @@
 //! @brief 봉인한 내부 E/H의 성분별 Yee 좌표와 단면 표본을 조회한다.
 
 mod flux;
+mod layout;
+#[cfg(test)]
+mod tests;
 
 use super::super::{Complex, hdf::{Precision, complex_values}, increasing};
 use super::{ELECTRIC_FILE, LEGACY_PLANE_SCHEMA, MAGNETIC_FILE, MAX_FIELD_POINTS, REGION_SCHEMA};
@@ -122,16 +125,7 @@ impl FieldSamples
         let stops: [usize; 3] = serde_json::from_value(recording["stop_indices"].clone()).map_err(|_| FORMAT)?;
         let frequency_hz = recording["frequency_hz"].as_array().filter(|values| values.len() == 1)
             .and_then(|values| values[0].as_f64()).filter(|frequency| frequency.is_finite() && *frequency > 0.).ok_or(FORMAT)?;
-        if mesh.iter().enumerate().any(|(axis, lines)| !(3..=257).contains(&lines.len()) || !increasing(lines)
-            || starts[axis] > stops[axis] || stops[axis] >= lines.len() - 1)
-        {
-            return Err(FORMAT);
-        }
-        let shape: [usize; 3] = std::array::from_fn(|axis| stops[axis] - starts[axis] + 1);
-        if shape.iter().product::<usize>() > MAX_FIELD_POINTS || recording["point_count"] != shape.iter().product::<usize>()
-        {
-            return Err(Error::Resource("내부 필드는 최대 4096개 기록점까지 조회합니다."));
-        }
+        let shape = layout::recorded_shape(mesh, starts, stops, &recording["point_count"])?;
         let file = File::from_bytes(bytes).map_err(|_| FORMAT)?;
         let root = file.root().attrs().map_err(|_| FORMAT)?;
         if !matches!(root.get("openEMS_HDF5_version"), Some(AttrValue::F64(value)) if *value == 0.3)
@@ -160,28 +154,7 @@ impl FieldSamples
             let values = dataset.read_f64().map_err(|_| FORMAT)?;
             let values: Vec<_> = values.into_iter().map(|metres| metres * 1000.).collect();
             let lines = &mesh[axis][starts[axis]..=stops[axis] + 1];
-            let expected: Vec<_> = if magnetic
-            {
-                lines.windows(2).map(|pair| (pair[0] + pair[1]) * 0.5).collect()
-            }
-            else
-            {
-                lines[..shape[axis]].to_vec()
-            };
-            if !increasing(&values) || values.len() != expected.len() || values.iter().zip(&expected).any(|(actual, planned)| (actual - planned).abs() > 1e-9)
-                || recording["start_mm"][axis].as_f64().is_none_or(|value| (value - expected[0]).abs() > 1e-9)
-                || recording["stop_mm"][axis].as_f64().is_none_or(|value| (value - expected[shape[axis] - 1]).abs() > 1e-9)
-            {
-                return Err(FORMAT);
-            }
-            component_axis_mm[axis] = if magnetic
-            {
-                lines[..shape[axis]].to_vec()
-            }
-            else
-            {
-                values.iter().zip(values.iter().skip(1).chain(lines.last())).map(|(left,right)| (left + right) * 0.5).collect()
-            };
+            component_axis_mm[axis] = layout::component_axis(recording, axis, magnetic, lines, &values)?;
             primary_mm[axis] = values;
         }
         let fd = file.group("FieldData/FD").map_err(|_| FORMAT)?;
@@ -217,13 +190,17 @@ impl FieldSamples
     /// @brief 실제 격자에서 지정한 단면·성분의 복소 표본을 다시 계산 없이 반환한다.
     pub(crate) fn page(&self, request: &FieldPage, selection: &Value) -> Result<Value>
     {
+        let (monitor_id,_,_,unit,basis) = self.monitor.description();
+        if request.monitor_id != monitor_id || selection["monitor_id"] != monitor_id
+        {
+            return Err(Error::Integrity("요청한 모니터와 단면을 읽을 원본 필드가 다릅니다."));
+        }
         let section = request.section(self.shape,1)?;
         let coordinates = std::array::from_fn(|axis| self.coordinates(axis,section.component));
         let mut payload = section.present(selection,coordinates,|component,pos| {
             let [nx,ny,nz] = self.shape;
             Ok(self.data[((component*nx+pos[0])*ny+pos[1])*nz+pos[2]])
         })?;
-        let (_,_,_,unit,basis) = self.monitor.description();
         payload["unit"] = json!(unit);
         payload["normalization"] = json!("pulse_fourier_spectrum_native_2dt");
         payload["frequency_hz"] = json!(self.frequency_hz);
