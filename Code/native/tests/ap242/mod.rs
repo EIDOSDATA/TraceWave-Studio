@@ -4,6 +4,7 @@ mod assembly;
 mod entities;
 mod geometry;
 mod rays;
+mod receiver;
 mod topology;
 
 use sha2::{Digest, Sha256};
