@@ -59,9 +59,16 @@ impl ResultView
             return content.child(self.related_views(project, cx));
         }
         let sources = div().id("results-source-panel").accessibility_id("results-source-panel")
-            .role(Role::Group).aria_label("결과 원본 선택").min_h_0().flex_none().bg(rgb(0xffffff))
-            .border_r_1().border_color(rgb(0xd5deea)).overflow_y_scroll().track_scroll(&self.source_list.scroll)
-            .child(self.sources(cx));
+            .role(Role::Group).min_h_0().flex_none().bg(rgb(0xffffff))
+            .border_r_1().border_color(rgb(0xd5deea)).overflow_y_scroll();
+        let sources = if self.tab == Tab::Studies
+        {
+            sources.aria_label("수렴 연구 선택").track_scroll(self.study.list_scroll()).child(self.study.render_list(cx))
+        }
+        else
+        {
+            sources.aria_label("결과 원본 선택").track_scroll(&self.source_list.scroll).child(self.sources(cx))
+        };
         let conditions = div().id("results-properties").accessibility_id("results-properties")
             .role(Role::Group).aria_label("결과 속성").flex_none().bg(rgb(0xffffff))
             .border_l_1().border_color(rgb(0xd5deea))
@@ -88,12 +95,16 @@ impl ResultView
     pub(super) fn docked(&self) -> bool
     {
         matches!(self.tab, Tab::Network | Tab::Smith | Tab::Power | Tab::Targets | Tab::Pattern
-            | Tab::Polarization | Tab::Field | Tab::Advanced | Tab::Compare | Tab::Import)
+            | Tab::Polarization | Tab::Field | Tab::Advanced | Tab::Compare | Tab::Import | Tab::Studies)
             || (self.tab == Tab::Measurement && self.measurement.docked())
     }
 
     fn properties(&self, project: &Project) -> Div
     {
+        if self.tab == Tab::Studies
+        {
+            return self.study.properties(project);
+        }
         if self.tab == Tab::Measurement
         {
             return self.measurement.properties();
@@ -134,7 +145,7 @@ impl ResultView
     {
         div().flex().flex_wrap().gap_2().items_center().justify_between()
             .child(section_title(title))
-            .when(self.docked() && self.tab != Tab::Import && self.detail.is_object(), |bar|
+            .when(self.docked() && !matches!(self.tab, Tab::Import | Tab::Studies) && self.detail.is_object(), |bar|
             {
                 let button = control("network-change-source", "다른 결과 선택", 20);
                 bar.child(command(button, cx, |view, _| Some(view.source_focus())))
@@ -196,6 +207,7 @@ impl ResultView
             Tab::Compare => self.comparison.entry_handle(&self.detail),
             Tab::Import if !self.measurement.has_import_draft() => self.import.entry_handle(),
             Tab::Measurement => self.measurement.entry_handle(),
+            Tab::Studies => Some(self.study.entry_handle()),
             _ => None,
         }
     }
