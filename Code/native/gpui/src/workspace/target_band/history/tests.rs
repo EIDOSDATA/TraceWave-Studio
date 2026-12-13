@@ -3,6 +3,7 @@
 use super::{CheckHistory, Project, Uuid, Value, json};
 use std::{fs, path::PathBuf};
 
+mod integrated;
 mod manufacturing;
 
 /// @brief 시험이 만든 독립 폴더만 회수한다.

@@ -2,7 +2,8 @@
 
 use super::{Uuid, Value, uuid};
 use serde_json::json;
-use tracewave_core::{Error, Project, Result};
+use std::collections::{BTreeMap, BTreeSet};
+use tracewave_core::{DesktopRuleInput, Error, Project, Result};
 
 #[cfg(test)]
 mod tests;
@@ -48,6 +49,38 @@ impl CheckHistory<Value>
     }
 }
 
+/// @brief 통합 검사 행의 해시와 해당 저장 개정에서만 유효한 편집 경로를 연결한다.
+pub(super) type RuleInputs = BTreeMap<String, DesktopRuleInput>;
+
+impl CheckHistory<RuleInputs>
+{
+    /// @brief 코어의 전체 목표 검사는 저장된 목표 ID 집합으로 정규화된다.
+    pub(super) fn integrated(project: &Project, target: Option<Uuid>, inclusion: &str) -> Self
+    {
+        let targets = match target
+        {
+            Some(id) => json!([id]),
+            None => match project.read_revision(project.saved_revision())
+            {
+                Ok(document) =>
+                {
+                    let ids = super::rows(&document["targets"]).iter().filter_map(|row| row["id"].as_str())
+                        .collect::<BTreeSet<_>>();
+                    json!(ids)
+                }
+                Err(error) =>
+                {
+                    let mut history = Self::empty(Project::desktop_saved_rule_results);
+                    history.warning = Some(format!("저장 개정의 검사 목표를 확인할 수 없습니다. {error}"));
+                    return history;
+                }
+            },
+        };
+        let scope = json!({"inclusion":inclusion, "target_ids":targets, "manufacturing_profile_id":null});
+        Self::open_scope(project, "integrated", scope, Project::desktop_saved_rule_results)
+    }
+}
+
 impl<T> CheckHistory<T>
 {
     /// @brief 검사 대상이 아직 선택되지 않은 화면에는 빈 목록을 제공한다.
@@ -85,6 +118,12 @@ impl<T> CheckHistory<T>
     pub(super) fn position(&self) -> (usize, usize)
     {
         (self.position, self.entries.len())
+    }
+
+    /// @brief 같은 개정이라도 검사 원문이 바뀌면 이전 화면의 동작을 구별한다.
+    pub(super) fn report_id(&self) -> Option<&str>
+    {
+        self.entries.get(self.position)?["report_id"].as_str()
     }
 
     /// @brief 읽지 못한 원문을 다른 개정의 판정으로 대체하지 않고 이웃 항목으로 이동을 허용한다.
