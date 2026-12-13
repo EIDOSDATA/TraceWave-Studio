@@ -644,7 +644,9 @@ impl Workspace
                 .child(section_title(format!("{board_title} · {symbol}")).min_w_0().truncate())
                 .when_some(self.board_view_button(cx), |row, button| row.child(button)))
             .child(action_bar)
-            .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
+            .child(div().w_full().relative()
+                .when(self.board_focus.active, |area| area.flex().flex_col().flex_1().min_h(px(210.)))
+                .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
                 .aria_label(format!("기판의 평면 도형 {shape_count}개 · 단위 {symbol}"))
                 .w_full().h(height).overflow_hidden()
                 .when(self.board_focus.active, |drawing| drawing.flex_1().min_h(px(210.)))
@@ -713,11 +715,10 @@ impl Workspace
                     {
                         paint_checked_location(window, projection.apply(location));
                     }
-                }).size_full()))
+                }).size_full())).children(self.board_edit.feedback(unit)))
             .child(label("selected-conductor", selected_label))
             .when_some(checked_point, |board, [x, y]| board.child(label("board-checked-location",
                 format!("검사 위치 · X {:.4} {symbol} · Y {:.4} {symbol}", unit.from_mm(x), unit.from_mm(y)))))
-            .when_some(self.board_edit.status(), |board, status| board.child(label("board-endpoint-status", status)))
             .children(self.drawing.omissions.iter().enumerate().map(|(index,message)| {
                 let id = format!("board-scene-omission-{index}");
                 div().id(id.clone()).accessibility_id(id).role(Role::Label).aria_value(message.clone()).child(message.clone())

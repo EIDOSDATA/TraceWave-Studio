@@ -215,9 +215,11 @@ impl PickedPoint
         Self { position, anchor: None, snap: None }
     }
 
-    pub(crate) fn description(self) -> String
+    /// @brief 확정 좌표의 내부 단위는 유지하고 화면 표시 숫자만 현재 도면 단위로 변환한다.
+    fn description(self, unit: tracewave_core::LengthDisplayUnit) -> String
     {
-        let [x, y] = self.position;
+        let [x, y] = self.position.map(|value| unit.from_mm(value));
+        let (symbol, _) = crate::core_display::unit_caption(unit);
         let anchor = match self.snap
         {
             Some(Snap::Endpoint) => "같은 층 끝점 스냅",
@@ -225,7 +227,7 @@ impl PickedPoint
             Some(Snap::Grid) => "격자 스냅",
             None => "자유 위치",
         };
-        format!("{anchor} · X {x:.6} mm · Y {y:.6} mm")
+        format!("{anchor} · X {x:.6} {symbol} · Y {y:.6} {symbol}")
     }
 
     pub(crate) fn paint(self, window: &mut Window, projection: &Projection)
@@ -257,9 +259,10 @@ pub(crate) struct EndpointPreview
 
 impl EndpointPreview
 {
-    pub(crate) fn description(self) -> String
+    /// @brief 원호 반지름을 유지하도록 투영한 실제 끝점과 스냅 종류를 알린다.
+    pub(crate) fn description(self, unit: tracewave_core::LengthDisplayUnit) -> String
     {
-        self.cursor.description()
+        self.cursor.description(unit)
     }
 }
 

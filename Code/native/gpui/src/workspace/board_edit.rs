@@ -1,20 +1,18 @@
 //! @brief 기판의 끝점 드래그 동안 원본을 유지하고 놓을 때 코어 편집을 한 번 확정한다.
 
-use gpui::{Context, FocusHandle, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Subscription, Window};
+use gpui::{Context, FocusHandle, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Subscription, Window};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::board_scene::{Coordinate, Endpoint, EndpointPreview};
+use crate::board_scene::{Coordinate, EndpointPreview};
 use super::{Pane, Workspace};
 
-struct Drag
-{
-    id: Uuid,
-    end: Endpoint,
-    revision: Uuid,
-    origin: Point<Pixels>,
-    preview: Option<EndpointPreview>,
-}
+mod drag;
+mod feedback;
+#[cfg(test)]
+mod tests;
+
+use drag::Drag;
 
 struct CheckedPoint
 {
@@ -48,26 +46,28 @@ impl BoardEdit
         (checked.revision == revision && Some(checked.entity) == selected).then_some(checked.point)
     }
 
+    /// @brief 검사 결과에서 넘겨받은 위치는 해당 개정과 도체에 한해서 표시한다.
     pub(super) fn mark_checked_location(&mut self, revision: Uuid, entity: Uuid, point: Option<Coordinate>)
     {
         self.checked_point = point.map(|point| CheckedPoint { revision, entity, point });
     }
 
+    /// @brief 직접 도체를 선택하면 이전 검사 표식만 해제한다.
     pub(super) fn clear_checked_location(&mut self)
     {
         self.checked_point = None;
     }
 
+    /// @brief 현재 선택한 도체만 임시 미리보기로 그린다.
     pub(super) fn preview(&self, selected: Uuid) -> Option<EndpointPreview>
     {
         self.drag.as_ref().filter(|drag| drag.id == selected).and_then(|drag| drag.preview)
     }
 
-    pub(super) fn status(&self) -> Option<String>
+    /// @brief 취소와 확정에서 같은 요청을 한 번만 꺼낸다. 늦게 도착한 놓기 이벤트는 무시한다.
+    fn take_drag(&mut self) -> Option<Drag>
     {
-        let drag = self.drag.as_ref()?;
-        let target = drag.preview.map_or_else(|| "이동할 위치를 지정하십시오.".to_owned(), EndpointPreview::description);
-        Some(format!("{} 편집 · {target}", drag.end.label()))
+        self.drag.take()
     }
 }
 
@@ -77,7 +77,8 @@ impl Workspace
     pub(super) fn observe_board_window(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         self.board_edit.focus.get_or_insert_with(|| cx.focus_handle().tab_stop(false));
-        self.board_edit.activation.get_or_insert_with(|| cx.observe_window_activation(window, |view, window, cx| {
+        self.board_edit.activation.get_or_insert_with(|| cx.observe_window_activation(window, |view, window, cx|
+        {
             if !window.is_window_active()
             {
                 view.cancel_board_drag(cx);
@@ -85,27 +86,28 @@ impl Workspace
         }));
     }
 
+    /// @brief Esc와 캔버스 바깥 놓기, 도구 변경, 창 전환은 개정과 영수증을 만들지 않는다.
     pub(super) fn cancel_board_drag(&mut self, cx: &mut Context<Self>)
     {
-        if self.board_edit.drag.take().is_some()
+        if self.board_edit.take_drag().is_some()
         {
             cx.notify();
         }
     }
 
+    /// @brief 활성 캔버스에서 현재 저장 개정의 편집 가능한 손잡이를 누른 경우만 시작한다.
     pub(super) fn begin_board_drag(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
         self.cancel_board_drag(cx);
-        self.board_edit.clear_checked_location();
-        if self.geometry_draft.is_some() || self.geometry_properties.is_some() || self.object_name.is_some()
-            || self.port_view.as_ref().is_some_and(super::port_view::PortView::editing)
+        if !window.is_window_active() || self.pane != Pane::Design || self.design_is_editing()
         {
             return;
         }
-        let Some(bounds) = self.board_bounds.get() else
+        let Some(bounds) = self.board_bounds.get().filter(|bounds| bounds.contains(&event.position)) else
         {
             return;
         };
+        self.board_edit.clear_checked_location();
         let projection = self.drawing.projection(bounds, self.zoom);
         let position = event.position;
         let revision = self.project.saved_revision();
@@ -114,11 +116,7 @@ impl Workspace
             && self.drawing.shows_entity(id, &self.visibility)
             && let Some(end) = self.drawing.endpoint_at(id, &projection, position)
         {
-            self.board_edit.drag = Some(Drag { id, end, revision, origin: position, preview: None });
-            if let Some(focus) = &self.board_edit.focus
-            {
-                focus.focus(window, cx);
-            }
+            self.board_edit.drag = Some(Drag::new(id, end, revision, bounds, position));
         }
         else
         {
@@ -126,59 +124,64 @@ impl Workspace
             if self.selected.is_some()
             {
                 self.compact_design.show_properties();
-                if let Some(focus) = &self.board_edit.focus
-                {
-                    focus.focus(window, cx);
-                }
             }
+        }
+        if self.selected.is_some() && let Some(focus) = &self.board_edit.focus
+        {
+            focus.focus(window, cx);
         }
         cx.notify();
     }
 
-    pub(super) fn move_board_drag(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>)
+    /// @brief 좌표를 다시 계산할 때도 입력을 시작한 도면과 같은 위치와 크기여야 한다.
+    pub(super) fn move_board_drag(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>)
     {
         if self.geometry_draft.is_some()
         {
             self.draw_hover(event.position, cx);
             return;
         }
-        if !event.dragging()
+        if !event.dragging() || !window.is_window_active()
         {
             self.cancel_board_drag(cx);
             return;
         }
-        let (Some(drag), Some(bounds)) = (self.board_edit.drag.as_mut(), self.board_bounds.get()) else
+        let Some(drag) = self.board_edit.drag.as_mut() else
         {
             return;
         };
-        let projection = self.drawing.projection(bounds, self.zoom);
+        if Some(drag.bounds) != self.board_bounds.get()
+        {
+            self.cancel_board_drag(cx);
+            return;
+        }
+        let projection = self.drawing.projection(drag.bounds, self.zoom);
+        drag.position = event.position;
         drag.preview = self.drawing.endpoint_preview(drag.id, drag.end, &projection, event.position, self.board_edit.snapping);
         cx.notify();
     }
 
-    pub(super) fn end_board_drag(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>)
+    /// @brief 캔버스·선택·개정과 초점을 다시 확인하고 미리보기와 같은 스냅 계산으로 확정한다.
+    pub(super) fn end_board_drag(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(drag) = self.board_edit.drag.take() else
+        let Some(drag) = self.board_edit.take_drag() else
         {
             return;
         };
         cx.notify();
-        let Some(bounds) = self.board_bounds.get().filter(|bounds| bounds.contains(&event.position)) else
-        {
-            return;
-        };
-        let displacement = event.position - drag.origin;
-        if f64::from(displacement.x).hypot(f64::from(displacement.y)) < 2.0 || self.pane != Pane::Design ||
-            self.selected != Some(drag.id) || !self.drawing.shows_entity(drag.id, &self.visibility)
+        let active = window.is_window_active() && self.board_edit.focus.as_ref().is_some_and(|focus| focus.is_focused(window));
+        if !drag.can_finish(active, self.board_bounds.get(), event.position, self.project.head())
+            || self.project.saved_revision() != drag.revision || self.pane != Pane::Design || self.design_is_editing()
+            || self.selected != Some(drag.id) || !self.drawing.shows_entity(drag.id, &self.visibility)
         {
             return;
         }
-        let projection = self.drawing.projection(bounds, self.zoom);
+        let projection = self.drawing.projection(drag.bounds, self.zoom);
         let Some(preview) = self.drawing.endpoint_preview(drag.id, drag.end, &projection, event.position, self.board_edit.snapping) else
         {
             return;
         };
-        let values = json!({"id":drag.id,"endpoint":drag.end.key(),"point":preview.target});
+        let values = json!({ "id": drag.id, "endpoint": drag.end.key(), "point": preview.target });
         self.error = self.project.apply_canvas_edit(drag.revision, Uuid::new_v4(), "move_endpoint", &values)
             .and_then(|_| self.finish_edit()).err().map(|error| error.to_string());
     }
