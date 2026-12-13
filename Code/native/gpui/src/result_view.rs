@@ -235,12 +235,16 @@ impl ResultView
         self.error.clone()
     }
 
-    /// @brief 설계에서 결과로 돌아올 때 연구와 새 현재 개정의 관계를 다시 확인한다.
+    /// @brief 설계에서 돌아오면 스윕과 고급 분석의 근거를 현재 개정과 다시 대조한다.
     pub(crate) fn refresh_active_sweep(&mut self, project: &Project)
     {
         if self.tab == Tab::Sweep
         {
             self.sweep.list(project);
+        }
+        else if self.tab == Tab::Advanced && self.detail.is_object()
+        {
+            self.advanced.read(project, &self.detail);
         }
     }
 
@@ -259,6 +263,7 @@ impl ResultView
         self.pattern.reset();
         self.field.reset();
         self.target_assessment.reset();
+        self.advanced.reset();
         self.read_list(project, 0, Value::Null);
         if self.tab == Tab::Measurement
         {
@@ -330,6 +335,7 @@ impl ResultView
         self.pattern.reset();
         self.field.reset();
         self.target_assessment.reset();
+        self.advanced.reset();
         self.error = None;
         match description
         {
@@ -387,7 +393,12 @@ impl ResultView
                 self.field.open(project, &self.detail);
                 return;
             }
-            Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => return,
+            Tab::Advanced =>
+            {
+                self.advanced.read(project, &self.detail);
+                return;
+            }
+            Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Matching => return,
             _ => {}
         }
         if self.metrics.is_null()
