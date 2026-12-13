@@ -7,13 +7,17 @@ use tracewave_core::{Error, Project, Result};
 #[cfg(test)]
 mod tests;
 
+/// @brief 원문과 그 개정에서만 유효한 부가 자료를 함께 읽는다.
+type Reader<T> = fn(&Project, &str) -> Result<(Value, T)>;
+
 /// @brief 색인이나 개별 원문을 읽지 못해도 제약 입력의 오류와 구분한다.
-#[derive(Default)]
-pub(super) struct CheckHistory
+pub(super) struct CheckHistory<T = ()>
 {
     entries: Vec<Value>,
     position: usize,
+    reader: Reader<T>,
     pub(super) report: Option<Value>,
+    pub(super) evidence: Option<T>,
     pub(super) warning: Option<String>,
 }
 
@@ -23,20 +27,39 @@ impl CheckHistory
     pub(super) fn open(project: &Project, target: Uuid) -> Self
     {
         let scope = json!({"inclusion":"all", "target_ids":[target], "manufacturing_profile_id":null});
-        Self::open_scope(project, "target", scope)
+        Self::open_scope(project, "target", scope, plain_report)
     }
 
     /// @brief 기대 연결은 목표 유무에 관계없이 선택한 도체 범위의 검사만 찾는다.
     pub(super) fn connections(project: &Project, inclusion: &str) -> Self
     {
         let scope = json!({"inclusion":inclusion, "target_ids":[], "manufacturing_profile_id":null});
-        Self::open_scope(project, "connections", scope)
+        Self::open_scope(project, "connections", scope, plain_report)
+    }
+}
+
+impl CheckHistory<Value>
+{
+    /// @brief 제조 규칙 ID와 도체 범위가 같은 검사에서 당시의 표시 단위와 출처를 복원한다.
+    pub(super) fn manufacturing(project: &Project, profile: Uuid, inclusion: &str) -> Self
+    {
+        let scope = json!({"inclusion":inclusion, "target_ids":[], "manufacturing_profile_id":profile});
+        Self::open_scope(project, "manufacturing", scope, Project::desktop_saved_manufacturing_result)
+    }
+}
+
+impl<T> CheckHistory<T>
+{
+    /// @brief 검사 대상이 아직 선택되지 않은 화면에는 빈 목록을 제공한다.
+    pub(super) fn empty(reader: Reader<T>) -> Self
+    {
+        Self { entries: Vec::new(), position: 0, reader, report: None, evidence: None, warning: None }
     }
 
     /// @brief 저장 개정의 검사를 우선하고 해당 개정을 검사한 적이 없으면 마지막 검사를 연다.
-    fn open_scope(project: &Project, kind: &str, scope: Value) -> Self
+    fn open_scope(project: &Project, kind: &str, scope: Value, reader: Reader<T>) -> Self
     {
-        let mut history = Self::default();
+        let mut history = Self::empty(reader);
         match project.desktop_rule_history()
         {
             Ok(entries) =>
@@ -72,31 +95,39 @@ impl CheckHistory
             return;
         };
         self.position = position;
-        match read_report(project, entry)
+        match read_report(project, entry, self.reader)
         {
-            Ok(report) =>
+            Ok((report, evidence)) =>
             {
                 self.report = Some(report);
+                self.evidence = Some(evidence);
                 self.warning = None;
             }
             Err(error) =>
             {
                 self.report = None;
+                self.evidence = None;
                 self.warning = Some(format!("검사 원문을 열 수 없습니다. {error}"));
             }
         }
     }
 }
 
+/// @brief 추가 입력 자료가 없는 기판·매개변수·기대 연결 검사는 원문만 읽는다.
+fn plain_report(project: &Project, id: &str) -> Result<(Value, ())>
+{
+    Ok((project.desktop_rule_report(id)?, ()))
+}
+
 /// @brief 코어의 해시 검증 뒤에도 화면을 열 때의 범위와 개정이 같은지 대조한다.
-fn read_report(project: &Project, entry: &Value) -> Result<Value>
+fn read_report<T>(project: &Project, entry: &Value, reader: Reader<T>) -> Result<(Value, T)>
 {
     let id = entry["report_id"].as_str().ok_or(Error::Integrity("검사 보고서 ID가 없습니다."))?;
-    let report = project.desktop_rule_report(id)?;
+    let (report, evidence) = reader(project, id)?;
     if uuid(&report["project_id"]) != Some(project.id()) || report["revision_id"] != entry["revision_id"]
         || report["revision_hash"] != entry["revision_hash"] || report["scope"] != entry["scope"]
     {
         return Err(Error::Integrity("선택한 검사의 프로젝트, 개정 또는 범위가 다릅니다."));
     }
-    Ok(report)
+    Ok((report, evidence))
 }

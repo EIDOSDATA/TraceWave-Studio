@@ -110,3 +110,60 @@ fn absent_tool_is_not_a_derived_drill_size()
     }
     assert_eq!(desktop["status"], "not_evaluated");
 }
+
+/// @brief 규칙 목록의 순서와 무관하게 검사에 지정한 규칙을 고른다.
+fn saved_profile(project: &Project, id: Uuid) -> Value
+{
+    let saved = project.desktop_saved_manufacturing(project.saved_revision()).unwrap();
+    saved["records"].as_array().unwrap().iter().find(|row| row["id"] == json!(id)).unwrap().clone()
+}
+
+/// @brief 표시 단위와 목표 연결을 바꿔도 각 검사에서 지정한 규칙과 당시 출처를 복원한다.
+#[test]
+fn saved_manufacturing_result_restores_profile_at_check_time()
+{
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("제조 검사별 표시 단위");
+    let (mut project, target) = super::with_target(&path, &super::initial());
+    let mut profiles = Vec::new();
+    for name in ["예비 공정", "선택 공정"]
+    {
+        let values = json!({
+            "name": name, "version": "1", "minimum_width.mode": "value",
+            "minimum_width.value": "180", "minimum_width.unit": "um"
+        });
+        let receipt = project.apply_desktop_manufacturing(project.head(), None, Uuid::new_v4(), &values, name).unwrap();
+        project.save(receipt.new_revision).unwrap();
+        profiles.push(receipt.changed_ids[0]);
+    }
+    let profile = profiles[1];
+    let first = super::set_limits(&mut project, target, json!({"manufacturing_profile_id":profile}));
+    let before = saved_profile(&project, profile);
+    assert_eq!(before["targets"][0]["id"], json!(target));
+    let first_report = project.desktop_check_saved_manufacturing(first, profile, "export").unwrap();
+    let changes = json!({"version":"2", "minimum_width.unit":"mm"});
+    let edit = project.apply_desktop_manufacturing(first, Some(profile), Uuid::new_v4(), &changes, "단위 변경").unwrap();
+    project.save(edit.new_revision).unwrap();
+    let last = super::set_limits(&mut project, target, json!({"manufacturing_profile_id":profiles[0]}));
+    let after = saved_profile(&project, profile);
+    assert_eq!(after["targets"], json!([]));
+    let last_report = project.desktop_check_saved_manufacturing(last, profile, "export").unwrap();
+    project.desktop_check_saved_target_constraints(last, target).unwrap();
+    drop(project);
+
+    let project = Project::open(&path).unwrap();
+    let history = project.desktop_rule_history().unwrap();
+    assert_eq!(history.len(), 3);
+    for (index, (report, expected, unit)) in [(first_report, before, "um"), (last_report, after, "mm")].into_iter().enumerate()
+    {
+        let id = history[index]["report_id"].as_str().unwrap();
+        let (original, record) = project.desktop_saved_manufacturing_result(id).unwrap();
+        assert_eq!(original, report);
+        assert_eq!(record, expected);
+        let fields = record["fields"].as_array().unwrap();
+        assert_eq!(fields.iter().find(|field| field["key"] == "minimum_width.unit").unwrap()["value"], unit);
+    }
+    let other = history[2]["report_id"].as_str().unwrap();
+    assert!(project.desktop_saved_manufacturing_result(other).is_err());
+    assert_eq!(project.desktop_rule_history().unwrap(), history);
+}

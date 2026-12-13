@@ -134,7 +134,7 @@ impl TargetBandView
     {
         if let Some(manufacturing) = &self.manufacturing
         {
-            return manufacturing.render(self.constraints.is_some(), history.is_some(), cx);
+            return manufacturing.render(self.constraints.is_some(), history.is_some(), width, cx);
         }
         if let Some(connections) = &self.connections
         {

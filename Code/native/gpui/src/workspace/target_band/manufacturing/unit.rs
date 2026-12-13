@@ -84,6 +84,8 @@ impl Workspace
     pub(super) fn begin_manufacturing_unit(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
+            && !view.editing() && self.project.head() == self.project.saved_revision()
+            && view.selected_key() == Some(key)
         {
             let record = view.selected.and_then(|id| rows(&view.report["records"]).iter().find(|row| uuid(&row["id"]) == Some(id))
                 .map(|row| (id, row)));

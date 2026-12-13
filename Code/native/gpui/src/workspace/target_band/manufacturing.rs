@@ -2,13 +2,14 @@
 
 use super::{Workspace, control, field, label, project_choices, rows, section_title, source_status, text, uuid};
 use super::target_constraints::number;
-use crate::workspace::{named_control, named_control_frame};
-use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
+use crate::workspace::{named_control_frame, navigation_control};
+use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod check;
 mod editor;
+mod inspection;
 mod issues;
 mod unit;
 use check::Verification;
@@ -42,7 +43,9 @@ pub(super) struct Manufacturing
 
 impl Manufacturing
 {
-    fn new(report: Value, preferred: Option<Uuid>, cx: &mut Context<Workspace>) -> Self
+    /// @brief 연결 목표에서 진입하면 해당 제조 규칙의 검사 이력을 먼저 연다.
+    fn new(project: &tracewave_core::Project, report: Value, preferred: Option<Uuid>, scroll: &ScrollHandle,
+        cx: &mut Context<Workspace>) -> Self
     {
         let records = rows(&report["records"]);
         let selected = preferred.filter(|id| records.iter().any(|row| uuid(&row["id"]) == Some(*id)))
@@ -50,10 +53,12 @@ impl Manufacturing
         Self { report, selected, limit: None, back: cx.focus_handle().tab_index(65).tab_stop(true),
             new_focus: cx.focus_handle().tab_index(66).tab_stop(true), edit_focus: cx.focus_handle().tab_index(67).tab_stop(true),
             unit_focus: cx.focus_handle().tab_index(88).tab_stop(true),
-            draft: None, unit: None, pending: None, verification: Verification::new(cx), issues: Issues::new(cx), error: None }
+            draft: None, unit: None, pending: None, verification: Verification::new(project, selected, ScrollAnchor::for_handle(scroll.clone()), cx),
+            issues: Issues::new(cx), error: None }
     }
 
-    pub(super) fn render(&self, from_constraints: bool, clean: bool, cx: &mut Context<Workspace>) -> Div
+    /// @brief 창 너비와 편집 상태에 따라 저장 자료와 검사 원문을 배치한다.
+    pub(super) fn render(&self, from_constraints: bool, clean: bool, width: gpui::Pixels, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(draft) = &self.draft
         {
@@ -63,7 +68,14 @@ impl Manufacturing
         {
             return unit.render(self.error.as_deref(), cx);
         }
-        let back = if from_constraints { "기판 제약으로 돌아가기" } else { "목표로 돌아가기" };
+        let back = if from_constraints
+        {
+            "기판 제약으로 돌아가기"
+        }
+        else
+        {
+            "목표로 돌아가기"
+        };
         let records = rows(&self.report["records"]);
         let panel = div().w_full().flex().flex_col().gap_2().child(section_title("설계 규칙 / 제조 규칙"))
             .child(div().flex().flex_wrap().gap_2()
@@ -93,31 +105,46 @@ impl Manufacturing
                 let name = text(&record["name"]);
                 let version = text(&record["version"]);
                 let active = self.selected == Some(id);
-                Some(named_control(format!("manufacturing-rule-{id}"), format!("{name} · {version}"), 69 + index as isize)
-                    .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
+                Some(navigation_control(format!("manufacturing-rule-{id}"), &format!("{name} · {version}"), 69 + index as isize, active)
                     .on_click(cx.listener(move |view, _, _, cx| view.select_manufacturing_rule(id, cx))))
             }));
         let clean = clean && self.pending.is_none();
-        let panel = panel.child(profiles).child(self.verification.render(self.selected, &self.report["revision_id"], clean, cx));
+        let panel = panel.child(profiles)
+            .child(label("manufacturing-review-scope",
+                "기본 DRC는 지정한 한계만 검사합니다. 제조 승인과 RF 성능은 별도 검증이 필요합니다.".to_owned())
+                .bg(rgb(0xfff7e7)).text_color(rgb(0x7c460b)).p_2())
+            .child(self.verification.render(self.selected, &self.report["revision_id"], clean, cx));
         let record = records.iter().find(|record| uuid(&record["id"]) == self.selected);
-        panel.when_some(record, |panel, record| panel.child(self.selected_record(record, clean, cx)))
+        panel.when_some(record, |panel, record| panel.child(self.selected_record(record, clean, width, cx)))
     }
 
-    fn selected_record(&self, record: &Value, clean: bool, cx: &mut Context<Workspace>) -> Div
+    /// @brief 좁은 창에서는 긴 출처 목록보다 검사 상세가 먼저 오도록 한계 표 바로 뒤에 둔다.
+    fn selected_record(&self, record: &Value, clean: bool, width: gpui::Pixels, cx: &mut Context<Workspace>) -> Div
     {
         let fields = &record["fields"];
         let report = self.verification.current(self.selected, &self.report["revision_id"], clean);
         let limits = rows(fields).iter().filter_map(|descriptor| descriptor["key"].as_str()?.strip_suffix(".value")
             .map(|key| Limit::read(fields, descriptor, key))).collect::<Vec<_>>();
-        let picked = self.limit.as_deref().or_else(|| limits.first().map(|limit| limit.key));
+        let picked = self.selected_key();
         let selected = limits.iter().find(|limit| Some(limit.key) == picked);
         let table = div().id("manufacturing-limits").accessibility_id("manufacturing-limits")
-            .role(Role::Group).aria_label("저장 제조 한계").min_w_0().flex_basis(px(600.)).flex_grow(2.).flex().flex_col().gap_1()
+            .role(Role::Group).aria_label("저장 제조 한계").min_w_0().flex().flex_col().gap_1()
+            .child(div().flex().flex_wrap().gap_2().items_center().child(section_title("현재 저장한 제조 규칙"))
+                .when_some(selected, |panel, limit|
+                {
+                    panel.when(clean && project_choices(fields, &format!("{}.unit", limit.key)).count() > 1, |panel|
+                    {
+                        let key = limit.key.to_owned();
+                        panel.child(control("manufacturing-limit-change-unit", "선택한 한계 표시 단위 변경", 88)
+                            .track_focus(&self.unit_focus)
+                            .on_click(cx.listener(move |view, _, window, cx| view.begin_manufacturing_unit(&key, window, cx))))
+                    })
+                }))
             .child(columns(["항목", "한계", "단위", "근거 상태", "현재 판정"]).px_2().bg(rgb(0xe3ebf4)))
             .children(limits.iter().enumerate().map(|(index, limit)| {
                 let active = Some(limit.key) == picked;
                 let key = limit.key.to_owned();
-                let verdict = check::verdict(report, limit.key, limit.verdict);
+                let verdict = self.verification.table_status(report, limit.key, limit.verdict);
                 let caption = if verdict == "적용 안 함" && limit.verdict == "적용 안 함"
                 {
                     format!("{} · {} · {}", limit.title, limit.source, verdict)
@@ -126,13 +153,13 @@ impl Manufacturing
                 {
                     format!("{} · {} {} · {} · {}", limit.title, limit.value, limit.unit, limit.source, verdict)
                 };
-                named_control_frame(format!("manufacturing-limit-{}", limit.key), caption, 82 + index as isize)
-                    .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
+                named_control_frame(format!("manufacturing-limit-{}", limit.key), caption.clone(), 82 + index as isize)
+                    .when(active, |button| button.aria_label(format!("{caption} · 선택됨")).bg(rgb(0xdceaf8)))
                     .child(columns([limit.title, &limit.value, limit.unit, limit.source, verdict]))
-                    .on_click(cx.listener(move |view, _, _, cx| view.select_manufacturing_limit(&key, cx)))
+                    .on_click(cx.listener(move |view, _, window, cx| view.select_manufacturing_limit(&key, window, cx)))
             }));
         let targets = rows(&record["targets"]);
-        let details = div().min_w_0().flex_basis(px(290.)).flex_grow(1.).flex().flex_col().gap_2().p_2()
+        let details = div().min_w_0().flex().flex_col().gap_2().p_2()
             .border_1().border_color(rgb(0xd0d8e3)).child(section_title(text(&record["name"]).to_owned()))
             .child(label("manufacturing-rule-version", format!("자료 개정 · {}", text(&record["version"]))))
             .child(label("manufacturing-rule-id", format!("규칙 ID · {}", text(&record["id"]))))
@@ -145,16 +172,20 @@ impl Manufacturing
                 panel.child(section_title(format!("{} 출처", limit.title)))
                     .child(sources(limit.sources, "", "manufacturing-limit-source"))
                     .when(!limit.note.is_empty(), |panel| panel.child(label("manufacturing-limit-note", limit.note.to_owned())))
-                    .when(clean && project_choices(fields, &format!("{}.unit", limit.key)).count() > 1, |panel| {
-                        let key = limit.key.to_owned();
-                        panel.child(div().flex().child(control("manufacturing-limit-change-unit", "선택한 한계 표시 단위 변경", 88)
-                            .track_focus(&self.unit_focus)
-                            .on_click(cx.listener(move |view, _, window, cx| view.begin_manufacturing_unit(&key, window, cx)))))
-                    })
-                    .when_some(report, |panel, report| panel.child(self.issues.render(report, limit.key, cx)))
             });
 
-        div().flex().flex_wrap().gap_3().items_start().child(table).child(details)
+        let result = picked.zip(self.verification.recorded(self.selected)).map(|(key, (stored, profile))|
+        {
+            self.inspection(stored, profile, key, report.is_some(), cx)
+        });
+        if width < px(1080.)
+        {
+            return div().flex().flex_col().gap_3().child(table)
+                .when_some(result, |panel, result| panel.child(result.flex_basis(gpui::auto()).flex_none()))
+                .child(details);
+        }
+        let saved = div().min_w_0().flex_basis(px(580.)).flex_grow(3.).flex().flex_col().gap_2().child(table).child(details);
+        div().flex().flex_wrap().gap_3().items_start().child(saved).children(result)
     }
 }
 
@@ -176,7 +207,14 @@ impl<'a> Limit<'a>
     {
         let mode = text(field(fields, &format!("{key}.mode")));
         let sources = field(fields, &format!("{key}.source_refs"));
-        let source = if rows(sources).is_empty() { "미지정" } else { "출처 있음" };
+        let source = if rows(sources).is_empty()
+        {
+            "미지정"
+        }
+        else
+        {
+            "출처 있음"
+        };
         let (value, source, verdict) = match mode
         {
             "value" =>
@@ -200,10 +238,23 @@ impl<'a> Limit<'a>
     }
 }
 
+/// @brief 판정은 색과 문자로 함께 구별하고 표 머리글은 같은 열 너비로 정렬한다.
 fn columns(values: [&str; 5]) -> Div
 {
-    div().flex().gap_2().children(values.into_iter().zip([2.2, 0.95, 0.65, 0.85, 1.0]).map(|(value, weight)| {
-        div().flex_basis(px(0.)).flex_grow(weight).min_w_0().p_1().child(value.to_owned())
+    div().flex().gap_2().children(values.into_iter().zip([2.2, 0.95, 0.65, 0.85, 1.0]).enumerate().map(|(index, (value, weight))|
+    {
+        let cell = div().flex_basis(px(0.)).flex_grow(weight).min_w_0().p_1().child(value.to_owned());
+        if index != 4
+        {
+            return cell;
+        }
+        match value
+        {
+            "위반" | "확인 불가" => cell.text_color(rgb(0x962715)),
+            "미평가" => cell.text_color(rgb(0x784000)),
+            "만족" => cell.text_color(rgb(0x146138)),
+            _ => cell,
+        }
     }))
 }
 
@@ -228,7 +279,7 @@ impl Workspace
             {
                 Ok(report) =>
                 {
-                    let view = Manufacturing::new(report, preferred, cx);
+                    let view = Manufacturing::new(&self.project, report, preferred, &self.scroll, cx);
                     view.back.focus(window, cx);
                     band.manufacturing = Some(view);
                     band.edit_error = None;
@@ -265,21 +316,28 @@ impl Workspace
     fn select_manufacturing_rule(&mut self, id: Uuid, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
+            && rows(&view.report["records"]).iter().any(|row| uuid(&row["id"]) == Some(id))
         {
             view.selected = Some(id);
             view.limit = None;
+            view.verification.refresh(&self.project, view.selected);
             view.issues.reset();
             view.error = None;
             cx.notify();
         }
     }
 
-    fn select_manufacturing_limit(&mut self, key: &str, cx: &mut Context<Self>)
+    /// @brief 선택한 한계와 해당 검사 상세가 한 화면에 보이도록 검사 범위부터 표시한다.
+    fn select_manufacturing_limit(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
         {
             view.limit = Some(key.to_owned());
             view.issues.reset();
+            if view.verification.recorded(view.selected).is_some()
+            {
+                view.verification.reveal(window, cx);
+            }
             cx.notify();
         }
     }

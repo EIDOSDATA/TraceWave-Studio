@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 mod history;
 mod integrated;
+mod manufacturing;
 mod quantity_input;
 
 pub use quantity_input::DesktopRuleInput;
@@ -130,60 +131,6 @@ impl Project
         };
         Ok(json!({"revision_id":expected,"target_id":target,"target_name":record["name"],
             "items":items,"selection":selection}))
-    }
-
-    /// @brief 저장 제조 규칙의 버전·수량·출처와 해당 규칙을 참조하는 목표를 읽는다.
-    pub fn desktop_saved_manufacturing(&self, expected: Uuid) -> Result<Value>
-    {
-        if self.saved_revision() != expected
-        {
-            return Err(Error::Conflict("제조 규칙을 조회할 저장 개정이 바뀌었습니다."));
-        }
-        let document = self.read_revision(expected)?;
-        let records = Section::Manufacturing.records(&document).iter().map(|row| {
-            let selection = json!({"section":"manufacturing_profile","record_id":row["id"],"target_id":null,"parameter_id":null});
-            let fields = RuleView::new(&document, &selection, Section::Manufacturing)?.fields()?;
-            let targets = rows(&document["targets"]).iter().filter(|target| target["constraints"]["manufacturing_profile_id"] == row["id"])
-                .map(|target| json!({"id":target["id"],"name":target["name"]})).collect::<Vec<_>>();
-            Ok(json!({"id":row["id"],"name":row["name"],"version":row["version"],"fields":fields,"targets":targets}))
-        }).collect::<Result<Vec<_>>>()?;
-        Ok(json!({"revision_id":expected,"records":records}))
-    }
-
-    /// @brief 저장 개정, 제조 규칙 하나와 지정 범위에서 기본 DRC 규칙별 판정을 계산한다.
-    pub fn desktop_check_saved_manufacturing(&self, expected: Uuid, profile: Uuid, inclusion: &str) -> Result<Value>
-    {
-        if self.saved_revision() != expected
-        {
-            return Err(Error::Conflict("제조 규칙을 검사할 저장 개정이 바뀌었습니다."));
-        }
-        let document = self.read_revision(expected)?;
-        let mut report = super::design_validation::check_manufacturing(&document, profile, inclusion)?;
-        report["conductor_labels"] = json!(canvas_scene::labels(rows(&document["geometry"]))?);
-        history::record(self, history::Kind::Manufacturing, &report)?;
-        Ok(report)
-    }
-
-    /// @brief 기존 제조 규칙 또는 새 규칙의 기본 입력 서술자를 조회한다.
-    pub fn desktop_manufacturing_edit_fields(&self, expected: Uuid, record: Option<Uuid>) -> Result<Vec<Value>>
-    {
-        self.check_rule_revision(expected)?;
-        if self.saved_revision() != expected
-        {
-            return Err(Error::Conflict("미저장 변경을 저장한 뒤 제조 규칙을 편집하십시오."));
-        }
-        let document = self.read_revision(expected)?;
-        let selection = json!({"section":"manufacturing_profile","record_id":record,"target_id":null,"parameter_id":null});
-        RuleView::new(&document, &selection, Section::Manufacturing)?.fields()
-    }
-
-    /// @brief 제조 규칙 변경에 기존 수량 검증, 영수증과 개정 이력을 사용한다.
-    pub fn apply_desktop_manufacturing(&mut self, expected: Uuid, record: Option<Uuid>, command: Uuid, values: &Value, reason: &str)
-        -> Result<MoveReceipt>
-    {
-        let edit = json!({"selection":{"section":"manufacturing_profile","record_id":record,"target_id":null,"parameter_id":null},
-            "operation":"set","reason":reason,"values":values});
-        self.submit_desktop_rule_edit(expected, command, b"desktop.design.rules.manufacturing", &edit)
     }
 
     /// @brief 저장한 기대 관계와 양쪽 도체를 같은 개정에서 읽는다.
