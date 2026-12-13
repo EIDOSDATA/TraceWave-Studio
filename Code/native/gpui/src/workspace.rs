@@ -31,6 +31,7 @@ mod port_view;
 pub(super) use job_view::job_state_label;
 mod pcb_import;
 mod problems_view;
+mod rule_names;
 mod project_bar;
 mod review_layout;
 mod solver_conditions;
@@ -1050,9 +1051,12 @@ impl Render for Workspace
         }
         if let Some(problems) = self.problems.as_ref().filter(|_| self.pane == Pane::Problems)
         {
-            let contents = view.when_some(self.error.clone(), |panel, error| {
+            let (body, inspector) = problems.render(&self.project, &self.drawing, &self.visibility, cx);
+            let contents = view.when_some(self.error.clone(), |panel, error|
+            {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
-            }).child(problems.render(&self.project, &self.drawing, &self.visibility, cx));
+            }).child(body);
+            let contents = self.review_layout(contents, inspector, compact, viewport.width < px(890.), cx);
             return self.studio_shell(contents, cx);
         }
         if let Some(jobs) = self.jobs.as_ref().filter(|_| self.pane == Pane::Jobs)
