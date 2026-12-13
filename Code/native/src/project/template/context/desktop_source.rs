@@ -10,6 +10,7 @@ use uuid::Uuid;
 const SOURCE_LIMIT: u64 = 32 * 1024 * 1024;
 
 mod archive;
+mod review;
 
 impl Project
 {
@@ -78,6 +79,12 @@ impl Project
 /// @brief 직접 보관한 PDF의 형식과 원문 해시를 확인한다. 압축 파일의 해시는 대신 쓰지 않는다.
 fn verify_source_pdf(evidence: &Value, path: &Path) -> Result<PathBuf>
 {
+    Ok(read_source_pdf(evidence, path)?.0)
+}
+
+/// @brief 해시 대조와 사본 저장에서 동일한 PDF 바이트를 쓰고 파일을 다시 읽지 않는다.
+fn read_source_pdf(evidence: &Value, path: &Path) -> Result<(PathBuf, Vec<u8>)>
+{
     let digest = evidence["sha256"].as_str()
         .ok_or(Error::Unsupported("선택한 출처에 직접 검증할 PDF 해시가 없습니다."))?;
     let path = path.canonicalize()?;
@@ -90,7 +97,7 @@ fn verify_source_pdf(evidence: &Value, path: &Path) -> Result<PathBuf>
     {
         return Err(Error::Integrity("선택한 PDF의 바이트가 저장된 출처 해시와 다릅니다."));
     }
-    Ok(path)
+    Ok((path, bytes))
 }
 
 /// @brief 템플릿의 입력 역할 UUID로 채택 시점과 현재 개정의 같은 매개변수를 찾는다.

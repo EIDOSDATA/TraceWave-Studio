@@ -1098,6 +1098,10 @@ impl Render for Workspace
             });
             return self.studio_shell(contents, cx);
         }
+        if let Some(properties) = self.geometry_properties.as_ref().filter(|editor| editor.showing_source())
+        {
+            return self.studio_shell(view.child(properties.render(cx)), cx);
+        }
         self.geometry_property_focus.get_or_insert_with(|| cx.focus_handle().tab_index(46).tab_stop(true));
         self.entity_focus.get_or_insert_with(|| design_panels::EntityRows::new(window, cx));
         self.drawing_tool_focus.get_or_insert_with(|| [33, 34].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));

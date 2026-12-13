@@ -1,6 +1,7 @@
 //! @brief 선택한 도체의 원본 속성을 확인하고 저장 개정의 편집을 검토한다.
 
-use gpui::{Context, Div, Entity, FocusHandle, Window, div, prelude::*, rgb};
+use super::focus_reveal::FocusTarget;
+use gpui::{Context, Div, Entity, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
@@ -41,13 +42,13 @@ pub(super) struct GeometryProperties
     from_problem: bool,
     applied: bool,
     source: Option<source::SourceView>,
-    source_entry: FocusHandle,
+    source_entry: FocusTarget,
 }
 
 impl GeometryProperties
 {
     fn new(revision: Uuid, geometry: Uuid, caption: String, definitions: &[Value], requested: Option<&str>,
-        cx: &mut Context<Workspace>) -> Self
+        window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let lookup = |key: &str| definitions.iter().find(|field| field["key"] == key);
         let fields = FIELD_KEYS.into_iter().enumerate()
@@ -90,7 +91,7 @@ impl GeometryProperties
             }).collect();
         Self {revision,geometry,command:Uuid::new_v4(),caption,provenance,fields,
             from_problem:requested.is_some(),applied:false,source:None,
-            source_entry:cx.focus_handle().tab_index(68).tab_stop(true)}
+            source_entry: FocusTarget::new(68, window, cx) }
     }
 
     fn changes(&self, cx: &Context<Workspace>) -> Result<Value>
@@ -133,9 +134,9 @@ impl GeometryProperties
                     .on_click(cx.listener(|workspace,_,window,cx| workspace.save_geometry_properties(window,cx))))
                 .when(!self.applied, |actions| actions.child(control("cancel-geometry-properties","취소",67)
                     .on_click(cx.listener(|workspace,_,window,cx| workspace.close_geometry_properties(window,cx)))))
-                .when(!self.from_problem, |actions| actions.child(control("geometry-open-source","출처와 채택 이력",68)
-                    .track_focus(&self.source_entry)
-                    .on_click(cx.listener(|workspace,_,window,cx| workspace.open_geometry_source(window,cx))))))
+                .when(!self.from_problem, |actions| actions.child(self.source_entry.track(
+                    control("geometry-open-source", "출처와 채택 이력", 68)
+                        .on_click(cx.listener(|workspace, _, window, cx| workspace.open_geometry_source(window, cx)))))))
     }
 }
 
@@ -174,7 +175,7 @@ impl Workspace
             let caption = self.drawing.name(geometry).or_else(|| definitions.iter()
                 .find(|field| field["key"] == "name").and_then(|field| field["value"].as_str()).filter(|name| !name.is_empty()))
                 .map_or_else(|| geometry.to_string(), str::to_owned);
-            let editor = GeometryProperties::new(revision, geometry, caption, &definitions, requested, cx);
+            let editor = GeometryProperties::new(revision, geometry, caption, &definitions, requested, window, cx);
             if requested.is_some() && editor.fields.is_empty()
             {
                 return Err(Error::Unsupported("이 검사 입력은 도체 창의 직접 입력란에서 편집할 수 없습니다."));

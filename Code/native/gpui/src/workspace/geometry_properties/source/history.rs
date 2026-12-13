@@ -2,13 +2,14 @@
 
 use super::{Workspace, control, label, rows, section_title, text};
 use crate::workspace::named_control;
-use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Role, Window, div, prelude::*, rgb};
+use super::FocusTarget;
 use serde_json::Value;
 
 pub(super) struct View
 {
     pub(super) page: Value,
-    heading: FocusHandle,
+    pub(super) heading: FocusTarget,
     selected: usize,
     offset: usize,
     previous: Vec<usize>,
@@ -16,9 +17,9 @@ pub(super) struct View
 
 impl View
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self {page:Value::Null,heading:cx.focus_handle().tab_index(53).tab_stop(true),
+        Self {page:Value::Null,heading:FocusTarget::new(54, window, cx),
             selected:0,offset:0,previous:Vec::new()}
     }
 
@@ -32,9 +33,9 @@ impl View
     {
         let entries = rows(&self.page["rows"]);
         let heading = div().flex().flex_col().gap_2()
-            .child(div().id("geometry-history-heading").accessibility_id("geometry-history-heading")
-                .role(Role::Group).aria_label("도체 변경 이력").track_focus(&self.heading)
-                .child(section_title("도체 변경 이력")))
+            .child(self.heading.track_section(div().id("geometry-history-heading").accessibility_id("geometry-history-heading")
+                .role(Role::Group).aria_label("도체 변경 이력")
+                .child(section_title("도체 변경 이력"))))
             .when_some(adoption["record_hash"].as_str(), |panel, hash| {
                 panel.child(label("geometry-history-origin", format!("현재 보존 중인 최초 출처 채택 기록 {hash}")))
             })
@@ -50,7 +51,7 @@ impl View
                 };
                 let current = self.selected == index;
                 let title = format!("{action} · {}",text(&change["revision_id"]));
-                named_control(format!("geometry-history-row-{index}"), title, 54 + index as isize)
+                named_control(format!("geometry-history-row-{index}"), title, 55 + index as isize)
                     .aria_selected(current).when(current, |row| row.bg(rgb(0xdceaf8)))
                     .on_click(cx.listener(move |workspace,_,_,cx| {
                         if let Some(view) = workspace.geometry_properties.as_mut().and_then(|editor| editor.source.as_mut())
