@@ -311,7 +311,7 @@ impl ResultView
     fn select(&mut self, project: &Project, source: Value)
     {
         let description = project.describe_result(&source);
-        if matches!(self.tab, Tab::Network | Tab::Smith) && let Ok(detail) = &description
+        if self.docked() && let Ok(detail) = &description
             && workbench::same_result(&self.detail, detail)
         {
             self.detail = detail.clone();

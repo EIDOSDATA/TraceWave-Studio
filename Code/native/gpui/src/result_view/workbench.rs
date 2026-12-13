@@ -79,7 +79,7 @@ impl ResultView
     /// @brief 분석 탭에서 제공하는 속성만 오른쪽에 표시한다.
     pub(super) fn docked(&self) -> bool
     {
-        matches!(self.tab, Tab::Network | Tab::Smith)
+        matches!(self.tab, Tab::Network | Tab::Smith | Tab::Power)
     }
 
     fn properties(&self) -> Div
@@ -94,6 +94,7 @@ impl ResultView
         {
             Tab::Network => self.network.properties(&self.detail, self.source_identity()),
             Tab::Smith => self.smith.properties(&self.detail, self.source_identity()),
+            Tab::Power => self.power.properties(self),
             _ => self.source_identity(),
         }
     }
@@ -105,7 +106,7 @@ impl ResultView
             .child(section_title(title))
             .when(self.docked() && self.detail.is_object(), |bar|
             {
-                let button = control("network-change-source", "다른 결과 선택", 33);
+                let button = control("network-change-source", "다른 결과 선택", 20);
                 bar.child(command(button, cx, |view, _| Some(view.source_focus())))
             })
     }
@@ -156,6 +157,7 @@ impl ResultView
         {
             Tab::Network => self.network.chart_handle(),
             Tab::Smith => self.smith.chart_handle(),
+            Tab::Power => self.power.focus_handle(self),
             _ => None,
         }
     }

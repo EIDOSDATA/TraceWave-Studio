@@ -1,104 +1,157 @@
-//! @brief 봉인한 전력 성분의 관측 주파수, 효율의 분모와 실제 기록 상태를 표시한다.
+//! @brief 봉인한 관측의 전력과 효율을 표시하고 원본 파일과 계산 조건을 분리한다.
 
-use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, px};
+mod rows;
+#[cfg(test)]
+mod tests;
+
+use gpui::{Context, Div, FocusHandle, FontWeight, Role, ScrollHandle, Window, div, prelude::*, rgb};
 use serde_json::Value;
 
 use super::network::impedance;
-use super::{ResultView, array, power_row, source_conditions, status, table_with_spans, warnings};
-use crate::workspace::{Workspace, scroll_focus, section_title};
+use super::{ResultView, array, source_conditions, status, table_with_spans, warnings, workbench};
+use crate::workspace::{FocusTarget, Workspace, section_title};
+use rows::{component_rows, efficiency_rows};
 
+/// @brief 원본 전환 시 관측 선택 또는 미기록 안내로 이동하고 표별로 독립적인 초점을 제공한다.
 pub(super) struct PowerView
 {
-    table_focus: FocusHandle,
-    efficiency_focus: FocusHandle,
-    table_anchor: ScrollAnchor,
-    efficiency_anchor: ScrollAnchor,
-    _scroll: [Subscription; 2],
+    entry: FocusTarget,
+    table_focus: FocusTarget,
+    efficiency_focus: FocusTarget,
 }
 
 impl PowerView
 {
-    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    /// @brief 작업대의 실제 스크롤 영역에 맞춰 초점을 이동한다.
+    pub(super) fn new(_scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let table_focus = cx.focus_handle().tab_index(35).tab_stop(true);
-        let efficiency_focus = cx.focus_handle().tab_index(36).tab_stop(true);
-        let table_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let efficiency_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let subscriptions = [
-            scroll_focus(&table_focus, &table_anchor, window, cx),
-            scroll_focus(&efficiency_focus, &efficiency_anchor, window, cx),
-        ];
-        Self { table_focus, efficiency_focus, table_anchor, efficiency_anchor, _scroll:subscriptions }
+        Self
+        {
+            entry: FocusTarget::new(32, window, cx),
+            table_focus: FocusTarget::new(35, window, cx),
+            efficiency_focus: FocusTarget::new(36, window, cx),
+        }
     }
 
-    pub(super) fn render(&self, view: &ResultView, cx: &mut Context<Workspace>) -> Div
+    /// @brief 원본 오류로 표를 표시할 수 없으면 사라진 단추에 초점을 주지 않는다.
+    pub(super) fn focus_handle(&self, view: &ResultView) -> Option<FocusHandle>
+    {
+        (view.detail.is_object() && view.error.is_none()).then(|| self.entry.handle())
+    }
+
+    /// @brief 자료 전체의 해시와 해당 주파수의 NF2FF 원본 해시를 서로 다른 속성으로 둔다.
+    pub(super) fn properties(&self, view: &ResultView) -> Div
     {
         let detail = &view.detail;
-        let metrics = &view.metrics;
-        let conditions = source_conditions("power", detail, view.source_identity(), reference(&detail["descriptor"]));
-        let samples = array(&metrics["rows"]);
-        let selected = samples.get(view.frequency).and_then(|sample| sample["frequency_hz"].as_f64().map(|frequency| (sample, frequency)));
-        let main = div().flex_1().min_w(px(310.)).flex().flex_col().gap_2();
-        let main = match selected
+        let panel = div().min_w_0().flex().flex_col().gap_2()
+            .child(source_conditions("power", detail, view.source_identity(), reference(&detail["descriptor"]))
+                .w_full().border_0().bg(rgb(0xffffff)));
+        let Ok(Some((sample, hz))) = observation(detail, &view.metrics, view.frequency) else
         {
-            Some((sample, frequency)) if metrics["status"] != "unavailable" => main
-                .child(view.frequency_controls(samples.len(), frequency, cx))
-                .child(self.components_table(metrics, sample, frequency))
-                .child(self.efficiency_table(metrics, frequency))
-                .children(array(&sample["reasons"]).iter().filter_map(Value::as_str).enumerate()
-                    .map(|(index, text)| status(format!("result-power-reason-{index}"), text.to_owned()))),
-            _ if view.error.is_none() => main.child(super::empty::recording_status("result-power-state","전력과 효율 미기록")),
-            _ => main,
+            return panel;
         };
-        div().flex().flex_wrap().items_start().gap_3()
-            .child(main.child(warnings(metrics)))
-            .child(conditions)
+        panel.child(div().min_w_0().flex().flex_col().gap_1().px_2()
+            .child(section_title("방사 기록").text_sm().font_weight(FontWeight::SEMIBOLD))
+            .child(status("power-selected-frequency", format!("선택 관측 {:.9} GHz", hz / 1e9)))
+            .children(array(&sample["source_refs"]).iter().enumerate().map(|(index, source)|
+            {
+                div().min_w_0().flex().flex_col().gap_1()
+                    .when_some(source["uri"].as_str(), |panel, uri|
+                    {
+                        panel.child(status(format!("power-raw-file-{index}"), format!("원본 {uri}")))
+                    })
+                    .when_some(source["sha256"].as_str(), |panel, digest|
+                    {
+                        panel.child(status(format!("power-raw-digest-{index}"), format!("방사 원본 SHA-256 {digest}")))
+                    })
+            })))
     }
 
-    /// @brief 독립 적분 원문이 미기록인 전력 항목에는 빈 값과 상태를 표시한다.
-    fn components_table(&self, metrics: &Value, sample: &Value, frequency: f64) -> Stateful<Div>
+    /// @brief 동일 원본으로 확인한 관측만 표시하고 포트 전용 자료는 미기록으로 남긴다.
+    pub(super) fn render(&self, view: &ResultView, cx: &mut Context<Workspace>) -> Div
     {
-        div().id("result-power-focus").accessibility_id("result-power-focus").role(Role::Group)
-            .aria_label("관측 주파수의 전력 성분").track_focus(&self.table_focus).anchor_scroll(Some(self.table_anchor.clone()))
-            .flex().flex_col().gap_1().child(section_title("전력 성분"))
-            .child(table_with_spans("result-power-table", "전력 성분 표", &["성분", "기록 값", "기준", "상태"],
-                &[3, 4, 2, 3], component_rows(metrics, sample, frequency)))
+        let metrics = &view.metrics;
+        let main = div().min_w_0().w_full().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c));
+        if view.error.is_some() && metrics.is_null()
+        {
+            return main;
+        }
+        let entry = div().id("result-power-observation").accessibility_id("result-power-observation")
+            .role(Role::Group).border_1().border_color(rgb(0xffffff)).p_1()
+            .focus(|style| style.border_color(rgb(0x1464ce)));
+        let (sample, hz) = match observation(&view.detail, metrics, view.frequency)
+        {
+            Ok(Some(record)) => record,
+            Ok(None) =>
+            {
+                return main.child(self.entry.track(entry.aria_label("전력과 효율 미기록")
+                    .child(super::empty::recording_status("result-power-state", "전력과 효율 미기록"))))
+                    .child(warnings(metrics));
+            }
+            Err(reason) =>
+            {
+                return main.child(self.entry.track(entry.role(Role::Alert).aria_label(reason).child(reason)));
+            }
+        };
+        let count = array(&metrics["rows"]).len();
+        let caption = format!("기록 {} / {count} · {:.9} GHz", view.frequency + 1, hz / 1e9);
+        main.child(self.entry.track(entry.aria_label(caption)
+                .child(view.frequency_controls(count, hz, cx))
+                .child(status("result-power-sample-count", format!("관측 {} / {count} · 기록 주파수만 표시", view.frequency + 1)))))
+            .child(self.components_table(metrics, sample, hz))
+            .when(sample["power_order_status"] == "requires_review", |panel|
+            {
+                panel.child(div().id("result-power-review").accessibility_id("result-power-review").role(Role::Status)
+                    .aria_label("전력 순서와 효율 검토 필요").p_2().bg(rgb(0xfff6e8)).text_color(rgb(0x884403))
+                    .child("전력 순서와 효율을 확인하십시오. 음수와 100%를 넘는 값도 그대로 표시합니다."))
+            })
+            .child(self.efficiency_table(metrics, sample, hz))
+            .children(array(&sample["reasons"]).iter().filter_map(Value::as_str).enumerate()
+                .map(|(index, text)| status(format!("result-power-reason-{index}"), text.to_owned())))
+            .child(warnings(metrics))
     }
 
-    fn efficiency_table(&self, metrics: &Value, frequency: f64) -> Stateful<Div>
+    /// @brief 전력 성분별 원자료와 계산 근거를 따로 읽고 미기록 손실과 잔차를 구분한다.
+    fn components_table(&self, metrics: &Value, sample: &Value, hz: f64) -> Div
     {
-        let rows = matching(metrics, frequency).filter(|row| !power_component(row)).map(power_row).collect();
-        div().id("result-efficiency-focus").accessibility_id("result-efficiency-focus").role(Role::Group)
-            .aria_label("관측 주파수의 효율과 지향성").track_focus(&self.efficiency_focus)
-            .anchor_scroll(Some(self.efficiency_anchor.clone()))
-            .flex().flex_col().gap_1().child(section_title("효율과 방사 지표"))
+        self.table_focus.track(div().id("result-power-focus").accessibility_id("result-power-focus").role(Role::Group)
+            .aria_label("관측 주파수의 전력 성분").border_1().border_color(rgb(0xffffff))
+            .focus(|style| style.border_color(rgb(0x1464ce)))
+            .min_w_0().flex().flex_col().gap_1().child(section_title("전력 성분").text_sm().font_weight(FontWeight::SEMIBOLD))
+            .child(table_with_spans("result-power-table", "전력 성분 표", &["성분", "기록 값", "기록 / 근거", "상태"],
+                &[10, 11, 9, 7], component_rows(metrics, sample, hz))))
+    }
+
+    /// @brief 효율은 선택 표본의 원래 분모와 백분율 표현 상태를 함께 표시한다.
+    fn efficiency_table(&self, metrics: &Value, sample: &Value, hz: f64) -> Div
+    {
+        self.efficiency_focus.track(div().id("result-efficiency-focus").accessibility_id("result-efficiency-focus").role(Role::Group)
+            .aria_label("관측 주파수의 효율과 지향성").border_1().border_color(rgb(0xffffff))
+            .focus(|style| style.border_color(rgb(0x1464ce)))
+            .min_w_0().flex().flex_col().gap_1().child(section_title("효율과 방사 지표").text_sm().font_weight(FontWeight::SEMIBOLD))
             .child(table_with_spans("result-efficiency-table", "효율과 방사 지표 표", &["성분", "기록 값", "분모", "상태"],
-                &[3, 3, 2, 3], rows))
+                &[10, 11, 9, 7], efficiency_rows(metrics, sample, hz))))
     }
 }
 
-fn component_rows(metrics: &Value, sample: &Value, frequency: f64) -> Vec<(String, Vec<String>)>
+/// @brief 표본이 없는 결과와 다른 원본의 응답 또는 유효하지 않은 선택을 구별한다.
+fn observation<'a>(detail: &Value, metrics: &'a Value, index: usize) -> Result<Option<(&'a Value, f64)>, &'static str>
 {
-    let mut rows: Vec<_> = matching(metrics, frequency).filter(|row| power_component(row)).map(power_row).collect();
-    if array(&sample["independent_losses"]).is_empty()
+    if !workbench::same_result(detail, metrics)
     {
-        let losses = [("conductor", "도체 독립 손실"), ("dielectric", "유전체 독립 손실")];
-        rows.extend(losses.into_iter().map(|(id, title)| (format!("result-power-{id}-loss"),
-            vec![title.to_owned(), "—".to_owned(), "독립 흡수 적분".to_owned(), "미기록".to_owned()])));
+        return Err("선택한 원본과 전력 기록의 봉인 정보가 다릅니다. 결과를 다시 선택하십시오.");
     }
-    rows
+    if metrics["status"] == "unavailable"
+    {
+        return Ok(None);
+    }
+    let sample = array(&metrics["rows"]).get(index).ok_or("선택한 전력 관측을 찾을 수 없습니다.")?;
+    let hz = sample["frequency_hz"].as_f64().filter(|hz| hz.is_finite() && *hz > 0.)
+        .ok_or("선택한 전력 관측의 주파수를 확인할 수 없습니다.")?;
+    Ok(Some((sample, hz)))
 }
 
-fn power_component(row: &Value) -> bool
-{
-    row["unit"] == "W*s^2" || row["key"] == "relative_residual"
-}
-
-fn matching(metrics: &Value, frequency: f64) -> impl Iterator<Item = &Value>
-{
-    array(&metrics["table_rows"]).iter().filter(move |row| row["frequency_hz"].as_f64() == Some(frequency))
-}
-
+/// @brief 주파수 의존 기준은 고정값으로 단정하지 않고 주파수별 원본 기록으로 안내한다.
 pub(super) fn reference(descriptor: &Value) -> String
 {
     if descriptor["z0_frequency_dependent"] == true
@@ -107,7 +160,8 @@ pub(super) fn reference(descriptor: &Value) -> String
     }
     let names = array(&descriptor["port_names"]);
     let values = array(&descriptor["z0_ohm"]);
-    let ports = names.iter().enumerate().filter_map(|(index, name)| {
+    let ports = names.iter().enumerate().filter_map(|(index, name)|
+    {
         let name = name.as_str()?;
         Some(format!("{name} / {}", impedance(values.get(index).unwrap_or(&Value::Null))))
     }).collect::<Vec<_>>();
@@ -116,32 +170,4 @@ pub(super) fn reference(descriptor: &Value) -> String
         return "포트 / Z0 미기록".to_owned();
     }
     format!("포트 / Z0 {}", ports.join(" · "))
-}
-
-#[cfg(test)]
-mod tests
-{
-    use super::component_rows;
-    use serde_json::json;
-
-    #[test]
-    fn displays_recorded_signed_residual_and_missing_independent_losses()
-    {
-        let metrics = json!({"table_rows":[
-            {"frequency_hz":2500000000.,"key":"residual","label":"전력 수지 잔차","unit":"W*s^2",
-                "state":"computed_unvalidated","value":-2e-30},
-            {"frequency_hz":2800000000.,"key":"residual","label":"전력 수지 잔차","unit":"W*s^2",
-                "state":"not_recorded","value":null},
-            {"frequency_hz":2500000000.,"key":"total_efficiency","label":"총 효율","unit":"%",
-                "state":"computed_unvalidated","value":1.,"denominator":"incident"},
-        ]});
-        let sample = json!({"independent_losses":[]});
-        let rows = component_rows(&metrics, &sample, 2500000000.);
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].1[1], "-2.00000000e-30 W·s²");
-        assert!(rows[1..].iter().all(|(_, cells)| cells[1] == "—" && cells[3] == "미기록"));
-        let later = component_rows(&metrics, &sample, 2800000000.);
-        assert_eq!(later[0].1[1], "—");
-        assert_eq!(later[0].1[3], "미기록");
-    }
 }
