@@ -6,7 +6,7 @@ use super::{Div, Value, scalar, table_with_spans};
 pub(super) fn criterion_cells(row: &Value) -> Vec<String>
 {
     let coverage = &row["coverage"];
-    let counts = format!("{} / {}", number(&coverage["available"]), number(&coverage["required"]));
+    let counts = format!("가용 {} · 필요 {}", number(&coverage["available"]), number(&coverage["required"]));
     let limit = &row["limit"];
     let threshold = match (row["operator"].as_str(), limit["value"].as_f64())
     {
@@ -32,7 +32,7 @@ pub(super) fn criterion_table(title: &'static str, criteria: &[Value]) -> gpui::
     {
         (format!("target-assessment-criterion-{index}"), criterion_cells(row))
     }).collect();
-    table_with_spans("target-assessment-criteria", title, &["지표", "한계", "가능 / 요구", "판정", "이유"],
+    table_with_spans("target-assessment-criteria", title, &["지표", "한계", "표본 수", "판정", "이유"],
         &[2, 2, 2, 2, 4], rows)
 }
 

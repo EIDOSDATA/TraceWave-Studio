@@ -62,7 +62,7 @@ impl GridStudy
     /// @brief 방사와 판정 탭으로 돌아오면 현재 탭을 포함한 이름을 읽고 첫 명령으로 이동할 수 있다.
     fn heading(&self, saved: bool) -> Div
     {
-        let title = "프로젝트 연구 / 격자 수렴";
+        let title = "격자 수렴 연구";
         let section = if saved
         {
             "저장한 연구"
@@ -71,8 +71,8 @@ impl GridStudy
         {
             match self.page
             {
-                StudyPage::Setup => "격자 / 해석 조건",
-                StudyPage::Recording => "방사 / 독립 손실",
+                StudyPage::Setup => "격자와 해석 조건",
+                StudyPage::Recording => "방사와 독립 손실",
                 StudyPage::Criteria => "초기 판정 기준",
             }
         };

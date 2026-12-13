@@ -19,7 +19,7 @@ impl GridStudy
             levels = levels.child(command(control("grid-study-level-remove", "마지막 수준 삭제", 49),
                 cx, Workspace::remove_study_level));
         }
-        let grid = column("격자 수준 / 거친 격자부터", 244.)
+        let grid = column("격자 수준 · 거친 격자부터", 244.)
             .child(self.fields[0].render())
             .children(self.levels.iter().map(Field::render))
             .child(levels);

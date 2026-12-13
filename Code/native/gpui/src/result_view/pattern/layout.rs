@@ -18,7 +18,7 @@ impl PatternView
     /// @brief 수치 표에서 출발해도 원래 관측 주파수와 방향을 기존 차트에 전달한다.
     pub(in crate::result_view) fn mode_strip(&self, values: bool, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        let tabs = [("radiation-mode-cut", "2D 절단면"), ("radiation-mode-3d", "3D 패턴"), ("radiation-mode-values", "편파 / 수치 표")];
+        let tabs = [("radiation-mode-cut", "2D 절단면"), ("radiation-mode-3d", "3D 패턴"), ("radiation-mode-values", "편파 수치표")];
         div().id("radiation-mode-tabs").accessibility_id("radiation-mode-tabs").role(Role::TabList).aria_label("방사 보기")
             .flex().flex_wrap().gap_1().bg(rgb(0xf4f7fb)).border_b_1().border_color(rgb(0xd5deea))
             .children(tabs.into_iter().enumerate().map(|(index, (id, title))|
@@ -77,7 +77,7 @@ impl PatternView
             view.load_radiation(project);
             None
         }));
-        let units = self.tool_focus[1].track(command(control("radiation-cut-scale", "선형 / dB", 45), cx, |view, _|
+        let units = self.tool_focus[1].track(command(control("radiation-cut-scale", "선형·dB 전환", 45), cx, |view, _|
         {
             view.pattern.decibels = !view.pattern.decibels;
             None

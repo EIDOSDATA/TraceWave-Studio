@@ -34,7 +34,7 @@ impl OutputView
     pub(in crate::output_view) fn manufacturing(&self, cx: &mut Context<Workspace>) -> Div
     {
         let mut contents = div().min_w_0().w_full().flex().flex_col().gap_2()
-            .child(section_title(if self.pcb.tab == Tab::Job { "제조 파일 묶음" } else { "PCB / CAM 교환" }))
+            .child(section_title(if self.pcb.tab == Tab::Job { "제조 파일 묶음" } else { "PCB와 CAM 교환" }))
             .child(self.pcb_tabs(cx));
         if self.pcb.tab == Tab::KiCad
         {

@@ -22,7 +22,7 @@ impl TerminalDraft
                 format!("도면에서 {title}에 연결할 도체를 고르십시오."))))
             .when(self.choices.is_empty(), |panel| panel.child(label("port-terminal-candidates-empty", "선택할 도체가 없습니다.".to_owned())))
             .when(!self.choices.is_empty(), |panel| panel.child(label("port-terminal-candidates-page",
-                format!("{}~{end} / {}개", self.offset + 1, self.choices.len()))))
+                format!("{}~{end}번 · 총 {}개", self.offset + 1, self.choices.len()))))
             .child(div().flex().flex_wrap().gap_2()
                 .when(self.offset > 0, |row| row.child(self.previous.track(control("port-terminal-candidates-previous", "이전 도체", 96)
                     .on_click(cx.listener(|view, _, window, cx| view.page_port_terminal_choices(false, window, cx))))))

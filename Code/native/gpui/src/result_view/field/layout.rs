@@ -16,10 +16,10 @@ impl FieldView
         if self.description["status"] == "unavailable"
         {
             let state = div().id("field-state").accessibility_id("field-state").role(Role::Status)
-                .aria_label("내부 E/H 필드 미기록").flex().flex_col().gap_1().p_3()
+                .aria_label("내부 전기장·자기장 미기록").flex().flex_col().gap_1().p_3()
                 .bg(rgb(0xf4f7fb)).border_1().border_color(rgb(0xd5deea))
                 .focus(|style| style.border_color(rgb(0x1464ce)))
-                .child("내부 E/H 필드 미기록")
+                .child("내부 전기장·자기장 미기록")
                 .child(status("field-state-source", "선택한 결과의 기록 설정과 원본 개정을 확인하십시오.".to_owned()));
             return panel.child(self.chart_focus.track(state));
         }
@@ -42,20 +42,20 @@ impl FieldView
         let name = component["label"].as_str().unwrap_or("성분 미정");
         let unit = match monitor["unit"].as_str()
         {
-            Some("V*s/m") => "V·s/m",
-            Some("A*s/m") => "A·s/m",
+            Some("V*s/m") => "V·s·m⁻¹",
+            Some("A*s/m") => "A·s·m⁻¹",
             Some(unit) => unit,
             None => "단위 미정",
         };
         let axis = AXIS_NAMES[self.normal];
         let count = self.plane_count();
-        let title = format!("{name} · {axis} {} mm · {} / {count}", image.position_mm, self.plane + 1);
+        let title = format!("{name} · {axis} {} mm · 단면 {}번 · 총 {count}개", image.position_mm, self.plane + 1);
         let [u_axis, v_axis] = IN_PLANE_AXES[self.normal].map(str::to_ascii_uppercase);
         let columns = image.u.len();
         let rows = image.v.len();
         let extent = format!("{u_axis} {}…{} mm · {v_axis} {}…{} mm",
             image.u[0], image.u[columns - 1], image.v[0], image.v[rows - 1]);
-        let coordinate = format!("{u_axis} {} mm · {v_axis} {} mm · {} / {}",
+        let coordinate = format!("{u_axis} {} mm · {v_axis} {} mm · 표본 {}번 · 총 {}개",
             image.u[self.marker % columns], image.v[self.marker / columns], self.marker + 1, image.samples.len());
         let point = image.samples[self.marker];
         let value = match point.complex

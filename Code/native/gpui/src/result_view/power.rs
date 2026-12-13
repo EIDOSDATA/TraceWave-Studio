@@ -94,10 +94,10 @@ impl PowerView
             }
         };
         let count = array(&metrics["rows"]).len();
-        let caption = format!("기록 {} / {count} · {:.9} GHz", view.frequency + 1, hz / 1e9);
+        let caption = format!("기록 {}번 · 총 {count}개 · {:.9} GHz", view.frequency + 1, hz / 1e9);
         main.child(self.entry.track(entry.aria_label(caption)
                 .child(view.frequency_controls(count, hz, cx))
-                .child(status("result-power-sample-count", format!("관측 {} / {count} · 기록 주파수만 표시", view.frequency + 1)))))
+                .child(status("result-power-sample-count", format!("관측 {}번 · 총 {count}개 · 기록 주파수만 표시", view.frequency + 1)))))
             .child(self.components_table(metrics, sample, hz))
             .when(sample["power_order_status"] == "requires_review", |panel|
             {
@@ -118,7 +118,7 @@ impl PowerView
             .aria_label("관측 주파수의 전력 성분").border_1().border_color(rgb(0xffffff))
             .focus(|style| style.border_color(rgb(0x1464ce)))
             .min_w_0().flex().flex_col().gap_1().child(section_title("전력 성분").text_sm().font_weight(FontWeight::SEMIBOLD))
-            .child(table_with_spans("result-power-table", "전력 성분 표", &["성분", "기록 값", "기록 / 근거", "상태"],
+            .child(table_with_spans("result-power-table", "전력 성분 표", &["성분", "기록 값", "기록 근거", "상태"],
                 &[10, 11, 9, 7], component_rows(metrics, sample, hz))))
     }
 
@@ -156,18 +156,18 @@ pub(super) fn reference(descriptor: &Value) -> String
 {
     if descriptor["z0_frequency_dependent"] == true
     {
-        return "포트 / Z0 · 주파수별 회로망 기록".to_owned();
+        return "포트별 Z0 · 주파수별 회로망 기록".to_owned();
     }
     let names = array(&descriptor["port_names"]);
     let values = array(&descriptor["z0_ohm"]);
     let ports = names.iter().enumerate().filter_map(|(index, name)|
     {
         let name = name.as_str()?;
-        Some(format!("{name} / {}", impedance(values.get(index).unwrap_or(&Value::Null))))
+        Some(format!("{name} (Z0 {})", impedance(values.get(index).unwrap_or(&Value::Null))))
     }).collect::<Vec<_>>();
     if ports.is_empty()
     {
-        return "포트 / Z0 미기록".to_owned();
+        return "포트와 Z0 미기록".to_owned();
     }
-    format!("포트 / Z0 {}", ports.join(" · "))
+    format!("포트 {}", ports.join(" · "))
 }

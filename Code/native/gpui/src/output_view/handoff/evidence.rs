@@ -39,7 +39,7 @@ impl OutputView
         let start = offset(&form.evidence, "offset");
         let total = offset(&form.evidence, "total");
         let entries = rows(&form.evidence["items"]);
-        let title = format!("인계 근거 {}–{} / {total}건", (start + 1).min(total), start + entries.len());
+        let title = format!("인계 근거 {}~{}번 · 총 {total}건", (start + 1).min(total), start + entries.len());
         let heading = group("handoff-evidence-list", title.clone()).child(section_title(title).text_sm());
         let mut list = div().min_w_0().flex().flex_col().gap_1().child(form.focus.evidence.track_section(heading));
         for (index, row) in entries.iter().take(PAGE).enumerate()

@@ -46,7 +46,7 @@ impl LiteratureView
                 .child(control("literature-direct-size", "치수 직접 입력", 80)
                     .aria_selected(!active).when(!active, |button| button.bg(rgb(0xdceaf8)))
                     .on_click(change(cx, |draft| draft.target_size = false)))
-                .child(control("literature-target-size", "선택한 목표의 자유공간 1/4파장", 81)
+                .child(control("literature-target-size", "선택한 목표의 자유공간 ¼파장", 81)
                     .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
                     .on_click(change(cx, |draft| draft.target_size = true))));
         }

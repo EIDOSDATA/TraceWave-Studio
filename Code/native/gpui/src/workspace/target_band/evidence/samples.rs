@@ -26,10 +26,10 @@ impl Evidence
             })));
         }
         let mut panel = div().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd5deea))
-            .child(section_title("보존 결과 / S11").text_sm()).child(bar);
+            .child(section_title("보존한 S11 결과").text_sm()).child(bar);
         if view.count > 0
         {
-            panel = panel.child(label("target-history-result-name", format!("{} / {} · {}",
+            panel = panel.child(label("target-history-result-name", format!("{}번 · 총 {}개 · {}",
                 view.index + 1, view.count, view.caption))).child(self.browse(false, view.index, view.count, cx));
         }
         match &view.original
@@ -139,7 +139,7 @@ fn render_samples(original: &Original) -> Div
         .child(label("target-history-result-revision", format!("입력 개정 {revision} · {scope}")))
         .child(label("target-history-result-digest", format!("자료 SHA-256 {digest}")))
         .child(label("target-history-result-link", original.association.clone()).p_1().bg(rgb(0xfff6e8)))
-        .child(label("target-history-s11-range", format!("S11 · {}–{} / {}", first + 1, first + entries.len(), page["total"])))
+        .child(label("target-history-s11-range", format!("S11 · {}~{}번 · 총 {}개", first + 1, first + entries.len(), page["total"])))
         .child(div().id("target-history-s11").accessibility_id("target-history-s11").role(Role::Group)
             .aria_label("원본의 S11 주파수와 복소 성분").flex().flex_col()
             .children(entries.iter().enumerate().map(|(index, row)|

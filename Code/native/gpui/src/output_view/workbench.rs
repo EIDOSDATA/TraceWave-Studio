@@ -87,7 +87,7 @@ impl OutputView
     fn tabs(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let modes = [("output-drawing", "기술 도면", Mode::Drawing), ("output-step", "STEP", Mode::Step),
-            ("output-pcb", "PCB / CAM", Mode::Pcb), ("output-handoff", "보고서 및 인계", Mode::Handoff)];
+            ("output-pcb", "PCB와 CAM", Mode::Pcb), ("output-handoff", "보고서 및 인계", Mode::Handoff)];
         div().id("output-tabs").accessibility_id("output-tabs").role(Role::TabList)
             .aria_label("출력 종류").flex().flex_wrap().gap_1().border_b_1().border_color(rgb(0xd5deea))
             .children(modes.into_iter().enumerate().map(|(index, (id, title, mode))|

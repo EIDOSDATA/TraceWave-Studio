@@ -179,8 +179,8 @@ impl Render for EnvironmentView
                 cx.stop_propagation();
             }))
             .child(div().id("environment-title").accessibility_id("environment-title")
-                .role(Role::Heading).aria_level(1).aria_label("환경 / 진단")
-                .text_lg().font_weight(FontWeight::SEMIBOLD).child("환경 / 진단"))
+                .role(Role::Heading).aria_level(1).aria_label("환경 진단")
+                .text_lg().font_weight(FontWeight::SEMIBOLD).child("환경 진단"))
             .child(self.tabs(palette, cx))
             .child(div().id("environment-body").accessibility_id("environment-body")
                 .role(Role::TabPanel).aria_label(SECTIONS[self.section as usize].1)

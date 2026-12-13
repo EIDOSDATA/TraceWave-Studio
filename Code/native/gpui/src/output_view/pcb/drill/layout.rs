@@ -33,7 +33,7 @@ impl OutputView
             .role(Role::Group).aria_label("드릴 원본과 형식 검토").w_full().min_w_0()
             .flex().flex_col().border_1().border_color(rgb(0xd5deea))
             .child(div().px_2().py_1().bg(rgb(0xe8edf4)).child(columns(
-                ["원본 객체", "도금", "공구 / 완성 홀", "출력 역할", "검토"].map(str::to_owned))));
+                ["원본 객체", "도금", "공구와 완성 홀", "출력 역할", "검토"].map(str::to_owned))));
         for (index, row) in drills.iter().enumerate().skip(start).take(PAGE)
         {
             let mut name = values::description(row);
@@ -45,7 +45,7 @@ impl OutputView
             let cells = [
                 row["name"].as_str().unwrap_or("홀").to_owned(),
                 values::plating(row).to_owned(),
-                format!("공구 {} / {}", mm(&row["tool_diameter_mm"]), values::finished(row)),
+                format!("공구 {} · {}", mm(&row["tool_diameter_mm"]), values::finished(row)),
                 file.to_owned(),
                 values::check(row).to_owned(),
             ];
@@ -75,7 +75,7 @@ impl OutputView
             .when(total > PAGE, |panel| panel.child(self.drill_pages(start, total, cx)))
             .child(label("pcb-drill-count", format!(
                 "드릴 {total}개 · PTH {pth}개 · NPTH {npth}개 · 슬롯 {slots}개 · 공구 미정 {unknown}개")))
-            .child(label("pcb-drill-mode", format!("XNC / Excellon · 기판 원점 · mm · 도금별 분리 · {status}")))
+            .child(label("pcb-drill-mode", format!("XNC와 Excellon · 기판 원점 · mm · 도금별 분리 · {status}")))
             .child(label("pcb-drill-range", values::span(selected)))
             .child(label("pcb-drill-route", values::path(selected)));
         panel.child(label("pcb-drill-dimensions",

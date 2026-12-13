@@ -107,7 +107,7 @@ impl NameList
             return panel.child(label("object-names-empty", "표시할 객체가 없습니다.".to_owned()));
         }
         panel = panel.child(div().flex().flex_wrap().gap_2()
-            .child(label("object-names-page", format!("{}~{end} / {count}개", self.offset + 1)))
+            .child(label("object-names-page", format!("{}~{end}번 · 총 {count}개", self.offset + 1)))
             .when(self.offset > 0, |row| row.child(control("object-names-previous", "이전 객체", 79).track_focus(&self.previous)
                 .on_click(cx.listener(|view, _, window, cx| view.page_name_list(false, window, cx)))))
             .when(end < count, |row| row.child(control("object-names-next", "다음 객체", 80).track_focus(&self.next)

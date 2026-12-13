@@ -135,7 +135,7 @@ impl SampleDraft
             .when(self.selected.is_some(), |row| row.child(control("target-samples-delete", "선택한 표본 삭제", 155)
                 .on_click(cx.listener(|view, _, window, cx| view.change_samples(|samples, cx| samples.delete(window, cx), cx)))));
         div().w_full().flex().flex_col().gap_2()
-            .child(label("target-samples-summary", format!("명시 표본 {first}~{end} / {}개", self.lines.len())))
+            .child(label("target-samples-summary", format!("명시 표본 {first}~{end}번 · 총 {}개", self.lines.len())))
             .child(list)
             .child(div().flex().gap_2()
                 .when(self.offset > 0, |row| row.child(control("target-samples-previous", "이전 표본", 150)

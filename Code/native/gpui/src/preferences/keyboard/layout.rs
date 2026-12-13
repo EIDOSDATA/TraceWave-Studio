@@ -71,7 +71,7 @@ impl PreferencesView
         let keys = self.draft.shortcuts;
         let mut rows = div().id("preferences-shortcut-list").accessibility_id("preferences-shortcut-list")
             .role(Role::Group).aria_label("명령과 단축키").min_w_0().flex().flex_col().gap_1()
-            .child(columns(["명령", "단축키", "사용 문맥", "충돌 / 상태"].map(str::to_owned))
+            .child(columns(["명령", "단축키", "사용 문맥", "충돌 여부"].map(str::to_owned))
                 .px_2().py_1().when(colors.is_none(), |head| head.bg(rgb(0xf1f5fa))));
         let mut count = 0;
         let mut visible = false;

@@ -28,7 +28,7 @@ fn row(index: usize, entry: Row) -> Stateful<Div>
 /// @brief 짧은 검토와 전체 파일 목록에서 실제 행 수를 접근성 트리에 제공한다.
 pub(super) fn render(id: &'static str, title: &'static str, entries: Vec<Row>) -> Stateful<Div>
 {
-    let header = ["포함 파일","역할 / 극성","생성 / 해시","검수 근거"];
+    let header = ["포함 파일","역할과 극성","생성 여부와 해시","검수 근거"];
     div().id(id).accessibility_id(id).role(Role::Table).aria_label(title)
         .aria_column_count(4).aria_row_count(entries.len() + 1)
         .w_full().min_w_0().border_1().border_color(rgb(0xd5deea)).text_sm()

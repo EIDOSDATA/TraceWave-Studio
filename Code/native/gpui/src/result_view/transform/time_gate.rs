@@ -22,7 +22,7 @@ impl TimeGate
         Self {start:field("network-transform-time-start","시작 지연 (ns)",71),
             stop:field("network-transform-time-stop","끝 지연 (ns)",72),
             taper:field("network-transform-time-taper","양끝 테이퍼 비율 (선택, 0~1)",73),
-            velocity:field("network-transform-time-velocity","군속도/광속 (선택, 0 초과 1 이하)",74)}
+            velocity:field("network-transform-time-velocity","광속 대비 군속도 비율 (선택, 0 초과 1 이하)",74)}
     }
 
     pub(super) fn options(&self, cx: &App) -> Result<Value>
@@ -69,7 +69,7 @@ pub(super) fn details(prefix: &str, row: Option<&Value>) -> Option<Div>
     let name = method(row)?;
     let range = |field: &str| format!("{}~{}",number(&row[field][0]),number(&row[field][1]));
     let result = div().flex().flex_col().gap_1()
-        .child(status(format!("{prefix}-gate-method"),format!("{name} · 지연 표본 {} / {}",row["retained_bins"],row["total_bins"])))
+        .child(status(format!("{prefix}-gate-method"),format!("{name} · 지연 표본 {1}개 중 {0}개 유지",row["retained_bins"],row["total_bins"])))
         .child(status(format!("{prefix}-gate-delay"),format!("선택 지연 {} ns · 표본 간격 {} ns · 주기 {} ns",
             range("selected_bin_range_ns"),number(&row["time_step_ns"]),number(&row["period_ns"]))))
         .when(row.get("nonzero_bins").is_some(), |panel| panel.child(status(format!("{prefix}-gate-taper"),

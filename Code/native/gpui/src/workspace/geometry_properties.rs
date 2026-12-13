@@ -63,7 +63,7 @@ impl GeometryProperties
                     return None;
                 }
                 let initial = definition["value"].as_str()?.to_owned();
-                let caption = definition["label"].as_str()?;
+                let caption = crate::core_display::caption(key, definition["label"].as_str()?);
                 let (title, value_mode) = if let Some(quantity) = key.strip_suffix(".value")
                 {
                     let mode_key = format!("{quantity}.mode");

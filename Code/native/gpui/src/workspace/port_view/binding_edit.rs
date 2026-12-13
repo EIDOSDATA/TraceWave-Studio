@@ -163,7 +163,7 @@ impl BindingDraft
                 format!("적용할 수량 {}개", self.changes.len()))))
             .when(quantity.choices.is_empty(), |panel| panel.child(label("port-binding-no-choices", "같은 차원의 저장 매개변수가 없습니다.".to_owned())))
             .when(!quantity.choices.is_empty(), |panel| panel.child(div().flex().flex_wrap().gap_2()
-                .child(label("port-binding-page", format!("{}~{end} / {}개", self.offset + 1, quantity.choices.len())))
+                .child(label("port-binding-page", format!("{}~{end}번 · 총 {}개", self.offset + 1, quantity.choices.len())))
                 .when(self.offset > 0, |line| line.child(control("port-binding-previous", "이전 매개변수", 101)
                     .track_focus(&self.previous).on_click(cx.listener(|view, _, window, cx| view.page_port_binding(false, window, cx)))))
                 .when(end < quantity.choices.len(), |line| line.child(control("port-binding-next", "다음 매개변수", 102)

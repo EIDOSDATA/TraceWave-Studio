@@ -130,7 +130,7 @@ impl TargetComparison
         let start_unit = text(&target["start"]["display_unit"]);
         let stop_unit = text(&target["stop"]["display_unit"]);
         let units = if start_unit == stop_unit { format!("목표 원문 단위 {start_unit}") }
-            else { format!("목표 원문 단위 {start_unit} / {stop_unit}") };
+            else { format!("원문 단위 · 시작 {start_unit} · 끝 {stop_unit}") };
         let references = rows(&target["source_refs"]).iter().chain(rows(&target["start"]["source_refs"]))
             .chain(rows(&target["stop"]["source_refs"])).filter_map(Value::as_str).collect::<std::collections::BTreeSet<_>>();
         let difference = first_difference(comparison, "목표");

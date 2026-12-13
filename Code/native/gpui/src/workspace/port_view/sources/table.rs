@@ -141,9 +141,9 @@ impl SourcesView
             .child(row(4, plane_id, format!("결과 기준면 · {actual}"),
                 ["결과 기준면".into(), actual.into(), origin.into(), plane_state(&port["reference_plane"], &plane).into()]))
             .child(row(5, "port-connector-state", "실장 커넥터 · 미정".into(),
-                ["실물 커넥터 / 실장".into(), "미정".into(), "해당 근거 없음".into(), "확인 전".into()]))
-            .child(row(6, "port-measurement-reference-plane", "측정 기준면 / 교정 · 미정".into(),
-                ["측정 기준면 / 교정".into(), "미정".into(), "해당 근거 없음".into(), "확인 전".into()]));
+                ["실물 커넥터와 실장".into(), "미정".into(), "해당 근거 없음".into(), "확인 전".into()]))
+            .child(row(6, "port-measurement-reference-plane", "측정 기준면과 교정 · 미정".into(),
+                ["측정 기준면과 교정".into(), "미정".into(), "해당 근거 없음".into(), "확인 전".into()]));
         div().min_w_0().flex().flex_col().gap_2().child(table).child(output)
     }
 }

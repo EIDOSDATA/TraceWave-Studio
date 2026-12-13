@@ -77,7 +77,7 @@ impl Manufacturing
             "목표로 돌아가기"
         };
         let records = rows(&self.report["records"]);
-        let panel = div().w_full().flex().flex_col().gap_2().child(section_title("설계 규칙 / 제조 규칙"))
+        let panel = div().w_full().flex().flex_col().gap_2().child(section_title("제조 규칙"))
             .child(div().flex().flex_wrap().gap_2()
                 .when(self.pending.is_none(), |row| row.child(control("manufacturing-rules-back", back, 65).track_focus(&self.back)
                     .on_click(cx.listener(|view, _, window, cx| view.close_manufacturing_rules(window, cx)))))

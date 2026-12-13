@@ -11,7 +11,7 @@ use uuid::Uuid;
 const FIELDS: [(&str, &str, &str, &str, &str); 3] = [
     ("epsilon_r", "Dk", "dk", "frequency_ghz", "상대 유전율"),
     ("tan_delta", "Df", "df", "df_frequency_ghz", "손실 탄젠트"),
-    ("conductivity", "전도도", "", "", "전도도 S/m"),
+    ("conductivity", "전도도", "", "", "전도도 (S·m⁻¹)"),
 ];
 const UNSPECIFIED_BAND_REASON: &str = "상수 모델의 적용 대역을 미정으로 유지함";
 

@@ -129,7 +129,7 @@ impl TargetConstraints
             }));
         let sources = rows(field(fields, "source_refs"));
         div().w_full().flex().flex_col().gap_2()
-            .child(section_title("설계 규칙 / 목표 제약"))
+            .child(section_title("목표 제약"))
             .child(div().flex().flex_wrap().gap_2()
                 .child(control("target-constraints-back", "성능 기준으로 돌아가기", 65)
                     .track_focus(&self.return_focus)

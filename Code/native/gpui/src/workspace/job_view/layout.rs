@@ -26,7 +26,7 @@ impl JobView
         }
         else
         {
-            let range = format!("{}–{} / {}건", page.offset + 1, page.offset + page.rows.len(), page.count);
+            let range = format!("{}~{}번 · 총 {}건", page.offset + 1, page.offset + page.rows.len(), page.count);
             body = body.child(div().flex().flex_wrap().gap_2().items_center()
                 .child(label("job-list-range", range))
                 .when_some(page.adjacent(false), |line, offset| line.child(self.page_button(false, offset, cx)))

@@ -92,7 +92,7 @@ impl OutputView
         let heading = first_view.and_then(|view| view["label"].as_str())
             .or_else(|| rows(&page["primitives"]).iter().find_map(|item| item["text"].as_str()))
             .unwrap_or("연관 기술 도면");
-        let mut caption = format!("종이 {} × {} mm · {} / {}쪽",
+        let mut caption = format!("용지 {} × {} mm · {}쪽 · 총 {}쪽",
             page["width_mm"], page["height_mm"], self.page + 1, pages.len());
         if let Some(scale) = first_view.and_then(|view| view["transform"]["scale"].as_f64())
         {
@@ -110,7 +110,7 @@ impl OutputView
             .child(canvas)
             .child(label("output-screen-scale", display))
             .child(self.display_buttons(cx))
-            .child(label("output-paper-shortcuts", "종이에서 + / − 확대·축소 · 방향키 이동 · Home 전체 맞춤".to_owned()));
+            .child(label("output-paper-shortcuts", "도면에서 + 확대 · − 축소 · 방향키 이동 · Home 전체 맞춤".to_owned()));
         view.child(paper)
             .child(div().flex().flex_col().gap_1().children(rows(&page["title_rows"]).iter().filter_map(|row|
             {

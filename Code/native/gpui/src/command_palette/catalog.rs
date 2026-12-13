@@ -14,57 +14,57 @@ pub(super) struct Item
 }
 
 pub(super) const ITEMS: [Item; 16] = [
-    Item { command: Command::Arc, id: "command-arc", title: "원호 만들기", area: "설계 / 도형", aliases: "arc 곡선 생성 원호생성" },
-    Item { command: Command::Line, id: "command-line", title: "선 만들기", area: "설계 / 도형", aliases: "line 선분 직선 생성" },
-    Item { command: Command::Endpoints, id: "command-endpoints", title: "선택 도형의 끝점 찾기", area: "설계 / 편집", aliases: "endpoint 선 원호 손잡이 원호끝점" },
-    Item { command: Command::Rename, id: "command-rename", title: "선택 도체 이름 바꾸기", area: "설계 / 선택", aliases: "rename 원호 표시 이름 변경 이름변경 이름바꾸기" },
-    Item { command: Command::Properties, id: "command-properties", title: "선택 도형 속성 편집", area: "설계 / 속성", aliases: "properties 선폭 좌표" },
+    Item { command: Command::Arc, id: "command-arc", title: "원호 만들기", area: "도형 그리기", aliases: "설계 arc 곡선 생성 원호생성" },
+    Item { command: Command::Line, id: "command-line", title: "선 만들기", area: "도형 그리기", aliases: "설계 line 선분 직선 생성" },
+    Item { command: Command::Endpoints, id: "command-endpoints", title: "선택 도형의 끝점 찾기", area: "도형 편집", aliases: "설계 endpoint 선 원호 손잡이 원호끝점" },
+    Item { command: Command::Rename, id: "command-rename", title: "선택 도체 이름 바꾸기", area: "객체 선택", aliases: "설계 rename 원호 표시 이름 변경 이름변경 이름바꾸기" },
+    Item { command: Command::Properties, id: "command-properties", title: "선택 도형 속성 편집", area: "도형 속성", aliases: "설계 properties 선폭 좌표" },
     Item
     {
         command: Command::Stack,
         id: "command-stack",
         title: "기본 적층",
-        area: "설계 / 기판",
-        aliases: "stack stackup 스택업 기판 단면 명목 두께 기판두께 명목두께 명목총두께 적층단면 층구성",
+        area: "기판 설정",
+        aliases: "설계 stack stackup 스택업 기판 단면 명목 두께 기판두께 명목두께 명목총두께 적층단면 층구성",
     },
     Item
     {
         command: Command::Surface,
         id: "command-surface",
         title: "표면층과 개구",
-        area: "설계 / 기판",
-        aliases: "surface opening mask coverlay 표면층 개구 피복",
+        area: "기판 설정",
+        aliases: "설계 surface opening mask coverlay 표면층 개구 피복",
     },
     Item
     {
         command: Command::Scenario,
         id: "command-scenario",
         title: "활성 시나리오",
-        area: "설계 / 기판",
-        aliases: "scenario 활성 시나리오 전환",
+        area: "기판 설정",
+        aliases: "설계 scenario 활성 시나리오 전환",
     },
     Item
     {
         command: Command::Installation,
         id: "command-installation",
         title: "설치 조건",
-        area: "설계 / 기판",
-        aliases: "installation mounting 설치 조건 온도 습도 방향",
+        area: "기판 설정",
+        aliases: "설계 installation mounting 설치 조건 온도 습도 방향",
     },
     Item
     {
         command: Command::Part,
         id: "command-part",
         title: "외부 물체",
-        area: "설계 / 기판",
-        aliases: "part step 외부 물체 이동 회전",
+        area: "기판 설정",
+        aliases: "설계 part step 외부 물체 이동 회전",
     },
     Item { command: Command::Design, id: "command-design", title: "2D 설계 열기", area: "설계", aliases: "board 설계 기판" },
     Item { command: Command::Review, id: "command-review", title: "해석 실행 전 검토", area: "해석", aliases: "원호 solver 메시 자원 입력 검사" },
     Item { command: Command::Results, id: "command-results", title: "저장한 결과 보기", area: "결과", aliases: "results s11 과거" },
     Item { command: Command::Jobs, id: "command-jobs", title: "작업과 진행 상태 보기", area: "작업", aliases: "jobs 실행 취소 이력" },
     Item { command: Command::Preferences, id: "command-preferences", title: "화면과 키보드 환경설정", area: "환경설정", aliases: "preferences 글자 배율" },
-    Item { command: Command::Environment, id: "command-environment", title: "작업자 연결 진단", area: "환경 / 진단", aliases: "environment occt openems csxcad 환경진단 작업자경로" },
+    Item { command: Command::Environment, id: "command-environment", title: "작업자 연결 진단", area: "환경 진단", aliases: "environment occt openems csxcad 환경진단 작업자경로" },
 ];
 
 /// @brief 한글의 띄어쓰기 차이와 stack-up처럼 하이픈이 들어간 검색을 허용한다.

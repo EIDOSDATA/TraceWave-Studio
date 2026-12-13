@@ -137,7 +137,7 @@ impl History
         {
             ("이전 계보", "다음 계보")
         };
-        panel.child(status("measurement-alignment-page", format!("{title} {start}–{} / {total}행", offset + rows as u64)))
+        panel.child(status("measurement-alignment-page", format!("{title} {start}~{}행 · 총 {total}행", offset + rows as u64)))
             .child(div().flex().gap_2()
                 .when(offset > 0, |row| row.child(control("measurement-alignment-prev",previous,60)
                     .track_focus(&self.previous.focus).anchor_scroll(Some(self.previous.anchor.clone()))

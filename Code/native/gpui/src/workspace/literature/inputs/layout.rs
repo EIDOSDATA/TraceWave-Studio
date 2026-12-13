@@ -26,7 +26,7 @@ impl LiteratureView
             .child(control("literature-close", "설계로 돌아가기", 162)
                 .on_click(cx.listener(|workspace, _, window, cx| workspace.close_literature(window, cx))));
         div().flex().flex_col().flex_1().min_h_0().min_w_0().text_sm().p_3().gap_2()
-            .child(section_title(format!("입력 / 초기식   ·   {}", string(&self.card()["name"]))))
+            .child(section_title(format!("입력값과 초기식 · {}", string(&self.card()["name"]))))
             .child(label("literature-input-revision", format!("기준 개정 {} · 입력 변경 시 이전 검토 해제",
                 string(&self.context["expected_revision"]))))
             .child(div().flex().flex_1().min_h_0().min_w_0().gap_2().child(left).child(right))

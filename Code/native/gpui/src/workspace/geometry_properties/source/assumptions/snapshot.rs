@@ -114,7 +114,7 @@ impl Snapshot
             .when(!self.inputs.is_empty(), |view|
             {
                 view.child(table::render("geometry-assumptions-inputs", "채택 당시 입력의 출처와 현재 값",
-                    ["입력", "원문 / 채택 / 현재", "입력 근거와 상태"], self.inputs.clone()))
+                    ["입력", "원문과 채택값, 현재값", "입력 근거와 상태"], self.inputs.clone()))
             })
     }
 }

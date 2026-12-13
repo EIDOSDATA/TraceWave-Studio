@@ -182,7 +182,7 @@ impl TargetBandView
                 .on_click(cx.listener(|view, _, window, cx| view.open_manufacturing_rules(window, cx))))
             .child(control("target-rule-results-open", "검사 결과", 69).track_focus(&self.rule_results_focus)
                 .on_click(cx.listener(|view, _, window, cx| view.open_rule_results(false, window, cx))))
-            .child(navigation_control("target-section-history", "출처 / 변경 이력", 64, self.section == TargetSection::History)
+            .child(navigation_control("target-section-history", "출처와 변경 이력", 64, self.section == TargetSection::History)
                 .on_click(cx.listener(|view, _, _, cx| view.select_target_section(TargetSection::History, cx))));
         let panel = panel.child(sections);
         if items.is_empty()
@@ -292,7 +292,7 @@ impl TargetBandView
         let end = (self.offset + PAGE_ROWS).min(total);
         let first = if total == 0 { 0 } else { self.offset + 1 };
         div().flex().flex_col().gap_1()
-            .child(label("target-band-sampling", format!("명시 표본 {first}~{end} / {total}개")))
+            .child(label("target-band-sampling", format!("명시 표본 {first}~{end}번 · 총 {total}개")))
             .child(div().id("target-band-markers").accessibility_id("target-band-markers").role(Role::Group)
                 .aria_label("명시 주파수 표본").flex().flex_wrap().gap_1()
                 .children(self.explicit().iter().enumerate().skip(self.offset).take(PAGE_ROWS).map(|(index, value)| {

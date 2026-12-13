@@ -79,7 +79,7 @@ impl Connections
             else if from_constraints { "기판 제약으로 돌아가기" } else { "목표로 돌아가기" };
         let records = rows(&self.report["records"]);
         let end = (self.offset + PAGE).min(records.len());
-        let panel = div().w_full().flex().flex_col().gap_2().child(section_title("설계 규칙 / 기대 연결과 분리"))
+        let panel = div().w_full().flex().flex_col().gap_2().child(section_title("기대 연결과 분리"))
             .child(div().flex().flex_wrap().gap_2()
                 .when(self.pending.is_none(), |row| row.child(control("connection-rules-back", back, 65).track_focus(&self.back)
                     .on_click(cx.listener(|view, _, window, cx| view.close_connections(window, cx)))))
@@ -112,7 +112,7 @@ impl Connections
 
         let header = columns(&["연결 이름", "대상 A", "기대 관계", "대상 B", "전기 연결 검사"]).px_2().bg(rgb(0xe3ebf4));
         let panel = panel.child(section_title("현재 저장 규칙"))
-            .child(label("connection-rules-count", format!("기대 연결 {}~{end} / {}개", self.offset + 1, records.len())))
+            .child(label("connection-rules-count", format!("기대 연결 {}~{end}번 · 총 {}개", self.offset + 1, records.len())))
             .child(div().flex().flex_wrap().gap_2()
                 .when(self.offset > 0, |panel| panel.child(control("connection-rules-previous", "이전 연결 규칙", 80)
                     .track_focus(&self.previous)

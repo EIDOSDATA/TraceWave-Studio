@@ -79,7 +79,7 @@ impl ScenarioEditor
         {
             columns.child(choices.w(relative(0.29))).child(details.flex_1()).child(history.w(relative(0.31)))
         };
-        dialog.child(crate::heading("scenario-title", "적층 / 활성 시나리오".into()))
+        dialog.child(crate::heading("scenario-title", "활성 설치 시나리오".into()))
             .child(label("scenario-project", format!("{} · 저장 개정 {}", self.title, self.source.revision)))
             .child(label("scenario-active", format!("현재 활성  {}", self.source.describe(active))))
             .child(div().id("scenario-scroll").w_full().min_h_0().flex_1().pr_2()

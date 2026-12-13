@@ -468,7 +468,7 @@ impl Render for CatalogView
                 }))
         }).collect::<Vec<_>>();
         let mut body = super::panel()
-            .child(super::heading("catalog-title", SharedString::from("기판 설정 / 제조업체 자료")))
+            .child(super::heading("catalog-title", SharedString::from("기판 설정 · 제조업체 자료")))
             .child(div().id("catalog-kinds").role(Role::TabList).aria_label("자료 종류").flex().gap_2().children(kinds))
             .child(div().w_full().grid().grid_cols(2).gap_3().child(self.publisher.clone()).child(self.query.clone()))
             .child(div().flex().gap_2()

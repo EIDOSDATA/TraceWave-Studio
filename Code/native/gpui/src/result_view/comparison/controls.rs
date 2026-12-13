@@ -167,11 +167,11 @@ impl ComparisonView
         let total = self.page["total"].as_u64().unwrap_or_default();
         let range = if count == 0
         {
-            format!("0 / {total}건")
+            format!("표시 0건 · 총 {total}건")
         }
         else
         {
-            format!("{}–{} / {total}건", offset + 1, offset + count)
+            format!("{}~{}번 · 총 {total}건", offset + 1, offset + count)
         };
         let previous = (offset > 0).then(|| offset.saturating_sub(PAGE_SIZE));
         let next = self.page["next_offset"].as_u64().map(|start| start as usize);

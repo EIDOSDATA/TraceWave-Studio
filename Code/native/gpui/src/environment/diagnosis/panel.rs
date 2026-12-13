@@ -32,7 +32,7 @@ impl EnvironmentView
             .w_full().min_w_0().text_sm().border_1().border_color(rgb(palette.line)).child(header);
         for (index, (id, title, probe, response)) in [
             ("cad", "OCCT CAD 작업자", "--probe", &record.check.cad),
-            ("openems", "openEMS / CSXCAD", "--help", &record.check.openems),
+            ("openems", "openEMS와 CSXCAD", "--help", &record.check.openems),
         ].into_iter().enumerate()
         {
             let selected = index == self.diagnosis.worker;
@@ -84,7 +84,7 @@ impl EnvironmentView
         }
         else
         {
-            ("openEMS / CSXCAD", &record.paths.openems, &record.check.openems,
+            ("openEMS와 CSXCAD", &record.paths.openems, &record.check.openems,
                 "경로와 연결에서 openEMS 실행 파일과 같은 배포본의 CSXCAD를 확인하십시오.")
         };
         let (message, color) = match response

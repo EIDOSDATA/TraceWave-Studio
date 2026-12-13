@@ -175,7 +175,7 @@ impl MeasurementView
         let next = self.page["next_offset"].as_u64().map(|value| value as usize);
         let pages = [("measurement-previous-records", "이전 기록 목록", previous), ("measurement-next-records", "다음 기록 목록", next)];
         let mut bar = div().flex().flex_wrap().items_center().gap_2().child(status("measurement-list-page",
-            format!("기록 {}–{} / {total}건", offset + 1, offset + rows.len())));
+            format!("기록 {}~{}번 · 총 {total}건", offset + 1, offset + rows.len())));
         for (index, (id, title, start)) in pages.into_iter().enumerate()
         {
             if let (Some(start), Some(revision)) = (start, revision)

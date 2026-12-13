@@ -26,11 +26,11 @@ impl Stored
         let end = offset + array(&page["samples"]).len();
         let text = if offset + 1 == end
         {
-            format!("{end} / {count}개")
+            format!("{end}번 · 총 {count}개")
         }
         else
         {
-            format!("{}–{end} / {count}개", offset + 1)
+            format!("{}~{end}번 · 총 {count}개", offset + 1)
         };
         let heading = status("matching-result-page", text.clone()).role(Role::Group)
             .aria_label(format!("결합 표본 {text}")).border_1().border_color(rgb(0xd5deea)).p_2()

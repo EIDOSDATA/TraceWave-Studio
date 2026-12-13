@@ -47,8 +47,8 @@ impl Section
 {
     const ITEMS: [(Self, &'static str, &'static str); 3] = [
         (Self::Definition, "definition", "포트 정의"),
-        (Self::Terminals, "terminals", "단자 / 연결"),
-        (Self::Sources, "sources", "출처 / 기준면"),
+        (Self::Terminals, "terminals", "단자 연결"),
+        (Self::Sources, "sources", "출처와 기준면"),
     ];
 }
 
@@ -167,7 +167,7 @@ impl PortView
         let revision = uuid(&self.report["revision_id"]);
         let current = revision.is_some_and(|revision| revision == project.saved_revision() && revision == project.head());
         let ports = rows(&self.report["ports"]);
-        let pane = div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("급전 / 포트"))
+        let pane = div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("급전 포트"))
             .child(div().id("ports-header").accessibility_id("ports-header").role(Role::Group).aria_label("저장된 급전 포트")
                 .track_focus(&self.focus).flex().flex_wrap().gap_2()
                 .child(control("ports-close", "닫기", 70)

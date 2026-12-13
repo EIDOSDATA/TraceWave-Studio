@@ -123,7 +123,7 @@ impl Verification
             })
             .when(count > 0, |panel|
             {
-                panel.child(label("connection-check-position", format!("저장된 검사 {} / {count}", position + 1)))
+                panel.child(label("connection-check-position", format!("저장된 검사 {}번 · 총 {count}건", position + 1)))
             })
             .when(position > 0, |panel| panel.child(control("connection-check-previous", "이전 검사", 78)
                 .track_focus(&self.previous)

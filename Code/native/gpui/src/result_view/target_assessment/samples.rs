@@ -132,7 +132,7 @@ impl TargetAssessmentView
         {
             offset + 1
         };
-        let description = format!("{label} {start}–{} / {total}건", offset + points.len());
+        let description = format!("{label} {start}~{}번 · 총 {total}건", offset + points.len());
         let range = status("target-assessment-sample-range", description.clone())
             .role(Role::Group).aria_label(description).border_2().border_color(gpui::rgba(0))
             .focus(|style| style.border_color(rgb(0x1464ce)));

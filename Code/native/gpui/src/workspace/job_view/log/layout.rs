@@ -47,7 +47,7 @@ impl LogView
     fn body(&self) -> Div
     {
         let content = self.pages.get(self.page).map_or("", |range| &self.content[range.clone()]);
-        let status = format!("{} / {} 페이지", self.page + 1, self.pages.len());
+        let status = format!("{}쪽 · 총 {}쪽", self.page + 1, self.pages.len());
         div().min_w_0().flex().flex_col().gap_1()
             .when(!self.original_utf8, |panel| panel.child(label("job-log-encoding",
                 "원문에 UTF-8로 표시할 수 없는 바이트가 있어 대체 문자를 사용했습니다.".to_owned())))

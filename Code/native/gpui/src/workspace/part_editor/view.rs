@@ -53,7 +53,7 @@ impl PartEditor
             (_, _, None) => "새 STEP 가져오기로 설치 시나리오에 외부 물체를 추가할 수 있습니다.".to_owned(),
             _ => "기존 물체 편집 · 배치를 변경해도 봉인 STEP 원본은 유지됩니다.".to_owned(),
         };
-        dialog.child(crate::heading("part-title", "적층 / 외부 물체".into()))
+        dialog.child(crate::heading("part-title", "외부 물체".into()))
             .child(label("part-project", format!("{} · 저장 개정 {}", self.title, self.source.revision)))
             .child(div().id("part-scroll").flex_1().min_h_0().w_full().pr_2().overflow_y_scroll()
                 .track_scroll(&self.scroll).child(content))

@@ -178,11 +178,11 @@ impl RadiationView
             .child(self.controls(theta, rows, columns, end, cx))
             .child(status("radiation-sample-state", state))
             .child(status("radiation-selected-polarization", format!("축비 {axis} · 상대 위상 {phase}")))
-            .child(status("radiation-keys", "표에서 ← → φ · ↑ ↓ θ · Home / End · Ctrl+C 선택 표본 복사".to_owned()).text_xs()));
+            .child(status("radiation-keys", "표에서 ← → φ · ↑ ↓ θ · Home 처음 · End 끝 · Ctrl+C 선택 표본 복사".to_owned()).text_xs()));
         panel.child(fields)
             .child(samples::render(&self.page, self.phi_offset..end, self.selected_phi, cx))
             .child(status("radiation-convention",
-                "직접 NF2FF 표본 · 복소 전계 V·s/m · openEMS 원편파 규약 · 독립 물리 검증 미확립".to_owned())
+                "직접 NF2FF 표본 · 복소 전계 V·s·m⁻¹ · openEMS 원편파 규약 · 독립 물리 검증 미확립".to_owned())
                 .p_2().bg(rgb(0xfff6e8)).text_color(rgb(0x865000)))
             .child(self.actions(cx))
             .when(self.show_conditions, |panel| panel.child(self.origin()))
@@ -201,7 +201,7 @@ impl RadiationView
             return panel.child(status("radiation-target", "계산 개정에 방사 관측 목표가 없습니다.".to_owned()));
         };
         panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
-            .child(status("radiation-target", format!("{name} · {} / {count}", self.target + 1)))
+            .child(status("radiation-target", format!("{name} · 목표 {}번 · 총 {count}개", self.target + 1)))
             .when(count > 1, |line| line
                 .child(control("radiation-target-prev", "이전 목표", 39).on_click(action(cx, move |view, project|
                 {

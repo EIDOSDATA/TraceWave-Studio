@@ -102,7 +102,7 @@ impl ImportView
         };
         let entries = [
             ("import-step-file", "파일과 형식", true),
-            ("import-step-ports", "열 / 포트 대응", self.csv_file.is_some() || inspected),
+            ("import-step-ports", "열과 포트 대응", self.csv_file.is_some() || inspected),
             ("import-step-record", "시료와 교정", state == ReviewState::Ready),
             ("import-step-review", "가져오기 검토", inspected),
         ];

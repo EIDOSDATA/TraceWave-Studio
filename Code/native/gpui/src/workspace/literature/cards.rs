@@ -85,7 +85,7 @@ impl LiteratureView
         let filtered: Vec<_> = cards.iter().enumerate().filter(|(_, card)| matches_query(card, query)).collect();
         let visible = self.visible_selection(cx);
         let mut list = div().flex().flex_col().gap_1().child(self.search.clone())
-            .child(label("literature-results", format!("카드 {}개 / 전체 {}개", filtered.len(), cards.len())));
+            .child(label("literature-results", format!("카드 {}개 표시 · 총 {}개", filtered.len(), cards.len())));
         let empty = filtered.is_empty();
         for (index, card) in filtered
         {
@@ -198,7 +198,7 @@ impl LiteratureView
                 .on_click(cx.listener(|workspace, _, window, cx| workspace.edit_card(window, cx))));
         }
         div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
-            .child(section_title("문헌 / 형상 / 초기 후보"))
+            .child(section_title("문헌 기반 초기 형상 후보"))
             .child(div().flex().gap_3().flex_1().min_h_0()
                 .child(div().id("literature-list").w(relative(0.34)).min_w(px(215.)).overflow_y_scroll().child(list))
                 .child(div().id("literature-card-detail").min_w_0().flex_1().overflow_y_scroll()

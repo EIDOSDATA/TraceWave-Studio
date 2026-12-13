@@ -3,6 +3,7 @@
 mod note;
 mod studio_header;
 mod list_navigation;
+mod core_display;
 mod board_scene;
 mod orbit;
 mod workspace;
@@ -512,7 +513,7 @@ fn project_open_error(path: &Path, error: tracewave_core::Error) -> String
     {
         return format!("저장 프로젝트의 파일을 찾을 수 없습니다. 프로젝트 폴더를 다시 선택하세요.  {path}");
     }
-    format!("프로젝트를 열 수 없습니다. {error}  {path}")
+    format!("프로젝트를 열 수 없습니다. {}  {path}", core_display::error(&error))
 }
 
 /// @brief 본창 메뉴와 독립 진단 진입점이 같은 환경 창을 사용한다.

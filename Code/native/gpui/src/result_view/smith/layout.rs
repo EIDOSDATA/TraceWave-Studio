@@ -20,7 +20,7 @@ impl SmithView
         let descriptor = &detail["descriptor"];
         let name = descriptor["port_names"][self.port].as_str().unwrap_or("포트 이름 미정");
         let plane = descriptor["reference_planes"][self.port].as_str().unwrap_or("미정");
-        let reference = format!("포트 / Z0 {name} / {}", impedance(&sample["z0_ohm"]));
+        let reference = format!("포트 {name} (Z0 {})", impedance(&sample["z0_ohm"]));
         div().min_w_0().flex().flex_col().gap_2()
             .child(source_conditions("smith", detail, identity, reference).w_full().border_0().bg(rgb(0xffffff)))
             .child(status("smith-selected-plane", format!("선택 포트 기준면 {plane}")).px_2())
@@ -64,7 +64,7 @@ impl SmithView
         let end = offset + points.len();
         let total = self.page["total"].as_u64().unwrap_or_default() as usize;
         let index = offset + self.marker;
-        let title = format!("Smith 차트 · {channel} · {mode} · 표본 {}–{end} / {total} · M1 {}", offset + 1, frequency(sample));
+        let title = format!("Smith 차트 · {channel} · {mode} · 표본 {}~{end}번 · 총 {total}개 · M1 {}", offset + 1, frequency(sample));
         let controls = div().flex().flex_wrap().items_center().gap_2()
             .child(status("smith-channel", channel))
             .when(ports > 1, |line|
@@ -77,7 +77,7 @@ impl SmithView
                 }))
             })
             .child(status("smith-mode", mode.to_owned()))
-            .child(command(&self.grid_focus, "smith-grid-mode", "임피던스 / 어드미턴스", 77, cx, move |view, project|
+            .child(command(&self.grid_focus, "smith-grid-mode", "임피던스·어드미턴스 전환", 77, cx, move |view, project|
             {
                 view.smith.admittance = !view.smith.admittance;
                 view.smith.read(project, &view.detail, index);
@@ -85,14 +85,14 @@ impl SmithView
             }));
         let first = frequency(&points[0]);
         let last = frequency(&points[points.len() - 1]);
-        let span = format!("{}–{last} · 표본 {}–{end} / {total}", first.trim_end_matches(" GHz"), offset + 1);
+        let span = format!("{}–{last} · 표본 {}~{end}번 · 총 {total}개", first.trim_end_matches(" GHz"), offset + 1);
         let chart = div().id("smith-chart-area").min_w_0().flex_basis(px(390.)).flex_grow(3.).flex().flex_col().gap_2()
             .child(self.plot(title, cx))
             .child(status("smith-frequency-span", span));
         let marker = div().id("smith-marker-area").min_w_0().flex_basis(px(335.)).flex_grow(1.).flex().flex_col().gap_2()
             .child(self.browse(offset, total, cx))
             .child(self.marker_focus.track(div().id("smith-marker-focus").accessibility_id("smith-marker-focus").role(Role::Group)
-                .aria_label(format!("Smith 선택 표본 · M1 · {} / {total}", index + 1))
+                .aria_label(format!("Smith 선택 표본 · M1 · {}번 · 총 {total}개", index + 1))
                 .border_1().border_color(rgb(0xffffff)).focus(|style| style.border_color(rgb(0x1464ce)))
                 .child(marker_table(sample, self.admittance, index, total))));
         panel.child(controls).child(div().flex().flex_wrap().items_start().gap_3().child(chart).child(marker))

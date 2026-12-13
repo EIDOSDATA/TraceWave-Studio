@@ -95,7 +95,7 @@ impl LiteratureView
                 "접지 상단과 단락 가지를 반영한 방사 가지 길이"
             };
             panel = panel.child(label("literature-target-rule",
-                format!("선택한 목표 개정의 자유공간 1/4파장 · {scope}")));
+                format!("선택한 목표 개정의 자유공간 ¼파장 · {scope}")));
         }
         panel
     }
@@ -130,7 +130,7 @@ impl LiteratureView
                 {
                     panel = panel.child(label("literature-input-estimate",
                         format!("원문 반올림 {original} mm · 계산 길이 {mm:.7} mm · 초기 추정")).p_2().bg(rgb(0xe7f1ff)))
-                        .child(label("literature-input-constant", format!("c0 = {} m/s · 적용 조건 미확인", estimate["c0_m_per_s"])));
+                        .child(label("literature-input-constant", format!("c₀ = {} m·s⁻¹ · 적용 조건 미확인", estimate["c0_m_per_s"])));
                 }
             }
         }

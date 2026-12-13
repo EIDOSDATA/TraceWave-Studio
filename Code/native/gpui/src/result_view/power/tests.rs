@@ -110,7 +110,7 @@ fn shows_finite_ratio_only_for_percentage_overflow()
 fn preserves_recorded_and_frequency_dependent_references()
 {
     let mut source = json!({"port_names":["P1","P2"],"z0_ohm":[[50.,0.],[75.,0.]]});
-    assert_eq!(reference(&source), "포트 / Z0 P1 / 50 Ω · P2 / 75 Ω");
+    assert_eq!(reference(&source), "포트 P1 (Z0 50 Ω) · P2 (Z0 75 Ω)");
     source["z0_frequency_dependent"] = json!(true);
-    assert_eq!(reference(&source), "포트 / Z0 · 주파수별 회로망 기록");
+    assert_eq!(reference(&source), "포트별 Z0 · 주파수별 회로망 기록");
 }

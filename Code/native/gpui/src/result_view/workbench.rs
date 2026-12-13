@@ -174,8 +174,8 @@ impl ResultView
     {
         let tabs = [("results-tab-network", "네트워크", Tab::Network),
             ("results-tab-smith", "Smith", Tab::Smith),
-            ("results-tab-power", "전력 / 손실", Tab::Power),
-            ("results-tab-polarization", "편파 / 수치 표", Tab::Polarization),
+            ("results-tab-power", "전력과 손실", Tab::Power),
+            ("results-tab-polarization", "편파 수치표", Tab::Polarization),
             ("results-tab-pattern", "방사 패턴", Tab::Pattern),
             ("results-tab-field", "필드", Tab::Field),
             ("results-tab-compare", "비교", Tab::Compare),

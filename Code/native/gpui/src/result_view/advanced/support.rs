@@ -29,8 +29,8 @@ pub(super) const ANALYSES: [Analysis; 5] = [
     Analysis
     {
         id: "advanced-nfc-rfid",
-        name: "NFC / RFID",
-        button: "NFC / RFID 설명 보기",
+        name: "NFC·RFID",
+        button: "NFC·RFID 설명 보기",
         stage: "후속",
         evidence: "근접 결합·부하·칩 임피던스",
         explanation: "NFC는 코일 쌍의 R·L·C, 거리·자세와 부하가 필요합니다. UHF RFID는 주파수·전력·상태별 칩 임피던스, 안테나 임피던스, 칩 접속 기준면과 편파가 필요합니다.",

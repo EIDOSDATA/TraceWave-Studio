@@ -28,7 +28,7 @@ fn input_summary(card: &Value, input: &Value) -> Vec<String>
             Some("initial_estimate") => return None,
             Some("target_quarter_wave") =>
             {
-                return Some(format!("{}   목표 개정의 자유공간 1/4파장으로 계산", string(&field["label"])));
+                return Some(format!("{}   목표 개정의 자유공간 ¼파장으로 계산", string(&field["label"])));
             }
             Some("card") => format!("원문 {}", string(&card["reference_inputs"][key]["display_value"])),
             _ => format!("직접 입력 {}", string(&value["value"])),

@@ -119,7 +119,7 @@ impl ProblemView
     {
         let total = self.rows().len();
         let mut bar = div().flex().flex_wrap().items_center().gap_2()
-            .child(label("problems-page", format!("{}~{end} / {total}건", self.offset + 1)));
+            .child(label("problems-page", format!("{}~{end}번 · 총 {total}건", self.offset + 1)));
         let choices = [
             ("problems-prev", "이전 문제", self.offset.checked_sub(PAGE_SIZE)),
             ("problems-next", "다음 문제", (end < total).then_some(end)),

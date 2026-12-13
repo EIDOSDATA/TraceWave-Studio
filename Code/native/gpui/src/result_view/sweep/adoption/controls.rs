@@ -99,7 +99,7 @@ impl Draft
         let mut row = div().id("sweep-adoption-actions").flex().flex_wrap().gap_2();
         if self.can_review(cx)
         {
-            let button = control("sweep-adoption-review", "후보 / 저장 위치 검토", 57);
+            let button = control("sweep-adoption-review", "후보와 저장 위치 검토", 57);
             row = row.child(self.controls.check.track(trigger(button, cx, review)));
         }
         if self.workspace_available && current.is_some_and(|review| review["can_apply"] == true)

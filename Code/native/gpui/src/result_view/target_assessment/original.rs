@@ -72,7 +72,7 @@ impl TargetAssessmentView
             .child(section_title("봉인한 당시 목표"))
             .child(status("target-original-revision", format!("목표 개정 {}", text(&original["target_revision_id"]))))
             .child(status("target-original-hash", format!("원문 SHA-256 {}", text(&original["sha256"]))))
-            .child(status("target-original-page", format!("JSON 표시 {}–{} / {}자",
+            .child(status("target-original-page", format!("JSON 표시 {}~{}번째 글자 · 총 {}자",
                 number(&original["offset"]) + 1, number(&original["end"]), number(&original["total"]))));
         div().min_w_0().flex().flex_col().gap_2()
             .child(self.original_body.track(body))

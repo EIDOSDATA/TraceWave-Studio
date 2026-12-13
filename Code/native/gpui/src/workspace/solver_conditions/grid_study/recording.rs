@@ -81,7 +81,7 @@ impl Selection
                 "요청 안 함"
             }
         };
-        [request(self.radiation), request(self.loss), "별도 검증 필요", "미정 / 미검증"]
+        [request(self.radiation), request(self.loss), "별도 검증 필요", "미정 · 미검증"]
     }
 }
 
@@ -189,9 +189,9 @@ impl StudyRecording
 /// @brief 요청한 값과 구분해 검토된 계획에서 읽은 실제 폐곡면과 각도 표본을 표시한다.
 pub(super) fn confirmed_surface(report: &Value) -> Div
 {
-    let bounds = |key: &str| rows(&report[key]).iter().map(text_or_number).collect::<Vec<_>>().join(" / ");
+    let bounds = |key: &str| rows(&report[key]).iter().map(text_or_number).collect::<Vec<_>>().join(" · ");
     let angles = |key: &str| rows(&report[key]).len();
-    let frequencies = rows(&report["frequency_hz"]).iter().map(as_ghz).collect::<Vec<_>>().join(" / ");
+    let frequencies = rows(&report["frequency_hz"]).iter().map(as_ghz).collect::<Vec<_>>().join(" · ");
     div().flex().flex_col().gap_1().child(section_title("봉인할 공통 방사 폐곡면"))
         .child(label("grid-study-radiation-band-confirmed", format!("기록 주파수 {frequencies} GHz")))
         .child(label("grid-study-radiation-surface-confirmed", format!("시작 {} mm · 끝 {} mm", bounds("start_mm"), bounds("stop_mm"))))

@@ -72,7 +72,7 @@ impl FrequencyView
         div().id("solver-frequency-direct-points").anchor_scroll(Some(self.anchor.clone())).flex().flex_col().gap_2()
             .child(div().id("solver-frequency-page-controls").role(Role::Group).aria_label("명시 직접 표본 페이지")
                 .flex().flex_wrap().gap_2()
-                .child(label("solver-frequency-page", format!("{page} / {total}개")))
+                .child(label("solver-frequency-page", format!("{page}번 · 총 {total}개")))
                 .when(start > 0, |pane| pane.child(control("solver-frequency-prev", "이전 표본", 44).track_focus(&self.previous)
                     .on_click(cx.listener(move |view, _, window, cx| view.page_solver_frequency(false, total, window, cx)))))
                 .when(stop < total, |pane| pane.child(control("solver-frequency-next", "다음 표본", 45).track_focus(&self.next)

@@ -39,7 +39,7 @@ impl RuleResults
         let count = page.count;
         let prior = entry.key(page.selected);
         let next = prior.clone();
-        let title = format!("{}~{end} / {count}건", start + 1);
+        let title = format!("{}~{end}번 · 총 {count}건", start + 1);
         let controls = div().flex().flex_wrap().gap_2().items_center().child(label("rule-results-page", title))
             .when(start > 0, |row| row.child(control("rule-results-previous-page", "이전 페이지", 79)
                 .track_focus(&self.previous)
@@ -58,10 +58,10 @@ impl RuleResults
                 let verdict = verdict(row);
                 let rule = rule_name(text(&row["rule"]));
                 let subject = subject(row, entry.report);
-                let message = text(&row["message"]);
+                let message = crate::core_display::message(text(&row["message"]));
                 let action = match (current.is_some(), related_input(row, entry).is_some(), conductors(row, entry.report).next().is_some())
                 {
-                    (true, true, true) => "입력 / 2D 위치",
+                    (true, true, true) => "입력과 도면 위치",
                     (true, true, false) => "관련 입력",
                     (true, false, true) => "2D 위치",
                     _ => "상세",
@@ -117,7 +117,7 @@ fn detail(row: &Value, entry: &Entry, current: Option<Uuid>, cx: &mut Context<Wo
     div().min_w_0().flex_basis(px(410.)).flex_grow(1.).flex().flex_col().gap_2().p_2().bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
         .child(section_title("선택 검사 상세"))
         .child(label("rule-results-detail", format!("{} · {}", rule_name(text(&row["rule"])), subject(row, report))))
-        .child(label("rule-results-message", text(&row["message"]).to_owned()))
+        .child(label("rule-results-message", crate::core_display::message(text(&row["message"])).to_owned()))
         .when(!row["measured"].is_null() || !row["limit"].is_null(), |detail| detail.child(label("rule-results-values", comparison)))
         .when_some(point, |detail, [x, y]| detail.child(label("rule-results-location", format!("검사 위치 · X {x:.4} mm · Y {y:.4} mm"))))
         .children(rows(&row["field_paths"]).iter().enumerate().filter_map(|(index, value)|

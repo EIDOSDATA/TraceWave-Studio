@@ -62,9 +62,9 @@ impl Section
     {
         match self
         {
-            Self::Frequency => "해석 조건 / 주파수",
-            Self::Grid => "해석 조건 / 격자와 경계",
-            Self::Output => "해석 조건 / 종료와 기록 출력",
+            Self::Frequency => "해석 주파수",
+            Self::Grid => "격자와 경계 조건",
+            Self::Output => "종료 조건과 기록 항목",
         }
     }
 }

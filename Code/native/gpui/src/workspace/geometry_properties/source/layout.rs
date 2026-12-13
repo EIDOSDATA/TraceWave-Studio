@@ -71,8 +71,8 @@ impl SourceView
     fn tabs(&self, adopted: bool, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
         let tabs = [
-            ("geometry-source-values", "원문 / 채택값", Page::Values),
-            ("geometry-source-assumptions", "가정 / 생략", Page::Assumptions),
+            ("geometry-source-values", "원문과 채택값", Page::Values),
+            ("geometry-source-assumptions", "가정과 생략", Page::Assumptions),
             ("geometry-source-history", "변경 이력", Page::History),
         ];
         div().id("geometry-source-tabs").accessibility_id("geometry-source-tabs").role(Role::TabList)

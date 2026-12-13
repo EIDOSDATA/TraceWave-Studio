@@ -76,7 +76,7 @@ impl EnvironmentView
             ("core", "Rust 코어", Some(Ok(DesktopRuntimeCheck::core_version())), "프로젝트 개정 확인", ""),
             ("cad", "OCCT CAD 작업자", checked.map(|row| row.cad.as_deref()), "진단 기록 확인",
                 "경로와 연결에서 CAD 실행 파일과 OCCT 라이브러리를 확인하십시오."),
-            ("openems", "openEMS / CSXCAD", checked.map(|row| row.openems.as_deref()), "진단 기록 확인",
+            ("openems", "openEMS와 CSXCAD", checked.map(|row| row.openems.as_deref()), "진단 기록 확인",
                 "경로와 연결에서 openEMS와 같은 배포본의 CSXCAD를 확인하십시오."),
         ]
         {

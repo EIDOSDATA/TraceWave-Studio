@@ -72,12 +72,12 @@ fn composing_blocks_either_toggle_and_summary_separates_verification()
     for kind in [Output::Radiation, Output::Loss]
     {
         assert!(!selected.toggle(kind, true));
-        assert_eq!(selected.summary(), ["기록 요청", "기록 요청", "별도 검증 필요", "미정 / 미검증"]);
+        assert_eq!(selected.summary(), ["기록 요청", "기록 요청", "별도 검증 필요", "미정 · 미검증"]);
     }
     assert!(selected.toggle(Output::Loss, false));
-    assert_eq!(selected.summary(), ["기록 요청", "요청 안 함", "별도 검증 필요", "미정 / 미검증"]);
+    assert_eq!(selected.summary(), ["기록 요청", "요청 안 함", "별도 검증 필요", "미정 · 미검증"]);
     assert!(selected.toggle(Output::Radiation, false));
-    assert_eq!(selected.summary(), ["요청 안 함", "요청 안 함", "별도 검증 필요", "미정 / 미검증"]);
+    assert_eq!(selected.summary(), ["요청 안 함", "요청 안 함", "별도 검증 필요", "미정 · 미검증"]);
     assert!(selected.toggle(Output::Loss, false));
-    assert_eq!(selected.summary(), ["요청 안 함", "기록 요청", "별도 검증 필요", "미정 / 미검증"]);
+    assert_eq!(selected.summary(), ["요청 안 함", "기록 요청", "별도 검증 필요", "미정 · 미검증"]);
 }

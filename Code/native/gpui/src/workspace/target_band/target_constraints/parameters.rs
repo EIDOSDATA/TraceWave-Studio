@@ -84,7 +84,7 @@ impl ParameterConstraints
         }
         let revision = text(&self.report["revision_id"]);
         let target = text(&self.report["target_name"]);
-        let panel = div().w_full().flex().flex_col().gap_2().child(section_title("설계 규칙 / 매개변수 제약"))
+        let panel = div().w_full().flex().flex_col().gap_2().child(section_title("매개변수 제약"))
             .child(div().flex().flex_wrap().gap_2()
                 .when(!self.from_results, |row| row.child(control("target-constraints-back", "성능 기준으로 돌아가기", 65).track_focus(back)
                     .on_click(cx.listener(|view, _, window, cx| view.close_target_constraints(window, cx)))))
@@ -105,7 +105,7 @@ impl ParameterConstraints
         let selected = uuid(&self.report["selection"]["id"]);
         let end = (self.offset + PAGE_SIZE).min(items.len());
         let inputs = div().min_w_0().flex().flex_col().gap_2()
-            .child(label("target-parameters-count", format!("매개변수 {}~{end} / {}개", self.offset + 1, items.len())))
+            .child(label("target-parameters-count", format!("매개변수 {}~{end}번 · 총 {}개", self.offset + 1, items.len())))
             .child(div().id("target-parameters-list").accessibility_id("target-parameters-list").role(Role::Group).aria_label("저장 매개변수")
                 .flex().flex_wrap().gap_2().children(items[self.offset..end].iter().enumerate().filter_map(|(index, item)|
                 {

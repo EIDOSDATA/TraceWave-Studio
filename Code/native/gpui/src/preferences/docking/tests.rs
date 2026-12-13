@@ -12,11 +12,11 @@ fn shared_preview_retains_hidden_result_preferences()
         results_summary_hidden: true,
         ..DesktopDocking::default()
     };
-    assert_eq!(preview(layout, false), "설계   속성 · 도면 · 탐색 / 하단 요약 표시");
+    assert_eq!(preview(layout, false), "설계   속성 · 도면 · 탐색   ·   하단 요약 표시");
     let results = preview(layout, true);
-    assert_eq!(results, "결과   원본 · 결과 · 속성 / 하단 탭만");
+    assert_eq!(results, "결과   원본 · 결과 · 속성   ·   하단 탭만");
     layout.shared = true;
-    assert_eq!(preview(layout, true), "결과   속성 · 결과 · 원본 / 하단 요약 표시");
+    assert_eq!(preview(layout, true), "결과   속성 · 결과 · 원본   ·   하단 요약 표시");
     layout.shared = false;
     assert_eq!(preview(layout, true), results);
 }
@@ -26,6 +26,6 @@ fn shared_preview_retains_hidden_result_preferences()
 fn restored_layout_uses_both_side_panels_and_the_bottom_summary()
 {
     let layout = DesktopDocking::default();
-    assert_eq!(preview(layout, false), "설계   탐색 · 도면 · 속성 / 하단 요약 표시");
-    assert_eq!(preview(layout, true), "결과   원본 · 결과 · 속성 / 하단 요약 표시");
+    assert_eq!(preview(layout, false), "설계   탐색 · 도면 · 속성   ·   하단 요약 표시");
+    assert_eq!(preview(layout, true), "결과   원본 · 결과 · 속성   ·   하단 요약 표시");
 }

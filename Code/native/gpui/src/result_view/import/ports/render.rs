@@ -66,7 +66,7 @@ impl Editor
         let source = &draft.original;
         let recorded = source["reference_planes"][index].as_str().unwrap_or("미정");
         let name = source["port_names"][index].as_str().unwrap_or("미정");
-        let title = format!("파일 P{} / {} · {name} · {}", index + 1, self.items.len(), impedance(&source["z0_ohm"][index]));
+        let title = format!("파일 포트 P{} · 총 {}개 · {name} · {}", index + 1, self.items.len(), impedance(&source["z0_ohm"][index]));
         let selected = match (port.id, feed)
         {
             (_, Some(feed)) => format!("{} · {}", feed.name, feed.id),

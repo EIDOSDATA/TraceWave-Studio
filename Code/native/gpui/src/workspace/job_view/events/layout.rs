@@ -21,7 +21,7 @@ impl EventView
         }
         else
         {
-            format!("{}–{end} / {count}건", self.offset + 1)
+            format!("{}~{end}번 · 총 {count}건", self.offset + 1)
         };
         let body = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c))
             .child(div().flex().flex_wrap().items_center().gap_2().child(section_title("로그와 진단"))

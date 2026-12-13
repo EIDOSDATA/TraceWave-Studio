@@ -7,7 +7,7 @@ use std::ops::Range;
 use super::{Workspace, polarization_row};
 use crate::result_view::{Tab, workbench::command};
 
-const HEADINGS: [&str; 6] = ["φ", "Eθ", "Eφ", "RHCP", "LHCP", "축비 / 상대 위상"];
+const HEADINGS: [&str; 6] = ["φ", "Eθ", "Eφ", "RHCP", "LHCP", "축비·상대 위상"];
 
 /// @brief 좁은 창에서 지수가 잘리지 않도록 열 이름과 복소값을 한 묶음으로 줄바꿈한다.
 pub(super) fn render(page: &Value, range: Range<usize>, selected: usize, cx: &mut Context<Workspace>) -> Stateful<Div>

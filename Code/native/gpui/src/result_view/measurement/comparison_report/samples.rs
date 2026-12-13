@@ -12,11 +12,11 @@ pub(super) fn preview_page(preview: &Value) -> (&[Value], String)
     let total = integer(&preview["total"]);
     let range = if visible.is_empty()
     {
-        format!("검토 표본 0 / {total}개")
+        format!("검토 표본 0개 · 총 {total}개")
     }
     else
     {
-        format!("검토 표본 1–{} / {total}개", visible.len())
+        format!("검토 표본 1~{}번 · 총 {total}개", visible.len())
     };
     (visible, range)
 }
@@ -26,9 +26,9 @@ pub(super) fn preview_page(preview: &Value) -> (&[Value], String)
 fn preview_uses_full_report_count()
 {
     for (total, received, shown, label) in [
-        (1001, 32, 8, "검토 표본 1–8 / 1001개"),
-        (3, 3, 3, "검토 표본 1–3 / 3개"),
-        (0, 0, 0, "검토 표본 0 / 0개"),
+        (1001, 32, 8, "검토 표본 1~8번 · 총 1001개"),
+        (3, 3, 3, "검토 표본 1~3번 · 총 3개"),
+        (0, 0, 0, "검토 표본 0개 · 총 0개"),
     ]
     {
         let preview = serde_json::json!({"total":total, "points":vec![Value::Null; received]});

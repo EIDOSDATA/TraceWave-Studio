@@ -45,7 +45,7 @@ pub(super) fn marker_table(sample: &Value, admittance: bool, index: usize, total
         _ => "출처 미정",
     };
     let mut rows = vec![
-        ("smith-marker-index", "마커", format!("M1 · {} / {total}", index + 1)),
+        ("smith-marker-index", "마커", format!("M1 · {}번 · 총 {total}개", index + 1)),
         ("smith-marker-frequency", "주파수", frequency(sample)),
         ("smith-marker-reference", "기준 Z0", impedance(&sample["z0_ohm"])),
         ("smith-marker-gamma", "반사계수 Γ", gamma(sample)),

@@ -145,7 +145,7 @@ impl OutputView
             panel.child(label("pcb-gerber-profile", format!("Gerber X2 · {profile}")))
         }).when(self.pcb.tab == Tab::Drill, |panel|
         {
-            panel.child(label("pcb-drill-profile", format!("XNC / Excellon · {profile}")))
+            panel.child(label("pcb-drill-profile", format!("XNC와 Excellon · {profile}")))
                 .child(self.drill_basis())
         });
         if let Some(snapshot) = &self.snapshot

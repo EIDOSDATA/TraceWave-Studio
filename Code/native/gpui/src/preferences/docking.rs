@@ -72,7 +72,7 @@ fn preview(layout: DesktopDocking, results: bool) -> String
     {
         "하단 요약 표시"
     };
-    format!("{title}   {placement} / {dock}")
+    format!("{title}   {placement}   ·   {dock}")
 }
 
 impl PreferencesView

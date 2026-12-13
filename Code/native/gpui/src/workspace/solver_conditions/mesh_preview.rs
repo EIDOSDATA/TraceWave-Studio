@@ -87,7 +87,7 @@ fn grid_extent(mesh: &Value) -> Option<String>
         total.checked_mul(lines.checked_sub(1)?).filter(|count| *count > 0)
     })?;
     let [x, y, z] = line_counts;
-    Some(format!("격자선 X {x} · Y {y} · Z {z}개  /  셀 {cells}개"))
+    Some(format!("격자선 X {x} · Y {y} · Z {z}개   셀 {cells}개"))
 }
 
 fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, gap: Option<usize>, rule: Option<usize>,

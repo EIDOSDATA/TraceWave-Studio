@@ -54,7 +54,7 @@ impl InputReview
         {
             page: ReviewPage::Input,
             input_tab: SectionTab::new("solver-review-input-tab", "입력 검사", 28, window, cx),
-            mesh_tab: SectionTab::new("solver-review-mesh-tab", "메시 / 자원", 29, window, cx),
+            mesh_tab: SectionTab::new("solver-review-mesh-tab", "격자와 자원", 29, window, cx),
             heading: FocusTarget::new(30, window, cx),
             check: FocusTarget::new(31, window, cx),
             conditions: FocusTarget::new(32, window, cx),
@@ -211,7 +211,7 @@ fn checklist(report: Option<&Value>, condition: &Value) -> Div
             output_count, shown(&input["execution_estimate"]["plan_wall_limit_seconds"], "초"))),
     ].into_iter().map(|(key, title, state, detail)| (format!("solver-input-row-{key}"),
         vec![title.to_owned(), state, detail])).collect();
-    div().child(table_with_spans("solver-input-checklist", "실행 전 입력 검사", &["검사 항목", "사용 상태", "입력 / 이유"], &[2, 2, 4], data))
+    div().child(table_with_spans("solver-input-checklist", "실행 전 입력 검사", &["검사 항목", "사용 상태", "입력값과 근거"], &[2, 2, 4], data))
 }
 
 fn input_source(project: &SharedString, revision: Option<&str>, report: Option<&Value>) -> Div
@@ -246,7 +246,7 @@ fn material_sources(report: &Value) -> Div
         let sources = rows(&row["source_refs"]).iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" · ");
         (format!("solver-input-material-{index}"), vec![text(&row["name"]).to_owned(),
             shown(&row["epsilon_r"]["value_si"], ""), shown(&row["tan_delta"]["value_si"], ""),
-            shown(&row["conductivity"]["value_si"], "S/m"), sources])
+            shown(&row["conductivity"]["value_si"], "S·m⁻¹"), sources])
     }).collect();
     div().child(table_with_spans("solver-input-materials", "실행 재료 출처", &["재료", "상대 유전율", "손실 탄젠트", "전도도", "출처"], &[3, 2, 2, 3, 3], data))
 }

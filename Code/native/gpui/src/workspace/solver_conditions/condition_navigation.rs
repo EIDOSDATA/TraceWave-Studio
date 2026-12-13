@@ -53,7 +53,7 @@ impl ConditionNavigation
         let end = (offset + PAGE).min(saved.len());
         let mut bar = div().flex().items_center().flex_wrap().gap_2()
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("저장 조건"))
-            .child(label("solver-conditions-page", format!("{}–{end} / {}개", offset + 1, saved.len())));
+            .child(label("solver-conditions-page", format!("{}~{end}번 · 총 {}개", offset + 1, saved.len())));
         if offset > 0
         {
             bar = bar.child(action(&self.previous, control("solver-conditions-previous", "이전 조건", 32), cx,

@@ -86,6 +86,6 @@ impl OutputView
             let action = self.drill_action(control(id, label, 196 + index as isize), offset, cx);
             bar = bar.child(self.pcb.drill.pages[index].track(action));
         }
-        bar.child(label("pcb-drill-page", format!("{}–{} / {total}개", start + 1, (start + PAGE).min(total))))
+        bar.child(label("pcb-drill-page", format!("{}~{}번 · 총 {total}개", start + 1, (start + PAGE).min(total))))
     }
 }

@@ -45,7 +45,7 @@ impl Page
         let start = self.first.min(count - 1);
         let end = (start + SIZE).min(count);
         div().flex().flex_col().gap_1()
-            .child(label("connection-check-history-count", format!("당시 검사 {}~{end} / {count}개", start + 1)))
+            .child(label("connection-check-history-count", format!("당시 검사 {}~{end}번 · 총 {count}개", start + 1)))
             .child(div().flex().flex_wrap().gap_2()
                 .when(start > 0, |panel| panel.child(control("connection-check-page-previous", "이전 검사 행", 90)
                     .track_focus(&self.previous)

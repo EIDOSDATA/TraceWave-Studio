@@ -104,13 +104,13 @@ pub(super) fn record(record: &Value) -> Div
     let count = |role: &str| attachments.iter().filter(|entry| entry["role"] == role).count();
     let values = [
         ("specimen","시료 식별",leaf("specimen","identifier").to_owned()),
-        ("build","제작 개정 / 조립 개정",format!("{} / {}",leaf("specimen","fabrication_revision"),leaf("specimen","assembly_revision"))),
+        ("build","제작·조립 개정",format!("{} · {}",leaf("specimen","fabrication_revision"),leaf("specimen","assembly_revision"))),
         ("time","측정 일시",leaf("acquisition","measured_at").to_owned()),
         ("method","교정 방식",leaf("calibration","method").to_owned()),
         ("planes","교정 기준면",if planes.is_empty() { "미정".to_owned() } else { planes.join(" · ") }),
         ("fixture","케이블·지그·급전 실장",leaf("fixture","mounting_notes").to_owned()),
         ("pose","측정 환경과 자세",leaf("environment","pose").to_owned()),
-        ("uncertainty","불확도 / 평균 횟수",format!("{} / {repeats}",
+        ("uncertainty","불확도와 평균",format!("불확도 {} · 평균 {repeats}",
             if uncertainties == 0 { "미정".to_owned() } else { format!("{uncertainties}건") })),
         ("attachments","원문 첨부",format!("교정 {}건 · 시료 {}건 · 환경 {}건",count("calibration"),count("specimen"),count("environment"))),
     ];

@@ -21,11 +21,11 @@ impl StudyNavigation
         Self
         {
             tabs: [
-                (StudyPage::Setup, SectionTab::new("grid-study-tab-setup", "격자 / 해석 조건", 36, window, cx)),
-                (StudyPage::Recording, SectionTab::new("grid-study-tab-recording", "방사 / 독립 손실", 37, window, cx)),
+                (StudyPage::Setup, SectionTab::new("grid-study-tab-setup", "격자와 해석 조건", 36, window, cx)),
+                (StudyPage::Recording, SectionTab::new("grid-study-tab-recording", "방사와 독립 손실", 37, window, cx)),
                 (StudyPage::Criteria, SectionTab::new("grid-study-tab-criteria", "초기 판정 기준", 38, window, cx)),
             ],
-            progress: SectionTab::new("grid-study-tab-progress", "진행 / 전력 수지", 39, window, cx),
+            progress: SectionTab::new("grid-study-tab-progress", "진행 상황과 전력 수지", 39, window, cx),
             heading: FocusTarget::new(40, window, cx),
             saved_action: FocusTarget::new(62, window, cx),
         }

@@ -216,7 +216,7 @@ impl SweepView
     {
         let name = self.report["name"].as_str().unwrap_or_default();
         let counts = &self.report["counts"];
-        let completion = format!("후보 {} / {}개 완료",count(&counts["completed"]),count(&self.page["total"]));
+        let completion = format!("후보 {1}개 중 {0}개 완료",count(&counts["completed"]),count(&self.page["total"]));
         let progress = if self.report["state"] == "completed" {completion}
             else {format!("{} · {completion}",state_name(&self.report["state"]))};
         let mut panel = div().flex_1().min_w(px(340.)).flex().flex_col().gap_2()
@@ -299,9 +299,9 @@ impl SweepView
         let used = &self.report["usage_display"];
         let limit = &spec["budget"];
         let fields = [("sweep-budget-count","후보 상한",format!("{}개",count(&limit["max_candidates"]))),
-            ("sweep-budget-solves","네이티브 계산",format!("{} / {}회",count(&self.report["budget_usage"]["native_solves"]),count(&limit["max_native_solves"]))),
-            ("sweep-budget-time","누적 시간",format!("{} / {}",budget(&used["wall_seconds"]),budget(&display["wall_seconds"]))),
-            ("sweep-budget-disk","디스크",format!("{} / {}",budget(&used["disk_bytes"]),budget(&display["disk_bytes"]))),
+            ("sweep-budget-solves","네이티브 계산",format!("{}회 · 상한 {}회",count(&self.report["budget_usage"]["native_solves"]),count(&limit["max_native_solves"]))),
+            ("sweep-budget-time","누적 시간",format!("{} · 상한 {}",budget(&used["wall_seconds"]),budget(&display["wall_seconds"]))),
+            ("sweep-budget-disk","디스크",format!("{} · 상한 {}",budget(&used["disk_bytes"]),budget(&display["disk_bytes"]))),
             ("sweep-budget-ram","RAM 상한",budget(&display["ram_bytes"]))];
         div().w(px(246.)).flex_none().flex().flex_col().gap_2()
             .child(section_title("고정 조건"))

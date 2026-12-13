@@ -47,7 +47,7 @@ impl SurfaceEditor
             (_, Some(_)) => "검토 완료 · 저장한 원본과 변경 내용을 확인하십시오.".to_owned(),
             _ => "미적용 입력 · 표시와 출력, 해석 포함 범위를 따로 확인하십시오.".to_owned(),
         };
-        dialog.child(crate::heading("surface-title", "적층 / 표면층과 개구".into()))
+        dialog.child(crate::heading("surface-title", "표면층과 개구".into()))
             .child(label("surface-project", format!("{} · 저장 개정 {}", self.title, self.source.revision)))
             .child(div().id("surface-scroll").w_full().min_h_0().flex_1().pr_2()
                 .overflow_y_scroll().track_scroll(&self.scroll).child(content))

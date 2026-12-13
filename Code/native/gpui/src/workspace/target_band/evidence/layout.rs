@@ -15,7 +15,7 @@ impl TargetBandView
         let mut list = div().min_w_0().flex().flex_col().gap_2().p_2()
             .border_1().border_color(rgb(0xd5deea)).bg(rgb(0xffffff))
             .child(section_title("설계 목표").text_sm())
-            .child(label("target-history-list-header", "이름 / 대역".to_owned()));
+            .child(label("target-history-list-header", "이름과 대역".to_owned()));
         for (index, item) in rows(&band["items"]).iter().enumerate()
         {
             let Some(target) = uuid(&item["id"]) else

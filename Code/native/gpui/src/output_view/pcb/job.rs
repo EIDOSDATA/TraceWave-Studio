@@ -73,7 +73,7 @@ impl OutputView
         let token = self.preview["review_hash"].as_str().map(str::to_owned);
         let state = &self.pcb.job;
         let open = token.is_some() && state.open_for == token;
-        let title = if open { "파일 역할 / 명세 닫기" } else { "파일 역할 / 명세 보기" };
+        let title = if open { "파일 명세 닫기" } else { "파일 명세 보기" };
         let toggle = command(control("pcb-job-toggle-specs", title, 202).aria_expanded(open),cx,move |view,_,_|
         {
             if view.mode != Mode::Pcb || view.pcb.tab != Tab::Job || !view.detail.is_null()

@@ -68,7 +68,7 @@ impl Plane
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
         div().flex().flex_col().gap_2()
-            .child(status("network-transform-line-format","거리(mm) | 위상 속도(m/s) | 감쇠(dB/m) | 새 기준면".to_owned()))
+            .child(status("network-transform-line-format","거리(mm) | 위상 속도(m·s⁻¹) | 감쇠(dB·m⁻¹) | 새 기준면".to_owned()))
             .child(status("network-transform-line-coordinate-format",
                 "거리 열에 현재 X,Y,Z > 새 X,Y,Z > 바깥 방향 X,Y,Z를 입력할 수 있습니다.".to_owned()))
             .when(self.has_te10, |panel| panel.child(status("network-transform-line-te10-format",
@@ -78,7 +78,7 @@ impl Plane
                 .child(status("network-transform-line-modal-format",
                     "사용자 모드는 속도 열에 MODE(이름), 감쇠 열에 -를 쓰고 UTF-8 분산표를 선택합니다.".to_owned()))
                 .child(status("network-transform-modal-columns",
-                    "분산표에 포트 | 파 정의 | 시간 부호(+/-) | 출처를 쓴 뒤 포트 | 주파수(Hz) | 감쇠(Np/m) | 위상 상수(rad/m) | Z0(Ω) 표본을 입력합니다.".to_owned()))
+                    "분산표에 포트 | 파 정의 | 시간 부호(+ 또는 -) | 출처를 쓴 뒤 포트 | 주파수(Hz) | 감쇠(Np·m⁻¹) | 위상 상수(rad·m⁻¹) | Z0(Ω) 표본을 입력합니다.".to_owned()))
                 .child(div().flex().flex_wrap().gap_2()
                     .child(control("network-transform-modal-select","분산표 선택",84).on_click(cx.listener(choose)))
                     .when_some(self.mode_table.as_ref(), |row,table| row

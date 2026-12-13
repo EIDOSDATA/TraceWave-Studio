@@ -48,8 +48,8 @@ fn channel_and_reference_planes_follow_the_port_order()
     assert_eq!(channel_name("S", [1, 0]), "S21");
     assert_eq!(channel_name("S", [10, 0]), "S(11, 1)");
     assert_eq!(channel_name("S", [0, 10]), "S(1, 11)");
-    assert_eq!(reference(&descriptor, [1, 0]), "출력 2 · 출구 / x=25 mm\n입력 1 · 입구 / x=5 mm");
-    assert_eq!(reference(&descriptor, [0, 1]), "출력 1 · 입구 / x=5 mm\n입력 2 · 출구 / x=25 mm");
+    assert_eq!(reference(&descriptor, [1, 0]), "출력 2 · 출구 (x=25 mm)\n입력 1 · 입구 (x=5 mm)");
+    assert_eq!(reference(&descriptor, [0, 1]), "출력 1 · 입구 (x=5 mm)\n입력 2 · 출구 (x=25 mm)");
 }
 
 /// @brief 주파수 공통 수와 기준면 불일치에 따른 복소 차이 수를 별도로 집계한다.

@@ -148,7 +148,7 @@ impl RuleResults
         let saved = project.saved_revision();
         let head = project.head();
         let panel = div().w_full().flex().flex_col().gap_2()
-            .child(section_title("설계 규칙 / 검사 결과"))
+            .child(section_title("설계 규칙 검사 결과"))
             .child(label("rule-results-current", format!("저장 개정 {saved} · 현재 편집 개정 {head}")))
             .child(div().id("rule-results-navigation").anchor_scroll(Some(self.anchor.clone())).flex().flex_wrap().gap_2()
                 .child(control("rule-results-close", "닫기", 70)
@@ -216,7 +216,7 @@ impl RuleResults
             "모든 판정 보기"
         };
         div().flex().flex_wrap().gap_2().items_center()
-            .child(label("rule-results-position", format!("저장된 검사 {} / {count}", position + 1)))
+            .child(label("rule-results-position", format!("저장된 검사 {}번 · 총 {count}건", position + 1)))
             .when(position > 0, |row| row.child(control("rule-results-older", "이전 검사", 75).track_focus(&self.older)
                 .on_click(cx.listener(move |view, _, window, cx| view.show_rule_report(&older, position - 1, window, cx)))))
             .when(position + 1 < count, |row| row.child(control("rule-results-newer", "다음 검사", 76).track_focus(&self.newer)

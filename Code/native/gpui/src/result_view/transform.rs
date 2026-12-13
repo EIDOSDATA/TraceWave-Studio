@@ -270,7 +270,7 @@ impl Draft
         let shown = array(&transformed["samples"]).len();
         let total = transformed["total"].as_u64().unwrap_or_default();
         div().flex().flex_col().gap_2()
-            .child(status("network-transform-preview-page",format!("행렬 채널 {}행 {}열 · {shown}/{total}개 표본",
+            .child(status("network-transform-preview-page",format!("행렬 채널 {}행 {}열 · 표본 {total}개 중 {shown}개 표시",
                 channel["row"].as_u64().unwrap_or_default() + 1,channel["column"].as_u64().unwrap_or_default() + 1)))
             .when(count > 1, |panel| panel.child(div().flex().gap_2()
                 .child(control("network-transform-prev-channel","이전 검토 채널",63)
@@ -464,7 +464,7 @@ fn saved_diagnostics(page: &Value, cx: &mut Context<Workspace>) -> Div
     let rows = array(&page["diagnostics"]);
     let next = page["next_offset"].as_u64().map(|index| index as usize);
     div().flex().flex_col().gap_2()
-        .child(status("network-transform-diagnostics-span",format!("계산 진단 {}–{} / {} · SHA-256 {}",
+        .child(status("network-transform-diagnostics-span",format!("계산 진단 {}~{}번 · 총 {}건 · SHA-256 {}",
             offset + usize::from(!rows.is_empty()),offset + rows.len(),page["total"],text(&page["artifact"]["sha256"]))))
         .children(time_gate::details("network-transform-saved",rows.first()))
         .child(div().flex().gap_2()
@@ -557,7 +557,7 @@ fn samples_table(original: &Value, candidate: &Value) -> Stateful<Div>
             sample_state(&left["status"]).to_owned(),sample_state(&right["status"]).to_owned()])
     }).collect();
     table_with_spans("network-transform-sample-table","원본과 변환 후보의 실제 복소 표본",
-        &["주파수","원본 R/I","후보 R/I","원본 상태","후보 상태"],&[1,2,2,1,1],rows)
+        &["주파수","원본 실수부·허수부","후보 실수부·허수부","원본 상태","후보 상태"],&[1,2,2,1,1],rows)
 }
 
 fn diagnostic_table(id: &'static str, samples: &[Value], offset: usize) -> Stateful<Div>
@@ -627,7 +627,7 @@ fn modal_table(id: &'static str, samples: &[Value], offset: usize) -> Option<Sta
                 number(&row["alpha_np_per_m"]),number(&row["beta_rad_per_m"]),number(&row["mode_impedance_ohm"])])
         })
     }).collect::<Vec<_>>();
-    (!rows.is_empty()).then(|| table(id,"정합 분산표의 직접 표본",&["주파수","모드","감쇠 (Np/m)","위상 상수 (rad/m)","Z0 (Ω)"],rows))
+    (!rows.is_empty()).then(|| table(id,"정합 분산표의 직접 표본",&["주파수","모드","감쇠 (Np·m⁻¹)","위상 상수 (rad·m⁻¹)","Z0 (Ω)"],rows))
 }
 
 fn number(value: &Value) -> String

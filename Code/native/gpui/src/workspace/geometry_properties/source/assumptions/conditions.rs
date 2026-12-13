@@ -100,7 +100,7 @@ pub(super) fn conditions(record: &Value) -> Div
         return div().child(label("geometry-assumptions-empty", "원문 조건과 채택 가정 기록 없음".to_owned()));
     }
     table::render("geometry-assumptions-conditions", "생성 당시 가정과 확인 범위",
-        ["구분", "원문 / 생성 조건", "현재 확인 상태"], data)
+        ["구분", "원문과 생성 조건", "현재 확인 상태"], data)
 }
 
 /// @brief 원문에 없는 수행 결과를 덧붙이지 않고 다음에 검토할 작업만 안내한다.
@@ -156,7 +156,7 @@ pub(super) fn omission_rows(evidence: &Value) -> Vec<Row<2>>
 /// @brief 생략과 미정 항목별 후속 작업을 한 표에서 비교한다.
 pub(super) fn omissions(record: &Value) -> Div
 {
-    table::render("geometry-assumptions-omissions", "생략과 미정 조건", ["생략 / 미정 항목", "이후 작업"],
+    table::render("geometry-assumptions-omissions", "생략과 미정 조건", ["생략하거나 정하지 않은 항목", "이후 작업"],
         omission_rows(&record["evidence"]))
 }
 

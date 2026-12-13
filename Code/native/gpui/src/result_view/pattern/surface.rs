@@ -77,7 +77,7 @@ impl SurfaceView
             .child(chart(pattern, Rc::new(mesh), caption, focus, cx))
             .child(legend::render(record, decibels))
             .child(status("radiation-surface-basis", "X 빨강 · Y 초록 · Z 파랑 · 점은 선택한 NF2FF 기록 방향".to_owned()))
-            .child(status("radiation-surface-help", "격자점 선택 · 방향키 회전 · PageUp / PageDown 또는 Ctrl+휠 확대·축소 · Home 초기화".to_owned()))
+            .child(status("radiation-surface-help", "격자점 선택 · 방향키 회전 · PageUp과 PageDown 또는 Ctrl+휠로 확대·축소 · Home 초기화".to_owned()))
     }
 
     /// @brief 한 도구 모음 안에서 회전·확대·초기화 순서로 이동한 뒤 차트에 진입한다.

@@ -10,8 +10,8 @@ impl ImportView
 {
     pub(in crate::workspace) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        let tabs = [(Tab::Files,"pcb-import-tab-files","원문 파일"),(Tab::Mapping,"pcb-import-tab-mapping","층 / 넷 대응"),
-            (Tab::Review,"pcb-import-tab-review","후보 / 손실 확인"),(Tab::Source,"pcb-import-tab-source","보존 원문")];
+        let tabs = [(Tab::Files,"pcb-import-tab-files","원문 파일"),(Tab::Mapping,"pcb-import-tab-mapping","층과 넷 대응"),
+            (Tab::Review,"pcb-import-tab-review","후보와 손실 확인"),(Tab::Source,"pcb-import-tab-source","보존 원문")];
         let mut bar = div().id("pcb-import-tabs").flex().flex_wrap().gap_2().role(Role::TabList);
         for (tab,id,title) in tabs
         {
@@ -75,7 +75,9 @@ impl ImportView
             let mut vendors = div().flex().flex_wrap().gap_2();
             for row in items(&self.context["vendor_patterns"])
             {
-                vendors = vendors.child(self.format_button(string(&row["format"]),string(&row["label"]),cx));
+                let key = string(&row["format"]);
+                let title = crate::core_display::caption(key, string(&row["label"]));
+                vendors = vendors.child(self.format_button(key, title, cx));
             }
             panel = panel.child(vendors);
         }
@@ -83,7 +85,8 @@ impl ImportView
         {
             if let Some(card) = items(&self.context["vendor_patterns"]).find(|row| row["format"] == format.as_str())
             {
-                panel = panel.child(label("pcb-import-vendor-info",string(&card["description"]).to_owned()))
+                let description = crate::core_display::caption(format, string(&card["description"]));
+                panel = panel.child(label("pcb-import-vendor-info", description.to_owned()))
                     .child(label("pcb-import-vendor-source",format!("공식 원문 {}",string(&card["source_url"]))));
             }
             if self.choosing.is_none() && !self.parsing()
@@ -146,12 +149,12 @@ impl ImportView
         let mut panel = section().child(label("pcb-import-read-state",state.to_owned()));
         for (index,file) in items(&self.details["files"]).enumerate()
         {
-            panel = panel.child(label(format!("pcb-import-file-{index}"),format!("{} · {} / {} B",
+            panel = panel.child(label(format!("pcb-import-file-{index}"),format!("{} · {} B 수신 · 총 {} B",
                 string(&file["path"]),file["received"],file["bytes"])));
         }
         if let Some(message) = self.details["error"]["message_ko"].as_str()
         {
-            panel = panel.child(alert("pcb-import-read-error",message.to_owned()));
+            panel = panel.child(alert("pcb-import-read-error", crate::core_display::message(message).to_owned()));
         }
         if self.parsing()
         {
@@ -303,7 +306,7 @@ impl ImportView
         for (index,loss) in items(&self.details["mapping_sources"]["losses"]).enumerate()
         {
             let id = string(&loss["id"]).to_owned();
-            let message = format!("손실 확인 · {}",string(&loss["message"]));
+            let message = format!("손실 확인 · {}", crate::core_display::message(string(&loss["message"])));
             panel = panel.child(toggle(format!("pcb-import-loss-{index}"),message,self.losses.contains(&id),72,cx,
                 move |workspace,_| {
                     let import = workspace.pcb_import.as_mut().expect("열린 손실 확인");
@@ -321,7 +324,8 @@ impl ImportView
         {
             for (index,issue) in items(&review.result["issues"]).enumerate()
             {
-                panel = panel.child(alert(format!("pcb-import-review-issue-{index}"),string(&issue["message_ko"]).to_owned()));
+                let message = crate::core_display::message(string(&issue["message_ko"]));
+                panel = panel.child(alert(format!("pcb-import-review-issue-{index}"), message.to_owned()));
             }
             if review.result["can_apply"] == true
             {

@@ -49,8 +49,8 @@ impl Evidence
         }
         let context = &report["history_context"][self.change];
         let mut steps = div().flex().flex_wrap().items_center().gap_2()
-            .child(label("target-history-count", format!("최근 {}건 / {count}건", rows.len())))
-            .child(label("target-history-change-index", format!("선택 {} / {}", self.change + 1, rows.len())));
+            .child(label("target-history-count", format!("최근 {}건 · 총 {count}건", rows.len())))
+            .child(label("target-history-change-index", format!("{}번째 선택 · 총 {}건", self.change + 1, rows.len())));
         for (slot, id, title, position) in [
             (0, "target-history-newer", "새 변경", self.change.checked_sub(1)),
             (1, "target-history-older", "이전 변경", Some(self.change + 1)),

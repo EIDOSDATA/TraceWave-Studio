@@ -116,7 +116,7 @@ impl TargetConstraints
             })
             .when(count > 0, |panel|
             {
-                panel.child(label("target-rule-check-position", format!("저장된 검사 {} / {count}", position + 1)))
+                panel.child(label("target-rule-check-position", format!("저장된 검사 {}번 · 총 {count}건", position + 1)))
             })
             .when(position > 0, |panel| panel.child(control("target-rule-check-previous", "이전 검사", 68)
                 .track_focus(&self.previous_check_focus)

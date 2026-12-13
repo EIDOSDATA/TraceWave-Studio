@@ -475,7 +475,7 @@ fn candidate(candidate: &Value) -> Div
             let rows = points.iter().enumerate().map(|(index,point)| {
                 (format!("target-assessment-preview-point-{index}"),sample_cells(point,scale,unit,&first["limit"]["unit"]))
             }).collect();
-            panel = panel.child(status("target-assessment-preview-count",format!("검토 표본 {}개 / {}개",points.len(),number(&first["point_count"]))))
+            panel = panel.child(status("target-assessment-preview-count",format!("표본 {1}개 중 {0}개 검토",points.len(),number(&first["point_count"]))))
                 .child(table_with_spans("target-assessment-preview-samples","첫 목표 기준의 검토 표본",
                     &["주파수","값","판정","이유"],&[2,2,2,4],rows));
         }

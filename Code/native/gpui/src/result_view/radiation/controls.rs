@@ -11,7 +11,7 @@ impl RadiationView
     ) -> Div
     {
         let mut row = div().flex().flex_wrap().items_center().gap_2()
-            .child(status("radiation-theta", format!("θ {theta}° · {} / {rows}", self.theta + 1)));
+            .child(status("radiation-theta", format!("θ {theta}° · {}번 · 총 {rows}개", self.theta + 1)));
         for (next, id, title, focus, index) in [
             (false, "radiation-theta-prev", "이전 θ", &self.previous_theta, 35),
             (true, "radiation-theta-next", "다음 θ", &self.next_theta, 36),
@@ -48,7 +48,7 @@ impl RadiationView
                 }
             })));
         }
-        row = row.child(status("radiation-phi", format!("φ 표본 {}–{end} / {columns}", self.phi_offset + 1)));
+        row = row.child(status("radiation-phi", format!("φ 표본 {}~{end}번 · 총 {columns}개", self.phi_offset + 1)));
         for (next, id, title, focus, index) in [
             (false, "radiation-phi-prev", "이전 φ 묶음", &self.previous_phi, 37),
             (true, "radiation-phi-next", "다음 φ 묶음", &self.next_phi, 38),
@@ -106,6 +106,6 @@ impl RadiationView
             })));
         }
         let azimuth = number(&self.page["phi_deg"][self.selected_phi], 1., "°");
-        row.child(status("radiation-selected-phi", format!("선택 φ {azimuth} · {} / {columns}", self.selected_phi + 1)))
+        row.child(status("radiation-selected-phi", format!("선택 φ {azimuth} · {}번 · 총 {columns}개", self.selected_phi + 1)))
     }
 }

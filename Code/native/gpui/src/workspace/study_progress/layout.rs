@@ -151,7 +151,7 @@ fn progress_bar(report: &Value, cases: &[Value]) -> Div
 {
     let completed = completed_cases(cases);
     let total = cases.len();
-    let summary = format!("{} · {} / {} 후보 완료", state(&report["state"]), completed, total);
+    let summary = format!("{} · 후보 {}개 완료 · 총 {}개", state(&report["state"]), completed, total);
     div().flex().items_center().gap_3().py_1()
         .child(message("study-progress-state", Role::Status, summary.clone()).text_color(rgb(0x1157b3)).font_weight(FontWeight::SEMIBOLD))
         .when(total > 0, |line|

@@ -27,7 +27,7 @@ const TABS: [(&str, &str, Tab); 4] = [
     ("pcb-kicad", "KiCad", Tab::KiCad),
     ("pcb-gerber", "Gerber", Tab::Gerber),
     ("pcb-drill", "드릴", Tab::Drill),
-    ("pcb-job", "Job / 묶음", Tab::Job),
+    ("pcb-job", "제조 파일 묶음", Tab::Job),
 ];
 
 /// @brief 제조 형식의 화면 이름을 교환 검토와 보존 기록에 맞춘다.

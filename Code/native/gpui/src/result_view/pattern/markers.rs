@@ -23,7 +23,7 @@ impl PatternView
         let count = pattern.theta_deg.len();
         let angle = pattern.theta_deg[theta];
         let tools = div().flex().flex_wrap().items_center().gap_2()
-            .child(status("radiation-cut-marker", format!("기록 θ {angle}° · {} / {count}", theta + 1)))
+            .child(status("radiation-cut-marker", format!("기록 θ {angle}° · 표본 {}번 · 총 {count}개", theta + 1)))
             .when(theta > 0, |line|
             {
                 let button = control("radiation-cut-theta-prev", "이전 θ 표본", 54);

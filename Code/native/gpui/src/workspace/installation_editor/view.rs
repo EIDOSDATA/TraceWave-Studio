@@ -49,7 +49,7 @@ impl InstallationEditor
             (None, Some(_)) => "검토 완료 · 변경 내용을 확인한 뒤 적용하십시오.".to_owned(),
             _ => "미정인 조건도 저장할 수 있습니다. 검토와 적용은 저장과 구분됩니다.".to_owned(),
         };
-        dialog.child(crate::heading("installation-title", "적층 / 설치 조건".into()))
+        dialog.child(crate::heading("installation-title", "기판 설치 조건".into()))
             .child(label("installation-project", format!("{} · 저장 개정 {}", self.title, self.source.revision)))
             .child(div().id("installation-scroll").w_full().min_h_0().flex_1().pr_2()
                 .overflow_y_scroll().track_scroll(&self.scroll).child(content))

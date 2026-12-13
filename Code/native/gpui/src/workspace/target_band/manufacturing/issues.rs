@@ -88,7 +88,7 @@ impl Issues
                 let title = rows(&row["object_ids"]).iter().filter_map(|id|
                 {
                     report["conductor_labels"][id.as_str()?].as_str()
-                }).collect::<Vec<_>>().join(" / ");
+                }).collect::<Vec<_>>().join(" · ");
                 let title = if title.is_empty()
                 {
                     "규칙 전체".to_owned()
@@ -114,7 +114,7 @@ impl Issues
             }));
 
         panel = panel.child(section_title("문제 행"))
-            .child(label("manufacturing-check-issue-count", format!("표시 문제 {}~{end} / {count}개", start + 1)))
+            .child(label("manufacturing-check-issue-count", format!("표시 문제 {}~{end}번 · 총 {count}개", start + 1)))
             .child(controls).child(list);
         panel.child(detail(selected, current, report, cx))
             .when_some(self.error.as_ref(), |panel, error| panel.child(div().id("manufacturing-check-location-error")

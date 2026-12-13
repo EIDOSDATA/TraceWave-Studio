@@ -84,8 +84,8 @@ impl BoundaryDraft
         let state = match count
         {
             0 => "미정 · 입력을 비워 둡니다.".to_owned(),
-            6 => "6/6면 지정 · 저장 후 미리보기에서 실제 경계 위치를 확인하세요.".to_owned(),
-            _ => format!("{count}/6면 지정 · 남은 면을 지정하거나 모두 미정으로 두세요."),
+            6 => "여섯 면 모두 지정 · 저장 후 미리보기에서 경계 위치를 확인하세요.".to_owned(),
+            _ => format!("여섯 면 중 {count}면 지정 · 나머지 면을 지정하거나 모두 미정으로 두세요."),
         };
         let faces = div().min_w(px(285.)).flex_1().flex().flex_col()
             .child(div().grid().grid_cols(3).px_2().py_1().bg(rgb(0xedf2f8))

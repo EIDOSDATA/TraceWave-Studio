@@ -79,8 +79,9 @@ impl ScenarioEditor
                     Value::String(value) => value.clone(),
                     value => format!("{value} {}", field["unit"].as_str().unwrap_or_default()),
                 };
-                pane = pane.child(label(format!("scenario-condition-{}", text(&field["key"])),
-                    format!("{}  {value}", text(&field["label"]))));
+                let key = text(&field["key"]);
+                let title = crate::core_display::caption(key, text(&field["label"]));
+                pane = pane.child(label(format!("scenario-condition-{key}"), format!("{title}  {value}")));
             }
         }
         else

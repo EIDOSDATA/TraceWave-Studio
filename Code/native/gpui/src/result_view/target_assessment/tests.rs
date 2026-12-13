@@ -43,11 +43,11 @@ fn missing_limit_does_not_imply_an_operator()
     let reflection = json!({"metric":"s11_db","operator":"le","limit":{"value":-10.0,"unit":"dB"},
         "status":"fail","coverage":{"available":5,"required":9}});
     let cells = criterion_cells(&reflection);
-    assert_eq!(&cells[..4], ["반사 S11", "≤ -10 dB", "5 / 9", "실패"]);
+    assert_eq!(&cells[..4], ["반사 S11", "≤ -10 dB", "가용 5 · 필요 9", "실패"]);
     let missing = json!({"metric":"total_efficiency","operator":"ge","limit":{"status":"missing","unit":"1"},
         "status":"not_evaluated","coverage":{"available":0,"required":1001}});
     let cells = criterion_cells(&missing);
-    assert_eq!(&cells[..4], ["총 효율", "미정", "0 / 1001", "미평가"]);
+    assert_eq!(&cells[..4], ["총 효율", "미정", "가용 0 · 필요 1001", "미평가"]);
     assert!(cells[4].starts_with("판정 기준 없음"));
 }
 

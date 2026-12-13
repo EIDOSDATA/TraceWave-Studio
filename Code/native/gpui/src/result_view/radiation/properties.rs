@@ -52,7 +52,13 @@ impl RadiationView
             .min_w_0().flex().flex_col().gap_1().p_2()
             .children(data.into_iter().map(|(id, title, value)|
             {
-                let text = value.as_str().unwrap_or("미기록");
+                let text = match (id, value.as_str())
+                {
+                    ("unit", Some("V*s/m")) => "V·s·m⁻¹",
+                    ("unit", Some("A*s/m")) => "A·s·m⁻¹",
+                    (_, Some(value)) => value,
+                    _ => "미기록",
+                };
                 status(format!("radiation-record-{id}"), format!("{title} · {text}"))
             }))
     }

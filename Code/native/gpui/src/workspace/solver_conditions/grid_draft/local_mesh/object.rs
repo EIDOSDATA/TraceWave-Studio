@@ -149,7 +149,7 @@ impl ObjectDraft
         });
         div().flex().flex_col().gap_2()
             .when(self.options.len() > PAGE, |pane| pane.child(div().flex().flex_wrap().gap_2()
-                .child(label("solver-local-target-page", format!("{}–{end} / {}개", base + 1, self.options.len())))
+                .child(label("solver-local-target-page", format!("{}~{end}번 · 총 {}개", base + 1, self.options.len())))
                 .when(base > 0, |row| row.child(control("solver-local-target-previous", "이전 대상", 60).track_focus(&self.previous)
                     .on_click(cx.listener(|view, _, window, cx| view.page_local_target(false, window, cx)))))
                 .when(end < self.options.len(), |row| row.child(control("solver-local-target-next", "다음 대상", 61).track_focus(&self.next)

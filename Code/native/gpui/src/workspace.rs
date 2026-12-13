@@ -775,7 +775,7 @@ impl Workspace
                     }
                 })
                 .when(!editing, |actions| actions.when_some(self.port_view_focus.as_ref(), |actions, focus| {
-                    actions.child(focus.track(control("ports-open", "급전 / 포트", 42)
+                    actions.child(focus.track(control("ports-open", "급전 포트", 42)
                         .on_click(cx.listener(|view, _, window, cx| view.open_saved_ports(window, cx)))))
                 }))
                 .when(!editing && !unsaved, |actions| actions
@@ -974,7 +974,7 @@ impl Render for Workspace
             {
                 Pane::Design => format!("{region} 영역 이동 · Ctrl+S 저장 · {} 도체 이름 · Esc 입력 취소", Rename.shortcut(preferences.shortcuts)),
                 Pane::Conditions | Pane::SolverReview | Pane::Results | Pane::Output => format!("{region} 영역 이동 · Ctrl+S 저장 · Tab 초점 이동"),
-                _ => format!("{region} 영역 이동 · Tab / Shift+Tab 초점 이동"),
+                _ => format!("{region} 영역 이동 · Tab 다음 · Shift+Tab 이전"),
             };
             view.child(label("workspace-keyboard-hints", hints))
         });

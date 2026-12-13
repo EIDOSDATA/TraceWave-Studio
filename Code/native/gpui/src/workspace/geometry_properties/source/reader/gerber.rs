@@ -13,7 +13,7 @@ pub(super) fn preview(source: &str, file: &Document, evidence: &Value, cx: &mut 
     let end = (first + PAGE).min(total);
     let member = rows(&evidence["members"]).iter().find(|entry| entry["role"] == file.role);
     let spans = member.map_or(&[][..], |item| rows(&item["spans"]));
-    let range = format!("원문 {}–{end}줄 / {total}줄", first + 1);
+    let range = format!("원문 {}~{end}줄 · 총 {total}줄", first + 1);
     let actions = div().flex().flex_wrap().gap_1().items_center()
         .child(label("geometry-source-lines", range))
         .when(first > 0, |bar| bar.child(jump("geometry-source-prev".into(), "이전 줄".into(),

@@ -209,9 +209,9 @@ impl Render for PreferencesView
             .w_full().flex().flex_wrap().gap_1()
             .when(colors.is_none(), |tabs| tabs.border_b_1().border_color(rgb(0xd5deea)));
         for (index, (section,title,id)) in [
-            (Section::Display,"화면 / 배치","preferences-display"),
+            (Section::Display,"화면 배치","preferences-display"),
             (Section::Keyboard,"키보드","preferences-keyboard"),
-            (Section::Accessibility,"색상 / 접근성","preferences-accessibility"),
+            (Section::Accessibility,"색상과 접근성","preferences-accessibility"),
         ].into_iter().enumerate()
         {
             let selected = self.section == section;
@@ -274,7 +274,7 @@ impl Render for PreferencesView
                     cx.notify();
                 }
             }))
-            .child(super::heading("preferences-title","환경설정 / 화면과 키보드".into()))
+            .child(super::heading("preferences-title","환경설정".into()))
             .child(tabs)
             .child(div().id("preferences-body").w_full().min_h_0().flex_1().overflow_y_scroll().track_scroll(&self.body_scroll)
                 .child(self.content(window.scale_factor(), colors, cx)))

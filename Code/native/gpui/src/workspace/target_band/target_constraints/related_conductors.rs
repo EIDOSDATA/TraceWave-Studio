@@ -43,7 +43,7 @@ impl RelatedConductors
         }
 
         let end = (self.offset + PAGE).min(conductors.len());
-        panel.child(label("target-parameter-conductors-count", format!("도체 {}~{end} / {}개", self.offset + 1, conductors.len())))
+        panel.child(label("target-parameter-conductors-count", format!("도체 {}~{end}번 · 총 {}개", self.offset + 1, conductors.len())))
             .child(div().flex().flex_wrap().gap_2()
                 .when(self.offset > 0, |panel| panel.child(control("target-parameter-conductors-previous", "이전 도체", 145)
                     .track_focus(&self.previous)

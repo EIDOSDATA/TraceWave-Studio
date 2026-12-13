@@ -80,7 +80,7 @@ impl Choices
             let focus = if next { &self.next } else { &self.previous };
             line = line.child(focus.track(button));
         }
-        line.child(format!("{}–{} / {total}", self.start + 1, (self.start + PAGE).min(total)))
+        line.child(format!("{}~{}번 · 총 {total}개", self.start + 1, (self.start + PAGE).min(total)))
     }
 }
 

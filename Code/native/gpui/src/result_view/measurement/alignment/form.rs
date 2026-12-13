@@ -192,7 +192,7 @@ fn review_table(review: &Review) -> Div
                 panel = panel.child(status(format!("measurement-align-preview-reference-{index}"),
                     format!("{}번 포트 {} · 기준 임피던스 {reference}",index + 1,text(name))));
             }
-            panel = panel.child(status("measurement-align-diagnostic-count",format!("후보 수치 진단 1–{} / {total}행",diagnostics.len())))
+            panel = panel.child(status("measurement-align-diagnostic-count",format!("후보 수치 진단 1~{}행 · 총 {total}행",diagnostics.len())))
                 .child(diagnostics::diagnostics_table("measurement-align-diagnostics",diagnostics,0));
         }
     }

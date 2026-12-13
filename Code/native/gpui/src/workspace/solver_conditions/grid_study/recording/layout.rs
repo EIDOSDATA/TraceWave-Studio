@@ -25,7 +25,7 @@ pub(super) fn render(recording: &StudyRecording, cx: &mut Context<Workspace>) ->
             .text_color(rgb(0x85450b)));
     let row = recording.selection.summary().into_iter().map(str::to_owned).collect();
     let summary = table_with_spans("grid-study-recording-summary", "연구 기록 요청과 검증 상태",
-        &["원거리장", "독립 손실", "개별 손실 정확도", "제작 / 측정"], &[2, 2, 3, 3],
+        &["원거리장", "독립 손실", "개별 손실 정확도", "제작과 측정"], &[2, 2, 3, 3],
         vec![("grid-study-recording-requests".to_owned(), row)]);
     div().min_w_0().flex().flex_col().gap_3().child(columns).child(warning).child(summary)
 }

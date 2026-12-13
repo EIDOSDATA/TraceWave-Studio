@@ -21,7 +21,7 @@ pub(super) fn reference(descriptor: &Value, channel: [usize; 2]) -> String
     {
         let name = descriptor["port_names"][index].as_str().unwrap_or("이름 미정");
         let plane = descriptor["reference_planes"][index].as_str().unwrap_or("기준면 미정");
-        format!("{} · {name} / {plane}", index + 1)
+        format!("{} · {name} ({plane})", index + 1)
     };
     let [row, column] = channel;
     if row == column
@@ -79,8 +79,8 @@ impl ComparisonView
                 frequency_label(rows)
             };
             panel = panel.child(status("comparison-math", text.to_owned()))
-                .child(status("comparison-common", format!("이 페이지 공통 주파수 {common} / {}개", rows.len())))
-                .child(status("comparison-comparable", format!("복소 차이 계산 {comparable} / {}개", rows.len())))
+                .child(status("comparison-common", format!("이 페이지 {}개 중 공통 주파수 {common}개", rows.len())))
+                .child(status("comparison-comparable", format!("{}개 중 복소 차이 계산 가능 {comparable}개", rows.len())))
                 .child(status("comparison-missing", format!("B 미기록 주파수 {}개", rows.len() - common)));
         }
         let context = &self.page["measurement_context"];

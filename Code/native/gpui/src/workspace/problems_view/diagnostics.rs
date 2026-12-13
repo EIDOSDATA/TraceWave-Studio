@@ -112,7 +112,7 @@ pub(super) fn problem_subject(row: &Value, report: &Value) -> String
     }
     else
     {
-        names.join(" / ")
+        names.join(" · ")
     }
 }
 

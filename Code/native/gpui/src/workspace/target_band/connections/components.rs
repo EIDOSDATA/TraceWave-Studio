@@ -83,7 +83,7 @@ impl Components
         div().child(div().id(format!("connection-component-{side}")).accessibility_id(format!("connection-component-{side}"))
             .role(Role::Group).aria_label(title.to_owned()).flex().flex_col().gap_2()
             .child(section_title(title.to_owned()))
-            .child(label(format!("connection-component-{side}-count"), format!("도체 {}~{end} / {count}개", first + 1)))
+            .child(label(format!("connection-component-{side}-count"), format!("도체 {}~{end}번 · 총 {count}개", first + 1)))
             .child(div().flex().flex_wrap().gap_2()
                 .when(first > 0, |panel| panel.child(named_control(format!("connection-component-{side}-previous"), "이전 성분 도체", base)
                     .track_focus(&self.previous[side])

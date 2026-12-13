@@ -188,7 +188,7 @@ impl ResultView
         }
         let offset = self.page["offset"].as_u64().unwrap_or(0) as usize;
         let count = self.page["total"].as_u64().unwrap_or(0);
-        panel.child(status("results-count", format!("{}–{} / {count}건", offset + 1, offset + rows.len())))
+        panel.child(status("results-count", format!("{}~{}번 · 총 {count}건", offset + 1, offset + rows.len())))
             .child(self.source_pages(offset, cx))
     }
 

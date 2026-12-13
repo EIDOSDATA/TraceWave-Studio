@@ -44,7 +44,7 @@ impl EnvironmentView
         {
             Worker::Cad => ("cad", "OCCT CAD 작업자", &self.paths.cad, &editor.draft.cad,
                 &effective.cad, checked.map(|check| &check.cad)),
-            Worker::OpenEms => ("openems", "openEMS / CSXCAD", &self.paths.openems, &editor.draft.openems,
+            Worker::OpenEms => ("openems", "openEMS와 CSXCAD", &self.paths.openems, &editor.draft.openems,
                 &effective.openems, checked.map(|check| &check.openems)),
         };
         let mut column = div().id(format!("environment-path-column-{id}"))

@@ -103,11 +103,11 @@ impl MatchingView
         let end = offset + array(&page["samples"]).len();
         let caption = if end == offset + 1
         {
-            format!("입력 표본 {end} / {total}개")
+            format!("입력 표본 {end}번 · 총 {total}개")
         }
         else
         {
-            format!("입력 표본 {}–{end} / {total}개", offset + 1)
+            format!("입력 표본 {}~{end}번 · 총 {total}개", offset + 1)
         };
         let range = status("matching-load-page", caption.clone()).role(Role::Group).aria_label(caption)
             .p_1().focus(|style| style.bg(rgb(0xe7f1ff)))

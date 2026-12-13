@@ -37,7 +37,7 @@ impl PartEditor
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.cancel_step_import(window, cx))))
         };
         div().flex().flex_col().gap_2().flex_1().min_h_0().w_full()
-            .child(crate::heading("part-import-title", "외부 물체 / 새 STEP 가져오기".into()))
+            .child(crate::heading("part-import-title", "새 STEP 물체 가져오기".into()))
             .child(label("part-import-project", format!("{} · 저장 개정 {}", self.title, self.source.revision)))
             .child(div().id("part-import-scroll").flex_1().min_h_0().w_full().pr_2().overflow_y_scroll()
                 .track_scroll(&self.scroll).child(body))

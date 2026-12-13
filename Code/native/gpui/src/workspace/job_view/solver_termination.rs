@@ -32,7 +32,7 @@ fn table(id: &'static str, title: &'static str, rows: &[Value]) -> Div
             _ => "종료 근거 미기록",
         };
         let steps = row["timesteps"].as_u64().zip(row["max_timesteps"].as_u64()).map_or_else(
-            || "미기록".to_owned(), |(actual, limit)| format!("{actual} / {limit} 단계"));
+            || "미기록".to_owned(), |(actual, limit)| format!("{actual}단계 · 최대 {limit}단계"));
         let number = |key| row[key].as_u64().map_or_else(|| "미기록".to_owned(), |value| value.to_string());
         let ratio = row["target_energy_ratio"].as_f64().map_or_else(
             || "미기록".to_owned(), |value| format!("{value:.3e}"));
@@ -40,6 +40,6 @@ fn table(id: &'static str, title: &'static str, rows: &[Value]) -> Div
             || "미기록".to_owned(), |value| format!("{value:.2} 초"));
         (format!("{id}-{index}"),vec![number("excited_port"),state.to_owned(),steps,ratio,elapsed])
     }).collect();
-    div().child(table_with_spans(id,title,&["급전", "종료", "실제 / 최대", "잔류 에너지 기준", "실측 시간"],
+    div().child(table_with_spans(id,title,&["급전", "종료", "실행 단계와 상한", "잔류 에너지 기준", "실측 시간"],
         &[1, 3, 2, 2, 2],values))
 }

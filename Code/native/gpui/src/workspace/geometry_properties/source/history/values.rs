@@ -55,7 +55,7 @@ pub(super) fn origin(change: &Value) -> &'static str
     {
         (Some(before), Some(after)) if before == after => "유지",
         (Some(_), Some(_)) => "사본 변경",
-        (None, Some(_)) if change["action"] == "added" => "생성 / 보존",
+        (None, Some(_)) if change["action"] == "added" => "생성 및 보존",
         (None, Some(_)) => "변경 후 기록",
         (Some(_), None) => "변경 전만 기록",
         (None, None) => "채택 기록 없음",
@@ -102,7 +102,7 @@ mod tests
     fn adopted_hash_tracks_each_revision_pair()
     {
         let mut row = json!({"action":"added","desktop":{"before_origin_hash":null,"after_origin_hash":"a"}});
-        assert_eq!(origin(&row), "생성 / 보존");
+        assert_eq!(origin(&row), "생성 및 보존");
         row["desktop"]["before_origin_hash"] = json!("a");
         assert_eq!(origin(&row), "유지");
         row["desktop"]["after_origin_hash"] = json!("b");

@@ -109,7 +109,7 @@ impl Verification
                 .when(clean, |panel| panel.child(control("manufacturing-check-run", "기본 DRC 검사", 80)
                     .on_click(cx.listener(|view, _, window, cx| view.check_saved_manufacturing(window, cx)))))
                 .when(count > 0, |panel| panel.child(label("manufacturing-check-position",
-                    format!("저장된 검사 {} / {count}", position + 1))))
+                    format!("저장된 검사 {}번 · 총 {count}건", position + 1))))
                 .when(position > 0, |panel| panel.child(control("manufacturing-check-previous", "이전 검사", 81)
                     .track_focus(&self.previous)
                     .on_click(cx.listener(move |view, _, window, cx| view.select_manufacturing_check(position - 1, window, cx)))))

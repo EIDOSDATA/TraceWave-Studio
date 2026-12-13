@@ -241,7 +241,7 @@ impl CsvEditor
                 .child(invoke(control("csv-edit-set-port-count", "포트 수를 행렬에 적용", 90), cx, resize)))
             .child(self.frequency.render()).child(self.ignores.render()).child(self.impedance.render())
             .when(total > 0, |panel| panel
-                .child(status("csv-editor-pair-count",format!("복소 열 쌍 {}–{end} / {total}개", self.offset+1)))
+                .child(status("csv-editor-pair-count",format!("복소 열 쌍 {}~{end}번 · 총 {total}개", self.offset+1)))
                 .children(page.map(|(_,pair)| div().flex().flex_wrap().gap_2().child(pair.first.render()).child(pair.second.render())))
                 .child(self.pair_pages.buttons(Page::Pair, self.offset, total, PAGE, cx)))
             .when_some(self.error.as_ref(), |panel,error| panel.child(

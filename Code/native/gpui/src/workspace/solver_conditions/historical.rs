@@ -127,7 +127,7 @@ impl HistoricalComparison
         let end = (start + RESULTS_PAGE).min(results.len());
         div().flex().flex_col().gap_2()
             .child(div().flex().flex_wrap().gap_2()
-                .child(label("solver-historical-result-page", format!("{}–{end} / {}개", start + 1, results.len())))
+                .child(label("solver-historical-result-page", format!("{}~{end}번 · 총 {}개", start + 1, results.len())))
                 .when(start > 0, |pane| pane.child(control("solver-historical-result-prev", "이전 해석 결과", 44)
                     .track_focus(&self.result_pages[0]).on_click(cx.listener(|view, _, window, cx| view.page_solver_history_results(false, window, cx)))))
                 .when(end < results.len(), |pane| pane.child(control("solver-historical-result-next", "다음 해석 결과", 45)
@@ -224,7 +224,7 @@ impl HistoricalComparison
         }).collect();
         let start = self.configuration_offset;
         pane.child(div().flex().flex_wrap().gap_2()
-            .child(label("solver-historical-config-page", format!("{}–{} / {total}개", start + 1, start + items.len())))
+            .child(label("solver-historical-config-page", format!("{}~{}번 · 총 {total}개", start + 1, start + items.len())))
             .when(start > 0, |pane| pane.child(control("solver-historical-config-prev", "이전 구성 차이", 55)
                 .track_focus(&self.config_pages[0]).on_click(cx.listener(|view, _, window, cx| view.page_solver_history_configuration(false, window, cx)))))
             .when(configuration["next_offset"].is_number(), |pane| pane.child(control("solver-historical-config-next", "다음 구성 차이", 56)

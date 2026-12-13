@@ -194,13 +194,13 @@ fn termination(detail: &Value) -> Div
             _ => "미기록",
         };
         let number = |key: &str| row[key].as_u64().map_or_else(|| "미기록".to_owned(), |value| value.to_string());
-        let steps = format!("{} / {}", number("timesteps"), number("max_timesteps"));
+        let steps = format!("{}단계 · 최대 {}", number("timesteps"), number("max_timesteps"));
         let ratio = row["target_energy_ratio"].as_f64().map_or_else(|| "미기록".to_owned(), |value| format!("{value:.3e}"));
         let elapsed = row["elapsed_seconds"].as_f64().map_or_else(|| "미기록".to_owned(), |value| format!("{value:.2} 초"));
         (format!("solver-output-actual-{index}"), vec![number("excited_port"), reached.to_owned(), steps, ratio, elapsed])
     }).collect();
     pane.child(table_with_spans("solver-output-actual", "작업별 잔류 에너지 종료 근거",
-        &["급전", "기준", "실제 / 최대 단계", "목표 비율", "계산 시간"], &[1, 2, 3, 2, 2], data))
+        &["급전", "기준", "실행 단계와 상한", "목표 비율", "계산 시간"], &[1, 2, 3, 2, 2], data))
         .when(detail["native_termination"]["reused"] == true, |pane|
         {
             pane.child(label("solver-output-reused", "재후처리에 사용한 원래 계산의 기록입니다.".to_owned()))

@@ -33,7 +33,7 @@ pub(super) fn caption(report: &Value, key: &str) -> String
         _ =>
         {
             let row = field(report, key).unwrap_or(&Value::Null);
-            let title = row["label"].as_str().unwrap_or(key);
+            let title = crate::core_display::caption(key, row["label"].as_str().unwrap_or(key));
             match row["unit"].as_str()
             {
                 Some("degC") => format!("{title} (°C)"),

@@ -97,7 +97,7 @@ impl Draft
         }
         else
         {
-            format!("{channel} 검토 표본 {}–{end} / {total}개 · 전체 {total}개", start + 1)
+            format!("{channel} 검토 표본 {}~{end}번 · 총 {total}개", start + 1)
         };
         let invalid = detail["invalid_value_count"].as_u64().unwrap_or(0);
         div().flex().flex_col().gap_1()
@@ -230,7 +230,7 @@ impl Draft
             .child(status("csv-columns-detail", format!("주파수 열 {} · 원문 단위 {} · 복소 표현 {} · 무시 열 {ignored}",
                 values["frequency_column"],values["frequency_unit"].as_str().unwrap_or_default(),
                 values["complex_format"].as_str().unwrap_or_default())))
-            .child(status("csv-columns-count", format!("행렬 원소 {}–{end} / {}개 · 열 번호 0부터", self.mapping_offset + 1,pairs.len())))
+            .child(status("csv-columns-count", format!("행렬 원소 {}~{end}번 · 총 {}개 · 열 번호는 0부터", self.mapping_offset + 1,pairs.len())))
             .child(table("csv-columns-table","명시한 CSV 열과 포트 대응",&["출력 포트","입력 포트","첫 수치 열","둘째 수치 열"],rows))
             .child(pager.buttons(Page::Mapping, self.mapping_offset, pairs.len(), ROWS_PER_PAGE, cx))
     }

@@ -48,7 +48,7 @@ pub(super) fn calculated(recording: &Value) -> Div
         }
         (format!("solver-radiation-box-{axis}"), values)
     }).collect();
-    let headers = ["축", "시작", "끝", "기판과 간격 (최소면 / 최대면)", "PML과 간격 (최소면 / 최대면)"];
+    let headers = ["축", "시작", "끝", "기판 간격 (최소면, 최대면)", "PML 간격 (최소면, 최대면)"];
     let columns = if explicit { 5 } else { 3 };
     let center = rows(&recording["center_m"]).iter().map(|value| shown(value, "")).collect::<Vec<_>>().join(", ");
     div().flex().flex_col().gap_2()
@@ -69,5 +69,5 @@ pub(super) fn frequencies(value: &Value) -> String
 
 fn pair(value: &Value) -> String
 {
-    format!("{} / {}", shown(&value[0], ""), shown(&value[1], ""))
+    format!("{}, {}", shown(&value[0], ""), shown(&value[1], ""))
 }

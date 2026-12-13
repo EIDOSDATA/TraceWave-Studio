@@ -203,7 +203,7 @@ impl NetworkView
         let [low, high] = plot.vertical;
         let mode_text = format!("{mode_name} · 축 {} ~ {}", axis_number(low), axis_number(high));
         let panel = panel.child(self.channel_controls(ports, count, mode_text, cx));
-        let chart_name = format!("{channel} {mode_name} · 표본 {}–{} / {total} · 선택 {} Hz · {}",
+        let chart_name = format!("{channel} {mode_name} · 표본 {}~{}번 · 총 {total}개 · 선택 {} Hz · {}",
             offset + 1, offset + samples.len(), sample["frequency_hz"], metric_text(sample, mode, descriptor));
         let bounds = self.bounds.clone();
         let marker = self.marker;
@@ -257,7 +257,7 @@ impl NetworkView
                 .when(x_ticks.len() == 1, |axis| axis.justify_center())
                 .children(x_ticks.into_iter().enumerate().map(|(index, value)|
                     status(format!("network-x-tick-{index}"), axis_number(value / 1e9)).text_xs().whitespace_nowrap())))
-            .child(status("network-frequency-span", format!("주파수 {first:.9}–{last:.9} GHz · 표본 {}–{} / {total}",
+            .child(status("network-frequency-span", format!("주파수 {first:.9}–{last:.9} GHz · 표본 {}~{}번 · 총 {total}개",
                 offset + 1, offset + samples.len())));
         panel.child(div().id("network-chart-area").min_w_0().w_full().child(axes))
             .child(self.sample_controls(offset, next, samples.len(), cx))
@@ -279,14 +279,14 @@ impl NetworkView
         };
         let names = array(&detail["descriptor"]["port_names"]);
         let [row, column] = self.channel;
-        let port = |index: usize| format!("{} / {}", names[index].as_str().unwrap_or("미정"), impedance(&sample["z0_ohm"][index]));
+        let port = |index: usize| format!("{} (Z0 {})", names[index].as_str().unwrap_or("미정"), impedance(&sample["z0_ohm"][index]));
         let reference = if row == column
         {
-            format!("포트 / Z0 {}", port(row))
+            format!("포트 {}", port(row))
         }
         else
         {
-            format!("출력 포트 / Z0 {} · 입력 포트 / Z0 {}", port(row), port(column))
+            format!("출력 포트 {} · 입력 포트 {}", port(row), port(column))
         };
         div().min_w_0().child(source_conditions("network", detail, identity, reference)
             .w_full().border_0().bg(rgb(0xffffff)).p_3()

@@ -59,7 +59,7 @@ impl StackEditor
             (None, Some(_)) => "단면 검토 완료 · 입력을 변경하면 다시 검토해야 합니다.".to_owned(),
             (None, None) => "저장한 단면 · 변경 내용을 검토한 뒤 적용할 수 있습니다.".to_owned(),
         };
-        dialog.child(crate::heading("stack-title", "적층 / 외부 환경".into()))
+        dialog.child(crate::heading("stack-title", "기판 외부 환경".into()))
             .child(label("stack-project", format!("{} · 저장 개정 {}", self.title, self.source.revision)))
             .child(div().id("stack-scroll").w_full().min_h_0().flex_1().pr_2()
                 .overflow_y_scroll().track_scroll(&self.scroll).child(content))
@@ -148,7 +148,7 @@ impl StackEditor
         }
         else
         {
-            control("stack-preview", "단면 / 변경 검토", 6)
+            control("stack-preview", "단면과 변경 검토", 6)
                 .on_click(cx.listener(|workspace, _, window, cx| workspace.preview_stack(window, cx)))
         };
         div().w_full().flex().flex_wrap().gap_2()

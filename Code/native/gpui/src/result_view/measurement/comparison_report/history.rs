@@ -91,7 +91,7 @@ impl History
             offset + 1
         };
         let mut row = div().flex().flex_wrap().items_center().gap_2()
-            .child(status("comparison-report-range", format!("{start}–{} / {total}건", offset + rows.len())));
+            .child(status("comparison-report-range", format!("{start}~{}번 · 총 {total}건", offset + rows.len())));
         let previous = (offset > 0).then(|| offset.saturating_sub(PAGE_SIZE));
         let pages = [("comparison-report-prev", "이전 보고서 페이지", previous),
             ("comparison-report-next", "다음 보고서 페이지", next.map(|start| start as usize))];

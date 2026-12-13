@@ -51,7 +51,7 @@ impl SourcesView
             return panel;
         };
         let z0 = samples::impedance(&value.sample["z0_ohm"][value.port_index]);
-        let title = format!("선택 표본 {} / {count} · {hz} Hz · Z0 {z0}", index + 1);
+        let title = format!("선택 표본 {}번 · 총 {count}개 · {hz} Hz · Z0 {z0}", index + 1);
         let field = div().id("port-result-z0-selected").accessibility_id("port-result-z0-selected")
             .role(Role::Group).aria_label(title.clone())
             .aria_description("좌우 화살표로 표본 이동 · Home 첫 표본 · End 마지막 표본")

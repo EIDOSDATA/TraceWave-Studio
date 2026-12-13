@@ -160,11 +160,11 @@ impl OutputView
         let list = &self.pcb.layers;
         let header = if cam
         {
-            ["원본 층", "생성 파일", "포함 상태", "파일 역할 / 극성"]
+            ["원본 층", "생성 파일", "포함 상태", "파일 역할과 극성"]
         }
         else
         {
-            ["원본 층 / 객체", "교환 층 / 의미", "지원 상태", "누락 / 변화"]
+            ["원본 층과 객체", "교환 층과 의미", "지원 상태", "누락과 변경"]
         };
         let mut table = div().id("pcb-layer-table").accessibility_id("pcb-layer-table")
             .role(Role::Table).aria_label("기판 원본과 교환 대상 대응").aria_column_count(4)

@@ -13,7 +13,7 @@ impl OutputView
         let candidate = &review.candidate;
         let files = rows(&candidate["files"]);
         let start = form.file_page;
-        let title = format!("검토한 파일 목록 {}–{} / {}개", (start + 1).min(files.len()),
+        let title = format!("검토한 파일 {}~{}번 · 총 {}개", (start + 1).min(files.len()),
             (start + PAGE).min(files.len()), files.len());
         let heading = group("handoff-files", title.clone()).child(section_title(title).text_sm());
         let mut table = div().min_w_0().flex().flex_col().gap_1().child(form.focus.files.track_section(heading))
@@ -67,7 +67,7 @@ fn render_report(candidate: &Value, form: &HandoffView, cx: &mut Context<Workspa
     let markdown = candidate["report_markdown"].as_str().unwrap_or_default();
     let total = markdown.lines().count();
     let end = (start + REPORT_PAGE).min(total);
-    let range = format!("보고서 {}–{}줄 / {}줄", (start + 1).min(total), end, total);
+    let range = format!("보고서 {}~{}줄 · 총 {}줄", (start + 1).min(total), end, total);
     let mode = if form.report_source
     {
         "읽기 보기"

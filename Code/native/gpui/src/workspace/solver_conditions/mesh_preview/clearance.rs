@@ -9,7 +9,7 @@ pub(super) fn render(report: &Value, selected: Option<usize>, cx: &mut Context<W
 {
     let gaps = rows(&report["clearances"]);
     let pane = div().flex().flex_col().gap_2().child(section_title("물체 사이의 간극"))
-        .child(label("solver-clearance-summary", format!("검색 반경 {} · 확인한 쌍 {}/{} · 표시 간극 {}/{}",
+        .child(label("solver-clearance-summary", format!("검색 반경 {0} · 전체 {2}쌍 중 {1}쌍 확인 · 간극 {4}개 중 {3}개 표시",
             shown(&report["search_radius_mm"], "mm"), shown(&report["pair_evaluated"], ""),
             shown(&report["pair_total"], ""), gaps.len(), shown(&report["clearance_total"], ""))));
     if gaps.is_empty()

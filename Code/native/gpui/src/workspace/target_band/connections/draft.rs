@@ -113,7 +113,7 @@ impl Draft
             .child(self.query.clone())
             .child(div().flex().child(control("connection-draft-object-none", "미정으로 두기", 74)
                 .on_click(cx.listener(|view, _, window, cx| view.set_connection_object("", window, cx)))))
-            .child(label("connection-draft-objects-count", format!("도체 {displayed} / {count}개")))
+            .child(label("connection-draft-objects-count", format!("도체 {displayed}개 표시 · 총 {count}개")))
             .when(count > CHOICES_VISIBLE, |panel| panel.child(label("connection-draft-object-narrow",
                 "더 많은 글자나 도체 ID를 입력해 목록을 좁히십시오.".to_owned())))
             .child(div().id("connection-draft-objects").accessibility_id("connection-draft-objects").role(Role::Group)

@@ -136,7 +136,7 @@ pub(super) fn subject(row: &Value, report: &Value) -> String
     }
     else
     {
-        names.join(" / ")
+        names.join(" · ")
     }
 }
 

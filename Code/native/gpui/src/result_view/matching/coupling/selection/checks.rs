@@ -79,9 +79,9 @@ pub(super) fn requirements(checked: Option<(&Source, &Value)>, plane: Option<&st
     let rows = [
         ("complex", "복소 포트 자료", "1포트 S 또는 Z의 실수·허수", data),
         ("z0", "기준 임피던스", "전 주파수의 원래 Z0", z0),
-        ("axis", "주파수 / Hz", "유한값·중복·정렬", axis),
-        ("plane", "기준면 / 포트", "회로 출력과 원래 부하", plane.unwrap_or("미정").to_owned()),
-        ("basis", "파 / 시간 규약", "단일종단·전류 방향·부호", basis),
+        ("axis", "주파수 (Hz)", "유한값·중복·정렬", axis),
+        ("plane", "기준면과 포트", "회로 출력과 원래 부하", plane.unwrap_or("미정").to_owned()),
+        ("basis", "파동과 시간 규약", "단일종단·전류 방향·부호", basis),
     ].into_iter().map(|(id, title, check, state)|
     {
         (format!("matching-input-{id}"), vec![title.to_owned(), check.to_owned(), state])

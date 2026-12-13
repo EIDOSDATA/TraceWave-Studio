@@ -1,0 +1,68 @@
+//! @brief 코어의 고정 문구만 표시 단계에서 바꾸고 원문과 편집값은 보존한다.
+
+use tracewave_core::Error;
+
+mod messages;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use messages::message;
+
+/// @brief 필드 키 또는 제조사 형식과 원래 표제가 모두 일치할 때만 화면과 접근성 이름에 적용한다.
+/// @details 저장 이름과 선택지의 값, 사용자 입력, 자료의 출처나 개정 문자열에는 사용하지 않는다.
+pub(crate) fn caption<'a>(key: &str, original: &'a str) -> &'a str
+{
+    match (key, original)
+    {
+        ("fabrication_mounting", "제작 / 급전 실장 조건") => "제작 및 급전 실장 조건",
+        ("measurement_calibration", "측정 / 교정 조건") => "측정 및 교정 조건",
+        ("source_refs", "원래 출처/변경 사유") => "원래 출처와 변경 사유",
+        ("version", "자료/프로젝트 규칙 버전") => "자료 및 프로젝트 규칙 버전",
+        ("rfad.exchange.cam/0.1", "Gerber / XNC / Job") => "Gerber · XNC · Job",
+        ("vendor_renesas_ifa", "Renesas 전폭 IFA / 2.4 GHz") => "Renesas 전폭 IFA · 2.4 GHz",
+        ("vendor_renesas_ifa_v1", "Renesas 축소 IFA 1 / 2.4 GHz") => "Renesas 축소 IFA 1 · 2.4 GHz",
+        ("vendor_renesas_ifa_v2", "Renesas 축소 IFA 2 / 2.4 GHz") => "Renesas 축소 IFA 2 · 2.4 GHz",
+        ("vendor_renesas_ifa_ss", "Renesas 단층 IFA / 2.4 GHz") => "Renesas 단층 IFA · 2.4 GHz",
+        ("vendor_renesas_zor", "Renesas ZOR / 2.4 GHz") => "Renesas ZOR · 2.4 GHz",
+        ("vendor_ti_cc2511", "TI CC2511 USB IFA / 2.4 GHz") => "TI CC2511 USB IFA · 2.4 GHz",
+        ("vendor_ti_cc2511", "CC2511 USB 참조 설계 ZIP 또는 IFA_USB.spl을 선택하세요. X/Y는 도체 경계 왼쪽 아래 기준입니다.") =>
+            "CC2511 USB 참조 설계 ZIP 또는 IFA_USB.spl을 선택하세요. X와 Y는 도체 경계 왼쪽 아래 기준입니다.",
+        ("vendor_ti_cc25xx_dipole", "TI CC25xx 접힌 다이폴 / 2.4 GHz") => "TI CC25xx 접힌 다이폴 · 2.4 GHz",
+        ("vendor_ti_cc25xx_dipole", "CC25xxEM 참조 설계 ZIP 또는 CC25xx_Folded_Dipole.spl을 선택하세요. X/Y는 도체 경계 왼쪽 아래 기준입니다.") =>
+            "CC25xxEM 참조 설계 ZIP 또는 CC25xx_Folded_Dipole.spl을 선택하세요. X와 Y는 도체 경계 왼쪽 아래 기준입니다.",
+        ("vendor_qorvo_wb003", "Qorvo WB003 Mini-Hoe / UWB") => "Qorvo WB003 Mini-Hoe · UWB",
+        ("start.0.value", "시작점 / x 값") => "시작점 X 값",
+        ("start.1.value", "시작점 / y 값") => "시작점 Y 값",
+        ("end.0.value", "끝점 / x 값") => "끝점 X 값",
+        ("end.1.value", "끝점 / y 값") => "끝점 Y 값",
+        ("center.0.value", "중심 / x 값") => "중심 X 값",
+        ("center.1.value", "중심 / y 값") => "중심 Y 값",
+        ("size.0.value", "패드 치수 / x 값") => "패드 치수 X 값",
+        ("size.1.value", "패드 치수 / y 값") => "패드 치수 Y 값",
+        _ => original,
+    }
+}
+
+/// @brief 형식이 확인된 코어 오류의 고정 설명만 바꾼다. 오류 코드와 필드 경로는 기존 표시 방식을 유지한다.
+pub(crate) fn error(source: &Error) -> String
+{
+    match source
+    {
+        Error::FieldContext { cause, .. } => error(cause),
+        Error::Io(_) | Error::Json(_) | Error::TemplateBlocked(_) => source.to_string(),
+        Error::Diagnostic { code, message: original, .. } => format!("{code} {}", message(original)),
+        _ =>
+        {
+            let original = source.to_string();
+            if let Some((code, text)) = original.split_once(' ')
+            {
+                let display = message(text);
+                if display != text
+                {
+                    return format!("{code} {display}");
+                }
+            }
+            original
+        }
+    }
+}

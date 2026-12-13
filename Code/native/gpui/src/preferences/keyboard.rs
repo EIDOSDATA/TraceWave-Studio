@@ -37,8 +37,8 @@ impl Command
             Self::Palette => ("palette", "명령 찾기", "본창"),
             Self::Region => ("region", "영역 간 이동", "본창 · Shift를 함께 누르면 이전 영역"),
             Self::Rename => ("rename", "선택 객체 이름 변경", "선택·이름 목록 · 텍스트 입력 밖"),
-            Self::Cancel => ("cancel", "현재 도구 / 입력 취소", "활성 도구 또는 입력"),
-            Self::Tab => ("tab", "다음 / 이전 컨트롤", "창의 컨트롤"),
+            Self::Cancel => ("cancel", "도구 또는 입력 취소", "활성 도구 또는 입력"),
+            Self::Tab => ("tab", "다음 또는 이전 항목", "창의 컨트롤"),
             Self::Save => ("save", "현재 작업의 개정 저장", "프로젝트"),
         }
     }
@@ -78,7 +78,7 @@ impl Command
             Self::Region => format!("F{}", keys.region),
             Self::Rename => format!("F{}", keys.rename),
             Self::Cancel => "Esc".to_owned(),
-            Self::Tab => "Tab / Shift+Tab".to_owned(),
+            Self::Tab => "Tab, Shift+Tab".to_owned(),
             Self::Save => "Ctrl+S".to_owned(),
         }
     }

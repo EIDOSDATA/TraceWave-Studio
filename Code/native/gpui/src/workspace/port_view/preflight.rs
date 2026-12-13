@@ -86,7 +86,7 @@ impl Preflight
         let selected = self.selected.unwrap_or(self.offset);
         let range = self.offset..end;
         let list = result.child(div().flex().flex_wrap().gap_2()
-            .child(label("port-preflight-page", format!("{}~{end} / {}개", self.offset + 1, diagnostics.len())))
+            .child(label("port-preflight-page", format!("{}~{end}번 · 총 {}개", self.offset + 1, diagnostics.len())))
                 .when(self.offset > 0, |row| row.child(self.previous.track(control("port-preflight-previous", "이전 진단", 97)
                     .on_click(cx.listener(|view, _, window, cx| view.page_port_preflight(false, window, cx))))))
                 .when(end < diagnostics.len(), |row| row.child(self.next.track(control("port-preflight-next", "다음 진단", 98)
