@@ -50,7 +50,7 @@ pub(super) struct TargetBandView
     report: Result<Value>,
     offset: usize,
     sources: bool,
-    evidence: Option<Result<Value>>,
+    evidence: Option<evidence::Evidence>,
     previous: FocusHandle,
     next: FocusHandle,
     edit_focus: FocusHandle,
@@ -81,7 +81,9 @@ impl TargetBandView
 {
     pub(super) fn open(project: &Project, target: Option<Uuid>, section: TargetSection, cx: &mut Context<Workspace>) -> Self
     {
-        let mut view = Self { revision: project.saved_revision(), section, report: project.desktop_saved_target(target), offset: 0, sources: false,
+        Self
+        {
+            revision: project.saved_revision(), section, report: project.desktop_saved_target(target), offset: 0, sources: false,
             evidence: None,
             previous: cx.focus_handle().tab_index(109).tab_stop(true), next: cx.focus_handle().tab_index(110).tab_stop(true),
             edit_focus: cx.focus_handle().tab_index(103).tab_stop(true), samples_focus: cx.focus_handle().tab_index(104).tab_stop(true),
@@ -95,12 +97,8 @@ impl TargetBandView
             rule_results_focus: cx.focus_handle().tab_index(69).tab_stop(true),
             creation_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             direct_creation_focus: cx.focus_handle().tab_index(110).tab_stop(true), creation_picker: false,
-            draft: None, pending: None, pending_selection: None, pending_constraints: false, edit_error: None };
-        if section == TargetSection::History
-        {
-            view.read_evidence(project);
+            draft: None, pending: None, pending_selection: None, pending_constraints: false, edit_error: None,
         }
-        view
     }
 
     pub(super) fn revision(&self) -> Uuid
@@ -194,6 +192,10 @@ impl TargetBandView
             return self.edit_status(panel.child(controls));
         }
 
+        if self.section == TargetSection::History
+        {
+            return self.edit_status(panel.child(self.render_evidence(report, width, cx)));
+        }
         let selection = div().w_full().flex().flex_wrap().gap_2()
             .children(items.iter().enumerate().filter_map(|(index, item)| {
                 let target = uuid(&item["id"])?;
@@ -204,10 +206,6 @@ impl TargetBandView
             }));
         let fields = &report["selection"]["fields"];
         let panel = panel.child(selection);
-        if self.section == TargetSection::History
-        {
-            return self.edit_status(panel.child(self.render_evidence(fields, cx)));
-        }
         if self.section == TargetSection::Criteria
         {
             let edit = div().flex().flex_wrap().gap_2()
@@ -365,9 +363,9 @@ impl Workspace
         if let Some(band) = &mut self.target_band
         {
             band.section = section;
-            if section == TargetSection::History
+            if section != TargetSection::History
             {
-                band.read_evidence(&self.project);
+                band.evidence = None;
             }
             self.scroll.set_offset(Default::default());
             cx.notify();

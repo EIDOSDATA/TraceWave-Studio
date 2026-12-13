@@ -1,107 +1,128 @@
-//! @brief 한 목표의 봉인 출처와 적용 명령의 전후 개정을 읽기 전용으로 표시한다.
+//! @brief 선택한 목표의 저장 원문과 현재 적용 이력을 분리하고 당시 해석 입력을 대조한다.
 
-use super::{FREQUENCIES, TargetBandView, Workspace, control, field, label, named_control, rows, section_title, source_status, text};
+use super::{
+    BandEdit, FREQUENCIES, TargetBandView, TargetSection, Uuid, Workspace, control, field, label,
+    named_control, navigation_control, rows, section_title, source_status, text, uuid,
+};
 use crate::result_view::table_with_spans;
-use gpui::{Context, Div, Role, div, prelude::*};
-use serde_json::Value;
-use std::collections::BTreeSet;
-use tracewave_core::Project;
+use crate::workspace::FocusTarget;
+use gpui::{Context, Div, Pixels, Role, Window, div, prelude::*, px, rgb};
+use serde_json::{Value, json};
+use tracewave_core::{Error, Project, Result};
+
+mod compare;
+mod focus;
+mod layout;
+mod records;
+mod results;
+mod samples;
+mod sources;
+mod values;
+
+#[cfg(test)]
+mod tests;
+
+/// @brief 저장 개정의 출처와 현재 적용된 마지막 명령은 서로 다른 시점일 수 있다.
+pub(super) struct Evidence
+{
+    target: Uuid,
+    saved: Uuid,
+    head: Uuid,
+    report: Result<Value>,
+    change: usize,
+    pair: Result<Vec<compare::Difference>>,
+    result: results::Selection,
+    focus: focus::Controls,
+}
 
 impl TargetBandView
 {
-    /// @brief 선택한 저장 목표에 대한 출처와 이력만 읽는다.
-    pub(super) fn read_evidence(&mut self, project: &Project)
+    /// @brief 적용·저장·선택 전환 직후에만 출처와 이력을 다시 읽고 일반 그리기에서는 디스크에 접근하지 않는다.
+    pub(in crate::workspace) fn prepare_evidence(
+        &mut self, project: &Project, window: &mut Window, cx: &mut Context<Workspace>,
+    )
     {
-        self.evidence = self.selected().map(|id| project.desktop_target_evidence(self.revision,id));
+        if self.section != TargetSection::History || self.has_draft() || self.connections.is_some()
+            || self.manufacturing.is_some()
+        {
+            return;
+        }
+        let (Some(target), Ok(band)) = (self.selected(), &self.report) else
+        {
+            self.evidence = None;
+            return;
+        };
+        let head = project.head();
+        let saved = project.saved_revision();
+        if self.evidence.as_ref().is_some_and(|view| view.target == target && view.saved == saved && view.head == head)
+        {
+            return;
+        }
+        let report = project.desktop_target_evidence(self.revision, target).and_then(|value|
+        {
+            if !records::matches_target(&value, target, saved, head)
+            {
+                return Err(Error::Integrity("선택한 목표와 출처의 저장 개정 또는 이력의 대상이 다릅니다."));
+            }
+            Ok(value)
+        });
+        let pair = match &report
+        {
+            Ok(value) => compare::read(project, value, target, 0),
+            Err(_) => Ok(Vec::new()),
+        };
+        let fields = &band["selection"]["fields"];
+        let focus = focus::Controls::new(rows(&band["items"]).len(), sources::links(fields).len(), window, cx);
+        self.evidence = Some(Evidence
+        {
+            target, saved, head, report, pair, change: 0, focus,
+            result: results::Selection::open(project, target, saved),
+        });
     }
 
-    pub(super) fn render_evidence(&self, fields: &Value, cx: &mut Context<Workspace>) -> Div
+    /// @brief 넓은 작업대는 왼쪽에 목표 목록, 중앙에 표, 오른쪽에 이전 결과를 배치한다.
+    pub(super) fn render_evidence(&self, band: &Value, width: Pixels, cx: &mut Context<Workspace>) -> Div
     {
-        let panel = div().flex().flex_col().gap_2();
-        let Some(report) = &self.evidence else
+        let panel = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm()
+            .child(label("target-history-policy", "목표 변경은 과거 해석의 입력 개정과 기존 판정을 바꾸지 않습니다.".to_owned()));
+        let Some(view) = &self.evidence else
         {
-            return panel.child(label("target-history-no-selection","저장한 목표를 선택하십시오.".to_owned()));
+            return panel.child(label("target-history-no-selection", "저장한 목표를 선택하십시오.".to_owned()));
         };
-        let report = match report
+        let fields = &band["selection"]["fields"];
+        let center = match &view.report
         {
-            Ok(report) => report,
-            Err(error) =>
-            {
-                let error = error.to_string();
-                return panel.child(div().id("target-history-error").role(Role::Alert).aria_label(error.clone()).child(error));
-            }
+            Err(error) => div().child(alert("target-history-error", error)),
+            Ok(report) => view.summary(report, fields)
+                .child(self.source_panel(view, fields, cx))
+                .child(view.history(report, cx)),
         };
-        let record = &report["records"][0];
-        let history = rows(&report["history"]);
-        let contexts = rows(&report["history_context"]);
-        let count = report["history_total"].as_u64().unwrap_or_default();
-        let criteria = rows(&record["values"]);
-        let table = history.iter().zip(contexts).enumerate().map(|(index,(row,context))| {
-            let action = match row[2].as_str()
-            {
-                Some("target.set") => "목표 저장",
-                Some("target.remove") => "목표 삭제",
-                Some("target.constraints.set") => "목표 제약 변경",
-                _ => "목표 변경",
-            };
-            let reason = context["reason"].as_str().filter(|reason| !reason.is_empty()).unwrap_or("사유 미기록");
-            let date = context["timestamp"].as_str().filter(|date| !date.is_empty()).unwrap_or("시각 미기록");
-            (format!("target-history-row-{index}"),vec![text(&row[0]).to_owned(),text(&row[1]).to_owned(),
-                format!("{action}\n{reason}"),date.to_owned()])
-        }).collect();
-        panel.child(label("target-history-selection",text(&record["label"]).to_owned()))
-            .child(label("target-history-saved",format!("출처의 저장 개정 {}",text(&report["saved_revision"]))))
-            .when(report["saved_revision"] != report["history_revision"], |panel| panel.child(label(
-                "target-history-current",format!("이력은 미저장 편집이 있는 현재 개정 {}까지 표시합니다.",text(&report["history_revision"])),
-            )))
-            .child(section_title("저장 입력과 성능 기준"))
-            .children(FREQUENCIES.into_iter().map(|(key,title)| {
-                let value = field(fields,&format!("{key}.value")).as_str().filter(|value| !value.is_empty());
-                let value = value.map_or_else(|| "미정".to_owned(), |value| {
-                    let unit = text(field(fields,&format!("{key}.unit")));
-                    let state = source_status(text(field(fields,&format!("{key}.status"))));
-                    format!("{value} {unit} · {state}")
-                });
-                label(format!("target-history-{key}"),format!("{title} · {value}"))
-            }))
-            .when(criteria.is_empty(), |panel| panel.child(label("target-history-criteria-empty","저장한 성능 기준이 없습니다.".to_owned())))
-            .children(criteria.iter().enumerate().map(|(index,row)| {
-                label(format!("target-history-value-{index}"),format!("{} · {}",text(&row[1]),text(&row[3])))
-            }))
-            .child(control("target-history-source-details",if self.sources {"출처 상세 닫기"} else {"출처 상세 보기"},111)
-                .aria_expanded(self.sources).on_click(cx.listener(|workspace,_,_,cx| {
-                    if let Some(band) = &mut workspace.target_band
-                    {
-                        band.sources = !band.sources;
-                        cx.notify();
-                    }
-                })))
-            .when(self.sources, |panel| panel.child(source_controls(self,fields)))
-            .child(section_title("현재 적용 이력"))
-            .when(history.is_empty(), |panel| panel.child(label("target-history-empty","기록된 목표 편집이 없습니다.".to_owned())))
-            .when(!history.is_empty(), |panel| panel
-                .child(label("target-history-count",format!("최근 {}건 / {count}건",history.len())))
-                .child(table_with_spans("target-history-table","목표 변경의 개정과 사유",
-                    &["이전 개정","변경 개정","명령과 사유","접수 시각"],&[2,2,3,2],table)))
+        let horizontal = width >= px(860.);
+        let triple = width >= px(1350.);
+        let targets = self.choices(view, band, cx);
+        let results = view.results(cx);
+        let main = div().min_w_0().flex().flex_col().gap_2()
+            .when(horizontal, |panel| panel.flex_1())
+            .child(center);
+        let layout = div().flex().w_full().min_w_0().gap_3()
+            .when(!horizontal, |panel| panel.flex_col())
+            .child(targets.when(horizontal, |list| list.w(px(222.)).flex_none()))
+            .child(main);
+        if triple
+        {
+            panel.child(layout.child(results.w(px(350.)).flex_none()))
+        }
+        else
+        {
+            panel.child(layout).child(results)
+        }
     }
 }
 
-/// @brief 저장 값의 명시 HTTPS 주소만 사용자가 선택할 수 있는 원문 링크로 연결한다.
-fn source_controls(view: &TargetBandView, fields: &Value) -> gpui::Stateful<Div>
+/// @brief 한쪽 자료가 없거나 원문 검증이 실패한 경우 다른 값으로 채우지 않는다.
+fn alert(id: &'static str, error: &Error) -> gpui::Stateful<Div>
 {
-    let mut seen = BTreeSet::new();
-    let urls = rows(field(fields,"source_refs")).iter().filter_map(Value::as_str)
-        .filter_map(|url| {
-            let authority = url.strip_prefix("https://")?.split(['/', '?', '#']).next()?;
-            let allowed = !authority.is_empty() && authority.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'.'|b'-'))
-                && !url.chars().any(|ch| ch.is_control() || ch.is_whitespace() || ch == '\\');
-            (allowed && seen.insert(url)).then_some((url,authority))
-        });
-    div().id("target-history-sources").accessibility_id("target-history-sources").role(Role::Group).aria_label("저장 목표 원문과 출처")
-        .flex().flex_col().gap_1()
-        .children(urls.enumerate().map(|(index,(url,authority))| {
-            let url = url.to_owned();
-            named_control(format!("target-history-open-source-{index}"),format!("원문 열기 · {authority}"),112+index as isize).role(Role::Link)
-                .on_click(move |_,_,cx| cx.open_url(&url))
-        })).child(view.render_sources(fields))
+    let message = error.to_string();
+    div().id(id).accessibility_id(id).role(Role::Alert).aria_label(message.clone())
+        .bg(rgb(0xfff2e8)).text_color(rgb(0x8f381b)).p_2().child(message)
 }

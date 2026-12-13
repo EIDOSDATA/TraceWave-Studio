@@ -989,6 +989,10 @@ impl Render for Workspace
             {
                 return self.studio_shell(view.child(results.render(&self.project, cx)), cx);
             }
+            if let Some(band) = &mut self.target_band
+            {
+                band.prepare_evidence(&self.project, window, cx);
+            }
             let history = (self.project.head() == saved).then(|| self.project.history_status());
             let band = self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.");
             return self.studio_shell(view.child(band.render(history.as_ref(), viewport.width, cx)), cx);
