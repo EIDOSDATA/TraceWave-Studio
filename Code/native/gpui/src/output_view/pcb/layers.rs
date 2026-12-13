@@ -1,0 +1,248 @@
+//! @brief 봉인된 미리보기의 층 대응표와 실제 원본 경계를 같은 선택으로 표시한다.
+
+use super::*;
+use crate::workspace::control_frame_base;
+use gpui::KeyDownEvent;
+use selection::PAGE;
+
+/// @brief 같은 이름의 다른 층이나 사용 여부가 미정인 층으로 전환하지 않는다.
+pub(super) fn available(review: &Value, id: Uuid) -> bool
+{
+    rows(&review["pcb_preview"]["layers"]).iter().any(|row|
+    {
+        uuid(&row["id"]) == Some(id) && row["selected"] == true && row["target_label"].is_string()
+    })
+}
+
+/// @brief 새 미리보기의 도형과 표시 층만 바뀌어야 하며 빈 검토 둘을 같은 원본으로 보지 않는다.
+pub(super) fn same_review(previous: &Value, next: &Value, layer: Uuid) -> bool
+{
+    let before = &previous["pcb_preview"];
+    let after = &next["pcb_preview"];
+    previous["review_hash"].as_str().is_some_and(|digest| !digest.is_empty())
+        && same_snapshot(&previous["snapshot"], &next["snapshot"])
+        && ["project_id", "profile", "format", "options", "review_hash", "can_build", "omissions", "desktop_cam"]
+            .into_iter().all(|key| previous[key] == next[key])
+        && ["layers", "coordinate_policy", "scale", "footprints"].into_iter().all(|key| before[key] == after[key])
+        && uuid(&after["view_layer_id"]) == Some(layer) && available(next, layer)
+        && rows(&next["pages"]).first().is_some_and(|page| page["primitives"].is_array())
+}
+
+/// @brief 표시 가능한 층만 원문 순서로 찾아 이동하고 양 끝에서 되감지 않는다.
+pub(super) fn destination(review: &Value, key: &str) -> Option<(usize, Uuid)>
+{
+    let meta = &review["pcb_preview"];
+    let active = uuid(&meta["view_layer_id"])?;
+    let candidates = rows(&meta["layers"]).iter().enumerate().filter_map(|(i, row)|
+    {
+        if row["selected"] != true || !row["target_label"].is_string()
+        {
+            return None;
+        }
+        Some((i, uuid(&row["id"])?))
+    }).collect::<Vec<_>>();
+    let index = candidates.iter().position(|(_, id)| *id == active)?;
+    match key
+    {
+        "left" | "up" => candidates.get(index.checked_sub(1)?),
+        "right" | "down" => candidates.get(index + 1),
+        "home" => candidates.first(),
+        "end" => candidates.last(),
+        _ => None,
+    }.copied()
+}
+
+/// @brief 그림에 초점이 있을 때만 방향키로 표시 층을 이동한다.
+fn layer_key(workspace: &mut Workspace, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let modifiers = event.keystroke.modifiers;
+    if modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift
+    {
+        return;
+    }
+    let changed = workspace.edit_output(|view, project|
+    {
+        if !view.paper_focus.is_focused(window) || view.mode != Mode::Pcb
+            || !matches!(view.pcb.tab, Tab::Gerber | Tab::KiCad)
+        {
+            return false;
+        }
+        let Some((index, layer)) = destination(&view.preview, event.keystroke.key.as_str()) else
+        {
+            return false;
+        };
+        view.error = view.display_pcb_layer(project, layer).err().map(|error| error.to_string());
+        if view.error.is_none()
+        {
+            view.pcb.layers.start = index / PAGE * PAGE;
+        }
+        true
+    });
+    if changed == Some(true)
+    {
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+/// @brief 실제 사용 여부가 미정인 이미지와 사용하지 않기로 한 이미지를 구분한다.
+pub(super) fn layer_status(row: &Value) -> &'static str
+{
+    match row["state"].as_str()
+    {
+        Some("not_used") => "사용 안 함",
+        Some("unknown") => "사용 미정",
+        Some("explicit_conductor" | "used") if row["selected"] == true => "포함",
+        _ => "대응 미확정",
+    }
+}
+
+/// @brief KiCad의 단독 풋프린트에서는 매핑된 층이어도 소유하지 않은 넷과 패드를 출력하지 않는다.
+fn meaning(row: &Value, footprint: bool) -> &'static str
+{
+    if row["selected"] != true
+    {
+        return "파일에서 제외";
+    }
+    match row["role"].as_str()
+    {
+        Some("conductor") if footprint => "선택 부품 패드",
+        Some("conductor") => "넷 대응 확인",
+        Some("solder_mask") => "마스크 개구",
+        Some("solder_paste") => "페이스트 개구",
+        _ => "원문 확인",
+    }
+}
+
+impl OutputView
+{
+    /// @brief 서비스가 그린 원본 좌표를 사용해 사용 중인 층만 선택 가능하게 표시한다.
+    pub(super) fn pcb_picture(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let cam = self.pcb.tab == Tab::Gerber;
+        let footprint = self.pcb.format() == "kicad_mod";
+        let meta = &self.preview["pcb_preview"];
+        let layers = rows(&meta["layers"]);
+        let files = rows(&self.preview["desktop_cam"]["job"]["FilesAttributes"]);
+        let mut result = div().w_full().min_w_0().flex().flex_col().gap_1();
+        if let Some(page) = rows(&self.preview["pages"]).first()
+        {
+            let description = page["viewports"][0]["label"].as_str()
+                .filter(|name| !name.trim().is_empty()).unwrap_or("봉인 원본의 PCB 미리보기");
+            result = result.child(div().id("pcb-preview-area").anchor_scroll(Some(self.paper_anchor.clone()))
+                .w_full().min_w_0().pt_1().on_key_down(cx.listener(layer_key))
+                .child(paper::preview_panel(Rc::new(page.clone()), description.to_owned(),
+                    "pcb-preview-image", 196., Some(&self.paper_focus))));
+        }
+        let heading = if cam
+        {
+            "원본 층 · 파일 역할 · 생성 파일 · 상태"
+        }
+        else
+        {
+            "원본 층 · 대상 층 · 포함 상태"
+        };
+        let active = layers.iter().find(|row| row["id"] == meta["view_layer_id"])
+            .and_then(|row| row["name"].as_str()).unwrap_or("미기록");
+        let included = layers.iter().filter(|row| row["selected"] == true).count();
+        result = result.child(div().flex().flex_wrap().gap_2()
+            .child(label("pcb-display-layer", format!("표시 층 {active} · 그림에서 방향키로 전환")))
+            .child(label("pcb-layer-count", format!("포함 {included}개 · 제외 {}개", layers.len() - included))))
+            .child(label("pcb-layer-heading", heading.to_owned()));
+        let list = &self.pcb.layers;
+        let header = ["원본 층 / 객체", "교환 층 / 의미", "지원 상태", "누락 / 변화"];
+        let mut table = div().id("pcb-layer-table").accessibility_id("pcb-layer-table")
+            .role(Role::Table).aria_label("기판 원본과 교환 대상 대응").aria_column_count(4)
+            .aria_row_count(layers.len().saturating_sub(list.start).min(PAGE) + 1)
+            .w_full().min_w_0().border_1().border_color(rgb(0xd5deea))
+            .child(div().id("pcb-layer-header").role(Role::Row).aria_row_index(0)
+                .grid().grid_cols(4).gap_1().bg(rgb(0xe8edf4)).p_2()
+                .children(header.into_iter().enumerate().map(|(i, name)|
+                {
+                    div().id(format!("pcb-layer-head-{i}")).role(Role::ColumnHeader)
+                        .aria_column_index(i).aria_label(name).child(name)
+                })));
+        for (index, row) in layers.iter().enumerate().skip(list.start).take(PAGE)
+        {
+            table = table.child(self.layer_row(index, row, files, cx));
+        }
+        result = result.child(table)
+            .when(layers.len() > PAGE, |panel| panel.child(list.navigation(layers.len(), true, cx)));
+        if cam
+        {
+            if let Some(file) = files.iter().find(|file| file["Path"] == "outline.gbr")
+            {
+                let (role, polarity) = cam::cam_file_attributes(file);
+                result = result.child(label("pcb-gerber-outline",
+                    format!("기판 외곽 · {role} · outline.gbr · {polarity} · 포함")));
+            }
+            return result.child(label("pcb-gerber-evidence",
+                "외부 파일은 명시 형상과 속성을 담습니다. 급전과 편집 조건은 원본 조건 파일에 보존합니다.".to_owned()));
+        }
+        if footprint
+        {
+            return result.child(label("pcb-footprint-scope",
+                "선택한 부품의 소유 객체만 로컬 좌표로 표시합니다. 원래 배치와 넷은 sidecar.json에 보존합니다.".to_owned()));
+        }
+        result.child(label("pcb-kicad-outline", "기판 외곽 · Edge.Cuts · 게시 후 닫힌 외곽 확인".to_owned()))
+    }
+
+    /// @brief 실제 파일 대응과 극성을 원래 항목에 묶고 접근성 이름에 선택 상태를 포함한다.
+    fn layer_row(&self, index: usize, row: &Value, files: &[Value], cx: &mut Context<Workspace>) -> Stateful<Div>
+    {
+        let name = row["name"].as_str().unwrap_or("원본 층");
+        let cam = self.pcb.tab == Tab::Gerber;
+        let fallback = if cam { "생성 파일 없음" } else { "지정 없음" };
+        let target = row["target_label"].as_str().unwrap_or(fallback);
+        let status = layer_status(row);
+        let (mut title, change) = if let Some(file) = files.iter().find(|file| file["Path"] == target)
+        {
+            let (role, polarity) = cam::cam_file_attributes(file);
+            (format!("{name} · {role} · {target} · {polarity} · {status}"), format!("{role} · {polarity}"))
+        }
+        else
+        {
+            let change = if cam && row["selected"] == true
+            {
+                "파일 역할 미정"
+            }
+            else
+            {
+                meaning(row, self.pcb.format() == "kicad_mod")
+            };
+            (format!("{name} · {target} · {status}"), change.to_owned())
+        };
+        let active = row["id"] == self.preview["pcb_preview"]["view_layer_id"];
+        let cell = div().id(format!("pcb-layer-source-{index}")).role(Role::Cell).aria_column_index(0).min_w_0();
+        let cell = if let Some(layer) = uuid(&row["id"]) && row["selected"] == true
+        {
+            if active
+            {
+                title.push_str(" · 선택됨");
+            }
+            let button = control_frame_base(format!("pcb-layer-{index}"), title, 220 + (index % PAGE) as isize)
+                .child(name.to_owned()).border_1().border_color(rgb(0xd5deea))
+                .when(active, |button| button.bg(rgb(0xe7f1ff)).text_color(rgb(0x1157b3)))
+                .hover(|button| button.bg(rgb(0xf0f5fc)))
+                .focus(|button| button.border_color(rgb(0x1464ce)));
+            cell.child(self.pcb.layers.track(index, command(button, cx, move |view, project, _|
+            {
+                view.display_pcb_layer(project, layer)?;
+                Ok(None)
+            })))
+        }
+        else
+        {
+            cell.child(label(format!("pcb-layer-unused-{index}"), name.to_owned()).aria_value(title))
+        };
+        div().id(format!("pcb-layer-row-{index}")).role(Role::Row).aria_row_index(index % PAGE + 1)
+            .grid().grid_cols(4).items_center().gap_1().p_1()
+            .when(index % 2 == 1, |line| line.bg(rgb(0xf4f7fb)))
+            .child(cell).children([target.to_owned(), status.to_owned(), change].into_iter().enumerate().map(|(i, text)|
+            {
+                let id = format!("pcb-layer-cell-{index}-{}", i + 1);
+                div().id(id.clone()).accessibility_id(id).role(Role::Cell).aria_column_index(i + 1)
+                    .min_w_0().aria_label(text.clone()).child(text)
+            }))
+    }
+}

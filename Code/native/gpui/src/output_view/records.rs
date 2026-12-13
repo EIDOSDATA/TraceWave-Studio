@@ -75,7 +75,14 @@ impl OutputView
     {
         if self.mode == Mode::Pcb && let Some(format) = pcb::format_title(self.pcb.format())
         {
-            let action = if item["operation_method"] == "export.verify" {"재검수"} else {"출력"};
+            let action = if item["operation_method"] == "export.verify"
+            {
+                "별도 재검수"
+            }
+            else
+            {
+                "출력"
+            };
             return format!("{format} {action}");
         }
         item["label"].as_str().unwrap_or("출력").to_owned()
@@ -102,6 +109,10 @@ impl OutputView
                 let focus = if view.mode == Mode::Drawing && view.has_review(cx) && !rows(&view.preview["pages"]).is_empty()
                 {
                     Some(view.paper_focus.clone())
+                }
+                else if view.mode == Mode::Pcb
+                {
+                    view.pcb_return_focus(cx)
                 }
                 else if view.snapshot.is_some() && matches!(view.mode, Mode::Drawing | Mode::Step)
                 {
@@ -192,7 +203,8 @@ impl OutputView
                     format!("{name} · {bytes} 바이트")
                 };
                 view = view.child(label(format!("output-artifact-{index}"),title));
-                if (drawing || step || cam) && self.details_open && let Some(digest) = artifact["sha256"].as_str()
+                if (drawing || step || cam || self.mode == Mode::Pcb) && self.details_open
+                    && let Some(digest) = artifact["sha256"].as_str()
                 {
                     view = view.child(label(format!("output-artifact-sha-{index}"),format!("{name} SHA-256 {digest}")));
                 }
