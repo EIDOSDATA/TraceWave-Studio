@@ -20,6 +20,7 @@ mod commands;
 mod compact_design;
 mod design_panels;
 mod focus_reveal;
+pub(crate) use focus_reveal::FocusTarget;
 mod physical_navigation;
 mod draw_geometry;
 mod geometry_properties;

@@ -8,8 +8,10 @@ use uuid::Uuid;
 use super::{Page, array, show, source_button, status, table_with_spans};
 use crate::result_view::measurement::editor::{AnchoredControl, Input, Review, focus, reveal_focus};
 use crate::result_view::network::{comparison_plot_named, impedance, sample_state, scalar};
-use crate::result_view::{Tab, action, action_with_focus};
+use crate::result_view::{action, action_with_focus};
 use crate::workspace::{Workspace, control, section_title};
+
+mod selection;
 
 const PAGE_SIZE: usize = 8;
 
@@ -66,62 +68,6 @@ impl View
         self.stored = None;
     }
 
-    pub(super) fn render_load(&self, library: &Value, circuit: Option<&Value>, page_focus: &FocusHandle, cx: &mut Context<Workspace>) -> Div
-    {
-        let entries = array(&library["datasets"]);
-        let mut panel = div().flex().flex_col().gap_2().child(section_title("고정 부하 선택"));
-        if self.draft.is_some()
-        {
-            panel = panel.child(control("matching-resume-coupling","결합 검토 계속",46)
-                .on_click(action(cx, |view, _| view.matching.page = Page::Result)));
-        }
-        else
-        {
-            panel = panel.child(div().flex().flex_wrap().gap_2()
-                .child(control("matching-import-load","복소 자료 가져오기",46).on_click(action(cx, |view, _| view.tab = Tab::Import)))
-                .children(entries.iter().enumerate().map(|(index, entry)| {
-                    let selected = self.load.as_ref().is_some_and(|load| load.entry["id"] == entry["id"]);
-                    let entry = entry.clone();
-                    source_button(format!("matching-load-{index}"),show(&entry["name"]).to_owned(),28 + index,selected)
-                        .on_click(action(cx, move |view, project| {
-                            view.matching.coupling.stored = None;
-                            view.matching.coupling.load = None;
-                            match Source::open(project,&entry)
-                            {
-                                Ok(source) =>
-                                {
-                                    view.matching.coupling.load = Some(source);
-                                    view.matching.notice = None;
-                                }
-                                Err(error) => view.matching.notice = Some((error.to_string(),true)),
-                            }
-                        }))
-                })));
-        }
-        let Some(load) = &self.load else
-        {
-            return panel.child(status("matching-load-empty","결합할 고정 복소 자료를 선택하십시오.".to_owned()));
-        };
-        panel.child(load.conditions())
-            .when_some(circuit, |panel, circuit| {
-                let expected = &circuit["definition"]["load_reference_plane"];
-                let actual = &load.details["descriptor"]["reference_planes"][0];
-                let plane_status = match (expected.as_str(), actual.as_str())
-                {
-                    (Some(expected), Some(actual)) if expected == actual => "일치",
-                    (Some(_), Some(_)) => "불일치",
-                    _ => "미정",
-                };
-                panel.child(status("matching-load-circuit",format!("회로 {} · 요구 부하 기준면 {} · 기준면 이름 {plane_status}",
-                    show(&circuit["name"]),show(expected))))
-                    .when(self.draft.is_none(), |panel| panel.child(
-                        control("matching-begin-coupling","입력 확인과 결합 검토",91).on_click(cx.listener(begin)),
-                    ))
-            })
-            .child(load.input_samples(page_focus, cx))
-            .child(load.input_origin())
-    }
-
     pub(super) fn render_result(&self, library: &Value, circuit: &Value, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(draft) = &self.draft
@@ -157,6 +103,7 @@ impl Source
         Ok(Self {details,entry:entry.clone(),page})
     }
 
+    /// @brief 결합을 시작하기 전에 포트와 기준면을 함께 대조한다.
     fn conditions(&self) -> Div
     {
         let descriptor = &self.details["descriptor"];
@@ -173,6 +120,13 @@ impl Source
             .child(status("matching-load-name",show(&self.entry["name"]).to_owned()))
             .child(status("matching-load-axis",interval))
             .child(status("matching-load-basis",format!("포트 {port} · {basis} {reference} · 기준면 {plane}")))
+    }
+
+    /// @brief 검토 단추 아래에 긴 파 정의와 고정 자료 해시를 유지한다.
+    fn provenance(&self) -> Div
+    {
+        let descriptor = &self.details["descriptor"];
+        div().flex().flex_col().gap_1()
             .child(status("matching-load-wave",format!("파 정의 {} · 시간 규약 {} · 모드 {} · 전류 방향 {}",
                 show(&descriptor["wave_definition"]),show(&descriptor["phasor_convention"]),show(&descriptor["port_modes"][0]),
                 show(&descriptor["current_orientation"][0]))))
@@ -266,7 +220,7 @@ impl Draft
                     view.matching.coupling.draft = None;
                     view.matching.notice = None;
                     view.matching.page = Page::Load;
-                    Some(view.matching.load_focus.clone())
+                    Some(view.matching.load_focus.handle())
                 }))))
             .when_some(verified, |panel, review| {
                 let candidate = &review.candidate;
@@ -408,7 +362,7 @@ fn publish(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &
                 {
                     matching.notice = Some(("검토한 결합을 파생 복소 자료로 적용했습니다.".to_owned(),false));
                 }
-                Some(matching.result_focus.clone())
+                Some(matching.result_focus.handle())
             }
             Err(error) =>
             {

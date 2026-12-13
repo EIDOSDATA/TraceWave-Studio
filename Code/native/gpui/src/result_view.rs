@@ -149,7 +149,7 @@ impl ResultView
             measurement: MeasurementView::new(cx),
             target_assessment: TargetAssessmentView::new(scroll, window, cx),
             advanced: AdvancedView::new(scroll, window, cx),
-            matching: MatchingView::new(cx),
+            matching: MatchingView::new(window, cx),
             transform: TransformView::new(cx),
             revisions_focus: cx.focus_handle().tab_index(22).tab_stop(true),
             back_focus: cx.focus_handle().tab_index(24).tab_stop(true),

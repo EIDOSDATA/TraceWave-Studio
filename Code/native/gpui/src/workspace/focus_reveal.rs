@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 /// @brief 대상의 위치를 미리 추정하지 않고 복귀한 화면의 첫 배치에서 측정한다.
-pub(super) struct FocusTarget
+pub(crate) struct FocusTarget
 {
     handle: FocusHandle,
     pending: Rc<Cell<Option<ScrollHandle>>>,
@@ -15,7 +15,7 @@ pub(super) struct FocusTarget
 
 impl FocusTarget
 {
-    pub(super) fn new(order: isize, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(crate) fn new(order: isize, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let handle = cx.focus_handle().tab_index(order).tab_stop(true);
         let pending = Rc::new(Cell::new(None));
@@ -28,13 +28,19 @@ impl FocusTarget
         Self { handle, pending, _watch: watch }
     }
 
+    /// @brief 결과 화면의 명령이 끝난 뒤 새 배치로 초점을 전달한다.
+    pub(crate) fn handle(&self) -> FocusHandle
+    {
+        self.handle.clone()
+    }
+
     pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
         self.handle.focus(window, cx);
     }
 
     /// @brief Tab, 접근성 명령과 취소 후 초점에 같은 스크롤 기준을 적용한다.
-    pub(super) fn track(&self, element: Stateful<Div>) -> Div
+    pub(crate) fn track(&self, element: Stateful<Div>) -> Div
     {
         self.track_element(element, false)
     }

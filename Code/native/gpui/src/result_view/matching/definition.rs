@@ -103,7 +103,7 @@ impl Draft
                 .child(control("matching-cancel","회로 작성 취소",9002).on_click(action_with_focus(cx, |view, _| {
                     view.matching.draft = None;
                     view.matching.notice = None;
-                    Some(view.matching.new_focus.clone())
+                    Some(view.matching.new_focus.handle())
                 }))))
             .when_some(self.review.as_ref().filter(|review| review.candidate["can_apply"] == true), |panel, review| {
                 panel.child(section_title("회로 정의 후보")).child(summary(&review.candidate["circuit_display"]))
@@ -326,7 +326,7 @@ fn apply(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mu
                 matching.draft = None;
                 matching.notice = Some(("검토한 회로를 새 편집 개정에 적용했습니다.".to_owned(),false));
                 matching.open(project);
-                Some(matching.new_focus.clone())
+                Some(matching.new_focus.handle())
             }
             Err(error) =>
             {

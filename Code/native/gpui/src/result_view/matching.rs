@@ -2,13 +2,15 @@
 
 mod definition;
 mod coupling;
+#[cfg(test)]
+mod tests;
 
-use gpui::{App, Context, Div, FocusHandle, Role, div, prelude::*, px, rgb};
+use gpui::{App, Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 use tracewave_core::Project;
 
-use super::{action, array, source_button, status, table_with_spans};
-use crate::workspace::{Workspace, control, section_title};
+use super::{action, action_with_focus, array, source_button, status, table_with_spans};
+use crate::workspace::{FocusTarget, Workspace, control, section_title};
 use definition::Draft;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -28,21 +30,33 @@ pub(super) struct MatchingView
     coupling: coupling::View,
     page: Page,
     notice: Option<(String, bool)>,
-    new_focus: FocusHandle,
-    load_focus: FocusHandle,
+    new_focus: FocusTarget,
+    setup_focus: FocusTarget,
+    load_focus: FocusTarget,
     load_page_focus: FocusHandle,
-    result_focus: FocusHandle,
+    begin_focus: FocusTarget,
+    result_focus: FocusTarget,
 }
 
 impl MatchingView
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self {library:Value::Null, selected:Value::Null, draft:None, coupling:coupling::View::default(),page:Page::Setup,notice:None,
-            new_focus:cx.focus_handle().tab_index(40).tab_stop(true),
-            load_focus:cx.focus_handle().tab_index(43).tab_stop(true),
-            load_page_focus:cx.focus_handle().tab_index(85).tab_stop(true),
-            result_focus:cx.focus_handle().tab_index(44).tab_stop(true)}
+        Self
+        {
+            library: Value::Null,
+            selected: Value::Null,
+            draft: None,
+            coupling: coupling::View::default(),
+            page: Page::Setup,
+            notice: None,
+            new_focus: FocusTarget::new(40, window, cx),
+            setup_focus: FocusTarget::new(42, window, cx),
+            load_focus: FocusTarget::new(43, window, cx),
+            result_focus: FocusTarget::new(44, window, cx),
+            load_page_focus: cx.focus_handle().tab_index(85).tab_stop(true),
+            begin_focus: FocusTarget::new(91, window, cx),
+        }
     }
 
     pub(super) fn has_draft(&self) -> bool
@@ -55,9 +69,9 @@ impl MatchingView
         self.draft.as_ref().map(|draft| draft.entry_focus(cx)).or_else(|| self.coupling.entry_focus(cx))
             .unwrap_or_else(|| match self.page
             {
-                Page::Setup => self.new_focus.clone(),
-                Page::Load => self.load_focus.clone(),
-                Page::Result => self.result_focus.clone(),
+                Page::Setup => self.new_focus.handle(),
+                Page::Load => self.load_focus.handle(),
+                Page::Result => self.result_focus.handle(),
             })
     }
 
@@ -102,10 +116,11 @@ impl MatchingView
                 {
                     return status(entry, name);
                 }
-                source_button(entry, name, index, selected).on_click(action(cx, move |view, _| {
+                source_button(entry, name, index, selected).on_click(action_with_focus(cx, move |view, _| {
                     view.matching.selected = id.clone();
                     view.matching.coupling.clear_result();
                     view.matching.notice = None;
+                    view.matching.review_target()
                 }))
             }))
     }
@@ -122,25 +137,28 @@ impl MatchingView
         {
             return panel.child(draft.render(cx));
         }
-        let tabs = [("matching-page-setup","회로 구성",Page::Setup),("matching-page-load","입력 데이터",Page::Load),
-            ("matching-page-result","결합 결과",Page::Result)];
-        panel = panel.child(div().flex().flex_wrap().gap_2().children(tabs.into_iter().enumerate().map(|(index,(id,label,page))| {
-            control(id,label,42 + index as isize).aria_selected(self.page == page)
+        let tabs = [
+            ("matching-page-setup", "회로 구성", Page::Setup, &self.setup_focus),
+            ("matching-page-load", "입력 데이터", Page::Load, &self.load_focus),
+            ("matching-page-result", "결합 결과", Page::Result, &self.result_focus),
+        ];
+        panel = panel.child(div().flex().flex_wrap().gap_2().children(tabs.into_iter().enumerate().map(|(index, (id, label, page, focus))|
+        {
+            let tab = control(id, label, 42 + index as isize).aria_selected(self.page == page)
                 .when(self.page == page, |button| button.bg(rgb(0xe5eefc)))
-                .when(page == Page::Load, |button| button.track_focus(&self.load_focus))
-                .when(page == Page::Result, |button| button.track_focus(&self.result_focus))
-                .on_click(action(cx, move |view, _| view.matching.page = page))
+                .on_click(action(cx, move |view, _| view.matching.page = page));
+            focus.track(tab)
         })));
         match self.page
         {
-            Page::Load => return panel.child(self.coupling.render_load(&self.library, self.selected(), &self.load_page_focus, cx)),
+            Page::Load => return panel.child(self.render_load(cx)),
             Page::Result => return panel.child(self.coupling.render_result(&self.library, &self.selected, cx)),
             Page::Setup => (),
         }
         let selected = self.selected();
         panel.child(div().flex().flex_wrap().gap_2()
-            .when(!self.has_draft(), |toolbar| toolbar.child(control("matching-new", "새 회로", 40).track_focus(&self.new_focus)
-                .on_click(cx.listener(|workspace, _, window, cx| definition::begin(workspace, false, window, cx)))))
+            .when(!self.has_draft(), |toolbar| toolbar.child(self.new_focus.track(control("matching-new", "새 회로", 40)
+                .on_click(cx.listener(|workspace, _, window, cx| definition::begin(workspace, false, window, cx))))))
             .when(selected.is_some() && !self.has_draft(), |toolbar| toolbar.child(
                 control("matching-copy", "선택 회로에서 새 정의", 41)
                     .on_click(cx.listener(|workspace, _, window, cx| definition::begin(workspace, true, window, cx))),
