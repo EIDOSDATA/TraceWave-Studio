@@ -355,9 +355,10 @@ impl Render for Studio
         {
             return panel().child(palette.render(self,cx));
         }
-        if let Some(recovery) = self.recovery.as_ref().filter(|view| view.verifying_request())
+        if let Some(recovery) = &self.recovery
         {
-            return panel().items_center().justify_center().bg(rgb(0xe3e9f1)).child(recovery.render(cx));
+            return panel().items_center().justify_center().bg(rgb(0xe3e9f1))
+                .child(recovery.render(self.choosing_project, self.error.as_deref(), cx));
         }
         if let Some(draft) = &self.new_project
         {
@@ -373,31 +374,15 @@ impl Render for Studio
         {
             self.recent.sync_focus(window, cx);
         }
-        let picker_status = if self.recovery.as_ref().is_some_and(RecoveryView::picks_archive)
-        {
-            "ZIP 파일 선택 중"
-        }
-        else
-        {
-            "폴더 선택 중"
-        };
-        let project = self.workspace.is_some();
-        panel()
-            .when(project || (self.new_project.is_none() && self.recovery.is_none()), |view|
-            {
-                studio_header::project_panel(view, cx)
-            })
+        studio_header::project_panel(panel(), cx)
             .when(!modal, |view| view.on_key_down(cx.listener(Self::focus_region)))
             .when(!modal, |view| view.on_key_down(cx.listener(Self::open_palette_from_key)))
             .when(!modal, |view| view.child(self.header(window, cx)))
             .when(self.workspace.is_none(), |view| view
-                .when_some(self.recovery.as_ref(), |view, recovery| view.child(recovery.render(cx)))
-                .when(self.new_project.is_none() && self.recovery.is_none(), |view|
-                {
-                    view.child(self.startup(compact, cx))
-                })
+                .child(self.startup(compact, cx))
                 .when(self.choosing_project, |view| view.child(div().id("project-picker-status")
-                    .role(gpui::Role::Status).aria_label(picker_status).child(picker_status))))
+                    .accessibility_id("project-picker-status").role(gpui::Role::Status)
+                    .aria_label("폴더 선택 중").child("폴더 선택 중"))))
             .when_some(self.error.clone(), |view, error| {
                 view.child(div().id("note-error").accessibility_id("note-error").role(gpui::Role::Alert)
                     .w_full().flex_none().text_sm().px_3().py_2().bg(rgb(0xfff2eb)).text_color(rgb(0x842b12))
@@ -639,6 +624,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                 window.on_window_should_close(cx, move |window, cx| {
                     owner.update(cx, |studio, cx| {
                         if studio.new_project.as_ref().is_some_and(NewProject::publishing)
+                            || studio.recovery.as_ref().is_some_and(RecoveryView::publishing)
                         {
                             return false;
                         }

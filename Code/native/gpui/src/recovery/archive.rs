@@ -70,9 +70,9 @@ impl ArchiveRecovery
     {
         Self {
             pick: None,
-            file_focus: cx.focus_handle().tab_index(10).tab_stop(true),
-            parent_focus: cx.focus_handle().tab_index(11).tab_stop(true),
-            restore_focus: cx.focus_handle().tab_index(12).tab_stop(true),
+            file_focus: cx.focus_handle().tab_index(7).tab_stop(true),
+            parent_focus: cx.focus_handle().tab_index(8).tab_stop(true),
+            restore_focus: cx.focus_handle().tab_index(9).tab_stop(true),
             report: None,
         }
     }
@@ -103,13 +103,13 @@ impl ArchiveRecovery
 
     pub(super) fn controls(&self, actions: Div, cx: &mut Context<Studio>) -> Div
     {
-        actions.child(control("recovery-archive-file", "보존 ZIP 선택", 10).track_focus(&self.file_focus)
+        actions.child(control("recovery-archive-file", "보존 ZIP 선택", 7).track_focus(&self.file_focus)
             .on_click(cx.listener(|studio, event, window, cx| studio.pick_archive_path(event, ArchivePick::File, window, cx))))
             .when(self.report.is_some(), |actions| actions.child(
-                control("recovery-archive-parent", "복원 위치 선택", 11).track_focus(&self.parent_focus)
+                control("recovery-archive-parent", "복원 위치 선택", 8).track_focus(&self.parent_focus)
                     .on_click(cx.listener(|studio, event, window, cx| studio.pick_archive_path(event, ArchivePick::Parent, window, cx)))))
             .when(self.report.as_ref().is_some_and(|review| review.target.is_some()), |actions| actions.child(
-                control("recovery-archive-restore", "검토한 ZIP 복원", 12).track_focus(&self.restore_focus)
+                control("recovery-archive-restore", "검토한 ZIP 복원", 9).track_focus(&self.restore_focus)
                     .on_click(cx.listener(Studio::restore_reviewed_archive))))
     }
 
@@ -126,7 +126,7 @@ impl ArchiveRecovery
         {
             format!("ZIP에 포함되지 않은 원문 {}건", omitted.len())
         };
-        let panel = div().w_full().min_h_0().flex_1().flex().flex_col().gap_2()
+        let panel = div().w_full().min_w_0().flex().flex_col().gap_2()
             .child(section_title("보존 ZIP 검토"))
             .child(label("recovery-archive-path", display_path(&review.path)))
             .child(label("recovery-archive-sha", format!("ZIP SHA-256 {}", text(&summary["archive_sha256"]))))
@@ -136,10 +136,14 @@ impl ArchiveRecovery
                 summary["revision_count"], summary["command_count"], summary["snapshot_count"])))
             .child(label("recovery-archive-work-scope", "해석 실행 기록과 작업자 산출물은 원래 프로젝트에서 확인하십시오.".to_owned()))
             .when_some(review.target.as_ref(), |panel, target| panel.child(
-                label("recovery-archive-target", format!("복원 위치 {}", display_path(&target.path)))))
+                label("recovery-archive-target", format!("복원 위치 {}", display_path(&target.path))))
+                .child(label("recovery-archive-review-hash", format!("복원 검토 SHA-256 {}", target.review_hash))))
             .child(label("recovery-archive-omissions", omissions));
         Some(panel.when(!omitted.is_empty(), |panel| panel.child(div().id("recovery-archive-sources")
-            .role(Role::Group).aria_label("보존 ZIP의 원문 범위").min_h_0().overflow_y_scroll()
+            .accessibility_id("recovery-archive-sources").role(Role::Group).aria_label("보존 ZIP의 원문 범위")
+            .min_w_0().flex().flex_col()
+            .child(label("recovery-archive-source-limit",
+                "제외되거나 누락된 원문은 원래 출처에서 다시 확보해야 합니다.".to_owned()))
             .children(omitted.iter().take(OMITTED_ROWS).enumerate().map(|(index, item)| {
                 let description = match item["reason"].as_str()
                 {
@@ -192,6 +196,7 @@ impl Studio
         let mut previous = view.archive.report.take();
         let session = view.session;
         let focus = focus.clone();
+        view.scroll.set_offset(Default::default());
         view.loading = true;
         view.report = None;
         cx.spawn_in(window, async move |entity, cx| {

@@ -32758,8 +32758,8 @@
       "path": "01_개발문서/07_검증/433_윈도우_승인_시안_대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 77059,
-      "working_tree_sha256": "1095632025e7316fde3e9b4c53f37d7401f136b433f979f5dae4c180aa62bb6f",
+      "bytes": 77106,
+      "working_tree_sha256": "87e638f1e88199245a631a7e262c35a6e17a5d22b08b16fb6eb301f257c36e50",
       "text_lines": 279,
       "text_status": "utf8_read"
     },
@@ -32785,9 +32785,9 @@
       "path": "01_개발문서/07_검증/436_GPUI_저장개정_기판과_S11.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 557458,
-      "working_tree_sha256": "fb1109bfa6f582eadcfbcde5931c94743b3c270fa4646ba46d45d0a8a8ca3a57",
-      "text_lines": 3096,
+      "bytes": 559995,
+      "working_tree_sha256": "925ed83951436077a7736055feea82b80cc290520dd4fe8325984533b7d46534",
+      "text_lines": 3108,
       "text_status": "utf8_read"
     },
     {
@@ -33322,7 +33322,7 @@
       "category": "document_navigation",
       "review_scope": "해당 분야의 진입점과 담당 계약 연결",
       "bytes": 15921,
-      "working_tree_sha256": "b560f8c5f6da96de660aa3c64e61b4b367bec3bd1ceaf71aa9a6d928ed00e01e",
+      "working_tree_sha256": "86bfaa4d1c0a1c7cfb79452cf851637d2c7b0bdba68ce5845cc407de470fcd98",
       "text_lines": 82,
       "text_status": "utf8_read"
     },
@@ -33447,18 +33447,18 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 20763,
-      "working_tree_sha256": "88a9c7a0768230a557245f4b573912fd3b537092693b13388c837f04556a6666",
-      "text_lines": 95,
+      "bytes": 21060,
+      "working_tree_sha256": "15de3ba534b2751813969068961c679e1f5064f39a31b9126912d7f7298c23ec",
+      "text_lines": 96,
       "text_status": "utf8_read"
     },
     {
       "path": "01_개발문서/09_개발계획/08_새채팅_개발인계.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 14059,
-      "working_tree_sha256": "49ad4448b8900cfb68193f87e1e8a1f3597b96a6ca0f9701d84881734b61f514",
-      "text_lines": 92,
+      "bytes": 14353,
+      "working_tree_sha256": "15868ac704d214eb54f15284c795e57487dd2224ff4ba62ccbbd61c77bb1693e",
+      "text_lines": 93,
       "text_status": "utf8_read"
     },
     {
