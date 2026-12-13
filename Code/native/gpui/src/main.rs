@@ -506,10 +506,11 @@ fn open_environment_window(cx: &mut App) -> gpui::Result<WindowHandle<environmen
 {
     let bounds = Bounds::centered(None, size(px(750.), px(675.)), cx);
     cx.open_window(window_options("TraceWave Studio · 환경 진단", bounds), |window, cx| {
-        let view = cx.new(|cx| environment::EnvironmentView::new(window,cx));
+        let view = cx.new(|cx| environment::EnvironmentView::new(window, cx));
         let owner = view.downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            owner.update(cx, |view, _| view.can_close()).unwrap_or(true)
+        window.on_window_should_close(cx, move |window, cx|
+        {
+            owner.update(cx, |view, cx| view.request_environment_close(window, cx)).unwrap_or(true)
         });
         view
     })

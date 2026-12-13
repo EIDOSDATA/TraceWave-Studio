@@ -74,17 +74,18 @@ impl EnvironmentView
         cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
         let check_focus = cx.focus_handle().tab_index(1).tab_stop(true);
         check_focus.focus(window, cx);
+        let body_scroll = ScrollHandle::new();
         Self
         {
             paths: DesktopRuntimePaths::read(),
             applied: Applied::default(),
             diagnosis: diagnosis::View::default(),
-            runtime: paths::Editor::new(),
+            runtime: paths::Editor::new(&body_scroll, window, cx),
             checking: false,
             section: Section::Components,
             check_focus,
             tab_focus: std::array::from_fn(|index| cx.focus_handle().tab_index(2 + index as isize).tab_stop(true)),
-            body_scroll: ScrollHandle::new(),
+            body_scroll,
         }
     }
 
@@ -93,6 +94,10 @@ impl EnvironmentView
     {
         self.applied.record(&paths, &check, scope, saved);
         self.diagnosis.add(paths, check, scope);
+        if matches!(scope, Scope::Candidate) && let Some(record) = self.diagnosis.latest()
+        {
+            self.runtime.remember(record);
+        }
     }
 
     /// @brief 후보 검사 대상은 경로 탭에서 편집한 경우로만 한정한다.
@@ -110,6 +115,7 @@ impl EnvironmentView
         }
         let (paths, scope) = if self.candidate()
         {
+            self.runtime.invalidate();
             (self.runtime.draft.resolve(), Scope::Candidate)
         }
         else
@@ -139,6 +145,6 @@ impl EnvironmentView
     /// @brief 설정 저장과 파일 선택을 완료한 뒤 창을 닫는다.
     pub(super) fn can_close(&self) -> bool
     {
-        !self.runtime.busy() && !self.diagnosis.saving
+        !self.checking && !self.runtime.busy() && !self.diagnosis.saving
     }
 }

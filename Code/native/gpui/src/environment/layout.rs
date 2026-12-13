@@ -105,7 +105,8 @@ impl EnvironmentView
         div().w_full().flex().items_center().flex_none().gap_2().border_t_1().border_color(rgb(palette.line)).pt_2()
             .child(div().id("environment-status").accessibility_id("environment-status").role(Role::Status)
                 .min_w_0().flex_1().aria_label(status).child(status))
-            .when(self.can_close(), |panel|
+            .when(self.can_close() && self.runtime.dirty(), |panel| panel.child(self.paths_footer(palette, cx)))
+            .when(self.can_close() && !self.runtime.dirty(), |panel|
             {
                 let close = cx.listener(|view, _: &(), window, _|
                 {
@@ -143,7 +144,7 @@ impl Render for EnvironmentView
         let content = match self.section
         {
             Section::Components => self.components(palette, narrow),
-            Section::Paths => self.runtime.render(&self.paths, self.diagnosis.latest(), self.checking, cx),
+            Section::Paths => self.paths_panel(palette, narrow, cx),
             Section::Diagnosis => self.diagnosis.render(cx),
         };
         crate::panel().p_3().gap_2().text_sm().bg(rgb(palette.paper)).text_color(rgb(palette.ink))
@@ -151,7 +152,8 @@ impl Render for EnvironmentView
             {
                 match event.keystroke.key.as_str()
                 {
-                    "escape" if view.can_close() && !view.runtime.dirty() => window.remove_window(),
+                    "escape" if view.can_close() && view.candidate() => view.cancel_paths(window, cx),
+                    "escape" if view.request_environment_close(window, cx) => window.remove_window(),
                     "pageup" | "pagedown" =>
                     {
                         let scroll = &view.body_scroll;

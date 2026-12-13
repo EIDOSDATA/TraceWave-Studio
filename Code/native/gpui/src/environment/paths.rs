@@ -1,13 +1,17 @@
-//! @brief 사용자 경로의 초안, 연결 검사와 저장 순서를 제어한다.
+//! @brief 적용 경로·명시 선택·검사 후보를 구별하고 실제 후보 검사 뒤에만 사용자 설정을 바꾼다.
 
-use std::path::{Path, PathBuf};
-
-use gpui::{Context, Div, PathPromptOptions, Role, Window, div, prelude::*};
+use gpui::{Context, ScrollHandle, Window};
+use std::path::PathBuf;
 use tracewave_core::{DesktopRuntimeCheck, DesktopRuntimePaths};
 
-use super::{EnvironmentView, diagnosis::{Record, Scope}};
-use crate::recent_projects::{display_path, settings_directory};
-use crate::workspace::{control, label, named_control, section_title};
+use super::{EnvironmentView, Section, diagnosis::Record};
+use crate::recent_projects::settings_directory;
+
+mod actions;
+mod panel;
+mod save;
+#[cfg(test)]
+mod tests;
 
 /// @brief 저장한 사용자 경로로 본창이 새 작업을 시작하도록 설정한다.
 pub(crate) fn initialize_paths()
@@ -19,14 +23,44 @@ pub(crate) fn initialize_paths()
     }
 }
 
+/// @brief 자동 검색과 명시 선택이 같은 파일을 가리켜도 서로 다른 선택으로 구분한다.
+struct Checked
+{
+    selection: DesktopRuntimePaths,
+    effective: DesktopRuntimePaths,
+    response: DesktopRuntimeCheck,
+}
+
+impl Checked
+{
+    /// @brief 사용자의 선택과 실제 검사 경로가 모두 같을 때만 해당 결과를 사용한다.
+    fn matches(&self, selection: &DesktopRuntimePaths, effective: &DesktopRuntimePaths) -> bool
+    {
+        self.selection == *selection && self.effective == *effective
+    }
+
+    /// @brief 변경한 명시 경로의 응답과 저장 직전 재검사를 대조한다.
+    fn acceptable(&self, saved: &DesktopRuntimePaths, current: &DesktopRuntimeCheck) -> bool
+    {
+        let draft = &self.selection;
+        let cad = draft.cad == saved.cad || draft.cad.is_none()
+            || (current.cad.is_ok() && self.response.cad == current.cad);
+        let openems = draft.openems == saved.openems || draft.openems.is_none()
+            || (current.openems.is_ok() && self.response.openems == current.openems);
+        draft != saved && cad && openems
+    }
+}
+
 pub(super) struct Editor
 {
     directory: Option<PathBuf>,
     saved: Option<DesktopRuntimePaths>,
     pub(super) draft: DesktopRuntimePaths,
+    checked: Option<Checked>,
+    controls: [actions::Target; 4],
     choosing: bool,
     saving: bool,
-    notice: Option<(String,bool)>,
+    notice: Option<(String, bool)>,
 }
 
 #[derive(Clone, Copy)]
@@ -38,194 +72,113 @@ enum Worker
 
 impl Editor
 {
-    pub(super) fn new() -> Self
+    /// @brief 설정 파일을 읽지 못하면 이전 설정을 빈 값으로 덮어쓰지 않는다.
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<EnvironmentView>) -> Self
     {
         let directory = settings_directory();
         let stored = directory.as_deref().ok_or_else(|| "사용자 상태 폴더를 확인하십시오.".to_owned())
             .and_then(|path| DesktopRuntimePaths::read_saved(path).map_err(|error| error.to_string()));
-        let (saved,notice) = match stored
+        let (saved, notice) = match stored
         {
-            Ok(paths) => (Some(paths),None),
-            Err(error) => (None,Some((error,true))),
+            Ok(paths) => (Some(paths), None),
+            Err(error) => (None, Some((error, true))),
         };
         let draft = saved.clone().unwrap_or_default();
-        Self {directory,saved,draft,choosing:false,saving:false,notice}
+        Self
+        {
+            directory, saved, draft, checked: None, choosing: false, saving: false, notice,
+            controls: std::array::from_fn(|index| actions::Target::new(index, scroll, window, cx)),
+        }
     }
 
+    /// @brief 공용 파일 선택과 저장 전 재검사가 진행 중인지 확인한다.
     pub(super) fn busy(&self) -> bool
     {
         self.choosing || self.saving
     }
 
+    /// @brief 프로젝트 편집값과 별개인 사용자 설정의 미적용 여부다.
     pub(super) fn dirty(&self) -> bool
     {
         self.saved.as_ref().is_some_and(|saved| *saved != self.draft)
     }
 
-    fn can_save(&self, latest: Option<&Record>) -> bool
+    /// @brief 경로 후보를 검사한 직후 해당 응답만 복사한다. 진단 기록의 선택은 별도로 보존한다.
+    pub(super) fn remember(&mut self, record: &Record)
     {
-        let Some(saved) = &self.saved else
+        self.checked = Some(Checked
+        {
+            selection: self.draft.clone(),
+            effective: record.paths.clone(),
+            response: record.check.clone(),
+        });
+    }
+
+    /// @brief 새 후보 검사 또는 선택 변경 직후에는 이전 응답의 저장 권한을 폐기한다.
+    pub(super) fn invalidate(&mut self)
+    {
+        self.checked = None;
+        self.notice = None;
+    }
+
+    /// @brief 여전히 동일한 선택과 실제 경로를 검사한 경우의 응답만 화면에 노출한다.
+    pub(super) fn response(&self) -> Option<&DesktopRuntimeCheck>
+    {
+        let checked = self.checked.as_ref()?;
+        checked.matches(&self.draft, &self.draft.resolve()).then_some(&checked.response)
+    }
+
+    /// @brief 과거 적용 검사나 저장 직전 실패한 재검사로 저장 동작을 활성화하지 않는다.
+    fn can_save(&self) -> bool
+    {
+        let (Some(saved), Some(checked)) = (&self.saved, &self.checked) else
         {
             return false;
         };
-        self.draft != *saved && latest.is_some_and(|record| record.paths == self.draft.resolve()
-            && valid_edits(&self.draft,saved,&record.check))
+        self.response().is_some_and(|response| checked.acceptable(saved, response))
     }
-
-    pub(super) fn render(&self, active: &DesktopRuntimePaths, latest: Option<&Record>, checking: bool,
-        cx: &mut Context<EnvironmentView>) -> Div
-    {
-        let editable = self.saved.is_some() && !self.busy() && !checking;
-        let dirty = self.dirty();
-        let effective = self.draft.resolve();
-        let checked = latest.filter(|record| record.paths == effective).map(|record| &record.check);
-        div().w_full().flex().flex_col().gap_2()
-            .child(section_title("경로와 연결"))
-            .child(label("environment-path-priority","우선 순위 · 사용자 선택 · 환경 변수 · 설치 위치".to_owned()))
-            .child(label("environment-path-config","환경 변수 · TRACEWAVE_CAD_WORKER · TRACEWAVE_OPENEMS".to_owned()))
-            .children([
-                (Worker::Cad,"cad","OCCT CAD 작업자",&active.cad,&self.draft.cad,&effective.cad,checked.map(|check| &check.cad)),
-                (Worker::OpenEms,"openems","openEMS / CSXCAD",&active.openems,&self.draft.openems,&effective.openems,checked.map(|check| &check.openems)),
-            ].into_iter().enumerate().map(|(index,(worker,id,title,current,selected,resolved,response))| {
-                div().flex().flex_col().gap_1().child(section_title(title))
-                    .child(label(format!("environment-path-{id}"),format!("적용 경로 · {}",path_label(current.as_deref()))))
-                    .child(label(format!("environment-path-choice-{id}"),format!("사용자 선택 · {}",
-                        selected.as_deref().map_or_else(|| "자동 검색".to_owned(),display_path))))
-                    .when(current != resolved, |row| row.child(label(format!("environment-path-preview-{id}"),
-                        format!("검사 후보 · {}", path_label(resolved.as_deref())))))
-                    .when_some(response, |row,response| row.child(label(format!("environment-path-response-{id}"),
-                        match response { Ok(result) => format!("응답 확인 · {result}"), Err(error) => format!("확인 필요 · {error}") })))
-                    .when(editable, |row| row.child(div().flex().flex_wrap().gap_2()
-                        .child(named_control(format!("environment-choose-{id}"),"실행 파일 선택",6 + index as isize * 2)
-                            .aria_label(format!("{title} 실행 파일 선택"))
-                            .on_click(cx.listener(move |view,_,window,cx| view.choose_worker(worker,window,cx))))
-                        .when(selected.is_some(), |actions| actions.child(
-                            named_control(format!("environment-default-{id}"),"자동 검색 사용",7 + index as isize * 2)
-                                .aria_label(format!("{title} 자동 검색 사용"))
-                                .on_click(cx.listener(move |view,_,_,cx| view.change_worker(worker,None,cx)))))))
-            }))
-            .when(dirty, |panel| panel.child(label("environment-path-dirty","미적용 경로 편집".to_owned())))
-            .when_some(self.notice.as_ref(), |panel,(message,failed)| panel.child(
-                div().id("environment-path-notice").accessibility_id("environment-path-notice")
-                    .role(if *failed {Role::Alert} else {Role::Status}).aria_label(message.clone()).child(message.clone())))
-            .when(editable && self.can_save(latest), |panel| {
-                panel.child(control("environment-save-paths","경로 설정 저장",11)
-                    .on_click(cx.listener(|view,_,_,cx| view.save_worker_paths(cx))))
-            })
-    }
-}
-
-fn path_label(path: Option<&Path>) -> String
-{
-    path.map_or_else(|| "경로 미구성".to_owned(),display_path)
-}
-
-/// @brief 바꾼 명시 실행 파일의 응답을 확인하고 자동 검색 설정의 복원을 허용한다.
-fn valid_edits(draft: &DesktopRuntimePaths, saved: &DesktopRuntimePaths, check: &DesktopRuntimeCheck) -> bool
-{
-    (draft.cad == saved.cad || draft.cad.is_none() || check.cad.is_ok())
-        && (draft.openems == saved.openems || draft.openems.is_none() || check.openems.is_ok())
 }
 
 impl EnvironmentView
 {
-    fn change_worker(&mut self, worker: Worker, path: Option<PathBuf>, cx: &mut Context<Self>)
+    /// @brief 이전 검사 기록 조회 중에도 남아 있는 입력을 알리고 후보 탭으로 복귀시킨다.
+    pub(crate) fn request_environment_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool
     {
-        match worker
+        if !self.can_close()
         {
-            Worker::Cad => self.runtime.draft.cad = path,
-            Worker::OpenEms => self.runtime.draft.openems = path,
+            return false;
         }
-        self.runtime.notice = None;
+        if self.runtime.dirty()
+        {
+            self.runtime.notice = Some(("경로 변경을 저장하거나 취소한 뒤 닫으십시오.".to_owned(), false));
+            self.show_paths(window, cx);
+            return false;
+        }
+        true
+    }
+
+    /// @brief 현재 적용값과 진단 이력은 바꾸지 않고 경로 탭의 처음으로 이동한다.
+    fn show_paths(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.section = Section::Paths;
+        self.body_scroll.set_offset(Default::default());
+        self.tab_focus[1].focus(window, cx);
         cx.notify();
     }
 
-    /// @brief 명시 실행 파일만 Windows 파일 선택으로 받아 미적용 후보에 둔다.
-    fn choose_worker(&mut self, worker: Worker, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 미적용 경로만 폐기하고 이 창이 처음 읽거나 저장한 설정을 복원한다.
+    pub(in crate::environment) fn cancel_paths(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.runtime.busy() || self.checking
+        if self.checking || self.runtime.busy() || self.diagnosis.saving
         {
             return;
         }
-        self.runtime.choosing = true;
-        let prompt = match worker
+        if let Some(saved) = &self.runtime.saved
         {
-            Worker::Cad => "OCCT 작업자 실행 파일 선택",
-            Worker::OpenEms => "openEMS 실행 파일 선택",
-        };
-        let chooser = cx.prompt_for_paths(PathPromptOptions {files:true,directories:false,multiple:false,prompt:Some(prompt.into())});
-        cx.spawn_in(window, async move |entity,cx| {
-            let chosen = match chooser.await
-            {
-                Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
-                Ok(Err(error)) => Err(error.to_string()),
-                Err(_) => Ok(None),
-            };
-            let _ = cx.update(|_,cx| {
-                let _ = entity.update(cx, |view,cx| {
-                    view.runtime.choosing = false;
-                    match chosen
-                    {
-                        Ok(Some(path)) => view.change_worker(worker,Some(path),cx),
-                        Ok(None) => cx.notify(),
-                        Err(error) =>
-                        {
-                            view.runtime.notice = Some((error,true));
-                            cx.notify();
-                        }
-                    }
-                });
-            });
-        }).detach();
-        cx.notify();
-    }
-
-    /// @brief 저장 직전에 작업자 응답을 재확인하고 사용자 파일을 쓴 뒤 새 작업에 적용한다.
-    fn save_worker_paths(&mut self, cx: &mut Context<Self>)
-    {
-        if self.runtime.busy() || self.checking || !self.runtime.can_save(self.diagnosis.latest())
-        {
-            return;
+            self.runtime.draft = saved.clone();
+            self.runtime.invalidate();
+            self.runtime.notice = Some(("경로 변경을 취소했습니다. 적용한 설정을 유지합니다.".to_owned(), false));
+            self.show_paths(window, cx);
         }
-        let (Some(directory),Some(expected)) = (self.runtime.directory.clone(),self.runtime.saved.clone()) else
-        {
-            return;
-        };
-        let draft = self.runtime.draft.clone();
-        self.runtime.saving = true;
-        self.runtime.notice = Some(("경로 저장 전 연결 재검사 중".to_owned(),false));
-        cx.spawn(async move |entity,cx| {
-            let (draft,effective,checked,outcome) = cx.background_executor().spawn(async move {
-                let effective = draft.resolve();
-                let checked = effective.check();
-                let outcome = if valid_edits(&draft,&expected,&checked)
-                {
-                    draft.save(&directory,&expected).map_err(|error| error.to_string())
-                }
-                else
-                {
-                    Err("저장 전 작업자 재검사에서 응답을 확인하지 못했습니다.".to_owned())
-                };
-                (draft,effective,checked,outcome)
-            }).await;
-            let _ = entity.update(cx, |view,cx| {
-                view.runtime.saving = false;
-                view.record(effective, checked, Scope::Save, outcome.is_ok());
-                view.runtime.notice = Some(match outcome
-                {
-                    Ok(()) =>
-                    {
-                        draft.clone().apply_to_desktop();
-                        view.paths = DesktopRuntimePaths::read();
-                        view.runtime.saved = Some(draft);
-                        cx.refresh_windows();
-                        ("작업자 경로를 저장하고 적용했습니다.".to_owned(),false)
-                    }
-                    Err(error) => (error,true),
-                });
-                cx.notify();
-            });
-        }).detach();
-        cx.notify();
     }
 }

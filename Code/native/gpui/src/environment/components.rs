@@ -29,11 +29,10 @@ impl EnvironmentView
         }
         if self.candidate()
         {
-            let effective = self.runtime.draft.resolve();
-            return match self.diagnosis.latest().filter(|record| record.paths == effective)
+            return match self.runtime.response()
             {
                 None => "미적용 후보 경로 · 연결 검사 대기",
-                Some(record) if record.check.cad.is_ok() && record.check.openems.is_ok() =>
+                Some(check) if check.cad.is_ok() && check.openems.is_ok() =>
                     "미적용 후보 경로 · 두 작업자 응답 확인",
                 Some(_) => "미적용 후보 경로 · 확인 필요",
             };
