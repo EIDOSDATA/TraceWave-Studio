@@ -1,0 +1,221 @@
+//! @brief 설치 환경의 선택과 편집, 검토, 적용 및 저장을 각각 별도 동작으로 처리한다.
+
+use super::{Pane, Workspace, control, label, named_control, section_title};
+use crate::board_scene::Drawing;
+use draft::Draft;
+use gpui::{Context, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window, prelude::*};
+use model::{Review, Source};
+use std::rc::Rc;
+use uuid::Uuid;
+
+mod departure;
+mod details;
+mod draft;
+mod model;
+mod view;
+
+#[cfg(test)]
+mod tests;
+
+/// @brief 편집 대상 시나리오와 저장된 기판을 닫을 때까지 같은 개정에 고정한다.
+pub(super) struct InstallationEditor
+{
+    title: SharedString,
+    drawing: Rc<Drawing>,
+    source: Source,
+    draft: Draft,
+    review: Option<Review>,
+    applied: Option<Uuid>,
+    error: Option<String>,
+    departure: Option<departure::Departure>,
+    return_focus: Option<FocusHandle>,
+    action_focus: FocusHandle,
+    stay_focus: FocusHandle,
+    scroll: ScrollHandle,
+}
+
+impl InstallationEditor
+{
+    /// @brief 선택한 설치 조건만 입력기에 복사한다. 기판 도형은 기존 작업 영역의 원본을 공유한다.
+    fn new(source: Source, workspace: &Workspace, return_focus: Option<FocusHandle>,
+        window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    {
+        let scroll = ScrollHandle::new();
+        let draft = Draft::new(&source, &scroll, window, cx);
+        draft.focus(window, cx);
+        Self
+        {
+            title: workspace.title.clone(),
+            drawing: workspace.drawing.clone(),
+            source,
+            draft,
+            review: None,
+            applied: None,
+            error: None,
+            departure: None,
+            return_focus,
+            action_focus: cx.focus_handle().tab_index(40).tab_stop(true),
+            stay_focus: cx.focus_handle().tab_index(1).tab_stop(true),
+            scroll,
+        }
+    }
+}
+
+impl Workspace
+{
+    /// @brief 설계 탐색과 명령 찾기에서 같은 설치 조건 편집기로 진입한다.
+    pub(super) fn installation_editor_button(&self, cx: &mut Context<Self>) -> Stateful<Div>
+    {
+        control("open-installation-editor", "설치 조건", 50)
+            .on_click(cx.listener(|workspace, _, window, cx| workspace.open_installation_editor(window, cx)))
+    }
+
+    /// @brief 저장된 개정이 있고 다른 설계 편집이 없을 때만 시나리오를 조회한다.
+    pub(super) fn open_installation_editor(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.installation_editor.is_some()
+        {
+            return;
+        }
+        if self.pane != Pane::Design || self.design_is_editing()
+        {
+            self.error = Some("설계 화면에서 열린 편집을 마친 뒤 설치 조건을 여십시오.".to_owned());
+        }
+        else if self.project.head() != self.project.saved_revision()
+        {
+            self.error = Some("현재 개정을 저장한 뒤 설치 조건을 여십시오.".to_owned());
+        }
+        else
+        {
+            self.load_installation(None, window, cx);
+            return;
+        }
+        cx.notify();
+    }
+
+    /// @brief 선택과 초기화에 같은 원본을 사용하며 실패하면 기존 입력과 초점을 유지한다.
+    fn load_installation(&mut self, selected: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.installation_editor.as_ref().is_some_and(|editor| editor.applied.is_some())
+        {
+            return;
+        }
+        match Source::open(&self.project, selected)
+        {
+            Ok(source) =>
+            {
+                let focus = self.installation_editor.as_ref()
+                    .map_or_else(|| window.focused(cx), |editor| editor.return_focus.clone());
+                self.cancel_board_drag(cx);
+                self.installation_editor = Some(InstallationEditor::new(source, self, focus, window, cx));
+                self.error = None;
+            }
+            Err(error) =>
+            {
+                if let Some(editor) = &mut self.installation_editor
+                {
+                    editor.error = Some(error.to_string());
+                }
+                else
+                {
+                    self.error = Some(error.to_string());
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// @brief 조합을 마친 입력만 검토하고 현재 개정·저장 개정은 그대로 둔다.
+    fn preview_installation(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(editor) = &mut self.installation_editor else
+        {
+            return;
+        };
+        if editor.review.is_some() || editor.departure.is_some()
+        {
+            return;
+        }
+        match editor.draft.current(cx).and_then(|fields| editor.source.review(&self.project, fields))
+        {
+            Ok(review) =>
+            {
+                editor.review = Some(review);
+                editor.error = None;
+                editor.scroll.set_offset(Default::default());
+                editor.action_focus.focus(window, cx);
+            }
+            Err(error) => editor.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// @brief 검토한 시나리오 한 건만 변경한다. 화면 갱신 오류가 나도 중복 적용하지 않는다.
+    fn apply_installation(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(editor) = &mut self.installation_editor else
+        {
+            return;
+        };
+        let Some(review) = &editor.review else
+        {
+            return;
+        };
+        if editor.applied.is_some() || editor.departure.is_some()
+        {
+            return;
+        }
+        match editor.draft.current(cx).and_then(|fields| review.apply(&mut self.project, &fields))
+        {
+            Ok(revision) =>
+            {
+                editor.applied = Some(revision);
+                editor.error = None;
+                editor.action_focus.focus(window, cx);
+                if let Err(error) = self.sync_design(false)
+                    && let Some(editor) = &mut self.installation_editor
+                {
+                    editor.error = Some(error.to_string());
+                }
+            }
+            Err(error) => editor.error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// @brief 초안은 저장할 수 없으며 적용이 끝난 개정만 명시적으로 저장한다.
+    fn save_installation(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(editor) = &mut self.installation_editor else
+        {
+            return;
+        };
+        if editor.departure.is_some()
+        {
+            return;
+        }
+        match editor.applied
+        {
+            None => editor.error = Some("설치 조건을 검토하고 적용한 뒤 저장하십시오.".to_owned()),
+            Some(revision) if self.project.head() != revision =>
+            {
+                editor.error = Some("적용한 개정이 바뀌었습니다. 설계에서 현재 개정을 확인하십시오.".to_owned());
+            }
+            Some(_) =>
+            {
+                match self.finish_edit()
+                {
+                    Ok(()) => self.finish_installation(window, cx),
+                    Err(error) =>
+                    {
+                        if let Some(editor) = &mut self.installation_editor
+                        {
+                            editor.error = Some(error.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+}

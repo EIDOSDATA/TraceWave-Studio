@@ -1,0 +1,151 @@
+//! @brief 창과 장비 없이 설치 조건 입력에서 검토·적용·저장까지 실제 프로젝트로 검증한다.
+
+use super::details::{missing, part_status};
+use super::model::{Source, field};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use tracewave_core::Project;
+use uuid::Uuid;
+
+const ACTIVE: Uuid = Uuid::from_u128(101);
+const OTHER: Uuid = Uuid::from_u128(102);
+
+/// @brief 시험이 만든 독립 프로젝트만 닫힌 뒤 회수한다.
+struct Folder(PathBuf);
+
+impl Drop for Folder
+{
+    fn drop(&mut self)
+    {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// @brief 같은 이름의 시나리오 두 개를 넣고 활성 항목을 두 번째에 둔다.
+fn project() -> (Folder, Project)
+{
+    let mut document: Value = serde_json::from_slice(include_bytes!("../../../../tests/fixtures/initial.json")).unwrap();
+    document["extensions"]["rfad.physical_setup"] = json!({
+        "schema": "rfad.physical-setup/0.1",
+        "stack": null, "surfaces": [], "parts": [], "active_scenario_id": ACTIVE,
+        "scenarios": [
+            {"id": OTHER, "name": "설치 환경", "source_refs": ["도면 B"]},
+            {"id": ACTIVE, "name": "설치 환경", "source_refs": ["도면 A"]},
+        ]
+    });
+    let path = std::env::temp_dir().join(format!("tracewave-installation-{}", Uuid::new_v4()));
+    let project = Project::create(&path, &document).unwrap();
+    (Folder(path), project)
+}
+
+/// @brief 미정값과 범위 오류, 영으로 반올림되는 입력 및 검토 후 변경을 구별한다.
+#[test]
+fn missing_or_invalid_values_do_not_change_the_revision()
+{
+    let (_folder, mut project) = project();
+    let source = Source::open(&project, None).unwrap();
+    assert_eq!(source.scenario, ACTIVE);
+    assert_eq!(source.report["missing"].as_array().unwrap().len(), 6);
+    assert_eq!(source.report["missing_required"], json!(["temperature", "humidity"]));
+    assert!(Source::open(&project, Some(Uuid::new_v4())).is_err());
+    let mut fields = source.fields.clone();
+    fields.reason = "실장 환경 검토".to_owned();
+    assert!(source.review(&project, fields.clone()).is_err());
+    for (key, value) in [
+        ("humidity", "100.01"), ("humidity", "-0.01"), ("humidity", "1e-400"),
+        ("temperature", "-273.151"), ("temperature", "NaN"), ("temperature", "-1e-400"),
+        ("temperature", "23.5 °C"), ("orientation", "   "), ("name", ""),
+    ]
+    {
+        let mut invalid = fields.clone();
+        invalid.values.insert(key, value.to_owned());
+        assert!(source.review(&project, invalid).is_err(), "{key} {value}");
+    }
+    fields.values.insert("humidity", "0".to_owned());
+    fields.values.insert("temperature", "-273.15".to_owned());
+    let review = source.review(&project, fields.clone()).unwrap();
+    assert_eq!(missing(&review.report, "missing_required"), "없음");
+    fields.reason.clear();
+    assert!(review.apply(&mut project, &fields).is_err());
+    assert!(source.review(&project, fields).is_err());
+    assert_eq!(project.head(), source.revision);
+    assert_eq!(project.history_status().undo_count, 0);
+}
+
+/// @brief 비활성 환경 변경은 활성 환경과 과거 개정을 보존하고 재전송 시 원래 영수증을 돌려준다.
+#[test]
+fn review_apply_save_and_replay_target_only_the_selected_scenario()
+{
+    let (folder, mut project) = project();
+    let active = Source::open(&project, None).unwrap();
+    let source = Source::open(&project, Some(OTHER)).unwrap();
+    let before = project.read_revision(source.revision).unwrap();
+    let mut fields = source.fields.clone();
+    for (key, value) in [
+        ("name", "케이스 배치 검토"), ("environment", "실내"), ("orientation", "기판 윗면 +Z"),
+        ("temperature", "23.5"), ("fabrication_mounting", "급전 커넥터 수평 실장"),
+    ]
+    {
+        fields.values.insert(key, value.to_owned());
+    }
+    fields.reason = "시료 설치 기록".to_owned();
+    let review = source.review(&project, fields.clone()).unwrap();
+    assert_eq!(review.report["missing"], json!(["humidity", "measurement_calibration"]));
+    assert_eq!(missing(&review.report, "missing_required"), "습도 (%)");
+    assert_eq!(project.head(), source.revision);
+    let revision = review.apply(&mut project, &fields).unwrap();
+    assert_ne!(revision, source.revision);
+    assert_eq!(project.saved_revision(), source.revision);
+    assert!(Source::open(&project, Some(OTHER)).is_err());
+    project.save(revision).unwrap();
+    drop(project);
+
+    let mut reopened = Project::open(&folder.0).unwrap();
+    assert_eq!(review.apply(&mut reopened, &fields).unwrap(), revision);
+    assert_eq!(reopened.history_status().undo_count, 1);
+    assert_eq!(reopened.read_revision(source.revision).unwrap(), before);
+    let current = Source::open(&reopened, None).unwrap();
+    assert_eq!(current.scenario, ACTIVE);
+    assert_eq!(current.report["fields"], active.report["fields"]);
+    assert_eq!(current.report["source_refs"], active.report["source_refs"]);
+    let saved = Source::open(&reopened, Some(OTHER)).unwrap();
+    assert_eq!(saved.fields.values, fields.values);
+    assert_eq!(saved.report["fields"], review.report["fields"]);
+    assert_eq!(saved.report["source_refs"][0], "도면 B");
+    assert!(saved.fields.reason.is_empty());
+}
+
+/// @brief 명시적 미정 전환은 사유를 추가하고 건드리지 않은 습도 영과 출처는 보존한다.
+#[test]
+fn clearing_one_value_keeps_the_other_quantity_and_its_sources()
+{
+    let (_folder, mut project) = project();
+    let source = Source::open(&project, None).unwrap();
+    let mut fields = source.fields.clone();
+    fields.values.insert("temperature", "25".to_owned());
+    fields.values.insert("humidity", "0".to_owned());
+    fields.reason = "온습도 원문".to_owned();
+    let revision = source.review(&project, fields.clone()).unwrap().apply(&mut project, &fields).unwrap();
+    project.save(revision).unwrap();
+    let saved = Source::open(&project, None).unwrap();
+    let mut clear = saved.fields.clone();
+    clear.values.insert("temperature", String::new());
+    clear.reason = "온도 조건 철회".to_owned();
+    let review = saved.review(&project, clear).unwrap();
+    let temperature = field(&review.report, "temperature").unwrap();
+    assert!(temperature["value"].is_null());
+    assert_eq!(temperature["source_refs"].as_array().unwrap().len(), 2);
+    assert_eq!(field(&review.report, "humidity"), field(&saved.report, "humidity"));
+    assert_eq!(field(&review.report, "humidity").unwrap()["value"]["number"].as_f64(), Some(0.0));
+    assert_eq!(review.report["missing_required"], json!(["temperature"]));
+}
+
+/// @brief 표시·출력·해석을 독립적으로 표시하고 지원하지 않는 포함 요청을 실제 해석으로 표시하지 않는다.
+#[test]
+fn unsupported_external_part_is_not_reported_as_an_em_input()
+{
+    let part = json!({"id": OTHER, "name": "외부 케이스", "visible": false,
+        "include_in_export": true, "include_in_em": true});
+    let selected = json!({"em_status": [{"section": "part", "id": OTHER, "reason": "unsupported_in_profile"}]});
+    assert_eq!(part_status(&selected, &part), "외부 케이스 · 표시 제외 · STEP 포함 · 해석 제외 (미지원)");
+}
