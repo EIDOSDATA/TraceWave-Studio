@@ -39,6 +39,7 @@ pub(super) struct SourceView
     report: Value,
     revision: Uuid,
     page: Page,
+    assumptions: assumptions::View,
     history: history::View,
     focus: FocusTarget,
     pdf_focus: FocusTarget,
@@ -73,6 +74,7 @@ impl Workspace
                 let focus = FocusTarget::new(48, window, cx);
                 focus.focus(window, cx);
                 editor.source = Some(SourceView {
+                    assumptions: assumptions::View::new(&self.project, revision, &report, window, cx),
                     report, revision, page: Page::Values, history: history::View::new(window, cx),
                     focus, pdf_focus: FocusTarget::new(49, window, cx),
                     reader: reader::Reader::new(window, cx), picking: None, notice: None,
@@ -103,6 +105,10 @@ impl Workspace
                     Ok(history) => view.history.page = history,
                     Err(error) => view.notice = Some((error.to_string(), true)),
                 }
+            }
+            if page == Page::Assumptions
+            {
+                view.assumptions.heading.focus(window, cx);
             }
             if page == Page::History
             {
