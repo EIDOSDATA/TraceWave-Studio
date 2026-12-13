@@ -1,0 +1,49 @@
+//! @brief 실제 도면 명령과 같은 도구 종류를 기준으로 기호와 사용법을 결정한다.
+
+use super::{Action, Tool};
+use crate::tool_icons::Icon;
+
+/// @brief 별도 단축키가 없는 도면 단추에는 동작 설명만 제공한다.
+pub(super) fn guide(action: Action) -> (Icon, &'static str)
+{
+    match action
+    {
+        Action::Select => (Icon::Select, "현재 보이는 도형 중 다음 도형을 선택합니다."),
+        Action::Create(Tool::Line) => (Icon::Line, "시작점과 끝점을 차례로 지정해 선을 그립니다."),
+        Action::Create(Tool::Arc) => (Icon::Arc, "중심과 시작점을 지정한 뒤 끝 방향을 정합니다."),
+        Action::Coordinates => (Icon::Coordinates, "새 점이나 선택한 도체의 좌표 입력란으로 이동합니다."),
+        Action::Fit => (Icon::Fit, "기판 전체가 보이는 기본 배율로 돌아갑니다."),
+        Action::Larger => (Icon::ZoomIn, "도면 배율을 현재의 1.25배로 높입니다. 최대 1600%입니다."),
+        Action::Smaller => (Icon::ZoomOut, "도면 배율을 현재의 80%로 낮춥니다. 최소 25%입니다."),
+        Action::Snap => (Icon::Snap, "스냅을 켜면 가까운 끝점에 먼저 맞추고 그 밖의 점은 격자에 맞춥니다."),
+        Action::Unit => (Icon::Unit, "현재 창의 표시 단위를 바꿉니다. 저장한 치수는 유지합니다."),
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{Action, Icon, Tool, guide};
+
+    /// @brief 실행 조건을 바꾸지 않고 원래 명령마다 맞는 기호와 설명을 제공한다.
+    #[test]
+    fn drawing_commands_keep_their_meanings()
+    {
+        for (action, expected, phrase) in [
+            (Action::Select, Icon::Select, "다음 도형"),
+            (Action::Create(Tool::Line), Icon::Line, "시작점과 끝점"),
+            (Action::Create(Tool::Arc), Icon::Arc, "중심과 시작점"),
+            (Action::Coordinates, Icon::Coordinates, "좌표 입력란"),
+            (Action::Fit, Icon::Fit, "기판 전체"),
+            (Action::Larger, Icon::ZoomIn, "1600%"),
+            (Action::Smaller, Icon::ZoomOut, "25%"),
+            (Action::Snap, Icon::Snap, "끝점"),
+            (Action::Unit, Icon::Unit, "표시 단위"),
+        ]
+        {
+            let (icon, detail) = guide(action);
+            assert_eq!(icon, expected);
+            assert!(detail.contains(phrase));
+        }
+    }
+}

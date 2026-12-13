@@ -92,6 +92,9 @@ impl Studio
         let colors = preferences::system_colors(preferences::current(cx));
         let tool = |id, title, order| project_action(id, title, order, colors);
         let detach = tool("open-note", "분리 메모 열기", 1).track_focus(&self.open_button);
+        let key = preferences::ShortcutCommand::Palette.shortcut(preferences::current(cx).shortcuts);
+        let search = crate::tool_icons::hint(tool("open-commands", "명령 찾기", 23), "명령 찾기",
+            "이름이나 별칭으로 명령을 검색합니다.", Some(key));
         div().flex().flex_wrap().items_center().track_focus(&self.toolbar_focus)
             .justify_end().gap(px(4.)).text_size(rems(13. / 16.)).line_height(rems(20. / 16.))
             .child(detach.on_click(cx.listener(Self::open_note)))
@@ -101,7 +104,7 @@ impl Studio
                 .on_click(cx.listener(|studio, _, _, cx| studio.show_environment(cx))))
             .child(tool("open-preferences", "환경설정", 22).track_focus(&self.preferences_button)
                 .on_click(cx.listener(|studio, _, _, cx| studio.show_preferences(cx))))
-            .child(tool("open-commands", "명령 찾기", 23).track_focus(&self.command_button)
+            .child(search.track_focus(&self.command_button)
                 .on_click(cx.listener(|studio, _, window, cx| studio.open_command_palette(window, cx))))
     }
 

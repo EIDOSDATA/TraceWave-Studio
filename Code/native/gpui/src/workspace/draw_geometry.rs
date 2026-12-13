@@ -116,7 +116,7 @@ impl Draft
     fn new(tool: Tool, revision: Uuid, unit: LengthDisplayUnit, scroll: gpui::ScrollHandle, window: &mut Window,
         cx: &mut Context<Workspace>) -> Self
     {
-        let symbol = unit.symbol();
+        let (symbol, _) = crate::core_display::unit_caption(unit);
         let width = cx.new(|cx| Note::new("draw-width", format!("선폭 ({symbol})"), cx).with_tab_index(51));
         let x = cx.new(|cx| Note::new("draw-x", format!("다음 점 X ({symbol})"), cx).with_tab_index(53));
         let y = cx.new(|cx| Note::new("draw-y", format!("다음 점 Y ({symbol})"), cx).with_tab_index(54));
@@ -150,6 +150,12 @@ impl Draft
     fn coordinates(&self) -> Vec<Coordinate>
     {
         self.points.iter().map(|point| point.position).collect()
+    }
+
+    /// @brief 진행 중인 도구 이름과 사용자의 초안을 분리하여 상단에 표시한다.
+    pub(super) fn active_tool(&self) -> Tool
+    {
+        self.tool
     }
 
     /// @brief 현재 단계에서 다음 좌표를 입력할 수 있는지 확인한다.
@@ -348,7 +354,7 @@ impl Draft
                 })
                 .children(self.points.iter().zip(self.tool.steps()).enumerate().map(|(index, (point, step))| {
                     let [x, y] = point.position.map(|value| self.unit.from_mm(value));
-                    let symbol = self.unit.symbol();
+                    let (symbol, _) = crate::core_display::unit_caption(self.unit);
                     let mut text = format!("{step} · X {x:.6} {symbol} · Y {y:.6} {symbol}");
                     if let Some(relation) = point.relation
                     {

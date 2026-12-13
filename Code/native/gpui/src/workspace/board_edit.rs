@@ -35,6 +35,12 @@ pub(super) struct BoardEdit
 
 impl BoardEdit
 {
+    /// @brief 좌표 변환이 시작된 뒤 마우스를 놓기 전에는 도면 배치를 바꾸지 않는다.
+    pub(super) fn is_dragging(&self) -> bool
+    {
+        self.drag.is_some()
+    }
+
     /// @brief 표시 중인 검사 도체와 같은 개정의 실제 검증 좌표를 돌려준다.
     pub(super) fn checked_location(&self, revision: Uuid, selected: Option<Uuid>) -> Option<Coordinate>
     {

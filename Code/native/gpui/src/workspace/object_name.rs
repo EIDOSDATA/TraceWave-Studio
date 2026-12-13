@@ -135,7 +135,9 @@ impl Workspace
         };
         let mouse_focus = focus.clone();
         let key_focus = focus.clone();
-        control(id, title, order).track_focus(focus)
+        let key = crate::preferences::ShortcutCommand::Rename.shortcut(crate::preferences::current(cx).shortcuts);
+        crate::tool_icons::hint(control(id, title, order), title, "이 단추에 초점이 있을 때 이름 편집을 엽니다.", Some(key))
+            .track_focus(focus)
             .on_click(cx.listener(move |view, _, window, cx| view.open_object_name(if geometry.is_some() { "geometry" } else { "board" }, geometry, mouse_focus.clone(), window, cx)))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 if crate::preferences::ShortcutCommand::Rename.matches(crate::preferences::current(cx).shortcuts, &event.keystroke)

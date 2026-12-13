@@ -1,12 +1,23 @@
 //! @brief 코어의 고정 문구만 표시 단계에서 바꾸고 원문과 편집값은 보존한다.
 
-use tracewave_core::Error;
+use tracewave_core::{Error, LengthDisplayUnit};
 
 mod messages;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use messages::message;
+
+/// @brief 표시 단위의 기호와 읽는 이름을 분리하고 파일과 접근성 ID에는 저장 기호를 쓴다.
+pub(crate) fn unit_caption(unit: LengthDisplayUnit) -> (&'static str, &'static str)
+{
+    match unit
+    {
+        LengthDisplayUnit::Millimeter => ("mm", "밀리미터"),
+        LengthDisplayUnit::Micrometer => ("µm", "마이크로미터"),
+        LengthDisplayUnit::Meter => ("m", "미터"),
+    }
+}
 
 /// @brief 필드 키 또는 제조사 형식과 원래 표제가 모두 일치할 때만 화면과 접근성 이름에 적용한다.
 /// @details 저장 이름과 선택지의 값, 사용자 입력, 자료의 출처나 개정 문자열에는 사용하지 않는다.

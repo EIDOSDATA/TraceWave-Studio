@@ -185,19 +185,31 @@ impl Workspace
         });
         let line = self.board.conductors.iter().find(|line| self.selected == Some(line.id));
         let unit = self.length_unit;
-        let symbol = unit.symbol();
+        let (symbol, _) = crate::core_display::unit_caption(unit);
         div().flex().flex_col().gap_1().min_w_0()
             .child(panel_heading("선택 속성"))
             .child(label(key, title).px_2().py_1().text_size(px(13.)).text_color(rgb(INK))
                 .when(self.selected.is_some(), |name| name.bg(rgb(0xe7effb)).font_weight(FontWeight::SEMIBOLD)))
             .when_some(line, |panel, line|
             {
-                let point = |title: &str, [x, y]: [f64; 2]| {
-                    format!("{title}   X {:.4}   Y {:.4} {symbol}", unit.from_mm(x), unit.from_mm(y))
+                let point = |id: &'static str, title: &str, [x, y]: [f64; 2]|
+                {
+                    let x = unit.from_mm(x);
+                    let y = unit.from_mm(y);
+                    let summary = format!("{title}   X {x:.4}   Y {y:.4} {symbol}");
+                    let visible = if compact || summary.chars().count() > 31
+                    {
+                        format!("{title} X   {x:.4} {symbol}\n{title} Y   {y:.4} {symbol}")
+                    }
+                    else
+                    {
+                        summary.clone()
+                    };
+                    label(id, visible).aria_value(summary).px_2().text_size(px(13.)).text_color(rgb(INK))
                 };
                 let value = |id: &'static str, text: String| label(id, text).px_2().text_size(px(13.)).text_color(rgb(INK));
-                panel.child(value("design-start", point("시작", line.start_mm)))
-                    .child(value("design-end", point("끝", line.end_mm)))
+                panel.child(point("design-start", "시작", line.start_mm))
+                    .child(point("design-end", "끝", line.end_mm))
                     .child(value("design-width", format!("폭   {:.4} {symbol}", unit.from_mm(line.width_mm))))
             })
             .children(self.geometry_property_button(cx).map(|button| button.text_size(px(13.)).border_color(rgb(DIVIDER))))

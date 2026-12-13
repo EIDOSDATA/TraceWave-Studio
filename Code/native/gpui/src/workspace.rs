@@ -16,6 +16,8 @@ use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
 mod board_edit;
+mod board_focus;
+mod board_tools;
 mod commands;
 mod compact_design;
 mod design_panels;
@@ -74,6 +76,7 @@ pub struct Workspace
     visibility: LayerVisibility,
     board_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     board_edit: board_edit::BoardEdit,
+    board_focus: board_focus::BoardFocus,
     compact_design: compact_design::CompactDesign,
     entity_focus: Option<design_panels::EntityRows>,
     stack_editor: Option<stack_editor::StackEditor>,
@@ -313,6 +316,7 @@ impl Workspace
             board_bounds: Rc::default(),
             board_edit: board_edit::BoardEdit::default(),
             compact_design: compact_design::CompactDesign::default(),
+            board_focus: board_focus::BoardFocus::default(),
             entity_focus: None,
             stack_editor: None,
             surface_editor: None,
@@ -394,7 +398,11 @@ impl Workspace
                     self.sample = Some(0);
                     self.series = Some(Rc::new(curve));
                 }
-                Err(error) => self.result_error = Some(error.to_string()),
+                Err(error) =>
+                {
+                    let more = self.datasets.len() + self.solved.len() > 1;
+                    self.result_error = Some(board_tools::feedback::curve_error(&error, more));
+                }
             }
         }
     }
@@ -437,7 +445,7 @@ impl Workspace
         {
             self.focus_saved_design(window, cx);
         }
-        self.error = status.err().map(|error| error.to_string());
+        self.error = status.err().map(|error| board_tools::feedback::move_error(&error));
         cx.notify();
     }
 
@@ -567,30 +575,6 @@ impl Workspace
         }
     }
 
-    /// @brief 현재 표시 중인 도형을 순서대로 선택하고 탐색 도구의 초점을 유지한다.
-    fn select_next_shape(&self, id: &'static str, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div>
-    {
-        control(id, "다음 도형", 2).on_click(cx.listener(|this, _, _, cx| {
-            this.cancel_board_drag(cx);
-            this.board_edit.clear_checked_location();
-            this.selected = this.drawing.next_visible_entity(this.selected,&this.visibility);
-            if this.selected.is_some()
-            {
-                this.compact_design.show_properties();
-            }
-            cx.notify();
-        }))
-    }
-
-    fn snap_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div>
-    {
-        layer_control("board-snap".into(), "격자·끝점 스냅", self.board_edit.snapping, 35)
-            .aria_label("격자·끝점 스냅").on_click(cx.listener(|this, _, _, cx| {
-                this.cancel_board_drag(cx);
-                this.board_edit.snapping = !this.board_edit.snapping;
-                cx.notify();
-            }))
-    }
 
     fn layer_panel(&self, cx: &mut Context<Self>) -> impl IntoElement
     {
@@ -629,7 +613,7 @@ impl Workspace
         let dimensions = self.board_bounds.clone();
         let (zoom, selected) = (self.zoom, self.selected);
         let unit = self.length_unit;
-        let symbol = unit.symbol();
+        let (symbol, _) = crate::core_display::unit_caption(unit);
         let line = self.board.conductors.iter().find(|line| Some(line.id) == selected);
         let selected_label = selected.map_or_else(|| "선택한 도형 없음".to_owned(), |id| {
             let identifier = id.to_string();
@@ -642,7 +626,6 @@ impl Workspace
                 None => label,
             }
         });
-        let selection = self.select_next_shape("select-conductor",cx);
         let unsaved = self.project.head() != self.project.saved_revision();
         let history = self.project.history_status();
         let drawing_shape = self.geometry_draft.as_ref();
@@ -651,42 +634,20 @@ impl Workspace
         let preview = selected.and_then(|id| self.board_edit.preview(id));
         let draft_picture = drawing_shape.map(|draft| draft.picture());
         let checked_point = (!editing && !unsaved).then(|| self.board_edit.checked_location(self.project.saved_revision(), selected)).flatten();
-        let show_layers = self.drawing.has_board() || !self.drawing.layers.is_empty();
         let shape_count = self.drawing.visible_shape_count(&self.visibility);
         let board_title = self.drawing.board_name.as_deref().unwrap_or("기판");
-        let action_bar = div().id("board-drawing-tools").accessibility_id("board-drawing-tools")
-            .role(Role::Group).aria_label("2D 도구").flex().flex_wrap().gap_2()
-            .when(!editing, |actions| actions.child(selection))
-            .when(!editing && !unsaved && self.drawing.has_board() && !self.drawing.layers.is_empty(), |actions| actions
-                .child(control("board-create-line", "선 만들기", 33).track_focus(&self.focus_for_drawing_tool(Tool::Line))
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_geometry_draft(Tool::Line, window, cx))))
-                .child(control("board-create-arc", "원호 만들기", 34).track_focus(&self.focus_for_drawing_tool(Tool::Arc))
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_geometry_draft(Tool::Arc, window, cx)))))
-            .when(drawing_shape.is_some_and(draw_geometry::Draft::can_input_point), |actions| actions
-                .child(control("board-input-coordinates", "좌표 입력", 34)
-                    .on_click(cx.listener(|view, _, window, cx| view.focus_geometry_coordinates(window,cx)))))
-            .child(control("board-fit", "전체 보기", 3).on_click(cx.listener(|view, _, _, cx| {
-                view.cancel_board_drag(cx);
-                view.zoom = 1.0;
-                cx.notify();
-            })))
-            .child(control("board-zoom-in", "확대", 3).on_click(cx.listener(|view, _, _, cx| {
-                view.cancel_board_drag(cx);
-                view.zoom = (view.zoom * 1.25).min(16.0);
-                cx.notify();
-            })))
-            .child(control("board-zoom-out", "축소", 4).on_click(cx.listener(|view, _, _, cx| {
-                view.cancel_board_drag(cx);
-                view.zoom = (view.zoom / 1.25).max(0.25);
-                cx.notify();
-            })))
-            .when(show_layers && self.geometry_properties.is_none(), |actions| actions.child(self.snap_control(cx)));
+        let action_bar = self.drawing_tools(cx);
 
-        div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title(format!("{board_title} · {symbol}")))
+        div().w_full().min_w_0().flex().flex_col().gap_2()
+            .when(self.board_focus.active, |column| column.flex_1().min_h(px(350.)))
+            .child(div().flex().items_center().justify_between().gap_2().min_w_0().flex_none()
+                .child(section_title(format!("{board_title} · {symbol}")).min_w_0().truncate())
+                .when_some(self.board_view_button(cx), |row, button| row.child(button)))
             .child(action_bar)
             .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
                 .aria_label(format!("기판의 평면 도형 {shape_count}개 · 단위 {symbol}"))
                 .w_full().h(height).overflow_hidden()
+                .when(self.board_focus.active, |drawing| drawing.flex_1().min_h(px(210.)))
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
                 .when_some(self.board_edit.focus.as_ref(), |board, focus| board.track_focus(focus))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_board_drag))
@@ -801,7 +762,11 @@ impl Workspace
         let editable = !self.design_is_editing() && self.project.head() == self.project.saved_revision()
             && self.selected.is_some();
         self.geometry_property_focus.as_ref().filter(|_| editable).map(|focus| {
-            control("open-geometry-properties", "속성 편집", 46).track_focus(focus)
+            let button = named_control_frame("open-geometry-properties", "속성 편집", 46)
+                .flex().items_center().gap(px(5.))
+                .child(crate::tool_icons::icon(crate::tool_icons::Icon::Edit, cx)).child("속성 편집");
+            crate::tool_icons::hint(button, "속성 편집", "선택한 도형의 이름과 편집 가능한 치수를 확인합니다.", None)
+                .track_focus(focus)
                 .on_click(cx.listener(|view, _, window, cx| view.open_geometry_properties(window,cx)))
         })
     }
@@ -867,7 +832,8 @@ impl Workspace
         }
         panel
             .when_some(self.result_error.clone(), |panel, error| {
-                panel.child(div().id("result-error").role(Role::Alert).aria_label(error.clone()).child(error))
+                panel.child(div().id("result-error").accessibility_id("result-error")
+                    .role(Role::Alert).aria_label(error.clone()).text_color(rgb(0x842b12)).child(error))
             })
             .when_some(self.solved_error.clone(), |panel, error| {
                 panel.child(div().id("run-list-error").role(Role::Alert).aria_label(error.clone()).child(error))
@@ -880,6 +846,7 @@ impl Render for Workspace
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         self.observe_board_window(window, cx);
+        self.prepare_board_focus(window, cx);
         use physical_navigation::Page;
         if let Some(panel) = self.grid_study.as_ref().and_then(|study| study.decision_panel(cx))
         {
@@ -1147,7 +1114,7 @@ impl Render for Workspace
         {
             list.render(self.project.head() == self.project.saved_revision(), cx).into_any_element()
         }
-        else if compact
+        else if compact || self.board_focus.active
         {
             div().into_any_element()
         }
@@ -1155,6 +1122,7 @@ impl Render for Workspace
         {
             self.chart_panel(cx).into_any_element()
         };
+        let view = view.on_key_down(cx.listener(Self::board_view_key));
         let contents = view.on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx| {
             if event.keystroke.modifiers.control && event.keystroke.key == "s"
                 && workspace.object_name.is_none() && workspace.project.head() != workspace.project.saved_revision()
@@ -1171,6 +1139,10 @@ impl Render for Workspace
             {
                 detail
             }
+            else if self.board_focus.active
+            {
+                self.board_panel(px(210.), cx).into_any_element()
+            }
             else if compact
             {
                 self.compact_board(viewport,detail,window,cx).into_any_element()
@@ -1180,7 +1152,8 @@ impl Render for Workspace
                 self.wide_board(viewport, detail, cx).into_any_element()
             })
             .when_some(self.error.clone().filter(|_| self.object_name.is_none()), |panel, error| {
-                panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
+                panel.child(div().id("project-error").accessibility_id("project-error")
+                    .role(Role::Alert).aria_label(error.clone()).p_2().bg(rgb(0xfff2eb)).text_color(rgb(0x842b12)).child(error))
             });
         self.studio_shell(contents, cx)
     }

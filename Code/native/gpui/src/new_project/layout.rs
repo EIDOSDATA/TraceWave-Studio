@@ -1,22 +1,12 @@
 //! @brief 시작 작업을 잠시 분리하고 새 프로젝트의 입력, 검토와 생성을 한 창 안에서 제공한다.
 
 use super::*;
+use crate::core_display::unit_caption;
 use crate::workspace::control_frame_base;
 use gpui::KeyDownEvent;
 
 const BLUE: u32 = 0x1464ce;
 const EDGE: u32 = 0xd5deea;
-
-/// @brief 표시 단위의 기호와 읽는 이름을 분리하고 파일과 접근성 ID에는 저장 기호를 쓴다.
-fn unit_caption(unit: LengthDisplayUnit) -> (&'static str, &'static str)
-{
-    match unit
-    {
-        LengthDisplayUnit::Millimeter => ("mm", "밀리미터"),
-        LengthDisplayUnit::Micrometer => ("µm", "마이크로미터"),
-        LengthDisplayUnit::Meter => ("m", "미터"),
-    }
-}
 
 impl NewProject
 {

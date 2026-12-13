@@ -98,6 +98,16 @@ impl GeometryProperties
             apply_focus: cx.focus_handle().tab_index(66).tab_stop(true) }
     }
 
+    /// @brief 끝점 X부터 실제로 편집 가능한 좌표 입력을 찾는다. 원호는 중심과 각도를 기존 단위로 편집한다.
+    pub(super) fn coordinate_focus(&self, cx: &Context<Workspace>) -> Option<FocusHandle>
+    {
+        ["end.0.value", "end.1.value", "start.0.value", "start.1.value", "center.0.value", "center.1.value",
+            "sweep_angle.value", "start_angle.value"].into_iter().find_map(|key|
+        {
+            self.fields.iter().find(|field| field.key == key).map(|field| field.note.read(cx).focus.clone())
+        })
+    }
+
     fn changes(&self, cx: &Context<Workspace>) -> Result<Value>
     {
         let mut changed = Map::new();
