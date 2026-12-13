@@ -41,6 +41,8 @@ $exe = (Resolve-Path -LiteralPath "$target/debug/tracewave-studio-preview.exe").
 
 [채택할 이름의 입력 보호](436_GPUI_저장개정_기판과_S11.md#31-해석-조건의-이름-보호와-저장-재열기)는 첫 저장 조건과 비교 가능한 독립 사본에서 `-ProjectPath $project`와 `-SolverTargetId $target` 또는 `-SolverResultId $result`로 실행한다. 저장 목표 또는 완료 결과의 UUID를 지정한다. 탭·비교 닫기·설계 화면 이동 시 이름이 유지되는지 검사하고 Esc 취소 뒤 상태 파일 해시를 대조한다. Alt+F4 후에는 분리 창 종료와 동일 프로세스의 전역 메모 초점을 별개로 검사한다. 시간 초과 시 앱 활성 여부와 메모 자체의 초점 상태를 남긴다.
 
+`-ProjectPath $project -GridStudy`는 단일 급전의 저장 조건이 있는 독립 사본에서 [격자 연구 입력 보호](444_네이티브_격자_연구_검증.md#33-격자-연구-초안과-저장한-계획의-구분)를 검사한다. 잘못 입력한 두 번째 수준, 닫기 취소와 진행 탭 왕복, 명시적 폐기 후 상태 파일 해시를 확인한다. 새 연구를 저장하거나 실행하지 않는다.
+
 기본 UI Automation 경로만 확인할 때는 `-KoreanKeyboard`를 생략한다. `-ProjectPath`로 [RC10 대조](434_RC10과_Rust_도체_이동_대조.md)의 독립 Rust 시험 사본을 지정할 수 있다. 설치본으로 같은 시험을 반복할 때는 `$exe`에 실제 설치 경로를 지정하고 실기에는 위 순서를 사용한다.
 
 ## Windows에서 관찰한 결과

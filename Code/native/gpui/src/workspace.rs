@@ -169,7 +169,14 @@ impl Workspace
             Pane::TargetBand => self.open_target_band(cx),
             Pane::Conditions => self.open_solver_conditions(window,cx),
             Pane::SolverReview => self.open_solver_review(window,cx),
-            Pane::GridStudy | Pane::StudyProgress => {}
+            Pane::GridStudy =>
+            {
+                if self.grid_study.is_some()
+                {
+                    self.return_to_grid_study(window, cx);
+                }
+            }
+            Pane::StudyProgress => self.open_study_progress(None, window, cx),
         }
         if matches!(pane,Pane::Design | Pane::Results | Pane::Output)
         {
@@ -181,7 +188,7 @@ impl Workspace
     /// @brief 차단 화면이 열려 있는 동안 본창 도구의 실행을 막는다.
     pub(crate) fn has_input_review(&self) -> bool
     {
-        self.target_departure.is_some() || self.literature.is_some() || self.has_physical_editor()
+        self.target_departure.is_some() || self.has_study_decision() || self.literature.is_some() || self.has_physical_editor()
     }
 
     /// @brief 적층과 외부 환경 대화상자를 표시하는 동안 본창 명령을 차단한다.
@@ -204,6 +211,7 @@ impl Workspace
             && !self.block_part_close(window, cx)
             && !self.block_literature_close(true, window, cx)
             && !self.request_target_departure(TargetDeparture::CloseWindow, window, cx)
+            && !self.block_study_exit(false, window, cx)
             && self.stop_solver_for_close(cx)
     }
 
@@ -868,6 +876,10 @@ impl Render for Workspace
     {
         self.observe_board_window(window, cx);
         use physical_navigation::Page;
+        if let Some(panel) = self.grid_study.as_ref().and_then(|study| study.decision_panel(cx))
+        {
+            return panel;
+        }
         if let Some(editor) = &self.stack_editor
         {
             return self.physical_page(Page::Stack, editor.render(window, cx), cx);
@@ -913,12 +925,13 @@ impl Render for Workspace
             .id("project-workspace").accessibility_id("project-workspace")
             .role(Role::Group).aria_label("작업 영역").overflow_y_scroll().track_scroll(&self.scroll)
             .flex().flex_col().gap_2().p_2()
-            .when(matches!(self.pane, Pane::Design | Pane::Conditions | Pane::SolverReview),
+            .when(matches!(self.pane, Pane::Design | Pane::Conditions | Pane::SolverReview | Pane::GridStudy),
                 |view| view.text_size(px(14.)).line_height(px(21.)))
             .when(secondary, |view| view.child(div().flex().flex_wrap().items_center().gap_2()
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
                     .on_click(cx.listener(|view, _, window, cx| {
                         if !view.request_target_departure(TargetDeparture::OriginalProject,window,cx)
+                            && !view.block_study_exit(true, window, cx)
                         {
                             view.return_to_original(cx);
                         }
@@ -984,7 +997,9 @@ impl Render for Workspace
         if let Some(study) = self.grid_study.as_ref().filter(|_| self.pane == Pane::GridStudy)
         {
             let revision = (self.project.head() == self.project.saved_revision()).then(|| self.project.saved_revision());
-            return self.studio_shell(view.child(study.render(revision, cx)), cx);
+            let (body, inspector) = study.render(revision, cx);
+            let contents = self.review_layout(view.child(body), inspector, compact, viewport.width < px(890.), cx);
+            return self.studio_shell(contents, cx);
         }
         if let Some(conditions) = self.conditions.as_mut().filter(|_| matches!(self.pane, Pane::Conditions | Pane::SolverReview))
         {

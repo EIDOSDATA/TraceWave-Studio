@@ -2,15 +2,21 @@
 
 use super::{Pane, Workspace, control, label, rows, section_title, shown, table_with_spans, termination::output_number, text, uuid};
 use crate::{note::Note, workspace::scroll_focus};
-use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, SharedString, Subscription,
-    Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, SharedString, Subscription,
+    Window, div, prelude::*};
 use serde_json::{Number, Value, json};
 use tracewave_core::{DesktopStudyPlan, Error, Result};
 use uuid::Uuid;
 
 mod criteria;
+mod departure;
+mod layout;
+mod levels;
+mod navigation;
 mod recording;
+mod setup;
 use criteria::StudyCriteria;
+use navigation::StudyNavigation;
 use recording::StudyRecording;
 
 const FIELD_NAMES: [(&str, &str, &str); 10] = [
@@ -37,6 +43,7 @@ enum StudyPage
 struct Field
 {
     input: Entity<Note>,
+    initial: String,
     anchor: ScrollAnchor,
     _reveal: Subscription,
     _edit: Subscription,
@@ -47,12 +54,12 @@ impl Field
     fn new(id: String, title: SharedString, value: String, index: isize, scroll: &ScrollHandle, window: &mut Window,
         cx: &mut Context<Workspace>) -> Self
     {
-        let input = cx.new(|cx| Note::new(id, title, cx).with_value(value).with_tab_index(index));
+        let input = cx.new(|cx| Note::new(id, title, cx).with_value(value.clone()).with_tab_index(index));
         let anchor = ScrollAnchor::for_handle(scroll.clone());
         let focus = input.read(cx).focus.clone();
         let reveal = scroll_focus(&focus, &anchor, window, cx);
         let edit = cx.observe(&input, |_, _, cx| cx.notify());
-        Self { input, anchor, _reveal: reveal, _edit: edit }
+        Self { input, initial: value, anchor, _reveal: reveal, _edit: edit }
     }
 
     fn render(&self) -> Div
@@ -94,6 +101,7 @@ pub(in crate::workspace) struct GridStudy
     template: Value,
     fields: [Field; FIELD_NAMES.len()],
     page: StudyPage,
+    navigation: StudyNavigation,
     recording: StudyRecording,
     criteria: StudyCriteria,
     levels: Vec<Field>,
@@ -104,6 +112,7 @@ pub(in crate::workspace) struct GridStudy
     actions_anchor: ScrollAnchor,
     _reveal: Vec<Subscription>,
     status: PlanStatus,
+    decision: Option<departure::Decision>,
     error: Option<String>,
 }
 
@@ -127,6 +136,7 @@ impl GridStudy
             Field::new(format!("grid-study-{id}"), title.into(), entered[index].clone(), tab, scroll, window, cx)
         });
         let first = Self::level(0, settings["grid_mm"].to_string(), scroll, window, cx);
+        let navigation = StudyNavigation::new(window, cx);
         let recording = StudyRecording::new(settings, scroll, window, cx);
         let criteria = StudyCriteria::new(&template, scroll, window, cx);
         let plan_focus = cx.focus_handle().tab_index(62).tab_stop(true);
@@ -138,9 +148,9 @@ impl GridStudy
             reveal.push(scroll_focus(&focus, &actions_anchor, window, cx));
             focus
         });
-        Self { revision, condition, name, template, fields, page:StudyPage::Setup, recording, criteria, levels:vec![first],
+        Self { revision, condition, name, template, fields, page:StudyPage::Setup, navigation, recording, criteria, levels:vec![first],
             graded_air, plan_focus, plan_anchor,
-            actions, actions_anchor, _reveal:reveal, status:PlanStatus::Empty, error:None }
+            actions, actions_anchor, _reveal:reveal, status:PlanStatus::Empty, decision:None, error:None }
     }
 
     fn level(index: usize, value: String, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Field
@@ -159,9 +169,9 @@ impl GridStudy
         let mut specification = self.template.clone();
         specification["name"] = json!(self.fields[0].entered(cx)?.trim());
         let mut levels = Vec::with_capacity(self.levels.len());
-        for field in &self.levels
+        for (index, field) in self.levels.iter().enumerate()
         {
-            levels.push(output_number(field.entered(cx)?, "grid_levels_mm")?);
+            levels.push(levels::level(field.entered(cx)?, index, levels.last())?);
         }
         specification["settings"]["grid_mm"] = levels.last().cloned().ok_or(Error::Schema("격자 수준이 필요합니다."))?;
         specification["grid_levels_mm"] = json!(levels);
@@ -200,108 +210,6 @@ impl GridStudy
         })
     }
 
-    pub(in crate::workspace) fn render(&self, current: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
-    {
-        let applied = matches!(self.status, PlanStatus::Saved(_));
-        let active = current == Some(self.revision) && !applied;
-        let working = matches!(self.status, PlanStatus::Checking(_));
-        let ready = match &self.status
-        {
-            PlanStatus::Ready { input, plan } if active && self.values(cx).as_ref().is_ok_and(|draft| draft == input) => Some(plan.report()),
-            _ => None,
-        };
-        let mut pane = div().flex().flex_col().gap_3().p_3().border_1().border_color(rgb(0xd0d8e3))
-            .child(div().id("grid-study-header").anchor_scroll(Some(self.fields[0].anchor.clone())).flex().flex_col().gap_2()
-                .child(section_title("프로젝트 연구 / 격자 수렴"))
-                .child(label("grid-study-origin", format!("저장 조건 {} · 입력 개정 {}", self.name, self.revision))));
-        if applied
-        {
-            if let PlanStatus::Saved(receipt) = &self.status
-            {
-                pane = pane.child(message("grid-study-saved", Role::Status, format!(
-                    "연구 저장 완료 · 연구 {} · 스냅샷 {}", text(&receipt["study_id"]), text(&receipt["snapshot"]["snapshot_id"]))))
-                    .when_some(uuid(&receipt["study_id"]), |pane, id| pane.child(div().flex()
-                        .child(control("grid-study-open-progress", "저장한 연구 진행 열기", 62)
-                            .on_click(cx.listener(move |view, _, window, cx| view.open_study_progress(Some(id), window, cx))))));
-            }
-        }
-        else
-        {
-            pane = pane.child(self.tabs(cx))
-                .when(self.page == StudyPage::Recording, |pane| pane.child(self.recording.render(cx)))
-                .when(self.page == StudyPage::Criteria, |pane| pane.child(self.criteria.render(cx)))
-                .when(self.page == StudyPage::Setup, |pane| pane.child(div().flex().gap_3()
-                .child(div().min_w_0().flex_1().flex().flex_col().gap_2().child(self.fields[0].input.clone())
-                    .child(section_title("격자 수준 / 거친 격자부터"))
-                    .children(self.levels.iter().map(Field::render))
-                    .child(div().flex().flex_wrap().gap_2()
-                        .when(self.levels.len() < 6, |row| row.child(control("grid-study-level-add", "수준 추가", 48)
-                            .on_click(cx.listener(|view, _, window, cx| view.add_study_level(window, cx)))))
-                        .when(self.levels.len() > 1, |row| row.child(control("grid-study-level-remove", "마지막 수준 삭제", 49)
-                            .on_click(cx.listener(|view, _, window, cx| view.remove_study_level(window, cx)))))))
-                .child(div().min_w_0().flex_1().flex().flex_col().gap_2()
-                    .when(self.direct_frequency(), |column| column.child(label("grid-study-direct",
-                        format!("저장한 직접 주파수 표본 {}점", rows(&self.template["settings"]["frequency_hz"]["points"]).len()))))
-                    .when(!self.direct_frequency(), |column| column
-                        .child(field_pair(&self.fields[1], &self.fields[2]))
-                        .child(self.fields[3].render()))
-                    .child(field_pair(&self.fields[4], &self.fields[7]))
-                    .child(field_pair(&self.fields[5], &self.fields[6]))
-                    .child(div().flex().child(control("grid-study-air-policy",
-                        if self.graded_air { "균일 공기 격자로 전환" } else { "성장 공기 격자 사용" }, 59)
-                        .on_click(cx.listener(|view, _, window, cx| view.toggle_study_air(window, cx)))))
-                    .when(self.graded_air, |column| {
-                        column.child(field_pair(&self.fields[8], &self.fields[9]))
-                    }))))
-                .when(!active, |pane| pane.child(message("grid-study-stale", Role::Alert,
-                    "현재 저장 개정이 바뀌었습니다. 연구 초안을 다시 여십시오.".to_owned())))
-                .when(working, |pane| pane.child(message("grid-study-working", Role::Status, "격자 수준의 실행 입력을 검사 중입니다.".to_owned())))
-                .when(matches!(self.status, PlanStatus::Ready { .. }) && ready.is_none() && active, |pane| pane.child(message(
-                    "grid-study-recheck", Role::Status, "변경한 입력으로 계획을 다시 확인하십시오.".to_owned())))
-                .when_some(ready, |pane, report| pane.child(div().id("grid-study-plan-review").accessibility_id("grid-study-plan-review")
-                    .role(Role::Group).aria_label("격자 연구 계획 검토").track_focus(&self.plan_focus)
-                    .anchor_scroll(Some(self.plan_anchor.clone())).child(plan_table(report))));
-        }
-        pane.when_some(self.error.clone(), |pane, detail| pane.child(message("grid-study-error", Role::Alert, detail)))
-            .child(div().id("grid-study-actions").anchor_scroll(Some(self.actions_anchor.clone())).flex().flex_wrap().gap_2()
-                .child(control("grid-study-close", "닫기", 63).track_focus(&self.actions[0])
-                    .on_click(cx.listener(|view, _, window, cx| view.close_grid_study(window, cx))))
-                .when(active, |row| row.child(control("grid-study-check", "계획 확인", 64).track_focus(&self.actions[1])
-                    .on_click(cx.listener(|view, _, window, cx| view.check_grid_study(window, cx)))))
-                .when(ready.is_some(), |row| row.child(control("grid-study-save", "새 연구 저장", 65).track_focus(&self.actions[2])
-                    .on_click(cx.listener(|view, _, window, cx| view.publish_grid_study(window, cx))))))
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && view.grid_study.as_ref().is_some_and(|study| {
-                    study.fields.iter().chain(&study.levels).all(|field| field.entered(cx).is_ok())
-                        && !study.recording.composing(cx) && !study.criteria.composing(cx)
-                })
-                {
-                    view.close_grid_study(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-    }
-
-    fn tabs(&self, cx: &mut Context<Workspace>) -> Div
-    {
-        let tabs = [("grid-study-tab-setup", "격자 / 해석 조건", StudyPage::Setup),
-            ("grid-study-tab-recording", "방사 / 독립 손실", StudyPage::Recording),
-            ("grid-study-tab-criteria", "초기 판정 기준", StudyPage::Criteria)];
-        div().child(div().id("grid-study-tabs").accessibility_id("grid-study-tabs").role(Role::TabList)
-            .aria_label("프로젝트 연구 탭").flex().gap_2().children(tabs.into_iter().enumerate().map(|(index, (id, title, page))| {
-                let selected = self.page == page;
-                control(id, title, 38 + index as isize).role(Role::Tab).aria_selected(selected)
-                    .when(selected, |control| control.bg(rgb(0xdceaf8)))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if let Some(study) = &mut view.grid_study
-                        {
-                            study.page = page;
-                            cx.notify();
-                        }
-                    }))
-            })))
-    }
-
     fn show_error(&mut self, error: &Error, window: &mut Window, cx: &mut Context<Workspace>)
     {
         let mut detail = error.to_string();
@@ -311,6 +219,12 @@ impl GridStudy
             {
                 self.page = StudyPage::Setup;
                 self.fields[index].focus(window, cx);
+            }
+            else if let Some(field) = levels::PATHS.iter().position(|key| key == path)
+                .and_then(|index| self.levels.get(index))
+            {
+                self.page = StudyPage::Setup;
+                field.focus(window, cx);
             }
             else if self.recording.focus_error(path, window, cx)
             {
@@ -369,14 +283,24 @@ fn plan_table(report: &Value) -> Div
 
 impl Workspace
 {
+    /// @brief 같은 입력의 미저장 초안만 재사용하고 저장한 연구와 다른 조건의 초안을 구별한다.
     pub(super) fn open_grid_study(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some((revision, condition)) = self.conditions.as_ref().and_then(|view| view.revision().zip(view.selected)) else
         {
             return;
         };
-        if self.grid_study.is_none()
+        let reusable = self.grid_study.as_ref().is_some_and(|study|
         {
+            !matches!(study.status, PlanStatus::Saved(_))
+                && study.revision == revision && study.condition == condition
+        });
+        if !reusable
+        {
+            if self.confirm_study_departure(departure::Action::Replace, window, cx)
+            {
+                return;
+            }
             match self.project.desktop_study_seed(revision, condition)
             {
                 Ok(seed) => self.grid_study = Some(Box::new(GridStudy::new(seed, revision, condition, &self.scroll, window, cx))),
@@ -391,21 +315,24 @@ impl Workspace
         self.return_to_grid_study(window, cx);
     }
 
-    /// @brief 보존한 초안으로 돌아갈 때 첫 입력에 키보드 초점을 복원한다.
+    /// @brief 진행 화면에서 돌아오면 현재 탭 또는 저장한 연구의 동작으로 초점을 복원한다.
     pub(in crate::workspace) fn return_to_grid_study(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         self.pane = Pane::GridStudy;
         self.scroll.set_offset(Default::default());
         if let Some(study) = &self.grid_study
         {
-            study.fields[0].focus(window, cx);
+            study.restore_focus(window, cx);
         }
         cx.notify();
     }
 
     fn add_study_level(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(study) = self.grid_study.as_mut().filter(|study| study.levels.len() < 6)
+        if let Some(study) = self.grid_study.as_mut().filter(|study|
+        {
+            study.levels.len() < levels::PATHS.len() && !study.composing(cx)
+        })
         {
             let field = GridStudy::level(study.levels.len(), String::new(), &self.scroll, window, cx);
             field.focus(window, cx);
@@ -416,7 +343,7 @@ impl Workspace
 
     fn remove_study_level(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(study) = self.grid_study.as_mut().filter(|study| study.levels.len() > 1)
+        if let Some(study) = self.grid_study.as_mut().filter(|study| study.levels.len() > 1 && !study.composing(cx))
         {
             study.levels.pop();
             if let Some(level) = study.levels.last()
@@ -429,7 +356,7 @@ impl Workspace
 
     fn toggle_study_air(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(study) = &mut self.grid_study
+        if let Some(study) = self.grid_study.as_mut().filter(|study| !study.composing(cx))
         {
             study.graded_air = !study.graded_air;
             if study.graded_air
@@ -442,6 +369,10 @@ impl Workspace
 
     fn close_grid_study(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.confirm_study_departure(departure::Action::Close, window, cx)
+        {
+            return;
+        }
         self.grid_study = None;
         self.open_solver_review(window, cx);
     }
@@ -512,7 +443,7 @@ impl Workspace
                     {
                         study.status = PlanStatus::Saved(response);
                         study.error = None;
-                        study.actions[0].focus(window, cx);
+                        study.restore_focus(window, cx);
                     }
                     Err(error) => study.show_error(&error, window, cx),
                 }

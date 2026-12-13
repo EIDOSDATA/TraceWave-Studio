@@ -197,10 +197,16 @@ impl Workspace
             TargetDeparture::Navigate(pane) => self.navigate_main(pane,window,cx),
             TargetDeparture::ExpandDock(dock) => self.expand_job_dock(dock,window,cx),
             TargetDeparture::SelectDockJob(id) => self.expand_dock_job(id,window,cx),
-            TargetDeparture::OriginalProject => self.return_to_original(cx),
+            TargetDeparture::OriginalProject =>
+            {
+                if !self.block_study_exit(true, window, cx)
+                {
+                    self.return_to_original(cx);
+                }
+            }
             TargetDeparture::CloseWindow =>
             {
-                if self.stop_solver_for_close(cx)
+                if !self.block_study_exit(false, window, cx) && self.stop_solver_for_close(cx)
                 {
                     window.remove_window();
                 }

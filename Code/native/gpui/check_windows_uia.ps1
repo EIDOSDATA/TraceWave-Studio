@@ -15,6 +15,8 @@
     @param SolverTargetId 첫 저장 조건에서 채택할 수 있는 목표의 ID로 이름 보호와 취소를 확인한다.
 .PARAMETER SolverResultId
     @param SolverResultId 첫 저장 조건에서 재사용할 수 있는 과거 결과의 ID로 이름 보호와 취소를 확인한다.
+.PARAMETER GridStudy
+    @param GridStudy 연구를 시작할 수 있는 저장 조건에서 수준 오류, 초안 보존과 탭 복귀를 검사한다.
 #>
 param(
     [Parameter(Mandatory)]
@@ -24,7 +26,8 @@ param(
     [switch] $PhysicalSettings,
     [switch] $SolverReview,
     [Guid] $SolverTargetId = [Guid]::Empty,
-    [Guid] $SolverResultId = [Guid]::Empty
+    [Guid] $SolverResultId = [Guid]::Empty,
+    [switch] $GridStudy
 )
 
 $ErrorActionPreference = 'Stop'
@@ -220,7 +223,7 @@ if ($PhysicalSettings)
     . (Join-Path $PSScriptRoot 'check_physical_settings.ps1')
 }
 $bandCheck = $SolverTargetId -ne [Guid]::Empty -or $SolverResultId -ne [Guid]::Empty
-if ($SolverReview -or $bandCheck)
+if ($SolverReview -or $bandCheck -or $GridStudy)
 {
     if (!$ProjectPath)
     {
@@ -231,6 +234,10 @@ if ($SolverReview -or $bandCheck)
 if ($bandCheck)
 {
     . (Join-Path $PSScriptRoot 'check_solver_band.ps1')
+}
+if ($GridStudy)
+{
+    . (Join-Path $PSScriptRoot 'check_grid_study.ps1')
 }
 $arguments = @{}
 if ($ProjectPath)
@@ -266,7 +273,7 @@ try
         throw '분리 창을 다시 연 뒤 메모 값이 변경됐습니다.'
     }
     $keyboard = '미실행'
-    if ($KoreanKeyboard -or $PhysicalSettings -or $SolverReview -or $bandCheck)
+    if ($KoreanKeyboard -or $PhysicalSettings -or $SolverReview -or $bandCheck -or $GridStudy)
     {
         $close = Get-Control $detached 'close-note' '분리 메모 닫기' $patterns::Button
         Invoke-Button $close
@@ -292,6 +299,10 @@ try
     if ($SolverResultId -ne [Guid]::Empty)
     {
         Test-SolverBand $main $ProjectPath $SolverResultId -Historical
+    }
+    if ($GridStudy)
+    {
+        Test-GridStudyDraft $main $ProjectPath
     }
     [pscustomobject]@{
         '본창과 분리 창' = '통과'

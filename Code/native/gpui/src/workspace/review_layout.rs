@@ -43,6 +43,8 @@ impl Workspace
             ("targets", "설계 목표", Pane::TargetBand),
             ("conditions", "해석 조건", Pane::Conditions),
             ("review", "실행 전 검토", Pane::SolverReview),
+            ("study", "프로젝트 연구", Pane::GridStudy),
+            ("progress", "연구 진행", Pane::StudyProgress),
             ("results", "해석 결과", Pane::Results),
             ("jobs", "작업 기록", Pane::Jobs),
         ];
@@ -53,6 +55,15 @@ impl Workspace
             .child(div().px_3().py_2().text_sm().font_weight(FontWeight::SEMIBOLD).child(self.title.clone()));
         for (index, (key, title, page)) in pages.into_iter().enumerate()
         {
+            if matches!(page, Pane::GridStudy | Pane::StudyProgress)
+                && self.grid_study.is_none() && self.pane != Pane::StudyProgress
+            {
+                continue;
+            }
+            if page == Pane::GridStudy && self.grid_study.is_none()
+            {
+                continue;
+            }
             if index == 2
             {
                 tree = tree.child(group_title("해석"));
@@ -98,7 +109,7 @@ impl Workspace
             .border_l_1().border_color(rgb(0xd5deea))
             .child(group_title("속성"))
             .child(inspector.w_full().border_0())
-            .child(div().px_3().pt_2().child(section_title("저장 상태").text_sm()))
+            .child(div().px_3().pt_2().child(section_title("프로젝트 개정 상태").text_sm()))
             .child(div().px_3().py_1().text_sm().text_color(rgb(0x475f77)).child(saved));
         let content = content.bg(rgb(0xffffff)).px_4().py_2();
         if stacked

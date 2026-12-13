@@ -47,6 +47,14 @@ impl StudyRecording
         Self { radiation:far.is_object(), loss:loss.is_object(), fields }
     }
 
+    /// @brief 기록을 끈 뒤에도 사용자가 수정해 둔 세부 입력을 보호한다.
+    pub(super) fn changed(&self, settings: &Value, cx: &Context<Workspace>) -> bool
+    {
+        self.radiation != settings["radiation"].is_object()
+            || self.loss != settings["power_balance"].is_object()
+            || self.fields.iter().any(|field| field.changed(cx))
+    }
+
     pub(super) fn composing(&self, cx: &Context<Workspace>) -> bool
     {
         self.fields.iter().any(|field| field.entered(cx).is_err())

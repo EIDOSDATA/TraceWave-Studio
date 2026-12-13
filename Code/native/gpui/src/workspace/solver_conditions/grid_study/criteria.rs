@@ -140,6 +140,12 @@ impl StudyCriteria
         Ok(())
     }
 
+    /// @brief 다른 기준 묶음으로 이동한 뒤에도 변경한 기준값을 찾는다.
+    pub(super) fn changed(&self, cx: &Context<Workspace>) -> bool
+    {
+        self.profiles.iter().flat_map(|profile| &profile.fields).any(|field| field.changed(cx))
+    }
+
     pub(super) fn composing(&self, cx: &Context<Workspace>) -> bool
     {
         self.profiles.iter().flat_map(|profile| &profile.fields).any(|field| field.entered(cx).is_err())
