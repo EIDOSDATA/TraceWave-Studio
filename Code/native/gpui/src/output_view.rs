@@ -241,6 +241,7 @@ impl OutputView
     /// @brief 새 봉인 원본으로 교체할 때만 뷰와 치수 선택을 초기화한다.
     fn pick_snapshot(&mut self, project: &Project, snapshot: Value, start: usize) -> Result<()>
     {
+        self.handoff.allow_source_change()?;
         let prior = self.snapshot.replace(snapshot);
         let source_changed = !prior.as_ref().zip(self.snapshot.as_ref()).is_some_and(|(old, new)| same_snapshot(old, new));
         if let Err(error) = self.read_context(project,start)
@@ -271,6 +272,7 @@ impl OutputView
     /// @brief 저장 개정을 한 번 고정하고 돌려받은 원본을 연다.
     fn freeze(&mut self, project: &mut Project) -> Result<()>
     {
+        self.handoff.allow_source_change()?;
         let revision = project.saved_revision();
         let pair = self.snapshot_key.filter(|(saved,_)| *saved == revision).unwrap_or_else(|| (revision,Uuid::new_v4()));
         self.snapshot_key = Some(pair);

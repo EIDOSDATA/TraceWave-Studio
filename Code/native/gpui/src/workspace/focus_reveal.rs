@@ -46,7 +46,7 @@ impl FocusTarget
     }
 
     /// @brief 긴 결과는 제목 아래의 내용도 보이도록 읽기 시작점을 위에 둔다.
-    pub(super) fn track_section(&self, element: Stateful<Div>) -> Div
+    pub(crate) fn track_section(&self, element: Stateful<Div>) -> Div
     {
         self.track_element(element, true)
     }

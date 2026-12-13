@@ -51,22 +51,26 @@ impl OutputView
             .when_some(self.work_status(cx), |panel, status| panel.child(status))
             .when_some(self.error.clone(), |panel, error| panel.child(alert("output-error", error)
                 .bg(rgb(0xffefed)).text_color(rgb(0x91251e)).p_2()));
-        if self.mode == Mode::Handoff
+        let (sources, options, center) = if self.mode == Mode::Handoff
         {
-            return workspace.child(content.child(div().w_full().min_w_0().flex().flex_col().gap_2()
-                .child(header).child(self.render_handoff(project, cx))));
+            self.render_handoff(project, cx)
         }
+        else
+        {
+            let sources = div().child(self.sources(project, cx)).child(self.records(cx));
+            (sources, self.options(cx), self.center(cx))
+        };
         let left = div().id("output-source-panel").accessibility_id("output-source-panel")
             .role(Role::Group).aria_label("출력 원본과 보존 출력").min_h_0().flex_none()
             .p_2().border_r_1().border_color(rgb(0xd5deea)).bg(rgb(0xffffff))
             .overflow_y_scroll().track_scroll(&self.panels.left)
-            .child(self.sources(project, cx)).child(self.records(cx));
+            .child(sources);
         let right = div().id("output-properties").accessibility_id("output-properties")
             .role(Role::Group).aria_label("출력 기준과 속성").flex_none().p_2()
             .border_l_1().border_color(rgb(0xd5deea)).bg(rgb(0xffffff))
-            .child(self.options(cx));
+            .child(options);
         let body = div().w_full().min_w_0().flex().flex_col().gap_2()
-            .child(header).child(self.center(cx));
+            .child(header).child(center);
         let content = content.text_sm().text_color(rgb(0x20344c)).bg(rgb(0xffffff));
         let desk = div().w_full().min_w_0().flex();
         if let Some((left_width, right_width)) = widths(width)
