@@ -83,7 +83,7 @@ impl ResultView
     /// @brief 분석 탭에서 제공하는 속성만 오른쪽에 표시한다.
     pub(super) fn docked(&self) -> bool
     {
-        matches!(self.tab, Tab::Network | Tab::Smith | Tab::Power | Tab::Targets)
+        matches!(self.tab, Tab::Network | Tab::Smith | Tab::Power | Tab::Targets | Tab::Pattern | Tab::Polarization)
     }
 
     fn properties(&self) -> Div
@@ -100,6 +100,8 @@ impl ResultView
             Tab::Smith => self.smith.properties(&self.detail, self.source_identity()),
             Tab::Power => self.power.properties(self),
             Tab::Targets => self.target_assessment.properties(&self.detail, self.source_identity()),
+            Tab::Pattern => self.pattern.properties(self),
+            Tab::Polarization => div().p_3().child(self.source_identity()),
             _ => self.source_identity(),
         }
     }
@@ -164,6 +166,8 @@ impl ResultView
             Tab::Smith => self.smith.chart_handle(),
             Tab::Power => self.power.focus_handle(self),
             Tab::Targets => self.target_assessment.entry_handle(),
+            Tab::Pattern => self.pattern.focus_handle(self),
+            Tab::Polarization => self.radiation.table_handle(),
             _ => None,
         }
     }

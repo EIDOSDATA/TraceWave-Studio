@@ -548,8 +548,6 @@ impl ResultView
                 power::reference(&self.detail["descriptor"]));
             return panel.child(self.field.render(conditions, cx));
         }
-        let pattern = self.tab == Tab::Pattern;
-        panel = panel.when(!pattern, |panel| panel.child(self.source_identity()));
         if self.metrics["status"] == "unavailable"
         {
             let message = match self.tab
@@ -558,7 +556,7 @@ impl ResultView
                 Tab::Pattern => "방사 패턴 미기록",
                 Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
             };
-            return panel.when(pattern, |panel| panel.child(self.source_identity()))
+            return panel
                 .child(empty::recording_status("result-power-state",message)).child(warnings(&self.metrics));
         }
         let samples = array(&self.metrics["rows"]);
@@ -581,10 +579,7 @@ impl ResultView
             }
             Tab::Pattern =>
             {
-                let scope = if self.pattern.show_surface { "surface" } else { "cut" };
-                let conditions = source_conditions(scope, &self.detail, self.source_identity(),
-                    power::reference(&self.detail["descriptor"]));
-                panel.child(self.pattern.render(conditions, cx))
+                panel.child(self.pattern.render(self, cx))
             }
             Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
         }
