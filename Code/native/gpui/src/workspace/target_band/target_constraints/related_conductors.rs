@@ -1,6 +1,7 @@
 //! @brief 검사 개정에서 선택한 매개변수에 연결된 도체를 2D 설계에서 찾는다.
 
 use super::{Workspace, control, label, rows, section_title, text, uuid};
+use super::parameter_check::Selection;
 use crate::workspace::named_control;
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*};
 use serde_json::Value;
@@ -30,7 +31,8 @@ impl RelatedConductors
         self.error = None;
     }
 
-    pub(super) fn render(&self, conductors: &Value, revision: Uuid, cx: &mut Context<Workspace>) -> Div
+    /// @brief 검사 개정과 목표·매개변수 식별자를 도체 위치 요청에 함께 보관한다.
+    pub(super) fn render(&self, conductors: &Value, selection: Selection, cx: &mut Context<Workspace>) -> Div
     {
         let conductors = rows(conductors);
         let panel = div().flex().flex_col().gap_2().child(section_title("관련 도체"));
@@ -58,7 +60,13 @@ impl RelatedConductors
                     let title = name.map_or_else(|| format!("{label} {id}"), str::to_owned);
                     Some(named_control(format!("target-parameter-conductor-{id}"), title, 150 + index as isize)
                         .aria_label(format!("{label} · 2D 설계에서 찾기 · {id}"))
-                        .on_click(cx.listener(move |view, _, window, cx| view.locate_target_parameter_conductor(revision, id, window, cx))))
+                        .on_click(cx.listener(move |view, _, window, cx|
+                        {
+                            if view.accepts_parameter_action(selection)
+                            {
+                                view.locate_target_parameter_conductor(selection.revision, id, window, cx);
+                            }
+                        })))
                 })))
             .when_some(self.error.as_ref(), |panel, error| panel.child(div().id("target-parameter-conductor-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone())))

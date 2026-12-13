@@ -137,26 +137,30 @@ impl Workspace
             {
                 if let (Some(revision), Some(target)) = (uuid(&rules.report["revision_id"]), uuid(&rules.report["target_id"]))
                 {
+                    if band.pending.is_some() || rules.parameters.as_ref().is_some_and(|parameters| parameters.has_draft())
+                    {
+                        return;
+                    }
                     match self.project.desktop_check_saved_target_constraints(revision, target)
                     {
                         Ok(_) =>
                         {
                             rules.history = CheckHistory::open(&self.project, target);
                             rules.select_first_check();
-                            if rules.history.report.is_some() && let Some(parameters) = &rules.parameters
+                            if let Some(parameters) = &mut rules.parameters
                             {
-                                parameters.check_focus.focus(window, cx);
+                                parameters.conductors.reset();
+                                if rules.history.report.is_some()
+                                {
+                                    parameters.check_focus.focus(window, cx);
+                                }
                             }
                             else if rules.selected_check.is_some()
                             {
                                 rules.first_check_focus.focus(window, cx);
                             }
                             rules.error = None;
-                            if rules.parameters.is_some()
-                            {
-                                self.scroll.scroll_to_bottom();
-                            }
-                            else
+                            if rules.parameters.is_none() || window.viewport_size().width >= px(super::parameters::PAIRED_WIDTH)
                             {
                                 self.scroll.set_offset(Default::default());
                             }
@@ -180,6 +184,10 @@ impl Workspace
                 {
                     rules.history.select(&self.project, position);
                     rules.select_first_check();
+                    if let Some(parameters) = &mut rules.parameters
+                    {
+                        parameters.conductors.reset();
+                    }
                     if position == 0
                     {
                         rules.next_check_focus.focus(window, cx);

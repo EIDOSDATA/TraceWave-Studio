@@ -68,7 +68,7 @@ impl TargetConstraints
         self.error = Some(error);
     }
 
-    pub(super) fn render(&self, pending: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, pending: Option<Uuid>, width: gpui::Pixels, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(draft) = &self.draft
         {
@@ -76,17 +76,19 @@ impl TargetConstraints
         }
         if let Some(parameters) = &self.parameters
         {
-            let pane = parameters.render(&self.return_focus, self.error.as_deref(), pending, cx);
-            if parameters.has_draft()
+            let inspection = if parameters.has_draft()
             {
-                return pane;
+                None
             }
-            if let Some(report) = &self.history.report
+            else if let Some(report) = &self.history.report
             {
-                return pane.child(parameters.render_parameter_check(
-                    report, &self.report["revision_id"], pending, self.render_check_history(cx), cx));
+                Some(parameters.render_parameter_check(report, pending, self.render_check_history(cx), cx))
             }
-            return pane.when(self.history.warning.is_some(), |panel| panel.child(self.render_check_history(cx)));
+            else
+            {
+                self.history.warning.as_ref().map(|_| self.render_check_history(cx))
+            };
+            return parameters.render(&self.return_focus, self.error.as_deref(), pending, inspection, width, cx);
         }
         let fields = &self.report["fields"];
         let name = text(&self.report["target_name"]);

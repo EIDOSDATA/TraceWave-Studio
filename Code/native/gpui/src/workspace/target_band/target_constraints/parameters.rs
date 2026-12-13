@@ -3,22 +3,26 @@
 use super::{Workspace, control, field, label, project_field, rows, section_title, source_status, text, uuid};
 use super::{draft::LimitMode, parameter_check::ParameterField, parameter_draft::ParameterDraft,
     related_conductors::RelatedConductors};
-use crate::workspace::named_control;
+use crate::workspace::navigation_control;
 use super::super::rule_results::LinkedForm;
-use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, FocusHandle, Pixels, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
+    div, prelude::*, px, relative, rgb};
 use serde_json::Value;
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
 const PAGE_SIZE: usize = 12;
+pub(super) const PAIRED_WIDTH: f32 = 1150.;
 
 pub(super) struct ParameterConstraints
 {
-    report: Value,
+    pub(super) report: Value,
     offset: usize,
     board: FocusHandle,
     pub(super) edit_focus: FocusHandle,
     pub(super) check_focus: FocusHandle,
+    pub(super) check_anchor: ScrollAnchor,
+    _check_subscription: Subscription,
     pub(super) conductors: RelatedConductors,
     draft: Option<ParameterDraft>,
     from_results: bool,
@@ -28,17 +32,28 @@ pub(super) struct ParameterConstraints
 
 impl ParameterConstraints
 {
-    fn new(report: Value, cx: &mut Context<Workspace>) -> Self
+    /// @brief 한 열로 바뀌면 검사 결과에 초점이 갈 때 보고서의 시작 지점을 노출한다.
+    fn new(report: Value, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self { report, offset: 0, board: cx.focus_handle().tab_index(66).tab_stop(true),
+        let check_focus = cx.focus_handle().tab_index(140).tab_stop(true);
+        let check_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let subscription = crate::workspace::scroll_focus_if(&check_focus, &check_anchor,
+            |window| window.viewport_size().width < px(PAIRED_WIDTH), window, cx);
+        Self
+        {
+            report,
+            offset: 0,
+            board: cx.focus_handle().tab_index(66).tab_stop(true),
             edit_focus: cx.focus_handle().tab_index(94).tab_stop(true),
-            check_focus: cx.focus_handle().tab_index(140).tab_stop(true), conductors: RelatedConductors::new(cx), draft: None, from_results: false,
-            previous: cx.focus_handle().tab_index(92).tab_stop(true), next: cx.focus_handle().tab_index(93).tab_stop(true) }
-    }
-
-    pub(super) fn selected_parameter(&self) -> Option<Uuid>
-    {
-        uuid(&self.report["selection"]["id"])
+            check_focus,
+            check_anchor,
+            _check_subscription: subscription,
+            conductors: RelatedConductors::new(cx),
+            draft: None,
+            from_results: false,
+            previous: cx.focus_handle().tab_index(92).tab_stop(true),
+            next: cx.focus_handle().tab_index(93).tab_stop(true),
+        }
     }
 
     pub(super) fn conductor_items(&self) -> &Value
@@ -59,7 +74,9 @@ impl ParameterConstraints
         Ok(())
     }
 
-    pub(super) fn render(&self, back: &FocusHandle, error: Option<&str>, pending: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
+    /// @brief 왼쪽 저장값과 오른쪽 검사 당시의 판정을 독립적으로 읽고 작은 창은 한 열로 배치한다.
+    pub(super) fn render(&self, back: &FocusHandle, error: Option<&str>, pending: Option<Uuid>,
+        inspection: Option<Div>, width: Pixels, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(draft) = &self.draft
         {
@@ -82,18 +99,20 @@ impl ParameterConstraints
         let items = rows(&self.report["items"]);
         if items.is_empty()
         {
-            return panel.child(label("target-parameters-empty", "저장 개정에 매개변수가 없습니다.".to_owned()));
+            return panel.child(label("target-parameters-empty", "저장 개정에 매개변수가 없습니다.".to_owned()))
+                .when_some(inspection, |panel, history| panel.child(history));
         }
         let selected = uuid(&self.report["selection"]["id"]);
         let end = (self.offset + PAGE_SIZE).min(items.len());
-        panel.child(label("target-parameters-count", format!("매개변수 {}~{end} / {}개", self.offset + 1, items.len())))
+        let inputs = div().min_w_0().flex().flex_col().gap_2()
+            .child(label("target-parameters-count", format!("매개변수 {}~{end} / {}개", self.offset + 1, items.len())))
             .child(div().id("target-parameters-list").accessibility_id("target-parameters-list").role(Role::Group).aria_label("저장 매개변수")
-                .flex().flex_wrap().gap_2().children(items[self.offset..end].iter().enumerate().filter_map(|(index, item)| {
+                .flex().flex_wrap().gap_2().children(items[self.offset..end].iter().enumerate().filter_map(|(index, item)|
+                {
                     let id = uuid(&item["id"])?;
                     let name = item["name"].as_str()?.to_owned();
                     let active = selected == Some(id);
-                    Some(named_control(format!("target-parameter-option-{id}"), name, 75 + index as isize)
-                        .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
+                    Some(navigation_control(format!("target-parameter-option-{id}"), &name, 75 + index as isize, active)
                         .on_click(cx.listener(move |view, _, _, cx| view.select_target_parameter(id, cx))))
                 })))
             .child(div().flex().flex_wrap().gap_2()
@@ -105,8 +124,14 @@ impl ParameterConstraints
                 .child(control("target-parameter-edit", "매개변수 한계 편집", 94).track_focus(&self.edit_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.begin_target_parameter_constraint_at(None, window, cx))))
                 .child(control("target-parameter-check-run", "매개변수 제약 검사", 95)
-                    .on_click(cx.listener(|view, _, window, cx| view.run_target_constraint_check(window, cx))))))
-            .child(self.render_selected())
+                    .on_click(cx.listener(|view, _, window, cx| view.run_target_constraint_check(window, cx))))));
+        match inspection
+        {
+            Some(result) if width >= px(PAIRED_WIDTH) => panel.child(div().w_full().flex().items_start().gap_3()
+                .child(inputs.w(relative(0.36)).child(self.render_selected())).child(result.flex_1().min_w_0())),
+            Some(result) => panel.child(inputs).child(result).child(self.render_selected()),
+            None => panel.child(inputs).child(self.render_selected()),
+        }
     }
 
     fn render_selected(&self) -> gpui::Stateful<Div>
@@ -132,7 +157,8 @@ impl ParameterConstraints
         let fields = &selection["fields"];
         let bounds = div().id("target-parameter-bounds").accessibility_id("target-parameter-bounds")
             .role(Role::Group).aria_label("선택 목표의 매개변수 제약").flex().flex_col().gap_2()
-            .child(section_title("선택 목표의 제약")).children(["minimum", "maximum"].into_iter().map(|key| {
+            .child(section_title("현재 저장 개정의 제약")).children(["minimum", "maximum"].into_iter().map(|key|
+            {
                 let description = format!("{key}.value");
                 let name = text(&project_field(fields, &description)["label"]);
                 let value = match text(field(fields, &format!("{key}.mode")))
@@ -197,7 +223,7 @@ impl Workspace
                 {
                     Ok(report) =>
                     {
-                        let parameters = ParameterConstraints::new(report, cx);
+                        let parameters = ParameterConstraints::new(report, &self.scroll, window, cx);
                         parameters.board.focus(window, cx);
                         self.scroll.set_offset(Default::default());
                         rules.parameters = Some(parameters);
@@ -231,7 +257,7 @@ impl Workspace
         }
         let rules = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
             .ok_or(Error::Conflict("검사 목표의 제약을 열 수 없습니다."))?;
-        let mut parameters = ParameterConstraints::new(report, cx);
+        let mut parameters = ParameterConstraints::new(report, &self.scroll, window, cx);
         parameters.from_results = true;
         if let Some(index) = rows(&parameters.report["items"]).iter().position(|item| uuid(&item["id"]) == Some(parameter))
         {

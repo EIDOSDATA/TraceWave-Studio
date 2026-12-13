@@ -129,7 +129,7 @@ impl TargetBandView
         self.report.as_ref().ok().map_or(&[], |report| rows(field(&report["selection"]["fields"], "sampling.explicit")))
     }
 
-    pub(super) fn render(&self, history: Option<&HistoryStatus>, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, history: Option<&HistoryStatus>, width: gpui::Pixels, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(manufacturing) = &self.manufacturing
         {
@@ -141,7 +141,7 @@ impl TargetBandView
         }
         if let Some(constraints) = &self.constraints
         {
-            return constraints.render(self.pending, cx);
+            return constraints.render(self.pending, width, cx);
         }
         let name = match self.section
         {

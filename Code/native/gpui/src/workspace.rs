@@ -987,7 +987,8 @@ impl Render for Workspace
                 return self.with_job_dock(view.child(results.render(&self.project, cx)), cx);
             }
             let history = (self.project.head() == saved).then(|| self.project.history_status());
-            return self.with_job_dock(view.child(self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.").render(history.as_ref(), cx)), cx);
+            let band = self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.");
+            return self.with_job_dock(view.child(band.render(history.as_ref(), viewport.width, cx)), cx);
         }
         if let Some(study) = self.study_progress.as_ref().filter(|_| self.pane == Pane::StudyProgress)
         {
