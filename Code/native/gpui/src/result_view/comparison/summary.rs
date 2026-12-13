@@ -1,0 +1,141 @@
+//! @brief 두 슬롯의 실제 기준면과 페이지별 비교 가능한 표본 수를 속성에 표시한다.
+
+use super::{ComparisonView, array};
+use crate::result_view::status;
+use crate::workspace::section_title;
+use gpui::{Div, Role, div, prelude::*, px, rgb};
+use serde_json::Value;
+
+/// @brief 공통 주파수 수와 기준까지 일치해 차이를 구할 수 있는 수를 구분한다.
+pub(super) fn counts(rows: &[Value]) -> [usize; 2]
+{
+    let common = rows.iter().filter(|row| row["right_index"].is_u64()).count();
+    let comparable = rows.iter().filter(|row| row["status"] == "comparable").count();
+    [common, comparable]
+}
+
+/// @brief 채널에 적용한 오른쪽 포트 순열 그대로 입력·출력 기준면을 읽는다.
+pub(super) fn reference(descriptor: &Value, channel: [usize; 2]) -> String
+{
+    let port = |index: usize|
+    {
+        let name = descriptor["port_names"][index].as_str().unwrap_or("이름 미정");
+        let plane = descriptor["reference_planes"][index].as_str().unwrap_or("기준면 미정");
+        format!("{} · {name} / {plane}", index + 1)
+    };
+    let [row, column] = channel;
+    if row == column
+    {
+        return format!("포트 {}", port(row));
+    }
+    format!("출력 {}\n입력 {}", port(row), port(column))
+}
+
+impl ComparisonView
+{
+    /// @brief 목록의 예비 선택이 바뀌어도 A와 B의 비교 근거를 바꾸지 않는다.
+    pub(in crate::result_view) fn properties(&self) -> Div
+    {
+        let title = if self.has_record()
+        {
+            "측정 조건"
+        }
+        else
+        {
+            "비교 조건"
+        };
+        let mut panel = comparison_conditions_panel().w_full().border_0().bg(rgb(0xffffff))
+            .child(section_title(title))
+            .child(status("comparison-scope", "A와 B의 고정 원본을 유지합니다.".to_owned()));
+        for (slot, side) in ["A", "B"].into_iter().enumerate()
+        {
+            let detail = &self.original[slot];
+            let label = detail["label"].as_str().unwrap_or("미선택");
+            panel = panel.child(status(format!("comparison-held-{slot}"), format!("{side} · {label}"))
+                .p_2().bg(rgb(0xf4f7fb)).text_color(rgb(0x20344c)));
+            if detail.is_object() && !self.order.is_empty()
+            {
+                let channel = if slot == 0
+                {
+                    self.channel
+                }
+                else
+                {
+                    self.channel.map(|index| self.order[index])
+                };
+                panel = panel.child(status(format!("comparison-plane-{slot}"), reference(&detail["descriptor"], channel)));
+            }
+        }
+        if self.page.is_object() && !self.show_conditions
+        {
+            let rows = array(&self.page["points"]);
+            let [common, comparable] = counts(rows);
+            let text = if self.page["math_comparability"]["status"] == "not_comparable"
+            {
+                "회로망 비교 조건 불일치"
+            }
+            else
+            {
+                "같은 주파수의 직접 표본 비교"
+            };
+            panel = panel.child(status("comparison-math", text.to_owned()))
+                .child(status("comparison-common", format!("이 페이지 공통 주파수 {common} / {}개", rows.len())))
+                .child(status("comparison-comparable", format!("복소 차이 계산 {comparable} / {}개", rows.len())))
+                .child(status("comparison-missing", format!("B 미기록 주파수 {}개", rows.len() - common)));
+        }
+        let context = &self.page["measurement_context"];
+        if context.is_object()
+        {
+            panel = panel.child(measurement_context(context));
+        }
+        else if !self.has_record()
+        {
+            panel = panel.child(status("comparison-physics", "독립 물리 비교 검증 미확립".to_owned()));
+        }
+        div().min_w_0().child(panel)
+    }
+}
+
+pub(in crate::result_view) fn comparison_conditions_panel() -> gpui::Stateful<Div>
+{
+    div().id("comparison-summary").accessibility_id("comparison-summary").role(Role::Group)
+        .aria_label("고정 원본 비교 조건").w(px(234.)).max_w_full().flex_none().flex().flex_col().gap_2().p_2()
+        .bg(rgb(0xf8fafc)).border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3))
+}
+
+/// @brief 비교의 실제 고정 기록과 보고서에 함께 보존된 측정 조건을 표시한다.
+pub(in crate::result_view) fn measurement_context(context: &Value) -> Div
+{
+    let mut panel = div().flex().flex_col().gap_2();
+    for (side, label) in [("left", "기준 A"), ("right", "비교 B")]
+    {
+        let source = &context[side];
+        let summary = &source["summary"];
+        if source["record"].is_null()
+        {
+            panel = panel.child(status(format!("comparison-{side}-specimen"), format!("{label} · 측정 기록 미지정")));
+            continue;
+        }
+        let field = |key: &str| summary[key].as_str().unwrap_or("미정");
+        let class = match summary["data_class"].as_str()
+        {
+            Some("synthetic_fixture") => "합성 검증 자료",
+            Some("measurement") => "사용자 제출 측정",
+            _ => "자료 분류 미정",
+        };
+        panel = panel.child(status(format!("comparison-{side}-specimen"), format!("{label} · 시료 {} · {class}", field("specimen"))))
+            .child(status(format!("comparison-{side}-calibration"), format!("교정 {} · 기준면 {}", field("calibration"), field("reference_planes"))))
+            .child(status(format!("comparison-{side}-uncertainty"), format!("불확도 {}", field("uncertainty"))))
+            .when(summary["context_status"] == "incompatible_scope", |view|
+            {
+                view.child(status(format!("comparison-{side}-scope"), "교정 범위 또는 기준면 차이".to_owned()))
+            });
+    }
+    panel.when(context["physical_acceptance"] == "not_established", |view|
+    {
+        view.child(status("comparison-measurement-acceptance", "실측 일치 판정 보류".to_owned()))
+    }).when(context["uncertainty_propagation"] == "not_performed", |view|
+    {
+        view.child(status("comparison-measurement-uncertainty", "불확도 전파 미수행".to_owned()))
+    })
+}

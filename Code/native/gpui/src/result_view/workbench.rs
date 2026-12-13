@@ -46,6 +46,10 @@ impl ResultView
         {
             return content.child(dialog);
         }
+        if self.tab == Tab::Compare && let Some(report) = self.comparison.report.render(cx)
+        {
+            return content.child(report);
+        }
         if self.tab == Tab::Targets && let Some(editor) = self.target_assessment.editor(cx)
         {
             return content.child(editor);
@@ -84,11 +88,15 @@ impl ResultView
     pub(super) fn docked(&self) -> bool
     {
         matches!(self.tab, Tab::Network | Tab::Smith | Tab::Power | Tab::Targets | Tab::Pattern
-            | Tab::Polarization | Tab::Field | Tab::Advanced)
+            | Tab::Polarization | Tab::Field | Tab::Advanced | Tab::Compare)
     }
 
     fn properties(&self) -> Div
     {
+        if self.tab == Tab::Compare
+        {
+            return self.comparison.properties();
+        }
         if self.tab == Tab::Advanced
         {
             return self.advanced.properties(&self.detail);
@@ -176,6 +184,7 @@ impl ResultView
             Tab::Polarization => self.radiation.table_handle(),
             Tab::Field => self.field.chart_handle(),
             Tab::Advanced => Some(self.advanced.entry_handle()),
+            Tab::Compare => self.comparison.entry_handle(&self.detail),
             _ => None,
         }
     }
