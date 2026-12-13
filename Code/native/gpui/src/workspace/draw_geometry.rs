@@ -325,7 +325,7 @@ impl Draft
                     .filter(|layer| !visibility.hidden_layers.contains(&layer.id))
                     .map_or_else(|| "보이는 도체층을 선택하십시오.".to_owned(), |layer| format!("활성 층 {}", layer.name))))
                 .child(div().id("draw-layer-options").tab_group().tab_index(50).flex().flex_wrap().gap_2().children(layers))
-                .child(self.width.clone())
+                .child(super::compact_design::tracked_input(&self.width, cx))
                 .child(layer_control("draw-constraints".into(), "그리기 구속", self.constraints, 52)
                     .aria_label("그리기 구속")
                     .on_click(cx.listener(|view, _, _, cx| {

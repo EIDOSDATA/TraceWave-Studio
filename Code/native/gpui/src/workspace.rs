@@ -903,7 +903,7 @@ impl Render for Workspace
             return self.physical_page(Page::Part, editor.render(window, cx), cx);
         }
         let viewport = window.viewport_size();
-        let compact = self.compact_design.update(viewport.width,cx);
+        let compact = self.update_design_layout(viewport.width, window, cx);
         self.results_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(17).tab_stop(true));
         self.design_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(16).tab_stop(true));
         self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true));

@@ -132,7 +132,10 @@ impl GeometryProperties
             .child(section_title("도체 속성"))
             .child(label("geometry-property-selection",self.caption.clone()))
             .children(self.provenance.iter().map(|(key,text)| label(format!("geometry-origin-{key}"),text.clone())))
-            .when(!self.applied, |panel| panel.children(self.fields.iter().map(|field| field.note.clone())))
+            .when(!self.applied, |panel| panel.children(self.fields.iter().map(|field|
+            {
+                super::compact_design::tracked_input(&field.note, cx)
+            })))
             .when(self.applied, |panel| panel
                 .child(label("geometry-properties-read-only", "적용한 속성입니다. 저장을 완료한 뒤 다시 편집할 수 있습니다.".to_owned()))
                 .children(self.fields.iter().map(|field|

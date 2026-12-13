@@ -63,7 +63,7 @@ impl NameEdit
             .child(label("object-name-target", format!("{kind} · {}", self.label)))
             .when_some(self.geometry.clone(), |panel, text| panel.child(label("object-name-context", text)))
             .when(self.temporary, |panel| panel.child(label("object-name-temporary", "이름 미지정 · 임시 표시".to_owned())))
-            .when(!self.applied, |panel| panel.child(self.name.clone()))
+            .when(!self.applied, |panel| panel.child(super::compact_design::tracked_input(&self.name, cx)))
             .when_some(applied_name, |panel, value| panel.child(label("object-name-value", value))
                 .child(label("object-name-read-only", "이름은 적용되었습니다. 새로 편집하려면 먼저 개정을 확인하고 저장하십시오.".to_owned())))
             .when_some(error, |panel, error| panel.child(div().id("object-name-error").accessibility_id("object-name-error")
