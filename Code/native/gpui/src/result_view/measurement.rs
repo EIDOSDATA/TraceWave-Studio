@@ -1,6 +1,6 @@
 //! @brief 고정 시료·교정 기록의 조건, 첨부와 복소 원본을 표시한다.
 
-use gpui::{Context, Div, FocusHandle, Role, div, prelude::*};
+use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*};
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracewave_core::{Error, Project, Result};
@@ -9,10 +9,12 @@ use uuid::Uuid;
 pub(super) mod editor;
 pub(super) mod comparison_report;
 mod alignment;
+mod navigation;
+mod confirmation;
 
-use super::{Scope, Tab, action, action_with_focus, array, source_button, status, table};
+use super::{Scope, Tab, action, array, status, table};
 use super::comparison::ComparisonView;
-use crate::workspace::{Workspace, control};
+use crate::workspace::{Workspace, control, named_control};
 
 const RECORDS_PER_PAGE: usize = 4;
 const FIELDS_PER_PAGE: usize = 6;
@@ -32,10 +34,7 @@ pub(super) struct MeasurementView
     group: usize,
     field_offset: usize,
     notice: Option<(String, bool)>,
-    previous_records: FocusHandle,
-    next_records: FocusHandle,
-    previous_fields: FocusHandle,
-    next_fields: FocusHandle,
+    navigation: Box<navigation::Navigation>,
     editor: Option<editor::Draft>,
     alignment: alignment::AlignmentView,
     create_focus: FocusHandle,
@@ -60,19 +59,20 @@ impl MeasurementView
         self.page["form"]["draft_time_utc"].as_str()
     }
 
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self {page:Value::Null,detail:Value::Null,selection:Value::Null,group:2,field_offset:0,notice:None,
-            previous_records:cx.focus_handle().tab_index(44).tab_stop(true),
-            next_records:cx.focus_handle().tab_index(45).tab_stop(true),
-            previous_fields:cx.focus_handle().tab_index(60).tab_stop(true),
-            next_fields:cx.focus_handle().tab_index(61).tab_stop(true),
+            navigation:Box::new(navigation::Navigation::new(window, cx)),
             editor:None,create_focus:cx.focus_handle().tab_index(47).tab_stop(true),
             alignment:alignment::AlignmentView::new(cx),revise_focus:cx.focus_handle().tab_index(51).tab_stop(true),selected_latest:false}
     }
 
     pub(super) fn open(&mut self, project: &Project, scope: Scope)
     {
+        if self.has_draft()
+        {
+            return;
+        }
         let revision = match scope
         {
             Scope::Archived {revision, ..} => revision,
@@ -114,7 +114,8 @@ impl MeasurementView
         self.selected_latest = array(&self.page["items"]).iter()
             .any(|row| row["record_ref"] == reference && row["is_latest"] == true);
         self.notice = None;
-        let read = || {
+        let read = ||
+        {
             let id = identity(&reference["id"])?;
             let revision = identity(&reference["revision_id"])?;
             let digest = reference["sha256"].as_str().ok_or(Error::Integrity("측정 기록의 고정 해시가 없습니다."))?;
@@ -154,15 +155,19 @@ impl MeasurementView
             {
                 let source = source.clone();
                 panel = panel.child(control("measurement-create","선택한 결과에 기록 추가",47)
-                    .track_focus(&self.create_focus).on_click(cx.listener(move |workspace, _, window, cx| {
+                    .track_focus(&self.create_focus).on_click(cx.listener(move |workspace, _, window, cx|
+                    {
                         editor::begin(workspace, &source, false, window, cx);
                     })));
             }
             if source["source"].is_object() && source["pin"].is_object()
             {
                 let source = source.clone();
-                panel = panel.child(control("measurement-align-selected","선택한 결과 정렬",48)
-                    .on_click(cx.listener(move |workspace, _, window, cx| alignment::begin(workspace,Some(&source),window,cx))));
+                panel = panel.child(self.navigation.align[0].track(navigation::trigger(
+                    control("measurement-align-selected", "선택한 결과 정렬", 48), cx, move |workspace, window, cx|
+                    {
+                        alignment::begin(workspace, Some(&source), window, cx);
+                    })));
             }
             let [left, right] = [comparison.captured_record(0), comparison.captured_record(1)];
             if left.is_some() || right.is_some()
@@ -175,13 +180,20 @@ impl MeasurementView
             {
                 panel = panel.child(self.details(cx));
             }
-            panel = panel.child(alignment::list(&self.page["alignments"],cx));
-            panel = panel.child(comparison_report::list(&self.page["comparisons"],cx));
+            panel = panel.child(alignment::list(&self.page["alignments"], &self.navigation, cx));
+            panel = panel.child(comparison_report::list(&self.page["comparisons"], &self.navigation, cx));
         }
         if let Some((notice, failed)) = &self.notice
         {
             panel = panel.child(div().id("measurement-notice").accessibility_id("measurement-notice")
-                .role(if *failed {Role::Alert} else {Role::Status}).aria_label(notice.clone()).child(notice.clone()));
+                .role(if *failed
+                {
+                    Role::Alert
+                }
+                else
+                {
+                    Role::Status
+                }).aria_label(notice.clone()).child(notice.clone()));
         }
         panel
     }
@@ -189,48 +201,6 @@ impl MeasurementView
     fn can_edit(&self) -> bool
     {
         self.page["revision_id"].is_string() && self.page["revision_id"] == self.page["current_revision_id"]
-    }
-
-    fn list(&self, cx: &mut Context<Workspace>) -> Div
-    {
-        let mut panel = div().flex().flex_col().gap_1();
-        let Some(revision_id) = self.page["revision_id"].as_str() else
-        {
-            return panel;
-        };
-        let records = array(&self.page["items"]);
-        let selected = if self.page["revision_id"] == self.page["current_revision_id"] {"현재 개정"} else {"과거 개정"};
-        let offset = self.page["offset"].as_u64().unwrap_or(0);
-        let total = self.page["total"].as_u64().unwrap_or(0);
-        panel = panel.child(status("measurement-context-revision", format!("{selected} {revision_id}")));
-        if total == 0
-        {
-            return panel.child(status("measurement-empty", "선택한 개정에 시료·교정 기록이 없습니다.".to_owned()));
-        }
-        let buttons = records.iter().enumerate().map(|(index, row)| {
-            let state = if row["is_latest"] == true {"이 개정의 최신 기록"} else {"이전 기록"};
-            let name = row["name"].as_str().unwrap_or("이름 미정");
-            let reference = row["record_ref"].clone();
-            source_button(format!("measurement-record-{index}"), format!("{name} · {state}"),index + 15,self.selection == reference)
-                .on_click(action(cx, move |view, project| view.measurement.select(project, reference.clone())))
-        });
-        let revision = Uuid::parse_str(revision_id).ok();
-        panel.child(div().flex().flex_wrap().gap_2().children(buttons))
-            .child(status("measurement-list-page", format!("기록 {}–{} / {total}건", offset + 1, offset + records.len() as u64)))
-            .child(div().flex().gap_2()
-                .when(offset > 0, |bar| bar.child(control("measurement-previous-records","이전 기록 목록", 44)
-                    .track_focus(&self.previous_records).on_click(action_with_focus(cx, move |view, project| {
-                        let revision = revision?;
-                        let offset = (offset as usize).saturating_sub(RECORDS_PER_PAGE);
-                        view.measurement.read_page(project, revision, offset);
-                        (offset == 0).then(|| view.measurement.next_records.clone())
-                    }))))
-                .when_some(self.page["next_offset"].as_u64(), |bar, next| bar.child(control("measurement-next-records","다음 기록 목록",45)
-                    .track_focus(&self.next_records).on_click(action_with_focus(cx, move |view, project| {
-                        let revision = revision?;
-                        view.measurement.read_page(project, revision, next as usize);
-                        view.measurement.page["next_offset"].is_null().then(|| view.measurement.previous_records.clone())
-                    })))))
     }
 
     fn details(&self, cx: &mut Context<Workspace>) -> Div
@@ -252,17 +222,12 @@ impl MeasurementView
         let pin = self.detail["pin"].clone();
         let name = summary["name"].as_str().unwrap_or_default();
         let revision = self.selection["revision_id"].as_str().unwrap_or_default();
-        let group_buttons = GROUPS.iter().enumerate().map(|(index, (_, id, label))| {
-            control(id, label, 52 + index as isize).aria_selected(self.group == index).on_click(action(cx, move |view, _| {
-                view.measurement.group = index;
-                view.measurement.field_offset = 0;
-            }))
-        }).collect::<Vec<_>>();
         let mut detail = div().flex().flex_col().gap_2()
             .child(status("measurement-selected", format!("{name} · {classification} · {assessment}")))
             .child(status("measurement-record-revision", format!("기록 생성 개정 {revision}")))
-            .child(div().flex().gap_2().child(control("measurement-open-network","고정 결과 열기", 50)
-                .on_click(action(cx, move |view, project| {
+            .child(div().flex().flex_wrap().gap_2().child(control("measurement-open-network","고정 결과 열기", 50)
+                .on_click(action(cx, move |view, project|
+                {
                     view.tab = Tab::Network;
                     view.select(project, source.clone());
                     if view.detail["pin"] != pin && view.error.is_none()
@@ -273,19 +238,17 @@ impl MeasurementView
                     }
                 })))
                 .when(self.can_edit() && self.selected_latest, |bar| bar.child(control("measurement-revise","시료·교정 기록 수정",51)
-                    .track_focus(&self.revise_focus).on_click(cx.listener(|workspace, _, window, cx| {
+                    .track_focus(&self.revise_focus).on_click(cx.listener(|workspace, _, window, cx|
+                    {
                         editor::begin(workspace, &Value::Null, true, window, cx);
                     }))))
-                .child(control("measurement-align-record","이 측정 기록의 결과 정렬",61)
-                    .on_click(cx.listener(|workspace, _, window, cx| alignment::begin(workspace,None,window,cx)))))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(control("measurement-compare-a", "측정 기록을 기준 A로 지정", 62).on_click(action(cx, |view, _| {
-                    view.comparison.capture_record(0, &view.measurement.detail);
-                })))
-                .child(control("measurement-compare-b", "측정 기록을 비교 B로 지정", 63).on_click(action(cx, |view, _| {
-                    view.comparison.capture_record(1, &view.measurement.detail);
-                }))))
-            .child(div().id("measurement-field-groups").flex().flex_wrap().gap_2().children(group_buttons));
+                .child(self.navigation.align[1].track(navigation::trigger(
+                    control("measurement-align-record", "이 측정 기록의 결과 정렬", 61), cx, |workspace, window, cx|
+                    {
+                        alignment::begin(workspace, None, window, cx);
+                    }))))
+            .child(self.capture_buttons(cx))
+            .child(self.groups(cx));
         let group = GROUPS[self.group].0;
         if group == "evidence"
         {
@@ -318,7 +281,8 @@ impl MeasurementView
             .collect::<Vec<_>>();
         let end = (self.field_offset + FIELDS_PER_PAGE).min(fields.len());
         let total = fields.len();
-        let rows = fields[self.field_offset..end].iter().enumerate().map(|(index, field)| {
+        let rows = fields[self.field_offset..end].iter().enumerate().map(|(index, field)|
+        {
             let name = field["label"].as_str().unwrap_or("항목 미정").to_owned();
             let path = field["path"].as_str().unwrap_or_default();
             let original = submitted_quantity(&self.detail,path);
@@ -327,17 +291,7 @@ impl MeasurementView
         }).collect();
         div().flex().flex_col().gap_1()
             .child(table("measurement-fields","시료 또는 교정의 원래 조건",&["항목","기록 값","근거","원래 수량 입력"],rows))
-            .child(div().flex().gap_2()
-                .when(self.field_offset > 0, |bar| bar.child(control("measurement-previous-fields","이전 조건",60)
-                    .track_focus(&self.previous_fields).on_click(action_with_focus(cx, |view, _| {
-                        view.measurement.field_offset = view.measurement.field_offset.saturating_sub(FIELDS_PER_PAGE);
-                        (view.measurement.field_offset == 0).then(|| view.measurement.next_fields.clone())
-                    }))))
-                .when(end < total, |bar| bar.child(control("measurement-next-fields","다음 조건",61)
-                    .track_focus(&self.next_fields).on_click(action_with_focus(cx, move |view, _| {
-                        view.measurement.field_offset = end;
-                        (end + FIELDS_PER_PAGE >= total).then(|| view.measurement.previous_fields.clone())
-                    })))))
+            .child(self.field_pages(end, total, cx))
     }
 
     fn field_value(&self, field: &Value) -> String
@@ -395,8 +349,9 @@ impl MeasurementView
             let size = attachment["artifact"]["bytes"].as_u64().unwrap_or(0);
             let digest = attachment["artifact"]["sha256"].as_str().unwrap_or_default();
             let label = format!("{title} · {size}바이트 · 원문 확인");
-            panel = panel.child(source_button(format!("measurement-attachment-{index}"),label, index + 42,false)
-                .on_click(action(cx, move |view, project| {
+            panel = panel.child(named_control(format!("measurement-attachment-{index}"),label, index as isize + 67)
+                .on_click(action(cx, move |view, project|
+                {
                     view.measurement.notice = Some(match project.read_measurement_attachment(id, &json!({"offset":0,"limit":1}))
                     {
                         Ok(verified) => (format!("{} 원문 SHA-256을 확인했습니다.",verified["name"].as_str().unwrap_or("첨부")),false),
@@ -445,7 +400,8 @@ fn submitted_quantity<'a>(record: &'a Value, path: &str) -> &'a Value
 
 fn quantity_text(input: &Value) -> String
 {
-    let render = |item: &Value| {
+    let render = |item: &Value|
+    {
         item["text"].as_str().map(|text| format!("{} {}",text,item["unit"].as_str().unwrap_or_default()))
     };
     if let (Some(start), Some(stop)) = (render(&input["start"]),render(&input["stop"]))
@@ -457,7 +413,8 @@ fn quantity_text(input: &Value) -> String
 
 fn port_label(descriptor: &Value, id: &Value) -> String
 {
-    array(&descriptor["port_ids"]).iter().position(|port| port == id).map_or_else(|| "미정".to_owned(), |index| {
+    array(&descriptor["port_ids"]).iter().position(|port| port == id).map_or_else(|| "미정".to_owned(), |index|
+    {
         descriptor["port_names"][index].as_str().map_or_else(|| format!("자료 포트 {}", index + 1), str::to_owned)
     })
 }

@@ -98,6 +98,12 @@ impl ComparisonView
                     panel = panel.child(div().id("comparison-chart-area").anchor_scroll(Some(self.chart.anchor.clone()))
                         .w_full().min_w_0().child(comparison_plot(&self.trace, unit, &self.chart.focus)));
                 }
+                if measured
+                {
+                    panel = panel.child(status("comparison-measurement-scope",
+                        "교정·기준면과 제출한 불확도를 확인하십시오. 실측 일치 판정은 보류합니다.".to_owned())
+                        .p_2().bg(rgb(0xfff6e6)).text_color(rgb(0x85450b)));
+                }
                 panel = panel.child(difference_table(rows, &self.trace, unit));
             }
         }

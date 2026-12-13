@@ -146,7 +146,7 @@ impl ResultView
             sweep: SweepView::new(cx),
             export: ExportView::new(scroll, window, cx),
             import: ImportView::new(window, cx),
-            measurement: MeasurementView::new(cx),
+            measurement: MeasurementView::new(window, cx),
             target_assessment: TargetAssessmentView::new(scroll, window, cx),
             advanced: AdvancedView::new(scroll, window, cx),
             matching: MatchingView::new(window, cx),

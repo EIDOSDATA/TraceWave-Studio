@@ -76,7 +76,7 @@ impl ComparisonView
             }
             else
             {
-                "같은 주파수의 직접 표본 비교"
+                frequency_label(rows)
             };
             panel = panel.child(status("comparison-math", text.to_owned()))
                 .child(status("comparison-common", format!("이 페이지 공통 주파수 {common} / {}개", rows.len())))
@@ -133,9 +133,45 @@ pub(in crate::result_view) fn measurement_context(context: &Value) -> Div
     }
     panel.when(context["physical_acceptance"] == "not_established", |view|
     {
-        view.child(status("comparison-measurement-acceptance", "실측 일치 판정 보류".to_owned()))
+        view.child(status("comparison-measurement-acceptance", "실측 일치 판정 보류".to_owned())
+            .p_2().bg(rgb(0xfff6e6)).text_color(rgb(0x85450b)))
     }).when(context["uncertainty_propagation"] == "not_performed", |view|
     {
         view.child(status("comparison-measurement-uncertainty", "불확도 전파 미수행".to_owned()))
     })
+}
+
+/// @brief 주파수 축이 정확히 일치해도 파생 원본의 계산 이력에 있는 RI 보간을 구분한다.
+fn frequency_label(rows: &[Value]) -> &'static str
+{
+    if rows.iter().any(|row|
+    {
+        let origin = &row["sample_origins"];
+        origin["left"] == "interpolated" || origin["right"] == "interpolated"
+    })
+    {
+        return "같은 주파수 비교 · 보간 표본 포함";
+    }
+    "같은 주파수의 직접 표본 비교"
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::frequency_label;
+    use serde_json::json;
+
+    /// @brief 한쪽의 계보에 보간이 있으면 공통 주파수로 읽어도 직접 표본으로 표시하지 않는다.
+    #[test]
+    fn matched_frequency_retains_interpolation_provenance()
+    {
+        let mut rows = [json!({"sample_origins":{"left":"imported","right":"measured"}})];
+        assert!(frequency_label(&rows).contains("직접"));
+        for key in ["left", "right"]
+        {
+            rows[0]["sample_origins"][key] = json!("interpolated");
+            assert!(frequency_label(&rows).contains("보간"));
+            rows[0]["sample_origins"][key] = json!("imported");
+        }
+    }
 }

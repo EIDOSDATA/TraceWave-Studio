@@ -89,10 +89,15 @@ impl ResultView
     {
         matches!(self.tab, Tab::Network | Tab::Smith | Tab::Power | Tab::Targets | Tab::Pattern
             | Tab::Polarization | Tab::Field | Tab::Advanced | Tab::Compare | Tab::Import)
+            || (self.tab == Tab::Measurement && self.measurement.docked())
     }
 
     fn properties(&self, project: &Project) -> Div
     {
+        if self.tab == Tab::Measurement
+        {
+            return self.measurement.properties();
+        }
         if self.tab == Tab::Import
         {
             return self.import.properties(project, self.measurement.has_import_draft());
@@ -190,6 +195,7 @@ impl ResultView
             Tab::Advanced => Some(self.advanced.entry_handle()),
             Tab::Compare => self.comparison.entry_handle(&self.detail),
             Tab::Import if !self.measurement.has_import_draft() => self.import.entry_handle(),
+            Tab::Measurement => self.measurement.entry_handle(),
             _ => None,
         }
     }
