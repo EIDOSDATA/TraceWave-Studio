@@ -402,7 +402,15 @@ impl Render for Note
         let colors = crate::preferences::system_colors(preferences);
         let accent = if self.in_header { 0x1464ce } else { 0x24679a };
         let outline = if self.in_header { 0xb8c8dc } else { 0x91a7ba };
-        let focus_color = colors.map_or(if preferences.strong_input_focus { 0x172e4a } else { accent }, |colors| colors.selection);
+        let border = if preferences.strong_input_focus
+        {
+            0x172e4a
+        }
+        else
+        {
+            accent
+        };
+        let focus_color = colors.map_or(border, |colors| colors.focus_border());
         let strong = preferences.strong_input_focus || colors.is_some();
         div().w_full().flex().gap(px(7.))
             .when(!self.in_header, |note| note.flex_col())

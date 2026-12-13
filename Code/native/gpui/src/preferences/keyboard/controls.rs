@@ -1,10 +1,10 @@
 //! @brief 설정 창의 스크롤을 사용해 검색·범위·명령·수정과 복원 초점을 순서대로 노출한다.
 
-use std::cell::Cell;
+use crate::preferences::reveal::Target;
 use std::rc::Rc;
 use gpui::{
-    AccessibleAction, Context, Div, Entity, FocusHandle, IntoElement, ScrollHandle, Stateful,
-    Subscription, Window, div, prelude::*,
+    AccessibleAction, Context, Div, Entity, IntoElement, ScrollHandle, Stateful,
+    Subscription, Window, prelude::*,
 };
 
 use super::{Command, PreferencesView, search::Scope};
@@ -16,13 +16,6 @@ pub(super) const COMMAND: isize = 15;
 pub(super) const CAPTURE: isize = 21;
 pub(super) const RESTORE: isize = 22;
 pub(super) const HINTS: isize = 23;
-
-struct Target
-{
-    focus: FocusHandle,
-    pending: Rc<Cell<bool>>,
-    _watch: Subscription,
-}
 
 pub(in crate::preferences) struct Controls
 {
@@ -50,14 +43,7 @@ impl Controls
             {
                 cx.focus_handle().tab_index(index).tab_stop(true)
             };
-            let pending = Rc::new(Cell::new(false));
-            let request = pending.clone();
-            let watch = cx.on_focus(&focus, window, move |_, _, cx|
-            {
-                request.set(true);
-                cx.notify();
-            });
-            Target { focus, pending, _watch: watch }
+            Target::new(focus, window, cx)
         }).collect::<Vec<_>>();
         let blur = cx.on_blur(&targets[(CAPTURE - SEARCH) as usize].focus, window, |view, _, cx|
         {
@@ -86,7 +72,7 @@ impl Controls
     pub(super) fn focus_capture(&self, window: &mut Window, cx: &mut Context<PreferencesView>)
     {
         let capture = self.target(CAPTURE);
-        capture.pending.set(true);
+        capture.request();
         capture.focus.focus(window, cx);
     }
 
@@ -113,40 +99,9 @@ impl Controls
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| invoke(&(), window, cx)))
     }
 
-    /// @brief 탭 전환 때만 유효한 위치를 재계산하고 수동 스크롤은 방해하지 않는다.
+    /// @brief 표시 탭과 같은 방식으로 현재 입력과 명령의 표시 범위를 계산한다.
     pub(super) fn track(&self, index: isize, child: impl IntoElement) -> Div
     {
-        let target = self.target(index);
-        let pending = target.pending.clone();
-        let focus = target.focus.clone();
-        let scroll = self.scroll.clone();
-        div().min_w_0().child(child).on_children_prepainted(move |bounds, window, _|
-        {
-            if !pending.replace(false) || !focus.is_focused(window)
-            {
-                return;
-            }
-            let Some(item) = bounds.first() else
-            {
-                return;
-            };
-            let area = scroll.bounds();
-            let delta = if item.top() < area.top()
-            {
-                area.top() - item.top()
-            }
-            else if item.bottom() > area.bottom()
-            {
-                area.bottom() - item.bottom()
-            }
-            else
-            {
-                return;
-            };
-            let mut offset = scroll.offset();
-            offset.y += delta;
-            scroll.set_offset(offset);
-            window.on_next_frame(|window, _| window.refresh());
-        })
+        self.target(index).track(&self.scroll, child)
     }
 }

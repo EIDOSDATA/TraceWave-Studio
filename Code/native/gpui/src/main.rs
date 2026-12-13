@@ -413,10 +413,24 @@ impl Render for Detached
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         preferences::scale(window,cx);
-        panel()
+        let colors = preferences::system_colors(preferences::current(cx));
+        let close = if let Some(palette) = colors
+        {
+            workspace::control_frame_base("close-note", "분리 메모 닫기", 1)
+                .track_focus(&self.close_button).border_2().border_color(rgb(palette.foreground))
+                .bg(rgb(palette.background)).text_color(rgb(palette.foreground))
+                .hover(move |style| style.bg(rgb(palette.selection)).text_color(rgb(palette.selection_text)))
+                .focus(move |style| style.underline().border_color(rgb(palette.focus_border())))
+                .child("분리 메모 닫기")
+        }
+        else
+        {
+            button("close-note", "분리 메모 닫기", &self.close_button)
+        };
+        panel().p(px(14.)).gap(px(10.))
+            .when_some(colors, |panel, colors| panel.bg(rgb(colors.background)).text_color(rgb(colors.foreground)))
             .child(self.note.clone())
-            .child(button("close-note", "분리 메모 닫기", &self.close_button)
-                .on_click(|_, window, _| window.remove_window()))
+            .child(close.on_click(|_, window, _| window.remove_window()))
     }
 }
 

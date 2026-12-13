@@ -12,6 +12,7 @@ use crate::workspace::{label, section_title};
 mod accessibility;
 mod docking;
 mod keyboard;
+mod reveal;
 pub(crate) use accessibility::{SystemColors, system_colors};
 pub(crate) use keyboard::Command as ShortcutCommand;
 
@@ -228,6 +229,10 @@ impl Render for PreferencesView
                     if section == Section::Keyboard
                     {
                         view.shortcut_query.read(cx).focus.clone().focus(window, cx);
+                    }
+                    if section == Section::Accessibility
+                    {
+                        view.controls.focus_accessibility(window, cx);
                     }
                     cx.notify();
                 })));

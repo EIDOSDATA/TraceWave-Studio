@@ -6,18 +6,10 @@ mod tests;
 use super::*;
 use accessibility::{system_control, system_label};
 use gpui::{AccessibleAction, Stateful};
-use std::cell::Cell;
+use super::reveal::Target;
 use std::rc::Rc;
 
 const CONTROL_COUNT: usize = 8;
-
-/// @brief 설정 창 자체의 스크롤 안에서만 키보드 초점을 따라간다.
-struct Target
-{
-    focus: FocusHandle,
-    pending: Rc<Cell<bool>>,
-    _watch: Subscription,
-}
 
 /// @brief 같은 탭으로 돌아왔을 때 버튼마다 같은 초점 핸들을 유지한다.
 pub(super) struct Controls
@@ -34,53 +26,23 @@ impl Controls
         let targets = std::array::from_fn(|index|
         {
             let focus = cx.focus_handle().tab_index(4 + index as isize).tab_stop(true);
-            let pending = Rc::new(Cell::new(false));
-            let request = pending.clone();
-            let watch = cx.on_focus(&focus, window, move |_, _, cx|
-            {
-                request.set(true);
-                cx.notify();
-            });
-            Target { focus, pending, _watch: watch }
+            Target::new(focus, window, cx)
         });
         Self { scroll: scroll.clone(), targets }
     }
 
+    /// @brief 두 탭이 서로 배타적으로 표시되므로 현재 본문의 첫 번째 설정에만 초점을 둔다.
+    pub(super) fn focus_accessibility(&self, window: &mut Window, cx: &mut Context<PreferencesView>)
+    {
+        let index = usize::from(!cfg!(windows));
+        self.targets[index].focus.focus(window, cx);
+    }
+
     /// @brief 창이 작거나 글자가 커진 경우 가려진 명령만 본문 안으로 들인다.
-    fn track(&self, index: usize, button: Stateful<Div>) -> Div
+    pub(super) fn track(&self, index: usize, button: Stateful<Div>) -> Div
     {
         let target = &self.targets[index];
-        let scroll = self.scroll.clone();
-        let pending = target.pending.clone();
-        let focus = target.focus.clone();
-        div().min_w_0().child(button.track_focus(&focus)).on_children_prepainted(move |bounds, window, _|
-        {
-            if !pending.replace(false) || !focus.is_focused(window)
-            {
-                return;
-            }
-            let Some(item) = bounds.first() else
-            {
-                return;
-            };
-            let area = scroll.bounds();
-            let delta = if item.top() < area.top()
-            {
-                area.top() - item.top()
-            }
-            else if item.bottom() > area.bottom()
-            {
-                area.bottom() - item.bottom()
-            }
-            else
-            {
-                return;
-            };
-            let mut offset = scroll.offset();
-            offset.y += delta;
-            scroll.set_offset(offset);
-            window.on_next_frame(|window, _| window.refresh());
-        })
+        target.track(&self.scroll, button.track_focus(&target.focus))
     }
 }
 
