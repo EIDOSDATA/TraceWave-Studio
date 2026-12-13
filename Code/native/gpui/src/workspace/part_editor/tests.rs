@@ -1,0 +1,140 @@
+//! @brief 봉인한 원본과 사용자 값을 유지하는 외부 물체 검토 절차를 확인한다.
+
+use super::model::{Source, em_status};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use tracewave_core::Project;
+use uuid::Uuid;
+
+/// @brief 시험별로 직접 만든 독립 프로젝트만 회수한다.
+struct Folder(PathBuf);
+
+impl Drop for Folder
+{
+    fn drop(&mut self)
+    {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// @brief 코어 시험의 좌표점 1개짜리 Part 21 원문을 사용한다. 고체 검증에는 사용하지 않는다.
+fn document() -> Value
+{
+    let mut document: Value = serde_json::from_slice(include_bytes!("../../../../tests/fixtures/initial.json")).unwrap();
+    let missing = document["stackup"][0]["z_min"].clone();
+    let scenario = Uuid::from_u128(2100);
+    let position = json!({
+        "dimension":"length", "value_si":0.012, "display_unit":"mm",
+        "status":"user_entered", "source_refs":["배치 원문"],
+    });
+    let chunk = concat!(
+        "SVNPLTEwMzAzLTIxOwpIRUFERVI7CkZJTEVfREVTQ1JJUFRJT04oKCdQbGFjZW1lbnQgbWV0YWRhdGEnKSwnMjsxJyk7",
+        "CkZJTEVfTkFNRSgnc2FtcGxlLnN0cCcsJzIwMjYtMDEtMDFUMDA6MDA6MDAnLCgnVHJhY2VXYXZlJyksKCdUcmFjZVdh",
+        "dmUnKSwnZml4dHVyZScsJ2ZpeHR1cmUnLCcnKTsKRklMRV9TQ0hFTUEoKCdBVVRPTU9USVZFX0RFU0lHTicpKTsKRU5E",
+        "U0VDOwpEQVRBOwojMT1DQVJURVNJQU5fUE9JTlQoJycsKDAuLDAuLDAuKSk7CkVORFNFQzsKRU5ELUlTTy0xMDMwMy0yMTsK",
+    );
+    document["extensions"]["rfad.physical_setup"] = json!({
+        "schema":"rfad.physical-setup/0.1", "active_scenario_id":scenario, "stack":null,
+        "surfaces":[], "scenarios":[{"id":scenario, "name":"원래 환경", "source_refs":[]}],
+        "parts":[{
+            "id":Uuid::from_u128(2101), "scenario_id":scenario, "name":"기존 물체", "kind":"step",
+            "x":position, "y":position, "z":missing,
+            "yaw":{"value_si":0.0, "dimension":"angle", "display_unit":"deg",
+                "status":"user_entered", "source_refs":["배치 원문"]},
+            "width":missing, "height":missing, "depth":missing, "material_id":null,
+            "visible":true, "include_in_export":false, "include_in_em":false, "source_refs":["설계 기록"],
+            "step":{"name":"원본.stp", "chunks":[chunk],
+                "sha256":"870d7324fc84e8978fd87f563b8fe57f242ecc52ff67388885c61f9bd6977ed2"},
+        }],
+    });
+    document
+}
+
+/// @brief 기존 입력과 과거 해석 자료가 있는 개정을 생성한다.
+fn independent(document: &Value) -> (Folder, Project)
+{
+    let path = std::env::temp_dir().join(format!("tracewave-part-{}", Uuid::new_v4()));
+    std::fs::create_dir(&path).unwrap();
+    let folder = Folder(path);
+    let project = Project::create(&folder.0.join("project"), document).unwrap();
+    (folder, project)
+}
+
+/// @brief 미정은 유지하며 이동과 회전, 개별 포함 상태를 저장한 뒤 같은 명령을 다시 보낸다.
+#[test]
+fn placement_keeps_original_step_missing_values_and_single_receipt()
+{
+    let original = document();
+    let (folder, mut project) = independent(&original);
+    let source = Source::open(&project, None).unwrap();
+    assert_eq!(source.id, Some(Uuid::from_u128(2101)));
+    assert_eq!(source.fields.pose, ["12", "12", "", "0"]);
+    assert_eq!(em_status(&source.report), "사용자 설정으로 해석 제외");
+    let mut fields = source.fields.clone();
+    fields.pose[0] = "13".to_owned();
+    fields.pose[3] = "-90".to_owned();
+    fields.flags = [false, true, true];
+    assert!(source.review(&project, fields.clone()).is_err());
+    fields.reason = "기구 배치 확인".to_owned();
+    let review = source.review(&project, fields.clone()).unwrap();
+    assert!(em_status(&review.report).contains("지원하지 않는 물체"));
+    assert_eq!(project.head(), source.revision);
+    let mut stale = fields.clone();
+    stale.flags[0] = true;
+    assert!(review.apply(&mut project, &stale).is_err());
+    assert_eq!(project.history_status().undo_count, 0);
+    let receipt = review.apply(&mut project, &fields).unwrap();
+    assert_eq!(project.saved_revision(), source.revision);
+    assert!(Source::open(&project, source.id).is_err());
+    project.save(receipt.new_revision).unwrap();
+    drop(project);
+
+    let mut reopened = Project::open(&folder.0.join("project")).unwrap();
+    assert_eq!(review.apply(&mut reopened, &fields).unwrap(), receipt);
+    assert_eq!(reopened.history_status().undo_count, 1);
+    let stored = Source::open(&reopened, source.id).unwrap();
+    assert_eq!(stored.fields.pose, fields.pose);
+    assert_eq!(stored.fields.flags, fields.flags);
+    let updated = reopened.read_revision(receipt.new_revision).unwrap();
+    let path = "/extensions/rfad.physical_setup/parts/0";
+    let before = original.pointer(path).unwrap();
+    let after = updated.pointer(path).unwrap();
+    for key in ["id", "scenario_id", "step", "y", "z", "width", "height", "depth"]
+    {
+        assert_eq!(before[key], after[key]);
+    }
+    assert_eq!(after["x"]["source_refs"][0], "배치 원문");
+    assert_eq!(updated["extensions"]["rfad.network-library"], original["extensions"]["rfad.network-library"]);
+    assert_eq!(reopened.read_revision(source.revision).unwrap(), original);
+}
+
+/// @brief 활성화되지 않은 환경을 열어도 선택 상태와 제외 판정을 변경하지 않는다.
+#[test]
+fn inactive_part_cannot_be_mistaken_for_solver_input()
+{
+    let mut original = document();
+    original["extensions"]["rfad.physical_setup"]["active_scenario_id"] = Value::Null;
+    let (_folder, project) = independent(&original);
+    let source = Source::open(&project, None).unwrap();
+    assert!(em_status(&source.report).contains("비활성"));
+    let mut fields = source.fields.clone();
+    fields.flags[2] = true;
+    fields.reason = "물체의 해석 설정 확인".to_owned();
+    let review = source.review(&project, fields).unwrap();
+    assert!(em_status(&review.report).contains("비활성"));
+    drop(review);
+    assert_eq!(project.read_revision(project.head()).unwrap(), original);
+    assert_eq!(project.history_status().undo_count, 0);
+}
+
+/// @brief 빈 목록을 신규 생성이나 기존 물체로 해석하지 않는다.
+#[test]
+fn empty_part_list_prevents_edit()
+{
+    let original: Value = serde_json::from_slice(include_bytes!("../../../../tests/fixtures/initial.json")).unwrap();
+    let (_folder, project) = independent(&original);
+    let source = Source::open(&project, None).unwrap();
+    assert!(source.id.is_none());
+    assert!(source.review(&project, source.fields.clone()).is_err());
+    assert_eq!(project.head(), project.saved_revision());
+}

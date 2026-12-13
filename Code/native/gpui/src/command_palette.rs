@@ -18,6 +18,7 @@ pub(crate) enum Command
     Surface,
     Scenario,
     Installation,
+    Part,
     Design,
     Review,
     Results,
@@ -35,7 +36,7 @@ struct Item
     aliases: &'static str,
 }
 
-const ITEMS: [Item; 15] = [
+const ITEMS: [Item; 16] = [
     Item {command:Command::Arc, id:"command-arc", title:"원호 만들기", area:"설계 / 도형", aliases:"arc 곡선 생성"},
     Item {command:Command::Line, id:"command-line", title:"선 만들기", area:"설계 / 도형", aliases:"line 선분 직선 생성"},
     Item {command:Command::Endpoints, id:"command-endpoints", title:"선택 도형의 끝점 찾기", area:"설계 / 편집", aliases:"endpoint 선 원호 손잡이"},
@@ -72,6 +73,14 @@ const ITEMS: [Item; 15] = [
         title: "설치 조건",
         area: "설계 / 기판",
         aliases: "installation mounting 설치 조건 온도 습도 방향",
+    },
+    Item
+    {
+        command: Command::Part,
+        id: "command-part",
+        title: "외부 물체",
+        area: "설계 / 기판",
+        aliases: "part step 외부 물체 이동 회전",
     },
     Item {command:Command::Design, id:"command-design", title:"2D 설계 열기", area:"설계", aliases:"board 설계 기판"},
     Item {command:Command::Review, id:"command-review", title:"해석 실행 전 검토", area:"해석", aliases:"원호 solver 메시 자원 입력 검사"},

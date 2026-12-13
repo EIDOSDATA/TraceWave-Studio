@@ -326,8 +326,14 @@ fn part_step_native_units_and_solids()
         assert_eq!(project.history_status().undo_count, 0);
         let command = Uuid::new_v4();
         let edit = part_step_edit(id, json!({"x":"13", "yaw":"90"}));
+        let inspect = project.prepare_desktop_part_step(original, id, &worker).unwrap();
         let receipt = project.apply_desktop_physical_setup(original, command, &edit).unwrap();
         let revision = receipt.new_revision;
+        let late = std::thread::spawn(inspect).join().unwrap().unwrap();
+        assert_eq!(late["revision_id"], original.to_string());
+        assert_eq!(late["record_id"], id.to_string());
+        assert_eq!(late["sha256"], report["sha256"]);
+        assert_ne!(late["revision_id"], revision.to_string());
         assert!(project.inspect_desktop_part_step(original, id, &worker).is_err());
         project.save(revision).unwrap();
         drop(project);

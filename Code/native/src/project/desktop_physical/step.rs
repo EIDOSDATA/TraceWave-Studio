@@ -25,6 +25,15 @@ impl Project
     /// @details 원본 형상과 프로젝트에서 이동·회전한 배치는 별개다. 원본 교체 권한을 발급하지 않는다.
     pub fn inspect_desktop_part_step(&self, expected: Uuid, id: Uuid, worker: &Path) -> Result<Value>
     {
+        let inspect = self.prepare_desktop_part_step(expected, id, worker)?;
+        inspect()
+    }
+
+    /// @brief 개정과 봉인 원본을 확인하고 프로젝트 잠금을 이동하지 않는 검토 작업을 만든다.
+    /// @details 호출자는 결과의 개정과 물체 ID가 여전히 선택한 대상과 일치할 때만 표시한다.
+    pub fn prepare_desktop_part_step(&self, expected: Uuid, id: Uuid, worker: &Path)
+        -> Result<impl FnOnce() -> Result<Value> + Send + 'static + use<>>
+    {
         if self.head() != expected
         {
             return Err(Error::Conflict("현재 개정에서 외부 STEP을 다시 조회하십시오."));
@@ -34,16 +43,20 @@ impl Project
             return Err(Error::Resource("다른 CAD 작업이 끝난 뒤 외부 STEP을 검토하십시오."));
         }
         let (source, bytes) = self.saved_part_step(expected, id)?;
-        let digest = cad_worker_digest(worker)?;
-        let mut report = inspect_step(worker, &bytes, &digest)?;
-        if report["sha256"] != source["sha256"] || report["solid_count"].as_u64().unwrap_or_default() == 0
+        let worker = worker.to_path_buf();
+        Ok(move ||
         {
-            return Err(Error::Integrity("검토한 STEP의 원본 해시 또는 고체 수가 유효하지 않습니다."));
-        }
-        report["name"] = source["name"].clone();
-        report["record_id"] = Value::String(id.to_string());
-        report["revision_id"] = Value::String(expected.to_string());
-        report["worker_sha256"] = Value::String(digest);
-        Ok(report)
+            let digest = cad_worker_digest(&worker)?;
+            let mut report = inspect_step(&worker, &bytes, &digest)?;
+            if report["sha256"] != source["sha256"] || report["solid_count"].as_u64().unwrap_or_default() == 0
+            {
+                return Err(Error::Integrity("검토한 STEP의 원본 해시 또는 고체 수가 유효하지 않습니다."));
+            }
+            report["name"] = source["name"].clone();
+            report["record_id"] = Value::String(id.to_string());
+            report["revision_id"] = Value::String(expected.to_string());
+            report["worker_sha256"] = Value::String(digest);
+            Ok(report)
+        })
     }
 }
