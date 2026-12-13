@@ -30,6 +30,7 @@ mod pcb_import;
 mod problems_view;
 mod solver_conditions;
 mod solver_run;
+mod stack_editor;
 mod study_progress;
 mod target_band;
 
@@ -63,6 +64,7 @@ pub struct Workspace
     board_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     board_edit: board_edit::BoardEdit,
     compact_design: compact_design::CompactDesign,
+    stack_editor: Option<stack_editor::StackEditor>,
     object_name: Option<object_name::NameEdit>,
     name_list: Option<object_name::NameList>,
     name_list_focus: Option<FocusHandle>,
@@ -165,20 +167,21 @@ impl Workspace
     /// @brief 차단 화면이 열려 있는 동안 본창 도구의 실행을 막는다.
     pub(crate) fn has_input_review(&self) -> bool
     {
-        self.target_departure.is_some() || self.literature.is_some()
+        self.target_departure.is_some() || self.literature.is_some() || self.stack_editor.is_some()
     }
 
     /// @brief Window 닫기 요청에서도 같은 입력 확인 뒤 작업자를 회수한다.
     pub(crate) fn prepare_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool
     {
-        !self.block_literature_close(true, window, cx) &&
+        !self.block_stack_close(window, cx) && !self.block_literature_close(true, window, cx) &&
             !self.request_target_departure(TargetDeparture::CloseWindow, window, cx) && self.stop_solver_for_close(cx)
     }
 
     /// @brief 직접 편집을 시작하기 전에 열려 있는 설계 초안을 검사한다.
     fn design_is_editing(&self) -> bool
     {
-        self.geometry_properties.is_some() || self.geometry_draft.is_some() || self.object_name.is_some()
+        self.stack_editor.is_some() || self.geometry_properties.is_some()
+            || self.geometry_draft.is_some() || self.object_name.is_some()
             || self.port_view.as_ref().is_some_and(port_view::PortView::editing)
     }
 
@@ -270,6 +273,7 @@ impl Workspace
             board_bounds: Rc::default(),
             board_edit: board_edit::BoardEdit::default(),
             compact_design: compact_design::CompactDesign::default(),
+            stack_editor: None,
             object_name: None,
             name_list: None,
             name_list_focus: None,
@@ -820,6 +824,10 @@ impl Render for Workspace
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         self.observe_board_window(window, cx);
+        if let Some(editor) = &self.stack_editor
+        {
+            return editor.render(window, cx);
+        }
         let viewport = window.viewport_size();
         let compact = self.compact_design.update(viewport.width,cx);
         let results_focus = self.results_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(17).tab_stop(true)).clone();

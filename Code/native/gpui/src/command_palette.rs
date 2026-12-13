@@ -14,6 +14,7 @@ pub(crate) enum Command
     Endpoints,
     Rename,
     Properties,
+    Stack,
     Design,
     Review,
     Results,
@@ -31,12 +32,20 @@ struct Item
     aliases: &'static str,
 }
 
-const ITEMS: [Item; 11] = [
+const ITEMS: [Item; 12] = [
     Item {command:Command::Arc, id:"command-arc", title:"원호 만들기", area:"설계 / 도형", aliases:"arc 곡선 생성"},
     Item {command:Command::Line, id:"command-line", title:"선 만들기", area:"설계 / 도형", aliases:"line 선분 직선 생성"},
     Item {command:Command::Endpoints, id:"command-endpoints", title:"선택 도형의 끝점 찾기", area:"설계 / 편집", aliases:"endpoint 선 원호 손잡이"},
     Item {command:Command::Rename, id:"command-rename", title:"선택 도체 이름 바꾸기", area:"설계 / 선택", aliases:"rename 원호 표시 이름 변경"},
     Item {command:Command::Properties, id:"command-properties", title:"선택 도형 속성 편집", area:"설계 / 속성", aliases:"properties 선폭 좌표"},
+    Item
+    {
+        command: Command::Stack,
+        id: "command-stack",
+        title: "기본 적층",
+        area: "설계 / 기판",
+        aliases: "stack stackup 기판 단면 명목 두께",
+    },
     Item {command:Command::Design, id:"command-design", title:"2D 설계 열기", area:"설계", aliases:"board 설계 기판"},
     Item {command:Command::Review, id:"command-review", title:"해석 실행 전 검토", area:"해석", aliases:"원호 solver 메시 자원 입력 검사"},
     Item {command:Command::Results, id:"command-results", title:"저장한 결과 보기", area:"결과", aliases:"results s11 과거"},
@@ -264,6 +273,7 @@ mod tests
         let arc = matches("원호", keys);
         assert_eq!(arc.len(),4);
         assert!(matches("arc 설계", keys).iter().any(|row| row.command == Command::Arc));
+        assert!(matches("stackup 두께", keys).iter().any(|row| row.command == Command::Stack));
         assert!(matches("OCCT 진단", keys).iter().any(|row| row.command == Command::Environment));
         assert!(matches("검수 일치 없음", keys).is_empty());
     }

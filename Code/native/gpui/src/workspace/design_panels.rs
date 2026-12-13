@@ -62,6 +62,8 @@ impl Workspace
         let navigation = div().flex().flex_col().gap_2().min_w_0()
             .child(section_title("프로젝트"))
             .child(label("design-project-title", self.title.to_string()))
+            .when(!self.design_is_editing() && self.project.head() == self.project.saved_revision(),
+                |panel| panel.child(self.stack_editor_button(cx)))
             .when(self.geometry_properties.is_none() && (self.drawing.has_board() || !self.drawing.layers.is_empty()),
                 |panel| panel.child(self.layer_panel(cx)));
         if self.design_is_editing()

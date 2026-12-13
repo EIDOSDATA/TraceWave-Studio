@@ -12,12 +12,12 @@ impl Workspace
     {
         use Command::*;
 
-        if self.pane != Pane::Design && matches!(command, Arc | Line | Endpoints | Rename | Properties)
+        if matches!(command, Arc | Line | Endpoints | Rename | Properties | Stack)
         {
-            return Some("설계 화면에서 실행하십시오.");
-        }
-        if matches!(command, Arc | Line | Endpoints | Rename | Properties)
-        {
+            if self.pane != Pane::Design
+            {
+                return Some("설계 화면에서 실행하십시오.");
+            }
             if self.design_is_editing()
             {
                 return Some("열린 편집을 적용하거나 취소하십시오.");
@@ -60,6 +60,7 @@ impl Workspace
                 self.open_object_name("geometry",self.selected,focus,window,cx);
             }
             Properties => self.open_geometry_properties(window,cx),
+            Stack => self.open_stack_editor(window, cx),
             Design => self.request_navigation(Pane::Design,window,cx),
             Results => self.request_navigation(Pane::Results,window,cx),
             Review => self.request_navigation(Pane::SolverReview,window,cx),
