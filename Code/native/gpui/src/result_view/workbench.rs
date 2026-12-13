@@ -67,7 +67,7 @@ impl ResultView
             .border_l_1().border_color(rgb(0xd5deea))
             .child(div().px_3().py_2().text_sm().font_weight(FontWeight::SEMIBOLD)
                 .bg(rgb(0xf4f7fb)).text_color(rgb(0x526981)).child("속성"))
-            .child(self.properties());
+            .child(self.properties(project));
         let body = div().w_full().min_w_0().flex().flex_col().gap_2()
             .child(self.result(project, cx))
             .when_some(self.error.as_ref(), |body, error|
@@ -88,11 +88,15 @@ impl ResultView
     pub(super) fn docked(&self) -> bool
     {
         matches!(self.tab, Tab::Network | Tab::Smith | Tab::Power | Tab::Targets | Tab::Pattern
-            | Tab::Polarization | Tab::Field | Tab::Advanced | Tab::Compare)
+            | Tab::Polarization | Tab::Field | Tab::Advanced | Tab::Compare | Tab::Import)
     }
 
-    fn properties(&self) -> Div
+    fn properties(&self, project: &Project) -> Div
     {
+        if self.tab == Tab::Import
+        {
+            return self.import.properties(project, self.measurement.has_import_draft());
+        }
         if self.tab == Tab::Compare
         {
             return self.comparison.properties();
@@ -125,7 +129,7 @@ impl ResultView
     {
         div().flex().flex_wrap().gap_2().items_center().justify_between()
             .child(section_title(title))
-            .when(self.docked() && self.detail.is_object(), |bar|
+            .when(self.docked() && self.tab != Tab::Import && self.detail.is_object(), |bar|
             {
                 let button = control("network-change-source", "다른 결과 선택", 20);
                 bar.child(command(button, cx, |view, _| Some(view.source_focus())))
@@ -185,6 +189,7 @@ impl ResultView
             Tab::Field => self.field.chart_handle(),
             Tab::Advanced => Some(self.advanced.entry_handle()),
             Tab::Compare => self.comparison.entry_handle(&self.detail),
+            Tab::Import if !self.measurement.has_import_draft() => self.import.entry_handle(),
             _ => None,
         }
     }

@@ -145,7 +145,7 @@ impl ResultView
             study: StudyView::new(scroll, window, cx),
             sweep: SweepView::new(cx),
             export: ExportView::new(scroll, window, cx),
-            import: ImportView::new(cx),
+            import: ImportView::new(window, cx),
             measurement: MeasurementView::new(cx),
             target_assessment: TargetAssessmentView::new(scroll, window, cx),
             advanced: AdvancedView::new(scroll, window, cx),
@@ -514,7 +514,7 @@ impl ResultView
                 return panel.child(control("measurement-import-resume","가져오기와 측정 기록 검토로 돌아가기",45)
                     .on_click(cx.listener(|workspace, _, window, cx| measurement::editor::resume_import(workspace,window,cx))));
             }
-            return panel.child(self.import.render(cx));
+            return panel.child(self.import.render(project, cx));
         }
         if self.tab == Tab::Measurement
         {

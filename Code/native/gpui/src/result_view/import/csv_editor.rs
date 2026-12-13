@@ -5,7 +5,8 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use tracewave_core::{Error, Result, SelectedCsvColumns, SelectedNetworkFile};
 
-use crate::result_view::{array, measurement::editor::Input, status};
+use super::navigation::{Page, Pager, invoke};
+use crate::result_view::{array, measurement::editor::Input, status, workbench::command};
 use crate::workspace::{Workspace, control, named_control, section_title};
 
 const PAGE: usize = 4;
@@ -18,16 +19,21 @@ const CHOICES: [(&str, &str, &[(&str, &str)]); 5] = [
     ("complex_format","복소 표현",&[("RI","RI 실수·허수"),("MA","MA 크기·위상"),("DB","DB dB·위상")]),
 ];
 
+/// @brief 하나의 복소 행렬 원소에 대응하는 원문 수치 열이다.
 struct Pair
 {
     first: Input,
     second: Input,
 }
 
+/// @brief 원래 대응과 분리된 직접 입력값과 페이지 위치를 보존한다.
 pub(super) struct CsvEditor
 {
     seed: Option<SelectedCsvColumns>,
     choices: Map<String, Value>,
+    entry: FocusHandle,
+    header_pages: Pager,
+    pair_pages: Pager,
     count: Input,
     frequency: Input,
     ignores: Input,
@@ -44,6 +50,7 @@ pub(super) struct CsvEditor
 
 impl CsvEditor
 {
+    /// @brief 원문 열 제목과 이전 사용자 대응을 별도 입력에 채운다.
     pub(super) fn new(seed: Option<SelectedCsvColumns>, file: &SelectedNetworkFile, scroll: &ScrollHandle, window: &mut Window,
         cx: &mut Context<Workspace>) -> Self
     {
@@ -54,8 +61,26 @@ impl CsvEditor
         let frequency = Input::new("csv-edit-frequency-column","주파수 열 번호",number_text(&mapping["frequency_column"]),91,scroll,window,cx);
         let ignores = Input::new("csv-edit-ignored-columns","무시 열 번호, 쉼표로 구분",joined(&mapping["ignored_columns"]),92,scroll,window,cx);
         let impedance = Input::new("csv-edit-z0","포트 순서의 참조 임피던스 Ω, 비우면 미정",joined(&mapping["z0_ohm"]),93,scroll,window,cx);
-        let mut result = Self { seed,choices,count,frequency,ignores,impedance,ports:0,pairs:BTreeMap::new(),
-            offset:0,names:Vec::new(),names_offset:0,header_error:None,error:None,review:None };
+        let mut result = Self
+        {
+            seed,
+            choices,
+            entry: count.handle(cx),
+            header_pages: Pager::new(86, window, cx),
+            pair_pages: Pager::new(406, window, cx),
+            count,
+            frequency,
+            ignores,
+            impedance,
+            ports: 0,
+            pairs: BTreeMap::new(),
+            offset: 0,
+            names: Vec::new(),
+            names_offset: 0,
+            header_error: None,
+            error: None,
+            review: None,
+        };
         result.read_header(file);
         if let Some(ports) = result.seed.as_ref().and_then(|seed| seed.description().1["port_count"].as_u64())
             .and_then(|count| usize::try_from(count).ok()).filter(valid_count)
@@ -73,10 +98,12 @@ impl CsvEditor
         {
             for column in 0..ports
             {
-                self.pairs.entry((row,column)).or_insert_with(|| {
+                self.pairs.entry((row,column)).or_insert_with(||
+                {
                     let pair = previous.iter().find(|pair| pair["row"] == json!(row) && pair["column"] == json!(column))
                         .unwrap_or(&Value::Null);
-                    let input = |suffix, title, tab, value: &Value, window: &mut Window, cx: &mut Context<Workspace>| {
+                    let input = |suffix, title, tab, value: &Value, window: &mut Window, cx: &mut Context<Workspace>|
+                    {
                         Input::new(format!("csv-edit-{row}-{column}-{suffix}"),format!("P{} → P{} {title}",column+1,row+1),
                             number_text(value),tab,scroll,window,cx)
                     };
@@ -93,12 +120,14 @@ impl CsvEditor
         self.clear_diagnostic();
     }
 
+    /// @brief 입력 변경 뒤 이전 진단이 현재 값으로 오해되지 않게 한다.
     fn clear_diagnostic(&mut self)
     {
         self.error = None;
         self.review = None;
     }
 
+    /// @brief 사용자가 선택한 구분자와 첫 행 조건으로만 열 이름을 해석한다.
     fn read_header(&mut self, file: &SelectedNetworkFile)
     {
         self.names.clear();
@@ -115,11 +144,24 @@ impl CsvEditor
         }
     }
 
-    pub(super) fn refocus(&self, cx: &Context<Workspace>) -> FocusHandle
+    /// @brief 편집기 재진입에서 실제로 열린 입력으로 돌아간다.
+    pub(super) fn refocus(&self) -> FocusHandle
     {
-        self.count.handle(cx)
+        self.entry.clone()
     }
 
+    /// @brief 열 머리글과 복소 열 쌍의 페이지 위치를 별도로 관리한다.
+    pub(super) fn move_page(&mut self, table: Page, next: bool) -> Option<FocusHandle>
+    {
+        match table
+        {
+            Page::Pair => self.pair_pages.shift(&mut self.offset, self.ports * self.ports, PAGE, next),
+            Page::Header => self.header_pages.shift(&mut self.names_offset, self.names.len(), HEADER_PAGE, next),
+            _ => None,
+        }
+    }
+
+    /// @brief 적용한 포트 수와 현재의 대응만 코어에 전달한다.
     fn columns(&self, cx: &Context<Workspace>) -> Result<SelectedCsvColumns>
     {
         if self.ports == 0 || self.count.value(cx)?.trim().parse::<usize>().ok() != Some(self.ports)
@@ -139,7 +181,8 @@ impl CsvEditor
         mapping.insert("value_unit".to_owned(),json!(value_unit));
         let unsigned_list = pieces(self.ignores.value(cx)?).map(unsigned).collect::<Vec<_>>();
         mapping.insert("ignored_columns".to_owned(),json!(unsigned_list));
-        let reference: Vec<_> = pieces(self.impedance.value(cx)?).map(|value| {
+        let reference: Vec<_> = pieces(self.impedance.value(cx)?).map(|value|
+        {
             value.parse::<f64>().ok().filter(|value| value.is_finite()).map_or(Value::Null,|value| json!(value))
         }).collect();
         if !reference.is_empty()
@@ -154,27 +197,32 @@ impl CsvEditor
         Ok(SelectedCsvColumns::desktop_mapping(Value::Object(mapping),self.seed.as_ref()))
     }
 
+    /// @brief 입력 오류가 있으면 편집기를 유지하고 대응을 고칠 수 있도록 한다.
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        let common = CHOICES.into_iter().enumerate().map(|(index,(key,label,options))| {
+        let common = CHOICES.into_iter().enumerate().map(|(index,(key,label,options))|
+        {
             div().id(format!("csv-edit-{key}-choices")).role(Role::Group).aria_label(label)
                 .flex().flex_col().gap_1().child(section_title(label))
-                .child(div().flex().flex_wrap().gap_2().children(options.iter().enumerate().map(|(choice,(value,title))| {
+                .child(div().flex().flex_wrap().gap_2().children(options.iter().enumerate().map(|(choice,(value,title))|
+                {
                     let selected = choice_value(key,value);
                     let active = self.choices.get(key) == Some(&selected);
-                    named_control(format!("csv-edit-{key}-{choice}"),*title,60+index as isize*5+choice as isize)
-                        .role(Role::RadioButton).aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
-                        .on_click(super::action(cx,move |view,_| {
-                            if let Some((editor,file)) = view.import.csv_editor.as_mut().zip(view.import.csv_file.as_ref())
+                    let button = named_control(format!("csv-edit-{key}-{choice}"),*title,60+index as isize*5+choice as isize)
+                        .role(Role::RadioButton).aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)));
+                    command(button, cx, move |view, _|
+                    {
+                        if let Some((editor,file)) = view.import.csv_editor.as_mut().zip(view.import.csv_file.as_ref())
+                        {
+                            editor.choices.insert(key.to_owned(),selected.clone());
+                            editor.clear_diagnostic();
+                            if matches!(key,"header" | "delimiter")
                             {
-                                editor.choices.insert(key.to_owned(),selected.clone());
-                                editor.clear_diagnostic();
-                                if matches!(key,"header" | "delimiter")
-                                {
-                                    editor.read_header(file);
-                                }
+                                editor.read_header(file);
                             }
-                        }))
+                        }
+                        None
+                    })
                 })))
         });
         let total = self.ports*self.ports;
@@ -190,103 +238,105 @@ impl CsvEditor
             .when(!self.names.is_empty(), |pane| pane.child(self.header_names(cx)))
             .child(div().flex().flex_wrap().items_end().gap_2()
                 .child(self.count.render())
-                .child(control("csv-edit-set-port-count","포트 수를 행렬에 적용",90)
-                    .on_click(cx.listener(|view,_,window,cx| resize(view,window,cx)))))
+                .child(invoke(control("csv-edit-set-port-count", "포트 수를 행렬에 적용", 90), cx, resize)))
             .child(self.frequency.render()).child(self.ignores.render()).child(self.impedance.render())
             .when(total > 0, |panel| panel
                 .child(status("csv-editor-pair-count",format!("복소 열 쌍 {}–{end} / {total}개", self.offset+1)))
                 .children(page.map(|(_,pair)| div().flex().flex_wrap().gap_2().child(pair.first.render()).child(pair.second.render())))
-                .child(div().flex().flex_wrap().gap_2()
-                    .when(self.offset > 0, |row| row.child(page_button(false,cx)))
-                    .when(end < total, |row| row.child(page_button(true,cx)))))
+                .child(self.pair_pages.buttons(Page::Pair, self.offset, total, PAGE, cx)))
             .when_some(self.error.as_ref(), |panel,error| panel.child(
                 div().id("csv-edit-error").accessibility_id("csv-edit-error").role(Role::Alert)
                     .aria_label(error.clone()).child(error.clone())))
-            .when_some(self.review.as_ref(), |panel,review| panel.children(super::review_issues(review)))
+            .when_some(self.review.as_ref(), |panel,review| panel.children(super::preview::review_issues(review)))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("csv-edit-review","입력한 열 대응 검토",410)
-                    .on_click(cx.listener(|view,_,window,cx| review(view,window,cx))))
-                .child(control("csv-edit-cancel","대응 편집 취소",411)
-                    .on_click(super::action_with_focus(cx, |view,_| {
-                        view.import.csv_editor = None;
-                        Some(view.import.mapping_edit_focus.clone())
-                    }))))
+                .child(invoke(control("csv-edit-review", "입력한 열 대응 검토", 410), cx, review))
+                .child(command(control("csv-edit-cancel", "대응 편집 취소", 411), cx, |view, _|
+                {
+                    view.import.csv_editor = None;
+                    Some(view.import.mapping_edit_focus.handle())
+                })))
     }
 
     /// @brief 파서가 읽은 열 이름을 번호와 함께 페이지 단위로 표시한다.
     fn header_names(&self, cx: &mut Context<Workspace>) -> Div
     {
         let end = (self.names_offset+HEADER_PAGE).min(self.names.len());
-        let names = self.names[self.names_offset..end].iter().enumerate().map(|(index,name)| {
+        let names = self.names[self.names_offset..end].iter().enumerate().map(|(index,name)|
+        {
             let index = self.names_offset+index;
-            let label = if name.is_empty() { "이름 없음" } else { name };
+            let label = if name.is_empty()
+            {
+                "이름 없음"
+            }
+            else
+            {
+                name
+            };
             status(format!("csv-header-column-{index}"),format!("{index} · {label}"))
         });
         div().flex().flex_col().gap_2()
             .child(section_title("파일의 열 이름"))
             .child(div().flex().flex_wrap().gap_2().children(names))
-            .child(div().flex().flex_wrap().gap_2()
-                .when(self.names_offset > 0, |row| row.child(header_button(false,cx)))
-                .when(end < self.names.len(), |row| row.child(header_button(true,cx))))
+            .child(self.header_pages.buttons(Page::Header, self.names_offset, self.names.len(), HEADER_PAGE, cx))
     }
 }
 
+/// @brief 지원하는 범위의 포트 수만 허용한다.
 fn valid_count(count: &usize) -> bool
 {
     (1..=SelectedCsvColumns::MAX_PORTS).contains(count)
 }
 
+/// @brief 첫 행 여부는 문자열 대신 실제 논릿값으로 저장한다.
 fn choice_value(key: &str, value: &str) -> Value
 {
-    if key == "header" { json!(value == "true") } else { json!(value) }
+    if key == "header"
+    {
+        json!(value == "true")
+    }
+    else
+    {
+        json!(value)
+    }
 }
 
+/// @brief 미지정 숫자는 0으로 채우지 않는다.
 fn number_text(value: &Value) -> String
 {
-    if value.is_number() { value.to_string() } else { String::new() }
+    if value.is_number()
+    {
+        value.to_string()
+    }
+    else
+    {
+        String::new()
+    }
 }
 
+/// @brief 원래 순서대로 열 번호와 임피던스를 입력 문자열로 복구한다.
 fn joined(value: &Value) -> String
 {
     array(value).iter().map(number_text).collect::<Vec<_>>().join(", ")
 }
 
+/// @brief 부호 없는 정수가 아니면 유효하지 않은 입력으로 전달한다.
 fn unsigned(value: &str) -> Value
 {
     value.trim().parse::<u64>().ok().map_or(Value::Null, |value| json!(value))
 }
 
+/// @brief 전체 공란과 목록 사이의 공란을 구별한다.
 fn pieces(value: &str) -> impl Iterator<Item = &str>
 {
     (!value.trim().is_empty()).then_some(value).into_iter().flat_map(|input| input.split(',').map(str::trim))
 }
 
-fn page_button(next: bool, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
-{
-    let (id, title, index) = if next { ("csv-edit-next","다음 복소 열 쌍",407) } else { ("csv-edit-prev","이전 복소 열 쌍",406) };
-    control(id,title,index).on_click(super::action(cx,move |view,_| {
-        if let Some(editor) = view.import.csv_editor.as_mut()
-        {
-            editor.offset = if next { editor.offset+PAGE } else { editor.offset.saturating_sub(PAGE) };
-        }
-    }))
-}
-
-fn header_button(next: bool, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
-{
-    let (id,title,index) = if next { ("csv-header-next","다음 열 이름",87) } else { ("csv-header-prev","이전 열 이름",86) };
-    control(id,title,index).on_click(super::action(cx,move |view,_| {
-        if let Some(editor) = view.import.csv_editor.as_mut()
-        {
-            editor.names_offset = if next { editor.names_offset+HEADER_PAGE } else { editor.names_offset.saturating_sub(HEADER_PAGE) };
-        }
-    }))
-}
-
+/// @brief 실제 지원하는 포트 수를 확인한 뒤 주파수 입력으로 이동한다.
 fn resize(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let scroll = workspace.scroll.clone();
-    workspace.update_results(|view,_| {
+    workspace.update_results(|view,_|
+    {
         if let Some(editor) = view.import.csv_editor.as_mut()
         {
             let count = editor.count.value(cx).ok().and_then(|value| value.trim().parse::<usize>().ok()).filter(valid_count);
@@ -298,20 +348,23 @@ fn resize(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
             else
             {
                 editor.error = Some(format!("E_SCHEMA 포트 수는 1~{}의 정수로 입력하세요.",SelectedCsvColumns::MAX_PORTS));
-                editor.refocus(cx).focus(window,cx);
+                editor.refocus().focus(window,cx);
             }
         }
     });
     cx.notify();
 }
 
+/// @brief 검토에 성공한 경우에만 기존 열 대응을 바꾸고 편집 진입점으로 돌아간다.
 fn review(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
-    let focus = workspace.update_results(|view,project| {
+    let focus = workspace.update_results(|view,project|
+    {
         let file = view.import.csv_file.clone()?;
         let editor = view.import.csv_editor.as_mut()?;
         editor.clear_diagnostic();
-        let checked = editor.columns(cx).and_then(|columns| {
+        let checked = editor.columns(cx).and_then(|columns|
+        {
             project.preview_selected_network_file_with_interpretation(&file,tracewave_core::NetworkFileFormat::Csv(&columns))
                 .map(|(review,interpretation)| (columns,review,interpretation))
         });
@@ -319,11 +372,21 @@ fn review(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
         {
             Ok((columns,review,interpretation)) if review["can_apply"] == true =>
             {
-                view.import.draft = Some(super::Draft {file,format:super::ImportFormat::Csv(columns),review,interpretation,
-                    command:uuid::Uuid::new_v4(),offset:0,mapping_offset:0,invalidated:false});
+                view.import.draft = Some(super::Draft
+                {
+                    file,
+                    format: super::ImportFormat::Csv(columns),
+                    review,
+                    interpretation,
+                    command: uuid::Uuid::new_v4(),
+                    offset: 0,
+                    mapping_offset: 0,
+                    invalidated: false,
+                });
                 view.import.csv_editor = None;
+                view.import.rejected = None;
                 view.import.notice = Some(("입력한 열 대응으로 원문 검토를 완료했습니다.".to_owned(),false));
-                Some(view.import.mapping_edit_focus.clone())
+                Some(view.import.mapping_edit_focus.handle())
             }
             Ok((_,review,_)) =>
             {
