@@ -170,7 +170,8 @@ impl Workspace
         }
         else
         {
-            layout.child(sidebar).child(drawing)
+            layout.when(crate::preferences::layout(cx).design_reversed, |row| row.flex_row_reverse())
+                .child(sidebar).child(drawing)
         }
     }
 }

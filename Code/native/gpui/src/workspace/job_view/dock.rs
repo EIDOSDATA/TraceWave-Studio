@@ -35,20 +35,32 @@ impl Workspace
                 view.events.is_none() && view.log.is_none()),
             JobDock::Events => self.pane == Pane::Jobs && self.jobs.as_ref().is_some_and(|view| view.events.is_some()),
         };
-        let preview = match self.job_dock
+        let layout = crate::preferences::layout(cx);
+        let hidden = match self.pane
         {
-            JobDock::Jobs => self.dock_jobs(cx),
-            JobDock::Events => self.dock_events(),
-            JobDock::Problems => self.problems.as_ref().map_or_else(
-                || empty_notice("job-dock-problem-empty", "검사한 입력이 없습니다."),
-                |problems| problems.render_preview(&self.project).px(px(10.)).py(px(3.))),
+            Pane::Design => layout.design_summary_hidden,
+            Pane::Results => layout.hide_results_summary(),
+            _ => false,
         };
+        let preview = (!hidden).then(||
+        {
+            let content = match self.job_dock
+            {
+                JobDock::Jobs => self.dock_jobs(cx),
+                JobDock::Events => self.dock_events(),
+                JobDock::Problems => self.problems.as_ref().map_or_else(
+                    || empty_notice("job-dock-problem-empty", "검사한 입력이 없습니다."),
+                    |problems| problems.render_preview(&self.project).px(px(10.)).py(px(3.))),
+            };
+            div().id("job-dock-preview").accessibility_id("job-dock-preview")
+                .role(Role::Group).aria_label("하단 요약").w_full().child(content)
+        });
         div().id("project-with-job-dock").w_full().flex().flex_col().flex_1().min_h_0().gap(px(4.)).child(contents)
             .child(div().id("job-dock").accessibility_id("job-dock").role(Role::Group)
                 .aria_label("하단 작업과 로그").flex_none().w_full().flex().flex_col()
                 .border_1().border_color(rgb(DIVIDER)).bg(rgb(PAPER))
                 .text_size(px(13.)).line_height(px(18.)).text_color(rgb(INK))
-                .child(self.dock_tabs(expanded, cx)).child(preview))
+                .child(self.dock_tabs(expanded, cx)).children(preview))
     }
 
     /// @brief 선택한 요약은 밑줄로, 키보드 초점은 배경색으로 구분한다.

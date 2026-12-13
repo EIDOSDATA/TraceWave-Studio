@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::path::Path;
 
+mod docking;
 mod shortcuts;
+pub use docking::DesktopDocking;
 pub use shortcuts::DesktopShortcuts;
 
 const FILE: &str = "studio-preferences.json";
@@ -32,6 +34,8 @@ struct Stored
 {
     schema: u16,
     preferences: DesktopPreferences,
+    #[serde(default, skip_serializing_if = "DesktopDocking::is_default")]
+    docking: DesktopDocking,
 }
 
 impl DesktopPreferences
@@ -39,10 +43,16 @@ impl DesktopPreferences
     /// @brief 사용자별 파일을 읽고 처음 시작하는 경우 기본값을 반환한다.
     pub fn read(settings: &Path) -> Result<Self>
     {
+        Self::read_with_docking(settings).map(|(preferences, _)| preferences)
+    }
+
+    /// @brief 같은 파일에서 화면 설정과 작업대 배치를 한 번에 읽고 구형 파일은 그대로 유지한다.
+    pub fn read_with_docking(settings: &Path) -> Result<(Self, DesktopDocking)>
+    {
         let raw = match read_limited(&settings.join(FILE), 4096)
         {
             Ok(raw) => raw,
-            Err(Error::Io(error)) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            Err(Error::Io(error)) if error.kind() == ErrorKind::NotFound => return Ok((Self::default(), DesktopDocking::default())),
             Err(error) => return Err(error),
         };
         let row: Stored = serde_json::from_slice(&raw)?;
@@ -51,25 +61,39 @@ impl DesktopPreferences
             return Err(Error::Version("환경설정 파일의 버전을 지원하지 않습니다."));
         }
         row.preferences.shortcuts.validate()?;
-        Ok(row.preferences)
+        Ok((row.preferences, row.docking))
     }
 
-    /// @brief 사용자가 편집을 시작할 때 읽은 설정과 비교하고 전체 파일을 원자적으로 교체한다.
-    /// @details 동시 편집 검사가 끝난 뒤 값이 같으면 구형 파일의 생략 필드와 원문을 보존한다.
-    /// @return 다른 창이 저장 중이면 대기하지 않고 초안을 재시도할 수 있는 충돌을 반환한다.
+    /// @brief 기존 표시 설정 호출자는 저장 중인 배치를 변경하지 않는다.
     pub fn apply(self, settings: &Path, expected: Self) -> Result<()>
+    {
+        self.persist(settings, expected, None)
+    }
+
+    /// @brief 배치를 편집하는 설정 창은 읽었던 화면과 배치가 모두 일치할 때만 저장한다.
+    pub fn apply_with_docking(
+        self, settings: &Path, expected: Self, docking: DesktopDocking, prior: DesktopDocking,
+    ) -> Result<()>
+    {
+        self.persist(settings, expected, Some((docking, prior)))
+    }
+
+    /// @brief 공유 잠금 안에서 마지막 값을 확인하고 동일한 원자 교체로 두 설정을 함께 기록한다.
+    fn persist(self, settings: &Path, expected: Self, change: Option<(DesktopDocking, DesktopDocking)>) -> Result<()>
     {
         self.shortcuts.validate()?;
         let _guard = crate::settings_lock::acquire(settings, LOCK)?;
-        if Self::read(settings)? != expected
+        let (current, original) = Self::read_with_docking(settings)?;
+        if current != expected || change.is_some_and(|(_, prior)| prior != original)
         {
             return Err(Error::Conflict("다른 창에서 환경설정을 바꿨습니다. 설정 창을 다시 여십시오."));
         }
-        if self == expected && settings.join(FILE).is_file()
+        let docking = change.map_or(original, |(next, _)| next);
+        if self == expected && docking == original && settings.join(FILE).is_file()
         {
             return Ok(());
         }
-        write_atomic_state(settings, FILE, &Stored {schema:SCHEMA, preferences:self})
+        write_atomic_state(settings, FILE, &Stored { schema: SCHEMA, preferences: self, docking })
     }
 }
 
@@ -77,6 +101,7 @@ impl DesktopPreferences
 mod tests
 {
     mod accessibility;
+    mod docking;
     mod persistence;
 
     use std::fs;

@@ -3,29 +3,38 @@
 use std::path::PathBuf;
 
 use gpui::{App, Context, Div, Entity, FocusHandle, Global, Role, ScrollHandle, Subscription, Window, div, prelude::*, px, rgb};
-use tracewave_core::DesktopPreferences;
+use tracewave_core::{DesktopDocking, DesktopPreferences};
 
 use crate::note::Note;
 use crate::recent_projects::settings_directory;
 use crate::workspace::{label, section_title};
 
 mod accessibility;
+mod docking;
 mod keyboard;
 pub(crate) use accessibility::{SystemColors, system_colors};
 pub(crate) use keyboard::Command as ShortcutCommand;
 
 #[derive(Default)]
-struct Applied(DesktopPreferences);
+struct Applied(DesktopPreferences, DesktopDocking);
 
 impl Global for Applied {}
 
 /// @brief 창을 열기 전에 사용자의 마지막 적용값을 읽는다.
 pub(super) fn initialize(cx: &mut App)
 {
-    let saved = settings_directory().and_then(|settings| DesktopPreferences::read(&settings).ok()).unwrap_or_default();
-    cx.set_global(Applied(saved));
+    let (saved, layout) = settings_directory().and_then(|settings| DesktopPreferences::read_with_docking(&settings).ok())
+        .unwrap_or_default();
+    cx.set_global(Applied(saved, layout));
 }
 
+/// @brief 비동기 저장을 마친 배치만 열려 있는 설계와 결과에 반영한다.
+pub(crate) fn layout(cx: &App) -> DesktopDocking
+{
+    cx.try_global::<Applied>().map(|global| global.1).unwrap_or_default()
+}
+
+/// @brief 표시와 단축키의 기존 조회 경로를 유지한다.
 pub(super) fn current(cx: &App) -> DesktopPreferences
 {
     cx.try_global::<Applied>().map(|global| global.0).unwrap_or_default()
@@ -50,6 +59,9 @@ pub(super) struct PreferencesView
     directory: Option<PathBuf>,
     saved: Option<DesktopPreferences>,
     draft: DesktopPreferences,
+    original_layout: DesktopDocking,
+    draft_layout: DesktopDocking,
+    controls: docking::Controls,
     writing: bool,
     display_focus: FocusHandle,
     section: Section,
@@ -68,25 +80,32 @@ impl PreferencesView
     {
         let directory = settings_directory();
         let read = directory.as_ref().ok_or_else(|| "사용자 상태 폴더를 찾을 수 없습니다.".to_owned())
-            .and_then(|path| DesktopPreferences::read(path).map_err(|error| error.to_string()));
-        let (saved, status) = match read
+            .and_then(|path| DesktopPreferences::read_with_docking(path).map_err(|error| error.to_string()));
+        let (saved, original_layout, status) = match read
         {
-            Ok(saved) => (Some(saved), None),
-            Err(error) => (None, Some((error,true))),
+            Ok((saved, layout)) => (Some(saved), layout, None),
+            Err(error) => (None, layout(cx), Some((error, true))),
         };
         cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
         let display_focus = cx.focus_handle().tab_index(1).tab_stop(true);
         display_focus.focus(window,cx);
         let shortcut_query = cx.new(|cx| Note::new("preferences-key-query", "명령 검색 · 이름 또는 단축키", cx).with_tab_index(10));
         let observe_shortcut_query = cx.observe(&shortcut_query, |_, _, cx| cx.notify());
-        Self {
+        let body_scroll = ScrollHandle::new();
+        let controls = docking::Controls::new(&body_scroll, window, cx);
+        Self
+        {
+            original_layout,
+            draft_layout: original_layout,
+            controls,
             directory, saved, draft: saved.unwrap_or_else(|| current(cx)), writing: false, display_focus,
-            section: Section::Display, body_scroll: ScrollHandle::new(), shortcut_query, shortcut_selection: ShortcutCommand::Palette,
+            section: Section::Display, body_scroll, shortcut_query, shortcut_selection: ShortcutCommand::Palette,
             capturing_shortcut: false, capture_button: cx.focus_handle().tab_index(20).tab_stop(true),
             _observe_shortcut_query: observe_shortcut_query, status,
         }
     }
 
+    /// @brief 저장 작업이 진행되는 동안에는 설정 창을 닫지 않는다.
     pub(super) fn can_close(&self) -> bool
     {
         !self.writing
@@ -99,25 +118,33 @@ impl PreferencesView
         {
             return;
         };
-        if self.writing || self.draft == saved
+        if self.writing || (self.draft == saved && self.original_layout == self.draft_layout)
         {
             return;
         }
         let path = directory.clone();
         let selected = self.draft;
+        let docking = self.draft_layout;
+        let original = self.original_layout;
         self.writing = true;
         self.status = Some(("환경설정 저장 중".to_owned(),false));
-        cx.spawn(async move |entity, cx| {
-            let outcome = cx.background_executor().spawn(async move { selected.apply(&path,saved) }).await;
-            let _ = entity.update(cx, |view, cx| {
+        cx.spawn(async move |entity, cx|
+        {
+            let outcome = cx.background_executor().spawn(async move
+            {
+                selected.apply_with_docking(&path, saved, docking, original)
+            }).await;
+            let _ = entity.update(cx, |view, cx|
+            {
                 view.writing = false;
                 match outcome
                 {
                     Ok(()) =>
                     {
                         view.saved = Some(selected);
+                        view.original_layout = docking;
                         view.status = Some(("환경설정을 적용했습니다.".to_owned(),false));
-                        cx.set_global(Applied(selected));
+                        cx.set_global(Applied(selected, docking));
                         cx.refresh_windows();
                     }
                     Err(error) => view.status = Some((format!("환경설정 저장 실패. {error}"),true)),
@@ -139,16 +166,13 @@ impl PreferencesView
         }
     }
 
+    /// @brief 배치와 접근성, 키보드 편집은 같은 초안을 공유한다.
     fn content(&self, scale_factor: f32, colors: Option<SystemColors>, cx: &mut Context<Self>) -> Div
     {
         let contents = div().flex().flex_col().gap_3().w_full();
         match self.section
         {
-            Section::Display => contents
-                .child(section_title("글자와 컨트롤 크기"))
-                .child(accessibility::system_label("preferences-dpi", format!("현재 디스플레이 배율 {:.0}%", 100. * scale_factor), colors))
-                .child(toggle("preferences-large", "앱 글자와 컨트롤 125%", self.draft.larger_controls, 4, colors)
-                    .on_click(cx.listener(|view, _, _, cx| view.edit(|draft| draft.larger_controls = !draft.larger_controls, cx)))),
+            Section::Display => self.display_settings(scale_factor, colors, cx),
             Section::Keyboard => self.keyboard_content(contents, colors, cx),
             Section::Accessibility => self.accessibility_content(contents, scale_factor, colors, cx),
         }
@@ -161,12 +185,13 @@ impl Render for PreferencesView
     {
         scale(window,cx);
         let colors = system_colors(current(cx));
-        let dirty = self.saved.is_some_and(|saved| saved != self.draft);
+        let dirty = self.saved.is_some_and(|saved| saved != self.draft || self.original_layout != self.draft_layout);
         let status = self.status.as_ref().map_or_else(|| {
             if dirty {"미적용 환경설정".to_owned()} else {"저장된 환경설정".to_owned()}
         }, |status| status.0.clone());
         let mut tabs = div().id("preferences-sections").role(Role::TabList).aria_label("환경설정 항목")
-            .flex().flex_wrap().gap_2();
+            .w_full().flex().flex_wrap().gap_1()
+            .when(colors.is_none(), |tabs| tabs.border_b_1().border_color(rgb(0xd5deea)));
         for (index, (section,title,id)) in [
             (Section::Display,"화면 / 배치","preferences-display"),
             (Section::Keyboard,"키보드","preferences-keyboard"),
@@ -176,7 +201,9 @@ impl Render for PreferencesView
             let selected = self.section == section;
             let tab = accessibility::system_control(id, title, 1 + index as isize, colors, selected).role(Role::Tab).aria_selected(selected)
                 .when(section == Section::Display, |tab| tab.track_focus(&self.display_focus))
-                .when(colors.is_none() && selected, |tab| tab.bg(rgb(0xdceaf8)));
+                .when(colors.is_none(), |tab| tab.rounded(px(0.)).border_color(rgb(0xffffff)).bg(rgb(0xffffff))
+                    .focus(|style| style.border_color(rgb(0x1464ce)).bg(rgb(0xe7f1ff))))
+                .when(colors.is_none() && selected, |tab| tab.border_b_2().border_color(rgb(0x1464ce)).text_color(rgb(0x1157b3)));
             tabs = tabs.child(tab
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.section = section;
@@ -185,7 +212,8 @@ impl Render for PreferencesView
                     cx.notify();
                 })));
         }
-        super::panel()
+        super::panel().p_3().gap_2()
+            .when(colors.is_none(), |panel| panel.bg(rgb(0xffffff)).text_color(rgb(0x20344c)))
             .when_some(colors, |panel, colors| panel.bg(rgb(colors.background)).text_color(rgb(colors.foreground)))
             .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
                 if view.capturing_shortcut && view.capture_button.is_focused(window)
@@ -219,7 +247,14 @@ impl Render for PreferencesView
                 .aria_label(status.clone()).child(status))
             .child(div().flex().flex_wrap().gap_2()
                 .child(accessibility::system_control("preferences-default", "기본값", 25, colors, false)
-                    .on_click(cx.listener(|view, _, _, cx| view.edit(|draft| *draft = DesktopPreferences::default(),cx))))
+                    .on_click(cx.listener(|view, _, _, cx|
+                    {
+                        if view.saved.is_some() && !view.writing
+                        {
+                            view.draft_layout = DesktopDocking::default();
+                            view.edit(|draft| *draft = DesktopPreferences::default(), cx);
+                        }
+                    })))
                 .child(accessibility::system_control("preferences-cancel", if dirty {"변경 취소"} else {"닫기"}, 26, colors, false)
                     .on_click(cx.listener(|view, _, window, _| {
                         if view.can_close()

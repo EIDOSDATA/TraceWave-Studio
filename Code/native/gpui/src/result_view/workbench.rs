@@ -61,9 +61,11 @@ impl ResultView
         {
             return workbench.child(content.child(self.related_views(project, cx)));
         }
+        let reversed = side_widths(width).is_some() && crate::preferences::layout(cx).reverse_results();
         let sources = div().id("results-source-panel").accessibility_id("results-source-panel")
             .role(Role::Group).min_h_0().flex_none().bg(rgb(0xffffff))
-            .border_r_1().border_color(rgb(0xd5deea)).overflow_y_scroll();
+            .when(reversed, |panel| panel.border_l_1()).when(!reversed, |panel| panel.border_r_1())
+            .border_color(rgb(0xd5deea)).overflow_y_scroll();
         let sources = if self.tab == Tab::Studies
         {
             sources.aria_label("수렴 연구 선택").track_scroll(self.study.list_scroll()).child(self.study.render_list(cx))
@@ -74,7 +76,8 @@ impl ResultView
         };
         let conditions = div().id("results-properties").accessibility_id("results-properties")
             .role(Role::Group).aria_label("결과 속성").flex_none().bg(rgb(0xffffff))
-            .border_l_1().border_color(rgb(0xd5deea))
+            .when(reversed, |panel| panel.border_r_1()).when(!reversed, |panel| panel.border_l_1())
+            .border_color(rgb(0xd5deea))
             .child(div().px_3().py_2().text_sm().font_weight(FontWeight::SEMIBOLD)
                 .bg(rgb(0xf4f7fb)).text_color(rgb(0x526981)).child("속성"))
             .child(self.properties(project));
@@ -89,12 +92,13 @@ impl ResultView
         if let Some((left, right)) = side_widths(width)
         {
             return workbench.child(div().flex().flex_1().min_h_0().w_full()
+                .when(reversed, |row| row.flex_row_reverse())
                 .child(sources.w(left)).child(content.child(body)).child(conditions.w(right).overflow_y_scroll()));
         }
         workbench.child(content.child(sources.w_full().max_h(px(192.))).child(body).child(conditions.w_full()))
     }
 
-    /// @brief 분석 탭에서 제공하는 속성만 오른쪽에 표시한다.
+    /// @brief 분석 탭에서 제공하는 속성만 작업대의 속성 패널에 표시한다.
     pub(super) fn docked(&self) -> bool
     {
         matches!(self.tab, Tab::Network | Tab::Smith | Tab::Power | Tab::Targets | Tab::Pattern

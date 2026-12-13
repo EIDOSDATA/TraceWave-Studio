@@ -203,7 +203,7 @@ impl Workspace
             .children(self.geometry_property_button(cx).map(|button| button.text_size(px(13.)).border_color(rgb(DIVIDER))))
     }
 
-    /// @brief 넓은 창에서 도면에 남는 폭을 배정하고 편집기와 기존 결과를 오른쪽에 유지한다.
+    /// @brief 선택한 패널 순서에서도 도면을 중앙에 두고 편집기와 결과의 폭을 보존한다.
     pub(super) fn wide_board(&self, viewport: Size<Pixels>, detail: AnyElement, cx: &mut Context<Self>) -> Stateful<Div>
     {
         let left = (viewport.width * 0.146).clamp(px(216.), px(280.));
@@ -212,6 +212,7 @@ impl Workspace
         div().id("design-layout").accessibility_id("design-layout")
             .role(Role::Group).aria_label("프로젝트와 속성을 함께 보는 설계")
             .w_full().flex().items_stretch().gap_3()
+            .when(crate::preferences::layout(cx).design_reversed, |row| row.flex_row_reverse())
             .child(side("design-navigation", "프로젝트 탐색", left).child(self.design_navigation(cx)))
             .child(div().flex_1().self_start().min_w_0().child(self.board_panel(height, cx)))
             .child(side("design-inspector", "속성과 결과", right)
