@@ -1,6 +1,6 @@
 //! @brief 네트워크 결과의 원본 목록, 작업 탭과 봉인 조건을 창의 유효 폭에 맞춰 배치한다.
 
-use super::{ResultView, Tab, Workspace, control, section_title, status};
+use super::{ResultView, Tab, Workspace, control, section_title};
 use gpui::{AccessibleAction, Context, Div, FocusHandle, FontWeight, Pixels, Role, Stateful, div, prelude::*, px, rgb};
 use serde_json::Value;
 use std::rc::Rc;
@@ -81,7 +81,10 @@ impl ResultView
             .child(div().px_3().py_2().text_sm().font_weight(FontWeight::SEMIBOLD)
                 .bg(rgb(0xf4f7fb)).text_color(rgb(0x526981)).child("속성"))
             .child(self.properties(project));
+        let empty = self.detail.is_null() && matches!(self.tab,
+            Tab::Network | Tab::Smith | Tab::Power | Tab::Pattern | Tab::Polarization | Tab::Field);
         let body = div().w_full().min_w_0().flex().flex_col().gap_2()
+            .when(empty && side_widths(width).is_some(), |body| body.flex_grow(1.))
             .child(self.result(project, cx))
             .when_some(self.error.as_ref(), |body, error|
             {
@@ -130,9 +133,7 @@ impl ResultView
         }
         if self.detail.is_null()
         {
-            return div().flex().flex_col().p_3().gap_2()
-                .child(section_title("결과 조건").text_sm().font_weight(FontWeight::SEMIBOLD))
-                .child(status("results-properties-empty", "결과를 선택하면 입력 개정과 포트 기준을 표시합니다.".to_owned()));
+            return self.empty_properties();
         }
         match self.tab
         {

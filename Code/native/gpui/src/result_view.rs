@@ -109,6 +109,7 @@ pub(crate) struct ResultView
     matching: MatchingView,
     transform: TransformView,
     source_list: SourceList,
+    empty: empty::EmptyView,
     previous_frequency: FocusHandle,
     next_frequency: FocusHandle,
     frequency_anchor: ScrollAnchor,
@@ -152,6 +153,7 @@ impl ResultView
             matching: MatchingView::new(window, cx),
             transform: TransformView::new(cx),
             source_list: SourceList::new(window, cx),
+            empty: empty::EmptyView::new(window, cx),
             previous_frequency,
             next_frequency,
             frequency_anchor,
@@ -305,6 +307,7 @@ impl ResultView
         {
             Ok(page) =>
             {
+                self.empty.remember_publication(project, self.scope, &page);
                 self.page = page;
                 self.error = None;
             }
