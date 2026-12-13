@@ -29,7 +29,7 @@ impl ReviewState
             Self::Empty => "원본 파일을 선택하세요.",
             Self::Pending => "파일 선택 중",
             Self::Mapping => "CSV 열과 포트 대응이 필요합니다.",
-            Self::Editing => "CSV 열 대응 편집 중 · 아직 반영되지 않음",
+            Self::Editing => "열과 포트 대응 편집 중 · 아직 반영되지 않음",
             Self::Rejected => "검토 오류 · 형식과 원문 확인 필요",
             Self::Retained => "교체 실패 · 이전 검토를 보존했습니다.",
             Self::Conflict => "원본 또는 열 대응이 바뀌었습니다. 해당 파일을 다시 선택하세요.",
@@ -67,7 +67,7 @@ impl ImportView
         {
             return ReviewState::Pending;
         }
-        if self.csv_editor.is_some()
+        if self.csv_editor.is_some() || self.port_editor.is_some()
         {
             return ReviewState::Editing;
         }
@@ -120,29 +120,20 @@ impl ImportView
     /// @brief 새 원문과 열 대응의 검토를 마친 뒤에만 기존 검토와 교체한다.
     pub(super) fn inspect(&mut self, project: &Project, file: Rc<SelectedNetworkFile>, format: ImportFormat)
     {
-        match project.preview_selected_network_file_with_interpretation(&file, format.core())
+        let links = self.reuse_links(&file, &format);
+        match Draft::checked(project, file.clone(), format, links)
         {
-            Ok((review, _)) if review["can_apply"] != true && self.draft.is_some() =>
+            Ok(draft) if !draft.eligible() && self.draft.is_some() =>
             {
-                self.reject(Some(review), format!("{} · 새 자료의 검토에 실패했습니다.", file.name()));
+                self.reject(Some(draft.review), format!("{} · 새 자료의 검토에 실패했습니다.", file.name()));
             }
-            Ok((review, interpretation)) =>
+            Ok(draft) =>
             {
                 self.registered = None;
                 self.rejected = None;
                 self.notice = None;
-                self.csv_file = matches!(format, ImportFormat::Csv(_)).then(|| file.clone());
-                self.draft = Some(Draft
-                {
-                    file,
-                    format,
-                    review,
-                    interpretation,
-                    command: Uuid::new_v4(),
-                    offset: 0,
-                    mapping_offset: 0,
-                    invalidated: false,
-                });
+                self.csv_file = matches!(draft.format, ImportFormat::Csv(_)).then(|| file.clone());
+                self.draft = Some(draft);
             }
             Err(error) => self.reject(None, error.to_string()),
         }
@@ -162,7 +153,7 @@ impl ImportView
             {
                 if let Some(draft) = &self.draft
                 {
-                    self.inspect(project, draft.file.clone(), draft.format.clone());
+                    self.inspect(project, draft.source.clone(), draft.format.clone());
                 }
             }
             _ => {}

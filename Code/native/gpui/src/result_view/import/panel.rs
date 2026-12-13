@@ -17,6 +17,10 @@ impl ImportView
             .child(status("import-source-preservation", "등록할 때 원문과 변환 조건을 함께 보존합니다.".to_owned()))
             .child(self.steps(state, cx))
             .child(status("import-review-state", state.label().to_owned()).text_color(rgb(0x1157b3)));
+        if let Some((editor, draft)) = self.port_editor.as_ref().zip(self.draft.as_ref())
+        {
+            return panel.child(editor.render(draft, cx));
+        }
         if let Some((editor, file)) = self.csv_editor.as_ref().zip(self.csv_file.as_ref())
         {
             return panel.child(csv_file(file)).child(editor.render(cx));
@@ -66,6 +70,10 @@ impl ImportView
                 panel = panel
                     .child(self.conditions_focus.track(section("import-review-ports", "포트와 기준면")
                         .child(draft.conditions())))
+                    .child(draft.port_summary())
+                    .when(matches!(state, ReviewState::Ready | ReviewState::Stale), |panel| panel.child(
+                        self.ports_focus.track(invoke(control("import-ports-edit", "급전과 기준면 대응", 47), cx, super::ports::open))))
+                    .child(draft.channel_controls(&self.channel_focus, cx))
                     .child(self.review_focus.track(section("import-review-samples", "가져오기 검토")
                         .child(draft.samples(&self.samples, cx))));
             }
@@ -179,7 +187,7 @@ impl ImportView
                 row.child(self.reset_focus.track(command(control("touchstone-reset", "검토 취소", 53), cx, |view, _|
                 {
                     let import = &mut view.import;
-                    if import.pending.is_some() || import.csv_editor.is_some()
+                    if import.pending.is_some() || import.csv_editor.is_some() || import.port_editor.is_some()
                     {
                         return None;
                     }

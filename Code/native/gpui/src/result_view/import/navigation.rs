@@ -106,14 +106,14 @@ impl Pager
                     Page::Header | Page::Pair => import.csv_editor.as_mut()?.move_page(table, next),
                     Page::Sample | Page::Mapping =>
                     {
-                        if import.csv_editor.is_some()
+                        if import.csv_editor.is_some() || import.port_editor.is_some()
                         {
                             return None;
                         }
                         let draft = import.draft.as_mut()?;
                         if table == Page::Sample
                         {
-                            let count = array(&draft.review["page"]["samples"]).len();
+                            let count = draft.sample_count();
                             import.samples.shift(&mut draft.offset, count, ROWS_PER_PAGE, next)
                         }
                         else if let ImportFormat::Csv(columns) = &draft.format

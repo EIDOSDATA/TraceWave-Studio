@@ -32,8 +32,19 @@ impl Draft
     pub(super) fn samples(&self, pager: &Pager, cx: &mut Context<Workspace>) -> Div
     {
         let detail = &self.review["descriptor"];
-        let rows = array(&self.review["page"]["samples"]);
-        let total = self.review["page"]["total"].as_u64().unwrap_or(0);
+        let total = self.sample_count();
+        let page = match self.matrix.page(self.channel, self.offset, ROWS_PER_PAGE)
+        {
+            Ok(page) => page,
+            Err(error) =>
+            {
+                let message = error.to_string();
+                return div().child(div().id("import-channel-error").accessibility_id("import-channel-error")
+                    .role(Role::Alert).aria_label(message.clone()).child(message));
+            }
+        };
+        let rows = array(&page["samples"]);
+        let channel = self.channel_name();
         let kind = detail["parameter_kind"].as_str().unwrap_or_default();
         let (magnitude_key, magnitude_label) = match (kind, detail["unit"].as_str())
         {
@@ -44,14 +55,18 @@ impl Draft
         };
         let variable_reference = detail["z0_frequency_dependent"] == true;
         let (scale, frequency) = frequency_unit(detail["frequency_max_hz"].as_f64().unwrap_or_default());
-        let start = self.offset.min(rows.len());
-        let end = start.saturating_add(ROWS_PER_PAGE).min(rows.len());
+        let start = self.offset;
+        let end = start + rows.len();
         let mut headers = vec![frequency,"실수","허수",magnitude_label,"상태","출처"];
         if variable_reference
         {
-            headers.push("P1 기준 Z0");
+            headers.push("출력 Z0");
+            if self.channel[0] != self.channel[1]
+            {
+                headers.push("입력 Z0");
+            }
         }
-        let table_rows = rows[start..end].iter().enumerate().map(|(index, row)|
+        let table_rows = rows.iter().enumerate().map(|(index, row)|
         {
             let value = |key| row[key].as_f64().map_or("—".to_owned(), scalar);
             let hz = row["frequency_hz"].as_f64().filter(|value| value.is_finite())
@@ -68,17 +83,21 @@ impl Draft
                 sample_state(&row["status"]).to_owned(),sample_origin(&row["origin"]).to_owned()];
             if variable_reference
             {
-                cells.push(impedance(&row["z0_ohm"][0]));
+                cells.push(impedance(&row["z0_ohm"][self.channel[0]]));
+                if self.channel[0] != self.channel[1]
+                {
+                    cells.push(impedance(&row["z0_ohm"][self.channel[1]]));
+                }
             }
             (format!("touchstone-sample-{}",self.offset + index),cells)
         }).collect();
         let frequency_range = if start == end
         {
-            format!("{kind}11 검토 표본 없음 · 전체 {total}개")
+            format!("{channel} 검토 표본 없음 · 전체 {total}개")
         }
         else
         {
-            format!("{kind}11 검토 표본 {}–{end} / {}개 · 전체 {total}개", start + 1, rows.len())
+            format!("{channel} 검토 표본 {}–{end} / {total}개 · 전체 {total}개", start + 1)
         };
         let invalid = detail["invalid_value_count"].as_u64().unwrap_or(0);
         div().flex().flex_col().gap_1()
@@ -86,7 +105,7 @@ impl Draft
             .when(invalid > 0, |panel| panel.child(status("import-invalid-count", format!("전체 행렬의 유효하지 않은 값 {invalid}개"))))
             .child(wide_table("touchstone-preview-table", "가져오기 전 복소 표본과 주파수", &headers, table_rows,
                 105. * headers.len() as f32))
-            .child(pager.buttons(Page::Sample, start, rows.len(), ROWS_PER_PAGE, cx))
+            .child(pager.buttons(Page::Sample, start, total, ROWS_PER_PAGE, cx))
     }
 
     /// @brief 원문 옵션과 파서가 적용한 기본값을 사용자가 검토한다.
@@ -167,7 +186,7 @@ impl Draft
         };
         div().flex().flex_col().gap_1()
             .child(status("touchstone-conventions", format!("파 정의 {wave} · 시간 규약 {phasor}")))
-            .child(wide_table("touchstone-port-table", "원문 포트 조건", &["순서","기록 이름",reference,"기준면","모드","전류 방향"], rows, 540.))
+            .child(wide_table("touchstone-port-table", "검토한 포트 조건", &["순서","기록 이름",reference,"기준면","모드","전류 방향"], rows, 540.))
     }
 
     /// @brief 사용자가 선택한 열의 순서와 원문 포트 대응을 나란히 읽는다.

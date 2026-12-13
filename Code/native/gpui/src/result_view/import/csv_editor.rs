@@ -361,36 +361,27 @@ fn review(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
     let focus = workspace.update_results(|view,project|
     {
         let file = view.import.csv_file.clone()?;
+        let links = view.import.draft.as_ref().filter(|draft| std::rc::Rc::ptr_eq(&file, &draft.source))
+            .map(|draft| draft.links.clone()).unwrap_or_default();
         let editor = view.import.csv_editor.as_mut()?;
         editor.clear_diagnostic();
         let checked = editor.columns(cx).and_then(|columns|
         {
-            project.preview_selected_network_file_with_interpretation(&file,tracewave_core::NetworkFileFormat::Csv(&columns))
-                .map(|(review,interpretation)| (columns,review,interpretation))
+            super::Draft::checked(project, file, super::ImportFormat::Csv(columns), links)
         });
         match checked
         {
-            Ok((columns,review,interpretation)) if review["can_apply"] == true =>
+            Ok(draft) if draft.eligible() =>
             {
-                view.import.draft = Some(super::Draft
-                {
-                    file,
-                    format: super::ImportFormat::Csv(columns),
-                    review,
-                    interpretation,
-                    command: uuid::Uuid::new_v4(),
-                    offset: 0,
-                    mapping_offset: 0,
-                    invalidated: false,
-                });
+                view.import.draft = Some(draft);
                 view.import.csv_editor = None;
                 view.import.rejected = None;
                 view.import.notice = Some(("입력한 열 대응으로 원문 검토를 완료했습니다.".to_owned(),false));
                 Some(view.import.mapping_edit_focus.handle())
             }
-            Ok((_,review,_)) =>
+            Ok(draft) =>
             {
-                editor.review = Some(review);
+                editor.review = Some(draft.review);
                 None
             }
             Err(error) =>

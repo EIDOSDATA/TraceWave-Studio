@@ -141,6 +141,7 @@ pub(super) struct NetworkImportFiles
 }
 
 /// @brief 사용자가 선택한 복소 자료 파일의 경로와 그대로 읽은 원문이다.
+#[derive(Clone)]
 pub struct SelectedNetworkFile
 {
     path: PathBuf,

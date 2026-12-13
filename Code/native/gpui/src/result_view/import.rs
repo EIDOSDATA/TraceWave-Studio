@@ -15,6 +15,7 @@ const ROWS_PER_PAGE: usize = 4;
 mod csv_editor;
 mod navigation;
 mod panel;
+mod ports;
 mod properties;
 mod preview;
 mod review;
@@ -28,7 +29,12 @@ use review::ReviewState;
 /// @brief 함께 등록할 측정 기록에서도 같은 파일·검토 해시·편집 명령을 사용한다.
 pub(super) struct Draft
 {
+    source: Rc<SelectedNetworkFile>,
     file: Rc<SelectedNetworkFile>,
+    matrix: tracewave_core::SelectedNetworkReview,
+    original: Value,
+    links: ports::Links,
+    channel: [usize; 2],
     format: ImportFormat,
     review: Value,
     interpretation: Value,
@@ -45,6 +51,9 @@ pub(super) struct ImportView
     draft: Option<Draft>,
     csv_file: Option<Rc<SelectedNetworkFile>>,
     csv_editor: Option<csv_editor::CsvEditor>,
+    port_editor: Option<ports::Editor>,
+    ports_focus: FocusTarget,
+    channel_focus: [FocusTarget; 2],
     registered: Option<Value>,
     notice: Option<(String, bool)>,
     rejected: Option<Value>,
@@ -122,6 +131,9 @@ impl ImportView
             draft: None,
             csv_file: None,
             csv_editor: None,
+            port_editor: None,
+            ports_focus: FocusTarget::new(47, window, cx),
+            channel_focus: [48, 48].map(|index| FocusTarget::new(index, window, cx)),
             registered: None,
             notice: None,
             rejected: None,
@@ -153,6 +165,10 @@ impl ImportView
         if self.pending.is_some()
         {
             return None;
+        }
+        if let Some(editor) = &self.port_editor
+        {
+            return Some(editor.refocus());
         }
         if let Some(editor) = &self.csv_editor
         {
@@ -186,7 +202,7 @@ impl ImportView
     /// @brief 등록 가능한 검토만 시료·교정 기록 편집기로 넘긴다.
     pub(super) fn take_measurement_import(&mut self) -> Option<Draft>
     {
-        if self.pending.is_none() && self.csv_editor.is_none() && self.rejected.is_none()
+        if self.pending.is_none() && self.csv_editor.is_none() && self.port_editor.is_none() && self.rejected.is_none()
             && self.draft.as_ref().is_some_and(Draft::eligible)
         {
             self.csv_file = None;
@@ -198,7 +214,7 @@ impl ImportView
     /// @brief 기록 작성을 취소해도 원문과 대응, 검토 표 위치를 다시 사용한다.
     pub(super) fn restore_measurement_import(&mut self, draft: Draft) -> FocusHandle
     {
-        self.csv_file = matches!(draft.format,ImportFormat::Csv(_)).then(|| draft.file.clone());
+        self.csv_file = matches!(draft.format,ImportFormat::Csv(_)).then(|| draft.source.clone());
         self.draft = Some(draft);
         self.notice = None;
         self.measurement_focus.handle()
@@ -218,7 +234,8 @@ fn open_csv_editor(workspace: &mut Workspace, window: &mut Window, cx: &mut Cont
     let focus = workspace.update_results(|view,_|
     {
         let import = &mut view.import;
-        if view.tab != Tab::Import || import.pending.is_some() || import.csv_editor.is_some() || import.csv_file.is_none()
+        if view.tab != Tab::Import || import.pending.is_some() || import.csv_editor.is_some()
+            || import.port_editor.is_some() || import.csv_file.is_none()
         {
             return None;
         }
@@ -312,7 +329,7 @@ fn choose_file(workspace: &mut Workspace, choice: FileChoice, cx: &mut Context<W
 {
     let pending = workspace.update_results(|view, _|
     {
-        if view.tab != Tab::Import || view.import.pending.is_some() || view.import.csv_editor.is_some()
+        if view.tab != Tab::Import || view.import.pending.is_some() || view.import.csv_editor.is_some() || view.import.port_editor.is_some()
             || view.measurement.has_import_draft() || (choice == FileChoice::Columns && view.import.csv_file.is_none())
         {
             return None;
