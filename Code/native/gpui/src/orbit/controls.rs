@@ -87,23 +87,6 @@ impl OrbitView
 
 impl Workspace
 {
-    /// @brief 단면 열기는 시야나 도체를 변경하지 않고 보기 전용 편집기를 연다.
-    fn toggle_cad_section(&mut self, _: &mut Window, cx: &mut Context<Self>)
-    {
-        if let Some(view) = &mut self.orbit
-        {
-            view.section = if view.section.is_some()
-            {
-                None
-            }
-            else
-            {
-                Some(SectionView::new(view.envelope, cx))
-            };
-            view.refresh_section(cx);
-        }
-    }
-
     /// @brief 그림에 초점이 있는 동안에만 방향·확대·몸체 순회 명령을 받아들인다.
     pub(super) fn cad_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>)
     {

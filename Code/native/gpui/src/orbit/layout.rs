@@ -8,17 +8,23 @@ const LINE: u32 = 0xd5deea;
 
 impl OrbitView
 {
+    /// @brief 같은 실행을 다시 열 때 식별자와 메시가 모두 일치해야 기존 화면을 재사용한다.
+    pub(super) fn same_mesh(&self, latest: &CadMesh) -> bool
+    {
+        latest.run_id == self.mesh.run_id && latest.revision_id == self.revision()
+            && latest.bodies.len() == self.mesh.bodies.len()
+            && latest.bodies.iter().zip(&self.mesh.bodies).all(|(a, b)|
+            {
+                a.identity == b.identity && a.vertices == b.vertices && a.triangles == b.triangles
+            })
+    }
+
     /// @brief 열려 있는 메시를 새 작업으로 교체하지 않고 마지막 완료 자료와 다시 대조한다.
     pub(crate) fn recheck(&mut self, result: Result<Option<CadMesh>>)
     {
         self.notice = Some(match result
         {
-            Ok(Some(latest)) if latest.run_id == self.mesh.run_id && latest.revision_id == self.revision()
-                && latest.bodies.len() == self.mesh.bodies.len()
-                && latest.bodies.iter().zip(&self.mesh.bodies).all(|(a, b)|
-                {
-                    a.identity == b.identity && a.vertices == b.vertices && a.triangles == b.triangles
-                }) =>
+            Ok(Some(latest)) if self.same_mesh(&latest) =>
             {
                 *self.frame.borrow_mut() = None;
                 ("완료한 CAD 원본을 다시 확인했습니다. 표시와 선택을 유지합니다.".to_owned(), false)

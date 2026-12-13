@@ -166,7 +166,19 @@ impl Workspace
         {
             Ok(orbit) =>
             {
-                self.orbit = Some(orbit);
+                if let Some(current) = &mut self.orbit
+                {
+                    if let Err(message) = current.switch_run(orbit, cx)
+                    {
+                        self.error = Some(message.to_owned());
+                        cx.notify();
+                        return;
+                    }
+                }
+                else
+                {
+                    self.orbit = Some(orbit);
+                }
                 self.mesh_error = None;
                 self.error = None;
                 self.open_cad_view(window, cx);

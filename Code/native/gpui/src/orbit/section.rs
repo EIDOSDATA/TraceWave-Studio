@@ -2,7 +2,12 @@
 
 use super::{Envelope, OrbitView, Vertex};
 use crate::{note::Note, workspace::{Workspace, control, label, layer_control}};
-use gpui::{Context, Div, Entity, Role, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Entity, Role, Subscription, Window, div, prelude::*, px, rgb};
+use crate::workspace::FocusTarget;
+
+mod guide;
+mod input;
+mod layout;
 
 #[derive(Clone, Copy)]
 enum Axis
@@ -49,7 +54,14 @@ impl Plane
     fn distance(self, vertex: &[f64; 3]) -> f64
     {
         let distance = vertex[self.axis.index()] - self.position;
-        if self.keep_high { distance } else { -distance }
+        if self.keep_high
+        {
+            distance
+        }
+        else
+        {
+            -distance
+        }
     }
 
     pub(super) fn contains(self, vertex: &[f64; 3]) -> bool
@@ -90,8 +102,9 @@ impl Plane
                 points[size] = screen[end];
                 size += 1;
             }
-            if after == 0.0 && distances.iter().any(|value| *value < 0.0)
-                && distances.iter().any(|value| *value > 0.0)
+            if after == 0.0 && distances.iter().any(|value| *value > 0.0)
+                && (distances.iter().any(|value| *value < 0.0)
+                    || distances.iter().filter(|value| **value == 0.0).count() == 2)
             {
                 crossing[crossing_count] = screen[end];
                 crossing_count += 1;
@@ -117,152 +130,151 @@ fn interpolate(start: Vertex, end: Vertex, t: f64) -> Vertex
     }
 }
 
-/// @brief 표시 전용 절단의 편집값과 마지막 적용값을 함께 보관한다.
+/// @brief 세 축별 위치와 미적용 원문을 독립적으로 보관한다.
 pub(super) struct SectionView
 {
-    plane: Plane,
+    axis: Axis,
+    positions: [f64; 3],
+    keep_high: bool,
     preview: bool,
-    input: Entity<Note>,
-    error: Option<String>,
+    inputs: [input::Position; 3],
+    buttons: [FocusTarget; 8],
 }
 
 impl SectionView
 {
-    pub(super) fn new(envelope: Envelope, cx: &mut Context<Workspace>) -> Self
+    /// @brief 처음에는 Y축의 가운데를 표시하고 메시를 자르지 않는다.
+    fn new(envelope: Envelope, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let axis = Axis::Y;
-        let position = envelope.center[axis.index()];
-        let input = cx.new(|cx| Note::new("cad-section-position", "절단 위치 (mm)", cx)
-            .with_tab_index(63).with_value(position.to_string()));
-        Self { plane: Plane { axis, position, keep_high: true }, preview: false, input, error: None }
+        let orders = [60, 61, 62, 64, 65, 66, 67, 68];
+        Self
+        {
+            axis: Axis::Y,
+            positions: envelope.center,
+            keep_high: true,
+            preview: false,
+            inputs: std::array::from_fn(|i| input::Position::new(i, envelope.center[i], window, cx)),
+            buttons: orders.map(|order| FocusTarget::new(order, window, cx)),
+        }
+    }
+
+    fn applied(&self) -> Plane
+    {
+        Plane { axis: self.axis, position: self.positions[self.axis.index()], keep_high: self.keep_high }
     }
 
     pub(super) fn plane(&self) -> Option<Plane>
     {
-        self.preview.then_some(self.plane)
+        self.preview.then(|| self.applied())
     }
 
-    pub(super) fn render(&self, envelope: Envelope, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
+    /// @brief 자르기 전의 안내선과 실제 절단선은 동시에 그리지 않는다.
+    pub(super) fn guide(&self) -> Option<Plane>
     {
-        let axis = self.plane.axis.index();
-        let limits = format!("{} 위치 {:.6} mm · 범위 {:.6} ~ {:.6} mm",
-            self.plane.axis.title(), self.plane.position, envelope.low[axis], envelope.high[axis]);
-        div().id("cad-section-controls").role(Role::Group).aria_label("절단평면")
-            .w_full().flex().flex_col().gap_1()
-            .child(div().flex().flex_wrap().items_center().gap_2()
-                .children([(Axis::X, "cad-section-x"), (Axis::Y, "cad-section-y"), (Axis::Z, "cad-section-z")]
-                    .into_iter().enumerate().map(|(index, (axis, id))| {
-                        let selected = self.plane.axis.index() == index;
-                        control(id, axis.title(), 60 + index as isize).aria_selected(selected)
-                            .when(selected, |button| button.bg(rgb(0xdceaf8)))
-                            .on_click(cx.listener(move |view, _, _, cx| view.change_section_axis(axis, cx)))
-                    }))
-                .child(div().w(px(180.)).child(self.input.clone()))
-                .child(control("cad-section-apply", "위치 적용", 64)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        if let Some(orbit) = &mut view.orbit
-                        {
-                            orbit.apply_section_position(window, cx);
-                        }
-                    })))
-                .child(control("cad-section-low", "작은 좌표 쪽 유지", 65).aria_selected(!self.plane.keep_high)
-                    .when(!self.plane.keep_high, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(cx.listener(|view, _, _, cx| view.change_section_side(false, cx))))
-                .child(control("cad-section-high", "큰 좌표 쪽 유지", 66).aria_selected(self.plane.keep_high)
-                    .when(self.plane.keep_high, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(cx.listener(|view, _, _, cx| view.change_section_side(true, cx))))
-                .child(layer_control("cad-section-preview".into(), "절단 미리보기", self.preview, 67)
-                    .on_click(cx.listener(|view, _, _, cx| view.toggle_section_preview(cx)))))
-            .child(label("cad-section-plane", limits))
-            .when_some(self.error.clone(), |panel, error| panel.child(div().id("cad-section-error")
-                .role(Role::Alert).aria_label(error.clone()).child(error)))
+        (!self.preview).then(|| self.applied())
+    }
+
+    fn focus_input(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        self.inputs[self.axis.index()].note.read(cx).focus.clone().focus(window, cx);
     }
 }
 
 impl Workspace
 {
-    fn change_section_axis(&mut self, axis: Axis, cx: &mut Context<Self>)
+    /// @brief 보기를 닫아도 적용 위치와 미적용 입력을 현재 봉인 실행의 보기 안에만 보관한다.
+    pub(in crate::orbit) fn toggle_cad_section(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(orbit) = &mut self.orbit
+        let Some(orbit) = &mut self.orbit else
         {
-            let position = orbit.envelope.center[axis.index()];
-            if let Some(section) = &mut orbit.section
+            return;
+        };
+        if let Some(panel) = &mut orbit.section
+        {
+            if !panel.ready(window, cx)
             {
-                section.plane.axis = axis;
-                section.plane.position = position;
-                section.error = None;
-                section.input.update(cx, |note, cx| note.replace_value(&position.to_string(), cx));
-                orbit.refresh_section(cx);
+                return;
+            }
+            orbit.stored_section = orbit.section.take();
+            if let Some(targets) = &orbit.controls
+            {
+                targets.actions[3].handle().focus(window, cx);
             }
         }
-    }
-
-    fn change_section_side(&mut self, keep_high: bool, cx: &mut Context<Self>)
-    {
-        if let Some(orbit) = &mut self.orbit
+        else
         {
-            if let Some(section) = &mut orbit.section
+            let panel = orbit.stored_section.take().unwrap_or_else(||
             {
-                section.plane.keep_high = keep_high;
-                orbit.refresh_section(cx);
-            }
+                SectionView::new(orbit.envelope, window, cx)
+            });
+            panel.focus_input(window, cx);
+            orbit.section = Some(panel);
         }
-    }
-
-    fn toggle_section_preview(&mut self, cx: &mut Context<Self>)
-    {
-        if let Some(orbit) = &mut self.orbit
-        {
-            if let Some(section) = &mut orbit.section
-            {
-                section.preview = !section.preview;
-                orbit.refresh_section(cx);
-            }
-        }
+        orbit.refresh_section(cx);
     }
 }
 
 impl OrbitView
 {
-    fn apply_section_position(&mut self, window: &mut gpui::Window, cx: &mut Context<Workspace>)
+    /// @brief 같은 실행은 선택·시야까지 유지한다. 다른 실행은 메시를 캐시하지 않고 단면 초안만 분리한다.
+    pub(crate) fn switch_run(&mut self, mut next: Self, cx: &Context<Workspace>)
+        -> std::result::Result<(), &'static str>
     {
-        let Some(section) = &mut self.section else
+        if self.same_mesh(&next.mesh)
         {
-            return;
-        };
-        let axis = section.plane.axis.index();
-        let (low, high) = (self.envelope.low[axis], self.envelope.high[axis]);
-        let input = section.input.read(cx);
-        let position = input.committed_value().and_then(|value| value.trim().parse::<f64>().ok())
-            .filter(|value| value.is_finite() && (low..=high).contains(value));
-        if let Some(position) = position
-        {
-            section.plane.position = position;
-            section.error = None;
-            self.refresh_section(cx);
+            return Ok(());
         }
-        else
+        if self.mesh.run_id == next.mesh.run_id
         {
-            section.error = Some(format!("절단 위치를 {low:.6}에서 {high:.6} mm 사이의 숫자로 입력하십시오."));
-            let focus = input.focus.clone();
-            focus.focus(window, cx);
-            cx.notify();
+            return Err("같은 CAD 실행의 원본이 달라졌습니다. 기존 형상을 유지합니다.");
         }
+        if let Some(section) = self.section.as_ref().or(self.stored_section.as_ref())
+            && section.inputs.iter().any(|input| input.note.read(cx).committed_value().is_none())
+        {
+            return Err("3D 단면에서 문자 조합을 먼저 마친 뒤 다른 CAD 실행을 여십시오.");
+        }
+        next.other_sections = std::mem::take(&mut self.other_sections);
+        if let Some(section) = self.section.take().or_else(|| self.stored_section.take())
+        {
+            next.other_sections.insert((self.mesh.run_id, self.revision()), section);
+        }
+        next.stored_section = next.other_sections.remove(&(next.mesh.run_id, next.revision()));
+        *self = next;
+        Ok(())
     }
 
-    pub(super) fn refresh_section(&mut self, cx: &mut Context<Workspace>)
+    /// @brief 실제로 잘려 사라진 몸체만 선택을 해제하고 남은 몸체는 유지한다.
+    fn refresh_section(&mut self, cx: &mut Context<Workspace>)
     {
-        self.select(None);
+        if self.chosen.is_some_and(|index| !self.visible_indices().contains(&index))
+        {
+            self.select(None);
+        }
         *self.frame.borrow_mut() = None;
         cx.notify();
     }
 }
 
-
 #[cfg(test)]
 mod tests
 {
     use super::*;
+
+    /// @brief 기존 모서리에 딱 맞춘 경우 남는 면의 변만 표시하고 평면 내부 삼각형의 대각선은 그리지 않는다.
+    #[test]
+    fn coincident_edge_is_drawn_only_on_the_retained_face()
+    {
+        let cut = Plane { axis: Axis::X, position: 0., keep_high: true };
+        let clip = |x|
+        {
+            let vertices = [[0., 0., 0.], [0., 1., 0.], [x, 0., 1.]];
+            cut.clip(vertices, vertices.map(|[depth, x, y]| Vertex { x, y, depth }))
+        };
+        let edge = clip(1.).cut_line.unwrap();
+        assert_eq!((edge[0].x - edge[1].x).abs(), 1.);
+        assert!(clip(-1.).cut_line.is_none());
+        assert!(clip(0.).cut_line.is_none());
+    }
 
     #[test]
     fn oriented_cut_keeps_only_requested_side_and_preserves_plane_vertices()

@@ -17,6 +17,8 @@ impl OrbitView
         let paint_mesh = self.mesh.clone();
         let hidden = self.hidden_layers.clone();
         let section = self.section.as_ref().and_then(SectionView::plane);
+        let guide = self.section.as_ref().and_then(SectionView::guide);
+        let model = self.envelope;
         let camera = self.camera;
         let envelope = self.envelope_in_view();
         let chosen = self.chosen;
@@ -53,6 +55,10 @@ impl OrbitView
                 if let Some(frame) = draw.borrow().as_ref()
                 {
                     paint(window, &paint_mesh, frame, chosen);
+                    if let Some(guide) = guide
+                    {
+                        guide.paint_guide(model, envelope, camera, frame, window);
+                    }
                 }
             }).size_full());
         targets.image.track(image)

@@ -25,6 +25,18 @@ impl FocusTarget
         area: for<'a> fn(&'a Workspace, &Window) -> &'a ScrollHandle) -> Self
     {
         let handle = cx.focus_handle().tab_index(order).tab_stop(true);
+        Self::observe(handle, window, cx, area)
+    }
+
+    /// @brief 입력기 자체의 초점과 탭 순서를 유지하고 화면에 드러나는 위치만 관리한다.
+    pub(crate) fn for_input(handle: FocusHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    {
+        Self::observe(handle, window, cx, |view, _| &view.scroll)
+    }
+
+    fn observe(handle: FocusHandle, window: &mut Window, cx: &mut Context<Workspace>,
+        area: for<'a> fn(&'a Workspace, &Window) -> &'a ScrollHandle) -> Self
+    {
         let pending = Rc::new(Cell::new(None));
         let request = pending.clone();
         let watch = cx.on_focus(&handle, window, move |view, window, cx| {
@@ -60,10 +72,22 @@ impl FocusTarget
 
     fn track_element(&self, element: Stateful<Div>, align_top: bool) -> Div
     {
+        self.track_bounds(element.track_focus(&self.handle), align_top)
+    }
+
+    /// @brief 이미 자체 입력 초점을 소유한 자식에 중복 정지점을 만들지 않는다.
+    pub(crate) fn track_input(&self, element: impl IntoElement) -> Div
+    {
+        self.track_bounds(element, false)
+    }
+
+    fn track_bounds(&self, element: impl IntoElement, align_top: bool) -> Div
+    {
         let pending = self.pending.clone();
         let handle = self.handle.clone();
-        div().min_w_0().child(element.track_focus(&self.handle))
-            .on_children_prepainted(move |bounds, window, _| {
+        div().min_w_0().child(element)
+            .on_children_prepainted(move |bounds, window, _|
+            {
                 if let (Some(scroll), Some(target)) = (pending.take(), bounds.first())
                 {
                     if handle.is_focused(window)
