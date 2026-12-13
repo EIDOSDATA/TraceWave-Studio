@@ -35,6 +35,7 @@ impl BandDraft
         }
         match &self.fields
         {
+            BandFields::Criteria(criteria) => criteria.diagnostic_focus(path, cx),
             BandFields::Samples(samples) | BandFields::NewTarget { samples, .. } if path.starts_with("sampling.") =>
             {
                 samples.diagnostic_focus(path, cx)
