@@ -79,7 +79,7 @@ impl ResultView
     /// @brief 분석 탭에서 제공하는 속성만 오른쪽에 표시한다.
     pub(super) fn docked(&self) -> bool
     {
-        self.tab == Tab::Network
+        matches!(self.tab, Tab::Network | Tab::Smith)
     }
 
     fn properties(&self) -> Div
@@ -90,7 +90,12 @@ impl ResultView
                 .child(section_title("결과 조건").text_sm().font_weight(FontWeight::SEMIBOLD))
                 .child(status("results-properties-empty", "결과를 선택하면 입력 개정과 포트 기준을 표시합니다.".to_owned()));
         }
-        self.network.properties(&self.detail, self.source_identity())
+        match self.tab
+        {
+            Tab::Network => self.network.properties(&self.detail, self.source_identity()),
+            Tab::Smith => self.smith.properties(&self.detail, self.source_identity()),
+            _ => self.source_identity(),
+        }
     }
 
     /// @brief 목록에서 현재 원본을 찾을 수 없으면 첫 번째 선택 가능 항목으로 이동한다.
@@ -128,7 +133,7 @@ impl ResultView
             {
                 let selected = self.tab == tab;
                 let button = control(id, text, index as isize).role(Role::Tab).aria_selected(selected)
-                    .when(self.docked(), |button| button.rounded(px(0.)).text_sm().px_1().bg(rgb(0xffffff))
+                    .when(self.docked(), |button| button.rounded(px(0.)).text_size(px(13.)).px_1().bg(rgb(0xffffff))
                         .border_color(rgb(0xd5deea)).border_b_2()
                         .focus(|style| style.bg(rgb(0xe7f1ff)).border_color(rgb(0x20344c))))
                     .when(selected, |button| button.bg(rgb(0xe5eefc)).text_color(rgb(0x1157b3))
@@ -150,6 +155,7 @@ impl ResultView
         match self.tab
         {
             Tab::Network => self.network.chart_handle(),
+            Tab::Smith => self.smith.chart_handle(),
             _ => None,
         }
     }

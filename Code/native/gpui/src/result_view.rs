@@ -311,7 +311,7 @@ impl ResultView
     fn select(&mut self, project: &Project, source: Value)
     {
         let description = project.describe_result(&source);
-        if self.tab == Tab::Network && let Ok(detail) = &description
+        if matches!(self.tab, Tab::Network | Tab::Smith) && let Ok(detail) = &description
             && workbench::same_result(&self.detail, detail)
         {
             self.detail = detail.clone();
@@ -537,7 +537,7 @@ impl ResultView
         if self.tab == Tab::Smith
         {
             return panel.child(self.transform.actions(&self.detail,cx))
-                .child(self.smith.render(&self.detail, self.source_identity(), cx));
+                .child(self.smith.render(&self.detail, cx));
         }
         if self.tab == Tab::Power
         {

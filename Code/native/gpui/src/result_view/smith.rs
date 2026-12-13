@@ -1,21 +1,23 @@
-//! @brief 기록된 대각 S 채널과 정합 구동점의 Smith 궤적을 표시한다.
+//! @brief 봉인한 대각 S 채널에서 격자와 포트를 바꿔도 같은 기록의 구동점을 조회한다.
 
-use gpui::{
-    Bounds, ClickEvent, Context, Div, FocusHandle, Pixels, Point, Role, ScrollAnchor, ScrollHandle, Subscription, Window, canvas, div, fill,
-    point, prelude::*, px, rgb, size,
-};
+mod chart;
+mod layout;
+mod marker;
+#[cfg(test)]
+mod tests;
+
+use gpui::{Bounds, Context, FocusHandle, Pixels, ScrollHandle, Window};
 use serde_json::Value;
 use std::cell::Cell;
 use std::rc::Rc;
 use tracewave_core::{PinnedResultQuery, Project};
 
-use super::{action, action_with_focus, array, source_conditions, status, table};
-use super::network::{impedance, sample_state, scalar};
-use crate::workspace::{Workspace, control, scroll_focus, scroll_focus_if, stroke};
+use super::array;
+use crate::workspace::{FocusTarget, Workspace};
 
 const PAGE_SIZE: usize = 64;
-const MAX_EXTENT: f64 = 2.;
 
+/// @brief 현재 원본의 포트와 격자, 페이지 내 마커 및 각 조작의 독립 초점을 보관한다.
 pub(super) struct SmithView
 {
     page: Value,
@@ -23,49 +25,48 @@ pub(super) struct SmithView
     admittance: bool,
     marker: usize,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    chart_focus: FocusHandle,
-    chart_anchor: ScrollAnchor,
-    marker_focus: FocusHandle,
-    marker_anchor: ScrollAnchor,
-    previous_page: FocusHandle,
-    next_page: FocusHandle,
-    _scroll: [Subscription; 4],
+    chart_focus: FocusTarget,
+    port_focus: FocusTarget,
+    grid_focus: FocusTarget,
+    previous_page: FocusTarget,
+    next_page: FocusTarget,
+    previous_sample: FocusTarget,
+    next_sample: FocusTarget,
+    marker_focus: FocusTarget,
     error: Option<String>,
 }
 
 impl SmithView
 {
-    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    /// @brief 공통 작업면에서 실제로 초점을 받은 차트와 조작만 보이게 한다.
+    pub(super) fn new(_scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let chart_focus = cx.focus_handle().tab_index(75).tab_stop(true);
-        let marker_focus = cx.focus_handle().tab_index(82).tab_stop(true);
-        let previous_page = cx.focus_handle().tab_index(78).tab_stop(true);
-        let next_page = cx.focus_handle().tab_index(79).tab_stop(true);
-        let chart_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let marker_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let subscriptions = [
-            scroll_focus_if(&chart_focus, &chart_anchor, Window::last_input_was_keyboard, window, cx),
-            scroll_focus(&marker_focus, &marker_anchor, window, cx),
-            scroll_focus_if(&previous_page, &marker_anchor, Window::last_input_was_keyboard, window, cx),
-            scroll_focus_if(&next_page, &marker_anchor, Window::last_input_was_keyboard, window, cx),
-        ];
-        Self {
+        Self
+        {
             page: Value::Null,
             port: 0,
             admittance: false,
             marker: 0,
             bounds: Rc::default(),
-            chart_focus,
-            chart_anchor,
-            marker_focus,
-            marker_anchor,
-            previous_page,
-            next_page,
-            _scroll: subscriptions,
+            chart_focus: FocusTarget::new(75, window, cx),
+            port_focus: FocusTarget::new(76, window, cx),
+            grid_focus: FocusTarget::new(77, window, cx),
+            previous_page: FocusTarget::new(78, window, cx),
+            next_page: FocusTarget::new(79, window, cx),
+            previous_sample: FocusTarget::new(80, window, cx),
+            next_sample: FocusTarget::new(81, window, cx),
+            marker_focus: FocusTarget::new(82, window, cx),
             error: None,
         }
     }
 
+    /// @brief 결과 선택 직후 실제로 차트가 나타날 때만 작업면 초점을 전달한다.
+    pub(super) fn chart_handle(&self) -> Option<FocusHandle>
+    {
+        array(&self.page["points"]).get(self.marker).map(|_| self.chart_focus.handle())
+    }
+
+    /// @brief 다른 결과를 선택하면 이전 포트와 표본을 해제한다.
     pub(super) fn reset(&mut self)
     {
         self.page = Value::Null;
@@ -75,6 +76,7 @@ impl SmithView
         self.error = None;
     }
 
+    /// @brief 같은 원본의 탭으로 돌아올 때 선택한 표본을 유지한다.
     pub(super) fn open(&mut self, project: &Project, detail: &Value)
     {
         if detail["available_views"]["smith"] == true && self.page.is_null()
@@ -83,311 +85,95 @@ impl SmithView
         }
     }
 
-    /// @brief 현재 포트와 기록 순서에서 공개 Smith 표본을 원본 고정값으로 읽는다.
-    fn read(&mut self, project: &Project, detail: &Value, offset: usize)
+    /// @brief 선택 순번의 페이지를 읽고 봉인 자료와 대각 채널이 일치할 때에만 표를 교체한다.
+    fn read(&mut self, project: &Project, detail: &Value, index: usize)
     {
-        let chart = if self.admittance { "admittance" } else { "impedance" };
-        let query = PinnedResultQuery::Smith { port: self.port, chart, offset, limit: PAGE_SIZE };
-        match project.read_pinned_result(&detail["source"], &detail["pin"], query)
+        let chart = if self.admittance
         {
-            Ok(response) =>
-            {
-                self.marker = self.marker.min(array(&response["points"]).len().saturating_sub(1));
-                self.page = response;
-                self.error = None;
-            }
-            Err(error) =>
-            {
-                self.page = Value::Null;
-                self.error = Some(error.to_string());
-            }
-        }
-    }
-
-    pub(super) fn render(&self, detail: &Value, identity: Div, cx: &mut Context<Workspace>) -> Div
-    {
-        let panel = div().w_full().flex().flex_col().gap_2();
-        if let Some(error) = &self.error
-        {
-            return panel.child(identity).child(div().id("smith-error").accessibility_id("smith-error")
-                .role(Role::Alert).aria_label(error.clone()).child(error.clone()));
-        }
-        if detail["available_views"]["smith"] != true
-        {
-            return panel.child(identity).child(status("smith-unavailable", "Smith 차트에는 기록된 대각 S 채널이 필요합니다.".to_owned()));
-        }
-        let points = array(&self.page["points"]);
-        let Some(sample) = points.get(self.marker) else
-        {
-            return panel.child(identity);
-        };
-        let mode = if self.admittance
-        {
-            "정규화 어드미턴스"
+            "admittance"
         }
         else
         {
-            "정규화 임피던스"
+            "impedance"
         };
-        let descriptor = &detail["descriptor"];
-        let name = descriptor["port_names"][self.port].as_str().unwrap_or("포트 이름 미정");
-        let plane = descriptor["reference_planes"][self.port].as_str().unwrap_or("미정");
-        let ports = array(&descriptor["port_ids"]).len();
-        let index = self.port + 1;
-        let channel = format!("S{index}{index} · {name} · 기준면 {plane}");
-        let offset = self.page["offset"].as_u64().unwrap_or_default() as usize;
-        let total = self.page["total"].as_u64().unwrap_or_default();
-        let count = points.len();
-        let first = frequency(&points[0]);
-        let last = frequency(&points[count - 1]);
-        let controls = div().flex().flex_col().gap_2()
-            .child(div().flex().flex_wrap().items_center().gap_2()
-                .child(status("smith-channel", channel.clone()))
-                .when(ports > 1, |line| line.child(
-                    control("smith-port-next", "다음 포트", 76).on_click(action(cx, move |view, project| {
-                        view.smith.port = (view.smith.port + 1) % ports;
-                        view.smith.marker = 0;
-                        view.smith.read(project, &view.detail, 0);
-                    })),
-                )))
-            .child(div().flex().flex_wrap().items_center().gap_2()
-                .child(status("smith-mode", mode.to_owned()))
-                .child(control("smith-grid-mode", "임피던스 / 어드미턴스", 77).on_click(action(cx, move |view, project| {
-                    view.smith.admittance = !view.smith.admittance;
-                    view.smith.read(project, &view.detail, offset);
-                }))));
-        let title = format!("Smith 차트 · {channel} · {mode} · 표본 {}–{} / {total}", offset + 1, offset + count);
-        let values: Vec<_> = points.iter().map(chart_point).collect();
-        let chart = Chart::new(&values, self.admittance);
-        let bounds = self.bounds.clone();
-        let marker = self.marker;
-        let plot = div().id("smith-chart").accessibility_id("smith-chart").role(Role::Image)
-            .aria_label(title).track_focus(&self.chart_focus).w_full().h(px(270.))
-            .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
-            .focus(|style| style.border_color(rgb(0x125ca5)))
-            .on_click(cx.listener(|workspace, event: &ClickEvent, _, cx| {
-                if let ClickEvent::Mouse(event) = event
-                {
-                    workspace.update_results(|view, _| view.smith.pick(event.up.position));
-                    cx.notify();
-                }
-            }))
-            .child(canvas(move |bounds_value, _, _| bounds.set(Some(bounds_value)), move |bounds, _, window, _| {
-                chart.paint(window, bounds, &values, marker);
-            }).size_full());
-        let reference = format!("포트 / Z0 {name} / {}", impedance(&sample["z0_ohm"]));
-        panel.child(div().id("smith-chart-area").anchor_scroll(Some(self.chart_anchor.clone()))
-            .flex().flex_col().gap_2().child(controls)
-            .child(div().flex().flex_wrap().items_start().gap_3()
-                .child(div().flex_1().min_w(px(310.)).flex().flex_col().gap_2()
-                    .child(plot)
-                    .child(status("smith-frequency-span", format!("{first:.9}–{last:.9} GHz · 표본 {}–{} / {total}",
-                        offset + 1, offset + count))))
-                .child(source_conditions("smith", detail, identity, reference))))
-            .child(div().id("smith-marker-area").anchor_scroll(Some(self.marker_anchor.clone())).flex().flex_col().gap_2()
-                .child(div().flex().flex_wrap().gap_2()
-                .when(offset > 0, |line| line.child(
-                    control("smith-page-prev", "이전 페이지", 78).track_focus(&self.previous_page)
-                        .on_click(action_with_focus(cx, move |view, project| {
-                            view.smith.marker = 0;
-                            view.smith.read(project, &view.detail, offset.saturating_sub(PAGE_SIZE));
-                            (view.smith.page["offset"] == 0).then(|| view.smith.next_page.clone())
-                        })),
-                ))
-                .when_some(self.page["next_offset"].as_u64(), |line, next| line.child(
-                    control("smith-page-next", "다음 페이지", 79).track_focus(&self.next_page)
-                        .on_click(action_with_focus(cx, move |view, project| {
-                            view.smith.marker = 0;
-                            view.smith.read(project, &view.detail, next as usize);
-                            view.smith.page["next_offset"].is_null().then(|| view.smith.previous_page.clone())
-                        })),
-                ))
-                .when(count > 1, |line| line
-                    .child(control("smith-sample-prev", "이전 기록", 80).on_click(action(cx, move |view, _| {
-                        view.smith.marker = (view.smith.marker + count - 1) % count;
-                    })))
-                    .child(control("smith-sample-next", "다음 기록", 81).on_click(action(cx, move |view, _| {
-                        view.smith.marker = (view.smith.marker + 1) % count;
-                    })))))
-                .child(div().id("smith-marker-focus").accessibility_id("smith-marker-focus").role(Role::Group)
-                    .aria_label("Smith 선택 표본").track_focus(&self.marker_focus)
-                    .child(marker_table(sample, self.admittance))))
+        let (offset, marker) = page_position(index);
+        let query = PinnedResultQuery::Smith { port: self.port, chart, offset, limit: PAGE_SIZE };
+        self.bounds.set(None);
+        let failure = match project.read_pinned_result(&detail["source"], &detail["pin"], query)
+        {
+            Ok(response) if corresponds(&response, detail, self.port, chart, index) =>
+            {
+                self.marker = marker;
+                self.page = response;
+                self.error = None;
+                return;
+            }
+            Ok(_) => "선택한 원본과 포트 또는 표본이 다릅니다. 결과를 다시 선택하십시오.".to_owned(),
+            Err(error) => error.to_string(),
+        };
+        self.page = Value::Null;
+        self.error = Some(failure);
     }
 
-    fn pick(&mut self, cursor: Point<Pixels>)
+    /// @brief 페이지 안에서는 현재 배열을 쓰고 경계를 넘을 때만 다음 기록의 페이지를 요청한다.
+    fn step(&mut self, project: &Project, detail: &Value, forward: bool)
     {
-        if let Some(bounds) = self.bounds.get()
+        let Some(sample) = array(&self.page["points"]).get(self.marker) else
         {
-            let points: Vec<_> = array(&self.page["points"]).iter().map(chart_point).collect();
-            let chart = Chart::new(&points, self.admittance);
-            let distance = |at| {
-                let delta = chart.project(bounds, at) - cursor;
-                f64::from(delta.x).hypot(f64::from(delta.y))
-            };
-            let nearest = points.iter().enumerate().filter_map(|(index, at)| at.map(|at| (index, distance(at))))
-                .min_by(|(_, a), (_, b)| a.total_cmp(b));
-            if let Some((index, gap)) = nearest
-                && gap <= 16.
-            {
-                self.marker = index;
-            }
+            return;
+        };
+        let Some(index) = adjacent(sample, &self.page, forward) else
+        {
+            return;
+        };
+        let (offset, marker) = page_position(index);
+        if self.page["offset"] == offset && self.page["points"][marker]["index"] == index
+        {
+            self.marker = marker;
+        }
+        else
+        {
+            self.read(project, detail, index);
         }
     }
 }
 
-fn marker_table(sample: &Value, admittance: bool) -> Div
+/// @brief 전체 표본의 0 기준 순번을 페이지 시작 순번과 페이지 안의 순번으로 나눈다.
+fn page_position(index: usize) -> (usize, usize)
 {
-    let (unit, title, physical, p_state, normalized, n_state) = if admittance
-    {
-        ("S", "구동점 어드미턴스", "input_admittance_siemens_ri", "admittance_state",
-            "normalized_admittance_ri", "normalized_admittance_state")
-    }
-    else
-    {
-        ("Ω", "구동점 임피던스", "input_impedance_ohm_ri", "impedance_state",
-            "normalized_impedance_ri", "normalized_impedance_state")
-    };
-    let region = match sample["passivity_region"].as_str()
-    {
-        Some("active_region") => "|Γ| > 1",
-        Some("unit_circle") => "|Γ| = 1",
-        Some("inside_unit_circle") => "|Γ| < 1",
-        _ => "단위원 상태 미정",
-    };
-    let caption = format!("{region} · {}", sample_state(&sample["status"]));
-    let origin = match sample["origin"].as_str()
-    {
-        Some("computed") => "계산 표본",
-        Some("measured") => "측정 표본",
-        Some("imported") => "가져온 표본",
-        Some("interpolated") => "보간 표본",
-        Some("derived") => "파생 표본",
-        Some("synthetic") => "합성 표본",
-        _ => "출처 미정",
-    };
-    let rows = [
-        ("smith-marker-frequency", "주파수", format!("{:.9} GHz", frequency(sample))),
-        ("smith-marker-reference", "기준 Z0", impedance(&sample["z0_ohm"])),
-        ("smith-marker-gamma", "반사계수 Γ", complex(&sample["gamma_ri"], "무차원", &Value::Null)),
-        ("smith-marker-normalized", "정규화 구동점", complex(&sample[normalized], "무차원", &sample[n_state])),
-        ("smith-marker-physical", title, complex(&sample[physical], unit, &sample[p_state])),
-        ("smith-marker-origin", "자료", origin.to_owned()),
-    ].into_iter().map(|(id, label, value)| (id.to_owned(), vec![label.to_owned(), value])).collect();
-    div().flex().flex_col().gap_2()
-        .child(table("smith-marker-table", "Smith 기록 표본", &["항목", "선택 값"], rows))
-        .child(status("smith-marker-state", caption))
-        .when(sample["smith_valid"] == true && chart_point(sample).is_none(), |panel|
-            panel.child(status("smith-marker-off-chart", "반사계수가 그림 범위 밖입니다.".to_owned())))
-        .children(array(&sample["reasons"]).iter().enumerate().filter_map(|(index, explanation)| {
-            let reason = match explanation.as_str()?
-            {
-                "wave_definition_unknown" => "기록의 파동 정의 미정",
-                "phasor_convention_unknown" => "기록의 복소 위상 규약 미정",
-                "port_mode_unsupported" => "기록 포트 모드 미지원",
-                "current_orientation_unknown" => "포트 전류 방향 미정",
-                "real_positive_z0_required" => "모든 포트에 양의 실수 기준 임피던스 필요",
-                "masked_sample" => "해당 표본의 유효값 미기록",
-                "nonfinite_projection" => "구동점 환산값이 숫자 범위를 초과했습니다.",
-                _ => return None,
-            };
-            Some(status(format!("smith-reason-{index}"), reason.to_owned()))
-        }))
-        .child(status("smith-termination", "다른 포트는 기록된 기준 임피던스로 정합한 상태입니다.".to_owned()))
+    let marker = index % PAGE_SIZE;
+    (index - marker, marker)
 }
 
-fn frequency(sample: &Value) -> f64
+/// @brief 페이지 경계가 아닌 자료 전체의 양 끝에서만 반대편 표본으로 순환한다.
+fn adjacent(sample: &Value, page: &Value, forward: bool) -> Option<usize>
 {
-    sample["frequency_hz"].as_f64().unwrap_or_default() / 1e9
-}
-
-fn pair(value: &Value) -> Option<[f64; 2]>
-{
-    Some([value[0].as_f64()?, value[1].as_f64()?])
-}
-
-fn complex(value: &Value, unit: &str, state: &Value) -> String
-{
-    if let Some([real, imaginary]) = pair(value)
-    {
-        let sign = if imaginary.is_sign_negative() { "−" } else { "+" };
-        return format!("{} {sign} {}j {unit}", scalar(real), scalar(imaginary.abs()));
-    }
-    match state.as_str()
-    {
-        Some("infinite") => "∞ · 극점".to_owned(),
-        Some("nonfinite") => "표현 범위 초과".to_owned(),
-        _ => "미정".to_owned(),
-    }
-}
-
-fn chart_point(sample: &Value) -> Option<[f64; 2]>
-{
-    if sample["smith_valid"] != true
+    let index = usize::try_from(sample["index"].as_u64()?).ok()?;
+    let total = usize::try_from(page["total"].as_u64()?).ok()?;
+    if index >= total
     {
         return None;
     }
-    pair(&sample["gamma_ri"]).filter(|[real, imaginary]| real.hypot(*imaginary) <= MAX_EXTENT)
+    if forward
+    {
+        return Some((index + 1) % total);
+    }
+    Some(index.checked_sub(1).unwrap_or(total - 1))
 }
 
-struct Chart
+/// @brief 표시할 표본이 같은 출처의 요청한 포트와 정규화 격자에 속하는지 확인한다.
+fn corresponds(page: &Value, detail: &Value, port: usize, chart: &str, index: usize) -> bool
 {
-    extent: f64,
-    admittance: bool,
+    let (offset, marker) = page_position(index);
+    !detail["pin"].is_null() && !detail["source"].is_null()
+        && page["pin"] == detail["pin"] && page["source"] == detail["source"]
+        && page["channel"]["row"] == port && page["channel"]["column"] == port
+        && page["chart"] == chart && page["offset"] == offset
+        && page["points"][marker]["index"] == index && page["total"].as_u64().is_some_and(|total| total > index as u64)
 }
 
-impl Chart
+/// @brief 공개 복소 표본의 두 성분이 모두 기록된 경우에만 사용한다.
+fn pair(value: &Value) -> Option<[f64; 2]>
 {
-    fn new(samples: &[Option<[f64; 2]>], admittance: bool) -> Self
-    {
-        let extent = samples.iter().flatten().map(|[r, i]| r.hypot(*i)).fold(1., f64::max);
-        Self { extent, admittance }
-    }
-
-    fn project(&self, bounds: Bounds<Pixels>, [real, imaginary]: [f64; 2]) -> Point<Pixels>
-    {
-        let radius = (bounds.size.width.min(bounds.size.height) * 0.5 - px(12.)).max(px(1.)) / self.extent as f32;
-        bounds.center() + point(radius * real as f32, radius * -imaginary as f32)
-    }
-
-    /// @brief 같은 반사계수 위에 임피던스 또는 부호를 회전한 어드미턴스 격자를 그린다.
-    fn paint(&self, window: &mut Window, bounds: Bounds<Pixels>, samples: &[Option<[f64; 2]>], marker: usize)
-    {
-        let orientation = if self.admittance { -1. } else { 1. };
-        let grid = |[real, imaginary]: [f64; 2]| self.project(bounds, [orientation * real, orientation * imaginary]);
-        for resistance in [0., 0.2, 0.5, 1., 2., 5.]
-        {
-            let center = resistance / (1. + resistance);
-            let radius = 1. / (1. + resistance);
-            let circle = (0..=360).step_by(4).map(|degrees| {
-                let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
-                grid([center + radius * cos, radius * sin])
-            });
-            let color = if resistance == 0. { 0x8599b2 } else { 0xccd9e8 };
-            stroke(window, circle, px(1.), rgb(color).into());
-        }
-        for reactance in [-5., -2., -1., -0.5, -0.2, 0.2, 0.5, 1., 2., 5.]
-        {
-            let arc = (0..100).map(|point_index| {
-                let step = f64::from(point_index) / 100.;
-                let real = step / (1. - step);
-                let denominator = (real + 1.).powi(2) + reactance * reactance;
-                grid([(real * real + reactance * reactance - 1.) / denominator, 2. * reactance / denominator])
-            }).chain([grid([1., 0.])]);
-            stroke(window, arc, px(1.), rgb(0xccd9e8).into());
-        }
-        stroke(window, [grid([-1., 0.]), grid([1., 0.])].into_iter(), px(1.), rgb(0x8599b2).into());
-        for adjacent in samples.windows(2)
-        {
-            if let [Some(a), Some(b)] = adjacent
-            {
-                stroke(window, [self.project(bounds, *a), self.project(bounds, *b)].into_iter(), px(2.), rgb(0x0866d8).into());
-            }
-        }
-        if let Some(at) = samples[marker]
-        {
-            let center = self.project(bounds, at);
-            window.paint_quad(fill(Bounds::new(center - point(px(4.), px(4.)), size(px(8.), px(8.))), rgb(0xffffff)));
-            window.paint_quad(fill(Bounds::new(center - point(px(2.), px(2.)), size(px(4.), px(4.))), rgb(0x125ca5)));
-        }
-    }
+    Some([value[0].as_f64()?, value[1].as_f64()?])
 }
