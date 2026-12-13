@@ -74,7 +74,7 @@ impl Attachments
             }
             panel = panel.child(buttons);
         }
-        if let Some(selected) = &self.selected
+        if let Some(selected) = self.selected.as_ref().filter(|_| self.pending.is_none())
         {
             let (name,media,bytes,digest) = selected.file.description();
             panel = panel
@@ -193,7 +193,7 @@ impl Attachments
 
 fn pick_control(id: &'static str, title: &'static str, role: &'static str, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
 {
-    control(id,title,89).on_click(cx.listener(move |workspace, _, _, cx| choose(workspace,role,cx)))
+    super::super::navigation::trigger(control(id,title,89), cx, move |workspace, _, cx| choose(workspace,role,cx))
 }
 
 fn attachment_button(id: String, label: String) -> gpui::Stateful<Div>
@@ -236,6 +236,10 @@ fn discard(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &
 {
     let next = workspace.edit_results(|view, _| {
         let draft = view.measurement.editor.as_mut()?;
+        if draft.attachments.pending.is_some()
+        {
+            return None;
+        }
         let selected = draft.attachments.selected.take()?;
         view.measurement.notice = None;
         Some(draft.attachments.focus_for(selected.role))
@@ -243,6 +247,7 @@ fn discard(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &
     focus(next,window,cx);
 }
 
+/// @brief 새 원문을 읽는 데 성공할 때만 선택을 교체한다. 취소·오류 시 직전 원문과 역할을 유지한다.
 fn choose(workspace: &mut Workspace, role: &'static str, cx: &mut Context<Workspace>)
 {
     let request = workspace.edit_results(|view, _| {
@@ -253,7 +258,6 @@ fn choose(workspace: &mut Workspace, role: &'static str, cx: &mut Context<Worksp
         }
         let request = Uuid::new_v4();
         draft.attachments.pending = Some(request);
-        draft.attachments.selected = None;
         draft.review = None;
         view.measurement.notice = None;
         Some(request)
@@ -305,6 +309,10 @@ fn register(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: 
     let next = workspace.edit_results(|result, project| {
         let view = &mut result.measurement;
         let draft = view.editor.as_mut()?;
+        if draft.attachments.pending.is_some()
+        {
+            return None;
+        }
         let selected = draft.attachments.selected.take()?;
         let origin = draft.attachments.focus_for(selected.role);
         match project.register_measurement_attachment_file(&selected.file,selected.role,draft.revision,selected.command)

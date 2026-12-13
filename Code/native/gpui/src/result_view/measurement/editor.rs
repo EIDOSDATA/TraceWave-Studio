@@ -23,8 +23,8 @@ const TEXT_FIELDS: &[(&str, &str, &str, &str)] = &[
     ("measurement-assembly-input","조립 개정","specimen","assembly_revision"),
     ("measurement-measured-input","측정 일시","acquisition","measured_at"),
     ("measurement-calibration-input","교정 방식","calibration","method"),
-    ("measurement-mounting-input","장착 조건","fixture","mounting_notes"),
-    ("measurement-pose-input","측정 자세","environment","pose"),
+    ("measurement-mounting-input","케이블·지그·급전 실장","fixture","mounting_notes"),
+    ("measurement-pose-input","측정 환경과 자세","environment","pose"),
 ];
 const CLASSIFICATIONS: &[(&str, &str, &str)] = &[
     ("measurement-class-unknown","분류 미정","unknown"),
@@ -148,7 +148,7 @@ impl Draft
         self.import.is_some()
     }
 
-    fn open(view: &MeasurementView, source: &Value, previous_record: Value, revision: Uuid, scroll: &ScrollHandle,
+    fn open(view: &MeasurementView, source: &Value, previous_record: Value, project: &Project, scroll: &ScrollHandle,
         window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
     {
         let stamp = view.page["form"]["draft_time_utc"].as_str().ok_or(Error::Integrity("측정 기록 초안의 작성 시각이 없습니다."))?;
@@ -177,7 +177,9 @@ impl Draft
         let start = field("measurement-range-start","교정 대역 시작",point(0,"start"),80);
         let stop = field("measurement-range-stop","교정 대역 끝",point(1,"stop"),81);
         let quantities = quantity_edit::Quantities::new(source,scroll,window,cx);
-        let calibration_ports = planes::CalibrationPorts::new(&source["descriptor"],&record["calibration"],scroll,window,cx);
+        let revision = project.head();
+        let calibration_ports = planes::CalibrationPorts::new(&source["descriptor"],&record["calibration"],
+            &project.read_revision(revision)?,scroll,window,cx);
         let uncertainty = uncertainty::Uncertainties::new(source,scroll,window,cx);
         let processing = processing::Processing::new(&record["external_processing"],scroll,window,cx);
         let review_focus = cx.focus_handle().tab_index(90).tab_stop(true);
@@ -298,7 +300,7 @@ impl Draft
             panel = panel.child(status("measurement-edit-origin",format!("고정 결과 개정 {origin}")));
         }
         panel = panel
-            .child(section_review::navigation(self.is_import(),cx))
+            .child(section_review::navigation(self,cx))
             .child(input_pair(&self.name,&self.reason))
             .child(div().flex().flex_wrap().gap_2().children(CLASSIFICATIONS.iter().enumerate().map(|(index,(id,label,value))| {
                 control(id,label,82 + index as isize).aria_selected(self.classification == *value)
@@ -355,7 +357,7 @@ impl Draft
                 let range = &candidate["record"]["calibration"]["frequency_range_hz"]["value"];
                 if let Some(values) = range.as_array()
                 {
-                    panel = panel.child(status("measurement-review-range",format!("교정 대역 {}–{} Hz",values[0],values[1])));
+                    panel = panel.child(status("measurement-review-range",section_review::range(&self.source,review,values)));
                 }
                 if let Some(import) = &self.import
                 {
@@ -427,7 +429,7 @@ pub(super) fn begin(workspace: &mut Workspace, source: &Value, editing: bool, wi
             return None;
         }
         let previous_record = if editing {view.selection.clone()} else {Value::Null};
-        match Draft::open(view, source, previous_record, project.head(), &scroll, window, cx)
+        match Draft::open(view, source, previous_record, project, &scroll, window, cx)
         {
             Ok(draft) =>
             {
@@ -464,7 +466,7 @@ pub(in crate::result_view) fn begin_import(workspace: &mut Workspace, window: &m
             return None;
         }
         result.measurement.open(project,Scope::Current);
-        match Draft::open(&result.measurement,import.review(),Value::Null,project.head(),&scroll,window,cx)
+        match Draft::open(&result.measurement,import.review(),Value::Null,project,&scroll,window,cx)
         {
             Ok(mut draft) =>
             {

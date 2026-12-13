@@ -7,6 +7,8 @@ use gpui::{App, Context, Div, FocusHandle, ScrollAnchor, ScrollHandle, Subscript
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 
+mod axis;
+
 const MAX_CALIBRATION_PORTS: usize = 2;
 const PORT_TAB: isize = 85;
 
@@ -14,7 +16,8 @@ struct Port
 {
     id: Value,
     label: String,
-    source_plane: String,
+    source_plane: Option<String>,
+    current_feed: String,
     selected: bool,
     focus: FocusHandle,
     anchor: ScrollAnchor,
@@ -26,7 +29,8 @@ pub(super) struct CalibrationPorts(Vec<Port>);
 
 impl CalibrationPorts
 {
-    pub(super) fn new(descriptor: &Value, calibration: &Value, scroll: &ScrollHandle, window: &mut Window,
+    /// @brief 기록에 고정한 자료 축과 편집 시작 시점의 프로젝트 급전을 별개로 읽는다.
+    pub(super) fn new(descriptor: &Value, calibration: &Value, document: &Value, scroll: &ScrollHandle, window: &mut Window,
         cx: &mut Context<Workspace>) -> Self
     {
         let selected = array(&calibration["port_ids"]["value"]);
@@ -35,7 +39,9 @@ impl CalibrationPorts
             let number = index + 1;
             let label = descriptor["port_names"][index].as_str()
                 .map_or_else(|| format!("자료 포트 {number}"), |name| format!("자료 포트 {number} · {name}"));
-            let source_plane = descriptor["reference_planes"][index].as_str().unwrap_or("미정").to_owned();
+            let source_plane = descriptor["reference_planes"][index].as_str()
+                .filter(|text| !text.trim().is_empty()).map(str::to_owned);
+            let current_feed = axis::feed(document, id);
             let initial = planes.iter().find(|item| item["port_id"] == *id)
                 .and_then(|item| item["reference_plane"].as_str()).unwrap_or_default().to_owned();
             let focus = cx.focus_handle().tab_index(PORT_TAB).tab_stop(true);
@@ -43,9 +49,15 @@ impl CalibrationPorts
             let subscription = scroll_focus(&focus,&anchor,window,cx);
             let plane = Input::new(format!("measurement-calibration-plane-{index}"),format!("{label} 교정 기준면"),
                 initial,PORT_TAB,scroll,window,cx);
-            Port {id:id.clone(),label,source_plane,selected:selected.contains(id),focus,anchor,_scroll_focus:subscription,plane}
+            Port {id:id.clone(),label,source_plane,current_feed,selected:selected.contains(id),focus,anchor,_scroll_focus:subscription,plane}
         }).collect();
         Self(ports)
+    }
+
+    /// @brief 연결된 급전이 없어도 첫 자료 포트에서 원래 순서대로 검토한다.
+    pub(super) fn first_focus(&self) -> Option<FocusHandle>
+    {
+        self.0.first().map(|port| port.focus.clone())
     }
 
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
@@ -55,15 +67,17 @@ impl CalibrationPorts
         {
             return panel;
         }
-        panel = panel.child(section_title("교정 포트와 기준면"))
-            .child(status("measurement-calibration-ports-limit","교정 포트와 기준면을 각각 두 포트까지 기록할 수 있습니다.".to_owned()));
+        panel = panel.child(section_title("자료 포트와 교정 기준면"))
+            .child(status("measurement-calibration-ports-limit",
+                "교정 포트와 기준면은 각각 두 곳까지 기록합니다. 급전과 자료의 기준면은 바뀌지 않습니다.".to_owned()));
         for (index,port) in self.0.iter().enumerate()
         {
             let action = if port.selected {"교정 포트에서 제외"} else {"교정 포트에 포함"};
             panel = panel.child(div().id(format!("measurement-calibration-row-{index}")).flex().flex_col().gap_2()
                 .anchor_scroll(Some(port.anchor.clone()))
                 .child(status(format!("measurement-source-plane-{index}"),
-                    format!("{} · 원본 자료 기준면 {}",port.label,port.source_plane)))
+                    format!("{} · 자료 기준면 {}",port.label,port.source_plane.as_deref().unwrap_or("미정"))))
+                .child(status(format!("measurement-current-feed-{index}"),port.current_feed.clone()))
                 .child(div().flex().child(source_button(format!("measurement-calibration-port-{index}"),
                     format!("{} {action}",port.label),(PORT_TAB - 25) as usize,port.selected)
                     .track_focus(&port.focus).on_click(cx.listener(move |workspace, _, _, cx| {
@@ -148,12 +162,16 @@ impl CalibrationPorts
         let planes = array(&calibration["reference_planes"]["value"]);
         let panel = div().flex().flex_col().children(self.0.iter().enumerate().map(|(index,port)| {
             let included = if selected.contains(&port.id) {"포함"} else {"미정"};
-            let plane = planes.iter().find(|item| item["port_id"] == port.id)
-                .and_then(|item| item["reference_plane"].as_str()).unwrap_or("미정");
-            status(format!("measurement-review-plane-{index}"),format!("{} · 교정 포트 {included} · 교정 기준면 {plane}",port.label))
+            let plane = axis::plane(planes, &port.id);
+            let source = port.source_plane.as_deref();
+            let comparison = axis::comparison(source, plane);
+            status(format!("measurement-review-plane-{index}"),
+                format!("{} · 교정 포트 {included} · 교정 기준면 {} · 자료 기준면 {} · {comparison}",
+                    port.label, plane.unwrap_or("미정"), source.unwrap_or("미정")))
         }));
         let diagnostics = array(&candidate["context_assessment"]["diagnostics"]);
-        panel.children(["uncovered_ports","plane_mismatch","plane_unknown","uncovered_planes"].into_iter().filter_map(|code| {
+        panel.children(["uncovered_ports","plane_mismatch","plane_unknown","uncovered_planes","outside_calibration"]
+            .into_iter().filter_map(|code| {
             let message = diagnostics.iter().find(|item| item["code"] == code)?["message"].as_str()?;
             Some(status(format!("measurement-review-{code}"),message.to_owned()))
         }))
