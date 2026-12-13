@@ -1,0 +1,159 @@
+//! @brief 실제 단면과 선택 표본을 나란히 놓고 좁은 창에서는 수치 영역을 아래로 내린다.
+
+use super::{AXIS_NAMES, FieldView, IN_PLANE_AXES, PlaneImage, Workspace, geometry::heat};
+use crate::result_view::status;
+use gpui::{ClickEvent, Context, Div, KeyDownEvent, Role, canvas, div, prelude::*, px, rgb};
+use std::rc::Rc;
+
+const RAMP_STEPS: usize = 24;
+
+impl FieldView
+{
+    /// @brief 필드가 없거나 봉인 검증에 실패한 경우 수치와 그리기 영역을 제거한다.
+    pub(in crate::result_view) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2();
+        if self.description["status"] == "unavailable"
+        {
+            let state = div().id("field-state").accessibility_id("field-state").role(Role::Status)
+                .aria_label("내부 E/H 필드 미기록").flex().flex_col().gap_1().p_3()
+                .bg(rgb(0xf4f7fb)).border_1().border_color(rgb(0xd5deea))
+                .focus(|style| style.border_color(rgb(0x1464ce)))
+                .child("내부 E/H 필드 미기록")
+                .child(status("field-state-source", "선택한 결과의 기록 설정과 원본 개정을 확인하십시오.".to_owned()));
+            return panel.child(self.chart_focus.track(state));
+        }
+        if self.components().next().is_some()
+        {
+            panel = panel.child(self.selectors(cx));
+        }
+        if let Some(error) = &self.error
+        {
+            let alert = div().id("field-error").accessibility_id("field-error").role(Role::Alert)
+                .aria_label(error.clone()).p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e))
+                .border_1().border_color(rgb(0xffefed)).focus(|style| style.border_color(rgb(0x91251e)))
+                .child(error.clone());
+            return panel.child(self.chart_focus.track(alert));
+        }
+        let (Some(image), Some((monitor, component))) = (&self.image, self.components().nth(self.component)) else
+        {
+            return panel;
+        };
+        let name = component["label"].as_str().unwrap_or("성분 미정");
+        let unit = match monitor["unit"].as_str()
+        {
+            Some("V*s/m") => "V·s/m",
+            Some("A*s/m") => "A·s/m",
+            Some(unit) => unit,
+            None => "단위 미정",
+        };
+        let axis = AXIS_NAMES[self.normal];
+        let count = self.plane_count();
+        let title = format!("{name} · {axis} {} mm · {} / {count}", image.position_mm, self.plane + 1);
+        let [u_axis, v_axis] = IN_PLANE_AXES[self.normal].map(str::to_ascii_uppercase);
+        let columns = image.u.len();
+        let rows = image.v.len();
+        let extent = format!("{u_axis} {}…{} mm · {v_axis} {}…{} mm",
+            image.u[0], image.u[columns - 1], image.v[0], image.v[rows - 1]);
+        let coordinate = format!("{u_axis} {} mm · {v_axis} {} mm · {} / {}",
+            image.u[self.marker % columns], image.v[self.marker / columns], self.marker + 1, image.samples.len());
+        let point = image.samples[self.marker];
+        let value = match point.complex
+        {
+            Some([real, imaginary]) => format!("{real:.8e} {imaginary:+.8e}j {unit}"),
+            None => "유한한 복소 표본 미기록".to_owned(),
+        };
+        let phase = point.phase.map_or_else(|| "위상 미정".to_owned(), |degree| format!("위상 {degree:.8}°"));
+        let magnitude = point.magnitude.map_or_else(|| "크기 미정".to_owned(), |size| format!("크기 {size:.8e} {unit}"));
+        let frequency = format!("기록 {:.9} GHz · {columns}×{rows} 표본 · 격자 간격 1칸", image.frequency_hz / 1e9);
+        let caption = format!("{title} · {frequency} · {extent} · 선택 {coordinate} · {value} · {magnitude} · {phase}");
+        let graph = div().flex_1().min_w(px(244.)).max_w_full().flex().flex_col().gap_1()
+            .child(status("field-axis-directions", format!("오른쪽 +{u_axis} · 위쪽 +{v_axis}")))
+            .child(self.heatmap(image.clone(), caption, cx))
+            .child(status("field-extent", extent))
+            .child(status("field-keyboard", "방향키로 이동 · Home 첫 표본 · End 마지막 표본".to_owned()).text_xs());
+        let sample = div().id("field-marker-area").accessibility_id("field-marker-area")
+            .role(Role::Group).aria_label("기록한 필드 표본")
+            .w(px(214.)).max_w_full().flex_none().flex().flex_col().gap_2().p_2()
+            .bg(rgb(0xf4f7fb)).border_1().border_color(rgb(0xd5deea))
+            .child(status("field-frequency", frequency))
+            .child(legend(image, unit))
+            .child(status("field-marker-coordinates", coordinate).text_color(rgb(0x1157b3)))
+            .child(status("field-marker-value", value))
+            .child(status("field-marker-magnitude", magnitude))
+            .child(status("field-marker-phase", phase))
+            .when(image.samples.len() > 1, |sample| sample.child(self.marker_steps(image.samples.len(), cx)));
+        panel.child(div().flex().flex_wrap().items_center().justify_between().gap_2()
+                .child(status("field-plane", title))
+                .when(count > 1, |row| row.child(self.plane_steps(count, cx))))
+            .child(div().id("field-figure-area").w_full().flex().flex_wrap().items_start().gap_3()
+                .child(graph).child(sample))
+    }
+
+    /// @brief 그림을 누른 후에도 같은 표본에서 방향키로 계속 이동할 수 있게 한다.
+    fn heatmap(&self, image: Rc<PlaneImage>, caption: String, cx: &mut Context<Workspace>) -> Div
+    {
+        let bounds_slot = self.bounds.clone();
+        let marker = self.marker;
+        let graph = div().id("field-heatmap").accessibility_id("field-heatmap")
+            .role(Role::Image).aria_label(caption).w_full().h(px(266.)).bg(rgb(0xf8fafc))
+            .border_1().border_color(rgb(0xd0d8e3)).focus(|style| style.border_color(rgb(0x1464ce)))
+            .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, _, cx|
+            {
+                if !event.keystroke.modifiers.modified()
+                    && workspace.update_results(|view, _| view.field.move_marker(&event.keystroke.key)) == Some(true)
+                {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(|workspace, event: &ClickEvent, window, cx|
+            {
+                if let ClickEvent::Mouse(event) = event
+                {
+                    if let Some(focus) = workspace.update_results(|view, _|
+                    {
+                        let field = &mut view.field;
+                        if let (Some(plane), Some(bounds)) = (&field.image, field.bounds.get())
+                            && let Some(index) = plane.pick(bounds, event.up.position)
+                        {
+                            field.marker = index;
+                        }
+                        field.chart_focus.handle()
+                    })
+                    {
+                        focus.focus(window, cx);
+                    }
+                    cx.notify();
+                }
+            }))
+            .child(canvas(move |bounds, _, _| bounds_slot.set(Some(bounds)), move |bounds, _, window, _|
+            {
+                image.paint(window, bounds, marker);
+            }).size_full());
+        self.chart_focus.track(graph)
+    }
+}
+
+/// @brief 정규화한 색 눈금과 실제 단면의 최대 크기를 분리하고 결측 표본의 의미를 알린다.
+fn legend(image: &PlaneImage, unit: &str) -> Div
+{
+    let title = match image.peak
+    {
+        Some(peak) => format!("단면 크기 축 0 … {peak:.8e} {unit}"),
+        None => "유한한 단면 크기 미기록".to_owned(),
+    };
+    div().flex().flex_col().gap_1().child(status("field-scale", title))
+        .when(image.peak.is_some_and(|peak| peak > 0.), |column|
+        {
+            column.child(div().flex().items_center().gap_2()
+                .child(status("field-scale-minimum", "0".to_owned()))
+                .child(div().flex().flex_1().h(px(8.)).children((0..RAMP_STEPS)
+                    .map(|index| div().flex_1().bg(heat(index as f64 / (RAMP_STEPS - 1) as f64)))))
+                .child(status("field-scale-maximum", "1".to_owned())))
+        })
+        .when(image.samples.iter().any(|sample| sample.magnitude.is_none()), |column|
+        {
+            column.child(status("field-scale-missing", "회색 · 유한한 값 미기록".to_owned()))
+        })
+}

@@ -544,9 +544,7 @@ impl ResultView
         }
         if self.tab == Tab::Field
         {
-            let conditions = source_conditions("field", &self.detail, self.source_identity(),
-                power::reference(&self.detail["descriptor"]));
-            return panel.child(self.field.render(conditions, cx));
+            return panel.child(self.field.render(cx));
         }
         if self.metrics["status"] == "unavailable"
         {
