@@ -1,0 +1,60 @@
+//! @brief 정투영 그림의 좌표계와 클릭 선택에 같은 프레임을 사용한다.
+
+use super::*;
+use controls::Controls;
+use gpui::Div;
+
+impl OrbitView
+{
+    /// @brief 모양이 긴 기판도 중심을 유지해 시야에 맞추고 포인터와 키보드의 선택을 일치시킨다.
+    pub(super) fn projection(
+        &self, targets: &Controls, visible: usize, height: Pixels, cx: &mut Context<Workspace>,
+    ) -> Div
+    {
+        let create = self.frame.clone();
+        let draw = self.frame.clone();
+        let layout_mesh = self.mesh.clone();
+        let paint_mesh = self.mesh.clone();
+        let hidden = self.hidden_layers.clone();
+        let section = self.section.as_ref().and_then(SectionView::plane);
+        let camera = self.camera;
+        let envelope = self.envelope_in_view();
+        let chosen = self.chosen;
+        let image = div().id("cad-view").accessibility_id("cad-view").role(Role::Image)
+            .aria_label(format!("CAD 표시 메시 · 몸체 {}개 중 {visible}개 표시", self.mesh.bodies.len()))
+            .w_full().h(height).overflow_hidden().border_2().border_color(rgb(0xd5deea)).bg(rgb(0xf4f7fb))
+            .focus(|style| style.border_color(rgb(0x1464ce)))
+            .on_key_down(cx.listener(Workspace::cad_key))
+            .on_click(cx.listener(|workspace, event: &ClickEvent, window, cx|
+            {
+                if let (Some(orbit), ClickEvent::Mouse(event)) = (&mut workspace.orbit, event)
+                {
+                    let body = orbit.frame.borrow().as_ref().and_then(|frame| frame.surface.hit(event.up.position));
+                    orbit.select(body);
+                    if let Some(targets) = &orbit.controls
+                    {
+                        targets.image.handle().focus(window, cx);
+                    }
+                    cx.notify();
+                }
+            }))
+            .child(canvas(move |bounds, window, _|
+            {
+                let mut frame = create.borrow_mut();
+                let scale = window.scale_factor();
+                if !frame.as_ref().is_some_and(|frame| frame.bounds == bounds
+                    && frame.camera == camera && frame.surface.scale == scale)
+                {
+                    let view = camera.fit(envelope, bounds);
+                    *frame = Some(project(&layout_mesh, bounds, view, camera, &hidden, section, scale));
+                }
+            }, move |_, _, window, _|
+            {
+                if let Some(frame) = draw.borrow().as_ref()
+                {
+                    paint(window, &paint_mesh, frame, chosen);
+                }
+            }).size_full());
+        targets.image.track(image)
+    }
+}

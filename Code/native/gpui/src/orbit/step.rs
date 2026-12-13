@@ -1,6 +1,6 @@
 //! @brief 게시한 STEP의 검증된 표시 메시를 독립된 정투영 시야로 읽는다.
 
-use super::{BTreeSet, CadMesh, Camera, Envelope, Frame, Rc, RefCell, adjacent_body, hit, paint, project};
+use super::{BTreeSet, CadMesh, Camera, Envelope, Frame, Rc, RefCell, adjacent_body, paint, project};
 use gpui::{Div, Pixels, Point, Role, Stateful, canvas, div, prelude::*, px, rgb};
 use std::f64::consts::FRAC_PI_2;
 use uuid::Uuid;
@@ -97,7 +97,7 @@ impl Projection
     /// @brief 클릭한 지점의 깊이가 가장 가까운 몸체를 고른다.
     pub(crate) fn pick(&mut self, position: Point<Pixels>)
     {
-        self.selected = self.frame.borrow().as_ref().and_then(|frame| hit(frame, position));
+        self.selected = self.frame.borrow().as_ref().and_then(|frame| frame.surface.hit(position));
     }
 
     /// @brief 키보드 순회에는 표시 중인 원본 몸체의 순번을 사용한다.
@@ -121,12 +121,14 @@ impl Projection
             .role(Role::Image).aria_label(self.title()).w_full().h(px(320.)).overflow_hidden()
             .border_1().border_color(rgb(0xd5deea)).bg(rgb(0xf4f7fb))
             .focus(|style| style.border_color(rgb(0x1464ce)))
-            .child(canvas(move |bounds, _, _|
+            .child(canvas(move |bounds, window, _|
             {
                 let mut frame = layout.borrow_mut();
-                if !frame.as_ref().is_some_and(|frame| frame.bounds == bounds && frame.camera == camera)
+                let scale = window.scale_factor();
+                if !frame.as_ref().is_some_and(|frame| frame.bounds == bounds
+                    && frame.camera == camera && frame.surface.scale == scale)
                 {
-                    *frame = Some(project(&mesh, bounds, envelope, camera, &BTreeSet::new(), None));
+                    *frame = Some(project(&mesh, bounds, envelope, camera, &BTreeSet::new(), None, scale));
                 }
             }, move |_, _, window, _|
             {
@@ -143,6 +145,30 @@ mod tests
 {
     use super::Axis;
 
+    /// @brief 윗면은 2D 설계처럼 오른쪽이 X, 위가 Y이고 정면에서는 위가 Z다.
+    #[test]
+    fn drawing_orientation_and_near_side_agree()
+    {
+        let bounds = gpui::Bounds::from_corners(gpui::point(gpui::px(0.), gpui::px(0.)),
+            gpui::point(gpui::px(300.), gpui::px(200.)));
+        let axes = [[0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        let extent = super::Envelope::from_vertices(axes.iter());
+        for direction in [Axis::Top, Axis::Front]
+        {
+            let project = direction.camera().projector(bounds, extent);
+            let [origin, x, y, z] = axes.map(|vertex| project(&vertex));
+            assert!(x.x > origin.x);
+            if direction == Axis::Top
+            {
+                assert!(y.y < origin.y && z.depth > origin.depth);
+            }
+            else
+            {
+                assert!(z.y < origin.y && y.depth < origin.depth);
+            }
+        }
+    }
+
     /// @brief 정투영의 세 주축은 일정한 화면 배율에 서로 수직인 방향이다.
     #[test]
     fn orthographic_axes_are_perpendicular_and_unscaled()
@@ -153,7 +179,7 @@ mod tests
             assert_eq!(camera.zoom, 1.);
             let (sin, cos) = camera.azimuth.sin_cos();
             let (lift, inclination) = camera.elevation.sin_cos();
-            [sin * inclination, cos * inclination, lift]
+            [-sin * inclination, -cos * inclination, lift]
         });
         for (index, a) in directions.iter().enumerate()
         {

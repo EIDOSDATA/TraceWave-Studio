@@ -1014,12 +1014,13 @@ impl Render for Workspace
         if self.pane == Pane::Cad
         {
             let contents = view
-                .when_some(self.orbit.as_ref(), |panel, orbit| panel.child(orbit.render(self.project.saved_revision(), &self.drawing, cx)))
+                .when_some(self.orbit.as_mut(), |panel, orbit|
+                {
+                    panel.child(orbit.render(self.project.saved_revision(), self.project.head(), &self.drawing,
+                        self.error.clone(), window, cx))
+                })
                 .when_some(self.mesh_error.clone(), |panel, error| {
                     panel.child(div().id("mesh-error").role(Role::Alert).aria_label(error.clone()).child(error))
-                })
-                .when_some(self.error.clone(), |panel, error| {
-                    panel.child(div().id("cad-source-error").role(Role::Alert).aria_label(error.clone()).child(error))
                 })
                 .when(self.orbit.is_none() && self.mesh_error.is_none(), |panel| {
                     panel.child(label("cad-empty", "완료한 CAD 형상이 없습니다.".to_owned()))
@@ -1299,6 +1300,16 @@ impl Workspace
         cx.notify();
     }
 
+    /// @brief 작업을 접수하지 않고 최근 완료한 봉인 메시를 읽어 표시 중인 실행과 대조한다.
+    pub(crate) fn refresh_cad_mesh(&mut self, _: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.pane == Pane::Cad && let Some(view) = &mut self.orbit
+        {
+            view.recheck(self.project.desktop_latest_geometry_mesh());
+            cx.notify();
+        }
+    }
+
     /// @brief 봉인할 당시와 같은 원본 도체가 남아 있을 때 2D 설계에서 해당 객체를 선택한다.
     pub(crate) fn locate_cad_source(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
@@ -1307,6 +1318,11 @@ impl Workspace
             return;
         };
         let read = (|| {
+            if self.design_is_editing() || self.project.head() != self.project.saved_revision()
+            {
+                return Err(tracewave_core::Error::Conflict(
+                    "2D 설계에서 진행 중인 편집을 마치고 저장하거나 복구한 뒤 원본을 찾으십시오."));
+            }
             let original = self.project.read_revision(orbit.revision())?;
             let current = self.project.read_revision(self.project.head())?;
             let name = id.to_string();
@@ -1326,7 +1342,10 @@ impl Workspace
             Ok(()) => self.locate_board_entity(id, window, cx),
             Err(error) =>
             {
-                self.error = Some(error.to_string());
+                if let Some(view) = &mut self.orbit
+                {
+                    view.set_source_error(error.to_string());
+                }
                 cx.notify();
             }
         }

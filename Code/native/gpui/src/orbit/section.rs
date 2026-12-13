@@ -57,6 +57,13 @@ impl Plane
         self.distance(vertex) >= 0.0
     }
 
+    /// @brief 절단면에 닿는 점과 선은 면적을 차지하는 삼각형으로 세지 않는다.
+    pub(super) fn retains(self, vertices: [[f64; 3]; 3]) -> bool
+    {
+        vertices.iter().any(|vertex| self.distance(vertex) > 0.)
+            || vertices.iter().all(|vertex| self.contains(vertex))
+    }
+
     /// @brief 삼각형을 절단한 정점과 평면을 가로지르는 두 점을 화면 좌표로 반환한다.
     pub(super) fn clip(self, positions: [[f64; 3]; 3], screen: [Vertex; 3]) -> Polygon
     {
@@ -245,7 +252,7 @@ impl OrbitView
 
     pub(super) fn refresh_section(&mut self, cx: &mut Context<Workspace>)
     {
-        self.chosen = None;
+        self.select(None);
         *self.frame.borrow_mut() = None;
         cx.notify();
     }
