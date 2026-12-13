@@ -210,7 +210,7 @@ impl EnvironmentView
             }).await;
             let _ = entity.update(cx, |view,cx| {
                 view.runtime.saving = false;
-                view.diagnosis.add(effective,checked,Scope::Save);
+                view.record(effective, checked, Scope::Save, outcome.is_ok());
                 view.runtime.notice = Some(match outcome
                 {
                     Ok(()) =>

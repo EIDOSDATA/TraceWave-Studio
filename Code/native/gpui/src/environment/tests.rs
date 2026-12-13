@@ -1,0 +1,78 @@
+//! @brief 현재 경로의 작업자 응답이 후보나 이전 설치 결과와 섞이지 않는지 확인한다.
+
+use super::{Applied, DesktopRuntimeCheck, DesktopRuntimePaths, Scope, components::{self, status}};
+
+/// @brief 파일이나 실행 환경을 건드리지 않고 서로 다른 경로 조합을 만든다.
+fn paths(name: &str) -> DesktopRuntimePaths
+{
+    DesktopRuntimePaths { cad: Some(name.into()), openems: Some("해석 작업자".into()) }
+}
+
+/// @brief 작업자별 실패와 응답을 별도의 검사 시각으로 구분한다.
+fn result(time: &str, cad: Result<&str, &str>) -> DesktopRuntimeCheck
+{
+    DesktopRuntimeCheck
+    {
+        checked_at: time.to_owned(),
+        cad: cad.map(str::to_owned).map_err(str::to_owned),
+        openems: Ok("해석 응답".to_owned()),
+    }
+}
+
+/// @brief 파일 없음만 요약하고 접근 거절 등 원인이 다른 오류의 안내를 보존한다.
+#[test]
+fn missing_file_summary_preserves_other_failures()
+{
+    let missing = "실행 파일을 찾을 수 없습니다. 지정된 파일을 찾을 수 없습니다. (os error 2)";
+    let denied = "실행 파일을 찾을 수 없습니다. 액세스가 거부되었습니다. (os error 5)";
+    assert_eq!(components::error_summary(missing), "실행 파일을 찾을 수 없습니다.");
+    assert_eq!(components::error_summary(denied), denied);
+    assert_eq!(components::error_summary("다른 경로 (os error 2)"), "다른 경로 (os error 2)");
+}
+
+/// @brief 한 작업자의 실패를 다른 작업자의 성공으로 가리지 않고 같은 경로에서 재검사한다.
+#[test]
+fn retry_replaces_only_the_previous_applied_response()
+{
+    let mut applied = Applied::default();
+    let paths = paths("실제 작업자");
+    assert_eq!(status(applied.response(&paths)), "연결 검사 대기");
+    applied.record(&paths, &result("첫 검사", Err("경로 오류")), Scope::Active, false);
+    let first = applied.response(&paths).unwrap();
+    assert!(status(Some(first)).contains("확인이 필요한"));
+    assert_eq!(first.openems.as_deref().unwrap(), "해석 응답");
+    applied.record(&paths, &result("재검사", Ok("형상 유효")), Scope::Active, false);
+    let next = applied.response(&paths).unwrap();
+    assert_eq!(next.checked_at, "재검사");
+    assert!(status(Some(next)).contains("두 작업자 응답 확인"));
+}
+
+/// @brief 미적용 후보가 적용 경로와 같아도 기존 실패와 원래 검사 시각을 유지한다.
+#[test]
+fn candidate_and_failed_save_cannot_replace_applied_status()
+{
+    let mut applied = Applied::default();
+    let active = paths("작업자");
+    applied.record(&active, &result("첫 검사", Err("경로 오류")), Scope::Active, false);
+    applied.record(&active, &result("후보", Ok("후보 응답")), Scope::Candidate, false);
+    applied.record(&active, &result("저장 충돌", Ok("저장 전 응답")), Scope::Save, false);
+    let checked = applied.response(&active).unwrap();
+    assert_eq!(checked.checked_at, "첫 검사");
+    assert_eq!(checked.cad.as_deref().unwrap_err(), "경로 오류");
+}
+
+/// @brief 다른 경로는 저장이 끝나고 그 경로가 적용된 때에만 실제 응답을 노출한다.
+#[test]
+fn saved_check_requires_the_same_applied_paths()
+{
+    let mut applied = Applied::default();
+    let original = paths("이전 작업자");
+    let changed = paths("새 작업자");
+    applied.record(&original, &result("원래 검사", Ok("원래 응답")), Scope::Active, false);
+    applied.record(&changed, &result("후보 검사", Ok("후보 응답")), Scope::Candidate, false);
+    assert!(applied.response(&changed).is_none());
+    assert_eq!(applied.response(&original).unwrap().checked_at, "원래 검사");
+    applied.record(&changed, &result("저장 전 재검사", Ok("새 응답")), Scope::Save, true);
+    assert!(applied.response(&original).is_none());
+    assert_eq!(applied.response(&changed).unwrap().cad.as_deref().unwrap(), "새 응답");
+}

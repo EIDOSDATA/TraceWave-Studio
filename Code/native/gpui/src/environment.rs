@@ -1,15 +1,19 @@
-//! @brief 데스크톱 구성, 작업자 경로와 마지막 실제 연결 검사 응답을 표시한다.
+//! @brief 네이티브 작업자의 실제 연결 응답을 경로 편집과 기록 조회에서 분리한다.
 
-use gpui::{Context, Div, FocusHandle, Role, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{Context, FocusHandle, ScrollHandle, Window};
 use tracewave_core::{DesktopRuntimeCheck, DesktopRuntimePaths};
 
-use crate::workspace::{control, label, section_title};
-
+mod components;
 mod diagnosis;
+mod layout;
 mod paths;
+#[cfg(test)]
+mod tests;
 
 pub(super) use paths::initialize_paths;
+use diagnosis::Scope;
 
+/// @brief 본체와 작업자 응답, 경로 초안, 선택한 검사 기록을 서로 다른 탭에서 다룬다.
 #[derive(Clone, Copy, PartialEq)]
 enum Section
 {
@@ -18,50 +22,113 @@ enum Section
     Diagnosis,
 }
 
+const SECTIONS: [(Section, &str, &str); 3] = [
+    (Section::Components, "구성 요소", "environment-components"),
+    (Section::Paths, "경로와 연결", "environment-paths"),
+    (Section::Diagnosis, "진단 기록", "environment-diagnosis"),
+];
+
+/// @brief 후보 검사가 최근 기록을 밀어내도 마지막 적용 경로의 실제 응답을 보관한다.
+#[derive(Default)]
+struct Applied
+{
+    last: Option<(DesktopRuntimePaths, DesktopRuntimeCheck)>,
+}
+
+impl Applied
+{
+    /// @brief 같은 파일을 후보로 검사했더라도 저장에 성공하기 전에는 적용 상태를 바꾸지 않는다.
+    fn record(&mut self, paths: &DesktopRuntimePaths, check: &DesktopRuntimeCheck, scope: Scope, saved: bool)
+    {
+        if matches!(scope, Scope::Active) || (saved && matches!(scope, Scope::Save))
+        {
+            self.last = Some((paths.clone(), check.clone()));
+        }
+    }
+
+    /// @brief 경로가 달라졌다면 이전 실행 파일의 상태를 재사용하지 않는다.
+    fn response(&self, paths: &DesktopRuntimePaths) -> Option<&DesktopRuntimeCheck>
+    {
+        self.last.as_ref().filter(|(checked, _)| checked == paths).map(|(_, result)| result)
+    }
+}
+
 pub(super) struct EnvironmentView
 {
     paths: DesktopRuntimePaths,
+    applied: Applied,
     diagnosis: diagnosis::View,
     runtime: paths::Editor,
     checking: bool,
     section: Section,
     check_focus: FocusHandle,
+    tab_focus: [FocusHandle; 3],
+    body_scroll: ScrollHandle,
 }
 
 impl EnvironmentView
 {
-    /// @brief 프로젝트를 열기 전에도 같은 실행 환경을 확인할 수 있다.
+    /// @brief 시작 화면과 본창, 독립 실행에서 검사 명령에 같은 초점을 제공한다.
     pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self
     {
+        cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
         let check_focus = cx.focus_handle().tab_index(1).tab_stop(true);
         check_focus.focus(window, cx);
-        Self {paths:DesktopRuntimePaths::read(),diagnosis:diagnosis::View::default(),runtime:paths::Editor::new(),
-            checking:false,section:Section::Components,check_focus}
+        Self
+        {
+            paths: DesktopRuntimePaths::read(),
+            applied: Applied::default(),
+            diagnosis: diagnosis::View::default(),
+            runtime: paths::Editor::new(),
+            checking: false,
+            section: Section::Components,
+            check_focus,
+            tab_focus: std::array::from_fn(|index| cx.focus_handle().tab_index(2 + index as isize).tab_stop(true)),
+            body_scroll: ScrollHandle::new(),
+        }
+    }
+
+    /// @brief 저장 전 재검사도 모든 시도와 실제 적용된 응답을 구분해서 기록한다.
+    fn record(&mut self, paths: DesktopRuntimePaths, check: DesktopRuntimeCheck, scope: Scope, saved: bool)
+    {
+        self.applied.record(&paths, &check, scope, saved);
+        self.diagnosis.add(paths, check, scope);
+    }
+
+    /// @brief 후보 검사 대상은 경로 탭에서 편집한 경우로만 한정한다.
+    fn candidate(&self) -> bool
+    {
+        self.section == Section::Paths && self.runtime.dirty()
     }
 
     /// @brief 파일 확인과 제한 시간이 있는 작업자 호출을 배경에서 실행한다.
-    fn check(&mut self, cx: &mut Context<Self>)
+    fn check(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if self.checking || self.runtime.busy() || self.diagnosis.saving
         {
             return;
         }
-        let (paths,scope) = if self.section == Section::Paths && self.runtime.dirty()
+        let (paths, scope) = if self.candidate()
         {
-            (self.runtime.draft.resolve(), diagnosis::Scope::Candidate)
+            (self.runtime.draft.resolve(), Scope::Candidate)
         }
         else
         {
-            (self.paths.clone(), diagnosis::Scope::Active)
+            (self.paths.clone(), Scope::Active)
         };
+        self.check_focus.focus(window, cx);
+        self.body_scroll.set_offset(Default::default());
         self.checking = true;
-        cx.spawn(async move |entity, cx| {
-            let (paths, checked) = cx.background_executor().spawn(async move {
+        cx.spawn(async move |entity, cx|
+        {
+            let (paths, checked) = cx.background_executor().spawn(async move
+            {
                 let checked = paths.check();
                 (paths, checked)
             }).await;
-            let _ = entity.update(cx, |view, cx| {
-                view.diagnosis.add(paths,checked,scope);
+            let _ = entity.update(cx, |view, cx|
+            {
+                view.record(paths, checked, scope, false);
                 view.checking = false;
                 cx.notify();
             });
@@ -69,104 +136,9 @@ impl EnvironmentView
         cx.notify();
     }
 
+    /// @brief 설정 저장과 파일 선택을 완료한 뒤 창을 닫는다.
     pub(super) fn can_close(&self) -> bool
     {
         !self.runtime.busy() && !self.diagnosis.saving
     }
-
-    fn components(&self) -> Div
-    {
-        let checked = self.diagnosis.latest().filter(|record| record.paths == self.paths).map(|record| &record.check);
-        div().w_full().flex().flex_col().gap_2()
-            .child(section_title("구성 요소"))
-            .child(component("gui", "GPUI 본창", Some(Ok(env!("CARGO_PKG_VERSION"))), "본창과 분리 창의 입력을 확인하십시오."))
-            .child(component("core", "Rust 기록자", Some(Ok(DesktopRuntimeCheck::core_version())), "저장 개정과 결과는 프로젝트에서 확인하십시오."))
-            .child(component("cad", "OCCT CAD 작업자", checked.map(|row| row.cad.as_deref()),
-                "설치된 작업자와 OCCT 라이브러리 경로를 확인하십시오."))
-            .child(component("openems", "openEMS / CSXCAD", checked.map(|row| row.openems.as_deref()),
-                "설치된 openEMS와 같은 배포본의 CSXCAD 라이브러리를 확인하십시오."))
-    }
-
-    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement
-    {
-        let mut tabs = div().id("environment-sections").role(Role::TabList).aria_label("환경 진단 보기")
-            .flex().flex_wrap().gap_2();
-        for (index, (section, title, id)) in [
-            (Section::Components, "구성 요소", "environment-components"),
-            (Section::Paths, "경로와 연결", "environment-paths"),
-            (Section::Diagnosis, "진단 기록", "environment-diagnosis"),
-        ].into_iter().enumerate()
-        {
-            tabs = tabs.child(control(id, title, 2 + index as isize).role(Role::Tab).aria_selected(self.section == section)
-                .when(self.section == section, |tab| tab.bg(rgb(0xdceaf8)))
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.section = section;
-                    cx.notify();
-                })));
-        }
-        tabs
-    }
-}
-
-impl Render for EnvironmentView
-{
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
-    {
-        crate::preferences::scale(window,cx);
-        let status = if self.checking
-        {
-            "연결 검사 중"
-        }
-        else if let Some(record) = self.diagnosis.latest()
-        {
-            if record.check.cad.is_ok() && record.check.openems.is_ok()
-            {
-                "연결 검사 완료 · 두 작업자 응답 확인"
-            }
-            else
-            {
-                "연결 검사 완료 · 확인이 필요한 구성 요소가 있습니다."
-            }
-        }
-        else
-        {
-            "연결 검사 대기"
-        };
-        super::panel()
-            .child(super::heading("environment-title", "환경 / 진단".into()))
-            .child(div().flex().items_center().flex_wrap().gap_3()
-                .child(control("environment-check", "연결 검사", 1).track_focus(&self.check_focus)
-                    .when(self.checking, |button| button.aria_label("연결 검사 진행 중"))
-                    .on_click(cx.listener(|view, _, _, cx| view.check(cx))))
-                .child(div().id("environment-status").accessibility_id("environment-status").role(Role::Status)
-                    .aria_label(status).child(status)))
-            .child(self.tabs(cx))
-            .child(div().id("environment-body").flex_1().min_h_0().w_full().overflow_y_scroll().child(match self.section
-            {
-                Section::Components => self.components(),
-                Section::Paths => self.runtime.render(&self.paths,self.diagnosis.latest(),self.checking,cx),
-                Section::Diagnosis => self.diagnosis.render(cx),
-            }))
-            .when(self.can_close(), |panel| {
-                panel.child(control("environment-close", "환경 진단 닫기", 5).on_click(|_, window, _| window.remove_window()))
-            })
-    }
-}
-
-/// @brief 구성 요소의 상태, 확인값과 필요한 조치를 접근성 트리와 화면에 표시한다.
-fn component(id: &'static str, title: &'static str, checked: Option<Result<&str,&String>>, action: &'static str) -> impl IntoElement
-{
-    let (state, version, failed) = match checked
-    {
-        Some(Ok(version)) => ("응답 확인", version, false),
-        Some(Err(detail)) => ("확인 필요", detail.as_str(), true),
-        None => ("검사 대기", "연결 검사에서 읽습니다.", false),
-    };
-    let summary: SharedString = format!("{title} · {state}").into();
-    div().id(id).accessibility_id(format!("environment-{id}")).role(Role::Group).aria_label(summary.clone())
-        .flex().flex_col().gap_1().p_2().rounded(px(5.))
-        .border_1().border_color(rgb(if failed {0xc18c34} else {0xd0d8e3})).bg(rgb(0xf8fafc))
-        .child(summary)
-        .child(label(format!("environment-{id}-detail"),version.to_owned()))
-        .when(failed, |row| row.child(label(format!("environment-{id}-action"),action.to_owned())))
 }
