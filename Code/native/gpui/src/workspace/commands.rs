@@ -5,13 +5,54 @@ use gpui::{Context, Window};
 use crate::command_palette::Command;
 use super::{Pane, Tool, Workspace};
 
+/// @brief 개별 이탈 확인이 없는 그리기·급전·결과 편집을 새 작업으로 가리지 않는다.
+fn pending_command(command: Command, drawing: bool, port: bool, result: bool) -> Option<&'static str>
+{
+    use Command::*;
+
+    match command
+    {
+        Design | Review | Jobs | Results if drawing => Some("열린 도형 편집을 적용하거나 취소하십시오."),
+        Design | Review | Jobs | Results if port => Some("급전 편집을 적용하거나 취소하십시오."),
+        Design | Review | Jobs if result => Some("결과의 편집을 적용하거나 취소하십시오."),
+        _ => None,
+    }
+}
+
 impl Workspace
 {
+    /// @brief 선택한 도체와 현재 편집 개정을 표시하고 저장한 원본과 혼동하지 않게 한다.
+    pub(crate) fn command_context(&self) -> String
+    {
+        let head = self.project.head();
+        let state = if head == self.project.saved_revision()
+        {
+            "저장 개정"
+        }
+        else
+        {
+            "미저장 편집 개정"
+        };
+        let context = format!("{} · {state} {head}", self.title);
+        if self.pane == Pane::Design && let Some(name) = self.selected.and_then(|id| self.drawing.name(id))
+        {
+            return format!("선택 도형 {name} · {context}");
+        }
+        context
+    }
+
     /// @brief 현재 표시 위치와 저장 개정, 열린 초안 및 실제 선택을 함께 검사한다.
     pub(crate) fn command_blocker(&self, command: Command) -> Option<&'static str>
     {
         use Command::*;
 
+        let port = self.port_view.as_ref().is_some_and(|view| view.editing());
+        let results = self.results.as_ref().is_some_and(|view| view.has_edit_draft());
+        if let Some(reason) = pending_command(command, self.pane == Pane::Design && self.geometry_draft.is_some(),
+            self.pane == Pane::Design && port, self.pane == Pane::Results && results)
+        {
+            return Some(reason);
+        }
         if matches!(command, Arc | Line | Endpoints | Rename | Properties | Stack | Surface | Scenario | Installation | Part)
         {
             if self.pane != Pane::Design
@@ -47,30 +88,53 @@ impl Workspace
         }
         match command
         {
-            Arc => self.begin_geometry_draft(Tool::Arc,window,cx),
-            Line => self.begin_geometry_draft(Tool::Line,window,cx),
+            Arc => self.begin_geometry_draft(Tool::Arc, window, cx),
+            Line => self.begin_geometry_draft(Tool::Line, window, cx),
             Endpoints =>
             {
-                self.scroll.set_offset(Default::default());
-                self.focus_saved_design(window,cx);
+                self.scroll_to_design(cx);
+                self.focus_saved_design(window, cx);
             }
             Rename =>
             {
                 let focus = self.conductor_name_focus.get_or_insert_with(|| cx.focus_handle().tab_index(45).tab_stop(true)).clone();
-                self.open_object_name("geometry",self.selected,focus,window,cx);
+                self.open_object_name("geometry", self.selected, focus, window, cx);
             }
-            Properties => self.open_geometry_properties(window,cx),
+            Properties => self.open_geometry_properties(window, cx),
             Stack => self.open_stack_editor(window, cx),
             Surface => self.open_surface_editor(window, cx),
             Scenario => self.open_scenario_editor(window, cx),
             Installation => self.open_installation_editor(window, cx),
             Part => self.open_part_editor(window, cx),
-            Design => self.request_navigation(Pane::Design,window,cx),
-            Results => self.request_navigation(Pane::Results,window,cx),
-            Review => self.request_navigation(Pane::SolverReview,window,cx),
-            Jobs => self.request_navigation(Pane::Jobs,window,cx),
+            Design => self.request_navigation(Pane::Design, window, cx),
+            Results => self.request_navigation(Pane::Results, window, cx),
+            Review => self.request_navigation(Pane::SolverReview, window, cx),
+            Jobs => self.request_navigation(Pane::Jobs, window, cx),
             Preferences | Environment => {}
         }
         cx.notify();
+    }
+}
+
+
+#[cfg(test)]
+mod tests
+{
+    use super::{Command, pending_command};
+
+    /// @brief 열린 편집을 가리는 전환과 기존 작업을 그대로 둔 분리 창 진입을 구분한다.
+    #[test]
+    fn pending_edit_keeps_the_original_input_visible()
+    {
+        for command in [Command::Review, Command::Results, Command::Jobs, Command::Design]
+        {
+            assert!(pending_command(command, true, false, false).is_some());
+            assert!(pending_command(command, false, true, false).is_some());
+            assert!(pending_command(command, false, false, false).is_none());
+        }
+        assert!(pending_command(Command::Review, false, false, true).is_some());
+        assert!(pending_command(Command::Results, false, false, true).is_none());
+        assert!(pending_command(Command::Environment, true, true, true).is_none());
+        assert!(pending_command(Command::Preferences, true, true, true).is_none());
     }
 }
