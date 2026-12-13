@@ -97,8 +97,14 @@ impl EnvironmentView
                 "환경 변수 · TRACEWAVE_CAD_WORKER · TRACEWAVE_OPENEMS".to_owned(), palette.ink));
         if let Some((text, failed)) = &editor.notice
         {
-            let role = if *failed { Role::Alert } else { Role::Status };
-            let color = if *failed { palette.caution } else { palette.ink };
+            let (role, color) = if *failed
+            {
+                (Role::Alert, palette.caution)
+            }
+            else
+            {
+                (Role::Status, palette.ink)
+            };
             body = body.child(div().id("environment-path-notice").accessibility_id("environment-path-notice")
                 .role(role).aria_label(text.clone()).text_color(rgb(color)).child(text.clone()));
         }

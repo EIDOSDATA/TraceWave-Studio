@@ -65,7 +65,14 @@ impl EnvironmentView
     pub(super) fn record_list(&self, palette: Palette, narrow: bool, cx: &mut Context<Self>) -> Div
     {
         let targets = &self.diagnosis_controls;
-        let limit = if narrow { 84. } else { 124. };
+        let limit = if narrow
+        {
+            84.
+        }
+        else
+        {
+            124.
+        };
         let mut list = div().id("environment-diagnostic-list").accessibility_id("environment-diagnostic-list")
             .role(Role::Group).aria_label("최근 검사 기록 · 방향키와 Home, End로 이동")
             .w_full().min_w_0().max_h(px(limit)).overflow_y_scroll()

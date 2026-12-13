@@ -126,8 +126,14 @@ impl EnvironmentView
         };
         if let Some((notice, failed)) = &self.diagnosis.notice
         {
-            let color = if *failed { palette.caution } else { palette.ink };
-            let role = if *failed { Role::Alert } else { Role::Status };
+            let (role, color) = if *failed
+            {
+                (Role::Alert, palette.caution)
+            }
+            else
+            {
+                (Role::Status, palette.ink)
+            };
             panel = panel.child(div().id("environment-diagnostic-notice").accessibility_id("environment-diagnostic-notice")
                 .role(role).aria_label(notice.clone()).text_color(rgb(color)).child(notice.clone()));
         }

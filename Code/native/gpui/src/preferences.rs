@@ -69,7 +69,7 @@ pub(super) struct PreferencesView
     shortcut_query: Entity<Note>,
     shortcut_selection: ShortcutCommand,
     capturing_shortcut: bool,
-    capture_button: FocusHandle,
+    keyboard: keyboard::Controls,
     _observe_shortcut_query: Subscription,
     status: Option<(String,bool)>,
 }
@@ -86,13 +86,21 @@ impl PreferencesView
             Ok((saved, layout)) => (Some(saved), layout, None),
             Err(error) => (None, layout(cx), Some((error, true))),
         };
-        cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
+        cx.observe_window_activation(window, |view, window, cx|
+        {
+            if !window.is_window_active()
+            {
+                view.capturing_shortcut = false;
+            }
+            cx.notify();
+        }).detach();
         let display_focus = cx.focus_handle().tab_index(1).tab_stop(true);
         display_focus.focus(window,cx);
         let shortcut_query = cx.new(|cx| Note::new("preferences-key-query", "명령 검색 · 이름 또는 단축키", cx).with_tab_index(10));
         let observe_shortcut_query = cx.observe(&shortcut_query, |_, _, cx| cx.notify());
         let body_scroll = ScrollHandle::new();
         let controls = docking::Controls::new(&body_scroll, window, cx);
+        let keyboard = keyboard::Controls::new(&body_scroll, &shortcut_query, window, cx);
         Self
         {
             original_layout,
@@ -100,7 +108,7 @@ impl PreferencesView
             controls,
             directory, saved, draft: saved.unwrap_or_else(|| current(cx)), writing: false, display_focus,
             section: Section::Display, body_scroll, shortcut_query, shortcut_selection: ShortcutCommand::Palette,
-            capturing_shortcut: false, capture_button: cx.focus_handle().tab_index(20).tab_stop(true),
+            capturing_shortcut: false, keyboard,
             _observe_shortcut_query: observe_shortcut_query, status,
         }
     }
@@ -126,6 +134,8 @@ impl PreferencesView
         let selected = self.draft;
         let docking = self.draft_layout;
         let original = self.original_layout;
+        self.capturing_shortcut = false;
+        self.keyboard.clear_conflict();
         self.writing = true;
         self.status = Some(("환경설정 저장 중".to_owned(),false));
         cx.spawn(async move |entity, cx|
@@ -183,7 +193,12 @@ impl Render for PreferencesView
 {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
-        scale(window,cx);
+        scale(window, cx);
+        // @brief UI 자동화가 검색창으로 곧바로 이동해도 키 지정 단추에만 입력 대기를 유지한다.
+        if self.capturing_shortcut && !self.keyboard.capturing(window)
+        {
+            self.capturing_shortcut = false;
+        }
         let colors = system_colors(current(cx));
         let dirty = self.saved.is_some_and(|saved| saved != self.draft || self.original_layout != self.draft_layout);
         let status = self.status.as_ref().map_or_else(|| {
@@ -205,23 +220,39 @@ impl Render for PreferencesView
                     .focus(|style| style.border_color(rgb(0x1464ce)).bg(rgb(0xe7f1ff))))
                 .when(colors.is_none() && selected, |tab| tab.border_b_2().border_color(rgb(0x1464ce)).text_color(rgb(0x1157b3)));
             tabs = tabs.child(tab
-                .on_click(cx.listener(move |view, _, _, cx| {
+                .on_click(cx.listener(move |view, _, window, cx|
+                {
                     view.section = section;
                     view.body_scroll.set_offset(Default::default());
                     view.capturing_shortcut = false;
+                    if section == Section::Keyboard
+                    {
+                        view.shortcut_query.read(cx).focus.clone().focus(window, cx);
+                    }
                     cx.notify();
                 })));
         }
         super::panel().p_3().gap_2()
             .when(colors.is_none(), |panel| panel.bg(rgb(0xffffff)).text_color(rgb(0x20344c)))
             .when_some(colors, |panel, colors| panel.bg(rgb(colors.background)).text_color(rgb(colors.foreground)))
-            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                if view.capturing_shortcut && view.capture_button.is_focused(window)
+            .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx|
+            {
+                if view.capturing_shortcut && view.keyboard.capturing(window)
                 {
                     cx.stop_propagation();
-                    view.capture_key(&event.keystroke, window, cx);
+                    if !event.is_held
+                    {
+                        view.capture_key(&event.keystroke, window, cx);
+                    }
                 }
-                else if event.keystroke.key == "escape" && view.can_close()
+            }))
+            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx|
+            {
+                if view.section == Section::Keyboard && view.shortcut_query.read(cx).committed_value().is_none()
+                {
+                    return;
+                }
+                if event.keystroke.key == "escape" && !event.is_held && view.can_close()
                 {
                     cx.stop_propagation();
                     window.remove_window();
@@ -252,6 +283,8 @@ impl Render for PreferencesView
                         if view.saved.is_some() && !view.writing
                         {
                             view.draft_layout = DesktopDocking::default();
+                            view.capturing_shortcut = false;
+                            view.keyboard.clear_conflict();
                             view.edit(|draft| *draft = DesktopPreferences::default(), cx);
                         }
                     })))

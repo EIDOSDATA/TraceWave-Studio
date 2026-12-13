@@ -1,13 +1,20 @@
-//! @brief 사용자 단축키를 검색하고 현재 명령의 키를 바꾼다.
+//! @brief 본창·명령 찾기가 공유하는 키 규칙과 설정 창의 입력 상태를 관리한다.
 
-use gpui::{Context, Div, Keystroke, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Keystroke, Window};
 use tracewave_core::DesktopShortcuts;
 
-use super::{PreferencesView, SystemColors, section_title, toggle};
-use super::accessibility::{system_control, system_frame, system_label};
+use super::{PreferencesView, Section};
+pub(super) use controls::Controls;
+
+mod controls;
+mod layout;
+mod search;
+
+#[cfg(test)]
+mod tests;
 
 /// @brief 본창과 설정 창에서 같은 단축키 정의를 사용한다.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Command
 {
     Palette,
@@ -22,6 +29,7 @@ impl Command
 {
     const ALL: [Self; 6] = [Self::Palette, Self::Region, Self::Rename, Self::Cancel, Self::Tab, Self::Save];
 
+    /// @brief 같은 고유 이름으로 검색·화면·충돌 사유를 표시한다.
     fn info(self) -> (&'static str, &'static str, &'static str)
     {
         match self
@@ -35,6 +43,7 @@ impl Command
         }
     }
 
+    /// @brief 고정 동작을 변경 가능한 단축키와 구분한다.
     fn number(self, keys: DesktopShortcuts) -> Option<u8>
     {
         match self
@@ -46,6 +55,7 @@ impl Command
         }
     }
 
+    /// @brief 선택한 키 하나만 바꾼 사본을 반환한다.
     fn with_key(self, mut keys: DesktopShortcuts, key: u8) -> DesktopShortcuts
     {
         match self
@@ -58,6 +68,7 @@ impl Command
         keys
     }
 
+    /// @brief 명령 찾기와 주 작업대에 표시하는 단축키도 이 값을 사용한다.
     pub(crate) fn shortcut(self, keys: DesktopShortcuts) -> String
     {
         match self
@@ -72,6 +83,7 @@ impl Command
         }
     }
 
+    /// @brief 본창에서는 반대 방향의 영역 이동에만 Shift를 추가할 수 있다.
     pub(crate) fn matches(self, keys: DesktopShortcuts, stroke: &Keystroke) -> bool
     {
         match self.number(keys)
@@ -83,130 +95,125 @@ impl Command
     }
 }
 
+/// @brief 명령 찾기 기본 조합에 다른 시스템 조합을 허용하지 않는다.
 fn palette_default(stroke: &Keystroke) -> bool
 {
     stroke.key == "p" && stroke.modifiers.control && stroke.modifiers.shift
         && !stroke.modifiers.alt && !stroke.modifiers.platform
 }
 
+/// @brief 영역 이동 역순과 단축키 지정의 허용 조건을 구별한다.
 fn function(stroke: &Keystroke, allow_shift: bool) -> Option<u8>
 {
     if stroke.modifiers.control || stroke.modifiers.alt || stroke.modifiers.platform || stroke.modifiers.shift && !allow_shift
     {
         return None;
     }
-    stroke.key.strip_prefix('f')?.parse::<u8>().ok().filter(|key| (2..=9).contains(key))
+    match stroke.key.as_bytes()
+    {
+        [b'f', key @ b'2'..=b'9'] => Some(*key - b'0'),
+        _ => None,
+    }
+}
+
+/// @brief 명령별 실제 지정 규칙에 맞춰 예약 키를 걸러낸다.
+fn candidate(command: Command, stroke: &Keystroke) -> Option<u8>
+{
+    if command == Command::Palette && palette_default(stroke)
+    {
+        return Some(0);
+    }
+    command.number(DesktopShortcuts::default())?;
+    function(stroke, false)
+}
+
+/// @brief 실제 충돌 상대를 검색 범위와 관계없이 모든 변경 가능한 명령에서 찾는다.
+fn owner(command: Command, keys: DesktopShortcuts, key: u8) -> Option<Command>
+{
+    Command::ALL.into_iter().find(|other| *other != command && other.number(keys) == Some(key))
 }
 
 impl PreferencesView
 {
-    /// @brief 포착 중인 키 하나를 소비하고 중복이나 예약 키는 적용 전에 표시한다.
+    /// @brief 조합 중이거나 검색 범위에서 사라진 명령은 바로 바꾸지 않는다.
+    fn selected_key(&self, cx: &Context<Self>) -> Option<Command>
+    {
+        let query = self.shortcut_query.read(cx).committed_value()?;
+        let command = self.shortcut_selection;
+        let saved = self.saved?.shortcuts;
+        if self.section != Section::Keyboard || self.writing || command.number(self.draft.shortcuts).is_none()
+            || !search::matches(command, self.keyboard.scope, query, self.draft.shortcuts, saved)
+        {
+            return None;
+        }
+        Some(command)
+    }
+
+    /// @brief 조합 키를 제외한 첫 입력만 처리한다. Esc는 대기 상태만 해제한다.
     pub(super) fn capture_key(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>)
     {
-        if stroke.key == "escape"
-        {
-            self.finish_capture(window, cx);
-            return;
-        }
         if matches!(stroke.key.as_str(), "shift" | "control" | "ctrl" | "alt" | "meta" | "super")
         {
             return;
         }
-        let key = if self.shortcut_selection == Command::Palette && palette_default(stroke)
+        self.capturing_shortcut = false;
+        let Some(command) = self.selected_key(cx) else
         {
-            Some(0)
-        }
-        else
-        {
-            function(stroke, false)
+            self.shortcut_query.read(cx).focus.clone().focus(window, cx);
+            cx.notify();
+            return;
         };
-        if let Some(key) = key
+        if stroke.key != "escape"
         {
-            self.set_shortcut(key, cx);
+            if let Some(key) = candidate(command, stroke)
+            {
+                self.set_shortcut(command, key, cx);
+            }
+            else
+            {
+                self.status = Some(("F2부터 F9까지의 키를 지정할 수 있습니다. 명령 찾기는 Ctrl+Shift+P도 사용할 수 있습니다.".to_owned(), true));
+            }
         }
-        else
-        {
-            self.status = Some(("F2부터 F9까지의 키를 지정할 수 있습니다. 명령 찾기는 Ctrl+Shift+P도 사용할 수 있습니다.".to_owned(), true));
-        }
-        self.finish_capture(window, cx);
+        self.focus_after_change(window, cx);
     }
 
-    fn set_shortcut(&mut self, key: u8, cx: &mut Context<Self>)
+    /// @brief 키가 바뀌어 검색에서 사라지면 기존 검색어와 입력란으로 돌아간다.
+    fn focus_after_change(&self, window: &mut Window, cx: &mut Context<Self>)
     {
-        let keys = self.shortcut_selection.with_key(self.draft.shortcuts, key);
+        if self.selected_key(cx).is_some()
+        {
+            self.keyboard.focus_capture(window, cx);
+        }
+        else
+        {
+            self.shortcut_query.read(cx).focus.clone().focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// @brief 재지정과 개별 복원 모두 코어 검증을 통과한 사본만 초안에 반영한다.
+    fn set_shortcut(&mut self, command: Command, key: u8, cx: &mut Context<Self>)
+    {
+        if self.selected_key(cx) != Some(command)
+        {
+            return;
+        }
+        let current = self.draft.shortcuts;
+        let keys = command.with_key(current, key);
+        self.keyboard.clear_conflict();
         if let Err(error) = keys.validate()
         {
-            self.status = Some((error.to_string(), true));
+            let mut message = error.to_string();
+            if let (tracewave_core::Error::Conflict(_), Some(other)) = (error, owner(command, current, key))
+            {
+                self.keyboard.conflict = Some((command, other));
+                message = format!("E_CONFLICT · F{key} · {}에서 사용 중 · {} 유지",
+                    other.info().1, command.shortcut(current));
+            }
+            self.status = Some((message, true));
             cx.notify();
             return;
         }
         self.edit(|draft| draft.shortcuts = keys, cx);
-    }
-
-    fn finish_capture(&mut self, window: &mut Window, cx: &mut Context<Self>)
-    {
-        self.capturing_shortcut = false;
-        self.capture_button.focus(window, cx);
-        cx.notify();
-    }
-
-    pub(super) fn keyboard_content(&self, contents: Div, colors: Option<SystemColors>, cx: &mut Context<Self>) -> Div
-    {
-        let query = self.shortcut_query.read(cx).value().trim().to_lowercase();
-        let keys = self.draft.shortcuts;
-        let mut rows = div().id("preferences-shortcut-list").role(Role::Group).aria_label("명령과 단축키")
-            .flex().flex_col().gap_1();
-        let mut count = 0;
-        for command in Command::ALL
-        {
-            let (id, title, scope) = command.info();
-            let key = command.shortcut(keys);
-            let mut search = format!("{title} {key} {scope}").to_lowercase();
-            if command == Command::Region
-            {
-                search.push_str(&format!(" shift+{}", key.to_lowercase()));
-            }
-            if !query.split_whitespace().all(|term| search.contains(term))
-            {
-                continue;
-            }
-            let selected = self.shortcut_selection == command;
-            let row = system_frame(format!("preferences-shortcut-{id}"), format!("{title} · {key} · {scope}"), 12 + count, colors, selected)
-                .aria_selected(selected).when(colors.is_none() && selected, |row| row.bg(rgb(0xdceaf8)))
-                .child(format!("{title} · {key} · {scope}"));
-            rows = rows.child(row
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.shortcut_selection = command;
-                    view.capturing_shortcut = false;
-                    view.status = None;
-                    cx.notify();
-                })));
-            count += 1;
-        }
-        let command = self.shortcut_selection;
-        let (_, title, _) = command.info();
-        contents
-            .child(section_title("키보드"))
-            .child(self.shortcut_query.clone())
-            .child(rows.when(count == 0, |rows| rows.child(system_label("preferences-shortcut-empty", "일치하는 명령 없음".to_owned(), colors))))
-            .child(system_label("preferences-shortcut-selection", format!("선택한 명령 · {title} · {}", command.shortcut(keys)), colors))
-            .when(command.number(keys).is_some() && self.saved.is_some() && !self.writing, |contents| {
-                contents.child(div().flex().flex_wrap().gap_2()
-                    .child(system_control("preferences-key-capture", if self.capturing_shortcut {"새 키를 누르십시오 · Esc 취소"} else {"키 입력 받기"}, 20, colors, false)
-                        .track_focus(&self.capture_button).on_click(cx.listener(|view, _, window, cx| {
-                            view.capturing_shortcut = true;
-                            view.status = None;
-                            view.capture_button.focus(window, cx);
-                            cx.notify();
-                        })))
-                    .child(system_control("preferences-key-restore", "선택 명령 기본값 복원", 21, colors, false).on_click(cx.listener(|view, _, _, cx| {
-                        if let Some(key) = view.shortcut_selection.number(DesktopShortcuts::default())
-                        {
-                            view.set_shortcut(key, cx);
-                        }
-                    }))))
-            })
-            .child(toggle("preferences-hints", "작업 영역에 단축키 안내 표시", self.draft.keyboard_hints, 22, colors)
-                .on_click(cx.listener(|view, _, _, cx| view.edit(|draft| draft.keyboard_hints = !draft.keyboard_hints, cx))))
     }
 }
