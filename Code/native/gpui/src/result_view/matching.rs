@@ -37,6 +37,7 @@ pub(super) struct MatchingView
     input_controls: coupling::selection::Controls,
     begin_focus: FocusTarget,
     result_focus: FocusTarget,
+    outcome_focus: coupling::results::Anchors,
 }
 
 impl MatchingView
@@ -55,22 +56,28 @@ impl MatchingView
             setup_focus: FocusTarget::new(42, window, cx),
             load_focus: FocusTarget::new(43, window, cx),
             result_focus: FocusTarget::new(44, window, cx),
+            outcome_focus: coupling::results::Anchors::new(window, cx),
             load_page_focus: FocusTarget::new(85, window, cx),
             input_controls: coupling::selection::Controls::new(window, cx),
             begin_focus: FocusTarget::new(91, window, cx),
         }
     }
 
-    /// @brief 회로 정의 초안의 작업 영역을 유지하고 입력에만 결과 작업대 양쪽 패널을 적용한다.
+    /// @brief 회로·결합 편집 초안을 유지하고 입력과 저장 결과에 양쪽 패널을 적용한다.
     pub(super) fn docked(&self) -> bool
     {
-        self.page == Page::Load && self.draft.is_none()
+        self.draft.is_none() && (self.page == Page::Load
+            || (self.page == Page::Result && !self.coupling.has_draft()))
     }
 
-    /// @brief 현재 입력과 같은 개정에서 읽은 출처만 오른쪽에 표시한다.
+    /// @brief 같은 개정에서 읽은 원래 부하와 결합 결과를 구별한다.
     pub(super) fn properties(&self) -> Div
     {
-        self.load_properties()
+        match self.page
+        {
+            Page::Result => self.result_properties(),
+            _ => self.load_properties(),
+        }
     }
 
     pub(super) fn has_draft(&self) -> bool
@@ -96,6 +103,7 @@ impl MatchingView
             Ok(library) =>
             {
                 self.coupling.follow_library(&library["revision_id"]);
+                self.coupling.follow_result_revision(&library["revision_id"]);
                 self.library = library;
                 if self.selected().is_none()
                 {
@@ -105,6 +113,7 @@ impl MatchingView
             Err(error) =>
             {
                 self.coupling.clear_load();
+                self.coupling.clear_result();
                 self.library = Value::Null;
                 self.notice = Some((error.to_string(), true));
             }
@@ -137,8 +146,11 @@ impl MatchingView
                 }
                 let button = command(source_button(entry, name, index, selected), cx, move |view, _|
                 {
-                    view.matching.selected = id.clone();
-                    view.matching.coupling.clear_result();
+                    if view.matching.selected != id
+                    {
+                        view.matching.selected = id.clone();
+                        view.matching.coupling.clear_result();
+                    }
                     view.matching.notice = None;
                     view.matching.review_target()
                 });
@@ -187,7 +199,7 @@ impl MatchingView
         match self.page
         {
             Page::Load => return panel.child(self.render_load(cx)),
-            Page::Result => return panel.child(self.coupling.render_result(&self.library, &self.selected, cx)),
+            Page::Result => return panel.child(self.render_outcomes(cx)),
             Page::Setup => (),
         }
         let selected = self.selected();

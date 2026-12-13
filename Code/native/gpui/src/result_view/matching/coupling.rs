@@ -8,10 +8,12 @@ use uuid::Uuid;
 use super::{Page, array, show, source_button, status, table_with_spans};
 use crate::result_view::measurement::editor::{AnchoredControl, Input, Review, focus, reveal_focus};
 use crate::result_view::network::{comparison_plot_named, impedance, sample_state, scalar};
-use crate::result_view::{action, action_with_focus};
+use crate::result_view::action_with_focus;
 use crate::workspace::{Workspace, control, section_title};
 
 pub(super) mod selection;
+pub(super) mod results;
+use results::open_stored;
 
 const PAGE_SIZE: usize = 8;
 
@@ -69,29 +71,6 @@ impl View
         self.stored = None;
     }
 
-    pub(super) fn render_result(&self, library: &Value, circuit: &Value, cx: &mut Context<Workspace>) -> Div
-    {
-        if let Some(draft) = &self.draft
-        {
-            return draft.render(cx);
-        }
-        let outcomes = array(&library["datasets"]).iter().filter(|row| !circuit.is_null() && row["circuit_id"] == *circuit);
-        let mut panel = div().flex().flex_col().gap_2().child(section_title("저장된 결합 결과"));
-        panel = panel.child(div().flex().flex_wrap().gap_2().children(outcomes.enumerate().map(|(index,entry)| {
-            let selected = self.stored.as_ref().is_some_and(|stored| stored.result.entry["id"] == entry["id"]);
-            let entry = entry.clone();
-            source_button(format!("matching-result-{index}"),show(&entry["name"]).to_owned(),28+index,selected)
-                .on_click(action(cx, move |view,project| {
-                    view.matching.open(project);
-                    open_stored(&mut view.matching,project,&entry);
-                }))
-        })));
-        if let Some(stored) = &self.stored
-        {
-            return panel.child(stored.render(cx));
-        }
-        panel.child(status("matching-result-empty","저장된 결합 결과를 고르거나 입력 데이터에서 새 결합을 검토하십시오.".to_owned()))
-    }
 }
 
 impl Source
@@ -188,41 +167,6 @@ impl Draft
     }
 }
 
-impl Stored
-{
-    fn render(&self, cx: &mut Context<Workspace>) -> Div
-    {
-        let count = number(&self.result.page["total"]);
-        let offset = number(&self.result.page["offset"]);
-        let next = self.result.page["next_offset"].as_u64();
-        let s_parameters = self.load.details["descriptor"]["parameter_kind"] == "S";
-        let page = if s_parameters {"부하 S11"} else {"원래 부하 Z (Ω)"};
-        let detail = format!("파생 자료 {} · 원본 부하 {}",show(&self.result.entry["name"]),show(&self.load.entry["name"]));
-        let source = &self.result.details;
-        let assessments = array(&source["historical_assessments"]);
-        div().flex().flex_col().gap_2()
-            .child(status("matching-result-source",detail))
-            .child(status("matching-result-digest",format!("파생 복소 자료 SHA-256 {}",show(&source["pin"]["dataset_sha256"]))))
-            .child(status("matching-result-created",format!("결합 입력 개정 {}", show(&self.result.entry["created_revision"]))))
-            .child(status("matching-result-load-digest",format!("원래 부하 SHA-256 {}", show(&self.load.details["pin"]["dataset_sha256"]))))
-            .child(conditions(&self.basis, &source["descriptor"]))
-            .when(assessments.is_empty(), |panel| {
-                panel.child(status("matching-result-assessment-empty", "저장 목표 평가 미정".to_owned()))
-            })
-            .children(assessments.iter().enumerate().map(|(index, entry)| {
-                status(format!("matching-result-assessment-{index}"), format!("평가 {} · 목표 개정 {}",
-                    show(&entry["name"]), show(&entry["target_revision_id"])))
-            }))
-            .when(s_parameters, |panel| panel.child(curves(&self.load.page,&self.result.page)))
-            .child(result_table(&self.load.page,&self.result.page,&self.diagnostics["diagnostics"],page))
-            .child(status("matching-result-page",format!("{}–{} / {count}개",offset + 1, offset + array(&self.result.page["samples"]).len())))
-            .child(div().flex().gap_2()
-                .when(offset > 0, |bar| bar.child(control("matching-result-prev","이전 결합 표본",84)
-                    .on_click(action(cx, move |view, project| page_at(&mut view.matching,project,offset.saturating_sub(PAGE_SIZE))))))
-                .when_some(next, |bar, next| bar.child(control("matching-result-next","다음 결합 표본",85)
-                    .on_click(action(cx, move |view, project| page_at(&mut view.matching,project,next as usize))))))
-    }
-}
 
 /// @brief 결합 요청 직전에 검토 시점 이후의 원문 변경을 차단한다.
 fn begin(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
@@ -323,7 +267,7 @@ fn publish(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &
                 {
                     matching.notice = Some(("검토한 결합을 파생 복소 자료로 적용했습니다.".to_owned(),false));
                 }
-                Some(matching.result_focus.handle())
+                Some(matching.outcome_target())
             }
             Err(error) =>
             {
@@ -341,58 +285,6 @@ fn publish(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &
     focus(next,window,cx);
 }
 
-fn open_stored(matching: &mut super::MatchingView, project: &Project, entry: &Value)
-{
-    matching.coupling.stored = None;
-    matching.notice = None;
-    let value = (|| {
-        let result = Source::open(project,entry)?;
-        let original = array(&matching.library["datasets"]).iter().find(|source| source["id"] == entry["inputs"][0])
-            .ok_or(Error::Integrity("결합 결과의 원래 부하 참조가 없습니다."))?;
-        let load = Source::open(project,original)?;
-        let mut basis = project.desktop_matching_conditions(&result.details["source"], &result.details["pin"])?;
-        if !basis["source_hash"].is_null() && basis["source_hash"] != load.details["pin"]["dataset_sha256"]
-        {
-            return Err(Error::Integrity("저장 결합 조건의 부하 해시가 입력 복소 자료와 다릅니다."));
-        }
-        if basis.is_null()
-        {
-            basis = json!({"load_reference_plane":load.details["descriptor"]["reference_planes"][0],
-                "input_reference_plane":result.details["descriptor"]["reference_planes"][0]});
-        }
-        let rows = diagnostics(project,&result,0)?;
-        Ok::<_, Error>(Stored {result, load, diagnostics:rows, basis})
-    })();
-    match value
-    {
-        Ok(stored) => matching.coupling.stored = Some(stored),
-        Err(error) => matching.notice = Some((error.to_string(),true)),
-    }
-}
-
-fn page_at(matching: &mut super::MatchingView, project: &Project, offset: usize)
-{
-    let Some(stored) = matching.coupling.stored.as_mut() else
-    {
-        return;
-    };
-    let value = (|| {
-        let load = samples(project,&stored.load.details,offset,PAGE_SIZE)?;
-        let result = samples(project,&stored.result.details,offset,PAGE_SIZE)?;
-        Ok::<_, Error>((load,result,diagnostics(project,&stored.result,offset)?))
-    })();
-    match value
-    {
-        Ok((load,result,diagnostics)) =>
-        {
-            stored.load.page = load;
-            stored.result.page = result;
-            stored.diagnostics = diagnostics;
-            matching.notice = None;
-        }
-        Err(error) => matching.notice = Some((error.to_string(),true)),
-    }
-}
 
 fn samples(project: &Project, details: &Value, offset: usize, limit: usize) -> Result<Value>
 {

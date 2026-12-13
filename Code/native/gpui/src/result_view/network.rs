@@ -527,7 +527,7 @@ pub(super) fn transform_plot(points: &[ComparisonPoint], units: [&str;2]) -> Div
     }))
 }
 
-fn magnitude_plot(
+pub(super) fn magnitude_plot(
     points: &[ComparisonPoint], unit: &str, names: [Option<&str>; 2],
     [empty, range_id, plot_id]: [&'static str; 3], focus: Option<&FocusHandle>,
 ) -> Div
