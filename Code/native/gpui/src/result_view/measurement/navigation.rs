@@ -82,11 +82,6 @@ pub(super) fn selected(button: Stateful<Div>, title: &str, active: bool) -> Stat
 
 impl MeasurementView
 {
-    pub(in crate::result_view) fn docked(&self) -> bool
-    {
-        self.editor.is_none()
-    }
-
     pub(in crate::result_view) fn entry_handle(&self) -> Option<FocusHandle>
     {
         if self.editor.is_some()
@@ -105,6 +100,10 @@ impl MeasurementView
     /// @brief 시료 기록의 제출 조건과 자료 해시를 실제 측정의 합격 판정과 구분한다.
     pub(in crate::result_view) fn properties(&self) -> Div
     {
+        if let Some(draft) = &self.editor
+        {
+            return draft.properties();
+        }
         if let Some(panel) = self.alignment.properties()
         {
             return panel;

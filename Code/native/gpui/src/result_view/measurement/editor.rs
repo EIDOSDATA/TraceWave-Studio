@@ -14,6 +14,7 @@ mod attachment;
 mod planes;
 mod registration;
 mod section_review;
+mod sidebar;
 pub(super) mod processing;
 mod quantity_edit;
 pub(super) mod uncertainty;

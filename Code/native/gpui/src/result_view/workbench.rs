@@ -106,7 +106,7 @@ impl ResultView
     {
         matches!(self.tab, Tab::Network | Tab::Smith | Tab::Power | Tab::Targets | Tab::Pattern
             | Tab::Polarization | Tab::Field | Tab::Advanced | Tab::Compare | Tab::Import | Tab::Studies)
-            || (self.tab == Tab::Measurement && self.measurement.docked())
+            || self.tab == Tab::Measurement
     }
 
     fn properties(&self, project: &Project) -> Div
