@@ -1,7 +1,7 @@
 //! @brief 문헌 후보의 입력, 기판 위 형상과 해석 전 진단을 분리해 표시한다.
 
-use super::{LiteratureView, Workspace, change, control, label, named_control, rows, section_title, string};
-use crate::board_scene::comparison_drawing_named;
+use super::{LiteratureView, Workspace, control, label, rows, section_title, string, targets::linked_target};
+use crate::board_scene::comparison_with_additions;
 use gpui::{Context, Div, Role, div, prelude::*, relative, rgb};
 use serde_json::{Value, json};
 
@@ -60,41 +60,15 @@ fn diagnostics(review: &Value) -> String
 
 impl LiteratureView
 {
-    /// @brief 목표를 연결해도 주파수와 도체 치수는 사용자 입력을 유지한다.
-    pub(super) fn target_controls(&self, cx: &mut Context<Workspace>) -> Div
-    {
-        let targets = rows(&self.context["targets"]);
-        let selected = self.drafts[self.selected].target;
-        if targets.is_empty()
-        {
-            return div().child(label("literature-target-empty", "연결할 목표 없음 · 목표 없이 검토 가능".into()));
-        }
-        div().flex().flex_col().gap_1().child(section_title("연결할 목표"))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(control("literature-target-none", "연결 안 함", 50).aria_selected(selected.is_none())
-                    .when(selected.is_none(), |b| b.bg(rgb(0xdceaf8)))
-                    .on_click(change(cx, |draft| draft.target = None)))
-                .children(targets.iter().enumerate().map(|(index, target)|
-                {
-                    let name = format!("{} · 개정 {}", string(&target["name"]), string(&target["revision_id"]));
-                    named_control(format!("literature-target-{index}"), name, 51 + index as isize)
-                        .aria_selected(selected == Some(index))
-                        .when(selected == Some(index), |b| b.bg(rgb(0xdceaf8)))
-                        .on_click(change(cx, move |draft| draft.target = Some(index)))
-                })))
-    }
-
     /// @brief 검토 당시의 사본을 기준으로 입력과 실제 코어 도형을 같은 축척에서 대조한다.
     pub(super) fn render_review(&self, input: &Value, review: &Value, cx: &mut Context<Workspace>) -> Div
     {
         let card = self.card();
         let draft = &self.drafts[self.selected];
         let layer = draft.binding.map(|i| string(&self.context["bindings"][i]["label"])).unwrap_or("미선택");
-        let target = draft.target.map(|i|
-        {
-            let row = &self.context["targets"][i];
-            format!("{} · 개정 {}", string(&row["name"]), string(&row["revision_id"]))
-        }).unwrap_or_else(|| "연결 안 함".into());
+        let target = linked_target(&self.context["targets"], &input["target_refs"]);
+        let linked = target.is_some();
+        let target = target.unwrap_or_else(|| "연결한 목표의 ID 또는 개정이 다릅니다. 입력을 다시 검토하십시오.".into());
         let mut left = div().flex().flex_col().gap_2().min_w_0().w(relative(0.38))
             .child(section_title("검토한 입력"))
             .child(label("literature-review-card", format!("카드 SHA-256 {}", string(&card["content_hash"]))))
@@ -103,7 +77,7 @@ impl LiteratureView
         if let Some(i) = draft.recipe
         {
             let recipe = &card["seed_recipes"][i];
-            left = left.child(label("literature-review-method", format!("조건부 초기 추정 · {}", string(&recipe["label"]))))
+            left = left.child(label("literature-review-method", format!("조건부 초기 추정 · {}", super::captions::note(string(&recipe["label"])))))
                 .child(label("literature-review-frequency", format!("주파수   {} GHz", string(&input["seed"]["frequency"]["value"]))))
                 .child(label("literature-review-assumption", format!("사용자 가정   {}", string(&input["seed"]["assumption"]))));
         }
@@ -117,11 +91,14 @@ impl LiteratureView
         })).child(div().p_2().bg(rgb(0xfff5e5)).child(label("literature-review-conditions",
             "실제 물성·접지·급전 조건은 별도로 확인하십시오. 기판·접지·포트를 자동 생성하지 않습니다.".into())));
         let mut right = div().flex().flex_col().flex_1().min_w_0().gap_2();
-        let allowed = review["can_apply"] == true;
+        let allowed = linked && review["can_apply"] == true;
         if allowed
         {
-            let count = rows(&review["generated_ids"]["geometry"]).len();
-            let drawing = comparison_drawing_named(&self.before, &review["scene"], self.show_before, "literature-candidate-scene");
+            let generated = rows(&review["generated_ids"]["geometry"]);
+            let count = generated.len();
+            let drawing = comparison_with_additions(
+                &self.before, &review["scene"], self.show_before, "literature-candidate-scene", generated,
+            );
             let toggle = if self.show_before
             {
                 "후보 형상 보기"
@@ -131,7 +108,14 @@ impl LiteratureView
                 "적용 전 보기"
             };
             right = right.child(div().flex().items_center().justify_between()
-                .child(section_title(format!("생성할 도체 {count}개")))
+                .child(section_title(if self.show_before
+                {
+                    "적용 전 기판"
+                }
+                else
+                {
+                    "후보를 배치한 기판"
+                }))
                 .child(control("literature-compare", toggle, 150).on_click(cx.listener(|workspace, _, _, cx|
                 {
                     if let Some(view) = &mut workspace.literature
@@ -161,9 +145,11 @@ impl LiteratureView
             .child(div().flex().gap_3().child(left).child(right))
             .child(self.evidence(review));
         div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
-            .child(section_title(format!("후보 검토   ·   {}", string(&card["name"]))))
+            .child(section_title(format!("후보 검토 · {}", super::captions::title(card))))
             .child(label("literature-review-status", "미리보기 중에는 프로젝트가 변경되지 않습니다. 입력을 수정하면 다시 검토해야 합니다.".into()))
-            .child(div().id("literature-review-scroll").overflow_y_scroll().min_h_0().flex_1().child(detail))
+            .child(div().id("literature-review-scroll").accessibility_id("literature-review-scroll")
+                .role(Role::Group).aria_label("목표와 검토한 입력 및 기판 도형")
+                .overflow_y_scroll().min_h_0().flex_1().child(detail))
             .when_some(self.error.as_ref(), |p, message| p.child(div().id("literature-apply-error")
                 .role(Role::Alert).aria_label(message.clone()).child(message.clone())))
             .child(div().flex().flex_wrap().gap_2()
@@ -172,6 +158,7 @@ impl LiteratureView
                 .child(control("literature-refresh", "다시 미리보기", 160).track_focus(&self.review_focus)
                     .on_click(cx.listener(|workspace, _, _, cx| workspace.review_literature(cx))))
                 .when(allowed, |p| p.child(control("literature-apply", "검토한 도체 적용", 161)
+                    .bg(rgb(0xe7f1ff)).border_color(rgb(0x1464ce))
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.apply_literature(window, cx)))))
                 .child(control("literature-close", "설계로 돌아가기", 162)
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.close_literature(window, cx)))))

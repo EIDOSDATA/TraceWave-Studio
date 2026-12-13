@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::workspace::label;
 use crate::workspace::stroke;
 
+mod additions;
 mod endpoints;
 pub(crate) use endpoints::{Anchor, Curve, Endpoint, EndpointPreview, PickedPoint, SnapTargets};
 use endpoints::Path;
@@ -69,12 +70,32 @@ pub(crate) fn comparison_drawing(before: &Value, after: &Value, show_before: boo
 /// @brief 두 실제 장면을 공통 배율과 작업 고유 접근성 ID로 표시한다.
 pub(crate) fn comparison_drawing_named(before: &Value, after: &Value, show_before: bool, id: &'static str) -> Div
 {
+    comparison_with_additions(before, after, show_before, id, &[])
+}
+
+/// @brief 생성 목록에서 이번에 추가된 형상만 표시하며 기준 장면과 공통 축척을 보존한다.
+pub(crate) fn comparison_with_additions(
+    before: &Value, after: &Value, show_before: bool, id: &'static str, generated: &[Value],
+) -> Div
+{
     let before = Drawing::from_scene(before);
     let after = Drawing::from_scene(after);
     let limits = limits(before.outlines.iter().chain(&after.outlines));
-    let mut selected = if show_before {before} else {after};
-    let heading = if show_before {"기준 도형"} else {"후보 도형"};
-    let description = format!("{heading} · 도형 {}개 · 단위 mm",selected.shape_count);
+    let (mut selected, heading, markers) = if show_before
+    {
+        (before, "기준 도형", Vec::new())
+    }
+    else
+    {
+        let markers = additions::bounds(&before, &after, generated);
+        (after, "후보 도형", markers)
+    };
+    let mut description = format!("{heading} · 도형 {}개 · 단위 mm", selected.shape_count);
+    if !markers.is_empty()
+    {
+        description.push_str(&format!(" · 새 도체 모서리 표시 {}개", markers.len()));
+    }
+    let count = markers.len();
     let board = selected.board;
     let omissions = std::mem::take(&mut selected.omissions);
     let mut pane = div().w_full().flex().flex_col().gap_2()
@@ -82,8 +103,15 @@ pub(crate) fn comparison_drawing_named(before: &Value, after: &Value, show_befor
             .role(Role::Image).aria_label(description).w_full().h(px(232.)).overflow_hidden()
             .border_1().border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff))
             .child(canvas(|_,_,_| {},move |bounds,_,window,_| {
-                selected.paint(window,&Projection::fit(bounds,limits,1.0),None,&LayerVisibility::default());
+                let projection = Projection::fit(bounds, limits, 1.0);
+                selected.paint(window, &projection, None, &LayerVisibility::default());
+                additions::paint(window, &projection, &markers);
             }).size_full()));
+    if count > 0
+    {
+        pane = pane.child(label("comparison-generated-markers", format!("새 도체 {count}개 · 네 모서리 표시"))
+            .text_color(rgb(0x005d70)));
+    }
     if !board
     {
         pane = pane.child(label("sweep-adoption-board-missing","기판 외곽 미기록".to_owned()));

@@ -44,7 +44,7 @@ fn location<'a>(card: &'a Value, path: &str) -> Option<(usize, &'a str)>
 /// @brief 누락 필드와 원본 범위 밖 입력을 같은 경로로 안내한다.
 pub(super) fn issue_text(card: &Value, issue: &Value) -> String
 {
-    let message = format!("{} · {}", string(&issue["code"]), string(&issue["message"]));
+    let message = format!("{} · {}", string(&issue["code"]), super::captions::note(string(&issue["message"])));
     let path = issue["details"]["field_path"].as_str().unwrap_or_default();
     let name = match path
     {
@@ -68,7 +68,7 @@ impl Draft
     }
 
     /// @brief 계산으로 가린 직접 입력을 덮어쓰지 않으며 표시되는 입력에만 초점을 보낸다.
-    fn editable(&self, card: &Value, index: usize) -> Option<&Field>
+    pub(super) fn editable(&self, card: &Value, index: usize) -> Option<&Field>
     {
         let field = self.fields.get(index)?;
         let Some(descriptor) = rows(&card["input_fields"]).get(index) else

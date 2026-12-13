@@ -1,9 +1,11 @@
 //! @brief 기하 카드의 원문과 카드별 편집 초안을 분리하고 검토한 후보만 적용한다.
 
+mod captions;
 mod cards;
 mod departure;
 mod inputs;
 mod review;
+mod targets;
 
 use super::{Workspace, control, label, named_control, scroll_focus, section_title};
 use crate::note::Note;
@@ -39,6 +41,9 @@ pub(super) struct LiteratureView
     context: Value,
     selected: usize,
     drafts: Vec<Draft>,
+    target_choices: Vec<targets::Choice>,
+    detail_focus: FocusHandle,
+    source_focus: FocusHandle,
     editing: bool,
     details: bool,
     search: Entity<Note>,
@@ -130,11 +135,14 @@ impl LiteratureView
         let selected = cards.iter().position(|card| card["template_id"] == G001)
             .ok_or(Error::Integrity("내장 G001 문헌 카드를 읽지 못했습니다."))?;
         let scroll = ScrollHandle::new();
+        let target_choices = targets::Choice::list(rows(&context["targets"]).len(), &scroll, window, cx);
         let drafts = cards.iter().map(|card| Draft::new(card, &scroll, window, cx)).collect();
         let search = cx.new(|cx| Note::new("literature-search", "카드 이름 또는 문헌 번호", cx).with_tab_index(32));
         let changed = cx.observe(&search, |_, _, cx| cx.notify());
         Ok(Self {
-            context, selected, drafts, editing: false, details: false, search, _search_changed: changed,
+            context, selected, drafts, target_choices, editing: false, details: false, search, _search_changed: changed,
+            detail_focus: cx.focus_handle().tab_index(47).tab_stop(true),
+            source_focus: cx.focus_handle().tab_index(48).tab_stop(true),
             picking: None, notice: None, preview: None, error: None, scroll, card_scroll: ScrollHandle::new(),
             notes_scroll: ScrollHandle::new(), checked: None,
             review_focus: cx.focus_handle().tab_index(160).tab_stop(true),
@@ -265,7 +273,7 @@ impl LiteratureView
             .when_some(review["preview_hash"].as_str(), |panel,hash| panel
                 .child(label("literature-hash",format!("검토 SHA-256 {hash}"))))
             .when_some(review["generation"]["summary"].as_str(), |panel,summary| panel
-                .child(label("literature-generation",summary.to_owned())));
+                .child(label("literature-generation", captions::generation(self.card(), summary))));
         panel.children(rows(&review["issues"]).iter().enumerate().map(|(index, issue)|
         {
             let message = inputs::issue_text(self.card(), issue);
@@ -362,7 +370,7 @@ impl Workspace
             return;
         }
         view.preview = None;
-        view.drafts[view.selected] = Draft::new(view.card(), &view.scroll, window, cx);
+        view.reset_applied_fields(window, cx);
         self.reload_applied(window, cx);
     }
 
@@ -376,7 +384,7 @@ impl Workspace
         };
         match result
         {
-            Ok(_) if !view.has_other_edits(cx) =>
+            Ok(_) if !view.has_edits(cx) =>
             {
                 self.finish_literature(window, cx);
                 return;
@@ -389,7 +397,15 @@ impl Workspace
                 self.show_cards(window, cx);
                 if let Some(view) = &mut self.literature
                 {
-                    view.notice = Some("도체를 적용했습니다. 다른 카드의 미적용 입력은 유지했습니다. 설계 화면에서 개정을 저장하십시오.".into());
+                    let retained = if view.drafts[view.selected].changed(cx)
+                    {
+                        "적용에서 제외된 입력을 보관했습니다. 카드에서 원래 입력 방식을 선택하면 다시 볼 수 있습니다."
+                    }
+                    else
+                    {
+                        "다른 카드의 미적용 입력은 유지했습니다."
+                    };
+                    view.notice = Some(format!("도체를 적용했습니다. {retained} 설계 화면에서 개정을 저장하십시오."));
                 }
                 return;
             }

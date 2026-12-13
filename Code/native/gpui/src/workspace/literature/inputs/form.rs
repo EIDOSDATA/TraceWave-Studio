@@ -15,7 +15,7 @@ impl LiteratureView
         let mut panel = div().min_w_0().flex().flex_col().gap_1().child(section_title("생성 방식"));
         if !recipes.is_empty()
         {
-            let explicit = control("literature-explicit", "명시 치수", 80)
+            let explicit = control("literature-explicit", "명시 치수", 90)
                 .aria_selected(draft.recipe.is_none())
                 .when(draft.recipe.is_none(), |button| button.bg(rgb(0xdceaf8)))
                 .on_click(change(cx, |draft| draft.recipe = None));
@@ -23,8 +23,8 @@ impl LiteratureView
                 .children(recipes.iter().enumerate().map(|(index, recipe)|
                 {
                     let selected = draft.recipe == Some(index);
-                    let title = string(&recipe["label"]).to_owned();
-                    named_control(format!("literature-recipe-{index}"), title, 81 + index as isize)
+                    let title = super::super::captions::note(string(&recipe["label"])).to_owned();
+                    named_control(format!("literature-recipe-{index}"), title, 91 + index as isize)
                         .aria_selected(selected)
                         .when(selected, |button| button.bg(rgb(0xdceaf8)))
                         .on_click(change(cx, move |draft| draft.recipe = Some(index)))
@@ -43,10 +43,10 @@ impl LiteratureView
         {
             let active = draft.target_size;
             panel = panel.child(div().flex().flex_wrap().gap_1()
-                .child(control("literature-direct-size", "치수 직접 입력", 80)
+                .child(control("literature-direct-size", "치수 직접 입력", 90)
                     .aria_selected(!active).when(!active, |button| button.bg(rgb(0xdceaf8)))
                     .on_click(change(cx, |draft| draft.target_size = false)))
-                .child(control("literature-target-size", "선택한 목표의 자유공간 ¼파장", 81)
+                .child(control("literature-target-size", "선택한 목표의 자유공간 ¼파장", 91)
                     .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
                     .on_click(change(cx, |draft| draft.target_size = true))));
         }

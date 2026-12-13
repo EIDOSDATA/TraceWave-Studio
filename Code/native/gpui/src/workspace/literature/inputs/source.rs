@@ -41,7 +41,7 @@ fn references(card: &Value) -> Div
     let evidence = &card["evidence"];
     let mut detail = div().min_w_0().flex().flex_col().gap_1()
         .child(section_title("카드 출처와 적용 범위"))
-        .child(label("literature-input-source", format!("{} · {}", string(&source["source_id"]), string(&source["scope"]))))
+        .child(label("literature-input-source", format!("{} · {}", string(&source["source_id"]), super::super::captions::scope(card))))
         .child(label("literature-input-card-hash", format!("카드 SHA-256 {}", string(&card["content_hash"]))));
     for (key, title) in [("sha256", "문헌 PDF"), ("archive_sha256", "원본 ZIP"), ("inner_sha256", "내부 ZIP")]
     {
@@ -52,12 +52,12 @@ fn references(card: &Value) -> Div
     }
     for (index, text) in rows(&evidence["source_conflicts"]).iter().filter_map(Value::as_str).enumerate()
     {
-        detail = detail.child(label(format!("literature-input-conflict-{index}"), format!("원문 불일치 · {text}"))
+        detail = detail.child(label(format!("literature-input-conflict-{index}"), format!("원문 불일치 · {}", super::super::captions::note(text)))
             .p_2().bg(rgb(0xfff6e8)));
     }
     detail.children(rows(&card["limitations"]).iter().filter_map(Value::as_str).enumerate().map(|(index, text)|
     {
-        label(format!("literature-input-limit-{index}"), text.to_owned())
+        label(format!("literature-input-limit-{index}"), super::super::captions::note(text).to_owned())
     }))
 }
 
@@ -81,7 +81,7 @@ impl LiteratureView
                     format!("{} · 계수 {} · 조정 여유 {extension}", string(&recipe["equation"]), recipe["kappa"])))
                 .children(rows(&recipe["conditions"]).iter().enumerate().map(|(index, text)|
                 {
-                    label(format!("literature-condition-{index}"), string(text).to_owned())
+                    label(format!("literature-condition-{index}"), super::super::captions::note(string(text)).to_owned())
                 }));
         }
         else if draft.target_size && let Some(key) = target_key(card)

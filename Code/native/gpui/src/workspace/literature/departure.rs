@@ -1,12 +1,12 @@
 //! @brief 후보 창을 닫거나 도체를 적용할 때 카드별로 미적용 입력을 보호한다.
 
-use super::{Draft, LiteratureView, Workspace, control, label, rows, section_title, string};
+use super::{Draft, LiteratureView, Workspace, control, label, rows, section_title};
 use gpui::{App, Context, Div, KeyDownEvent, Window, div, prelude::*, rgb};
 
 impl Draft
 {
     /// @brief 숨긴 직접 입력과 조합 중인 값도 보존할 편집으로 본다.
-    fn changed(&self, cx: &App) -> bool
+    pub(super) fn changed(&self, cx: &App) -> bool
     {
         self.binding.is_some() || self.target.is_some() || self.recipe.is_some() || self.target_size ||
             self.fields.iter().any(|field|
@@ -19,10 +19,32 @@ impl Draft
 
 impl LiteratureView
 {
-    /// @brief 적용한 카드 이외에 변경된 입력이 있는지 확인한다.
-    pub(super) fn has_other_edits(&self, cx: &App) -> bool
+    /// @brief 이번 요청에 포함되지 않은 직접 치수와 초기식 입력은 같은 카드의 다음 편집까지 유지한다.
+    pub(super) fn reset_applied_fields(&mut self, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        self.drafts.iter().enumerate().any(|(index, draft)| index != self.selected && draft.changed(cx))
+        let card = self.card();
+        let draft = &self.drafts[self.selected];
+        let next = Draft::new(card, &self.scroll, window, cx);
+        let pending = draft.fields.iter().enumerate().filter_map(|(index, field)|
+        {
+            if draft.editable(card, index).is_some() ||
+                field.note.read(cx).committed_value() == Some(field.initial.as_str())
+            {
+                return None;
+            }
+            Some(index)
+        }).collect::<Vec<_>>();
+        let mut previous = std::mem::replace(&mut self.drafts[self.selected], next);
+        for index in pending
+        {
+            std::mem::swap(&mut self.drafts[self.selected].fields[index], &mut previous.fields[index]);
+        }
+    }
+
+    /// @brief 도체 적용 후 같은 카드나 다른 카드에서 별도 편집이 남았는지 확인한다.
+    pub(super) fn has_edits(&self, cx: &App) -> bool
+    {
+        self.drafts.iter().any(|draft| draft.changed(cx))
     }
 
     /// @brief 모든 초안을 버리는 명령은 사용자가 확인한 뒤에만 실행한다.
@@ -37,7 +59,7 @@ impl LiteratureView
             "초안 버리고 설계로"
         };
         let names = rows(&self.context["cards"]).iter().zip(&self.drafts)
-            .filter(|(_, draft)| draft.changed(cx)).map(|(card, _)| string(&card["name"])).collect::<Vec<_>>();
+            .filter(|(_, draft)| draft.changed(cx)).map(|(card, _)| super::captions::title(card)).collect::<Vec<_>>();
         div().flex().flex_col().p_4().gap_3().bg(rgb(0xf8fafc))
             .child(section_title("적용하지 않은 문헌 입력이 있습니다"))
             .child(label("literature-edited-cards", names.join(" · ")))
@@ -92,7 +114,7 @@ impl Workspace
         {
             return false;
         };
-        if !view.drafts.iter().any(|draft| draft.changed(cx))
+        if !view.has_edits(cx)
         {
             return false;
         }
