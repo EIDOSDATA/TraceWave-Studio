@@ -32,6 +32,7 @@ mod solver_conditions;
 mod solver_run;
 mod stack_editor;
 mod surface_editor;
+mod scenario_editor;
 mod study_progress;
 mod target_band;
 
@@ -67,6 +68,7 @@ pub struct Workspace
     compact_design: compact_design::CompactDesign,
     stack_editor: Option<stack_editor::StackEditor>,
     surface_editor: Option<surface_editor::SurfaceEditor>,
+    scenario_editor: Option<scenario_editor::ScenarioEditor>,
     object_name: Option<object_name::NameEdit>,
     name_list: Option<object_name::NameList>,
     name_list_focus: Option<FocusHandle>,
@@ -177,6 +179,7 @@ impl Workspace
     {
         self.stack_editor.is_some()
             || self.surface_editor.is_some()
+            || self.scenario_editor.is_some()
     }
 
     /// @brief Window 닫기 요청에서도 같은 입력 확인 뒤 작업자를 회수한다.
@@ -184,6 +187,7 @@ impl Workspace
     {
         !self.block_stack_close(window, cx)
             && !self.block_surface_close(window, cx)
+            && !self.block_scenario_close(window, cx)
             && !self.block_literature_close(true, window, cx)
             && !self.request_target_departure(TargetDeparture::CloseWindow, window, cx)
             && self.stop_solver_for_close(cx)
@@ -287,6 +291,7 @@ impl Workspace
             compact_design: compact_design::CompactDesign::default(),
             stack_editor: None,
             surface_editor: None,
+            scenario_editor: None,
             object_name: None,
             name_list: None,
             name_list_focus: None,
@@ -842,6 +847,10 @@ impl Render for Workspace
             return editor.render(window, cx);
         }
         if let Some(editor) = &self.surface_editor
+        {
+            return editor.render(window, cx);
+        }
+        if let Some(editor) = &self.scenario_editor
         {
             return editor.render(window, cx);
         }

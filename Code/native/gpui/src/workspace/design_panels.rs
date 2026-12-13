@@ -67,6 +67,7 @@ impl Workspace
                     panel.child(div().flex().flex_wrap().gap_1()
                         .child(self.stack_editor_button(cx))
                         .child(self.surface_editor_button(cx))
+                        .child(self.scenario_editor_button(cx))
                     )
                 })
             .when(self.geometry_properties.is_none() && (self.drawing.has_board() || !self.drawing.layers.is_empty()),
