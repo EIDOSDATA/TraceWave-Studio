@@ -173,6 +173,13 @@ impl Project
         let target = requested.and_then(|id| targets.iter().find(|item| item["id"] == json!(id))).or_else(|| targets.first());
         let identity = target.map_or(&Value::Null, |target| &target["id"]);
         let mut report = self.target_editor_document(&document, saved, identity, &Value::Null)?;
+        if let Some(sampling) = target.and_then(|item| item.pointer("/band/sampling"))
+            && let Some(samples) = sampling.get("frequencies")
+        {
+            report["desktop_sample_groups"] = fields::desktop_sample_groups(sampling);
+            report["desktop_sample_states"] = Value::Array(rows(samples).iter()
+                .map(|sample| sample["status"].clone()).collect());
+        }
         if let Some(frequency) = target.and_then(|target| target.pointer("/observation/frequency"))
         {
             report["observation_frequency"] = frequency.clone();

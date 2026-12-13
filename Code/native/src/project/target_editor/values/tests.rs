@@ -1,6 +1,7 @@
 //! @brief 직접 입력한 목표를 정정하고 적용할 때 저장 기준과 개정 충돌을 검증한다.
 
 mod recorded;
+mod units;
 
 use super::number;
 use crate::{Error, Project};

@@ -312,6 +312,13 @@ pub(super) fn apply(document: &Value, original: &Value, changes: &Value, reason:
     output["name"] = values["name"].clone();
     for (key,_,dimension) in QUANTITIES
     {
+        // @brief 명시한 숫자는 표시 단위와 한 쌍이다. 숫자가 이전 문자열과 같아도 새 단위로 검증한다.
+        let value_key = format!("{key}.value");
+        if changed.contains(&format!("{key}.unit"))
+            && changes.get(&value_key).and_then(Value::as_str).is_some_and(|value| !value.is_empty())
+        {
+            changed.insert(value_key);
+        }
         let updated = quantity(fields::quantity_at(original,key),&values,key,&changed,dimension,reason)?;
         fields::put_quantity(&mut output,key,updated);
     }

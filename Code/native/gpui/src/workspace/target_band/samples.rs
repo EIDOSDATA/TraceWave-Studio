@@ -75,6 +75,20 @@ impl SampleDraft
         }
     }
 
+    /// @brief 표본 수와 명시 표본의 진단을 현재 입력 방식에 맞춰 돌려준다.
+    pub(super) fn diagnostic_focus(&self, path: &str, cx: &Context<Workspace>) -> Option<FocusHandle>
+    {
+        match self.kind
+        {
+            Kind::Linear if path == "sampling.count" => Some(self.count.read(cx).focus.clone()),
+            Kind::Explicit if path == "sampling.explicit" && self.selected.is_some() =>
+            {
+                Some(self.entry.read(cx).focus.clone())
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn first_choice(&self) -> &FocusHandle
     {
         &self.kinds[0]

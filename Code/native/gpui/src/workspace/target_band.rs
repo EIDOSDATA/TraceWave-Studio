@@ -16,6 +16,7 @@ mod evidence;
 mod history;
 mod manufacturing;
 mod observation;
+mod overview;
 mod rule_results;
 mod samples;
 pub(super) use rule_results::RuleResults;
@@ -196,16 +197,7 @@ impl TargetBandView
         {
             return self.edit_status(panel.child(self.render_evidence(report, width, cx)));
         }
-        let selection = div().w_full().flex().flex_wrap().gap_2()
-            .children(items.iter().enumerate().filter_map(|(index, item)| {
-                let target = uuid(&item["id"])?;
-                let name = item["label"].as_str()?.to_owned();
-                let active = selected == Some(target);
-                Some(navigation_control(format!("target-band-option-{target}"), &name, 70 + index as isize, active)
-                    .on_click(cx.listener(move |view, _, _, cx| view.select_saved_target(target, cx))))
-            }));
         let fields = &report["selection"]["fields"];
-        let panel = panel.child(selection);
         if self.section == TargetSection::Criteria
         {
             let edit = div().flex().flex_wrap().gap_2()
@@ -216,43 +208,61 @@ impl TargetBandView
                 .child(control("target-observation-edit", "방사 관측 편집", 104).track_focus(&self.observation_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.begin_target_band_edit(BandEdit::Observation, window, cx))))
                 .child(self.constraints_button(cx));
-            return self.edit_status(panel.child(edit).child(self.render_criteria(report, fields))
-                .child(self.render_conditions(fields)).child(self.render_observation(report, fields)));
+            let details = div().w_full().flex().flex_col().gap_2().child(edit).child(self.render_criteria(report, fields))
+                .child(self.render_conditions(fields)).child(self.render_observation(report, fields));
+            return self.edit_status(panel).child(self.overview(report, width, details, cx));
         }
         let controls = self.render_controls(report, selected.is_some(), cx);
         let data = div().id("target-band-range").accessibility_id("target-band-range").role(Role::Group)
             .aria_label("저장 목표의 주파수").w_full().flex().flex_wrap().gap_2()
             .children(FREQUENCIES.into_iter().map(|(key, name)| {
-                let number = field(fields, &format!("{key}.value")).as_str().filter(|value| !value.is_empty()).unwrap_or("미정");
+                let number = field(fields, &format!("{key}.value")).as_str().filter(|value| !value.is_empty());
                 let unit = text(field(fields, &format!("{key}.unit")));
                 let status = source_status(text(field(fields, &format!("{key}.status"))));
+                let (value, origin) = match number
+                {
+                    Some(number) => (format!("{number} {unit}"), status.to_owned()),
+                    None => (status.to_owned(), format!("표시 단위 · {unit}")),
+                };
                 div().flex_1().min_w(px(172.)).flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
-                    .child(label(format!("target-{key}"), format!("{name} · {number} {unit}")))
-                    .child(label(format!("target-{key}-state"), status.to_owned()))
+                    .child(label(format!("target-{key}"), format!("{name} · {value}")))
+                    .child(label(format!("target-{key}-state"), origin))
             }));
-        let mut panel = panel.child(controls).child(data);
+        let source_title = if self.sources
+        {
+            "출처 닫기"
+        }
+        else
+        {
+            "출처 보기"
+        };
+        let mut details = div().w_full().flex().flex_col().gap_2().child(controls).child(data)
+            .child(Self::band_conditions(fields))
+            .child(div().flex().child(control("target-band-sources", source_title, 111)
+                .aria_expanded(self.sources)
+                .on_click(cx.listener(|view, _, _, cx|
+                {
+                    if let Some(band) = &mut view.target_band
+                    {
+                        band.sources = !band.sources;
+                        cx.notify();
+                    }
+                })))).when(self.sources, |details| details.child(self.render_sources(fields)));
         let kind = field(fields, "sampling.kind");
         if kind == "linear"
         {
             let count = field(fields, "sampling.count").as_str().filter(|value| !value.is_empty()).unwrap_or("미정");
-            panel = panel.child(label("target-band-sampling", format!("주파수 표본 · 등간격 · 표본 수 {count}")));
+            details = details.child(label("target-band-sampling", format!("주파수 표본 · 등간격 · 표본 수 {count}")));
         }
         else if kind == "explicit"
         {
-            panel = panel.child(self.render_explicit(cx));
+            details = details.child(self.render_explicit(report, cx));
         }
         else
         {
-            panel = panel.child(label("target-band-sampling", "주파수 표본 방식 · 미정".to_owned()));
+            details = details.child(label("target-band-sampling", "주파수 표본 방식 · 미정".to_owned()));
         }
-        self.edit_status(panel).child(navigation_control("target-band-sources", "출처 보기", 111, self.sources)
-            .on_click(cx.listener(|view, _, _, cx| {
-                if let Some(band) = &mut view.target_band
-                {
-                    band.sources = !band.sources;
-                    cx.notify();
-                }
-            }))).when(self.sources, |panel| panel.child(self.render_sources(fields)))
+        self.edit_status(panel).child(self.overview(report, width, details, cx))
     }
 
     fn render_controls(&self, report: &Value, selected: bool, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
@@ -283,27 +293,8 @@ impl TargetBandView
     {
         panel.when_some(self.pending, |panel, id| panel.child(label("target-band-pending", format!("적용한 미저장 개정 {id}"))))
             .when_some(self.edit_error.as_ref(), |panel, error| panel.child(div().id("target-band-edit-error")
+                .accessibility_id("target-band-edit-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone())))
-    }
-
-    fn render_explicit(&self, cx: &mut Context<Workspace>) -> Div
-    {
-        let total = self.explicit().len();
-        let end = (self.offset + PAGE_ROWS).min(total);
-        let first = if total == 0 { 0 } else { self.offset + 1 };
-        div().flex().flex_col().gap_1()
-            .child(label("target-band-sampling", format!("명시 표본 {first}~{end}번 · 총 {total}개")))
-            .child(div().id("target-band-markers").accessibility_id("target-band-markers").role(Role::Group)
-                .aria_label("명시 주파수 표본").flex().flex_wrap().gap_1()
-                .children(self.explicit().iter().enumerate().skip(self.offset).take(PAGE_ROWS).map(|(index, value)| {
-                    div().w(px(165.)).p_1().bg(rgb(0xecf2f8))
-                        .child(label(format!("target-band-sample-{index}"), format!("{} · {}", index + 1, text(value))))
-                })))
-            .child(div().flex().gap_2()
-                .when(self.offset > 0, |row| row.child(control("target-band-prev", "이전 표본", 109).track_focus(&self.previous)
-                    .on_click(cx.listener(|view, _, window, cx| view.target_sample_page(true, window, cx)))))
-                .when(end < total, |row| row.child(control("target-band-next", "다음 표본", 110).track_focus(&self.next)
-                    .on_click(cx.listener(|view, _, window, cx| view.target_sample_page(false, window, cx))))))
     }
 
     fn render_sources(&self, fields: &Value) -> Div
@@ -311,11 +302,11 @@ impl TargetBandView
         let mut sources = div().id("target-band-source-list").flex().flex_col().gap_1();
         let mut has_entries = false;
         for (key, title) in FREQUENCIES.into_iter()
-            .chain([("source_refs", "목표 출처"), ("sampling.provenance", "명시 표본 출처")])
+            .chain([("source_refs", "목표 출처")])
         {
             let entries = match key
             {
-                "source_refs" | "sampling.provenance" => rows(field(fields, key)),
+                "source_refs" => rows(field(fields, key)),
                 _ => rows(field(fields, &format!("{key}.source_refs"))),
             };
             if !entries.is_empty()
@@ -324,6 +315,13 @@ impl TargetBandView
                 sources = sources.child(section_title(title)).children(entries.iter().enumerate().map(|(index, entry)|
                     label(format!("target-band-source-{key}-{index}"), text(entry).to_owned())));
             }
+        }
+        let samples = self.report.as_ref().map(|report| rows(&report["desktop_sample_groups"]))
+            .unwrap_or_default();
+        if !samples.is_empty()
+        {
+            has_entries = true;
+            sources = sources.child(section_title("명시 표본 출처")).children(overview::sample_sources(samples));
         }
         if !has_entries
         {

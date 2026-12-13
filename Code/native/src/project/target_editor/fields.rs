@@ -5,6 +5,9 @@ use crate::project::editor_read::display_quantity;
 use crate::{Error,Result};
 use serde_json::{Value,json};
 
+#[cfg(test)]
+mod tests;
+
 pub(super) const FREQUENCY_UNITS: &[&str] = &["Hz","kHz","MHz","GHz"];
 pub(super) const QUANTITIES: &[(&str,&str,&str)] = &[
     ("band.start","대역 시작","frequency"),("band.end","대역 끝","frequency"),
@@ -183,7 +186,8 @@ fn index_ranges(indices: &[usize]) -> String
     }).collect::<Vec<_>>().join(",")
 }
 
-fn provenance(sampling: &Value) -> Vec<String>
+/// @brief 같은 번호 묶음을 공개 출처 문자열과 데스크톱의 구조화한 출처 표시에 사용한다.
+fn sample_groups(sampling: &Value) -> Vec<(&Value, &Value, &Value, Vec<usize>)>
 {
     let mut groups: Vec<(&Value,&Value,&Value,Vec<usize>)> = Vec::new();
     for (index,row) in rows(&sampling["frequencies"]).iter().enumerate()
@@ -200,8 +204,23 @@ fn provenance(sampling: &Value) -> Vec<String>
             groups.push((status,unit,refs,vec![index+1]));
         }
     }
+    groups
+}
+
+/// @brief 화면용 번호 범위와 단위를 원본 출처에서 분리하고 사용자 문자는 그대로 전달한다.
+pub(super) fn desktop_sample_groups(sampling: &Value) -> Value
+{
+    Value::Array(sample_groups(sampling).into_iter().map(|(status, unit, refs, indices)|
+    {
+        json!({"range":index_ranges(&indices).replace('-', "~"), "status":status, "unit":unit, "source_refs":refs})
+    }).collect())
+}
+
+/// @brief 공개 편집 서비스의 번호와 구분자 형식을 유지한다.
+fn provenance(sampling: &Value) -> Vec<String>
+{
     let mut result = Vec::new();
-    for (status,unit,refs,indices) in groups
+    for (status,unit,refs,indices) in sample_groups(sampling)
     {
         let label = index_ranges(&indices);
         let status = status.as_str().unwrap_or_default();

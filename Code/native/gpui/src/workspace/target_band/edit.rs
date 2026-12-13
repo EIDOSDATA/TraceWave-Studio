@@ -7,6 +7,8 @@ use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
+mod diagnostics;
+
 const UNITS: [(&str, f64); 4] = [("Hz", 1.0), ("kHz", 1e3), ("MHz", 1e6), ("GHz", 1e9)];
 
 struct QuantityDraft
@@ -36,7 +38,15 @@ impl QuantityDraft
                 let original_scale = UNITS.iter().find_map(|(name, scale)| (*name == self.original_unit).then_some(*scale))
                     .ok_or(Error::Unit("저장 주파수의 표시 단위를 읽을 수 없습니다."))?;
                 let number = self.initial.parse::<f64>().map_err(|_| Error::Unit("저장 주파수의 수치를 읽을 수 없습니다."))?;
-                let converted = number * (original_scale / scale);
+                // @brief 작은 배율의 근삿값을 곱하는 대신 두 단위 간의 정수 배율을 사용한다.
+                let converted = if original_scale < scale
+                {
+                    number / (scale / original_scale)
+                }
+                else
+                {
+                    number * (original_scale / scale)
+                };
                 if !converted.is_finite() || (number != 0.0 && converted == 0.0)
                 {
                     return Err(Error::Unit("선택한 단위로 저장 주파수를 표시할 수 없습니다."));
@@ -221,8 +231,7 @@ impl BandDraft
         };
         let actions = div().id("target-band-draft-actions").anchor_scroll(anchor).flex().flex_col().gap_2()
             .child(self.reason.clone())
-            .when_some(error, |panel, error| panel.child(div().id("target-band-draft-error")
-                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+            .when_some(error, |panel, error| panel.child(diagnostics::alert(error)))
             .child(div().flex().gap_2()
                 .child(control("target-draft-apply", action, 171)
                     .on_click(cx.listener(|view, _, window, cx| view.apply_target_band_edit(window, cx))))
@@ -242,9 +251,19 @@ impl BandDraft
                     .child(div().flex().flex_wrap().gap_1().children(UNITS.into_iter().enumerate().map(|(position, display)| {
                         let unit = display.0;
                         let active = draft.unit == unit;
-                        super::named_control(format!("target-draft-{key}-{unit}"), unit, 111 + (index as isize * 5) + position as isize)
-                            .aria_label(format!("{title} 단위 {unit}")).aria_selected(active)
-                            .when(active, |button| button.bg(rgb(0xdceaf8)))
+                        let caption = if active
+                        {
+                            format!("✓ {unit}")
+                        }
+                        else
+                        {
+                            unit.to_owned()
+                        };
+                        super::named_control(format!("target-draft-{key}-{unit}"), caption,
+                            111 + (index as isize * 5) + position as isize)
+                            .px_1().aria_label(format!("{title} 단위 {unit}")).aria_selected(active)
+                            .when(active, |button| button.aria_label(format!("{title} 단위 {unit} · 선택됨"))
+                                .border_color(rgb(0x1464ce)).bg(rgb(0xdceaf8)))
                             .on_click(cx.listener(move |view, _, _, cx| view.set_target_unit(index, display, cx)))
                     })))
             })))
@@ -467,7 +486,14 @@ impl Workspace
                     focus.focus(window, cx);
                 }
             }
-            Err(error) => band.edit_error = Some(error.to_string()),
+            Err(error) =>
+            {
+                if let Some(focus) = draft.diagnostic_focus(&error, cx)
+                {
+                    focus.focus(window, cx);
+                }
+                band.edit_error = Some(error.to_string());
+            }
         }
         cx.notify();
     }
