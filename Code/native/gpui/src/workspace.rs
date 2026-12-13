@@ -715,7 +715,10 @@ impl Workspace
                         if !view.cancel_port_terminal_pick(window, cx)
                         {
                             view.cancel_board_drag(cx);
-                            view.cancel_geometry_draft(window, cx);
+                            if !view.return_from_port_location(window, cx)
+                            {
+                                view.cancel_geometry_draft(window, cx);
+                            }
                         }
                         cx.stop_propagation();
                     }

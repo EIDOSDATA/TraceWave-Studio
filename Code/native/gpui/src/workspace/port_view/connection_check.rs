@@ -2,12 +2,36 @@
 
 use super::{Workspace, control, label, named_control, rows, section_title, text, uuid};
 use super::FocusTarget;
+use crate::result_view::table_with_spans;
 use gpui::{Context, Div, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
 const SCOPES: [(&str, &str); 2] = [("all", "전체 도체"), ("em", "EM 포함")];
+
+/// @brief 전체 도체와 EM 모델의 실제 연결 결과는 같은 개정, 급전, 포함 범위와 양단에서만 재사용한다.
+fn current_report(report: &Value, port: &Value, revision: &Value, scope: &str) -> bool
+{
+    uuid(revision).is_some() && &report["revision_id"] == revision
+        && report["inclusion"] == scope && uuid(&port["id"]).is_some() && report["port_id"] == port["id"]
+        && [0, 1].into_iter().all(|index: usize|
+        {
+            let terminal = &port["terminals"][index]["id"];
+            uuid(terminal).is_some() && terminal == &report["terminal_ids"][index]
+        })
+}
+
+/// @brief 도면 접촉과 기대 선언은 코어의 DC 연결 검사 결과에 영향을 주지 않는다.
+fn assessment(report: &Value) -> &'static str
+{
+    match report["relation"].as_str()
+    {
+        Some("connected") => "연결",
+        Some("separated") => "분리",
+        _ => "미평가",
+    }
+}
 
 pub(super) struct ConnectionCheck
 {
@@ -20,7 +44,24 @@ impl ConnectionCheck
 {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self { scope: 0, reports: BTreeMap::new(), focus: FocusTarget::new(94, window, cx) }
+        Self { scope: 0, reports: BTreeMap::new(), focus: FocusTarget::port(94, window, cx) }
+    }
+
+    /// @brief 아직 검사하지 않은 범위, 과거 검사와 현재의 미평가를 서로 구별한다.
+    fn overview(&self, port: &Value, saved: &Value, clean: bool) -> impl IntoElement
+    {
+        let items = SCOPES.into_iter().enumerate().map(|(index, (key, name))|
+        {
+            let report = uuid(&port["id"]).and_then(|id| self.reports.get(&(id, index)));
+            let state = match report
+            {
+                Some(item) if clean && current_report(item, port, saved, key) => assessment(item),
+                Some(_) => "재검사 필요",
+                None => "검사 전",
+            };
+            (format!("port-connection-overview-{key}"), vec![name.to_owned(), state.to_owned()])
+        }).collect();
+        table_with_spans("port-connection-overview", "포함 범위별 양단 연결", &["도체 범위", "실제 DC 연결"], &[1, 1], items)
     }
 
     pub(super) fn render(&self, port: &Value, saved: &Value, clean: bool, cx: &mut Context<Workspace>) -> Div
@@ -41,6 +82,8 @@ impl ConnectionCheck
                 }))
         });
         let panel = div().flex().flex_col().gap_2().child(section_title("양단 전기 연결"))
+            .child(label("port-connection-policy", "도면의 접촉이나 기대 연결만으로 전기적 연결을 확정하지 않습니다.".to_owned()))
+            .child(self.overview(port, saved, clean))
             .child(expectation_list(&port["connection_expectations"], "port-expectations", "기대 연결"))
             .child(div().flex().flex_wrap().gap_2().children(choices)
                 .when(clean, |row| row.child(control("port-connection-run", "양단 DC 연결 검사", 93)
@@ -49,19 +92,16 @@ impl ConnectionCheck
         {
             return panel.child(label("port-terminal-check-state", "양단 DC · 미평가".to_owned()));
         };
-        let current = clean && saved == &report["revision_id"];
-        let assessment = match report["relation"].as_str()
-        {
-            Some("connected") => "연결",
-            Some("separated") => "분리",
-            _ => "미평가",
-        };
+        let current = clean && current_report(report, port, saved, SCOPES[self.scope].0);
+        let assessment = assessment(report);
         let (kind, title) = if current { ("검사 개정", "양단 DC") } else { ("이전 검사 개정", "이전 양단 DC") };
         panel.child(self.focus.track_section(div().id("port-connection-report").accessibility_id("port-connection-report")
             .role(Role::Group).aria_label("급전 양단 전기 연결 검사 결과")
             .flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
             .focus(|style| style.border_color(rgb(0x125ca5)))
             .child(label("port-terminal-check-state", format!("{title} · {assessment}")))
+            .when(!current, |panel| panel.child(label("port-connection-outdated",
+                "현재 단자에 적용할 수 없는 이전 기록입니다. 저장 후 다시 검사하십시오.".to_owned())))
             .child(label("port-connection-revision", format!("{kind} {} · {}", text(&report["revision_id"]), SCOPES[self.scope].1)))
             .child(label("port-connection-reason", text(&report["reason"]).to_owned()))
             .children(["신호", "반환"].into_iter().enumerate().map(|(index, title)| {
@@ -73,6 +113,32 @@ impl ConnectionCheck
                         format!("{title} 연결 성분 · {}개 도체", ids.len()))))
             }))
             .when(!current, |panel| panel.child(expectation_list(&report["expectations"], "port-previous-expectations", "이전 검사 개정의 기대 연결")))))
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use serde_json::json;
+
+    /// @brief 기대 선언이 있어도 미평가를 유지하고 순서·범위·개정·포트가 바뀌면 예전 결과만 남긴다.
+    #[test]
+    fn checked_pair_is_scoped_and_ordered_independently_from_expectations()
+    {
+        let [revision, id, a, b] = [1, 2, 3, 4].map(Uuid::from_u128);
+        let mut port = json!({"id":id, "terminals":[{"id":a},{"id":b}]});
+        let report = json!({"revision_id":revision, "port_id":id, "terminal_ids":[a,b], "inclusion":"em",
+            "relation":"not_evaluated", "expectations":[{"relation":"연결"}]});
+        assert_eq!(assessment(&report), "미평가");
+        assert!(current_report(&report, &port, &json!(revision), "em"));
+        assert!(!current_report(&report, &port, &json!(revision), "all"));
+        assert!(!current_report(&report, &port, &json!(b), "em"));
+        port["id"] = json!(b);
+        assert!(!current_report(&report, &port, &json!(revision), "em"));
+        port["id"] = json!(id);
+        port["terminals"] = json!([{"id":b},{"id":a}]);
+        assert!(!current_report(&report, &port, &json!(revision), "em"));
     }
 }
 

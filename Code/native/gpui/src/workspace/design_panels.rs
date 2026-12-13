@@ -209,13 +209,16 @@ impl Workspace
         let left = (viewport.width * 0.146).clamp(px(216.), px(280.));
         let right = (viewport.width * 0.178).clamp(px(320.), px(342.));
         let height = (viewport.height - px(500.)).clamp(px(240.), px(880.));
+        let inspection = self.inspection_scroll(viewport.width);
         div().id("design-layout").accessibility_id("design-layout")
             .role(Role::Group).aria_label("프로젝트와 속성을 함께 보는 설계")
             .w_full().flex().items_stretch().gap_3()
+            .when(inspection.is_some(), |row| row.flex_1().min_h(px(280.)))
             .when(crate::preferences::layout(cx).design_reversed, |row| row.flex_row_reverse())
             .child(side("design-navigation", "프로젝트 탐색", left).child(self.design_navigation(cx)))
             .child(div().flex_1().self_start().min_w_0().child(self.board_panel(height, cx)))
             .child(side("design-inspector", "속성과 결과", right)
+                .when_some(inspection, super::port_view::panel::inspector)
                 .when(!self.design_is_editing() && self.port_view.is_none(), |panel| panel.child(self.design_selection(false, cx)
                     .pb_2().border_b_1().border_color(rgb(DIVIDER))))
                 .child(detail))

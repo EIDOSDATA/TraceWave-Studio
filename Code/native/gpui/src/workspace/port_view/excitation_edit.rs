@@ -1,8 +1,8 @@
 //! @brief 저장 급전의 방향 성분과 극성을 같은 포트 개정에서 편집한다.
 
-use super::{Workspace, control, field, label, named_control, rows, section_title, text, uuid};
+use super::{FocusTarget, Workspace, control, field, label, named_control, rows, section_title, text, uuid};
 use super::edit::Input;
-use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, KeyDownEvent, Role, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
@@ -35,12 +35,12 @@ pub(super) struct ExcitationDraft
     direction: [Input; 3],
     initial_polarity: Option<i8>,
     polarity: Option<i8>,
-    polarity_focus: [FocusHandle; 2],
+    polarity_focus: [FocusTarget; 2],
 }
 
 impl ExcitationDraft
 {
-    fn new(port: &Value, revision: Uuid, cx: &mut Context<Workspace>) -> Result<Self>
+    fn new(port: &Value, revision: Uuid, window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
     {
         let id = uuid(&port["id"]).ok_or(Error::Integrity("편집할 포트의 ID가 없습니다."))?;
         let direction = std::array::from_fn(|index| {
@@ -51,7 +51,7 @@ impl ExcitationDraft
         let polarity = field(port, "polarity").as_str().and_then(|value| value.parse().ok());
         Ok(Self { id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(),
             direction, initial_polarity: polarity, polarity,
-            polarity_focus: [95, 96].map(|order| cx.focus_handle().tab_index(order).tab_stop(true)) })
+            polarity_focus: [95, 96].map(|order| FocusTarget::new(order, window, cx)) })
     }
 
     fn focus(&self, field: ExcitationInput, window: &mut Window, cx: &mut Context<Workspace>)
@@ -102,9 +102,8 @@ impl ExcitationDraft
                 .child(section_title("극성"))
                 .children(POLARITIES.iter().enumerate().map(|(index, &(polarity, title))| {
                     let selected = self.polarity == Some(polarity);
-                    named_control(format!("port-excitation-polarity-{index}"), title, 95 + index as isize)
+                    self.polarity_focus[index].track(named_control(format!("port-excitation-polarity-{index}"), title, 95 + index as isize)
                         .role(Role::RadioButton).aria_label(format!("극성 {title}")).aria_selected(selected)
-                        .track_focus(&self.polarity_focus[index])
                         .when(selected, |option| option.bg(rgb(0xdceaf8)))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             if let Some(draft) = view.port_view.as_mut().and_then(|view| view.excitation_draft.as_mut())
@@ -112,7 +111,7 @@ impl ExcitationDraft
                                 draft.polarity = Some(polarity);
                                 cx.notify();
                             }
-                        }))
+                        })))
                 })))
             .when_some(error, |panel, error| panel.child(div().id("port-excitation-draft-error")
                 .accessibility_id("port-excitation-draft-error").role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
@@ -146,7 +145,7 @@ impl Workspace
                 }
                 let port = rows(&view.report["ports"]).iter().find(|port| uuid(&port["id"]) == view.selected)
                     .ok_or(Error::Conflict("편집할 포트를 선택하십시오."))?;
-                ExcitationDraft::new(port, revision, cx)
+                ExcitationDraft::new(port, revision, window, cx)
             })();
             match result
             {

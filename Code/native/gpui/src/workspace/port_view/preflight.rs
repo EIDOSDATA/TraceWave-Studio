@@ -1,10 +1,12 @@
 //! @brief 선택 급전의 해석 전 차단 진단과 해당 편집 입력을 연결한다.
 
 use super::{FocusTarget, QUANTITIES, Workspace, control, field, label, named_control, rows, section_title, text, uuid};
-use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use uuid::Uuid;
+
+mod terminal;
 
 const PAGE: usize = 8;
 
@@ -15,7 +17,7 @@ enum Input
     Region(Option<usize>),
     Binding(&'static str),
     Excitation(super::excitation_edit::ExcitationInput),
-    Terminals,
+    Terminals(usize),
 }
 
 pub(super) struct Preflight
@@ -25,8 +27,9 @@ pub(super) struct Preflight
     selected: Option<usize>,
     focus: FocusTarget,
     pub(super) input_focus: FocusTarget,
-    previous: FocusHandle,
-    next: FocusHandle,
+    pub(super) locate_focus: FocusTarget,
+    previous: FocusTarget,
+    next: FocusTarget,
 }
 
 impl Preflight
@@ -34,9 +37,10 @@ impl Preflight
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self { reports: BTreeMap::new(), offset: 0, selected: None,
-            focus: FocusTarget::new(96, window, cx), input_focus: FocusTarget::new(107, window, cx),
-            previous: cx.focus_handle().tab_index(97).tab_stop(true),
-            next: cx.focus_handle().tab_index(98).tab_stop(true) }
+            focus: FocusTarget::port(96, window, cx), input_focus: FocusTarget::port(107, window, cx),
+            locate_focus: FocusTarget::port(108, window, cx),
+            previous: FocusTarget::port(97, window, cx),
+            next: FocusTarget::port(98, window, cx) }
     }
 
     pub(super) fn reset_rows(&mut self)
@@ -58,7 +62,7 @@ impl Preflight
         {
             return panel.child(label("port-preflight-state", "선택 급전의 입력을 검사하지 않았습니다.".to_owned()));
         };
-        let current = clean && &report["revision_id"] == saved;
+        let current = clean && &report["revision_id"] == saved && uuid(&report["port_id"]) == Some(id);
         let revision = uuid(&report["revision_id"]);
         let caption = if current { "검사 개정" } else { "이전 검사 개정" };
         let diagnostics = rows(&report["diagnostics"]);
@@ -83,10 +87,10 @@ impl Preflight
         let range = self.offset..end;
         let list = result.child(div().flex().flex_wrap().gap_2()
             .child(label("port-preflight-page", format!("{}~{end} / {}개", self.offset + 1, diagnostics.len())))
-            .when(self.offset > 0, |row| row.child(control("port-preflight-previous", "이전 진단", 97)
-                .track_focus(&self.previous).on_click(cx.listener(|view, _, window, cx| view.page_port_preflight(false, window, cx)))))
-            .when(end < diagnostics.len(), |row| row.child(control("port-preflight-next", "다음 진단", 98)
-                .track_focus(&self.next).on_click(cx.listener(|view, _, window, cx| view.page_port_preflight(true, window, cx))))))
+                .when(self.offset > 0, |row| row.child(self.previous.track(control("port-preflight-previous", "이전 진단", 97)
+                    .on_click(cx.listener(|view, _, window, cx| view.page_port_preflight(false, window, cx))))))
+                .when(end < diagnostics.len(), |row| row.child(self.next.track(control("port-preflight-next", "다음 진단", 98)
+                    .on_click(cx.listener(|view, _, window, cx| view.page_port_preflight(true, window, cx)))))))
             .children(range.clone().map(|index| {
                 let row = &diagnostics[index];
                 let title = format!("{} · {}", text(&row["code"]), text(&row["message_ko"]));
@@ -96,11 +100,13 @@ impl Preflight
                         if let Some(ports) = &mut view.port_view
                         {
                             ports.preflight.selected = Some(index);
+                            ports.location = None;
                             cx.notify();
                         }
                     }))
             }));
-        let row = &diagnostics[if range.contains(&selected) { selected } else { self.offset }];
+        let selected = if range.contains(&selected) { selected } else { self.offset };
+        let row = &diagnostics[selected];
         panel.child(self.focus.track_section(list
             .children(rows(&row["field_paths"]).iter().enumerate().filter_map(|(index, path)| {
                 Some(label(format!("port-preflight-path-{index}"), path.as_str()?.to_owned()))
@@ -108,6 +114,17 @@ impl Preflight
             .when_some(revision.filter(|_| current).zip(input_for(port, row, id)), |result, (revision, input)| {
                 result.child(div().flex().child(self.input_focus.track(control("port-preflight-input", "관련 입력 열기", 107)
                     .on_click(cx.listener(move |view, _, window, cx| view.open_port_preflight_input(revision, id, input, window, cx))))))
+            })
+            .when_some(revision.filter(|_| current).zip(terminal::excluded(port, row)), |result, (revision, (side, terminal))|
+            {
+                let title = ["신호 단자", "반환 단자"][side];
+                let action = named_control("port-preflight-locate", format!("{title} 위치"), 108)
+                    .aria_label(format!("EM 제외 · {title} 위치 · {terminal}"))
+                    .on_click(cx.listener(move |view, _, window, cx|
+                    {
+                        view.locate_port_terminal(revision, terminal, side, Some(selected), window, cx);
+                    }));
+                result.child(div().flex().child(self.locate_focus.track(action)))
             })))
     }
 }
@@ -132,10 +149,14 @@ fn input_for(port: &Value, row: &Value, id: Uuid) -> Option<Input>
     {
         return None;
     }
+    if let Some(side) = terminal::side(row, id)
+    {
+        return Some(Input::Terminals(side));
+    }
     rows(&row["field_paths"]).iter().filter_map(Value::as_str).find_map(|path| {
         if path == prefix
         {
-            return Some(Input::Terminals);
+            return Some(Input::Terminals(0));
         }
         let key = path.strip_prefix(&prefix)?.strip_prefix('.')?;
         if key == "excitation_box"
@@ -168,6 +189,7 @@ impl Workspace
                     Ok(report) =>
                     {
                         ports.preflight.reports.insert(id, report);
+                        ports.location = None;
                         ports.preflight.reset_rows();
                         ports.preflight.focus.focus(window, cx);
                         ports.error = None;
@@ -196,6 +218,7 @@ impl Workspace
                     results.offset = results.offset.saturating_sub(PAGE);
                 }
                 results.selected = None;
+                ports.location = None;
                 if results.offset == 0
                 {
                     results.next.focus(window, cx);
@@ -227,7 +250,7 @@ impl Workspace
             Input::Region(coordinate) => self.begin_port_region_draft(coordinate, window, cx),
             Input::Binding(key) => self.begin_port_binding(Some(key), window, cx),
             Input::Excitation(field) => self.begin_port_excitation_draft(field, window, cx),
-            Input::Terminals => self.begin_port_terminal_draft(window, cx),
+            Input::Terminals(side) => self.begin_port_terminal_draft_at(side, window, cx),
         }
         if let Some(ports) = &mut self.port_view
         {

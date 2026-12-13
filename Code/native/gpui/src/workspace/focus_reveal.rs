@@ -17,11 +17,18 @@ impl FocusTarget
 {
     pub(crate) fn new(order: isize, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
+        Self::in_area(order, window, cx, |view, _| &view.scroll)
+    }
+
+    /// @brief 초점을 받은 시점의 배치에서 실제로 대상을 담고 있는 스크롤 영역을 선택한다.
+    pub(super) fn in_area(order: isize, window: &mut Window, cx: &mut Context<Workspace>,
+        area: for<'a> fn(&'a Workspace, &Window) -> &'a ScrollHandle) -> Self
+    {
         let handle = cx.focus_handle().tab_index(order).tab_stop(true);
         let pending = Rc::new(Cell::new(None));
         let request = pending.clone();
         let watch = cx.on_focus(&handle, window, move |view, window, cx| {
-            request.set(Some(view.scroll.clone()));
+            request.set(Some(area(view, window).clone()));
             window.on_next_frame(|window, _| window.refresh());
             cx.notify();
         });

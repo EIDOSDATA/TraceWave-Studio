@@ -139,6 +139,7 @@ impl Workspace
         }
         let tabs = self.compact_design.tabs(cx);
         let navigation = self.compact_design.panel == SidePanel::Navigation;
+        let inspection = self.inspection_scroll(viewport.width).filter(|_| !navigation);
         let large = crate::preferences::current(cx).larger_controls;
         let width = sidebar_width(viewport.width, large);
         let sidebar = div().id("compact-design-sidebar").accessibility_id("compact-design-sidebar")
@@ -146,6 +147,7 @@ impl Workspace
             .min_w_0().flex().flex_col().border_1().border_color(rgb(0xd5deea)).bg(rgb(0xffffff))
             .when(stacked, |panel| panel.w_full())
             .when(!stacked, |panel| panel.w(width).flex_none())
+            .when_some(inspection, super::port_view::panel::inspector)
             .child(tabs)
             .child(if navigation
             {
@@ -181,6 +183,7 @@ impl Workspace
         let layout = div().id("compact-design-layout").accessibility_id("compact-design-layout")
             .role(Role::Group).aria_label(format!("작은 창의 2D 편집 · {arrangement} 배치"))
             .w_full().min_w_0().flex().gap_2().items_start();
+        let layout = layout.when(inspection.is_some(), |row| row.flex_1().min_h(px(280.)).items_stretch());
         if stacked
         {
             layout.flex_col().child(drawing.flex_none().w_full()).child(sidebar)

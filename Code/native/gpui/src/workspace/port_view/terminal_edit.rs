@@ -3,10 +3,12 @@
 use super::FocusTarget;
 use super::{Workspace, control, field, label, named_control, rows, section_title, text, uuid};
 use super::edit::Input;
-use gpui::{Context, Div, FocusHandle, KeyDownEvent, Pixels, Point, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, KeyDownEvent, Pixels, Point, Role, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
+
+mod candidates;
 
 const PAGE_SIZE: usize = 8;
 const TERMINALS: [(&str, &str); 2] = [
@@ -27,8 +29,9 @@ pub(super) struct TerminalDraft
     drawing_pick: bool,
     offset: usize,
     side_focus: [FocusTarget; 2],
-    previous: FocusHandle,
-    next: FocusHandle,
+    previous: FocusTarget,
+    next: FocusTarget,
+    candidates: [FocusTarget; PAGE_SIZE],
 }
 
 impl TerminalDraft
@@ -53,7 +56,8 @@ impl TerminalDraft
         Ok(Self { port: id, revision, command: Uuid::new_v4(), name, new_name,
             original: terminals, terminals, choices, active: None, drawing_pick: false, offset: 0,
             side_focus: [92, 93].map(|order| FocusTarget::new(order, window, cx)),
-            previous: cx.focus_handle().tab_index(96).tab_stop(true), next: cx.focus_handle().tab_index(97).tab_stop(true) })
+            previous: FocusTarget::new(96, window, cx), next: FocusTarget::new(97, window, cx),
+            candidates: std::array::from_fn(|i| FocusTarget::new(98 + i as isize, window, cx)) })
     }
 
     fn name(&self, id: Option<Uuid>) -> &str
@@ -106,6 +110,10 @@ impl TerminalDraft
                         .on_click(cx.listener(move |view, _, _, cx| view.open_port_terminal_choices(side, cx))))))
             }))
             .when_some(self.active, |panel, side| panel.child(self.choices_panel(side, cx)))
+            .when(self.terminals != self.original, |panel| panel
+                .child(label("port-terminal-draft-status", "변경한 단자는 저장한 뒤 양단 연결을 다시 검사하십시오.".to_owned()))
+                .child(div().flex().child(control("port-terminal-draft-reset", "단자 선택 되돌리기", 107)
+                    .on_click(cx.listener(|view, _, window, cx| view.reset_port_terminal_selection(window, cx))))))
             .when_some(error, |panel, error| panel.child(div().id("port-terminal-draft-error")
                 .accessibility_id("port-terminal-draft-error").role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
             .child(div().flex().flex_wrap().gap_2()
@@ -116,47 +124,12 @@ impl TerminalDraft
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 if committed && event.keystroke.key == "escape"
                 {
-                    if !view.cancel_port_terminal_pick(window, cx)
+                    if !view.cancel_port_terminal_pick(window, cx) && !view.close_port_candidates(window, cx)
                     {
                         view.cancel_port_editor(window, cx);
                     }
                     cx.stop_propagation();
                 }
-            }))
-    }
-
-    fn choices_panel(&self, side: usize, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
-    {
-        let end = (self.offset + PAGE_SIZE).min(self.choices.len());
-        let title = TERMINALS[side].1;
-        div().id("port-terminal-candidates").accessibility_id("port-terminal-candidates").role(Role::Group)
-            .aria_label(format!("{title} 후보")).flex().flex_col().gap_1()
-            .child(div().flex().flex_wrap().gap_2()
-                .child(control("port-terminal-pick-on-board", "도면에서 선택", 94)
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_port_terminal_pick(window, cx))))
-                .when(self.drawing_pick, |row| row.child(control("port-terminal-pick-cancel", "도면 선택 취소", 95)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.cancel_port_terminal_pick(window, cx);
-                    })))))
-            .when(self.drawing_pick, |panel| panel.child(label("port-terminal-pick-hint",
-                format!("도면에서 {title}에 연결할 도체를 고르십시오."))))
-            .when(self.choices.is_empty(), |panel| panel.child(label("port-terminal-candidates-empty", "선택할 도체가 없습니다.".to_owned())))
-            .when(!self.choices.is_empty(), |panel| panel.child(label("port-terminal-candidates-page",
-                format!("{}~{end} / {}개", self.offset + 1, self.choices.len()))))
-            .child(div().flex().flex_wrap().gap_2()
-                .when(self.offset > 0, |row| row.child(control("port-terminal-candidates-previous", "이전 도체", 96)
-                    .track_focus(&self.previous)
-                    .on_click(cx.listener(|view, _, window, cx| view.page_port_terminal_choices(false, window, cx)))))
-                .when(end < self.choices.len(), |row| row.child(control("port-terminal-candidates-next", "다음 도체", 97)
-                    .track_focus(&self.next)
-                    .on_click(cx.listener(|view, _, window, cx| view.page_port_terminal_choices(true, window, cx))))))
-            .children(self.choices[self.offset..end].iter().enumerate().map(|(index, (id, name))| {
-                let id = *id;
-                let chosen = self.terminals[side] == Some(id);
-                named_control(format!("port-terminal-candidate-{id}"), name.clone(), 98 + index as isize)
-                    .aria_label(format!("{title} 후보 · {name} · {id}")).aria_selected(chosen)
-                    .when(chosen, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(cx.listener(move |view, _, window, cx| view.select_port_terminal(id, window, cx)))
             }))
     }
 }
@@ -194,6 +167,12 @@ impl Workspace
 
     pub(super) fn begin_port_terminal_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        self.begin_port_terminal_draft_at(0, window, cx);
+    }
+
+    /// @brief 저장한 급전 진단의 실제 신호 또는 반환 단자에서 시작한다.
+    pub(super) fn begin_port_terminal_draft_at(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>)
+    {
         if let Some(view) = &mut self.port_view
         {
             let result = (|| {
@@ -210,7 +189,7 @@ impl Workspace
             {
                 Ok(draft) =>
                 {
-                    draft.side_focus[0].focus(window, cx);
+                    draft.side_focus[side].focus(window, cx);
                     view.terminal_draft = Some(draft);
                     view.from_preflight = false;
                     view.error = None;
@@ -219,22 +198,6 @@ impl Workspace
                 Err(error) => view.error = Some(error.to_string()),
             }
             cx.notify();
-        }
-    }
-
-    fn open_port_terminal_choices(&mut self, side: usize, cx: &mut Context<Self>)
-    {
-        if let Some(view) = &mut self.port_view
-        {
-            if let Some(draft) = &mut view.terminal_draft
-            {
-                draft.active = Some(side);
-                draft.drawing_pick = false;
-                let current = draft.choices.iter().position(|(id, _)| Some(*id) == draft.terminals[side]).unwrap_or_default();
-                draft.offset = (current / PAGE_SIZE) * PAGE_SIZE;
-                view.error = None;
-                cx.notify();
-            }
         }
     }
 
@@ -305,7 +268,7 @@ impl Workspace
         {
             draft.drawing_pick = false;
             view.error = None;
-            if let Some(side) = draft.active
+            if let Some(side) = draft.active.take()
             {
                 draft.side_focus[side].focus(window, cx);
             }
@@ -315,31 +278,6 @@ impl Workspace
         else
         {
             false
-        }
-    }
-
-    fn page_port_terminal_choices(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>)
-    {
-        if let Some(draft) = self.port_view.as_mut().and_then(|view| view.terminal_draft.as_mut())
-        {
-            let count = draft.choices.len();
-            if forward && draft.offset + PAGE_SIZE < count
-            {
-                draft.offset += PAGE_SIZE;
-            }
-            if !forward
-            {
-                draft.offset = draft.offset.saturating_sub(PAGE_SIZE);
-            }
-            if draft.offset == 0
-            {
-                draft.next.focus(window, cx);
-            }
-            else if draft.offset + PAGE_SIZE >= count
-            {
-                draft.previous.focus(window, cx);
-            }
-            cx.notify();
         }
     }
 

@@ -12,6 +12,8 @@ mod change_review;
 mod connection_check;
 mod edit;
 mod excitation_edit;
+mod location;
+pub(super) mod panel;
 mod preflight;
 mod region_edit;
 mod sources;
@@ -55,6 +57,7 @@ pub(super) struct PortView
     report: Value,
     selected: Option<Uuid>,
     section: Section,
+    inspection: gpui::ScrollHandle,
     focus: FocusHandle,
     edit_focus: FocusTarget,
     terminal_focus: FocusTarget,
@@ -65,6 +68,7 @@ pub(super) struct PortView
     review_focus: FocusTarget,
     review_heading: FocusTarget,
     locate_focus: [FocusTarget; 2],
+    location: Option<location::Location>,
     draft: Option<Draft>,
     terminal_draft: Option<TerminalDraft>,
     region_draft: Option<RegionDraft>,
@@ -84,12 +88,14 @@ impl PortView
     fn new(report: Value, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let mut view = Self { report: Value::Null, selected: None, section: Section::Definition,
-            focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: FocusTarget::new(89, window, cx),
-            terminal_focus: FocusTarget::new(90, window, cx), create_focus: FocusTarget::new(71, window, cx),
-            region_focus: FocusTarget::new(90, window, cx),
-            excitation_focus: FocusTarget::new(91, window, cx), binding_focus: FocusTarget::new(92, window, cx),
-            review_focus: FocusTarget::new(84, window, cx), review_heading: FocusTarget::new(70, window, cx),
-            locate_focus: [88, 89].map(|order| FocusTarget::new(order, window, cx)),
+            inspection: gpui::ScrollHandle::new(),
+            focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: FocusTarget::port(89, window, cx),
+            terminal_focus: FocusTarget::port(90, window, cx), create_focus: FocusTarget::port(71, window, cx),
+            region_focus: FocusTarget::port(90, window, cx),
+            excitation_focus: FocusTarget::port(91, window, cx), binding_focus: FocusTarget::port(92, window, cx),
+            review_focus: FocusTarget::port(84, window, cx), review_heading: FocusTarget::port(70, window, cx),
+            locate_focus: [88, 89].map(|order| FocusTarget::port(order, window, cx)),
+            location: None,
             draft: None, terminal_draft: None, region_draft: None, excitation_draft: None, binding_draft: None,
             connection: ConnectionCheck::new(window, cx),
             preflight: Preflight::new(window, cx), sources: SourcesView::new(window, cx), from_preflight: false, pending: None,
@@ -100,6 +106,7 @@ impl PortView
 
     pub(super) fn refresh(&mut self, report: Value)
     {
+        self.location = None;
         let ports = rows(&report["ports"]);
         if report["revision_id"] != self.report["revision_id"]
         {
@@ -193,6 +200,7 @@ impl PortView
                                 ports.sources.reset();
                             }
                             ports.selected = Some(id);
+                            ports.location = None;
                             ports.preflight.reset_rows();
                             ports.error = None;
                             cx.notify();
@@ -208,6 +216,7 @@ impl PortView
                             if let Some(ports) = &mut view.port_view
                             {
                                 ports.section = section;
+                                ports.location = None;
                                 ports.error = None;
                                 cx.notify();
                             }
@@ -306,7 +315,10 @@ fn terminals(port: &Value, revision: Option<Uuid>, selected: Option<Uuid>, locat
                     .when_some(revision.filter(|_| terminal["name"].is_string()), |card, revision| {
                         card.child(locate[index].track(named_control(format!("port-locate-{id}"), format!("{title} 위치"), 88 + index as isize)
                             .aria_label(format!("{title} · {name} · 2D 설계에서 찾기 · {id}"))
-                            .on_click(cx.listener(move |view, _, window, cx| view.locate_port_terminal(revision, id, window, cx)))))
+                            .on_click(cx.listener(move |view, _, window, cx|
+                            {
+                                view.locate_port_terminal(revision, id, index, None, window, cx);
+                            }))))
                     }))
         }))
 }
@@ -378,6 +390,7 @@ impl Workspace
                 }
                 if let Some(ports) = &self.port_view
                 {
+                    ports.inspection.set_offset(Default::default());
                     ports.focus.focus(window, cx);
                 }
                 self.name_list = None;
@@ -400,17 +413,4 @@ impl Workspace
         cx.notify();
     }
 
-    fn locate_port_terminal(&mut self, revision: Uuid, terminal: Uuid, window: &mut Window, cx: &mut Context<Self>)
-    {
-        let error = self.locate_checked_conductor(revision, terminal, window, cx);
-        if let Some(ports) = &mut self.port_view
-        {
-            ports.error = error;
-            if ports.error.is_some()
-            {
-                self.scroll.set_offset(Default::default());
-            }
-            cx.notify();
-        }
-    }
 }
