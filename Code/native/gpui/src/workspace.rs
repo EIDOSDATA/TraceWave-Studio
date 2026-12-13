@@ -925,7 +925,7 @@ impl Render for Workspace
             .id("project-workspace").accessibility_id("project-workspace")
             .role(Role::Group).aria_label("작업 영역").overflow_y_scroll().track_scroll(&self.scroll)
             .flex().flex_col().gap_2().p_2()
-            .when(matches!(self.pane, Pane::Design | Pane::Conditions | Pane::SolverReview | Pane::GridStudy),
+            .when(matches!(self.pane, Pane::Design | Pane::Conditions | Pane::SolverReview | Pane::GridStudy | Pane::StudyProgress),
                 |view| view.text_size(px(14.)).line_height(px(21.)))
             .when(secondary, |view| view.child(div().flex().flex_wrap().items_center().gap_2()
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
@@ -992,7 +992,9 @@ impl Render for Workspace
         }
         if let Some(study) = self.study_progress.as_ref().filter(|_| self.pane == Pane::StudyProgress)
         {
-            return self.studio_shell(view.child(study.render(&self.project, self.grid_study.is_some(), cx)), cx);
+            let (body, inspector) = study.render(&self.project, self.grid_study.is_some(), cx);
+            let contents = self.review_layout(view.child(body), inspector, compact, viewport.width < px(890.), cx);
+            return self.studio_shell(contents, cx);
         }
         if let Some(study) = self.grid_study.as_ref().filter(|_| self.pane == Pane::GridStudy)
         {
