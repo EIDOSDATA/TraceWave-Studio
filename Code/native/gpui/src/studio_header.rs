@@ -2,10 +2,24 @@
 
 use gpui::{App, Context, Div, FontWeight, Stateful, Window, canvas, div, point, prelude::*, px, rems, rgb};
 
-use crate::{MAIN_TITLE, Studio, button, preferences, workspace};
+use crate::{MAIN_TITLE, Studio, preferences, workspace};
 use crate::preferences::SystemColors;
 
-/// @brief 시작 화면과 분리 창의 바깥 여백은 그대로 두고 열린 프로젝트의 작업 공간을 넓힌다.
+/// @brief 도구와 시작 명령의 줄바꿈 기준을 맞춰 본문 폭을 확보한다.
+pub(super) fn compact(window: &Window, cx: &App) -> bool
+{
+    let threshold = if preferences::current(cx).larger_controls
+    {
+        900.
+    }
+    else
+    {
+        780.
+    };
+    window.viewport_size().width < px(threshold)
+}
+
+/// @brief 시작 화면과 열린 프로젝트에 공통으로 적용하는 작업 공간 여백이다.
 pub(super) fn project_panel(view: Div, cx: &App) -> Div
 {
     let colors = preferences::system_colors(preferences::current(cx));
@@ -15,7 +29,7 @@ pub(super) fn project_panel(view: Div, cx: &App) -> Div
 }
 
 /// @brief 글꼴의 기호 지원과 무관하게 전기 신호의 궤적을 선분으로 그린다.
-fn wordmark(colors: Option<SystemColors>) -> Div
+pub(super) fn wordmark(colors: Option<SystemColors>) -> Div
 {
     let background = colors.map_or(0x1464ce, |colors| colors.selection);
     let ink = colors.map_or(0xffffff, |colors| colors.selection_text);
@@ -53,7 +67,6 @@ fn project_action(id: &'static str, title: &'static str, order: isize, colors: O
     let caption = match id
     {
         "open-note" => "분리 메모",
-        "open-environment" => "환경 진단",
         _ => title,
     };
     let ink = colors.map_or(if command { 0x1464ce } else { 0x20344c }, |colors| colors.foreground);
@@ -76,37 +89,19 @@ impl Studio
     /// @brief 시작 화면과 프로젝트 화면에서 동일한 창 열기와 초점 복귀 경로를 쓴다.
     fn header_tools(&self, cx: &mut Context<Self>) -> Div
     {
-        let project = self.workspace.is_some();
         let colors = preferences::system_colors(preferences::current(cx));
-        let tool = |id, title, order|
-        {
-            if project
-            {
-                project_action(id, title, order, colors)
-            }
-            else
-            {
-                workspace::control(id, title, order)
-            }
-        };
-        let detach = if project
-        {
-            tool("open-note", "분리 메모 열기", 1).track_focus(&self.open_button)
-        }
-        else
-        {
-            button("open-note", "분리 메모 열기", &self.open_button)
-        };
-        div().flex().flex_wrap().items_center().gap_2().track_focus(&self.toolbar_focus)
-            .when(project, |row| row.justify_end().gap(px(4.)).text_size(rems(13. / 16.)).line_height(rems(20. / 16.)))
+        let tool = |id, title, order| project_action(id, title, order, colors);
+        let detach = tool("open-note", "분리 메모 열기", 1).track_focus(&self.open_button);
+        div().flex().flex_wrap().items_center().track_focus(&self.toolbar_focus)
+            .justify_end().gap(px(4.)).text_size(rems(13. / 16.)).line_height(rems(20. / 16.))
             .child(detach.on_click(cx.listener(Self::open_note)))
             .when(self.catalog_path.is_some(), |row| row.child(tool("open-catalog", "제조업체 자료", 2)
                 .on_click(cx.listener(Self::open_catalog))))
-            .child(tool("open-environment", "환경 / 진단", 15).track_focus(&self.environment_button)
+            .child(tool("open-environment", "환경 진단", 21).track_focus(&self.environment_button)
                 .on_click(cx.listener(|studio, _, _, cx| studio.show_environment(cx))))
-            .child(tool("open-preferences", "환경설정", 15).track_focus(&self.preferences_button)
+            .child(tool("open-preferences", "환경설정", 22).track_focus(&self.preferences_button)
                 .on_click(cx.listener(|studio, _, _, cx| studio.show_preferences(cx))))
-            .child(tool("open-commands", "명령 찾기", 15).track_focus(&self.command_button)
+            .child(tool("open-commands", "명령 찾기", 23).track_focus(&self.command_button)
                 .on_click(cx.listener(|studio, _, window, cx| studio.open_command_palette(window, cx))))
     }
 
@@ -114,30 +109,21 @@ impl Studio
     pub(super) fn header(&self, window: &Window, cx: &mut Context<Self>) -> Div
     {
         let width = window.viewport_size().width;
-        if self.workspace.is_none()
-        {
-            let compact = width < px(780.);
-            return div().w_full().flex().flex_none().gap_3()
-                .when(compact, |row| row.flex_col())
-                .when(!compact, |row| row.items_center())
-                .child(div().min_w_0().when(compact, |note| note.w_full())
-                    .when(!compact, |note| note.flex_1()).child(self.note.clone()))
-                .child(self.header_tools(cx));
-        }
-
         let settings = preferences::current(cx);
         let colors = preferences::system_colors(settings);
-        let compact = width < px(if settings.larger_controls { 900. } else { 780. });
+        let compact = compact(window, cx);
+        let brand = compact || self.workspace.is_some();
         let stacked = width < px(430.);
         let divider = colors.map_or(0xd0dae6, |colors| colors.foreground);
         let identity = div().flex().items_center().gap(px(14.))
             .when(compact, |row| row.w_full())
             .when(!compact, |row| row.flex_1().min_w_0())
             .when(stacked, |row| row.flex_col().items_start().gap(px(6.)))
-            .child(wordmark(colors))
+            .when(brand, |row| row.child(wordmark(colors)))
             .child(div().min_w_0()
                 .when(stacked, |slot| slot.w_full())
-                .when(!stacked, |slot| slot.flex_1().max_w(px(430.)).pl(px(14.)).border_l_1().border_color(rgb(divider)))
+                .when(!stacked, |slot| slot.flex_1().max_w(px(430.)))
+                .when(brand && !stacked, |slot| slot.pl(px(14.)).border_l_1().border_color(rgb(divider)))
                 .child(self.note.clone()));
         div().flex().flex_none().w_full().items_center().gap(px(12.))
             .px(px(12.)).py(px(7.)).bg(rgb(colors.map_or(0xffffff, |colors| colors.background)))

@@ -32749,8 +32749,8 @@
       "path": "01_개발문서/07_검증/433_윈도우_승인_시안_대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 76642,
-      "working_tree_sha256": "caf5a9af43e333c165dbb8687195d271e5b544d6c6e0138b37faee836735faae",
+      "bytes": 76752,
+      "working_tree_sha256": "1716985a52f4c718aecc0d709e19782a5151c50f5ffd39c58a4223b2146e4bea",
       "text_lines": 277,
       "text_status": "utf8_read"
     },
@@ -32776,9 +32776,9 @@
       "path": "01_개발문서/07_검증/436_GPUI_저장개정_기판과_S11.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 549612,
-      "working_tree_sha256": "d09d80ba42eb134da86e9dcba3763450af716ca2b8b3ab9644dceb74de465288",
-      "text_lines": 3046,
+      "bytes": 552223,
+      "working_tree_sha256": "7efaff5bcfb564679caebdbe80c577dcd365802ce1aeb282084c285455cc8615",
+      "text_lines": 3060,
       "text_status": "utf8_read"
     },
     {
@@ -33312,8 +33312,8 @@
       "path": "01_개발문서/07_검증/README.md",
       "category": "document_navigation",
       "review_scope": "해당 분야의 진입점과 담당 계약 연결",
-      "bytes": 15847,
-      "working_tree_sha256": "00a652b7a53337662282753a6db99370bd1adc45bfbed2c299411b876b21d312",
+      "bytes": 15838,
+      "working_tree_sha256": "7d989add0c08c02d94ad1c029185bc973b339c7d55e74ca8b4cf658b2a53e872",
       "text_lines": 82,
       "text_status": "utf8_read"
     },
@@ -33438,18 +33438,18 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 20349,
-      "working_tree_sha256": "dc9bb2b1af91c9d404b5ff78bd4cb1b509c432db84ba9e77f9d5c73b1360fe76",
-      "text_lines": 93,
+      "bytes": 19994,
+      "working_tree_sha256": "e4bf09cac72023b0e3b27493de618f0438348d00dfbd1af233fc026d85437995",
+      "text_lines": 91,
       "text_status": "utf8_read"
     },
     {
       "path": "01_개발문서/09_개발계획/08_새채팅_개발인계.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 13645,
-      "working_tree_sha256": "aeace5fe1ef9925bb600434ce5f7e1a8c266a9af7584da6911078c960ae327b2",
-      "text_lines": 90,
+      "bytes": 13296,
+      "working_tree_sha256": "e56971fea71b041e0c9dd5b841f63113444ff2285f65621d840da50663eac72d",
+      "text_lines": 88,
       "text_status": "utf8_read"
     },
     {

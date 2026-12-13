@@ -3,6 +3,7 @@
 use gpui::{Context, Entity, FocusHandle, KeyDownEvent, ScrollHandle, Subscription, Window, prelude::*};
 
 use crate::Studio;
+use crate::list_navigation::next_index;
 use crate::note::Note;
 
 mod catalog;
@@ -80,20 +81,6 @@ impl Palette
             self.row_focus[index].focus.focus(window, cx);
         }
         cx.notify();
-    }
-}
-
-/// @brief 빈 검색에는 선택을 만들지 않고 처음과 끝에서 목록 밖으로 벗어나지 않는다.
-fn next_index(index: usize, count: usize, key: &str) -> Option<usize>
-{
-    let last = count.checked_sub(1)?;
-    match key
-    {
-        "up" => Some(index.saturating_sub(1)),
-        "down" => Some(index.saturating_add(1).min(last)),
-        "home" => Some(0),
-        "end" => Some(last),
-        _ => None,
     }
 }
 

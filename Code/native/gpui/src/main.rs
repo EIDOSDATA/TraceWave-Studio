@@ -2,6 +2,7 @@
 
 mod note;
 mod studio_header;
+mod list_navigation;
 mod board_scene;
 mod orbit;
 mod workspace;
@@ -165,7 +166,6 @@ impl Studio
             workspace
         });
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
-        self.note.update(cx, |note, cx| note.dock_in_header(cx));
         self.workspace = Some(workspace.clone());
         workspace
     }
@@ -362,7 +362,11 @@ impl Render for Studio
             let workspace = workspace.read(cx);
             workspace.pcb_import_is_open() || workspace.has_input_review()
         });
-        let compact = window.viewport_size().width < px(780.);
+        let compact = studio_header::compact(window, cx);
+        if self.workspace.is_none()
+        {
+            self.recent.sync_focus(window, cx);
+        }
         let picker_status = if self.recovery.as_ref().is_some_and(RecoveryView::picks_archive)
         {
             "ZIP 파일 선택 중"
@@ -373,29 +377,25 @@ impl Render for Studio
         };
         let project = self.workspace.is_some();
         panel()
-            .when(project, |view| studio_header::project_panel(view, cx))
+            .when(project || (self.new_project.is_none() && self.recovery.is_none()), |view|
+            {
+                studio_header::project_panel(view, cx)
+            })
             .when(!modal, |view| view.on_key_down(cx.listener(Self::focus_region)))
             .when(!modal, |view| view.on_key_down(cx.listener(Self::open_palette_from_key)))
             .when(!modal, |view| view.child(self.header(window, cx)))
             .when(self.workspace.is_none(), |view| view
                 .when_some(self.new_project.as_ref(), |view, draft| view.child(draft.render(cx)))
                 .when_some(self.recovery.as_ref(), |view, recovery| view.child(recovery.render(cx)))
-                .when(self.new_project.is_none() && self.recovery.is_none(), |view| view.child(div().w_full().flex_1().min_h_0().flex().gap_4()
-                    .when(compact, |panel| panel.flex_col())
-                    .child(div().flex().gap_2()
-                        .when(compact, |actions| actions.flex_wrap())
-                        .when(!compact, |actions| actions.flex_col().flex_none().w(px(160.)))
-                        .child(workspace::control("open-saved-project", "프로젝트 열기", 3).track_focus(&self.project_button)
-                            .on_click(cx.listener(Self::choose_project)))
-                        .child(workspace::control("start-new-project", "새 프로젝트", 4).track_focus(&self.new_project_button)
-                            .on_click(cx.listener(Self::begin_new_project)))
-                        .child(workspace::control("startup-recovery", "복구 후보 확인", 5).track_focus(&self.recovery_button)
-                            .on_click(cx.listener(Self::begin_recovery))))
-                    .child(self.recent.render(cx))))
+                .when(self.new_project.is_none() && self.recovery.is_none(), |view|
+                {
+                    view.child(self.startup(compact, cx))
+                })
                 .when(self.choosing_project, |view| view.child(div().id("project-picker-status")
                     .role(gpui::Role::Status).aria_label(picker_status).child(picker_status))))
             .when_some(self.error.clone(), |view, error| {
-                view.child(div().id("note-error").role(gpui::Role::Alert)
+                view.child(div().id("note-error").accessibility_id("note-error").role(gpui::Role::Alert)
+                    .w_full().flex_none().text_sm().px_3().py_2().bg(rgb(0xfff2eb)).text_color(rgb(0x842b12))
                     .aria_label(error.clone()).child(error))
             })
             .when_some(self.workspace.clone(), |view, workspace| view.child(workspace))
@@ -507,12 +507,12 @@ fn window_options(title: &str, bounds: Bounds<gpui::Pixels>) -> WindowOptions
 /// @brief 폴더에 저장본이 없을 때 경로를 안내하고 코어 검증 오류를 보존한다.
 fn project_open_error(path: &Path, error: tracewave_core::Error) -> String
 {
-    let path = recent_projects::display_path(path);
+    let path = recent_projects::abbreviated_path(path);
     if matches!(&error, tracewave_core::Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound)
     {
-        return format!("{path}에서 저장 프로젝트의 파일을 찾을 수 없습니다.");
+        return format!("저장 프로젝트의 파일을 찾을 수 없습니다. 프로젝트 폴더를 다시 선택하세요.  {path}");
     }
-    format!("{path} 열기 실패. {error}")
+    format!("프로젝트를 열 수 없습니다. {error}  {path}")
 }
 
 /// @brief 본창 메뉴와 독립 진단 진입점이 같은 환경 창을 사용한다.
@@ -589,6 +589,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
         let bounds = Bounds::centered(None, window_size, cx);
         let main = cx.open_window(window_options(MAIN_TITLE, bounds), move |window, cx| {
             let note = cx.new(|cx| Note::new("main-note", "작업 메모", cx));
+            note.update(cx, |note, cx| note.dock_in_header(cx));
             note.read(cx).focus.clone().focus(window, cx);
             let detached_note = cx.new(|cx| Note::new("detached-note", "분리 창 메모", cx));
             cx.new(|cx| {
@@ -599,18 +600,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                     detached_note,
                     detached: None,
                     open_button: cx.focus_handle().tab_index(1).tab_stop(true),
-                    project_button: cx.focus_handle().tab_index(3).tab_stop(true),
-                    new_project_button: cx.focus_handle().tab_index(4).tab_stop(true),
+                    project_button: cx.focus_handle().tab_index(4).tab_stop(true),
+                    new_project_button: cx.focus_handle().tab_index(3).tab_stop(true),
                     new_project: None,
                     recent: RecentProjects::new(cx),
                     recovery: None,
                     recovery_button: cx.focus_handle().tab_index(5).tab_stop(true),
-                    environment_button: cx.focus_handle().tab_index(15).tab_stop(true),
+                    environment_button: cx.focus_handle().tab_index(21).tab_stop(true),
                     environment_window: None,
-                    preferences_button: cx.focus_handle().tab_index(15).tab_stop(true),
+                    preferences_button: cx.focus_handle().tab_index(22).tab_stop(true),
                     preferences_window: None,
                     toolbar_focus: cx.focus_handle(),
-                    command_button: cx.focus_handle().tab_index(15).tab_stop(true),
+                    command_button: cx.focus_handle().tab_index(23).tab_stop(true),
                     command_palette: None,
                     choosing_project: false,
                     catalog_path,
