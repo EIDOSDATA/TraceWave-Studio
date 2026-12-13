@@ -1,48 +1,57 @@
-//! @brief 저장한 기록 선택과 같은 네이티브 준비의 자원 추정치를 표시한다.
+//! @brief 저장한 기록 요청과 준비 단계의 추정 범위, 실제 작업의 원본 확인을 분리한다.
 
-use super::{Workspace, control, label, shown, table_with_spans};
-use crate::workspace::scroll_focus;
-use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, px, rgb};
+mod evidence;
+mod layout;
+#[cfg(test)]
+mod tests;
+
+use super::{FocusTarget, MeshPreview, Section, Workspace, control, label, rows, section_title, shown,
+    table_with_spans, text, uuid};
+use gpui::{AccessibleAction, Context, Div, FontWeight, Role, ScrollHandle, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 
+pub(super) use layout::{condition_output, properties, supported};
+
+/// @brief 준비 검토와 실제 작업 확인의 탭 순서를 유지한다.
 pub(super) struct ReviewFocus
 {
-    action_anchor: ScrollAnchor,
-    action_focus: FocusHandle,
-    result_anchor: ScrollAnchor,
-    result_focus: FocusHandle,
-    _scroll: [Subscription; 2],
+    action: FocusTarget,
+    result: FocusTarget,
+    history: evidence::History,
 }
 
 impl ReviewFocus
 {
-    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    /// @brief 키보드 초점이 있는 단추와 검토 제목만 작업 영역 안으로 이동한다.
+    pub(super) fn new(_scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let action_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let action_focus = cx.focus_handle().tab_index(47).tab_stop(true);
-        let result_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let result_focus = cx.focus_handle().tab_index(48).tab_stop(true);
-        let reveal = [
-            scroll_focus(&action_focus, &action_anchor, window, cx),
-            scroll_focus(&result_focus, &result_anchor, window, cx),
-        ];
-        Self { action_anchor, action_focus, result_anchor, result_focus, _scroll: reveal }
+        Self
+        {
+            action: FocusTarget::new(47, window, cx),
+            result: FocusTarget::new(48, window, cx),
+            history: evidence::History::new(window, cx),
+        }
     }
 
-    /// @brief 키보드로 검토 진입점에 닿으면 같은 저장 내용의 버튼을 화면에 올린다.
-    pub(super) fn button(&self, id: &'static str, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
+    /// @brief 상태 전환과 관계없이 같은 접근성 실행 경로에서 검토를 요청한다.
+    fn button(&self, id: &'static str, cx: &mut Context<Workspace>) -> Div
     {
-        div().id("solver-output-review-action").anchor_scroll(Some(self.action_anchor.clone())).flex()
-            .child(control(id, "기록 조건 상세 검토", 47).track_focus(&self.action_focus)
-                .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx))))
+        let invoke = cx.listener(|view, _: &(), _, cx| view.start_solver_mesh_preview(cx));
+        let action = control(id, "기록 조건 상세 검토", 47)
+            .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx)))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| invoke(&(), window, cx));
+        div().flex().child(self.action.track(action))
     }
 
-    /// @brief 검토 뒤 Tab으로 추정표나 차단 진단의 시작으로 이동한다.
-    pub(super) fn result(&self, detail: Div) -> gpui::Stateful<Div>
+    /// @brief 긴 자원 표 전체가 초점 영역을 덮지 않도록 표 직전의 제목에 초점을 둔다.
+    fn result(&self, detail: Div) -> Div
     {
-        div().id("solver-output-review-result").accessibility_id("solver-output-review-result")
-            .anchor_scroll(Some(self.result_anchor.clone())).track_focus(&self.result_focus)
-            .role(Role::Group).aria_label("기록 조건 검토 결과").child(detail)
+        let title = div().id("solver-output-review-result").accessibility_id("solver-output-review-result")
+            .role(Role::Group).aria_label("기록 조건 검토 결과")
+            .text_sm().py_1().px_2().border_1().border_color(rgb(0xd5deea)).bg(rgb(0xf4f7fb))
+            .focus(|style| style.border_color(rgb(0x1464ce)))
+            .child("저장 조건의 계산 범위와 자원 추정");
+        div().flex().flex_col().gap_1().child(self.result.track_section(title)).child(detail)
     }
 }
 
@@ -112,45 +121,4 @@ pub(super) fn time_warning(report: &Value, id: &'static str) -> Option<gpui::Sta
     Some(label(id, "높은 쪽 시간 추정치가 계획의 최대 한도를 넘습니다.".to_owned())
         .px_2().py_1().rounded(px(3.)).border_1().border_color(rgb(0xf1cb86))
         .bg(rgb(0xfff8e8)).text_color(rgb(0x804800)))
-}
-
-#[cfg(test)]
-mod tests
-{
-    use super::{time_overrun, time_range, time_warning};
-    use serde_json::json;
-
-    /// @brief 급전 수가 다른 두 추정과 경곗값을 대조하고 누락값을 0초로 표시하지 않는다.
-    #[test]
-    fn mesh_range_and_plan_limit_share_the_same_estimate()
-    {
-        let mut cost = json!({"wall_seconds_low":132.82, "wall_seconds_high":398.46, "plan_wall_limit_seconds":240});
-        assert_eq!(time_range(&cost), "132.82–398.46 초");
-        assert_eq!(time_overrun(&cost), Some("초과 가능"));
-        cost["wall_seconds_low"] = json!(240);
-        assert_eq!(time_overrun(&cost), Some("초과 가능"));
-        cost["wall_seconds_low"] = json!(294.78);
-        cost["wall_seconds_high"] = json!(884.33);
-        assert_eq!(time_overrun(&cost), Some("예상 하한도 초과"));
-        cost["wall_seconds_low"] = json!(null);
-        assert_eq!(time_range(&cost), "미정");
-        assert_eq!(time_overrun(&cost), Some("초과 가능"));
-    }
-
-    /// @brief 급전별 제한과 전체 실행 한도를 구분하고 경곗값이나 미정값에서 초과로 단정하지 않는다.
-    #[test]
-    fn time_warning_needs_both_plan_limit_and_higher_upper_estimate()
-    {
-        let mut report = json!({"execution_estimate":{
-            "wall_seconds_high":240, "excitation_wall_limit_seconds":120
-        }});
-        let id = "solver-input-time-review";
-        assert!(time_warning(&report, id).is_none());
-        report["execution_estimate"]["plan_wall_limit_seconds"] = json!(240);
-        assert!(time_warning(&report, id).is_none());
-        report["execution_estimate"]["wall_seconds_high"] = json!(398.46);
-        assert!(time_warning(&report, id).is_some());
-        report["execution_estimate"]["wall_seconds_high"] = json!(null);
-        assert!(time_warning(&report, id).is_none());
-    }
 }

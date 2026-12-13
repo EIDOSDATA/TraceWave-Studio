@@ -13,12 +13,15 @@ const LOSS: &str = "settings.power_balance";
 const RESIDUAL: &str = "settings.power_balance.max_relative_residual";
 
 /// @brief 요청된 전력 수지의 기준값을 같은 조건의 방사 주파수와 함께 읽는다.
-pub(super) fn saved(settings: &Value, edit: Option<&FocusHandle>, cx: &mut Context<Workspace>) -> Div
+pub(super) fn saved(settings: &Value, edit: Option<&super::FocusTarget>, cx: &mut Context<Workspace>) -> Div
 {
     let pane = div().flex().flex_col().gap_2().child(section_title("유전체·도체 독립 손실"))
-        .when_some(edit, |pane, focus| pane.child(div().flex()
-            .child(control("solver-loss-edit", "새 독립 손실 조건 편집", 46).track_focus(focus)
-                .on_click(cx.listener(|view, _, window, cx| view.open_loss_draft(window, cx))))));
+        .when_some(edit, |pane, focus|
+        {
+            let button = control("solver-loss-edit", "새 독립 손실 조건 편집", 46)
+                .on_click(cx.listener(|view, _, window, cx| view.open_loss_draft(window, cx)));
+            pane.child(div().flex().child(focus.track(button)))
+        });
     let loss = &settings["power_balance"];
     if !loss.is_object()
     {
@@ -115,12 +118,18 @@ impl LossDraft
                     .on_click(cx.listener(|view, _, window, cx| view.cancel_loss_draft(window, cx)))))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && view.conditions.as_ref().and_then(|view| view.loss_draft.as_ref())
-                    .is_some_and(|draft| draft.name.read(cx).committed_value().is_some() && draft.residual.read(cx).committed_value().is_some())
+                    .is_some_and(|draft| !draft.composing(cx))
                 {
                     view.cancel_loss_draft(window, cx);
                     cx.stop_propagation();
                 }
             }))
+    }
+
+    /// @brief 기록을 끄거나 초안을 취소해도 조합 중인 입력을 버리지 않는다.
+    fn composing(&self, cx: &Context<Workspace>) -> bool
+    {
+        self.name.read(cx).committed_value().is_none() || self.residual.read(cx).committed_value().is_none()
     }
 
     fn apply(&self, project: &mut Project, cx: &Context<Workspace>) -> Result<MoveReceipt>
@@ -195,6 +204,10 @@ impl Workspace
         {
             if let Some(draft) = &mut view.loss_draft
             {
+                if draft.composing(cx)
+                {
+                    return;
+                }
                 draft.enabled = enabled;
                 view.error = None;
                 cx.notify();
@@ -234,6 +247,10 @@ impl Workspace
     {
         if let Some(view) = &mut self.conditions
         {
+            if view.loss_draft.as_ref().is_some_and(|draft| draft.composing(cx))
+            {
+                return;
+            }
             view.loss_draft = None;
             view.error = None;
             view.loss_focus.focus(window, cx);

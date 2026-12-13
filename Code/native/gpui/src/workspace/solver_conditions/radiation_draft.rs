@@ -221,6 +221,10 @@ impl Workspace
         {
             if let Some(draft) = &mut view.radiation_draft
             {
+                if draft.composing(cx)
+                {
+                    return;
+                }
                 draft.enabled = enabled;
                 view.error = None;
                 cx.notify();
@@ -260,6 +264,10 @@ impl Workspace
     {
         if let Some(view) = &mut self.conditions
         {
+            if view.radiation_draft.as_ref().is_some_and(|draft| draft.composing(cx))
+            {
+                return;
+            }
             view.radiation_draft = None;
             view.error = None;
             view.radiation_focus.focus(window, cx);

@@ -257,6 +257,10 @@ impl Workspace
         {
             return;
         };
+        if !super::output_review::supported(record)
+        {
+            return;
+        }
         let name = text(&record["name"]).to_owned();
         view.preparation.run_error = None;
         let command = Uuid::new_v4();

@@ -1,10 +1,8 @@
 //! @brief 저장 조건의 계산 단계와 에너지 종료 비율을 읽고 새 조건으로 적용한다.
 
-use super::{MeshPreview, Section, Workspace, condition_card, control, field_recording, independent_loss, label, output_review,
-    radiation_recording, rows,
-    section_title, shown, table_with_spans, text, uuid};
+use super::{FocusTarget, Workspace, control, label, rows, section_title, text, uuid};
 use crate::note::Note;
-use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, px};
+use gpui::{Context, Div, Entity, KeyDownEvent, Role, Window, div, prelude::*, px};
 use serde_json::Value;
 use tracewave_core::{Error, MoveReceipt, Project, Result};
 use uuid::Uuid;
@@ -18,41 +16,10 @@ const FIELDS: [(&str, &str, &str, &str); 3] = [
 #[derive(Clone, Copy)]
 pub(super) struct OutputEdit<'a>
 {
-    pub termination: &'a FocusHandle,
-    pub field: &'a FocusHandle,
-    pub radiation: &'a FocusHandle,
-    pub loss: &'a FocusHandle,
-}
-
-pub(super) fn condition_output(condition: &Value, preview: Option<&MeshPreview>, review_focus: &output_review::ReviewFocus,
-    edit: Option<OutputEdit<'_>>, cx: &mut Context<Workspace>) -> Div
-{
-    let settings = &condition["settings"];
-    let data = FIELDS[1..].iter().map(|(id, title, key, _)| {
-        ((*id).to_owned(), vec![(*title).to_owned(), shown(&settings[key], "")])
-    }).collect();
-    let field = settings["field_probe"].is_object();
-    let radiation = settings["radiation"].is_object();
-    let preview_id = match (settings["power_balance"].is_object(), field, radiation)
-    {
-        (true, _, _) => "solver-loss-preview-open",
-        (false, true, true) => "solver-output-preview-open",
-        (false, true, false) => "solver-field-preview-open",
-        (false, false, true) => "solver-radiation-preview-open",
-        (false, false, false) => "solver-output-budget-open",
-    };
-    let termination = div().flex().flex_col().gap_2().min_w(px(245.)).flex_1()
-        .when_some(edit, |pane, edit| pane.child(div().flex()
-            .child(control("solver-stop-edit", "새 종료 조건 편집", 43).track_focus(edit.termination)
-                .on_click(cx.listener(|view, _, window, cx| view.open_termination_draft(window, cx))))))
-        .child(table_with_spans("solver-stop-values", "저장 종료 조건", &["종료 항목", "저장 값"], &[2, 1], data));
-    condition_card(condition).child(div().flex().flex_wrap().gap_3()
-        .child(termination).child(div().min_w(px(245.)).flex_1().child(output_review::overview(settings))))
-        .child(field_recording::saved(&settings["field_probe"], edit.map(|edit| edit.field), cx))
-        .child(radiation_recording::saved(&settings["radiation"], edit.map(|edit| edit.radiation), cx))
-        .child(independent_loss::saved(settings, edit.map(|edit| edit.loss), cx))
-        .child(review_focus.button(preview_id, cx))
-        .when_some(preview, |card, preview| card.child(review_focus.result(preview.render(Section::Output, cx))))
+    pub termination: &'a FocusTarget,
+    pub field: &'a FocusTarget,
+    pub radiation: &'a FocusTarget,
+    pub loss: &'a FocusTarget,
 }
 
 /// @brief 입력하지 않은 자릿수를 다시 만들지 않고 JSON의 수 표현을 읽는다.
@@ -77,22 +44,33 @@ pub(super) struct TerminationDraft
 
 impl TerminationDraft
 {
+    /// @brief 원래 수치는 입력란에 보존하고 이름은 새 조건에 대해 받는다.
     fn new(condition: &Value, revision: Uuid, cx: &mut Context<Workspace>) -> Result<Self>
     {
         let source = uuid(&condition["id"]).ok_or(Error::Integrity("종료 조건의 원래 ID가 없습니다."))?;
-        let inputs = std::array::from_fn(|index| {
+        let inputs = std::array::from_fn(|index|
+        {
             let (id, title, key, _) = FIELDS[index];
             let original = &condition["settings"][key];
-            let value = if original.is_number() { original.to_string() } else { String::new() };
+            let value = if original.is_number()
+            {
+                original.to_string()
+            }
+            else
+            {
+                String::new()
+            };
             cx.new(|cx| Note::new(id, title, cx).with_tab_index(34 + index as isize).with_value(value))
         });
         Ok(Self { revision, source, source_name: text(&condition["name"]).to_owned(), command: Uuid::new_v4(), inputs })
     }
 
+    /// @brief 입력 중인 한글 조합에 따라 취소와 적용을 보호한다.
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
         div().flex().flex_col().gap_2().child(section_title("새 종료 조건 편집"))
             .child(label("solver-stop-source", format!("기준 조건 {}", self.source_name)))
+            .child(label("solver-stop-entry", "적용하면 새 조건이 생깁니다. 저장 후 별도로 실행하십시오.".to_owned()))
             .child(div().flex().flex_wrap().gap_2().children(self.inputs.iter().map(|input|
                 div().flex_1().min_w(px(180.)).child(input.clone()))))
             .when_some(error, |pane, error| pane.child(div().id("solver-stop-error").accessibility_id("solver-stop-error")
@@ -102,7 +80,8 @@ impl TerminationDraft
                     .on_click(cx.listener(|view, _, window, cx| view.apply_termination_draft(window, cx))))
                 .child(control("solver-stop-cancel", "취소", 38)
                     .on_click(cx.listener(|view, _, window, cx| view.cancel_termination_draft(window, cx)))))
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx|
+            {
                 if event.keystroke.key == "escape" && view.conditions.as_ref().and_then(|view| view.termination_draft.as_ref())
                     .is_some_and(|draft| draft.inputs.iter().all(|input| input.read(cx).committed_value().is_some()))
                 {
@@ -143,7 +122,7 @@ impl TerminationDraft
 
 impl Workspace
 {
-    fn open_termination_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn open_termination_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
         {
@@ -203,6 +182,11 @@ impl Workspace
     {
         if let Some(view) = &mut self.conditions
         {
+            if let Some(draft) = &view.termination_draft
+                && draft.inputs.iter().any(|input| input.read(cx).committed_value().is_none())
+            {
+                return;
+            }
             view.termination_draft = None;
             view.error = None;
             view.termination_focus.focus(window, cx);

@@ -282,6 +282,10 @@ impl Workspace
         {
             if let Some(draft) = &mut view.field_draft
             {
+                if draft.composing(cx)
+                {
+                    return;
+                }
                 draft.region = region;
                 view.error = None;
                 cx.notify();
@@ -295,6 +299,10 @@ impl Workspace
         {
             if let Some(draft) = &mut view.field_draft
             {
+                if draft.composing(cx)
+                {
+                    return;
+                }
                 draft.magnetic = magnetic;
                 cx.notify();
             }
@@ -333,6 +341,10 @@ impl Workspace
     {
         if let Some(view) = &mut self.conditions
         {
+            if view.field_draft.as_ref().is_some_and(|draft| draft.composing(cx))
+            {
+                return;
+            }
             view.field_draft = None;
             view.error = None;
             view.field_focus.focus(window, cx);

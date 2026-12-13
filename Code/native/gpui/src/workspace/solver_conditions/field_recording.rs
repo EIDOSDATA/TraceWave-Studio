@@ -1,16 +1,19 @@
 //! @brief 저장한 전기장·자기장 기록 범위와 실제 계산 격자의 기록 위치를 조회한다.
 
 use super::{AXES, Workspace, control, label, rows, section_title, shown, table_with_spans};
-use gpui::{Context, Div, FocusHandle, div, prelude::*};
+use gpui::{Context, Div, div, prelude::*};
 use serde_json::Value;
 
 /// @brief 공개 기록 설정의 미정 여부와 사용자가 지정한 법선·축 범위를 표시한다.
-pub(super) fn saved(probe: &Value, edit: Option<&FocusHandle>, cx: &mut Context<Workspace>) -> Div
+pub(super) fn saved(probe: &Value, edit: Option<&super::FocusTarget>, cx: &mut Context<Workspace>) -> Div
 {
     let pane = div().flex().flex_col().gap_2().child(section_title("필드 기록"))
-        .when_some(edit, |pane, focus| pane.child(div().flex()
-            .child(control("solver-field-edit", "새 필드 기록 조건 편집", 44).track_focus(focus)
-                .on_click(cx.listener(|view, _, window, cx| view.open_field_draft(window, cx))))));
+        .when_some(edit, |pane, focus|
+        {
+            let button = control("solver-field-edit", "새 필드 기록 조건 편집", 44)
+                .on_click(cx.listener(|view, _, window, cx| view.open_field_draft(window, cx)));
+            pane.child(div().flex().child(focus.track(button)))
+        });
     if !probe.is_object()
     {
         return pane.child(label("solver-field-unset", "저장된 필드 기록이 없습니다.".to_owned()));

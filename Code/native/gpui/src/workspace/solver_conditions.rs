@@ -3,7 +3,7 @@
 use super::{Pane, Workspace, control, label, named_control, section_title};
 use crate::result_view::table_with_spans;
 use crate::workspace::FocusTarget;
-use gpui::{Context, Div, FocusHandle, ScrollHandle, Window, div, prelude::*};
+use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*};
 use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
@@ -86,10 +86,10 @@ pub(super) struct ConditionsView
     loss_draft: Option<LossDraft>,
     pending: Option<(Uuid, Uuid)>,
     grid_focus: FocusTarget,
-    termination_focus: FocusHandle,
-    field_focus: FocusHandle,
-    radiation_focus: FocusHandle,
-    loss_focus: FocusHandle,
+    termination_focus: FocusTarget,
+    field_focus: FocusTarget,
+    radiation_focus: FocusTarget,
+    loss_focus: FocusTarget,
     review_focus: ReviewFocus,
     frequency: FrequencyView,
     target_comparison: TargetComparison,
@@ -108,10 +108,10 @@ impl ConditionsView
             revision: None, section: Section::Frequency, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
             grid_draft: None, termination_draft: None, field_draft: None, radiation_draft: None, loss_draft: None, pending: None,
             grid_focus: FocusTarget::new(43, window, cx),
-            termination_focus: cx.focus_handle().tab_index(43).tab_stop(true),
-            field_focus: cx.focus_handle().tab_index(44).tab_stop(true),
-            radiation_focus: cx.focus_handle().tab_index(45).tab_stop(true),
-            loss_focus: cx.focus_handle().tab_index(46).tab_stop(true),
+            termination_focus: FocusTarget::new(43, window, cx),
+            field_focus: FocusTarget::new(44, window, cx),
+            radiation_focus: FocusTarget::new(45, window, cx),
+            loss_focus: FocusTarget::new(46, window, cx),
             review_focus: ReviewFocus::new(scroll, window, cx),
             frequency: FrequencyView::new(scroll, window, cx),
             target_comparison: TargetComparison::new(scroll, window, cx),

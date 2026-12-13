@@ -1,7 +1,7 @@
 //! @brief 해석 조건 편집은 본문에 두고 저장본의 개정과 입력 근거는 속성에서 읽는다.
 
 use super::{ConditionsView, Section, Workspace, condition_card, condition_detail, label, rows, section_title, shown,
-    termination, text, uuid};
+    output_review, termination, text, uuid};
 use crate::workspace::solver_run::SolverExecution;
 use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, rgb};
 use serde_json::Value;
@@ -57,7 +57,7 @@ impl ConditionsView
         {
             body = body.child(self.details(condition, saved_is_current, cx));
         }
-        let selection = if controls
+        let selection = if controls && selected.is_some_and(output_review::supported)
         {
             self.revision().zip(self.selected)
         }
@@ -109,7 +109,7 @@ impl ConditionsView
                     radiation: &self.radiation_focus,
                     loss: &self.loss_focus,
                 });
-                termination::condition_output(condition, self.preview.as_ref(), &self.review_focus, edit, cx)
+                output_review::condition_output(condition, self.revision(), self.preview.as_ref(), &self.review_focus, edit, cx)
             }
         }
     }
@@ -161,6 +161,11 @@ impl ConditionsView
             .child(label("solver-conditions-air", format!("공기 여유 {}", shown(&settings["air_padding_mm"], "mm"))))
             .child(label("solver-conditions-max-steps", format!("최대 계산 단계 {}", shown(&settings["max_timesteps"], "단계"))))
             .child(label("solver-conditions-records", format!("추가 출력 기록 {outputs}종")))
+            .when(self.section == Section::Output, |sheet|
+            {
+                let preview = self.preview.as_ref().filter(|_| !editing && saved_is_current);
+                sheet.child(output_review::properties(condition, preview))
+            })
             .when(outputs > 0, |sheet| sheet.child(label("solver-conditions-cost",
                 "출력 기록은 저장 공간과 후처리 비용에 영향을 줍니다.".to_owned())
                 .bg(rgb(0xfff6e6)).text_color(rgb(0x85450b)).p_2()))
