@@ -27,8 +27,11 @@ impl SourceView
             .child(section_title("출처와 채택 이력").flex_1().min_w(px(160.)))
             .child(self.focus.track(close))
             .when(self.picking.is_none(), |bar| bar.child(self.choose_button(evidence, cx)))
-            .child(control("geometry-source-copy", copy, 50)
-                .on_click(cx.listener(|workspace, _, _, cx| workspace.copy_geometry_source(cx))));
+            .when(self.page != Page::History || self.history.selected().is_some(), |bar|
+            {
+                bar.child(control("geometry-source-copy", copy, 50)
+                    .on_click(cx.listener(|workspace, _, _, cx| workspace.copy_geometry_source(cx))))
+            });
         let panel = div().w_full().min_w_0().flex().flex_col().gap_2().p_3().text_sm().text_color(rgb(0x20344c))
             .border_1().border_color(rgb(EDGE)).bg(rgb(0xffffff)).child(actions)
             .child(label("geometry-source-title", title).p_2().bg(rgb(0xf4f7fb)))

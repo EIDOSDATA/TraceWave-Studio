@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 mod command;
+mod desktop;
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +25,12 @@ impl Project
 {
     /// @brief 결과보다 나중의 편집은 제외하고 소유한 부모 개정과 명령만 따라간다.
     pub(super) fn solver_edit_history(&self, initial: &Value, object: Uuid, offset: usize) -> Result<Value>
+    {
+        self.edit_history_page(initial, object, offset, false)
+    }
+
+    /// @brief 데스크톱에서만 부모 구간과 개별 편집의 출처 근거를 추가한다.
+    pub(super) fn edit_history_page(&self, initial: &Value, object: Uuid, offset: usize, desktop: bool) -> Result<Value>
     {
         if offset > MAX_OFFSET
         {
@@ -52,6 +59,20 @@ impl Project
                 return Err(Error::Integrity("같은 해석 부모 방향에 겹치는 명령 영수증이 있습니다."));
             }
         }
+        let finish = |mut result: Value, examined: usize|
+        {
+            if desktop
+            {
+                result["offset"] = json!(offset);
+                result["examined"] = json!(examined.saturating_sub(offset));
+                if result["next_offset"].as_u64().is_some_and(|next| next > MAX_OFFSET as u64)
+                {
+                    result["status"] = json!("limited");
+                    result["next_offset"] = Value::Null;
+                }
+            }
+            result
+        };
         let mut rows = Vec::new();
         let mut document = initial.clone();
         let mut revision = identity(&document["revision_id"])?;
@@ -67,7 +88,7 @@ impl Project
             }
             let Some(reference) = self.state.revisions.get(&parent) else
             {
-                return Ok(page(rows,"unavailable",None,Some(parent)));
+                return Ok(finish(page(rows, "unavailable", None, Some(parent)), examined));
             };
             let command = by_revision.get(&revision);
             if let Some(CommandLink::Original {record,..}) = command
@@ -84,7 +105,7 @@ impl Project
             if examined >= offset && (examined-offset >= PAGE_REVISIONS
                 || (examined > offset && bytes + reference.bytes > PAGE_BYTES))
             {
-                return Ok(page(rows,"continued",Some(examined),None));
+                return Ok(finish(page(rows, "continued", Some(examined), None), examined));
             }
             let previous = if examined < offset && offset-examined > 1
                 && let Some(CommandLink::Original {record,..}) = by_revision.get(&parent)
@@ -108,6 +129,10 @@ impl Project
                     row["command_id"] = id;
                     row["command_type"] = kind;
                     row["history_action"] = history;
+                    if desktop
+                    {
+                        row["desktop"] = desktop::context(&previous, &document, object, examined + 1, command)?;
+                    }
                     rows.push(row);
                 }
                 bytes += reference.bytes;
@@ -120,7 +145,7 @@ impl Project
         {
             return Err(Error::Schema("편집 이력의 요청 위치에 개정이 없습니다."));
         }
-        Ok(page(rows,"complete",None,None))
+        Ok(finish(page(rows, "complete", None, None), examined))
     }
 }
 

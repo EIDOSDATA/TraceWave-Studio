@@ -47,7 +47,24 @@ impl Project
         {
             return Err(Error::NotFound("변경 이력을 확인할 도체가 현재 개정에 없습니다."));
         }
-        self.solver_edit_history(&document, geometry, offset)
+        self.edit_history_page(&document, geometry, offset, true)
+    }
+
+    /// @brief 해당 부모 또는 자식 개정에서 원본과 채택 기록을 모두 검증한 문헌 도체의 해시만 돌려준다.
+    pub(in crate::project) fn geometry_adoption_hash(document: &Value, geometry: Uuid) -> Result<Option<&str>>
+    {
+        let origins = preserved_origins(document)
+            .map_err(|_| Error::Integrity("변경 이력에 있는 최초 출처의 내용과 해시가 다릅니다."))?;
+        let mut records = origins.iter().filter(|record|
+        {
+            rows(&record["objects"]["geometry"]).iter().any(|shape| shape["id"] == json!(geometry))
+        });
+        let first = records.next();
+        if records.next().is_some()
+        {
+            return Err(Error::Integrity("이력의 한 도체에 최초 출처가 두 개 이상 있습니다."));
+        }
+        Ok(first.and_then(|record| record["record_hash"].as_str()))
     }
 
     /// @brief 사용자가 고른 문헌 파일을 봉인한 PDF 해시와 대조한 뒤 열 경로를 반환한다.
