@@ -1,7 +1,7 @@
 //! @brief 고정한 복소 회로망 채널과 기록 주파수의 정확한 마커를 표시한다.
 
 use gpui::{
-    Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, Pixels, Point, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
+    Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, KeyDownEvent, Pixels, Point, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
     canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use serde_json::Value;
@@ -10,9 +10,15 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use tracewave_core::{ComparisonPoint, PinnedResultQuery, Project};
 
-use super::{action, action_with_focus, array, source_conditions, status, table};
+use super::{array, source_conditions, status};
 use crate::note::Note;
-use crate::workspace::{Workspace, control, named_control, scroll_focus_if, stroke};
+use crate::workspace::{FocusTarget, Workspace, scroll_focus_if, stroke};
+
+mod markers;
+mod navigation;
+
+#[cfg(test)]
+mod tests;
 
 const PAGE_SIZE: usize = 64;
 const MODES: [(&str, &str); 4] = [
@@ -30,12 +36,12 @@ pub(super) struct NetworkView
     channel: [usize; 2],
     mode: usize,
     marker: usize,
-    chart_focus: FocusHandle,
-    chart_anchor: ScrollAnchor,
+    chart_focus: FocusTarget,
+    controls: [FocusTarget; 7],
     marker_anchor: ScrollAnchor,
-    _scroll: [Subscription; 2],
-    previous_page: FocusHandle,
-    next_page: FocusHandle,
+    _input_scroll: Subscription,
+    _input_edit: Subscription,
+    query: Option<String>,
     error: Option<String>,
     marker_error: Option<String>,
 }
@@ -49,14 +55,10 @@ impl NetworkView
             note.focus = note.focus.tab_index(74);
             note
         });
-        let chart_focus = cx.focus_handle().tab_index(66).tab_stop(true);
         let field_focus = input.read(cx).focus.clone();
-        let chart_anchor = ScrollAnchor::for_handle(scroll.clone());
         let marker_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let scroll = [
-            scroll_focus_if(&chart_focus, &chart_anchor, Window::last_input_was_keyboard, window, cx),
-            scroll_focus_if(&field_focus, &marker_anchor, Window::last_input_was_keyboard, window, cx),
-        ];
+        let input_scroll = scroll_focus_if(&field_focus, &marker_anchor, Window::last_input_was_keyboard, window, cx);
+        let input_edit = cx.observe(&input, |_, _, cx| cx.notify());
         Self {
             page: Value::Null,
             exact: Value::Null,
@@ -66,12 +68,12 @@ impl NetworkView
             channel: [0, 0],
             mode: 0,
             marker: 0,
-            chart_focus,
-            chart_anchor,
+            chart_focus: FocusTarget::new(66, window, cx),
+            controls: std::array::from_fn(|index| FocusTarget::new(67 + index as isize, window, cx)),
             marker_anchor,
-            _scroll: scroll,
-            previous_page: cx.focus_handle().tab_index(70).tab_stop(true),
-            next_page: cx.focus_handle().tab_index(71).tab_stop(true),
+            _input_scroll: input_scroll,
+            _input_edit: input_edit,
+            query: None,
             error: None,
             marker_error: None,
         }
@@ -82,6 +84,7 @@ impl NetworkView
         self.channel = [0, 0];
         self.page = Value::Null;
         self.exact = Value::Null;
+        self.query = None;
         self.fixed.clear();
         self.bounds.set(None);
         self.marker = 0;
@@ -120,6 +123,7 @@ impl NetworkView
     {
         self.channel[axis] = (self.channel[axis] + 1) % count;
         self.exact = Value::Null;
+        self.query = None;
         self.marker_error = None;
         self.read(project, detail, 0);
     }
@@ -128,6 +132,7 @@ impl NetworkView
     fn find_exact(&mut self, project: &Project, detail: &Value, input: &str)
     {
         self.exact = Value::Null;
+        self.query = Some(input.trim().to_owned());
         self.marker_error = None;
         let Some(frequency_hz) = input.parse::<f64>().ok().filter(|value| value.is_finite() && *value >= 0.) else
         {
@@ -168,17 +173,17 @@ impl NetworkView
         }
     }
 
-    pub(super) fn render(&self, detail: &Value, identity: Div, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> Div
     {
-        let mut panel = div().w_full().flex().flex_col().gap_2();
+        let panel = div().w_full().min_w_0().flex().flex_col().gap_2();
         if let Some(error) = &self.error
         {
-            return panel.child(identity).child(alert("network-page-error", error));
+            return panel.child(alert("network-page-error", error));
         }
         let samples = array(&self.page["samples"]);
         let Some(sample) = samples.get(self.marker) else
         {
-            return panel.child(identity);
+            return panel.child(status("network-no-sample", "표시할 기록 표본이 없습니다.".to_owned()));
         };
         let descriptor = &detail["descriptor"];
         let names = array(&descriptor["port_names"]);
@@ -187,7 +192,7 @@ impl NetworkView
         let is_s = kind == "S";
         let mode = if !is_s && self.mode == 0 { 1 } else { self.mode };
         let (mode_name, field) = MODES[mode];
-        let channel = format!("{kind}{}{}", row + 1, column + 1);
+        let channel = navigation::channel_name(kind, self.channel);
         let ports = format!("{channel} · 출력 {} · 입력 {}",
             names[row].as_str().unwrap_or("미정"), names[column].as_str().unwrap_or("미정"));
         let offset = self.page["offset"].as_u64().unwrap_or_default() as usize;
@@ -196,22 +201,10 @@ impl NetworkView
         let count = names.len();
         let plot = Plot::new(samples, field);
         let [low, high] = plot.vertical;
-        let mode_text = format!("{mode_name} · 축 {}…{}", scalar(low), scalar(high));
-        panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
-            .child(status("network-channel", ports))
-            .when(count > 1, |line| line
-                .child(control("network-receiving-port", "다음 출력 포트", 67).on_click(action(cx, move |view, project| {
-                    view.network.choose_port(project, &view.detail, 0, count);
-                })))
-                .child(control("network-driven-port", "다음 입력 포트", 68).on_click(action(cx, move |view, project| {
-                    view.network.choose_port(project, &view.detail, 1, count);
-                })))))
-            .child(div().flex().flex_wrap().items_center().gap_2()
-                .child(status("network-mode", mode_text))
-                .child(control("network-view-next", "다음 표시량", 69).on_click(action(cx, move |view, _| {
-                    view.network.mode = if !is_s && mode == MODES.len() - 1 { 1 } else { (mode + 1) % MODES.len() };
-                }))));
-        let chart_name = format!("{channel} {mode_name} · 표본 {}–{} / {total}", offset + 1, offset + samples.len());
+        let mode_text = format!("{mode_name} · 축 {} ~ {}", axis_number(low), axis_number(high));
+        let panel = panel.child(self.channel_controls(ports, count, mode_text, cx));
+        let chart_name = format!("{channel} {mode_name} · 표본 {}–{} / {total} · 선택 {} Hz · {}",
+            offset + 1, offset + samples.len(), sample["frequency_hz"], metric_text(sample, mode, descriptor));
         let bounds = self.bounds.clone();
         let marker = self.marker;
         let fixed: Vec<_> = self.fixed.get(&self.channel).into_iter().flat_map(|points| points.keys().copied()).collect();
@@ -220,13 +213,30 @@ impl NetworkView
         let x_ticks = axis_ticks(plot.horizontal);
         let y_ticks = axis_ticks(plot.vertical);
         let chart = div().id("network-chart").accessibility_id("network-chart")
-            .role(Role::Image).aria_label(chart_name).track_focus(&self.chart_focus)
-            .w_full().h(px(226.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
+            .role(Role::Image).aria_label(chart_name)
+            .w_full().h(px(248.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
             .focus(|style| style.border_color(rgb(0x125ca5)))
-            .on_click(cx.listener(|workspace, event: &ClickEvent, _, cx| {
+            .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, _, cx|
+            {
+                if !event.keystroke.modifiers.modified()
+                    && workspace.update_results(|view, _| view.network.move_marker(&event.keystroke.key)) == Some(true)
+                {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(|workspace, event: &ClickEvent, window, cx|
+            {
                 if let ClickEvent::Mouse(event) = event
                 {
-                    workspace.update_results(|view, _| view.network.pick(event.up.position.x));
+                    if let Some(focus) = workspace.update_results(|view, _|
+                    {
+                        view.network.pick(event.up.position.x);
+                        view.network.chart_focus.handle()
+                    })
+                    {
+                        focus.focus(window, cx);
+                    }
                     cx.notify();
                 }
             }))
@@ -241,7 +251,7 @@ impl NetworkView
                     .when(y_ticks.len() == 1, |axis| axis.justify_center())
                     .children(y_ticks.into_iter().rev().enumerate().map(|(index, value)|
                         status(format!("network-y-tick-{index}"), axis_number(value)).text_xs().whitespace_nowrap())))
-                .child(div().flex_1().min_w_0().child(chart)))
+                .child(div().flex_1().min_w_0().child(self.chart_focus.track(chart))))
             .child(div().ml(px(60.)).px_2().flex()
                 .when(x_ticks.len() > 1, |axis| axis.justify_between())
                 .when(x_ticks.len() == 1, |axis| axis.justify_center())
@@ -249,40 +259,24 @@ impl NetworkView
                     status(format!("network-x-tick-{index}"), axis_number(value / 1e9)).text_xs().whitespace_nowrap())))
             .child(status("network-frequency-span", format!("주파수 {first:.9}–{last:.9} GHz · 표본 {}–{} / {total}",
                 offset + 1, offset + samples.len())));
-        panel
-            .child(div().id("network-chart-area").anchor_scroll(Some(self.chart_anchor.clone())).flex().flex_wrap().items_start().gap_3()
-                .child(div().flex_1().min_w(px(310.)).child(axes))
-                .child(self.conditions(detail, sample, identity)))
-            .child(div().flex().flex_wrap().gap_2()
-                .when(offset > 0, |line| line.child(
-                    control("network-page-prev", "이전 페이지", 70).track_focus(&self.previous_page)
-                        .on_click(action_with_focus(cx, move |view, project| {
-                            view.network.read(project, &view.detail, offset.saturating_sub(PAGE_SIZE));
-                            (view.network.page["offset"] == 0).then(|| view.network.next_page.clone())
-                        })),
-                ))
-                .when_some(next, |line, next| line.child(
-                    control("network-page-next", "다음 페이지", 71).track_focus(&self.next_page)
-                        .on_click(action_with_focus(cx, move |view, project| {
-                            view.network.read(project, &view.detail, next as usize);
-                            view.network.page["next_offset"].is_null().then(|| view.network.previous_page.clone())
-                        })),
-                ))
-                .when(samples.len() > 1, |line| {
-                    let count = samples.len();
-                    line.child(control("network-sample-prev", "이전 기록", 72).on_click(action(cx, move |view, _| {
-                        view.network.marker = (view.network.marker + count - 1) % count;
-                    })))
-                    .child(control("network-sample-next", "다음 기록", 73).on_click(action(cx, move |view, _| {
-                        view.network.marker = (view.network.marker + 1) % count;
-                    })))
-                }))
+        panel.child(div().id("network-chart-area").min_w_0().w_full().child(axes))
+            .child(self.sample_controls(offset, next, samples.len(), cx))
             .child(self.marker_panel(sample, descriptor, mode, cx))
     }
 
-    /// @brief 현재 채널의 입출력 포트와 표본에서 사용한 기준 임피던스를 표시한다.
-    fn conditions(&self, detail: &Value, sample: &Value, identity: Div) -> gpui::Stateful<Div>
+    /// @brief 실제 표본이 보일 때만 원본 선택 후 차트로 이동한다.
+    pub(super) fn chart_handle(&self) -> Option<FocusHandle>
     {
+        array(&self.page["samples"]).get(self.marker).map(|_| self.chart_focus.handle())
+    }
+
+    /// @brief 현재 채널의 입출력 포트와 표본에서 사용한 기준 임피던스를 표시한다.
+    pub(super) fn properties(&self, detail: &Value, identity: Div) -> Div
+    {
+        let Some(sample) = array(&self.page["samples"]).get(self.marker) else
+        {
+            return div().p_3().child(identity);
+        };
         let names = array(&detail["descriptor"]["port_names"]);
         let [row, column] = self.channel;
         let port = |index: usize| format!("{} / {}", names[index].as_str().unwrap_or("미정"), impedance(&sample["z0_ohm"][index]));
@@ -294,7 +288,9 @@ impl NetworkView
         {
             format!("출력 포트 / Z0 {} · 입력 포트 / Z0 {}", port(row), port(column))
         };
-        source_conditions("network", detail, identity, reference)
+        div().min_w_0().child(source_conditions("network", detail, identity, reference)
+            .w_full().border_0().bg(rgb(0xffffff)).p_3()
+            .child(status("network-reference-frequency", format!("선택 주파수 {} Hz", sample["frequency_hz"]))))
     }
 
     fn pick(&mut self, x: Pixels)
@@ -311,69 +307,6 @@ impl NetworkView
         }
     }
 
-    fn marker_panel(&self, sample: &Value, descriptor: &Value, mode: usize, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
-    {
-        let input = self.input.clone();
-        let input_focus = self.input.read(cx).focus.clone();
-        let remove_focus = input_focus.clone();
-        let exact = &self.exact["point"];
-        let fixed = self.fixed.get(&self.channel);
-        let can_fix = exact["frequency_hz"].as_f64().is_some_and(|frequency|
-            fixed.is_none_or(|points| !points.contains_key(&frequency.to_bits())));
-        let mut markers = vec![("network-marker".to_owned(), "선택 표본", sample)];
-        if can_fix
-        {
-            markers.push(("network-exact-marker".to_owned(), "정확한 주파수", exact));
-        }
-        markers.extend(fixed.into_iter().flatten().map(|(bits, point)|
-            (format!("network-fixed-marker-{bits}"), "고정 마커", point)));
-        let rows = markers.into_iter().map(|(id, title, sample)| {
-            let frequency = sample["frequency_hz"].as_f64().unwrap_or_default() / 1e9;
-            let magnitude = metric_text(sample, mode, descriptor);
-            let complex = complex_text(&sample["real"], &sample["imag"]);
-            let [row, column] = self.channel;
-            let reference = if row == column
-            {
-                impedance(&sample["z0_ohm"][row])
-            }
-            else
-            {
-                format!("입력 {}\n출력 {}", impedance(&sample["z0_ohm"][column]), impedance(&sample["z0_ohm"][row]))
-            };
-            (id, vec![title.to_owned(), format!("{frequency:.9} GHz"), magnitude, complex,
-                reference, sample_state(&sample["status"]).to_owned()])
-        }).collect();
-        div().id("network-marker-area").anchor_scroll(Some(self.marker_anchor.clone())).flex().flex_col().gap_2()
-            .child(table("network-marker-table", "고정 회로망 표본", &["마커", "주파수", "표시 값", "복소값", "기준 Z0", "상태"], rows))
-            .child(div().flex().flex_wrap().items_center().gap_2()
-                .child(div().w(px(240.)).child(self.input.clone()))
-                .child(control("network-exact-find", "정확한 표본 찾기", 75).on_click(cx.listener(move |workspace, _, _, cx| {
-                    if let Some(frequency) = input.read(cx).committed_value().map(|value| value.trim().to_owned())
-                    {
-                        workspace.update_results(|view, project| view.network.find_exact(project, &view.detail, &frequency));
-                        cx.notify();
-                    }
-                })))
-                .when(can_fix, |line| line.child(control("network-fixed-add", "고정 마커 추가", 76)
-                    .on_click(action_with_focus(cx, move |view, _| {
-                        view.network.fix_exact();
-                        Some(input_focus.clone())
-                    }))))
-                .children(fixed.into_iter().flatten().map(|(&bits, _)| {
-                    let focus = remove_focus.clone();
-                    let frequency = f64::from_bits(bits);
-                    named_control(format!("network-fixed-remove-{bits}"), format!("{frequency} Hz 고정 해제"), 77)
-                        .on_click(action_with_focus(cx, move |view, _| {
-                            if let Some(points) = view.network.fixed.get_mut(&view.network.channel)
-                            {
-                                points.remove(&bits);
-                            }
-                            Some(focus.clone())
-                        }))
-                })))
-            .when(self.exact["found"] == false, |panel| panel.child(status("network-exact-missing", "입력한 주파수의 기록 표본이 없습니다.".to_owned())))
-            .when_some(self.marker_error.as_ref(), |panel, error| panel.child(alert("network-marker-error", error)))
-    }
 }
 
 fn alert(id: &'static str, error: &str) -> gpui::Stateful<Div>
@@ -481,7 +414,13 @@ impl Plot
     fn paint(&self, window: &mut Window, bounds: Bounds<Pixels>, marker: usize, fixed: &[u64], phase: bool)
     {
         Self::grid(window, bounds);
+        for tick in axis_ticks(self.horizontal)
+        {
+            let x = self.project(bounds, tick, 0.).x;
+            stroke(window, [point(x, bounds.top()), point(x, bounds.bottom())].into_iter(), px(1.), rgb(0xe3eaf3).into());
+        }
         self.trace(window, bounds, rgb(0x0866d8).into(), |a, b| !phase || (a - b).abs() <= 180., false);
+        self.dots(window, bounds, rgb(0x0866d8).into());
         for &(frequency, value) in &self.points
         {
             if fixed.binary_search(&frequency.to_bits()).is_ok()

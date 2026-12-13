@@ -1078,7 +1078,9 @@ impl Render for Workspace
                     cx.stop_propagation();
                     workspace.save_pending_revision(window, cx);
                 }
-            })).child(results.render(&self.project,cx)).when_some(self.error.clone(), |panel, error| {
+            }));
+            let contents = results.render_workspace(&self.project, contents, viewport.width, cx).when_some(self.error.clone(), |panel, error|
+            {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });
             return self.studio_shell(contents, cx);

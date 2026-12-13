@@ -1,0 +1,212 @@
+//! @brief 네트워크 결과의 원본 목록, 작업 탭과 봉인 조건을 창의 유효 폭에 맞춰 배치한다.
+
+use super::{ResultView, Tab, Workspace, control, section_title, status};
+use gpui::{AccessibleAction, Context, Div, FocusHandle, FontWeight, Pixels, Role, Stateful, div, prelude::*, px, rgb};
+use serde_json::Value;
+use std::rc::Rc;
+use tracewave_core::Project;
+
+/// @brief 원본 식별자와 봉인한 자료가 모두 같을 때만 채널과 마커를 재사용한다.
+pub(super) fn same_result(prior: &Value, current: &Value) -> bool
+{
+    prior["source"].is_object() && prior["source"] == current["source"]
+        && prior["pin"]["identity_hash"].is_string() && prior["pin"]["dataset_sha256"].is_string()
+        && prior["pin"] == current["pin"]
+}
+
+/// @brief 차트 영역이 좁아지면 원본과 속성을 본문 위아래에 이어 놓는다.
+fn side_widths(width: Pixels) -> Option<(Pixels, Pixels)>
+{
+    if width >= px(1180.)
+    {
+        Some((px(248.), px(260.)))
+    }
+    else if width >= px(920.)
+    {
+        Some((px(196.), px(206.)))
+    }
+    else
+    {
+        None
+    }
+}
+
+impl ResultView
+{
+    /// @brief 결과 편집 대화상자와 다른 분석 탭의 기존 동작을 유지한다.
+    pub(crate) fn render_workspace(
+        &self, project: &Project, content: Stateful<Div>, width: Pixels, cx: &mut Context<Workspace>,
+    ) -> Stateful<Div>
+    {
+        if let Some(dialog) = self.transform.dialog(cx)
+        {
+            return content.child(dialog);
+        }
+        if let Some(dialog) = self.sweep.dialog(cx)
+        {
+            return content.child(dialog);
+        }
+        if !self.docked()
+        {
+            return content.child(self.related_views(project, cx));
+        }
+        let sources = div().id("results-source-panel").accessibility_id("results-source-panel")
+            .role(Role::Group).aria_label("결과 원본 선택").min_h_0().flex_none().bg(rgb(0xffffff))
+            .border_r_1().border_color(rgb(0xd5deea)).overflow_y_scroll().track_scroll(&self.source_list.scroll)
+            .child(self.sources(cx));
+        let conditions = div().id("results-properties").accessibility_id("results-properties")
+            .role(Role::Group).aria_label("결과 속성").flex_none().bg(rgb(0xffffff))
+            .border_l_1().border_color(rgb(0xd5deea))
+            .child(div().px_3().py_2().text_sm().font_weight(FontWeight::SEMIBOLD)
+                .bg(rgb(0xf4f7fb)).text_color(rgb(0x526981)).child("속성"))
+            .child(self.properties());
+        let body = div().w_full().min_w_0().flex().flex_col().gap_2()
+            .child(self.result(project, cx))
+            .when_some(self.error.as_ref(), |body, error|
+            {
+                body.child(div().id("results-error").accessibility_id("results-error").role(Role::Alert)
+                    .aria_label(error.clone()).p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(error.clone()))
+            });
+        let content = content.bg(rgb(0xffffff)).text_sm().px_3().py_2();
+        if let Some((left, right)) = side_widths(width)
+        {
+            return div().id("results-workbench").flex().flex_1().min_h_0().w_full()
+                .child(sources.w(left)).child(content.child(body)).child(conditions.w(right).overflow_y_scroll());
+        }
+        content.child(sources.w_full().max_h(px(192.))).child(body).child(conditions.w_full())
+    }
+
+    /// @brief 분석 탭에서 제공하는 속성만 오른쪽에 표시한다.
+    pub(super) fn docked(&self) -> bool
+    {
+        self.tab == Tab::Network
+    }
+
+    fn properties(&self) -> Div
+    {
+        if self.detail.is_null()
+        {
+            return div().flex().flex_col().p_3().gap_2()
+                .child(section_title("결과 조건").text_sm().font_weight(FontWeight::SEMIBOLD))
+                .child(status("results-properties-empty", "결과를 선택하면 입력 개정과 포트 기준을 표시합니다.".to_owned()));
+        }
+        self.network.properties(&self.detail, self.source_identity())
+    }
+
+    /// @brief 목록에서 현재 원본을 찾을 수 없으면 첫 번째 선택 가능 항목으로 이동한다.
+    pub(super) fn heading(&self, title: &'static str, cx: &mut Context<Workspace>) -> Div
+    {
+        div().flex().flex_wrap().gap_2().items_center().justify_between()
+            .child(section_title(title))
+            .when(self.docked() && self.detail.is_object(), |bar|
+            {
+                let button = control("network-change-source", "다른 결과 선택", 33);
+                bar.child(command(button, cx, |view, _| Some(view.source_focus())))
+            })
+    }
+
+    /// @brief 탭으로 초점만 옮길 때는 활성 원본과 분석 종류를 보존한다.
+    pub(super) fn tabs(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
+    {
+        let tabs = [("results-tab-network", "네트워크", Tab::Network),
+            ("results-tab-smith", "Smith", Tab::Smith),
+            ("results-tab-power", "전력 / 손실", Tab::Power),
+            ("results-tab-polarization", "편파 / 수치 표", Tab::Polarization),
+            ("results-tab-pattern", "방사 패턴", Tab::Pattern),
+            ("results-tab-field", "필드", Tab::Field),
+            ("results-tab-compare", "비교", Tab::Compare),
+            ("results-tab-studies", "수렴 연구", Tab::Studies),
+            ("results-tab-import", "가져오기", Tab::Import),
+            ("results-tab-measurement", "측정 기록", Tab::Measurement),
+            ("results-tab-targets", "목표 평가", Tab::Targets),
+            ("results-tab-advanced", "고급 분석", Tab::Advanced),
+            ("results-tab-matching", "외부 정합망", Tab::Matching),
+            ("results-tab-sweep", "설계 스윕", Tab::Sweep)];
+        div().id("results-view-tabs").accessibility_id("results-view-tabs").role(Role::TabList)
+            .aria_label("결과 분석").tab_group().tab_index(18).flex().flex_wrap().gap_1()
+            .children(tabs.into_iter().enumerate().map(|(index, (id, text, tab))|
+            {
+                let selected = self.tab == tab;
+                let button = control(id, text, index as isize).role(Role::Tab).aria_selected(selected)
+                    .when(self.docked(), |button| button.rounded(px(0.)).text_sm().px_1().bg(rgb(0xffffff))
+                        .border_color(rgb(0xd5deea)).border_b_2()
+                        .focus(|style| style.bg(rgb(0xe7f1ff)).border_color(rgb(0x20344c))))
+                    .when(selected, |button| button.bg(rgb(0xe5eefc)).text_color(rgb(0x1157b3))
+                        .font_weight(FontWeight::SEMIBOLD).border_color(rgb(0x1464ce)))
+                    .when(tab == Tab::Studies, |button| button.track_focus(self.study.tab_focus()))
+                    .when(tab == Tab::Sweep, |button| button.track_focus(self.sweep.tab_focus()));
+                command(button, cx, move |view, project|
+                {
+                    view.tab = tab;
+                    view.load_view(project);
+                    view.chart_handle()
+                })
+            }))
+    }
+
+    /// @brief 선택한 원본의 차트가 실제로 표시될 때만 차트에 초점을 넘긴다.
+    pub(super) fn chart_handle(&self) -> Option<FocusHandle>
+    {
+        match self.tab
+        {
+            Tab::Network => self.network.chart_handle(),
+            _ => None,
+        }
+    }
+}
+
+/// @brief 가려진 버튼의 접근성 실행도 포인터와 같은 결과 조회와 초점 복귀를 거친다.
+pub(super) fn command(
+    button: Stateful<Div>, cx: &mut Context<Workspace>,
+    handler: impl Fn(&mut ResultView, &Project) -> Option<FocusHandle> + 'static,
+) -> Stateful<Div>
+{
+    let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
+    {
+        if let Some(focus) = workspace.update_results(&handler).flatten()
+        {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }));
+    let click = activate.clone();
+    button.on_click(move |_, window, cx| click(&(), window, cx))
+        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx))
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{px, same_result, side_widths};
+    use serde_json::json;
+
+    /// @brief 자료 해시가 같아도 다른 실행과 다른 개정의 결과에는 고정 마커를 넘기지 않는다.
+    #[test]
+    fn selection_reuses_only_the_same_source_and_pin()
+    {
+        let original = json!({"source":{"kind":"solver","artifact_id":"A"},
+            "pin":{"identity_hash":"initial","dataset_sha256":"data"}});
+        let mut selected = original.clone();
+        selected["label"] = json!("새 목록 제목");
+        assert!(same_result(&original, &selected));
+        for (key, value) in [("/source/artifact_id", "B"), ("/pin/identity_hash", "revision"), ("/pin/dataset_sha256", "data2")]
+        {
+            let mut changed = original.clone();
+            *changed.pointer_mut(key).unwrap() = json!(value);
+            assert!(!same_result(&original, &changed));
+        }
+        assert!(!same_result(&json!({}), &json!({})));
+    }
+
+    /// @brief 두 패널이 표시될 때는 중앙 차트와 두 축에 최소 폭을 남긴다.
+    #[test]
+    fn result_side_panels_leave_space_for_the_plot()
+    {
+        assert!(side_widths(px(900.)).is_none());
+        for width in [920., 960., 1179., 1180., 1366., 1920.]
+        {
+            let (left, right) = side_widths(px(width)).unwrap();
+            assert!(px(width) - left - right >= px(510.));
+        }
+    }
+}

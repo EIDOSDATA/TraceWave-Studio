@@ -5,6 +5,8 @@ mod pattern;
 mod power;
 mod field;
 mod network;
+mod source_list;
+mod workbench;
 mod smith;
 mod comparison;
 mod export;
@@ -30,6 +32,7 @@ use radiation::RadiationView;
 use pattern::PatternView;
 use field::FieldView;
 use network::NetworkView;
+use source_list::SourceList;
 use smith::SmithView;
 use comparison::ComparisonView;
 use export::ExportView;
@@ -105,10 +108,7 @@ pub(crate) struct ResultView
     advanced: AdvancedView,
     matching: MatchingView,
     transform: TransformView,
-    revisions_focus: FocusHandle,
-    back_focus: FocusHandle,
-    previous_page: FocusHandle,
-    next_page: FocusHandle,
+    source_list: SourceList,
     previous_frequency: FocusHandle,
     next_frequency: FocusHandle,
     frequency_anchor: ScrollAnchor,
@@ -151,10 +151,7 @@ impl ResultView
             advanced: AdvancedView::new(scroll, window, cx),
             matching: MatchingView::new(window, cx),
             transform: TransformView::new(cx),
-            revisions_focus: cx.focus_handle().tab_index(22).tab_stop(true),
-            back_focus: cx.focus_handle().tab_index(24).tab_stop(true),
-            previous_page: cx.focus_handle().tab_index(31).tab_stop(true),
-            next_page: cx.focus_handle().tab_index(32).tab_stop(true),
+            source_list: SourceList::new(window, cx),
             previous_frequency,
             next_frequency,
             frequency_anchor,
@@ -313,6 +310,15 @@ impl ResultView
     /// @brief 표의 원본과 고정 식별자를 코어에 보내고 기록된 관측값만 읽는다.
     fn select(&mut self, project: &Project, source: Value)
     {
+        let description = project.describe_result(&source);
+        if self.tab == Tab::Network && let Ok(detail) = &description
+            && workbench::same_result(&self.detail, detail)
+        {
+            self.detail = detail.clone();
+            self.error = None;
+            self.load_view(project);
+            return;
+        }
         self.export.reset();
         self.transform.reset_selection();
         self.detail = Value::Null;
@@ -325,7 +331,7 @@ impl ResultView
         self.field.reset();
         self.target_assessment.reset();
         self.error = None;
-        match project.describe_result(&source)
+        match description
         {
             Ok(detail) =>
             {
@@ -413,16 +419,8 @@ impl ResultView
         }
     }
 
-    pub(crate) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
+    fn related_views(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
     {
-        if let Some(dialog) = self.transform.dialog(cx)
-        {
-            return dialog;
-        }
-        if let Some(dialog) = self.sweep.dialog(cx)
-        {
-            return dialog;
-        }
         div().w_full().flex().flex_col().gap_3()
             .child(div().flex().gap_4()
                 .child(div().flex_none().flex().flex_col().gap_3()
@@ -436,95 +434,6 @@ impl ResultView
                 div().id("results-error").accessibility_id("results-error").role(Role::Alert)
                     .aria_label(error.clone()).child(error.clone()),
             ))
-    }
-
-    fn sources(&self, cx: &mut Context<Workspace>) -> Div
-    {
-        let active = match self.scope
-        {
-            Scope::Archived { .. } => Scope::Revisions,
-            scope => scope,
-        };
-        let choices = [("results-current", "현재 개정", Scope::Current),
-            ("results-revisions", "보존 개정", Scope::Revisions),
-            ("results-solver", "완료 해석", Scope::Solver)];
-        let scopes = choices.into_iter().enumerate().map(|(index, (id, title, scope))| {
-            control(id, title, 21 + index as isize).aria_selected(scope == active)
-                .when(scope == active, |tab| tab.border_color(rgb(0x125ca5)).bg(rgb(0xe5eefc)))
-                .when(scope == Scope::Revisions, |tab| tab.track_focus(&self.revisions_focus))
-                .on_click(action(cx, move |view, project| view.open_scope(project, scope)))
-        });
-        let rows = array(&self.page["items"]);
-        let mut panel = div().w(px(326.)).flex_none().flex().flex_col().gap_2()
-            .child(section_title("결과 원본"))
-            .child(div().flex().flex_wrap().gap_2().children(scopes))
-            .when(matches!(self.scope, Scope::Archived { .. }), |panel| panel.child(
-                control("results-back-revisions", "보존 개정으로 돌아가기", 24)
-                    .track_focus(&self.back_focus)
-                    .on_click(action_with_focus(cx, |view, project| {
-                        view.open_scope(project, Scope::Revisions);
-                        Some(view.revisions_focus.clone())
-                    })),
-            ));
-        for (index, item) in rows.iter().enumerate()
-        {
-            let id = format!("result-source-{index}");
-            if let Some(name) = item["revision_label"].as_str()
-            {
-                if let (Ok(revision), Ok(snapshot)) = (
-                    serde_json::from_value(item["revision_id"].clone()), serde_json::from_value(item["snapshot_id"].clone()),
-                )
-                {
-                    let kind = if item["snapshot_id"].is_null() { "저장 개정" } else { "보존 스냅샷" };
-                    let description = item["description"].as_str().unwrap_or_default();
-                    let title = [name, kind, description].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-                    panel = panel.child(source_button(id, title, index, false)
-                        .on_click(action_with_focus(cx, move |view, project| {
-                            view.open_scope(project, Scope::Archived { revision, snapshot });
-                            Some(view.back_focus.clone())
-                        })));
-                }
-                continue;
-            }
-            let source = item["source"].clone();
-            let title = item["label"].as_str().unwrap_or("결과").to_owned();
-            if item["has_dataset"] == true
-            {
-                panel = panel.child(source_button(id, title, index, source == self.detail["source"])
-                    .on_click(action(cx, move |view, project| view.select(project, source.clone()))));
-            }
-            else
-            {
-                panel = panel.child(status(id, format!("{title} · 복소 자료 미기록")));
-            }
-        }
-        if self.page.is_null()
-        {
-            return panel;
-        }
-        if rows.is_empty()
-        {
-            return panel.child(status("results-count", "이 목록에 저장된 결과가 없습니다.".to_owned()));
-        }
-        let offset = self.page["offset"].as_u64().unwrap_or(0) as usize;
-        let count = self.page["total"].as_u64().unwrap_or(0);
-        let next = self.page["next_offset"].as_u64();
-        panel.child(status("results-count", format!("{}–{} / {count}건", offset + 1, offset + rows.len())))
-            .child(div().flex().gap_2()
-                .when(offset > 0, |buttons| buttons.child(
-                    control("results-list-prev", "이전 목록", 31).track_focus(&self.previous_page)
-                        .on_click(action_with_focus(cx, move |view, project| {
-                            view.read_list(project, offset.saturating_sub(PAGE_SIZE), view.page["catalog_hash"].clone());
-                            (view.page["offset"] == 0).then(|| view.next_page.clone())
-                        })),
-                ))
-                .when_some(next, |buttons, next| buttons.child(
-                    control("results-list-next", "다음 목록", 32).track_focus(&self.next_page)
-                        .on_click(action_with_focus(cx, move |view, project| {
-                            view.read_list(project, next as usize, view.page["catalog_hash"].clone());
-                            view.page["next_offset"].is_null().then(|| view.previous_page.clone())
-                        })),
-                )))
     }
 
     /// @brief 선택한 자료의 봉인 식별자와 입력 당시의 기준면을 표시한다.
@@ -561,7 +470,6 @@ impl ResultView
             Tab::Power => "전력과 손실",
             Tab::Polarization => "편파와 방사 수치",
             Tab::Pattern if self.pattern.show_surface => "3D 방사 패턴",
-            Tab::Pattern if self.pattern.show_surface => "3D 방사 패턴",
             Tab::Pattern => "방사 절단면",
             Tab::Field => "필드 단면",
             Tab::Compare if self.comparison.has_record() => "측정 비교",
@@ -574,33 +482,9 @@ impl ResultView
             Tab::Advanced => "고급 분석 지원 범위",
             Tab::Matching => "외부 정합망",
         };
-        let tabs = [("results-tab-network", "네트워크", Tab::Network),
-            ("results-tab-smith", "Smith", Tab::Smith),
-            ("results-tab-power", "전력 / 손실", Tab::Power),
-            ("results-tab-polarization", "편파 / 수치 표", Tab::Polarization),
-            ("results-tab-pattern", "방사 패턴", Tab::Pattern),
-            ("results-tab-field", "필드", Tab::Field),
-            ("results-tab-compare", "비교", Tab::Compare),
-            ("results-tab-studies", "수렴 연구", Tab::Studies),
-            ("results-tab-import", "가져오기", Tab::Import),
-            ("results-tab-measurement", "측정 기록", Tab::Measurement),
-            ("results-tab-targets", "목표 평가", Tab::Targets),
-            ("results-tab-advanced", "고급 분석", Tab::Advanced),
-            ("results-tab-matching", "외부 정합망", Tab::Matching),
-            ("results-tab-sweep", "설계 스윕", Tab::Sweep)];
         let mut panel = div().flex_1().min_w_0().flex().flex_col().gap_2()
-            .child(div().id("results-view-tabs").tab_group().tab_index(18).flex().flex_wrap().gap_2()
-                .children(tabs.into_iter().enumerate().map(|(index, (id, text, tab))| {
-                control(id, text, index as isize).aria_selected(tab == self.tab)
-                    .when(tab == self.tab, |control| control.bg(rgb(0xe5eefc)))
-                    .when(tab == Tab::Studies, |control| control.track_focus(self.study.tab_focus()))
-                    .when(tab == Tab::Sweep, |control| control.track_focus(self.sweep.tab_focus()))
-                    .on_click(action(cx, move |view, project| {
-                        view.tab = tab;
-                        view.load_view(project);
-                    }))
-            })))
-            .child(section_title(heading));
+            .child(self.tabs(cx))
+            .child(self.heading(heading, cx));
         if self.tab == Tab::Compare
         {
             return panel.child(self.comparison.render(&self.detail, cx));
@@ -646,7 +530,7 @@ impl ResultView
         {
             return panel.children(self.study.return_to_report(&self.detail["source"], cx))
                 .children(self.sweep.return_to_candidates(&self.detail["source"], cx))
-                .child(self.network.render(&self.detail, self.source_identity(), cx))
+                .child(self.network.render(&self.detail, cx))
                 .child(self.export.render(&self.detail, self.network.has_fixed_markers(), cx))
                 .child(self.transform.actions(&self.detail,cx));
         }
