@@ -51,6 +51,14 @@ fn recorded_s50_drill_preserves_finished_sizes_and_rejects_a_wider_stack()
     assert_eq!(review["can_build"], true);
     let original = review["desktop_cam"]["drills"].as_array().unwrap();
     assert_eq!(original.len(), 4);
+    assert!(original.iter().all(|row| row["span"]["through"] == true));
+    let via = original.iter().find(|row| row["kind"] == "via").unwrap();
+    assert_eq!(via["span"]["start"]["number"], 2);
+    assert_eq!(via["span"]["end"]["number"], 1);
+    assert_eq!(via["output"]["path"]["center_mm"], json!([12.0, 20.0]));
+    let slot = original.iter().find(|row| row["kind"] == "capsule").unwrap();
+    assert_eq!(slot["output"]["path"]["start_mm"], json!([44.696891, 19.825]));
+    assert_eq!(slot["output"]["path"]["end_mm"], json!([45.303109, 20.175]));
     let records = drill_records(&normal);
     let mut destination = normal.read_revision(revision).unwrap();
     destination["pcb"]["holes"] = json!([]);
@@ -102,6 +110,12 @@ fn recorded_s50_drill_preserves_finished_sizes_and_rejects_a_wider_stack()
     let rows = blocked["desktop_cam"]["drills"].as_array().unwrap();
     assert_eq!(rows.len(), 4);
     assert!(rows.iter().all(|row| row["output"].is_null()));
+    let via = rows.iter().find(|row| row["kind"] == "via").unwrap();
+    assert_eq!(via["span"]["through"], false);
+    assert_eq!(via["span"]["start"]["number"], 3);
+    assert_eq!(via["span"]["end"]["number"], 2);
+    assert_eq!(via["span"]["conductor_count"], 3);
+    assert_eq!(rows.iter().filter(|row| row["span"]["through"] == true).count(), 3);
     let target = partial.read_revision(revision).unwrap();
     assert!(matches!(adopt(&target, &records), Err(Error::Unsupported(_))));
     assert_eq!(fs::read(normal.root.join("state.json")).unwrap(), state);

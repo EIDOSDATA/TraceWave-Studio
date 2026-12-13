@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::project) mod input;
+mod drill_review;
 mod model;
 mod publication;
 mod reader;
@@ -74,20 +75,25 @@ impl Project
         let order = records(&input["options"]["layer_ids"]);
         let board = Board::read_for(&document,&snapshot,Some(order))?;
         let mut drills = Vec::new();
-        for hole in &board.holes
+        for (hole, source) in board.holes.iter().zip(records(&document["pcb"]["holes"]))
         {
             let identity = id(hole)?;
             drills.push(json!({"id":identity,"name":board.names.get(identity),"kind":hole["shape"]["kind"],
+                "span":drill_review::span(&board.conductors, source),
                 "plating":hole["plating"]["state"],"tool_diameter_mm":hole["tool_diameter_mm"],
                 "plating_thickness_mm":hole["plating"]["thickness_mm"],
                 "finished_diameter_mm":hole["shape"]["diameter_mm"],
                 "finished_length_mm":hole["shape"]["finished_length_mm"],"finished_width_mm":hole["shape"]["finished_width_mm"]}));
         }
-        for via in records(&document["geometry"]).iter().filter(|row| row["kind"] == "via" && row["include_in_export"] == true)
+        for via in records(&document["geometry"]).iter().filter(|row|
+        {
+            row["kind"] == "via" && row["include_in_export"] == true && row["role"] != "keepout"
+        })
         {
             let identity = id(via)?;
             let length = |field: &str| super::quantity(&document,&via[field],"length","mm");
             drills.push(json!({"id":identity,"name":board.names.get(identity),"kind":"via","plating":"plated",
+                "span":drill_review::span(&board.conductors, via),
                 "finished_diameter_mm":length("finished_hole_diameter")?,"tool_diameter_mm":length("tool_hole_diameter")?,
                 "plating_thickness_mm":length("plating_thickness")?}));
         }
@@ -100,6 +106,7 @@ impl Project
                 for object in &set.objects
                 {
                     output_by_object.insert(object.id.as_str(),json!({"file":file,"function":set.function,
+                        "path":drill_review::path(&object.shape),
                         "finished_width_mm":object.width as f64/model::UNITS}));
                 }
             }

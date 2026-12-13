@@ -4,53 +4,6 @@ use super::*;
 
 impl OutputView
 {
-    /// @brief 봉인 원본의 공구와 도금 두께를 XNC 완성 치수와 별개로 표시한다.
-    pub(super) fn drill_rows(&self) -> Div
-    {
-        let drills = rows(&self.preview["desktop_cam"]["drills"]);
-        let mut view = div().flex().flex_col().gap_1()
-            .child(label("pcb-drill-heading","원본 객체 · 도금 · 공구 · 완성 치수 · 출력 파일 역할".to_owned()))
-            .when(drills.is_empty(),|view| view.child(label("pcb-drill-empty","고정 원본에 드릴 객체가 없습니다.".to_owned())));
-        for (index,row) in drills.iter().enumerate()
-        {
-            let name = row["name"].as_str().unwrap_or("홀");
-            let state = match row["plating"].as_str()
-            {
-                Some("plated") => "도금 PTH",
-                Some("unplated") => "비도금 NPTH",
-                _ => "도금 미정",
-            };
-            let tool = mm(&row["tool_diameter_mm"]);
-            let complete = if row["kind"] == "capsule"
-            {
-                format!("폭 {}, 전체 길이 {}",mm(&row["finished_width_mm"]),mm(&row["finished_length_mm"]))
-            }
-            else
-            {
-                format!("완성 지름 {}",mm(&row["finished_diameter_mm"]))
-            };
-            let wall = if row["plating"] == "plated"
-            {
-                format!(" · 도금 두께 {}", mm(&row["plating_thickness_mm"]))
-            }
-            else
-            {
-                String::new()
-            };
-            let output = &row["output"];
-            let file = output["file"].as_str().map_or_else(|| "생성 파일 미확정".to_owned(), |file|
-            {
-                let function = output["function"].as_str().unwrap_or("역할 미정");
-                let width = mm(&output["finished_width_mm"]);
-                format!("{file} · {function} · XNC 치수 {width}")
-            });
-            view = view.child(label(format!("pcb-drill-row-{index}"),
-                format!("{name} · {state} · 공구 {tool} · {complete}{wall} · {file}")));
-        }
-        view.child(label("pcb-drill-dimensions",
-            "XNC에 완성 지름과 슬롯 폭을 기록합니다. 원본의 공구 지름과 도금 두께는 조건 파일에 보존합니다.".to_owned()))
-    }
-
     /// @brief 추정한 파일명이나 레이어 수를 넣지 않고 코어의 Job 원문을 표시한다.
     pub(super) fn job_rows(&self) -> Div
     {
@@ -95,7 +48,7 @@ pub(super) fn cam_file_attributes(file: &Value) -> (&str,&str)
 }
 
 /// @brief 미기록 수치는 미정으로 두고 영과 구분한다.
-fn mm(value: &Value) -> String
+pub(super) fn mm(value: &Value) -> String
 {
     let Some(amount) = value.as_f64() else
     {

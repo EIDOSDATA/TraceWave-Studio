@@ -9,6 +9,10 @@ impl OutputView
     /// @brief 상세 기록에서 돌아올 때 기존 그림이 없으면 검토 단추나 선택 탭으로 복귀한다.
     pub(in crate::output_view) fn pcb_return_focus(&self, cx: &App) -> Option<FocusHandle>
     {
+        if self.has_review(cx) && self.pcb.tab == Tab::Drill && let Some(handle) = self.drill_focus()
+        {
+            return Some(handle);
+        }
         if self.has_review(cx) && matches!(self.pcb.tab, Tab::KiCad | Tab::Gerber)
             && !self.preview["pcb_preview"].is_null() && !rows(&self.preview["pages"]).is_empty()
         {
@@ -80,7 +84,7 @@ impl OutputView
         contents = match self.pcb.tab
         {
             Tab::KiCad | Tab::Gerber => contents.child(self.pcb_picture(cx)),
-            Tab::Drill => contents.child(self.drill_rows()),
+            Tab::Drill => contents.child(self.drill_rows(cx)),
             Tab::Job => contents.child(self.job_rows()),
         };
         contents.child(label("pcb-review-policy",

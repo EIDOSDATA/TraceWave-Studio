@@ -146,6 +146,7 @@ impl OutputView
         }).when(self.pcb.tab == Tab::Drill, |panel|
         {
             panel.child(label("pcb-drill-profile", format!("XNC / Excellon · {profile}")))
+                .child(self.drill_basis())
         });
         if let Some(snapshot) = &self.snapshot
         {

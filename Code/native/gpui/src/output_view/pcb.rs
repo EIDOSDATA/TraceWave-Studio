@@ -3,6 +3,7 @@
 mod cam;
 mod controls;
 mod copy;
+mod drill;
 mod evidence;
 mod layers;
 mod selection;
@@ -61,6 +62,7 @@ pub(super) struct State
     kinds: [FocusTarget; 2],
     layers: Choices,
     owners: Choices,
+    drill: drill::Selection,
     saving: Option<(Uuid, Uuid)>,
     copy_status: Option<(Uuid, String, bool)>,
 }
@@ -80,6 +82,7 @@ impl State
             kinds: std::array::from_fn(|i| FocusTarget::new(116 + i as isize, window, cx)),
             layers: Choices::new(220, window, cx),
             owners: Choices::new(118, window, cx),
+            drill: drill::Selection::new(window, cx),
             saving: None,
             copy_status: None,
         }
@@ -126,6 +129,7 @@ impl State
     {
         self.display = None;
         self.layers.start = 0;
+        self.drill.reset();
     }
 
     /// @brief 단독 풋프린트의 소유자가 정해져야 검토할 수 있다.
