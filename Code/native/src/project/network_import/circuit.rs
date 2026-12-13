@@ -198,6 +198,7 @@ impl Project
                 "circuit.rs":sha256(include_bytes!("circuit.rs")),
                 "quantity.rs":sha256(include_bytes!("quantity.rs")),
                 "circuit/coupling.rs":sha256(include_bytes!("circuit/coupling.rs")),
+                "circuit/coupling/input.rs":sha256(include_bytes!("circuit/coupling/input.rs")),
                 "network_math.rs":sha256(include_bytes!("../network_math.rs"))}});
         let bytes = canonical_bytes(&manifest)?;
         let path = format!("{}/host-calculation-sources/{}.json", self.api_path()?, sha256(&bytes));

@@ -85,6 +85,7 @@ pub(super) fn sweep_engine() -> Value
         "execution.rs":sha256(include_bytes!("execution.rs")),
         "circuit.rs":sha256(include_bytes!("../network_import/circuit.rs")),
         "coupling.rs":sha256(include_bytes!("../network_import/circuit/coupling.rs")),
+        "coupling/input.rs":sha256(include_bytes!("../network_import/circuit/coupling/input.rs")),
         "target.rs":sha256(include_bytes!("../network_page/target.rs"))}})
 }
 

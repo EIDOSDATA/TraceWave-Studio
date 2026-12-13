@@ -120,6 +120,35 @@ fn approved_short_loads_preserve_references_and_reject_unknown_conditions()
     }
 }
 
+/// @brief 새 결합의 입력 모듈은 새 출처에만 담고 기존 결과의 출처 파일과 정규 자료는 그대로 둔다.
+#[test]
+#[ignore = "TRACEWAVE_S11_MATCHING_INPUT에 시안77 정합 입력 검수본이 필요합니다."]
+fn new_coupling_preserves_recorded_matching_source()
+{
+    let base = tempfile::tempdir().unwrap();
+    let mut project = approved(base.path());
+    let old = Uuid::parse_str("d7847365-569d-5bb3-b05d-fe9deb2f62a2").unwrap();
+    let prior = project.current_network_record(project.head(), old).unwrap();
+    let previous = &prior.0["provenance"]["host_source"];
+    assert_eq!(previous["sha256"], "c5922c2403c23e590366e43e9e7325738465b3625892536a665338f2a77792be");
+    let historical = project.measurement_artifact(previous, 65536).unwrap();
+    let manifest: Value = serde_json::from_slice(&historical).unwrap();
+    assert!(manifest["sources"].get("circuit/coupling/input.rs").is_none());
+    let input = request(&project, S_LOAD, CIRCUIT);
+    let review = project.preview_network_edit(&input).unwrap();
+    let published = project.apply_circuit_application_review(
+        &input, review["review_hash"].as_str().unwrap(), Uuid::new_v4()).unwrap();
+    let id = Uuid::parse_str(published["dataset_id"].as_str().unwrap()).unwrap();
+    let (data, _) = project.current_network_record(project.head(), id).unwrap();
+    let host = &data["provenance"]["host_source"];
+    assert_ne!(host, previous);
+    let current = project.measurement_artifact_json(host, 65536).unwrap();
+    assert_eq!(current["sources"]["circuit/coupling/input.rs"], sha256(include_bytes!("../../input.rs")));
+    assert_eq!(data["provenance"]["host_execution"]["identity_hash"], canonical_hash(&current).unwrap());
+    assert_eq!(project.measurement_artifact(previous, 65536).unwrap(), historical);
+    assert_eq!(project.current_network_record(project.head(), old).unwrap(), prior);
+}
+
 /// @brief 검토 후 사본의 원본을 바꾸면 새 적용을 막되 과거 결과·영수증·저장 개정은 유지한다.
 #[test]
 #[ignore = "TRACEWAVE_S11_MATCHING_INPUT에 시안77 정합 입력 검수본이 필요합니다."]

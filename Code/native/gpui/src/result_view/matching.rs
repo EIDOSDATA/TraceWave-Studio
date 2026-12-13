@@ -9,7 +9,7 @@ use gpui::{App, Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rg
 use serde_json::Value;
 use tracewave_core::Project;
 
-use super::{action, action_with_focus, array, source_button, status, table_with_spans};
+use super::{array, source_button, status, table_with_spans, workbench::command};
 use crate::workspace::{FocusTarget, Workspace, control, section_title};
 use definition::Draft;
 
@@ -33,7 +33,8 @@ pub(super) struct MatchingView
     new_focus: FocusTarget,
     setup_focus: FocusTarget,
     load_focus: FocusTarget,
-    load_page_focus: FocusHandle,
+    load_page_focus: FocusTarget,
+    input_controls: coupling::selection::Controls,
     begin_focus: FocusTarget,
     result_focus: FocusTarget,
 }
@@ -54,9 +55,22 @@ impl MatchingView
             setup_focus: FocusTarget::new(42, window, cx),
             load_focus: FocusTarget::new(43, window, cx),
             result_focus: FocusTarget::new(44, window, cx),
-            load_page_focus: cx.focus_handle().tab_index(85).tab_stop(true),
+            load_page_focus: FocusTarget::new(85, window, cx),
+            input_controls: coupling::selection::Controls::new(window, cx),
             begin_focus: FocusTarget::new(91, window, cx),
         }
+    }
+
+    /// @brief 회로 정의 초안의 작업 영역을 유지하고 입력에만 결과 작업대 양쪽 패널을 적용한다.
+    pub(super) fn docked(&self) -> bool
+    {
+        self.page == Page::Load && self.draft.is_none()
+    }
+
+    /// @brief 현재 입력과 같은 개정에서 읽은 출처만 오른쪽에 표시한다.
+    pub(super) fn properties(&self) -> Div
+    {
+        self.load_properties()
     }
 
     pub(super) fn has_draft(&self) -> bool
@@ -81,6 +95,7 @@ impl MatchingView
         {
             Ok(library) =>
             {
+                self.coupling.follow_library(&library["revision_id"]);
                 self.library = library;
                 if self.selected().is_none()
                 {
@@ -89,6 +104,7 @@ impl MatchingView
             }
             Err(error) =>
             {
+                self.coupling.clear_load();
                 self.library = Value::Null;
                 self.notice = Some((error.to_string(), true));
             }
@@ -103,7 +119,10 @@ impl MatchingView
     pub(super) fn render_list(&self, cx: &mut Context<Workspace>) -> Div
     {
         let circuits = array(&self.library["circuits"]);
-        div().w(px(275.)).flex_none().flex().flex_col().gap_2().child(section_title("저장된 회로"))
+        div().flex_none().flex().flex_col().min_w_0().gap_2()
+            .when(self.docked(), |panel| panel.w_full().p_2())
+            .when(!self.docked(), |panel| panel.w(px(275.)))
+            .child(section_title("저장된 회로").text_sm())
             .when(circuits.is_empty(), |panel| {
                 panel.child(status("matching-empty", "저장된 외부 회로 정의가 없습니다.".to_owned()))
             })
@@ -116,12 +135,21 @@ impl MatchingView
                 {
                     return status(entry, name);
                 }
-                source_button(entry, name, index, selected).on_click(action_with_focus(cx, move |view, _| {
+                let button = command(source_button(entry, name, index, selected), cx, move |view, _|
+                {
                     view.matching.selected = id.clone();
                     view.matching.coupling.clear_result();
                     view.matching.notice = None;
                     view.matching.review_target()
-                }))
+                });
+                if self.docked()
+                {
+                    self.input_controls.circuit(index, button)
+                }
+                else
+                {
+                    button
+                }
             }))
     }
 
@@ -142,12 +170,19 @@ impl MatchingView
             ("matching-page-load", "입력 데이터", Page::Load, &self.load_focus),
             ("matching-page-result", "결합 결과", Page::Result, &self.result_focus),
         ];
-        panel = panel.child(div().flex().flex_wrap().gap_2().children(tabs.into_iter().enumerate().map(|(index, (id, label, page, focus))|
+        panel = panel.child(div().id("matching-tabs").accessibility_id("matching-tabs")
+            .role(Role::Group).aria_label("외부 정합망 단계").flex().flex_wrap().gap_1().bg(rgb(0xf4f7fb)).p_1()
+            .children(tabs.into_iter().enumerate().map(|(index, (id, label, page, focus))|
         {
             let tab = control(id, label, 42 + index as isize).aria_selected(self.page == page)
-                .when(self.page == page, |button| button.bg(rgb(0xe5eefc)))
-                .on_click(action(cx, move |view, _| view.matching.page = page));
-            focus.track(tab)
+                .rounded(px(0.)).border_0().border_b_2().border_color(rgb(0xf4f7fb))
+                .when(self.page == page, |button| button.bg(rgb(0xffffff)).border_color(rgb(0x1464ce)))
+                .focus(|style| style.bg(rgb(0xe7f1ff)).border_color(rgb(0x20344c)));
+            focus.track(command(tab, cx, move |view, _|
+            {
+                view.matching.page = page;
+                None
+            }))
         })));
         match self.page
         {

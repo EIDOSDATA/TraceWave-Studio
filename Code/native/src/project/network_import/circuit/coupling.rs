@@ -5,6 +5,7 @@ use crate::project::network_math::{Complex, ONE, CONDITION_LIMIT, MINIMUM_SINGUL
     add, divide, divide_real, magnitude, multiply_real, product, real_references, require_basis, subtract};
 use std::f64::consts::TAU;
 
+mod input;
 #[cfg(test)]
 mod tests;
 
@@ -128,18 +129,7 @@ impl Project
 fn couple(source: &Value, definition: &Value, engine: &Value) -> Result<Coupled>
 {
     NetworkPage::decode(source)?;
-    if source["port_ids"].as_array().is_none_or(|ports| ports.len() != 1)
-        || !matches!(source["parameter_kind"].as_str(), Some("S" | "Z"))
-    {
-        return Err(Error::Unsupported("외부 RLC는 1포트 복소 S 또는 Z 부하를 지원합니다."));
-    }
-    require_basis(source)?;
-    let sign = match source["phasor_convention"].as_str()
-    {
-        Some("exp(+j*omega*t)") => 1.0,
-        Some("exp(-j*omega*t)") => -1.0,
-        _ => return Err(Error::Unsupported("RLC 결합에는 시간/위상 부호 규약이 필요합니다.")),
-    };
+    let sign = input::load_sign(source)?;
     if definition["input_reference_plane"].is_null() || definition["load_reference_plane"] != source["reference_planes"][0]
     {
         return Err(Error::Conflict("회로 입력 기준면과 원본과 같은 부하 기준면을 명시하십시오."));

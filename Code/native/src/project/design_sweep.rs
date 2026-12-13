@@ -212,6 +212,16 @@ fn setting(settings: &Value, id: &str) -> Option<f64>
     id.split('.').try_fold(settings, |value,key| value.get(key)).and_then(Value::as_f64)
 }
 
+/// @brief 외부 회로 스윕도 네이티브 결합에서 사용한 고정 부하 조건 판독 원문을 식별한다.
+#[cfg(test)]
+#[test]
+fn sweep_engine_pins_matching_input_source()
+{
+    let engine = circuit_preview::sweep_engine();
+    assert_eq!(engine["sources"]["coupling/input.rs"],
+        sha256(include_bytes!("network_import/circuit/coupling/input.rs")));
+}
+
 fn frequency_unit(value: f64) -> (&'static str, f64)
 {
     [("GHz",1e9),("MHz",1e6),("kHz",1e3)].into_iter()

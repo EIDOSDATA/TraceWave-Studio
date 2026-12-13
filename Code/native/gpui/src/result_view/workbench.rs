@@ -70,6 +70,10 @@ impl ResultView
         {
             sources.aria_label("수렴 연구 선택").track_scroll(self.study.list_scroll()).child(self.study.render_list(cx))
         }
+        else if self.tab == Tab::Matching
+        {
+            sources.aria_label("저장된 정합 회로 선택").track_scroll(self.matching.list_scroll()).child(self.matching.render_list(cx))
+        }
         else
         {
             sources.aria_label("결과 원본 선택").track_scroll(&self.source_list.scroll).child(self.sources(cx))
@@ -106,11 +110,16 @@ impl ResultView
     {
         matches!(self.tab, Tab::Network | Tab::Smith | Tab::Power | Tab::Targets | Tab::Pattern
             | Tab::Polarization | Tab::Field | Tab::Advanced | Tab::Compare | Tab::Import | Tab::Studies)
+            || (self.tab == Tab::Matching && self.matching.docked())
             || self.tab == Tab::Measurement
     }
 
     fn properties(&self, project: &Project) -> Div
     {
+        if self.tab == Tab::Matching
+        {
+            return self.matching.properties();
+        }
         if self.tab == Tab::Studies
         {
             return self.study.properties(project);

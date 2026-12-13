@@ -6,6 +6,25 @@ use std::fs;
 
 mod recorded;
 
+/// @brief 검토 시 얻은 출처의 파일 해시와 정규 해시 및 현재 입력 검사 모듈의 원문을 대조한다.
+#[test]
+fn circuit_manifest_pins_matching_input_source()
+{
+    let base = tempfile::tempdir().unwrap();
+    let initial = serde_json::from_slice(include_bytes!("../../../../../../tests/fixtures/initial.json")).unwrap();
+    let project = Project::create(&base.path().join("결합 출처"), &initial).unwrap();
+    let (engine, files) = project.circuit_sources().unwrap();
+    let file = &engine["host_source"];
+    let bytes = &files[file["uri"].as_str().unwrap()];
+    assert_eq!(file["bytes"], bytes.len());
+    assert_eq!(file["sha256"], sha256(bytes));
+    let manifest: Value = serde_json::from_slice(bytes).unwrap();
+    assert_eq!(engine["host_identity_hash"], canonical_hash(&manifest).unwrap());
+    assert_eq!(manifest["schema"], "tracewave.native-circuit-source/0.1");
+    assert_eq!(manifest["sources"]["circuit/coupling.rs"], sha256(include_bytes!("../../coupling.rs")));
+    assert_eq!(manifest["sources"]["circuit/coupling/input.rs"], sha256(include_bytes!("../input.rs")));
+}
+
 /// @brief 정규 JSON이 그대로여도 다른 원문 참조나 손상된 파일로 새 결합을 만들지 않는다.
 #[test]
 fn fixed_load_checks_imported_bytes_and_provenance()

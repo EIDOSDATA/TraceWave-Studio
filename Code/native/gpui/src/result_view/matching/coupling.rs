@@ -1,6 +1,6 @@
 //! @brief 검토한 고정 부하와 외부 정합망의 실제 표본·전력 진단을 연결한다.
 
-use gpui::{App, ClickEvent, Context, Div, FocusHandle, Role, Window, div, prelude::*};
+use gpui::{App, ClickEvent, Context, Div, FocusHandle, Window, div, prelude::*};
 use serde_json::{Value, json};
 use tracewave_core::{ComparisonPoint, Error, PinnedResultQuery, Project, Result};
 use uuid::Uuid;
@@ -11,7 +11,7 @@ use crate::result_view::network::{comparison_plot_named, impedance, sample_state
 use crate::result_view::{action, action_with_focus};
 use crate::workspace::{Workspace, control, section_title};
 
-mod selection;
+pub(super) mod selection;
 
 const PAGE_SIZE: usize = 8;
 
@@ -19,6 +19,7 @@ const PAGE_SIZE: usize = 8;
 pub(super) struct View
 {
     load: Option<Source>,
+    input_report: Value,
     draft: Option<Draft>,
     stored: Option<Stored>,
 }
@@ -134,29 +135,6 @@ impl Source
             .child(status("matching-load-frequency-policy","기록된 주파수의 순서와 Hz 단위 사용 · 보간 및 외삽 없음".to_owned()))
     }
 
-    /// @brief 고정한 부하의 원래 복소 표본을 제한된 페이지로 읽는다.
-    fn input_samples(&self, focus: &FocusHandle, cx: &mut Context<Workspace>) -> Div
-    {
-        let offset = number(&self.page["offset"]);
-        let total = number(&self.page["total"]);
-        let end = offset + array(&self.page["samples"]).len();
-        let last = total.saturating_sub(1) / PAGE_SIZE * PAGE_SIZE;
-        let next = self.page["next_offset"].as_u64();
-        let caption = if end == offset + 1 { format!("입력 표본 {end} / {total}개") }
-            else { format!("입력 표본 {}–{end} / {total}개", offset + 1) };
-        div().flex().flex_col().gap_2()
-            .child(single_table(&self.page, &self.details["descriptor"]["parameter_kind"]))
-            .child(status("matching-load-page", caption.clone()).role(Role::Group).aria_label(caption).track_focus(focus))
-            .child(div().flex().flex_wrap().gap_2()
-                .when(offset > PAGE_SIZE, |bar| bar.child(input_page_button("matching-load-first", "첫 입력 표본", 86, 0, true, cx)))
-                .when(offset > 0, |bar| bar.child(input_page_button("matching-load-prev", "이전 입력 표본", 87,
-                    offset.saturating_sub(PAGE_SIZE), offset <= PAGE_SIZE, cx)))
-                .when_some(next, |bar, next| bar.child(input_page_button("matching-load-next", "다음 입력 표본", 88,
-                    next as usize, next as usize == last, cx)))
-                .when(end.saturating_add(PAGE_SIZE) < total, |bar| {
-                    bar.child(input_page_button("matching-load-last", "마지막 입력 표본", 89, last, true, cx))
-                }))
-    }
 
     /// @brief 선택한 데이터의 등록 ID와 보존 원본의 참조를 읽기 전용으로 표시한다.
     fn input_origin(&self) -> Div
@@ -174,28 +152,6 @@ impl Source
     }
 }
 
-/// @brief 선택한 부하의 고정 식별자로 페이지를 조회하고 성공한 페이지를 갱신한다.
-fn input_page_button(id: &'static str, title: &'static str, tab: isize, offset: usize, boundary: bool,
-    cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
-{
-    control(id,title,tab).on_click(action_with_focus(cx, move |view, project| {
-        let load = view.matching.coupling.load.as_mut()?;
-        match samples(project,&load.details,offset,PAGE_SIZE)
-        {
-            Ok(page) =>
-            {
-                load.page = page;
-                view.matching.notice = None;
-                boundary.then(|| view.matching.load_page_focus.clone())
-            }
-            Err(error) =>
-            {
-                view.matching.notice = Some((error.to_string(),true));
-                None
-            }
-        }
-    }))
-}
 
 impl Draft
 {
@@ -268,11 +224,16 @@ impl Stored
     }
 }
 
-fn begin(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+/// @brief 결합 요청 직전에 검토 시점 이후의 원문 변경을 차단한다.
+fn begin(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let scroll = workspace.scroll.clone();
     let next = workspace.update_results(|view, project| {
         let matching = &mut view.matching;
+        if let Err(error) = matching.recheck_load(project)
+        {
+            return matching.rejected_load(error);
+        }
         let load = matching.coupling.load.as_ref()?;
         let circuit = matching.selected()?.clone();
         let entry = Input::new("matching-coupling-name","새 결합 결과 이름",String::new(),80,&scroll,window,cx);
