@@ -3,6 +3,7 @@
 use super::*;
 
 mod recorded;
+mod selected_files;
 
 /// @brief 쓰기 잠금 이외의 모든 파일을 대조해 게시되지 않은 개정이나 임시 파일도 찾는다.
 fn files(directory: &Path) -> Result<BTreeMap<PathBuf, String>>

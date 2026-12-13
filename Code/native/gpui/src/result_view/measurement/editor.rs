@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 mod attachment;
 mod planes;
+mod registration;
 mod section_review;
 pub(super) mod processing;
 mod quantity_edit;
@@ -135,6 +136,7 @@ pub(super) struct Draft
     uncertainty: uncertainty::Uncertainties,
     processing: processing::Processing,
     review: Option<Review>,
+    registration_start: AnchoredControl,
     review_focus: FocusHandle,
     apply_focus: FocusHandle,
     actions_anchor: ScrollAnchor,
@@ -190,6 +192,7 @@ impl Draft
             text_inputs,averages,start,stop,quantities,classification:original_classification.clone(),original_classification,evidence:"declared",calibration_ports,
             attachments:attachment::Attachments::new(&view.page["attachments"],&record["attachments"],scroll,window,cx),
             uncertainty,processing,
+            registration_start: AnchoredControl::new(66, scroll, window, cx),
             review:None,review_focus,apply_focus,actions_anchor,_actions_scroll:actions_scroll})
     }
 
@@ -282,7 +285,8 @@ impl Draft
         project.apply_measurement_review(&review.input,hash,self.command)
     }
 
-    pub(super) fn render(&self, current_source: &Value, cx: &mut Context<Workspace>) -> Div
+    /// @brief 입력 중에는 편집 섹션을 표시하고 검토가 끝나면 같은 초안의 요약으로 전환한다.
+    fn fields(&self, current_source: &Value, cx: &mut Context<Workspace>) -> Div
     {
         let heading = if self.is_import() {"가져오기와 새 시료·교정 기록"}
             else if self.previous_record.is_null() {"새 시료·교정 기록"} else {"시료·교정 기록 수정"};
@@ -345,6 +349,20 @@ impl Draft
         panel = panel.child(self.attachments.render(cx))
             .child(self.uncertainty.render(&self.source["descriptor"],&self.attachments,cx))
             .child(self.processing.render(current_source,cx));
+        panel
+    }
+
+    /// @brief 가져오기 검토에서는 숨은 입력과 명시된 값이 보존되며 기존 기록 편집은 한 화면에서 유지한다.
+    pub(super) fn render(&self, current_source: &Value, cx: &mut Context<Workspace>) -> Div
+    {
+        let mut panel = match (&self.import, &self.review)
+        {
+            (Some(import), Some(review)) if review.candidate["can_apply"] == true =>
+            {
+                self.registration(import, review, cx)
+            }
+            _ => self.fields(current_source, cx),
+        };
         if let Some(review) = &self.review
         {
             let candidate = &review.candidate;
@@ -358,12 +376,6 @@ impl Draft
                 if let Some(values) = range.as_array()
                 {
                     panel = panel.child(status("measurement-review-range",section_review::range(&self.source,review,values)));
-                }
-                if let Some(import) = &self.import
-                {
-                    let count = candidate["page"]["total"].as_u64().unwrap_or(0);
-                    panel = panel.child(status("measurement-import-reviewed",format!("복소 자료 {count}개 표본과 측정 기록을 함께 등록합니다.")))
-                        .child(import.combined_review(candidate));
                 }
                 panel = panel.child(self.quantities.review(&self.source,review));
                 panel = panel.child(section_review::record(&candidate["record"]));
@@ -383,7 +395,14 @@ impl Draft
             .when(self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions| actions
                 .child(control("measurement-apply",if self.is_import() {"검토한 자료와 기록 함께 적용"} else {"검토한 기록 적용"},91).track_focus(&self.apply_focus)
                     .bg(rgb(0xe5eefc)).on_click(cx.listener(apply_click))))
-            .child(control("measurement-edit-cancel","입력 취소",92).on_click(cx.listener(cancel))))
+            .child(control("measurement-edit-cancel", if self.is_import()
+            {
+                "기록 입력 취소 후 열·포트 대응으로 복귀"
+            }
+            else
+            {
+                "입력 취소"
+            }, 92).on_click(cx.listener(cancel))))
     }
 }
 
@@ -500,6 +519,12 @@ pub(in crate::result_view) fn resume_import(workspace: &mut Workspace, window: &
 
 fn import_focus(draft: &Draft, window: &mut Window, cx: &mut Context<Workspace>) -> FocusHandle
 {
+    if draft.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true)
+    {
+        let start = &draft.registration_start;
+        reveal_focus(start.focus.clone(), start.anchor.clone(), window, cx);
+        return start.focus.clone();
+    }
     let next = draft.name.handle(cx);
     reveal_focus(next.clone(),draft.name.anchor.clone(),window,cx);
     next
@@ -534,12 +559,17 @@ fn review_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, 
             {
                 let valid = review.candidate["can_apply"] == true;
                 draft.review = Some(review);
+                if valid && draft.is_import()
+                {
+                    let start = &draft.registration_start;
+                    return Some((start.focus.clone(), start.anchor.clone()));
+                }
                 valid.then(|| (draft.apply_focus.clone(),draft.actions_anchor.clone()))
             }
             Err(error) =>
             {
                 view.notice = Some((error.to_string(),true));
-                None
+                draft.is_import().then(|| (draft.review_focus.clone(), draft.actions_anchor.clone()))
             }
         }
     }).flatten();
@@ -591,6 +621,10 @@ fn apply_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, c
             {
                 view.notice = Some((error.to_string(),true));
                 draft.review = None;
+                if draft.is_import()
+                {
+                    reveal_focus(draft.review_focus.clone(), draft.actions_anchor.clone(), window, cx);
+                }
                 Some(draft.review_focus.clone())
             }
         }

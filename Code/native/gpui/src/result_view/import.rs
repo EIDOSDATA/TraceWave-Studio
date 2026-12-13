@@ -1,6 +1,6 @@
 //! @brief 복소 자료 원문과 CSV 열 대응을 검토하고 저장 개정에 등록한다.
 
-use gpui::{Context, Div, FocusHandle, PathPromptOptions, Window, div, prelude::*};
+use gpui::{Context, FocusHandle, PathPromptOptions, Window};
 use serde_json::Value;
 use std::rc::Rc;
 use tracewave_core::{Error, NetworkFileFormat, Project, SelectedCsvColumns, SelectedNetworkFile};
@@ -12,6 +12,7 @@ use crate::workspace::{FocusTarget, Workspace, control, section_title};
 
 const ROWS_PER_PAGE: usize = 4;
 
+mod combined;
 mod csv_editor;
 mod navigation;
 mod panel;
@@ -280,47 +281,19 @@ impl Draft
     /// @brief 원본과 시료·교정 기록의 동시 등록 후보를 검토한다.
     pub(super) fn preview_measurement(&self, project: &Project, input: &Value) -> tracewave_core::Result<Value>
     {
-        project.preview_selected_measurement_import(&self.file,self.format.core(),input)
+        let candidate = project.preview_selected_measurement_import(&self.file, self.format.core(), input)?;
+        if candidate["can_apply"] == true
+            && !combined::evidence::matches_source(&self.review, self.source.source().1, &candidate)
+        {
+            return Err(Error::Conflict("원문 또는 포트 대응이 검토한 자료와 다릅니다. 파일과 대응을 다시 확인하십시오."));
+        }
+        Ok(candidate)
     }
 
     /// @brief 해시와 명령을 유지해 동시 등록 후보를 한 번 적용한다.
     pub(super) fn apply_measurement(&self, project: &mut Project, input: &Value, hash: &str, command: Uuid) -> tracewave_core::Result<Value>
     {
         project.apply_selected_measurement_import(&self.file,self.format.core(),input,hash,command)
-    }
-
-    /// @brief 동시 등록 후보의 원문·정규 자료 참조와 검토에 사용한 CSV 대응을 보여 준다.
-    pub(super) fn combined_review(&self, candidate: &Value) -> Div
-    {
-        let descriptor = &candidate["descriptor"];
-        let anchor = &candidate["record"]["data_anchor"];
-        let (description,_) = self.description();
-        let samples = descriptor["sample_count"].as_u64().map_or_else(
-            || "미정".to_owned(), |count| format!("{count}개"));
-        let frequency = descriptor["frequency_min_hz"].as_f64().zip(descriptor["frequency_max_hz"].as_f64()).map_or_else(
-            || "미정".to_owned(), |(low,high)| format!("{low}–{high} Hz"));
-        let digest = |key: &str| anchor[key]["sha256"].as_str().unwrap_or("미정").to_owned();
-        let mut values = vec![
-            ("source","원본 파일과 형식",description),
-            ("raw","보존 원문 SHA-256",digest("raw")),
-            ("normalized","정규 HDF5 SHA-256",digest("normalized_hdf5")),
-            ("range","주파수와 표본",format!("{frequency} · {samples}")),
-        ];
-        if let ImportFormat::Csv(columns) = &self.format
-        {
-            let (_,mapping) = columns.description();
-            let unit = mapping["frequency_unit"].as_str().unwrap_or("미정");
-            let format = mapping["complex_format"].as_str().unwrap_or("미정");
-            values.push(("mapping","입력한 CSV 열과 포트",format!("주파수 열 {} · {unit} · {format} · 복소 열 쌍 {}개",
-                mapping["frequency_column"],array(&mapping["pairs"]).len())));
-        }
-        let rows = values.into_iter().map(|(id,label,value)| (format!("measurement-import-review-{id}"),vec![label.to_owned(),value]))
-            .collect();
-        div().flex().flex_col().gap_2()
-            .child(section_title("보존할 자료와 포트 조건"))
-            .child(super::table_with_spans("measurement-import-review-source","동시 등록할 원문과 변환 자료",
-                &["검토 항목","읽은 값"],&[2,4],rows))
-            .child(self.conditions())
     }
 }
 

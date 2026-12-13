@@ -317,7 +317,9 @@ impl Project
     pub fn preview_selected_measurement_import(&self, file: &SelectedNetworkFile, format: NetworkFileFormat<'_>,
         record: &Value) -> Result<Value>
     {
-        self.preview_measurement_edit(&file.measurement_input(format,record)?)
+        let input = file.measurement_input(format, record)?;
+        file.check_import_files(format)?;
+        self.preview_measurement_edit(&input)
     }
 
     /// @brief 최초 게시에서 선택 원문과 대응표를 확인하고 가져오기와 기록을 함께 적용한다.
