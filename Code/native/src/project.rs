@@ -42,6 +42,7 @@ pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BY
 mod design_validation;
 mod design_rule_view;
 mod desktop_physical;
+pub use desktop_physical::DesktopStepReview;
 mod desktop_recent;
 mod desktop_recovery;
 mod display_unit;

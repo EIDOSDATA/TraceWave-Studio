@@ -20,6 +20,7 @@ mod placement;
 pub(crate) use placement::check_publication as validate_step_placement;
 mod physical;
 mod step_input;
+pub(crate) use step_input::selected_step;
 pub(crate) use reception::{StepSource, validate_report as validate_step_report};
 pub(crate) use physical::drawing_surfaces;
 

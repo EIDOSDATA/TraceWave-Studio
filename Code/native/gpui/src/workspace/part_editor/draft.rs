@@ -27,7 +27,7 @@ pub(super) struct Draft
 impl Input
 {
     /// @brief 화면에 표시한 단위와 입력의 접근성 이름을 일치시킨다.
-    fn new(key: &'static str, title: &'static str, value: String, order: isize,
+    pub(super) fn new(key: &'static str, title: &'static str, value: String, order: isize,
         scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let note = cx.new(|cx| Note::new(format!("part-{key}"), title, cx)
@@ -52,10 +52,16 @@ impl Input
     }
 
     /// @brief 조합 중의 글자는 완성된 명령으로 읽지 않는다.
-    fn value(&self, cx: &App) -> Result<String>
+    pub(super) fn value(&self, cx: &App) -> Result<String>
     {
         self.note.read(cx).committed_value().map(str::to_owned)
             .ok_or(Error::Conflict("한글 조합을 확정하거나 취소한 뒤 검토하십시오."))
+    }
+
+    /// @brief 원본 검사가 끝나면 새 물체 이름으로 초점을 옮긴다.
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        self.note.read(cx).focus.clone().focus(window, cx);
     }
 
     /// @brief 좁은 화면에서도 초점을 따라 입력을 노출한다.
@@ -103,6 +109,6 @@ impl Draft
     /// @brief 입력으로 복귀하면 첫 수량을 선택한다.
     pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        self.pose[0].note.read(cx).focus.clone().focus(window, cx);
+        self.pose[0].focus(window, cx);
     }
 }

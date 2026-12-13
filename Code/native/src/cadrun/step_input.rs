@@ -9,6 +9,21 @@ use std::path::{Path, PathBuf};
 
 const SOURCE_LIMIT: usize = 48 * 1024;
 
+/// @brief 선택한 파일에서 최대 한도만큼 읽고 공개 STEP 검토와 같은 청크·이름 규칙을 적용한다.
+/// @details 3,072바이트 단위로 인코딩하면 마지막 청크에만 패딩이 붙고 각 청크는 최대 4,096자다.
+pub(crate) fn selected_step(path: &Path) -> Result<(Value, Vec<u8>)>
+{
+    let name = path.file_name().and_then(|name| name.to_str())
+        .ok_or(Error::Schema("선택한 STEP 파일의 이름을 읽을 수 없습니다."))?;
+    if !path.is_file()
+    {
+        return Err(Error::MissingArtifact("선택한 STEP 원본 파일을 찾을 수 없습니다."));
+    }
+    let bytes = read_limited(path, SOURCE_LIMIT as u64)?;
+    let chunks = bytes.chunks(3072).map(|chunk| Value::String(STANDARD.encode(chunk))).collect();
+    prepare(&Value::String(name.to_owned()), &Value::Array(chunks))
+}
+
 /// @brief 원본의 파일 이름, 바이트 수와 SHA-256을 검증하고 자체 포함 STEP만 허용한다.
 pub(super) fn decode(source: &Value) -> Result<Vec<u8>>
 {

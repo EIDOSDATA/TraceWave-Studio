@@ -19,6 +19,10 @@ impl PartEditor
     /// @brief 적용한 개정은 본창에서 저장하기 전까지 종료하지 않는다.
     fn block(&mut self, action: Departure, window: &mut Window, cx: &mut Context<Workspace>) -> bool
     {
+        if self.block_import_departure(cx)
+        {
+            return true;
+        }
         if self.applied.is_some()
         {
             if action == Departure::Window
@@ -156,6 +160,10 @@ impl Workspace
         if key.key == "escape" && editor.departure.is_some()
         {
             self.keep_part(window, cx);
+        }
+        else if editor.import.is_some() && editor.applied.is_none() && key.key == "escape"
+        {
+            self.cancel_step_import(window, cx);
         }
         else if editor.draft.current(cx).is_err()
         {

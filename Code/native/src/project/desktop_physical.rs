@@ -9,6 +9,8 @@ use uuid::Uuid;
 
 mod selection;
 mod step;
+mod step_import;
+pub use step_import::DesktopStepReview;
 
 /// @brief 검토와 적용이 같은 입력만 허용하도록 하고 임의 STEP 토큰은 차단한다.
 fn physical_input(edit: &Value) -> Result<Value>
@@ -103,7 +105,20 @@ impl Project
         edit: &Value,
     ) -> Result<MoveReceipt>
     {
-        let mut input = physical_input(edit)?;
+        let input = physical_input(edit)?;
+        let cad = StepAdmission
+        {
+            reviewed: None,
+            worker: None,
+            busy: self.has_cad_work(),
+        };
+        self.submit_desktop_physical(expected, command, input, cad)
+    }
+
+    /// @brief 기존 물체 편집과 새 STEP 등록에 같은 명령 해시·영수증·복원 경로를 사용한다.
+    fn submit_desktop_physical(&mut self, expected: Uuid, command: Uuid, mut input: Value, cad: StepAdmission)
+        -> Result<MoveReceipt>
+    {
         input["expected_revision"] = json!(expected);
         input["command_id"] = json!(command);
         let digest = canonical_hash(&json!({
@@ -113,12 +128,6 @@ impl Project
         }))?;
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let epoch = self.issue_epoch(now)?.id;
-        let cad = StepAdmission
-        {
-            reviewed: None,
-            worker: None,
-            busy: self.has_cad_work(),
-        };
         let request = PublicRequest
         {
             epoch,

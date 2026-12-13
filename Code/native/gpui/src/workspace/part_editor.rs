@@ -1,10 +1,11 @@
-//! @brief 설치 환경의 기존 외부 물체를 선택하여 배치와 포함 여부를 검토하고 저장한다.
+//! @brief 설치 환경의 외부 STEP 등록과 기존 물체의 배치 편집을 별도로 검토하고 저장한다.
 
 use super::{Pane, Workspace, control, label, named_control, section_title};
 use departure::Departure;
 use draft::Draft;
 use gpui::{Context, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window, prelude::*};
 use inspection::Inspection;
+use step_import::Import;
 use model::{Review, Source};
 use serde_json::Value;
 use uuid::Uuid;
@@ -14,6 +15,7 @@ mod draft;
 mod inspection;
 mod model;
 mod panels;
+mod step_import;
 mod view;
 
 #[cfg(test)]
@@ -26,6 +28,7 @@ pub(super) struct PartEditor
     source: Source,
     draft: Draft,
     inspection: Inspection,
+    import: Option<Import>,
     review: Option<Review>,
     applied: Option<Uuid>,
     published: Option<Value>,
@@ -43,6 +46,10 @@ impl PartEditor
     pub(super) fn prepare_switch(&mut self, cx: &mut Context<Workspace>) -> bool
     {
         if self.departure.is_some()
+        {
+            return false;
+        }
+        if self.block_import_departure(cx)
         {
             return false;
         }
@@ -69,6 +76,7 @@ impl PartEditor
             source,
             draft,
             inspection: Inspection::Idle,
+            import: None,
             review: None,
             applied: None,
             published: None,
@@ -86,7 +94,7 @@ impl PartEditor
     /// @brief 검토 단계에서는 적용 버튼, 입력 단계에서는 첫 배치 수량으로 이동한다.
     fn focus_current(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        if self.source.id.is_none() || self.review.is_some()
+        if self.source.id.is_none() || self.review.is_some() || self.import.is_some() || self.applied.is_some()
         {
             self.action_focus.focus(window, cx);
         }
@@ -144,7 +152,7 @@ impl Workspace
         {
             return;
         };
-        if editor.applied.is_some()
+        if editor.applied.is_some() || editor.import.is_some()
         {
             return;
         }
@@ -166,7 +174,7 @@ impl Workspace
         {
             return;
         };
-        if editor.departure.is_some() || editor.review.is_some()
+        if editor.departure.is_some() || editor.review.is_some() || editor.import.is_some() || editor.applied.is_some()
         {
             return;
         }
@@ -203,29 +211,46 @@ impl Workspace
         {
             Ok(receipt) =>
             {
-                let revision = receipt.new_revision;
-                editor.applied = Some(revision);
-                editor.error = None;
-                editor.scroll.set_offset(Default::default());
-                editor.focus_current(window, cx);
-                if matches!(editor.inspection, Inspection::Running(_))
-                {
-                    editor.inspection = Inspection::Idle;
-                }
-                match self.project.desktop_physical_setup(revision, "part", editor.source.id, false)
-                {
-                    Ok(report) => editor.published = Some(report),
-                    Err(error) => editor.error = Some(error.to_string()),
-                }
-                if let Err(error) = self.sync_design(false)
-                    && let Some(editor) = &mut self.part_editor
-                {
-                    editor.error = Some(error.to_string());
-                }
+                let id = editor.source.id;
+                self.publish_part(receipt.new_revision, id, window, cx);
             }
             Err(error) => editor.error = Some(error.to_string()),
         }
         cx.notify();
+    }
+
+    /// @brief 기존 물체와 새 물체 모두 실제 적용한 개정과 ID로 조회하고 저장 재시도를 허용한다.
+    fn publish_part(&mut self, revision: Uuid, id: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(editor) = &mut self.part_editor else
+        {
+            return;
+        };
+        editor.applied = Some(revision);
+        editor.error = None;
+        editor.scroll.set_offset(Default::default());
+        editor.focus_current(window, cx);
+        if matches!(editor.inspection, Inspection::Running(_))
+        {
+            editor.inspection = Inspection::Idle;
+        }
+        match id
+        {
+            Some(id) =>
+            {
+                match self.project.desktop_physical_setup(revision, "part", Some(id), false)
+                {
+                    Ok(report) => editor.published = Some(report),
+                    Err(error) => editor.error = Some(error.to_string()),
+                }
+            }
+            None => editor.error = Some("적용한 개정의 물체 ID를 확인할 수 없습니다.".to_owned()),
+        }
+        if let Err(error) = self.sync_design(false)
+            && let Some(editor) = &mut self.part_editor
+        {
+            editor.error = Some(error.to_string());
+        }
     }
 
     /// @brief 저장 재시도에는 외부 물체 편집을 다시 전달하지 않는다.
@@ -235,7 +260,7 @@ impl Workspace
         {
             return;
         };
-        if editor.departure.is_some()
+        if editor.departure.is_some() || editor.block_import_departure(cx)
         {
             return;
         }

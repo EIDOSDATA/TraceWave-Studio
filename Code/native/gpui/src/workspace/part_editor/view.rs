@@ -16,6 +16,10 @@ impl PartEditor
         {
             return dialog.child(self.confirmation(action, cx));
         }
+        if let Some(import) = &self.import
+        {
+            return dialog.child(self.import_view(import, window, cx));
+        }
         let records = self.records(cx);
         let content = if self.source.id.is_none()
         {
@@ -46,7 +50,7 @@ impl PartEditor
         {
             (Some(revision), _, _) => format!("적용한 개정 {revision} · 미저장 · Ctrl+S 저장"),
             (_, Some(_), _) => "변경 검토 · 적용하기 전에 위치와 포함 범위를 확인하십시오.".to_owned(),
-            (_, _, None) => "외부 물체가 있는 개정에서 배치와 원본을 확인할 수 있습니다.".to_owned(),
+            (_, _, None) => "새 STEP 가져오기로 설치 시나리오에 외부 물체를 추가할 수 있습니다.".to_owned(),
             _ => "기존 물체 편집 · 배치를 변경해도 봉인 STEP 원본은 유지됩니다.".to_owned(),
         };
         dialog.child(crate::heading("part-title", "적층 / 외부 물체".into()))
@@ -62,7 +66,7 @@ impl PartEditor
     }
 
     /// @brief 검토 단계에서 입력으로 돌아가면 기존 명령을 폐기한다.
-    fn actions(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn actions(&self, cx: &mut Context<Workspace>) -> Div
     {
         let mut bar = div().w_full().flex().flex_wrap().gap_2();
         if self.applied.is_some()
@@ -93,7 +97,12 @@ impl PartEditor
                 .child(control("part-reset", "입력 되돌리기", 31)
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.leave_part(Departure::Reset, window, cx))));
         }
-        bar.child(control("part-close", "설계로 돌아가기", 32)
+        if self.applied.is_none() && self.review.is_none()
+        {
+            bar = bar.child(control("part-import-open", "새 STEP 가져오기", 32)
+                .on_click(cx.listener(|workspace, _, window, cx| workspace.choose_step_import(window, cx))));
+        }
+        bar.child(control("part-close", "설계로 돌아가기", 33)
             .when(self.source.id.is_none(), |button| button.track_focus(&self.action_focus))
             .on_click(cx.listener(|workspace, _, window, cx| workspace.leave_part(Departure::Design, window, cx))))
     }

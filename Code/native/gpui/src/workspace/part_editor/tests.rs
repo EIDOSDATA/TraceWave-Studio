@@ -1,6 +1,7 @@
 //! @brief 봉인한 원본과 사용자 값을 유지하는 외부 물체 검토 절차를 확인한다.
 
 use super::model::{Source, em_status};
+use super::step_import::{initial_scenario, suggested_name};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use tracewave_core::Project;
@@ -137,4 +138,35 @@ fn empty_part_list_prevents_edit()
     assert!(source.id.is_none());
     assert!(source.review(&project, source.fields.clone()).is_err());
     assert_eq!(project.head(), project.saved_revision());
+}
+
+/// @brief 같은 이름의 설치 환경을 임의로 고르거나 선택한 환경을 활성화하지 않는다.
+#[test]
+fn step_registration_keeps_scenario_identity()
+{
+    let first = Uuid::from_u128(2100);
+    let second = Uuid::from_u128(2102);
+    let mut report = json!({"active_scenario_id":null, "records":{"scenario":[]}});
+    assert_eq!(initial_scenario(&report), None);
+    report["records"]["scenario"] = json!([{"id":first, "name":"환경"}]);
+    assert_eq!(initial_scenario(&report), Some(first));
+    report["records"]["scenario"].as_array_mut().unwrap().push(json!({"id":second, "name":"환경"}));
+    assert_eq!(initial_scenario(&report), None);
+    report["active_scenario_id"] = json!(second);
+    assert_eq!(initial_scenario(&report), Some(second));
+    assert_eq!(report["active_scenario_id"], json!(second));
+    assert_eq!(suggested_name(&json!({"name":"한글 물체.원본.STP"})), "한글 물체.원본");
+}
+
+/// @brief 저장된 물체가 전혀 없어도 환경이 있으면 새 STEP을 검토할 수 있다.
+#[test]
+fn empty_part_list_retains_installation_choices()
+{
+    let mut original = document();
+    original["extensions"]["rfad.physical_setup"]["parts"] = json!([]);
+    let (_folder, project) = independent(&original);
+    let source = Source::open(&project, None).unwrap();
+    assert!(source.id.is_none());
+    assert_eq!(initial_scenario(&source.report), Some(Uuid::from_u128(2100)));
+    assert_eq!(project.read_revision(project.head()).unwrap(), original);
 }

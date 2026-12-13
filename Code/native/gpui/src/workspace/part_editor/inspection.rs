@@ -16,7 +16,7 @@ pub(super) enum Inspection
 }
 
 /// @brief 전체 해시를 접근성 값으로 유지하면서 좁은 창의 시각 표시만 나눈다.
-fn digest(id: &'static str, title: &str, value: &Value) -> Stateful<Div>
+pub(super) fn digest(id: &'static str, title: &str, value: &Value) -> Stateful<Div>
 {
     let hash = value.as_str().unwrap_or("미정");
     let mut lines = String::new();
@@ -95,7 +95,8 @@ impl Workspace
         {
             return;
         };
-        if editor.review.is_some() || editor.departure.is_some() || matches!(editor.inspection, Inspection::Running(_))
+        if editor.review.is_some() || editor.departure.is_some() || editor.import.is_some()
+            || matches!(editor.inspection, Inspection::Running(_))
         {
             return;
         }

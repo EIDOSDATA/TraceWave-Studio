@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod import;
+
 /// @brief 좌표점 하나를 넣은 합성 Part 21 바이트다. OCCT 형상이나 고체의 유효성을 판정하지 않는다.
 const PART_STEP_BYTES: &[u8] = concat!(
     "ISO-10303-21;\n",
