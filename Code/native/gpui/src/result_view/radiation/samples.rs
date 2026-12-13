@@ -1,15 +1,16 @@
 //! @brief 편파 표본의 각 성분을 단위와 함께 배치하고 선택 방향을 강조한다.
 
-use gpui::{Div, FontWeight, Role, Stateful, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, rgb};
 use serde_json::Value;
 use std::ops::Range;
 
-use super::polarization_row;
+use super::{Workspace, polarization_row};
+use crate::result_view::{Tab, workbench::command};
 
 const HEADINGS: [&str; 6] = ["φ", "Eθ", "Eφ", "RHCP", "LHCP", "축비 / 상대 위상"];
 
 /// @brief 좁은 창에서 지수가 잘리지 않도록 열 이름과 복소값을 한 묶음으로 줄바꿈한다.
-pub(super) fn render(page: &Value, range: Range<usize>, selected: usize) -> Stateful<Div>
+pub(super) fn render(page: &Value, range: Range<usize>, selected: usize, cx: &mut Context<Workspace>) -> Stateful<Div>
 {
     div().id("radiation-samples").accessibility_id("radiation-samples").role(Role::Table)
         .aria_label("원거리장 편파 표").aria_row_count(range.len()).aria_column_count(HEADINGS.len())
@@ -18,7 +19,17 @@ pub(super) fn render(page: &Value, range: Range<usize>, selected: usize) -> Stat
         {
             let (id, cells) = polarization_row(page, index);
             let selected = index == selected;
-            div().id(id.clone()).accessibility_id(id.clone()).role(Role::Row).aria_row_index(row)
+            let prefix = match selected
+            {
+                true => "선택됨 · ",
+                false => "",
+            };
+            let label = format!("{prefix}φ {} · {}", cells[0], cells[5]);
+            let pin = page["pin"].clone();
+            let frequency = page["frequency_index"].as_u64();
+            let theta = page["theta_offset"].as_u64();
+            let line = div().id(id.clone()).accessibility_id(id.clone()).role(Role::Row).aria_row_index(row)
+                .aria_label(label).cursor_pointer()
                 .flex().flex_wrap().gap_2().p_2().border_l_2().border_color(rgb(0xd0d8e3))
                 .when(row % 2 == 1, |line| line.bg(rgb(0xf5f7fa)))
                 .when(selected, |line| line.bg(rgb(0xe7f1ff)).border_color(rgb(0x1464ce)))
@@ -30,6 +41,17 @@ pub(super) fn render(page: &Value, range: Range<usize>, selected: usize) -> Stat
                         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(0x40587a)).child(HEADINGS[column]))
                         .child(text)
-                }))
+                }));
+            command(line, cx, move |view, _|
+            {
+                if view.tab != Tab::Polarization || view.detail["pin"] != pin
+                    || Some(view.frequency as u64) != frequency || Some(view.radiation.theta as u64) != theta
+                    || !view.radiation.page["phi_deg"][index].is_number()
+                {
+                    return None;
+                }
+                view.radiation.select_phi(index);
+                view.radiation.table_handle()
+            })
         }))
 }

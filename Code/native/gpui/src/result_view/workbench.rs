@@ -142,7 +142,7 @@ impl ResultView
             Tab::Power => self.power.properties(self),
             Tab::Targets => self.target_assessment.properties(&self.detail, self.source_identity()),
             Tab::Pattern => self.pattern.properties(self),
-            Tab::Polarization => div().p_3().child(self.source_identity()),
+            Tab::Polarization => self.radiation.properties(self),
             Tab::Field => self.field.properties(&self.detail, self.source_identity()),
             _ => self.source_identity(),
         }

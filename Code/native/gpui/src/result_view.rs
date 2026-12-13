@@ -582,12 +582,7 @@ impl ResultView
         panel = panel.child(self.frequency_controls(samples.len(), frequency, cx));
         match self.tab
         {
-            Tab::Polarization =>
-            {
-                let conditions = source_conditions("polarization", &self.detail, div(),
-                    power::reference(&self.detail["descriptor"]));
-                panel.child(self.radiation.render(&self.detail, conditions, &self.export, cx))
-            }
+            Tab::Polarization => panel.child(self.radiation.render(self, cx)),
             Tab::Pattern =>
             {
                 panel.child(self.pattern.render(self, cx))

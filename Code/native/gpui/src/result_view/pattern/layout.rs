@@ -12,12 +12,25 @@ impl PatternView
     /// @brief 접근성 명령과 키보드로 전환할 때도 같은 주파수와 θ·φ를 유지한다.
     pub(super) fn modes(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
+        self.mode_strip(false, cx)
+    }
+
+    /// @brief 수치 표에서 출발해도 원래 관측 주파수와 방향을 기존 차트에 전달한다.
+    pub(in crate::result_view) fn mode_strip(&self, values: bool, cx: &mut Context<Workspace>) -> Stateful<Div>
+    {
         let tabs = [("radiation-mode-cut", "2D 절단면"), ("radiation-mode-3d", "3D 패턴"), ("radiation-mode-values", "편파 / 수치 표")];
         div().id("radiation-mode-tabs").accessibility_id("radiation-mode-tabs").role(Role::TabList).aria_label("방사 보기")
             .flex().flex_wrap().gap_1().bg(rgb(0xf4f7fb)).border_b_1().border_color(rgb(0xd5deea))
             .children(tabs.into_iter().enumerate().map(|(index, (id, title))|
             {
-                let selected = index == usize::from(self.show_surface);
+                let selected = if values
+                {
+                    index == 2
+                }
+                else
+                {
+                    index == usize::from(self.show_surface)
+                };
                 let button = control(id, title, 41 + index as isize).role(Role::Tab).aria_selected(selected)
                     .rounded(px(0.)).text_sm().border_b_2().border_color(rgb(0xd5deea)).bg(rgb(0xffffff))
                     .focus(|style| style.bg(rgb(0xe7f1ff)).border_color(rgb(0x20344c)))
@@ -31,6 +44,12 @@ impl PatternView
                         return view.radiation.table_handle();
                     }
                     view.pattern.show_surface = index == 1;
+                    if view.tab == Tab::Polarization
+                    {
+                        view.tab = Tab::Pattern;
+                        view.load_view(project);
+                        return view.pattern.focus_handle(view);
+                    }
                     Some(view.pattern.mode_focus[index].handle())
                 }))
             }))
