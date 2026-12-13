@@ -1,5 +1,7 @@
 //! @brief 발행 전 검토 명세와 보고서 원문을 각각 줄 범위 및 파일 범위대로 표시한다.
 
+mod preview;
+
 use super::*;
 
 impl OutputView
@@ -66,17 +68,40 @@ fn render_report(candidate: &Value, form: &HandoffView, cx: &mut Context<Workspa
     let total = markdown.lines().count();
     let end = (start + REPORT_PAGE).min(total);
     let range = format!("보고서 {}–{}줄 / {}줄", (start + 1).min(total), end, total);
+    let mode = if form.report_source
+    {
+        "읽기 보기"
+    }
+    else
+    {
+        "원문 보기"
+    };
     let heading = group("handoff-report", range.clone()).text_sm()
         .child(label("handoff-report-lines", range))
         .child(div().flex().flex_wrap().gap_1()
             .when(start > 0, |row| row.child(page_button(control("handoff-report-back", "이전 보고서 줄", 191),
                 Page::Report(start.saturating_sub(REPORT_PAGE)), cx)))
             .when(end < total, |row| row.child(page_button(control("handoff-report-more", "다음 보고서 줄", 192),
-                Page::Report(end), cx))));
+                Page::Report(end), cx)))
+            .child(command(control("handoff-report-mode", mode, 193), cx, |view, _, _|
+            {
+                let form = &mut view.handoff;
+                form.report_source = !form.report_source;
+                Ok(Some(form.focus.report.handle()))
+            })));
+    let body = if form.report_source
+    {
+        div().min_w_0().flex().flex_col().gap_1()
+            .children(markdown.lines().skip(start).take(REPORT_PAGE).enumerate().filter(|(_, line)| !line.trim().is_empty())
+                .map(|(index, line)| label(format!("handoff-report-line-{}", start + index + 1), line.to_owned())))
+    }
+    else
+    {
+        preview::render(markdown, start, end)
+    };
     div().min_w_0().flex().flex_col().gap_1().text_sm()
         .child(form.focus.report.track_section(heading))
-        .children(markdown.lines().skip(start).take(REPORT_PAGE).enumerate().filter(|(_, line)| !line.trim().is_empty())
-            .map(|(index, line)| label(format!("handoff-report-line-{}", start + index + 1), line.to_owned())))
+        .child(body)
 }
 
 /// @brief 파일과 보고서의 페이지 위치를 섞지 않는다.

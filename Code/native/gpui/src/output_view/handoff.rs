@@ -51,6 +51,7 @@ pub(super) struct HandoffView
     saving: Option<Uuid>,
     notice: Option<(String, bool)>,
     show_report: bool,
+    report_source: bool,
     focus: Targets,
     file_page: usize,
     report_page: usize,
@@ -87,6 +88,7 @@ impl HandoffView
             saving: None,
             notice: None,
             show_report: false,
+            report_source: false,
             focus,
             file_page: 0,
             report_page: 0,
@@ -140,6 +142,7 @@ impl HandoffView
             self.review = None;
             self.file_page = 0;
             self.show_report = false;
+            self.report_source = false;
             self.report_page = 0;
         }
     }

@@ -152,7 +152,7 @@ fn page_button(button: Stateful<Div>, start: usize, cx: &mut Context<Workspace>)
 }
 
 /// @brief 보고서의 종류별 한글 이름을 표시한다.
-fn kind_label(value: &Value) -> &str
+pub(super) fn kind_label(value: &Value) -> &str
 {
     match value.as_str()
     {
@@ -172,7 +172,7 @@ fn kind_label(value: &Value) -> &str
 }
 
 /// @brief 완료한 작업과 제작·실측의 검증 결과를 구분한다.
-fn evidence_status(value: &Value) -> &str
+pub(super) fn evidence_status(value: &Value) -> &str
 {
     match value.as_str()
     {
