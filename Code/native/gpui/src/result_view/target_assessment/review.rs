@@ -1,15 +1,16 @@
 //! @brief 현재 목표와 선택한 복소 원본을 명시적으로 검토하고 새 평가를 게시한다.
 
-use gpui::{App, ClickEvent, Context, Div, FocusHandle, Role, ScrollHandle, Window, div, prelude::*};
+use gpui::{AccessibleAction, App, Context, Div, Role, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, rgb};
+use std::rc::Rc;
 use serde_json::{Value, json};
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
-use super::{array, criterion_table, estimated_span, frequency_unit, number, quantity, sample_cells, source_button, status, table_with_spans, text};
+use super::{array, criterion_table, estimated_span, frequency_unit, number, quantity, sample_cells, status, table_with_spans, text};
 use crate::result_view::measurement::editor::{AnchoredControl, Input, Review, focus, reveal_focus};
 use crate::result_view::network::{impedance, sample_state, scalar};
-use crate::result_view::{Scope, Tab, action};
-use crate::workspace::{Workspace, control, section_title};
+use crate::result_view::{Scope, Tab, workbench::command};
+use crate::workspace::{FocusTarget, Workspace, control, named_control, section_title};
 
 pub(super) struct Draft
 {
@@ -19,6 +20,7 @@ pub(super) struct Draft
     apply: AnchoredControl,
     review: Option<Review>,
     command: Uuid,
+    _changes: Vec<Subscription>,
 }
 
 enum DraftSource
@@ -34,6 +36,12 @@ struct AssessmentDraft
     port: Option<usize>,
     plane: Input,
     reevaluation: bool,
+}
+
+/// @brief 검토한 입력과 확정한 현재 값이 모두 일치할 때만 적용할 수 있다.
+pub(super) fn current_review(checked: &Value, edited: Result<Value>) -> bool
+{
+    edited.is_ok_and(|input| input == *checked)
 }
 
 impl Draft
@@ -57,8 +65,18 @@ impl Draft
 
     fn with_source(source: DraftSource, name: Input, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self {source,name,review:None,command:Uuid::new_v4(),check:AnchoredControl::new(80,scroll,window,cx),
-            apply:AnchoredControl::new(81,scroll,window,cx)}
+        let mut changes = vec![name.observe_change(cx, |_, cx| cx.notify())];
+        if let DraftSource::Assessment(draft) = &source
+        {
+            changes.push(draft.plane.observe_change(cx, |_, cx| cx.notify()));
+        }
+        Self
+        {
+            source, name, review: None, command: Uuid::new_v4(),
+            check: AnchoredControl::new(80, scroll, window, cx),
+            apply: AnchoredControl::new(81, scroll, window, cx),
+            _changes: changes,
+        }
     }
 
     fn input(&self, cx: &App) -> Result<Value>
@@ -99,7 +117,8 @@ impl Draft
 
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
-        let ready = self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true);
+        let current = self.review.as_ref().filter(|review| current_review(&review.input, self.input(cx)));
+        let ready = current.is_some_and(|review| review.candidate["can_apply"] == true);
         let (title, open, accept, cancel_label) = match &self.source
         {
             DraftSource::Assessment(draft) =>
@@ -121,15 +140,25 @@ impl Draft
                     .child(status("target-solver-projection-hash",format!("원래 복소 자료 SHA-256 {}",text(&detail["pin"]["dataset_sha256"]))));
             }
         }
-        panel = panel.child(div().flex().flex_wrap().gap_2()
-            .child(control("target-assessment-preview",open,80).track_focus(&self.check.focus)
-                .anchor_scroll(Some(self.check.anchor.clone())).on_click(cx.listener(preview)))
-            .when(ready,|line| line.child(control("target-assessment-apply",accept,81).track_focus(&self.apply.focus)
-                .anchor_scroll(Some(self.apply.anchor.clone())).on_click(cx.listener(apply))))
-            .child(control("target-assessment-cancel",cancel_label,82).on_click(cx.listener(cancel))));
-        if let Some(review) = &self.review
+        let check = control("target-assessment-preview", open, 80).track_focus(&self.check.focus)
+            .anchor_scroll(Some(self.check.anchor.clone()));
+        let mut actions = div().flex().flex_wrap().gap_2().child(editor_command(check, cx, preview));
+        if ready
+        {
+            let button = control("target-assessment-apply", accept, 81).track_focus(&self.apply.focus)
+                .anchor_scroll(Some(self.apply.anchor.clone()));
+            actions = actions.child(editor_command(button, cx, apply));
+        }
+        let close = control("target-assessment-cancel", cancel_label, 82);
+        panel = panel.child(actions.child(editor_command(close, cx, cancel)));
+        if let Some(review) = current
         {
             panel = panel.child(candidate(&review.candidate));
+        }
+        else if self.review.is_some()
+        {
+            panel = panel.child(status("target-assessment-recheck", "입력이 바뀌었습니다. 다시 검토하십시오.".to_owned())
+                .p_2().text_color(rgb(0x85450b)).bg(rgb(0xfff6e6)));
         }
         panel
     }
@@ -168,14 +197,21 @@ impl AssessmentDraft
                 text(&self.form["name"]),text(&self.form["expected_revision"]))))
             .child(section_title("현재 목표"))
             .child(div().flex().flex_wrap().gap_2().children(targets.iter().enumerate().map(|(index,target)| {
-                source_button(format!("target-assessment-draft-target-{index}"),text(&target["name"]).to_owned(),51,self.target == Some(index))
-                    .on_click(action(cx,move |view,_| {
-                        if let Some(Draft {source:DraftSource::Assessment(draft),review,..}) = view.target_assessment.draft.as_mut()
-                        {
-                            draft.target = Some(index);
-                            *review = None;
-                        }
-                    }))
+                let name = text(&target["name"]);
+                let button = named_control(format!("target-assessment-draft-target-{index}"), name.to_owned(), 76)
+                    .when(self.target == Some(index), |button|
+                    {
+                        button.bg(rgb(0xe7f1ff)).aria_label(format!("{name} · 선택됨"))
+                    });
+                command(button, cx, move |view, _|
+                {
+                    if let Some(Draft { source: DraftSource::Assessment(draft), review, .. }) = view.target_assessment.draft.as_mut()
+                    {
+                        draft.target = Some(index);
+                        *review = None;
+                    }
+                    None
+                })
             })))
             .child(section_title("자료 포트"))
             .child(div().flex().flex_wrap().gap_2().children(ports.iter().enumerate().map(|(index,_)| {
@@ -183,14 +219,20 @@ impl AssessmentDraft
                 let plane = text(&descriptor["reference_planes"][index]);
                 let reference = impedance(&descriptor["z0_ohm"][index]);
                 let label = format!("{}번 {name} · {plane} · {reference}",index + 1);
-                source_button(format!("target-assessment-draft-port-{index}"),label,52,self.port == Some(index))
-                    .on_click(action(cx,move |view,_| {
-                        if let Some(Draft {source:DraftSource::Assessment(draft),review,..}) = view.target_assessment.draft.as_mut()
-                        {
-                            draft.port = Some(index);
-                            *review = None;
-                        }
-                    }))
+                let button = named_control(format!("target-assessment-draft-port-{index}"), label.clone(), 77)
+                    .when(self.port == Some(index), |button|
+                    {
+                        button.bg(rgb(0xe7f1ff)).aria_label(format!("{label} · 선택됨"))
+                    });
+                command(button, cx, move |view, _|
+                {
+                    if let Some(Draft { source: DraftSource::Assessment(draft), review, .. }) = view.target_assessment.draft.as_mut()
+                    {
+                        draft.port = Some(index);
+                        *review = None;
+                    }
+                    None
+                })
             })));
         if let Some(index) = self.target
         {
@@ -211,21 +253,46 @@ impl AssessmentDraft
     }
 }
 
-pub(super) fn buttons(launch: &FocusHandle, prior: bool, cx: &mut Context<Workspace>) -> Div
+/// @brief 화면 밖의 접근성 명령도 현재 입력과 봉인을 확인하는 동작을 공유한다.
+fn editor_command(
+    button: Stateful<Div>, cx: &mut Context<Workspace>,
+    invoke: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
+) -> Stateful<Div>
 {
-    div().flex().flex_wrap().gap_2()
-        .child(control("target-assessment-new","새 평가",71).track_focus(launch)
-            .on_click(cx.listener(|workspace,_,window,cx| begin(workspace,false,window,cx))))
-        .when(prior,|line| line.child(control("target-assessment-reevaluate","재평가",72)
-            .on_click(cx.listener(|workspace,_,window,cx| begin(workspace,true,window,cx)))))
+    let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx| invoke(workspace, window, cx)));
+    let click = activate.clone();
+    button.on_click(move |_, window, cx| click(&(), window, cx))
+        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx))
 }
 
-pub(super) fn solver_button(launch: &FocusHandle, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
+/// @brief 재평가와 새 평가의 복귀 위치를 구분한다.
+pub(super) fn buttons(
+    launch: &FocusTarget, reevaluate: &FocusTarget, prior: bool, cx: &mut Context<Workspace>,
+) -> Div
 {
-    control("target-solver-projection-new","해석 복소 자료 등록",71).track_focus(launch).on_click(cx.listener(begin_solver))
+    let create = editor_command(control("target-assessment-new", "새 평가", 71), cx, |view, window, cx|
+    {
+        begin(view, false, window, cx);
+    });
+    let mut actions = div().flex().flex_wrap().gap_2().child(launch.track(create));
+    if prior
+    {
+        let button = editor_command(control("target-assessment-reevaluate", "재평가", 72), cx, |view, window, cx|
+        {
+            begin(view, true, window, cx);
+        });
+        actions = actions.child(reevaluate.track(button));
+    }
+    actions
 }
 
-fn begin_solver(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+pub(super) fn solver_button(launch: &FocusTarget, cx: &mut Context<Workspace>) -> Div
+{
+    let button = control("target-solver-projection-new", "해석 복소 자료 등록", 71);
+    launch.track(editor_command(button, cx, begin_solver))
+}
+
+fn begin_solver(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let scroll = workspace.scroll.clone();
     let next = workspace.update_results(|view,project| {
@@ -274,7 +341,7 @@ fn begin(workspace: &mut Workspace, reevaluation: bool, window: &mut Window, cx:
     focus(next,window,cx);
 }
 
-fn preview(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn preview(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let next = workspace.update_results(|view,project| {
         let assessment = &mut view.target_assessment;
@@ -301,7 +368,7 @@ fn preview(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &
     focus(next,window,cx);
 }
 
-fn apply(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn apply(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let next = workspace.edit_results(|view,project| {
         let assessment = &mut view.target_assessment;
@@ -329,7 +396,7 @@ fn apply(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mu
                 {
                     assessment.notice = Some("완료 해석의 고정 복소 자료를 등록했습니다.".to_owned());
                 }
-                Some((assessment.launch.clone(),true))
+                Some((assessment.focus_after_read(), true))
             }
             Err(error) =>
             {
@@ -355,13 +422,34 @@ fn apply(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mu
     }
 }
 
-fn cancel(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn cancel(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let next = workspace.update_results(|view,_| {
         let assessment = &mut view.target_assessment;
+        let draft = assessment.draft.as_ref()?;
+        if draft.name.value(cx).is_err()
+        {
+            return Some(draft.name.handle(cx));
+        }
+        let reevaluation = if let DraftSource::Assessment(form) = &draft.source
+        {
+            if form.plane.value(cx).is_err()
+            {
+                return Some(form.plane.handle(cx));
+            }
+            form.reevaluation
+        }
+        else
+        {
+            false
+        };
         assessment.draft = None;
         assessment.error = None;
-        view.detail["source"].is_object().then(|| assessment.launch.clone())
+        if reevaluation && assessment.summary.is_object()
+        {
+            return Some(assessment.reevaluate.handle());
+        }
+        Some(assessment.launch.handle())
     }).flatten();
     focus(next,window,cx);
 }

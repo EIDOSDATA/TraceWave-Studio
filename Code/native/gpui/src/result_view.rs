@@ -427,8 +427,7 @@ impl ResultView
                     .when(!matches!(self.tab, Tab::Studies | Tab::Sweep | Tab::Matching), |side| side.child(self.sources(cx)))
                     .when(self.tab == Tab::Studies, |side| side.child(self.study.render_list(cx)))
                     .when(self.tab == Tab::Sweep, |side| side.child(self.sweep.render_list(cx)))
-                    .when(self.tab == Tab::Matching, |side| side.child(self.matching.render_list(cx)))
-                    .when(self.tab == Tab::Targets, |side| side.child(self.target_assessment.list(&self.detail,cx))))
+                    .when(self.tab == Tab::Matching, |side| side.child(self.matching.render_list(cx))))
                 .child(self.result(project,cx)))
             .when_some(self.error.as_ref(), |panel, error| panel.child(
                 div().id("results-error").accessibility_id("results-error").role(Role::Alert)
@@ -512,7 +511,7 @@ impl ResultView
         }
         if self.tab == Tab::Targets
         {
-            return panel.child(self.target_assessment.render(&self.detail, self.source_identity(), cx));
+            return panel.child(self.target_assessment.render(&self.detail, cx));
         }
         if self.tab == Tab::Advanced
         {

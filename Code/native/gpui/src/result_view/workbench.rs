@@ -46,6 +46,10 @@ impl ResultView
         {
             return content.child(dialog);
         }
+        if self.tab == Tab::Targets && let Some(editor) = self.target_assessment.editor(cx)
+        {
+            return content.child(editor);
+        }
         if !self.docked()
         {
             return content.child(self.related_views(project, cx));
@@ -79,7 +83,7 @@ impl ResultView
     /// @brief 분석 탭에서 제공하는 속성만 오른쪽에 표시한다.
     pub(super) fn docked(&self) -> bool
     {
-        matches!(self.tab, Tab::Network | Tab::Smith | Tab::Power)
+        matches!(self.tab, Tab::Network | Tab::Smith | Tab::Power | Tab::Targets)
     }
 
     fn properties(&self) -> Div
@@ -95,6 +99,7 @@ impl ResultView
             Tab::Network => self.network.properties(&self.detail, self.source_identity()),
             Tab::Smith => self.smith.properties(&self.detail, self.source_identity()),
             Tab::Power => self.power.properties(self),
+            Tab::Targets => self.target_assessment.properties(&self.detail, self.source_identity()),
             _ => self.source_identity(),
         }
     }
@@ -158,6 +163,7 @@ impl ResultView
             Tab::Network => self.network.chart_handle(),
             Tab::Smith => self.smith.chart_handle(),
             Tab::Power => self.power.focus_handle(self),
+            Tab::Targets => self.target_assessment.entry_handle(),
             _ => None,
         }
     }
