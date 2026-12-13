@@ -34,6 +34,10 @@ impl OrbitView
         window: &mut Window, cx: &mut Context<Workspace>,
     ) -> Div
     {
+        if self.section.is_some()
+        {
+            self.focused = false;
+        }
         let n = self.layers.len();
         self.controls.get_or_insert_with(|| Controls::new(n, window, cx));
         let targets = self.controls.as_ref().expect("3D 조작 초점이 필요합니다.");
@@ -57,6 +61,7 @@ impl OrbitView
             .when(!stacked, |view| view.flex_1())
             .child(self.projection(targets, visible, height, cx))
             .child(label("cad-camera", caption))
+            .when(self.focused, |panel| panel.child(label("cad-focus-selection", self.selection_text().0)))
             .child(self.navigation(targets, drawing, visible, cx))
             .when_some(self.source_error.clone().or(error), |panel, message|
             {
@@ -81,7 +86,9 @@ impl OrbitView
             })
             .when_some(self.section.as_ref(), |panel, section| panel.child(section.render(self.envelope, cx)))
             .child(div().w_full().min_w_0().flex().gap_2().when(stacked, |row| row.flex_col())
-                .child(layers).child(canvas).child(properties))
+                .when(!self.focused, |row| row.child(layers))
+                .child(canvas)
+                .when(!self.focused, |row| row.child(properties)))
     }
 
     /// @brief 3D 표시 체크 상자는 원본 도체의 해석·출력 조건 및 2D 보기를 수정하지 않는다.

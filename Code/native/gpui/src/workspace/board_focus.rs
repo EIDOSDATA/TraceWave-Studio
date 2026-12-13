@@ -14,7 +14,7 @@ pub(super) struct BoardFocus
 }
 
 /// @brief 사용자가 배정한 명령이 있으면 안내와 실제 키 처리 모두 기존 배정을 우선한다.
-fn f11_available(keys: DesktopShortcuts) -> bool
+pub(crate) fn f11_available(keys: DesktopShortcuts) -> bool
 {
     ![keys.region, keys.palette, keys.rename].contains(&11)
 }

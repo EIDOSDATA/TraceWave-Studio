@@ -24,7 +24,7 @@ impl OrbitView
     }
 
     /// @brief 동일한 이름이 있어도 몸체 순번과 층을 함께 제시하고 전체 ID는 접근성 이름에 유지한다.
-    fn selection_text(&self) -> (String, String)
+    pub(super) fn selection_text(&self) -> (String, String)
     {
         let Some(index) = self.chosen else
         {
@@ -39,7 +39,7 @@ impl OrbitView
             [] => "연결된 도형 없음".to_owned(),
             ids => format!("원본 도형 {}개", ids.len()),
         };
-        let summary = format!("{name} · {layer} · 몸체 {}번", index + 1);
+        let summary = format!("{name} · {layer} · {}번", index + 1);
         let sources = identity.source_entity_ids.iter().map(Uuid::to_string).collect::<Vec<_>>();
         let details = format!("몸체 {} · 원본 {} · 레이어 {}", identity.id, sources.join(", "), identity.layer_id);
         (summary, details)

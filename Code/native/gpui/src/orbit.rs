@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 mod camera;
 mod controls;
+mod focus;
 mod layout;
 mod projection;
 mod properties;
@@ -35,6 +36,7 @@ pub(crate) struct OrbitView
     frame: Rc<RefCell<Option<Frame>>>,
     chosen: Option<usize>,
     fitted: bool,
+    focused: bool,
     controls: Option<controls::Controls>,
     notice: Option<(String, bool)>,
     source_error: Option<String>,
@@ -60,6 +62,7 @@ impl OrbitView
             frame: Rc::default(),
             chosen: None,
             fitted: false,
+            focused: false,
             controls: None,
             notice: None,
             source_error: None,

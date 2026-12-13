@@ -13,6 +13,7 @@ pub(super) struct Controls
     pub(super) layers: Vec<FocusTarget>,
     pub(super) body: [FocusTarget; 3],
     pub(super) details: FocusTarget,
+    pub(super) layout: FocusTarget,
 }
 
 impl Controls
@@ -26,6 +27,7 @@ impl Controls
             layers: (0..count).map(|i| FocusTarget::new(42 + i as isize, window, cx)).collect(),
             body: std::array::from_fn(|i| FocusTarget::new(76 + i as isize, window, cx)),
             details: FocusTarget::new(79, window, cx),
+            layout: FocusTarget::new(31, window, cx),
         }
     }
 }
@@ -51,7 +53,7 @@ impl OrbitView
         {
             let key = ["", "Home", "End", "", "←", "→", "↑", "↓", "PageUp", "PageDown"][index];
             let help = format!("3D 그림에 초점이 있을 때 {key} 키로 실행합니다.");
-            let button = crate::tool_icons::hint(control(id, title, 32 + index as isize), title, &help, None);
+            let button = crate::tool_icons::hint(control(id, title, 32 + index as isize).px_1(), title, &help, None);
             targets.actions[index].track(action(button, cx,
                 move |workspace, _, cx|
                 {
@@ -69,6 +71,7 @@ impl OrbitView
             .when(self.section.is_some(), |button| button.aria_label("단면 · 선택됨")
                 .text_color(rgb(0xffffff)).bg(rgb(0x1464ce))), cx, Workspace::toggle_cad_section);
         div().w_full().min_w_0().flex().flex_wrap().items_center().gap_1()
+            .when(self.section.is_none(), |bar| bar.child(self.focus_button(targets, cx)))
             .child(targets.actions[0].track(reload))
             .child(camera(1, "cad-fit", "전체 보기", Action::Fit, cx))
             .when(self.chosen.is_some(), |bar| bar.child(camera(2, "cad-fit-selection", "선택 맞춤", Action::Selection, cx)))
@@ -77,8 +80,8 @@ impl OrbitView
             .child(camera(5, "cad-right", "오른쪽 회전", Action::Turn(0.3), cx))
             .child(camera(6, "cad-tilt", "위로 회전", Action::Tilt(0.18), cx))
             .child(camera(7, "cad-down", "아래 회전", Action::Tilt(-0.18), cx))
-            .child(camera(8, "cad-enlarge", "CAD 확대", Action::Scale(1.25), cx))
-            .child(camera(9, "cad-reduce", "CAD 축소", Action::Scale(0.8), cx))
+            .child(camera(8, "cad-enlarge", "확대", Action::Scale(1.25), cx))
+            .child(camera(9, "cad-reduce", "축소", Action::Scale(0.8), cx))
     }
 }
 

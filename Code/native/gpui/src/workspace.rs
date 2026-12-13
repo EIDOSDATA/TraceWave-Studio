@@ -17,6 +17,7 @@ use crate::result_view::ResultView;
 
 mod board_edit;
 mod board_focus;
+pub(crate) use board_focus::f11_available;
 mod board_tools;
 mod commands;
 mod compact_design;
@@ -1013,7 +1014,7 @@ impl Render for Workspace
         }
         if self.pane == Pane::Cad
         {
-            let contents = view
+            let contents = view.on_key_down(cx.listener(Self::cad_focus_key))
                 .when_some(self.orbit.as_mut(), |panel, orbit|
                 {
                     panel.child(orbit.render(self.project.saved_revision(), self.project.head(), &self.drawing,
