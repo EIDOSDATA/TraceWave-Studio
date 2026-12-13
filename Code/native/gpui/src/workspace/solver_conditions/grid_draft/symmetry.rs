@@ -62,7 +62,10 @@ impl SymmetryDraft
                     .when(active, |button| button.bg(rgb(0xdceaf8)))
                     .on_click(cx.listener(move |view, _, _, cx| view.set_pec_axis(axis, cx)))
             })))
-            .when(self.axis.is_some(), |pane| pane.child(div().max_w(px(260.)).child(self.position.clone())))
+            .when(self.axis.is_some(), |pane| pane
+                .child(div().max_w(px(260.)).child(self.position.clone()))
+                .child(super::unsupported("solver-pec-blocked",
+                    "PEC 대칭 반영역은 조건만 저장합니다. 전체 영역의 일반 PEC 경계로 대체하지 않으며 네이티브 계산은 차단됩니다.")))
     }
 }
 
@@ -72,7 +75,7 @@ impl Workspace
     {
         if let Some(view) = &mut self.conditions
         {
-            if let Some(draft) = &mut view.grid_draft
+            if let Some(draft) = view.grid_draft.as_mut().filter(|draft| !draft.composing(cx))
             {
                 draft.symmetry.axis = axis;
                 view.error = None;

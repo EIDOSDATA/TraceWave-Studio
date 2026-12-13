@@ -85,7 +85,7 @@ pub(super) struct ConditionsView
     radiation_draft: Option<RadiationDraft>,
     loss_draft: Option<LossDraft>,
     pending: Option<(Uuid, Uuid)>,
-    grid_focus: FocusHandle,
+    grid_focus: FocusTarget,
     termination_focus: FocusHandle,
     field_focus: FocusHandle,
     radiation_focus: FocusHandle,
@@ -107,7 +107,7 @@ impl ConditionsView
         Self {
             revision: None, section: Section::Frequency, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
             grid_draft: None, termination_draft: None, field_draft: None, radiation_draft: None, loss_draft: None, pending: None,
-            grid_focus: cx.focus_handle().tab_index(43).tab_stop(true),
+            grid_focus: FocusTarget::new(43, window, cx),
             termination_focus: cx.focus_handle().tab_index(43).tab_stop(true),
             field_focus: cx.focus_handle().tab_index(44).tab_stop(true),
             radiation_focus: cx.focus_handle().tab_index(45).tab_stop(true),
@@ -176,7 +176,7 @@ fn condition_card(condition: &Value) -> Div
         .child(section_title(text(&condition["name"]).to_owned()).text_base().font_weight(gpui::FontWeight::SEMIBOLD))
 }
 
-fn condition_detail(condition: &Value, targets: &[Value], preview: Option<&MeshPreview>, edit_focus: Option<&FocusHandle>,
+fn condition_detail(condition: &Value, targets: &[Value], preview: Option<&MeshPreview>, edit_focus: Option<&FocusTarget>,
     cx: &mut Context<Workspace>) -> Div
 {
     let settings = &condition["settings"];
@@ -197,8 +197,9 @@ fn condition_detail(condition: &Value, targets: &[Value], preview: Option<&MeshP
     }).collect();
     condition_card(condition).child(div().flex().flex_wrap().gap_2().child(control("solver-preview-open", "격자 미리보기", 42)
             .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx))))
-            .when_some(edit_focus, |row, focus| row.child(control("solver-grid-draft-open", "새 격자 조건 편집", 43)
-                .track_focus(focus).on_click(cx.listener(|view, _, window, cx| view.open_grid_draft(window, cx))))))
+            .when_some(edit_focus, |row, focus| row.child(focus.track(
+                control("solver-grid-draft-open", "새 격자 조건 편집", 43)
+                    .on_click(cx.listener(|view, _, window, cx| view.open_grid_draft(window, cx)))))))
         .when_some(preview, |card, preview| card.child(preview.render(Section::Grid, cx)))
         .child(section_title("격자"))
         .child(table_with_spans("solver-condition-grid", "저장 격자", &["수량", "저장 값"], &[2, 1], spacing))

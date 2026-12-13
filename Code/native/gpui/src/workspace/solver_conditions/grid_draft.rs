@@ -18,6 +18,13 @@ use boundary::BoundaryDraft;
 use local_mesh::LocalMeshDraft;
 use symmetry::SymmetryDraft;
 
+/// @brief 저장할 수 있는 조건과 네이티브 계산 가능 여부를 구분한다.
+fn unsupported(id: &'static str, message: &'static str) -> gpui::Stateful<Div>
+{
+    div().id(id).accessibility_id(id).role(Role::Status).aria_label(message)
+        .p_2().bg(gpui::rgb(0xfff6e6)).text_sm().text_color(gpui::rgb(0x804000)).child(message)
+}
+
 const FIELDS: [(&str, &str, &str, &str); 5] = [
     ("solver-grid-name", "새 조건 이름", "name", "condition.name"),
     ("solver-grid-size", "최대 셀 크기 (mm)", "grid_mm", "settings.grid_mm"),
@@ -56,13 +63,20 @@ impl GridDraft
         });
         let air = AirDraft::new(&record["settings"]["mesh_policy"], cx);
         let symmetry = SymmetryDraft::new(&record["settings"]["symmetry_plane"], cx);
-        let boundary = BoundaryDraft::new(&record["settings"]["boundary_conditions"], scroll.clone(), window, cx);
+        let boundary = BoundaryDraft::new(&record["settings"]["boundary_conditions"], window, cx)?;
         let local = LocalMeshDraft::new(rows(&record["settings"]["local_mesh"]), targets, scroll.clone(), cx);
         let apply_focus = cx.focus_handle().tab_index(90).tab_stop(true);
         let actions = ScrollAnchor::for_handle(scroll);
         let reveal = scroll_focus(&apply_focus, &actions, window, cx);
         Ok(Self { revision, source, source_name: text(&record["name"]).to_owned(), command: Uuid::new_v4(), inputs, air, symmetry, boundary,
             local, apply_focus, actions, _scroll: reveal })
+    }
+
+    /// @brief 입력 중인 문자를 확정하기 전에 편집 항목을 숨기거나 초안을 닫지 않는다.
+    fn composing(&self, cx: &Context<Workspace>) -> bool
+    {
+        self.local.composing(cx) || self.air.composing(cx) || self.symmetry.composing(cx)
+            || self.inputs.iter().any(|input| input.read(cx).committed_value().is_none())
     }
 
     fn apply(&self, project: &mut Project, cx: &Context<Workspace>) -> Result<MoveReceipt>
@@ -105,14 +119,17 @@ impl GridDraft
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
         div().flex().flex_col().gap_2()
-            .child(section_title("새 격자 조건 편집"))
-            .child(label("solver-grid-source", format!("기준 조건 {}", self.source_name)))
-            .child(div().flex().flex_wrap().gap_2().children(self.inputs.iter().map(|input|
-                div().flex_1().min_w(px(175.)).child(input.clone()))))
+            .child(label("solver-grid-source", format!("새 격자 조건 · 기준 조건 {}", self.source_name)))
+            .child(self.inputs[0].clone())
+            .child(div().flex().flex_wrap().gap_2().children(self.inputs[1..].iter().map(|input|
+                div().flex_1().min_w(px(195.)).child(input.clone()))))
             .child(self.air.render(cx))
             .child(self.symmetry.render(cx))
             .child(self.boundary.render(cx))
             .child(self.local.render(cx))
+            .child(label("solver-grid-estimate-policy",
+                "셀 수와 메모리는 저장 후 미리보기에서 추정합니다. 격자 설정만으로 수렴이나 RF 정확도를 판정할 수 없습니다.".to_owned())
+                .bg(gpui::rgb(0xfff6e6)).p_2())
             .when_some(error, |pane, error| pane.child(div().id("solver-grid-error").accessibility_id("solver-grid-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
             .child(div().id("solver-grid-actions").anchor_scroll(Some(self.actions.clone())).flex().gap_2()
@@ -226,8 +243,7 @@ impl Workspace
         {
             return;
         };
-        if draft.local.composing(cx) || draft.air.composing(cx) || draft.symmetry.composing(cx)
-            || draft.inputs.iter().any(|input| input.read(cx).committed_value().is_none())
+        if draft.composing(cx)
         {
             return;
         }
@@ -246,6 +262,10 @@ impl Workspace
     {
         if let Some(view) = &mut self.conditions
         {
+            if view.grid_draft.as_ref().is_some_and(|draft| draft.composing(cx))
+            {
+                return;
+            }
             view.grid_draft = None;
             view.error = None;
             view.grid_focus.focus(window, cx);

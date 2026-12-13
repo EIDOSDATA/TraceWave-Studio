@@ -1,101 +1,165 @@
-//! @brief 격자 초안에서 여섯 면의 경계를 고르거나 미정으로 남긴다.
+//! @brief 여섯 경계의 원문과 지정 상태를 구분하고 선택한 면에만 조건을 적용한다.
 
 use super::{Workspace, control, label, section_title};
 use super::super::FACES;
-use crate::workspace::{named_control, scroll_focus};
-use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, rgb};
+use crate::workspace::{FocusTarget, named_control, named_control_frame};
+use gpui::{AccessibleAction, Context, Div, Role, Stateful, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 use tracewave_core::{Error, Result};
 
 const MODES: [&str; 4] = ["PML_8", "MUR", "PEC", "PMC"];
 pub(super) const FIELD_PATH: &str = "settings.boundary_conditions";
+type Faces = [Option<&'static str>; FACES.len()];
 
 pub(super) struct BoundaryDraft
 {
-    values: [Option<&'static str>; FACES.len()],
+    values: Faces,
     active: usize,
-    face_focus: [FocusHandle; FACES.len()],
-    anchor: ScrollAnchor,
-    _scroll: Subscription,
+    focus: [FocusTarget; 12],
+}
+
+/// @brief 생략한 원문을 그대로 유지하고 형식이 다른 경계를 모두 미정으로 바꾸지 않는다.
+fn saved(raw: &Value) -> Result<Faces>
+{
+    if raw.is_null()
+    {
+        return Ok([None; FACES.len()]);
+    }
+    let values = std::array::from_fn(|index| MODES.into_iter().find(|mode| raw[index] == *mode));
+    if raw.as_array().map(Vec::len) != Some(FACES.len()) || values.iter().any(Option::is_none)
+    {
+        return Err(Error::FieldContext
+        {
+            cause: Box::new(Error::Unsupported("원래 여섯 경계를 확인할 수 없어 조건을 바꾸지 않았습니다.")),
+            path: FIELD_PATH,
+        });
+    }
+    Ok(values)
+}
+
+/// @brief 일부만 지정한 초안은 저장하지 않으며 다른 면에 물리 값을 채우지 않는다.
+fn complete(values: Faces) -> Result<Option<[&'static str; FACES.len()]>>
+{
+    if values.iter().all(Option::is_none)
+    {
+        return Ok(None);
+    }
+    if values.iter().any(Option::is_none)
+    {
+        return Err(Error::FieldContext
+        {
+            cause: Box::new(Error::Schema("경계를 저장하려면 여섯 면의 조건을 모두 지정하십시오.")),
+            path: FIELD_PATH,
+        });
+    }
+    Ok(Some(values.map(|mode| mode.unwrap_or_default())))
 }
 
 impl BoundaryDraft
 {
-    pub(super) fn new(raw: &Value, scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    /// @brief 면과 모드 및 일괄 조작의 초점 위치를 개별 추적한다.
+    pub(super) fn new(raw: &Value, window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
     {
-        let values = std::array::from_fn(|index| MODES.into_iter().find(|mode| raw[index] == *mode));
-        let face_focus: [FocusHandle; FACES.len()] = std::array::from_fn(|index|
-            cx.focus_handle().tab_index(47 + index as isize).tab_stop(true));
-        let anchor = ScrollAnchor::for_handle(scroll);
-        let reveal = scroll_focus(&face_focus[0], &anchor, window, cx);
-        Self { values, active: 0, face_focus, anchor, _scroll: reveal }
+        let values = saved(raw)?;
+        let focus = std::array::from_fn(|index| FocusTarget::new(47 + index as isize, window, cx));
+        Ok(Self { values, active: 0, focus })
     }
 
-    /// @brief 여섯 경계를 전부 지정한 경우에만 공개 조건에 배열을 전달한다.
     pub(super) fn values(&self) -> Result<Option<[&'static str; FACES.len()]>>
     {
-        if self.values.iter().all(Option::is_none)
-        {
-            return Ok(None);
-        }
-        if self.values.iter().any(Option::is_none)
-        {
-            return Err(Error::FieldContext { cause: Box::new(Error::Schema("경계를 저장하려면 여섯 면의 조건을 모두 지정하십시오.")),
-                path: FIELD_PATH });
-        }
-        Ok(Some(self.values.map(|mode| mode.unwrap_or_default())))
+        complete(self.values)
     }
 
+    /// @brief 지정하지 않은 첫 면으로 돌아가 나머지 선택을 보존한다.
     pub(super) fn focus_error(&mut self, window: &mut Window, cx: &mut Context<Workspace>)
     {
         self.active = self.values.iter().position(Option::is_none).unwrap_or(self.active);
-        self.anchor.scroll_to(window, cx);
-        self.face_focus[self.active].focus(window, cx);
+        self.focus[self.active].focus(window, cx);
     }
 
+    /// @brief 각 면은 한 행으로 고정하고 좁은 창에서는 조건 선택을 표 아래로 배치한다.
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        let controls = FACES.into_iter().enumerate().map(|(index, face)| {
-            let title = format!("{face} · {}", self.values[index].unwrap_or("미정"));
-            named_control(format!("solver-boundary-face-{index}"), title, 47 + index as isize)
-                .track_focus(&self.face_focus[index]).aria_selected(index == self.active)
-                .when(index == self.active, |button| button.bg(rgb(0xdceaf8)))
-                .on_click(cx.listener(move |view, _, _, cx| view.change_boundary(|draft| draft.active = index, cx)))
-        });
-        let options = MODES.into_iter().enumerate().map(|(index, mode)| {
-            let selected = self.values[self.active] == Some(mode);
-            named_control(format!("solver-boundary-mode-{mode}"), mode, 53 + index as isize).role(Role::RadioButton)
-                .aria_label(format!("{} 경계 {mode}", FACES[self.active])).aria_selected(selected)
-                .when(selected, |button| button.bg(rgb(0xdceaf8)))
-                .on_click(cx.listener(move |view, _, _, cx| view.change_boundary(|draft| {
-                    draft.values[draft.active] = Some(mode);
-                }, cx)))
-        });
-        div().id("solver-boundary-anchor").anchor_scroll(Some(self.anchor.clone())).flex().flex_col().gap_1()
-            .child(section_title("여섯 면 경계"))
-            .child(div().flex().flex_wrap().gap_2().children(controls))
+        let count = self.values.iter().flatten().count();
+        let state = match count
+        {
+            0 => "미정 · 입력을 비워 둡니다.".to_owned(),
+            6 => "6/6면 지정 · 저장 후 미리보기에서 실제 경계 위치를 확인하세요.".to_owned(),
+            _ => format!("{count}/6면 지정 · 남은 면을 지정하거나 모두 미정으로 두세요."),
+        };
+        let faces = div().min_w(px(285.)).flex_1().flex().flex_col()
+            .child(div().grid().grid_cols(3).px_2().py_1().bg(rgb(0xedf2f8))
+                .child("경계면").child("조건").child("준비 상태"))
+            .children(FACES.into_iter().enumerate().map(|(index, face)|
+            {
+                let mode = self.values[index].unwrap_or("미정");
+                let ready = if self.values[index].is_some() { "지정됨" } else { "입력 필요" };
+                let selected = self.active == index;
+                let row = named_control_frame(format!("solver-boundary-face-{index}"),
+                    format!("{face} · {mode} · {ready}"), 47 + index as isize)
+                    .aria_selected(selected).w_full().grid().grid_cols(3).rounded(px(0.))
+                    .border_color(rgb(0xd5deea)).bg(rgb(0xffffff))
+                    .when(selected, |button| button.bg(rgb(0xe7f1ff)).text_color(rgb(0x1157b3)))
+                    .focus(|button| button.border_color(rgb(0x1464ce)))
+                    .child(face).child(mode).child(ready);
+                self.action(index, row, cx)
+            }));
+        let choices = div().min_w(px(230.)).flex_1().flex().flex_col().gap_2()
             .child(label("solver-boundary-active", format!("{} 경계 조건", FACES[self.active])))
-            .child(div().flex().flex_wrap().gap_2().children(options))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(control("solver-boundary-fill", "모든 면을 PML_8로 지정", 57)
-                    .on_click(cx.listener(|view, _, _, cx| view.change_boundary(|draft| draft.values.fill(Some("PML_8")), cx))))
-                .child(control("solver-boundary-clear", "모든 면을 미정으로", 58)
-                    .on_click(cx.listener(|view, _, _, cx| view.change_boundary(|draft| draft.values.fill(None), cx)))))
+            .child(div().flex().flex_wrap().gap_1().children(MODES.into_iter().enumerate().map(|(index, mode)|
+            {
+                let selected = self.values[self.active] == Some(mode);
+                let option = named_control(format!("solver-boundary-mode-{mode}"), mode, 53 + index as isize)
+                    .role(Role::RadioButton).aria_label(format!("{} 경계 {mode}", FACES[self.active]))
+                    .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)));
+                self.action(6 + index, option, cx)
+            })))
+            .child(self.action(10, control("solver-boundary-fill", "모든 면을 PML_8로 지정", 57), cx))
+            .child(self.action(11, control("solver-boundary-clear", "모든 면을 미정으로", 58), cx))
+            .child(label("solver-boundary-policy", "일반 PEC 경계와 급전 대칭면은 별도 조건입니다.".to_owned()));
+        div().id("solver-boundary-anchor").flex().flex_col().gap_1().text_sm().text_color(rgb(0x20344c))
+            .child(section_title("해석 영역의 경계").text_sm())
+            .child(label("solver-boundary-readiness", state).p_2()
+                .bg(rgb(if (1..6).contains(&count) { 0xfff6e6 } else { 0xf4f7fb })))
+            .child(div().flex().flex_wrap().gap_3().child(faces).child(choices))
+    }
+
+    /// @brief 접근성 선택과 클릭 모두 같은 초점과 원문 보존 규칙을 사용한다.
+    fn action(&self, index: usize, control: Stateful<Div>, cx: &mut Context<Workspace>) -> Div
+    {
+        let invoke = cx.listener(move |view, _: &(), window, cx| view.select_boundary(index, window, cx));
+        self.focus[index].track(control
+            .on_click(cx.listener(move |view, _, window, cx| view.select_boundary(index, window, cx)))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| invoke(&(), window, cx)))
     }
 }
 
 impl Workspace
 {
-    fn change_boundary(&mut self, change: impl FnOnce(&mut BoundaryDraft), cx: &mut Context<Self>)
+    /// @brief 조합 중에는 선택을 바꾸지 않는다. 일괄 지정은 사용자가 해당 조작을 선택했을 때만 한다.
+    fn select_boundary(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(view) = &mut self.conditions
+        let Some(view) = &mut self.conditions else
         {
-            if let Some(draft) = &mut view.grid_draft
+            return;
+        };
+        if let Some(draft) = view.grid_draft.as_mut().filter(|draft| !draft.composing(cx))
+        {
+            let boundary = &mut draft.boundary;
+            match index
             {
-                change(&mut draft.boundary);
-                view.error = None;
-                cx.notify();
+                0..=5 => boundary.active = index,
+                6..=9 => boundary.values[boundary.active] = Some(MODES[index - 6]),
+                10 => boundary.values.fill(Some("PML_8")),
+                11 => boundary.values.fill(None),
+                _ => return,
             }
+            boundary.focus[index].focus(window, cx);
+            view.error = None;
+            cx.notify();
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

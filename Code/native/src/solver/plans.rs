@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 use uuid::Uuid;
 
+mod grid_xml;
+
 pub(crate) const NATIVE_PCB_PROFILE: &str = pcb::SETTINGS_SCHEMA;
 pub(crate) const NATIVE_RUNTIME_PROFILE: &str = "tracewave.openems.native/0.1";
 pub(crate) const OPENEMS_VERSION: &str = "0.37.0";
@@ -112,7 +114,13 @@ pub(crate) fn prepare_native_plan(plan: &Value) -> Result<PreparedInputs>
     let cells = lines.map(|count| count - 1);
     let recording = case.resolve_fields()?;
     let surface = case.resolve_radiation()?;
-    let xml = (0..case.ports.len()).map(|port| case.xml(port, recording.as_ref(), surface.as_ref())).collect();
+    let mut xml = Vec::with_capacity(case.ports.len());
+    for port in 0..case.ports.len()
+    {
+        let input = case.xml(port, recording.as_ref(), surface.as_ref());
+        grid_xml::verify(&input, &case.mesh_mm, case.boundaries())?;
+        xml.push(input);
+    }
     let mut mesh_statistics = json!({"grid_line_counts":lines,"cells_by_axis":cells,"cells":cells.into_iter().product::<usize>(),
         "unit":"mm","port_excitations":case.ports.len(),"max_timesteps":case.timesteps});
     if let Some(rules) = projection["auto_mesh"].get("local_mesh")

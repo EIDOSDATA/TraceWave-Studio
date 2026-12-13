@@ -81,7 +81,7 @@ impl Workspace
     {
         if let Some(view) = &mut self.conditions
         {
-            if let Some(draft) = &mut view.grid_draft
+            if let Some(draft) = view.grid_draft.as_mut().filter(|draft| !draft.composing(cx))
             {
                 draft.air.enabled = enabled;
                 view.error = None;

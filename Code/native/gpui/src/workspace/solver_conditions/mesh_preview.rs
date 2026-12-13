@@ -56,7 +56,38 @@ pub(super) fn blockers(report: &Value, title: &'static str) -> Div
         let path = issue["details"]["field_path"].as_str().unwrap_or("");
         (format!("solver-mesh-blocker-{index}"), vec![text(&issue["code"]).to_owned(), message.to_owned(), path.to_owned()])
     }).collect();
-    pane.child(table_with_spans("solver-mesh-blockers", title, &["코드", "진단", "입력 위치"], &[2, 5, 3], data))
+    pane.when_some(grid_status(issues), |pane, reason| pane.child(
+        div().id("solver-mesh-native-blocked").accessibility_id("solver-mesh-native-blocked")
+            .role(Role::Alert).aria_label(reason).p_2().bg(rgb(0xfff6e6)).text_color(rgb(0x804000)).child(reason)))
+        .child(table_with_spans("solver-mesh-blockers", title, &["코드", "진단", "입력 위치"], &[2, 5, 3], data))
+}
+
+/// @brief 네이티브 계산이 실제로 거부한 설정에만 구체적인 미지원 사유를 덧붙인다.
+fn grid_status(issues: &[Value]) -> Option<&'static str>
+{
+    issues.iter().filter(|issue| issue["code"] == "E_UNSUPPORTED").find_map(|issue|
+    {
+        match issue["details"]["field_path"].as_str()
+        {
+            Some("settings.symmetry_plane") =>
+                Some("급전 PEC 대칭 반영역을 지원하지 않아 격자를 생성하지 않았습니다. 일반 PEC 경계와 구분됩니다."),
+            Some("settings.local_mesh") =>
+                Some("급전과 명시 간극만 계산할 수 있습니다. 비아·개구 규칙을 생략한 대체 격자는 생성하지 않습니다."),
+            _ => None,
+        }
+    })
+}
+
+/// @brief 실제 세 축의 선 개수로 셀 수를 확인한다. 미리보기의 격자점 개수와 구분한다.
+fn grid_extent(mesh: &Value) -> Option<String>
+{
+    let line_counts = AXES.map(|(key, _)| rows(&mesh["lines_mm"][key]).len());
+    let cells = line_counts.into_iter().try_fold(1usize, |total, lines|
+    {
+        total.checked_mul(lines.checked_sub(1)?).filter(|count| *count > 0)
+    })?;
+    let [x, y, z] = line_counts;
+    Some(format!("격자선 X {x} · Y {y} · Z {z}개  /  셀 {cells}개"))
 }
 
 fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, gap: Option<usize>, rule: Option<usize>,
@@ -85,6 +116,8 @@ fn mesh_detail(report: &Value, active: usize, selected: Option<usize>, gap: Opti
         (format!("solver-mesh-axis-row-{index}"), vec![title.to_owned(), value])).collect();
     div().flex().flex_col().gap_2()
         .child(label("solver-mesh-revision", format!("미리보기 개정 {}", text(&report["revision_id"]))))
+        .when_some(grid_extent(mesh), |pane, summary| pane.child(label("solver-mesh-coordinate-summary", summary)
+            .p_2().bg(rgb(0xeaf3ff)).text_color(rgb(0x20344c))))
         .child(label("solver-mesh-estimate", format!("예상 격자점 {} · 예상 메모리 {}",
             shown(&report["estimated"]["estimated_grid_points"], "개"),
             shown(&report["estimated"]["estimated_memory_bytes"], "바이트"))))
@@ -146,9 +179,9 @@ fn boundary(axis: &Value, side: usize) -> String
 {
     let mode = text(&axis["boundary_modes"][side]);
     let position = shown(&axis["pml_inner_mm"][side], "mm");
-    if axis["pml_cells"][side].as_u64().is_some_and(|cells| cells > 0)
+    if let Some(cells) = axis["pml_cells"][side].as_u64().filter(|cells| *cells > 0)
     {
-        return format!("{mode} · 안쪽 {position}");
+        return format!("{mode} · 안쪽 {position} · {cells}셀");
     }
     format!("{mode} · 위치 {position}")
 }

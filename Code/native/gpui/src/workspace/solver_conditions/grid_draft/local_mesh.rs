@@ -120,6 +120,13 @@ impl LocalMeshDraft
     {
         let pane = div().id("solver-local-mesh-anchor").anchor_scroll(Some(self.anchor.clone()))
             .flex().flex_col().gap_2().child(section_title("국부 격자"));
+        let blocked = self.saved.iter().any(|rule| matches!(rule["kind"].as_str(), Some("via" | "surface_opening")))
+            || self.edit.as_ref().is_some_and(|edit|
+            {
+                matches!(&edit.target, RuleTarget::Object(object) if object.kind != ObjectKind::Port)
+            });
+        let pane = pane.when(blocked, |panel| panel.child(super::unsupported("solver-local-mesh-blocked",
+            "비아와 표면층 개구의 국부 규칙은 원본과 설정만 저장합니다. 현재 네이티브 계산은 급전과 명시 간극만 지원합니다.")));
         if let Some(edit) = &self.edit
         {
             return pane.child(edit.render(cx));
@@ -232,7 +239,7 @@ impl Workspace
     {
         if let Some(view) = &mut self.conditions
         {
-            if let Some(grid) = &mut view.grid_draft
+            if let Some(grid) = view.grid_draft.as_mut().filter(|grid| !grid.composing(cx))
             {
                 let local = &mut grid.local;
                 let slot = index.unwrap_or(local.saved.len());
@@ -268,7 +275,7 @@ impl Workspace
     {
         if let Some(view) = &mut self.conditions
         {
-            if let Some(grid) = &mut view.grid_draft
+            if let Some(grid) = view.grid_draft.as_mut().filter(|grid| !grid.composing(cx))
             {
                 if let Some(edit) = grid.local.edit.take()
                 {
