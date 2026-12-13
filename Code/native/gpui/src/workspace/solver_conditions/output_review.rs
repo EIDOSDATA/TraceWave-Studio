@@ -59,17 +59,38 @@ pub(super) fn overview(settings: &Value) -> Div
     div().child(table_with_spans("solver-output-records", "기록할 자료", &["기록", "저장 조건"], &[3, 2], data))
 }
 
+/// @brief 자원 표와 메시 속성에서 같은 처리율 범위와 표시 정밀도를 쓴다.
+pub(super) fn time_range(estimate: &Value) -> String
+{
+    match (estimate["wall_seconds_low"].as_f64(), estimate["wall_seconds_high"].as_f64())
+    {
+        (Some(low), Some(high)) => format!("{low:.2}–{high:.2} 초"),
+        _ => "미정".to_owned(),
+    }
+}
+
+/// @brief 추정 범위 전체가 계획 상한을 넘는 경우와 일부만 넘는 경우를 구분한다.
+pub(super) fn time_overrun(estimate: &Value) -> Option<&'static str>
+{
+    let high = estimate["wall_seconds_high"].as_f64()?;
+    let limit = estimate["plan_wall_limit_seconds"].as_f64()?;
+    if high <= limit
+    {
+        return None;
+    }
+    if estimate["wall_seconds_low"].as_f64().is_some_and(|low| low > limit)
+    {
+        return Some("예상 하한도 초과");
+    }
+    Some("초과 가능")
+}
+
 /// @brief 계획의 참고 처리율, 예상 저장량과 명시한 실행 한도를 실제 계측값과 구분해 표시한다.
 pub(super) fn budget(report: &Value) -> Div
 {
     let estimate = &report["execution_estimate"];
-    let estimated_time = match (estimate["wall_seconds_low"].as_f64(), estimate["wall_seconds_high"].as_f64())
-    {
-        (Some(low), Some(high)) => format!("{low:.2}–{high:.2} 초"),
-        _ => "미정".to_owned(),
-    };
     let data = [
-        ("time", "기준 처리율의 계산 시간", estimated_time),
+        ("time", "기준 처리율의 계산 시간", time_range(estimate)),
         ("memory", "예상 메모리", shown(&estimate["memory_bytes"], "바이트")),
         ("raw", "예상 원시 출력", shown(&estimate["raw_output_bytes"], "바이트")),
         ("steps", "최대 계산 단계", shown(&estimate["max_timesteps"], "단계")),
@@ -87,13 +108,7 @@ pub(super) fn budget(report: &Value) -> Div
 /// @brief 입력 검사와 자원 표에는 같은 추정치 경고를 표시하고 실행 차단 판정은 코어에 맡긴다.
 pub(super) fn time_warning(report: &Value, id: &'static str) -> Option<gpui::Stateful<Div>>
 {
-    let estimate = &report["execution_estimate"];
-    let high = estimate["wall_seconds_high"].as_f64()?;
-    let limit = estimate["plan_wall_limit_seconds"].as_f64()?;
-    if high <= limit
-    {
-        return None;
-    }
+    time_overrun(&report["execution_estimate"])?;
     Some(label(id, "높은 쪽 시간 추정치가 계획의 최대 한도를 넘습니다.".to_owned())
         .px_2().py_1().rounded(px(3.)).border_1().border_color(rgb(0xf1cb86))
         .bg(rgb(0xfff8e8)).text_color(rgb(0x804800)))
@@ -102,8 +117,25 @@ pub(super) fn time_warning(report: &Value, id: &'static str) -> Option<gpui::Sta
 #[cfg(test)]
 mod tests
 {
-    use super::time_warning;
+    use super::{time_overrun, time_range, time_warning};
     use serde_json::json;
+
+    /// @brief 급전 수가 다른 두 추정과 경곗값을 대조하고 누락값을 0초로 표시하지 않는다.
+    #[test]
+    fn mesh_range_and_plan_limit_share_the_same_estimate()
+    {
+        let mut cost = json!({"wall_seconds_low":132.82, "wall_seconds_high":398.46, "plan_wall_limit_seconds":240});
+        assert_eq!(time_range(&cost), "132.82–398.46 초");
+        assert_eq!(time_overrun(&cost), Some("초과 가능"));
+        cost["wall_seconds_low"] = json!(240);
+        assert_eq!(time_overrun(&cost), Some("초과 가능"));
+        cost["wall_seconds_low"] = json!(294.78);
+        cost["wall_seconds_high"] = json!(884.33);
+        assert_eq!(time_overrun(&cost), Some("예상 하한도 초과"));
+        cost["wall_seconds_low"] = json!(null);
+        assert_eq!(time_range(&cost), "미정");
+        assert_eq!(time_overrun(&cost), Some("초과 가능"));
+    }
 
     /// @brief 급전별 제한과 전체 실행 한도를 구분하고 경곗값이나 미정값에서 초과로 단정하지 않는다.
     #[test]

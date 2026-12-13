@@ -63,6 +63,32 @@ function Assert-SolverReviewPage($Window, [string] $Id, [string] $Title)
     Assert-SolverReviewFocus $Window 'solver-input-heading'
 }
 
+# @brief 속성과 자원 표의 셀 수, 메모리, 처리 시간, 실행 한도가 같은 계산 입력을 가리키는지 검사한다.
+function Assert-MeshProperties($Window)
+{
+    $rows = @(
+        @('cells', 'solver-review-mesh-resource-1-1', '셀 '),
+        @('memory', 'solver-output-budget-memory-1', '메모리 '),
+        @('time', 'solver-output-budget-time-1', '예상 시간 ')
+    )
+    foreach ($row in $rows)
+    {
+        $summary = (Get-SolverReviewElement $Window "solver-review-mesh-$($row[0])").Current.Name
+        $detail = (Get-SolverReviewElement $Window $row[1]).Current.Name
+        if (!$detail -or $summary -cne ($row[2] + $detail))
+        {
+            throw "메시 속성과 상세 표 불일치 · $summary · $detail"
+        }
+    }
+    $limit = (Get-SolverReviewElement $Window 'solver-output-budget-time-limit-1').Current.Name
+    $message = (Get-SolverReviewElement $Window 'solver-review-mesh-limit').Current.Name
+    if (!$limit -or !$message.Contains("상한 $limit") -or
+        (Get-SolverReviewElement $Window 'solver-review-mesh-basis').Current.Name -cne '현재 입력의 추정치 · 미계측')
+    {
+        throw '실행 상한과 추정 근거를 확인할 수 없습니다.'
+    }
+}
+
 <#
 .SYNOPSIS
     @brief 준비나 해석을 요청하지 않고 입력 보고서와 메시·자원 사이를 왕복한다.
@@ -104,6 +130,7 @@ function Test-SolverReview($Window, [string] $Folder)
     }
     $mesh.Select()
     Assert-SolverReviewPage $Window 'solver-review-mesh-tab' '메시와 자원'
+    Assert-MeshProperties $Window
     $resources = 'solver-review-mesh-resources-focus'
     foreach ($id in @('solver-input-check', 'solver-input-conditions', 'solver-review-mesh-plot-focus', $resources,
         'solver-review-mesh-detail', 'solver-input-study', 'solver-input-study-progress'))
@@ -127,5 +154,5 @@ function Test-SolverReview($Window, [string] $Folder)
     {
         throw '실행 전 검토에서 프로젝트 상태가 바뀌었습니다.'
     }
-    Write-Output '실행 전 입력과 메시·자원의 접근성 선택, 키보드 초점과 상태 파일 보존 통과'
+    Write-Output '실행 전 입력과 메시·자원의 접근성 선택, 자원 값 대조, 키보드 초점과 상태 파일 보존 통과'
 }

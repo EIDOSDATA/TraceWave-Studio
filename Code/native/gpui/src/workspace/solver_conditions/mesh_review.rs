@@ -5,6 +5,9 @@ use crate::{board_scene::Projection, workspace::stroke};
 use gpui::{Bounds, Div, PathBuilder, Pixels, Role, Window, canvas, div, fill, point, prelude::*, px, rgb, size};
 use serde_json::Value;
 
+mod properties;
+pub(super) use properties::features;
+
 struct MeshDrawing
 {
     lines: [Vec<f64>; 2],
@@ -159,6 +162,7 @@ fn rectangle(value: &Value) -> Option<[f64; 4]>
     Some([value[0][0].as_f64()?, value[0][1].as_f64()?, value[1][0].as_f64()?, value[1][1].as_f64()?])
 }
 
+/// @brief 계산 영역을 줄여야 하는 작은 창에서는 국부 특징을 그림 아래로 내린다.
 pub(super) fn plot(report: &Value) -> Div
 {
     let Some(drawing) = MeshDrawing::read(report) else
@@ -167,46 +171,38 @@ pub(super) fn plot(report: &Value) -> Div
     };
     let caption = format!("XY 계산 격자 · X {}선 · Y {}선 · 급전 {}개",
         drawing.lines[0].len(), drawing.lines[1].len(), drawing.ports.len());
-    div().flex().flex_col().gap_1()
+    let plot = div().min_w_0().flex_basis(px(394.)).flex_grow(3.).flex().flex_col().gap_1()
         .child(label("solver-review-xy-count", caption.clone()))
         .child(div().id("solver-review-xy").accessibility_id("solver-review-xy").role(Role::Image)
             .aria_label(caption).h(px(320.)).w_full().bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
             .child(canvas(|_, _, _| (), move |bounds, _, window, _| drawing.paint(window, bounds)).size_full()))
-        .child(label("solver-review-xy-legend", "초록 유전체 · 주황 도체 · 적갈색 급전 · 파랑 계산 격자선".to_owned()))
+        .child(label("solver-review-xy-legend", "초록 유전체 · 주황 도체 · 적갈색 급전 · 파랑 계산 격자선".to_owned()));
+    div().flex().flex_wrap().gap_3().child(plot)
+        .child(properties::local_features(report).min_w_0().flex_basis(px(210.)).flex_grow(1.))
 }
 
-pub(super) fn features(report: &Value) -> Div
+/// @brief 각 축의 인접 선 사이 구간만 세고 축 하나라도 불완전하면 셀 수를 미정으로 둔다.
+fn cell_count(mesh: &Value) -> String
 {
-    let mesh = &report["mesh"];
-    let selected = rows(&mesh["interval_report"]["intervals"]).iter().filter(|row| row["kind"] == "feed_gap");
-    let dielectric = rows(&report["model"]["included"]).iter().filter(|row| row["role"] == "dielectric")
-        .flat_map(|row| rows(&row["primitives"])).filter_map(|row| {
-            Some(row["bounds_mm"][2][1].as_f64()? - row["bounds_mm"][2][0].as_f64()?)
-        }).min_by(f64::total_cmp);
-    let mut panel = div().w(px(265.)).min_w_0().flex().flex_col().gap_2().p_3().border_1().border_color(rgb(0xd0d8e3))
-        .child(section_title("국부 특징"))
-        .child(label("solver-review-mesh-revision", format!("입력 개정 {}", text(&report["revision_id"]))))
-        .child(label("solver-review-mesh-z", format!("Z축 격자선 {}개", rows(&mesh["lines_mm"]["z"]).len())))
-        .child(label("solver-review-mesh-curve", format!("곡선 근사 허용오차 {}", shown(&report["settings"]["curve_tolerance_mm"], "mm"))))
-        .when_some(dielectric, |card, thickness| card.child(label("solver-review-dielectric",
-            format!("최소 유전체 두께 {thickness:.6} mm"))));
-    for (index, interval) in selected.enumerate()
+    let count = ["x", "y", "z"].into_iter().try_fold(1usize, |total, axis|
     {
-        panel = panel.child(label(format!("solver-review-feed-gap-{index}"), format!("급전 {} 간극 {} · {}축 · 겹치는 셀 {}",
-            index + 1, shown(&interval["width_mm"], "mm"), text(&interval["axis"]).to_uppercase(), shown(&interval["cells"], "개"))));
-    }
-    panel.child(label("solver-review-mesh-convergence", "수렴 미평가".to_owned()))
+        let lines = rows(&mesh["lines_mm"][axis]);
+        if lines.len() < 2
+        {
+            return None;
+        }
+        total.checked_mul(lines.len() - 1)
+    });
+    count.map_or_else(|| "미정".to_owned(), |value| format!("{value}개"))
 }
 
 pub(super) fn resources(report: &Value) -> Div
 {
     let mesh = &report["mesh"];
-    let stats = ["x", "y", "z"].map(|key| rows(&mesh["lines_mm"][key]).len());
-    let cells = stats.into_iter().map(|count| count.saturating_sub(1)).product::<usize>();
     let headers = ["계산 격자점", "셀", "실측치"];
     let values = [
         shown(&report["estimated"]["estimated_grid_points"], "개"),
-        format!("{cells}개"),
+        cell_count(mesh),
         "미연결".to_owned(),
     ];
     let data = headers.into_iter().zip(values).enumerate().map(|(index, (title, value))|
