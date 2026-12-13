@@ -1,4 +1,4 @@
-//! @brief 실행 전 검토의 프로젝트 탐색과 검사 속성을 본문 양옆에 둔다.
+//! @brief 해석 조건과 실행 전 검토의 프로젝트 탐색과 속성을 본문 양옆에 둔다.
 
 use super::{Pane, Workspace, section_title, stroke};
 use gpui::{Context, Div, FontWeight, Role, Stateful, canvas, div, point, prelude::*, px, rgb};

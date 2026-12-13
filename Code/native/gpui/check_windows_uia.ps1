@@ -11,6 +11,10 @@
     @param PhysicalSettings 설치 시나리오가 있는 독립 사본에서 물리 설정 이동과 입력 보호를 확인한다.
 .PARAMETER SolverReview
     @param SolverReview 정상 해석 입력이 있는 독립 사본에서 실행 전 검토의 접근성 선택과 초점 이동을 확인한다.
+.PARAMETER SolverTargetId
+    @param SolverTargetId 첫 저장 조건에서 채택할 수 있는 목표의 ID로 이름 보호와 취소를 확인한다.
+.PARAMETER SolverResultId
+    @param SolverResultId 첫 저장 조건에서 재사용할 수 있는 과거 결과의 ID로 이름 보호와 취소를 확인한다.
 #>
 param(
     [Parameter(Mandatory)]
@@ -18,7 +22,9 @@ param(
     [string] $ProjectPath,
     [switch] $KoreanKeyboard,
     [switch] $PhysicalSettings,
-    [switch] $SolverReview
+    [switch] $SolverReview,
+    [Guid] $SolverTargetId = [Guid]::Empty,
+    [Guid] $SolverResultId = [Guid]::Empty
 )
 
 $ErrorActionPreference = 'Stop'
@@ -184,7 +190,24 @@ public static class TraceWaveKeyboardProbe
     $control = Get-Control $window 'detached-note' '분리 창 메모' $patterns::Edit
     Test-KoreanInput $control
     Send-Keys '%{F4}'
-    Wait-ForUi { $element::FocusedElement.Current.AutomationId -eq 'main-note' } 'Alt+F4와 본창 초점' | Out-Null
+    Wait-ForUi { -not (Get-Window $NoteTitle $process.Id) } 'Alt+F4 분리 창 닫기' | Out-Null
+    try
+    {
+        Wait-ForUi {
+            $focused = $element::FocusedElement.Current
+            $focused.ProcessId -eq $process.Id -and $focused.AutomationId -ceq 'main-note'
+        } 'Alt+F4 후 같은 프로세스의 본창 메모 초점' | Out-Null
+    }
+    catch
+    {
+        # @brief 다른 앱의 입력 정보는 수집하지 않고 활성 창과 앱 내부 초점을 구분한다.
+        [uint32] $owner = 0
+        $handle = [TraceWaveKeyboardProbe]::GetForegroundWindow()
+        $null = [TraceWaveKeyboardProbe]::GetWindowThreadProcessId($handle, [ref]$owner)
+        $active = $owner -eq $process.Id
+        $local = $MainNote.Current.HasKeyboardFocus
+        throw "$($_.Exception.Message) · 시험 앱 활성 $active · 본창 메모 초점 $local"
+    }
 }
 
 $exe = (Resolve-Path -LiteralPath $Executable).Path
@@ -196,13 +219,18 @@ if ($PhysicalSettings)
     }
     . (Join-Path $PSScriptRoot 'check_physical_settings.ps1')
 }
-if ($SolverReview)
+$bandCheck = $SolverTargetId -ne [Guid]::Empty -or $SolverResultId -ne [Guid]::Empty
+if ($SolverReview -or $bandCheck)
 {
     if (!$ProjectPath)
     {
-        throw '실행 전 검토에는 해석 조건을 저장한 독립 프로젝트 경로가 필요합니다.'
+        throw '해석 화면 검수에는 해석 조건을 저장한 독립 프로젝트 경로가 필요합니다.'
     }
     . (Join-Path $PSScriptRoot 'check_solver_review.ps1')
+}
+if ($bandCheck)
+{
+    . (Join-Path $PSScriptRoot 'check_solver_band.ps1')
 }
 $arguments = @{}
 if ($ProjectPath)
@@ -238,7 +266,7 @@ try
         throw '분리 창을 다시 연 뒤 메모 값이 변경됐습니다.'
     }
     $keyboard = '미실행'
-    if ($KoreanKeyboard -or $PhysicalSettings -or $SolverReview)
+    if ($KoreanKeyboard -or $PhysicalSettings -or $SolverReview -or $bandCheck)
     {
         $close = Get-Control $detached 'close-note' '분리 메모 닫기' $patterns::Button
         Invoke-Button $close
@@ -256,6 +284,14 @@ try
     if ($SolverReview)
     {
         Test-SolverReview $main $ProjectPath
+    }
+    if ($SolverTargetId -ne [Guid]::Empty)
+    {
+        Test-SolverBand $main $ProjectPath $SolverTargetId
+    }
+    if ($SolverResultId -ne [Guid]::Empty)
+    {
+        Test-SolverBand $main $ProjectPath $SolverResultId -Historical
     }
     [pscustomobject]@{
         '본창과 분리 창' = '통과'

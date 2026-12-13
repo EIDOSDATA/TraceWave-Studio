@@ -1,6 +1,6 @@
 //! @brief 과거 결과의 원래 주파수와 구성 개정을 선택한 저장 조건에 대조한다.
 
-use super::{Workspace, band_adoption::{AdoptionDraft, AdoptionKind}, control, frequency::{band_comparison_rows, first_difference},
+use super::{Workspace, band_adoption::{AdoptionDraft, AdoptionKind, SAVE_FIRST}, control, frequency::{band_comparison_rows, first_difference},
     label, named_control, rows, section_title, table_with_spans, text, uuid};
 use crate::workspace::scroll_focus;
 use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
@@ -16,6 +16,7 @@ pub(super) struct HistoricalComparison
     opened: bool,
     selected: Option<Uuid>,
     report: Option<Result<Value>>,
+    adoption_basis: Option<(Uuid, Uuid)>,
     pub(super) draft: Option<AdoptionDraft>,
     results_offset: usize,
     configuration_offset: usize,
@@ -54,8 +55,12 @@ impl HistoricalComparison
         let detail = focus(54, &detail_anchor);
         let config_pages = std::array::from_fn(|index| focus(55 + index as isize, &config_anchor));
         let adopt = focus(57, &adopt_anchor);
-        Self { opened:false, selected:None, report:None, draft:None, results_offset:0, configuration_offset:0, open, close, detail, adopt,
-            result_pages, config_pages, open_anchor, choices_anchor, detail_anchor, config_anchor, adopt_anchor, _scroll:subscriptions }
+        Self
+        {
+            opened: false, selected: None, report: None, adoption_basis: None, draft: None,
+            results_offset: 0, configuration_offset: 0, open, close, detail, adopt, result_pages, config_pages,
+            open_anchor, choices_anchor, detail_anchor, config_anchor, adopt_anchor, _scroll: subscriptions,
+        }
     }
 
     pub(super) fn is_open(&self) -> bool
@@ -63,12 +68,17 @@ impl HistoricalComparison
         self.opened
     }
 
+    /// @brief 채택 초안을 편집 중이면 해당 실행의 원문과 표시 위치를 함께 유지한다.
     pub(super) fn clear(&mut self)
     {
+        if self.draft.is_some()
+        {
+            return;
+        }
         self.opened = false;
         self.selected = None;
         self.report = None;
-        self.draft = None;
+        self.adoption_basis = None;
         self.results_offset = 0;
         self.configuration_offset = 0;
     }
@@ -91,7 +101,7 @@ impl HistoricalComparison
             .child(section_title("과거 해석 조건 비교"))
             .child(div().flex().child(control("solver-historical-close", "비교 닫기", 43).track_focus(&self.close)
                 .on_click(cx.listener(|view, _, window, cx| view.close_solver_history(window, cx)))));
-        if results.is_empty()
+        if results.is_empty() && self.draft.is_none()
         {
             return Some(div().child(choices.child(label("solver-historical-empty", "비교할 완료 해석이 없습니다.".to_owned()))));
         }
@@ -129,7 +139,7 @@ impl HistoricalComparison
                     let short = id.simple().to_string();
                     Some(named_control(format!("solver-historical-result-{id}"), format!("{} · {}", text(&result["name"]), &short[..8]),
                         46 + index as isize).aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
-                        .on_click(cx.listener(move |view, _, _, cx| view.select_solver_history(id, 0, cx))))
+                        .on_click(cx.listener(move |view, _, window, cx| view.select_solver_history(id, 0, window, cx))))
                 })))
     }
 
@@ -170,6 +180,10 @@ impl HistoricalComparison
             }
             return pane.child(div().id("solver-executed-adoption-blocked").accessibility_id("solver-executed-adoption-blocked")
                 .role(Role::Alert).aria_label(message.clone()).child(message));
+        }
+        if self.adoption_basis.is_none()
+        {
+            return pane.child(label("solver-executed-adoption-unsaved", SAVE_FIRST.to_owned()));
         }
         pane.child(div().flex().child(control("solver-executed-adoption-open", "과거 대역을 새 조건으로 재사용", 57)
             .track_focus(&self.adopt).on_click(cx.listener(|view, _, window, cx| view.open_solver_executed_adoption(window, cx)))))
@@ -224,6 +238,10 @@ impl Workspace
 {
     fn open_solver_history(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.can_leave_band_adoption(window, cx)
+        {
+            return;
+        }
         if let Some(view) = &mut self.conditions
         {
             view.historical.opened = true;
@@ -232,6 +250,7 @@ impl Workspace
         }
     }
 
+    /// @brief 현재 선택한 저장 조건과 봉인한 원본을 함께 대조한 경우에만 채택을 시작한다.
     fn open_solver_executed_adoption(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
@@ -242,6 +261,16 @@ impl Workspace
         {
             return;
         };
+        if view.historical.draft.is_some() || view.target_comparison.is_open()
+        {
+            return;
+        }
+        if !view.can_adopt_band(&self.project) || view.historical.adoption_basis != Some((revision, condition))
+        {
+            view.historical.adoption_basis = None;
+            cx.notify();
+            return;
+        }
         let Some(Ok(report)) = &view.historical.report else
         {
             return;
@@ -258,6 +287,10 @@ impl Workspace
 
     fn close_solver_history(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.can_leave_band_adoption(window, cx)
+        {
+            return;
+        }
         if let Some(view) = &mut self.conditions
         {
             view.historical.clear();
@@ -266,8 +299,13 @@ impl Workspace
         }
     }
 
-    fn select_solver_history(&mut self, result: Uuid, offset: usize, cx: &mut Context<Self>)
+    /// @brief 다른 실행이나 구성 페이지를 다시 읽기 전에 미적용 이름을 확인한다.
+    fn select_solver_history(&mut self, result: Uuid, offset: usize, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.can_leave_band_adoption(window, cx)
+        {
+            return;
+        }
         let Some(view) = &mut self.conditions else
         {
             return;
@@ -276,6 +314,11 @@ impl Workspace
         {
             return;
         };
+        if !view.historical.is_open()
+        {
+            return;
+        }
+        view.historical.adoption_basis = view.can_adopt_band(&self.project).then_some((revision, condition));
         view.historical.selected = Some(result);
         view.historical.configuration_offset = offset;
         view.historical.report = Some(self.project.desktop_solver_historical_comparison(revision, condition, result, offset));
@@ -284,6 +327,10 @@ impl Workspace
 
     fn page_solver_history_results(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.can_leave_band_adoption(window, cx)
+        {
+            return;
+        }
         let Some(view) = &mut self.conditions else
         {
             return;
@@ -306,6 +353,10 @@ impl Workspace
 
     fn page_solver_history_configuration(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.can_leave_band_adoption(window, cx)
+        {
+            return;
+        }
         let Some(view) = &self.conditions else
         {
             return;
@@ -329,7 +380,7 @@ impl Workspace
             {
                 history.config_pages[usize::from(next == 0)].focus(window, cx);
             }
-            self.select_solver_history(result, next, cx);
+            self.select_solver_history(result, next, window, cx);
         }
     }
 }

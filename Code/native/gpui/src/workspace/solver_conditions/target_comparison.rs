@@ -1,15 +1,17 @@
 //! @brief 저장 목표의 원문을 선택해 해석 대역과 달라지는 항목을 확인한다.
 
-use super::{Workspace, band_adoption::{AdoptionDraft, AdoptionKind}, control, frequency::{band_comparison_rows, first_difference},
+use super::{Workspace, band_adoption::{AdoptionDraft, AdoptionKind, SAVE_FIRST}, control, frequency::{band_comparison_rows, first_difference},
     label, named_control, rows, section_title, table_with_spans, text, uuid};
 use crate::workspace::scroll_focus;
 use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use tracewave_core::Result;
+use uuid::Uuid;
 
 pub(super) struct TargetComparison
 {
     report: Option<Result<Value>>,
+    adoption_basis: Option<(Uuid, Uuid)>,
     pub(super) draft: Option<AdoptionDraft>,
     open: FocusHandle,
     close: FocusHandle,
@@ -40,7 +42,11 @@ impl TargetComparison
             scroll_focus(&detail, &detail_anchor, window, cx),
             scroll_focus(&adopt, &adopt_anchor, window, cx),
         ];
-        Self { report: None, draft: None, open, close, detail, adopt, open_anchor, panel_anchor, detail_anchor, adopt_anchor, _scroll: reveal }
+        Self
+        {
+            report: None, adoption_basis: None, draft: None, open, close, detail, adopt,
+            open_anchor, panel_anchor, detail_anchor, adopt_anchor, _scroll: reveal,
+        }
     }
 
     pub(super) fn is_open(&self) -> bool
@@ -48,10 +54,15 @@ impl TargetComparison
         self.report.is_some()
     }
 
+    /// @brief 작업 개정 갱신만으로는 사용자가 입력하던 이름과 목표를 버리지 않는다.
     pub(super) fn clear(&mut self)
     {
+        if self.draft.is_some()
+        {
+            return;
+        }
         self.report = None;
-        self.draft = None;
+        self.adoption_basis = None;
     }
 
     pub(super) fn open_button(&self, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
@@ -92,12 +103,17 @@ impl TargetComparison
                 let selected = active == Some(id);
                 Some(named_control(format!("solver-target-choice-{id}"), text(&row["name"]).to_owned(), 44 + index as isize)
                     .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(cx.listener(move |view, _, _, cx| view.select_solver_target_comparison(id, cx))))
+                    .on_click(cx.listener(move |view, _, window, cx| view.select_solver_target_comparison(id, window, cx))))
             }));
         Some(panel.child(label("solver-target-comparison-revision", format!("저장 개정 {}", text(&report["revision_id"]))))
             .when(self.draft.is_none(), |pane| pane.child(options))
             .when(active.is_some(), |pane| pane.child(self.comparison_detail(report)))
-            .when(active.is_some() && !report["blocking"].is_object() && self.draft.is_none(), |pane| {
+            .when(active.is_some() && !report["blocking"].is_object() && self.draft.is_none(), |pane|
+            {
+                if self.adoption_basis.is_none()
+                {
+                    return pane.child(label("solver-target-adoption-unsaved", SAVE_FIRST.to_owned()));
+                }
                 pane.child(div().id("solver-target-adoption-action").anchor_scroll(Some(self.adopt_anchor.clone())).flex()
                     .child(control("solver-target-adoption-open", "새 조건으로 채택", 81).track_focus(&self.adopt)
                         .on_click(cx.listener(|view, _, window, cx| view.open_solver_target_adoption(window, cx)))))
@@ -147,6 +163,10 @@ impl Workspace
 {
     fn open_solver_target_comparison(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.can_leave_band_adoption(window, cx)
+        {
+            return;
+        }
         let Some(view) = &mut self.conditions else
         {
             return;
@@ -155,13 +175,19 @@ impl Workspace
         {
             return;
         };
+        view.target_comparison.adoption_basis = None;
         view.target_comparison.report = Some(self.project.desktop_solver_target_comparison(revision, condition, None));
         view.target_comparison.close.focus(window, cx);
         cx.notify();
     }
 
-    fn select_solver_target_comparison(&mut self, target: uuid::Uuid, cx: &mut Context<Self>)
+    /// @brief 비교 원본을 바꾸기 전에 이름을 확인하고 해당 저장 개정에 채택을 한정한다.
+    fn select_solver_target_comparison(&mut self, target: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.can_leave_band_adoption(window, cx)
+        {
+            return;
+        }
         let Some(view) = &mut self.conditions else
         {
             return;
@@ -170,10 +196,16 @@ impl Workspace
         {
             return;
         };
+        if !view.target_comparison.is_open()
+        {
+            return;
+        }
+        view.target_comparison.adoption_basis = view.can_adopt_band(&self.project).then_some((revision, condition));
         view.target_comparison.report = Some(self.project.desktop_solver_target_comparison(revision, condition, Some(target)));
         cx.notify();
     }
 
+    /// @brief 늦게 도착한 채택 요청으로 이미 열린 초안을 교체하지 않는다.
     fn open_solver_target_adoption(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
@@ -184,6 +216,16 @@ impl Workspace
         {
             return;
         };
+        if view.target_comparison.draft.is_some() || view.historical.is_open()
+        {
+            return;
+        }
+        if !view.can_adopt_band(&self.project) || view.target_comparison.adoption_basis != Some((revision, condition))
+        {
+            view.target_comparison.adoption_basis = None;
+            cx.notify();
+            return;
+        }
         let Some(Ok(report)) = &view.target_comparison.report else
         {
             return;
@@ -200,6 +242,10 @@ impl Workspace
 
     fn close_solver_target_comparison(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.can_leave_band_adoption(window, cx)
+        {
+            return;
+        }
         if let Some(view) = &mut self.conditions
         {
             view.target_comparison.clear();

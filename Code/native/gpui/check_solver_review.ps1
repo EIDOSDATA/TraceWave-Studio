@@ -24,15 +24,15 @@ function Get-SolverReviewElement($Window, [string] $Id)
     Wait-ForUi { $Window.FindFirst($search::Descendants, $condition) } $Id
 }
 
-# @brief 전역 키보드를 사용하지 않고 시험 프로세스의 본창에만 Tab 또는 Enter를 보낸다.
-function Send-SolverReviewKey($Window, [ValidateSet(9, 13)] [int] $Key)
+# @brief 전역 키보드를 사용하지 않고 시험 프로세스의 본창에만 Tab, Enter 또는 Esc를 보낸다.
+function Send-SolverReviewKey($Window, [ValidateSet(9, 13, 27)] [int] $Key)
 {
     $handle = [intptr] $Window.Current.NativeWindowHandle
     if ($process.HasExited -or $Window.Current.ProcessId -ne $process.Id -or
         ![TraceWaveSolverReviewProbe]::PostMessage($handle, 256, $Key, 1) -or
         ![TraceWaveSolverReviewProbe]::PostMessage($handle, 257, $Key, 1))
     {
-        throw "실행 전 검토 창에 키를 전달할 수 없습니다. $Key"
+        throw "해석 검수 창에 키를 전달할 수 없습니다. $Key"
     }
 }
 

@@ -894,7 +894,7 @@ impl Render for Workspace
         self.design_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(16).tab_stop(true));
         self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true));
         self.cad_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(23).tab_stop(true));
-        let save_focus = self.save_revision_focus.get_or_insert_with(|| cx.focus_handle().tab_index(19).tab_stop(true)).clone();
+        self.save_revision_focus.get_or_insert_with(|| cx.focus_handle().tab_index(19).tab_stop(true));
         if let Some(review) = &self.target_departure
         {
             return div().id("project-target-input-review").w_full().flex_1().min_h_0().overflow_y_scroll()
@@ -908,13 +908,13 @@ impl Render for Workspace
         {
             return div().id("project-literature").w_full().flex().flex_col().flex_1().min_h_0().child(literature.surface(cx));
         }
-        let secondary = self.previous.is_some() || self.pane == Pane::Design
-            || self.project.head() != self.project.saved_revision();
+        let secondary = self.previous.is_some() || self.pane == Pane::Design;
         let view = div().w_full().min_w_0().flex_1().min_h_0()
             .id("project-workspace").accessibility_id("project-workspace")
             .role(Role::Group).aria_label("작업 영역").overflow_y_scroll().track_scroll(&self.scroll)
             .flex().flex_col().gap_2().p_2()
-            .when(matches!(self.pane, Pane::Design | Pane::SolverReview), |view| view.text_size(px(14.)).line_height(px(21.)))
+            .when(matches!(self.pane, Pane::Design | Pane::Conditions | Pane::SolverReview),
+                |view| view.text_size(px(14.)).line_height(px(21.)))
             .when(secondary, |view| view.child(div().flex().flex_wrap().items_center().gap_2()
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
                     .on_click(cx.listener(|view, _, window, cx| {
@@ -946,17 +946,7 @@ impl Render for Workspace
                                 workspace.open_pcb_import(window,cx);
                             }
                         })),
-                ))
-                .when(self.pane != Pane::Design && self.project.head() != self.project.saved_revision(), |row| {
-                    row.child(control("save-results-revision", "미저장 개정 저장", 19).track_focus(&save_focus).on_click(cx.listener(|this, _, window, cx| {
-                        if matches!(this.pane, Pane::Conditions | Pane::SolverReview)
-                        {
-                            this.save_solver_conditions(window, cx);
-                            return;
-                        }
-                        this.save_pending_revision(window, cx);
-                    })))
-                })));
+                ))));
         let preferences = crate::preferences::current(cx);
         let view = view.when(preferences.keyboard_hints, |view| {
             use crate::preferences::ShortcutCommand::{Region, Rename};
@@ -1003,28 +993,27 @@ impl Render for Workspace
                 conditions.refresh(&self.project);
             }
             let saved_is_current = self.project.head() == self.project.saved_revision();
-            let (pane, inspector) = if self.pane == Pane::SolverReview
-            {
-                let (body, properties) = conditions.render_solver_review(&self.title, saved_is_current, self.solver_execution.as_ref(), cx);
-                (body, Some(properties))
-            }
-            else
-            {
-                (conditions.render(saved_is_current, self.solver_execution.as_ref(), cx), None)
-            };
-            let contents = view.on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx| {
+            let view = view.on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.control && event.keystroke.key == "s"
                     && workspace.project.head() != workspace.project.saved_revision()
                 {
                     cx.stop_propagation();
                     workspace.save_solver_conditions(window, cx);
                 }
-            })).child(pane);
-            let contents = match inspector
+            }));
+            let (contents, inspector) = if self.pane == Pane::SolverReview
             {
-                Some(properties) => self.review_layout(contents, properties, compact, viewport.width < px(890.), cx),
-                None => contents,
+                let (body, inspector) = conditions.render_solver_review(
+                    &self.title, saved_is_current, self.solver_execution.as_ref(), cx,
+                );
+                (view.child(body), inspector)
+            }
+            else
+            {
+                let (body, inspector) = conditions.render(saved_is_current, self.solver_execution.as_ref(), cx);
+                (view.child(body), inspector)
             };
+            let contents = self.review_layout(contents, inspector, compact, viewport.width < px(890.), cx);
             return self.studio_shell(contents, cx);
         }
         if self.pane == Pane::Cad

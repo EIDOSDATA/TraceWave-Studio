@@ -2,13 +2,16 @@
 
 use super::{Pane, Workspace, control, label, named_control, section_title};
 use crate::result_view::table_with_spans;
-use gpui::{Context, Div, FocusHandle, Role, ScrollHandle, Window, div, prelude::*, px, rgb};
+use crate::workspace::FocusTarget;
+use gpui::{Context, Div, FocusHandle, ScrollHandle, Window, div, prelude::*};
 use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
 
 mod band_adoption;
 mod condition_creation;
+mod condition_layout;
+mod condition_navigation;
 mod field_draft;
 mod field_recording;
 mod frequency;
@@ -28,6 +31,7 @@ mod radiation_recording;
 mod target_comparison;
 mod termination;
 use condition_creation::ConditionCreation;
+use condition_navigation::ConditionNavigation;
 use field_draft::FieldDraft;
 use frequency::FrequencyView;
 use grid_draft::GridDraft;
@@ -72,9 +76,8 @@ pub(super) struct ConditionsView
     report: Value,
     selected: Option<Uuid>,
     offset: usize,
-    focus: FocusHandle,
-    previous: FocusHandle,
-    next: FocusHandle,
+    focus: FocusTarget,
+    navigation: ConditionNavigation,
     preview: Option<MeshPreview>,
     grid_draft: Option<GridDraft>,
     termination_draft: Option<TerminationDraft>,
@@ -116,9 +119,8 @@ impl ConditionsView
             creation: ConditionCreation::new(scroll, window, cx),
             preparation: PreparationView::new(scroll, window, cx),
             review: solver_review::InputReview::new(window, cx),
-            focus: cx.focus_handle().tab_index(31).tab_stop(true),
-            previous: cx.focus_handle().tab_index(32).tab_stop(true),
-            next: cx.focus_handle().tab_index(33).tab_stop(true),
+            focus: FocusTarget::new(31, window, cx),
+            navigation: ConditionNavigation::new(window, cx),
         }
     }
 
@@ -165,138 +167,13 @@ impl ConditionsView
             }
         }
     }
-
-    pub(super) fn render(&self, saved_is_current: bool, execution: Option<&super::solver_run::SolverExecution>,
-        cx: &mut Context<Workspace>) -> Div
-    {
-        let pane = div().flex().flex_col().gap_2()
-            .child(div().id("solver-conditions-heading").accessibility_id("solver-conditions-heading").role(Role::Group)
-                .aria_label(self.section.heading()).track_focus(&self.focus).child(section_title(self.section.heading())))
-            .child(label("solver-conditions-revision", format!("현재 저장 개정 {}", text(&self.report["revision_id"]))))
-            .when_some(self.pending, |pane, (_, revision)| pane.child(label("solver-condition-pending",
-                format!("새 조건 적용 개정 {revision} · 프로젝트 저장 대기"))));
-        if let Some(draft) = self.creation.render(cx)
-        {
-            return pane.child(draft);
-        }
-        if let Some(draft) = &self.grid_draft
-        {
-            return pane.child(draft.render(self.error.as_deref(), cx));
-        }
-        if let Some(draft) = &self.termination_draft
-        {
-            return pane.child(draft.render(self.error.as_deref(), cx));
-        }
-        if let Some(draft) = &self.field_draft
-        {
-            return pane.child(draft.render(self.error.as_deref(), cx));
-        }
-        if let Some(draft) = &self.radiation_draft
-        {
-            return pane.child(draft.render(self.error.as_deref(), cx));
-        }
-        if let Some(draft) = &self.loss_draft
-        {
-            return pane.child(draft.render(self.error.as_deref(), cx));
-        }
-        if let Some(error) = &self.error
-        {
-            return pane.child(div().id("solver-conditions-error").accessibility_id("solver-conditions-error").role(Role::Alert)
-                .aria_label(error.clone()).child(error.clone()));
-        }
-        let controls = saved_is_current && !self.target_comparison.is_open() && !self.historical.is_open();
-        let selection = if controls { self.revision().zip(self.selected) } else { None };
-        let pane = pane.child(self.preparation.render(selection, execution, cx))
-            .when(controls, |pane| pane.child(self.creation.button(cx)));
-        let list = rows(&self.report["saved"]);
-        if list.is_empty()
-        {
-            return pane.child(label("solver-conditions-empty", "저장된 해석 조건이 없습니다.".to_owned()));
-        }
-        let end = (self.offset + PAGE).min(list.len());
-        let sources = div().flex().flex_col().gap_2().w(px(260.)).max_w_full()
-            .child(section_title("저장 조건"))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(label("solver-conditions-page", format!("{}–{end} / {}개", self.offset + 1, list.len())))
-                .when(self.offset > 0, |row| row.child(control("solver-conditions-previous", "이전 조건", 32)
-                    .track_focus(&self.previous).on_click(cx.listener(|view, _, window, cx| view.page_solver_conditions(false, window, cx)))))
-                .when(end < list.len(), |row| row.child(control("solver-conditions-next", "다음 조건", 33)
-                    .track_focus(&self.next).on_click(cx.listener(|view, _, window, cx| view.page_solver_conditions(true, window, cx))))))
-            .children(list[self.offset..end].iter().enumerate().filter_map(|(index, condition)| {
-                let id = uuid(&condition["id"])?;
-                let selected = self.selected == Some(id);
-                Some(named_control(format!("solver-condition-{id}"), text(&condition["name"]).to_owned(), 34 + index as isize)
-                    .aria_selected(selected).when(selected, |control| control.bg(rgb(0xdceaf8)))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if let Some(conditions) = &mut view.conditions
-                        {
-                            if conditions.selected != Some(id)
-                            {
-                                conditions.selected = Some(id);
-                                conditions.preview = None;
-                                conditions.frequency.reset();
-                                conditions.target_comparison.clear();
-                                conditions.historical.clear();
-                                cx.notify();
-                            }
-                        }
-                    })))
-            }));
-        let detail = list.iter().find(|row| uuid(&row["id"]) == self.selected)
-            .map(|condition| match self.section
-            {
-                Section::Frequency => {
-                    if let Some(historical) = self.historical.render(rows(&self.report["results"]), cx)
-                    {
-                        condition_card(condition).child(historical)
-                    }
-                    else
-                    {
-                        self.frequency.render(condition, &self.target_comparison, &self.historical, cx)
-                    }
-                }
-                Section::Grid => condition_detail(condition, rows(&self.report["local_mesh_targets"]), self.preview.as_ref(),
-                    saved_is_current.then_some(&self.grid_focus), cx),
-                Section::Output => termination::condition_output(condition, self.preview.as_ref(), &self.review_focus,
-                    saved_is_current.then_some(termination::OutputEdit {
-                        termination: &self.termination_focus, field: &self.field_focus,
-                        radiation: &self.radiation_focus, loss: &self.loss_focus,
-                    }), cx),
-            });
-        pane.child(self.section_tabs(cx)).child(div().w_full().flex().flex_wrap().gap_4().child(sources)
-            .children(detail))
-    }
-
-    fn section_tabs(&self, cx: &mut Context<Workspace>) -> Div
-    {
-        let tabs = [
-            ("solver-conditions-frequency-tab", "주파수", Section::Frequency),
-            ("solver-conditions-grid-tab", "격자와 경계", Section::Grid),
-            ("solver-conditions-output-tab", "종료와 기록 출력", Section::Output),
-        ];
-        div().child(div().id("solver-conditions-tabs").accessibility_id("solver-conditions-tabs").role(Role::TabList)
-            .aria_label("해석 조건 탭").flex().flex_wrap().gap_2().children(tabs.into_iter().enumerate().map(|(index, (id, title, section))| {
-            let selected = self.section == section;
-            control(id, title, 28 + index as isize).role(Role::Tab).aria_selected(selected)
-                .when(selected, |button| button.bg(rgb(0xdceaf8)))
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    if let Some(conditions) = &mut view.conditions
-                    {
-                        conditions.section = section;
-                        view.scroll.set_offset(Default::default());
-                        cx.notify();
-                    }
-                }))
-        })))
-    }
 }
 
+/// @brief 조건의 이름은 본문에 두며 식별자와 개정은 속성 패널에서 한 번만 표시한다.
 fn condition_card(condition: &Value) -> Div
 {
-    div().min_w(px(290.)).flex_1().flex().flex_col().gap_2()
-        .child(section_title(text(&condition["name"]).to_owned()))
-        .child(label("solver-condition-selected-id", format!("조건 ID {}", text(&condition["id"]))))
-        .child(label("solver-condition-source-revision", format!("조건의 입력 개정 {}", text(&condition["revision_id"]))))
+    div().min_w_0().w_full().flex().flex_col().gap_2()
+        .child(section_title(text(&condition["name"]).to_owned()).text_base().font_weight(gpui::FontWeight::SEMIBOLD))
 }
 
 fn condition_detail(condition: &Value, targets: &[Value], preview: Option<&MeshPreview>, edit_focus: Option<&FocusHandle>,
@@ -391,6 +268,10 @@ impl Workspace
     /// @brief 저장된 개정의 해석 조건을 열고 화면 제목에 초점을 둔다.
     pub(super) fn open_solver_conditions(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.can_leave_band_adoption(window, cx)
+        {
+            return;
+        }
         self.cancel_board_drag(cx);
         self.pane = Pane::Conditions;
         let conditions = self.conditions.get_or_insert_with(|| Box::new(ConditionsView::new(&self.scroll, window, cx)));
@@ -398,30 +279,5 @@ impl Workspace
         self.scroll.set_offset(Default::default());
         conditions.focus.focus(window, cx);
         cx.notify();
-    }
-
-    fn page_solver_conditions(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>)
-    {
-        if let Some(conditions) = &mut self.conditions
-        {
-            let count = rows(&conditions.report["saved"]).len();
-            if forward && conditions.offset + PAGE < count
-            {
-                conditions.offset += PAGE;
-            }
-            if !forward
-            {
-                conditions.offset = conditions.offset.saturating_sub(PAGE);
-            }
-            if conditions.offset == 0
-            {
-                conditions.next.focus(window, cx);
-            }
-            else if conditions.offset + PAGE >= count
-            {
-                conditions.previous.focus(window, cx);
-            }
-            cx.notify();
-        }
     }
 }

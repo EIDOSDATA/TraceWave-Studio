@@ -1,7 +1,7 @@
 //! @brief 프로젝트 이름과 작업 전환을 본문의 스크롤 바깥에 유지한다.
 
 use super::{Pane, Workspace, control_frame_base, label};
-use gpui::{Context, Div, Role, Stateful, div, prelude::*, px, rgb};
+use gpui::{AccessibleAction, Context, Div, Role, Stateful, Window, div, prelude::*, px, rgb};
 
 /// @brief 현재 작업은 색과 접근성 이름으로 구분하고 모든 작업은 같은 이동 경로를 거친다.
 fn destination(id: &'static str, title: &'static str, order: isize, current: bool) -> Stateful<Div>
@@ -23,6 +23,38 @@ fn destination(id: &'static str, title: &'static str, order: isize, current: boo
 
 impl Workspace
 {
+    /// @brief 화면 밖의 좌표를 누르지 않고 작업 종류에 맞는 기존 저장 절차를 호출한다.
+    fn save_from_bar(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.pane == Pane::Design || self.project.head() == self.project.saved_revision()
+        {
+            return;
+        }
+        if matches!(self.pane, Pane::Conditions | Pane::SolverReview)
+        {
+            self.save_solver_conditions(window, cx);
+        }
+        else
+        {
+            self.save_pending_revision(window, cx);
+        }
+    }
+
+    /// @brief 긴 비교 보고서를 읽은 뒤에도 저장 단추와 키보드 초점을 같은 위치에 유지한다.
+    fn save_button(&self, cx: &mut Context<Self>) -> Stateful<Div>
+    {
+        let activate = cx.listener(|view, _: &(), window, cx| view.save_from_bar(window, cx));
+        control_frame_base("save-results-revision", "미저장 개정 저장", 19)
+            .when_some(self.save_revision_focus.as_ref(), |button, focus| button.track_focus(focus))
+            .px_3().py_1().text_sm().rounded(px(3.)).bg(rgb(0x1464ce)).text_color(rgb(0xffffff))
+            .border_1().border_color(gpui::rgba(0))
+            .focus(|button| button.border_color(rgb(0x0a2549)))
+            .hover(|button| button.bg(rgb(0x104e9f)))
+            .child("개정 저장")
+            .on_click(cx.listener(|view, _, window, cx| view.save_from_bar(window, cx)))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx))
+    }
+
     /// @brief 넓은 창과 좁은 창에서 같은 명령과 초점 순서를 유지한다.
     pub(super) fn project_bar(&self, cx: &mut Context<Self>) -> Div
     {
@@ -55,9 +87,11 @@ impl Workspace
                 .child(format!("저장 개정 {:.8}", saved.to_string())))
             .when(dirty, |row| row.child(label("design-unsaved", "미저장 변경 있음".to_owned())
                 .flex_none().text_xs().text_color(rgb(0x92400e))));
-        div().w_full().flex_none().flex().items_center().gap_3().px_3().py_1()
+        div().w_full().flex_none().flex().flex_wrap().items_center().gap_3().px_3().py_1()
             .bg(rgb(0xffffff)).border_b_1().border_color(rgb(0xd5deea))
-            .child(project).child(tabs)
+            .child(project)
+            .when(dirty && self.pane != Pane::Design, |bar| bar.child(self.save_button(cx)))
+            .child(tabs)
     }
 
     /// @brief 본문을 스크롤해도 프로젝트 명령과 작업 상태는 같은 위치에 둔다.

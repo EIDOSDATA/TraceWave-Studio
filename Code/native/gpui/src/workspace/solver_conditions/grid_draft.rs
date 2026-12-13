@@ -256,6 +256,10 @@ impl Workspace
     /// @brief 프로젝트 저장 뒤 새 조건의 ID를 선택하고 저장 조건 제목으로 돌아간다.
     pub(in crate::workspace) fn save_solver_conditions(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.can_leave_band_adoption(window, cx)
+        {
+            return;
+        }
         let status = self.finish_edit();
         if let Some(view) = &mut self.conditions
         {

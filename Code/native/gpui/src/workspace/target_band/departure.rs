@@ -95,12 +95,16 @@ impl TargetDeparture
 
 impl Workspace
 {
-    /// @brief 이동 요청을 보관하고 불완전한 값도 검토 화면에 남긴다.
+    /// @brief 창 닫기와 도크 이동에서도 해석 조건 이름을 보호하고 목표 편집의 이동 결정을 보관한다.
     pub(in crate::workspace) fn request_target_departure(
         &mut self, action: TargetDeparture, window: &mut Window, cx: &mut Context<Self>,
     ) -> bool
     {
         if self.target_departure.is_some()
+        {
+            return true;
+        }
+        if self.pane == Pane::Conditions && !self.can_leave_band_adoption(window, cx)
         {
             return true;
         }

@@ -87,6 +87,10 @@ impl PreparationView
                     .when_some(execution, |pane, execution| pane.child(self.execution(execution, cx)))
                     .child(div().flex().child(control("solver-prepare-jobs", "작업 기록 보기", 99).track_focus(&self.jobs)
                         .on_click(cx.listener(move |view, _, window, cx| {
+                            if !view.can_leave_band_adoption(window, cx)
+                            {
+                                return;
+                            }
                             if let Some(id) = id
                             {
                                 view.open_solver_job(id, window, cx);
@@ -144,7 +148,12 @@ impl PreparationView
             .when_some(result, |pane, result| {
                 pane.child(div().flex()
                     .child(control("solver-run-result", "완료 해석 결과 열기", 98).track_focus(&self.result)
-                        .on_click(cx.listener(move |view, _, window, cx| view.open_job_result(result, window, cx)))))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if view.can_leave_band_adoption(window, cx)
+                            {
+                                view.open_job_result(result, window, cx);
+                            }
+                        }))))
             })
     }
 }
@@ -199,6 +208,7 @@ impl Workspace
             return;
         };
         if view.selected != uuid(&report["condition_id"])
+            || view.target_comparison.is_open() || view.historical.is_open()
         {
             return;
         }
@@ -235,6 +245,7 @@ impl Workspace
             return;
         };
         if matches!(view.preparation.status, Some(Status::Working { .. }))
+            || view.target_comparison.is_open() || view.historical.is_open()
         {
             return;
         }

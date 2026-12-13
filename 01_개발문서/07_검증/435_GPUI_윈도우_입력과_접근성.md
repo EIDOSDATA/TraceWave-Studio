@@ -39,6 +39,8 @@ $exe = (Resolve-Path -LiteralPath "$target/debug/tracewave-studio-preview.exe").
 
 해석 조건이 저장된 독립 사본에서 실행 전 검토를 왕복하려면 네이티브 openEMS 경로를 `TRACEWAVE_OPENEMS`로 지정하고 `-ProjectPath $project -SolverReview`를 추가한다. [입력 검사와 메시·자원의 탭 선택](436_GPUI_저장개정_기판과_S11.md#30-작업-배치와-입력-검토의-초점-복원)을 대조하고 상태 파일 해시를 검사한다. 해석을 접수하지 않는다.
 
+[채택할 이름의 입력 보호](436_GPUI_저장개정_기판과_S11.md#31-해석-조건의-이름-보호와-저장-재열기)는 첫 저장 조건과 비교 가능한 독립 사본에서 `-ProjectPath $project`와 `-SolverTargetId $target` 또는 `-SolverResultId $result`로 실행한다. 저장 목표 또는 완료 결과의 UUID를 지정한다. 탭·비교 닫기·설계 화면 이동 시 이름이 유지되는지 검사하고 Esc 취소 뒤 상태 파일 해시를 대조한다. Alt+F4 후에는 분리 창 종료와 동일 프로세스의 전역 메모 초점을 별개로 검사한다. 시간 초과 시 앱 활성 여부와 메모 자체의 초점 상태를 남긴다.
+
 기본 UI Automation 경로만 확인할 때는 `-KoreanKeyboard`를 생략한다. `-ProjectPath`로 [RC10 대조](434_RC10과_Rust_도체_이동_대조.md)의 독립 Rust 시험 사본을 지정할 수 있다. 설치본으로 같은 시험을 반복할 때는 `$exe`에 실제 설치 경로를 지정하고 실기에는 위 순서를 사용한다.
 
 ## Windows에서 관찰한 결과
