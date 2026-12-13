@@ -1064,7 +1064,9 @@ impl Render for Workspace
         }
         if let Some(output) = self.output.as_ref().filter(|_| self.pane == Pane::Output)
         {
-            let contents = view.child(output.render(&self.project,cx)).when_some(self.error.clone(), |panel, error| {
+            let contents = output.render_workspace(&self.project, view, viewport.width, cx)
+                .when_some(self.error.clone(), |panel, error|
+            {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });
             return self.studio_shell(contents, cx);

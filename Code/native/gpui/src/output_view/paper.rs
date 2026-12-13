@@ -5,11 +5,12 @@ use gpui::{App, Bounds, ContentMask, Div, FocusHandle, Hsla, PathBuilder, Pixels
 use serde_json::Value;
 use std::rc::Rc;
 
-use super::rows;
+use super::{rows, viewport::Viewport};
 
 type Coordinate = [f64; 2];
 
 /// @brief 원래 종이 영역을 같은 가로·세로 배율로 창 좌표에 맞춘다.
+/// @brief 원문 종이 좌표와 화면의 등방 변환이다.
 struct Paper
 {
     origin: Point<Pixels>,
@@ -19,7 +20,8 @@ struct Paper
 
 impl Paper
 {
-    fn fit(bounds: Bounds<Pixels>, page: &Value) -> Option<Self>
+    /// @brief 출력 축척을 건드리지 않고 현재 표시 배율과 위치를 적용한다.
+    fn fit(bounds: Bounds<Pixels>, page: &Value, viewport: Viewport) -> Option<Self>
     {
         let view = &page["view_box_mm"];
         let view = [view[0].as_f64()?,view[1].as_f64()?,view[2].as_f64()?,view[3].as_f64()?];
@@ -29,22 +31,24 @@ impl Paper
         }
         let width = f64::from(bounds.size.width - px(24.)).max(1.0);
         let height = f64::from(bounds.size.height - px(24.)).max(1.0);
-        let scale = (width/view[2]).min(height/view[3]);
-        let origin = bounds.origin + point((bounds.size.width-px((scale*view[2]) as f32))/2.,
-            (bounds.size.height-px((scale*view[3]) as f32))/2.);
-        Some(Self {origin,view,scale})
+        let (scale, [x, y]) = viewport.transform([width, height], [view[2], view[3]])?;
+        let origin = bounds.origin + point(px(12. + x as f32), px(12. + y as f32));
+        Some(Self { origin, view, scale })
     }
 
+    /// @brief 밀리미터 길이에 같은 표시 배율을 적용한다.
     fn length(&self, millimeters: f64) -> Pixels
     {
         px((millimeters*self.scale) as f32)
     }
 
+    /// @brief 종이 아래쪽 원점을 화면 위쪽 원점으로 바꾼다.
     fn position(&self, [x,y]: Coordinate) -> Point<Pixels>
     {
         self.origin + point(self.length(x-self.view[0]),self.length(self.view[1]+self.view[3]-y))
     }
 
+    /// @brief 원래 도면의 클리핑 범위 안에 벡터를 표시한다.
     fn paint(&self, page: &Value, window: &mut Window, cx: &mut App)
     {
         let bounds = Bounds::new(self.origin,size(self.length(self.view[2]),self.length(self.view[3])));
@@ -68,6 +72,7 @@ impl Paper
         }
     }
 
+    /// @brief 해당 원소의 원문 형식과 색을 따른다.
     fn paint_item(&self, item: &Value, window: &mut Window, cx: &mut App)
     {
         match item["kind"].as_str()
@@ -102,6 +107,7 @@ impl Paper
         }
     }
 
+    /// @brief 경계와 내부 구멍을 한 경로로 표시한다.
     fn paint_loops(&self, item: &Value, mut path: PathBuilder, color: Hsla, window: &mut Window)
     {
         for contour in rows(&item["loops"])
@@ -117,6 +123,7 @@ impl Paper
         }
     }
 
+    /// @brief 선을 포함한 원호 구간을 닫힌 경계에 추가한다.
     fn append_loop(&self, path: &mut PathBuilder, edges: &[Value]) -> Option<()>
     {
         for (index,edge) in edges.iter().enumerate()
@@ -137,7 +144,8 @@ impl Paper
                     let radius = edge["radius"].as_f64()?;
                     let start = edge["start_deg"].as_f64()?;
                     let sweep = edge["sweep_deg"].as_f64()?;
-                    let position = |turn: f64| {
+                    let position = |turn: f64|
+                    {
                         let (sin,cos) = turn.to_radians().sin_cos();
                         self.position([x+radius*cos,y+radius*sin])
                     };
@@ -160,6 +168,7 @@ impl Paper
         Some(())
     }
 
+    /// @brief 주석을 원래 좌표의 정렬 기준에 맞춘다.
     fn paint_text(&self, item: &Value, window: &mut Window, cx: &mut App)
     {
         let (Some(text),Some(at),Some(height),Some(color)) = (item["text"].as_str(),coordinate(&item["position"]),
@@ -182,17 +191,27 @@ impl Paper
     }
 }
 
+/// @brief PCB와 다른 출력은 전체 맞춤 상태로 시작한다.
 pub(super) fn preview_panel(
     page: Rc<Value>, description: String, id: &'static str, height: f32, focus: Option<&FocusHandle>,
 ) -> Div
 {
-    div().child(div().id(id).accessibility_id(id).role(Role::Image).aria_label(description)
+    preview_at(page, description, id, height, focus, Viewport::default())
+}
+
+/// @brief 확대 중에도 용지와 벡터가 미리보기 영역 밖으로 그려지지 않게 한다.
+pub(super) fn preview_at(
+    page: Rc<Value>, description: String, id: &'static str, height: f32, focus: Option<&FocusHandle>, viewport: Viewport,
+) -> Div
+{
+    div().w_full().min_w_0().child(div().id(id).accessibility_id(id).role(Role::Image).aria_label(description)
         .w_full().h(px(height)).overflow_hidden().border_1().border_color(rgb(0x9aafbf)).bg(rgb(0xe3eaf1))
         .when_some(focus, |paper, focus| paper.track_focus(focus).focus(|style| style.border_color(rgb(0x125ca5))))
-        .child(canvas(|_,_,_| (),move |bounds,_,window,cx| {
-            if let Some(paper) = Paper::fit(bounds,&page)
+        .child(canvas(|_,_,_| (),move |bounds,_,window,cx|
+        {
+            if let Some(paper) = Paper::fit(bounds, &page, viewport)
             {
-                paper.paint(&page,window,cx);
+                window.with_content_mask(Some(ContentMask { bounds }), |window| paper.paint(&page, window, cx));
             }
         }).size_full()))
 }
