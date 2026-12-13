@@ -356,7 +356,11 @@ impl Render for Studio
         panel()
             .when(!modal, |view| view.on_key_down(cx.listener(Self::focus_region)))
             .when(!modal, |view| view.on_key_down(cx.listener(Self::open_palette_from_key)))
-            .when(!modal, |view| view.child(self.note.clone())
+            .when(!modal, |view| view.child(div().w_full().flex().flex_none().gap_3()
+                .when(compact, |row| row.flex_col())
+                .when(!compact, |row| row.items_center())
+                .child(div().min_w_0().when(compact, |note| note.w_full())
+                    .when(!compact, |note| note.flex_1()).child(self.note.clone()))
                 .child(div().flex().flex_wrap().items_center().gap_2().track_focus(&self.toolbar_focus)
                     .child(button("open-note", "분리 메모 열기", &self.open_button).on_click(cx.listener(Self::open_note)))
                     .when(self.catalog_path.is_some(), |row| row.child(workspace::control("open-catalog", "제조업체 자료", 2)
@@ -366,7 +370,7 @@ impl Render for Studio
                     .child(workspace::control("open-preferences", "환경설정", 15)
                         .track_focus(&self.preferences_button).on_click(cx.listener(|studio, _, _, cx| studio.show_preferences(cx))))
                     .child(workspace::control("open-commands", "명령 찾기", 15)
-                        .track_focus(&self.command_button).on_click(cx.listener(|studio, _, window, cx| studio.open_command_palette(window,cx))))))
+                        .track_focus(&self.command_button).on_click(cx.listener(|studio, _, window, cx| studio.open_command_palette(window,cx)))))))
             .when(self.workspace.is_none(), |view| view
                 .when_some(self.new_project.as_ref(), |view, draft| view.child(draft.render(cx)))
                 .when_some(self.recovery.as_ref(), |view, recovery| view.child(recovery.render(cx)))
@@ -532,7 +536,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
     let workspace = path.as_ref().map(|path| {
         Workspace::open(Path::new(path), cad_manifest.as_deref().map(Path::new))
     }).transpose()?;
-    let window_size = size(px(1140.), px(810.));
     gpui_platform::application().run(move |cx| {
         preferences::initialize(cx);
         let standalone = if environment_only
@@ -557,6 +560,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
             }).detach();
             return;
         }
+        let window_size = cx.primary_display().map_or(size(px(1140.), px(810.)), |display| {
+            let area = display.visible_bounds().size;
+            size((area.width - px(48.)).clamp(px(320.), px(1640.)),
+                (area.height - px(80.)).clamp(px(320.), px(1020.)))
+        });
         let bounds = Bounds::centered(None, window_size, cx);
         let main = cx.open_window(window_options(MAIN_TITLE, bounds), move |window, cx| {
             let note = cx.new(|cx| Note::new("main-note", "작업 메모", cx));

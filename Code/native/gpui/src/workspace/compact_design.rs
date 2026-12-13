@@ -2,7 +2,7 @@
 
 use gpui::{AnyElement, Context, Div, FocusHandle, KeyDownEvent, Pixels, Role, ScrollAnchor, Size, Stateful, Window, div, prelude::*, px, relative, rgb};
 
-use super::{Workspace, control, label};
+use super::{Workspace, control};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum SidePanel
@@ -45,7 +45,7 @@ impl CompactDesign
     /// @brief 경계 근처에서 폭이 소폭 바뀌어도 편집 배치를 유지한다.
     pub(super) fn update(&mut self, width: Pixels, cx: &mut Context<Workspace>) -> bool
     {
-        self.active = if self.active { width < px(1490.) } else { width < px(1440.) };
+        self.active = compact_width(width, self.active);
         if self.active
         {
             self.tabs.get_or_insert_with(|| [28, 29].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
@@ -143,25 +143,18 @@ impl Workspace
             {
                 div().id("compact-navigation-panel").accessibility_id("compact-navigation-panel")
                     .role(Role::TabPanel).aria_label("탐색").flex().flex_col().gap_2()
-                    .when(self.geometry_properties.is_none() && (self.drawing.has_board() || !self.drawing.layers.is_empty()), |panel| {
-                        panel.child(self.layer_panel(false,cx))
-                    })
+                    .child(self.design_navigation(cx))
                     .when(!self.design_is_editing(), |panel| panel.child(self.select_next_shape("compact-select-conductor",cx)))
             }
             else
             {
                 div().id("compact-properties-panel").accessibility_id("compact-properties-panel")
                     .role(Role::TabPanel).aria_label("속성").min_w_0().flex().flex_col().gap_2()
-                    .when(!self.design_is_editing(), |panel| {
-                        let name = self.selected.map_or_else(|| "선택한 도형 없음".to_owned(), |id| {
-                            self.drawing.name(id).map_or_else(|| id.to_string(), str::to_owned)
-                        });
-                        panel.child(label("compact-property-selection",name)).children(self.geometry_property_button(cx))
-                    })
+                    .when(!self.design_is_editing(), |panel| panel.child(self.design_selection(true, cx)))
                     .child(detail)
             });
         let height = (viewport.height - px(600.)).clamp(px(180.),px(300.));
-        let drawing = div().flex_1().min_w_0().child(self.board_panel(Some(height),cx));
+        let drawing = div().flex_1().min_w_0().child(self.board_panel(height, cx));
         let layout = div().id("compact-design-layout").accessibility_id("compact-design-layout")
             .role(Role::Group).aria_label("작은 창의 2D 편집").w_full().flex().gap_3().items_start();
         if stacked
@@ -172,5 +165,33 @@ impl Workspace
         {
             layout.child(sidebar).child(drawing)
         }
+    }
+}
+
+/// @brief 작은 창에 들어갈 때와 양쪽 패널로 돌아갈 때 서로 다른 경계를 적용한다.
+fn compact_width(width: Pixels, active: bool) -> bool
+{
+    let threshold = if active { 1490. } else { 1440. };
+    width < px(threshold)
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{compact_width, px, stacked_width};
+
+    /// @brief 창의 테두리를 오갈 때 탭과 양쪽 패널의 반복 교체를 막는다.
+    #[test]
+    fn resizing_keeps_the_current_layout_inside_the_transition_band()
+    {
+        let mut compact = false;
+        for (width, expected) in [(1640., false), (1440., false), (1439., true),
+            (1440., true), (1489., true), (1490., false), (1450., false), (1366., true)]
+        {
+            compact = compact_width(px(width), compact);
+            assert_eq!(compact, expected, "창 너비 {width}");
+        }
+        assert!(stacked_width(px(669.)));
+        assert!(!stacked_width(px(670.)));
     }
 }

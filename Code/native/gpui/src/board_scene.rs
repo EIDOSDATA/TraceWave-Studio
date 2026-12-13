@@ -216,10 +216,16 @@ impl Drawing
         self.entities.contains(&id)
     }
 
+    /// @brief 도형 탐색기와 순차 선택이 같은 표시 순서와 비아 범위를 사용한다.
+    pub(crate) fn visible_entities<'a>(&'a self, visibility: &'a LayerVisibility) -> impl Iterator<Item = Uuid> + Clone + 'a
+    {
+        self.entities.iter().copied().filter(|id| self.shows_entity(*id, visibility))
+    }
+
     /// @brief 보이는 다음 도형을 고르고 끝에서는 처음으로 돌아간다.
     pub(crate) fn next_visible_entity(&self, selected: Option<Uuid>, visibility: &LayerVisibility) -> Option<Uuid>
     {
-        let mut choices = self.entities.iter().copied().filter(|id| self.shows_entity(*id,visibility));
+        let mut choices = self.visible_entities(visibility);
         let first = choices.clone().next();
         choices.find(|id| Some(*id) == selected).and_then(|_| choices.next()).or(first)
     }
@@ -554,16 +560,19 @@ mod tests
         let drawing = Drawing::from_scene(&scene);
         let mut visibility = LayerVisibility::default();
         assert_eq!(drawing.visible_shape_count(&visibility),2);
+        assert_eq!(drawing.visible_entities(&visibility).collect::<Vec<_>>(), [track, via]);
 
         visibility.hidden_layers.insert(top);
         assert!(!drawing.shows_entity(track,&visibility));
         assert!(drawing.shows_entity(via,&visibility));
         assert_eq!(drawing.visible_shape_count(&visibility),1);
+        assert_eq!(drawing.visible_entities(&visibility).collect::<Vec<_>>(), [via]);
         assert!(drawing.has_board());
 
         visibility.hidden_layers.insert(bottom);
         assert!(!drawing.shows_entity(via,&visibility));
         assert_eq!(drawing.visible_shape_count(&visibility),0);
+        assert_eq!(drawing.visible_entities(&visibility).next(), None);
 
         visibility.hidden_layers.remove(&top);
         assert!(drawing.shows_entity(track,&visibility));
