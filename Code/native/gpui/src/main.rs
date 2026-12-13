@@ -59,6 +59,18 @@ struct Studio
 
 impl Studio
 {
+    /// @brief 분리 메모를 닫을 때 본창이 이미 활성 상태라면 두 번째 활성화와 합성 Alt 입력을 피한다.
+    fn restore_note_focus(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.detached = None;
+        self.note.read(cx).focus.clone().focus(window, cx);
+        if cx.active_window() != Some(window.window_handle())
+        {
+            window.activate_window();
+        }
+        cx.notify();
+    }
+
     /// @brief 본창의 메모, 도구와 현재 프로젝트 영역 사이에서 초점을 이동한다.
     fn focus_region(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
@@ -619,10 +631,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
             let _ = main.update(cx, |view, window, cx| {
                 if view.detached.is_some_and(|note| note.window_id() == closed)
                 {
-                    view.detached = None;
-                    view.note.read(cx).focus.clone().focus(window, cx);
-                    window.activate_window();
-                    cx.notify();
+                    view.restore_note_focus(window, cx);
                 }
                 if view.catalog_window.is_some_and(|catalog| catalog.window_id() == closed)
                 {

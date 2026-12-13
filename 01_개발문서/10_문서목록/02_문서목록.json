@@ -32767,9 +32767,9 @@
       "path": "01_개발문서/07_검증/435_GPUI_윈도우_입력과_접근성.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 13186,
-      "working_tree_sha256": "a1f811571b74854e56a157d641d2a9564d26ef16bb7ea3b21891def55d58f414",
-      "text_lines": 83,
+      "bytes": 14682,
+      "working_tree_sha256": "4bdb3e1a2171308b72b2ba256aaf5600c636dbbe8d7ae35b4ca9cdd2d6b6085d",
+      "text_lines": 92,
       "text_status": "utf8_read"
     },
     {
@@ -33447,8 +33447,8 @@
       "path": "01_개발문서/09_개발계획/08_새채팅_개발인계.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 16762,
-      "working_tree_sha256": "681d86099fcfd22cc564baf1d8c14cda9ada2df4c3e5f51502f0158cdbdea901",
+      "bytes": 16879,
+      "working_tree_sha256": "2c08469471b7177af260778feaa2cdf11b8d3d0acf2b2cea5f0191a602071388",
       "text_lines": 100,
       "text_status": "utf8_read"
     },

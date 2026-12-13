@@ -165,6 +165,36 @@ public static class TraceWaveKeyboardProbe
     public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
     [DllImport("user32.dll")]
     public static extern IntPtr GetKeyboardLayout(uint threadId);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public uint Size;
+        public uint Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int Left, Top, Right, Bottom;
+    }
+    [DllImport("user32.dll", EntryPoint = "GetGUIThreadInfo")]
+    private static extern bool GetGuiThreadInfo(uint threadId, ref GuiThreadInfo info);
+
+    /// <summary>@brief 시험 본창의 소유 스레드만 확인하고 외부 창의 정보는 반환하지 않는다.</summary>
+    public static string MainFocusState(IntPtr main, uint processId)
+    {
+        uint owner;
+        uint threadId = GetWindowThreadProcessId(main, out owner);
+        if (threadId == 0 || owner != processId)
+        {
+            return "본창 소유자 확인 불가";
+        }
+        var info = new GuiThreadInfo();
+        info.Size = (uint)Marshal.SizeOf(typeof(GuiThreadInfo));
+        if (!GetGuiThreadInfo(threadId, ref info))
+        {
+            return "본창 스레드 확인 불가";
+        }
+        return "본창 전경 " + (GetForegroundWindow() == main) +
+            " · 본창 입력 " + (info.Focus == main) + " · 메뉴 활성 " + ((info.Flags & 0x1c) != 0);
+    }
+
     [DllImport("user32.dll")]
     private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 
@@ -208,8 +238,9 @@ public static class TraceWaveKeyboardProbe
         $handle = [TraceWaveKeyboardProbe]::GetForegroundWindow()
         $null = [TraceWaveKeyboardProbe]::GetWindowThreadProcessId($handle, [ref]$owner)
         $active = $owner -eq $process.Id
+        $native = [TraceWaveKeyboardProbe]::MainFocusState([intptr] $main.Current.NativeWindowHandle, $process.Id)
         $local = $MainNote.Current.HasKeyboardFocus
-        throw "$($_.Exception.Message) · 시험 앱 활성 $active · 본창 메모 초점 $local"
+        throw "$($_.Exception.Message) · 시험 앱 활성 $active · 본창 메모 초점 $local · $native"
     }
 }
 
