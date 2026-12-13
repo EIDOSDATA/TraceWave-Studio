@@ -1138,8 +1138,9 @@ impl Render for Workspace
         {
             properties.render(cx).into_any_element()
         }
-        else if let Some(ports) = &self.port_view
+        else if let Some(ports) = &mut self.port_view
         {
+            ports.prepare_reference(&self.project, self.results.as_deref(), window, cx);
             ports.render(&self.project, self.results.as_deref(), self.selected, cx).into_any_element()
         }
         else if let Some(list) = &self.name_list
@@ -1166,7 +1167,11 @@ impl Render for Workspace
                 cx.stop_propagation();
                 cx.notify();
             }
-        })).child(if compact
+        })).child(if self.port_view.as_ref().is_some_and(port_view::PortView::reference_page)
+            {
+                detail
+            }
+            else if compact
             {
                 self.compact_board(viewport,detail,window,cx).into_any_element()
             }

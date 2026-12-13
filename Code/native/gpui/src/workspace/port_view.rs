@@ -211,10 +211,16 @@ impl PortView
                 .flex().flex_wrap().gap_2().children(Section::ITEMS.into_iter().enumerate().map(|(index, (section, key, title))| {
                     let selected = self.section == section;
                     named_control(format!("ports-section-{key}"), title, 85 + index as isize)
-                        .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
+                        .when(selected, |button| button.bg(rgb(0xe7f1ff))
+                            .aria_label(format!("{title} · 선택됨")).text_color(rgb(0x1464ce)))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             if let Some(ports) = &mut view.port_view
                             {
+                                if ports.section != section
+                                {
+                                    ports.sources.reset();
+                                    view.scroll.set_offset(Default::default());
+                                }
                                 ports.section = section;
                                 ports.location = None;
                                 ports.error = None;

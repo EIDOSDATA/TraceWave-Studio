@@ -1,162 +1,164 @@
-//! @brief 설계에 저장한 급전 출처와 사용자가 선택한 결과의 기준 정보를 조회한다.
+//! @brief 설계 급전·선택 결과의 기준면과 PCB 채택 원문을 저장한 개정에 맞춰 확인한다.
 
-use super::{QUANTITIES, Workspace, control, field, label, rows, section_title, text, uuid};
+use super::{FocusTarget, PortView, QUANTITIES, Workspace, control, field, label, rows, section_title, text, uuid};
 use crate::result_view::{PortResultReference, ResultView};
-use super::FocusTarget;
-use gpui::{Context, Div, KeyDownEvent, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Window, div, prelude::*, rgb};
 use serde_json::Value;
+use tracewave_core::{Error, Project, Result};
+use uuid::Uuid;
+
+mod adoption;
+mod assignment;
+mod controls;
+mod details;
+mod samples;
+mod table;
+
+#[cfg(test)]
+mod tests;
 
 pub(super) struct SourcesView
 {
     show_details: bool,
+    return_from_results: bool,
+    source: Option<assignment::Source>,
+    result: Option<samples::Reading>,
+    result_button: FocusTarget,
     details_button: FocusTarget,
     details_heading: FocusTarget,
+    close_button: FocusTarget,
+    sample: FocusTarget,
+    moves: [FocusTarget; 4],
 }
 
 impl SourcesView
 {
+    /// @brief 결과 선택과 표본 이동, 원문 열기와 복귀에 각각 독립된 초점을 둔다.
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self { show_details: false, details_button: FocusTarget::new(90, window, cx),
-            details_heading: FocusTarget::new(92, window, cx) }
+        Self
+        {
+            show_details: false,
+            return_from_results: false,
+            source: None,
+            result: None,
+            result_button: FocusTarget::new(89, window, cx),
+            details_button: FocusTarget::new(95, window, cx),
+            details_heading: FocusTarget::new(96, window, cx),
+            close_button: FocusTarget::new(97, window, cx),
+            sample: FocusTarget::new(90, window, cx),
+            moves: std::array::from_fn(|index| FocusTarget::new(91 + index as isize, window, cx)),
+        }
     }
 
+    /// @brief 급전 또는 개정을 바꾸면 이전 채택 근거와 표본을 남기지 않는다.
     pub(super) fn reset(&mut self)
     {
         self.show_details = false;
+        self.return_from_results = false;
+        self.source = None;
+        self.result = None;
     }
 
-    pub(super) fn render(&self, port: &Value, revision: &Value, results: Option<&ResultView>, cx: &mut Context<Workspace>) -> Div
+    /// @brief 급전과 정규화 값은 서로 다른 원본임을 밝히고 실물 조건을 유추하지 않는다.
+    pub(super) fn render(
+        &self, port: &Value, revision: &Value, results: Option<&ResultView>, cx: &mut Context<Workspace>,
+    ) -> Div
     {
-        let result = match (results, uuid(&port["id"]))
+        let selected = reference(results, uuid(&port["id"]), revision);
+        let panel = div().w_full().min_w_0().flex().flex_col().gap_2()
+            .child(section_title(format!("{}의 기준 정보", text(&port["name"]))))
+            .child(label("port-reference-policy",
+                "급전은 저장한 설계 조건입니다. 실장 커넥터와 측정 기준면·교정은 별도 근거가 필요합니다.".to_owned()))
+            .child(self.table(port, selected))
+            .child(self.result_controls(cx))
+            .child(label("port-reference-physical-evidence",
+                "동일 시료의 실장 정보와 교정 기록을 확보한 뒤 측정 기준면을 대조하십시오.".to_owned())
+                .p_2().bg(rgb(0xeaf3ff)).text_color(rgb(0x174d91)))
+            .child(self.details_button.track(self.details_toggle(cx)));
+        if self.show_details
         {
-            (Some(view), Some(id)) => view.port_result_reference(id, revision),
-            _ => PortResultReference::NoResult,
+            panel.child(self.details(port, revision, cx))
+        }
+        else
+        {
+            panel
+        }
+    }
+}
+
+/// @brief 동일 이름이나 위치가 아닌 선택한 급전의 UUID로 결과를 연결한다.
+fn reference<'a>(results: Option<&'a ResultView>, port: Option<Uuid>, revision: &Value) -> PortResultReference<'a>
+{
+    match (results, port)
+    {
+        (Some(view), Some(id)) => view.port_result_reference(id, revision),
+        _ => PortResultReference::NoResult,
+    }
+}
+
+impl PortView
+{
+    /// @brief 저장 전 변경 검토와 다른 편집기는 기존 설계 배치를 유지한다.
+    pub(in crate::workspace) fn reference_page(&self) -> bool
+    {
+        self.showing_sources() && self.pending.is_none() && !self.review_open && self.selected.is_some()
+    }
+
+    /// @brief 새 포트나 결과를 선택한 순간에만 원문을 검증하고 이전 화면의 표본과 구분한다.
+    pub(in crate::workspace) fn prepare_reference(
+        &mut self, project: &Project, results: Option<&ResultView>, window: &mut Window, cx: &mut Context<Workspace>,
+    )
+    {
+        if !self.showing_sources() || self.review_open
+        {
+            return;
+        }
+        let (Some(id), Some(saved)) = (self.selected, uuid(&self.report["revision_id"])) else
+        {
+            self.sources.reset();
+            return;
         };
-        let resistance = quantity_value(port, "resistance");
-        let status = input_status(port, "resistance");
-        let caption = if resistance == status { resistance } else { format!("{resistance} · {status}") };
-        div().flex().flex_col().gap_2().child(section_title(format!("{}의 기준 정보", text(&port["name"]))))
-            .child(label("port-source-physical-resistance", format!("물리 포트 저항 · {caption}")))
-            .child(self.result_reference(result, cx))
-            .child(label("port-design-reference-plane", format!("급전 기준면 · {}", text(&port["reference_plane"]))))
-            .child(label("port-connector-state", "실장 커넥터 · 미정".to_owned()))
-            .child(label("port-measurement-reference-plane", "측정 기준면 / 교정 · 미정".to_owned()))
-            .child(self.details_button.track(control("port-source-details-open", "출처 상세 열기", 90)
-                .aria_expanded(self.show_details)
-                .on_click(cx.listener(|view, _, window, cx| view.toggle_port_source_details(window, cx)))))
-            .when(self.show_details, |panel| panel.child(self.details(port, revision, cx)))
-    }
-
-    fn result_reference(&self, result: PortResultReference<'_>, cx: &mut Context<Workspace>) -> Div
-    {
-        let card = div().flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
-            .child(section_title("결과 정규화 Z0"));
-        let card = match result
+        let Some(port) = rows(&self.report["ports"]).iter().find(|item| uuid(&item["id"]) == Some(id)) else
         {
-            PortResultReference::NoResult => card.child(label("port-result-z0-state", "결과에서 별도 선택 · 미정".to_owned())),
-            PortResultReference::Unmatched => card.child(label("port-result-z0-state", "선택 결과에 이 급전의 고유 ID가 없습니다.".to_owned())),
-            PortResultReference::Matching { result, plane, z0, frequency, variable, revision_title } =>
+            self.sources.reset();
+            return;
+        };
+        let sources = &mut self.sources;
+        if sources.source.as_ref().is_none_or(|entry| entry.port != id || entry.saved != saved)
+        {
+            sources.source = Some(assignment::Source::read(project, id, saved, port));
+        }
+        let selected = reference(results, Some(id), &self.report["revision_id"]);
+        if let PortResultReference::Matching { result, .. } = selected
+        {
+            if sources.result.as_ref().is_none_or(|entry| !entry.matches(project, id, saved, result))
             {
-                let sample = frequency.as_f64().map_or("첫 표본".to_owned(), |hz| format!("첫 표본 {hz} Hz"));
-                card.child(label("port-result-z0-sample", format!("{sample} · {z0}")))
-                    .when(variable, |card| card.child(label("port-result-z0-variable", "주파수에 따라 달라지는 Z0는 결과의 표본별로 조회하십시오.".to_owned())))
-                    .child(label("port-result-reference-plane", format!("결과 기준면 · {}", text(plane))))
-                    .child(label("port-result-z0-name", format!("결과 · {}", text(&result["label"]))))
-                    .child(label("port-result-z0-revision", format!("{revision_title} {}", text(&result["source_revision"]["id"]))))
+                sources.result = Some(samples::Reading::read(project, id, saved, result));
             }
-        };
-        card.child(div().flex().child(control("port-open-result-reference", "결과에서 Z0 보기", 89)
-            .on_click(cx.listener(|view, _, window, cx| view.open_port_reference_results(window, cx)))))
-    }
-
-    fn details(&self, port: &Value, revision: &Value, cx: &mut Context<Workspace>) -> Div
-    {
-        div().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
-            .child(self.details_heading.track_section(div().id("port-source-details-heading").accessibility_id("port-source-details-heading")
-                .role(Role::Group).aria_label("저장 급전 출처 상세")
-                .child(section_title("저장 급전 출처 상세"))))
-            .child(label("port-source-revision", format!("입력 개정 {}", text(revision))))
-            .child(label("port-source-port-id", format!("급전 ID {}", text(&port["id"]))))
-            .child(div().flex().flex_col().gap_1()
-                .child(section_title("저장 급전 기준면"))
-                .child(label("port-source-plane-value", text(&port["reference_plane"]).to_owned()))
-                .child(label("port-source-plane-path", format!("입력 경로 ports.{}.reference_plane", text(&port["id"])))))
-            .children(QUANTITIES.into_iter().map(|(key, title)| {
-                let refs = rows(&port["sources"][key]);
-                let method = match field(port, &format!("{key}.mode")).as_str()
-                {
-                    Some("value") => "직접 입력",
-                    Some("parameter") => "매개변수 참조",
-                    _ => "미정",
-                };
-                let parameter = field(port, &format!("{key}.parameter_id")).as_str().filter(|value| !value.is_empty());
-                let value = quantity_value(port, key);
-                let status = input_status(port, key);
-                let caption = if value == method && method == status { value } else { format!("{value} · {method} · {status}") };
-                div().flex().flex_col().gap_1().child(section_title(format!("{title} 출처")))
-                    .child(label(format!("port-source-{key}-value"), caption))
-                    .child(label(format!("port-source-{key}-path"), format!("입력 경로 ports.{}.{key}", text(&port["id"]))))
-                    .when_some(parameter, |row, id| row.child(label(format!("port-source-{key}-parameter"), format!("매개변수 ID {id}"))))
-                    .when(refs.is_empty(), |row| row.child(label(format!("port-source-{key}-empty"), "미지정".to_owned())))
-                    .children(refs.iter().enumerate().filter_map(|(index, record)| {
-                        Some(label(format!("port-source-{key}-{index}"), record.as_str()?.to_owned()))
-                    }))
-            }))
-            .when(!rows(&port["adoption_evidence"]).is_empty(), |panel| panel.child(adoption_evidence(port)))
-            .child(control("port-source-details-close", "출처 상세 닫기", 93)
-                .on_click(cx.listener(|view, _, window, cx| view.toggle_port_source_details(window, cx))))
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape"
-                {
-                    view.toggle_port_source_details(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-    }
-}
-
-/// @brief 같은 급전의 PCB 채택 위치와 저장 이유를 현재 값에 대조해 표시한다.
-fn adoption_evidence(port: &Value) -> Div
-{
-    div().flex().flex_col().gap_2().child(section_title("PCB 채택 근거"))
-        .children(rows(&port["adoption_evidence"]).iter().enumerate().map(|(index, decision)| {
-            let state = if decision["matches_current"] == true { "저장 값과 일치" } else { "저장 값과 다름" };
-            let basis = match text(&decision["basis"])
+        }
+        else
+        {
+            sources.result = None;
+        }
+        if std::mem::take(&mut sources.return_from_results)
+        {
+            cx.on_next_frame(window, move |workspace, window, cx|
             {
-                "user_override" => "사용자 입력",
-                "missing" => "미정",
-                basis => basis,
-            };
-            let field = text(&decision["field"]);
-            let title = if field == "excitation_box" { "급전 영역" } else { field };
-            div().flex().flex_col().gap_1()
-                .child(label(format!("port-adoption-state-{index}"), format!("{title} · {basis} · {state}")))
-                .child(label(format!("port-adoption-field-{index}"), format!("입력 경로 ports.{}.{field}", text(&port["id"]))))
-                .child(label(format!("port-adoption-reason-{index}"), format!("채택 이유 · {}", text(&decision["reason"]))))
-                .child(label(format!("port-adoption-selection-{index}"), format!("채택 기록 {}", text(&decision["selection_id"]))))
-                .when_some(decision["evidence_id"].as_str(), |row, id| {
-                    row.child(label(format!("port-adoption-source-{index}"), format!("출처 ID {id}")))
-                })
-                .when_some(decision["pointer"].as_str(), |row, pointer| {
-                    row.child(label(format!("port-adoption-pointer-{index}"), format!("원문 위치 {pointer}")))
-                })
-        }))
+                if let Some(ports) = &workspace.port_view
+                    && ports.showing_sources() && ports.selected == Some(id)
+                {
+                    ports.sources.result_button.focus(window, cx);
+                }
+            });
+        }
+    }
 }
 
-fn quantity_value(port: &Value, key: &str) -> String
-{
-    let Some(value) = field(port, &format!("{key}.value")).as_str().filter(|value| !value.is_empty()) else
-    {
-        return "미정".to_owned();
-    };
-    format!("{value} {}", text(field(port, &format!("{key}.unit"))))
-}
-
+/// @brief 현재 입력 방식별 상태를 수치 옆에 표시한다.
 fn input_status<'a>(port: &'a Value, key: &str) -> &'a str
 {
-    let raw = text(field(port, &format!("{key}.status")));
-    match raw
+    match text(field(port, &format!("{key}.status")))
     {
         "user_entered" => "사용자 입력",
         "source_default" => "출처 기본값",
@@ -166,23 +168,12 @@ fn input_status<'a>(port: &'a Value, key: &str) -> &'a str
     }
 }
 
-impl Workspace
+/// @brief 저장한 표시 단위를 그대로 사용하고 유효한 값이 없으면 미정으로 표시한다.
+fn quantity_value(port: &Value, key: &str) -> String
 {
-    fn toggle_port_source_details(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    let Some(value) = field(port, &format!("{key}.value")).as_str().filter(|value| !value.is_empty()) else
     {
-        if let Some(view) = &mut self.port_view
-        {
-            let details = &mut view.sources;
-            details.show_details = !details.show_details;
-            if details.show_details
-            {
-                details.details_heading.focus(window, cx);
-            }
-            else
-            {
-                details.details_button.focus(window, cx);
-            }
-            cx.notify();
-        }
-    }
+        return "미정".to_owned();
+    };
+    format!("{value} {}", text(field(port, &format!("{key}.unit"))))
 }
