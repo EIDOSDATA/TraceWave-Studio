@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 mod model;
 mod section;
+pub(super) use section::millimeters;
 mod view;
 
 #[cfg(test)]

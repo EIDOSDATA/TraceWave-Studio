@@ -12,7 +12,7 @@ impl Workspace
     {
         use Command::*;
 
-        if matches!(command, Arc | Line | Endpoints | Rename | Properties | Stack)
+        if matches!(command, Arc | Line | Endpoints | Rename | Properties | Stack | Surface)
         {
             if self.pane != Pane::Design
             {
@@ -61,6 +61,7 @@ impl Workspace
             }
             Properties => self.open_geometry_properties(window,cx),
             Stack => self.open_stack_editor(window, cx),
+            Surface => self.open_surface_editor(window, cx),
             Design => self.request_navigation(Pane::Design,window,cx),
             Results => self.request_navigation(Pane::Results,window,cx),
             Review => self.request_navigation(Pane::SolverReview,window,cx),

@@ -6,7 +6,7 @@ use gpui::{Div, Role, div, prelude::*, rgb};
 use serde_json::Value;
 
 /// @brief mm 단위로 표시한다. 미정과 실제 영을 구분하고 작은 차이를 영으로 반올림하지 않는다.
-pub(super) fn millimeters(value: &Value) -> String
+pub(in crate::workspace) fn millimeters(value: &Value) -> String
 {
     let Some(number) = value.as_f64() else
     {
