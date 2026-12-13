@@ -1,9 +1,16 @@
 //! @brief 연구 초안에 방사 기록과 독립 손실 요청을 보존한다.
 
-use super::{Field, Workspace, as_ghz, control, field_pair, ghz_to_hz, label, numeric_text, output_number, rows, section_title, shown, text};
-use gpui::{Context, Div, Role, ScrollHandle, Window, div, prelude::*, rgb};
-use serde_json::{Value, json};
-use tracewave_core::{Error, Result};
+use super::{Field, Pane, PlanStatus, StudyPage, Workspace, as_ghz, label, numeric_text, rows, section_title, shown, text};
+use crate::workspace::FocusTarget;
+use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*};
+use serde_json::Value;
+use tracewave_core::Result;
+
+mod layout;
+mod request;
+
+#[cfg(test)]
+mod tests;
 
 const FREQUENCY: &str = "settings.radiation.frequency_hz";
 const LOSS: &str = "settings.power_balance";
@@ -18,20 +25,83 @@ const RECORD_FIELDS: [(&str, &str, &str); 7] = [
     ("grid-study-loss-residual", "독립 손실 최대 상대 잔차", RESIDUAL),
 ];
 
-pub(super) struct StudyRecording
+#[derive(Clone, Copy)]
+enum Output
+{
+    Radiation,
+    Loss,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Selection
 {
     radiation: bool,
     loss: bool,
+}
+
+impl Selection
+{
+    /// @brief 저장 조건에서 사용자가 실제로 요청한 출력만 선택한다.
+    fn from_settings(settings: &Value) -> Self
+    {
+        Self
+        {
+            radiation: settings["radiation"].is_object(),
+            loss: settings["power_balance"].is_object(),
+        }
+    }
+
+    /// @brief 한글 조합이 진행 중이면 두 선택 모두 유지하고 입력란을 숨기지 않는다.
+    fn toggle(&mut self, output: Output, composing: bool) -> bool
+    {
+        if composing
+        {
+            return false;
+        }
+        let selected = match output
+        {
+            Output::Radiation => &mut self.radiation,
+            Output::Loss => &mut self.loss,
+        };
+        *selected = !*selected;
+        true
+    }
+
+    /// @brief 기록 요청과 독립 정확도 검증, 실측 결과를 구분한다.
+    fn summary(&self) -> [&'static str; 4]
+    {
+        let request = |selected: bool|
+        {
+            if selected
+            {
+                "기록 요청"
+            }
+            else
+            {
+                "요청 안 함"
+            }
+        };
+        [request(self.radiation), request(self.loss), "별도 검증 필요", "미정 / 미검증"]
+    }
+}
+
+pub(super) struct StudyRecording
+{
+    selection: Selection,
+    radiation_toggle: FocusTarget,
+    loss_toggle: FocusTarget,
     fields: [Field; RECORD_FIELDS.len()],
 }
 
 impl StudyRecording
 {
+    /// @brief 기록을 꺼도 같은 입력란을 유지하여 값을 다시 입력할 필요가 없도록 한다.
     pub(super) fn new(settings: &Value, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let far = &settings["radiation"];
         let loss = &settings["power_balance"];
-        let fields = std::array::from_fn(|index| {
+        let fields = std::array::from_fn(|index|
+        {
             let (id, title, _) = RECORD_FIELDS[index];
             let initial = match index
             {
@@ -41,97 +111,73 @@ impl StudyRecording
                 5 => numeric_text(&far["box_clearance_mm"]),
                 _ => numeric_text(&loss["max_relative_residual"]),
             };
-            let tab = if index == 6 { 50 } else { 43 + index as isize };
+            let tab = if index == 6
+            {
+                50
+            }
+            else
+            {
+                43 + index as isize
+            };
             Field::new(id.to_owned(), title.into(), initial, tab, scroll, window, cx)
         });
-        Self { radiation:far.is_object(), loss:loss.is_object(), fields }
+        Self
+        {
+            selection: Selection::from_settings(settings),
+            radiation_toggle: FocusTarget::new(42, window, cx),
+            loss_toggle: FocusTarget::new(49, window, cx),
+            fields,
+        }
     }
 
     /// @brief 기록을 끈 뒤에도 사용자가 수정해 둔 세부 입력을 보호한다.
     pub(super) fn changed(&self, settings: &Value, cx: &Context<Workspace>) -> bool
     {
-        self.radiation != settings["radiation"].is_object()
-            || self.loss != settings["power_balance"].is_object()
-            || self.fields.iter().any(|field| field.changed(cx))
+        self.selection != Selection::from_settings(settings) || self.fields.iter().any(|field| field.changed(cx))
     }
 
+    /// @brief 확정되지 않은 입력이 있으면 화면 이탈과 출력 전환을 보류한다.
     pub(super) fn composing(&self, cx: &Context<Workspace>) -> bool
     {
         self.fields.iter().any(|field| field.entered(cx).is_err())
     }
 
+    /// @brief 동일한 선택 상태를 두 입력 열과 하단 요약에 전달한다.
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
-        let far = div().min_w_0().flex_1().flex().flex_col().gap_2().child(section_title("원거리장 기록"))
-            .child(div().flex().child(control("grid-study-radiation-enabled", "NF2FF 원거리장 기록", 42).role(Role::CheckBox)
-                .aria_toggled(self.radiation.into()).when(self.radiation, |button| button.bg(rgb(0xdceaf8)))
-                .on_click(cx.listener(|view, _, _, cx| view.toggle_study_radiation(cx)))))
-            .when(self.radiation, |column| column.child(self.fields[0].render())
-                .child(field_pair(&self.fields[1], &self.fields[2]))
-                .child(field_pair(&self.fields[3], &self.fields[4]))
-                .child(self.fields[5].render())
-                .child(label("grid-study-radiation-angle-options", "각도 간격 5°, 10°, 15°, 30°".to_owned())));
-        let loss = div().min_w_0().flex_1().flex().flex_col().gap_2().child(section_title("독립 손실 기록"))
-            .child(div().flex().child(control("grid-study-loss-enabled", "유전체와 도체 손실 기록", 49).role(Role::CheckBox)
-                .aria_toggled(self.loss.into()).when(self.loss, |button| button.bg(rgb(0xdceaf8)))
-                .on_click(cx.listener(|view, _, _, cx| view.toggle_study_loss(cx)))))
-            .child(label("grid-study-loss-support", "네이티브 지원 범위 · 독립 손실 적분과 관통홀 도금 체적 손실 미지원".to_owned()))
-            .when(self.loss, |column| {
-                column.child(label("grid-study-loss-dependencies", "독립 손실 입력에는 방사 기록과 같은 직접 포트 주파수가 필요합니다.".to_owned()))
-                    .child(self.fields[6].render())
-            });
-        div().flex().gap_3().child(far).child(loss)
+        layout::render(self, cx)
     }
 
+    /// @brief 선택한 출력의 확정값만 계획 확인에 전달한다.
     pub(super) fn apply_to(&self, settings: &mut Value, cx: &Context<Workspace>) -> Result<()>
     {
-        let destination = settings.as_object_mut().ok_or(Error::Integrity("연구의 해석 조건 원문이 없습니다."))?;
-        if self.radiation
+        let radiation = if self.selection.radiation
         {
-            destination.insert("radiation".to_owned(), self.radiation_request(cx)?);
+            Some([
+                self.fields[0].entered(cx)?, self.fields[1].entered(cx)?, self.fields[2].entered(cx)?,
+                self.fields[3].entered(cx)?, self.fields[4].entered(cx)?, self.fields[5].entered(cx)?,
+            ])
         }
         else
         {
-            destination.remove("radiation");
-        }
-        if self.loss
+            None
+        };
+        let loss = if self.selection.loss
         {
-            let residual = output_number(self.fields[6].entered(cx)?, RESIDUAL)?;
-            destination.insert("power_balance".to_owned(), json!({"max_relative_residual":residual}));
+            Some(self.fields[6].entered(cx)?)
         }
         else
         {
-            destination.remove("power_balance");
-        }
-        Ok(())
+            None
+        };
+        request::apply(settings, radiation, loss)
     }
 
-    fn radiation_request(&self, cx: &Context<Workspace>) -> Result<Value>
-    {
-        let mut frequencies = Vec::with_capacity(3);
-        for (index, (_, _, path)) in RECORD_FIELDS[..3].iter().enumerate()
-        {
-            let value = self.fields[index].entered(cx)?.trim();
-            if index == 0 || !value.is_empty()
-            {
-                frequencies.push(ghz_to_hz(output_number(value, path)?, path)?);
-            }
-        }
-        let step = |index: usize| self.fields[index].entered(cx)?.trim().parse::<u64>()
-            .map_err(|_| Error::FieldContext { cause:Box::new(Error::Unit("각도 간격을 정수로 입력하십시오.")), path:RECORD_FIELDS[index].2 });
-        let mut request = json!({"frequency_hz":frequencies,"theta_step_deg":step(3)?,"phi_step_deg":step(4)?});
-        let distance = self.fields[5].entered(cx)?.trim();
-        if !distance.is_empty()
-        {
-            request["box_clearance_mm"] = output_number(distance, RECORD_FIELDS[5].2)?;
-        }
-        Ok(request)
-    }
-
+    /// @brief 비어 있는 선택 주파수를 생략한 요청에서도 실제 입력한 칸으로 돌아간다.
     pub(super) fn focus_error(&self, path: &str, window: &mut Window, cx: &mut Context<Workspace>) -> bool
     {
-        let index = if path == LOSS { Some(6) } else { RECORD_FIELDS.iter().position(|(_, _, key)| *key == path) };
-        if let Some(index) = index
+        let frequencies = std::array::from_fn(|index| self.fields[index].input.read(cx).value());
+        if let Some(index) = request::error_field(path, frequencies)
         {
             self.fields[index].focus(window, cx);
             return true;
@@ -140,6 +186,7 @@ impl StudyRecording
     }
 }
 
+/// @brief 요청한 값과 구분해 검토된 계획에서 읽은 실제 폐곡면과 각도 표본을 표시한다.
 pub(super) fn confirmed_surface(report: &Value) -> Div
 {
     let bounds = |key: &str| rows(&report[key]).iter().map(text_or_number).collect::<Vec<_>>().join(" / ");
@@ -159,21 +206,34 @@ fn text_or_number(value: &Value) -> String
 
 impl Workspace
 {
-    fn toggle_study_radiation(&mut self, cx: &mut Context<Self>)
+    /// @brief 화면에서 사라진 선택 명령은 무시하고 활성 체크 상자에서 초점을 이어간다.
+    fn toggle_study_recording(&mut self, output: Output, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(study) = &mut self.grid_study
+        let Some(study) = self.grid_study.as_mut() else
         {
-            study.recording.radiation = !study.recording.radiation;
-            cx.notify();
-        }
-    }
-
-    fn toggle_study_loss(&mut self, cx: &mut Context<Self>)
-    {
-        if let Some(study) = &mut self.grid_study
+            return;
+        };
+        if self.pane != Pane::GridStudy || study.page != StudyPage::Recording
+            || study.decision.is_some() || matches!(study.status, PlanStatus::Saved(_))
         {
-            study.recording.loss = !study.recording.loss;
-            cx.notify();
+            return;
         }
+        let composing = study.composing(cx);
+        let recording = &mut study.recording;
+        if !recording.selection.toggle(output, composing)
+        {
+            if let Some(field) = recording.fields.iter().find(|field| field.entered(cx).is_err())
+            {
+                field.focus(window, cx);
+            }
+            return;
+        }
+        let focus = match output
+        {
+            Output::Radiation => &recording.radiation_toggle,
+            Output::Loss => &recording.loss_toggle,
+        };
+        focus.focus(window, cx);
+        cx.notify();
     }
 }
