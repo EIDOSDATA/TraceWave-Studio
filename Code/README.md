@@ -2,6 +2,8 @@
 
 TraceWave Studio의 네이티브 개발판은 Rust + GPUI 본체, C++ OCCT 작업자와 네이티브 openEMS/CSXCAD를 사용한다. [네이티브 기술 구성](../01_개발문서/03_아키텍처/01_소프트웨어_아키텍처.md#gpui-stack) [네이티브 수용 기준](../01_개발문서/07_검증/01_검증과_수용_기준.md#native-acceptance)
 
+**화면을 설계하거나 GPUI를 수정할 때는 [GUI 설계와 평가 기준](../01_개발문서/04_화면설계/29_GUI_설계와_평가_기준.md)부터 읽는다.** 대표 작업과 보존할 값, 변경 전후를 비교할 시험을 먼저 정한다.
+
 ## Windows 네이티브 Preview 빌드
 
 Windows x64 개발 셸에서 저장소 루트를 열고 Rust 1.100.0 MSVC 도구 체인, CMake, Ninja와 OCCT 7.9.3을 준비한다. `$buildRoot`는 산출물 폴더, `$occtCmake`는 OCCT의 `OpenCASCADEConfig.cmake` 폴더, `$runtimeDlls`는 OCCT와 공급 배포본의 실행 DLL 폴더 배열, `$openEms`는 네이티브 openEMS 0.37.0 실행 파일 경로다.

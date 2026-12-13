@@ -28195,9 +28195,9 @@
       "path": "01_개발문서/04_화면설계/29_GUI_설계와_평가_기준.md",
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 19707,
-      "working_tree_sha256": "2a172e6f4db11f1aaa3f06a021cad4d84117e06be6f81aca38b331feb72db08d",
-      "text_lines": 155,
+      "bytes": 22612,
+      "working_tree_sha256": "cc5edef5316abbcb5081ec02c0b6940165aa8f4c08379b18611cf240397a8eae",
+      "text_lines": 179,
       "text_status": "utf8_read"
     },
     {
@@ -33968,9 +33968,9 @@
       "path": "Code/README.md",
       "category": "repository_guide",
       "review_scope": "개발 문서 진입/현재 상태 검토",
-      "bytes": 12112,
-      "working_tree_sha256": "c4446315e5988ecbb82df6833eba3952a1de786bd81fe5d1effcf4dd3332024f",
-      "text_lines": 147,
+      "bytes": 12374,
+      "working_tree_sha256": "2d150ebf3bb274275f9fb8cb482d54914d41cbe9a250cb64d9d04054003e785e",
+      "text_lines": 149,
       "text_status": "utf8_read"
     },
     {
@@ -34147,8 +34147,8 @@
       "path": "README.md",
       "category": "repository_guide",
       "review_scope": "개발 문서 진입/현재 상태 검토",
-      "bytes": 4722,
-      "working_tree_sha256": "015c60ca2d18fa3edfb1586c553755b44ecfe2b588211533de1c5619fd599c10",
+      "bytes": 4822,
+      "working_tree_sha256": "1552b3f2c2e68f750b79b83f68ab258756137639a91ef0a2b3b5fffb7dae0d63",
       "text_lines": 34,
       "text_status": "utf8_read"
     }
