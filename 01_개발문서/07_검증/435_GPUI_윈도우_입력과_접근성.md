@@ -37,6 +37,8 @@ $exe = (Resolve-Path -LiteralPath "$target/debug/tracewave-studio-preview.exe").
 
 설치 시나리오가 있는 독립 사본에서 다섯 물리 설정 화면까지 검사하려면 명령 끝에 `-ProjectPath $project -PhysicalSettings`를 추가한다. [화면 전환과 초점 재검사 기록](436_GPUI_저장개정_기판과_S11.md#물리-설정의-화면-전환과-입력-보호)을 함께 확인한다.
 
+해석 조건이 저장된 독립 사본에서 실행 전 검토를 왕복하려면 네이티브 openEMS 경로를 `TRACEWAVE_OPENEMS`로 지정하고 `-ProjectPath $project -SolverReview`를 추가한다. [입력 검사와 메시·자원의 탭 선택](436_GPUI_저장개정_기판과_S11.md#30-작업-배치와-입력-검토의-초점-복원)을 대조하고 상태 파일 해시를 검사한다. 해석을 접수하지 않는다.
+
 기본 UI Automation 경로만 확인할 때는 `-KoreanKeyboard`를 생략한다. `-ProjectPath`로 [RC10 대조](434_RC10과_Rust_도체_이동_대조.md)의 독립 Rust 시험 사본을 지정할 수 있다. 설치본으로 같은 시험을 반복할 때는 `$exe`에 실제 설치 경로를 지정하고 실기에는 위 순서를 사용한다.
 
 ## Windows에서 관찰한 결과

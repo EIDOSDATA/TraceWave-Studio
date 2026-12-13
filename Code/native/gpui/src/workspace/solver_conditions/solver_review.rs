@@ -2,23 +2,29 @@
 
 use super::{ConditionsView, MeshPreview, Pane, Workspace, control, label, mesh_preview::blockers, mesh_review, rows,
     section_title, shown, table_with_spans, text, uuid};
-use crate::workspace::{scroll_focus, solver_run::SolverExecution};
-use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px, rgb};
+use super::section_tab::SectionTab;
+use crate::workspace::{FocusTarget, solver_run::SolverExecution};
+use gpui::{Context, Div, Role, SharedString, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
+
+mod navigation;
 
 pub(super) struct InputReview
 {
     page: ReviewPage,
-    heading: FocusHandle,
-    report: FocusHandle,
-    materials: FocusHandle,
-    plot: FocusHandle,
-    resources: FocusHandle,
-    report_anchor: ScrollAnchor,
-    materials_anchor: ScrollAnchor,
-    plot_anchor: ScrollAnchor,
-    resources_anchor: ScrollAnchor,
-    _scroll: [Subscription; 4],
+    input_tab: SectionTab,
+    mesh_tab: SectionTab,
+    heading: FocusTarget,
+    check: FocusTarget,
+    conditions: FocusTarget,
+    ports: FocusTarget,
+    report: FocusTarget,
+    materials: FocusTarget,
+    plot: FocusTarget,
+    resources: FocusTarget,
+    detail: FocusTarget,
+    study: FocusTarget,
+    progress: FocusTarget,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -42,25 +48,25 @@ impl ReviewPage
 
 impl InputReview
 {
-    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let heading = cx.focus_handle().tab_index(30).tab_stop(true);
-        let report = cx.focus_handle().tab_index(34).tab_stop(true);
-        let materials = cx.focus_handle().tab_index(35).tab_stop(true);
-        let plot = cx.focus_handle().tab_index(36).tab_stop(true);
-        let resources = cx.focus_handle().tab_index(37).tab_stop(true);
-        let report_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let materials_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let plot_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let resources_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let reveal = [
-            scroll_focus(&report, &report_anchor, window, cx),
-            scroll_focus(&materials, &materials_anchor, window, cx),
-            scroll_focus(&plot, &plot_anchor, window, cx),
-            scroll_focus(&resources, &resources_anchor, window, cx),
-        ];
-        Self { page: ReviewPage::Input, heading, report, materials, plot, resources, report_anchor, materials_anchor,
-            plot_anchor, resources_anchor, _scroll: reveal }
+        Self
+        {
+            page: ReviewPage::Input,
+            input_tab: SectionTab::new("solver-review-input-tab", "입력 검사", 28, window, cx),
+            mesh_tab: SectionTab::new("solver-review-mesh-tab", "메시 / 자원", 29, window, cx),
+            heading: FocusTarget::new(30, window, cx),
+            check: FocusTarget::new(31, window, cx),
+            conditions: FocusTarget::new(32, window, cx),
+            ports: FocusTarget::new(33, window, cx),
+            report: FocusTarget::new(34, window, cx),
+            materials: FocusTarget::new(35, window, cx),
+            plot: FocusTarget::new(36, window, cx),
+            resources: FocusTarget::new(37, window, cx),
+            detail: FocusTarget::new(38, window, cx),
+            study: FocusTarget::new(39, window, cx),
+            progress: FocusTarget::new(40, window, cx),
+        }
     }
 
     pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
@@ -68,46 +74,25 @@ impl InputReview
         self.heading.focus(window, cx);
     }
 
-    fn tabs(&self, cx: &mut Context<Workspace>) -> Div
-    {
-        let pages = [("solver-review-input-tab", "입력 검사", ReviewPage::Input),
-            ("solver-review-mesh-tab", "메시 / 자원", ReviewPage::Mesh)];
-        div().child(div().id("solver-review-tabs").accessibility_id("solver-review-tabs").role(Role::TabList)
-            .aria_label("해석 실행 전 검토 탭").flex().gap_2().children(pages.into_iter().enumerate().map(|(index, (id, label, page))| {
-                let selected = self.page == page;
-                control(id, label, 28 + index as isize).role(Role::Tab).aria_selected(selected)
-                    .when(selected, |control| control.bg(rgb(0xdceaf8)))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        if let Some(conditions) = view.conditions.as_mut()
-                        {
-                            conditions.review.page = page;
-                            view.scroll.set_offset(Default::default());
-                            conditions.review.focus(window, cx);
-                            cx.notify();
-                        }
-                    }))
-            })))
-    }
-
+    /// @brief 자원 표를 모두 읽은 뒤 축별 상세 단추와 상단 연구 명령으로 이동한다.
     fn mesh(&self, report: &Value, cx: &mut Context<Workspace>) -> Div
     {
+        let plot = review_group("solver-review-mesh-plot-focus", "계산 격자와 형상").child(mesh_review::plot(report));
+        let resources = review_group("solver-review-mesh-resources-focus", "해석 자원과 세부 격자")
+            .child(mesh_review::resources(report));
+        let detail = control("solver-review-mesh-detail", "축별 격자와 경계 열기", 38)
+            .on_click(cx.listener(|view, _, window, cx|
+            {
+                if let Some(conditions) = view.conditions.as_mut()
+                {
+                    conditions.section = super::Section::Grid;
+                }
+                view.open_solver_conditions(window, cx);
+            }));
         div().flex().flex_col().gap_2()
-            .child(div().flex().gap_3()
-                .child(div().id("solver-review-mesh-plot-focus").accessibility_id("solver-review-mesh-plot-focus")
-                    .role(Role::Group).aria_label("계산 격자와 형상").track_focus(&self.plot)
-                    .anchor_scroll(Some(self.plot_anchor.clone())).min_w_0().flex_1().child(mesh_review::plot(report)))
-                .child(mesh_review::features(report)))
-            .child(div().id("solver-review-mesh-resources-focus").accessibility_id("solver-review-mesh-resources-focus")
-                .role(Role::Group).aria_label("해석 자원과 세부 격자").track_focus(&self.resources)
-                .anchor_scroll(Some(self.resources_anchor.clone())).child(mesh_review::resources(report)))
-            .child(control("solver-review-mesh-detail", "축별 격자와 경계 열기", 38)
-                .on_click(cx.listener(|view, _, window, cx| {
-                    if let Some(conditions) = view.conditions.as_mut()
-                    {
-                        conditions.section = super::Section::Grid;
-                    }
-                    view.open_solver_conditions(window, cx);
-                })))
+            .child(self.plot.track_section(plot))
+            .child(self.resources.track_section(resources))
+            .child(self.detail.track(detail))
     }
 }
 
@@ -115,7 +100,7 @@ impl ConditionsView
 {
     /// @brief 실행 준비와 구분한 입력 검사, 실제 지원 범위와 출처를 보여 준다.
     pub(in crate::workspace) fn render_solver_review(&self, project_name: &SharedString, saved_is_current: bool,
-        execution: Option<&SolverExecution>, cx: &mut Context<Workspace>) -> Div
+        execution: Option<&SolverExecution>, cx: &mut Context<Workspace>) -> (Div, Div)
     {
         let current = self.revision().zip(self.selected);
         let condition = rows(&self.report["saved"]).iter().find(|row| uuid(&row["id"]) == self.selected && self.selected.is_some());
@@ -128,46 +113,28 @@ impl ConditionsView
         let checked = report.filter(|report| report["model"].is_object() && report["desktop_scope"].is_object());
         let heading = self.review.page.heading();
         let mesh = self.review.page == ReviewPage::Mesh;
-        let panel = div().flex().flex_col().gap_2()
+        let title = review_group("solver-input-heading", heading).child(section_title(heading));
+        let panel = div().flex().flex_col().gap_3()
             .child(self.review.tabs(cx))
-            .child(div().id("solver-input-heading").accessibility_id("solver-input-heading").role(Role::Group)
-                .aria_label(heading).track_focus(&self.review.heading).child(section_title(heading)))
-            .child(div().flex().flex_wrap().gap_2()
-                .when(saved_is_current && current.is_some(), |bar| {
-                    bar.child(control("solver-input-check", "현재 입력 검사", 31)
-                        .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx))))
-                })
-                .child(control("solver-input-conditions", "해석 조건 입력", 32)
-                    .on_click(cx.listener(|view, _, window, cx| view.open_solver_conditions(window, cx))))
-                .when(saved_is_current && current.is_some(), |bar| {
-                    bar.child(control("solver-input-study", "새 격자 연구", 39)
-                        .on_click(cx.listener(|view, _, window, cx| view.open_grid_study(window, cx))))
-                })
-                .child(control("solver-input-study-progress", "연구 진행", 40)
-                    .on_click(cx.listener(|view, _, window, cx| view.open_study_progress(None, window, cx))))
-                .when(checked.is_some() && !mesh, |bar| {
-                    bar.child(control("solver-input-ports", "급전 정의 열기", 33)
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.pane = Pane::Design;
-                            view.open_saved_ports(window, cx);
-                        })))
-                }));
+            .child(self.review.heading.track(title))
+            .child(self.review.actions(saved_is_current && current.is_some(), checked.is_some() && !mesh, cx));
+        let right = input_source(project_name, self.report["revision_id"].as_str(), checked);
         if mesh
         {
-            return match checked
+            let body = match checked
             {
-                Some(report) => panel.child(self.review.mesh(report, cx)),
+                Some(report) => return (panel.child(self.review.mesh(report, cx)), mesh_review::features(report)),
                 None if current.is_some() && saved_is_current && preview.is_none() => panel.child(
                     review_message("solver-review-mesh-waiting", Role::Status, "현재 입력 검사 뒤 계산 격자와 자원을 볼 수 있습니다.".to_owned())),
                 None => panel.child(self.input_overview(None, condition, preview, saved_is_current)),
             };
+            return (body, right);
         }
         let summary = self.input_overview(checked, condition, preview, saved_is_current);
-        let right = input_source(project_name, self.report["revision_id"].as_str(), checked);
-        let panel = panel.child(div().flex().gap_3()
-            .child(div().min_w_0().flex_1().child(summary)).child(right));
+        let panel = panel.child(summary);
         let allowed = checked.and(current);
-        panel.when(allowed.is_some() || execution.is_some(), |panel| panel.child(self.preparation.render(allowed, execution, cx)))
+        let body = panel.when(allowed.is_some() || execution.is_some(), |panel| panel.child(self.preparation.render(allowed, execution, cx)));
+        (body, right)
     }
 
     fn input_overview(&self, checked: Option<&Value>, condition: Option<&Value>, preview: Option<&MeshPreview>,
@@ -197,12 +164,13 @@ impl ConditionsView
             {
                 let report = if let Some(checked) = checked
                 {
+                    let materials = review_group("solver-input-material-detail", "실행 재료와 출처")
+                        .child(material_sources(checked));
                     div().flex().flex_col().gap_2()
                         .child(review_message("solver-input-ready", Role::Status, "검사 완료 · 실행용 스냅샷과 입력을 준비할 수 있습니다.".to_owned()))
+                        .children(super::output_review::time_warning(checked, "solver-input-time-review"))
                         .child(checklist(Some(checked), condition))
-                        .child(div().id("solver-input-material-detail").accessibility_id("solver-input-material-detail").role(Role::Group)
-                            .aria_label("실행 재료와 출처").track_focus(&self.review.materials)
-                            .anchor_scroll(Some(self.review.materials_anchor.clone())).child(material_sources(checked)))
+                        .child(self.review.materials.track_section(materials))
                 }
                 else
                 {
@@ -210,9 +178,8 @@ impl ConditionsView
                         .child(review_message("solver-input-blocked", Role::Alert, "입력 검사에서 해석이 차단됐습니다.".to_owned()))
                         .child(blockers(result, "실행 차단 입력"))
                 };
-                pane.child(div().id("solver-input-report").accessibility_id("solver-input-report").role(Role::Group)
-                    .aria_label("실행 전 입력 검사 결과").track_focus(&self.review.report)
-                    .anchor_scroll(Some(self.review.report_anchor.clone())).child(report))
+                let group = review_group("solver-input-report", "실행 전 입력 검사 결과").child(report);
+                pane.child(self.review.report.track_section(group))
             }
         }
     }
@@ -281,12 +248,21 @@ fn material_sources(report: &Value) -> Div
             shown(&row["epsilon_r"]["value_si"], ""), shown(&row["tan_delta"]["value_si"], ""),
             shown(&row["conductivity"]["value_si"], "S/m"), sources])
     }).collect();
-    div().child(table_with_spans("solver-input-materials", "실행 재료 출처", &["재료", "상대 유전율", "손실 탄젠트", "전도도", "출처"], &[3, 2, 2, 2, 3], data))
+    div().child(table_with_spans("solver-input-materials", "실행 재료 출처", &["재료", "상대 유전율", "손실 탄젠트", "전도도", "출처"], &[3, 2, 2, 3, 3], data))
+}
+
+/// @brief 초점을 받은 제목과 표도 단추처럼 표시하되 초점 이동으로 표의 너비가 바뀌지 않게 한다.
+fn review_group(id: &'static str, title: &'static str) -> gpui::Stateful<Div>
+{
+    div().id(id).accessibility_id(id).role(Role::Group).aria_label(title).min_w_0()
+        .border_2().border_color(gpui::rgba(0)).rounded(px(3.))
+        .focus(|style| style.border_color(rgb(0x125ca5)))
 }
 
 fn review_message(id: &'static str, role: Role, message: String) -> gpui::Stateful<Div>
 {
     div().id(id).accessibility_id(id).role(role).aria_label(message.clone()).child(message)
+        .when(role == Role::Alert, |bar| bar.p_2().rounded(px(3.)).bg(rgb(0xffefed)).text_color(rgb(0x91251e)))
 }
 
 impl Workspace

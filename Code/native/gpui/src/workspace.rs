@@ -31,6 +31,8 @@ mod port_view;
 pub(super) use job_view::job_state_label;
 mod pcb_import;
 mod problems_view;
+mod project_bar;
+mod review_layout;
 mod solver_conditions;
 mod solver_run;
 mod stack_editor;
@@ -583,10 +585,11 @@ impl Workspace
     fn layer_panel(&self, cx: &mut Context<Self>) -> impl IntoElement
     {
         div().w_full().flex().flex_col().gap_2()
-            .child(section_title("2D 레이어 표시"))
-            .child(div().flex().flex_wrap().gap_2()
+            .child(section_title("2D 레이어 표시").text_size(px(13.)).font_weight(gpui::FontWeight::SEMIBOLD))
+            .child(div().flex().flex_col().gap(px(1.)).text_size(px(13.)).line_height(px(18.))
                 .when(self.drawing.has_board(), |layers| layers.child(
                     layer_control("board-outline".into(),"기판 외곽",!self.visibility.hide_board,36)
+                        .bg(rgb(0xffffff)).border_color(gpui::rgba(0))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.visibility.hide_board = !this.visibility.hide_board;
                             cx.notify();
@@ -596,6 +599,7 @@ impl Workspace
                     let id = layer.id;
                     let visible = !self.visibility.hidden_layers.contains(&id);
                     layer_control(format!("board-layer-{id}").into(),&layer.name,visible,37 + index as isize)
+                        .bg(rgb(0xffffff)).border_color(gpui::rgba(0))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !this.visibility.hidden_layers.remove(&id)
                             {
@@ -814,7 +818,7 @@ impl Workspace
             format!("{:.9} GHz · {value}", sample.frequency_hz / 1e9)
         });
         let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2()
-            .child(section_title("S11 · dB"))
+            .child(section_title("S11 · dB").text_size(px(13.)).font_weight(gpui::FontWeight::SEMIBOLD))
             .child(label("s11-dataset", descriptor))
             .when(self.datasets.len() + self.solved.len() > 1, |panel| panel.child(
                 control("next-result", "다음 결과", 6).on_click(cx.listener(|this, _, _, cx| {
@@ -886,10 +890,10 @@ impl Render for Workspace
         }
         let viewport = window.viewport_size();
         let compact = self.compact_design.update(viewport.width,cx);
-        let results_focus = self.results_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(17).tab_stop(true)).clone();
-        let design_focus = self.design_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(16).tab_stop(true)).clone();
-        let output_focus = self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true)).clone();
-        let cad_focus = self.cad_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(23).tab_stop(true)).clone();
+        self.results_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(17).tab_stop(true));
+        self.design_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(16).tab_stop(true));
+        self.output_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(21).tab_stop(true));
+        self.cad_tab_focus.get_or_insert_with(|| cx.focus_handle().tab_index(23).tab_stop(true));
         let save_focus = self.save_revision_focus.get_or_insert_with(|| cx.focus_handle().tab_index(19).tab_stop(true)).clone();
         if let Some(review) = &self.target_departure
         {
@@ -904,31 +908,14 @@ impl Render for Workspace
         {
             return div().id("project-literature").w_full().flex().flex_col().flex_1().min_h_0().child(literature.surface(cx));
         }
-        let view = div().w_full().flex_1().min_h_0().id("project-workspace").overflow_y_scroll().track_scroll(&self.scroll)
-            .flex().flex_col().gap_3()
-            .child(div().w_full().flex().items_center().flex_wrap().gap_2()
-                .child(super::heading("project-name", self.title.clone()))
-                .child(label("saved-revision", format!("저장 개정 {}", self.project.saved_revision())))
-                .when(self.project.head() != self.project.saved_revision(), |row| {
-                    row.child(label("design-unsaved", "미저장 변경 있음".to_owned()).text_color(rgb(0x92400e)))
-                }))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(navigation_control("show-design", "설계", 16, self.pane == Pane::Design).track_focus(&design_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Design,window,cx))))
-                .child(navigation_control("show-results", "결과", 17, self.pane == Pane::Results).track_focus(&results_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Results,window,cx))))
-                .child(navigation_control("show-output", "출력", 21, self.pane == Pane::Output).track_focus(&output_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Output,window,cx))))
-                .child(navigation_control("show-jobs", "작업", 22, self.pane == Pane::Jobs).on_click(cx.listener(
-                    |view, _, window, cx| view.request_navigation(Pane::Jobs,window,cx))))
-                .child(navigation_control("show-cad", "3D 형상", 23, self.pane == Pane::Cad).track_focus(&cad_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Cad,window,cx))))
-                .child(navigation_control("show-target-band", "목표", 25, self.pane == Pane::TargetBand)
-                    .on_click(cx.listener(|view, _, _, cx| view.open_target_band(cx))))
-                .child(navigation_control("show-solver-conditions", "해석 조건", 26, self.pane == Pane::Conditions)
-                    .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Conditions,window,cx))))
-                .child(navigation_control("show-solver-review", "실행 전 검토", 27, self.pane == Pane::SolverReview)
-                    .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::SolverReview,window,cx))))
+        let secondary = self.previous.is_some() || self.pane == Pane::Design
+            || self.project.head() != self.project.saved_revision();
+        let view = div().w_full().min_w_0().flex_1().min_h_0()
+            .id("project-workspace").accessibility_id("project-workspace")
+            .role(Role::Group).aria_label("작업 영역").overflow_y_scroll().track_scroll(&self.scroll)
+            .flex().flex_col().gap_2().p_2()
+            .when(matches!(self.pane, Pane::Design | Pane::SolverReview), |view| view.text_size(px(14.)).line_height(px(21.)))
+            .when(secondary, |view| view.child(div().flex().flex_wrap().items_center().gap_2()
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
                     .on_click(cx.listener(|view, _, window, cx| {
                         if !view.request_target_departure(TargetDeparture::OriginalProject,window,cx)
@@ -969,7 +956,7 @@ impl Render for Workspace
                         }
                         this.save_pending_revision(window, cx);
                     })))
-                }));
+                })));
         let preferences = crate::preferences::current(cx);
         let view = view.when(preferences.keyboard_hints, |view| {
             use crate::preferences::ShortcutCommand::{Region, Rename};
@@ -994,20 +981,20 @@ impl Render for Workspace
             }
             if let Some(results) = self.rule_results.as_ref().filter(|results| results.is_open())
             {
-                return self.with_job_dock(view.child(results.render(&self.project, cx)), cx);
+                return self.studio_shell(view.child(results.render(&self.project, cx)), cx);
             }
             let history = (self.project.head() == saved).then(|| self.project.history_status());
             let band = self.target_band.as_ref().expect("목표 보기가 초기화됐습니다.");
-            return self.with_job_dock(view.child(band.render(history.as_ref(), viewport.width, cx)), cx);
+            return self.studio_shell(view.child(band.render(history.as_ref(), viewport.width, cx)), cx);
         }
         if let Some(study) = self.study_progress.as_ref().filter(|_| self.pane == Pane::StudyProgress)
         {
-            return self.with_job_dock(view.child(study.render(&self.project, self.grid_study.is_some(), cx)), cx);
+            return self.studio_shell(view.child(study.render(&self.project, self.grid_study.is_some(), cx)), cx);
         }
         if let Some(study) = self.grid_study.as_ref().filter(|_| self.pane == Pane::GridStudy)
         {
             let revision = (self.project.head() == self.project.saved_revision()).then(|| self.project.saved_revision());
-            return self.with_job_dock(view.child(study.render(revision, cx)), cx);
+            return self.studio_shell(view.child(study.render(revision, cx)), cx);
         }
         if let Some(conditions) = self.conditions.as_mut().filter(|_| matches!(self.pane, Pane::Conditions | Pane::SolverReview))
         {
@@ -1016,13 +1003,14 @@ impl Render for Workspace
                 conditions.refresh(&self.project);
             }
             let saved_is_current = self.project.head() == self.project.saved_revision();
-            let pane = if self.pane == Pane::SolverReview
+            let (pane, inspector) = if self.pane == Pane::SolverReview
             {
-                conditions.render_solver_review(&self.title, saved_is_current, self.solver_execution.as_ref(), cx)
+                let (body, properties) = conditions.render_solver_review(&self.title, saved_is_current, self.solver_execution.as_ref(), cx);
+                (body, Some(properties))
             }
             else
             {
-                conditions.render(saved_is_current, self.solver_execution.as_ref(), cx)
+                (conditions.render(saved_is_current, self.solver_execution.as_ref(), cx), None)
             };
             let contents = view.on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.control && event.keystroke.key == "s"
@@ -1032,7 +1020,12 @@ impl Render for Workspace
                     workspace.save_solver_conditions(window, cx);
                 }
             })).child(pane);
-            return self.with_job_dock(contents, cx);
+            let contents = match inspector
+            {
+                Some(properties) => self.review_layout(contents, properties, compact, viewport.width < px(890.), cx),
+                None => contents,
+            };
+            return self.studio_shell(contents, cx);
         }
         if self.pane == Pane::Cad
         {
@@ -1047,28 +1040,28 @@ impl Render for Workspace
                 .when(self.orbit.is_none() && self.mesh_error.is_none(), |panel| {
                     panel.child(label("cad-empty", "완료한 CAD 형상이 없습니다.".to_owned()))
                 });
-            return self.with_job_dock(contents, cx);
+            return self.studio_shell(contents, cx);
         }
         if let Some(problems) = self.problems.as_ref().filter(|_| self.pane == Pane::Problems)
         {
             let contents = view.when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             }).child(problems.render(&self.project, &self.drawing, &self.visibility, cx));
-            return self.with_job_dock(contents, cx);
+            return self.studio_shell(contents, cx);
         }
         if let Some(jobs) = self.jobs.as_ref().filter(|_| self.pane == Pane::Jobs)
         {
             let contents = view.when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             }).child(jobs.render(&self.project, cx));
-            return self.with_job_dock(contents, cx);
+            return self.studio_shell(contents, cx);
         }
         if let Some(output) = self.output.as_ref().filter(|_| self.pane == Pane::Output)
         {
             let contents = view.child(output.render(&self.project,cx)).when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });
-            return self.with_job_dock(contents, cx);
+            return self.studio_shell(contents, cx);
         }
         if let Some(results) = self.results.as_ref().filter(|_| self.pane == Pane::Results)
         {
@@ -1082,7 +1075,7 @@ impl Render for Workspace
             })).child(results.render(&self.project,cx)).when_some(self.error.clone(), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });
-            return self.with_job_dock(contents, cx);
+            return self.studio_shell(contents, cx);
         }
         self.geometry_property_focus.get_or_insert_with(|| cx.focus_handle().tab_index(46).tab_stop(true));
         self.entity_focus.get_or_insert_with(|| design_panels::EntityRows::new(window, cx));
@@ -1150,7 +1143,7 @@ impl Render for Workspace
             .when_some(self.error.clone().filter(|_| self.object_name.is_none()), |panel, error| {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
             });
-        self.with_job_dock(contents, cx)
+        self.studio_shell(contents, cx)
     }
 }
 

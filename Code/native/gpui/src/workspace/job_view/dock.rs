@@ -1,14 +1,18 @@
 //! @brief 설계·결과·출력 아래에서 최근 작업과 로그를 조회하고 상세를 펼친다.
 
-use gpui::{Context, Div, Role, Stateful, Window, div, prelude::*, relative, rgb};
+use gpui::{Context, Div, FontWeight, Role, Stateful, Window, div, prelude::*, px, relative, rgb};
 use uuid::Uuid;
 
-use super::{Pane, Workspace, control, event_details, identity, label, named_control_frame, row_action, state, text};
-use crate::workspace::TargetDeparture;
+use super::{Pane, Workspace, event_details, identity, label, row_action, state, text};
+use crate::workspace::{TargetDeparture, control_frame_base};
 
 const PREVIEW_COUNT: usize = 2;
 const JOB_COLUMNS: [f32; 4] = [0.28, 0.24, 0.16, 0.27];
 const EVENT_COLUMNS: [f32; 3] = [0.26, 0.22, 0.48];
+const PAPER: u32 = 0xffffff;
+const DIVIDER: u32 = 0xd5deea;
+const INK: u32 = 0x20344c;
+const ACCENT: u32 = 0x1464ce;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::workspace) enum JobDock
@@ -31,86 +35,113 @@ impl Workspace
                 view.events.is_none() && view.log.is_none()),
             JobDock::Events => self.pane == Pane::Jobs && self.jobs.as_ref().is_some_and(|view| view.events.is_some()),
         };
-        let tabs = div().flex().flex_wrap().gap_2()
-            .children([(JobDock::Problems, "job-dock-problems", "문제"),
-                (JobDock::Jobs, "job-dock-jobs", "작업"), (JobDock::Events, "job-dock-events", "로그")]
-                .into_iter().enumerate().map(|(index, (tab, id, title))| {
-                    control(id, title, 2200 + index as isize).aria_selected(tab == self.job_dock)
-                        .when(tab == self.job_dock, |button| button.bg(rgb(0xdceaf8)))
-                        .on_click(cx.listener(move |workspace, _, _, cx| {
-                            workspace.job_dock = tab;
-                            cx.notify();
-                        }))
-                }))
-            .when(!expanded, |tabs| tabs.child(control("job-dock-expand", match self.job_dock
-            {
-                JobDock::Jobs => "작업 펼쳐 보기",
-                JobDock::Events => "로그 펼쳐 보기",
-                JobDock::Problems => "문제 펼쳐 보기",
-            }, 2205).on_click(cx.listener(|workspace, _, window, cx| {
-                let dock = workspace.job_dock;
-                if !workspace.request_target_departure(TargetDeparture::ExpandDock(dock),window,cx)
-                {
-                    workspace.expand_job_dock(dock,window,cx);
-                }
-            }))));
         let preview = match self.job_dock
         {
             JobDock::Jobs => self.dock_jobs(cx),
             JobDock::Events => self.dock_events(),
             JobDock::Problems => self.problems.as_ref().map_or_else(
-                || div().child(label("job-dock-problem-empty", "검사한 입력이 없습니다.".to_owned())),
-                |problems| problems.render_preview(&self.project)),
+                || empty_notice("job-dock-problem-empty", "검사한 입력이 없습니다."),
+                |problems| problems.render_preview(&self.project).px(px(10.)).py(px(3.))),
         };
-        div().id("project-with-job-dock").w_full().flex().flex_col().flex_1().min_h_0().gap_2().child(contents)
+        div().id("project-with-job-dock").w_full().flex().flex_col().flex_1().min_h_0().gap(px(4.)).child(contents)
             .child(div().id("job-dock").accessibility_id("job-dock").role(Role::Group)
-                .aria_label("하단 작업과 로그").flex_none().w_full().flex().flex_col().gap_1().p_2()
-                .border_1().border_color(rgb(0xd0d8e3)).bg(rgb(0xf1f5f9)).child(tabs).child(preview))
+                .aria_label("하단 작업과 로그").flex_none().w_full().flex().flex_col()
+                .border_1().border_color(rgb(DIVIDER)).bg(rgb(PAPER))
+                .text_size(px(13.)).line_height(px(18.)).text_color(rgb(INK))
+                .child(self.dock_tabs(expanded, cx)).child(preview))
     }
 
+    /// @brief 선택한 요약은 밑줄로, 키보드 초점은 배경색으로 구분한다.
+    fn dock_tabs(&self, expanded: bool, cx: &mut Context<Self>) -> Div
+    {
+        let choices = [
+            (JobDock::Problems, "job-dock-problems", "문제"),
+            (JobDock::Jobs, "job-dock-jobs", "작업"),
+            (JobDock::Events, "job-dock-events", "로그"),
+        ];
+        let tabs = div().flex().flex_wrap().children(choices.into_iter().enumerate().map(|(index, (tab, id, title))|
+        {
+            let selected = tab == self.job_dock;
+            dock_button(id, title, 2200 + index as isize).aria_selected(selected)
+                .px(px(15.)).border_b_2().border_color(rgb(PAPER))
+                .when(selected, |button| button.border_color(rgb(ACCENT)).text_color(rgb(ACCENT))
+                    .font_weight(FontWeight::SEMIBOLD))
+                .on_click(cx.listener(move |workspace, _, _, cx|
+                {
+                    workspace.job_dock = tab;
+                    cx.notify();
+                }))
+        }));
+        let expand_title = match self.job_dock
+        {
+            JobDock::Jobs => "작업 펼쳐 보기",
+            JobDock::Events => "로그 펼쳐 보기",
+            JobDock::Problems => "문제 펼쳐 보기",
+        };
+        div().w_full().flex().flex_wrap().justify_between().items_center().px(px(4.))
+            .border_b_1().border_color(rgb(DIVIDER)).child(tabs)
+            .when(!expanded, |bar| bar.child(dock_button("job-dock-expand", expand_title, 2205)
+                .on_click(cx.listener(|workspace, _, window, cx|
+                {
+                    let dock = workspace.job_dock;
+                    if !workspace.request_target_departure(TargetDeparture::ExpandDock(dock), window, cx)
+                    {
+                        workspace.expand_job_dock(dock, window, cx);
+                    }
+                }))))
+    }
+
+    /// @brief 작업 목록과 같은 명령을 최근 두 행에 연결하고 개정 전체를 접근성 이름으로 제공한다.
     fn dock_jobs(&self, cx: &mut Context<Self>) -> Div
     {
         let jobs = self.project.desktop_job_preview(PREVIEW_COUNT);
         if jobs.is_empty()
         {
-            return div().child(label("job-dock-empty", "기록된 작업이 없습니다.".to_owned()));
+            return empty_notice("job-dock-empty", "기록된 작업이 없습니다.");
         }
-        div().w_full().flex().flex_col().gap_1()
-            .child(columns(["작업", "입력 개정", "상태", "다음 동작"], JOB_COLUMNS).px_2().bg(rgb(0xe8eff7)))
-            .children(jobs.iter().enumerate().filter_map(|(index, row)| {
+        div().w_full().flex().flex_col()
+            .child(column_header(["작업", "입력 개정", "상태", "다음 동작"], JOB_COLUMNS))
+            .children(jobs.iter().enumerate().filter_map(|(index, row)|
+            {
                 let id = identity(&row["id"])?;
                 let task = text(&row["title"]);
                 let revision = text(&row["revision"]);
                 let status = state(&row["state"]);
                 let action = row_action(row);
                 let title = format!("{task} · 입력 개정 {revision} · 상태 {status} · {action}");
-                Some(named_control_frame(format!("job-dock-row-{id}"), title, 2203 + index as isize)
+                Some(control_frame_base(format!("job-dock-row-{id}"), title, 2203 + index as isize)
+                    .rounded(px(0.)).px(px(10.)).py(px(2.)).border_t_1().border_color(rgb(DIVIDER))
+                    .hover(|style| style.bg(rgb(0xf0f6ff)))
+                    .focus(|style| style.bg(rgb(0xe0edff)).border_color(rgb(ACCENT)))
                     .child(columns([task, revision.split('-').next().unwrap_or(revision), status, action], JOB_COLUMNS))
-                    .on_click(cx.listener(move |workspace, _, window, cx| {
-                        if !workspace.request_target_departure(TargetDeparture::SelectDockJob(id),window,cx)
+                    .on_click(cx.listener(move |workspace, _, window, cx|
+                    {
+                        if !workspace.request_target_departure(TargetDeparture::SelectDockJob(id), window, cx)
                         {
-                            workspace.expand_dock_job(id,window,cx);
+                            workspace.expand_dock_job(id, window, cx);
                         }
                     })))
             }))
     }
 
+    /// @brief 최근 이벤트의 시각과 범위, 메시지를 실제 기록 순서로 표시한다.
     fn dock_events(&self) -> Div
     {
         let events = self.project.desktop_event_preview(PREVIEW_COUNT);
         if events.is_empty()
         {
-            return div().child(label("job-dock-log-empty", "기록된 작업 이벤트가 없습니다.".to_owned()));
+            return empty_notice("job-dock-log-empty", "기록된 작업 이벤트가 없습니다.");
         }
-        div().w_full().flex().flex_col().gap_1()
-            .child(columns(["UTC 시각", "범위", "메시지"], EVENT_COLUMNS).px_2().bg(rgb(0xe8eff7)))
-            .children(events.iter().map(|row| {
+        div().w_full().flex().flex_col()
+            .child(column_header(["UTC 시각", "범위", "메시지"], EVENT_COLUMNS))
+            .children(events.iter().map(|row|
+            {
                 let time = text(&row["utc"]);
                 let scope = text(&row["scope"]);
                 let message = format!("{}{}", state(&row["state"]), event_details(row));
                 let name = format!("{time} · {scope} · {message}");
                 div().id(format!("job-dock-event-{}-{}", text(&row["job_id"]), row["seq"]))
-                    .role(Role::Group).aria_label(name).px_2().py_1()
+                    .role(Role::Group).aria_label(name).px(px(10.)).py(px(2.)).border_t_1().border_color(rgb(DIVIDER))
                     .child(columns([time, scope, message.as_str()], EVENT_COLUMNS))
             }))
     }
@@ -146,10 +177,31 @@ impl Workspace
     }
 }
 
+/// @brief 공통 단추의 자동화 식별자와 키보드 순서를 유지하며 도크 높이에 맞춘다.
+fn dock_button(id: &'static str, title: &'static str, order: isize) -> Stateful<Div>
+{
+    control_frame_base(id, title, order).rounded(px(0.)).py(px(4.))
+        .hover(|style| style.bg(rgb(0xf0f6ff)))
+        .focus(|style| style.bg(rgb(0xe0edff)))
+        .child(title)
+}
+
+/// @brief 기록이 없는 경우 머리글 없이 한 줄만 표시한다.
+fn empty_notice(id: &'static str, message: &'static str) -> Div
+{
+    div().px(px(10.)).py(px(3.)).child(label(id, message.to_owned()).text_size(px(13.)).text_color(rgb(INK)))
+}
+
+/// @brief 작업과 로그 표의 머리글을 같은 높이와 여백으로 정렬한다.
+fn column_header<const COUNT: usize>(cells: [&str; COUNT], widths: [f32; COUNT]) -> Div
+{
+    columns(cells, widths).px(px(10.)).py(px(2.)).bg(rgb(0xf1f5fa)).font_weight(FontWeight::SEMIBOLD)
+}
+
 /// @brief 좁은 창에서도 머리글과 요약 행의 열 순서를 유지한다.
 fn columns<const COUNT: usize>(cells: [&str; COUNT], widths: [f32; COUNT]) -> Div
 {
-    div().w_full().flex().items_start().gap_1().text_sm()
+    div().w_full().flex().items_start().gap_1()
         .children(cells.into_iter().zip(widths).map(|(text, width)|
             div().w(relative(width)).min_w_0().child(text.to_owned())))
 }

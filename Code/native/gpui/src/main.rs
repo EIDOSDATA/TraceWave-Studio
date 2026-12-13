@@ -1,6 +1,7 @@
 //! @brief Windows GPUI 본창과 최상위 분리 메모 창을 실행한다.
 
 mod note;
+mod studio_header;
 mod board_scene;
 mod orbit;
 mod workspace;
@@ -152,6 +153,7 @@ impl Studio
             workspace
         });
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
+        self.note.update(cx, |note, cx| note.dock_in_header(cx));
         self.workspace = Some(workspace.clone());
         workspace
     }
@@ -353,24 +355,12 @@ impl Render for Studio
         {
             "폴더 선택 중"
         };
+        let project = self.workspace.is_some();
         panel()
+            .when(project, |view| studio_header::project_panel(view, cx))
             .when(!modal, |view| view.on_key_down(cx.listener(Self::focus_region)))
             .when(!modal, |view| view.on_key_down(cx.listener(Self::open_palette_from_key)))
-            .when(!modal, |view| view.child(div().w_full().flex().flex_none().gap_3()
-                .when(compact, |row| row.flex_col())
-                .when(!compact, |row| row.items_center())
-                .child(div().min_w_0().when(compact, |note| note.w_full())
-                    .when(!compact, |note| note.flex_1()).child(self.note.clone()))
-                .child(div().flex().flex_wrap().items_center().gap_2().track_focus(&self.toolbar_focus)
-                    .child(button("open-note", "분리 메모 열기", &self.open_button).on_click(cx.listener(Self::open_note)))
-                    .when(self.catalog_path.is_some(), |row| row.child(workspace::control("open-catalog", "제조업체 자료", 2)
-                        .on_click(cx.listener(Self::open_catalog))))
-                    .child(workspace::control("open-environment", "환경 / 진단", 15)
-                        .track_focus(&self.environment_button).on_click(cx.listener(|studio, _, _, cx| studio.show_environment(cx))))
-                    .child(workspace::control("open-preferences", "환경설정", 15)
-                        .track_focus(&self.preferences_button).on_click(cx.listener(|studio, _, _, cx| studio.show_preferences(cx))))
-                    .child(workspace::control("open-commands", "명령 찾기", 15)
-                        .track_focus(&self.command_button).on_click(cx.listener(|studio, _, window, cx| studio.open_command_palette(window,cx)))))))
+            .when(!modal, |view| view.child(self.header(window, cx)))
             .when(self.workspace.is_none(), |view| view
                 .when_some(self.new_project.as_ref(), |view, draft| view.child(draft.render(cx)))
                 .when_some(self.recovery.as_ref(), |view, recovery| view.child(recovery.render(cx)))

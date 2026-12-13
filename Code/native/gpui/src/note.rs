@@ -135,6 +135,7 @@ pub struct Note
     pub focus: FocusHandle,
     id: SharedString,
     name: SharedString,
+    in_header: bool,
     text: Text,
     layout: Option<(ShapedLine, Point<Pixels>)>,
 }
@@ -147,9 +148,18 @@ impl Note
             focus: cx.focus_handle().tab_index(0).tab_stop(true),
             id: id.into(),
             name: name.into(),
+            in_header: false,
             text: Text::default(),
             layout: None,
         }
+    }
+
+    /// @brief 프로젝트를 열 때 본창 메모의 내용·선택과 입력 초점을 유지하고 배치만 변경한다.
+    pub(crate) fn dock_in_header(&mut self, cx: &mut Context<Self>)
+    {
+        self.in_header = true;
+        self.layout = None;
+        cx.notify();
     }
 
     /// @brief 이전 검토에서 보관한 값을 입력란의 초기 내용으로 보여준다.
@@ -390,10 +400,16 @@ impl Render for Note
         let entity = cx.entity();
         let preferences = crate::preferences::current(cx);
         let colors = crate::preferences::system_colors(preferences);
-        let focus_color = colors.map_or(if preferences.strong_input_focus {0x172e4a} else {0x24679a}, |colors| colors.selection);
-        div().w_full().flex().flex_col().gap(px(7.))
+        let accent = if self.in_header { 0x1464ce } else { 0x24679a };
+        let outline = if self.in_header { 0xb8c8dc } else { 0x91a7ba };
+        let focus_color = colors.map_or(if preferences.strong_input_focus { 0x172e4a } else { accent }, |colors| colors.selection);
+        let strong = preferences.strong_input_focus || colors.is_some();
+        div().w_full().flex().gap(px(7.))
+            .when(!self.in_header, |note| note.flex_col())
+            .when(self.in_header, |note| note.min_w_0().items_center().text_size(gpui::rems(13. / 16.)))
             .when_some(colors, |note, colors| note.bg(rgb(colors.background)).text_color(rgb(colors.foreground)))
-            .child(self.name.clone())
+            .when(self.in_header, |note| note.child(div().flex_none().whitespace_nowrap().child(self.name.clone())))
+            .when(!self.in_header, |note| note.child(self.name.clone()))
             .child(div().id(self.id.clone())
                 .accessibility_id(self.id.clone())
                 .role(gpui::Role::TextInput)
@@ -412,11 +428,15 @@ impl Render for Note
                         });
                     }
                 })
-                .w_full().border_2().p(px(10.))
-                .when(preferences.strong_input_focus || colors.is_some(), |input| input.border_4().p(px(8.)))
-                .border_color(rgb(colors.map_or(0x91a7ba, |colors| colors.foreground)))
-                .rounded(px(5.)).bg(rgb(colors.map_or(0xffffff, |colors| colors.background))).overflow_hidden()
-                .text_size(gpui::rems(19. / 16.)).line_height(gpui::rems(27. / 16.))
+                .when(!self.in_header, |input| input.w_full().border_2().p(px(10.)).rounded(px(5.))
+                    .when(strong, |input| input.border_4().p(px(8.)))
+                    .text_size(gpui::rems(19. / 16.)).line_height(gpui::rems(27. / 16.)))
+                .when(self.in_header, |input| input.min_w_0().flex_1().rounded(px(4.))
+                    .border_1().px(px(8.)).py(px(4.))
+                    .when(strong, |input| input.border_4().px(px(5.)).py(px(1.)))
+                    .text_size(gpui::rems(14. / 16.)).line_height(gpui::rems(20. / 16.)))
+                .border_color(rgb(colors.map_or(outline, |colors| colors.foreground)))
+                .bg(rgb(colors.map_or(0xffffff, |colors| colors.background))).overflow_hidden()
                 .child(NoteElement(cx.entity(), colors)))
     }
 }

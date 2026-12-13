@@ -2,7 +2,7 @@
 
 use super::{Workspace, control, label, shown, table_with_spans};
 use crate::workspace::scroll_focus;
-use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
+use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 
 pub(super) struct ReviewFocus
@@ -79,10 +79,46 @@ pub(super) fn budget(report: &Value) -> Div
         ("file-limit", "개별 원문 최대 크기", shown(&report["estimated"]["max_artifact_bytes"], "바이트")),
         ("package-limit", "묶음 용량 한도", shown(&estimate["package_limit_bytes"], "바이트")),
     ].into_iter().map(|(id, title, value)| (format!("solver-output-budget-{id}"), vec![title.to_owned(), value])).collect();
-    let above_limit = estimate["wall_seconds_high"].as_f64().zip(estimate["plan_wall_limit_seconds"].as_f64())
-        .is_some_and(|(high, limit)| high > limit);
     div().flex().flex_col().gap_2()
         .child(table_with_spans("solver-output-budget", "준비 단계의 시간·자원 추정", &["항목", "추정치 또는 한도"], &[3, 2], data))
-        .when(above_limit, |pane| pane.child(label("solver-output-budget-time-review",
-            "높은 쪽 시간 추정치가 계획의 최대 한도를 넘습니다.".to_owned())))
+        .children(time_warning(report, "solver-output-budget-time-review"))
+}
+
+/// @brief 입력 검사와 자원 표에는 같은 추정치 경고를 표시하고 실행 차단 판정은 코어에 맡긴다.
+pub(super) fn time_warning(report: &Value, id: &'static str) -> Option<gpui::Stateful<Div>>
+{
+    let estimate = &report["execution_estimate"];
+    let high = estimate["wall_seconds_high"].as_f64()?;
+    let limit = estimate["plan_wall_limit_seconds"].as_f64()?;
+    if high <= limit
+    {
+        return None;
+    }
+    Some(label(id, "높은 쪽 시간 추정치가 계획의 최대 한도를 넘습니다.".to_owned())
+        .px_2().py_1().rounded(px(3.)).border_1().border_color(rgb(0xf1cb86))
+        .bg(rgb(0xfff8e8)).text_color(rgb(0x804800)))
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::time_warning;
+    use serde_json::json;
+
+    /// @brief 급전별 제한과 전체 실행 한도를 구분하고 경곗값이나 미정값에서 초과로 단정하지 않는다.
+    #[test]
+    fn time_warning_needs_both_plan_limit_and_higher_upper_estimate()
+    {
+        let mut report = json!({"execution_estimate":{
+            "wall_seconds_high":240, "excitation_wall_limit_seconds":120
+        }});
+        let id = "solver-input-time-review";
+        assert!(time_warning(&report, id).is_none());
+        report["execution_estimate"]["plan_wall_limit_seconds"] = json!(240);
+        assert!(time_warning(&report, id).is_none());
+        report["execution_estimate"]["wall_seconds_high"] = json!(398.46);
+        assert!(time_warning(&report, id).is_some());
+        report["execution_estimate"]["wall_seconds_high"] = json!(null);
+        assert!(time_warning(&report, id).is_none());
+    }
 }

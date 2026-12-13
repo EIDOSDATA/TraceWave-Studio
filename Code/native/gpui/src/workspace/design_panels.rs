@@ -1,6 +1,6 @@
 //! @brief 프로젝트 탐색과 선택 속성을 하나의 2D 도면에 연결한다.
 
-use gpui::{AnyElement, Context, Div, Pixels, Role, Size, Stateful, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Div, FontWeight, Pixels, Role, Size, Stateful, div, prelude::*, px, rgb};
 use crate::preferences::{ShortcutCommand, current};
 use uuid::Uuid;
 
@@ -10,6 +10,9 @@ mod rows;
 pub(super) use rows::EntityRows;
 
 const PAGE_SIZE: usize = 6;
+const INK: u32 = 0x20344c;
+const DIVIDER: u32 = 0xd5deea;
+const ACCENT: u32 = 0x1464ce;
 
 /// @brief 선택된 도형이 포함된 한 쪽만 구성하고 앞뒤 쪽으로 이동할 도형을 찾는다.
 fn entity_page(entities: impl Iterator<Item = Uuid> + Clone, selected: Option<Uuid>) -> (usize, Vec<Uuid>, Option<Uuid>, Option<Uuid>)
@@ -26,16 +29,59 @@ fn entity_page(entities: impl Iterator<Item = Uuid> + Clone, selected: Option<Uu
 fn side(id: &'static str, title: &'static str, width: Pixels) -> Stateful<Div>
 {
     div().id(id).accessibility_id(id).role(Role::Group).aria_label(title)
-        .w(width).min_w_0().flex_none().flex().flex_col().gap_3().p_3()
-        .border_1().border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff))
+        .w(width).min_w_0().flex_none().flex().flex_col().gap_2().p_2()
+        .border_1().border_color(rgb(DIVIDER)).bg(rgb(0xffffff)).text_color(rgb(INK))
+}
+
+/// @brief 영역 제목과 도형 목록의 구분선을 좁은 창에서도 같은 높이로 유지한다.
+fn panel_heading(title: &'static str) -> Stateful<Div>
+{
+    section_title(title).flex().items_center().h(px(28.)).px_2()
+        .text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(INK))
+        .bg(rgb(0xf1f5fa)).border_b_1().border_color(rgb(DIVIDER))
+}
+
+/// @brief 기존 명령의 이름, 실행 처리, 마우스 강조와 초점 테두리를 그대로 사용한다.
+fn tree_row(button: Stateful<Div>, icon: Div, last: bool) -> Stateful<Div>
+{
+    let stem = if last
+    {
+        px(13.)
+    }
+    else
+    {
+        px(26.)
+    };
+    button.relative().w_full().h(px(26.)).flex().items_center().pl(px(42.)).pr(px(4.)).py(px(0.))
+        .text_size(px(13.)).line_height(px(18.)).text_color(rgb(INK))
+        .border_color(rgb(0xffffff)).bg(rgb(0xffffff))
+        .child(div().absolute().left(px(9.)).top(px(-1.)).w(px(1.)).h(stem).bg(rgb(DIVIDER)))
+        .child(div().absolute().left(px(9.)).top(px(12.)).w(px(8.)).h(px(1.)).bg(rgb(DIVIDER)))
+        .child(div().absolute().left(px(21.)).top(px(5.)).size(px(14.))
+            .flex().items_center().justify_center().child(icon))
+}
+
+/// @brief 사용 중인 글꼴에 특수 문자가 없어도 물리 설정의 기호가 보이도록 한다.
+fn stack_icon() -> Div
+{
+    div().flex().flex_col().gap(px(2.)).children([ACCENT, 0x7893b0, ACCENT].map(|color|
+    {
+        div().w(px(13.)).h(px(2.)).bg(rgb(color))
+    }))
+}
+
+/// @brief 도체층, 시나리오, 설치 위치와 외부 물체의 윤곽에 공통 선 색을 쓴다.
+fn outline() -> Div
+{
+    div().flex().items_center().justify_center().size(px(12.)).border_1().border_color(rgb(ACCENT))
 }
 
 impl Workspace
 {
-    /// @brief 설계 본문은 제목과 명령 다음에 오며 키보드 안내가 켜진 경우에만 한 행 아래로 밀린다.
+    /// @brief 고정 작업 표시줄 아래의 설계 명령과 선택적인 키보드 안내만 건너뛴다.
     pub(super) fn scroll_to_design(&self, cx: &Context<Self>)
     {
-        let index = 2 + usize::from(current(cx).keyboard_hints);
+        let index = 1 + usize::from(current(cx).keyboard_hints);
         self.scroll.scroll_to_top_of_item(index);
     }
 
@@ -59,33 +105,47 @@ impl Workspace
         let active = self.selected == Some(id);
         let state = if active { "선택됨 · " } else { "" };
         control_frame_base(key, format!("{state}{name} · {id}"), 30)
-            .border_1().border_color(rgb(0xffffff)).text_sm()
-            .hover(|style| style.bg(rgb(0xe9f2fa)))
-            .focus(|style| style.border_color(rgb(0x125ca5)))
-            .when(active, |row| row.bg(rgb(0xdceaf8)).text_color(rgb(0x0a4980)))
+            .border_1().border_color(rgb(0xffffff)).py(px(2.)).text_size(px(13.)).line_height(px(18.))
+            .hover(|style| style.bg(rgb(0xe7effb)))
+            .focus(|style| style.border_color(rgb(ACCENT)))
+            .when(active, |row| row.bg(rgb(0xdceaf8)).text_color(rgb(0x0a4980)).font_weight(FontWeight::SEMIBOLD))
             .child(div().truncate().child(name))
             .on_click(cx.listener(move |view, _, _, cx| view.select_design_entity(id, cx)))
+    }
+
+    /// @brief 프로젝트의 하위 명령을 들여쓰고 각 명령의 전체 행을 누를 수 있게 한다.
+    fn physical_tree(&self, cx: &mut Context<Self>) -> Div
+    {
+        let opening = outline().rounded(px(2.)).child(div().size(px(4.)).bg(rgb(ACCENT)));
+        let scenario = outline().rounded_full().child(div().size(px(6.)).rounded_full().bg(rgb(ACCENT)));
+        let location = div().w(px(14.)).h(px(12.)).flex().justify_center().border_b_2()
+            .border_color(rgb(ACCENT)).child(outline().w(px(8.)).h(px(8.)));
+        let part = outline().rounded(px(2.)).bg(rgb(0xdceaf8));
+        div().flex().flex_col().min_w_0()
+            .child(tree_row(self.stack_editor_button(cx), stack_icon(), false))
+            .child(tree_row(self.surface_editor_button(cx), opening, false))
+            .child(tree_row(self.scenario_editor_button(cx), scenario, false))
+            .child(tree_row(self.installation_editor_button(cx), location, false))
+            .child(tree_row(self.part_editor_button(cx), part, true))
     }
 
     /// @brief 양쪽 패널과 좁은 창의 탐색 탭에서 같은 레이어와 도형 목록을 표시한다.
     pub(super) fn design_navigation(&self, cx: &mut Context<Self>) -> Div
     {
-        let navigation = div().flex().flex_col().gap_2().min_w_0()
-            .child(section_title("프로젝트"))
-            .child(label("design-project-title", self.title.to_string()))
+        let project = div().flex().items_center().gap_2().px(px(3.)).min_w_0()
+            .child(div().flex_none().flex().flex_col()
+                .child(div().w(px(7.)).h(px(2.)).bg(rgb(ACCENT)))
+                .child(div().w(px(14.)).h(px(10.)).border_1().border_color(rgb(ACCENT)).bg(rgb(0xdceaf8))))
+            .child(label("design-project-title", self.title.to_string()).min_w_0()
+                .text_size(px(13.)).text_color(rgb(INK)).font_weight(FontWeight::SEMIBOLD));
+        let navigation = div().flex().flex_col().gap(px(5.)).min_w_0()
+            .child(panel_heading("프로젝트"))
+            .child(project)
             .when(!self.design_is_editing() && self.project.head() == self.project.saved_revision(),
-                |panel| {
-                    panel.child(div().flex().flex_wrap().gap_1()
-                        .child(self.stack_editor_button(cx))
-                        .child(self.surface_editor_button(cx))
-                        .child(self.scenario_editor_button(cx))
-                        .child(self.installation_editor_button(cx))
-                        .child(self.part_editor_button(cx))
-                    )
-                })
+                |panel| panel.child(self.physical_tree(cx)))
             .when(self.geometry_properties.is_none() && self.object_name.is_none()
                 && (self.drawing.has_board() || !self.drawing.layers.is_empty()),
-                |panel| panel.child(self.layer_panel(cx)));
+                |panel| panel.child(div().border_t_1().border_color(rgb(DIVIDER)).pt_1().child(self.layer_panel(cx))));
         if self.design_is_editing() && self.object_name.is_none()
         {
             return navigation;
@@ -94,10 +154,11 @@ impl Workspace
         let (start, rows, previous, next) = entity_page(entities, self.selected);
         if self.object_name.is_some()
         {
-            return navigation.child(section_title("도형")).children(rows.into_iter().enumerate().map(|(index, id)| {
+            return navigation.child(panel_heading("도형")).children(rows.into_iter().enumerate().map(|(index, id)|
+            {
                 let name = self.drawing.name(id).unwrap_or("이름 없는 도형");
                 label(format!("design-read-only-{id}"), format!("{:02}   {name}", start + index + 1))
-                    .px_2().py_1().when(self.selected == Some(id), |row| row.bg(rgb(0xdceaf8)).text_color(rgb(0x0a4980)))
+                    .text_size(px(13.)).px_2().py(px(2.)).when(self.selected == Some(id), |row| row.bg(rgb(0xdceaf8)).text_color(rgb(0x0a4980)))
             }));
         }
         let shortcut = ShortcutCommand::Rename.shortcut(current(cx).shortcuts);
@@ -105,14 +166,14 @@ impl Workspace
             .role(Role::Group).aria_label("표시 중인 도형").min_w_0().flex().flex_col().gap_1()
             .when(rows.is_empty(), |panel| panel.child(label("design-entities-empty", "표시할 도형 없음".to_owned())))
             .when(!rows.is_empty() && self.project.head() == self.project.saved_revision(),
-                |panel| panel.child(label("design-rename-shortcut", format!("{shortcut}  이름 바꾸기"))))
+                |panel| panel.child(label("design-rename-shortcut", format!("{shortcut}  이름 바꾸기")).px_2().text_xs()))
             .child(self.entity_rows(start, rows, cx))
             .child(div().flex().flex_wrap().gap_1()
                 .when_some(previous, |row, id| row.child(self.entity_button(
                     "design-previous-page".into(), "이전 쪽 첫 도형".into(), id, cx)))
                 .when_some(next, |row, id| row.child(self.entity_button(
                     "design-next-page".into(), "다음 쪽 첫 도형".into(), id, cx))));
-        navigation.child(section_title("도형")).child(list)
+        navigation.child(panel_heading("도형")).child(list)
     }
 
     /// @brief 저장된 선형 도체의 좌표와 폭은 프로젝트 표시 단위로만 변환한다.
@@ -125,18 +186,21 @@ impl Workspace
         let line = self.board.conductors.iter().find(|line| self.selected == Some(line.id));
         let unit = self.length_unit;
         let symbol = unit.symbol();
-        div().flex().flex_col().gap_2().min_w_0()
-            .child(section_title("선택 속성"))
-            .child(label(key, title))
-            .when_some(line, |panel, line| {
+        div().flex().flex_col().gap_1().min_w_0()
+            .child(panel_heading("선택 속성"))
+            .child(label(key, title).px_2().py_1().text_size(px(13.)).text_color(rgb(INK))
+                .when(self.selected.is_some(), |name| name.bg(rgb(0xe7effb)).font_weight(FontWeight::SEMIBOLD)))
+            .when_some(line, |panel, line|
+            {
                 let point = |title: &str, [x, y]: [f64; 2]| {
                     format!("{title}   X {:.4}   Y {:.4} {symbol}", unit.from_mm(x), unit.from_mm(y))
                 };
-                panel.child(label("design-start", point("시작", line.start_mm)))
-                    .child(label("design-end", point("끝", line.end_mm)))
-                    .child(label("design-width", format!("폭   {:.4} {symbol}", unit.from_mm(line.width_mm))))
+                let value = |id: &'static str, text: String| label(id, text).px_2().text_size(px(13.)).text_color(rgb(INK));
+                panel.child(value("design-start", point("시작", line.start_mm)))
+                    .child(value("design-end", point("끝", line.end_mm)))
+                    .child(value("design-width", format!("폭   {:.4} {symbol}", unit.from_mm(line.width_mm))))
             })
-            .children(self.geometry_property_button(cx))
+            .children(self.geometry_property_button(cx).map(|button| button.text_size(px(13.)).border_color(rgb(DIVIDER))))
     }
 
     /// @brief 넓은 창에서 도면에 남는 폭을 배정하고 편집기와 기존 결과를 오른쪽에 유지한다.
@@ -147,11 +211,12 @@ impl Workspace
         let height = (viewport.height - px(500.)).clamp(px(240.), px(880.));
         div().id("design-layout").accessibility_id("design-layout")
             .role(Role::Group).aria_label("프로젝트와 속성을 함께 보는 설계")
-            .w_full().flex().items_start().gap_3()
+            .w_full().flex().items_stretch().gap_3()
             .child(side("design-navigation", "프로젝트 탐색", left).child(self.design_navigation(cx)))
-            .child(div().flex_1().min_w_0().child(self.board_panel(height, cx)))
+            .child(div().flex_1().self_start().min_w_0().child(self.board_panel(height, cx)))
             .child(side("design-inspector", "속성과 결과", right)
-                .when(!self.design_is_editing() && self.port_view.is_none(), |panel| panel.child(self.design_selection(false, cx)))
+                .when(!self.design_is_editing() && self.port_view.is_none(), |panel| panel.child(self.design_selection(false, cx)
+                    .pb_2().border_b_1().border_color(rgb(DIVIDER))))
                 .child(detail))
     }
 }

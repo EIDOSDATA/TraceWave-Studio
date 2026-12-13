@@ -9,13 +9,16 @@
     @param KoreanKeyboard 한국어 Microsoft IME가 선택된 세션에서 합성 키를 전송한다.
 .PARAMETER PhysicalSettings
     @param PhysicalSettings 설치 시나리오가 있는 독립 사본에서 물리 설정 이동과 입력 보호를 확인한다.
+.PARAMETER SolverReview
+    @param SolverReview 정상 해석 입력이 있는 독립 사본에서 실행 전 검토의 접근성 선택과 초점 이동을 확인한다.
 #>
 param(
     [Parameter(Mandatory)]
     [string] $Executable,
     [string] $ProjectPath,
     [switch] $KoreanKeyboard,
-    [switch] $PhysicalSettings
+    [switch] $PhysicalSettings,
+    [switch] $SolverReview
 )
 
 $ErrorActionPreference = 'Stop'
@@ -193,6 +196,14 @@ if ($PhysicalSettings)
     }
     . (Join-Path $PSScriptRoot 'check_physical_settings.ps1')
 }
+if ($SolverReview)
+{
+    if (!$ProjectPath)
+    {
+        throw '실행 전 검토에는 해석 조건을 저장한 독립 프로젝트 경로가 필요합니다.'
+    }
+    . (Join-Path $PSScriptRoot 'check_solver_review.ps1')
+}
 $arguments = @{}
 if ($ProjectPath)
 {
@@ -227,7 +238,7 @@ try
         throw '분리 창을 다시 연 뒤 메모 값이 변경됐습니다.'
     }
     $keyboard = '미실행'
-    if ($KoreanKeyboard -or $PhysicalSettings)
+    if ($KoreanKeyboard -or $PhysicalSettings -or $SolverReview)
     {
         $close = Get-Control $detached 'close-note' '분리 메모 닫기' $patterns::Button
         Invoke-Button $close
@@ -241,6 +252,10 @@ try
     if ($PhysicalSettings)
     {
         Test-PhysicalSettings $main $ProjectPath
+    }
+    if ($SolverReview)
+    {
+        Test-SolverReview $main $ProjectPath
     }
     [pscustomobject]@{
         '본창과 분리 창' = '통과'
