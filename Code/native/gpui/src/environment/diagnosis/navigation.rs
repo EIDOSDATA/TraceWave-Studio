@@ -1,0 +1,107 @@
+//! @brief 최근 검사 목록은 독립 스크롤을 쓰고 작업자별 상세는 환경 본문으로 이동한다.
+
+use super::RECENT;
+use crate::environment::{EnvironmentView, Section, controls::{Target, activate}, layout::Palette};
+use crate::workspace::control_frame_base;
+use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, ScrollHandle, Window, div, prelude::*, px, rgb};
+
+pub(in crate::environment) struct Controls
+{
+    pub(in crate::environment) list_scroll: ScrollHandle,
+    rows: [Target; RECENT],
+    pub(super) workers: [Target; 2],
+    pub(super) next: Target,
+    pub(super) save: FocusHandle,
+}
+
+impl Controls
+{
+    /// @brief 검사가 추가될 때마다 같은 순번의 접근성 초점을 재사용한다.
+    pub(in crate::environment) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<EnvironmentView>) -> Self
+    {
+        let list_scroll = ScrollHandle::new();
+        let rows = std::array::from_fn(|index| Target::new(12 + index as isize, &list_scroll, window, cx));
+        let workers = std::array::from_fn(|index| Target::new(20 + index as isize, scroll, window, cx));
+        Self
+        {
+            list_scroll, rows, workers,
+            next: Target::new(23, scroll, window, cx),
+            save: cx.focus_handle().tab_index(22).tab_stop(true),
+        }
+    }
+}
+
+/// @brief 시각 순서 밖으로 넘어가거나 없는 기록에 접근하지 않는다.
+pub(super) fn movement(index: usize, count: usize, key: &str) -> Option<usize>
+{
+    if index >= count
+    {
+        return None;
+    }
+    match key
+    {
+        "home" => Some(0),
+        "end" => Some(count - 1),
+        "up" | "left" => index.checked_sub(1),
+        "down" | "right" if index + 1 < count => Some(index + 1),
+        _ => None,
+    }
+}
+
+impl EnvironmentView
+{
+    /// @brief 이력 탐색은 경로 편집기의 유효한 후보 검사 결과나 적용 경로 상태를 바꾸지 않는다.
+    fn select_record(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.section == Section::Diagnosis && self.diagnosis.select(index)
+        {
+            self.body_scroll.set_offset(Default::default());
+            self.diagnosis_controls.rows[index].focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// @brief 포인터, 접근성 실행 및 방향키 모두 원래 검사 한 건으로 이동한다.
+    pub(super) fn record_list(&self, palette: Palette, narrow: bool, cx: &mut Context<Self>) -> Div
+    {
+        let targets = &self.diagnosis_controls;
+        let limit = if narrow { 84. } else { 124. };
+        let mut list = div().id("environment-diagnostic-list").accessibility_id("environment-diagnostic-list")
+            .role(Role::Group).aria_label("최근 검사 기록 · 방향키와 Home, End로 이동")
+            .w_full().min_w_0().max_h(px(limit)).overflow_y_scroll()
+            .track_scroll(&targets.list_scroll).flex().flex_col().gap_1();
+        for (index, record) in self.diagnosis.records.iter().enumerate()
+        {
+            let name = record.title();
+            let button = control_frame_base(format!("environment-diagnostic-{index}"), name.clone(), 12 + index as isize)
+                .w_full().min_w_0().flex_none().border_2().border_color(rgb(palette.line)).text_sm()
+                .aria_selected(index == self.diagnosis.selected).child(name)
+                .when(index == self.diagnosis.selected, |button| button.bg(rgb(palette.header))
+                    .border_color(rgb(palette.highlight)))
+                .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline())
+                .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx|
+                {
+                    if let Some(next) = movement(index, view.diagnosis.records.len(), event.keystroke.key.as_str())
+                    {
+                        cx.stop_propagation();
+                        view.select_record(next, window, cx);
+                    }
+                }));
+            let button = activate(button, cx, move |view, window, cx| view.select_record(index, window, cx));
+            list = list.child(targets.rows[index].track(button));
+        }
+        div().w_full().child(list)
+    }
+
+    /// @brief 작업자를 바꿔도 검사 범위와 저장할 기록은 그대로 둔다.
+    pub(super) fn select_diagnostic_worker(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.section == Section::Diagnosis && !self.diagnosis.saving
+            && let Some(target) = self.diagnosis_controls.workers.get(index)
+        {
+            self.diagnosis.worker = index;
+            target.focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+}

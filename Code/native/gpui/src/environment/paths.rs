@@ -87,7 +87,7 @@ impl Editor
         Self
         {
             directory, saved, draft, checked: None, choosing: false, saving: false, notice,
-            controls: std::array::from_fn(|index| actions::Target::new(index, scroll, window, cx)),
+            controls: std::array::from_fn(|index| actions::Target::new(6 + index as isize, scroll, window, cx)),
         }
     }
 

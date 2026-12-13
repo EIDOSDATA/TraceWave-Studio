@@ -39,7 +39,7 @@ impl EnvironmentView
         }
         if self.section == Section::Diagnosis
         {
-            return "연결 검사는 현재 적용 경로를 사용합니다.";
+            return "다음 검사 · 현재 적용 경로";
         }
         status(self.applied.response(&self.paths))
     }

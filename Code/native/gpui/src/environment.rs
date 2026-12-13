@@ -4,6 +4,7 @@ use gpui::{Context, FocusHandle, ScrollHandle, Window};
 use tracewave_core::{DesktopRuntimeCheck, DesktopRuntimePaths};
 
 mod components;
+mod controls;
 mod diagnosis;
 mod layout;
 mod paths;
@@ -58,6 +59,7 @@ pub(super) struct EnvironmentView
     paths: DesktopRuntimePaths,
     applied: Applied,
     diagnosis: diagnosis::View,
+    diagnosis_controls: diagnosis::Controls,
     runtime: paths::Editor,
     checking: bool,
     section: Section,
@@ -80,6 +82,7 @@ impl EnvironmentView
             paths: DesktopRuntimePaths::read(),
             applied: Applied::default(),
             diagnosis: diagnosis::View::default(),
+            diagnosis_controls: diagnosis::Controls::new(&body_scroll, window, cx),
             runtime: paths::Editor::new(&body_scroll, window, cx),
             checking: false,
             section: Section::Components,
@@ -93,7 +96,8 @@ impl EnvironmentView
     fn record(&mut self, paths: DesktopRuntimePaths, check: DesktopRuntimeCheck, scope: Scope, saved: bool)
     {
         self.applied.record(&paths, &check, scope, saved);
-        self.diagnosis.add(paths, check, scope);
+        self.diagnosis.add(paths, check, scope, saved);
+        self.diagnosis_controls.list_scroll.set_offset(Default::default());
         if matches!(scope, Scope::Candidate) && let Some(record) = self.diagnosis.latest()
         {
             self.runtime.remember(record);

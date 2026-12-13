@@ -42,7 +42,7 @@ impl Palette
 impl EnvironmentView
 {
     /// @brief 포인터, 탭 선택 명령과 방향키가 같은 탭 및 첫 표시 위치로 이동한다.
-    fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
     {
         self.section = SECTIONS[index].0;
         self.body_scroll.set_offset(Default::default());
@@ -105,6 +105,10 @@ impl EnvironmentView
         div().w_full().flex().items_center().flex_none().gap_2().border_t_1().border_color(rgb(palette.line)).pt_2()
             .child(div().id("environment-status").accessibility_id("environment-status").role(Role::Status)
                 .min_w_0().flex_1().aria_label(status).child(status))
+            .when(self.can_close() && self.section == Section::Diagnosis && self.diagnosis.latest().is_some(), |panel|
+            {
+                panel.child(self.diagnostic_save_button(palette, cx))
+            })
             .when(self.can_close() && self.runtime.dirty(), |panel| panel.child(self.paths_footer(palette, cx)))
             .when(self.can_close() && !self.runtime.dirty(), |panel|
             {
@@ -145,7 +149,7 @@ impl Render for EnvironmentView
         {
             Section::Components => self.components(palette, narrow),
             Section::Paths => self.paths_panel(palette, narrow, cx),
-            Section::Diagnosis => self.diagnosis.render(cx),
+            Section::Diagnosis => self.diagnostic_panel(palette, narrow, cx),
         };
         crate::panel().p_3().gap_2().text_sm().bg(rgb(palette.paper)).text_color(rgb(palette.ink))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx|
