@@ -3,12 +3,12 @@
 use super::{Pane, TargetBandView, Workspace, control, field, label, project_choices, project_field, rows, section_title, source_status, text, uuid};
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
-use std::rc::Rc;
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
 mod check;
 mod draft;
+mod history;
 mod parameter_check;
 mod related_conductors;
 mod parameter_draft;
@@ -16,6 +16,7 @@ mod parameters;
 pub(super) use check::number;
 pub(super) use parameter_check::ParameterField;
 use draft::ConstraintDraft;
+use history::CheckHistory;
 pub(super) use draft::{LimitDraft, LimitMode};
 use parameters::ParameterConstraints;
 
@@ -39,7 +40,7 @@ pub(super) struct TargetConstraints
     pub(super) results_focus: FocusHandle,
     previous_check_focus: FocusHandle,
     next_check_focus: FocusHandle,
-    check: Option<Rc<Value>>,
+    history: CheckHistory,
     selected_check: Option<String>,
     draft: Option<ConstraintDraft>,
     error: Option<String>,
@@ -67,7 +68,7 @@ impl TargetConstraints
         self.error = Some(error);
     }
 
-    pub(super) fn render(&self, pending: Option<Uuid>, history: &[Rc<Value>], cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, pending: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(draft) = &self.draft
         {
@@ -76,12 +77,16 @@ impl TargetConstraints
         if let Some(parameters) = &self.parameters
         {
             let pane = parameters.render(&self.return_focus, self.error.as_deref(), pending, cx);
-            if let Some(report) = self.check.as_deref().filter(|_| !parameters.has_draft())
+            if parameters.has_draft()
+            {
+                return pane;
+            }
+            if let Some(report) = &self.history.report
             {
                 return pane.child(parameters.render_parameter_check(
-                    report, &self.report["revision_id"], pending, self.render_check_history(history, cx), cx));
+                    report, &self.report["revision_id"], pending, self.render_check_history(cx), cx));
             }
-            return pane;
+            return pane.when(self.history.warning.is_some(), |panel| panel.child(self.render_check_history(cx)));
         }
         let fields = &self.report["fields"];
         let name = text(&self.report["target_name"]);
@@ -146,14 +151,22 @@ impl TargetConstraints
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
             .child(label("target-constraints-target", format!("목표 · {name} · {target_id}")))
             .child(label("target-constraints-revision", format!("저장 개정 {revision}")))
-            .when(self.check.is_none(), |panel| panel.child(label("target-constraints-evaluation", evaluation.to_owned())))
+            .when(self.history.report.is_none() && self.history.warning.is_none(), |panel|
+            {
+                panel.child(label("target-constraints-evaluation", evaluation.to_owned()))
+            })
             .child(label("target-constraints-manufacturing-profile", format!("연결 제조 규칙 · {profile}")))
+            .when(self.history.report.is_some(), |panel| panel.child(self.render_check(cx)))
+            .when(self.history.warning.is_some(), |panel| panel.child(self.render_check_history(cx)))
+            .when(self.history.report.is_some() || self.history.warning.is_some(), |panel|
+            {
+                panel.child(section_title("현재 저장 개정의 기판 한계"))
+            })
             .child(quantities)
             .when(!sources.is_empty(), |panel| panel.child(section_title("제약 출처"))
                 .children(sources.iter().enumerate().filter_map(|(index, source)| {
                     Some(label(format!("target-constraints-source-{index}"), source.as_str()?.to_owned()))
                 })))
-            .when(self.check.is_some(), |panel| panel.child(self.render_check(history, cx)))
     }
 }
 
@@ -183,7 +196,8 @@ impl Workspace
                         return_focus.focus(window, cx);
                         let edit_focus = cx.focus_handle().tab_index(66).tab_stop(true);
                         let first_check_focus = cx.focus_handle().tab_index(140).tab_stop(true);
-                        let mut constraints = TargetConstraints {
+                        let mut constraints = TargetConstraints
+                        {
                             report, return_focus, edit_focus, first_check_focus, draft: None, error: None,
                             parameters_focus: cx.focus_handle().tab_index(70).tab_stop(true), parameters: None,
                             connections_focus: cx.focus_handle().tab_index(71).tab_stop(true),
@@ -191,12 +205,9 @@ impl Workspace
                             results_focus: cx.focus_handle().tab_index(73).tab_stop(true),
                             previous_check_focus: cx.focus_handle().tab_index(68).tab_stop(true),
                             next_check_focus: cx.focus_handle().tab_index(69).tab_stop(true),
-                            check: None, selected_check: None,
+                            history: CheckHistory::open(&self.project, target), selected_check: None,
                         };
-                        if let Some(check) = TargetConstraints::prior_check(&band.rule_checks, target)
-                        {
-                            constraints.set_check(check);
-                        }
+                        constraints.select_first_check();
                         band.constraints = Some(constraints);
                     }
                     Err(error) => band.edit_error = Some(error.to_string()),

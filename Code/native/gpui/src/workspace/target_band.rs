@@ -1,9 +1,8 @@
 //! @brief 저장 목표의 대역, 표본과 출처를 원래 개정에서 조회한다.
 
-use super::{Pane, Workspace, control, label, named_control, section_title};
+use super::{Pane, Workspace, control, label, named_control, navigation_control, section_title};
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
-use std::rc::Rc;
 use tracewave_core::{HistoryStatus, Project, Result};
 use uuid::Uuid;
 
@@ -67,7 +66,6 @@ pub(super) struct TargetBandView
     manufacturing_focus: FocusHandle,
     pub(super) rule_results_focus: FocusHandle,
     manufacturing: Option<Manufacturing>,
-    rule_checks: Vec<Rc<Value>>,
     creation_focus: FocusHandle,
     direct_creation_focus: FocusHandle,
     creation_picker: bool,
@@ -90,7 +88,7 @@ impl TargetBandView
             criteria_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             conditions_focus: cx.focus_handle().tab_index(103).tab_stop(true),
             observation_focus: cx.focus_handle().tab_index(104).tab_stop(true),
-            constraints_focus: cx.focus_handle().tab_index(105).tab_stop(true), constraints: None, rule_checks: Vec::new(),
+            constraints_focus: cx.focus_handle().tab_index(105).tab_stop(true), constraints: None,
             connections_focus: cx.focus_handle().tab_index(67).tab_stop(true), connections: None,
             manufacturing_focus: cx.focus_handle().tab_index(68).tab_stop(true), manufacturing: None,
             rule_results_focus: cx.focus_handle().tab_index(69).tab_stop(true),
@@ -121,12 +119,6 @@ impl TargetBandView
         self.report.as_ref().ok().and_then(|report| uuid(&report["selection"]["id"]))
     }
 
-    /// @brief 같은 프로젝트에서 조회하는 목표를 바꿔도 기존 검사 개정을 유지한다.
-    pub(super) fn preserve_rule_check_history(&mut self, previous: &Self)
-    {
-        self.rule_checks = previous.rule_checks.clone();
-    }
-
     pub(super) fn selection_after_save(&self) -> Option<Uuid>
     {
         self.pending_selection.or_else(|| self.selected())
@@ -149,7 +141,7 @@ impl TargetBandView
         }
         if let Some(constraints) = &self.constraints
         {
-            return constraints.render(self.pending, &self.rule_checks, cx);
+            return constraints.render(self.pending, cx);
         }
         let name = match self.section
         {
@@ -181,13 +173,9 @@ impl TargetBandView
         let selected = self.selected();
         let sections = div().id("target-sections").accessibility_id("target-sections").role(Role::Group)
             .aria_label("목표 설정 보기").flex().flex_wrap().gap_2()
-            .child(control("target-section-band", "대역과 표본", 65)
-                .aria_selected(self.section == TargetSection::Band)
-                .when(self.section == TargetSection::Band, |button| button.bg(rgb(0xdceaf8)))
+            .child(navigation_control("target-section-band", "대역과 표본", 65, self.section == TargetSection::Band)
                 .on_click(cx.listener(|view, _, _, cx| view.select_target_section(TargetSection::Band, cx))))
-            .child(control("target-section-criteria", "성능 기준", 66)
-                .aria_selected(self.section == TargetSection::Criteria)
-                .when(self.section == TargetSection::Criteria, |button| button.bg(rgb(0xdceaf8)))
+            .child(navigation_control("target-section-criteria", "성능 기준", 66, self.section == TargetSection::Criteria)
                 .on_click(cx.listener(|view, _, _, cx| view.select_target_section(TargetSection::Criteria, cx))))
             .child(control("target-connections-open", "기대 연결과 분리", 67).track_focus(&self.connections_focus)
                 .on_click(cx.listener(|view, _, window, cx| view.open_connections(window, cx))))
@@ -195,9 +183,7 @@ impl TargetBandView
                 .on_click(cx.listener(|view, _, window, cx| view.open_manufacturing_rules(window, cx))))
             .child(control("target-rule-results-open", "검사 결과", 69).track_focus(&self.rule_results_focus)
                 .on_click(cx.listener(|view, _, window, cx| view.open_rule_results(false, window, cx))))
-            .child(control("target-section-history", "출처 / 변경 이력", 64)
-                .aria_selected(self.section == TargetSection::History)
-                .when(self.section == TargetSection::History, |button| button.bg(rgb(0xdceaf8)))
+            .child(navigation_control("target-section-history", "출처 / 변경 이력", 64, self.section == TargetSection::History)
                 .on_click(cx.listener(|view, _, _, cx| view.select_target_section(TargetSection::History, cx))));
         let panel = panel.child(sections);
         if items.is_empty()
@@ -212,8 +198,7 @@ impl TargetBandView
                 let target = uuid(&item["id"])?;
                 let name = item["label"].as_str()?.to_owned();
                 let active = selected == Some(target);
-                Some(named_control(format!("target-band-option-{target}"), name, 70 + index as isize)
-                    .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
+                Some(navigation_control(format!("target-band-option-{target}"), &name, 70 + index as isize, active)
                     .on_click(cx.listener(move |view, _, _, cx| view.select_saved_target(target, cx))))
             }));
         let fields = &report["selection"]["fields"];
@@ -261,7 +246,7 @@ impl TargetBandView
         {
             panel = panel.child(label("target-band-sampling", "주파수 표본 방식 · 미정".to_owned()));
         }
-        self.edit_status(panel).child(control("target-band-sources", "출처 보기", 111).aria_selected(self.sources)
+        self.edit_status(panel).child(navigation_control("target-band-sources", "출처 보기", 111, self.sources)
             .on_click(cx.listener(|view, _, _, cx| {
                 if let Some(band) = &mut view.target_band
                 {
@@ -369,7 +354,6 @@ impl Workspace
             selected.pending = band.pending;
             selected.pending_selection = band.pending_selection;
             selected.pending_constraints = band.pending_constraints;
-            selected.preserve_rule_check_history(band);
         }
         self.target_band = Some(selected);
         cx.notify();
@@ -405,10 +389,6 @@ impl Workspace
                     {
                         updated = TargetBandView::open(&self.project, restored, TargetSection::Band, cx);
                     }
-                }
-                if let Some(previous) = &self.target_band
-                {
-                    updated.preserve_rule_check_history(previous);
                 }
                 self.scroll.set_offset(Default::default());
                 updated.creation_focus.focus(window, cx);

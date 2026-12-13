@@ -903,24 +903,21 @@ impl Render for Workspace
                     row.child(label("design-unsaved", "미저장 변경 있음".to_owned()).text_color(rgb(0x92400e)))
                 }))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("show-design", "설계", 16).track_focus(&design_focus)
-                    .aria_selected(self.pane == Pane::Design)
+                .child(navigation_control("show-design", "설계", 16, self.pane == Pane::Design).track_focus(&design_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Design,window,cx))))
-                .child(control("show-results", "결과", 17).track_focus(&results_focus)
-                    .aria_selected(self.pane == Pane::Results)
+                .child(navigation_control("show-results", "결과", 17, self.pane == Pane::Results).track_focus(&results_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Results,window,cx))))
-                .child(control("show-output", "출력", 21).track_focus(&output_focus)
-                    .aria_selected(self.pane == Pane::Output)
+                .child(navigation_control("show-output", "출력", 21, self.pane == Pane::Output).track_focus(&output_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Output,window,cx))))
-                .child(control("show-jobs", "작업", 22).aria_selected(self.pane == Pane::Jobs).on_click(cx.listener(
+                .child(navigation_control("show-jobs", "작업", 22, self.pane == Pane::Jobs).on_click(cx.listener(
                     |view, _, window, cx| view.request_navigation(Pane::Jobs,window,cx))))
-                .child(control("show-cad", "3D 형상", 23).track_focus(&cad_focus).aria_selected(self.pane == Pane::Cad)
+                .child(navigation_control("show-cad", "3D 형상", 23, self.pane == Pane::Cad).track_focus(&cad_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Cad,window,cx))))
-                .child(control("show-target-band", "목표", 25).aria_selected(self.pane == Pane::TargetBand)
+                .child(navigation_control("show-target-band", "목표", 25, self.pane == Pane::TargetBand)
                     .on_click(cx.listener(|view, _, _, cx| view.open_target_band(cx))))
-                .child(control("show-solver-conditions", "해석 조건", 26).aria_selected(self.pane == Pane::Conditions)
+                .child(navigation_control("show-solver-conditions", "해석 조건", 26, self.pane == Pane::Conditions)
                     .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::Conditions,window,cx))))
-                .child(control("show-solver-review", "실행 전 검토", 27).aria_selected(self.pane == Pane::SolverReview)
+                .child(navigation_control("show-solver-review", "실행 전 검토", 27, self.pane == Pane::SolverReview)
                     .on_click(cx.listener(|view, _, window, cx| view.request_navigation(Pane::SolverReview,window,cx))))
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
                     .on_click(cx.listener(|view, _, window, cx| {
@@ -982,11 +979,7 @@ impl Render for Workspace
             {
                 let target = self.target_band.as_ref().and_then(target_band::TargetBandView::selection_after_save);
                 let section = self.target_band.as_ref().map_or(target_band::TargetSection::Band, |band| band.section);
-                let mut next = target_band::TargetBandView::open(&self.project, target, section, cx);
-                if let Some(previous) = &self.target_band
-                {
-                    next.preserve_rule_check_history(previous);
-                }
+                let next = target_band::TargetBandView::open(&self.project, target, section, cx);
                 self.target_band = Some(next);
             }
             if let Some(results) = self.rule_results.as_ref().filter(|results| results.is_open())
@@ -1362,6 +1355,17 @@ pub(crate) fn layer_control(id: SharedString, title: &str, visible: bool, tab_in
 pub(crate) fn control(id: &'static str, title: &'static str, tab_index: isize) -> gpui::Stateful<gpui::Div>
 {
     named_control(id, title, tab_index)
+}
+
+/// @brief 현재 위치를 이름과 배경으로 알리고 Windows의 버튼 실행 동작을 유지한다.
+/// @details 선택 가능 속성을 버튼에 붙이면 AccessKit이 실행 동작을 노출하지 않는다.
+fn navigation_control(id: impl Into<gpui::SharedString>, title: &str, order: isize, current: bool)
+    -> gpui::Stateful<gpui::Div>
+{
+    named_control(id, title.to_owned(), order).when(current, |button|
+    {
+        button.aria_label(format!("{title} · 선택됨")).bg(rgb(0xdceaf8))
+    })
 }
 
 /// @brief 자료에 따라 이름과 식별자가 달라지는 버튼을 같은 형식으로 만든다.

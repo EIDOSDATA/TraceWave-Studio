@@ -1,0 +1,88 @@
+//! @brief 목표별 기판·매개변수 검사의 목록과 현재 선택한 원문 하나만 유지한다.
+
+use super::{Error, Project, Result, Uuid, Value, uuid};
+use serde_json::json;
+
+#[cfg(test)]
+mod tests;
+
+/// @brief 색인이나 개별 원문을 읽지 못해도 제약 입력의 오류와 구분한다.
+#[derive(Default)]
+pub(super) struct CheckHistory
+{
+    entries: Vec<Value>,
+    position: usize,
+    pub(super) report: Option<Value>,
+    pub(super) warning: Option<String>,
+}
+
+impl CheckHistory
+{
+    /// @brief 저장 개정의 검사를 우선하고 해당 개정을 검사한 적이 없으면 마지막 검사를 연다.
+    pub(super) fn open(project: &Project, target: Uuid) -> Self
+    {
+        let mut history = Self::default();
+        let scope = json!({"inclusion":"all", "target_ids":[target], "manufacturing_profile_id":null});
+        match project.desktop_rule_history()
+        {
+            Ok(entries) =>
+            {
+                history.entries = entries.into_iter().filter(|entry|
+                {
+                    entry["kind"] == "target" && entry["scope"] == scope
+                }).collect();
+                if !history.entries.is_empty()
+                {
+                    let saved = project.saved_revision();
+                    let position = history.entries.iter().rposition(|entry| uuid(&entry["revision_id"]) == Some(saved))
+                        .unwrap_or(history.entries.len() - 1);
+                    history.select(project, position);
+                }
+            }
+            Err(error) => history.warning = Some(format!("검사 목록을 열 수 없습니다. {error}")),
+        }
+        history
+    }
+
+    /// @brief 이전·다음 버튼은 최초 기록 순서의 위치를 사용한다.
+    pub(super) fn position(&self) -> (usize, usize)
+    {
+        (self.position, self.entries.len())
+    }
+
+    /// @brief 읽지 못한 원문을 다른 개정의 판정으로 대체하지 않고 이웃 항목으로 이동을 허용한다.
+    pub(super) fn select(&mut self, project: &Project, position: usize)
+    {
+        let Some(entry) = self.entries.get(position) else
+        {
+            return;
+        };
+        self.position = position;
+        match read_report(project, entry)
+        {
+            Ok(report) =>
+            {
+                self.report = Some(report);
+                self.warning = None;
+            }
+            Err(error) =>
+            {
+                self.report = None;
+                self.warning = Some(format!("검사 원문을 열 수 없습니다. {error}"));
+            }
+        }
+    }
+}
+
+/// @brief 코어의 해시 검증 뒤에도 화면을 열 때의 범위와 개정이 같은지 대조한다.
+fn read_report(project: &Project, entry: &Value) -> Result<Value>
+{
+    let id = entry["report_id"].as_str().ok_or(Error::Integrity("검사 보고서 ID가 없습니다."))?;
+    let report = project.desktop_rule_report(id)?;
+    if uuid(&report["project_id"]) != Some(project.id()) || report["revision_id"] != entry["revision_id"]
+        || report["revision_hash"] != entry["revision_hash"] || report["scope"] != entry["scope"]
+    {
+        return Err(Error::Integrity("선택한 검사의 프로젝트, 개정 또는 범위가 다릅니다."));
+    }
+    Ok(report)
+}

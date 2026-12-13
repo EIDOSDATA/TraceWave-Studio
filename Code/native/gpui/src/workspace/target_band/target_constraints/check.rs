@@ -1,16 +1,9 @@
 //! @brief 기판 한계 검사에서 저장 개정, 비교 수치와 문제 경로를 표시한다.
 
-use super::{BOARD_LIMITS, TargetConstraints, Workspace, control, label, rows, section_title, text, uuid};
+use super::{BOARD_LIMITS, CheckHistory, TargetConstraints, Workspace, control, label, rows, section_title, text, uuid};
 use crate::workspace::named_control;
 use gpui::{Context, Div, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
-use std::rc::Rc;
-use uuid::Uuid;
-
-fn target_of(report: &Value) -> Option<Uuid>
-{
-    uuid(&report["scope"]["target_ids"][0])
-}
 
 pub(super) fn result_status(status: &Value) -> &'static str
 {
@@ -48,24 +41,21 @@ fn board_rows(report: &Value) -> impl Iterator<Item = &Value>
 
 impl TargetConstraints
 {
-    pub(super) fn prior_check(history: &[Rc<Value>], target: Uuid) -> Option<Rc<Value>>
+    /// @brief 개정이 바뀌면 첫 위반 또는 첫 검사 행으로 선택을 옮긴다.
+    pub(super) fn select_first_check(&mut self)
     {
-        history.iter().rev().find(|report| target_of(report) == Some(target)).cloned()
-    }
-
-    pub(super) fn set_check(&mut self, report: Rc<Value>)
-    {
-        let selected = board_rows(&report).find(|row| row["status"] == "failed").or_else(|| board_rows(&report).next())
-            .and_then(|row| row["id"].as_str()).map(str::to_owned);
-        self.selected_check = selected;
-        self.check = Some(report);
-    }
-
-    pub(super) fn render_check(&self, history: &[Rc<Value>], cx: &mut Context<Workspace>) -> Div
-    {
-        let Some(report) = &self.check else
+        self.selected_check = self.history.report.as_ref().and_then(|report|
         {
-            return div().child(label("target-constraints-evaluation", "제약 평가 · 미평가".to_owned()));
+            board_rows(report).find(|row| row["status"] == "failed").or_else(|| board_rows(report).next())
+                .and_then(|row| row["id"].as_str()).map(str::to_owned)
+        });
+    }
+
+    pub(super) fn render_check(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let Some(report) = &self.history.report else
+        {
+            return div();
         };
         let revision = &report["revision_id"];
         let earlier = revision != &self.report["revision_id"];
@@ -84,9 +74,8 @@ impl TargetConstraints
                 let unit = text(&row["unit"]);
                 Some(div().flex_1().min_w(px(210.)).flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
                     .child(named_control(format!("target-rule-check-row-{}", text(&row["rule"])), format!("{title} · {status}"), 140 + index as isize)
-                        .aria_selected(active)
                         .when(index == 0, |action| action.track_focus(&self.first_check_focus))
-                        .when(active, |action| action.bg(rgb(0xdceaf8)))
+                        .when(active, |action| action.aria_label(format!("선택됨 · {title} · {status}")).bg(rgb(0xdceaf8)))
                         .on_click(cx.listener(move |view, _, _, cx| view.select_target_constraint_check_row(&id, cx))))
                     .child(label(format!("target-rule-check-values-{}", text(&row["rule"])),
                         format!("측정값 {} · 한계 {}", number(&row["measured"], unit), number(&row["limit"], unit)))))
@@ -97,11 +86,11 @@ impl TargetConstraints
             .child(section_title("기판 한계 검사 결과"))
             .child(label("target-rule-check-revision", format!("{old} {}", text(revision))))
             .child(label("target-rule-check-counts", format!("검사 범위 전체 · 위반 {} · 미평가 {}", counts["failed"], counts["not_evaluated"])))
+            .child(self.render_check_history(cx))
             .when(earlier, |panel| panel.child(label("target-rule-check-stale", "현재 저장 개정의 검사 결과가 필요하면 다시 검사하십시오.".to_owned())))
             .when(report["checks_truncated"] == true || report["issues_truncated"] == true, |panel| {
                 panel.child(label("target-rule-check-truncated", "응답 크기 상한으로 전체 검사 행 일부가 생략됐습니다.".to_owned()))
             })
-            .child(self.render_check_history(history, cx))
             .when(board_rows(report).next().is_none(), |panel| panel.child(label("target-rule-check-empty",
                 "이 목표에 검사할 기판 한계가 없습니다.".to_owned())))
             .child(table)
@@ -115,21 +104,24 @@ impl TargetConstraints
             })
     }
 
-    pub(super) fn render_check_history(&self, history: &[Rc<Value>], cx: &mut Context<Workspace>) -> Div
+    /// @brief 원문 검증에 실패해도 경고와 탐색 버튼은 유지한다.
+    pub(super) fn render_check_history(&self, cx: &mut Context<Workspace>) -> Div
     {
-        let Some(report) = &self.check else
-        {
-            return div();
-        };
-        let target = target_of(report);
-        let revision = &report["revision_id"];
-        let target_history = history.iter().filter(|report| target_of(report) == target).collect::<Vec<_>>();
-        let position = target_history.iter().position(|entry| entry["revision_id"] == *revision).unwrap_or_default();
+        let (position, count) = self.history.position();
         div().flex().flex_wrap().gap_2()
+            .when_some(self.history.warning.as_ref(), |panel, warning|
+            {
+                panel.child(label("target-rule-check-warning", warning.clone()).role(Role::Alert)
+                    .aria_label(warning.clone()).text_color(rgb(0x942b1b)))
+            })
+            .when(count > 0, |panel|
+            {
+                panel.child(label("target-rule-check-position", format!("저장된 검사 {} / {count}", position + 1)))
+            })
             .when(position > 0, |panel| panel.child(control("target-rule-check-previous", "이전 검사", 68)
                 .track_focus(&self.previous_check_focus)
                 .on_click(cx.listener(move |view, _, window, cx| view.select_target_constraint_check(position - 1, window, cx)))))
-            .when(position + 1 < target_history.len(), |panel| panel.child(control("target-rule-check-next", "다음 검사", 69)
+            .when(position + 1 < count, |panel| panel.child(control("target-rule-check-next", "다음 검사", 69)
                 .track_focus(&self.next_check_focus)
                 .on_click(cx.listener(move |view, _, window, cx| view.select_target_constraint_check(position + 1, window, cx)))))
     }
@@ -147,22 +139,27 @@ impl Workspace
                 {
                     match self.project.desktop_check_saved_target_constraints(revision, target)
                     {
-                        Ok(report) =>
+                        Ok(_) =>
                         {
-                            let report = Rc::new(report);
-                            band.rule_checks.retain(|old| target_of(old) != Some(target) || old["revision_id"] != report["revision_id"]);
-                            band.rule_checks.push(report.clone());
-                            if let Some(parameters) = &rules.parameters
+                            rules.history = CheckHistory::open(&self.project, target);
+                            rules.select_first_check();
+                            if rules.history.report.is_some() && let Some(parameters) = &rules.parameters
                             {
                                 parameters.check_focus.focus(window, cx);
                             }
-                            else if board_rows(&report).next().is_some()
+                            else if rules.selected_check.is_some()
                             {
                                 rules.first_check_focus.focus(window, cx);
                             }
-                            rules.set_check(report);
                             rules.error = None;
-                            self.scroll.scroll_to_bottom();
+                            if rules.parameters.is_some()
+                            {
+                                self.scroll.scroll_to_bottom();
+                            }
+                            else
+                            {
+                                self.scroll.set_offset(Default::default());
+                            }
                         }
                         Err(error) => rules.error = Some(error.to_string()),
                     }
@@ -178,16 +175,16 @@ impl Workspace
         {
             if let Some(rules) = &mut band.constraints
             {
-                let target = uuid(&rules.report["target_id"]);
-                let history = band.rule_checks.iter().filter(|report| target_of(report) == target).collect::<Vec<_>>();
-                if let Some(report) = history.get(position)
+                let (_, count) = rules.history.position();
+                if position < count
                 {
-                    rules.set_check((*report).clone());
+                    rules.history.select(&self.project, position);
+                    rules.select_first_check();
                     if position == 0
                     {
                         rules.next_check_focus.focus(window, cx);
                     }
-                    else if position + 1 == history.len()
+                    else if position + 1 == count
                     {
                         rules.previous_check_focus.focus(window, cx);
                     }
