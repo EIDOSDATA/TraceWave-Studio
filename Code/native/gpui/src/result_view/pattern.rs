@@ -12,9 +12,8 @@ use serde_json::Value;
 use std::rc::Rc;
 use tracewave_core::{Project, RadiationObservable, RadiationPattern};
 
-use super::{ResultView, action, array, power, source_conditions, status, workbench};
+use super::{ResultView, array, power, source_conditions, status, workbench};
 use crate::workspace::{FocusTarget, Workspace, scroll_focus_if};
-use chart::{paint_tick, radius};
 use surface::SurfaceView;
 
 const FLOOR_DB: f64 = -40.;
@@ -62,7 +61,7 @@ impl PatternView
             observable: 0,
             decibels: false,
             show_surface: false,
-            surface: SurfaceView::default(),
+            surface: SurfaceView::new(window, cx),
             mode_focus: [41, 42, 43].map(|index| FocusTarget::new(index, window, cx)),
             tool_focus: [44, 45, 46, 47].map(|index| FocusTarget::new(index, window, cx)),
             previous_theta: FocusTarget::new(54, window, cx),
@@ -79,6 +78,7 @@ impl PatternView
     pub(super) fn reset(&mut self)
     {
         self.pattern = None;
+        self.surface.reset();
         self.error = None;
     }
 

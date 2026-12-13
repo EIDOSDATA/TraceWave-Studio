@@ -1,0 +1,104 @@
+//! @brief 3D 방사 시점과 선택한 방향의 화면 좌표, 범례 경계 및 직접 표본 선택을 검증한다.
+
+use super::{camera::{Camera, Motion}, legend::{reading, ticks}, mesh::{COLORS, color_index, nearest}};
+use tracewave_core::RadiationSurfacePoint;
+
+/// @brief 승인 검수에서 사용한 회전·고도와 확대율을 키보드 및 보기 초기화로 재현한다.
+#[test]
+fn rotates_and_resets_the_orthographic_camera()
+{
+    let mut camera = Camera::default();
+    for key in ["right", "up", "pageup"]
+    {
+        camera.apply(Motion::from_key(key).unwrap());
+    }
+    assert_eq!((camera.yaw, camera.pitch, camera.percent), (50, 39, 125));
+    camera.apply(Motion::from_key("home").unwrap());
+    assert_eq!(camera, Camera::default());
+    assert_eq!(Motion::from_key("tab"), None);
+}
+
+/// @brief 반복 조작해도 고도와 배율이 허용 범위를 넘지 않고 방위각은 한 바퀴 뒤 원래 값이다.
+#[test]
+fn constrains_pitch_zoom_and_yaw()
+{
+    let mut camera = Camera::default();
+    for _ in 0..24
+    {
+        camera.apply(Motion::Left);
+        camera.apply(Motion::Up);
+        camera.apply(Motion::ZoomIn);
+    }
+    assert_eq!((camera.yaw, camera.pitch, camera.percent), (35, 90, 300));
+    for _ in 0..24
+    {
+        camera.apply(Motion::Right);
+        camera.apply(Motion::Down);
+        camera.apply(Motion::ZoomOut);
+    }
+    assert_eq!((camera.yaw, camera.pitch, camera.percent), (35, -90, 50));
+}
+
+/// @brief 확대 중심은 선택한 방향을 유지하고 좌표축과 깊이는 배율을 적용하지 않는다.
+#[test]
+fn zoom_keeps_the_marker_and_axis_orientation()
+{
+    let marker = [0.2, -0.3, 0.7];
+    let point = [0.5, 0.1, 0.4];
+    let mut camera = Camera::default();
+    let base = camera.projection(marker);
+    camera.apply(Motion::ZoomIn);
+    let zoomed = camera.projection(marker);
+    for axis in 0..2
+    {
+        let origin = base.project(marker)[axis];
+        assert!((zoomed.project(marker)[axis] - origin).abs() < 1e-12);
+        let expected = origin + 1.25 * (base.project(point)[axis] - origin);
+        assert!((zoomed.project(point)[axis] - expected).abs() < 1e-12);
+    }
+    assert_eq!(base.direction(point), zoomed.direction(point));
+    assert_eq!(base.project(point)[2], zoomed.project(point)[2]);
+}
+
+/// @brief 원본의 +Z가 화면 위쪽이고 같은 화면 위치에 겹친 점은 가까운 쪽을 선택한다.
+#[test]
+fn picks_only_near_recorded_points()
+{
+    let camera = Camera { yaw:0, pitch:0, percent:100 };
+    let projection = camera.projection([0., 0., 0.]);
+    assert_eq!(projection.project([0., 0., 1.]), [0., -1., 0.]);
+    assert_eq!(projection.project([0., 1., 0.]), [1., 0., 0.]);
+    assert_eq!(nearest([(4, 1., -0.2), (7, 1., 0.2), (5, 3., 0.8)].into_iter()), Some(7));
+    assert_eq!(nearest([(2, 10., 0.)].into_iter()), Some(2));
+    assert_eq!(nearest([(1, 10.1, 1.)].into_iter()), None);
+    assert_eq!(nearest(std::iter::empty()), None);
+}
+
+/// @brief 표시 하한과 영점은 같은 반경이어도 원래 상대 dB의 표시는 달라야 한다.
+#[test]
+fn preserves_db_floor_and_clipped_readings()
+{
+    let mut point = RadiationSurfacePoint
+    {
+        xyz:[0.; 3], radius:0., amplitude:0.01, relative_db:Some(-40.), clipped:false,
+    };
+    assert_eq!(reading(point), "선택 반경 0.00000000 · 상대 -40.00000000 dB");
+    point.amplitude = 0.001;
+    point.relative_db = Some(-60.);
+    point.clipped = true;
+    assert_eq!(reading(point), "선택 반경 0.00000000 · 상대 -60.00000000 dB · 표시 하한 미만");
+    point.amplitude = 0.;
+    point.relative_db = None;
+    assert!(reading(point).contains("−∞ dB"));
+}
+
+/// @brief 색과 범례의 하한 및 상한에 같은 정규화 반경을 사용한다.
+#[test]
+fn uses_relative_levels_for_the_radius_legend()
+{
+    assert_eq!(ticks(false), ["0", "0.5", "1"]);
+    assert_eq!(ticks(true), ["-40.00 dB", "-20.00 dB", "0.00 dB"]);
+    assert_eq!(color_index(0.), 0);
+    assert_eq!(color_index(1.), COLORS - 1);
+    assert_eq!(color_index(0.5), COLORS / 2);
+}
