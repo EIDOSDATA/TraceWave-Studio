@@ -4,6 +4,7 @@ use super::{Project, design_validation};
 
 mod adoption;
 mod context;
+mod desktop_inputs;
 pub(super) use context::project_evidence_records;
 mod layout;
 use crate::{Error, Result, canonical_bytes, canonical_hash};
@@ -280,14 +281,7 @@ fn targets(document: &Value, references: &Value) -> Draft<Vec<Value>>
 
 fn prepare(document: &Value, instance: Uuid, data: &Value) -> Draft<(Map<String, Value>, Value)>
 {
-    let reference = &data["template"];
-    fields(reference,&["template_id","version","content_hash"],"template")?;
-    let card = lookup(&reference["template_id"],&reference["version"])
-        .ok_or_else(|| Issue::at("E_UNSUPPORTED","지원하지 않는 템플릿 또는 버전입니다.","template"))?;
-    if reference["content_hash"] != card["content_hash"]
-    {
-        return Err(Issue::at("E_CONFLICT","선택한 템플릿 내용이 변경되었습니다. 다시 조회하십시오.","template.content_hash"));
-    }
+    let card = desktop_inputs::checked_card(&data["template"])?;
     let target_snapshots = targets(document,&data["target_refs"])?;
     let instances = preserved_origins(document)?;
     if instances.len() >= MAX_INSTANCES || instances.iter().any(|row| row["id"] == json!(instance))

@@ -26,6 +26,10 @@ fn input_summary(card: &Value, input: &Value) -> Vec<String>
         let text = match value["source"].as_str()
         {
             Some("initial_estimate") => return None,
+            Some("target_quarter_wave") =>
+            {
+                return Some(format!("{}   목표 개정의 자유공간 1/4파장으로 계산", string(&field["label"])));
+            }
             Some("card") => format!("원문 {}", string(&card["reference_inputs"][key]["display_value"])),
             _ => format!("직접 입력 {}", string(&value["value"])),
         };
@@ -93,6 +97,7 @@ impl LiteratureView
         }).unwrap_or_else(|| "연결 안 함".into());
         let mut left = div().flex().flex_col().gap_2().min_w_0().w(relative(0.38))
             .child(section_title("검토한 입력"))
+            .child(label("literature-review-card", format!("카드 SHA-256 {}", string(&card["content_hash"]))))
             .child(label("literature-review-layer", format!("도체층   {layer}")))
             .child(label("literature-review-target", format!("목표   {target}")));
         if let Some(i) = draft.recipe
@@ -145,7 +150,8 @@ impl LiteratureView
                 }
                 right = right.child(label("literature-estimate", format!("계산 길이   {:.7} mm · 초기 추정", length * 1000.)));
             }
-            right = right.child(label("literature-review-checks", diagnostics(review)));
+            right = right.child(label("literature-review-count", format!("생성할 도체 {count}개 · 미적용")))
+                .child(label("literature-review-checks", diagnostics(review)));
         }
         else
         {

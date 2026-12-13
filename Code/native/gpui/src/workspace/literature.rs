@@ -2,11 +2,12 @@
 
 mod cards;
 mod departure;
+mod inputs;
 mod review;
 
 use super::{Workspace, control, label, named_control, scroll_focus, section_title};
 use crate::note::Note;
-use gpui::{App, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
+use gpui::{App, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::{Value, json};
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
@@ -30,6 +31,7 @@ struct Draft
     binding: Option<usize>,
     recipe: Option<usize>,
     target: Option<usize>,
+    target_size: bool,
 }
 
 pub(super) struct LiteratureView
@@ -53,6 +55,8 @@ pub(super) struct LiteratureView
     refresh_error: Option<String>,
     scroll: ScrollHandle,
     card_scroll: ScrollHandle,
+    notes_scroll: ScrollHandle,
+    checked: Option<(Value, Value)>,
 }
 
 /// @brief 입력한 수량과 원문 치수 선택을 별개의 값으로 보존한다.
@@ -112,7 +116,7 @@ impl Draft
             add("frequency", "초기식 주파수 · GHz".into(), "2.45", false);
             add("assumption", "사용자 가정과 적용 사유".into(), "", false);
         }
-        Self { fields, binding: None, recipe: None, target: None }
+        Self { fields, binding: None, recipe: None, target: None, target_size: false }
     }
 }
 
@@ -132,6 +136,7 @@ impl LiteratureView
         Ok(Self {
             context, selected, drafts, editing: false, details: false, search, _search_changed: changed,
             picking: None, notice: None, preview: None, error: None, scroll, card_scroll: ScrollHandle::new(),
+            notes_scroll: ScrollHandle::new(), checked: None,
             review_focus: cx.focus_handle().tab_index(160).tab_stop(true),
             stay_focus: cx.focus_handle().tab_index(70).tab_stop(true),
             closing: None, before: Value::Null, show_before: false, refresh_error: None,
@@ -149,13 +154,30 @@ impl LiteratureView
     {
         let card = self.card();
         let draft = &self.drafts[self.selected];
-        let recipe = draft.recipe.and_then(|index| rows(&card["seed_recipes"]).get(index));
+        let recipe = match draft.recipe
+        {
+            Some(index) => Some(rows(&card["seed_recipes"]).get(index)?),
+            None => None,
+        };
+        let calculated = if draft.target_size
+        {
+            Some(inputs::target_key(card)?)
+        }
+        else
+        {
+            None
+        };
         let fields = rows(&card["input_fields"]);
         let mut values = json!({});
         for (index, field) in fields.iter().enumerate()
         {
             let item = &draft.fields[index];
             let key = string(&field["key"]);
+            if calculated == Some(key)
+            {
+                values[key] = json!({"source":"target_quarter_wave"});
+                continue;
+            }
             let mut value = "";
             if !item.from_card && !(recipe.is_some() && key == "length")
             {
@@ -191,6 +213,11 @@ impl LiteratureView
     /// @brief 편집 중 과거 값으로 돌아와도 폐기한 적용 권한을 복원하지 않는다.
     fn invalidate_if_changed(&mut self, cx: &App)
     {
+        if let Some((before, _)) = &self.checked
+            && self.request(cx).as_ref() != Some(before)
+        {
+            self.checked = None;
+        }
         if let Some((before, _, _)) = &self.preview
         {
             if self.request(cx).as_ref() != Some(before)
@@ -228,87 +255,7 @@ impl LiteratureView
         {
             return self.render_cards(cx);
         }
-        let card = self.card();
-        let draft = &self.drafts[self.selected];
-        let fields = rows(&card["input_fields"]);
-        let mut panel = div().flex().flex_col().gap_2()
-            .child(section_title("배치할 도체층"))
-            .child(div().flex().flex_wrap().gap_2().children(rows(&self.context["bindings"]).iter().enumerate().map(|(index, row)|
-            {
-                named_control(format!("literature-layer-{index}"), string(&row["label"]).to_owned(), 33 + index as isize)
-                    .aria_selected(draft.binding == Some(index)).when(draft.binding == Some(index), |b| b.bg(rgb(0xdceaf8)))
-                    .on_click(change(cx, move |draft| draft.binding = Some(index)))
-            })));
-        if rows(&self.context["bindings"]).is_empty()
-        {
-            panel = panel.child(label("literature-no-layer", "기판에 도체층을 먼저 지정하십시오.".into()));
-        }
-        panel = panel.child(self.target_controls(cx));
-        if !rows(&card["seed_recipes"]).is_empty()
-        {
-            panel = panel.child(section_title("후보 방식"))
-                .child(div().flex().flex_wrap().gap_2()
-                    .child(control("literature-explicit", "명시 치수", 80)
-                        .aria_selected(draft.recipe.is_none()).when(draft.recipe.is_none(), |b| b.bg(rgb(0xdceaf8)))
-                        .on_click(change(cx, |draft| draft.recipe = None)))
-                    .children(rows(&card["seed_recipes"]).iter().enumerate().map(|(index, row)|
-                    {
-                        named_control(format!("literature-recipe-{index}"), string(&row["label"]).to_owned(), 81 + index as isize)
-                            .aria_selected(draft.recipe == Some(index)).when(draft.recipe == Some(index), |b| b.bg(rgb(0xdceaf8)))
-                            .on_click(change(cx, move |draft| draft.recipe = Some(index)))
-                    })));
-        }
-        for (index, field) in fields.iter().enumerate()
-        {
-            let key = string(&field["key"]);
-            let source = &card["reference_inputs"][key];
-            let item = &draft.fields[index];
-            if key == "length" && draft.recipe.is_some()
-            {
-                continue;
-            }
-            if !source.is_null()
-            {
-                let original = format!("{} · 원문 {} {}", string(&field["label"]), string(&source["display_value"]),
-                    string(&field["display_unit"]));
-                let tab = 100 + index as isize * 3;
-                panel = panel.child(div().flex().flex_wrap().gap_2()
-                    .child(named_control(format!("literature-original-{key}"), original, tab)
-                        .aria_selected(item.from_card).when(item.from_card, |b| b.bg(rgb(0xdceaf8)))
-                        .on_click(change(cx, move |draft| draft.fields[index].from_card = true)))
-                    .child(named_control(format!("literature-custom-{key}"), format!("{} 직접 입력", string(&field["label"])), tab + 1)
-                        .aria_selected(!item.from_card).when(!item.from_card, |b| b.bg(rgb(0xdceaf8)))
-                        .on_click(change(cx, move |draft| draft.fields[index].from_card = false))));
-            }
-            if !item.from_card
-            {
-                panel = panel.child(input_box(index, item));
-            }
-        }
-        if let Some(index) = draft.recipe
-        {
-            let recipe = &card["seed_recipes"][index];
-            panel = panel.child(input_box(fields.len(), &draft.fields[fields.len()]))
-                .child(input_box(fields.len()+1, &draft.fields[fields.len()+1]))
-                .child(label("literature-formula", format!("{} · {}", string(&recipe["formula"]), string(&recipe["frequency_scope"]))))
-                .children(rows(&recipe["conditions"]).iter().enumerate().map(|(index, item)|
-                {
-                    label(format!("literature-condition-{index}"), string(item).to_owned())
-                }));
-        }
-        div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
-            .child(section_title(format!("입력 / 초기식   ·   {}", string(&card["name"]))))
-            .child(div().id("literature-scroll").flex_1().min_h_0().overflow_y_scroll()
-                .track_scroll(&self.scroll).child(panel))
-            .when_some(self.error.as_ref(), |panel, error| panel.child(div().id("literature-error")
-                .role(Role::Alert).aria_label(error.clone()).child(error.clone())))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(control("literature-back", "카드 선택", 159)
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.show_cards(window, cx))))
-                .child(control("literature-review", "후보 검토", 160).track_focus(&self.review_focus)
-                    .on_click(cx.listener(|workspace, _, _, cx| workspace.review_literature(cx))))
-                .child(control("literature-close", "설계로 돌아가기", 162)
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.close_literature(window, cx)))))
+        self.render_inputs(cx)
     }
 
     /// @brief 검토에서 반환된 숫자와 차단 근거를 같은 패널에 표시한다.
@@ -321,21 +268,9 @@ impl LiteratureView
                 .child(label("literature-generation",summary.to_owned())));
         panel.children(rows(&review["issues"]).iter().enumerate().map(|(index, issue)|
         {
-            let command = format!("{} · {}",string(&issue["code"]),string(&issue["message"]));
-            let field = match issue["details"]["field_path"].as_str()
-            {
-                Some("seed.assumption") => Some("사용자 가정과 적용 사유"),
-                Some("seed.frequency") => Some("초기식 주파수"),
-                Some("explicit_inputs.offset_x") => Some("배치 기준 X"),
-                Some("explicit_inputs.offset_y") => Some("배치 기준 Y"),
-                Some("explicit_inputs.length") => Some("도체 전체 길이"),
-                Some("explicit_inputs.width") => Some("선폭"),
-                Some("binding.layer_id") => Some("도체층"),
-                Some("target_refs") => Some("연결할 목표"),
-                _ => None,
-            };
-            let message = field.map_or(command.clone(),|field| format!("{field} · {command}"));
-            div().id(format!("literature-issue-{index}")).role(Role::Alert).aria_label(message.clone()).child(message)
+            let message = inputs::issue_text(self.card(), issue);
+            let id = format!("literature-issue-{index}");
+            div().id(id.clone()).accessibility_id(id).role(Role::Alert).aria_label(message.clone()).child(message)
         }))
     }
 }
@@ -489,7 +424,14 @@ fn change(cx: &mut Context<Workspace>, edit: impl Fn(&mut Draft) + 'static)
     {
         if let Some(view) = &mut workspace.literature
         {
+            if !view.allow_input_change(cx)
+            {
+                cx.notify();
+                return;
+            }
             edit(&mut view.drafts[view.selected]);
+            view.notes_scroll.set_offset(Default::default());
+            view.checked = None;
             view.preview = None;
             view.error = None;
             cx.notify();

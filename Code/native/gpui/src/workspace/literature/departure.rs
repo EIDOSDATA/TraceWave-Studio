@@ -8,7 +8,7 @@ impl Draft
     /// @brief 숨긴 직접 입력과 조합 중인 값도 보존할 편집으로 본다.
     fn changed(&self, cx: &App) -> bool
     {
-        self.binding.is_some() || self.target.is_some() || self.recipe.is_some() ||
+        self.binding.is_some() || self.target.is_some() || self.recipe.is_some() || self.target_size ||
             self.fields.iter().any(|field|
             {
                 field.from_card != field.initial_source ||

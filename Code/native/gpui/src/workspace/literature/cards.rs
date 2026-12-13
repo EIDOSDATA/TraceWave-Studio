@@ -218,6 +218,8 @@ impl LiteratureView
         self.notice = None;
         self.error = None;
         self.card_scroll.set_offset(Default::default());
+        self.notes_scroll.set_offset(Default::default());
+        self.checked = None;
     }
 }
 
@@ -232,13 +234,10 @@ impl Workspace
             {
                 return;
             }
-            view.clear_card_state();
             view.editing = true;
             view.scroll.set_offset(Default::default());
-            if let Some(first) = view.drafts[view.selected].fields.first()
-            {
-                first.note.read(cx).focus.clone().focus(window, cx);
-            }
+            view.focus_input(view.preview.as_ref().map(|(_, report, _)| report), window, cx);
+            view.clear_card_state();
             cx.notify();
         }
     }
@@ -248,6 +247,11 @@ impl Workspace
     {
         if let Some(view) = &mut self.literature
         {
+            if !view.allow_input_change(cx)
+            {
+                cx.notify();
+                return;
+            }
             view.editing = false;
             view.clear_card_state();
             view.search.read(cx).focus.clone().focus(window, cx);
