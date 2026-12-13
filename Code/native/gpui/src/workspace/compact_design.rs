@@ -59,6 +59,13 @@ impl CompactDesign
         self.panel = SidePanel::Properties;
     }
 
+    /// @brief 이름 편집을 취소하면 진입했던 탐색 탭과 스크롤 위치를 다시 사용한다.
+    pub(super) fn restore_navigation(&mut self)
+    {
+        self.panel = SidePanel::Navigation;
+        self.reveal_sidebar = false;
+    }
+
     /// @brief 편집 입력이 열린 경우에는 배치가 좁아지면 속성 영역을 화면에 표시한다.
     pub(super) fn edit_properties(&mut self)
     {

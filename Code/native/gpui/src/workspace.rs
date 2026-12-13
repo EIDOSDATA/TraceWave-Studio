@@ -69,6 +69,7 @@ pub struct Workspace
     board_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     board_edit: board_edit::BoardEdit,
     compact_design: compact_design::CompactDesign,
+    entity_focus: Option<design_panels::EntityRows>,
     stack_editor: Option<stack_editor::StackEditor>,
     surface_editor: Option<surface_editor::SurfaceEditor>,
     scenario_editor: Option<scenario_editor::ScenarioEditor>,
@@ -298,6 +299,7 @@ impl Workspace
             board_bounds: Rc::default(),
             board_edit: board_edit::BoardEdit::default(),
             compact_design: compact_design::CompactDesign::default(),
+            entity_focus: None,
             stack_editor: None,
             surface_editor: None,
             scenario_editor: None,
@@ -1075,6 +1077,7 @@ impl Render for Workspace
             return self.with_job_dock(contents, cx);
         }
         self.geometry_property_focus.get_or_insert_with(|| cx.focus_handle().tab_index(46).tab_stop(true));
+        self.entity_focus.get_or_insert_with(|| design_panels::EntityRows::new(window, cx));
         self.drawing_tool_focus.get_or_insert_with(|| [33, 34].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
         self.board_save_focus.get_or_insert_with(|| cx.focus_handle().tab_index(5).tab_stop(true));
         self.name_list_focus.get_or_insert_with(|| cx.focus_handle().tab_index(43).tab_stop(true));

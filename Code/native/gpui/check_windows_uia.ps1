@@ -54,6 +54,19 @@ function Get-Window([string] $Title, [int] $ProcessId)
     $element::RootElement.FindFirst($search::Children, $condition)
 }
 
+# @brief 창 제목이 먼저 노출될 수 있어 메모 입력이 나타날 때까지 같은 프로세스의 창을 다시 찾는다.
+function Wait-ForStudioWindow([string] $Title, [int] $ProcessId, [string] $InputId)
+{
+    $condition = [System.Windows.Automation.PropertyCondition]::new($element::AutomationIdProperty, $InputId)
+    Wait-ForUi {
+        $candidate = Get-Window $Title $ProcessId
+        if ($candidate -and $candidate.FindFirst($search::Descendants, $condition))
+        {
+            return $candidate
+        }
+    } "$Title · $InputId"
+}
+
 function Get-Control($Window, [string] $Id, [string] $Name, $Role)
 {
     $condition = [System.Windows.Automation.PropertyCondition]::new($element::AutomationIdProperty, $Id)
@@ -164,7 +177,7 @@ public static class TraceWaveKeyboardProbe
     Test-KoreanInput $MainNote
     Send-Keys '{TAB}{ENTER}'
     Wait-ForUi { $element::FocusedElement.Current.AutomationId -eq 'detached-note' } 'Enter로 분리 창 열기' | Out-Null
-    $window = Get-Window $NoteTitle $process.Id
+    $window = Wait-ForStudioWindow $NoteTitle $process.Id 'detached-note'
     $control = Get-Control $window 'detached-note' '분리 창 메모' $patterns::Edit
     Test-KoreanInput $control
     Send-Keys '%{F4}'
@@ -190,12 +203,12 @@ try
 {
     $mainTitle = 'TraceWave Studio'
     $noteTitle = 'TraceWave Studio · 분리 메모'
-    $main = Wait-ForUi { Get-Window $mainTitle $process.Id } '본창'
+    $main = Wait-ForStudioWindow $mainTitle $process.Id 'main-note'
     $mainNote = Get-Control $main 'main-note' '작업 메모' $patterns::Edit
     $open = Get-Control $main 'open-note' '분리 메모 열기' $patterns::Button
     Set-Value $mainNote '본창 한글🙂'
     Invoke-Button $open
-    $detached = Wait-ForUi { Get-Window $noteTitle $process.Id } '분리 창'
+    $detached = Wait-ForStudioWindow $noteTitle $process.Id 'detached-note'
     $note = Get-Control $detached 'detached-note' '분리 창 메모' $patterns::Edit
     $close = Get-Control $detached 'close-note' '분리 메모 닫기' $patterns::Button
     Set-Value $note '분리 한자 韓'
@@ -207,7 +220,7 @@ try
         throw '분리 창을 연 뒤 본창 값이 변경됐습니다.'
     }
     Invoke-Button $open
-    $detached = Wait-ForUi { Get-Window $noteTitle $process.Id } '분리 창 재열기'
+    $detached = Wait-ForStudioWindow $noteTitle $process.Id 'detached-note'
     $note = Get-Control $detached 'detached-note' '분리 창 메모' $patterns::Edit
     if ((Read-Value $note) -cne '분리 한자 韓')
     {

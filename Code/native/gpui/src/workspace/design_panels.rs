@@ -1,9 +1,13 @@
 //! @brief 프로젝트 탐색과 선택 속성을 하나의 2D 도면에 연결한다.
 
 use gpui::{AnyElement, Context, Div, Pixels, Role, Size, Stateful, div, prelude::*, px, rgb};
+use crate::preferences::{ShortcutCommand, current};
 use uuid::Uuid;
 
 use super::{Workspace, control_frame_base, label, section_title};
+
+mod rows;
+pub(super) use rows::EntityRows;
 
 const PAGE_SIZE: usize = 6;
 
@@ -72,22 +76,30 @@ impl Workspace
                         .child(self.part_editor_button(cx))
                     )
                 })
-            .when(self.geometry_properties.is_none() && (self.drawing.has_board() || !self.drawing.layers.is_empty()),
+            .when(self.geometry_properties.is_none() && self.object_name.is_none()
+                && (self.drawing.has_board() || !self.drawing.layers.is_empty()),
                 |panel| panel.child(self.layer_panel(cx)));
-        if self.design_is_editing()
+        if self.design_is_editing() && self.object_name.is_none()
         {
             return navigation;
         }
         let entities = self.drawing.visible_entities(&self.visibility);
         let (start, rows, previous, next) = entity_page(entities, self.selected);
+        if self.object_name.is_some()
+        {
+            return navigation.child(section_title("도형")).children(rows.into_iter().enumerate().map(|(index, id)| {
+                let name = self.drawing.name(id).unwrap_or("이름 없는 도형");
+                label(format!("design-read-only-{id}"), format!("{:02}   {name}", start + index + 1))
+                    .px_2().py_1().when(self.selected == Some(id), |row| row.bg(rgb(0xdceaf8)).text_color(rgb(0x0a4980)))
+            }));
+        }
+        let shortcut = ShortcutCommand::Rename.shortcut(current(cx).shortcuts);
         let list = div().id("design-entities").accessibility_id("design-entities")
             .role(Role::Group).aria_label("표시 중인 도형").min_w_0().flex().flex_col().gap_1()
             .when(rows.is_empty(), |panel| panel.child(label("design-entities-empty", "표시할 도형 없음".to_owned())))
-            .children(rows.into_iter().enumerate().map(|(index, id)| {
-                let name = self.drawing.name(id).unwrap_or("이름 없는 도형");
-                let text = format!("{:02}   {name}", start + index + 1);
-                self.entity_button(format!("design-object-{id}"), text, id, cx)
-            }))
+            .when(!rows.is_empty() && self.project.head() == self.project.saved_revision(),
+                |panel| panel.child(label("design-rename-shortcut", format!("{shortcut}  이름 바꾸기"))))
+            .child(self.entity_rows(start, rows, cx))
             .child(div().flex().flex_wrap().gap_1()
                 .when_some(previous, |row, id| row.child(self.entity_button(
                     "design-previous-page".into(), "이전 쪽 첫 도형".into(), id, cx)))
