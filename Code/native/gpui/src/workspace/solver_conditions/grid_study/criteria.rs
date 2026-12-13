@@ -1,10 +1,14 @@
 //! @brief 격자 연구의 포트, 방사 및 독립 손실 기준과 출처를 고정한다.
 
-use super::{Field, Workspace, control, label, numeric_text, output_number, section_title, table_with_spans};
-use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*, rgb};
+use super::{Field, PlanStatus, StudyPage, Workspace, control, label, navigation::command, numeric_text};
+use crate::workspace::FocusTarget;
+use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
+
+mod bounds;
+mod overview;
 
 struct Entry
 {
@@ -40,43 +44,59 @@ struct ProfileFields
 {
     entries: &'static [Entry],
     fields: Vec<Field>,
+    button: FocusTarget,
     prior: Value,
     edited_id: Uuid,
 }
 
 impl ProfileFields
 {
-    fn new(entries: &'static [Entry], source: &Value, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    /// @brief 원래 수치와 식별자를 탭 전환 및 기준 묶음 전환 후에도 유지한다.
+    fn new(entries: &'static [Entry], source: &Value, order: isize, scroll: &ScrollHandle,
+        window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let fields = entries.iter().enumerate().map(|(index, entry)| {
+        let fields = entries.iter().enumerate().map(|(index, entry)|
+        {
             Field::new(format!("grid-study-criteria-{}", entry.path.replace('.', "-")), entry.title.into(),
                 numeric_text(&source[entry.key]), 46 + index as isize, scroll, window, cx)
         }).collect();
-        Self { entries, fields, prior:source.clone(), edited_id:Uuid::new_v4() }
+        let button = FocusTarget::new(order, window, cx);
+        Self { entries, fields, button, prior: source.clone(), edited_id: Uuid::new_v4() }
     }
 
+    /// @brief 좁은 창에서는 긴 한글 기준명과 입력란을 다음 행에 배치한다.
     fn render(&self) -> Div
     {
-        div().grid().grid_cols(2).gap_2().children(self.fields.iter().map(Field::render))
+        div().flex().flex_wrap().gap_2().children(self.fields.iter().map(|field|
+        {
+            div().min_w_0().flex_basis(px(285.)).flex_grow(1.).child(field.render())
+        }))
     }
 
+    /// @brief 접힌 묶음을 다시 연 경우 새 배치에서 초점이 남아 있는 입력만 드러낸다.
+    fn focus(&self, index: usize, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        let field = &self.fields[index];
+        let handle = field.input.read(cx).focus.clone();
+        let anchor = field.anchor.clone();
+        field.focus(window, cx);
+        cx.on_next_frame(window, move |_, window, cx|
+        {
+            if handle.is_focused(window)
+            {
+                anchor.scroll_to(window, cx);
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        });
+    }
+
+    /// @brief 편집 중인 문자열을 고치지 않고 확정한 수치가 달라진 기준에만 새 식별자를 부여한다.
     fn values(&self, cx: &Context<Workspace>) -> Result<Value>
     {
         let mut profile = self.prior.clone();
         for (entry, field) in self.entries.iter().zip(&self.fields)
         {
-            let raw = field.entered(cx)?;
-            profile[entry.key] = if entry.key == "minimum_levels"
-            {
-                let count = raw.trim().parse::<u64>().map_err(|_| Error::FieldContext {
-                    cause:Box::new(Error::Unit("최소 수준의 개수는 정수로 입력하십시오.")), path:entry.path,
-                })?;
-                json!(count)
-            }
-            else
-            {
-                output_number(raw, entry.path)?
-            };
+            profile[entry.key] = entry.parse(field.entered(cx)?)?;
         }
         if profile != self.prior
         {
@@ -94,45 +114,53 @@ pub(super) struct StudyCriteria
 
 impl StudyCriteria
 {
+    /// @brief 표와 편집기는 같은 포트, 방사, 독립 손실 입력을 참조한다.
     pub(super) fn new(specification: &Value, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let profiles = [ProfileFields::new(&PORT, &specification["port_profile"], scroll, window, cx),
-            ProfileFields::new(&RADIATION, &specification["radiation_profile"], scroll, window, cx),
-            ProfileFields::new(&LOSS, &specification["loss_profile"], scroll, window, cx)];
-        Self { profiles, selected:None }
+        let profiles = [
+            ProfileFields::new(&PORT, &specification["port_profile"], 42, scroll, window, cx),
+            ProfileFields::new(&RADIATION, &specification["radiation_profile"], 43, scroll, window, cx),
+            ProfileFields::new(&LOSS, &specification["loss_profile"], 44, scroll, window, cx),
+        ];
+        Self { profiles, selected: None }
     }
 
+    /// @brief 키보드와 접근성 호출이 같은 편집기를 열고 닫도록 한다.
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
-        let cell = |profile: usize, field: usize| self.profiles[profile].fields[field].input.read(cx).value().to_owned();
-        let data = [
-            ("port", "포트", "복소 S11 차이", cell(0,0), cell(0,1), "인접 격자와 주파수 표본"),
-            ("radiation", "방사", "정규 패턴 차이", cell(1,0), cell(1,1), "동일한 폐곡면과 각도"),
-            ("loss", "독립 손실", "인접 상대 변화", cell(2,0), cell(2,1), "보존 기준 · 네이티브 적분 미지원"),
-            ("loss-floor", "작은 손실", "수용 전력 비율 바닥", cell(2,0), cell(2,2), "작은 분모에서 상대 변화 구분"),
-        ].into_iter().map(|(id, target, kind, minimum, limit, scope)| (format!("grid-study-criterion-{id}"),
-            vec![target.to_owned(), kind.to_owned(), minimum, limit, scope.to_owned()])).collect();
-        div().flex().flex_col().gap_2().child(section_title("실행 전 판정 기준"))
-            .child(table_with_spans("grid-study-criteria-overview", "초기 연구 판정 기준",
-                &["대상", "기준 종류", "최소 수준", "한계", "범위"], &[2, 3, 2, 2, 4], data))
-            .child(div().flex().gap_2().children([
+        self.overview(cx)
+            .child(div().flex().flex_wrap().gap_2().children([
                 ("grid-study-port-criteria", "포트 기준 편집"),
                 ("grid-study-radiation-criteria", "방사 기준 편집"),
                 ("grid-study-loss-criteria", "손실 기준 편집"),
-            ].into_iter().enumerate().map(|(index, (id, title))| {
+            ].into_iter().enumerate().map(|(index, (id, title))|
+            {
                 let open = self.selected == Some(index);
-                control(id, title, 42 + index as isize).aria_expanded(open)
-                    .when(open, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(cx.listener(move |view, _, window, cx| view.open_study_criterion(index, window, cx)))
+                let button = control(id, title, 42 + index as isize).aria_expanded(open)
+                    .when(open, |button| button.bg(rgb(0xdceaf8)).text_color(rgb(0x1157b3)));
+                self.profiles[index].button.track(command(button, cx, move |view, window, cx|
+                {
+                    view.open_study_criterion(index, window, cx);
+                }))
             })))
-            .when_some(self.selected, |pane, index| {
-                pane.child(label("grid-study-criteria-fraction-help", "비율 0.02는 2%입니다.".to_owned()))
+            .when_some(self.selected, |pane, index|
+            {
+                pane.child(label("grid-study-criteria-fraction-help", overview::help(index).to_owned()))
                     .child(self.profiles[index].render())
             })
     }
 
+    /// @brief 다른 묶음의 오류보다 현재 조합 중인 입력을 먼저 보호한다.
     pub(super) fn apply_to(&self, specification: &mut Value, cx: &Context<Workspace>) -> Result<()>
     {
+        if let Some((entry, _)) = self.composition(cx)
+        {
+            return Err(Error::FieldContext
+            {
+                cause: Box::new(Error::Conflict("입력 중인 문자 조합을 완료하십시오.")),
+                path: entry.path,
+            });
+        }
         for (name, profile) in ["port_profile", "radiation_profile", "loss_profile"].into_iter().zip(&self.profiles)
         {
             specification[name] = profile.values(cx)?;
@@ -146,11 +174,20 @@ impl StudyCriteria
         self.profiles.iter().flat_map(|profile| &profile.fields).any(|field| field.changed(cx))
     }
 
-    pub(super) fn composing(&self, cx: &Context<Workspace>) -> bool
+    /// @brief 숨겨진 기준의 확정되지 않은 문자도 함께 확인한다.
+    fn composition(&self, cx: &Context<Workspace>) -> Option<(&Entry, &Field)>
     {
-        self.profiles.iter().flat_map(|profile| &profile.fields).any(|field| field.entered(cx).is_err())
+        self.profiles.iter().flat_map(|profile| profile.entries.iter().zip(&profile.fields))
+            .find(|(_, field)| field.entered(cx).is_err())
     }
 
+    /// @brief 상위 연구 탭과 닫기 명령이 동일한 조합 상태를 검사한다.
+    pub(super) fn composing(&self, cx: &Context<Workspace>) -> bool
+    {
+        self.composition(cx).is_some()
+    }
+
+    /// @brief 서로 다른 묶음에 같은 키가 있어도 오류의 전체 경로로 원래 필드를 찾는다.
     pub(super) fn focus_error(&mut self, path: &str, window: &mut Window, cx: &mut Context<Workspace>) -> bool
     {
         for (index, profile) in self.profiles.iter().enumerate()
@@ -158,7 +195,7 @@ impl StudyCriteria
             if let Some(field) = profile.entries.iter().position(|entry| entry.path == path)
             {
                 self.selected = Some(index);
-                profile.fields[field].focus(window, cx);
+                profile.focus(field, window, cx);
                 return true;
             }
         }
@@ -168,21 +205,33 @@ impl StudyCriteria
 
 impl Workspace
 {
+    /// @brief 조합 중에는 같은 묶음 닫기와 다른 묶음 열기를 모두 보류한다.
     fn open_study_criterion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(study) = &mut self.grid_study
+        let Some(study) = &mut self.grid_study else
         {
-            let criteria = &mut study.criteria;
-            if criteria.selected == Some(index)
-            {
-                criteria.selected = None;
-            }
-            else
-            {
-                criteria.selected = Some(index);
-                criteria.profiles[index].fields[0].focus(window, cx);
-            }
-            cx.notify();
+            return;
+        };
+        if study.page != StudyPage::Criteria || study.decision.is_some() || matches!(study.status, PlanStatus::Saved(_))
+        {
+            return;
         }
+        let criteria = &mut study.criteria;
+        if let Some((_, field)) = criteria.composition(cx)
+        {
+            field.focus(window, cx);
+            return;
+        }
+        if criteria.selected == Some(index)
+        {
+            criteria.selected = None;
+            criteria.profiles[index].button.focus(window, cx);
+        }
+        else
+        {
+            criteria.selected = Some(index);
+            criteria.profiles[index].focus(0, window, cx);
+        }
+        cx.notify();
     }
 }
