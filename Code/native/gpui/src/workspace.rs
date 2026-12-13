@@ -925,7 +925,7 @@ impl Render for Workspace
             .id("project-workspace").accessibility_id("project-workspace")
             .role(Role::Group).aria_label("작업 영역").overflow_y_scroll().track_scroll(&self.scroll)
             .flex().flex_col().gap_2().p_2()
-            .when(matches!(self.pane, Pane::Design | Pane::Conditions | Pane::SolverReview | Pane::GridStudy | Pane::StudyProgress),
+            .when(matches!(self.pane, Pane::Design | Pane::Conditions | Pane::SolverReview | Pane::GridStudy | Pane::StudyProgress | Pane::Jobs),
                 |view| view.text_size(px(14.)).line_height(px(21.)))
             .when(secondary, |view| view.child(div().flex().flex_wrap().items_center().gap_2()
                 .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
@@ -1057,9 +1057,16 @@ impl Render for Workspace
         }
         if let Some(jobs) = self.jobs.as_ref().filter(|_| self.pane == Pane::Jobs)
         {
-            let contents = view.when_some(self.error.clone(), |panel, error| {
+            let (body, inspector) = jobs.render(&self.project, cx);
+            let contents = view.when_some(self.error.clone(), |panel, error|
+            {
                 panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
-            }).child(jobs.render(&self.project, cx));
+            }).child(body);
+            if let Some(inspector) = inspector
+            {
+                let layout = self.review_layout(contents, inspector, compact, viewport.width < px(890.), cx);
+                return self.studio_shell(layout, cx);
+            }
             return self.studio_shell(contents, cx);
         }
         if let Some(output) = self.output.as_ref().filter(|_| self.pane == Pane::Output)

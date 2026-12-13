@@ -164,16 +164,7 @@ impl Workspace
     /// @brief 요약에서 누른 실제 작업을 전체 목록에서 바로 선택한다.
     pub(in crate::workspace) fn expand_dock_job(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
-        self.open_jobs(window, cx);
-        if let Some(view) = self.jobs.as_mut()
-        {
-            view.filter = super::Filter::All;
-            view.offset = 0;
-            view.selected = Some(id);
-            view.cancel_notice = None;
-            view.queried = None;
-            cx.notify();
-        }
+        self.open_solver_job(id, window, cx);
     }
 }
 
