@@ -2,7 +2,7 @@
 
 use super::{PAGE_SIZE, Workspace};
 use crate::preferences::{ShortcutCommand, current};
-use gpui::{Context, Div, FocusHandle, KeyDownEvent, Pixels, Subscription, Window, div, prelude::*, px};
+use gpui::{Context, Div, FocusHandle, KeyDownEvent, Subscription, Window, div, prelude::*};
 use std::cell::Cell;
 use std::rc::Rc;
 use uuid::Uuid;
@@ -32,23 +32,6 @@ impl EntityRows
     }
 }
 
-/// @brief 이미 보이는 행은 그대로 두고 화면 위아래로 가려진 만큼만 이동한다.
-fn offset_delta(top: Pixels, bottom: Pixels, row_top: Pixels, row_bottom: Pixels) -> Pixels
-{
-    if row_top < top
-    {
-        top - row_top
-    }
-    else if row_bottom > bottom
-    {
-        bottom - row_bottom
-    }
-    else
-    {
-        px(0.)
-    }
-}
-
 impl Workspace
 {
     /// @brief 초점이 이동한 직후에만 보이는 범위를 조정해 수동 스크롤을 방해하지 않는다.
@@ -61,15 +44,7 @@ impl Workspace
                 list.on_children_prepainted(move |bounds, window, _| {
                     if let Some(row) = pending.take().and_then(|index| bounds.get(index))
                     {
-                        let viewport = scroll.bounds();
-                        let dy = offset_delta(viewport.top() + px(6.), viewport.bottom() - px(6.), row.top(), row.bottom());
-                        if dy != px(0.)
-                        {
-                            let mut offset = scroll.offset();
-                            offset.y += dy;
-                            scroll.set_offset(offset);
-                            window.on_next_frame(|window, _| window.refresh());
-                        }
+                        crate::workspace::focus_reveal::reveal(&scroll, *row, window);
                     }
                 })
             })
@@ -88,22 +63,5 @@ impl Workspace
                         }))
                     })
             }))
-    }
-}
-
-#[cfg(test)]
-mod tests
-{
-    use super::{offset_delta, px};
-
-    /// @brief 위와 아래로 벗어난 행의 방향과 이미 보이는 행의 고정 위치를 검사한다.
-    #[test]
-    fn reveal_only_clipped_rows()
-    {
-        let delta = |start, end| offset_delta(px(30.), px(240.), px(start), px(end));
-        assert_eq!(delta(20., 50.), px(10.));
-        assert_eq!(delta(221., 251.), px(-11.));
-        assert_eq!(delta(30., 60.), px(0.));
-        assert_eq!(delta(210., 240.), px(0.));
     }
 }

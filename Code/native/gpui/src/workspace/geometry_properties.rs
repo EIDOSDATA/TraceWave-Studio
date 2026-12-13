@@ -189,7 +189,7 @@ impl Workspace
                 {
                     self.pane = Pane::Design;
                     self.selected = self.drawing.has_entity(geometry).then_some(geometry);
-                    self.scroll.scroll_to_top_of_item(3);
+                    self.scroll_to_design(cx);
                 }
                 if let Some(first) = editor.fields.first()
                 {

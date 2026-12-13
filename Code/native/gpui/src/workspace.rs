@@ -19,6 +19,7 @@ mod board_edit;
 mod commands;
 mod compact_design;
 mod design_panels;
+mod focus_reveal;
 mod physical_navigation;
 mod draw_geometry;
 mod geometry_properties;
@@ -79,9 +80,9 @@ pub struct Workspace
     name_list: Option<object_name::NameList>,
     name_list_focus: Option<FocusHandle>,
     port_view: Option<port_view::PortView>,
-    port_view_focus: Option<FocusHandle>,
+    port_view_focus: Option<focus_reveal::FocusTarget>,
     board_name_focus: Option<FocusHandle>,
-    board_save_focus: Option<FocusHandle>,
+    board_save_focus: Option<focus_reveal::FocusTarget>,
     conductor_name_focus: Option<FocusHandle>,
     geometry_draft: Option<draw_geometry::Draft>,
     drawing_tool_focus: Option<[FocusHandle; 2]>,
@@ -745,13 +746,19 @@ impl Workspace
             .child(div().flex().flex_wrap().gap_2()
                 .when(!editing && (unsaved || line.is_some()), |actions| {
                     let text = if unsaved { "미저장 개정 저장" } else { "X +1 mm 이동 후 저장" };
-                    actions.child(control("move-conductor", text, 5)
-                        .when_some(self.board_save_focus.as_ref().filter(|_| unsaved), |button, focus| button.track_focus(focus))
-                        .on_click(cx.listener(Self::save_move)))
+                    let button = control("move-conductor", text, 5).on_click(cx.listener(Self::save_move));
+                    if let Some(focus) = self.board_save_focus.as_ref().filter(|_| unsaved)
+                    {
+                        actions.child(focus.track(button))
+                    }
+                    else
+                    {
+                        actions.child(button)
+                    }
                 })
                 .when(!editing, |actions| actions.when_some(self.port_view_focus.as_ref(), |actions, focus| {
-                    actions.child(control("ports-open", "급전 / 포트", 42).track_focus(focus)
-                        .on_click(cx.listener(|view, _, window, cx| view.open_saved_ports(window, cx))))
+                    actions.child(focus.track(control("ports-open", "급전 / 포트", 42)
+                        .on_click(cx.listener(|view, _, window, cx| view.open_saved_ports(window, cx)))))
                 }))
                 .when(!editing && !unsaved, |actions| actions
                     .when_some(self.name_list_focus.as_ref(), |actions, focus| actions.child(control("object-names-open", "객체 이름", 43)
@@ -1079,9 +1086,9 @@ impl Render for Workspace
         self.geometry_property_focus.get_or_insert_with(|| cx.focus_handle().tab_index(46).tab_stop(true));
         self.entity_focus.get_or_insert_with(|| design_panels::EntityRows::new(window, cx));
         self.drawing_tool_focus.get_or_insert_with(|| [33, 34].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
-        self.board_save_focus.get_or_insert_with(|| cx.focus_handle().tab_index(5).tab_stop(true));
+        self.board_save_focus.get_or_insert_with(|| focus_reveal::FocusTarget::new(5, window, cx));
         self.name_list_focus.get_or_insert_with(|| cx.focus_handle().tab_index(43).tab_stop(true));
-        self.port_view_focus.get_or_insert_with(|| cx.focus_handle().tab_index(42).tab_stop(true));
+        self.port_view_focus.get_or_insert_with(|| focus_reveal::FocusTarget::new(42, window, cx));
         self.board_name_focus.get_or_insert_with(|| cx.focus_handle().tab_index(44).tab_stop(true));
         self.conductor_name_focus.get_or_insert_with(|| cx.focus_handle().tab_index(45).tab_stop(true));
         let detail = if let Some(name) = self.object_name.as_ref()
@@ -1105,7 +1112,7 @@ impl Render for Workspace
         }
         else if let Some(ports) = &self.port_view
         {
-            ports.render(&self.project, self.results.as_deref(), cx).into_any_element()
+            ports.render(&self.project, self.results.as_deref(), self.selected, cx).into_any_element()
         }
         else if let Some(list) = &self.name_list
         {

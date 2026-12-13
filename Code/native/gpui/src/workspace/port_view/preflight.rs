@@ -1,6 +1,6 @@
 //! @brief 선택 급전의 해석 전 차단 진단과 해당 편집 입력을 연결한다.
 
-use super::{QUANTITIES, Workspace, control, field, label, named_control, rows, section_title, text, uuid};
+use super::{FocusTarget, QUANTITIES, Workspace, control, field, label, named_control, rows, section_title, text, uuid};
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -23,18 +23,18 @@ pub(super) struct Preflight
     reports: BTreeMap<Uuid, Value>,
     offset: usize,
     selected: Option<usize>,
-    focus: FocusHandle,
-    pub(super) input_focus: FocusHandle,
+    focus: FocusTarget,
+    pub(super) input_focus: FocusTarget,
     previous: FocusHandle,
     next: FocusHandle,
 }
 
 impl Preflight
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self { reports: BTreeMap::new(), offset: 0, selected: None,
-            focus: cx.focus_handle().tab_index(96).tab_stop(true), input_focus: cx.focus_handle().tab_index(107).tab_stop(true),
+            focus: FocusTarget::new(96, window, cx), input_focus: FocusTarget::new(107, window, cx),
             previous: cx.focus_handle().tab_index(97).tab_stop(true),
             next: cx.focus_handle().tab_index(98).tab_stop(true) }
     }
@@ -64,7 +64,7 @@ impl Preflight
         let diagnostics = rows(&report["diagnostics"]);
         let total = report["diagnostic_count"].as_u64().unwrap_or_default();
         let result = div().id("port-preflight-report").accessibility_id("port-preflight-report")
-            .role(Role::Group).aria_label("선택 급전의 해석 전 입력 검사").track_focus(&self.focus)
+            .role(Role::Group).aria_label("선택 급전의 해석 전 입력 검사")
             .flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
             .focus(|style| style.border_color(rgb(0x125ca5)))
             .child(label("port-preflight-revision", format!("{caption} {} · EM 입력", text(&report["revision_id"]))))
@@ -76,7 +76,7 @@ impl Preflight
                 format!("관련 진단 {}개를 표시합니다.", diagnostics.len()))));
         if diagnostics.is_empty()
         {
-            return panel.child(result);
+            return panel.child(self.focus.track_section(result));
         }
         let end = (self.offset + PAGE).min(diagnostics.len());
         let selected = self.selected.unwrap_or(self.offset);
@@ -101,14 +101,14 @@ impl Preflight
                     }))
             }));
         let row = &diagnostics[if range.contains(&selected) { selected } else { self.offset }];
-        panel.child(list
+        panel.child(self.focus.track_section(list
             .children(rows(&row["field_paths"]).iter().enumerate().filter_map(|(index, path)| {
                 Some(label(format!("port-preflight-path-{index}"), path.as_str()?.to_owned()))
             }))
             .when_some(revision.filter(|_| current).zip(input_for(port, row, id)), |result, (revision, input)| {
-                result.child(div().flex().child(control("port-preflight-input", "관련 입력 열기", 107)
-                    .track_focus(&self.input_focus).on_click(cx.listener(move |view, _, window, cx| view.open_port_preflight_input(revision, id, input, window, cx)))))
-            }))
+                result.child(div().flex().child(self.input_focus.track(control("port-preflight-input", "관련 입력 열기", 107)
+                    .on_click(cx.listener(move |view, _, window, cx| view.open_port_preflight_input(revision, id, input, window, cx))))))
+            })))
     }
 }
 

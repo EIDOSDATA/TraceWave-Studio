@@ -339,7 +339,7 @@ impl Workspace
         self.selected = Some(id);
         self.pane = Pane::Design;
         self.error = None;
-        self.scroll.scroll_to_top_of_item(3);
+        self.scroll_to_design(cx);
         if let Some(focus) = self.board_edit.focus.as_ref().or(self.design_tab_focus.as_ref())
         {
             focus.focus(window, cx);

@@ -2,22 +2,23 @@
 
 use super::{QUANTITIES, Workspace, control, field, label, rows, section_title, text, uuid};
 use crate::result_view::{PortResultReference, ResultView};
-use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, rgb};
+use super::FocusTarget;
+use gpui::{Context, Div, KeyDownEvent, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 
 pub(super) struct SourcesView
 {
     show_details: bool,
-    details_button: FocusHandle,
-    details_heading: FocusHandle,
+    details_button: FocusTarget,
+    details_heading: FocusTarget,
 }
 
 impl SourcesView
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self { show_details: false, details_button: cx.focus_handle().tab_index(90).tab_stop(true),
-            details_heading: cx.focus_handle().tab_index(92).tab_stop(true) }
+        Self { show_details: false, details_button: FocusTarget::new(90, window, cx),
+            details_heading: FocusTarget::new(92, window, cx) }
     }
 
     pub(super) fn reset(&mut self)
@@ -41,9 +42,9 @@ impl SourcesView
             .child(label("port-design-reference-plane", format!("급전 기준면 · {}", text(&port["reference_plane"]))))
             .child(label("port-connector-state", "실장 커넥터 · 미정".to_owned()))
             .child(label("port-measurement-reference-plane", "측정 기준면 / 교정 · 미정".to_owned()))
-            .child(control("port-source-details-open", "출처 상세 열기", 90).track_focus(&self.details_button)
+            .child(self.details_button.track(control("port-source-details-open", "출처 상세 열기", 90)
                 .aria_expanded(self.show_details)
-                .on_click(cx.listener(|view, _, window, cx| view.toggle_port_source_details(window, cx))))
+                .on_click(cx.listener(|view, _, window, cx| view.toggle_port_source_details(window, cx)))))
             .when(self.show_details, |panel| panel.child(self.details(port, revision, cx)))
     }
 
@@ -72,9 +73,9 @@ impl SourcesView
     fn details(&self, port: &Value, revision: &Value, cx: &mut Context<Workspace>) -> Div
     {
         div().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
-            .child(div().id("port-source-details-heading").accessibility_id("port-source-details-heading")
-                .role(Role::Group).aria_label("저장 급전 출처 상세").track_focus(&self.details_heading)
-                .child(section_title("저장 급전 출처 상세")))
+            .child(self.details_heading.track_section(div().id("port-source-details-heading").accessibility_id("port-source-details-heading")
+                .role(Role::Group).aria_label("저장 급전 출처 상세")
+                .child(section_title("저장 급전 출처 상세"))))
             .child(label("port-source-revision", format!("입력 개정 {}", text(revision))))
             .child(label("port-source-port-id", format!("급전 ID {}", text(&port["id"]))))
             .child(div().flex().flex_col().gap_1()
@@ -176,12 +177,10 @@ impl Workspace
             if details.show_details
             {
                 details.details_heading.focus(window, cx);
-                self.scroll.scroll_to_bottom();
             }
             else
             {
                 details.details_button.focus(window, cx);
-                self.scroll.set_offset(Default::default());
             }
             cx.notify();
         }

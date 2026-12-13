@@ -1,0 +1,134 @@
+//! @brief 초점이 옮겨진 컨트롤을 도크를 제외한 실제 작업 영역 안에 표시한다.
+
+use super::Workspace;
+use gpui::{Bounds, Context, Div, FocusHandle, Pixels, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, px};
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// @brief 대상의 위치를 미리 추정하지 않고 복귀한 화면의 첫 배치에서 측정한다.
+pub(super) struct FocusTarget
+{
+    handle: FocusHandle,
+    pending: Rc<Cell<Option<ScrollHandle>>>,
+    _watch: Subscription,
+}
+
+impl FocusTarget
+{
+    pub(super) fn new(order: isize, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    {
+        let handle = cx.focus_handle().tab_index(order).tab_stop(true);
+        let pending = Rc::new(Cell::new(None));
+        let request = pending.clone();
+        let watch = cx.on_focus(&handle, window, move |view, window, cx| {
+            request.set(Some(view.scroll.clone()));
+            window.on_next_frame(|window, _| window.refresh());
+            cx.notify();
+        });
+        Self { handle, pending, _watch: watch }
+    }
+
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        self.handle.focus(window, cx);
+    }
+
+    /// @brief Tab, 접근성 명령과 취소 후 초점에 같은 스크롤 기준을 적용한다.
+    pub(super) fn track(&self, element: Stateful<Div>) -> Div
+    {
+        self.track_element(element, false)
+    }
+
+    /// @brief 긴 결과는 제목 아래의 내용도 보이도록 읽기 시작점을 위에 둔다.
+    pub(super) fn track_section(&self, element: Stateful<Div>) -> Div
+    {
+        self.track_element(element, true)
+    }
+
+    fn track_element(&self, element: Stateful<Div>, align_top: bool) -> Div
+    {
+        let pending = self.pending.clone();
+        let handle = self.handle.clone();
+        div().min_w_0().child(element.track_focus(&self.handle))
+            .on_children_prepainted(move |bounds, window, _| {
+                if let (Some(scroll), Some(target)) = (pending.take(), bounds.first())
+                {
+                    if handle.is_focused(window)
+                    {
+                        adjust(&scroll, *target, align_top, window);
+                    }
+                }
+            })
+    }
+}
+
+/// @brief 현재 위치에서 가려진 만큼만 이동하고 이후 사용자의 스크롤은 그대로 둔다.
+pub(super) fn reveal(scroll: &ScrollHandle, target: Bounds<Pixels>, window: &mut Window)
+{
+    adjust(scroll, target, false, window);
+}
+
+fn adjust(scroll: &ScrollHandle, target: Bounds<Pixels>, align_top: bool, window: &mut Window)
+{
+    let viewport = scroll.bounds();
+    let top = viewport.top() + px(6.);
+    let dy = if align_top
+    {
+        top - target.top()
+    }
+    else
+    {
+        offset_delta(top, viewport.bottom() - px(6.), target.top(), target.bottom())
+    };
+    if dy != px(0.)
+    {
+        let mut offset = scroll.offset();
+        offset.y += dy;
+        scroll.set_offset(offset);
+        window.on_next_frame(|window, _| window.refresh());
+    }
+}
+
+/// @brief 표시 영역보다 긴 대상은 시작 부분부터 읽을 수 있도록 정렬한다.
+fn offset_delta(top: Pixels, bottom: Pixels, row_top: Pixels, row_bottom: Pixels) -> Pixels
+{
+    if row_top < top || row_bottom - row_top > bottom - top
+    {
+        top - row_top
+    }
+    else if row_bottom > bottom
+    {
+        bottom - row_bottom
+    }
+    else
+    {
+        px(0.)
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{offset_delta, px};
+
+    /// @brief 위와 아래로 벗어난 행의 방향과 이미 보이는 행의 고정 위치를 검사한다.
+    #[test]
+    fn reveal_only_clipped_rows()
+    {
+        let delta = |start, end| offset_delta(px(30.), px(240.), px(start), px(end));
+        assert_eq!(delta(20., 50.), px(10.));
+        assert_eq!(delta(221., 251.), px(-11.));
+        assert_eq!(delta(30., 60.), px(0.));
+        assert_eq!(delta(210., 240.), px(0.));
+    }
+
+    /// @brief 도크가 커져 버튼보다 좁아진 영역에서도 시작 위치가 위아래로 흔들리지 않는다.
+    #[test]
+    fn tall_target_keeps_its_top_visible()
+    {
+        let delta = |start| offset_delta(px(20.), px(45.), px(start), px(start + 35.));
+        assert_eq!(delta(33.), px(-13.));
+        assert_eq!(delta(20.), px(0.));
+        assert_eq!(delta(9.), px(11.));
+    }
+}

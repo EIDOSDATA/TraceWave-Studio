@@ -1,5 +1,6 @@
 //! @brief 현재 저장 개정의 급전 조건과 같은 개정에 연결된 단자를 표시한다.
 
+use super::focus_reveal::FocusTarget;
 use super::{Workspace, control, label, named_control, section_title};
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
@@ -15,6 +16,8 @@ mod preflight;
 mod region_edit;
 mod sources;
 mod terminal_edit;
+#[cfg(test)]
+mod tests;
 use preflight::Preflight;
 use binding_edit::BindingDraft;
 use change_review::PendingPort;
@@ -53,14 +56,15 @@ pub(super) struct PortView
     selected: Option<Uuid>,
     section: Section,
     focus: FocusHandle,
-    edit_focus: FocusHandle,
-    terminal_focus: FocusHandle,
-    create_focus: FocusHandle,
-    region_focus: FocusHandle,
-    excitation_focus: FocusHandle,
-    binding_focus: FocusHandle,
-    review_focus: FocusHandle,
-    review_heading: FocusHandle,
+    edit_focus: FocusTarget,
+    terminal_focus: FocusTarget,
+    create_focus: FocusTarget,
+    region_focus: FocusTarget,
+    excitation_focus: FocusTarget,
+    binding_focus: FocusTarget,
+    review_focus: FocusTarget,
+    review_heading: FocusTarget,
+    locate_focus: [FocusTarget; 2],
     draft: Option<Draft>,
     terminal_draft: Option<TerminalDraft>,
     region_draft: Option<RegionDraft>,
@@ -77,16 +81,18 @@ pub(super) struct PortView
 
 impl PortView
 {
-    fn new(report: Value, cx: &mut Context<Workspace>) -> Self
+    fn new(report: Value, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let mut view = Self { report: Value::Null, selected: None, section: Section::Definition,
-            focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: cx.focus_handle().tab_index(89).tab_stop(true),
-            terminal_focus: cx.focus_handle().tab_index(90).tab_stop(true), create_focus: cx.focus_handle().tab_index(71).tab_stop(true),
-            region_focus: cx.focus_handle().tab_index(90).tab_stop(true),
-            excitation_focus: cx.focus_handle().tab_index(91).tab_stop(true), binding_focus: cx.focus_handle().tab_index(92).tab_stop(true),
-            review_focus: cx.focus_handle().tab_index(84).tab_stop(true), review_heading: cx.focus_handle().tab_index(70).tab_stop(true),
-            draft: None, terminal_draft: None, region_draft: None, excitation_draft: None, binding_draft: None, connection: ConnectionCheck::new(cx),
-            preflight: Preflight::new(cx), sources: SourcesView::new(cx), from_preflight: false, pending: None,
+            focus: cx.focus_handle().tab_index(69).tab_stop(true), edit_focus: FocusTarget::new(89, window, cx),
+            terminal_focus: FocusTarget::new(90, window, cx), create_focus: FocusTarget::new(71, window, cx),
+            region_focus: FocusTarget::new(90, window, cx),
+            excitation_focus: FocusTarget::new(91, window, cx), binding_focus: FocusTarget::new(92, window, cx),
+            review_focus: FocusTarget::new(84, window, cx), review_heading: FocusTarget::new(70, window, cx),
+            locate_focus: [88, 89].map(|order| FocusTarget::new(order, window, cx)),
+            draft: None, terminal_draft: None, region_draft: None, excitation_draft: None, binding_draft: None,
+            connection: ConnectionCheck::new(window, cx),
+            preflight: Preflight::new(window, cx), sources: SourcesView::new(window, cx), from_preflight: false, pending: None,
             review_open: false, error: None };
         view.refresh(report);
         view
@@ -124,7 +130,7 @@ impl PortView
         self.section == Section::Sources && !self.editing()
     }
 
-    pub(super) fn render(&self, project: &Project, results: Option<&ResultView>, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, project: &Project, results: Option<&ResultView>, selected: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(draft) = &self.draft
         {
@@ -159,14 +165,14 @@ impl PortView
                 .track_focus(&self.focus).flex().flex_wrap().gap_2()
                 .child(control("ports-close", "닫기", 70)
                     .on_click(cx.listener(|view, _, window, cx| view.close_saved_ports(window, cx))))
-                .when(current, |header| header.child(control("ports-new", "새 집중 포트", 71).track_focus(&self.create_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_new_port(window, cx))))))
+                .when(current, |header| header.child(self.create_focus.track(control("ports-new", "새 집중 포트", 71)
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_new_port(window, cx)))))))
             .when_some(revision, |panel, revision| panel.child(label("ports-revision", format!("저장 개정 {revision}"))))
             .when(!current && pending.is_none(), |panel| panel.child(label("ports-unsaved", "저장 개정의 급전을 조회 중입니다.".to_owned())))
             .when_some(pending, |panel, pending| panel.child(label("ports-pending",
                 format!("적용한 미저장 급전 개정 {}", pending.revision)))
-                .child(div().flex().child(control("port-review-open", "급전 변경 검토", 84)
-                    .track_focus(&self.review_focus).on_click(cx.listener(|view, _, window, cx| view.open_port_change_review(window, cx))))))
+                .child(div().flex().child(self.review_focus.track(control("port-review-open", "급전 변경 검토", 84)
+                    .on_click(cx.listener(|view, _, window, cx| view.open_port_change_review(window, cx)))))))
             .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("ports-error").accessibility_id("ports-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())));
         let Some(port) = ports.iter().find(|port| uuid(&port["id"]) == self.selected) else
@@ -211,18 +217,18 @@ impl PortView
             {
                 Section::Definition => definition(port).when(current, |panel| {
                     panel.child(div().flex().flex_wrap().gap_2()
-                        .child(control("ports-edit", "포트 조건 편집", 89).track_focus(&self.edit_focus)
-                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_draft(window, cx))))
-                        .child(control("ports-edit-region", "급전 영역 편집", 90).track_focus(&self.region_focus)
-                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_region_draft(None, window, cx))))
-                        .child(control("ports-edit-excitation", "여기 방향과 극성 편집", 91).track_focus(&self.excitation_focus)
-                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_excitation_draft(ExcitationInput::Direction, window, cx))))
-                        .child(control("ports-edit-binding", "급전 매개변수 연결", 92).track_focus(&self.binding_focus)
-                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_binding(None, window, cx)))))
+                        .child(self.edit_focus.track(control("ports-edit", "포트 조건 편집", 89)
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_draft(window, cx)))))
+                        .child(self.region_focus.track(control("ports-edit-region", "급전 영역 편집", 90)
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_region_draft(None, window, cx)))))
+                        .child(self.excitation_focus.track(control("ports-edit-excitation", "여기 방향과 극성 편집", 91)
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_excitation_draft(ExcitationInput::Direction, window, cx)))))
+                        .child(self.binding_focus.track(control("ports-edit-binding", "급전 매개변수 연결", 92)
+                            .on_click(cx.listener(|view, _, window, cx| view.begin_port_binding(None, window, cx))))))
                 }).child(region_edit::summary(port)),
-                Section::Terminals => terminals(port, revision.filter(|_| current), cx).when(current, |panel| {
-                    panel.child(div().flex().child(control("ports-edit-terminals", "단자 편집", 90).track_focus(&self.terminal_focus)
-                        .on_click(cx.listener(|view, _, window, cx| view.begin_port_terminal_draft(window, cx)))))
+                Section::Terminals => terminals(port, revision.filter(|_| current), selected, &self.locate_focus, cx).when(current, |panel| {
+                    panel.child(div().flex().child(self.terminal_focus.track(control("ports-edit-terminals", "단자 편집", 90)
+                        .on_click(cx.listener(|view, _, window, cx| view.begin_port_terminal_draft(window, cx))))))
                 }).child(self.connection.render(port, &self.report["revision_id"], current, cx))
                     .child(self.preflight.render(port, &self.report["revision_id"], current, cx)),
                 Section::Sources => self.sources.render(port, &self.report["revision_id"], results, cx),
@@ -270,7 +276,8 @@ fn definition(port: &Value) -> Div
         .child(excitation_edit::summary(port))
 }
 
-fn terminals(port: &Value, revision: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
+/// @brief 현재 저장 개정에서 실제로 선택한 도체가 연결된 단자만 강조한다.
+fn terminals(port: &Value, revision: Option<Uuid>, selected: Option<Uuid>, locate: &[FocusTarget; 2], cx: &mut Context<Workspace>) -> Div
 {
     let marker = &port["marker"];
     let marker_text = match (marker["point_mm"][0].as_f64(), marker["point_mm"][1].as_f64())
@@ -290,19 +297,65 @@ fn terminals(port: &Value, revision: Option<Uuid>, cx: &mut Context<Workspace>) 
                 Some(false) => "EM 제외",
                 _ => "EM 포함 미정",
             };
+            let active = revision.is_some() && selected.is_some() && uuid(&terminal["id"]) == selected;
             div().flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
+                .when(active, |card| card.bg(rgb(0xeaf3ff)).border_color(rgb(0x125ca5))
+                    .child(label("port-selected-terminal", format!("도면에서 선택한 {title}"))))
                 .child(label(format!("port-terminal-{index}"), format!("{title} · {name} · {layer} · {em}")))
                 .when_some(uuid(&terminal["id"]), |card, id| card.child(label(format!("port-terminal-id-{index}"), id.to_string()))
                     .when_some(revision.filter(|_| terminal["name"].is_string()), |card, revision| {
-                        card.child(named_control(format!("port-locate-{id}"), format!("{title} 위치"), 88 + index as isize)
+                        card.child(locate[index].track(named_control(format!("port-locate-{id}"), format!("{title} 위치"), 88 + index as isize)
                             .aria_label(format!("{title} · {name} · 2D 설계에서 찾기 · {id}"))
-                            .on_click(cx.listener(move |view, _, window, cx| view.locate_port_terminal(revision, id, window, cx))))
+                            .on_click(cx.listener(move |view, _, window, cx| view.locate_port_terminal(revision, id, window, cx)))))
                     }))
         }))
 }
 
 impl Workspace
 {
+    /// @brief 열린 초안 하나만 버리고 진단이나 원래 편집 단추로 돌아간다.
+    fn cancel_port_editor(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(view) = &mut self.port_view else
+        {
+            return;
+        };
+        let target = if view.draft.take().is_some()
+        {
+            &view.edit_focus
+        }
+        else if view.region_draft.take().is_some()
+        {
+            &view.region_focus
+        }
+        else if view.excitation_draft.take().is_some()
+        {
+            &view.excitation_focus
+        }
+        else if view.binding_draft.take().is_some()
+        {
+            &view.binding_focus
+        }
+        else if let Some(draft) = view.terminal_draft.take()
+        {
+            if draft.creating() { &view.create_focus } else { &view.terminal_focus }
+        }
+        else
+        {
+            return;
+        };
+        view.error = None;
+        if std::mem::take(&mut view.from_preflight)
+        {
+            view.preflight.input_focus.focus(window, cx);
+        }
+        else
+        {
+            target.focus(window, cx);
+        }
+        cx.notify();
+    }
+
     /// @brief 조회 중인 저장 개정을 명시하고 기본 급전 정의에 초점을 둔다.
     pub(super) fn open_saved_ports(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
@@ -321,7 +374,7 @@ impl Workspace
                 }
                 else
                 {
-                    self.port_view = Some(PortView::new(report, cx));
+                    self.port_view = Some(PortView::new(report, window, cx));
                 }
                 if let Some(ports) = &self.port_view
                 {

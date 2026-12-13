@@ -32,6 +32,13 @@ fn side(id: &'static str, title: &'static str, width: Pixels) -> Stateful<Div>
 
 impl Workspace
 {
+    /// @brief 설계 본문은 제목과 명령 다음에 오며 키보드 안내가 켜진 경우에만 한 행 아래로 밀린다.
+    pub(super) fn scroll_to_design(&self, cx: &Context<Self>)
+    {
+        let index = 2 + usize::from(current(cx).keyboard_hints);
+        self.scroll.scroll_to_top_of_item(index);
+    }
+
     /// @brief 도형 목록과 도면이 같은 선택을 참조하도록 임시 드래그와 검사 위치만 해제한다.
     fn select_design_entity(&mut self, id: Uuid, cx: &mut Context<Self>)
     {
@@ -144,7 +151,7 @@ impl Workspace
             .child(side("design-navigation", "프로젝트 탐색", left).child(self.design_navigation(cx)))
             .child(div().flex_1().min_w_0().child(self.board_panel(height, cx)))
             .child(side("design-inspector", "속성과 결과", right)
-                .when(!self.design_is_editing(), |panel| panel.child(self.design_selection(false, cx)))
+                .when(!self.design_is_editing() && self.port_view.is_none(), |panel| panel.child(self.design_selection(false, cx)))
                 .child(detail))
     }
 }

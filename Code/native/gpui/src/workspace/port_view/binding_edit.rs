@@ -184,11 +184,11 @@ impl BindingDraft
                 .child(control("port-binding-apply", "매개변수 연결 적용", 112)
                     .on_click(cx.listener(|view, _, window, cx| view.apply_port_binding(window, cx))))
                 .child(control("port-binding-cancel", "취소", 113)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_binding(window, cx)))))
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_editor(window, cx)))))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape"
                 {
-                    view.cancel_port_binding(window, cx);
+                    view.cancel_port_editor(window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -279,27 +279,6 @@ impl Workspace
         if let Some(draft) = self.port_view.as_ref().and_then(|view| view.binding_draft.as_ref())
         {
             self.apply_port_changes(draft.revision, draft.id, draft.command, draft.values(), window, cx);
-        }
-    }
-
-    fn cancel_port_binding(&mut self, window: &mut Window, cx: &mut Context<Self>)
-    {
-        if let Some(view) = &mut self.port_view
-        {
-            view.binding_draft = None;
-            view.error = None;
-            if view.from_preflight
-            {
-                view.from_preflight = false;
-                view.preflight.input_focus.focus(window, cx);
-                self.scroll.scroll_to_bottom();
-            }
-            else
-            {
-                view.binding_focus.focus(window, cx);
-                self.scroll.set_offset(Default::default());
-            }
-            cx.notify();
         }
     }
 }

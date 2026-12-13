@@ -144,7 +144,7 @@ impl Workspace
     pub(super) fn open_object_name(&mut self, kind: &'static str, selected: Option<Uuid>, return_focus: FocusHandle,
         window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.geometry_draft.is_some() || self.geometry_properties.is_some() || self.object_name.is_some()
+        if self.design_is_editing()
         {
             return;
         }

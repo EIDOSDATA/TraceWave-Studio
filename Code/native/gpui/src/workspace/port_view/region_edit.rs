@@ -112,11 +112,11 @@ impl RegionDraft
                 .child(control("port-region-draft-apply", "급전 영역 적용", 98)
                     .on_click(cx.listener(|view, _, window, cx| view.apply_port_region_draft(window, cx))))
                 .child(control("port-region-draft-cancel", "취소", 99)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_region_draft(window, cx)))))
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_editor(window, cx)))))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 if committed && event.keystroke.key == "escape"
                 {
-                    view.cancel_port_region_draft(window, cx);
+                    view.cancel_port_editor(window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -161,27 +161,6 @@ impl Workspace
         if let Some(draft) = self.port_view.as_ref().and_then(|view| view.region_draft.as_ref())
         {
             self.apply_port_changes(draft.revision, draft.id, draft.command, draft.values(cx), window, cx);
-        }
-    }
-
-    fn cancel_port_region_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
-    {
-        if let Some(view) = &mut self.port_view
-        {
-            view.region_draft = None;
-            view.error = None;
-            if view.from_preflight
-            {
-                view.from_preflight = false;
-                view.preflight.input_focus.focus(window, cx);
-                self.scroll.scroll_to_bottom();
-            }
-            else
-            {
-                view.region_focus.focus(window, cx);
-                self.scroll.set_offset(Default::default());
-            }
-            cx.notify();
         }
     }
 }

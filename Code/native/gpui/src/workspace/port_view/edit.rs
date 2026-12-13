@@ -172,11 +172,11 @@ impl Draft
                 .child(control("port-draft-apply", "포트 조건 적용", 96)
                     .on_click(cx.listener(|view, _, window, cx| view.apply_port_draft(window, cx))))
                 .child(control("port-draft-cancel", "취소", 97)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_draft(window, cx)))))
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_editor(window, cx)))))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 if committed && event.keystroke.key == "escape"
                 {
-                    view.cancel_port_draft(window, cx);
+                    view.cancel_port_editor(window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -262,27 +262,6 @@ impl Workspace
                     }
                 }
                 Err(error) => view.error = Some(error.to_string()),
-            }
-            cx.notify();
-        }
-    }
-
-    fn cancel_port_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
-    {
-        if let Some(view) = &mut self.port_view
-        {
-            view.draft = None;
-            view.error = None;
-            if view.from_preflight
-            {
-                view.from_preflight = false;
-                view.preflight.input_focus.focus(window, cx);
-                self.scroll.scroll_to_bottom();
-            }
-            else
-            {
-                view.edit_focus.focus(window, cx);
-                self.scroll.set_offset(Default::default());
             }
             cx.notify();
         }

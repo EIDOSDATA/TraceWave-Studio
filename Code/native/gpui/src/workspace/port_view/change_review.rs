@@ -3,7 +3,8 @@
 use super::{QUANTITIES, Workspace, control, field, label, rows, section_title, text, uuid};
 use super::region_edit::COORDINATES;
 use crate::result_view::table_with_spans;
-use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, rgb};
+use super::FocusTarget;
+use gpui::{Context, Div, KeyDownEvent, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
@@ -34,11 +35,11 @@ impl PendingPort
         uuid(&self.saved) == Some(project.saved_revision()) && self.revision == project.head()
     }
 
-    pub(super) fn render(&self, focus: &FocusHandle, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, focus: &FocusTarget, cx: &mut Context<Workspace>) -> Div
     {
         let pane = div().w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
-            .child(div().id("port-review-heading").accessibility_id("port-review-heading").role(Role::Group)
-                .aria_label("급전 변경 검토").track_focus(focus).child(section_title("급전 변경 검토")))
+            .child(focus.track(div().id("port-review-heading").accessibility_id("port-review-heading").role(Role::Group)
+                .aria_label("급전 변경 검토").child(section_title("급전 변경 검토"))))
             .child(label("port-review-identity", format!("{} · {}", self.name, self.port)))
             .child(label("port-review-saved", format!("저장 개정 {}", text(&self.saved))))
             .child(label("port-review-candidate", format!("미저장 후보 개정 {}", self.revision)))
@@ -131,7 +132,6 @@ impl Workspace
         {
             view.review_open = false;
             view.review_focus.focus(window, cx);
-            self.scroll.set_offset(Default::default());
             cx.notify();
         }
     }

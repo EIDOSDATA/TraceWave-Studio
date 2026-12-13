@@ -1,7 +1,8 @@
 //! @brief 선택한 급전 양단의 DC 연결을 도체 포함 범위별로 조회한다.
 
 use super::{Workspace, control, label, named_control, rows, section_title, text, uuid};
-use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
+use super::FocusTarget;
+use gpui::{Context, Div, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -12,14 +13,14 @@ pub(super) struct ConnectionCheck
 {
     scope: usize,
     reports: BTreeMap<(Uuid, usize), Value>,
-    focus: FocusHandle,
+    focus: FocusTarget,
 }
 
 impl ConnectionCheck
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self { scope: 0, reports: BTreeMap::new(), focus: cx.focus_handle().tab_index(94).tab_stop(true) }
+        Self { scope: 0, reports: BTreeMap::new(), focus: FocusTarget::new(94, window, cx) }
     }
 
     pub(super) fn render(&self, port: &Value, saved: &Value, clean: bool, cx: &mut Context<Workspace>) -> Div
@@ -56,8 +57,8 @@ impl ConnectionCheck
             _ => "미평가",
         };
         let (kind, title) = if current { ("검사 개정", "양단 DC") } else { ("이전 검사 개정", "이전 양단 DC") };
-        panel.child(div().id("port-connection-report").accessibility_id("port-connection-report")
-            .role(Role::Group).aria_label("급전 양단 전기 연결 검사 결과").track_focus(&self.focus)
+        panel.child(self.focus.track_section(div().id("port-connection-report").accessibility_id("port-connection-report")
+            .role(Role::Group).aria_label("급전 양단 전기 연결 검사 결과")
             .flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
             .focus(|style| style.border_color(rgb(0x125ca5)))
             .child(label("port-terminal-check-state", format!("{title} · {assessment}")))
@@ -71,7 +72,7 @@ impl ConnectionCheck
                     .when(!ids.is_empty(), |row| row.child(label(format!("port-connection-component-{index}"),
                         format!("{title} 연결 성분 · {}개 도체", ids.len()))))
             }))
-            .when(!current, |panel| panel.child(expectation_list(&report["expectations"], "port-previous-expectations", "이전 검사 개정의 기대 연결"))))
+            .when(!current, |panel| panel.child(expectation_list(&report["expectations"], "port-previous-expectations", "이전 검사 개정의 기대 연결")))))
     }
 }
 

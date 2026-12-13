@@ -157,7 +157,7 @@ impl Workspace
             {
                 div().id("compact-properties-panel").accessibility_id("compact-properties-panel")
                     .role(Role::TabPanel).aria_label("속성").min_w_0().flex().flex_col().gap_2()
-                    .when(!self.design_is_editing(), |panel| panel.child(self.design_selection(true, cx)))
+                    .when(!self.design_is_editing() && self.port_view.is_none(), |panel| panel.child(self.design_selection(true, cx)))
                     .child(detail)
             });
         let height = (viewport.height - px(600.)).clamp(px(180.),px(300.));
