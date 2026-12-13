@@ -54,9 +54,12 @@ impl ResultView
         {
             return content.child(editor);
         }
+        let workbench = div().id("results-workbench").flex().flex_col().flex_1().min_h_0().w_full()
+            .child(self.tabs(cx).flex_none().w_full().bg(rgb(0xffffff))
+                .px_2().py_1().border_b_1().border_color(rgb(0xd5deea)));
         if !self.docked()
         {
-            return content.child(self.related_views(project, cx));
+            return workbench.child(content.child(self.related_views(project, cx)));
         }
         let sources = div().id("results-source-panel").accessibility_id("results-source-panel")
             .role(Role::Group).min_h_0().flex_none().bg(rgb(0xffffff))
@@ -85,10 +88,10 @@ impl ResultView
         let content = content.bg(rgb(0xffffff)).text_sm().px_3().py_2();
         if let Some((left, right)) = side_widths(width)
         {
-            return div().id("results-workbench").flex().flex_1().min_h_0().w_full()
-                .child(sources.w(left)).child(content.child(body)).child(conditions.w(right).overflow_y_scroll());
+            return workbench.child(div().flex().flex_1().min_h_0().w_full()
+                .child(sources.w(left)).child(content.child(body)).child(conditions.w(right).overflow_y_scroll()));
         }
-        content.child(sources.w_full().max_h(px(192.))).child(body).child(conditions.w_full())
+        workbench.child(content.child(sources.w_full().max_h(px(192.))).child(body).child(conditions.w_full()))
     }
 
     /// @brief 분석 탭에서 제공하는 속성만 오른쪽에 표시한다.
@@ -170,14 +173,14 @@ impl ResultView
             ("results-tab-matching", "외부 정합망", Tab::Matching),
             ("results-tab-sweep", "설계 스윕", Tab::Sweep)];
         div().id("results-view-tabs").accessibility_id("results-view-tabs").role(Role::TabList)
-            .aria_label("결과 분석").tab_group().tab_index(18).flex().flex_wrap().gap_1()
+            .aria_label("결과 분석").tab_group().tab_index(18).flex().flex_wrap().gap(px(1.))
             .children(tabs.into_iter().enumerate().map(|(index, (id, text, tab))|
             {
                 let selected = self.tab == tab;
                 let button = control(id, text, index as isize).role(Role::Tab).aria_selected(selected)
-                    .when(self.docked(), |button| button.rounded(px(0.)).text_size(px(13.)).px_1().bg(rgb(0xffffff))
-                        .border_color(rgb(0xd5deea)).border_b_2()
-                        .focus(|style| style.bg(rgb(0xe7f1ff)).border_color(rgb(0x20344c))))
+                    .rounded(px(0.)).text_size(px(13.)).px_1().bg(rgb(0xffffff))
+                    .border_0().border_b_2().border_color(rgb(0xffffff))
+                    .focus(|style| style.bg(rgb(0xe7f1ff)).border_color(rgb(0x20344c)))
                     .when(selected, |button| button.bg(rgb(0xe5eefc)).text_color(rgb(0x1157b3))
                         .font_weight(FontWeight::SEMIBOLD).border_color(rgb(0x1464ce)))
                     .when(tab == Tab::Studies, |button| button.track_focus(self.study.tab_focus()))

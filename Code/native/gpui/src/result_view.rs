@@ -493,7 +493,6 @@ impl ResultView
             Tab::Matching => "외부 정합망",
         };
         let mut panel = div().flex_1().min_w_0().flex().flex_col().gap_2()
-            .child(self.tabs(cx))
             .child(self.heading(heading, cx));
         if self.tab == Tab::Compare
         {
