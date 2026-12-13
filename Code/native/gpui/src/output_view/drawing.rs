@@ -22,6 +22,10 @@ impl OutputView
         {
             "기술 도면"
         }
+        else if self.mode == Mode::Step
+        {
+            "STEP 생성과 검수"
+        }
         else
         {
             "출력 검토"
@@ -76,7 +80,8 @@ impl OutputView
                 .child(label("output-step-count",format!("포함 형상 {}개 · 층 {}개 · 표면 {}개 · 환경 {}개",
                 self.preview["shape_count"].as_u64().unwrap_or(0),self.preview["layer_count"].as_u64().unwrap_or(0),
                 self.preview["surface_count"].as_u64().unwrap_or(0),self.preview["environment_count"].as_u64().unwrap_or(0))))
-                .child(omissions(&self.preview["omissions"]));
+                .child(omissions(&self.preview["omissions"]))
+                .child(self.step.preview(&self.preview));
         }
         let pages = rows(&self.preview["pages"]);
         let Some(page) = pages.get(self.page) else

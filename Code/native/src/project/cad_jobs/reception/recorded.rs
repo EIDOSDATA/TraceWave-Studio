@@ -73,3 +73,43 @@ fn approved_ap242_and_inspection_match_the_original_jobs_on_reopen()
     assert_eq!(outcome(&reopened, INSPECTION), checked);
     assert_eq!(fs::read(path.join("state.json")).unwrap(), state);
 }
+
+/// @brief 별도 검수에서 원 게시의 메시를 다시 읽고 STEP 원문 손상 뒤에는 두 경로 모두 거부한다.
+#[test]
+#[ignore = "TRACEWAVE_S50_STEP에 439의 게시와 재수신 사본이 필요합니다."]
+fn posted_and_inspected_views_require_the_same_intact_ap242()
+{
+    let root = tempfile::tempdir().unwrap();
+    let project = open_copy("TRACEWAVE_S50_STEP", root.path(), "Rust",
+        "f7a87bd00a8ff59f863e0abbc2368b958ed2948f57830eb4495cba2a3d256689");
+    let state = fs::read(project.root.join("state.json")).unwrap();
+    let revision = Uuid::parse_str("8d4e444c-c086-46a2-bc88-c07afffbdcd1").unwrap();
+    let snapshot = Uuid::parse_str("7127c1f7-2b06-4b58-a1d5-68d27267065d").unwrap();
+    let jobs = [ORIGINAL, INSPECTION].map(|id| Uuid::parse_str(id).unwrap());
+    let original = project.desktop_step_mesh(jobs[0], revision, snapshot, MANIFEST).unwrap();
+    let inspected = project.desktop_step_mesh(jobs[1], revision, snapshot, MANIFEST).unwrap();
+    assert_eq!(original.run_id, inspected.run_id);
+    assert_eq!(original.revision_id, revision);
+    assert_eq!(original.bodies.len(), 5);
+    assert_eq!(original.bodies.iter().map(|body| body.triangles.len()).sum::<usize>(), 732);
+    assert_eq!(original.bodies.len(), inspected.bodies.len());
+    for (posted, received) in original.bodies.iter().zip(&inspected.bodies)
+    {
+        assert_eq!(posted.identity, received.identity);
+        assert_eq!(posted.vertices, received.vertices);
+        assert_eq!(posted.triangles, received.triangles);
+    }
+
+    let posted = outcome(&project, ORIGINAL);
+    let step = posted["artifacts"].as_array().unwrap().iter().find(|file| file["role"] == "step").unwrap();
+    let path = project.root.join(step["uri"].as_str().unwrap()).canonicalize().unwrap();
+    assert!(path.starts_with(root.path().canonicalize().unwrap()));
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[0] ^= 1;
+    fs::write(&path, bytes).unwrap();
+    for job in jobs
+    {
+        assert!(project.desktop_step_mesh(job, revision, snapshot, MANIFEST).is_err());
+    }
+    assert_eq!(fs::read(project.root.join("state.json")).unwrap(), state);
+}

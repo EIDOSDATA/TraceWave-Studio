@@ -53,6 +53,7 @@ pub use design_rule_view::DesktopRuleInput;
 pub(crate) use design_rule_view::{APPLY as DESIGN_RULES_APPLY, CHECK as DESIGN_RULES_CHECK, GET as DESIGN_RULES_GET,
     PROFILE as DESIGN_RULES_PROFILE};
 mod drawing;
+mod step_mesh;
 pub(crate) use design_validation::{DesignPurpose, PROFILE as DESIGN_VALIDATION_PROFILE};
 mod export_registry;
 mod handoff_evidence;

@@ -1,5 +1,7 @@
 //! @brief 검증한 CAD 메시를 회전·확대하고 점 깊이로 앞쪽 몸체를 선택한다.
 
+pub(crate) mod step;
+
 use crate::board_scene::Drawing;
 use crate::workspace::{Workspace, control, label, layer_control, section_title};
 use gpui::{Bounds, ClickEvent, Context, PathBuilder, Pixels, Point, Role, Window, canvas, div, point, prelude::*, px, rgb};

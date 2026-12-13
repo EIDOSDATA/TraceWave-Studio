@@ -202,7 +202,8 @@ impl OutputView
         {
             let status = if self.work.has_worker() {"OCCT 작업자 연결"} else {"OCCT 작업자 미연결 · 보존 기록 조회 가능"};
             view = view.child(label("output-cad-runtime",status.to_owned()))
-                .child(label("output-step-basis","STEP AP242 · mm · 프로젝트 원점".to_owned()));
+                .child(label("output-step-basis","STEP AP242 · mm · 프로젝트 원점".to_owned()))
+                .child(self.step.properties(&self.detail, self.snapshot.as_ref()));
         }
         else if self.mode == Mode::Pcb
         {

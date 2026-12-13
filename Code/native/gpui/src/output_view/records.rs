@@ -98,6 +98,7 @@ impl OutputView
             {
                 view.detail = Value::Null;
                 view.details_open = false;
+                view.step.clear();
                 let focus = if view.mode == Mode::Drawing && view.has_review(cx) && !rows(&view.preview["pages"]).is_empty()
                 {
                     Some(view.paper_focus.clone())
@@ -114,6 +115,10 @@ impl OutputView
             })))
             .when_some(self.verify_button(cx),|view,button| view.child(button))
             .when_some(self.pcb_copy_control(cx),|view,controls| view.child(controls));
+        if self.mode == Mode::Step
+        {
+            view = view.child(self.step.record(item, self.details_open, cx));
+        }
         if item["state"] == "completed"
         {
             let scope = if step

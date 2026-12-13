@@ -1,0 +1,167 @@
+//! @brief 게시한 STEP의 검증된 표시 메시를 독립된 정투영 시야로 읽는다.
+
+use super::{BTreeSet, CadMesh, Camera, Envelope, Frame, Rc, RefCell, adjacent_body, hit, paint, project};
+use gpui::{Div, Pixels, Point, Role, Stateful, canvas, div, prelude::*, px, rgb};
+use std::f64::consts::FRAC_PI_2;
+use uuid::Uuid;
+
+/// @brief 프로젝트 원점과 단위는 그대로 두고 바라보는 방향만 바꾼다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Axis
+{
+    Oblique,
+    Top,
+    Front,
+    Side,
+}
+
+impl Axis
+{
+    /// @brief 동일한 길이 배율로 윗면·정면·옆면·사시도를 투영한다.
+    fn camera(self) -> Camera
+    {
+        let (azimuth, elevation) = match self
+        {
+            Self::Oblique => (0.30, 0.55),
+            Self::Top => (0., FRAC_PI_2),
+            Self::Front => (0., 0.),
+            Self::Side => (FRAC_PI_2, 0.),
+        };
+        Camera { azimuth, elevation, zoom: 1. }
+    }
+
+    /// @brief 표시 방향을 접근성 이름에도 제공한다.
+    pub(crate) fn title(self) -> &'static str
+    {
+        match self
+        {
+            Self::Oblique => "사시도",
+            Self::Top => "윗면",
+            Self::Front => "정면",
+            Self::Side => "옆면",
+        }
+    }
+}
+
+/// @brief 일반 CAD 창의 시야, 선택 및 숨긴 층을 가져오지 않는다.
+pub(crate) struct Projection
+{
+    mesh: Rc<CadMesh>,
+    envelope: Envelope,
+    frame: Rc<RefCell<Option<Frame>>>,
+    axis: Axis,
+    selected: Option<usize>,
+}
+
+impl Projection
+{
+    /// @brief 코어에서 봉인과 몸체 대응을 확인한 메시로만 화면을 구성한다.
+    pub(crate) fn new(mesh: CadMesh) -> Self
+    {
+        Self
+        {
+            envelope: Envelope::from_mesh(&mesh),
+            mesh: Rc::new(mesh),
+            frame: Rc::default(),
+            axis: Axis::Oblique,
+            selected: None,
+        }
+    }
+
+    /// @brief 실제 표시한 원 게시의 실행 식별자다.
+    pub(crate) fn run(&self) -> Uuid
+    {
+        self.mesh.run_id
+    }
+
+    /// @brief 몸체 명세와 같은 원본 ID로 선택을 전달한다.
+    pub(crate) fn selected(&self) -> Option<Uuid>
+    {
+        self.mesh.bodies.get(self.selected?).map(|body| body.identity.id)
+    }
+
+    /// @brief 투영 방향과 실제 메시의 크기를 읽는다.
+    pub(crate) fn title(&self) -> String
+    {
+        let count: usize = self.mesh.bodies.iter().map(|body| body.triangles.len()).sum();
+        format!("STEP 정투영 · {} · 몸체 {}개 · 삼각형 {count}개", self.axis.title(), self.mesh.bodies.len())
+    }
+
+    /// @brief 선택한 몸체는 그대로 두고 화면의 시점만 변경한다.
+    pub(crate) fn orient(&mut self, axis: Axis)
+    {
+        self.axis = axis;
+        self.frame.borrow_mut().take();
+    }
+
+    /// @brief 클릭한 지점의 깊이가 가장 가까운 몸체를 고른다.
+    pub(crate) fn pick(&mut self, position: Point<Pixels>)
+    {
+        self.selected = self.frame.borrow().as_ref().and_then(|frame| hit(frame, position));
+    }
+
+    /// @brief 키보드 순회에는 표시 중인 원본 몸체의 순번을 사용한다.
+    pub(crate) fn select(&mut self, previous: Option<bool>)
+    {
+        let ordered = (0..self.mesh.bodies.len()).collect::<Vec<_>>();
+        self.selected = previous.and_then(|back| adjacent_body(&ordered, self.selected, back));
+    }
+
+    /// @brief 화면 크기나 정투영 방향이 바뀔 때만 화면 삼각형을 다시 계산한다.
+    pub(crate) fn render(&self) -> Stateful<Div>
+    {
+        let layout = self.frame.clone();
+        let draw = self.frame.clone();
+        let mesh = self.mesh.clone();
+        let visible = self.mesh.clone();
+        let envelope = self.envelope;
+        let camera = self.axis.camera();
+        let selected = self.selected;
+        div().id("output-step-projection").accessibility_id("output-step-projection")
+            .role(Role::Image).aria_label(self.title()).w_full().h(px(320.)).overflow_hidden()
+            .border_1().border_color(rgb(0xd5deea)).bg(rgb(0xf4f7fb))
+            .focus(|style| style.border_color(rgb(0x1464ce)))
+            .child(canvas(move |bounds, _, _|
+            {
+                let mut frame = layout.borrow_mut();
+                if !frame.as_ref().is_some_and(|frame| frame.bounds == bounds && frame.camera == camera)
+                {
+                    *frame = Some(project(&mesh, bounds, envelope, camera, &BTreeSet::new(), None));
+                }
+            }, move |_, _, window, _|
+            {
+                if let Some(frame) = draw.borrow().as_ref()
+                {
+                    paint(window, &visible, frame, selected);
+                }
+            }).size_full())
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::Axis;
+
+    /// @brief 정투영의 세 주축은 일정한 화면 배율에 서로 수직인 방향이다.
+    #[test]
+    fn orthographic_axes_are_perpendicular_and_unscaled()
+    {
+        let directions = [Axis::Top, Axis::Front, Axis::Side].map(|axis|
+        {
+            let camera = axis.camera();
+            assert_eq!(camera.zoom, 1.);
+            let (sin, cos) = camera.azimuth.sin_cos();
+            let (lift, inclination) = camera.elevation.sin_cos();
+            [sin * inclination, cos * inclination, lift]
+        });
+        for (index, a) in directions.iter().enumerate()
+        {
+            for b in &directions[index + 1..]
+            {
+                let dot: f64 = a.iter().zip(b).map(|(a, b)| a * b).sum();
+                assert!(dot.abs() < 1e-12);
+            }
+        }
+    }
+}

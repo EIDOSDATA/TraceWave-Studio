@@ -10,6 +10,7 @@ mod workbench;
 mod tests;
 mod handoff;
 mod paper;
+mod step;
 mod pcb;
 mod work;
 
@@ -65,6 +66,7 @@ pub(crate) struct OutputView
     paper_anchor: ScrollAnchor,
     _paper_scroll: [Subscription; 3],
     detail: Value,
+    step: step::StepView,
     details_open: bool,
     error: Option<String>,
     snapshot_key: Option<(Uuid,Uuid)>,
@@ -115,6 +117,7 @@ impl OutputView
             close_focus: FocusTarget::new(181, window, cx),
             handoff:handoff::HandoffView::new(scroll,window,cx),pcb:pcb::State::new(),
             previous_page,next_page,paper_focus,paper_anchor,_paper_scroll:paper_scroll,
+            step: step::StepView::new(window, cx),
             detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new(),
         };
         view.refresh(project);
@@ -279,6 +282,7 @@ impl OutputView
     /// @brief 출력 조건이 바뀌면 검토 캐시와 종이 표시 위치만 비운다.
     fn invalidate(&mut self)
     {
+        self.step.clear();
         self.preview = Value::Null;
         self.reviewed_scale = None;
         self.page = 0;
