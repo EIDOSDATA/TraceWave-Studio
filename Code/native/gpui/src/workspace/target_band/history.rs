@@ -1,7 +1,8 @@
-//! @brief 목표별 기판·매개변수 검사의 목록과 현재 선택한 원문 하나만 유지한다.
+//! @brief 검사 종류와 범위가 일치하는 목록과 현재 선택한 원문 하나만 유지한다.
 
-use super::{Error, Project, Result, Uuid, Value, uuid};
+use super::{Uuid, Value, uuid};
 use serde_json::json;
+use tracewave_core::{Error, Project, Result};
 
 #[cfg(test)]
 mod tests;
@@ -18,18 +19,31 @@ pub(super) struct CheckHistory
 
 impl CheckHistory
 {
-    /// @brief 저장 개정의 검사를 우선하고 해당 개정을 검사한 적이 없으면 마지막 검사를 연다.
+    /// @brief 선택한 목표의 기판·매개변수 검사만 찾는다.
     pub(super) fn open(project: &Project, target: Uuid) -> Self
     {
-        let mut history = Self::default();
         let scope = json!({"inclusion":"all", "target_ids":[target], "manufacturing_profile_id":null});
+        Self::open_scope(project, "target", scope)
+    }
+
+    /// @brief 기대 연결은 목표 유무에 관계없이 선택한 도체 범위의 검사만 찾는다.
+    pub(super) fn connections(project: &Project, inclusion: &str) -> Self
+    {
+        let scope = json!({"inclusion":inclusion, "target_ids":[], "manufacturing_profile_id":null});
+        Self::open_scope(project, "connections", scope)
+    }
+
+    /// @brief 저장 개정의 검사를 우선하고 해당 개정을 검사한 적이 없으면 마지막 검사를 연다.
+    fn open_scope(project: &Project, kind: &str, scope: Value) -> Self
+    {
+        let mut history = Self::default();
         match project.desktop_rule_history()
         {
             Ok(entries) =>
             {
                 history.entries = entries.into_iter().filter(|entry|
                 {
-                    entry["kind"] == "target" && entry["scope"] == scope
+                    entry["kind"] == kind && entry["scope"] == scope
                 }).collect();
                 if !history.entries.is_empty()
                 {

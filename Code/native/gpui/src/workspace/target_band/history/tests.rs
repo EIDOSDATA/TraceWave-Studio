@@ -20,7 +20,7 @@ fn sample() -> (Folder, Project, Uuid)
     let path = std::env::temp_dir().join(format!("tracewave-target-{}", Uuid::new_v4()));
     fs::create_dir(&path).unwrap();
     let folder = Folder(path);
-    let mut document: Value = serde_json::from_slice(include_bytes!("../../../../../../tests/fixtures/initial.json")).unwrap();
+    let mut document: Value = serde_json::from_slice(include_bytes!("../../../../../tests/fixtures/initial.json")).unwrap();
     document["board"]["outline"]["width"]["value_si"] = json!(0.03);
     let mut project = Project::create(&folder.0.join("project"), &document).unwrap();
     let receipt = project.create_desktop_target(project.head(), Uuid::new_v4(),

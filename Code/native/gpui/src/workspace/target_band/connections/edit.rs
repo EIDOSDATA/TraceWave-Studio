@@ -38,6 +38,7 @@ impl Connections
         self.offset = (index / PAGE) * PAGE;
         self.report = report;
         self.pending = None;
+        self.verification.refresh(project);
         self.components.reset();
         self.error = None;
         Ok(())

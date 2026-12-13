@@ -1,8 +1,8 @@
 //! @brief 기대 관계를 저장 규칙과 별도인 입력 초안에서 지정한다.
 
 use super::{Workspace, control, label, rows, section_title, text, uuid};
-use crate::{note::Note, workspace::{named_control, scroll_focus}};
-use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
+use crate::{note::Note, workspace::{named_control, navigation_control, scroll_focus}};
+use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::{Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
@@ -66,8 +66,7 @@ impl Draft
                 let value = text(&choice["value"]).to_owned();
                 let active = self.kind == value;
                 let title = text(&choice["label"]).to_owned();
-                named_control(format!("connection-draft-kind-{value}"), title, 75 + index as isize)
-                    .role(Role::RadioButton).aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
+                navigation_control(format!("connection-draft-kind-{value}"), &title, 75 + index as isize, active)
                     .on_click(cx.listener(move |view, _, _, cx| view.set_connection_kind(&value, cx)))
             });
 
@@ -121,8 +120,14 @@ impl Draft
                 .aria_label("선택할 도체").flex().flex_wrap().gap_2().children(matches.take(CHOICES_VISIBLE).enumerate().map(|(index, row)| {
                     let id = text(&row["value"]).to_owned();
                     let name = text(&row["label"]).to_owned();
-                    named_control(format!("connection-draft-object-{id}"), name.clone(), 75 + index as isize)
-                        .aria_label(format!("{name} · {id}")).aria_selected(self.objects[side] == id)
+                    let active = self.objects[side] == id;
+                    let mut caption = format!("{name} · {id}");
+                    if active
+                    {
+                        caption.push_str(" · 선택됨");
+                    }
+                    navigation_control(format!("connection-draft-object-{id}"), &name, 75 + index as isize, active)
+                        .aria_label(caption)
                         .on_click(cx.listener(move |view, _, window, cx| view.set_connection_object(&id, window, cx)))
                 })))
     }

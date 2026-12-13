@@ -8,7 +8,6 @@ use uuid::Uuid;
 
 mod check;
 mod draft;
-mod history;
 mod parameter_check;
 mod related_conductors;
 mod parameter_draft;
@@ -16,7 +15,7 @@ mod parameters;
 pub(super) use check::number;
 pub(super) use parameter_check::ParameterField;
 use draft::ConstraintDraft;
-use history::CheckHistory;
+use super::history::CheckHistory;
 pub(super) use draft::{LimitDraft, LimitMode};
 use parameters::ParameterConstraints;
 

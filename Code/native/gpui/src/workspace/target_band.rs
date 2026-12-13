@@ -13,6 +13,7 @@ mod criteria;
 mod edit;
 mod departure;
 mod evidence;
+mod history;
 mod manufacturing;
 mod observation;
 mod rule_results;

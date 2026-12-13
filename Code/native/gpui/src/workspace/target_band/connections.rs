@@ -1,10 +1,10 @@
 //! @brief 저장한 기대 연결과 분리, 대상 도체 및 출처를 조회한다.
 
 use super::{Workspace, control, label, rows, section_title, text, uuid};
-use crate::workspace::named_control_frame;
+use crate::workspace::navigation_control;
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
-use tracewave_core::{Error, HistoryStatus, Result};
+use tracewave_core::{Error, HistoryStatus, Project, Result};
 use super::rule_results::LinkedForm;
 use uuid::Uuid;
 
@@ -12,6 +12,7 @@ mod check;
 mod components;
 mod draft;
 mod edit;
+mod evidence;
 mod remove;
 use check::Verification;
 use components::Components;
@@ -51,15 +52,17 @@ pub(super) struct Connections
 
 impl Connections
 {
-    fn new(report: Value, cx: &mut Context<Workspace>) -> Self
+    /// @brief 현재 규칙과 별도로 전체 도체의 검사 이력을 연다.
+    fn new(project: &Project, report: Value, cx: &mut Context<Workspace>) -> Self
     {
         let selected = rows(&report["records"]).first().and_then(|row| uuid(&row["id"]));
         Self { report, selected, offset: 0, back: cx.focus_handle().tab_index(65).tab_stop(true),
-            previous: cx.focus_handle().tab_index(78).tab_stop(true), next: cx.focus_handle().tab_index(79).tab_stop(true),
+            previous: cx.focus_handle().tab_index(80).tab_stop(true), next: cx.focus_handle().tab_index(81).tab_stop(true),
             new_focus: cx.focus_handle().tab_index(68).tab_stop(true), edit_focus: cx.focus_handle().tab_index(69).tab_stop(true),
             remove_focus: cx.focus_handle().tab_index(70).tab_stop(true),
             undo_focus: cx.focus_handle().tab_index(71).tab_stop(true), redo_focus: cx.focus_handle().tab_index(72).tab_stop(true),
-            draft: None, removal: None, pending: None, from_results: false, verification: Verification::new(cx), components: Components::new(cx), error: None }
+            draft: None, removal: None, pending: None, from_results: false, verification: Verification::new(project, cx),
+            components: Components::new(cx), error: None }
     }
 
     pub(super) fn render(&self, from_constraints: bool, history: Option<&HistoryStatus>, cx: &mut Context<Workspace>) -> Div
@@ -99,47 +102,62 @@ impl Connections
             .when_some(self.error.as_deref(), |panel, error| panel.child(div().id("connection-rules-error")
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())));
 
+        let saved = &self.report["revision_id"];
+        let ready = history.is_some() && self.pending.is_none();
+        let panel = panel.child(self.verification.render(saved, ready, !records.is_empty(), cx));
         if records.is_empty()
         {
             return panel.child(label("connection-rules-empty", "저장 개정에 기대 연결 규칙이 없습니다.".to_owned()));
         }
 
-        let saved = &self.report["revision_id"];
-        let ready = history.is_some() && self.pending.is_none();
-        let panel = panel.child(self.verification.render(saved, ready, cx));
         let header = columns(&["연결 이름", "대상 A", "기대 관계", "대상 B", "전기 연결 검사"]).px_2().bg(rgb(0xe3ebf4));
-        let panel = panel.child(label("connection-rules-count", format!("기대 연결 {}~{end} / {}개", self.offset + 1, records.len())))
+        let panel = panel.child(section_title("현재 저장 규칙"))
+            .child(label("connection-rules-count", format!("기대 연결 {}~{end} / {}개", self.offset + 1, records.len())))
             .child(div().flex().flex_wrap().gap_2()
-                .when(self.offset > 0, |panel| panel.child(control("connection-rules-previous", "이전 연결 규칙", 78)
+                .when(self.offset > 0, |panel| panel.child(control("connection-rules-previous", "이전 연결 규칙", 80)
                     .track_focus(&self.previous)
                     .on_click(cx.listener(|view, _, window, cx| view.page_connections(true, window, cx)))))
-                .when(end < records.len(), |panel| panel.child(control("connection-rules-next", "다음 연결 규칙", 79)
+                .when(end < records.len(), |panel| panel.child(control("connection-rules-next", "다음 연결 규칙", 81)
                     .track_focus(&self.next)
                     .on_click(cx.listener(|view, _, window, cx| view.page_connections(false, window, cx))))));
         let table = div().id("connection-rules-list").accessibility_id("connection-rules-list")
                 .role(Role::Group).aria_label("저장 기대 연결과 분리").flex().flex_col().gap_1().child(header)
                 .min_w_0().flex_basis(px(600.)).flex_grow(2.)
-                .children(records[self.offset..end].iter().enumerate().filter_map(|(index, record)| {
+                .children(records[self.offset..end].iter().enumerate().filter_map(|(index, record)|
+                {
                     let id = uuid(&record["id"])?;
                     let name = text(&record["name"]);
                     let relation = text(&record["relation"]);
                     let from = endpoint_label(&record["endpoints"][0]);
                     let to = endpoint_label(&record["endpoints"][1]);
-                    let status = check::status(self.verification.row_for(record, saved, ready));
-                    let caption = format!("{name} · 대상 A {from} · {relation} · 대상 B {to} · {status}");
+                    let status = self.verification.status(record, saved, ready);
                     let active = self.selected == Some(id);
-                    Some(named_control_frame(format!("connection-rule-{id}"), caption, 80 + index as isize)
-                        .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
-                        .child(columns(&[name, from, relation, to, status]))
-                        .on_click(cx.listener(move |view, _, _, cx| view.select_connection(id, cx))))
+                    let mut caption = format!("{name} · 대상 A {from} · {relation} · 대상 B {to} · {status}");
+                    if active
+                    {
+                        caption.push_str(" · 선택됨");
+                    }
+                    let select = navigation_control(format!("connection-rule-{id}"), name, 82 + index as isize, active)
+                        .aria_label(caption)
+                        .on_click(cx.listener(move |view, _, _, cx| view.select_connection(id, cx)));
+                    Some(div().flex().gap_2().px_2().when(active, |row| row.bg(rgb(0xdceaf8)))
+                        .child(div().flex_1().min_w_0().child(select))
+                        .child(div().id(format!("connection-rule-cells-{id}")).flex_basis(px(0.)).flex_grow(4.).min_w_0()
+                            .child(columns(&[from, relation, to, status]))
+                            .cursor_pointer().on_click(cx.listener(move |view, _, _, cx| view.select_connection(id, cx)))))
                 }));
         let record = records.iter().find(|row| uuid(&row["id"]) == self.selected);
         panel.child(div().flex().flex_wrap().gap_3().items_start().child(table)
-            .when_some(record, |panel, record| {
-                let result = self.verification.row_for(record, saved, ready);
-                let current = self.verification.current(saved, ready).zip(uuid(saved));
-                panel.child(details(record, result).when_some(current, |detail, (report, revision)| {
-                    detail.child(self.components.render(record, report, revision, cx))
+            .when_some(record, |panel, record|
+            {
+                let current = self.verification.current(saved, ready);
+                panel.child(details(record, current).when_some(current, |detail, report|
+                {
+                    let Some(selection) = evidence::Selection::read(report, record) else
+                    {
+                        return detail;
+                    };
+                    detail.child(self.components.render(record, report, selection, cx))
                 }))
             }))
     }
@@ -213,7 +231,7 @@ impl Workspace
             {
                 Ok(report) =>
                 {
-                    let connections = Connections::new(report, cx);
+                    let connections = Connections::new(&self.project, report, cx);
                     connections.back.focus(window, cx);
                     band.connections = Some(connections);
                     band.edit_error = None;
@@ -239,7 +257,7 @@ impl Workspace
     pub(super) fn open_connection_from_rule_results(&mut self, revision: Uuid, id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Result<()>
     {
         let report = self.project.desktop_saved_connections(revision)?;
-        let mut connections = Connections::new(report, cx);
+        let mut connections = Connections::new(&self.project, report, cx);
         let index = rows(&connections.report["records"]).iter().position(|row| uuid(&row["id"]) == Some(id))
             .ok_or(Error::Conflict("검사에 기록된 기대 연결이 저장 개정에 없습니다."))?;
         connections.selected = Some(id);
