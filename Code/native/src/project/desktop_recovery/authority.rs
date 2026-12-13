@@ -9,6 +9,8 @@ use uuid::Uuid;
 use super::super::{DesktopProjectHeader, NativeCommand, ReceiptRecord, STATE_FILE, read_bounded};
 use crate::{Error, Result, canonical_hash};
 
+mod request;
+
 #[cfg(test)]
 mod tests;
 
@@ -49,6 +51,12 @@ impl DesktopEditAuthority
         let raw = read_bounded(&path.join(STATE_FILE))?;
         let header = DesktopProjectHeader::parse(&raw)?;
         let journal: Journal = serde_json::from_slice(&raw)?;
+        Self::from_journal(path, command, &header, journal)
+    }
+
+    /// @brief 대조 도중 상태 파일을 다시 읽지 않고 최초로 읽은 한 기록에서 편집을 검증한다.
+    fn from_journal(path: &Path, command: Uuid, header: &DesktopProjectHeader, journal: Journal) -> Result<Self>
+    {
         header.read_document(path,header.saved)?;
         if header.saved != header.head
         {

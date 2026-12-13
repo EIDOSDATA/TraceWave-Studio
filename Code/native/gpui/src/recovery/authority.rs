@@ -1,155 +1,142 @@
-//! @brief 응답을 받지 못한 편집의 명령 ID로 기록자 영수증을 조회한다.
+//! @brief 응답이 없을 때 원래 입력을 유지하면서 프로젝트의 확인된 기록만 읽는다.
 
-use gpui::{Context, Div, Entity, KeyDownEvent, Role, Window, div, prelude::*};
+use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, Subscription, Window, div, prelude::*, rgb};
+use serde_json::Value;
 use std::path::Path;
-use tracewave_core::DesktopEditAuthority;
 use uuid::Uuid;
 
 use crate::note::Note;
 use super::{Studio, control, label, section_title};
 
+mod lookup;
+mod report;
+
+/// @brief 원래 요청의 두 필드를 입력 순서와 공백까지 유지한다.
+#[derive(Clone, PartialEq, Eq)]
+enum Input
+{
+    Identity(String),
+    Key(String, String),
+}
+
 pub(super) struct EditAuthority
 {
     query: Entity<Note>,
+    epoch: Entity<Note>,
+    key: Entity<Note>,
+    by_key: bool,
+    read: FocusHandle,
+    status: FocusHandle,
     pending: Option<Uuid>,
-    result: Option<Result<DesktopEditAuthority,String>>,
+    submitted: Option<Input>,
+    result: Option<Result<Value, String>>,
+    _observers: Vec<Subscription>,
 }
 
 impl EditAuthority
 {
+    /// @brief 원래 요청 키는 결과나 진단 문구에 노출하지 않는다.
+    fn input(&self, cx: &Context<Studio>) -> Option<Input>
+    {
+        if self.by_key
+        {
+            Some(Input::Key(self.epoch.read(cx).committed_value()?.to_owned(),
+                self.key.read(cx).committed_value()?.to_owned()))
+        }
+        else
+        {
+            Some(Input::Identity(self.query.read(cx).committed_value()?.to_owned()))
+        }
+    }
+
+    /// @brief 잘못된 값이거나 명령을 바꿨다면 앞선 성공과 실패를 모두 지운다.
+    fn invalidate(&mut self)
+    {
+        self.submitted = None;
+        self.result = None;
+        self.pending = None;
+    }
+
+    /// @brief 편집기와 주요 조작은 고정하고 긴 검증 표만 독립적으로 스크롤한다.
     pub(super) fn render(&self, path: &Path, cx: &mut Context<Studio>) -> Div
     {
-        let result = self.result.as_ref().filter(|report| match report
+        let mode = if self.by_key { "명령·작업·발행 ID로 확인" } else { "원래 요청 키로 확인" };
+        let panel = div().w_full().max_w(gpui::rems(58.)).max_h(gpui::relative(1.)).min_h_0()
+            .flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c)).p_4()
+            .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd5deea))
+            .on_key_down(cx.listener(Studio::authority_key))
+            .child(div().flex_none().flex().flex_wrap().gap_2().items_center().p_2().bg(rgb(0xf4f7fb))
+                .child(section_title("변경 결과 확인").flex_1())
+                .child(control("edit-authority-mode", mode, 6)
+                    .on_click(cx.listener(|studio, _, window, cx| studio.switch_authority_input(window, cx)))))
+            .child(label("edit-authority-path", crate::recent_projects::display_path(path)))
+            .child(label("edit-authority-policy",
+                "읽기 전용 · 같은 요청을 다시 보내지 않습니다. 조회 중인 입력은 이 창에서 유지됩니다.".to_owned())
+                .p_2().bg(rgb(0xfff6e6)).text_color(rgb(0x77400b)))
+            .when(!self.by_key, |panel| panel.child(self.query.clone()))
+            .when(self.by_key, |panel| panel.child(self.epoch.clone()).child(self.key.clone()));
+        let content = match &self.result
         {
-            Ok(report) => self.query.read(cx).value().trim().parse::<Uuid>() == Ok(report.command),
-            Err(_) => true,
-        });
-        div().w_full().flex().flex_col().gap_3()
-            .on_key_down(cx.listener(|studio, event: &KeyDownEvent, window, cx| {
-                let Some(view) = studio.recovery.as_ref().and_then(|recovery| recovery.authority.as_ref()) else
-                {
-                    return;
-                };
-                let input = view.query.read(cx);
-                if input.committed_value().is_none()
-                {
-                    return;
-                }
-                match event.keystroke.key.as_str()
-                {
-                    "escape" => studio.close_edit_authority(window,cx),
-                    "enter" if input.focus.is_focused(window) => studio.lookup_edit_authority(cx),
-                    _ => return,
-                }
-                cx.stop_propagation();
-            }))
-            .child(section_title("요청 결과 확인"))
-            .child(label("edit-authority-path",crate::recent_projects::display_path(path)))
-            .child(self.query.clone())
-            .child(div().flex().flex_wrap().gap_2()
-                .child(control("edit-authority-read","상태 다시 확인",8)
-                    .on_click(cx.listener(|studio, _, _, cx| studio.lookup_edit_authority(cx))))
-                .child(control("edit-authority-back","저장본과 복구 후보로 돌아가기",9)
-                    .on_click(cx.listener(|studio, _, window, cx| studio.close_edit_authority(window,cx)))))
-            .when(self.pending.is_some(), |panel| panel.child(status("프로젝트 기록 확인 중",false)))
-            .when_some(result, |panel, result| panel.child(match result
+            _ if self.pending.is_some() => panel.child(self.message("프로젝트 기록 확인 중", false)),
+            Some(Ok(data)) => panel.child(self.message(report::summary(data), false)).child(report::rows(data)),
+            Some(Err(error)) => panel.child(self.message(error, true)),
+            None => panel.child(label("edit-authority-help", if self.by_key
             {
-                Ok(report) => report_rows(report),
-                Err(error) => div().child(status(error,true)),
-            }))
+                "보낸 요청의 request_key_epoch와 request_key를 입력하세요. 키의 앞뒤 공백도 구별합니다."
+            }
+            else
+            {
+                "편집 명령·작업·인계 묶음의 UUID를 입력하세요. 응답에서 ID를 받지 못했다면 원래 요청 키를 사용하세요."
+            }.to_owned())),
+        };
+        content.child(div().flex_none().flex().flex_wrap().items_center().gap_2().pt_2()
+            .child(label("edit-authority-escape", "Esc · 복구 후보로 돌아가기".to_owned()).flex_1())
+            .child(control("edit-authority-back", "저장본과 복구 후보로 돌아가기", 11)
+                .on_click(cx.listener(|studio, _, window, cx| studio.close_edit_authority(window, cx))))
+            .child(crate::workspace::control_frame_base("edit-authority-read", "상태 다시 확인", 9)
+                .child("상태 다시 확인").track_focus(&self.read)
+                .bg(rgb(0x1464ce)).text_color(rgb(0xffffff))
+                .hover(|style| style.bg(rgb(0x1157b3))).focus(|style| style.bg(rgb(0x10488f)))
+                .on_click(cx.listener(|studio, _, window, cx| studio.lookup_edit_authority(window, cx)))))
+    }
+
+    /// @brief 성공·미확인·실패를 접근성 상태로 제공하고 입력 위치를 잃지 않도록 한다.
+    fn message(&self, text: &str, failed: bool) -> gpui::Stateful<Div>
+    {
+        div().id("edit-authority-status").accessibility_id("edit-authority-status").track_focus(&self.status)
+            .role(if failed { Role::Alert } else { Role::Status }).aria_label(text.to_owned())
+            .bg(rgb(if failed { 0xffeeee } else { 0xeaf3ff })).p_2()
+            .border_1().border_color(rgb(0xd5deea)).focus(|item| item.border_color(rgb(0x1464ce)))
+            .child(text.to_owned())
     }
 }
 
 impl Studio
 {
-    /// @brief 선택한 프로젝트에서 원래 명령 ID를 입력할 수 있도록 한다.
-    pub(super) fn open_edit_authority(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 조합 중에는 한글 확정과 취소를 입력기에서 처리한다.
+    fn authority_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(recovery) = self.recovery.as_mut().filter(|view| view.report.is_some() && !view.loading)
-        {
-            let query = cx.new(|cx| Note::new("edit-authority-command","편집 명령 ID",cx).with_tab_index(7));
-            query.read(cx).focus.clone().focus(window,cx);
-            recovery.authority = Some(EditAuthority {query, pending:None, result:None});
-            cx.notify();
-        }
-    }
-
-    fn close_edit_authority(&mut self, window: &mut Window, cx: &mut Context<Self>)
-    {
-        if let Some(recovery) = &mut self.recovery
-        {
-            recovery.authority = None;
-            recovery.authority_focus.focus(window,cx);
-            cx.notify();
-        }
-    }
-
-    /// @brief 최신 기록을 배경에서 검증하고 같은 조회의 결과만 표시한다.
-    fn lookup_edit_authority(&mut self, cx: &mut Context<Self>)
-    {
-        let Some(recovery) = &mut self.recovery else
+        let Some(view) = self.recovery.as_ref().and_then(|r| r.authority.as_ref()) else
         {
             return;
         };
-        let (Some((path,_)),Some(view)) = (&recovery.report,&mut recovery.authority) else
-        {
-            return;
-        };
-        if view.pending.is_some()
+        if view.input(cx).is_none()
         {
             return;
         }
-        let Some(value) = view.query.read(cx).committed_value() else
+        match event.keystroke.key.as_str()
         {
-            return;
-        };
-        let Ok(command) = value.trim().parse::<Uuid>() else
-        {
-            view.result = Some(Err("편집 요청에 사용한 명령 UUID를 입력하십시오.".to_owned()));
-            cx.notify();
-            return;
-        };
-        let path = path.clone();
-        let request = Uuid::new_v4();
-        view.pending = Some(request);
-        view.result = None;
-        cx.spawn(async move |entity, cx| {
-            let report = cx.background_executor().spawn(async move {
-                DesktopEditAuthority::read(&path,command).map_err(|error| error.to_string())
-            }).await;
-            let _ = entity.update(cx, |studio, cx| {
-                if let Some(view) = studio.recovery.as_mut().and_then(|recovery| recovery.authority.as_mut())
-                    .filter(|view| view.pending == Some(request))
-                {
-                    view.pending = None;
-                    view.result = Some(report);
-                    cx.notify();
-                }
-            });
-        }).detach();
-        cx.notify();
+            "escape" => self.close_edit_authority(window, cx),
+            "enter" if view.by_key && view.epoch.read(cx).focus.is_focused(window) =>
+            {
+                view.key.read(cx).focus.clone().focus(window, cx);
+            }
+            "enter" if view.query.read(cx).focus.is_focused(window) || view.key.read(cx).focus.is_focused(window) =>
+            {
+                self.lookup_edit_authority(window, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
     }
-}
-
-fn report_rows(report: &DesktopEditAuthority) -> Div
-{
-    div().flex().flex_col().gap_2()
-        .child(status(if report.receipt.is_some() {"편집 영수증 확인"} else {"기록에서 해당 명령의 영수증을 찾을 수 없습니다."},false))
-        .child(label("edit-authority-identity",format!("명령 ID {}",report.command)))
-        .child(label("edit-authority-project",format!("프로젝트 ID {}",report.project)))
-        .child(label("edit-authority-saved",format!("저장 개정 {}",report.saved)))
-        .child(label("edit-authority-head",format!("현재 등록 개정 {}",report.head)))
-        .when_some(report.receipt.as_ref(), |panel, receipt| panel
-            .child(label("edit-authority-applied",format!("접수 개정 {}",receipt.revision)))
-            .child(label("edit-authority-input",format!("입력 개정 {}",receipt.parents.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))))
-            .child(label("edit-authority-objects",format!("변경 객체 {}개",receipt.changes)))
-            .child(label("edit-authority-sha",format!("접수 개정 정규 SHA-256 {}",receipt.revision_hash)))
-            .child(label("edit-authority-file-sha",format!("접수 개정 파일 SHA-256 {}",receipt.file_hash)))
-            .when_some(receipt.template_instance, |panel, id| panel.child(label("edit-authority-template",format!("템플릿 인스턴스 {id}")))))
-}
-
-fn status(message: &str, failed: bool) -> impl IntoElement
-{
-    div().id("edit-authority-status").accessibility_id("edit-authority-status")
-        .role(if failed {Role::Alert} else {Role::Status}).aria_label(message.to_owned()).child(message.to_owned())
 }

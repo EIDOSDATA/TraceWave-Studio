@@ -354,6 +354,10 @@ impl Render for Studio
         {
             return panel().child(palette.render(self,cx));
         }
+        if let Some(recovery) = self.recovery.as_ref().filter(|view| view.verifying_request())
+        {
+            return panel().items_center().justify_center().bg(rgb(0xe3e9f1)).child(recovery.render(cx));
+        }
         let modal = self.workspace.as_ref().is_some_and(|workspace| {
             let workspace = workspace.read(cx);
             workspace.pcb_import_is_open() || workspace.has_input_review()

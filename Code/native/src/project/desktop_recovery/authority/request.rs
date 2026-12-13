@@ -1,0 +1,149 @@
+//! @brief 요청을 재접수하지 않고 선택한 프로젝트에 등록된 명령·작업·발행 영수증을 조회한다.
+
+use super::{DesktopEditAuthority, DesktopProjectHeader, Error, Journal, Path, Result, STATE_FILE, Uuid, read_bounded};
+use crate::project::{DesktopRecoveryPreview, State, external_key};
+use serde_json::{Value, json};
+
+mod records;
+
+#[cfg(test)]
+mod tests;
+
+/// @brief 공개 요청 키의 해시를 작업 ID나 편집 명령 UUID로 해석하지 않는다.
+#[derive(Clone, Copy)]
+enum Query
+{
+    Id(Uuid),
+    Key(Uuid),
+}
+
+/// @brief 한 종류로 식별한 요청만 영수증 대조를 진행한다.
+enum Request
+{
+    Edit(Uuid),
+    Job(Uuid),
+    Publication(Uuid),
+}
+
+impl DesktopRecoveryPreview
+{
+    /// @brief 명령 ID, 작업 ID 또는 발행 ID로 현재 기록을 조회한다.
+    pub fn lookup_request_id(&self, path: &Path, id: Uuid) -> Result<Value>
+    {
+        self.request_report(path, Query::Id(id))
+    }
+
+    /// @brief 응답에서 ID를 받지 못한 경우 원래 발급 구간과 요청 키를 그대로 결합해 이력만 조회한다.
+    pub fn lookup_request_key(&self, path: &Path, epoch: Uuid, key: &str) -> Result<Value>
+    {
+        if !(1..=128).contains(&key.chars().count()) || key.chars().any(|ch| ch < ' ')
+        {
+            return Err(Error::Schema("원래 요청 키는 제어 문자가 없는 1~128자여야 합니다."));
+        }
+        self.request_report(path, Query::Key(external_key(epoch, key)?))
+    }
+
+    /// @brief 한 번 읽은 상태에서 프로젝트 소유자와 입력 개정을 대조한다. 원래 요청 키는 반환하지 않는다.
+    fn request_report(&self, path: &Path, query: Query) -> Result<Value>
+    {
+        let raw = read_bounded(&path.join(STATE_FILE))?;
+        let header = DesktopProjectHeader::parse(&raw)?;
+        if self.project != header.project_id
+        {
+            return Err(Error::Conflict("선택한 프로젝트가 달라졌습니다. 복구 후보부터 다시 확인하십시오."));
+        }
+        let state: State = serde_json::from_slice(&raw)?;
+        if [header.head, header.saved].iter().any(|id| state.quarantined_revisions.contains(id))
+        {
+            return Err(Error::Integrity("격리된 개정은 복구 기준으로 사용할 수 없습니다."));
+        }
+        let request = query.resolve(&state)?;
+        if !matches!(request, Some(Request::Edit(_)))
+        {
+            header.read_document(path, header.saved)?;
+            if header.head != header.saved
+            {
+                header.read_document(path, header.head)?;
+            }
+        }
+        let receipt = match request
+        {
+            Some(Request::Edit(id)) =>
+            {
+                let journal = Journal { receipts: state.receipts, quarantined_revisions: state.quarantined_revisions };
+                let edit = DesktopEditAuthority::from_journal(path, id, &header, journal)?.receipt
+                    .ok_or(Error::Integrity("해당 명령의 편집 영수증을 확인할 수 없습니다."))?;
+                json!({
+                    "kind": "edit", "id": id, "input": edit.parents[0], "revision": edit.revision,
+                    "canonical": edit.revision_hash, "sha256": edit.file_hash,
+                    "changes": edit.changes, "instance": edit.template_instance,
+                })
+            }
+            Some(Request::Job(id)) => records::job(path, &header, &state, id)?,
+            Some(Request::Publication(id)) => records::publication(path, &header, &state, id)?,
+            None => Value::Null,
+        };
+        let identity = match query
+        {
+            Query::Id(id) => json!(id),
+            Query::Key(_) => receipt["id"].clone(),
+        };
+        Ok(json!({"project": header.project_id, "saved": header.saved, "head": header.head,
+            "identity": identity, "receipt": receipt}))
+    }
+}
+
+impl Query
+{
+    /// @brief 저장 키와 응답의 소유 ID를 구분하고 중복된 결과에서 임의의 한 건을 고르지 않는다.
+    fn resolve(self, state: &State) -> Result<Option<Request>>
+    {
+        let mut found = Vec::new();
+        match self
+        {
+            Self::Id(id) =>
+            {
+                if state.receipts.values().any(|entry| entry.command_id == id)
+                {
+                    found.push(Request::Edit(id));
+                }
+                if state.jobs.values().any(|job| job.id == id)
+                {
+                    found.push(Request::Job(id));
+                }
+                if state.publications.contains_key(&id)
+                {
+                    found.push(Request::Publication(id));
+                }
+            }
+            Self::Key(key) =>
+            {
+                if state.cancellations.contains_key(&key) || state.selection_receipts.contains_key(&key)
+                    || state.study_receipts.contains_key(&key) || state.measurement_receipts.contains_key(&key)
+                    || state.rf_validation_receipts.contains_key(&key) || state.pcb_import_receipts.contains_key(&key)
+                {
+                    return Err(Error::Unsupported("다른 종류의 접수 기록입니다. 원래 작업 또는 발행 ID로 확인하십시오."));
+                }
+                if let Some(edit) = state.receipts.get(&key).filter(|entry| entry.public.is_some())
+                {
+                    found.push(Request::Edit(edit.command_id));
+                }
+                if let Some(job) = state.jobs.get(&key)
+                {
+                    found.push(Request::Job(job.id));
+                }
+                if let Some(entry) = state.archive_receipts.get(&key)
+                {
+                    let package = serde_json::from_value(entry.response["package_id"].clone())
+                        .map_err(|_| Error::Integrity("발행 영수증의 묶음 ID가 없습니다."))?;
+                    found.push(Request::Publication(package));
+                }
+            }
+        }
+        if found.len() > 1
+        {
+            return Err(Error::Integrity("한 식별자에 여러 종류의 영수증이 있습니다."));
+        }
+        Ok(found.pop())
+    }
+}

@@ -128,7 +128,13 @@ impl Publication
 
     fn file_path(&self, project: &Project, create: bool) -> Result<PathBuf>
     {
-        let folder = project.root.join("publications");
+        self.owned_path(&project.root, project.id(), create)
+    }
+
+    /// @brief 기록자와 읽기 전용 복구가 같은 소유 프로젝트와 실제 발행 폴더를 대조한다.
+    fn owned_path(&self, root: &std::path::Path, project: Uuid, create: bool) -> Result<PathBuf>
+    {
+        let folder = root.join("publications");
         if create
         {
             match fs::create_dir(&folder)
@@ -140,7 +146,7 @@ impl Publication
         }
         validate_path(&self.artifact.uri)?;
         if folder.canonicalize()? != folder || !folder.is_dir()
-            || self.project_id != project.id() || !matches!(self.profile.as_str(),PROFILE | HANDOFF_PROFILE)
+            || self.project_id != project || !matches!(self.profile.as_str(),PROFILE | HANDOFF_PROFILE)
             || (self.snapshot_id.is_some() != (self.profile == HANDOFF_PROFILE))
             || !self.artifact.uri.starts_with("projects/")
             || !self.artifact.uri.ends_with(&format!("/handoff/{}.rfad.zip", self.package_id))
@@ -154,6 +160,31 @@ impl Publication
     pub(crate) fn verified_range(&self, project: &Project, start: u64, end: u64) -> Result<Vec<u8>>
     {
         let path = self.file_path(project, false)?;
+        self.read_verified(path, start, end)
+    }
+
+    /// @brief 복구 조회는 기록자 잠금이나 디렉터리 생성 없이 발행 ID와 전체 ZIP 해시를 대조한다.
+    pub(crate) fn verify_recovery(&self, root: &std::path::Path, project: Uuid) -> Result<Uuid>
+    {
+        let expected = if self.profile == HANDOFF_PROFILE
+        {
+            Self::handoff_id(project, &self.review_hash)
+        }
+        else
+        {
+            Uuid::new_v5(&project, format!("archive:{}", self.review_hash).as_bytes())
+        };
+        if expected != self.package_id
+        {
+            return Err(Error::Integrity("발행 ID와 검토 해시가 일치하지 않습니다."));
+        }
+        self.read_verified(self.owned_path(&root.canonicalize()?, project, false)?, 0, 0)?;
+        Ok(self.revision_id)
+    }
+
+    /// @brief 요청 범위와 무관하게 파일 끝까지 읽어 당초 바이트 수와 해시를 확인한다.
+    fn read_verified(&self, path: PathBuf, start: u64, end: u64) -> Result<Vec<u8>>
+    {
         if !fs::symlink_metadata(&path)?.file_type().is_file()
             || !(1..=MAX_ZIP).contains(&self.artifact.bytes)
         {

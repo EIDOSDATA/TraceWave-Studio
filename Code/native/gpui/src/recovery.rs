@@ -66,6 +66,12 @@ impl RecoveryView
         }
     }
 
+    /// @brief 영수증을 대조하는 동안 시작 화면의 편집과 단축키를 잠시 분리한다.
+    pub(super) fn verifying_request(&self) -> bool
+    {
+        self.authority.is_some() && self.report.is_some()
+    }
+
     /// @brief 두 개정의 기록과 실제로 다른 수량을 나란히 표시한다.
     pub(super) fn render(&self, cx: &mut Context<Studio>) -> Div
     {
@@ -73,7 +79,7 @@ impl RecoveryView
             .child(section_title("저장본과 복구 후보"));
         if let (Some(view), Some((path, _))) = (&self.authority, &self.report)
         {
-            return panel.child(view.render(path,cx));
+            return view.render(path, cx);
         }
         if self.publishing
         {
@@ -102,7 +108,7 @@ impl RecoveryView
                 .child(control("recovery-copy-candidate", "복구 사본 만들어 열기", 9).track_focus(&self.copy)
                     .on_click(cx.listener(|studio, event, window, cx|
                         studio.choose_recovery_destination(event, RecoveryCopy::Candidate, window, cx)))))
-            .when(self.report.is_some(), |actions| actions.child(control("recovery-edit-authority","편집 영수증 확인",10)
+            .when(self.report.is_some(), |actions| actions.child(control("recovery-edit-authority","편집·작업·발행 영수증 확인",10)
                 .track_focus(&self.authority_focus).on_click(cx.listener(|studio, _, window, cx| studio.open_edit_authority(window,cx)))))
             .when(!self.loading, |actions| self.archive.controls(actions, cx))
             .child(control("recovery-close", "닫기", 13).on_click(cx.listener(Studio::close_recovery))));
