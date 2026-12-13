@@ -29,7 +29,7 @@ impl PartEditor
             }
             else
             {
-                self.inputs(cx)
+                self.inputs(window.viewport_size().width >= px(1150.), cx)
             };
             let right = panel().child(self.inspection_panel(cx));
             let columns = div().w_full().flex().items_start().gap_3();

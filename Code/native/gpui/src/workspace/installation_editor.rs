@@ -36,6 +36,24 @@ pub(super) struct InstallationEditor
 
 impl InstallationEditor
 {
+    /// @brief 검토 중인 입력이나 미저장 개정이 있으면 현재 화면을 유지한다.
+    pub(super) fn prepare_switch(&mut self, cx: &mut Context<Workspace>) -> bool
+    {
+        if self.departure.is_some()
+        {
+            return false;
+        }
+        let unchanged = self.draft.current(cx).as_ref().ok() == Some(&self.source.fields);
+        super::physical_navigation::can_leave(unchanged, self.review.is_some(), self.applied.is_some(),
+            &mut self.error, cx)
+    }
+
+    /// @brief 설정 화면을 여러 번 옮겨도 처음 진입한 설계 도구로 초점을 되돌린다.
+    pub(super) fn into_origin(self) -> Option<FocusHandle>
+    {
+        self.return_focus
+    }
+
     /// @brief 선택한 설치 조건만 입력기에 복사한다. 기판 도형은 기존 작업 영역의 원본을 공유한다.
     fn new(source: Source, workspace: &Workspace, return_focus: Option<FocusHandle>,
         window: &mut Window, cx: &mut Context<Workspace>) -> Self

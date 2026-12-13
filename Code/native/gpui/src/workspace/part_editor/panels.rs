@@ -116,17 +116,21 @@ impl PartEditor
     }
 
     /// @brief 표시와 내보내기는 독립적으로 바꾸며 해석기가 지원하지 않는 요청도 구별한다.
-    pub(super) fn inputs(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn inputs(&self, paired: bool, cx: &mut Context<Workspace>) -> Div
     {
         let mut form = panel().child(section_title("위치와 회전"))
             .child(label("part-units", "미정은 빈칸 또는 - 로 입력합니다.".to_owned()));
-        for (index, (key, title)) in POSE.iter().enumerate()
+        let mut coordinates = div().w_full().min_w_0().gap_2()
+            .when(paired, |grid| grid.grid().grid_cols(2))
+            .when(!paired, |grid| grid.flex().flex_col());
+        for (index, (key, _)) in POSE.iter().enumerate()
         {
-            form = form.child(label(format!("part-label-{key}"),
-                format!("{title} · 저장값 {}", number(&self.source.report, key))))
-                .child(self.draft.pose[index].row());
+            coordinates = coordinates.child(div().min_w_0().flex().flex_col().gap_1()
+                .child(self.draft.pose[index].row())
+                .child(label(format!("part-label-{key}"),
+                    format!("저장값 {}", number(&self.source.report, key)))));
         }
-        form = form.child(section_title("표시와 포함 범위"));
+        form = form.child(coordinates).child(section_title("표시와 포함 범위"));
         let mut flags = div().flex().flex_wrap().gap_1();
         for (index, (key, title)) in FLAGS.iter().enumerate()
         {
@@ -149,7 +153,6 @@ impl PartEditor
             .when(self.draft.flags[2] && self.source.report["step"].is_object(), |panel| panel
                 .child(label("part-em-warning", "외부 STEP의 해석 포함 요청은 현재 해석기에서 지원하지 않습니다.".to_owned())
                     .text_color(rgb(0x895100))))
-            .child(label("part-reason-label", "변경 사유".to_owned()))
             .child(self.draft.reason.row())
     }
 

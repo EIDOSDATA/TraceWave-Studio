@@ -3,7 +3,7 @@
 use super::model::{Fields, POSE};
 use super::Workspace;
 use crate::note::Note;
-use crate::workspace::scroll_focus;
+use crate::workspace::{scroll_focus, scroll_focus_if};
 use gpui::{App, Context, Div, Entity, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*};
 use tracewave_core::{Error, Result};
 
@@ -33,7 +33,15 @@ impl Input
         let note = cx.new(|cx| Note::new(format!("part-{key}"), title, cx)
             .with_value(value).select_initial_value().with_tab_index(order));
         let anchor = ScrollAnchor::for_handle(scroll.clone());
-        let focus = scroll_focus(&note.read(cx).focus.clone(), &anchor, window, cx);
+        let focus = if key == "x"
+        {
+            scroll_focus_if(&note.read(cx).focus.clone(), &anchor,
+                |window| window.viewport_size().width < gpui::px(1024.), window, cx)
+        }
+        else
+        {
+            scroll_focus(&note.read(cx).focus.clone(), &anchor, window, cx)
+        };
         Self
         {
             key,

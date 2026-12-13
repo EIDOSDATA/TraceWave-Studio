@@ -40,6 +40,24 @@ pub(super) struct StackEditor
 
 impl StackEditor
 {
+    /// @brief 검토 중인 입력이나 미저장 개정이 있으면 현재 화면을 유지한다.
+    pub(super) fn prepare_switch(&mut self, cx: &mut Context<Workspace>) -> bool
+    {
+        if self.closing_window.is_some()
+        {
+            return false;
+        }
+        let unchanged = self.fields(cx).as_ref().ok() == Some(&self.source.fields);
+        super::physical_navigation::can_leave(unchanged, self.review.is_some(), self.applied.is_some(),
+            &mut self.error, cx)
+    }
+
+    /// @brief 설정 화면을 여러 번 옮겨도 처음 진입한 설계 도구로 초점을 되돌린다.
+    pub(super) fn into_origin(self) -> Option<FocusHandle>
+    {
+        self.return_focus
+    }
+
     /// @brief 읽은 원본과는 별도로 편집란을 만들고 변경 시 검토 유효성을 검사한다.
     fn new(source: Source, title: SharedString, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {

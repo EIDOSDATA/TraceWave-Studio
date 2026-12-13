@@ -19,6 +19,7 @@ mod board_edit;
 mod commands;
 mod compact_design;
 mod design_panels;
+mod physical_navigation;
 mod draw_geometry;
 mod geometry_properties;
 mod job_view;
@@ -852,25 +853,26 @@ impl Render for Workspace
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         self.observe_board_window(window, cx);
+        use physical_navigation::Page;
         if let Some(editor) = &self.stack_editor
         {
-            return editor.render(window, cx);
+            return self.physical_page(Page::Stack, editor.render(window, cx), cx);
         }
         if let Some(editor) = &self.surface_editor
         {
-            return editor.render(window, cx);
+            return self.physical_page(Page::Surface, editor.render(window, cx), cx);
         }
         if let Some(editor) = &self.scenario_editor
         {
-            return editor.render(window, cx);
+            return self.physical_page(Page::Scenario, editor.render(window, cx), cx);
         }
         if let Some(editor) = &self.installation_editor
         {
-            return editor.render(window, cx);
+            return self.physical_page(Page::Installation, editor.render(window, cx), cx);
         }
         if let Some(editor) = &self.part_editor
         {
-            return editor.render(window, cx);
+            return self.physical_page(Page::Part, editor.render(window, cx), cx);
         }
         let viewport = window.viewport_size();
         let compact = self.compact_design.update(viewport.width,cx);
