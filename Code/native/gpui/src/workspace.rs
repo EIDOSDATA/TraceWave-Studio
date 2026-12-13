@@ -24,6 +24,7 @@ pub(crate) use focus_reveal::FocusTarget;
 mod physical_navigation;
 mod draw_geometry;
 mod geometry_properties;
+mod input_review;
 mod job_view;
 mod literature;
 mod object_name;
@@ -133,7 +134,7 @@ pub struct Workspace
 
 impl Workspace
 {
-    /// @brief 미적용 목표 입력이 있으면 이동 결정을 먼저 표시한다.
+    /// @brief 미적용 목표·설계 입력이 있으면 이동 결정을 먼저 표시한다.
     fn request_navigation(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>)
     {
         if pane == self.pane || !self.request_target_departure(TargetDeparture::Navigate(pane),window,cx)
@@ -910,8 +911,9 @@ impl Render for Workspace
         self.save_revision_focus.get_or_insert_with(|| cx.focus_handle().tab_index(19).tab_stop(true));
         if let Some(review) = &self.target_departure
         {
-            return div().id("project-target-input-review").w_full().flex_1().min_h_0().overflow_y_scroll()
-                .track_scroll(&self.scroll).child(div().w_full().flex().justify_center().py_8().child(review.render(cx)));
+            return div().id("project-target-input-review").accessibility_id("project-target-input-review")
+                .role(gpui::Role::Group).aria_label("미적용 입력 확인").w_full().flex_1().min_h_0()
+                .flex().items_center().justify_center().p_3().bg(rgb(0xe3e9f1)).child(review.render(cx));
         }
         if let Some(import) = &self.pcb_import
         {

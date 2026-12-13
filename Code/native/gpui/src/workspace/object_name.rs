@@ -7,6 +7,7 @@ use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
 mod context;
+mod departure;
 mod list;
 #[cfg(test)]
 mod tests;
@@ -42,6 +43,7 @@ pub(super) struct NameEdit
     temporary: bool,
     name: Entity<Note>,
     return_focus: FocusHandle,
+    apply_focus: FocusHandle,
     applied: bool,
 }
 
@@ -52,6 +54,7 @@ impl NameEdit
         let name = self.name.read(cx);
         let committed = name.committed_value().is_some();
         let input_focus = name.focus.clone();
+        let applied_name = self.applied.then(|| name.value().to_owned());
         let id = self.id;
         let kind = object_kind(self.kind).map_or("객체", |(_, label)| label);
         div().id("object-name-editor").accessibility_id("object-name-editor").role(Role::Group).aria_label("이름 바꾸기")
@@ -60,11 +63,14 @@ impl NameEdit
             .child(label("object-name-target", format!("{kind} · {}", self.label)))
             .when_some(self.geometry.clone(), |panel, text| panel.child(label("object-name-context", text)))
             .when(self.temporary, |panel| panel.child(label("object-name-temporary", "이름 미지정 · 임시 표시".to_owned())))
-            .child(self.name.clone())
+            .when(!self.applied, |panel| panel.child(self.name.clone()))
+            .when_some(applied_name, |panel, value| panel.child(label("object-name-value", value))
+                .child(label("object-name-read-only", "이름은 적용되었습니다. 새로 편집하려면 먼저 개정을 확인하고 저장하십시오.".to_owned())))
             .when_some(error, |panel, error| panel.child(div().id("object-name-error").accessibility_id("object-name-error")
                 .role(Role::Alert).aria_label(error.to_owned()).text_sm().text_color(rgb(0x9a2719)).child(error.to_owned())))
             .child(div().flex().flex_wrap().gap_2()
                 .child(control("object-name-apply", if self.applied { "적용한 이름 다시 확인" } else { "이름 변경" }, 51)
+                    .track_focus(&self.apply_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.apply_object_name(window, cx))))
                 .when(!self.applied, |actions| actions.child(control("object-name-cancel", "취소", 52)
                     .on_click(cx.listener(|view, _, window, cx| view.cancel_object_name(window, cx))))))
@@ -172,7 +178,8 @@ impl Workspace
             let name = cx.new(|cx| Note::new("object-name-value", "새 표시 이름", cx)
                 .with_value(label.clone()).select_initial_value().with_tab_index(50));
             Ok(NameEdit { revision, command: Uuid::new_v4(), id, kind, geometry, show_id: false, navigation: None,
-                label, temporary: response["name_state"] == "temporary", name, return_focus, applied: false })
+                label, temporary: response["name_state"] == "temporary", name, return_focus,
+                apply_focus: cx.focus_handle().tab_index(51).tab_stop(true), applied: false })
         })();
         match result
         {
@@ -190,7 +197,7 @@ impl Workspace
     }
 
     /// @brief 이름만 새 개정에 적용하고 주 창의 저장 흐름으로 돌아간다.
-    fn apply_object_name(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn apply_object_name(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(mut editor) = self.object_name.take() else
         {
@@ -222,7 +229,14 @@ impl Workspace
             }
             Err(error) =>
             {
-                editor.name.read(cx).focus.clone().focus(window, cx);
+                if editor.applied
+                {
+                    editor.apply_focus.focus(window, cx);
+                }
+                else
+                {
+                    editor.name.read(cx).focus.clone().focus(window, cx);
+                }
                 self.object_name = Some(editor);
                 self.error = Some(match &error
                 {
@@ -238,7 +252,8 @@ impl Workspace
         cx.notify();
     }
 
-    fn cancel_object_name(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 명시적 취소 또는 검토한 초안 버리기에서만 진입 당시의 선택과 초점을 복원한다.
+    pub(super) fn cancel_object_name(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if self.object_name.as_ref().is_some_and(|editor| !editor.applied)
         {

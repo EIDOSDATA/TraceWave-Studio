@@ -47,6 +47,15 @@ pub(super) struct SourceView
     notice: Option<(String,bool)>,
 }
 
+impl SourceView
+{
+    /// @brief 속성 초안의 이탈을 취소하면 기존 출처 페이지와 뒤로 가기 초점을 보존한다.
+    pub(super) fn return_focus(&self) -> gpui::FocusHandle
+    {
+        self.focus.handle()
+    }
+}
+
 impl Workspace
 {
     /// @brief 속성 초안을 유지하면서 같은 도체의 현재 출처 화면을 연다.
