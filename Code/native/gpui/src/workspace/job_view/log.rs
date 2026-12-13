@@ -1,18 +1,23 @@
-//! @brief 선택한 완료 해석의 봉인 로그를 확인하고 읽을 수 있는 크기로 표시한다.
+//! @brief 원본을 읽을 때 봉인 근거를 확인하고 표시용 줄바꿈과 원문 바이트를 분리한다.
+
+mod layout;
+#[cfg(test)]
+mod tests;
 
 use std::ops::Range;
-
 use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
-use tracewave_core::Project;
+use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
-use super::{Workspace, control, label, named_control, section_title, text};
+use super::{Workspace, command, control, events::action, identity, label, named_control, section_title, text};
 
 const PAGE_BYTES: usize = 1024;
 
+/// @brief 실행 작업의 원래 입력과 검증을 통과한 파일의 출처만 함께 보관한다.
 pub(super) struct LogView
 {
+    pub(super) owner: Uuid,
     job: Uuid,
     run: String,
     input: String,
@@ -22,106 +27,106 @@ pub(super) struct LogView
     content: String,
     pages: Vec<Range<usize>>,
     page: usize,
+    checked: Option<Result<()>>,
 }
 
 impl LogView
 {
-    /// @brief 원본을 보존하며 화면에 쓸 텍스트와 페이지 범위를 만든다.
-    fn new(job: Uuid, run: String, input: String, path: String, raw: &[u8], reference: Value) -> Self
+    /// @brief 사용자 로그를 변경하지 않고 화면용 문자열에만 UTF-8 대체와 줄바꿈을 적용한다.
+    fn open(project: &Project, job: Uuid, run: String, input: String, path: String) -> Result<Self>
     {
-        let decoded = String::from_utf8_lossy(raw);
+        let (raw, reference) = read(project, job, &run, &input, &path)?;
+        let decoded = String::from_utf8_lossy(&raw);
         let original_utf8 = matches!(&decoded, std::borrow::Cow::Borrowed(_));
         let content = decoded.replace("\r\n", "\n").replace('\r', "\n");
         let pages = page_ranges(&content);
-        Self { job, run, input, path, reference, original_utf8, content, pages, page: 0 }
+        Ok(Self
+        {
+            owner: Uuid::new_v4(),
+            job,
+            run,
+            input,
+            path,
+            reference,
+            original_utf8,
+            content,
+            pages,
+            page: 0,
+            checked: None,
+        })
     }
 
-    /// @brief 작업 입력 개정과 현재 편집 개정, 봉인 정보 및 선택한 페이지를 제공한다.
-    pub(super) fn render(&self, project: &Project, focus: &FocusHandle, cx: &mut Context<Workspace>) -> Div
+    /// @brief 같은 파일명으로 대체된 다른 자료를 받아들이지 않고 봉인 원문과 다시 비교한다.
+    fn recheck(&self, project: &Project) -> Result<()>
     {
-        let content = self.pages.get(self.page).map_or("", |range| &self.content[range.clone()]);
-        let page_status = format!("{} / {} 페이지", self.page + 1, self.pages.len());
-        div().w_full().flex().flex_col().gap_2()
-            .child(section_title("로그와 진단"))
-            .child(control("job-log-back", "선택 작업으로 돌아가기", 28).self_start().track_focus(focus)
-                .on_click(cx.listener(|workspace, _, window, cx| workspace.open_jobs(window, cx))))
-            .child(label("job-log-job", format!("작업 {}", self.job)))
-            .child(label("job-log-run", format!("해석 실행 {}", self.run)))
-            .child(label("job-log-input-revision", format!("실행 입력 개정 {}", self.input)))
-            .child(label("job-log-current-revision", format!("현재 편집 개정 {}", project.head())))
-            .child(label("job-log-path", format!("원문 {}", self.path)))
-            .child(label("job-log-proof", format!("봉인 확인 · {}바이트 · SHA-256 {}",
-                self.reference["bytes"], text(&self.reference["sha256"]))))
-            .when(!self.original_utf8, |panel| panel.child(label("job-log-encoding",
-                "원문에 UTF-8로 표시할 수 없는 바이트가 있어 대체 문자를 사용했습니다.".to_owned())))
-            .child(div().flex().gap_2()
-                .when(self.page > 0, |panel| panel.child(page_button(
-                    "job-log-previous", "이전 로그 페이지", 29, self.page - 1, cx)))
-                .when(self.page + 1 < self.pages.len(), |panel| panel.child(page_button(
-                    "job-log-next", "다음 로그 페이지", 30, self.page + 1, cx))))
-            .child(div().id("job-log-page").accessibility_id("job-log-page").role(Role::Status)
-                .aria_label(page_status.clone()).child(page_status))
-            .child(label("job-log-content", content.to_owned()).font_family("Consolas").p_3()
-                .border_1().border_color(rgb(0xd0d8e3)).bg(rgb(0xf8fafc)))
+        let (_, current) = read(project, self.job, &self.run, &self.input, &self.path)?;
+        if current != self.reference
+        {
+            return Err(Error::Integrity("현재 로그의 원본 참조가 열 때 확인한 기록과 다릅니다."));
+        }
+        Ok(())
     }
 }
 
-/// @brief 완료 작업에 봉인된 원문에만 열기 버튼을 제공한다.
+/// @brief 앞서 선택한 완료 작업의 실행과 입력 개정이 여전히 같을 때만 코어에서 원문을 읽는다.
+fn read(project: &Project, job: Uuid, run: &str, input: &str, path: &str) -> Result<(Vec<u8>, Value)>
+{
+    let same = project.desktop_job_list().iter().any(|row|
+    {
+        identity(&row["id"]) == Some(job) && row["run_id"] == run && row["state"] == "completed"
+            && text(&row["revision"]) == input
+    });
+    if !same
+    {
+        return Err(Error::Conflict("선택한 작업과 현재 기록의 실행 또는 입력 개정이 다릅니다."));
+    }
+    let (raw, reference) = project.desktop_job_log(job, path)?;
+    if !matches_source(&reference, run, path, raw.len())
+    {
+        return Err(Error::Integrity("해석 로그의 경로 또는 원본 크기가 선택한 실행과 다릅니다."));
+    }
+    Ok((raw, reference))
+}
+
+/// @brief 바이트 해시 검증은 코어에서 맡고 화면의 실행·상대 파일과 새 참조를 추가 대조한다.
+fn matches_source(reference: &Value, run: &str, path: &str, bytes: usize) -> bool
+{
+    reference["bytes"].as_u64() == Some(bytes as u64)
+        && reference["uri"].as_str().is_some_and(|uri| uri.ends_with(&format!("/runs/{run}/{path}")))
+        && reference["sha256"].as_str().is_some_and(|sha| sha.len() == 64
+            && sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
+/// @brief 완료 작업에서 사용자가 고른 원문만 열고 키보드와 접근성 명령에 같은 출처 검사를 적용한다.
 pub(super) fn buttons(job: Uuid, row: &Value, detail: &Value, cx: &mut Context<Workspace>) -> Div
 {
-    div().flex().flex_wrap().gap_2().children(detail["sealed_logs"].as_array().into_iter().flatten().enumerate()
-        .filter_map(|(index, log)| {
+    div().flex().flex_wrap().gap_2().children(detail["sealed_logs"].as_array().into_iter().flatten()
+        .enumerate().filter_map(|(index, log)|
+        {
             let path = log.as_str()?.to_owned();
             let run = text(&row["run_id"]).to_owned();
             let input = text(&row["revision"]).to_owned();
-            Some(named_control(format!("job-open-log-{index}"), format!("{path} 열기"), 49 + index as isize)
-                .on_click(cx.listener(move |workspace, _, window, cx| {
-                    workspace.open_job_log(job, &run, &input, &path, window, cx);
-                })))
-        }))
-}
-
-impl Workspace
-{
-    /// @brief 선택 작업의 봉인 로그가 검증되면 본문을 열고 되돌아가기 버튼에 초점을 둔다.
-    fn open_job_log(&mut self, job: Uuid, run: &str, input: &str, path: &str,
-        window: &mut Window, cx: &mut Context<Self>)
-    {
-        let Some(view) = self.jobs.as_mut() else
-        {
-            return;
-        };
-        match self.project.desktop_job_log(job, path)
-        {
-            Ok((raw, reference)) =>
+            let button = named_control(format!("job-open-log-{index}"), format!("{path} 열기"), 49 + index as isize);
+            Some(command(button, Some(job), cx, move |workspace, window, cx|
             {
-                view.log = Some(LogView::new(job, run.to_owned(), input.to_owned(), path.to_owned(), &raw, reference));
-                self.error = None;
-                view.log_focus.focus(window, cx);
-                self.scroll.set_offset(Default::default());
-            }
-            Err(error) => self.error = Some(error.to_string()),
-        }
-        cx.notify();
-    }
-}
-
-/// @brief 페이지를 전환한 뒤 상단의 되돌아가기 버튼부터 다시 탐색할 수 있게 한다.
-fn page_button(id: &'static str, title: &'static str, tab: isize, page: usize, cx: &mut Context<Workspace>)
-    -> gpui::Stateful<Div>
-{
-    control(id, title, tab).on_click(cx.listener(move |workspace, _, window, cx| {
-        if let Some(view) = workspace.jobs.as_mut()
-        {
-            if let Some(log) = view.log.as_mut()
-            {
-                log.page = page;
-                view.log_focus.focus(window, cx);
-                workspace.scroll.set_offset(Default::default());
+                let Some(view) = workspace.jobs.as_mut() else
+                {
+                    return;
+                };
+                match LogView::open(&workspace.project, job, run.clone(), input.clone(), path.clone())
+                {
+                    Ok(log) =>
+                    {
+                        view.log = Some(log);
+                        workspace.error = None;
+                        view.log_focus.focus(window, cx);
+                        workspace.scroll.set_offset(Default::default());
+                    }
+                    Err(error) => workspace.error = Some(error.to_string()),
+                }
                 cx.notify();
-            }
-        }
-    }))
+            }))
+        }))
 }
 
 /// @brief 코드 포인트를 분할하지 않고, 가능하면 줄 끝에서 페이지를 나눈다.
@@ -139,21 +144,4 @@ fn page_ranges(content: &str) -> Vec<Range<usize>>
     }
     pages.push(start..content.len());
     pages
-}
-
-#[cfg(test)]
-mod tests
-{
-    use super::*;
-
-    #[test]
-    fn pages_preserve_multibyte_lines()
-    {
-        let content = format!("{}\n겨울\n{}", "한".repeat(250), "글".repeat(1000));
-        let pages = page_ranges(&content);
-        assert_eq!(&content[pages[0].clone()], format!("{}\n겨울\n", "한".repeat(250)));
-        assert!(pages.iter().all(|range| range.len() <= PAGE_BYTES));
-        assert_eq!(pages.iter().map(|range| &content[range.clone()]).collect::<String>(), content);
-        assert_eq!(page_ranges(""), vec![0..0]);
-    }
 }
