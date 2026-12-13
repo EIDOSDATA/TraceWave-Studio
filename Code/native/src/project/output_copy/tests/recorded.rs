@@ -4,6 +4,7 @@ use super::*;
 use crate::project::recorded_fixture::open_copy;
 
 mod publication;
+mod scope;
 
 const ENVIRONMENT: &str = "TRACEWAVE_S50_JOB";
 const SAVED: &str = "7a686e03-376d-43e0-8087-bbfad599eec3";

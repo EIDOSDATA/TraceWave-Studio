@@ -1,0 +1,110 @@
+//! @brief 전층 제조 파일의 생성 전 검토와 과거 게시·재검수 기록을 서로 다른 근거로 표시한다.
+
+use super::*;
+
+mod history;
+mod plan;
+mod table;
+#[cfg(test)]
+mod tests;
+
+pub(super) struct Review
+{
+    pub(super) heading: FocusTarget,
+    toggle: FocusTarget,
+    specs: FocusTarget,
+    open_for: Option<String>,
+}
+
+impl Review
+{
+    /// @brief 보존 출력에서 돌아와도 현재 검토의 제목과 파일 명세를 찾을 수 있게 한다.
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    {
+        Self
+        {
+            heading: FocusTarget::new(201,window,cx),
+            toggle: FocusTarget::new(202,window,cx),
+            specs: FocusTarget::new(203,window,cx),
+            open_for: None,
+        }
+    }
+
+    /// @brief 봉인본이나 형식이 바뀌면 이전 명세의 펼침 상태를 가져오지 않는다.
+    pub(super) fn reset(&mut self)
+    {
+        self.open_for = None;
+    }
+}
+
+/// @brief 검토한 묶음의 제목에 반환 초점을 두고 내용이 막힌 경우에도 이유를 제공한다.
+pub(super) fn panel(view: &OutputView, cx: &mut Context<Workspace>) -> Div
+{
+    let job = &view.preview["desktop_cam"]["job"];
+    let files = rows(&job["FilesAttributes"]);
+    let heading = div().id("pcb-job-heading").accessibility_id("pcb-job-heading")
+        .role(Role::Group).aria_label("제조 파일 묶음 · 파일과 역할, 생성 및 검수 상태")
+        .border_1().border_color(rgb(0xd5deea)).p_2().bg(rgb(0xf4f7fb))
+        .focus(|style| style.border_color(rgb(0x1464ce)))
+        .child("제조 파일 묶음 · 생성 전 검토");
+    let mut body = div().w_full().min_w_0().flex().flex_col().gap_2()
+        .child(view.pcb.job.heading.track_section(heading));
+    if files.is_empty() || view.preview["can_build"] != true
+    {
+        return body.child(label("pcb-job-review-blocked",
+            "이 원본의 제조 파일 목록을 확정하지 못했습니다. 검토 문제를 먼저 확인하십시오.".to_owned()));
+    }
+    body = body.child(label("pcb-job-planned",
+        format!("생성 전 · 제조 파일 {}개와 검증·원본 자료 3개 예정", files.len() + 1)));
+    if let Some(dimensions) = plan::dimensions(job)
+    {
+        body = body.child(label("pcb-job-board-size",dimensions));
+    }
+    let table = table::render("pcb-job-plan", "생성 전의 제조 파일과 등록 자료", plan::entries(files));
+    body.child(table).child(plan::limits(files))
+        .child(view.job_specs(job, cx))
+}
+
+impl OutputView
+{
+    /// @brief 검토 해시가 같은 경우에만 실제 적층 원문을 펼치고 닫을 때 명세 단추로 돌아간다.
+    fn job_specs(&self, job: &Value, cx: &mut Context<Workspace>) -> Div
+    {
+        let token = self.preview["review_hash"].as_str().map(str::to_owned);
+        let state = &self.pcb.job;
+        let open = token.is_some() && state.open_for == token;
+        let title = if open { "파일 역할 / 명세 닫기" } else { "파일 역할 / 명세 보기" };
+        let toggle = command(control("pcb-job-toggle-specs", title, 202).aria_expanded(open),cx,move |view,_,_|
+        {
+            if view.mode != Mode::Pcb || view.pcb.tab != Tab::Job || !view.detail.is_null()
+                || token.is_none() || view.preview["review_hash"].as_str() != token.as_deref()
+            {
+                return Ok(None);
+            }
+            let state = &mut view.pcb.job;
+            if state.open_for == token
+            {
+                state.reset();
+                Ok(Some(state.toggle.handle()))
+            }
+            else
+            {
+                state.open_for = token.clone();
+                Ok(Some(state.specs.handle()))
+            }
+        });
+        div().min_w_0().flex().flex_col().gap_1()
+            .child(div().flex().child(state.toggle.track(toggle)))
+            .when(open, |body| body.child(plan::specifications(job,state)))
+    }
+
+    /// @brief 과거 기록을 선택했을 때 현재 화면의 적층이나 미리보기 해시를 넣지 않는다.
+    pub(in crate::output_view) fn job_artifacts(&self) -> Option<Div>
+    {
+        if self.mode != Mode::Pcb || self.pcb.tab != Tab::Job || self.detail["profile"] != "rfad.exchange.cam/0.1"
+        {
+            return None;
+        }
+        Some(history::contents(&self.detail, self.details_open))
+    }
+}

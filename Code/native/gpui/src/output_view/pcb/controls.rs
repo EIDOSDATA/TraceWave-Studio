@@ -13,6 +13,10 @@ impl OutputView
         {
             return Some(handle);
         }
+        if self.pcb.tab == Tab::Job && self.has_review(cx) && !self.preview["pcb_preview"].is_null()
+        {
+            return Some(self.pcb.job.heading.handle());
+        }
         if self.has_review(cx) && matches!(self.pcb.tab, Tab::KiCad | Tab::Gerber)
             && !self.preview["pcb_preview"].is_null() && !rows(&self.preview["pages"]).is_empty()
         {
@@ -30,7 +34,7 @@ impl OutputView
     pub(in crate::output_view) fn manufacturing(&self, cx: &mut Context<Workspace>) -> Div
     {
         let mut contents = div().min_w_0().w_full().flex().flex_col().gap_2()
-            .child(section_title("PCB / CAM 교환"))
+            .child(section_title(if self.pcb.tab == Tab::Job { "제조 파일 묶음" } else { "PCB / CAM 교환" }))
             .child(self.pcb_tabs(cx));
         if self.pcb.tab == Tab::KiCad
         {
@@ -85,7 +89,7 @@ impl OutputView
         {
             Tab::KiCad | Tab::Gerber => contents.child(self.pcb_picture(cx)),
             Tab::Drill => contents.child(self.drill_rows(cx)),
-            Tab::Job => contents.child(self.job_rows()),
+            Tab::Job => contents.child(self.job_rows(cx)),
         };
         contents.child(label("pcb-review-policy",
             "표시 층을 바꿔도 출력 대상은 유지됩니다. 파일을 게시한 뒤 보존 출력에서 별도 재검수를 실행할 수 있습니다.".to_owned())

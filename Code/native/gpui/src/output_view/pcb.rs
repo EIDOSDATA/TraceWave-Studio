@@ -5,6 +5,7 @@ mod controls;
 mod copy;
 mod drill;
 mod evidence;
+mod job;
 mod layers;
 mod selection;
 #[cfg(test)]
@@ -62,6 +63,7 @@ pub(super) struct State
     kinds: [FocusTarget; 2],
     layers: Choices,
     owners: Choices,
+    job: job::Review,
     drill: drill::Selection,
     saving: Option<(Uuid, Uuid)>,
     copy_status: Option<(Uuid, String, bool)>,
@@ -82,6 +84,7 @@ impl State
             kinds: std::array::from_fn(|i| FocusTarget::new(116 + i as isize, window, cx)),
             layers: Choices::new(220, window, cx),
             owners: Choices::new(118, window, cx),
+            job: job::Review::new(window, cx),
             drill: drill::Selection::new(window, cx),
             saving: None,
             copy_status: None,
@@ -127,6 +130,7 @@ impl State
     /// @brief 표시 상태는 검토 형식이나 부품을 바꿀 때만 초기화한다.
     fn clear_display(&mut self)
     {
+        self.job.reset();
         self.display = None;
         self.layers.start = 0;
         self.drill.reset();

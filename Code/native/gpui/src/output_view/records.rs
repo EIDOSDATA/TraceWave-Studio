@@ -189,7 +189,16 @@ impl OutputView
         {
             view = view.child(alert("output-record-error",error.to_owned()));
         }
-        for (index,artifact) in rows(&result["artifacts"]).iter().enumerate()
+        let artifacts = if let Some(package) = self.job_artifacts()
+        {
+            view = view.child(package);
+            &[][..]
+        }
+        else
+        {
+            rows(&result["artifacts"])
+        };
+        for (index,artifact) in artifacts.iter().enumerate()
         {
             if let Some(name) = artifact["uri"].as_str().and_then(|path| path.rsplit('/').next())
             {
