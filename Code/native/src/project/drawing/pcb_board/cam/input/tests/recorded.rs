@@ -86,10 +86,40 @@ fn published_gerber_matches_the_received_layer_roles_polarities_and_counts()
         }
     }
 
+    check_drill_members(records, &files);
     let mask = std::str::from_utf8(&files[2].1).unwrap();
     let ambiguous = mask.replacen("%TF.FilePolarity,Negative*%",
         "%TF.FilePolarity,Positive*%\n%TF.FilePolarity,Negative*%", 1);
     files[2].1 = ambiguous.into_bytes();
     assert!(matches!(receive(&files), Err(Error::Conflict(_))));
     assert_eq!(fs::read(project.root.join("state.json")).unwrap(), before);
+}
+
+/// @brief 보존 Job의 XNC 둘을 전용 판독기로 따로 읽고 같은 형상·속성인지 확인한다.
+fn check_drill_members(records: &[Value], files: &[(&str, Vec<u8>)])
+{
+    for (index, name, role, count) in [(4, "plated.xnc", "plated", 3), (5, "nonplated.xnc", "unplated", 1)]
+    {
+        let (path, bytes) = &files[index];
+        assert_eq!(*path, name);
+        assert!(bytes.starts_with(b"M48"));
+        let separate = super::read_xnc_package(name, bytes, LIMIT).unwrap();
+        assert_eq!(records[index + 1], separate["records"][0]);
+        let entry = &records[0]["data"]["job"]["FilesAttributes"][index];
+        assert_eq!(entry["Path"], name);
+        assert_eq!(entry["FilePolarity"], "Positive");
+        let drill = &records[index + 1]["data"];
+        assert_eq!(drill["schema"], "rfad.xnc-read/0.1");
+        assert_eq!(drill["plating"], role);
+        assert_eq!(drill["unit"], "mm");
+        assert!(drill["file_attributes"].get(".FilePolarity").is_none());
+        let holes = drill["holes"].as_array().unwrap();
+        assert_eq!(holes.len(), count);
+        assert!(holes.iter().all(|hole| hole["tool_diameter_mm"].is_null()));
+    }
+    let slot = &records[5]["data"]["holes"][1];
+    assert_eq!(slot["kind"], "slot");
+    assert_eq!(slot["finished_width_mm"], 0.4);
+    assert_eq!(slot["start_mm"], json!([44.696891, 19.825]));
+    assert_eq!(slot["end_mm"], json!([45.303109, 20.175]));
 }

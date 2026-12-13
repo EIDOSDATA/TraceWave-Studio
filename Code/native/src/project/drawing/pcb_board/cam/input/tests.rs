@@ -63,3 +63,39 @@ fn xnc_rejects_conflicting_roles_without_freezing_other_attributes()
     let conflict = source.replacen("Plated,1,2,PTH", "NonPlated,1,2,NPTH", 1);
     assert!(matches!(read_xnc_package("via.xnc", conflict.as_bytes(), LIMIT), Err(Error::Conflict(_))));
 }
+
+/// @brief 중복 선언의 마지막 원문이 정상이어도 이전 원문을 숨기거나 덮어쓰지 않는다.
+#[test]
+fn gerber_job_refuses_duplicate_input_names_even_before_role_checks()
+{
+    let job = br#"{"FilesAttributes":[{"Path":"mask.gbr","FileFunction":"Soldermask,Top"}]}"#;
+    let image = mask("");
+    for first in [b"M48\n".as_slice(), image.as_bytes()]
+    {
+        let files = [("board.gbrjob", job.as_slice()), ("mask.gbr", first), ("mask.gbr", image.as_bytes())];
+        assert!(matches!(read_job_package(&files, LIMIT), Err(Error::Schema(_))));
+    }
+}
+
+/// @brief 파일명이나 입력 순서에 의존하지 않고 Job 안의 Gerber와 XNC를 각각의 헤더로 구분한다.
+#[test]
+fn gerber_job_dispatches_images_and_drill_by_source_bytes()
+{
+    let job = json!({"FilesAttributes":[
+        {"Path":"holes.dat","FileFunction":"Plated,1,2,PTH","FilePolarity":"Positive"},
+        {"Path":"mask.dat","FileFunction":"Soldermask,Top","FilePolarity":"Negative"}
+    ]}).to_string();
+    let image = mask("");
+    let drill = b"M48\n; #@! TF.FileFunction,Plated,1,2,PTH\nMETRIC\nT01C0.35\n%\nT01\nG05\nX1.0Y2.0\nM30\n";
+    let files = [("mask.dat", image.as_bytes()), ("board.gbrjob", job.as_bytes()), ("holes.dat", drill.as_slice())];
+    let result = read_job_package(&files, LIMIT).unwrap();
+    let records = &result["records"];
+    assert_eq!(records[0]["data"]["job"]["FilesAttributes"][0]["FilePolarity"], "Positive");
+    assert_eq!(records[1]["path"], "holes.dat");
+    assert_eq!(records[1]["data"]["schema"], "rfad.xnc-read/0.1");
+    assert!(records[1]["data"]["file_attributes"].get(".FilePolarity").is_none());
+    assert_eq!(records[2]["data"]["schema"], "rfad.gerber-read/0.1");
+    assert_eq!(records[2]["data"]["file_attributes"][".FilePolarity"], json!(["Negative"]));
+    assert_eq!(result["manufacturing_verified"], false);
+    assert_eq!(result["physics_verified"], false);
+}

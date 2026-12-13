@@ -1,0 +1,100 @@
+//! @brief Gerber 대응표와 실제 벡터 그림에서 같은 파일을 가리키고 XNC 수신 조건을 분리한다.
+
+use super::*;
+
+/// @brief 현재 표시 층의 식별자와 확정 파일명이 모두 맞을 때만 Job에서 역할·극성을 읽는다.
+fn current_file(meta: &Value, files: &[Value]) -> Option<String>
+{
+    let active = uuid(&meta["view_layer_id"])?;
+    let layer = rows(&meta["layers"]).iter().find(|layer|
+    {
+        layer["selected"] == true && uuid(&layer["id"]) == Some(active)
+    })?;
+    let name = layer["target_label"].as_str()?;
+    let file = files.iter().find(|file| file["Path"] == name)?;
+    let (role, polarity) = cam::cam_file_attributes(file);
+    Some(format!("{name} · {role} · {polarity}"))
+}
+
+/// @brief 확정한 Job의 XNC 이름을 그대로 표시한다. 개별 파일 열기와 전체 묶음 수신은 별도로 검수한다.
+fn receiver_warning(files: &[Value]) -> Option<String>
+{
+    let drills = files.iter().filter_map(|file| file["Path"].as_str())
+        .filter(|name| name.ends_with(".xnc")).collect::<Vec<_>>();
+    if drills.is_empty()
+    {
+        return None;
+    }
+    Some(format!("GerbView 10.0.8에서 Job을 열면 XNC에 ‘Unexpected char’ 경고가 날 수 있습니다. \
+        {} 파일은 Excellon 드릴로 따로 확인하십시오. 전체 묶음 수신은 판정 보류입니다.", drills.join(", ")))
+}
+
+/// @brief 폭이 충분하면 왼쪽에 대응표, 오른쪽에 현재 층을 두고 좁은 창에서는 행을 나눈다.
+pub(super) fn layout(mut mapping: Div, picture: Option<Stateful<Div>>, meta: &Value, files: &[Value]) -> Div
+{
+    if let Some(file) = files.iter().find(|file| file["Path"] == "outline.gbr")
+    {
+        let (role, polarity) = cam::cam_file_attributes(file);
+        mapping = mapping.child(label("pcb-gerber-outline",
+            format!("기판 외곽 · {role} · outline.gbr · {polarity} · 포함")));
+    }
+    let panel = div().w_full().min_w_0().flex().flex_wrap().gap_2()
+        .child(mapping.flex_basis(px(496.)).flex_grow(3.))
+        .when_some(picture, |row, picture|
+        {
+            let file = current_file(meta, files).unwrap_or_else(|| "표시 층의 파일 대응 미확정".to_owned());
+            row.child(div().min_w_0().flex_basis(px(272.)).flex_grow(2.).flex().flex_col().gap_1()
+                .child(picture)
+                .child(label("pcb-gerber-active-file", file).p_1().bg(rgb(0xe7f1ff)).text_color(rgb(0x1157b3))))
+        });
+    div().w_full().min_w_0().flex().flex_col().gap_2()
+        .child(panel)
+        .child(label("pcb-gerber-evidence",
+            "Gerber의 명시 형상과 속성만 대조합니다. 급전과 RF 조건은 sidecar.json에 보존합니다.".to_owned()))
+        .when_some(receiver_warning(files), |body, message|
+        {
+            body.child(label("pcb-gerber-xnc-warning", message)
+                .p_2().bg(rgb(0xfff6e8)).text_color(rgb(0x85450b)))
+        })
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    /// @brief 이름이 같은 도체층과 마스크를 이름이나 순번으로 바꿔 연결하지 않는다.
+    #[test]
+    fn gerber_selection_uses_the_reviewed_layer_id_and_file_name()
+    {
+        let bottom = Uuid::from_u128(1);
+        let mask = Uuid::from_u128(2);
+        let mut meta = json!({"view_layer_id":mask,"layers":[
+            {"id":bottom,"name":"중복","selected":true,"target_label":"bottom.gbr"},
+            {"id":mask,"name":"중복","selected":true,"target_label":"mask.gbr"}
+        ]});
+        let files = [json!({"Path":"mask.gbr","FileFunction":"Soldermask,Top","FilePolarity":"Negative"}),
+            json!({"Path":"bottom.gbr","FileFunction":"Copper,L2,Bot","FilePolarity":"Positive"})];
+        assert_eq!(current_file(&meta,&files).as_deref(),Some("mask.gbr · Soldermask,Top · 음 극성"));
+        assert_eq!(current_file(&meta,&files[1..]),None);
+        meta["layers"][1]["selected"] = json!(false);
+        assert_eq!(current_file(&meta,&files),None);
+        meta["view_layer_id"] = json!(bottom);
+        assert_eq!(current_file(&meta,&files).as_deref(),Some("bottom.gbr · Copper,L2,Bot · 양 극성"));
+    }
+
+    /// @brief XNC 없는 기판에는 드릴 파일을 만들어 표시하지 않고 묶음 판정도 추정하지 않는다.
+    #[test]
+    fn gerber_receiver_notice_names_only_the_reviewed_xnc_files()
+    {
+        let files = [json!({"Path":"top.gbr"}), json!({"Path":"plated.xnc"}), json!({"Path":"nonplated.xnc"})];
+        assert!(receiver_warning(&files[..1]).is_none());
+        let partial = receiver_warning(&files[..2]).unwrap();
+        assert!(partial.contains("plated.xnc"));
+        assert!(!partial.contains("nonplated.xnc"));
+        let complete = receiver_warning(&files).unwrap();
+        assert!(complete.contains("Unexpected char"));
+        assert!(complete.contains("plated.xnc, nonplated.xnc"));
+        assert!(complete.contains("판정 보류"));
+    }
+}

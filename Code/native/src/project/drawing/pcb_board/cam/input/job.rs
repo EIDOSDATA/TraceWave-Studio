@@ -23,7 +23,14 @@ pub(super) fn read(files: &[(&str,&[u8])], limit: usize) -> Result<Vec<Value>>
     };
     let job = index(source_text(raw)?)?;
     let entries = job["FilesAttributes"].as_array().ok_or(Error::Schema("Gerber Job의 파일 목록이 필요합니다."))?;
-    let available: BTreeMap<_,_> = files.iter().copied().collect();
+    let mut available = BTreeMap::new();
+    for &(path, bytes) in files
+    {
+        if available.insert(path, bytes).is_some()
+        {
+            return Err(Error::Schema("Gerber Job에 같은 이름으로 선언한 원문이 둘 이상입니다."));
+        }
+    }
     let declared = references(name,entries,&available)?;
     let mut records = Vec::with_capacity(declared.len()+1);
     let mut used = packed_size(name,&job,limit)?;

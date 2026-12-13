@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod gerber;
+
 /// @brief 발행 당시 결과와 저장된 검수 파일의 형식 판정이 일치해야 통과로 표시한다.
 pub(super) fn passed(item: &Value) -> bool
 {
@@ -10,6 +12,7 @@ pub(super) fn passed(item: &Value) -> bool
     item["state"] == "completed" && item["profile"].is_string()
         && item["profile"] == report["profile"] && report["profile"] == saved["profile"]
         && report["status"] == "passed_profile" && saved["status"] == "passed_profile"
+        && (item["profile"] != "rfad.exchange.cam/0.1" || report["reader"] == saved["reader"])
 }
 
 /// @brief 내부 파일 읽기 성공으로 외부 프로그램의 재열기나 실물 검증을 추론하지 않는다.
@@ -90,6 +93,10 @@ fn record_evidence(item: &Value, selected: Option<&Value>) -> Div
         return evidence;
     }
     let reader = &report["reader"];
+    if item["profile"] == "rfad.exchange.cam/0.1" && let Some(images) = gerber::recorded_images(reader)
+    {
+        evidence = evidence.child(images);
+    }
     if let (Some(shapes), Some(edges)) = (reader["shapes"].as_u64(), reader["edge_segments"].as_u64())
     {
         evidence = evidence.child(label("pcb-kicad-verification",

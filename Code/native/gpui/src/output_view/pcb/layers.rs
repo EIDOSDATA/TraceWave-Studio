@@ -5,6 +5,8 @@ use crate::workspace::control_frame_base;
 use gpui::KeyDownEvent;
 use selection::PAGE;
 
+mod gerber;
+
 /// @brief 같은 이름의 다른 층이나 사용 여부가 미정인 층으로 전환하지 않는다.
 pub(super) fn available(review: &Value, id: Uuid) -> bool
 {
@@ -125,18 +127,24 @@ impl OutputView
         let layers = rows(&meta["layers"]);
         let files = rows(&self.preview["desktop_cam"]["job"]["FilesAttributes"]);
         let mut result = div().w_full().min_w_0().flex().flex_col().gap_1();
-        if let Some(page) = rows(&self.preview["pages"]).first()
+        let mut picture = rows(&self.preview["pages"]).first().map(|page|
         {
             let description = page["viewports"][0]["label"].as_str()
                 .filter(|name| !name.trim().is_empty()).unwrap_or("봉인 원본의 PCB 미리보기");
-            result = result.child(div().id("pcb-preview-area").anchor_scroll(Some(self.paper_anchor.clone()))
+            div().id("pcb-preview-area").accessibility_id("pcb-preview-area")
+                .role(Role::Group).aria_label("현재 표시 층의 형상")
+                .anchor_scroll(Some(self.paper_anchor.clone()))
                 .w_full().min_w_0().pt_1().on_key_down(cx.listener(layer_key))
                 .child(paper::preview_panel(Rc::new(page.clone()), description.to_owned(),
-                    "pcb-preview-image", 196., Some(&self.paper_focus))));
+                    "pcb-preview-image", 196., Some(&self.paper_focus)))
+        });
+        if !cam
+        {
+            result = result.when_some(picture.take(), |panel, preview| panel.child(preview));
         }
         let heading = if cam
         {
-            "원본 층 · 파일 역할 · 생성 파일 · 상태"
+            "Gerber 교환 · 원본 층과 제조 파일"
         }
         else
         {
@@ -150,7 +158,14 @@ impl OutputView
             .child(label("pcb-layer-count", format!("포함 {included}개 · 제외 {}개", layers.len() - included))))
             .child(label("pcb-layer-heading", heading.to_owned()));
         let list = &self.pcb.layers;
-        let header = ["원본 층 / 객체", "교환 층 / 의미", "지원 상태", "누락 / 변화"];
+        let header = if cam
+        {
+            ["원본 층", "생성 파일", "포함 상태", "파일 역할 / 극성"]
+        }
+        else
+        {
+            ["원본 층 / 객체", "교환 층 / 의미", "지원 상태", "누락 / 변화"]
+        };
         let mut table = div().id("pcb-layer-table").accessibility_id("pcb-layer-table")
             .role(Role::Table).aria_label("기판 원본과 교환 대상 대응").aria_column_count(4)
             .aria_row_count(layers.len().saturating_sub(list.start).min(PAGE) + 1)
@@ -166,19 +181,13 @@ impl OutputView
         {
             table = table.child(self.layer_row(index, row, files, cx));
         }
-        result = result.child(table)
+        let mapping = div().min_w_0().flex().flex_col().gap_1().child(table)
             .when(layers.len() > PAGE, |panel| panel.child(list.navigation(layers.len(), true, cx)));
         if cam
         {
-            if let Some(file) = files.iter().find(|file| file["Path"] == "outline.gbr")
-            {
-                let (role, polarity) = cam::cam_file_attributes(file);
-                result = result.child(label("pcb-gerber-outline",
-                    format!("기판 외곽 · {role} · outline.gbr · {polarity} · 포함")));
-            }
-            return result.child(label("pcb-gerber-evidence",
-                "외부 파일은 명시 형상과 속성을 담습니다. 급전과 편집 조건은 원본 조건 파일에 보존합니다.".to_owned()));
+            return result.child(gerber::layout(mapping, picture, meta, files));
         }
+        result = result.child(mapping);
         if footprint
         {
             return result.child(label("pcb-footprint-scope",
@@ -212,7 +221,8 @@ impl OutputView
             };
             (format!("{name} · {target} · {status}"), change.to_owned())
         };
-        let active = row["id"] == self.preview["pcb_preview"]["view_layer_id"];
+        let active = row["selected"] == true && row["id"].is_string()
+            && row["id"] == self.preview["pcb_preview"]["view_layer_id"];
         let cell = div().id(format!("pcb-layer-source-{index}")).role(Role::Cell).aria_column_index(0).min_w_0();
         let cell = if let Some(layer) = uuid(&row["id"]) && row["selected"] == true
         {
@@ -235,9 +245,11 @@ impl OutputView
         {
             cell.child(label(format!("pcb-layer-unused-{index}"), name.to_owned()).aria_value(title))
         };
-        div().id(format!("pcb-layer-row-{index}")).role(Role::Row).aria_row_index(index % PAGE + 1)
+        div().id(format!("pcb-layer-row-{index}")).accessibility_id(format!("pcb-layer-row-{index}"))
+            .role(Role::Row).aria_row_index(index % PAGE + 1)
             .grid().grid_cols(4).items_center().gap_1().p_1()
             .when(index % 2 == 1, |line| line.bg(rgb(0xf4f7fb)))
+            .when(cam && active, |line| line.bg(rgb(0xe7f1ff)))
             .child(cell).children([target.to_owned(), status.to_owned(), change].into_iter().enumerate().map(|(i, text)|
             {
                 let id = format!("pcb-layer-cell-{index}-{}", i + 1);
