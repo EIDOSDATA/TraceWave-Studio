@@ -155,6 +155,7 @@ impl Workspace
             return;
         }
         let request = Uuid::new_v4();
+        review.owner = Uuid::new_v4();
         review.pending = Some(request);
         review.notice = Some(("진단을 저장할 경로를 선택하십시오.".to_owned(), false));
         let bundle = review.bundle.clone();
@@ -188,6 +189,7 @@ impl Workspace
             {
                 if let Some(review) = workspace.active_job_diagnostics().filter(|review| review.pending == Some(request))
                 {
+                    review.owner = Uuid::new_v4();
                     review.pending = None;
                     review.notice = Some(status);
                     cx.notify();
@@ -200,6 +202,11 @@ impl Workspace
     /// @brief 다른 검토로 넘어간 경우 이전 저장 결과를 새 화면에 기록하지 않는다.
     fn active_job_diagnostics(&mut self) -> Option<&mut Review>
     {
-        self.jobs.as_mut()?.events.as_mut()?.diagnostic.as_mut()
+        if self.pane != super::Pane::Jobs || self.has_input_review()
+        {
+            return None;
+        }
+        let jobs = self.jobs.as_mut().filter(|jobs| jobs.log.is_none())?;
+        jobs.events.as_mut()?.diagnostic.as_mut()
     }
 }

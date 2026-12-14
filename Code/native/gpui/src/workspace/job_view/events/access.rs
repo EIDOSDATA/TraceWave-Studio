@@ -12,7 +12,7 @@ pub(in crate::workspace::job_view) fn action(
 {
     let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
     {
-        if workspace.pane != super::super::Pane::Jobs
+        if workspace.pane != super::super::Pane::Jobs || workspace.has_input_review()
         {
             return;
         }
@@ -22,8 +22,7 @@ pub(in crate::workspace::job_view) fn action(
             {
                 return Some(log.owner);
             }
-            let events = jobs.events.as_ref()?;
-            Some(events.diagnostic.as_ref().map_or(events.owner, |review| review.owner))
+            jobs.events.as_ref().map(EventView::active_owner)
         });
         if current == Some(owner)
         {

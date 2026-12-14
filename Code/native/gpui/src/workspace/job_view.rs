@@ -119,16 +119,22 @@ impl JobView
     /// @brief 선택한 실행의 로그와 전체 이벤트는 작업표와 별도의 화면으로 연다.
     pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> (Div, Option<Div>)
     {
-        if let Some(log) = &self.log
+        let (owner, (body, inspector)) = if let Some(log) = &self.log
         {
-            return log.render(project, self, cx);
+            (log.owner, log.render(project, self, cx))
         }
-        if let Some(events) = &self.events
+        else if let Some(events) = &self.events
         {
-            return events.render(project, cx);
+            (events.active_owner(), events.render(project, cx))
         }
-        let (body, inspector) = self.render_jobs(project, cx);
-        (body, Some(inspector))
+        else
+        {
+            let (body, inspector) = self.render_jobs(project, cx);
+            return (body, Some(inspector));
+        };
+        // @brief 공개 자동화 이름을 유지하고 선택·검토·로그 쪽마다 하위 접근성 노드를 교체한다.
+        let page = div().id(format!("job-record-{owner}")).w_full().min_w_0().child(body);
+        (div().w_full().min_w_0().child(page), inspector)
     }
 
     /// @brief 같은 행을 다시 골라도 이전 취소 명령은 폐기하고 같은 작업의 조회 안내는 보존한다.
@@ -154,7 +160,7 @@ fn command(
 {
     let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
     {
-        if workspace.pane == Pane::Jobs && workspace.jobs.as_ref().is_some_and(|jobs|
+        if workspace.pane == Pane::Jobs && !workspace.has_input_review() && workspace.jobs.as_ref().is_some_and(|jobs|
             jobs.log.is_none() && jobs.events.is_none() && (owner.is_none() || jobs.selected == owner))
         {
             run(workspace, window, cx);

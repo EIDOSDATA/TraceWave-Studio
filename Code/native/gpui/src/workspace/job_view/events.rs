@@ -1,6 +1,7 @@
 //! @brief 영속 이벤트만 검색하며 선택 시점 상태와 현재 작업의 상태를 분리한다.
 
 mod access;
+mod clipboard;
 mod layout;
 mod search;
 
@@ -27,6 +28,7 @@ pub(super) struct EventView
     owner: Uuid,
     query: Entity<Note>,
     applied: String,
+    _query_change: gpui::Subscription,
     rows: Vec<Value>,
     offset: usize,
     selected: Option<usize>,
@@ -47,8 +49,10 @@ impl EventView
     fn new(project: &Project, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let query = cx.new(|cx| Note::new("job-events-query", "격자, 작업 번호 또는 메시지 검색", cx).with_tab_index(29));
+        let query_change = cx.observe(&query, |_, _, cx| cx.notify());
         Self
         {
+            _query_change: query_change,
             owner: Uuid::new_v4(),
             query,
             applied: String::new(),
@@ -65,6 +69,12 @@ impl EventView
             logs: Vec::new(),
             diagnostic: None,
         }
+    }
+
+    /// @brief 검토를 열면 표의 명령을 감추고 검토 전용 명령만 허용한다.
+    pub(super) fn active_owner(&self) -> Uuid
+    {
+        self.diagnostic.as_ref().map_or(self.owner, |review| review.owner)
     }
 
     /// @brief 다른 행에서 늦게 도착하는 명령을 막고 새 결과에는 복사 성공 표시를 옮기지 않는다.
@@ -143,8 +153,8 @@ impl EventView
         {
             return false;
         };
-        self.applied = query.trim().to_owned();
-        let query = self.applied.to_lowercase();
+        self.applied = query.to_owned();
+        let query = self.applied.trim().to_lowercase();
         self.rows = project.desktop_job_events();
         if !query.is_empty()
         {
@@ -174,13 +184,17 @@ impl Workspace
     }
 
     /// @brief 접근성 버튼과 키보드가 같은 검색 명령을 사용한다.
-    fn search_job_events(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool
+    fn search_job_events(&mut self, owner: Uuid, window: &mut Window, cx: &mut Context<Self>) -> bool
     {
-        let Some(events) = self.jobs.as_mut().and_then(|jobs| jobs.events.as_mut()) else
+        if self.pane != super::Pane::Jobs || self.has_input_review()
+        {
+            return false;
+        }
+        let Some(events) = self.jobs.as_mut().filter(|jobs| jobs.log.is_none()).and_then(|jobs| jobs.events.as_mut()) else
         {
             return false;
         };
-        if events.diagnostic.is_some() || !events.search(&self.project, cx)
+        if events.owner != owner || events.diagnostic.is_some() || !events.search(&self.project, cx)
         {
             return false;
         }
@@ -191,18 +205,15 @@ impl Workspace
         true
     }
 
-    /// @brief 명시적으로 선택한 한 이벤트의 표시 내용과 원본 식별자를 복사한다.
-    fn copy_job_event(&mut self, cx: &mut Context<Self>)
+    /// @brief 검토와 로그를 닫은 상태에서 명시적으로 선택한 한 이벤트만 복사한다.
+    fn copy_job_event(&mut self, request: clipboard::Request, cx: &mut Context<Self>)
     {
-        let Some(events) = self.jobs.as_mut().and_then(|jobs| jobs.events.as_mut()) else
+        let Some(events) = self.jobs.as_mut().filter(|jobs| jobs.log.is_none()).and_then(|jobs| jobs.events.as_mut()) else
         {
             return;
         };
-        if let Some(row) = events.selected_event()
+        if events.diagnostic.is_none() && request.copy(events.owner, events.selected_event(), |item| cx.write_to_clipboard(item))
         {
-            cx.write_to_clipboard(ClipboardItem::new_string(format!(
-                "{}\n작업 {}\n이벤트 {}\n실행 {}\n실행 입력 개정 {}",
-                row_label(row), text(&row["job_id"]), row["seq"], text(&row["run_id"]), text(&row["revision"]))));
             events.copied = true;
             cx.notify();
         }

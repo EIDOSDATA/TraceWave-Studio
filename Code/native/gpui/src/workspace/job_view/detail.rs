@@ -80,7 +80,7 @@ impl JobView
             .when_some(solver_termination::failure(latest), |panel, evidence| panel.child(evidence))
             .when(matches!(selection::source(row), Some(Source::Solver(_))), |panel|
             {
-                panel.child(log::buttons(id, row, &detail, cx))
+                panel.child(log::buttons(self.cancel_generation, id, row, &detail, cx))
             })
             .child(self.artifacts(id, &detail, cx))
             .child(section_title("작업 이벤트").text_sm())

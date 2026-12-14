@@ -25,31 +25,37 @@ impl EventView
         {
             format!("{}~{end}번 · 총 {count}건", self.offset + 1)
         };
+        let owner = self.owner;
+        let pending = self.query.read(cx).committed_value() != Some(self.applied.as_str());
         let body = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c))
             .child(div().flex().flex_wrap().items_center().gap_2().child(section_title("로그와 진단"))
                 .child(action(control("job-events-back", "작업 목록으로 돌아가기", 28), self.owner, cx,
                     |workspace, window, cx| workspace.open_jobs(window, cx))))
             .child(label("job-events-guide", "격자와 단계로 좁히거나 작업 번호를 입력하세요. 예시 · 2.5 mm 재후처리".to_owned()))
             .child(div().min_w_0().child(self.query.clone()).on_key_down(cx.listener(
-                |workspace, event: &KeyDownEvent, window, cx|
+                move |workspace, event: &KeyDownEvent, window, cx|
                 {
-                    if event.keystroke.key == "enter" && workspace.search_job_events(window, cx)
+                    if event.keystroke.key == "enter" && workspace.search_job_events(owner, window, cx)
                     {
                         cx.stop_propagation();
                     }
                 })))
             .child(div().flex().flex_wrap().gap_2().items_center()
-                .child(action(control("job-events-search", "저장된 이벤트 검색", 30), self.owner, cx, |workspace, window, cx|
+                .child(action(control("job-events-search", "저장된 이벤트 검색", 30), self.owner, cx, move |workspace, window, cx|
                 {
-                    workspace.search_job_events(window, cx);
+                    workspace.search_job_events(owner, window, cx);
                 }))
                 .child(div().id("job-events-status").accessibility_id("job-events-status").role(Role::Status)
                     .aria_label(status.clone()).child(status))
                 .when(!self.applied.is_empty(), |row| row.child(label("job-events-applied", format!("검색 조건 {}", self.applied)))))
+            .when(pending, |panel| panel.child(div().id("job-events-unapplied").accessibility_id("job-events-unapplied")
+                .role(Role::Status).px_2().py_1().bg(rgb(0xfff3d8)).text_color(rgb(0x763d09))
+                .aria_label("검색어 변경 중입니다. Enter로 결과를 갱신하세요.")
+                .child("검색어 변경 중입니다. Enter로 결과를 갱신하세요.")))
             .when(count > 0, |panel| panel.child(self.table(cx)))
-            .child(div().flex().flex_wrap().gap_2()
+            .when(self.offset > 0 || end < count, |panel| panel.child(div().flex().flex_wrap().gap_2()
                 .when(self.offset > 0, |row| row.child(self.page_button(false, cx)))
-                .when(end < count, |row| row.child(self.page_button(true, cx))))
+                .when(end < count, |row| row.child(self.page_button(true, cx)))))
             .when_some(self.selected_event(), |panel, row| panel.child(self.actions(row, cx))
                 .when_some(detail.as_ref().and_then(|result| result.as_ref().ok()), |panel, job|
                 {
@@ -124,9 +130,15 @@ impl EventView
     /// @brief 복사와 진단 검토는 현재 선택과 일치하는 명령만 전달한다.
     fn actions(&self, row: &Value, cx: &mut Context<Workspace>) -> Div
     {
-        div().flex().flex_wrap().gap_2().child(self.copy.track(action(
-            control("job-events-copy", "선택 이벤트 복사", 42), self.owner, cx,
-            |workspace, _, cx| workspace.copy_job_event(cx))))
+        let Some(request) = clipboard::Request::read(self.owner, row) else
+        {
+            return div().child(label("job-events-invalid", "작업과 실행 번호를 확인하고 다시 검색하세요.".to_owned()));
+        };
+        let caption = request.caption(state(&row["state"]));
+        div().flex().flex_wrap().items_center().gap_2()
+            .child(label("job-events-target", caption).px_2().py_1().text_color(rgb(0x10468b)).bg(rgb(0xe7f1ff)))
+            .child(self.copy.track(action(control("job-events-copy", "선택 이벤트 복사", 42), self.owner, cx,
+                move |workspace, _, cx| workspace.copy_job_event(request, cx))))
             .when_some(identity(&row["job_id"]), |actions, id| actions.child(self.review.track(action(
                 control("job-events-diagnostics", "진단 묶음 검토", 43), self.owner, cx,
                 move |workspace, window, cx| workspace.open_job_diagnostics(id, window, cx)))))

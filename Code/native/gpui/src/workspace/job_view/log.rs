@@ -101,7 +101,7 @@ fn matches_source(reference: &Value, run: &str, path: &str, bytes: usize) -> boo
 }
 
 /// @brief 완료 작업에서 사용자가 고른 원문만 열고 키보드와 접근성 명령에 같은 출처 검사를 적용한다.
-pub(super) fn buttons(job: Uuid, row: &Value, detail: &Value, cx: &mut Context<Workspace>) -> Div
+pub(super) fn buttons(generation: Uuid, job: Uuid, row: &Value, detail: &Value, cx: &mut Context<Workspace>) -> Div
 {
     div().flex().flex_wrap().gap_2().children(detail["sealed_logs"].as_array().into_iter().flatten()
         .enumerate().filter_map(|(index, log)|
@@ -109,10 +109,15 @@ pub(super) fn buttons(job: Uuid, row: &Value, detail: &Value, cx: &mut Context<W
             let path = log.as_str()?.to_owned();
             let run = text(&row["run_id"]).to_owned();
             let input = text(&row["revision"]).to_owned();
-            let button = named_control(format!("job-open-log-{index}"), caption(&path, index), 49 + index as isize);
+            let id = format!("job-open-log-{index}");
+            let button = named_control(format!("{id}-{generation}-{run}"), caption(&path, index), 49 + index as isize)
+                .accessibility_id(id);
             Some(command(button, Some(job), cx, move |workspace, window, cx|
             {
-                open(workspace, job, &run, &input, &path, window, cx);
+                if workspace.jobs.as_ref().is_some_and(|view| view.cancel_generation == generation)
+                {
+                    open(workspace, job, &run, &input, &path, window, cx);
+                }
             }))
         }))
 }
