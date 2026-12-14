@@ -84,15 +84,19 @@ pub(super) fn unavailable(report: &InstallationComparison) -> String
 pub(super) fn frequency(report: &InstallationComparison, index: usize) -> String
 {
     let hz = report.observations[0]["rows"][report.common[index][0]]["frequency_hz"].as_f64().unwrap_or_default();
-    let frequency = if hz.fract() == 0.
+    format!("{} · {}번 · 총 {}개", frequency_label(hz), index + 1, report.common.len())
+}
+
+pub(super) fn frequency_label(hz: f64) -> String
+{
+    if hz.fract() == 0.
     {
         format!("{:.9} GHz", hz / 1e9)
     }
     else
     {
         format!("{hz} Hz")
-    };
-    format!("{frequency} · {}번 · 총 {}개", index + 1, report.common.len())
+    }
 }
 
 pub(super) fn panel(report: &InstallationComparison, index: usize, controls: Div) -> Div

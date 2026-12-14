@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 mod conditions;
 mod cuts;
+mod fields;
 mod layout;
 mod readings;
 
@@ -18,6 +19,7 @@ enum Section
     Coordinates,
     Observations,
     Cuts,
+    Fields,
 }
 
 pub(super) struct Installation
@@ -29,7 +31,8 @@ pub(super) struct Installation
     back: FocusTarget,
     retry: FocusTarget,
     cuts: cuts::Cuts,
-    tabs: [FocusTarget; 4],
+    fields: fields::Fields,
+    tabs: [FocusTarget; 5],
     steps: [FocusTarget; 2],
 }
 
@@ -43,10 +46,11 @@ impl Installation
             section: Section::Inputs,
             index: 0,
             open: FocusTarget::new(101, window, cx),
-            back: FocusTarget::new(42, window, cx),
+            back: FocusTarget::new(41, window, cx),
             retry: FocusTarget::new(43, window, cx),
             cuts: cuts::Cuts::new(window, cx),
-            tabs: [43, 44, 45, 46].map(|index| FocusTarget::new(index, window, cx)),
+            fields: fields::Fields::new(window, cx),
+            tabs: [42, 43, 44, 45, 46].map(|index| FocusTarget::new(index, window, cx)),
             steps: [47, 48].map(|index| FocusTarget::new(index, window, cx)),
         }
     }
@@ -57,6 +61,7 @@ impl Installation
         self.section = Section::Inputs;
         self.index = 0;
         self.cuts.reset();
+        self.fields.reset();
     }
 
     pub(super) fn entry(&self) -> Option<FocusHandle>
@@ -68,6 +73,10 @@ impl Installation
     fn destination(&self, next: bool) -> Option<usize>
     {
         let report = self.report.as_ref()?.as_ref().ok()?;
+        if self.section == Section::Fields
+        {
+            return self.fields.destination(next);
+        }
         if !matches!(self.section, Section::Observations | Section::Cuts)
         {
             return None;
