@@ -117,19 +117,51 @@ impl OutputView
         Ok(())
     }
 
+    /// @brief 이미 접수한 작업과 실행할 작업자가 없는 STEP 기록은 새 검수를 시작하지 않는다.
+    pub(super) fn can_verify_record(&self) -> bool
+    {
+        !self.work.has_pending() && self.detail["can_verify"] == true
+            && (self.detail["format"] != "step" || self.work.has_worker())
+    }
+
+    /// @brief 단추를 만든 발행과 명세를 확인하고 현재 보이는 상세에서만 재검수를 접수한다.
     pub(super) fn verify_button(&self, cx: &mut Context<Workspace>) -> Option<Stateful<Div>>
     {
-        if self.work.pending.is_some() || self.detail["can_verify"] != true
-            || self.detail["format"] == "step" && !self.work.has_worker()
+        if !self.can_verify_record()
         {
             return None;
         }
-        Some(control("output-verify","이 출력 별도 재검수",186).on_click(work_action(cx,|view,project,_| {
-            let job = id(&view.detail).ok_or(Error::Integrity("재검수할 원래 출력 작업 ID가 없습니다."))?;
-            let manifest = view.detail["manifest_sha256"].as_str().ok_or(Error::Integrity("다시 읽을 매니페스트 해시가 없습니다."))?;
-            let request = DesktopOutputRequest::Verify {job,manifest};
-            view.work.pending = Some(project.begin_desktop_output(request,native_cad_worker().as_deref())?);
-            Ok(())
+        let visit = self.visit.id();
+        let job = id(&self.detail)?;
+        let manifest = self.detail["manifest_sha256"].as_str().filter(|hash| !hash.is_empty())?.to_owned();
+        let title = format!("이 출력 별도 재검수 · {}", &job.to_string()[..8]);
+        let button = named_control(format!("output-verify-{visit}"), title, 186)
+            .accessibility_id("output-verify");
+        Some(button.on_click(cx.listener(move |workspace, _, window, cx|
+        {
+            if !workspace.visible_output().is_some_and(|view| view.accepts_record(visit, window, cx)
+                && view.can_verify_record())
+            {
+                return;
+            }
+            workspace.edit_output(|view, project|
+            {
+                let request = DesktopOutputRequest::Verify {job, manifest: &manifest};
+                match project.begin_desktop_output(request, native_cad_worker().as_deref())
+                {
+                    Ok(pending) =>
+                    {
+                        view.work.pending = Some(pending);
+                        view.error = None;
+                    }
+                    Err(error) =>
+                    {
+                        view.error = Some(error.to_string());
+                    }
+                }
+            });
+            Self::watch(workspace, cx);
+            cx.notify();
         })))
     }
 

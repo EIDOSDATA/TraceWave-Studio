@@ -16,6 +16,12 @@ pub(super) fn copy_owner(item: &Value) -> Option<Uuid>
 
 impl OutputView
 {
+    /// @brief 이전 저장의 완료 신호와 지금 보이는 새 저장 단추의 수명을 구분한다.
+    pub(in crate::output_view) fn can_copy_record(&self) -> bool
+    {
+        self.mode == Mode::Pcb && self.pcb.saving.is_none() && copy_owner(&self.detail).is_some()
+    }
+
     /// @brief 저장 중이거나 이미 완료한 메시지는 같은 출력의 상세에만 표시한다.
     pub(in crate::output_view) fn pcb_copy_control(&self, cx: &mut Context<Workspace>) -> Option<Div>
     {
@@ -27,9 +33,18 @@ impl OutputView
         let mut area = div().flex().flex_col().gap_2();
         if self.pcb.saving.is_none()
         {
-            let activate = Rc::new(cx.listener(move |workspace, _: &(), _, cx| begin_pcb_copy(workspace, id, cx)));
+            let visit = self.visit.id();
+            let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
+            {
+                if workspace.visible_output().is_some_and(|view| view.accepts_record(visit, window, cx))
+                {
+                    begin_pcb_copy(workspace, id, cx);
+                }
+            }));
             let click = activate.clone();
-            area = area.child(control("pcb-save-copy", "검증 사본 ZIP 저장", 190)
+            let title = format!("검증 사본 ZIP 저장 · {}", &id.to_string()[..8]);
+            area = area.child(crate::workspace::named_control(format!("pcb-save-copy-{visit}"), title, 190)
+                .accessibility_id("pcb-save-copy")
                 .on_click(move |_, window, cx| click(&(), window, cx))
                 .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx)));
         }
