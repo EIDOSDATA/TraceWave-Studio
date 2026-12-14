@@ -37,7 +37,7 @@ pub(in crate::workspace) struct PendingTargetInput
     action: TargetDeparture,
     owner: Option<Owner>,
     title: String,
-    name_object: Option<Uuid>,
+    object_id: Option<Uuid>,
     route: Option<String>,
     removal: Option<String>,
     comparisons: Vec<Comparison>,
@@ -156,6 +156,7 @@ impl Workspace
             None
         };
         let mut removal = None;
+        let mut object_id = None;
         let mut applied_revision = None;
         let (owner, title, comparisons, return_focus, editor_applied, error) = if let Some(draft) = design
         {
@@ -167,14 +168,18 @@ impl Workspace
             {
                 editor.renew_property_review();
             }
+            if draft.owner.editor == Editor::ObjectName
+            {
+                object_id = Some(draft.owner.object);
+            }
             (Some(draft.owner), draft.title, draft.comparisons, draft.focus, draft.applied, None)
         }
         else if let Some(band) = self.band_review(cx)
         {
-            removal = band.removal;
-            (None, band.title, band.rows, band.focus, false, band.error)
+            removal = band.details.removal;
+            (None, band.details.title, band.details.rows, band.focus, false, band.details.error)
         }
-        else if let Some((title, rows, error)) = self.leaving_revision(action)
+        else if let Some(details) = self.leaving_revision(action)
         {
             let focus = match (&self.previous, action)
             {
@@ -182,18 +187,13 @@ impl Workspace
                 _ => window.focused(cx).unwrap_or_else(|| cx.focus_handle()),
             };
             applied_revision = Some(self.project.head());
-            (None, title, rows, focus, true, error)
+            object_id = details.object_id;
+            removal = details.removal;
+            (None, details.title, details.rows, focus, true, details.error)
         }
         else
         {
             return false;
-        };
-        let name_object = match owner
-        {
-            Some(owner) if owner.editor == Editor::ObjectName => Some(owner.object),
-            None if applied_revision.is_some() => self.pending_name.as_ref()
-                .and_then(|change| change.current_object(self.project.saved_revision(), self.project.head())),
-            _ => None,
         };
         let route = match (&self.previous, action)
         {
@@ -208,7 +208,7 @@ impl Workspace
             action,
             owner,
             title,
-            name_object,
+            object_id,
             route,
             removal,
             comparisons,

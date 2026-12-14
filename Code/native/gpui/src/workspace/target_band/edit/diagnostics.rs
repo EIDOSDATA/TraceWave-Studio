@@ -62,6 +62,10 @@ impl BandDraft
             _ => "",
         };
         let message = error.to_string();
+        if path == "reason" && self.reason.read(cx).value().trim().is_empty()
+        {
+            return (self.diagnostic_focus(path, cx), missing_reason(&message));
+        }
         if path == "sampling.explicit"
             && let Ok((values, _)) = self.changes(cx)
             && let Some(index) = project.desktop_sample_error_index(self.expected, self.target, self.preset.as_deref(), &values)
@@ -97,6 +101,13 @@ impl BandDraft
     }
 }
 
+/// @brief 사유가 비었을 때 입력할 내용을 안내하고 코어 진단 번호를 남긴다.
+fn missing_reason(error: &str) -> String
+{
+    let prefix = &error[..error.len() - input_detail(error).len()];
+    format!("{prefix}변경 사유를 입력하십시오.")
+}
+
 /// @brief 전체 구간 오류는 종료 값, 개별 오류는 해당 수치로 연결한다.
 fn frequency_index(path: &str) -> Option<usize>
 {
@@ -114,6 +125,14 @@ fn frequency_index(path: &str) -> Option<usize>
 mod tests
 {
     use super::frequency_index;
+
+    /// @brief 사유 입력 안내에서 일반 오류와 진단 번호가 있는 오류를 모두 처리한다.
+    #[test]
+    fn missing_reason_keeps_the_diagnostic_code()
+    {
+        assert_eq!(super::missing_reason("E_SCHEMA 설계 문자열이 유효하지 않습니다."), "E_SCHEMA 변경 사유를 입력하십시오.");
+        assert_eq!(super::missing_reason("입력 확인"), "변경 사유를 입력하십시오.");
+    }
 
     /// @brief 분리할 진단 번호가 없는 경우에는 원문을 보존한다.
     #[test]

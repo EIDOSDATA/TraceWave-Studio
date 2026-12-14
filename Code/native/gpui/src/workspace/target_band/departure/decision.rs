@@ -124,6 +124,10 @@ impl Workspace
                 return;
             }
             pending.applied_revision = apply.then(|| self.project.head());
+            if apply && pending.owner.is_none() && pending.removal.is_none()
+            {
+                pending.object_id = self.target_band.as_ref().and_then(|band| band.pending_selection);
+            }
         }
         if !apply && pending.action.saves_before_leaving()
             && self.project.head() != self.project.saved_revision()

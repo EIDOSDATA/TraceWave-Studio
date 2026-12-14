@@ -505,6 +505,7 @@ impl Workspace
     /// @brief 확인창에서 편집으로 돌아갈 때 사용할 오류 입력란의 초점을 반환한다.
     pub(super) fn apply_target_band_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<FocusHandle>
     {
+        let change = self.band_review(cx).map(|review| review.details);
         let Some(band) = &mut self.target_band else
         {
             return None;
@@ -531,6 +532,8 @@ impl Workspace
             {
                 band.pending = Some(self.project.head());
                 band.pending_selection = uuid(&receipt["target_id"]);
+                band.pending_change = change;
+                band.pending_constraints = false;
                 band.draft = None;
                 band.edit_error = None;
                 self.scroll.set_offset(Default::default());

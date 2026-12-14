@@ -107,7 +107,7 @@ impl PendingTargetInput
                         .border_color(rgb(0x91251e)).bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(text))
                 })
                 .when(!self.comparisons.is_empty(), |view| view.child(self.table()))
-                .when_some(self.name_object, |view, id|
+                .when_some(self.object_id, |view, id|
                 {
                     view.child(label("target-review-object", format!("대상 ID {id}")).flex_none())
                 })

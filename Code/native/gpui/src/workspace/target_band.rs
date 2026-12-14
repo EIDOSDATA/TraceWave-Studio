@@ -6,6 +6,7 @@ use serde_json::Value;
 use tracewave_core::{HistoryStatus, Project, Result};
 use uuid::Uuid;
 
+mod applied;
 mod conditions;
 mod connections;
 mod create;
@@ -74,6 +75,7 @@ pub(super) struct TargetBandView
     draft: Option<BandDraft>,
     pending: Option<Uuid>,
     pending_selection: Option<Uuid>,
+    pending_change: Option<applied::ReviewDetails>,
     pending_constraints: bool,
     edit_error: Option<String>,
 }
@@ -98,7 +100,8 @@ impl TargetBandView
             rule_results_focus: cx.focus_handle().tab_index(69).tab_stop(true),
             creation_focus: cx.focus_handle().tab_index(102).tab_stop(true),
             direct_creation_focus: cx.focus_handle().tab_index(110).tab_stop(true), creation_picker: false,
-            draft: None, pending: None, pending_selection: None, pending_constraints: false, edit_error: None,
+            draft: None, pending: None, pending_selection: None, pending_change: None,
+            pending_constraints: false, edit_error: None,
         }
     }
 
@@ -346,9 +349,10 @@ impl Workspace
     {
         let section = self.target_band.as_ref().map_or(TargetSection::Band, |band| band.section);
         let mut selected = TargetBandView::open(&self.project, Some(target), section, cx);
-        if let Some(band) = &self.target_band
+        if let Some(band) = &mut self.target_band
         {
             selected.pending = band.pending;
+            selected.pending_change = band.pending_change.take();
             selected.pending_selection = band.pending_selection;
             selected.pending_constraints = band.pending_constraints;
         }
