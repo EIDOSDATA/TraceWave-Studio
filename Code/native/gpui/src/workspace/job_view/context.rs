@@ -2,8 +2,7 @@
 
 use gpui::{Div, Role, Stateful, div, prelude::*, rgb};
 use serde_json::Value;
-use tracewave_core::Project;
-use uuid::Uuid;
+use tracewave_core::Result;
 
 use super::{event_pid, label, section_title, state, text};
 
@@ -34,9 +33,9 @@ pub(super) fn job_authority(prefix: &str, detail: &Value, show_state: bool) -> S
 }
 
 /// @brief 로그에 선택된 과거 이벤트와 별도로 현재 프로젝트의 같은 작업을 조회한다.
-pub(super) fn read_job_authority(project: &Project, id: Uuid) -> Div
+pub(super) fn event_authority(result: Result<Value>) -> Div
 {
-    match project.desktop_job_detail(id)
+    match result
     {
         Ok(detail) => div().child(job_authority("job-events", &detail, true)),
         Err(error) =>

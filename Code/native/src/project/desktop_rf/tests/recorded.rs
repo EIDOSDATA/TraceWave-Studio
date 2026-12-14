@@ -4,6 +4,7 @@ use super::*;
 use crate::project::recorded_fixture::open_copy;
 use std::collections::BTreeSet;
 
+mod events;
 mod history;
 mod standalone;
 

@@ -1,16 +1,19 @@
 //! @brief 원본을 읽을 때 봉인 근거를 확인하고 표시용 줄바꿈과 원문 바이트를 분리한다.
 
+mod event;
 mod layout;
+
+pub(super) use event::event_buttons;
 #[cfg(test)]
 mod tests;
 
 use std::ops::Range;
-use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
-use super::{Workspace, command, control, events::action, identity, label, named_control, section_title, text};
+use super::{JobView, Workspace, reference, command, control, events::{EventView, action}, identity, label, named_control, section_title, text};
 
 const PAGE_BYTES: usize = 1024;
 
@@ -109,24 +112,53 @@ pub(super) fn buttons(job: Uuid, row: &Value, detail: &Value, cx: &mut Context<W
             let button = named_control(format!("job-open-log-{index}"), caption(&path, index), 49 + index as isize);
             Some(command(button, Some(job), cx, move |workspace, window, cx|
             {
-                let Some(view) = workspace.jobs.as_mut() else
-                {
-                    return;
-                };
-                match LogView::open(&workspace.project, job, run.clone(), input.clone(), path.clone())
-                {
-                    Ok(log) =>
-                    {
-                        view.log = Some(log);
-                        workspace.error = None;
-                        view.log_focus.focus(window, cx);
-                        workspace.scroll.set_offset(Default::default());
-                    }
-                    Err(error) => workspace.error = Some(error.to_string()),
-                }
-                cx.notify();
+                open(workspace, job, &run, &input, &path, window, cx);
             }))
         }))
+}
+
+/// @brief 작업표와 이벤트 검색에서 동일한 파일 검증과 초점 이동을 사용한다.
+fn open(workspace: &mut Workspace, job: Uuid, run: &str, input: &str, path: &str,
+    window: &mut Window, cx: &mut Context<Workspace>)
+{
+    let Some(view) = workspace.jobs.as_mut() else
+    {
+        return;
+    };
+    if verify(view, &workspace.project, job).is_err()
+    {
+        workspace.error = None;
+        cx.notify();
+        return;
+    }
+    match LogView::open(&workspace.project, job, run.to_owned(), input.to_owned(), path.to_owned())
+    {
+        Ok(log) =>
+        {
+            view.log = Some(log);
+            workspace.error = None;
+            view.log_focus.focus(window, cx);
+            workspace.scroll.set_offset(Default::default());
+        }
+        Err(error) => workspace.error = Some(error.to_string()),
+    }
+    cx.notify();
+}
+
+/// @brief 작업표와 이벤트 어느 경로에서나 원문을 열거나 대조할 때 현재 출처를 확인한다.
+fn verify(view: &mut JobView, project: &Project, job: Uuid) -> Result<()>
+{
+    if let Some(events) = view.events.as_mut()
+    {
+        events.refresh_source(project);
+        return events.verify_source();
+    }
+    view.reference = reference::read(project, job);
+    let rows = project.desktop_job_list();
+    let row = rows.iter().find(|row| identity(&row["id"]) == Some(job))
+        .ok_or(Error::Conflict("선택한 작업이 없습니다."))?;
+    reference::check(&view.reference, row)
+        .map_err(|_| Error::Integrity("작업 출처를 확인할 수 없습니다. 원본을 복원하고 다시 조회하세요."))
 }
 
 /// @brief 단추는 급전과 계산 종류를 표시하고 봉인한 원문 경로는 로그의 속성에 보존한다.

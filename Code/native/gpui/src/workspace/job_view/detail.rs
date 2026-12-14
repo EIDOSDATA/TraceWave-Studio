@@ -182,7 +182,7 @@ fn properties(project: &Project, row: &Value, verified: &reference::Verified) ->
     let relation = reference::relation(row, head, saved);
     div().min_w_0().flex().flex_col().gap_2().p_2().text_sm().text_color(rgb(0x20344c))
         .child(section_title("작업 문맥").text_sm())
-        .when_some(reference::properties(verified, row), |pane, scope| pane.child(scope))
+        .when_some(reference::properties("job-detail", verified, row), |pane, scope| pane.child(scope))
         .child(label("job-detail-relation", relation.to_owned()).p_2()
             .bg(rgb(if identity(&row["revision"]) == Some(head) { 0xe7f1ff } else { 0xfff6e8 })))
         .child(label("job-detail-revision", format!("입력 개정 {}", text(&row["revision"]))))

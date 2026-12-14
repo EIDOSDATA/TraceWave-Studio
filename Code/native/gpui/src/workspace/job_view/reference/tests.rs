@@ -50,3 +50,14 @@ fn invalid_reference_never_falls_back_to_design()
     assert!(check(&Ok(None), &row).is_err());
     assert!(check(&Err("E_HASH".to_owned()), &row).unwrap_err().contains("E_HASH"));
 }
+
+/// @brief 원본이 바뀌었을 때는 현재 화면에서 실행할 수 있는 복구 동작을 알린다.
+#[test]
+fn damaged_source_guides_the_user_back_to_the_current_selection()
+{
+    let damaged = Err("E_HASH".to_owned());
+    let job = json!({"id":Uuid::from_u128(1)});
+    let event = json!({"job_id":job["id"], "seq":1});
+    assert!(check(&damaged, &job).unwrap_err().contains("현재 상태를 다시 조회"));
+    assert!(check(&damaged, &event).unwrap_err().contains("같은 이벤트를 다시 선택"));
+}

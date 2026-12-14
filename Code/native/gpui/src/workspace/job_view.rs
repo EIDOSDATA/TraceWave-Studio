@@ -118,7 +118,7 @@ impl JobView
     {
         if let Some(log) = &self.log
         {
-            return log.render(project, &self.log_focus, cx);
+            return log.render(project, self, cx);
         }
         if let Some(events) = &self.events
         {

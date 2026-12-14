@@ -25,15 +25,20 @@ pub(crate) fn reference_stage(origin: &tracewave_core::DesktopReferenceSource) -
 /// @brief 작업표와 도크에서 접수 정보를 같은 형식으로 읽는다.
 pub(crate) fn reference_step(grid_mm: f64, phase: &str) -> String
 {
-    let phase = match phase
+    format!("{grid_mm} mm · {}", reference_phase(phase))
+}
+
+/// @brief 검색 기준과 화면에 표시한 단계를 같은 용어로 맞춘다.
+pub(crate) fn reference_phase(phase: &str) -> &'static str
+{
+    match phase
     {
         "plan" => "계획",
         "prepare" => "준비",
         "solve" => "해석",
         "postprocess" => "재후처리",
         _ => "단계 미확인",
-    };
-    format!("{grid_mm} mm · {phase}")
+    }
 }
 
 /// @brief 표시 단위의 기호와 읽는 이름을 분리하고 파일과 접근성 ID에는 저장 기호를 쓴다.

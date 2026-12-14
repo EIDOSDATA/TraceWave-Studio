@@ -22,7 +22,7 @@ pub(super) fn title(row: &Value) -> String
     {
         Some("campaign") => "RF 검증",
         Some("standalone") => "단독 참조",
-        None if source.is_null() => return text(&row["title"]).to_owned(),
+        None if source.is_null() => return text(row.get("scope").unwrap_or(&row["title"])).to_owned(),
         _ => return "참조 출처 미확인".to_owned(),
     };
     let Some(grid) = source["grid_mm"].as_f64().filter(|grid| grid.is_finite() && *grid > 0.) else
@@ -52,36 +52,60 @@ pub(super) fn relation(row: &Value, head: Uuid, saved: Uuid) -> &'static str
 pub(super) fn check(verified: &Verified, row: &Value) -> Result<(), String>
 {
     let info = &row["reference"];
+    let retry = if row.get("job_id").is_some()
+    {
+        "같은 이벤트를 다시 선택하세요."
+    }
+    else
+    {
+        "현재 상태를 다시 조회하세요."
+    };
     match verified
     {
         Ok(None) if info.is_null() => Ok(()),
-        Ok(Some(origin)) if identity(&row["id"]) == Some(origin.job) && identity(&row["run_id"]) == Some(origin.run)
+        Ok(Some(origin)) if identity(row.get("job_id").unwrap_or(&row["id"])) == Some(origin.job)
+            && identity(&row["run_id"]) == Some(origin.run)
             && identity(&row["revision"]) == Some(origin.revision) && info["grid_mm"].as_f64() == Some(origin.grid_mm)
             && info["phase"] == origin.phase && identity(&info["campaign"]) == origin.campaign
             && matches!((info["kind"].as_str(), origin.campaign), (Some("campaign"), Some(_)) | (Some("standalone"), None)) =>
         {
             Ok(())
         }
-        Err(message) => Err(format!("작업 출처 확인 실패 · {message} · 원본을 복원한 뒤 현재 상태를 조회하세요.")),
-        _ => Err("선택한 작업과 원래 해석의 출처가 다릅니다. 현재 상태를 다시 조회하세요.".to_owned()),
+        Err(message) => Err(format!("작업 출처 확인 실패 · {message} · 원본을 복원한 뒤 {retry}")),
+        _ => Err(format!("선택한 작업과 원래 해석의 출처가 다릅니다. {retry}")),
     }
 }
 
 /// @brief 단독 참조에는 가상의 캠페인 ID를 붙이지 않는다.
-pub(super) fn properties(verified: &Verified, row: &Value) -> Option<Div>
+pub(super) fn properties(prefix: &str, verified: &Verified, row: &Value) -> Option<Div>
 {
     let origin = verified.as_ref().ok()?.as_ref()?;
     check(verified, row).ok()?;
+    Some(summary(prefix, origin))
+}
+
+/// @brief 열기와 재대조를 통과한 동일한 원본의 표기를 작업표와 이벤트에서 공유한다.
+pub(super) fn summary(prefix: &str, origin: &DesktopReferenceSource) -> Div
+{
+    let kind = if origin.campaign.is_some()
+    {
+        "RF 검증"
+    }
+    else
+    {
+        "단독 참조"
+    };
+    let title = format!("{kind} · {}", core_display::reference_stage(origin));
     let mut sheet = div().min_w_0().flex().flex_col().gap_1()
-        .child(label("job-detail-reference", title(row)).font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(label(format!("{prefix}-reference"), title).font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(rgb(0x1157b3)))
-        .child(label("job-detail-reference-model", "고정 PEC 다이폴 · 기판 형상 미사용".to_owned()));
+        .child(label(format!("{prefix}-reference-model"), "고정 PEC 다이폴 · 기판 형상 미사용".to_owned()));
     if let Some(campaign) = origin.campaign
     {
-        sheet = sheet.child(label("job-detail-campaign-name", origin.name.clone()))
-            .child(label("job-detail-campaign", format!("캠페인 {campaign}")));
+        sheet = sheet.child(label(format!("{prefix}-campaign-name"), origin.name.clone()))
+            .child(label(format!("{prefix}-campaign"), format!("캠페인 {campaign}")));
     }
-    Some(sheet)
+    sheet
 }
 
 #[cfg(test)]

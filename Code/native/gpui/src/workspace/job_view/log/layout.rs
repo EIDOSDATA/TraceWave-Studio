@@ -6,15 +6,25 @@ impl LogView
 {
     /// @brief 원문 대조가 실패하면 마지막 화면을 검증된 로그로 계속 보여 주지 않는다.
     pub(in crate::workspace::job_view) fn render(
-        &self, project: &Project, focus: &FocusHandle, cx: &mut Context<Workspace>,
+        &self, project: &Project, view: &JobView, cx: &mut Context<Workspace>,
     ) -> (Div, Option<Div>)
     {
+        let events = view.events.as_ref();
+        let focus = &view.log_focus;
         let valid = !matches!(self.checked.as_ref(), Some(Err(_)));
+        let back = if events.is_some()
+        {
+            "선택 이벤트로 돌아가기"
+        }
+        else
+        {
+            "선택 작업으로 돌아가기"
+        };
         let body = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm()
             .child(section_title("로그와 진단"))
             .child(div().flex().flex_wrap().gap_2()
-                .child(action(control("job-log-back", "선택 작업으로 돌아가기", 28).track_focus(focus),
-                    self.owner, cx, |workspace, window, cx| workspace.open_jobs(window, cx)))
+                .child(action(control("job-log-back", back, 28).track_focus(focus),
+                    self.owner, cx, event::close))
                 .when(valid && self.page > 0, |row| row.child(self.page_button(false, cx)))
                 .when(valid && self.page + 1 < self.pages.len(), |row| row.child(self.page_button(true, cx)))
                 .child(action(control("job-log-check", "봉인 로그 다시 대조", 31), self.owner, cx, check)))
@@ -32,6 +42,14 @@ impl LogView
             .when(valid, |panel| panel.child(self.body()));
         let inspector = div().min_w_0().flex().flex_col().gap_2().p_2()
             .child(section_title("봉인 로그의 출처").text_sm().bg(rgb(0xf4f7fb)).p_2())
+            .when(valid, |panel| panel.children(match events
+            {
+                Some(events) => events.source("job-log"),
+                None => view.reference.as_ref().ok().and_then(Option::as_ref)
+                    .map(|origin| reference::summary("job-log", origin)),
+            }))
+            .when_some(events.and_then(EventView::selected_event), |panel, row| panel.child(
+                label("job-log-selected", format!("선택 이벤트 {} · {}", row["seq"], super::super::state(&row["state"])))))
             .child(label("job-log-job", format!("작업 {}", self.job)))
             .child(label("job-log-run", format!("해석 실행 {}", self.run)))
             .child(label("job-log-input-revision", format!("실행 입력 개정 {}", self.input)))
@@ -104,9 +122,14 @@ fn check(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
     {
         return;
     };
+    let Some(job) = view.log.as_ref().map(|log| log.job) else
+    {
+        return;
+    };
+    let verified = verify(view, &workspace.project, job);
     if let Some(log) = view.log.as_mut()
     {
-        log.checked = Some(log.recheck(&workspace.project));
+        log.checked = Some(verified.and_then(|()| log.recheck(&workspace.project)));
         log.owner = Uuid::new_v4();
         view.log_focus.focus(window, cx);
         workspace.scroll.set_offset(Default::default());

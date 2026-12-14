@@ -2,6 +2,9 @@
 
 mod access;
 mod layout;
+mod search;
+
+use search::matches_query;
 #[cfg(test)]
 mod tests;
 
@@ -10,7 +13,7 @@ use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
 
-use super::{FocusTarget, Workspace, context, control, diagnostics, event_details, identity, label, section_title, selection, state, text};
+use super::{FocusTarget, Workspace, context, control, diagnostics, event_details, identity, label, log, reference, section_title, selection, state, text};
 use crate::note::Note;
 use crate::workspace::named_control_frame;
 
@@ -27,12 +30,14 @@ pub(super) struct EventView
     rows: Vec<Value>,
     offset: usize,
     selected: Option<usize>,
+    verified: reference::Verified,
     copied: bool,
     targets: [FocusTarget; PAGE_SIZE],
     previous: FocusTarget,
     next: FocusTarget,
     copy: FocusTarget,
     review: FocusTarget,
+    logs: Vec<FocusTarget>,
     pub(super) diagnostic: Option<diagnostics::Review>,
 }
 
@@ -41,7 +46,7 @@ impl EventView
     /// @brief 한글 조합을 처리하는 기존 입력과 페이지 크기에 맞춘 실제 행 초점을 만든다.
     fn new(project: &Project, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        let query = cx.new(|cx| Note::new("job-events-query", "작업 또는 메시지 검색", cx).with_tab_index(29));
+        let query = cx.new(|cx| Note::new("job-events-query", "격자, 작업 번호 또는 메시지 검색", cx).with_tab_index(29));
         Self
         {
             owner: Uuid::new_v4(),
@@ -50,22 +55,68 @@ impl EventView
             rows: project.desktop_job_events(),
             offset: 0,
             selected: None,
+            verified: Ok(None),
             copied: false,
             targets: std::array::from_fn(|index| FocusTarget::new(32 + index as isize, window, cx)),
             previous: FocusTarget::new(40, window, cx),
             next: FocusTarget::new(41, window, cx),
             copy: FocusTarget::new(42, window, cx),
             review: FocusTarget::new(43, window, cx),
+            logs: Vec::new(),
             diagnostic: None,
         }
     }
 
     /// @brief 다른 행에서 늦게 도착하는 명령을 막고 새 결과에는 복사 성공 표시를 옮기지 않는다.
-    fn select(&mut self, selected: Option<usize>)
+    fn select(&mut self, selected: Option<usize>, project: &Project)
     {
-        self.owner = Uuid::new_v4();
         self.selected = selected;
         self.copied = false;
+        self.logs.clear();
+        self.refresh_source(project);
+    }
+
+    /// @brief 선택과 원문 전환 때마다 현재 파일을 다시 확인하고 이전 화면의 명령은 폐기한다.
+    pub(super) fn refresh_source(&mut self, project: &Project)
+    {
+        self.owner = Uuid::new_v4();
+        self.verified = self.selected_event().and_then(|row| identity(&row["job_id"]))
+            .map_or(Ok(None), |id| reference::read(project, id));
+    }
+
+    /// @brief 이전 선택의 파일이 교체된 경우 로그의 재대조 성공 표시를 폐기한다.
+    pub(super) fn verify_source(&self) -> tracewave_core::Result<()>
+    {
+        let row = self.selected_event().ok_or(tracewave_core::Error::Conflict("선택한 이벤트가 없습니다."))?;
+        reference::check(&self.verified, row)
+            .map_err(|_| tracewave_core::Error::Integrity("이벤트의 출처를 확인할 수 없습니다. 원본을 복원하고 다시 선택하세요."))
+    }
+
+    /// @brief 해석 출처 검증은 진단 JSON에 새 필드를 넣지 않고 화면에서만 보인다.
+    pub(super) fn source(&self, prefix: &str) -> Option<Div>
+    {
+        let row = self.selected_event()?;
+        if let Err(message) = reference::check(&self.verified, row)
+        {
+            let id = format!("{prefix}-source-error");
+            return Some(div().child(div().id(id.clone()).accessibility_id(id).role(Role::Alert)
+                .aria_label(message.clone()).child(message).bg(rgb(0xffefed)).text_color(rgb(0x91251e)).p_2()));
+        }
+        reference::properties(prefix, &self.verified, row)
+    }
+
+    /// @brief 닫은 로그와 연결된 이벤트 행을 같은 검색 페이지에서 다시 가리킨다.
+    pub(super) fn focus_selection(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        if let Some(index) = self.selected.and_then(|position| position.checked_sub(self.offset))
+            && let Some(target) = self.targets.get(index)
+        {
+            target.focus(window, cx);
+        }
+        else
+        {
+            self.focus_query(window, cx);
+        }
     }
 
     /// @brief 선택한 한 이벤트는 표시 중인 페이지에서만 복사 및 진단 검토를 허용한다.
@@ -100,7 +151,7 @@ impl EventView
             self.rows.retain(|row| matches_query(row, &query));
         }
         self.offset = 0;
-        self.select(None);
+        self.select(None, project);
         true
     }
 }
@@ -183,13 +234,5 @@ fn event_stage(row: &Value) -> &str
 /// @brief 실제 기록의 시각, 작업 범위, 단계와 종료 근거를 하나의 접근성 이름으로 만든다.
 fn row_label(row: &Value) -> String
 {
-    format!("{} · {} · {} · {}", text(&row["utc"]), text(&row["scope"]), event_stage(row), description(row))
-}
-
-/// @brief 모든 검색어가 표시 행이나 원본 식별자에서 확인되는 이벤트만 선택한다.
-fn matches_query(row: &Value, query: &str) -> bool
-{
-    let haystack = format!("{} {} {} {} {} {} {}", row_label(row), text(&row["job_id"]), text(&row["run_id"]),
-        text(&row["revision"]), text(&row["state"]), state(&row["state"]), text(&row["phase"])).to_lowercase();
-    query.split_whitespace().all(|term| haystack.contains(term))
+    format!("{} · {} · {} · {}", text(&row["utc"]), reference::title(row), event_stage(row), description(row))
 }

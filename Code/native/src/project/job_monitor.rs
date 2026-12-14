@@ -15,6 +15,8 @@ mod event_tests;
 mod references;
 mod rf_termination;
 
+pub(super) use references::Registrations;
+
 const DESKTOP_CANCEL_REASON: &str = "작업 목록에서 취소";
 
 /// @brief 아직 결과가 표시되지 않을 때 조회할 실제 해석 작업과 상태다.
@@ -113,12 +115,10 @@ impl Project
             jobs.truncate(limit);
         }
         jobs.sort_unstable_by_key(order);
-        let references = references::Registrations::read(self);
+        let references = Registrations::read(self);
         jobs.into_iter().map(|(key, job)|
         {
-            let source = references.describe(key, job);
-            let revision = source.as_ref().and_then(|item| uuid(&item["revision"]))
-                .or_else(|| self.desktop_input_revision(job));
+            let (revision, source) = references.describe(self, key, job);
             let mut row = summary(job, revision);
             if let Some(source) = source
             {
@@ -134,31 +134,39 @@ impl Project
         self.desktop_event_preview(usize::MAX)
     }
 
-    /// @brief 최근 이벤트를 고른 뒤 각 작업의 원래 입력 개정을 한 번만 확인한다.
+    /// @brief 최근 이벤트를 고른 뒤 등록 키별로 원래 입력 개정과 참조 출처를 한 번만 확인한다.
     pub fn desktop_event_preview(&self, limit: usize) -> Vec<Value>
     {
-        let mut events = self.state.jobs.values().flat_map(|job| job.events.iter().map(move |event| (job, event)))
-            .collect::<Vec<_>>();
-        let order = |(job, event): &(&Job, &Value)| (Reverse(event["timestamp"].as_i64()), Reverse(job.accepted_at),
-            job.id, Reverse(event["seq"].as_u64()));
+        let mut events = self.state.jobs.iter().flat_map(|(key, job)|
+        {
+            job.events.iter().map(move |event| (key, job, event))
+        }).collect::<Vec<_>>();
+        let order = |(_, job, event): &(&Uuid, &Job, &Value)| (Reverse(event["timestamp"].as_i64()),
+            Reverse(job.accepted_at), job.id, Reverse(event["seq"].as_u64()));
         if events.len() > limit
         {
             events.select_nth_unstable_by_key(limit, order);
             events.truncate(limit);
         }
         events.sort_unstable_by_key(order);
-        let mut revisions = std::collections::BTreeMap::new();
-        events.into_iter().map(|(job, event)|
+        let references = Registrations::read(self);
+        let mut sources = std::collections::BTreeMap::new();
+        events.into_iter().map(|(key, job, event)|
         {
-            let revision = *revisions.entry(job.id).or_insert_with(|| self.desktop_input_revision(job));
-            json!({
-                "job_id":job.id, "run_id":job.run_id, "scope":title(&job.operation), "revision":revision,
+            let (revision, source) = sources.entry(*key).or_insert_with(|| references.describe(self, key, job));
+            let mut row = json!({
+                "job_id":job.id, "run_id":job.run_id, "scope":title(&job.operation), "revision":*revision,
                 "seq":event["seq"], "utc":event["timestamp"].as_i64().map(utc), "state":event["state"],
                 "phase":event["phase"], "reason":timeline_reason(event),
                 "error":event["error"]["code"].as_str().map(|code| json!({"code":code})),
                 "process_id":event_pid(event), "termination_confirmed":event["termination_confirmed"],
                 "native_reap_ms":event["native_reap_ms"],
-            })
+            });
+            if let Some(source) = source
+            {
+                row["reference"] = source.clone();
+            }
+            row
         }).collect()
     }
 

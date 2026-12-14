@@ -2,7 +2,7 @@
 
 use super::{DesktopRfSource, Error, Operation, Project, Result, Uuid};
 use crate::jobs::Job;
-use crate::solver::NATIVE_REFERENCE_PROFILE;
+use crate::project::job_monitor::Registrations;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,9 +25,9 @@ impl Project
     {
         let mut jobs = BTreeMap::new();
         let mut runs = BTreeSet::new();
-        for job in self.state.jobs.values()
+        for (key, job) in &self.state.jobs
         {
-            if jobs.insert(job.id, job).is_some() || !runs.insert(job.run_id)
+            if jobs.insert(job.id, (key, job)).is_some() || !runs.insert(job.run_id)
             {
                 return Err(Error::Integrity("작업 ID 또는 실행 ID가 중복되어 출처를 구분할 수 없습니다."));
             }
@@ -40,7 +40,7 @@ impl Project
             for row in phases
             {
                 let job_id: Uuid = serde_json::from_value(row["job_id"].clone())?;
-                let job = jobs.remove(&job_id)
+                let (_, job) = jobs.remove(&job_id)
                     .ok_or(Error::Integrity("검증 작업의 고유한 소유자를 확인할 수 없습니다."))?;
                 if matches!(job.operation, Operation::SolverRun { .. })
                 {
@@ -49,16 +49,13 @@ impl Project
                 }
             }
         }
-        let references = self.reference_preparations();
-        for job in jobs.into_values()
+        let references = Registrations::read(self);
+        for (key, job) in jobs.into_values()
         {
-            if let Operation::SolverRun { prepared_plan, .. } = &job.operation
+            if matches!(job.operation, Operation::SolverRun { .. })
             {
                 self.check_unindexed_rf(job)?;
-                let reference = prepared_plan["prepared_plan_id"].as_str().and_then(|value| value.parse::<Uuid>().ok())
-                    .is_some_and(|id| references.contains(&id));
-                if reference || job.events.last().is_some_and(|event|
-                    event["operation_result"]["profile"] == NATIVE_REFERENCE_PROFILE)
+                if references.is_reference(key, job)
                 {
                     continue;
                 }
@@ -66,31 +63,5 @@ impl Project
             }
         }
         Ok(attempts)
-    }
-
-    /// @brief 공개 요청으로 직접 실행한 고정 참조도 설계 해석에서 제외한다.
-    /// @details 게시 결과가 없는 취소·실패는 프로젝트에 접수된 계획과 준비 ID로 확인한다.
-    fn reference_preparations(&self) -> BTreeSet<Uuid>
-    {
-        let plans = self.state.jobs.values().filter_map(|job|
-        {
-            let Operation::SolverPlan { plan } = &job.operation else
-            {
-                return None;
-            };
-            if plan["analysis_profile"] != NATIVE_REFERENCE_PROFILE
-            {
-                return None;
-            }
-            plan["plan_id"].as_str()
-        }).collect::<BTreeSet<_>>();
-        self.state.jobs.values().filter_map(|job|
-        {
-            let Operation::SolverPrepare { analysis_plan, prepared_id, .. } = &job.operation else
-            {
-                return None;
-            };
-            plans.contains(analysis_plan["plan_id"].as_str()?).then_some(*prepared_id)
-        }).collect()
     }
 }

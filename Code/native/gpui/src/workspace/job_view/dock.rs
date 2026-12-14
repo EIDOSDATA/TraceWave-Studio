@@ -8,7 +8,7 @@ use crate::workspace::{TargetDeparture, control_frame_base};
 
 const PREVIEW_COUNT: usize = 2;
 const JOB_COLUMNS: [f32; 4] = [0.28, 0.24, 0.16, 0.27];
-const EVENT_COLUMNS: [f32; 3] = [0.26, 0.22, 0.48];
+const EVENT_COLUMNS: [f32; 3] = [0.25, 0.31, 0.40];
 const PAPER: u32 = 0xffffff;
 const DIVIDER: u32 = 0xd5deea;
 const INK: u32 = 0x20344c;
@@ -149,12 +149,13 @@ impl Workspace
             .children(events.iter().map(|row|
             {
                 let time = text(&row["utc"]);
-                let scope = text(&row["scope"]);
+                let scope = super::reference::title(row);
                 let message = format!("{}{}", state(&row["state"]), event_details(row));
                 let name = format!("{time} · {scope} · {message}");
-                div().id(format!("job-dock-event-{}-{}", text(&row["job_id"]), row["seq"]))
+                let id = format!("job-dock-event-{}-{}", text(&row["job_id"]), row["seq"]);
+                div().id(id.clone()).accessibility_id(id)
                     .role(Role::Group).aria_label(name).px(px(10.)).py(px(2.)).border_t_1().border_color(rgb(DIVIDER))
-                    .child(columns([time, scope, message.as_str()], EVENT_COLUMNS))
+                    .child(columns([time, &scope, &message], EVENT_COLUMNS))
             }))
     }
 

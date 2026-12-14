@@ -31,7 +31,7 @@ pub(super) struct Review
 impl Review
 {
     /// @brief 진단을 구성한 시점의 입력과 이벤트 및 현재 편집 개정을 분리한다.
-    pub(super) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> (Div, Option<Div>)
+    pub(super) fn render(&self, project: &Project, source: Option<Div>, cx: &mut Context<Workspace>) -> (Div, Option<Div>)
     {
         let body = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm()
             .child(section_title("진단 묶음 검토"))
@@ -65,6 +65,7 @@ impl Review
         let job = &self.job;
         let panel = div().min_w_0().flex().flex_col().gap_2().p_2()
             .child(section_title("진단의 출처").text_sm().p_2().bg(rgb(0xf4f7fb)))
+            .children(source)
             .child(label("job-diagnostics-job", format!("작업 {}", text(&job["job_id"]))))
             .child(label("job-diagnostics-run", format!("실행 {}", text(&job["run_id"]))))
             .child(label("job-diagnostics-input", format!("실행 입력 개정 {}", text(&job["input_revision"]))))
@@ -92,6 +93,7 @@ impl Workspace
         {
             return;
         };
+        events.refresh_source(&self.project);
         let result = self.project.prepare_desktop_job_diagnostics(id).and_then(|bundle|
         {
             let job = source::checked_job(bundle.content(), &selected, self.project.id(), self.project.head())?;
@@ -133,6 +135,7 @@ impl Workspace
                 return;
             }
             events.diagnostic = None;
+            events.refresh_source(&self.project);
             events.focus_query(window, cx);
             self.error = None;
             self.scroll.set_offset(Default::default());

@@ -11,8 +11,10 @@ impl EventView
     {
         if let Some(review) = &self.diagnostic
         {
-            return review.render(project, cx);
+            return review.render(project, self.source("job-diagnostics"), cx);
         }
+        let detail = self.selected_event().and_then(|row| identity(&row["job_id"]))
+            .map(|id| project.desktop_job_detail(id));
         let count = self.rows.len();
         let end = (self.offset + PAGE_SIZE).min(count);
         let status = if count == 0
@@ -27,7 +29,7 @@ impl EventView
             .child(div().flex().flex_wrap().items_center().gap_2().child(section_title("로그와 진단"))
                 .child(action(control("job-events-back", "작업 목록으로 돌아가기", 28), self.owner, cx,
                     |workspace, window, cx| workspace.open_jobs(window, cx))))
-            .child(label("job-events-guide", "저장된 이벤트를 검색합니다. 선택 당시의 상태와 현재 상태를 따로 확인할 수 있습니다.".to_owned()))
+            .child(label("job-events-guide", "격자와 단계로 좁히거나 작업 번호를 입력하세요. 예시 · 2.5 mm 재후처리".to_owned()))
             .child(div().min_w_0().child(self.query.clone()).on_key_down(cx.listener(
                 |workspace, event: &KeyDownEvent, window, cx|
                 {
@@ -48,16 +50,21 @@ impl EventView
             .child(div().flex().flex_wrap().gap_2()
                 .when(self.offset > 0, |row| row.child(self.page_button(false, cx)))
                 .when(end < count, |row| row.child(self.page_button(true, cx))))
-            .when_some(self.selected_event(), |panel, row| panel.child(self.actions(row, cx)))
+            .when_some(self.selected_event(), |panel, row| panel.child(self.actions(row, cx))
+                .when_some(detail.as_ref().and_then(|result| result.as_ref().ok()), |panel, job|
+                {
+                    panel.when(reference::check(&self.verified, row).is_ok(), |panel|
+                        panel.children(log::event_buttons(self.owner, row, job, &self.logs, cx)))
+                }))
             .when(self.copied, |panel| panel.child(div().id("job-events-copied").accessibility_id("job-events-copied")
                 .role(Role::Status).aria_label("선택 이벤트를 복사했습니다.").child("선택 이벤트를 복사했습니다.")))
             .child(label("job-events-privacy",
                 "복사는 선택한 이벤트 한 건에만 적용됩니다. 진단 파일은 입력 원문과 로그를 제외하며 검토 후 직접 저장합니다.".to_owned()));
-        (body, Some(self.context(project)))
+        (body, Some(self.context(project, detail)))
     }
 
     /// @brief 과거 실행은 현재 개정과 다를 수 있고 종료 확인이 없는 경우 추정하지 않는다.
-    fn context(&self, project: &Project) -> Div
+    fn context(&self, project: &Project, detail: Option<tracewave_core::Result<Value>>) -> Div
     {
         let panel = div().min_w_0().flex().flex_col().gap_2().p_2()
             .child(section_title("작업 문맥").text_sm().bg(rgb(0xf4f7fb)).p_2())
@@ -66,13 +73,14 @@ impl EventView
         {
             return panel.child(label("job-events-context-empty", "이벤트를 선택하면 입력 개정과 같은 작업의 현재 상태를 표시합니다.".to_owned()));
         };
-        panel.child(label("job-events-selected", format!("작업 {} · 이벤트 {}", text(&row["job_id"]), row["seq"])))
+        panel.children(self.source("job-events"))
+            .child(label("job-events-selected", format!("작업 {} · 이벤트 {}", text(&row["job_id"]), row["seq"])))
             .child(label("job-events-run", format!("실행 {}", text(&row["run_id"]))))
             .child(label("job-events-revision", format!("실행 입력 개정 {}", text(&row["revision"]))))
-            .child(label("job-events-relation", selection::revision_relation(row, project.head(), project.saved_revision()).to_owned()))
+            .child(label("job-events-relation", reference::relation(row, project.head(), project.saved_revision()).to_owned()))
             .child(label("job-events-selected-state", format!("선택 이벤트 상태 {}", state(&row["state"]))))
             .child(label("job-events-selected-utc", format!("이벤트 기록 시각 {}", text(&row["utc"]))))
-            .when_some(identity(&row["job_id"]), |panel, id| panel.child(context::read_job_authority(project, id)))
+            .when_some(detail, |panel, result| panel.child(context::event_authority(result)))
     }
 
     /// @brief 선택한 행을 식별자로 구분하고 실행 버튼에 현재 선택과 네 열의 내용을 함께 알린다.
@@ -94,12 +102,16 @@ impl EventView
                     .bg(rgb(if index % 2 == 0 { 0xffffff } else { 0xf7f9fc }))
                     .when(selected, |button| button.aria_label(format!("{name} · 선택됨")).bg(rgb(0xe7f1ff)))
                     .focus(|button| button.border_color(rgb(0x1464ce)))
-                    .child(columns([text(&row["utc"]), text(&row["scope"]), event_stage(row), &description(row)]));
+                    .child(columns([text(&row["utc"]), &reference::title(row), event_stage(row), &description(row)]));
                 self.targets[index].track(action(button, self.owner, cx, move |workspace, window, cx|
                 {
                     if let Some(events) = workspace.jobs.as_mut().and_then(|jobs| jobs.events.as_mut())
                     {
-                        events.select(Some(position));
+                        events.select(Some(position), &workspace.project);
+                        let count = events.selected_event().and_then(|row| identity(&row["job_id"]))
+                            .and_then(|id| workspace.project.desktop_job_detail(id).ok())
+                            .and_then(|detail| detail["sealed_logs"].as_array().map(Vec::len)).unwrap_or(0);
+                        events.logs = (0..count).map(|i| FocusTarget::new(44 + i as isize, window, cx)).collect();
                         events.targets[index].focus(window, cx);
                         workspace.error = None;
                         cx.notify();
@@ -146,7 +158,7 @@ impl EventView
                 if let Some(offset) = offset.filter(|offset| *offset < events.rows.len())
                 {
                     events.offset = offset;
-                    events.select(None);
+                    events.select(None, &workspace.project);
                     events.focus_query(window, cx);
                     workspace.scroll.set_offset(Default::default());
                     cx.notify();
@@ -160,7 +172,7 @@ impl EventView
 fn columns(values: [&str; 4]) -> Div
 {
     div().min_w_0().w_full().grid().grid_cols(16).gap_1().items_center().text_sm()
-        .children(values.into_iter().zip([4, 3, 3, 6]).map(|(text, span)|
+        .children(values.into_iter().zip([4, 5, 2, 5]).map(|(text, span)|
         {
             div().col_span(span).min_w_0().child(text.to_owned())
         }))

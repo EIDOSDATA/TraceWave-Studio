@@ -33,3 +33,59 @@ fn empty_message_keeps_the_record_number_and_state()
     assert_eq!(event_stage(&row), "output");
     assert!(matches_query(&row, "이벤트 7 완료"));
 }
+
+/// @brief 시각·식별자·순번에 같은 숫자가 있어도 단위가 붙은 검색은 그 격자만 선택한다.
+#[test]
+fn grid_search_matches_the_exact_spacing_with_or_without_a_space()
+{
+    let mut row = json!({
+        "utc":"2026-12-05T23:13:42Z", "scope":"해석", "state":"completed", "seq":2,
+        "job_id":"a856454f", "run_id":"2077fe1f", "revision":"f77d73f9",
+        "reference":{"kind":"standalone", "grid_mm":2.0, "phase":"solve"}
+    });
+    assert!(matches_query(&row, "단독 참조 2 mm 해석"));
+    assert!(matches_query(&row, "2mm 2077fe1f 완료"));
+    assert!(!matches_query(&row, "2.5 mm"));
+    row["reference"]["grid_mm"] = json!(2.5);
+    assert!(matches_query(&row, "2.5mm 해석"));
+    assert!(!matches_query(&row, "2 mm"));
+    assert!(!matches_query(&row, "2mm"));
+    assert!(!matches_query(&row, "5 mm"));
+    row["reference"]["grid_mm"] = json!(3.0);
+    assert!(!matches_query(&row, "2 mm"));
+    assert!(matches_query(&row, "3 mm a856454f f77d73f9"));
+}
+
+/// @brief 캠페인 번호와 단계로 선택할 때 일반 범위나 설명에 든 해석이라는 말이 다른 단계를 섞지 않는다.
+#[test]
+fn campaign_search_distinguishes_solver_phase_from_event_state_and_message()
+{
+    let mut row = json!({
+        "scope":"해석 실행", "state":"failed", "phase":"failed", "seq":3, "reason":"해석 중단",
+        "reference":{"kind":"campaign", "campaign":"987ee04a-15b9-427f-a853-f52b7228bd88",
+            "grid_mm":2.5, "phase":"postprocess"}
+    });
+    assert!(matches_query(&row, "rf 검증 재후처리 2.5 mm 987ee04a-15b9-427f-a853-f52b7228bd88"));
+    assert!(matches_query(&row, "987ee04a 2.5mm failed"));
+    assert!(!matches_query(&row, "987ee04b"));
+    assert!(!matches_query(&row, "해석"));
+    row["reference"]["phase"] = json!("prepare");
+    assert!(matches_query(&row, "준비 987ee04a"));
+    assert!(!matches_query(&row, "2.5 mm 해석"));
+    row["reference"]["phase"] = json!("solve");
+    assert!(matches_query(&row, "2.5 mm 해석 987ee04a"));
+    assert!(!matches_query(&row, "재후처리"));
+}
+
+/// @brief 실행의 준비 상태는 준비 작업과 분리하고 상태 코드 검색은 그대로 허용한다.
+#[test]
+fn preparing_an_execution_is_not_a_preparation_job()
+{
+    for phase in ["solve", "postprocess"]
+    {
+        let row = json!({"state":"preparing", "phase":"preparing", "seq":2,
+            "reference":{"kind":"campaign","phase":phase,"grid_mm":2.5}});
+        assert!(!matches_query(&row, "준비 2.5 mm"));
+        assert!(matches_query(&row, "preparing 2.5 mm"));
+    }
+}
