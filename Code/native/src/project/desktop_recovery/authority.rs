@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::Deserialize;
+use serde_json::Value;
+use crate::project::target_editor;
 use uuid::Uuid;
 
 use super::super::{DesktopProjectHeader, NativeCommand, ReceiptRecord, STATE_FILE, read_bounded};
@@ -16,6 +18,13 @@ pub use request::DesktopRequestSource;
 
 #[cfg(test)]
 mod tests;
+
+/// @brief 검증한 명령에 맞는 상세 정보만 읽기 전용 표로 전달한다.
+enum Detail
+{
+    Measurement(Value),
+    Target(Value),
+}
 
 /// @brief 접수한 편집 영수증을 검증한 결과다.
 pub struct DesktopRecoveredEdit
@@ -59,7 +68,7 @@ impl DesktopEditAuthority
 
     /// @brief 대조 도중 상태 파일을 다시 읽지 않고 최초로 읽은 한 기록에서 편집을 검증한다.
     fn from_journal(path: &Path, command: Uuid, header: &DesktopProjectHeader, journal: Journal)
-        -> Result<(Self, Option<serde_json::Value>)>
+        -> Result<(Self, Option<Detail>)>
     {
         header.read_document(path,header.saved)?;
         if header.saved != header.head
@@ -67,8 +76,9 @@ impl DesktopEditAuthority
             header.read_document(path,header.head)?;
         }
         let mut matches = journal.receipts.into_values().filter(|entry| entry.command_id == command);
-        let mut measurement = None;
-        let receipt = matches.next().map(|entry| {
+        let mut detail = None;
+        let receipt = matches.next().map(|entry|
+        {
             let receipt = entry.receipt;
             let revision = receipt.new_revision;
             if matches.next().is_some() || receipt.project_id != header.project_id
@@ -92,10 +102,28 @@ impl DesktopEditAuthority
                 return Err(Error::Integrity("편집 영수증의 입력 개정을 확인할 수 없습니다."));
             }
             let before = header.read_document(path, *parent)?;
-            if let Some(NativeCommand::Measurement { metadata, .. }) = &entry.native_command
+            match &entry.native_command
             {
-                let scopes = receipt.invalidation_set.as_deref().unwrap_or_default();
-                measurement = Some(measurement::applied(&before, &document, metadata, &receipt.changed_ids, scopes)?);
+                Some(NativeCommand::Measurement { metadata, .. }) =>
+                {
+                    let scopes = receipt.invalidation_set.as_deref().unwrap_or_default();
+                    let checked = measurement::applied(&before, &document, metadata, &receipt.changed_ids, scopes)?;
+                    detail = Some(Detail::Measurement(checked));
+                }
+                Some(NativeCommand::TargetEditor { forward, inverse, metadata, .. }) =>
+                {
+                    detail = Some(Detail::Target(target_editor::verified_receipt(
+                        &before, &document, forward, inverse, Some(metadata), &receipt.changed_ids,
+                    )?));
+                }
+                Some(NativeCommand::Design { forward, inverse, .. })
+                    if target_editor::is_definition(forward) || target_editor::is_definition(inverse) =>
+                {
+                    detail = Some(Detail::Target(target_editor::verified_receipt(
+                        &before, &document, forward, inverse, None, &receipt.changed_ids,
+                    )?));
+                }
+                _ => {}
             }
             let template_instance = if let Some(NativeCommand::Template { instance, preview_hash, .. }) = entry.native_command
             {
@@ -109,6 +137,6 @@ impl DesktopEditAuthority
             Ok(DesktopRecoveredEdit {revision, parents, revision_hash:receipt.revision_hash, file_hash,
                 changes:receipt.changed_ids.len(), template_instance})
         }).transpose()?;
-        Ok((Self {project:header.project_id, command, saved:header.saved, head:header.head, receipt}, measurement))
+        Ok((Self {project:header.project_id, command, saved:header.saved, head:header.head, receipt}, detail))
     }
 }

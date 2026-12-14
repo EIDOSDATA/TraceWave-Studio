@@ -1,6 +1,6 @@
 //! @brief 재접수 없이 편집·작업·발행·측정 첨부·연구·PCB 원문 전송·RF 캠페인의 영수증을 조회한다.
 
-use super::{DesktopEditAuthority, DesktopProjectHeader, Error, Journal, Path, Result, STATE_FILE, Uuid, read_bounded};
+use super::{DesktopEditAuthority, DesktopProjectHeader, Detail, Error, Journal, Path, Result, STATE_FILE, Uuid, read_bounded};
 use crate::project::{DesktopRecoveryPreview, Project, State, external_key};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -129,7 +129,7 @@ impl DesktopRequestSource
             Some(Request::Edit(id)) =>
             {
                 let journal = Journal { receipts: state.receipts, quarantined_revisions: state.quarantined_revisions };
-                let (authority, measurement) = DesktopEditAuthority::from_journal(path, id, &header, journal)?;
+                let (authority, detail) = DesktopEditAuthority::from_journal(path, id, &header, journal)?;
                 let edit = authority.receipt
                     .ok_or(Error::Integrity("해당 명령의 편집 영수증을 확인할 수 없습니다."))?;
                 let mut receipt = json!({
@@ -137,9 +137,11 @@ impl DesktopRequestSource
                     "canonical": edit.revision_hash, "sha256": edit.file_hash,
                     "changes": edit.changes, "instance": edit.template_instance,
                 });
-                if let Some(measurement) = measurement
+                match detail
                 {
-                    receipt["measurement"] = measurement;
+                    Some(Detail::Measurement(data)) => receipt["measurement"] = data,
+                    Some(Detail::Target(data)) => receipt["target"] = data,
+                    None => {}
                 }
                 receipt
             }

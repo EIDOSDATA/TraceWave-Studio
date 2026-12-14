@@ -3,9 +3,11 @@
 mod domain;
 mod fields;
 mod presets;
+mod receipt;
 mod sample_diagnostics;
 mod values;
 pub(super) use domain::solver_band;
+pub(super) use receipt::{is_definition, verified_receipt};
 
 use super::{Edit,EditTarget,NativeCommand,PendingEdit,Project,ReceiptRecord,RETENTION_SECONDS,
     check_cached_request,external_key};

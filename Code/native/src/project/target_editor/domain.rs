@@ -236,7 +236,8 @@ fn validate(document: &Value, target: &Value) -> Result<()>
     Ok(())
 }
 
-fn without_revision(row: &Value) -> Result<Value>
+/// @brief 저장된 목표에서 개정별 식별자만 제외하고 역명령과 영수증이 같은 원문을 대조한다.
+pub(super) fn without_revision(row: &Value) -> Result<Value>
 {
     let mut target = row.clone();
     target.as_object_mut().ok_or(Error::Integrity("목표 저장 원본의 형식이 다릅니다."))?.remove("revision_id");

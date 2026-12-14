@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{self, Cursor, Write};
 
 mod recorded;
+mod target;
 
 /// @brief 응답을 기록하기 직전에 수신자가 연결을 닫는 경우를 재현한다.
 struct ClosedReceiver;

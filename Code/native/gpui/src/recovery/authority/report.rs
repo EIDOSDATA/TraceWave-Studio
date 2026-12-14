@@ -10,6 +10,7 @@ mod pcb;
 mod rf;
 mod selection;
 mod study;
+mod target;
 
 /// @brief 영수증을 찾지 못했다는 사실을 미접수 또는 재시도 허가로 바꾸지 않는다.
 pub(super) fn summary(data: &Value) -> &'static str
@@ -70,6 +71,10 @@ pub(super) fn rows(data: &Value, scroll: &gpui::ScrollHandle) -> gpui::Stateful<
     if kind == Some("attachment")
     {
         rows.extend(measurement::attachment(item));
+    }
+    if kind == Some("edit") && item["target"].is_object()
+    {
+        rows.extend(target::rows(&item["target"]));
     }
     if kind == Some("edit") && item["measurement"].is_object()
     {
