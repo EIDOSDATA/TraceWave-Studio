@@ -25,6 +25,7 @@ pub(super) struct CompactDesign
     active: bool,
     panel: SidePanel,
     tabs: Option<[FocusHandle; 2]>,
+    tab_visit: tabs::TabVisit,
     stacked: bool,
     reveal_sidebar: bool,
     sidebar: Option<ScrollAnchor>,
@@ -119,25 +120,28 @@ impl Workspace
         cx: &mut Context<Self>) -> Stateful<Div>
     {
         let stacked = stacked_width(viewport.width);
-        let editing = self.design_is_editing() && self.compact_design.panel == SidePanel::Properties;
+        let has_editor = self.design_is_editing();
+        let editing = has_editor && self.compact_design.panel == SidePanel::Properties;
         let reveal = std::mem::take(&mut self.compact_design.reveal_sidebar);
         let entered_stack = stacked && !self.compact_design.stacked;
         self.compact_design.stacked = stacked;
+        let tabs = self.compact_design.tabs(has_editor, window, cx);
         let anchor = self.compact_design.sidebar.get_or_insert_with(|| ScrollAnchor::for_handle(self.scroll.clone())).clone();
         if stacked && (reveal || entered_stack && editing)
         {
+            let visit = self.compact_design.tab_visit;
             let anchor = anchor.clone();
             cx.on_next_frame(window, move |view, window, cx|
             {
                 if view.pane == Pane::Design && view.compact_design.active && view.compact_design.stacked
-                    && view.target_departure.is_none() && !view.compact_design.fields.is_focused(window)
+                    && view.compact_design.tab_visit == visit && !view.has_input_review()
+                    && !view.compact_design.fields.is_focused(window)
                 {
                     anchor.scroll_to(window, cx);
                     window.on_next_frame(|window, _| window.refresh());
                 }
             });
         }
-        let tabs = self.compact_design.tabs(cx);
         let navigation = self.compact_design.panel == SidePanel::Navigation;
         let inspection = self.inspection_scroll(viewport.width).filter(|_| !navigation);
         let large = crate::preferences::current(cx).larger_controls;

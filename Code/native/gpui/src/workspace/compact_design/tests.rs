@@ -2,6 +2,7 @@
 
 use super::{SidePanel, compact_width, sidebar_width, stacked_width};
 use super::reveal::{FieldFrame, needs_reveal};
+use super::tabs::TabVisit;
 use gpui::{Bounds, point, px, size};
 
 /// @brief 창의 테두리를 오갈 때 탭과 양쪽 패널의 반복 교체를 막는다.
@@ -69,4 +70,43 @@ fn resizing_and_scaling_reveal_once_without_fighting_manual_scroll()
         assert!(needs_reveal(Some(frame), changed, true));
         assert!(!needs_reveal(Some(changed), changed, true));
     }
+}
+
+/// @brief 배치 방향만 바뀌면 같은 탭을 유지하고 화면을 떠났다 돌아왔을 때는 이전 경로를 폐기한다.
+#[test]
+fn only_continuously_visible_tabs_keep_their_identity()
+{
+    let mut visit = TabVisit::default();
+    visit.update(false, true);
+    let first = visit;
+    for _ in 0..3
+    {
+        visit.update(true, true);
+        assert_eq!(first.id(), visit.id());
+    }
+    visit.update(false, true);
+    assert_ne!(first.id(), visit.id());
+    let second = visit;
+    visit.update(false, true);
+    assert_ne!(first.id(), visit.id());
+    assert_ne!(second.id(), visit.id());
+}
+
+/// @brief 편집 전과 종료 후의 탐색을 구분하고 가려진 속성에만 편집 상태를 안내한다.
+#[test]
+fn hidden_editor_is_identifiable_without_reusing_a_previous_tab()
+{
+    let mut visit = TabVisit::default();
+    visit.update(false, false);
+    let initial = visit;
+    assert_eq!(initial.properties_title(SidePanel::Navigation), "속성");
+    visit.update(true, true);
+    assert_ne!(initial.id(), visit.id());
+    assert_eq!(visit.properties_title(SidePanel::Navigation), "속성 편집 중");
+    assert_eq!(visit.properties_title(SidePanel::Properties), "속성");
+    let editing = visit;
+    visit.update(true, false);
+    assert_ne!(initial.id(), visit.id());
+    assert_ne!(editing.id(), visit.id());
+    assert_eq!(visit.properties_title(SidePanel::Navigation), "속성");
 }
