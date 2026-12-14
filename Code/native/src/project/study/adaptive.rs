@@ -3,6 +3,7 @@
 use super::{assessment::compare, *};
 use crate::solver::{make_public_pcb_plan,native_runtime_identity};
 
+mod desktop;
 mod region;
 #[cfg(test)]
 mod tests;

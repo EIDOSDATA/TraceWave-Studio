@@ -38,7 +38,7 @@ fn recorded_adaptive_study_retains_three_setup_outcomes()
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("Rust 실제 실행");
     copy_project(&base, &path);
-    let project = Project::open(&path).unwrap();
+    let mut project = Project::open(&path).unwrap();
     let state = fs::read(path.join("state.json")).unwrap();
     let jobs = project.desktop_job_list();
     let source = "f7e2c4ac-fae1-4124-84a3-1231c04959e1";
@@ -50,6 +50,29 @@ fn recorded_adaptive_study_retains_three_setup_outcomes()
     {
         let id = Uuid::parse_str(id).unwrap();
         let view = project.saved_study_report(id).unwrap();
+        let evidence = project.desktop_adaptive_evidence(id).unwrap();
+        let proposal = &evidence["decisions"][0];
+        assert_eq!(evidence["assessment"], view["assessment_artifact"]);
+        assert_eq!(proposal["run"], source);
+        assert_eq!(proposal["source_points"], 121104);
+        assert_eq!(proposal["field"], view["specification"]["field_adaptive"]["seed_field"]);
+        if reason == "no_eligible_change"
+        {
+            assert_eq!(proposal["eligible"], 0);
+            assert!(proposal["predicted_bytes"].is_null());
+            let other = Uuid::parse_str("7caa5776-6e5b-491a-bf2b-87ae3d76ad76").unwrap();
+            let decision = project.state.studies[&other].cases[0].field_decision.clone();
+            let original = project.state.studies[&id].cases[0].field_decision.clone();
+            project.state.studies.get_mut(&id).unwrap().cases[0].field_decision = decision;
+            assert!(matches!(project.desktop_adaptive_evidence(id), Err(crate::Error::Integrity(_))));
+            project.state.studies.get_mut(&id).unwrap().cases[0].field_decision = original;
+        }
+        else
+        {
+            assert_eq!(proposal["eligible"], 13);
+            assert_eq!(proposal["next_points"], 128673);
+            assert_eq!(proposal["predicted_bytes"], 154805408);
+        }
         let progress = project.desktop_study_progress(id).unwrap();
         assert_eq!(progress["state"], "completed");
         assert_eq!(progress["source_revision_matches_current"], false);
@@ -85,4 +108,41 @@ fn recorded_adaptive_study_retains_three_setup_outcomes()
     }
     assert_eq!(project.desktop_job_list(), jobs);
     assert_eq!(fs::read(path.join("state.json")).unwrap(), state);
+}
+
+/// @brief 여러 회차가 실패해도 마지막 비교가 통과하면 반복 한도보다 먼저 판정한다.
+#[test]
+fn first_passing_pair_ends_refinement()
+{
+    use super::desktop::check_stop;
+    let failed = json!({"passed":false});
+    let passed = json!({"passed":true});
+    let refined = json!({"status":"refined"});
+    let proposals = [refined.clone(), refined.clone()];
+    let mut saved = json!({"adaptive_mesh_decision":{"reason":"round_limit"},
+        "port_stability":"not_established","radiation_mesh_stability":"not_evaluated"});
+    let misses = [failed.clone(), failed.clone()];
+    check_stop(&saved, &misses, &proposals, 2).unwrap();
+    saved["port_stability"] = json!("passed");
+    assert!(check_stop(&saved, &misses, &proposals, 2).is_err());
+    saved["adaptive_mesh_decision"]["reason"] = json!("stability_reached");
+    check_stop(&saved, &[failed.clone(), passed.clone()], &proposals, 2).unwrap();
+    assert!(check_stop(&saved, &[passed.clone(), failed], &proposals, 2).is_err());
+    assert!(check_stop(&saved, &[passed], &proposals, 2).is_err());
+    saved["port_stability"] = json!("not_established");
+    saved["adaptive_mesh_decision"]["reason"] = json!("unexpected_stop");
+    assert!(check_stop(&saved, &[], &[json!({"status":"unexpected_stop"})], 2).is_err());
+}
+
+/// @brief 자원 상한으로 제안을 만들지 못하면 한도 변경과 사후 예측값 추가를 차단한다.
+#[test]
+fn resource_stop_has_only_the_sealed_limits()
+{
+    use super::desktop::check_resource_stop;
+    let limits = json!({"max_rounds":2,"max_rules":3,"memory_limit_mib":147});
+    let mut proof = json!({"status":"solver_resource_limit","limits":limits,"physical_selection":null});
+    check_resource_stop(&proof, &limits).unwrap();
+    assert!(check_resource_stop(&proof, &json!({"max_rounds":2})).is_err());
+    proof["predicted_bytes"] = json!(0);
+    assert!(check_resource_stop(&proof, &limits).is_err());
 }

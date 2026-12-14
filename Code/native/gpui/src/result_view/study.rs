@@ -1,5 +1,6 @@
 //! @brief 봉인한 연구의 당시 판정과 실행을 열고 입력 개정과 결과 출처를 지킨다.
 
+mod adaptive;
 mod assessment;
 mod historical;
 mod list;
@@ -39,6 +40,7 @@ pub(super) struct StudyView
     tab_focus: FocusHandle,
     list: StudyList,
     overview: FocusTarget,
+    adaptive: adaptive::Adaptive,
     runs: [FocusTarget; LEVELS],
     return_focus: FocusTarget,
     show_historical_sources: bool,
@@ -61,6 +63,7 @@ impl StudyView
             tab_focus: cx.focus_handle().tab_index(7).tab_stop(true),
             list: StudyList::new(window, cx),
             overview: FocusTarget::new(40, window, cx),
+            adaptive: adaptive::Adaptive::new(window, cx),
             runs: std::array::from_fn(|index| FocusTarget::new(41 + index as isize, window, cx)),
             return_focus: FocusTarget::new(40, window, cx),
             show_historical_sources: false,
@@ -90,6 +93,7 @@ impl StudyView
                 Err(error) => self.error = Some(error.to_string()),
             }
         }
+        self.adaptive.reload(project, &self.report, selection);
     }
 
     /// @brief 선택·오류·보존 보고서의 각 상태에서 안내와 확인 위치를 함께 표시한다.
@@ -127,6 +131,8 @@ impl StudyView
         let cases = array(&self.report["cases"]);
         panel.child(case_table(cases))
             .child(self.run_buttons(cx))
+            .when(self.report["specification"]["field_adaptive"].is_object(),
+                |panel| panel.child(self.adaptive_panel(cx)))
             .when_some(self.run_error.as_ref(), |panel, error| panel.child(problem("study-open-problem", error)))
             .child(assessment::render(&self.report))
     }

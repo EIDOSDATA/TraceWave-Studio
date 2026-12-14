@@ -22,7 +22,12 @@ impl GridStudy
         let grid = column("격자 수준 · 거친 격자부터", 244.)
             .child(self.fields[0].render())
             .children(self.levels.iter().map(Field::render))
-            .child(levels);
+            .child(levels)
+            .child(label("grid-study-manual-levels",
+                "지정한 격자 수준을 차례로 계산합니다. 전계에 따라 수준을 자동 추가하지 않습니다.".to_owned()))
+            .child(label("grid-study-adaptive-path",
+                "단일 급전 전계의 적응 연구는 별도입니다. 결과의 수렴 연구에서 당시 영역과 반복 예산을 확인할 수 있습니다.".to_owned())
+                .p_2().bg(rgb(0xf4f7fb)));
         let mut settings = column("공통 해석 조건", 320.);
         if self.direct_frequency()
         {
