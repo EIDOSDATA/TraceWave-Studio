@@ -11,6 +11,7 @@ use uuid::Uuid;
 pub(super) struct ActionVisit
 {
     command: Uuid,
+    page: Uuid,
     review: Option<Uuid>,
     has_review: bool,
 }
@@ -72,6 +73,7 @@ impl Draft
         ActionVisit
         {
             command: self.command,
+            page: self.page_id,
             review: self.review_id,
             has_review: self.review.is_some(),
         }
@@ -119,9 +121,9 @@ impl Draft
 impl ActionVisit
 {
     /// @brief 검토가 무효가 되는 즉시 이전 접근성 요소와 새 요소를 분리한다.
-    fn id(self) -> String
+    pub(super) fn id(self) -> String
     {
-        format!("measurement-edit-actions-{}-{}", self.review.unwrap_or(self.command), self.has_review)
+        format!("measurement-edit-actions-{}-{}-{}", self.page, self.review.unwrap_or(self.command), self.has_review)
     }
 
     /// @brief 마우스와 접근성 호출 모두 현재 보이는 측정 편집기의 같은 검토 회차에서만 실행한다.
@@ -168,12 +170,13 @@ mod tests
     #[test]
     fn expires_actions_on_each_review_and_edit()
     {
-        let initial = ActionVisit {command: Uuid::new_v4(), review: None, has_review: false};
+        let initial = ActionVisit {command: Uuid::new_v4(), page: Uuid::new_v4(), review: None, has_review: false};
         let reviewed = ActionVisit {review: Some(Uuid::new_v4()), has_review: true, ..initial};
         let edited = ActionVisit {has_review: false, ..reviewed};
         let repeated = ActionVisit {review: Some(Uuid::new_v4()), ..reviewed};
         let failed = ActionVisit {review: Some(Uuid::new_v4()), ..edited};
-        let ids = [initial, reviewed, edited, repeated, failed].map(ActionVisit::id);
-        assert_eq!(std::collections::HashSet::from(ids).len(), 5);
+        let reopened = ActionVisit {page: Uuid::new_v4(), ..reviewed};
+        let ids = [initial, reviewed, edited, repeated, failed, reopened].map(ActionVisit::id);
+        assert_eq!(std::collections::HashSet::from(ids).len(), 6);
     }
 }

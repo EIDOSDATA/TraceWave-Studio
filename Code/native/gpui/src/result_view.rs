@@ -555,10 +555,9 @@ impl ResultView
         }
         if self.tab == Tab::Import
         {
-            if self.measurement.has_import_draft()
+            if let Some(resume) = self.measurement.resume_panel(cx)
             {
-                return panel.child(control("measurement-import-resume","가져오기와 측정 기록 검토로 돌아가기",45)
-                    .on_click(cx.listener(|workspace, _, window, cx| measurement::editor::resume_import(workspace,window,cx))));
+                return panel.child(resume);
             }
             return panel.child(self.import.render(project, cx));
         }

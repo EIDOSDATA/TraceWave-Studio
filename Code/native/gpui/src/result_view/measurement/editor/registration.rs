@@ -1,7 +1,6 @@
 //! @brief 원문과 기록을 함께 적용하기 전에 검토 표와 입력 복귀 경로를 분리한다.
 
 use super::{Draft, ImportDraft, Review, Workspace, control, focus, reveal_focus, status};
-use crate::result_view::measurement::navigation::trigger;
 use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, Window, div, prelude::*, rgb};
 
 #[derive(Clone, Copy)]
@@ -38,18 +37,19 @@ impl Draft
         let candidate = &review.candidate;
         let name = candidate["record"]["name"].as_str().unwrap_or_default();
         let title = format!("측정 자료 가져오기 검토 · {name} · 등록 전");
-        let start = div().id("measurement-import-summary").accessibility_id("measurement-import-summary")
+        let visit = self.action_visit();
+        let start = div().id(format!("summary-{}", visit.id())).accessibility_id("measurement-import-summary")
             .role(Role::Group).aria_label(title.clone()).track_focus(&self.registration_start.focus)
             .anchor_scroll(Some(self.registration_start.anchor.clone())).p_2().bg(rgb(0xe7f1ff))
             .focus(|style| style.bg(rgb(0xd3e6ff))).child(title);
-        let mut actions = div().flex().flex_wrap().gap_2();
+        let mut actions = div().id(format!("registration-{}", visit.id())).flex().flex_wrap().gap_2();
         for (index, (target, id, label)) in [
             (Destination::Specimen, "measurement-import-edit-specimen", "시료 입력 수정"),
             (Destination::Calibration, "measurement-import-edit-calibration", "교정 입력 수정"),
             (Destination::Apply, "measurement-import-to-apply", "등록 동작으로 이동"),
         ].into_iter().enumerate()
         {
-            actions = actions.child(trigger(control(id, label, 67 + index as isize), cx, move |workspace, window, cx|
+            actions = actions.child(visit.bind(control(id, label, 67 + index as isize), cx, move |workspace, window, cx|
             {
                 jump(workspace, target, window, cx);
             }));

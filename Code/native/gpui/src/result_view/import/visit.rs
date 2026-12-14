@@ -42,6 +42,7 @@ impl ResultView
     /// @brief 다른 탭에서 돌아오거나 편집기를 다시 연 경우에는 이전 화면의 명령을 만료한다.
     pub(crate) fn prepare_import(&mut self, project: &Project, window: &Window)
     {
+        self.measurement.prepare_record_visit(self.tab, window);
         if self.tab == Tab::Import && !self.measurement.has_import_draft()
         {
             let target = Target::read(&self.import, project);

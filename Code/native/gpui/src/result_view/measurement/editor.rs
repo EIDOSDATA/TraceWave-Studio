@@ -14,6 +14,7 @@ mod attachment;
 mod planes;
 mod registration;
 mod recheck;
+mod resume;
 mod section_review;
 mod sidebar;
 pub(super) mod processing;
@@ -141,6 +142,8 @@ pub(super) struct Draft
     review_id: Option<Uuid>,
     input_watches: Vec<Subscription>,
     registration_start: AnchoredControl,
+    resume_focus: FocusHandle,
+    page_id: Uuid,
     review_focus: FocusHandle,
     apply_focus: FocusHandle,
     actions_anchor: ScrollAnchor,
@@ -199,6 +202,8 @@ impl Draft
             attachments:attachment::Attachments::new(&view.page["attachments"],&record["attachments"],scroll,window,cx),
             uncertainty,processing,
             registration_start: AnchoredControl::new(66, scroll, window, cx),
+            resume_focus: cx.focus_handle().tab_index(45).tab_stop(true),
+            page_id: Uuid::new_v4(),
             review: None, review_id: None, input_watches: Vec::new(),
             review_focus, apply_focus, actions_anchor, _actions_scroll: actions_scroll,
         };
