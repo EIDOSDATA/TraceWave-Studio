@@ -13,6 +13,7 @@ use crate::workspace::focus_reveal::FocusTarget;
 mod access;
 mod assumptions;
 mod documents;
+mod edits;
 mod files;
 mod history;
 mod layout;
@@ -29,6 +30,17 @@ impl super::GeometryProperties
     {
         self.source.is_some()
     }
+
+    /// @brief 이탈 검토 뒤 같은 도체로 돌아와도 검토 전의 속성·출처 명령은 받지 않는다.
+    pub(in crate::workspace) fn renew_property_review(&mut self)
+    {
+        self.renew_editor_controls();
+        if let Some(view) = &mut self.source
+        {
+            view.frame = Frame::new();
+            view.history.reopen();
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,6 +54,7 @@ enum Page
 pub(super) struct SourceView
 {
     report: Value,
+    edits: Option<edits::Edits>,
     revision: Uuid,
     page: Page,
     frame: Frame,
@@ -74,13 +87,17 @@ impl Workspace
             return;
         };
         let revision = self.project.head();
-        match self.project.desktop_geometry_source(revision,editor.geometry)
+        match self.project.desktop_geometry_source(revision, editor.geometry)
         {
             Ok(report) =>
             {
                 let focus = FocusTarget::new(48, window, cx);
                 focus.focus(window, cx);
-                editor.source = Some(SourceView {
+                let edits = editor.review_input(cx).map(|draft| edits::Edits::from_draft(editor.stage, draft));
+                editor.renew_editor_controls();
+                editor.source = Some(SourceView
+                {
+                    edits,
                     assumptions: assumptions::View::new(&self.project, revision, &report, window, cx),
                     report, revision, page: Page::Values, history: history::View::new(window, cx),
                     frame: Frame::new(), values: FocusTarget::new(51, window, cx),
@@ -138,6 +155,7 @@ impl Workspace
         if let Some(editor) = self.geometry_properties.as_mut()
         {
             editor.source = None;
+            editor.renew_editor_controls();
             editor.source_entry.focus(window, cx);
             cx.notify();
         }

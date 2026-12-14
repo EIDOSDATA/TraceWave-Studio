@@ -163,6 +163,10 @@ impl Workspace
             {
                 self.renew_rule_controls();
             }
+            else if draft.owner.editor == Editor::GeometryProperties && let Some(editor) = &mut self.geometry_properties
+            {
+                editor.renew_property_review();
+            }
             (Some(draft.owner), draft.title, draft.comparisons, draft.focus, draft.applied, None)
         }
         else if let Some(band) = self.band_review(cx)

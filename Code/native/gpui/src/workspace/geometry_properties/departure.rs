@@ -24,7 +24,7 @@ impl GeometryProperties
                 comparisons.push(row);
             }
         }
-        if comparisons.is_empty() && composition.is_none() && !self.applied
+        if comparisons.is_empty() && composition.is_none() && !self.stage.applied()
         {
             return None;
         }
@@ -33,7 +33,7 @@ impl GeometryProperties
         {
             source.return_focus()
         }
-        else if self.applied
+        else if self.stage.applied()
         {
             self.apply_focus.clone()
         }
@@ -54,7 +54,7 @@ impl GeometryProperties
             comparisons,
             focus,
             composing,
-            applied: self.applied,
+            applied: self.stage.applied(),
         })
     }
 }

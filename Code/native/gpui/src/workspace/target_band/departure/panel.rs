@@ -9,7 +9,7 @@ use gpui::{Div, KeyDownEvent, Role, Stateful, div, prelude::*, rems, rgb};
 impl PendingTargetInput
 {
     /// @brief 저장 단계에 도달한 편집을 버릴 수 있는 새 초안으로 표시하지 않는다.
-    pub(in crate::workspace) fn render(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
+    pub(in crate::workspace) fn render(&self, saved: bool, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let token = self.token;
         let title = if self.can_discard()
@@ -20,7 +20,12 @@ impl PendingTargetInput
         {
             "적용한 개정을 확인하십시오"
         };
-        let description = if matches!(self.action, TargetDeparture::OriginalProject)
+        let refresh_only = saved && self.editor_applied && self.editor_saves();
+        let description = if refresh_only
+        {
+            "변경을 저장했습니다. 같은 편집을 반복하지 않고 화면을 다시 읽습니다."
+        }
+        else if matches!(self.action, TargetDeparture::OriginalProject)
         {
             if self.can_discard()
             {
@@ -113,7 +118,7 @@ impl PendingTargetInput
                 .child(label("target-review-preservation", description.to_owned())
                     .flex_none().bg(rgb(0xe7f1ff)).text_color(rgb(0x1157b3)).p_2())
             )
-            .child(self.actions(cx))
+            .child(self.actions(refresh_only, cx))
     }
 
     /// @brief 모든 열과 행에 읽기 순서를 붙이고 기존 자동화 식별자를 유지한다.

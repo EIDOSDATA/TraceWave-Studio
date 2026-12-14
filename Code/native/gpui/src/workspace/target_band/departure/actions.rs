@@ -57,11 +57,22 @@ impl PendingTargetInput
     }
 
     /// @brief 계속 편집을 첫 초점으로 두고, 긴 비교표와 별도로 결정을 항상 보이게 한다.
-    pub(super) fn actions(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn actions(&self, refresh_only: bool, cx: &mut Context<Workspace>) -> Div
     {
         let (stay, _) = stay_text(self.action, self.can_discard());
         let removing = self.removal.is_some() && self.can_discard();
-        let apply = apply_title(self.action, removing, self.editor_applied, self.applied_revision.is_some(), self.editor_saves());
+        let apply = if refresh_only
+        {
+            match self.action
+            {
+                TargetDeparture::OriginalProject => "갱신 후 복귀",
+                _ => "갱신 후 닫기",
+            }
+        }
+        else
+        {
+            apply_title(self.action, removing, self.editor_applied, self.applied_revision.is_some(), self.editor_saves())
+        };
         let (base, hover, focus) = if removing
         {
             (0xac3025, 0x98261f, 0x771d18)

@@ -26,7 +26,7 @@ impl Frame
     /// @brief 대화상자 또는 초안 이탈 확인이 열린 동안에는 뒤쪽 명령을 실행하지 않는다.
     pub(super) fn accepts(self, workspace: &Workspace) -> bool
     {
-        workspace.pane == Pane::Design && workspace.target_departure.is_none()
+        workspace.pane == Pane::Design && !workspace.has_input_review()
             && workspace.geometry_properties.as_ref().and_then(|editor| editor.source.as_ref()).is_some_and(|view|
             {
                 view.frame == self && view.picking.is_none() && workspace.project.head() == view.revision

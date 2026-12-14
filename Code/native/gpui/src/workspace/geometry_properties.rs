@@ -10,13 +10,19 @@ use crate::note::Note;
 use super::{Pane, Workspace, control, label, section_title};
 
 mod departure;
+mod editor_access;
+mod recovery;
 mod source;
+
+use editor_access::Controls;
+use recovery::Stage;
 
 const FIELD_KEYS: [&str; 17] = ["name","width.value","start.0.value","start.1.value","end.0.value","end.1.value",
     "center.0.value","center.1.value","radius.value","start_angle.value","sweep_angle.value",
     "size.0.value","size.1.value","rotation.value","finished_hole_diameter.value",
     "tool_hole_diameter.value","plating_thickness.value"];
 
+/// @brief 표시 단위와 초기 문자열을 미적용 입력과 별도로 보관한다.
 struct DraftField
 {
     key: String,
@@ -38,12 +44,13 @@ pub(super) struct GeometryProperties
     revision: Uuid,
     geometry: Uuid,
     command: Uuid,
+    controls: Controls,
     caption: String,
     provenance: Vec<(&'static str, String)>,
     fields: Vec<DraftField>,
     from_problem: bool,
     pub(super) coordinate_origin: Option<(FocusHandle, Point<Pixels>)>,
-    applied: bool,
+    stage: Stage,
     source: Option<source::SourceView>,
     source_entry: FocusTarget,
     apply_focus: FocusHandle,
@@ -51,13 +58,15 @@ pub(super) struct GeometryProperties
 
 impl GeometryProperties
 {
+    /// @brief 선택한 도체의 편집 명령과 입력란을 한 번 만들고 출처를 보는 동안 그대로 둔다.
     fn new(revision: Uuid, geometry: Uuid, caption: String, definitions: &[Value], requested: Option<&str>,
         window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let lookup = |key: &str| definitions.iter().find(|field| field["key"] == key);
         let fields = FIELD_KEYS.into_iter().enumerate()
             .filter(|(_, key)| requested.is_none_or(|target| target == *key))
-            .filter_map(|(index,key)| {
+            .filter_map(|(index, key)|
+            {
                 let definition = lookup(key)?;
                 if definition["readonly"] != false || definition["editor"] != "text"
                 {
@@ -85,18 +94,23 @@ impl GeometryProperties
                 Some(DraftField { key: key.to_owned(), title, initial, value_mode, note })
             }).collect();
         let provenance = [("layer_id","층"),("material_ref","재료"),("net_id","네트"),("source_ref","출처")]
-            .into_iter().filter_map(|(key,title)| {
+            .into_iter().filter_map(|(key, title)|
+            {
                 let definition = lookup(key)?;
                 let value = &definition["value"];
-                let display = definition["choices"].as_array().and_then(|choices| {
+                let display = definition["choices"].as_array().and_then(|choices|
+                {
                     choices.iter().find(|choice| choice["value"] == *value).and_then(|choice| choice["label"].as_str())
                 }).or_else(|| value.as_str()).filter(|value| !value.is_empty()).unwrap_or("미정");
-                Some((key,format!("{title} {display}")))
+                Some((key, format!("{title} {display}")))
             }).collect();
-        Self {revision,geometry,command:Uuid::new_v4(),caption,provenance,fields,
-            from_problem: requested.is_some(), coordinate_origin: None, applied: false, source: None,
+        Self
+        {
+            revision, geometry, command: Uuid::new_v4(), controls: Controls::new(revision), caption, provenance, fields,
+            from_problem: requested.is_some(), coordinate_origin: None, stage: Stage::Editing, source: None,
             source_entry: FocusTarget::new(68, window, cx),
-            apply_focus: cx.focus_handle().tab_index(66).tab_stop(true) }
+            apply_focus: cx.focus_handle().tab_index(66).tab_stop(true),
+        }
     }
 
     /// @brief 끝점 X부터 실제로 편집 가능한 좌표 입력을 찾는다. 원호는 중심과 각도를 기존 단위로 편집한다.
@@ -109,6 +123,7 @@ impl GeometryProperties
         })
     }
 
+    /// @brief 한글 조합이 끝난 입력 중 원래 문자열과 다른 항목만 적용한다.
     fn changes(&self, cx: &Context<Workspace>) -> Result<Value>
     {
         let mut changed = Map::new();
@@ -122,7 +137,7 @@ impl GeometryProperties
                 {
                     changed.insert(mode.clone(), Value::String("value".to_owned()));
                 }
-                changed.insert(field.key.clone(),Value::String(value.to_owned()));
+                changed.insert(field.key.clone(), Value::String(value.to_owned()));
             }
         }
         if changed.is_empty()
@@ -132,51 +147,56 @@ impl GeometryProperties
         Ok(Value::Object(changed))
     }
 
+    /// @brief 입력과 단추의 외부 자동화 이름은 유지하고 현재 편집 단계에만 내부 노드를 연결한다.
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(source) = &self.source
         {
-            return source.render(&self.caption,cx);
+            return source.render(&self.caption, cx);
         }
-        let button = if self.applied { "미저장 속성 저장" } else { "적용 후 저장" };
-        div().w_full().min_w_0().flex().flex_col().gap_2().border_1().border_color(rgb(0xd0d8e3)).p_3()
-            .on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx|
+        let controls = self.controls;
+        let notice = if self.stage == Stage::Refresh
+        {
+            "저장한 속성입니다. 화면을 다시 읽은 뒤 편집할 수 있습니다."
+        }
+        else
+        {
+            "적용한 속성입니다. 저장을 완료한 뒤 다시 편집할 수 있습니다."
+        };
+        let panel = div().id(controls.id()).w_full().min_w_0().flex().flex_col().gap_2()
+            .border_1().border_color(rgb(0xd0d8e3)).p_3()
+            .on_key_down(cx.listener(move |workspace, event: &gpui::KeyDownEvent, window, cx|
             {
-                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() && !event.is_held
-                {
-                    workspace.cancel_geometry_properties(window, cx);
-                    cx.stop_propagation();
-                }
+                controls.key_down(workspace, event, window, cx);
             }))
             .child(section_title("도체 속성"))
-            .child(label("geometry-property-selection",self.caption.clone()))
-            .children(self.provenance.iter().map(|(key,text)| label(format!("geometry-origin-{key}"),text.clone())))
-            .when(!self.applied, |panel| panel.children(self.fields.iter().map(|field|
+            .child(label("geometry-property-selection", self.caption.clone()))
+            .children(self.provenance.iter().map(|(key, text)| label(format!("geometry-origin-{key}"), text.clone())))
+            .when(!self.stage.applied(), |panel| panel.children(self.fields.iter().map(|field|
             {
                 super::compact_design::tracked_input(&field.note, cx)
             })))
-            .when(self.applied, |panel| panel
-                .child(label("geometry-properties-read-only", "적용한 속성입니다. 저장을 완료한 뒤 다시 편집할 수 있습니다.".to_owned()))
+            .when(self.stage.applied(), |panel| panel
+                .child(label("geometry-properties-read-only", notice.to_owned()))
                 .children(self.fields.iter().map(|field|
                 {
                     label(format!("geometry-property-{}", field.key),
                         format!("{} · {}", field.title, field.note.read(cx).value()))
                 })))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(control("apply-geometry-properties",button,66).track_focus(&self.apply_focus)
-                    .on_click(cx.listener(|workspace,_,window,cx| workspace.save_geometry_properties(window,cx))))
-                .when(!self.applied, |actions| actions.child(control("cancel-geometry-properties","취소",67)
-                    .on_click(cx.listener(|workspace,_,window,cx| workspace.cancel_geometry_properties(window, cx)))))
-                .when(!self.from_problem, |actions| actions.child(self.source_entry.track(
-                    control("geometry-open-source", "출처와 채택 이력", 68)
-                        .on_click(cx.listener(|workspace, _, window, cx| workspace.open_geometry_source(window, cx)))))))
+            .child(self.editor_actions(cx));
+        div().w_full().min_w_0().child(panel)
     }
 }
 
 impl Workspace
 {
+    /// @brief 현재 선택의 속성을 한 번만 열어 기존 초안을 늦게 도착한 진입 요청으로 바꾸지 않는다.
     pub(super) fn open_geometry_properties(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.pane != Pane::Design || self.has_input_review() || self.design_is_editing()
+        {
+            return;
+        }
         self.cancel_board_drag(cx);
         let Some(geometry) = self.selected else
         {
@@ -200,10 +220,12 @@ impl Workspace
         self.begin_geometry_properties(revision, geometry, Some(key), window, cx);
     }
 
+    /// @brief 편집 가능한 입력을 확인한 뒤 속성을 표시하고 첫 입력란에 초점을 둔다.
     fn begin_geometry_properties(&mut self, revision: Uuid, geometry: Uuid, requested: Option<&str>,
         window: &mut Window, cx: &mut Context<Self>)
     {
-        let result = (|| -> Result<GeometryProperties> {
+        let result = (|| -> Result<GeometryProperties>
+        {
             let definitions = self.project.geometry_property_fields(revision, geometry)?;
             let caption = self.drawing.name(geometry).or_else(|| definitions.iter()
                 .find(|field| field["key"] == "name").and_then(|field| field["value"].as_str()).filter(|name| !name.is_empty()))
@@ -245,12 +267,19 @@ impl Workspace
         {
             return;
         };
-        let result = (|| -> Result<()> {
-            if !editor.applied
+        let result = (|| -> Result<()>
+        {
+            if !editor.stage.applied()
             {
                 let changed = editor.changes(cx)?;
-                self.project.apply_geometry_properties(editor.revision,editor.geometry,editor.command,&changed)?;
-                editor.applied = true;
+                let receipt = self.project.apply_geometry_properties(editor.revision, editor.geometry, editor.command, &changed)?;
+                editor.stage = Stage::Save;
+                editor.controls = Controls::new(receipt.new_revision);
+            }
+            editor.source = None;
+            if !editor.controls.matches_revision(self.project.head())
+            {
+                return Err(Error::Conflict("속성을 적용한 개정과 현재 편집 개정이 다릅니다. 저장 상태를 확인하십시오."));
             }
             if editor.from_problem
             {
@@ -263,12 +292,9 @@ impl Workspace
             Ok(()) => self.finish_geometry_properties(editor, window, cx),
             Err(error) =>
             {
-                if editor.applied
-                {
-                    editor.apply_focus.focus(window, cx);
-                }
+                let message = self.property_error(&mut editor, error, window, cx);
                 self.geometry_properties = Some(editor);
-                self.error = Some(error.to_string());
+                self.error = Some(message);
                 cx.notify();
             }
         }
@@ -277,7 +303,7 @@ impl Workspace
     /// @brief Esc와 취소 단추는 변경된 입력이 있으면 해당 값을 확인한 뒤 닫는다.
     fn cancel_geometry_properties(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.geometry_properties.as_ref().is_some_and(|editor| !editor.applied)
+        if self.geometry_properties.as_ref().is_some_and(|editor| !editor.stage.applied())
             && !self.request_target_departure(super::TargetDeparture::Dismiss, window, cx)
         {
             self.close_geometry_properties(window, cx);
@@ -287,7 +313,7 @@ impl Workspace
     /// @brief 기존 직접 취소와 검토에서 명시한 입력 버리기를 같은 복귀 경로에 연결한다.
     pub(super) fn close_geometry_properties(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.geometry_properties.as_ref().is_some_and(|editor| editor.applied)
+        if self.geometry_properties.as_ref().is_some_and(|editor| editor.stage.applied())
         {
             return;
         }

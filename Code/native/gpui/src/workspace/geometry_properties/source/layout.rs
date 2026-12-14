@@ -27,7 +27,8 @@ impl SourceView
                 .bg(rgb(if *failed { 0xffeeee } else { 0xeaf3ff })).p_2().child(message.clone())
         });
         let show_reader = self.page == Page::Values && self.reader.has_document();
-        let close = self.frame.bind(control("geometry-source-close", "속성으로 돌아가기", 48), cx,
+        let frame = self.frame;
+        let close = frame.bind(control("geometry-source-close", "속성으로 돌아가기", 48), cx,
             |workspace, window, cx| workspace.close_geometry_source(window, cx));
         let actions = div().flex().flex_wrap().items_center().gap_2()
             .child(section_title("출처와 채택 이력").flex_1().min_w(px(160.)))
@@ -35,20 +36,25 @@ impl SourceView
             .when(self.picking.is_none(), |bar| bar.child(self.choose_button(evidence, cx)))
             .when(self.page != Page::History, |bar|
             {
-                bar.child(self.frame.bind(control("geometry-source-copy", "상세 복사", 50), cx,
+                bar.child(self.frame.bind(control("geometry-source-copy", "출처 상세 복사", 50), cx,
                     |workspace, _, cx| workspace.copy_geometry_source(cx)))
             });
         let panel = div().w_full().min_w_0().flex().flex_col().gap_2().p_3().text_sm().text_color(rgb(0x20344c))
             .border_1().border_color(rgb(EDGE)).bg(rgb(0xffffff)).child(actions)
-            .child(label("geometry-source-title", title).p_2().bg(rgb(0xf4f7fb)))
-            .child(label("geometry-source-current", format!("현재 편집 개정 {}", text(&self.report["revision_id"]))))
-            .when(!record.is_null(), |view| view.child(label("geometry-source-base",
-                format!("채택 전 개정 {}", text(&record["base_revision"])))))
+            .child(div().min_w_0().flex().flex_wrap().items_center().justify_between().gap_2().p_2().bg(rgb(0xf1f5fa))
+                .child(label("geometry-source-title", title).min_w_0().text_color(rgb(0x20344c)))
+                .child(label("geometry-source-object", format!("도체 ID {}", text(&self.report["geometry_id"])))))
+            .child(div().min_w_0().flex().flex_wrap().gap_2().justify_between()
+                .child(label("geometry-source-current", format!("현재 편집 개정 {}", text(&self.report["revision_id"]))))
+                .when(!record.is_null(), |view| view.child(label("geometry-source-base",
+                    format!("채택 전 개정 {}", text(&record["base_revision"]))))))
+            .when_some(self.edits.as_ref(), |panel, edits| panel.child(edits.render()))
             .child(self.tabs(!record.is_null(), cx))
             .when(!show_reader, |view| view.children(notice.take()))
-            .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, window, cx|
+            .on_key_down(cx.listener(move |workspace, event: &KeyDownEvent, window, cx|
             {
-                if event.keystroke.key == "escape"
+                if event.keystroke.key == "escape" && !event.is_held && !event.keystroke.modifiers.modified()
+                    && frame.accepts(workspace)
                 {
                     workspace.close_geometry_source(window, cx);
                     cx.stop_propagation();
@@ -67,7 +73,8 @@ impl SourceView
         {
             return panel.child(self.assumptions.render(record, self.frame, cx));
         }
-        panel.child(self.reader.render(self.frame, evidence, notice, cx)).child(dimensions(record)).child(documents::references(record))
+        panel.when(show_reader, |panel| panel.child(self.reader.render(frame, evidence, notice, cx)))
+            .child(dimensions(record)).child(documents::references(record))
             .child(label("geometry-source-policy",
                 "현재 편집은 처음 채택한 출처 사본을 바꾸지 않습니다. 원문 파일 없이도 채택값과 미정 조건을 볼 수 있습니다.".to_owned())
                 .bg(rgb(0xeaf3ff)).p_2())
@@ -110,10 +117,10 @@ fn dimensions(record: &Value) -> gpui::Stateful<Div>
 {
     let values = rows(&record["values"]);
     div().id("geometry-source-table").accessibility_id("geometry-source-table").role(Role::Table)
-        .aria_label("원문과 채택 당시 및 현재 값").aria_row_count(values.len() + 1).aria_column_count(5)
+        .aria_label("템플릿 매개변수 · 원문과 채택 당시 및 현재 편집 개정").aria_row_count(values.len() + 1).aria_column_count(5)
         .min_w_0().flex().flex_col().border_1().border_color(rgb(EDGE))
         .child(div().id("geometry-source-columns").role(Role::Row).aria_row_index(0)
-            .grid().grid_cols(5).bg(rgb(0xf4f7fb)).children(["항목", "원문", "채택 당시", "현재 값", "상태"]
+            .grid().grid_cols(5).bg(rgb(0xf4f7fb)).children(["템플릿 항목", "원문", "채택 당시", "현재 매개변수", "상태"]
                 .into_iter().enumerate().map(|(i, name)| div().id(format!("source-field-{i}"))
                     .role(Role::ColumnHeader).aria_column_index(i).aria_label(name).p_2().child(name))))
         .children(values.iter().enumerate().map(|(index, row)|
@@ -121,7 +128,7 @@ fn dimensions(record: &Value) -> gpui::Stateful<Div>
             let amounts = [&row["original"], &row["adopted"], &row["current"]];
             let [original, adopted, current] = amounts.map(quantity);
             let data = [text(&row["label"]).to_owned(), original, adopted, current, text(&row["status"]).to_owned()];
-            let name = format!("{} · 원문 {} · 채택 당시 {} · 현재 {} · {}", data[0], data[1], data[2], data[3], data[4]);
+            let name = format!("{} · 원문 {} · 채택 당시 {} · 현재 매개변수 {} · {}", data[0], data[1], data[2], data[3], data[4]);
             let key = format!("geometry-source-value-{index}");
             div().id(key.clone()).accessibility_id(key.clone()).role(Role::Row).aria_row_index(index + 1)
                 .aria_label(name).grid().grid_cols(5).border_t_1().border_color(rgb(EDGE))

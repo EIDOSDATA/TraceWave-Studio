@@ -1,7 +1,10 @@
 //! @brief 설계 입력의 편집 명령과 실제 변경값을 보존하고 다른 편집기에 결정을 넘기지 않는다.
 
+mod save;
 #[cfg(test)]
 mod tests;
+
+pub(super) use save::save_advice;
 
 use super::{Pane, Workspace};
 use gpui::{Context, FocusHandle, Window};
