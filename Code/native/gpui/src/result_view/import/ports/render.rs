@@ -2,21 +2,21 @@
 
 use super::{Draft, Editor, array};
 use super::editor::review;
-use super::super::{Tab, Workspace, control, impedance, navigation::invoke, section_title, status};
-use crate::result_view::workbench::command;
+use super::super::{Tab, Workspace, control, impedance, section_title, status};
+use super::super::visit::Visit;
 use gpui::{Context, Div, Role, div, prelude::*, rgb};
 
 impl Editor
 {
     /// @brief 입력 중인 포트와 원문이 일치할 때만 선택을 변경한다.
     fn choose(
-        &self, id: &'static str, text: &'static str, position: usize, cx: &mut Context<Workspace>,
+        &self, visit: Visit, id: &'static str, text: &'static str, position: usize, cx: &mut Context<Workspace>,
         action: impl Fn(&mut Self) + 'static,
     ) -> Div
     {
         let token = self.source;
         let selected = self.index;
-        self.focus[position].track(command(control(id, text, 80 + position as isize), cx, move |view, _|
+        self.focus[position].track(visit.command(control(id, text, 80 + position as isize), cx, move |view, _|
         {
             if view.tab != Tab::Import
             {
@@ -34,20 +34,29 @@ impl Editor
     }
 
     /// @brief 선택을 한 칸씩 옮겨도 다른 파일 포트의 직접 입력과 원문 순서를 그대로 둔다.
-    fn selection(&self, cx: &mut Context<Workspace>) -> Div
+    fn selection(&self, visit: Visit, cx: &mut Context<Workspace>) -> Div
     {
+        let last = self.feeds.last().is_some_and(|feed| self.items[self.index].id == Some(feed.id));
+        let title = if last
+        {
+            "급전 연결 해제"
+        }
+        else
+        {
+            "다음 프로젝트 급전"
+        };
         div().flex().flex_wrap().gap_2()
             .when(self.items.len() > 1, |row| row
-                .child(self.choose("import-port-prev", "이전 파일 포트", 1, cx, |editor|
+                .child(self.choose(visit, "import-port-prev", "이전 파일 포트", 1, cx, |editor|
                 {
                     editor.index = (editor.index + editor.items.len() - 1) % editor.items.len();
                 }))
-                .child(self.choose("import-port-next", "다음 파일 포트", 2, cx, |editor|
+                .child(self.choose(visit, "import-port-next", "다음 파일 포트", 2, cx, |editor|
                 {
                     editor.index = (editor.index + 1) % editor.items.len();
                 })))
             .when(!self.feeds.is_empty(), |row| row.child(self.choose(
-                "import-port-feed", "다음 프로젝트 급전", 3, cx, |editor|
+                visit, "import-port-feed", title, 3, cx, |editor|
                 {
                     let item = &mut editor.items[editor.index];
                     let next = editor.feeds.iter().position(|feed| Some(feed.id) == item.id)
@@ -58,7 +67,7 @@ impl Editor
     }
 
     /// @brief 각 포트의 원문 참조값과 직접 지정한 조건을 분리하고 검토와 등록을 구별한다.
-    pub(in crate::result_view::import) fn render(&self, draft: &Draft, cx: &mut Context<Workspace>) -> Div
+    pub(in crate::result_view::import) fn render(&self, draft: &Draft, visit: Visit, cx: &mut Context<Workspace>) -> Div
     {
         let index = self.index;
         let port = &self.items[index];
@@ -93,13 +102,13 @@ impl Editor
             .when_some(self.error.as_ref(), |panel, message| panel.child(div().id("import-port-error")
                 .accessibility_id("import-port-error").role(Role::Alert).aria_label(message.clone())
                 .bg(rgb(0xffefed)).p_2().child(message.clone())))
-            .child(self.selection(cx))
+            .child(self.selection(visit, cx))
             .child(status("import-port-choice", format!("프로젝트 급전 · {selected}")))
-            .child(status("import-port-count", format!("현재 급전 {}개 · 마지막 다음은 미지정입니다.", self.feeds.len())))
+            .child(status("import-port-count", format!("프로젝트 급전 {}개 · 한 급전을 여러 파일 포트에 연결할 수 없습니다.", self.feeds.len())))
             .child(status("import-port-original-plane", format!("원문 기준면 · {recorded}")))
             .child(status("import-port-design-plane", format!("설계 기준면 · {}", design.unwrap_or("미정"))))
             .when(design.is_some(), |panel| panel.child(self.choose(
-                "import-port-use-design", plane_action, 4, cx, |editor|
+                visit, "import-port-use-design", plane_action, 4, cx, |editor|
                 {
                     let item = &mut editor.items[editor.index];
                     item.use_design = !item.use_design;
@@ -111,7 +120,7 @@ impl Editor
                 "기준면은 대응 정보입니다. 교정·정렬·임피던스 변환은 실행하지 않습니다.".to_owned())
                 .p_2().bg(rgb(0xfff6e8)))
             .child(div().flex().flex_wrap().gap_2()
-                .child(self.focus[5].track(command(control("import-port-cancel", "대응 편집 취소", 86), cx, move |view, _|
+                .child(self.focus[5].track(visit.command(control("import-port-cancel", "대응 편집 취소", 86), cx, move |view, _|
                 {
                     if view.tab != Tab::Import || view.import.port_editor.as_ref()?.source != token
                     {
@@ -120,7 +129,7 @@ impl Editor
                     view.import.port_editor = None;
                     Some(view.import.ports_focus.handle())
                 })))
-                .child(self.focus[6].track(invoke(control("import-port-confirm", "대응 다시 검토", 87), cx, review))))
+                .child(self.focus[6].track(visit.invoke(control("import-port-confirm", "대응 다시 검토", 87), cx, review))))
     }
 }
 

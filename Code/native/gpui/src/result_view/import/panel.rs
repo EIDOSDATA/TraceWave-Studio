@@ -5,22 +5,23 @@ use super::navigation::invoke;
 use super::preview::review_issues;
 use super::{FileChoice, FocusTarget, ImportFormat, ImportView, Project, ReviewState, Tab, Workspace,
     choose_file, control, open_csv_editor, register, section_title, status};
-use crate::result_view::{Scope, measurement::editor::begin_import, workbench::command};
+use crate::result_view::{Scope, measurement::editor::begin_import};
+use crate::workspace::named_control;
 use gpui::{Context, Div, Role, Stateful, div, prelude::*, px, rgb};
 
 impl ImportView
 {
     /// @brief 편집 중에는 이전 검토의 등록·취소 단추를 숨긴다.
-    pub(in crate::result_view) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
+    pub(in crate::result_view) fn render(&self, project: &Project, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let state = self.state(project);
-        let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c))
+        let mut panel = div().id(self.visit.id()).w_full().min_w_0().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c))
             .child(status("import-source-preservation", "등록할 때 원문과 변환 조건을 함께 보존합니다.".to_owned()))
             .child(self.steps(state, cx))
             .child(status("import-review-state", state.label().to_owned()).text_color(rgb(0x1157b3)));
         if let Some((editor, draft)) = self.port_editor.as_ref().zip(self.draft.as_ref())
         {
-            return panel.child(editor.render(draft, cx));
+            return panel.child(editor.render(draft, self.visit, cx));
         }
         if let Some((editor, file)) = self.csv_editor.as_ref().zip(self.csv_file.as_ref())
         {
@@ -73,7 +74,7 @@ impl ImportView
                         .child(draft.conditions(Some(cx))), cx))
                     .child(draft.port_summary())
                     .when(matches!(state, ReviewState::Ready | ReviewState::Stale), |panel| panel.child(
-                        self.ports_focus.track(invoke(control("import-ports-edit", "급전과 기준면 대응", 47), cx, super::ports::open))))
+                        self.ports_focus.track(self.visit.invoke(control("import-ports-edit", "급전과 기준면 대응", 47), cx, super::ports::open))))
                     .child(draft.channel_controls(&self.channel_focus, cx))
                     .child(Area::Samples.track(self, draft.command, section("import-review-samples", "가져오기 검토")
                         .child(draft.samples(&self.samples, cx)), cx));
@@ -124,9 +125,9 @@ impl ImportView
                     .hover(|style| style.bg(rgb(0xf0f5fc)));
                 if index == 2
                 {
-                    return invoke(step, cx, begin_import);
+                    return self.visit.invoke(step, cx, begin_import);
                 }
-                command(step, cx, move |view, _|
+                self.visit.command(step, cx, move |view, _|
                 {
                     let import = &view.import;
                     match index
@@ -150,7 +151,7 @@ impl ImportView
             .when(self.csv_file.is_some(), |row|
             {
                 row.child(file_control(cx, FileChoice::Columns, "csv-columns-select", "CSV 열 대응 선택", 42, &self.mapping_focus, idle))
-                    .when(idle, |row| row.child(self.mapping_edit_focus.track(invoke(
+                    .when(idle, |row| row.child(self.mapping_edit_focus.track(self.visit.invoke(
                         control("csv-columns-edit", "CSV 열 대응 직접 입력", 43), cx, open_csv_editor))))
             })
             .child(file_control(cx, FileChoice::Hdf5, "hdf5-file-select", "정규 HDF5 파일 선택", 44, &self.hdf5_focus, idle))
@@ -170,7 +171,7 @@ impl ImportView
                 {
                     "현재 개정에서 다시 검토"
                 };
-                row.child(self.apply_focus.track(command(control("import-review-recover", label, 51), cx, |view, project|
+                row.child(self.apply_focus.track(self.visit.command(control("import-review-recover", label, 51), cx, |view, project|
                 {
                     view.import.recover(project);
                     view.import.entry_handle()
@@ -178,14 +179,18 @@ impl ImportView
             })
             .when(state == ReviewState::Ready, |row|
             {
-                row.child(self.apply_focus.track(invoke(control("touchstone-apply", "검토한 자료 등록", 51)
+                let title = self.draft.as_ref().map_or_else(|| "검토한 자료 등록".to_owned(), |draft|
+                {
+                    format!("{} {}포트 등록", draft.format.label(), draft.port_count())
+                });
+                row.child(self.apply_focus.track(self.visit.invoke(named_control("touchstone-apply", title, 51)
                     .bg(rgb(0xe5eefc)).border_color(rgb(0x1464ce)), cx, register)))
-                    .child(self.measurement_focus.track(invoke(
+                    .child(self.measurement_focus.track(self.visit.invoke(
                         control("measurement-import-record", "시료·교정 기록과 함께 등록", 52), cx, begin_import)))
             })
             .when(state != ReviewState::Pending && self.has_draft(), |row|
             {
-                row.child(self.reset_focus.track(command(control("touchstone-reset", "검토 취소", 53), cx, |view, _|
+                row.child(self.reset_focus.track(self.visit.command(control("touchstone-reset", "검토 취소", 53), cx, |view, _|
                 {
                     let import = &mut view.import;
                     if import.pending.is_some() || import.csv_editor.is_some() || import.port_editor.is_some()
@@ -202,7 +207,7 @@ impl ImportView
             })
             .when(state == ReviewState::Registered, |row|
             {
-                row.child(self.open_focus.track(command(control("touchstone-open-result", "등록한 결과 열기", 54), cx, |view, project|
+                row.child(self.open_focus.track(self.visit.command(control("touchstone-open-result", "등록한 결과 열기", 54), cx, |view, project|
                 {
                     let source = view.import.registered.clone()?;
                     view.tab = Tab::Network;

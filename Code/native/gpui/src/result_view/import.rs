@@ -21,6 +21,7 @@ mod ports;
 mod properties;
 mod preview;
 mod review;
+mod visit;
 
 #[cfg(test)]
 mod tests;
@@ -50,6 +51,7 @@ pub(super) struct Draft
 /// @brief 결과 원본 선택과 무관하게 가져오기의 대기·검토·등록 상태를 유지한다.
 pub(super) struct ImportView
 {
+    visit: visit::Visit,
     pending: Option<Uuid>,
     draft: Option<Draft>,
     csv_file: Option<Rc<SelectedNetworkFile>>,
@@ -130,6 +132,7 @@ impl ImportView
     {
         Self
         {
+            visit: visit::Visit::default(),
             pending: None,
             draft: None,
             csv_file: None,

@@ -1118,8 +1118,9 @@ impl Render for Workspace
             });
             return self.studio_shell(contents, cx);
         }
-        if let Some(results) = self.results.as_ref().filter(|_| self.pane == Pane::Results)
+        if let Some(results) = self.results.as_mut().filter(|_| self.pane == Pane::Results)
         {
+            results.prepare_import(&self.project, window);
             let contents = view.on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.control && event.keystroke.key == "s"
                     && workspace.project.head() != workspace.project.saved_revision()

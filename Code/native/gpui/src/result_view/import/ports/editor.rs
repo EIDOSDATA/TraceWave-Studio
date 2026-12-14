@@ -81,6 +81,18 @@ impl Editor
         })
     }
 
+    /// @brief 포트 순번과 검토 거절 여부를 대조해 오류 복귀 직전의 조작을 구분한다.
+    pub(in crate::result_view::import) fn position(&self) -> (usize, bool)
+    {
+        (self.index, self.error.is_some())
+    }
+
+    /// @brief 아직 확정하지 않은 기준면이 있는 동안에는 다른 포트로 이동하지 않는다.
+    pub(in crate::result_view::import) fn composing(&self, cx: &App) -> bool
+    {
+        self.items.iter().any(|item| item.plane.value(cx).is_err())
+    }
+
     /// @brief 원문 선택이 바뀐 뒤 예전 편집기의 명령이 새 후보를 덮어쓰지 않게 한다.
     pub(in crate::result_view::import) fn refocus(&self) -> FocusHandle
     {

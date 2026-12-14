@@ -73,7 +73,7 @@ impl Draft
     }
 
     /// @brief 포트 순서는 검토한 파일에서 읽고 프로젝트의 급전 순서에 맞춰 바꾸지 않는다.
-    fn port_count(&self) -> usize
+    pub(super) fn port_count(&self) -> usize
     {
         array(&self.review["descriptor"]["port_ids"]).len()
     }
