@@ -1,7 +1,7 @@
 //! @brief 실행 완료, 비교 조건, 초기 허용값과 게시된 수렴 판정을 서로 구분해 표시한다.
 
-use super::{array, ghz, metric, percentage, section_title, status, table_with_spans, verdict};
-use gpui::{Div, Stateful, div, prelude::*, rgb};
+use super::{StudyView, Workspace, array, ghz, metric, percentage, section_title, status, table_with_spans, verdict};
+use gpui::{Context, Div, Stateful, div, prelude::*, rgb};
 use serde_json::Value;
 
 /// @brief 미게시 보고서에는 새 판정이나 최신 프로젝트의 허용값을 채우지 않는다.
@@ -54,8 +54,9 @@ pub(super) fn comparability(saved: &Value) -> String
 }
 
 /// @brief 검토할 비교 위치와 당시 판정의 평가 축을 함께 표시한다.
-pub(super) fn render(report: &Value) -> Div
+pub(super) fn render(study: &StudyView, cx: &mut Context<Workspace>) -> Div
 {
+    let report = &study.report;
     let saved = &report["assessment"];
     let panel = div().min_w_0().w_full().flex().flex_col().gap_2()
         .child(section_title("저장 당시 판정").text_sm())
@@ -89,7 +90,10 @@ pub(super) fn render(report: &Value) -> Div
         .child(status("study-convergence", convergence))
         .when(adaptive.is_object(), |panel| panel.when_some(report["message"].as_str(), |panel, reason|
             panel.child(status("study-adaptive-stop", format!("종료 사유 · {reason}")))))
-        .when(!array(&saved["comparisons"]).is_empty(), |panel| panel.child(comparison_table(report)))
+        .when(!array(&saved["comparisons"]).is_empty(), |panel|
+        {
+            panel.child(comparison_table(report)).child(study.peak_panel(cx))
+        })
         .child(status("study-loss", loss))
         .when(saved["reference_radiation_budget"].is_object(), |panel|
         {
@@ -137,8 +141,8 @@ fn comparison_table(report: &Value) -> Stateful<Div>
     {
         (format!("study-pair-{index}"), pair_cells(pair, &report["specification"], adaptive))
     }).collect();
-    table_with_spans("study-pairs", "인접 격자 쌍의 저장 당시 판정", &["수준", "최대 복소 S11 차이", "허용값", "최대 차이 주파수", "저장 판정"],
-        &[2, 4, 2, 3, 4], rows)
+    table_with_spans("study-pairs", "인접 격자 쌍의 저장 당시 판정", &["수준", "최대 복소 S11 차이", "허용값", "해당 주파수", "저장 판정"],
+        &[2, 8, 3, 4, 6], rows)
 }
 
 /// @brief 기준 사례의 실제 직접 포트 표본 유무와 수치 판정을 구분한다.

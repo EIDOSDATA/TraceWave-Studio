@@ -20,7 +20,7 @@ pub(super) fn matching_run(report: &Value, detail: &Value, run: Uuid) -> bool
 
 impl StudyView
 {
-    /// @brief 완료 기록의 실행만 열고 오류가 나면 해당 사례와 보고서를 화면에 유지한다.
+    /// @brief 같은 실행은 새 지문을 대조하기 전까지 마커를 보존하고 다른 실행은 초기화한다.
     pub(super) fn run_buttons(&self, cx: &mut Context<Workspace>) -> Div
     {
         let Some(Selection::Native(study)) = self.selected else
@@ -46,7 +46,14 @@ impl StudyView
                 view.study.run_error = None;
                 view.study.linked = None;
                 view.tab = Tab::Network;
-                view.open_scope(project, Scope::Solver);
+                if view.scope == Scope::Solver && matching_run(&view.study.report, &view.detail, run)
+                {
+                    view.read_list(project, 0, Value::Null);
+                }
+                else
+                {
+                    view.open_scope(project, Scope::Solver);
+                }
                 view.select(project, json!({"kind":"solver","artifact_id":run}));
                 if !matching_run(&view.study.report, &view.detail, run)
                 {

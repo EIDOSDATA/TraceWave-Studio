@@ -3,6 +3,7 @@
 mod specification;
 mod execution;
 mod assessment;
+mod peak;
 mod radiation;
 mod adaptive;
 mod desktop;
@@ -333,7 +334,14 @@ impl Project
         Ok(definition)
     }
 
+    /// @brief 계획만 필요한 호출도 완료 사례의 원본 지문을 같은 방법으로 확인한다.
     fn verify_study_case(&self, study: &Study, case: &StudyCase) -> Result<Value>
+    {
+        self.verified_study_case_data(study, case).map(|(plan, _)| plan)
+    }
+
+    /// @brief 원문 조회 시 계획 대조를 통과한 같은 복소 자료를 다시 읽지 않고 사용한다.
+    fn verified_study_case_data(&self, study: &Study, case: &StudyCase) -> Result<(Value, Option<Value>)>
     {
         let plan = self.read_solver_artifact(&case.analysis_plan)?;
         if plan["snapshot"] != study.snapshot || plan["runtime_identity"] != study.runtime_identity
@@ -365,8 +373,9 @@ impl Project
             {
                 return Err(Error::Integrity("연구 후보의 완료 결과가 원래 준비와 저장 개정에 속하지 않습니다."));
             }
+            return Ok((plan, Some(result)));
         }
-        Ok(plan)
+        Ok((plan, None))
     }
 }
 

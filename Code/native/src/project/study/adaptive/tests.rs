@@ -51,6 +51,22 @@ fn recorded_adaptive_study_retains_three_setup_outcomes()
         let id = Uuid::parse_str(id).unwrap();
         let view = project.saved_study_report(id).unwrap();
         let evidence = project.desktop_adaptive_evidence(id).unwrap();
+        let peak = project.desktop_study_peak(id, &view["assessment_artifact"], 0);
+        if count == 2
+        {
+            let peak = peak.unwrap();
+            assert_eq!(peak["frequency_hz"].as_f64(), Some(3.75e9));
+            assert_eq!(peak["samples"][0]["run"], source);
+            for sample in peak["samples"].as_array().unwrap()
+            {
+                assert_eq!(sample["index"], 7);
+            }
+            assert!((peak["delta"].as_f64().unwrap() - 0.08048728990969849).abs() < 1e-15);
+        }
+        else
+        {
+            assert!(peak.is_err());
+        }
         let proposal = &evidence["decisions"][0];
         assert_eq!(evidence["assessment"], view["assessment_artifact"]);
         assert_eq!(proposal["run"], source);

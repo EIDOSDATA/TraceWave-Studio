@@ -262,7 +262,8 @@ fn complex(sample: &ReflectionSample) -> Result<[f64; 2]>
     sample.value.ok_or(Error::Integrity("완료한 격자 S11에 유효한 복소 표본이 필요합니다."))
 }
 
-fn distance([ar,ai]: [f64; 2], [br,bi]: [f64; 2]) -> Result<f64>
+/// @brief 보고서 작성과 원문 대조에서 동일한 복소 차이 크기를 사용한다.
+pub(super) fn distance([ar,ai]: [f64; 2], [br,bi]: [f64; 2]) -> Result<f64>
 {
     let value = (ar-br).hypot(ai-bi);
     if !value.is_finite()

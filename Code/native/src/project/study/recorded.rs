@@ -16,6 +16,14 @@ fn published_and_unpublished_reports_preserve_original_evidence()
     let state = fs::read(project.root.join("state.json")).unwrap();
     let report = project.saved_study_report(id).unwrap();
     let assessment = &report["assessment"];
+    let artifact = &report["assessment_artifact"];
+    let peak = project.desktop_study_peak(id, artifact, 0).unwrap();
+    assert_eq!(peak["frequency_hz"].as_f64(), Some(4e9));
+    assert!((peak["delta"].as_f64().unwrap() - 0.023421440602809842).abs() < 1e-15);
+    assert_eq!(peak["samples"][0]["real"].as_f64(), Some(0.705085007361462));
+    assert_eq!(peak["samples"][1]["imag"].as_f64(), Some(-0.6729726407231861));
+    assert!(project.desktop_study_peak(id, artifact, 1).is_err());
+    assert!(project.desktop_study_peak(id, &json!({}), 0).is_err());
     let evidence = project.desktop_radiation_evidence(id).unwrap();
     assert_eq!(evidence["assessment"], report["assessment_artifact"]);
     assert_eq!(evidence["files"][0]["sha256"], "c1872625959c6db606f7e16a73cd8f7a678b5d90349a6483fe3708dd77131ff7");
@@ -36,6 +44,8 @@ fn published_and_unpublished_reports_preserve_original_evidence()
         assert_eq!(row["grid_mm"].as_f64(), Some(grid));
         assert_eq!(row["native_grid_points"], points);
         assert_eq!(row["result_id"], run);
+        assert_eq!(peak["samples"][index]["run"], run);
+        assert_eq!(peak["samples"][index]["index"], 30);
         assert_eq!(assessment["case_result_ids"][index], run);
         let source = json!({"kind":"solver", "artifact_id":run});
         let pin = project.describe_result(&source).unwrap()["pin"].clone();
@@ -65,6 +75,7 @@ fn published_and_unpublished_reports_preserve_original_evidence()
     damaged[0] ^= 1;
     fs::write(&path, damaged).unwrap();
     assert!(project.saved_study_report(id).is_err());
+    assert!(project.desktop_study_peak(id, artifact, 0).is_err());
     assert!(project.desktop_radiation_evidence(id).is_err());
     assert_eq!(fs::read(project.root.join("state.json")).unwrap(), state);
 
@@ -76,6 +87,7 @@ fn published_and_unpublished_reports_preserve_original_evidence()
     assert_eq!(report["state"], "completed");
     assert_eq!(report["assessment"], json!(null));
     assert_eq!(report["assessment_artifact"], json!(null));
+    assert!(old.desktop_study_peak(id, &report["assessment_artifact"], 0).is_err());
     assert!(old.desktop_radiation_evidence(id).is_err());
     assert_eq!(fs::read(old.root.join("state.json")).unwrap(), state);
 }

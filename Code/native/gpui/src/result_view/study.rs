@@ -5,6 +5,7 @@ mod assessment;
 mod historical;
 mod list;
 mod navigation;
+mod peak;
 mod progress;
 mod properties;
 mod radiation;
@@ -42,6 +43,7 @@ pub(super) struct StudyView
     tab_focus: FocusHandle,
     list: StudyList,
     overview: FocusTarget,
+    peak: peak::Peak,
     progress: FocusTarget,
     adaptive: adaptive::Adaptive,
     runs: [FocusTarget; LEVELS],
@@ -67,6 +69,7 @@ impl StudyView
             tab_focus: cx.focus_handle().tab_index(7).tab_stop(true),
             list: StudyList::new(window, cx),
             overview: FocusTarget::new(40, window, cx),
+            peak: peak::Peak::new(window, cx),
             progress: FocusTarget::new(51, window, cx),
             adaptive: adaptive::Adaptive::new(window, cx),
             runs: std::array::from_fn(|index| FocusTarget::new(41 + index as isize, window, cx)),
@@ -89,6 +92,7 @@ impl StudyView
         self.selected = Some(selection);
         self.linked = None;
         self.run_error = None;
+        self.peak.clear();
         self.report = Value::Null;
         self.error = None;
         if let Selection::Native(id) = selection
@@ -143,7 +147,7 @@ impl StudyView
             .when_some(self.run_error.as_ref(), |panel, error| panel.child(problem("study-open-problem", error)))
             .when(self.report["assessment"]["reference_radiation_budget"].is_object(),
                 |panel| panel.child(self.radiation_panel(cx)))
-            .child(assessment::render(&self.report))
+            .child(assessment::render(self, cx))
     }
 }
 
