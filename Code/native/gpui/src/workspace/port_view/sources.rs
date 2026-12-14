@@ -102,7 +102,7 @@ impl PortView
     /// @brief 저장 전 변경 검토와 다른 편집기는 기존 설계 배치를 유지한다.
     pub(in crate::workspace) fn reference_page(&self) -> bool
     {
-        self.showing_sources() && self.pending.is_none() && !self.review_open && self.selected.is_some()
+        self.showing_sources() && !self.review_open && self.selected.is_some()
     }
 
     /// @brief 새 포트나 결과를 선택한 순간에만 원문을 검증하고 이전 화면의 표본과 구분한다.

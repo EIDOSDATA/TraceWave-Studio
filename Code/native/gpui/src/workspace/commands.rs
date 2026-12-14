@@ -52,7 +52,7 @@ impl Workspace
     {
         use Command::*;
 
-        let port = self.port_view.as_ref().is_some_and(|view| view.editing());
+        let port = self.port_view.as_ref().is_some_and(|view| view.editing() && !view.editing_conditions());
         let results = self.results.as_ref().is_some_and(|view| view.has_edit_draft());
         if let Some(reason) = pending_command(command, self.pane == Pane::Design && self.geometry_draft.is_some(),
             self.pane == Pane::Design && port, self.pane == Pane::Results && results)

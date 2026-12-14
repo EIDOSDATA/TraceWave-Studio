@@ -3,20 +3,21 @@
 use super::{QUANTITIES, Workspace, control, field, label, rows, section_title, text, uuid};
 use super::region_edit::COORDINATES;
 use crate::result_view::table_with_spans;
+use crate::workspace::input_review::Comparison;
 use super::FocusTarget;
 use gpui::{Context, Div, KeyDownEvent, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
 
-pub(super) struct PendingPort
+pub(in crate::workspace) struct PendingPort
 {
     pub(super) revision: Uuid,
     pub(super) port: Uuid,
     pub(super) created: bool,
     saved: Value,
     name: String,
-    differences: std::result::Result<Vec<(String, Vec<String>)>, String>,
+    differences: std::result::Result<Vec<(String, Comparison)>, String>,
 }
 
 impl PendingPort
@@ -30,9 +31,24 @@ impl PendingPort
         Self { revision, port: id, created: before.is_none(), saved: report["revision_id"].clone(), name, differences }
     }
 
-    pub(super) fn current(&self, project: &Project) -> bool
+    pub(in crate::workspace) fn current(&self, project: &Project) -> bool
     {
         uuid(&self.saved) == Some(project.saved_revision()) && self.revision == project.head()
+    }
+
+    /// @brief 닫기 확인에는 적용 결과를 다시 읽은 비교표를 쓰고 후보 조회 실패도 함께 알린다.
+    pub(in crate::workspace) fn review(&self) -> (String, Vec<Comparison>, Option<String>)
+    {
+        let title = format!("급전 변경 · {} · {}", self.name, self.port);
+        match &self.differences
+        {
+            Ok(items) =>
+            {
+                let rows = items.iter().map(|(_, row)| row.clone()).collect();
+                (title, rows, None)
+            }
+            Err(error) => (title, Vec::new(), Some(error.clone())),
+        }
     }
 
     pub(super) fn render(&self, focus: &FocusTarget, cx: &mut Context<Workspace>) -> Div
@@ -56,20 +72,23 @@ impl PendingPort
         {
             Ok(items) if items.is_empty() => pane.child(label("port-review-empty", "표시할 급전 값 변경이 없습니다.".to_owned())),
             Ok(items) => pane.child(table_with_spans("port-review-table", "저장 전 급전 변경", &["수량과 조건", "저장본", "미저장 후보"],
-                &[1, 2, 2], items.clone())),
+                &[1, 2, 2], items.iter().map(|(id, (field, saved, applied))|
+                {
+                    (id.clone(), vec![field.clone(), saved.clone(), applied.clone()])
+                }).collect())),
             Err(error) => pane.child(div().id("port-review-error").accessibility_id("port-review-error").role(Role::Alert)
                 .aria_label(error.clone()).child(error.clone())),
         }
     }
 }
 
-fn diff(before: Option<&Value>, after: &Value) -> Vec<(String, Vec<String>)>
+fn diff(before: Option<&Value>, after: &Value) -> Vec<(String, Comparison)>
 {
     let old = before.map(values);
     let new = values(after);
     new.into_iter().enumerate().filter_map(|(index, (title, value))| {
         let previous = old.as_ref().map_or("급전 없음", |rows| rows[index].1.as_str());
-        (previous != value).then(|| (format!("port-review-row-{index}"), vec![title.to_owned(), previous.to_owned(), value]))
+        (previous != value).then(|| (format!("port-review-row-{index}"), (title.to_owned(), previous.to_owned(), value)))
     }).collect()
 }
 
@@ -116,7 +135,7 @@ impl Workspace
     {
         if let Some(view) = &mut self.port_view
         {
-            if view.pending.as_ref().is_some_and(|pending| pending.current(&self.project))
+            if self.pending_port.as_ref().is_some_and(|pending| pending.current(&self.project))
             {
                 view.review_open = true;
                 view.review_heading.focus(window, cx);

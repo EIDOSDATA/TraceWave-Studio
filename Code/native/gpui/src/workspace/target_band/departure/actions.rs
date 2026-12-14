@@ -53,7 +53,7 @@ impl PendingTargetInput
         };
         let removing = self.removal.is_some() && self.can_discard();
         let save = self.action.saves_before_leaving() || self.editor_saves();
-        let apply = apply_title(removing, self.editor_applied, self.applied, save);
+        let apply = apply_title(removing, self.editor_applied, self.applied_revision.is_some(), save);
         let (base, hover, focus) = if removing
         {
             (0xac3025, 0x98261f, 0x771d18)

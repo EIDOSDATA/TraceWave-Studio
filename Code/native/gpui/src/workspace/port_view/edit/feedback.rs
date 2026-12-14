@@ -64,6 +64,12 @@ pub(in crate::workspace::port_view) struct Feedback
 
 impl Feedback
 {
+    /// @brief 이탈 확인에서 편집기로 돌아갈 때 코어가 거절한 입력의 원래 행 번호를 유지한다.
+    pub(super) fn issue(&self) -> Option<usize>
+    {
+        self.issue
+    }
+
     /// @brief 원래 입력의 한글 조합과 탭 순서를 유지한다.
     pub(in crate::workspace::port_view) fn new<'a>(
         inputs: impl Iterator<Item = Option<&'a Input>>, region: bool, order: isize,

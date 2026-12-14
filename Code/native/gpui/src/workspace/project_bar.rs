@@ -3,6 +3,28 @@
 use super::{Pane, Workspace, control_frame_base, label};
 use gpui::{AccessibleAction, Context, Div, Role, Stateful, Window, div, prelude::*, px, rgb};
 
+impl Pane
+{
+    /// @brief 작업 전환 단추와 이탈 확인이 같은 목적지를 가리키게 한다.
+    pub(super) fn title(self) -> &'static str
+    {
+        match self
+        {
+            Self::Design => "설계",
+            Self::Results => "결과",
+            Self::Output => "출력",
+            Self::Jobs => "작업",
+            Self::Problems => "문제",
+            Self::Cad => "3D 형상",
+            Self::TargetBand => "목표",
+            Self::Conditions => "해석 조건",
+            Self::SolverReview => "실행 전 검토",
+            Self::GridStudy => "격자 연구",
+            Self::StudyProgress => "연구 진행",
+        }
+    }
+}
+
 /// @brief 현재 작업은 색과 접근성 이름으로 구분하고 모든 작업은 같은 이동 경로를 거친다.
 fn destination(id: &'static str, title: &'static str, order: isize, current: bool) -> Stateful<Div>
 {
@@ -59,20 +81,20 @@ impl Workspace
     pub(super) fn project_bar(&self, cx: &mut Context<Self>) -> Div
     {
         let entries = [
-            ("show-design", "설계", 16, Pane::Design, self.design_tab_focus.as_ref()),
-            ("show-results", "결과", 17, Pane::Results, self.results_tab_focus.as_ref()),
-            ("show-output", "출력", 21, Pane::Output, self.output_tab_focus.as_ref()),
-            ("show-jobs", "작업", 22, Pane::Jobs, None),
-            ("show-cad", "3D 형상", 23, Pane::Cad, self.cad_tab_focus.as_ref()),
-            ("show-target-band", "목표", 25, Pane::TargetBand, None),
-            ("show-solver-conditions", "해석 조건", 26, Pane::Conditions, None),
-            ("show-solver-review", "실행 전 검토", 27, Pane::SolverReview, None),
+            ("show-design", 16, Pane::Design, self.design_tab_focus.as_ref()),
+            ("show-results", 17, Pane::Results, self.results_tab_focus.as_ref()),
+            ("show-output", 21, Pane::Output, self.output_tab_focus.as_ref()),
+            ("show-jobs", 22, Pane::Jobs, None),
+            ("show-cad", 23, Pane::Cad, self.cad_tab_focus.as_ref()),
+            ("show-target-band", 25, Pane::TargetBand, None),
+            ("show-solver-conditions", 26, Pane::Conditions, None),
+            ("show-solver-review", 27, Pane::SolverReview, None),
         ];
         let tabs = div().id("workspace-destinations").accessibility_id("workspace-destinations")
             .role(Role::Group).aria_label("작업 전환").flex().flex_wrap().gap_1()
-            .children(entries.into_iter().map(|(id, title, order, pane, focus)|
+            .children(entries.into_iter().map(|(id, order, pane, focus)|
             {
-                destination(id, title, order, self.pane == pane)
+                destination(id, pane.title(), order, self.pane == pane)
                     .when_some(focus, |tab, handle| tab.track_focus(handle))
                     .on_click(cx.listener(move |view, _, window, cx| view.request_navigation(pane, window, cx)))
             }));

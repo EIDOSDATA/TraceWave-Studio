@@ -38,9 +38,13 @@ impl Workspace
             return;
         };
         self.scroll.set_offset(pending.offset);
-        if pending.applied
+        if pending.applied_revision.is_some()
         {
-            if pending.owner.is_some() && let Some(focus) = &self.board_save_focus
+            if pending.editor_applied && pending.owner.is_none()
+            {
+                pending.return_focus.focus(window, cx);
+            }
+            else if self.pane == Pane::Design && let Some(focus) = &self.board_save_focus
             {
                 focus.focus(window, cx);
             }
@@ -72,7 +76,15 @@ impl Workspace
             self.target_departure = Some(pending);
             return;
         }
-        if !pending.applied
+        if let Some(revision) = pending.applied_revision
+        {
+            if revision != self.project.head()
+            {
+                self.review_error(pending, "현재 개정이 달라졌습니다. 프로젝트로 돌아가 변경 내용을 다시 확인하십시오.".to_owned(), window, cx);
+                return;
+            }
+        }
+        else
         {
             let result = if let Some(owner) = pending.owner
             {
@@ -109,7 +121,7 @@ impl Workspace
                 self.review_error(pending, error, window, cx);
                 return;
             }
-            pending.applied = apply;
+            pending.applied_revision = apply.then(|| self.project.head());
         }
         if apply && pending.action.saves_before_leaving() && !pending.editor_saves()
             && let Err(error) = self.finish_edit()
@@ -123,6 +135,9 @@ impl Workspace
             TargetDeparture::Navigate(pane) => self.navigate_main(pane, window, cx),
             TargetDeparture::ExpandDock(dock) => self.expand_job_dock(dock, window, cx),
             TargetDeparture::SelectDockJob(id) => self.expand_dock_job(id, window, cx),
+            TargetDeparture::Literature => self.open_literature(window, cx),
+            TargetDeparture::Matching => self.open_matching(window, cx),
+            TargetDeparture::PcbImport => self.open_pcb_import(window, cx),
             TargetDeparture::OriginalProject =>
             {
                 if !self.block_study_exit(true, window, cx)

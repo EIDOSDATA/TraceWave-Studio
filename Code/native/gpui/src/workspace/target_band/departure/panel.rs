@@ -24,6 +24,10 @@ impl PendingTargetInput
         {
             "프로젝트에 반영하기 전입니다. 입력을 버리면 이 초안만 사라집니다."
         }
+        else if self.applied_revision.is_some() && self.error.is_none()
+        {
+            "변경을 적용했지만 아직 저장하지 않았습니다. 저장 후 닫기를 누르면 이 개정이 저장됩니다."
+        }
         else
         {
             "이미 적용한 명령은 반복하지 않습니다. 남은 저장 또는 화면 갱신만 다시 확인합니다."
@@ -62,7 +66,7 @@ impl PendingTargetInput
                 })
                 .child(div().flex_none().flex().flex_wrap().items_center().gap_2()
                     .child(label("target-review-editor", self.title.clone()).text_color(rgb(0x20344c)).font_weight(gpui::FontWeight::SEMIBOLD))
-                    .child(label("target-review-action", self.action.description().to_owned())))
+                    .child(label("target-review-action", self.action.description())))
                 .when_some(self.removal.as_ref(), |view, target|
                 {
                     let text = if self.can_discard()
@@ -78,6 +82,10 @@ impl PendingTargetInput
                         .border_color(rgb(0x91251e)).bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(text))
                 })
                 .when(!self.comparisons.is_empty(), |view| view.child(self.table()))
+                .when_some(self.applied_revision, |view, revision|
+                {
+                    view.child(label("target-review-revision", format!("적용한 개정 {revision}")).flex_none())
+                })
                 .child(label("target-review-preservation", description.to_owned())
                     .flex_none().bg(rgb(0xe7f1ff)).text_color(rgb(0x1157b3)).p_2())
             )

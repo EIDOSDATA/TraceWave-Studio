@@ -10,6 +10,7 @@ use uuid::Uuid;
 mod binding_edit;
 mod change_review;
 mod connection_check;
+mod departure;
 mod edit;
 mod excitation_edit;
 mod location;
@@ -22,7 +23,7 @@ mod terminal_edit;
 mod tests;
 use preflight::Preflight;
 use binding_edit::BindingDraft;
-use change_review::PendingPort;
+pub(super) use change_review::PendingPort;
 use connection_check::ConnectionCheck;
 use edit::Draft;
 use excitation_edit::{ExcitationDraft, ExcitationInput};
@@ -78,7 +79,6 @@ pub(super) struct PortView
     preflight: Preflight,
     sources: SourcesView,
     from_preflight: bool,
-    pending: Option<PendingPort>,
     review_open: bool,
     error: Option<String>,
 }
@@ -98,19 +98,19 @@ impl PortView
             location: None,
             draft: None, terminal_draft: None, region_draft: None, excitation_draft: None, binding_draft: None,
             connection: ConnectionCheck::new(window, cx),
-            preflight: Preflight::new(window, cx), sources: SourcesView::new(window, cx), from_preflight: false, pending: None,
+            preflight: Preflight::new(window, cx), sources: SourcesView::new(window, cx), from_preflight: false,
             review_open: false, error: None };
-        view.refresh(report);
+        view.refresh(report, None);
         view
     }
 
-    pub(super) fn refresh(&mut self, report: Value)
+    pub(super) fn refresh(&mut self, report: Value, pending: Option<&PendingPort>)
     {
         self.location = None;
         let ports = rows(&report["ports"]);
         if report["revision_id"] != self.report["revision_id"]
         {
-            if let Some(pending) = self.pending.take()
+            if let Some(pending) = pending
             {
                 if pending.created && uuid(&report["revision_id"]) == Some(pending.revision)
                 {
@@ -137,7 +137,8 @@ impl PortView
         self.section == Section::Sources && !self.editing()
     }
 
-    pub(super) fn render(&self, project: &Project, results: Option<&ResultView>, selected: Option<Uuid>, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, project: &Project, results: Option<&ResultView>, selected: Option<Uuid>,
+        pending: Option<&PendingPort>, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(draft) = &self.draft
         {
@@ -159,7 +160,7 @@ impl PortView
         {
             return draft.render(self.error.as_deref(), cx);
         }
-        let pending = self.pending.as_ref().filter(|pending| pending.current(project));
+        let pending = pending.filter(|pending| pending.current(project));
         if let Some(change) = pending.filter(|_| self.review_open)
         {
             return change.render(&self.review_heading, cx);
@@ -332,7 +333,7 @@ fn terminals(port: &Value, revision: Option<Uuid>, selected: Option<Uuid>, locat
 impl Workspace
 {
     /// @brief 열린 초안 하나만 버리고 진단이나 원래 편집 단추로 돌아간다.
-    fn cancel_port_editor(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn discard_port_editor(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.port_view else
         {
@@ -388,7 +389,7 @@ impl Workspace
             {
                 if let Some(ports) = &mut self.port_view
                 {
-                    ports.refresh(report);
+                    ports.refresh(report, self.pending_port.as_ref());
                 }
                 else
                 {

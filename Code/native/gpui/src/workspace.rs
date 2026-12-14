@@ -91,6 +91,8 @@ pub struct Workspace
     name_list: Option<object_name::NameList>,
     name_list_focus: Option<FocusHandle>,
     port_view: Option<port_view::PortView>,
+    /// @brief 속성 창을 닫아도 저장하기 전까지 적용한 급전의 비교표를 보존한다.
+    pending_port: Option<port_view::PendingPort>,
     port_view_focus: Option<focus_reveal::FocusTarget>,
     board_name_focus: Option<FocusHandle>,
     board_save_focus: Option<focus_reveal::FocusTarget>,
@@ -344,6 +346,7 @@ impl Workspace
             name_list: None,
             name_list_focus: None,
             port_view: None,
+            pending_port: None,
             port_view_focus: None,
             board_name_focus: None,
             board_save_focus: None,
@@ -538,8 +541,9 @@ impl Workspace
         {
             if let Some(ports) = &mut self.port_view
             {
-                ports.refresh(self.project.desktop_saved_ports(head)?);
+                ports.refresh(self.project.desktop_saved_ports(head)?, self.pending_port.as_ref());
             }
+            self.pending_port = None;
             self.update_saved_target_constraints()?;
         }
         Ok(())
@@ -901,7 +905,7 @@ impl Render for Workspace
         if let Some(review) = &self.target_departure
         {
             return div().id("project-target-input-review").accessibility_id("project-target-input-review")
-                .role(gpui::Role::Group).aria_label("미적용 입력 확인").w_full().flex_1().min_h_0()
+                .role(gpui::Role::Group).aria_label(review.accessible_title()).w_full().flex_1().min_h_0()
                 .flex().items_center().justify_center().p_3().bg(rgb(0xe3e9f1)).child(review.render(cx));
         }
         if let Some(import) = &self.pcb_import
@@ -929,26 +933,33 @@ impl Render for Workspace
                         }
                     }))))
                 .when(self.pane == Pane::Design, |row| row.child(
-                    control("show-literature","문헌 후보",32)
-                        .on_click(cx.listener(|workspace,_,window,cx| workspace.open_literature(window,cx))),
+                    control("show-literature", "문헌 후보", 32)
+                        .on_click(cx.listener(|workspace, _, window, cx|
+                        {
+                            if !workspace.request_target_departure(TargetDeparture::Literature, window, cx)
+                            {
+                                workspace.open_literature(window, cx);
+                            }
+                        })),
                 ).child(
-                    control("show-matching", "외부 정합망", 18).on_click(cx.listener(|this, _, window, cx| {
-                        let results = this.results.get_or_insert_with(|| ResultView::open(&this.project, &this.scroll, window, cx));
-                        let focus = results.open_matching(&this.project,cx);
-                        this.pane = Pane::Results;
-                        this.scroll.set_offset(Default::default());
-                        focus.focus(window,cx);
-                        cx.notify();
-                    })),
+                    control("show-matching", "외부 정합망", 18)
+                        .on_click(cx.listener(|workspace, _, window, cx|
+                        {
+                            if !workspace.request_target_departure(TargetDeparture::Matching, window, cx)
+                            {
+                                workspace.open_matching(window, cx);
+                            }
+                        })),
                 ))
                 .when(self.pane == Pane::Design, |row| row.child(
-                    control("show-pcb-import","PCB 및 CAM 원문 가져오기",24)
-                        .on_click(cx.listener(|workspace,_,window,cx| workspace.open_pcb_import(window,cx)))
-                        .on_key_down(cx.listener(|workspace,event: &gpui::KeyDownEvent,window,cx| {
-                            if matches!(event.keystroke.key.as_str(),"enter" | "space")
+                    control("show-pcb-import", "PCB 및 CAM 원문 가져오기", 24)
+                        .on_click(cx.listener(|workspace, _, window, cx| workspace.request_pcb_import(window, cx)))
+                        .on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx|
+                        {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space")
                             {
                                 cx.stop_propagation();
-                                workspace.open_pcb_import(window,cx);
+                                workspace.request_pcb_import(window, cx);
                             }
                         })),
                 ))));
@@ -1130,7 +1141,7 @@ impl Render for Workspace
         else if let Some(ports) = &mut self.port_view
         {
             ports.prepare_reference(&self.project, self.results.as_deref(), window, cx);
-            ports.render(&self.project, self.results.as_deref(), self.selected, cx).into_any_element()
+            ports.render(&self.project, self.results.as_deref(), self.selected, self.pending_port.as_ref(), cx).into_any_element()
         }
         else if let Some(list) = &self.name_list
         {
@@ -1157,7 +1168,7 @@ impl Render for Workspace
                 cx.stop_propagation();
                 cx.notify();
             }
-        })).child(if self.port_view.as_ref().is_some_and(port_view::PortView::reference_page)
+        })).child(if self.pending_port.is_none() && self.port_view.as_ref().is_some_and(port_view::PortView::reference_page)
             {
                 detail
             }
@@ -1184,6 +1195,26 @@ impl Render for Workspace
 
 impl Workspace
 {
+    /// @brief 마우스와 키보드에서 같은 설계 입력 확인을 거쳐 원문 가져오기를 연다.
+    fn request_pcb_import(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if !self.request_target_departure(TargetDeparture::PcbImport, window, cx)
+        {
+            self.open_pcb_import(window, cx);
+        }
+    }
+
+    /// @brief 설계 입력 확인이 끝나면 기존 결과 보기의 외부 정합망으로 초점을 옮긴다.
+    fn open_matching(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let results = self.results.get_or_insert_with(|| ResultView::open(&self.project, &self.scroll, window, cx));
+        let focus = results.open_matching(&self.project, cx);
+        self.pane = Pane::Results;
+        self.scroll.set_offset(Default::default());
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
     fn show_result_list(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(results) = &mut self.results

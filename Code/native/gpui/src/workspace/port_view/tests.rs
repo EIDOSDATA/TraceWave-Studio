@@ -76,6 +76,10 @@ fn resistance_review_preserves_terminal_order_plane_band_and_sources_after_repla
     assert!(pending.current(&project));
     assert!(!pending.created);
     assert_eq!(pending.port, PORT);
+    let (title, changed, error) = pending.review();
+    assert!(title.contains(&PORT.to_string()));
+    assert!(error.is_none());
+    assert_eq!(changed, vec![("포트 저항".to_owned(), "50.0 ohm".to_owned(), "60.0 ohm".to_owned())]);
     assert_eq!(receipt.changed_ids, vec![PORT]);
     assert_eq!(project.desktop_saved_ports(first).unwrap(), saved);
     assert!(project.desktop_saved_ports(next).is_err());

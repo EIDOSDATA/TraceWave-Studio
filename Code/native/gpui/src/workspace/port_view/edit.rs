@@ -2,16 +2,18 @@
 
 use super::{QUANTITIES, Workspace, control, field, label, section_title, text, uuid};
 use crate::note::Note;
-use gpui::{Context, Div, Entity, KeyDownEvent, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Entity, KeyDownEvent, SharedString, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, MoveReceipt, Result};
 use uuid::Uuid;
 use feedback::Feedback;
 
+mod departure;
 pub(super) mod feedback;
 
 pub(super) struct Input
 {
+    title: SharedString,
     initial: String,
     note: Entity<Note>,
 }
@@ -20,9 +22,10 @@ impl Input
 {
     pub(super) fn new(key: &str, title: String, initial: String, order: isize, cx: &mut Context<Workspace>) -> Self
     {
-        let note = cx.new(|cx| Note::new(format!("port-draft-{key}"), title, cx)
+        let title = SharedString::from(title);
+        let note = cx.new(|cx| Note::new(format!("port-draft-{key}"), title.clone(), cx)
             .with_value(initial.clone()).with_tab_index(order));
-        Self { initial, note }
+        Self { title, initial, note }
     }
 
     pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
@@ -231,7 +234,7 @@ impl Workspace
         }
     }
 
-    fn apply_port_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(in crate::workspace) fn apply_port_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(draft) = self.port_view.as_ref().and_then(|view| view.draft.as_ref())
         {
@@ -262,7 +265,7 @@ impl Workspace
                     view.excitation_draft = None;
                     view.binding_draft = None;
                     view.from_preflight = false;
-                    view.pending = Some(super::change_review::PendingPort::new(&self.project, &view.report, receipt.new_revision, id));
+                    self.pending_port = Some(super::change_review::PendingPort::new(&self.project, &view.report, receipt.new_revision, id));
                     view.review_open = false;
                     view.error = None;
                     self.error = self.sync_design(false).err().map(|error| error.to_string());

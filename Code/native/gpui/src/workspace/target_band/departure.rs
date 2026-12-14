@@ -21,6 +21,9 @@ pub(in crate::workspace) enum TargetDeparture
 {
     Dismiss,
     Navigate(Pane),
+    Matching,
+    Literature,
+    PcbImport,
     ExpandDock(JobDock),
     SelectDockJob(Uuid),
     OriginalProject,
@@ -41,7 +44,7 @@ pub(in crate::workspace) struct PendingTargetInput
     offset: Point<Pixels>,
     body_scroll: ScrollHandle,
     editor_applied: bool,
-    applied: bool,
+    applied_revision: Option<Uuid>,
     error: Option<String>,
 }
 
@@ -53,10 +56,23 @@ impl PendingTargetInput
         self.owner.is_some_and(|owner| matches!(owner.editor, Editor::GeometryProperties | Editor::Drawing))
     }
 
+    /// @brief 보조 기술에도 적용한 개정과 버릴 수 있는 초안을 구별해 알린다.
+    pub(in crate::workspace) fn accessible_title(&self) -> &'static str
+    {
+        if self.can_discard()
+        {
+            "미적용 입력 확인"
+        }
+        else
+        {
+            "적용한 개정 확인"
+        }
+    }
+
     /// @brief 실제 적용 전인 초안에만 버리기를 제공한다.
     fn can_discard(&self) -> bool
     {
-        !self.applied && !self.editor_applied
+        self.applied_revision.is_none() && !self.editor_applied
     }
 }
 
@@ -69,15 +85,22 @@ impl TargetDeparture
     }
 
     /// @brief 요청한 목적지를 확인 화면에 표시한다.
-    fn description(self) -> &'static str
+    fn description(self) -> String
     {
         match self
         {
             Self::Dismiss => "편집을 닫기 전에 변경 내용을 확인하십시오.",
-            Self::Navigate(_) | Self::ExpandDock(_) | Self::SelectDockJob(_) => "다른 작업 화면으로 이동하기 전에 변경 내용을 확인하십시오.",
+            Self::Navigate(pane) => return format!("{} 화면으로 이동하기 전에 변경 내용을 확인하십시오.", pane.title()),
+            Self::ExpandDock(JobDock::Jobs) => "작업을 펼치기 전에 변경 내용을 확인하십시오.",
+            Self::ExpandDock(JobDock::Events) => "로그를 펼치기 전에 변경 내용을 확인하십시오.",
+            Self::ExpandDock(JobDock::Problems) => "문제를 펼치기 전에 변경 내용을 확인하십시오.",
+            Self::SelectDockJob(id) => return format!("작업 {id}을 열기 전에 변경 내용을 확인하십시오."),
+            Self::Matching => "외부 정합망을 열기 전에 변경 내용을 확인하십시오.",
+            Self::Literature => "문헌 후보를 열기 전에 변경 내용을 확인하십시오.",
+            Self::PcbImport => "PCB 및 CAM 원문을 가져오기 전에 변경 내용을 확인하십시오.",
             Self::OriginalProject => "원래 프로젝트로 돌아가기 전에 변경 내용을 확인하십시오.",
             Self::CloseWindow => "TraceWave Studio를 닫기 전에 변경 내용을 확인하십시오.",
-        }
+        }.to_owned()
     }
 }
 
@@ -113,9 +136,18 @@ impl Workspace
             None
         };
         let mut removal = None;
+        let mut applied_revision = None;
         let (owner, title, comparisons, return_focus, editor_applied, error) = if let Some(draft) = design
         {
             (Some(draft.owner), draft.title, draft.comparisons, draft.focus, draft.applied, None)
+        }
+        else if action.saves_before_leaving()
+            && let Some(change) = self.pending_port.as_ref().filter(|change| change.current(&self.project))
+        {
+            let (title, rows, error) = change.review();
+            let focus = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+            applied_revision = Some(self.project.head());
+            (None, title, rows, focus, true, error)
         }
         else
         {
@@ -174,7 +206,7 @@ impl Workspace
             offset: self.scroll.offset(),
             body_scroll: ScrollHandle::new(),
             editor_applied,
-            applied: false,
+            applied_revision,
             error,
         });
         self.scroll.set_offset(Default::default());
