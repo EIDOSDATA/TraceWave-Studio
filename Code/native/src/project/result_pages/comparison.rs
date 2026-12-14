@@ -28,6 +28,13 @@ fn approved_frequency_pages_keep_gaps_and_plane_mismatches()
     let run = |id| pinned(&project, json!({"kind":"solver","artifact_id":id}));
     let left = run("78e8dd5b-94cf-4369-849f-b27d6b3c8008");
     let right = run("12e00b22-78e8-4b0b-ac1d-feca91953c47");
+    let a = project.pinned_magnitude_curve(&left["source"], &left["pin"], [0, 0]).unwrap();
+    let b = project.pinned_magnitude_curve(&right["source"], &right["pin"], [0, 0]).unwrap();
+    assert_eq!((a.len(), b.len()), (31, 101));
+    assert_eq!((b[1].0, b[100].0), (2.02e9, 4e9));
+    assert!(b[1].1.is_some());
+    assert!(matches!(project.pinned_magnitude_curve(&left["source"], &right["pin"], [0, 0]),
+        Err(crate::Error::Integrity(_))));
     let mut matched = 0;
     for offset in [0, 8, 16, 24]
     {
@@ -46,6 +53,7 @@ fn approved_frequency_pages_keep_gaps_and_plane_mismatches()
             let common = ordinal % 3 == 0;
             assert_eq!(point["left_index"], ordinal);
             assert_eq!(point["frequency_hz"].as_f64(), Some(sample.frequency_hz));
+            assert_eq!(a[ordinal], (sample.frequency_hz, sample.magnitude[0]));
             assert!(sample.magnitude[0].is_some());
             assert_eq!(sample.magnitude[1].is_some(), common);
             assert_eq!(point["difference_ri"].is_array(), common);
@@ -53,6 +61,7 @@ fn approved_frequency_pages_keep_gaps_and_plane_mismatches()
             {
                 matched += 1;
                 assert_eq!(point["right_index"], ordinal / 3 * 10);
+                assert_eq!(b[ordinal / 3 * 10], (sample.frequency_hz, sample.magnitude[1]));
             }
             else
             {

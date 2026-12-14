@@ -278,6 +278,7 @@ impl ResultView
     fn open_scope(&mut self, project: &Project, scope: Scope)
     {
         self.scope = scope;
+        self.comparison.pending_changed();
         self.export.reset();
         self.transform.reset_selection();
         self.page = Value::Null;
@@ -345,6 +346,7 @@ impl ResultView
     /// @brief 표의 원본과 고정 식별자를 코어에 보내고 기록된 관측값만 읽는다.
     fn select(&mut self, project: &Project, source: Value)
     {
+        self.comparison.pending_changed();
         let description = self.origins.select(project, &source).and_then(|_| project.describe_result(&source));
         if self.docked() && let Ok(detail) = &description
             && workbench::same_result(&self.detail, detail)

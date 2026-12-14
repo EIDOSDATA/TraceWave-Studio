@@ -280,6 +280,17 @@ impl Project
         bounded_result(payload)
     }
 
+    /// @brief 고정한 원본 하나를 검증하고 한 채널의 실제 주파수와 화면용 크기를 읽는다.
+    /// @param source 원본을 지정하는 자료 식별자다.
+    /// @param pin 최초 조회에서 받은 원본과 자료의 고정 해시다.
+    /// @param channel 0부터 시작하는 출력 및 입력 포트 순서다.
+    /// @return 원본의 1~1,001개 표본을 순서대로 반환하며 크기가 없는 지점도 주파수를 보존한다.
+    pub fn pinned_magnitude_curve(&self, source: &Value, pin: &Value, channel: [usize; 2]) -> Result<Vec<(f64, Option<f64>)>>
+    {
+        let result = self.pinned_source(source, pin)?;
+        NetworkPage::decode(&result.dataset)?.magnitude_curve(channel)
+    }
+
     /// @brief 양쪽 원본과 그때의 조건을 검증한 뒤 읽기 전용 비교를 반환한다.
     pub fn compare_results(&self, left: &Value, right: &Value, query: ComparisonQuery) -> Result<Value>
     {

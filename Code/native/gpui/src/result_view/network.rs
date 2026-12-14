@@ -16,6 +16,9 @@ use crate::workspace::{FocusTarget, Workspace, scroll_focus_if, stroke};
 
 mod markers;
 mod navigation;
+mod overlays;
+
+pub(super) use overlays::{OverlayLine, overlay_plot};
 
 #[cfg(test)]
 mod tests;

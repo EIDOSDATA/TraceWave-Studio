@@ -66,6 +66,10 @@ impl ComparisonView
         let mut panel = comparison_conditions_panel().w_full().border_0().bg(rgb(0xffffff))
             .child(section_title(title))
             .child(status("comparison-scope", "A와 B의 고정 원본을 유지합니다.".to_owned()));
+        if self.curves.inspecting && let Some(curve) = self.curve_properties()
+        {
+            panel = panel.child(curve);
+        }
         for (slot, side) in ["A", "B"].into_iter().enumerate()
         {
             let detail = &self.original[slot];
@@ -134,6 +138,10 @@ impl ComparisonView
         else if !self.has_record()
         {
             panel = panel.child(status("comparison-physics", "독립 물리 비교 검증 미확립".to_owned()));
+        }
+        if !self.curves.inspecting && let Some(curve) = self.curve_properties()
+        {
+            panel = panel.child(curve);
         }
         div().min_w_0().child(panel)
     }

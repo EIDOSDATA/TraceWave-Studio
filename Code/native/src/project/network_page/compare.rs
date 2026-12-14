@@ -139,6 +139,35 @@ impl NetworkPage
         Ok(result)
     }
 
+    /// @brief 각 원본의 주파수 축을 그대로 두고 한 채널의 크기만 읽는다.
+    /// @details 다른 원본의 주파수와 일치하지 않아도 표본을 유지하고 결측 지점은 비워 둔다.
+    pub(in crate::project) fn magnitude_curve(&self, [row, column]: [usize; 2]) -> Result<Vec<(f64, Option<f64>)>>
+    {
+        if row >= self.port_ids.len() || column >= self.port_ids.len()
+        {
+            return Err(Error::Schema("곡선의 채널이 원본 포트 범위를 벗어났습니다."));
+        }
+        Ok(self.frequency_hz.iter().enumerate().map(|(index, &frequency)|
+        {
+            (frequency, self.plot_magnitude(index, row, column))
+        }).collect())
+    }
+
+    /// @brief S는 dB, Z와 Y는 선형 크기를 사용하고 표시할 수 없는 값에서 선을 끊는다.
+    fn plot_magnitude(&self, index: usize, row: usize, column: usize) -> Option<f64>
+    {
+        let norm = pair_magnitude(self.value(index, row, column)?);
+        let value = if self.is_s()
+        {
+            20.0 * norm.log10()
+        }
+        else
+        {
+            norm
+        };
+        value.is_finite().then_some(value)
+    }
+
     /// @brief 복소 비교에서 승인한 오른쪽 대응만 화면의 두 번째 원본 값에 사용한다.
     pub(in crate::project) fn comparison_trace(&self, right: &Self, page: &Value, query: &ComplexComparison) -> Vec<ComparisonPoint>
     {
@@ -148,26 +177,16 @@ impl NetworkPage
         }
         let [row, column] = query.channel;
         let [right_row, right_column] = [query.right_port_order[row], query.right_port_order[column]];
-        let magnitude = |table: &Self, value: Option<Pair>| -> Option<f64>
+        page["points"].as_array().into_iter().flatten().enumerate().map(|(index, point)|
         {
-            let norm = pair_magnitude(value?);
-            let value = if table.is_s()
-            {
-                20. * norm.log10()
-            }
-            else
-            {
-                norm
-            };
-            value.is_finite().then_some(value)
-        };
-        page["points"].as_array().into_iter().flatten().enumerate().map(|(index, point)| {
             let left_index = query.offset + index;
-            let left = magnitude(self, self.value(left_index, row, column));
+            let left = self.plot_magnitude(left_index, row, column);
             let matched = if point["status"] == "comparable"
             {
                 point["right_index"].as_u64().and_then(|index|
-                    magnitude(right, right.value(index as usize, right_row, right_column)))
+                {
+                    right.plot_magnitude(index as usize, right_row, right_column)
+                })
             }
             else
             {

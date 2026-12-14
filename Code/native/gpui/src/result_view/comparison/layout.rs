@@ -26,6 +26,10 @@ impl ComparisonView
                     .child(status("comparison-pending", title))
                     .when(pending.is_object(), |line| line.child(self.slots(pending, cx))))
             });
+        if let Some(curves) = self.curve_panel(cx)
+        {
+            panel = panel.child(curves);
+        }
         if measured
         {
             let names = ["기준 A", "비교 B"];

@@ -10,6 +10,7 @@ use crate::workspace::{FocusTarget, Workspace};
 
 mod candidate;
 mod controls;
+mod curves;
 mod layout;
 mod navigation;
 mod paging;
@@ -29,6 +30,7 @@ pub(super) struct ComparisonView
     order: Vec<usize>,
     show_identity: bool,
     pages: Pages,
+    curves: curves::Curves,
     slot_focus: [FocusTarget; 2],
     identity_focus: FocusTarget,
     ports: Vec<FocusTarget>,
@@ -56,7 +58,8 @@ impl ComparisonView
             order: Vec::new(),
             show_identity: false,
             pages: Pages::new(),
-            slot_focus: [82, 83].map(|index| FocusTarget::new(index, window, cx)),
+            curves: curves::Curves::new(window, cx),
+            slot_focus: [42, 43].map(|index| FocusTarget::new(index, window, cx)),
             identity_focus: FocusTarget::new(84, window, cx),
             ports: (85..97).map(|index| FocusTarget::new(index, window, cx)).collect(),
             channel_focus: [97, 98].map(|index| FocusTarget::new(index, window, cx)),
@@ -139,8 +142,16 @@ impl ComparisonView
             "right_port_order":self.order, "frequency_policy":"exact_only"})
     }
 
+    /// @brief 왼쪽에서 고른 예비 원본이 바뀌어도 고정 비교와 그래프는 유지한다.
+    pub(super) fn pending_changed(&mut self)
+    {
+        self.curves.reset_notice();
+    }
+
     fn clear(&mut self)
     {
+        self.curves.inspecting = false;
+        self.curves.reset_notice();
         self.pages = Pages::new();
         self.adoption_error = None;
     }

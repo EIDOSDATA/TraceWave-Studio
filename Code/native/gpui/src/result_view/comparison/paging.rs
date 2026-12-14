@@ -99,6 +99,8 @@ impl ComparisonView
     /// @brief 실패 시 재시도를 먼저 제시하고 성공한 뒤에만 페이지 경계 초점을 옮긴다.
     pub(super) fn read(&mut self, project: &Project, conditions: bool, request: Request) -> FocusHandle
     {
+        self.curves.inspecting = false;
+        self.curves.reset_notice();
         self.adoption_error = None;
         let result = self.query(project, conditions, request.offset).map_err(|error| error.to_string());
         self.pages.finish(conditions, request, result);

@@ -94,7 +94,7 @@ impl ComparisonView
         {
             let source = pending["source"].clone();
             let pin = pending["pin"].clone();
-            let button = control(id, title, 82 + index as isize);
+            let button = control(id, title, 42 + index as isize);
             row = row.child(self.slot_focus[index].track(self.page_command(button, cx, move |view, _|
             {
                 if view.detail["source"] != source || view.detail["pin"] != pin
@@ -105,7 +105,7 @@ impl ComparisonView
                 Some(view.comparison.slot_focus[index].handle())
             })));
         }
-        row
+        row.child(self.add_curve(pending, cx))
     }
 
     pub(super) fn mapping(&self, cx: &mut Context<Workspace>) -> Div
