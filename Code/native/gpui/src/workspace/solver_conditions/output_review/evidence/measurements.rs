@@ -1,6 +1,6 @@
 //! @brief 원래 실행의 게시 자료와 급전별 종료 근거를 읽는다.
 
-use super::super::{Div, Value, div, label, rgb, rows, table_with_spans, text, uuid};
+use super::super::{Div, Value, div, label, rgb, rows, shown, table_with_spans, text, uuid};
 use gpui::prelude::*;
 use serde_json::json;
 use tracewave_core::Project;
@@ -53,18 +53,45 @@ pub(in crate::workspace::solver_conditions::output_review) fn terminations(detai
     }
 }
 
+/// @brief 실제 작업이 다른 조건으로 실행됐더라도 현재 선택한 저장값을 비교할 수 있게 남긴다.
+pub(super) fn selected_request(settings: &Value) -> String
+{
+    let steps = shown(&settings["max_timesteps"], "");
+    let ratio = shown(&settings["end_criterion"], "");
+    format!("선택한 저장 조건 · 단계 상한 {steps} · 종료 에너지 비율 {ratio}")
+}
+
+/// @brief 원문에 이미 있는 오류 코드는 중복해 붙이지 않는다.
+fn job_error(code: &str, message: &str) -> String
+{
+    if message.split_whitespace().next() == Some(code)
+    {
+        return message.to_owned();
+    }
+    format!("{code} · {message}")
+}
+
 /// @brief 실제 단계, 에너지 기준과 실행 시간은 해당 작업의 종료 기록에 있는 수치만 사용한다.
 pub(super) fn termination(detail: &Value) -> Div
 {
     let mut pane = div().flex().flex_col().gap_1();
     if let Some(error) = detail["native_termination_error"].as_str()
     {
-        return pane.child(label("solver-output-actual-error", error.to_owned()).text_color(rgb(0x91251e)));
+        let message = if error.starts_with("E_HASH ")
+        {
+            format!("원본이 달라 종료 수치를 숨겼습니다. 원래 해석 자료를 확인한 뒤 기록을 다시 조회하세요. {error}")
+        }
+        else
+        {
+            error.to_owned()
+        };
+        return pane.child(label("solver-output-actual-error", message).text_color(rgb(0x91251e)));
     }
     if let Some(last) = rows(&detail["events"]).last()
         && let Some(code) = last["error"]["code"].as_str()
     {
-        pane = pane.child(label("solver-output-actual-error", format!("{code} · {}", text(&last["error"]["message_ko"]))));
+        let message = job_error(code, text(&last["error"]["message_ko"]));
+        pane = pane.child(label("solver-output-actual-error", message).text_color(rgb(0x91251e)));
     }
     if terminations(detail).is_empty()
     {
@@ -90,4 +117,21 @@ pub(super) fn termination(detail: &Value) -> Div
         {
             pane.child(label("solver-output-reused", "재후처리에 사용한 원래 계산의 기록입니다.".to_owned()))
         })
+}
+
+/// @brief 미지정 조건에는 실행 결과에서 읽은 수치나 기본값을 대신 쓰지 않는다.
+#[test]
+fn saved_request_keeps_unspecified_fields()
+{
+    let settings = json!({ "max_timesteps": 20000 });
+    assert_eq!(selected_request(&settings), "선택한 저장 조건 · 단계 상한 20000 · 종료 에너지 비율 미정");
+}
+
+/// @brief 원문에 코드가 있거나 비슷한 접두어가 있는 실패를 구분한다.
+#[test]
+fn task_error_reports_each_code_once()
+{
+    assert_eq!(job_error("E_SOLVER", "E_SOLVER 목표 미도달"), "E_SOLVER 목표 미도달");
+    assert_eq!(job_error("E_SOLVER", "목표 미도달"), "E_SOLVER · 목표 미도달");
+    assert_eq!(job_error("E_IO", "E_IO_READ"), "E_IO · E_IO_READ");
 }

@@ -3,12 +3,15 @@
 use super::{Context, Div, FocusTarget, Role, Value, Window, Workspace, control, div, label, rgb, rows,
     section_title};
 use super::super::condition_navigation::action;
-use crate::{core_display, workspace::job_state_label};
+use crate::core_display;
+use crate::workspace::{job_state_label, named_control};
+use commands::Visit;
 use gpui::prelude::*;
 use selection::{Page, Selection, Source};
 use tracewave_core::Project;
 use uuid::Uuid;
 
+mod commands;
 pub(super) mod measurements;
 mod selection;
 
@@ -27,6 +30,7 @@ struct Evidence
 /// @brief 범위 선택과 실제 작업 열기, 검증용 기록 넘기기를 별도로 제공한다.
 pub(in crate::workspace::solver_conditions) struct History
 {
+    visit: Visit,
     queries: [FocusTarget; 3],
     heading: FocusTarget,
     jump: FocusTarget,
@@ -72,7 +76,7 @@ impl Evidence
     }
 
     /// @brief 종료값과 게시 여부를 먼저 읽고 캠페인과 원래 실행은 식별자로 추적한다.
-    fn render(&self, history: &History, cx: &mut Context<Workspace>) -> Div
+    fn render(&self, history: &History, settings: Option<&Value>, cx: &mut Context<Workspace>) -> Div
     {
         let heading = self.heading();
         let title = div().id("solver-output-evidence").accessibility_id("solver-output-evidence")
@@ -100,16 +104,36 @@ impl Evidence
                 .child(label("solver-output-rf-scope", "사용자 기판과 별도로 실행한 검증 사례입니다.".to_owned())
                     .text_color(rgb(0x1157b3)));
         }
-        pane = pane.child(label("solver-output-actual-records", self.recording.clone()))
+        else if let Some(settings) = settings
+        {
+            pane = pane.child(label("solver-output-selected-request", measurements::selected_request(settings))
+                .text_color(rgb(0x304860)));
+        }
+        let recording = match self.detail["native_termination_error"].as_str()
+        {
+            Some(error) if self.recording == format!("게시 자료 조회 오류 · {error}") =>
+            {
+                "게시 자료 · 원본 확인 필요".to_owned()
+            }
+            _ => self.recording.clone(),
+        };
+        pane = pane.child(label("solver-output-actual-records", recording))
             .child(measurements::termination(&self.detail))
             .child(label("solver-output-actual-job", format!("조회 당시 {state} · 작업 {job}")))
             .child(label("solver-output-actual-revision", format!("{revision} {}", selected.revision)));
-        let open = control("solver-output-evidence-open", "해당 작업 상세 열기", 53);
+        let visit = history.visit;
+        let target = match &selected.page
+        {
+            Some(page) => core_display::rf_stage(&page.source),
+            None if selected.revision == self.origin.0 => "저장 개정".to_owned(),
+            None => "과거 개정".to_owned(),
+        };
+        let open = named_control("solver-output-evidence-open", format!("{target} 작업 상세 열기"), 53);
         let mut bar = div().flex().flex_wrap().gap_2().child(action(&history.jump, open, cx,
-            move |view, window, cx| view.open_solver_job(job, window, cx)));
+            move |view, window, cx| visit.open(job, view, window, cx)));
         if let Some(page) = &selected.page
         {
-            bar = bar.children(history.navigation(self.origin, page, cx));
+            bar = bar.children(history.navigation(page, cx));
         }
         pane.child(bar)
     }
@@ -122,30 +146,13 @@ impl History
     {
         Self
         {
+            visit: Visit::default(),
             queries: std::array::from_fn(|i| FocusTarget::new(49 + i as isize, window, cx)),
             heading: FocusTarget::new(52, window, cx),
             jump: FocusTarget::new(53, window, cx),
             pages: std::array::from_fn(|i| FocusTarget::new(54 + i as isize, window, cx)),
             evidence: None,
         }
-    }
-
-    /// @brief 저장 개정·조건 전환 전의 늦은 조회나 편집 중인 화면으로 전달된 명령을 무시한다.
-    fn query(origin: Origin, source: Source, workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
-    {
-        let Some(view) = &mut workspace.conditions else
-        {
-            return;
-        };
-        if !matches!(workspace.pane, crate::workspace::Pane::Conditions)
-            || workspace.project.saved_revision() != origin.0 || view.history_origin() != Some(origin)
-        {
-            return;
-        }
-        let history = &mut view.review_focus.history;
-        history.evidence = Some(Evidence::read(&workspace.project, origin, source));
-        history.heading.focus(window, cx);
-        cx.notify();
     }
 
     /// @brief 긴 식별자는 속성에서 읽되 중앙의 검증 격자와 계산 단계를 함께 표시한다.
@@ -161,8 +168,9 @@ impl History
     }
 
     /// @brief 검증 사례의 처음과 끝에서는 실제로 열 수 있는 방향만 표시한다.
-    fn navigation(&self, origin: Origin, page: &Page, cx: &mut Context<Workspace>) -> Vec<Div>
+    fn navigation(&self, page: &Page, cx: &mut Context<Workspace>) -> Vec<Div>
     {
+        let visit = self.visit;
         let commands = [
             ("solver-output-rf-previous", "이전 검증 기록", page.previous),
             ("solver-output-rf-next", "다음 검증 기록", page.next),
@@ -171,13 +179,16 @@ impl History
         {
             let source = Source::Rf(Some(job?));
             Some(action(&self.pages[index], control(id, title, 54 + index as isize), cx,
-                move |view, window, cx| Self::query(origin, source, view, window, cx)))
+                move |view, window, cx| visit.query(source, view, window, cx)))
         }).collect()
     }
 
     /// @brief 범위와 선택한 저장 조건의 관계를 밝히고 다른 조건의 조회 결과를 숨긴다.
-    pub(in crate::workspace::solver_conditions) fn render(&self, origin: Origin, cx: &mut Context<Workspace>) -> Div
+    pub(in crate::workspace::solver_conditions) fn render(
+        &self, origin: Origin, settings: Option<&Value>, cx: &mut Context<Workspace>,
+    ) -> gpui::Stateful<Div>
     {
+        let visit = self.visit;
         let commands = [
             ("solver-output-history-saved", "저장 개정의 최근 해석", Source::Saved),
             ("solver-output-history-past", "과거 개정의 완료 해석", Source::Earlier),
@@ -186,16 +197,16 @@ impl History
         let actions = commands.into_iter().enumerate().map(|(index, (id, title, source))|
         {
             action(&self.queries[index], control(id, title, 49 + index as isize), cx,
-                move |view, window, cx| Self::query(origin, source, view, window, cx))
+                move |view, window, cx| visit.query(source, view, window, cx))
         });
-        div().flex().flex_col().gap_2().pt_2()
+        div().id(visit.id()).flex().flex_col().gap_2().pt_2()
             .child(section_title("실제 해석 기록"))
             .child(label("solver-output-history-scope",
                 "설계 해석은 입력 개정별로 조회합니다. RF 검증은 모든 개정에 등록한 캠페인의 실행을 최신순으로 봅니다.".to_owned()))
             .child(div().flex().flex_wrap().gap_2().children(actions))
             .when_some(self.evidence.as_ref().filter(|record| record.origin == origin), |pane, record|
             {
-                pane.child(record.render(self, cx))
+                pane.child(record.render(self, settings, cx))
             })
     }
 }

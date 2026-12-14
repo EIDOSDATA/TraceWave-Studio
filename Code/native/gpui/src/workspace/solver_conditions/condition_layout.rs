@@ -27,6 +27,7 @@ impl ConditionsView
             body = body.child(self.navigation.tabs(self.section, cx));
         }
         let history = self.history_origin();
+        self.review_focus.history.prepare(history, window);
         let show_history = saved.is_empty() && history.is_some();
         if let Some(origin) = history
             && let Some(source) = self.review_focus.history.properties(origin)
@@ -68,7 +69,7 @@ impl ConditionsView
             body = body.child(label("solver-conditions-empty", "저장된 해석 조건이 없습니다.".to_owned()));
             if let Some(origin) = history
             {
-                body = body.child(self.review_focus.history.render(origin, cx));
+                body = body.child(self.review_focus.history.render(origin, None, cx));
             }
         }
         else
