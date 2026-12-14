@@ -20,7 +20,7 @@ impl OutputView
         if self.has_review(cx) && matches!(self.pcb.tab, Tab::KiCad | Tab::Gerber)
             && !self.preview["pcb_preview"].is_null() && !rows(&self.preview["pages"]).is_empty()
         {
-            return Some(self.paper_focus.clone());
+            return Some(self.pcb.picture.handle());
         }
         if self.snapshot.is_some() && self.pcb.ready()
         {

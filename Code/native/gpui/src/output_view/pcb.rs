@@ -7,6 +7,8 @@ mod drill;
 mod evidence;
 mod job;
 mod layers;
+mod mapping;
+mod navigation;
 mod selection;
 #[cfg(test)]
 mod tests;
@@ -61,6 +63,9 @@ pub(super) struct State
     display: Option<Uuid>,
     tabs: [FocusTarget; 4],
     kinds: [FocusTarget; 2],
+    picture: FocusTarget,
+    file_row: FocusTarget,
+    locate: FocusTarget,
     layers: Choices,
     owners: Choices,
     job: job::Review,
@@ -82,6 +87,9 @@ impl State
             display: None,
             tabs: std::array::from_fn(|i| FocusTarget::new(112 + i as isize, window, cx)),
             kinds: std::array::from_fn(|i| FocusTarget::new(116 + i as isize, window, cx)),
+            picture: FocusTarget::new(184, window, cx),
+            file_row: FocusTarget::new(204, window, cx),
+            locate: FocusTarget::new(185, window, cx),
             layers: Choices::new(220, window, cx),
             owners: Choices::new(118, window, cx),
             job: job::Review::new(window, cx),

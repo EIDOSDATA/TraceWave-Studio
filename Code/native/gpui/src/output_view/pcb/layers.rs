@@ -55,16 +55,24 @@ pub(super) fn destination(review: &Value, key: &str) -> Option<(usize, Uuid)>
 }
 
 /// @brief 그림에 초점이 있을 때만 방향키로 표시 층을 이동한다.
-fn layer_key(workspace: &mut Workspace, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn layer_key(
+    workspace: &mut Workspace, source: &navigation::Source, event: &KeyDownEvent,
+    window: &mut Window, cx: &mut Context<Workspace>,
+)
 {
     let modifiers = event.keystroke.modifiers;
     if modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift
     {
         return;
     }
+    if event.keystroke.key == "enter"
+    {
+        navigation::locate(workspace, source, window, cx);
+        return;
+    }
     let changed = workspace.edit_output(|view, project|
     {
-        if !view.paper_focus.is_focused(window) || view.mode != Mode::Pcb
+        if !view.pcb.picture.handle().is_focused(window) || !source.matches(view)
             || !matches!(view.pcb.tab, Tab::Gerber | Tab::KiCad)
         {
             return false;
@@ -133,14 +141,20 @@ impl OutputView
                 .filter(|name| !name.trim().is_empty()).unwrap_or("봉인 원본의 PCB 미리보기");
             div().id("pcb-preview-area").accessibility_id("pcb-preview-area")
                 .role(Role::Group).aria_label("현재 표시 층의 형상")
-                .anchor_scroll(Some(self.paper_anchor.clone()))
-                .w_full().min_w_0().pt_1().on_key_down(cx.listener(layer_key))
+                .w_full().min_w_0().pt_1()
+                .when_some(navigation::Source::capture(self), |area, source|
+                {
+                    area.on_key_down(cx.listener(move |view, event, window, cx|
+                    {
+                        layer_key(view, &source, event, window, cx);
+                    }))
+                })
                 .child(paper::preview_panel(Rc::new(page.clone()), description.to_owned(),
-                    "pcb-preview-image", 196., Some(&self.paper_focus)))
+                    "pcb-preview-image", 196., Some(&self.pcb.picture.handle())))
         });
         if !cam
         {
-            result = result.when_some(picture.take(), |panel, preview| panel.child(preview));
+            result = result.when_some(picture.take(), |panel, preview| panel.child(self.pcb.picture.track_input(preview)));
         }
         let heading = if cam
         {
@@ -177,15 +191,20 @@ impl OutputView
                     div().id(format!("pcb-layer-head-{i}")).role(Role::ColumnHeader)
                         .aria_column_index(i).aria_label(name).child(name)
                 })));
+        let links = navigation::reviewed(&self.preview);
         for (index, row) in layers.iter().enumerate().skip(list.start).take(PAGE)
         {
-            table = table.child(self.layer_row(index, row, files, cx));
+            let file = links.iter().find(|pair| pair.layer_index == index).and_then(|pair| files.get(pair.file_index));
+            table = table.child(self.layer_row(index, row, file, cx));
         }
         let mapping = div().min_w_0().flex().flex_col().gap_1().child(table)
             .when(layers.len() > PAGE, |panel| panel.child(list.navigation(layers.len(), true, cx)));
         if cam
         {
-            return result.child(gerber::layout(mapping, picture, meta, files));
+            let selected = uuid(&meta["view_layer_id"]);
+            let active = links.iter().find(|pair| Some(pair.layer) == selected);
+            let find = active.and_then(|_| self.file_button(cx));
+            return result.child(gerber::layout(mapping, picture, active, files, &self.pcb.picture, find));
         }
         result = result.child(mapping);
         if footprint
@@ -197,14 +216,14 @@ impl OutputView
     }
 
     /// @brief 실제 파일 대응과 극성을 원래 항목에 묶고 접근성 이름에 선택 상태를 포함한다.
-    fn layer_row(&self, index: usize, row: &Value, files: &[Value], cx: &mut Context<Workspace>) -> Stateful<Div>
+    fn layer_row(&self, index: usize, row: &Value, file: Option<&Value>, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let name = row["name"].as_str().unwrap_or("원본 층");
         let cam = self.pcb.tab == Tab::Gerber;
         let fallback = if cam { "생성 파일 없음" } else { "지정 없음" };
         let target = row["target_label"].as_str().unwrap_or(fallback);
         let status = layer_status(row);
-        let (mut title, change) = if let Some(file) = files.iter().find(|file| file["Path"] == target)
+        let (mut title, change) = if let Some(file) = file
         {
             let (role, polarity) = cam::cam_file_attributes(file);
             (format!("{name} · {role} · {target} · {polarity} · {status}"), format!("{role} · {polarity}"))
@@ -225,6 +244,7 @@ impl OutputView
             && row["id"] == self.preview["pcb_preview"]["view_layer_id"];
         let cell = div().id(format!("pcb-layer-source-{index}")).role(Role::Cell).aria_column_index(0).min_w_0();
         let cell = if let Some(layer) = uuid(&row["id"]) && row["selected"] == true
+            && let Some(source) = navigation::Source::capture(self)
         {
             if active
             {
@@ -237,6 +257,10 @@ impl OutputView
                 .focus(|button| button.border_color(rgb(0x1464ce)));
             cell.child(self.pcb.layers.track(index, command(button, cx, move |view, project, _|
             {
+                if !source.matches(view) || uuid(&view.preview["pcb_preview"]["layers"][index]["id"]) != Some(layer)
+                {
+                    return Ok(None);
+                }
                 view.display_pcb_layer(project, layer)?;
                 Ok(None)
             })))

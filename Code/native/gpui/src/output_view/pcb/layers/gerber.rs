@@ -3,15 +3,10 @@
 use super::*;
 
 /// @brief 현재 표시 층의 식별자와 확정 파일명이 모두 맞을 때만 Job에서 역할·극성을 읽는다.
-fn current_file(meta: &Value, files: &[Value]) -> Option<String>
+fn describe_file(link: &mapping::Pair, files: &[Value]) -> Option<String>
 {
-    let active = uuid(&meta["view_layer_id"])?;
-    let layer = rows(&meta["layers"]).iter().find(|layer|
-    {
-        layer["selected"] == true && uuid(&layer["id"]) == Some(active)
-    })?;
-    let name = layer["target_label"].as_str()?;
-    let file = files.iter().find(|file| file["Path"] == name)?;
+    let name = &link.path;
+    let file = files.get(link.file_index)?;
     let (role, polarity) = cam::cam_file_attributes(file);
     Some(format!("{name} · {role} · {polarity}"))
 }
@@ -30,7 +25,10 @@ fn receiver_warning(files: &[Value]) -> Option<String>
 }
 
 /// @brief 폭이 충분하면 왼쪽에 대응표, 오른쪽에 현재 층을 두고 좁은 창에서는 행을 나눈다.
-pub(super) fn layout(mut mapping: Div, picture: Option<Stateful<Div>>, meta: &Value, files: &[Value]) -> Div
+pub(super) fn layout(
+    mut mapping: Div, picture: Option<Stateful<Div>>, active: Option<&mapping::Pair>, files: &[Value],
+    focus: &FocusTarget, find: Option<Div>,
+) -> Div
 {
     if let Some(file) = files.iter().find(|file| file["Path"] == "outline.gbr")
     {
@@ -42,13 +40,16 @@ pub(super) fn layout(mut mapping: Div, picture: Option<Stateful<Div>>, meta: &Va
         .child(mapping.flex_basis(px(496.)).flex_grow(3.))
         .when_some(picture, |row, picture|
         {
-            let file = current_file(meta, files).unwrap_or_else(|| "표시 층의 파일 대응 미확정".to_owned());
-            row.child(div().min_w_0().flex_basis(px(272.)).flex_grow(2.).flex().flex_col().gap_1()
+            let file = active.and_then(|pair| describe_file(pair, files))
+                .unwrap_or_else(|| "표시 층의 파일 대응 미확정".to_owned());
+            let preview = div().min_w_0().flex().flex_col().gap_1()
                 .child(picture)
-                .child(label("pcb-gerber-active-file", file).p_1().bg(rgb(0xe7f1ff)).text_color(rgb(0x1157b3))))
+                .child(label("pcb-gerber-active-file", file).p_1().bg(rgb(0xe7f1ff)).text_color(rgb(0x1157b3)))
+                .when_some(find, |column, button| column.child(button));
+            row.child(preview.flex_basis(px(272.)).flex_grow(2.))
         });
     div().w_full().min_w_0().flex().flex_col().gap_2()
-        .child(panel)
+        .child(focus.track_trailing_preview(panel))
         .child(label("pcb-gerber-evidence",
             "Gerber의 명시 형상과 속성만 대조합니다. 급전과 RF 조건은 sidecar.json에 보존합니다.".to_owned()))
         .when_some(receiver_warning(files), |body, message|
@@ -63,6 +64,14 @@ mod tests
 {
     use super::*;
 
+    /// @brief 실제 표시층에 대한 연결과 설명을 함께 검사한다.
+    fn current_file(meta: &Value, files: &[Value]) -> Option<String>
+    {
+        let active = uuid(&meta["view_layer_id"])?;
+        let links = mapping::pairs(meta, files);
+        describe_file(links.iter().find(|pair| pair.layer == active)?, files)
+    }
+
     /// @brief 이름이 같은 도체층과 마스크를 이름이나 순번으로 바꿔 연결하지 않는다.
     #[test]
     fn gerber_selection_uses_the_reviewed_layer_id_and_file_name()
@@ -70,14 +79,15 @@ mod tests
         let bottom = Uuid::from_u128(1);
         let mask = Uuid::from_u128(2);
         let mut meta = json!({"view_layer_id":mask,"layers":[
-            {"id":bottom,"name":"중복","selected":true,"target_label":"bottom.gbr"},
-            {"id":mask,"name":"중복","selected":true,"target_label":"mask.gbr"}
+            {"id":bottom,"name":"중복","role":"conductor","state":"explicit_conductor","selected":true,"target_label":"bottom.gbr"},
+            {"id":Uuid::from_u128(3),"name":"상부","role":"conductor","state":"explicit_conductor","selected":false},
+            {"id":mask,"name":"중복","role":"solder_mask","side":"top","state":"used","selected":true,"target_label":"mask.gbr"}
         ]});
         let files = [json!({"Path":"mask.gbr","FileFunction":"Soldermask,Top","FilePolarity":"Negative"}),
             json!({"Path":"bottom.gbr","FileFunction":"Copper,L2,Bot","FilePolarity":"Positive"})];
         assert_eq!(current_file(&meta,&files).as_deref(),Some("mask.gbr · Soldermask,Top · 음 극성"));
         assert_eq!(current_file(&meta,&files[1..]),None);
-        meta["layers"][1]["selected"] = json!(false);
+        meta["layers"][2]["selected"] = json!(false);
         assert_eq!(current_file(&meta,&files),None);
         meta["view_layer_id"] = json!(bottom);
         assert_eq!(current_file(&meta,&files).as_deref(),Some("bottom.gbr · Copper,L2,Bot · 양 극성"));

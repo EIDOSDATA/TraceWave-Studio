@@ -60,7 +60,33 @@ pub(super) fn panel(view: &OutputView, cx: &mut Context<Workspace>) -> Div
     {
         body = body.child(label("pcb-job-board-size",dimensions));
     }
-    let table = table::render("pcb-job-plan", "생성 전의 제조 파일과 등록 자료", plan::entries(files));
+    let links = navigation::reviewed(&view.preview);
+    let active = uuid(&view.preview["pcb_preview"]["view_layer_id"]);
+    let selected = links.iter().find(|pair| Some(pair.layer) == active).map(|pair| pair.file_index);
+    let source = selected.and_then(|_| navigation::Source::capture(view));
+    if source.is_some()
+    {
+        body = body.child(label("pcb-file-help",
+            "위아래 방향키로 층 선택 · 파일 이름 클릭 또는 Enter로 그림 보기".to_owned()));
+    }
+    let mut links = links.iter().peekable();
+    let table = table::render_rows("pcb-job-plan", "생성 전의 제조 파일과 등록 자료", plan::entries(files),
+        selected, |index, cell, description|
+        {
+            let Some((source, pair)) = source.as_ref().zip(links.next_if(|pair| pair.file_index == index)) else
+            {
+                return div().min_w_0().child(cell);
+            };
+            let current = selected == Some(index);
+            let state = if current { "현재 표시 층 · " } else { "" };
+            let button = cell.role(Role::Button).cursor_pointer().aria_selected(current)
+                .aria_label(format!("{description} · {state}Gerber 그림 보기"))
+                .border_l_2().pl_1().text_color(rgb(0x105598))
+                .border_color(rgb(if current { 0x1464ce } else { 0xd5deea }))
+                .hover(|style| style.bg(rgb(0xdbeafb)))
+                .focus(|style| style.bg(rgb(0x154e87)).text_color(rgb(0xffffff)));
+            view.file_action(button, pair, source, cx)
+        });
     body.child(table).child(plan::limits(files))
         .child(view.job_specs(job, cx))
 }

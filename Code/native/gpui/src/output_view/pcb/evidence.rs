@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod active;
 mod gerber;
 
 /// @brief 발행 당시 결과와 저장된 검수 파일의 형식 판정이 일치해야 통과로 표시한다.
@@ -138,6 +139,10 @@ impl OutputView
         if !detail.is_null()
         {
             return basis.child(record_evidence(detail, self.snapshot.as_ref()));
+        }
+        if self.pcb.tab != Tab::Drill && navigation::Source::capture(self).is_some()
+        {
+            basis = basis.when_some(self.display_basis(), |panel, current| panel.child(current));
         }
         let profile = self.preview["profile"].as_str().unwrap_or("검토 전");
         basis = basis.when(self.pcb.tab == Tab::Gerber, |panel|
