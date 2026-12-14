@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 mod check;
 mod draft;
+mod draft_context;
 mod parameter_check;
 mod related_conductors;
 mod parameter_draft;
@@ -37,8 +38,9 @@ pub(super) struct TargetConstraints
     connections_focus: FocusHandle,
     manufacturing_focus: FocusHandle,
     pub(super) results_focus: FocusHandle,
-    previous_check_focus: FocusHandle,
-    next_check_focus: FocusHandle,
+    previous_check_focus: crate::workspace::FocusTarget,
+    next_check_focus: crate::workspace::FocusTarget,
+    input_focus: crate::workspace::FocusTarget,
     history: CheckHistory,
     selected_check: Option<String>,
     draft: Option<ConstraintDraft>,
@@ -71,7 +73,7 @@ impl TargetConstraints
     {
         if let Some(draft) = &self.draft
         {
-            return draft.render(self.error.as_deref(), cx);
+            return draft.render(self.board_context(draft.from_check), self.error.as_deref(), cx);
         }
         if let Some(parameters) = &self.parameters
         {
@@ -136,7 +138,7 @@ impl TargetConstraints
                     .on_click(cx.listener(|view, _, window, cx| view.close_target_constraints(window, cx))))
                 .when(pending.is_none(), |row| row.child(control("target-constraints-edit", "기판 제약 편집", 66)
                     .track_focus(&self.edit_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_constraint_edit(window, cx)))))
+                    .on_click(cx.listener(|view, _, window, cx| view.begin_target_constraint_edit(None, window, cx)))))
                 .when(pending.is_none(), |row| row.child(control("target-rule-check-run", "기판 한계 검사", 67)
                     .on_click(cx.listener(|view, _, window, cx| view.run_target_constraint_check(window, cx)))))
                 .child(control("target-parameters-open", "매개변수 제약", 70).track_focus(&self.parameters_focus)
@@ -157,7 +159,7 @@ impl TargetConstraints
                 panel.child(label("target-constraints-evaluation", evaluation.to_owned()))
             })
             .child(label("target-constraints-manufacturing-profile", format!("연결 제조 규칙 · {profile}")))
-            .when(self.history.report.is_some(), |panel| panel.child(self.render_check(cx)))
+            .when(self.history.report.is_some(), |panel| panel.child(self.render_check(pending.is_none(), cx)))
             .when(self.history.warning.is_some(), |panel| panel.child(self.render_check_history(cx)))
             .when(self.history.report.is_some() || self.history.warning.is_some(), |panel|
             {
@@ -204,8 +206,9 @@ impl Workspace
                             connections_focus: cx.focus_handle().tab_index(71).tab_stop(true),
                             manufacturing_focus: cx.focus_handle().tab_index(72).tab_stop(true),
                             results_focus: cx.focus_handle().tab_index(73).tab_stop(true),
-                            previous_check_focus: cx.focus_handle().tab_index(68).tab_stop(true),
-                            next_check_focus: cx.focus_handle().tab_index(69).tab_stop(true),
+                            previous_check_focus: crate::workspace::FocusTarget::new(68, window, cx),
+                            next_check_focus: crate::workspace::FocusTarget::new(69, window, cx),
+                            input_focus: crate::workspace::FocusTarget::new(145, window, cx),
                             history: CheckHistory::open(&self.project, target), selected_check: None,
                         };
                         constraints.select_first_check();
@@ -232,15 +235,16 @@ impl Workspace
 
 impl Workspace
 {
-    fn begin_target_constraint_edit(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    fn begin_target_constraint_edit(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+            && rules.draft.is_none() && rules.parameters.is_none()
         {
             if uuid(&rules.report["revision_id"]) == Some(self.project.head())
             {
                 rules.error = None;
                 self.scroll.set_offset(Default::default());
-                rules.draft = Some(ConstraintDraft::new(&rules.report["fields"], self.scroll.clone(), window, cx));
+                rules.draft = Some(ConstraintDraft::new(&rules.report["fields"], index, self.scroll.clone(), window, cx));
             }
             else
             {
@@ -316,10 +320,17 @@ impl Workspace
     {
         if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
         {
-            rules.draft = None;
+            let from_check = rules.draft.take().is_some_and(|draft| draft.from_check);
             rules.error = None;
             self.scroll.set_offset(Default::default());
-            rules.edit_focus.focus(window, cx);
+            if from_check
+            {
+                rules.input_focus.focus(window, cx);
+            }
+            else
+            {
+                rules.edit_focus.focus(window, cx);
+            }
             cx.notify();
         }
     }

@@ -80,7 +80,7 @@ impl ParameterConstraints
     {
         if let Some(draft) = &self.draft
         {
-            return draft.render(error, cx);
+            return draft.render(super::draft_context::parameter(&self.report), error, cx);
         }
         let revision = text(&self.report["revision_id"]);
         let target = text(&self.report["target_name"]);

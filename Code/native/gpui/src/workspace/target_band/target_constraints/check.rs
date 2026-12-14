@@ -5,6 +5,8 @@ use crate::workspace::named_control;
 use gpui::{Context, Div, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 
+mod input;
+
 pub(super) fn result_status(status: &Value) -> &'static str
 {
     match status.as_str()
@@ -51,7 +53,7 @@ impl TargetConstraints
         });
     }
 
-    pub(super) fn render_check(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render_check(&self, clean: bool, cx: &mut Context<Workspace>) -> Div
     {
         let Some(report) = &self.history.report else
         {
@@ -97,7 +99,8 @@ impl TargetConstraints
             .when_some(selected, |panel, row| {
                 panel.child(div().id("target-rule-check-detail").accessibility_id("target-rule-check-detail")
                     .role(Role::Group).aria_label("선택한 검사와 문제 경로").flex().flex_col().gap_1()
-                    .child(label("target-rule-check-message", text(&row["message"]).to_owned()))
+                    .when(clean && !earlier, |panel| panel.children(self.input_button(cx)))
+                    .child(label("target-rule-check-message", crate::core_display::message(text(&row["message"])).to_owned()))
                     .children(rows(&row["field_paths"]).iter().enumerate().filter_map(|(index, path)| {
                         Some(label(format!("target-rule-check-path-{index}"), path.as_str()?.to_owned()))
                     })))
@@ -108,6 +111,8 @@ impl TargetConstraints
     pub(super) fn render_check_history(&self, cx: &mut Context<Workspace>) -> Div
     {
         let (position, count) = self.history.position();
+        let prior = self.history.report_id().unwrap_or_default().to_owned();
+        let next = prior.clone();
         div().flex().flex_wrap().gap_2()
             .when_some(self.history.warning.as_ref(), |panel, warning|
             {
@@ -118,12 +123,18 @@ impl TargetConstraints
             {
                 panel.child(label("target-rule-check-position", format!("저장된 검사 {}번 · 총 {count}건", position + 1)))
             })
-            .when(position > 0, |panel| panel.child(control("target-rule-check-previous", "이전 검사", 68)
-                .track_focus(&self.previous_check_focus)
-                .on_click(cx.listener(move |view, _, window, cx| view.select_target_constraint_check(position - 1, window, cx)))))
-            .when(position + 1 < count, |panel| panel.child(control("target-rule-check-next", "다음 검사", 69)
-                .track_focus(&self.next_check_focus)
-                .on_click(cx.listener(move |view, _, window, cx| view.select_target_constraint_check(position + 1, window, cx)))))
+            .when(position > 0, |panel| panel.child(self.previous_check_focus.track(
+                control("target-rule-check-previous", "이전 검사", 68)
+                    .on_click(cx.listener(move |view, _, window, cx|
+                    {
+                        view.select_target_constraint_check(&prior, position - 1, window, cx);
+                    })))))
+            .when(position + 1 < count, |panel| panel.child(self.next_check_focus.track(
+                control("target-rule-check-next", "다음 검사", 69)
+                    .on_click(cx.listener(move |view, _, window, cx|
+                    {
+                        view.select_target_constraint_check(&next, position + 1, window, cx);
+                    })))))
     }
 }
 
@@ -173,16 +184,16 @@ impl Workspace
         }
     }
 
-    fn select_target_constraint_check(&mut self, position: usize, window: &mut Window, cx: &mut Context<Self>)
+    fn select_target_constraint_check(&mut self, source: &str, position: usize, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(band) = &mut self.target_band
         {
             if let Some(rules) = &mut band.constraints
             {
                 let (_, count) = rules.history.position();
-                if position < count
+                if rules.draft.is_none() && !rules.parameters.as_ref().is_some_and(|parameters| parameters.has_draft())
+                    && rules.history.move_from(&self.project, source, position)
                 {
-                    rules.history.select(&self.project, position);
                     rules.select_first_check();
                     if let Some(parameters) = &mut rules.parameters
                     {

@@ -89,14 +89,10 @@ impl Workspace
     pub(super) fn show_rule_report(&mut self, source: &str, index: usize, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(results) = &mut self.rule_results
-            && results.open && results.editor.is_none() && results.history.report_id() == Some(source)
+            && results.open && results.editor.is_none()
+            && results.history.move_from(&self.project, source, index)
         {
-            let (position, count) = results.history.position();
-            if index >= count || index.abs_diff(position) != 1
-            {
-                return;
-            }
-            results.history.select(&self.project, index);
+            let (_, count) = results.history.position();
             results.reset_rows();
             if index == 0
             {

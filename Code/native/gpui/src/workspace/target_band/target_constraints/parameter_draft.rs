@@ -43,7 +43,7 @@ impl ParameterDraft
             integer_focus: cx.focus_handle().tab_index(150).tab_stop(true), reason, actions_anchor, _scroll_focus: scroll_focus }
     }
 
-    pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, context: Div, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
         let limits = div().flex().flex_wrap().gap_2().children(self.limits.iter().enumerate().map(|(index, limit)| {
             limit.render(LIMITS[index], 120 + index as isize * 5,
@@ -51,6 +51,7 @@ impl ParameterDraft
         }));
         let integer_text = if self.integer { "정수 제약 사용 중" } else { "정수 제약 사용" };
         div().w_full().flex().flex_col().gap_2().child(section_title("목표 매개변수 제약 편집"))
+            .child(context)
             .child(label("target-parameter-draft-name", self.name.clone()))
             .child(limits)
             .when(self.integer_allowed, |panel| panel.child(div().flex().child(

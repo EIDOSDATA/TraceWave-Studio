@@ -115,6 +115,8 @@ impl Verification
     fn history_controls(&self, cx: &mut Context<Workspace>) -> Div
     {
         let (position, count) = self.history.position();
+        let prior = self.history.report_id().unwrap_or_default().to_owned();
+        let next = prior.clone();
         div().flex().flex_wrap().gap_2()
             .when_some(self.history.warning.as_ref(), |panel, warning|
             {
@@ -127,10 +129,10 @@ impl Verification
             })
             .when(position > 0, |panel| panel.child(control("connection-check-previous", "이전 검사", 78)
                 .track_focus(&self.previous)
-                .on_click(cx.listener(move |view, _, window, cx| view.select_connection_check(position - 1, window, cx)))))
+                .on_click(cx.listener(move |view, _, window, cx| view.select_connection_check(&prior, position - 1, window, cx)))))
             .when(position + 1 < count, |panel| panel.child(control("connection-check-next", "다음 검사", 79)
                 .track_focus(&self.next)
-                .on_click(cx.listener(move |view, _, window, cx| view.select_connection_check(position + 1, window, cx)))))
+                .on_click(cx.listener(move |view, _, window, cx| view.select_connection_check(&next, position + 1, window, cx)))))
     }
 }
 
@@ -146,7 +148,7 @@ pub(super) fn detail(record: &Value, report: &Value) -> Div
     let contact = evidence::contact(evidence);
     div().flex().flex_col().gap_1().child(label("connection-check-contact", format!("실제 DC 연결 · {contact} · {verdict}")))
         .child(label("connection-check-reason", text(&evidence["reason"]).to_owned()))
-        .child(label("connection-check-message", text(&row["message"]).to_owned()))
+        .child(label("connection-check-message", crate::core_display::message(text(&row["message"])).to_owned()))
         .when(row["status"] != "passed", |panel| panel.children(rows(&row["field_paths"]).iter().enumerate().filter_map(|(index, value)|
         {
             Some(label(format!("connection-check-path-{index}"), value.as_str()?.to_owned()))
@@ -159,7 +161,7 @@ impl Workspace
     fn select_connection_scope(&mut self, scope: usize, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.connections.as_mut())
-            && scope < SCOPES.len()
+            && !view.editing() && scope < SCOPES.len()
         {
             view.verification.scope = scope;
             view.verification.refresh(&self.project);
@@ -170,17 +172,20 @@ impl Workspace
     }
 
     /// @brief 이동하는 보고서의 원문을 검증하고 이번 선택에 맞는 첫 페이지를 연다.
-    fn select_connection_check(&mut self, position: usize, window: &mut Window, cx: &mut Context<Self>)
+    fn select_connection_check(&mut self, source: &str, position: usize, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.connections.as_mut())
         {
-            let check = &mut view.verification;
-            let (_, count) = check.history.position();
-            if position >= count
+            if view.editing()
             {
                 return;
             }
-            check.history.select(&self.project, position);
+            let check = &mut view.verification;
+            let (_, count) = check.history.position();
+            if !check.history.move_from(&self.project, source, position)
+            {
+                return;
+            }
             check.archive.reset();
             view.components.reset();
             view.error = None;

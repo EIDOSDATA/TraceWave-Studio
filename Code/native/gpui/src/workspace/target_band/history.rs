@@ -126,6 +126,24 @@ impl<T> CheckHistory<T>
         self.entries.get(self.position)?["report_id"].as_str()
     }
 
+    /// @brief 버튼을 그릴 때의 원문과 현재 검사가 같을 때만 인접 이력을 연다.
+    pub(super) fn move_from(&mut self, project: &Project, source: &str, destination: usize) -> bool
+    {
+        if self.report_id() != Some(source) || self.position.abs_diff(destination) != 1
+            || destination >= self.entries.len()
+        {
+            return false;
+        }
+        let from = &self.entries[self.position];
+        let to = &self.entries[destination];
+        if from["scope"] != to["scope"] || from["kind"] != to["kind"]
+        {
+            return false;
+        }
+        self.select(project, destination);
+        true
+    }
+
     /// @brief 읽지 못한 원문을 다른 개정의 판정으로 대체하지 않고 이웃 항목으로 이동을 허용한다.
     pub(super) fn select(&mut self, project: &Project, position: usize)
     {

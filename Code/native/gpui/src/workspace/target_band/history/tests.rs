@@ -72,9 +72,13 @@ fn selected_target_history_reopens_in_original_order_without_rechecking()
     let mut history = CheckHistory::open(&project, target);
     assert_eq!(history.position(), (1, 2));
     assert_eq!(history.report.as_ref(), Some(&passed));
-    history.select(&project, 0);
+    let current_id = history.report_id().unwrap().to_owned();
+    assert!(!history.move_from(&project, &current_id, 2));
+    assert!(history.move_from(&project, &current_id, 0));
     assert_eq!(history.report.as_ref(), Some(&failed));
-    history.select(&project, 1);
+    assert!(!history.move_from(&project, &current_id, 1));
+    let prior_id = history.report_id().unwrap().to_owned();
+    assert!(history.move_from(&project, &prior_id, 1));
     assert_eq!(history.report.as_ref(), Some(&passed));
     assert_eq!(project.desktop_check_saved_target_constraints(second, target).unwrap(), passed);
     assert_eq!(CheckHistory::open(&project, target).position(), (1, 2));

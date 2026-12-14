@@ -85,6 +85,7 @@ impl Workspace
         }
         self.scroll.set_offset(Default::default());
         results.table.focus(window, cx);
+        results.reveal(window, cx);
         cx.notify();
         true
     }
@@ -120,6 +121,7 @@ impl Workspace
             results.error = None;
             results.copied = None;
             results.table.focus(window, cx);
+            results.reveal(window, cx);
             cx.notify();
         }
     }

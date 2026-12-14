@@ -161,6 +161,7 @@ impl LimitDraft
 pub(super) struct ConstraintDraft
 {
     pub(super) command: Uuid,
+    pub(super) from_check: bool,
     limits: [LimitDraft; BOARD_LIMITS.len()],
     initial_profile: String,
     profile: String,
@@ -172,7 +173,8 @@ pub(super) struct ConstraintDraft
 
 impl ConstraintDraft
 {
-    pub(super) fn new(fields: &Value, scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    /// @brief 검사 경로로 진입하면 해당 한계에 초점을 두고 기존 수치와 입력 방식을 유지한다.
+    pub(super) fn new(fields: &Value, index: Option<usize>, scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let limits = std::array::from_fn(|index| LimitDraft::new(fields, BOARD_LIMITS[index],
             120 + index as isize * 5, &scroll, window, cx));
@@ -181,12 +183,19 @@ impl ConstraintDraft
         let reason = cx.new(|cx| Note::new("target-rule-draft-reason", "변경 사유", cx).with_tab_index(170));
         let actions_anchor = ScrollAnchor::for_handle(scroll);
         let scroll_focus = scroll_focus(&reason.read(cx).focus.clone(), &actions_anchor, window, cx);
-        limits[0].focus(window, cx);
-        Self { command: Uuid::new_v4(), limits, initial_profile: profile.clone(), profile, profiles, reason, actions_anchor,
+        if let Some(limit) = index.and_then(|index| limits.get(index))
+        {
+            limit.focus_value(window, cx);
+        }
+        else
+        {
+            limits[0].focus(window, cx);
+        }
+        Self { command: Uuid::new_v4(), from_check: index.is_some(), limits, initial_profile: profile.clone(), profile, profiles, reason, actions_anchor,
             _scroll_focus: scroll_focus }
     }
 
-    pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, context: Div, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
         let limits = div().flex().flex_wrap().gap_2().children(self.limits.iter().enumerate().map(|(index, limit)| {
             limit.render(BOARD_LIMITS[index], 120 + index as isize * 5,
@@ -202,6 +211,7 @@ impl ConstraintDraft
                     .on_click(cx.listener(move |view, _, _, cx| view.set_constraint_manufacturing(index, cx)))
             }));
         div().w_full().flex().flex_col().gap_2().child(section_title("기판 한계와 제조 규칙 편집"))
+            .child(context)
             .child(limits).child(section_title("연결 제조 규칙")).child(manufacturing)
             .child(div().id("target-rule-draft-actions").anchor_scroll(Some(self.actions_anchor.clone())).flex().flex_col().gap_2()
                 .child(self.reason.clone())

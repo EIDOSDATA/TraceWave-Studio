@@ -102,9 +102,11 @@ impl Verification
                 .on_click(cx.listener(move |view, _, _, cx| view.select_manufacturing_check_scope(index, cx)))
         });
         let (position, count) = self.history.position();
+        let prior = self.history.report_id().unwrap_or_default().to_owned();
+        let next = prior.clone();
         let panel = div().flex().flex_col().gap_2().child(section_title("제조 검사 범위"))
             .child(div().id("manufacturing-check-scope").accessibility_id("manufacturing-check-scope")
-                .anchor_scroll(Some(self.anchor.clone()))
+                .anchor_scroll(Some(self.anchor.clone())).pt_1()
                 .role(Role::Group).aria_label("제조 검사 범위").flex().flex_wrap().gap_2().children(choices)
                 .when(clean, |panel| panel.child(control("manufacturing-check-run", "기본 DRC 검사", 80)
                     .on_click(cx.listener(|view, _, window, cx| view.check_saved_manufacturing(window, cx)))))
@@ -112,10 +114,10 @@ impl Verification
                     format!("저장된 검사 {}번 · 총 {count}건", position + 1))))
                 .when(position > 0, |panel| panel.child(control("manufacturing-check-previous", "이전 검사", 81)
                     .track_focus(&self.previous)
-                    .on_click(cx.listener(move |view, _, window, cx| view.select_manufacturing_check(position - 1, window, cx)))))
+                    .on_click(cx.listener(move |view, _, window, cx| view.select_manufacturing_check(&prior, position - 1, window, cx)))))
                 .when(position + 1 < count, |panel| panel.child(control("manufacturing-check-next", "다음 검사", 81)
                     .track_focus(&self.next)
-                    .on_click(cx.listener(move |view, _, window, cx| view.select_manufacturing_check(position + 1, window, cx))))))
+                    .on_click(cx.listener(move |view, _, window, cx| view.select_manufacturing_check(&next, position + 1, window, cx))))))
             .when_some(self.history.warning.as_ref(), |panel, warning|
             {
                 panel.child(label("manufacturing-check-warning", warning.clone()).role(Role::Alert)
@@ -206,7 +208,7 @@ impl Workspace
     fn select_manufacturing_check_scope(&mut self, scope: usize, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
-            && scope < SCOPES.len()
+            && !view.editing() && scope < SCOPES.len()
         {
             view.verification.scope = scope;
             view.verification.refresh(&self.project, view.selected);
@@ -217,17 +219,20 @@ impl Workspace
     }
 
     /// @brief 원문 하나를 선택하고 마지막 경계에서 반대 방향 버튼으로 초점을 옮긴다.
-    fn select_manufacturing_check(&mut self, position: usize, window: &mut Window, cx: &mut Context<Self>)
+    fn select_manufacturing_check(&mut self, source: &str, position: usize, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
         {
-            let check = &mut view.verification;
-            let (_, count) = check.history.position();
-            if position >= count
+            if view.editing()
             {
                 return;
             }
-            check.history.select(&self.project, position);
+            let check = &mut view.verification;
+            let (_, count) = check.history.position();
+            if !check.history.move_from(&self.project, source, position)
+            {
+                return;
+            }
             check.reveal(window, cx);
             view.issues.reset();
             view.error = None;
