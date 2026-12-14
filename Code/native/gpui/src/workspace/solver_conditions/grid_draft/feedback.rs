@@ -2,7 +2,7 @@
 
 use super::{FIELDS, GridDraft, boundary};
 use crate::workspace::input_review::input_detail;
-use gpui::{Div, Role, Stateful, div, prelude::*, rgb};
+use gpui::{Div, Stateful, div, prelude::*};
 
 /// @brief 공개 오류 경로와 격자 편집기의 실제 항목 제목을 연결한다.
 fn field(error: &str) -> Option<usize>
@@ -40,12 +40,7 @@ pub(in crate::workspace::solver_conditions) fn guidance(error: &str) -> String
 /// @brief 기계 판독용 경로는 접근성 설명과 도구 설명에 두고, 본문에는 수정 방법을 표시한다.
 fn notice(error: &str) -> Stateful<Div>
 {
-    let message = guidance(error);
-    let label = div().id("solver-grid-error").accessibility_id("solver-grid-error")
-        .role(Role::Alert).aria_label(error.to_owned()).w_full().min_w_0().p_2().text_sm()
-        .border_l_2().border_color(rgb(0x91251e)).text_color(rgb(0x91251e)).bg(rgb(0xffefed))
-        .child(message);
-    crate::tool_icons::hint(label, "격자 입력 확인", error, None)
+    super::super::input_notice::notice("solver-grid-error", "격자 입력 확인", error, guidance(error))
 }
 
 impl GridDraft

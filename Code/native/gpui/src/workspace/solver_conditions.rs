@@ -21,6 +21,7 @@ mod grid_study;
 pub(super) use grid_study::GridStudy;
 mod historical;
 mod independent_loss;
+mod input_notice;
 mod mesh_preview;
 mod mesh_review;
 mod output_review;

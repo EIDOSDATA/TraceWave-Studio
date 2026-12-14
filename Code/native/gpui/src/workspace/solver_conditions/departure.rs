@@ -33,15 +33,16 @@ impl ConditionsView
     /// @brief 프로젝트 밖에서 적용하는 명령도 열려 있는 해석 조건 초안을 보호한다.
     pub(in crate::workspace) fn editing_conditions(&self) -> bool
     {
-        self.grid_draft.is_some()
+        self.grid_draft.is_some() || self.field_draft.is_some()
     }
 
     /// @brief 변경이 없는 양식을 떠날 때 이전 기준 조건으로 만든 편집기를 남기지 않는다.
     pub(in crate::workspace) fn leave_unchanged(&mut self, cx: &Context<Workspace>)
     {
-        if self.grid_draft.is_some() && self.review_input(cx).is_none()
+        if self.editing_conditions() && self.review_input(cx).is_none()
         {
             self.grid_draft = None;
+            self.field_draft = None;
             self.error = None;
         }
     }
@@ -49,7 +50,11 @@ impl ConditionsView
     /// @brief 현재 입력한 값만 확인한다.
     pub(in crate::workspace) fn review_input(&self, cx: &Context<Workspace>) -> Option<DesignDraft>
     {
-        self.grid_draft.as_ref()?.review_input(cx)
+        if let Some(draft) = &self.grid_draft
+        {
+            return draft.review_input(cx);
+        }
+        self.field_draft.as_ref()?.review_input(cx)
     }
 
     /// @brief 조합 중 안내는 현재 입력이 있는 해석 조건 본문에 표시한다.
@@ -82,6 +87,19 @@ impl Workspace
         {
             let error = view.error.as_deref().unwrap_or("격자 조건의 입력을 확인하십시오.");
             return Err(super::grid_draft::feedback::guidance(error));
+        }
+        Ok(())
+    }
+
+    /// @brief 필드 조건이 거절되면 창을 닫지 않고 수정할 항목을 안내한다.
+    pub(in crate::workspace) fn apply_reviewed_field(&mut self, window: &mut Window, cx: &mut Context<Self>)
+        -> Result<(), String>
+    {
+        self.apply_field_draft(window, cx);
+        if let Some(view) = &self.conditions && let Some(draft) = &view.field_draft
+        {
+            let error = view.error.as_deref().unwrap_or("필드 기록 조건의 입력을 확인하십시오.");
+            return Err(draft.guidance(error));
         }
         Ok(())
     }

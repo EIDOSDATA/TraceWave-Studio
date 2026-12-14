@@ -1,21 +1,26 @@
 //! @brief 필드 기록의 주파수와 영역을 새 저장 조건으로 편집한다.
 
 use super::{AXES, Workspace, control, label, rows, section_title, termination::output_number, text, uuid};
-use crate::{note::Note, workspace::scroll_focus};
-use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
-    div, prelude::*, px, rgb};
+use super::departure::AppliedInput;
+use crate::note::Note;
+use crate::workspace::{FocusTarget, TargetDeparture, input_review::Comparison};
+use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, Window,
+    div, prelude::*, rgb};
 use serde_json::{Value, json};
 use tracewave_core::{Error, MoveReceipt, Project, Result};
 use uuid::Uuid;
 
+mod departure;
+mod feedback;
+
 const FIELDS: [(&str, &str, &str); 8] = [
     ("solver-field-name", "새 조건 이름", "condition.name"),
     ("solver-field-hz", "기록 주파수 (Hz)", "settings.field_probe.frequency_hz"),
-    ("solver-field-x-start", "X 시작 또는 단면 좌표 (mm)", "settings.field_probe.x_mm[0]"),
+    ("solver-field-x-start", "X 시작 (mm)", "settings.field_probe.x_mm[0]"),
     ("solver-field-x-stop", "X 끝 (mm)", "settings.field_probe.x_mm[1]"),
-    ("solver-field-y-start", "Y 시작 또는 단면 좌표 (mm)", "settings.field_probe.y_mm[0]"),
+    ("solver-field-y-start", "Y 시작 (mm)", "settings.field_probe.y_mm[0]"),
     ("solver-field-y-stop", "Y 끝 (mm)", "settings.field_probe.y_mm[1]"),
-    ("solver-field-z-start", "Z 시작 또는 단면 좌표 (mm)", "settings.field_probe.z_mm[0]"),
+    ("solver-field-z-start", "Z 시작 (mm)", "settings.field_probe.z_mm[0]"),
     ("solver-field-z-stop", "Z 끝 (mm)", "settings.field_probe.z_mm[1]"),
 ];
 
@@ -25,6 +30,30 @@ enum Region
     Unset,
     Plane(usize),
     Volume,
+}
+
+impl Region
+{
+    /// @brief 현재 단면의 법선축에만 좌표 한 값을 요구하고 나머지 축은 시작과 끝을 구별한다.
+    fn title(self, index: usize) -> &'static str
+    {
+        match (self, index)
+        {
+            (Self::Plane(0), 2) => "X 단면 좌표 (mm)",
+            (Self::Plane(1), 4) => "Y 단면 좌표 (mm)",
+            (Self::Plane(2), 6) => "Z 단면 좌표 (mm)",
+            _ => FIELDS[index].1,
+        }
+    }
+}
+
+/// @brief 선택 상태를 배경색 외에도 채운 원으로 구별하고 접근성 이름에는 기호를 붙이지 않는다.
+fn choice(id: &'static str, title: &'static str, order: isize, selected: bool) -> gpui::Stateful<Div>
+{
+    let marker = if selected { "●" } else { "○" };
+    crate::workspace::named_control_frame(id, title, order).role(Role::RadioButton)
+        .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
+        .child(format!("{marker} {title}"))
 }
 
 const REGIONS: [(Region, &str, &str); 5] = [
@@ -49,20 +78,20 @@ pub(super) struct FieldDraft
     region: Region,
     magnetic: Option<bool>,
     inputs: [Entity<Note>; FIELDS.len()],
-    input_anchors: [ScrollAnchor; FIELDS.len()],
-    area_focus: [FocusHandle; REGIONS.len()],
-    area_anchor: ScrollAnchor,
-    magnetic_focus: [FocusHandle; MAGNETIC.len()],
-    magnetic_anchor: ScrollAnchor,
-    action_focus: [FocusHandle; 2],
-    action_anchor: ScrollAnchor,
-    _scroll: Vec<Subscription>,
+    initial: [String; FIELDS.len()],
+    initial_region: Region,
+    initial_magnetic: Option<bool>,
+    rejected: Option<(Vec<Comparison>, FocusHandle)>,
+    input_focus: [FocusTarget; FIELDS.len()],
+    area_focus: [FocusTarget; REGIONS.len()],
+    magnetic_focus: [FocusTarget; MAGNETIC.len()],
+    action_focus: [FocusTarget; 2],
 }
 
 impl FieldDraft
 {
     /// @brief 저장된 평면 또는 체적과 선택적 자기장 설정으로 초안을 연다.
-    fn new(condition: &Value, revision: Uuid, scroll: &ScrollHandle, window: &mut Window,
+    fn new(condition: &Value, revision: Uuid, window: &mut Window,
         cx: &mut Context<Workspace>) -> Result<Self>
     {
         let source = uuid(&condition["id"]).ok_or(Error::Integrity("필드 편집의 기준 조건 ID가 없습니다."))?;
@@ -77,7 +106,7 @@ impl FieldDraft
             Region::Unset
         };
         let inputs = std::array::from_fn(|index| {
-            let (id, title, _) = FIELDS[index];
+            let id = FIELDS[index].0;
             let initial = match index
             {
                 0 => &Value::Null,
@@ -94,70 +123,67 @@ impl FieldDraft
             };
             let value = if initial.is_number() { initial.to_string() } else { String::new() };
             let tab = if index == 0 { 34 } else { 39 + index as isize };
-            cx.new(|cx| Note::new(id, title, cx).with_tab_index(tab).with_value(value))
+            cx.new(|cx| Note::new(id, region.title(index), cx).with_tab_index(tab).with_value(value))
         });
-        let input_anchors = std::array::from_fn(|_| ScrollAnchor::for_handle(scroll.clone()));
-        let area_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let magnetic_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let action_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let mut subscriptions: Vec<_> = inputs.iter().zip(&input_anchors).map(|(input, anchor)| {
-            let handle = input.read(cx).focus.clone();
-            scroll_focus(&handle, anchor, window, cx)
-        }).collect();
-        let mut focus = |tab, anchor: &ScrollAnchor| {
-            let handle = cx.focus_handle().tab_index(tab).tab_stop(true);
-            subscriptions.push(scroll_focus(&handle, anchor, window, cx));
-            handle
-        };
-        let area_focus = std::array::from_fn(|index| focus(35 + index as isize, &area_anchor));
-        let magnetic_focus = std::array::from_fn(|index| focus(47 + index as isize, &magnetic_anchor));
-        let action_focus = std::array::from_fn(|index| focus(50 + index as isize, &action_anchor));
-        Ok(Self { revision, source, source_name: text(&condition["name"]).to_owned(), command: Uuid::new_v4(),
-            region, magnetic: probe["magnetic"].as_bool(), inputs, input_anchors, area_focus, area_anchor,
-            magnetic_focus, magnetic_anchor, action_focus, action_anchor, _scroll: subscriptions })
+        let magnetic = probe["magnetic"].as_bool();
+        let initial = inputs.each_ref().map(|input| input.read(cx).value().to_owned());
+        let input_focus = inputs.each_ref().map(|input| FocusTarget::for_input(input.read(cx).focus.clone(), window, cx));
+        let area_focus = std::array::from_fn(|index| FocusTarget::new(35 + index as isize, window, cx));
+        let magnetic_focus = std::array::from_fn(|index| FocusTarget::new(47 + index as isize, window, cx));
+        let action_focus = std::array::from_fn(|index| FocusTarget::new(50 + index as isize, window, cx));
+        Ok(Self
+        {
+            revision, source, source_name: text(&condition["name"]).to_owned(), command: Uuid::new_v4(),
+            region, magnetic, inputs, initial, initial_region: region, initial_magnetic: magnetic, rejected: None,
+            input_focus, area_focus, magnetic_focus, action_focus,
+        })
     }
 
     /// @brief 평면의 법선축에는 좌표 하나, 다른 축에는 구간의 양끝을 표시한다.
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
+        let error = error.filter(|_|
+        {
+            self.rejected.as_ref().is_none_or(|(rows, _)|
+            {
+                self.review_input(cx).is_some_and(|input| input.comparisons == *rows)
+            })
+        });
         div().flex().flex_col().gap_2()
             .child(section_title("새 필드 기록 조건 편집"))
             .child(label("solver-field-source", format!("기준 조건 {}", self.source_name)))
-            .child(self.input(0))
-            .child(div().id("solver-field-region").anchor_scroll(Some(self.area_anchor.clone())).flex().flex_col().gap_1()
+            .child(self.input(0, error))
+            .child(div().id("solver-field-region").flex().flex_col().gap_1()
                 .role(Role::Group).aria_label("필드 기록 영역")
                 .child(section_title("기록 영역"))
                 .child(div().flex().flex_wrap().gap_2().children(REGIONS.into_iter().enumerate().map(|(index, (region, id, title))| {
                     let selected = self.region == region;
-                    control(id, title, 35 + index as isize).track_focus(&self.area_focus[index]).role(Role::RadioButton)
-                        .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
-                        .on_click(cx.listener(move |view, _, _, cx| view.set_field_region(region, cx)))
+                    self.area_focus[index].track(choice(id, title, 35 + index as isize, selected)
+                        .on_click(cx.listener(move |view, _, _, cx| view.set_field_region(region, cx))))
                 }))))
             .when(self.region != Region::Unset, |pane| {
-                pane.child(self.input(1))
+                pane.child(self.input(1, error))
                     .children(AXES.into_iter().enumerate().map(|(index, (_, title))| {
                         let start = 2 + 2 * index;
                         div().id(("solver-field-axis-fields", index)).flex().flex_wrap().gap_2().role(Role::Group).aria_label(format!("{title}축"))
-                            .child(self.input(start))
-                            .when(self.region != Region::Plane(index), |row| row.child(self.input(start + 1)))
+                            .child(self.input(start, error))
+                            .when(self.region != Region::Plane(index), |row| row.child(self.input(start + 1, error)))
                     }))
-                    .child(div().id("solver-field-h-options").anchor_scroll(Some(self.magnetic_anchor.clone())).flex().flex_col().gap_1()
+                    .child(div().id("solver-field-h-options").flex().flex_col().gap_1()
                         .role(Role::Group).aria_label("자기장 H")
                         .child(section_title("자기장 H"))
                         .child(div().flex().flex_wrap().gap_2().children(MAGNETIC.into_iter().enumerate().map(|(index, (magnetic, id, title))| {
                             let selected = self.magnetic == magnetic;
-                            control(id, title, 47 + index as isize).track_focus(&self.magnetic_focus[index]).role(Role::RadioButton)
-                                .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
-                                .on_click(cx.listener(move |view, _, _, cx| view.set_field_magnetic(magnetic, cx)))
+                            self.magnetic_focus[index].track(choice(id, title, 47 + index as isize, selected)
+                                .on_click(cx.listener(move |view, _, _, cx| view.set_field_magnetic(magnetic, cx))))
                         }))))
             })
-            .when_some(error, |pane, error| pane.child(div().id("solver-field-error").accessibility_id("solver-field-error")
-                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
-            .child(div().id("solver-field-actions").anchor_scroll(Some(self.action_anchor.clone())).flex().flex_wrap().gap_2()
-                .child(control("solver-field-apply", "새 필드 조건 적용", 50).track_focus(&self.action_focus[0])
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_field_draft(window, cx))))
-                .child(control("solver-field-cancel", "취소", 51).track_focus(&self.action_focus[1])
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_field_draft(window, cx)))))
+            .children(feedback::other(error, self.region))
+            .child(div().id("solver-field-actions").flex().flex_wrap().gap_2()
+                .child(self.action_focus[0].track(control("solver-field-apply", "새 필드 조건 적용", 50)
+                    .on_click(cx.listener(|view, _, window, cx| view.apply_field_draft(window, cx)))))
+                .child(self.action_focus[1].track(control("solver-field-cancel", "취소", 51)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_field_draft(window, cx))))))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && view.conditions.as_ref().and_then(|view| view.field_draft.as_ref())
                     .is_some_and(|draft| !draft.composing(cx))
@@ -168,12 +194,7 @@ impl FieldDraft
             }))
     }
 
-    fn input(&self, index: usize) -> gpui::Stateful<Div>
-    {
-        div().id(("solver-field-input-group", index)).anchor_scroll(Some(self.input_anchors[index].clone()))
-            .flex_1().min_w(px(210.)).child(self.inputs[index].clone())
-    }
-
+    /// @brief 문자 조합이 끝나기 전에 기록 영역이나 편집기를 바꾸지 않는다.
     fn composing(&self, cx: &Context<Workspace>) -> bool
     {
         self.inputs.iter().any(|input| input.read(cx).committed_value().is_none())
@@ -182,9 +203,19 @@ impl FieldDraft
     /// @brief 같은 원문 숫자 표현을 보존하고 입력한 새 값만 유한한 수로 만든다.
     fn number(&self, index: usize, cx: &Context<Workspace>) -> Result<Value>
     {
-        output_number(self.inputs[index].read(cx).value(), FIELDS[index].2)
+        let value = output_number(self.inputs[index].read(cx).value(), FIELDS[index].2)?;
+        if index >= 2 && value.as_f64().is_none_or(|mm| mm.abs() > 1e6)
+        {
+            return Err(Error::FieldContext
+            {
+                cause: Box::new(Error::Schema("좌표를 -1000000 mm 이상 1000000 mm 이하로 입력하십시오.")),
+                path: FIELDS[index].2,
+            });
+        }
+        Ok(value)
     }
 
+    /// @brief 현재 화면에 사용한 좌표만 필드 설정에 포함한다.
     fn probe(&self, cx: &Context<Workspace>) -> Result<Option<Value>>
     {
         if self.region == Region::Unset
@@ -220,6 +251,7 @@ impl FieldDraft
         Ok(Some(probe))
     }
 
+    /// @brief 기존 조건과 별개의 필드 조건을 한 번만 적용한다.
     fn apply(&self, project: &mut Project, cx: &Context<Workspace>) -> Result<MoveReceipt>
     {
         if self.composing(cx)
@@ -230,13 +262,12 @@ impl FieldDraft
         project.apply_desktop_solver_field(self.revision, self.source, self.command, self.inputs[0].read(cx).value(), probe.as_ref())
     }
 
+    /// @brief 원문 진단을 유지하면서 고칠 입력으로 이동한다.
     fn focus_error(&self, error: &Error, window: &mut Window, cx: &mut Context<Workspace>) -> String
     {
         if let Error::FieldContext { path, .. } = error
         {
-            let index = FIELDS.iter().position(|(_, _, field)| field == path)
-                .or_else(|| (*path == "settings.field_probe").then_some(1));
-            if let Some(index) = index
+            if let Some(index) = feedback::index(path)
             {
                 self.inputs[index].read(cx).focus.clone().focus(window, cx);
             }
@@ -248,6 +279,7 @@ impl FieldDraft
 
 impl Workspace
 {
+    /// @brief 현재 저장 개정에 있는 기준 조건에서 초안을 만든다.
     pub(super) fn open_field_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
@@ -262,7 +294,7 @@ impl Workspace
         {
             return;
         };
-        match FieldDraft::new(condition, revision, &self.scroll, window, cx)
+        match FieldDraft::new(condition, revision, window, cx)
         {
             Ok(draft) =>
             {
@@ -276,6 +308,7 @@ impl Workspace
         cx.notify();
     }
 
+    /// @brief 좌표와 입력 이력을 유지하며 활성 입력의 이름만 바꾼다.
     fn set_field_region(&mut self, region: Region, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.conditions
@@ -286,13 +319,22 @@ impl Workspace
                 {
                     return;
                 }
+                for index in [2, 4, 6]
+                {
+                    if draft.region.title(index) != region.title(index)
+                    {
+                        draft.inputs[index].update(cx, |input, cx| input.set_label(region.title(index), cx));
+                    }
+                }
                 draft.region = region;
+                draft.rejected = None;
                 view.error = None;
                 cx.notify();
             }
         }
     }
 
+    /// @brief 자기장 기록 미정과 명시적인 기록 여부를 구분한다.
     fn set_field_magnetic(&mut self, magnetic: Option<bool>, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.conditions
@@ -309,21 +351,24 @@ impl Workspace
         }
     }
 
-    fn apply_field_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 적용 전 비교값과 명령을 보존하여 저장 대기와 재시도를 구분한다.
+    pub(super) fn apply_field_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
         {
             return;
         };
-        let Some(draft) = &view.field_draft else
+        let Some(draft) = &mut view.field_draft else
         {
             return;
         };
-        self.scroll.set_offset(Default::default());
+        let review = draft.review_input(cx);
         match draft.apply(&mut self.project, cx)
         {
             Ok(receipt) =>
             {
+                self.scroll.set_offset(Default::default());
+                view.applied_input = review.map(AppliedInput::new);
                 view.pending = Some((draft.command, receipt.new_revision));
                 view.field_draft = None;
                 view.error = None;
@@ -332,12 +377,27 @@ impl Workspace
                     focus.focus(window, cx);
                 }
             }
-            Err(error) => view.error = Some(draft.focus_error(&error, window, cx)),
+            Err(error) =>
+            {
+                view.error = Some(draft.focus_error(&error, window, cx));
+                let focus = window.focused(cx).filter(|focus| draft.inputs.iter().any(|input| &input.read(cx).focus == focus));
+                draft.rejected = review.zip(focus).map(|(form, focus)| (form.comparisons, focus));
+            }
         }
         cx.notify();
     }
 
+    /// @brief 취소와 Esc도 작업 전환과 같은 이탈 확인을 거친다.
     fn cancel_field_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if !self.request_target_departure(TargetDeparture::Dismiss, window, cx)
+        {
+            self.discard_field_draft(window, cx);
+        }
+    }
+
+    /// @brief 바뀐 값이 없거나 명시적으로 버릴 때만 기준 조건으로 돌아간다.
+    pub(in crate::workspace) fn discard_field_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.conditions
         {

@@ -33,6 +33,7 @@ fn never_routes_a_stale_decision_to_the_next_editor()
         Owner { editor: Editor::Drawing, ..owner },
         Owner { editor: Editor::PortConditions, ..owner },
         Owner { editor: Editor::SolverGrid, ..owner },
+        Owner { editor: Editor::SolverField, ..owner },
         Owner { editor: Editor::GeometryProperties, ..owner },
         Owner { object: Uuid::from_u128(4), ..owner },
         Owner { command: Uuid::from_u128(5), ..owner },
