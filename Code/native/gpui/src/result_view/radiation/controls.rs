@@ -1,7 +1,7 @@
 //! @brief 기록된 θ·φ 묶음과 개별 방위각을 이동하고 첫 행과 마지막 행에서 초점을 되돌린다.
 
-use super::{PHI_PAGE_SIZE, RadiationView, Tab, Workspace, command, control, number, status};
-use gpui::{Context, Div, div, prelude::*};
+use super::{PHI_PAGE_SIZE, RadiationView, Tab, Workspace, control, number, status};
+use gpui::{Context, Div, FontWeight, div, prelude::*, rgb};
 
 impl RadiationView
 {
@@ -21,7 +21,7 @@ impl RadiationView
             {
                 continue;
             }
-            row = row.child(focus.track(command(control(id, title, index), cx, move |view, project|
+            row = row.child(focus.track(self.visit.command(control(id, title, index), cx, move |view, project|
             {
                 if !view.radiation.current(view)
                 {
@@ -49,6 +49,10 @@ impl RadiationView
             })));
         }
         row = row.child(status("radiation-phi", format!("φ 표본 {}~{end}번 · 총 {columns}개", self.phi_offset + 1)));
+        let azimuth = number(&self.page["phi_deg"][self.selected_phi], 1., "°");
+        let mut samples = div().flex().flex_wrap().items_center().gap_2()
+            .child(status("radiation-selected-phi", format!("선택 φ {azimuth} · {}번 · 총 {columns}개", self.selected_phi + 1))
+                .font_weight(FontWeight::SEMIBOLD).text_color(rgb(0x174982)));
         for (next, id, title, focus, index) in [
             (false, "radiation-phi-prev", "이전 φ 묶음", &self.previous_phi, 37),
             (true, "radiation-phi-next", "다음 φ 묶음", &self.next_phi, 38),
@@ -85,7 +89,7 @@ impl RadiationView
             {
                 position.saturating_sub(step)
             };
-            row = row.child(focus.track(command(control(id, title, index), cx, move |view, _|
+            let button = focus.track(self.visit.command(control(id, title, index), cx, move |view, _|
             {
                 if view.tab != Tab::Polarization || !view.radiation.current(view)
                     || !view.radiation.page["phi_deg"][target].is_number()
@@ -103,9 +107,16 @@ impl RadiationView
                     (false, false) => &table.previous_sample,
                 };
                 Some(focus.handle())
-            })));
+            }));
+            if group
+            {
+                row = row.child(button);
+            }
+            else
+            {
+                samples = samples.child(button);
+            }
         }
-        let azimuth = number(&self.page["phi_deg"][self.selected_phi], 1., "°");
-        row.child(status("radiation-selected-phi", format!("선택 φ {azimuth} · {}번 · 총 {columns}개", self.selected_phi + 1)))
+        div().min_w_0().flex().flex_col().gap_1().child(row).child(samples)
     }
 }

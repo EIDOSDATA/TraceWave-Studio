@@ -1,7 +1,7 @@
 //! @brief 선택 표본 복사와 표의 키보드 이동을 실제 확인한 원문의 좌표에 한정한다.
 
-use super::{RadiationView, Tab, Workspace, array, command, control, selection};
-use gpui::{AccessibleAction, ClipboardItem, Context, Div, KeyDownEvent, Role, Window, div, prelude::*};
+use super::{RadiationView, Tab, Workspace, array, control, selection};
+use gpui::{ClipboardItem, Context, Div, KeyDownEvent, Role, Window, div, prelude::*};
 
 /// @brief 표에서 직접 선택한 한 표본의 원래 복소 성분과 편파 규약을 함께 복사한다.
 fn copy(workspace: &mut Workspace, cx: &mut Context<Workspace>)
@@ -87,19 +87,17 @@ impl RadiationView
         {
             "원본 조건 보기"
         };
-        let activate = cx.listener(|view, _: &(), _, cx| copy(view, cx));
+        let sample = control("radiation-copy-sample", "선택 표본 복사", 47)
+            .aria_description("표에 초점을 두고 Ctrl+C");
         div().flex().flex_wrap().gap_2().items_center()
-            .child(self.copy_focus.track(control("radiation-copy-sample", "선택 표본 복사", 47)
-                .aria_description("표에 초점을 두고 Ctrl+C")
-                .on_click(cx.listener(|view, _, _, cx| copy(view, cx)))
-                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx))))
-            .child(self.conditions_focus.track(command(control("radiation-show-conditions", show, 48)
+            .child(self.copy_focus.track(self.visit.invoke(sample, cx, |workspace, _, cx| copy(workspace, cx))))
+            .child(self.conditions_focus.track(self.visit.command(control("radiation-show-conditions", show, 48)
                 .aria_expanded(self.show_conditions), cx, |view, _|
             {
                 view.radiation.show_conditions = !view.radiation.show_conditions;
                 Some(view.radiation.conditions_focus.handle())
             })))
-            .child(self.return_cut.track(command(control("radiation-return-cut", "선택 방향의 2D 절단면", 49), cx, |view, project|
+            .child(self.return_cut.track(self.visit.command(control("radiation-return-cut", "선택 방향의 2D 절단면", 49), cx, |view, project|
             {
                 view.tab = Tab::Pattern;
                 view.pattern.show_surface = false;

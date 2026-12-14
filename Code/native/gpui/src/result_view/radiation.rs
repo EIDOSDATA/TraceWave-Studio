@@ -4,7 +4,7 @@ use gpui::{Context, Div, FocusHandle, Role, ScrollHandle, Window, div, prelude::
 use serde_json::{Value, json};
 use tracewave_core::Project;
 
-use super::{ResultView, Tab, action, array, status, workbench::command};
+use super::{ResultView, Tab, array, status};
 use crate::workspace::{FocusTarget, Workspace, control, section_title};
 
 mod actions;
@@ -12,6 +12,7 @@ mod controls;
 mod properties;
 mod samples;
 mod selection;
+mod visit;
 
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ const PHI_PAGE_SIZE: usize = 5;
 pub(super) struct RadiationView
 {
     page: Value,
+    visit: visit::Visit,
     theta: usize,
     phi_offset: usize,
     selected_phi: usize,
@@ -48,6 +50,7 @@ impl RadiationView
         Self
         {
             page: Value::Null,
+            visit: visit::Visit::new(),
             theta: 0,
             phi_offset: 0,
             selected_phi: 0,
@@ -72,6 +75,7 @@ impl RadiationView
     pub(super) fn reset(&mut self)
     {
         self.page = Value::Null;
+        self.visit = visit::Visit::new();
         self.theta = 0;
         self.phi_offset = 0;
         self.selected_phi = 0;
@@ -84,8 +88,12 @@ impl RadiationView
     /// @brief 2D와 3D 차트에서 선택한 θ와 φ를 편파 표에도 같은 순번으로 유지한다.
     pub(super) fn select_direction(&mut self, theta: usize, phi: usize)
     {
+        let previous = self.direction();
+        self.visit.select(previous, [theta, phi]);
         self.theta = theta;
-        self.select_phi(phi);
+        self.selected_phi = phi;
+        self.phi_offset = phi_page_start(phi);
+        self.copied = false;
     }
 
     /// @brief 편파 표에서 바꾼 방향을 같은 원본의 2D 및 3D 차트에서 읽는다.
@@ -113,14 +121,13 @@ impl RadiationView
     /// @brief 방위각 위치와 표에 표시할 묶음을 동시에 갱신한다.
     fn select_phi(&mut self, phi: usize)
     {
-        self.selected_phi = phi;
-        self.phi_offset = phi_page_start(phi);
-        self.copied = false;
+        self.select_direction(self.theta, phi);
     }
 
     /// @brief 주파수와 직접 각도 행을 원본 고정 식별자로 다시 확인한다.
     pub(super) fn read(&mut self, project: &Project, detail: &Value, frequency: usize)
     {
+        self.visit = visit::Visit::new();
         self.copied = false;
         let mut query = json!({"frequency_index":frequency,"theta_offset":self.theta,"theta_limit":1});
         if let Some(target) = array(&detail["radiation_targets"]).get(self.target)
@@ -179,15 +186,17 @@ impl RadiationView
             .child(status("radiation-sample-state", state))
             .child(status("radiation-selected-polarization", format!("축비 {axis} · 상대 위상 {phase}")))
             .child(status("radiation-keys", "표에서 ← → φ · ↑ ↓ θ · Home 처음 · End 끝 · Ctrl+C 선택 표본 복사".to_owned()).text_xs()));
-        panel.child(fields)
-            .child(samples::render(&self.page, self.phi_offset..end, self.selected_phi, cx))
+        let selection = div().id(self.visit.id()).w_full().min_w_0().flex().flex_col().gap_2()
+            .child(fields)
+            .child(samples::render(self, self.phi_offset..end, cx))
             .child(status("radiation-convention",
                 "직접 NF2FF 표본 · 복소 전계 V·s·m⁻¹ · openEMS 원편파 규약 · 독립 물리 검증 미확립".to_owned())
                 .p_2().bg(rgb(0xfff6e8)).text_color(rgb(0x865000)))
             .child(self.actions(cx))
             .when(self.show_conditions, |panel| panel.child(self.origin()))
             .child(view.export.render_radiation(view, self.theta, cx))
-            .child(self.observation(array(&view.detail["radiation_targets"]).len(), cx))
+            .child(self.observation(array(&view.detail["radiation_targets"]).len(), cx));
+        panel.child(selection)
     }
 
     /// @brief 계산 개정에서 정의한 관측 목표와 현재 표의 선택 방향을 구분한다.
@@ -202,17 +211,21 @@ impl RadiationView
         };
         panel = panel.child(div().flex().flex_wrap().items_center().gap_2()
             .child(status("radiation-target", format!("{name} · 목표 {}번 · 총 {count}개", self.target + 1)))
-            .when(count > 1, |line| line
-                .child(control("radiation-target-prev", "이전 목표", 39).on_click(action(cx, move |view, project|
+            .when(count > 1, |line|
+            {
+                line.child(self.visit.command(control("radiation-target-prev", "이전 목표", 39), cx, move |view, project|
                 {
                     view.radiation.target = (view.radiation.target + count - 1) % count;
                     view.load_radiation(project);
-                })))
-                .child(control("radiation-target-next", "다음 목표", 40).on_click(action(cx, move |view, project|
+                    view.radiation.table_handle()
+                }))
+                .child(self.visit.command(control("radiation-target-next", "다음 목표", 40), cx, move |view, project|
                 {
                     view.radiation.target = (view.radiation.target + 1) % count;
                     view.load_radiation(project);
-                })))));
+                    view.radiation.table_handle()
+                }))
+            }));
         let point = &target["observation"];
         let polarization = match point["polarization"].as_str()
         {

@@ -1,7 +1,7 @@
 //! @brief 네트워크 결과의 원본 목록, 작업 탭과 봉인 조건을 창의 유효 폭에 맞춰 배치한다.
 
 use super::{ResultView, Tab, Workspace, control, section_title};
-use gpui::{AccessibleAction, Context, Div, FocusHandle, FontWeight, Pixels, Role, Stateful, div, prelude::*, px, rgb};
+use gpui::{AccessibleAction, Context, Div, FocusHandle, FontWeight, Pixels, Role, Stateful, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 use std::rc::Rc;
 use tracewave_core::Project;
@@ -267,14 +267,23 @@ pub(super) fn command(
     handler: impl Fn(&mut ResultView, &Project) -> Option<FocusHandle> + 'static,
 ) -> Stateful<Div>
 {
-    let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
+    invoke(button, cx, move |workspace, window, cx|
     {
         if let Some(focus) = workspace.update_results(&handler).flatten()
         {
             focus.focus(window, cx);
         }
         cx.notify();
-    }));
+    })
+}
+
+/// @brief 결과 화면의 마우스와 접근성 실행을 같은 창 및 선택 검증 경로에 연결한다.
+pub(super) fn invoke(
+    button: Stateful<Div>, cx: &mut Context<Workspace>,
+    handler: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
+) -> Stateful<Div>
+{
+    let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx| handler(workspace, window, cx)));
     let click = activate.clone();
     button.on_click(move |_, window, cx| click(&(), window, cx))
         .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx))

@@ -1,24 +1,23 @@
 //! @brief 편파 표본의 각 성분을 단위와 함께 배치하고 선택 방향을 강조한다.
 
 use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, rgb};
-use serde_json::Value;
 use std::ops::Range;
 
-use super::{Workspace, polarization_row};
-use crate::result_view::{Tab, workbench::command};
+use super::{RadiationView, Tab, Workspace, polarization_row};
 
 const HEADINGS: [&str; 6] = ["φ", "Eθ", "Eφ", "RHCP", "LHCP", "축비·상대 위상"];
 
 /// @brief 좁은 창에서 지수가 잘리지 않도록 열 이름과 복소값을 한 묶음으로 줄바꿈한다.
-pub(super) fn render(page: &Value, range: Range<usize>, selected: usize, cx: &mut Context<Workspace>) -> Stateful<Div>
+pub(super) fn render(table: &RadiationView, range: Range<usize>, cx: &mut Context<Workspace>) -> Stateful<Div>
 {
+    let page = &table.page;
     div().id("radiation-samples").accessibility_id("radiation-samples").role(Role::Table)
         .aria_label("원거리장 편파 표").aria_row_count(range.len()).aria_column_count(HEADINGS.len())
         .w_full().min_w_0().flex().flex_col().border_1().border_color(rgb(0xd0d8e3))
         .children(range.enumerate().map(|(row, index)|
         {
             let (id, cells) = polarization_row(page, index);
-            let selected = index == selected;
+            let selected = index == table.selected_phi;
             let prefix = match selected
             {
                 true => "선택됨 · ",
@@ -36,13 +35,21 @@ pub(super) fn render(page: &Value, range: Range<usize>, selected: usize, cx: &mu
                 .children(cells.into_iter().enumerate().map(|(column, text)|
                 {
                     let key = format!("{id}-{column}");
+                    let heading = if selected && column == 0
+                    {
+                        "φ · 선택됨"
+                    }
+                    else
+                    {
+                        HEADINGS[column]
+                    };
                     div().id(key.clone()).accessibility_id(key).role(Role::Cell).aria_column_index(column)
                         .aria_label(text.clone()).flex_1().min_w(px(146.)).flex().flex_col().text_sm()
                         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(0x40587a)).child(HEADINGS[column]))
+                            .text_color(rgb(0x40587a)).child(heading))
                         .child(text)
                 }));
-            command(line, cx, move |view, _|
+            table.visit.command(line, cx, move |view, _|
             {
                 if view.tab != Tab::Polarization || view.detail["pin"] != pin
                     || Some(view.frequency as u64) != frequency || Some(view.radiation.theta as u64) != theta
