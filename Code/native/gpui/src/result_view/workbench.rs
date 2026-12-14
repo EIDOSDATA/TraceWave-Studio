@@ -93,7 +93,7 @@ impl ResultView
             .child(div().px_3().py_2().text_sm().font_weight(FontWeight::SEMIBOLD)
                 .bg(rgb(0xf4f7fb)).text_color(rgb(0x526981)).child("속성"))
             .child(self.properties(project));
-        let empty = self.detail.is_null() && matches!(self.tab,
+        let empty = self.displayed_detail().is_null() && matches!(self.tab,
             Tab::Network | Tab::Smith | Tab::Power | Tab::Pattern | Tab::Polarization | Tab::Field);
         let body = div().w_full().min_w_0().flex().flex_col().gap_2()
             .when(empty && side_widths(width).is_some(), |body| body.flex_grow(1.))
@@ -148,6 +148,10 @@ impl ResultView
         {
             return self.advanced.properties(&self.detail);
         }
+        if let Some(visit) = &self.visit
+        {
+            return visit.properties(self.source_identity());
+        }
         if self.detail.is_null()
         {
             return self.empty_properties();
@@ -168,12 +172,12 @@ impl ResultView
     /// @brief 목록에서 현재 원본을 찾을 수 없으면 첫 번째 선택 가능 항목으로 이동한다.
     pub(super) fn heading(&self, title: &'static str, cx: &mut Context<Workspace>) -> Div
     {
-        let origin = self.origins.selected(&self.detail).filter(|_| matches!(self.tab,
+        let origin = self.displayed_origins().selected(self.displayed_detail()).filter(|_| matches!(self.tab,
             Tab::Network | Tab::Smith | Tab::Power | Tab::Pattern | Tab::Polarization | Tab::Field));
         div().flex().flex_wrap().gap_2().items_center().justify_between()
             .child(section_title(title))
             .when_some(origin, |bar, item| bar.child(super::rf::banner(item)))
-            .when(self.docked() && !matches!(self.tab, Tab::Import | Tab::Studies | Tab::Matching) && self.detail.is_object(), |bar|
+            .when(self.docked() && !matches!(self.tab, Tab::Import | Tab::Studies | Tab::Matching) && self.displayed_detail().is_object(), |bar|
             {
                 let button = control("network-change-source", "다른 결과 선택", 20);
                 bar.child(command(button, cx, |view, _| Some(view.source_focus())))
@@ -212,7 +216,20 @@ impl ResultView
                     .when(tab == Tab::Sweep, |button| button.track_focus(self.sweep.tab_focus()));
                 command(button, cx, move |view, project|
                 {
+                    if view.visit.is_some() && tab == Tab::Network
+                    {
+                        return None;
+                    }
+                    let back = view.leave_curve();
+                    if view.tab != tab
+                    {
+                        view.export.reset();
+                    }
                     view.tab = tab;
+                    if tab == Tab::Compare && back.is_some()
+                    {
+                        return back;
+                    }
                     view.load_view(project);
                     view.chart_handle()
                 })

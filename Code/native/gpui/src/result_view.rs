@@ -100,6 +100,7 @@ pub(crate) struct ResultView
     pattern: PatternView,
     field: FieldView,
     comparison: ComparisonView,
+    visit: Option<Box<comparison::Visit>>,
     study: StudyView,
     sweep: SweepView,
     export: ExportView,
@@ -152,6 +153,7 @@ impl ResultView
             radiation: RadiationView::new(scroll, window, cx),
             pattern: PatternView::new(scroll, window, cx),
             field: FieldView::new(scroll, window, cx),
+            visit: None,
             comparison: ComparisonView::new(scroll, window, cx),
             study: StudyView::new(scroll, window, cx),
             sweep: SweepView::new(cx),
@@ -196,6 +198,7 @@ impl ResultView
     /// @brief 설계 작업에서도 같은 외부 정합망 작업공간을 연다.
     pub(crate) fn open_matching(&mut self, project: &Project, cx: &gpui::App) -> FocusHandle
     {
+        self.leave_curve();
         self.tab = Tab::Matching;
         self.matching.open(project);
         self.matching.entry_focus(cx)
@@ -204,6 +207,7 @@ impl ResultView
     /// @brief 결과에서 사용자가 이미 선택한 복소 자료를 유지하고 회로망 탭을 연다.
     pub(crate) fn open_port_network(&mut self, project: &Project)
     {
+        self.leave_curve();
         self.tab = Tab::Network;
         if self.scope == Scope::Revisions && self.detail.is_null()
         {
@@ -278,6 +282,7 @@ impl ResultView
     fn open_scope(&mut self, project: &Project, scope: Scope)
     {
         self.scope = scope;
+        self.leave_curve();
         self.comparison.pending_changed();
         self.export.reset();
         self.transform.reset_selection();
@@ -346,6 +351,7 @@ impl ResultView
     /// @brief 표의 원본과 고정 식별자를 코어에 보내고 기록된 관측값만 읽는다.
     fn select(&mut self, project: &Project, source: Value)
     {
+        self.leave_curve();
         self.comparison.pending_changed();
         let description = self.origins.select(project, &source).and_then(|_| project.describe_result(&source));
         if self.docked() && let Ok(detail) = &description
@@ -481,9 +487,10 @@ impl ResultView
     /// @brief 선택한 자료의 봉인 식별자와 입력 당시의 기준면을 표시한다.
     fn source_identity(&self) -> Div
     {
-        let revision = &self.detail["source_revision"];
+        let detail = self.displayed_detail();
+        let revision = &detail["source_revision"];
         let revision_id = revision["id"].as_str().unwrap_or_default();
-        let revision_status = if self.detail["is_current_design"] == true
+        let revision_status = if detail["is_current_design"] == true
         {
             "현재 설계"
         }
@@ -491,17 +498,17 @@ impl ResultView
         {
             "과거 설계"
         };
-        let planes = array(&self.detail["descriptor"]["reference_planes"]).iter()
+        let planes = array(&detail["descriptor"]["reference_planes"]).iter()
             .filter_map(Value::as_str).collect::<Vec<_>>();
-        let origin = self.origins.selected(&self.detail);
+        let origin = self.displayed_origins().selected(detail);
         div().flex().flex_col().gap_2()
-            .when_some(origin, |panel, item| panel.child(rf::properties(item, self.detail["is_current_design"] == true)))
-            .child(status("result-selection", self.detail["label"].as_str().unwrap_or_default().to_owned()))
+            .when_some(origin, |panel, item| panel.child(rf::properties(item, detail["is_current_design"] == true)))
+            .child(status("result-selection", detail["label"].as_str().unwrap_or_default().to_owned()))
             .when(origin.is_none(), |panel| panel.child(status("result-revision", format!("입력 개정 {revision_id} · {revision_status}"))))
-            .when_some(self.detail["source"]["snapshot_id"].as_str(), |panel, id|
+            .when_some(detail["source"]["snapshot_id"].as_str(), |panel, id|
                 panel.child(status("result-snapshot", format!("보존 스냅샷 {id}"))))
             .child(status("result-dataset-digest", format!("자료 SHA-256 {}",
-                self.detail["pin"]["dataset_sha256"].as_str().unwrap_or_default())))
+                detail["pin"]["dataset_sha256"].as_str().unwrap_or_default())))
             .when(!planes.is_empty(), |panel| panel.child(status("result-plane", format!("기준면 {}", planes.join(", ")))))
     }
 
@@ -565,6 +572,10 @@ impl ResultView
         {
             return panel.child(self.matching.render(cx));
         }
+        if let Some(visit) = &self.visit
+        {
+            return panel.child(self.visit_panel(visit, cx));
+        }
         if self.detail.is_null()
         {
             return panel.child(self.unselected(project,cx));
@@ -574,7 +585,7 @@ impl ResultView
             return panel.children(self.study.return_to_report(&self.detail["source"], cx))
                 .children(self.sweep.return_to_candidates(&self.detail["source"], cx))
                 .child(self.network.render(&self.detail, cx))
-                .child(self.export.render(&self.detail, self.network.has_fixed_markers(), cx))
+                .child(self.export.render(self, cx))
                 .child(self.transform.actions(&self.detail,cx));
         }
         if self.tab == Tab::Smith

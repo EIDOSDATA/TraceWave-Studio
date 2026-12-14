@@ -7,6 +7,9 @@ use tracewave_core::Project;
 
 mod controls;
 mod layout;
+mod visit;
+
+pub(in crate::result_view) use visit::Visit;
 
 #[cfg(test)]
 mod tests;

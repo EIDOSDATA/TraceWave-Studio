@@ -20,6 +20,7 @@ mod tables;
 #[cfg(test)]
 mod tests;
 
+pub(super) use curves::Visit;
 pub(super) use summary::{comparison_conditions_panel, measurement_context};
 pub(super) use tables::{conditions, difference_text};
 

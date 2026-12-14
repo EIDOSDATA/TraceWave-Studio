@@ -23,6 +23,8 @@ pub(in crate::result_view::comparison) struct Curves
     pub(super) notice: Option<String>,
     pub(super) generation: Uuid,
     add: FocusTarget,
+    pub(super) open: FocusTarget,
+    pub(super) back: FocusTarget,
     pub(super) alert: FocusTarget,
     pub(super) fold: FocusTarget,
     pub(super) rows: Vec<[FocusTarget; 3]>,
@@ -40,6 +42,8 @@ impl Curves
             notice: None,
             generation: Uuid::new_v4(),
             add: FocusTarget::new(44, window, cx),
+            open: FocusTarget::new(46, window, cx),
+            back: FocusTarget::new(42, window, cx),
             alert: FocusTarget::new(45, window, cx),
             fold: FocusTarget::new(46, window, cx),
             rows: (0..LIMIT).map(|slot| std::array::from_fn(|column|
@@ -48,7 +52,7 @@ impl Curves
     }
 
     /// @brief 같은 번호를 다시 사용해도 예전 곡선의 입력을 전달하지 않는다.
-    fn change(&mut self)
+    pub(super) fn change(&mut self)
     {
         self.inspecting = true;
         self.reset_notice();
@@ -61,7 +65,7 @@ impl Curves
         self.generation = Uuid::new_v4();
     }
 
-    fn failure(&mut self, message: String) -> FocusHandle
+    pub(super) fn failure(&mut self, message: String) -> FocusHandle
     {
         self.notice = Some(message);
         self.alert.handle()

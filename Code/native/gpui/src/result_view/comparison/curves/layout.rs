@@ -31,7 +31,7 @@ impl ComparisonView
         let title = format!("고정 {count}개 · 표시 {shown}개 · 최대 8개");
         panel = panel.child(div().flex().items_center().justify_between().flex_wrap().gap_1()
             .child(status("comparison-curve-count", title).text_color(rgb(0x20344c)))
-            .child(self.fold_curves(cx)));
+            .child(div().flex().flex_wrap().gap_1().children(self.open_curve(cx)).child(self.fold_curves(cx))));
         if !curves.folded
         {
             for (slot, entry) in library.slots.iter().enumerate()

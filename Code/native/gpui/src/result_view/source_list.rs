@@ -93,7 +93,7 @@ impl ResultView
 {
     pub(super) fn source_focus(&self) -> FocusHandle
     {
-        visible_source(array(&self.page["items"]), &self.detail["source"])
+        visible_source(array(&self.page["items"]), &self.displayed_detail()["source"])
             .and_then(|index| self.source_list.rows.get(index))
             .unwrap_or(&self.source_list.scopes[0]).focus.clone()
     }
@@ -171,7 +171,7 @@ impl ResultView
                 continue;
             }
             let source = item["source"].clone();
-            let active = source == self.detail["source"];
+            let active = source == self.displayed_detail()["source"];
             let button = match self.origins.row(&source)
             {
                 Some(Ok(origin)) =>

@@ -161,6 +161,10 @@ impl Workspace
     /// @brief 본창의 작업 보기를 열고 기존 작업 및 저장 상태를 표시한다.
     fn navigate_main(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.pane == Pane::Results && pane != self.pane && let Some(results) = &mut self.results
+        {
+            results.end_export();
+        }
         match pane
         {
             Pane::Design => self.show_design(cx),
@@ -1258,6 +1262,20 @@ impl Workspace
     pub(crate) fn update_results<T>(&mut self, update: impl FnOnce(&mut ResultView, &Project) -> T) -> Option<T>
     {
         self.results.as_mut().map(|results| update(results, &self.project))
+    }
+
+    /// @brief 보존 중인 초안에서 뒤늦게 도착한 경로로 파일을 만들거나 저장 안내를 띄우지 않는다.
+    pub(crate) fn update_export<T>(&mut self, update: impl FnOnce(&mut ResultView, &Project) -> T) -> Option<T>
+    {
+        if self.pane != Pane::Results
+        {
+            if let Some(results) = &mut self.results
+            {
+                results.end_export();
+            }
+            return None;
+        }
+        self.update_results(update)
     }
 
     /// @brief 명시한 결과 가져오기 등록을 본창에 연결된 단일 기록자로 실행한다.

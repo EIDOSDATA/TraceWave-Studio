@@ -186,7 +186,7 @@ impl RadiationView
                 .p_2().bg(rgb(0xfff6e8)).text_color(rgb(0x865000)))
             .child(self.actions(cx))
             .when(self.show_conditions, |panel| panel.child(self.origin()))
-            .child(view.export.render_radiation(view.frequency, self.theta, cx))
+            .child(view.export.render_radiation(view, self.theta, cx))
             .child(self.observation(array(&view.detail["radiation_targets"]).len(), cx))
     }
 

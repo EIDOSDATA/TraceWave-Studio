@@ -1,14 +1,28 @@
 //! @brief 고정 결과의 저장 경로 선택과 실제 교환 파일 게시 상태를 보여 준다.
 
-use gpui::{AccessibleAction, Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
-use serde_json::Value;
+use gpui::{AccessibleAction, Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*};
 use std::path::Path;
 use uuid::Uuid;
 
 use crate::workspace::{FocusTarget, Workspace, control, scroll_focus_if};
 
+use super::ResultView;
+use selection::Selection;
+
+mod selection;
+
+impl ResultView
+{
+    /// @brief 결과 화면을 떠나면 편집 초안을 유지하더라도 이전 저장 창의 응답을 받지 않는다.
+    pub(crate) fn end_export(&mut self)
+    {
+        self.export.reset();
+    }
+}
+
 pub(super) struct ExportView
 {
+    generation: Uuid,
     pending: Option<Uuid>,
     notice: Option<(String, bool)>,
     radiation_scope: Option<[usize; 2]>,
@@ -37,6 +51,7 @@ impl ExportView
         });
         Self
         {
+            generation: Uuid::new_v4(),
             pending: None,
             notice: None,
             radiation_scope: None,
@@ -50,14 +65,17 @@ impl ExportView
     /// @brief 원본을 바꾸면 이전 출력 요청과 표시를 지우고 키보드 위치는 유지한다.
     pub(super) fn reset(&mut self)
     {
+        self.generation = Uuid::new_v4();
         self.pending = None;
         self.notice = None;
         self.radiation_scope = None;
     }
 
     /// @brief 선택한 네트워크 원본에서 지원하는 형식만 표시한다.
-    pub(super) fn render(&self, description: &Value, has_markers: bool, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, view: &ResultView, cx: &mut Context<Workspace>) -> Div
     {
+        let description = view.displayed_detail();
+        let has_markers = view.visit.is_none() && view.network.marker_selection().is_some();
         let formats = super::array(&description["available_exports"]);
         let buttons = [
             ("result-export-csv", "CSV 저장", "csv"),
@@ -69,46 +87,40 @@ impl ExportView
             .filter(|(_, (_, _, format))| formats.iter().any(|available| available == *format))
             .map(|(index, (id, label, format))| (index as isize, id, label, ExportKind::Network(format)))
             .chain(has_markers.then_some((buttons.len() as isize, "result-export-markers", "이 채널 고정 마커 CSV 저장", ExportKind::FixedMarkers)));
-        let active = self.pending.is_none();
         div().flex().flex_col().gap_1()
             .child(div().id("result-export-formats").accessibility_id("result-export-formats").role(Role::Group)
                 .aria_label("결과와 당시 조건 내보내기")
                 .anchor_scroll(Some(self.anchor.clone())).flex().flex_wrap().gap_2()
                 .children(controls.map(|(index, id, label, kind)| {
-                    control(id, label, 78 + index).track_focus(&self.focus[index as usize])
-                        .when(!active, |button| button.opacity(0.55).tab_stop(false))
-                        .when(active, |button| button.on_click(cx.listener(move |workspace, _, _, cx| begin(workspace, kind, cx))))
+                    let button = control(id, label, 78 + index).track_focus(&self.focus[index as usize]);
+                    self.bind(button, view, kind, cx)
                 })))
             .when(self.radiation_scope.is_none(), |panel| panel.children(self.status()))
     }
 
     /// @brief 선택 표본 하나의 복사와 현재 θ 전체를 저장하는 외부 게시를 구별한다.
-    pub(super) fn render_radiation(&self, frequency: usize, theta: usize, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render_radiation(&self, view: &ResultView, theta: usize, cx: &mut Context<Workspace>) -> Div
     {
-        let active = self.pending.is_none();
-        let kind = ExportKind::Radiation { frequency, theta };
-        let activate = cx.listener(move |workspace, _: &(), _, cx| begin(workspace, kind, cx));
-        let button = control("radiation-export", "현재 θ의 전체 φ 표 CSV 저장", 78)
-            .when(!active, |button| button.opacity(0.55).tab_stop(false))
-            .when(active, |button| button
-                .on_click(cx.listener(move |workspace, _, _, cx| begin(workspace, kind, cx)))
-                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx)));
+        let frequency = view.frequency;
+        let button = control("radiation-export", "현재 θ의 전체 φ 표 CSV 저장", 78);
+        let button = self.bind(button, view, ExportKind::Radiation { frequency, theta }, cx);
         div().flex().flex_col().gap_1()
             .child(div().id("radiation-export-controls").child(self.radiation_focus.track(button)))
             .when(self.radiation_scope == Some([frequency, theta]), |panel| panel.children(self.status()))
     }
 
-    /// @brief 현재 표와 다른 실행·주파수·극각에서 열린 저장 요청은 게시하지 않는다.
-    fn matches_selection(kind: ExportKind, view: &super::ResultView) -> bool
+    /// @brief 키보드, 포인터와 접근성 실행에서 화면을 그릴 때 지정한 출력 대상을 공유한다.
+    fn bind(&self, button: Stateful<Div>, view: &ResultView, kind: ExportKind, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        match kind
+        if self.pending.is_some()
         {
-            ExportKind::Radiation { frequency, theta } =>
-            {
-                view.frequency == frequency && view.radiation.theta() == theta && view.radiation.current(view)
-            }
-            _ => true,
+            return button.opacity(0.55).tab_stop(false);
         }
+        let selection = Selection::new(view, kind);
+        let activate = std::rc::Rc::new(cx.listener(move |workspace, _: &(), _, cx| begin(workspace, &selection, cx)));
+        let click = activate.clone();
+        button.on_click(move |_, window, cx| click(&(), window, cx))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx))
     }
 
     /// @brief 다른 관측 결과의 저장 성공 안내를 현재 선택에 표시하지 않는다.
@@ -122,10 +134,11 @@ impl ExportView
 }
 
 /// @brief 요청을 만든 원본과 선택을 경로 확인 직전에 다시 대조한 뒤 코어의 외부 게시 절차로 전달한다.
-fn begin(workspace: &mut Workspace, kind: ExportKind, cx: &mut Context<Workspace>)
+fn begin(workspace: &mut Workspace, selection: &Selection, cx: &mut Context<Workspace>)
 {
-    let pending = workspace.update_results(|view, project| {
-        if view.export.pending.is_some() || !view.detail.is_object() || !ExportView::matches_selection(kind, view)
+    let kind = selection.kind;
+    let pending = workspace.update_export(|view, project| {
+        if view.export.pending.is_some() || !selection.current(view)
         {
             return None;
         }
@@ -134,12 +147,13 @@ fn begin(workspace: &mut Workspace, kind: ExportKind, cx: &mut Context<Workspace
             ExportKind::Radiation { frequency, theta } => Some([frequency, theta]),
             _ => None,
         };
+        let detail = view.displayed_detail();
         let prepared = match kind
         {
-            ExportKind::Network(format) => project.prepare_result_export(&view.detail["source"], &view.detail["pin"], format),
-            ExportKind::FixedMarkers => view.network.prepare_marker_export(project, &view.detail),
+            ExportKind::Network(format) => project.prepare_result_export(&detail["source"], &detail["pin"], format),
+            ExportKind::FixedMarkers => view.network.prepare_marker_export(project, detail),
             ExportKind::Radiation { frequency, theta } => project.prepare_radiation_export(
-                &view.detail["source"], &view.detail["pin"], frequency, theta,
+                &detail["source"], &detail["pin"], frequency, theta,
             ),
         };
         match prepared
@@ -163,18 +177,19 @@ fn begin(workspace: &mut Workspace, kind: ExportKind, cx: &mut Context<Workspace
     {
         return;
     };
+    let selection = selection.clone();
     let chooser = cx.prompt_for_new_path(Path::new(""), Some(prepared.file_name()));
     cx.spawn(async move |entity, cx| {
         let choice = chooser.await;
         let current = entity.update(cx, |workspace, cx|
         {
-            let current = workspace.update_results(|view, _|
+            let current = workspace.update_export(|view, _|
             {
                 if view.export.pending != Some(request)
                 {
                     return false;
                 }
-                if !ExportView::matches_selection(kind, view)
+                if !selection.current(view)
                 {
                     view.export.reset();
                     return false;
@@ -203,9 +218,14 @@ fn begin(workspace: &mut Workspace, kind: ExportKind, cx: &mut Context<Workspace
             Err(_) => ("저장 경로 선택이 닫혔습니다.".to_owned(), false),
         };
         let _ = entity.update(cx, |workspace, cx| {
-            workspace.update_results(|view, _| {
+            workspace.update_export(|view, _| {
                 if view.export.pending == Some(request)
                 {
+                    if !selection.current(view)
+                    {
+                        view.export.reset();
+                        return;
+                    }
                     view.export.pending = None;
                     view.export.notice = Some((message, failed));
                 }

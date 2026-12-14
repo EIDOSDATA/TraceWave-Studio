@@ -151,9 +151,10 @@ impl NetworkView
     }
 
     /// @brief 현재 회로망 채널에 내보낼 고정 마커가 있는지 확인한다.
-    pub(super) fn has_fixed_markers(&self) -> bool
+    pub(super) fn marker_selection(&self) -> Option<([usize; 2], Vec<u64>)>
     {
-        self.fixed.get(&self.channel).is_some_and(|points| !points.is_empty())
+        let points = self.fixed.get(&self.channel).filter(|points| !points.is_empty())?;
+        Some((self.channel, points.keys().copied().collect()))
     }
 
     /// @brief 열린 결과와 채널을 고정한 마커 표를 코어의 외부 파일 게시에 넘긴다.
