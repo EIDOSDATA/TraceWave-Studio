@@ -1,14 +1,17 @@
 //! @brief 외부 회로 정의의 사용자 초안과 검토·적용 수명을 관리한다.
 
-use gpui::{App, ClickEvent, Context, Div, ScrollHandle, Window, div, prelude::*};
+use gpui::{App, Context, Div, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::{Value, json};
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
-use super::{array, connection_name, source_button, state_name, status, summary};
+use super::{array, connection_name, state_name, status, summary};
 use crate::result_view::measurement::editor::{AnchoredControl, Input, Review, focus, reveal_focus};
-use crate::result_view::{action, action_with_focus};
-use crate::workspace::{Workspace, control, section_title};
+use crate::workspace::{FocusTarget, Workspace, control, section_title};
+
+mod discard;
+mod live;
+mod row;
 
 const ELEMENT_LIMIT: usize = 16;
 const CONNECTIONS: &[&str] = &["series", "shunt"];
@@ -25,6 +28,10 @@ pub(super) struct Draft
     load_plane: Input,
     elements: Vec<Element>,
     next_position: usize,
+    _changes: [Subscription; 4],
+    initial: Option<Value>,
+    confirmation: Option<discard::Confirmation>,
+    cancel: FocusTarget,
     check: AnchoredControl,
     apply: AnchoredControl,
     review: Option<Review>,
@@ -38,13 +45,27 @@ struct Element
     value: Input,
     displayed: Value,
     initial_text: String,
+    controls: [FocusTarget; 11],
+    _changes: [Subscription; 2],
 }
 
 impl Draft
 {
+    /// @brief 이전에 열어 본 회로는 빈 초안의 출처가 될 수 없다.
+    pub(super) fn copied_from(&self, record: &Value) -> bool
+    {
+        !self.original.is_null() && self.original == record["definition"]
+    }
+
+    /// @brief 삭제 확인 중에도 편집 중인 소자의 수를 알린다.
+    pub(super) fn element_count(&self) -> usize
+    {
+        self.elements.len()
+    }
+
     pub(super) fn entry_focus(&self, cx: &App) -> gpui::FocusHandle
     {
-        self.title.handle(cx)
+        self.confirmation.as_ref().map_or_else(|| self.title.handle(cx), discard::Confirmation::entry_focus)
     }
 
     fn open(record: Option<&Value>, project: &Project, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
@@ -61,8 +82,17 @@ impl Draft
         let definition_name = Input::new("matching-definition-name","회로 정의의 이름",name(&original["name"]),52,scroll,window,cx);
         let input_plane = Input::new("matching-input-plane","회로 입력 기준면",name(&original["input_reference_plane"]),53,scroll,window,cx);
         let load_plane = Input::new("matching-load-plane","부하 기준면",name(&original["load_reference_plane"]),54,scroll,window,cx);
-        Self {revision:project.head(), command:Uuid::new_v4(), original, title,definition_name,input_plane,load_plane,elements,
-            next_position,check:AnchoredControl::new(9000,scroll,window,cx),apply:AnchoredControl::new(9001,scroll,window,cx),review:None}
+        let changes = [&title, &definition_name, &input_plane, &load_plane].map(|item| item.observe_change(cx, live::changed));
+        let mut draft = Self
+        {
+            revision: project.head(), command: Uuid::new_v4(), original, title, definition_name,
+            input_plane, load_plane, elements, next_position, _changes: changes,
+            initial: None, confirmation: None, cancel: FocusTarget::new(9002, window, cx),
+            check: AnchoredControl::new(9000, scroll, window, cx),
+            apply: AnchoredControl::new(9001, scroll, window, cx), review: None,
+        };
+        draft.initial = draft.snapshot(cx);
+        draft
     }
 
     fn request(&self, cx: &App) -> Result<Value>
@@ -74,7 +104,14 @@ impl Draft
         {
             original = json!({"schema":"rfad.ideal-rlc/0.1","em_scope":"outside_em","source_refs":[],"assumptions":[]});
         }
-        original["name"] = json!(if definition_name.is_empty() { name } else { definition_name });
+        original["name"] = if definition_name.is_empty()
+        {
+            json!(name)
+        }
+        else
+        {
+            json!(definition_name)
+        };
         original["input_reference_plane"] = optional(self.input_plane.value(cx)?);
         original["load_reference_plane"] = optional(self.load_plane.value(cx)?);
         original["elements"] = json!(self.elements.iter().map(|row| row.request(cx)).collect::<Result<Vec<_>>>()?);
@@ -83,29 +120,43 @@ impl Draft
 
     pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
     {
-        div().flex().flex_col().gap_3().child(section_title("회로 구성"))
+        if let Some(dialog) = &self.confirmation
+        {
+            return dialog.render(cx);
+        }
+        let command = self.command;
+        let review_hash = self.review.as_ref().and_then(|review| review.candidate["review_hash"].as_str()).map(str::to_owned);
+        div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("회로 구성 · 새 정의"))
+            .child(self.preview(cx))
             .child(div().flex().gap_2().child(self.title.render()).child(self.definition_name.render()))
             .child(div().flex().gap_2().child(self.input_plane.render()).child(self.load_plane.render()))
             .when(self.elements.len() < ELEMENT_LIMIT, |panel| panel.child(div().flex().flex_wrap().gap_2()
                 .children([("matching-add-r","저항 추가","R"),("matching-add-l","인덕터 추가","L"),
-                    ("matching-add-c","커패시터 추가","C")].into_iter().enumerate().map(|(index,(id,label,kind))| {
+                    ("matching-add-c","커패시터 추가","C")].into_iter().enumerate().map(|(index,(id,label,kind))|
+                    {
                         control(id,label,60 + index as isize)
-                            .on_click(cx.listener(move |workspace, _, window, cx| add(workspace,kind,window,cx)))
+                            .on_click(cx.listener(move |workspace, _, window, cx| add(workspace, command, kind, window, cx)))
                     }))))
-            .children(self.elements.iter().enumerate().map(|(index,element)| element.render(index,cx)))
+            .children(self.elements.iter().enumerate().map(|(index,element)| element.render(index, command, cx)))
             .child(div().flex().flex_wrap().gap_2()
                 .child(control("matching-review","회로 정의 검토",9000).track_focus(&self.check.focus)
-                    .anchor_scroll(Some(self.check.anchor.clone())).on_click(cx.listener(review)))
+                    .anchor_scroll(Some(self.check.anchor.clone()))
+                    .on_click(cx.listener(move |workspace, _, window, cx| review(workspace, command, window, cx))))
                 .when(self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |line| line.child(
                     control("matching-apply","검토한 회로 적용",9001).track_focus(&self.apply.focus)
-                        .anchor_scroll(Some(self.apply.anchor.clone())).on_click(cx.listener(apply)),
+                        .anchor_scroll(Some(self.apply.anchor.clone()))
+                        .on_click(cx.listener(move |workspace, _, window, cx|
+                        {
+                            apply(workspace, command, review_hash.as_deref(), window, cx);
+                        })),
                 ))
-                .child(control("matching-cancel","회로 작성 취소",9002).on_click(action_with_focus(cx, |view, _| {
-                    view.matching.draft = None;
-                    view.matching.notice = None;
-                    Some(view.matching.new_focus.handle())
-                }))))
-            .when_some(self.review.as_ref().filter(|review| review.candidate["can_apply"] == true), |panel, review| {
+                .child(self.cancel.track(control("matching-cancel", "회로 작성 취소", 9002)
+                    .on_click(cx.listener(move |workspace, _, window, cx|
+                    {
+                        discard::request(workspace, command, None, window, cx);
+                    })))))
+            .when_some(self.review.as_ref().filter(|review| review.candidate["can_apply"] == true), |panel, review|
+            {
                 panel.child(section_title("회로 정의 후보")).child(summary(&review.candidate["circuit_display"]))
             })
     }
@@ -121,7 +172,9 @@ impl Element
             original["name"].as_str().unwrap_or_default().to_owned(),base,scroll,window,cx);
         let value = Input::new(format!("matching-element-{position}-value"),format!("{label} 값"),text.to_owned(),base+1,scroll,window,cx);
         let displayed = original["value"].clone();
-        Self {original,position,name,value,displayed,initial_text:text.to_owned()}
+        let changes = [&name, &value].map(|input| input.observe_change(cx, live::changed));
+        let controls = std::array::from_fn(|index| FocusTarget::new(base + 2 + index as isize, window, cx));
+        Self {original,position,name,value,displayed,initial_text:text.to_owned(),controls,_changes:changes}
     }
 
     fn quantity(&self, cx: &App) -> Result<Value>
@@ -141,61 +194,26 @@ impl Element
         original["value"] = self.quantity(cx)?;
         Ok(original)
     }
-
-    fn render(&self, index: usize, cx: &mut Context<Workspace>) -> Div
-    {
-        let position = self.position;
-        let ordinal = position + 1;
-        let base = 75 + 16 * position;
-        let kind = self.original["kind"].as_str().unwrap_or_default();
-        let units = component(kind).1;
-        let toggles = |field: &'static str, keys: &'static [&'static str], offset: usize,
-            name: fn(&str) -> &str, cx: &mut Context<Workspace>| {
-            keys.iter().enumerate().map(|(i,&choice)| {
-                source_button(format!("matching-element-{position}-{field}-{choice}"),name(choice).to_owned(),base + offset + i,
-                    self.original[field] == choice).aria_label(format!("{ordinal}번 소자 {}", name(choice)))
-                    .on_click(action(cx, move |view, _| {
-                        if let Some(row) = view.matching.draft.as_mut().and_then(|draft| draft.elements.get_mut(index))
-                        {
-                            row.original[field] = json!(choice);
-                        }
-                    }))
-            }).collect::<Vec<_>>()
-        };
-        let name = format!("{ordinal}번 · {kind}");
-        div().flex().flex_col().gap_2()
-            .child(status(format!("matching-element-{position}"),name))
-            .child(div().flex().gap_2().child(self.name.render()).child(self.value.render()))
-            .child(div().flex().flex_wrap().gap_2()
-                .children(units.iter().enumerate().map(|(i,&unit)| {
-                    source_button(format!("matching-element-{position}-unit-{unit}"),unit.to_owned(),base+2+i,
-                        self.displayed["display_unit"] == unit).aria_label(format!("{ordinal}번 소자 단위 {unit}"))
-                        .on_click(cx.listener(move |workspace, _, window, cx| {
-                            change_unit(workspace,index,unit,window,cx);
-                        }))
-                }))
-                .children(toggles("connection",CONNECTIONS,6,connection_name,cx))
-                .children(toggles("state",STATES,8,state_name,cx))
-                .child(source_button(format!("matching-element-{position}-remove"),"소자 삭제".to_owned(),base+12,false)
-                    .aria_label(format!("{ordinal}번 소자 삭제"))
-                    .on_click(action_with_focus(cx, move |view, _| {
-                        let draft = view.matching.draft.as_mut()?;
-                        draft.elements.remove(index);
-                        Some(draft.check.focus.clone())
-                    }))))
-    }
 }
 
 pub(super) fn begin(workspace: &mut Workspace, copy: bool, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let scroll = workspace.scroll.clone();
-    let next = workspace.update_results(|view, project| {
+    let next = workspace.update_results(|view, project|
+    {
         let matching = &mut view.matching;
-        if matching.draft.is_some()
+        if matching.has_draft()
         {
             return None;
         }
-        let template = if copy {Some(matching.selected()?)} else {None};
+        let template = if copy
+        {
+            Some(matching.selected()?)
+        }
+        else
+        {
+            None
+        };
         let draft = Draft::open(template,project,&scroll,window,cx);
         let handle = draft.title.handle(cx);
         reveal_focus(handle.clone(),draft.title.anchor.clone(),window,cx);
@@ -206,12 +224,13 @@ pub(super) fn begin(workspace: &mut Workspace, copy: bool, window: &mut Window, 
     focus(next,window,cx);
 }
 
-fn add(workspace: &mut Workspace, kind: &'static str, window: &mut Window, cx: &mut Context<Workspace>)
+fn add(workspace: &mut Workspace, command: Uuid, kind: &'static str, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let scroll = workspace.scroll.clone();
-    let next = workspace.update_results(|view, _| {
-        let draft = view.matching.draft.as_mut()?;
-        if draft.elements.len() >= ELEMENT_LIMIT
+    let next = workspace.update_results(|view, _|
+    {
+        let draft = view.matching.draft.as_mut().filter(|draft| draft.active(command))?;
+        if draft.elements.len() >= ELEMENT_LIMIT || draft.composing(cx)
         {
             return None;
         }
@@ -226,19 +245,28 @@ fn add(workspace: &mut Workspace, kind: &'static str, window: &mut Window, cx: &
         let handle = form.value.handle(cx);
         reveal_focus(handle.clone(),form.value.anchor.clone(),window,cx);
         draft.elements.push(form);
+        draft.review = None;
+        view.matching.notice = None;
         Some(handle)
     }).flatten();
     focus(next,window,cx);
 }
 
-fn change_unit(workspace: &mut Workspace, index: usize, unit: &'static str, window: &mut Window, cx: &mut Context<Workspace>)
+fn change_unit(workspace: &mut Workspace, target: discard::Target, unit: &'static str, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let scroll = workspace.scroll.clone();
-    let next = workspace.update_results(|view, project| {
+    let next = workspace.update_results(|view, project|
+    {
         let matching = &mut view.matching;
-        let draft = matching.draft.as_mut()?;
-        let row = draft.elements.get_mut(index)?;
-        let converted = row.quantity(cx).and_then(|original| {
+        let draft = matching.draft.as_mut().filter(|draft| draft.active(target.command) && target.current(draft))?;
+        if draft.composing(cx)
+        {
+            matching.notice = Some(("조합 중인 입력을 확정한 뒤 단위를 바꾸십시오.".to_owned(), true));
+            return None;
+        }
+        let row = draft.elements.get_mut(target.index)?;
+        let converted = row.quantity(cx).and_then(|original|
+        {
             project.network_quantity(&json!({"expected_revision":draft.revision,"quantity":original,"display_unit":unit}))
         });
         match converted
@@ -249,7 +277,9 @@ fn change_unit(workspace: &mut Workspace, index: usize, unit: &'static str, wind
                 let text = value["text"].as_str().unwrap_or_default().to_owned();
                 row.value = Input::new(format!("matching-element-{position}-value"),format!("{}번 소자 값", position+1),
                     text.clone(),101 + 16 * position as isize,&scroll,window,cx);
+                row._changes[1] = row.value.observe_change(cx, live::changed);
                 row.displayed = value["quantity"].clone();
+                draft.review = None;
                 row.initial_text = text;
                 matching.notice = None;
                 let handle = row.value.handle(cx);
@@ -258,7 +288,7 @@ fn change_unit(workspace: &mut Workspace, index: usize, unit: &'static str, wind
             }
             Err(error) =>
             {
-                matching.notice = Some((error.to_string(),true));
+                matching.notice = Some((crate::core_display::error(&error), true));
                 None
             }
         }
@@ -266,21 +296,28 @@ fn change_unit(workspace: &mut Workspace, index: usize, unit: &'static str, wind
     focus(next,window,cx);
 }
 
-fn review(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn review(workspace: &mut Workspace, command: Uuid, window: &mut Window, cx: &mut Context<Workspace>)
 {
-    let next = workspace.update_results(|view, project| {
+    let next = workspace.update_results(|view, project|
+    {
         let matching = &mut view.matching;
-        let draft = matching.draft.as_mut()?;
+        let draft = matching.draft.as_mut().filter(|draft| draft.active(command))?;
+        if draft.composing(cx)
+        {
+            matching.notice = Some(("한글 조합을 마친 뒤 다시 시도하십시오.".into(), true));
+            return None;
+        }
         draft.review = None;
         matching.notice = None;
-        let outcome = draft.request(cx).and_then(|input| {
+        let outcome = draft.request(cx).and_then(|input|
+        {
             let candidate = project.preview_network_edit(&input)?;
             if candidate["can_apply"] != true
             {
                 let problem = &candidate["issues"][0];
                 let code = problem["code"].as_str().unwrap_or("E_SCHEMA");
                 let message = problem["message"].as_str().unwrap_or("회로 정의를 검토할 수 없습니다.");
-                matching.notice = Some((format!("{code} {message}"),true));
+                matching.notice = Some((format!("{} ({code})", crate::core_display::message(message)), true));
                 return Ok(None);
             }
             draft.review = Some(Review {input,candidate});
@@ -296,7 +333,7 @@ fn review(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &m
             Ok(None) => None,
             Err(error) =>
             {
-                matching.notice = Some((error.to_string(),true));
+                matching.notice = Some((crate::core_display::error(&error), true));
                 None
             }
         }
@@ -304,13 +341,23 @@ fn review(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &m
     focus(next,window,cx);
 }
 
-fn apply(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn apply(workspace: &mut Workspace, command: Uuid, review_hash: Option<&str>, window: &mut Window, cx: &mut Context<Workspace>)
 {
-    let next = workspace.edit_results(|view, project| {
+    let next = workspace.edit_results(|view, project|
+    {
         let matching = &mut view.matching;
-        let draft = matching.draft.as_mut()?;
-        let reviewed = draft.review.take()?;
-        let published = draft.request(cx).and_then(|input| {
+        let draft = matching.draft.as_mut().filter(|draft| draft.active(command))?;
+        if draft.composing(cx)
+        {
+            matching.notice = Some(("한글 조합을 마친 뒤 다시 시도하십시오.".into(), true));
+            return None;
+        }
+        let reviewed = draft.review.take_if(|review|
+        {
+            review_hash.is_some() && review.candidate["review_hash"].as_str() == review_hash
+        })?;
+        let published = draft.request(cx).and_then(|input|
+        {
             if input != reviewed.input
             {
                 return Err(Error::Conflict("검토 후 회로 입력이 바뀌었습니다. 다시 검토하십시오."));
@@ -330,7 +377,7 @@ fn apply(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mu
             }
             Err(error) =>
             {
-                matching.notice = Some((error.to_string(),true));
+                matching.notice = Some((crate::core_display::error(&error), true));
                 let handle = draft.check.focus.clone();
                 reveal_focus(handle.clone(),draft.check.anchor.clone(),window,cx);
                 Some(handle)
@@ -346,7 +393,14 @@ fn apply(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mu
 
 fn optional(value: &str) -> Value
 {
-    if value.is_empty() { Value::Null } else { json!(value) }
+    if value.is_empty()
+    {
+        Value::Null
+    }
+    else
+    {
+        json!(value)
+    }
 }
 
 fn component(kind: &str) -> (&'static str, &'static [&'static str])

@@ -2,6 +2,7 @@
 
 mod definition;
 mod coupling;
+mod schematic;
 #[cfg(test)]
 mod tests;
 
@@ -63,11 +64,11 @@ impl MatchingView
         }
     }
 
-    /// @brief 회로·결합 편집 초안을 유지하고 입력과 저장 결과에 양쪽 패널을 적용한다.
+    /// @brief 회로 정의와 고정 입력·저장 결과는 양쪽 패널에서 읽고 결합 계산 초안은 원래 편집기를 사용한다.
     pub(super) fn docked(&self) -> bool
     {
-        self.draft.is_none() && (self.page == Page::Load
-            || (self.page == Page::Result && !self.coupling.has_draft()))
+        self.page == Page::Setup || (self.draft.is_none() && (self.page == Page::Load
+            || (self.page == Page::Result && !self.coupling.has_draft())))
     }
 
     /// @brief 같은 개정에서 읽은 원래 부하와 결합 결과를 구별한다.
@@ -76,7 +77,8 @@ impl MatchingView
         match self.page
         {
             Page::Result => self.result_properties(),
-            _ => self.load_properties(),
+            Page::Load => self.load_properties(),
+            Page::Setup => self.setup_properties(),
         }
     }
 
@@ -88,12 +90,18 @@ impl MatchingView
     pub(super) fn entry_focus(&self, cx: &App) -> FocusHandle
     {
         self.draft.as_ref().map(|draft| draft.entry_focus(cx)).or_else(|| self.coupling.entry_focus(cx))
-            .unwrap_or_else(|| match self.page
-            {
-                Page::Setup => self.new_focus.handle(),
-                Page::Load => self.load_focus.handle(),
-                Page::Result => self.result_focus.handle(),
-            })
+            .unwrap_or_else(|| self.page_focus())
+    }
+
+    /// @brief 작업대 진입 시 저장된 단계의 첫 명령으로 이동한다. 작성 중인 초안의 제목은 별도 복원한다.
+    pub(super) fn page_focus(&self) -> FocusHandle
+    {
+        match self.page
+        {
+            Page::Setup => self.new_focus.handle(),
+            Page::Load => self.load_focus.handle(),
+            Page::Result => self.result_focus.handle(),
+        }
     }
 
     pub(super) fn open(&mut self, project: &Project)
@@ -171,7 +179,14 @@ impl MatchingView
         if let Some((message, failed)) = &self.notice
         {
             panel = panel.child(div().id("matching-notice").accessibility_id("matching-notice")
-                .role(if *failed {Role::Alert} else {Role::Status}).aria_label(message.clone()).child(message.clone()));
+                .role(if *failed
+                {
+                    Role::Alert
+                }
+                else
+                {
+                    Role::Status
+                }).aria_label(message.clone()).child(message.clone()));
         }
         if let Some(draft) = &self.draft
         {
@@ -210,10 +225,21 @@ impl MatchingView
                 control("matching-copy", "선택 회로에서 새 정의", 41)
                     .on_click(cx.listener(|workspace, _, window, cx| definition::begin(workspace, true, window, cx))),
             )))
-            .when_some(selected, |panel, record| {
+            .when(selected.is_none(), |panel|
+            {
+                panel.child(status("matching-setup-empty",
+                    "저장된 회로를 선택하거나 새 회로를 작성하십시오. 입력에서 안테나 방향으로 연결을 표시합니다.".into())
+                    .p_2().bg(rgb(0xf4f7fb)))
+            })
+            .when_some(selected, |panel, record|
+            {
                 panel.child(status("matching-record-name", show(&record["name"]).to_owned()))
-                    .child(status("matching-record-origin", format!("작성 기준 개정 {}", show(&record["created_revision"]))))
+                    .when_some(self.circuit_blocker(), |panel, message|
+                    {
+                        panel.child(status("matching-setup-blocked", message).p_2().bg(rgb(0xfff6e8)).text_color(rgb(0x865100)))
+                    })
                     .child(summary(&record["display"]))
+                    .child(status("matching-record-origin", format!("작성 기준 개정 {}", show(&record["created_revision"]))))
             })
     }
 }
@@ -221,9 +247,7 @@ impl MatchingView
 fn summary(display: &Value) -> Div
 {
     let elements = array(&display["elements"]);
-    let mut diagram = div().flex().flex_wrap().items_start().gap_2()
-        .id("matching-ladder").accessibility_id("matching-ladder").role(Role::Group).aria_label("입력에서 부하 방향의 회로 연결")
-        .child(status("matching-ladder-in", "입력".to_owned()));
+    let diagram = schematic::diagram(elements, "matching-ladder");
     let mut table = Vec::with_capacity(elements.len());
     for (index, element) in elements.iter().enumerate()
     {
@@ -233,14 +257,9 @@ fn summary(display: &Value) -> Div
         let value = element["value_text"].as_str().filter(|entry| !entry.is_empty())
             .map_or_else(|| "미정".to_owned(), |entry| format!("{entry} {}", show(&element["value_unit"])));
         let state = state_name(show(&element["state"]));
-        diagram = diagram.child(div().flex().flex_col().items_center()
-            .child(div().px_2().py_1().border_1().rounded(px(3.)).border_color(rgb(0x8298aa))
-                .when(element["connection"] == "shunt", |cell| cell.bg(rgb(0xf1f5fb)))
-                .child(status(format!("matching-ladder-{index}"), format!("{name} · {connection} {kind}")))));
         table.push((format!("matching-summary-{index}"),vec![name.to_owned(),connection.to_owned(),
             kind.to_owned(),value,state.to_owned(),quantity_state(&element["value"]["status"]).to_owned()]));
     }
-    diagram = diagram.child(status("matching-ladder-load", "부하".to_owned()));
     let input = show(&display["input_reference_plane"]);
     let load = show(&display["load_reference_plane"]);
     div().flex().flex_col().gap_2().child(diagram)

@@ -180,6 +180,11 @@ fn begin(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
         }
         let load = matching.coupling.load.as_ref()?;
         let circuit = matching.selected()?.clone();
+        if let Some(reason) = matching.circuit_blocker()
+        {
+            matching.notice = Some((reason, true));
+            return Some(matching.load_focus.handle());
+        }
         let entry = Input::new("matching-coupling-name","새 결합 결과 이름",String::new(),80,&scroll,window,cx);
         let handle = entry.handle(cx);
         reveal_focus(handle.clone(),entry.anchor.clone(),window,cx);

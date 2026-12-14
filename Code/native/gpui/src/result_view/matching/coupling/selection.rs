@@ -30,6 +30,12 @@ fn inspect(project: &Project, load: &Source) -> Result<Value>
 
 impl View
 {
+    /// @brief 원문과 해시를 대조해 고정한 실제 부하 이름만 회로 구성에 제공한다.
+    pub(in crate::result_view::matching) fn load_name(&self) -> Option<&str>
+    {
+        self.load.as_ref()?.entry["name"].as_str()
+    }
+
     /// @brief 결합 결과에서 반환한 부하도 입력 목록에서 선택한 부하와 같은 원문 대조를 거친다.
     pub(in crate::result_view::matching::coupling) fn install_verified_load(&mut self, project: &Project, load: Source) -> Result<()>
     {
@@ -67,6 +73,10 @@ impl MatchingView
         }
         self.selected()?;
         self.coupling.load.as_ref()?;
+        if self.circuit_blocker().is_some()
+        {
+            return Some(self.input_controls.check.handle());
+        }
         Some(self.begin_focus.handle())
     }
 
@@ -189,7 +199,7 @@ impl MatchingView
                 Some(matching.input_controls.check.handle())
             });
             let mut actions = div().flex().flex_wrap().gap_2().child(self.input_controls.recheck.track(verify));
-            if self.selected().is_some()
+            if self.selected().is_some() && self.circuit_blocker().is_none()
             {
                 let start = Rc::new(cx.listener(|view, _: &(), window, cx| begin(view, window, cx)));
                 let click = start.clone();
@@ -202,6 +212,12 @@ impl MatchingView
             panel = panel.child(actions);
         }
         let heading = status("matching-load-checks", "입력 확인 · 전체 주파수".to_owned())
+            .flex().flex_col().gap_1()
+            .when_some(self.circuit_blocker(), |section, reason|
+            {
+                section.child(status("matching-load-blocked", reason).role(Role::Alert)
+                    .p_2().bg(rgb(0xfff6e8)).text_color(rgb(0x865100)))
+            })
             .role(Role::Group).aria_label("입력 확인 · 전체 주파수").focus(|style| style.bg(rgb(0xe7f1ff)));
         panel.child(self.input_controls.check.track_section(heading))
             .child(checks::requirements(Some((load, &self.coupling.input_report)), Some(plane)))

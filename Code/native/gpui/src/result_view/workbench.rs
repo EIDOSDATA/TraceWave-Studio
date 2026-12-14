@@ -162,7 +162,7 @@ impl ResultView
     {
         div().flex().flex_wrap().gap_2().items_center().justify_between()
             .child(section_title(title))
-            .when(self.docked() && !matches!(self.tab, Tab::Import | Tab::Studies) && self.detail.is_object(), |bar|
+            .when(self.docked() && !matches!(self.tab, Tab::Import | Tab::Studies | Tab::Matching) && self.detail.is_object(), |bar|
             {
                 let button = control("network-change-source", "다른 결과 선택", 20);
                 bar.child(command(button, cx, |view, _| Some(view.source_focus())))
@@ -224,6 +224,7 @@ impl ResultView
             Tab::Compare => self.comparison.entry_handle(&self.detail),
             Tab::Import if !self.measurement.has_import_draft() => self.import.entry_handle(),
             Tab::Measurement => self.measurement.entry_handle(),
+            Tab::Matching if !self.matching.has_draft() => Some(self.matching.page_focus()),
             Tab::Studies => Some(self.study.entry_handle()),
             _ => None,
         }
