@@ -234,8 +234,22 @@ impl Workspace
             && !self.block_literature_close(true, window, cx)
             && !self.block_field_registration_close(window, cx)
             && !self.request_target_departure(TargetDeparture::CloseWindow, window, cx)
-            && !self.block_study_exit(false, window, cx)
+            && !self.block_editor_exit(false, window, cx)
             && self.stop_solver_for_close(cx)
+    }
+
+    /// @brief 창 닫기와 원래 프로젝트 복귀에서 출력 좌표와 연구 입력을 차례로 확인한다.
+    fn block_editor_exit(&mut self, original: bool, window: &mut Window, cx: &mut Context<Self>) -> bool
+    {
+        if let Some(output) = self.output.as_mut()
+            && let Some(focus) = output.pin_exit_focus(&self.scroll, cx)
+        {
+            self.navigate_main(Pane::Output, window, cx);
+            focus.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        self.block_study_exit(original, window, cx)
     }
 
     /// @brief 직접 편집을 시작하기 전에 열려 있는 설계 초안을 검사한다.

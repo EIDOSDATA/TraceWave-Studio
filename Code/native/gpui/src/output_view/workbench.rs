@@ -97,8 +97,12 @@ impl OutputView
                     .rounded(px(0.)).border_color(rgb(0xffffff)).border_b_2().bg(rgb(0xffffff))
                     .when(selected, |button| button.border_color(rgb(0x1464ce)).text_color(rgb(0x1157b3)))
                     .focus(|style| style.bg(rgb(0xe7f1ff)).border_color(rgb(0x1157b3)));
-                command(button, cx, move |view, project, _|
+                command(button, cx, move |view, project, cx|
                 {
+                    if mode != view.mode && let Some(focus) = view.pending_pin_focus(cx)
+                    {
+                        return Ok(Some(focus));
+                    }
                     view.select_mode(project, mode)?;
                     Ok(None)
                 })
@@ -131,7 +135,7 @@ impl OutputView
             }
             view = view.child(div().flex().flex_wrap().gap_1().children(DRAWING_FORMATS.into_iter().enumerate().map(|(index,(id,format,title))|
             {
-                tab(id,title,110+index as isize,self.format == format).on_click(action(cx,move |view,project,_|
+                tab(id,title,110+index as isize,self.format == format).on_click(drawing_change(cx,move |view,project,_|
                 {
                     view.select_work_format(project,format)
                 }))
@@ -139,7 +143,7 @@ impl OutputView
             view = view.child(section_title("용지와 방향").text_sm())
                 .child(div().flex().flex_wrap().gap_1().children(SHEETS.into_iter().enumerate().map(|(index,(id,sheet))|
                 {
-                tab(id,sheet,113+index as isize,self.options["sheet"] == sheet).on_click(action(cx,move |view,_,_|
+                tab(id,sheet,113+index as isize,self.options["sheet"] == sheet).on_click(drawing_change(cx,move |view,_,_|
                 {
                     if view.options["sheet"] != sheet
                     {
@@ -151,7 +155,7 @@ impl OutputView
             })));
             view = view.child(div().flex().flex_wrap().gap_1().children(ORIENTATIONS.into_iter().enumerate().map(|(index,(id,orientation,title))|
             {
-                tab(id,title,115+index as isize,self.options["orientation"] == orientation).on_click(action(cx,move |view,_,_|
+                tab(id,title,115+index as isize,self.options["orientation"] == orientation).on_click(drawing_change(cx,move |view,_,_|
                 {
                     if view.options["orientation"] != orientation
                     {
@@ -161,11 +165,20 @@ impl OutputView
                     Ok(())
                 }))
             })));
-            view = view.child(label("output-scale-label","축척 · 종이 대 모델".to_owned())).child(self.scale.clone());
+            view = view.child(label("output-scale-label", "축척 · 종이 대 모델".to_owned()));
+            if self.pin_pending(cx)
+            {
+                let scale = self.reviewed_scale.as_deref().unwrap_or_default();
+                view = view.child(label("output-scale-held", format!("{scale} · 좌표 편집 중")));
+            }
+            else
+            {
+                view = view.child(self.scale.clone());
+            }
             view = view.child(div().flex().flex_wrap().gap_1().children([
                 ("output-dimensions","치수","dimensions"),("output-notes","주석","notes")].into_iter().enumerate().map(|(index,(id,title,key))|
                 {
-                tab(id,title,118+index as isize,self.options[key] == true).on_click(action(cx,move |view,_,_|
+                tab(id,title,118+index as isize,self.options[key] == true).on_click(drawing_change(cx,move |view,_,_|
                 {
                     view.options[key] = json!(view.options[key] != true);
                     view.invalidate();
@@ -176,7 +189,7 @@ impl OutputView
             {
                 view = view.child(label("output-views-label","도면 뷰".to_owned()));
                 view = view.child(tab("output-detail-edit","상세 영역",120,self.area.is_open())
-                    .on_click(action(cx,|view,_,_|
+                    .on_click(drawing_change(cx,|view,_,_|
                     {
                         view.detail = Value::Null;
                         view.details_open = false;
@@ -184,7 +197,7 @@ impl OutputView
                         Ok(())
                     })));
                 view = view.child(control("output-annotation-edit","참조 치수 설정",121).aria_expanded(self.annotations.is_open())
-                    .on_click(action(cx,|view,_,_|
+                    .on_click(drawing_change(cx,|view,_,_|
                     {
                         view.detail = Value::Null;
                         view.details_open = false;
@@ -198,7 +211,7 @@ impl OutputView
                 {
                     let chosen = rows(&self.options["views"]).contains(&kind);
                     view = view.child(choice(format!("output-view-{index}"),name.to_owned(),chosen,123+index as isize)
-                        .on_click(action(cx,move |view,_,_| view.update_view(&kind))));
+                        .on_click(drawing_change(cx,move |view,_,_| view.update_view(&kind))));
                 }
             }
         }

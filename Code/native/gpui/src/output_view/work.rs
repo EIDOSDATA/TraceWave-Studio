@@ -54,7 +54,7 @@ impl OutputView
 {
     pub(super) fn publish_button(&self, cx: &mut Context<Workspace>) -> Option<Stateful<Div>>
     {
-        if self.work.pending.is_some() || !self.has_review(cx)
+        if self.work.pending.is_some() || !self.has_review(cx) || self.pin_pending(cx)
         {
             return None;
         }
@@ -74,6 +74,7 @@ impl OutputView
             _ => return None,
         };
         Some(control("output-publish",title,186).on_click(work_action(cx,|view,project,cx| {
+            view.require_pin_decision(cx)?;
             if !view.has_review(cx)
             {
                 return Err(Error::Conflict("출력 조건이 변경되었습니다. 현재 원본과 옵션으로 다시 검토하십시오."));
@@ -138,8 +139,12 @@ impl OutputView
         else
         {
             row = row.child(div().flex().flex_wrap().gap_2()
-                .child(control("output-open-completed","이 작업의 보존 기록",188).on_click(work_action(cx,move |view,project,_| {
+                .child(control("output-open-completed","이 작업의 보존 기록",188).on_click(work_action(cx,move |view,project,cx| {
                     let format = view.work.format().ok_or(Error::Integrity("보존한 작업의 출력 형식이 없습니다."))?;
+                    if view.format != format
+                    {
+                        view.require_pin_decision(cx)?;
+                    }
                     view.select_work_format(project,format)?;
                     view.detail = project.export_get(job)?;
                     view.details_open = false;

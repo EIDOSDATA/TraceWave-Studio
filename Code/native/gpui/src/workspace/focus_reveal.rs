@@ -95,6 +95,12 @@ impl FocusTarget
         self.track_bounds(element, false)
     }
 
+    /// @brief 입력 자체의 초점을 유지하고 안내·오류와 바로 아래 미리보기를 함께 노출한다.
+    pub(crate) fn track_input_section(&self, element: impl IntoElement) -> Div
+    {
+        self.track_bounds(element, true)
+    }
+
     fn track_bounds(&self, element: impl IntoElement, align_top: bool) -> Div
     {
         let pending = self.pending.clone();

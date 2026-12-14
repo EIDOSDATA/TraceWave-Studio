@@ -3,6 +3,7 @@
 mod annotation_form;
 mod detail_area;
 mod drawing;
+mod guard;
 mod records;
 mod viewport;
 mod workbench;
@@ -14,6 +15,7 @@ mod step;
 mod pcb;
 mod work;
 
+use guard::drawing_change;
 use crate::note::Note;
 use crate::workspace::{Workspace, FocusTarget, control, label, scroll_focus_if, section_title};
 use gpui::{
@@ -109,7 +111,7 @@ impl OutputView
         {
             context:Value::Null,history:Value::Null,snapshot:None,mode:Mode::Drawing,
             options:Value::Null,format:"svg",scale,reviewed_scale:None,area:detail_area::Area::new(cx),
-            annotations:annotation_form::Form::new(cx),preview:Value::Null,page:0,
+            annotations:annotation_form::Form::new(window, cx),preview:Value::Null,page:0,
             viewport: viewport::Viewport::default(),
             panels: workbench::Panels::new(),
             order_focus: std::array::from_fn(|index| FocusTarget::new(260 + index as isize, window, cx)),
@@ -132,9 +134,13 @@ impl OutputView
     }
 
     /// @brief 작업 목록이 선택한 발행 또는 재검수의 원본 형식과 상세를 표시한다.
-    pub(crate) fn open_job_record(&mut self, project: &Project, id: Uuid) -> Result<()>
+    pub(crate) fn open_job_record(&mut self, project: &Project, id: Uuid, cx: &App) -> Result<()>
     {
         let format = project.desktop_output_record_format(id)?;
+        if self.format != format
+        {
+            self.require_pin_decision(cx)?;
+        }
         let detail = project.export_get(id)?;
         self.select_work_format(project, format)?;
         self.detail = detail;
@@ -285,6 +291,7 @@ impl OutputView
     /// @brief 출력 조건이 바뀌면 검토 캐시와 종이 표시 위치만 비운다.
     fn invalidate(&mut self)
     {
+        self.reset_position();
         self.step.clear();
         self.preview = Value::Null;
         self.reviewed_scale = None;
@@ -319,6 +326,7 @@ impl OutputView
     /// @brief 검토는 현재 선택한 형식의 코어 미리보기만 요청한다.
     fn review(&mut self, project: &Project, cx: &App) -> Result<()>
     {
+        self.require_pin_decision(cx)?;
         self.invalidate();
         self.detail = Value::Null;
         self.details_open = false;

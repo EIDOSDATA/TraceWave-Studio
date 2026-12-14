@@ -38,6 +38,10 @@ impl OutputView
                         .bg(rgb(0xe5eefc)).border_color(rgb(0x1464ce));
                     line.child(self.review_focus.track(command(button, cx, |view, project, cx|
                     {
+                        if let Some(focus) = view.pending_pin_focus(cx)
+                        {
+                            return Ok(Some(focus));
+                        }
                         view.review(project, cx)?;
                         if view.mode == Mode::Drawing && !rows(&view.preview["pages"]).is_empty()
                         {
@@ -47,6 +51,12 @@ impl OutputView
                     })))
                 })
                 .when_some(self.publish_button(cx), |line, button| line.child(button)));
+        if self.pin_pending(cx)
+        {
+            view = view.child(label("output-pin-pending",
+                "좌표 편집 중 · 치수 위치를 고정하거나 되돌린 뒤 게시할 수 있습니다.".to_owned())
+                .p_2().bg(rgb(0xfff5e7)).text_color(rgb(0x794500)));
+        }
         let views = rows(&self.options["views"]);
         if self.mode == Mode::Drawing && self.snapshot.is_some()
             && (self.area.is_open() || views.iter().any(|view| view["kind"] == "detail"))
@@ -99,6 +109,7 @@ impl OutputView
             caption.push_str(&format!(" · 첫 뷰 축척 {scale}:1"));
         }
         let display = self.viewport.label();
+        let heading = heading.replace(" / ", " · ");
         let title = format!("{heading} · {caption} · {display}");
         let canvas = paper::preview_at(Rc::new(page.clone()), title, "output-paper", 450.,
             Some(&self.paper_focus), self.viewport);
@@ -228,8 +239,12 @@ impl OutputView
                 let title = format!("{name} {direction}");
                 let expected = item.clone();
                 let button = named_control(id, direction, 270 + 2 * index as isize + next as isize).aria_label(title);
-                row = row.child(command(button, cx, move |view, _, _|
+                row = row.child(command(button, cx, move |view, _, cx|
                 {
+                    if let Some(focus) = view.pending_pin_focus(cx)
+                    {
+                        return Ok(Some(focus));
+                    }
                     let views = view.options["views"].as_array_mut().ok_or(Error::Schema("도면 뷰가 없습니다."))?;
                     let index = reorder(views, index, next, &expected)?;
                     view.invalidate();

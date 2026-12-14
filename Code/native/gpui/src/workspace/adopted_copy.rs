@@ -34,7 +34,7 @@ impl Original
             .on_click(cx.listener(|view, _, window, cx|
             {
                 if !view.request_target_departure(TargetDeparture::OriginalProject, window, cx)
-                    && !view.block_study_exit(true, window, cx)
+                    && !view.block_editor_exit(true, window, cx)
                 {
                     view.return_to_original(window, cx);
                 }

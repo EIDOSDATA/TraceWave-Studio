@@ -22,9 +22,9 @@ pub(super) struct Form
 
 impl Form
 {
-    pub(super) fn new(cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self {open:false,enabled:false,expected:None,recipe:Value::Null,datum_page:0,model_page:0,position:position::Position::new(cx)}
+        Self {open:false,enabled:false,expected:None,recipe:Value::Null,datum_page:0,model_page:0,position:position::Position::new(window, cx)}
     }
 
     pub(super) fn is_open(&self) -> bool
@@ -152,6 +152,7 @@ impl OutputView
 
     fn apply_annotation_recipe(&mut self, project: &mut Project, cx: &App) -> Result<()>
     {
+        self.require_pin_decision(cx)?;
         let expected = self.annotations.expected.ok_or(Error::Schema("치수 설정의 편집 기준 개정이 필요합니다."))?;
         let mut options = self.options.clone();
         if self.annotations.enabled
@@ -198,16 +199,16 @@ impl OutputView
     {
         let form = &self.annotations;
         let saved = &self.context["drawing_annotations"]["saved"];
-        let dirty = self.annotation_recipe_differs(cx);
+        let dirty = self.annotation_recipe_differs(cx) && !self.pin_pending(cx);
         let mut panel = div().flex().flex_col().gap_2().border_1().border_color(rgb(0xd3dce5)).rounded_md().p_2()
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(section_title("참조 치수"))
                 .child(tab("output-annotation-enabled","참조 치수 사용",190,form.enabled)
-                    .on_click(action(cx,|view,_,_| view.toggle_annotations())))
+                    .on_click(drawing_change(cx,|view,_,_| view.toggle_annotations())))
                 .when(dirty,|row| row.child(control("output-annotation-apply","치수 설정을 개정에 적용",191)
-                    .on_click(action(cx,|view,project,cx| view.apply_annotation_recipe(project,cx)))))
+                    .on_click(drawing_change(cx,|view,project,cx| view.apply_annotation_recipe(project,cx)))))
                 .when(dirty || !saved.is_null(),|row| row.child(control("output-annotation-load","현재 개정의 치수 설정 불러오기",192)
-                    .on_click(action(cx,|view,project,cx| {
+                    .on_click(drawing_change(cx,|view,project,cx| {
                         view.read_context(project,offset(&view.context,"snapshot_offset"))?;
                         view.load_annotations(project.head(),cx);
                         Ok(())
@@ -224,7 +225,7 @@ impl OutputView
             let selected = view == &recipe["view"];
             let view = view.clone();
             views = views.child(choice(format!("output-annotation-view-{index}"),format!("치수 뷰 · {name}"),selected,193+index as isize)
-                .on_click(action(cx,move |output,_,_| {
+                .on_click(drawing_change(cx,move |output,_,_| {
                     output.update_annotation("view",view.clone());
                     output.annotations.reset_selection();
                     Ok(())
@@ -234,7 +235,7 @@ impl OutputView
         for (index,&(style,name)) in STYLES.iter().enumerate()
         {
             styles = styles.child(choice(format!("output-annotation-style-{style}"),name.to_owned(),recipe["style"] == style,203+index as isize)
-                .on_click(action(cx,move |output,_,_| {
+                .on_click(drawing_change(cx,move |output,_,_| {
                     output.update_annotation("style",json!(style));
                     Ok(())
                 })));
@@ -244,11 +245,11 @@ impl OutputView
         {
             let selected = rows(&recipe["categories"]).iter().any(|item| item == category);
             kinds = kinds.child(choice(format!("output-annotation-kind-{category}"),name.to_owned(),selected,207+index as isize)
-                .on_click(action(cx,move |output,_,_| output.toggle_annotation("categories",json!(category)))));
+                .on_click(drawing_change(cx,move |output,_,_| output.toggle_annotation("categories",json!(category)))));
         }
         panel = panel.child(views).child(styles)
             .child(kinds.child(tab("output-annotation-hole-table","홀 표",211,recipe["hole_table"] == true)
-                .on_click(action(cx,|output,_,_| {
+                .on_click(drawing_change(cx,|output,_,_| {
                     output.update_annotation("hole_table",json!(output.annotations.recipe["hole_table"] != true));
                     Ok(())
                 }))))
@@ -282,7 +283,7 @@ impl OutputView
         for (index,(name,datum)) in choices.enumerate()
         {
             items = items.child(choice(format!("output-annotation-datum-{index}"),name,form.recipe["datum"] == datum,212+index as isize)
-                .on_click(action(cx,move |view,_,_| {
+                .on_click(drawing_change(cx,move |view,_,_| {
                     view.update_annotation("datum",datum.clone());
                     Ok(())
                 })));
@@ -311,7 +312,7 @@ impl OutputView
             let name = format!("{} · {}",row["name"].as_str().unwrap_or_default(),row["label"].as_str().unwrap_or_default());
             let selected = rows(&form.recipe["model_dimensions"]).contains(&item);
             items = items.child(choice(format!("output-annotation-model-{index}"),name,selected,225+index as isize)
-                .on_click(action(cx,move |view,_,_| view.toggle_annotation("model_dimensions",item.clone()))));
+                .on_click(drawing_change(cx,move |view,_,_| view.toggle_annotation("model_dimensions",item.clone()))));
         }
         panel = panel.child(items);
         if dimensions.len() > PER_PAGE

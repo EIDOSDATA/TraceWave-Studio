@@ -19,15 +19,20 @@ impl OutputView
         let mut view = div().flex().flex_col().gap_2().child(section_title("출력 원본").text_sm().bg(rgb(0xf4f7fb)).p_2())
             .child(label("output-current",format!("현재 편집 · {current}")))
             .when(dirty,|view| view.child(label("output-dirty","새 원본을 고정하려면 현재 편집 개정을 저장하십시오.".to_owned())))
-            .when(!dirty,|view| view.child(control("output-seal","저장 개정 고정",28).on_click(action(cx,|view,project,_| view.freeze(project)))))
+            .when(!dirty,|view| view.child(control("output-seal","저장 개정 고정",28).on_click(drawing_change(cx,|view,project,_| view.freeze(project)))))
             .child(label("output-source-count",format!("봉인 원본 {}건",self.context["snapshot_total"].as_u64().unwrap_or(0))));
         for (index,snapshot) in rows(&self.context["snapshots"]).iter().enumerate()
         {
             let selected = self.snapshot.as_ref().is_some_and(|row| row["snapshot_id"] == snapshot["snapshot_id"]);
             let snapshot = snapshot.clone();
             let button = choice(format!("output-snapshot-{index}"), line(&snapshot), selected, 29 + index as isize);
-            view = view.child(command(button, cx, move |view, project, _|
+            view = view.child(command(button, cx, move |view, project, cx|
             {
+                if !view.snapshot.as_ref().is_some_and(|old| same_snapshot(old, &snapshot))
+                    && let Some(focus) = view.pending_pin_focus(cx)
+                {
+                    return Ok(Some(focus));
+                }
                 view.pick_snapshot(project, snapshot.clone(), offset)?;
                 Ok(None)
             }));

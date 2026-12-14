@@ -150,14 +150,14 @@ impl Workspace
             TargetDeparture::PcbImport => self.open_pcb_import(window, cx),
             TargetDeparture::OriginalProject =>
             {
-                if !self.block_study_exit(true, window, cx)
+                if !self.block_editor_exit(true, window, cx)
                 {
                     self.return_to_original(window, cx);
                 }
             }
             TargetDeparture::CloseWindow =>
             {
-                if !self.block_study_exit(false, window, cx) && self.stop_solver_for_close(cx)
+                if !self.block_editor_exit(false, window, cx) && self.stop_solver_for_close(cx)
                 {
                     window.remove_window();
                 }

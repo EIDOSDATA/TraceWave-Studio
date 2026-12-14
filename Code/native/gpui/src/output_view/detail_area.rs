@@ -1,6 +1,6 @@
 //! @brief 봉인한 층과 사용자 상세 영역을 공용 도면 옵션에 추가한다.
 
-use super::{action, choice, control, label, rows, section_title};
+use super::{action, drawing_change, choice, control, label, rows, section_title};
 use crate::note::Note;
 use crate::workspace::Workspace;
 use gpui::{App, Context, Div, Entity, div, prelude::*, px, rgb};
@@ -97,7 +97,7 @@ impl Area
                 .child(div().flex().flex_wrap().gap_2()
                     .child(div().flex_1().min_w(px(165.)).child(self.name.clone()))
                     .child(div().flex_1().min_w(px(220.)).child(self.bounds.clone())))
-                .child(control("output-detail-add","상세 뷰 추가",174).on_click(action(cx,|output,_,cx| {
+                .child(control("output-detail-add","상세 뷰 추가",174).on_click(drawing_change(cx,|output,_,cx| {
                     let area = output.area.view(cx)?;
                     if rows(&output.options["views"]).contains(&area)
                     {
@@ -111,7 +111,7 @@ impl Area
             let name = view["label"].as_str().unwrap_or("상세 영역");
             let target = view.clone();
             panel = panel.child(choice(format!("output-detail-remove-{index}"),format!("상세 제거 · {name}"),false,200+index as isize)
-                .on_click(action(cx,move |output,_,_| output.update_view(&target))));
+                .on_click(drawing_change(cx,move |output,_,_| output.update_view(&target))));
         }
         panel
     }
