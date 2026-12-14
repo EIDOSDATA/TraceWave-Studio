@@ -50,6 +50,22 @@ const PAGES: [(Page, &str, &str); 5] = [
 
 impl Workspace
 {
+    /// @brief 접근성 호출과 포인터 클릭 모두 실제로 연 탐색 행에 복귀하도록 초점을 유지한다.
+    pub(super) fn physical_entry(&self, page: Page, id: &'static str,
+        open: fn(&mut Self, &mut Window, &mut Context<Self>), cx: &mut Context<Self>) -> Stateful<Div>
+    {
+        let index = PAGES.iter().position(|entry| entry.0 == page).expect("물리 설정 페이지");
+        let handles = self.physical_focus.as_ref().expect("설계 탐색 초점");
+        let origin = handles[index].clone();
+        super::control(id, PAGES[index].2, 47 + index as isize)
+            .track_focus(&origin)
+            .on_click(cx.listener(move |view, _, window, cx|
+            {
+                origin.focus(window, cx);
+                open(view, window, cx);
+            }))
+    }
+
     /// @brief 현재 설정 이름과 이동할 수 있는 다른 설정들을 창 너비에 맞춰 표시한다.
     pub(super) fn physical_page(&self, active: Page, content: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div>
     {

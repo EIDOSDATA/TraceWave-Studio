@@ -25,7 +25,7 @@ impl SurfaceEditor
         }
         let (source, middle, right) = if self.review.is_some()
         {
-            (area().child(self.source_summary()), self.comparison(), self.extent())
+            (area().child(self.source_summary()), self.comparison(), self.extent().child(self.opening_preview(cx)))
         }
         else
         {
@@ -102,10 +102,7 @@ impl SurfaceEditor
                 .child(control("surface-reset", "입력 되돌리기", 152)
                     .on_click(cx.listener(move |workspace, _, window, cx|
                     {
-                        if workspace.surface_editor.as_ref().is_some_and(|editor| editor.draft.current(cx).is_ok())
-                        {
-                            workspace.load_surface(record, window, cx);
-                        }
+                        workspace.leave_surface(Departure::Reset(record), window, cx);
                     })));
         }
         bar.child(control("surface-close", "설계로 돌아가기", 153)

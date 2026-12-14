@@ -18,6 +18,15 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+/// @brief 입력 폐기를 확인한 뒤 수행할 동작은 확인창이 열려 있는 동안 변경하지 않는다.
+#[derive(Clone, Copy, PartialEq)]
+enum Departure
+{
+    Reset,
+    Design,
+    Window,
+}
+
 /// @brief 열린 프로젝트가 소유하는 적층 편집기다. 적용 후에는 저장만 재시도한다.
 pub(super) struct StackEditor
 {
@@ -29,12 +38,13 @@ pub(super) struct StackEditor
     review: Option<Review>,
     applied: Option<Uuid>,
     error: Option<String>,
-    closing_window: Option<bool>,
+    departure: Option<Departure>,
     return_focus: Option<FocusHandle>,
     action_focus: FocusHandle,
     stay_focus: FocusHandle,
     scroll: ScrollHandle,
     input_anchor: ScrollAnchor,
+    reason_anchor: ScrollAnchor,
     _observers: Vec<Subscription>,
 }
 
@@ -43,7 +53,7 @@ impl StackEditor
     /// @brief 검토 중인 입력이나 미저장 개정이 있으면 현재 화면을 유지한다.
     pub(super) fn prepare_switch(&mut self, cx: &mut Context<Workspace>) -> bool
     {
-        if self.closing_window.is_some()
+        if self.departure.is_some()
         {
             return false;
         }
@@ -68,8 +78,9 @@ impl StackEditor
         let scope = source.fields.scope.clone();
         let scroll = ScrollHandle::new();
         let input_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let reason_anchor = ScrollAnchor::for_handle(scroll.clone());
         let mut observers = Vec::new();
-        for note in [&nominal, &reason]
+        for (note, anchor) in [(&nominal, &input_anchor), (&reason, &reason_anchor)]
         {
             observers.push(cx.observe(note, |workspace, _, cx|
             {
@@ -78,7 +89,7 @@ impl StackEditor
                     editor.invalidate_review(cx);
                 }
             }));
-            observers.push(scroll_focus(&note.read(cx).focus.clone(), &input_anchor, window, cx));
+            observers.push(scroll_focus(&note.read(cx).focus.clone(), anchor, window, cx));
         }
         nominal.read(cx).focus.clone().focus(window, cx);
         Self
@@ -91,12 +102,13 @@ impl StackEditor
             review: None,
             applied: None,
             error: None,
-            closing_window: None,
+            departure: None,
             return_focus,
             action_focus: cx.focus_handle().tab_index(6).tab_stop(true),
             stay_focus: cx.focus_handle().tab_index(1).tab_stop(true),
             scroll,
             input_anchor,
+            reason_anchor,
             _observers: observers,
         }
     }
@@ -135,24 +147,35 @@ impl StackEditor
         cx.notify();
     }
 
-    /// @brief 입력을 버리기 전에 설계 복귀와 본창 종료 요청을 구별해 보관한다.
-    fn confirm_close(&mut self, closing_window: bool, window: &mut Window, cx: &mut Context<Workspace>) -> bool
+    /// @brief 초기화, 설계 복귀와 본창 종료에 같은 입력 보호 절차를 적용한다.
+    fn confirm_departure(&mut self, action: Departure, window: &mut Window, cx: &mut Context<Workspace>) -> bool
     {
+        if self.departure.is_some()
+        {
+            self.stay_focus.focus(window, cx);
+            return true;
+        }
         if self.applied.is_some()
         {
-            if closing_window
+            if action == Departure::Window
             {
                 self.error = Some("적용한 적층 개정을 저장한 뒤 창을 닫으십시오.".to_owned());
                 self.action_focus.focus(window, cx);
                 cx.notify();
             }
-            return closing_window;
+            return action != Departure::Design;
         }
-        if self.fields(cx).as_ref().ok() == Some(&self.source.fields)
+        let Ok(fields) = self.fields(cx) else
+        {
+            self.error = Some("한글 입력을 확정하거나 취소한 뒤 다시 시도하세요.".to_owned());
+            cx.notify();
+            return true;
+        };
+        if fields == self.source.fields
         {
             return false;
         }
-        self.closing_window = Some(closing_window);
+        self.departure = Some(action);
         self.stay_focus.focus(window, cx);
         cx.notify();
         true
@@ -164,8 +187,8 @@ impl Workspace
     /// @brief 설계 탐색 영역에서 기본 적층 검토로 이동한다.
     pub(super) fn stack_editor_button(&self, cx: &mut Context<Self>) -> Stateful<Div>
     {
-        control("open-stack-editor", "기본 적층", 47)
-            .on_click(cx.listener(|workspace, _, window, cx| workspace.open_stack_editor(window, cx)))
+        self.physical_entry(super::physical_navigation::Page::Stack, "open-stack-editor",
+            Self::open_stack_editor, cx)
     }
 
     /// @brief 명령 찾기와 탐색 버튼에서 동일한 개정과 열려 있는 편집을 검사한다.
@@ -206,7 +229,7 @@ impl Workspace
         {
             return;
         };
-        if editor.applied.is_some() || editor.closing_window.is_some()
+        if editor.applied.is_some() || editor.departure.is_some()
         {
             return;
         }
@@ -235,7 +258,7 @@ impl Workspace
         {
             return;
         };
-        if editor.applied.is_some() || editor.closing_window.is_some()
+        if editor.applied.is_some() || editor.departure.is_some()
         {
             return;
         }
@@ -266,7 +289,7 @@ impl Workspace
         {
             return;
         };
-        if editor.closing_window.is_some()
+        if editor.departure.is_some()
         {
             return;
         }
@@ -298,13 +321,13 @@ impl Workspace
     /// @brief 본창을 닫기 전에 입력과 적용된 개정을 보호한다.
     pub(super) fn block_stack_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool
     {
-        self.stack_editor.as_mut().is_some_and(|editor| editor.confirm_close(true, window, cx))
+        self.stack_editor.as_mut().is_some_and(|editor| editor.confirm_departure(Departure::Window, window, cx))
     }
 
     /// @brief 입력을 변경하지 않았거나 이미 적용한 개정은 설계로 곧바로 돌아간다.
     fn close_stack(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.stack_editor.as_mut().is_some_and(|editor| !editor.confirm_close(false, window, cx))
+        if self.stack_editor.as_mut().is_some_and(|editor| !editor.confirm_departure(Departure::Design, window, cx))
         {
             self.finish_stack(window, cx);
         }
@@ -313,12 +336,17 @@ impl Workspace
     /// @brief 입력을 버리기로 확인한 동작만 재개한다.
     fn discard_stack(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(closing_window) = self.stack_editor.as_ref().and_then(|editor| editor.closing_window) else
+        let Some(action) = self.stack_editor.as_mut().and_then(|editor| editor.departure.take()) else
         {
             return;
         };
+        if action == Departure::Reset
+        {
+            self.reset_stack(window, cx);
+            return;
+        }
         self.finish_stack(window, cx);
-        if closing_window && self.prepare_window_close(window, cx)
+        if action == Departure::Window && self.prepare_window_close(window, cx)
         {
             window.remove_window();
         }

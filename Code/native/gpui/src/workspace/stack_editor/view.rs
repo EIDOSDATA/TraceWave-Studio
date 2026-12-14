@@ -1,7 +1,7 @@
 //! @brief 기본 적층 원본, 검토 단면과 사용자 입력을 하나의 대화상자에서 비교한다.
 
 use super::model::{Fields, rows};
-use super::{StackEditor, Workspace, control, section};
+use super::{Departure, StackEditor, Workspace, control, section};
 use crate::workspace::{label, section_title};
 use gpui::{Context, Div, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px, relative, rgb};
 
@@ -34,9 +34,9 @@ impl StackEditor
         let dialog = div().id("stack-editor").accessibility_id("stack-editor")
             .role(Role::Dialog).aria_label("기본 적층 검토").w_full().flex_1().min_h_0().flex().flex_col().gap_2()
             .on_key_down(cx.listener(Workspace::stack_key));
-        if let Some(closing_window) = self.closing_window
+        if let Some(action) = self.departure
         {
-            return dialog.child(self.departure(closing_window, cx));
+            return dialog.child(self.departure(action, cx));
         }
         let report = self.review.as_ref().map_or(&self.source.report, |review| &review.report);
         let diagram = area().child(section::diagram(report));
@@ -99,7 +99,8 @@ impl StackEditor
                 .child(label("stack-scope-label", "총두께 범위".to_owned()))
                 .child(div().id("stack-scopes").role(Role::Group).aria_label("총두께 범위")
                     .flex().flex_wrap().gap_1().children(scopes))
-                .child(self.reason.clone());
+                .child(div().id("stack-reason-row").anchor_scroll(Some(self.reason_anchor.clone()))
+                    .w_full().child(self.reason.clone()));
         }
         if let Some(review) = &self.review
         {
@@ -154,29 +155,35 @@ impl StackEditor
         div().w_full().flex().flex_wrap().gap_2()
             .child(primary.track_focus(&self.action_focus).bg(rgb(0xdceaf8)))
             .when(self.applied.is_none(), |bar| bar.child(control("stack-reset", "입력 되돌리기", 7)
-                .on_click(cx.listener(|workspace, _, window, cx| workspace.reset_stack(window, cx)))))
+                .on_click(cx.listener(|workspace, _, window, cx|
+                {
+                    if workspace.stack_editor.as_mut().is_some_and(|editor|
+                        !editor.confirm_departure(Departure::Reset, window, cx))
+                    {
+                        workspace.reset_stack(window, cx);
+                    }
+                }))))
             .child(control("stack-close", "설계로 돌아가기", 8)
                 .on_click(cx.listener(|workspace, _, window, cx| workspace.close_stack(window, cx))))
     }
 
-    /// @brief 창 종료와 설계 복귀 시 미적용 입력을 버릴지 직접 선택한다.
-    fn departure(&self, closing_window: bool, cx: &mut Context<Workspace>) -> Div
+    /// @brief 입력을 버리면 이동할 곳과 저장값 복원 여부를 명시한다.
+    fn departure(&self, target: Departure, cx: &mut Context<Workspace>) -> Div
     {
-        let action = if closing_window
+        let action = match target
         {
-            "입력 버리고 창 닫기"
-        }
-        else
-        {
-            "입력 버리고 설계로"
+            Departure::Reset => "입력 버리고 저장값 복원",
+            Departure::Window => "입력 버리고 창 닫기",
+            Departure::Design => "입력 버리고 설계로",
         };
         area().w_full().child(section_title("적용하지 않은 적층 입력이 있습니다"))
-            .child(label("stack-leave-project", self.title.to_string()))
-            .child(label("stack-leave-saved", format!("저장값  {}", description(&self.source.fields))))
-            .when_some(self.fields(cx).ok(), |panel, fields| panel
-                .child(label("stack-leave-input", format!("입력값  {}", description(&fields))))
-                .child(label("stack-leave-reason", format!("변경 사유  {}", fields.reason))))
-            .child(div().flex().flex_wrap().gap_2()
+            .child(div().id("stack-leave-details").min_h_0().overflow_y_scroll().flex().flex_col().gap_2()
+                .child(label("stack-leave-project", self.title.to_string()))
+                .child(label("stack-leave-saved", format!("저장값  {}", description(&self.source.fields))))
+                .when_some(self.fields(cx).ok(), |panel, fields| panel
+                    .child(label("stack-leave-input", format!("입력값  {}", description(&fields))))
+                    .child(label("stack-leave-reason", format!("변경 사유  {}", fields.reason)))))
+            .child(div().flex().flex_none().flex_wrap().gap_2()
                 .child(control("stack-stay", "계속 편집", 1).track_focus(&self.stay_focus)
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.keep_stack(window, cx))))
                 .child(control("stack-discard", action, 2)
@@ -194,7 +201,7 @@ impl Workspace
             return;
         };
         let key = &event.keystroke;
-        if key.key == "escape" && editor.closing_window.is_some()
+        if key.key == "escape" && editor.departure.is_some()
         {
             self.keep_stack(window, cx);
         }
@@ -222,14 +229,14 @@ impl Workspace
     {
         if let Some(editor) = &mut self.stack_editor
         {
-            editor.closing_window = None;
+            editor.departure = None;
             editor.nominal.read(cx).focus.clone().focus(window, cx);
             cx.notify();
         }
     }
 
     /// @brief 저장된 원본을 바꾸지 않고 입력란만 초기 상태로 되돌린다.
-    fn reset_stack(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn reset_stack(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(editor) = &mut self.stack_editor
         {

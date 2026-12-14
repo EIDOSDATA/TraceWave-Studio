@@ -2,7 +2,7 @@
 
 use super::{Pane, Workspace, control, label, named_control, section_title};
 use draft::Draft;
-use gpui::{Context, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window, prelude::*};
+use gpui::{Context, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window};
 use model::{Review, Source, rows, text};
 use serde_json::Value;
 use tracewave_core::{Error, MoveReceipt};
@@ -12,6 +12,7 @@ mod departure;
 mod draft;
 mod form;
 mod model;
+mod opening_preview;
 mod review;
 mod view;
 
@@ -121,8 +122,8 @@ impl Workspace
     /// @brief 설계 탐색에서 선택할 표면층 편집 진입점이다.
     pub(super) fn surface_editor_button(&self, cx: &mut Context<Self>) -> Stateful<Div>
     {
-        control("open-surface-editor", "표면층과 개구", 48)
-            .on_click(cx.listener(|workspace, _, window, cx| workspace.open_surface_editor(window, cx)))
+        self.physical_entry(super::physical_navigation::Page::Surface, "open-surface-editor",
+            Self::open_surface_editor, cx)
     }
 
     /// @brief 저장된 기판에서 기존 표면층 또는 신규 입력 양식을 연다.

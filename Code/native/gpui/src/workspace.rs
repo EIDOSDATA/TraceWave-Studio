@@ -95,6 +95,7 @@ pub struct Workspace
     conductor_name_focus: Option<FocusHandle>,
     geometry_draft: Option<draw_geometry::Draft>,
     drawing_tool_focus: Option<[FocusHandle; 2]>,
+    physical_focus: Option<[FocusHandle; 5]>,
     zoom: f64,
     selected: Option<Uuid>,
     geometry_properties: Option<geometry_properties::GeometryProperties>,
@@ -346,6 +347,7 @@ impl Workspace
             conductor_name_focus: None,
             geometry_draft: None,
             drawing_tool_focus: None,
+            physical_focus: None,
             zoom: 1.0,
             selected: None,
             geometry_properties: None,
@@ -1095,6 +1097,8 @@ impl Render for Workspace
         }
         self.geometry_property_focus.get_or_insert_with(|| cx.focus_handle().tab_index(46).tab_stop(true));
         self.entity_focus.get_or_insert_with(|| design_panels::EntityRows::new(window, cx));
+        self.physical_focus.get_or_insert_with(|| [47, 48, 49, 50, 51]
+            .map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
         self.drawing_tool_focus.get_or_insert_with(|| [33, 34].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
         self.board_save_focus.get_or_insert_with(|| focus_reveal::FocusTarget::new(5, window, cx));
         self.name_list_focus.get_or_insert_with(|| cx.focus_handle().tab_index(43).tab_stop(true));

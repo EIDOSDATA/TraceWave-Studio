@@ -159,7 +159,8 @@ impl SurfaceEditor
                 })));
         }
         panel = panel.child(section_title("사각 개구"))
-            .child(label("surface-open-guide", "한 줄에 X Y 폭 길이 · mm · 미정은 - · 최대 8개".to_owned()));
+            .child(label("surface-open-guide", "한 줄에 X Y 폭 길이 · mm · 미정은 - · 최대 8개".to_owned()))
+            .child(self.opening_preview(cx));
         for (index, input) in self.draft.openings.iter().enumerate()
         {
             panel = panel.child(input.render())

@@ -9,6 +9,7 @@ use uuid::Uuid;
 pub(super) enum Departure
 {
     Select(Option<Uuid>),
+    Reset(Option<Uuid>),
     Design,
     Window,
 }
@@ -18,6 +19,11 @@ impl SurfaceEditor
     /// @brief 미적용 입력과 적용 후 미저장 개정을 구분한다.
     fn block(&mut self, action: Departure, window: &mut Window, cx: &mut Context<Workspace>) -> bool
     {
+        if self.departure.is_some()
+        {
+            self.stay_focus.focus(window, cx);
+            return true;
+        }
         if self.applied.is_some()
         {
             if action == Departure::Window
@@ -34,7 +40,13 @@ impl SurfaceEditor
             self.focus_input(window, cx);
             return true;
         }
-        if self.draft.current(cx).as_ref().ok() == Some(&self.source.fields)
+        let Ok(fields) = self.draft.current(cx) else
+        {
+            self.error = Some("한글 입력을 확정하거나 취소한 뒤 다시 시도하세요.".to_owned());
+            cx.notify();
+            return true;
+        };
+        if fields == self.source.fields
         {
             return false;
         }
@@ -49,6 +61,8 @@ impl SurfaceEditor
     {
         let discard = match action
         {
+            Departure::Reset(Some(_)) => "입력 버리고 저장값 복원",
+            Departure::Reset(None) => "입력 버리고 새 표면층 초기화",
             Departure::Window => "입력 버리고 창 닫기",
             Departure::Design => "입력 버리고 설계로",
             Departure::Select(None) => "입력 버리고 새 표면층 열기",
@@ -57,13 +71,14 @@ impl SurfaceEditor
         let name = text(&self.source.fields.values["name"]);
         div().w_full().flex().flex_col().gap_3().p_3()
             .child(section_title("적용하지 않은 표면층 입력이 있습니다"))
-            .child(label("surface-leave-project", self.title.to_string()))
-            .child(label("surface-leave-original", format!("저장한 이름 {name} · 개구 {}개", self.source.fields.openings.len())))
-            .when_some(self.draft.current(cx).ok(), |panel, draft| panel
-                .child(label("surface-leave-draft", format!("입력한 이름 {} · 개구 {}개",
-                    text(&draft.values["name"]), draft.openings.len())))
-                .child(label("surface-leave-reason", format!("변경 사유  {}", draft.reason))))
-            .child(div().flex().flex_wrap().gap_2()
+            .child(div().id("surface-leave-details").min_h_0().overflow_y_scroll().flex().flex_col().gap_2()
+                .child(label("surface-leave-project", self.title.to_string()))
+                .child(label("surface-leave-original", format!("저장한 이름 {name} · 개구 {}개", self.source.fields.openings.len())))
+                .when_some(self.draft.current(cx).ok(), |panel, draft| panel
+                    .child(label("surface-leave-draft", format!("입력한 이름 {} · 개구 {}개",
+                        text(&draft.values["name"]), draft.openings.len())))
+                    .child(label("surface-leave-reason", format!("변경 사유  {}", draft.reason)))))
+            .child(div().flex().flex_none().flex_wrap().gap_2()
                 .child(control("surface-stay", "계속 편집", 1).track_focus(&self.stay_focus)
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.keep_surface(window, cx))))
                 .child(control("surface-discard", discard, 2)
@@ -113,7 +128,7 @@ impl Workspace
     {
         match action
         {
-            Departure::Select(id) => self.load_surface(id, window, cx),
+            Departure::Select(id) | Departure::Reset(id) => self.load_surface(id, window, cx),
             Departure::Design => self.finish_surface(window, cx),
             Departure::Window =>
             {
