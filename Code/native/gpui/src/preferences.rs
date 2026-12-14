@@ -11,9 +11,14 @@ use crate::workspace::{label, section_title};
 
 mod accessibility;
 mod actions;
+mod close;
 mod docking;
 mod keyboard;
 mod reveal;
+mod status;
+mod tabs;
+
+pub(crate) use close::allow_main_close;
 pub(crate) use accessibility::{SystemColors, system_colors};
 pub(crate) use keyboard::Command as ShortcutCommand;
 
@@ -68,7 +73,9 @@ pub(super) struct PreferencesView
     controls: docking::Controls,
     commands: actions::Commands,
     writing: bool,
-    display_focus: FocusHandle,
+    tab_focus: [FocusHandle; tabs::COUNT],
+    query_generation: uuid::Uuid,
+    review: Option<FocusHandle>,
     section: Section,
     body_scroll: ScrollHandle,
     shortcut_query: Entity<Note>,
@@ -76,7 +83,7 @@ pub(super) struct PreferencesView
     capturing_shortcut: bool,
     keyboard: keyboard::Controls,
     _observe_shortcut_query: Subscription,
-    status: Option<(String,bool)>,
+    status: Option<status::Notice>,
 }
 
 impl PreferencesView
@@ -86,10 +93,11 @@ impl PreferencesView
         let directory = settings_directory();
         let read = directory.as_ref().ok_or_else(|| "사용자 상태 폴더를 찾을 수 없습니다.".to_owned())
             .and_then(|path| DesktopPreferences::read_with_docking(path).map_err(|error| error.to_string()));
-        let (saved, original_layout, status) = match read
+        let applied = (current(cx), layout(cx));
+        let (saved, original_layout, status) = match status::editable_selection(applied, read)
         {
             Ok((saved, layout)) => (Some(saved), layout, None),
-            Err(error) => (None, layout(cx), Some((error, true))),
+            Err(error) => (None, applied.1, Some(status::Notice::read_only(error))),
         };
         cx.observe_window_activation(window, |view, window, cx|
         {
@@ -99,8 +107,8 @@ impl PreferencesView
             }
             cx.notify();
         }).detach();
-        let display_focus = cx.focus_handle().tab_index(1).tab_stop(true);
-        display_focus.focus(window,cx);
+        let tab_focus = std::array::from_fn(|index| cx.focus_handle().tab_index(1 + index as isize).tab_stop(true));
+        tab_focus[0].focus(window, cx);
         let shortcut_query = cx.new(|cx| Note::new("preferences-key-query", "명령 검색 · 이름 또는 단축키", cx).with_tab_index(10));
         let observe_shortcut_query = cx.observe(&shortcut_query, |view, query, cx|
         {
@@ -118,17 +126,12 @@ impl PreferencesView
             original_layout,
             draft_layout: original_layout,
             controls, commands: actions::Commands::new(cx),
-            directory, saved, draft: saved.unwrap_or_else(|| current(cx)), writing: false, display_focus,
+            directory, saved, draft: saved.unwrap_or_else(|| current(cx)), writing: false,
+            tab_focus, query_generation: uuid::Uuid::new_v4(), review: None,
             section: Section::Display, body_scroll, shortcut_query, shortcut_selection: ShortcutCommand::Palette,
             capturing_shortcut: false, keyboard,
             _observe_shortcut_query: observe_shortcut_query, status,
         }
-    }
-
-    /// @brief 저장 작업이 진행되는 동안에는 설정 창을 닫지 않는다.
-    pub(super) fn can_close(&self) -> bool
-    {
-        !self.writing
     }
 
     /// @brief 갱신을 기록한 뒤에만 모든 열린 데스크톱 창에 표시 설정을 적용한다.
@@ -147,8 +150,9 @@ impl PreferencesView
         let docking = self.draft_layout;
         let original = self.original_layout;
         self.reset_key_input();
+        self.review = None;
         self.writing = true;
-        self.status = Some(("환경설정 저장 중".to_owned(),false));
+        self.status = Some(status::Notice::progress("환경설정 저장 중"));
         cx.spawn(async move |entity, cx|
         {
             let outcome = cx.background_executor().spawn(async move
@@ -165,11 +169,11 @@ impl PreferencesView
                     {
                         view.saved = Some(selected);
                         view.original_layout = docking;
-                        view.status = Some(("환경설정을 적용했습니다.".to_owned(),false));
+                        view.status = Some(status::Notice::progress("환경설정을 적용했습니다."));
                         cx.set_global(Applied(selected, docking));
                         cx.refresh_windows();
                     }
-                    Err(error) => view.status = Some((format!("환경설정 저장 실패. {error}"),true)),
+                    Err(error) => view.status = Some(status::Notice::failure(error)),
                 }
                 cx.notify();
             });
@@ -184,7 +188,7 @@ impl PreferencesView
         {
             self.commands.invalidate();
             update(&mut self.draft);
-            self.status = None;
+            self.after_edit();
             cx.notify();
         }
     }
@@ -213,38 +217,7 @@ impl Render for PreferencesView
             self.stop_capture();
         }
         let colors = system_colors(current(cx));
-        let mut tabs = div().id("preferences-sections").role(Role::TabList).aria_label("환경설정 항목")
-            .w_full().flex().flex_wrap().gap_1()
-            .when(colors.is_none(), |tabs| tabs.border_b_1().border_color(rgb(0xd5deea)));
-        for (index, (section,title,id)) in [
-            (Section::Display,"화면 배치","preferences-display"),
-            (Section::Keyboard,"키보드","preferences-keyboard"),
-            (Section::Accessibility,"색상과 접근성","preferences-accessibility"),
-        ].into_iter().enumerate()
-        {
-            let selected = self.section == section;
-            let tab = accessibility::system_control(id, title, 1 + index as isize, colors, selected).role(Role::Tab).aria_selected(selected)
-                .when(section == Section::Display, |tab| tab.track_focus(&self.display_focus))
-                .when(colors.is_none(), |tab| tab.rounded(px(0.)).border_color(rgb(0xffffff)).bg(rgb(0xffffff))
-                    .focus(|style| style.border_color(rgb(0x1464ce)).bg(rgb(0xe7f1ff))))
-                .when(colors.is_none() && selected, |tab| tab.border_b_2().border_color(rgb(0x1464ce)).text_color(rgb(0x1157b3)));
-            tabs = tabs.child(tab
-                .on_click(cx.listener(move |view, _, window, cx|
-                {
-                    view.reset_key_input();
-                    view.section = section;
-                    view.body_scroll.set_offset(Default::default());
-                    if section == Section::Keyboard
-                    {
-                        view.shortcut_query.read(cx).focus.clone().focus(window, cx);
-                    }
-                    if section == Section::Accessibility
-                    {
-                        view.controls.focus_accessibility(window, cx);
-                    }
-                    cx.notify();
-                })));
-        }
+        let tabs = self.tabs(colors, cx);
         super::panel().p_3().gap_2()
             .when(colors.is_none(), |panel| panel.bg(rgb(0xffffff)).text_color(rgb(0x20344c)))
             .when_some(colors, |panel, colors| panel.bg(rgb(colors.background)).text_color(rgb(colors.foreground)))
@@ -265,10 +238,13 @@ impl Render for PreferencesView
                 {
                     return;
                 }
-                if event.keystroke.key == "escape" && !event.is_held && view.can_close()
+                if event.keystroke.key == "escape"
                 {
                     cx.stop_propagation();
-                    window.remove_window();
+                    if !event.is_held && !event.keystroke.modifiers.modified()
+                    {
+                        view.escape(window, cx);
+                    }
                 }
                 else if matches!(event.keystroke.key.as_str(), "pageup" | "pagedown")
                 {

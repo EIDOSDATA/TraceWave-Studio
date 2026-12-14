@@ -546,8 +546,9 @@ fn open_preferences_window(cx: &mut App) -> gpui::Result<WindowHandle<preference
     cx.open_window(window_options("TraceWave Studio · 환경설정", bounds), |window, cx| {
         let view = cx.new(|cx| preferences::PreferencesView::new(window, cx));
         let owner = view.downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            owner.update(cx, |view, _| view.can_close()).unwrap_or(true)
+        window.on_window_should_close(cx, move |window, cx|
+        {
+            owner.update(cx, |view, cx| view.request_close(window, cx)).unwrap_or(true)
         });
         view
     })
@@ -648,7 +649,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                         {
                             return false;
                         }
-                        if !environment::allow_main_close(cx)
+                        if !environment::allow_main_close(cx) || !preferences::allow_main_close(cx)
                         {
                             return false;
                         }
@@ -698,7 +699,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                 if view.preferences_window.is_some_and(|preferences| preferences.window_id() == closed)
                 {
                     view.preferences_window = None;
-                    view.preferences_button.focus(window, cx);
+                    if view.preferences_button.is_rendered(window)
+                    {
+                        view.preferences_button.focus(window, cx);
+                    }
                     window.activate_window();
                     cx.notify();
                 }

@@ -57,7 +57,7 @@ impl LayoutRow
         let mut panels = div().w_full().grid().grid_cols(4);
         for (index, title) in self.panes.iter().enumerate()
         {
-            panels = panels.child(div().flex().items_center().justify_center().py_1().child(*title)
+            panels = panels.child(div().flex().items_center().justify_center().child(*title)
                 .when(index == 1, |cell| cell.col_span(2).border_x_1().border_color(rgb(line))
                     .bg(rgb(center)).text_color(rgb(ink))));
         }
@@ -76,26 +76,47 @@ pub(super) fn scope(layout: DesktopDocking) -> &'static str
 {
     if layout.shared
     {
-        "공유 중 · 결과 전용 값 유지"
+        "공유 · 결과값 유지"
     }
     else
     {
-        "개별 배치 · 설계와 결과 분리"
+        "개별 배치"
     }
 }
 
-/// @brief 실제로 지정한 키를 동작 이름 오른쪽에 정렬한다.
-pub(super) fn shortcuts(keys: DesktopShortcuts, colors: Option<SystemColors>) -> Div
+/// @brief 좁은 창에서도 바꾼 키를 먼저 확인하고 현재 동작하는 키와 구분한다.
+pub(super) fn bindings(applied: DesktopShortcuts, draft: DesktopShortcuts) -> [(&'static str, &'static str, String, bool); 4]
 {
-    let mut list = div().w_full().flex().flex_col().gap_1();
-    for (id, title, command) in [
+    let mut rows = [
         ("preferences-display-palette", "명령 찾기", ShortcutCommand::Palette),
         ("preferences-display-region", "영역 간 이동", ShortcutCommand::Region),
         ("preferences-display-rename", "선택 객체 이름 변경", ShortcutCommand::Rename),
         ("preferences-display-cancel", "입력 취소", ShortcutCommand::Cancel),
-    ]
+    ].map(|(id, title, command)|
     {
-        let key = command.shortcut(keys);
+        let old = command.shortcut(applied);
+        let new = command.shortcut(draft);
+        let changed = old != new;
+        let key = if changed
+        {
+            format!("적용 {old} · 초안 {new}")
+        }
+        else
+        {
+            old
+        };
+        (id, title, key, changed)
+    });
+    rows.sort_by_key(|row| !row.3);
+    rows
+}
+
+/// @brief 적용 완료 후에는 원래 명령 순서와 단일 키 표시로 돌아간다.
+pub(super) fn shortcuts(applied: DesktopShortcuts, draft: DesktopShortcuts, colors: Option<SystemColors>) -> Div
+{
+    let mut list = div().w_full().flex().flex_col();
+    for (id, title, key, _) in bindings(applied, draft)
+    {
         let caption = format!("{title}    {key}");
         let line = colors.map_or(0xc8d5e4, |palette| palette.foreground);
         list = list.child(div().id(id).accessibility_id(id).role(Role::Label)

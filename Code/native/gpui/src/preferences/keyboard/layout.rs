@@ -29,7 +29,9 @@ impl PreferencesView
         }
         div().flex().flex_wrap().gap_2()
             .child(div().min_w(px(220.)).flex_1().flex().flex_col().gap_1()
-                .child(self.keyboard.track(controls::SEARCH, self.shortcut_query.clone())))
+                .child(self.keyboard.track(controls::SEARCH, div()
+                    .id(format!("preferences-search-{}", self.query_generation))
+                    .w_full().child(self.shortcut_query.clone()))))
             .child(div().min_w_0().flex().flex_col().gap_1()
                 .child(system_label("preferences-shortcut-scope", "적용 범위".to_owned(), colors))
                 .child(choices))

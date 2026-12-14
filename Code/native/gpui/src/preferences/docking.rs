@@ -66,6 +66,8 @@ impl PreferencesView
     {
         let layout = self.draft_layout;
         let keys = self.draft.shortcuts;
+        let applied = current(cx).shortcuts;
+        let heading = if applied == keys {"현재 단축키"} else {"단축키 · 변경 먼저"};
         let primary = if layout.shared
         {
             "두 화면 패널 좌우 바꾸기"
@@ -85,6 +87,11 @@ impl PreferencesView
         let control = |index: usize, id: &'static str, title: &'static str, selected: bool,
                        update: fn(&mut Self), cx: &mut Context<Self>|
         {
+            if self.saved.is_none()
+            {
+                let state = if selected {"켬"} else {"끔"};
+                return div().child(div().id(format!("{id}-value")).child(format!("{title} · {state}")));
+            }
             let button = toggle(self.commands.key(id), title, selected, 4 + index as isize, colors);
             self.controls.track(index, self.change(id, button, update, cx))
         };
@@ -106,17 +113,19 @@ impl PreferencesView
                     |view| view.draft_layout.results_summary_hidden = !view.draft_layout.results_summary_hidden, cx)))
             .child(control(6, "preferences-display-hints", HINTS_LABEL, self.draft.keyboard_hints,
                 |view| view.draft.keyboard_hints = !view.draft.keyboard_hints, cx))
-            .child(self.controls.track(7, self.change(reset, reset_button,
-                |view| view.draft_layout = DesktopDocking::default(), cx)));
-        let info = div().min_w(px(250.)).flex_1().flex().flex_col().gap_1()
-            .child(section_title("배치 미리보기").text_sm())
-            .child(system_label("preferences-layout-scope", preview::scope(layout).to_owned(), colors))
+            .when(self.saved.is_some(), |panel|
+            {
+                panel.child(self.controls.track(7, self.change(reset, reset_button,
+                    |view| view.draft_layout = DesktopDocking::default(), cx)))
+            });
+        let info = div().min_w(px(250.)).flex_1().flex().flex_col().gap(px(1.))
+            .child(system_label("preferences-layout-scope", format!("미리보기 · {}", preview::scope(layout)), colors))
             .child(LayoutRow::new(layout, false).draw("preferences-preview-design", colors))
             .child(LayoutRow::new(layout, true).draw("preferences-preview-results", colors))
             .child(system_label("preferences-layout-recovery",
-                "좁은 창은 탭이나 세로로 표시합니다.".to_owned(), colors))
-            .child(section_title("현재 단축키").text_sm().mt_1())
-            .child(preview::shortcuts(keys, colors));
+                "좁은 창은 탭 또는 세로 배치".to_owned(), colors))
+            .child(section_title(heading).text_sm())
+            .child(preview::shortcuts(applied, keys, colors));
         div().w_full().min_w_0().flex().flex_col().gap_2().text_sm()
             .child(system_label("preferences-display-policy",
                 "사용자 표시 설정입니다. 프로젝트의 단위와 물리 조건은 유지합니다.".to_owned(), colors))
@@ -138,7 +147,7 @@ impl PreferencesView
             {
                 view.commands.invalidate();
                 update(view);
-                view.status = None;
+                view.after_edit();
                 cx.notify();
             }
         })

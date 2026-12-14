@@ -12,6 +12,11 @@ impl PreferencesView
         let option = |index: usize, id: &'static str, caption: &'static str, checked: bool,
                       change: fn(&mut DesktopPreferences), cx: &mut Context<Self>|
         {
+            if self.saved.is_none()
+            {
+                let state = if checked {"켬"} else {"끔"};
+                return div().id(format!("{id}-value")).child(format!("{caption} · {state}")).into_any_element();
+            }
             let button = toggle(self.commands.key(id), caption, checked, 4 + index as isize, colors);
             let button = self.commands.bind(id, button, cx, move |view, _, cx|
             {
@@ -20,7 +25,7 @@ impl PreferencesView
                     view.edit(change, cx);
                 }
             });
-            self.controls.track(index, button)
+            self.controls.track(index, button).into_any_element()
         };
         let scale = |larger: bool|
         {

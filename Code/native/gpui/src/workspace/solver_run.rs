@@ -62,7 +62,7 @@ impl Workspace
     /// @brief 본창 종료 전 작업자 회수와 상태 저장을 완료하고 기록 실패를 본창에 표시한다.
     pub(crate) fn stop_solver_for_close(&mut self, cx: &mut Context<Self>) -> bool
     {
-        if !crate::environment::allow_main_close(cx)
+        if !crate::environment::allow_main_close(cx) || !crate::preferences::allow_main_close(cx)
         {
             return false;
         }

@@ -1,7 +1,7 @@
 //! @brief 환경설정 초안에 연결한 명령과 고정 하단 단추의 초점을 관리한다.
 
 use super::{DesktopDocking, DesktopPreferences, PreferencesView, SystemColors, accessibility};
-use gpui::{AccessibleAction, Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{AccessibleAction, ClickEvent, Context, Div, FocusHandle, Stateful, Window, div, prelude::*, px, rgb};
 use std::rc::Rc;
 use uuid::Uuid;
 
@@ -22,6 +22,12 @@ impl Commands
             generation: Uuid::new_v4(),
             footer: std::array::from_fn(|index| cx.focus_handle().tab_index(25 + index as isize).tab_stop(true)),
         }
+    }
+
+    /// @brief 검토를 시작할 때 변경 취소 대신 계속 편집에 초점을 둔다.
+    pub(super) fn focus_continue(&self, window: &mut Window, cx: &mut Context<PreferencesView>)
+    {
+        self.footer[0].focus(window, cx);
     }
 
     /// @brief 원래 값이나 탭으로 돌아온 경우에도 이전 명령은 사용할 수 없다.
@@ -52,7 +58,15 @@ impl Commands
         }));
         let click = action.clone();
         button.accessibility_id(id)
-            .on_click(move |_, window, cx| click(&(), window, cx))
+            .on_click(move |event, window, cx|
+            {
+                // @brief 계속 편집과 같은 위치에 나타난 전체 기본값은 새로 누를 때만 실행한다.
+                if id == "preferences-default" && let ClickEvent::Mouse(mouse) = event && mouse.up.click_count > 1
+                {
+                    return;
+                }
+                click(&(), window, cx);
+            })
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| action(&(), window, cx))
     }
 }
@@ -74,42 +88,31 @@ impl PreferencesView
     /// @brief 상태는 왼쪽, 취소와 적용은 오른쪽에 두고 좁은 창에서는 다음 줄을 사용한다.
     pub(super) fn footer(&self, colors: Option<SystemColors>, cx: &mut Context<Self>) -> Div
     {
-        let dirty = self.saved.is_some_and(|saved| saved != self.draft || self.original_layout != self.draft_layout);
-        let (message, role) = match &self.status
-        {
-            Some((text, true)) => (text.clone(), Role::Alert),
-            Some((text, false)) => (text.clone(), Role::Status),
-            None if dirty => ("미적용 환경설정".to_owned(), Role::Status),
-            None => ("저장된 환경설정".to_owned(), Role::Status),
-        };
-        let (message, detail, role) = if let Some(rejection) = &self.keyboard.rejection
-        {
-            let (notice, detail) = rejection.notice(self.draft.shortcuts);
-            (notice, detail, Role::Alert)
-        }
-        else
-        {
-            if self.saved.is_none()
-            {
-                let cause = message.strip_prefix("E_CONFLICT ").unwrap_or(&message);
-                (format!("읽기 전용 · {cause}"), format!("읽기 전용 · {message}"), role)
-            }
-            else if let Some(cause) = message.strip_prefix("환경설정 저장 실패. E_CONFLICT ")
-            {
-                (format!("저장 실패 · {cause}"), message, role)
-            }
-            else
-            {
-                (message.clone(), message, role)
-            }
-        };
+        let dirty = self.dirty();
+        let (message, detail, role) = self.feedback();
         let button = |id: &'static str, title: &'static str, index: usize|
         {
             accessibility::system_frame(self.commands.key(id), title, 25 + index as isize, colors, false)
                 .track_focus(&self.commands.footer[index]).child(title)
                 .focus(|style| style.underline())
         };
-        let reset = button("preferences-default", "전체 기본값", 0);
+        let mut actions = div().flex().flex_wrap().justify_end().gap_2();
+        if self.review.is_some()
+        {
+            let resume = button("preferences-continue", "계속 편집", 0);
+            actions = actions.child(self.commands.bind("preferences-continue", resume, cx, |view, window, cx|
+            {
+                view.resume(window, cx);
+            }));
+        }
+        else if self.saved.is_some()
+        {
+            let reset = button("preferences-default", "전체 기본값", 0);
+            actions = actions.child(self.commands.bind("preferences-default", reset, cx, |view, _, cx|
+            {
+                view.restore_defaults(cx);
+            }));
+        }
         let cancel_title = if dirty
         {
             "변경 취소"
@@ -132,10 +135,12 @@ impl PreferencesView
             button("preferences-apply", "설정 적용", 2)
                 .when(colors.is_none(), |item| item.text_color(rgb(0x50657c)))
         };
-        let actions = div().flex().flex_wrap().justify_end().gap_2()
-            .child(self.commands.bind("preferences-default", reset, cx, |view, _, cx| view.restore_defaults(cx)))
+        let actions = actions
             .child(self.commands.bind("preferences-cancel", cancel, cx, |_, window, _| window.remove_window()))
-            .child(self.commands.bind("preferences-apply", apply, cx, |view, _, cx| view.apply(cx)));
+            .when(self.saved.is_some(), |row|
+            {
+                row.child(self.commands.bind("preferences-apply", apply, cx, |view, _, cx| view.apply(cx)))
+            });
         div().w_full().flex_none().flex().flex_wrap().items_center().justify_between().gap_2().pt_2()
             .border_t_1().border_color(rgb(colors.map_or(0xd5deea, |palette| palette.foreground)))
             .child(div().id("preferences-status").accessibility_id("preferences-status").role(role)

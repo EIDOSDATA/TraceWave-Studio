@@ -84,13 +84,6 @@ pub(super) fn system_frame(
     }
 }
 
-pub(super) fn system_control(
-    id: &'static str, title: &'static str, order: isize, colors: Option<SystemColors>, selected: bool,
-) -> Stateful<Div>
-{
-    system_frame(id, title, order, colors, selected).child(title)
-}
-
 pub(super) fn system_label(id: &'static str, text: String, colors: Option<SystemColors>) -> Stateful<Div>
 {
     label(id, text).when_some(colors, |text, colors| text.text_color(rgb(colors.foreground)))

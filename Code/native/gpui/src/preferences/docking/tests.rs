@@ -63,3 +63,20 @@ fn sharing_restores_individual_layouts_for_every_option_combination()
         assert!(layout == saved);
     }
 }
+
+/// @brief 적용 전에는 바꾼 키부터 두 값을 함께 표시하고 저장 후에는 원래 순서를 되찾는다.
+#[test]
+fn changed_key_leads_with_both_bindings()
+{
+    let mut applied = tracewave_core::DesktopShortcuts::default();
+    applied.rename = 4;
+    let mut draft = applied;
+    draft.rename = 5;
+    let changed = super::preview::bindings(applied, draft);
+    assert_eq!(changed[0].0, "preferences-display-rename");
+    assert_eq!(changed[0].2, "적용 F4 · 초안 F5");
+    assert_eq!(changed[1].0, "preferences-display-palette");
+    let saved = super::preview::bindings(draft, draft);
+    assert_eq!(saved[2].2, "F5");
+    assert!(!saved.iter().any(|row| row.3));
+}
