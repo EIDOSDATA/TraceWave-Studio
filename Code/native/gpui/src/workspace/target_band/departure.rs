@@ -123,8 +123,16 @@ impl Workspace
         {
             if draft.composing
             {
-                self.compact_design.show_properties();
-                self.error = Some("한글 조합을 확정하거나 취소한 뒤 변경 내용을 확인하십시오.".to_owned());
+                let message = "한글 조합을 확정하거나 취소한 뒤 변경 내용을 확인하십시오.".to_owned();
+                if self.pane == Pane::Conditions && let Some(view) = &mut self.conditions
+                {
+                    view.show_input_error(message);
+                }
+                else
+                {
+                    self.compact_design.show_properties();
+                    self.error = Some(message);
+                }
                 draft.focus.focus(window, cx);
                 cx.notify();
                 return true;
@@ -133,6 +141,11 @@ impl Workspace
         }
         else
         {
+            if self.pane == Pane::Conditions && !matches!(action, TargetDeparture::Dismiss)
+                && let Some(view) = &mut self.conditions
+            {
+                view.leave_unchanged(cx);
+            }
             None
         };
         let mut removal = None;
@@ -141,10 +154,8 @@ impl Workspace
         {
             (Some(draft.owner), draft.title, draft.comparisons, draft.focus, draft.applied, None)
         }
-        else if action.saves_before_leaving()
-            && let Some(change) = self.pending_port.as_ref().filter(|change| change.current(&self.project))
+        else if action.saves_before_leaving() && let Some((title, rows, error)) = self.applied_review()
         {
-            let (title, rows, error) = change.review();
             let focus = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
             applied_revision = Some(self.project.head());
             (None, title, rows, focus, true, error)

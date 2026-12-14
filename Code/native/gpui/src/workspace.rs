@@ -283,6 +283,7 @@ impl Workspace
         cx: &mut Context<Self>) -> Result<Uuid>
     {
         if self.design_is_editing() || self.has_input_review() || self.pcb_import_is_open()
+            || self.conditions.as_ref().is_some_and(|view| view.editing_conditions())
             || self.target_band.as_ref().is_some_and(|band| band.has_draft())
             || self.results.as_ref().is_some_and(|view| view.has_edit_draft())
         {

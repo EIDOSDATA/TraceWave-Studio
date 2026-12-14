@@ -10,7 +10,7 @@ use uuid::Uuid;
 /// @brief 화면에서 확인한 기존 값과 초안의 순서 및 단위를 유지한다.
 pub(super) type Comparison = (String, String, String);
 
-/// @brief 이름·그리기·도체 속성·급전 조건의 적용 및 저장 경로를 구별한다.
+/// @brief 설계와 해석 조건 편집의 적용 및 저장 경로를 구별한다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Editor
 {
@@ -18,6 +18,7 @@ pub(super) enum Editor
     Drawing,
     GeometryProperties,
     PortConditions,
+    SolverGrid,
 }
 
 /// @brief 적용 도중 저장만 실패한 경우 원래 명령을 재실행하지 않는다.
@@ -41,6 +42,15 @@ pub(super) struct DesignDraft
     pub(super) applied: bool,
 }
 
+/// @brief 코어가 붙인 진단 번호만 분리하고 사용자가 입력한 일반 문장은 그대로 둔다.
+pub(super) fn input_detail(error: &str) -> &str
+{
+    error.split_once(' ').filter(|(code, _)|
+    {
+        code.starts_with("E_") && code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_' || c.is_ascii_digit())
+    }).map_or(error, |(_, detail)| detail)
+}
+
 /// @brief 앞뒤 공백과 빈 입력도 사용자 값이므로 검토 전에 정규화하지 않는다.
 pub(super) fn changed(title: &str, initial: &str, current: &str) -> Option<Comparison>
 {
@@ -60,6 +70,10 @@ impl Workspace
     /// @brief 실제로 열린 편집기에서만 읽고 다른 화면의 숨은 값을 임의로 적용하지 않는다.
     pub(super) fn design_review(&self, cx: &Context<Self>) -> Option<DesignDraft>
     {
+        if self.pane == Pane::Conditions
+        {
+            return self.conditions.as_ref()?.review_input(cx);
+        }
         if self.pane != Pane::Design
         {
             return None;
@@ -77,6 +91,16 @@ impl Workspace
             return properties.review_input(cx);
         }
         self.port_view.as_ref()?.review_input(cx)
+    }
+
+    /// @brief 패널을 옮겨도 현재 개정에서 실제 적용한 변경만 저장 대상으로 확인한다.
+    pub(super) fn applied_review(&self) -> Option<(String, Vec<Comparison>, Option<String>)>
+    {
+        if let Some(change) = self.pending_port.as_ref().filter(|change| change.current(&self.project))
+        {
+            return Some(change.review());
+        }
+        self.conditions.as_ref()?.applied_review(&self.project)
     }
 
     /// @brief 기존 편집기의 적용·저장과 취소 처리를 그대로 거쳐 선택 복원과 검증 규칙을 유지한다.
@@ -107,6 +131,8 @@ impl Workspace
             (Editor::GeometryProperties, false) => self.close_geometry_properties(window, cx),
             (Editor::PortConditions, true) => return self.apply_reviewed_port(window, cx),
             (Editor::PortConditions, false) => self.discard_port_editor(window, cx),
+            (Editor::SolverGrid, true) => return self.apply_reviewed_grid(window, cx),
+            (Editor::SolverGrid, false) => self.discard_grid_draft(window, cx),
         }
         if self.object_name.is_some() || self.geometry_draft.is_some() || self.geometry_properties.is_some()
         {

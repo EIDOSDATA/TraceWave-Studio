@@ -12,6 +12,7 @@ mod band_adoption;
 mod condition_creation;
 mod condition_layout;
 mod condition_navigation;
+mod departure;
 mod field_draft;
 mod field_recording;
 mod frequency;
@@ -86,6 +87,7 @@ pub(super) struct ConditionsView
     radiation_draft: Option<RadiationDraft>,
     loss_draft: Option<LossDraft>,
     pending: Option<(Uuid, Uuid)>,
+    applied_input: Option<departure::AppliedInput>,
     grid_focus: FocusTarget,
     termination_focus: FocusTarget,
     field_focus: FocusTarget,
@@ -108,7 +110,7 @@ impl ConditionsView
         Self {
             revision: None, section: Section::Frequency, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
             has_runs: false,
-            grid_draft: None, termination_draft: None, field_draft: None, radiation_draft: None, loss_draft: None, pending: None,
+            grid_draft: None, termination_draft: None, field_draft: None, radiation_draft: None, loss_draft: None, pending: None, applied_input: None,
             grid_focus: FocusTarget::new(43, window, cx),
             termination_focus: FocusTarget::new(43, window, cx),
             field_focus: FocusTarget::new(44, window, cx),
@@ -140,6 +142,7 @@ impl ConditionsView
             self.frequency.reset();
             self.target_comparison.clear();
             self.historical.clear();
+            self.applied_input = None;
             self.pending.take().map(|(condition, _)| condition)
         }
         else

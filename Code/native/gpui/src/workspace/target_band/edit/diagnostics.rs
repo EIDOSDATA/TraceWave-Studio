@@ -1,17 +1,9 @@
 //! @brief 검증 실패 후 코어가 알려 준 필드의 입력과 초점을 유지한다.
 
+use crate::workspace::input_review::input_detail;
 use super::{BandDraft, BandFields, Error, FREQUENCIES, Workspace};
 use super::super::criteria::METRICS;
 use gpui::{Context, Div, FocusHandle, Role, Stateful, Window, div, prelude::*, rgb};
-
-/// @brief 코어가 붙인 진단 번호만 분리하고 사용자가 입력한 일반 문장은 그대로 둔다.
-pub(in crate::workspace::target_band) fn input_detail(error: &str) -> &str
-{
-    error.split_once(' ').filter(|(code, _)|
-    {
-        code.starts_with("E_") && code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_' || c.is_ascii_digit())
-    }).map_or(error, |(_, detail)| detail)
-}
 
 /// @brief 입력 오류는 해결 문구를 먼저 표시하고 원본 진단은 접근성 이름과 도구 설명에 유지한다.
 pub(super) fn alert(error: &str) -> Stateful<Div>

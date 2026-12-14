@@ -2,7 +2,7 @@
 
 use super::decision::Decision;
 use super::{Context, PendingTargetInput, Workspace};
-use super::super::edit::diagnostics::input_detail;
+use crate::workspace::input_review::input_detail;
 use crate::workspace::{label, section_title};
 use gpui::{Div, KeyDownEvent, Role, Stateful, div, prelude::*, rems, rgb};
 

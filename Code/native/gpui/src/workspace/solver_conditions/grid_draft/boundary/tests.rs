@@ -3,6 +3,24 @@
 use super::*;
 use serde_json::json;
 
+/// @brief 미정에서 일부 면만 지정한 경우와 다시 미정으로 되돌린 경우를 구분한다.
+#[test]
+fn compares_partial_faces_without_filling_the_remaining_ones()
+{
+    let original = [None; FACES.len()];
+    let mut draft = original;
+    draft[5] = Some("PEC");
+    draft[1] = Some("MUR");
+    let mut rows = Vec::new();
+    assert!(compare_faces(original, draft, &mut rows));
+    assert_eq!(rows, vec![
+        ("X 최대 경계".to_owned(), "미정".to_owned(), "MUR".to_owned()),
+        ("Z 최대 경계".to_owned(), "미정".to_owned(), "PEC".to_owned()),
+    ]);
+    assert!(!compare_faces(original, original, &mut rows));
+    assert_eq!(rows.len(), 2);
+}
+
 /// @brief 기존 혼합 경계의 축별 최소·최대 순서와 생략한 원문을 유지한다.
 #[test]
 fn keeps_all_six_faces_or_the_unspecified_origin()

@@ -110,6 +110,23 @@ impl ObjectDraft
         self.chosen.is_some()
     }
 
+    /// @brief 같은 이름의 대상도 ID와 개구 해시로 구분하고 페이지만 넘긴 경우에는 변경으로 보지 않는다.
+    pub(super) fn review_target(&self, previous: &Value) -> (&'static str, String, String)
+    {
+        let describe = |reference: Option<&Reference>|
+        {
+            let Some(reference) = reference else
+            {
+                return "선택 안 함".to_owned();
+            };
+            let name = self.options.iter().find(|(option, _)| option == reference)
+                .map_or("저장 원본", |(_, name)| name.as_str());
+            format!("{name} · {}", reference.detail())
+        };
+        let original = Reference::read(self.kind, previous, "object_id");
+        (self.kind.label(), describe(original.as_ref()), describe(self.chosen.as_ref()))
+    }
+
     pub(super) fn choice_focus(&self) -> Option<FocusHandle>
     {
         let base = self.page * PAGE;

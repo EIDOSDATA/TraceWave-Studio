@@ -2,6 +2,7 @@
 
 use super::{Workspace, control, label, section_title};
 use super::super::FACES;
+use crate::workspace::input_review::{Comparison, changed};
 use crate::workspace::{FocusTarget, named_control, named_control_frame};
 use gpui::{AccessibleAction, Context, Div, Role, Stateful, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
@@ -13,6 +14,7 @@ type Faces = [Option<&'static str>; FACES.len()];
 
 pub(super) struct BoundaryDraft
 {
+    initial: Faces,
     values: Faces,
     active: usize,
     focus: [FocusTarget; 12],
@@ -55,6 +57,19 @@ fn complete(values: Faces) -> Result<Option<[&'static str; FACES.len()]>>
     Ok(Some(values.map(|mode| mode.unwrap_or_default())))
 }
 
+/// @brief 저장할 수 없는 일부 지정 상태도 버리기 전에 여섯 면의 원래 순서로 비교한다.
+fn compare_faces(initial: Faces, current: Faces, rows: &mut Vec<Comparison>) -> bool
+{
+    let count = rows.len();
+    for (index, face) in FACES.into_iter().enumerate()
+    {
+        let before = initial[index].unwrap_or("미정");
+        let after = current[index].unwrap_or("미정");
+        rows.extend(changed(&format!("{face} 경계"), before, after));
+    }
+    rows.len() != count
+}
+
 impl BoundaryDraft
 {
     /// @brief 면과 모드 및 일괄 조작의 초점 위치를 개별 추적한다.
@@ -62,7 +77,13 @@ impl BoundaryDraft
     {
         let values = saved(raw)?;
         let focus = std::array::from_fn(|index| FocusTarget::new(47 + index as isize, window, cx));
-        Ok(Self { values, active: 0, focus })
+        Ok(Self { initial: values, values, active: 0, focus })
+    }
+
+    /// @brief 면 선택만 바꾼 경우는 제외하고 복귀하면 선택한 면과 초점을 일치시킨다.
+    pub(super) fn review_changes(&self, rows: &mut Vec<Comparison>, _cx: &Context<Workspace>) -> Option<gpui::FocusHandle>
+    {
+        compare_faces(self.initial, self.values, rows).then(|| self.focus[self.active].handle())
     }
 
     pub(super) fn values(&self) -> Result<Option<[&'static str; FACES.len()]>>

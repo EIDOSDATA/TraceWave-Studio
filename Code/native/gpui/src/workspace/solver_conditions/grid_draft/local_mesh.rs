@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 mod gap;
 mod object;
+mod review;
 use gap::GapTarget;
 use object::{ObjectDraft, ObjectKind};
 
@@ -72,6 +73,16 @@ impl LocalMeshDraft
     pub(super) fn is_editing(&self) -> bool
     {
         self.edit.is_some()
+    }
+
+    /// @brief 편집 중인 규칙에 실제 변경이나 조합 중인 문자가 있을 때만 이탈 확인에 포함한다.
+    pub(super) fn review_changes(
+        &self, rows: &mut Vec<crate::workspace::input_review::Comparison>, cx: &Context<Workspace>,
+    ) -> Option<FocusHandle>
+    {
+        let edit = self.edit.as_ref()?;
+        let previous = self.saved.get(edit.index);
+        edit.review(previous, rows, cx)
     }
 
     pub(super) fn composing(&self, cx: &Context<Workspace>) -> bool
@@ -171,6 +182,19 @@ fn issue(index: usize, message: &'static str, field: &str) -> Error
     Error::Diagnostic { code: "E_SCHEMA", message, details: json!({"field_path":path}) }
 }
 
+/// @brief 편집기와 이탈 확인 모두에서 미지정 수량과 실제 숫자 0을 구별한다.
+fn initial_number(value: &Value) -> String
+{
+    if value.is_number()
+    {
+        value.to_string()
+    }
+    else
+    {
+        String::new()
+    }
+}
+
 impl RuleDraft
 {
     fn new(index: usize, previous: &Value, target: RuleTarget, cx: &mut Context<Workspace>) -> Self
@@ -178,7 +202,7 @@ impl RuleDraft
         let widths = std::array::from_fn(|index| {
             let (axis, title) = AXES[index];
             let stored = &previous["max_cell_mm"][axis];
-            let value = if stored.is_number() { stored.to_string() } else { String::new() };
+            let value = initial_number(stored);
             cx.new(|cx| Note::new(format!("solver-local-width-{axis}"), format!("{title} 목표 폭 (mm)"), cx)
                 .with_tab_index(75 + index as isize).with_value(value))
         });

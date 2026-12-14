@@ -2,7 +2,8 @@
 
 use super::{Workspace, control, label, rows, section_title, text, uuid};
 use crate::note::Note;
-use crate::workspace::scroll_focus;
+use crate::workspace::{FocusTarget, TargetDeparture, input_review::Comparison, scroll_focus};
+use super::departure::AppliedInput;
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
     div, prelude::*, px};
 use serde_json::Value;
@@ -11,6 +12,8 @@ use uuid::Uuid;
 
 mod air;
 mod boundary;
+mod departure;
+pub(super) mod feedback;
 mod local_mesh;
 mod symmetry;
 use air::AirDraft;
@@ -40,6 +43,9 @@ pub(super) struct GridDraft
     source_name: String,
     command: Uuid,
     inputs: [Entity<Note>; FIELDS.len()],
+    initial: [String; FIELDS.len()],
+    input_focus: [FocusTarget; FIELDS.len()],
+    rejected: Option<(Vec<Comparison>, FocusHandle)>,
     air: AirDraft,
     symmetry: SymmetryDraft,
     boundary: BoundaryDraft,
@@ -61,15 +67,17 @@ impl GridDraft
             let initial = if value.is_number() { value.to_string() } else { String::new() };
             cx.new(|cx| Note::new(id, title, cx).with_tab_index(34 + index as isize).with_value(initial))
         });
-        let air = AirDraft::new(&record["settings"]["mesh_policy"], cx);
-        let symmetry = SymmetryDraft::new(&record["settings"]["symmetry_plane"], cx);
+        let initial = inputs.each_ref().map(|input| input.read(cx).value().to_owned());
+        let input_focus = inputs.each_ref().map(|input| FocusTarget::for_input(input.read(cx).focus.clone(), window, cx));
+        let air = AirDraft::new(&record["settings"]["mesh_policy"], window, cx);
+        let symmetry = SymmetryDraft::new(&record["settings"]["symmetry_plane"], window, cx);
         let boundary = BoundaryDraft::new(&record["settings"]["boundary_conditions"], window, cx)?;
         let local = LocalMeshDraft::new(rows(&record["settings"]["local_mesh"]), targets, scroll.clone(), cx);
         let apply_focus = cx.focus_handle().tab_index(90).tab_stop(true);
         let actions = ScrollAnchor::for_handle(scroll);
         let reveal = scroll_focus(&apply_focus, &actions, window, cx);
         Ok(Self { revision, source, source_name: text(&record["name"]).to_owned(), command: Uuid::new_v4(), inputs, air, symmetry, boundary,
-            local, apply_focus, actions, _scroll: reveal })
+            initial, input_focus, rejected: None, local, apply_focus, actions, _scroll: reveal })
     }
 
     /// @brief 입력 중인 문자를 확정하기 전에 편집 항목을 숨기거나 초안을 닫지 않는다.
@@ -118,11 +126,20 @@ impl GridDraft
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
+        let error = error.filter(|_|
+        {
+            self.rejected.as_ref().is_none_or(|(rows, _)|
+            {
+                self.review_input(cx).is_some_and(|input| input.comparisons == *rows)
+            })
+        });
         div().flex().flex_col().gap_2()
             .child(label("solver-grid-source", format!("새 격자 조건 · 기준 조건 {}", self.source_name)))
-            .child(self.inputs[0].clone())
-            .child(div().flex().flex_wrap().gap_2().children(self.inputs[1..].iter().map(|input|
-                div().flex_1().min_w(px(195.)).child(input.clone()))))
+            .child(self.field(0, error))
+            .child(div().flex().flex_wrap().gap_2().children((1..FIELDS.len()).map(|index|
+            {
+                self.field(index, error).flex_1().min_w(px(195.))
+            })))
             .child(self.air.render(cx))
             .child(self.symmetry.render(cx))
             .child(self.boundary.render(cx))
@@ -130,8 +147,7 @@ impl GridDraft
             .child(label("solver-grid-estimate-policy",
                 "셀 수와 메모리는 저장 후 미리보기에서 추정합니다. 격자 설정만으로 수렴이나 RF 정확도를 판정할 수 없습니다.".to_owned())
                 .bg(gpui::rgb(0xfff6e6)).p_2())
-            .when_some(error, |pane, error| pane.child(div().id("solver-grid-error").accessibility_id("solver-grid-error")
-                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+            .children(feedback::other(error))
             .child(div().id("solver-grid-actions").anchor_scroll(Some(self.actions.clone())).flex().gap_2()
                 .child(control("solver-grid-apply", "새 조건 적용", 90).track_focus(&self.apply_focus)
                     .on_click(cx.listener(|view, _, window, cx| view.apply_grid_draft(window, cx))))
@@ -205,7 +221,7 @@ impl Workspace
         cx.notify();
     }
 
-    fn apply_grid_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn apply_grid_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
         {
@@ -215,11 +231,13 @@ impl Workspace
         {
             return;
         };
+        let review = draft.review_input(cx);
         match draft.apply(&mut self.project, cx)
         {
             Ok(receipt) =>
             {
                 view.pending = Some((draft.command, receipt.new_revision));
+                view.applied_input = review.map(AppliedInput::new);
                 view.grid_draft = None;
                 view.error = None;
                 self.scroll.set_offset(Default::default());
@@ -231,7 +249,10 @@ impl Workspace
             Err(error) =>
             {
                 self.scroll.set_offset(Default::default());
+                let previous = window.focused(cx);
                 view.error = Some(draft.focus_error(&error, window, cx));
+                let focus = window.focused(cx).filter(|focus| Some(focus) != previous.as_ref());
+                draft.rejected = review.zip(focus).map(|(form, focus)| (form.comparisons, focus));
             }
         }
         cx.notify();
@@ -258,7 +279,17 @@ impl Workspace
         cx.stop_propagation();
     }
 
+    /// @brief 취소 단추와 국부 편집을 끝낸 뒤의 Esc에 같은 변경 확인을 적용한다.
     fn cancel_grid_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if !self.request_target_departure(TargetDeparture::Dismiss, window, cx)
+        {
+            self.discard_grid_draft(window, cx);
+        }
+    }
+
+    /// @brief 명시적으로 버리거나 입력이 없을 때만 기존 조건으로 복귀한다.
+    pub(in crate::workspace) fn discard_grid_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.conditions
         {

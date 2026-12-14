@@ -12,6 +12,21 @@ pub(super) struct GapTarget
     coordinates: [Entity<Note>; 6],
 }
 
+/// @brief 편집과 이탈 확인에서 축, 좌표 방향과 단위를 같은 이름으로 표시한다.
+pub(super) fn coordinate_title(index: usize) -> String
+{
+    let (_, axis) = AXES[index / 2];
+    let side = if index % 2 == 0
+    {
+        "시작"
+    }
+    else
+    {
+        "끝"
+    };
+    format!("{axis} {side} (mm)")
+}
+
 impl GapTarget
 {
     pub(super) fn new(previous: &Value, cx: &mut Context<Workspace>) -> Self
@@ -19,11 +34,9 @@ impl GapTarget
         let name = cx.new(|cx| Note::new("solver-local-gap-name", "간극 이름", cx).with_tab_index(60)
             .with_value(previous["name"].as_str().unwrap_or_default().to_owned()));
         let coordinates = std::array::from_fn(|index| {
-            let (_, axis) = AXES[index / 2];
-            let side = if index % 2 == 0 { "시작" } else { "끝" };
             let source = &previous["bounds_mm"][index / 2][index % 2];
-            let initial = if source.is_number() { source.to_string() } else { String::new() };
-            cx.new(|cx| Note::new(format!("solver-local-gap-coordinate-{index}"), format!("{axis} {side} (mm)"), cx)
+            let initial = super::initial_number(source);
+            cx.new(|cx| Note::new(format!("solver-local-gap-coordinate-{index}"), coordinate_title(index), cx)
                 .with_tab_index(61 + index as isize).with_value(initial))
         });
         Self { name, coordinates }
@@ -37,6 +50,12 @@ impl GapTarget
     pub(super) fn name_focus(&self, cx: &Context<Workspace>) -> FocusHandle
     {
         self.name.read(cx).focus.clone()
+    }
+
+    /// @brief 이름과 X·Y·Z 시작 및 끝 좌표를 실제 편집 순서로 읽는다.
+    pub(super) fn review_inputs(&self) -> (&Entity<Note>, &[Entity<Note>; 6])
+    {
+        (&self.name, &self.coordinates)
     }
 
     pub(super) fn focus_error(&self, path: &str, cx: &Context<Workspace>) -> Option<FocusHandle>

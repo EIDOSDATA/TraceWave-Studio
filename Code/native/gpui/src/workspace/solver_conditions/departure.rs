@@ -1,0 +1,101 @@
+//! @brief 해석 조건의 입력 초안, 적용한 새 조건과 저장된 기준 조건을 구별한다.
+
+use super::{ConditionsView, Workspace};
+use crate::workspace::input_review::{Comparison, DesignDraft};
+use gpui::{Context, Window};
+use tracewave_core::Project;
+use uuid::Uuid;
+
+/// @brief 적용한 입력은 편집기가 닫힌 뒤에도 새 조건 ID로만 다시 확인한다.
+pub(super) struct AppliedInput
+{
+    condition: Uuid,
+    rows: Vec<Comparison>,
+}
+
+impl AppliedInput
+{
+    /// @brief 새 조건의 ID가 되는 명령과 당시 입력을 묶는다.
+    pub(super) fn new(draft: DesignDraft) -> Self
+    {
+        Self { condition: draft.owner.command, rows: draft.comparisons }
+    }
+
+    /// @brief 저장됐거나 다른 조건으로 바뀐 경우 이전 편집의 저장 확인을 열지 않는다.
+    fn current(&self, pending: Option<(Uuid, Uuid)>, head: Uuid, saved: Uuid) -> bool
+    {
+        head != saved && pending == Some((self.condition, head))
+    }
+}
+
+impl ConditionsView
+{
+    /// @brief 프로젝트 밖에서 적용하는 명령도 열려 있는 해석 조건 초안을 보호한다.
+    pub(in crate::workspace) fn editing_conditions(&self) -> bool
+    {
+        self.grid_draft.is_some()
+    }
+
+    /// @brief 변경이 없는 양식을 떠날 때 이전 기준 조건으로 만든 편집기를 남기지 않는다.
+    pub(in crate::workspace) fn leave_unchanged(&mut self, cx: &Context<Workspace>)
+    {
+        if self.grid_draft.is_some() && self.review_input(cx).is_none()
+        {
+            self.grid_draft = None;
+            self.error = None;
+        }
+    }
+
+    /// @brief 현재 입력한 값만 확인한다.
+    pub(in crate::workspace) fn review_input(&self, cx: &Context<Workspace>) -> Option<DesignDraft>
+    {
+        self.grid_draft.as_ref()?.review_input(cx)
+    }
+
+    /// @brief 조합 중 안내는 현재 입력이 있는 해석 조건 본문에 표시한다.
+    pub(in crate::workspace) fn show_input_error(&mut self, message: String)
+    {
+        self.error = Some(message);
+    }
+
+    /// @brief 다른 작업 탭이나 도크에서도 저장 전 같은 조건과 같은 적용 개정을 표시한다.
+    pub(in crate::workspace) fn applied_review(&self, project: &Project)
+        -> Option<(String, Vec<Comparison>, Option<String>)>
+    {
+        let applied = self.applied_input.as_ref()?;
+        if !applied.current(self.pending, project.head(), project.saved_revision())
+        {
+            return None;
+        }
+        Some((format!("새 해석 조건 · {}", applied.condition), applied.rows.clone(), None))
+    }
+}
+
+impl Workspace
+{
+    /// @brief 격자 입력이 거절되면 요청한 이동은 보류하고 원래 편집기의 진단을 보존한다.
+    pub(in crate::workspace) fn apply_reviewed_grid(&mut self, window: &mut Window, cx: &mut Context<Self>)
+        -> Result<(), String>
+    {
+        self.apply_grid_draft(window, cx);
+        if let Some(view) = &self.conditions && view.grid_draft.is_some()
+        {
+            let error = view.error.as_deref().unwrap_or("격자 조건의 입력을 확인하십시오.");
+            return Err(super::grid_draft::feedback::guidance(error));
+        }
+        Ok(())
+    }
+}
+
+/// @brief 같은 조건 ID도 저장이 끝났거나 개정이 다르면 저장할 대상으로 표시하지 않는다.
+#[test]
+fn only_review_the_current_unsaved_condition()
+{
+    let [condition, previous, head, other] = [1, 2, 3, 4].map(Uuid::from_u128);
+    let applied = AppliedInput { condition, rows: Vec::new() };
+    assert!(applied.current(Some((condition, head)), head, previous));
+    assert!(!applied.current(Some((condition, head)), head, head));
+    assert!(!applied.current(Some((condition, previous)), head, previous));
+    assert!(!applied.current(Some((other, head)), head, previous));
+    assert!(!applied.current(None, head, previous));
+}

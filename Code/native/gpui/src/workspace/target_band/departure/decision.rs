@@ -55,7 +55,7 @@ impl Workspace
         }
         else
         {
-            if pending.owner.is_some()
+            if self.pane == Pane::Design && pending.owner.is_some()
             {
                 self.compact_design.show_properties();
             }
