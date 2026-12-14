@@ -68,7 +68,9 @@ impl Studio
         {
             return;
         };
-        if palette.selection.generation() != generation || palette.query.read(cx).committed_value().is_none()
+        if palette.selection.generation() != generation
+            || !palette.selection.current_shortcuts(crate::preferences::shortcut_generation(cx))
+            || palette.query.read(cx).committed_value().is_none()
         {
             return;
         }

@@ -9,6 +9,8 @@ use crate::note::Note;
 mod actions;
 mod catalog;
 mod layout;
+mod keys;
+pub(crate) use keys::guard_repeat;
 mod selection;
 #[cfg(test)]
 mod tests;
@@ -64,8 +66,19 @@ impl Palette
     }
 
     /// @brief 단추를 그리기 전에 실제 초점과 선택을 일치시켜 Tab 직후의 Enter도 같은 행에 전달한다.
-    pub(crate) fn sync_focus(&mut self, window: &Window, cx: &Context<Studio>)
+    pub(crate) fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Studio>)
     {
+        if self.selection.update_shortcuts(crate::preferences::shortcut_generation(cx))
+        {
+            self.focused_row = None;
+            self.rows.set_offset(Default::default());
+            let input = self.query.read(cx).focus.clone();
+            if !input.is_focused(window)
+            {
+                input.focus(window, cx);
+            }
+            return;
+        }
         let focused = self.row_focus.iter().position(|focus| focus.is_focused(window));
         if self.focused_row == focused
         {
@@ -135,9 +148,11 @@ impl Studio
             cx.focus_handle().tab_index(10 + index as isize).tab_stop(true)
         }).collect();
         query.read(cx).focus.clone().focus(window, cx);
+        let mut selection = Selection::new();
+        selection.update_shortcuts(crate::preferences::shortcut_generation(cx));
         self.command_palette = Some(Palette
         {
-            query, selection: Selection::new(), return_focus,
+            query, selection, return_focus,
             rows: ScrollHandle::new(), row_focus, focused_row: None, _observe_query,
         });
         cx.notify();
@@ -149,7 +164,10 @@ impl Studio
         if crate::preferences::ShortcutCommand::Palette.matches(crate::preferences::current(cx).shortcuts, &event.keystroke)
         {
             cx.stop_propagation();
-            self.open_command_palette(window, cx);
+            if !event.is_held
+            {
+                self.open_command_palette(window, cx);
+            }
         }
     }
 
@@ -166,6 +184,10 @@ impl Studio
             return;
         }
         let key = event.keystroke.key.as_str();
+        if matches!(key, "enter" | "escape") && event.keystroke.modifiers.modified()
+        {
+            return;
+        }
         let search = query.focus.is_focused(window);
         let row = palette.row_focus.iter().any(|focus| focus.is_focused(window));
         match key
@@ -238,7 +260,8 @@ impl Studio
         {
             return;
         };
-        if palette.query.read(cx).committed_value().is_none()
+        if !palette.selection.current_shortcuts(crate::preferences::shortcut_generation(cx))
+            || palette.query.read(cx).committed_value().is_none()
         {
             return;
         }

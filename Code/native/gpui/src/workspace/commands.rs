@@ -27,6 +27,13 @@ impl Workspace
         self.project.desktop_request_source()
     }
 
+    /// @brief 명령을 연 편집기와 일치하는 복귀 위치를 선택 도형이나 실행 명령과 구분한다.
+    pub(crate) fn command_origin(&self, focus: &gpui::FocusHandle, cx: &gpui::App) -> Option<gpui::SharedString>
+    {
+        self.object_name.as_ref().and_then(|editor| editor.command_origin(focus, cx))
+            .or_else(|| self.geometry_draft.as_ref().and_then(|draft| draft.command_origin(focus, cx)))
+    }
+
     /// @brief 선택한 도체와 현재 편집 개정을 표시하고 저장한 원본과 혼동하지 않게 한다.
     pub(crate) fn command_context(&self) -> (String, String)
     {

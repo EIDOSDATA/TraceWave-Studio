@@ -54,6 +54,12 @@ pub(super) struct NameEdit
 
 impl NameEdit
 {
+    /// @brief 표시 이름의 초안 원문은 노출하지 않고 입력의 이름만 안내한다.
+    pub(super) fn command_origin(&self, focus: &FocusHandle, cx: &gpui::App) -> Option<gpui::SharedString>
+    {
+        self.name.read(cx).origin_label(focus)
+    }
+
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let name = self.name.read(cx);

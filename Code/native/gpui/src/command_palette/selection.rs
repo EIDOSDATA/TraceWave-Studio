@@ -7,6 +7,7 @@ use uuid::Uuid;
 pub(super) struct Selection
 {
     generation: Uuid,
+    shortcuts: Uuid,
     query: String,
     composing: bool,
     selected: Option<Command>,
@@ -21,6 +22,7 @@ impl Selection
         Self
         {
             generation: Uuid::new_v4(),
+            shortcuts: Uuid::nil(),
             query: String::new(),
             composing: false,
             selected: None,
@@ -33,6 +35,25 @@ impl Selection
     {
         self.generation = Uuid::new_v4();
         self.first_click = None;
+    }
+
+    /// @brief 적용한 단축키가 바뀌면 검색어와 조합 상태만 보존한다.
+    pub(super) fn update_shortcuts(&mut self, shortcuts: Uuid) -> bool
+    {
+        if self.shortcuts == shortcuts
+        {
+            return false;
+        }
+        self.shortcuts = shortcuts;
+        self.selected = None;
+        self.invalidate();
+        true
+    }
+
+    /// @brief 새 단축키로 목록을 다시 그릴 때까지 이전 명령 실행을 보류한다.
+    pub(super) fn current_shortcuts(&self, shortcuts: Uuid) -> bool
+    {
+        self.shortcuts == shortcuts
     }
 
     /// @brief 커서만 옮겼을 때는 선택을 보존하고 같은 한글의 조합과 확정은 구분한다.

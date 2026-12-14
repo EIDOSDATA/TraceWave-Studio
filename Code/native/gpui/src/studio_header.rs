@@ -86,7 +86,21 @@ fn project_action(id: &'static str, title: &'static str, order: isize, colors: O
 
 impl Studio
 {
-    /// @brief 시작 화면과 프로젝트 화면에서 동일한 창 열기와 초점 복귀 경로를 쓴다.
+    /// @brief 명령 찾기를 연 원래 입력이나 이후에 고른 본창의 초점을 우선한다.
+    pub(super) fn restore_tool_focus(fallback: &gpui::FocusHandle, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if window.focused(cx).is_none_or(|focus| !focus.is_rendered(window)) && fallback.is_rendered(window)
+        {
+            fallback.focus(window, cx);
+        }
+        if cx.active_window() != Some(window.window_handle())
+        {
+            window.activate_window();
+        }
+        cx.notify();
+    }
+
+    /// @brief 상단 도구에서 직접 열 때만 해당 단추를 복귀 위치로 지정한다.
     fn header_tools(&self, cx: &mut Context<Self>) -> Div
     {
         let colors = preferences::system_colors(preferences::current(cx));
@@ -101,9 +115,17 @@ impl Studio
             .child(tool("open-catalog", "제조업체 자료", 2)
                 .on_click(cx.listener(Self::open_catalog)))
             .child(tool("open-environment", "환경 진단", 21).track_focus(&self.environment_button)
-                .on_click(cx.listener(|studio, _, _, cx| studio.show_environment(cx))))
+                .on_click(cx.listener(|studio, _, window, cx|
+                {
+                    studio.environment_button.focus(window, cx);
+                    studio.show_environment(cx);
+                })))
             .child(tool("open-preferences", "환경설정", 22).track_focus(&self.preferences_button)
-                .on_click(cx.listener(|studio, _, _, cx| studio.show_preferences(cx))))
+                .on_click(cx.listener(|studio, _, window, cx|
+                {
+                    studio.preferences_button.focus(window, cx);
+                    studio.show_preferences(cx);
+                })))
             .child(search.track_focus(&self.command_button)
                 .on_click(cx.listener(|studio, _, window, cx| studio.open_command_palette(window, cx))))
     }

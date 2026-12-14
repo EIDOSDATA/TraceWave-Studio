@@ -129,6 +129,10 @@ impl Palette
             accent: system.map_or(0x1464ce, |s| s.selection),
             accent_ink: system.map_or(0xffffff, |s| s.selection_text),
         };
+        let origin = studio.workspace.as_ref().and_then(|workspace|
+        {
+            workspace.read(cx).command_origin(&self.return_focus, cx)
+        });
         let shortcut = ShortcutCommand::Palette.shortcut(settings.shortcuts);
         let choices = self.choices(cx);
         let index = self.selected_index(&choices);
@@ -149,11 +153,16 @@ impl Palette
             .max_w(px(980.)).max_h(px(650.)).flex().flex_col().gap_2()
             .bg(rgb(colors.paper)).text_color(rgb(colors.ink)).border_1().border_color(rgb(colors.border))
             .on_key_down(cx.listener(Studio::palette_key))
-            .child(div().w_full().flex().justify_between().items_center().flex_none().px_4().py_2()
+            .child(div().w_full().flex().flex_wrap().justify_between().items_center().gap_2().flex_none().px_4().py_2()
                 .bg(rgb(colors.bar)).border_b_1().border_color(rgb(colors.border))
                 .child(div().id("command-title").accessibility_id("command-title")
                     .role(Role::Heading).aria_level(1).aria_label("명령 찾기").text_lg()
                     .font_weight(FontWeight::SEMIBOLD).child("명령 찾기"))
+                .when_some(origin, |header, field|
+                {
+                    header.child(label("command-origin", format!("복귀 위치 · {field}"))
+                        .text_sm().text_color(rgb(colors.ink)))
+                })
                 .child(div().flex().items_center().gap_4()
                     .child(label("command-count", format!("검색 결과 {count}건")).text_color(rgb(colors.ink)))
                     .child(label("command-shortcut", shortcut).text_color(rgb(colors.ink)))))

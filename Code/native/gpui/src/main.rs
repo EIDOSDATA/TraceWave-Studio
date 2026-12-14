@@ -361,27 +361,28 @@ impl Render for Studio
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         preferences::scale(window,cx);
+        let root = panel().capture_key_down(command_palette::guard_repeat);
         if let Some(palette) = &mut self.command_palette
         {
             palette.sync_focus(window, cx);
         }
         if let Some(palette) = &self.command_palette
         {
-            return panel().child(palette.render(self,cx));
+            return root.child(palette.render(self,cx));
         }
         if let Some(view) = &self.authority
         {
-            return panel().items_center().justify_center().bg(rgb(0xe3e9f1))
+            return root.items_center().justify_center().bg(rgb(0xe3e9f1))
                 .child(view.render(self.workspace.is_some(), cx));
         }
         if let Some(recovery) = &self.recovery
         {
-            return panel().items_center().justify_center().bg(rgb(0xe3e9f1))
+            return root.items_center().justify_center().bg(rgb(0xe3e9f1))
                 .child(recovery.render(self.choosing_project, self.error.as_deref(), cx));
         }
         if let Some(draft) = &self.new_project
         {
-            return panel().items_center().justify_center().bg(rgb(0xe3e9f1))
+            return root.items_center().justify_center().bg(rgb(0xe3e9f1))
                 .child(draft.render(self.choosing_project, self.error.as_deref(), cx));
         }
         let modal = self.workspace.as_ref().is_some_and(|workspace| {
@@ -393,7 +394,7 @@ impl Render for Studio
         {
             self.recent.sync_focus(window, cx);
         }
-        studio_header::project_panel(panel(), cx)
+        studio_header::project_panel(root, cx)
             .when(!modal, |view| view.on_key_down(cx.listener(Self::focus_region)))
             .when(!modal, |view| view.on_key_down(cx.listener(Self::open_palette_from_key)))
             .when(!modal, |view| view.child(self.header(window, cx)))
@@ -689,22 +690,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                 if view.environment_window.is_some_and(|environment| environment.window_id() == closed)
                 {
                     view.environment_window = None;
-                    if view.environment_button.is_rendered(window)
-                    {
-                        view.environment_button.focus(window, cx);
-                    }
-                    window.activate_window();
-                    cx.notify();
+                    Studio::restore_tool_focus(&view.environment_button, window, cx);
                 }
                 if view.preferences_window.is_some_and(|preferences| preferences.window_id() == closed)
                 {
                     view.preferences_window = None;
-                    if view.preferences_button.is_rendered(window)
-                    {
-                        view.preferences_button.focus(window, cx);
-                    }
-                    window.activate_window();
-                    cx.notify();
+                    Studio::restore_tool_focus(&view.preferences_button, window, cx);
                 }
             });
         }).detach();

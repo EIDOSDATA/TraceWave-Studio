@@ -150,3 +150,26 @@ fn double_click_requires_same_command_in_same_result()
     selection.choose(Command::Rename);
     assert!(!selection.click(Command::Rename, 2));
 }
+
+/// @brief 단축키가 실제로 바뀌면 이전 행과 클릭을 만료시키며 검색 입력 자체는 보존한다.
+#[test]
+fn shortcut_round_trip_invalidates_selection_and_click()
+{
+    let mut selection = super::Selection::new();
+    let first = uuid::Uuid::new_v4();
+    let second = uuid::Uuid::new_v4();
+    selection.update_shortcuts(first);
+    selection.update_query("이름 F4", false);
+    assert!(!selection.click(Command::Rename, 1));
+    let prior = selection.generation();
+    assert!(!selection.update_shortcuts(first));
+    assert_eq!(selection.generation(), prior);
+    assert!(!selection.current_shortcuts(second));
+    assert!(selection.update_shortcuts(second));
+    assert_eq!(selection.selected(), None);
+    assert!(selection.update_shortcuts(first));
+    assert_ne!(selection.generation(), prior);
+    assert!(!selection.update_query("이름 F4", false));
+    assert!(!selection.click(Command::Rename, 2));
+    assert_eq!(selection.selected(), Some(Command::Rename));
+}

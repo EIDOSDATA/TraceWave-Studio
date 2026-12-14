@@ -191,6 +191,12 @@ impl Note
         cx.notify();
     }
 
+    /// @brief 명령을 호출한 입력과 일치할 때만 원래 단위가 포함된 접근성 이름을 돌려준다.
+    pub(crate) fn origin_label(&self, focus: &FocusHandle) -> Option<SharedString>
+    {
+        (focus == &self.focus).then(|| self.name.clone())
+    }
+
     /// @brief Windows IME 조합을 포함한 현재 표시 입력을 읽는다.
     pub(crate) fn value(&self) -> &str
     {

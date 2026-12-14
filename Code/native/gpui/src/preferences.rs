@@ -25,7 +25,29 @@ pub(crate) use keyboard::Command as ShortcutCommand;
 const HINTS_LABEL: &str = "작업 영역 단축키 안내";
 
 #[derive(Default)]
-struct Applied(DesktopPreferences, DesktopDocking);
+struct Applied
+{
+    settings: DesktopPreferences,
+    layout: DesktopDocking,
+    shortcut_generation: uuid::Uuid,
+}
+
+impl Applied
+{
+    /// @brief 실제 단축키가 바뀐 저장에서만 이전 키로 검색한 명령을 만료시킨다.
+    fn updated(&self, settings: DesktopPreferences, layout: DesktopDocking) -> Self
+    {
+        let shortcut_generation = if self.settings.shortcuts != settings.shortcuts
+        {
+            uuid::Uuid::new_v4()
+        }
+        else
+        {
+            self.shortcut_generation
+        };
+        Self { settings, layout, shortcut_generation }
+    }
+}
 
 impl Global for Applied {}
 
@@ -34,19 +56,25 @@ pub(super) fn initialize(cx: &mut App)
 {
     let (saved, layout) = settings_directory().and_then(|settings| DesktopPreferences::read_with_docking(&settings).ok())
         .unwrap_or_default();
-    cx.set_global(Applied(saved, layout));
+    cx.set_global(Applied::default().updated(saved, layout));
 }
 
 /// @brief 비동기 저장을 마친 배치만 열려 있는 설계와 결과에 반영한다.
 pub(crate) fn layout(cx: &App) -> DesktopDocking
 {
-    cx.try_global::<Applied>().map(|global| global.1).unwrap_or_default()
+    cx.try_global::<Applied>().map(|global| global.layout).unwrap_or_default()
 }
 
 /// @brief 표시와 단축키의 기존 조회 경로를 유지한다.
 pub(super) fn current(cx: &App) -> DesktopPreferences
 {
-    cx.try_global::<Applied>().map(|global| global.0).unwrap_or_default()
+    cx.try_global::<Applied>().map(|global| global.settings).unwrap_or_default()
+}
+
+/// @brief 창을 그리는 사이에 원래 키로 되돌아와도 직전의 검색 요청과 구분한다.
+pub(super) fn shortcut_generation(cx: &App) -> uuid::Uuid
+{
+    cx.try_global::<Applied>().map(|global| global.shortcut_generation).unwrap_or_default()
 }
 
 /// @brief 운영체제 배율 위에 사용자 설정의 앱 표시 크기를 적용한다.
@@ -170,7 +198,8 @@ impl PreferencesView
                         view.saved = Some(selected);
                         view.original_layout = docking;
                         view.status = Some(status::Notice::progress("환경설정을 적용했습니다."));
-                        cx.set_global(Applied(selected, docking));
+                        let applied = cx.global::<Applied>().updated(selected, docking);
+                        cx.set_global(applied);
                         cx.refresh_windows();
                     }
                     Err(error) => view.status = Some(status::Notice::failure(error)),
@@ -272,4 +301,22 @@ fn toggle(id: impl Into<gpui::SharedString>, title: &'static str, checked: bool,
     let state = if checked {gpui::accesskit::Toggled::True} else {gpui::accesskit::Toggled::False};
     accessibility::system_frame(id, title, order, colors, false).role(Role::CheckBox).aria_toggled(state)
         .child(format!("{}  {title}", if checked {"✓"} else {"□"}))
+}
+
+/// @brief 배치만 저장하면 검색을 유지하고 키를 되돌려도 이전 동작을 재사용하지 않는다.
+#[test]
+fn shortcut_generation_changes_only_on_a_new_mapping()
+{
+    let original = Applied::default();
+    let mut layout = original.layout;
+    layout.design_reversed = !layout.design_reversed;
+    let moved = original.updated(original.settings, layout);
+    assert_eq!(original.shortcut_generation, moved.shortcut_generation);
+    let mut draft = moved.settings;
+    draft.shortcuts.rename = 5;
+    let changed = moved.updated(draft, layout);
+    assert_ne!(changed.shortcut_generation, moved.shortcut_generation);
+    let restored = changed.updated(original.settings, layout);
+    assert_ne!(restored.shortcut_generation, moved.shortcut_generation);
+    assert_ne!(restored.shortcut_generation, changed.shortcut_generation);
 }

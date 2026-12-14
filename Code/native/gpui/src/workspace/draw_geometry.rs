@@ -115,6 +115,12 @@ pub(super) struct Draft
 
 impl Draft
 {
+    /// @brief 명령을 연 선폭·다음 점 입력의 이름과 실제 표시 단위를 함께 전달한다.
+    pub(super) fn command_origin(&self, focus: &FocusHandle, cx: &gpui::App) -> Option<gpui::SharedString>
+    {
+        [&self.width, &self.x, &self.y].into_iter().find_map(|input| input.read(cx).origin_label(focus))
+    }
+
     fn new(tool: Tool, revision: Uuid, unit: LengthDisplayUnit, scroll: gpui::ScrollHandle, window: &mut Window,
         cx: &mut Context<Workspace>) -> Self
     {
