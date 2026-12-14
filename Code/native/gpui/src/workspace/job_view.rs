@@ -11,6 +11,7 @@ use crate::orbit::OrbitView;
 use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
+mod cancellation;
 mod context;
 mod detail;
 mod diagnostics;
@@ -65,6 +66,7 @@ pub(super) struct JobView
     reference: reference::Verified,
     filter: Filter,
     offset: usize,
+    cancel_generation: Uuid,
     cancel_notice: Option<Uuid>,
     queried: Option<Uuid>,
     artifacts_open: Option<Uuid>,
@@ -94,6 +96,7 @@ impl JobView
             reference: Ok(None),
             filter: Filter::All,
             offset: 0,
+            cancel_generation: Uuid::new_v4(),
             cancel_notice: None,
             queried: None,
             artifacts_open: None,
@@ -128,9 +131,10 @@ impl JobView
         (body, Some(inspector))
     }
 
-    /// @brief 페이지나 필터를 명시적으로 변경한 경우에만 기존 선택과 요청 안내를 닫는다.
+    /// @brief 같은 행을 다시 골라도 이전 취소 명령은 폐기하고 같은 작업의 조회 안내는 보존한다.
     fn select(&mut self, id: Option<Uuid>)
     {
+        self.cancel_generation = Uuid::new_v4();
         if self.selected != id || id.is_none()
         {
             self.reference = Ok(None);

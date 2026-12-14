@@ -136,7 +136,7 @@ impl Workspace
     {
         self.cancel_board_drag(cx);
         self.pane = Pane::Problems;
-        self.job_dock = JobDock::Problems;
+        self.select_job_dock(JobDock::Problems);
         let view = self.problems.get_or_insert_with(|| ProblemView::new(window, cx));
         if let Some(editor) = &view.rule_editor
         {

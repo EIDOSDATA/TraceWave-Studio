@@ -163,10 +163,10 @@ impl Workspace
     {
         if let Some(jobs) = self.jobs.as_mut()
         {
-            self.job_dock = super::JobDock::Events;
             let view = EventView::new(&self.project, window, cx);
             view.focus_query(window, cx);
             jobs.events = Some(view);
+            self.select_job_dock(super::JobDock::Events);
             self.error = None;
             self.scroll.set_offset(Default::default());
             cx.notify();

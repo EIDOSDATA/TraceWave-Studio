@@ -10,8 +10,9 @@ impl Workspace
     {
         self.cancel_board_drag(cx);
         self.pane = Pane::Jobs;
-        self.job_dock = JobDock::Jobs;
+        self.select_job_dock(JobDock::Jobs);
         let view = self.jobs.get_or_insert_with(|| JobView::new(window, cx));
+        view.cancel_generation = Uuid::new_v4();
         let from_log = view.log.take().is_some();
         view.events = None;
         self.scroll.set_offset(Default::default());
@@ -88,18 +89,27 @@ impl Workspace
         cx.notify();
     }
 
-    /// @brief 늦게 전달된 취소 명령으로 다른 작업을 취소하지 않고 코어의 최신 허용 여부를 확인한다.
-    pub(super) fn cancel_job_from_list(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 선택한 시점의 작업과 실행 상태를 코어의 최신 목록 및 상세에 대조한 뒤 한 번만 취소한다.
+    pub(super) fn cancel_job_from_list(&mut self, request: &cancellation::Request, window: &mut Window, cx: &mut Context<Self>)
     {
-        if !self.jobs.as_ref().is_some_and(|view| view.selected == Some(id))
+        let Some(view) = self.jobs.as_ref() else
+        {
+            return;
+        };
+        if self.target_departure.is_some() || !request.owns(view.cancel_generation, view.selected)
         {
             return;
         }
+        let id = request.job;
         let jobs = self.project.desktop_job_list();
-        let cancellable = jobs.iter().find(|row| identity(&row["id"]) == Some(id)).is_some_and(selection::can_cancel);
-        if !cancellable
+        let Some(row) = jobs.iter().find(|row| identity(&row["id"]) == Some(id)) else
         {
-            self.refresh_job_from_list(id, window, cx);
+            return;
+        };
+        if reference::check(&view.reference, row).is_err()
+            || !self.project.desktop_job_detail(id).is_ok_and(|detail| request.matches(row, &detail))
+        {
+            cx.notify();
             return;
         }
         match self.project.cancel_desktop_job(id)
@@ -127,6 +137,7 @@ impl Workspace
         {
             return;
         };
+        view.cancel_generation = Uuid::new_v4();
         view.queried = None;
         view.reference = reference::read(&self.project, id);
         match self.project.desktop_job_detail(id)

@@ -1,10 +1,14 @@
 //! @brief 설계·결과·출력 아래에서 최근 작업과 로그를 조회하고 상세를 펼친다.
 
+mod activation;
+mod status;
+
 use gpui::{Context, Div, FontWeight, Role, Stateful, Window, div, prelude::*, px, relative, rgb};
 use uuid::Uuid;
 
 use super::{Pane, Workspace, event_details, identity, label, row_action, state, text};
-use crate::workspace::{TargetDeparture, control_frame_base};
+use crate::workspace::control_frame_base;
+use activation::Origin;
 
 const PREVIEW_COUNT: usize = 2;
 const JOB_COLUMNS: [f32; 4] = [0.28, 0.24, 0.16, 0.27];
@@ -25,6 +29,16 @@ pub(in crate::workspace) enum JobDock
 
 impl Workspace
 {
+    /// @brief 탭에서 벗어났다가 돌아오더라도 이전 도크의 확장과 행 열기 명령을 재사용하지 않는다.
+    pub(in crate::workspace) fn select_job_dock(&mut self, tab: JobDock)
+    {
+        if self.job_dock != tab
+        {
+            self.job_dock = tab;
+            self.job_dock_generation = Uuid::new_v4();
+        }
+    }
+
     /// @brief 작업·로그 요약을 작업 화면 스크롤의 바깥 아래에 고정한다.
     pub(in crate::workspace) fn with_job_dock(&self, contents: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div>
     {
@@ -60,11 +74,11 @@ impl Workspace
                 .aria_label("하단 작업과 로그").flex_none().w_full().flex().flex_col()
                 .border_1().border_color(rgb(DIVIDER)).bg(rgb(PAPER))
                 .text_size(px(13.)).line_height(px(18.)).text_color(rgb(INK))
-                .child(self.dock_tabs(expanded, cx)).children(preview))
+                .child(self.dock_tabs(expanded, hidden, cx)).children(preview))
     }
 
     /// @brief 선택한 요약은 밑줄로, 키보드 초점은 배경색으로 구분한다.
-    fn dock_tabs(&self, expanded: bool, cx: &mut Context<Self>) -> Div
+    fn dock_tabs(&self, expanded: bool, hidden: bool, cx: &mut Context<Self>) -> Div
     {
         let choices = [
             (JobDock::Problems, "job-dock-problems", "문제"),
@@ -80,7 +94,7 @@ impl Workspace
                     .font_weight(FontWeight::SEMIBOLD))
                 .on_click(cx.listener(move |workspace, _, _, cx|
                 {
-                    workspace.job_dock = tab;
+                    workspace.select_job_dock(tab);
                     cx.notify();
                 }))
         }));
@@ -90,17 +104,21 @@ impl Workspace
             JobDock::Events => "로그 펼쳐 보기",
             JobDock::Problems => "문제 펼쳐 보기",
         };
+        let current = (hidden || self.job_dock != JobDock::Jobs)
+            .then(|| self.project.desktop_job_preview(1).into_iter().next()).flatten()
+            .filter(|row| hidden || row["active"] == true);
         div().w_full().flex().flex_wrap().justify_between().items_center().px(px(4.))
             .border_b_1().border_color(rgb(DIVIDER)).child(tabs)
-            .when(!expanded, |bar| bar.child(dock_button("job-dock-expand", expand_title, 2205)
-                .on_click(cx.listener(|workspace, _, window, cx|
-                {
-                    let dock = workspace.job_dock;
-                    if !workspace.request_target_departure(TargetDeparture::ExpandDock(dock), window, cx)
-                    {
-                        workspace.expand_job_dock(dock, window, cx);
-                    }
-                }))))
+            .when_some(current.as_ref(), |bar, row| bar.child(status::current(self, row, cx)))
+            .when(!expanded, |bar|
+            {
+                let origin = Origin::expand(self);
+                let id = "job-dock-expand";
+                let button = control_frame_base(origin.key(id), expand_title, 2205).accessibility_id(id)
+                    .rounded(px(0.)).py(px(4.)).child(expand_title)
+                    .hover(|style| style.bg(rgb(0xf0f6ff))).focus(|style| style.bg(rgb(0xe0edff)));
+                bar.child(origin.bind(button, cx))
+            })
     }
 
     /// @brief 작업 목록과 같은 명령을 최근 두 행에 연결하고 개정 전체를 접근성 이름으로 제공한다.
@@ -121,18 +139,14 @@ impl Workspace
                 let status = state(&row["state"]);
                 let action = row_action(row);
                 let title = format!("{task} · 입력 개정 {revision} · 상태 {status} · {action}");
-                Some(control_frame_base(format!("job-dock-row-{id}"), title, 2203 + index as isize)
+                let origin = Origin::row(self, row, index);
+                let name = format!("job-dock-row-{id}");
+                let button = control_frame_base(origin.key(&name), title, 2203 + index as isize).accessibility_id(name)
                     .rounded(px(0.)).px(px(10.)).py(px(2.)).border_t_1().border_color(rgb(DIVIDER))
                     .hover(|style| style.bg(rgb(0xf0f6ff)))
                     .focus(|style| style.bg(rgb(0xe0edff)).border_color(rgb(ACCENT)))
-                    .child(columns([&task, revision.split('-').next().unwrap_or(revision), status, action], JOB_COLUMNS))
-                    .on_click(cx.listener(move |workspace, _, window, cx|
-                    {
-                        if !workspace.request_target_departure(TargetDeparture::SelectDockJob(id), window, cx)
-                        {
-                            workspace.expand_dock_job(id, window, cx);
-                        }
-                    })))
+                    .child(columns([&task, revision.split('-').next().unwrap_or(revision), status, action], JOB_COLUMNS));
+                Some(origin.bind(button, cx))
             }))
     }
 

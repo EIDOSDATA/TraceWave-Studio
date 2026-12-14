@@ -113,11 +113,12 @@ impl JobView
             });
             actions = actions.child(self.open_focus.track(open));
         }
-        else if selection::can_cancel(row)
+        else if let Some(request) = cancellation::Request::capture(self.cancel_generation, row)
         {
-            let cancel = command(control("job-request-cancel", "작업 취소", 47), Some(id), cx, move |workspace, window, cx|
+            let button = named_control(request.element_id(), "작업 취소", 47).accessibility_id("job-request-cancel");
+            let cancel = command(button, Some(id), cx, move |workspace, window, cx|
             {
-                workspace.cancel_job_from_list(id, window, cx);
+                workspace.cancel_job_from_list(&request, window, cx);
             });
             actions = actions.child(self.cancel_focus.track(cancel));
         }
