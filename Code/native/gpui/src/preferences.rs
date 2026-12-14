@@ -95,14 +95,21 @@ impl PreferencesView
         {
             if !window.is_window_active()
             {
-                view.capturing_shortcut = false;
+                view.stop_capture();
             }
             cx.notify();
         }).detach();
         let display_focus = cx.focus_handle().tab_index(1).tab_stop(true);
         display_focus.focus(window,cx);
         let shortcut_query = cx.new(|cx| Note::new("preferences-key-query", "명령 검색 · 이름 또는 단축키", cx).with_tab_index(10));
-        let observe_shortcut_query = cx.observe(&shortcut_query, |_, _, cx| cx.notify());
+        let observe_shortcut_query = cx.observe(&shortcut_query, |view, query, cx|
+        {
+            if view.keyboard.query_changed(query.read(cx))
+            {
+                view.reset_key_input();
+            }
+            cx.notify();
+        });
         let body_scroll = ScrollHandle::new();
         let controls = docking::Controls::new(&body_scroll, window, cx);
         let keyboard = keyboard::Controls::new(&body_scroll, &shortcut_query, window, cx);
@@ -139,9 +146,7 @@ impl PreferencesView
         let selected = self.draft;
         let docking = self.draft_layout;
         let original = self.original_layout;
-        self.capturing_shortcut = false;
-        self.keyboard.clear_conflict();
-        self.commands.invalidate();
+        self.reset_key_input();
         self.writing = true;
         self.status = Some(("환경설정 저장 중".to_owned(),false));
         cx.spawn(async move |entity, cx|
@@ -203,9 +208,9 @@ impl Render for PreferencesView
     {
         scale(window, cx);
         // @brief UI 자동화가 검색창으로 곧바로 이동해도 키 지정 단추에만 입력 대기를 유지한다.
-        if self.capturing_shortcut && !self.keyboard.capturing(window)
+        if !self.keyboard.capturing(window)
         {
-            self.capturing_shortcut = false;
+            self.stop_capture();
         }
         let colors = system_colors(current(cx));
         let mut tabs = div().id("preferences-sections").role(Role::TabList).aria_label("환경설정 항목")
@@ -226,10 +231,9 @@ impl Render for PreferencesView
             tabs = tabs.child(tab
                 .on_click(cx.listener(move |view, _, window, cx|
                 {
-                    view.commands.invalidate();
+                    view.reset_key_input();
                     view.section = section;
                     view.body_scroll.set_offset(Default::default());
-                    view.capturing_shortcut = false;
                     if section == Section::Keyboard
                     {
                         view.shortcut_query.read(cx).focus.clone().focus(window, cx);

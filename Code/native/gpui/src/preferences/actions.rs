@@ -82,6 +82,27 @@ impl PreferencesView
             None if dirty => ("미적용 환경설정".to_owned(), Role::Status),
             None => ("저장된 환경설정".to_owned(), Role::Status),
         };
+        let (message, detail, role) = if let Some(rejection) = &self.keyboard.rejection
+        {
+            let (notice, detail) = rejection.notice(self.draft.shortcuts);
+            (notice, detail, Role::Alert)
+        }
+        else
+        {
+            if self.saved.is_none()
+            {
+                let cause = message.strip_prefix("E_CONFLICT ").unwrap_or(&message);
+                (format!("읽기 전용 · {cause}"), format!("읽기 전용 · {message}"), role)
+            }
+            else if let Some(cause) = message.strip_prefix("환경설정 저장 실패. E_CONFLICT ")
+            {
+                (format!("저장 실패 · {cause}"), message, role)
+            }
+            else
+            {
+                (message.clone(), message, role)
+            }
+        };
         let button = |id: &'static str, title: &'static str, index: usize|
         {
             accessibility::system_frame(self.commands.key(id), title, 25 + index as isize, colors, false)
@@ -118,7 +139,7 @@ impl PreferencesView
         div().w_full().flex_none().flex().flex_wrap().items_center().justify_between().gap_2().pt_2()
             .border_t_1().border_color(rgb(colors.map_or(0xd5deea, |palette| palette.foreground)))
             .child(div().id("preferences-status").accessibility_id("preferences-status").role(role)
-                .min_w(px(154.)).flex_1().text_sm().aria_label(message.clone()).child(message))
+                .min_w(px(154.)).flex_1().text_sm().aria_label(detail).child(message))
             .child(actions)
     }
 }

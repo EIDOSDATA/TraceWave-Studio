@@ -2,6 +2,30 @@
 
 use super::{Command, DesktopShortcuts};
 
+/// @brief 커서 이동을 제외한 검색 내용과 한글 조합 상태의 변화를 구별한다.
+#[derive(Default)]
+pub(super) struct Query
+{
+    text: String,
+    composing: bool,
+}
+
+impl Query
+{
+    /// @brief 원래 검색어로 돌아와도 그 사이 바뀐 명령은 모두 만료해야 한다.
+    pub(super) fn update(&mut self, text: &str, composing: bool) -> bool
+    {
+        if self.text == text && self.composing == composing
+        {
+            return false;
+        }
+        self.text.clear();
+        self.text.push_str(text);
+        self.composing = composing;
+        true
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Scope
 {
@@ -54,7 +78,8 @@ pub(super) fn matches(command: Command, scope: Scope, query: &str, draft: Deskto
     }
     let (_, title, context) = command.info();
     let (current, previous) = (command.shortcut(draft), command.shortcut(saved));
-    let mut terms = vec![compact(title), compact(context), compact(&current), compact(&previous)];
+    let mut terms = vec![compact(title), compact(context), compact(command.context_label()),
+        compact(&current), compact(&previous)];
     if command == Command::Region
     {
         terms.push(compact(&format!("Shift+{current}")));

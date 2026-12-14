@@ -121,3 +121,76 @@ fn all_valid_assignments_report_the_same_collision_as_core()
     }
     assert_eq!(accepted, 392);
 }
+
+/// @brief 같은 문자열이라도 조합 시작·종료는 구분하고 커서만 이동할 때는 명령을 유지한다.
+#[test]
+fn query_tracks_composition_and_round_trips()
+{
+    let mut query = search::Query::default();
+    assert!(!query.update("", false));
+    assert!(query.update("이름", true));
+    assert!(!query.update("이름", true));
+    assert!(query.update("이름", false));
+    assert!(!query.update("이름", false));
+    assert!(query.update("F4", false));
+    assert!(query.update("이름", false));
+}
+
+/// @brief F5를 제안한 뒤 중복 F7을 입력해도 기존 F4와 실제 적용될 키를 구별한다.
+#[test]
+fn rejected_key_keeps_the_pending_assignment_and_names_its_owner()
+{
+    use super::feedback::{Rejection, key_status};
+
+    let draft = Command::Rename.with_key(user(), 5);
+    let conflict = Rejection::Occupied { command: Command::Rename, owner: Command::Region, key: 7 };
+    let (notice, detail) = conflict.notice(draft);
+    for text in ["F7", "영역 간 이동", "F5 유지", "다른 키"]
+    {
+        assert!(notice.contains(text));
+    }
+    assert!(!notice.contains("E_CONFLICT"));
+    assert!(detail.contains("E_CONFLICT"));
+    let status = key_status(Command::Rename, Some(user()), draft, Some(&conflict));
+    assert!(status.contains("기존 F4"));
+    assert!(status.contains("영역 간 이동 사용 중"));
+    assert_eq!(key_status(Command::Rename, Some(user()), draft, None), "미적용 · 기존 F4");
+    assert_eq!(key_status(Command::Region, Some(user()), draft, Some(&conflict)), "F7 유지");
+    assert_eq!(key_status(Command::Palette, Some(user()), draft, Some(&conflict)), "저장됨");
+    assert_eq!(key_status(Command::Save, Some(user()), draft, Some(&conflict)), "고정 키");
+}
+
+/// @brief 충돌 상대도 미적용 값이면 두 명령에서 모두 원래 키를 확인할 수 있다.
+#[test]
+fn changed_owner_keeps_its_previous_key_during_conflict()
+{
+    use super::feedback::{Rejection, key_status};
+
+    let draft = Command::Region.with_key(user(), 9);
+    let conflict = Rejection::Occupied { command: Command::Rename, owner: Command::Region, key: 9 };
+    let status = key_status(Command::Region, Some(user()), draft, Some(&conflict));
+    assert!(status.contains("기존 F7"));
+    assert!(status.contains("F9 유지"));
+    assert_eq!(key_status(Command::Region, Some(draft), draft, None), "저장됨");
+}
+
+/// @brief 원본을 읽을 수 없을 때 대체 표시한 값은 저장된 키로 안내하지 않는다.
+#[test]
+fn unavailable_settings_have_no_saved_binding()
+{
+    for command in Command::ALL
+    {
+        assert_eq!(super::feedback::key_status(command, None, user(), None), "읽기 전용");
+    }
+}
+
+/// @brief 줄여 쓴 사용 위치와 변경 전 설명 어느 쪽으로도 같은 명령을 찾는다.
+#[test]
+fn shortened_context_preserves_full_search_terms()
+{
+    for query in ["역순", "Shift로 역순", "이전 영역", "Shift+F7"]
+    {
+        assert!(search::matches(Command::Region, Scope::Studio, query, user(), user()));
+        assert!(!search::matches(Command::Rename, Scope::All, query, user(), user()));
+    }
+}

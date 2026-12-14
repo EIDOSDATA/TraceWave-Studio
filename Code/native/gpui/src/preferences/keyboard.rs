@@ -7,6 +7,7 @@ use super::{PreferencesView, Section};
 pub(super) use controls::Controls;
 
 mod controls;
+mod feedback;
 mod layout;
 mod search;
 
@@ -34,12 +35,23 @@ impl Command
     {
         match self
         {
-            Self::Palette => ("palette", "명령 찾기", "본창"),
-            Self::Region => ("region", "영역 간 이동", "본창 · Shift를 함께 누르면 이전 영역"),
-            Self::Rename => ("rename", "선택 객체 이름 변경", "선택·이름 목록 · 텍스트 입력 밖"),
-            Self::Cancel => ("cancel", "도구 또는 입력 취소", "활성 도구 또는 입력"),
-            Self::Tab => ("tab", "다음 또는 이전 항목", "창의 컨트롤"),
-            Self::Save => ("save", "현재 작업의 개정 저장", "프로젝트"),
+            Self::Palette => ("preferences-shortcut-palette", "명령 찾기", "본창"),
+            Self::Region => ("preferences-shortcut-region", "영역 간 이동", "본창 · Shift를 함께 누르면 이전 영역"),
+            Self::Rename => ("preferences-shortcut-rename", "선택 객체 이름 변경", "선택·이름 목록 · 텍스트 입력 밖"),
+            Self::Cancel => ("preferences-shortcut-cancel", "도구 또는 입력 취소", "활성 도구 또는 입력"),
+            Self::Tab => ("preferences-shortcut-tab", "다음 또는 이전 항목", "창의 컨트롤"),
+            Self::Save => ("preferences-shortcut-save", "현재 작업의 개정 저장", "프로젝트"),
+        }
+    }
+
+    /// @brief 표에 표시한 짧은 사용 위치도 원래 설명과 함께 검색할 수 있게 한다.
+    fn context_label(self) -> &'static str
+    {
+        match self
+        {
+            Self::Region => "본창 · Shift로 역순",
+            Self::Rename => "선택·이름 목록\n텍스트 입력 밖",
+            _ => self.info().2,
         }
     }
 
@@ -156,7 +168,7 @@ impl PreferencesView
         {
             return;
         }
-        self.capturing_shortcut = false;
+        self.stop_capture();
         let Some(command) = self.selected_key(cx) else
         {
             self.shortcut_query.read(cx).focus.clone().focus(window, cx);
@@ -171,7 +183,15 @@ impl PreferencesView
             }
             else
             {
-                self.status = Some(("F2부터 F9까지의 키를 지정할 수 있습니다. 명령 찾기는 Ctrl+Shift+P도 사용할 수 있습니다.".to_owned(), true));
+                let message = if command == Command::Palette
+                {
+                    "F2부터 F9 또는 Ctrl+Shift+P를 선택하세요."
+                }
+                else
+                {
+                    "F2부터 F9 중 다른 키를 선택하세요."
+                };
+                self.keyboard.rejection = Some(feedback::Rejection::Invalid(message.to_owned()));
             }
         }
         self.focus_after_change(window, cx);
@@ -203,14 +223,14 @@ impl PreferencesView
         self.keyboard.clear_conflict();
         if let Err(error) = keys.validate()
         {
-            let mut message = error.to_string();
-            if let (tracewave_core::Error::Conflict(_), Some(other)) = (error, owner(command, current, key))
+            self.keyboard.rejection = Some(match (&error, owner(command, current, key))
             {
-                self.keyboard.conflict = Some((command, other));
-                message = format!("E_CONFLICT · F{key} · {}에서 사용 중 · {} 유지",
-                    other.info().1, command.shortcut(current));
-            }
-            self.status = Some((message, true));
+                (tracewave_core::Error::Conflict(_), Some(owner)) =>
+                {
+                    feedback::Rejection::Occupied { command, owner, key }
+                }
+                _ => feedback::Rejection::Invalid(error.to_string()),
+            });
             cx.notify();
             return;
         }
