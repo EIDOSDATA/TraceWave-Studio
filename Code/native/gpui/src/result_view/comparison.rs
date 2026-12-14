@@ -15,12 +15,15 @@ mod installation;
 mod layout;
 mod navigation;
 mod paging;
+mod provenance;
+mod selection;
 mod summary;
 mod tables;
 
 #[cfg(test)]
 mod tests;
 
+pub(super) use provenance::{origins, reason};
 pub(super) use curves::Visit;
 pub(super) use summary::{comparison_conditions_panel, measurement_context};
 pub(super) use tables::{conditions, difference_text};

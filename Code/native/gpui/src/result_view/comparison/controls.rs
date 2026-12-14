@@ -78,11 +78,7 @@ impl ComparisonView
         {
             return self.retry.handle();
         }
-        if !self.pages.conditions && self.pages.trace.iter().any(|point| point.magnitude.iter().any(Option::is_some))
-        {
-            return self.chart.focus.clone();
-        }
-        self.range.handle()
+        self.sample_handle()
     }
 
     /// @brief A와 B를 실제로 지정한 시점에만 비교 슬롯을 바꾼다.

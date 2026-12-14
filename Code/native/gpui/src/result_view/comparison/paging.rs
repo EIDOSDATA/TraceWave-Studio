@@ -24,6 +24,7 @@ pub(super) struct Pages
     pub(super) generation: Uuid,
     pub(super) conditions: bool,
     pub(super) page: Value,
+    pub(super) marker: usize,
     pub(super) trace: Vec<ComparisonPoint>,
     pub(super) failure: Option<(Request, String)>,
 }
@@ -48,6 +49,7 @@ impl Pages
             generation: Uuid::new_v4(),
             conditions: false,
             page: Value::Null,
+            marker: 0,
             trace: Vec::new(),
             failure: None,
         }
@@ -70,6 +72,7 @@ impl Pages
         {
             Ok((page, trace)) =>
             {
+                self.marker = 0;
                 self.page = page;
                 self.trace = trace;
                 self.failure = None;
@@ -79,6 +82,7 @@ impl Pages
                 if self.conditions != conditions
                 {
                     self.page = Value::Null;
+                    self.marker = 0;
                     self.trace.clear();
                 }
                 self.failure = Some((request, message));

@@ -1,7 +1,7 @@
 //! @brief 비교 원본과 궤적은 중앙 작업 영역에, 고정한 비교 조건은 오른쪽 속성에 배치한다.
 
 use super::{ComparisonView, Workspace, array, conditions, tables::difference_table};
-use crate::result_view::{network::comparison_plot, status, workbench::command};
+use crate::result_view::{status, workbench::command};
 use crate::workspace::control;
 use gpui::{Context, Div, Role, div, prelude::*, rgb};
 use serde_json::Value;
@@ -109,10 +109,9 @@ impl ComparisonView
                     (_, Some(unit)) => unit,
                     _ => "",
                 };
-                if !self.pages.trace.is_empty()
+                if !self.pages.trace.is_empty() || (measured && !rows.is_empty())
                 {
-                    panel = panel.child(div().id("comparison-chart-area").anchor_scroll(Some(self.chart.anchor.clone()))
-                        .w_full().min_w_0().child(comparison_plot(&self.pages.trace, unit, &self.chart.focus)));
+                    panel = panel.child(self.sample_plot(rows, unit, cx));
                 }
                 if measured
                 {
@@ -120,7 +119,7 @@ impl ComparisonView
                         "교정·기준면과 제출한 불확도를 확인하십시오. 실측 일치 판정은 보류합니다.".to_owned())
                         .p_2().bg(rgb(0xfff6e6)).text_color(rgb(0x85450b)));
                 }
-                panel = panel.child(difference_table(rows, &self.pages.trace, unit));
+                panel = panel.child(difference_table(self, rows, unit, cx));
             }
         }
         if self.pages.failure.is_none() && let Some(candidates) = self.candidates(cx)
@@ -135,6 +134,7 @@ impl ComparisonView
                 .child(error.clone());
             panel = panel.child(self.alert.track(alert));
         }
-        div().min_w_0().child(div().id(format!("comparison-{}", self.pages.generation)).child(panel))
+        let panel = div().id(format!("comparison-{}", self.pages.generation)).child(panel);
+        div().min_w_0().child(panel.when(measured && !self.pages.conditions, |panel| self.sample_keys(panel, cx)))
     }
 }

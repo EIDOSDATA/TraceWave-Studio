@@ -207,6 +207,14 @@ fn frequency_label(rows: &[Value]) -> &'static str
     {
         return "같은 주파수 비교 · 보간 표본 포함";
     }
+    if rows.iter().any(|row|
+    {
+        let origin = &row["sample_origins"];
+        origin["left"] == "derived" || origin["right"] == "derived"
+    })
+    {
+        return "같은 주파수 비교 · 파생 표본 포함";
+    }
     "같은 주파수의 직접 표본 비교"
 }
 
@@ -226,6 +234,8 @@ mod tests
         {
             rows[0]["sample_origins"][key] = json!("interpolated");
             assert!(frequency_label(&rows).contains("보간"));
+            rows[0]["sample_origins"][key] = json!("derived");
+            assert!(frequency_label(&rows).contains("파생"));
             rows[0]["sample_origins"][key] = json!("imported");
         }
     }

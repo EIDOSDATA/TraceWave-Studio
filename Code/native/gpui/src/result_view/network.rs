@@ -499,11 +499,29 @@ impl Plot
     }
 }
 
-/// @brief 두 원본을 같은 축에 놓고 빠진 주파수에서는 비교 궤적을 끊는다.
-pub(super) fn comparison_plot(points: &[ComparisonPoint], unit: &str, focus: &FocusHandle) -> Div
+/// @brief 선택한 주파수와 실제 그래프 안쪽의 위치를 비교표에 연결한다.
+pub(super) struct ComparisonMarker
 {
-    magnitude_plot(points, unit, [Some("기준 A"), Some("비교 B 공통 표본")],
-        ["comparison-plot-state", "comparison-plot-range", "comparison-traces"], Some(focus))
+    pub(super) index: usize,
+    pub(super) caption: String,
+    pub(super) bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+/// @brief 공통 주파수 수와 유한한 크기를 그릴 수 있는 표본 수를 혼동하지 않는다.
+pub(super) fn comparison_plot(
+    points: &[ComparisonPoint], unit: &str, focus: &FocusHandle, marker: Option<ComparisonMarker>,
+) -> Div
+{
+    let right = if marker.is_some()
+    {
+        "비교 B 표시"
+    }
+    else
+    {
+        "비교 B 공통 표본"
+    };
+    plot_series(points, unit, [Some("기준 A"), Some(right)],
+        ["comparison-plot-state", "comparison-plot-range", "comparison-traces"], Some(focus), marker)
 }
 
 pub(super) fn comparison_plot_named(points: &[ComparisonPoint], unit: &str, names: [&str; 2]) -> Div
@@ -534,9 +552,19 @@ pub(super) fn transform_plot(points: &[ComparisonPoint], units: [&str;2]) -> Div
     }))
 }
 
+/// @brief 선택 동작을 제공하지 않는 궤적은 기존 범례와 초점을 유지한다.
 pub(super) fn magnitude_plot(
     points: &[ComparisonPoint], unit: &str, names: [Option<&str>; 2],
-    [empty, range_id, plot_id]: [&'static str; 3], focus: Option<&FocusHandle>,
+    ids: [&'static str; 3], focus: Option<&FocusHandle>,
+) -> Div
+{
+    plot_series(points, unit, names, ids, focus, None)
+}
+
+/// @brief 두 원본을 같은 축에 놓고 빠진 주파수에서는 비교 궤적을 끊는다.
+fn plot_series(
+    points: &[ComparisonPoint], unit: &str, names: [Option<&str>; 2],
+    [empty, range_id, plot_id]: [&'static str; 3], focus: Option<&FocusHandle>, marker: Option<ComparisonMarker>,
 ) -> Div
 {
     if points.is_empty()
@@ -571,7 +599,14 @@ pub(super) fn magnitude_plot(
     let legend = labels.iter().map(|(_,text)| text.as_str()).collect::<Vec<_>>().join(" · ");
     let [first, last] = a.horizontal.map(|frequency| frequency / 1e9);
     let frequency_span = format!("주파수 {first:.9}–{last:.9} GHz");
-    let caption = format!("고정 원본 주파수 궤적 · {legend} · {frequency_span} · 크기 축 {range}");
+    let mut caption = format!("고정 원본 주파수 궤적 · {legend} · {frequency_span} · 크기 축 {range}");
+    let selected = marker.as_ref().and_then(|marker| points.get(marker.index));
+    let marked = selected.map(|point| (point.frequency_hz, point.magnitude[0]));
+    let area = marker.map(|marker|
+    {
+        caption.push_str(&format!(" · {}", marker.caption));
+        marker.bounds
+    });
     let horizontal_ticks = axis_ticks(a.horizontal);
     let vertical_ticks = axis_ticks(vertical);
     let blue = rgb(0x0866d8);
@@ -579,13 +614,25 @@ pub(super) fn magnitude_plot(
     let chart = div().id(plot_id).accessibility_id(plot_id).role(Role::Image).aria_label(caption)
         .w_full().h(px(205.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
         .when_some(focus, |chart, focus| chart.track_focus(focus).focus(|style| style.border_color(rgb(0x125ca5))))
-        .child(canvas(|_, _, _| (), move |bounds, _, window, _| {
+        .when(marked.is_some(), |chart| chart.cursor_pointer())
+        .child(canvas(move |bounds, _, _|
+        {
+            if let Some(area) = &area
+            {
+                area.set(Some(chart_frame(bounds)));
+            }
+        }, move |bounds, _, window, _|
+        {
             let bounds = chart_frame(bounds);
             Plot::grid(window, bounds);
             a.trace(window, bounds, blue.into(), |_, _| true, false);
             a.dots(window, bounds, blue.into());
             b.trace(window, bounds, orange.into(), |_, _| true, true);
             b.dots(window, bounds, orange.into());
+            if let Some((frequency, value)) = marked
+            {
+                a.paint_marker(window, bounds, frequency, value, rgb(0x654698).into());
+            }
         }).size_full());
     let mut view = div().flex().flex_col().gap_2()
         .child(div().flex().flex_wrap().gap_4()

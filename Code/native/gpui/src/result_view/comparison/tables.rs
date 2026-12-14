@@ -1,10 +1,10 @@
 //! @brief 기록 원본, 조건과 직접 표본의 차이를 접근성 표로 제공한다.
 
-use super::ComparisonView;
+use super::{ComparisonView, Workspace, reason};
 use crate::result_view::{network::scalar, table, table_with_spans};
 use gpui::{Div, Stateful, div, prelude::*};
 use serde_json::Value;
-use tracewave_core::ComparisonPoint;
+use crate::result_view::table::table_with_cells;
 
 impl ComparisonView
 {
@@ -71,22 +71,25 @@ pub(in crate::result_view) fn conditions(rows: &[Value]) -> Div
 }
 
 /// @brief 지수와 허수 단위가 끊기지 않도록 복소 차이와 상태 열에 더 넓은 폭을 배정한다.
-pub(super) fn difference_table(rows: &[Value], trace: &[ComparisonPoint], unit: &str) -> gpui::Stateful<Div>
+pub(super) fn difference_table(
+    view: &ComparisonView, rows: &[Value], unit: &str, cx: &gpui::Context<Workspace>,
+) -> Stateful<Div>
 {
     let items = rows.iter().enumerate().map(|(position, row)|
     {
         let delta = difference_text(&row["difference_ri"]);
-        let reason = row["reason"].as_str().unwrap_or_default();
+        let explanation = reason(row);
         let frequency = row["frequency_hz"].as_f64().map_or_else(|| "미정".to_owned(),
             |frequency| format!("{:.9} GHz", frequency / 1e9));
         let index = row["left_index"].as_u64().unwrap_or_default();
-        let shown = trace.get(position).map_or([None; 2], |point| point.magnitude);
+        let shown = view.pages.trace.get(position).map_or([None; 2], |point| point.magnitude);
         let [left, right] = shown.map(|value|
             value.map_or_else(|| "미정".to_owned(), |number| format!("{} {unit}", scalar(number)).trim_end().to_owned()));
-        (format!("comparison-sample-{index}"), vec![frequency, left, right, delta, reason.to_owned()])
+        (format!("comparison-sample-{index}"), vec![frequency, left, right, delta, explanation])
     }).collect();
-    table_with_spans("comparison-difference-table", "두 원본의 복소 차이",
-        &["주파수", "기준 A 크기", "비교 B 크기", "차이 B−A", "표본 상태"], &[2, 2, 2, 3, 3], items)
+    table_with_cells("comparison-difference-table", "두 원본의 복소 차이",
+        &["주파수", "기준 A 크기", "비교 B 크기", "차이 B−A", "표본 상태"], &[2, 2, 2, 3, 3], items,
+        |_, row| row, |index, _, cell| view.sample_cell(cell, index, cx))
         .text_size(gpui::px(12.5))
 }
 

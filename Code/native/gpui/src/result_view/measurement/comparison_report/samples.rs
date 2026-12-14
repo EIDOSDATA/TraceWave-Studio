@@ -1,6 +1,7 @@
 //! @brief 보고서의 복소 차이, 정렬 표본 출처와 당시 생성 근거를 원문에서 표시한다.
 
 use super::{array, comparison_conditions_panel, difference_text, measurement_context, section_title, status, table};
+use crate::result_view::comparison::{origins, reason};
 use gpui::{Div, Stateful, div, prelude::*, px};
 use serde_json::Value;
 
@@ -46,15 +47,15 @@ pub(super) fn report_points(rows: &[Value], offset: usize, context: &Value) -> D
             .child(section_title("측정 조건")).child(measurement_context(context))))
 }
 
+/// @brief 좁은 보고서에서도 한쪽 번호가 반대편 출처와 이어지지 않도록 각 자료를 한 줄에 둔다.
 fn points_table(rows: &[Value], offset: usize) -> Stateful<Div>
 {
     let rows = rows.iter().enumerate().map(|(index,row)|
     {
         let frequency = row["frequency_hz"].as_f64().map_or_else(|| "미정".to_owned(),|hz| format!("{:.9} GHz",hz / 1e9));
-        let origins = &row["sample_origins"];
-        let sides = format!("A {} · B {}",origin(&origins["left"]),origin(&origins["right"]));
+        let sides = origins(row).join("\n");
         (format!("comparison-report-sample-{}",offset + index),vec![frequency,difference_text(&row["difference_ri"]),
-            sides,text(&row["reason"]).to_owned()])
+            sides,reason(row)])
     }).collect();
     table("comparison-report-samples","고정 복소 차이", &["주파수","차이 B−A","표본 출처","비교 상태"],rows)
 }
@@ -85,20 +86,6 @@ pub(super) fn evidence(summary: &Value) -> Div
     }).collect();
     panel.child(table("comparison-report-receipts","비교 계산 영수증",&["페이지","입력 SHA-256","결과 SHA-256","엔진 식별자"],rows))
         .child(status("comparison-report-physical","제출 조건 비교 · 불확도 전파와 독립 실측 판정 미수행".to_owned()))
-}
-
-fn origin(value: &Value) -> &str
-{
-    match value.as_str()
-    {
-        Some("interpolated") => "보간",
-        Some("missing") | None => "부재",
-        Some("computed") | Some("calculated") => "계산",
-        Some("imported") => "가져온 표본",
-        Some("measured") => "측정",
-        Some("native") | Some("exact") | Some("original") => "원래 표본",
-        Some(value) => value,
-    }
 }
 
 pub(super) fn text(value: &Value) -> &str
@@ -141,16 +128,15 @@ fn port_mapping(comparison: &Value) -> String
 #[cfg(test)]
 mod tests
 {
-    use super::{origin, port_mapping, source_label};
+    use super::{origins, port_mapping, source_label};
     use serde_json::json;
 
     /// @brief 보간, 직접 표본과 미기록을 분리하고 저장한 순열과 연구 후보 순번을 한 번만 변환한다.
     #[test]
     fn evidence_uses_recorded_ports_and_sample_origins()
     {
-        assert_eq!(origin(&json!("interpolated")), "보간");
-        assert_eq!(origin(&json!("imported")), "가져온 표본");
-        assert_eq!(origin(&json!("missing")), "부재");
+        let row = json!({"left_index":1,"right_index":125,"sample_origins":{"left":"interpolated","right":"imported"}});
+        assert_eq!(origins(&row).join("\n"), "A 2번 보간\nB 126번 가져온 표본");
         assert_eq!(port_mapping(&json!({"right_port_order":[1,0]})), "당시 포트 대응 · A 1 → B 2 · A 2 → B 1");
         assert_eq!(source_label(&json!({"kind":"sweep","study_id":"id","index":2})), "연구 id · 후보 3");
     }
