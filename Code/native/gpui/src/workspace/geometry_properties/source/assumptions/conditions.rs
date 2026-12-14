@@ -1,6 +1,7 @@
 //! @brief 원문의 관측과 상충 문구, 생성에 사용한 가정과 아직 확인하지 않은 범위를 구별한다.
 
 use gpui::prelude::*;
+use super::super::quantity;
 use super::{Div, Value, div, label, rgb, rows, table::{self, Row}, text};
 
 /// @brief 생성 수가 없는 오래된 자료를 실제 0개 생성과 구분한다.
@@ -46,7 +47,7 @@ fn estimate_rows(estimate: &Value, output: &mut Vec<Row<3>>)
         output.push(entry("estimate-frequency-scope", "주파수 범위", scope, "초기식 적용 한계", false));
     }
     output.push(entry("estimate-size", "계산값", format!("주파수 {} · 초기 길이 {}",
-        text(&estimate["frequency"]), text(&estimate["length"])), "초기 추정", false));
+        quantity(&estimate["frequency"]), quantity(&estimate["length"])), "초기 추정", false));
     output.push(entry("estimate-condition", "확인 기록", format!("채택 당시 조건 확인 · {verified}"),
         "채택 시점 기준", false));
     for (index, item) in rows(&estimate["recipe"]["conditions"]).iter().enumerate()

@@ -16,9 +16,11 @@ mod documents;
 mod files;
 mod history;
 mod layout;
+mod quantity;
 mod reader;
 
 use access::Frame;
+use quantity::quantity;
 
 impl super::GeometryProperties
 {

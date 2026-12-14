@@ -1,6 +1,7 @@
 //! @brief 봉인본에 기록된 문헌과 실제 대조한 원문을 서로 다른 영역에 표시한다.
 
 use super::*;
+use crate::workspace::literature::{card_scope, source_locator};
 
 /// @brief 지원 역할과 문구를 한 곳에 두고 실제 카드에 없으면 단추를 만들지 않는다.
 pub(super) const ROLES: [(&str, &str, &str); 3] = [
@@ -24,6 +25,7 @@ pub(super) fn references(record: &Value) -> Div
             ("inner_sha256", "내부 원문 SHA-256")].into_iter().filter_map(|(key, title)|
         {
             let value = evidence[key].as_str()?;
+            let value = if key == "locator" { source_locator(value) } else { value };
             Some(label(format!("geometry-source-{key}"), format!("{title} · {value}")))
         }))
         .children(rows(&evidence["members"]).iter().enumerate().map(|(i, member)|
@@ -36,7 +38,7 @@ pub(super) fn references(record: &Value) -> Div
         .child(label("geometry-source-record-digest", format!("채택 기록 SHA-256 {}", text(&record["record_hash"]))))
         .when_some(record["source"]["scope"].as_str(), |panel, scope|
         {
-            panel.child(label("geometry-source-scope", scope.to_owned()))
+            panel.child(label("geometry-source-scope", card_scope(scope).to_owned()))
         })
         .children(rows(&evidence["source_reported"]).iter().enumerate().map(|(index, item)|
         {
@@ -56,6 +58,7 @@ impl SourceView
             {
                 return div();
             };
+            let role = self.reader.original().map_or(role, |(_, current)| current);
             ("geometry-source-open-zip", "원문 ZIP 선택 및 대조", role)
         }
         else if evidence["path"].as_str().is_some_and(|path| path.to_ascii_lowercase().ends_with(".pdf"))
@@ -67,7 +70,9 @@ impl SourceView
         {
             return div();
         };
-        self.pdf_focus.track(control(id, title, 49)
-            .on_click(cx.listener(move |workspace, _, window, cx| workspace.choose_source_file(role, window, cx))))
+        self.pdf_focus.track(self.frame.bind(control(id, title, 49), cx, move |workspace, window, cx|
+        {
+            workspace.choose_source_file(role, window, cx);
+        }))
     }
 }

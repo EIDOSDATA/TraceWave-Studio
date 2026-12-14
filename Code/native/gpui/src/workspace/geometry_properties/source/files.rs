@@ -73,6 +73,7 @@ impl Workspace
                 })
             }
         };
+        let frame = view.frame;
         view.picking = Some(request);
         cx.spawn_in(window, async move |entity, cx|
         {
@@ -88,6 +89,16 @@ impl Workspace
                         return;
                     };
                     view.picking = None;
+                    if !frame.accepts(workspace)
+                    {
+                        cx.notify();
+                        return;
+                    }
+                    let Some(view) = workspace.geometry_properties.as_mut().and_then(|editor| editor.source.as_mut()) else
+                    {
+                        return;
+                    };
+                    view.frame = Frame::new();
                     let project = &workspace.project;
                     match (action, chosen)
                     {
@@ -133,7 +144,7 @@ impl Workspace
         {
             return;
         };
-        if let Some((path, previous)) = view.reader.original()
+        if view.page == Page::Values && let Some((path, previous)) = view.reader.original()
         {
             view.load_source(&self.project, editor.geometry, path, role.unwrap_or(previous), window, cx);
             cx.notify();

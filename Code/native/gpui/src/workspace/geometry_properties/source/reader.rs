@@ -4,6 +4,10 @@ use super::*;
 
 mod gerber;
 mod panel;
+mod position;
+
+#[cfg(test)]
+mod tests;
 
 struct Document
 {
@@ -79,11 +83,12 @@ impl SourceView
         window: &mut Window, cx: &mut Context<Workspace>,
     )
     {
+        self.frame = Frame::new();
         match project.review_desktop_geometry_source(self.revision, geometry, &path, role)
         {
             Ok(review) =>
             {
-                self.reader.current = Some(Document { role, path, review, saved: None, first: 0 });
+                self.reader.current = Some(Document::checked(self.reader.current.as_ref(), path, role, review));
                 self.reader.failed = false;
                 self.notice = None;
                 self.reader.focus.focus(window, cx);
@@ -107,7 +112,8 @@ impl Workspace
         {
             return;
         };
-        let Some(view) = editor.source.as_mut().filter(|view| !view.reader.failed && view.picking.is_none()) else
+        let Some(view) = editor.source.as_mut().filter(|view| view.page == Page::Values
+            && !view.reader.failed && view.picking.is_none()) else
         {
             return;
         };
@@ -122,6 +128,7 @@ impl Workspace
                 self.project.verify_desktop_geometry_member_pdf(view.revision, editor.geometry, path),
             _ => return,
         };
+        view.frame = Frame::new();
         view.notice = Some(match checked
         {
             Ok(path) =>

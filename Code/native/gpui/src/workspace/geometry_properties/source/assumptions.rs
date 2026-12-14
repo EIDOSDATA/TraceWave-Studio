@@ -1,6 +1,7 @@
 //! @brief 선택한 도체의 생성 가정과 생략을 채택 당시 문서에 연결한다.
 
 use gpui::prelude::*;
+use crate::workspace::literature::card_title;
 use super::{
     Context, Div, FocusTarget, Page, Project, Role, Uuid, Value, Window, Workspace, control, div,
     documents, label, px, rgb, rows, section_title, text,
@@ -54,7 +55,7 @@ impl View
     /// @brief 출처 본문의 수치와 분리해 문헌 조건과 당시 사용자 판단을 나란히 표시한다.
     pub(super) fn render(&self, record: &Value, cx: &mut Context<Workspace>) -> Div
     {
-        let title = format!("{} · 생성 당시 가정", text(&record["label"]));
+        let title = format!("{} · 생성 당시 가정", card_title(text(&record["label"])));
         let heading = self.heading.track_section(div().id("geometry-assumptions-heading")
             .accessibility_id("geometry-assumptions-heading").role(Role::Group).aria_label(title.clone())
             .border_b_2().border_color(rgb(0xd5deea)).focus(|style| style.border_color(rgb(0x1464ce)))

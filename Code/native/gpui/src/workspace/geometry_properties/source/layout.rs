@@ -1,6 +1,7 @@
 //! @brief 원문·채택값·현재값 표와 조건·변경 이력을 같은 읽기 전용 작업대에 표시한다.
 
 use super::*;
+use crate::workspace::literature::card_title;
 
 const EDGE: u32 = 0xd5deea;
 const ACCENT: u32 = 0x1464ce;
@@ -18,7 +19,7 @@ impl SourceView
     {
         let record = &self.report["adoption"];
         let evidence = &record["evidence"];
-        let title = record["label"].as_str().map_or_else(|| caption.to_owned(), |label| format!("{caption} · {label}"));
+        let title = record["label"].as_str().map_or_else(|| caption.to_owned(), |label| format!("{caption} · {}", card_title(label)));
         let mut notice = self.notice.as_ref().map(|(message, failed)|
         {
             div().id("geometry-source-notice").accessibility_id("geometry-source-notice")
@@ -66,7 +67,7 @@ impl SourceView
         {
             return panel.child(self.assumptions.render(record, cx));
         }
-        panel.child(self.reader.render(evidence, notice, cx)).child(dimensions(record)).child(documents::references(record))
+        panel.child(self.reader.render(self.frame, evidence, notice, cx)).child(dimensions(record)).child(documents::references(record))
             .child(label("geometry-source-policy",
                 "현재 편집은 처음 채택한 출처 사본을 바꾸지 않습니다. 원문 파일 없이도 채택값과 미정 조건을 볼 수 있습니다.".to_owned())
                 .bg(rgb(0xeaf3ff)).p_2())
@@ -117,7 +118,9 @@ fn dimensions(record: &Value) -> gpui::Stateful<Div>
                     .role(Role::ColumnHeader).aria_column_index(i).aria_label(name).p_2().child(name))))
         .children(values.iter().enumerate().map(|(index, row)|
         {
-            let data = ["label", "original", "adopted", "current", "status"].map(|key| text(&row[key]));
+            let amounts = [&row["original"], &row["adopted"], &row["current"]];
+            let [original, adopted, current] = amounts.map(quantity);
+            let data = [text(&row["label"]).to_owned(), original, adopted, current, text(&row["status"]).to_owned()];
             let name = format!("{} · 원문 {} · 채택 당시 {} · 현재 {} · {}", data[0], data[1], data[2], data[3], data[4]);
             let key = format!("geometry-source-value-{index}");
             div().id(key.clone()).accessibility_id(key.clone()).role(Role::Row).aria_row_index(index + 1)
@@ -127,9 +130,13 @@ fn dimensions(record: &Value) -> gpui::Stateful<Div>
                 {
                     let id = format!("{key}-{column}");
                     div().id(id.clone()).accessibility_id(id).role(Role::Cell).aria_column_index(column)
-                        .aria_label(value.to_owned()).min_w_0().p_2()
+                        .aria_label(value.clone()).min_w_0().p_2()
                         .when(column == 4 && value == "채택 이후 변경", |cell| cell.text_color(rgb(ACCENT)))
-                        .child(value.to_owned())
+                        .child(match column
+                        {
+                            1..=3 => quantity::cell(amounts[column - 1]),
+                            _ => div().min_w_0().child(value),
+                        })
                 }))
         }))
 }

@@ -1,6 +1,8 @@
 //! @brief 기하 카드의 원문과 카드별 편집 초안을 분리하고 검토한 후보만 적용한다.
 
 mod captions;
+
+pub(super) use captions::{card_scope, card_title, locator as source_locator};
 mod cards;
 mod departure;
 mod inputs;

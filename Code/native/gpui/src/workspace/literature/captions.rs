@@ -6,7 +6,13 @@ use serde_json::Value;
 /// @brief 표시용 카드 이름을 바꾸어도 검색용 원문과 문헌 식별자는 바꾸지 않는다.
 pub(super) fn title(card: &Value) -> &str
 {
-    match string(&card["name"])
+    card_title(string(&card["name"]))
+}
+
+/// @brief 채택 기록에 보존된 카드 이름과 후보 목록에 같은 제목을 적용한다.
+pub(in crate::workspace) fn card_title(name: &str) -> &str
+{
+    match name
     {
         "G031 / PCA20006 원호와 stub (부분 기하)" => "G031 · PCA20006 원호와 stub (부분 기하)",
         "G001 / nWP008 모노폴 초기 형상" => "G001 · nWP008 모노폴 초기 형상",
@@ -19,7 +25,13 @@ pub(super) fn title(card: &Value) -> &str
 /// @brief 사용자가 원문 일부의 형상과 전체 보드 검증을 구별할 수 있게 한다.
 pub(super) fn scope(card: &Value) -> &str
 {
-    match string(&card["source"]["scope"])
+    card_scope(string(&card["source"]["scope"]))
+}
+
+/// @brief 채택 후에도 문헌 근거의 범위와 확인 한계를 같은 문구로 표시한다.
+pub(in crate::workspace) fn card_scope(scope: &str) -> &str
+{
+    match scope
     {
         "원문 일부의 초기 형상/치수 근거; 원본 전체와 RF 성능의 재현 주장이 아님" =>
             "원문의 일부 형상과 치수를 사용합니다. 전체 보드와 RF 성능은 별도로 검증해야 합니다.",
@@ -30,7 +42,7 @@ pub(super) fn scope(card: &Value) -> &str
 }
 
 /// @brief 확인한 두 발행본의 위치만 번역하고 경로나 URL은 손대지 않는다.
-pub(super) fn locator(original: &str) -> &str
+pub(in crate::workspace) fn locator(original: &str) -> &str
 {
     match original
     {
@@ -110,6 +122,9 @@ mod tests
         let card = &cards[3];
         assert_eq!(title(card), "G001 · nWP008 모노폴 초기 형상");
         assert_eq!(card["name"], "G001 / nWP008 모노폴 초기 형상");
+        assert_eq!(card_title("G031 / PCA20006 원호와 stub (부분 기하)"), "G031 · PCA20006 원호와 stub (부분 기하)");
+        assert_eq!(card_title("도체 / 사용자 이름"), "도체 / 사용자 이름");
+        assert_eq!(card_scope("사용자 / 근거"), "사용자 / 근거");
         assert_eq!(locator("refs/a/b.pdf"), "refs/a/b.pdf");
         assert_eq!(generation(card, "안테나 A / B"), "안테나 A / B");
         let summary = "부분 기하 생성 / 원문 치수 수정: length / 초기 추정 미수행 / 해석 미수행 / 수렴 미확립 / 실측 미검증 / 제조 미검증";

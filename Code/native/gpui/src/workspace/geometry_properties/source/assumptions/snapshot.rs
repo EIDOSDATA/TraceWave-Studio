@@ -1,6 +1,7 @@
 //! @brief 현재 카드를 다시 적용하지 않고 선택한 채택 기록의 이름과 직접 입력 근거를 읽는다.
 
 use gpui::prelude::*;
+use super::super::quantity;
 use super::{Div, Project, Uuid, Value, div, label, rows, table::{self, Row}, text};
 
 pub(super) struct Snapshot
@@ -64,7 +65,7 @@ pub(super) fn collect(document: &Value, report: &Value) -> Result<Snapshot, &'st
             id: format!("geometry-source-input-{index}"),
             fields: [
                 text(&row["label"]).to_owned(),
-                format!("원문 {} · 채택 {} · 현재 {}", text(&row["original"]), text(&row["adopted"]), text(&row["current"])),
+                format!("원문 {} · 채택 {} · 현재 {}", quantity(&row["original"]), quantity(&row["adopted"]), quantity(&row["current"])),
                 format!("{status} · {}", text(&row["status"])),
             ],
             warning: row["status"] == "현재 개정에 없음",
