@@ -58,6 +58,8 @@ impl Studio
         self.authority = Some(EditAuthority
         {
             source, return_focus,
+            key_hidden: false,
+            scroll: gpui::ScrollHandle::new(),
             query, epoch, key, by_key: false, _observers: observers, pending: None, submitted: None, result: None,
             read: cx.focus_handle().tab_index(9).tab_stop(true),
             status: cx.focus_handle().tab_index(10).tab_stop(true),
@@ -73,8 +75,38 @@ impl Studio
         {
             view.invalidate();
             view.by_key = !view.by_key;
-            let target = if view.by_key { &view.epoch } else { &view.query };
-            target.read(cx).focus.clone().focus(window, cx);
+            if view.by_key && view.key_hidden
+            {
+                view.read.focus(window, cx);
+            }
+            else
+            {
+                let target = if view.by_key { &view.epoch } else { &view.query };
+                target.read(cx).focus.clone().focus(window, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// @brief 결과를 공유할 때 키와 발급 구간을 화면과 접근성 트리에서 함께 가린다.
+    pub(super) fn toggle_request_visibility(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if let Some(view) = &mut self.authority && view.by_key && view.input(cx).is_some()
+        {
+            view.key_hidden = !view.key_hidden;
+            let focus = if !view.key_hidden
+            {
+                view.epoch.read(cx).focus.clone()
+            }
+            else if view.result.is_some()
+            {
+                view.status.clone()
+            }
+            else
+            {
+                view.read.clone()
+            };
+            focus.focus(window, cx);
             cx.notify();
         }
     }
@@ -103,6 +135,7 @@ impl Studio
         let source = view.source.clone();
         let token = Uuid::new_v4();
         view.pending = Some(token);
+        view.scroll.set_offset(Default::default());
         view.submitted = Some(input.clone());
         view.result = None;
         cx.spawn(async move |entity, cx|

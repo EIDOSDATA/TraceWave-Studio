@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 mod records;
+mod selection;
 
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ enum Request
     Edit(Uuid),
     Job(Uuid),
     Cancellation(Uuid),
+    Selection(Uuid),
     Publication(Uuid),
 }
 
@@ -128,6 +130,7 @@ impl DesktopRequestSource
             }
             Some(Request::Job(id)) => records::job(path, &header, &state, id)?,
             Some(Request::Cancellation(key)) => records::cancellation(path, &header, &state, key)?,
+            Some(Request::Selection(key)) => selection::report(path, &header, &state, key)?,
             Some(Request::Publication(id)) => records::publication(path, &header, &state, id)?,
             None => Value::Null,
         };
@@ -166,8 +169,7 @@ impl Query
             }
             Self::Key(key) =>
             {
-                if state.selection_receipts.contains_key(&key)
-                    || state.study_receipts.contains_key(&key) || state.measurement_receipts.contains_key(&key)
+                if state.study_receipts.contains_key(&key) || state.measurement_receipts.contains_key(&key)
                     || state.rf_validation_receipts.contains_key(&key) || state.pcb_import_receipts.contains_key(&key)
                 {
                     return Err(Error::Unsupported("다른 종류의 접수 기록입니다. 원래 작업 또는 발행 ID로 확인하십시오."));
@@ -183,6 +185,10 @@ impl Query
                 if state.cancellations.contains_key(&key)
                 {
                     found.push(Request::Cancellation(key));
+                }
+                if state.selection_receipts.contains_key(&key)
+                {
+                    found.push(Request::Selection(key));
                 }
                 if let Some(entry) = state.archive_receipts.get(&key)
                 {

@@ -28,8 +28,10 @@ pub(crate) struct EditAuthority
     epoch: Entity<Note>,
     key: Entity<Note>,
     by_key: bool,
+    key_hidden: bool,
     read: FocusHandle,
     status: FocusHandle,
+    scroll: gpui::ScrollHandle,
     pending: Option<Uuid>,
     submitted: Option<Input>,
     result: Option<Result<Value, String>>,
@@ -64,6 +66,11 @@ impl EditAuthority
     pub(crate) fn render(&self, working: bool, cx: &mut Context<Studio>) -> Div
     {
         let mode = if self.by_key { "명령·작업·발행 ID로 확인" } else { "원래 요청 키로 확인" };
+        let visibility = if self.key_hidden { "요청 키 보기" } else { "요청 키 가리기" };
+        let location = crate::recent_projects::display_path(self.source.path());
+        let short = crate::recent_projects::abbreviated_path(self.source.path());
+        let project = label("edit-authority-path", format!("조회 위치  {short}"))
+            .aria_label(format!("조회 위치 {location}")).aria_value(location.clone());
         let (heading, escape, back, policy) = if working
         {
             ("요청 영수증 조회", "Esc · 원래 작업으로 돌아가기", "작업으로 돌아가기",
@@ -80,29 +87,41 @@ impl EditAuthority
             .on_key_down(cx.listener(Studio::authority_key))
             .child(div().flex_none().flex().flex_wrap().gap_2().items_center().p_2().bg(rgb(0xf4f7fb))
                 .child(section_title(heading).flex_1())
+                .when(self.by_key, |bar| bar.child(control("edit-authority-key-visibility", visibility, 5)
+                    .on_click(cx.listener(|studio, _, window, cx| studio.toggle_request_visibility(window, cx)))))
                 .child(control("edit-authority-mode", mode, 6)
                     .on_click(cx.listener(|studio, _, window, cx| studio.switch_authority_input(window, cx)))))
-            .child(label("edit-authority-path", crate::recent_projects::display_path(self.source.path())))
+            .child(crate::tool_icons::hint(project, "조회할 프로젝트 위치", &location, None))
             .child(label("edit-authority-policy", policy.to_owned())
                 .p_2().bg(rgb(0xfff6e6)).text_color(rgb(0x77400b)))
             .when(!self.by_key, |panel| panel.child(self.query.clone()))
-            .when(self.by_key, |panel| panel.child(self.epoch.clone()).child(self.key.clone()));
+            .when(self.by_key && !self.key_hidden, |panel| panel.child(self.epoch.clone()).child(self.key.clone()))
+            .when(self.by_key && self.key_hidden, |panel| panel.child(label("edit-authority-key-hidden",
+                "발급 구간과 요청 키를 가렸습니다. 다시 확인할 때 같은 입력을 사용합니다.".to_owned())));
         let content = match &self.result
         {
             _ if self.pending.is_some() => panel.child(self.message("프로젝트 기록 확인 중", false)),
-            Some(Ok(data)) => panel.child(self.message(report::summary(data), false)).child(report::rows(data)),
+            Some(Ok(data)) => panel.child(self.message(report::summary(data), false)).child(report::rows(data, &self.scroll)),
             Some(Err(error)) => panel.child(self.message(error, true)),
             None => panel.child(label("edit-authority-help", if self.by_key
             {
-                "발급 구간과 키를 공백까지 그대로 입력하세요. 취소 응답은 취소 요청에 쓴 키로 확인합니다."
+                "발급 구간과 키를 공백까지 그대로 입력하세요. 취소는 취소 요청 키로, 후보 채택은 새 사본에서 확인하세요."
             }
             else
             {
                 "편집 명령, 작업 또는 발행 묶음의 UUID를 입력하세요. ID를 받지 못했다면 원래 요청 키를 사용하세요."
             }.to_owned())),
         };
+        let hint = if matches!(self.result, Some(Ok(_)))
+        {
+            format!("{escape} · 상태에 초점을 두고 Home, End로 표 이동")
+        }
+        else
+        {
+            escape.to_owned()
+        };
         content.child(div().flex_none().flex().flex_wrap().items_center().gap_2().pt_2()
-            .child(label("edit-authority-escape", escape.to_owned()).flex_1())
+            .child(label("edit-authority-escape", hint).flex_1())
             .child(control("edit-authority-back", back, 11)
                 .on_click(cx.listener(|studio, _, window, cx| studio.close_edit_authority(window, cx))))
             .child(crate::workspace::control_frame_base("edit-authority-read", "상태 다시 확인", 9)
@@ -146,6 +165,11 @@ impl Studio
             "enter" if view.query.read(cx).focus.is_focused(window) || view.key.read(cx).focus.is_focused(window) =>
             {
                 self.lookup_edit_authority(window, cx);
+            }
+            key if view.status.is_focused(window) && matches!(view.result, Some(Ok(_)))
+                && super::layout::scroll_report(&view.scroll, key) =>
+            {
+                cx.notify();
             }
             _ => return,
         }

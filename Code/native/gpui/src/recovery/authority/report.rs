@@ -5,6 +5,7 @@ use crate::workspace::job_state_label;
 use gpui::px;
 
 mod cancellation;
+mod selection;
 
 /// @brief 영수증을 찾지 못했다는 사실을 미접수 또는 재시도 허가로 바꾸지 않는다.
 pub(super) fn summary(data: &Value) -> &'static str
@@ -15,6 +16,7 @@ pub(super) fn summary(data: &Value) -> &'static str
         Some("edit") if receipt["revision"] == data["saved"] => "편집 영수증 확인 · 저장한 개정입니다.",
         Some("edit") if receipt["revision"] == data["head"] => "편집 영수증 확인 · 현재 개정에 반영됐습니다. 저장본과 다릅니다.",
         Some("edit") => "편집 영수증 확인 · 이후 개정이 있습니다.",
+        Some("selection") => selection::summary(data),
         Some("cancellation") => cancellation::summary(receipt),
         Some("job") if receipt["active"] == true => "작업 접수 확인 · 종료가 기록되지 않았습니다. 다시 실행하지 마세요.",
         Some("job") => "작업 접수 확인 · 마지막 종료 기록을 표시합니다.",
@@ -24,7 +26,7 @@ pub(super) fn summary(data: &Value) -> &'static str
 }
 
 /// @brief 기존 UIA 행을 유지하며 두 열의 항목과 값에 접근성 이름을 제공한다.
-pub(super) fn rows(data: &Value) -> gpui::Stateful<Div>
+pub(super) fn rows(data: &Value, scroll: &gpui::ScrollHandle) -> gpui::Stateful<Div>
 {
     let item = &data["receipt"];
     let kind = item["kind"].as_str();
@@ -32,6 +34,7 @@ pub(super) fn rows(data: &Value) -> gpui::Stateful<Div>
     {
         Some("job" | "cancellation") => "작업 ID",
         Some("publication") => "발행 ID",
+        Some("selection") => "채택 명령 ID",
         Some("edit") => "명령 ID",
         _ => "조회 ID",
     };
@@ -39,6 +42,11 @@ pub(super) fn rows(data: &Value) -> gpui::Stateful<Div>
     if let Some(id) = data["identity"].as_str()
     {
         rows.push(("edit-authority-identity", identity, id.to_owned()));
+    }
+    if kind == Some("selection")
+    {
+        rows.push(("edit-authority-candidate", "채택 대상", selection::candidate(item)));
+        rows.push(("edit-authority-values", "채택 당시 변경", selection::values(item)));
     }
     rows.extend([
         ("edit-authority-project", "프로젝트 ID", text(&data["project"])),
@@ -51,6 +59,15 @@ pub(super) fn rows(data: &Value) -> gpui::Stateful<Div>
     }
     match kind
     {
+        Some("selection") =>
+        {
+            rows.push(("edit-authority-applied", "사본 채택 개정", text(&item["revision"])));
+            rows.push(("edit-authority-source-project", "원본 프로젝트 ID", text(&item["source_project"])));
+            rows.push(("edit-authority-source-revision", "연구 기준 개정", text(&item["source_revision"])));
+            rows.push(("edit-authority-study", "연구 ID", text(&item["study"])));
+            rows.push(("edit-authority-sha", "채택 개정 정규 SHA-256", text(&item["canonical"])));
+            rows.push(("edit-authority-record-hash", "채택 출처 SHA-256", text(&item["record_hash"])));
+        }
         Some("edit") =>
         {
             rows.push(("edit-authority-applied", "접수 개정", text(&item["revision"])));
@@ -101,7 +118,7 @@ pub(super) fn rows(data: &Value) -> gpui::Stateful<Div>
     }
     div().id("edit-authority-rows").accessibility_id("edit-authority-rows")
         .role(Role::Table).aria_label("요청과 프로젝트 기록").aria_column_count(2).aria_row_count(rows.len() + 1)
-        .min_h_0().flex().flex_col().overflow_y_scroll()
+        .min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(scroll)
         .child(row(0, "edit-authority-columns", "항목", "현재 상태".to_owned()))
         .children(rows.into_iter().enumerate().map(|(index, (id, title, value))| row(index + 1, id, title, value)))
 }
