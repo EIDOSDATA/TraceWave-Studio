@@ -3,6 +3,7 @@
 mod domain;
 mod fields;
 mod presets;
+mod sample_diagnostics;
 mod values;
 pub(super) use domain::solver_band;
 

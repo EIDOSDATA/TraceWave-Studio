@@ -102,6 +102,7 @@ pub(super) struct BandDraft
     fields: BandFields,
     return_focus: FocusHandle,
     reason: Entity<Note>,
+    reason_scroll: Option<(ScrollAnchor, Subscription)>,
 }
 
 impl BandDraft
@@ -130,7 +131,7 @@ impl BandDraft
         name.read(cx).focus.clone().focus(window, cx);
         let sources = rows(field(fields, "source_refs")).iter().filter_map(|value| value.as_str().map(str::to_owned)).collect();
         let frequencies = Self::quantities(fields, cx);
-        let samples = SampleDraft::new(fields, maximum, scroll.clone(), cx);
+        let samples = SampleDraft::new(fields, maximum, scroll.clone(), window, cx);
         let reason = cx.new(|cx| Note::new("target-draft-reason", "변경 사유", cx).with_tab_index(170));
         let anchors = std::array::from_fn(|_| ScrollAnchor::for_handle(scroll.clone()));
         let scroll_focus = [
@@ -139,7 +140,7 @@ impl BandDraft
             scroll_focus(&reason.read(cx).focus.clone(), &anchors[2], window, cx),
         ];
         let fields = BandFields::NewTarget { name, frequencies, samples, sources, anchors, _scroll_focus: scroll_focus };
-        Self { target: None, preset: preset.map(str::to_owned), expected, request: Uuid::new_v4(), fields, return_focus, reason }
+        Self { target: None, preset: preset.map(str::to_owned), expected, request: Uuid::new_v4(), fields, return_focus, reason, reason_scroll: None }
     }
 
     pub(super) fn samples_mut(&mut self) -> Option<&mut SampleDraft>
@@ -230,7 +231,7 @@ impl BandDraft
             BandFields::Criteria(criteria) => Some(criteria.actions_anchor.clone()),
             BandFields::Conditions(conditions) => Some(conditions.actions_anchor.clone()),
             BandFields::Observation(observation) => Some(observation.actions_anchor.clone()),
-            _ => None,
+            _ => self.reason_scroll.as_ref().map(|(anchor, _)| anchor.clone()),
         };
         let actions = div().id("target-band-draft-actions").anchor_scroll(anchor).flex().flex_col().gap_2()
             .child(self.reason.clone())
@@ -334,8 +335,12 @@ impl BandDraft
     }
 
     /// @brief 계속 편집할 때 변경한 주파수나 삭제 사유 등 해당 초안의 입력란으로 돌아간다.
-    pub(super) fn review_focus(&self, cx: &Context<Workspace>) -> FocusHandle
+    pub(super) fn review_focus(&self, reason_only: bool, cx: &Context<Workspace>) -> FocusHandle
     {
+        if reason_only || self.reason.read(cx).committed_value().is_none()
+        {
+            return self.reason.read(cx).focus.clone();
+        }
         match &self.fields
         {
             BandFields::Rename(name) => name.read(cx).focus.clone(),
@@ -351,10 +356,6 @@ impl BandDraft
             BandFields::Frequencies(rows) =>
             {
                 let reason = self.reason.read(cx);
-                if reason.committed_value().is_none()
-                {
-                    return reason.focus.clone();
-                }
                 review::frequency_focus(rows, cx).unwrap_or_else(||
                 {
                     if reason.value().trim().is_empty()
@@ -367,7 +368,7 @@ impl BandDraft
                     }
                 })
             }
-            BandFields::Samples(samples) => samples.first_choice().clone(),
+            BandFields::Samples(samples) => samples.review_focus(cx),
             BandFields::Criteria(criteria) => criteria.review_focus(cx),
             BandFields::Conditions(_) | BandFields::Observation(_) | BandFields::Remove(_) => self.reason.read(cx).focus.clone(),
         }
@@ -428,7 +429,7 @@ impl Workspace
             BandEdit::Samples =>
             {
                 let maximum = report["limits"]["max_samples_per_target"].as_u64().unwrap_or_default() as usize;
-                let samples = SampleDraft::new(fields, maximum, self.scroll.clone(), cx);
+                let samples = SampleDraft::new(fields, maximum, self.scroll.clone(), window, cx);
                 samples.focus(window, cx);
                 (BandFields::Samples(samples), band.samples_focus.clone())
             }
@@ -464,8 +465,19 @@ impl Workspace
             }
         };
         self.scroll.set_offset(Default::default());
-        band.draft = Some(BandDraft {
-            target: Some(target), preset: None, expected: band.revision, request: Uuid::new_v4(), fields, return_focus, reason,
+        let reason_scroll = match &fields
+        {
+            BandFields::NewTarget { .. } | BandFields::Criteria(_) | BandFields::Conditions(_) | BandFields::Observation(_) => None,
+            _ =>
+            {
+                let anchor = ScrollAnchor::for_handle(self.scroll.clone());
+                let subscription = scroll_focus(&reason.read(cx).focus.clone(), &anchor, window, cx);
+                Some((anchor, subscription))
+            }
+        };
+        band.draft = Some(BandDraft
+        {
+            target: Some(target), preset: None, expected: band.revision, request: Uuid::new_v4(), fields, return_focus, reason, reason_scroll,
         });
         band.edit_error = None;
         cx.notify();
@@ -497,7 +509,7 @@ impl Workspace
         {
             return None;
         };
-        let Some(draft) = &band.draft else
+        let Some(draft) = band.draft.as_mut() else
         {
             return None;
         };
@@ -530,12 +542,12 @@ impl Workspace
             }
             Err(error) =>
             {
-                let correction = draft.diagnostic_focus(&error, cx);
+                let (correction, message) = draft.correct_input(&self.project, &error, window, cx);
                 if let Some(focus) = &correction
                 {
                     focus.focus(window, cx);
                 }
-                band.edit_error = Some(error.to_string());
+                band.edit_error = Some(message);
                 correction
             }
         };

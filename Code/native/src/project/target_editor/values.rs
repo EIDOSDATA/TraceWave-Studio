@@ -110,7 +110,44 @@ fn split_frequency<'a>(text: &'a str, key: &str, code: &'static str, message: &'
     Ok((number,unit))
 }
 
-fn sampling(original: &Value, values: &Values, changed: &Changed, reason: &str) -> Result<Value>
+/// @brief 한 줄의 주파수를 해석하고 원래 표본과 표시 단위가 같으면 출처와 저장 수량을 그대로 사용한다.
+fn explicit_sample(
+    line: &str, index: usize, previous: &[Value], displayed: &[String], reason: &str,
+) -> Result<Value>
+{
+    let (number_text, unit) = split_frequency(line, "sampling.explicit", "E_SCHEMA",
+        "각 표본은 숫자와 단위로 입력하십시오. 예: 2400 MHz")?;
+    if !FREQUENCY_UNITS.contains(&unit)
+    {
+        return Err(Error::Unit("명시 표본은 Hz/kHz/MHz/GHz 단위를 사용하십시오.").at_field("sampling.explicit"));
+    }
+    if let Some(index) = displayed.iter().position(|shown| shown == line)
+    {
+        return Ok(previous[index].clone());
+    }
+    let number = number(&json!(number_text), "sampling.explicit")?;
+    let mut candidate = convert(number, "frequency", unit, &json!([]), "sampling.explicit")?;
+    let same = previous.iter().filter(|raw| raw["value_si"] == candidate["value_si"]).collect::<Vec<_>>();
+    if let Some(exact) = same.iter().find(|raw| raw["display_unit"] == unit)
+    {
+        candidate = (**exact).clone();
+    }
+    else if let Some(physical) = same.first()
+    {
+        candidate = (**physical).clone();
+        candidate["display_unit"] = json!(unit);
+    }
+    else
+    {
+        candidate["source_refs"] = sources(previous.get(index).map_or(&Value::Null, |row| &row["source_refs"]), reason);
+    }
+    Ok(candidate)
+}
+
+/// @brief 개수나 방식 오류와 특정 표본 문자열의 해석 오류를 구분한다.
+fn sampling(
+    original: &Value, values: &Values, changed: &Changed, reason: &str, failed: &mut Option<usize>,
+) -> Result<Value>
 {
     if !changed.iter().any(|key| key.starts_with("sampling."))
     {
@@ -140,35 +177,13 @@ fn sampling(original: &Value, values: &Values, changed: &Changed, reason: &str) 
     let previous = rows(&original["frequencies"]);
     let displayed = fields::explicit_lines(original)?;
     let mut output = Vec::with_capacity(lines.len());
-    for (index,line) in lines.iter().enumerate()
+    for (index, line) in lines.iter().enumerate()
     {
         let line = line.as_str().unwrap_or_default();
-        let (number_text,unit) = split_frequency(line,"sampling.explicit","E_SCHEMA",
-            "각 표본은 숫자와 단위로 입력하십시오. 예: 2400 MHz")?;
-        if !FREQUENCY_UNITS.contains(&unit)
+        let candidate = explicit_sample(line, index, previous, &displayed, reason).inspect_err(|_|
         {
-            return Err(Error::Unit("명시 표본은 Hz/kHz/MHz/GHz 단위를 사용하십시오.").at_field("sampling.explicit"));
-        }
-        if let Some(index) = displayed.iter().position(|shown| shown == line)
-        {
-            output.push(previous[index].clone());
-            continue;
-        }
-        let mut candidate = convert(number(&json!(number_text),"sampling.explicit")?,"frequency",unit,&json!([]),"sampling.explicit")?;
-        let same = previous.iter().filter(|raw| raw["value_si"] == candidate["value_si"]).collect::<Vec<_>>();
-        if let Some(exact) = same.iter().find(|raw| raw["display_unit"] == unit)
-        {
-            candidate = (**exact).clone();
-        }
-        else if let Some(physical) = same.first()
-        {
-            candidate = (**physical).clone();
-            candidate["display_unit"] = json!(unit);
-        }
-        else
-        {
-            candidate["source_refs"] = sources(previous.get(index).map_or(&Value::Null,|row| &row["source_refs"]),reason);
-        }
+            *failed = Some(index);
+        })?;
         output.push(candidate);
     }
     Ok(json!({"kind":kind,"frequencies":output}))
@@ -266,6 +281,14 @@ fn observation(target: &mut Value, values: &Values, changed: &Changed, reason: &
 /// @brief 표시와 같은 편집 키만 받아 변경된 값에 당시 입력 사유를 추가한다.
 pub(super) fn apply(document: &Value, original: &Value, changes: &Value, reason: &str) -> Result<Value>
 {
+    apply_with_sample_index(document, original, changes, reason, &mut None)
+}
+
+/// @brief 명시 표본을 변환하지 못한 경우에만 해당 행의 위치를 별도로 기록한다.
+pub(super) fn apply_with_sample_index(
+    document: &Value, original: &Value, changes: &Value, reason: &str, failed: &mut Option<usize>,
+) -> Result<Value>
+{
     let descriptors = fields::fields_for(document,original)?;
     let mut values = Values::new();
     let mut editable = BTreeSet::new();
@@ -292,10 +315,15 @@ pub(super) fn apply(document: &Value, original: &Value, changes: &Value, reason:
         }
         if key == "sampling.explicit"
         {
-            if value.as_array().is_none_or(|rows| rows.len() > MAX_SAMPLES
-                || rows.iter().any(|row| row.as_str().is_none_or(|line| line.chars().count() > 128)))
+            let invalid = Error::Resource("명시 표본은 최대 1001개의 짧은 문자열 목록이어야 합니다.").at_field("sampling.explicit");
+            let Some(lines) = value.as_array().filter(|rows| rows.len() <= MAX_SAMPLES) else
             {
-                return Err(Error::Resource("명시 표본은 최대 1001개의 짧은 문자열 목록이어야 합니다.").at_field("sampling.explicit"));
+                return Err(invalid);
+            };
+            if let Some(index) = lines.iter().position(|row| row.as_str().is_none_or(|line| line.chars().count() > 128))
+            {
+                *failed = Some(index);
+                return Err(invalid);
             }
         }
         else if !value.is_string()
@@ -344,7 +372,7 @@ pub(super) fn apply(document: &Value, original: &Value, changes: &Value, reason:
     {
         observation(&mut output,&values,&changed,reason)?;
     }
-    output["band"]["sampling"] = sampling(&original["band"]["sampling"],&values,&changed,reason)?;
+    output["band"]["sampling"] = sampling(&original["band"]["sampling"], &values, &changed, reason, failed)?;
     let existing = rows(&original["criteria"]);
     let mut criteria = Vec::new();
     let ordered = existing.iter().filter_map(|row| row["metric"].as_str())

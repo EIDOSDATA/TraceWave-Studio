@@ -1,14 +1,17 @@
 //! @brief 목표와 설계의 기존 값 및 미적용 입력을 확인한 뒤 요청한 이동을 이어 간다.
 
 mod actions;
+mod comparison;
 mod decision;
 mod panel;
+mod scroll;
 
-use gpui::{Context, FocusHandle, Pixels, Point, Window};
+use comparison::compare_fields;
+use gpui::{Context, FocusHandle, Pixels, Point, ScrollHandle, Window};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{Pane, Workspace, project_field, rows};
+use super::{Pane, Workspace};
 use crate::workspace::input_review::{Comparison, Editor, Owner};
 use crate::workspace::job_view::JobDock;
 
@@ -36,6 +39,7 @@ pub(in crate::workspace) struct PendingTargetInput
     focus: FocusHandle,
     return_focus: FocusHandle,
     offset: Point<Pixels>,
+    body_scroll: ScrollHandle,
     editor_applied: bool,
     applied: bool,
     error: Option<String>,
@@ -131,17 +135,29 @@ impl Workspace
             {
                 &Value::Null
             };
-            let (comparisons, error) = match draft.changes(cx)
+            let (comparisons, error, reason_only) = match draft.changes(cx)
             {
-                Ok((updated,reason)) => (compare_fields(saved,&updated,&reason),None),
-                Err(error) => (draft.incomplete_fields(saved, cx), Some(error.to_string())),
+                Ok((updated, reason)) =>
+                {
+                    let values = draft.review_frequencies(cx);
+                    let rows = compare_fields(saved, &updated, values, &reason);
+                    let reason_only = !reason.is_empty() && rows.len() == 1;
+                    (rows, None, reason_only)
+                }
+                Err(error) => (draft.incomplete_fields(saved, cx), Some(error.to_string()), false),
             };
             if comparisons.is_empty() && error.is_none()
             {
                 return false;
             }
             removal = draft.removal_target();
-            (None, "목표".to_owned(), comparisons, draft.review_focus(cx), false, error)
+            let title = match super::field(saved, "name").as_str()
+            {
+                Some(name) if removal.is_none() => format!("목표 · {name}"),
+                Some(_) => "목표 삭제".to_owned(),
+                None => "새 목표".to_owned(),
+            };
+            (None, title, comparisons, draft.review_focus(reason_only, cx), false, error)
         };
         let focus = cx.focus_handle().tab_index(70).tab_stop(true);
         focus.focus(window, cx);
@@ -156,6 +172,7 @@ impl Workspace
             focus,
             return_focus,
             offset: self.scroll.offset(),
+            body_scroll: ScrollHandle::new(),
             editor_applied,
             applied: false,
             error,
@@ -163,46 +180,5 @@ impl Workspace
         self.scroll.set_offset(Default::default());
         cx.notify();
         true
-    }
-}
-
-/// @brief 목표 비교에서 기존의 값 유형과 사용자 사유를 보존한다.
-fn compare_fields(saved: &Value, updated: &Value, reason: &str) -> Vec<(String,String,String)>
-{
-    let mut result = Vec::new();
-    if let Some(values) = updated.as_object()
-    {
-        for (key, value) in values
-        {
-            let field = project_field(saved,key);
-            if &field["value"] == value
-            {
-                continue;
-            }
-            let name = field["label"].as_str().unwrap_or(if key == "name" {"목표 이름"} else {key});
-            result.push((name.to_owned(),display(field,&field["value"]),display(field,value)));
-        }
-    }
-    if !reason.is_empty()
-    {
-        result.push(("변경 사유".to_owned(),"—".to_owned(),reason.to_owned()));
-    }
-    result
-}
-
-/// @brief 목표 선택지에 대응하는 표시명을 사용한다.
-fn display(field: &Value, value: &Value) -> String
-{
-    if let Some(choice) = rows(&field["choices"]).iter().find(|item| &item["value"] == value)
-        && let Some(name) = choice["label"].as_str()
-    {
-        return name.to_owned();
-    }
-    match value
-    {
-        Value::Null => "미정".to_owned(),
-        Value::String(text) if text.is_empty() => "미정".to_owned(),
-        Value::String(text) => text.clone(),
-        _ => value.to_string(),
     }
 }

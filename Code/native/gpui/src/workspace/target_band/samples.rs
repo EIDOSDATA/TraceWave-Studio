@@ -1,10 +1,12 @@
 //! @brief 등간격 수와 명시 표본 초안을 한 번의 Rust 목표 편집으로 전달한다.
 
 use super::{Workspace, control, field, label, named_control, rows, section_title};
-use crate::note::Note;
-use gpui::{Context, Div, Entity, FocusHandle, Role, Window, div, prelude::*, rgb};
+use crate::{note::Note, workspace::scroll_focus};
+use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, Subscription, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
+
+mod review;
 
 const EDIT_PAGE_ROWS: usize = 8;
 
@@ -44,22 +46,42 @@ pub(super) struct SampleDraft
     next: FocusHandle,
     add: FocusHandle,
     scroll: gpui::ScrollHandle,
+    count_anchor: ScrollAnchor,
+    entry_anchor: ScrollAnchor,
+    _scroll_focus: [Subscription; 2],
 }
 
 impl SampleDraft
 {
-    pub(super) fn new(fields: &Value, maximum: usize, scroll: gpui::ScrollHandle, cx: &mut Context<Workspace>) -> Self
+    /// @brief 표본 수와 선택한 행의 입력란에 각각 초점 복귀용 스크롤 위치를 연결한다.
+    pub(super) fn new(
+        fields: &Value, maximum: usize, scroll: gpui::ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>,
+    ) -> Self
     {
         let initial_kind = field(fields, "sampling.kind").as_str().unwrap_or_default().to_owned();
         let kind = if initial_kind == Kind::Explicit.key() { Kind::Explicit } else { Kind::Linear };
         let initial_count = field(fields, "sampling.count").as_str().unwrap_or_default().to_owned();
         let initial_lines = rows(field(fields, "sampling.explicit")).iter()
             .filter_map(|line| line.as_str().map(str::to_owned)).collect::<Vec<_>>();
-        Self {
+        let count = cx.new(|cx| Note::new("target-samples-count", "등간격 표본 수", cx)
+            .with_tab_index(132).with_value(initial_count.clone()));
+        let entry = cx.new(|cx| Note::new("target-samples-entry", "선택한 표본의 값과 단위", cx).with_tab_index(153));
+        let count_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let entry_anchor = ScrollAnchor::for_handle(scroll.clone());
+        let count_focus = count.read(cx).focus.clone();
+        let entry_focus = entry.read(cx).focus.clone();
+        let subscriptions = [
+            scroll_focus(&count_focus, &count_anchor, window, cx),
+            scroll_focus(&entry_focus, &entry_anchor, window, cx),
+        ];
+        Self
+        {
             initial_kind, kind,
-            count: cx.new(|cx| Note::new("target-samples-count", "등간격 표본 수", cx)
-                .with_tab_index(132).with_value(initial_count.clone())),
-            entry: cx.new(|cx| Note::new("target-samples-entry", "선택한 표본의 값과 단위", cx).with_tab_index(153)),
+            count,
+            entry,
+            count_anchor,
+            entry_anchor,
+            _scroll_focus: subscriptions,
             initial_count,
             lines: initial_lines.clone(),
             initial_lines,
@@ -94,6 +116,41 @@ impl SampleDraft
         &self.kinds[0]
     }
 
+    /// @brief 등간격 수와 선택한 명시 표본은 입력란으로, 방식만 바꿨으면 선택 단추로 돌아간다.
+    pub(super) fn review_focus(&self, cx: &Context<Workspace>) -> FocusHandle
+    {
+        match self.kind
+        {
+            Kind::Linear =>
+            {
+                let count = self.count.read(cx);
+                if count.committed_value().is_none_or(|value| value != self.initial_count)
+                {
+                    return count.focus.clone();
+                }
+                self.first_choice().clone()
+            }
+            Kind::Explicit if self.selected.is_some() => self.entry.read(cx).focus.clone(),
+            Kind::Explicit => self.kinds[1].clone(),
+        }
+    }
+
+    /// @brief 코어가 지목한 행을 열기 전에 현재 행의 입력을 공백까지 보존한다.
+    pub(super) fn reveal_error(
+        &mut self, index: usize, window: &mut Window, cx: &mut Context<Workspace>,
+    ) -> Option<FocusHandle>
+    {
+        if self.kind != Kind::Explicit || index >= self.lines.len()
+        {
+            return None;
+        }
+        if self.selected != Some(index)
+        {
+            self.select(index, window, cx).ok()?;
+        }
+        Some(self.entry.read(cx).focus.clone())
+    }
+
     pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
         let index = usize::from(self.kind == Kind::Explicit);
@@ -115,12 +172,16 @@ impl SampleDraft
                         .role(Role::RadioButton).aria_selected(selected)
                         .aria_toggled(if selected { gpui::accesskit::Toggled::True } else { gpui::accesskit::Toggled::False })
                         .when(selected, |button| button.bg(rgb(0xdceaf8)))
-                        .on_click(cx.listener(move |view, _, _, cx| view.change_samples(|samples, cx| samples.set_kind(kind, cx), cx)))
+                        .on_click(cx.listener(move |view, _, window, cx|
+                        {
+                            view.change_samples(|samples, cx| samples.set_kind(kind, window, cx), cx)
+                        }))
                 }));
         let panel = div().flex().flex_col().gap_2().child(section_title("주파수 표본 초안")).child(chooser);
         match self.kind
         {
-            Kind::Linear => panel.child(self.count.clone()).child(label("target-samples-count-help",
+            Kind::Linear => panel.child(div().id("target-samples-count-anchor")
+                .anchor_scroll(Some(self.count_anchor.clone())).child(self.count.clone())).child(label("target-samples-count-help",
                 format!("대역 양끝을 포함해 2~{}개를 입력하십시오.", self.maximum))),
             Kind::Explicit => panel.child(self.render_explicit(cx)),
         }
@@ -158,17 +219,19 @@ impl SampleDraft
                 .when(end < self.lines.len(), |row| row.child(control("target-samples-next", "다음 표본", 151)
                     .track_focus(&self.next)
                     .on_click(cx.listener(|view, _, window, cx| view.change_samples(|samples, cx| samples.page(false, window, cx), cx))))))
-            .when_some(self.selected, |panel, index| panel
+            .when_some(self.selected, |panel, index| panel.child(div().id("target-samples-entry-anchor")
+                .anchor_scroll(Some(self.entry_anchor.clone())).flex().flex_col().gap_2()
                 .child(label("target-samples-selection", format!("{}번 표본 편집", index + 1)))
-                .child(self.entry.clone()))
+                .child(self.entry.clone())))
             .child(actions)
             .child(label("target-samples-explicit-help",
                 "대역 안에서 중복 없이 오름차순으로 입력하십시오. 표본 예시는 2400 MHz입니다.".to_owned()))
     }
 
+    /// @brief 행을 옮길 때는 한글 조합이 끝났는지만 검사하고 숫자와 단위의 공백을 유지한다.
     fn committed_input<'a>(input: &'a Entity<Note>, cx: &'a Context<Workspace>) -> Result<&'a str>
     {
-        input.read(cx).committed_value().map(str::trim)
+        input.read(cx).committed_value()
             .ok_or(Error::Schema("입력 조합을 마친 뒤 표본을 변경하십시오."))
     }
 
@@ -181,16 +244,26 @@ impl SampleDraft
         Ok(())
     }
 
-    fn set_kind(&mut self, kind: Kind, cx: &Context<Workspace>) -> Result<()>
+    /// @brief 입력 조합 중에는 표본 방식을 바꾸지 않고 조합 중인 입력란으로 돌아간다.
+    fn set_kind(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Workspace>) -> Result<()>
     {
-        self.store_selection(cx)?;
+        let result = match self.kind
+        {
+            Kind::Linear => Self::committed_input(&self.count, cx).map(|_| ()),
+            Kind::Explicit => self.store_selection(cx),
+        };
+        if let Err(error) = result
+        {
+            self.review_focus(cx).focus(window, cx);
+            return Err(error);
+        }
         self.kind = kind;
         Ok(())
     }
 
     fn edit_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        self.offset = index / EDIT_PAGE_ROWS * EDIT_PAGE_ROWS;
+        self.offset = review::page_start(index);
         self.selected = Some(index);
         self.entry.update(cx, |entry, cx| entry.replace_value(&self.lines[index], cx));
         self.scroll.scroll_to_bottom();
@@ -232,7 +305,7 @@ impl SampleDraft
 
     fn last_offset(&self) -> usize
     {
-        self.lines.len().saturating_sub(1) / EDIT_PAGE_ROWS * EDIT_PAGE_ROWS
+        review::page_start(self.lines.len().saturating_sub(1))
     }
 
     fn page(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Workspace>) -> Result<()>
@@ -264,7 +337,7 @@ impl SampleDraft
         {
             Kind::Linear =>
             {
-                let count = Self::committed_input(&self.count, cx)?;
+                let count = Self::committed_input(&self.count, cx)?.trim();
                 if count != self.initial_count
                 {
                     changes.insert("sampling.count".to_owned(), json!(count));
@@ -272,11 +345,11 @@ impl SampleDraft
             }
             Kind::Explicit =>
             {
-                let mut lines = self.lines.clone();
-                if let Some(index) = self.selected
+                let current = self.selected.map(|index|
                 {
-                    lines[index] = Self::committed_input(&self.entry, cx)?.to_owned();
-                }
+                    Self::committed_input(&self.entry, cx).map(|value| (index, value))
+                }).transpose()?;
+                let lines = review::submitted_lines(&self.lines, current);
                 if lines != self.initial_lines
                 {
                     changes.insert("sampling.explicit".to_owned(), json!(lines));

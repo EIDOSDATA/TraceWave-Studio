@@ -148,6 +148,7 @@ impl Workspace
     {
         pending.error = Some(error);
         pending.token = Uuid::new_v4();
+        pending.body_scroll = ScrollHandle::new();
         pending.focus.focus(window, cx);
         self.target_departure = Some(pending);
         self.scroll.set_offset(Default::default());

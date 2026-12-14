@@ -6,6 +6,29 @@ use serde_json::Value;
 
 impl BandDraft
 {
+    /// @brief 단위만 바꿔도 입력란에서 확인한 환산값을 비교표에 쓴다. 저장 요청에는 넣지 않는다.
+    pub(in crate::workspace::target_band) fn review_frequencies(&self, cx: &Context<Workspace>) -> Vec<Comparison>
+    {
+        let frequencies = match &self.fields
+        {
+            BandFields::Frequencies(rows) | BandFields::NewTarget { frequencies: rows, .. } => rows,
+            _ => return Vec::new(),
+        };
+        let mut rows = Vec::new();
+        for ((_, title), draft) in super::FREQUENCIES.iter().zip(frequencies)
+        {
+            let entered = draft.input.read(cx).value();
+            if entered.trim() == draft.unchanged_value && draft.unit == draft.original_unit
+            {
+                continue;
+            }
+            let before = shown_quantity(&draft.initial, &draft.original_unit);
+            let after = shown_quantity(entered, &draft.unit);
+            rows.push(((*title).to_owned(), before, after));
+        }
+        rows
+    }
+
     /// @brief 검증에 실패한 빈 이름과 사유도 비교표에서 원래 입력 그대로 읽을 수 있게 한다.
     pub(in crate::workspace::target_band) fn incomplete_fields(&self, saved: &Value, cx: &Context<Workspace>) -> Vec<Comparison>
     {
@@ -22,6 +45,16 @@ impl BandDraft
         }
         rows
     }
+}
+
+/// @brief 빈 주파수는 수치 0으로 바꾸지 않고 선택한 단위와 함께 미정으로 읽는다.
+fn shown_quantity(value: &str, unit: &str) -> String
+{
+    if value.trim().is_empty()
+    {
+        return format!("미정 ({unit})");
+    }
+    format!("{value} {unit}")
 }
 
 /// @brief 삭제할 목표가 같은 이름으로 여러 개여도 전체 식별자로 구별한다.

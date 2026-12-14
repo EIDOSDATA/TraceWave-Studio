@@ -122,8 +122,10 @@ impl CriteriaDraft
     /// @brief 첫 번째 바뀐 기준의 직접 값 또는 현재 상태 선택으로 돌아간다.
     pub(super) fn review_focus(&self, cx: &Context<Workspace>) -> FocusHandle
     {
-        let draft = self.metrics.iter().find(|draft| draft.mode != draft.initial_mode || draft.input.read(cx).value() != draft.initial_value)
-            .unwrap_or(&self.metrics[0]);
+        let draft = self.metrics.iter().find(|draft|
+        {
+            draft.mode != draft.initial_mode || (draft.mode == Mode::Value && draft.input.read(cx).value().trim() != draft.initial_value)
+        }).unwrap_or(&self.metrics[0]);
         match draft.mode
         {
             Mode::Absent => draft.choices[0].clone(),

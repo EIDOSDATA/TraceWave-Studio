@@ -39,11 +39,18 @@ impl PendingTargetInput
                     cx.stop_propagation();
                     view.decide_input(token, Decision::Stay, window, cx);
                 }
+                else if let Some(review) = &view.target_departure
+                    && review.token == token && review.scroll_body(event)
+                {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
             }))
             .child(div().flex_none().flex().items_center().gap_2().bg(rgb(0xf4f7fb)).px_2().py_1()
                 .child(section_title(title).flex_1().min_w_0())
+                .when_some(self.scroll_hint(), |bar, hint| bar.child(hint))
                 .child(self.close_button(cx)))
-            .child(div().id(format!("target-review-body-{token}")).w_full().min_h_0().flex().flex_col().gap_3().overflow_y_scroll()
+            .child(self.body()
                 .when_some(self.error.as_ref(), |view, error|
                 {
                     let message = input_detail(error);

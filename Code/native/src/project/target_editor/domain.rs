@@ -39,6 +39,23 @@ fn literal(raw: &Value, dimension: &str, key: &str, allow_missing: bool) -> Resu
 
 fn band(target: &Value) -> Result<[f64;2]>
 {
+    band_with_sample_index(target, &mut None)
+}
+
+/// @brief 표본별 양수·대역·순서 검사를 수행하고 다음 표본과 비교할 주파수를 반환한다.
+fn explicit_frequency(point: &Value, previous: f64, start: f64, end: f64) -> Result<f64>
+{
+    let value = literal(point, "frequency", "sampling.explicit", false)?.unwrap_or_default();
+    if value <= previous || !(start..=end).contains(&value)
+    {
+        return Err(Error::Schema("명시적 주파수는 대역 안에서 중복 없이 증가해야 합니다.").at_field("sampling.explicit"));
+    }
+    Ok(value)
+}
+
+/// @brief 대역 자체의 오류와 개별 표본 오류를 구별하되 공개 진단의 경로는 유지한다.
+pub(super) fn band_with_sample_index(target: &Value, failed: &mut Option<usize>) -> Result<[f64; 2]>
+{
     let band = &target["band"];
     if !exact(band,&["start","end","reference","sampling"],&[])
     {
@@ -70,14 +87,12 @@ fn band(target: &Value) -> Result<[f64;2]>
                 .filter(|_| exact(sampling,&["kind","frequencies"],&[]))
                 .ok_or(Error::Resource("명시적 주파수 표본은 1~1001개여야 합니다.").at_field("sampling.explicit"))?;
             let mut previous = 0.0;
-            for point in points
+            for (index, point) in points.iter().enumerate()
             {
-                let value = literal(point,"frequency","sampling.explicit",false)?.unwrap_or_default();
-                if value <= previous || !(start..=end).contains(&value)
+                previous = explicit_frequency(point, previous, start, end).inspect_err(|_|
                 {
-                    return Err(Error::Schema("명시적 주파수는 대역 안에서 중복 없이 증가해야 합니다.").at_field("sampling.explicit"));
-                }
-                previous = value;
+                    *failed = Some(index);
+                })?;
             }
         }
         _ => return Err(Error::Unsupported("목표 샘플링은 linear 또는 explicit을 지원합니다.").at_field("sampling.kind")),
