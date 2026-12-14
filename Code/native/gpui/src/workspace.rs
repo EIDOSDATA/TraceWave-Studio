@@ -1062,7 +1062,7 @@ impl Render for Workspace
             }
             else
             {
-                let (body, inspector) = conditions.render(saved_is_current, self.solver_execution.as_ref(), cx);
+                let (body, inspector) = conditions.render(saved_is_current, self.solver_execution.as_ref(), window, cx);
                 (view.child(body), inspector)
             };
             let contents = self.review_layout(contents, inspector, compact, viewport.width < px(890.), cx);

@@ -46,3 +46,33 @@ fn rejects_incomplete_or_unknown_source()
         assert!(matches!(saved(&raw), Err(Error::FieldContext { path: FIELD_PATH, .. })));
     }
 }
+
+/// @brief 같은 면에 머무르면 참조를 유지하고 왕복·재개·새 초안에서는 이전 요청을 받지 않는다.
+#[test]
+fn preserves_only_uninterrupted_face_commands()
+{
+    let mut selection = Selection::new(0);
+    let first = selection;
+    selection.select(0);
+    assert!(selection == first);
+    selection.select(1);
+    assert_ne!(selection.id(), first.id());
+    selection.select(0);
+    assert_ne!(selection.id(), first.id());
+    assert!(selection != Selection::new(0));
+}
+
+/// @brief 오류 면에 이미 있어도 직전 명령이 오류를 지울 수 없도록 새 경로를 만든다.
+#[test]
+fn rejects_previous_commands_even_on_the_first_missing_face()
+{
+    let mut selection = Selection::new(4);
+    let mut values = [None; FACES.len()];
+    values[0] = Some("PEC");
+    selection.reject(values);
+    assert_eq!(selection.face, 1);
+    let first_error = selection;
+    selection.reject(values);
+    assert_eq!(selection.face, 1);
+    assert!(selection != first_error);
+}

@@ -3,16 +3,20 @@
 use super::{ConditionsView, Section, Workspace, condition_card, condition_detail, label, rows, section_title, shown,
     output_review, termination, text, uuid};
 use crate::workspace::solver_run::SolverExecution;
-use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, Role, Stateful, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 
 impl ConditionsView
 {
     /// @brief 작업 영역의 폭에 관계없이 입력 엔티티와 선택 목록을 한 번만 렌더링한다.
     pub(in crate::workspace) fn render(
-        &self, saved_is_current: bool, execution: Option<&SolverExecution>, cx: &mut Context<Workspace>,
+        &mut self, saved_is_current: bool, execution: Option<&SolverExecution>, window: &Window, cx: &mut Context<Workspace>,
     ) -> (Stateful<Div>, Div)
     {
+        if let Some(draft) = &mut self.grid_draft
+        {
+            draft.prepare_boundary(window);
+        }
         let saved = rows(&self.report["saved"]);
         let selected = self.selected.and_then(|id| saved.iter().find(|item| uuid(&item["id"]) == Some(id)));
         let editor = self.editor(cx);
