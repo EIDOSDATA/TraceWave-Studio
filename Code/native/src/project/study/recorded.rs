@@ -16,6 +16,10 @@ fn published_and_unpublished_reports_preserve_original_evidence()
     let state = fs::read(project.root.join("state.json")).unwrap();
     let report = project.saved_study_report(id).unwrap();
     let assessment = &report["assessment"];
+    let evidence = project.desktop_radiation_evidence(id).unwrap();
+    assert_eq!(evidence["assessment"], report["assessment_artifact"]);
+    assert_eq!(evidence["files"][0]["sha256"], "c1872625959c6db606f7e16a73cd8f7a678b5d90349a6483fe3708dd77131ff7");
+    assert_eq!(evidence["files"][1]["sha256"], "d7222ee2a1f34b1b341ea4ddb2b360756064427cce6773547fdb421ecb862eb7");
     assert_eq!(report["assessment_artifact"]["sha256"],
         "9c484d8bc25d0ef3dad373eb95affff77eb519fd138bfa29c445512ae6c4ef9d");
     assert_eq!(assessment["minimum_levels_met"], false);
@@ -43,11 +47,25 @@ fn published_and_unpublished_reports_preserve_original_evidence()
         assert_eq!(project.saved_study_report(id).unwrap(), report);
     }
     assert_eq!(fs::read(project.root.join("state.json")).unwrap(), state);
+    for (index, name) in [(0, "pcb_nf2ff.h5"), (1, "port_ut_1"), (1, "port_it_1")]
+    {
+        let run = report["cases"][index]["result_id"].as_str().unwrap();
+        let file = project.root.join("runs").join(run).join("excitation-1").join(name);
+        let bytes = fs::read(&file).unwrap();
+        let mut changed = bytes.clone();
+        changed[0] ^= 1;
+        fs::write(&file, changed).unwrap();
+        assert!(project.desktop_radiation_evidence(id).is_err());
+        assert_eq!(fs::read(project.root.join("state.json")).unwrap(), state);
+        fs::write(&file, bytes).unwrap();
+        assert_eq!(project.desktop_radiation_evidence(id).unwrap(), evidence);
+    }
     let path = project.root.join(report["assessment_artifact"]["uri"].as_str().unwrap());
     let mut damaged = fs::read(&path).unwrap();
     damaged[0] ^= 1;
     fs::write(&path, damaged).unwrap();
     assert!(project.saved_study_report(id).is_err());
+    assert!(project.desktop_radiation_evidence(id).is_err());
     assert_eq!(fs::read(project.root.join("state.json")).unwrap(), state);
 
     let old = open_copy("TRACEWAVE_D23_REPORT", root.path(), "격자 연구",
@@ -58,5 +76,6 @@ fn published_and_unpublished_reports_preserve_original_evidence()
     assert_eq!(report["state"], "completed");
     assert_eq!(report["assessment"], json!(null));
     assert_eq!(report["assessment_artifact"], json!(null));
+    assert!(old.desktop_radiation_evidence(id).is_err());
     assert_eq!(fs::read(old.root.join("state.json")).unwrap(), state);
 }

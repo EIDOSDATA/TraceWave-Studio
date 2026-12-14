@@ -1,5 +1,6 @@
 //! @brief 같은 기록 주파수의 복소 S11과 임피던스에서 격자 쌍을 비교한다.
 
+mod desktop;
 mod resonance;
 #[cfg(test)]
 mod tests;

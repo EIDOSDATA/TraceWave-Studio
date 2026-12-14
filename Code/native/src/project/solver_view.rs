@@ -8,7 +8,7 @@ use crate::solver::{NATIVE_PCB_PROFILE, NATIVE_REFERENCE_PROFILE, FieldMonitor, 
     RadiationObservations, RadiationPage, radiation_chart, radiation_observations};
 
 /// @brief 실행 프로파일에 따라 봉인한 방사장과 원래 두 급전 파형의 역할을 읽는다.
-fn radiation_paths(manifest: &Value) -> [&'static str; 3]
+pub(super) fn radiation_paths(manifest: &Value) -> [&'static str; 3]
 {
     if manifest["provenance"]["analysis_profile"] == NATIVE_REFERENCE_PROFILE
     {

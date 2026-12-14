@@ -6,6 +6,7 @@ mod historical;
 mod list;
 mod navigation;
 mod properties;
+mod radiation;
 #[cfg(test)]
 mod tests;
 
@@ -42,6 +43,7 @@ pub(super) struct StudyView
     overview: FocusTarget,
     adaptive: adaptive::Adaptive,
     runs: [FocusTarget; LEVELS],
+    radiation: radiation::Radiation,
     return_focus: FocusTarget,
     show_historical_sources: bool,
     historical_focus: FocusTarget,
@@ -65,6 +67,7 @@ impl StudyView
             overview: FocusTarget::new(40, window, cx),
             adaptive: adaptive::Adaptive::new(window, cx),
             runs: std::array::from_fn(|index| FocusTarget::new(41 + index as isize, window, cx)),
+            radiation: radiation::Radiation::new(window, cx),
             return_focus: FocusTarget::new(40, window, cx),
             show_historical_sources: false,
             historical_focus: FocusTarget::new(49, window, cx),
@@ -94,6 +97,7 @@ impl StudyView
             }
         }
         self.adaptive.reload(project, &self.report, selection);
+        self.radiation.reload(project, &self.report, selection);
     }
 
     /// @brief 선택·오류·보존 보고서의 각 상태에서 안내와 확인 위치를 함께 표시한다.
@@ -134,6 +138,8 @@ impl StudyView
             .when(self.report["specification"]["field_adaptive"].is_object(),
                 |panel| panel.child(self.adaptive_panel(cx)))
             .when_some(self.run_error.as_ref(), |panel, error| panel.child(problem("study-open-problem", error)))
+            .when(self.report["assessment"]["reference_radiation_budget"].is_object(),
+                |panel| panel.child(self.radiation_panel(cx)))
             .child(assessment::render(&self.report))
     }
 }
