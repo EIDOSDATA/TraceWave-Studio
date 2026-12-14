@@ -75,7 +75,7 @@ impl Studio
         query.read(cx).focus.clone().focus(window, cx);
         self.authority = Some(EditAuthority
         {
-            source, return_focus,
+            controls: controls::Controls::new(), source, return_focus,
             key_hidden: false,
             scroll: gpui::ScrollHandle::new(),
             query, epoch, key, by_key: false, _observers: observers, pending: None, submitted: None, result: None,
@@ -92,6 +92,7 @@ impl Studio
             && view.input(cx).is_some()
         {
             view.invalidate();
+            view.controls = controls::Controls::new();
             view.by_key = !view.by_key;
             if view.by_key && view.key_hidden
             {
@@ -111,6 +112,7 @@ impl Studio
     {
         if let Some(view) = &mut self.authority && view.by_key && view.input(cx).is_some()
         {
+            view.controls = controls::Controls::new();
             view.key_hidden = !view.key_hidden;
             let focus = if !view.key_hidden
             {

@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::note::Note;
 use super::{Studio, control, label, section_title};
 
+mod controls;
 mod lookup;
 mod report;
 
@@ -22,6 +23,7 @@ enum Input
 /// @brief 조회 대상과 복귀 위치를 고정해 열린 작업과 복구 검토에서 같은 확인 절차를 쓴다.
 pub(crate) struct EditAuthority
 {
+    controls: controls::Controls,
     source: DesktopRequestSource,
     return_focus: FocusHandle,
     query: Entity<Note>,
@@ -63,7 +65,7 @@ impl EditAuthority
     }
 
     /// @brief 편집기와 주요 조작은 고정하고 긴 검증 표만 독립적으로 스크롤한다.
-    pub(crate) fn render(&self, working: bool, cx: &mut Context<Studio>) -> Div
+    pub(crate) fn render(&self, working: bool, cx: &mut Context<Studio>) -> gpui::Stateful<Div>
     {
         let mode = if self.by_key { "ID로 확인" } else { "원래 요청 키로 확인" };
         let visibility = if self.key_hidden { "요청 키 보기" } else { "요청 키 가리기" };
@@ -81,16 +83,26 @@ impl EditAuthority
             ("변경 결과 확인", "Esc · 복구 후보로 돌아가기", "저장본과 복구 후보로 돌아가기",
                 "읽기 전용 · 같은 요청을 다시 보내지 않습니다. 조회 중인 입력은 이 창에서 유지됩니다.")
         };
-        let panel = div().w_full().max_w(gpui::rems(58.)).max_h(gpui::relative(1.)).min_h_0()
+        let controls = self.controls;
+        let mode = controls.bind(control("edit-authority-mode", mode, 6), cx, Studio::switch_authority_input);
+        let panel = div().id(controls.id()).w_full().max_w(gpui::rems(58.)).max_h(gpui::relative(1.)).min_h_0()
             .flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c)).p_4()
             .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd5deea))
-            .on_key_down(cx.listener(Studio::authority_key))
+            .on_key_down(cx.listener(move |studio, event, window, cx|
+            {
+                if controls.active(studio, window)
+                {
+                    studio.authority_key(event, window, cx);
+                }
+            }))
             .child(div().flex_none().flex().flex_wrap().gap_2().items_center().p_2().bg(rgb(0xf4f7fb))
                 .child(section_title(heading).flex_1())
-                .when(self.by_key, |bar| bar.child(control("edit-authority-key-visibility", visibility, 5)
-                    .on_click(cx.listener(|studio, _, window, cx| studio.toggle_request_visibility(window, cx)))))
-                .child(control("edit-authority-mode", mode, 6)
-                    .on_click(cx.listener(|studio, _, window, cx| studio.switch_authority_input(window, cx)))))
+                .when(self.by_key, |bar|
+                {
+                    let toggle = control("edit-authority-key-visibility", visibility, 5);
+                    bar.child(controls.bind(toggle, cx, Studio::toggle_request_visibility))
+                })
+                .child(mode))
             .child(crate::tool_icons::hint(project, "조회할 프로젝트 위치", &location, None))
             .child(label("edit-authority-policy", policy.to_owned())
                 .p_2().bg(rgb(0xfff6e6)).text_color(rgb(0x77400b)))
@@ -120,15 +132,15 @@ impl EditAuthority
         {
             escape.to_owned()
         };
+        let back = control("edit-authority-back", back, 11);
+        let read = crate::workspace::control_frame_base("edit-authority-read", "상태 다시 확인", 9)
+            .child("상태 다시 확인").track_focus(&self.read)
+            .bg(rgb(0x1464ce)).text_color(rgb(0xffffff))
+            .hover(|style| style.bg(rgb(0x1157b3))).focus(|style| style.bg(rgb(0x10488f)));
         content.child(div().flex_none().flex().flex_wrap().items_center().gap_2().pt_2()
             .child(label("edit-authority-escape", hint).flex_1())
-            .child(control("edit-authority-back", back, 11)
-                .on_click(cx.listener(|studio, _, window, cx| studio.close_edit_authority(window, cx))))
-            .child(crate::workspace::control_frame_base("edit-authority-read", "상태 다시 확인", 9)
-                .child("상태 다시 확인").track_focus(&self.read)
-                .bg(rgb(0x1464ce)).text_color(rgb(0xffffff))
-                .hover(|style| style.bg(rgb(0x1157b3))).focus(|style| style.bg(rgb(0x10488f)))
-                .on_click(cx.listener(|studio, _, window, cx| studio.lookup_edit_authority(window, cx)))))
+            .child(controls.bind(back, cx, Studio::close_edit_authority))
+            .child(controls.bind(read, cx, Studio::lookup_edit_authority)))
     }
 
     /// @brief 성공·미확인·실패를 접근성 상태로 제공하고 입력 위치를 잃지 않도록 한다.
@@ -151,18 +163,21 @@ impl Studio
         {
             return;
         };
-        if view.input(cx).is_none()
+        let key = event.keystroke.key.as_str();
+        if view.input(cx).is_none() || (matches!(key, "escape" | "enter")
+            && (event.is_held || event.keystroke.modifiers.modified()))
         {
             return;
         }
-        match event.keystroke.key.as_str()
+        match key
         {
             "escape" => self.close_edit_authority(window, cx),
-            "enter" if view.by_key && view.epoch.read(cx).focus.is_focused(window) =>
+            "enter" if view.by_key && !view.key_hidden && view.epoch.read(cx).focus.is_focused(window) =>
             {
                 view.key.read(cx).focus.clone().focus(window, cx);
             }
-            "enter" if view.query.read(cx).focus.is_focused(window) || view.key.read(cx).focus.is_focused(window) =>
+            "enter" if (!view.by_key && view.query.read(cx).focus.is_focused(window))
+                || (view.by_key && !view.key_hidden && view.key.read(cx).focus.is_focused(window)) =>
             {
                 self.lookup_edit_authority(window, cx);
             }
