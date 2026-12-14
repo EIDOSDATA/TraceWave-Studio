@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 
 /// @brief 원본 모델 좌표에서 치수선을 시작하고 종이 위에 정렬된 벡터를 만든다.
 pub(in crate::project::drawing) fn aligned_layout(primitives: &mut Vec<Value>, evaluated: &mut Evaluation, settings: &Settings,
-    placement: &Placement, transform: &SheetTransform, [left,bottom,right,top]: [f64;4]) -> Result<(Vec<String>,Value)>
+    placement: &Placement, transform: &SheetTransform, [left,bottom,right,top]: [f64;4], circle: bool)
+    -> Result<(Vec<String>,Value)>
 {
     let [x,y,w,h] = transform.rect;
     let plot = [x,y,x+w,y+h];
@@ -114,7 +115,12 @@ pub(in crate::project::drawing) fn aligned_layout(primitives: &mut Vec<Value>, e
     }
     let active_view = settings.view["layer_id"].as_str().unwrap_or("outline");
     let pins = placement.pins.iter().filter(|pin| pin.view_id == active_view);
-    let (arranged,summary) = placement::arrange(&groups,plot,pins,&fixed);
+    let rim = circle.then(||
+    {
+        let center = transform.point([f64::midpoint(left, right), f64::midpoint(bottom, top)]);
+        placement::Rim::new(center, (right - left) * transform.scale * 0.5)
+    });
+    let (arranged,summary) = placement::arrange(&groups,plot,pins,&fixed,rim);
     evaluated.report["placement"] = summary;
     let mut items = Vec::with_capacity(arranged.len());
     for (group,item) in groups.iter().zip(arranged)

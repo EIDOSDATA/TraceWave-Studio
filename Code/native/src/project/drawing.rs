@@ -675,7 +675,9 @@ fn paper_pages(paper: &Paper, bounds: [f64;4], label: &str, transform: &SheetTra
     {
         if let Some(placement) = &settings.placement
         {
-            let (aligned,positions) = annotations::aligned_layout(&mut primitives,evaluated,settings,placement,transform,bounds)?;
+            let circle = matches!(&legend, Legend::Plane { board, detail: false, .. } if board["kind"] == "circle");
+            let (aligned,positions) = annotations::aligned_layout(&mut primitives,evaluated,settings,placement,
+                transform,bounds,circle)?;
             notes = aligned;
             dimension_placements = Some(positions);
         }

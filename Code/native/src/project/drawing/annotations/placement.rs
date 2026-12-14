@@ -1,6 +1,11 @@
 //! @brief 사용자 고정 위치를 우선 배치하고 나머지 종이 치수를 자동 정렬한다.
 
 mod geometry;
+mod rim;
+#[cfg(test)]
+mod tests;
+
+pub(super) use rim::Rim;
 
 use super::Pin;
 use crate::project::drawing::Point;
@@ -52,9 +57,18 @@ fn candidates(group: &Group<'_>, bounds: Area) -> impl Iterator<Item=Point>
     })
 }
 
-fn cost(choice: &Candidate, peers: &[&Candidate], bounds: Area, cutoff: usize) -> usize
+/// @brief 인접 치수와의 충돌 수보다 도면 영역 이탈이나 외곽선의 글자 침범에 큰 비용을 준다.
+fn cost(choice: &Candidate, peers: &[&Candidate], bounds: Area, cutoff: usize, rim: Option<Rim>) -> usize
 {
-    let mut count = if inside(choice.extent,bounds) && !choice.self_overlap {0} else {peers.len()+1};
+    let mut count = 0;
+    if !inside(choice.extent, bounds) || choice.self_overlap
+    {
+        count += 2 * (peers.len() + 1);
+    }
+    if rim.is_some_and(|circle| circle.crosses(choice.label))
+    {
+        count += peers.len() + 1;
+    }
     for peer in peers
     {
         if count >= cutoff
@@ -66,9 +80,9 @@ fn cost(choice: &Candidate, peers: &[&Candidate], bounds: Area, cutoff: usize) -
     count
 }
 
-fn best(group: &Group<'_>, peers: &[&Candidate], bounds: Area, mut choice: Candidate) -> Candidate
+fn best(group: &Group<'_>, peers: &[&Candidate], bounds: Area, mut choice: Candidate, rim: Option<Rim>) -> Candidate
 {
-    let mut score = cost(&choice,peers,bounds,usize::MAX);
+    let mut score = cost(&choice,peers,bounds,usize::MAX,rim);
     for point in candidates(group,bounds)
     {
         if score == 0
@@ -76,7 +90,7 @@ fn best(group: &Group<'_>, peers: &[&Candidate], bounds: Area, mut choice: Candi
             break;
         }
         let trial = candidate(group,point);
-        let next = cost(&trial,peers,bounds,score);
+        let next = cost(&trial,peers,bounds,score,rim);
         if next < score
         {
             choice = trial;
@@ -87,7 +101,8 @@ fn best(group: &Group<'_>, peers: &[&Candidate], bounds: Area, mut choice: Candi
 }
 
 /// @brief 유효한 고정 위치를 먼저 확보하고 충돌과 배치 불가 사유를 함께 반환한다.
-pub(super) fn arrange<'a>(groups: &[Group<'_>], bounds: Area, pins: impl Iterator<Item=&'a Pin>, fixed: &[Candidate])
+pub(super) fn arrange<'a>(groups: &[Group<'_>], bounds: Area, pins: impl Iterator<Item=&'a Pin>, fixed: &[Candidate],
+    rim: Option<Rim>)
     -> (Vec<Candidate>,Value)
 {
     let indexed = groups.iter().enumerate().map(|(i,group)| ((group.source.as_str().unwrap_or_default(),group.key),i))
@@ -117,7 +132,7 @@ pub(super) fn arrange<'a>(groups: &[Group<'_>], bounds: Area, pins: impl Iterato
         {
             let first = candidate(group,candidates(group,bounds).next().expect("유한 종이 후보"));
             let peers = allocated.iter().flatten().chain(fixed).collect::<Vec<_>>();
-            allocated[index] = Some(best(group,&peers,bounds,first));
+            allocated[index] = Some(best(group,&peers,bounds,first,rim));
         }
     }
     for (index,group) in groups.iter().enumerate().rev()
@@ -128,7 +143,7 @@ pub(super) fn arrange<'a>(groups: &[Group<'_>], bounds: Area, pins: impl Iterato
         }
         let current = allocated[index].take().expect("앞서 자동 선택한 치수");
         let peers = allocated.iter().flatten().chain(fixed).collect::<Vec<_>>();
-        allocated[index] = Some(best(group,&peers,bounds,current));
+        allocated[index] = Some(best(group,&peers,bounds,current,rim));
     }
     let mut allocated = allocated.into_iter().flatten().collect::<Vec<_>>();
     let mut collisions = Vec::new();
@@ -137,6 +152,7 @@ pub(super) fn arrange<'a>(groups: &[Group<'_>], bounds: Area, pins: impl Iterato
     for (index,(item,group)) in allocated.iter().zip(groups).enumerate()
     {
         if item.self_overlap || !inside(item.extent,bounds)
+            || rim.is_some_and(|circle| circle.crosses(item.label))
             || allocated.iter().enumerate().any(|(other,peer)| index != other && collision(item,peer))
             || fixed.iter().any(|peer| collision(item,peer))
         {

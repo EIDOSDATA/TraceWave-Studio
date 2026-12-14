@@ -363,6 +363,10 @@ cargo test --locked --offline --manifest-path Code/native/Cargo.toml --no-fail-f
 | --- | --- |
 | `TRACEWAVE_S20_REVIEW` | `교환-검수/해석조건-Windows-실행전준비-재검수` |
 | `TRACEWAVE_D21_ADAPTIVE` | `fs1796496125754/Rust 실제 실행` |
+| `TRACEWAVE_FIELD_PROJECTION_ROOT` | `교환-검수/해석-Windows-필드단면-승인배치`의 평면과 체적을 함께 둔 폴더 |
+| `TRACEWAVE_DRAWING_A4` | `교환-검수/출력-Windows-기술도면-승인배치/Rust/projects/Rust/artifacts/458710d5-e56d-4030-921d-99c0557c2340/sidecar.json` |
+| `TRACEWAVE_DRAWING_A3` | 같은 스냅샷에서 게시한 `dbd2e78a-ccce-4a83-96ce-573eb3a83256/sidecar.json` 사본. SHA-256은 `e27d9a9ab197eb88b2d6e41af9a5b511079aa81a01aaf99831fe1be2fea6cd1e`이다. |
+| `TRACEWAVE_DRAWING_REVIEW_DIR` | 선택 항목. 지정한 폴더에서 독립 수신용 새 `A4.svg`와 `A3.svg`를 만든다. 같은 이름의 파일을 덮어쓰지 않는다. |
 | `TRACEWAVE_D22_CUT` | `교환-검수/해석-Windows-방사절단면-승인배치` |
 | `TRACEWAVE_S30_ADVANCED` | `교환-검수/해석-Windows-고급분석-승인배치` |
 | `TRACEWAVE_S40_COMPARE` | `교환-검수/해석-Windows-결과비교-승인배치` |
