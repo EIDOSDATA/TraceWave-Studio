@@ -32785,8 +32785,8 @@
       "path": "01_개발문서/07_검증/436_GPUI_저장개정_기판과_S11.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 835488,
-      "working_tree_sha256": "786b7685506f1cafed4445704e18c75a557d79a0d5b42471483c6457b92f1700",
+      "bytes": 835537,
+      "working_tree_sha256": "65e7ea3442df81ec12170535753088fab628abdb97618d2f4e314e2575be2fbf",
       "text_lines": 4729,
       "text_status": "utf8_read"
     },
