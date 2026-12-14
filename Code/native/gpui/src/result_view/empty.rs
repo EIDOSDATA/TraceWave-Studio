@@ -136,24 +136,25 @@ impl ResultView
         let selectable = items.iter().any(|row| row["has_dataset"] == true || row["revision_label"].is_string());
         let (title, next) = if self.error.is_some()
         {
-            ("결과 원본을 읽을 수 없습니다.", "오류에 표시된 원본 또는 보존 경로를 확인하십시오.")
+            ("결과 원본을 읽을 수 없습니다.".to_owned(), "오류에 표시된 원본 또는 보존 경로를 확인하십시오.")
         }
         else if let Some(Err(_)) = origin
         {
-            ("해석 출처 확인 불가", "검증 계획과 원문이 함께 있는 보존 사본에서 확인하세요.")
+            ("해석 출처 확인 불가".to_owned(), "해석 계획과 원문이 함께 있는 보존 사본에서 확인하세요.")
         }
-        else if let Some(Ok(_)) = origin
+        else if let (Some(Ok(item)), Some(job)) = (origin, job.as_ref())
         {
-            super::rf::message(job.as_ref(), publication.is_some())
+            super::rf::message(item, job, publication.is_some())
         }
         else
         {
-            message(job.as_ref(), publication.is_some(), selectable, !items.is_empty())
+            let (title, next) = message(job.as_ref(), publication.is_some(), selectable, !items.is_empty());
+            (title.to_owned(), next)
         };
         let center = div().w_full().flex_grow(1.).flex().flex_col().gap_3().items_center().justify_center()
             .min_h(px(230.)).py_3()
             .child(div().id("result-empty-state").accessibility_id("result-empty-state")
-                .role(Role::Status).aria_label(title).font_weight(FontWeight::SEMIBOLD)
+                .role(Role::Status).aria_label(title.clone()).font_weight(FontWeight::SEMIBOLD)
                 .text_lg().text_color(rgb(0x20344c)).child(title))
             .child(label("result-empty-next", next.to_owned()))
             .when_some(origin.filter(|_| self.error.is_none()), |card, origin| match origin

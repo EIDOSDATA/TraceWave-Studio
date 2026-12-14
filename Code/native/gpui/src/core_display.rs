@@ -13,7 +13,19 @@ pub(crate) use messages::message;
 /// @brief 결과 목록과 종료 기록에서 검증 사례의 원래 격자와 실행 단계를 같은 이름으로 읽는다.
 pub(crate) fn rf_stage(origin: &tracewave_core::DesktopRfSource) -> String
 {
-    let phase = match origin.phase.as_str()
+    reference_step(origin.grid_mm, &origin.phase)
+}
+
+/// @brief 단독 참조와 등록 캠페인은 격자 단위 및 단계 이름을 공유한다.
+pub(crate) fn reference_stage(origin: &tracewave_core::DesktopReferenceSource) -> String
+{
+    reference_step(origin.grid_mm, &origin.phase)
+}
+
+/// @brief 작업표와 도크에서 접수 정보를 같은 형식으로 읽는다.
+pub(crate) fn reference_step(grid_mm: f64, phase: &str) -> String
+{
+    let phase = match phase
     {
         "plan" => "계획",
         "prepare" => "준비",
@@ -21,7 +33,7 @@ pub(crate) fn rf_stage(origin: &tracewave_core::DesktopRfSource) -> String
         "postprocess" => "재후처리",
         _ => "단계 미확인",
     };
-    format!("{} mm · {phase}", origin.grid_mm)
+    format!("{grid_mm} mm · {phase}")
 }
 
 /// @brief 표시 단위의 기호와 읽는 이름을 분리하고 파일과 접근성 ID에는 저장 기호를 쓴다.

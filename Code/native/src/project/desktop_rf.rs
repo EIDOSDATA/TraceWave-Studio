@@ -4,6 +4,8 @@ use super::{Error, Job, Operation, Project, Result, Uuid, Value, canonical_hash,
 
 mod history;
 mod input;
+mod reference;
+pub use reference::DesktopReferenceSource;
 #[cfg(test)]
 mod tests;
 

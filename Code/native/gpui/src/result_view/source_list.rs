@@ -177,11 +177,12 @@ impl ResultView
                 Some(Ok(origin)) =>
                 {
                     let stage = super::rf::stage(origin);
-                    let name = format!("RF 검증 · {stage} · {title} · 실행 ID {}", origin.run);
+                    let kind = super::rf::kind(origin);
+                    let name = format!("{kind} · {stage} · {title} · 실행 ID {}", origin.run);
                     let row = named_control_frame(id, name.clone(), order).flex().flex_col()
                         .child(stage)
                         .child(div().text_xs().text_color(rgb(0x455b76))
-                            .child(format!("RF 검증 · {:.8}", origin.run.simple().to_string())));
+                            .child(format!("{kind} · {:.8}", origin.run.simple().to_string())));
                     selected(row, &name, active)
                 }
                 Some(Err(error)) =>

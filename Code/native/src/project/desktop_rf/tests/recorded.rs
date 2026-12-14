@@ -5,6 +5,7 @@ use crate::project::recorded_fixture::open_copy;
 use std::collections::BTreeSet;
 
 mod history;
+mod standalone;
 
 /// @brief 검수 환경이 제공한 폴더의 상태 해시를 확인하고 독립 사본만 연다.
 fn copy(root: &Path, sample: &str, sha: &str) -> Result<Project>

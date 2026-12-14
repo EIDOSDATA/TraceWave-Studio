@@ -28,3 +28,12 @@ fn source_requires_run_path_and_original_byte_count()
     reference["sha256"] = serde_json::json!("g".repeat(64));
     assert!(!matches_source(&reference, "run", path, 1996));
 }
+
+/// @brief 경로를 단추 이름으로 쓰지 않고 원문 종류와 급전 번호를 보존한다.
+#[test]
+fn sealed_log_commands_name_the_excitation_and_calculation()
+{
+    assert_eq!(super::caption("excitation-1/native.log", 0), "급전 1 · 해석 로그 열기");
+    assert_eq!(super::caption("raw/excitation-2/nf2ff.log", 3), "급전 2 · 원거리장 로그 열기");
+    assert_eq!(super::caption("raw/nf2ff.log", 1), "원거리장 로그 열기");
+}

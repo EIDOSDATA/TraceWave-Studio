@@ -1,7 +1,7 @@
 //! @brief 고정 PEC의 종료 근거는 실행 기록과 같은 격자의 봉인된 원해석에서만 가져온다.
 
 use super::{Error, Job, Operation, Project, Result, Value, json, result};
-use crate::project::DesktopRfSource;
+use crate::project::DesktopReferenceSource;
 use crate::solver::{NATIVE_REFERENCE_PROFILE, reference_fixture};
 
 /// @brief 재후처리에는 새 해석 시간이 없으므로 원래 계산의 실제 실행 시간을 함께 표시한다.
@@ -27,10 +27,10 @@ pub(super) fn read(project: &Project, job: &Job, manifest: &Value) -> Result<Val
 }
 
 /// @brief 게시 결과와 매니페스트가 같은 등록 작업, 준비 계획, 포트 및 검증 격자를 가리키는지 대조한다.
-fn verify(project: &Project, job: &Job, manifest: &Value) -> Result<(DesktopRfSource, Value)>
+fn verify(project: &Project, job: &Job, manifest: &Value) -> Result<(DesktopReferenceSource, Value)>
 {
-    let source = project.desktop_rf_job(job.id)?
-        .ok_or(Error::Unsupported("캠페인에 속하지 않는 고정 참조 해석입니다. 작업 원본을 확인하세요."))?;
+    let source = project.desktop_reference_job(job.id)?
+        .ok_or(Error::Integrity("고정 참조의 원래 해석 계획을 확인할 수 없습니다."))?;
     let Operation::SolverRun { prepared_plan, raw_result_id, .. } = &job.operation else
     {
         return Err(Error::Integrity("고정 RF 해석의 실행 작업이 아닙니다."));
@@ -77,9 +77,9 @@ fn verify(project: &Project, job: &Job, manifest: &Value) -> Result<(DesktopRfSo
 }
 
 /// @brief 다른 캠페인이나 다른 격자에서 끝난 작업의 시간을 재사용하지 않는다.
-fn original_seconds(project: &Project, job: &Job, source: &DesktopRfSource, row: &Value) -> Result<f64>
+fn original_seconds(project: &Project, job: &Job, source: &DesktopReferenceSource, row: &Value) -> Result<f64>
 {
-    let Operation::SolverRun { raw_result_id: Some(id), .. } = &job.operation else
+    let Operation::SolverRun { raw_result_id: Some(id), prepared_plan, .. } = &job.operation else
     {
         return Err(Error::Integrity("고정 RF 재후처리의 원래 실행 ID가 없습니다."));
     };
@@ -89,6 +89,9 @@ fn original_seconds(project: &Project, job: &Job, source: &DesktopRfSource, row:
     let first = &manifest["runs"][0];
     let process = &row["process"];
     if owner.phase != "solve" || owner.campaign != source.campaign || owner.case_id != source.case_id
+        || owner.grid_mm != source.grid_mm || owner.revision != source.revision
+        || manifest["provenance"]["prepared_plan_id"] != prepared_plan["prepared_plan_id"]
+        || manifest["provenance"]["prepared_plan_hash"] != prepared_plan["content_hash"]
         || process["source_run_id"] != json!(id) || process["fdtd_executed"] != false || process["nf2ff_executed"] != false
         || first["statistics"] != row["statistics"] || first["termination"] != row["termination"]
         || first["xml_sha256"] != row["xml_sha256"]

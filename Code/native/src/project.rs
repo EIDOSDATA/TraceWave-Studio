@@ -49,7 +49,7 @@ mod desktop_rf;
 mod display_unit;
 pub use desktop_recent::{DesktopRecentProject, DesktopRecentStatus};
 pub use desktop_recovery::{DesktopEditAuthority, DesktopRecoveredEdit, DesktopRecoveryCandidate, DesktopRecoveryJob, DesktopRecoveryPreview, DesktopRecoveryWork, DesktopRequestSource};
-pub use desktop_rf::DesktopRfSource;
+pub use desktop_rf::{DesktopReferenceSource, DesktopRfSource};
 pub use display_unit::LengthDisplayUnit;
 pub use design_rule_view::DesktopRuleInput;
 pub(crate) use design_rule_view::{APPLY as DESIGN_RULES_APPLY, CHECK as DESIGN_RULES_CHECK, GET as DESIGN_RULES_GET,

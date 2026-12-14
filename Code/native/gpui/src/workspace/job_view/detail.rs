@@ -8,7 +8,7 @@ impl JobView
     /// @brief 단계와 동작은 본문에 두고 전체 식별자와 조회 문맥은 속성에 둔다.
     pub(super) fn render_detail(&self, project: &Project, row: &Value, cx: &mut Context<Workspace>) -> (Div, Div)
     {
-        let title = format!("선택 작업 · {}", text(&row["title"]));
+        let title = format!("선택 작업 · {}", reference::title(row));
         let heading = div().id("job-detail-kind").accessibility_id("job-detail-kind").role(Role::Heading)
             .aria_level(2).aria_label(title.clone()).text_color(rgb(0x20344c)).p_2()
             .border_l_2().border_color(rgb(0xd5deea)).bg(rgb(0xf4f7fb))
@@ -20,11 +20,18 @@ impl JobView
                 .child(label("job-detail-phase", format!("현재 단계 {}", state(&row["phase"]))))
                 .child(label("job-cancel-state", selection::cancel_state(row).to_owned())
                     .when(row["state"] == "cancel_requested", |text| text.bg(rgb(0xfff6e8)).text_color(rgb(0x865000)))));
-        let mut inspector = properties(project, row);
+        let mut inspector = properties(project, row, &self.reference);
         let Some(id) = identity(&row["id"]) else
         {
             return (body, inspector);
         };
+        if let Err(message) = reference::check(&self.reference, row)
+        {
+            let warning = div().id("job-reference-error").accessibility_id("job-reference-error")
+                .role(Role::Alert).aria_label(message.clone()).child(message)
+                .bg(rgb(0xffefed)).text_color(rgb(0x91251e)).p_2();
+            return (body.child(warning).child(self.query_button(id, cx)), inspector);
+        }
         let detail = match project.desktop_job_detail(id)
         {
             Ok(detail) if selection::matches_detail(row, &detail) => detail,
@@ -168,13 +175,14 @@ impl JobView
 }
 
 /// @brief 선택 당시의 입력을 현재 편집과 마지막 저장 개정 양쪽에 대조한다.
-fn properties(project: &Project, row: &Value) -> Div
+fn properties(project: &Project, row: &Value, verified: &reference::Verified) -> Div
 {
     let head = project.head();
     let saved = project.saved_revision();
-    let relation = selection::revision_relation(row, head, saved);
+    let relation = reference::relation(row, head, saved);
     div().min_w_0().flex().flex_col().gap_2().p_2().text_sm().text_color(rgb(0x20344c))
         .child(section_title("작업 문맥").text_sm())
+        .when_some(reference::properties(verified, row), |pane, scope| pane.child(scope))
         .child(label("job-detail-relation", relation.to_owned()).p_2()
             .bg(rgb(if identity(&row["revision"]) == Some(head) { 0xe7f1ff } else { 0xfff6e8 })))
         .child(label("job-detail-revision", format!("입력 개정 {}", text(&row["revision"]))))

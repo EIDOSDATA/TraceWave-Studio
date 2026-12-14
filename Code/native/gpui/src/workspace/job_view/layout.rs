@@ -97,7 +97,7 @@ impl JobView
             .children(page.rows.iter().enumerate().filter_map(|(index, row)|
             {
                 let id = identity(&row["id"])?;
-                let title = text(&row["title"]);
+                let title = reference::title(row);
                 let revision = text(&row["revision"]);
                 let short = revision.split('-').next().unwrap_or(revision);
                 let phase = state(&row["phase"]);
@@ -119,7 +119,7 @@ impl JobView
                     .bg(rgb(if index % 2 == 0 { 0xffffff } else { 0xf7f9fc }))
                     .when(selected, |button| button.aria_label(format!("{name} · 선택됨")).bg(rgb(0xe7f1ff)))
                     .focus(|button| button.border_color(rgb(0x1464ce)))
-                    .child(columns([title, short, phase, &visible, action]));
+                    .child(columns([&title, short, phase, &visible, action]));
                 Some(self.rows[index].track(command(button, None, cx, move |workspace, window, cx|
                 {
                     workspace.select_job(id, window, cx);
@@ -162,7 +162,7 @@ impl JobView
 fn columns(cells: [&str; 5]) -> Div
 {
     div().w_full().min_w_0().grid().grid_cols(15).gap_1().items_center().text_sm()
-        .children(cells.into_iter().zip([4, 3, 3, 2, 3]).map(|(text, span)|
+        .children(cells.into_iter().zip([5, 3, 2, 2, 3]).map(|(text, span)|
         {
             div().col_span(span).min_w_0().child(text.to_owned())
         }))

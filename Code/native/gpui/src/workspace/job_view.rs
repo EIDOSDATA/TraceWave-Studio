@@ -19,6 +19,7 @@ mod events;
 mod layout;
 mod log;
 mod navigation;
+mod reference;
 mod selection;
 pub(super) mod solver_termination;
 #[cfg(test)]
@@ -61,6 +62,7 @@ impl Filter
 pub(super) struct JobView
 {
     selected: Option<Uuid>,
+    reference: reference::Verified,
     filter: Filter,
     offset: usize,
     cancel_notice: Option<Uuid>,
@@ -89,6 +91,7 @@ impl JobView
         Self
         {
             selected: None,
+            reference: Ok(None),
             filter: Filter::All,
             offset: 0,
             cancel_notice: None,
@@ -130,6 +133,7 @@ impl JobView
     {
         if self.selected != id || id.is_none()
         {
+            self.reference = Ok(None);
             self.cancel_notice = None;
             self.queried = None;
             self.artifacts_open = None;

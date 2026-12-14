@@ -106,7 +106,7 @@ pub(super) fn buttons(job: Uuid, row: &Value, detail: &Value, cx: &mut Context<W
             let path = log.as_str()?.to_owned();
             let run = text(&row["run_id"]).to_owned();
             let input = text(&row["revision"]).to_owned();
-            let button = named_control(format!("job-open-log-{index}"), format!("{path} 열기"), 49 + index as isize);
+            let button = named_control(format!("job-open-log-{index}"), caption(&path, index), 49 + index as isize);
             Some(command(button, Some(job), cx, move |workspace, window, cx|
             {
                 let Some(view) = workspace.jobs.as_mut() else
@@ -127,6 +127,24 @@ pub(super) fn buttons(job: Uuid, row: &Value, detail: &Value, cx: &mut Context<W
                 cx.notify();
             }))
         }))
+}
+
+/// @brief 단추는 급전과 계산 종류를 표시하고 봉인한 원문 경로는 로그의 속성에 보존한다.
+fn caption(path: &str, index: usize) -> String
+{
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let kind = match name
+    {
+        "native.log" => "해석",
+        "nf2ff.log" => "원거리장",
+        _ => return format!("로그 {} 열기", index + 1),
+    };
+    if let Some(number) = folder.rsplit('/').next().and_then(|part| part.strip_prefix("excitation-"))
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        return format!("급전 {number} · {kind} 로그 열기");
+    }
+    format!("{kind} 로그 열기")
 }
 
 /// @brief 코드 포인트를 분할하지 않고, 가능하면 줄 끝에서 페이지를 나눈다.

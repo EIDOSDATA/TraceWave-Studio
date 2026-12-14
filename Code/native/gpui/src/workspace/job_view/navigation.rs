@@ -55,6 +55,7 @@ impl Workspace
         }
         view.offset = page.offset;
         view.select(Some(id));
+        view.reference = reference::read(&self.project, id);
         view.detail_focus.focus(window, cx);
         self.error = None;
         cx.notify();
@@ -127,6 +128,7 @@ impl Workspace
             return;
         };
         view.queried = None;
+        view.reference = reference::read(&self.project, id);
         match self.project.desktop_job_detail(id)
         {
             Ok(_) =>

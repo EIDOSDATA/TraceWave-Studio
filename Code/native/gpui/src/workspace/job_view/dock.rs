@@ -116,7 +116,7 @@ impl Workspace
             .children(jobs.iter().enumerate().filter_map(|(index, row)|
             {
                 let id = identity(&row["id"])?;
-                let task = text(&row["title"]);
+                let task = super::reference::title(row);
                 let revision = text(&row["revision"]);
                 let status = state(&row["state"]);
                 let action = row_action(row);
@@ -125,7 +125,7 @@ impl Workspace
                     .rounded(px(0.)).px(px(10.)).py(px(2.)).border_t_1().border_color(rgb(DIVIDER))
                     .hover(|style| style.bg(rgb(0xf0f6ff)))
                     .focus(|style| style.bg(rgb(0xe0edff)).border_color(rgb(ACCENT)))
-                    .child(columns([task, revision.split('-').next().unwrap_or(revision), status, action], JOB_COLUMNS))
+                    .child(columns([&task, revision.split('-').next().unwrap_or(revision), status, action], JOB_COLUMNS))
                     .on_click(cx.listener(move |workspace, _, window, cx|
                     {
                         if !workspace.request_target_departure(TargetDeparture::SelectDockJob(id), window, cx)

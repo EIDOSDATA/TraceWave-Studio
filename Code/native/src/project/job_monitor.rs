@@ -12,6 +12,7 @@ use uuid::Uuid;
 mod design;
 #[cfg(test)]
 mod event_tests;
+mod references;
 mod rf_termination;
 
 const DESKTOP_CANCEL_REASON: &str = "작업 목록에서 취소";
@@ -104,15 +105,27 @@ impl Project
     /// @brief 하단 요약에 쓸 작업을 전체 목록과 같은 기준으로 고른다.
     pub fn desktop_job_preview(&self, limit: usize) -> Vec<Value>
     {
-        let mut jobs = self.state.jobs.values().collect::<Vec<_>>();
-        let order = |job: &&Job| (!active(job), Reverse(job.accepted_at), job.id);
+        let mut jobs = self.state.jobs.iter().collect::<Vec<_>>();
+        let order = |(_, job): &(&Uuid, &Job)| (!active(job), Reverse(job.accepted_at), job.id);
         if jobs.len() > limit
         {
             jobs.select_nth_unstable_by_key(limit, order);
             jobs.truncate(limit);
         }
         jobs.sort_unstable_by_key(order);
-        jobs.into_iter().map(|job| summary(job,self.desktop_input_revision(job))).collect()
+        let references = references::Registrations::read(self);
+        jobs.into_iter().map(|(key, job)|
+        {
+            let source = references.describe(key, job);
+            let revision = source.as_ref().and_then(|item| uuid(&item["revision"]))
+                .or_else(|| self.desktop_input_revision(job));
+            let mut row = summary(job, revision);
+            if let Some(source) = source
+            {
+                row["reference"] = source;
+            }
+            row
+        }).collect()
     }
 
     /// @brief 영속 작업의 이벤트를 최신순으로 읽고 조회에 필요한 원본 식별자를 함께 반환한다.

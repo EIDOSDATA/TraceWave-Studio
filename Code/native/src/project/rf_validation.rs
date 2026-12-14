@@ -216,10 +216,16 @@ impl Project
 
 impl Campaign
 {
+    /// @brief 작업표가 원본 파일을 열지 않고 접수 키와 소유 캠페인을 연결할 수 있게 한다.
+    pub(super) fn job_keys(&self) -> impl Iterator<Item = Uuid> + '_
+    {
+        self.jobs.values().flat_map(BTreeMap::values).copied()
+    }
+
     /// @brief 접수한 작업이 캠페인의 예산을 사용했는지 확인한다.
     pub(super) fn owns_job(&self, key: Uuid) -> bool
     {
-        self.jobs.values().flat_map(BTreeMap::values).any(|job| *job == key)
+        self.job_keys().any(|job| job == key)
     }
 }
 
