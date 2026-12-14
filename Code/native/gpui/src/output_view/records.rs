@@ -63,7 +63,12 @@ impl OutputView
             let button = choice(format!("output-record-{index}"), title, row["job_id"] == self.detail["job_id"], 80 + index as isize);
             records = records.child(command(button, cx, move |view, project, _|
             {
-                view.detail = project.export_get(id)?;
+                let detail = project.export_get(id)?;
+                if view.detail["job_id"] != detail["job_id"]
+                {
+                    view.step.clear();
+                }
+                view.detail = detail;
                 view.details_open = false;
                 Ok(Some(view.close_focus.handle()))
             }));

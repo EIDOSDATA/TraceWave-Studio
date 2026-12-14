@@ -23,7 +23,7 @@ mod empty;
 mod table;
 
 use table::table;
-pub(crate) use table::table_with_spans;
+pub(crate) use table::{table_with_cells, table_with_spans};
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, px, rgb,

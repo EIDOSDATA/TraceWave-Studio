@@ -103,10 +103,15 @@ impl FocusTarget
 
     fn track_bounds(&self, element: impl IntoElement, align_top: bool) -> Div
     {
+        self.track_first_child(div().min_w_0().child(element), align_top)
+    }
+
+    /// @brief 표 전체의 열 배치를 유지하면서 첫 칸의 입력 초점만 화면에 드러낸다.
+    pub(crate) fn track_first_child(&self, row: Div, align_top: bool) -> Div
+    {
         let pending = self.pending.clone();
         let handle = self.handle.clone();
-        div().min_w_0().child(element)
-            .on_children_prepainted(move |bounds, window, _|
+        row.on_children_prepainted(move |bounds, window, _|
             {
                 if let (Some(scroll), Some(target)) = (pending.take(), bounds.first())
                 {

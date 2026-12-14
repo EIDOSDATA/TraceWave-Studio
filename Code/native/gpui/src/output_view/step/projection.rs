@@ -1,9 +1,11 @@
 //! @brief 선택한 STEP 기록에서만 원 게시의 표시 메시를 불러오고 시야와 몸체 선택을 유지한다.
 
+use super::selection::identities;
 use super::{Mode, Projection, StepView, Workspace, command, control, evidence::validation, label, rows};
 use crate::orbit::step::Axis;
 use gpui::{ClickEvent, Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, rgb};
-use serde_json::{Value, json};
+use serde_json::Value;
+use std::collections::BTreeSet;
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
@@ -20,7 +22,7 @@ pub(super) struct Binding
 impl Binding
 {
     /// @brief 완료된 STEP 게시 및 해당 별도 재검수에만 표시 요청을 만든다.
-    fn from_record(item: &Value) -> Option<Self>
+    pub(super) fn from_record(item: &Value) -> Option<Self>
     {
         if item["state"] != "completed" || item["profile"] != "rfad.step.mechanical/0.1"
         {
@@ -51,10 +53,9 @@ impl Binding
     {
         let mesh = project.desktop_step_mesh(self.job, self.revision, self.snapshot, &self.digest)?;
         let bodies = rows(&validation(item)["bodies"]);
-        if bodies.len() != mesh.bodies.len() || mesh.bodies.iter().any(|body|
-        {
-            !bodies.iter().any(|entry| entry["id"] == json!(body.identity.id))
-        })
+        let report = identities(bodies).ok_or(Error::Integrity("STEP 검수의 몸체 식별자가 없거나 중복됩니다."))?;
+        let shown = mesh.bodies.iter().map(|body| body.identity.id).collect::<BTreeSet<_>>();
+        if report.len() != mesh.bodies.len() || shown.len() != report.len() || !report.iter().all(|id| shown.contains(id))
         {
             return Err(Error::Integrity("STEP 검수와 표시 메시의 원본 몸체가 다릅니다."));
         }
@@ -70,11 +71,51 @@ enum Change
 {
     Axis(Axis),
     Body(Option<bool>),
+    Row,
     Close,
 }
 
 impl StepView
 {
+    /// @brief 일반 열기와 행 선택 모두 원본을 다시 검증한다. 실패하면 직전 몸체와 속성도 지운다.
+    pub(super) fn open_projection(
+        &mut self, binding: &Binding, item: &Value, body: Option<Uuid>, project: &Project,
+    ) -> FocusHandle
+    {
+        let prior = self.scene.as_ref().filter(|_| self.binding.as_ref() == Some(binding)).map(Projection::axis);
+        self.clear();
+        self.binding = Some(binding.clone());
+        if let Some(id) = body
+        {
+            self.table.remember(binding, id);
+        }
+        let result = binding.load(project, item).and_then(|mut scene|
+        {
+            if let Some(id) = body && !scene.select_id(id)
+            {
+                return Err(Error::Integrity("선택한 검수 행에 대응하는 표시 몸체가 없습니다."));
+            }
+            if let Some(axis) = prior
+            {
+                scene.orient(axis);
+            }
+            Ok(scene)
+        });
+        match result
+        {
+            Ok(scene) =>
+            {
+                self.scene = Some(scene);
+                self.canvas.handle()
+            }
+            Err(error) =>
+            {
+                self.error = Some(format!("정투영 미제공 · {error} {RESUME}"));
+                self.open.handle()
+            }
+        }
+    }
+
     /// @brief 이전 기록의 상태는 새로 선택한 입력에 넘기지 않는다.
     pub(super) fn projection(&self, item: &Value, cx: &mut Context<Workspace>) -> Div
     {
@@ -86,17 +127,27 @@ impl StepView
         let current = self.binding.as_ref() == Some(&binding);
         if current && let Some(scene) = &self.scene
         {
-            let name = scene.selected().and_then(|id| rows(&validation(item)["bodies"]).iter()
-                .find(|body| body["id"] == json!(id))).and_then(|body| body["label"].as_str());
-            let selected = name.map_or_else(|| "전체 몸체".to_owned(), |label| format!("선택한 몸체 · {label}"));
-            let canvas = scene.render().on_key_down(cx.listener(key)).on_click(cx.listener(pick));
-            return panel.child(actions(cx))
+            let selected = match self.active_body(item)
+            {
+                Some(body) =>
+                {
+                    let name = body["label"].as_str().or_else(|| body["id"].as_str()).unwrap_or("이름 미기록");
+                    format!("선택한 몸체 · {name}")
+                }
+                None => "전체 몸체".to_owned(),
+            };
+            let keyboard = binding.clone();
+            let pointer = binding.clone();
+            let canvas = scene.render()
+                .on_key_down(cx.listener(move |workspace, event, window, cx| key(workspace, &keyboard, event, window, cx)))
+                .on_click(cx.listener(move |workspace, event, window, cx| pick(workspace, &pointer, event, window, cx)));
+            return panel.child(actions(&binding, scene.selected().is_some(), cx))
                 .child(label("output-step-scene-status", scene.title()))
                 .child(label("output-step-selection", selected))
                 .child(self.canvas.track(canvas))
                 .child(label("output-step-mesh-run", format!("원 게시의 표시 메시 · 실행 {}", scene.run())))
                 .child(label("output-step-projection-purpose",
-                    "표시용 삼각형입니다. 형상 검수는 위의 저장된 판정을 따릅니다. 좌우 방향키로 몸체를 선택하고 Home으로 전체를 봅니다.".to_owned()));
+                    "표시용 삼각형입니다. 형상 검수는 위의 저장된 판정을 따릅니다. 좌우 방향키로 몸체를 고르고 Enter로 검수 행에 돌아갑니다. Home은 전체 보기입니다.".to_owned()));
         }
         let button = control("output-step-projection-open", "게시 원본 정투영 보기", 190);
         panel.when(current, |panel| panel.when_some(self.error.as_ref(), |panel, error|
@@ -108,21 +159,7 @@ impl StepView
                 {
                     return Ok(None);
                 }
-                view.step.clear();
-                view.step.binding = Some(binding.clone());
-                match binding.load(project, &view.detail)
-                {
-                    Ok(scene) =>
-                    {
-                        view.step.scene = Some(scene);
-                        Ok(Some(view.step.canvas.handle()))
-                    }
-                    Err(error) =>
-                    {
-                        view.step.error = Some(format!("정투영 미제공 · {error} {RESUME}"));
-                        Ok(Some(view.step.open.handle()))
-                    }
-                }
+                Ok(Some(view.step.open_projection(&binding, &view.detail, None, project)))
             })))
     }
 
@@ -133,10 +170,14 @@ impl StepView
         {
             Change::Axis(axis) => self.scene.as_mut()?.orient(axis),
             Change::Body(back) => self.scene.as_mut()?.select(back),
+            Change::Row => return self.selected_row(),
             Change::Close =>
             {
-                self.clear();
-                return Some(self.open.handle());
+                let focus = self.table.restore().unwrap_or_else(|| self.open.handle());
+                self.scene = None;
+                self.binding = None;
+                self.error = None;
+                return Some(focus);
             }
         }
         Some(self.canvas.handle())
@@ -144,7 +185,7 @@ impl StepView
 }
 
 /// @brief 시점을 바꾸거나 이전·다음 몸체를 선택하고 초점을 같은 도면으로 돌린다.
-fn actions(cx: &mut Context<Workspace>) -> Div
+fn actions(binding: &Binding, selected: bool, cx: &mut Context<Workspace>) -> Div
 {
     let controls = [
         ("output-step-view-oblique", "사시도", Change::Axis(Axis::Oblique)),
@@ -154,13 +195,16 @@ fn actions(cx: &mut Context<Workspace>) -> Div
         ("output-step-body-prev", "이전 몸체", Change::Body(Some(true))),
         ("output-step-body-next", "다음 몸체", Change::Body(Some(false))),
         ("output-step-body-all", "전체 몸체", Change::Body(None)),
+        ("output-step-to-row", "선택 행으로", Change::Row),
         ("output-step-projection-close", "정투영 닫기", Change::Close),
     ];
-    div().flex().flex_wrap().gap_1().children(controls.into_iter().enumerate().map(|(index, (id, title, change))|
+    div().flex().flex_wrap().gap_1().children(controls.into_iter()
+        .filter(|(_, _, action)| selected || !matches!(action, Change::Row)).enumerate().map(|(index, (id, title, change))|
     {
+        let source = binding.clone();
         command(control(id, title, 192 + index as isize), cx, move |view, _, _|
         {
-            if view.mode != Mode::Step || view.step.binding.is_none() || view.step.binding != Binding::from_record(&view.detail)
+            if !matches_record(view, &source)
             {
                 return Ok(None);
             }
@@ -169,8 +213,15 @@ fn actions(cx: &mut Context<Workspace>) -> Div
     }))
 }
 
+/// @brief 게시와 재수신이 같은 메시를 쓰더라도 다른 작업의 지연 입력은 적용하지 않는다.
+fn matches_record(view: &super::super::OutputView, expected: &Binding) -> bool
+{
+    view.mode == Mode::Step && view.step.binding.as_ref() == Some(expected)
+        && Binding::from_record(&view.detail).as_ref() == Some(expected)
+}
+
 /// @brief 정투영의 키보드 명령에는 원본 기록 변경이나 게시 동작이 없다.
-fn key(workspace: &mut Workspace, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn key(workspace: &mut Workspace, source: &Binding, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let modifiers = event.keystroke.modifiers;
     if modifiers.control || modifiers.alt || modifiers.platform
@@ -182,10 +233,19 @@ fn key(workspace: &mut Workspace, event: &KeyDownEvent, window: &mut Window, cx:
         "left" => Change::Body(Some(true)),
         "right" => Change::Body(Some(false)),
         "home" => Change::Body(None),
+        "enter" => Change::Row,
         "escape" => Change::Close,
         _ => return,
     };
-    if let Some(focus) = workspace.edit_output(|view, _| view.step.change(change)).flatten()
+    let focus = workspace.edit_output(|view, _|
+    {
+        if !matches_record(view, source) || !view.step.canvas.handle().is_focused(window)
+        {
+            return None;
+        }
+        view.step.change(change)
+    }).flatten();
+    if let Some(focus) = focus
     {
         focus.focus(window, cx);
         cx.stop_propagation();
@@ -194,13 +254,13 @@ fn key(workspace: &mut Workspace, event: &KeyDownEvent, window: &mut Window, cx:
 }
 
 /// @brief 화면의 가장 앞쪽 몸체를 원래 보고서의 이름으로 선택한다.
-fn pick(workspace: &mut Workspace, event: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn pick(workspace: &mut Workspace, source: &Binding, event: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
 {
     if let ClickEvent::Mouse(event) = event
     {
         workspace.edit_output(|view, _|
         {
-            if let Some(scene) = view.step.scene.as_mut()
+            if matches_record(view, source) && let Some(scene) = view.step.scene.as_mut()
             {
                 scene.pick(event.up.position);
                 view.step.canvas.handle().focus(window, cx);
@@ -213,7 +273,8 @@ fn pick(workspace: &mut Workspace, event: &ClickEvent, window: &mut Window, cx: 
 #[cfg(test)]
 mod tests
 {
-    use super::{Binding, Uuid, json};
+    use super::{Binding, Uuid};
+    use serde_json::json;
 
     /// @brief 재검수 매니페스트는 원 게시 매니페스트를 대신할 수 없다.
     #[test]

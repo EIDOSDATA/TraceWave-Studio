@@ -80,6 +80,23 @@ impl Projection
         self.mesh.bodies.get(self.selected?).map(|body| body.identity.id)
     }
 
+    /// @brief 보고서의 행 번호 대신 메시에서 같은 식별자를 찾아 현재 몸체로 선택한다.
+    pub(crate) fn select_id(&mut self, id: Uuid) -> bool
+    {
+        let Some(index) = self.mesh.bodies.iter().position(|body| body.identity.id == id) else
+        {
+            return false;
+        };
+        self.selected = Some(index);
+        true
+    }
+
+    /// @brief 같은 기록의 다른 몸체를 다시 열 때 사용자가 고른 시점을 보존한다.
+    pub(crate) fn axis(&self) -> Axis
+    {
+        self.axis
+    }
+
     /// @brief 투영 방향과 실제 메시의 크기를 읽는다.
     pub(crate) fn title(&self) -> String
     {

@@ -19,10 +19,10 @@ pub(crate) fn table_with_spans(
 }
 
 /// @brief 행의 배치 관찰과 각 칸의 선택 동작을 표별로 연결한다.
-pub(super) fn table_with_cells(
+pub(crate) fn table_with_cells(
     id: &'static str, title: &'static str, columns: &[&'static str], spans: &[u16], rows: Vec<(String, Vec<String>)>,
     row_style: impl Fn(usize, Div) -> Div,
-    cell_style: impl Fn(usize, usize, Stateful<Div>) -> Stateful<Div>,
+    mut cell_style: impl FnMut(usize, usize, Stateful<Div>) -> Stateful<Div>,
 ) -> Stateful<Div>
 {
     let span = |index| spans.get(index).copied().unwrap_or(1);

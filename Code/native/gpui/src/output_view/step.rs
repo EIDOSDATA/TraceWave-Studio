@@ -2,6 +2,7 @@
 
 mod evidence;
 mod projection;
+mod selection;
 
 use super::{Mode, command, control, label, rows, same_snapshot, section_title};
 use crate::orbit::step::Projection;
@@ -18,6 +19,7 @@ pub(super) struct StepView
     error: Option<String>,
     open: FocusTarget,
     canvas: FocusTarget,
+    table: selection::BodyTable,
 }
 
 impl StepView
@@ -32,12 +34,14 @@ impl StepView
             error: None,
             open: FocusTarget::new(190, window, cx),
             canvas: FocusTarget::new(191, window, cx),
+            table: selection::BodyTable::new(window, cx),
         }
     }
 
     /// @brief 작업을 닫거나 원본을 바꾸면 이전 개정의 투영을 버린다.
     pub(super) fn clear(&mut self)
     {
+        self.table.reset();
         self.binding = None;
         self.scene = None;
         self.error = None;
@@ -47,6 +51,10 @@ impl StepView
     pub(super) fn properties(&self, item: &Value, selected: Option<&Value>) -> Div
     {
         let mut properties = div().w_full().min_w_0().flex().flex_col().gap_2().border_t_1().border_color(rgb(0xd5deea)).pt_2();
+        if let Some(body) = self.active_body(item)
+        {
+            properties = properties.child(selection::properties(body));
+        }
         if !item.is_null()
         {
             let source = &item["snapshot"];
@@ -103,7 +111,7 @@ impl StepView
             return div().child(label("output-step-geometry-only", "일반 CAD 형상 작업은 STEP 게시 기록과 구분합니다.".to_owned()));
         }
         div().flex().flex_col().gap_2().min_w_0()
-            .child(evidence::render(item, details))
+            .child(evidence::render(self, item, details, cx))
             .child(self.projection(item, cx))
     }
 }

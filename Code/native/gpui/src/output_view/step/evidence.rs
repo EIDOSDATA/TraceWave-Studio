@@ -1,7 +1,7 @@
 //! @brief 저장한 STEP 검수의 판정과 허용차, 몸체별 체적 및 재검수의 출처를 읽는다.
 
-use super::{label, rows, table_with_spans};
-use gpui::{Div, div, prelude::*};
+use super::{StepView, Workspace, label, rows};
+use gpui::{Context, Div, div, prelude::*};
 use serde_json::Value;
 
 /// @brief 별도 재수신 보고서의 검수와 게시 시점의 검사를 같은 좌표계에서 읽는다.
@@ -33,7 +33,7 @@ pub(super) fn independent(item: &Value) -> &'static str
 }
 
 /// @brief 누락값을 0으로 대체하지 않고 보고서의 원래 수치를 읽는다.
-fn number(value: &Value) -> String
+pub(super) fn number(value: &Value) -> String
 {
     value.as_f64().filter(|number| number.is_finite())
         .map_or_else(|| "미기록".to_owned(), |number| number.to_string())
@@ -80,7 +80,7 @@ fn measurement(value: &Value, details: bool) -> String
 }
 
 /// @brief 등록한 작업의 원본 해시와 재검수 입력을 구분한다.
-pub(super) fn render(item: &Value, details: bool) -> Div
+pub(super) fn render(step: &StepView, item: &Value, details: bool, cx: &mut Context<Workspace>) -> Div
 {
     let check = validation(item);
     let result = &item["result"];
@@ -115,8 +115,7 @@ pub(super) fn render(item: &Value, details: bool) -> Div
                 "긴 수치는 반올림했습니다. 상세를 펼치면 원본 수치를 볼 수 있습니다."
             };
             panel.child(label("output-step-precision", precision.to_owned()))
-                .child(table_with_spans("output-step-measurements", "STEP 몸체별 형상 확인",
-                &["원본 몸체", "솔리드", "부피 mm³", "경계 오차 mm", "부피 오차 mm³"], &[4, 2, 3, 3, 3], entries))
+                .child(step.measurements(item, entries, cx))
         })
 }
 
