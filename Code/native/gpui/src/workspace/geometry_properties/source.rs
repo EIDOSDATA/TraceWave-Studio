@@ -10,12 +10,15 @@ use uuid::Uuid;
 use super::{Workspace, control, label, section_title};
 use crate::workspace::focus_reveal::FocusTarget;
 
+mod access;
 mod assumptions;
 mod documents;
 mod files;
 mod history;
 mod layout;
 mod reader;
+
+use access::Frame;
 
 impl super::GeometryProperties
 {
@@ -39,6 +42,8 @@ pub(super) struct SourceView
     report: Value,
     revision: Uuid,
     page: Page,
+    frame: Frame,
+    values: FocusTarget,
     assumptions: assumptions::View,
     history: history::View,
     focus: FocusTarget,
@@ -76,6 +81,7 @@ impl Workspace
                 editor.source = Some(SourceView {
                     assumptions: assumptions::View::new(&self.project, revision, &report, window, cx),
                     report, revision, page: Page::Values, history: history::View::new(window, cx),
+                    frame: Frame::new(), values: FocusTarget::new(51, window, cx),
                     focus, pdf_focus: FocusTarget::new(49, window, cx),
                     reader: reader::Reader::new(window, cx), picking: None, notice: None,
                 });
@@ -96,6 +102,8 @@ impl Workspace
             {
                 return;
             }
+            view.frame = Frame::new();
+            view.history.reopen();
             view.page = page;
             view.notice = None;
             if page == Page::History && view.history.page.is_null()
@@ -105,6 +113,10 @@ impl Workspace
                     Ok(history) => view.history.page = history,
                     Err(error) => view.notice = Some((error.to_string(), true)),
                 }
+            }
+            if page == Page::Values
+            {
+                view.values.focus(window, cx);
             }
             if page == Page::Assumptions
             {
@@ -136,24 +148,14 @@ impl Workspace
         {
             return;
         };
-        let (data, notice) = if view.page == Page::History
+        if view.page == Page::History
         {
-            let Some(change) = view.history.selected() else
-            {
-                view.notice = Some(("복사할 변경 정보가 없습니다.".to_owned(), false));
-                cx.notify();
-                return;
-            };
-            (change, "변경 정보를 복사했습니다.")
+            return;
         }
-        else
-        {
-            (&view.report, "출처 상세를 복사했습니다.")
-        };
-        if let Ok(contents) = serde_json::to_string_pretty(data)
+        if let Ok(contents) = serde_json::to_string_pretty(&view.report)
         {
             cx.write_to_clipboard(ClipboardItem::new_string(contents));
-            view.notice = Some((notice.to_owned(),false));
+            view.notice = Some(("출처 상세를 복사했습니다.".to_owned(), false));
             cx.notify();
         }
     }

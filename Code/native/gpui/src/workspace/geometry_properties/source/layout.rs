@@ -10,10 +10,15 @@ impl SourceView
     /// @brief 명시적 열기와 원본 대조를 구분하고 출처가 없어도 저장된 편집값을 남긴다.
     pub(in crate::workspace::geometry_properties) fn render(&self, caption: &str, cx: &mut Context<Workspace>) -> Div
     {
+        div().w_full().min_w_0().child(self.contents(caption, cx).id(self.frame.id()))
+    }
+
+    /// @brief 탭과 이력 구간 안의 자동화 요소는 현재 출처 화면의 수명에 귀속된다.
+    fn contents(&self, caption: &str, cx: &mut Context<Workspace>) -> Div
+    {
         let record = &self.report["adoption"];
         let evidence = &record["evidence"];
         let title = record["label"].as_str().map_or_else(|| caption.to_owned(), |label| format!("{caption} · {label}"));
-        let copy = if self.page == Page::History { "변경 정보 복사" } else { "상세 복사" };
         let mut notice = self.notice.as_ref().map(|(message, failed)|
         {
             div().id("geometry-source-notice").accessibility_id("geometry-source-notice")
@@ -21,16 +26,16 @@ impl SourceView
                 .bg(rgb(if *failed { 0xffeeee } else { 0xeaf3ff })).p_2().child(message.clone())
         });
         let show_reader = self.page == Page::Values && self.reader.has_document();
-        let close = control("geometry-source-close", "속성으로 돌아가기", 48)
-            .on_click(cx.listener(|workspace, _, window, cx| workspace.close_geometry_source(window, cx)));
+        let close = self.frame.bind(control("geometry-source-close", "속성으로 돌아가기", 48), cx,
+            |workspace, window, cx| workspace.close_geometry_source(window, cx));
         let actions = div().flex().flex_wrap().items_center().gap_2()
             .child(section_title("출처와 채택 이력").flex_1().min_w(px(160.)))
             .child(self.focus.track(close))
             .when(self.picking.is_none(), |bar| bar.child(self.choose_button(evidence, cx)))
-            .when(self.page != Page::History || self.history.selected().is_some(), |bar|
+            .when(self.page != Page::History, |bar|
             {
-                bar.child(control("geometry-source-copy", copy, 50)
-                    .on_click(cx.listener(|workspace, _, _, cx| workspace.copy_geometry_source(cx))))
+                bar.child(self.frame.bind(control("geometry-source-copy", "상세 복사", 50), cx,
+                    |workspace, _, cx| workspace.copy_geometry_source(cx)))
             });
         let panel = div().w_full().min_w_0().flex().flex_col().gap_2().p_3().text_sm().text_color(rgb(0x20344c))
             .border_1().border_color(rgb(EDGE)).bg(rgb(0xffffff)).child(actions)
@@ -50,7 +55,7 @@ impl SourceView
             }));
         if self.page == Page::History
         {
-            return panel.child(self.history.render(record, cx));
+            return panel.child(self.history.render(record, self.frame, cx));
         }
         if record.is_null()
         {
@@ -84,11 +89,17 @@ impl SourceView
                     return None;
                 }
                 let selected = self.page == page;
-                Some(control(id, title, 51 + index as isize).role(Role::Tab).aria_selected(selected)
+                let tab = control(id, title, 51 + index as isize).role(Role::Tab).aria_selected(selected)
                     .rounded(px(0.)).bg(rgb(0xffffff)).border_color(rgb(0xffffff)).border_b_2()
                     .when(selected, |tab| tab.text_color(rgb(ACCENT)).border_color(rgb(ACCENT)))
-                    .focus(|tab| tab.bg(rgb(0xeaf3ff)).border_color(rgb(ACCENT)))
-                    .on_click(cx.listener(move |workspace, _, window, cx| workspace.open_geometry_source_page(page, window, cx))))
+                    .focus(|tab| tab.bg(rgb(0xeaf3ff)).border_color(rgb(ACCENT)));
+                let tab = self.frame.bind(tab, cx,
+                    move |workspace, window, cx| workspace.open_geometry_source_page(page, window, cx));
+                if page == Page::Values
+                {
+                    return Some(self.values.track(tab));
+                }
+                Some(div().child(tab))
             }))
     }
 }
