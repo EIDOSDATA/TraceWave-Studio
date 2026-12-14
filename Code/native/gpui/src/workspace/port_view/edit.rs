@@ -6,9 +6,9 @@ use gpui::{Context, Div, Entity, KeyDownEvent, SharedString, Window, div, prelud
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, MoveReceipt, Result};
 use uuid::Uuid;
-use feedback::Feedback;
+use feedback::{Feedback, Form};
 
-mod departure;
+pub(super) mod departure;
 pub(super) mod feedback;
 
 pub(super) struct Input
@@ -136,7 +136,7 @@ impl Draft
         let reference = port["reference_plane"].as_str().unwrap_or_default().to_owned();
         let reference_plane = Input::new("reference-plane", "급전 기준면".to_owned(), reference, 95, cx);
         let feedback = Feedback::new(quantities.iter().map(Quantity::input).chain([Some(&reference_plane)]),
-            false, 96, window, cx);
+            Form::Conditions, 96, window, cx);
         Ok(Self { id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(), feedback, quantities, reference_plane })
     }
 
@@ -276,6 +276,12 @@ impl Workspace
                 }
                 Err(error) =>
                 {
+                    if let Some(draft) = &mut view.excitation_draft
+                    {
+                        view.error = Some(draft.reject(id, &error, window, cx));
+                        cx.notify();
+                        return;
+                    }
                     let feedback = view.draft.as_mut().filter(|draft| draft.id == id)
                         .map(|draft| &mut draft.feedback)
                         .or_else(|| view.region_draft.as_mut()?.feedback_for(id));

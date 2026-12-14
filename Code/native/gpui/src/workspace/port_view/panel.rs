@@ -1,13 +1,13 @@
-//! @brief 급전 조건·영역 편집과 단자 검사에서 도면과 별도로 이동하는 패널을 구성한다.
+//! @brief 급전 조건·영역·여기 편집과 단자 검사에서 도면과 별도로 이동하는 패널을 구성한다.
 
 use super::{FocusTarget, Section, Workspace};
 use crate::workspace::compact_design::stacked_width;
 use gpui::{Context, Div, Pixels, ScrollHandle, Stateful, Window, prelude::*};
 
 /// @brief 도면과 입력을 나란히 보는 창에서만 두 영역을 독립적으로 이동한다.
-fn pin_drawing(width: Pixels, editing_definition: bool, editing_region: bool) -> bool
+fn pin_drawing(width: Pixels, editing_definition: bool, editing_region: bool, editing_excitation: bool) -> bool
 {
-    !stacked_width(width) && (editing_definition || editing_region)
+    !stacked_width(width) && (editing_definition || editing_region || editing_excitation)
 }
 
 /// @brief 위아래로 쌓는 화면과 다른 편집 화면에는 기존 본문 이동을 유지한다.
@@ -22,7 +22,7 @@ impl Workspace
     pub(in crate::workspace) fn inspection_scroll(&self, width: Pixels) -> Option<&ScrollHandle>
     {
         let ports = self.port_view.as_ref()?;
-        if pin_drawing(width, ports.draft.is_some(), ports.region_draft.is_some())
+        if pin_drawing(width, ports.draft.is_some(), ports.region_draft.is_some(), ports.excitation_draft.is_some())
         {
             return Some(&ports.inspection);
         }
@@ -55,17 +55,17 @@ mod tests
     use super::*;
     use gpui::px;
 
-    /// @brief 한 열 배치와 다른 편집은 제외하고 급전 조건과 좌표 입력만 도면을 고정한다.
+    /// @brief 한 열 배치와 다른 편집은 제외하고 급전 조건·영역·여기 편집에서 도면을 고정한다.
     #[test]
     fn definition_and_region_use_the_visible_side_panel()
     {
-        for (conditions, region) in [(true, false), (false, true)]
+        for (conditions, region, excitation) in [(true, false, false), (false, true, false), (false, false, true)]
         {
-            assert!(!pin_drawing(px(669.), conditions, region));
-            assert!(pin_drawing(px(960.), conditions, region));
-            assert!(pin_drawing(px(1654.), conditions, region));
+            assert!(!pin_drawing(px(669.), conditions, region, excitation));
+            assert!(pin_drawing(px(960.), conditions, region, excitation));
+            assert!(pin_drawing(px(1654.), conditions, region, excitation));
         }
-        assert!(!pin_drawing(px(1654.), false, false));
+        assert!(!pin_drawing(px(1654.), false, false, false));
     }
 
     /// @brief 배치 경계와 초안·변경 검토에서 도면이 가려지거나 스크롤 대상이 섞이지 않아야 한다.

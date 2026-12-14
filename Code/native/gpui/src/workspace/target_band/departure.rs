@@ -168,6 +168,10 @@ impl Workspace
             {
                 editor.renew_property_review();
             }
+            else if draft.owner.editor == Editor::PortExcitation && let Some(ports) = &mut self.port_view
+            {
+                ports.renew_excitation_controls();
+            }
             if draft.owner.editor == Editor::ObjectName
             {
                 object_id = Some(draft.owner.object);

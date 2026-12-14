@@ -1,7 +1,7 @@
 //! @brief 저장 급전의 시작점과 끝점을 표시하고 같은 포트 개정에서 편집한다.
 
 use super::{Workspace, control, field, label, rows, section_title, text, uuid};
-use super::edit::{Quantity, feedback::Feedback};
+use super::edit::{Quantity, feedback::{Feedback, Form}};
 use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value};
 use tracewave_core::{Error, Result};
@@ -68,7 +68,7 @@ impl RegionDraft
             Quantity::new(port, key, title, 92 + index as isize, cx)
         });
         let feedback = Feedback::new(coordinates.iter().map(Quantity::input),
-            true, 98, window, cx);
+            Form::Region, 98, window, cx);
         Ok(Self { id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(), feedback, coordinates,
             focus: cx.focus_handle().tab_index(91).tab_stop(true) })
     }

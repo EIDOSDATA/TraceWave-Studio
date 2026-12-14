@@ -8,6 +8,16 @@ use uuid::Uuid;
 
 #[cfg(test)]
 mod tests;
+mod direction;
+
+/// @brief 같은 급전의 편집기별로 진단을 표시할 위치와 접근성 이름을 구분한다.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::workspace::port_view) enum Form
+{
+    Conditions,
+    Region,
+    Excitation,
+}
 
 /// @brief 절대 경로는 선택한 급전 ID를 대조한다. 숫자 변환 오류만 편집기의 상대 경로를 허용한다.
 fn path(error: &Error, port: Uuid) -> Option<&str>
@@ -56,7 +66,7 @@ fn locate(field: &str, region: bool, editable: impl Fn(usize) -> bool) -> Option
 pub(in crate::workspace::port_view) struct Feedback
 {
     fields: Vec<Option<FocusTarget>>,
-    region: bool,
+    form: Form,
     issue: Option<usize>,
     pub(in crate::workspace::port_view) apply: FocusTarget,
     pub(in crate::workspace::port_view) cancel: FocusTarget,
@@ -65,14 +75,14 @@ pub(in crate::workspace::port_view) struct Feedback
 impl Feedback
 {
     /// @brief 이탈 확인에서 편집기로 돌아갈 때 코어가 거절한 입력의 원래 행 번호를 유지한다.
-    pub(super) fn issue(&self) -> Option<usize>
+    pub(in crate::workspace::port_view) fn issue(&self) -> Option<usize>
     {
         self.issue
     }
 
     /// @brief 원래 입력의 한글 조합과 탭 순서를 유지한다.
     pub(in crate::workspace::port_view) fn new<'a>(
-        inputs: impl Iterator<Item = Option<&'a Input>>, region: bool, order: isize,
+        inputs: impl Iterator<Item = Option<&'a Input>>, form: Form, order: isize,
         window: &mut Window, cx: &mut Context<Workspace>,
     ) -> Self
     {
@@ -85,7 +95,7 @@ impl Feedback
         })).collect();
         Self
         {
-            fields, region, issue: None,
+            fields, form, issue: None,
             apply: FocusTarget::port(order, window, cx),
             cancel: FocusTarget::port(order + 1, window, cx),
         }
@@ -97,7 +107,7 @@ impl Feedback
     ) -> String
     {
         let field = path(error, port);
-        self.issue = field.and_then(|key| locate(key, self.region, |i| self.fields.get(i).is_some_and(Option::is_some)));
+        self.issue = field.and_then(|key| locate(key, self.form == Form::Region, |i| self.fields.get(i).is_some_and(Option::is_some)));
         let Some(index) = self.issue else
         {
             return error.to_string();
@@ -106,7 +116,7 @@ impl Feedback
         {
             target.focus(window, cx);
         }
-        let title = if self.region
+        let title = if self.form == Form::Region
         {
             COORDINATES[index].2
         }
@@ -144,13 +154,11 @@ impl Feedback
     pub(in crate::workspace::port_view) fn alert(&self, index: Option<usize>, error: Option<&str>) -> Option<gpui::Stateful<Div>>
     {
         let message = error.filter(|_| self.issue == index)?.to_owned();
-        let id = if self.region
+        let id = match self.form
         {
-            "port-region-draft-error"
-        }
-        else
-        {
-            "port-draft-error"
+            Form::Conditions => "port-draft-error",
+            Form::Region => "port-region-draft-error",
+            Form::Excitation => "port-excitation-draft-error",
         };
         Some(div().id(id).accessibility_id(id).role(Role::Alert).aria_label(message.clone())
             .bg(rgb(0xfff0e8)).text_color(rgb(0x902b10)).rounded_sm().p_1().child(message))
