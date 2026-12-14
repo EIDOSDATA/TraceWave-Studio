@@ -103,7 +103,7 @@ impl PartEditor
                 .on_click(cx.listener(|workspace, _, window, cx| workspace.choose_step_import(window, cx))));
         }
         bar.child(control("part-close", "설계로 돌아가기", 33)
-            .when(self.source.id.is_none(), |button| button.track_focus(&self.action_focus))
+            .when(self.source.id.is_none() && self.applied.is_none(), |button| button.track_focus(&self.action_focus))
             .on_click(cx.listener(|workspace, _, window, cx| workspace.leave_part(Departure::Design, window, cx))))
     }
 }

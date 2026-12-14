@@ -89,7 +89,19 @@ impl PartEditor
         }
         let Some(id) = self.source.id else
         {
-            return list.child(label("part-empty", "이 개정에 저장된 외부 물체가 없습니다.".to_owned()));
+            list = list.child(label("part-empty", "이 개정에 저장된 외부 물체가 없습니다.".to_owned()));
+            let scenarios = rows(&report["records"]["scenario"]);
+            if scenarios.is_empty()
+            {
+                return list.child(label("part-first-scenario",
+                    "새 STEP 가져오기를 누르면 먼저 설치 시나리오를 추가합니다.".to_owned()));
+            }
+            return list.children(scenarios.iter().enumerate().map(|(index, row)|
+            {
+                let name = row["name"].as_str().unwrap_or("이름 미정");
+                let id = row["id"].as_str().unwrap_or("ID 미정");
+                label(format!("part-scenario-option-{index}"), format!("배치 가능  {name} · {id}"))
+            }));
         };
         list = list.child(section_title("선택한 물체"))
             .child(label("part-object", self.object_name().to_owned()))

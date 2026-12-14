@@ -144,10 +144,7 @@ impl InstallationEditor
                 bar = bar.child(control("installation-reset", "입력 되돌리기", 41)
                     .on_click(cx.listener(move |workspace, _, window, cx|
                     {
-                        if workspace.installation_editor.as_ref().is_some_and(|editor| editor.draft.current(cx).is_ok())
-                        {
-                            workspace.load_installation(Some(selected), window, cx);
-                        }
+                        workspace.leave_installation(Departure::Reset(selected), window, cx);
                     })));
             }
         }

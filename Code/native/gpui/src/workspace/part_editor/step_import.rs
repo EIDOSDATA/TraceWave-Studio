@@ -3,7 +3,7 @@
 use super::draft::Input;
 use super::model::rows;
 use super::{Inspection, PartEditor, Workspace};
-use gpui::{Context, PathPromptOptions, Window};
+use gpui::{App, Context, PathPromptOptions, Window};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tracewave_core::{DesktopStepReview, Error, Result, native_cad_worker};
@@ -45,8 +45,35 @@ pub(super) fn suggested_name(report: &Value) -> String
         .and_then(|stem| stem.to_str()).unwrap_or_default().to_owned()
 }
 
+/// @brief 가져오기 직후의 추천 이름과 시나리오를 기준으로 사용자가 수정한 원문을 비교한다.
+pub(super) fn registration_changed(source: &Value, proof: &Value, name: &str, reason: &str, scenario: Option<Uuid>) -> bool
+{
+    name != suggested_name(proof) || !reason.is_empty() || scenario != initial_scenario(source)
+}
+
+impl Registration
+{
+    /// @brief 등록 취소를 철회하면 현재 입력을 그대로 두고 이름으로 돌아간다.
+    pub(super) fn focus_name(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        self.name.focus(window, cx);
+    }
+}
+
 impl PartEditor
 {
+    /// @brief 조합 중인 글자는 확정된 변경이나 폐기 의사로 처리하지 않는다.
+    pub(super) fn import_changed(&self, cx: &App) -> Result<bool>
+    {
+        let Some(Import::Ready(draft)) = &self.import else
+        {
+            return Ok(false);
+        };
+        let name = draft.name.value(cx)?;
+        let reason = draft.reason.value(cx)?;
+        Ok(registration_changed(&self.source.report, draft.proof.report(), &name, &reason, draft.scenario))
+    }
+
     /// @brief 조합 중인 글자와 검토한 원본은 명시적인 취소 또는 등록까지 유지한다.
     pub(super) fn block_import_departure(&mut self, cx: &mut Context<Workspace>) -> bool
     {
@@ -107,7 +134,7 @@ impl Workspace
         {
             return;
         }
-        editor.error = if editor.draft.current(cx).as_ref().ok() != Some(&editor.source.fields)
+        let error = if editor.draft.current(cx).as_ref().ok() != Some(&editor.source.fields)
         {
             Some("편집 중인 배치를 저장하거나 입력을 되돌린 뒤 가져오십시오.".to_owned())
         }
@@ -117,7 +144,23 @@ impl Workspace
         }
         else if rows(&editor.source.report["records"]["scenario"]).is_empty()
         {
-            Some("새 물체를 배치할 설치 시나리오가 없습니다. 먼저 시나리오를 추가하십시오.".to_owned())
+            let Some(mut previous) = self.part_editor.take() else
+            {
+                return;
+            };
+            let origin = super::super::scenario_editor::Origin::Part;
+            if let Err(error) = self.open_first_scenario(origin, window, cx)
+            {
+                previous.error = Some(error.to_string());
+                previous.focus_current(window, cx);
+                self.part_editor = Some(previous);
+            }
+            else if let Some(next) = &mut self.scenario_editor
+            {
+                next.set_creation_origin_focus(previous.return_focus);
+            }
+            cx.notify();
+            return;
         }
         else if !native_cad_worker().is_some_and(|worker| worker.is_file())
         {
@@ -127,6 +170,7 @@ impl Workspace
         {
             None
         };
+        editor.error = error;
         if editor.error.is_some()
         {
             cx.notify();
@@ -229,19 +273,14 @@ impl Workspace
         cx.notify();
     }
 
-    /// @brief 취소하면 원본과 검토 권한만 버리고 기존 물체의 선택과 배치를 복원한다.
-    pub(super) fn cancel_step_import(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 입력이 없거나 폐기를 확인한 뒤에만 검토 권한을 버리고 기존 물체의 선택과 배치를 복원한다.
+    pub(super) fn discard_step_import(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(editor) = &mut self.part_editor else
         {
             return;
         };
-        if editor.applied.is_some() || editor.import.is_none()
-        {
-            return;
-        }
-        if let Some(Import::Ready(draft)) = &editor.import
-            && (draft.name.value(cx).is_err() || draft.reason.value(cx).is_err())
+        if editor.applied.is_some() || editor.import.is_none() || editor.import_changed(cx).is_err()
         {
             return;
         }
@@ -259,6 +298,10 @@ impl Workspace
         {
             return;
         };
+        if editor.departure.is_some() || editor.applied.is_some()
+        {
+            return;
+        }
         let Some(Import::Ready(draft)) = &editor.import else
         {
             return;

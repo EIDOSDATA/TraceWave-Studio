@@ -3,9 +3,28 @@
 use super::super::inspection::digest;
 use super::super::model::field;
 use super::super::panels::panel;
-use super::super::{control, label, named_control, section_title};
+use super::super::{Departure, control, label, named_control, section_title};
 use super::{Import, PartEditor, Registration, Uuid, Workspace, rows};
-use gpui::{Context, Div, Role, Window, div, prelude::*, px, rgb};
+use gpui::{App, Context, Div, Role, Window, div, prelude::*, px, rgb};
+
+impl Registration
+{
+    /// @brief 등록을 취소할 때 기존 물체 대신 새 원본과 사용자가 입력한 이름, 사유, 배치 대상을 확인한다.
+    pub(in crate::workspace::part_editor) fn cancel_summary(&self, cx: &App) -> Div
+    {
+        let file = self.proof.report()["name"].as_str().unwrap_or("이름 미정");
+        let scenario = self.scenario.map_or_else(|| "미선택".to_owned(), |id| id.to_string());
+        let mut details = div().flex().flex_col().gap_2()
+            .child(label("part-leave-file", format!("STEP 원본  {file}")))
+            .child(label("part-leave-scenario", format!("설치 시나리오  {scenario}")));
+        if let (Ok(name), Ok(reason)) = (self.name.value(cx), self.reason.value(cx))
+        {
+            details = details.child(label("part-leave-object", format!("새 물체 이름  {name}")))
+                .child(label("part-leave-reason", format!("등록 사유  {reason}")));
+        }
+        details
+    }
+}
 
 impl PartEditor
 {
@@ -34,7 +53,7 @@ impl PartEditor
                 .when(ready, |bar| bar.child(control("part-import-apply", "새 물체 등록", 30)
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.register_step_import(window, cx)))))
                 .child(control("part-import-cancel", "가져오기 취소", 31).track_focus(&self.action_focus)
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.cancel_step_import(window, cx))))
+                    .on_click(cx.listener(|workspace, _, window, cx| workspace.leave_part(Departure::CancelImport, window, cx))))
         };
         div().flex().flex_col().gap_2().flex_1().min_h_0().w_full()
             .child(crate::heading("part-import-title", "새 STEP 물체 가져오기".into()))

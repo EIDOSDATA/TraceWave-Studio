@@ -1,7 +1,7 @@
 //! @brief 봉인한 원본과 사용자 값을 유지하는 외부 물체 검토 절차를 확인한다.
 
 use super::model::{Source, em_status};
-use super::step_import::{initial_scenario, suggested_name};
+use super::step_import::{initial_scenario, registration_changed, suggested_name};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use tracewave_core::Project;
@@ -156,6 +156,29 @@ fn step_registration_keeps_scenario_identity()
     assert_eq!(initial_scenario(&report), Some(second));
     assert_eq!(report["active_scenario_id"], json!(second));
     assert_eq!(suggested_name(&json!({"name":"한글 물체.원본.STP"})), "한글 물체.원본");
+}
+
+/// @brief 자동 추천한 값만 그대로면 곧바로 취소하고 이름·사유·시나리오 변경은 각각 보호한다.
+#[test]
+fn step_cancel_protects_name_reason_and_scenario_separately()
+{
+    let first = Uuid::from_u128(2100);
+    let second = Uuid::from_u128(2102);
+    let mut source = json!({
+        "active_scenario_id": first,
+        "records": {"scenario": [{"id": first, "name": "환경"}, {"id": second, "name": "환경"}]}
+    });
+    let proof = json!({"name": "검수.원본.stp"});
+    let changed = |name: &str, reason: &str, scenario| registration_changed(&source, &proof, name, reason, scenario);
+    assert!(!changed("검수.원본", "", Some(first)));
+    assert!(changed("", "", Some(first)));
+    assert!(changed("검수.원본 ", "", Some(first)));
+    assert!(changed("검수.원본", " ", Some(first)));
+    assert!(changed("검수.원본", "장착 위치 확인", Some(first)));
+    assert!(changed("검수.원본", "", Some(second)));
+    source["active_scenario_id"] = Value::Null;
+    assert!(!registration_changed(&source, &proof, "검수.원본", "", None));
+    assert!(registration_changed(&source, &proof, "검수.원본", "", Some(first)));
 }
 
 /// @brief 저장된 물체가 전혀 없어도 환경이 있으면 새 STEP을 검토할 수 있다.

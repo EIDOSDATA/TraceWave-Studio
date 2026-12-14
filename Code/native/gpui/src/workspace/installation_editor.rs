@@ -3,7 +3,7 @@
 use super::{Pane, Workspace, control, label, named_control, section_title};
 use crate::board_scene::Drawing;
 use draft::Draft;
-use gpui::{Context, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window, prelude::*};
+use gpui::{Context, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window};
 use model::{Review, Source};
 use std::rc::Rc;
 use uuid::Uuid;
@@ -84,8 +84,8 @@ impl Workspace
     /// @brief 설계 탐색과 명령 찾기에서 같은 설치 조건 편집기로 진입한다.
     pub(super) fn installation_editor_button(&self, cx: &mut Context<Self>) -> Stateful<Div>
     {
-        control("open-installation-editor", "설치 조건", 50)
-            .on_click(cx.listener(|workspace, _, window, cx| workspace.open_installation_editor(window, cx)))
+        self.physical_entry(super::physical_navigation::Page::Installation, "open-installation-editor",
+            Self::open_installation_editor, cx)
     }
 
     /// @brief 저장된 개정이 있고 다른 설계 편집이 없을 때만 시나리오를 조회한다.
@@ -133,6 +133,13 @@ impl Workspace
                 if let Some(editor) = &mut self.installation_editor
                 {
                     editor.error = Some(error.to_string());
+                }
+                else if selected.is_none() && self.project.desktop_physical_setup(
+                    self.project.saved_revision(), "scenario", None, false,
+                ).is_ok_and(|report| report["records"]["scenario"].as_array().is_some_and(Vec::is_empty))
+                {
+                    let origin = super::scenario_editor::Origin::Installation;
+                    self.error = self.open_first_scenario(origin, window, cx).err().map(|error| error.to_string());
                 }
                 else
                 {

@@ -3,7 +3,7 @@
 use super::{Pane, Workspace, control, label, named_control, section_title};
 use departure::Departure;
 use draft::Draft;
-use gpui::{Context, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window, prelude::*};
+use gpui::{Context, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window};
 use inspection::Inspection;
 use step_import::Import;
 use model::{Review, Source};
@@ -110,8 +110,8 @@ impl Workspace
     /// @brief 설계 탐색과 명령 찾기에서 같은 검토 흐름을 연다.
     pub(super) fn part_editor_button(&self, cx: &mut Context<Self>) -> Stateful<Div>
     {
-        control("open-part-editor", "외부 물체", 51)
-            .on_click(cx.listener(|workspace, _, window, cx| workspace.open_part_editor(window, cx)))
+        self.physical_entry(super::physical_navigation::Page::Part, "open-part-editor",
+            Self::open_part_editor, cx)
     }
 
     /// @brief 저장본을 기준으로 하며 다른 미완료 편집 위에 열지 않는다.

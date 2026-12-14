@@ -10,10 +10,17 @@ use model::{Baseline, Review, Selection};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
+mod creation;
+mod create_view;
+mod draft;
 mod model;
 mod summary;
 mod view;
 
+pub(super) use draft::Origin;
+
+#[cfg(test)]
+mod creation_tests;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +29,7 @@ mod tests;
 enum Action
 {
     Select(Option<Uuid>),
+    New,
     Preview,
     Edit,
     Apply,
@@ -40,6 +48,7 @@ pub(super) struct ScenarioEditor
     datasets: Vec<String>,
     reason: Entity<Note>,
     review: Option<Review>,
+    creation: Option<draft::Creation>,
     applied: Option<Uuid>,
     closing: Option<bool>,
     error: Option<String>,
@@ -60,7 +69,7 @@ impl ScenarioEditor
         {
             return false;
         }
-        let unchanged = self.selected.id == self.source.active && self.reason(cx).ok() == Some("");
+        let unchanged = self.unchanged(cx);
         super::physical_navigation::can_leave(unchanged, self.review.is_some(), self.applied.is_some(),
             &mut self.error, cx)
     }
@@ -86,7 +95,15 @@ impl ScenarioEditor
         let reason = cx.new(|cx| Note::new("scenario-reason", "전환 사유", cx).with_tab_index(20));
         let focus = reason.read(cx).focus.clone();
         let reveal = scroll_focus(&focus, &reason_anchor, window, cx);
-        focus.focus(window, cx);
+        let action_focus = cx.focus_handle().tab_index(21).tab_stop(true);
+        if source.choices.len() == 1
+        {
+            action_focus.focus(window, cx);
+        }
+        else
+        {
+            focus.focus(window, cx);
+        }
         let datasets = workspace.datasets.iter().map(|data|
         {
             format!("{} · 생성 개정 {} · 자료 {}", data.name, data.created_revision, data.id)
@@ -99,11 +116,12 @@ impl ScenarioEditor
             datasets,
             reason,
             review: None,
+            creation: None,
             applied: None,
             closing: None,
             error: None,
             return_focus,
-            action_focus: cx.focus_handle().tab_index(21).tab_stop(true),
+            action_focus,
             stay_focus: cx.focus_handle().tab_index(1).tab_stop(true),
             scroll,
             reason_anchor,
@@ -122,15 +140,15 @@ impl ScenarioEditor
     {
         if self.applied.is_some()
         {
-            if closing
+            if closing || self.creation.is_some()
             {
                 self.error = Some("적용한 설치 개정을 저장한 뒤 닫으십시오.".to_owned());
                 self.action_focus.focus(window, cx);
                 cx.notify();
             }
-            return closing;
+            return closing || self.creation.is_some();
         }
-        if self.selected.id == self.source.active && self.reason(cx).ok() == Some("")
+        if self.unchanged(cx)
         {
             return false;
         }
@@ -148,8 +166,13 @@ impl ScenarioEditor
         {
             return Ok(());
         }
+        if self.creation.is_some() && !matches!(action, Action::Save)
+        {
+            return self.edit_creation(action, workspace, window, cx);
+        }
         match action
         {
+            Action::New => self.begin_creation(Origin::List, window, cx)?,
             Action::Select(id) if self.review.is_none() =>
             {
                 self.selected = self.source.select(&workspace.project, id)?;
@@ -174,10 +197,10 @@ impl ScenarioEditor
             }
             Action::Save =>
             {
-                let revision = self.applied.ok_or(Error::Conflict("전환을 검토하고 적용한 뒤 저장하십시오."))?;
+                let revision = self.applied.ok_or(Error::Conflict("시나리오를 검토하고 적용한 뒤 저장하십시오."))?;
                 if revision != workspace.project.head()
                 {
-                    return Err(Error::Conflict("전환 후 개정이 바뀌었습니다. 설계에서 확인하십시오."));
+                    return Err(Error::Conflict("적용 후 개정이 바뀌었습니다. 설계에서 확인하십시오."));
                 }
                 workspace.finish_edit()?;
             }
@@ -204,8 +227,8 @@ impl Workspace
     /// @brief 기존 시나리오와 기준 PCB를 모두 조회하는 버튼이다.
     pub(super) fn scenario_editor_button(&self, cx: &mut Context<Self>) -> Stateful<Div>
     {
-        control("open-scenario-editor", "활성 시나리오", 49)
-            .on_click(cx.listener(|workspace, _, window, cx| workspace.open_scenario_editor(window, cx)))
+        self.physical_entry(super::physical_navigation::Page::Scenario, "open-scenario-editor",
+            Self::open_scenario_editor, cx)
     }
 
     /// @brief 설계 선택과 호출 초점을 유지한 채 활성 환경을 연다.
@@ -254,6 +277,10 @@ impl Workspace
         else if editor.closing == Some(true) && self.prepare_window_close(window, cx)
         {
             window.remove_window();
+        }
+        else if editor.creation.is_some() && editor.closing != Some(true)
+        {
+            self.resume_after_creation(editor, window, cx);
         }
         else if let Some(focus) = editor.return_focus
         {

@@ -1,6 +1,6 @@
 //! @brief 물체 선택, 설계 복귀와 본창 종료 전 미검토 변경을 보호한다.
 
-use super::{PartEditor, Workspace, control, label, section_title};
+use super::{Import, PartEditor, Workspace, control, label, section_title};
 use gpui::{Context, Div, KeyDownEvent, Window, div, prelude::*};
 use uuid::Uuid;
 
@@ -10,6 +10,7 @@ pub(super) enum Departure
 {
     Select(Uuid),
     Reset,
+    CancelImport,
     Design,
     Window,
 }
@@ -19,7 +20,12 @@ impl PartEditor
     /// @brief 적용한 개정은 본창에서 저장하기 전까지 종료하지 않는다.
     fn block(&mut self, action: Departure, window: &mut Window, cx: &mut Context<Workspace>) -> bool
     {
-        if self.block_import_departure(cx)
+        if self.departure.is_some()
+        {
+            self.stay_focus.focus(window, cx);
+            return true;
+        }
+        if action != Departure::CancelImport && self.block_import_departure(cx)
         {
             return true;
         }
@@ -38,9 +44,24 @@ impl PartEditor
             self.focus_current(window, cx);
             return true;
         }
-        if self.draft.current(cx).as_ref().ok() == Some(&self.source.fields)
+        let changed = if action == Departure::CancelImport
         {
-            return false;
+            self.import_changed(cx)
+        }
+        else
+        {
+            self.draft.current(cx).map(|draft| draft != self.source.fields)
+        };
+        match changed
+        {
+            Ok(false) => return false,
+            Err(error) =>
+            {
+                self.error = Some(error.to_string());
+                cx.notify();
+                return true;
+            }
+            Ok(true) => {}
         }
         self.departure = Some(action);
         self.stay_focus.focus(window, cx);
@@ -55,16 +76,27 @@ impl PartEditor
         {
             Departure::Select(_) => "입력 버리고 다른 물체 열기",
             Departure::Reset => "입력 버리고 저장값 복원",
+            Departure::CancelImport => "입력 버리고 가져오기 취소",
             Departure::Design => "입력 버리고 설계로",
             Departure::Window => "입력 버리고 창 닫기",
         };
-        div().w_full().flex().flex_col().gap_3().p_3()
+        let details = if let Some(Import::Ready(draft)) = &self.import
+        {
+            draft.cancel_summary(cx)
+        }
+        else
+        {
+            div().flex().flex_col().gap_2()
+                .child(label("part-leave-object", self.object_name().to_owned()))
+                .when_some(self.draft.current(cx).ok(), |panel, fields| panel
+                    .child(label("part-leave-reason", format!("변경 사유  {}", fields.reason))))
+        };
+        div().w_full().min_h_0().flex().flex_col().gap_3().p_3()
             .child(section_title("적용하지 않은 외부 물체 입력이 있습니다"))
-            .child(label("part-leave-project", self.title.to_string()))
-            .child(label("part-leave-object", self.object_name().to_owned()))
-            .when_some(self.draft.current(cx).ok(), |panel, fields| panel
-                .child(label("part-leave-reason", format!("변경 사유  {}", fields.reason))))
-            .child(div().flex().flex_wrap().gap_2()
+            .child(label("part-leave-warning", "버린 입력은 되살릴 수 없습니다. STEP 원본과 저장된 배치는 유지됩니다.".to_owned()))
+            .child(div().id("part-leave-details").w_full().min_h_0().overflow_y_scroll()
+                .child(label("part-leave-project", self.title.to_string())).child(details))
+            .child(div().flex_none().flex().flex_wrap().gap_2()
                 .child(control("part-stay", "계속 편집", 1).track_focus(&self.stay_focus)
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.keep_part(window, cx))))
                 .child(control("part-discard", discard, 2)
@@ -101,7 +133,14 @@ impl Workspace
         if let Some(editor) = &mut self.part_editor
         {
             editor.departure = None;
-            editor.focus_current(window, cx);
+            if let Some(Import::Ready(draft)) = &editor.import
+            {
+                draft.focus_name(window, cx);
+            }
+            else
+            {
+                editor.focus_current(window, cx);
+            }
             cx.notify();
         }
     }
@@ -112,6 +151,7 @@ impl Workspace
         match action
         {
             Departure::Select(id) => self.select_part(id, window, cx),
+            Departure::CancelImport => self.discard_step_import(window, cx),
             Departure::Reset =>
             {
                 if let Some(editor) = &mut self.part_editor && editor.applied.is_none()
@@ -157,29 +197,30 @@ impl Workspace
             return;
         };
         let key = &event.keystroke;
+        let save = key.key == "s" && key.modifiers.control && !key.modifiers.alt;
+        if key.key != "escape" && !save
+        {
+            return;
+        }
         if key.key == "escape" && editor.departure.is_some()
         {
             self.keep_part(window, cx);
         }
-        else if editor.import.is_some() && editor.applied.is_none() && key.key == "escape"
-        {
-            self.cancel_step_import(window, cx);
-        }
-        else if editor.draft.current(cx).is_err()
+        else if editor.departure.is_some() || editor.draft.current(cx).is_err() || editor.import_changed(cx).is_err()
         {
             return;
+        }
+        else if editor.import.is_some() && editor.applied.is_none() && key.key == "escape"
+        {
+            self.leave_part(Departure::CancelImport, window, cx);
         }
         else if key.key == "escape"
         {
             self.leave_part(Departure::Design, window, cx);
         }
-        else if key.key == "s" && key.modifiers.control && !key.modifiers.alt
-        {
-            self.save_part(window, cx);
-        }
         else
         {
-            return;
+            self.save_part(window, cx);
         }
         cx.stop_propagation();
     }

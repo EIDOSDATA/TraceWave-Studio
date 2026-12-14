@@ -9,6 +9,7 @@ use uuid::Uuid;
 pub(super) enum Departure
 {
     Select(Uuid),
+    Reset(Uuid),
     Design,
     Window,
 }
@@ -18,6 +19,11 @@ impl InstallationEditor
     /// @brief 미저장 개정을 보존하며 적용 전의 입력은 확인을 거쳐 버린다.
     fn block(&mut self, action: Departure, window: &mut Window, cx: &mut Context<Workspace>) -> bool
     {
+        if self.departure.is_some()
+        {
+            self.stay_focus.focus(window, cx);
+            return true;
+        }
         if self.applied.is_some()
         {
             if action == Departure::Window
@@ -28,7 +34,17 @@ impl InstallationEditor
             }
             return action != Departure::Design;
         }
-        if self.draft.current(cx).as_ref().ok() == Some(&self.source.fields)
+        let fields = match self.draft.current(cx)
+        {
+            Ok(fields) => fields,
+            Err(error) =>
+            {
+                self.error = Some(error.to_string());
+                cx.notify();
+                return true;
+            }
+        };
+        if fields == self.source.fields
         {
             return false;
         }
@@ -44,14 +60,25 @@ impl InstallationEditor
         let title = match action
         {
             Departure::Select(_) => "입력 버리고 시나리오 전환",
+            Departure::Reset(_) => "입력 버리고 저장값 복원",
             Departure::Design => "입력 버리고 설계로",
             Departure::Window => "입력 버리고 창 닫기",
         };
-        div().w_full().flex().flex_col().gap_3().p_3()
-            .child(section_title("적용하지 않은 설치 조건이 있습니다"))
+        let mut details = div().id("installation-leave-details").w_full().min_h_0().overflow_y_scroll()
+            .flex().flex_col().gap_2()
             .child(label("installation-leave-name", format!("{} · {}",
-                self.source.fields.values["name"], self.source.scenario)))
-            .child(div().flex().flex_wrap().gap_2()
+                self.source.fields.values["name"], self.source.scenario)));
+        if let Ok(fields) = self.draft.current(cx)
+        {
+            details = details
+                .child(label("installation-leave-input", format!("입력한 이름  {}", fields.values["name"])))
+                .child(label("installation-leave-reason", format!("변경 사유  {}", fields.reason)));
+        }
+        div().w_full().min_h_0().flex().flex_col().gap_3().p_3()
+            .child(section_title("적용하지 않은 설치 조건이 있습니다"))
+            .child(label("installation-leave-warning", "버린 입력은 되살릴 수 없습니다. 저장된 설치 조건과 활성 환경은 유지됩니다.".to_owned()))
+            .child(details)
+            .child(div().flex_none().flex().flex_wrap().gap_2()
                 .child(control("installation-stay", "계속 편집", 1).track_focus(&self.stay_focus)
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.keep_installation(window, cx))))
                 .child(control("installation-discard", title, 2)
@@ -105,7 +132,7 @@ impl Workspace
     {
         match action
         {
-            Departure::Select(id) => self.load_installation(Some(id), window, cx),
+            Departure::Select(id) | Departure::Reset(id) => self.load_installation(Some(id), window, cx),
             Departure::Design => self.finish_installation(window, cx),
             Departure::Window =>
             {
@@ -140,11 +167,16 @@ impl Workspace
             return;
         };
         let key = &event.keystroke;
+        let save = key.key == "s" && key.modifiers.control && !key.modifiers.alt;
+        if key.key != "escape" && !save
+        {
+            return;
+        }
         if key.key == "escape" && editor.departure.is_some()
         {
             self.keep_installation(window, cx);
         }
-        else if editor.draft.current(cx).is_err()
+        else if editor.departure.is_some() || editor.draft.current(cx).is_err()
         {
             return;
         }
@@ -152,13 +184,9 @@ impl Workspace
         {
             self.leave_installation(Departure::Design, window, cx);
         }
-        else if key.key == "s" && key.modifiers.control && !key.modifiers.alt
-        {
-            self.save_installation(window, cx);
-        }
         else
         {
-            return;
+            self.save_installation(window, cx);
         }
         cx.stop_propagation();
     }
