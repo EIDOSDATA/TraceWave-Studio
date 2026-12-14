@@ -6,6 +6,7 @@ mod drawing;
 mod guard;
 mod records;
 mod viewport;
+mod visit;
 mod workbench;
 #[cfg(test)]
 mod tests;
@@ -56,6 +57,7 @@ pub(crate) struct OutputView
     handoff: handoff::HandoffView,
     pcb: pcb::State,
     preview: Value,
+    visit: visit::Visit,
     viewport: viewport::Viewport,
     panels: workbench::Panels,
     order_focus: [FocusTarget; 8],
@@ -112,6 +114,7 @@ impl OutputView
             context:Value::Null,history:Value::Null,snapshot:None,mode:Mode::Drawing,
             options:Value::Null,format:"svg",scale,reviewed_scale:None,area:detail_area::Area::new(cx),
             annotations:annotation_form::Form::new(window, cx),preview:Value::Null,page:0,
+            visit: visit::Visit::default(),
             viewport: viewport::Viewport::default(),
             panels: workbench::Panels::new(),
             order_focus: std::array::from_fn(|index| FocusTarget::new(260 + index as isize, window, cx)),
@@ -294,6 +297,7 @@ impl OutputView
         self.reset_position();
         self.step.clear();
         self.preview = Value::Null;
+        self.visit = visit::Visit::default();
         self.reviewed_scale = None;
         self.page = 0;
         self.viewport = viewport::Viewport::default();

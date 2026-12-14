@@ -13,6 +13,7 @@ mod tests;
 pub(super) struct Source
 {
     hash: String,
+    visit: Uuid,
     tab: Tab,
     active: Uuid,
 }
@@ -27,16 +28,17 @@ impl Source
         {
             return None;
         }
-        Self::read(&view.preview, view.pcb.tab)
+        Self::read(&view.preview, view.pcb.tab, view.visit.id())
     }
 
     /// @brief 같은 해시를 공유하는 세 탭에서 지연된 명령을 구별한다.
-    fn read(review: &Value, tab: Tab) -> Option<Self>
+    fn read(review: &Value, tab: Tab, visit: Uuid) -> Option<Self>
     {
         let hash = review["review_hash"].as_str().filter(|hash| !hash.is_empty())?;
         Some(Self
         {
             hash: hash.to_owned(),
+            visit,
             tab,
             active: uuid(&review["pcb_preview"]["view_layer_id"])?,
         })
@@ -95,7 +97,8 @@ impl OutputView
         {
             return None;
         }
-        let button = control("pcb-find-file", "제조 목록에서 찾기", 185);
+        let button = crate::workspace::named_control(format!("pcb-find-file-{}", source.visit), "제조 목록에서 찾기", 185)
+            .accessibility_id("pcb-find-file");
         let action = command(button, cx, move |view, _, _| Ok(view.locate_file(&source)));
         Some(div().flex().flex_wrap().items_center().gap_2()
             .child(self.pcb.locate.track(action))

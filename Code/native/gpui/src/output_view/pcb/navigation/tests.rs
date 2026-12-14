@@ -7,13 +7,15 @@ use super::*;
 fn pending_actions_expire_on_view_or_layer_changes()
 {
     let mut preview = json!({"review_hash":"one","pcb_preview":{"view_layer_id":Uuid::from_u128(1)}});
-    let first = Source::read(&preview, Tab::Gerber);
+    let visit = Uuid::new_v4();
+    let first = Source::read(&preview, Tab::Gerber, visit);
     assert!(first.is_some());
-    assert_ne!(first, Source::read(&preview, Tab::Job));
+    assert_ne!(first, Source::read(&preview, Tab::Gerber, Uuid::new_v4()));
+    assert_ne!(first, Source::read(&preview, Tab::Job, visit));
     preview["pcb_preview"]["view_layer_id"] = json!(Uuid::from_u128(2));
-    assert_ne!(first, Source::read(&preview, Tab::Gerber));
+    assert_ne!(first, Source::read(&preview, Tab::Gerber, visit));
     preview["review_hash"] = json!("");
-    assert_eq!(Source::read(&preview, Tab::Job), None);
+    assert_eq!(Source::read(&preview, Tab::Job, visit), None);
 }
 
 /// @brief 외곽과 드릴 사이에 있는 표시 가능 파일만 순회하고 양 끝에서 멈춘다.

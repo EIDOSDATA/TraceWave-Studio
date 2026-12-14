@@ -1,6 +1,7 @@
 //! @brief 검토한 출력을 접수하고 원래 작업의 완료·취소·재시작을 표시한다.
 
 use super::*;
+use crate::workspace::named_control;
 use std::path::Path;
 use std::time::Duration;
 use tracewave_core::{DesktopOutputRequest, native_cad_worker};
@@ -16,6 +17,12 @@ impl OutputWork
     pub(super) fn new() -> Self
     {
         Self {pending:None,watching:false}
+    }
+
+    /// @brief 게시 또는 재검수 영수증을 닫기 전에는 새 작업을 받지 않는다.
+    pub(super) fn has_pending(&self) -> bool
+    {
+        self.pending.is_some()
     }
 
     pub(super) fn has_worker(&self) -> bool
@@ -73,23 +80,41 @@ impl OutputView
             },
             _ => return None,
         };
-        Some(control("output-publish",title,186).on_click(work_action(cx,|view,project,cx| {
-            view.require_pin_decision(cx)?;
-            if !view.has_review(cx)
+        let visit = self.visit.id();
+        let button = named_control(format!("output-publish-{visit}"), title, 186)
+            .accessibility_id("output-publish");
+        Some(button.on_click(cx.listener(move |workspace, _, window, cx|
+        {
+            if workspace.visible_output().is_some_and(|view| view.accepts_publication(visit, window, cx))
             {
-                return Err(Error::Conflict("출력 조건이 변경되었습니다. 현재 원본과 옵션으로 다시 검토하십시오."));
+                workspace.edit_output(|view, project|
+                {
+                    view.error = view.publish(project, cx).err().map(|error| error.to_string());
+                });
+                Self::watch(workspace, cx);
+                cx.notify();
             }
-            let request = match view.mode
-            {
-                Mode::Drawing => DesktopOutputRequest::Drawing {review:&view.preview},
-                Mode::Step => DesktopOutputRequest::Step {review:&view.preview},
-                Mode::Pcb => DesktopOutputRequest::Pcb {review:&view.preview},
-                Mode::Handoff => return Err(Error::Unsupported("보고서 및 인계의 발행 버튼을 사용하십시오.")),
-            };
-            let response = project.begin_desktop_output(request,native_cad_worker().as_deref())?;
-            view.work.pending = Some(response);
-            Ok(())
         })))
+    }
+
+    /// @brief 클릭 직후 확정된 같은 검토를 코어에 한 번 전달한다.
+    fn publish(&mut self, project: &mut Project, cx: &App) -> Result<()>
+    {
+        self.require_pin_decision(cx)?;
+        if !self.has_review(cx)
+        {
+            return Err(Error::Conflict("출력 조건이 변경되었습니다. 현재 원본과 옵션으로 다시 검토하십시오."));
+        }
+        let request = match self.mode
+        {
+            Mode::Drawing => DesktopOutputRequest::Drawing {review:&self.preview},
+            Mode::Step => DesktopOutputRequest::Step {review:&self.preview},
+            Mode::Pcb => DesktopOutputRequest::Pcb {review:&self.preview},
+            Mode::Handoff => return Err(Error::Unsupported("보고서 및 인계의 발행 버튼을 사용하십시오.")),
+        };
+        let response = project.begin_desktop_output(request,native_cad_worker().as_deref())?;
+        self.work.pending = Some(response);
+        Ok(())
     }
 
     pub(super) fn verify_button(&self, cx: &mut Context<Workspace>) -> Option<Stateful<Div>>

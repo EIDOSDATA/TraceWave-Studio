@@ -79,7 +79,7 @@ pub(super) fn panel(view: &OutputView, cx: &mut Context<Workspace>) -> Div
             };
             let current = selected == Some(index);
             let state = if current { "현재 표시 층 · " } else { "" };
-            let button = cell.role(Role::Button).cursor_pointer().aria_selected(current)
+            let button = cell.role(Role::Button).cursor_pointer()
                 .aria_label(format!("{description} · {state}Gerber 그림 보기"))
                 .border_l_2().pl_1().text_color(rgb(0x105598))
                 .border_color(rgb(if current { 0x1464ce } else { 0xd5deea }))
@@ -87,7 +87,8 @@ pub(super) fn panel(view: &OutputView, cx: &mut Context<Workspace>) -> Div
                 .focus(|style| style.bg(rgb(0x154e87)).text_color(rgb(0xffffff)));
             view.file_action(button, pair, source, cx)
         });
-    body.child(table).child(plan::limits(files))
+    let files_table = div().id(format!("pcb-job-files-{}", view.visit.id())).min_w_0().w_full().child(table);
+    body.child(files_table).child(plan::limits(files))
         .child(view.job_specs(job, cx))
 }
 

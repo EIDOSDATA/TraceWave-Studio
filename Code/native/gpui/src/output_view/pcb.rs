@@ -17,7 +17,7 @@ use super::*;
 use selection::Choices;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Tab
+pub(super) enum Tab
 {
     KiCad,
     Gerber,
@@ -97,6 +97,12 @@ impl State
             saving: None,
             copy_status: None,
         }
+    }
+
+    /// @brief 제조 형식이 같더라도 검토 화면의 탭을 구분한다.
+    pub(super) fn tab(&self) -> Tab
+    {
+        self.tab
     }
 
     /// @brief 현재 형식은 게시 요청과 보존 기록 필터에서 함께 사용한다.

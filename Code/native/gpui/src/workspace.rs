@@ -1109,8 +1109,9 @@ impl Render for Workspace
             }
             return self.studio_shell(contents, cx);
         }
-        if let Some(output) = self.output.as_ref().filter(|_| self.pane == Pane::Output)
+        if let Some(output) = self.output.as_mut().filter(|_| self.pane == Pane::Output)
         {
+            output.prepare_review_visit(window, cx);
             let contents = output.render_workspace(&self.project, view, viewport.width, cx)
                 .when_some(self.error.clone(), |panel, error|
             {
@@ -1310,6 +1311,16 @@ impl Workspace
     pub(crate) fn edit_results<T>(&mut self, update: impl FnOnce(&mut ResultView, &mut Project) -> T) -> Option<T>
     {
         self.results.as_mut().map(|results| update(results, &mut self.project))
+    }
+
+    /// @brief 확인 창이나 다른 작업 아래에 숨은 출력 보기의 게시 단추는 실행하지 않는다.
+    pub(crate) fn visible_output(&self) -> Option<&OutputView>
+    {
+        if self.pane != Pane::Output || self.has_input_review()
+        {
+            return None;
+        }
+        self.output.as_ref()
     }
 
     /// @brief 출력 보기가 자체 기록자 없이 현재 본창의 프로젝트를 사용하게 한다.
