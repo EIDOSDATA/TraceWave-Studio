@@ -1,4 +1,4 @@
-//! @brief 내장 카드의 표제와 고정 설명에만 화면 문구를 적용한다. 출처 상세와 요청은 원문을 유지한다.
+//! @brief 내장 카드의 표제와 고정 설명에만 화면 문구를 적용한다. 출처 식별자와 요청은 원문을 유지한다.
 
 use super::string;
 use serde_json::Value;
@@ -52,6 +52,43 @@ pub(in crate::workspace) fn locator(original: &str) -> &str
     }
 }
 
+/// @brief 문헌 상세의 고정 설명만 바꾼다. 파일 경로, URL, 규격 번호와 사용자 문구는 보존한다.
+fn reference_note(original: &str) -> &str
+{
+    match original
+    {
+        "nWP008 January 2005 / p.1-3 / G001" => "nWP008 · 2005년 1월 · 1~3쪽 · G001",
+        "AN1088 Rev.0.1 / p.3-5 / G008" => "AN1088 · 개정 0.1 · 3~5쪽 · G008",
+        "AN1088 Rev.0.1 / p.3-5 / G009" => "AN1088 · 개정 0.1 · 3~5쪽 · G009",
+        "PCA20006 / PCB400059 rev 1.0.0 / G031" => "PCA20006 · PCB400059 개정 1.0.0 · G031",
+        "배치 X/Y는 사용자가 명시; 기존 보드/물성/포트는 변경하지 않음" =>
+            "배치 좌표 X와 Y를 직접 지정합니다. 기존 기판·물성·포트는 유지합니다.",
+        "모노폴의 배치 기준은 아래 단면 중심, IFA는 단락 왼쪽/원문 접지 경계의 교점" =>
+            "모노폴은 아래 단면의 중심, IFA는 단락 왼쪽 변과 원문 접지 경계의 교점을 기준으로 배치합니다.",
+        "사용자가 기존 보드/도체층과 배치 이동 X/Y를 지정; 보드/적층은 생성하거나 변경하지 않음" =>
+            "기존 기판과 도체층, X와 Y 이동량을 직접 지정합니다. 기판과 적층은 새로 만들거나 변경하지 않습니다.",
+        "Gerber에는 net 이름이 없어 원호/stub용 새 편집 net만 생성; 원본 전체 netlist 복원 아님" =>
+            "Gerber에 네트 이름이 없어 원호와 스텁을 편집할 네트만 만듭니다. 원본 전체 네트리스트는 복원하지 않습니다.",
+        "제작, 측정, 정합 및 전력/손실 정확도는 미검증" =>
+            "제작·측정·정합과 전력 및 손실의 정확도는 검증하지 않았습니다.",
+        "원본 전체 보드/접지/적층과 도체 아래 전층 keepout" =>
+            "원본 기판 전체와 접지·적층, 도체 아래 모든 층의 배치 금지 영역",
+        "급전 전송선/정합 회로/포트/실장/외함" => "급전 전송선·정합 회로·포트·실장·외함",
+        "접지 경계 아래의 단락 패드/비아 및 급전 taper와 microstrip" =>
+            "접지 경계 아래의 단락 패드와 비아, 급전 테이퍼와 마이크로스트립",
+        "실제 납품 Dk/Df/동박/마스크와 제작/측정 조건" =>
+            "납품한 기판의 실제 Dk·Df·동박·마스크와 제작 및 측정 조건",
+        "탭/커넥터를 포함한 전체 보드 외곽" => "탭과 커넥터를 포함한 전체 기판 외곽",
+        "전체 구리/접지/net/비아/패드 및 전층 keepout" =>
+            "전체 구리·접지·네트·비아·패드와 모든 층의 배치 금지 영역",
+        "L1/C4/BAL-NRF02D3 정합 회로와 부품 실장" => "L1·C4·BAL-NRF02D3 정합 회로와 부품 실장",
+        "배터리/외함/급전 기준면/측정 환경" => "배터리·외함·급전 기준면·측정 환경",
+        "보드 등급/Dk/Df/두께와 동박/마스크 적층" => "기판 등급·Dk·Df·두께와 동박 및 마스크 적층",
+        "실제 제작/납품 물성과 측정 조건" => "실제 제작·납품 물성과 측정 조건",
+        _ => crate::core_display::message(original),
+    }
+}
+
 /// @brief 내장 설명과 조건의 나열 기호만 번역한다. 산식, 실제 출처와 사용자 가정에는 적용하지 않는다.
 pub(super) fn note(original: &str) -> &str
 {
@@ -80,7 +117,7 @@ pub(super) fn note(original: &str) -> &str
         "RF 성능 합성/검증 및 전층 제조 DRC 미지원" => "RF 성능 합성과 검증, 전체 층의 제조 규칙 검사는 지원하지 않습니다.",
         "포트 미정의 geometry-only 후보입니다. 저항과 급전 조건을 자동 생성하지 않습니다." =>
             "포트가 없는 형상 후보입니다. 저항과 급전 조건은 직접 지정하세요.",
-        _ => crate::core_display::message(original),
+        _ => reference_note(original),
     }
 }
 
@@ -113,6 +150,38 @@ pub(super) fn generation(card: &Value, summary: &str) -> String
 mod tests
 {
     use super::*;
+
+    /// @brief 여섯 카드에서 구분용 빗금만 없애고 문헌 번호, 경로, URL과 사용자 값은 그대로 둔다.
+    #[test]
+    fn references_keep_identifiers_and_separate_display_items()
+    {
+        let cards: Vec<Value> = serde_json::from_str(include_str!("../../../../src/project/template/cards.json")).unwrap();
+        assert_eq!(cards.len(), 6);
+        for card in &cards
+        {
+            let evidence = &card["evidence"];
+            for items in [&card["source"]["references"], &card["assumptions"], &card["limitations"],
+                &evidence["omitted"], &evidence["unknown"]]
+            {
+                for text in super::super::rows(items).iter().filter_map(Value::as_str)
+                {
+                    if text.starts_with("https://") || text.starts_with("RFAD-D0-3.4/")
+                    {
+                        assert_eq!(note(text), text);
+                    }
+                    else
+                    {
+                        assert!(!note(text).contains('/'), "{text}");
+                    }
+                }
+            }
+        }
+        assert_eq!(note("AN1088 Rev.0.1 / p.3-5 / G009"), "AN1088 · 개정 0.1 · 3~5쪽 · G009");
+        for raw in ["refs/a/b.pdf", "사용자 가정 X/Y", "입력 1/4", "AN1088 Rev.0.1 / p.3-5 / 사용자"]
+        {
+            assert_eq!(note(raw), raw);
+        }
+    }
 
     /// @brief 표시명으로 검색해도 원문명과 출처의 경로, 해시 대조용 원문은 보존한다.
     #[test]

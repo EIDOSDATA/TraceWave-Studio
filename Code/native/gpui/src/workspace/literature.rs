@@ -6,6 +6,7 @@ pub(super) use captions::{card_scope, card_title, locator as source_locator};
 mod cards;
 mod departure;
 mod inputs;
+mod pdf;
 mod review;
 mod targets;
 
@@ -50,7 +51,8 @@ pub(super) struct LiteratureView
     details: bool,
     search: Entity<Note>,
     _search_changed: Subscription,
-    picking: Option<Uuid>,
+    pdf: pdf::Picker,
+    pdf_focus: FocusHandle,
     notice: Option<String>,
     preview: Option<(Value, Value, Uuid)>,
     error: Option<String>,
@@ -140,12 +142,20 @@ impl LiteratureView
         let target_choices = targets::Choice::list(rows(&context["targets"]).len(), &scroll, window, cx);
         let drafts = cards.iter().map(|card| Draft::new(card, &scroll, window, cx)).collect();
         let search = cx.new(|cx| Note::new("literature-search", "카드 이름 또는 문헌 번호", cx).with_tab_index(32));
-        let changed = cx.observe(&search, |_, _, cx| cx.notify());
+        let changed = cx.observe(&search, |workspace, search, cx|
+        {
+            if let Some(view) = workspace.literature.as_mut().filter(|view| view.search == search)
+            {
+                view.pdf.search_changed(search.read(cx).value());
+            }
+            cx.notify();
+        });
         Ok(Self {
             context, selected, drafts, target_choices, editing: false, details: false, search, _search_changed: changed,
             detail_focus: cx.focus_handle().tab_index(47).tab_stop(true),
             source_focus: cx.focus_handle().tab_index(48).tab_stop(true),
-            picking: None, notice: None, preview: None, error: None, scroll, card_scroll: ScrollHandle::new(),
+            pdf: pdf::Picker::new(), pdf_focus: cx.focus_handle().tab_index(49).tab_stop(true),
+            notice: None, preview: None, error: None, scroll, card_scroll: ScrollHandle::new(),
             notes_scroll: ScrollHandle::new(), checked: None,
             review_focus: cx.focus_handle().tab_index(160).tab_stop(true),
             stay_focus: cx.focus_handle().tab_index(70).tab_stop(true),

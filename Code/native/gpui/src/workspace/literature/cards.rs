@@ -1,9 +1,8 @@
 //! @brief 문헌 카드 선택과 원본 대조를 후보 적용과 분리한다.
 
 use super::{LiteratureView, Workspace, control, label, named_control, rows, section_title, string};
-use gpui::{App, Context, Div, PathPromptOptions, Role, Window, div, prelude::*, px, relative, rgb};
+use gpui::{App, Context, Div, Role, Window, div, prelude::*, px, relative, rgb};
 use serde_json::Value;
-use uuid::Uuid;
 
 mod reference;
 
@@ -61,7 +60,7 @@ fn references(card: &Value, context: &Value) -> Vec<String>
     {
         for text in rows(items).iter().filter_map(Value::as_str)
         {
-            lines.push(format!("{caption}   {text}"));
+            lines.push(format!("{caption}   {}", super::captions::note(text)));
         }
     }
     let adoptions = rows(&context["instances"]).iter()
@@ -79,7 +78,7 @@ fn references(card: &Value, context: &Value) -> Vec<String>
 impl LiteratureView
 {
     /// @brief 검색에서 제외된 이전 선택은 편집하거나 열 수 없다.
-    fn visible_selection(&self, cx: &App) -> bool
+    pub(super) fn visible_selection(&self, cx: &App) -> bool
     {
         matches_query(self.card(), self.search.read(cx).value())
     }
@@ -201,6 +200,7 @@ impl LiteratureView
                 {
                     if let Some(view) = &mut workspace.literature
                     {
+                        view.pdf.reset();
                         view.details = !view.details;
                         view.card_scroll.set_offset(Default::default());
                         let focus = if view.details
@@ -216,10 +216,9 @@ impl LiteratureView
                         cx.notify();
                     }
                 })));
-            if self.details && self.card()["evidence"]["sha256"].is_string() && self.picking.is_none()
+            if self.details && self.card()["evidence"]["sha256"].is_string()
             {
-                actions = actions.child(control("literature-pdf", "원문 PDF 확인 후 열기", 49)
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.open_card_pdf(window, cx))));
+                actions = actions.child(self.pdf_button(cx));
             }
             actions = actions.child(control("literature-next", "치수 입력으로", 50)
                 .bg(rgb(0xe7f1ff)).border_color(rgb(0x1464ce))
@@ -233,8 +232,7 @@ impl LiteratureView
                 .child(div().id("literature-card-detail").accessibility_id("literature-card-detail").role(Role::Group)
                     .aria_label("선택한 카드의 원문과 지원 범위").min_w_0().flex_1().overflow_y_scroll()
                     .track_scroll(&self.card_scroll).child(detail)))
-            .child(label("literature-notice", self.notice.clone().unwrap_or_else(||
-                "카드 선택과 입력만으로 설계가 변경되지 않습니다.".to_owned())))
+            .child(self.card_notice())
             .child(actions.child(control("literature-close", "설계로 돌아가기", 51)
                 .on_click(cx.listener(|workspace, _, window, cx| workspace.close_literature(window, cx)))))
     }
@@ -244,7 +242,7 @@ impl LiteratureView
     {
         self.details = false;
         self.preview = None;
-        self.picking = None;
+        self.pdf.reset();
         self.notice = None;
         self.error = None;
         self.card_scroll.set_offset(Default::default());
@@ -287,69 +285,6 @@ impl Workspace
             view.search.read(cx).focus.clone().focus(window, cx);
             cx.notify();
         }
-    }
-
-    /// @brief 선택 도중 닫거나 다른 카드로 전환하면 늦게 도착한 파일 응답을 버린다.
-    fn open_card_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>)
-    {
-        let Some(view) = &mut self.literature else
-        {
-            return;
-        };
-        if view.picking.is_some() || !view.visible_selection(cx)
-        {
-            return;
-        }
-        let id = string(&view.card()["template_id"]).to_owned();
-        let revision = self.project.head();
-        if view.context["expected_revision"] != serde_json::json!(revision)
-        {
-            view.notice = Some("개정이 변경되었습니다. 문헌 카드를 다시 여십시오.".into());
-            cx.notify();
-            return;
-        }
-        let request = Uuid::new_v4();
-        view.picking = Some(request);
-        let chooser = cx.prompt_for_paths(PathPromptOptions {
-            files: true, directories: false, multiple: false, prompt: Some("카드와 대조할 PDF 선택".into()),
-        });
-        cx.spawn_in(window, async move |entity, cx|
-        {
-            let chosen = match chooser.await
-            {
-                Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
-                Ok(Err(error)) => Err(error.to_string()),
-                Err(_) => Ok(None),
-            };
-            let _ = cx.update(|window, cx|
-            {
-                let _ = entity.update(cx, |workspace, cx|
-                {
-                    let Some(view) = workspace.literature.as_mut().filter(|view| view.picking == Some(request)) else
-                    {
-                        return;
-                    };
-                    view.picking = None;
-                    view.search.read(cx).focus.clone().focus(window, cx);
-                    view.notice = Some(match chosen
-                    {
-                        Ok(Some(path)) => match workspace.project.verify_desktop_template_source_pdf(revision, &id, &path)
-                        {
-                            Ok(verified) =>
-                            {
-                                cx.open_with_system(&verified);
-                                "카드 원문 해시를 확인하고 PDF 열기를 요청했습니다.".to_owned()
-                            }
-                            Err(error) => error.to_string(),
-                        },
-                        Ok(None) => "원문 선택을 취소했습니다.".to_owned(),
-                        Err(error) => error,
-                    });
-                    cx.notify();
-                });
-            });
-        }).detach();
-        cx.notify();
     }
 }
 

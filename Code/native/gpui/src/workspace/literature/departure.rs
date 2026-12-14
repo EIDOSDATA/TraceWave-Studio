@@ -119,7 +119,7 @@ impl Workspace
             return false;
         }
         view.closing = Some(closing);
-        view.picking = None;
+        view.pdf.reset();
         view.stay_focus.focus(window, cx);
         cx.notify();
         true
