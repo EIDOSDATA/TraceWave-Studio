@@ -223,6 +223,7 @@ impl ResultView
                     let back = view.leave_curve();
                     if view.tab != tab
                     {
+                        view.empty.renew_controls();
                         view.export.reset();
                     }
                     view.tab = tab;

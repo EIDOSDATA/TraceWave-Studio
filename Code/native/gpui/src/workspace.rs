@@ -1275,6 +1275,16 @@ impl Workspace
         cx.notify();
     }
 
+    /// @brief 다른 작업으로 전환하거나 입력 확인 창이 뜨면 이전 결과 단추가 작업을 바꾸지 못하게 한다.
+    pub(crate) fn visible_results(&self) -> Option<(&ResultView, &Project)>
+    {
+        if self.pane != Pane::Results || self.has_input_review()
+        {
+            return None;
+        }
+        self.results.as_deref().map(|view| (view, &self.project))
+    }
+
     /// @brief 결과 보기 동작을 본창이 보유한 동일 프로젝트의 읽기 경로에 전달한다.
     pub(crate) fn update_results<T>(&mut self, update: impl FnOnce(&mut ResultView, &Project) -> T) -> Option<T>
     {

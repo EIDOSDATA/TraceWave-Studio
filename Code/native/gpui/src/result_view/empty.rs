@@ -1,6 +1,7 @@
 //! @brief 결과 원본을 고르기 전의 상태와 선택한 원본의 미기록 관측을 구분한다.
 
 mod actions;
+mod controls;
 mod publication;
 #[cfg(test)]
 mod tests;
@@ -9,12 +10,14 @@ use super::{ResultView, Scope, Tab, array};
 use crate::workspace::{FocusTarget, Workspace, job_state_label, label, section_title};
 use gpui::{Context, Div, FontWeight, Role, Window, div, prelude::*, px, rgb};
 use publication::Publication;
+use uuid::Uuid;
 use serde_json::Value;
 use tracewave_core::{DesktopSolverAttempt, Project};
 
 /// @brief 작업이 끝나도 사용자가 읽던 단추와 봉인한 원본을 구분해서 유지한다.
 pub(super) struct EmptyView
 {
+    generation: Uuid,
     open: FocusTarget,
     review: FocusTarget,
     job: FocusTarget,
@@ -30,6 +33,7 @@ impl EmptyView
     {
         Self
         {
+            generation: Uuid::new_v4(),
             open: FocusTarget::new(35, window, cx),
             review: FocusTarget::new(36, window, cx),
             job: FocusTarget::new(37, window, cx),
@@ -89,6 +93,7 @@ impl ResultView
     {
         if !matches!(self.scope, Scope::Current | Scope::Solver)
         {
+            self.empty.renew_controls();
             return;
         }
         let offset = self.page["offset"].as_u64().unwrap_or_default() as usize;

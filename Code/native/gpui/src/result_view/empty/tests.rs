@@ -1,5 +1,6 @@
 //! @brief 새 해석의 완료 게시, 기존 목록과 기록하지 않은 관측의 구분을 검증한다.
 
+use super::controls::Controls;
 use super::{DesktopSolverAttempt, Publication, message};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -92,4 +93,35 @@ fn preparation_is_distinct_from_an_empty_or_unrecorded_source()
     assert_eq!(message(None, false, false, false).0, "아직 조회할 결과가 없습니다");
     assert_eq!(message(None, false, false, true).0, "복소 자료 미기록");
     assert_eq!(message(None, false, true, true).0, "결과 원본을 선택하십시오.");
+}
+
+/// @brief 같은 작업으로 복귀해도 이전 조회의 접근성 단추를 다시 살리지 않는다.
+#[test]
+fn returning_to_the_same_job_expires_the_previous_controls()
+{
+    let (job, _, _) = sample();
+    let generation = Uuid::new_v4();
+    let original = Controls::new(generation, Some(&job));
+    let redraw = Controls::new(generation, Some(&job));
+    let returned = Controls::new(Uuid::new_v4(), Some(&job));
+    assert!(original == redraw);
+    assert_eq!(original.id(), redraw.id());
+    assert!(original != returned);
+    assert_ne!(original.id(), returned.id());
+}
+
+/// @brief 같은 개정의 다른 작업이나 입력 개정 변경 시 작업을 열기 전에 이전 조작을 거부한다.
+#[test]
+fn a_command_is_bound_to_the_displayed_attempt_and_revision()
+{
+    let (mut job, _, _) = sample();
+    let generation = Uuid::new_v4();
+    let original = Controls::new(generation, Some(&job));
+    assert!(original != Controls::new(generation, None));
+    let id = job.job;
+    job.job = Uuid::new_v4();
+    assert!(original != Controls::new(generation, Some(&job)));
+    job.job = id;
+    job.revision = Some(Uuid::new_v4());
+    assert!(original != Controls::new(generation, Some(&job)));
 }

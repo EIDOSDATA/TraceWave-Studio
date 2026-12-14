@@ -311,6 +311,7 @@ impl ResultView
 
     fn read_list(&mut self, project: &Project, offset: usize, hash: Value)
     {
+        self.empty.begin_list();
         let mut input = json!({"offset":offset,"limit":PAGE_SIZE,"catalog_hash":hash});
         let output = match self.scope
         {
@@ -355,6 +356,7 @@ impl ResultView
     /// @brief 표의 원본과 고정 식별자를 코어에 보내고 기록된 관측값만 읽는다.
     fn select(&mut self, project: &Project, source: Value)
     {
+        self.empty.renew_controls();
         self.leave_curve();
         self.comparison.pending_changed();
         let description = self.origins.select(project, &source).and_then(|_| project.describe_result(&source));
