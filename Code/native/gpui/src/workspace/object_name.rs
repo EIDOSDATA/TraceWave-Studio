@@ -2,13 +2,15 @@
 
 use super::{Workspace, control, label, section_title};
 use crate::note::Note;
-use gpui::{ClipboardItem, Context, Div, Entity, FocusHandle, KeyDownEvent, Pixels, Point, Role, Stateful, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Pixels, Point, Role, Stateful, Window, div, prelude::*, rgb};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
 mod context;
 mod departure;
+mod identity;
 mod list;
+pub(super) mod menu;
 #[cfg(test)]
 mod tests;
 pub(super) use list::NameList;
@@ -27,7 +29,6 @@ fn object_kind(key: &str) -> Option<(&'static str, &'static str)>
 struct NavigationReturn
 {
     selection: Option<Uuid>,
-    offset: Point<Pixels>,
 }
 
 pub(super) struct NameEdit
@@ -39,6 +40,8 @@ pub(super) struct NameEdit
     label: String,
     geometry: Option<String>,
     show_id: bool,
+    identity: identity::Controls,
+    return_offset: Point<Pixels>,
     navigation: Option<NavigationReturn>,
     temporary: bool,
     name: Entity<Note>,
@@ -55,7 +58,6 @@ impl NameEdit
         let committed = name.committed_value().is_some();
         let input_focus = name.focus.clone();
         let applied_name = self.applied.then(|| name.value().to_owned());
-        let id = self.id;
         let kind = object_kind(self.kind).map_or("객체", |(_, label)| label);
         div().id("object-name-editor").accessibility_id("object-name-editor").role(Role::Group).aria_label("이름 바꾸기")
             .w_full().min_w_0().flex().flex_col().gap_2().border_1().border_color(rgb(0xd0d8e3)).p_3()
@@ -77,19 +79,7 @@ impl NameEdit
             .when(!self.applied, |panel| panel.child(label("object-name-keys", "Enter 적용 · Esc 취소".to_owned())))
             .child(label("object-name-preservation", "표시 이름만 바뀝니다. 형상, 수식 연결과 과거 결과는 유지됩니다.".to_owned())
                 .bg(rgb(0xeaf3ff)).p_2())
-            .child(control("object-name-details", if self.show_id { "고유 ID 숨기기" } else { "고유 ID 보기" }, 53)
-                .aria_expanded(self.show_id).on_click(cx.listener(|view, _, _, cx| {
-                    if let Some(editor) = &mut view.object_name
-                    {
-                        editor.show_id = !editor.show_id;
-                        cx.notify();
-                    }
-                })))
-            .when(self.show_id, |panel| panel
-                .child(label("object-name-id", format!("고유 ID {id}")))
-                .child(control("object-name-copy-id", "고유 ID 복사", 54).on_click(cx.listener(move |_, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()));
-                }))))
+            .child(self.identity_controls(cx))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 if committed && event.keystroke.key == "escape"
                 {
@@ -114,7 +104,7 @@ impl Workspace
         {
             return;
         }
-        let navigation = NavigationReturn { selection: self.selected, offset: self.scroll.offset() };
+        let navigation = NavigationReturn { selection: self.selected };
         self.open_object_name("geometry", Some(id), focus, window, cx);
         if let Some(editor) = &mut self.object_name
         {
@@ -180,6 +170,7 @@ impl Workspace
             let name = cx.new(|cx| Note::new("object-name-value", "새 표시 이름", cx)
                 .with_value(label.clone()).select_initial_value().with_tab_index(50));
             Ok(NameEdit { revision, command: Uuid::new_v4(), id, kind, geometry, show_id: false, navigation: None,
+                identity: identity::Controls::new(window, cx), return_offset: self.scroll.offset(),
                 label, temporary: response["name_state"] == "temporary", name, return_focus,
                 apply_focus: cx.focus_handle().tab_index(51).tab_stop(true), applied: false })
         })();
@@ -265,8 +256,8 @@ impl Workspace
                 {
                     self.selected = navigation.selection;
                     self.compact_design.restore_navigation();
-                    self.scroll.set_offset(navigation.offset);
                 }
+                self.scroll.set_offset(editor.return_offset);
                 editor.return_focus.focus(window, cx);
             }
             self.error = None;

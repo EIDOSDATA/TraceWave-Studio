@@ -1,8 +1,8 @@
 //! @brief 공용 속성 객체를 종류별로 찾아 같은 이름 입력을 연다.
 
 use super::{KINDS, Workspace, control, label, object_kind, section_title};
-use crate::workspace::{named_control, named_control_frame};
-use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, relative, rgb};
+use crate::workspace::{FocusTarget, named_control, named_control_frame};
+use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, relative, rgb};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -35,19 +35,19 @@ pub(in crate::workspace) struct NameList
     edit: FocusHandle,
     previous: FocusHandle,
     next: FocusHandle,
-    row_focus: [FocusHandle; PAGE],
+    row_focus: [FocusTarget; PAGE],
 }
 
 impl NameList
 {
-    fn new(items: Vec<Value>, cx: &mut Context<Workspace>) -> Self
+    fn new(items: Vec<Value>, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self { items, kind: None, selected: None, offset: 0,
             group: cx.focus_handle().tab_index(77).tab_stop(true),
             edit: cx.focus_handle().tab_index(78).tab_stop(true),
             previous: cx.focus_handle().tab_index(79).tab_stop(true),
             next: cx.focus_handle().tab_index(80).tab_stop(true),
-            row_focus: std::array::from_fn(|index| cx.focus_handle().tab_index(81 + index as isize).tab_stop(true)) }
+            row_focus: std::array::from_fn(|index| FocusTarget::new(81 + index as isize, window, cx)) }
     }
 
     pub(in crate::workspace) fn refresh(&mut self, items: Vec<Value>)
@@ -124,20 +124,13 @@ impl NameList
                 let temporary = item["name_state"] == "temporary";
                 let title = if temporary { format!("{kind_label} · {name} · 임시 표시") } else { format!("{kind_label} · {name}") };
                 let selected = self.selected == Some(selection);
-                let focus = self.row_focus[index].clone();
-                Some(named_control_frame(format!("object-names-row-{}", selection.id), title, 81 + index as isize)
-                    .track_focus(&self.row_focus[index]).aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
+                let row = named_control_frame(format!("object-names-row-{}", selection.id), title, 81 + index as isize)
+                    .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
                     .child(div().flex().gap_2().child(div().min_w_0().w(relative(0.24)).child(kind_label))
                         .child(div().flex_1().min_w_0().child(name)))
-                    .on_click(cx.listener(move |view, _, _, cx| view.select_name_item(selection, cx)))
-                    .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                        if clean && crate::preferences::ShortcutCommand::Rename.matches(crate::preferences::current(cx).shortcuts, &event.keystroke)
-                        {
-                            view.select_name_item(selection, cx);
-                            view.open_object_name(selection.kind, Some(selection.id), focus.clone(), window, cx);
-                            cx.stop_propagation();
-                        }
-                    })))
+                    .on_click(cx.listener(move |view, _, _, cx| view.select_name_item(selection, cx)));
+                Some(super::menu::row(row, super::menu::Target::List(selection.kind, selection.id),
+                    &self.row_focus[index], cx))
             })))
     }
 }
@@ -157,7 +150,7 @@ impl Workspace
                 }
                 else
                 {
-                    self.name_list = Some(NameList::new(items, cx));
+                    self.name_list = Some(NameList::new(items, window, cx));
                 }
                 if let Some(list) = &self.name_list
                 {

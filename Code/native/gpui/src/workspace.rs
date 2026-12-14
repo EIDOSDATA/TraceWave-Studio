@@ -86,6 +86,7 @@ pub struct Workspace
     installation_editor: Option<installation_editor::InstallationEditor>,
     part_editor: Option<part_editor::PartEditor>,
     object_name: Option<object_name::NameEdit>,
+    name_menu: Option<object_name::menu::NameMenu>,
     name_list: Option<object_name::NameList>,
     name_list_focus: Option<FocusHandle>,
     port_view: Option<port_view::PortView>,
@@ -338,6 +339,7 @@ impl Workspace
             installation_editor: None,
             part_editor: None,
             object_name: None,
+            name_menu: None,
             name_list: None,
             name_list_focus: None,
             port_view: None,
@@ -1175,6 +1177,7 @@ impl Render for Workspace
                     .role(Role::Alert).aria_label(error.clone()).p_2().bg(rgb(0xfff2eb)).text_color(rgb(0x842b12)).child(error))
             });
         self.studio_shell(contents, cx)
+            .when_some(self.name_menu.as_ref(), |panel, menu| panel.child(menu.render(cx)))
     }
 }
 
