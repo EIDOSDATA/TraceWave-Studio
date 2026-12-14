@@ -28195,9 +28195,9 @@
       "path": "01_개발문서/04_화면설계/29_GUI_설계와_평가_기준.md",
       "category": "current_04_화면설계",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 33131,
-      "working_tree_sha256": "f3ee74b84de8cb6e6d769862551ae6b525bf6846b1a3d4e1e4055c943e53c131",
-      "text_lines": 211,
+      "bytes": 33849,
+      "working_tree_sha256": "c99a80430421b5fc259282a7b3c8cde1f32851bd0a7ab19b4a78d593b253194a",
+      "text_lines": 212,
       "text_status": "utf8_read"
     },
     {
@@ -32758,8 +32758,8 @@
       "path": "01_개발문서/07_검증/433_윈도우_승인_시안_대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 84878,
-      "working_tree_sha256": "adc3f3abfad3f8a62b441d2bcad7b3df8703308ab8cdf34ee2a9c82eb706457a",
+      "bytes": 85044,
+      "working_tree_sha256": "4247d949dcc6a10205ec6f295662d139243eec990ce1258310805ff207ad2fb8",
       "text_lines": 279,
       "text_status": "utf8_read"
     },
@@ -32785,9 +32785,9 @@
       "path": "01_개발문서/07_검증/436_GPUI_저장개정_기판과_S11.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 737134,
-      "working_tree_sha256": "d4756b32deb1ea7f98e8a3e09abd0a4157d0597687754e508e4421540cabaca9",
-      "text_lines": 4152,
+      "bytes": 744421,
+      "working_tree_sha256": "b3c2629a052edf1f8f1d7a0634d46b445a5b635f97f40170a61db9baf4a7abcb",
+      "text_lines": 4193,
       "text_status": "utf8_read"
     },
     {
@@ -33321,8 +33321,8 @@
       "path": "01_개발문서/07_검증/README.md",
       "category": "document_navigation",
       "review_scope": "해당 분야의 진입점과 담당 계약 연결",
-      "bytes": 15927,
-      "working_tree_sha256": "bd2c304081639e81324e7326efbb370a84ed809221d6b55dea4d79007748f4a6",
+      "bytes": 15917,
+      "working_tree_sha256": "8eef535723cdbab44ce5fbfa0d9d881a2255c6d8e3b1af2bfda805acbe751f86",
       "text_lines": 82,
       "text_status": "utf8_read"
     },
@@ -33447,18 +33447,18 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 33888,
-      "working_tree_sha256": "b87389f65c76e26bbb22594341aaa62091428d469b61594ca953cdb11856b9b4",
-      "text_lines": 138,
+      "bytes": 34216,
+      "working_tree_sha256": "99926bed76470d108bcb0971b9c21647fefe9a84d6e5fc447e3f7279faa79d6a",
+      "text_lines": 139,
       "text_status": "utf8_read"
     },
     {
       "path": "01_개발문서/09_개발계획/08_새채팅_개발인계.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 27251,
-      "working_tree_sha256": "cb14e3aaf21160dafe6613d30ea0e93620b357b414f50e13d17f449b81e833f7",
-      "text_lines": 135,
+      "bytes": 27576,
+      "working_tree_sha256": "22bdb43d40a87a3c3194f96ee349b1a05f65ec1177b76352a5285af7e89ae9e5",
+      "text_lines": 136,
       "text_status": "utf8_read"
     },
     {

@@ -64,3 +64,38 @@ fn newest_eight_survive_without_reporting_an_unsaved_change()
     assert_eq!(movement(0, 0, "end"), None);
     assert_eq!(movement(1, 2, "left"), Some(0));
 }
+
+/// @brief 검사 시각이 같아도 선택한 범위와 실제로 저장할 두 응답을 밝힌다.
+#[test]
+fn selected_row_and_export_identify_the_same_attempt()
+{
+    let mut view = View::default();
+    for scope in [Scope::Active, Scope::Candidate, Scope::Save]
+    {
+        view.add(DesktopRuntimePaths::default(), check("같은 시각", false), scope, false);
+    }
+    for (index, caption) in ["저장 전 재검사", "후보 경로 검사", "적용 경로 검사"].into_iter().enumerate()
+    {
+        assert!(view.select(index));
+        let record = view.current().unwrap();
+        assert!(record.title(true).starts_with("선택 · "));
+        assert!(!record.title(false).starts_with("선택 · "));
+        for target in [caption, "같은 시각"]
+        {
+            assert!(record.title(true).contains(target));
+            assert!(record.save_label().contains(target));
+        }
+        assert!(record.save_label().contains("CAD와 openEMS"));
+    }
+}
+
+/// @brief 기존 파일 보호 안내는 이름 충돌에만 표시한다.
+#[test]
+fn collision_and_write_failure_have_distinct_recovery_messages()
+{
+    let message = |kind| super::export::export_error(tracewave_core::Error::Io(std::io::Error::from(kind)));
+    let collision = message(std::io::ErrorKind::AlreadyExists);
+    assert!(collision.contains("기존 파일을 유지"));
+    assert!(collision.contains("다른 이름"));
+    assert!(!message(std::io::ErrorKind::PermissionDenied).contains("기존 파일을 유지"));
+}

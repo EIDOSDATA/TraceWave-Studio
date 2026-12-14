@@ -1,10 +1,9 @@
 //! @brief 검사 단계별 대상·상태·실행 규약과 선택한 응답 원문, 다음 조치를 나누어 표시한다.
 
-use super::{Record, navigation::movement};
-use crate::environment::{EnvironmentView, Section, controls::{activate, command}, layout::Palette};
+use super::{Record, navigation::Choice};
+use crate::environment::{EnvironmentView, Section, layout::Palette};
 use crate::recent_projects::display_path;
-use crate::workspace::control_frame_base;
-use gpui::{Context, Div, FontWeight, KeyDownEvent, Role, Stateful, div, prelude::*, rgb};
+use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, rgb};
 
 /// @brief 시각적인 경로 줄바꿈과 원문 접근성 값을 구별한다.
 fn text(id: &str, value: String, color: u32) -> Stateful<Div>
@@ -45,20 +44,11 @@ impl EnvironmentView
                 ("확인 필요", palette.caution)
             };
             let name = format!("{title} · {state}");
-            let button = control_frame_base(format!("environment-diagnostic-worker-{id}"), name, 20 + index as isize)
+            let button = self.diagnostic_choice(Choice::Worker, index, format!("environment-diagnostic-worker-{id}"), name, cx)
                 .role(Role::RadioButton).aria_selected(selected).w_full().min_w_0().child(title)
                 .border_1().border_color(rgb(palette.line))
                 .when(selected, |button| button.border_color(rgb(palette.highlight)))
-                .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline())
-                .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx|
-                {
-                    if let Some(next) = movement(index, 2, event.keystroke.key.as_str())
-                    {
-                        cx.stop_propagation();
-                        view.select_diagnostic_worker(next, window, cx);
-                    }
-                }));
-            let button = activate(button, cx, move |view, window, cx| view.select_diagnostic_worker(index, window, cx));
+                .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline());
             let key = format!("environment-diagnostic-row-{id}");
             let row = div().id(key.clone()).accessibility_id(key.clone()).role(Role::Row).aria_row_index(index + 1)
                 .grid().grid_cols(12).gap_1().p_1().items_center().border_t_1().border_color(rgb(palette.line))
@@ -102,7 +92,7 @@ impl EnvironmentView
             .child(text("environment-diagnostic-response", message, color));
         if response.is_err()
         {
-            let paths = command("environment-diagnostic-paths".into(), "경로와 연결 열기", 23, palette, cx,
+            let paths = self.bound_command("environment-diagnostic-paths".into(), "경로와 연결 열기", 23, palette, cx,
                 |view, window, cx| view.select(Section::Paths as usize, window, cx));
             detail = detail.child(text("environment-diagnostic-next", next.to_owned(), palette.ink))
                 .child(text("environment-diagnostic-impact",
@@ -118,7 +108,7 @@ impl EnvironmentView
     {
         let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2()
             .child(text("environment-diagnostic-history",
-                format!("이 창의 최근 검사 {}건 · 최대 8건 · 선택한 시각의 두 응답을 함께 저장", self.diagnosis.records.len()),
+                format!("최근 검사 {}건 · 최대 {max}건 · 선택한 기록의 두 응답을 JSON으로 저장", self.diagnosis.records.len(), max = super::RECENT),
                 palette.ink));
         let Some(record) = self.diagnosis.current() else
         {

@@ -3,7 +3,7 @@
 use super::RECENT;
 use crate::environment::{EnvironmentView, Section, controls::{Target, activate}, layout::Palette};
 use crate::workspace::control_frame_base;
-use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, ScrollHandle, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, ScrollHandle, Stateful, Window, div, prelude::*, px, rgb};
 
 pub(in crate::environment) struct Controls
 {
@@ -48,13 +48,58 @@ pub(super) fn movement(index: usize, count: usize, key: &str) -> Option<usize>
     }
 }
 
+/// @brief 검사 이력과 작업자 표는 각자 행 수와 초점 순서를 가진다.
+#[derive(Clone, Copy)]
+pub(super) enum Choice
+{
+    Record,
+    Worker,
+}
+
 impl EnvironmentView
 {
+    /// @brief 같은 순번에 새 기록이 들어와도 이전 행의 키보드·포인터·접근성 요청으로 선택하지 않는다.
+    pub(super) fn diagnostic_choice(
+        &self, choice: Choice, index: usize, id: String, title: String, cx: &mut Context<Self>,
+    ) -> Stateful<Div>
+    {
+        let (base, count) = match choice
+        {
+            Choice::Record => (12, self.diagnosis.records.len()),
+            Choice::Worker => (20, self.diagnosis_controls.workers.len()),
+        };
+        let generation = self.probe.generation();
+        let select = move |view: &mut Self, next: usize, window: &mut Window, cx: &mut Context<Self>|
+        {
+            if view.section != Section::Diagnosis || view.diagnosis.saving || view.probe.generation() != generation
+            {
+                return;
+            }
+            match choice
+            {
+                Choice::Record => view.select_record(next, window, cx),
+                Choice::Worker => view.select_diagnostic_worker(next, window, cx),
+            }
+        };
+        let button = control_frame_base(format!("{id}-{generation}"), title, base + index as isize)
+            .accessibility_id(id)
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx|
+            {
+                if let Some(next) = movement(index, count, event.keystroke.key.as_str())
+                {
+                    cx.stop_propagation();
+                    select(view, next, window, cx);
+                }
+            }));
+        activate(button, cx, move |view, window, cx| select(view, index, window, cx))
+    }
+
     /// @brief 이력 탐색은 경로 편집기의 유효한 후보 검사 결과나 적용 경로 상태를 바꾸지 않는다.
     fn select_record(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.section == Section::Diagnosis && self.diagnosis.select(index)
+        if self.diagnosis.select(index)
         {
+            self.probe.invalidate();
             self.body_scroll.set_offset(Default::default());
             self.diagnosis_controls.rows[index].focus.focus(window, cx);
             cx.notify();
@@ -79,34 +124,28 @@ impl EnvironmentView
             .track_scroll(&targets.list_scroll).flex().flex_col().gap_1();
         for (index, record) in self.diagnosis.records.iter().enumerate()
         {
-            let name = record.title();
-            let button = control_frame_base(format!("environment-diagnostic-{index}"), name.clone(), 12 + index as isize)
+            let name = record.title(index == self.diagnosis.selected);
+            let button = self.diagnostic_choice(Choice::Record, index, format!("environment-diagnostic-{index}"), name.clone(), cx)
                 .w_full().min_w_0().flex_none().border_2().border_color(rgb(palette.line)).text_sm()
                 .aria_selected(index == self.diagnosis.selected).child(name)
                 .when(index == self.diagnosis.selected, |button| button.bg(rgb(palette.header))
                     .border_color(rgb(palette.highlight)))
-                .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline())
-                .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx|
-                {
-                    if let Some(next) = movement(index, view.diagnosis.records.len(), event.keystroke.key.as_str())
-                    {
-                        cx.stop_propagation();
-                        view.select_record(next, window, cx);
-                    }
-                }));
-            let button = activate(button, cx, move |view, window, cx| view.select_record(index, window, cx));
+                .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline());
             list = list.child(targets.rows[index].track(button));
         }
         div().w_full().child(list)
     }
 
     /// @brief 작업자를 바꿔도 검사 범위와 저장할 기록은 그대로 둔다.
-    pub(super) fn select_diagnostic_worker(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
+    fn select_diagnostic_worker(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.section == Section::Diagnosis && !self.diagnosis.saving
-            && let Some(target) = self.diagnosis_controls.workers.get(index)
+        if let Some(target) = self.diagnosis_controls.workers.get(index)
         {
-            self.diagnosis.worker = index;
+            if self.diagnosis.worker != index
+            {
+                self.probe.invalidate();
+                self.diagnosis.worker = index;
+            }
             target.focus.focus(window, cx);
             cx.notify();
         }

@@ -75,7 +75,7 @@ impl Record
     }
 
     /// @brief 검사 시각과 응답 상태를 구별해 같은 경로를 다시 검사한 시도도 따로 둔다.
-    fn title(&self) -> String
+    fn title(&self, selected: bool) -> String
     {
         let status = if self.check.cad.is_ok() && self.check.openems.is_ok()
         {
@@ -85,7 +85,21 @@ impl Record
         {
             "확인 필요"
         };
-        format!("{} · {} · {status}", self.check.checked_at, self.scope.caption())
+        let marker = if selected
+        {
+            "선택 · "
+        }
+        else
+        {
+            ""
+        };
+        format!("{marker}{} · {status} · {}", self.scope.caption(), self.check.checked_at)
+    }
+
+    /// @brief 같은 경로를 여러 번 검사해도 저장할 한 건의 시각과 검사 범위를 읽을 수 있도록 한다.
+    fn save_label(&self) -> String
+    {
+        format!("선택한 기록 저장 · {} · {} · CAD와 openEMS 응답", self.scope.caption(), self.check.checked_at)
     }
 }
 

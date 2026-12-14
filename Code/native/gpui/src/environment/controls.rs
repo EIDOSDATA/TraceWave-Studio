@@ -49,15 +49,26 @@ pub(super) fn activate(
         .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx))
 }
 
-/// @brief 공용 동작의 대비 색과 초점 밑줄을 유지한다.
-pub(super) fn command(
-    id: String, title: &'static str, order: isize, palette: Palette, cx: &mut Context<EnvironmentView>,
-    run: impl Fn(&mut EnvironmentView, &mut Window, &mut Context<EnvironmentView>) + 'static,
-) -> Stateful<Div>
+impl EnvironmentView
 {
-    let button = control_frame_base(id, title, order).child(title).text_sm().px_2().py_1()
-        .bg(rgb(palette.paper)).text_color(rgb(palette.ink)).border_2().border_color(rgb(palette.line))
-        .hover(|style| style.underline())
-        .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline());
-    activate(button, cx, run)
+    /// @brief 접근성 ID는 유지하되 탭·후보·진단 선택이 달라진 뒤에는 이전 단추를 실행하지 않는다.
+    pub(super) fn bound_command(
+        &self, id: String, title: &'static str, order: isize, palette: Palette, cx: &mut Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div>
+    {
+        let generation = self.probe.generation();
+        let button = control_frame_base(format!("{id}-{generation}"), title, order)
+            .accessibility_id(id).child(title).text_sm().px_2().py_1()
+            .bg(rgb(palette.paper)).text_color(rgb(palette.ink)).border_2().border_color(rgb(palette.line))
+            .hover(|style| style.underline())
+            .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline());
+        activate(button, cx, move |view, window, cx|
+        {
+            if view.probe.generation() == generation && !view.diagnosis.saving
+            {
+                run(view, window, cx);
+            }
+        })
+    }
 }
