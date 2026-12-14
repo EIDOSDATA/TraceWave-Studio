@@ -23,6 +23,11 @@ impl Workspace
     /// @brief 앱을 다시 열거나 같은 목표에 재진입할 때도 저장 목록을 새로 읽는다.
     pub(in crate::workspace::target_band) fn open_rule_results(&mut self, from_constraints: bool, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.pane != crate::workspace::Pane::TargetBand || self.has_input_review()
+            || self.rule_results.as_ref().is_some_and(|results| results.editor.is_some())
+        {
+            return;
+        }
         let target = self.target_band.as_ref().and_then(TargetBandView::selected);
         let results = self.rule_results.get_or_insert_with(|| RuleResults::new(ScrollAnchor::for_handle(self.scroll.clone()), cx));
         results.open = true;
@@ -40,7 +45,11 @@ impl Workspace
     /// @brief 닫으면 진입한 목표 또는 기판 제약 화면으로 돌아간다.
     pub(super) fn close_rule_results(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(results) = &mut self.rule_results
+        if self.pane != crate::workspace::Pane::TargetBand || self.has_input_review()
+        {
+            return;
+        }
+        if let Some(results) = &mut self.rule_results && results.open && results.editor.is_none()
         {
             results.open = false;
             self.scroll.set_offset(Default::default());

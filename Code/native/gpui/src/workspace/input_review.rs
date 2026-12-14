@@ -17,6 +17,7 @@ pub(super) enum Editor
     ObjectName,
     Drawing,
     GeometryProperties,
+    RuleQuantity,
     PortConditions,
     SolverGrid,
     SolverField,
@@ -74,6 +75,10 @@ impl Workspace
     /// @brief 실제로 열린 편집기에서만 읽고 다른 화면의 숨은 값을 임의로 적용하지 않는다.
     pub(super) fn design_review(&self, cx: &Context<Self>) -> Option<DesignDraft>
     {
+        if matches!(self.pane, Pane::Problems | Pane::TargetBand)
+        {
+            return self.rule_quantity_review(cx);
+        }
         if self.pane == Pane::Conditions
         {
             return self.conditions.as_ref()?.review_input(cx);
@@ -138,6 +143,7 @@ impl Workspace
             (Editor::Drawing, false) => self.close_geometry_draft(window, cx),
             (Editor::GeometryProperties, true) => self.save_geometry_properties(window, cx),
             (Editor::GeometryProperties, false) => self.close_geometry_properties(window, cx),
+            (Editor::RuleQuantity, _) => return self.resolve_rule_quantity(apply, window, cx),
             (Editor::PortConditions, true) => return self.apply_reviewed_port(window, cx),
             (Editor::PortConditions, false) => self.discard_port_editor(window, cx),
             (Editor::SolverGrid, true) => return self.apply_reviewed_grid(window, cx),

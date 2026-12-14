@@ -15,16 +15,45 @@ impl ProblemView
         {
             return (editor.render(cx), properties);
         }
+        let page = div().id(format!("problem-page-{}", self.inspection.page)).w_full().min_w_0()
+            .child(self.table(project, drawing, visibility, cx));
+        (div().w_full().min_w_0().child(page), properties)
+    }
+
+    /// @brief 현재 검사와 직전 검사 기록을 구분하고 실패하면 다음 조치를 표 위에서 안내한다.
+    fn table(&self, project: &Project, drawing: &Drawing, visibility: &LayerVisibility, cx: &mut Context<Workspace>) -> Div
+    {
         let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2()
-            .child(section_title("문제와 위치 이동"))
-            .child(self.commands(cx));
-        let (Some(report), Some(revision)) = (&self.report, self.revision()) else
+            .child(section_title("문제와 위치 이동"));
+        let current = self.inspection.current(project.head());
+        let mut toolbar = div().flex().flex_wrap().items_center().justify_between().gap_2().child(self.commands(cx));
+        if let (Some(position), Some(revision)) = (self.selected, self.inspection.revision())
         {
-            return (panel.child(label("problems-no-report", "검사한 입력이 없습니다.".to_owned())), properties);
+            let actions = self.actions(position, revision, current, drawing, visibility, cx);
+            toolbar = toolbar.child(div().id(format!("problem-actions-{}", self.inspection.selection)).child(actions));
+        }
+        panel = panel.child(toolbar);
+        if let (Some(warning), Some(error)) = (self.inspection.warning(), &self.inspection.failure)
+        {
+            let text = format!("{warning} · 입력 원문을 확인한 뒤 다시 검사하십시오. {error}");
+            panel = panel.child(div().id("problems-check-error").accessibility_id("problems-check-error")
+                .role(Role::Alert).aria_label(text.clone()).text_sm().px_2().py_1()
+                .bg(rgb(0xfff3d8)).text_color(rgb(0x763d09)).child(text));
+            if self.inspection.report.is_none()
+            {
+                return panel;
+            }
+        }
+        let (Some(report), Some(revision)) = (&self.inspection.report, self.inspection.revision()) else
+        {
+            return panel.child(label("problems-no-report", "검사한 입력이 없습니다.".to_owned()));
         };
-        let current = revision == project.head();
         let rows = self.rows();
-        let (status, background) = if current
+        let (status, background) = if self.inspection.failure.is_some()
+        {
+            (format!("이전 검사 · {} · 개정 {revision}", problem_counts(report)), 0xfff3d8)
+        }
+        else if current
         {
             (format!("{} 입력 · {} · 개정 {revision}", PURPOSES[self.purpose].2, problem_counts(report)), 0xeaf3ff)
         }
@@ -42,7 +71,7 @@ impl ProblemView
                 "problems-truncated", format!("이 검사에서 처음 {}건을 표시합니다.", rows.len()))));
         if rows.is_empty()
         {
-            return (panel.child(label("problems-empty", "표시할 검사 문제가 없습니다.".to_owned())), properties);
+            return panel.child(label("problems-empty", "표시할 검사 문제가 없습니다.".to_owned()));
         }
         let end = (self.offset + PAGE_SIZE).min(rows.len());
         let revision_short = revision.simple().to_string();
@@ -54,7 +83,7 @@ impl ProblemView
         {
             let index = position - self.offset;
             let row = &rows[position];
-            let input = self.inputs.get(position).and_then(Option::as_ref).is_some();
+            let input = self.inspection.inputs.get(position).and_then(Option::as_ref).is_some();
             let targets = self.visible_targets(row, drawing, visibility).map(|(id, _)| id);
             let action = Action::resolve(current, input, targets).title();
             let subject = problem_subject(row, report);
@@ -78,13 +107,8 @@ impl ProblemView
         {
             "이전 검사입니다. Enter로 현재 편집 개정을 다시 검사하십시오."
         };
-        panel = panel.child(list).child(self.paging(end, cx))
-            .child(label("problems-help", help.to_owned()).px_2().py_1().bg(rgb(0xeaf3ff)));
-        if let Some(position) = self.selected
-        {
-            panel = panel.child(self.actions(position, revision, current, drawing, visibility, cx));
-        }
-        (panel, properties)
+        panel.child(list).child(self.paging(end, cx))
+            .child(label("problems-help", help.to_owned()).px_2().py_1().bg(rgb(0xeaf3ff)))
     }
 
     /// @brief 검사 목적을 바꾸거나 다시 선택하면 검사 버튼으로 돌아간다.
@@ -134,6 +158,7 @@ impl ProblemView
             {
                 if let Some(view) = workspace.problems.as_mut()
                 {
+                    view.inspection.renew_page();
                     view.offset = offset;
                     view.selected = None;
                     view.check_focus.focus(window, cx);
@@ -160,7 +185,7 @@ impl ProblemView
             });
             return line.child(self.input_focus.track(check));
         }
-        if let Some(input) = self.inputs.get(index).and_then(Option::as_ref).cloned()
+        if let Some(input) = self.inspection.inputs.get(index).and_then(Option::as_ref).cloned()
         {
             let id = match input
             {
@@ -192,11 +217,15 @@ impl ProblemView
         let mut panel = div().min_w_0().p_3().flex().flex_col().gap_2().child(section_title("검사 문맥"))
             .child(label("problems-purpose", format!("검사 목적 · {}", PURPOSES[self.purpose].2)))
             .child(label("problems-current-revision", format!("현재 편집 개정 {}", project.head())));
-        let (Some(report), Some(revision)) = (&self.report, self.revision()) else
+        if let Some(warning) = self.inspection.warning()
+        {
+            panel = panel.child(label("problems-revision-state", warning.to_owned()).text_color(rgb(0x84450a)));
+        }
+        let (Some(report), Some(revision)) = (&self.inspection.report, self.inspection.revision()) else
         {
             return panel;
         };
-        let kind = if revision == project.head()
+        let kind = if self.inspection.current(project.head())
         {
             "현재 편집과 같은 검사"
         }
@@ -205,7 +234,8 @@ impl ProblemView
             "이전 검사 · 재검사 필요"
         };
         panel = panel.child(label("problems-input-revision", format!("검사 개정 {revision}")))
-            .child(label("problems-revision-state", kind.to_owned()).text_color(rgb(0x1157b3)));
+            .when(self.inspection.failure.is_none(), |panel| panel
+                .child(label("problems-revision-state", kind.to_owned()).text_color(rgb(0x1157b3))));
         let Some(row) = self.selected.and_then(|index| self.rows().get(index)) else
         {
             return panel.child(label("problems-selection", "선택한 문제가 없습니다.".to_owned()));

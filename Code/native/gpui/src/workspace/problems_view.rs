@@ -12,12 +12,14 @@ use super::{FocusTarget, Pane, Workspace, control, geometry_properties::has_geom
 use crate::board_scene::{Coordinate, Drawing, LayerVisibility};
 
 mod diagnostics;
+mod inspection;
 mod layout;
 mod navigation;
 #[cfg(test)]
 mod tests;
 pub(super) mod rule_editor;
 use diagnostics::*;
+use inspection::Inspection;
 use rule_editor::RuleEditor;
 
 const PURPOSES: [(&str, &str, &str); 3] = [
@@ -45,8 +47,7 @@ enum ProblemInput
 pub(super) struct ProblemView
 {
     purpose: usize,
-    report: Option<Value>,
-    inputs: Vec<Option<ProblemInput>>,
+    inspection: Inspection,
     rule_editor: Option<RuleEditor>,
     selected: Option<usize>,
     offset: usize,
@@ -66,8 +67,7 @@ impl ProblemView
         Self
         {
             purpose: 0,
-            report: None,
-            inputs: Vec::new(),
+            inspection: Inspection::new(),
             rule_editor: None,
             selected: None,
             offset: 0,
@@ -83,13 +83,7 @@ impl ProblemView
     /// @brief 코어가 반환한 원래 진단 순서를 유지한다.
     fn rows(&self) -> &[Value]
     {
-        self.report.as_ref().and_then(|report| report["diagnostics"].as_array()).map_or(&[], Vec::as_slice)
-    }
-
-    /// @brief 현재 프로젝트와 독립적으로 검사한 원본의 식별자를 읽는다.
-    fn revision(&self) -> Option<Uuid>
-    {
-        self.report.as_ref().and_then(|report| report["revision_id"].as_str()).and_then(|id| Uuid::parse_str(id).ok())
+        self.inspection.report.as_ref().and_then(|report| report["diagnostics"].as_array()).map_or(&[], Vec::as_slice)
     }
 
     /// @brief 검사 목적을 바꿀 때 다른 목적의 진단을 재사용하지 않는다.
@@ -98,8 +92,7 @@ impl ProblemView
         if self.purpose != purpose
         {
             self.purpose = purpose;
-            self.report = None;
-            self.inputs.clear();
+            self.inspection = Inspection::new();
             self.selected = None;
             self.offset = 0;
             self.target_focus.clear();
@@ -109,14 +102,19 @@ impl ProblemView
     /// @brief 하단 문제 영역에서 해당 검사의 개정과 실제 진단을 간단히 보여준다.
     pub(super) fn render_preview(&self, project: &Project) -> Div
     {
-        let Some(revision) = self.revision() else
+        if let Some(warning) = self.inspection.warning()
+        {
+            let status = format!("{} · {warning} · 입력을 확인한 뒤 다시 검사하십시오.", PURPOSES[self.purpose].2);
+            return div().child(label("problem-preview-status", status).text_color(rgb(0x84450a)));
+        }
+        let Some(revision) = self.inspection.revision() else
         {
             return div().child(label("job-dock-problem-empty", "검사한 입력이 없습니다.".to_owned()));
         };
         let rows = self.rows();
         let status = if revision == project.head()
         {
-            let counts = self.report.as_ref().map(problem_counts).unwrap_or_default();
+            let counts = self.inspection.report.as_ref().map(problem_counts).unwrap_or_default();
             format!("{} 검사 · {counts}", PURPOSES[self.purpose].2)
         }
         else
@@ -144,6 +142,7 @@ impl Workspace
         }
         else
         {
+            view.inspection.renew_page();
             view.check_focus.focus(window, cx);
         }
         self.error = None;
@@ -154,7 +153,11 @@ impl Workspace
     /// @brief 현재 개정의 목적별 입력 검사를 실행하고 조회 화면을 갱신한다.
     fn check_problems(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(view) = self.problems.as_mut()
+        if self.pane != Pane::Problems || self.has_input_review()
+        {
+            return;
+        }
+        if let Some(view) = self.problems.as_mut().filter(|view| view.rule_editor.is_none())
         {
             let result = self.project.desktop_design_problems(PURPOSES[view.purpose].0).and_then(|report|
             {
@@ -167,24 +170,37 @@ impl Workspace
             {
                 Ok((report, inputs)) =>
                 {
-                    view.report = Some(report);
-                    view.inputs = inputs;
+                    view.inspection.complete(report, inputs);
                     view.target_focus.clear();
                     view.offset = 0;
                     view.selected = None;
-                    self.error = None;
                 }
-                Err(error) => self.error = Some(error.to_string()),
+                Err(error) => view.inspection.fail(error.to_string()),
             }
+            self.error = None;
             view.check_focus.focus(window, cx);
             self.scroll.set_offset(Default::default());
             cx.notify();
         }
     }
 
+    /// @brief 입력과 위치는 현재 표시 중인 문제표의 마지막 성공한 검사에서만 연다.
+    fn active_inspection(&self, revision: Uuid) -> Option<&ProblemView>
+    {
+        if self.pane != Pane::Problems || self.has_input_review()
+        {
+            return None;
+        }
+        self.problems.as_ref().filter(|view| view.rule_editor.is_none() && view.inspection.current(revision))
+    }
+
     /// @brief 검사 경로에 대응하는 도체 속성 또는 제한 수량을 연다.
     fn open_problem_input(&mut self, revision: Uuid, input: &ProblemInput, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.active_inspection(revision).is_none()
+        {
+            return;
+        }
         if self.project.head() != revision
         {
             self.error = Some("현재 편집 개정으로 다시 검사하십시오.".to_owned());
@@ -202,7 +218,7 @@ impl Workspace
     /// @brief 선택된 진단의 표시 중인 도체와 코어가 기록한 검사점만 기판에 표시한다.
     fn locate_problem(&mut self, revision: Uuid, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(view) = self.problems.as_ref().filter(|view| view.revision() == Some(revision)) else
+        let Some(view) = self.active_inspection(revision) else
         {
             return;
         };
@@ -244,9 +260,9 @@ impl Workspace
     /// @brief 현재 편집 초안을 보존하면서 2D 설계에 같은 형상 객체를 표시한다.
     pub(super) fn locate_board_entity(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.geometry_draft.is_some() || self.geometry_properties.is_some()
+        if self.design_is_editing()
         {
-            self.error = Some("설계 화면에서 열린 형상 편집을 마친 뒤 위치를 여십시오.".to_owned());
+            self.error = Some("설계 화면에서 열어 둔 편집을 마친 뒤 위치를 여십시오.".to_owned());
             cx.notify();
             return;
         }

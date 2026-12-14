@@ -75,3 +75,58 @@ fn incomplete_diagnostics_do_not_invent_a_location_or_limit()
     assert_eq!(severity(&row), "차단");
     assert_eq!(limit_values(&row).as_deref(), Some("측정 0.7 mm · 한계 0.8 mm"));
 }
+
+
+/// @brief 원래 진단과 사용자가 제공한 문구는 직렬화된 값 그대로 두고 고정 안내만 읽기 쉽게 표시한다.
+#[test]
+fn display_translates_only_known_messages()
+{
+    let original = "필요한 한계 또는 측정 치수가 미정/미지원입니다.";
+    let row = json!({"message_ko":original});
+    assert_eq!(message(&row), "필요한 한계 또는 측정 치수가 미정이거나 지원되지 않습니다.");
+    assert_eq!(row["message_ko"], original);
+    assert_eq!(message(&json!({"message_ko":"C:/측정/값 3 V/m"})), "C:/측정/값 3 V/m");
+}
+
+/// @brief 실패 시 같은 개정에서 위치가 살아나지 않고 실제 검사 성공 후에만 이동을 허용한다.
+#[test]
+fn failed_check_keeps_the_snapshot_but_disables_all_targets()
+{
+    let revision = Uuid::from_u128(54);
+    let report = json!({"revision_id":revision,"diagnostics":[{"code":"E_SCHEMA"}]});
+    let mut check = Inspection::new();
+    check.fail("입력 없음".to_owned());
+    assert_eq!(check.warning(), Some("검사 실패"));
+    assert!(!check.current(revision));
+    check.complete(report.clone(), vec![None]);
+    assert!(check.current(revision));
+    assert!(!check.current(Uuid::from_u128(55)));
+    let page = check.page;
+    check.fail("입력 오류".to_owned());
+    assert_eq!(check.warning(), Some("재검사 실패 · 이전 검사"));
+    assert_eq!(check.report.as_ref(), Some(&report));
+    assert!(check.inputs.is_empty());
+    assert!(!check.current(revision));
+    assert_ne!(check.page, page);
+    let failed = check.page;
+    check.complete(report, vec![None]);
+    assert_ne!(check.page, failed);
+    assert!(check.current(revision));
+    assert!(check.warning().is_none());
+}
+
+/// @brief 같은 행을 다시 선택해도 열려 있던 위치 단추는 만료하고 쪽 교체 시 행까지 교체한다.
+#[test]
+fn selection_and_page_expire_independently()
+{
+    let mut check = Inspection::new();
+    let page = check.page;
+    let first = check.selection;
+    check.renew_selection();
+    assert_ne!(first, check.selection);
+    assert_eq!(page, check.page);
+    let second = check.selection;
+    check.renew_page();
+    assert_ne!(second, check.selection);
+    assert_ne!(page, check.page);
+}

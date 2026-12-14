@@ -1089,7 +1089,8 @@ impl Render for Workspace
             let (body, inspector) = problems.render(&self.project, &self.drawing, &self.visibility, cx);
             let contents = view.when_some(self.error.clone(), |panel, error|
             {
-                panel.child(div().id("project-error").role(Role::Alert).aria_label(error.clone()).child(error))
+                panel.child(div().id("project-error").accessibility_id("project-error").role(Role::Alert)
+                    .aria_label(error.clone()).p_2().bg(rgb(0xfff2eb)).text_color(rgb(0x842b12)).child(error))
             }).child(body);
             let contents = self.review_layout(contents, inspector, compact, viewport.width < px(890.), cx);
             return self.studio_shell(contents, cx);

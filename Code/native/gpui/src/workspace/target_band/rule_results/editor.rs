@@ -1,6 +1,31 @@
 //! @brief 검사 결과에서 연 입력의 편집과 취소·저장 후 복귀를 담당한다.
 
-use super::{Context, Error, Input, LinkedForm, Result, RuleEditor, Uuid, Window, Workspace};
+use super::{Context, Error, Input, LinkedForm, Result, RuleEditor, RuleResults, Uuid, Window, Workspace};
+use crate::workspace::TargetDeparture;
+
+impl RuleResults
+{
+    /// @brief 검사 결과표에서 실제로 열어 둔 규칙 편집기만 이탈 확인 대상으로 삼는다.
+    pub(in crate::workspace) fn quantity_editor(&self) -> Option<&RuleEditor>
+    {
+        self.editor.as_ref().filter(|_| self.open)
+    }
+
+    /// @brief 확인창을 닫아 돌아와도 직전 입력 화면에서 받은 요청을 실행하지 않는다.
+    pub(in crate::workspace) fn renew_quantity_controls(&mut self)
+    {
+        if self.open && let Some(editor) = &mut self.editor
+        {
+            editor.renew_controls();
+        }
+    }
+
+    /// @brief 조합 중인 수량과 사유의 오류를 검사 결과표 안에서 표시한다.
+    pub(in crate::workspace) fn show_quantity_error(&mut self, message: String)
+    {
+        self.error = Some(message);
+    }
+}
 
 impl Workspace
 {
@@ -99,9 +124,10 @@ impl Workspace
         };
         match editor.save(self, cx)
         {
-            Ok(()) => self.close_rule_result_input(window, cx),
+            Ok(()) => self.finish_rule_result_input(window, cx),
             Err(error) =>
             {
+                editor.focus_error(window, cx);
                 if let Some(results) = &mut self.rule_results
                 {
                     results.editor = Some(editor);
@@ -112,8 +138,36 @@ impl Workspace
         }
     }
 
-    /// @brief 취소하면 선택한 행에 복귀하고 저장한 뒤에는 이전 판정을 그대로 둔다.
+    /// @brief 수정한 입력을 취소하면 기존 이탈 확인을 거치고 그대로인 수량은 즉시 닫는다.
     pub(super) fn close_rule_result_input(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if !self.request_target_departure(TargetDeparture::Dismiss, window, cx)
+        {
+            self.finish_rule_result_input(window, cx);
+        }
+    }
+
+    /// @brief 확인한 입력만 적용하거나 버리고 저장 실패 시 같은 편집기와 오류를 유지한다.
+    pub(in crate::workspace) fn resolve_result_quantity(&mut self, apply: bool, window: &mut Window,
+        cx: &mut Context<Self>) -> std::result::Result<(), String>
+    {
+        if apply
+        {
+            self.save_rule_result_input(window, cx);
+        }
+        else
+        {
+            self.finish_rule_result_input(window, cx);
+        }
+        if let Some(results) = &self.rule_results && let Some(editor) = results.quantity_editor()
+        {
+            return Err(editor.review_error(results.error.as_deref()));
+        }
+        Ok(())
+    }
+
+    /// @brief 이전 검사 결과와 선택 행을 보존하고 원래 표로 복귀한다.
+    fn finish_rule_result_input(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(results) = &mut self.rule_results
         {

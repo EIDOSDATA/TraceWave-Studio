@@ -81,7 +81,7 @@ pub(super) fn severity(row: &Value) -> &'static str
 /// @brief 원문이 누락된 진단은 사유를 추측하지 않는다.
 pub(super) fn message(row: &Value) -> &str
 {
-    row["message_ko"].as_str().unwrap_or("진단 내용이 기록되지 않았습니다.")
+    row["message_ko"].as_str().map(crate::core_display::message).unwrap_or("진단 내용이 기록되지 않았습니다.")
 }
 
 /// @brief 별도 규칙이 없으면 검사한 입력 경로의 마지막 항목을 사용한다.

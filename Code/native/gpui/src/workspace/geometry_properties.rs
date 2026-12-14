@@ -190,9 +190,9 @@ impl Workspace
     pub(super) fn open_geometry_input_from_problem(&mut self, revision: Uuid, geometry: Uuid, key: &str,
         window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.geometry_properties.is_some() || self.geometry_draft.is_some()
+        if self.design_is_editing()
         {
-            self.error = Some("설계 화면에서 열린 형상 편집을 마친 뒤 입력란을 여십시오.".to_owned());
+            self.error = Some("설계 화면에서 열어 둔 편집을 마친 뒤 입력란을 여십시오.".to_owned());
             cx.notify();
             return;
         }

@@ -54,7 +54,7 @@ impl ProblemView
     pub(super) fn visible_targets<'a>(&'a self, row: &'a Value, drawing: &'a Drawing, visibility: &'a LayerVisibility)
         -> impl Iterator<Item = (Uuid, &'a str)> + 'a
     {
-        self.report.iter().flat_map(move |report| conductors(row, report))
+        self.inspection.report.iter().flat_map(move |report| conductors(row, report))
             .filter(move |(id, _)| drawing.has_entity(*id) && drawing.shows_entity(*id, visibility))
     }
 
@@ -64,12 +64,14 @@ impl ProblemView
         run: impl Fn(&mut Workspace, bool, &mut Window, &mut Context<Workspace>) + 'static,
     ) -> Stateful<Div>
     {
-        let key = (self.purpose, self.revision(), self.offset);
+        let page = self.inspection.page;
+        let selection = owner.map(|index| (index, self.inspection.selection));
         let activate = Rc::new(cx.listener(move |workspace, jump: &bool, window, cx|
         {
-            if workspace.pane == Pane::Problems && workspace.problems.as_ref().is_some_and(|view|
-                view.rule_editor.is_none() && (view.purpose, view.revision(), view.offset) == key
-                    && (owner.is_none() || owner == view.selected))
+            if workspace.pane == Pane::Problems && !workspace.has_input_review()
+                && workspace.problems.as_ref().is_some_and(|view|
+                    view.rule_editor.is_none() && view.inspection.page == page
+                    && selection.is_none_or(|(index, key)| view.selected == Some(index) && view.inspection.selection == key))
             {
                 run(workspace, *jump, window, cx);
             }
@@ -97,19 +99,20 @@ impl Workspace
         {
             return;
         };
-        let (Some(revision), Some(row)) = (view.revision(), view.rows().get(index)) else
+        let (Some(revision), Some(row)) = (view.inspection.revision(), view.rows().get(index)) else
         {
             return;
         };
-        let input = view.inputs.get(index).and_then(Option::as_ref).cloned();
+        let input = view.inspection.inputs.get(index).and_then(Option::as_ref).cloned();
         let targets = view.visible_targets(row, &self.drawing, &self.visibility).map(|(id, _)| id);
-        let action = Action::resolve(revision == self.project.head(), input.is_some(), targets);
+        let action = Action::resolve(view.inspection.current(self.project.head()), input.is_some(), targets);
         let count = row["entity_ids"].as_array().map_or(0, Vec::len);
         while view.target_focus.len() < count
         {
             let order = 43 + view.target_focus.len() as isize;
             view.target_focus.push(FocusTarget::new(order, window, cx));
         }
+        view.inspection.renew_selection();
         view.selected = Some(index);
         self.error = None;
         cx.notify();

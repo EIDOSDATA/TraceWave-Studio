@@ -53,10 +53,10 @@ pub(in crate::workspace) struct PendingTargetInput
 
 impl PendingTargetInput
 {
-    /// @brief 도형과 속성 편집기가 원래 수행하는 저장은 확인 후 다시 요청하지 않는다.
+    /// @brief 도형, 속성 및 규칙 한계 편집기가 이미 수행한 저장은 확인 후 다시 요청하지 않는다.
     fn editor_saves(&self) -> bool
     {
-        self.owner.is_some_and(|owner| matches!(owner.editor, Editor::GeometryProperties | Editor::Drawing))
+        self.owner.is_some_and(|owner| matches!(owner.editor, Editor::GeometryProperties | Editor::Drawing | Editor::RuleQuantity))
     }
 
     /// @brief 보조 기술에도 적용한 개정과 버릴 수 있는 초안을 구별해 알린다.
@@ -131,6 +131,10 @@ impl Workspace
                 {
                     view.show_input_error(message);
                 }
+                else if draft.owner.editor == Editor::RuleQuantity
+                {
+                    self.show_rule_quantity_error(message);
+                }
                 else
                 {
                     self.compact_design.show_properties();
@@ -155,6 +159,10 @@ impl Workspace
         let mut applied_revision = None;
         let (owner, title, comparisons, return_focus, editor_applied, error) = if let Some(draft) = design
         {
+            if draft.owner.editor == Editor::RuleQuantity
+            {
+                self.renew_rule_controls();
+            }
             (Some(draft.owner), draft.title, draft.comparisons, draft.focus, draft.applied, None)
         }
         else if let Some(band) = self.band_review(cx)
