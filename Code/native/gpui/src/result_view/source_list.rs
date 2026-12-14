@@ -171,7 +171,30 @@ impl ResultView
                 continue;
             }
             let source = item["source"].clone();
-            let button = selected(source_row(id, title, item, order), title, source == self.detail["source"]);
+            let active = source == self.detail["source"];
+            let button = match self.origins.row(&source)
+            {
+                Some(Ok(origin)) =>
+                {
+                    let stage = super::rf::stage(origin);
+                    let name = format!("RF 검증 · {stage} · {title} · 실행 ID {}", origin.run);
+                    let row = named_control_frame(id, name.clone(), order).flex().flex_col()
+                        .child(stage)
+                        .child(div().text_xs().text_color(rgb(0x455b76))
+                            .child(format!("RF 검증 · {:.8}", origin.run.simple().to_string())));
+                    selected(row, &name, active)
+                }
+                Some(Err(error)) =>
+                {
+                    let run = source["artifact_id"].as_str().unwrap_or_default();
+                    let name = format!("출처 확인 불가 · {title} · 실행 ID {run} · 다시 확인 · {error}");
+                    let row = named_control_frame(id, name.clone(), order).flex().flex_col()
+                        .child(div().text_color(rgb(0x91251e)).child("출처 확인 불가"))
+                        .child(div().text_xs().text_color(rgb(0x455b76)).child(format!("실행 {run:.8} · 재확인")));
+                    selected(row, &name, false)
+                }
+                None => selected(source_row(id, title, item, order), title, active),
+            };
             panel = panel.child(command(target.track(button), cx, move |view, project|
             {
                 view.select(project, source.clone());

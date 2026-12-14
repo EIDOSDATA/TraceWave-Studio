@@ -6,6 +6,7 @@ mod power;
 mod field;
 mod network;
 mod source_list;
+mod rf;
 mod workbench;
 mod smith;
 mod comparison;
@@ -109,6 +110,7 @@ pub(crate) struct ResultView
     matching: MatchingView,
     transform: TransformView,
     source_list: SourceList,
+    origins: rf::Origins,
     empty: empty::EmptyView,
     previous_frequency: FocusHandle,
     next_frequency: FocusHandle,
@@ -122,6 +124,14 @@ impl ResultView
     /// @brief 현재 프로젝트의 결과 목록을 첫 페이지에서 연다.
     pub(crate) fn open(project: &Project, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Box<Self>
     {
+        let mut view = Self::panels(scroll, window, cx);
+        view.read_list(project, 0, Value::Null);
+        view
+    }
+
+    /// @brief 작업에서 직접 열 때에는 사용하지 않을 현재 개정 목록의 출처를 미리 읽지 않는다.
+    fn panels(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Box<Self>
+    {
         let previous_frequency = cx.focus_handle().tab_index(33).tab_stop(true);
         let next_frequency = cx.focus_handle().tab_index(34).tab_stop(true);
         let frequency_anchor = ScrollAnchor::for_handle(scroll.clone());
@@ -129,7 +139,7 @@ impl ResultView
             crate::workspace::scroll_focus_if(&previous_frequency, &frequency_anchor, Window::last_input_was_keyboard, window, cx),
             crate::workspace::scroll_focus_if(&next_frequency, &frequency_anchor, Window::last_input_was_keyboard, window, cx),
         ];
-        let mut view = Self {
+        let view = Self {
             scope: Scope::Current,
             page: Value::Null,
             detail: Value::Null,
@@ -154,13 +164,13 @@ impl ResultView
             transform: TransformView::new(cx),
             source_list: SourceList::new(window, cx),
             empty: empty::EmptyView::new(window, cx),
+            origins: rf::Origins::default(),
             previous_frequency,
             next_frequency,
             frequency_anchor,
             _frequency_scroll: frequency_scroll,
             error: None,
         };
-        view.read_list(project, 0, Value::Null);
         Box::new(view)
     }
 
@@ -229,12 +239,26 @@ impl ResultView
     }
 
     /// @brief 작업 목록에서 선택한 완료 해석의 실제 원본을 결과 화면에 고정한다.
-    pub(crate) fn open_completed_job(&mut self, project: &Project, run: Uuid) -> Option<String>
+    pub(crate) fn open_completed_job(project: &Project, run: Uuid, scroll: &ScrollHandle, window: &mut Window,
+        cx: &mut Context<Workspace>) -> Result<Box<Self>, String>
     {
-        self.tab = Tab::Network;
-        self.open_scope(project, Scope::Solver);
-        self.select(project, json!({"kind":"solver","artifact_id":run}));
-        self.error.clone()
+        let mut view = Self::panels(scroll, window, cx);
+        view.scope = Scope::Solver;
+        view.read_list(project, 0, Value::Null);
+        if let Some(error) = view.error.take()
+        {
+            return Err(error);
+        }
+        view.select(project, json!({"kind":"solver","artifact_id":run}));
+        if view.error.is_none()
+        {
+            view.reveal_job(project);
+        }
+        match view.error.take()
+        {
+            Some(error) => Err(error),
+            None => Ok(view),
+        }
     }
 
     /// @brief 설계에서 돌아오면 스윕과 고급 분석의 근거를 현재 개정과 다시 대조한다.
@@ -256,6 +280,7 @@ impl ResultView
         self.export.reset();
         self.transform.reset_selection();
         self.page = Value::Null;
+        self.origins = rf::Origins::default();
         self.detail = Value::Null;
         self.metrics = Value::Null;
         self.frequency = 0;
@@ -307,6 +332,7 @@ impl ResultView
         {
             Ok(page) =>
             {
+                self.origins.refresh(project, &page, empty::attempt(project, self.scope).as_ref());
                 self.empty.remember_publication(project, self.scope, &page);
                 self.page = page;
                 self.error = None;
@@ -318,7 +344,7 @@ impl ResultView
     /// @brief 표의 원본과 고정 식별자를 코어에 보내고 기록된 관측값만 읽는다.
     fn select(&mut self, project: &Project, source: Value)
     {
-        let description = project.describe_result(&source);
+        let description = self.origins.select(project, &source).and_then(|_| project.describe_result(&source));
         if self.docked() && let Ok(detail) = &description
             && workbench::same_result(&self.detail, detail)
         {
@@ -464,9 +490,11 @@ impl ResultView
         };
         let planes = array(&self.detail["descriptor"]["reference_planes"]).iter()
             .filter_map(Value::as_str).collect::<Vec<_>>();
+        let origin = self.origins.selected(&self.detail);
         div().flex().flex_col().gap_2()
+            .when_some(origin, |panel, item| panel.child(rf::properties(item, self.detail["is_current_design"] == true)))
             .child(status("result-selection", self.detail["label"].as_str().unwrap_or_default().to_owned()))
-            .child(status("result-revision", format!("입력 개정 {revision_id} · {revision_status}")))
+            .when(origin.is_none(), |panel| panel.child(status("result-revision", format!("입력 개정 {revision_id} · {revision_status}"))))
             .when_some(self.detail["source"]["snapshot_id"].as_str(), |panel, id|
                 panel.child(status("result-snapshot", format!("보존 스냅샷 {id}"))))
             .child(status("result-dataset-digest", format!("자료 SHA-256 {}",

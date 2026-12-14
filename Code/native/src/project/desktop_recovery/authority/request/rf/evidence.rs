@@ -64,8 +64,8 @@ fn assessment(root: &Path, folder: &str, entry: &Value, plan: &Value, report: &V
     Ok((summary, view))
 }
 
-/// @brief 프로젝트 사본의 현재 이름과 별도로 원래 소유 폴더와 모든 판정의 고유 ID를 확인한다.
-pub(super) fn verify(path: &Path, header: &DesktopProjectHeader, state: &State, entry: &Value) -> Result<(Value, Vec<Value>)>
+/// @brief 결과의 실행 범위는 판정 보고서 게시 여부와 독립적으로 등록 계획과 스냅샷에서 확인한다.
+pub(super) fn definition(root: &Path, header: &DesktopProjectHeader, state: &State, entry: &Value) -> Result<(Value, String)>
 {
     let id = original::identity(&entry["id"])?;
     let reference = &entry["definition"];
@@ -73,10 +73,17 @@ pub(super) fn verify(path: &Path, header: &DesktopProjectHeader, state: &State, 
     crate::archive::validate_path(uri).map_err(|_| Error::Integrity("RF 검증 정의의 경로가 올바르지 않습니다."))?;
     let prefix = format!("projects/{}", uri.split('/').nth(1).unwrap_or_default());
     let folder = format!("{prefix}/rf-validations/{id}");
-    let root = path.canonicalize()?;
-    let plan = read(&root, &format!("{folder}/definition.json"), reference)?;
+    let plan = read(root, &format!("{folder}/definition.json"), reference)?;
     check_plan(entry, &plan, header.project_id)?;
-    original::snapshot(&root, header, state, &entry["snapshot"], &prefix)?;
+    original::snapshot(root, header, state, &entry["snapshot"], &prefix)?;
+    Ok((plan, folder))
+}
+
+/// @brief 프로젝트 사본의 현재 이름과 별도로 원래 소유 폴더와 모든 판정의 고유 ID를 확인한다.
+pub(super) fn verify(path: &Path, header: &DesktopProjectHeader, state: &State, entry: &Value) -> Result<(Value, Vec<Value>)>
+{
+    let root = path.canonicalize()?;
+    let (plan, folder) = definition(&root, header, state, entry)?;
     let mut ids = BTreeSet::new();
     let mut reports = Vec::new();
     let mut known_jobs = BTreeSet::new();

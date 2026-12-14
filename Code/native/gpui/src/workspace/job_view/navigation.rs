@@ -219,21 +219,18 @@ impl Workspace
             cx.notify();
             return;
         }
-        let mut results = ResultView::open(&self.project, &self.scroll, window, cx);
-        if let Some(error) = results.open_completed_job(&self.project, run)
+        match ResultView::open_completed_job(&self.project, run, &self.scroll, window, cx)
         {
-            self.error = Some(error);
-        }
-        else
-        {
-            self.results = Some(results);
-            self.pane = Pane::Results;
-            self.scroll.set_offset(Default::default());
-            self.error = None;
-            if let Some(focus) = self.results_tab_focus.as_ref()
+            Ok(results) =>
             {
+                let focus = results.opened_job_focus();
+                self.results = Some(results);
+                self.pane = Pane::Results;
+                self.scroll.set_offset(Default::default());
+                self.error = None;
                 focus.focus(window, cx);
             }
+            Err(error) => self.error = Some(error),
         }
         cx.notify();
     }

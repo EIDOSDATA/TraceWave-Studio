@@ -160,8 +160,11 @@ impl ResultView
     /// @brief 목록에서 현재 원본을 찾을 수 없으면 첫 번째 선택 가능 항목으로 이동한다.
     pub(super) fn heading(&self, title: &'static str, cx: &mut Context<Workspace>) -> Div
     {
+        let origin = self.origins.selected(&self.detail).filter(|_| matches!(self.tab,
+            Tab::Network | Tab::Smith | Tab::Power | Tab::Pattern | Tab::Polarization | Tab::Field));
         div().flex().flex_wrap().gap_2().items_center().justify_between()
             .child(section_title(title))
+            .when_some(origin, |bar, item| bar.child(super::rf::banner(item)))
             .when(self.docked() && !matches!(self.tab, Tab::Import | Tab::Studies | Tab::Matching) && self.detail.is_object(), |bar|
             {
                 let button = control("network-change-source", "다른 결과 선택", 20);

@@ -41,7 +41,7 @@ impl EmptyView
 }
 
 /// @brief 서로 다른 범위에 속한 작업을 현재 개정의 해석으로 표시하지 않는다.
-fn attempt(project: &Project, scope: Scope) -> Option<DesktopSolverAttempt>
+pub(super) fn attempt(project: &Project, scope: Scope) -> Option<DesktopSolverAttempt>
 {
     match scope
     {
@@ -94,7 +94,11 @@ impl ResultView
         let offset = self.page["offset"].as_u64().unwrap_or_default() as usize;
         let previous_error = self.error.take();
         let previous_hash = self.page["catalog_hash"].clone();
-        self.read_list(project, offset, Value::Null);
+        self.read_list(project, 0, Value::Null);
+        if self.error.is_none() && offset > 0 && self.page["total"].as_u64().is_some_and(|total| offset < total as usize)
+        {
+            self.read_list(project, offset, self.page["catalog_hash"].clone());
+        }
         if self.error.is_none() && (self.detail.is_object() || self.page["catalog_hash"] == previous_hash)
         {
             self.error = previous_error;
@@ -123,15 +127,24 @@ impl ResultView
     pub(super) fn unselected(&self, project: &Project, cx: &mut Context<Workspace>) -> Div
     {
         let job = attempt(project, self.scope);
+        let origin = job.as_ref().and_then(|job| self.origins.latest(job.job));
         let publication = self.empty.publication.filter(|record|
         {
-            job.as_ref().is_some_and(|job| record.matches(job))
+            !matches!(origin, Some(Err(_))) && job.as_ref().is_some_and(|job| record.matches(job))
         });
         let items = array(&self.page["items"]);
         let selectable = items.iter().any(|row| row["has_dataset"] == true || row["revision_label"].is_string());
         let (title, next) = if self.error.is_some()
         {
             ("결과 원본을 읽을 수 없습니다.", "오류에 표시된 원본 또는 보존 경로를 확인하십시오.")
+        }
+        else if let Some(Err(_)) = origin
+        {
+            ("해석 출처 확인 불가", "검증 계획과 원문이 함께 있는 보존 사본에서 확인하세요.")
+        }
+        else if let Some(Ok(_)) = origin
+        {
+            super::rf::message(job.as_ref(), publication.is_some())
         }
         else
         {
@@ -143,6 +156,11 @@ impl ResultView
                 .role(Role::Status).aria_label(title).font_weight(FontWeight::SEMIBOLD)
                 .text_lg().text_color(rgb(0x20344c)).child(title))
             .child(label("result-empty-next", next.to_owned()))
+            .when_some(origin.filter(|_| self.error.is_none()), |card, origin| match origin
+            {
+                Ok(item) => card.child(super::rf::attempt_card(item)),
+                Err(error) => card.child(label("result-empty-origin-error", error.clone()).text_color(rgb(0x91251e))),
+            })
             .when_some(job.as_ref(), |card, job| card.child(attempt_context(job)))
             .child(self.empty.actions(job.as_ref(), publication, selectable, !self.has_edit_draft(), cx));
         div().w_full().min_w_0().flex_grow(1.).flex().flex_col().gap_3().child(center)
