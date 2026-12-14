@@ -1,6 +1,6 @@
 //! @brief 화면에 표시할 원본 위치와 관통 범위, 슬롯 경로 및 원문 미정값을 검사한다.
 
-use super::{Uuid, json, position, values};
+use super::{PAGE, Page, Uuid, json, position, values};
 
 /// @brief 표시 순서와 목록 길이가 바뀌어도 사라진 원본을 임의의 같은 순번으로 연결하지 않는다.
 #[test]
@@ -44,4 +44,38 @@ fn drill_missing_values_and_partial_span_never_invent_an_output()
     assert_eq!(values::destination(&via), "생성 파일 미확정");
     assert_eq!(values::path(&via), "XNC 좌표 미확정");
     assert_eq!(values::plating(&via), "도금 미정");
+}
+
+/// @brief 같은 쪽의 선택은 보존하고 다른 쪽을 다녀온 이전 요청은 동일한 원본이어도 거절한다.
+#[test]
+fn drill_page_expires_only_when_leaving_the_page()
+{
+    let drills: Vec<_> = (1..=PAGE + 1).map(|id| json!({"id":Uuid::from_u128(id as u128)})).collect();
+    let mut page = Page::default();
+    let first = page.id;
+    let slot = Uuid::from_u128(2);
+    let last = Uuid::from_u128((PAGE + 1) as u128);
+    assert!(page.select(first, &drills, 1, slot));
+    assert_eq!(page.id, first);
+    assert!(page.select(first, &drills, PAGE, last));
+    let second = page.id;
+    assert_ne!(first, second);
+    assert!(!page.select(first, &drills, 1, slot));
+    assert_eq!(page.selected, Some(last));
+    assert!(page.select(second, &drills, 0, Uuid::from_u128(1)));
+    assert_ne!(first, page.id);
+    assert!(!page.select(first, &drills, PAGE, last));
+    assert!(!page.select(page.id, &drills, 0, slot));
+    assert!(!page.select(page.id, &drills, drills.len(), slot));
+    assert_eq!(page.selected, Some(Uuid::from_u128(1)));
+}
+
+/// @brief 표에서 미정 공구와 완성 지름 또는 폭과 전체 길이를 다른 항목으로 분리한다.
+#[test]
+fn drill_table_separates_tool_from_hole_and_slot()
+{
+    let hole = json!({"finished_diameter_mm":1.0});
+    let slot = json!({"kind":"capsule","tool_diameter_mm":0.46,"finished_width_mm":0.4,"finished_length_mm":1.1});
+    assert_eq!(values::dimensions(&hole), ["공구 미정", "지름 1 mm"]);
+    assert_eq!(values::dimensions(&slot), ["공구 0.46 mm", "폭 0.4 mm", "길이 1.1 mm"]);
 }

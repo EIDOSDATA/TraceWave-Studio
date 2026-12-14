@@ -5,12 +5,12 @@ use crate::workspace::{control_frame_base, label, section_title};
 use gpui::{Context, Div, Role, div, prelude::*, rgb};
 
 /// @brief 좁은 작업대에서도 각 열 안에서만 내용을 줄바꿈한다.
-fn columns(cells: [String; 5]) -> Div
+fn columns(cells: [Div; 5]) -> Div
 {
     div().min_w_0().w_full().grid().grid_cols(12).gap_1().items_center()
-        .children(cells.into_iter().zip([3, 2, 3, 2, 2]).map(|(text, span)|
+        .children(cells.into_iter().zip([3, 2, 3, 2, 2]).map(|(cell, span)|
         {
-            div().min_w_0().col_span(span).child(text)
+            cell.min_w_0().col_span(span)
         }))
 }
 
@@ -23,8 +23,8 @@ impl OutputView
         let total = drills.len();
         let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2()
             .child(section_title("드릴 교환"))
-            .child(label("pcb-drill-heading", "원본 객체 · 도금 · 공구 · 완성 치수 · 출력 파일 역할".to_owned()));
-        let Some(current) = position(drills, self.pcb.drill.selected) else
+            .child(label("pcb-drill-heading", "행을 선택하면 오른쪽에서 원본 공구와 완성 치수를 비교할 수 있습니다.".to_owned()));
+        let Some(current) = position(drills, self.pcb.drill.page.selected) else
         {
             return panel.child(label("pcb-drill-empty", "고정 원본에 드릴 객체가 없습니다.".to_owned()));
         };
@@ -33,7 +33,7 @@ impl OutputView
             .role(Role::Group).aria_label("드릴 원본과 형식 검토").w_full().min_w_0()
             .flex().flex_col().border_1().border_color(rgb(0xd5deea))
             .child(div().px_2().py_1().bg(rgb(0xe8edf4)).child(columns(
-                ["원본 객체", "도금", "공구와 완성 홀", "출력 역할", "검토"].map(str::to_owned))));
+                ["원본 객체", "도금", "공구와 완성 치수", "출력 파일", "검토"].map(|heading| div().child(heading)))));
         for (index, row) in drills.iter().enumerate().skip(start).take(PAGE)
         {
             let mut name = values::description(row);
@@ -42,12 +42,22 @@ impl OutputView
                 name.push_str(" · 선택됨");
             }
             let file = row["output"]["file"].as_str().unwrap_or("미확정");
+            let object = row["name"].as_str().unwrap_or("홀");
+            let title = if index == current
+            {
+                format!("선택 · {object}")
+            }
+            else
+            {
+                object.to_owned()
+            };
             let cells = [
-                row["name"].as_str().unwrap_or("홀").to_owned(),
-                values::plating(row).to_owned(),
-                format!("공구 {} · {}", mm(&row["tool_diameter_mm"]), values::finished(row)),
-                file.to_owned(),
-                values::check(row).to_owned(),
+                div().child(title),
+                div().child(values::plating(row)),
+                div().flex().flex_wrap().gap_x_2()
+                    .children(values::dimensions(row).into_iter().map(|field| div().min_w_0().child(field))),
+                div().child(file.to_owned()),
+                div().child(values::check(row)),
             ];
             let button = control_frame_base(format!("pcb-drill-row-{index}"), name, 188 + (index % PAGE) as isize)
                 .min_w_0().w_full().border_1().border_color(rgb(0xe4e9f0)).py_2().text_sm()
@@ -71,8 +81,12 @@ impl OutputView
         {
             "전층 묶음 생성 차단"
         };
-        panel = panel.child(table)
-            .when(total > PAGE, |panel| panel.child(self.drill_pages(start, total, cx)))
+        let visit = self.visit.id();
+        let page = self.pcb.drill.page.id;
+        let controls = div().id(format!("pcb-drill-controls-{visit}-{page}"))
+            .min_w_0().w_full().flex().flex_col().gap_2().child(table)
+            .when(total > PAGE, |group| group.child(self.drill_pages(start, total, cx)));
+        panel = panel.child(controls)
             .child(label("pcb-drill-count", format!(
                 "드릴 {total}개 · PTH {pth}개 · NPTH {npth}개 · 슬롯 {slots}개 · 공구 미정 {unknown}개")))
             .child(label("pcb-drill-mode", format!("XNC와 Excellon · 기판 원점 · mm · 도금별 분리 · {status}")))
@@ -87,7 +101,7 @@ impl OutputView
     pub(in crate::output_view::pcb) fn drill_basis(&self) -> Div
     {
         let drills = rows(&self.preview["desktop_cam"]["drills"]);
-        let Some(index) = position(drills, self.pcb.drill.selected) else
+        let Some(index) = position(drills, self.pcb.drill.page.selected) else
         {
             return div();
         };

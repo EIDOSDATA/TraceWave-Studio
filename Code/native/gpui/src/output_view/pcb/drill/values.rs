@@ -26,6 +26,23 @@ pub(super) fn finished(row: &Value) -> String
     }
 }
 
+/// @brief 공구와 완성 치수를 값과 단위가 함께 이동하는 항목으로 나눈다.
+pub(super) fn dimensions(row: &Value) -> Vec<String>
+{
+    let tool = mm(&row["tool_diameter_mm"]);
+    if row["kind"] == "capsule"
+    {
+        let width = mm(&row["finished_width_mm"]);
+        let length = mm(&row["finished_length_mm"]);
+        vec![format!("공구 {tool}"), format!("폭 {width}"), format!("길이 {length}")]
+    }
+    else
+    {
+        let diameter = mm(&row["finished_diameter_mm"]);
+        vec![format!("공구 {tool}"), format!("지름 {diameter}")]
+    }
+}
+
 /// @brief 실제 출력기가 파일을 확정한 객체에만 경로와 파일 역할을 표시한다.
 pub(super) fn destination(row: &Value) -> String
 {

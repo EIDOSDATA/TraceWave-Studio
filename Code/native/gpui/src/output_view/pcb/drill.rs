@@ -9,9 +9,35 @@ mod values;
 #[cfg(test)]
 mod tests;
 
+/// @brief 같은 쪽 안에서 초점 이동을 허용하고 쪽을 떠나면 기존 행과 이동 단추를 함께 만료시킨다.
+#[derive(Default)]
+struct Page
+{
+    id: Uuid,
+    selected: Option<Uuid>,
+}
+
+impl Page
+{
+    /// @brief 목록이 길어 앞뒤로 이동해도 돌아오기 전에 만든 요청을 재사용하지 않는다.
+    fn select(&mut self, page: Uuid, drills: &[Value], index: usize, source: Uuid) -> bool
+    {
+        if self.id != page || drills.get(index).and_then(|row| uuid(&row["id"])) != Some(source)
+        {
+            return false;
+        }
+        if position(drills, self.selected).is_some_and(|current| current / PAGE != index / PAGE)
+        {
+            self.id = Uuid::new_v4();
+        }
+        self.selected = Some(source);
+        true
+    }
+}
+
 pub(super) struct Selection
 {
-    selected: Option<Uuid>,
+    page: Page,
     items: [FocusTarget; PAGE],
     pages: [FocusTarget; 2],
 }
@@ -23,7 +49,7 @@ impl Selection
     {
         Self
         {
-            selected: None,
+            page: Page::default(),
             items: std::array::from_fn(|index| FocusTarget::new(188 + index as isize, window, cx)),
             pages: [196, 197].map(|order| FocusTarget::new(order, window, cx)),
         }
@@ -32,7 +58,7 @@ impl Selection
     /// @brief 봉인본을 바꾼 뒤 이전 선택을 새 객체에 이월하지 않는다.
     pub(super) fn reset(&mut self)
     {
-        self.selected = None;
+        self.page = Page::default();
     }
 }
 
@@ -49,25 +75,33 @@ impl OutputView
     pub(in crate::output_view::pcb) fn drill_focus(&self) -> Option<FocusHandle>
     {
         let drills = rows(&self.preview["desktop_cam"]["drills"]);
-        let index = position(drills, self.pcb.drill.selected)?;
+        let index = position(drills, self.pcb.drill.page.selected)?;
         Some(self.pcb.drill.items[index % PAGE].handle())
     }
 
     /// @brief 이전 검토에서 전달된 입력이 현재 쪽의 다른 객체를 가리키지 않게 한다.
     fn drill_action(&self, button: Stateful<Div>, index: usize, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
+        let visit = self.visit.id();
+        let page = self.pcb.drill.page.id;
         let id = uuid(&self.preview["desktop_cam"]["drills"][index]["id"]);
         let token = self.preview["review_hash"].as_str().map(str::to_owned);
         command(button, cx, move |view, _, _|
         {
-            let current = uuid(&view.preview["desktop_cam"]["drills"][index]["id"]);
+            let (Some(source), Some(hash)) = (id, token.as_deref()) else
+            {
+                return Ok(None);
+            };
             if view.mode != Mode::Pcb || view.pcb.tab != Tab::Drill || !view.detail.is_null()
-                || id.is_none() || current != id || token.is_none()
-                || view.preview["review_hash"].as_str() != token.as_deref()
+                || view.visit.id() != visit || view.preview["review_hash"].as_str() != Some(hash)
             {
                 return Ok(None);
             }
-            view.pcb.drill.selected = id;
+            let drills = rows(&view.preview["desktop_cam"]["drills"]);
+            if !view.pcb.drill.page.select(page, drills, index, source)
+            {
+                return Ok(None);
+            }
             Ok(view.drill_focus())
         })
     }
