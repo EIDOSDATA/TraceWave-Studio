@@ -20,8 +20,8 @@ pub(super) fn saved(request: &Value, edit: Option<&super::FocusTarget>, cx: &mut
     }
     let items = [
         ("frequency", "기록 주파수", frequencies(&request["frequency_hz"])),
-        ("theta", "theta 간격", shown(&request["theta_step_deg"], "°")),
-        ("phi", "phi 간격", shown(&request["phi_step_deg"], "°")),
+        ("theta", "극각 θ 간격", shown(&request["theta_step_deg"], "°")),
+        ("phi", "방위각 φ 간격", shown(&request["phi_step_deg"], "°")),
         ("clearance", "기판과 폐곡면 사이 거리", request.get("box_clearance_mm").map_or_else(|| "자동 배치".to_owned(),
             |value| shown(value, "mm"))),
     ];
@@ -32,11 +32,12 @@ pub(super) fn saved(request: &Value, edit: Option<&super::FocusTarget>, cx: &mut
 /// @brief 네이티브 준비가 확정한 각도 표본과 폐곡면의 기판·PML 간격을 표시한다.
 pub(super) fn calculated(recording: &Value) -> Div
 {
-    let angles = [("theta_deg", "theta"), ("phi_deg", "phi")].into_iter().map(|(key, title)| {
+    let angles = [("theta_deg", "theta", "극각 θ"), ("phi_deg", "phi", "방위각 φ")].into_iter().map(|(key, id, title)|
+    {
         let values = rows(&recording[key]);
         let first = values.first().map_or_else(|| "미정".to_owned(), |value| shown(value, "°"));
         let last = values.last().map_or_else(|| "미정".to_owned(), |value| shown(value, "°"));
-        (format!("solver-radiation-samples-{title}"), vec![title.to_owned(), first, last, values.len().to_string()])
+        (format!("solver-radiation-samples-{id}"), vec![title.to_owned(), first, last, values.len().to_string()])
     }).collect();
     let explicit = recording.get("box_clearance_request_mm").is_some();
     let axes = AXES.into_iter().enumerate().map(|(index, (_, axis))| {

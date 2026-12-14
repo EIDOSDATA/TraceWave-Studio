@@ -1,22 +1,28 @@
 //! @brief NF2FF 기록 주파수와 폐곡면 설정을 새 이름의 조건으로 편집한다.
 
-use super::{Workspace, control, label, rows, section_title, termination::output_number, text, uuid};
-use crate::{note::Note, workspace::scroll_focus};
-use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
-    div, prelude::*, px, rgb};
-use serde_json::{Value, json};
+use super::{Workspace, control, departure::AppliedInput, label, output_controls::choice, rows, section_title, text, uuid};
+use crate::note::Note;
+use crate::workspace::{FocusTarget, TargetDeparture, input_review::Comparison};
+use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*};
+use serde_json::Value;
 use tracewave_core::{Error, MoveReceipt, Project, Result};
 use uuid::Uuid;
+
+mod departure;
+mod feedback;
+mod values;
+
+pub(super) use feedback::guidance;
 
 const FREQUENCY_PATH: &str = "settings.radiation.frequency_hz";
 const FIELDS: [(&str, &str, &str); 7] = [
     ("solver-radiation-name", "새 조건 이름", "condition.name"),
     ("solver-radiation-hz-1", "주파수 1 (Hz)", FREQUENCY_PATH),
-    ("solver-radiation-hz-2", "주파수 2 (Hz, 선택)", FREQUENCY_PATH),
-    ("solver-radiation-hz-3", "주파수 3 (Hz, 선택)", FREQUENCY_PATH),
-    ("solver-radiation-theta-step", "theta 간격 (°)", "settings.radiation.theta_step_deg"),
-    ("solver-radiation-phi-step", "phi 간격 (°)", "settings.radiation.phi_step_deg"),
-    ("solver-radiation-clearance-mm", "기판과 폐곡면 사이 거리 (mm, 비우면 자동)", "settings.radiation.box_clearance_mm"),
+    ("solver-radiation-hz-2", "주파수 2 (Hz, 선택)", "settings.radiation.frequency_hz[1]"),
+    ("solver-radiation-hz-3", "주파수 3 (Hz, 선택)", "settings.radiation.frequency_hz[2]"),
+    ("solver-radiation-theta-step", "극각 θ 간격 (°)", "settings.radiation.theta_step_deg"),
+    ("solver-radiation-phi-step", "방위각 φ 간격 (°)", "settings.radiation.phi_step_deg"),
+    ("solver-radiation-clearance-mm", "기판과 폐곡면 사이 거리 (mm)", "settings.radiation.box_clearance_mm"),
 ];
 const RECORDING: [(&str, &str, bool); 2] = [
     ("solver-radiation-off", "기록 안 함", false),
@@ -31,22 +37,30 @@ pub(super) struct RadiationDraft
     command: Uuid,
     enabled: bool,
     inputs: [Entity<Note>; FIELDS.len()],
-    input_anchors: [ScrollAnchor; FIELDS.len()],
-    option_focus: [FocusHandle; RECORDING.len()],
-    option_anchor: ScrollAnchor,
-    action_focus: [FocusHandle; 2],
-    action_anchor: ScrollAnchor,
-    _scroll: Vec<Subscription>,
+    band: [f64; 2],
+    initial: [String; FIELDS.len()],
+    initial_enabled: bool,
+    rejected: Option<(Vec<Comparison>, FocusHandle)>,
+    input_focus: [FocusTarget; FIELDS.len()],
+    option_focus: [FocusTarget; RECORDING.len()],
+    action_focus: [FocusTarget; 2],
 }
 
 impl RadiationDraft
 {
-    fn new(condition: &Value, revision: Uuid, scroll: &ScrollHandle, window: &mut Window,
+    /// @brief 읽어 온 해석 대역과 원문을 고정하고 변경한 항목만 새 조건에 담는다.
+    fn new(condition: &Value, revision: Uuid, window: &mut Window,
         cx: &mut Context<Workspace>) -> Result<Self>
     {
         let source = uuid(&condition["id"]).ok_or(Error::Integrity("방사 편집의 기준 조건 ID가 없습니다."))?;
         let radiation = &condition["settings"]["radiation"];
-        let inputs = std::array::from_fn(|index| {
+        let frequency = &condition["settings"]["frequency_hz"];
+        let [Some(start), Some(stop)] = ["start", "stop"].map(|key| frequency[key].as_f64()) else
+        {
+            return Err(Error::Integrity("기준 조건에 해석 대역이 없습니다."));
+        };
+        let inputs = std::array::from_fn(|index|
+        {
             let (id, title, _) = FIELDS[index];
             let initial = match index
             {
@@ -60,52 +74,56 @@ impl RadiationDraft
             let tab = if index == 0 { 34 } else { 36 + index as isize };
             cx.new(|cx| Note::new(id, title, cx).with_tab_index(tab).with_value(value))
         });
-        let input_anchors = std::array::from_fn(|_| ScrollAnchor::for_handle(scroll.clone()));
-        let option_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let action_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let mut subscriptions: Vec<_> = inputs.iter().zip(&input_anchors).map(|(input, anchor)| {
-            let handle = input.read(cx).focus.clone();
-            scroll_focus(&handle, anchor, window, cx)
-        }).collect();
-        let mut focus = |tab, anchor: &ScrollAnchor| {
-            let handle = cx.focus_handle().tab_index(tab).tab_stop(true);
-            subscriptions.push(scroll_focus(&handle, anchor, window, cx));
-            handle
-        };
-        let option_focus = std::array::from_fn(|index| focus(35 + index as isize, &option_anchor));
-        let action_focus = std::array::from_fn(|index| focus(43 + index as isize, &action_anchor));
-        Ok(Self { revision, source, source_name: text(&condition["name"]).to_owned(), command: Uuid::new_v4(),
-            enabled: radiation.is_object(), inputs, input_anchors, option_focus, option_anchor, action_focus, action_anchor,
-            _scroll: subscriptions })
+        let initial = inputs.each_ref().map(|input| input.read(cx).value().to_owned());
+        let enabled = radiation.is_object();
+        let input_focus = inputs.each_ref().map(|input| FocusTarget::for_input(input.read(cx).focus.clone(), window, cx));
+        let option_focus = std::array::from_fn(|index| FocusTarget::new(35 + index as isize, window, cx));
+        let action_focus = std::array::from_fn(|index| FocusTarget::new(43 + index as isize, window, cx));
+        Ok(Self
+        {
+            revision, source, source_name: text(&condition["name"]).to_owned(), command: Uuid::new_v4(),
+            enabled, band: [start, stop], inputs, initial, initial_enabled: enabled, rejected: None,
+            input_focus, option_focus, action_focus,
+        })
     }
 
+    /// @brief 같은 초안에서 거절된 값에만 오류를 붙이고 숨은 입력과 Tab 순서를 분리한다.
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
+        let error = error.filter(|_|
+        {
+            self.rejected.as_ref().is_none_or(|(rows, _)|
+            {
+                self.review_input(cx).is_some_and(|input| input.comparisons == *rows)
+            })
+        });
         div().flex().flex_col().gap_2()
             .child(section_title("새 방사 기록 조건 편집"))
             .child(label("solver-radiation-source", format!("기준 조건 {}", self.source_name)))
-            .child(self.input(0))
-            .child(div().id("solver-radiation-enable").anchor_scroll(Some(self.option_anchor.clone()))
-                .flex().flex_wrap().gap_2().role(Role::Group).aria_label("NF2FF 방사 기록 선택")
-                .children(RECORDING.into_iter().enumerate().map(|(index, (id, title, enabled))| {
-                    let selected = self.enabled == enabled;
-                    control(id, title, 35 + index as isize).track_focus(&self.option_focus[index]).role(Role::RadioButton)
-                        .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
-                        .on_click(cx.listener(move |view, _, _, cx| view.set_radiation_enabled(enabled, cx)))
+            .child(self.input(0, error))
+            .child(div().id("solver-radiation-enable").flex().flex_wrap().gap_2()
+                .role(Role::Group).aria_label("NF2FF 방사 기록 선택")
+                .children(RECORDING.into_iter().enumerate().map(|(index, (id, title, enabled))|
+                {
+                    self.option_focus[index].track(choice(id, title, 35 + index as isize, self.enabled == enabled)
+                        .on_click(cx.listener(move |view, _, _, cx| view.set_radiation_enabled(enabled, cx))))
                 })))
             .when(self.enabled, |pane| pane
-                .child(div().flex().flex_wrap().gap_2().children((1..=3).map(|index| self.input(index))))
+                .child(label("solver-radiation-band", format!(
+                    "{}~{} Hz 안에서 작은 값부터 최대 3개까지 입력하세요.", self.band[0], self.band[1])))
+                .child(div().flex().flex_wrap().gap_2().children((1..=3).map(|index| self.input(index, error))))
                 .child(label("solver-radiation-allowed-steps", "각도 간격은 5°, 10°, 15°, 30°를 지원합니다.".to_owned()))
-                .child(div().flex().flex_wrap().gap_2().children((4..=5).map(|index| self.input(index))))
-                .child(self.input(6)))
-            .when_some(error, |pane, error| pane.child(div().id("solver-radiation-edit-error").accessibility_id("solver-radiation-edit-error")
-                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
-            .child(div().id("solver-radiation-actions").anchor_scroll(Some(self.action_anchor.clone())).flex().flex_wrap().gap_2()
-                .child(control("solver-radiation-apply", "새 방사 조건 적용", 43).track_focus(&self.action_focus[0])
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_radiation_draft(window, cx))))
-                .child(control("solver-radiation-cancel", "취소", 44).track_focus(&self.action_focus[1])
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_radiation_draft(window, cx)))))
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                .child(div().flex().flex_wrap().gap_2().children((4..=5).map(|index| self.input(index, error))))
+                .child(label("solver-radiation-auto", "거리를 비우면 폐곡면을 자동 배치합니다.".to_owned()))
+                .child(self.input(6, error)))
+            .children(feedback::other(error))
+            .child(div().id("solver-radiation-actions").flex().flex_wrap().gap_2()
+                .child(self.action_focus[0].track(control("solver-radiation-apply", "새 방사 조건 적용", 43)
+                    .on_click(cx.listener(|view, _, window, cx| view.apply_radiation_draft(window, cx)))))
+                .child(self.action_focus[1].track(control("solver-radiation-cancel", "취소", 44)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_radiation_draft(window, cx))))))
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx|
+            {
                 if event.keystroke.key == "escape" && view.conditions.as_ref().and_then(|view| view.radiation_draft.as_ref())
                     .is_some_and(|draft| !draft.composing(cx))
                 {
@@ -115,46 +133,13 @@ impl RadiationDraft
             }))
     }
 
-    fn input(&self, index: usize) -> gpui::Stateful<Div>
-    {
-        div().id(("solver-radiation-input-group", index)).anchor_scroll(Some(self.input_anchors[index].clone()))
-            .flex_1().min_w(px(220.)).child(self.inputs[index].clone())
-    }
-
+    /// @brief 문자 조합 도중에 버튼이 초안의 값을 숨기지 않게 한다.
     fn composing(&self, cx: &Context<Workspace>) -> bool
     {
         self.inputs.iter().any(|input| input.read(cx).committed_value().is_none())
     }
 
-    /// @brief 비워 둔 선택 주파수와 자동 폐곡면은 저장 원문에서 생략한다.
-    fn request(&self, cx: &Context<Workspace>) -> Result<Option<Value>>
-    {
-        if !self.enabled
-        {
-            return Ok(None);
-        }
-        let [_, first, second, third, theta, phi, clearance] = self.inputs.each_ref().map(|input| input.read(cx).value().trim());
-        let mut frequencies = vec![output_number(first, FREQUENCY_PATH)?];
-        if !second.is_empty() || !third.is_empty()
-        {
-            frequencies.push(output_number(second, "settings.radiation.frequency_hz[1]")?);
-        }
-        if !third.is_empty()
-        {
-            frequencies.push(output_number(third, "settings.radiation.frequency_hz[2]")?);
-        }
-        let step = |input: &str, path| input.parse::<u64>().map_err(|_| Error::FieldContext {
-            cause: Box::new(Error::Unit("각도 간격을 정수로 입력하십시오.")), path,
-        });
-        let mut request = json!({"frequency_hz":frequencies,"theta_step_deg":step(theta, FIELDS[4].2)?,
-            "phi_step_deg":step(phi, FIELDS[5].2)?});
-        if !clearance.is_empty()
-        {
-            request["box_clearance_mm"] = output_number(clearance, FIELDS[6].2)?;
-        }
-        Ok(Some(request))
-    }
-
+    /// @brief 코어에서 기준 개정과 전체 조건을 검증한 뒤 새 명령을 적용한다.
     fn apply(&self, project: &mut Project, cx: &Context<Workspace>) -> Result<MoveReceipt>
     {
         if self.composing(cx)
@@ -164,29 +149,11 @@ impl RadiationDraft
         let request = self.request(cx)?;
         project.apply_desktop_solver_radiation(self.revision, self.source, self.command, self.inputs[0].read(cx).value(), request.as_ref())
     }
-
-    fn focus_error(&self, error: &Error, window: &mut Window, cx: &mut Context<Workspace>) -> String
-    {
-        if let Error::FieldContext { path, .. } = error
-        {
-            let index = match *path
-            {
-                "settings.radiation.frequency_hz[1]" => Some(2),
-                "settings.radiation.frequency_hz[2]" => Some(3),
-                _ => FIELDS.iter().position(|(_, _, field)| field == path),
-            };
-            if let Some(index) = index
-            {
-                self.inputs[index].read(cx).focus.clone().focus(window, cx);
-            }
-            return format!("{error} · {path}");
-        }
-        error.to_string()
-    }
 }
 
 impl Workspace
 {
+    /// @brief 현재 선택과 저장 개정에 연결된 방사 기록 양식을 연다.
     pub(super) fn open_radiation_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
@@ -201,7 +168,7 @@ impl Workspace
         {
             return;
         };
-        match RadiationDraft::new(condition, revision, &self.scroll, window, cx)
+        match RadiationDraft::new(condition, revision, window, cx)
         {
             Ok(draft) =>
             {
@@ -215,6 +182,7 @@ impl Workspace
         cx.notify();
     }
 
+    /// @brief 기록을 껐다가 켜도 기존 입력과 수치 표현을 보존한다.
     fn set_radiation_enabled(&mut self, enabled: bool, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.conditions
@@ -226,27 +194,31 @@ impl Workspace
                     return;
                 }
                 draft.enabled = enabled;
+                draft.rejected = None;
                 view.error = None;
                 cx.notify();
             }
         }
     }
 
-    fn apply_radiation_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 적용과 저장의 경계에서 새 조건 ID와 수정 중이던 값을 유지한다.
+    pub(super) fn apply_radiation_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
         {
             return;
         };
-        let Some(draft) = &view.radiation_draft else
+        let Some(draft) = &mut view.radiation_draft else
         {
             return;
         };
-        self.scroll.set_offset(Default::default());
+        let review = draft.review_input(cx);
         match draft.apply(&mut self.project, cx)
         {
             Ok(receipt) =>
             {
+                self.scroll.set_offset(Default::default());
+                view.applied_input = review.map(AppliedInput::new);
                 view.pending = Some((draft.command, receipt.new_revision));
                 view.radiation_draft = None;
                 view.error = None;
@@ -255,12 +227,27 @@ impl Workspace
                     focus.focus(window, cx);
                 }
             }
-            Err(error) => view.error = Some(draft.focus_error(&error, window, cx)),
+            Err(error) =>
+            {
+                let (message, focus) = draft.focus_error(&error, window, cx);
+                view.error = Some(message);
+                draft.rejected = review.zip(focus).map(|(form, focus)| (form.comparisons, focus));
+            }
         }
         cx.notify();
     }
 
+    /// @brief 편집 취소와 Esc도 작업 전환과 같은 확인 절차를 따른다.
     fn cancel_radiation_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if !self.request_target_departure(TargetDeparture::Dismiss, window, cx)
+        {
+            self.discard_radiation_draft(window, cx);
+        }
+    }
+
+    /// @brief 명시적으로 버리거나 실제 변경이 없을 때만 기준 조건으로 복귀한다.
+    pub(in crate::workspace) fn discard_radiation_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.conditions
         {

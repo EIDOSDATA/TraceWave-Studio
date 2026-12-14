@@ -20,6 +20,7 @@ pub(super) enum Editor
     PortConditions,
     SolverGrid,
     SolverField,
+    SolverRadiation,
 }
 
 /// @brief 적용 도중 저장만 실패한 경우 원래 명령을 재실행하지 않는다.
@@ -136,6 +137,8 @@ impl Workspace
             (Editor::SolverGrid, false) => self.discard_grid_draft(window, cx),
             (Editor::SolverField, true) => return self.apply_reviewed_field(window, cx),
             (Editor::SolverField, false) => self.discard_field_draft(window, cx),
+            (Editor::SolverRadiation, true) => return self.apply_reviewed_radiation(window, cx),
+            (Editor::SolverRadiation, false) => self.discard_radiation_draft(window, cx),
         }
         if self.object_name.is_some() || self.geometry_draft.is_some() || self.geometry_properties.is_some()
         {

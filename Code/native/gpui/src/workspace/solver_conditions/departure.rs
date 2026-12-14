@@ -33,7 +33,7 @@ impl ConditionsView
     /// @brief 프로젝트 밖에서 적용하는 명령도 열려 있는 해석 조건 초안을 보호한다.
     pub(in crate::workspace) fn editing_conditions(&self) -> bool
     {
-        self.grid_draft.is_some() || self.field_draft.is_some()
+        self.grid_draft.is_some() || self.field_draft.is_some() || self.radiation_draft.is_some()
     }
 
     /// @brief 변경이 없는 양식을 떠날 때 이전 기준 조건으로 만든 편집기를 남기지 않는다.
@@ -43,6 +43,7 @@ impl ConditionsView
         {
             self.grid_draft = None;
             self.field_draft = None;
+            self.radiation_draft = None;
             self.error = None;
         }
     }
@@ -54,7 +55,11 @@ impl ConditionsView
         {
             return draft.review_input(cx);
         }
-        self.field_draft.as_ref()?.review_input(cx)
+        if let Some(draft) = &self.field_draft
+        {
+            return draft.review_input(cx);
+        }
+        self.radiation_draft.as_ref()?.review_input(cx)
     }
 
     /// @brief 조합 중 안내는 현재 입력이 있는 해석 조건 본문에 표시한다.
@@ -100,6 +105,19 @@ impl Workspace
         {
             let error = view.error.as_deref().unwrap_or("필드 기록 조건의 입력을 확인하십시오.");
             return Err(draft.guidance(error));
+        }
+        Ok(())
+    }
+
+    /// @brief 방사 기록의 적용 실패는 해당 초안과 목적지를 보존한 채 표시한다.
+    pub(in crate::workspace) fn apply_reviewed_radiation(&mut self, window: &mut Window, cx: &mut Context<Self>)
+        -> Result<(), String>
+    {
+        self.apply_radiation_draft(window, cx);
+        if let Some(view) = &self.conditions && view.radiation_draft.is_some()
+        {
+            let error = view.error.as_deref().unwrap_or("방사 기록 조건의 입력을 확인하십시오.");
+            return Err(super::radiation_draft::guidance(error));
         }
         Ok(())
     }

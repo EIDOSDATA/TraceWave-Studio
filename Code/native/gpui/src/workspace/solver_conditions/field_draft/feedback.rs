@@ -2,7 +2,7 @@
 
 use super::{FIELDS, FieldDraft, Region};
 use crate::workspace::input_review::input_detail;
-use gpui::{Div, Stateful, div, prelude::*, px};
+use gpui::{Div, Stateful};
 
 /// @brief 개별 축과 수치 입력을 먼저 검증한 뒤 남은 코어의 공통 경로는 기록 주파수에 연결한다.
 pub(super) fn index(path: &str) -> Option<usize>
@@ -44,10 +44,8 @@ impl FieldDraft
     /// @brief 숫자와 수정 안내를 함께 측정하여 좁은 창에서도 한 번에 읽을 수 있게 한다.
     pub(super) fn input(&self, index: usize, error: Option<&str>) -> Div
     {
-        let content = div().id(("solver-field-input-group", index)).flex().flex_col().gap_1()
-            .child(self.inputs[index].clone())
-            .when_some(error.filter(|value| field(value) == Some(index)), |row, value| row.child(notice(value, self.region)));
-        self.input_focus[index].track_input(content).flex_1().min_w(px(210.))
+        let alert = error.filter(|value| field(value) == Some(index)).map(|value| notice(value, self.region));
+        super::super::output_controls::input("solver-field-input-group", index, &self.inputs[index], &self.input_focus[index], alert)
     }
 }
 

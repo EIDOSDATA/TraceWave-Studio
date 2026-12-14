@@ -2,10 +2,11 @@
 
 use super::{AXES, Workspace, control, label, rows, section_title, termination::output_number, text, uuid};
 use super::departure::AppliedInput;
+use super::output_controls::choice;
 use crate::note::Note;
 use crate::workspace::{FocusTarget, TargetDeparture, input_review::Comparison};
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, Window,
-    div, prelude::*, rgb};
+    div, prelude::*};
 use serde_json::{Value, json};
 use tracewave_core::{Error, MoveReceipt, Project, Result};
 use uuid::Uuid;
@@ -45,15 +46,6 @@ impl Region
             _ => FIELDS[index].1,
         }
     }
-}
-
-/// @brief 선택 상태를 배경색 외에도 채운 원으로 구별하고 접근성 이름에는 기호를 붙이지 않는다.
-fn choice(id: &'static str, title: &'static str, order: isize, selected: bool) -> gpui::Stateful<Div>
-{
-    let marker = if selected { "●" } else { "○" };
-    crate::workspace::named_control_frame(id, title, order).role(Role::RadioButton)
-        .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
-        .child(format!("{marker} {title}"))
 }
 
 const REGIONS: [(Region, &str, &str); 5] = [

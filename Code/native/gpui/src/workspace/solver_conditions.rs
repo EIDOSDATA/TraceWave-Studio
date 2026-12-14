@@ -24,6 +24,7 @@ mod independent_loss;
 mod input_notice;
 mod mesh_preview;
 mod mesh_review;
+mod output_controls;
 mod output_review;
 mod preparation;
 mod section_tab;
