@@ -34,6 +34,7 @@ impl ConditionsView
     pub(in crate::workspace) fn editing_conditions(&self) -> bool
     {
         self.grid_draft.is_some() || self.field_draft.is_some() || self.radiation_draft.is_some()
+            || self.termination_draft.is_some()
     }
 
     /// @brief 변경이 없는 양식을 떠날 때 이전 기준 조건으로 만든 편집기를 남기지 않는다.
@@ -44,6 +45,7 @@ impl ConditionsView
             self.grid_draft = None;
             self.field_draft = None;
             self.radiation_draft = None;
+            self.termination_draft = None;
             self.error = None;
         }
     }
@@ -59,7 +61,11 @@ impl ConditionsView
         {
             return draft.review_input(cx);
         }
-        self.radiation_draft.as_ref()?.review_input(cx)
+        if let Some(draft) = &self.radiation_draft
+        {
+            return draft.review_input(cx);
+        }
+        self.termination_draft.as_ref()?.review_input(cx)
     }
 
     /// @brief 조합 중 안내는 현재 입력이 있는 해석 조건 본문에 표시한다.
@@ -118,6 +124,19 @@ impl Workspace
         {
             let error = view.error.as_deref().unwrap_or("방사 기록 조건의 입력을 확인하십시오.");
             return Err(super::radiation_draft::guidance(error));
+        }
+        Ok(())
+    }
+
+    /// @brief 종료 조건은 적용을 마쳤을 때만 원래 요청한 화면으로 전환한다.
+    pub(in crate::workspace) fn apply_reviewed_termination(&mut self, window: &mut Window, cx: &mut Context<Self>)
+        -> Result<(), String>
+    {
+        self.apply_termination_draft(window, cx);
+        if let Some(view) = &self.conditions && view.termination_draft.is_some()
+        {
+            let error = view.error.as_deref().unwrap_or("종료 조건의 입력을 확인하십시오.");
+            return Err(super::termination::guidance(error));
         }
         Ok(())
     }

@@ -1,11 +1,19 @@
 //! @brief 저장 조건의 계산 단계와 에너지 종료 비율을 읽고 새 조건으로 적용한다.
 
 use super::{FocusTarget, Workspace, control, label, rows, section_title, text, uuid};
+use super::departure::AppliedInput;
 use crate::note::Note;
-use gpui::{Context, Div, Entity, KeyDownEvent, Role, Window, div, prelude::*, px};
+use crate::workspace::{TargetDeparture, input_review::Comparison};
+use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Window, div, prelude::*};
 use serde_json::Value;
 use tracewave_core::{Error, MoveReceipt, Project, Result};
 use uuid::Uuid;
+
+mod departure;
+mod feedback;
+mod values;
+
+pub(super) use feedback::guidance;
 
 const FIELDS: [(&str, &str, &str, &str); 3] = [
     ("solver-stop-name", "새 조건 이름", "name", "condition.name"),
@@ -40,12 +48,16 @@ pub(super) struct TerminationDraft
     source_name: String,
     command: Uuid,
     inputs: [Entity<Note>; FIELDS.len()],
+    initial: [String; FIELDS.len()],
+    rejected: Option<(Vec<Comparison>, FocusHandle)>,
+    input_focus: [FocusTarget; FIELDS.len()],
+    action_focus: [FocusTarget; 2],
 }
 
 impl TerminationDraft
 {
     /// @brief 원래 수치는 입력란에 보존하고 이름은 새 조건에 대해 받는다.
-    fn new(condition: &Value, revision: Uuid, cx: &mut Context<Workspace>) -> Result<Self>
+    fn new(condition: &Value, revision: Uuid, window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
     {
         let source = uuid(&condition["id"]).ok_or(Error::Integrity("종료 조건의 원래 ID가 없습니다."))?;
         let inputs = std::array::from_fn(|index|
@@ -62,24 +74,38 @@ impl TerminationDraft
             };
             cx.new(|cx| Note::new(id, title, cx).with_tab_index(34 + index as isize).with_value(value))
         });
-        Ok(Self { revision, source, source_name: text(&condition["name"]).to_owned(), command: Uuid::new_v4(), inputs })
+        let initial = inputs.each_ref().map(|input| input.read(cx).value().to_owned());
+        let input_focus = inputs.each_ref().map(|input| FocusTarget::for_input(input.read(cx).focus.clone(), window, cx));
+        let action_focus = std::array::from_fn(|index| FocusTarget::new(37 + index as isize, window, cx));
+        Ok(Self
+        {
+            revision, source, source_name: text(&condition["name"]).to_owned(), command: Uuid::new_v4(), inputs,
+            initial, rejected: None, input_focus, action_focus,
+        })
     }
 
     /// @brief 입력 중인 한글 조합에 따라 취소와 적용을 보호한다.
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
+        let error = error.filter(|_|
+        {
+            self.rejected.as_ref().is_none_or(|(rows, _)|
+            {
+                self.review_input(cx).is_some_and(|input| input.comparisons == *rows)
+            })
+        });
         div().flex().flex_col().gap_2().child(section_title("새 종료 조건 편집"))
             .child(label("solver-stop-source", format!("기준 조건 {}", self.source_name)))
             .child(label("solver-stop-entry", "적용하면 새 조건이 생깁니다. 저장 후 별도로 실행하십시오.".to_owned()))
-            .child(div().flex().flex_wrap().gap_2().children(self.inputs.iter().map(|input|
-                div().flex_1().min_w(px(180.)).child(input.clone()))))
-            .when_some(error, |pane, error| pane.child(div().id("solver-stop-error").accessibility_id("solver-stop-error")
-                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+            .child(self.input(0, error))
+            .child(label("solver-stop-limits", "계산 단계 1000~200000 · 에너지 비율 1e-9~1e-3".to_owned()))
+            .child(div().flex().flex_wrap().gap_2().child(self.input(1, error)).child(self.input(2, error)))
+            .children(feedback::other(error))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("solver-stop-apply", "새 종료 조건 적용", 37)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_termination_draft(window, cx))))
-                .child(control("solver-stop-cancel", "취소", 38)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_termination_draft(window, cx)))))
+                .child(self.action_focus[0].track(control("solver-stop-apply", "새 종료 조건 적용", 37)
+                    .on_click(cx.listener(|view, _, window, cx| view.apply_termination_draft(window, cx)))))
+                .child(self.action_focus[1].track(control("solver-stop-cancel", "취소", 38)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_termination_draft(window, cx))))))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx|
             {
                 if event.keystroke.key == "escape" && view.conditions.as_ref().and_then(|view| view.termination_draft.as_ref())
@@ -91,21 +117,18 @@ impl TerminationDraft
             }))
     }
 
+    /// @brief 원래 저장 조건을 보존하고 확정한 입력으로 새 조건을 만든다.
     fn apply(&self, project: &mut Project, cx: &Context<Workspace>) -> Result<MoveReceipt>
     {
         let [Some(name), Some(steps), Some(energy)] = self.inputs.each_ref().map(|input| input.read(cx).committed_value()) else
         {
             return Err(Error::Conflict("입력 중인 문자 조합을 완료하십시오."));
         };
-        let steps = steps.trim().parse::<u64>().map_err(|_| Error::FieldContext {
-            cause: Box::new(Error::Unit("최대 계산 단계는 정수로 입력하십시오.")), path: FIELDS[1].3,
-        })?;
-        let energy = energy.trim().parse::<f64>().ok().filter(|value| value.is_finite()).ok_or_else(|| Error::FieldContext {
-            cause: Box::new(Error::Unit("종료 에너지 비율은 유한한 수로 입력하십시오.")), path: FIELDS[2].3,
-        })?;
+        let (steps, energy) = values::limits(steps, energy)?;
         project.apply_desktop_solver_termination(self.revision, self.source, self.command, name, steps, energy)
     }
 
+    /// @brief 오류가 난 입력을 찾아 초점과 원래 진단을 함께 보존한다.
     fn focus_error(&self, error: &Error, window: &mut Window, cx: &mut Context<Workspace>) -> String
     {
         if let Error::FieldContext { path, .. } = error
@@ -122,6 +145,7 @@ impl TerminationDraft
 
 impl Workspace
 {
+    /// @brief 같은 개정의 선택 조건이 있을 때만 새 종료 조건을 연다.
     pub(super) fn open_termination_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
@@ -136,7 +160,7 @@ impl Workspace
         {
             return;
         };
-        match TerminationDraft::new(condition, revision, cx)
+        match TerminationDraft::new(condition, revision, window, cx)
         {
             Ok(draft) =>
             {
@@ -150,21 +174,24 @@ impl Workspace
         cx.notify();
     }
 
-    fn apply_termination_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 저장 전 개정에 비교값을 연결하고 거절되면 입력을 유지한다.
+    pub(super) fn apply_termination_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
         {
             return;
         };
-        let Some(draft) = &view.termination_draft else
+        let Some(draft) = &mut view.termination_draft else
         {
             return;
         };
-        self.scroll.set_offset(Default::default());
+        let review = draft.review_input(cx);
         match draft.apply(&mut self.project, cx)
         {
             Ok(receipt) =>
             {
+                self.scroll.set_offset(Default::default());
+                view.applied_input = review.map(AppliedInput::new);
                 view.pending = Some((draft.command, receipt.new_revision));
                 view.termination_draft = None;
                 view.error = None;
@@ -173,12 +200,27 @@ impl Workspace
                     focus.focus(window, cx);
                 }
             }
-            Err(error) => view.error = Some(draft.focus_error(&error, window, cx)),
+            Err(error) =>
+            {
+                view.error = Some(draft.focus_error(&error, window, cx));
+                let focus = window.focused(cx).filter(|focus| draft.inputs.iter().any(|input| &input.read(cx).focus == focus));
+                draft.rejected = review.zip(focus).map(|(form, focus)| (form.comparisons, focus));
+            }
         }
         cx.notify();
     }
 
+    /// @brief 취소와 Esc에서도 미적용 입력을 확인한다.
     fn cancel_termination_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if !self.request_target_departure(TargetDeparture::Dismiss, window, cx)
+        {
+            self.discard_termination_draft(window, cx);
+        }
+    }
+
+    /// @brief 명시적으로 버리거나 변경한 값이 없을 때만 종료 편집을 닫는다.
+    pub(in crate::workspace) fn discard_termination_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.conditions
         {
