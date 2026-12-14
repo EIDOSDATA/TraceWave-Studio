@@ -267,12 +267,24 @@ impl Workspace
         self.project.pcb_selection_context()
     }
 
+    /// @brief 제조업체 후보를 검토한 시점의 기판으로 급전 좌표 입력의 기준을 고정한다.
+    pub(crate) fn pcb_reference_scene(&self, revision: Uuid) -> Result<Value>
+    {
+        self.project.design_scene(revision)
+    }
+
     /// @brief 검토된 후보를 공용 프로젝트 기록자에 넘기고 본창의 미저장 상태를 갱신한다.
     pub(crate) fn apply_pcb_review(&mut self, input: &Value, hash: &str, command: Uuid, catalog: &Catalog,
         cx: &mut Context<Self>) -> Result<Uuid>
     {
+        if self.design_is_editing() || self.has_input_review() || self.pcb_import_is_open()
+            || self.target_band.as_ref().is_some_and(|band| band.has_draft())
+            || self.results.as_ref().is_some_and(|view| view.has_edit_draft())
+        {
+            return Err(tracewave_core::Error::Schema("본창에서 열어 둔 편집을 마친 뒤 후보를 채택해 주세요."));
+        }
         let applied = self.project.apply_pcb_review(input,hash,command,catalog)?;
-        self.error = None;
+        self.error = self.sync_design(false).err().map(|error| format!("기판 변경 적용 후 화면 갱신 실패 · {error}"));
         cx.notify();
         Ok(applied.new_revision)
     }

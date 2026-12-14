@@ -1,0 +1,194 @@
+//! @brief 자료 종류와 검색 동작을 고정하고 창 너비에 맞춰 목록과 편집 패널을 배치한다.
+
+use super::{CatalogView, Destination, ReviewEditor, TYPES, control, label, material_editor, section_title};
+use super::layer_editor::layer_choices;
+use super::review::{draft_panel, project_panel};
+use gpui::{Context, Role, SharedString, Window, div, prelude::*, px, rgb};
+
+impl Render for CatalogView
+{
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
+    {
+        if let Some(decision) = &self.decision
+        {
+            return self.decision_panel(decision, cx);
+        }
+        if self.connection.editing
+        {
+            return self.connection_panel(cx);
+        }
+        let narrow = window.viewport_size().width < px(735.);
+        let kinds = TYPES.iter().enumerate().map(|(index, (_, name, _))|
+        {
+            div().id(("catalog-kind", index)).accessibility_id(format!("catalog-kind-{index}")).role(Role::Tab)
+                .aria_label(*name).aria_selected(index == self.kind).tab_index(1 + index as isize)
+                .focus(|style| style.border_color(rgb(0x125ba3)))
+                .border_1().border_color(rgb(0x8298aa)).px_2().py_1().rounded(px(4.))
+                .bg(rgb(0xf8fafc)).cursor_pointer()
+                .when(index == self.kind, |tab| tab.bg(rgb(0xdceaf8)).border_color(rgb(0x1464ce)))
+                .child(*name).on_click(cx.listener(move |view, _, window, cx| view.start_search(index, window, cx)))
+        }).collect::<Vec<_>>();
+        let mut body = crate::panel().gap_2().p_3().bg(rgb(0xf1f4f8)).text_color(rgb(0x20344c))
+            .child(div().w_full().flex().flex_wrap().items_center().gap_2()
+                .child(crate::heading("catalog-title", SharedString::from("기판 설정 · 제조업체 자료")))
+                .child(div().flex_1())
+                .child(control("catalog-close", "닫기", 8)
+                    .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Close, window, cx)))))
+            .child(div().id("catalog-kinds").role(Role::TabList).aria_label("자료 종류")
+                .flex().flex_wrap().gap_2().children(kinds))
+            .child(div().w_full().flex().items_end().gap_2()
+                .child(div().min_w_0().flex_1().child(self.search_fields()))
+                .child(control("catalog-search", "자료 검색", 7).bg(rgb(0xdceaf8)).border_color(rgb(0x1464ce))
+                    .on_click(cx.listener(|view, _, window, cx| view.start_search(view.kind, window, cx)))));
+        let mut rows = div().id("catalog-results").accessibility_id("catalog-results")
+            .role(Role::Group).aria_label("선택한 원문과 설정").flex_1().min_w_0().min_h_0().overflow_y_scroll()
+            .track_scroll(&self.scroll).flex().flex_col().gap_2().p_2().bg(rgb(0xffffff));
+        if let (Some(ReviewEditor::Port(editor)), Some(review)) = (&self.editor, &self.review)
+        {
+            rows = rows.child(editor.panel(&review.ports[editor.index], cx));
+        }
+        if let Some(ReviewEditor::Material(editor)) = &self.editor
+        {
+            rows = rows.child(editor.panel(cx));
+        }
+        if let Some(ReviewEditor::Layer(layer)) = &self.editor
+        {
+            rows = rows.child(div().id("catalog-layer-input").accessibility_id("catalog-layer-input").role(Role::Group).aria_label("층 설정")
+                .flex().flex_col().gap_2().child(label("catalog-layer-input-name",layer.name.clone()))
+                .child(div().grid().grid_cols(2).gap_3().child(layer.thickness.clone()).child(layer.reason.clone()))
+                .child(label("catalog-thickness-help", "두 칸을 비우면 원문으로 돌아갑니다. 근거만 쓰면 두께를 미정으로 둡니다.".into()))
+                .child(layer_choices(layer, cx))
+                .child(div().flex().gap_2().child(control("catalog-review-layer", "층 변경 검토", 22)
+                    .on_click(cx.listener(|view, _, window, cx| view.review_layer(window, cx))))
+                    .child(control("catalog-close-layer", "이전 후보로 돌아가기", 23)
+                        .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Return, window, cx))))));
+        }
+        let mut reference = self.reference_panel();
+        if let Some(detail) = &self.detail
+        {
+            let raw = &detail["raw"];
+            let id = detail["item"]["id"].as_str().unwrap_or("").to_owned();
+            let linked = detail["entity"] == "native_templates" && self.kind == 0;
+            let actions = div().flex().flex_wrap().items_center().gap_2().child(section_title("원문"))
+                .when(detail["entity"] == "stackups", |actions|
+                {
+                    actions.child(control("catalog-linked-template", "연결된 제조사 표 보기", 18)
+                        .on_click(cx.listener(|view, _, window, cx| view.open_linked(window, cx))))
+                })
+                .when(linked, |actions|
+                {
+                    let parent = detail["item"]["stackup_id"].as_str().unwrap_or_default().to_owned();
+                    actions.child(control("catalog-back-to-stack", "선택한 적층으로", 18)
+                        .on_click(cx.listener(move |view, _, window, cx|
+                        {
+                            view.request(Destination::Original(parent.clone(), 0), window, cx);
+                        })))
+                })
+                .when(matches!(detail["entity"].as_str(), Some("native_templates" | "observations")), |actions|
+                {
+                    actions.child(control("catalog-open-draft", "적층 초안 보기", 18)
+                        .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Draft, window, cx))))
+                })
+                .when(detail["entity"] == "observations" && self.workspace.is_some() && self.editor.is_none(), |actions|
+                {
+                    actions.child(control("catalog-edit-material", "관측 물성으로 재료 검토", 19)
+                        .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Material, window, cx))))
+                })
+                .when(self.draft.is_some() && self.workspace.is_some() && self.review.is_none() && self.editor.is_none(), |actions|
+                {
+                    actions.child(control("catalog-review-project", "현재 프로젝트 후보 검토", 19)
+                        .on_click(cx.listener(|this, _, _, cx| this.review_project(cx))))
+                })
+                .when(self.editor.is_none() && self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions|
+                {
+                    actions.child(control("catalog-apply-project", "검토한 후보 채택", 20)
+                        .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Apply, window, cx))))
+                });
+            rows = rows.child(actions);
+            if linked
+            {
+                let name = detail["item"]["stackup_label"].as_str().unwrap_or("미기록");
+                let count = detail["item"]["layer_count"].as_u64().map_or_else(|| "미정".to_owned(), |n| format!("{n}층"));
+                rows = rows.child(label("catalog-linked-stack", format!("연결한 적층 · {name} · {count}")));
+            }
+            if let Some(revision) = self.applied
+            {
+                rows = rows.child(label("catalog-applied-revision", format!("채택 개정 {revision} · 본창에서 저장")));
+            }
+            if let Some(review) = &self.review
+            {
+                if let Some(hash) = review.candidate["preview_hash"].as_str()
+                {
+                    rows = rows.child(label("catalog-preview-hash", format!("검토 SHA-256 {hash}")));
+                }
+                if review.input["specification"]["source"].is_null()
+                {
+                    if review.deferred.iter().any(Option::is_some)
+                    {
+                        rows = rows.child(label("catalog-deferred-material",
+                            "직접 입력한 물성이 이번 후보에서 제외됐습니다. 재료 검토에서 다시 확인할 수 있습니다.".into())
+                            .bg(rgb(0xfff6e8)).p_2());
+                    }
+                    rows = rows.child(material_editor::review_panel(&review.candidate, &review.input));
+                }
+                else
+                {
+                    rows = rows.child(project_panel(review, self.editor.is_none(), cx));
+                }
+            }
+            else if let Some(draft) = &self.draft
+            {
+                rows = rows.child(draft_panel(draft));
+            }
+            if narrow && let Some(panel) = reference.take()
+            {
+                rows = rows.child(panel);
+            }
+            rows = rows
+                .child(label("catalog-original-id", id.clone()))
+                .child(label("catalog-original-digest", format!("SHA-256 {}", raw["sha256"].as_str().unwrap_or(""))))
+                .child(label("catalog-original-text", raw["text"].as_str().unwrap_or("").to_owned()));
+            if raw["offset"].as_u64().is_some_and(|offset| offset > 0)
+            {
+                let first = id.clone();
+                rows = rows.child(control("catalog-first-fragment", "원문 처음", 21)
+                    .on_click(cx.listener(move |view, _, window, cx|
+                    {
+                        view.request(Destination::Original(first.clone(), 0), window, cx);
+                    })));
+            }
+            if let Some(offset) = raw["next_offset"].as_u64()
+            {
+                rows = rows.child(control("catalog-next-fragment", "다음 원문", 21)
+                    .on_click(cx.listener(move |view, _, window, cx|
+                    {
+                        view.request(Destination::Original(id.clone(), offset as usize), window, cx);
+                    })));
+            }
+        }
+        if let Some(error) = &self.failure
+        {
+            body = body.child(div().id("catalog-error").accessibility_id("catalog-error").role(Role::Alert)
+                .p_2().bg(rgb(0xffefed)).text_color(rgb(0x952219))
+                .aria_label(error.clone()).child(error.clone()));
+        }
+        let selected = self.detail.is_some();
+        let entries = self.records(cx).p_2().bg(rgb(0xffffff))
+            .when(reference.is_some() && !narrow, |list| list.max_h(px(112.)))
+            .when(narrow && selected, |list| list.max_h(px(106.)))
+            .when(!selected || (!narrow && reference.is_none()), |list| list.flex_1());
+        let mut sidebar = div().flex().flex_col().gap_2().min_h_0().min_w_0()
+            .when(!selected, |pane| pane.flex_1().w_full())
+            .when(narrow && selected, |pane| pane.w_full().flex_none())
+            .when(!narrow && selected, |pane| pane.w(px(252.))).child(entries);
+        if let Some(reference) = reference
+        {
+            sidebar = sidebar.child(div().id("catalog-reference-panel").flex_1().min_h_0()
+                .overflow_y_scroll().bg(rgb(0xffffff)).p_2().child(reference));
+        }
+        let columns = div().w_full().flex().flex_1().min_h_0().gap_2()
+            .when(narrow, |pane| pane.flex_col())
+            .child(sidebar).when(selected, |pane| pane.child(rows));
+        body.child(columns).child(self.source_info(cx))
+    }
+}

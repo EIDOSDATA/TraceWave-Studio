@@ -45,6 +45,9 @@ struct ObservationSearch
     page: Option<(String, Value)>,
 }
 
+/// @brief 후보에 넣지 않은 물성 원문과 근거는 자료 창의 현재 검토에서만 유지한다.
+pub(super) type Deferred = [Option<(String, String)>; FIELDS.len()];
+
 pub(super) struct MaterialEditor
 {
     catalog_id: Value,
@@ -61,6 +64,45 @@ pub(super) struct MaterialEditor
 
 impl MaterialEditor
 {
+    /// @brief 미정이나 관측값을 골라도 숨긴 직접 입력을 공개 명세와 분리해 보존한다.
+    pub(super) fn deferred(&self, cx: &App) -> Deferred
+    {
+        std::array::from_fn(|index|
+        {
+            let property = &self.properties[index];
+            let value = property.value.read(cx).value();
+            let reason = property.reason.read(cx).value();
+            if property.mode == Mode::User || (value.is_empty() && reason.is_empty())
+            {
+                return None;
+            }
+            Some((value.to_owned(), reason.to_owned()))
+        })
+    }
+
+    /// @brief 재검토할 때 수치만 복원하고 당시 선택한 미정·관측값 모드는 바꾸지 않는다.
+    pub(super) fn restore_deferred(&self, deferred: &Deferred, cx: &mut App)
+    {
+        for (property, pending) in self.properties.iter().zip(deferred)
+        {
+            if let Some((value, reason)) = pending
+            {
+                property.value.update(cx, |input, cx| input.replace_value(value, cx));
+                property.reason.update(cx, |input, cx| input.replace_value(reason, cx));
+            }
+        }
+    }
+
+    /// @brief 물성 탭과 관측 원문을 바꿀 때 모든 사용자 입력의 조합 상태를 살핀다.
+    pub(super) fn inputs(&self) -> Vec<&Entity<Note>>
+    {
+        let mut inputs = vec![&self.name, &self.band.min, &self.band.max, &self.band.reason, &self.search.query];
+        for property in &self.properties
+        {
+            inputs.extend([&property.value, &property.reason]);
+        }
+        inputs
+    }
     /// @brief 검토를 다시 열 때 확인한 물성과 적용 층을 복원한다.
     pub(super) fn new(detail: &Value, context: &Value, previous: Option<&Value>, catalog: &Catalog,
         window: &mut Window, cx: &mut Context<CatalogView>) -> Result<Self>
@@ -184,7 +226,12 @@ impl MaterialEditor
         for (index,title) in FIELDS.iter().map(|(_,title,_,_,_)| *title).chain(["적용 층","적용 대역"]).enumerate()
         {
             tabs = tabs.child(option("catalog-material-property",index,title.to_owned(),index == self.active,Role::Tab)
-                .on_click(cx.listener(move |view, _, _, cx| {
+                .on_click(cx.listener(move |view, _, window, cx|
+                {
+                    if !view.committed(window, cx)
+                    {
+                        return;
+                    }
                     if let Some(ReviewEditor::Material(editor)) = &mut view.editor
                     {
                         editor.active = index;
@@ -211,9 +258,9 @@ impl MaterialEditor
         }
         panel.child(div().flex().gap_2()
             .child(control("catalog-review-material","재료 후보 검토",24)
-                .on_click(cx.listener(|view, _, _, cx| view.review_material(cx))))
+                .on_click(cx.listener(|view, _, window, cx| view.review_material(window, cx))))
             .child(control("catalog-close-material","이전 화면으로 돌아가기",25)
-                .on_click(cx.listener(|view, _, window, cx| view.close_editor(window,cx)))))
+                .on_click(cx.listener(|view, _, window, cx| view.request(super::Destination::Return, window, cx)))))
     }
 
     fn property_options(&self, cx: &mut Context<CatalogView>) -> gpui::Div
@@ -245,7 +292,12 @@ impl MaterialEditor
             }
             let active = self.active;
             modes = modes.child(option("catalog-material-mode",index,title.to_owned(),mode == property.mode,Role::Button)
-                .on_click(cx.listener(move |view, _, window, cx| {
+                .on_click(cx.listener(move |view, _, window, cx|
+                {
+                    if !view.committed(window, cx)
+                    {
+                        return;
+                    }
                     if let Some(ReviewEditor::Material(editor)) = &mut view.editor
                     {
                         editor.properties[active].mode = mode;
@@ -278,14 +330,14 @@ impl MaterialEditor
                 })));
         }
         let mut actions = div().flex().gap_2().child(control("catalog-material-search","관측 검색",39)
-            .on_click(cx.listener(|view, _, _, cx| view.search_material_observations(None,cx))));
+            .on_click(cx.listener(|view, _, window, cx| view.search_material_observations(window, None,cx))));
         if let Some((query,page)) = &self.search.page
         {
             if let Some(offset) = page["next_offset"].as_u64()
             {
                 let query = query.clone();
                 actions = actions.child(control("catalog-material-next-observation","다음 관측",40)
-                    .on_click(cx.listener(move |view, _, _, cx| view.search_material_observations(Some((&query,offset)),cx))));
+                    .on_click(cx.listener(move |view, _, window, cx| view.search_material_observations(window, Some((&query,offset)),cx))));
             }
         }
         panel = panel.child(self.search.query.clone()).child(actions);
@@ -302,7 +354,7 @@ impl MaterialEditor
                 let record = item["id"].clone();
                 let text = observation_label(item,short,observed,frequency);
                 panel = panel.child(option("catalog-material-observation",index,text,selected == Some(&record),Role::Button)
-                    .on_click(cx.listener(move |view, _, _, cx| view.choose_material_observation(&record,cx))));
+                    .on_click(cx.listener(move |view, _, window, cx| view.choose_material_observation(&record, window, cx))));
             }
         }
         panel
@@ -329,8 +381,12 @@ impl MaterialEditor
 impl CatalogView
 {
     /// @brief 기존 편집과 고정 카탈로그 개정을 유지한 채 해당 물성의 관측을 찾는다.
-    fn search_material_observations(&mut self, next: Option<(&str,u64)>, cx: &mut Context<Self>)
+    fn search_material_observations(&mut self, window: &mut Window, next: Option<(&str,u64)>, cx: &mut Context<Self>)
     {
+        if !self.committed(window, cx)
+        {
+            return;
+        }
         let Some(ReviewEditor::Material(editor)) = &mut self.editor else
         {
             return;
@@ -356,8 +412,12 @@ impl CatalogView
     }
 
     /// @brief 현재 탭의 관측만 교체해 다른 물성과 사용자 입력을 보존한다.
-    fn choose_material_observation(&mut self, record: &Value, cx: &mut Context<Self>)
+    fn choose_material_observation(&mut self, record: &Value, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.committed(window, cx)
+        {
+            return;
+        }
         let Some(ReviewEditor::Material(editor)) = &mut self.editor else
         {
             return;
@@ -409,12 +469,27 @@ fn optional_boundary(text: &str) -> Result<Option<f64>>
 
 fn option(id: &'static str, index: usize, name: String, selected: bool, role: Role) -> gpui::Stateful<gpui::Div>
 {
-    let spoken = if selected && role == Role::Button {format!("{name} 선택됨")} else {name.clone()};
+    let spoken = if selected && role == Role::Button
+    {
+        format!("{name} 선택됨")
+    }
+    else
+    {
+        name.clone()
+    };
+    let caption = if selected
+    {
+        format!("✓ {name}")
+    }
+    else
+    {
+        name
+    };
     div().id((id,index)).accessibility_id(format!("{id}-{index}")).role(role).aria_label(spoken)
         .when(role == Role::Tab, |tab| tab.aria_selected(selected))
         .tab_index(30+index as isize).border_1().border_color(rgb(0x8298aa)).px_2().py_1().rounded(px(4.))
         .bg(rgb(if selected {0xdceaf8} else {0xf8fafc})).focus(|style| style.border_color(rgb(0x125ba3))).cursor_pointer()
-        .child(name)
+        .child(caption)
 }
 
 /// @brief 코어가 계산한 물성 수치, 층 연결과 출처 조건 경고를 채택 전에 보여준다.

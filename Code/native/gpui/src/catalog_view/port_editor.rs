@@ -41,6 +41,7 @@ pub(super) struct PortEditor
 {
     pub(super) index: usize,
     pub(super) previous_scroll: Point<Pixels>,
+    pub(super) reference: Option<Value>,
     points: [[Entity<Note>; 3]; 2],
     reason: Entity<Note>,
     has_override: bool,
@@ -48,6 +49,11 @@ pub(super) struct PortEditor
 
 impl PortEditor
 {
+    /// @brief 좌표와 근거 입력을 숨기기 전에 IME 조합 상태를 확인한다.
+    pub(super) fn inputs(&self) -> Vec<&Entity<Note>>
+    {
+        self.points.iter().flatten().chain(std::iter::once(&self.reason)).collect()
+    }
     pub(super) fn new(index: usize, port: &ReviewPort, updates: Option<&Value>, previous_scroll: Point<Pixels>,
         window: &mut Window, cx: &mut Context<CatalogView>) -> Self
     {
@@ -64,7 +70,7 @@ impl PortEditor
         let reason = initial["reason"].as_str().unwrap_or_default().to_owned();
         let reason = cx.new(|cx| Note::new("catalog-port-reason","급전 좌표 변경 근거",cx).with_value(reason));
         points[0][0].read(cx).focus.clone().focus(window,cx);
-        Self {index,previous_scroll,points,reason,has_override:update.is_some()}
+        Self { index, previous_scroll, points, reason, has_override: update.is_some(), reference: None }
     }
 
     /// @brief 기존 포트 ID에 새 좌표만 연결하고 나머지 후보의 변경을 유지한다.
@@ -125,9 +131,9 @@ impl PortEditor
                 .child(control("catalog-review-port","급전 변경 검토",24)
                     .on_click(cx.listener(|view, _, window, cx| view.review_port(false,window,cx))))
                 .when(self.has_override, |row| row.child(control("catalog-reset-port","기존 급전 좌표로 검토",25)
-                    .on_click(cx.listener(|view, _, window, cx| view.review_port(true,window,cx)))))
+                    .on_click(cx.listener(|view, _, window, cx| view.request(super::Destination::ResetPort, window, cx)))))
                 .child(control("catalog-close-port","이전 후보로 돌아가기",26)
-                    .on_click(cx.listener(|view, _, window, cx| view.close_editor(window,cx)))))
+                    .on_click(cx.listener(|view, _, window, cx| view.request(super::Destination::Return, window, cx)))))
     }
 }
 

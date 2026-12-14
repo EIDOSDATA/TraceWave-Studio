@@ -169,6 +169,10 @@ impl Studio
         });
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         self.workspace = Some(workspace.clone());
+        if let Some(catalog) = self.catalog_window
+        {
+            let _ = catalog.update(cx, |view, _, cx| view.attach_project(workspace.clone(), cx));
+        }
         workspace
     }
 
@@ -290,14 +294,18 @@ impl Studio
                 return;
             }
         }
-        let Some(path) = self.catalog_path.clone() else
-        {
-            return;
-        };
+        let path = self.catalog_path.clone();
         let workspace = self.workspace.clone();
         let bounds = Bounds::centered(None, size(px(880.), px(730.)), cx);
-        match cx.open_window(window_options(CATALOG_TITLE, bounds), move |window, cx| {
-            cx.new(|cx| CatalogView::new(&path, workspace, window, cx))
+        match cx.open_window(window_options(CATALOG_TITLE, bounds), move |window, cx|
+        {
+            let view = cx.new(|cx| CatalogView::new(path.as_deref(), workspace, window, cx));
+            let owner = view.downgrade();
+            window.on_window_should_close(cx, move |window, cx|
+            {
+                owner.update(cx, |view, cx| view.can_close(window, cx)).unwrap_or(true)
+            });
+            view
         })
         {
             Ok(window) =>
@@ -626,6 +634,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                     owner.update(cx, |studio, cx| {
                         if studio.new_project.as_ref().is_some_and(NewProject::publishing)
                             || studio.recovery.as_ref().is_some_and(RecoveryView::publishing)
+                        {
+                            return false;
+                        }
+                        if let Some(catalog) = studio.catalog_window
+                            && matches!(catalog.update(cx, |view, window, cx| view.can_close(window, cx)), Ok(false))
                         {
                             return false;
                         }
