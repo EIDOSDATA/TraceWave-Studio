@@ -14,6 +14,25 @@ pub(super) fn counts(rows: &[Value]) -> [usize; 2]
     [common, comparable]
 }
 
+/// @brief 어느 한쪽이라도 미정인 조건을 일치 또는 불일치로 단정하지 않는다.
+pub(super) fn condition_counts(rows: &[Value]) -> [usize; 3]
+{
+    let changed = rows.iter().filter(|row| row["difference"] == "different").count();
+    let equal = rows.iter().filter(|row| row["difference"] == "equal").count();
+    let unknown = rows.len() - changed - equal;
+    [changed, equal, unknown]
+}
+
+/// @brief 표시 자릿수나 배열 요약 때문에 두 셀이 같아 보여도 원본의 차이를 누락하지 않는다.
+pub(super) fn same_display_differences(rows: &[Value]) -> Vec<&str>
+{
+    rows.iter().filter(|row|
+    {
+        row["difference"] == "different" && row["left_display"].is_string()
+            && row["left_display"] == row["right_display"]
+    }).filter_map(|row| row["label"].as_str()).collect()
+}
+
 /// @brief 채널에 적용한 오른쪽 포트 순열 그대로 입력·출력 기준면을 읽는다.
 pub(super) fn reference(descriptor: &Value, channel: [usize; 2]) -> String
 {
@@ -66,11 +85,35 @@ impl ComparisonView
                 panel = panel.child(status(format!("comparison-plane-{slot}"), reference(&detail["descriptor"], channel)));
             }
         }
-        if self.page.is_object() && !self.show_conditions
+        if self.pages.failure.is_some() && self.pages.page.is_object()
         {
-            let rows = array(&self.page["points"]);
+            panel = panel.child(status("comparison-stale", "조회 실패\n마지막 확인 자료".to_owned())
+                .p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e)));
+        }
+        if self.pages.page.is_object() && self.pages.conditions
+        {
+            let rows = array(&self.pages.page["items"]);
+            let [changed, equal, unknown] = condition_counts(rows);
+            panel = panel.child(status("comparison-conditions-summary",
+                format!("이 페이지 {}건\n다름 {changed}건 · 일치 {equal}건\n미정 포함 {unknown}건", rows.len())));
+            let fields = same_display_differences(rows);
+            if !fields.is_empty()
+            {
+                let text = format!("{}\n표시값은 같지만 원본 조건이 다릅니다.", fields.join(" · "));
+                panel = panel.child(status("comparison-summary-difference", text)
+                    .p_2().bg(rgb(0xf4f7fb)).text_color(rgb(0x20344c)));
+            }
+            if self.has_record()
+            {
+                panel = panel.child(status("comparison-conditions-acceptance", "실측 일치 판정 보류".to_owned())
+                    .p_2().bg(rgb(0xfff6e6)).text_color(rgb(0x85450b)));
+            }
+        }
+        if self.pages.page.is_object() && !self.pages.conditions
+        {
+            let rows = array(&self.pages.page["points"]);
             let [common, comparable] = counts(rows);
-            let text = if self.page["math_comparability"]["status"] == "not_comparable"
+            let text = if self.pages.page["math_comparability"]["status"] == "not_comparable"
             {
                 "회로망 비교 조건 불일치"
             }
@@ -83,7 +126,7 @@ impl ComparisonView
                 .child(status("comparison-comparable", format!("{}개 중 복소 차이 계산 가능 {comparable}개", rows.len())))
                 .child(status("comparison-missing", format!("B 미기록 주파수 {}개", rows.len() - common)));
         }
-        let context = &self.page["measurement_context"];
+        let context = &self.pages.page["measurement_context"];
         if context.is_object()
         {
             panel = panel.child(measurement_context(context));

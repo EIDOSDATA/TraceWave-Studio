@@ -1,7 +1,8 @@
 //! @brief 승인 비교에서 후보 식별자, 포트 대응, 공통 주파수와 페이지 초점 규칙을 검증한다.
 
 use super::{candidate::matches_context, controls::{channel_name, page_target, port_order}, difference_text};
-use super::summary::{counts, reference};
+use super::paging::{Pages, Request, limit};
+use super::summary::{condition_counts, counts, reference, same_display_differences};
 use serde_json::{Value, json};
 
 /// @brief 해시가 같은 다른 후보도 연구와 순번이 다르면 검토 대상으로 바꿀 수 없다.
@@ -68,7 +69,7 @@ fn common_frequency_does_not_imply_a_comparable_sample()
     assert_eq!(difference_text(&json!([0.128523157,-0.0616932054])), "1.28523157e-1 -6.16932054e-2j");
 }
 
-/// @brief 31개 주파수와 16개 조건의 페이지 끝에서 사라진 버튼으로 초점을 보내지 않는다.
+/// @brief 31개 주파수와 60개 조건의 페이지 끝에서 사라진 버튼으로 초점을 보내지 않는다.
 #[test]
 fn page_boundaries_restore_a_visible_button()
 {
@@ -79,7 +80,100 @@ fn page_boundaries_restore_a_visible_button()
     assert_eq!(page_target(&middle, 0), Some(0));
     assert_eq!(page_target(&middle, 1), Some(1));
     assert_eq!(page_target(&last, 1), Some(0));
-    assert_eq!(page_target(&json!({"offset":8,"next_offset":null}), 1), Some(0));
+    assert_eq!(page_target(&json!({"offset":32,"next_offset":null}), 1), Some(0));
     assert_eq!(page_target(&json!({"offset":0,"next_offset":null}), 1), None);
     assert_eq!(page_target(&Value::Null, 0), None);
+}
+
+/// @brief 60행 중 마지막 28행에서 이전을 누르면 25번이 아니라 1번부터 다시 읽는다.
+#[test]
+fn page_steps_follow_the_query_and_not_the_remaining_count()
+{
+    let mut pages = Pages::new();
+    assert_eq!(limit(true), 32);
+    assert_eq!(limit(false), 8);
+    for (conditions, start, next, expected) in [
+        (true, 0, None, [None, None]),
+        (true, 0, Some(32), [None, Some(32)]),
+        (true, 32, None, [Some(0), None]),
+        (true, 64, None, [Some(32), None]),
+        (false, 8, Some(16), [Some(0), Some(16)]),
+        (false, 24, None, [Some(16), None]),
+    ]
+    {
+        let page = json!({"offset":start, "next_offset":next});
+        pages.finish(conditions, Request { offset: start, direction: None }, Ok((page, Vec::new())));
+        assert_eq!(pages.destinations(), expected);
+    }
+}
+
+/// @brief 반복 실패에도 첫 쪽과 실패한 이동을 구별하고 성공한 재시도에서는 이전 명령을 만료시킨다.
+#[test]
+fn retry_keeps_the_failed_destination_until_a_successful_read()
+{
+    let mut pages = Pages::new();
+    let first = json!({"offset":0, "next_offset":32, "total":60, "items":[{"label":"입력 개정"}]});
+    pages.finish(true, Request::FIRST, Ok((first.clone(), Vec::new())));
+    let next = Request { offset: 32, direction: Some(1) };
+    for message in ["E_HASH", "E_IO"]
+    {
+        let previous = pages.generation;
+        pages.finish(true, next, Err(message.to_owned()));
+        assert_ne!(pages.generation, previous);
+        assert_eq!(pages.page, first);
+        assert_eq!(pages.failure, Some((next, message.to_owned())));
+    }
+    let last = json!({"offset":32, "next_offset":null, "total":60});
+    let failed = pages.generation;
+    pages.finish(true, next, Ok((last.clone(), Vec::new())));
+    assert_ne!(pages.generation, failed);
+    assert_eq!(pages.page, last);
+    assert!(pages.failure.is_none());
+    pages.finish(true, Request::FIRST, Err("E_HASH".to_owned()));
+    assert_eq!(pages.page, last);
+    assert_eq!(pages.failure.unwrap().0, Request::FIRST);
+}
+
+/// @brief 같은 채널의 조회 실패만 곡선을 유지하며 조건표로 바꾸면 이전 표본을 섞지 않는다.
+#[test]
+fn failure_never_relabels_another_mode_or_reuses_a_reset_selection()
+{
+    let mut pages = Pages::new();
+    let point = tracewave_core::ComparisonPoint { frequency_hz: 1e9, magnitude: [Some(-17.0), None] };
+    let first = json!({"offset":0, "next_offset":8, "points":[{"left_index":0}]});
+    pages.finish(false, Request::FIRST, Ok((first.clone(), vec![point])));
+    pages.finish(false, Request { offset: 8, direction: Some(1) }, Err("E_HASH".to_owned()));
+    assert_eq!(pages.page, first);
+    assert_eq!(pages.trace[0].magnitude, [Some(-17.0), None]);
+    pages.finish(true, Request::FIRST, Err("E_HASH".to_owned()));
+    assert!(pages.page.is_null() && pages.trace.is_empty());
+    assert!(pages.failure.is_some());
+    let failed = pages.generation;
+    pages = Pages::new();
+    assert_ne!(pages.generation, failed);
+    assert!(pages.failure.is_none() && pages.page.is_null() && pages.trace.is_empty());
+}
+
+/// @brief 비교가 가능한 두 상태와 일부 조건 미기록, 알 수 없는 과거 상태를 나눈다.
+#[test]
+fn condition_summary_only_counts_explicit_differences()
+{
+    let rows = ["different", "equal", "one_unknown", "both_unknown", "unknown"]
+        .map(|value| json!({"difference":value}));
+    assert_eq!(condition_counts(&rows), [1, 1, 3]);
+    assert_eq!(condition_counts(&[]), [0, 0, 0]);
+}
+
+/// @brief 임피던스 요약이 같아도 비교한 주파수별 원문이 다른 경우만 별도 안내한다.
+#[test]
+fn identical_impedance_summaries_can_have_different_sources()
+{
+    let mut row = json!({"difference":"different", "left_display":"50 ohm",
+        "right_display":"50 ohm", "label":"기준 임피던스"});
+    assert_eq!(same_display_differences(std::slice::from_ref(&row)), ["기준 임피던스"]);
+    row["difference"] = json!("equal");
+    assert!(same_display_differences(std::slice::from_ref(&row)).is_empty());
+    row["difference"] = json!("different");
+    row["right_display"] = json!("75 ohm");
+    assert!(same_display_differences(&[row]).is_empty());
 }

@@ -9,6 +9,7 @@ use serde_json::Value;
 impl ComparisonView
 {
     /// @brief 보고서, 조건 조회와 후보 검토를 각각의 고정된 원본으로 연다.
+    /// @details 조회별로 본문의 GPUI 식별자를 바꾸고 개별 단추의 접근성 이름과 식별자는 유지한다.
     pub(in crate::result_view) fn render(&self, pending: &Value, cx: &mut Context<Workspace>) -> Div
     {
         if let Some(report) = self.report.render(cx)
@@ -23,7 +24,7 @@ impl ComparisonView
             {
                 panel.child(div().flex().flex_wrap().items_center().justify_between().gap_2()
                     .child(status("comparison-pending", title))
-                    .when(pending.is_object(), |line| line.child(self.slots(cx))))
+                    .when(pending.is_object(), |line| line.child(self.slots(pending, cx))))
             });
         if measured
         {
@@ -65,9 +66,13 @@ impl ComparisonView
         {
             panel = panel.child(self.mapping(cx)).child(self.queries(cx));
         }
-        if self.page.is_object()
+        if let Some(recovery) = self.recovery(cx)
         {
-            let column = if self.show_conditions
+            panel = panel.child(recovery);
+        }
+        if self.pages.page.is_object()
+        {
+            let column = if self.pages.conditions
             {
                 "items"
             }
@@ -75,28 +80,31 @@ impl ComparisonView
             {
                 "points"
             };
-            let rows = array(&self.page[column]);
-            panel = panel.child(self.pages(rows.len(), cx));
-            if self.show_conditions
+            let rows = array(&self.pages.page[column]);
+            panel = panel.child(self.page_controls(rows.len(), cx));
+            if self.pages.conditions
             {
-                panel = panel.child(conditions(rows)).when(measured, |panel|
+                panel = panel.child(conditions(rows)).when(rows.len() > 1, |panel|
+                {
+                    panel.child(div().flex().child(self.edge(true, rows.len(), cx)))
+                }).when(measured, |panel|
                 {
                     panel.child(status("comparison-measurement-scope", "불확도 전파 미수행 · 실측 일치 판정 보류".to_owned()))
                 });
             }
             else
             {
-                let unit = match (self.page["parameter_kind"].as_str(), self.page["unit"].as_str())
+                let unit = match (self.pages.page["parameter_kind"].as_str(), self.pages.page["unit"].as_str())
                 {
                     (Some("S"), _) => "dB",
                     (_, Some("ohm")) => "Ω",
                     (_, Some(unit)) => unit,
                     _ => "",
                 };
-                if !self.trace.is_empty()
+                if !self.pages.trace.is_empty()
                 {
                     panel = panel.child(div().id("comparison-chart-area").anchor_scroll(Some(self.chart.anchor.clone()))
-                        .w_full().min_w_0().child(comparison_plot(&self.trace, unit, &self.chart.focus)));
+                        .w_full().min_w_0().child(comparison_plot(&self.pages.trace, unit, &self.chart.focus)));
                 }
                 if measured
                 {
@@ -104,14 +112,14 @@ impl ComparisonView
                         "교정·기준면과 제출한 불확도를 확인하십시오. 실측 일치 판정은 보류합니다.".to_owned())
                         .p_2().bg(rgb(0xfff6e6)).text_color(rgb(0x85450b)));
                 }
-                panel = panel.child(difference_table(rows, &self.trace, unit));
+                panel = panel.child(difference_table(rows, &self.pages.trace, unit));
             }
         }
-        if let Some(candidates) = self.candidates(cx)
+        if self.pages.failure.is_none() && let Some(candidates) = self.candidates(cx)
         {
             panel = panel.child(candidates);
         }
-        if let Some(error) = self.adoption_error.as_ref().or(self.error.as_ref())
+        if let Some(error) = self.adoption_error.as_ref()
         {
             let alert = div().id("comparison-error").accessibility_id("comparison-error").role(Role::Alert)
                 .aria_label(error.clone()).p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e))
@@ -119,6 +127,6 @@ impl ComparisonView
                 .child(error.clone());
             panel = panel.child(self.alert.track(alert));
         }
-        panel
+        div().min_w_0().child(div().id(format!("comparison-{}", self.pages.generation)).child(panel))
     }
 }

@@ -174,16 +174,23 @@ impl Draft
     }
 }
 
-pub(in crate::result_view) fn prepare_button(view: &ReportView, cx: &mut Context<Workspace>) -> Stateful<Div>
+pub(in crate::result_view) fn prepare_button(view: &ReportView, generation: Uuid, cx: &mut Context<Workspace>) -> Stateful<Div>
 {
-    trigger(control("comparison-report-prepare","고정 비교 보고서 작성",101).track_focus(&view.prepare), cx, begin)
+    trigger(control("comparison-report-prepare","고정 비교 보고서 작성",101).track_focus(&view.prepare), cx, move |workspace, window, cx|
+    {
+        begin(workspace, generation, window, cx);
+    })
 }
 
-fn begin(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
+fn begin(workspace: &mut Workspace, generation: Uuid, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let scroll = workspace.scroll.clone();
     let next = workspace.update_results(|view,project|
     {
+        if view.tab != Tab::Compare || !view.comparison.permits_action(generation)
+        {
+            return None;
+        }
         if view.has_edit_draft()
         {
             return view.comparison.report.draft.as_ref().map(|draft| draft.name.handle(cx));

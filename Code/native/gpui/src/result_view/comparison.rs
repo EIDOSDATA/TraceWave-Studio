@@ -2,7 +2,7 @@
 
 use gpui::{Context, FocusHandle, ScrollHandle, Window};
 use serde_json::{Value, json};
-use tracewave_core::{ComparisonPoint, ComparisonQuery, ComplexComparison, Project};
+use paging::Pages;
 
 use super::{array, workbench::same_result};
 use super::measurement::{comparison_report::ReportView, editor::AnchoredControl};
@@ -11,6 +11,8 @@ use crate::workspace::{FocusTarget, Workspace};
 mod candidate;
 mod controls;
 mod layout;
+mod navigation;
+mod paging;
 mod summary;
 mod tables;
 
@@ -20,17 +22,13 @@ mod tests;
 pub(super) use summary::{comparison_conditions_panel, measurement_context};
 pub(super) use tables::{conditions, difference_text};
 
-const PAGE_SIZE: usize = 8;
-
 pub(super) struct ComparisonView
 {
     original: [Value; 2],
     channel: [usize; 2],
     order: Vec<usize>,
     show_identity: bool,
-    show_conditions: bool,
-    page: Value,
-    trace: Vec<ComparisonPoint>,
+    pages: Pages,
     slot_focus: [FocusTarget; 2],
     identity_focus: FocusTarget,
     ports: Vec<FocusTarget>,
@@ -41,7 +39,8 @@ pub(super) struct ComparisonView
     range: FocusTarget,
     alert: FocusTarget,
     adoption: [FocusTarget; 2],
-    error: Option<String>,
+    retry: FocusTarget,
+    edges: [FocusTarget; 2],
     adoption_error: Option<String>,
     pub(super) report: ReportView,
 }
@@ -56,9 +55,7 @@ impl ComparisonView
             channel: [0, 0],
             order: Vec::new(),
             show_identity: false,
-            show_conditions: false,
-            page: Value::Null,
-            trace: Vec::new(),
+            pages: Pages::new(),
             slot_focus: [82, 83].map(|index| FocusTarget::new(index, window, cx)),
             identity_focus: FocusTarget::new(84, window, cx),
             ports: (85..97).map(|index| FocusTarget::new(index, window, cx)).collect(),
@@ -67,9 +64,10 @@ impl ComparisonView
             range: FocusTarget::new(103, window, cx),
             page_focus: [104, 105].map(|index| FocusTarget::new(index, window, cx)),
             chart: AnchoredControl::new(106, scroll, window, cx),
-            adoption: [107, 108].map(|index| FocusTarget::new(index, window, cx)),
-            alert: FocusTarget::new(109, window, cx),
-            error: None,
+            adoption: [108, 109].map(|index| FocusTarget::new(index, window, cx)),
+            alert: FocusTarget::new(110, window, cx),
+            retry: FocusTarget::new(102, window, cx),
+            edges: [106, 107].map(|index| FocusTarget::new(index, window, cx)),
             adoption_error: None,
             report: ReportView::new(cx),
         }
@@ -83,7 +81,7 @@ impl ComparisonView
             let slot = self.original.iter().position(Value::is_null).unwrap_or(0);
             return Some(self.slot_focus[slot].handle());
         }
-        if self.page.is_object()
+        if self.pages.page.is_object() || self.pages.failure.is_some()
         {
             return Some(self.output_handle());
         }
@@ -143,10 +141,8 @@ impl ComparisonView
 
     fn clear(&mut self)
     {
-        self.page = Value::Null;
-        self.trace.clear();
+        self.pages = Pages::new();
         self.adoption_error = None;
-        self.error = None;
     }
 
     fn set_mapping(&mut self, left: usize)
@@ -156,56 +152,6 @@ impl ComparisonView
         {
             self.order.swap(left, previous);
             self.clear();
-        }
-    }
-
-    fn read(&mut self, project: &Project, offset: usize)
-    {
-        self.adoption_error = None;
-        let result = if self.has_record()
-        {
-            let mut input = self.measurement_specification();
-            if self.show_conditions
-            {
-                project.compare_measurement_workbench("measurement.conditions",
-                    &json!({"left":input["left"], "right":input["right"], "offset":offset, "limit":PAGE_SIZE}))
-            }
-            else
-            {
-                input["offset"] = json!(offset);
-                input["limit"] = json!(PAGE_SIZE);
-                project.compare_measurement_workbench("measurement.compare", &input)
-            }
-        }
-        else
-        {
-            let [a, b] = self.original.each_ref().map(|detail| json!({"source":detail["source"],"pin":detail["pin"]}));
-            if self.show_conditions
-            {
-                project.compare_results(&a, &b, ComparisonQuery::Conditions { offset, limit: PAGE_SIZE })
-                    .map(|page| (page, Vec::new()))
-            }
-            else
-            {
-                project.compare_result_plot(&a, &b, ComplexComparison
-                {
-                    channel: self.channel, right_port_order: self.order.clone(), offset, limit: PAGE_SIZE,
-                })
-            }
-        };
-        match result
-        {
-            Ok((page, trace)) =>
-            {
-                self.page = page;
-                self.trace = trace;
-                self.error = None;
-            }
-            Err(error) =>
-            {
-                self.clear();
-                self.error = Some(error.to_string());
-            }
         }
     }
 }

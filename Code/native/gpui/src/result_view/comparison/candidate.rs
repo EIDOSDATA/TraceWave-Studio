@@ -55,12 +55,13 @@ impl ComparisonView
             }
             found = true;
             let pinned = json!({"source":original["source"],"pin":original["pin"]});
+            let generation = self.pages.generation;
             let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
             {
-                begin(workspace, slot, &pinned, window, cx);
+                begin(workspace, slot, &pinned, generation, window, cx);
             }));
             let click = activate.clone();
-            let button = control(id, title, 107 + slot as isize)
+            let button = control(id, title, 108 + slot as isize)
                 .on_click(move |_, window, cx| click(&(), window, cx))
                 .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx));
             buttons = buttons.child(self.adoption[slot].track(button));
@@ -74,12 +75,16 @@ impl ComparisonView
 
 /// @brief 검토 진입 시 편집 중인 다른 입력과 비교 페이지를 그대로 유지한다.
 fn begin(
-    workspace: &mut Workspace, slot: usize, pinned: &Value, window: &mut Window, cx: &mut Context<Workspace>,
+    workspace: &mut Workspace, slot: usize, pinned: &Value, generation: uuid::Uuid, window: &mut Window, cx: &mut Context<Workspace>,
 )
 {
     let scroll = workspace.scroll.clone();
     let focus = workspace.update_results(|view, project|
     {
+        if view.tab != crate::result_view::Tab::Compare || !view.comparison.permits_action(generation)
+        {
+            return None;
+        }
         let result = if view.has_edit_draft()
         {
             Err("현재 열린 편집 초안을 먼저 적용하거나 닫으십시오.".to_owned())
@@ -92,7 +97,7 @@ fn begin(
         {
             candidate_context(project, pinned)
         };
-        match result
+        Some(match result
         {
             Ok(context) =>
             {
@@ -105,8 +110,8 @@ fn begin(
                 view.comparison.adoption_error = Some(message);
                 view.comparison.alert.handle()
             }
-        }
-    });
+        })
+    }).flatten();
     if let Some(handle) = focus
     {
         handle.focus(window, cx);

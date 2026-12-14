@@ -223,9 +223,14 @@ impl MeasurementView
         let mut row = div().flex().flex_wrap().gap_2();
         for (index, (id, title)) in slots.into_iter().enumerate()
         {
+            let record = self.detail["record_ref"].clone();
             let button = control(id, title, 62 + index as isize);
             row = row.child(self.navigation.capture[index].track(command(button, cx, move |view, _|
             {
+                if view.tab != crate::result_view::Tab::Measurement || view.measurement.detail["record_ref"] != record
+                {
+                    return None;
+                }
                 view.comparison.capture_record(index, &view.measurement.detail);
                 Some(view.measurement.navigation.capture[index].handle())
             })));
