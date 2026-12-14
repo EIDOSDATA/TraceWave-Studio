@@ -51,7 +51,7 @@ fn jump(frame: Frame, id: String, title: String, first: usize, order: isize, cx:
     frame.bind(named_control(id, title, order), cx, move |workspace, window, cx|
     {
         if let Some(view) = workspace.geometry_properties.as_mut().and_then(|editor| editor.source.as_mut())
-            && view.page == Page::Values && !view.reader.failed
+            && view.page == Page::Values && view.reader.failure.is_none()
             && let Some(file) = &mut view.reader.current
             && file.seek(first)
         {

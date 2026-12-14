@@ -77,3 +77,63 @@ fn citation_indices_are_local_to_the_member()
     file.role = "schematic_layout";
     assert!(file.citations(&evidence).is_empty());
 }
+
+/// @brief 확장자 오류와 대상 폴더 충돌은 이미 대조한 위치와 이전 사본을 유지한다.
+#[test]
+fn target_errors_preserve_last_successful_copy()
+{
+    use super::feedback::SaveFailure;
+    use std::path::Path;
+    use tracewave_core::Error;
+
+    let mut file = copper();
+    assert!(file.seek(7));
+    let previous = Path::new("검증 사본.GTL");
+    file.saved_copy(previous, Ok(())).unwrap();
+    for (path, cause, instruction) in [
+        ("target.extension", Error::Schema("확장자 오류"), ".GTL"),
+        ("target", Error::Conflict("이미 있습니다."), "이미 있습니다."),
+        ("target", Error::Io(std::io::Error::other("쓰기 오류")), "다른 폴더"),
+    ]
+    {
+        let error = Error::FieldContext { cause: Box::new(cause), path };
+        let result = file.saved_copy(Path::new("실패.txt"), Err(error));
+        assert!(matches!(result, Err(SaveFailure::Target(message)) if message.contains(instruction)));
+        assert_eq!(file.saved.as_deref(), Some(previous));
+        assert_eq!(file.first, 7);
+    }
+}
+
+/// @brief 원본이 사라지거나 개정이 바뀌면 같은 종류의 오류여도 이전 사본 열기를 막는다.
+#[test]
+fn source_errors_invalidate_pdf_opening()
+{
+    use super::feedback::SaveFailure;
+    use std::path::Path;
+    use tracewave_core::Error;
+
+    for cause in [
+        Error::Conflict("다른 개정"), Error::Schema("원본 누락"),
+        Error::Integrity("원문 해시 불일치"), Error::Io(std::io::Error::other("읽기 오류")),
+    ]
+    {
+        let mut file = copper();
+        file.saved = Some("회로.pdf".into());
+        let result = file.saved_copy(Path::new("다른.pdf"), Err(cause));
+        assert!(matches!(result, Err(SaveFailure::Source(_))));
+        assert!(file.saved.is_none());
+    }
+}
+
+/// @brief 원본이 온전해도 이미 저장한 회로 PDF만 바뀌었으면 복구할 대상을 구분한다.
+#[test]
+fn saved_pdf_is_not_the_archive()
+{
+    use super::Failure;
+
+    let (title, action, hint) = Failure::SavedPdf.instructions();
+    assert_eq!(title, "저장한 PDF 대조 실패");
+    assert!(action.contains("ZIP"));
+    assert!(hint.contains("새 이름"));
+    assert_ne!(title, Failure::Source.instructions().0);
+}

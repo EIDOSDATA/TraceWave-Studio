@@ -109,8 +109,7 @@ impl Workspace
                         }
                         (Action::Save, Ok(Some(path))) =>
                         {
-                            view.notice = Some(view.reader.save(project, view.revision, geometry, &path));
-                            view.reader.focus.focus(window, cx);
+                            view.save_copy(project, geometry, &path, window, cx);
                         }
                         (_, outcome) =>
                         {

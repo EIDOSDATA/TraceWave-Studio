@@ -35,15 +35,8 @@ impl Project
     {
         let report = self.desktop_geometry_source(revision, geometry)?;
         let evidence = &report["adoption"]["evidence"];
-        let entry = archive::member(evidence, role)?;
-        let suffix = Path::new(original_name(entry)?).extension()
-            .ok_or(Error::Integrity("원문 확장자가 없습니다."))?;
-        if !target.extension().is_some_and(|extension| extension.eq_ignore_ascii_case(suffix))
-        {
-            return Err(Error::Schema("원문과 같은 확장자를 사용하십시오."));
-        }
-        let (_, raw) = checked_file(evidence, file, role)?;
-        publish_single(target, self.protected_workspace(), &raw)
+        let (entry, raw) = checked_member(evidence, file, role)?;
+        publish_member(entry, target, self.protected_workspace(), &raw)
     }
 
     /// @brief 사용자가 시스템 뷰어를 직접 요청한 시점에도 복구한 PDF를 내부 문헌의 해시로 다시 검사한다.
@@ -55,6 +48,18 @@ impl Project
         let entry = archive::member(&report["adoption"]["evidence"], "schematic_layout")?;
         verify_source_pdf(entry, file)
     }
+}
+
+/// @brief 원문 대조가 끝난 뒤에만 저장 위치의 오류를 표시해 재시도와 원본 복구를 구분한다.
+fn publish_member(entry: &Value, target: &Path, workspace: &Path, raw: &[u8]) -> Result<()>
+{
+    let suffix = Path::new(original_name(entry)?).extension()
+        .ok_or(Error::Integrity("원문 확장자가 없습니다."))?;
+    if !target.extension().is_some_and(|extension| extension.eq_ignore_ascii_case(suffix))
+    {
+        return Err(Error::Schema("원문과 같은 확장자를 사용하십시오.").at_field("target.extension"));
+    }
+    publish_single(target, workspace, raw).map_err(|error| error.at_field("target"))
 }
 
 /// @brief 저장 제안에는 문헌 경로의 마지막 일반 파일명만 사용한다.
@@ -71,13 +76,19 @@ fn checked_file<'a>(evidence: &'a Value, file: &Path, role: &str) -> Result<(&'a
     match role
     {
         "pdf" => Ok((evidence, read_source_pdf(evidence, file)?.1)),
-        "top_copper" | "outline_reference" | "schematic_layout" =>
-        {
-            let raw = archive::from_archive(evidence, file, role)?;
-            Ok((archive::member(evidence, role)?, raw))
-        }
-        _ => Err(Error::Unsupported("현재 출처에서 대조할 수 없는 원문 종류입니다.")),
+        _ => checked_member(evidence, file, role),
     }
+}
+
+/// @brief 묶음 사본에는 카드가 지정한 내부 파일만 허용하고 별도로 선택한 PDF는 제외한다.
+fn checked_member<'a>(evidence: &'a Value, file: &Path, role: &str) -> Result<(&'a Value, Vec<u8>)>
+{
+    if !matches!(role, "top_copper" | "outline_reference" | "schematic_layout")
+    {
+        return Err(Error::Unsupported("현재 출처에서 대조할 수 없는 원문 종류입니다."));
+    }
+    let raw = archive::from_archive(evidence, file, role)?;
+    Ok((archive::member(evidence, role)?, raw))
 }
 
 /// @brief 보존한 인용 행이 실제 파일의 해당 행과 같은지 확인하고 원래 줄바꿈을 유지한다.

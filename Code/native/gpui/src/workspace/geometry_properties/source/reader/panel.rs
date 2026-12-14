@@ -17,15 +17,16 @@ impl Reader
             .role(Role::Group).p_2().flex().flex_wrap().gap_2().items_center()
             .focus(|item| item.border_1().border_color(rgb(0x125ca5)));
         let panel = div().min_w_0().flex().flex_col().gap_1();
-        if self.failed
+        if let Some(failure) = self.failure
         {
-            let title = format!("원문 대조 실패 · 이전 원본 {}", file.title());
+            let (message, action, hint) = failure.instructions();
+            let title = format!("{message} · {}", file.title());
             let heading = heading.aria_label(title.clone()).bg(rgb(0xffeeee)).child(section_title(title).text_sm());
-            let recover = frame.bind(control("geometry-source-recover", "이전 원본 다시 대조", 58), cx,
+            let recover = frame.bind(control("geometry-source-recover", action, 58), cx,
                 |workspace, window, cx| workspace.recheck_source(None, window, cx));
             return panel.child(self.focus.track_section(heading)).children(notice)
-                .child(div().flex().flex_wrap().items_center().gap_2().child(recover)
-                    .child("원본을 복원한 뒤 다시 대조하거나 다른 파일을 선택하세요."));
+                .child(div().flex().flex_wrap().items_center().gap_2().child(self.recover.track(recover))
+                    .child(hint));
         }
         let lines = file.lines();
         let title = file.title();
@@ -41,7 +42,7 @@ impl Reader
         let name = text(&review["file_name"]);
         if file.role != "pdf"
         {
-            panel = panel.child(member_actions(file, frame, evidence, cx))
+            panel = panel.child(member_actions(file, frame, evidence, &self.retry, cx))
                 .child(label("geometry-source-chain", "원본 ZIP, 내부 ZIP, 선택한 파일의 SHA-256이 모두 일치합니다.".to_owned()));
         }
         panel = panel.child(label("geometry-source-file", format!("{name} · {}바이트", review["bytes"])))
@@ -63,7 +64,7 @@ impl Reader
         if file.role == "pdf" || file.saved.is_some()
         {
             return panel.child(frame.bind(control("geometry-source-system-pdf", "검증한 PDF 열기", 59), cx,
-                |workspace, _, cx| workspace.open_checked_pdf(cx)));
+                |workspace, window, cx| workspace.open_checked_pdf(window, cx)));
         }
         panel.child(label("geometry-source-pdf-policy",
             "PDF는 검증 사본을 새 위치에 저장한 뒤 직접 열 수 있습니다.".to_owned()))
@@ -71,7 +72,8 @@ impl Reader
 }
 
 /// @brief 현재 파일의 역할은 제목과 단추에서 함께 알리고 같은 단추는 원본 재대조에 사용한다.
-fn member_actions(file: &Document, frame: Frame, evidence: &Value, cx: &mut Context<Workspace>) -> Div
+fn member_actions(file: &Document, frame: Frame, evidence: &Value, retry: &FocusTarget,
+    cx: &mut Context<Workspace>) -> Div
 {
     div().flex().flex_wrap().gap_1()
         .children(documents::ROLES.into_iter().enumerate().filter_map(|(index, (role, id, title))|
@@ -89,6 +91,6 @@ fn member_actions(file: &Document, frame: Frame, evidence: &Value, cx: &mut Cont
                 workspace.recheck_source(Some(role), window, cx);
             }))
         }))
-        .child(frame.bind(control("geometry-source-save", "검증 사본 저장", 58), cx,
-            |workspace, window, cx| workspace.save_source_file(window, cx)))
+        .child(retry.track(frame.bind(control("geometry-source-save", "검증 사본 저장", 58), cx,
+            |workspace, window, cx| workspace.save_source_file(window, cx))))
 }

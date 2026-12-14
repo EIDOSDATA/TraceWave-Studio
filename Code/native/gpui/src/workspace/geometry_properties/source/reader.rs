@@ -2,9 +2,12 @@
 
 use super::*;
 
+mod feedback;
 mod gerber;
 mod panel;
 mod position;
+
+use feedback::Failure;
 
 #[cfg(test)]
 mod tests;
@@ -21,7 +24,9 @@ struct Document
 pub(super) struct Reader
 {
     current: Option<Document>,
-    failed: bool,
+    failure: Option<Failure>,
+    retry: FocusTarget,
+    recover: FocusTarget,
     pub(super) focus: FocusTarget,
 }
 
@@ -30,7 +35,10 @@ impl Reader
     /// @brief 대조 경로와 저장 위치는 이 창의 수명에만 연결한다.
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
-        Self { current: None, failed: false, focus: FocusTarget::new(57, window, cx) }
+        Self {
+            current: None, failure: None, focus: FocusTarget::new(57, window, cx),
+            retry: FocusTarget::new(58, window, cx), recover: FocusTarget::new(58, window, cx),
+        }
     }
 
     /// @brief 열어 본 원문이 있으면 저장이나 대조 안내를 해당 제목 아래에 고정한다.
@@ -48,30 +56,8 @@ impl Reader
     /// @brief ZIP 사본의 이름은 봉인한 내부 파일의 이름에서만 가져온다.
     pub(super) fn save_name(&self) -> Option<&str>
     {
-        let file = self.current.as_ref().filter(|file| !self.failed && file.role != "pdf")?;
+        let file = self.current.as_ref().filter(|file| self.failure.is_none() && file.role != "pdf")?;
         file.review["file_name"].as_str()
-    }
-
-    /// @brief 원본 ZIP이 바뀌었으면 저장하지 않고 사용자가 다시 확인하도록 한다.
-    pub(super) fn save(&mut self, project: &Project, revision: Uuid, geometry: Uuid, target: &Path) -> (String, bool)
-    {
-        let Some(file) = self.current.as_mut().filter(|file| !self.failed && file.role != "pdf") else
-        {
-            return ("저장할 묶음 원문을 다시 선택하십시오.".to_owned(), true);
-        };
-        match project.save_desktop_geometry_member(revision, geometry, &file.path, file.role, target)
-        {
-            Ok(()) =>
-            {
-                file.saved = Some(target.to_owned());
-                (format!("새 검증 사본을 저장했습니다. {}", target.display()), false)
-            }
-            Err(error) =>
-            {
-                self.failed = true;
-                (error.to_string(), true)
-            }
-        }
     }
 }
 
@@ -89,13 +75,17 @@ impl SourceView
             Ok(review) =>
             {
                 self.reader.current = Some(Document::checked(self.reader.current.as_ref(), path, role, review));
-                self.reader.failed = false;
+                self.reader.failure = None;
                 self.notice = None;
                 self.reader.focus.focus(window, cx);
             }
             Err(error) =>
             {
-                self.reader.failed = self.reader.current.is_some();
+                self.reader.failure = self.reader.current.as_mut().map(|previous|
+                {
+                    previous.saved = None;
+                    Failure::Source
+                });
                 self.notice = Some((error.to_string(), true));
                 self.pdf_focus.focus(window, cx);
             }
@@ -106,18 +96,18 @@ impl SourceView
 impl Workspace
 {
     /// @brief 사용자가 PDF 열기 단추를 직접 실행한 경우에만 선택 또는 저장한 파일을 재확인한다.
-    fn open_checked_pdf(&mut self, cx: &mut Context<Workspace>)
+    fn open_checked_pdf(&mut self, window: &mut Window, cx: &mut Context<Workspace>)
     {
         let Some(editor) = self.geometry_properties.as_mut() else
         {
             return;
         };
         let Some(view) = editor.source.as_mut().filter(|view| view.page == Page::Values
-            && !view.reader.failed && view.picking.is_none()) else
+            && view.reader.failure.is_none() && view.picking.is_none()) else
         {
             return;
         };
-        let Some(file) = &view.reader.current else
+        let Some(file) = &mut view.reader.current else
         {
             return;
         };
@@ -133,12 +123,21 @@ impl Workspace
         {
             Ok(path) =>
             {
+                view.reader.focus.focus(window, cx);
                 cx.open_with_system(&path);
                 ("원문을 다시 대조하고 PDF 열기를 요청했습니다.".to_owned(), false)
             }
             Err(error) =>
             {
-                view.reader.failed = true;
+                view.reader.failure = Some(if file.saved.take().is_some()
+                {
+                    Failure::SavedPdf
+                }
+                else
+                {
+                    Failure::Source
+                });
+                view.reader.recover.focus(window, cx);
                 (error.to_string(), true)
             }
         });
