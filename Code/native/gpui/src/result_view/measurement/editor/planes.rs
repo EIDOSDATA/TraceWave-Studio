@@ -29,6 +29,12 @@ pub(super) struct CalibrationPorts(Vec<Port>);
 
 impl CalibrationPorts
 {
+    /// @brief 각 교정 포트의 기준면 입력을 현재 검토에 연결한다.
+    pub(super) fn inputs(&self) -> impl Iterator<Item = &Input>
+    {
+        self.0.iter().map(|port| &port.plane)
+    }
+
     /// @brief 기록에 고정한 자료 축과 편집 시작 시점의 프로젝트 급전을 별개로 읽는다.
     pub(super) fn new(descriptor: &Value, calibration: &Value, document: &Value, scroll: &ScrollHandle, window: &mut Window,
         cx: &mut Context<Workspace>) -> Self

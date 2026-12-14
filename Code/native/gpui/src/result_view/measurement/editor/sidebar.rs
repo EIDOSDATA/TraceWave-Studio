@@ -23,10 +23,19 @@ impl Draft
         let classification = CLASSIFICATIONS.iter()
             .find(|(_, _, key)| *key == self.classification)
             .map_or("분류 미정", |(_, label, _)| *label);
+        let message = if self.needs_recheck()
+        {
+            "재검토 필요 · 적용 보류"
+        }
+        else
+        {
+            phase(candidate)
+        };
         let mut panel = div().min_w_0().flex().flex_col().p_2().gap_2()
             .child(section_title("시료와 교정"))
-            .child(status("measurement-draft-phase", phase(candidate).to_owned())
-                .p_2().bg(rgb(0xe7f1ff)).text_color(rgb(0x174982)))
+            .child(status("measurement-draft-phase", message.to_owned())
+                .p_2().bg(rgb(0xe7f1ff)).text_color(rgb(0x174982))
+                .when(self.needs_recheck(), |label| label.bg(rgb(0xfff6e6)).text_color(rgb(0x804000))))
             .child(status("measurement-draft-class", classification.to_owned()))
             .child(status("measurement-draft-base", format!("편집 기준 개정 {}", self.revision)));
         if let Some(import) = &self.import

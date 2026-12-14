@@ -4,7 +4,7 @@ use super::{MeasurementView, array, status, submitted_quantity};
 use crate::note::Note;
 use crate::result_view::{Scope, Tab, import::Draft as ImportDraft};
 use crate::workspace::{Workspace, control, scroll_focus, section_title};
-use gpui::{App, ClickEvent, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, SharedString, Stateful, Subscription, Window,
+use gpui::{App, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, SharedString, Stateful, Subscription, Window,
     div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use tracewave_core::{Error, Project, Result};
@@ -13,6 +13,7 @@ use uuid::Uuid;
 mod attachment;
 mod planes;
 mod registration;
+mod recheck;
 mod section_review;
 mod sidebar;
 pub(super) mod processing;
@@ -137,6 +138,8 @@ pub(super) struct Draft
     uncertainty: uncertainty::Uncertainties,
     processing: processing::Processing,
     review: Option<Review>,
+    review_id: Option<Uuid>,
+    input_watches: Vec<Subscription>,
     registration_start: AnchoredControl,
     review_focus: FocusHandle,
     apply_focus: FocusHandle,
@@ -189,12 +192,18 @@ impl Draft
         let apply_focus = cx.focus_handle().tab_index(91).tab_stop(true);
         let actions_anchor = ScrollAnchor::for_handle(scroll.clone());
         let actions_scroll = [scroll_focus(&review_focus,&actions_anchor,window,cx),scroll_focus(&apply_focus,&actions_anchor,window,cx)];
-        Ok(Self {source:source.clone(),import:None,previous_record,revision,stamp:stamp.to_owned(),command:Uuid::new_v4(),name,reason,
+        let mut draft = Self
+        {
+            source: source.clone(), import: None, previous_record, revision, stamp: stamp.to_owned(), command: Uuid::new_v4(), name,reason,
             text_inputs,averages,start,stop,quantities,classification:original_classification.clone(),original_classification,evidence:"declared",calibration_ports,
             attachments:attachment::Attachments::new(&view.page["attachments"],&record["attachments"],scroll,window,cx),
             uncertainty,processing,
             registration_start: AnchoredControl::new(66, scroll, window, cx),
-            review:None,review_focus,apply_focus,actions_anchor,_actions_scroll:actions_scroll})
+            review: None, review_id: None, input_watches: Vec::new(),
+            review_focus, apply_focus, actions_anchor, _actions_scroll: actions_scroll,
+        };
+        draft.watch_inputs(cx);
+        Ok(draft)
     }
 
     fn input(&self, cx: &App) -> Result<Value>
@@ -391,19 +400,7 @@ impl Draft
                 panel = panel.child(div().id(name.clone()).accessibility_id(name).role(Role::Alert).aria_label(message.clone()).child(message));
             }
         }
-        panel.child(div().id("measurement-edit-actions").flex().flex_wrap().gap_2().anchor_scroll(Some(self.actions_anchor.clone()))
-            .child(control("measurement-review","기록 검토",90).track_focus(&self.review_focus).on_click(cx.listener(review_click)))
-            .when(self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions| actions
-                .child(control("measurement-apply",if self.is_import() {"검토한 자료와 기록 함께 적용"} else {"검토한 기록 적용"},91).track_focus(&self.apply_focus)
-                    .bg(rgb(0xe5eefc)).on_click(cx.listener(apply_click))))
-            .child(control("measurement-edit-cancel", if self.is_import()
-            {
-                "기록 입력 취소 후 열·포트 대응으로 복귀"
-            }
-            else
-            {
-                "입력 취소"
-            }, 92).on_click(cx.listener(cancel))))
+        panel.child(self.actions(cx))
     }
 }
 
@@ -543,12 +540,13 @@ pub(in crate::result_view) fn reveal_focus(handle: FocusHandle, anchor: ScrollAn
     });
 }
 
-fn review_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn review_click(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let next = workspace.edit_results(|result, project| {
         let view = &mut result.measurement;
         let draft = view.editor.as_mut()?;
         draft.review = None;
+        draft.review_id = Some(Uuid::new_v4());
         view.notice = None;
         let outcome = draft.input(cx).and_then(|input| {
             let candidate = draft.preview(project,&input)?;
@@ -582,7 +580,7 @@ fn review_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, 
     cx.notify();
 }
 
-fn apply_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn apply_click(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let next = workspace.edit_results(|result, project| {
         let view = &mut result.measurement;
@@ -633,7 +631,7 @@ fn apply_click(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, c
     focus(next,window,cx);
 }
 
-fn cancel(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
+fn cancel(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let next = workspace.edit_results(|result, _| {
         let view = &mut result.measurement;

@@ -26,6 +26,12 @@ pub(super) struct Quantities([Input; FIELDS.len()]);
 
 impl Quantities
 {
+    /// @brief 제출한 단위와 표기 변경을 검토 화면에서 바로 감지한다.
+    pub(super) fn inputs(&self) -> impl Iterator<Item = &Input>
+    {
+        self.0.iter()
+    }
+
     pub(super) fn new(source: &Value, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self(FIELDS.map(|field| {
