@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
+mod design;
 #[cfg(test)]
 mod event_tests;
+mod rf_termination;
 
 const DESKTOP_CANCEL_REASON: &str = "작업 목록에서 취소";
 
@@ -75,10 +77,7 @@ impl Project
             let input = self.desktop_input_revision(job);
             (revision.is_none() || input == revision).then_some((job,input))
         })?;
-        let error_code = job.events.last().and_then(|event| event["error"]["code"].as_str()).map(str::to_owned);
-        Some(DesktopSolverAttempt {job:job.id, revision:input, title:title(&job.operation),
-            state:job.state().to_owned(), active:active(job),
-            is_run:matches!(job.operation,Operation::SolverRun { .. }), error_code})
+        Some(attempt(job, input))
     }
 
     /// @brief 결과 게시 전에 종료한 공개 작업도 봉인 준비 파일에서 입력 개정을 찾는다.
@@ -254,10 +253,15 @@ impl Project
         Ok(detail)
     }
 
-    /// @brief 완료한 PCB 결과는 과거 봉인 입력과 포트별 실제 계산 단계에서 종료 근거를 읽는다.
+    /// @brief 고정 RF 사례와 설계 해석을 구분해 원래 봉인한 입력과 실행 기록에서 종료 근거를 읽는다.
     fn desktop_solver_termination(&self, job: &Job) -> Result<Option<Value>>
     {
         let manifest: Value = serde_json::from_slice(&self.read_solver_manifest(job)?)?;
+        if manifest["provenance"]["analysis_profile"] == crate::solver::NATIVE_REFERENCE_PROFILE
+            || result(job)["profile"] == crate::solver::NATIVE_REFERENCE_PROFILE
+        {
+            return rf_termination::read(self, job, &manifest).map(Some);
+        }
         if manifest["schema"] != "tracewave.openems-run/0.1"
         {
             return Ok(None);
@@ -379,13 +383,35 @@ pub(super) fn input_revision(job: &Job) -> Option<Uuid>
     })
 }
 
+/// @brief 조회 범위와 관계없이 동일 작업의 입력 개정과 마지막 상태를 보존한다.
+fn attempt(job: &Job, revision: Option<Uuid>) -> DesktopSolverAttempt
+{
+    let error_code = job.events.last().and_then(|event| event["error"]["code"].as_str()).map(str::to_owned);
+    DesktopSolverAttempt
+    {
+        job: job.id,
+        revision,
+        title: title(&job.operation),
+        state: job.state().to_owned(),
+        active: active(job),
+        is_run: matches!(job.operation, Operation::SolverRun { .. }),
+        error_code,
+    }
+}
+
+/// @brief 게시된 정규 결과와 실행 ID가 일치하는 해석만 과거 완료 기록으로 인정한다.
+fn published_run(job: &Job) -> Option<Uuid>
+{
+    let result = result(job);
+    (job.state() == "completed" && matches!(job.operation, Operation::SolverRun { .. })
+        && uuid(&result["artifact_id"]) == Some(job.run_id) && result["normalized_result"].is_object()).then_some(job.run_id)
+}
+
 fn summary(job: &Job, revision: Option<Uuid>) -> Value
 {
     let event = job.events.last().unwrap_or(&Value::Null);
     let operation = &job.operation;
-    let result = result(job);
-    let solver_run = (job.state() == "completed" && matches!(operation, Operation::SolverRun { .. })
-        && uuid(&result["artifact_id"]) == Some(job.run_id) && result["normalized_result"].is_object()).then_some(job.run_id);
+    let solver_run = published_run(job);
     json!({"id":job.id,"run_id":job.run_id,"title":title(operation),"state":job.state(),"active":active(job),
         "revision":revision,"accepted_utc":utc(job.accepted_at),"phase":event["phase"],"solver_run":solver_run,
         "cad_ready":geometry_completed(job),"output_ready":job.state() == "completed" && !geometry_completed(job)

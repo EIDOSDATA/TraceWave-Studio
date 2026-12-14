@@ -17,7 +17,7 @@ pub(super) struct ReviewFocus
 {
     action: FocusTarget,
     result: FocusTarget,
-    history: evidence::History,
+    pub(super) history: evidence::History,
 }
 
 impl ReviewFocus

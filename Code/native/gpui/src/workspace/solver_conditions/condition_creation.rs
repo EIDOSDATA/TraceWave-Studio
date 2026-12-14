@@ -38,6 +38,12 @@ impl ConditionCreation
         Self { draft: None, open, anchor, _scroll: reveal }
     }
 
+    /// @brief 새 조건을 작성하는 동안 이전 화면에서 보낸 조회가 초점을 가져가지 않게 한다.
+    pub(super) fn is_open(&self) -> bool
+    {
+        self.draft.is_some()
+    }
+
     pub(super) fn button(&self, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
         div().id("solver-create-entry").anchor_scroll(Some(self.anchor.clone())).flex()

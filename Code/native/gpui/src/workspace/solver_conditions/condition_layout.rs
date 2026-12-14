@@ -16,13 +16,27 @@ impl ConditionsView
         let saved = rows(&self.report["saved"]);
         let selected = self.selected.and_then(|id| saved.iter().find(|item| uuid(&item["id"]) == Some(id)));
         let editor = self.editor(cx);
-        let sidebar = self.properties(selected, editor.is_some(), saved_is_current);
+        let mut sidebar = self.properties(selected, editor.is_some(), saved_is_current);
         let mut body = div().id("solver-conditions-body").w_full().min_w_0().flex().flex_col().gap_3();
         if editor.is_none() && self.error.is_none() && !saved.is_empty()
         {
             body = body.child(self.navigation.tabs(self.section, cx));
         }
-        let title = self.section.heading();
+        let history = self.history_origin();
+        let show_history = saved.is_empty() && history.is_some();
+        if let Some(origin) = history
+            && let Some(source) = self.review_focus.history.properties(origin)
+        {
+            sidebar = div().min_w_0().flex().flex_col().child(source).child(sidebar);
+        }
+        let title = if show_history
+        {
+            "해석 조건과 실행 기록"
+        }
+        else
+        {
+            self.section.heading()
+        };
         let heading = div().id("solver-conditions-heading").accessibility_id("solver-conditions-heading")
             .role(Role::Group).aria_label(title).border_2().border_color(gpui::rgba(0)).rounded(px(3.))
             .focus(|style| style.border_color(rgb(0x1464ce))).child(section_title(title));
@@ -48,6 +62,10 @@ impl ConditionsView
         if saved.is_empty()
         {
             body = body.child(label("solver-conditions-empty", "저장된 해석 조건이 없습니다.".to_owned()));
+            if let Some(origin) = history
+            {
+                body = body.child(self.review_focus.history.render(origin, cx));
+            }
         }
         else
         {
@@ -71,6 +89,23 @@ impl ConditionsView
             body = body.child(self.creation.button(cx));
         }
         (body, sidebar)
+    }
+
+    /// @brief 본문과 속성에서 함께 표시할 수 있는 조회 범위만 허용한다.
+    pub(super) fn history_origin(&self) -> Option<(uuid::Uuid, Option<uuid::Uuid>)>
+    {
+        if self.error.is_some() || self.creation.is_open() || self.grid_draft.is_some()
+            || self.termination_draft.is_some() || self.field_draft.is_some()
+            || self.radiation_draft.is_some() || self.loss_draft.is_some()
+        {
+            return None;
+        }
+        let visible = match self.selected
+        {
+            Some(_) => self.section == Section::Output,
+            None => self.has_runs && rows(&self.report["saved"]).is_empty(),
+        };
+        visible.then_some((self.revision()?, self.selected))
     }
 
     /// @brief 기존 편집기의 입력, 오류 위치와 취소 초점 경로를 유지한다.

@@ -5,6 +5,7 @@ use gpui::{Div, FontWeight, div, prelude::*, rgb};
 use std::collections::HashMap;
 use tracewave_core::{DesktopRfSource, DesktopSolverAttempt};
 use crate::workspace::label;
+pub(super) use crate::core_display::rf_stage as stage;
 
 mod page;
 #[cfg(test)]
@@ -40,20 +41,6 @@ pub(super) struct Origins
     rows: HashMap<Uuid, Result<DesktopRfSource, String>>,
     selected: Option<DesktopRfSource>,
     latest: Option<(Uuid, Result<DesktopRfSource, String>)>,
-}
-
-/// @brief 단계는 계산 또는 재후처리의 종료와 물리 판정을 혼동하지 않도록 그대로 구분한다.
-pub(super) fn stage(origin: &DesktopRfSource) -> String
-{
-    let phase = match origin.phase.as_str()
-    {
-        "plan" => "계획",
-        "prepare" => "준비",
-        "solve" => "해석",
-        "postprocess" => "재후처리",
-        _ => "단계 미확인",
-    };
-    format!("{} mm · {phase}", origin.grid_mm)
 }
 
 /// @brief 고정 검증의 소유 실행이 일치할 때만 이전 선택이나 목록의 이름을 사용한다.

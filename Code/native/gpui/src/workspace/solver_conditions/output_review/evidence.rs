@@ -1,256 +1,197 @@
-//! @brief 선택한 저장 입력과 분리해 사용자가 요청한 개정의 실제 해석 작업을 확인한다.
+//! @brief 일반 설계의 개정별 해석과 검증용 고정 사례의 종료 기록을 분리한다.
 
-use super::{Context, Div, FocusTarget, Role, Section, Value, Window, Workspace, control, div, label, rgb, rows,
-    section_title, table_with_spans, text, uuid};
-use crate::workspace::job_state_label;
+use super::{Context, Div, FocusTarget, Role, Value, Window, Workspace, control, div, label, rgb, rows,
+    section_title};
+use super::super::condition_navigation::action;
+use crate::{core_display, workspace::job_state_label};
 use gpui::prelude::*;
-use serde_json::json;
+use selection::{Page, Selection, Source};
 use tracewave_core::Project;
 use uuid::Uuid;
 
-/// @brief 최근 작업을 조회하되 결과 없는 작업을 완료 해석으로 대체하지 않는다.
-#[derive(Clone, Copy)]
-enum Source
-{
-    Saved,
-    Earlier,
-}
+pub(super) mod measurements;
+mod selection;
 
-/// @brief 사용자가 조회한 시점의 실제 작업을 보관하고 다른 조건에서는 숨긴다.
+/// @brief 저장 조건이 없는 독립 캠페인에도 저장 개정은 반드시 존재한다.
+type Origin = (Uuid, Option<Uuid>);
+
+/// @brief 조회 당시의 출처와 기록을 묶어 다른 조건이나 개정으로 넘어가지 않게 한다.
 struct Evidence
 {
-    origin: (Uuid, Uuid),
-    job: Option<Uuid>,
-    revision: Option<Uuid>,
+    origin: Origin,
+    selected: Option<Selection>,
     detail: Value,
     recording: String,
 }
 
-/// @brief 검토와 작업 이동은 별도 버튼으로 제공한다.
-pub(super) struct History
+/// @brief 범위 선택과 실제 작업 열기, 검증용 기록 넘기기를 별도로 제공한다.
+pub(in crate::workspace::solver_conditions) struct History
 {
-    queries: [FocusTarget; 2],
+    queries: [FocusTarget; 3],
     heading: FocusTarget,
     jump: FocusTarget,
+    pages: [FocusTarget; 2],
     evidence: Option<Evidence>,
-}
-
-/// @brief 완료한 다른 입력 개정에서만 원래 실행을 찾는다. 개정 미상 작업은 제외한다.
-pub(super) fn earlier(jobs: &[Value], saved: Uuid) -> Option<(Uuid, Uuid)>
-{
-    jobs.iter().find_map(|row|
-    {
-        let revision = uuid(&row["revision"])?;
-        if revision == saved || row["state"] != "completed" || uuid(&row["solver_run"]).is_none()
-        {
-            return None;
-        }
-        Some((uuid(&row["id"])?, revision))
-    })
-}
-
-/// @brief 조회된 기록 선언만 표시한다. 봉인 참조가 유실되면 조회 오류를 그대로 남긴다.
-fn recordings(project: &Project, last: &Value, revision: Uuid) -> String
-{
-    let result = &last["operation_result"];
-    if last["state"] != "completed" || !result["normalized_result"].is_object()
-    {
-        return "이 작업의 게시 결과 없음".to_owned();
-    }
-    let Some(run) = uuid(&result["artifact_id"]) else
-    {
-        return "게시한 실행 ID 미기록".to_owned();
-    };
-    if uuid(&last["run_id"]) != Some(run) || uuid(&result["snapshot"]["revision_id"]) != Some(revision)
-    {
-        return "실행 ID 또는 입력 개정 불일치".to_owned();
-    }
-    let detail = match project.describe_result(&json!({"kind":"solver", "artifact_id":run}))
-    {
-        Ok(detail) => detail,
-        Err(error) => return format!("게시 자료 조회 오류 · {error}"),
-    };
-    if uuid(&detail["source_revision"]["id"]) != Some(revision)
-    {
-        return "게시 자료의 원래 입력 개정 불일치".to_owned();
-    }
-    let state = |key: &str| match detail["available_views"][key].as_bool()
-    {
-        Some(true) => "기록",
-        Some(false) => "미기록",
-        None => "미정",
-    };
-    format!("게시 자료 · 포트 {} · 필드 {} · 방사 {}", state("network"), state("field"), state("radiation"))
 }
 
 impl Evidence
 {
-    /// @brief 실제 작업 조회만 수행하며 저장된 조건·과거 원본·해석 취소 상태는 바꾸지 않는다.
-    fn read(project: &Project, origin: (Uuid, Uuid), source: Source) -> Self
+    /// @brief 버튼을 누른 시점에만 원본을 읽는다. 실패한 조회에서는 이동할 작업도 지운다.
+    fn read(project: &Project, origin: Origin, source: Source) -> Self
     {
-        let saved = origin.0;
-        let picked = match source
+        let result = source.read(project, origin.0).and_then(|selected|
         {
-            Source::Saved => project.desktop_solver_attempt(Some(saved))
-                .filter(|job| job.is_run).map(|job| (job.job, saved)),
-            Source::Earlier => earlier(&project.desktop_job_list(), saved),
-        };
-        let mut evidence = Self
+            project.desktop_job_detail(selected.job).map(|detail| (selected, detail))
+                .map_err(|error| format!("작업 조회 오류 · {}", core_display::error(&error)))
+        });
+        match result
         {
-            origin,
-            job: None,
-            revision: None,
-            detail: Value::Null,
-            recording: String::new(),
-        };
-        let Some((job, revision)) = picked else
-        {
-            evidence.recording = match source
+            Ok((selected, detail)) =>
             {
-                Source::Saved => "저장 개정의 최근 해석 작업에 실행 기록이 없습니다.",
-                Source::Earlier => "다른 입력 개정의 완료 해석이 없습니다.",
-            }.to_owned();
-            return evidence;
-        };
-        evidence.job = Some(job);
-        evidence.revision = Some(revision);
-        match project.desktop_job_detail(job)
-        {
-            Ok(detail) =>
-            {
-                evidence.recording = rows(&detail["events"]).last()
-                    .map_or_else(|| "작업 이벤트 미기록".to_owned(), |last| recordings(project, last, revision));
-                evidence.detail = detail;
+                let recording = rows(&detail["events"]).last().map_or_else(|| "작업 이벤트 미기록".to_owned(),
+                    |last| measurements::recordings(project, last, selected.revision));
+                Self { origin, selected: Some(selected), detail, recording }
             }
-            Err(error) => evidence.recording = format!("작업 조회 오류 · {error}"),
+            Err(recording) => Self { origin, selected: None, detail: Value::Null, recording },
         }
-        evidence
     }
 
-    /// @brief 이전 입력을 현재 조건으로 추정하지 않고 식별자와 원래 수량을 함께 보고한다.
+    /// @brief 검증 작업은 같은 저장 개정에서도 사용자 기판의 실행으로 표시하지 않는다.
+    fn heading(&self) -> String
+    {
+        match &self.selected
+        {
+            Some(Selection { page: Some(page), .. }) =>
+            {
+                format!("RF 검증 · {} · {}번째 (총 {}건)", core_display::rf_stage(&page.source), page.position, page.count)
+            }
+            Some(entry) if entry.revision == self.origin.0 => "저장 개정의 설계 해석".to_owned(),
+            Some(_) => "과거 입력 개정의 설계 해석".to_owned(),
+            None => self.recording.clone(),
+        }
+    }
+
+    /// @brief 종료값과 게시 여부를 먼저 읽고 캠페인과 원래 실행은 식별자로 추적한다.
     fn render(&self, history: &History, cx: &mut Context<Workspace>) -> Div
     {
-        let relevance = match self.revision
-        {
-            Some(id) if id == self.origin.0 => "저장 개정의 작업",
-            Some(_) => "과거 입력 개정의 작업",
-            None => "해석 작업 조회",
-        };
+        let heading = self.heading();
         let title = div().id("solver-output-evidence").accessibility_id("solver-output-evidence")
-            .role(Role::Group).aria_label(relevance).py_1().px_2().border_1().border_color(rgb(0xd5deea))
-            .bg(rgb(0xf4f7fb)).focus(|style| style.border_color(rgb(0x1464ce))).child(relevance);
-        let mut detail = div().flex().flex_col().gap_2().child(history.heading.track_section(title))
-            .child(label("solver-output-actual-records", self.recording.clone()));
-        if let Some((job, revision)) = self.job.zip(self.revision)
+            .role(Role::Group).aria_label(heading.clone()).py_1().px_2().border_1().border_color(rgb(0xd5deea))
+            .bg(rgb(0xf4f7fb)).focus(|style| style.border_color(rgb(0x1464ce))).child(heading);
+        let mut pane = div().flex().flex_col().gap_2().child(history.heading.track_section(title));
+        let Some(selected) = &self.selected else
         {
-            let state = job_state_label(self.detail["state"].as_str());
-            detail = detail.child(label("solver-output-actual-job", format!("조회 당시 {state} · 작업 {job}")))
-                .child(label("solver-output-actual-revision", format!("이 작업의 입력 개정 {revision}")))
-                .child(termination(&self.detail));
-            let open = control("solver-output-evidence-open", "해당 작업 상세 열기", 52)
-                .on_click(cx.listener(move |view, _, window, cx| view.open_solver_job(job, window, cx)));
-            detail = detail.child(div().flex().child(history.jump.track(open)));
-        }
-        detail
-    }
-}
-
-/// @brief 에너지 미도달은 오류에 남은 기록에서만, 완료는 봉인한 작업 기록에서만 읽는다.
-pub(super) fn terminations(detail: &Value) -> &[Value]
-{
-    match detail["state"].as_str()
-    {
-        Some("completed") => rows(&detail["native_termination"]["runs"]),
-        Some("failed") => rows(&detail["events"]).last()
-            .and_then(|event| event["error"]["details"].get("native_termination"))
-            .filter(|item| item.is_object()).map(std::slice::from_ref).unwrap_or_default(),
-        _ => &[],
-    }
-}
-
-/// @brief 실제 단계, 에너지 기준과 실행 시간은 해당 작업의 종료 기록에 있는 수치만 사용한다.
-fn termination(detail: &Value) -> Div
-{
-    let mut pane = div().flex().flex_col().gap_1();
-    if let Some(error) = detail["native_termination_error"].as_str()
-    {
-        return pane.child(label("solver-output-actual-error", error.to_owned()).text_color(rgb(0x91251e)));
-    }
-    if let Some(last) = rows(&detail["events"]).last()
-        && let Some(code) = last["error"]["code"].as_str()
-    {
-        pane = pane.child(label("solver-output-actual-error", format!("{code} · {}", text(&last["error"]["message_ko"]))));
-    }
-    if terminations(detail).is_empty()
-    {
-        return pane.child(label("solver-output-actual-none", "조회한 작업에 종료 근거가 없습니다.".to_owned()));
-    }
-    let data = terminations(detail).iter().enumerate().map(|(index, row)|
-    {
-        let reached = match row["state"].as_str()
-        {
-            Some("end_criterion_reached") => "도달",
-            Some("energy_threshold_unmet") => "미도달",
-            _ => "미기록",
+            return pane;
         };
-        let number = |key: &str| row[key].as_u64().map_or_else(|| "미기록".to_owned(), |value| value.to_string());
-        let steps = format!("{}단계 · 최대 {}", number("timesteps"), number("max_timesteps"));
-        let ratio = row["target_energy_ratio"].as_f64().map_or_else(|| "미기록".to_owned(), |value| format!("{value:.3e}"));
-        let elapsed = row["elapsed_seconds"].as_f64().map_or_else(|| "미기록".to_owned(), |value| format!("{value:.2} 초"));
-        (format!("solver-output-actual-{index}"), vec![number("excited_port"), reached.to_owned(), steps, ratio, elapsed])
-    }).collect();
-    pane.child(table_with_spans("solver-output-actual", "작업별 잔류 에너지 종료 근거",
-        &["급전", "기준", "실행 단계와 상한", "목표 비율", "계산 시간"], &[1, 2, 3, 2, 2], data))
-        .when(detail["native_termination"]["reused"] == true, |pane|
+        let job = selected.job;
+        let state = job_state_label(self.detail["state"].as_str());
+        let mut revision = "이 작업의 입력 개정";
+        if let Some(page) = &selected.page
         {
-            pane.child(label("solver-output-reused", "재후처리에 사용한 원래 계산의 기록입니다.".to_owned()))
-        })
+            revision = if selected.revision == self.origin.0
+            {
+                "검증 기준 · 저장 개정"
+            }
+            else
+            {
+                "검증 기준 · 과거 개정"
+            };
+            pane = pane.child(label("solver-output-rf-name", format!("고정 PEC 다이폴 · {}", page.source.name)))
+                .child(label("solver-output-rf-scope", "사용자 기판과 별도로 실행한 검증 사례입니다.".to_owned())
+                    .text_color(rgb(0x1157b3)));
+        }
+        pane = pane.child(label("solver-output-actual-records", self.recording.clone()))
+            .child(measurements::termination(&self.detail))
+            .child(label("solver-output-actual-job", format!("조회 당시 {state} · 작업 {job}")))
+            .child(label("solver-output-actual-revision", format!("{revision} {}", selected.revision)));
+        let open = control("solver-output-evidence-open", "해당 작업 상세 열기", 53);
+        let mut bar = div().flex().flex_wrap().gap_2().child(action(&history.jump, open, cx,
+            move |view, window, cx| view.open_solver_job(job, window, cx)));
+        if let Some(page) = &selected.page
+        {
+            bar = bar.children(history.navigation(self.origin, page, cx));
+        }
+        pane.child(bar)
+    }
 }
 
 impl History
 {
-    /// @brief 검토 범위와 조회 근거, 실제 작업 순으로 이동한다.
+    /// @brief 범위 선택 뒤에는 근거 제목과 실제 작업으로 차례로 이동한다.
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self
         {
             queries: std::array::from_fn(|i| FocusTarget::new(49 + i as isize, window, cx)),
-            heading: FocusTarget::new(51, window, cx),
-            jump: FocusTarget::new(52, window, cx),
+            heading: FocusTarget::new(52, window, cx),
+            jump: FocusTarget::new(53, window, cx),
+            pages: std::array::from_fn(|i| FocusTarget::new(54 + i as isize, window, cx)),
             evidence: None,
         }
     }
 
-    /// @brief 현재 선택 조건과 개정으로 조회한 근거만 표시하고 재조회 시 원본을 다시 읽는다.
-    pub(super) fn render(&self, origin: (Uuid, Uuid), cx: &mut Context<Workspace>) -> Div
+    /// @brief 저장 개정·조건 전환 전의 늦은 조회나 편집 중인 화면으로 전달된 명령을 무시한다.
+    fn query(origin: Origin, source: Source, workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        let Some(view) = &mut workspace.conditions else
+        {
+            return;
+        };
+        if !matches!(workspace.pane, crate::workspace::Pane::Conditions)
+            || workspace.project.saved_revision() != origin.0 || view.history_origin() != Some(origin)
+        {
+            return;
+        }
+        let history = &mut view.review_focus.history;
+        history.evidence = Some(Evidence::read(&workspace.project, origin, source));
+        history.heading.focus(window, cx);
+        cx.notify();
+    }
+
+    /// @brief 긴 식별자는 속성에서 읽되 중앙의 검증 격자와 계산 단계를 함께 표시한다.
+    pub(in crate::workspace::solver_conditions) fn properties(&self, origin: Origin) -> Option<Div>
+    {
+        let evidence = self.evidence.as_ref().filter(|record| record.origin == origin)?;
+        let source = &evidence.selected.as_ref()?.page.as_ref()?.source;
+        Some(div().min_w_0().flex().flex_col().gap_2().p_3()
+            .child(section_title("RF 검증 원본").text_sm().font_weight(gpui::FontWeight::SEMIBOLD))
+            .child(label("solver-output-rf-stage", core_display::rf_stage(source)).text_color(rgb(0x1157b3)))
+            .child(label("solver-output-rf-campaign", format!("캠페인 {}", source.campaign)))
+            .child(label("solver-output-rf-run", format!("실행 {}", source.run))))
+    }
+
+    /// @brief 검증 사례의 처음과 끝에서는 실제로 열 수 있는 방향만 표시한다.
+    fn navigation(&self, origin: Origin, page: &Page, cx: &mut Context<Workspace>) -> Vec<Div>
+    {
+        let commands = [
+            ("solver-output-rf-previous", "이전 검증 기록", page.previous),
+            ("solver-output-rf-next", "다음 검증 기록", page.next),
+        ];
+        commands.into_iter().enumerate().filter_map(|(index, (id, title, job))|
+        {
+            let source = Source::Rf(Some(job?));
+            Some(action(&self.pages[index], control(id, title, 54 + index as isize), cx,
+                move |view, window, cx| Self::query(origin, source, view, window, cx)))
+        }).collect()
+    }
+
+    /// @brief 범위와 선택한 저장 조건의 관계를 밝히고 다른 조건의 조회 결과를 숨긴다.
+    pub(in crate::workspace::solver_conditions) fn render(&self, origin: Origin, cx: &mut Context<Workspace>) -> Div
     {
         let commands = [
             ("solver-output-history-saved", "저장 개정의 최근 해석", Source::Saved),
             ("solver-output-history-past", "과거 개정의 완료 해석", Source::Earlier),
+            ("solver-output-history-rf", "RF 검증 기록", Source::Rf(None)),
         ];
         let actions = commands.into_iter().enumerate().map(|(index, (id, title, source))|
         {
-            let action = control(id, title, 49 + index as isize).on_click(cx.listener(move |workspace, _, window, cx|
-            {
-                let Some(view) = &mut workspace.conditions else
-                {
-                    return;
-                };
-                if view.section != Section::Output || view.revision().zip(view.selected) != Some(origin)
-                    || workspace.project.saved_revision() != origin.0
-                {
-                    return;
-                }
-                let history = &mut view.review_focus.history;
-                history.evidence = Some(Evidence::read(&workspace.project, origin, source));
-                history.heading.focus(window, cx);
-                cx.notify();
-            }));
-            self.queries[index].track(action)
+            action(&self.queries[index], control(id, title, 49 + index as isize), cx,
+                move |view, window, cx| Self::query(origin, source, view, window, cx))
         });
         div().flex().flex_col().gap_2().pt_2()
             .child(section_title("실제 해석 기록"))
-            .child(label("solver-output-history-scope", "작업의 입력 개정별로 조회합니다. 같은 개정에도 다른 조건의 작업이 있을 수 있습니다.".to_owned()))
+            .child(label("solver-output-history-scope",
+                "설계 해석은 입력 개정별로 조회합니다. RF 검증은 모든 개정에 등록한 캠페인의 실행을 최신순으로 봅니다.".to_owned()))
             .child(div().flex().flex_wrap().gap_2().children(actions))
             .when_some(self.evidence.as_ref().filter(|record| record.origin == origin), |pane, record|
             {

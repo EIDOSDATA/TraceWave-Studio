@@ -75,6 +75,7 @@ pub(super) struct ConditionsView
     section: Section,
     report: Value,
     selected: Option<Uuid>,
+    has_runs: bool,
     offset: usize,
     focus: FocusTarget,
     navigation: ConditionNavigation,
@@ -106,6 +107,7 @@ impl ConditionsView
     {
         Self {
             revision: None, section: Section::Frequency, report: Value::Null, selected: None, offset: 0, preview: None, error: None,
+            has_runs: false,
             grid_draft: None, termination_draft: None, field_draft: None, radiation_draft: None, loss_draft: None, pending: None,
             grid_focus: FocusTarget::new(43, window, cx),
             termination_focus: FocusTarget::new(43, window, cx),
@@ -145,6 +147,7 @@ impl ConditionsView
             None
         };
         self.revision = Some(saved);
+        self.has_runs = project.desktop_has_solver_runs();
         match project.desktop_saved_solver_conditions(saved)
         {
             Ok(report) =>

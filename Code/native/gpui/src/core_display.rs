@@ -10,6 +10,20 @@ mod tests;
 
 pub(crate) use messages::message;
 
+/// @brief 결과 목록과 종료 기록에서 검증 사례의 원래 격자와 실행 단계를 같은 이름으로 읽는다.
+pub(crate) fn rf_stage(origin: &tracewave_core::DesktopRfSource) -> String
+{
+    let phase = match origin.phase.as_str()
+    {
+        "plan" => "계획",
+        "prepare" => "준비",
+        "solve" => "해석",
+        "postprocess" => "재후처리",
+        _ => "단계 미확인",
+    };
+    format!("{} mm · {phase}", origin.grid_mm)
+}
+
 /// @brief 표시 단위의 기호와 읽는 이름을 분리하고 파일과 접근성 ID에는 저장 기호를 쓴다.
 pub(crate) fn unit_caption(unit: LengthDisplayUnit) -> (&'static str, &'static str)
 {

@@ -2,6 +2,7 @@
 
 use super::{Error, Job, Operation, Project, Result, Uuid, Value, canonical_hash, json};
 
+mod history;
 mod input;
 #[cfg(test)]
 mod tests;
@@ -53,6 +54,13 @@ impl Project
         let (plan, jobs) = self.verified_rf_phases(id)?;
         let row = jobs.iter().find(|row| row["job_id"] == json!(job.id))
             .ok_or(Error::Integrity("캠페인에 해당 작업이 등록되지 않았습니다."))?;
+        self.rf_phase_source(job, owner, &plan, row).map(Some)
+    }
+
+    /// @brief 단건 조회와 종료 이력에서 같은 단계의 원본 입력과 고정 격자를 대조한다.
+    fn rf_phase_source(&self, job: &Job, owner: &super::rf_validation::Campaign, plan: &Value, row: &Value)
+        -> Result<DesktopRfSource>
+    {
         let case_id = row["case_id"].as_str().ok_or(Error::Integrity("검증 사례 ID가 없습니다."))?;
         let phase = row["phase"].as_str().ok_or(Error::Integrity("검증 작업의 단계가 없습니다."))?;
         let case = plan["cases"].as_array().into_iter().flatten().find(|case| case["case_id"] == case_id)
@@ -60,10 +68,10 @@ impl Project
         let grid_mm = case["grid_mm"].as_f64().filter(|value| value.is_finite() && *value > 0.0)
             .ok_or(Error::Integrity("RF 검증 사례의 격자 간격이 올바르지 않습니다."))?;
         let revision = serde_json::from_value(plan["revision_id"].clone())?;
-        input::verify(self, job, &plan, case, revision)?;
-        Ok(Some(DesktopRfSource
+        input::verify(self, job, plan, case, revision)?;
+        Ok(DesktopRfSource
         {
-            campaign: id,
+            campaign: owner.id,
             name: owner.name.clone(),
             case_id: case_id.to_owned(),
             grid_mm,
@@ -71,6 +79,6 @@ impl Project
             revision,
             job: job.id,
             run: job.run_id,
-        }))
+        })
     }
 }

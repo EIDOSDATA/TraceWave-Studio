@@ -4,6 +4,8 @@ use super::*;
 use crate::project::recorded_fixture::open_copy;
 use std::collections::BTreeSet;
 
+mod history;
+
 /// @brief 검수 환경이 제공한 폴더의 상태 해시를 확인하고 독립 사본만 연다.
 fn copy(root: &Path, sample: &str, sha: &str) -> Result<Project>
 {
@@ -89,6 +91,9 @@ fn swapping_solver_keys_across_grids_cannot_relabel_a_run() -> Result<()>
     let job = &project.state.jobs[&key];
     assert!(project.desktop_rf_job(job.id).is_err());
     assert!(project.desktop_rf_run(job.run_id).is_err());
+    assert!(project.desktop_rf_attempts().is_err());
+    assert!(project.desktop_design_attempt(project.head()).is_err());
+    assert!(project.desktop_past_design_attempt(Uuid::new_v4()).is_err());
     Ok(())
 }
 
@@ -110,6 +115,12 @@ fn cancelled_solver_keeps_its_campaign_but_publishes_nothing() -> Result<()>
     assert_eq!(source.phase, "solve");
     assert_eq!(source.grid_mm, 3.0);
     assert_eq!(Some(source.revision), attempt.revision);
+    assert!(project.desktop_has_solver_runs());
+    assert_eq!(project.desktop_rf_attempts()?.as_slice(), std::slice::from_ref(&source));
+    assert!(project.desktop_design_attempt(project.head())?.is_none());
+    let detail = project.desktop_job_detail(source.job)?;
+    assert_eq!(detail["state"], "cancelled");
+    assert!(detail["native_termination"].is_null());
     assert_eq!(catalog(&project)?["total"], 0);
     let report = &project.state.rf_validations[&source.campaign].reports[0]["artifact"];
     let path = project.root.join(report["uri"].as_str().unwrap());
@@ -135,6 +146,11 @@ fn ordinary_solver_and_interrupted_design_keep_their_scope() -> Result<()>
     let page = catalog(&project)?;
     let attempt = project.desktop_solver_attempt(Some(project.head())).unwrap();
     assert_eq!(attempt.state, "interrupted");
+    assert_eq!(project.desktop_design_attempt(project.head())?.unwrap().job, attempt.job);
+    let previous = project.desktop_past_design_attempt(project.head())?.unwrap();
+    assert_eq!(previous.job.to_string(), "f6da59a0-0d30-45f9-a476-4033388ee56f");
+    assert_eq!(previous.revision.unwrap().to_string(), "f77d73f9-06e8-40ed-9320-530031eb4b84");
+    assert!(project.desktop_rf_attempts()?.is_empty());
     assert!(project.desktop_rf_job(attempt.job)?.is_none());
     let past = &page["items"][0]["source"];
     let run = serde_json::from_value(past["artifact_id"].clone())?;

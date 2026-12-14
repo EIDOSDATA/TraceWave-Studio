@@ -86,7 +86,7 @@ impl ConditionNavigation
 }
 
 /// @brief 화면 밖의 목록도 좌표 클릭을 거치지 않고 같은 명령 경로에서 선택한다.
-fn action(
+pub(super) fn action(
     target: &FocusTarget, control: Stateful<Div>, cx: &mut Context<Workspace>,
     invoke: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + Copy + 'static,
 ) -> Div

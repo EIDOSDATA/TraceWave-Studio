@@ -102,7 +102,7 @@ pub(in crate::workspace::solver_conditions) fn condition_output(
     }
     if let Some(origin) = saved.zip(uuid(&condition["id"]))
     {
-        panel = panel.child(focus.history.render(origin, cx));
+        panel = panel.child(focus.history.render((origin.0, Some(origin.1)), cx));
     }
     panel
 }
