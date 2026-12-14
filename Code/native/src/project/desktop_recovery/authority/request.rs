@@ -1,8 +1,9 @@
 //! @brief 요청을 재접수하지 않고 선택한 프로젝트에 등록된 명령·작업·발행 영수증을 조회한다.
 
 use super::{DesktopEditAuthority, DesktopProjectHeader, Error, Journal, Path, Result, STATE_FILE, Uuid, read_bounded};
-use crate::project::{DesktopRecoveryPreview, State, external_key};
+use crate::project::{DesktopRecoveryPreview, Project, State, external_key};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 mod records;
 
@@ -25,37 +26,82 @@ enum Request
     Publication(Uuid),
 }
 
+/// @brief 기록자 잠금과 작업자는 넘기지 않고 조회할 사본의 경로와 프로젝트 ID만 함께 보관한다.
+#[derive(Clone)]
+pub struct DesktopRequestSource
+{
+    path: Arc<Path>,
+    project: Uuid,
+}
+
+impl Project
+{
+    /// @brief 편집 중인 사본을 다시 열지 않고 백그라운드에서 영수증을 확인할 수 있게 한다.
+    pub fn desktop_request_source(&self) -> DesktopRequestSource
+    {
+        DesktopRequestSource { path: Arc::from(self.root.as_path()), project: self.id() }
+    }
+}
+
 impl DesktopRecoveryPreview
 {
+    /// @brief 복구 후보를 확인한 프로젝트의 ID를 이후 조회의 소유자 기준으로 고정한다.
+    pub fn desktop_request_source(&self, path: &Path) -> DesktopRequestSource
+    {
+        DesktopRequestSource { path: Arc::from(path), project: self.project }
+    }
+
     /// @brief 명령 ID, 작업 ID 또는 발행 ID로 현재 기록을 조회한다.
     pub fn lookup_request_id(&self, path: &Path, id: Uuid) -> Result<Value>
     {
-        self.request_report(path, Query::Id(id))
+        self.desktop_request_source(path).lookup_request_id(id)
     }
 
     /// @brief 응답에서 ID를 받지 못한 경우 원래 발급 구간과 요청 키를 그대로 결합해 이력만 조회한다.
     pub fn lookup_request_key(&self, path: &Path, epoch: Uuid, key: &str) -> Result<Value>
     {
+        self.desktop_request_source(path).lookup_request_key(epoch, key)
+    }
+}
+
+impl DesktopRequestSource
+{
+    /// @brief 조회 대상으로 고정한 프로젝트 사본의 경로를 돌려준다.
+    pub fn path(&self) -> &Path
+    {
+        &self.path
+    }
+
+    /// @brief 명령·작업·발행 ID에 해당하는 마지막 영속 기록만 확인한다.
+    pub fn lookup_request_id(&self, id: Uuid) -> Result<Value>
+    {
+        self.request_report(Query::Id(id))
+    }
+
+    /// @brief 원래 발급 구간과 공백까지 보존한 요청 키로 접수 기록을 확인한다.
+    pub fn lookup_request_key(&self, epoch: Uuid, key: &str) -> Result<Value>
+    {
         if !(1..=128).contains(&key.chars().count()) || key.chars().any(|ch| ch < ' ')
         {
             return Err(Error::Schema("원래 요청 키는 제어 문자가 없는 1~128자여야 합니다."));
         }
-        self.request_report(path, Query::Key(external_key(epoch, key)?))
+        self.request_report(Query::Key(external_key(epoch, key)?))
     }
 
     /// @brief 한 번 읽은 상태에서 프로젝트 소유자와 입력 개정을 대조한다. 원래 요청 키는 반환하지 않는다.
-    fn request_report(&self, path: &Path, query: Query) -> Result<Value>
+    fn request_report(&self, query: Query) -> Result<Value>
     {
+        let path = self.path();
         let raw = read_bounded(&path.join(STATE_FILE))?;
         let header = DesktopProjectHeader::parse(&raw)?;
         if self.project != header.project_id
         {
-            return Err(Error::Conflict("선택한 프로젝트가 달라졌습니다. 복구 후보부터 다시 확인하십시오."));
+            return Err(Error::Conflict("선택한 프로젝트가 달라졌습니다. 조회할 프로젝트를 다시 확인하십시오."));
         }
         let state: State = serde_json::from_slice(&raw)?;
         if [header.head, header.saved].iter().any(|id| state.quarantined_revisions.contains(id))
         {
-            return Err(Error::Integrity("격리된 개정은 복구 기준으로 사용할 수 없습니다."));
+            return Err(Error::Integrity("격리된 개정은 영수증 조회의 기준으로 사용할 수 없습니다."));
         }
         let request = query.resolve(&state)?;
         if !matches!(request, Some(Request::Edit(_)))

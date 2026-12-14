@@ -21,6 +21,12 @@ fn pending_command(command: Command, drawing: bool, port: bool, result: bool) ->
 
 impl Workspace
 {
+    /// @brief 활성 프로젝트를 다시 열지 않고 조회에 필요한 위치와 프로젝트 식별자만 넘긴다.
+    pub(crate) fn request_source(&self) -> tracewave_core::DesktopRequestSource
+    {
+        self.project.desktop_request_source()
+    }
+
     /// @brief 선택한 도체와 현재 편집 개정을 표시하고 저장한 원본과 혼동하지 않게 한다.
     pub(crate) fn command_context(&self) -> String
     {
@@ -110,7 +116,7 @@ impl Workspace
             Results => self.request_navigation(Pane::Results, window, cx),
             Review => self.request_navigation(Pane::SolverReview, window, cx),
             Jobs => self.request_navigation(Pane::Jobs, window, cx),
-            Preferences | Environment => {}
+            Receipts | Preferences | Environment => {}
         }
         cx.notify();
     }
@@ -136,5 +142,6 @@ mod tests
         assert!(pending_command(Command::Results, false, false, true).is_none());
         assert!(pending_command(Command::Environment, true, true, true).is_none());
         assert!(pending_command(Command::Preferences, true, true, true).is_none());
+        assert!(pending_command(Command::Receipts, true, true, true).is_none());
     }
 }

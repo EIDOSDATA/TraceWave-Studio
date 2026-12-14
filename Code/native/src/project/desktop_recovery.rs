@@ -11,7 +11,7 @@ mod copy;
 mod authority;
 mod work;
 
-pub use authority::{DesktopEditAuthority, DesktopRecoveredEdit};
+pub use authority::{DesktopEditAuthority, DesktopRecoveredEdit, DesktopRequestSource};
 pub use work::{DesktopRecoveryJob, DesktopRecoveryWork};
 
 const CHANGE_ROWS: usize = 24;

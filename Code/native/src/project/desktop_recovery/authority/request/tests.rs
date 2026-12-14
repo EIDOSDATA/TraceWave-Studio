@@ -1,7 +1,7 @@
 //! @brief 조회 자체가 접수·재시작·상태 저장을 일으키지 않으며 원래 접수 키도 변경하지 않는지 확인한다.
 
 use super::*;
-use crate::Project;
+use crate::MoveRequest;
 use crate::canonical::sha256;
 use crate::jobs::{JobRequest, Operation};
 use crate::project::recorded_fixture::copy_project;
@@ -14,6 +14,43 @@ fn create(path: &Path) -> Result<Project>
     Project::create(path, &serde_json::from_slice(raw)?)
 }
 
+/// @brief 편집 전에 확보한 조회 대상에서 이동과 저장을 구분하고 기록자 잠금을 연장하지 않는지 확인한다.
+#[test]
+fn open_source_tracks_the_same_copy_across_edit_and_save() -> Result<()>
+{
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("편집하는 사본");
+    let mut project = create(&path)?;
+    let source: crate::DesktopRequestSource = project.desktop_request_source();
+    assert_eq!(source.path(), path.canonicalize()?);
+    let saved = project.saved_revision();
+    let command = Uuid::new_v4();
+    assert!(source.lookup_request_id(command)?["receipt"].is_null());
+    let moved = project.move_conductor(&MoveRequest
+    {
+        request_key: Uuid::new_v4(), command_id: command, expected_revision: saved,
+        geometry_id: Uuid::from_u128(3), dx_mm: 1.0, dy_mm: 0.0,
+    })?;
+    let file = path.join(STATE_FILE);
+    let before = fs::read(&file)?;
+    let report = source.lookup_request_id(command)?;
+    assert_eq!(report["project"], json!(project.id()));
+    assert_eq!(report["saved"], json!(saved));
+    assert_eq!(report["head"], json!(moved.new_revision));
+    assert_eq!(report["receipt"]["input"], json!(saved));
+    assert_eq!(report["receipt"]["revision"], json!(moved.new_revision));
+    assert_eq!(fs::read(&file)?, before);
+    assert!(matches!(Project::open(&path), Err(Error::Conflict(_))));
+    project.save(moved.new_revision)?;
+    drop(project);
+    let reopened = Project::open(&path)?;
+    let after = source.lookup_request_id(command)?;
+    assert_eq!(after["saved"], json!(reopened.saved_revision()));
+    assert_eq!(after["receipt"], report["receipt"]);
+    assert_eq!(reopened.revision_ids().count(), 2);
+    Ok(())
+}
+
 /// @brief 원본 기록자가 열린 동안 대기 작업을 조회해도 실행되지 않고 같은 키의 재접수는 원래 ID로 돌아간다.
 #[test]
 fn pending_job_lookup_does_not_resume_or_replace_the_request() -> Result<()>
@@ -24,6 +61,8 @@ fn pending_job_lookup_does_not_resume_or_replace_the_request() -> Result<()>
     let epoch = project.issue_epoch(100)?.id;
     let revision = project.head();
     let key = " 원래 키 ";
+    let source = project.desktop_request_source();
+    assert!(source.lookup_request_key(epoch, key)?["receipt"].is_null());
     let digest = "2".repeat(64);
     let request = || JobRequest
     {
@@ -36,9 +75,16 @@ fn pending_job_lookup_does_not_resume_or_replace_the_request() -> Result<()>
     let before = fs::read(&file)?;
     let view = DesktopRecoveryPreview::read(&path)?;
     let report = view.lookup_request_key(&path, epoch, key)?;
+    let reader = source.clone();
+    let background = std::thread::spawn(move || reader.lookup_request_id(id));
+    assert_eq!(background.join().unwrap()?, report);
+    assert_eq!(source.lookup_request_key(epoch, key)?, report);
+    assert!(source.lookup_request_key(epoch, key.trim())?["receipt"].is_null());
+    assert_eq!(view.desktop_request_source(&path).lookup_request_id(id)?, report);
     assert_eq!(report, view.lookup_request_id(&path, id)?);
     assert_eq!(report["receipt"]["input"], json!(revision));
     assert_eq!(report["receipt"]["state"], "queued");
+    assert_eq!(report["receipt"]["active"], true);
     assert_eq!(report["receipt"]["events"], 1);
     assert!(!report.to_string().contains(key));
     assert!(view.lookup_request_key(&path, epoch, key.trim())?["receipt"].is_null());
@@ -65,6 +111,7 @@ fn rejects_mixed_event_owners_and_duplicate_ids() -> Result<()>
         epoch, key: "조회".into(), digest: "4".repeat(64), expected: None,
         operation: Operation::Open { summary: true },
     }, 101)?;
+    let source = project.desktop_request_source();
     drop(project);
     let view = DesktopRecoveryPreview::read(&path)?;
     let id = serde_json::from_value(ack["job_id"].clone())?;
@@ -84,9 +131,17 @@ fn rejects_mixed_event_owners_and_duplicate_ids() -> Result<()>
         }
         let bytes = serde_json::to_vec(&data)?;
         fs::write(&file, &bytes)?;
+        assert!(matches!(source.lookup_request_id(id), Err(Error::Integrity(_))));
         assert!(matches!(view.lookup_request_id(&path, id), Err(Error::Integrity(_))));
         assert_eq!(fs::read(&file)?, bytes);
     }
+    let mut replaced = original;
+    replaced["project_id"] = json!(Uuid::new_v4());
+    let bytes = serde_json::to_vec(&replaced)?;
+    fs::write(&file, &bytes)?;
+    assert!(matches!(source.lookup_request_id(id), Err(Error::Conflict(_))));
+    assert!(matches!(view.lookup_request_key(&path, epoch, "조회"), Err(Error::Conflict(_))));
+    assert_eq!(fs::read(&file)?, bytes);
     Ok(())
 }
 

@@ -13,7 +13,7 @@ pub(super) struct Item
     aliases: &'static str,
 }
 
-pub(super) const ITEMS: [Item; 16] = [
+pub(super) const ITEMS: [Item; 17] = [
     Item { command: Command::Arc, id: "command-arc", title: "원호 만들기", area: "도형 그리기", aliases: "설계 arc 곡선 생성 원호생성" },
     Item { command: Command::Line, id: "command-line", title: "선 만들기", area: "도형 그리기", aliases: "설계 line 선분 직선 생성" },
     Item { command: Command::Endpoints, id: "command-endpoints", title: "선택 도형의 끝점 찾기", area: "도형 편집", aliases: "설계 endpoint 선 원호 손잡이 원호끝점" },
@@ -63,6 +63,14 @@ pub(super) const ITEMS: [Item; 16] = [
     Item { command: Command::Review, id: "command-review", title: "해석 실행 전 검토", area: "해석", aliases: "원호 solver 메시 자원 입력 검사" },
     Item { command: Command::Results, id: "command-results", title: "저장한 결과 보기", area: "결과", aliases: "results s11 과거" },
     Item { command: Command::Jobs, id: "command-jobs", title: "작업과 진행 상태 보기", area: "작업", aliases: "jobs 실행 취소 이력" },
+    Item
+    {
+        command: Command::Receipts,
+        id: "command-receipts",
+        title: "요청 영수증 조회",
+        area: "작업",
+        aliases: "명령 편집 발행 접수 확인 변경결과 응답유실 요청키 receipt uuid requestkey",
+    },
     Item { command: Command::Preferences, id: "command-preferences", title: "화면과 키보드 환경설정", area: "환경설정", aliases: "preferences 글자 배율" },
     Item { command: Command::Environment, id: "command-environment", title: "작업자 연결 진단", area: "환경 진단", aliases: "environment occt openems csxcad 환경진단 작업자경로" },
 ];

@@ -6,13 +6,9 @@ use gpui::KeyDownEvent;
 
 impl RecoveryView
 {
-    /// @brief 영수증 조회는 기존 전용 입력과 복귀 경로를 사용한다.
+    /// @brief 저장본과 복구 후보의 차이 및 가능한 복구 작업을 표시한다.
     pub(crate) fn render(&self, picking: bool, error: Option<&str>, cx: &mut Context<Studio>) -> Div
     {
-        if let (Some(view), Some((path, _))) = (&self.authority, &self.report)
-        {
-            return view.render(path, cx);
-        }
         let heading = div().flex().flex_none().items_center().justify_between().p_2().bg(rgb(0xf1f5fa))
             .child(section_title("복구 후보 검토"))
             .when(!self.publishing, |bar|

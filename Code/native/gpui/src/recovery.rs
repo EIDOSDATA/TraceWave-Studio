@@ -14,6 +14,7 @@ mod layout;
 #[cfg(test)]
 mod tests;
 use archive::ArchiveRecovery;
+pub(crate) use authority::EditAuthority;
 
 #[derive(Clone, Copy)]
 enum RecoveryCopy
@@ -33,7 +34,6 @@ pub(super) struct RecoveryView
     saved_copy: FocusHandle,
     copy: FocusHandle,
     authority_focus: FocusHandle,
-    authority: Option<authority::EditAuthority>,
     picking_target: Option<RecoveryCopy>,
     archive: ArchiveRecovery,
     loading: bool,
@@ -47,7 +47,7 @@ impl RecoveryView
     {
         Self { session: Uuid::new_v4(), pick: cx.focus_handle().tab_index(6).tab_stop(true),
             refresh: cx.focus_handle().tab_index(10).tab_stop(true),
-            authority_focus: cx.focus_handle().tab_index(11).tab_stop(true), authority: None,
+            authority_focus: cx.focus_handle().tab_index(11).tab_stop(true),
             comparison: cx.focus_handle().tab_index(12).tab_stop(true),
             scroll: gpui::ScrollHandle::new(),
             original: cx.focus_handle().tab_index(13).tab_stop(true),
@@ -165,7 +165,7 @@ impl Studio
         recovery.scroll.set_offset(Default::default());
         recovery.loading = true;
         recovery.report = None;
-        recovery.authority = None;
+        self.authority = None;
         recovery.archive.clear();
         self.error = None;
         let session = recovery.session;

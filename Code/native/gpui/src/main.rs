@@ -46,6 +46,7 @@ struct Studio
     new_project: Option<NewProject>,
     recent: RecentProjects,
     recovery: Option<RecoveryView>,
+    authority: Option<recovery::EditAuthority>,
     recovery_button: FocusHandle,
     environment_button: FocusHandle,
     environment_window: Option<WindowHandle<environment::EnvironmentView>>,
@@ -364,6 +365,11 @@ impl Render for Studio
         {
             return panel().child(palette.render(self,cx));
         }
+        if let Some(view) = &self.authority
+        {
+            return panel().items_center().justify_center().bg(rgb(0xe3e9f1))
+                .child(view.render(self.workspace.is_some(), cx));
+        }
         if let Some(recovery) = &self.recovery
         {
             return panel().items_center().justify_center().bg(rgb(0xe3e9f1))
@@ -604,6 +610,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                     new_project: None,
                     recent: RecentProjects::new(cx),
                     recovery: None,
+                    authority: None,
                     recovery_button: cx.focus_handle().tab_index(5).tab_stop(true),
                     environment_button: cx.focus_handle().tab_index(21).tab_stop(true),
                     environment_window: None,
@@ -643,6 +650,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                             return false;
                         }
                         studio.close_command_palette(window,cx);
+                        studio.close_edit_authority(window, cx);
                         studio.workspace.as_ref().is_none_or(|workspace| {
                             workspace.update(cx, |workspace, cx| workspace.prepare_window_close(window,cx))
                         })

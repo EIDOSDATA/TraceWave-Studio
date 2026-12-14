@@ -2,7 +2,7 @@
 
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, Subscription, Window, div, prelude::*, rgb};
 use serde_json::Value;
-use std::path::Path;
+use tracewave_core::DesktopRequestSource;
 use uuid::Uuid;
 
 use crate::note::Note;
@@ -19,8 +19,11 @@ enum Input
     Key(String, String),
 }
 
-pub(super) struct EditAuthority
+/// @brief 조회 대상과 복귀 위치를 고정해 열린 작업과 복구 검토에서 같은 확인 절차를 쓴다.
+pub(crate) struct EditAuthority
 {
+    source: DesktopRequestSource,
+    return_focus: FocusHandle,
     query: Entity<Note>,
     epoch: Entity<Note>,
     key: Entity<Note>,
@@ -58,20 +61,29 @@ impl EditAuthority
     }
 
     /// @brief 편집기와 주요 조작은 고정하고 긴 검증 표만 독립적으로 스크롤한다.
-    pub(super) fn render(&self, path: &Path, cx: &mut Context<Studio>) -> Div
+    pub(crate) fn render(&self, working: bool, cx: &mut Context<Studio>) -> Div
     {
         let mode = if self.by_key { "명령·작업·발행 ID로 확인" } else { "원래 요청 키로 확인" };
+        let (heading, escape, back, policy) = if working
+        {
+            ("요청 영수증 조회", "Esc · 원래 작업으로 돌아가기", "작업으로 돌아가기",
+                "읽기 전용 · 같은 요청을 다시 보내지 않습니다. 진행 중인 작업은 계속되며 조회 시점의 기록을 표시합니다.")
+        }
+        else
+        {
+            ("변경 결과 확인", "Esc · 복구 후보로 돌아가기", "저장본과 복구 후보로 돌아가기",
+                "읽기 전용 · 같은 요청을 다시 보내지 않습니다. 조회 중인 입력은 이 창에서 유지됩니다.")
+        };
         let panel = div().w_full().max_w(gpui::rems(58.)).max_h(gpui::relative(1.)).min_h_0()
             .flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c)).p_4()
             .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd5deea))
             .on_key_down(cx.listener(Studio::authority_key))
             .child(div().flex_none().flex().flex_wrap().gap_2().items_center().p_2().bg(rgb(0xf4f7fb))
-                .child(section_title("변경 결과 확인").flex_1())
+                .child(section_title(heading).flex_1())
                 .child(control("edit-authority-mode", mode, 6)
                     .on_click(cx.listener(|studio, _, window, cx| studio.switch_authority_input(window, cx)))))
-            .child(label("edit-authority-path", crate::recent_projects::display_path(path)))
-            .child(label("edit-authority-policy",
-                "읽기 전용 · 같은 요청을 다시 보내지 않습니다. 조회 중인 입력은 이 창에서 유지됩니다.".to_owned())
+            .child(label("edit-authority-path", crate::recent_projects::display_path(self.source.path())))
+            .child(label("edit-authority-policy", policy.to_owned())
                 .p_2().bg(rgb(0xfff6e6)).text_color(rgb(0x77400b)))
             .when(!self.by_key, |panel| panel.child(self.query.clone()))
             .when(self.by_key, |panel| panel.child(self.epoch.clone()).child(self.key.clone()));
@@ -82,16 +94,16 @@ impl EditAuthority
             Some(Err(error)) => panel.child(self.message(error, true)),
             None => panel.child(label("edit-authority-help", if self.by_key
             {
-                "보낸 요청의 request_key_epoch와 request_key를 입력하세요. 키의 앞뒤 공백도 구별합니다."
+                "요청을 보낼 때 사용한 발급 구간과 키를 입력하세요. 키의 앞뒤 공백도 구별합니다."
             }
             else
             {
-                "편집 명령·작업·인계 묶음의 UUID를 입력하세요. 응답에서 ID를 받지 못했다면 원래 요청 키를 사용하세요."
+                "편집 명령, 작업 또는 발행 묶음의 UUID를 입력하세요. ID를 받지 못했다면 원래 요청 키를 사용하세요."
             }.to_owned())),
         };
         content.child(div().flex_none().flex().flex_wrap().items_center().gap_2().pt_2()
-            .child(label("edit-authority-escape", "Esc · 복구 후보로 돌아가기".to_owned()).flex_1())
-            .child(control("edit-authority-back", "저장본과 복구 후보로 돌아가기", 11)
+            .child(label("edit-authority-escape", escape.to_owned()).flex_1())
+            .child(control("edit-authority-back", back, 11)
                 .on_click(cx.listener(|studio, _, window, cx| studio.close_edit_authority(window, cx))))
             .child(crate::workspace::control_frame_base("edit-authority-read", "상태 다시 확인", 9)
                 .child("상태 다시 확인").track_focus(&self.read)
@@ -116,7 +128,7 @@ impl Studio
     /// @brief 조합 중에는 한글 확정과 취소를 입력기에서 처리한다.
     fn authority_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(view) = self.recovery.as_ref().and_then(|r| r.authority.as_ref()) else
+        let Some(view) = &self.authority else
         {
             return;
         };

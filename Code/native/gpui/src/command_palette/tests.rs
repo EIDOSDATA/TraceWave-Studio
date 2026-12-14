@@ -33,6 +33,19 @@ fn stack_search_keeps_the_original_editor()
     }
 }
 
+/// @brief 사용자가 가진 원래 식별자의 종류와 관계없이 같은 읽기 전용 명령을 찾는다.
+#[test]
+fn request_search_has_one_read_only_target()
+{
+    for query in ["영수증", "명령 조회", "작업 접수", "발행 확인", "요청 키", "request_key", "Receipt"]
+    {
+        let choices = matches(query, DesktopShortcuts::default());
+        assert_eq!(choices.len(), 1, "{query}");
+        assert_eq!(choices[0].command, Command::Receipts);
+        assert_eq!(choices[0].id, "command-receipts");
+    }
+}
+
 /// @brief 검색 결과가 없거나 경계에 도달해도 이전 행을 잘못 실행하지 않는다.
 #[test]
 fn arrows_keep_the_selected_row_inside_the_filtered_list()

@@ -11,6 +11,8 @@ use crate::{Error, Result, canonical_hash};
 
 mod request;
 
+pub use request::DesktopRequestSource;
+
 #[cfg(test)]
 mod tests;
 

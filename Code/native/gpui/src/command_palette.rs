@@ -29,6 +29,7 @@ pub(crate) enum Command
     Review,
     Results,
     Jobs,
+    Receipts,
     Preferences,
     Environment,
 }
@@ -234,6 +235,17 @@ impl Studio
         {
             palette.query.read(cx).focus.clone().focus(window, cx);
             cx.notify();
+            return;
+        }
+        if selected == Command::Receipts
+        {
+            if let Some(workspace) = &self.workspace
+            {
+                let source = workspace.read(cx).request_source();
+                let origin = palette.return_focus.clone();
+                self.command_palette = None;
+                self.open_request_lookup(source, origin, window, cx);
+            }
             return;
         }
         self.close_command_palette(window, cx);
