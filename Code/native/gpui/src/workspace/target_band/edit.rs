@@ -7,7 +7,8 @@ use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
-mod diagnostics;
+pub(super) mod diagnostics;
+mod review;
 
 const UNITS: [(&str, f64); 4] = [("Hz", 1.0), ("kHz", 1e3), ("MHz", 1e6), ("GHz", 1e9)];
 
@@ -200,7 +201,9 @@ impl BandDraft
             BandFields::Remove(name) => div().flex().flex_col().gap_2()
                 .child(section_title("삭제할 저장 목표"))
                 .child(label("target-removal-name", name.clone()))
-                .when_some(self.target, |panel, id| panel.child(label("target-removal-id", id.to_string()))),
+                .when_some(self.target, |panel, id| panel.child(label("target-removal-id", id.to_string())))
+                .child(label("target-removal-impact", "새 개정에서 이 목표를 삭제합니다. 이전 개정과 과거 결과는 유지됩니다.".to_owned())
+                    .border_l_2().border_color(rgb(0x91251e)).bg(rgb(0xffefed)).text_color(rgb(0x91251e)).p_2()),
             BandFields::NewTarget { name, frequencies, samples, sources, anchors, .. } =>
             {
                 div().w_full().flex().flex_col().gap_2().child(name.clone())
@@ -234,7 +237,10 @@ impl BandDraft
             .when_some(error, |panel, error| panel.child(diagnostics::alert(error)))
             .child(div().flex().gap_2()
                 .child(control("target-draft-apply", action, 171)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_target_band_edit(window, cx))))
+                    .on_click(cx.listener(|view, _, window, cx|
+                    {
+                        let _ = view.apply_target_band_edit(window, cx);
+                    })))
                 .child(control("target-draft-cancel", "취소", 172)
                     .on_click(cx.listener(|view, _, window, cx| view.cancel_target_band_edit(window, cx)))));
         div().w_full().flex().flex_col().gap_2().child(fields).child(actions)
@@ -321,13 +327,46 @@ impl BandDraft
         Ok((Value::Object(values), reason))
     }
 
-    /// @brief 계속 편집할 때 현재 초안의 대표 입력란으로 돌아간다.
+    /// @brief 삭제 편집을 열었을 때 보관한 이름과 목표 식별자를 확인창에 전달한다.
+    pub(super) fn removal_target(&self) -> Option<String>
+    {
+        review::removal_label(&self.fields, self.target)
+    }
+
+    /// @brief 계속 편집할 때 변경한 주파수나 삭제 사유 등 해당 초안의 입력란으로 돌아간다.
     pub(super) fn review_focus(&self, cx: &Context<Workspace>) -> FocusHandle
     {
         match &self.fields
         {
-            BandFields::Rename(name) | BandFields::NewTarget {name, ..} => name.read(cx).focus.clone(),
-            BandFields::Frequencies(rows) => rows[0].input.read(cx).focus.clone(),
+            BandFields::Rename(name) => name.read(cx).focus.clone(),
+            BandFields::NewTarget { name, frequencies, .. } =>
+            {
+                let name = name.read(cx);
+                if name.committed_value().is_none_or(|value| value.trim().is_empty())
+                {
+                    return name.focus.clone();
+                }
+                review::frequency_focus(frequencies, cx).unwrap_or_else(|| name.focus.clone())
+            }
+            BandFields::Frequencies(rows) =>
+            {
+                let reason = self.reason.read(cx);
+                if reason.committed_value().is_none()
+                {
+                    return reason.focus.clone();
+                }
+                review::frequency_focus(rows, cx).unwrap_or_else(||
+                {
+                    if reason.value().trim().is_empty()
+                    {
+                        rows[0].input.read(cx).focus.clone()
+                    }
+                    else
+                    {
+                        reason.focus.clone()
+                    }
+                })
+            }
             BandFields::Samples(samples) => samples.first_choice().clone(),
             BandFields::Criteria(criteria) => criteria.review_focus(cx),
             BandFields::Conditions(_) | BandFields::Observation(_) | BandFields::Remove(_) => self.reason.read(cx).focus.clone(),
@@ -451,17 +490,19 @@ impl Workspace
         }
     }
 
-    pub(super) fn apply_target_band_edit(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 확인창에서 편집으로 돌아갈 때 사용할 오류 입력란의 초점을 반환한다.
+    pub(super) fn apply_target_band_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<FocusHandle>
     {
         let Some(band) = &mut self.target_band else
         {
-            return;
+            return None;
         };
         let Some(draft) = &band.draft else
         {
-            return;
+            return None;
         };
-        let result = draft.changes(cx).and_then(|(values, reason)| {
+        let result = draft.changes(cx).and_then(|(values, reason)|
+        {
             match draft.target
             {
                 Some(target) if matches!(&draft.fields, BandFields::Remove(_)) =>
@@ -472,7 +513,7 @@ impl Workspace
                 None => self.project.create_desktop_target(draft.expected, draft.request, draft.preset.as_deref(), &values, &reason),
             }
         });
-        match result
+        let correction = match result
         {
             Ok(receipt) =>
             {
@@ -485,17 +526,21 @@ impl Workspace
                 {
                     focus.focus(window, cx);
                 }
+                None
             }
             Err(error) =>
             {
-                if let Some(focus) = draft.diagnostic_focus(&error, cx)
+                let correction = draft.diagnostic_focus(&error, cx);
+                if let Some(focus) = &correction
                 {
                     focus.focus(window, cx);
                 }
                 band.edit_error = Some(error.to_string());
+                correction
             }
-        }
+        };
         cx.notify();
+        correction
     }
 
     fn cancel_target_band_edit(&mut self, window: &mut Window, cx: &mut Context<Self>)

@@ -1,5 +1,6 @@
 //! @brief 목표와 설계의 기존 값 및 미적용 입력을 확인한 뒤 요청한 이동을 이어 간다.
 
+mod actions;
 mod decision;
 mod panel;
 
@@ -30,6 +31,7 @@ pub(in crate::workspace) struct PendingTargetInput
     action: TargetDeparture,
     owner: Option<Owner>,
     title: String,
+    removal: Option<String>,
     comparisons: Vec<Comparison>,
     focus: FocusHandle,
     return_focus: FocusHandle,
@@ -41,10 +43,10 @@ pub(in crate::workspace) struct PendingTargetInput
 
 impl PendingTargetInput
 {
-    /// @brief 속성 편집기가 원래 수행하는 저장은 확인 후 다시 요청하지 않는다.
+    /// @brief 도형과 속성 편집기가 원래 수행하는 저장은 확인 후 다시 요청하지 않는다.
     fn editor_saves(&self) -> bool
     {
-        self.owner.is_some_and(|owner| owner.editor == Editor::GeometryProperties)
+        self.owner.is_some_and(|owner| matches!(owner.editor, Editor::GeometryProperties | Editor::Drawing))
     }
 
     /// @brief 실제 적용 전인 초안에만 버리기를 제공한다.
@@ -67,7 +69,7 @@ impl TargetDeparture
     {
         match self
         {
-            Self::Dismiss => "목표 편집을 닫기 전에 변경 내용을 확인하십시오.",
+            Self::Dismiss => "편집을 닫기 전에 변경 내용을 확인하십시오.",
             Self::Navigate(_) | Self::ExpandDock(_) | Self::SelectDockJob(_) => "다른 작업 화면으로 이동하기 전에 변경 내용을 확인하십시오.",
             Self::OriginalProject => "원래 프로젝트로 돌아가기 전에 변경 내용을 확인하십시오.",
             Self::CloseWindow => "TraceWave Studio를 닫기 전에 변경 내용을 확인하십시오.",
@@ -106,6 +108,7 @@ impl Workspace
         {
             None
         };
+        let mut removal = None;
         let (owner, title, comparisons, return_focus, editor_applied, error) = if let Some(draft) = design
         {
             (Some(draft.owner), draft.title, draft.comparisons, draft.focus, draft.applied, None)
@@ -131,12 +134,13 @@ impl Workspace
             let (comparisons, error) = match draft.changes(cx)
             {
                 Ok((updated,reason)) => (compare_fields(saved,&updated,&reason),None),
-                Err(error) => (Vec::new(),Some(error.to_string())),
+                Err(error) => (draft.incomplete_fields(saved, cx), Some(error.to_string())),
             };
             if comparisons.is_empty() && error.is_none()
             {
                 return false;
             }
+            removal = draft.removal_target();
             (None, "목표".to_owned(), comparisons, draft.review_focus(cx), false, error)
         };
         let focus = cx.focus_handle().tab_index(70).tab_stop(true);
@@ -147,6 +151,7 @@ impl Workspace
             action,
             owner,
             title,
+            removal,
             comparisons,
             focus,
             return_focus,

@@ -3,13 +3,19 @@
 use super::{BandDraft, BandFields, Error, FREQUENCIES, Workspace};
 use gpui::{Context, Div, FocusHandle, Role, Stateful, div, prelude::*, rgb};
 
+/// @brief 코어가 붙인 진단 번호만 분리하고 사용자가 입력한 일반 문장은 그대로 둔다.
+pub(in crate::workspace::target_band) fn input_detail(error: &str) -> &str
+{
+    error.split_once(' ').filter(|(code, _)|
+    {
+        code.starts_with("E_") && code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_' || c.is_ascii_digit())
+    }).map_or(error, |(_, detail)| detail)
+}
+
 /// @brief 입력 오류는 해결 문구를 먼저 표시하고 원본 진단은 접근성 이름과 도구 설명에 유지한다.
 pub(super) fn alert(error: &str) -> Stateful<Div>
 {
-    let message = error.split_once(' ').filter(|(code, _)|
-    {
-        code.starts_with("E_") && code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_' || c.is_ascii_digit())
-    }).map_or(error, |(_, detail)| detail);
+    let message = input_detail(error);
     let text = format!("적용할 수 없습니다. {message}");
     let banner = div().id("target-band-draft-error").accessibility_id("target-band-draft-error")
         .role(Role::Alert).aria_label(format!("적용할 수 없습니다. {error}"))
@@ -67,6 +73,15 @@ fn frequency_index(path: &str) -> Option<usize>
 mod tests
 {
     use super::frequency_index;
+
+    /// @brief 분리할 진단 번호가 없는 경우에는 원문을 보존한다.
+    #[test]
+    fn only_strips_a_diagnostic_prefix()
+    {
+        assert_eq!(super::input_detail("E_UNIT 유한한 숫자를 입력하십시오."), "유한한 숫자를 입력하십시오.");
+        assert_eq!(super::input_detail("E_단위 확인"), "E_단위 확인");
+        assert_eq!(super::input_detail("이름을 입력하십시오."), "이름을 입력하십시오.");
+    }
 
     /// @brief 별도 입력인 표본 개수나 관측 주파수를 대역 주파수로 처리하지 않는다.
     #[test]

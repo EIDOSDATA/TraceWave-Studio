@@ -1,5 +1,7 @@
 //! @brief 선과 원호의 입력 초안을 편집하고 확인한 형상만 한 개정에 저장한다.
 
+mod departure;
+
 use gpui::{Context, Div, Entity, FocusHandle, Pixels, Point, ScrollAnchor, Subscription, Window, div, point, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use tracewave_core::{Error, LengthDisplayUnit, Result};
@@ -7,7 +9,7 @@ use uuid::Uuid;
 
 use crate::board_scene::{Anchor, Coordinate, Curve, Drawing, Endpoint, LayerVisibility, PickedPoint, Projection, SnapTargets};
 use crate::note::Note;
-use super::{Workspace, control, label, layer_control, named_control, section_title, stroke};
+use super::{TargetDeparture, Workspace, control, label, layer_control, named_control, section_title, stroke};
 
 #[derive(Clone, Copy)]
 pub(super) enum Tool
@@ -446,15 +448,18 @@ impl Workspace
         }
     }
 
+    /// @brief 캔버스와 속성의 Esc 및 취소 단추에서 실제로 입력한 값만 확인한다.
     pub(super) fn cancel_geometry_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if self.geometry_draft.as_ref().is_some_and(|draft| !draft.applied)
+            && !self.request_target_departure(TargetDeparture::Dismiss, window, cx)
         {
             self.close_geometry_draft(window, cx);
         }
     }
 
-    fn close_geometry_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 저장 완료 또는 명시적으로 버린 초안을 닫고 해당 도구에 초점을 돌린다.
+    pub(super) fn close_geometry_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(draft) = self.geometry_draft.take()
         {
@@ -545,7 +550,8 @@ impl Workspace
         cx.notify();
     }
 
-    fn save_geometry_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 선과 원호를 한 번만 추가하고 적용 후 실패한 경우 기존 개정의 저장만 다시 시도한다.
+    pub(super) fn save_geometry_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(mut draft) = self.geometry_draft.take() else
         {

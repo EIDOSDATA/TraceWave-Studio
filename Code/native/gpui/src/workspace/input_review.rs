@@ -10,11 +10,12 @@ use uuid::Uuid;
 /// @brief 화면에서 확인한 기존 값과 초안의 순서 및 단위를 유지한다.
 pub(super) type Comparison = (String, String, String);
 
-/// @brief 이름과 도체 속성은 같은 도형에서 열 수 있으므로 명령과 편집기 종류까지 구분한다.
+/// @brief 이름과 새 도형 그리기, 기존 도체 속성의 적용 및 저장 경로를 구별한다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Editor
 {
     ObjectName,
+    Drawing,
     GeometryProperties,
 }
 
@@ -66,6 +67,10 @@ impl Workspace
         {
             return editor.review_input(cx);
         }
+        if let Some(draft) = &self.geometry_draft
+        {
+            return draft.review_input(&self.drawing, cx);
+        }
         self.geometry_properties.as_ref()?.review_input(cx)
     }
 
@@ -91,10 +96,12 @@ impl Workspace
         {
             (Editor::ObjectName, true) => self.apply_object_name(window, cx),
             (Editor::ObjectName, false) => self.cancel_object_name(window, cx),
+            (Editor::Drawing, true) => self.save_geometry_draft(window, cx),
+            (Editor::Drawing, false) => self.close_geometry_draft(window, cx),
             (Editor::GeometryProperties, true) => self.save_geometry_properties(window, cx),
             (Editor::GeometryProperties, false) => self.close_geometry_properties(window, cx),
         }
-        if self.object_name.is_some() || self.geometry_properties.is_some()
+        if self.object_name.is_some() || self.geometry_draft.is_some() || self.geometry_properties.is_some()
         {
             return Err(self.error.clone().unwrap_or_else(|| "설계 편집을 완료하지 못했습니다. 입력을 확인하십시오.".to_owned()));
         }

@@ -80,7 +80,10 @@ impl Workspace
             }
             else if apply
             {
-                self.apply_target_band_edit(window, cx);
+                if let Some(focus) = self.apply_target_band_edit(window, cx)
+                {
+                    pending.return_focus = focus;
+                }
                 if let Some(band) = &self.target_band && band.draft.is_some()
                 {
                     Err(band.edit_error.clone().unwrap_or_else(|| "목표 입력을 확인하십시오.".to_owned()))
