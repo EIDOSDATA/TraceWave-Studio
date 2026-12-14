@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::super::{DesktopProjectHeader, NativeCommand, ReceiptRecord, STATE_FILE, read_bounded};
 use crate::{Error, Result, canonical_hash};
 
+mod measurement;
 mod request;
 
 pub use request::DesktopRequestSource;
@@ -53,11 +54,12 @@ impl DesktopEditAuthority
         let raw = read_bounded(&path.join(STATE_FILE))?;
         let header = DesktopProjectHeader::parse(&raw)?;
         let journal: Journal = serde_json::from_slice(&raw)?;
-        Self::from_journal(path, command, &header, journal)
+        Self::from_journal(path, command, &header, journal).map(|(authority, _)| authority)
     }
 
     /// @brief 대조 도중 상태 파일을 다시 읽지 않고 최초로 읽은 한 기록에서 편집을 검증한다.
-    fn from_journal(path: &Path, command: Uuid, header: &DesktopProjectHeader, journal: Journal) -> Result<Self>
+    fn from_journal(path: &Path, command: Uuid, header: &DesktopProjectHeader, journal: Journal)
+        -> Result<(Self, Option<serde_json::Value>)>
     {
         header.read_document(path,header.saved)?;
         if header.saved != header.head
@@ -65,6 +67,7 @@ impl DesktopEditAuthority
             header.read_document(path,header.head)?;
         }
         let mut matches = journal.receipts.into_values().filter(|entry| entry.command_id == command);
+        let mut measurement = None;
         let receipt = matches.next().map(|entry| {
             let receipt = entry.receipt;
             let revision = receipt.new_revision;
@@ -89,6 +92,11 @@ impl DesktopEditAuthority
                 return Err(Error::Integrity("편집 영수증의 입력 개정을 확인할 수 없습니다."));
             }
             let before = header.read_document(path, *parent)?;
+            if let Some(NativeCommand::Measurement { metadata, .. }) = &entry.native_command
+            {
+                let scopes = receipt.invalidation_set.as_deref().unwrap_or_default();
+                measurement = Some(measurement::applied(&before, &document, metadata, &receipt.changed_ids, scopes)?);
+            }
             let template_instance = if let Some(NativeCommand::Template { instance, preview_hash, .. }) = entry.native_command
             {
                 crate::project::template::verify_receipt(&before, &document, instance, &preview_hash, &receipt.changed_ids)?;
@@ -101,6 +109,6 @@ impl DesktopEditAuthority
             Ok(DesktopRecoveredEdit {revision, parents, revision_hash:receipt.revision_hash, file_hash,
                 changes:receipt.changed_ids.len(), template_instance})
         }).transpose()?;
-        Ok(Self {project:header.project_id, command, saved:header.saved, head:header.head, receipt})
+        Ok((Self {project:header.project_id, command, saved:header.saved, head:header.head, receipt}, measurement))
     }
 }

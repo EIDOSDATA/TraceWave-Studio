@@ -65,7 +65,7 @@ impl EditAuthority
     /// @brief 편집기와 주요 조작은 고정하고 긴 검증 표만 독립적으로 스크롤한다.
     pub(crate) fn render(&self, working: bool, cx: &mut Context<Studio>) -> Div
     {
-        let mode = if self.by_key { "명령·작업·발행 ID로 확인" } else { "원래 요청 키로 확인" };
+        let mode = if self.by_key { "명령·작업·발행·첨부 ID로 확인" } else { "원래 요청 키로 확인" };
         let visibility = if self.key_hidden { "요청 키 보기" } else { "요청 키 가리기" };
         let location = crate::recent_projects::display_path(self.source.path());
         let short = crate::recent_projects::abbreviated_path(self.source.path());
@@ -109,7 +109,7 @@ impl EditAuthority
             }
             else
             {
-                "편집 명령, 작업 또는 발행 묶음의 UUID를 입력하세요. ID를 받지 못했다면 원래 요청 키를 사용하세요."
+                "편집 명령, 작업, 발행 묶음 또는 측정 첨부의 UUID를 입력하세요. ID를 받지 못했다면 원래 요청 키를 사용하세요."
             }.to_owned())),
         };
         let hint = if matches!(self.result, Some(Ok(_)))

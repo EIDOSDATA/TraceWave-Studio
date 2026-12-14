@@ -1,6 +1,7 @@
 //! @brief Windows 파일 선택으로 측정 첨부를 검토하고 초안에 연결한다.
 
 use super::{array, focus, scroll_focus, status};
+use crate::core_display::attachment::{media_label, role_label};
 use crate::workspace::{Workspace, control, section_title};
 use gpui::{ClickEvent, Context, Div, FocusHandle, PathPromptOptions, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
     div, prelude::*};
@@ -77,6 +78,7 @@ impl Attachments
         if let Some(selected) = self.selected.as_ref().filter(|_| self.pending.is_none())
         {
             let (name,media,bytes,digest) = selected.file.description();
+            let media = media_label(media);
             panel = panel
                 .child(status("measurement-picked-attachment",format!("{name} · {} · {media} · {bytes}바이트",role_label(selected.role))))
                 .child(status("measurement-picked-attachment-sha",format!("원문 SHA-256 {digest}")))
@@ -207,18 +209,6 @@ fn description(item: &Value) -> String
 {
     format!("{} · {} · {}바이트",item["name"].as_str().unwrap_or("첨부"),
         role_label(item["role"].as_str().unwrap_or_default()),item["artifact"]["bytes"].as_u64().unwrap_or(0))
-}
-
-fn role_label(role: &str) -> &'static str
-{
-    match role
-    {
-        "calibration" => "교정",
-        "specimen" => "시료",
-        "environment" => "환경",
-        "processing" => "외부 처리",
-        _ => "기타",
-    }
 }
 
 fn flip_known(workspace: &mut Workspace, _: &ClickEvent, _: &mut Window, cx: &mut Context<Workspace>)

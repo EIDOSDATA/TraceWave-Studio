@@ -71,7 +71,7 @@ impl Project
     /// @brief 원문 파일을 먼저 봉인하고 등록 및 요청 영수증을 하나의 상태로 게시한다.
     pub(crate) fn add_measurement_attachment(&mut self, epoch: Uuid, key: &str, input: &Value, now: i64) -> Result<Value>
     {
-        let digest = canonical_hash(&json!({"method":"measurement.attachment.add","input":input}))?;
+        let digest = attachment_digest(input)?;
         let request = external_key(epoch, key)?;
         if let Some(receipt) = self.state.measurement_receipts.get(&request)
         {
@@ -95,8 +95,7 @@ impl Project
         {
             return Err(Error::Integrity("첨부 원문의 선언 hash와 실제 바이트가 다릅니다."));
         }
-        let identity = canonical_hash(&json!({"name":input["name"],"role":input["role"],"media_type":input["media_type"],"sha256":checksum}))?;
-        let id = Uuid::new_v5(&self.id(), format!("measurement-attachment:{identity}").as_bytes());
+        let id = attachment_id(self.id(), input, &checksum)?;
         let uri = format!("{}/measurement-attachments/{id}/source.bin", self.api_path()?);
         let descriptor = json!({"id":id,"name":input["name"],"role":input["role"],"media_type":input["media_type"],
             "artifact":{"uri":uri,"bytes":raw.len(),"sha256":checksum}});
@@ -162,7 +161,21 @@ impl Project
     }
 }
 
-fn validate_attachment_input(input: &Value) -> Result<()>
+/// @brief 최초 등록과 보존 원문 대조에서 같은 공개 요청의 정규 해시를 계산한다.
+pub(super) fn attachment_digest(input: &Value) -> Result<String>
+{
+    canonical_hash(&json!({"method":"measurement.attachment.add","input":input}))
+}
+
+/// @brief 이름·역할·형식과 원문 해시에 소유 프로젝트를 결합해 등록 식별자를 계산한다.
+pub(super) fn attachment_id(project: Uuid, input: &Value, checksum: &str) -> Result<Uuid>
+{
+    let identity = canonical_hash(&json!({"name":input["name"],"role":input["role"],"media_type":input["media_type"],"sha256":checksum}))?;
+    Ok(Uuid::new_v5(&project, format!("measurement-attachment:{identity}").as_bytes()))
+}
+
+/// @brief 등록하거나 대조할 첨부의 설명에 같은 문자와 역할 제한을 적용한다.
+pub(super) fn validate_attachment_input(input: &Value) -> Result<()>
 {
     if !input["name"].as_str().is_some_and(|name| (1..=256).contains(&name.chars().count())
         && name == name.trim() && !name.chars().any(char::is_control))

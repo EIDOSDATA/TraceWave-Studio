@@ -1,10 +1,11 @@
-//! @brief 요청을 재접수하지 않고 선택한 프로젝트에 등록된 명령·작업·발행 영수증을 조회한다.
+//! @brief 요청을 재접수하지 않고 선택한 프로젝트에 등록된 명령·작업·발행·측정 첨부 영수증을 조회한다.
 
 use super::{DesktopEditAuthority, DesktopProjectHeader, Error, Journal, Path, Result, STATE_FILE, Uuid, read_bounded};
 use crate::project::{DesktopRecoveryPreview, Project, State, external_key};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+mod attachment;
 mod records;
 mod selection;
 
@@ -27,6 +28,7 @@ enum Request
     Cancellation(Uuid),
     Selection(Uuid),
     Publication(Uuid),
+    Attachment(Uuid),
 }
 
 /// @brief 기록자 잠금과 작업자는 넘기지 않고 조회할 사본의 경로와 프로젝트 ID만 함께 보관한다.
@@ -54,7 +56,7 @@ impl DesktopRecoveryPreview
         DesktopRequestSource { path: Arc::from(path), project: self.project }
     }
 
-    /// @brief 명령 ID, 작업 ID 또는 발행 ID로 현재 기록을 조회한다.
+    /// @brief 명령·작업·발행·측정 첨부 ID로 현재 기록을 조회한다.
     pub fn lookup_request_id(&self, path: &Path, id: Uuid) -> Result<Value>
     {
         self.desktop_request_source(path).lookup_request_id(id)
@@ -75,7 +77,7 @@ impl DesktopRequestSource
         &self.path
     }
 
-    /// @brief 명령·작업·발행 ID에 해당하는 마지막 영속 기록만 확인한다.
+    /// @brief 명령·작업·발행·측정 첨부 ID에 해당하는 마지막 영속 기록만 확인한다.
     pub fn lookup_request_id(&self, id: Uuid) -> Result<Value>
     {
         self.request_report(Query::Id(id))
@@ -120,18 +122,25 @@ impl DesktopRequestSource
             Some(Request::Edit(id)) =>
             {
                 let journal = Journal { receipts: state.receipts, quarantined_revisions: state.quarantined_revisions };
-                let edit = DesktopEditAuthority::from_journal(path, id, &header, journal)?.receipt
+                let (authority, measurement) = DesktopEditAuthority::from_journal(path, id, &header, journal)?;
+                let edit = authority.receipt
                     .ok_or(Error::Integrity("해당 명령의 편집 영수증을 확인할 수 없습니다."))?;
-                json!({
+                let mut receipt = json!({
                     "kind": "edit", "id": id, "input": edit.parents[0], "revision": edit.revision,
                     "canonical": edit.revision_hash, "sha256": edit.file_hash,
                     "changes": edit.changes, "instance": edit.template_instance,
-                })
+                });
+                if let Some(measurement) = measurement
+                {
+                    receipt["measurement"] = measurement;
+                }
+                receipt
             }
             Some(Request::Job(id)) => records::job(path, &header, &state, id)?,
             Some(Request::Cancellation(key)) => records::cancellation(path, &header, &state, key)?,
             Some(Request::Selection(key)) => selection::report(path, &header, &state, key)?,
             Some(Request::Publication(id)) => records::publication(path, &header, &state, id)?,
+            Some(Request::Attachment(id)) => attachment::report(path, &header, &state, id)?,
             None => Value::Null,
         };
         let identity = match query
@@ -166,10 +175,18 @@ impl Query
                 {
                     found.push(Request::Publication(id));
                 }
+                if attachment::registered(state, id)
+                {
+                    found.push(Request::Attachment(id));
+                }
             }
             Self::Key(key) =>
             {
-                if state.study_receipts.contains_key(&key) || state.measurement_receipts.contains_key(&key)
+                if let Some(entry) = state.measurement_receipts.get(&key)
+                {
+                    found.push(Request::Attachment(attachment::receipt_id(&entry.response)?));
+                }
+                else if state.study_receipts.contains_key(&key)
                     || state.rf_validation_receipts.contains_key(&key) || state.pcb_import_receipts.contains_key(&key)
                 {
                     return Err(Error::Unsupported("다른 종류의 접수 기록입니다. 원래 작업 또는 발행 ID로 확인하십시오."));

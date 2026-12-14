@@ -2,6 +2,7 @@
 
 use tracewave_core::{Error, LengthDisplayUnit};
 
+pub(crate) mod attachment;
 mod messages;
 #[cfg(test)]
 mod tests;
