@@ -37,6 +37,14 @@ impl Frame
     pub(super) fn bind(self, button: Stateful<Div>, cx: &mut Context<Workspace>,
         run: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static) -> Stateful<Div>
     {
+        self.bind_action(button, None, cx, run)
+    }
+
+    /// @brief 펼침 상태가 있는 단추는 Windows가 요청하는 펼치기 또는 접기도 같은 경로로 검사한다.
+    pub(super) fn bind_action(self, button: Stateful<Div>, action: Option<AccessibleAction>,
+        cx: &mut Context<Workspace>,
+        run: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static) -> Stateful<Div>
+    {
         let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
         {
             if self.accepts(workspace)
@@ -44,6 +52,12 @@ impl Frame
                 run(workspace, window, cx);
             }
         }));
+        let mut button = button;
+        if let Some(action) = action
+        {
+            let accessible = activate.clone();
+            button = button.on_a11y_action(action, move |_, window, cx| accessible(&(), window, cx));
+        }
         let click = activate.clone();
         button.on_click(move |_, window, cx| click(&(), window, cx))
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx))

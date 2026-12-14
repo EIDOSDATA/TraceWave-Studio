@@ -34,6 +34,11 @@ fn line<const N: usize>(key: String, index: usize, fields: [String; N], warning:
     let row_id = format!("{key}-row");
     let main = if N == 3 { 1 } else { 0 };
     let role = if index == 0 { Role::ColumnHeader } else { Role::Cell };
+    let status_width = match N
+    {
+        2 => 268.,
+        _ => 174.,
+    };
     let background = match (index, warning)
     {
         (0, _) => 0xf1f5fb,
@@ -50,7 +55,8 @@ fn line<const N: usize>(key: String, index: usize, fields: [String; N], warning:
             div().id(id.clone()).accessibility_id(id).role(role).aria_column_index(column)
                 .aria_label(value.clone()).min_w_0().px_2().py_1()
                 .when(column == main, |cell| cell.flex_1().min_w(px(158.)))
-                .when(column != main, |cell| cell.w(px(if column == 0 { 124. } else { 174. })))
+                .when(column < main, |cell| cell.w(px(124.)))
+                .when(column > main, |cell| cell.w(px(status_width)).max_w_full())
                 .child(value)
         }))
 }

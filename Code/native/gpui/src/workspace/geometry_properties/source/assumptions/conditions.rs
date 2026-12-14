@@ -133,7 +133,14 @@ pub(super) fn omission_rows(evidence: &Value) -> Vec<Row<2>>
     {
         if rows(&evidence[key]).is_empty()
         {
-            let status = if evidence[key].is_array() { "기재 항목 없음" } else { "기록 미제공" };
+            let status = if evidence[key].is_array()
+            {
+                "기재 항목 없음"
+            }
+            else
+            {
+                "기록 미제공"
+            };
             output.push(Row {
                 id: format!("geometry-source-{key}-empty"),
                 fields: [format!("{category} · {status}"), "원문 범위 확인".to_owned()],
@@ -143,10 +150,17 @@ pub(super) fn omission_rows(evidence: &Value) -> Vec<Row<2>>
         for (index, value) in rows(&evidence[key]).iter().enumerate()
         {
             let item = text(value);
-            let step = if key == "unknown" { "미정 · 자료 확보 후 확인" } else { next_step(item) };
+            let step = if key == "unknown"
+            {
+                "자료 확보 후 확인"
+            }
+            else
+            {
+                next_step(item)
+            };
             output.push(Row {
                 id: format!("geometry-source-{key}-{index}"),
-                fields: [item.to_owned(), step.to_owned()],
+                fields: [item.to_owned(), format!("{category} · {step}")],
                 warning: false,
             });
         }
@@ -157,7 +171,7 @@ pub(super) fn omission_rows(evidence: &Value) -> Vec<Row<2>>
 /// @brief 생략과 미정 항목별 후속 작업을 한 표에서 비교한다.
 pub(super) fn omissions(record: &Value) -> Div
 {
-    table::render("geometry-assumptions-omissions", "생략과 미정 조건", ["생략하거나 정하지 않은 항목", "이후 작업"],
+    table::render("geometry-assumptions-omissions", "생략과 미정 조건", ["원문 항목", "구분과 이후 작업"],
         omission_rows(&record["evidence"]))
 }
 

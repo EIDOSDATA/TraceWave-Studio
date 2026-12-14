@@ -59,6 +59,13 @@ impl FocusTarget
         self.handle.focus(window, cx);
     }
 
+    /// @brief 초점이 이미 있는 단추를 눌렀을 때도 내용이 달라진 다음 배치에서 위치를 다시 맞춘다.
+    pub(super) fn focus_after_layout(&self, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        self.pending.set(Some(scroll.clone()));
+        self.focus(window, cx);
+    }
+
     /// @brief Tab, 접근성 명령과 취소 후 초점에 같은 스크롤 기준을 적용한다.
     pub(crate) fn track(&self, element: Stateful<Div>) -> Div
     {

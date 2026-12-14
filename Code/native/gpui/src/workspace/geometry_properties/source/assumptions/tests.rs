@@ -1,12 +1,45 @@
 //! @brief 보존 원문의 조건, 누락, 사용자값과 목표 개정 대응을 확인한다.
 
-use super::{conditions, snapshot};
+use super::{conditions, snapshot, summary};
 use serde_json::{Value, json};
 
 /// @brief 제품에 포함된 원문 카드의 조건·표현·순서를 그대로 시험에 사용한다.
 fn cards() -> Value
 {
     serde_json::from_str(include_str!("../../../../../../src/project/template/cards.json")).unwrap()
+}
+
+/// @brief 같은 문헌을 쓰는 카드도 개별 원문에 적힌 불일치와 생략 수만 읽는다.
+#[test]
+fn folded_summary_matches_the_adopted_card()
+{
+    let source = cards();
+    for (index, expected) in [
+        (2, "원문 불일치 기록 미제공 · 생략 4건 · 미정 2건"),
+        (3, "원문 불일치 0건 · 생략 2건 · 미정 2건"),
+        (4, "원문 불일치 0건 · 생략 3건 · 미정 2건"),
+        (5, "원문 불일치 1건 · 생략 3건 · 미정 2건"),
+    ]
+    {
+        let evidence = &source[index]["evidence"];
+        assert_eq!(summary::review_counts(evidence), expected);
+        let rows = conditions::omission_rows(evidence);
+        for (row, value) in rows.iter().zip(evidence["omitted"].as_array().unwrap())
+        {
+            assert_eq!(row.fields[0], value.as_str().unwrap());
+            assert!(row.fields[1].starts_with("생략 · "));
+        }
+        assert_eq!(rows.iter().filter(|row| row.fields[1].starts_with("미정 · ")).count(), 2);
+    }
+}
+
+/// @brief 미제공 및 읽을 수 없는 옛 자료를 확인할 것이 없는 목록으로 표시하지 않는다.
+#[test]
+fn unavailable_lists_are_distinct_from_empty_lists()
+{
+    let evidence = json!({"omitted": [], "unknown": "미상"});
+    assert_eq!(summary::review_counts(&evidence), "원문 불일치 기록 미제공 · 생략 0건 · 미정 기록 미제공");
+    assert_eq!(conditions::omission_rows(&evidence)[1].fields[0], "미정 · 기록 미제공");
 }
 
 /// @brief 공통 PDF가 같은 경우에도 실제 두께 상충은 G009의 기록으로만 남아야 한다.

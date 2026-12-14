@@ -65,7 +65,7 @@ impl SourceView
         }
         if self.page == Page::Assumptions
         {
-            return panel.child(self.assumptions.render(record, cx));
+            return panel.child(self.assumptions.render(record, self.frame, cx));
         }
         panel.child(self.reader.render(self.frame, evidence, notice, cx)).child(dimensions(record)).child(documents::references(record))
             .child(label("geometry-source-policy",
