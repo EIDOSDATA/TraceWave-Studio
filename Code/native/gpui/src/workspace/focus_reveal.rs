@@ -34,7 +34,8 @@ impl FocusTarget
         Self::observe(handle, window, cx, |view, _| &view.scroll)
     }
 
-    fn observe(handle: FocusHandle, window: &mut Window, cx: &mut Context<Workspace>,
+    /// @brief 자체 초점을 가진 입력도 창 크기와 작업에 따라 자기 패널 안에서 이동한다.
+    pub(super) fn observe(handle: FocusHandle, window: &mut Window, cx: &mut Context<Workspace>,
         area: for<'a> fn(&'a Workspace, &Window) -> &'a ScrollHandle) -> Self
     {
         let pending = Rc::new(Cell::new(None));

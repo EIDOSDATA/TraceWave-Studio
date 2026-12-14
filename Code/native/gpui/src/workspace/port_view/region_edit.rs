@@ -1,7 +1,7 @@
 //! @brief 저장 급전의 시작점과 끝점을 표시하고 같은 포트 개정에서 편집한다.
 
 use super::{Workspace, control, field, label, rows, section_title, text, uuid};
-use super::edit::Quantity;
+use super::edit::{Quantity, feedback::Feedback};
 use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value};
 use tracewave_core::{Error, Result};
@@ -46,20 +46,30 @@ pub(super) struct RegionDraft
     revision: Uuid,
     command: Uuid,
     name: String,
+    feedback: Feedback,
     coordinates: [Quantity; COORDINATES.len()],
     focus: FocusHandle,
 }
 
 impl RegionDraft
 {
-    fn new(port: &Value, revision: Uuid, cx: &mut Context<Workspace>) -> Result<Self>
+    /// @brief 같은 급전의 적용 실패에만 좌표 입력 초점을 넘긴다.
+    pub(super) fn feedback_for(&mut self, port: Uuid) -> Option<&mut Feedback>
+    {
+        (self.id == port).then_some(&mut self.feedback)
+    }
+
+    fn new(port: &Value, revision: Uuid, window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
     {
         let id = uuid(&port["id"]).ok_or(Error::Integrity("편집할 포트의 ID가 없습니다."))?;
-        let coordinates = std::array::from_fn(|index| {
+        let coordinates = std::array::from_fn(|index|
+        {
             let (key, _, title) = COORDINATES[index];
             Quantity::new(port, key, title, 92 + index as isize, cx)
         });
-        Ok(Self { id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(), coordinates,
+        let feedback = Feedback::new(coordinates.iter().map(Quantity::input),
+            true, 98, window, cx);
+        Ok(Self { id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(), feedback, coordinates,
             focus: cx.focus_handle().tab_index(91).tab_stop(true) })
     }
 
@@ -103,16 +113,18 @@ impl RegionDraft
                 div().flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
                     .child(section_title(title))
                     .children(COORDINATES[offset..offset + 3].iter().zip(&self.coordinates[offset..offset + 3])
-                        .map(|((key, _, _), quantity)| quantity.render(key)))
+                        .enumerate().map(|(index, ((key, _, _), quantity))|
+                        {
+                            self.feedback.row(offset + index, quantity.render(key), error)
+                        }))
             }))
             .child(label("port-region-draft-hint", "좌표를 비워 두면 미정으로 적용합니다.".to_owned()))
-            .when_some(error, |panel, error| panel.child(div().id("port-region-draft-error")
-                .accessibility_id("port-region-draft-error").role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+            .children(self.feedback.alert(None, error))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("port-region-draft-apply", "급전 영역 적용", 98)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_port_region_draft(window, cx))))
-                .child(control("port-region-draft-cancel", "취소", 99)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_editor(window, cx)))))
+                .child(self.feedback.apply.track(control("port-region-draft-apply", "급전 영역 적용", 98)
+                    .on_click(cx.listener(|view, _, window, cx| view.apply_port_region_draft(window, cx)))))
+                .child(self.feedback.cancel.track(control("port-region-draft-cancel", "취소", 99)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_editor(window, cx))))))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 if committed && event.keystroke.key == "escape"
                 {
@@ -138,13 +150,14 @@ impl Workspace
                 }
                 let port = rows(&view.report["ports"]).iter().find(|port| uuid(&port["id"]) == view.selected)
                     .ok_or(Error::Conflict("편집할 포트를 선택하십시오."))?;
-                RegionDraft::new(port, revision, cx)
+                RegionDraft::new(port, revision, window, cx)
             })();
             match result
             {
                 Ok(draft) =>
                 {
                     draft.focus(coordinate, window, cx);
+                    view.inspection.set_offset(Default::default());
                     view.region_draft = Some(draft);
                     view.from_preflight = false;
                     view.error = None;

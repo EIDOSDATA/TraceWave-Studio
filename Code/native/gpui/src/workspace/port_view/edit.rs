@@ -2,10 +2,13 @@
 
 use super::{QUANTITIES, Workspace, control, field, label, section_title, text, uuid};
 use crate::note::Note;
-use gpui::{Context, Div, Entity, KeyDownEvent, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Entity, KeyDownEvent, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, MoveReceipt, Result};
 use uuid::Uuid;
+use feedback::Feedback;
+
+pub(super) mod feedback;
 
 pub(super) struct Input
 {
@@ -112,22 +115,26 @@ pub(super) struct Draft
     revision: Uuid,
     command: Uuid,
     name: String,
+    feedback: Feedback,
     quantities: [Quantity; QUANTITIES.len()],
     reference_plane: Input,
 }
 
 impl Draft
 {
-    fn new(port: &Value, revision: Uuid, cx: &mut Context<Workspace>) -> Result<Self>
+    fn new(port: &Value, revision: Uuid, window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
     {
         let id = uuid(&port["id"]).ok_or(Error::Integrity("편집할 포트의 ID가 없습니다."))?;
-        let quantities = std::array::from_fn(|index| {
+        let quantities = std::array::from_fn(|index|
+        {
             let (key, title) = QUANTITIES[index];
             Quantity::new(port, key, title, 92 + index as isize, cx)
         });
         let reference = port["reference_plane"].as_str().unwrap_or_default().to_owned();
         let reference_plane = Input::new("reference-plane", "급전 기준면".to_owned(), reference, 95, cx);
-        Ok(Self { id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(), quantities, reference_plane })
+        let feedback = Feedback::new(quantities.iter().map(Quantity::input).chain([Some(&reference_plane)]),
+            false, 96, window, cx);
+        Ok(Self { id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(), feedback, quantities, reference_plane })
     }
 
     fn focus(&self, requested: Option<&str>, window: &mut Window, cx: &mut Context<Workspace>)
@@ -163,16 +170,18 @@ impl Draft
         div().w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
             .child(section_title("포트 조건 편집"))
             .child(label("port-draft-identity", format!("{} · {}", self.name, self.id)))
-            .children(QUANTITIES.iter().zip(&self.quantities).map(|((key, _), quantity)| quantity.render(key)))
+            .children(QUANTITIES.iter().zip(&self.quantities).enumerate().map(|(index, ((key, _), quantity))|
+            {
+                self.feedback.row(index, quantity.render(key), error)
+            }))
             .child(label("port-draft-quantity-hint", "수량을 비워 두면 미정으로 적용합니다.".to_owned()))
-            .child(self.reference_plane.render())
-            .when_some(error, |panel, error| panel.child(div().id("port-draft-error").accessibility_id("port-draft-error")
-                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+            .child(self.feedback.row(QUANTITIES.len(), div().child(self.reference_plane.render()), error))
+            .children(self.feedback.alert(None, error))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("port-draft-apply", "포트 조건 적용", 96)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_port_draft(window, cx))))
-                .child(control("port-draft-cancel", "취소", 97)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_editor(window, cx)))))
+                .child(self.feedback.apply.track(control("port-draft-apply", "포트 조건 적용", 96)
+                    .on_click(cx.listener(|view, _, window, cx| view.apply_port_draft(window, cx)))))
+                .child(self.feedback.cancel.track(control("port-draft-cancel", "취소", 97)
+                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_editor(window, cx))))))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 if committed && event.keystroke.key == "escape"
                 {
@@ -203,13 +212,14 @@ impl Workspace
                 }
                 let port = super::rows(&view.report["ports"]).iter().find(|port| uuid(&port["id"]) == view.selected)
                     .ok_or(Error::Conflict("편집할 포트를 선택하십시오."))?;
-                Draft::new(port, revision, cx)
+                Draft::new(port, revision, window, cx)
             })();
             match result
             {
                 Ok(draft) =>
                 {
                     draft.focus(requested, window, cx);
+                    view.inspection.set_offset(Default::default());
                     view.draft = Some(draft);
                     view.from_preflight = false;
                     view.error = None;
@@ -261,7 +271,17 @@ impl Workspace
                         focus.focus(window, cx);
                     }
                 }
-                Err(error) => view.error = Some(error.to_string()),
+                Err(error) =>
+                {
+                    let feedback = view.draft.as_mut().filter(|draft| draft.id == id)
+                        .map(|draft| &mut draft.feedback)
+                        .or_else(|| view.region_draft.as_mut()?.feedback_for(id));
+                    view.error = Some(match feedback
+                    {
+                        Some(form) => form.reject(id, &error, window, cx),
+                        None => error.to_string(),
+                    });
+                }
             }
             cx.notify();
         }
