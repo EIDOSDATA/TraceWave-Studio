@@ -262,6 +262,15 @@ pub fn review_project_archive(path: &Path) -> Result<Value>
     Ok(verified_archive(path)?.summary)
 }
 
+/// @brief 데스크톱에서 대조한 보존 ZIP을 다시 열지 않고 실제 항목 수와 복원 범위를 반환한다.
+pub(crate) fn verified_archive_scope(raw: Vec<u8>) -> Result<Value>
+{
+    let package = verified_archive_bytes(raw)?;
+    let mut scope = package.summary;
+    scope["zip_entries"] = json!(package.archive.len());
+    Ok(scope)
+}
+
 /// @brief 검토한 ZIP과 새 프로젝트 폴더를 복원 해시에 함께 고정한다.
 pub fn review_archive_for_restore(path: &Path, destination: &Path) -> Result<Value>
 {

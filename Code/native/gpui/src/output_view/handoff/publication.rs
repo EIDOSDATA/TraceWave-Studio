@@ -41,8 +41,7 @@ impl OutputView
                 }
                 if form.published != item
                 {
-                    form.verified = None;
-                    form.notice = None;
+                    form.leave_history();
                     form.published = item.clone();
                 }
                 Ok(Some(form.focus.publication.handle()))
@@ -56,32 +55,34 @@ impl OutputView
     {
         let form = &self.handoff;
         let item = &form.published;
-        let package = item.clone();
+        let checked = form.verified.as_ref().filter(|result| result.matches(item));
         let title = format!("발행 파일 · {}", text_value(&item["file_name"]));
         let file = group("handoff-publication", title.clone())
-            .child(section_title(title).text_sm())
-            .child(label("handoff-published-size",
-                format!("{} · {}바이트", text_value(&item["file_name"]), item["artifact"]["bytes"])))
-            .child(label("handoff-published-hash", format!("SHA-256 {}", text_value(&item["artifact"]["sha256"]))))
-            .when(form.verified.as_ref() != Some(item), |panel| panel.child(label("handoff-unverified",
+            .when(checked.is_none(), |panel| panel
+                .child(label("handoff-published-size",
+                    format!("{} · {}바이트", text_value(&item["file_name"]), item["artifact"]["bytes"])))
+                .child(label("handoff-published-hash", format!("SHA-256 {}", text_value(&item["artifact"]["sha256"])))))
+            .when(checked.is_some(), |panel| panel.child(section_title(title).text_sm()))
+            .when(form.check_failed, |panel| panel.child(label("handoff-check-failed",
+                "사본 저장을 보류했습니다. 원래 발행 파일을 복구한 뒤 보존 ZIP을 다시 대조하십시오.".to_owned())))
+            .when(checked.is_none() && form.checking.is_none() && !form.check_failed, |panel| panel.child(label("handoff-unverified",
                 "발행 기록만 조회했습니다. 보존 ZIP과 대조할 수 있습니다.".to_owned())))
-            .when(form.request.is_none(), |panel| panel.child(div().flex().flex_wrap().gap_1()
-                .child(command(control("handoff-verify", "보존 ZIP 대조", 115), cx, move |view, project, _|
-                {
-                    let form = &mut view.handoff;
-                    drop(form.verify_copy(project, &package)?);
-                    Ok(Some(form.focus.verified.handle()))
-                }))
-                .child(save_button(item.clone(), cx))));
+            .when(form.checking.is_some(), |panel| panel.child(label("handoff-checking",
+                "보존 ZIP의 파일 목록과 전달 범위를 대조하고 있습니다.".to_owned()).role(Role::Status)))
+            .when(form.ready().is_ok() && form.checking.is_none(), |panel| panel.child(div().flex().flex_wrap().gap_1()
+                .child(verification::button(item.clone(), cx))
+                .when(!form.check_failed, |row| row.child(save_button(item.clone(), cx)))
+                .child(return_button(item.clone(), cx))))
+            .when(form.checking.is_some(), |panel| panel.child(return_button(item.clone(), cx)));
         div().min_w_0().flex().flex_col().gap_1().child(form.focus.publication.track(file))
-            .when(form.verified.as_ref() == Some(item), |panel|
+            .when_some(checked, |panel, result|
             {
                 let verified = group("handoff-verified", "보존 ZIP의 길이와 SHA-256 일치".to_owned())
                     .child(section_title("보존 ZIP의 길이와 SHA-256 일치").text_sm())
                     .child(label("handoff-verified-id", format!("발행 {}", text_value(&item["package_id"]))))
                     .child(label("handoff-verified-size", format!("{}바이트", item["artifact"]["bytes"])))
                     .child(label("handoff-verified-hash", format!("SHA-256 {}", text_value(&item["artifact"]["sha256"]))));
-                panel.child(form.focus.verified.track(verified))
+                panel.child(form.focus.verified.track_section(verified)).child(result.render().bg(rgb(0xf2f7fc)).p_2())
             })
     }
 }
@@ -105,19 +106,19 @@ impl HandoffView
     }
 
     /// @brief 재검증이 실패하면 이전 성공 표시를 남기지 않는다.
-    fn verify_copy(&mut self, project: &Project, expected: &Value) -> Result<PreparedPackageCopy>
+    pub(super) fn verify_copy(&mut self, project: &Project, expected: &Value) -> Result<PreparedPackageCopy>
     {
         self.ready()?;
-        if expected != &self.published
+        if self.checking.is_some() || expected != &self.published
         {
             return Err(Error::Conflict("선택한 발행이 변경됐습니다. 출처를 확인하십시오."));
         }
-        self.verified = None;
+        let prior = self.verified.take();
         self.notice = None;
         let history = project.desktop_package_list(self.kind);
         let (id, digest) = publication(&history, expected)?;
         let copy = project.desktop_package_copy(self.kind, id, digest)?;
-        self.verified = Some(expected.clone());
+        self.verified = prior.filter(|result| result.matches(expected));
         Ok(copy)
     }
 }
@@ -134,6 +135,38 @@ pub(super) fn publication<'a>(history: &Value, expected: &'a Value) -> Result<(U
     let sha = expected["artifact"]["sha256"].as_str().filter(|value| digest(value))
         .ok_or(Error::Integrity("보존 ZIP의 SHA-256이 올바르지 않습니다."))?;
     Ok((id, sha))
+}
+
+/// @brief 검토가 열려 있으면 이전 페이지와 읽기 방식을 그대로 복구한다.
+fn return_button(package: Value, cx: &mut Context<Workspace>) -> Stateful<Div>
+{
+    command(control("handoff-return", "인계 검토로 돌아가기", 118), cx, move |view, _, _|
+    {
+        let form = &mut view.handoff;
+        form.ready()?;
+        if view.mode != Mode::Handoff || form.published != package
+        {
+            return Err(Error::Conflict("발행 기록을 다시 선택하십시오."));
+        }
+        form.leave_history();
+        let focus = if form.review.is_some() && form.show_report
+        {
+            &form.focus.report
+        }
+        else if form.review.is_some()
+        {
+            &form.focus.files
+        }
+        else if form.kind == Kind::Handoff && view.snapshot.is_some()
+        {
+            &form.focus.evidence
+        }
+        else
+        {
+            &form.focus.draft
+        };
+        Ok(Some(focus.handle()))
+    })
 }
 
 /// @brief 키보드, 화면 읽기 프로그램과 포인터를 같은 경로 선택기에 연결한다.
@@ -154,7 +187,15 @@ fn begin_copy(workspace: &mut Workspace, package: &Value, cx: &mut Context<Works
 {
     let pending = workspace.edit_output(|view, project|
     {
+        if view.mode != Mode::Handoff
+        {
+            return None;
+        }
         let form = &mut view.handoff;
+        if form.check_failed || form.checking.is_some() || form.ready().is_err() || &form.published != package
+        {
+            return None;
+        }
         match form.verify_copy(project, package)
         {
             Ok(copy) =>
@@ -166,6 +207,7 @@ fn begin_copy(workspace: &mut Workspace, package: &Value, cx: &mut Context<Works
             }
             Err(error) =>
             {
+                form.check_failed = true;
                 view.error = Some(error.to_string());
                 None
             }

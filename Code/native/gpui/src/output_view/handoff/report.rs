@@ -13,33 +13,38 @@ impl OutputView
         let candidate = &review.candidate;
         let files = rows(&candidate["files"]);
         let start = form.file_page;
-        let title = format!("검토한 파일 {}~{}번 · 총 {}개", (start + 1).min(files.len()),
-            (start + PAGE).min(files.len()), files.len());
+        let count = candidate["file_count"].as_u64().map(|value| value as usize).unwrap_or(files.len() + 1);
+        let title = format!("검토한 파일 {}~{}번 · 매니페스트 포함 ZIP 총 {count}개", (start + 1).min(files.len()),
+            (start + PAGE).min(files.len()));
         let heading = group("handoff-files", title.clone()).child(section_title(title).text_sm());
         let mut table = div().min_w_0().flex().flex_col().gap_1().child(form.focus.files.track_section(heading))
             .child(label("handoff-estimate", format!("예상 ZIP {}바이트", candidate["estimated_bytes"])))
             .child(label("handoff-review-revision", format!("개정 {}", text_value(&candidate["revision_id"]))))
             .child(label("handoff-review-hash", format!("검토 SHA-256 {}", text_value(&candidate["review_hash"]))))
             .when_some(candidate["included_count"].as_u64(), |list, count| list.child(label("handoff-review-included",
-                format!("포함 원문 {count}개 · 근거 {}건", candidate["evidence_count"]))))
+                format!("포함 원문 {count}개 · 근거 {}건", candidate["evidence_count"])))
+                .child(label("handoff-review-copies", scope::coverage(rows(&candidate["preview_records"]), offset(candidate, "evidence_count")))))
             .when_some(candidate["missing_count"].as_u64(), |list, count| list.child(label("handoff-archive-omissions",
                 format!("제외·누락 {count}건 · 전체 파일 {}개", candidate["file_count"]))))
             .when(offset(candidate, "file_count") > files.len() + 1, |list|
                 list.child(label("handoff-files-partial",
                     format!("복원용 전체 항목 중 먼저 반환된 {}개만 표시합니다.", files.len()))))
-            .children(rows(&candidate["limitations"]).iter().filter_map(Value::as_str).enumerate()
-                .map(|(index, line)| label(format!("handoff-limit-{index}"), line.to_owned())));
+            .when(form.kind == Kind::Archive, |list| list
+                .child(label("handoff-limit-0", scope::sharing(form)))
+                .child(label("handoff-limit-1", "세션, 작업, 전송, 요청 영수증과 실행 환경은 제외합니다. 복원만으로 계산하지 않습니다.".to_owned())))
+            .when(form.kind == Kind::Handoff, |list| list
+                .children(rows(&candidate["limitations"]).iter().filter_map(Value::as_str).enumerate()
+                    .map(|(index, line)| label(format!("handoff-limit-{index}"), line.to_owned()))));
         for (index, file) in files.iter().skip(start).take(PAGE).enumerate()
         {
             let name = text_value(&file["uri"]);
             let text = format!("{name} · {}바이트 · SHA-256 {}", file["bytes"], text_value(&file["sha256"]));
             table = table.child(label(format!("handoff-file-{index}"), text).min_w_0().border_b_1().border_color(rgb(0xd5deea)));
         }
-        let omitted = rows(&candidate["omitted_preview"]);
-        table = table.children(omitted.iter().enumerate().map(|(index, row)|
-            label(format!("handoff-omitted-{index}"), format!("{} · {}", text_value(&row["uri"]), text_value(&row["reason"])))))
-            .when(offset(candidate, "missing_count") > omitted.len(), |list| list.child(label("handoff-omitted-partial",
-                format!("제외·누락 사유는 처음 {}건만 표시합니다.", omitted.len()))));
+        if form.kind == Kind::Archive
+        {
+            table = table.child(scope::omissions(rows(&candidate["omitted_preview"]), offset(candidate, "missing_count")));
+        }
         let buttons = div().flex().flex_wrap().gap_1()
             .when(start > 0, |row| row.child(page_button(control("handoff-files-back", "이전 파일", 187),
                 Page::Files(start.saturating_sub(PAGE)), cx)))
@@ -50,6 +55,7 @@ impl OutputView
                 let button = control("handoff-report-toggle", "보고서 미리보기", 189).aria_expanded(form.show_report);
                 row.child(command(button, cx, |view, _, _|
                 {
+                    view.require_draft(Kind::Handoff)?;
                     let form = &mut view.handoff;
                     form.show_report = !form.show_report;
                     Ok(form.show_report.then(|| form.focus.report.handle()))
@@ -85,6 +91,7 @@ fn render_report(candidate: &Value, form: &HandoffView, cx: &mut Context<Workspa
                 Page::Report(end), cx)))
             .child(command(control("handoff-report-mode", mode, 193), cx, |view, _, _|
             {
+                view.require_draft(Kind::Handoff)?;
                 let form = &mut view.handoff;
                 form.report_source = !form.report_source;
                 Ok(Some(form.focus.report.handle()))
@@ -116,6 +123,7 @@ fn page_button(button: Stateful<Div>, page: Page, cx: &mut Context<Workspace>) -
 {
     command(button, cx, move |view, _, _|
     {
+        view.require_draft(view.handoff.kind)?;
         let form = &mut view.handoff;
         let review = form.review.as_ref().ok_or(Error::Conflict("인계 범위를 다시 검토하십시오."))?;
         let candidate = &review.candidate;

@@ -5,6 +5,7 @@ use crate::project::result_pages::export_files::publish_single;
 
 #[cfg(test)]
 mod recorded;
+mod scope;
 
 /// @brief 출력 화면에서 조회할 두 가지 발행 형식이다.
 #[derive(Clone, Copy, Eq, PartialEq)]

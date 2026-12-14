@@ -88,6 +88,7 @@ impl HandoffView
             let key = identity.clone();
             item = item.child(command(button, cx, move |view, _, _|
             {
+                view.require_draft(Kind::Handoff)?;
                 let form = &mut view.handoff;
                 form.ready()?;
                 form.find_evidence(index, &key)?;
@@ -104,6 +105,7 @@ impl HandoffView
                 .aria_label(format!("{name} · 작업 {} 출처", text_value(&row["id"]))).aria_expanded(open);
             item = item.child(self.focus.detail[index].track(command(button, cx, move |view, project, _|
             {
+                view.require_draft(Kind::Handoff)?;
                 let form = &mut view.handoff;
                 form.inspected = None;
                 let row = form.find_evidence(index, &identity)?;
@@ -146,6 +148,7 @@ fn page_button(button: Stateful<Div>, start: usize, cx: &mut Context<Workspace>)
 {
     command(button, cx, move |view, project, _|
     {
+        view.require_draft(Kind::Handoff)?;
         view.refresh_handoff_evidence(project, start)?;
         Ok(Some(view.handoff.focus.evidence.handle()))
     })

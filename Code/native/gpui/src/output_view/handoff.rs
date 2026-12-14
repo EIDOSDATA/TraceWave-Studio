@@ -5,6 +5,8 @@ mod exchange;
 mod layout;
 mod publication;
 mod report;
+mod scope;
+mod verification;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +27,7 @@ struct Review
 /// @brief 가운데 본문에서 목록과 상세를 전환한 뒤 실제로 읽을 곳에 초점을 둔다.
 struct Targets
 {
+    draft: FocusTarget,
     publication: FocusTarget,
     verified: FocusTarget,
     evidence: FocusTarget,
@@ -47,7 +50,9 @@ pub(super) struct HandoffView
     request: Option<Uuid>,
     history: Value,
     published: Value,
-    verified: Option<Value>,
+    verified: Option<scope::Verified>,
+    checking: Option<Uuid>,
+    check_failed: bool,
     saving: Option<Uuid>,
     notice: Option<(String, bool)>,
     show_report: bool,
@@ -64,6 +69,7 @@ impl HandoffView
     {
         let focus = Targets
         {
+            draft: FocusTarget::new(119, window, cx),
             publication: FocusTarget::new(114, window, cx),
             verified: FocusTarget::new(116, window, cx),
             evidence: FocusTarget::new(120, window, cx),
@@ -85,6 +91,8 @@ impl HandoffView
             history: Value::Null,
             published: Value::Null,
             verified: None,
+            checking: None,
+            check_failed: false,
             saving: None,
             notice: None,
             show_report: false,
@@ -101,8 +109,7 @@ impl HandoffView
         self.history = project.desktop_package_list(self.kind);
         if !self.published.is_null() && !rows(&self.history["items"]).contains(&self.published)
         {
-            self.published = Value::Null;
-            self.verified = None;
+            self.leave_history();
             self.notice = Some(("기존 발행이 목록과 다릅니다. 출처를 다시 선택하십시오.".to_owned(), true));
         }
         if self.kind == Kind::Archive && self.request.is_none()
@@ -117,9 +124,9 @@ impl HandoffView
     /// @brief 원래 키로 확인할 인계 요청은 다른 출력 탭에서도 기준 원본을 바꾸지 않는다.
     pub(super) fn allow_source_change(&self) -> Result<()>
     {
-        if self.kind == Kind::Handoff && self.request.is_some()
+        if self.kind == Kind::Handoff && (self.request.is_some() || self.saving.is_some())
         {
-            return Err(Error::Conflict("보고서 및 인계에서 원래 발행 요청을 먼저 확인하십시오."));
+            return Err(Error::Conflict("보고서 및 인계에서 진행 중인 발행 확인이나 저장을 마치십시오."));
         }
         Ok(())
     }
@@ -132,6 +139,16 @@ impl HandoffView
             return Err(Error::Conflict("진행 중인 발행 확인 또는 사본 저장을 마치십시오."));
         }
         Ok(())
+    }
+
+    /// @brief 열람을 마친 보존본의 대조 결과와 대기 요청만 해제하고 검토 중인 초안을 유지한다.
+    fn leave_history(&mut self)
+    {
+        self.published = Value::Null;
+        self.verified = None;
+        self.checking = None;
+        self.check_failed = false;
+        self.notice = None;
     }
 
     /// @brief 사용자 선택과 발행 이력은 건드리지 않고 이전 검토의 본문과 위치만 무효화한다.
@@ -155,6 +172,7 @@ impl HandoffView
         self.selected.clear();
         if self.kind == Kind::Handoff
         {
+            self.leave_history();
             self.rights = false;
             self.invalidate();
         }
@@ -171,12 +189,20 @@ impl OutputView
         {
             self.handoff.kind = kind;
             self.handoff.rights = false;
-            self.handoff.published = Value::Null;
-            self.handoff.verified = None;
-            self.handoff.notice = None;
+            self.handoff.leave_history();
             self.handoff.invalidate();
             self.handoff.refresh(project);
             self.refresh_handoff_evidence(project, 0)?;
+        }
+        Ok(())
+    }
+
+    /// @brief 화면 전환 후 늦게 도착한 명령은 보존본이나 다른 형식의 초안에 적용하지 않는다.
+    fn require_draft(&self, kind: Kind) -> Result<()>
+    {
+        if self.mode != Mode::Handoff || self.handoff.kind != kind || !self.handoff.published.is_null()
+        {
+            return Err(Error::Conflict("현재 인계 형식과 검토 범위를 다시 확인하십시오."));
         }
         Ok(())
     }
