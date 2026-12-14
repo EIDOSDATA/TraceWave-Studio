@@ -4,11 +4,11 @@ mod actions;
 mod comparison;
 mod decision;
 mod panel;
+mod revision;
 mod scroll;
 
 use comparison::compare_fields;
 use gpui::{Context, FocusHandle, Pixels, Point, ScrollHandle, Window};
-use serde_json::Value;
 use uuid::Uuid;
 
 use super::{Pane, Workspace};
@@ -37,6 +37,8 @@ pub(in crate::workspace) struct PendingTargetInput
     action: TargetDeparture,
     owner: Option<Owner>,
     title: String,
+    name_object: Option<Uuid>,
+    route: Option<String>,
     removal: Option<String>,
     comparisons: Vec<Comparison>,
     focus: FocusHandle,
@@ -46,6 +48,7 @@ pub(in crate::workspace) struct PendingTargetInput
     editor_applied: bool,
     applied_revision: Option<Uuid>,
     error: Option<String>,
+    save_advice: Option<&'static str>,
 }
 
 impl PendingTargetInput
@@ -154,53 +157,36 @@ impl Workspace
         {
             (Some(draft.owner), draft.title, draft.comparisons, draft.focus, draft.applied, None)
         }
-        else if action.saves_before_leaving() && let Some((title, rows, error)) = self.applied_review()
+        else if let Some(band) = self.band_review(cx)
         {
-            let focus = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+            removal = band.removal;
+            (None, band.title, band.rows, band.focus, false, band.error)
+        }
+        else if let Some((title, rows, error)) = self.leaving_revision(action)
+        {
+            let focus = match (&self.previous, action)
+            {
+                (Some(original), TargetDeparture::OriginalProject) => original.return_focus(),
+                _ => window.focused(cx).unwrap_or_else(|| cx.focus_handle()),
+            };
             applied_revision = Some(self.project.head());
             (None, title, rows, focus, true, error)
         }
         else
         {
-            let Some(band) = self.target_band.as_ref().filter(|_| self.pane == Pane::TargetBand) else
-            {
-                return false;
-            };
-            let Some(draft) = &band.draft else
-            {
-                return false;
-            };
-            let saved = if draft.compares_saved_target()
-            {
-                band.report.as_ref().map_or(&Value::Null, |value| &value["selection"]["fields"])
-            }
-            else
-            {
-                &Value::Null
-            };
-            let (comparisons, error, reason_only) = match draft.changes(cx)
-            {
-                Ok((updated, reason)) =>
-                {
-                    let values = draft.review_frequencies(cx);
-                    let rows = compare_fields(saved, &updated, values, &reason);
-                    let reason_only = !reason.is_empty() && rows.len() == 1;
-                    (rows, None, reason_only)
-                }
-                Err(error) => (draft.incomplete_fields(saved, cx), Some(error.to_string()), false),
-            };
-            if comparisons.is_empty() && error.is_none()
-            {
-                return false;
-            }
-            removal = draft.removal_target();
-            let title = match super::field(saved, "name").as_str()
-            {
-                Some(name) if removal.is_none() => format!("목표 · {name}"),
-                Some(_) => "목표 삭제".to_owned(),
-                None => "새 목표".to_owned(),
-            };
-            (None, title, comparisons, draft.review_focus(reason_only, cx), false, error)
+            return false;
+        };
+        let name_object = match owner
+        {
+            Some(owner) if owner.editor == Editor::ObjectName => Some(owner.object),
+            None if applied_revision.is_some() => self.pending_name.as_ref()
+                .and_then(|change| change.current_object(self.project.saved_revision(), self.project.head())),
+            _ => None,
+        };
+        let route = match (&self.previous, action)
+        {
+            (Some(original), TargetDeparture::OriginalProject) => Some(original.route(&self.title)),
+            _ => None,
         };
         let focus = cx.focus_handle().tab_index(70).tab_stop(true);
         focus.focus(window, cx);
@@ -210,6 +196,8 @@ impl Workspace
             action,
             owner,
             title,
+            name_object,
+            route,
             removal,
             comparisons,
             focus,
@@ -219,6 +207,7 @@ impl Workspace
             editor_applied,
             applied_revision,
             error,
+            save_advice: None,
         });
         self.scroll.set_offset(Default::default());
         cx.notify();

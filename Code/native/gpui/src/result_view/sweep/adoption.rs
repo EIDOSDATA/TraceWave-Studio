@@ -344,13 +344,19 @@ fn request_close(workspace: &mut Workspace, window: &mut Window, cx: &mut Contex
     }
 }
 
+impl super::SweepView
+{
+    /// @brief 비교 슬롯과 후보 목록 중 채택 검토를 시작한 실제 위치를 우선한다.
+    pub(super) fn take_adoption_origin(&mut self) -> FocusHandle
+    {
+        self.adoption.take().and_then(|draft| draft.origin)
+            .unwrap_or_else(|| self.adoption_focus.clone())
+    }
+}
+
 fn close(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
-    let target = workspace.update_results(|view, _|
-    {
-        view.sweep.adoption.take().and_then(|draft| draft.origin)
-            .unwrap_or_else(|| view.sweep.adoption_focus.clone())
-    });
+    let target = workspace.update_results(|view, _| view.sweep.take_adoption_origin());
     focus(target, window, cx);
 }
 

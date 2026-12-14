@@ -1,7 +1,7 @@
 //! @brief 확인한 항목과 기존 값, 새 입력을 한 표로 읽고 이동·저장 범위를 선택한다.
 
 use super::decision::Decision;
-use super::{Context, PendingTargetInput, Workspace};
+use super::{Context, PendingTargetInput, TargetDeparture, Workspace};
 use crate::workspace::input_review::input_detail;
 use crate::workspace::{label, section_title};
 use gpui::{Div, KeyDownEvent, Role, Stateful, div, prelude::*, rems, rgb};
@@ -20,7 +20,22 @@ impl PendingTargetInput
         {
             "적용한 개정을 확인하십시오"
         };
-        let description = if self.can_discard()
+        let description = if matches!(self.action, TargetDeparture::OriginalProject)
+        {
+            if self.can_discard()
+            {
+                "변경을 적용하면 사본에 저장한 뒤 원래 프로젝트로 돌아갑니다. 입력을 버리면 이 초안만 사라집니다."
+            }
+            else if self.applied_revision.is_some() && self.error.is_none()
+            {
+                "아직 저장하지 않은 개정입니다. ‘저장 후 복귀’를 누르면 이 개정을 사본에 저장하고 원래 프로젝트로 돌아갑니다."
+            }
+            else
+            {
+                "적용한 명령은 반복하지 않습니다. 사본의 저장과 화면 갱신을 확인한 뒤 원래 프로젝트로 돌아갑니다."
+            }
+        }
+        else if self.can_discard()
         {
             "프로젝트에 반영하기 전입니다. 입력을 버리면 이 초안만 사라집니다."
         }
@@ -57,16 +72,21 @@ impl PendingTargetInput
             .child(self.body()
                 .when_some(self.error.as_ref(), |view, error|
                 {
-                    let message = input_detail(error);
+                    let message = self.save_advice.unwrap_or_else(|| input_detail(error));
+                    let accessible = match self.save_advice
+                    {
+                        Some(advice) => format!("{advice} · {error}"),
+                        None => error.clone(),
+                    };
                     let notice = div().id("target-review-error").accessibility_id("target-review-error")
-                        .role(Role::Alert).aria_label(error.clone()).flex_none()
+                        .role(Role::Alert).aria_label(accessible).flex_none()
                         .border_l_2().border_color(rgb(0x91251e)).bg(rgb(0xffefed)).text_color(rgb(0x91251e))
                         .p_2().child(message.to_owned());
                     view.child(crate::tool_icons::hint(notice, "입력 확인", error, None))
                 })
                 .child(div().flex_none().flex().flex_wrap().items_center().gap_2()
                     .child(label("target-review-editor", self.title.clone()).text_color(rgb(0x20344c)).font_weight(gpui::FontWeight::SEMIBOLD))
-                    .child(label("target-review-action", self.action.description())))
+                    .child(label("target-review-action", self.route.clone().unwrap_or_else(|| self.action.description()))))
                 .when_some(self.removal.as_ref(), |view, target|
                 {
                     let text = if self.can_discard()
@@ -82,6 +102,10 @@ impl PendingTargetInput
                         .border_color(rgb(0x91251e)).bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(text))
                 })
                 .when(!self.comparisons.is_empty(), |view| view.child(self.table()))
+                .when_some(self.name_object, |view, id|
+                {
+                    view.child(label("target-review-object", format!("대상 ID {id}")).flex_none())
+                })
                 .when_some(self.applied_revision, |view, revision|
                 {
                     view.child(label("target-review-revision", format!("적용한 개정 {revision}")).flex_none())

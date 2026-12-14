@@ -11,9 +11,11 @@ mod departure;
 mod identity;
 mod list;
 pub(super) mod menu;
+mod pending;
 #[cfg(test)]
 mod tests;
 pub(super) use list::NameList;
+pub(super) use pending::PendingName;
 
 const KINDS: [(&str, &str); 8] = [
     ("project", "프로젝트"), ("board", "기판"), ("parameter", "매개변수"), ("material", "재료"),
@@ -201,7 +203,12 @@ impl Workspace
             {
                 let name = editor.name.read(cx).committed_value()
                     .ok_or(Error::Conflict("이름의 한글 입력 조합을 먼저 마치십시오."))?;
-                self.project.apply_desktop_object_name(editor.revision, editor.command, editor.kind, editor.id, name)?;
+                let receipt = self.project.apply_desktop_object_name(
+                    editor.revision, editor.command, editor.kind, editor.id, name,
+                )?;
+                self.pending_name = Some(PendingName::new(
+                    editor.revision, receipt.new_revision, editor.id, editor.comparison(name),
+                ));
                 if editor.navigation.is_some()
                 {
                     self.board_edit.clear_checked_location();

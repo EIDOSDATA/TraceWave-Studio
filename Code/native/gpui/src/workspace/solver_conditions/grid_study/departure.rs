@@ -159,7 +159,7 @@ impl Workspace
         {
             Action::Close => self.open_solver_review(window, cx),
             Action::Replace => self.open_grid_study(window, cx),
-            Action::Original => self.return_to_original(cx),
+            Action::Original => self.return_to_original(window, cx),
             Action::Window =>
             {
                 if self.stop_solver_for_close(cx)

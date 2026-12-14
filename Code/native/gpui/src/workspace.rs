@@ -15,6 +15,7 @@ use crate::orbit::OrbitView;
 use crate::output_view::OutputView;
 use crate::result_view::ResultView;
 
+mod adopted_copy;
 mod board_edit;
 mod board_focus;
 pub(crate) use board_focus::f11_available;
@@ -93,6 +94,7 @@ pub struct Workspace
     port_view: Option<port_view::PortView>,
     /// @brief 속성 창을 닫아도 저장하기 전까지 적용한 급전의 비교표를 보존한다.
     pending_port: Option<port_view::PendingPort>,
+    pending_name: Option<object_name::PendingName>,
     port_view_focus: Option<focus_reveal::FocusTarget>,
     board_name_focus: Option<FocusHandle>,
     board_save_focus: Option<focus_reveal::FocusTarget>,
@@ -138,7 +140,7 @@ pub struct Workspace
     pub(crate) scroll: ScrollHandle,
     pub(crate) orbit: Option<OrbitView>,
     mesh_error: Option<String>,
-    previous: Option<Box<Workspace>>,
+    previous: Option<adopted_copy::Original>,
 }
 
 impl Workspace
@@ -348,6 +350,7 @@ impl Workspace
             name_list_focus: None,
             port_view: None,
             pending_port: None,
+            pending_name: None,
             port_view_focus: None,
             board_name_focus: None,
             board_save_focus: None,
@@ -545,6 +548,7 @@ impl Workspace
                 ports.refresh(self.project.desktop_saved_ports(head)?, self.pending_port.as_ref());
             }
             self.pending_port = None;
+            self.pending_name = None;
             self.update_saved_target_constraints()?;
         }
         Ok(())
@@ -925,14 +929,7 @@ impl Render for Workspace
             .when(matches!(self.pane, Pane::Design | Pane::Conditions | Pane::SolverReview | Pane::GridStudy | Pane::StudyProgress | Pane::Jobs),
                 |view| view.text_size(px(14.)).line_height(px(21.)))
             .when(secondary, |view| view.child(div().flex().flex_wrap().items_center().gap_2()
-                .when(self.previous.is_some(), |row| row.child(control("return-original-project","원래 프로젝트로 돌아가기",20)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        if !view.request_target_departure(TargetDeparture::OriginalProject,window,cx)
-                            && !view.block_study_exit(true, window, cx)
-                        {
-                            view.return_to_original(cx);
-                        }
-                    }))))
+                .when_some(self.previous.as_ref(), |row, previous| row.child(previous.button(cx)))
                 .when(self.pane == Pane::Design, |row| row.child(
                     control("show-literature", "문헌 후보", 32)
                         .on_click(cx.listener(|workspace, _, window, cx|
@@ -1243,57 +1240,6 @@ impl Workspace
         if let Some(focus) = &self.results_tab_focus
         {
             focus.focus(window, cx);
-        }
-        cx.notify();
-    }
-
-    /// @brief 명시적으로 요청한 채택 사본을 연 뒤에만 원본의 작업 보기를 교체한다.
-    pub(crate) fn open_adopted_sweep_copy(&mut self, cx: &mut Context<Self>) -> Result<()>
-    {
-        if self.project.desktop_active_solver_run().is_some() || self.project.desktop_active_grid_study().is_some()
-        {
-            return Err(tracewave_core::Error::Conflict("openEMS 작업이 종료된 뒤 다른 프로젝트를 열 수 있습니다."));
-        }
-        if self.project.has_active_desktop_output()? || self.project.has_active_desktop_pcb_import()
-        {
-            return Err(tracewave_core::Error::Conflict("PCB 원문 읽기와 출력이 종료된 뒤 다른 프로젝트를 열 수 있습니다."));
-        }
-        let (path,expected) = self.project.sweep_selection_copy_location()?;
-        let next = Self::open(&path,None)?;
-        if next.project.id() != expected
-        {
-            return Err(tracewave_core::Error::Integrity("열린 프로젝트의 ID가 접수한 채택 사본과 다릅니다."));
-        }
-        self.project.acknowledge_sweep_selection()?;
-        if let Some(results) = &mut self.results
-        {
-            results.clear_sweep_adoption();
-        }
-        let original = std::mem::replace(self,next);
-        self.previous = Some(Box::new(original));
-        self.resume_solver_execution(cx);
-        self.scroll.set_offset(Default::default());
-        cx.notify();
-        Ok(())
-    }
-
-    fn return_to_original(&mut self, cx: &mut Context<Self>)
-    {
-        if self.project.desktop_active_solver_run().is_some() || self.project.desktop_active_grid_study().is_some()
-        {
-            self.error = Some("openEMS 작업이 종료된 뒤 원래 프로젝트로 돌아갈 수 있습니다.".to_owned());
-        }
-        else if self.project.has_active_desktop_output().unwrap_or(true) || self.project.has_active_desktop_pcb_import()
-        {
-            self.error = Some("PCB 원문 읽기와 출력이 종료된 뒤 원래 프로젝트로 돌아갈 수 있습니다.".to_owned());
-        }
-        else if self.results.as_deref().is_some_and(ResultView::has_edit_draft)
-        {
-            self.error = Some("열린 편집 초안을 먼저 적용하거나 닫으십시오.".to_owned());
-        }
-        else if let Some(previous) = self.previous.take()
-        {
-            *self = *previous;
         }
         cx.notify();
     }

@@ -165,7 +165,7 @@ fn retry(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
 
 fn open_copy(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
-    if let Err(error) = workspace.open_adopted_sweep_copy(cx)
+    if let Err(error) = workspace.open_adopted_sweep_copy(window, cx)
     {
         workspace.update_results(|view,_|
         {

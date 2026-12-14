@@ -187,9 +187,10 @@ impl ResultView
             || self.sweep.has_adoption()
     }
 
-    pub(crate) fn clear_sweep_adoption(&mut self)
+    /// @brief 사본을 열면서 닫는 채택 대화상자의 진입 위치를 보존한다.
+    pub(crate) fn clear_sweep_adoption(&mut self) -> FocusHandle
     {
-        self.sweep.clear_adoption();
+        self.sweep.clear_adoption()
     }
 
     /// @brief 설계 작업에서도 같은 외부 정합망 작업공간을 연다.

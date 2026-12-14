@@ -71,10 +71,11 @@ impl SweepView
         self.adoption.as_ref().map(|draft| draft.render(cx))
     }
 
-    pub(super) fn clear_adoption(&mut self)
+    /// @brief 게시를 확인한 사본만 복구 목록에서 내리고 실제 진입 단추를 돌려준다.
+    pub(super) fn clear_adoption(&mut self) -> FocusHandle
     {
-        self.adoption = None;
         self.recovery_available = false;
+        self.take_adoption_origin()
     }
 
     pub(super) fn has_adoption(&self) -> bool

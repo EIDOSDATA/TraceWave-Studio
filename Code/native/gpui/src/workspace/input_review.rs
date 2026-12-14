@@ -100,6 +100,11 @@ impl Workspace
     /// @brief 패널을 옮겨도 현재 개정에서 실제 적용한 변경만 저장 대상으로 확인한다.
     pub(super) fn applied_review(&self) -> Option<(String, Vec<Comparison>, Option<String>)>
     {
+        if let Some(change) = &self.pending_name
+            && let Some(review) = change.review(self.project.saved_revision(), self.project.head())
+        {
+            return Some(review);
+        }
         if let Some(change) = self.pending_port.as_ref().filter(|change| change.current(&self.project))
         {
             return Some(change.review());
