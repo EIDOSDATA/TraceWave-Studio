@@ -7,39 +7,53 @@ use gpui::{Div, FontWeight, Role, div, prelude::*, relative, rgb};
 use std::path::Path;
 use tracewave_core::DesktopRuntimeCheck;
 
-/// @brief 검사 전과 응답 실패를 구분하며 확인되지 않은 버전을 채워 넣지 않는다.
-pub(super) fn status(check: Option<&DesktopRuntimeCheck>) -> &'static str
+/// @brief 확인이 필요한 작업자만 나열하고 검사 전에는 실패 상태를 만들지 않는다.
+fn response(check: Option<&DesktopRuntimeCheck>, failed: &str) -> String
 {
-    match check
+    let Some(check) = check else
     {
-        None => "연결 검사 대기",
-        Some(check) if check.cad.is_ok() && check.openems.is_ok() => "연결 검사 완료 · 두 작업자 응답 확인",
-        Some(_) => "연결 검사 완료 · 확인이 필요한 구성 요소가 있습니다.",
-    }
+        return "연결 검사 대기".to_owned();
+    };
+    let workers = match (check.cad.is_ok(), check.openems.is_ok())
+    {
+        (true, true) => return "두 작업자 응답 확인".to_owned(),
+        (false, true) => "CAD",
+        (true, false) => "openEMS",
+        (false, false) => "CAD와 openEMS",
+    };
+    format!("{failed} · {workers}")
+}
+
+/// @brief 현재 적용 경로의 검사 결과만 표시한다.
+pub(super) fn status(check: Option<&DesktopRuntimeCheck>) -> String
+{
+    let result = response(check, "확인이 필요한 구성 요소");
+    format!("적용 경로 · {result}")
+}
+
+/// @brief 후보 검사는 사용자 설정에 반영되지 않았음을 함께 표시한다.
+pub(super) fn candidate_status(check: Option<&DesktopRuntimeCheck>) -> String
+{
+    let result = response(check, "확인 필요");
+    format!("미적용 후보 경로 · {result}")
 }
 
 impl EnvironmentView
 {
-    /// @brief 최근 후보를 검사해도 구성 요소에는 현재 적용 경로의 응답만 남긴다.
-    pub(super) fn status(&self) -> &'static str
+    /// @brief 진행 중인 대상은 요청 시점에 고정하고 응답 후에는 현재 탭의 대상을 표시한다.
+    pub(super) fn status(&self) -> String
     {
-        if self.checking
+        if let Some(scope) = self.probe.running
         {
-            return "연결 검사 중";
+            return format!("{} 중 · CAD와 openEMS", scope.caption());
         }
         if self.candidate()
         {
-            return match self.runtime.response()
-            {
-                None => "미적용 후보 경로 · 연결 검사 대기",
-                Some(check) if check.cad.is_ok() && check.openems.is_ok() =>
-                    "미적용 후보 경로 · 두 작업자 응답 확인",
-                Some(_) => "미적용 후보 경로 · 확인 필요",
-            };
+            return candidate_status(self.runtime.response());
         }
         if self.section == Section::Diagnosis
         {
-            return "다음 검사 · 현재 적용 경로";
+            return "다음 검사 · 현재 적용 경로".to_owned();
         }
         status(self.applied.response(&self.paths))
     }
@@ -110,11 +124,11 @@ impl EnvironmentView
             palette.success
         };
         div().w_full().flex().flex_col().gap_2()
+            .child(label("environment-active-time", timestamp).text_color(rgb(palette.ink)))
             .child(table)
-            .child(div().flex().flex_col().gap_1().px_3().py_2().bg(rgb(palette.header))
+            .child(div().px_3().py_2().bg(rgb(palette.header))
                 .border_l_2().border_color(rgb(highlight))
-                .child(label("environment-guidance", note.to_owned()).text_color(rgb(highlight)))
-                .child(label("environment-active-time", timestamp).text_color(rgb(palette.ink))))
+                .child(label("environment-guidance", note.to_owned()).text_color(rgb(highlight))))
             .child(active_path("cad", "CAD 적용 경로", self.paths.cad.as_deref(), palette))
             .child(active_path("openems", "openEMS 적용 경로", self.paths.openems.as_deref(), palette))
             .child(label("environment-scope", "연결과 버전만 확인 · 물리 정확도 미평가 · 자동 설치 없음".to_owned())

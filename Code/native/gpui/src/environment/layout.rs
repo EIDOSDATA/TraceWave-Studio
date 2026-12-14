@@ -44,6 +44,7 @@ impl EnvironmentView
     /// @brief 포인터, 탭 선택 명령과 방향키가 같은 탭 및 첫 표시 위치로 이동한다.
     pub(super) fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
     {
+        self.probe.invalidate();
         self.section = SECTIONS[index].0;
         self.body_scroll.set_offset(Default::default());
         self.tab_focus[index].focus(window, cx);
@@ -88,23 +89,20 @@ impl EnvironmentView
     }
 
     /// @brief 검사 명령은 현재 탭의 적용 또는 미저장 후보 범위를 명시한다.
-    fn footer(&self, palette: Palette, cx: &mut Context<Self>) -> Div
+    fn footer(&self, palette: Palette, narrow: bool, cx: &mut Context<Self>) -> Div
     {
         let status = self.status();
-        let run = cx.listener(|view, _: &(), window, cx| view.check(window, cx));
-        let check = control_frame_base("environment-check", "연결 검사", 1)
-            .track_focus(&self.check_focus).px_4().py_2().border_2().border_color(rgb(palette.highlight))
-            .bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink))
-            .focus(move |style| style.underline().border_color(rgb(palette.ink)))
-            .hover(|style| style.underline())
-            .when(self.checking, |button| button.aria_label("연결 검사 진행 중"))
-            .when(self.candidate() && !self.checking, |button| button.aria_label("후보 경로 연결 검사"))
-            .child("연결 검사")
-            .on_click(cx.listener(|view, _, window, cx| view.check(window, cx)))
-            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| run(&(), window, cx));
+        let visible = if narrow && self.candidate() && self.probe.running.is_none()
+        {
+            status.replacen(" · ", "\n", 1)
+        }
+        else
+        {
+            status.clone()
+        };
         div().w_full().flex().items_center().flex_none().gap_2().border_t_1().border_color(rgb(palette.line)).pt_2()
             .child(div().id("environment-status").accessibility_id("environment-status").role(Role::Status)
-                .min_w_0().flex_1().aria_label(status).child(status))
+                .min_w_0().flex_1().aria_label(status).child(visible))
             .when(self.can_close() && self.section == Section::Diagnosis && self.diagnosis.latest().is_some(), |panel|
             {
                 panel.child(self.diagnostic_save_button(palette, cx))
@@ -132,7 +130,7 @@ impl EnvironmentView
                     }))
                     .on_a11y_action(AccessibleAction::Click, move |_, window, cx| close(&(), window, cx)))
             })
-            .child(check)
+            .child(self.check_button(palette, cx))
     }
 }
 
@@ -186,6 +184,6 @@ impl Render for EnvironmentView
                 .role(Role::TabPanel).aria_label(SECTIONS[self.section as usize].1)
                 .flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(&self.body_scroll)
                 .child(content))
-            .child(self.footer(palette, cx))
+            .child(self.footer(palette, narrow, cx))
     }
 }

@@ -1,7 +1,7 @@
 //! @brief 네이티브 CAD와 해석 작업자의 적용 경로, 변경 후보 및 응답을 나란히 배치한다.
 
 use super::{EnvironmentView, Section, Worker, actions::command};
-use crate::environment::layout::Palette;
+use crate::environment::{Scope, layout::Palette};
 use crate::recent_projects::display_path;
 use gpui::{Context, Div, FontWeight, Role, div, prelude::*, rgb};
 use std::path::Path;
@@ -68,7 +68,7 @@ impl EnvironmentView
             };
             column = column.child(message(&format!("environment-path-response-{id}"), text, color));
         }
-        if editor.saved.is_some() && !editor.busy() && !self.checking && !self.diagnosis.saving
+        if editor.saved.is_some() && self.can_close()
         {
             let index = worker as usize * 2;
             let choose = command(format!("environment-choose-{id}"), "실행 파일 선택", 6 + index as isize, palette, cx,
@@ -113,6 +113,10 @@ impl EnvironmentView
             let state = if editor.saving
             {
                 "저장 전 재검사 중".to_owned()
+            }
+            else if matches!(self.probe.running, Some(Scope::Candidate))
+            {
+                "후보 경로 검사 중".to_owned()
             }
             else if let Some(check) = editor.response()
             {

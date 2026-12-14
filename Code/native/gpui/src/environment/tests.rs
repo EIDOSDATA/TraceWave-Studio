@@ -36,7 +36,7 @@ fn retry_replaces_only_the_previous_applied_response()
 {
     let mut applied = Applied::default();
     let paths = paths("실제 작업자");
-    assert_eq!(status(applied.response(&paths)), "연결 검사 대기");
+    assert_eq!(status(applied.response(&paths)), "적용 경로 · 연결 검사 대기");
     applied.record(&paths, &result("첫 검사", Err("경로 오류")), Scope::Active, false);
     let first = applied.response(&paths).unwrap();
     assert!(status(Some(first)).contains("확인이 필요한"));
@@ -75,4 +75,21 @@ fn saved_check_requires_the_same_applied_paths()
     applied.record(&changed, &result("저장 전 재검사", Ok("새 응답")), Scope::Save, true);
     assert!(applied.response(&original).is_none());
     assert_eq!(applied.response(&changed).unwrap().cad.as_deref().unwrap(), "새 응답");
+}
+
+/// @brief 두 종류의 경로에서 확인해야 할 작업자와 아직 실행하지 않은 검사를 구분한다.
+#[test]
+fn worker_failure_is_named_for_both_probe_targets()
+{
+    let mut check = result("후보", Err("응답 없음"));
+    assert!(components::candidate_status(None).contains("대기"));
+    for (cad_ok, engine_ok, worker) in [(false, true, "CAD"), (true, false, "openEMS"), (false, false, "CAD와 openEMS")]
+    {
+        check.cad = cad_ok.then(String::new).ok_or_else(String::new);
+        check.openems = engine_ok.then(String::new).ok_or_else(String::new);
+        let active = status(Some(&check));
+        let draft = components::candidate_status(Some(&check));
+        assert!(active.starts_with("적용 경로") && active.ends_with(worker));
+        assert!(draft.starts_with("미적용 후보 경로") && draft.ends_with(worker));
+    }
 }

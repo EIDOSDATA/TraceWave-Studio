@@ -160,16 +160,13 @@ impl EnvironmentView
     /// @brief 현재 적용값과 진단 이력은 바꾸지 않고 경로 탭의 처음으로 이동한다.
     fn show_paths(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        self.section = Section::Paths;
-        self.body_scroll.set_offset(Default::default());
-        self.tab_focus[1].focus(window, cx);
-        cx.notify();
+        self.select(Section::Paths as usize, window, cx);
     }
 
     /// @brief 미적용 경로만 폐기하고 이 창이 처음 읽거나 저장한 설정을 복원한다.
     pub(in crate::environment) fn cancel_paths(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.checking || self.runtime.busy() || self.diagnosis.saving
+        if !self.can_close()
         {
             return;
         }

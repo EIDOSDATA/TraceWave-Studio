@@ -10,8 +10,7 @@ impl EnvironmentView
     /// @brief 미적용 선택을 바꾸면 이전 후보의 연결 응답으로 저장할 수 없게 한다.
     pub(super) fn change_worker(&mut self, worker: Worker, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.section != Section::Paths || self.runtime.saved.is_none() || self.runtime.busy()
-            || self.checking || self.diagnosis.saving
+        if self.section != Section::Paths || self.runtime.saved.is_none() || !self.can_close()
         {
             return;
         }
@@ -20,6 +19,7 @@ impl EnvironmentView
             Worker::Cad => self.runtime.draft.cad = path,
             Worker::OpenEms => self.runtime.draft.openems = path,
         }
+        self.probe.invalidate();
         self.runtime.invalidate();
         self.runtime.controls[worker as usize * 2].focus.focus(window, cx);
         cx.notify();
@@ -28,11 +28,11 @@ impl EnvironmentView
     /// @brief Windows 파일 선택에서 취소한 경우 이전 후보와 검사 결과를 그대로 유지한다.
     pub(super) fn choose_worker(&mut self, worker: Worker, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.section != Section::Paths || self.runtime.saved.is_none() || self.runtime.busy()
-            || self.checking || self.diagnosis.saving
+        if self.section != Section::Paths || self.runtime.saved.is_none() || !self.can_close()
         {
             return;
         }
+        self.probe.invalidate();
         self.runtime.choosing = true;
         let prompt = match worker
         {

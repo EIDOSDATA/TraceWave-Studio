@@ -10,8 +10,7 @@ impl EnvironmentView
     /// @brief 저장에 성공한 후보만 이후 작업의 실행 경로에 적용한다.
     pub(super) fn save_worker_paths(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.section != Section::Paths || self.runtime.busy() || self.checking
-            || self.diagnosis.saving || !self.runtime.can_save()
+        if self.section != Section::Paths || !self.can_close() || !self.runtime.can_save()
         {
             return;
         }
@@ -25,6 +24,7 @@ impl EnvironmentView
         };
         self.check_focus.focus(window, cx);
         self.body_scroll.set_offset(Default::default());
+        self.probe.invalidate();
         self.runtime.saving = true;
         self.runtime.notice = Some(("경로 저장 전 연결 재검사 중".to_owned(), false));
         cx.spawn(async move |entity, cx|

@@ -18,7 +18,7 @@ impl EnvironmentView
     /// @brief 저장 창을 열기 전에 보고 있던 기록을 고정한다. 경로 설정을 쓰거나 작업자를 다시 호출하지 않는다.
     fn save_diagnostic(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.section != Section::Diagnosis || self.diagnosis.saving || self.runtime.busy() || self.checking
+        if self.section != Section::Diagnosis || !self.can_close()
         {
             return;
         }
@@ -26,6 +26,7 @@ impl EnvironmentView
         {
             return;
         };
+        self.probe.invalidate();
         self.diagnosis.saving = true;
         self.diagnosis.notice = Some(("진단 기록의 저장 위치를 선택하십시오.".to_owned(), false));
         let chooser = cx.prompt_for_new_path(Path::new(""), Some("tracewave-runtime-diagnostics.json"));

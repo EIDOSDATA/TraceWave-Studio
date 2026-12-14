@@ -23,7 +23,7 @@ pub(super) enum Scope
 impl Scope
 {
     /// @brief 작업자 응답의 성공·실패와 별개인 검사 범위다.
-    fn caption(self) -> &'static str
+    pub(super) fn caption(self) -> &'static str
     {
         match self
         {

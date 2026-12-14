@@ -8,6 +8,7 @@ mod controls;
 mod diagnosis;
 mod layout;
 mod paths;
+mod probe;
 #[cfg(test)]
 mod tests;
 
@@ -61,7 +62,7 @@ pub(super) struct EnvironmentView
     diagnosis: diagnosis::View,
     diagnosis_controls: diagnosis::Controls,
     runtime: paths::Editor,
-    checking: bool,
+    probe: probe::Probe,
     section: Section,
     check_focus: FocusHandle,
     tab_focus: [FocusHandle; 3],
@@ -84,7 +85,7 @@ impl EnvironmentView
             diagnosis: diagnosis::View::default(),
             diagnosis_controls: diagnosis::Controls::new(&body_scroll, window, cx),
             runtime: paths::Editor::new(&body_scroll, window, cx),
-            checking: false,
+            probe: probe::Probe::new(),
             section: Section::Components,
             check_focus,
             tab_focus: std::array::from_fn(|index| cx.focus_handle().tab_index(2 + index as isize).tab_stop(true)),
@@ -110,45 +111,9 @@ impl EnvironmentView
         self.section == Section::Paths && self.runtime.dirty()
     }
 
-    /// @brief 파일 확인과 제한 시간이 있는 작업자 호출을 배경에서 실행한다.
-    fn check(&mut self, window: &mut Window, cx: &mut Context<Self>)
-    {
-        if self.checking || self.runtime.busy() || self.diagnosis.saving
-        {
-            return;
-        }
-        let (paths, scope) = if self.candidate()
-        {
-            self.runtime.invalidate();
-            (self.runtime.draft.resolve(), Scope::Candidate)
-        }
-        else
-        {
-            (self.paths.clone(), Scope::Active)
-        };
-        self.check_focus.focus(window, cx);
-        self.body_scroll.set_offset(Default::default());
-        self.checking = true;
-        cx.spawn(async move |entity, cx|
-        {
-            let (paths, checked) = cx.background_executor().spawn(async move
-            {
-                let checked = paths.check();
-                (paths, checked)
-            }).await;
-            let _ = entity.update(cx, |view, cx|
-            {
-                view.record(paths, checked, scope, false);
-                view.checking = false;
-                cx.notify();
-            });
-        }).detach();
-        cx.notify();
-    }
-
     /// @brief 설정 저장과 파일 선택을 완료한 뒤 창을 닫는다.
     pub(super) fn can_close(&self) -> bool
     {
-        !self.checking && !self.runtime.busy() && !self.diagnosis.saving
+        self.probe.running.is_none() && !self.runtime.busy() && !self.diagnosis.saving
     }
 }
