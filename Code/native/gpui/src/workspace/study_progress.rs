@@ -1,5 +1,6 @@
 //! @brief 봉인한 격자 연구의 명시 실행과 취소·재개 및 전력 수지 원문을 제공한다.
 
+mod adaptive;
 mod layout;
 mod power;
 #[cfg(test)]
@@ -17,6 +18,7 @@ use uuid::Uuid;
 pub(super) struct StudyProgress
 {
     selected: Option<Uuid>,
+    generation: Uuid,
     power: Option<StudyPower>,
     error: Option<String>,
     entry: FocusHandle,
@@ -46,7 +48,7 @@ impl StudyProgress
             scroll_focus(&action, &action_anchor, window, cx),
             scroll_focus(&power_focus, &power_anchor, window, cx),
         ];
-        Self { selected:None, power:None, error:None, entry, progress, action, power_focus,
+        Self { selected:None, generation:Uuid::new_v4(), power:None, error:None, entry, progress, action, power_focus,
             table_anchor, action_anchor, power_anchor, _scroll:scroll }
     }
 
@@ -55,6 +57,7 @@ impl StudyProgress
     {
         let previous = self.power.take().filter(|_| self.selected == Some(id));
         self.selected = Some(id);
+        self.generation = Uuid::new_v4();
         self.error = None;
         if let Some(mut previous) = previous
         {

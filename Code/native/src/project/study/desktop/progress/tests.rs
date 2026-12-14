@@ -6,6 +6,39 @@ use std::fs;
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// @brief 직접 계산과 재사용 모두 기준 격자를 제외하고 완료한 반복만 세며 빈 단계와 중복을 거절한다.
+#[test]
+fn field_progress_counts_only_distinct_finished_rounds()
+{
+    let mut adaptive = json!({"limits":{"max_rounds":2},"baseline_reused":false});
+    let pending: StudyCase = serde_json::from_value(json!({
+        "grid_mm":0.4, "analysis_plan":{}, "estimated_memory_bytes":153594368
+    })).unwrap();
+    let mut cases = vec![pending.clone()];
+    assert_eq!(field_progress(&adaptive, &cases).unwrap()["completed_rounds"], 0);
+    adaptive["baseline_reused"] = json!(true);
+    assert!(field_progress(&adaptive, &cases).is_err());
+    cases[0].prepared_plan = Some(json!({}));
+    cases[0].result_id = Some(Uuid::new_v4());
+    assert_eq!(field_progress(&adaptive, &cases).unwrap(),
+        json!({"max_rounds":2,"baseline_reused":true,"completed_rounds":0}));
+    adaptive["baseline_reused"] = json!(false);
+    cases[0].attempts.push(Uuid::new_v4());
+    for round in 1..=2
+    {
+        cases.push(pending.clone());
+        assert_eq!(field_progress(&adaptive, &cases).unwrap()["completed_rounds"], round - 1);
+        cases[round].prepared_plan = Some(json!({}));
+        cases[round].attempts.push(Uuid::new_v4());
+        cases[round].result_id = Some(Uuid::new_v4());
+        assert_eq!(field_progress(&adaptive, &cases).unwrap()["completed_rounds"], round);
+    }
+    cases[1].result_id = cases[0].result_id;
+    assert!(field_progress(&adaptive, &cases).is_err());
+    cases[1].result_id = None;
+    assert!(field_progress(&adaptive, &cases).is_err());
+}
+
 /// @brief 지정한 단계에 도달할 때까지만 연구에 슬롯을 제공한다.
 fn advance(project: &mut Project, study: Uuid, field: &str, target: &str) -> Value
 {
@@ -52,6 +85,7 @@ fn cancel_running_study_then_reopen_an_interrupted_retry()
     project.tick_desktop_study(study).unwrap();
     request(&mut project, study, Cancel);
     let stopped = advance(&mut project, study, "prepare", "cancelled");
+    assert!(stopped.get("field_adaptive").is_none());
     assert_eq!(stopped["state"], "cancelled");
     drop(project);
 

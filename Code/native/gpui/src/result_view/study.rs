@@ -5,6 +5,7 @@ mod assessment;
 mod historical;
 mod list;
 mod navigation;
+mod progress;
 mod properties;
 mod radiation;
 #[cfg(test)]
@@ -41,6 +42,7 @@ pub(super) struct StudyView
     tab_focus: FocusHandle,
     list: StudyList,
     overview: FocusTarget,
+    progress: FocusTarget,
     adaptive: adaptive::Adaptive,
     runs: [FocusTarget; LEVELS],
     radiation: radiation::Radiation,
@@ -65,6 +67,7 @@ impl StudyView
             tab_focus: cx.focus_handle().tab_index(7).tab_stop(true),
             list: StudyList::new(window, cx),
             overview: FocusTarget::new(40, window, cx),
+            progress: FocusTarget::new(51, window, cx),
             adaptive: adaptive::Adaptive::new(window, cx),
             runs: std::array::from_fn(|index| FocusTarget::new(41 + index as isize, window, cx)),
             radiation: radiation::Radiation::new(window, cx),
@@ -136,7 +139,7 @@ impl StudyView
         panel.child(case_table(cases))
             .child(self.run_buttons(cx))
             .when(self.report["specification"]["field_adaptive"].is_object(),
-                |panel| panel.child(self.adaptive_panel(cx)))
+                |panel| panel.child(self.adaptive_panel(cx)).child(self.progress_button(cx)))
             .when_some(self.run_error.as_ref(), |panel, error| panel.child(problem("study-open-problem", error)))
             .when(self.report["assessment"]["reference_radiation_budget"].is_object(),
                 |panel| panel.child(self.radiation_panel(cx)))

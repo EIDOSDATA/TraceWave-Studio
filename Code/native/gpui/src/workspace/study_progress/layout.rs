@@ -1,10 +1,11 @@
 //! @brief 연구 진행과 전력 수지 작업면을 개정 및 작업 이력 속성과 나란히 배치한다.
 
 use super::{StudyProgress, Workspace, completed_cases, control, entries, identity, label, message, named_control, section_title, state, text};
+use super::adaptive::ProgressRange;
 use crate::result_view::table_with_spans;
 use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px, relative, rgb};
 use serde_json::Value;
-use tracewave_core::{DesktopStudyAction, Project};
+use tracewave_core::Project;
 use uuid::Uuid;
 
 impl StudyProgress
@@ -59,8 +60,12 @@ impl StudyProgress
             {
                 let cases = entries(&report["cases"]);
                 let power = self.power.as_ref().filter(|power| power.matches(&report));
-                let pane = pane.child(case_table(self, cases))
+                let pane = pane.child(case_table(self, cases, &report["field_adaptive"]))
                     .child(progress_bar(&report, cases))
+                    .when_some(super::adaptive::baseline(&report), |panel, text|
+                    {
+                        panel.child(label("study-progress-baseline", text))
+                    })
                     .when_some(report["message"].as_str().map(str::to_owned), |pane, detail| pane.child(label("study-progress-message", detail)))
                     .child(self.actions(id, &report, cases, cx));
                 let pane = if let Some(power) = power
@@ -96,18 +101,12 @@ impl StudyProgress
     /// @brief 현재 상태에서 가능한 명령만 노출하고 원본 결과와 전력 수지의 대상을 함께 표시한다.
     fn actions(&self, id: Uuid, report: &Value, cases: &[Value], cx: &mut Context<Workspace>) -> Div
     {
-        let action = match report["state"].as_str()
-        {
-            Some("ready") => Some(("연구 시작", DesktopStudyAction::Start)),
-            Some("running" | "resuming") => Some(("연구 취소", DesktopStudyAction::Cancel)),
-            Some("cancelled" | "interrupted" | "failed" | "blocked") => Some(("연구 재개", DesktopStudyAction::Resume)),
-            _ => None,
-        };
+        let command = self.study_command(id, report, cx);
         let job = identity(&report["current_job"]).or_else(|| cases.iter().rev().find_map(|row| identity(&row["job_id"])));
         div().flex().flex_col().gap_2().child(div().id("study-progress-action-focus").anchor_scroll(Some(self.action_anchor.clone()))
             .flex().flex_wrap().gap_2()
-            .when_some(action, |pane, (title, action)| pane.child(control("study-progress-command", title, 72).track_focus(&self.action)
-                .on_click(cx.listener(move |view, _, window, cx| view.control_study_progress(id, action, window, cx)))))
+            .when_some(command, |pane, command| pane.child(command))
+            .when(report["field_adaptive"].is_object(), |pane| pane.child(self.report_button(id, cx)))
             .when_some(job, |pane, job| pane.child(control("study-progress-job", "작업 기록 보기", 73)
                 .on_click(cx.listener(move |view, _, window, cx| view.open_solver_job(job, window, cx))))))
             .child(div().flex().flex_wrap().gap_2().children(cases.iter().enumerate().filter_map(|(index, case)|
@@ -125,11 +124,15 @@ impl StudyProgress
 }
 
 /// @brief 격자 수준별 준비·해석 상태와 봉인 결과의 존재를 따로 표시한다.
-fn case_table(progress: &StudyProgress, cases: &[Value]) -> gpui::Stateful<Div>
+fn case_table(progress: &StudyProgress, cases: &[Value], adaptive: &Value) -> gpui::Stateful<Div>
 {
     let states = cases.iter().enumerate().map(|(index, row)|
     {
-        let result = if identity(&row["result_id"]).is_some()
+        let result = if index == 0 && adaptive["baseline_reused"] == true
+        {
+            "재사용"
+        }
+        else if identity(&row["result_id"]).is_some()
         {
             "봉인됨"
         }
@@ -138,21 +141,30 @@ fn case_table(progress: &StudyProgress, cases: &[Value]) -> gpui::Stateful<Div>
             "대기"
         };
         let grid = row["grid_mm"].as_f64().map_or_else(|| "미기록".to_owned(), |value| format!("{value} mm"));
-        (format!("study-progress-case-{index}"), vec![format!("{}", index + 1), grid,
+        let level = super::adaptive::level_text(adaptive.is_object(), index);
+        (format!("study-progress-case-{index}"), vec![level, grid,
             state(&row["prepare"]).to_owned(), state(&row["solve"]).to_owned(), result.to_owned()])
     }).collect();
+    let first = if adaptive.is_object()
+    {
+        3
+    }
+    else
+    {
+        1
+    };
     div().id("study-progress-table-focus").accessibility_id("study-progress-table-focus").role(Role::Group)
         .aria_label("격자 수준과 실제 작업 단계").track_focus(&progress.progress).anchor_scroll(Some(progress.table_anchor.clone()))
-        .child(table_with_spans("study-progress-table", "연구 후보 진행", &["수준", "격자", "준비", "해석", "결과"], &[1, 2, 2, 2, 2], states))
+        .border_1().border_color(rgb(0xd5deea)).rounded(px(3.))
+        .focus(|style| style.border_color(rgb(0x1464ce)).bg(rgb(0xeff6ff)))
+        .child(table_with_spans("study-progress-table", "연구 후보 진행", &["수준", "격자", "준비", "해석", "결과"], &[first, 2, 2, 2, 2], states))
 }
 
-/// @brief 진행 막대와 접근성 범위에는 동일한 완료 수와 전체 사례 수를 사용한다.
+/// @brief 전계 연구에서는 기준 실행을 빼고 반복 예산 중 실제로 마친 회차를 나타낸다.
 fn progress_bar(report: &Value, cases: &[Value]) -> Div
 {
-    let completed = completed_cases(cases);
-    let total = cases.len();
-    let summary = format!("{} · 후보 {}개 완료 · 총 {}개", state(&report["state"]), completed, total);
-    div().flex().items_center().gap_3().py_1()
+    let ProgressRange { completed, total, summary } = ProgressRange::read(report, cases);
+    div().flex().flex_wrap().items_center().gap_3().py_1()
         .child(message("study-progress-state", Role::Status, summary.clone()).text_color(rgb(0x1157b3)).font_weight(FontWeight::SEMIBOLD))
         .when(total > 0, |line|
         {

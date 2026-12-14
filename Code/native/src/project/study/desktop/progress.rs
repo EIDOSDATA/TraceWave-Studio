@@ -8,6 +8,39 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 mod tests;
 
+/// @brief 기준 격자는 직접 계산했어도 반복에서 제외하고 실제 결과가 봉인된 후속 후보만 센다.
+fn field_progress(adaptive: &Value, cases: &[StudyCase]) -> Result<Value>
+{
+    let max_rounds = adaptive["limits"]["max_rounds"].as_u64().filter(|count| (1..=5).contains(count))
+        .ok_or(Error::Integrity("전계 연구의 반복 상한이 올바르지 않습니다."))?;
+    let reused = adaptive["baseline_reused"].as_bool()
+        .ok_or(Error::Integrity("전계 연구의 기준 격자 재사용 여부가 없습니다."))?;
+    if cases.is_empty() || cases.len() > max_rounds as usize + 1
+        || (reused && (cases[0].result_id.is_none() || !cases[0].attempts.is_empty()))
+    {
+        return Err(Error::Integrity("전계 연구의 기준 격자 또는 후보 수가 등록 조건과 다릅니다."));
+    }
+    let mut results = BTreeSet::new();
+    for (index, case) in cases.iter().enumerate()
+    {
+        if let Some(id) = case.result_id
+        {
+            if case.prepared_plan.is_none() || !results.insert(id)
+                || ((index > 0 || !reused) && case.attempts.is_empty())
+            {
+                return Err(Error::Integrity("전계 연구의 봉인 결과가 중복되거나 준비 및 해석 이력이 없습니다."));
+            }
+        }
+        else if index + 1 != cases.len()
+        {
+            return Err(Error::Integrity("전계 연구에 앞선 격자의 결과가 없는 후속 후보가 있습니다."));
+        }
+    }
+    Ok(json!({
+        "max_rounds": max_rounds, "baseline_reused": reused, "completed_rounds": results.len().saturating_sub(1)
+    }))
+}
+
 impl Project
 {
     /// @brief 취소·중단 후 재개한 경우에도 첫 시도부터 마지막 시도까지 작업 ID를 보존한다.
@@ -71,11 +104,16 @@ impl Project
         {
             return Err(Error::Integrity("현재 연구 작업이 후보의 실행 이력에 없습니다."));
         }
-        Ok(json!({
+        let mut progress = json!({
             "study_id":id,"name":study.name,"state":study.state,"active":study.state.active(),"snapshot":study.snapshot,
             "message":study.message,"cases":cases,"current_job":current.map(|job| job.id),
             "current_events":current.map(|job| job.events.len()),"current_revision":self.saved_revision(),
             "source_revision":revision,"source_revision_matches_current":revision == self.saved_revision()
-        }))
+        });
+        if let Some(adaptive) = study.specification.get("field_adaptive")
+        {
+            progress["field_adaptive"] = field_progress(adaptive, &study.cases)?;
+        }
+        Ok(progress)
     }
 }

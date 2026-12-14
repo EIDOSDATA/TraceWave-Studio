@@ -1,6 +1,6 @@
 //! @brief 검증한 단면과 바꿀 예산을 나란히 두고, 입력과 최종 등록을 구분한다.
 
-use super::{Draft, FIELDS, Review, Workspace, actions::{Action, bind}, control, region_text};
+use super::{Draft, FIELDS, Review, Workspace, actions::Action, control, region_text};
 use crate::workspace::{control_frame_base, label, section_title};
 use gpui::{Context, Div, FocusHandle, KeyDownEvent, Pixels, Role, Stateful, div, prelude::*, px, rgb};
 use serde_json::Value;
@@ -115,7 +115,7 @@ impl Draft
         let frame = self.frame;
         let mut add = |button: Stateful<Div>, handle: &FocusHandle, action: Action|
         {
-            bind(button.track_focus(handle), cx, move |workspace, window, cx|
+            Workspace::study_button(button.track_focus(handle), cx, move |workspace, window, cx|
             {
                 action.dispatch(frame, workspace, window, cx);
             })

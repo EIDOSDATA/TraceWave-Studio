@@ -1,22 +1,9 @@
 //! @brief 전계 단면을 고정한 편집기의 이동과 등록 명령을 한 곳에서 검증한다.
 
 use super::{Draft, ResultView, Review, Selection, Tab, Values, Workspace, control, identity};
-use gpui::{AccessibleAction, Context, Div, Stateful, Window, prelude::*};
-use std::rc::Rc;
+use gpui::{Context, Div, Stateful, Window};
 use tracewave_core::Project;
 use uuid::Uuid;
-
-/// @brief 마우스, 키보드와 접근성 실행 요청을 같은 검증 절차로 전달한다.
-pub(super) fn bind(
-    button: Stateful<Div>, cx: &mut Context<Workspace>,
-    callback: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
-) -> Stateful<Div>
-{
-    let action = Rc::new(cx.listener(move |workspace, _: &(), window, cx| callback(workspace, window, cx)));
-    let click = action.clone();
-    button.on_click(move |_, window, cx| click(&(), window, cx))
-        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| action(&(), window, cx))
-}
 
 /// @brief 사용자가 읽은 판정과 같은 단면에서만 새 연구를 시작한다.
 pub(in crate::result_view::study::adaptive) fn open_button(
@@ -24,7 +11,7 @@ pub(in crate::result_view::study::adaptive) fn open_button(
 ) -> Stateful<Div>
 {
     let button = control("study-adaptive-new", "같은 영역으로 새 연구", 50);
-    bind(button, cx, move |workspace, window, cx|
+    Workspace::study_button(button, cx, move |workspace, window, cx|
     {
         if workspace.has_input_review()
         {
