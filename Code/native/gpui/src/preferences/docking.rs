@@ -45,6 +45,16 @@ impl Controls
         let target = &self.targets[index];
         target.track(&self.scroll, button.track_focus(&target.focus))
     }
+
+    /// @brief 마지막 예시에 초점이 오면 뒤따르는 읽기 전용 정보도 같은 스크롤 범위에 포함한다.
+    pub(super) fn track_preview(&self, index: usize, sample: Stateful<Div>, details: Div) -> Div
+    {
+        let target = &self.targets[index];
+        let group = div().min_w_0().flex().flex_col().gap(px(3.))
+            .child(sample.track_focus(&target.focus))
+            .child(details);
+        target.track(&self.scroll, group)
+    }
 }
 
 impl PreferencesView

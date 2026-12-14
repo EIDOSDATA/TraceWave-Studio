@@ -1,8 +1,6 @@
 //! @brief 적용 전 초안과 실제 배율을 구분하고 각 설정의 값과 접근성 실행 동작을 연결한다.
 
 use super::*;
-use gpui::AccessibleAction;
-use std::rc::Rc;
 
 impl PreferencesView
 {
@@ -14,17 +12,14 @@ impl PreferencesView
         let option = |index: usize, id: &'static str, caption: &'static str, checked: bool,
                       change: fn(&mut DesktopPreferences), cx: &mut Context<Self>|
         {
-            let activate = Rc::new(cx.listener(move |view, _: &(), _, cx|
+            let button = toggle(self.commands.key(id), caption, checked, 4 + index as isize, colors);
+            let button = self.commands.bind(id, button, cx, move |view, _, cx|
             {
                 if view.section == Section::Accessibility
                 {
                     view.edit(change, cx);
                 }
-            }));
-            let click = activate.clone();
-            let button = toggle(id, caption, checked, 4 + index as isize, colors)
-                .on_click(move |_, window, cx| click(&(), window, cx))
-                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx));
+            });
             self.controls.track(index, button)
         };
         let scale = |larger: bool|
@@ -52,7 +47,7 @@ impl PreferencesView
             .child(section_title("색상과 접근성").text_sm())
             .when(cfg!(windows), |list|
             {
-                list.child(option(0, "preferences-windows-contrast", "Windows 고대비 따르기",
+                list.child(option(0, "preferences-windows-contrast", "Windows 대비 따르기",
                     !self.draft.use_studio_colors, |draft| draft.use_studio_colors = !draft.use_studio_colors, cx))
             })
             .child(system_label("preferences-accessibility-dpi",
@@ -66,11 +61,11 @@ impl PreferencesView
                 self.draft.strong_input_focus, |draft| draft.strong_input_focus = !draft.strong_input_focus, cx))
             .child(system_label("preferences-preview-symbols", if self.draft.hide_status_symbols
             {
-                "기호를 숨겨도 상태 이름은 표시합니다.".to_owned()
+                "기호를 숨겨도 이름은 보입니다.".to_owned()
             }
             else
             {
-                "상태 이름 옆에 기호를 표시합니다.".to_owned()
+                "상태 기호를 표시합니다.".to_owned()
             }, colors))
     }
 }

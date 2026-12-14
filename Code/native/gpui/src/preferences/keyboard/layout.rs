@@ -40,9 +40,10 @@ impl PreferencesView
         -> (Div, bool)
     {
         let keys = self.draft.shortcuts;
+        let enlarged = super::super::current(cx).larger_controls;
         let mut rows = div().id("preferences-shortcut-list").accessibility_id("preferences-shortcut-list")
             .role(Role::Group).aria_label("명령과 단축키").min_w_0().flex().flex_col().gap_1()
-            .child(columns(["명령", "단축키", "사용 위치", "상태"].map(str::to_owned), false)
+            .child(columns(["명령", "단축키", "사용 위치", "상태"].map(str::to_owned), false, enlarged)
                 .px_2().py_1().when(colors.is_none(), |head| head.bg(rgb(0xf1f5fa))));
         let mut count = 0;
         let mut visible = false;
@@ -83,7 +84,7 @@ impl PreferencesView
                 .when(selected, |row| row.border_l_2())
                 .focus(|style| style.underline())
                 .when(selected && colors.is_none(), |row| row.border_color(rgb(0x1464ce)))
-                .child(columns([title.to_owned(), key.replace(", ", "\n"), context.to_owned(), status], selected));
+                .child(columns([title.to_owned(), key.replace(", ", "\n"), context.to_owned(), status], selected, enlarged));
             rows = rows.child(self.key_action(id, order, row, cx, move |view, _, cx|
             {
                 view.shortcut_selection = command;
@@ -189,18 +190,53 @@ impl PreferencesView
     }
 }
 
-/// @brief 열의 내용을 잘라내지 않고 부족한 폭만큼 다음 줄에 배치한다.
-fn columns(values: [String; 4], selected: bool) -> Div
+/// @brief 네 어절로 된 명령과 사용 위치를 두 어절씩 묶고 명시한 줄바꿈은 유지한다.
+pub(super) fn phrase_pair(text: &str) -> Option<(&str, &str)>
 {
-    div().min_w_0().w_full().flex().flex_wrap().gap_2().text_sm()
+    if text.contains('\n')
+    {
+        return None;
+    }
+    let mut spaces = text.match_indices(' ');
+    let (middle, _) = spaces.nth(1)?;
+    spaces.next()?;
+    if spaces.next().is_some()
+    {
+        return None;
+    }
+    Some((&text[..middle], &text[middle + 1..]))
+}
+
+/// @brief 확대할 때는 명령과 사용 위치의 어절 묶음을 다음 줄로 넘기고 단축키와 상태는 그대로 표시한다.
+fn columns(values: [String; 4], selected: bool, enlarged: bool) -> Div
+{
+    // @brief 확대해도 Ctrl+Shift+P가 한 줄에 들어오도록 명령과 사용 위치의 폭을 나눠 쓴다.
+    let (title, key, context) = if enlarged
+    {
+        (114., 120., 121.)
+    }
+    else
+    {
+        (150., 90., 115.)
+    };
+    div().min_w_0().w_full().flex().flex_wrap().items_start().gap_2().text_sm()
         .children(values.into_iter().enumerate().map(|(index, value)|
         {
-            div().min_w_0()
+            let column = div().min_w_0()
                 .when(selected && index < 2, |column| column.font_weight(gpui::FontWeight::SEMIBOLD))
-                .when(index == 0, |column| column.w(px(150.)))
-                .when(index == 1, |column| column.w(px(90.)))
-                .when(index == 2, |column| column.flex_1().min_w(px(115.)))
-                .when(index == 3, |column| column.w(px(146.)))
-                .child(value)
+                .when(index == 0, |column| column.w(px(title)))
+                .when(index == 1, |column| column.w(px(key)))
+                .when(index == 2, |column| column.flex_1().min_w(px(context)))
+                .when(index == 3, |column| column.w(px(146.)));
+            if matches!(index, 0 | 2)
+            {
+                if let Some((first, second)) = phrase_pair(&value)
+                {
+                    return column.flex().flex_wrap().gap_x_1()
+                        .child(div().flex_none().max_w_full().child(first.to_owned()))
+                        .child(div().flex_none().max_w_full().child(second.to_owned()));
+                }
+            }
+            column.child(value)
         }))
 }

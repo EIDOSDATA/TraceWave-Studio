@@ -7,6 +7,7 @@ use super::{PreferencesView, Section, label, section_title, toggle};
 use crate::workspace::{control_frame_base, named_control_frame};
 
 mod contrast;
+mod contrast_panel;
 mod controls;
 mod preview;
 
@@ -120,6 +121,6 @@ impl PreferencesView
                 .child(self.accessibility_options(scale_factor, applied, cx))
                 .child(self.accessibility_preview(description, preview)))
             .child(system_label("preferences-accessibility-scope",
-                "앱에만 저장합니다. 본창과 분리 메모에 적용하며 Windows 설정은 유지합니다.".to_owned(), applied))
+                "본창과 분리 메모에 적용합니다. Windows 설정은 유지합니다.".to_owned(), applied))
     }
 }

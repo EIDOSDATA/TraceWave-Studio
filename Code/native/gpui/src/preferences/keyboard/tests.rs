@@ -2,6 +2,27 @@
 
 use super::{Command, DesktopShortcuts, Keystroke, candidate, owner, search::{self, Scope}};
 
+/// @brief 크게 표시해도 명령 이름과 사용 위치의 마지막 어절이 쪼개지지 않도록 줄바꿈 지점을 확인한다.
+#[test]
+fn enlarged_command_labels_wrap_between_phrases()
+{
+    use super::layout::phrase_pair;
+
+    for (command, first, second) in [
+        (Command::Cancel, "도구 또는", "입력 취소"),
+        (Command::Tab, "다음 또는", "이전 항목"),
+        (Command::Rename, "선택 객체", "이름 변경"),
+        (Command::Save, "현재 작업의", "개정 저장"),
+    ]
+    {
+        assert_eq!(phrase_pair(command.info().1), Some((first, second)));
+    }
+    assert_eq!(phrase_pair(Command::Cancel.context_label()), Some(("활성 도구", "또는 입력")));
+    assert_eq!(phrase_pair(Command::Region.context_label()), Some(("본창 ·", "Shift로 역순")));
+    assert_eq!(phrase_pair(Command::Rename.context_label()), None);
+    assert_eq!(phrase_pair(Command::Palette.info().1), None);
+}
+
 /// @brief 실제 키 이벤트의 키 이름과 보조 키를 사용한다.
 fn stroke(key: &str, control: bool, shift: bool, alt: bool) -> Keystroke
 {
