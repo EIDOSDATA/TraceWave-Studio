@@ -52,7 +52,13 @@ impl DesktopRuntimePaths
     /// @brief 현재 프로세스가 사용하는 작업자 경로를 읽는다.
     pub fn read() -> Self
     {
-        DESKTOP_PATHS.read().unwrap_or_else(PoisonError::into_inner).resolve()
+        Self::desktop_selection().resolve()
+    }
+
+    /// @brief 자동 검색을 적용하기 전의 사용자 선택을 복사해 디스크의 다른 설정과 구분한다.
+    pub fn desktop_selection() -> Self
+    {
+        DESKTOP_PATHS.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// @brief 선택 경로, 환경 변수, 배포 폴더 순서로 데스크톱 실행 경로를 정한다.

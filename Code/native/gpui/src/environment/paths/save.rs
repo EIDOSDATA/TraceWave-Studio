@@ -10,6 +10,11 @@ impl EnvironmentView
     /// @brief 저장에 성공한 후보만 이후 작업의 실행 경로에 적용한다.
     pub(super) fn save_worker_paths(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.refresh_paths()
+        {
+            cx.notify();
+            return;
+        }
         if self.section != Section::Paths || !self.can_close() || !self.runtime.can_save()
         {
             return;
@@ -24,15 +29,19 @@ impl EnvironmentView
         };
         self.check_focus.focus(window, cx);
         self.body_scroll.set_offset(Default::default());
-        self.probe.begin_save();
+        let changed = self.probe.begin_save();
         self.runtime.notice = None;
         cx.spawn(async move |entity, cx|
         {
             let (draft, effective, check, result) = cx.background_executor().spawn(async move
             {
-                let effective = verified.selection.resolve();
+                let effective = verified.effective.clone();
                 let check = effective.check();
-                let result = if let Some(worker) = verified.changed_workers(&expected, &effective, &check)
+                let result = if verified.selection.resolve() != effective || changed.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    Err("재검사 중 자동 검색 경로가 바뀌어 저장하지 않았습니다. 다시 검사하십시오.".to_owned())
+                }
+                else if let Some(worker) = verified.changed_workers(&expected, &effective, &check)
                 {
                     Err(format!("{worker} 경로나 응답이 바뀌어 저장하지 않았습니다. 다시 검사하십시오."))
                 }
@@ -50,7 +59,7 @@ impl EnvironmentView
             {
                 view.probe.finish();
                 let connected = check.cad.is_ok() && check.openems.is_ok();
-                view.record(effective, check, Scope::Save, result.is_ok());
+                view.record(effective.clone(), check, Scope::Save, result.is_ok());
                 view.runtime.notice = Some(match result
                 {
                     Ok(()) =>
@@ -59,7 +68,12 @@ impl EnvironmentView
                         view.paths = DesktopRuntimePaths::read();
                         view.runtime.saved = Some(draft);
                         cx.refresh_windows();
-                        if connected
+                        if view.paths != effective || view.probe.changed()
+                        {
+                            view.applied.expire();
+                            ("설정은 저장했습니다. 자동 검색 경로가 바뀌어 적용 경로 검사가 필요합니다.".to_owned(), true)
+                        }
+                        else if connected
                         {
                             ("작업자 경로를 저장하고 적용했습니다.".to_owned(), false)
                         }

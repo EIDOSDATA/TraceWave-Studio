@@ -83,3 +83,41 @@ fn save_invalidates_path_actions_and_keeps_its_scope_across_tabs()
     assert!(!probe.begin(&candidate, &candidate));
     assert!(probe.running.is_none());
 }
+
+/// @brief 명시 경로가 고정되어도 후보의 자동 검색 위치가 바뀌면 검사 전 단추부터 교체한다.
+#[test]
+fn lookup_changes_revoke_even_unchecked_candidate_commands()
+{
+    let mut probe = Probe::new();
+    let active = paths("적용");
+    let candidate = paths("후보");
+    let old = probe.request(&active, Some(&candidate));
+    probe.observe_paths(false, true);
+    let current = probe.request(&active, Some(&candidate));
+    assert!(!probe.begin(&old, &current));
+    assert!(probe.begin(&current, &current));
+    probe.observe_paths(true, false);
+    assert!(!probe.changed());
+    probe.observe_paths(false, true);
+    probe.observe_paths(false, false);
+    assert!(probe.changed());
+}
+
+/// @brief 저장 전 재검사 중 경로를 왕복한 사실은 배경 작업에도 전달하고 다음 검사와 분리한다.
+#[test]
+fn changed_lookup_during_save_prevents_reusing_the_response()
+{
+    let mut probe = Probe::new();
+    let signal = probe.begin_save();
+    probe.invalidate();
+    assert!(!probe.changed());
+    probe.observe_paths(false, true);
+    probe.observe_paths(false, true);
+    assert!(signal.load(std::sync::atomic::Ordering::Acquire));
+    probe.finish();
+    let current = probe.request(&paths("설치"), None);
+    assert!(probe.begin(&current, &current));
+    assert!(!probe.changed());
+    probe.observe_paths(true, false);
+    assert!(probe.changed());
+}

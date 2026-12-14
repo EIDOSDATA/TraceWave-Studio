@@ -83,3 +83,24 @@ fn save_review_names_the_workers_that_changed()
     assert_eq!(review.changed_workers(&previous, &changed, &failed), Some("CAD와 openEMS"));
     assert_eq!(review.changed_workers(&previous, &review.effective, &review.response), None);
 }
+
+/// @brief 다른 창이 해석 작업자만 바꿔도 그 파일을 기준으로 CAD를 저장할 수 없다.
+#[test]
+fn external_configuration_is_not_a_baseline_for_partial_edits()
+{
+    let active = DesktopRuntimePaths::default();
+    let edited = DesktopRuntimePaths { cad: None, openems: Some("계산.exe".into()) };
+    let blocked = super::editable_selection(&active, Ok(edited.clone()));
+    assert!(blocked.err().unwrap().contains("다시 시작"));
+    assert!(super::editable_selection(&edited, Ok(active)).is_err());
+    assert!(super::editable_selection(&edited, Ok(edited.clone())).is_ok());
+}
+
+/// @brief 읽기에 실패한 설정의 원인을 유지하고 자동 검색 기본값으로 덮어쓰지 않는다.
+#[test]
+fn unreadable_settings_remain_read_only()
+{
+    let selection = DesktopRuntimePaths::default();
+    let blocked = super::editable_selection(&selection, Err("읽기 거절".to_owned()));
+    assert_eq!(blocked.err().as_deref(), Some("읽기 거절"));
+}

@@ -3,7 +3,7 @@
 use super::{EnvironmentView, SECTIONS, Section};
 use crate::preferences::{self, SystemColors};
 use crate::workspace::control_frame_base;
-use gpui::{AccessibleAction, Context, Div, FontWeight, KeyDownEvent, Role, Stateful, Window,
+use gpui::{Context, Div, FontWeight, KeyDownEvent, Role, Stateful, Window,
     div, point, prelude::*, px, rgb};
 
 /// @brief Windows 대비 색상 쌍과 기본 스튜디오 색상을 함께 사용한다.
@@ -57,20 +57,23 @@ impl EnvironmentView
         let mut tabs = div().id("environment-sections").accessibility_id("environment-sections")
             .role(Role::TabList).aria_label("환경 진단 보기").flex().flex_none().flex_wrap().w_full()
             .bg(rgb(palette.header)).border_b_1().border_color(rgb(palette.line));
+        let generation = self.probe.generation();
         for (index, (section, title, id)) in SECTIONS.into_iter().enumerate()
         {
-            let select = cx.listener(move |view, _: &(), window, cx| view.select(index, window, cx));
-            let tab = control_frame_base(id, title, 2 + index as isize).child(title)
+            let tab = control_frame_base(format!("{id}-{generation}"), title, 2 + index as isize)
+                .accessibility_id(id).child(title)
                 .role(Role::Tab).aria_selected(self.section == section).track_focus(&self.tab_focus[index])
                 .px_4().py_2().rounded_none().border_b_2().border_color(rgb(palette.header))
                 .when(self.section == section, |tab| tab.bg(rgb(palette.paper))
                     .font_weight(FontWeight::SEMIBOLD).border_color(rgb(palette.highlight)))
                 .hover(move |style| style.underline())
                 .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline())
-                .on_click(cx.listener(move |view, _, window, cx| view.select(index, window, cx)))
-                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| select(&(), window, cx))
                 .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx|
                 {
+                    if view.probe.generation() != generation
+                    {
+                        return;
+                    }
                     let count = SECTIONS.len();
                     let next = match event.keystroke.key.as_str()
                     {
@@ -83,7 +86,13 @@ impl EnvironmentView
                     view.select(next, window, cx);
                     cx.stop_propagation();
                 }));
-            tabs = tabs.child(tab);
+            tabs = tabs.child(super::controls::activate(tab, cx, move |view, window, cx|
+            {
+                if view.probe.generation() == generation
+                {
+                    view.select(index, window, cx);
+                }
+            }));
         }
         tabs
     }
@@ -110,25 +119,19 @@ impl EnvironmentView
             .when(self.can_close() && self.runtime.dirty(), |panel| panel.child(self.paths_footer(palette, cx)))
             .when(self.can_close() && !self.runtime.dirty(), |panel|
             {
-                let close = cx.listener(|view, _: &(), window, _|
+                let generation = self.probe.generation();
+                let button = control_frame_base(format!("environment-close-{generation}"), "환경 진단 닫기", 5)
+                    .accessibility_id("environment-close").child("닫기")
+                    .px_4().py_2().border_2().border_color(rgb(palette.line))
+                    .focus(move |style| style.underline().border_color(rgb(palette.highlight)))
+                    .hover(|style| style.underline());
+                panel.child(super::controls::activate(button, cx, move |view, window, _|
                 {
-                    if view.can_close() && !view.runtime.dirty()
+                    if view.probe.generation() == generation && view.can_close() && !view.runtime.dirty()
                     {
                         window.remove_window();
                     }
-                });
-                panel.child(control_frame_base("environment-close", "환경 진단 닫기", 5).child("닫기")
-                    .px_4().py_2().border_2().border_color(rgb(palette.line))
-                    .focus(move |style| style.underline().border_color(rgb(palette.highlight)))
-                    .hover(|style| style.underline())
-                    .on_click(cx.listener(|view, _, window, _|
-                    {
-                        if view.can_close() && !view.runtime.dirty()
-                        {
-                            window.remove_window();
-                        }
-                    }))
-                    .on_a11y_action(AccessibleAction::Click, move |_, window, cx| close(&(), window, cx)))
+                }))
             })
             .child(self.check_button(palette, cx))
     }
@@ -139,6 +142,7 @@ impl Render for EnvironmentView
     /// @brief 환경창의 고정 명령과 본문 스크롤을 분리해 작은 창에서도 검사를 반복할 수 있다.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
+        self.refresh_paths();
         preferences::scale(window, cx);
         let settings = preferences::current(cx);
         let palette = Palette::new(preferences::system_colors(settings));
@@ -154,8 +158,7 @@ impl Render for EnvironmentView
             {
                 match event.keystroke.key.as_str()
                 {
-                    "escape" if view.can_close() && view.candidate() => view.cancel_paths(window, cx),
-                    "escape" if view.request_environment_close(window, cx) => window.remove_window(),
+                    "escape" => view.escape(event, window, cx),
                     "pageup" | "pagedown" =>
                     {
                         let scroll = &view.body_scroll;

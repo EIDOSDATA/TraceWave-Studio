@@ -43,6 +43,7 @@ fn after_restart(settings: &Path) -> CoreResult<()>
         openems: Some(settings.join("없는 openEMS.exe")),
     };
     assert_active(&fallback);
+    assert!(DesktopRuntimePaths::desktop_selection() == DesktopRuntimePaths::default());
     let file = settings.join(PATHS_FILE);
     assert_eq!(sha256(&fs::read(&file)?), SETTINGS_HASH);
     let saved = DesktopRuntimePaths::read_saved(settings)?;
@@ -57,6 +58,7 @@ fn after_restart(settings: &Path) -> CoreResult<()>
     saved.save(scratch.path(), &DesktopRuntimePaths::default())?;
     assert_active(&fallback);
     saved.clone().apply_to_desktop();
+    assert!(DesktopRuntimePaths::desktop_selection() == saved);
     assert_active(&saved);
 
     let invalid = DesktopRuntimePaths { cad: Some(file.clone()), openems: None };
@@ -72,6 +74,7 @@ fn after_restart(settings: &Path) -> CoreResult<()>
     let reopened = DesktopRuntimePaths::read_saved(scratch.path())?;
     assert!(reopened == automatic_cad);
     reopened.apply_to_desktop();
+    assert!(DesktopRuntimePaths::desktop_selection() == automatic_cad);
     assert_active(&DesktopRuntimePaths { cad: fallback.cad, openems: saved.openems });
     Ok(())
 }

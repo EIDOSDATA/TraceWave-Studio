@@ -3,6 +3,7 @@
 use gpui::{Context, FocusHandle, ScrollHandle, Window};
 use tracewave_core::{DesktopRuntimeCheck, DesktopRuntimePaths};
 
+mod close;
 mod components;
 mod controls;
 mod diagnosis;
@@ -12,6 +13,7 @@ mod probe;
 #[cfg(test)]
 mod tests;
 
+pub(super) use close::allow_main_close;
 pub(super) use paths::initialize_paths;
 use diagnosis::Scope;
 
@@ -35,16 +37,25 @@ const SECTIONS: [(Section, &str, &str); 3] = [
 struct Applied
 {
     last: Option<(DesktopRuntimePaths, DesktopRuntimeCheck)>,
+    changed: bool,
 }
 
 impl Applied
 {
+    /// @brief 자동으로 찾은 실행 경로가 바뀌면 같은 위치에 돌아와도 이전 응답을 복원하지 않는다.
+    fn expire(&mut self)
+    {
+        self.last = None;
+        self.changed = true;
+    }
+
     /// @brief 같은 파일을 후보로 검사했더라도 저장에 성공하기 전에는 적용 상태를 바꾸지 않는다.
     fn record(&mut self, paths: &DesktopRuntimePaths, check: &DesktopRuntimeCheck, scope: Scope, saved: bool)
     {
         if matches!(scope, Scope::Active) || (saved && matches!(scope, Scope::Save))
         {
             self.last = Some((paths.clone(), check.clone()));
+            self.changed = false;
         }
     }
 
@@ -96,10 +107,18 @@ impl EnvironmentView
     /// @brief 저장 전 재검사도 모든 시도와 실제 적용된 응답을 구분해서 기록한다.
     fn record(&mut self, paths: DesktopRuntimePaths, check: DesktopRuntimeCheck, scope: Scope, saved: bool)
     {
-        self.applied.record(&paths, &check, scope, saved);
+        if matches!(scope, Scope::Active) && (self.probe.changed() || self.paths != paths)
+        {
+            self.applied.expire();
+        }
+        else
+        {
+            self.applied.record(&paths, &check, scope, saved);
+        }
         self.diagnosis.add(paths, check, scope, saved);
         self.diagnosis_controls.list_scroll.set_offset(Default::default());
-        if matches!(scope, Scope::Candidate) && let Some(record) = self.diagnosis.latest()
+        if matches!(scope, Scope::Candidate) && !self.probe.changed()
+            && let Some(record) = self.diagnosis.latest()
         {
             self.runtime.remember(record);
         }

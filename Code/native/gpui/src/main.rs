@@ -648,6 +648,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                         {
                             return false;
                         }
+                        if !environment::allow_main_close(cx)
+                        {
+                            return false;
+                        }
                         if let Some(catalog) = studio.catalog_window
                             && matches!(catalog.update(cx, |view, window, cx| view.can_close(window, cx)), Ok(false))
                         {
@@ -684,7 +688,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>>
                 if view.environment_window.is_some_and(|environment| environment.window_id() == closed)
                 {
                     view.environment_window = None;
-                    view.environment_button.focus(window, cx);
+                    if view.environment_button.is_rendered(window)
+                    {
+                        view.environment_button.focus(window, cx);
+                    }
                     window.activate_window();
                     cx.notify();
                 }

@@ -71,6 +71,7 @@ pub(super) struct Editor
     directory: Option<PathBuf>,
     saved: Option<DesktopRuntimePaths>,
     pub(super) draft: DesktopRuntimePaths,
+    pub(super) preview: DesktopRuntimePaths,
     checked: Option<Checked>,
     controls: [actions::Target; 4],
     choosing: bool,
@@ -84,6 +85,18 @@ enum Worker
     OpenEms,
 }
 
+/// @brief 실행 중 외부에서 바꾼 선택을 새 후보의 기준이나 적용된 경로로 오인하지 않는다.
+fn editable_selection(active: &DesktopRuntimePaths, stored: Result<DesktopRuntimePaths, String>)
+    -> Result<DesktopRuntimePaths, String>
+{
+    let saved = stored?;
+    if *active != saved
+    {
+        return Err("다른 창에서 경로 설정이 바뀌었습니다. 현재 적용한 경로만 표시합니다.\n저장된 설정을 편집하려면 Studio를 다시 시작하십시오.".to_owned());
+    }
+    Ok(saved)
+}
+
 impl Editor
 {
     /// @brief 설정 파일을 읽지 못하면 이전 설정을 빈 값으로 덮어쓰지 않는다.
@@ -92,15 +105,15 @@ impl Editor
         let directory = settings_directory();
         let stored = directory.as_deref().ok_or_else(|| "사용자 상태 폴더를 확인하십시오.".to_owned())
             .and_then(|path| DesktopRuntimePaths::read_saved(path).map_err(|error| error.to_string()));
-        let (saved, notice) = match stored
+        let draft = DesktopRuntimePaths::desktop_selection();
+        let (saved, notice) = match editable_selection(&draft, stored)
         {
             Ok(paths) => (Some(paths), None),
             Err(error) => (None, Some((error, true))),
         };
-        let draft = saved.clone().unwrap_or_default();
         Self
         {
-            directory, saved, draft, checked: None, choosing: false, notice,
+            directory, saved, preview: draft.resolve(), draft, checked: None, choosing: false, notice,
             controls: std::array::from_fn(|index| actions::Target::new(6 + index as isize, scroll, window, cx)),
         }
     }
@@ -109,6 +122,15 @@ impl Editor
     pub(super) fn choosing(&self) -> bool
     {
         self.choosing
+    }
+
+    /// @brief 실패 원인이 있다면 일반적인 닫기 안내로 덮지 않는다.
+    pub(super) fn remind_before_close(&mut self)
+    {
+        if !matches!(self.notice, Some((_, true)))
+        {
+            self.notice = Some(("경로 변경을 저장하거나 취소한 뒤 닫으십시오.".to_owned(), false));
+        }
     }
 
     /// @brief 프로젝트 편집값과 별개인 사용자 설정의 미적용 여부다.
@@ -139,7 +161,7 @@ impl Editor
     pub(super) fn response(&self) -> Option<&DesktopRuntimeCheck>
     {
         let checked = self.checked.as_ref()?;
-        checked.matches(&self.draft, &self.draft.resolve()).then_some(&checked.response)
+        checked.matches(&self.draft, &self.preview).then_some(&checked.response)
     }
 
     /// @brief 과거 적용 검사나 저장 직전 실패한 재검사로 저장 동작을 활성화하지 않는다.
@@ -155,24 +177,29 @@ impl Editor
 
 impl EnvironmentView
 {
-    /// @brief 이전 검사 기록 조회 중에도 남아 있는 입력을 알리고 후보 탭으로 복귀시킨다.
-    pub(crate) fn request_environment_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool
+    /// @brief 작업을 시작할 때와 같은 탐색 순서로 확인하고 바뀐 경로의 검사 권한만 회수한다.
+    pub(super) fn refresh_paths(&mut self) -> bool
     {
-        if !self.can_close()
+        let active = DesktopRuntimePaths::read();
+        let changed = self.paths != active;
+        let preview = self.runtime.draft.resolve();
+        let updated = self.runtime.preview != preview;
+        if changed
         {
-            return false;
+            self.paths = active;
+            self.applied.expire();
         }
-        if self.runtime.dirty()
+        if updated
         {
-            self.runtime.notice = Some(("경로 변경을 저장하거나 취소한 뒤 닫으십시오.".to_owned(), false));
-            self.show_paths(window, cx);
-            return false;
+            self.runtime.preview = preview;
+            self.runtime.checked = None;
         }
-        true
+        self.probe.observe_paths(changed, updated);
+        changed || updated
     }
 
     /// @brief 현재 적용값과 진단 이력은 바꾸지 않고 경로 탭의 처음으로 이동한다.
-    fn show_paths(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn show_paths(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         self.select(Section::Paths as usize, window, cx);
     }

@@ -63,7 +63,11 @@ impl EnvironmentView
     {
         let checked = self.applied.response(&self.paths);
         let pending = checked.is_none_or(|row| row.cad.is_err() || row.openems.is_err());
-        let note = if pending
+        let note = if self.applied.changed
+        {
+            "자동 검색 경로가 바뀌었습니다. 아래 경로를 확인하고 적용 경로 검사를 다시 실행하십시오."
+        }
+        else if pending
         {
             "작업자 연결을 확인하십시오. 설계 편집과 저장 결과 조회는 계속할 수 있습니다."
         }
@@ -71,8 +75,16 @@ impl EnvironmentView
         {
             "두 작업자가 연결 검사에 응답했습니다. 실제 설계 검증은 프로젝트에서 진행하십시오."
         };
-        let timestamp = checked.map_or_else(|| "적용 경로 · 검사 전".to_owned(),
-            |check| format!("적용 경로 · 마지막 검사 시각 {}", check.checked_at));
+        let (timestamp, color) = if self.applied.changed
+        {
+            ("자동 검색 경로 변경 · 적용 경로 검사 전".to_owned(), palette.caution)
+        }
+        else
+        {
+            let time = checked.map_or_else(|| "적용 경로 · 검사 전".to_owned(),
+                |check| format!("적용 경로 · 마지막 검사 시각 {}", check.checked_at));
+            (time, palette.ink)
+        };
         let mut table = div().id("environment-table").accessibility_id("environment-table")
             .role(Role::Group).aria_label("구성 요소, 상태, 환경, 다음 동작")
             .w_full().flex().flex_col().border_1().border_color(rgb(palette.line));
@@ -124,7 +136,7 @@ impl EnvironmentView
             palette.success
         };
         div().w_full().flex().flex_col().gap_2()
-            .child(label("environment-active-time", timestamp).text_color(rgb(palette.ink)))
+            .child(label("environment-active-time", timestamp).text_color(rgb(color)))
             .child(table)
             .child(div().px_3().py_2().bg(rgb(palette.header))
                 .border_l_2().border_color(rgb(highlight))

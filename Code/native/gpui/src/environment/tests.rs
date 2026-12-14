@@ -93,3 +93,21 @@ fn worker_failure_is_named_for_both_probe_targets()
         assert!(draft.starts_with("미적용 후보 경로") && draft.ends_with(worker));
     }
 }
+
+/// @brief 자동 탐색 위치가 돌아와도 원래 검사 시각을 현재 결과로 되살리지 않는다.
+#[test]
+fn changed_lookup_waits_for_a_fresh_applied_probe()
+{
+    let mut applied = Applied::default();
+    let original = paths("설치 위치");
+    let other = paths("같은 폴더");
+    applied.record(&original, &result("첫 검사", Ok("설치")), Scope::Active, false);
+    applied.expire();
+    applied.record(&other, &result("후보 검사", Ok("후보")), Scope::Candidate, false);
+    assert!(applied.changed);
+    assert!(applied.response(&original).is_none());
+    assert!(applied.response(&other).is_none());
+    applied.record(&original, &result("복구 검사", Ok("설치")), Scope::Active, false);
+    assert!(!applied.changed);
+    assert_eq!(applied.response(&original).unwrap().checked_at, "복구 검사");
+}

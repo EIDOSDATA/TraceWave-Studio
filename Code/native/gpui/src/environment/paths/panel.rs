@@ -31,7 +31,7 @@ impl EnvironmentView
     {
         let editor = &self.runtime;
         let pending = editor.dirty();
-        let effective = editor.draft.resolve();
+        let effective = &editor.preview;
         let checked = if pending
         {
             editor.response()
@@ -107,6 +107,11 @@ impl EnvironmentView
             };
             body = body.child(div().id("environment-path-notice").accessibility_id("environment-path-notice")
                 .role(role).aria_label(text.clone()).text_color(rgb(color)).child(text.clone()));
+        }
+        if self.applied.changed
+        {
+            body = body.child(message("environment-path-changed",
+                "자동 검색 경로 변경 · 적용 경로와 검사 대상을 다시 확인하십시오.".to_owned(), palette.caution));
         }
         if editor.dirty()
         {
