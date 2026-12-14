@@ -6,6 +6,7 @@ use gpui::px;
 
 mod cancellation;
 mod measurement;
+mod pcb;
 mod selection;
 mod study;
 
@@ -20,6 +21,7 @@ pub(super) fn summary(data: &Value) -> &'static str
         Some("edit") => "편집 영수증 확인 · 이후 개정이 있습니다.",
         Some("selection") => selection::summary(data),
         Some("study") => study::summary(receipt),
+        Some("pcb") => pcb::summary(receipt),
         Some("attachment") => "측정 첨부 등록 확인 · 원문 크기와 SHA-256이 일치합니다. 측정 기록 적용은 편집 명령 ID로 확인하세요.",
         Some("cancellation") => cancellation::summary(receipt),
         Some("job") if receipt["active"] == true => "작업 접수 확인 · 종료가 기록되지 않았습니다. 다시 실행하지 마세요.",
@@ -40,6 +42,7 @@ pub(super) fn rows(data: &Value, scroll: &gpui::ScrollHandle) -> gpui::Stateful<
         Some("publication") => "발행 ID",
         Some("attachment") => "첨부 ID",
         Some("study") => "연구 ID",
+        Some("pcb") => "PCB 전송 ID",
         Some("selection") => "채택 명령 ID",
         Some("edit") => "명령 ID",
         _ => "조회 ID",
@@ -48,6 +51,10 @@ pub(super) fn rows(data: &Value, scroll: &gpui::ScrollHandle) -> gpui::Stateful<
     if kind == Some("study")
     {
         rows.extend(study::overview(item));
+    }
+    if kind == Some("pcb")
+    {
+        rows.extend(pcb::overview(item));
     }
     if let Some(id) = data["identity"].as_str()
     {
@@ -74,6 +81,10 @@ pub(super) fn rows(data: &Value, scroll: &gpui::ScrollHandle) -> gpui::Stateful<
     if kind == Some("study")
     {
         rows.push(("edit-authority-input", "연구 기준 개정", text(&item["input"])));
+    }
+    else if kind == Some("pcb")
+    {
+        rows.extend(pcb::evidence(item));
     }
     else if kind.is_some() && kind != Some("attachment")
     {
@@ -139,11 +150,19 @@ pub(super) fn rows(data: &Value, scroll: &gpui::ScrollHandle) -> gpui::Stateful<
         }
         _ => {}
     }
+    let mut fields = rows.into_iter().map(|(id, title, value)|
+    {
+        (gpui::SharedString::from(id), gpui::SharedString::from(title), value)
+    }).collect::<Vec<_>>();
+    if kind == Some("pcb")
+    {
+        fields.extend(pcb::files(item));
+    }
     div().id("edit-authority-rows").accessibility_id("edit-authority-rows")
-        .role(Role::Table).aria_label("요청과 프로젝트 기록").aria_column_count(2).aria_row_count(rows.len() + 1)
+        .role(Role::Table).aria_label("요청과 프로젝트 기록").aria_column_count(2).aria_row_count(fields.len() + 1)
         .min_h_0().flex().flex_col().overflow_y_scroll().track_scroll(scroll)
-        .child(row(0, "edit-authority-columns", "항목", "현재 상태".to_owned()))
-        .children(rows.into_iter().enumerate().map(|(index, (id, title, value))| row(index + 1, id, title, value)))
+        .child(row(0, "edit-authority-columns".into(), "항목".into(), "확인한 값".to_owned()))
+        .children(fields.into_iter().enumerate().map(|(index, (id, title, value))| row(index + 1, id, title, value)))
 }
 
 /// @brief 저장되지 않은 개정은 값 없음과 구별한다.
@@ -153,16 +172,16 @@ fn text(value: &Value) -> String
 }
 
 /// @brief 행과 두 셀에서 같은 값이 읽히며 긴 해시도 원래 문자열을 유지한다.
-fn row(index: usize, id: &'static str, title: &'static str, value: String) -> gpui::Stateful<Div>
+fn row(index: usize, id: gpui::SharedString, title: gpui::SharedString, value: String) -> gpui::Stateful<Div>
 {
     let role = if index == 0 { Role::ColumnHeader } else { Role::Cell };
     let name = format!("{title} {value}");
-    div().id(id).accessibility_id(id).role(Role::Row).aria_row_index(index)
+    div().id(id.clone()).accessibility_id(id.clone()).role(Role::Row).aria_row_index(index)
         .aria_label(name.clone()).aria_value(name)
         .flex().flex_none().gap_2().p_2().border_b_1().border_color(rgb(0xd5deea))
         .when(index == 0, |item| item.bg(rgb(0xedf2f8)))
         .child(div().id(format!("{id}-field")).role(role).aria_column_index(0)
-            .aria_label(title).w(px(185.)).child(title))
+            .aria_label(title.clone()).w(px(185.)).child(title))
         .child(div().id(format!("{id}-value")).role(role).aria_column_index(1)
             .aria_label(value.clone()).flex_1().min_w_0().child(value))
 }

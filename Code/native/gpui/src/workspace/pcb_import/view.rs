@@ -1,10 +1,7 @@
 //! @brief PCB 원문의 파일, 대응, 후보 및 보존 기록 탭을 표시한다.
 
 use super::*;
-
-const FORMATS: &[(&str,&str)] = &[("kicad_pcb","KiCad 보드"),("kicad_mod","KiCad 풋프린트"),
-    ("gerber_x2","Gerber X2"),("gerber_job","Gerber Job"),("xnc","XNC 드릴"),
-    ("ipc2581_revc","IPC-2581C"),("odbpp_zip","ODB++ ZIP")];
+use crate::core_display::pcb::FORMATS;
 
 impl ImportView
 {

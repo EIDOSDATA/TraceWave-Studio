@@ -1,4 +1,4 @@
-//! @brief 요청을 재접수하지 않고 선택한 프로젝트에 등록된 명령·작업·발행·측정 첨부·연구 영수증을 조회한다.
+//! @brief 요청을 재접수하지 않고 명령·작업·발행·측정 첨부·연구·PCB 원문 전송의 영수증을 조회한다.
 
 use super::{DesktopEditAuthority, DesktopProjectHeader, Error, Journal, Path, Result, STATE_FILE, Uuid, read_bounded};
 use crate::project::{DesktopRecoveryPreview, Project, State, external_key};
@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 mod attachment;
+mod pcb;
 mod records;
 mod selection;
 mod study;
@@ -31,6 +32,7 @@ enum Request
     Publication(Uuid),
     Attachment(Uuid),
     Study(Uuid, Option<Uuid>),
+    Pcb(Uuid, Option<Uuid>),
 }
 
 /// @brief 기록자 잠금과 작업자는 넘기지 않고 조회할 사본의 경로와 프로젝트 ID만 함께 보관한다.
@@ -58,7 +60,7 @@ impl DesktopRecoveryPreview
         DesktopRequestSource { path: Arc::from(path), project: self.project }
     }
 
-    /// @brief 명령·작업·발행·측정 첨부 ID로 현재 기록을 조회한다.
+    /// @brief 명령·작업·발행·측정 첨부·연구·PCB 전송 ID로 현재 기록을 조회한다.
     pub fn lookup_request_id(&self, path: &Path, id: Uuid) -> Result<Value>
     {
         self.desktop_request_source(path).lookup_request_id(id)
@@ -79,7 +81,7 @@ impl DesktopRequestSource
         &self.path
     }
 
-    /// @brief 명령·작업·발행·측정 첨부·연구 ID에 해당하는 마지막 영속 기록만 확인한다.
+    /// @brief 명령·작업·발행·측정 첨부·연구·PCB 전송 ID에 해당하는 마지막 영속 기록만 확인한다.
     pub fn lookup_request_id(&self, id: Uuid) -> Result<Value>
     {
         self.request_report(Query::Id(id))
@@ -144,6 +146,7 @@ impl DesktopRequestSource
             Some(Request::Publication(id)) => records::publication(path, &header, &state, id)?,
             Some(Request::Attachment(id)) => attachment::report(path, &header, &state, id)?,
             Some(Request::Study(id, key)) => study::report(path, &header, &state, id, key)?,
+            Some(Request::Pcb(id, key)) => pcb::report(path, &header, &state, id, key)?,
             None => Value::Null,
         };
         let identity = match query
@@ -186,6 +189,10 @@ impl Query
                 {
                     found.push(Request::Study(id, None));
                 }
+                if pcb::registered(state, id)
+                {
+                    found.push(Request::Pcb(id, None));
+                }
             }
             Self::Key(key) =>
             {
@@ -197,7 +204,11 @@ impl Query
                 {
                     found.push(Request::Study(study::identity(&entry.response["study_id"])?, Some(key)));
                 }
-                else if found.is_empty() && (state.rf_validation_receipts.contains_key(&key) || state.pcb_import_receipts.contains_key(&key))
+                if let Some(entry) = state.pcb_import_receipts.get(&key)
+                {
+                    found.push(Request::Pcb(pcb::identity(&entry.response["upload_id"])?, Some(key)));
+                }
+                else if found.is_empty() && state.rf_validation_receipts.contains_key(&key)
                 {
                     return Err(Error::Unsupported("다른 종류의 접수 기록입니다. 원래 작업 또는 발행 ID로 확인하십시오."));
                 }

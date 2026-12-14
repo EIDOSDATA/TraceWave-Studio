@@ -3,6 +3,7 @@
 use tracewave_core::{Error, LengthDisplayUnit};
 
 pub(crate) mod attachment;
+pub(crate) mod pcb;
 mod messages;
 #[cfg(test)]
 mod tests;
@@ -31,18 +32,18 @@ pub(crate) fn caption<'a>(key: &str, original: &'a str) -> &'a str
         ("source_refs", "원래 출처/변경 사유") => "원래 출처와 변경 사유",
         ("version", "자료/프로젝트 규칙 버전") => "자료 및 프로젝트 규칙 버전",
         ("rfad.exchange.cam/0.1", "Gerber / XNC / Job") => "Gerber · XNC · Job",
-        ("vendor_renesas_ifa", "Renesas 전폭 IFA / 2.4 GHz") => "Renesas 전폭 IFA · 2.4 GHz",
-        ("vendor_renesas_ifa_v1", "Renesas 축소 IFA 1 / 2.4 GHz") => "Renesas 축소 IFA 1 · 2.4 GHz",
-        ("vendor_renesas_ifa_v2", "Renesas 축소 IFA 2 / 2.4 GHz") => "Renesas 축소 IFA 2 · 2.4 GHz",
-        ("vendor_renesas_ifa_ss", "Renesas 단층 IFA / 2.4 GHz") => "Renesas 단층 IFA · 2.4 GHz",
-        ("vendor_renesas_zor", "Renesas ZOR / 2.4 GHz") => "Renesas ZOR · 2.4 GHz",
-        ("vendor_ti_cc2511", "TI CC2511 USB IFA / 2.4 GHz") => "TI CC2511 USB IFA · 2.4 GHz",
+        ("vendor_renesas_ifa", "Renesas 전폭 IFA / 2.4 GHz") => pcb::format_label(key),
+        ("vendor_renesas_ifa_v1", "Renesas 축소 IFA 1 / 2.4 GHz") => pcb::format_label(key),
+        ("vendor_renesas_ifa_v2", "Renesas 축소 IFA 2 / 2.4 GHz") => pcb::format_label(key),
+        ("vendor_renesas_ifa_ss", "Renesas 단층 IFA / 2.4 GHz") => pcb::format_label(key),
+        ("vendor_renesas_zor", "Renesas ZOR / 2.4 GHz") => pcb::format_label(key),
+        ("vendor_ti_cc2511", "TI CC2511 USB IFA / 2.4 GHz") => pcb::format_label(key),
         ("vendor_ti_cc2511", "CC2511 USB 참조 설계 ZIP 또는 IFA_USB.spl을 선택하세요. X/Y는 도체 경계 왼쪽 아래 기준입니다.") =>
             "CC2511 USB 참조 설계 ZIP 또는 IFA_USB.spl을 선택하세요. X와 Y는 도체 경계 왼쪽 아래 기준입니다.",
-        ("vendor_ti_cc25xx_dipole", "TI CC25xx 접힌 다이폴 / 2.4 GHz") => "TI CC25xx 접힌 다이폴 · 2.4 GHz",
+        ("vendor_ti_cc25xx_dipole", "TI CC25xx 접힌 다이폴 / 2.4 GHz") => pcb::format_label(key),
         ("vendor_ti_cc25xx_dipole", "CC25xxEM 참조 설계 ZIP 또는 CC25xx_Folded_Dipole.spl을 선택하세요. X/Y는 도체 경계 왼쪽 아래 기준입니다.") =>
             "CC25xxEM 참조 설계 ZIP 또는 CC25xx_Folded_Dipole.spl을 선택하세요. X와 Y는 도체 경계 왼쪽 아래 기준입니다.",
-        ("vendor_qorvo_wb003", "Qorvo WB003 Mini-Hoe / UWB") => "Qorvo WB003 Mini-Hoe · UWB",
+        ("vendor_qorvo_wb003", "Qorvo WB003 Mini-Hoe / UWB") => pcb::format_label(key),
         ("start.0.value", "시작점 / x 값") => "시작점 X 값",
         ("start.1.value", "시작점 / y 값") => "시작점 Y 값",
         ("end.0.value", "끝점 / x 값") => "끝점 X 값",
