@@ -180,7 +180,7 @@ impl ComparisonView
                 Some(view.comparison.read(project, conditions, Request::FIRST))
             })));
         }
-        row.when(self.has_record() && self.pages.failure.is_none(), |row|
+        row.children(self.installation_button(cx)).when(self.has_record() && self.pages.failure.is_none(), |row|
         {
             row.child(comparison_report::prepare_button(&self.report, self.pages.generation, cx))
         })

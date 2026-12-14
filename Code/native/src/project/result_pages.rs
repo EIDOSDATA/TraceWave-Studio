@@ -518,7 +518,7 @@ impl ResultSource
             .map(|row| json!({"kind":row["kind"],"id":row["id"],"index":row["index"],"value":row["value"]})).collect()
     }
 
-    fn states(&self) -> Value
+    pub(super) fn states(&self) -> Value
     {
         json!({"computation":self.computation,"numerical":"not_established","physics":"not_established",
             "manufacturing":"unknown","measurement":"unknown"})

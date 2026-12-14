@@ -39,6 +39,7 @@ pub use project::{ComparisonPoint, ComparisonQuery, ComplexComparison, DesktopGr
 pub use protocol::{Session, Transport};
 pub use rf_reference::evaluate_rf_reference;
 pub use project::check_expression_baseline;
+pub use project::InstallationComparison;
 pub use runtime::{DesktopRuntimeCheck, DesktopRuntimePaths, native_cad_worker, native_openems};
 pub use translate::{MoveReceipt, MoveRequest};
 

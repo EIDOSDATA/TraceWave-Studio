@@ -16,6 +16,10 @@ impl ComparisonView
         {
             return report;
         }
+        if let Some(panel) = self.installation_panel(cx)
+        {
+            return panel;
+        }
         let measured = self.has_record();
         let title = pending["label"].as_str().map_or_else(|| "목록에서 결과 원본을 고르십시오.".to_owned(),
             |label| format!("선택한 원본 {label}"));

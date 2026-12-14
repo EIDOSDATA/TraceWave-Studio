@@ -11,6 +11,7 @@ use crate::workspace::{FocusTarget, Workspace};
 mod candidate;
 mod controls;
 mod curves;
+mod installation;
 mod layout;
 mod navigation;
 mod paging;
@@ -32,6 +33,7 @@ pub(super) struct ComparisonView
     show_identity: bool,
     pages: Pages,
     curves: curves::Curves,
+    installation: installation::Installation,
     slot_focus: [FocusTarget; 2],
     identity_focus: FocusTarget,
     ports: Vec<FocusTarget>,
@@ -60,6 +62,7 @@ impl ComparisonView
             show_identity: false,
             pages: Pages::new(),
             curves: curves::Curves::new(window, cx),
+            installation: installation::Installation::new(window, cx),
             slot_focus: [42, 43].map(|index| FocusTarget::new(index, window, cx)),
             identity_focus: FocusTarget::new(84, window, cx),
             ports: (85..97).map(|index| FocusTarget::new(index, window, cx)).collect(),
@@ -80,6 +83,10 @@ impl ComparisonView
     /// @brief 새 원본은 비어 있는 슬롯에 지정할 수 있게 하고 고정한 A와 B는 그대로 둔다.
     pub(super) fn entry_handle(&self, pending: &Value) -> Option<FocusHandle>
     {
+        if let Some(handle) = self.installation.entry()
+        {
+            return Some(handle);
+        }
         if pending.is_object()
         {
             let slot = self.original.iter().position(Value::is_null).unwrap_or(0);
@@ -151,6 +158,7 @@ impl ComparisonView
 
     fn clear(&mut self)
     {
+        self.installation.reset();
         self.curves.inspecting = false;
         self.curves.reset_notice();
         self.pages = Pages::new();

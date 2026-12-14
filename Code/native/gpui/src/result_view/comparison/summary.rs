@@ -55,6 +55,10 @@ impl ComparisonView
     /// @brief 목록의 예비 선택이 바뀌어도 A와 B의 비교 근거를 바꾸지 않는다.
     pub(in crate::result_view) fn properties(&self) -> Div
     {
+        if let Some(panel) = self.installation_properties()
+        {
+            return panel;
+        }
         let title = if self.has_record()
         {
             "측정 조건"
