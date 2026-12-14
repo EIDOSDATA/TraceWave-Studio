@@ -7,6 +7,8 @@ use crate::jobs::{JobRequest, Operation};
 use crate::project::recorded_fixture::copy_project;
 use std::{env, fs, path::PathBuf};
 
+mod cancellation;
+
 /// @brief 시험용 초기 문서 한 건을 비어 있는 임시 경로에 등록한다.
 fn create(path: &Path) -> Result<Project>
 {

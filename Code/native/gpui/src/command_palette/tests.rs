@@ -37,7 +37,7 @@ fn stack_search_keeps_the_original_editor()
 #[test]
 fn request_search_has_one_read_only_target()
 {
-    for query in ["영수증", "명령 조회", "작업 접수", "발행 확인", "요청 키", "request_key", "Receipt"]
+    for query in ["영수증", "명령 조회", "작업 접수", "발행 확인", "취소 응답", "요청 키", "request_key", "Receipt"]
     {
         let choices = matches(query, DesktopShortcuts::default());
         assert_eq!(choices.len(), 1, "{query}");

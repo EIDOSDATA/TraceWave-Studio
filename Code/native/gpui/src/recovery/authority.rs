@@ -94,7 +94,7 @@ impl EditAuthority
             Some(Err(error)) => panel.child(self.message(error, true)),
             None => panel.child(label("edit-authority-help", if self.by_key
             {
-                "요청을 보낼 때 사용한 발급 구간과 키를 입력하세요. 키의 앞뒤 공백도 구별합니다."
+                "발급 구간과 키를 공백까지 그대로 입력하세요. 취소 응답은 취소 요청에 쓴 키로 확인합니다."
             }
             else
             {

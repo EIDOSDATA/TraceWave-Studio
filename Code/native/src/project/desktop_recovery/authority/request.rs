@@ -23,6 +23,7 @@ enum Request
 {
     Edit(Uuid),
     Job(Uuid),
+    Cancellation(Uuid),
     Publication(Uuid),
 }
 
@@ -126,6 +127,7 @@ impl DesktopRequestSource
                 })
             }
             Some(Request::Job(id)) => records::job(path, &header, &state, id)?,
+            Some(Request::Cancellation(key)) => records::cancellation(path, &header, &state, key)?,
             Some(Request::Publication(id)) => records::publication(path, &header, &state, id)?,
             None => Value::Null,
         };
@@ -164,7 +166,7 @@ impl Query
             }
             Self::Key(key) =>
             {
-                if state.cancellations.contains_key(&key) || state.selection_receipts.contains_key(&key)
+                if state.selection_receipts.contains_key(&key)
                     || state.study_receipts.contains_key(&key) || state.measurement_receipts.contains_key(&key)
                     || state.rf_validation_receipts.contains_key(&key) || state.pcb_import_receipts.contains_key(&key)
                 {
@@ -177,6 +179,10 @@ impl Query
                 if let Some(job) = state.jobs.get(&key)
                 {
                     found.push(Request::Job(job.id));
+                }
+                if state.cancellations.contains_key(&key)
+                {
+                    found.push(Request::Cancellation(key));
                 }
                 if let Some(entry) = state.archive_receipts.get(&key)
                 {

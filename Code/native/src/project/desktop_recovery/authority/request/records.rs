@@ -17,8 +17,8 @@ fn verify_input(path: &Path, header: &DesktopProjectHeader, state: &State, input
     Ok(())
 }
 
-/// @brief 작업 ID와 실행 ID, 각 이벤트의 소유자와 순서를 대조하고 마지막 기록 시점의 상태를 반환한다.
-pub(super) fn job(path: &Path, header: &DesktopProjectHeader, state: &State, id: Uuid) -> Result<Value>
+/// @brief 동일한 작업 ID가 둘 이상이면 취소 응답이나 작업 기록의 대상을 임의로 고르지 않는다.
+fn registered_job(state: &State, id: Uuid) -> Result<&crate::jobs::Job>
 {
     let mut matches = state.jobs.values().filter(|entry| entry.id == id);
     let job = matches.next().ok_or(Error::Integrity("작업 ID가 등록되지 않았습니다."))?;
@@ -27,6 +27,18 @@ pub(super) fn job(path: &Path, header: &DesktopProjectHeader, state: &State, id:
     {
         return Err(Error::Integrity("작업의 최초 접수 기록을 확인할 수 없습니다."));
     }
+    Ok(job)
+}
+
+/// @brief 작업 ID와 실행 ID, 각 이벤트의 소유자와 순서를 대조하고 마지막 기록 시점의 상태를 반환한다.
+pub(super) fn job(path: &Path, header: &DesktopProjectHeader, state: &State, id: Uuid) -> Result<Value>
+{
+    job_report(path, header, state, registered_job(state, id)?)
+}
+
+/// @brief 작업 자체와 취소 응답은 같은 이벤트 열을 검증하고 표시한다.
+fn job_report(path: &Path, header: &DesktopProjectHeader, state: &State, job: &crate::jobs::Job) -> Result<Value>
+{
     let mut closed = false;
     let run = json!(job.run_id);
     for (index, event) in job.events.iter().enumerate()
@@ -50,10 +62,35 @@ pub(super) fn job(path: &Path, header: &DesktopProjectHeader, state: &State, id:
         verify_input(path, header, state, revision)?;
     }
     Ok(json!({
-        "kind": "job", "id": id, "input": input, "title": title(&job.operation), "run": job.run_id,
+        "kind": "job", "id": job.id, "input": input, "title": title(&job.operation), "run": job.run_id,
         "state": job.state(), "active": active(job), "events": job.events.len(), "accepted": utc(job.accepted_at),
         "pid": job.events.iter().rev().find_map(event_pid),
     }))
+}
+
+/// @brief 취소 요청의 응답 시점과 마지막 작업 이벤트를 구분한다. 조회로 취소를 다시 요청하지 않는다.
+pub(super) fn cancellation(path: &Path, header: &DesktopProjectHeader, state: &State, key: Uuid) -> Result<Value>
+{
+    let receipt = state.cancellations.get(&key)
+        .ok_or(Error::Integrity("취소 응답이 등록되지 않았습니다."))?;
+    let response = &receipt.response;
+    let id = serde_json::from_value(response["job_id"].clone())
+        .map_err(|_| Error::Integrity("취소 요청의 대상 작업 ID가 올바르지 않습니다."))?;
+    let target = registered_job(state, id)?;
+    let mut verified = job_report(path, header, state, target)?;
+    let cursor = response["events_cursor"].as_u64().and_then(|number| usize::try_from(number).ok())
+        .filter(|number| *number > 0)
+        .ok_or(Error::Integrity("취소 응답에 유효한 작업 이벤트 순번이 없습니다."))?;
+    let event = target.events.get(cursor - 1)
+        .ok_or(Error::Integrity("취소 응답이 가리키는 작업 이벤트가 없습니다."))?;
+    if event["state"] != response["state"] || event["state"] == "queued"
+    {
+        return Err(Error::Integrity("취소 당시의 응답과 작업 이벤트가 일치하지 않습니다."));
+    }
+    verified["kind"] = json!("cancellation");
+    verified["cancel_state"] = event["state"].clone();
+    verified["cancel_cursor"] = json!(cursor);
+    Ok(verified)
 }
 
 /// @brief 같은 묶음의 여러 접수 기록은 허용하되 다른 응답이나 파일을 같은 발행으로 표시하지 않는다.

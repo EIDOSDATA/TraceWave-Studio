@@ -69,7 +69,7 @@ pub(super) const ITEMS: [Item; 17] = [
         id: "command-receipts",
         title: "요청 영수증 조회",
         area: "작업",
-        aliases: "명령 편집 발행 접수 확인 변경결과 응답유실 요청키 receipt uuid requestkey",
+        aliases: "명령 편집 발행 접수 확인 변경결과 응답유실 요청키 취소응답 receipt uuid requestkey",
     },
     Item { command: Command::Preferences, id: "command-preferences", title: "화면과 키보드 환경설정", area: "환경설정", aliases: "preferences 글자 배율" },
     Item { command: Command::Environment, id: "command-environment", title: "작업자 연결 진단", area: "환경 진단", aliases: "environment occt openems csxcad 환경진단 작업자경로" },

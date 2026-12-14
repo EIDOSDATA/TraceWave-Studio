@@ -4,6 +4,8 @@ use super::*;
 use crate::workspace::job_state_label;
 use gpui::px;
 
+mod cancellation;
+
 /// @brief 영수증을 찾지 못했다는 사실을 미접수 또는 재시도 허가로 바꾸지 않는다.
 pub(super) fn summary(data: &Value) -> &'static str
 {
@@ -13,6 +15,7 @@ pub(super) fn summary(data: &Value) -> &'static str
         Some("edit") if receipt["revision"] == data["saved"] => "편집 영수증 확인 · 저장한 개정입니다.",
         Some("edit") if receipt["revision"] == data["head"] => "편집 영수증 확인 · 현재 개정에 반영됐습니다. 저장본과 다릅니다.",
         Some("edit") => "편집 영수증 확인 · 이후 개정이 있습니다.",
+        Some("cancellation") => cancellation::summary(receipt),
         Some("job") if receipt["active"] == true => "작업 접수 확인 · 종료가 기록되지 않았습니다. 다시 실행하지 마세요.",
         Some("job") => "작업 접수 확인 · 마지막 종료 기록을 표시합니다.",
         Some("publication") => "발행 확인 · 등록된 ZIP의 바이트 수와 SHA-256이 일치합니다.",
@@ -27,7 +30,7 @@ pub(super) fn rows(data: &Value) -> gpui::Stateful<Div>
     let kind = item["kind"].as_str();
     let identity = match kind
     {
-        Some("job") => "작업 ID",
+        Some("job" | "cancellation") => "작업 ID",
         Some("publication") => "발행 ID",
         Some("edit") => "명령 ID",
         _ => "조회 ID",
@@ -59,9 +62,14 @@ pub(super) fn rows(data: &Value) -> gpui::Stateful<Div>
             rows.push(("edit-authority-sha", "접수 개정 정규 SHA-256", text(&item["canonical"])));
             rows.push(("edit-authority-file-sha", "접수 개정 파일 SHA-256", text(&item["sha256"])));
         }
-        Some("job") =>
+        Some("job" | "cancellation") =>
         {
             rows.push(("edit-authority-job-title", "작업 종류", text(&item["title"])));
+            if kind == Some("cancellation")
+            {
+                rows.push(("edit-authority-cancel-state", "취소 응답 당시", job_state_label(item["cancel_state"].as_str()).to_owned()));
+                rows.push(("edit-authority-cancel-cursor", "응답 당시 이벤트", format!("{}번", item["cancel_cursor"])));
+            }
             rows.push(("edit-authority-job-state", "마지막 기록", job_state_label(item["state"].as_str()).to_owned()));
             rows.push(("edit-authority-job-run", "실행 ID", text(&item["run"])));
             rows.push(("edit-authority-job-time", "접수 시각", text(&item["accepted"])));
@@ -73,7 +81,13 @@ pub(super) fn rows(data: &Value) -> gpui::Stateful<Div>
         }
         Some("publication") =>
         {
-            rows.push(("edit-authority-publication-profile", "묶음 형식", text(&item["profile"])));
+            let profile = match item["profile"].as_str()
+            {
+                Some("rfad.project-handoff/0.1") => "프로젝트 인계 · 버전 0.1".to_owned(),
+                Some("rfad.project-archive/0.1") => "프로젝트 보관 · 버전 0.1".to_owned(),
+                _ => text(&item["profile"]),
+            };
+            rows.push(("edit-authority-publication-profile", "묶음 형식", profile));
             if let Some(id) = item["snapshot"].as_str()
             {
                 rows.push(("edit-authority-publication-snapshot", "스냅샷 ID", id.to_owned()));
