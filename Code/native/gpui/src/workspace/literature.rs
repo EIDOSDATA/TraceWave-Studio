@@ -12,7 +12,7 @@ mod targets;
 
 use super::{Workspace, control, label, named_control, scroll_focus, section_title};
 use crate::note::Note;
-use gpui::{App, Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
+use gpui::{App, Context, Div, Entity, FocusHandle, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::{Value, json};
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
@@ -60,7 +60,8 @@ pub(super) struct LiteratureView
     stay_focus: FocusHandle,
     closing: Option<bool>,
     before: Value,
-    show_before: bool,
+    review_frame: review::Frame,
+    review_controls: review::Controls,
     refresh_error: Option<String>,
     scroll: ScrollHandle,
     card_scroll: ScrollHandle,
@@ -159,7 +160,8 @@ impl LiteratureView
             notes_scroll: ScrollHandle::new(), checked: None,
             review_focus: cx.focus_handle().tab_index(160).tab_stop(true),
             stay_focus: cx.focus_handle().tab_index(70).tab_stop(true),
-            closing: None, before: Value::Null, show_before: false, refresh_error: None,
+            review_controls: review::Controls::new(cx),
+            closing: None, before: Value::Null, review_frame: review::Frame::candidate(), refresh_error: None,
         })
     }
 
@@ -264,11 +266,11 @@ impl LiteratureView
                 .child(control("literature-close", "설계로 돌아가기", 162)
                     .on_click(cx.listener(|workspace, _, window, cx| workspace.close_literature(window, cx))));
         }
-        if let Some((input, review, _)) = &self.preview
+        if let Some((input, review, command)) = &self.preview
         {
             if self.request(cx).as_ref() == Some(input)
             {
-                return self.render_review(input, review, cx);
+                return self.render_review(input, review, *command, cx);
             }
         }
         if !self.editing
@@ -276,22 +278,6 @@ impl LiteratureView
             return self.render_cards(cx);
         }
         self.render_inputs(cx)
-    }
-
-    /// @brief 검토에서 반환된 숫자와 차단 근거를 같은 패널에 표시한다.
-    fn evidence(&self, review: &Value) -> Div
-    {
-        let panel = div().flex().flex_col().gap_1().child(section_title("고정 개정의 검토 결과"))
-            .when_some(review["preview_hash"].as_str(), |panel,hash| panel
-                .child(label("literature-hash",format!("검토 SHA-256 {hash}"))))
-            .when_some(review["generation"]["summary"].as_str(), |panel,summary| panel
-                .child(label("literature-generation", captions::generation(self.card(), summary))));
-        panel.children(rows(&review["issues"]).iter().enumerate().map(|(index, issue)|
-        {
-            let message = inputs::issue_text(self.card(), issue);
-            let id = format!("literature-issue-{index}");
-            div().id(id.clone()).accessibility_id(id).role(Role::Alert).aria_label(message.clone()).child(message)
-        }))
     }
 }
 
@@ -326,7 +312,7 @@ impl Workspace
                 return;
             };
             view.error = None;
-            view.show_before = false;
+            view.review_frame = review::Frame::candidate();
             view.preview = match self.project.preview_desktop_template(&input)
             {
                 Ok(response) =>
@@ -355,35 +341,6 @@ impl Workspace
             };
         }
         cx.notify();
-    }
-
-    /// @brief 검토한 요청과 현재 입력이 일치해야 한 번만 적용한다.
-    fn apply_literature(&mut self, window: &mut Window, cx: &mut Context<Self>)
-    {
-        let Some(view) = &mut self.literature else
-        {
-            return;
-        };
-        let Some(input) = view.request(cx) else
-        {
-            return;
-        };
-        let Some((_,preview,command)) = view.preview.as_ref().filter(|(previous,preview,_)| *previous == input && preview["can_apply"] == true)
-        else
-        {
-            return;
-        };
-        let mut input = input;
-        input["preview_hash"] = preview["preview_hash"].clone();
-        if let Err(error) = self.project.apply_desktop_template(*command, &input)
-        {
-            view.error = Some(error.to_string());
-            cx.notify();
-            return;
-        }
-        view.preview = None;
-        view.reset_applied_fields(window, cx);
-        self.reload_applied(window, cx);
     }
 
     /// @brief 적용한 명령을 재실행하지 않고 설계와 남은 입력의 기준 개정만 갱신한다.

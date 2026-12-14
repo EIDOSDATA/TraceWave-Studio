@@ -1,7 +1,16 @@
 //! @brief 문헌 후보의 입력, 기판 위 형상과 해석 전 진단을 분리해 표시한다.
 
+mod commands;
+mod evidence;
+mod focus;
+
+pub(super) use focus::Controls;
+
+pub(super) use commands::Frame;
+use commands::{Action, Request};
 use super::{LiteratureView, Workspace, control, label, rows, section_title, string, targets::linked_target};
 use crate::board_scene::comparison_with_additions;
+use crate::workspace::control_frame_base;
 use gpui::{Context, Div, Role, div, prelude::*, relative, rgb};
 use serde_json::{Value, json};
 
@@ -58,11 +67,25 @@ fn diagnostics(review: &Value) -> String
     format!("해석 입력 확인 필요 {count}건 · {} · 해석 미수행 · 수렴과 실측 미검증", codes.join(", "))
 }
 
+/// @brief 적용 단추는 기본 틀 위에 배경과 키보드 초점·포인터 강조를 한 번만 지정한다.
+fn apply_button() -> gpui::Stateful<Div>
+{
+    let title = "검토한 도체 적용";
+    control_frame_base("literature-apply", title, 161).child(title)
+        .w(gpui::rems(10.)).flex().justify_center().border_1()
+        .bg(rgb(0x125ca5)).text_color(rgb(0xffffff)).border_color(rgb(0x125ca5))
+        .hover(|style| style.bg(rgb(0x104c95)))
+        .focus(|style| style.bg(rgb(0x083c78)).border_color(rgb(0x082a52)))
+}
+
 impl LiteratureView
 {
     /// @brief 검토 당시의 사본을 기준으로 입력과 실제 코어 도형을 같은 축척에서 대조한다.
-    pub(super) fn render_review(&self, input: &Value, review: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render_review(
+        &self, input: &Value, review: &Value, command: uuid::Uuid, cx: &mut Context<Workspace>,
+    ) -> Div
     {
+        let request = Request { frame: self.review_frame, command };
         let card = self.card();
         let draft = &self.drafts[self.selected];
         let layer = draft.binding.map(|i| string(&self.context["bindings"][i]["label"])).unwrap_or("미선택");
@@ -71,7 +94,6 @@ impl LiteratureView
         let target = target.unwrap_or_else(|| "연결한 목표의 ID 또는 개정이 다릅니다. 입력을 다시 검토하십시오.".into());
         let mut left = div().flex().flex_col().gap_2().min_w_0().w(relative(0.38))
             .child(section_title("검토한 입력"))
-            .child(label("literature-review-card", format!("카드 SHA-256 {}", string(&card["content_hash"]))))
             .child(label("literature-review-layer", format!("도체층   {layer}")))
             .child(label("literature-review-target", format!("목표   {target}")));
         if let Some(i) = draft.recipe
@@ -97,9 +119,9 @@ impl LiteratureView
             let generated = rows(&review["generated_ids"]["geometry"]);
             let count = generated.len();
             let drawing = comparison_with_additions(
-                &self.before, &review["scene"], self.show_before, "literature-candidate-scene", generated,
+                &self.before, &review["scene"], self.review_frame.before(), "literature-candidate-scene", generated,
             );
-            let toggle = if self.show_before
+            let toggle = if self.review_frame.before()
             {
                 "후보 형상 보기"
             }
@@ -108,7 +130,7 @@ impl LiteratureView
                 "적용 전 보기"
             };
             right = right.child(div().flex().items_center().justify_between()
-                .child(section_title(if self.show_before
+                .child(section_title(if self.review_frame.before()
                 {
                     "적용 전 기판"
                 }
@@ -116,14 +138,8 @@ impl LiteratureView
                 {
                     "후보를 배치한 기판"
                 }))
-                .child(control("literature-compare", toggle, 150).on_click(cx.listener(|workspace, _, _, cx|
-                {
-                    if let Some(view) = &mut workspace.literature
-                    {
-                        view.show_before = !view.show_before;
-                        cx.notify();
-                    }
-                }))))
+                .child(request.bind(control("literature-compare", toggle, 150)
+                    .track_focus(&self.review_controls.compare), Action::Compare, cx)))
                 .child(drawing);
             let estimate = &review["initial_estimate"];
             if let Some(length) = estimate["length"]["value_si"].as_f64()
@@ -141,27 +157,53 @@ impl LiteratureView
         {
             right = right.child(section_title("입력 확인 필요 · 적용 불가"));
         }
+        let status = if self.review_frame.before()
+        {
+            "적용 전 기판입니다. ‘후보 형상 보기’로 돌아가 새 도체를 확인한 뒤 적용하세요."
+        }
+        else if allowed
+        {
+            "검토한 입력과 후보가 일치합니다. 적용하면 새 도체를 한 번에 만듭니다."
+        }
+        else
+        {
+            "입력을 수정한 뒤 다시 검토하세요. 현재 후보는 적용할 수 없습니다."
+        };
         let detail = div().flex().flex_col().gap_3()
             .child(div().flex().gap_3().child(left).child(right))
             .child(self.evidence(review));
         div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
             .child(section_title(format!("후보 검토 · {}", super::captions::title(card))))
-            .child(label("literature-review-status", "미리보기 중에는 프로젝트가 변경되지 않습니다. 입력을 수정하면 다시 검토해야 합니다.".into()))
+            .child(label("literature-review-status", status.to_owned()).role(Role::Status).aria_label(status)
+                .px_2().py_1().when(self.review_frame.before() || !allowed, |row|
+                {
+                    row.bg(rgb(0xfff6e8)).text_color(rgb(0x85400d))
+                })
+                .when(!self.review_frame.before() && allowed, |row|
+                {
+                    row.bg(rgb(0xe7f1ff)).text_color(rgb(0x104c95))
+                }))
             .child(div().id("literature-review-scroll").accessibility_id("literature-review-scroll")
                 .role(Role::Group).aria_label("목표와 검토한 입력 및 기판 도형")
                 .overflow_y_scroll().min_h_0().flex_1().child(detail))
             .when_some(self.error.as_ref(), |p, message| p.child(div().id("literature-apply-error")
                 .role(Role::Alert).aria_label(message.clone()).child(message.clone())))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(control("literature-back-to-input", "입력 수정", 159)
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.edit_card(window, cx))))
-                .child(control("literature-refresh", "다시 미리보기", 160).track_focus(&self.review_focus)
-                    .on_click(cx.listener(|workspace, _, _, cx| workspace.review_literature(cx))))
-                .when(allowed, |p| p.child(control("literature-apply", "검토한 도체 적용", 161)
-                    .bg(rgb(0xe7f1ff)).border_color(rgb(0x1464ce))
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.apply_literature(window, cx)))))
-                .child(control("literature-close", "설계로 돌아가기", 162)
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.close_literature(window, cx)))))
+            .child(div().flex().flex_wrap().gap_2().items_center()
+                .child(request.bind(control("literature-back-to-input", "입력 수정", 158)
+                    .track_focus(&self.review_controls.edit), Action::Edit, cx))
+                .child(request.bind(control("literature-close", "설계로 돌아가기", 159)
+                    .track_focus(&self.review_controls.close), Action::Close, cx))
+                .child(request.bind(control("literature-refresh", "다시 미리보기", 160)
+                    .track_focus(&self.review_focus).ml_auto(), Action::Refresh, cx))
+                .when(allowed && !self.review_frame.before(), |bar|
+                {
+                    bar.child(request.bind(apply_button().track_focus(&self.review_controls.apply), Action::Apply, cx))
+                })
+                .when(allowed && self.review_frame.before(), |bar|
+                {
+                    bar.child(label("literature-apply-paused", "비교 중 · 적용 보류".to_owned())
+                        .w(gpui::rems(10.)).flex().justify_center())
+                }))
     }
 }
 
@@ -169,6 +211,13 @@ impl LiteratureView
 mod tests
 {
     use super::*;
+
+    /// @brief GPUI는 강조 방식을 중복 등록하면 처음 적용 단추를 만들 때 중단한다.
+    #[test]
+    fn candidate_apply_button_builds_with_one_hover_and_focus_style()
+    {
+        let _button = apply_button();
+    }
 
     /// @brief 선택한 목표의 이름이나 표시 정보가 공개 참조 형식에 섞이지 않는지 확인한다.
     #[test]

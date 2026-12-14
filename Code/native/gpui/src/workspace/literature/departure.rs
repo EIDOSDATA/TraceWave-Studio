@@ -118,8 +118,13 @@ impl Workspace
         {
             return false;
         }
+        if view.closing.is_none() && view.preview.is_some()
+        {
+            view.review_controls.remember(window);
+        }
         view.closing = Some(closing);
         view.pdf.reset();
+        view.review_frame.expire();
         view.stay_focus.focus(window, cx);
         cx.notify();
         true
@@ -131,7 +136,12 @@ impl Workspace
         if let Some(view) = &mut self.literature
         {
             view.closing = None;
-            if view.editing
+            if view.preview.is_some()
+            {
+                let focus = view.review_controls.restore().unwrap_or_else(|| view.review_focus.clone());
+                focus.focus(window, cx);
+            }
+            else if view.editing
             {
                 view.review_focus.focus(window, cx);
             }
