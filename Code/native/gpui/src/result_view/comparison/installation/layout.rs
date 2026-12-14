@@ -96,8 +96,9 @@ impl ComparisonView
         ];
         for (index, (section, id, title)) in actions.into_iter().enumerate()
         {
+            let active = section == state.section || (state.section == Section::History && section == Section::Observations);
             let button = control(id, title, 42 + index as isize)
-                .when(section == state.section, |button| button.aria_label(format!("{title} · 선택됨"))
+                .when(active, |button| button.aria_label(format!("{title} · 선택됨"))
                     .bg(rgb(0xe5eefc)).border_color(rgb(0x1464ce)));
             bar = bar.child(state.tabs[index].track_section(self.page_command(button, cx, move |view, project|
             {
@@ -120,7 +121,7 @@ impl ComparisonView
         {
             Section::Inputs => conditions::inputs(report),
             Section::Coordinates => conditions::coordinates(report),
-            Section::Observations | Section::Cuts | Section::Fields => self.observations(report, cx),
+            Section::Observations | Section::Cuts | Section::Fields | Section::History => self.observations(report, cx),
         };
         Some(div().child(panel.child(bar).child(body)))
     }
@@ -145,6 +146,12 @@ impl ComparisonView
                         return None;
                     }
                     comparison.pages.generation = Uuid::new_v4();
+                    if state.section == Section::History
+                    {
+                        state.index = target;
+                        let focus = if state.destination(next).is_some() { index } else { 1 - index };
+                        return Some(comparison.read_history_frequency(project, focus));
+                    }
                     let retry = if state.section == Section::Fields
                     {
                         state.move_fields(project, target)
@@ -168,6 +175,16 @@ impl ComparisonView
         {
             return self.field_panel(line, cx);
         }
-        readings::panel(report, state.index, line)
+        if state.section == Section::History
+        {
+            return self.history_panel(report, line, cx);
+        }
+        if report.common.is_empty()
+        {
+            return div().w_full().flex().flex_col().gap_2()
+                .child(self.history_actions(cx))
+                .child(readings::panel(report, state.index, line));
+        }
+        readings::panel(report, state.index, line.child(self.history_actions(cx)))
     }
 }

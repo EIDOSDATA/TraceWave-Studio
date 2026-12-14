@@ -9,6 +9,7 @@ use uuid::Uuid;
 mod conditions;
 mod cuts;
 mod fields;
+mod history;
 mod layout;
 mod readings;
 
@@ -20,6 +21,7 @@ enum Section
     Observations,
     Cuts,
     Fields,
+    History,
 }
 
 pub(super) struct Installation
@@ -32,6 +34,7 @@ pub(super) struct Installation
     retry: FocusTarget,
     cuts: cuts::Cuts,
     fields: fields::Fields,
+    history: history::History,
     tabs: [FocusTarget; 5],
     steps: [FocusTarget; 2],
 }
@@ -50,6 +53,7 @@ impl Installation
             retry: FocusTarget::new(43, window, cx),
             cuts: cuts::Cuts::new(window, cx),
             fields: fields::Fields::new(window, cx),
+            history: history::History::new(window, cx),
             tabs: [42, 43, 44, 45, 46].map(|index| FocusTarget::new(index, window, cx)),
             steps: [47, 48].map(|index| FocusTarget::new(index, window, cx)),
         }
@@ -62,6 +66,7 @@ impl Installation
         self.index = 0;
         self.cuts.reset();
         self.fields.reset();
+        self.history.reset();
     }
 
     pub(super) fn entry(&self) -> Option<FocusHandle>
@@ -77,7 +82,7 @@ impl Installation
         {
             return self.fields.destination(next);
         }
-        if !matches!(self.section, Section::Observations | Section::Cuts)
+        if !matches!(self.section, Section::Observations | Section::Cuts | Section::History)
         {
             return None;
         }

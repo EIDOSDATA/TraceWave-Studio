@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 mod cuts;
 mod fields;
+mod targets;
 
 /// @brief 고정 원본 순서대로 보관한 설계 조건과 관측 자료다.
 /// @details 공통 주파수는 각 원본의 행 번호를 가리킨다. 방사 좌표가 다르면 패턴을 중첩하지 않는다.
