@@ -1,5 +1,6 @@
 //! @brief 완료한 불변 openEMS 실행의 공개 파일 참조와 원래 S11 표본을 읽는다.
 
+mod field_projection;
 mod recordings;
 
 use super::*;

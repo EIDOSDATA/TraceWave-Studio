@@ -88,12 +88,17 @@ impl FieldView
                 .when(count > 1, |row| row.child(self.plane_steps(count, cx))))
             .child(div().id("field-figure-area").w_full().flex().flex_wrap().items_start().gap_3()
                 .child(graph).child(sample))
+            .when(self.normal == 2 && columns > 1 && rows > 1, |body|
+            {
+                body.child(self.projection_controls(image, cx))
+            })
     }
 
     /// @brief 그림을 누른 후에도 같은 표본에서 방향키로 계속 이동할 수 있게 한다.
     fn heatmap(&self, image: Rc<PlaneImage>, caption: String, cx: &mut Context<Workspace>) -> Div
     {
         let bounds_slot = self.bounds.clone();
+        let outline = self.projection.outline();
         let marker = self.marker;
         let graph = div().id("field-heatmap").accessibility_id("field-heatmap")
             .role(Role::Image).aria_label(caption).w_full().h(px(266.)).bg(rgb(0xf8fafc))
@@ -129,7 +134,7 @@ impl FieldView
             }))
             .child(canvas(move |bounds, _, _| bounds_slot.set(Some(bounds)), move |bounds, _, window, _|
             {
-                image.paint(window, bounds, marker);
+                image.paint(window, bounds, marker, outline.as_deref());
             }).size_full());
         self.chart_focus.track(graph)
     }

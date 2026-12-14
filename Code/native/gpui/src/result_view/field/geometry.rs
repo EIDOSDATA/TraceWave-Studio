@@ -40,14 +40,14 @@ impl PlaneImage
             .reduce(f64::min).unwrap_or(1.).max(0.)
     }
 
-    fn x(&self, bounds: Bounds<Pixels>, coordinate: f64) -> Pixels
+    pub(super) fn x(&self, bounds: Bounds<Pixels>, coordinate: f64) -> Pixels
     {
         let center = f64::midpoint(self.u_edges[0], self.u_edges[self.u.len()]);
         let scale = if self.u.len() == 1 { 16. } else { self.scale(bounds) };
         bounds.center().x + px(((coordinate - center) * scale) as f32)
     }
 
-    fn y(&self, bounds: Bounds<Pixels>, coordinate: f64) -> Pixels
+    pub(super) fn y(&self, bounds: Bounds<Pixels>, coordinate: f64) -> Pixels
     {
         let center = f64::midpoint(self.v_edges[0], self.v_edges[self.v.len()]);
         let scale = if self.v.len() == 1 { 16. } else { self.scale(bounds) };
@@ -69,7 +69,8 @@ impl PlaneImage
     }
 
     /// @brief 원본의 유한한 크기만 색으로 표시하고 나머지 셀은 회색으로 구분한다.
-    pub(super) fn paint(&self, window: &mut Window, bounds: Bounds<Pixels>, marker: usize)
+    pub(super) fn paint(&self, window: &mut Window, bounds: Bounds<Pixels>, marker: usize,
+        outline: Option<&super::outline::Outline>)
     {
         let x: Vec<_> = self.u_edges.iter().map(|edge| self.x(bounds, *edge)).collect();
         let y: Vec<_> = self.v_edges.iter().map(|edge| self.y(bounds, *edge)).collect();
@@ -88,6 +89,10 @@ impl PlaneImage
                 let cell = Bounds::new(point(x[u], top), size(x[u + 1] - x[u], bottom - top));
                 window.paint_quad(fill(cell, color));
             }
+        }
+        if let Some(lines) = outline
+        {
+            lines.paint(self, window, bounds);
         }
         let u = marker % self.u.len();
         let v = marker / self.u.len();

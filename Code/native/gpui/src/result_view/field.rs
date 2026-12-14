@@ -11,6 +11,8 @@ use tracewave_core::{FieldQuery, Project};
 mod geometry;
 mod layout;
 mod navigation;
+mod outline;
+mod projection;
 mod properties;
 mod samples;
 
@@ -39,6 +41,7 @@ pub(super) struct FieldView
     plane_focus: [FocusTarget; 2],
     chart_focus: FocusTarget,
     marker_focus: [FocusTarget; 2],
+    projection: projection::Projection,
 }
 
 impl FieldView
@@ -60,6 +63,7 @@ impl FieldView
             plane_focus: [63, 64].map(|order| FocusTarget::new(order, window, cx)),
             chart_focus: FocusTarget::new(65, window, cx),
             marker_focus: [66, 67].map(|order| FocusTarget::new(order, window, cx)),
+            projection: projection::Projection::new(window, cx),
         }
     }
 
@@ -75,6 +79,7 @@ impl FieldView
 
     fn clear_slice(&mut self)
     {
+        self.projection.clear();
         self.image = None;
         self.bounds.set(None);
         self.marker = 0;
