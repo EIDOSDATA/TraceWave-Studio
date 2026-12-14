@@ -22,6 +22,7 @@ pub(super) enum Editor
     SolverField,
     SolverRadiation,
     SolverTermination,
+    SolverLoss,
 }
 
 /// @brief 적용 도중 저장만 실패한 경우 원래 명령을 재실행하지 않는다.
@@ -142,6 +143,8 @@ impl Workspace
             (Editor::SolverRadiation, false) => self.discard_radiation_draft(window, cx),
             (Editor::SolverTermination, true) => return self.apply_reviewed_termination(window, cx),
             (Editor::SolverTermination, false) => self.discard_termination_draft(window, cx),
+            (Editor::SolverLoss, true) => return self.apply_reviewed_loss(window, cx),
+            (Editor::SolverLoss, false) => self.discard_loss_draft(window, cx),
         }
         if self.object_name.is_some() || self.geometry_draft.is_some() || self.geometry_properties.is_some()
         {

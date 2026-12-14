@@ -2,12 +2,17 @@
 
 use super::{Workspace, control, label, radiation_recording::frequencies, rows, section_title, shown, table_with_spans,
     termination::output_number, text, uuid};
-use crate::{note::Note, workspace::scroll_focus};
-use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
-    div, prelude::*, rgb};
+use super::departure::AppliedInput;
+use crate::note::Note;
+use crate::workspace::{FocusTarget, TargetDeparture, input_review::Comparison};
+use gpui::{Context, Div, Entity, FocusHandle, Window, div, prelude::*};
 use serde_json::{Value, json};
 use tracewave_core::{Error, MoveReceipt, Project, Result};
 use uuid::Uuid;
+
+mod departure;
+mod feedback;
+mod form;
 
 const LOSS: &str = "settings.power_balance";
 const RESIDUAL: &str = "settings.power_balance.max_relative_residual";
@@ -49,16 +54,19 @@ pub(super) struct LossDraft
     radiation_hz: Option<String>,
     name: Entity<Note>,
     residual: Entity<Note>,
-    options: [FocusHandle; RECORDING.len()],
-    actions: [FocusHandle; 2],
-    fields_anchor: ScrollAnchor,
-    actions_anchor: ScrollAnchor,
-    _scroll: Vec<Subscription>,
+    initial_enabled: bool,
+    initial_residual: String,
+    rejected: Option<(Vec<Comparison>, FocusHandle)>,
+    name_focus: FocusTarget,
+    residual_focus: FocusTarget,
+    options: [FocusTarget; RECORDING.len()],
+    actions: [FocusTarget; 2],
 }
 
 impl LossDraft
 {
-    fn new(condition: &Value, revision: Uuid, scroll: &ScrollHandle, window: &mut Window,
+    /// @brief 기준 조건에 있는 잔차 표기와 방사 주파수를 새 초안의 비교 기준으로 남긴다.
+    fn new(condition: &Value, revision: Uuid, window: &mut Window,
         cx: &mut Context<Workspace>) -> Result<Self>
     {
         let source = uuid(&condition["id"]).ok_or(Error::Integrity("독립 손실의 기준 조건 ID가 없습니다."))?;
@@ -67,63 +75,18 @@ impl LossDraft
         let enabled = loss.is_object();
         let initial = if enabled { loss["max_relative_residual"].to_string() } else { String::new() };
         let name = cx.new(|cx| Note::new("solver-loss-name", "새 조건 이름", cx).with_tab_index(34));
-        let residual = cx.new(|cx| Note::new("solver-loss-max-residual", "최대 상대 잔차", cx).with_tab_index(37).with_value(initial));
-        let fields_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let actions_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let name_focus = name.read(cx).focus.clone();
-        let residual_focus = residual.read(cx).focus.clone();
-        let mut subscriptions = vec![
-            scroll_focus(&name_focus, &fields_anchor, window, cx),
-            scroll_focus(&residual_focus, &fields_anchor, window, cx),
-        ];
-        let mut focus = |tab, anchor: &ScrollAnchor| {
-            let handle = cx.focus_handle().tab_index(tab).tab_stop(true);
-            subscriptions.push(scroll_focus(&handle, anchor, window, cx));
-            handle
-        };
-        let options = std::array::from_fn(|index| focus(35 + index as isize, &fields_anchor));
-        let actions = std::array::from_fn(|index| focus(38 + index as isize, &actions_anchor));
+        let residual = cx.new(|cx| Note::new("solver-loss-max-residual", "최대 상대 잔차", cx).with_tab_index(37).with_value(initial.clone()));
+        let name_focus = FocusTarget::for_input(name.read(cx).focus.clone(), window, cx);
+        let residual_focus = FocusTarget::for_input(residual.read(cx).focus.clone(), window, cx);
+        let options = std::array::from_fn(|index| FocusTarget::new(35 + index as isize, window, cx));
+        let actions = std::array::from_fn(|index| FocusTarget::new(38 + index as isize, window, cx));
         let radiation_hz = settings.get("radiation").map(|radiation| frequencies(&radiation["frequency_hz"]));
-        Ok(Self { revision, source, source_name: text(&condition["name"]).to_owned(), command: Uuid::new_v4(), enabled,
-            radiation_hz, name, residual, options, actions, fields_anchor, actions_anchor, _scroll: subscriptions })
-    }
-
-    pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
-    {
-        div().flex().flex_col().gap_2()
-            .child(div().id("solver-loss-form").anchor_scroll(Some(self.fields_anchor.clone())).flex().flex_col().gap_2()
-                .child(section_title("새 독립 손실 조건 편집"))
-                .child(label("solver-loss-source", format!("기준 조건 {}", self.source_name)))
-                .child(self.name.clone())
-                .child(div().id("solver-loss-options").flex().flex_wrap().gap_2().role(Role::Group).aria_label("독립 손실 기록 선택")
-                    .children(RECORDING.into_iter().enumerate().map(|(index, (id, title, enabled))| {
-                        let selected = self.enabled == enabled;
-                        control(id, title, 35 + index as isize).track_focus(&self.options[index]).role(Role::RadioButton)
-                            .aria_selected(selected).when(selected, |button| button.bg(rgb(0xdceaf8)))
-                            .on_click(cx.listener(move |view, _, _, cx| view.set_loss_enabled(enabled, cx)))
-                    })))
-                .when(self.enabled, |pane| {
-                    let radiation = self.radiation_hz.as_ref().map_or_else(
-                        || "기준 조건에 NF2FF 방사 기록이 없습니다.".to_owned(),
-                        |value| format!("저장한 NF2FF 주파수 {value}"));
-                    pane.child(label("solver-loss-basis-nf2ff", radiation))
-                        .child(self.residual.clone())
-                }))
-            .when_some(error, |pane, error| pane.child(div().id("solver-loss-edit-error").accessibility_id("solver-loss-edit-error")
-                .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
-            .child(div().id("solver-loss-actions").anchor_scroll(Some(self.actions_anchor.clone())).flex().flex_wrap().gap_2()
-                .child(control("solver-loss-apply", "새 독립 손실 조건 적용", 38).track_focus(&self.actions[0])
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_loss_draft(window, cx))))
-                .child(control("solver-loss-cancel", "취소", 39).track_focus(&self.actions[1])
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_loss_draft(window, cx)))))
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" && view.conditions.as_ref().and_then(|view| view.loss_draft.as_ref())
-                    .is_some_and(|draft| !draft.composing(cx))
-                {
-                    view.cancel_loss_draft(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
+        Ok(Self
+        {
+            revision, source, source_name: text(&condition["name"]).to_owned(), command: Uuid::new_v4(), enabled,
+            radiation_hz, name, residual, options, actions, name_focus, residual_focus,
+            initial_enabled: enabled, initial_residual: initial, rejected: None,
+        })
     }
 
     /// @brief 기록을 끄거나 초안을 취소해도 조합 중인 입력을 버리지 않는다.
@@ -132,6 +95,7 @@ impl LossDraft
         self.name.read(cx).committed_value().is_none() || self.residual.read(cx).committed_value().is_none()
     }
 
+    /// @brief 잔차 입력은 기록할 때만 해석하고 방사 표본 여부와 수치 범위는 코어에서 검증한다.
     fn apply(&self, project: &mut Project, cx: &Context<Workspace>) -> Result<MoveReceipt>
     {
         let [Some(name), Some(residual)] = [self.name.read(cx).committed_value(), self.residual.read(cx).committed_value()] else
@@ -148,28 +112,11 @@ impl LossDraft
         };
         project.apply_desktop_solver_power_balance(self.revision, self.source, self.command, name, power.as_ref())
     }
-
-    fn focus_error(&self, error: &Error, window: &mut Window, cx: &mut Context<Workspace>) -> String
-    {
-        if let Error::FieldContext { path, .. } = error
-        {
-            match *path
-            {
-                "condition.name" => self.name.read(cx).focus.clone().focus(window, cx),
-                RESIDUAL => self.residual.read(cx).focus.clone().focus(window, cx),
-                LOSS if self.enabled && self.radiation_hz.is_some() =>
-                    self.residual.read(cx).focus.clone().focus(window, cx),
-                LOSS | "settings.radiation.frequency_hz" => self.options[usize::from(self.enabled)].focus(window, cx),
-                _ => (),
-            }
-            return format!("{error} · {path}");
-        }
-        error.to_string()
-    }
 }
 
 impl Workspace
 {
+    /// @brief 저장한 조건과 현재 선택 개정이 일치할 때만 편집을 시작한다.
     fn open_loss_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
@@ -184,7 +131,7 @@ impl Workspace
         {
             return;
         };
-        match LossDraft::new(condition, revision, &self.scroll, window, cx)
+        match LossDraft::new(condition, revision, window, cx)
         {
             Ok(draft) =>
             {
@@ -198,6 +145,7 @@ impl Workspace
         cx.notify();
     }
 
+    /// @brief 기록을 껐다가 켜도 잔차 원문과 편집 위치를 보존한다.
     fn set_loss_enabled(&mut self, enabled: bool, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.conditions
@@ -209,27 +157,31 @@ impl Workspace
                     return;
                 }
                 draft.enabled = enabled;
+                draft.rejected = None;
                 view.error = None;
                 cx.notify();
             }
         }
     }
 
-    fn apply_loss_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 적용할 때만 명령을 발행하고 저장 대기 개정과 초안의 이탈 처리를 분리한다.
+    pub(super) fn apply_loss_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
         {
             return;
         };
-        let Some(draft) = &view.loss_draft else
+        let Some(draft) = &mut view.loss_draft else
         {
             return;
         };
-        self.scroll.set_offset(Default::default());
+        let review = draft.review_input(cx);
         match draft.apply(&mut self.project, cx)
         {
             Ok(receipt) =>
             {
+                self.scroll.set_offset(Default::default());
+                view.applied_input = review.map(AppliedInput::new);
                 view.pending = Some((draft.command, receipt.new_revision));
                 view.loss_draft = None;
                 view.error = None;
@@ -238,12 +190,27 @@ impl Workspace
                     focus.focus(window, cx);
                 }
             }
-            Err(error) => view.error = Some(draft.focus_error(&error, window, cx)),
+            Err(error) =>
+            {
+                let (message, focus) = draft.focus_error(&error, window, cx);
+                view.error = Some(message);
+                draft.rejected = review.zip(focus).map(|(form, focus)| (form.comparisons, focus));
+            }
         }
         cx.notify();
     }
 
+    /// @brief 취소 단추와 Esc도 변경 내용을 확인하고 기록을 비운다.
     fn cancel_loss_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if !self.request_target_departure(TargetDeparture::Dismiss, window, cx)
+        {
+            self.discard_loss_draft(window, cx);
+        }
+    }
+
+    /// @brief 바뀐 입력이 없거나 사용자가 버린 경우에만 원래 기준 조건에 초점을 돌린다.
+    pub(in crate::workspace) fn discard_loss_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = &mut self.conditions
         {

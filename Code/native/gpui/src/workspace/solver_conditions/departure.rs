@@ -28,13 +28,25 @@ impl AppliedInput
     }
 }
 
+/// @brief 조합 중인 입력을 보호하고 같은 원문이 거절됐을 때만 오류 위치를 우선한다.
+pub(super) fn return_target<T: Clone>(
+    composing: Option<T>, rejected: Option<&(Vec<Comparison>, T)>, rows: &[Comparison], first: Option<T>,
+) -> Option<T>
+{
+    if composing.is_some() || first.is_none()
+    {
+        return composing;
+    }
+    rejected.filter(|(previous, _)| previous.as_slice() == rows).map(|(_, focus)| focus.clone()).or(first)
+}
+
 impl ConditionsView
 {
     /// @brief 프로젝트 밖에서 적용하는 명령도 열려 있는 해석 조건 초안을 보호한다.
     pub(in crate::workspace) fn editing_conditions(&self) -> bool
     {
         self.grid_draft.is_some() || self.field_draft.is_some() || self.radiation_draft.is_some()
-            || self.termination_draft.is_some()
+            || self.termination_draft.is_some() || self.loss_draft.is_some()
     }
 
     /// @brief 변경이 없는 양식을 떠날 때 이전 기준 조건으로 만든 편집기를 남기지 않는다.
@@ -46,6 +58,7 @@ impl ConditionsView
             self.field_draft = None;
             self.radiation_draft = None;
             self.termination_draft = None;
+            self.loss_draft = None;
             self.error = None;
         }
     }
@@ -65,7 +78,11 @@ impl ConditionsView
         {
             return draft.review_input(cx);
         }
-        self.termination_draft.as_ref()?.review_input(cx)
+        if let Some(draft) = &self.termination_draft
+        {
+            return draft.review_input(cx);
+        }
+        self.loss_draft.as_ref()?.review_input(cx)
     }
 
     /// @brief 조합 중 안내는 현재 입력이 있는 해석 조건 본문에 표시한다.
@@ -137,6 +154,19 @@ impl Workspace
         {
             let error = view.error.as_deref().unwrap_or("종료 조건의 입력을 확인하십시오.");
             return Err(super::termination::guidance(error));
+        }
+        Ok(())
+    }
+
+    /// @brief 독립 손실의 잔차와 방사 기록 진단을 이전 화면으로 돌아가기 전에 확인한다.
+    pub(in crate::workspace) fn apply_reviewed_loss(&mut self, window: &mut Window, cx: &mut Context<Self>)
+        -> Result<(), String>
+    {
+        self.apply_loss_draft(window, cx);
+        if let Some(view) = &self.conditions && let Some(draft) = &view.loss_draft
+        {
+            let error = view.error.as_deref().unwrap_or("독립 손실 기록 조건의 입력을 확인하십시오.");
+            return Err(draft.guidance(error));
         }
         Ok(())
     }

@@ -1,6 +1,7 @@
 //! @brief 종료 조건을 변경한 뒤 화면을 떠날 때 수치 원문과 복귀 위치를 보존한다.
 
 use super::{Context, FIELDS, TerminationDraft, Workspace};
+use super::super::departure::return_target;
 use crate::workspace::input_review::{Comparison, DesignDraft, Editor, Owner, changed};
 
 /// @brief 이름과 두 종료 기준을 편집 순서대로 비교하고 최초 변경 위치를 함께 반환한다.
@@ -17,17 +18,6 @@ fn compare(initial: &[String; FIELDS.len()], current: [&str; FIELDS.len()]) -> (
         }
     }
     (rows, first)
-}
-
-/// @brief 조합 중인 칸을 우선하고 동일한 원문에서 거절된 경우에만 이전 오류 칸으로 돌아간다.
-fn return_target<T: Clone>(
-    composing: Option<T>, rejected: Option<&(Vec<Comparison>, T)>, rows: &[Comparison], first: Option<T>,
-) -> Option<T>
-{
-    composing.or_else(||
-    {
-        rejected.filter(|(previous, _)| previous.as_slice() == rows).map(|(_, focus)| focus.clone())
-    }).or(first)
 }
 
 impl TerminationDraft
