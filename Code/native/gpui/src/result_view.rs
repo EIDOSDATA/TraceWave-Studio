@@ -184,7 +184,7 @@ impl ResultView
     {
         self.import.has_draft() || self.measurement.has_draft() || self.comparison.has_draft()
             || self.target_assessment.has_draft() || self.matching.has_draft() || self.transform.has_draft()
-            || self.sweep.has_adoption()
+            || self.sweep.has_adoption() || self.registering_field_study()
     }
 
     /// @brief 사본을 열면서 닫는 채택 대화상자의 진입 위치를 보존한다.

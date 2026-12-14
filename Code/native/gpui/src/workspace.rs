@@ -148,6 +148,10 @@ impl Workspace
     /// @brief 미적용 목표·설계 입력이 있으면 이동 결정을 먼저 표시한다.
     fn request_navigation(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.results.as_deref().is_some_and(ResultView::registering_field_study)
+        {
+            return;
+        }
         if pane == self.pane || !self.request_target_departure(TargetDeparture::Navigate(pane),window,cx)
         {
             self.navigate_main(pane,window,cx);
@@ -202,6 +206,7 @@ impl Workspace
     pub(crate) fn has_input_review(&self) -> bool
     {
         self.target_departure.is_some() || self.has_study_decision() || self.literature.is_some() || self.has_physical_editor()
+            || self.results.as_deref().is_some_and(ResultView::registering_field_study)
     }
 
     /// @brief 적층과 외부 환경 대화상자를 표시하는 동안 본창 명령을 차단한다.
@@ -223,6 +228,7 @@ impl Workspace
             && !self.block_installation_close(window, cx)
             && !self.block_part_close(window, cx)
             && !self.block_literature_close(true, window, cx)
+            && !self.block_field_registration_close(window, cx)
             && !self.request_target_departure(TargetDeparture::CloseWindow, window, cx)
             && !self.block_study_exit(false, window, cx)
             && self.stop_solver_for_close(cx)
@@ -920,6 +926,10 @@ impl Render for Workspace
         if let Some(literature) = &self.literature
         {
             return div().id("project-literature").w_full().flex().flex_col().flex_1().min_h_0().child(literature.surface(cx));
+        }
+        if let Some(editor) = self.results.as_deref().and_then(|view| view.field_registration(viewport.width, cx))
+        {
+            return editor;
         }
         let secondary = self.previous.is_some() || self.pane == Pane::Design;
         let view = div().w_full().min_w_0().flex_1().min_h_0()

@@ -5,6 +5,9 @@ use crate::result_view::workbench::command;
 use crate::workspace::{FocusTarget, control};
 use gpui::{Context, Div, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
+use uuid::Uuid;
+
+mod registration;
 
 /// @brief 사용자가 근거를 열었을 때만 봉인 전계 원문을 읽는다.
 pub(super) struct Adaptive
@@ -12,6 +15,9 @@ pub(super) struct Adaptive
     button: FocusTarget,
     heading: FocusTarget,
     close: FocusTarget,
+    create: FocusTarget,
+    generation: Uuid,
+    draft: Option<registration::Draft>,
     result: Option<Result<Value, String>>,
 }
 
@@ -25,6 +31,9 @@ impl Adaptive
             button: FocusTarget::new(47, window, cx),
             heading: FocusTarget::new(48, window, cx),
             close: FocusTarget::new(49, window, cx),
+            create: FocusTarget::new(50, window, cx),
+            generation: Uuid::new_v4(),
+            draft: None,
             result: None,
         }
     }
@@ -32,6 +41,7 @@ impl Adaptive
     /// @brief 원본에서 같은 연구로 복귀할 때 게시 판정과 실행이 일치하는 경우에만 새로 검증한다.
     pub(super) fn reload(&mut self, project: &tracewave_core::Project, report: &Value, selection: Selection)
     {
+        self.generation = Uuid::new_v4();
         let Some(Ok(previous)) = self.result.take() else
         {
             return;
@@ -60,6 +70,7 @@ impl StudyView
         {
             return div();
         }
+        let generation = self.adaptive.generation;
         let shown = self.adaptive.result.is_some();
         let title = if shown
         {
@@ -73,11 +84,13 @@ impl StudyView
         let button = command(toggle, cx, move |view, project|
         {
             if view.tab != Tab::Studies || view.study.selected != Some(Selection::Native(id))
-                || view.study.adaptive.result.is_some() != shown
+                || view.study.adaptive.result.is_some() != shown || view.study.adaptive.generation != generation
+                || view.registering_field_study()
             {
                 return None;
             }
             let current = &mut view.study;
+            current.adaptive.generation = Uuid::new_v4();
             if shown
             {
                 current.adaptive.result = None;
@@ -109,10 +122,12 @@ impl StudyView
         let close = self.adaptive.close.track(command(close, cx, move |view, _|
         {
             if view.tab != Tab::Studies || view.study.selected != Some(Selection::Native(id))
+                || view.study.adaptive.generation != generation || view.registering_field_study()
             {
                 return None;
             }
             let _ = view.study.adaptive.result.take()?;
+            view.study.adaptive.generation = Uuid::new_v4();
             Some(view.study.adaptive.button.handle())
         }));
         let data = match result
@@ -141,7 +156,8 @@ impl StudyView
             .children(array(&data["decisions"]).iter().enumerate().map(|(i, record)| decision(i, record)))
             .child(status("study-adaptive-scope",
                 "단일 급전의 공통 주파수에서 비교한 복소 S11만 해당합니다. 방사·손실과 물리 검증은 별도입니다.".to_owned()))
-            .child(close)
+            .child(div().flex().items_center().flex_wrap().gap_2().child(close)
+                .child(self.adaptive.create.track(registration::open_button(id, generation, cx))))
     }
 }
 

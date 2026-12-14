@@ -37,37 +37,60 @@ impl Limits
     }
 }
 
+/// @brief 새 전계 연구의 이름은 접수 경로와 무관하게 같은 길이와 공백 규칙으로 검사한다.
+fn study_name(raw: Option<&str>) -> Result<&str>
+{
+    raw.map(str::trim).filter(|text| (1..=120).contains(&text.chars().count()))
+        .ok_or(Error::Schema("연구 이름은 1~120자여야 합니다."))
+}
+
 impl Project
 {
     /// @brief 현재 편집과 별개로 해당 계산 당시 설계, 전계 원문과 런타임을 한 연구에 고정한다.
     pub(crate) fn create_field_study(&mut self, request: StudyCreate<'_>, executable: Option<&Path>, now: i64) -> Result<Value>
     {
-        let key = external_key(request.epoch,request.key)?;
+        let key = external_key(request.epoch, request.key)?;
+        if let Some(response) = self.check_field_study_key(key, &request.digest, now)?
+        {
+            return Ok(response);
+        }
+        self.check_epoch(request.epoch, now)?;
+        self.register_field_study(key, request.digest, request.expected, request.specification, executable, now)
+    }
+
+    /// @brief 같은 요청에 기존 응답을 돌려주고 다른 명령이 사용한 키의 중복 등록을 거절한다.
+    fn check_field_study_key(&self, key: Uuid, digest: &str, now: i64) -> Result<Option<Value>>
+    {
         if let Some(receipt) = self.state.study_receipts.get(&key)
         {
-            check_cached_request(receipt.expires_at,&receipt.digest,&request.digest,now)?;
-            return Ok(receipt.response.clone());
+            check_cached_request(receipt.expires_at, &receipt.digest, digest, now)?;
+            return Ok(Some(receipt.response.clone()));
         }
-        self.reject_other_response_key(key,&request.digest,now)?;
+        self.reject_other_response_key(key, digest, now)?;
         if self.state.receipts.contains_key(&key) || self.state.jobs.contains_key(&key)
         {
             return Err(Error::Conflict("같은 요청 키를 다른 명령에 사용할 수 없습니다."));
         }
-        self.check_epoch(request.epoch,now)?;
+        Ok(None)
+    }
+
+    /// @brief 확인한 명령 키로 새 연구와 영수증을 한 번에 게시한다.
+    fn register_field_study(
+        &mut self, key: Uuid, digest: String, expected: Uuid, input: &Value, executable: Option<&Path>, now: i64,
+    ) -> Result<Value>
+    {
         if self.state.studies.len() >= MAX_STUDIES || self.receipt_count() >= MAX_RECEIPTS
         {
             return Err(Error::Resource("연구 또는 영수증의 보존 상한을 초과했습니다."));
         }
-        let input = request.specification;
         if !exact(input,&["expected_revision","name","source","pin","selection","limits"])
             || !exact(&input["selection"],&["monitor_id","frequency_index","component","plane","roi"])
         {
             return Err(Error::Schema("필드 연구의 원래 자료, 선택 단면, 이름과 한계를 지정하십시오."));
         }
-        let name = input["name"].as_str().map(str::trim).filter(|text| (1..=120).contains(&text.chars().count()))
-            .ok_or(Error::Schema("연구 이름은 1~120자여야 합니다."))?;
+        let name = study_name(input["name"].as_str())?;
         let limits = Limits::read(&input["limits"])?;
-        if self.head() != request.expected
+        if self.head() != expected
         {
             return Err(Error::Conflict("연구를 여는 동안 현재 개정이 바뀌었습니다."));
         }
@@ -124,7 +147,7 @@ impl Project
         let response = json!({"study_id":id,"state":"ready","snapshot":snapshot,"baseline_reused":reuse});
         let mut state = self.state.clone();
         state.studies.insert(id,entry);
-        state.study_receipts.insert(key,ResponseReceipt {digest:request.digest,expires_at:now+RETENTION_SECONDS,response:response.clone()});
+        state.study_receipts.insert(key, ResponseReceipt { digest, expires_at: now + RETENTION_SECONDS, response: response.clone() });
         self.publish_state(state)?;
         Ok(response)
     }

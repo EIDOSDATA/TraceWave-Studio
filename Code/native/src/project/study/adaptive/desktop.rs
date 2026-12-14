@@ -5,6 +5,8 @@ use crate::{Error, Result, canonical_bytes};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+mod new_study;
+
 impl Project
 {
     /// @brief 저장 당시 판정이 있는 전계 연구에서만 제안 원문과 실제 인접 사례의 관계를 검사한다.
