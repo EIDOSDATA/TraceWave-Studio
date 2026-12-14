@@ -139,6 +139,10 @@ impl StudyProgress
             Some("cancelled" | "interrupted" | "failed" | "blocked") => ("연구 재개", DesktopStudyAction::Resume),
             _ => return None,
         };
+        if !matches!(action, DesktopStudyAction::Cancel) && !self.grid.accepts(report)
+        {
+            return None;
+        }
         let generation = self.generation;
         let button = control("study-progress-command", title, 72).track_focus(&self.action);
         Some(Workspace::study_button(button, cx, move |workspace, window, cx|
@@ -151,6 +155,12 @@ impl StudyProgress
             if let Some(progress) = &mut workspace.study_progress
             {
                 progress.generation = Uuid::new_v4();
+                if !matches!(action, DesktopStudyAction::Cancel) && !progress.grid.select(&workspace.project, id)
+                {
+                    progress.progress.focus(window, cx);
+                    cx.notify();
+                    return;
+                }
             }
             workspace.control_study_progress(id, action, window, cx);
         }))

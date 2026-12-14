@@ -5,6 +5,8 @@ use crate::project::Operation;
 use crate::project::study::StudyCase;
 use std::collections::BTreeSet;
 
+mod mesh;
+
 #[cfg(test)]
 mod tests;
 
@@ -92,11 +94,16 @@ impl Project
                 last.filter(|job| job["phase"] == phase)
                     .and_then(|job| job["state"].as_str()).unwrap_or("queued")
             };
-            cases.push(json!({
+            let mut row = json!({
                 "grid_mm":case.grid_mm,"prepare":stage("prepare", case.prepared_plan.is_some()),
                 "solve":stage("solve", case.result_id.is_some()),"result_id":case.result_id,
                 "attempt_count":attempts.len(),"job_id":last.map(|job| &job["job_id"]),"attempts":attempts
-            }));
+            });
+            if study.specification.get("field_adaptive").is_some()
+            {
+                row["plan_sha256"] = json!(mesh::plan_sha256(case)?);
+            }
+            cases.push(row);
         }
         let current = study.current_job.and_then(|key| self.state.jobs.get(&key));
         if let Some(owner) = study.current_job

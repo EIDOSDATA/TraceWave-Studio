@@ -2,7 +2,6 @@
 
 use super::{StudyProgress, Workspace, completed_cases, control, entries, identity, label, message, named_control, section_title, state, text};
 use super::adaptive::ProgressRange;
-use crate::result_view::table_with_spans;
 use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px, relative, rgb};
 use serde_json::Value;
 use tracewave_core::Project;
@@ -60,7 +59,8 @@ impl StudyProgress
             {
                 let cases = entries(&report["cases"]);
                 let power = self.power.as_ref().filter(|power| power.matches(&report));
-                let pane = pane.child(case_table(self, cases, &report["field_adaptive"]))
+                let pane = pane.child(self.grid_table(&report))
+                    .when_some(self.grid.caption(&report), |pane, caption| pane.child(caption))
                     .child(progress_bar(&report, cases))
                     .when_some(super::adaptive::baseline(&report), |panel, text|
                     {
@@ -121,43 +121,6 @@ impl StudyProgress
                         .on_click(cx.listener(move |view, _, window, cx| view.open_job_result(run, window, cx)))))
             })))
     }
-}
-
-/// @brief 격자 수준별 준비·해석 상태와 봉인 결과의 존재를 따로 표시한다.
-fn case_table(progress: &StudyProgress, cases: &[Value], adaptive: &Value) -> gpui::Stateful<Div>
-{
-    let states = cases.iter().enumerate().map(|(index, row)|
-    {
-        let result = if index == 0 && adaptive["baseline_reused"] == true
-        {
-            "재사용"
-        }
-        else if identity(&row["result_id"]).is_some()
-        {
-            "봉인됨"
-        }
-        else
-        {
-            "대기"
-        };
-        let grid = row["grid_mm"].as_f64().map_or_else(|| "미기록".to_owned(), |value| format!("{value} mm"));
-        let level = super::adaptive::level_text(adaptive.is_object(), index);
-        (format!("study-progress-case-{index}"), vec![level, grid,
-            state(&row["prepare"]).to_owned(), state(&row["solve"]).to_owned(), result.to_owned()])
-    }).collect();
-    let first = if adaptive.is_object()
-    {
-        3
-    }
-    else
-    {
-        1
-    };
-    div().id("study-progress-table-focus").accessibility_id("study-progress-table-focus").role(Role::Group)
-        .aria_label("격자 수준과 실제 작업 단계").track_focus(&progress.progress).anchor_scroll(Some(progress.table_anchor.clone()))
-        .border_1().border_color(rgb(0xd5deea)).rounded(px(3.))
-        .focus(|style| style.border_color(rgb(0x1464ce)).bg(rgb(0xeff6ff)))
-        .child(table_with_spans("study-progress-table", "연구 후보 진행", &["수준", "격자", "준비", "해석", "결과"], &[first, 2, 2, 2, 2], states))
 }
 
 /// @brief 전계 연구에서는 기준 실행을 빼고 반복 예산 중 실제로 마친 회차를 나타낸다.
