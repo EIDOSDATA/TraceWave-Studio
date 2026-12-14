@@ -1,6 +1,12 @@
 //! @brief 실제 패널 배치와 작업 도크 노출이 초안의 설명과 함께 바뀌는지 확인한다.
 
-use super::{DesktopDocking, preview};
+use super::{DesktopDocking, LayoutRow, preview::scope};
+
+/// @brief 화면과 보조 기술에서 같은 순서를 사용하는지 확인한다.
+fn preview(layout: DesktopDocking, results: bool) -> String
+{
+    LayoutRow::new(layout, results).description()
+}
 
 /// @brief 공유 중에도 사용자의 결과 전용 위치와 하단 선택을 보존한다.
 #[test]
@@ -28,4 +34,32 @@ fn restored_layout_uses_both_side_panels_and_the_bottom_summary()
     let layout = DesktopDocking::default();
     assert_eq!(preview(layout, false), "설계   탐색 · 도면 · 속성   ·   하단 요약 표시");
     assert_eq!(preview(layout, true), "결과   원본 · 결과 · 속성   ·   하단 요약 표시");
+}
+
+/// @brief 좌우 위치와 요약 접힘의 모든 조합에서 공유 해제 후 개별 값이 돌아온다.
+#[test]
+fn sharing_restores_individual_layouts_for_every_option_combination()
+{
+    for flags in 0..16
+    {
+        let mut layout = DesktopDocking
+        {
+            design_reversed: flags & 1 != 0,
+            results_reversed: flags & 2 != 0,
+            design_summary_hidden: flags & 4 != 0,
+            results_summary_hidden: flags & 8 != 0,
+            shared: false,
+        };
+        let saved = layout;
+        let personal = preview(layout, true);
+        assert!(scope(layout).contains("개별"));
+        layout.shared = true;
+        assert!(scope(layout).contains("유지"));
+        let result = preview(layout, true);
+        assert_eq!(result.contains("속성 · 결과 · 원본"), saved.design_reversed);
+        assert_eq!(result.contains("하단 탭만"), saved.design_summary_hidden);
+        layout.shared = false;
+        assert_eq!(preview(layout, true), personal);
+        assert!(layout == saved);
+    }
 }

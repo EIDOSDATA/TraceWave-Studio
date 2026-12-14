@@ -10,11 +10,14 @@ use crate::recent_projects::settings_directory;
 use crate::workspace::{label, section_title};
 
 mod accessibility;
+mod actions;
 mod docking;
 mod keyboard;
 mod reveal;
 pub(crate) use accessibility::{SystemColors, system_colors};
 pub(crate) use keyboard::Command as ShortcutCommand;
+
+const HINTS_LABEL: &str = "작업 영역 단축키 안내";
 
 #[derive(Default)]
 struct Applied(DesktopPreferences, DesktopDocking);
@@ -63,6 +66,7 @@ pub(super) struct PreferencesView
     original_layout: DesktopDocking,
     draft_layout: DesktopDocking,
     controls: docking::Controls,
+    commands: actions::Commands,
     writing: bool,
     display_focus: FocusHandle,
     section: Section,
@@ -106,7 +110,7 @@ impl PreferencesView
         {
             original_layout,
             draft_layout: original_layout,
-            controls,
+            controls, commands: actions::Commands::new(cx),
             directory, saved, draft: saved.unwrap_or_else(|| current(cx)), writing: false, display_focus,
             section: Section::Display, body_scroll, shortcut_query, shortcut_selection: ShortcutCommand::Palette,
             capturing_shortcut: false, keyboard,
@@ -137,6 +141,7 @@ impl PreferencesView
         let original = self.original_layout;
         self.capturing_shortcut = false;
         self.keyboard.clear_conflict();
+        self.commands.invalidate();
         self.writing = true;
         self.status = Some(("환경설정 저장 중".to_owned(),false));
         cx.spawn(async move |entity, cx|
@@ -147,6 +152,7 @@ impl PreferencesView
             }).await;
             let _ = entity.update(cx, |view, cx|
             {
+                view.commands.invalidate();
                 view.writing = false;
                 match outcome
                 {
@@ -171,6 +177,7 @@ impl PreferencesView
     {
         if self.saved.is_some() && !self.writing
         {
+            self.commands.invalidate();
             update(&mut self.draft);
             self.status = None;
             cx.notify();
@@ -201,10 +208,6 @@ impl Render for PreferencesView
             self.capturing_shortcut = false;
         }
         let colors = system_colors(current(cx));
-        let dirty = self.saved.is_some_and(|saved| saved != self.draft || self.original_layout != self.draft_layout);
-        let status = self.status.as_ref().map_or_else(|| {
-            if dirty {"미적용 환경설정".to_owned()} else {"저장된 환경설정".to_owned()}
-        }, |status| status.0.clone());
         let mut tabs = div().id("preferences-sections").role(Role::TabList).aria_label("환경설정 항목")
             .w_full().flex().flex_wrap().gap_1()
             .when(colors.is_none(), |tabs| tabs.border_b_1().border_color(rgb(0xd5deea)));
@@ -223,6 +226,7 @@ impl Render for PreferencesView
             tabs = tabs.child(tab
                 .on_click(cx.listener(move |view, _, window, cx|
                 {
+                    view.commands.invalidate();
                     view.section = section;
                     view.body_scroll.set_offset(Default::default());
                     view.capturing_shortcut = false;
@@ -278,36 +282,12 @@ impl Render for PreferencesView
             .child(tabs)
             .child(div().id("preferences-body").w_full().min_h_0().flex_1().overflow_y_scroll().track_scroll(&self.body_scroll)
                 .child(self.content(window.scale_factor(), colors, cx)))
-            .child(div().id("preferences-status").accessibility_id("preferences-status")
-                .role(if self.status.as_ref().is_some_and(|status| status.1) {Role::Alert} else {Role::Status})
-                .aria_label(status.clone()).child(status))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(accessibility::system_control("preferences-default", "기본값", 25, colors, false)
-                    .on_click(cx.listener(|view, _, _, cx|
-                    {
-                        if view.saved.is_some() && !view.writing
-                        {
-                            view.draft_layout = DesktopDocking::default();
-                            view.capturing_shortcut = false;
-                            view.keyboard.clear_conflict();
-                            view.edit(|draft| *draft = DesktopPreferences::default(), cx);
-                        }
-                    })))
-                .child(accessibility::system_control("preferences-cancel", if dirty {"변경 취소"} else {"닫기"}, 26, colors, false)
-                    .on_click(cx.listener(|view, _, window, _| {
-                        if view.can_close()
-                        {
-                            window.remove_window();
-                        }
-                    })))
-                .child(accessibility::system_control("preferences-apply", "설정 적용", 27, colors, false)
-                    .when(colors.is_none() && (!dirty || self.writing), |button| button.text_color(rgb(0x627386)))
-                    .on_click(cx.listener(|view, _, _, cx| view.apply(cx)))))
+            .child(self.footer(colors, cx))
     }
 }
 
 /// @brief 설정값을 글자와 UI Automation의 체크 상태로 함께 보여준다.
-fn toggle(id: &'static str, title: &'static str, checked: bool, order: isize, colors: Option<SystemColors>) -> gpui::Stateful<Div>
+fn toggle(id: impl Into<gpui::SharedString>, title: &'static str, checked: bool, order: isize, colors: Option<SystemColors>) -> gpui::Stateful<Div>
 {
     let state = if checked {gpui::accesskit::Toggled::True} else {gpui::accesskit::Toggled::False};
     accessibility::system_frame(id, title, order, colors, false).role(Role::CheckBox).aria_toggled(state)

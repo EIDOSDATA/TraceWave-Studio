@@ -208,7 +208,7 @@ impl PreferencesView
                 .p_2().when(colors.is_none(), |label| label.bg(rgb(0xeaf3ff))))
             .when(writable, |pane|
             {
-                let hints = toggle("preferences-hints", "작업 영역에 단축키 안내 표시", self.draft.keyboard_hints, HINTS, colors);
+                let hints = toggle("preferences-hints", crate::preferences::HINTS_LABEL, self.draft.keyboard_hints, HINTS, colors);
                 pane.child(self.keyboard.command(HINTS, hints, cx, |view, _, cx|
                 {
                     view.capturing_shortcut = false;
