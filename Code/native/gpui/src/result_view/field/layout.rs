@@ -88,15 +88,18 @@ impl FieldView
         let magnitude = point.magnitude.map_or_else(|| "크기 미정".to_owned(), |size| format!("크기 {size:.8e} {unit}"));
         let frequency = format!("기록 {:.9} GHz · {columns}×{rows} 표본 · 격자 간격 1칸", image.frequency_hz / 1e9);
         let selected = image.selected_range(&u_axis, &v_axis);
-        let caption = format!("{title} · {selected} · {frequency} · {extent} · 선택 {coordinate} · {value} · {magnitude} · {phase}");
+        let original = image.original_number(self.marker);
+        let caption = format!("{title} · {selected} · {frequency} · {extent} · 선택 {coordinate} · {original} · {value} · {magnitude} · {phase}");
         let graph = div().flex_1().min_w(px(244.)).max_w_full().flex().flex_col().gap_1()
-            .child(status("field-axis-directions", format!("오른쪽 +{u_axis} · 위쪽 +{v_axis}")))
+            .child(div().flex().flex_wrap().justify_between().items_center().gap_x_2()
+                .child(status("field-axis-directions", format!("오른쪽 +{u_axis} · 위쪽 +{v_axis}")))
+                .child(status("field-original-number", original).text_color(rgb(0x1157b3))))
             .child(self.heatmap(image.clone(), caption, cx))
             .child(status("field-extent", extent))
-            .child(status("field-keyboard", "방향키로 이동 · Home 첫 표본 · End 마지막 표본".to_owned()).text_xs());
+            .child(self.marker_entry(cx));
         let sample = div().id("field-marker-area").accessibility_id("field-marker-area")
             .role(Role::Group).aria_label("기록한 필드 표본")
-            .w(px(214.)).max_w_full().flex_none().flex().flex_col().gap_2().p_2()
+            .w(px(214.)).max_w_full().flex_none().flex().flex_col().gap_1().p_2()
             .bg(rgb(0xf4f7fb)).border_1().border_color(rgb(0xd5deea))
             .child(status("field-roi-selected", selected).text_color(rgb(0x1157b3)))
             .child(status("field-frequency", frequency))
@@ -126,10 +129,24 @@ impl FieldView
         let graph = div().id("field-heatmap").accessibility_id("field-heatmap")
             .role(Role::Image).aria_label(caption).w_full().h(px(266.)).bg(rgb(0xf8fafc))
             .border_1().border_color(rgb(0xd0d8e3)).focus(|style| style.border_color(rgb(0x1464ce)))
-            .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, _, cx|
+            .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, window, cx|
             {
-                if !event.keystroke.modifiers.modified()
-                    && workspace.update_results(|view, _| view.field.move_marker(&event.keystroke.key)) == Some(true)
+                if event.keystroke.modifiers.modified()
+                {
+                    return;
+                }
+                let key = event.keystroke.key.as_str();
+                if key.len() == 1 && key.as_bytes()[0].is_ascii_digit()
+                {
+                    if let Some(focus) = workspace.update_results(|view, _| view.field.jump.begin(key, cx)).flatten()
+                    {
+                        focus.focus(window, cx);
+                        cx.notify();
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }
+                else if workspace.update_results(|view, _| view.field.move_marker(key)) == Some(true)
                 {
                     cx.stop_propagation();
                     cx.notify();
@@ -145,7 +162,7 @@ impl FieldView
                         if let (Some(plane), Some(bounds)) = (&field.image, field.bounds.get())
                             && let Some(index) = plane.pick(bounds, event.up.position)
                         {
-                            field.marker = index;
+                            field.set_marker(index);
                         }
                         field.chart_focus.handle()
                     })

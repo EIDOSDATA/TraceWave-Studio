@@ -9,12 +9,13 @@ use std::rc::Rc;
 use tracewave_core::{FieldQuery, Project};
 
 mod geometry;
+mod jump;
 mod layout;
 mod navigation;
 mod outline;
 mod projection;
-mod roi;
 mod properties;
+mod roi;
 mod samples;
 
 #[cfg(test)]
@@ -37,6 +38,7 @@ pub(super) struct FieldView
     normal: usize,
     plane: usize,
     marker: usize,
+    jump: jump::Jump,
     error: Option<String>,
     components_focus: [FocusTarget; 6],
     normal_focus: [FocusTarget; 3],
@@ -49,7 +51,7 @@ pub(super) struct FieldView
 impl FieldView
 {
     /// @brief 기존 탭 순서를 유지하며 각 명령과 단면의 초점 위치를 실제 배치 후에 계산한다.
-    pub(super) fn new(_scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self {
             description: Value::Null,
@@ -60,13 +62,14 @@ impl FieldView
             normal: 2,
             plane: 0,
             marker: 0,
+            jump: jump::Jump::new(scroll, window, cx),
             error: None,
             components_focus: std::array::from_fn(|index| FocusTarget::new(60 + index as isize, window, cx)),
             normal_focus: std::array::from_fn(|index| FocusTarget::new(66 + index as isize, window, cx)),
             plane_focus: [69, 70].map(|order| FocusTarget::new(order, window, cx)),
             chart_focus: FocusTarget::new(71, window, cx),
             marker_focus: [72, 73].map(|order| FocusTarget::new(order, window, cx)),
-            projection: projection::Projection::new(window, cx),
+            projection: projection::Projection::new(scroll, window, cx),
         }
     }
 
@@ -86,7 +89,7 @@ impl FieldView
         self.projection.clear();
         self.image = None;
         self.bounds.set(None);
-        self.marker = 0;
+        self.set_marker(0);
         self.error = None;
     }
 

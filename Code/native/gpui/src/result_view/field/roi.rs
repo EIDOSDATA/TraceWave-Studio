@@ -146,7 +146,7 @@ impl FieldView
         self.read_slice(project, detail);
         if self.image.is_some()
         {
-            self.marker = selection.unwrap_or_default();
+            self.set_marker(selection.unwrap_or_default());
         }
         self.chart_handle()
     }

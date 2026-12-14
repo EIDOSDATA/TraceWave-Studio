@@ -3,7 +3,7 @@
 use super::{FieldView, PlaneImage, Workspace, outline::Outline};
 use crate::result_view::{Tab, status, workbench::command};
 use crate::workspace::{FocusTarget, control};
-use gpui::{Context, Div, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Role, ScrollHandle, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::rc::Rc;
 use tracewave_core::Project;
@@ -19,17 +19,19 @@ struct Overlay
 pub(super) struct Projection
 {
     toggle: FocusTarget,
+    scroll: ScrollHandle,
     result: Option<Result<Overlay, String>>,
 }
 
 impl Projection
 {
-    /// @brief 이전·다음 표본 단추 뒤에서 투영을 켜고 끈다.
-    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    /// @brief 표본 번호 이동 뒤에서 투영을 켜고 끈다.
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self
         {
-            toggle: FocusTarget::new(74, window, cx),
+            toggle: FocusTarget::new(76, window, cx),
+            scroll: scroll.clone(),
             result: None,
         }
     }
@@ -61,7 +63,7 @@ impl FieldView
         let height = data["sheet_z_mm"].as_f64().ok_or("도체의 기준 높이가 없습니다.")?;
         let count = data["sheets"].as_array().ok_or("상면 도체가 없습니다.")?.len();
         let outline = Rc::new(Outline::read(&data, image)?);
-        let caption = format!("상면 투영 · 입력 개정 {revision} · 원본 도체 {count}개 · 상면 Z {height} mm\n실제 단면 교선이 아닙니다. 표본 범위 안의 도체는 굵은 황색 선, 기판은 가는 남색 선으로 표시합니다.");
+        let caption = format!("상면 투영 · 입력 개정 {revision} · 원본 도체 {count}개 · 상면 Z {height} mm\n실제 단면 교선이 아닙니다. 도체는 굵은 황색 선, 기판은 가는 남색 선입니다.");
         Ok(Overlay { outline, caption })
     }
 
@@ -76,10 +78,11 @@ impl FieldView
             Some(Err(_)) => "기판 상면 투영 다시 확인",
             None => "기판 상면 투영 켜기",
         };
-        let button = control("field-projection-toggle", title, 74).aria_expanded(result.is_some())
+        let button = control("field-projection-toggle", title, 76).aria_expanded(result.is_some())
             .when(enabled, |button| button.bg(rgb(0xe5eefc)).border_color(rgb(0x1464ce)).text_color(rgb(0x1157b3)));
         let original = image.clone();
-        let button = self.projection.toggle.track(command(button, cx, move |view, project|
+        let button = button.track_focus(&self.projection.toggle.handle());
+        let button = command(button, cx, move |view, project|
         {
             let field = &mut view.field;
             if view.tab != Tab::Field || field.normal != 2
@@ -96,11 +99,12 @@ impl FieldView
             {
                 field.projection.result = Some(field.read_projection(project, &view.detail, &original));
             }
+            field.projection.toggle.reveal_after_layout(&field.projection.scroll);
             Some(field.projection.toggle.handle())
-        }));
+        });
         let panel = div().w_full().min_w_0().flex().flex_col().gap_1()
             .child(div().flex().child(button));
-        match result
+        let panel = match result
         {
             Some(Ok(overlay)) => panel.child(status("field-projection-state", overlay.caption.clone())),
             Some(Err(error)) =>
@@ -111,6 +115,7 @@ impl FieldView
                     .child(text))
             }
             None => panel,
-        }
+        };
+        self.projection.toggle.track_input(panel)
     }
 }

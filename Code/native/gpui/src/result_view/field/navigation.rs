@@ -48,7 +48,7 @@ impl FieldView
         {
             return false;
         };
-        self.marker = next;
+        self.set_marker(next);
         true
     }
 
@@ -106,7 +106,7 @@ impl FieldView
                 field.read_slice(project, &view.detail);
                 if let Some(image) = &field.image
                 {
-                    field.marker = marker.min(image.samples.len() - 1);
+                    field.set_marker(marker.min(image.samples.len() - 1));
                     return Some(field.plane_focus[index].handle());
                 }
                 field.chart_handle()
@@ -127,7 +127,7 @@ impl FieldView
             {
                 let field = &mut view.field;
                 let step = if index == 0 { total - 1 } else { 1 };
-                field.marker = (field.marker + step) % total;
+                field.set_marker((field.marker + step) % total);
                 Some(field.marker_focus[index].handle())
             })));
         }

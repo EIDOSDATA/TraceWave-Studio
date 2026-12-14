@@ -62,8 +62,14 @@ impl FocusTarget
     /// @brief 초점이 이미 있는 단추를 눌렀을 때도 내용이 달라진 다음 배치에서 위치를 다시 맞춘다.
     pub(super) fn focus_after_layout(&self, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        self.pending.set(Some(scroll.clone()));
+        self.reveal_after_layout(scroll);
         self.focus(window, cx);
+    }
+
+    /// @brief 초점이 같은 단추에 남아 있어도 다음 배치에서 함께 열린 설명까지 노출한다.
+    pub(crate) fn reveal_after_layout(&self, scroll: &ScrollHandle)
+    {
+        self.pending.set(Some(scroll.clone()));
     }
 
     /// @brief Tab, 접근성 명령과 취소 후 초점에 같은 스크롤 기준을 적용한다.
