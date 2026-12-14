@@ -1,39 +1,9 @@
 //! @brief 봉인한 연구 정의·스냅샷과 입력 개정을 읽기 전용으로 대조한다.
 
 use super::*;
-use crate::canonical::sha256;
+use super::super::original::{read_file, snapshot};
 use crate::canonical_bytes;
-use crate::project::read_limited;
-use std::{fs, io};
-
-/// @brief 경로의 각 단계에서 링크를 거부하고 고정된 파일의 크기와 해시를 확인한다.
-fn read_file(root: &Path, relative: &str, reference: &Value, limit: u64) -> Result<Vec<u8>>
-{
-    let expected = reference["bytes"].as_u64().filter(|size| (1..=limit).contains(size))
-        .ok_or(Error::Integrity("연구 원문의 등록 크기가 올바르지 않습니다."))?;
-    let mut path = root.to_path_buf();
-    let mut parts = relative.split('/').peekable();
-    while let Some(part) = parts.next()
-    {
-        path.push(part);
-        let kind = fs::symlink_metadata(&path)?.file_type();
-        if (parts.peek().is_some() && !kind.is_dir()) || (parts.peek().is_none() && !kind.is_file())
-            || path.canonicalize()? != path
-        {
-            return Err(Error::Integrity("연구 원문이 원래 보존 위치와 다릅니다."));
-        }
-    }
-    let raw = read_limited(&path, expected).map_err(|error| match error
-    {
-        Error::Resource(_) => Error::Integrity("연구 원문이 등록된 길이를 넘었습니다."),
-        error => error,
-    })?;
-    if raw.len() as u64 != expected || reference["sha256"] != sha256(&raw)
-    {
-        return Err(Error::Integrity("연구 원문과 등록된 크기 또는 해시가 다릅니다."));
-    }
-    Ok(raw)
-}
+use std::io;
 
 /// @brief 사본의 현재 폴더명과 무관하게 최초의 프로젝트 이름 한 요소만 허용한다.
 fn owner_prefix(reference: &Value, id: Uuid, sweep: bool) -> Result<String>
@@ -48,29 +18,6 @@ fn owner_prefix(reference: &Value, id: Uuid, sweep: bool) -> Result<String>
         return Err(Error::Integrity("연구의 등록 ID와 정의 파일 경로가 다릅니다."));
     }
     Ok(prefix)
-}
-
-/// @brief 전계 연구는 기존 계산의 기준 스냅샷을 재사용하므로 현재 편집 개정과 구별한다.
-fn snapshot(root: &Path, header: &DesktopProjectHeader, state: &State, origin: &Value, prefix: &str) -> Result<()>
-{
-    let revision = identity(&origin["revision_id"])?;
-    let id = identity(&origin["snapshot_id"])?;
-    let artifact = &origin["artifact"];
-    let uri = format!("snapshots/{revision}/{id}/project.json");
-    if origin["project_id"] != json!(header.project_id) || state.quarantined_revisions.contains(&revision)
-        || (artifact["uri"] != uri && artifact["uri"] != format!("{prefix}/{uri}"))
-    {
-        return Err(Error::Integrity("연구 기준의 소유 프로젝트, 개정 또는 스냅샷 경로가 다릅니다."));
-    }
-    let document = header.read_document(root, revision)?;
-    let registered = &header.revisions[&revision];
-    if origin["content_hash"] != canonical_hash(&document)? || origin["schema_version"] != document["schema_version"]
-        || artifact["bytes"] != registered.bytes || artifact["sha256"] != registered.sha256
-    {
-        return Err(Error::Integrity("연구 기준과 원래 입력 개정의 크기 또는 해시가 다릅니다."));
-    }
-    read_file(root, &uri, artifact, registered.bytes)?;
-    Ok(())
 }
 
 /// @brief 봉인한 후보 참조와 등록 당시의 사양을 대조한다. 계산 결과의 수용 여부는 판단하지 않는다.

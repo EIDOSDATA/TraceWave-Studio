@@ -7,6 +7,7 @@ use gpui::px;
 mod cancellation;
 mod measurement;
 mod pcb;
+mod rf;
 mod selection;
 mod study;
 
@@ -22,6 +23,7 @@ pub(super) fn summary(data: &Value) -> &'static str
         Some("selection") => selection::summary(data),
         Some("study") => study::summary(receipt),
         Some("pcb") => pcb::summary(receipt),
+        Some("rf") => rf::summary(receipt),
         Some("attachment") => "측정 첨부 등록 확인 · 원문 크기와 SHA-256이 일치합니다. 측정 기록 적용은 편집 명령 ID로 확인하세요.",
         Some("cancellation") => cancellation::summary(receipt),
         Some("job") if receipt["active"] == true => "작업 접수 확인 · 종료가 기록되지 않았습니다. 다시 실행하지 마세요.",
@@ -43,6 +45,7 @@ pub(super) fn rows(data: &Value, scroll: &gpui::ScrollHandle) -> gpui::Stateful<
         Some("attachment") => "첨부 ID",
         Some("study") => "연구 ID",
         Some("pcb") => "PCB 전송 ID",
+        Some("rf") => "RF 캠페인 ID",
         Some("selection") => "채택 명령 ID",
         Some("edit") => "명령 ID",
         _ => "조회 ID",
@@ -55,6 +58,10 @@ pub(super) fn rows(data: &Value, scroll: &gpui::ScrollHandle) -> gpui::Stateful<
     if kind == Some("pcb")
     {
         rows.extend(pcb::overview(item));
+    }
+    if kind == Some("rf")
+    {
+        rows.extend(rf::overview(item));
     }
     if let Some(id) = data["identity"].as_str()
     {
@@ -85,6 +92,10 @@ pub(super) fn rows(data: &Value, scroll: &gpui::ScrollHandle) -> gpui::Stateful<
     else if kind == Some("pcb")
     {
         rows.extend(pcb::evidence(item));
+    }
+    else if kind == Some("rf")
+    {
+        rows.extend(rf::criteria(item));
     }
     else if kind.is_some() && kind != Some("attachment")
     {
@@ -157,6 +168,10 @@ pub(super) fn rows(data: &Value, scroll: &gpui::ScrollHandle) -> gpui::Stateful<
     if kind == Some("pcb")
     {
         fields.extend(pcb::files(item));
+    }
+    if kind == Some("rf")
+    {
+        fields.extend(rf::history(item));
     }
     div().id("edit-authority-rows").accessibility_id("edit-authority-rows")
         .role(Role::Table).aria_label("요청과 프로젝트 기록").aria_column_count(2).aria_row_count(fields.len() + 1)

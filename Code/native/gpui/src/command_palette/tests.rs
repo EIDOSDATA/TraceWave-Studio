@@ -40,7 +40,7 @@ fn request_search_has_one_read_only_target()
     for query in [
         "영수증", "명령 조회", "작업 접수", "발행 확인", "취소 응답", "후보 채택", "측정 첨부", "첨부 조회",
         "격자 연구", "연구 조회", "적응 연구", "스윕 접수", "PCB 전송", "기판 전송", "조각 접수",
-        "요청 키", "request_key", "Receipt",
+        "RF 검증", "검증 캠페인", "캠페인 취소", "RF 판정", "판정 보고서", "요청 키", "request_key", "Receipt",
     ]
     {
         let choices = matches(query, DesktopShortcuts::default());

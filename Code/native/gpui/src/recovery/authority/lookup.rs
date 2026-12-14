@@ -11,7 +11,7 @@ impl Input
         {
             Self::Identity(text) =>
             {
-                let id = text.trim().parse().map_err(|_| "명령·작업·발행·첨부·연구·PCB 전송 UUID를 입력하십시오.".to_owned())?;
+                let id = text.trim().parse().map_err(|_| "명령·작업·발행·첨부·연구·PCB 전송·RF 캠페인의 UUID를 입력하십시오.".to_owned())?;
                 source.lookup_request_id(id)
             }
             Self::Key(epoch, key) =>
@@ -60,7 +60,7 @@ impl Studio
     pub(crate) fn open_request_lookup(&mut self, source: DesktopRequestSource, return_focus: FocusHandle,
         window: &mut Window, cx: &mut Context<Self>)
     {
-        let query = cx.new(|cx| Note::new("edit-authority-command", "명령·작업·발행·첨부·연구·PCB 전송 ID", cx).with_tab_index(7));
+        let query = cx.new(|cx| Note::new("edit-authority-command", "명령·작업·발행·첨부·연구·PCB 전송·RF 캠페인 ID", cx).with_tab_index(7));
         let epoch = cx.new(|cx| Note::new("edit-authority-epoch", "요청 키 발급 구간 UUID", cx).with_tab_index(7));
         let key = cx.new(|cx| Note::new("edit-authority-key", "보낸 요청 키", cx).with_tab_index(8));
         let observers = [&query, &epoch, &key].into_iter().map(|note| cx.observe(note, |studio, _, cx|
