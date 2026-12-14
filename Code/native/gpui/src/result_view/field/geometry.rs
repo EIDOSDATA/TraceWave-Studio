@@ -3,6 +3,9 @@
 use super::PlaneImage;
 use gpui::{Bounds, Pixels, Point, Window, fill, point, px, rgb, size};
 
+#[cfg(test)]
+mod tests;
+
 /// @brief 이웃 표본의 중간점을 경계로 삼고 양 끝은 반 칸씩 연장한다.
 pub(super) fn edges(coordinates: &[f64]) -> Option<Vec<f64>>
 {
@@ -31,27 +34,29 @@ pub(super) fn heat(level: f64) -> gpui::Rgba
 
 impl PlaneImage
 {
-    /// @brief 두 축의 물리 축척을 맞추되 한 위치만 있는 축은 16 DIP 표식으로 나타낸다.
-    fn scale(&self, bounds: Bounds<Pixels>) -> f64
+    /// @brief 잘라낸 한 칸도 이웃과의 실제 경계로 축척을 맞추고 원문부터 한 점인 축만 16 DIP로 표시한다.
+    fn scale(&self, bounds: Bounds<Pixels>, axis: usize) -> f64
     {
+        if self.dimensions[axis] == 1
+        {
+            return 16.;
+        }
         let limits = [(&self.u_edges, bounds.size.width), (&self.v_edges, bounds.size.height)];
-        limits.into_iter().filter(|(edges, _)| edges.len() > 2)
-            .map(|(edges, pixels)| f64::from(pixels - px(20.)) / (edges[edges.len() - 1] - edges[0]))
+        limits.into_iter().zip(self.dimensions).filter(|(_, count)| *count > 1)
+            .map(|((edges, pixels), _)| f64::from(pixels - px(20.)) / (edges[edges.len() - 1] - edges[0]))
             .reduce(f64::min).unwrap_or(1.).max(0.)
     }
 
     pub(super) fn x(&self, bounds: Bounds<Pixels>, coordinate: f64) -> Pixels
     {
         let center = f64::midpoint(self.u_edges[0], self.u_edges[self.u.len()]);
-        let scale = if self.u.len() == 1 { 16. } else { self.scale(bounds) };
-        bounds.center().x + px(((coordinate - center) * scale) as f32)
+        bounds.center().x + px(((coordinate - center) * self.scale(bounds, 0)) as f32)
     }
 
     pub(super) fn y(&self, bounds: Bounds<Pixels>, coordinate: f64) -> Pixels
     {
         let center = f64::midpoint(self.v_edges[0], self.v_edges[self.v.len()]);
-        let scale = if self.v.len() == 1 { 16. } else { self.scale(bounds) };
-        bounds.center().y - px(((coordinate - center) * scale) as f32)
+        bounds.center().y - px(((coordinate - center) * self.scale(bounds, 1)) as f32)
     }
 
     /// @brief 단면 밖의 여백을 누르면 현재 마커를 유지한다.

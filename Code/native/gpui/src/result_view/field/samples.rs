@@ -1,10 +1,11 @@
-//! @brief 원본 단면의 모든 행을 순서대로 읽어 좌표와 복소 표본을 함께 검증한다.
+//! @brief 관심 영역만 행 순서로 읽고 표본 번호와 좌표를 원본 단면에 대조한다.
+
+mod region;
 
 use super::{AXES, IN_PLANE_AXES, array, geometry::edges};
+pub(super) use region::Region;
 use serde_json::{Value, json};
 
-/// @brief 공개 응답의 256 KiB 한도 안에서 복소수와 위상 배열까지 한 번에 읽을 표본 수다.
-const PAGE_SAMPLES: usize = 1024;
 const INVALID: &str = "봉인 단면의 원본, 좌표 또는 복소 표본 격자가 기록 정보와 다릅니다.";
 
 #[derive(Clone, Copy)]
@@ -46,6 +47,8 @@ impl Sample
 
 pub(super) struct PlaneImage
 {
+    pub(super) dimensions: [usize; 2],
+    pub(super) region: Region,
     pub(super) u: Vec<f64>,
     pub(super) v: Vec<f64>,
     pub(super) u_edges: Vec<f64>,
@@ -56,67 +59,75 @@ pub(super) struct PlaneImage
     pub(super) position_mm: f64,
 }
 
+/// @brief 같은 길이의 다른 구간이나 축이 응답에 섞이면 해당 단면 전체를 거절한다.
+fn matches_axis(axis: &Value, coordinates: &Value, indices: &Value, start: usize, count: usize) -> bool
+{
+    let indices = array(indices);
+    indices.len() == count && indices.iter().enumerate().all(|(offset, index)| *index == start + offset)
+        && array(coordinates) == &array(axis)[start..start + count]
+}
+
 impl PlaneImage
 {
-    /// @brief 긴 축도 끝점을 생략하지 않고 연속 행으로 나누며 전체 단면에서 색 범위를 구한다.
+    /// @brief 셀 경계는 원래 격자의 이웃으로 정하고 색 범위는 요청한 영역의 유한한 표본에서 구한다.
     pub(super) fn read(
-        monitor: &Value, component: &Value, normal: usize, plane: usize,
+        monitor: &Value, component: &Value, normal: usize, plane: usize, region: Region,
         mut fetch: impl FnMut(&Value) -> Result<Value, String>,
     ) -> Result<Self, String>
     {
-        let [u_axis, v_axis] = IN_PLANE_AXES[normal];
+        let [u_axis, v_axis] = *IN_PLANE_AXES.get(normal).ok_or(INVALID)?;
         let coordinates = &component["coordinates_mm"];
-        let axis = |key: &str| -> Result<Vec<f64>, String>
-        {
-            serde_json::from_value(coordinates[key].clone()).map_err(|_| INVALID.to_owned())
-        };
-        let u = axis(u_axis)?;
-        let v = axis(v_axis)?;
-        let u_edges = edges(&u).ok_or(INVALID)?;
-        let v_edges = edges(&v).ok_or(INVALID)?;
-        let position_mm = coordinates[AXES[normal]][plane].as_f64().ok_or(INVALID)?;
-        let frequency_hz = monitor["frequency_hz"][0].as_f64().filter(|value| *value > 0.).ok_or(INVALID)?;
-        let page_rows = PAGE_SAMPLES / u.len();
-        if page_rows == 0 || !monitor["source_ref"]["sha256"].is_string()
+        let dimensions = [u_axis, v_axis].map(|key| array(&coordinates[key]).len());
+        if !region.fits(dimensions[0], dimensions[1]) || !monitor["source_ref"]["sha256"].is_string()
         {
             return Err(INVALID.to_owned());
         }
-        let mut samples = Vec::with_capacity(u.len() * v.len());
-        for start in (0..v.len()).step_by(page_rows)
+        let axis = |key: &str, start: usize, count: usize| -> Result<_, String>
         {
-            let rows = page_rows.min(v.len() - start);
+            let line: Vec<f64> = serde_json::from_value(coordinates[key].clone()).map_err(|_| INVALID)?;
+            let boundaries = edges(&line).ok_or(INVALID)?;
+            let end = start + count;
+            Ok((line[start..end].to_vec(), boundaries[start..=end].to_vec()))
+        };
+        let (u, u_edges) = axis(u_axis, region.u_start, region.u_count)?;
+        let (v, v_edges) = axis(v_axis, region.v_start, region.v_count)?;
+        let position_mm = coordinates[AXES[normal]][plane].as_f64().ok_or(INVALID)?;
+        let frequency_hz = monitor["frequency_hz"][0].as_f64().filter(|value| *value > 0.).ok_or(INVALID)?;
+        let mut samples = Vec::with_capacity(u.len() * v.len());
+        for Region { u_start, u_count, v_start, v_count } in region.pages()
+        {
             let selection = json!({
                 "monitor_id": monitor["monitor_id"], "frequency_index": 0, "component": component["component"],
                 "plane": {"normal_axis": AXES[normal], "index": plane},
-                "roi": {"u_start": 0, "u_count": u.len(), "v_start": start, "v_count": rows}, "stride": 1,
+                "roi": {"u_start":u_start, "u_count":u_count, "v_start":v_start, "v_count":v_count}, "stride": 1,
             });
             let page = fetch(&selection)?;
             if page["selection"] != selection || page["source_ref"] != monitor["source_ref"]
                 || page["unit"] != monitor["unit"] || page["frequency_hz"] != monitor["frequency_hz"][0]
                 || page["normal_position_mm"] != coordinates[AXES[normal]][plane]
                 || page["u_axis"] != u_axis || page["v_axis"] != v_axis
-                || page["u_coordinates_mm"] != coordinates[u_axis]
-                || array(&page["v_coordinates_mm"]) != &array(&coordinates[v_axis])[start..start + rows]
+                || !matches_axis(&coordinates[u_axis], &page["u_coordinates_mm"], &page["u_indices"], u_start, u_count)
+                || !matches_axis(&coordinates[v_axis], &page["v_coordinates_mm"], &page["v_indices"], v_start, v_count)
             {
                 return Err(INVALID.to_owned());
             }
             for key in ["values_ri", "magnitude", "phase_deg", "state"]
             {
                 let grid = array(&page[key]);
-                if grid.len() != rows || grid.iter().any(|row| array(row).len() != u.len())
+                if grid.len() != v_count || grid.iter().any(|row| array(row).len() != u_count)
                 {
                     return Err(INVALID.to_owned());
                 }
             }
-            for row in 0..rows
+            for row in 0..v_count
             {
-                for column in 0..u.len()
+                for column in 0..u_count
                 {
                     samples.push(Sample::read(&page, row, column).ok_or(INVALID)?);
                 }
             }
         }
         let peak = samples.iter().filter_map(|sample| sample.magnitude).reduce(f64::max);
-        Ok(Self { u, v, u_edges, v_edges, samples, peak, frequency_hz, position_mm })
+        Ok(Self { dimensions, region, u, v, u_edges, v_edges, samples, peak, frequency_hz, position_mm })
     }
 }

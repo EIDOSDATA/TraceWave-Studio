@@ -1,23 +1,32 @@
 //! @brief 실제 조회와 같은 행 분할, 비균일 좌표, 단면 끝점과 결측 표본을 검증한다.
 
-use super::{PlaneImage, geometry::edges, navigation::marker_index, properties::region};
+use super::{PlaneImage, geometry::edges, navigation::marker_index, properties::region, samples::Region};
 use gpui::{Bounds, point, px, size};
 use serde_json::{Value, json};
 
-/// @brief 고정한 모니터와 좌표로 실제 단면 판독 함수를 호출하고 개별 응답을 변형할 수 있게 한다.
-fn read(u: &[f64], v: &[f64], mut change: impl FnMut(&mut Value)) -> Result<PlaneImage, String>
+/// @brief 전체 단면을 명시적으로 선택한 경우에도 기존 행과 표본 번호를 유지한다.
+fn read(u: &[f64], v: &[f64], change: impl FnMut(&mut Value)) -> Result<PlaneImage, String>
+{
+    read_region(u, v, Region::full(u.len(), v.len()), change)
+}
+
+/// @brief 고정한 모니터의 원문 표본 번호를 크기로 사용해 실제 조회의 부분 응답을 재현한다.
+fn read_region(u: &[f64], v: &[f64], region: Region, mut change: impl FnMut(&mut Value)) -> Result<PlaneImage, String>
 {
     let monitor = json!({"monitor_id":"probe_magnetic","unit":"A*s/m","frequency_hz":[2.5e9],
         "source_ref":{"uri":"excitation-1/pcb_probe_H.h5","sha256":"original"}});
     let component = json!({"component":"z","coordinates_mm":{"x":u,"y":v,"z":[1.5]}});
-    PlaneImage::read(&monitor, &component, 2, 0, |selection|
+    PlaneImage::read(&monitor, &component, 2, 0, region, |selection|
     {
         let roi = &selection["roi"];
+        let left = roi["u_start"].as_u64().unwrap() as usize;
+        let columns = roi["u_count"].as_u64().unwrap() as usize;
         let start = roi["v_start"].as_u64().unwrap() as usize;
         let rows = roi["v_count"].as_u64().unwrap() as usize;
+        assert!(columns * rows <= 1024);
         let magnitudes: Vec<Vec<_>> = (start..start + rows).map(|row|
         {
-            (0..u.len()).map(|column| (1 + row * u.len() + column) as f64).collect()
+            (left..left + columns).map(|column| (1 + row * u.len() + column) as f64).collect()
         }).collect();
         let values: Vec<Vec<_>> = magnitudes.iter().map(|row|
         {
@@ -26,13 +35,95 @@ fn read(u: &[f64], v: &[f64], mut change: impl FnMut(&mut Value)) -> Result<Plan
         let mut page = json!({
             "selection":selection, "source_ref":monitor["source_ref"], "frequency_hz":2.5e9, "unit":"A*s/m",
             "u_axis":"x", "v_axis":"y", "normal_position_mm":1.5,
-            "u_coordinates_mm":u, "v_coordinates_mm":&v[start..start + rows],
-            "magnitude":magnitudes, "values_ri":values, "phase_deg":vec![vec![0.;u.len()];rows],
-            "state":vec![vec!["valid";u.len()];rows],
+            "u_indices":(left..left + columns).collect::<Vec<_>>(), "v_indices":(start..start + rows).collect::<Vec<_>>(),
+            "u_coordinates_mm":&u[left..left + columns], "v_coordinates_mm":&v[start..start + rows],
+            "magnitude":magnitudes, "values_ri":values, "phase_deg":vec![vec![0.;columns];rows],
+            "state":vec![vec!["valid";columns];rows],
         });
         change(&mut page);
         Ok(page)
     })
+}
+
+/// @brief 첫 조회는 각 축의 최대 32칸이며 작은 축에는 없는 좌표를 덧붙이지 않는다.
+#[test]
+fn initial_region_only_reads_the_first_window()
+{
+    assert_eq!(Region::initial(3, 41), Region::full(3, 32));
+    assert_eq!(Region::initial(42, 4), Region::full(32, 4));
+    let axis: Vec<_> = (0..49).map(f64::from).collect();
+    let mut pages = 0;
+    let image = read_region(&axis, &axis, Region::initial(49, 49), |page|
+    {
+        pages += 1;
+        assert_eq!(page["selection"]["roi"], json!({"u_start":0,"u_count":32,"v_start":0,"v_count":32}));
+        assert_eq!(page["selection"]["stride"], 1);
+    }).unwrap();
+    assert_eq!(pages, 1);
+    assert_eq!(image.dimensions, [49, 49]);
+    assert_eq!(image.samples.len(), 1024);
+    assert_eq!(image.peak, Some(1551.));
+}
+
+/// @brief 비균일 격자에서 한 행만 선택해도 바깥 이웃과의 중점 경계를 잘라 쓰고 원문 표본만 읽는다.
+#[test]
+fn partial_region_preserves_original_edges_indices_and_peak()
+{
+    let u = [0., 2., 3., 7., 15.];
+    let v = [-3., 1., 2.];
+    let region = Region { u_start: 2, u_count: 2, v_start: 1, v_count: 1 };
+    let image = read_region(&u, &v, region, |page|
+    {
+        assert_eq!(page["selection"]["roi"], json!({"u_start":2,"u_count":2,"v_start":1,"v_count":1}));
+    }).unwrap();
+    assert_eq!(image.region, region);
+    assert_eq!(image.u, [3., 7.]);
+    assert_eq!(image.v, [1.]);
+    assert_eq!(image.u_edges, [2.5, 5., 11.]);
+    assert_eq!(image.v_edges, [-1., 1.5]);
+    assert_eq!(image.samples[0].complex, Some([8., 0.]));
+    assert_eq!(image.peak, Some(9.));
+    for path in ["/selection/roi/u_start", "/u_indices/0", "/v_indices/0", "/u_coordinates_mm/0", "/v_coordinates_mm/0"]
+    {
+        assert!(read_region(&u, &v, region, |page|
+        {
+            *page.pointer_mut(path).unwrap() = json!(0);
+        }).is_err());
+    }
+}
+
+/// @brief 한 행을 두 요청으로 나눠도 다음 행이 바로 이어지고 마지막 열이 누락되지 않는다.
+#[test]
+fn wide_region_keeps_row_order_across_horizontal_pages()
+{
+    let u: Vec<_> = (0..1027).map(f64::from).collect();
+    let region = Region { u_start: 2, u_count: 1025, v_start: 1, v_count: 2 };
+    let mut starts = Vec::new();
+    let image = read_region(&u, &[0., 1., 2.], region, |page|
+    {
+        let roi = &page["selection"]["roi"];
+        starts.push((roi["u_start"].as_u64().unwrap(), roi["v_start"].as_u64().unwrap()));
+    }).unwrap();
+    assert_eq!(starts, [(2, 1), (1026, 1), (2, 2), (1026, 2)]);
+    assert_eq!(image.samples.len(), 2050);
+    assert_eq!(image.samples[1024].complex, Some([2054., 0.]));
+    assert_eq!(image.samples[1025].complex, Some([2057., 0.]));
+    assert_eq!(image.peak, Some(3081.));
+}
+
+/// @brief 빈 영역, 끝점 초과와 정수 넘침을 원문 조회 전에 모두 거절한다.
+#[test]
+fn invalid_region_never_fetches_a_page()
+{
+    let full = Region::full(2, 2);
+    for region in [
+        Region::full(0, 1), Region::full(1, 0), Region { u_start: 1, ..full }, Region { v_start: 1, ..full },
+        Region { u_start: usize::MAX, ..full }, Region { v_start: usize::MAX, ..full },
+    ]
+    {
+        assert!(read_region(&[0., 1.], &[0., 1.], region, |_| panic!("잘못된 범위 조회")).is_err());
+    }
+    assert!(!Region::full(usize::MAX, 2).fits(usize::MAX, 2));
 }
 
 /// @brief 64×64 격자의 마지막 점과 두 페이지의 경계도 원본 그대로 표시한다.
@@ -146,4 +237,18 @@ fn requested_region_keeps_a_scalar_normal_or_an_interval()
     assert_eq!(region(&request), "요청 영역 (mm) · X 21…25 · Y 4…7 · Z 2");
     request["z"] = json!([2.5,3.]);
     assert!(region(&request).ends_with("Z 2.5…3"));
+}
+
+/// @brief 단위를 변환한 좌표에서 끝자리만 정돈하고 실제로 다른 인접 표본과 작은 값은 구분한다.
+#[test]
+fn coordinate_label_preserves_close_samples()
+{
+    use super::layout::millimeters;
+
+    let axis = [1e-15, 4.500000000000001, 6.500000000000001];
+    assert_eq!(millimeters(&axis, 0), axis[0].to_string());
+    assert_eq!(millimeters(&axis, 1), "4.5");
+    assert_eq!(millimeters(&axis, 2), "6.5");
+    let close = [4.5, 4.500000000000001];
+    assert_ne!(millimeters(&close, 0), millimeters(&close, 1));
 }

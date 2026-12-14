@@ -5,7 +5,7 @@ use crate::result_view::workbench::command;
 use crate::workspace::{control, named_control};
 use gpui::{Context, Div, Stateful, div, prelude::*, px, rgb};
 
-/// @brief 방향키는 현재 행과 열의 끝에서 멈추며 Home과 End는 전체 단면의 양 끝을 고른다.
+/// @brief 방향키는 현재 행과 열의 끝에서 멈추며 Home과 End는 표시 범위의 양 끝을 고른다.
 pub(super) fn marker_index(current: usize, columns: usize, rows: usize, key: &str) -> Option<usize>
 {
     let total = columns.checked_mul(rows)?;
@@ -58,7 +58,7 @@ impl FieldView
         let components = self.components().enumerate().map(|(index, (_, component))|
         {
             let name = component["label"].as_str().unwrap_or("미정");
-            let button = choice(format!("field-component-{index}"), name, 54 + index as isize, index == self.component);
+            let button = choice(format!("field-component-{index}"), name, 60 + index as isize, index == self.component);
             self.components_focus[index].track(command(button, cx, move |view, project|
             {
                 let field = &mut view.field;
@@ -73,7 +73,7 @@ impl FieldView
         let row = div().flex().flex_wrap().gap_1().children(components);
         let planes = PLANES.into_iter().enumerate().map(|(normal, (id, name))|
         {
-            let button = choice(id.to_owned(), name, 60 + normal as isize, normal == self.normal);
+            let button = choice(id.to_owned(), name, 66 + normal as isize, normal == self.normal);
             self.normal_focus[normal].track(command(button, cx, move |view, project|
             {
                 let field = &mut view.field;
@@ -96,7 +96,7 @@ impl FieldView
         let mut row = div().flex().flex_wrap().gap_1();
         for (index, (id, title)) in buttons.into_iter().enumerate()
         {
-            let button = control(id, title, 63 + index as isize);
+            let button = control(id, title, 69 + index as isize);
             row = row.child(self.plane_focus[index].track(command(button, cx, move |view, project|
             {
                 let field = &mut view.field;
@@ -122,7 +122,7 @@ impl FieldView
         let mut row = div().flex().flex_wrap().gap_1();
         for (index, (id, title)) in buttons.into_iter().enumerate()
         {
-            let button = control(id, title, 66 + index as isize);
+            let button = control(id, title, 72 + index as isize);
             row = row.child(self.marker_focus[index].track(command(button, cx, move |view, _|
             {
                 let field = &mut view.field;

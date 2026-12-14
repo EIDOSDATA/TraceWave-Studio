@@ -7,6 +7,25 @@ use std::rc::Rc;
 
 const RAMP_STEPS: usize = 24;
 
+/// @brief 단위 변환에서 생긴 끝자리 오차만 표시에서 줄인다. 근접 표본이 같아 보이면 원래 자릿수를 유지한다.
+pub(super) fn millimeters(axis: &[f64], index: usize) -> String
+{
+    let value = axis[index];
+    let number = format!("{value:.12}");
+    let rounded = number.parse::<f64>().unwrap_or(value);
+    let distinct = |neighbor: &f64| format!("{neighbor:.12}") != number;
+    if (rounded - value).abs() <= 2. * f64::EPSILON * value.abs()
+        && index.checked_sub(1).and_then(|i| axis.get(i)).is_none_or(distinct)
+        && axis.get(index + 1).is_none_or(distinct)
+    {
+        rounded.to_string()
+    }
+    else
+    {
+        value.to_string()
+    }
+}
+
 impl FieldView
 {
     /// @brief 필드가 없거나 봉인 검증에 실패한 경우 수치와 그리기 영역을 제거한다.
@@ -54,9 +73,11 @@ impl FieldView
         let columns = image.u.len();
         let rows = image.v.len();
         let extent = format!("{u_axis} {}…{} mm · {v_axis} {}…{} mm",
-            image.u[0], image.u[columns - 1], image.v[0], image.v[rows - 1]);
+            millimeters(&image.u, 0), millimeters(&image.u, columns - 1),
+            millimeters(&image.v, 0), millimeters(&image.v, rows - 1));
         let coordinate = format!("{u_axis} {} mm · {v_axis} {} mm · 표본 {}번 · 총 {}개",
-            image.u[self.marker % columns], image.v[self.marker / columns], self.marker + 1, image.samples.len());
+            millimeters(&image.u, self.marker % columns), millimeters(&image.v, self.marker / columns),
+            self.marker + 1, image.samples.len());
         let point = image.samples[self.marker];
         let value = match point.complex
         {
@@ -66,7 +87,8 @@ impl FieldView
         let phase = point.phase.map_or_else(|| "위상 미정".to_owned(), |degree| format!("위상 {degree:.8}°"));
         let magnitude = point.magnitude.map_or_else(|| "크기 미정".to_owned(), |size| format!("크기 {size:.8e} {unit}"));
         let frequency = format!("기록 {:.9} GHz · {columns}×{rows} 표본 · 격자 간격 1칸", image.frequency_hz / 1e9);
-        let caption = format!("{title} · {frequency} · {extent} · 선택 {coordinate} · {value} · {magnitude} · {phase}");
+        let selected = image.selected_range(&u_axis, &v_axis);
+        let caption = format!("{title} · {selected} · {frequency} · {extent} · 선택 {coordinate} · {value} · {magnitude} · {phase}");
         let graph = div().flex_1().min_w(px(244.)).max_w_full().flex().flex_col().gap_1()
             .child(status("field-axis-directions", format!("오른쪽 +{u_axis} · 위쪽 +{v_axis}")))
             .child(self.heatmap(image.clone(), caption, cx))
@@ -76,6 +98,7 @@ impl FieldView
             .role(Role::Group).aria_label("기록한 필드 표본")
             .w(px(214.)).max_w_full().flex_none().flex().flex_col().gap_2().p_2()
             .bg(rgb(0xf4f7fb)).border_1().border_color(rgb(0xd5deea))
+            .child(status("field-roi-selected", selected).text_color(rgb(0x1157b3)))
             .child(status("field-frequency", frequency))
             .child(legend(image, unit))
             .child(status("field-marker-coordinates", coordinate).text_color(rgb(0x1157b3)))
@@ -145,8 +168,9 @@ fn legend(image: &PlaneImage, unit: &str) -> Div
 {
     let title = match image.peak
     {
+        Some(peak) if image.is_subset() => format!("표시 영역 크기 축 0 … {peak:.8e} {unit}"),
         Some(peak) => format!("단면 크기 축 0 … {peak:.8e} {unit}"),
-        None => "유한한 단면 크기 미기록".to_owned(),
+        None => "표시 영역에 유한한 크기 미기록".to_owned(),
     };
     div().flex().flex_col().gap_1().child(status("field-scale", title))
         .when(image.peak.is_some_and(|peak| peak > 0.), |column|

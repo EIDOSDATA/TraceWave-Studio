@@ -13,6 +13,7 @@ mod layout;
 mod navigation;
 mod outline;
 mod projection;
+mod roi;
 mod properties;
 mod samples;
 
@@ -31,6 +32,7 @@ pub(super) struct FieldView
     description: Value,
     image: Option<Rc<PlaneImage>>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    editor: Option<roi::Editor>,
     component: usize,
     normal: usize,
     plane: usize,
@@ -53,16 +55,17 @@ impl FieldView
             description: Value::Null,
             image: None,
             bounds: Rc::default(),
+            editor: None,
             component: 0,
             normal: 2,
             plane: 0,
             marker: 0,
             error: None,
-            components_focus: std::array::from_fn(|index| FocusTarget::new(54 + index as isize, window, cx)),
-            normal_focus: std::array::from_fn(|index| FocusTarget::new(60 + index as isize, window, cx)),
-            plane_focus: [63, 64].map(|order| FocusTarget::new(order, window, cx)),
-            chart_focus: FocusTarget::new(65, window, cx),
-            marker_focus: [66, 67].map(|order| FocusTarget::new(order, window, cx)),
+            components_focus: std::array::from_fn(|index| FocusTarget::new(60 + index as isize, window, cx)),
+            normal_focus: std::array::from_fn(|index| FocusTarget::new(66 + index as isize, window, cx)),
+            plane_focus: [69, 70].map(|order| FocusTarget::new(order, window, cx)),
+            chart_focus: FocusTarget::new(71, window, cx),
+            marker_focus: [72, 73].map(|order| FocusTarget::new(order, window, cx)),
             projection: projection::Projection::new(window, cx),
         }
     }
@@ -72,6 +75,7 @@ impl FieldView
     {
         self.description = Value::Null;
         self.clear_slice();
+        self.editor = None;
         self.component = 0;
         self.normal = 2;
         self.plane = 0;
@@ -136,9 +140,17 @@ impl FieldView
         })
     }
 
+    /// @brief 성분 또는 단면 방향이 달라지면 새 격자의 첫 표본에서 조회 범위를 정한다.
     fn open_center(&mut self, project: &Project, detail: &Value)
     {
         self.plane = self.plane_count() / 2;
+        let editor = self.components().nth(self.component).and_then(|(_, component)|
+        {
+            let axes = IN_PLANE_AXES[self.normal];
+            let dimensions = axes.map(|axis| array(&component["coordinates_mm"][axis]).len());
+            roi::Editor::new(dimensions, axes)
+        });
+        self.editor = editor;
         self.read_slice(project, detail);
     }
 
@@ -151,7 +163,12 @@ impl FieldView
             self.error = Some("기록한 필드 성분을 찾을 수 없습니다.".to_owned());
             return;
         };
-        let image = PlaneImage::read(monitor, component, self.normal, self.plane, |selection|
+        let Some(editor) = &self.editor else
+        {
+            self.error = Some("선택한 성분의 단면 좌표를 확인할 수 없습니다.".to_owned());
+            return;
+        };
+        let image = PlaneImage::read(monitor, component, self.normal, self.plane, editor.applied, |selection|
         {
             project.read_pinned_fields(&detail["source"], &detail["pin"], FieldQuery::Page(selection))
                 .map_err(|error| error.to_string())

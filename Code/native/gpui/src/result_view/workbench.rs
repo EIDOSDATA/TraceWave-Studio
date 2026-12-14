@@ -57,6 +57,14 @@ impl ResultView
         let workbench = div().id("results-workbench").flex().flex_col().flex_1().min_h_0().w_full()
             .child(self.tabs(cx).flex_none().w_full().bg(rgb(0xffffff))
                 .px_2().py_1().border_b_1().border_color(rgb(0xd5deea)));
+        let workbench = if self.tab == Tab::Field && !self.detail.is_null()
+        {
+            workbench.children(self.field.toolbar(cx))
+        }
+        else
+        {
+            workbench
+        };
         if !self.docked()
         {
             return workbench.child(content.child(self.related_views(project, cx)));

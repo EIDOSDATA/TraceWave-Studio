@@ -174,7 +174,8 @@ fn clip(a: Vertex, b: Vertex, roi: Region) -> Option<Segment>
 mod tests
 {
     use super::{MAX_VERTICES, Outline, PlaneImage, append_edges, clip};
-    use serde_json::json;
+    use super::super::samples::Region;
+    use serde_json::{Value, json};
 
     /// @brief 양 끝이 밖인 선분과 뒤집힌 대각선, 경계와 평행한 선분을 확인한다.
     #[test]
@@ -199,12 +200,13 @@ mod tests
         assert_eq!(lines, vec![[[1., 2.], [3., 2.]], [[3., 3.], [1., 3.]]]);
     }
 
-    /// @brief 실제 셀 가장자리와 단면을 사용하며 잘못된 입력은 일부만 표시하지 않는다.
-    #[test]
-    fn projection_uses_cell_edges_and_rejects_invalid_input()
+    /// @brief 비균일 격자의 셀 경계와 투영 원본의 mm 좌표를 분리해 준비한다.
+    fn full_image() -> (PlaneImage, Value)
     {
-        let mut image = PlaneImage
+        let image = PlaneImage
         {
+            dimensions: [3, 2],
+            region: Region::full(3, 2),
             u: vec![1., 2., 4.],
             v: vec![1., 3.],
             u_edges: vec![0.5, 1.5, 3., 5.],
@@ -216,6 +218,28 @@ mod tests
         };
         let data = json!({"board_bounds_mm":[[0,6],[0,5]],"frequency_hz":2.5e9,"position_mm":2,
             "sheets":[{"polygons_mm":[[[0,1],[6,1],[6,3],[0,3]]]}]});
+        (image, data)
+    }
+
+    /// @brief 첫 열이 잘려도 남은 첫 열의 왼쪽 경계는 생략한 이웃과의 중점이다.
+    #[test]
+    fn cropped_projection_uses_original_boundaries()
+    {
+        let (mut image, data) = full_image();
+        image.region.u_start = 1;
+        image.region.u_count = 2;
+        image.u.remove(0);
+        image.u_edges.remove(0);
+        let outline = Outline::read(&data, &image).unwrap();
+        assert_eq!(outline.board, vec![[[1.5, 0.], [5., 0.]]]);
+        assert_eq!(outline.copper, vec![[[1.5, 1.], [5., 1.]], [[5., 3.], [1.5, 3.]]]);
+    }
+
+    /// @brief 실제 셀 가장자리와 단면을 사용하며 잘못된 입력은 일부만 표시하지 않는다.
+    #[test]
+    fn projection_uses_cell_edges_and_rejects_invalid_input()
+    {
+        let (mut image, data) = full_image();
         let outline = Outline::read(&data, &image).unwrap();
         assert_eq!(outline.board, vec![[[0.5, 0.], [5., 0.]]]);
         assert_eq!(outline.copper[0], [[0.5, 1.], [5., 1.]]);

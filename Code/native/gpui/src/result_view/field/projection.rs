@@ -29,7 +29,7 @@ impl Projection
     {
         Self
         {
-            toggle: FocusTarget::new(68, window, cx),
+            toggle: FocusTarget::new(74, window, cx),
             result: None,
         }
     }
@@ -76,7 +76,7 @@ impl FieldView
             Some(Err(_)) => "기판 상면 투영 다시 확인",
             None => "기판 상면 투영 켜기",
         };
-        let button = control("field-projection-toggle", title, 68).aria_expanded(result.is_some())
+        let button = control("field-projection-toggle", title, 74).aria_expanded(result.is_some())
             .when(enabled, |button| button.bg(rgb(0xe5eefc)).border_color(rgb(0x1464ce)).text_color(rgb(0x1157b3)));
         let original = image.clone();
         let button = self.projection.toggle.track(command(button, cx, move |view, project|
