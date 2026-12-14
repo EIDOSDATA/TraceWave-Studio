@@ -46,6 +46,7 @@ mod scenario_editor;
 mod installation_editor;
 mod part_editor;
 mod study_progress;
+pub(super) use study_progress::state as study_state_label;
 mod target_band;
 
 use draw_geometry::Tool;

@@ -98,7 +98,7 @@ fn text(value: &Value) -> &str
 }
 
 /// @brief 연구 상태와 개별 작업 단계를 한국어로 표시한다.
-fn state(value: &Value) -> &str
+pub(crate) fn state(value: &Value) -> &str
 {
     match value.as_str()
     {

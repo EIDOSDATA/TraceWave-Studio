@@ -7,6 +7,7 @@ use gpui::px;
 mod cancellation;
 mod measurement;
 mod selection;
+mod study;
 
 /// @brief 영수증을 찾지 못했다는 사실을 미접수 또는 재시도 허가로 바꾸지 않는다.
 pub(super) fn summary(data: &Value) -> &'static str
@@ -18,6 +19,7 @@ pub(super) fn summary(data: &Value) -> &'static str
         Some("edit") if receipt["revision"] == data["head"] => "편집 영수증 확인 · 현재 개정에 반영됐습니다. 저장본과 다릅니다.",
         Some("edit") => "편집 영수증 확인 · 이후 개정이 있습니다.",
         Some("selection") => selection::summary(data),
+        Some("study") => study::summary(receipt),
         Some("attachment") => "측정 첨부 등록 확인 · 원문 크기와 SHA-256이 일치합니다. 측정 기록 적용은 편집 명령 ID로 확인하세요.",
         Some("cancellation") => cancellation::summary(receipt),
         Some("job") if receipt["active"] == true => "작업 접수 확인 · 종료가 기록되지 않았습니다. 다시 실행하지 마세요.",
@@ -37,11 +39,16 @@ pub(super) fn rows(data: &Value, scroll: &gpui::ScrollHandle) -> gpui::Stateful<
         Some("job" | "cancellation") => "작업 ID",
         Some("publication") => "발행 ID",
         Some("attachment") => "첨부 ID",
+        Some("study") => "연구 ID",
         Some("selection") => "채택 명령 ID",
         Some("edit") => "명령 ID",
         _ => "조회 ID",
     };
     let mut rows = Vec::new();
+    if kind == Some("study")
+    {
+        rows.extend(study::overview(item));
+    }
     if let Some(id) = data["identity"].as_str()
     {
         rows.push(("edit-authority-identity", identity, id.to_owned()));
@@ -64,12 +71,17 @@ pub(super) fn rows(data: &Value, scroll: &gpui::ScrollHandle) -> gpui::Stateful<
         ("edit-authority-saved", "저장 개정", text(&data["saved"])),
         ("edit-authority-head", "현재 등록 개정", text(&data["head"])),
     ]);
-    if kind.is_some() && kind != Some("attachment")
+    if kind == Some("study")
+    {
+        rows.push(("edit-authority-input", "연구 기준 개정", text(&item["input"])));
+    }
+    else if kind.is_some() && kind != Some("attachment")
     {
         rows.push(("edit-authority-input", "입력 개정", text(&item["input"])));
     }
     match kind
     {
+        Some("study") => rows.extend(study::evidence(item)),
         Some("selection") =>
         {
             rows.push(("edit-authority-applied", "사본 채택 개정", text(&item["revision"])));
