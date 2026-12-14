@@ -38,7 +38,7 @@ fn extent(values: impl Iterator<Item = f64>) -> Option<[f64; 2]>
 }
 
 /// @brief 주파수별 결측 위치를 유지하고 표시 가능한 크기가 전혀 없을 때는 빈 상태를 반환한다.
-fn plots(lines: Vec<OverlayLine>) -> Option<Vec<(usize, u32, Plot)>>
+pub(super) fn plots(lines: Vec<OverlayLine>) -> Option<Vec<(usize, u32, Plot)>>
 {
     let horizontal = extent(lines.iter().flat_map(|line| line.points.iter().map(|point| point.0)))?;
     let [low, high] = extent(lines.iter().flat_map(|line| line.points.iter().filter_map(|point| point.1)))?;

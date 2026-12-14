@@ -84,7 +84,7 @@ pub(super) fn inputs(report: &InstallationComparison) -> Div
 }
 
 /// @brief 긴 각도 목록은 처음과 끝, 표본 수를 남기고 전체 배열로 일치를 판정한다.
-fn describe(key: &str, value: &Value) -> String
+pub(super) fn describe(key: &str, value: &Value) -> String
 {
     if key == "radius_m" && let Some(radius) = value.as_f64()
     {

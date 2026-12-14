@@ -63,7 +63,7 @@ fn sample(row: &Value, key: &str) -> String
     format!("{number:.8e} W·s²")
 }
 
-fn unavailable(report: &InstallationComparison) -> String
+pub(super) fn unavailable(report: &InstallationComparison) -> String
 {
     let mut missing = Vec::new();
     for (name, record) in ["A", "B"].iter().zip(&report.observations)
@@ -80,6 +80,21 @@ fn unavailable(report: &InstallationComparison) -> String
     missing.join("\n")
 }
 
+/// @brief 관측표와 단면에서 같은 기록의 주파수와 위치를 표시한다.
+pub(super) fn frequency(report: &InstallationComparison, index: usize) -> String
+{
+    let hz = report.observations[0]["rows"][report.common[index][0]]["frequency_hz"].as_f64().unwrap_or_default();
+    let frequency = if hz.fract() == 0.
+    {
+        format!("{:.9} GHz", hz / 1e9)
+    }
+    else
+    {
+        format!("{hz} Hz")
+    };
+    format!("{frequency} · {}번 · 총 {}개", index + 1, report.common.len())
+}
+
 pub(super) fn panel(report: &InstallationComparison, index: usize, controls: Div) -> Div
 {
     let panel = div().flex().flex_col().gap_2().min_w_0().w_full();
@@ -90,16 +105,7 @@ pub(super) fn panel(report: &InstallationComparison, index: usize, controls: Div
                 "비교표로 돌아가 같은 주파수에 방사 기록이 있는 완료 해석을 선택하세요.".to_owned()));
     };
     let pair = [0, 1].map(|side| &report.observations[side]["rows"][indices[side]]);
-    let hz = pair[0]["frequency_hz"].as_f64().unwrap_or_default();
-    let frequency = if hz.fract() == 0.
-    {
-        format!("{:.9} GHz", hz / 1e9)
-    }
-    else
-    {
-        format!("{hz} Hz")
-    };
-    let title = format!("{frequency} · {}번 · 총 {}개", index + 1, report.common.len());
+    let title = frequency(report, index);
     let fields = [
         ("s11", "복소 S11"), ("vswr", "VSWR"), ("incident", "입사 전력"), ("reflected", "반사 전력"),
         ("accepted", "수용 전력"), ("radiated", "방사 전력"), ("radiation_efficiency", "방사 효율"),

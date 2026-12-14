@@ -14,10 +14,13 @@ use super::{array, source_conditions, status};
 use crate::note::Note;
 use crate::workspace::{FocusTarget, Workspace, scroll_focus_if, stroke};
 
+mod angular;
 mod markers;
 mod navigation;
 mod overlays;
 
+pub(super) use angular::angular_plot;
+pub(super) use navigation::marker_index;
 pub(super) use overlays::{OverlayLine, overlay_plot};
 
 #[cfg(test)]

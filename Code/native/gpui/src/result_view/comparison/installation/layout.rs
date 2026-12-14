@@ -15,7 +15,7 @@ impl ComparisonView
         let result = self.installation.report.as_ref()?;
         let mut panel = div().w_full().min_w_0().p_2().flex().flex_col().gap_2().text_sm()
             .child(section_title("설치 비교"))
-            .child(status("installation-scope", "고정한 A와 B의 입력 개정 기준".to_owned()));
+            .child(status("installation-scope", "고정한 A와 B의 입력 개정".to_owned()));
         if let Ok(report) = result
         {
             let same = report.same_coordinates;
@@ -27,6 +27,13 @@ impl ComparisonView
             };
             panel = panel.child(status("installation-alignment", text.to_owned())
                 .p_2().bg(rgb(if same == Some(true) { 0xeaf3ff } else { 0xfff6e6 })));
+            if self.installation.section == Section::Cuts && same == Some(true)
+            {
+                let record = &report.observations[0];
+                let center = conditions::describe("center_m", &record["center_m"]);
+                let radius = conditions::describe("radius_m", &record["radius_m"]);
+                panel = panel.child(status("installation-cut-origin", format!("기록 원점\n{center}\n반경 {radius}")));
+            }
         }
         for (index, side) in ["A", "B"].iter().enumerate()
         {
@@ -75,25 +82,27 @@ impl ComparisonView
             (Section::Inputs, "installation-inputs", "설계 입력"),
             (Section::Coordinates, "installation-coordinates", "방사 좌표"),
             (Section::Observations, "installation-values", "공통 주파수"),
+            (Section::Cuts, "installation-cuts", "방사 단면"),
         ];
         for (index, (section, id, title)) in actions.into_iter().enumerate()
         {
             let button = control(id, title, 43 + index as isize)
                 .when(section == state.section, |button| button.aria_label(format!("{title} · 선택됨"))
                     .bg(rgb(0xe5eefc)).border_color(rgb(0x1464ce)));
-            bar = bar.child(state.tabs[index].track_section(self.page_command(button, cx, move |view, _|
+            bar = bar.child(state.tabs[index].track_section(self.page_command(button, cx, move |view, project|
             {
                 let comparison = &mut view.comparison;
                 comparison.pages.generation = Uuid::new_v4();
                 comparison.installation.section = section;
-                Some(comparison.installation.tabs[index].handle())
+                let state = &mut comparison.installation;
+                Some(state.refresh_cut(project).unwrap_or_else(|| state.tabs[index].handle()))
             })));
         }
         let body = match state.section
         {
             Section::Inputs => conditions::inputs(report),
             Section::Coordinates => conditions::coordinates(report),
-            Section::Observations => self.observations(report, cx),
+            Section::Observations | Section::Cuts => self.observations(report, cx),
         };
         Some(div().child(panel.child(bar).child(body)))
     }
@@ -108,8 +117,8 @@ impl ComparisonView
             let next = index == 1;
             if let Some(target) = state.destination(next)
             {
-                let button = control(id, label, 46 + index as isize);
-                let action = self.page_command(button, cx, move |view, _|
+                let button = control(id, label, 47 + index as isize);
+                let action = self.page_command(button, cx, move |view, project|
                 {
                     let comparison = &mut view.comparison;
                     let state = &mut comparison.installation;
@@ -120,10 +129,14 @@ impl ComparisonView
                     comparison.pages.generation = Uuid::new_v4();
                     state.index = target;
                     let focus = if state.destination(next).is_some() { index } else { 1 - index };
-                    Some(state.steps[focus].handle())
+                    Some(state.refresh_cut(project).unwrap_or_else(|| state.steps[focus].handle()))
                 });
                 line = line.child(state.steps[index].track_section(action));
             }
+        }
+        if state.section == Section::Cuts
+        {
+            return self.cut_panel(report, line, cx);
         }
         readings::panel(report, state.index, line)
     }

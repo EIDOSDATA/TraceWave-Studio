@@ -7,6 +7,7 @@ use tracewave_core::{InstallationComparison, Project};
 use uuid::Uuid;
 
 mod conditions;
+mod cuts;
 mod layout;
 mod readings;
 
@@ -16,6 +17,7 @@ enum Section
     Inputs,
     Coordinates,
     Observations,
+    Cuts,
 }
 
 pub(super) struct Installation
@@ -26,7 +28,8 @@ pub(super) struct Installation
     open: FocusTarget,
     back: FocusTarget,
     retry: FocusTarget,
-    tabs: [FocusTarget; 3],
+    cuts: cuts::Cuts,
+    tabs: [FocusTarget; 4],
     steps: [FocusTarget; 2],
 }
 
@@ -42,8 +45,9 @@ impl Installation
             open: FocusTarget::new(101, window, cx),
             back: FocusTarget::new(42, window, cx),
             retry: FocusTarget::new(43, window, cx),
-            tabs: [43, 44, 45].map(|index| FocusTarget::new(index, window, cx)),
-            steps: [46, 47].map(|index| FocusTarget::new(index, window, cx)),
+            cuts: cuts::Cuts::new(window, cx),
+            tabs: [43, 44, 45, 46].map(|index| FocusTarget::new(index, window, cx)),
+            steps: [47, 48].map(|index| FocusTarget::new(index, window, cx)),
         }
     }
 
@@ -52,6 +56,7 @@ impl Installation
         self.report = None;
         self.section = Section::Inputs;
         self.index = 0;
+        self.cuts.reset();
     }
 
     pub(super) fn entry(&self) -> Option<FocusHandle>
@@ -63,7 +68,7 @@ impl Installation
     fn destination(&self, next: bool) -> Option<usize>
     {
         let report = self.report.as_ref()?.as_ref().ok()?;
-        if self.section != Section::Observations
+        if !matches!(self.section, Section::Observations | Section::Cuts)
         {
             return None;
         }

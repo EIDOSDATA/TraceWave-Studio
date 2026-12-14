@@ -24,7 +24,7 @@ pub(super) fn next_mode(mode: usize, scattering: bool) -> usize
 }
 
 /// @brief 방향키는 보이는 페이지의 처음과 마지막 기록에서 멈추며 다른 단축키는 전달한다.
-pub(super) fn marker_index(current: usize, count: usize, key: &str) -> Option<usize>
+pub(in crate::result_view) fn marker_index(current: usize, count: usize, key: &str) -> Option<usize>
 {
     let last = count.checked_sub(1)?;
     match key
