@@ -112,7 +112,7 @@ impl EnvironmentView
             {
                 let close = cx.listener(|view, _: &(), window, _|
                 {
-                    if view.can_close()
+                    if view.can_close() && !view.runtime.dirty()
                     {
                         window.remove_window();
                     }
@@ -123,7 +123,7 @@ impl EnvironmentView
                     .hover(|style| style.underline())
                     .on_click(cx.listener(|view, _, window, _|
                     {
-                        if view.can_close()
+                        if view.can_close() && !view.runtime.dirty()
                         {
                             window.remove_window();
                         }

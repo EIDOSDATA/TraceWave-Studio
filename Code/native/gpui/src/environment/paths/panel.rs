@@ -1,6 +1,6 @@
 //! @brief 네이티브 CAD와 해석 작업자의 적용 경로, 변경 후보 및 응답을 나란히 배치한다.
 
-use super::{EnvironmentView, Section, Worker, actions::command};
+use super::{EnvironmentView, Section, Worker};
 use crate::environment::{Scope, layout::Palette};
 use crate::recent_projects::display_path;
 use gpui::{Context, Div, FontWeight, Role, div, prelude::*, rgb};
@@ -71,13 +71,13 @@ impl EnvironmentView
         if editor.saved.is_some() && self.can_close()
         {
             let index = worker as usize * 2;
-            let choose = command(format!("environment-choose-{id}"), "실행 파일 선택", 6 + index as isize, palette, cx,
+            let choose = self.path_command(format!("environment-choose-{id}"), "실행 파일 선택", 6 + index as isize, palette, cx,
                 move |view, window, cx| view.choose_worker(worker, window, cx))
                 .aria_label(format!("{title} 실행 파일 선택"));
             let mut buttons = div().flex().flex_wrap().gap_1().child(editor.controls[index].track(choose));
             if selected.is_some()
             {
-                let automatic = command(format!("environment-default-{id}"), "자동 검색 사용", 7 + index as isize,
+                let automatic = self.path_command(format!("environment-default-{id}"), "자동 검색 사용", 7 + index as isize,
                     palette, cx, move |view, window, cx| view.change_worker(worker, None, window, cx))
                     .aria_label(format!("{title} 자동 검색 사용"));
                 buttons = buttons.child(editor.controls[index + 1].track(automatic));
@@ -110,7 +110,7 @@ impl EnvironmentView
         }
         if editor.dirty()
         {
-            let state = if editor.saving
+            let state = if matches!(self.probe.running, Some(Scope::Save))
             {
                 "저장 전 재검사 중".to_owned()
             }
@@ -121,6 +121,10 @@ impl EnvironmentView
             else if let Some(check) = editor.response()
             {
                 format!("후보 검사 시각 {}", check.checked_at)
+            }
+            else if matches!(editor.notice, Some((_, true)))
+            {
+                "후보 유지 · 적용 경로 변경 없음".to_owned()
             }
             else
             {
@@ -146,14 +150,14 @@ impl EnvironmentView
         let mut actions = div().flex().items_center().gap_1().flex_none();
         if self.section != Section::Paths
         {
-            return actions.child(command("environment-resume-paths".into(), "경로 변경 보기", 5, palette, cx,
+            return actions.child(self.path_command("environment-resume-paths".into(), "경로 변경 보기", 5, palette, cx,
                 |view, window, cx| view.show_paths(window, cx)));
         }
-        actions = actions.child(command("environment-cancel-paths".into(), "경로 취소", 10, palette, cx,
+        actions = actions.child(self.path_command("environment-cancel-paths".into(), "경로 취소", 10, palette, cx,
             |view, window, cx| view.cancel_paths(window, cx)));
         if self.runtime.can_save()
         {
-            let save = command("environment-save-paths".into(), "경로 설정 저장", 11, palette, cx,
+            let save = self.path_command("environment-save-paths".into(), "경로 설정 저장", 11, palette, cx,
                 |view, window, cx| view.save_worker_paths(window, cx));
             actions = actions.child(save.border_color(rgb(palette.highlight)));
         }

@@ -62,3 +62,24 @@ fn active_tab_does_not_redirect_an_inflight_candidate()
     probe.finish();
     assert!(!probe.begin(&after, &after));
 }
+
+/// @brief 저장 전 재검사와 탭 왕복 중에는 표시했던 편집 명령이나 검사 요청이 다시 유효해지지 않는다.
+#[test]
+fn save_invalidates_path_actions_and_keeps_its_scope_across_tabs()
+{
+    let mut probe = Probe::new();
+    let active = paths("적용");
+    let draft = paths("후보");
+    let old = probe.generation();
+    let candidate = probe.request(&active, Some(&draft));
+    probe.begin_save();
+    assert_ne!(probe.generation(), old);
+    probe.invalidate();
+    assert!(matches!(probe.running, Some(Scope::Save)));
+    let during = probe.request(&active, None);
+    assert!(!probe.begin(&during, &during));
+    probe.finish();
+    assert_ne!(probe.generation(), during.generation);
+    assert!(!probe.begin(&candidate, &candidate));
+    assert!(probe.running.is_none());
+}

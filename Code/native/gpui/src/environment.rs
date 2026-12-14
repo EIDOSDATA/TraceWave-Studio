@@ -114,6 +114,6 @@ impl EnvironmentView
     /// @brief 설정 저장과 파일 선택을 완료한 뒤 창을 닫는다.
     pub(super) fn can_close(&self) -> bool
     {
-        self.probe.running.is_none() && !self.runtime.busy() && !self.diagnosis.saving
+        self.probe.running.is_none() && !self.runtime.choosing() && !self.diagnosis.saving
     }
 }

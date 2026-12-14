@@ -24,28 +24,31 @@ impl EnvironmentView
         };
         self.check_focus.focus(window, cx);
         self.body_scroll.set_offset(Default::default());
-        self.probe.invalidate();
-        self.runtime.saving = true;
-        self.runtime.notice = Some(("경로 저장 전 연결 재검사 중".to_owned(), false));
+        self.probe.begin_save();
+        self.runtime.notice = None;
         cx.spawn(async move |entity, cx|
         {
             let (draft, effective, check, result) = cx.background_executor().spawn(async move
             {
                 let effective = verified.selection.resolve();
                 let check = effective.check();
-                let result = if effective != verified.effective || !verified.acceptable(&expected, &check)
+                let result = if let Some(worker) = verified.changed_workers(&expected, &effective, &check)
                 {
-                    Err("저장 전 경로나 응답이 바뀌었습니다. 다시 검사하십시오.".to_owned())
+                    Err(format!("{worker} 경로나 응답이 바뀌어 저장하지 않았습니다. 다시 검사하십시오."))
                 }
                 else
                 {
-                    verified.selection.save(&directory, &expected).map_err(|error| error.to_string())
+                    verified.selection.save(&directory, &expected).map_err(|error| match error
+                    {
+                        tracewave_core::Error::Conflict(message) => message.replacen(". ", ".\n", 1),
+                        other => other.to_string(),
+                    })
                 };
                 (verified.selection, effective, check, result)
             }).await;
             let _ = entity.update(cx, |view, cx|
             {
-                view.runtime.saving = false;
+                view.probe.finish();
                 let connected = check.cad.is_ok() && check.openems.is_ok();
                 view.record(effective, check, Scope::Save, result.is_ok());
                 view.runtime.notice = Some(match result

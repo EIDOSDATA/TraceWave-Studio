@@ -39,15 +39,30 @@ impl Checked
         self.selection == *selection && self.effective == *effective
     }
 
-    /// @brief 변경한 명시 경로의 응답과 저장 직전 재검사를 대조한다.
-    fn acceptable(&self, saved: &DesktopRuntimePaths, current: &DesktopRuntimeCheck) -> bool
+    /// @brief 실제 경로가 달라졌거나 새로 지정한 작업자가 동일한 성공 응답을 주지 않은 경우를 구분한다.
+    fn changed_workers(&self, saved: &DesktopRuntimePaths, effective: &DesktopRuntimePaths,
+        current: &DesktopRuntimeCheck) -> Option<&'static str>
     {
         let draft = &self.selection;
-        let cad = draft.cad == saved.cad || draft.cad.is_none()
-            || (current.cad.is_ok() && self.response.cad == current.cad);
-        let openems = draft.openems == saved.openems || draft.openems.is_none()
-            || (current.openems.is_ok() && self.response.openems == current.openems);
-        draft != saved && cad && openems
+        let cad = self.effective.cad != effective.cad
+            || (draft.cad != saved.cad && draft.cad.is_some()
+                && (current.cad.is_err() || self.response.cad != current.cad));
+        let openems = self.effective.openems != effective.openems
+            || (draft.openems != saved.openems && draft.openems.is_some()
+                && (current.openems.is_err() || self.response.openems != current.openems));
+        match (cad, openems)
+        {
+            (true, true) => Some("CAD와 openEMS"),
+            (true, false) => Some("CAD"),
+            (false, true) => Some("openEMS"),
+            (false, false) => None,
+        }
+    }
+
+    /// @brief 변경한 명시 경로가 모두 응답한 경우에만 저장 전 재검사를 허용한다.
+    fn acceptable(&self, saved: &DesktopRuntimePaths, current: &DesktopRuntimeCheck) -> bool
+    {
+        self.selection != *saved && self.changed_workers(saved, &self.effective, current).is_none()
     }
 }
 
@@ -59,7 +74,6 @@ pub(super) struct Editor
     checked: Option<Checked>,
     controls: [actions::Target; 4],
     choosing: bool,
-    saving: bool,
     notice: Option<(String, bool)>,
 }
 
@@ -86,15 +100,15 @@ impl Editor
         let draft = saved.clone().unwrap_or_default();
         Self
         {
-            directory, saved, draft, checked: None, choosing: false, saving: false, notice,
+            directory, saved, draft, checked: None, choosing: false, notice,
             controls: std::array::from_fn(|index| actions::Target::new(6 + index as isize, scroll, window, cx)),
         }
     }
 
-    /// @brief 공용 파일 선택과 저장 전 재검사가 진행 중인지 확인한다.
-    pub(super) fn busy(&self) -> bool
+    /// @brief 공용 파일 선택창이 열려 있는지 확인한다.
+    pub(super) fn choosing(&self) -> bool
     {
-        self.choosing || self.saving
+        self.choosing
     }
 
     /// @brief 프로젝트 편집값과 별개인 사용자 설정의 미적용 여부다.
@@ -166,7 +180,7 @@ impl EnvironmentView
     /// @brief 미적용 경로만 폐기하고 이 창이 처음 읽거나 저장한 설정을 복원한다.
     pub(in crate::environment) fn cancel_paths(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if !self.can_close()
+        if !self.can_close() || !self.candidate()
         {
             return;
         }

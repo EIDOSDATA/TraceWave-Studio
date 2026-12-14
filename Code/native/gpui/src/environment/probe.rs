@@ -51,6 +51,12 @@ impl Probe
         self.generation = Uuid::new_v4();
     }
 
+    /// @brief 경로 편집 명령과 연결 검사가 같은 화면 전환에서 만료되도록 한다.
+    pub(super) fn generation(&self) -> Uuid
+    {
+        self.generation
+    }
+
     /// @brief 표시 시점과 실행 직전에 같은 방식으로 실제 파일을 정한다.
     fn request(&self, active: &DesktopRuntimePaths, selection: Option<&DesktopRuntimePaths>) -> Request
     {
@@ -74,8 +80,15 @@ impl Probe
         true
     }
 
+    /// @brief 저장에 사용한 후보를 재검사하는 동안에도 검사 대상과 진행 표시를 일치시킨다.
+    pub(super) fn begin_save(&mut self)
+    {
+        self.running = Some(Scope::Save);
+        self.invalidate();
+    }
+
     /// @brief 검사 도중 표시한 상태와 다음에 누를 수 있는 단추를 분리한다.
-    fn finish(&mut self)
+    pub(super) fn finish(&mut self)
     {
         self.running = None;
         self.invalidate();

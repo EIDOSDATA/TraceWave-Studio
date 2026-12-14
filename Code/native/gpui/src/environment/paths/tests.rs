@@ -64,3 +64,22 @@ fn restoring_automatic_lookup_never_marks_a_worker_ready()
     assert!(automatic.acceptable(&saved, &automatic.response));
     assert!(automatic.response.cad.is_err());
 }
+
+/// @brief 자동 검색 위치 변경과 새 파일의 응답 변경을 작업자별로 정확히 안내한다.
+#[test]
+fn save_review_names_the_workers_that_changed()
+{
+    let previous = DesktopRuntimePaths::default();
+    let review = Checked
+    {
+        selection: DesktopRuntimePaths { cad: Some("cad.exe".into()), openems: None },
+        effective: DesktopRuntimePaths { cad: Some("cad.exe".into()), openems: Some("기본.exe".into()) },
+        response: inspected(Some("OCCT"), Some("openEMS")),
+    };
+    let changed = DesktopRuntimePaths { cad: Some("cad.exe".into()), openems: Some("다른.exe".into()) };
+    let failed = inspected(None, Some("openEMS"));
+    assert_eq!(review.changed_workers(&previous, &review.effective, &failed), Some("CAD"));
+    assert_eq!(review.changed_workers(&previous, &changed, &review.response), Some("openEMS"));
+    assert_eq!(review.changed_workers(&previous, &changed, &failed), Some("CAD와 openEMS"));
+    assert_eq!(review.changed_workers(&previous, &review.effective, &review.response), None);
+}

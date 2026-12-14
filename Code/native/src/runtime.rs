@@ -92,7 +92,7 @@ impl DesktopRuntimePaths
         let _guard = crate::settings_lock::acquire(settings, PATHS_LOCK)?;
         if &Self::read_saved(settings)? != expected
         {
-            return Err(Error::Conflict("다른 창에서 작업자 경로가 바뀌었습니다. 창을 다시 열어 확인하십시오."));
+            return Err(Error::Conflict("다른 창에서 작업자 경로가 바뀌어 저장하지 않았습니다. 후보를 적어 둔 뒤 Studio를 다시 시작해 저장된 경로를 확인하십시오."));
         }
         let stored = StoredPaths::for_save(self)?;
         write_atomic_state(settings, PATHS_FILE, &stored)
