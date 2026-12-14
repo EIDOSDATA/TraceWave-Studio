@@ -1,7 +1,7 @@
 //! @brief 프로젝트 이름과 작업 전환을 본문의 스크롤 바깥에 유지한다.
 
 use super::{Pane, Workspace, control_frame_base, label};
-use gpui::{AccessibleAction, Context, Div, Role, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{AccessibleAction, Context, Div, Role, Stateful, Window, div, prelude::*, px, rems, rgb};
 
 impl Pane
 {
@@ -91,7 +91,7 @@ impl Workspace
             ("show-solver-review", 27, Pane::SolverReview, None),
         ];
         let tabs = div().id("workspace-destinations").accessibility_id("workspace-destinations")
-            .role(Role::Group).aria_label("작업 전환").flex().flex_wrap().gap_1()
+            .role(Role::Group).aria_label("작업 전환").min_w_0().flex().flex_wrap().gap_1()
             .children(entries.into_iter().map(|(id, order, pane, focus)|
             {
                 destination(id, pane.title(), order, self.pane == pane)
@@ -100,7 +100,9 @@ impl Workspace
             }));
         let saved = self.project.saved_revision();
         let dirty = self.project.head() != saved;
-        let project = div().flex_1().min_w_0().flex().items_center().gap_2()
+        // @brief 개정 표시가 전환 단추를 덮기 전에 단추 묶음을 다음 줄로 보낸다.
+        let project = div().flex_1().flex_basis(rems(if dirty { 20. } else { 13. })).min_w_0()
+            .flex().flex_wrap().items_center().gap_x_2().gap_y_1()
             .child(div().id("project-name").accessibility_id("project-name").role(Role::Heading)
                 .aria_level(1).aria_label(self.title.clone()).min_w_0().truncate()
                 .text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(self.title.clone()))
@@ -109,7 +111,7 @@ impl Workspace
                 .child(format!("저장 개정 {:.8}", saved.to_string())))
             .when(dirty, |row| row.child(label("design-unsaved", "미저장 변경 있음".to_owned())
                 .flex_none().text_xs().text_color(rgb(0x92400e))));
-        div().w_full().flex_none().flex().flex_wrap().items_center().gap_3().px_3().py_1()
+        div().w_full().flex_none().flex().flex_wrap().items_center().gap_x_3().gap_y_1().px_3().py_1()
             .bg(rgb(0xffffff)).border_b_1().border_color(rgb(0xd5deea))
             .child(project)
             .when(dirty && self.pane != Pane::Design, |bar| bar.child(self.save_button(cx)))

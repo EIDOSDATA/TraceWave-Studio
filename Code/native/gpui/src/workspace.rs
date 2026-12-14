@@ -100,7 +100,7 @@ pub struct Workspace
     board_save_focus: Option<focus_reveal::FocusTarget>,
     conductor_name_focus: Option<FocusHandle>,
     geometry_draft: Option<draw_geometry::Draft>,
-    drawing_tool_focus: Option<[FocusHandle; 2]>,
+    drawing_tool_focus: Option<board_tools::Toolbar>,
     physical_focus: Option<[FocusHandle; 5]>,
     zoom: f64,
     selected: Option<Uuid>,
@@ -1111,7 +1111,7 @@ impl Render for Workspace
         self.entity_focus.get_or_insert_with(|| design_panels::EntityRows::new(window, cx));
         self.physical_focus.get_or_insert_with(|| [47, 48, 49, 50, 51]
             .map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
-        self.drawing_tool_focus.get_or_insert_with(|| [33, 34].map(|index| cx.focus_handle().tab_index(index).tab_stop(true)));
+        self.drawing_tool_focus.get_or_insert_with(|| board_tools::Toolbar::new(window, cx));
         self.board_save_focus.get_or_insert_with(|| focus_reveal::FocusTarget::new(5, window, cx));
         self.name_list_focus.get_or_insert_with(|| cx.focus_handle().tab_index(43).tab_stop(true));
         self.port_view_focus.get_or_insert_with(|| focus_reveal::FocusTarget::new(42, window, cx));

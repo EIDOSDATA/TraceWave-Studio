@@ -7,6 +7,9 @@ use gpui::{AccessibleAction, Context, Div, FontWeight, Role, Stateful, div, prel
 mod command;
 pub(super) mod feedback;
 mod hints;
+mod keyboard;
+
+pub(super) use keyboard::Toolbar;
 
 use command::Action;
 
@@ -45,24 +48,31 @@ impl Workspace
         button(id, "다음 도형", "다음 도형", 2, Action::Select, cx)
     }
 
+    /// @brief 단추가 여러 줄로 배치돼도 표시 순서와 탭 순서를 연결한다.
+    fn track_tool(&self, action: Action, button: Stateful<Div>) -> Div
+    {
+        self.drawing_tool_focus.as_ref().expect("기판 도구의 초점이 필요합니다.").track(action, button)
+    }
+
     /// @brief 같은 초안에서 입력한 값은 도구 변경 단추를 숨겨 보존한다.
     fn editing_tools(&self, cx: &mut Context<Self>) -> Div
     {
         let mut group = div().flex().items_center().flex_wrap().gap_1().min_w_0();
         if self.can_use_tool(Action::Select)
         {
-            group = group.child(button("select-conductor", "선택", "다음 도형 선택", 2, Action::Select, cx)
-                .bg(rgb(BLUE)).border_color(rgb(BLUE)).text_color(rgb(0xffffff)));
+            let select = button("select-conductor", "선택", "다음 도형 선택", 2, Action::Select, cx)
+                .bg(rgb(BLUE)).border_color(rgb(BLUE)).text_color(rgb(0xffffff));
+            group = group.child(self.track_tool(Action::Select, select));
         }
         if self.can_use_tool(Action::Create(Tool::Line))
         {
-            for (id, title, name, index, tool) in [
-                ("board-create-line", "선", "선 만들기", 33, Tool::Line),
-                ("board-create-arc", "원호", "원호 만들기", 34, Tool::Arc),
+            for (id, title, name, tool) in [
+                ("board-create-line", "선", "선 만들기", Tool::Line),
+                ("board-create-arc", "원호", "원호 만들기", Tool::Arc),
             ]
             {
-                group = group.child(button(id, title, name, index, Action::Create(tool), cx)
-                    .track_focus(&self.focus_for_drawing_tool(tool)));
+                let action = Action::Create(tool);
+                group = group.child(self.track_tool(action, button(id, title, name, 2, action, cx)));
             }
         }
         if let Some(draft) = &self.geometry_draft
@@ -85,7 +95,8 @@ impl Workspace
             {
                 "좌표 입력 · 선택 도체 속성"
             };
-            group = group.child(button("board-input-coordinates", "좌표 입력", name, 34, Action::Coordinates, cx));
+            let input = button("board-input-coordinates", "좌표 입력", name, 2, Action::Coordinates, cx);
+            group = group.child(self.track_tool(Action::Coordinates, input));
         }
         else if self.can_use_tool(Action::Create(Tool::Line))
         {
@@ -102,21 +113,23 @@ impl Workspace
         let (symbol, spoken_unit) = crate::core_display::unit_caption(self.length_unit);
         let scale = format!("{:.1}%", self.zoom * 100.0).replace(".0%", "%");
         let mut toolbar = div().id("board-drawing-tools").accessibility_id("board-drawing-tools")
-            .role(Role::Toolbar).aria_label("2D 도구").min_w_0().w_full().flex().flex_wrap().items_center()
+            .role(Role::Toolbar).aria_label("2D 도구 · 좌우 방향키로 이동 · Enter로 실행")
+            .tab_group().tab_index(2).tab_stop(false)
+            .on_key_down(cx.listener(Self::toolbar_key)).min_w_0().w_full().flex().flex_wrap().items_center()
             .text_size(px(13.)).line_height(px(18.)).gap_2().p_1().border_1().border_color(rgb(0xd5deea))
             .bg(rgb(0xf5f8fc)).text_color(rgb(INK)).child(self.editing_tools(cx))
-            .child(button("board-fit", "전체 보기", "전체 보기", 3, Action::Fit, cx));
+            .child(self.track_tool(Action::Fit, button("board-fit", "전체 보기", "전체 보기", 2, Action::Fit, cx)));
         if self.can_use_tool(Action::Snap)
         {
             let enabled = self.board_edit.snapping;
             let state = if enabled { "끝점 우선 · 격자" } else { "자유 위치" };
             let (symbol, usage) = hints::guide(Action::Snap);
             let name = "격자·끝점 스냅";
-            let toggle = layer_control("board-snap".into(), "스냅", enabled, 35)
+            let toggle = layer_control("board-snap".into(), "스냅", enabled, 2)
                 .aria_label(name).border_color(rgb(LINE)).bg(rgb(0xffffff))
                 .gap(px(4.)).px(px(5.)).whitespace_nowrap().child(icon(symbol, cx));
             toolbar = toolbar.child(div().flex().items_center().gap_1()
-                .child(bind(hint(toggle, name, usage, None), Action::Snap, cx))
+                .child(self.track_tool(Action::Snap, bind(hint(toggle, name, usage, None), Action::Snap, cx)))
                 .child(label("board-snap-mode", state.to_owned()).text_size(px(12.))));
         }
         let mut view = div().ml_auto().flex().items_center().flex_wrap().gap_1();
@@ -124,15 +137,17 @@ impl Workspace
         {
             let title = format!("단위 {symbol}");
             let name = format!("현재 창 단위 {symbol} · {spoken_unit} · 다음 표시 단위로 변경");
-            view = view.child(button("board-unit", &title, &name, 35, Action::Unit, cx));
+            view = view.child(self.track_tool(Action::Unit, button("board-unit", &title, &name, 2, Action::Unit, cx)));
         }
         else
         {
             view = view.child(label("board-unit-readonly", format!("단위 {symbol}")).px_2());
         }
-        toolbar.child(view.child(button("board-zoom-out", "축소", "축소", 4, Action::Smaller, cx))
+        let smaller = button("board-zoom-out", "축소", "축소", 2, Action::Smaller, cx);
+        let larger = button("board-zoom-in", "확대", "확대", 2, Action::Larger, cx);
+        toolbar.child(view.child(self.track_tool(Action::Smaller, smaller))
             .child(label("board-zoom-value", scale).min_w(px(48.)).text_center()
                 .text_color(rgb(INK)).font_weight(FontWeight::SEMIBOLD))
-            .child(button("board-zoom-in", "확대", "확대", 3, Action::Larger, cx)))
+            .child(self.track_tool(Action::Larger, larger)))
     }
 }

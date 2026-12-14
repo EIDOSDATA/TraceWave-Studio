@@ -2,7 +2,7 @@
 
 use super::{FocusTarget, Pane, Workspace, named_control_frame};
 use crate::tool_icons::{Icon, hint, icon};
-use gpui::{AccessibleAction, Context, Div, KeyDownEvent, Window, prelude::*, px, rgb};
+use gpui::{AccessibleAction, Context, Div, FocusHandle, KeyDownEvent, Pixels, Point, Window, prelude::*, px, rgb};
 use tracewave_core::DesktopShortcuts;
 
 /// @brief 기본 배치와 집중 배치가 같은 단추 초점과 키보드 순서를 공유한다.
@@ -11,6 +11,8 @@ pub(super) struct BoardFocus
 {
     pub(super) active: bool,
     toggle: Option<FocusTarget>,
+    origin: Option<FocusHandle>,
+    offset: Point<Pixels>,
 }
 
 /// @brief 사용자가 배정한 명령이 있으면 안내와 실제 키 처리 모두 기존 배정을 우선한다.
@@ -40,6 +42,7 @@ impl Workspace
         if !self.can_focus_board()
         {
             self.board_focus.active = false;
+            self.board_focus.origin = None;
             return;
         }
         self.board_focus.toggle.get_or_insert_with(|| FocusTarget::new(32, window, cx));
@@ -54,9 +57,20 @@ impl Workspace
         }
         if let Some(target) = &self.board_focus.toggle
         {
-            self.board_focus.active = !self.board_focus.active;
-            self.scroll.set_offset(Default::default());
-            target.focus(window, cx);
+            if self.board_focus.active
+            {
+                self.scroll.set_offset(self.board_focus.offset);
+                self.board_focus.active = false;
+                self.board_focus.origin.take().unwrap_or_else(|| target.handle()).focus(window, cx);
+            }
+            else
+            {
+                self.board_focus.offset = self.scroll.offset();
+                self.scroll.set_offset(Default::default());
+                self.board_focus.origin = self.drawing_tool_focus.as_ref().and_then(|tools| tools.focused(window));
+                self.board_focus.active = true;
+                target.focus(window, cx);
+            }
             cx.notify();
         }
     }

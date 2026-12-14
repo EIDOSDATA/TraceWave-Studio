@@ -4,7 +4,7 @@ use super::{Tool, Workspace};
 use gpui::{Context, Window};
 use tracewave_core::LengthDisplayUnit;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action
 {
     Select,
@@ -71,7 +71,12 @@ impl Workspace
             self.focus_geometry_coordinates(window, cx);
             return;
         }
+        let origin = self.drawing_tool_focus.as_ref().map(|toolbar| (toolbar.coordinates(), self.scroll.offset()));
         self.open_geometry_properties(window, cx);
+        if let Some(editor) = &mut self.geometry_properties
+        {
+            editor.coordinate_origin = origin;
+        }
         if let Some(focus) = self.geometry_properties.as_ref().and_then(|editor| editor.coordinate_focus(cx))
         {
             focus.focus(window, cx);

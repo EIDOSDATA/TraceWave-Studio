@@ -1,7 +1,7 @@
 //! @brief 선택한 도체의 원본 속성을 확인하고 저장 개정의 편집을 검토한다.
 
 use super::focus_reveal::FocusTarget;
-use gpui::{Context, Div, Entity, FocusHandle, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Entity, FocusHandle, Pixels, Point, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
@@ -42,6 +42,7 @@ pub(super) struct GeometryProperties
     provenance: Vec<(&'static str, String)>,
     fields: Vec<DraftField>,
     from_problem: bool,
+    pub(super) coordinate_origin: Option<(FocusHandle, Point<Pixels>)>,
     applied: bool,
     source: Option<source::SourceView>,
     source_entry: FocusTarget,
@@ -93,7 +94,7 @@ impl GeometryProperties
                 Some((key,format!("{title} {display}")))
             }).collect();
         Self {revision,geometry,command:Uuid::new_v4(),caption,provenance,fields,
-            from_problem:requested.is_some(),applied:false,source:None,
+            from_problem: requested.is_some(), coordinate_origin: None, applied: false, source: None,
             source_entry: FocusTarget::new(68, window, cx),
             apply_focus: cx.focus_handle().tab_index(66).tab_stop(true) }
     }
@@ -139,6 +140,14 @@ impl GeometryProperties
         }
         let button = if self.applied { "미저장 속성 저장" } else { "적용 후 저장" };
         div().w_full().min_w_0().flex().flex_col().gap_2().border_1().border_color(rgb(0xd0d8e3)).p_3()
+            .on_key_down(cx.listener(|workspace, event: &gpui::KeyDownEvent, window, cx|
+            {
+                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() && !event.is_held
+                {
+                    workspace.cancel_geometry_properties(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .child(section_title("도체 속성"))
             .child(label("geometry-property-selection",self.caption.clone()))
             .children(self.provenance.iter().map(|(key,text)| label(format!("geometry-origin-{key}"),text.clone())))
@@ -157,7 +166,7 @@ impl GeometryProperties
                 .child(control("apply-geometry-properties",button,66).track_focus(&self.apply_focus)
                     .on_click(cx.listener(|workspace,_,window,cx| workspace.save_geometry_properties(window,cx))))
                 .when(!self.applied, |actions| actions.child(control("cancel-geometry-properties","취소",67)
-                    .on_click(cx.listener(|workspace,_,window,cx| workspace.close_geometry_properties(window,cx)))))
+                    .on_click(cx.listener(|workspace,_,window,cx| workspace.cancel_geometry_properties(window, cx)))))
                 .when(!self.from_problem, |actions| actions.child(self.source_entry.track(
                     control("geometry-open-source", "출처와 채택 이력", 68)
                         .on_click(cx.listener(|workspace, _, window, cx| workspace.open_geometry_source(window, cx)))))))
@@ -251,7 +260,7 @@ impl Workspace
         })();
         match result
         {
-            Ok(()) => self.finish_geometry_properties(editor.from_problem, window, cx),
+            Ok(()) => self.finish_geometry_properties(editor, window, cx),
             Err(error) =>
             {
                 if editor.applied
@@ -265,6 +274,16 @@ impl Workspace
         }
     }
 
+    /// @brief Esc와 취소 단추는 변경된 입력이 있으면 해당 값을 확인한 뒤 닫는다.
+    fn cancel_geometry_properties(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if self.geometry_properties.as_ref().is_some_and(|editor| !editor.applied)
+            && !self.request_target_departure(super::TargetDeparture::Dismiss, window, cx)
+        {
+            self.close_geometry_properties(window, cx);
+        }
+    }
+
     /// @brief 기존 직접 취소와 검토에서 명시한 입력 버리기를 같은 복귀 경로에 연결한다.
     pub(super) fn close_geometry_properties(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
@@ -272,21 +291,29 @@ impl Workspace
         {
             return;
         }
-        let from_problem = self.geometry_properties.take().is_some_and(|editor| editor.from_problem);
-        self.finish_geometry_properties(from_problem, window, cx);
+        if let Some(editor) = self.geometry_properties.take()
+        {
+            self.finish_geometry_properties(editor, window, cx);
+        }
     }
 
-    fn finish_geometry_properties(&mut self, from_problem: bool, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 문제에서 연 입력과 도구 막대에서 연 좌표는 각각 원래 진입점에 복귀한다.
+    fn finish_geometry_properties(&mut self, editor: GeometryProperties, window: &mut Window, cx: &mut Context<Self>)
     {
         self.error = None;
-        if from_problem
+        if editor.from_problem
         {
             self.open_problems(window, cx);
             return;
         }
-        if let Some(focus) = self.geometry_property_focus.clone()
+        if let Some((focus, offset)) = editor.coordinate_origin
         {
-            focus.focus(window,cx);
+            self.scroll.set_offset(offset);
+            focus.focus(window, cx);
+        }
+        else if let Some(focus) = &self.geometry_property_focus
+        {
+            focus.focus(window, cx);
         }
         cx.notify();
     }

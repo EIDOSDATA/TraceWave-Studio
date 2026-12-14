@@ -11,7 +11,7 @@ use crate::board_scene::{Anchor, Coordinate, Curve, Drawing, Endpoint, LayerVisi
 use crate::note::Note;
 use super::{TargetDeparture, Workspace, control, label, layer_control, named_control, section_title, stroke};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tool
 {
     Line,
@@ -473,14 +473,10 @@ impl Workspace
         cx.notify();
     }
 
-    pub(super) fn focus_for_drawing_tool(&self, tool: Tool) -> FocusHandle
+    /// @brief 막대를 새로 배치해도 도형을 그리기 시작한 단추에 복귀한다.
+    fn focus_for_drawing_tool(&self, tool: Tool) -> FocusHandle
     {
-        let focuses = self.drawing_tool_focus.as_ref().expect("생성 도구의 초점이 필요합니다.");
-        match tool
-        {
-            Tool::Line => focuses[0].clone(),
-            Tool::Arc => focuses[1].clone(),
-        }
+        self.drawing_tool_focus.as_ref().expect("생성 도구의 초점이 필요합니다.").creation(tool)
     }
 
     pub(super) fn draw_click(&mut self, pointer: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>)
