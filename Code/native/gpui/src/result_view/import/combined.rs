@@ -69,7 +69,7 @@ impl Draft
                 "원본과 대응 기록을 보존합니다. 자동 보정은 수행하지 않으며 실측 검증은 보류합니다.".to_owned())
                 .bg(rgb(0xfff6e8)).p_2())
             .child(section_title("자료 포트와 급전 대응"))
-            .child(self.conditions())
+            .child(self.conditions(None))
             .child(self.port_summary());
         if matches!(self.format, ImportFormat::Touchstone)
         {

@@ -59,7 +59,8 @@ impl Draft
             links,
             command: Uuid::new_v4(),
             channel: [0, 0],
-            offset: 0,
+            samples: Default::default(),
+            ports: Default::default(),
             mapping_offset: 0,
             invalidated: false,
         })

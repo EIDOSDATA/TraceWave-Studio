@@ -1,5 +1,6 @@
 //! @brief 파일, 포트 대응, 시료·교정과 가져오기 검토를 같은 작업대에서 연결한다.
 
+use super::grid::Area;
 use super::navigation::invoke;
 use super::preview::review_issues;
 use super::{FileChoice, FocusTarget, ImportFormat, ImportView, Project, ReviewState, Tab, Workspace,
@@ -68,14 +69,14 @@ impl ImportView
                     panel = panel.child(draft.mapping(columns, &self.mappings, cx));
                 }
                 panel = panel
-                    .child(self.conditions_focus.track(section("import-review-ports", "포트와 기준면")
-                        .child(draft.conditions())))
+                    .child(Area::Ports.track(self, draft.command, section("import-review-ports", "포트와 기준면")
+                        .child(draft.conditions(Some(cx))), cx))
                     .child(draft.port_summary())
                     .when(matches!(state, ReviewState::Ready | ReviewState::Stale), |panel| panel.child(
                         self.ports_focus.track(invoke(control("import-ports-edit", "급전과 기준면 대응", 47), cx, super::ports::open))))
                     .child(draft.channel_controls(&self.channel_focus, cx))
-                    .child(self.review_focus.track(section("import-review-samples", "가져오기 검토")
-                        .child(draft.samples(&self.samples, cx))));
+                    .child(Area::Samples.track(self, draft.command, section("import-review-samples", "가져오기 검토")
+                        .child(draft.samples(&self.samples, cx)), cx));
             }
             else if self.rejected.is_none()
             {

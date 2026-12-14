@@ -114,7 +114,10 @@ impl Pager
                         if table == Page::Sample
                         {
                             let count = draft.sample_count();
-                            import.samples.shift(&mut draft.offset, count, ROWS_PER_PAGE, next)
+                            let mut offset = draft.samples.page();
+                            let focus = import.samples.shift(&mut offset, count, ROWS_PER_PAGE, next)?;
+                            draft.samples.select_row(offset);
+                            Some(focus)
                         }
                         else if let ImportFormat::Csv(columns) = &draft.format
                         {

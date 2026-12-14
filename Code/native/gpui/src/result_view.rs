@@ -20,6 +20,10 @@ mod sweep;
 mod matching;
 mod transform;
 mod empty;
+mod table;
+
+use table::table;
+pub(crate) use table::table_with_spans;
 
 use gpui::{
     ClickEvent, Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, px, rgb,
@@ -775,39 +779,6 @@ fn power_row(row: &Value) -> (String, Vec<String>)
         _ => "미기록",
     };
     (format!("result-power-{key}"), vec![title, value, basis.to_owned(), state.to_owned()])
-}
-
-fn table(
-    id: &'static str, title: &'static str, columns: &[&'static str], rows: Vec<(String, Vec<String>)>,
-) -> Stateful<Div>
-{
-    table_with_spans(id,title,columns,&[],rows)
-}
-
-pub(crate) fn table_with_spans(
-    id: &'static str, title: &'static str, columns: &[&'static str], spans: &[u16], rows: Vec<(String, Vec<String>)>,
-) -> Stateful<Div>
-{
-    let span = |index| spans.get(index).copied().unwrap_or(1);
-    let width = (0..columns.len()).map(span).sum();
-    let header = div().id(format!("{id}-header")).role(Role::Row).aria_row_index(0)
-        .grid().grid_cols(width).gap_2().px_2().py_1().bg(rgb(0xe8edf4))
-        .children(columns.iter().copied().enumerate().map(|(index, text)|
-            div().id(format!("{id}-header-{index}")).col_span(span(index)).role(Role::ColumnHeader).aria_column_index(index)
-                .aria_label(text).child(text)));
-    div().id(id).accessibility_id(id).role(Role::Table)
-        .aria_label(title).aria_row_count(rows.len() + 1).aria_column_count(columns.len())
-        .text_sm().border_1().border_color(rgb(0xd0d8e3)).child(header)
-        .children(rows.into_iter().enumerate().map(|(index, (id, cells))| {
-            div().id(id.clone()).accessibility_id(id.clone()).role(Role::Row).aria_row_index(index + 1)
-                .grid().grid_cols(width).gap_2().px_2().py_1()
-                .bg(rgb(if index % 2 == 0 { 0xffffff } else { 0xf4f6f9 }))
-                .children(cells.into_iter().enumerate().map(|(column, text)| {
-                    let cell = format!("{id}-{column}");
-                    div().id(cell.clone()).col_span(span(column)).accessibility_id(cell).role(Role::Cell).aria_column_index(column)
-                        .aria_label(text.clone()).child(text)
-                }))
-        }))
 }
 
 fn warnings(metrics: &Value) -> Div

@@ -138,7 +138,8 @@ impl Editor
         }
         updated.channel = draft.channel;
         updated.mapping_offset = draft.mapping_offset;
-        updated.offset = draft.offset;
+        updated.samples = draft.samples.clone();
+        updated.ports = draft.ports.clone();
         Ok(updated)
     }
 }

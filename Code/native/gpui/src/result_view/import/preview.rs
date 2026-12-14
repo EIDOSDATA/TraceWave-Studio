@@ -1,17 +1,10 @@
 //! @brief 파서가 읽은 주파수·포트와 사용자가 지정한 열 대응 및 검토 표본을 표시한다.
 
+use super::grid::Area;
 use super::navigation::{Page, Pager};
 use super::{Draft, ROWS_PER_PAGE, SelectedCsvColumns, Workspace, array, impedance, sample_state, scalar, status, table};
-use gpui::{Context, Div, Role, Stateful, div, prelude::*, px};
+use gpui::{Context, Div, Role, Stateful, div, prelude::*};
 use serde_json::Value;
-
-/// @brief 너비가 모자라면 표에서만 가로로 이동하며 다른 입력이나 속성을 밀어내지 않는다.
-fn wide_table(id: &'static str, title: &'static str, headers: &[&'static str], rows: Vec<(String, Vec<String>)>, width: f32)
-    -> Stateful<Div>
-{
-    div().id(format!("{id}-viewport")).w_full().min_w_0().overflow_x_scroll()
-        .child(table(id, title, headers, rows).w_full().min_w(px(width)))
-}
 
 /// @brief 교체 실패와 첫 검토의 오류에는 같은 원문 행 번호와 오류 코드를 표시한다.
 pub(super) fn review_issues(review: &Value) -> Vec<Stateful<Div>>
@@ -33,7 +26,8 @@ impl Draft
     {
         let detail = &self.review["descriptor"];
         let total = self.sample_count();
-        let page = match self.matrix.page(self.channel, self.offset, ROWS_PER_PAGE)
+        let start = self.samples.page();
+        let page = match self.matrix.page(self.channel, start, ROWS_PER_PAGE)
         {
             Ok(page) => page,
             Err(error) =>
@@ -53,15 +47,14 @@ impl Draft
             (_, Some("S")) => ("magnitude","크기 S"),
             _ => ("magnitude","크기"),
         };
-        let variable_reference = detail["z0_frequency_dependent"] == true;
+        let references = self.reference_columns();
         let (scale, frequency) = frequency_unit(detail["frequency_max_hz"].as_f64().unwrap_or_default());
-        let start = self.offset;
         let end = start + rows.len();
         let mut headers = vec![frequency,"실수","허수",magnitude_label,"상태","출처"];
-        if variable_reference
+        if references > 0
         {
             headers.push("출력 Z0");
-            if self.channel[0] != self.channel[1]
+            if references == 2
             {
                 headers.push("입력 Z0");
             }
@@ -81,15 +74,15 @@ impl Draft
             };
             let mut cells = vec![hz,value("real"),value("imag"),magnitude,
                 sample_state(&row["status"]).to_owned(),sample_origin(&row["origin"]).to_owned()];
-            if variable_reference
+            if references > 0
             {
                 cells.push(impedance(&row["z0_ohm"][self.channel[0]]));
-                if self.channel[0] != self.channel[1]
+                if references == 2
                 {
                     cells.push(impedance(&row["z0_ohm"][self.channel[1]]));
                 }
             }
-            (format!("touchstone-sample-{}",self.offset + index),cells)
+            (format!("touchstone-sample-{}",start + index),cells)
         }).collect();
         let frequency_range = if start == end
         {
@@ -103,8 +96,7 @@ impl Draft
         div().flex().flex_col().gap_1()
             .child(status("touchstone-sample-count", frequency_range))
             .when(invalid > 0, |panel| panel.child(status("import-invalid-count", format!("전체 행렬의 유효하지 않은 값 {invalid}개"))))
-            .child(wide_table("touchstone-preview-table", "가져오기 전 복소 표본과 주파수", &headers, table_rows,
-                105. * headers.len() as f32))
+            .child(Area::Samples.render(self, &headers, table_rows, Some(cx)))
             .child(pager.buttons(Page::Sample, start, total, ROWS_PER_PAGE, cx))
     }
 
@@ -147,7 +139,7 @@ impl Draft
     }
 
     /// @brief 원문에 없는 포트·기준면·전류 방향은 미정으로 둔다.
-    pub(super) fn conditions(&self) -> Div
+    pub(super) fn conditions(&self, cx: Option<&mut Context<Workspace>>) -> Div
     {
         let detail = &self.review["descriptor"];
         let ports = array(&detail["port_ids"]);
@@ -186,7 +178,7 @@ impl Draft
         };
         div().flex().flex_col().gap_1()
             .child(status("touchstone-conventions", format!("파 정의 {wave} · 시간 규약 {phasor}")))
-            .child(wide_table("touchstone-port-table", "검토한 포트 조건", &["순서","기록 이름",reference,"기준면","모드","전류 방향"], rows, 540.))
+            .child(Area::Ports.render(self, &["순서","기록 이름",reference,"기준면","모드","전류 방향"], rows, cx))
     }
 
     /// @brief 사용자가 선택한 열의 순서와 원문 포트 대응을 나란히 읽는다.

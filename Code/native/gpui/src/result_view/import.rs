@@ -14,6 +14,7 @@ const ROWS_PER_PAGE: usize = 4;
 
 mod combined;
 mod csv_editor;
+mod grid;
 mod navigation;
 mod panel;
 mod ports;
@@ -40,7 +41,8 @@ pub(super) struct Draft
     review: Value,
     interpretation: Value,
     command: Uuid,
-    offset: usize,
+    samples: grid::Reader,
+    ports: grid::Reader,
     mapping_offset: usize,
     invalidated: bool,
 }

@@ -66,6 +66,7 @@ impl Draft
                 }
                 let draft = import.draft.as_mut().filter(|draft| draft.command == token)?;
                 draft.channel = advance(draft.channel, axis, count)?;
+                draft.limit_sample_column();
                 Some(import.channel_focus[axis].handle())
             })));
         }
