@@ -84,3 +84,69 @@ fn accepts_default_or_reassigned_shortcuts_without_a_duplicate()
     assert!(matches("f2", changed).is_empty());
     assert_eq!(matches("이름 F4", changed)[0].command, Command::Rename);
 }
+
+/// @brief 검색어·선택·창을 왕복해도 앞서 얻은 실행과 닫기 요청을 다시 쓸 수 없다.
+#[test]
+fn previous_actions_expire_on_search_selection_and_reopen()
+{
+    let mut selection = super::Selection::new();
+    let initial = selection.generation();
+    assert!(selection.update_query("원호", false));
+    let filtered = selection.generation();
+    assert_ne!(initial, filtered);
+    selection.choose(Command::Rename);
+    let rename = selection.generation();
+    assert_ne!(rename, filtered);
+    selection.choose(Command::Rename);
+    assert!(!selection.update_query("원호", false));
+    assert_eq!(selection.generation(), rename);
+    selection.choose(Command::Arc);
+    selection.choose(Command::Rename);
+    assert_ne!(selection.generation(), rename);
+    assert!(selection.update_query("", false));
+    assert_eq!(selection.selected(), None);
+    assert_ne!(selection.generation(), initial);
+    assert!(selection.update_query("원호", false));
+    assert_ne!(selection.generation(), filtered);
+    assert_ne!(super::Selection::new().generation(), initial);
+}
+
+/// @brief 동일한 글자가 조합 중이거나 확정됐을 때는 서로 다른 선택 범위다.
+#[test]
+fn composing_the_same_text_expires_actions_but_caret_motion_does_not()
+{
+    let mut selection = super::Selection::new();
+    assert!(selection.update_query("도체", false));
+    selection.choose(Command::Rename);
+    let original = selection.generation();
+    assert!(!selection.update_query("도체", false));
+    assert_eq!(selection.selected(), Some(Command::Rename));
+    assert!(selection.update_query("도체", true));
+    let composing = selection.generation();
+    assert_ne!(composing, original);
+    assert_eq!(selection.selected(), None);
+    assert!(selection.update_query("도체", false));
+    assert_ne!(selection.generation(), composing);
+    assert_ne!(selection.generation(), original);
+}
+
+/// @brief 창의 클릭 횟수가 둘이어도 다른 행·필터·선택에 걸친 입력은 한 번의 선택으로만 처리한다.
+#[test]
+fn double_click_requires_same_command_in_same_result()
+{
+    let mut selection = super::Selection::new();
+    assert!(!selection.click(Command::Rename, 1));
+    selection.choose(Command::Rename);
+    assert!(selection.click(Command::Rename, 2));
+    assert!(!selection.click(Command::Rename, 2));
+    assert!(!selection.click(Command::Rename, 1));
+    assert!(!selection.click(Command::Review, 2));
+    assert_eq!(selection.selected(), Some(Command::Review));
+    assert!(!selection.click(Command::Rename, 1));
+    selection.update_query("원호", false);
+    assert!(!selection.click(Command::Rename, 2));
+    assert!(!selection.click(Command::Rename, 1));
+    selection.choose(Command::Arc);
+    selection.choose(Command::Rename);
+    assert!(!selection.click(Command::Rename, 2));
+}

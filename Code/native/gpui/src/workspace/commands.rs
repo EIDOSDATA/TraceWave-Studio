@@ -28,7 +28,7 @@ impl Workspace
     }
 
     /// @brief 선택한 도체와 현재 편집 개정을 표시하고 저장한 원본과 혼동하지 않게 한다.
-    pub(crate) fn command_context(&self) -> String
+    pub(crate) fn command_context(&self) -> (String, String)
     {
         let head = self.project.head();
         let state = if head == self.project.saved_revision()
@@ -39,12 +39,12 @@ impl Workspace
         {
             "미저장 편집 개정"
         };
-        let context = format!("{} · {state} {head}", self.title);
+        let revision = format!("{state} {head}");
         if self.pane == Pane::Design && let Some(name) = self.selected.and_then(|id| self.drawing.name(id))
         {
-            return format!("선택 도형 {name} · {context}");
+            return (format!("선택 도형 {name} · {}", self.title), revision);
         }
-        context
+        (self.title.to_string(), revision)
     }
 
     /// @brief 현재 표시 위치와 저장 개정, 열린 초안 및 실제 선택을 함께 검사한다.

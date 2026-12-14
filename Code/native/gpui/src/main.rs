@@ -361,6 +361,10 @@ impl Render for Studio
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         preferences::scale(window,cx);
+        if let Some(palette) = &mut self.command_palette
+        {
+            palette.sync_focus(window, cx);
+        }
         if let Some(palette) = &self.command_palette
         {
             return panel().child(palette.render(self,cx));

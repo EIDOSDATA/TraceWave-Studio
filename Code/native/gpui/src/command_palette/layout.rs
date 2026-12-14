@@ -1,17 +1,18 @@
 //! @brief 명령 검색과 선택 상태를 가운데에 두고 목록만 독립적으로 스크롤한다.
 
-use super::{Item, Palette, Studio};
+use super::{Command, Item, Palette, Studio, actions::Action};
 use crate::preferences::{self, ShortcutCommand};
-use crate::workspace::{control_frame_base, label};
-use gpui::{AccessibleAction, ClickEvent, Context, Div, FontWeight, KeyboardButton, Role, Stateful,
-    div, prelude::*, px, relative, rgb};
+use crate::workspace::label;
+use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, relative, rgb};
 
 /// @brief 같은 행에서 제목과 영역, 차단 사유를 읽을 수 있도록 열 폭을 일치시킨다.
-fn columns(command: &str, area: &str, state: &str) -> Div
+fn columns(command: &str, area: &str, state: &str, shortcut: Option<String>) -> Div
 {
     div().w_full().flex().items_start().gap_2().text_sm()
-        .child(div().w(relative(0.39)).min_w_0().child(command.to_owned()))
-        .child(div().w(relative(0.21)).min_w_0().child(area.to_owned()))
+        .child(div().w(relative(0.35)).min_w_0().flex().items_start().justify_between().gap_1()
+            .child(command.to_owned())
+            .when_some(shortcut, |cell, key| cell.child(div().flex_none().pr_2().child(key))))
+        .child(div().w(relative(0.17)).min_w_0().child(area.to_owned()))
         .child(div().flex_1().min_w_0().child(state.to_owned()))
 }
 
@@ -29,6 +30,25 @@ struct Colors
     accent_ink: u32,
 }
 
+/// @brief 저장 상태와 개정은 별도 칸에 고정하고 긴 이름은 접근성 설명에 원문을 보존한다.
+fn command_context(studio: &Studio, colors: Colors, cx: &Context<Studio>) -> Stateful<Div>
+{
+    if let Some(workspace) = &studio.workspace
+    {
+        let (name, revision) = workspace.read(cx).command_context();
+        let full = format!("{name} · {revision}");
+        div().id("command-context").accessibility_id("command-context")
+            .role(Role::Label).aria_label(full.clone()).aria_value(full).text_sm().text_color(rgb(colors.ink))
+            .w_full().flex().items_center().gap_2()
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(div().flex_none().max_w_full().truncate().child(revision))
+    }
+    else
+    {
+        label("command-context", "시작 화면 · 프로젝트 없음".to_owned()).text_color(rgb(colors.ink))
+    }
+}
+
 impl Palette
 {
     /// @brief 클릭은 선택, 두 번 클릭과 Enter 및 접근성 실행은 검사를 통과한 명령만 실행한다.
@@ -36,54 +56,60 @@ impl Palette
         colors: Colors, cx: &mut Context<Studio>) -> Stateful<Div>
     {
         let command = item.command;
-        let title = format!("{} · {} · {action}", item.title, item.area);
-        let invoke = cx.listener(move |studio, _: &(), window, cx| studio.activate_row(command, true, window, cx));
-        control_frame_base(item.id, title.clone(), 10 + order as isize)
-            .track_focus(&self.row_focus[order].focus)
-            .w_full().flex_none().rounded_none().border_1().border_color(rgb(colors.border)).px_3().py_2()
-            .when(selected, |row| row.aria_label(format!("{title} · 선택됨"))
+        let key = (command == Command::Rename).then(||
+        {
+            ShortcutCommand::Rename.shortcut(preferences::current(cx).shortcuts)
+        });
+        let mut title = format!("{} · {} · {action}", item.title, item.area);
+        if let Some(shortcut) = &key
+        {
+            title.push_str(&format!(" · 단축키 {shortcut}"));
+        }
+        if selected
+        {
+            title.push_str(" · 선택됨");
+        }
+        let button = self.button(item.id, title, 10 + order as isize)
+            .track_focus(&self.row_focus[order])
+            .w_full().flex_none().rounded_none().border_1().border_color(rgb(colors.border)).px_3().py_1()
+            .when(selected, |row| row.border_l_4().border_color(rgb(colors.accent))
                 .bg(rgb(colors.choice)).text_color(rgb(colors.choice_ink)))
             .focus(move |style| style.border_color(rgb(colors.accent)).underline())
             .hover(move |style| style.border_color(rgb(colors.accent)))
-            .child(columns(item.title, item.area, action))
-            .on_click(cx.listener(move |studio, event: &ClickEvent, window, cx|
-            {
-                let execute = match event
-                {
-                    ClickEvent::Keyboard(event) => event.button == KeyboardButton::Enter,
-                    ClickEvent::Mouse(event) => event.up.click_count == 2,
-                    _ => false,
-                };
-                studio.activate_row(command, execute, window, cx);
-            }))
-            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| invoke(&(), window, cx))
+            .child(columns(item.title, item.area, action, key));
+        self.bind(button, Action::Row(command), cx)
     }
 
-    /// @brief 실행할 수 없는 항목도 사유를 표시하되 하단 실행 명령은 비활성으로 둔다.
+    /// @brief 실행할 수 없는 이유는 선택 행 아래에 두고 실행 단추에도 상태를 표시한다.
     fn footer(&self, runnable: bool, colors: Colors, cx: &mut Context<Studio>) -> Div
     {
-        let close = cx.listener(|studio, _: &(), window, cx| studio.close_command_palette(window, cx));
-        let run = cx.listener(|studio, _: &(), window, cx| studio.run_palette_command(window, cx));
+        let close = self.button("command-close", "닫기", 31).child("닫기")
+            .border_2().border_color(rgb(colors.border)).px_4().py_2()
+            .focus(move |style| style.border_color(rgb(colors.accent)).underline())
+            .hover(move |style| style.border_color(rgb(colors.accent)));
+        let run = self.button("command-run", "선택 명령 실행", 32)
+            .min_w(gpui::rems(9.5)).flex().items_center().justify_center()
+            .border_2().border_color(rgb(colors.border)).px_4().py_2();
+        let run = if runnable
+        {
+            let enabled = run.child("선택 명령 실행").bg(rgb(colors.accent)).text_color(rgb(colors.accent_ink))
+                .border_color(rgb(colors.accent))
+                .focus(move |style| style.border_color(rgb(colors.ink)).underline())
+                .hover(|style| style.underline());
+            self.bind(enabled, Action::Run, cx)
+        }
+        else
+        {
+            run.tab_stop(false).cursor_default().child("실행 불가")
+                .aria_label("선택 명령 실행 · 사용 불가").bg(rgb(colors.bar))
+        };
         let actions = div().flex().gap_2()
-            .child(control_frame_base("command-close", "닫기", 31).child("닫기")
-                .border_2().border_color(rgb(colors.border)).px_4().py_2()
-                .focus(move |style| style.border_color(rgb(colors.accent)).underline())
-                .hover(move |style| style.border_color(rgb(colors.accent)))
-                .on_click(cx.listener(|studio, _, window, cx| studio.close_command_palette(window, cx)))
-                .on_a11y_action(AccessibleAction::Click, move |_, window, cx| close(&(), window, cx)))
-            .child(control_frame_base("command-run", "선택 명령 실행", 32).child("선택 명령 실행")
-                .border_2().border_color(rgb(colors.border)).px_4().py_2()
-                .when(!runnable, |button| button.tab_stop(false).cursor_default()
-                    .aria_label("선택 명령 실행 · 사용 불가").bg(rgb(colors.bar)))
-                .when(runnable, |button| button.bg(rgb(colors.accent)).text_color(rgb(colors.accent_ink))
-                    .border_color(rgb(colors.accent))
-                    .focus(move |style| style.border_color(rgb(colors.ink)).underline())
-                    .hover(|style| style.underline())
-                    .on_click(cx.listener(|studio, _, window, cx| studio.run_palette_command(window, cx)))
-                    .on_a11y_action(AccessibleAction::Click, move |_, window, cx| run(&(), window, cx))));
+            .child(self.bind(close, Action::Close, cx))
+            .child(run);
         div().w_full().flex().flex_wrap().items_center().justify_between().gap_2().flex_none()
             .border_t_1().border_color(rgb(colors.border)).px_4().py_2()
-            .child(label("command-keys", "위아래 방향키 선택 · Enter 실행 · Esc 닫기".to_owned()).text_color(rgb(colors.ink)))
+            .child(label("command-keys", "↑ ↓ 선택 · Enter 실행 · Esc 닫기".to_owned())
+                .aria_label("위아래 방향키 선택 · Enter 실행 · Esc 닫기").text_color(rgb(colors.ink)))
             .child(actions)
     }
 
@@ -118,11 +144,9 @@ impl Palette
             let action = studio.command_blocker(item.command, cx).unwrap_or("실행 가능");
             self.row(item, action, order, order == index, colors, cx)
         }).collect::<Vec<_>>();
-        let context = studio.workspace.as_ref().map_or_else(|| "시작 화면 · 프로젝트 없음".to_owned(),
-            |workspace| workspace.read(cx).command_context());
         let dialog = div().id("command-dialog").accessibility_id("command-dialog")
             .role(Role::Dialog).aria_label("명령 찾기").size_full().min_h_0().min_w_0()
-            .max_w(px(980.)).max_h(px(650.)).flex().flex_col().gap_3()
+            .max_w(px(980.)).max_h(px(650.)).flex().flex_col().gap_2()
             .bg(rgb(colors.paper)).text_color(rgb(colors.ink)).border_1().border_color(rgb(colors.border))
             .on_key_down(cx.listener(Studio::palette_key))
             .child(div().w_full().flex().justify_between().items_center().flex_none().px_4().py_2()
@@ -130,12 +154,14 @@ impl Palette
                 .child(div().id("command-title").accessibility_id("command-title")
                     .role(Role::Heading).aria_level(1).aria_label("명령 찾기").text_lg()
                     .font_weight(FontWeight::SEMIBOLD).child("명령 찾기"))
-                .child(label("command-shortcut", shortcut).text_color(rgb(colors.ink))))
+                .child(div().flex().items_center().gap_4()
+                    .child(label("command-count", format!("검색 결과 {count}건")).text_color(rgb(colors.ink)))
+                    .child(label("command-shortcut", shortcut).text_color(rgb(colors.ink)))))
             .child(div().px_4().flex_none().child(self.query.clone()))
             .child(div().w_full().px_4().min_h_0().flex_1().flex().flex_col()
                 .child(div().id("command-columns").accessibility_id("command-columns").role(Role::Group)
                     .aria_label("명령, 영역, 상태").bg(rgb(colors.bar)).px_3().py_2().flex_none()
-                    .child(columns("명령", "영역", "상태")))
+                    .child(columns("명령", "영역", "상태", None)))
                 .child(div().id("command-rows").accessibility_id("command-rows").role(Role::List)
                     .aria_label(format!("문맥별 명령 · {count}건")).w_full().min_h_0().flex_1().flex().flex_col()
                     .overflow_y_scroll().track_scroll(&self.rows).children(rows)
@@ -143,7 +169,7 @@ impl Palette
             .child(div().w_full().flex().flex_col().gap_1().px_4().flex_none()
                 .child(div().id("command-selection").accessibility_id("command-selection").role(Role::Status)
                     .aria_label(status.clone()).font_weight(FontWeight::SEMIBOLD).child(status))
-                .child(label("command-context", context).text_color(rgb(colors.ink)).truncate()))
+                .child(command_context(studio, colors, cx)))
             .child(self.footer(runnable, colors, cx));
         div().w_full().min_h_0().flex_1().flex().items_center().justify_center()
             .bg(rgb(system.map_or(0xe3e9f1, |s| s.background))).child(dialog)

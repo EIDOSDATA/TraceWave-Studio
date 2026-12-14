@@ -6,11 +6,15 @@ use crate::Studio;
 use crate::list_navigation::next_index;
 use crate::note::Note;
 
+mod actions;
 mod catalog;
 mod layout;
+mod selection;
 #[cfg(test)]
 mod tests;
+use actions::Activation;
 use catalog::{ITEMS, Item, matches};
+use selection::Selection;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Command
@@ -34,21 +38,14 @@ pub(crate) enum Command
     Environment,
 }
 
-/// @brief 검색 결과의 각 행에 고정된 초점을 주고 실제 초점이 바뀔 때 선택을 갱신한다.
-struct Row
-{
-    focus: FocusHandle,
-    _observe: Subscription,
-}
-
 pub(super) struct Palette
 {
     query: Entity<Note>,
-    previous_query: String,
-    selected: Option<Command>,
+    selection: Selection,
     return_focus: FocusHandle,
     rows: ScrollHandle,
-    row_focus: Vec<Row>,
+    row_focus: Vec<FocusHandle>,
+    focused_row: Option<usize>,
     _observe_query: Subscription,
 }
 
@@ -63,9 +60,31 @@ impl Palette
     /// @brief 검색 결과에서 선택한 명령을 찾고 첫 입력은 맨 위 행을 가리킨다.
     fn selected_index(&self, choices: &[&Item]) -> usize
     {
-        choices.iter().position(|item| Some(item.command) == self.selected).unwrap_or_default()
+        choices.iter().position(|item| Some(item.command) == self.selection.selected()).unwrap_or_default()
     }
 
+    /// @brief 단추를 그리기 전에 실제 초점과 선택을 일치시켜 Tab 직후의 Enter도 같은 행에 전달한다.
+    pub(crate) fn sync_focus(&mut self, window: &Window, cx: &Context<Studio>)
+    {
+        let focused = self.row_focus.iter().position(|focus| focus.is_focused(window));
+        if self.focused_row == focused
+        {
+            return;
+        }
+        self.focused_row = focused;
+        if let Some(index) = focused
+        {
+            let choices = self.choices(cx);
+            if let Some(item) = choices.get(index)
+            {
+                if self.selected_index(&choices) != index
+                {
+                    self.selection.choose(item.command);
+                }
+                self.rows.scroll_to_item(index);
+            }
+        }
+    }
 
     /// @brief 텍스트 입력과 행에서 공통으로 사용하며 위아래 경계는 현재 목록 안에 둔다.
     fn move_selection(&mut self, key: &str, window: &mut Window, cx: &mut Context<Studio>)
@@ -75,11 +94,11 @@ impl Palette
         {
             return;
         };
-        self.selected = Some(choices[index].command);
+        self.selection.choose(choices[index].command);
         self.rows.scroll_to_item(index);
         if !self.query.read(cx).focus.is_focused(window)
         {
-            self.row_focus[index].focus.focus(window, cx);
+            self.row_focus[index].focus(window, cx);
         }
         cx.notify();
     }
@@ -96,37 +115,30 @@ impl Studio
         }
         let return_focus = window.focused(cx).unwrap_or_else(|| self.command_button.clone());
         let query = cx.new(|cx| Note::new("command-query", "찾을 명령", cx).with_tab_index(1));
-        let _observe_query = cx.observe(&query, |studio, editor, cx|
+        let _observe_query = cx.observe_in(&query, window, |studio, editor, window, cx|
         {
-            let value = editor.read(cx).value();
-            if let Some(palette) = &mut studio.command_palette && palette.previous_query != value
+            let note = editor.read(cx);
+            if let Some(palette) = &mut studio.command_palette
+                && palette.query == editor
+                && palette.selection.update_query(note.value(), note.committed_value().is_none())
             {
-                palette.previous_query = value.to_owned();
-                palette.selected = None;
                 palette.rows.set_offset(Default::default());
+                if !note.focus.is_focused(window)
+                {
+                    note.focus.clone().focus(window, cx);
+                }
                 cx.notify();
             }
         });
         let row_focus = (0..ITEMS.len()).map(|index|
         {
-            let focus = cx.focus_handle().tab_index(10 + index as isize).tab_stop(true);
-            let observe = cx.on_focus(&focus, window, move |studio, _, cx|
-            {
-                if let Some(palette) = &mut studio.command_palette
-                    && let Some(item) = palette.choices(cx).get(index)
-                {
-                    palette.selected = Some(item.command);
-                    palette.rows.scroll_to_item(index);
-                    cx.notify();
-                }
-            });
-            Row { focus, _observe: observe }
+            cx.focus_handle().tab_index(10 + index as isize).tab_stop(true)
         }).collect();
         query.read(cx).focus.clone().focus(window, cx);
         self.command_palette = Some(Palette
         {
-            query, previous_query: String::new(), selected: None, return_focus,
-            rows: ScrollHandle::new(), row_focus, _observe_query,
+            query, selection: Selection::new(), return_focus,
+            rows: ScrollHandle::new(), row_focus, focused_row: None, _observe_query,
         });
         cx.notify();
     }
@@ -155,7 +167,7 @@ impl Studio
         }
         let key = event.keystroke.key.as_str();
         let search = query.focus.is_focused(window);
-        let row = palette.row_focus.iter().any(|row| row.focus.is_focused(window));
+        let row = palette.row_focus.iter().any(|focus| focus.is_focused(window));
         match key
         {
             "escape" => self.close_command_palette(window, cx),
@@ -168,21 +180,25 @@ impl Studio
     }
 
     /// @brief 선택한 행이 지금 표시된 검색 결과에 남아 있는지 확인한 뒤 실행한다.
-    fn activate_row(&mut self, command: Command, execute: bool, window: &mut Window, cx: &mut Context<Self>)
+    fn activate_row(&mut self, command: Command, activation: Activation, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(palette) = &mut self.command_palette else
         {
             return;
         };
-        if palette.query.read(cx).committed_value().is_none()
-        {
-            return;
-        }
         let Some(index) = palette.choices(cx).iter().position(|item| item.command == command) else
         {
             return;
         };
-        palette.selected = Some(command);
+        let execute = match activation
+        {
+            Activation::Mouse(count) => palette.selection.click(command, count),
+            Activation::Focus | Activation::Execute =>
+            {
+                palette.selection.choose(command);
+                matches!(activation, Activation::Execute)
+            }
+        };
         palette.rows.scroll_to_item(index);
         if execute
         {
@@ -190,7 +206,7 @@ impl Studio
         }
         else
         {
-            palette.row_focus[index].focus.focus(window, cx);
+            palette.row_focus[index].focus(window, cx);
         }
         cx.notify();
     }
