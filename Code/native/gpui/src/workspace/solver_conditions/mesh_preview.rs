@@ -265,7 +265,8 @@ impl Workspace
         {
             return;
         };
-        if matches!(view.preview, Some(MeshPreview::Running(_)))
+        if self.project.head() != revision || self.project.saved_revision() != revision
+            || matches!(view.preview, Some(MeshPreview::Running(_)))
         {
             return;
         }

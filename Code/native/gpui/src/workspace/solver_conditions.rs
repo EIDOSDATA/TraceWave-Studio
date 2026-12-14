@@ -195,12 +195,15 @@ fn condition_detail(condition: &Value, targets: &[Value], preview: Option<&MeshP
         let value = text(&settings["boundary_conditions"][index]);
         (format!("solver-condition-face-{index}"), vec![(*title).to_owned(), value.to_owned()])
     }).collect();
-    condition_card(condition).child(div().flex().flex_wrap().gap_2().child(control("solver-preview-open", "격자 미리보기", 42)
-            .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx))))
-            .when_some(edit_focus, |row, focus| row.child(focus.track(
-                control("solver-grid-draft-open", "새 격자 조건 편집", 43)
-                    .on_click(cx.listener(|view, _, window, cx| view.open_grid_draft(window, cx)))))))
-        .when_some(preview, |card, preview| card.child(preview.render(Section::Grid, cx)))
+    condition_card(condition).when_some(edit_focus, |card, focus|
+        {
+            let controls = div().flex().flex_wrap().gap_2()
+                .child(control("solver-preview-open", "격자 미리보기", 42)
+                    .on_click(cx.listener(|view, _, _, cx| view.start_solver_mesh_preview(cx))))
+                .child(focus.track(control("solver-grid-draft-open", "새 격자 조건 편집", 43)
+                    .on_click(cx.listener(|view, _, window, cx| view.open_grid_draft(window, cx)))));
+            card.child(controls).when_some(preview, |card, preview| card.child(preview.render(Section::Grid, cx)))
+        })
         .child(section_title("격자"))
         .child(table_with_spans("solver-condition-grid", "저장 격자", &["수량", "저장 값"], &[2, 1], spacing))
         .child(section_title("경계"))

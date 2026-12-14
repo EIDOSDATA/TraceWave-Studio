@@ -2,11 +2,13 @@
 
 use super::{Workspace, control, label, rows, shown, table_with_spans, text, uuid};
 use crate::workspace::{scroll_focus, solver_run::SolverExecution};
-use serde_json::json;
+use origin::Origin;
 use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::Value;
 use tracewave_core::Error;
 use uuid::Uuid;
+
+mod origin;
 
 enum Status
 {
@@ -17,6 +19,7 @@ enum Status
 
 pub(super) struct PreparationView
 {
+    origin: Option<Origin>,
     status: Option<Status>,
     submitted: Option<Uuid>,
     run_error: Option<String>,
@@ -43,7 +46,7 @@ impl PreparationView
         let jobs_anchor = ScrollAnchor::for_handle(scroll.clone());
         let reveal = [scroll_focus(&start, &start_anchor, window, cx), scroll_focus(&run, &run_anchor, window, cx),
             scroll_focus(&result, &jobs_anchor, window, cx), scroll_focus(&jobs, &jobs_anchor, window, cx)];
-        Self { status: None, submitted: None, run_error: None, start, run, result, jobs,
+        Self { origin: None, status: None, submitted: None, run_error: None, start, run, result, jobs,
             start_anchor, run_anchor, jobs_anchor, _scroll: reveal }
     }
 
@@ -51,14 +54,21 @@ impl PreparationView
         cx: &mut Context<Workspace>) -> Div
     {
         let working = matches!(self.status, Some(Status::Working { .. }));
+        let status = self.origin.and_then(|origin| origin.visible(selection, self.status.as_ref()));
+        let ready = matches!(status, Some(Status::Ready(_)));
         let running = execution.is_some_and(SolverExecution::active);
-        let pane = div().flex().flex_col().gap_2().when(selection.is_some() && !working && !running, |pane| {
+        let pane = div().flex().flex_col().gap_2().when(selection.is_some() && !working && !running, |pane|
+        {
             pane.child(div().id("solver-prepare-start-anchor").anchor_scroll(Some(self.start_anchor.clone())).flex()
                 .child(control("solver-prepare-start", "실행 전 확인", 96).track_focus(&self.start)
-                    .on_click(cx.listener(|view, _, _, cx| view.start_condition_preparation(cx)))))
+                    .on_click(cx.listener(move |view, _, _, cx| view.start_condition_preparation(selection, cx)))))
         });
-        let pane = match &self.status
+        let pane = match status
         {
+            None if working && selection.is_some() =>
+            {
+                pane.child(label("solver-prepare-other-working", "다른 조건의 실행 전 확인을 마치는 중입니다.".to_owned()))
+            }
             None => pane,
             Some(Status::Working { name, .. }) =>
             {
@@ -68,19 +78,19 @@ impl PreparationView
             }
             Some(Status::Ready(report)) =>
             {
-                let may_run = !running && selection.is_some_and(|(revision, condition)| {
-                    report["revision_id"] == json!(revision) && report["condition_id"] == json!(condition)
-                }) && uuid(&report["command_id"]) != self.submitted;
+                let may_run = !running && uuid(&report["command_id"]) != self.submitted;
                 pane.child(self.ready(report, may_run, cx))
             }
             Some(Status::Failed(error)) => pane.child(div().id("solver-prepare-failed").accessibility_id("solver-prepare-failed")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone())),
         };
-        pane.when_some(self.run_error.clone(), |pane, error| {
-            pane.child(div().id("solver-run-admission-error").accessibility_id("solver-run-admission-error")
-                .role(Role::Alert).aria_label(error.clone()).child(error))
-        })
-            .when(execution.is_some() || matches!(&self.status, Some(Status::Ready(_))), |pane| {
+        pane.when_some(self.run_error.clone().filter(|_| ready), |pane, error|
+            {
+                pane.child(div().id("solver-run-admission-error").accessibility_id("solver-run-admission-error")
+                    .role(Role::Alert).aria_label(error.clone()).child(error))
+            })
+            .when(execution.is_some() || ready, |pane|
+            {
                 let id = execution.map(|execution| execution.id);
                 pane.child(div().id("solver-prepare-job-anchor").anchor_scroll(Some(self.jobs_anchor.clone()))
                     .flex().flex_col().gap_2()
@@ -119,14 +129,15 @@ impl PreparationView
             .child(table_with_spans("solver-preparation-references", "봉인 준비 입력", &["참조", "ID"], &[2, 5], data))
             .child(label("solver-prepare-report-sha", format!("준비 보고서 SHA-256 {}", text(&report["preparation_artifact"]["sha256"]))))
             .child(sealed_grid(report))
-            .when(may_run, |pane| {
+            .when_some(uuid(&report["command_id"]).filter(|_| may_run), |pane, request|
+            {
                 pane.child(div().id("solver-run-start-anchor").anchor_scroll(Some(self.run_anchor.clone()))
                     .flex().flex_col().gap_2()
                     .child(label("solver-run-budget", format!("해석 실행 시간 한도 {}", shown(&report["budget_seconds"], "초"))))
                     .child(label("solver-excitation-wall-limit", format!("급전 하나의 계산 시간 한도 {}",
                         shown(&report["excitation_wall_limit_seconds"], "초"))))
                     .child(div().flex().child(control("solver-run-start", "openEMS 해석 실행", 97).track_focus(&self.run)
-                        .on_click(cx.listener(|view, _, window, cx| view.start_condition_execution(window, cx))))))
+                        .on_click(cx.listener(move |view, _, window, cx| view.start_condition_execution(request, window, cx))))))
             })
     }
 
@@ -196,19 +207,21 @@ fn failure(error: &Error) -> String
 
 impl Workspace
 {
-    fn start_condition_execution(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 이전 화면에서 지연된 실행 요청은 표시 당시의 준비 명령과 일치할 때만 전달한다.
+    fn start_condition_execution(&mut self, request: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
         {
             return;
         };
+        let selection = view.revision().zip(view.selected);
         let preparation = &mut view.preparation;
-        let Some(Status::Ready(report)) = &preparation.status else
+        let status = preparation.origin.and_then(|origin| origin.visible(selection, preparation.status.as_ref()));
+        let Some(Status::Ready(report)) = status else
         {
             return;
         };
-        if view.selected != uuid(&report["condition_id"])
-            || view.target_comparison.is_open() || view.historical.is_open()
+        if view.target_comparison.is_open() || view.historical.is_open()
         {
             return;
         }
@@ -220,7 +233,9 @@ impl Workspace
         {
             return;
         };
-        if preparation.submitted == Some(command)
+        if request != command || preparation.submitted == Some(command)
+            || self.solver_execution.as_ref().is_some_and(SolverExecution::active)
+            || self.project.head() != revision || self.project.saved_revision() != revision
         {
             return;
         }
@@ -238,21 +253,28 @@ impl Workspace
         cx.notify();
     }
 
-    fn start_condition_preparation(&mut self, cx: &mut Context<Self>)
+    /// @brief 검토한 저장 개정과 조건을 고정하고 작업 수명과 화면의 표시 여부를 분리한다.
+    fn start_condition_preparation(&mut self, selection: Option<(Uuid, Uuid)>, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
         {
             return;
         };
-        if matches!(view.preparation.status, Some(Status::Working { .. }))
+        if self.solver_execution.as_ref().is_some_and(SolverExecution::active)
+            || matches!(view.preparation.status, Some(Status::Working { .. }))
             || view.target_comparison.is_open() || view.historical.is_open()
         {
             return;
         }
-        let Some((revision, condition)) = view.revision().zip(view.selected) else
+        let Some((revision, condition)) = selection else
         {
             return;
         };
+        if selection != view.revision().zip(view.selected) || self.project.head() != revision
+            || self.project.saved_revision() != revision
+        {
+            return;
+        }
         let Some(record) = rows(&view.report["saved"]).iter().find(|row| uuid(&row["id"]) == Some(condition)) else
         {
             return;
@@ -264,6 +286,7 @@ impl Workspace
         let name = text(&record["name"]).to_owned();
         view.preparation.run_error = None;
         let command = Uuid::new_v4();
+        view.preparation.origin = Some(Origin { revision, condition, command });
         let pending = match self.project.begin_desktop_solver_preparation(revision, condition, command)
         {
             Ok(pending) => pending,
