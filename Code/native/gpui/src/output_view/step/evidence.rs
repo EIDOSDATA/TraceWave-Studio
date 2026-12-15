@@ -1,7 +1,7 @@
 //! @brief 저장한 STEP 검수의 판정과 허용차, 몸체별 체적 및 재검수의 출처를 읽는다.
 
 use super::{StepView, Workspace, label, rows};
-use gpui::{Context, Div, div, prelude::*};
+use gpui::{Context, Div, Stateful, div, prelude::*};
 use serde_json::Value;
 
 /// @brief 별도 재수신 보고서의 검수와 게시 시점의 검사를 같은 좌표계에서 읽는다.
@@ -80,7 +80,9 @@ fn measurement(value: &Value, details: bool) -> String
 }
 
 /// @brief 등록한 작업의 원본 해시와 재검수 입력을 구분한다.
-pub(super) fn render(step: &StepView, item: &Value, details: bool, cx: &mut Context<Workspace>) -> Div
+/// @details 표의 열 제목부터 정투영까지 함께 보이도록 출처와 표를 분리한다.
+pub(super) fn render(step: &StepView, item: &Value, details: bool, cx: &mut Context<Workspace>)
+    -> (Div, Option<Stateful<Div>>)
 {
     let check = validation(item);
     let result = &item["result"];
@@ -96,27 +98,31 @@ pub(super) fn render(step: &StepView, item: &Value, details: bool, cx: &mut Cont
         .and_then(|artifact| artifact["sha256"].as_str())
         .or_else(|| item["report"]["input"]["step_sha256"].as_str());
     let schema = result["step_schema"].as_str().unwrap_or("미기록");
-    div().w_full().min_w_0().flex().flex_col().gap_2()
+    let summary = div().w_full().min_w_0().flex().flex_col().gap_2()
         .child(label("output-step-geometry-state", summary(item)))
         .child(label("output-step-schema", format!("원본 STEP 스키마 {schema}")))
         .when_some(digest, |panel, digest| panel.child(label("output-step-file-sha", format!("STEP SHA-256 {digest}"))))
         .when_some(result["original_job_id"].as_str(), |panel, job|
         {
             panel.child(label("output-step-original-job", format!("원래 게시 작업 {job}")))
-        })
-        .when(!bodies.is_empty(), |panel|
-        {
-            let precision = if details
-            {
-                "원본 수치"
-            }
-            else
-            {
-                "긴 수치는 반올림했습니다. 상세를 펼치면 원본 수치를 볼 수 있습니다."
-            };
-            panel.child(label("output-step-precision", precision.to_owned()))
-                .child(step.measurements(item, entries, cx))
-        })
+        });
+    if bodies.is_empty()
+    {
+        return (summary, None);
+    }
+    let precision = if details
+    {
+        "원본 수치"
+    }
+    else
+    {
+        "긴 수치는 반올림했습니다. 상세를 펼치면 원본 수치를 볼 수 있습니다."
+    };
+    let (table, selectable) = step.measurements(item, entries, cx);
+    let summary = summary.child(label("output-step-precision", precision.to_owned()))
+        .when(selectable, |panel| panel.child(label("output-step-table-guide",
+            "몸체 이름 클릭 · 위아래 방향키로 이동 · Enter로 정투영 열기".to_owned())));
+    (summary, Some(table))
 }
 
 #[cfg(test)]

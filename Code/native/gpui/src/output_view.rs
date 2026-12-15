@@ -124,7 +124,7 @@ impl OutputView
             handoff: handoff::HandoffView::new(scroll, window, cx),
             pcb: pcb::State::new(window, cx),
             previous_page,next_page,paper_focus,paper_anchor,_paper_scroll:paper_scroll,
-            step: step::StepView::new(window, cx),
+            step: step::StepView::new(scroll, window, cx),
             detail:Value::Null,details_open:false,error:None,snapshot_key:None,work:work::OutputWork::new(),
         };
         view.refresh(project);

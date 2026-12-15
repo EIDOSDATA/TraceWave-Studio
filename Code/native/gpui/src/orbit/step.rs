@@ -97,11 +97,17 @@ impl Projection
         self.axis
     }
 
-    /// @brief 투영 방향과 실제 메시의 크기를 읽는다.
-    pub(crate) fn title(&self) -> String
+    /// @brief 선택 이름 옆에는 시점과 실제 메시의 크기를 표시한다.
+    pub(crate) fn caption(&self) -> String
     {
         let count: usize = self.mesh.bodies.iter().map(|body| body.triangles.len()).sum();
-        format!("STEP 정투영 · {} · 몸체 {}개 · 삼각형 {count}개", self.axis.title(), self.mesh.bodies.len())
+        format!("{} · 몸체 {}개 · 삼각형 {count}개", self.axis.title(), self.mesh.bodies.len())
+    }
+
+    /// @brief 그림에 직접 초점을 옮겨도 정투영을 식별하도록 전체 이름을 제공한다.
+    pub(crate) fn title(&self) -> String
+    {
+        format!("STEP 정투영 · {}", self.caption())
     }
 
     /// @brief 선택한 몸체는 그대로 두고 화면의 시점만 변경한다.

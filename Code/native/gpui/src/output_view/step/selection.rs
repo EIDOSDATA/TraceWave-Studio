@@ -7,7 +7,7 @@ use super::evidence::{number, validation};
 use super::projection::Binding;
 use super::{FocusTarget, Mode, StepView, Workspace, command, label, rows, section_title};
 use crate::result_view::table_with_cells;
-use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Stateful, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -136,7 +136,7 @@ impl StepView
     /// @brief 몸체 이름 한 칸만 키보드 단추로 두고 선택된 행 전체에 강조와 접근성 상태를 준다.
     pub(super) fn measurements(
         &self, item: &Value, entries: Vec<(String, Vec<String>)>, cx: &mut Context<Workspace>,
-    ) -> Div
+    ) -> (Stateful<Div>, bool)
     {
         let bodies = rows(&validation(item)["bodies"]);
         let ids = identities(bodies);
@@ -144,7 +144,7 @@ impl StepView
         let cursor = record.as_ref().map(|(binding, ids)| self.table.cursor(binding, ids));
         let active = self.active_body(item).map(|body| &body["id"]);
         let table = table_with_cells("output-step-measurements", "STEP 몸체별 형상 확인",
-            &["원본 몸체", "솔리드", "부피 mm³", "경계 오차 mm", "부피 오차 mm³"], &[4, 2, 3, 3, 3], entries,
+            &["원본 몸체", "솔리드", "부피 mm³", "경계 오차 mm", "부피 오차 mm³"], &[5, 2, 3, 3, 3], entries,
             |index, row|
             {
                 if Some(index) == cursor
@@ -191,10 +191,7 @@ impl StepView
                     Ok(Some(view.step.open_projection(&target, &view.detail, Some(id), project)))
                 })
             });
-        div().w_full().min_w_0().flex().flex_col().gap_1()
-            .when(record.is_some(), |panel| panel.child(label("output-step-table-guide",
-                "몸체 이름을 선택하면 정투영을 엽니다. 위아래 방향키로 행을 이동하고 Enter로 선택하세요.".to_owned())))
-            .child(table)
+        (table, record.is_some())
     }
 }
 

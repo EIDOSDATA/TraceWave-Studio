@@ -8,7 +8,7 @@ use super::{Mode, command, control, label, rows, same_snapshot, section_title};
 use crate::orbit::step::Projection;
 use crate::result_view::table_with_spans;
 use crate::workspace::{FocusTarget, Workspace};
-use gpui::{Context, Div, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*, rgb};
 use serde_json::Value;
 
 /// @brief 현재 보존 기록에서만 표시 메시와 선택한 몸체를 유지한다.
@@ -19,13 +19,14 @@ pub(super) struct StepView
     error: Option<String>,
     open: FocusTarget,
     canvas: FocusTarget,
+    scroll: ScrollHandle,
     table: selection::BodyTable,
 }
 
 impl StepView
 {
     /// @brief 입력 검토와 실제 게시물의 정투영 초점을 분리한다.
-    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    pub(super) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self
         {
@@ -34,6 +35,7 @@ impl StepView
             error: None,
             open: FocusTarget::new(190, window, cx),
             canvas: FocusTarget::new(191, window, cx),
+            scroll: scroll.clone(),
             table: selection::BodyTable::new(window, cx),
         }
     }
@@ -110,9 +112,8 @@ impl StepView
         {
             return div().child(label("output-step-geometry-only", "일반 CAD 형상 작업은 STEP 게시 기록과 구분합니다.".to_owned()));
         }
-        div().flex().flex_col().gap_2().min_w_0()
-            .child(evidence::render(self, item, details, cx))
-            .child(self.projection(item, cx))
+        let (summary, table) = evidence::render(self, item, details, cx);
+        summary.child(self.projection(item, table, cx))
     }
 }
 

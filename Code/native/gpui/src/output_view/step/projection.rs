@@ -1,9 +1,11 @@
 //! @brief 선택한 STEP 기록에서만 원 게시의 표시 메시를 불러오고 시야와 몸체 선택을 유지한다.
 
+mod controls;
+
 use super::selection::identities;
 use super::{Mode, Projection, StepView, Workspace, command, control, evidence::validation, label, rows};
 use crate::orbit::step::Axis;
-use gpui::{ClickEvent, Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, rgb};
+use gpui::{ClickEvent, Context, Div, FocusHandle, KeyDownEvent, Role, Stateful, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use tracewave_core::{Error, Project, Result};
@@ -117,9 +119,9 @@ impl StepView
     }
 
     /// @brief 이전 기록의 상태는 새로 선택한 입력에 넘기지 않는다.
-    pub(super) fn projection(&self, item: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn projection(&self, item: &Value, table: Option<Stateful<Div>>, cx: &mut Context<Workspace>) -> Div
     {
-        let panel = div().w_full().min_w_0().flex().flex_col().gap_2();
+        let panel = div().w_full().min_w_0().flex().flex_col().gap_1().children(table);
         let Some(binding) = Binding::from_record(item) else
         {
             return panel.child(label("output-step-no-mesh", RESUME.to_owned()));
@@ -141,10 +143,14 @@ impl StepView
             let canvas = scene.render()
                 .on_key_down(cx.listener(move |workspace, event, window, cx| key(workspace, &keyboard, event, window, cx)))
                 .on_click(cx.listener(move |workspace, event, window, cx| pick(workspace, &pointer, event, window, cx)));
-            return panel.child(actions(&binding, scene.selected().is_some(), cx))
-                .child(label("output-step-scene-status", scene.title()))
-                .child(label("output-step-selection", selected))
-                .child(self.canvas.track(canvas))
+            let status = div().flex().flex_wrap().items_center().justify_between().gap_x_2()
+                .child(label("output-step-scene-status", scene.caption()))
+                .child(label("output-step-selection", selected));
+            let comparison = panel.child(controls::actions(&binding, scene, cx))
+                .child(status)
+                .child(canvas.track_focus(&self.canvas.handle()));
+            return div().w_full().min_w_0().flex().flex_col().gap_2()
+                .child(self.canvas.track_trailing_preview(comparison))
                 .child(label("output-step-mesh-run", format!("원 게시의 표시 메시 · 실행 {}", scene.run())))
                 .child(label("output-step-projection-purpose",
                     "표시용 삼각형입니다. 형상 검수는 위의 저장된 판정을 따릅니다. 좌우 방향키로 몸체를 고르고 Enter로 검수 행에 돌아갑니다. Home은 전체 보기입니다.".to_owned()));
@@ -164,6 +170,7 @@ impl StepView
     }
 
     /// @brief 정투영 버튼은 출력 설정과 별도로 화면과 선택만 갱신한다.
+    /// @details 같은 그림에 초점이 남아도 선택 이름과 조작부의 줄 수가 바뀌면 새 배치에서 다시 맞춘다.
     fn change(&mut self, change: Change) -> Option<FocusHandle>
     {
         match change
@@ -180,37 +187,9 @@ impl StepView
                 return Some(focus);
             }
         }
+        self.canvas.reveal_after_layout(&self.scroll);
         Some(self.canvas.handle())
     }
-}
-
-/// @brief 시점을 바꾸거나 이전·다음 몸체를 선택하고 초점을 같은 도면으로 돌린다.
-fn actions(binding: &Binding, selected: bool, cx: &mut Context<Workspace>) -> Div
-{
-    let controls = [
-        ("output-step-view-oblique", "사시도", Change::Axis(Axis::Oblique)),
-        ("output-step-view-top", "윗면", Change::Axis(Axis::Top)),
-        ("output-step-view-front", "정면", Change::Axis(Axis::Front)),
-        ("output-step-view-side", "옆면", Change::Axis(Axis::Side)),
-        ("output-step-body-prev", "이전 몸체", Change::Body(Some(true))),
-        ("output-step-body-next", "다음 몸체", Change::Body(Some(false))),
-        ("output-step-body-all", "전체 몸체", Change::Body(None)),
-        ("output-step-to-row", "선택 행으로", Change::Row),
-        ("output-step-projection-close", "정투영 닫기", Change::Close),
-    ];
-    div().flex().flex_wrap().gap_1().children(controls.into_iter()
-        .filter(|(_, _, action)| selected || !matches!(action, Change::Row)).enumerate().map(|(index, (id, title, change))|
-    {
-        let source = binding.clone();
-        command(control(id, title, 192 + index as isize), cx, move |view, _, _|
-        {
-            if !matches_record(view, &source)
-            {
-                return Ok(None);
-            }
-            Ok(view.step.change(change))
-        })
-    }))
 }
 
 /// @brief 게시와 재수신이 같은 메시를 쓰더라도 다른 작업의 지연 입력은 적용하지 않는다.
@@ -263,6 +242,7 @@ fn pick(workspace: &mut Workspace, source: &Binding, event: &ClickEvent, window:
             if matches_record(view, source) && let Some(scene) = view.step.scene.as_mut()
             {
                 scene.pick(event.up.position);
+                view.step.canvas.reveal_after_layout(&view.step.scroll);
                 view.step.canvas.handle().focus(window, cx);
             }
         });
