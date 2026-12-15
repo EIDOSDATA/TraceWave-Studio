@@ -69,6 +69,16 @@ pub(super) fn saved_condition(document: &Value, id: Uuid) -> Result<&Value>
 
 impl DesktopStudyInput
 {
+    /// @brief 작업을 만들지 않고 접수와 같은 순서로 후보 시간 한도와 방사·손실 입력을 확인한다.
+    pub fn validate_conditions(settings: &Value, timeout: f64) -> Result<()>
+    {
+        if !timeout.is_finite() || timeout <= 0.0 || timeout > MAX_RUN_SECONDS as f64
+        {
+            return Err(Error::Resource("후보별 시간 한도는 네이티브 실행 예산 이내여야 합니다."));
+        }
+        recording::validate(settings)
+    }
+
     /// @brief 쓰기 권한 없이 모든 후보를 계산하고 동일 외곽, PML 시작면과 실행 환경을 대조한다.
     pub fn compute(self) -> Result<DesktopStudyPlan>
     {
@@ -152,11 +162,7 @@ impl Project
         {
             return Err(Error::Conflict("현재 저장 개정으로 연구 계획을 다시 여십시오."));
         }
-        if !timeout.is_finite() || timeout <= 0.0 || timeout > MAX_RUN_SECONDS as f64
-        {
-            return Err(Error::Resource("후보별 시간 한도는 네이티브 실행 예산 이내여야 합니다."));
-        }
-        recording::validate(&specification["settings"])?;
+        DesktopStudyInput::validate_conditions(&specification["settings"], timeout)?;
         let executable = native_openems().ok_or(Error::Unsupported("연구 생성에는 네이티브 openEMS가 필요합니다."))?;
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let spec = Specification::parse(&specification)?;

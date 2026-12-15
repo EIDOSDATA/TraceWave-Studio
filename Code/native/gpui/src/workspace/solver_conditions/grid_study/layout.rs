@@ -1,6 +1,6 @@
 //! @brief 연구 입력과 검토한 계획은 본문에, 원본 조건과 계획 상태는 속성에 표시한다.
 
-use super::{Feedback, GridStudy, PlanStatus, StudyPage, Workspace, control, label, message, navigation::command,
+use super::{Feedback, GridStudy, PlanStatus, StudyPage, Workspace, control, feedback::Target, label, message, navigation::command,
     plan_table, section_title, shown, text, uuid};
 use crate::workspace::control_frame_base;
 use gpui::{Context, Div, FontWeight, KeyDownEvent, Role, Stateful, div, prelude::*, rgb};
@@ -28,10 +28,14 @@ impl GridStudy
         };
         let problem = self.error.as_ref().and_then(|feedback|
         {
-            feedback.current(draft.as_ref(), composing)
+            feedback.current(draft.as_ref(), composing, self.recording.frequencies(cx))
         });
-        let inline = problem.as_ref().filter(|issue| self.page == StudyPage::Setup
-            && issue.level.is_some_and(|index| index < self.levels.len()) && !saved);
+        let inline = problem.as_ref().filter(|issue| !saved && match (self.page, issue.target)
+        {
+            (StudyPage::Setup, Target::Level(index)) => index < self.levels.len(),
+            (StudyPage::Recording, Target::Recording(_)) => true,
+            _ => false,
+        });
         let mut body = div().w_full().min_w_0().flex().flex_col().gap_3()
             .child(self.heading(saved));
         if let PlanStatus::Saved(receipt) = &self.status
@@ -43,7 +47,7 @@ impl GridStudy
             let page = match self.page
             {
                 StudyPage::Setup => self.setup(inline, cx),
-                StudyPage::Recording => self.recording.render(cx),
+                StudyPage::Recording => self.recording.render(inline, cx),
                 StudyPage::Criteria => self.criteria.render(cx),
             };
             body = body.child(self.navigation.tabs(self.page, cx))

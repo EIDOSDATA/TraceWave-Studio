@@ -1,13 +1,16 @@
 //! @brief 연구 초안에 방사 기록과 독립 손실 요청을 보존한다.
 
-use super::{Field, Pane, PlanStatus, StudyPage, Workspace, as_ghz, label, numeric_text, rows, section_title, shown, text};
+use super::{feedback::Issue, Field, Pane, PlanStatus, StudyPage, Workspace, as_ghz, label, numeric_text, rows, section_title, shown, text};
 use crate::workspace::FocusTarget;
 use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*};
 use serde_json::Value;
 use tracewave_core::Result;
 
+mod guidance;
 mod layout;
 mod request;
+
+pub(super) use guidance::correction;
 
 #[cfg(test)]
 mod tests;
@@ -143,9 +146,15 @@ impl StudyRecording
     }
 
     /// @brief 동일한 선택 상태를 두 입력 열과 하단 요약에 전달한다.
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Div
     {
-        layout::render(self, cx)
+        layout::render(self, issue, cx)
+    }
+
+    /// @brief 경고와 초점 모두 빈 선택 칸을 포함한 현재 화면 순서를 사용한다.
+    pub(super) fn frequencies<'a>(&self, cx: &'a Context<Workspace>) -> [&'a str; 3]
+    {
+        std::array::from_fn(|index| self.fields[index].input.read(cx).value())
     }
 
     /// @brief 선택한 출력의 확정값만 계획 확인에 전달한다.
@@ -176,8 +185,7 @@ impl StudyRecording
     /// @brief 비어 있는 선택 주파수를 생략한 요청에서도 실제 입력한 칸으로 돌아간다.
     pub(super) fn focus_error(&self, path: &str, window: &mut Window, cx: &mut Context<Workspace>) -> bool
     {
-        let frequencies = std::array::from_fn(|index| self.fields[index].input.read(cx).value());
-        if let Some(index) = request::error_field(path, frequencies)
+        if let Some(index) = request::error_field(path, self.frequencies(cx))
         {
             self.fields[index].focus(window, cx);
             return true;

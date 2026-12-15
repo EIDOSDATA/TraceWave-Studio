@@ -1,17 +1,17 @@
 //! @brief 방사와 독립 손실의 입력 선택, 네이티브 지원 범위와 검증 상태를 함께 표시한다.
 
-use super::{Output, StudyRecording, Workspace, label, section_title};
-use super::super::{field_pair, navigation::command, table_with_spans};
+use super::{Issue, Output, StudyRecording, Workspace, label, section_title};
+use super::super::{feedback::Target, navigation::command, table_with_spans};
 use crate::preferences::{SystemColors, current, system_colors};
 use crate::workspace::{control_frame_base, stroke};
 use gpui::{Context, Div, FontWeight, Role, canvas, div, point, prelude::*, px, rgb};
 
 /// @brief 좁은 창에서는 두 번째 열을 아래로 보내고 같은 입력과 선택 요약을 유지한다.
-pub(super) fn render(recording: &StudyRecording, cx: &mut Context<Workspace>) -> Div
+pub(super) fn render(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Div
 {
     let columns = div().flex().flex_wrap().items_start().gap_3()
-        .child(radiation(recording, cx))
-        .child(loss(recording, cx));
+        .child(radiation(recording, issue, cx))
+        .child(loss(recording, issue, cx));
     let warning = div().flex().flex_col().gap_1().p_2().border_1()
         .border_color(rgb(0xf2d39c)).bg(rgb(0xfff6e6))
         .when(recording.selection.loss, |warning|
@@ -31,9 +31,8 @@ pub(super) fn render(recording: &StudyRecording, cx: &mut Context<Workspace>) ->
 }
 
 /// @brief 각 주파수를 독립된 입력란으로 제공하고 각도와 폐곡면 거리의 단위를 유지한다.
-fn radiation(recording: &StudyRecording, cx: &mut Context<Workspace>) -> Div
+fn radiation(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Div
 {
-    let fields = &recording.fields;
     let column = column("원거리장 기록", 308.)
         .child(checkbox(recording, Output::Radiation, cx));
     if !recording.selection.radiation
@@ -41,21 +40,37 @@ fn radiation(recording: &StudyRecording, cx: &mut Context<Workspace>) -> Div
         return column.child(label("grid-study-radiation-hint",
             "기록을 선택하면 대역 내 주파수를 최대 3개까지 지정할 수 있습니다.".to_owned()));
     }
-    column.child(fields[0].render())
-        .child(field_pair(&fields[1], &fields[2]))
-        .child(field_pair(&fields[3], &fields[4]))
+    column.child(field(recording, 0, issue))
+        .child(pair(recording, 1, issue))
+        .child(pair(recording, 3, issue))
         .child(label("grid-study-radiation-angle-options", "각도 간격 5°, 10°, 15°, 30°".to_owned()))
-        .child(fields[5].render())
+        .child(field(recording, 5, issue))
 }
 
 /// @brief 지원하지 않는 도금 손실을 임의로 선택하거나 누락된 재료 물성을 가정하지 않는다.
-fn loss(recording: &StudyRecording, cx: &mut Context<Workspace>) -> Div
+fn loss(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Div
 {
     column("독립 손실 기록", 256.)
         .child(checkbox(recording, Output::Loss, cx))
-        .when(recording.selection.loss, |column| column.child(recording.fields[6].render()))
+        .when(recording.selection.loss, |column| column.child(field(recording, 6, issue)))
         .child(label("grid-study-loss-frequency", "직접 포트 주파수 · 방사 기록과 같은 주파수".to_owned()))
         .child(label("grid-study-loss-materials", "유전체와 도체의 물성은 프로젝트 원본에서 확인하십시오.".to_owned()))
+}
+
+/// @brief 입력 칸의 원래 초점과 접근성 이름을 유지하고 해당 오류만 바로 아래에 붙인다.
+fn field(recording: &StudyRecording, index: usize, issue: Option<&Issue>) -> Div
+{
+    let warning = issue.filter(|problem| problem.target == Target::Recording(index));
+    recording.fields[index].render().when_some(warning, |row, problem| row.child(problem.alert()))
+}
+
+/// @brief 두 칸 중 긴 안내가 있는 쪽만 아래로 늘리고 입력 칸의 상단을 정렬한다.
+fn pair(recording: &StudyRecording, first: usize, issue: Option<&Issue>) -> Div
+{
+    div().flex().items_start().gap_2().children([first, first + 1].map(|index|
+    {
+        div().flex_1().min_w_0().child(field(recording, index, issue))
+    }))
 }
 
 /// @brief 격자 조건과 같은 제목 높이와 열 사이 간격을 적용한다.

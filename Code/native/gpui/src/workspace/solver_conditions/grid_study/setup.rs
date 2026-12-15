@@ -1,6 +1,6 @@
 //! @brief 연구 격자와 해석 조건을 두 열로 배치하고 좁은 화면에서는 열을 이어서 표시한다.
 
-use super::{GridStudy, Workspace, control, feedback::Issue, field_pair, label, navigation::command, rows, section_title};
+use super::{GridStudy, Workspace, control, feedback::{Issue, Target}, field_pair, label, navigation::command, rows, section_title};
 use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
 
 impl GridStudy
@@ -23,7 +23,7 @@ impl GridStudy
             .child(self.fields[0].render())
             .children(self.levels.iter().enumerate().map(|(index, field)|
             {
-                let warning = issue.filter(|problem| problem.level == Some(index));
+                let warning = issue.filter(|problem| problem.target == Target::Level(index));
                 field.render().when_some(warning, |row, problem| row.child(problem.alert()))
             }))
             .child(levels)

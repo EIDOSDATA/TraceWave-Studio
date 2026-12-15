@@ -1,6 +1,7 @@
 //! @brief 입력을 교정할 때는 현재 초안을 다시 읽고 검사 작업과 저장에서 발생한 오류는 따로 보존한다.
 
-use super::{Error, Result, StudyValues, levels, message};
+use super::{Error, Result, StudyValues, levels, message, recording};
+use tracewave_core::DesktopStudyInput;
 use gpui::{Div, Role, Stateful, prelude::*, rgb};
 
 #[cfg(test)]
@@ -14,10 +15,18 @@ pub(super) enum Feedback
     Operation(String),
 }
 
-/// @brief 격자 수준은 해당 행에서 안내하고 다른 탭에서는 같은 내용을 본문에 한 번만 표시한다.
+/// @brief 오류는 현재 탭에 있는 해당 입력 아래 또는 본문 끝에 한 번만 표시한다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Target
+{
+    Page,
+    Level(usize),
+    Recording(usize),
+}
+
 pub(super) struct Issue
 {
-    pub(super) level: Option<usize>,
+    pub(super) target: Target,
     text: String,
 }
 
@@ -43,18 +52,33 @@ impl Feedback
     }
 
     /// @brief 이미 검사한 초안만 현재 오류와 대조하며 조합 중인 글자는 잘못된 숫자로 판정하지 않는다.
-    pub(super) fn current(&self, draft: Option<&Result<StudyValues>>, composing: bool) -> Option<Issue>
+    pub(super) fn current(&self, draft: Option<&Result<StudyValues>>, composing: bool, frequencies: [&str; 3])
+        -> Option<Issue>
     {
         match (self, draft)
         {
-            (Self::Operation(text), _) => Some(Issue { level: None, text: text.clone() }),
+            (Self::Operation(text), _) => Some(Issue { target: Target::Page, text: text.clone() }),
             (_, _) if composing => None,
-            (_, Some(Err(error))) => Some(Issue::from_input(error)),
-            (Self::Rejected { input, text }, Some(Ok(current))) if input.as_ref() == current =>
+            (_, Some(Err(error))) => Some(Issue::from_input(error, frequencies)),
+            (_, Some(Ok(current))) =>
             {
-                Some(Issue { level: None, text: text.clone() })
+                let settings = &current.specification["settings"];
+                if let Err(error) = DesktopStudyInput::validate_conditions(settings, current.timeout)
+                {
+                    if let Some((index, text)) = recording::correction(&error, frequencies, Some(settings))
+                    {
+                        return Some(Issue { target: Target::Recording(index), text });
+                    }
+                    return Some(Issue { target: Target::Page, text: detail(&error) });
+                }
+                if let Self::Rejected { input, text } = self
+                    && input.as_ref() == current
+                {
+                    return Some(Issue { target: Target::Page, text: text.clone() });
+                }
+                None
             }
-            _ => None,
+            (_, None) => None,
         }
     }
 }
@@ -62,8 +86,12 @@ impl Feedback
 impl Issue
 {
     /// @brief 검증에 사용한 필드 경로를 화면의 수준 번호로 바꾸고 숫자 형식과 감소 순서를 구별한다.
-    fn from_input(error: &Error) -> Self
+    fn from_input(error: &Error, frequencies: [&str; 3]) -> Self
     {
+        if let Some((index, text)) = recording::correction(error, frequencies, None)
+        {
+            return Self { target: Target::Recording(index), text };
+        }
         if let Error::FieldContext { path, cause } = error
             && let Some(index) = levels::PATHS.iter().position(|key| key == path)
         {
@@ -80,9 +108,9 @@ impl Issue
             {
                 format!("수준 {number}의 격자를 0.05~5 mm 범위에서 수준 {index}보다 작게 입력하세요.")
             };
-            return Self { level: Some(index), text };
+            return Self { target: Target::Level(index), text };
         }
-        Self { level: None, text: detail(error) }
+        Self { target: Target::Page, text: detail(error) }
     }
 
     /// @brief 경고의 위치를 바꾸어도 접근성 식별자와 읽어 주는 안내는 유지한다.
@@ -93,7 +121,7 @@ impl Issue
     }
 }
 
-/// @brief 격자 수준 외에는 기존 검사 결과와 원래 입력 위치를 유지한다.
+/// @brief 교정 안내가 없는 오류에는 기존 검사 결과와 원래 입력 위치를 유지한다.
 fn detail(error: &Error) -> String
 {
     let mut text = error.to_string();
