@@ -14,6 +14,8 @@ mod samples;
 mod selection;
 mod visit;
 
+pub(super) use selection::shifted;
+
 #[cfg(test)]
 mod tests;
 

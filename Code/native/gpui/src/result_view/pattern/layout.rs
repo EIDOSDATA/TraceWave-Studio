@@ -1,9 +1,9 @@
 //! @brief 방사 보기 전환과 관측량, 배율, 직접 기록한 φ 평면 선택을 구성한다.
 
-use super::{FLOOR_DB, PatternView, SERIES, chart::paint_chart};
+use super::{FLOOR_DB, PatternView, SERIES, interaction};
 use crate::result_view::{Tab, status, workbench::command};
 use crate::workspace::{Workspace, control};
-use gpui::{Context, Div, FontWeight, Role, Stateful, canvas, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, rgb};
 use std::rc::Rc;
 use tracewave_core::RadiationPattern;
 
@@ -130,16 +130,16 @@ impl PatternView
         let name = SERIES[self.observable].1;
         let description = format!("방사 극좌표 · {name} · {scale} · 30도 눈금 · 선택 평면 φ {}도 · θ {}도",
             pattern.phi_deg[phi], pattern.theta_deg[theta]);
-        let chart = div().id("radiation-cut-chart").accessibility_id("radiation-cut-chart").role(Role::Image)
-            .aria_label(description).track_focus(&self.chart_focus).w_full().h(px(350.))
-            .bg(rgb(0xf8fafc)).border_1().border_color(rgb(0xd5deea)).focus(|style| style.border_color(rgb(0x1464ce)))
-            .child(canvas(|_, _, _| (), move |bounds, _, window, cx|
-            {
-                paint_chart(window, cx, bounds, &draw, indices, theta, decibels);
-            }).size_full());
+        let chart = interaction::chart(draw, marker, indices, decibels, description, &self.chart_focus, cx);
         area.child(chart)
+            .child(status("radiation-cut-navigation", interaction::GUIDE.to_owned()).text_color(rgb(0x1157b3)))
             .child(status("radiation-cut-axis", "위쪽 θ 0° · 오른쪽 90° · 아래쪽 180° · 왼쪽 반대 φ".to_owned()))
-            .child(status("radiation-cut-legend", "실선은 선택 평면, 점선은 직교 평면입니다. 기록하지 않은 방향은 그리지 않습니다.".to_owned()))
+            .child(div().id("radiation-cut-legend").accessibility_id("radiation-cut-legend").role(Role::Label)
+                .aria_value("실선은 선택 평면, 점선은 직교 평면입니다. 기록하지 않은 방향은 그리지 않습니다.")
+                .flex().flex_wrap().gap_3().text_sm()
+                .child(div().text_color(rgb(0x1157b3)).child("실선 · 선택 평면"))
+                .child(div().text_color(rgb(0x9a4819)).child("점선 · 직교 평면"))
+                .child("미기록 방향은 생략"))
     }
 }
 

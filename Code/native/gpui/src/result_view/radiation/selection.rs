@@ -20,7 +20,7 @@ pub(super) fn same_page(detail: &Value, page: &Value, frequency: usize, theta: u
 }
 
 /// @brief 좌우 이동은 방위각만 바꾸고 상하 이동은 현재 방위각에서 다음 극각을 선택한다.
-pub(super) fn shifted(current: [usize; 2], size: [usize; 2], key: &str) -> Option<[usize; 2]>
+pub(in crate::result_view) fn shifted(current: [usize; 2], size: [usize; 2], key: &str) -> Option<[usize; 2]>
 {
     let [theta, phi] = current;
     let [rows, columns] = size;

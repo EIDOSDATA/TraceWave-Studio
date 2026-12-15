@@ -1,9 +1,39 @@
 //! @brief 원래 격자의 네 반평면을 독립적으로 확인하고 극좌표의 선과 표식을 그린다.
 
-use super::FLOOR_DB;
+use super::{FLOOR_DB, ticks};
 use crate::workspace::stroke;
 use gpui::{App, Bounds, PathBuilder, Pixels, Point, SharedString, TextAlign, TextRun, Window, fill, point, px, rgb, size};
 use tracewave_core::{RadiationPattern, RadiationSample};
+
+/// @brief 극좌표 눈금과 표본을 그릴 때와 마우스로 찾을 때 같은 중심과 반경을 사용한다.
+pub(super) struct PolarGrid
+{
+    center: Point<Pixels>,
+    radius: Pixels,
+}
+
+impl PolarGrid
+{
+    /// @brief 도표 안에서 눈금 글자가 차지하는 여백을 제외한다.
+    pub(super) fn new(bounds: Bounds<Pixels>) -> Self
+    {
+        let radius = (bounds.size.width.min(bounds.size.height) * 0.5 - px(26.)).max(px(1.));
+        Self { center: bounds.center(), radius }
+    }
+
+    /// @brief 각도와 최외곽 반경의 눈금을 원 바깥 같은 거리에 정렬한다.
+    pub(super) fn outside(&self, angle: f64) -> Point<Pixels>
+    {
+        self.at(angle, 1. + f64::from(px(14.) / self.radius))
+    }
+
+    /// @brief 위가 0도이고 반대 반평면은 음의 각도로 표시한다.
+    pub(super) fn at(&self, angle: f64, radius: f64) -> Point<Pixels>
+    {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        self.center + point(self.radius * (sin * radius) as f32, self.radius * (-cos * radius) as f32)
+    }
+}
 
 /// @brief 선택 방향과 직교 방향 각각의 양쪽을 저장된 φ 열에서 직접 읽는다.
 pub(super) fn paint_chart(
@@ -11,34 +41,19 @@ pub(super) fn paint_chart(
     indices: [Option<usize>; 4], marker: usize, decibels: bool,
 )
 {
-    let center = bounds.center();
-    let radius_px = (bounds.size.width.min(bounds.size.height) * 0.5 - px(26.)).max(px(1.));
-    let at = |angle: f64, radius: f64|
-    {
-        let (sin, cos) = angle.to_radians().sin_cos();
-        center + point(radius_px * (sin * radius) as f32, radius_px * (-cos * radius) as f32)
-    };
+    let grid_frame = PolarGrid::new(bounds);
+    let at = |angle, radius| grid_frame.at(angle, radius);
     let grid = rgb(0xc3d1e2).into();
     for ring in [0.25, 0.5, 0.75, 1.]
     {
         stroke(window, (0..=360).step_by(4).map(|angle| at(f64::from(angle), ring)), px(1.), grid);
-        let label = if decibels
-        {
-            let level = pattern.peak_dbi.unwrap_or(0.) + FLOOR_DB * (1. - ring);
-            format!("{level:.1}")
-        }
-        else
-        {
-            format!("{ring:.2}")
-        };
-        paint_tick(window, cx, at(53., ring) - point(px(0.), px(7.)), label);
     }
     for angle in (0..360).step_by(30)
     {
-        stroke(window, [center, at(f64::from(angle), 1.)].into_iter(), px(1.), grid);
-        let outside = 1. + f64::from(px(14.) / radius_px);
-        paint_tick(window, cx, at(f64::from(angle), outside), format!("{angle}°"));
+        stroke(window, [grid_frame.center, at(f64::from(angle), 1.)].into_iter(), px(1.), grid);
+        paint_tick(window, cx, grid_frame.outside(f64::from(angle)), format!("{angle}°"));
     }
+    let mut segments = Vec::with_capacity(4 * pattern.theta_deg.len());
     for (index, sign, orthogonal) in halves(indices)
     {
         let color = if orthogonal
@@ -54,25 +69,33 @@ pub(super) fn paint_chart(
         {
             path = path.dash_array(&[px(6.), px(4.)]);
         }
-        let mut connected = false;
+        let mut previous = None;
         let mut dot = None;
+        let mut points = Vec::new();
         for (row, &angle) in pattern.theta_deg.iter().enumerate()
         {
             let Some(sample) = pattern.sample(row, index) else
             {
-                connected = false;
+                previous = None;
                 continue;
             };
-            let location = at(sign * angle, radius(sample, pattern.peak_dbi, decibels));
-            if connected
+            let distance = radius(sample, pattern.peak_dbi, decibels);
+            let location = at(sign * angle, distance);
+            if distance > 0. && pattern.theta_deg.len() <= 37
+            {
+                points.push(location);
+            }
+            if let Some(start) = previous
             {
                 path.line_to(location);
+                segments.push((start, location));
             }
             else
             {
                 path.move_to(location);
-                connected = true;
+                segments.push((location, location));
             }
+            previous = Some(location);
             if row == marker
             {
                 dot = Some(location);
@@ -82,10 +105,28 @@ pub(super) fn paint_chart(
         {
             window.paint_path(path, color);
         }
+        for center in points
+        {
+            window.paint_quad(fill(Bounds::new(center - point(px(1.5), px(1.5)), size(px(3.), px(3.))), color));
+        }
         if let Some(center) = dot
         {
+            window.paint_quad(fill(Bounds::new(center - point(px(4.), px(4.)), size(px(8.), px(8.))), rgb(0xffffff)));
             window.paint_quad(fill(Bounds::new(center - point(px(3.), px(3.)), size(px(6.), px(6.))), color));
         }
+    }
+    for (ring, center) in ticks::positions(&grid_frame, &segments, decibels)
+    {
+        let label = if decibels
+        {
+            let level = pattern.peak_dbi.unwrap_or(0.) + FLOOR_DB * (1. - ring);
+            format!("{level:.1}")
+        }
+        else
+        {
+            format!("{ring:.2}")
+        };
+        paint_tick(window, cx, center, label);
     }
 }
 

@@ -62,3 +62,60 @@ fn preserves_absolute_gain_scale_and_original_sample()
     let direct = RadiationSample { normalized_amplitude:0.99991014, decibels:Some(-0.00078055) };
     assert_eq!(sample_text(5., Some(direct), None), "φ 5° · 진폭 0.99991014 · -0.00078055 dB");
 }
+
+/// @brief 도표의 실제 중심과 눈금 여백으로 계산한 좌표가 네 원본 열을 가리키는지 확인한다.
+#[test]
+fn picks_recorded_columns_on_both_sides()
+{
+    use super::interaction::pick;
+    use gpui::{Bounds, point, px, size};
+
+    let area = Bounds::new(point(px(10.), px(20.)), size(px(352.), px(252.)));
+    let indices = [Some(7), Some(10), Some(1), Some(4)];
+    let sample = |row, col|
+    {
+        (row == 1).then_some([0., 0.6, 0., 0., 0.4, 0., 0., 1., 0., 0., 0.8][col])
+    };
+    for (x, phi) in [(286., 7), (266., 10), (126., 1), (146., 4)]
+    {
+        let cursor = point(px(x), px(146.));
+        assert_eq!(pick(area, cursor, &[0., 90., 180.], indices, sample), Some([1, phi]));
+    }
+}
+
+/// @brief 미기록 방향이나 점 사이의 선, 표시 하한으로 모인 중심은 임의의 표본으로 바꾸지 않는다.
+#[test]
+fn rejects_missing_angles_lines_and_collapsed_samples()
+{
+    use super::interaction::pick;
+    use gpui::{Bounds, point, px, size};
+
+    let area = Bounds::new(point(px(0.), px(0.)), size(px(252.), px(252.)));
+    let indices = [Some(0), None, None, None];
+    for (x, y) in [(26., 126.), (176., 76.), (126., 126.), (226., 126.), (-1., 126.)]
+    {
+        let cursor = point(px(x), px(y));
+        let selected = pick(area, cursor, &[0., 90., 110.], indices, |row, _| [Some(1.), None, Some(0.)][row]);
+        assert_eq!(selected, None);
+    }
+    let between = point(px(176.), px(76.));
+    assert_eq!(pick(area, between, &[0., 90.], indices, |_, _| Some(1.)), None);
+}
+
+/// @brief 극점에서 같은 위치에 겹치면 현재 평면을 유지하고 표시 배율에 따라 가장 가까운 기록을 고른다.
+#[test]
+fn respects_display_scale_and_keeps_the_selected_pole()
+{
+    use super::interaction::pick;
+    use gpui::{Bounds, point, px, size};
+
+    let area = Bounds::new(point(px(0.), px(0.)), size(px(252.), px(252.)));
+    let indices = [Some(6), Some(9), Some(0), Some(3)];
+    let pole = point(px(126.), px(26.));
+    assert_eq!(pick(area, pole, &[0.], indices, |_, _| Some(1.)), Some([0, 6]));
+    let gain = RadiationSample { normalized_amplitude: 0.1, decibels: Some(-14.) };
+    let cursor = point(px(175.), px(127.));
+    let select = |db| pick(area, cursor, &[90.], indices, |_, _| Some(radius(gain, Some(6.), db)));
+    assert_eq!(select(false), None);
+    assert_eq!(select(true), Some([0, 6]));
+}

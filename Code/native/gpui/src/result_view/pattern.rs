@@ -1,9 +1,11 @@
 //! @brief 같은 봉인 결과의 관측 주파수와 각도 선택을 2D 절단면 및 3D 방사 패턴에서 공유한다.
 
 mod chart;
+mod interaction;
 mod layout;
 mod markers;
 mod surface;
+mod ticks;
 #[cfg(test)]
 mod tests;
 
