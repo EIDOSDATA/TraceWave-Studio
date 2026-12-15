@@ -234,8 +234,8 @@ impl Draft
             {
                 Some(Anchor::Endpoint { id, end }) => Some(Relation::Coincident { id, anchor:end, endpoint }),
                 Some(Anchor::Midpoint { id }) => Some(Relation::Midpoint { id, endpoint }),
-                // @brief 원호 중심은 위치만 사용한다. 수평·수직·접선 제안으로 중심 좌표를 덮어쓰지 않는다.
-                Some(Anchor::ArcCenter { .. }) => return Some(candidate),
+                // @brief 원호 중심과 선분 교차점에는 수평·수직·접선 구속을 덧붙이지 않는다.
+                Some(Anchor::ArcCenter { .. } | Anchor::Intersection { .. }) => return Some(candidate),
                 Some(Anchor::Grid) | None => None,
             };
             if candidate.relation.is_none() && let (Tool::Line, &[start]) = (self.tool, self.points.as_slice())

@@ -6,7 +6,7 @@ use gpui::{Window, point, px, rgb};
 
 impl PickedPoint
 {
-    /// @brief 확대율과 관계없이 끝점은 마름모, 중점은 삼각형, 중심은 원과 중심점, 격자는 십자로 그린다.
+    /// @brief 확대율과 관계없이 끝점은 마름모, 중점은 삼각형, 중심은 원과 중심점, 교차점은 사각형 안의 빗금 두 개, 격자는 십자로 그린다.
     pub(crate) fn paint(self, window: &mut Window, projection: &Projection)
     {
         let Some(anchor) = self.anchor else
@@ -38,6 +38,15 @@ impl PickedPoint
                     stroke(window, ring, width, color);
                     stroke(window, [offset(-2., 0.), offset(2., 0.)].into_iter(), width, color);
                     stroke(window, [offset(0., -2.), offset(0., 2.)].into_iter(), width, color);
+                }
+                Anchor::Intersection { .. } =>
+                {
+                    stroke(window, [offset(-7., -7.), offset(7., -7.), offset(7., 7.), offset(-7., 7.),
+                        offset(-7., -7.)].into_iter(), width, color);
+                    for sign in [-1., 1.]
+                    {
+                        stroke(window, [offset(-7., -7. * sign), offset(7., 7. * sign)].into_iter(), width, color);
+                    }
                 }
                 Anchor::Grid =>
                 {

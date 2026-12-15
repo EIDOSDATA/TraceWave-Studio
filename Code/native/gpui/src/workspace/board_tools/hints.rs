@@ -15,7 +15,7 @@ pub(super) fn guide(action: Action) -> (Icon, &'static str)
         Action::Fit => (Icon::Fit, "기판 전체를 중앙에 맞춥니다. 도면에서 Home으로 복원하고 방향키나 가운데 단추로 이동합니다."),
         Action::Larger => (Icon::ZoomIn, "1.25배 확대합니다. 휠로 포인터 위치를 기준으로 최대 1600%까지 확대합니다. Tab으로 도면에 진입합니다."),
         Action::Smaller => (Icon::ZoomOut, "현재의 80%로 축소합니다. 휠을 내리면 포인터를 기준으로 최소 25%까지 축소합니다."),
-        Action::Snap => (Icon::Snap, "같은 층의 끝점과 원호 중심 중 가까운 점에 맞춥니다. 주변에 후보가 없으면 격자를 사용합니다."),
+        Action::Snap => (Icon::Snap, "같은 층의 끝점, 원호 중심, 선분 교차점 중 가까운 점에 맞춥니다. 주변에 후보가 없으면 격자를 사용합니다."),
         Action::Unit => (Icon::Unit, "현재 창의 표시 단위를 바꿉니다. 저장한 치수는 유지합니다."),
     }
 }

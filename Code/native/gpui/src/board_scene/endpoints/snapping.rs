@@ -4,18 +4,35 @@ use super::{Coordinate, Curve, Drawing, Endpoint, HIT_DIP, Projection, distance,
 use gpui::{Pixels, Point};
 use uuid::Uuid;
 
+mod intersection;
 mod marker;
 #[cfg(test)]
 mod tests;
 
-/// @brief 원호 중심과 격자는 위치만 제공한다. 전기적 연결이나 구속을 뜻하지 않는다.
+/// @brief 원호 중심과 선분 교차점, 격자는 위치만 제공한다. 전기적 연결이나 구속을 뜻하지 않는다.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Anchor
 {
     Endpoint { id: Uuid, end: Endpoint },
     Midpoint { id: Uuid },
     ArcCenter { id: Uuid },
+    Intersection { first: Uuid, second: Uuid },
     Grid,
+}
+
+impl Anchor
+{
+    /// @brief 같은 거리에 여러 후보가 있으면 기존 구속을 만들 수 있는 점을 먼저 표시한다.
+    fn priority(self) -> u8
+    {
+        match self
+        {
+            Self::Endpoint { .. } | Self::Midpoint { .. } => 0,
+            Self::ArcCenter { .. } => 1,
+            Self::Intersection { .. } => 2,
+            Self::Grid => 3,
+        }
+    }
 }
 
 /// @brief 위치 스냅과 그리기 구속은 별도로 켜고 끈다.
@@ -52,6 +69,7 @@ impl PickedPoint
             Some(Anchor::Endpoint { .. }) => "같은 층 끝점 스냅",
             Some(Anchor::Midpoint { .. }) => "같은 층 선분 중점",
             Some(Anchor::ArcCenter { .. }) => "같은 층 원호 중심",
+            Some(Anchor::Intersection { .. }) => "같은 층 선분 교차점",
             Some(Anchor::Grid) => "격자 스냅",
             None => "자유 위치",
         };
@@ -78,7 +96,7 @@ impl Curve
 
 impl Drawing
 {
-    /// @brief 허용 반경 안에서 가까운 도형을 찾는다. 같은 거리에서는 기존 끝점·중점을 중심보다 우선한다.
+    /// @brief 허용 반경 안에서 가까운 도형을 찾는다. 같은 거리에서는 끝점과 중점, 중심, 교차점 순으로 고른다.
     pub(crate) fn pick_point(
         &self, projection: &Projection, position: Point<Pixels>, targets: SnapTargets,
         layer: Option<Uuid>, excluded: Option<Uuid>, permitted: impl Fn(Coordinate) -> bool,
@@ -88,20 +106,30 @@ impl Drawing
         let nearby = |candidate| permitted(candidate) && pointer_distance(projection.apply(candidate), position) <= HIT_DIP;
         if let Some(layer) = layer.filter(|_| targets.snapping || targets.constraints)
         {
-            let nearest = self.paths.iter().filter(|(id, path)| Some(**id) != excluded && path.layer == Some(layer))
+            let paths = self.paths.iter().filter(|(id, path)| Some(**id) != excluded && path.layer == Some(layer));
+            let mut segments = Vec::new();
+            if targets.snapping
+            {
+                // @brief 화면 좌표의 반올림 여유를 두고 추린 뒤 실제 8 DIP 판정은 다른 후보와 공유한다.
+                let radius = (HIT_DIP + 0.01) / projection.scale;
+                segments.extend(paths.clone().filter_map(|(&id, path)|
+                {
+                    intersection::Segment::near(id, path.curve, pointer, radius)
+                }));
+            }
+            let nearest = paths
                 .flat_map(|(&id, path)|
                 {
                     Endpoint::BOTH.into_iter().zip(path.curve.endpoints())
                         .map(move |(end, point)| (point, Anchor::Endpoint { id, end }))
                         .chain(path.curve.extra_anchor(id, targets))
                 })
+                .chain(intersection::crossings(&segments))
                 .filter(|(candidate, _)| nearby(*candidate))
                 .min_by(|(a, first), (b, second)|
                 {
-                    distance(*a, pointer).total_cmp(&distance(*b, pointer)).then_with(||
-                    {
-                        matches!(first, Anchor::ArcCenter { .. }).cmp(&matches!(second, Anchor::ArcCenter { .. }))
-                    })
+                    distance(*a, pointer).total_cmp(&distance(*b, pointer))
+                        .then_with(|| first.priority().cmp(&second.priority()))
                 });
             if let Some((position, anchor)) = nearest
             {

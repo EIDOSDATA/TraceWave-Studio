@@ -89,3 +89,76 @@ fn coincident_endpoint_takes_precedence_over_center()
     let picked = drawing.pick_point(&projection, projection.apply(CENTER), targets, Some(LAYER), None, |_| true);
     assert!(matches!(picked.anchor, Some(Anchor::Endpoint { id, end: Endpoint::End }) if id == LINE));
 }
+
+const HORIZONTAL: Uuid = Uuid::from_u128(5);
+const VERTICAL: Uuid = Uuid::from_u128(6);
+
+/// @brief 기존 직선과 별개인 두 선을 원호 중심과 같은 위치에서 교차시킨다.
+fn crossed_scene() -> (Drawing, Bounds<Pixels>)
+{
+    let (mut drawing, bounds) = scene();
+    for (id, points) in [
+        (HORIZONTAL, [[16.25, 7.25], [20.75, 7.25]]),
+        (VERTICAL, [[18.25, 6.5], [18.25, 9.]]),
+    ]
+    {
+        drawing.paths.insert(id, super::super::Path {
+            curve: super::Curve::Line(points), layer: Some(LAYER), editable: 3,
+        });
+    }
+    (drawing, bounds)
+}
+
+/// @brief 같은 위치의 중심이 우선하며 중심이 없으면 새 선과 기존 끝점에 동일한 교차점을 제공한다.
+#[test]
+fn crossing_matches_preview_after_zoom_and_pan()
+{
+    let (mut drawing, bounds) = crossed_scene();
+    let projection = drawing.projection(bounds, 1.);
+    let center = drawing.pick_point(&projection, projection.apply(CENTER), SNAP, Some(LAYER), None, |_| true);
+    assert!(matches!(center.anchor, Some(Anchor::ArcCenter { .. })));
+    drawing.paths.remove(&ARC);
+    let mut view = Viewport::default();
+    for steps in [0., 1., 2.]
+    {
+        view.zoom_by(steps);
+        view.pan_by(&drawing, bounds, point(px(24.), px(14.)));
+        let projection = view.projection(&drawing, bounds);
+        let pointer = projection.apply(CENTER) + point(px(3.), px(-2.));
+        let picked = drawing.pick_point(&projection, pointer, SNAP, Some(LAYER), None, |_| true);
+        assert!(picked.anchor == Some(Anchor::Intersection { first: HORIZONTAL, second: VERTICAL }));
+        assert_eq!(picked.position, CENTER);
+        let preview = drawing.endpoint_preview(LINE, Endpoint::End, &projection, pointer, true).unwrap();
+        assert_eq!(preview.target, CENTER);
+        assert_eq!(preview.description(LengthDisplayUnit::Millimeter),
+            "같은 층 선분 교차점 · X 18.250000 mm · Y 7.250000 mm");
+    }
+}
+
+/// @brief 끄기, 다른 층, 고정 반지름, 거리 초과, 이동 중인 선은 교차점을 제안하지 않는다.
+#[test]
+fn crossing_honors_layer_radius_and_moving_path()
+{
+    let (mut drawing, bounds) = crossed_scene();
+    drawing.paths.remove(&ARC);
+    let projection = drawing.projection(bounds, 1.);
+    let pointer = projection.apply(CENTER);
+    let absent = |picked: super::PickedPoint| !matches!(picked.anchor, Some(Anchor::Intersection { .. }));
+    for excluded in [HORIZONTAL, VERTICAL]
+    {
+        assert!(absent(drawing.pick_point(&projection, pointer, SNAP, Some(LAYER), Some(excluded), |_| true)));
+    }
+    for constraints in [false, true]
+    {
+        let off = SnapTargets { snapping: false, constraints };
+        assert!(absent(drawing.pick_point(&projection, pointer, off, Some(LAYER), None, |_| true)));
+    }
+    assert!(absent(drawing.pick_point(&projection, pointer, SNAP, Some(LAYER), None, |p| p != CENTER)));
+    let far = pointer + point(px(6.), px(6.));
+    assert!(absent(drawing.pick_point(&projection, far, SNAP, Some(LAYER), None, |_| true)));
+    drawing.paths.get_mut(&VERTICAL).unwrap().layer = Some(OTHER);
+    for layer in [None, Some(LAYER), Some(OTHER)]
+    {
+        assert!(absent(drawing.pick_point(&projection, pointer, SNAP, layer, None, |_| true)));
+    }
+}

@@ -130,21 +130,21 @@ impl Workspace
             let enabled = self.board_edit.snapping;
             let state = if enabled
             {
-                "끝점 · 중심 · 격자"
+                "끝점·중심·교차·격자"
             }
             else
             {
                 "자유 위치"
             };
             let (symbol, usage) = hints::guide(Action::Snap);
-            let name = "끝점·원호 중심·격자 스냅";
+            let name = "끝점·원호 중심·선분 교차점·격자 스냅";
             let toggle = layer_control("board-snap".into(), "스냅", enabled, 2)
                 .aria_label(name).border_color(rgb(LINE)).bg(rgb(0xffffff))
                 .gap(px(4.)).px(px(5.)).whitespace_nowrap().child(icon(symbol, cx));
             toolbar = toolbar.child(div().flex().items_center().gap_1()
                 .child(self.track_tool(Action::Snap, bind(hint(toggle, name, usage, None), Action::Snap, cx)))
                 // @brief 스냅을 끌 때 도구 모음이 한 줄로 줄어 포인터 아래 도면이 밀리지 않게 한다.
-                .child(label("board-snap-mode", state.to_owned()).text_size(px(12.)).min_w(px(104.)).whitespace_nowrap()));
+                .child(label("board-snap-mode", state.to_owned()).text_size(px(12.)).min_w(px(124.)).whitespace_nowrap()));
         }
         let mut view = div().ml_auto().flex().items_center().flex_wrap().gap_1();
         if self.can_use_tool(Action::Unit)
