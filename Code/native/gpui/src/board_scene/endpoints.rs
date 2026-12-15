@@ -405,7 +405,8 @@ impl Drawing
 
 impl Projection
 {
-    fn model(&self, point: Point<Pixels>) -> Coordinate
+    /// @brief 화면의 포인터 위치를 같은 투영으로 그린 기판의 밀리미터 좌표로 되돌린다.
+    pub(crate) fn model(&self, point: Point<Pixels>) -> Coordinate
     {
         [self.center[0] + f64::from(point.x - self.anchor.x) / self.scale,
             self.center[1] + f64::from(self.anchor.y - point.y) / self.scale]

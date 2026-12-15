@@ -111,7 +111,7 @@ impl Workspace
     pub(super) fn drawing_tools(&self, cx: &mut Context<Self>) -> Stateful<Div>
     {
         let (symbol, spoken_unit) = crate::core_display::unit_caption(self.length_unit);
-        let scale = format!("{:.1}%", self.zoom * 100.0).replace(".0%", "%");
+        let scale = format!("{:.1}%", self.viewport.zoom() * 100.0).replace(".0%", "%");
         let mut toolbar = div().id("board-drawing-tools").accessibility_id("board-drawing-tools")
             .role(Role::Toolbar).aria_label("2D 도구 · 좌우 방향키로 이동 · Enter로 실행")
             .tab_group().tab_index(2).tab_stop(false)

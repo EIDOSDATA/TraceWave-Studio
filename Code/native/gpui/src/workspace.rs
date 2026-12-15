@@ -10,7 +10,7 @@ use std::path::Path;
 use std::rc::Rc;
 use tracewave_core::{BoardDrawing, Catalog, HistoryRequest, MoveReceipt, MoveRequest, NetworkDataset, Project, Reflection, Result};
 use uuid::Uuid;
-use crate::board_scene::{Drawing, LayerVisibility};
+use crate::board_scene::{Drawing, LayerVisibility, Viewport};
 use crate::orbit::OrbitView;
 use crate::output_view::OutputView;
 use crate::result_view::ResultView;
@@ -102,7 +102,7 @@ pub struct Workspace
     geometry_draft: Option<draw_geometry::Draft>,
     drawing_tool_focus: Option<board_tools::Toolbar>,
     physical_focus: Option<[FocusHandle; 5]>,
-    zoom: f64,
+    viewport: Viewport,
     selected: Option<Uuid>,
     geometry_properties: Option<geometry_properties::GeometryProperties>,
     geometry_property_focus: Option<FocusHandle>,
@@ -383,7 +383,7 @@ impl Workspace
             geometry_draft: None,
             drawing_tool_focus: None,
             physical_focus: None,
-            zoom: 1.0,
+            viewport: Viewport::default(),
             selected: None,
             geometry_properties: None,
             geometry_property_focus: None,
@@ -664,7 +664,7 @@ impl Workspace
         let drawing = self.drawing.clone();
         let visibility = self.visibility.clone();
         let dimensions = self.board_bounds.clone();
-        let (zoom, selected) = (self.zoom, self.selected);
+        let (viewport, selected) = (self.viewport, self.selected);
         let unit = self.length_unit;
         let (symbol, _) = crate::core_display::unit_caption(unit);
         let line = self.board.conductors.iter().find(|line| Some(line.id) == selected);
@@ -700,6 +700,7 @@ impl Workspace
         {
             label("selected-conductor", selected_label)
         };
+        description.push_str(" · 휠로 포인터 위치 확대와 축소 · 가운데 단추로 화면 이동 · 전체 보기로 복원");
         let board_title = self.drawing.board_name.as_deref().unwrap_or("기판");
         let action_bar = self.drawing_tools(cx);
 
@@ -717,9 +718,15 @@ impl Workspace
                 .when(self.board_focus.active, |drawing| drawing.flex_1().min_h(px(210.)))
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
                 .when_some(self.board_edit.focus.as_ref(), |board, focus| board.track_focus(focus))
+                .when(self.board_edit.is_panning(), |board| board.cursor(gpui::CursorStyle::ClosedHand))
+                .on_scroll(cx.listener(Self::zoom_board_at_pointer))
+                .on_mouse_down(MouseButton::Middle, cx.listener(Self::begin_board_pan))
+                .on_mouse_up(MouseButton::Middle, cx.listener(Self::end_board_pan))
+                .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::release_outside_board))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_board_drag))
                 .on_click(cx.listener(|view, event: &ClickEvent, window, cx| {
-                    if let ClickEvent::Mouse(mouse) = event
+                    if let ClickEvent::Mouse(mouse) = event && mouse.up.button == MouseButton::Left
+                        && view.board_edit.accepts_click()
                     {
                         let picked = view.pick_port_terminal_at(mouse.up.position, window, cx);
                         if !picked && view.geometry_draft.is_some()
@@ -731,12 +738,13 @@ impl Workspace
                 .on_hover(cx.listener(|view, hovered, _, cx| {
                     if !hovered
                     {
+                        view.stop_board_pan(cx);
                         view.clear_drawing_cursor(cx);
                     }
                 }))
                 .on_mouse_move(cx.listener(Self::move_board_drag))
                 .on_mouse_up(MouseButton::Left, cx.listener(Self::end_board_drag))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(|view, _, _, cx| view.cancel_board_drag(cx)))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_outside_board))
                 .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape"
                     {
@@ -767,7 +775,7 @@ impl Workspace
                     dimensions.set(Some(bounds));
                 }, move |bounds, _, window, cx|
                 {
-                    let projection = drawing.projection(bounds, zoom);
+                    let projection = viewport.projection(&drawing, bounds);
                     if snap
                     {
                         projection.paint_grid(window, bounds);

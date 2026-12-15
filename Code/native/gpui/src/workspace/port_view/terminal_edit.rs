@@ -243,7 +243,7 @@ impl Workspace
             return false;
         };
         let selected = self.board_bounds.get().and_then(|bounds| {
-            let projection = self.drawing.projection(bounds, self.zoom);
+            let projection = self.viewport.projection(&self.drawing, bounds);
             self.drawing.entity_at(&projection, point, &self.visibility)
         }).filter(|id| draft.choices.iter().any(|(candidate, _)| id == candidate));
         if let Some(id) = selected

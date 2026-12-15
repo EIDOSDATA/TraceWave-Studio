@@ -12,6 +12,8 @@ use crate::workspace::stroke;
 mod additions;
 mod endpoints;
 mod terminals;
+mod viewport;
+pub(crate) use viewport::Viewport;
 pub(crate) use endpoints::{Anchor, Curve, Endpoint, EndpointPreview, PickedPoint, SnapTargets};
 use endpoints::Path;
 

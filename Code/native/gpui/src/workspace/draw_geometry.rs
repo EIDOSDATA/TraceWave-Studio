@@ -491,7 +491,7 @@ impl Workspace
         {
             return;
         };
-        let projection = self.drawing.projection(bounds, self.zoom);
+        let projection = self.viewport.projection(&self.drawing, bounds);
         if let Some(cursor) = draft.pick(&self.drawing, &projection, pointer, self.board_edit.snapping)
             && draft.layer.is_some_and(|layer| !self.visibility.hidden_layers.contains(&layer))
         {
@@ -515,7 +515,7 @@ impl Workspace
         {
             return;
         };
-        let projection = self.drawing.projection(bounds, self.zoom);
+        let projection = self.viewport.projection(&self.drawing, bounds);
         let cursor = draft.pick(&self.drawing, &projection, pointer, self.board_edit.snapping)
             .filter(|_| draft.layer.is_some_and(|layer| !self.visibility.hidden_layers.contains(&layer)));
         if cursor != draft.cursor

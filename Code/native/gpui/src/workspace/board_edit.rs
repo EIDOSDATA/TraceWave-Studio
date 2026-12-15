@@ -7,8 +7,10 @@ use uuid::Uuid;
 use crate::board_scene::{Coordinate, EndpointPreview};
 use super::{Pane, Workspace};
 
+mod buttons;
 mod drag;
 mod feedback;
+mod navigation;
 #[cfg(test)]
 mod tests;
 
@@ -27,7 +29,9 @@ pub(super) struct BoardEdit
     pub(super) snapping: bool,
     pub(super) focus: Option<FocusHandle>,
     activation: Option<Subscription>,
+    buttons: buttons::Buttons,
     drag: Option<Drag>,
+    pan: Option<navigation::Pan>,
     checked_point: Option<CheckedPoint>,
 }
 
@@ -36,7 +40,7 @@ impl BoardEdit
     /// @brief 좌표 변환이 시작된 뒤 마우스를 놓기 전에는 도면 배치를 바꾸지 않는다.
     pub(super) fn is_dragging(&self) -> bool
     {
-        self.drag.is_some()
+        self.drag.is_some() || self.is_panning()
     }
 
     /// @brief 표시 중인 검사 도체와 같은 개정의 실제 검증 좌표를 돌려준다.
@@ -81,6 +85,7 @@ impl Workspace
         {
             if !window.is_window_active()
             {
+                view.board_edit.buttons = buttons::Buttons::default();
                 view.cancel_board_drag(cx);
             }
         }));
@@ -89,6 +94,7 @@ impl Workspace
     /// @brief Esc와 캔버스 바깥 놓기, 도구 변경, 창 전환은 개정과 영수증을 만들지 않는다.
     pub(super) fn cancel_board_drag(&mut self, cx: &mut Context<Self>)
     {
+        self.stop_board_pan(cx);
         if self.board_edit.take_drag().is_some()
         {
             cx.notify();
@@ -98,6 +104,10 @@ impl Workspace
     /// @brief 활성 캔버스에서 현재 저장 개정의 편집 가능한 손잡이를 누른 경우만 시작한다.
     pub(super) fn begin_board_drag(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
+        if !self.press_board_button(event.button, cx)
+        {
+            return;
+        }
         self.cancel_board_drag(cx);
         if !window.is_window_active() || self.pane != Pane::Design || self.design_is_editing()
         {
@@ -108,7 +118,7 @@ impl Workspace
             return;
         };
         self.board_edit.clear_checked_location();
-        let projection = self.drawing.projection(bounds, self.zoom);
+        let projection = self.viewport.projection(&self.drawing, bounds);
         let position = event.position;
         let revision = self.project.saved_revision();
         if self.project.head() == revision
@@ -136,6 +146,10 @@ impl Workspace
     /// @brief 좌표를 다시 계산할 때도 입력을 시작한 도면과 같은 위치와 크기여야 한다.
     pub(super) fn move_board_drag(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.move_board_pan(event, window, cx)
+        {
+            return;
+        }
         if self.geometry_draft.is_some()
         {
             self.draw_hover(event.position, cx);
@@ -155,7 +169,7 @@ impl Workspace
             self.cancel_board_drag(cx);
             return;
         }
-        let projection = self.drawing.projection(drag.bounds, self.zoom);
+        let projection = self.viewport.projection(&self.drawing, drag.bounds);
         drag.position = event.position;
         drag.preview = self.drawing.endpoint_preview(drag.id, drag.end, &projection, event.position, self.board_edit.snapping);
         cx.notify();
@@ -164,6 +178,7 @@ impl Workspace
     /// @brief 캔버스·선택·개정과 초점을 다시 확인하고 미리보기와 같은 스냅 계산으로 확정한다.
     pub(super) fn end_board_drag(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>)
     {
+        self.board_edit.buttons.release(event.button);
         let Some(drag) = self.board_edit.take_drag() else
         {
             return;
@@ -176,7 +191,7 @@ impl Workspace
         {
             return;
         }
-        let projection = self.drawing.projection(drag.bounds, self.zoom);
+        let projection = self.viewport.projection(&self.drawing, drag.bounds);
         let Some(preview) = self.drawing.endpoint_preview(drag.id, drag.end, &projection, event.position, self.board_edit.snapping) else
         {
             return;

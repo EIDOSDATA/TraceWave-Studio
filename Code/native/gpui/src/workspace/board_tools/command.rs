@@ -25,18 +25,6 @@ fn next_unit(unit: LengthDisplayUnit) -> LengthDisplayUnit
     choices[(index + 1) % choices.len()]
 }
 
-/// @brief 전체 보기의 기준 배율과 확대·축소 한도를 캔버스의 실제 배율에 적용한다.
-fn magnification(current: f64, action: Action) -> f64
-{
-    match action
-    {
-        Action::Fit => 1.0,
-        Action::Larger => (current * 1.25).min(16.0),
-        Action::Smaller => (current / 1.25).max(0.25),
-        _ => current,
-    }
-}
-
 impl Workspace
 {
     /// @brief 편집 중에 남은 접근성 요청도 현재 작업과 입력 가능 상태를 다시 확인한다.
@@ -105,7 +93,9 @@ impl Workspace
             }
             Action::Create(tool) => self.begin_geometry_draft(tool, window, cx),
             Action::Coordinates => self.enter_coordinates(window, cx),
-            Action::Fit | Action::Larger | Action::Smaller => self.zoom = magnification(self.zoom, action),
+            Action::Fit => self.viewport = Default::default(),
+            Action::Larger => self.viewport.zoom_by(1.0),
+            Action::Smaller => self.viewport.zoom_by(-1.0),
             Action::Snap => self.board_edit.snapping = !self.board_edit.snapping,
             Action::Unit => self.length_unit = next_unit(self.length_unit),
         }
@@ -116,7 +106,7 @@ impl Workspace
 #[cfg(test)]
 mod tests
 {
-    use super::{Action, LengthDisplayUnit, magnification, next_unit};
+    use super::{LengthDisplayUnit, next_unit};
 
     /// @brief 도면과 새 점 입력에서 같은 1 mm가 화면 단위에 관계없이 같은 위치를 가리킨다.
     #[test]
@@ -131,25 +121,5 @@ mod tests
             assert!((unit.to_mm(shown) - 1.0).abs() < 1e-12);
         }
         assert!(unit == LengthDisplayUnit::Millimeter);
-    }
-
-    /// @brief 전체 보기는 항상 같은 배율로 돌아오며 다른 도구에는 배율 변화가 없다.
-    #[test]
-    fn zoom_stays_in_bounds_and_fit_restores_one()
-    {
-        let mut scale = 1.0;
-        for _ in 0..24
-        {
-            scale = magnification(scale, Action::Larger);
-        }
-        assert_eq!(scale, 16.0);
-        assert_eq!(magnification(scale, Action::Snap), scale);
-        for _ in 0..24
-        {
-            scale = magnification(scale, Action::Smaller);
-        }
-        assert_eq!(scale, 0.25);
-        assert_eq!(magnification(scale, Action::Fit), 1.0);
-        assert_eq!(magnification(magnification(1.0, Action::Larger), Action::Smaller), 1.0);
     }
 }
