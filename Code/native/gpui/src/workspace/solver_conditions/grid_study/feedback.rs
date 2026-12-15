@@ -1,6 +1,6 @@
 //! @brief 입력을 교정할 때는 현재 초안을 다시 읽고 검사 작업과 저장에서 발생한 오류는 따로 보존한다.
 
-use super::{Error, Result, StudyValues, levels, message, recording};
+use super::{Error, Result, StudyValues, criteria, levels, message, recording};
 use tracewave_core::DesktopStudyInput;
 use gpui::{Div, Role, Stateful, prelude::*, rgb};
 
@@ -22,6 +22,7 @@ pub(super) enum Target
     Page,
     Level(usize),
     Recording(usize),
+    Criterion { profile: usize, field: usize },
 }
 
 pub(super) struct Issue
@@ -88,6 +89,10 @@ impl Issue
     /// @brief 검증에 사용한 필드 경로를 화면의 수준 번호로 바꾸고 숫자 형식과 감소 순서를 구별한다.
     fn from_input(error: &Error, frequencies: [&str; 3]) -> Self
     {
+        if let Some((profile, field, text)) = criteria::guidance(error)
+        {
+            return Self { target: Target::Criterion { profile, field }, text };
+        }
         if let Some((index, text)) = recording::correction(error, frequencies, None)
         {
             return Self { target: Target::Recording(index), text };

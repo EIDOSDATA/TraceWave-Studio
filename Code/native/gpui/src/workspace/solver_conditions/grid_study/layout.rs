@@ -11,7 +11,7 @@ impl GridStudy
 {
     /// @brief 입력과 개정이 검토한 계획에 일치할 때만 해당 계획과 저장 명령을 함께 표시한다.
     pub(in crate::workspace) fn render(
-        &mut self, current: Option<Uuid>, cx: &mut Context<Workspace>,
+        &mut self, current: Option<Uuid>, stacked: bool, cx: &mut Context<Workspace>,
     ) -> (Div, Div)
     {
         let saved = matches!(self.status, PlanStatus::Saved(_));
@@ -34,6 +34,7 @@ impl GridStudy
         {
             (StudyPage::Setup, Target::Level(index)) => index < self.levels.len(),
             (StudyPage::Recording, Target::Recording(_)) => true,
+            (StudyPage::Criteria, Target::Criterion { profile, .. }) => self.criteria.is_open(profile),
             _ => false,
         });
         let mut body = div().w_full().min_w_0().flex().flex_col().gap_3()
@@ -48,7 +49,11 @@ impl GridStudy
             {
                 StudyPage::Setup => self.setup(inline, cx),
                 StudyPage::Recording => self.recording.render(inline, cx),
-                StudyPage::Criteria => self.criteria.render(cx),
+                StudyPage::Criteria =>
+                {
+                    let count = self.level_values(cx).ok().map(|levels| levels.len());
+                    self.criteria.render(count, inline, cx)
+                }
             };
             body = body.child(self.navigation.tabs(self.page, cx))
                 .child(page)
@@ -73,7 +78,15 @@ impl GridStudy
                     cx.stop_propagation();
                 }
             }));
-        (body, self.properties(active, ready, problem.is_some()))
+        let summary = if stacked && ready.is_some() && self.page == StudyPage::Criteria
+        {
+            Some(self.criteria.minimum_notice("grid-study-criteria-summary", Some(self.levels.len()), cx))
+        }
+        else
+        {
+            None
+        };
+        (body, self.properties(active, ready, problem.is_some(), summary))
     }
 
     /// @brief 방사와 판정 탭으로 돌아오면 현재 탭을 포함한 이름을 읽고 첫 명령으로 이동할 수 있다.
@@ -169,7 +182,7 @@ impl GridStudy
     }
 
     /// @brief 원본 조건의 수치와 계획 확인이 끝난 후보의 수치를 구분한다.
-    fn properties(&self, active: bool, ready: Option<&Value>, has_error: bool) -> Div
+    fn properties(&self, active: bool, ready: Option<&Value>, has_error: bool, summary: Option<Stateful<Div>>) -> Div
     {
         let state = match self.status
         {
@@ -186,6 +199,7 @@ impl GridStudy
             .child(section_title("격자 연구").text_sm().font_weight(FontWeight::SEMIBOLD))
             .child(label("grid-study-state", state.to_owned()).text_color(rgb(0x1157b3)))
             .child(label("grid-study-level-count", format!("격자 수준 {}개", self.levels.len())))
+            .children(summary)
             .child(section_title("원본 해석 조건").text_sm().font_weight(FontWeight::SEMIBOLD).pt_2())
             .child(label("grid-study-origin", format!("저장 조건 {} · 입력 개정 {}", self.name, self.revision)))
             .child(label("grid-study-source-grid", format!("기준 격자 {}", shown(&source["grid_mm"], "mm"))))

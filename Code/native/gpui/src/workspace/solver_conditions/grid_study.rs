@@ -167,15 +167,23 @@ impl GridStudy
         self.template["settings"]["frequency_hz"]["points"].is_array()
     }
 
-    fn values(&self, cx: &Context<Workspace>) -> Result<StudyValues>
+    /// @brief 판정 기준의 수준 수와 계획 확인에서 같은 값과 감소 순서를 검사한다.
+    fn level_values(&self, cx: &Context<Workspace>) -> Result<Vec<Value>>
     {
-        let mut specification = self.template.clone();
-        specification["name"] = json!(self.fields[0].entered(cx)?.trim());
         let mut levels = Vec::with_capacity(self.levels.len());
         for (index, field) in self.levels.iter().enumerate()
         {
             levels.push(levels::level(field.entered(cx)?, index, levels.last())?);
         }
+        Ok(levels)
+    }
+
+    /// @brief 유효한 격자 수준과 편집 중인 해석 조건을 연구 계획의 입력으로 모은다.
+    fn values(&self, cx: &Context<Workspace>) -> Result<StudyValues>
+    {
+        let mut specification = self.template.clone();
+        specification["name"] = json!(self.fields[0].entered(cx)?.trim());
+        let levels = self.level_values(cx)?;
         specification["settings"]["grid_mm"] = levels.last().cloned().ok_or(Error::Schema("격자 수준이 필요합니다."))?;
         specification["grid_levels_mm"] = json!(levels);
         if !self.direct_frequency()
@@ -409,22 +417,33 @@ impl Workspace
         };
         study.error = None;
         study.status = PlanStatus::Checking(command);
-        cx.spawn(async move |entity, cx| {
+        cx.spawn_in(window, async move |entity, cx|
+        {
             let result = cx.background_executor().spawn(async move { pending.compute() }).await;
-            let _ = entity.update(cx, |workspace, cx| {
-                if let Some(study) = workspace.grid_study.as_mut().filter(|study| matches!(study.status, PlanStatus::Checking(id) if id == command))
+            let _ = cx.update(|window, cx|
+            {
+                let _ = entity.update(cx, |workspace, cx|
                 {
+                    let Some(study) = workspace.grid_study.as_mut()
+                        .filter(|study| matches!(study.status, PlanStatus::Checking(id) if id == command)) else
+                    {
+                        return;
+                    };
                     study.status = match result
                     {
-                        Ok(plan) => PlanStatus::Ready { input, plan:Box::new(plan) },
+                        Ok(plan) => PlanStatus::Ready { input, plan: Box::new(plan) },
                         Err(error) =>
                         {
                             study.error = Some(Feedback::operation(&error));
                             PlanStatus::Empty
                         }
                     };
+                    if workspace.pane == Pane::GridStudy && study.decision.is_none()
+                    {
+                        study.reveal_checked_action(window, cx);
+                    }
                     cx.notify();
-                }
+                });
             });
         }).detach();
         cx.notify();

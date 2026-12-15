@@ -1,6 +1,6 @@
 //! @brief 실행 전 기준표에는 현재 초안의 수치를 표시하고 저장된 연구의 판정과 구별한다.
 
-use super::{LOSS, PORT, RADIATION, StudyCriteria, Workspace, label};
+use super::{LOSS, StudyCriteria, Workspace, label};
 use super::super::{section_title, table_with_spans};
 use gpui::{Context, Div, FontWeight, div, prelude::*, rgb};
 
@@ -13,7 +13,6 @@ impl StudyCriteria
         {
             self.profiles[profile].fields[field].entered(cx).unwrap_or("조합 중").to_owned()
         };
-        let levels = minimum(&cell(0, 0), &cell(1, 0));
         let data = [
             ("port", "포트", "복소 S11 차이", cell(0, 0), cell(0, 1), format!("공진 상대 이동 한도 {}", cell(0, 2))),
             ("radiation", "방사", "정규 패턴 차이", cell(1, 0), cell(1, 1), "같은 폐곡면과 각도".to_owned()),
@@ -25,30 +24,12 @@ impl StudyCriteria
         }).collect();
         div().min_w_0().flex().flex_col().gap_2()
             .child(section_title("실행 전 판정 기준 검토").text_sm().font_weight(FontWeight::SEMIBOLD))
-            .child(label("grid-study-criteria-minimum", levels))
             .child(table_with_spans("grid-study-criteria-overview", "초기 연구 판정 기준",
                 &["대상", "기준 종류", "최소 수준", "한계", "범위"], &[2, 3, 2, 2, 4], data))
             .child(label("grid-study-criteria-scope",
                 "독립 손실은 기준만 저장합니다. 네이티브 적분은 지원하지 않으며 과거 판정은 유지됩니다.".to_owned())
                 .p_2().border_1().border_color(rgb(0xf1cb86)).bg(rgb(0xfff8e8)).text_color(rgb(0x804800)))
     }
-}
-
-/// @brief 네이티브 연구 판정과 같이 포트와 방사 중 큰 최소 수준을 사용한다.
-fn minimum(port: &str, radiation: &str) -> String
-{
-    let port = PORT[0].parse(port).ok().and_then(|value| value.as_u64());
-    let radiation = RADIATION[0].parse(radiation).ok().and_then(|value| value.as_u64());
-    if let Some((port, radiation)) = port.zip(radiation)
-    {
-        let needed = port.max(radiation);
-        if needed > 6
-        {
-            return format!("최소 {needed}수준은 한 연구의 최대 6수준을 넘어 격자 수렴을 확립할 수 없습니다.");
-        }
-        return format!("격자 판정에 최소 {needed}수준이 필요합니다. 포트와 방사 중 큰 값을 적용합니다.");
-    }
-    "포트와 방사의 최소 수준을 확인하십시오.".to_owned()
 }
 
 /// @brief 표의 비율 원문은 유지하고 옆 칸의 백분율만 읽기 쉽게 환산한다.
@@ -77,18 +58,7 @@ pub(super) fn help(index: usize) -> &'static str
 #[cfg(test)]
 mod tests
 {
-    use super::{minimum, percentage};
-
-    /// @brief 한쪽 값이 잘못되었을 때 유효한 다른 쪽만으로 판정 가능하다고 표시하지 않는다.
-    #[test]
-    fn preview_uses_both_minimums_without_clamping()
-    {
-        assert!(minimum("3", "5").contains("5수준"));
-        assert!(minimum("4", "3").contains("4수준"));
-        assert!(minimum("7", "3").contains("최대 6수준"));
-        assert!(minimum("2", "3").contains("확인"));
-        assert!(minimum("3", "조합 중").contains("확인"));
-    }
+    use super::percentage;
 
     /// @brief 검증 기록의 수정값을 백분율로 읽고 허용 범위 밖의 값은 환산하지 않는다.
     #[test]

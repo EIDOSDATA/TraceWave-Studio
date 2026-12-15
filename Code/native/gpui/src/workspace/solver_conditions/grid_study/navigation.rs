@@ -63,6 +63,25 @@ impl GridStudy
             || self.recording.composing(cx) || self.criteria.composing(cx)
     }
 
+    /// @brief 계획표가 펼쳐진 후에도 확인 단추에 초점이 남아 있을 때만 명령 행을 다시 드러낸다.
+    pub(super) fn reveal_checked_action(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        let check = self.actions[1].clone();
+        if !check.is_focused(window)
+        {
+            return;
+        }
+        let anchor = self.actions_anchor.clone();
+        cx.on_next_frame(window, move |_, window, cx|
+        {
+            if check.is_focused(window)
+            {
+                anchor.scroll_to(window, cx);
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        });
+    }
+
     /// @brief 저장 직후와 진행 화면에서 복귀할 때 현재 보이는 항목에만 초점을 준다.
     pub(super) fn restore_focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {

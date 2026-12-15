@@ -1067,8 +1067,9 @@ impl Render for Workspace
         if let Some(study) = self.grid_study.as_mut().filter(|_| self.pane == Pane::GridStudy)
         {
             let revision = (self.project.head() == self.project.saved_revision()).then(|| self.project.saved_revision());
-            let (body, inspector) = study.render(revision, cx);
-            let contents = self.review_layout(view.child(body), inspector, compact, viewport.width < px(890.), cx);
+            let stacked = viewport.width < px(890.);
+            let (body, inspector) = study.render(revision, stacked, cx);
+            let contents = self.review_layout(view.child(body), inspector, compact, stacked, cx);
             return self.studio_shell(contents, cx);
         }
         if let Some(conditions) = self.conditions.as_mut().filter(|_| matches!(self.pane, Pane::Conditions | Pane::SolverReview))

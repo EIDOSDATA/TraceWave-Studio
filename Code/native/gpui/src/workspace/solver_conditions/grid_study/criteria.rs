@@ -1,6 +1,6 @@
 //! @brief 격자 연구의 포트, 방사 및 독립 손실 기준과 출처를 고정한다.
 
-use super::{Field, PlanStatus, StudyPage, Workspace, control, label, navigation::command, numeric_text};
+use super::{Field, PlanStatus, StudyPage, Workspace, control, feedback::{Issue, Target}, label, navigation::command, numeric_text};
 use crate::workspace::FocusTarget;
 use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
@@ -8,7 +8,11 @@ use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
 mod bounds;
+mod correction;
+mod minimum;
 mod overview;
+
+pub(super) use correction::guidance;
 
 struct Entry
 {
@@ -65,11 +69,22 @@ impl ProfileFields
     }
 
     /// @brief 좁은 창에서는 긴 한글 기준명과 입력란을 다음 행에 배치한다.
-    fn render(&self) -> Div
+    fn render(&self, issue: Option<&Issue>) -> Div
     {
-        div().flex().flex_wrap().gap_2().children(self.fields.iter().map(|field|
+        div().flex().flex_wrap().gap_2().children(self.fields.iter().enumerate().map(|(index, field)|
         {
-            div().min_w_0().flex_basis(px(285.)).flex_grow(1.).child(field.render())
+            let warning = issue.filter(|problem| matches!(problem.target, Target::Criterion { field, .. } if field == index));
+            // @brief 첫 칸의 스크롤 기준은 바로 위의 수준 안내에 두어 두 항목을 함께 드러낸다.
+            let input = if index == 0
+            {
+                div().w_full().child(field.input.clone())
+            }
+            else
+            {
+                field.render()
+            };
+            div().min_w_0().flex_basis(px(285.)).flex_grow(1.).child(input)
+                .when_some(warning, |cell, problem| cell.child(problem.alert()))
         }))
     }
 
@@ -125,8 +140,14 @@ impl StudyCriteria
         Self { profiles, selected: None }
     }
 
-    /// @brief 키보드와 접근성 호출이 같은 편집기를 열고 닫도록 한다.
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
+    /// @brief 접힌 묶음의 오류는 다른 묶음의 같은 순번에 붙이지 않는다.
+    pub(super) fn is_open(&self, profile: usize) -> bool
+    {
+        self.selected == Some(profile)
+    }
+
+    /// @brief 수준 안내는 표와 편집기의 현재 값을 사용하며 접힌 상태에서도 표시한다.
+    pub(super) fn render(&self, count: Option<usize>, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Div
     {
         self.overview(cx)
             .child(div().flex().flex_wrap().gap_2().children([
@@ -146,8 +167,13 @@ impl StudyCriteria
             .when_some(self.selected, |pane, index|
             {
                 pane.child(label("grid-study-criteria-fraction-help", overview::help(index).to_owned()))
-                    .child(self.profiles[index].render())
             })
+            .child(self.minimum_notice("grid-study-criteria-minimum", count, cx)
+                .when_some(self.selected, |notice, index|
+                {
+                    notice.anchor_scroll(Some(self.profiles[index].fields[0].anchor.clone()))
+                }))
+            .when_some(self.selected, |pane, index| pane.child(self.profiles[index].render(issue)))
     }
 
     /// @brief 다른 묶음의 오류보다 현재 조합 중인 입력을 먼저 보호한다.
@@ -190,16 +216,13 @@ impl StudyCriteria
     /// @brief 서로 다른 묶음에 같은 키가 있어도 오류의 전체 경로로 원래 필드를 찾는다.
     pub(super) fn focus_error(&mut self, path: &str, window: &mut Window, cx: &mut Context<Workspace>) -> bool
     {
-        for (index, profile) in self.profiles.iter().enumerate()
+        let Some((profile, field, _)) = correction::locate(path) else
         {
-            if let Some(field) = profile.entries.iter().position(|entry| entry.path == path)
-            {
-                self.selected = Some(index);
-                profile.focus(field, window, cx);
-                return true;
-            }
-        }
-        false
+            return false;
+        };
+        self.selected = Some(profile);
+        self.profiles[profile].focus(field, window, cx);
+        true
     }
 }
 
