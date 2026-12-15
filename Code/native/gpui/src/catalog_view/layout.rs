@@ -1,7 +1,6 @@
 //! @brief 자료 종류와 검색 동작을 고정하고 창 너비에 맞춰 목록과 편집 패널을 배치한다.
 
 use super::{CatalogView, Destination, ReviewEditor, TYPES, control, label, material_editor, section_title};
-use super::layer_editor::layer_choices;
 use super::review::{draft_panel, project_panel};
 use gpui::{Context, Role, SharedString, Window, div, prelude::*, px, rgb};
 
@@ -18,6 +17,7 @@ impl Render for CatalogView
             return self.connection_panel(cx);
         }
         let narrow = window.viewport_size().width < px(735.);
+        let editing_layer = matches!(self.editor, Some(ReviewEditor::Layer(_)));
         let kinds = TYPES.iter().enumerate().map(|(index, (_, name, _))|
         {
             div().id(("catalog-kind", index)).accessibility_id(format!("catalog-kind-{index}")).role(Role::Tab)
@@ -32,7 +32,7 @@ impl Render for CatalogView
             .child(div().w_full().flex().flex_wrap().items_center().gap_2()
                 .child(crate::heading("catalog-title", SharedString::from("기판 설정 · 제조업체 자료")))
                 .child(div().flex_1())
-                .when(self.page.is_some() && window.viewport_size().width >= px(640.), |header|
+                .when(self.page.is_some() && !editing_layer && window.viewport_size().width >= px(640.), |header|
                 {
                     header.child(label("catalog-keys", "↑ ↓ 행 이동 · Enter 원문 열기 · Esc 검색으로".into())
                         .text_size(px(13.)).text_color(rgb(0x40556c)))
@@ -58,15 +58,7 @@ impl Render for CatalogView
         }
         if let Some(ReviewEditor::Layer(layer)) = &self.editor
         {
-            rows = rows.child(div().id("catalog-layer-input").accessibility_id("catalog-layer-input").role(Role::Group).aria_label("층 설정")
-                .flex().flex_col().gap_2().child(label("catalog-layer-input-name",layer.name.clone()))
-                .child(div().grid().grid_cols(2).gap_3().child(layer.thickness.clone()).child(layer.reason.clone()))
-                .child(label("catalog-thickness-help", "두 칸을 비우면 원문으로 돌아갑니다. 근거만 쓰면 두께를 미정으로 둡니다.".into()))
-                .child(layer_choices(layer, cx))
-                .child(div().flex().gap_2().child(control("catalog-review-layer", "층 변경 검토", 22)
-                    .on_click(cx.listener(|view, _, window, cx| view.review_layer(window, cx))))
-                    .child(control("catalog-close-layer", "이전 후보로 돌아가기", 23)
-                        .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Return, window, cx))))));
+            rows = rows.child(layer.panel(&self.scroll, window.viewport_size().width >= px(532.), cx));
         }
         let mut reference = self.reference_panel();
         if let Some(detail) = &self.detail
@@ -182,9 +174,17 @@ impl Render for CatalogView
                 .aria_label(error.clone()).child(error.clone()));
         }
         let selected = self.detail.is_some();
+        let list_height = if editing_layer
+        {
+            82.
+        }
+        else
+        {
+            106.
+        };
         let entries = self.records(cx).p_2().bg(rgb(0xffffff))
             .when(reference.is_some() && !narrow, |list| list.max_h(px(112.)))
-            .when(narrow && selected, |list| list.max_h(px(106.)))
+            .when(narrow && selected, |list| list.max_h(px(list_height)))
             .when(!selected || (!narrow && reference.is_none()), |list| list.flex_1());
         let mut sidebar = div().flex().flex_col().gap_2().min_h_0().min_w_0()
             .when(!selected, |pane| pane.flex_1().w_full())

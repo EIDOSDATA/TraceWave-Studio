@@ -1,9 +1,32 @@
 //! @brief 도체층과 재료 대응, 원문 두께와 사용자 변경 근거를 함께 검토한다.
 
-use super::{CatalogView, LayerInput, ReviewEditor, section_title};
+use super::{CatalogView, ReviewEditor};
 use crate::note::Note;
-use gpui::{Context, Role, Window, div, prelude::*, px, rgb};
+use crate::scroll_target::Target;
+use choices::Choice;
+use gpui::{AppContext, Context, Entity, Window};
 use serde_json::{Value, json};
+
+mod choices;
+mod panel;
+mod usage;
+
+/// @brief 아직 검토하지 않은 대응과 입력값은 직전 검토 후보에서 분리한다.
+pub(super) struct LayerInput
+{
+    pub(super) key: String,
+    name: String,
+    pub(super) thickness: Entity<Note>,
+    pub(super) reason: Entity<Note>,
+    existing_layer: Option<Value>,
+    material: Option<Value>,
+    layer_choices: Vec<Choice>,
+    material_choices: Vec<Choice>,
+    thickness_target: Target,
+    reason_target: Target,
+    review_target: Target,
+    close_target: Target,
+}
 
 impl CatalogView
 {
@@ -40,18 +63,31 @@ impl CatalogView
         let existing = &specification["thickness_overrides"][&key];
         let existing_layer = specification["layer_ids"].get(&key).cloned();
         let material = specification["material_assignments"].get(&key).cloned();
-        let layer_choices = context["layers"].as_array().into_iter().flatten().filter(|old| old["role"] == layer["role"])
-            .filter_map(|old| Some((old["id"].clone(),format!("{} ({}층)",old["name"].as_str()?,old["order"].as_u64()?+1))))
-            .collect();
-        let material_choices = context["materials"].as_array().into_iter().flatten()
-            .filter_map(|material| Some((material["id"].clone(),material["name"].as_str()?.to_owned()))).collect();
         let millimeters = existing["value_mm"].as_f64().map(|value| value.to_string()).unwrap_or_default();
         let why = existing["reason"].as_str().unwrap_or_default().to_owned();
-        let thickness = cx.new(|cx| Note::new("catalog-layer-thickness","두께 (mm)",cx).with_value(millimeters));
-        let reason = cx.new(|cx| Note::new("catalog-layer-reason","두께 변경 근거",cx).with_value(why));
-        thickness.read(cx).focus.clone().focus(window,cx);
+        let thickness = cx.new(|cx| Note::new("catalog-layer-thickness", "두께 (mm)", cx)
+            .with_tab_index(22).with_value(millimeters));
+        let reason = cx.new(|cx| Note::new("catalog-layer-reason", "두께 변경 근거", cx)
+            .with_tab_index(23).with_value(why));
+        let thickness_focus = thickness.read(cx).focus.clone();
+        let reason_focus = reason.read(cx).focus.clone();
+        let thickness_target = Target::new(thickness_focus.clone(), window, cx);
+        let reason_target = Target::new(reason_focus, window, cx);
+        thickness_focus.focus(window, cx);
+        let mut next = 24;
+        let mut target = ||
+        {
+            let handle = cx.focus_handle().tab_index(next).tab_stop(true);
+            next += 1;
+            Target::new(handle, window, cx)
+        };
+        let layer_choices = Choice::layers(&context, draft, &specification["layer_ids"], &key, &layer["role"], &mut target);
+        let material_choices = Choice::materials(&context, &mut target);
         self.scroll.set_offset(Default::default());
-        self.editor = Some(ReviewEditor::Layer(LayerInput {key,name,thickness,reason,existing_layer,material,layer_choices,material_choices}));
+        self.editor = Some(ReviewEditor::Layer(LayerInput {
+            key, name, thickness, reason, existing_layer, material, layer_choices, material_choices,
+            thickness_target, reason_target, review_target: target(), close_target: target(),
+        }));
         self.failure = None;
         cx.notify();
     }
@@ -118,6 +154,14 @@ impl CatalogView
             invalid.read(cx).focus.clone().focus(window, cx);
             self.scroll.set_offset(Default::default());
         }
+        else if let Some((choice, _)) = edit.conflict()
+        {
+            self.failure = None;
+            choice.target.request();
+            choice.target.focus.focus(window, cx);
+            cx.notify();
+            return;
+        }
         if self.review_changes(result, cx)
         {
             self.editor = None;
@@ -125,65 +169,4 @@ impl CatalogView
             self.scroll.set_offset(Default::default());
         }
     }
-}
-
-/// @brief 기존 층과 재료를 독립적으로 대응하고 선택 여부를 표식과 접근성 이름으로 전달한다.
-pub(super) fn layer_choices(layer: &LayerInput, cx: &mut Context<CatalogView>) -> gpui::Div
-{
-    let mut panel = div().flex().flex_col().gap_1();
-    for (material, options, active) in [(false,&layer.layer_choices,&layer.existing_layer),(true,&layer.material_choices,&layer.material)]
-    {
-        if options.is_empty()
-        {
-            continue;
-        }
-        let (id, heading, fallback, tab) = if material
-        {
-            ("catalog-layer-material", "재료 대응", "기존 재료 연결 유지", 286)
-        }
-        else
-        {
-            ("catalog-layer-map", "기존 층 대응", "새 층", 30)
-        };
-        let mut choices = vec![(None,fallback.to_owned())];
-        choices.extend(options.iter().map(|(id,name)| (Some(id.clone()),name.clone())));
-        if material
-        {
-            choices.push((Some(Value::Null),"재료 지정 해제".to_owned()));
-        }
-        let mut row = div().flex().flex_wrap().gap_1();
-        for (index,(selection,name)) in choices.into_iter().enumerate()
-        {
-            let selected = selection == *active;
-            let (accessibility_name, caption, background) = if selected
-            {
-                (format!("{name} 선택됨"), format!("✓ {name}"), 0xdceaf8)
-            }
-            else
-            {
-                (name.clone(), name, 0xf8fafc)
-            };
-            row = row.child(div().id((id,index)).accessibility_id(format!("{id}-{index}"))
-                .role(Role::Button).aria_label(accessibility_name).tab_index(tab + index as isize)
-                .px_2().py_0p5().rounded(px(4.)).border_1().border_color(rgb(0x8298aa))
-                .focus(|style| style.border_color(rgb(0x125ba3))).bg(rgb(background)).cursor_pointer()
-                .child(caption).on_click(cx.listener(move |view, _, _, cx|
-                {
-                    if let Some(ReviewEditor::Layer(layer)) = &mut view.editor
-                    {
-                        if material
-                        {
-                            layer.material = selection.clone();
-                        }
-                        else
-                        {
-                            layer.existing_layer = selection.clone();
-                        }
-                        cx.notify();
-                    }
-                })));
-        }
-        panel = panel.child(section_title(heading)).child(row);
-    }
-    panel
 }

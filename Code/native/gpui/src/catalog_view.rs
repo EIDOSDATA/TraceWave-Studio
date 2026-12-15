@@ -23,6 +23,7 @@ mod port_editor;
 
 use connection::Connection;
 use departure::{Decision, Destination};
+use layer_editor::LayerInput;
 use material_editor::MaterialEditor;
 use port_editor::{PortEditor, ReviewPort};
 
@@ -48,18 +49,6 @@ enum ReviewEditor
     Layer(LayerInput),
     Material(MaterialEditor),
     Port(PortEditor),
-}
-
-struct LayerInput
-{
-    key: String,
-    name: String,
-    thickness: Entity<Note>,
-    reason: Entity<Note>,
-    existing_layer: Option<Value>,
-    material: Option<Value>,
-    layer_choices: Vec<(Value,String)>,
-    material_choices: Vec<(Value,String)>,
 }
 
 /// @brief 제조업체 자료를 읽고 후보 검토에서만 현재 프로젝트 편집에 접근한다.
