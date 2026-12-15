@@ -1,7 +1,7 @@
 //! @brief 기판 한계를 적용하기 전에 잘못된 각 입력을 표시하고 첫 오류부터 교정한다.
 
 use super::{BOARD_LIMITS, ConstraintDraft, LimitDraft, LimitMode, Note, Workspace};
-use super::super::alert::alert;
+use crate::workspace::input_review::rule_alert as alert;
 use gpui::{App, Context, Div, Entity, Stateful, Subscription, Window};
 use tracewave_core::{Error, Project};
 

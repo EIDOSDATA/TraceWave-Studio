@@ -73,6 +73,8 @@ fn an_old_field_cannot_edit_the_same_target_in_a_new_revision()
     let command = Uuid::new_v4();
     let reason = "기판 여유 1 mm";
     let receipt = project.apply_desktop_rule_value(first, command, fields[key], "31", reason).unwrap();
+    assert!(fields[key].check_value("0.00", "mm").is_err());
+    assert!(fields[key].check_value("31", "mm").is_ok());
     let latest = receipt.new_revision;
     assert!(project.desktop_check_saved_design_rules(latest, None, "all").is_err());
     project.save(latest).unwrap();
@@ -98,4 +100,44 @@ fn an_old_field_cannot_edit_the_same_target_in_a_new_revision()
     assert_eq!(project.apply_desktop_rule_value(first, command, archived, "31", reason).unwrap(), receipt);
     assert_eq!(project.head(), latest);
     assert_eq!(project.desktop_rule_history().unwrap(), history);
+}
+
+/// @brief 단일 수량의 짧은 표시를 열어도 원본은 유지되고 영으로 교정한 명령만 한 번 저장된다.
+#[test]
+fn clearance_edit_keeps_source_and_replays_the_exact_request()
+{
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("통합 간격 표시");
+    let mut project = Project::create(&path, &initial()).unwrap();
+    let values = json!({
+        "name": "제조 간격", "version": "시험 1", "minimum_clearance.mode": "value",
+        "minimum_clearance.value": "250", "minimum_clearance.unit": "um"
+    });
+    let profile = project.apply_desktop_manufacturing(project.head(), None, Uuid::new_v4(), &values, "원본").unwrap();
+    let revision = profile.new_revision;
+    let id = profile.changed_ids[0];
+    project.save(revision).unwrap();
+    let original = project.read_revision(revision).unwrap();
+    let key = format!("manufacturing_profiles.{id}.rules.minimum_clearance");
+    let input = crate::DesktopRuleInput::from_path(&original, &key).unwrap();
+    let fields = project.desktop_manufacturing_edit_fields(revision, Some(id)).unwrap();
+    let single = project.desktop_rule_quantity_fields(revision, input).unwrap();
+    assert!(single.iter().any(|row| row["key"] == "minimum_clearance.value" && row["value"] == "250"));
+    assert_eq!(project.desktop_manufacturing_edit_fields(revision, Some(id)).unwrap(), fields);
+    assert!(input.check_value("-1", "um").is_err());
+    assert!(input.check_value("0.00", "um").is_ok());
+    let command = Uuid::new_v4();
+    let reason = "표시값과 입력 원문 대조";
+    let receipt = project.apply_desktop_rule_value(revision, command, input, "0.00", reason).unwrap();
+    project.save(receipt.new_revision).unwrap();
+    drop(project);
+    let mut project = Project::open(&path).unwrap();
+    assert_eq!(project.apply_desktop_rule_value(revision, command, input, "0.00", reason).unwrap(), receipt);
+    assert!(project.apply_desktop_rule_value(revision, command, input, "0", reason).is_err());
+    assert_eq!(project.read_revision(revision).unwrap(), original);
+    let saved = project.read_revision(receipt.new_revision).unwrap();
+    let profile = saved["manufacturing_profiles"].as_array().unwrap().iter().find(|row| row["id"] == json!(id)).unwrap();
+    assert_eq!(profile["rules"]["minimum_clearance"]["value_si"], json!(0.0));
+    assert_eq!(profile["rules"]["minimum_clearance"]["display_unit"], "um");
+    assert_eq!(project.head(), receipt.new_revision);
 }

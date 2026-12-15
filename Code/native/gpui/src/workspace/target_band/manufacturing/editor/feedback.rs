@@ -1,7 +1,7 @@
 //! @brief 제조 규칙 초안의 수치와 문자열 오류를 각 입력 위치에 표시한다.
 
 use super::{Draft, LimitDraft, Note, Project, Workspace};
-use super::super::super::target_constraints::rule_alert;
+use crate::workspace::input_review::rule_alert;
 use gpui::{App, Context, Div, Entity, Stateful, Subscription, Window};
 use tracewave_core::Error;
 

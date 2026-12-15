@@ -1,6 +1,6 @@
 //! @brief 제조 규칙과 기판 목표에서 진단이 가리킨 한계 수량을 편집한다.
 
-use gpui::{Context, Div, Entity, FocusHandle, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Entity, FocusHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::rc::Rc;
 use tracewave_core::{DesktopRuleInput, Error, Result};
@@ -11,6 +11,7 @@ use crate::workspace::TargetDeparture;
 use super::{Pane, Workspace, control, label, section_title};
 
 mod access;
+mod feedback;
 mod review;
 use access::Session;
 
@@ -21,6 +22,8 @@ pub(in crate::workspace) struct RuleEditor
     controls: Uuid,
     input: DesktopRuleInput,
     title: String,
+    unit: String,
+    _watches: [Subscription; 2],
     initial: String,
     sources: Vec<String>,
     status: &'static str,
@@ -43,7 +46,8 @@ impl RuleEditor
         let required = |suffix: &str, property: &str| lookup(suffix, property).and_then(Value::as_str)
             .ok_or(Error::Integrity("규칙 수량의 원래 입력 정보가 없습니다."));
         let initial = required("value", "value")?.to_owned();
-        let title = format!("{} ({})", required("value", "label")?, required("unit", "value")?);
+        let unit = required("unit", "value")?.to_owned();
+        let title = format!("{} ({unit})", required("value", "label")?);
         let status = match required("mode", "value")?
         {
             "missing" => "저장된 한계 미정",
@@ -54,10 +58,11 @@ impl RuleEditor
             .filter_map(Value::as_str).map(str::to_owned).collect();
         let value = cx.new(|cx| Note::new("problem-rule-value", title.clone(), cx).with_value(initial.clone()).with_tab_index(48));
         let reason = cx.new(|cx| Note::new("problem-rule-reason", "변경 사유", cx).with_tab_index(49));
+        let watches = [&value, &reason].map(|input| cx.observe(input, |_, _, cx| cx.notify()));
         Ok(Self
         {
             revision, session: Session::draft(), controls: Uuid::new_v4(), input, title, initial, sources, status, value, reason,
-            rejected: false, save_focus: cx.focus_handle().tab_index(50).tab_stop(true),
+            unit, _watches: watches, rejected: false, save_focus: cx.focus_handle().tab_index(50).tab_stop(true),
         })
     }
 
@@ -105,7 +110,9 @@ impl RuleEditor
             .border_1().border_color(rgb(0xd0d8e3)).p_3()
             .child(section_title("검사 한계 입력"))
             .child(label("problem-rule-revision", format!("검사 개정 {} · {}", self.revision, self.status)))
-            .when(applied.is_none(), |panel| panel.child(self.value.clone()).child(self.reason.clone()))
+            .when(applied.is_none(), |panel| panel
+                .child(self.value.clone()).children(self.value_alert(cx))
+                .child(self.reason.clone()).children(self.reason_alert(cx)))
             .when_some(applied, |panel, revision| panel
                 .child(label("problem-rule-applied", format!("적용 개정 {revision} · 저장 후 다시 편집할 수 있습니다.")))
                 .child(label("problem-rule-value", format!("{} · {}", self.title, self.value.read(cx).value())))
@@ -126,15 +133,9 @@ impl RuleEditor
         let editor_value = |note: &'a Entity<Note>| note.read(cx).committed_value()
             .ok_or(Error::Conflict("한글 조합을 확정하거나 취소한 뒤 적용하십시오."));
         let value = editor_value(&self.value)?;
-        if value == self.initial
-        {
-            return Err(Error::Conflict("변경한 규칙 입력이 없습니다."));
-        }
         let reason = editor_value(&self.reason)?;
-        if reason.trim().is_empty()
-        {
-            return Err(Error::Schema("규칙 변경 사유를 입력하십시오."));
-        }
+        self.check_quantity(value)?;
+        tracewave_core::Project::check_desktop_rule_reason(reason)?;
         Ok((value, reason))
     }
 
@@ -193,12 +194,11 @@ impl Workspace
             Ok(()) => self.open_problems(window, cx),
             Err(error) =>
             {
-                editor.focus_error(window, cx);
+                self.error = editor.focus_error(&error, window, cx);
                 if let Some(view) = &mut self.problems
                 {
                     view.rule_editor = Some(editor);
                 }
-                self.error = Some(error.to_string());
                 cx.notify();
             }
         }

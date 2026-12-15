@@ -1,7 +1,7 @@
 //! @brief 목표 매개변수의 단위와 한계 순서를 적용 전에 확인하고 교정할 위치를 정한다.
 
 use super::{LIMITS, LimitDraft, Note, ParameterDraft, Workspace};
-use super::super::alert::alert;
+use crate::workspace::input_review::rule_alert as alert;
 use gpui::{App, Context, Div, Entity, Stateful, Subscription, Window};
 use serde_json::Value;
 use std::{cell::Cell, rc::Rc};

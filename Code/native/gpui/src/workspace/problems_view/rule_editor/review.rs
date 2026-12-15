@@ -1,6 +1,6 @@
 //! @brief 문제표와 설계 규칙 검사표의 입력을 비교하고 검토한 편집기로만 결정을 전달한다.
 
-use super::{Context, FocusHandle, Pane, Rc, RuleEditor, Session, Uuid, Window, Workspace};
+use super::{Context, Error, FocusHandle, Pane, Rc, RuleEditor, Session, Uuid, Window, Workspace};
 use crate::workspace::input_review::{Comparison, DesignDraft, Editor, Owner, changed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +31,7 @@ fn comparisons(title: &str, initial: &str, status: &str, value: &str, reason: &s
 }
 
 /// @brief 적용 후에는 저장만 허용하며 조합 중인 칸, 거절된 입력, 첫 변경 순으로 초점을 정한다.
-fn destination(applied: bool, composing: Option<Field>, quantity_changed: bool, reason: &str, rejected: bool) -> Field
+fn destination(applied: bool, composing: Option<Field>, quantity_changed: bool, reason: &str, rejected: Option<Field>) -> Field
 {
     if applied
     {
@@ -41,13 +41,9 @@ fn destination(applied: bool, composing: Option<Field>, quantity_changed: bool, 
     {
         return field;
     }
-    if rejected
+    if let Some(field) = rejected
     {
-        if quantity_changed && reason.trim().is_empty()
-        {
-            return Field::Reason;
-        }
-        return Field::Quantity;
+        return field;
     }
     if !quantity_changed && !reason.is_empty()
     {
@@ -82,8 +78,16 @@ impl RuleEditor
     /// @brief 입력 원문을 읽은 편집기의 초점을 변경표와 저장 오류에서 함께 사용한다.
     fn return_focus(&self, cx: &Context<Workspace>) -> FocusHandle
     {
+        let rejected = self.rejected.then(||
+        {
+            if self.value_issue(cx).is_none() && self.reason_issue(cx).is_some()
+            {
+                return Field::Reason;
+            }
+            Field::Quantity
+        });
         let field = destination(self.session.applied.is_some(), self.composing(cx),
-            self.value.read(cx).value() != self.initial, self.reason.read(cx).value(), self.rejected);
+            self.value.read(cx).value() != self.initial, self.reason.read(cx).value(), rejected);
         match field
         {
             Field::Quantity => self.value.read(cx).focus.clone(),
@@ -93,16 +97,31 @@ impl RuleEditor
     }
 
     /// @brief 값과 사유를 계속 편집하거나 이미 적용한 같은 개정의 저장을 다시 시도한다.
-    pub(in crate::workspace) fn focus_error(&mut self, window: &mut Window, cx: &mut Context<Workspace>)
+    pub(in crate::workspace) fn focus_error(&mut self, error: &Error, window: &mut Window,
+        cx: &mut Context<Workspace>) -> Option<String>
     {
         self.rejected = true;
         self.return_focus(cx).focus(window, cx);
+        if self.composing(cx).is_none()
+        {
+            if self.value_issue(cx).is_some()
+            {
+                self.value.update(cx, |note, cx| note.select_for_correction(window, cx));
+                return None;
+            }
+            if self.reason_issue(cx).is_some()
+            {
+                return None;
+            }
+        }
+        Some(crate::core_display::error(error))
     }
 
     /// @brief 저장 단계의 오류에도 적용된 개정을 명시한다.
-    pub(in crate::workspace) fn review_error(&self, error: Option<&str>) -> String
+    pub(in crate::workspace) fn review_error(&self, error: Option<&str>, cx: &Context<Workspace>) -> String
     {
-        let message = error.unwrap_or("규칙 한계 입력을 확인하십시오.");
+        let correction = self.correction(cx);
+        let message = error.or(correction.as_deref()).unwrap_or("규칙 한계 입력을 확인하십시오.");
         match self.session.applied
         {
             Some(revision) => format!("적용 개정 {revision} · {message}"),
@@ -201,7 +220,7 @@ impl Workspace
         }
         if let Some(editor) = self.problems.as_ref().and_then(|view| view.rule_editor.as_ref())
         {
-            return Err(editor.review_error(self.error.as_deref()));
+            return Err(editor.review_error(self.error.as_deref(), cx));
         }
         Ok(())
     }
@@ -224,9 +243,22 @@ mod tests
             (title.to_owned(), "15".to_owned(), "14.00".to_owned()),
             ("변경 사유".to_owned(), String::new(), " 외함 치수 ".to_owned()),
         ]);
-        assert_eq!(destination(false, None, true, " 외함 치수 ", false), Field::Quantity);
-        assert_eq!(destination(false, None, true, "", true), Field::Reason);
-        assert_eq!(destination(true, None, true, " 외함 치수 ", true), Field::Save);
+        assert_eq!(destination(false, None, true, " 외함 치수 ", None), Field::Quantity);
+        assert_eq!(destination(false, None, true, "", Some(Field::Reason)), Field::Reason);
+        assert_eq!(destination(true, None, true, " 외함 치수 ", Some(Field::Quantity)), Field::Save);
+    }
+
+    /// @brief 잘못된 간격을 먼저 선택하고 교정한 뒤 사유의 길이와 공백을 확인한다.
+    #[test]
+    fn rejected_spacing_preserves_the_entered_zero_and_reason()
+    {
+        let reason = "층".repeat(513);
+        assert_eq!(destination(false, None, true, &reason, Some(Field::Quantity)), Field::Quantity);
+        assert_eq!(destination(false, None, true, &reason, Some(Field::Reason)), Field::Reason);
+        assert_eq!(destination(false, Some(Field::Reason), true, "", Some(Field::Quantity)), Field::Reason);
+        let rows = comparisons("최소 간격 (um)", "250", "저장된 한계 값", "0.00", " 위치 확인 ");
+        assert_eq!((rows[0].1.as_str(), rows[0].2.as_str()), ("250", "0.00"));
+        assert_eq!(rows[1].2, " 위치 확인 ");
     }
 
     /// @brief 사유만 입력한 경우와 미정 수량을 구별하고 조합 중에는 해당 입력으로 복귀한다.
@@ -236,10 +268,10 @@ mod tests
         let rows = comparisons("최소 간격 (mm)", "2.5", "저장된 한계 값", "2.5", "간격 확인");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0, "변경 사유");
-        assert_eq!(destination(false, None, false, "간격 확인", false), Field::Reason);
+        assert_eq!(destination(false, None, false, "간격 확인", None), Field::Reason);
         for field in [Field::Quantity, Field::Reason]
         {
-            assert_eq!(destination(false, Some(field), true, "수정", false), field);
+            assert_eq!(destination(false, Some(field), true, "수정", None), field);
         }
         let rows = comparisons("최소 간격 (mm)", "", "저장된 한계 미정", "0", "");
         assert_eq!(rows[0].1, "저장된 한계 미정");

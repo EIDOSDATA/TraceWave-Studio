@@ -127,11 +127,11 @@ impl Workspace
             Ok(()) => self.finish_rule_result_input(window, cx),
             Err(error) =>
             {
-                editor.focus_error(window, cx);
+                let message = editor.focus_error(&error, window, cx);
                 if let Some(results) = &mut self.rule_results
                 {
                     results.editor = Some(editor);
-                    results.error = Some(error.to_string());
+                    results.error = message;
                     cx.notify();
                 }
             }
@@ -161,7 +161,7 @@ impl Workspace
         }
         if let Some(results) = &self.rule_results && let Some(editor) = results.quantity_editor()
         {
-            return Err(editor.review_error(results.error.as_deref()));
+            return Err(editor.review_error(results.error.as_deref(), cx));
         }
         Ok(())
     }

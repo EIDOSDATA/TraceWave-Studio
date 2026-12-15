@@ -2,6 +2,8 @@
 
 use super::{BOARD_LIMITS, Error, MoveReceipt, Project, RULES, Result, RuleView, Section, Uuid, Value, json, rows};
 
+mod precision;
+
 /// @brief 검사 경로가 가리키는 기존 제조 규칙 또는 기판 목표의 단일 수량이다.
 #[derive(Clone, Copy)]
 pub struct DesktopRuleInput
@@ -46,6 +48,17 @@ impl DesktopRuleInput
         self.field
     }
 
+    /// @brief 검사 행의 소유자와 고정 단위에 맞는 범위로 입력 원문을 검사한다.
+    pub fn check_value(&self, entered: &str, unit: &str) -> Result<()>
+    {
+        match self.section
+        {
+            Section::Manufacturing => Project::check_desktop_manufacturing_limit(self.field, entered, unit),
+            Section::Target => Project::check_desktop_board_limit(self.field, entered, unit),
+            _ => Err(Error::Integrity("직접 입력할 수 없는 검사 항목입니다.")),
+        }
+    }
+
     /// @brief 이전 검사 행을 현재 개정의 입력으로 잘못 사용하지 않도록 한다.
     fn check_revision(&self, expected: Uuid) -> Result<()>
     {
@@ -83,8 +96,19 @@ impl Project
         let selection = input.selection();
         let view = RuleView::new(&document, &selection, input.section)?;
         let prefix = format!("{}.", input.field);
-        Ok(view.fields()?.into_iter()
-            .filter(|field| field["key"].as_str().is_some_and(|key| key.starts_with(&prefix))).collect())
+        let mut fields: Vec<_> = view.fields()?.into_iter()
+            .filter(|field| field["key"].as_str().is_some_and(|key| key.starts_with(&prefix))).collect();
+        if let Some(record) = view.original
+        {
+            let quantity = match input.section
+            {
+                Section::Manufacturing => &record["rules"][input.field],
+                Section::Target => &record[input.field],
+                _ => return Err(Error::Integrity("직접 입력할 수 없는 검사 항목입니다.")),
+            };
+            precision::compact_initial(&mut fields, &prefix, quantity);
+        }
+        Ok(fields)
     }
 
     /// @brief 원래 표시 단위와 명시된 변경 사유로 한 수량을 공용 규칙 편집 이력에 저장한다.
