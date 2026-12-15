@@ -13,9 +13,8 @@ use std::rc::Rc;
 use tracewave_core::{PinnedResultQuery, Project};
 
 use super::array;
+use super::sample_cursor::{PAGE_SIZE, SampleCursor, page_position};
 use crate::workspace::{FocusTarget, Workspace};
-
-const PAGE_SIZE: usize = 64;
 
 /// @brief 현재 원본의 포트와 격자, 페이지 내 마커 및 각 조작의 독립 초점을 보관한다.
 pub(super) struct SmithView
@@ -33,7 +32,7 @@ pub(super) struct SmithView
     previous_sample: FocusTarget,
     next_sample: FocusTarget,
     marker_focus: FocusTarget,
-    error: Option<String>,
+    error: Option<(usize, String)>,
 }
 
 impl SmithView
@@ -81,7 +80,8 @@ impl SmithView
     {
         if detail["available_views"]["smith"] == true && self.page.is_null()
         {
-            self.read(project, detail, 0);
+            let index = self.error.as_ref().map_or(0, |(index, _)| *index);
+            self.read(project, detail, index);
         }
     }
 
@@ -112,53 +112,34 @@ impl SmithView
             Err(error) => error.to_string(),
         };
         self.page = Value::Null;
-        self.error = Some(failure);
+        self.error = Some((index, failure));
     }
 
-    /// @brief 페이지 안에서는 현재 배열을 쓰고 경계를 넘을 때만 다음 기록의 페이지를 요청한다.
+    /// @brief 선택된 대각 표본의 전체 순번과 페이지 위치를 함께 확인한다.
+    fn cursor(&self) -> Option<SampleCursor>
+    {
+        SampleCursor::new(&self.page, &self.page["points"][self.marker], self.marker)
+    }
+
+    /// @brief 기록 단추는 자료 전체의 양 끝에서만 순환하고 항상 봉인한 표본을 다시 읽는다.
     fn step(&mut self, project: &Project, detail: &Value, forward: bool)
     {
-        let Some(sample) = array(&self.page["points"]).get(self.marker) else
+        if let Some(cursor) = self.cursor()
         {
-            return;
-        };
-        let Some(index) = adjacent(sample, &self.page, forward) else
-        {
-            return;
-        };
-        let (offset, marker) = page_position(index);
-        if self.page["offset"] == offset && self.page["points"][marker]["index"] == index
-        {
-            self.marker = marker;
-        }
-        else
-        {
-            self.read(project, detail, index);
+            self.read(project, detail, cursor.adjacent(forward));
         }
     }
-}
 
-/// @brief 전체 표본의 0 기준 순번을 페이지 시작 순번과 페이지 안의 순번으로 나눈다.
-fn page_position(index: usize) -> (usize, usize)
-{
-    let marker = index % PAGE_SIZE;
-    (index - marker, marker)
-}
-
-/// @brief 페이지 경계가 아닌 자료 전체의 양 끝에서만 반대편 표본으로 순환한다.
-fn adjacent(sample: &Value, page: &Value, forward: bool) -> Option<usize>
-{
-    let index = usize::try_from(sample["index"].as_u64()?).ok()?;
-    let total = usize::try_from(page["total"].as_u64()?).ok()?;
-    if index >= total
+    /// @brief 방향키와 현재 페이지의 양 끝으로 이동하고 나머지 키는 상위 화면에 전달한다.
+    fn move_marker(&mut self, project: &Project, detail: &Value, key: &str) -> bool
     {
-        return None;
+        let Some(index) = self.cursor().and_then(|cursor| cursor.key(key)) else
+        {
+            return false;
+        };
+        self.read(project, detail, index);
+        true
     }
-    if forward
-    {
-        return Some((index + 1) % total);
-    }
-    Some(index.checked_sub(1).unwrap_or(total - 1))
 }
 
 /// @brief 표시할 표본이 같은 출처의 요청한 포트와 정규화 격자에 속하는지 확인한다.

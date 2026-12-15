@@ -1,7 +1,28 @@
 //! @brief 페이지 경계와 마커 선택, 봉인 정보 및 구동점 단위별 표시를 검증한다.
 
-use super::{adjacent, chart::chart_point, corresponds, marker::{complex, frequency, gamma, signed}, page_position};
+use super::{SampleCursor, chart::chart_point, corresponds, marker::{complex, frequency, gamma, signed}, page_position};
 use serde_json::{Value, json};
+
+/// @brief 실제 페이지에서 표본을 검증한 뒤 단추 순환을 검사한다.
+fn adjacent(sample: &Value, page: &Value, forward: bool) -> Option<usize>
+{
+    let (offset, marker) = page_position(usize::try_from(sample["index"].as_u64()?).ok()?);
+    let page = json!({"offset":offset,"total":page["total"]});
+    Some(SampleCursor::new(&page, sample, marker)?.adjacent(forward))
+}
+
+/// @brief 두 번째 페이지에서 좌우와 Home·End를 구별하고 Tab을 가로채지 않는다.
+#[test]
+fn smith_chart_moves_from_second_page()
+{
+    let page = json!({"offset":64,"total":101,"points":[{"index":64}]});
+    let cursor = SampleCursor::new(&page, &page["points"][0], 0).unwrap();
+    assert_eq!(cursor.key("left"), Some(63));
+    assert_eq!(cursor.key("right"), Some(65));
+    assert_eq!(cursor.key("home"), Some(64));
+    assert_eq!(cursor.key("end"), Some(100));
+    assert_eq!(cursor.key("tab"), None);
+}
 
 /// @brief 101개 표본에서 64번째와 65번째 및 마지막 기록을 양방향으로 이동한다.
 #[test]

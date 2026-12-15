@@ -32,10 +32,17 @@ impl SmithView
     pub(in crate::result_view) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> Div
     {
         let panel = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c));
-        if let Some(error) = &self.error
+        if let Some((index, error)) = &self.error
         {
-            return panel.child(div().id("smith-error").accessibility_id("smith-error")
-                .role(Role::Alert).aria_label(error.clone()).child(error.clone()));
+            let index = *index;
+            let text = format!("{}번 표본을 읽지 못했습니다. 원본을 확인한 뒤 다시 읽으십시오. {error}", index + 1);
+            let retry = command(&self.chart_focus, "smith-retry", "같은 표본 다시 읽기", 75, cx, move |view, project|
+            {
+                view.smith.read(project, &view.detail, index);
+                Some(view.smith.chart_focus.handle())
+            });
+            return panel.items_start().child(div().id("smith-error").accessibility_id("smith-error")
+                .role(Role::Alert).aria_label(text.clone()).child(text)).child(retry);
         }
         if detail["available_views"]["smith"] != true
         {
@@ -88,7 +95,9 @@ impl SmithView
         let span = format!("{}–{last} · 표본 {}~{end}번 · 총 {total}개", first.trim_end_matches(" GHz"), offset + 1);
         let chart = div().id("smith-chart-area").min_w_0().flex_basis(px(390.)).flex_grow(3.).flex().flex_col().gap_2()
             .child(self.plot(title, cx))
-            .child(status("smith-frequency-span", span));
+            .child(status("smith-frequency-span", span))
+            .child(status("smith-chart-keys", format!("M1 · {}번 · {} · 좌우 방향키로 이동", index + 1, frequency(sample)))
+                .text_color(rgb(0x1157b3)));
         let marker = div().id("smith-marker-area").min_w_0().flex_basis(px(335.)).flex_grow(1.).flex().flex_col().gap_2()
             .child(self.browse(offset, total, cx))
             .child(self.marker_focus.track(div().id("smith-marker-focus").accessibility_id("smith-marker-focus").role(Role::Group)
@@ -140,6 +149,15 @@ fn command(
     handler: impl Fn(&mut ResultView, &Project) -> Option<FocusHandle> + Copy + 'static,
 ) -> Div
 {
+    let handler = move |view: &mut ResultView, project: &Project|
+    {
+        let focus = handler(view, project);
+        if view.smith.error.is_some()
+        {
+            return Some(view.smith.chart_focus.handle());
+        }
+        focus
+    };
     let invoke = cx.listener(move |view, _: &(), window, cx|
     {
         if let Some(handle) = view.update_results(handler).flatten()

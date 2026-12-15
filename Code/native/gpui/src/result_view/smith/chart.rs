@@ -2,9 +2,10 @@
 
 use super::{SmithView, array, pair};
 use crate::workspace::{Workspace, stroke};
-use gpui::{App, Bounds, ClickEvent, Context, Div, Pixels, Point, Role, SharedString, TextAlign, TextRun, Window,
+use gpui::{App, Bounds, ClickEvent, Context, Div, KeyDownEvent, Pixels, Point, Role, SharedString, TextAlign, TextRun, Window,
     canvas, div, fill, point, prelude::*, px, rgb, size};
 use serde_json::Value;
+use tracewave_core::Project;
 
 const MAX_EXTENT: f64 = 2.;
 
@@ -21,11 +22,30 @@ impl SmithView
             .aria_label(title).w_full().h(px(346.))
             .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd5deea))
             .focus(|style| style.border_color(rgb(0x1464ce)))
-            .on_click(cx.listener(|workspace, event: &ClickEvent, _, cx|
+            .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, _, cx|
+            {
+                if !event.keystroke.modifiers.modified()
+                    && workspace.update_results(|view, project|
+                    {
+                        view.smith.move_marker(project, &view.detail, &event.keystroke.key)
+                    }) == Some(true)
+                {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(|workspace, event: &ClickEvent, window, cx|
             {
                 if let ClickEvent::Mouse(event) = event
                 {
-                    workspace.update_results(|view, _| view.smith.pick(event.up.position));
+                    if let Some(handle) = workspace.update_results(|view, project|
+                    {
+                        view.smith.pick(project, &view.detail, event.up.position);
+                        view.smith.chart_focus.handle()
+                    })
+                    {
+                        handle.focus(window, cx);
+                    }
                     cx.notify();
                 }
             }))
@@ -36,7 +56,7 @@ impl SmithView
     }
 
     /// @brief 선택 반경 안에서 커서에 가장 가까운 기록을 선택한다.
-    fn pick(&mut self, cursor: Point<Pixels>)
+    fn pick(&mut self, project: &Project, detail: &Value, cursor: Point<Pixels>)
     {
         if let Some(bounds) = self.bounds.get()
         {
@@ -51,8 +71,10 @@ impl SmithView
                 .min_by(|(_, a), (_, b)| a.total_cmp(b));
             if let Some((index, gap)) = nearest
                 && gap <= 16.
+                && let Some(selected) = self.page["points"][index]["index"].as_u64()
+                && let Ok(selected) = usize::try_from(selected)
             {
-                self.marker = index;
+                self.read(project, detail, selected);
             }
         }
     }
