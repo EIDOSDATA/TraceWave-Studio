@@ -64,6 +64,22 @@ impl Pages
         [previous, next]
     }
 
+    /// @brief 한 쪽 이동과 목적지가 겹치지 않는 경우에만 첫 쪽과 끝 쪽 명령을 더한다.
+    pub(super) fn requests(&self) -> [Option<Request>; 4]
+    {
+        let [previous, next] = self.destinations();
+        let size = limit(self.conditions);
+        let first = previous.filter(|offset| *offset > 0).map(|_| 0);
+        let last = self.page["total"].as_u64()
+            .and_then(|total| usize::try_from(total).ok())
+            .and_then(|total| total.checked_sub(1))
+            .map(|index| index / size * size)
+            .filter(|end| next.is_some_and(|offset| offset < *end));
+        let backward = |offset| Request { offset, direction: Some(0) };
+        let forward = |offset| Request { offset, direction: Some(1) };
+        [previous.map(backward), next.map(forward), first.map(backward), last.map(forward)]
+    }
+
     /// @brief 실패한 요청과 화면에 남은 성공 범위는 서로 덮어쓰지 않는다.
     pub(super) fn finish(&mut self, conditions: bool, request: Request, result: Result<(Value, Vec<ComparisonPoint>), String>)
     {

@@ -5,6 +5,8 @@ use super::paging::{Pages, Request, limit};
 use super::summary::{condition_counts, counts, reference, same_display_differences};
 use serde_json::{Value, json};
 
+mod page_edges;
+
 /// @brief 해시가 같은 다른 후보도 연구와 순번이 다르면 검토 대상으로 바꿀 수 없다.
 #[test]
 fn adoption_requires_the_original_study_candidate_and_both_digests()

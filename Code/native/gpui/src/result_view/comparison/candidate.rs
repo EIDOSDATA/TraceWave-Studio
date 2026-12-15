@@ -61,7 +61,7 @@ impl ComparisonView
                 begin(workspace, slot, &pinned, generation, window, cx);
             }));
             let click = activate.clone();
-            let button = control(id, title, 108 + slot as isize)
+            let button = control(id, title, 110 + slot as isize)
                 .on_click(move |_, window, cx| click(&(), window, cx))
                 .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx));
             buttons = buttons.child(self.adoption[slot].track(button));

@@ -1,6 +1,6 @@
 //! @brief 긴 조건표의 시작과 끝을 오가고 마지막 성공 자료 앞에서 실패한 조회를 복구한다.
 
-use super::{ComparisonView, Workspace, paging::Request};
+use super::{ComparisonView, Workspace};
 use crate::result_view::status;
 use crate::workspace::named_control;
 use gpui::{Context, Div, Role, div, prelude::*, rgb};
@@ -41,6 +41,10 @@ impl ComparisonView
         {
             format!("표시 0건 · 총 {total}건")
         }
+        else if count == 1
+        {
+            format!("{}번 · 총 {total}건", offset + 1)
+        }
         else
         {
             format!("{}~{}번 · 총 {total}건", offset + 1, offset + count)
@@ -49,12 +53,14 @@ impl ComparisonView
             .focus(|style| style.border_color(rgb(0x1464ce)));
         let mut line = div().id("comparison-page-controls").flex().flex_wrap().items_center().gap_2()
             .child(self.range.track_section(label));
-        let choices = [("comparison-page-prev", "이전 비교 페이지"), ("comparison-page-next", "다음 비교 페이지")];
-        for (index, (id, title)) in choices.into_iter().enumerate()
+        let choices = [
+            ("comparison-page-prev", "이전 쪽"), ("comparison-page-next", "다음 쪽"),
+            ("comparison-page-first", "첫 쪽"), ("comparison-page-last", "끝 쪽"),
+        ];
+        for (index, ((id, title), destination)) in choices.into_iter().zip(self.pages.requests()).enumerate()
         {
-            if let Some(offset) = self.pages.destinations()[index]
+            if let Some(request) = destination
             {
-                let request = Request { offset, direction: Some(index) };
                 let button = named_control(id, title, 104 + index as isize);
                 let button = self.page_command(button, cx, move |view, project|
                 {
@@ -84,7 +90,7 @@ impl ComparisonView
             ("comparison-to-last", format!("끝 행으로 · {}번", offset + count))
         };
         let index = usize::from(bottom);
-        let button = named_control(id, title, 106 + index as isize);
+        let button = named_control(id, title, 108 + index as isize);
         let button = self.page_command(button, cx, move |view, _|
         {
             if bottom

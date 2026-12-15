@@ -589,7 +589,14 @@ fn plot_series(
     }).collect::<Vec<_>>();
     let legend = labels.iter().map(|(_,text)| text.as_str()).collect::<Vec<_>>().join(" · ");
     let [first, last] = a.horizontal.map(|frequency| frequency / 1e9);
-    let frequency_span = format!("주파수 {first:.9}–{last:.9} GHz");
+    let frequency_span = if points.len() == 1
+    {
+        format!("주파수 {first:.9} GHz")
+    }
+    else
+    {
+        format!("주파수 {first:.9}–{last:.9} GHz")
+    };
     let mut caption = format!("고정 원본 주파수 궤적 · {legend} · {frequency_span} · 크기 축 {range}");
     let selected = marker.as_ref().and_then(|marker| points.get(marker.index));
     let marked = selected.map(|point| (point.frequency_hz, point.magnitude[0]));
