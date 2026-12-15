@@ -78,6 +78,18 @@ impl Input
         self.entity.read(cx).focus.clone()
     }
 
+    /// @brief 조합이 끝난 입력만 선택하고 오류문과 입력이 함께 보이도록 다음 배치에서 스크롤한다.
+    pub(in crate::result_view) fn select_for_correction(
+        &self, window: &mut Window, cx: &mut Context<Workspace>,
+    ) -> Option<FocusHandle>
+    {
+        self.value(cx).ok()?;
+        self.entity.update(cx, |note, cx| note.select_for_correction(window, cx));
+        let handle = self.handle(cx);
+        reveal_focus(handle.clone(), self.anchor.clone(), window, cx);
+        Some(handle)
+    }
+
     /// @brief 입력값이 바뀔 때 이 입력을 사용하는 상위 검토 화면에 변경을 전달한다.
     pub(in crate::result_view) fn observe_change(&self, cx: &mut Context<Workspace>,
         listener: impl Fn(&mut Workspace, &mut Context<Workspace>) + 'static) -> Subscription

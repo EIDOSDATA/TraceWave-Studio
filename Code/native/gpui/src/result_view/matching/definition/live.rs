@@ -68,11 +68,18 @@ impl Draft
 /// @brief 편집 초안을 다시 이전 값으로 돌려도 중간에 해제된 검토는 재사용하지 않는다.
 pub(super) fn changed(workspace: &mut Workspace, cx: &mut Context<Workspace>)
 {
-    workspace.update_results(|view, _|
+    workspace.update_results(|view, project|
     {
         let matching = &mut view.matching;
-        if let Some(draft) = &mut matching.draft
-            && !draft.composing(cx)
+        let Some(draft) = &mut matching.draft else
+        {
+            return;
+        };
+        for row in &mut draft.elements
+        {
+            row.refresh_rejection(project, draft.revision, cx);
+        }
+        if !draft.composing(cx)
             && draft.review.as_ref().is_some_and(|review| draft.request(cx).ok().as_ref() != Some(&review.input))
         {
             draft.review = None;

@@ -10,6 +10,7 @@ use crate::result_view::measurement::editor::{AnchoredControl, Input, Review, fo
 use crate::workspace::{FocusTarget, Workspace, control, section_title};
 
 mod discard;
+mod feedback;
 mod live;
 mod row;
 
@@ -45,6 +46,7 @@ struct Element
     value: Input,
     displayed: Value,
     initial_text: String,
+    rejected: Option<feedback::Rejection>,
     controls: [FocusTarget; 11],
     _changes: [Subscription; 2],
 }
@@ -174,7 +176,11 @@ impl Element
         let displayed = original["value"].clone();
         let changes = [&name, &value].map(|input| input.observe_change(cx, live::changed));
         let controls = std::array::from_fn(|index| FocusTarget::new(base + 2 + index as isize, window, cx));
-        Self {original,position,name,value,displayed,initial_text:text.to_owned(),controls,_changes:changes}
+        Self
+        {
+            original, position, name, value, displayed, initial_text: text.to_owned(),
+            rejected: None, controls, _changes: changes,
+        }
     }
 
     fn quantity(&self, cx: &App) -> Result<Value>
@@ -265,11 +271,7 @@ fn change_unit(workspace: &mut Workspace, target: discard::Target, unit: &'stati
             return None;
         }
         let row = draft.elements.get_mut(target.index)?;
-        let converted = row.quantity(cx).and_then(|original|
-        {
-            project.network_quantity(&json!({"expected_revision":draft.revision,"quantity":original,"display_unit":unit}))
-        });
-        match converted
+        match row.convert(project, draft.revision, unit, cx)
         {
             Ok(value) =>
             {
@@ -281,6 +283,7 @@ fn change_unit(workspace: &mut Workspace, target: discard::Target, unit: &'stati
                 row.displayed = value["quantity"].clone();
                 draft.review = None;
                 row.initial_text = text;
+                row.refresh_rejection(project, draft.revision, cx);
                 matching.notice = None;
                 let handle = row.value.handle(cx);
                 reveal_focus(handle.clone(),row.value.anchor.clone(),window,cx);
@@ -288,6 +291,12 @@ fn change_unit(workspace: &mut Workspace, target: discard::Target, unit: &'stati
             }
             Err(error) =>
             {
+                if let Some(handle) = row.reject_conversion(&error, window, cx)
+                {
+                    draft.review = None;
+                    matching.notice = None;
+                    return Some(handle);
+                }
                 matching.notice = Some((crate::core_display::error(&error), true));
                 None
             }
@@ -315,22 +324,23 @@ fn review(workspace: &mut Workspace, command: Uuid, window: &mut Window, cx: &mu
             if candidate["can_apply"] != true
             {
                 let problem = &candidate["issues"][0];
+                if let Some(handle) = draft.reject_quantity(problem, project, window, cx)
+                {
+                    return Ok(Some(handle));
+                }
                 let code = problem["code"].as_str().unwrap_or("E_SCHEMA");
                 let message = problem["message"].as_str().unwrap_or("회로 정의를 검토할 수 없습니다.");
                 matching.notice = Some((format!("{} ({code})", crate::core_display::message(message)), true));
                 return Ok(None);
             }
             draft.review = Some(Review {input,candidate});
-            Ok(Some(draft.apply.focus.clone()))
+            let handle = draft.apply.focus.clone();
+            reveal_focus(handle.clone(), draft.apply.anchor.clone(), window, cx);
+            Ok(Some(handle))
         });
         match outcome
         {
-            Ok(Some(handle)) =>
-            {
-                reveal_focus(handle.clone(),draft.apply.anchor.clone(),window,cx);
-                Some(handle)
-            }
-            Ok(None) => None,
+            Ok(next) => next,
             Err(error) =>
             {
                 matching.notice = Some((crate::core_display::error(&error), true));

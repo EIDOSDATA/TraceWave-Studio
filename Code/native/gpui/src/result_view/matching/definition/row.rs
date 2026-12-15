@@ -69,7 +69,11 @@ impl Element
             }));
         div().w_full().min_w_0().flex().flex_col().gap_1().border_t_1().border_color(rgb(0xd5deea)).pt_2()
             .child(status(format!("matching-element-{position}"), name).text_color(rgb(0x20344c)))
-            .child(div().flex().gap_2().child(self.name.render()).child(self.value.render()))
+            .child(div().flex().gap_2().child(self.name.render())
+                .child(self.value.render().when_some(self.value_alert(cx), |field, alert|
+                {
+                    field.flex().flex_col().gap_1().child(alert)
+                })))
             .child(div().flex().flex_wrap().gap_1()
                 .children(units.iter().enumerate().map(|(i, &unit)|
                 {
