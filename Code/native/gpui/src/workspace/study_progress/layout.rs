@@ -101,6 +101,7 @@ impl StudyProgress
     /// @brief 현재 상태에서 가능한 명령만 노출하고 원본 결과와 전력 수지의 대상을 함께 표시한다.
     fn actions(&self, id: Uuid, report: &Value, cases: &[Value], cx: &mut Context<Workspace>) -> Div
     {
+        let generation = self.generation;
         let command = self.study_command(id, report, cx);
         let job = identity(&report["current_job"]).or_else(|| cases.iter().rev().find_map(|row| identity(&row["job_id"])));
         div().flex().flex_col().gap_2().child(div().id("study-progress-action-focus").anchor_scroll(Some(self.action_anchor.clone()))
@@ -113,12 +114,27 @@ impl StudyProgress
             {
                 let run = identity(&case["result_id"])?;
                 let selected = self.power.as_ref().is_some_and(|power| power.candidate == index && power.run == run);
+                let button = super::power::choice(format!("study-progress-power-{index}"),
+                    format!("수준 {} 전력 수지", index + 1), 74 + 2 * index as isize, selected);
                 Some(div().flex().flex_wrap().gap_1()
-                    .child(named_control(format!("study-progress-power-{index}"), format!("수준 {} 전력 수지", index + 1), 74 + 2 * index as isize)
-                        .aria_selected(selected).when(selected, |button| button.bg(rgb(0xe8f2ff)).border_color(rgb(0x1464ce)))
-                        .on_click(cx.listener(move |view, _, window, cx| view.open_study_power(id, index, run, window, cx))))
-                    .child(named_control(format!("study-progress-result-{index}"), format!("수준 {} 원본 결과 열기", index + 1), 75 + 2 * index as isize)
-                        .on_click(cx.listener(move |view, _, window, cx| view.open_job_result(run, window, cx)))))
+                    .child(Workspace::study_button(button, cx, move |view, window, cx|
+                    {
+                        if view.showing_study(id, generation)
+                        {
+                            view.open_study_power(id, index, run, None, window, cx);
+                        }
+                    }))
+                    .child(Workspace::study_button(named_control(format!("study-progress-result-{index}"),
+                        format!("수준 {} 원본 결과 열기", index + 1), 75 + 2 * index as isize), cx, move |view, window, cx|
+                    {
+                        if view.showing_study(id, generation) && view.project.desktop_study_progress(id).is_ok_and(|current|
+                        {
+                            identity(&current["cases"][index]["result_id"]) == Some(run)
+                        })
+                        {
+                            view.open_job_result(run, window, cx);
+                        }
+                    })))
             })))
     }
 }

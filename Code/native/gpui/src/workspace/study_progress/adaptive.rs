@@ -96,7 +96,7 @@ impl Workspace
     }
 
     /// @brief 이전에 그린 단추가 뒤늦게 현재 선택이나 실행 상태를 변경하지 않게 한다.
-    fn showing_study(&self, id: Uuid, generation: Uuid) -> bool
+    pub(super) fn showing_study(&self, id: Uuid, generation: Uuid) -> bool
     {
         self.pane == Pane::StudyProgress && !self.has_input_review()
             && self.study_progress.as_ref().is_some_and(|progress|

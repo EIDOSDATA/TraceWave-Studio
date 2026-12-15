@@ -7,7 +7,7 @@ mod power;
 #[cfg(test)]
 mod tests;
 
-use power::StudyPower;
+use power::{StudyPower, history::PowerHistory};
 use super::{Pane, Workspace, control, job_state_label, label, named_control, scroll_focus, section_title};
 use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::Value;
@@ -22,6 +22,7 @@ pub(super) struct StudyProgress
     generation: Uuid,
     grid: grid::Grid,
     power: Option<StudyPower>,
+    power_history: PowerHistory,
     error: Option<String>,
     entry: FocusHandle,
     progress: FocusHandle,
@@ -50,31 +51,23 @@ impl StudyProgress
             scroll_focus(&action, &action_anchor, window, cx),
             scroll_focus(&power_focus, &power_anchor, window, cx),
         ];
-        Self { selected:None, generation:Uuid::new_v4(), grid:grid::Grid::default(), power:None, error:None, entry, progress, action, power_focus,
+        Self { selected:None, generation:Uuid::new_v4(), grid:grid::Grid::default(), power:None,
+            power_history:PowerHistory::default(), error:None, entry, progress, action, power_focus,
             table_anchor, action_anchor, power_anchor, _scroll:scroll }
     }
 
     /// @brief 같은 연구를 다시 열 때 원래 결과와 주파수를 확인하고 다른 연구로 이동하면 선택을 해제한다.
     fn select(&mut self, id: Uuid, project: &Project)
     {
-        let previous = self.power.take().filter(|_| self.selected == Some(id));
+        let previous = self.power.take().filter(|power| power.study == id);
+        self.power_history.select(id);
         self.selected = Some(id);
         self.generation = Uuid::new_v4();
         self.error = None;
         self.grid.select(project, id);
-        if let Some(mut previous) = previous
+        if let Some(previous) = previous
         {
-            match previous.reload(project, id)
-            {
-                Ok(()) =>
-                {
-                    self.power = Some(previous);
-                }
-                Err(error) =>
-                {
-                    self.error = Some(error);
-                }
-            }
+            self.read_power(project, id, previous.candidate, previous.run, None);
         }
     }
 }
