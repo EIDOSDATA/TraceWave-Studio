@@ -12,6 +12,8 @@ use uuid::Uuid;
 
 mod model;
 mod section;
+mod selection;
+mod table;
 pub(super) use section::millimeters;
 mod view;
 
@@ -40,9 +42,11 @@ pub(super) struct StackEditor
     error: Option<String>,
     departure: Option<Departure>,
     return_focus: Option<FocusHandle>,
+    resume_focus: Option<FocusHandle>,
     action_focus: FocusHandle,
     stay_focus: FocusHandle,
     scroll: ScrollHandle,
+    selection: selection::Selection,
     input_anchor: ScrollAnchor,
     reason_anchor: ScrollAnchor,
     _observers: Vec<Subscription>,
@@ -77,6 +81,7 @@ impl StackEditor
         let reason = cx.new(|cx| Note::new("stack-reason", "변경 사유", cx).with_tab_index(5));
         let scope = source.fields.scope.clone();
         let scroll = ScrollHandle::new();
+        let selection = selection::Selection::new(&source, window, cx);
         let input_anchor = ScrollAnchor::for_handle(scroll.clone());
         let reason_anchor = ScrollAnchor::for_handle(scroll.clone());
         let mut observers = Vec::new();
@@ -104,9 +109,11 @@ impl StackEditor
             error: None,
             departure: None,
             return_focus,
+            resume_focus: None,
             action_focus: cx.focus_handle().tab_index(6).tab_stop(true),
             stay_focus: cx.focus_handle().tab_index(1).tab_stop(true),
             scroll,
+            selection,
             input_anchor,
             reason_anchor,
             _observers: observers,
@@ -175,6 +182,10 @@ impl StackEditor
         {
             return false;
         }
+        self.resume_focus = window.focused(cx).filter(|focus|
+        {
+            focus == &self.reason.read(cx).focus || self.selection.owns(focus)
+        });
         self.departure = Some(action);
         self.stay_focus.focus(window, cx);
         cx.notify();

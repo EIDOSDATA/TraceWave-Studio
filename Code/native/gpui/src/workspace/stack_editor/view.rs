@@ -1,7 +1,7 @@
 //! @brief 기본 적층 원본, 검토 단면과 사용자 입력을 하나의 대화상자에서 비교한다.
 
 use super::model::{Fields, rows};
-use super::{Departure, StackEditor, Workspace, control, section};
+use super::{Departure, StackEditor, Workspace, control, section, table};
 use crate::workspace::{label, section_title};
 use gpui::{Context, Div, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px, relative, rgb};
 
@@ -22,13 +22,13 @@ fn description(fields: &Fields) -> String
 /// @brief 단면도, 대조표와 입력 영역에 공통 테두리와 여백을 적용한다.
 fn area() -> Div
 {
-    div().min_w_0().flex().flex_col().gap_3().p_3()
+    div().min_w_0().flex().flex_col().gap_2().p_2()
         .border_1().border_color(rgb(0xd0d8e3)).rounded(px(4.)).bg(rgb(0xffffff))
 }
 
 impl StackEditor
 {
-    /// @brief 좁은 창에서는 입력, 단면 검토, 층 식별도 순서로 같은 상태를 이어서 표시한다.
+    /// @brief 단면과 표를 인접하게 유지하고 선택 요약을 본문 스크롤 밖에 둔다.
     pub(in crate::workspace) fn render(&self, window: &mut Window, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let dialog = div().id("stack-editor").accessibility_id("stack-editor")
@@ -39,19 +39,28 @@ impl StackEditor
             return dialog.child(self.departure(action, cx));
         }
         let report = self.review.as_ref().map_or(&self.source.report, |review| &review.report);
-        let diagram = area().child(section::diagram(report));
-        let details = area().child(section::summary(report)).child(section::table(&self.source));
+        let diagram = area().child(section::diagram(report, self, cx));
+        let layers = area().child(table::table(self, cx));
+        let summary = area().child(section::summary(report));
         let inputs = self.inputs(cx);
-        let columns = div().w_full().flex().gap_3().items_start();
-        let content = if window.viewport_size().width < px(1024.)
+        let columns = div().w_full().flex().gap_2().items_start();
+        let column = || div().flex().flex_col().min_w_0().gap_2();
+        let width = window.viewport_size().width;
+        let content = if width < px(760.)
         {
-            columns.flex_col()
-                .child(inputs.w_full()).child(details.w_full()).child(diagram.w_full())
+            columns.flex_col().child(inputs.w_full()).child(diagram.w_full())
+                .child(layers.w_full()).child(summary.w_full())
+        }
+        else if width < px(1160.)
+        {
+            columns.child(column().flex_1().child(diagram).child(layers))
+                .child(column().w(relative(0.43)).child(inputs).child(summary))
         }
         else
         {
-            columns.child(diagram.w(relative(0.22)))
-                .child(details.flex_1()).child(inputs.w(relative(0.32)))
+            columns.child(diagram.w(relative(0.23)))
+                .child(column().flex_1().child(layers).child(summary))
+                .child(inputs.w(relative(0.32)))
         };
         let status = match (self.applied, &self.review)
         {
@@ -61,7 +70,9 @@ impl StackEditor
         };
         dialog.child(crate::heading("stack-title", "기판 외부 환경".into()))
             .child(label("stack-project", format!("{} · 저장 개정 {}", self.title, self.source.revision)))
-            .child(div().id("stack-scroll").w_full().min_h_0().flex_1().pr_2()
+            .child(self.selection.pinned())
+            .child(div().id("stack-scroll").accessibility_id("stack-scroll").role(Role::Group)
+                .aria_label("기판 단면과 구성 층 및 기본 적층 입력").w_full().min_h_0().flex_1().pr_2()
                 .overflow_y_scroll().track_scroll(&self.scroll).child(content))
             .child(div().id("stack-status").accessibility_id("stack-status").role(Role::Status)
                 .aria_label(status.clone()).text_sm().child(status))
@@ -196,7 +207,7 @@ impl Workspace
     /// @brief 한글 조합 중에는 Esc와 저장 키를 적층 명령으로 처리하지 않는다.
     fn stack_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(editor) = &self.stack_editor else
+        let Some(editor) = &mut self.stack_editor else
         {
             return;
         };
@@ -207,6 +218,13 @@ impl Workspace
         }
         else if editor.fields(cx).is_err()
         {
+            return;
+        }
+        else if editor.departure.is_none() && matches!(key.key.as_str(), "up" | "down")
+            && key.modifiers == Default::default()
+            && editor.selection.step(key.key == "down", window, cx)
+        {
+            cx.stop_propagation();
             return;
         }
         else if key.key == "escape"
@@ -230,7 +248,8 @@ impl Workspace
         if let Some(editor) = &mut self.stack_editor
         {
             editor.departure = None;
-            editor.nominal.read(cx).focus.clone().focus(window, cx);
+            let focus = editor.resume_focus.take().unwrap_or_else(|| editor.nominal.read(cx).focus.clone());
+            focus.focus(window, cx);
             cx.notify();
         }
     }
@@ -244,6 +263,7 @@ impl Workspace
             {
                 return;
             }
+            editor.resume_focus = None;
             let initial = &editor.source.fields;
             editor.nominal.update(cx, |note, cx| note.replace_value(&initial.nominal, cx));
             editor.reason.update(cx, |note, cx| note.replace_value("", cx));

@@ -1,8 +1,10 @@
 //! @brief 코어의 SI 단면 검토를 층 식별도와 두께·Z 범위 대조표로 표시한다.
 
-use super::model::{Source, rows};
+use super::model::rows;
+use super::selection::Place;
+use super::{StackEditor, Workspace};
 use crate::workspace::{label, section_title};
-use gpui::{Div, Role, div, prelude::*, rgb};
+use gpui::{Context, Div, Role, div, prelude::*, px, rgb};
 use serde_json::Value;
 
 /// @brief mm 단위로 표시한다. 미정과 실제 영을 구분하고 작은 차이를 영으로 반올림하지 않는다.
@@ -29,7 +31,7 @@ pub(in crate::workspace) fn millimeters(value: &Value) -> String
 }
 
 /// @brief 두께가 없는 구간도 하한과 상한을 독립적으로 표시한다.
-fn interval(lower: &Value, upper: &Value) -> String
+pub(super) fn interval(lower: &Value, upper: &Value) -> String
 {
     format!("{} ~ {}", millimeters(lower), millimeters(upper))
 }
@@ -45,7 +47,7 @@ pub(super) fn nominal(value: &str) -> String
 }
 
 /// @brief 단면도의 색과 텍스트로 층 역할을 함께 식별한다.
-fn strip(row: &Value, surface: bool) -> Div
+fn strip(row: &Value, surface: bool, editor: &StackEditor, cx: &mut Context<Workspace>) -> Div
 {
     let name = row["name"].as_str().unwrap_or("이름 미정");
     let (role, color, thickness) = if surface
@@ -71,27 +73,62 @@ fn strip(row: &Value, surface: bool) -> Div
     };
     let id = row["id"].as_str().unwrap_or_default();
     let text = format!("{role} · {name} · {}", millimeters(thickness));
-    div().w_full().p_2().bg(rgb(color)).child(label(format!("stack-strip-{id}"), text))
+    let description = label(format!("stack-strip-{id}"), text.clone());
+    if !surface && let Some(entry) = editor.selection.entry(row)
+    {
+        let key = entry.id;
+        let selected = editor.selection.selected(key);
+        let handle = entry.strip.focus.clone();
+        let button = div().id(format!("stack-pick-strip-{id}")).accessibility_id(format!("stack-pick-strip-{id}"))
+            .role(Role::Button).aria_label(super::table::choice_name(&text, selected)).track_focus(&handle)
+            .flex().items_center().justify_between().gap_1().w_full().px_2().py_1()
+            .bg(rgb(color)).cursor_pointer().border_2().border_color(rgb(color))
+            .hover(|style| style.border_color(rgb(0x42658b)))
+            .when(selected, |line| line.border_color(rgb(0x125ba3)))
+            .focus(|line| line.border_color(rgb(0x103b64)).underline())
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _|
+            {
+                // @brief 한글 조합을 확인한 뒤 선택이 허용된 경우에만 초점을 넘긴다.
+                window.prevent_default();
+            })
+            .child(description)
+            .when(selected, |line| line.child(div().flex_none().text_size(px(13.)).text_color(rgb(0x15395b)).child("✓ 선택")))
+            .on_click(cx.listener(move |view, _, window, cx|
+            {
+                view.pick_stack_layer(key, &handle, Place::Strip, window, cx);
+            }));
+        return entry.strip.track(&editor.scroll, button);
+    }
+    div().w_full().px_2().py_1().bg(rgb(color)).child(description)
 }
 
 /// @brief 저장된 기본 층은 낮은 Z부터 기록돼 있어 위에서 아래로 볼 때 역순으로 나열한다.
-pub(super) fn diagram(report: &Value) -> Div
+pub(super) fn diagram(report: &Value, editor: &StackEditor, cx: &mut Context<Workspace>) -> Div
 {
     let stack = &report["stack_review"];
     let surfaces = rows(&stack["surfaces"]);
     let layers = rows(&stack["rows"]);
-    let surface = |side: &'static str|
+    let mut bands = div().w_full().flex().flex_col().gap_1();
+    for row in surfaces.iter().filter(|row| row["side"] == "top")
     {
-        surfaces.iter().filter(move |row| row["side"] == side).map(|row| strip(row, true))
-    };
+        bands = bands.child(strip(row, true, editor, cx));
+    }
+    for row in layers.iter().rev()
+    {
+        bands = bands.child(strip(row, false, editor, cx));
+    }
+    if layers.is_empty()
+    {
+        bands = bands.child(label("stack-no-layers", "기본 층이 없습니다.".to_owned()));
+    }
+    for row in surfaces.iter().filter(|row| row["side"] == "bottom")
+    {
+        bands = bands.child(strip(row, true, editor, cx));
+    }
     div().w_full().flex().flex_col().gap_2()
         .child(section_title("기판 단면"))
         .child(label("stack-diagram-caption", "층 식별용 도식 · 두께 단위 mm".to_owned()))
-        .child(div().w_full().flex().flex_col().gap_1()
-            .children(surface("top"))
-            .children(layers.iter().rev().map(|row| strip(row, false)))
-            .when(layers.is_empty(), |panel| panel.child(label("stack-no-layers", "기본 층이 없습니다.".to_owned())))
-            .children(surface("bottom")))
+        .child(bands)
         .child(label("stack-z-reference", "기판 원점 기준 Z · 두께 비례 생략".to_owned()))
         .child(label("stack-em-exclusions", format!("해석 제외 {}건", rows(&report["em_status"]).len())))
 }
@@ -127,60 +164,4 @@ pub(super) fn summary(report: &Value) -> Div
             label(format!("stack-gap-{index}"), text).text_color(rgb(0x884715))
         }))
         .child(label("stack-difference-note", "기본 층 두께가 미정이면 합계도 미정입니다. 명목 차이를 각 층에 배분하지 않습니다.".to_owned()))
-}
-
-/// @brief 저장한 층명, 재료와 단면을 코어가 제공한 순서와 단위로 대조한다.
-pub(super) fn table(source: &Source) -> Div
-{
-    let stack = &source.report["stack_review"];
-    let layers = rows(&stack["rows"]);
-    let surfaces = rows(&stack["surfaces"]);
-    let mut table = div().id("stack-layer-table").accessibility_id("stack-layer-table")
-        .role(Role::Table).aria_label("기본 적층의 두께와 Z 범위 (mm)")
-        .aria_row_count(layers.len() + 1).aria_column_count(4)
-        .w_full().flex().flex_col()
-        .child(row("header", ["층", "재료", "두께", "Z 범위"].map(str::to_owned), true));
-    for (index, layer) in layers.iter().enumerate()
-    {
-        let material = layer["material_id"].as_str()
-            .and_then(|id| source.materials.get(id)).map(String::as_str).unwrap_or("미정");
-        let cells = [
-            layer["name"].as_str().unwrap_or("미정").to_owned(),
-            material.to_owned(),
-            millimeters(&layer["thickness"]),
-            interval(&layer["z_min"], &layer["z_max"]),
-        ];
-        table = table.child(row(&index.to_string(), cells, false));
-    }
-    div().w_full().flex().flex_col().gap_2()
-        .child(section_title("구성 층 (mm)"))
-        .child(table)
-        .children(surfaces.iter().enumerate().map(|(index, layer)|
-        {
-            let name = layer["name"].as_str().unwrap_or("미정");
-            let limits = &layer["interval_si"];
-            let range = interval(&limits[0], &limits[1]);
-            label(format!("stack-surface-{index}"), format!("표면층 {name} · Z {range}"))
-        }))
-}
-
-/// @brief 표의 너비가 좁아져도 접근성 트리에 각 셀의 전체 텍스트가 남는다.
-fn row(key: &str, cells: [String; 4], header: bool) -> gpui::Stateful<Div>
-{
-    let role = if header
-    {
-        Role::ColumnHeader
-    }
-    else
-    {
-        Role::Cell
-    };
-    div().id(format!("stack-row-{key}")).role(Role::Row).aria_label(cells.join(" · "))
-        .w_full().flex().items_start().gap_1().p_1().border_b_1().border_color(rgb(0xd0d8e3))
-        .when(header, |row| row.bg(rgb(0xe8eff7)))
-        .children(cells.into_iter().enumerate().map(|(column, value)|
-        {
-            label(format!("stack-cell-{key}-{column}"), value.clone()).role(role).aria_label(value)
-                .flex_1().min_w_0()
-        }))
 }
