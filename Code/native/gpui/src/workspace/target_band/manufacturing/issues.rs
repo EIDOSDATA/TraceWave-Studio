@@ -9,6 +9,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 mod page;
+mod width;
 use page::ProblemPage;
 
 const PAGE: usize = 8;
@@ -55,6 +56,14 @@ impl Issues
             if failed + unknown > 0
             {
                 return panel.child(label("manufacturing-check-issues-omitted", "표시할 문제 비교 행이 없습니다.".to_owned()));
+            }
+            if key == "minimum_width"
+            {
+                if let Some((row, name)) = width::narrowest(report, passed)
+                {
+                    return panel.child(label("manufacturing-narrowest-width", format!("검사한 도체 중 최소 폭 · {name}")))
+                        .child(detail(row, false, report, cx));
+                }
             }
             let row = rows(&report["checks"]).iter().find(|row| row["rule"] == key);
             return panel.when_some(row, |panel, row| panel.child(detail(row, false, report, cx)));

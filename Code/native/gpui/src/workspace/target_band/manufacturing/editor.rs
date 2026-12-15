@@ -3,10 +3,14 @@
 use super::{Applied, Manufacturing, Workspace, control, field, rows, section_title, uuid};
 use super::super::target_constraints::{LimitDraft, LimitMode};
 use crate::{note::Note, workspace::scroll_focus};
-use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
+use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
+
+mod feedback;
+#[cfg(test)]
+mod tests;
 
 pub(super) struct Draft
 {
@@ -16,8 +20,11 @@ pub(super) struct Draft
     version: Entity<Note>,
     limits: Vec<(String, LimitDraft)>,
     reason: Entity<Note>,
+    heading: ScrollAnchor,
     actions: ScrollAnchor,
     _scroll_reason: Subscription,
+    checked: bool,
+    _watches: Vec<Subscription>,
 }
 
 impl Draft
@@ -28,14 +35,24 @@ impl Draft
             .with_value(field(fields, "name").as_str().unwrap_or_default().to_owned()));
         let version = cx.new(|cx| Note::new("manufacturing-draft-version", "자료 개정", cx).with_tab_index(73)
             .with_value(field(fields, "version").as_str().unwrap_or_default().to_owned()));
-        let limits = rows(fields).iter().filter_map(|descriptor| descriptor["key"].as_str()?.strip_suffix(".value"))
+        let limits: Vec<_> = rows(fields).iter().filter_map(|descriptor| descriptor["key"].as_str()?.strip_suffix(".value"))
             .enumerate().map(|(index, key)| (key.to_owned(), LimitDraft::new(fields, key, tab(index), &scroll, window, cx))).collect();
         let reason = cx.new(|cx| Note::new("manufacturing-draft-reason", "변경 사유", cx).with_tab_index(120));
+        let heading = ScrollAnchor::for_handle(scroll.clone());
         let actions = ScrollAnchor::for_handle(scroll);
         let scroll_reason = scroll_focus(&reason.read(cx).focus.clone(), &actions, window, cx);
         name.read(cx).focus.clone().focus(window, cx);
 
-        Self { record, command: Uuid::new_v4(), name, version, limits, reason, actions, _scroll_reason: scroll_reason }
+        let mut watches = Self::observe_inputs(&limits, [&name, &version, &reason], cx);
+        for input in [&name, &version]
+        {
+            watches.push(scroll_focus(&input.read(cx).focus.clone(), &heading, window, cx));
+        }
+        Self
+        {
+            record, command: Uuid::new_v4(), name, version, limits, reason, heading, actions,
+            _scroll_reason: scroll_reason, checked: false, _watches: watches,
+        }
     }
 
     fn changes(&self, cx: &Context<Workspace>) -> Result<(Value, String)>
@@ -54,16 +71,24 @@ impl Draft
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
         let title = if self.record.is_some() { "제조 규칙 편집" } else { "새 제조 규칙" };
-        let limits = self.limits.iter().enumerate().map(|(index, (key, limit))| {
+        let limits = self.limits.iter().enumerate().map(|(index, (key, limit))|
+        {
             limit.render(key, tab(index), move |view, mode, window, cx| view.set_manufacturing_limit_mode(index, mode, window, cx), cx)
+                .when_some(self.limit_alert(key, limit, cx), |card, alert| card.border_color(rgb(0x942b1b)).child(alert))
         });
+        let cards = div().flex().flex_wrap().gap_2().children(limits);
         div().w_full().flex().flex_col().gap_2()
-            .child(section_title(title)).child(self.name.clone()).child(self.version.clone())
-            .child(div().flex().flex_wrap().gap_2().children(limits))
+            .child(section_title(title).anchor_scroll(Some(self.heading.clone()))).child(self.name.clone())
+            .when_some(self.text_alert("name", &self.name, cx), |panel, alert| panel.child(alert))
+            .child(self.version.clone())
+            .when_some(self.text_alert("version", &self.version, cx), |panel, alert| panel.child(alert))
+            .child(cards)
             .child(div().id("manufacturing-draft-actions").anchor_scroll(Some(self.actions.clone())).flex().flex_col().gap_2()
                 .child(self.reason.clone())
+                .when_some(self.text_alert("reason", &self.reason, cx), |panel, alert| panel.child(alert))
                 .when_some(error, |panel, error| panel.child(div().id("manufacturing-draft-error")
-                    .accessibility_id("manufacturing-draft-error").role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+                    .accessibility_id("manufacturing-draft-error").role(Role::Alert).aria_label(error.to_owned())
+                    .child(crate::workspace::input_review::input_detail(error).to_owned())))
                 .child(div().flex().gap_2()
                     .child(control("manufacturing-draft-apply", "제조 규칙 적용", 121)
                         .on_click(cx.listener(|view, _, window, cx| view.apply_manufacturing_draft(window, cx))))
@@ -161,17 +186,23 @@ impl Workspace
                 }
                 else
                 {
-                    let draft = view.draft.as_ref().ok_or(Error::Conflict("열린 제조 규칙 초안이 없습니다."))?;
-                    (draft.record, draft.command, None, draft.changes(cx)?)
+                    let draft = view.draft.as_mut().ok_or(Error::Conflict("열린 제조 규칙 초안이 없습니다."))?;
+                    let changes = draft.changes(cx)?;
+                    if !draft.check_inputs(window, cx)
+                    {
+                        return Ok(None);
+                    }
+                    (draft.record, draft.command, None, changes)
                 };
                 let receipt = self.project.apply_desktop_manufacturing(saved, record, command, &values, &reason)?;
                 let record = record.or_else(|| receipt.changed_ids.first().copied())
                     .ok_or(Error::Integrity("적용한 제조 규칙의 ID가 없습니다."))?;
-                Ok::<_, Error>(Applied { revision: receipt.new_revision, record, limit })
+                Ok::<_, Error>(Some(Applied { revision: receipt.new_revision, record, limit }))
             })();
             match result
             {
-                Ok(pending) =>
+                Ok(None) => view.error = None,
+                Ok(Some(pending)) =>
                 {
                     view.draft = None;
                     view.unit = None;

@@ -1,5 +1,6 @@
-//! @brief 기판 한계, 매개변수 범위와 규칙 사유를 개정 생성 없이 실제 저장 경로의 규칙으로 검사한다.
+//! @brief 기판 한계, 매개변수와 제조 규칙의 초안을 개정 생성 없이 실제 저장 경로의 기준으로 검사한다.
 
+use crate::project::design_edit::rules::{RULES, check_manufacturing_range, check_rule_text};
 use super::{BOARD_LIMITS, Error, Project, Result, Value, finite, json, unit_scale};
 use crate::project::design_edit::target::{check_board_size, check_parameter_order};
 
@@ -46,6 +47,42 @@ impl Project
             return Err(Error::Unit("유한한 숫자를 입력하십시오."));
         }
         check_parameter_order(Some(minimum), Some(maximum), "parameter_bounds")
+    }
+
+    /// @brief 원래 표기와 단위로 입력한 제조 한계를 SI로 환산하고 해당 칸에 맞는 교정 방법을 알린다.
+    pub fn check_desktop_manufacturing_limit(key: &str, entered: &str, unit: &str) -> Result<()>
+    {
+        let (_, _, dimension, positive) = RULES.into_iter().find(|rule| rule.0 == key)
+            .ok_or_else(|| Error::at_path("E_SCHEMA", "제조 규칙 항목을 확인하십시오.", key))?;
+        let scale = unit_scale(unit, dimension)
+            .ok_or_else(|| Error::at_path("E_UNIT", "수량 차원과 단위가 다릅니다.", &format!("{key}.unit")))?;
+        let path = format!("{key}.value");
+        let number = scaled_value(&json!(entered), scale, &path)?;
+        check_manufacturing_range(number, dimension, positive, &path).map_err(|error|
+        {
+            match error
+            {
+                Error::Diagnostic { code: "E_UNIT", .. } =>
+                {
+                    let message = if positive
+                    {
+                        "0보다 큰 값을 입력하십시오."
+                    }
+                    else
+                    {
+                        "0 이상의 값을 입력하십시오."
+                    };
+                    Error::at_path("E_UNIT", message, &path)
+                }
+                other => other,
+            }
+        })
+    }
+
+    /// @brief 개정 또는 규칙 이름의 공백을 임의로 잘라내지 않고 저장 시의 글자 수를 확인한다.
+    pub fn check_desktop_rule_text(key: &str, entered: &str) -> Result<()>
+    {
+        check_rule_text(&json!(entered), key, key)
     }
 
     /// @brief 입력 화면과 요청 검증에 같은 공백·문자 수·널 문자 기준을 적용한다.

@@ -108,7 +108,7 @@ fn validate(document: &Value, rule: RuleKind, row: &mut Value, field: &str) -> R
         RuleKind::Manufacturing => ["version", "rules"],
     };
     require_fields(row, &["id", "name", "source_refs", specific[0], specific[1]], &[], field)?;
-    text(&row["name"], 256, &format!("{field}.name"))?;
+    check_rule_text(&row["name"], "name", &format!("{field}.name"))?;
     super::validate_strings(&row["source_refs"], &format!("{field}.source_refs"))?;
     match rule
     {
@@ -138,7 +138,7 @@ fn validate(document: &Value, rule: RuleKind, row: &mut Value, field: &str) -> R
         }
         RuleKind::Manufacturing =>
         {
-            text(&row["version"], 128, &format!("{field}.version"))?;
+            check_rule_text(&row["version"], "version", &format!("{field}.version"))?;
             let rules = &mut row["rules"];
             let names = RULES.map(|(name, _, _, _)| name);
             require_fields(rules, &names, &[], &format!("{field}.rules"))?;
@@ -165,14 +165,7 @@ fn validate(document: &Value, rule: RuleKind, row: &mut Value, field: &str) -> R
                 }
                 if let Some(number) = quantity["value_si"].as_f64()
                 {
-                    if number < 0.0 || (positive && number == 0.0)
-                    {
-                        return Err(Error::at_path("E_UNIT", "제조 규칙의 수치 범위가 유효하지 않습니다.", &field));
-                    }
-                    if dimension == "length" && number > 2000.0
-                    {
-                        return Err(Error::at_path("E_RESOURCE", "기본 DRC의 거리 한계를 초과했습니다.", &field));
-                    }
+                    check_manufacturing_range(number, dimension, positive, &field)?;
                 }
                 rules[key] = quantity;
             }
@@ -181,8 +174,29 @@ fn validate(document: &Value, rule: RuleKind, row: &mut Value, field: &str) -> R
     Ok(())
 }
 
-fn text(value: &Value, limit: usize, field: &str) -> Result<()>
+/// @brief 저장 문서와 편집 초안에 같은 SI 거리 상한과 규칙별 영 허용 조건을 적용한다.
+pub(in crate::project) fn check_manufacturing_range(number: f64, dimension: &str, positive: bool, field: &str) -> Result<()>
 {
+    if number < 0.0 || (positive && number == 0.0)
+    {
+        return Err(Error::at_path("E_UNIT", "제조 규칙의 수치 범위가 유효하지 않습니다.", field));
+    }
+    if dimension == "length" && number > 2000.0
+    {
+        return Err(Error::at_path("E_RESOURCE", "기본 DRC의 거리 한계를 초과했습니다.", field));
+    }
+    Ok(())
+}
+
+/// @brief 규칙 이름과 자료 개정의 원문 길이 및 공백을 실제 입력 위치와 함께 검증한다.
+pub(in crate::project) fn check_rule_text(value: &Value, key: &str, field: &str) -> Result<()>
+{
+    let limit = match key
+    {
+        "name" => 256,
+        "version" => 128,
+        _ => return Err(Error::at_path("E_SCHEMA", "규칙의 문자열 항목을 확인하십시오.", field)),
+    };
     if value.as_str().is_none_or(|text| text.trim().is_empty() || text.chars().count() > limit || text.contains('\0'))
     {
         return Err(Error::at_path("E_SCHEMA", "설계 문자열이 유효하지 않습니다.", field));

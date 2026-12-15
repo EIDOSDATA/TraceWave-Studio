@@ -7,6 +7,7 @@ use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
 mod alert;
+pub(super) use alert::alert as rule_alert;
 mod check;
 mod draft;
 mod draft_context;

@@ -55,18 +55,34 @@ impl LimitMode
 pub(in crate::workspace::target_band) struct LimitDraft
 {
     pub(super) title: String,
-    pub(super) unit: String,
+    pub(in crate::workspace::target_band) unit: String,
     initial_mode: LimitMode,
     mode: LimitMode,
     initial_value: String,
-    pub(super) input: Entity<Note>,
+    pub(in crate::workspace::target_band) input: Entity<Note>,
     modes: [FocusHandle; 3],
     anchor: ScrollAnchor,
     _scroll_focus: [Subscription; 4],
 }
 
+/// @brief 무차원의 저장 단위 기호는 실제 한계값과 혼동하지 않도록 풀어 쓴다.
+fn display_unit(unit: &str) -> &str
+{
+    match unit
+    {
+        "1" => "무차원",
+        _ => unit,
+    }
+}
+
 impl LimitDraft
 {
+    /// @brief 편집과 교정 안내가 동일한 단위 이름을 사용한다.
+    pub(in crate::workspace::target_band) fn input_title(&self) -> String
+    {
+        format!("{} ({})", self.title, display_unit(&self.unit))
+    }
+
     pub(in crate::workspace::target_band) fn new(fields: &Value, key: &str, base: isize, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let value_key = format!("{key}.value");
@@ -74,7 +90,7 @@ impl LimitDraft
         let unit = text(field(fields, &format!("{key}.unit"))).to_owned();
         let mode = LimitMode::load(text(field(fields, &format!("{key}.mode"))));
         let initial_value = field(fields, &value_key).as_str().unwrap_or_default().to_owned();
-        let input = cx.new(|cx| Note::new(format!("target-rule-draft-{key}"), format!("{title} ({unit})"), cx)
+        let input = cx.new(|cx| Note::new(format!("target-rule-draft-{key}"), format!("{title} ({})", display_unit(&unit)), cx)
             .with_tab_index(base + 3).with_value(initial_value.clone()));
         let modes = std::array::from_fn(|option| cx.focus_handle().tab_index(base + option as isize).tab_stop(true));
         let anchor = ScrollAnchor::for_handle(scroll.clone());
@@ -98,7 +114,7 @@ impl LimitDraft
     }
 
     /// @brief 직접 입력한 확정 원문과 실제 명령에서 값이 바뀌는지 여부를 함께 읽는다.
-    pub(super) fn direct_value<'a>(&self, cx: &'a gpui::App) -> Option<(&'a str, bool)>
+    pub(in crate::workspace::target_band) fn direct_value<'a>(&self, cx: &'a gpui::App) -> Option<(&'a str, bool)>
     {
         if self.mode != LimitMode::Value
         {
@@ -109,7 +125,7 @@ impl LimitDraft
     }
 
     /// @brief 교정할 숫자에 초점을 맞추고 확정된 값만 선택한다.
-    pub(super) fn correct(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    pub(in crate::workspace::target_band) fn correct(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
         self.focus_value(window, cx);
         self.input.update(cx, |note, cx| note.select_for_correction(window, cx));
@@ -155,7 +171,7 @@ impl LimitDraft
         div().id(format!("target-rule-draft-group-{key}")).anchor_scroll(Some(self.anchor.clone()))
             .accessibility_id(format!("target-rule-draft-group-{key}")).role(Role::Group).aria_label(self.title.clone())
             .flex_1().min_w(px(360.)).flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
-            .child(label(format!("target-rule-draft-title-{key}"), format!("{} · {}", self.title, self.unit)))
+            .child(label(format!("target-rule-draft-title-{key}"), format!("{} · {}", self.title, display_unit(&self.unit))))
             .child(modes).when(self.mode == LimitMode::Value, |card| card.child(self.input.clone()))
     }
 

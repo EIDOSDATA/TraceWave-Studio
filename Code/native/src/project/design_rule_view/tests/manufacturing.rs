@@ -167,3 +167,75 @@ fn saved_manufacturing_result_restores_profile_at_check_time()
     assert!(project.desktop_saved_manufacturing_result(other).is_err());
     assert_eq!(project.desktop_rule_history().unwrap(), history);
 }
+
+/// @brief 영을 허용하는 세 항목과 양수만 허용하는 세 항목의 입력 경계를 대조한다.
+#[test]
+fn manufacturing_limits_accept_zero_only_where_the_saved_rule_does()
+{
+    for (key, unit, accepts_zero) in [
+        ("minimum_width", "mm", false),
+        ("minimum_clearance", "um", true),
+        ("minimum_edge_clearance", "m", true),
+        ("minimum_tool_hole", "mm", false),
+        ("minimum_annular_ring", "mm", true),
+        ("maximum_via_aspect_ratio", "1", false),
+    ]
+    {
+        for value in ["0", "-0.00"]
+        {
+            assert_eq!(Project::check_desktop_manufacturing_limit(key, value, unit).is_ok(), accepts_zero);
+        }
+        for value in ["-1", "", "잘못된 입력", "1e999"]
+        {
+            assert!(Project::check_desktop_manufacturing_limit(key, value, unit).is_err());
+        }
+        Project::check_desktop_manufacturing_limit(key, "1_0", unit).unwrap();
+    }
+}
+
+/// @brief 거리 상한은 미터로 비교하며 무차원 비율에는 적용하지 않는다.
+#[test]
+fn manufacturing_length_checks_units_and_si_ceiling()
+{
+    let key = "minimum_width";
+    Project::check_desktop_manufacturing_limit(key, "2000000", "mm").unwrap();
+    let error = Project::check_desktop_manufacturing_limit(key, "2000001", "mm").unwrap_err();
+    assert!(matches!(error, crate::Error::Diagnostic { code: "E_RESOURCE", .. }));
+    assert!(Project::check_desktop_manufacturing_limit(key, "1", "1").is_err());
+    assert!(Project::check_desktop_manufacturing_limit(key, "1e-322", "um").is_err());
+    assert!(Project::check_desktop_manufacturing_limit("unknown", "1", "mm").is_err());
+    Project::check_desktop_manufacturing_limit("maximum_via_aspect_ratio", "2001", "1").unwrap();
+}
+
+/// @brief 중복 적용 없이 폭 오류를 고쳐도 간격 영과 미정, 이전 개정은 각각 보존된다.
+#[test]
+fn corrected_manufacturing_width_keeps_zero_clearance_and_replays_once()
+{
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("폭과 간격 교정");
+    let mut project = Project::create(&folder, &super::initial()).unwrap();
+    let initial = project.saved_revision();
+    let command = Uuid::new_v4();
+    let reason = "폭 경계 교정";
+    let mut values = json!({
+        "name":"시제품", "version":"초안 1",
+        "minimum_width.mode":"value", "minimum_width.value":"0",
+        "minimum_clearance.mode":"value", "minimum_clearance.value":"0",
+    });
+    let error = project.apply_desktop_manufacturing(initial, None, command, &values, reason).unwrap_err();
+    assert!(error.to_string().contains("제조 규칙의 수치 범위"));
+    assert_eq!(project.head(), initial);
+    assert_eq!(project.history_status().undo_count, 0);
+    values["minimum_width.value"] = json!("0.125");
+    let receipt = project.apply_desktop_manufacturing(initial, None, command, &values, reason).unwrap();
+    project.save(receipt.new_revision).unwrap();
+    drop(project);
+    let mut reopened = Project::open(&folder).unwrap();
+    assert_eq!(reopened.apply_desktop_manufacturing(initial, None, command, &values, reason).unwrap(), receipt);
+    assert_eq!(reopened.history_status().undo_count, 1);
+    let document = reopened.read_revision(receipt.new_revision).unwrap();
+    let rules = &document["manufacturing_profiles"][0]["rules"];
+    assert_eq!(rules["minimum_width"]["value_si"], 0.000125);
+    assert_eq!(rules["minimum_clearance"]["value_si"], 0.0);
+    assert_eq!(rules["minimum_tool_hole"]["status"], "missing");
+}

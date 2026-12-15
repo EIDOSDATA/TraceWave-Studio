@@ -1,11 +1,11 @@
-//! @brief 기판과 매개변수 제약의 오류 안내와 접근성 이름을 같은 방식으로 표시한다.
+//! @brief 기판·매개변수와 제조 규칙의 오류 안내와 접근성 이름을 같은 방식으로 표시한다.
 
 use crate::workspace::input_review::input_detail;
 use gpui::{Div, Role, Stateful, div, prelude::*, rgb};
 use tracewave_core::Error;
 
 /// @brief 하단의 공통 진단과 구별하고 읽기 도구에 항목명과 단위도 전달한다.
-pub(super) fn alert(prefix: &str, key: &str, title: &str, error: &Error, guidance: Option<&str>) -> Stateful<Div>
+pub(in crate::workspace::target_band) fn alert(prefix: &str, key: &str, title: &str, error: &Error, guidance: Option<&str>) -> Stateful<Div>
 {
     let message = crate::core_display::error(error);
     let advice = if let Some(guidance) = guidance
