@@ -1,6 +1,6 @@
 //! @brief 보존 원문의 조건, 누락, 사용자값과 목표 개정 대응을 확인한다.
 
-use super::{conditions, snapshot, summary};
+use super::{conditions, snapshot, summary, target};
 use serde_json::{Value, json};
 
 /// @brief 제품에 포함된 원문 카드의 조건·표현·순서를 그대로 시험에 사용한다.
@@ -135,16 +135,16 @@ fn target_comparison_requires_the_actual_selected_id()
     let target = json!({"id":"selected","revision_id":"r1","name":"채택 이름"});
     let item = json!({"target_snapshots":[target]});
     let mut document = json!({"targets":[{"id":"other","revision_id":"r1","name":"채택 이름"}]});
-    assert!(snapshot::target_links(&item, &document)[0].contains("해당 목표 없음"));
+    assert!(target::links(&item, &document)[0].detail.contains("해당 목표 없음"));
     document["targets"][0] = target;
-    assert!(snapshot::target_links(&item, &document)[0].contains("목표 유지"));
+    assert!(target::links(&item, &document)[0].detail.contains("목표 유지"));
     document["targets"][0]["name"] = json!("바뀐 이름");
     document["targets"][0]["revision_id"] = json!("r2");
-    let changed = &snapshot::target_links(&item, &document)[0];
+    let changed = &target::links(&item, &document)[0].detail;
     for part in ["채택 이름", "바뀐 이름", "r1", "r2"]
     {
         assert!(changed.contains(part));
     }
-    assert!(snapshot::target_links(&json!({"target_snapshots":[]}), &document)[0].contains("채택 목표 없음"));
-    assert!(snapshot::target_links(&json!({}), &document)[0].contains("기록 미제공"));
+    assert!(target::links(&json!({"target_snapshots":[]}), &document)[0].detail.contains("채택 목표 없음"));
+    assert!(target::links(&json!({}), &document)[0].detail.contains("기록 미제공"));
 }

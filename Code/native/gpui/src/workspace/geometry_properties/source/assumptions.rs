@@ -14,6 +14,7 @@ mod conditions;
 mod snapshot;
 mod summary;
 mod table;
+mod target;
 
 #[cfg(test)]
 mod tests;
@@ -70,6 +71,7 @@ impl View
                 "생성 당시의 기록입니다. 현재 설계의 해석·제조·실측 검증 결과와 구분하세요.".to_owned())
                 .bg(rgb(0xfff6e4)).p_2())
             .child(label("geometry-source-generated", conditions::generated(record)))
+            .children(self.snapshot.iter().flat_map(snapshot::Snapshot::target_summaries))
             .child(conditions::conditions(record))
             .child(self.toggle(Section::Omitted, &counts, frame, cx))
             .when(self.show_omitted, |panel| panel.child(conditions::omissions(record)))

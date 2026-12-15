@@ -2,12 +2,13 @@
 
 use gpui::prelude::*;
 use super::super::quantity;
+use super::target;
 use super::{Div, Project, Uuid, Value, div, label, rows, table::{self, Row}, text};
 
 pub(super) struct Snapshot
 {
     pub(super) inputs: Vec<Row<3>>,
-    targets: Vec<String>,
+    targets: Vec<target::Link>,
 }
 
 /// @brief 해시 대조를 마친 출처의 개정과 동일한 개정만 보조 조회에 사용한다.
@@ -71,46 +72,24 @@ pub(super) fn collect(document: &Value, report: &Value) -> Result<Snapshot, &'st
             warning: row["status"] == "현재 개정에 없음",
         });
     }
-    Ok(Snapshot { inputs, targets: target_links(item, document) })
-}
-
-/// @brief 이름 또는 주파수 일치만으로 목표를 새로 연결하지 않는다.
-pub(super) fn target_links(item: &Value, document: &Value) -> Vec<String>
-{
-    let Some(targets) = item["target_snapshots"].as_array() else
-    {
-        return vec!["채택 당시 목표 연결 기록 미제공".to_owned()];
-    };
-    if targets.is_empty()
-    {
-        return vec!["연결된 채택 목표 없음 · 원문 주파수와 설계 목표는 별도입니다.".to_owned()];
-    }
-    targets.iter().map(|saved|
-    {
-        let (Some(id), Some(revision)) = (saved["id"].as_str(), saved["revision_id"].as_str()) else
-        {
-            return "목표 식별자 또는 채택 당시 목표 개정 미제공".to_owned();
-        };
-        let current = rows(&document["targets"]).iter().find(|target| target["id"] == id);
-        let status = match current
-        {
-            Some(target) if target == saved => "채택 당시 목표 유지".to_owned(),
-            Some(target) => format!("현재 {} · 목표 개정 {}", text(&target["name"]), text(&target["revision_id"])),
-            None => "현재 개정에 해당 목표 없음".to_owned(),
-        };
-        format!("채택 목표 {} · {id} · 당시 목표 개정 {revision} · {status}", text(&saved["name"]))
-    }).collect()
+    Ok(Snapshot { inputs, targets: target::links(item, document) })
 }
 
 impl Snapshot
 {
+    /// @brief 채택한 목표의 한계만 첫 화면에 놓고 전체 식별자는 입력 근거 곁에 유지한다.
+    pub(super) fn target_summaries(&self) -> impl Iterator<Item = gpui::Stateful<Div>> + '_
+    {
+        self.targets.iter().enumerate().filter_map(|(index, link)| link.summary(index))
+    }
+
     /// @brief 목표 대역의 출처·변경 이력에서 대조할 식별자와 함께 현재 수량을 표시한다.
     pub(super) fn render(&self) -> Div
     {
         div().min_w_0().flex().flex_col().gap_1()
             .children(self.targets.iter().enumerate().map(|(index, item)|
             {
-                label(format!("geometry-source-target-{index}"), item.clone())
+                label(format!("geometry-source-target-{index}"), item.detail.clone())
             }))
             .when(!self.inputs.is_empty(), |view|
             {
