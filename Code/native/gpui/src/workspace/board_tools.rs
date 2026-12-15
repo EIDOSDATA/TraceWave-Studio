@@ -72,22 +72,18 @@ impl Workspace
         }
         if self.can_use_tool(Action::Create(Tool::Line))
         {
-            for (id, title, name, tool) in [
-                ("board-create-line", "선", "선 만들기", Tool::Line),
-                ("board-create-arc", "원호", "원호 만들기", Tool::Arc),
+            for (id, title, tool) in [
+                ("board-create-line", "선", Tool::Line),
+                ("board-create-arc", "원호", Tool::Arc),
             ]
             {
                 let action = Action::Create(tool);
-                group = group.child(self.track_tool(action, button(id, title, name, 2, action, cx)));
+                group = group.child(self.track_tool(action, button(id, title, tool.title(), 2, action, cx)));
             }
         }
         if let Some(draft) = &self.geometry_draft
         {
-            let name = match draft.active_tool()
-            {
-                Tool::Line => "선 만들기",
-                Tool::Arc => "원호 만들기",
-            };
+            let name = draft.active_tool().title();
             group = group.child(label("board-tool-active", name.to_owned())
                 .px_2().py_1().rounded(px(3.)).bg(rgb(BLUE)).text_color(rgb(0xffffff)));
         }

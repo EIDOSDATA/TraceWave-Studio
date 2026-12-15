@@ -46,6 +46,7 @@ pub(super) struct Palette
     selection: Selection,
     return_focus: FocusHandle,
     rows: ScrollHandle,
+    viewport: (gpui::Size<gpui::Pixels>, gpui::Pixels),
     row_focus: Vec<FocusHandle>,
     focused_row: Option<usize>,
     _observe_query: Subscription,
@@ -79,8 +80,12 @@ impl Palette
             }
             return;
         }
+        // @brief 창이나 글자 크기가 바뀔 때만 같은 행을 다시 노출해 수동 스크롤은 유지한다.
+        let viewport = (window.viewport_size(), window.rem_size());
+        let resized = self.viewport != viewport;
+        self.viewport = viewport;
         let focused = self.row_focus.iter().position(|focus| focus.is_focused(window));
-        if self.focused_row == focused
+        if !resized && self.focused_row == focused
         {
             return;
         }
@@ -95,6 +100,14 @@ impl Palette
                     self.selection.choose(item.command);
                 }
                 self.rows.scroll_to_item(index);
+            }
+        }
+        else if resized
+        {
+            let choices = self.choices(cx);
+            if !choices.is_empty()
+            {
+                self.rows.scroll_to_item(self.selected_index(&choices));
             }
         }
     }
@@ -154,6 +167,7 @@ impl Studio
         {
             query, selection, return_focus,
             rows: ScrollHandle::new(), row_focus, focused_row: None, _observe_query,
+            viewport: (window.viewport_size(), window.rem_size()),
         });
         cx.notify();
     }

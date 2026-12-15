@@ -19,8 +19,27 @@ fn pending_command(command: Command, drawing: bool, port: bool, result: bool) ->
     }
 }
 
+/// @brief 검색 중인 명령과 원래 화면의 작업을 구분하고 다른 화면의 편집기는 노출하지 않는다.
+fn current_task(pane: Pane, drawing: Option<Tool>, renaming: bool) -> String
+{
+    let editor = match (pane, drawing, renaming)
+    {
+        (Pane::Design, Some(tool), _) => tool.title(),
+        (Pane::Design, None, true) => "이름 바꾸기",
+        _ => return pane.title().to_owned(),
+    };
+    format!("{} · {editor}", pane.title())
+}
+
 impl Workspace
 {
+    /// @brief 명령을 연 프로젝트와 작업만 읽고 입력 중인 이름과 수치는 원래 편집기에 둔다.
+    pub(crate) fn command_location(&self) -> (gpui::SharedString, String)
+    {
+        let drawing = self.geometry_draft.as_ref().map(|draft| draft.active_tool());
+        (self.title.clone(), current_task(self.pane, drawing, self.object_name.is_some()))
+    }
+
     /// @brief 활성 프로젝트를 다시 열지 않고 조회에 필요한 위치와 프로젝트 식별자만 넘긴다.
     pub(crate) fn request_source(&self) -> tracewave_core::DesktopRequestSource
     {
@@ -133,7 +152,25 @@ impl Workspace
 #[cfg(test)]
 mod tests
 {
-    use super::{Command, pending_command};
+    use super::{Command, Pane, Tool, current_task, pending_command};
+
+    /// @brief 명령 목록의 선택이 바뀌어도 검색을 연 도구 이름은 도면 도구와 같아야 한다.
+    #[test]
+    fn search_keeps_the_active_design_task()
+    {
+        assert_eq!(current_task(Pane::Design, None, false), "설계");
+        assert_eq!(current_task(Pane::Design, None, true), "설계 · 이름 바꾸기");
+        assert_eq!(current_task(Pane::Design, Some(Tool::Arc), false), "설계 · 원호 만들기");
+        assert_eq!(current_task(Pane::Design, Some(Tool::Line), false), "설계 · 선 만들기");
+    }
+
+    /// @brief 결과나 해석 작업에서는 숨겨진 설계 초안을 현재 작업으로 표시하지 않는다.
+    #[test]
+    fn search_uses_the_displayed_pane()
+    {
+        assert_eq!(current_task(Pane::Results, Some(Tool::Line), false), "결과");
+        assert_eq!(current_task(Pane::SolverReview, None, true), "실행 전 검토");
+    }
 
     /// @brief 열린 편집을 가리는 전환과 기존 작업을 그대로 둔 분리 창 진입을 구분한다.
     #[test]

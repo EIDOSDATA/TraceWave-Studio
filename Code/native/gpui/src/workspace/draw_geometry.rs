@@ -21,7 +21,8 @@ pub(super) enum Tool
 
 impl Tool
 {
-    fn title(self) -> &'static str
+    /// @brief 도면과 명령 찾기에서 같은 그리기 도구 이름을 표시한다.
+    pub(super) fn title(self) -> &'static str
     {
         match self
         {

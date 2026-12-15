@@ -150,7 +150,7 @@ impl Palette
         }).collect::<Vec<_>>();
         let dialog = div().id("command-dialog").accessibility_id("command-dialog")
             .role(Role::Dialog).aria_label("명령 찾기").size_full().min_h_0().min_w_0()
-            .max_w(px(980.)).max_h(px(650.)).flex().flex_col().gap_2()
+            .max_w(px(980.)).max_h(px(650.)).flex().flex_col().gap(px(6.))
             .bg(rgb(colors.paper)).text_color(rgb(colors.ink)).border_1().border_color(rgb(colors.border))
             .on_key_down(cx.listener(Studio::palette_key))
             .child(div().w_full().flex().flex_wrap().justify_between().items_center().gap_2().flex_none().px_4().py_2()
@@ -181,6 +181,6 @@ impl Palette
                 .child(command_context(studio, colors, cx)))
             .child(self.footer(runnable, colors, cx));
         div().w_full().min_h_0().flex_1().flex().items_center().justify_center()
-            .bg(rgb(system.map_or(0xe3e9f1, |s| s.background))).child(dialog)
+            .px(px(16.)).pt(px(8.)).pb(px(10.)).bg(rgb(system.map_or(0xe3e9f1, |s| s.background))).child(dialog)
     }
 }

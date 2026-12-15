@@ -371,7 +371,9 @@ impl Render for Studio
         }
         if let Some(palette) = &self.command_palette
         {
-            return root.child(palette.render(self,cx));
+            return studio_header::project_panel(root, cx).gap_0()
+                .child(self.search_header(window, cx))
+                .child(palette.render(self, cx));
         }
         if let Some(view) = &self.authority
         {

@@ -5,6 +5,14 @@ use gpui::{App, Context, Div, FontWeight, Stateful, Window, canvas, div, point, 
 use crate::{MAIN_TITLE, Studio, preferences, workspace};
 use crate::preferences::SystemColors;
 
+mod search;
+
+const NOTE_LABEL: &str = "분리 메모";
+const CATALOG_LABEL: &str = "제조업체 자료";
+const ENVIRONMENT_LABEL: &str = "환경 진단";
+const PREFERENCES_LABEL: &str = "환경설정";
+const SEARCH_LABEL: &str = "명령 찾기";
+
 /// @brief 도구와 시작 명령의 줄바꿈 기준을 맞춰 본문 폭을 확보한다.
 pub(super) fn compact(window: &Window, cx: &App) -> bool
 {
@@ -66,7 +74,7 @@ fn project_action(id: &'static str, title: &'static str, order: isize, colors: O
     let command = id == "open-commands";
     let caption = match id
     {
-        "open-note" => "분리 메모",
+        "open-note" => NOTE_LABEL,
         _ => title,
     };
     let ink = colors.map_or(if command { 0x1464ce } else { 0x20344c }, |colors| colors.foreground);
@@ -107,20 +115,20 @@ impl Studio
         let tool = |id, title, order| project_action(id, title, order, colors);
         let detach = tool("open-note", "분리 메모 열기", 1).track_focus(&self.open_button);
         let key = preferences::ShortcutCommand::Palette.shortcut(preferences::current(cx).shortcuts);
-        let search = crate::tool_icons::hint(tool("open-commands", "명령 찾기", 23), "명령 찾기",
+        let search = crate::tool_icons::hint(tool("open-commands", SEARCH_LABEL, 23), SEARCH_LABEL,
             "이름이나 별칭으로 명령을 검색합니다.", Some(key));
         div().flex().flex_wrap().items_center().track_focus(&self.toolbar_focus)
             .justify_end().gap(px(4.)).text_size(rems(13. / 16.)).line_height(rems(20. / 16.))
             .child(detach.on_click(cx.listener(Self::open_note)))
-            .child(tool("open-catalog", "제조업체 자료", 2)
+            .child(tool("open-catalog", CATALOG_LABEL, 2)
                 .on_click(cx.listener(Self::open_catalog)))
-            .child(tool("open-environment", "환경 진단", 21).track_focus(&self.environment_button)
+            .child(tool("open-environment", ENVIRONMENT_LABEL, 21).track_focus(&self.environment_button)
                 .on_click(cx.listener(|studio, _, window, cx|
                 {
                     studio.environment_button.focus(window, cx);
                     studio.show_environment(cx);
                 })))
-            .child(tool("open-preferences", "환경설정", 22).track_focus(&self.preferences_button)
+            .child(tool("open-preferences", PREFERENCES_LABEL, 22).track_focus(&self.preferences_button)
                 .on_click(cx.listener(|studio, _, window, cx|
                 {
                     studio.preferences_button.focus(window, cx);
