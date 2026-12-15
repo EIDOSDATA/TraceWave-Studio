@@ -17,12 +17,18 @@ impl Default for Camera
 {
     fn default() -> Self
     {
-        Self { azimuth: 0., elevation: 0.42, zoom: 1. }
+        Self { azimuth: 0., elevation: 0.42, zoom: 1., offset: [0.; 2] }
     }
 }
 
 impl Camera
 {
+    /// @brief 회전과 맞춤을 반영한 경계로 메시 단위당 화면 길이를 계산한다.
+    pub(super) fn scale(self, bounds: Bounds<Pixels>, envelope: Envelope) -> f64
+    {
+        f64::from(bounds.size.width.min(bounds.size.height)) * 0.86 * self.zoom / envelope.diameter
+    }
+
     /// @brief 3D와 STEP의 화면 투영식에서 깊이와 화면 좌표를 같은 회전으로 계산한다.
     pub(super) fn projector(
         self, bounds: Bounds<Pixels>, envelope: Envelope,
@@ -30,7 +36,7 @@ impl Camera
     {
         let (sin, cos) = self.azimuth.sin_cos();
         let (lift, inclination) = self.elevation.sin_cos();
-        let scale = f64::from(bounds.size.width.min(bounds.size.height)) * 0.86 * self.zoom / envelope.diameter;
+        let scale = self.scale(bounds, envelope);
         let anchor = bounds.center();
         move |vertex: &[f64; 3]|
         {
@@ -39,8 +45,8 @@ impl Camera
             let longitudinal = sin * x + cos * y;
             Vertex
             {
-                x: f64::from(anchor.x) + horizontal * scale,
-                y: f64::from(anchor.y) - (lift * longitudinal + inclination * z) * scale,
+                x: f64::from(anchor.x) + (horizontal + self.offset[0]) * scale,
+                y: f64::from(anchor.y) + (self.offset[1] - (lift * longitudinal + inclination * z)) * scale,
                 depth: -longitudinal * inclination + z * lift,
             }
         }
@@ -60,12 +66,20 @@ impl Camera
         envelope
     }
 
-    fn change(&mut self, action: Action)
+    /// @brief 대상 경계가 바뀌면 회전각은 그대로 두고 새 경계를 중앙에 맞춘다.
+    fn recenter(&mut self)
+    {
+        self.zoom = 1.;
+        self.offset = [0.; 2];
+    }
+
+    /// @brief 맞춤은 이동량도 초기화하고 일반 확대·축소는 현재 화면 중심을 유지한다.
+    pub(super) fn change(&mut self, action: Action)
     {
         match action
         {
             Action::Fit => *self = Self::default(),
-            Action::Selection => self.zoom = 1.,
+            Action::Selection => self.recenter(),
             Action::Turn(by) => self.azimuth = (self.azimuth + by) % std::f64::consts::TAU,
             Action::Tilt(by) => self.elevation = (self.elevation + by).clamp(-1.5, 1.5),
             Action::Scale(by) => self.zoom = (self.zoom * by).clamp(0.25, 16.),
@@ -91,7 +105,7 @@ impl OrbitView
         if self.chosen != body && self.fitted
         {
             self.fitted = false;
-            self.camera.zoom = 1.;
+            self.camera.recenter();
             *self.frame.borrow_mut() = None;
         }
         if self.chosen != body

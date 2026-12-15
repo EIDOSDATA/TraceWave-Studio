@@ -6,6 +6,7 @@ mod tool_icons;
 mod list_navigation;
 mod core_display;
 mod board_scene;
+mod viewport_zoom;
 mod orbit;
 mod workspace;
 mod output_view;

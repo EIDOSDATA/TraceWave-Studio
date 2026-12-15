@@ -75,7 +75,7 @@ impl OrbitView
                     .role(Role::Alert).aria_label(message.clone()).p_1().bg(rgb(0xffeeee))
                     .text_color(rgb(0x912622)).child(message))
             })
-            .child(label("cad-keys", "방향키 회전 · PageUp 확대 · PageDown 축소 · Enter 다음 몸체 · Home 전체 보기 · End 선택 맞춤".to_owned()));
+            .child(controls::key_guide());
         let layers = self.layer_list(targets, cx)
             .when(stacked, |panel| panel.w_full())
             .when(!stacked, |panel| panel.w(px(160.)).flex_none());

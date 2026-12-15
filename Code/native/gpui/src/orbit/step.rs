@@ -27,7 +27,7 @@ impl Axis
             Self::Front => (0., 0.),
             Self::Side => (FRAC_PI_2, 0.),
         };
-        Camera { azimuth, elevation, zoom: 1. }
+        Camera { azimuth, elevation, ..Camera::default() }
     }
 
     /// @brief 표시 방향을 접근성 이름에도 제공한다.

@@ -32,6 +32,18 @@ impl Controls
     }
 }
 
+/// @brief 한글 명령과 키 이름을 묶어서 줄을 바꾸고 보조 기술에는 같은 순서의 전체 안내를 제공한다.
+pub(super) fn key_guide() -> Stateful<Div>
+{
+    let hints = [
+        "휠로 포인터 위치 확대·축소", "방향키 회전", "PageUp 확대", "PageDown 축소",
+        "Enter 다음 몸체", "Home 전체 보기", "End 선택 맞춤",
+    ];
+    div().id("cad-keys").accessibility_id("cad-keys").role(Role::Label).aria_value(hints.join(" · "))
+        .text_sm().text_color(rgb(0x425970)).flex().flex_wrap().gap_x_3()
+        .children(hints.into_iter().map(|text| div().flex_none().max_w_full().child(text)))
+}
+
 /// @brief 접근성 실행 명령과 단추 클릭을 같은 동작으로 연결한다.
 pub(super) fn action(
     element: Stateful<Div>, cx: &mut Context<Workspace>,
@@ -52,7 +64,11 @@ impl OrbitView
         let camera = |index: usize, id: &'static str, title: &'static str, command, cx: &mut Context<Workspace>|
         {
             let key = ["", "Home", "End", "", "←", "→", "↑", "↓", "PageUp", "PageDown"][index];
-            let help = format!("3D 그림에 초점이 있을 때 {key} 키로 실행합니다.");
+            let mut help = format!("3D 그림에 초점이 있을 때 {key} 키로 실행합니다.");
+            if matches!(command, Action::Scale(_))
+            {
+                help.push_str(" 휠을 돌리면 포인터 위치를 기준으로 25%부터 1600%까지 조절합니다.");
+            }
             let button = crate::tool_icons::hint(control(id, title, 32 + index as isize).px_1(), title, &help, None);
             targets.actions[index].track(action(button, cx,
                 move |workspace, _, cx|

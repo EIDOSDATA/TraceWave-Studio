@@ -23,9 +23,10 @@ impl OrbitView
         let envelope = self.envelope_in_view();
         let chosen = self.chosen;
         let image = div().id("cad-view").accessibility_id("cad-view").role(Role::Image)
-            .aria_label(format!("CAD 표시 메시 · 몸체 {}개 중 {visible}개 표시", self.mesh.bodies.len()))
+            .aria_label(format!("CAD 표시 메시 · 몸체 {}개 중 {visible}개 표시 · 휠로 포인터 위치 확대·축소", self.mesh.bodies.len()))
             .w_full().h(height).overflow_hidden().border_2().border_color(rgb(0xd5deea)).bg(rgb(0xf4f7fb))
             .focus(|style| style.border_color(rgb(0x1464ce)))
+            .on_scroll(cx.listener(Workspace::zoom_cad_at_pointer))
             .on_key_down(cx.listener(Workspace::cad_key))
             .on_click(cx.listener(|workspace, event: &ClickEvent, window, cx|
             {

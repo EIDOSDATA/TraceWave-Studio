@@ -16,6 +16,7 @@ mod camera;
 mod controls;
 mod focus;
 mod layout;
+mod navigation;
 mod projection;
 mod properties;
 mod section;
@@ -194,6 +195,8 @@ struct Camera
     azimuth: f64,
     elevation: f64,
     zoom: f64,
+    /// @brief 시야 중심에서 회전한 경계 중심까지의 가로·세로 거리다. 단위는 메시와 같다.
+    offset: [f64; 2],
 }
 
 #[derive(Clone, Copy)]
