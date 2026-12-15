@@ -26,11 +26,22 @@ fn destination(index: usize, key: &str) -> Option<usize>
 
 impl PreferencesView
 {
+    /// @brief 본문 이름과 초점 복귀에 같은 탭 순서를 사용한다.
+    fn active_tab_index(&self) -> usize
+    {
+        TABS.iter().position(|item| item.0 == self.section).unwrap_or(0)
+    }
+
+    /// @brief 보조 기술에도 선택한 탭의 제목으로 본문을 알린다.
+    pub(super) fn active_tab_title(&self) -> &'static str
+    {
+        TABS[self.active_tab_index()].1
+    }
+
     /// @brief 본문에서 초점을 복구할 수 없을 때 현재 탭으로 돌아간다.
     pub(super) fn active_tab(&self) -> &FocusHandle
     {
-        let index = TABS.iter().position(|item| item.0 == self.section).unwrap_or(0);
-        &self.tab_focus[index]
+        &self.tab_focus[self.active_tab_index()]
     }
 
     /// @brief 방향키는 탭에 머물고, 명시적 실행은 편집 가능한 첫 항목으로 진입한다.

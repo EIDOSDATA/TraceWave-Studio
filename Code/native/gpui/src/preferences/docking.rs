@@ -67,7 +67,14 @@ impl PreferencesView
         let layout = self.draft_layout;
         let keys = self.draft.shortcuts;
         let applied = current(cx).shortcuts;
-        let heading = if applied == keys {"현재 단축키"} else {"단축키 · 변경 먼저"};
+        let heading = if applied == keys
+        {
+            "현재 단축키"
+        }
+        else
+        {
+            "단축키 변경 미리보기"
+        };
         let primary = if layout.shared
         {
             "두 화면 패널 좌우 바꾸기"
@@ -89,16 +96,25 @@ impl PreferencesView
         {
             if self.saved.is_none()
             {
-                let state = if selected {"켬"} else {"끔"};
+                let state = if selected
+                {
+                    "켬"
+                }
+                else
+                {
+                    "끔"
+                };
                 return div().child(div().id(format!("{id}-value")).child(format!("{title} · {state}")));
             }
-            let button = toggle(self.commands.key(id), title, selected, 4 + index as isize, colors);
+            let button = toggle(self.commands.key(id), title, selected, 4 + index as isize, colors)
+                .min_h(px(28.)).px_1().py(px(3.));
             self.controls.track(index, self.change(id, button, update, cx))
         };
         let reset = "preferences-layout-reset";
         let reset_button = system_frame(self.commands.key(reset), "배치만 기본값으로", 11, colors, false)
-            .child("배치만 기본값으로");
-        let switches = div().min_w(px(250.)).flex_1().flex().flex_col().gap_1()
+            .min_h(px(28.)).py(px(3.)).child("배치만 기본값으로");
+        // @brief 미리보기에는 적용한 키와 초안이 함께 들어갈 폭을 우선 배정한다.
+        let switches = div().min_w(px(240.)).flex_1().flex_grow(5.).flex().flex_col().gap(px(3.))
             .child(section_title("작업 공간").text_sm())
             .child(control(1, "preferences-layout-separate", "설계와 결과 따로 배치", !layout.shared,
                 |view| view.draft_layout.shared = !view.draft_layout.shared, cx))
@@ -118,7 +134,7 @@ impl PreferencesView
                 panel.child(self.controls.track(7, self.change(reset, reset_button,
                     |view| view.draft_layout = DesktopDocking::default(), cx)))
             });
-        let info = div().min_w(px(250.)).flex_1().flex().flex_col().gap(px(1.))
+        let info = div().min_w(px(250.)).flex_1().flex_grow(7.).flex().flex_col().gap(px(1.))
             .child(system_label("preferences-layout-scope", format!("미리보기 · {}", preview::scope(layout)), colors))
             .child(LayoutRow::new(layout, false).draw("preferences-preview-design", colors))
             .child(LayoutRow::new(layout, true).draw("preferences-preview-results", colors))
@@ -126,14 +142,15 @@ impl PreferencesView
                 "좁은 창은 탭 또는 세로 배치".to_owned(), colors))
             .child(section_title(heading).text_sm())
             .child(preview::shortcuts(applied, keys, colors));
-        div().w_full().min_w_0().flex().flex_col().gap_2().text_sm()
+        div().w_full().min_w_0().flex().flex_col().gap(px(4.))
+            .text_sm().line_height(gpui::rems(19. / 16.))
             .child(system_label("preferences-display-policy",
                 "사용자 표시 설정입니다. 프로젝트의 단위와 물리 조건은 유지합니다.".to_owned(), colors))
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(system_label("preferences-dpi", format!("현재 디스플레이 배율 {:.0}%", 100. * factor), colors))
                 .child(control(0, "preferences-large", "앱 글자와 컨트롤 125%", self.draft.larger_controls,
                     |view| view.draft.larger_controls = !view.draft.larger_controls, cx)))
-            .child(div().w_full().flex().flex_wrap().gap_3().child(switches).child(info))
+            .child(div().w_full().flex().flex_wrap().gap_2().child(switches).child(info))
     }
 
     /// @brief 표시 탭의 초안만 갱신하고 원래 값으로 돌아와도 이전 단추를 재사용하지 않는다.

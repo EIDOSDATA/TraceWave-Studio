@@ -115,15 +115,20 @@ pub(super) fn bindings(applied: DesktopShortcuts, draft: DesktopShortcuts) -> [(
 pub(super) fn shortcuts(applied: DesktopShortcuts, draft: DesktopShortcuts, colors: Option<SystemColors>) -> Div
 {
     let mut list = div().w_full().flex().flex_col();
-    for (id, title, key, _) in bindings(applied, draft)
+    let line = colors.map_or(0xc8d5e4, |palette| palette.foreground);
+    let highlight = colors.map_or(0xe3efff, |palette| palette.selection);
+    let ink = colors.map_or(0x1157b3, |palette| palette.selection_text);
+    for (id, title, key, changed) in bindings(applied, draft)
     {
         let caption = format!("{title}    {key}");
-        let line = colors.map_or(0xc8d5e4, |palette| palette.foreground);
+        let badge = div().px_1().border_1().border_color(rgb(line)).rounded_sm()
+            .when(changed, |badge| badge.bg(rgb(highlight)).text_color(rgb(ink)))
+            .child(key);
         list = list.child(div().id(id).accessibility_id(id).role(Role::Label)
             .aria_label(caption.clone()).aria_value(caption)
-            .flex().flex_wrap().items_center().justify_between().gap_1()
+            .flex().flex_wrap().items_center().justify_between().gap_x_1()
             .child(title)
-            .child(div().px_2().border_1().border_color(rgb(line)).rounded_sm().child(key)));
+            .child(badge));
     }
     list
 }

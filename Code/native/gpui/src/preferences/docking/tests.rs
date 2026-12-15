@@ -80,3 +80,18 @@ fn changed_key_leads_with_both_bindings()
     assert_eq!(saved[2].2, "F5");
     assert!(!saved.iter().any(|row| row.3));
 }
+
+/// @brief 여러 키를 동시에 바꿔도 바뀐 행 안에서 순서를 유지하고 고정 키에는 강조를 붙이지 않는다.
+#[test]
+fn preview_highlights_only_the_changed_bindings_in_command_order()
+{
+    let applied = tracewave_core::DesktopShortcuts { palette: 8, region: 7, rename: 4 };
+    let draft = tracewave_core::DesktopShortcuts { palette: 9, region: 7, rename: 5 };
+    let rows = super::preview::bindings(applied, draft);
+    assert_eq!(rows.map(|(_, _, key, changed)| (key, changed)), [
+        ("적용 F8 · 초안 F9".to_owned(), true),
+        ("적용 F4 · 초안 F5".to_owned(), true),
+        ("F7".to_owned(), false),
+        ("Esc".to_owned(), false),
+    ]);
+}

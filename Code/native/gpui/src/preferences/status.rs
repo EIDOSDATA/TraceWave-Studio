@@ -95,14 +95,15 @@ impl PreferencesView
         let mut role = Role::Status;
         if self.review.is_some()
         {
-            notices.push("닫기 보류 · 미적용 환경설정".to_owned());
+            notices.push("닫기 보류 · 미적용 설정".to_owned());
+            details.push("닫기 보류 · 미적용 환경설정".to_owned());
             role = Role::Alert;
         }
         if self.saved.is_none()
         {
             notices.push("읽기 전용".to_owned());
+            details.push("읽기 전용".to_owned());
         }
-        details.extend(notices.iter().cloned());
         if let Some(rejection) = &self.keyboard.rejection
         {
             let (notice, detail) = rejection.notice(self.draft.shortcuts);

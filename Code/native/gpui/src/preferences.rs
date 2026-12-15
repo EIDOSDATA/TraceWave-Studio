@@ -241,7 +241,7 @@ impl Render for PreferencesView
         }
         let colors = system_colors(current(cx));
         let tabs = self.tabs(colors, cx);
-        super::panel().p_3().gap_2()
+        super::panel().p_2().gap(px(4.))
             .when(colors.is_none(), |panel| panel.bg(rgb(0xffffff)).text_color(rgb(0x20344c)))
             .when_some(colors, |panel, colors| panel.bg(rgb(colors.background)).text_color(rgb(colors.foreground)))
             .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx|
@@ -281,9 +281,12 @@ impl Render for PreferencesView
                     cx.notify();
                 }
             }))
-            .child(super::heading("preferences-title","환경설정".into()))
-            .child(tabs)
-            .child(div().id("preferences-body").w_full().min_h_0().flex_1().overflow_y_scroll().track_scroll(&self.body_scroll)
+            .child(div().w_full().flex_none().flex().flex_wrap().items_center().gap_2()
+                .child(super::heading("preferences-title", "환경설정".into()))
+                .child(div().min_w(px(260.)).flex_1().child(tabs)))
+            .child(div().id("preferences-body").accessibility_id("preferences-body")
+                .role(Role::TabPanel).aria_label(self.active_tab_title())
+                .w_full().min_h_0().flex_1().overflow_y_scroll().track_scroll(&self.body_scroll)
                 .child(self.content(window.scale_factor(), colors, cx)))
             .child(self.footer(colors, cx))
     }
