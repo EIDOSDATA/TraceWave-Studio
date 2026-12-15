@@ -110,6 +110,16 @@ pub(in crate::project) fn check_board_size(number: Option<f64>, field: &str) -> 
     Ok(())
 }
 
+/// @brief 수량이 양쪽 모두 주어진 경우에만 순서를 검사하고 같은 경계는 허용한다.
+pub(in crate::project) fn check_parameter_order(minimum: Option<f64>, maximum: Option<f64>, path: &str) -> Result<()>
+{
+    if minimum.zip(maximum).is_some_and(|(lower, upper)| lower > upper)
+    {
+        return Err(Error::at_path("E_UNIT", "매개변수 하한이 상한보다 큽니다.", path));
+    }
+    Ok(())
+}
+
 pub(in crate::project) fn validate(document: &Value, constraints: &mut Value, field: &str) -> Result<()>
 {
     let mut keys = BOARD_LIMITS.map(|(key, _)| key).to_vec();
@@ -155,10 +165,7 @@ pub(in crate::project) fn validate(document: &Value, constraints: &mut Value, fi
         }
         let min = quantity(&mut bound["minimum"], dimension, &format!("{path}.minimum"))?;
         let max = quantity(&mut bound["maximum"], dimension, &format!("{path}.maximum"))?;
-        if min.zip(max).is_some_and(|(lower, upper)| lower > upper)
-        {
-            return Err(Error::at_path("E_UNIT", "매개변수 하한이 상한보다 큽니다.", &path));
-        }
+        check_parameter_order(min, max, &path)?;
         validate_strings(&bound["source_refs"], &format!("{path}.source_refs"))?;
     }
     Ok(())

@@ -54,12 +54,12 @@ impl LimitMode
 
 pub(in crate::workspace::target_band) struct LimitDraft
 {
-    title: String,
-    unit: String,
+    pub(super) title: String,
+    pub(super) unit: String,
     initial_mode: LimitMode,
     mode: LimitMode,
     initial_value: String,
-    input: Entity<Note>,
+    pub(super) input: Entity<Note>,
     modes: [FocusHandle; 3],
     anchor: ScrollAnchor,
     _scroll_focus: [Subscription; 4],
@@ -95,6 +95,24 @@ impl LimitDraft
     pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
         self.modes[0].focus(window, cx);
+    }
+
+    /// @brief 직접 입력한 확정 원문과 실제 명령에서 값이 바뀌는지 여부를 함께 읽는다.
+    pub(super) fn direct_value<'a>(&self, cx: &'a gpui::App) -> Option<(&'a str, bool)>
+    {
+        if self.mode != LimitMode::Value
+        {
+            return None;
+        }
+        let entered = self.input.read(cx).committed_value()?.trim();
+        Some((entered, self.mode != self.initial_mode || entered != self.initial_value))
+    }
+
+    /// @brief 교정할 숫자에 초점을 맞추고 확정된 값만 선택한다.
+    pub(super) fn correct(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        self.focus_value(window, cx);
+        self.input.update(cx, |note, cx| note.select_for_correction(window, cx));
     }
 
     /// @brief 이미 직접 입력하는 한계의 숫자 입력란을 연다.

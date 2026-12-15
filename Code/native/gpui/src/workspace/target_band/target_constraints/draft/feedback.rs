@@ -1,29 +1,9 @@
 //! @brief 기판 한계를 적용하기 전에 잘못된 각 입력을 표시하고 첫 오류부터 교정한다.
 
 use super::{BOARD_LIMITS, ConstraintDraft, LimitDraft, LimitMode, Note, Workspace};
-use crate::workspace::input_review::input_detail;
-use gpui::{App, Context, Div, Entity, Role, Stateful, Subscription, Window, div, prelude::*, rgb};
+use super::super::alert::alert;
+use gpui::{App, Context, Div, Entity, Stateful, Subscription, Window};
 use tracewave_core::{Error, Project};
-
-/// @brief 하단의 공통 진단과 구별하고 읽기 도구에 항목명과 단위도 전달한다.
-fn alert(key: &str, title: &str, error: Error) -> Stateful<Div>
-{
-    let message = crate::core_display::error(&error);
-    let advice = if key == "reason"
-    {
-        "변경 사유를 1자 이상 512자 이내로 입력하십시오."
-    }
-    else
-    {
-        input_detail(&message)
-    };
-    let id = format!("target-rule-draft-warning-{key}");
-    let banner = div().id(id.clone()).accessibility_id(id).role(Role::Alert)
-        .aria_label(format!("{title} · {advice}")).text_sm().text_color(rgb(0x942b1b))
-        .bg(rgb(0xffeeee)).border_l_2().border_color(rgb(0x942b1b)).px_2().py_1()
-        .child(advice.to_owned());
-    crate::tool_icons::hint(banner, title, &message, None)
-}
 
 /// @brief 숨겨진 이전 수치와 입력기 조합 중인 값은 직접 입력의 오류로 표시하지 않는다.
 fn check_direct_limit(key: &str, mode: LimitMode, value: Option<&str>, unit: &str) -> Option<Error>
@@ -86,13 +66,13 @@ impl ConstraintDraft
         let error = self.limit_error(index, cx)?;
         let limit = &self.limits[index];
         let title = format!("{} ({})", limit.title, limit.unit);
-        Some(alert(BOARD_LIMITS[index], &title, error))
+        Some(alert("target-rule-draft", BOARD_LIMITS[index], &title, &error, None))
     }
 
     /// @brief 규칙 사유의 안내를 실제 입력 바로 아래에 연결한다.
     pub(super) fn reason_alert(&self, cx: &App) -> Option<Stateful<Div>>
     {
-        Some(alert("reason", "변경 사유", self.reason_error(cx)?))
+        Some(alert("target-rule-draft", "reason", "변경 사유", &self.reason_error(cx)?, None))
     }
 
     /// @brief 전체 원문이 확정된 뒤 첫 오류로 이동하고 숫자에 한해 바로 덮어쓸 수 있게 한다.
@@ -104,8 +84,7 @@ impl ConstraintDraft
         {
             if self.limit_error(index, cx).is_some()
             {
-                limit.focus_value(window, cx);
-                limit.input.update(cx, |note, cx| note.select_for_correction(window, cx));
+                limit.correct(window, cx);
                 return false;
             }
         }

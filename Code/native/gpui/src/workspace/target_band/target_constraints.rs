@@ -6,6 +6,7 @@ use serde_json::Value;
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
 
+mod alert;
 mod check;
 mod draft;
 mod draft_context;

@@ -1,7 +1,7 @@
-//! @brief 기판 한계와 규칙 사유를 개정 생성 없이 실제 저장 경로의 규칙으로 검사한다.
+//! @brief 기판 한계, 매개변수 범위와 규칙 사유를 개정 생성 없이 실제 저장 경로의 규칙으로 검사한다.
 
 use super::{BOARD_LIMITS, Error, Project, Result, Value, finite, json, unit_scale};
-use crate::project::design_edit::target::check_board_size;
+use crate::project::design_edit::target::{check_board_size, check_parameter_order};
 
 /// @brief 입력 표기와 단위 배율을 반영한 뒤 저장할 SI 값의 유한성을 확인한다.
 pub(super) fn scaled_value(value: &Value, scale: f64, path: &str) -> Result<f64>
@@ -28,6 +28,24 @@ impl Project
         let path = format!("{key}.value");
         let number = scaled_value(&json!(entered), scale, &path)?;
         check_board_size(Some(number), &path)
+    }
+
+    /// @brief 매개변수의 차원과 현재 칸의 표시 단위로 새 경계를 환산한다. 음수와 영도 허용한다.
+    pub fn desktop_parameter_bound_si(entered: &str, unit: &str, dimension: &str) -> Result<f64>
+    {
+        let scale = unit_scale(unit, dimension)
+            .ok_or_else(|| Error::at_path("E_UNIT", "수량 차원과 단위가 다릅니다.", "unit"))?;
+        scaled_value(&json!(entered), scale, "value")
+    }
+
+    /// @brief 사용자가 고친 값과 저장된 원래 값을 실제 적용과 같은 SI 기준으로 대조한다.
+    pub fn check_desktop_parameter_order(minimum: f64, maximum: f64) -> Result<()>
+    {
+        if !minimum.is_finite() || !maximum.is_finite()
+        {
+            return Err(Error::Unit("유한한 숫자를 입력하십시오."));
+        }
+        check_parameter_order(Some(minimum), Some(maximum), "parameter_bounds")
     }
 
     /// @brief 입력 화면과 요청 검증에 같은 공백·문자 수·널 문자 기준을 적용한다.

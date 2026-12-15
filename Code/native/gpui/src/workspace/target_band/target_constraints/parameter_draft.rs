@@ -9,12 +9,17 @@ use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
+mod feedback;
+
+use feedback::Feedback;
+
 const LIMITS: [&str; 2] = ["minimum", "maximum"];
 
 pub(super) struct ParameterDraft
 {
     pub(super) command: Uuid,
     name: String,
+    feedback: Feedback,
     limits: [LimitDraft; LIMITS.len()],
     integer_allowed: bool,
     initial_integer: bool,
@@ -27,6 +32,7 @@ pub(super) struct ParameterDraft
 
 impl ParameterDraft
 {
+    /// @brief 매개변수의 원래 두 한계와 표시 단위, 변경 전에 선택한 목표를 유지한다.
     pub(super) fn new(selection: &Value, scroll: ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let fields = &selection["fields"];
@@ -39,15 +45,31 @@ impl ParameterDraft
         let actions_anchor = ScrollAnchor::for_handle(scroll);
         let scroll_focus = scroll_focus(&reason.read(cx).focus.clone(), &actions_anchor, window, cx);
         limits[0].focus(window, cx);
-        Self { command: Uuid::new_v4(), name, limits, integer_allowed, initial_integer, integer: initial_integer,
-            integer_focus: cx.focus_handle().tab_index(150).tab_stop(true), reason, actions_anchor, _scroll_focus: scroll_focus }
+        Self
+        {
+            command: Uuid::new_v4(),
+            name,
+            feedback: Feedback::new(selection, &limits, &reason, cx),
+            limits,
+            integer_allowed,
+            initial_integer,
+            integer: initial_integer,
+            integer_focus: cx.focus_handle().tab_index(150).tab_stop(true),
+            reason,
+            actions_anchor,
+            _scroll_focus: scroll_focus,
+        }
     }
 
+    /// @brief 하한과 상한의 순서 오류는 양쪽에, 수치와 사유 오류는 해당 칸에 표시한다.
     pub(super) fn render(&self, context: Div, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
-        let limits = div().flex().flex_wrap().gap_2().children(self.limits.iter().enumerate().map(|(index, limit)| {
+        let issues = self.issues(cx);
+        let limits = div().flex().flex_wrap().gap_2().children(self.limits.iter().enumerate().map(|(index, limit)|
+        {
             limit.render(LIMITS[index], 120 + index as isize * 5,
                 move |view, mode, window, cx| view.set_parameter_limit_mode(index, mode, window, cx), cx)
+                .when_some(issues.limit_alert(index, limit), |card, alert| card.border_color(rgb(0x942b1b)).child(alert))
         }));
         let integer_text = if self.integer { "정수 제약 사용 중" } else { "정수 제약 사용" };
         div().w_full().flex().flex_col().gap_2().child(section_title("목표 매개변수 제약 편집"))
@@ -64,8 +86,10 @@ impl ParameterDraft
                 "정수 제약은 무차원 매개변수에서 설정할 수 있습니다.".to_owned())))
             .child(div().id("target-parameter-draft-actions").anchor_scroll(Some(self.actions_anchor.clone())).flex().flex_col().gap_2()
                 .child(self.reason.clone())
+                .when_some(issues.reason_alert(), |panel, alert| panel.child(alert))
                 .when_some(error, |panel, error| panel.child(div().id("target-parameter-draft-error")
-                    .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+                    .accessibility_id("target-parameter-draft-error").role(Role::Alert)
+                    .aria_label(error.to_owned()).child(crate::workspace::input_review::input_detail(error).to_owned())))
                 .child(div().flex().gap_2()
                     .child(control("target-parameter-draft-apply", "매개변수 제약 적용", 171)
                         .on_click(cx.listener(|view, _, window, cx| view.apply_target_parameter_constraint(window, cx))))
@@ -85,6 +109,7 @@ impl ParameterDraft
 
     pub(super) fn set_mode(&mut self, index: usize, mode: LimitMode, window: &mut Window, cx: &mut Context<Workspace>)
     {
+        self.feedback.mode_selected(index);
         self.limits[index].set_mode(mode, window, cx);
     }
 

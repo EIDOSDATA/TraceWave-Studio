@@ -123,6 +123,8 @@ impl Project
                 }).collect::<Vec<_>>();
             json!({"id":parameter["id"],"name":parameter["name"],"expression":parameter["expression"]["text"],
                 "bindings":bindings,"related_conductors":super::parameter_edit::related_conductors(&document, parameter["id"].as_str().unwrap_or_default()),
+                "limits_si":{"minimum":view.original.map(|saved| &saved["minimum"]["value_si"]),
+                    "maximum":view.original.map(|saved| &saved["maximum"]["value_si"])},
                 "evaluated":{"value":value,"unit":unit,"dimension":quantity["dimension"],"display_note":note,"status":quantity["status"],
                     "sources":quantity["source_refs"]},"fields":view.fields()?,"exists":view.original.is_some()})
         }

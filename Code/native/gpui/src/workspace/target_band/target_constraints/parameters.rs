@@ -401,18 +401,24 @@ impl Workspace
             {
                 if let Some(parameters) = &mut rules.parameters
                 {
-                    let result = (|| {
-                        let draft = parameters.draft.as_ref().ok_or(Error::Conflict("열린 매개변수 제약 초안이 없습니다."))?;
+                    let result = (||
+                    {
+                        let draft = parameters.draft.as_mut().ok_or(Error::Conflict("열린 매개변수 제약 초안이 없습니다."))?;
                         let expected = uuid(&parameters.report["revision_id"]).ok_or(Error::Integrity("매개변수 제약의 저장 개정이 없습니다."))?;
                         let target = uuid(&parameters.report["target_id"]).ok_or(Error::Integrity("제약을 작성할 목표가 없습니다."))?;
                         let parameter = uuid(&parameters.report["selection"]["id"]).ok_or(Error::Integrity("제약을 작성할 매개변수가 없습니다."))?;
                         let (values, reason) = draft.changes(cx)?;
+                        if !draft.check_inputs(window, cx)
+                        {
+                            return Ok(None);
+                        }
                         let receipt = self.project.apply_desktop_parameter_constraint(expected, target, parameter, draft.command, &values, &reason)?;
-                        Ok::<_, Error>((target, receipt.new_revision))
+                        Ok::<_, Error>(Some((target, receipt.new_revision)))
                     })();
                     match result
                     {
-                        Ok((target, revision)) =>
+                        Ok(None) => rules.error = None,
+                        Ok(Some((target, revision))) =>
                         {
                             parameters.draft = None;
                             rules.error = None;

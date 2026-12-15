@@ -113,3 +113,50 @@ fn integer_and_unknown_limits_are_independent()
         assert_eq!(check(&report, target, "parameter_integer")["status"], status);
     }
 }
+
+/// @brief 단위가 다른 두 한계를 저장해도 원래 SI 수량으로 교정 여부를 판정한다.
+#[test]
+fn parameter_editor_retains_exact_saved_limits_for_mixed_units()
+{
+    let root = tempfile::tempdir().unwrap();
+    let (mut project, target) = prepared(&root.path().join("다른 한계 단위"), "length", "mm", 0.001);
+    let first = project.head();
+    let before = project.history_status().undo_count;
+    let read = project.desktop_saved_target_parameter_constraints(first, target, Some(PARAMETER)).unwrap();
+    assert_eq!(read["selection"]["limits_si"], json!({"minimum":null, "maximum":null}));
+    let values = json!({
+        "minimum.mode":"value", "minimum.value":"1", "maximum.mode":"value",
+        "maximum.unit":"um", "maximum.value":"1250",
+    });
+    let receipt = project.apply_desktop_parameter_constraint(first, target, PARAMETER,
+        Uuid::new_v4(), &values, REASON).unwrap();
+    project.save(receipt.new_revision).unwrap();
+    let saved = project.read_revision(receipt.new_revision).unwrap();
+    let report = project.desktop_saved_target_parameter_constraints(receipt.new_revision, target, Some(PARAMETER)).unwrap();
+    let source = &saved["targets"][0]["constraints"]["parameter_bounds"][0];
+    let limits = &report["selection"]["limits_si"];
+    for key in ["minimum", "maximum"]
+    {
+        assert_eq!(limits[key], source[key]["value_si"]);
+    }
+    let upper = limits["maximum"].as_f64().unwrap();
+    let lower = Project::desktop_parameter_bound_si("1.25", "mm", "length").unwrap();
+    Project::check_desktop_parameter_order(lower, upper).unwrap();
+    let over = Project::desktop_parameter_bound_si("1.251", "mm", "length").unwrap();
+    assert!(Project::check_desktop_parameter_order(over, upper).is_err());
+    assert_eq!(project.head(), receipt.new_revision);
+    assert_eq!(project.history_status().undo_count, before + 1);
+}
+
+/// @brief 매개변수 경계는 기판 치수와 다르게 음수·영을 허용하고 수량 차원을 확인한다.
+#[test]
+fn parameter_bounds_accept_signed_values_but_require_matching_dimensions()
+{
+    let negative = Project::desktop_parameter_bound_si("-1_0", "1", "dimensionless").unwrap();
+    assert_eq!(negative, -10.0);
+    Project::check_desktop_parameter_order(negative, 0.0).unwrap();
+    Project::check_desktop_parameter_order(0.0, 0.0).unwrap();
+    assert!(Project::desktop_parameter_bound_si("1", "GHz", "length").is_err());
+    assert!(Project::desktop_parameter_bound_si("1e308", "GHz", "frequency").is_err());
+    assert!(Project::check_desktop_parameter_order(f64::NAN, 1.0).is_err());
+}
