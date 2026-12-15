@@ -1,6 +1,6 @@
 //! @brief 설치 환경 선택과 검토 결과를 원본 해석 기록과 함께 배치한다.
 
-use super::{Action, ScenarioEditor, Workspace, control, label, named_control, section_title};
+use super::{Action, ScenarioEditor, Workspace, control, label, named_control_frame, section_title};
 use gpui::{Context, Div, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px, relative, rgb};
 
 /// @brief 일반 버튼의 이름에 선택 상태를 담고 UI 자동화 호출을 유지한다.
@@ -161,8 +161,9 @@ impl ScenarioEditor
                 (false, true) => "후보 · 선택됨",
                 (false, false) => "저장됨",
             };
-            let title = format!("{} · {state}", self.source.describe(id));
-            named_control(format!("scenario-select-{key}"), title, index as isize + 1)
+            let title = format!("{} · {state}", item.description());
+            named_control_frame(format!("scenario-select-{key}"), title, index as isize + 1)
+                .child(format!("{} · {state}", item.list_name()))
                 .when(selected, |button| button.bg(rgb(0xdceaf8)).border_color(rgb(0x125ca5)))
                 .on_click(cx.listener(move |workspace, _, window, cx|
                 {
@@ -171,8 +172,11 @@ impl ScenarioEditor
         });
         area().child(section_title("설치 환경"))
             .children(choices)
-            .when(self.source.choices.len() > 1, |panel| panel.child(div().id("scenario-reason-row")
-                .anchor_scroll(Some(self.reason_anchor.clone())).child(self.reason.clone())))
+            .when(self.source.choices.len() > 1, |panel|
+            {
+                let row = div().id("scenario-reason-row").w_full().child(self.reason.clone());
+                panel.child(self.reason_target.track(&self.scroll, row))
+            })
     }
 
     /// @brief 검토 전에는 활성화 명령을 제공하지 않는다.
@@ -190,10 +194,17 @@ impl ScenarioEditor
         };
         div().w_full().flex().flex_wrap().gap_2()
             .child(primary.track_focus(&self.action_focus).bg(rgb(0xdceaf8)))
+            .when_some(self.installation_candidate().filter(|_| self.review.is_none()), |bar, id| bar
+                .child(control("scenario-open-installation", "선택한 설치 조건 열기", 22)
+                    .track_focus(&self.conditions_focus)
+                    .on_click(cx.listener(move |workspace, _, window, cx|
+                    {
+                        workspace.open_selected_conditions(id, window, cx);
+                    }))))
             .when(self.source.choices.len() > 1 && self.review.is_none(), |bar| bar
-                .child(button("scenario-new", "새 설치 시나리오", 22, Action::New, cx)))
+                .child(button("scenario-new", "새 설치 시나리오", 23, Action::New, cx)))
             .when(self.review.is_some() && self.applied.is_none(), |bar| bar
                 .child(button("scenario-edit", "선택으로 돌아가기", 22, Action::Edit, cx)))
-            .child(button("scenario-close", "설계로 돌아가기", 23, Action::Close, cx))
+            .child(button("scenario-close", "설계로 돌아가기", 24, Action::Close, cx))
     }
 }

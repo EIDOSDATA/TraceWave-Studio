@@ -1,15 +1,17 @@
 //! @brief 활성 설치 시나리오의 선택, 검토, 전환 및 저장을 개별 동작으로 처리한다.
 
-use super::{Pane, Workspace, control, label, named_control, scroll_focus, section_title};
+use super::{Pane, Workspace, control, label, named_control_frame, scroll_focus, section_title};
 use crate::note::Note;
+use crate::scroll_target::Target;
 use gpui::{
-    App, Context, Div, Entity, FocusHandle, ScrollAnchor, ScrollHandle, SharedString,
-    Stateful, Subscription, Window, prelude::*,
+    App, Context, Div, Entity, FocusHandle, ScrollHandle, SharedString,
+    Stateful, Window, prelude::*,
 };
 use model::{Baseline, Review, Selection};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
+mod conditions;
 mod creation;
 mod create_view;
 mod draft;
@@ -54,10 +56,10 @@ pub(super) struct ScenarioEditor
     error: Option<String>,
     return_focus: Option<FocusHandle>,
     action_focus: FocusHandle,
+    conditions_focus: FocusHandle,
     stay_focus: FocusHandle,
     scroll: ScrollHandle,
-    reason_anchor: ScrollAnchor,
-    _reveal: Subscription,
+    reason_target: Target,
 }
 
 impl ScenarioEditor
@@ -87,16 +89,26 @@ impl ScenarioEditor
         {
             return Err(Error::Conflict("설계에서 열린 편집을 마친 뒤 설치 시나리오를 여십시오."));
         }
+        Self::from_saved(workspace, None, window.focused(cx), window, cx)
+    }
+
+    /// @brief 설계에서 진입하면 활성 환경을, 설치 조건에서 돌아오면 방금 확인한 후보를 선택한다.
+    pub(super) fn from_saved(workspace: &Workspace, candidate: Option<Uuid>, return_focus: Option<FocusHandle>,
+        window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
+    {
         let source = Baseline::read(&workspace.project)?;
-        let selected = source.select(&workspace.project, source.active)?;
-        let return_focus = window.focused(cx);
+        let selected = source.select(&workspace.project, candidate.or(source.active))?;
         let scroll = ScrollHandle::new();
-        let reason_anchor = ScrollAnchor::for_handle(scroll.clone());
         let reason = cx.new(|cx| Note::new("scenario-reason", "전환 사유", cx).with_tab_index(20));
         let focus = reason.read(cx).focus.clone();
-        let reveal = scroll_focus(&focus, &reason_anchor, window, cx);
+        let reason_target = Target::new(focus.clone(), window, cx);
         let action_focus = cx.focus_handle().tab_index(21).tab_stop(true);
-        if source.choices.len() == 1
+        let conditions_focus = cx.focus_handle().tab_index(22).tab_stop(true);
+        if candidate.is_some()
+        {
+            conditions_focus.focus(window, cx);
+        }
+        else if source.choices.len() == 1
         {
             action_focus.focus(window, cx);
         }
@@ -122,10 +134,10 @@ impl ScenarioEditor
             error: None,
             return_focus,
             action_focus,
+            conditions_focus,
             stay_focus: cx.focus_handle().tab_index(1).tab_stop(true),
             scroll,
-            reason_anchor,
-            _reveal: reveal,
+            reason_target,
         })
     }
 

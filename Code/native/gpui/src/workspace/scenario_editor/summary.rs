@@ -4,6 +4,9 @@ use super::{ScenarioEditor, label, section_title};
 use gpui::{Div, div, prelude::*};
 use serde_json::Value;
 
+#[cfg(test)]
+mod tests;
+
 /// @brief 목록이 없는 항목은 빈 목록으로 처리한다.
 fn rows(value: &Value) -> &[Value]
 {
@@ -14,6 +17,32 @@ fn rows(value: &Value) -> &[Value]
 fn text(value: &Value) -> &str
 {
     value.as_str().unwrap_or("미정")
+}
+
+/// @brief 설치 조건의 원문을 유지하고 온습도는 저장 수치와 표시 단위를 한 번씩만 읽는다.
+/// @details 물리 범위 검증은 코어가 맡는다. 명시적인 미정과 형식이나 단위가 맞지 않는 응답을 구별한다.
+fn condition_value(field: &Value) -> String
+{
+    let key = field["key"].as_str();
+    match field.get("value")
+    {
+        Some(Value::Null) => "미정".to_owned(),
+        Some(Value::String(value)) if field["unit"].is_null() && !matches!(key, Some("temperature" | "humidity")) =>
+        {
+            value.clone()
+        }
+        Some(Value::Object(value)) if value.len() == 2 && value.get("unit") == field.get("unit") =>
+        {
+            let number = value.get("number").and_then(Value::as_number);
+            match (key, field["unit"].as_str(), number)
+            {
+                (Some("temperature"), Some("degC"), Some(number)) => format!("{number} °C"),
+                (Some("humidity"), Some("%"), Some(number)) => format!("{number} %"),
+                _ => "값 확인 필요".to_owned(),
+            }
+        }
+        _ => "값 확인 필요".to_owned(),
+    }
 }
 
 /// @brief 외부 물체의 해석 요청 수와 지원 여부는 별개로 표시한다.
@@ -73,12 +102,7 @@ impl ScenarioEditor
         {
             for field in rows(&conditions["fields"])
             {
-                let value = match &field["value"]
-                {
-                    Value::Null => "미정".to_owned(),
-                    Value::String(value) => value.clone(),
-                    value => format!("{value} {}", field["unit"].as_str().unwrap_or_default()),
-                };
+                let value = condition_value(field);
                 let key = text(&field["key"]);
                 let title = crate::core_display::caption(key, text(&field["label"]));
                 pane = pane.child(label(format!("scenario-condition-{key}"), format!("{title}  {value}")));

@@ -3,8 +3,8 @@
 use super::model::{Fields, KEYS, Source, field};
 use super::{Workspace, label, section_title};
 use crate::note::Note;
-use crate::workspace::scroll_focus;
-use gpui::{App, Context, Div, Entity, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*};
+use crate::scroll_target::Target;
+use gpui::{App, Context, Div, Entity, ScrollHandle, Window, div, prelude::*};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use tracewave_core::{Error, Result};
@@ -13,14 +13,14 @@ use tracewave_core::{Error, Result};
 struct Input
 {
     note: Entity<Note>,
-    anchor: ScrollAnchor,
-    _watch: Subscription,
+    target: Target,
 }
 
 /// @brief 편집 중인 여섯 조건과 이름·사유를 저장된 값과 구분한다.
 pub(super) struct Draft
 {
     inputs: BTreeMap<&'static str, Input>,
+    scroll: ScrollHandle,
 }
 
 /// @brief 동일한 필드 이름과 표시 단위를 입력·검토·진단에서 공유한다.
@@ -57,25 +57,26 @@ impl Draft
             let initial = source.fields.values.get(key).cloned().unwrap_or_default();
             let note = cx.new(|cx| Note::new(format!("installation-{key}"), title, cx)
                 .with_value(initial).select_initial_value().with_tab_index(20 + index as isize));
-            let anchor = ScrollAnchor::for_handle(scroll.clone());
-            let watch = scroll_focus(&note.read(cx).focus.clone(), &anchor, window, cx);
+            let target = Target::new(note.read(cx).focus.clone(), window, cx);
             inputs.insert(key, Input
             {
                 note,
-                anchor,
-                _watch: watch,
+                target,
             });
         }
         Self
         {
             inputs,
+            scroll: scroll.clone(),
         }
     }
 
     /// @brief 시나리오를 바꾸거나 편집을 재개하면 이름부터 순회할 수 있게 한다.
     pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        self.inputs["name"].note.read(cx).focus.clone().focus(window, cx);
+        let target = &self.inputs["name"].target;
+        target.request();
+        target.focus.focus(window, cx);
     }
 
     /// @brief IME 조합 중인 입력이 남아 있으면 명령을 발행하지 않는다.
@@ -98,12 +99,12 @@ impl Draft
         })
     }
 
-    /// @brief 스크롤 위치는 각 입력란에 독립적으로 연결한다.
-    fn input(&self, key: &str) -> Stateful<Div>
+    /// @brief 초점이 가려진 만큼만 스크롤해 작은 창에서도 후보 이름과 활성 상태가 함께 보이게 한다.
+    fn input(&self, key: &str) -> Div
     {
         let input = &self.inputs[key];
-        div().id(format!("installation-row-{key}")).min_w_0().w_full()
-            .anchor_scroll(Some(input.anchor.clone())).child(input.note.clone())
+        let row = div().id(format!("installation-row-{key}")).min_w_0().w_full().child(input.note.clone());
+        input.target.track(&self.scroll, row)
     }
 
     /// @brief 방향과 환경, 온도와 습도는 창이 충분히 넓을 때만 좌우로 배치한다.

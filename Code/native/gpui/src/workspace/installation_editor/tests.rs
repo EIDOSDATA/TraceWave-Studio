@@ -38,6 +38,33 @@ fn project() -> (Folder, Project)
     (Folder(path), project)
 }
 
+/// @brief 같은 이름의 후보라도 선택한 ID만 열고 오래된 개정과 없는 ID에서 활성 환경으로 건너뛰지 않는다.
+#[test]
+fn candidate_conditions_follow_the_selected_id_and_saved_revision()
+{
+    let (_folder, mut project) = project();
+    let revision = project.saved_revision();
+    let source = Source::for_candidate(&project, revision, OTHER).unwrap();
+    assert_eq!(source.scenario, OTHER);
+    assert_eq!(source.selection["active_scenario_id"], json!(ACTIVE));
+    assert_eq!(source.selection["source_refs"], json!(["도면 B"]));
+    assert!(Source::for_candidate(&project, revision, Uuid::new_v4()).is_err());
+    assert!(Source::for_candidate(&project, Uuid::new_v4(), OTHER).is_err());
+    assert_eq!(project.history_status().undo_count, 0);
+    let mut fields = source.fields.clone();
+    fields.values.insert("temperature", "23.5".to_owned());
+    fields.reason = "비활성 환경의 온도 확인".to_owned();
+    let review = source.review(&project, fields.clone()).unwrap();
+    let applied = review.apply(&mut project, &fields).unwrap();
+    assert!(Source::for_candidate(&project, revision, OTHER).is_err());
+    assert!(Source::for_candidate(&project, applied, OTHER).is_err());
+    project.save(applied).unwrap();
+    assert!(Source::for_candidate(&project, revision, OTHER).is_err());
+    let saved = Source::for_candidate(&project, applied, OTHER).unwrap();
+    assert_eq!(saved.fields.values["temperature"], "23.5");
+    assert_eq!(saved.selection["active_scenario_id"], json!(ACTIVE));
+}
+
 /// @brief 미정값과 범위 오류, 영으로 반올림되는 입력 및 검토 후 변경을 구별한다.
 #[test]
 fn missing_or_invalid_values_do_not_change_the_revision()

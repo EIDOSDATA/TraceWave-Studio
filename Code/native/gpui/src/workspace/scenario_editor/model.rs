@@ -9,6 +9,30 @@ pub(super) struct Choice
 {
     pub id: Option<Uuid>,
     pub name: String,
+    repeated: bool,
+}
+
+impl Choice
+{
+    /// @brief 속성·검토·접근성 정보는 설치 시나리오의 이름과 전체 식별자를 함께 제공한다.
+    pub(super) fn description(&self) -> String
+    {
+        match self.id
+        {
+            Some(id) => format!("{} · {id}", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    /// @brief 목록에서는 이름이 같은 후보에만 식별자를 덧붙여 상태를 한눈에 읽게 한다.
+    pub(super) fn list_name(&self) -> String
+    {
+        if self.repeated
+        {
+            return self.description();
+        }
+        self.name.clone()
+    }
 }
 
 /// @brief 선택은 현재 개정이나 실제 활성 환경을 바꾸지 않는 조회다.
@@ -48,6 +72,7 @@ impl Baseline
             .find(|field| field["key"] == "active_scenario_id")
             .ok_or(Error::Schema("활성 설치 환경 선택지가 없습니다."))?;
         let mut choices = Vec::new();
+        let mut names = std::collections::HashMap::new();
         for item in field["choices"].as_array().into_iter().flatten()
         {
             let name = item["label"].as_str().ok_or(Error::Schema("설치 환경 이름이 없습니다."))?;
@@ -57,11 +82,17 @@ impl Baseline
                 Some(value) => Some(value.parse().map_err(|_| Error::Schema("설치 환경 ID가 잘못됐습니다."))?),
                 None => return Err(Error::Schema("설치 환경 선택값이 없습니다.")),
             };
+            *names.entry(name).or_insert(0_usize) += 1;
             choices.push(Choice
             {
                 id,
                 name: name.to_owned(),
+                repeated: false,
             });
+        }
+        for item in &mut choices
+        {
+            item.repeated = names[item.name.as_str()] > 1;
         }
         let active = choices.iter().find(|item| report["active_scenario_id"] == json!(item.id))
             .ok_or(Error::Schema("저장한 활성 설치 환경을 목록에서 찾을 수 없습니다."))?.id;
@@ -81,11 +112,7 @@ impl Baseline
         {
             return "목록에서 찾을 수 없음".to_owned();
         };
-        match id
-        {
-            Some(id) => format!("{} · {id}", choice.name),
-            None => choice.name.clone(),
-        }
+        choice.description()
     }
 
     /// @brief 선택 후보의 설치 조건과 물체를 같은 개정에서 조회한다.

@@ -8,6 +8,7 @@ use model::{Review, Source};
 use std::rc::Rc;
 use uuid::Uuid;
 
+mod candidate;
 mod departure;
 mod details;
 mod draft;
@@ -29,6 +30,7 @@ pub(super) struct InstallationEditor
     error: Option<String>,
     departure: Option<departure::Departure>,
     return_focus: Option<FocusHandle>,
+    from_scenario: bool,
     action_focus: FocusHandle,
     stay_focus: FocusHandle,
     scroll: ScrollHandle,
@@ -55,7 +57,7 @@ impl InstallationEditor
     }
 
     /// @brief 선택한 설치 조건만 입력기에 복사한다. 기판 도형은 기존 작업 영역의 원본을 공유한다.
-    fn new(source: Source, workspace: &Workspace, return_focus: Option<FocusHandle>,
+    fn new(source: Source, workspace: &Workspace, return_focus: Option<FocusHandle>, from_scenario: bool,
         window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         let scroll = ScrollHandle::new();
@@ -72,6 +74,7 @@ impl InstallationEditor
             error: None,
             departure: None,
             return_focus,
+            from_scenario,
             action_focus: cx.focus_handle().tab_index(40).tab_stop(true),
             stay_focus: cx.focus_handle().tab_index(1).tab_stop(true),
             scroll,
@@ -124,8 +127,9 @@ impl Workspace
             {
                 let focus = self.installation_editor.as_ref()
                     .map_or_else(|| window.focused(cx), |editor| editor.return_focus.clone());
+                let from_scenario = self.installation_editor.as_ref().is_some_and(InstallationEditor::from_scenario);
                 self.cancel_board_drag(cx);
-                self.installation_editor = Some(InstallationEditor::new(source, self, focus, window, cx));
+                self.installation_editor = Some(InstallationEditor::new(source, self, focus, from_scenario, window, cx));
                 self.error = None;
             }
             Err(error) =>

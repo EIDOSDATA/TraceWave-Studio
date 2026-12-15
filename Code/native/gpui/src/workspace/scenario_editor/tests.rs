@@ -43,6 +43,18 @@ fn example() -> (Folder, Project)
     (folder, project)
 }
 
+/// @brief 목록의 동일한 두 이름은 전체 ID로 구별하고 기준 기판에는 임의의 ID를 붙이지 않는다.
+#[test]
+fn matching_scenario_names_remain_distinct_in_the_list()
+{
+    let (_folder, project) = example();
+    let baseline = Baseline::read(&project).unwrap();
+    let title = |id| baseline.choices.iter().find(|choice| choice.id == id).unwrap().list_name();
+    assert_eq!(title(Some(FIRST)), format!("설치 시험 · {FIRST}"));
+    assert_eq!(title(Some(SECOND)), format!("설치 시험 · {SECOND}"));
+    assert_eq!(title(None), baseline.describe(None));
+}
+
 /// @brief 미리 본 후보의 ID·출처와 저장한 활성 상태가 섞이지 않는다.
 #[test]
 fn selection_and_review_do_not_activate_the_candidate()

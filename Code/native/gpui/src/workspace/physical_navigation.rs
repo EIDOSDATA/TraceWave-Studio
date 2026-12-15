@@ -97,8 +97,25 @@ impl Workspace
     /// @brief 이전 화면의 지연된 입력과 두 번 실행된 전환 명령은 무시한다.
     fn switch_physical_page(&mut self, from: Page, to: Page, window: &mut Window, cx: &mut Context<Self>)
     {
+        let confirmation = match from
+        {
+            Page::Scenario => self.scenario_editor.as_ref().and_then(|editor| editor.confirmation_focus()),
+            Page::Installation => self.installation_editor.as_ref().and_then(|editor| editor.confirmation_focus()),
+            _ => None,
+        };
+        if let Some(stay) = confirmation
+        {
+            stay.focus(window, cx);
+            return;
+        }
         if from == to
         {
+            return;
+        }
+        if from == Page::Scenario && to == Page::Installation
+            && let Some(id) = self.scenario_editor.as_ref().and_then(|editor| editor.installation_candidate())
+        {
+            self.open_selected_conditions(id, window, cx);
             return;
         }
         let allowed = match from
@@ -111,6 +128,12 @@ impl Workspace
         };
         if !allowed || self.project.head() != self.project.saved_revision()
         {
+            return;
+        }
+        if from == Page::Installation && to == Page::Scenario
+            && self.installation_editor.as_ref().is_some_and(|editor| editor.from_scenario())
+        {
+            self.return_to_scenario(window, cx);
             return;
         }
         let origin = match from
