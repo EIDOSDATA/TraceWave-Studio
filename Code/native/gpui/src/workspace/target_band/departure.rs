@@ -168,9 +168,10 @@ impl Workspace
             {
                 editor.renew_property_review();
             }
-            else if draft.owner.editor == Editor::PortExcitation && let Some(ports) = &mut self.port_view
+            else if matches!(draft.owner.editor, Editor::PortExcitation | Editor::PortTerminals)
+                && let Some(ports) = &mut self.port_view
             {
-                ports.renew_excitation_controls();
+                ports.renew_port_controls();
             }
             if draft.owner.editor == Editor::ObjectName
             {

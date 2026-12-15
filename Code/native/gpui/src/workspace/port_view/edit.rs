@@ -276,6 +276,10 @@ impl Workspace
                 }
                 Err(error) =>
                 {
+                    if let Some(draft) = &mut view.terminal_draft
+                    {
+                        draft.reject(window, cx);
+                    }
                     if let Some(draft) = &mut view.excitation_draft
                     {
                         view.error = Some(draft.reject(id, &error, window, cx));

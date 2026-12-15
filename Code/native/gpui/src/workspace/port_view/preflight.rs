@@ -234,6 +234,10 @@ impl Workspace
 
     fn open_port_preflight_input(&mut self, revision: Uuid, port: Uuid, input: Input, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.has_input_review() || self.port_view.as_ref().is_some_and(|ports| ports.editing())
+        {
+            return;
+        }
         if self.project.head() != revision || self.project.saved_revision() != revision
             || self.port_view.as_ref().and_then(|view| view.selected) != Some(port)
         {

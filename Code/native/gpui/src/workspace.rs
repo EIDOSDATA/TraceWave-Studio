@@ -728,6 +728,10 @@ impl Workspace
                 .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape"
                     {
+                        if event.is_held || event.keystroke.modifiers.modified()
+                        {
+                            return;
+                        }
                         if !view.cancel_port_terminal_pick(window, cx)
                         {
                             view.cancel_board_drag(cx);

@@ -8,7 +8,14 @@ use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
+mod actions;
 mod candidates;
+mod departure;
+mod panel;
+#[cfg(test)]
+mod tests;
+
+use actions::Action;
 
 const PAGE_SIZE: usize = 8;
 const TERMINALS: [(&str, &str); 2] = [
@@ -20,6 +27,9 @@ pub(super) struct TerminalDraft
     port: Uuid,
     revision: Uuid,
     command: Uuid,
+    generation: Uuid,
+    rejected: Option<usize>,
+    name_focus: Option<FocusTarget>,
     name: String,
     new_name: Option<Input>,
     original: [Option<Uuid>; 2],
@@ -42,6 +52,7 @@ impl TerminalDraft
         self.new_name.is_some()
     }
 
+    /// @brief 이름과 단자의 원본을 별도로 보관하고 단자 편집과 같은 패널에서 초점을 추적한다.
     fn new(port: &Value, revision: Uuid, create: bool, window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
     {
         let id = uuid(&port["id"]).ok_or(Error::Integrity("편집할 포트의 ID가 없습니다."))?;
@@ -53,11 +64,23 @@ impl TerminalDraft
         }).collect();
         let name = text(&port["name"]).to_owned();
         let new_name = create.then(|| Input::new("new-port-name", "포트 표시 이름".to_owned(), name.clone(), 91, cx));
-        Ok(Self { port: id, revision, command: Uuid::new_v4(), name, new_name,
+        let name_focus = new_name.as_ref().map(|input|
+        {
+            let handle = input.render().read(cx).focus.clone();
+            FocusTarget::observe(handle, window, cx, |view, window|
+            {
+                view.inspection_scroll(window.viewport_size().width).unwrap_or(&view.scroll)
+            })
+        });
+        Ok(Self
+        {
+            port: id, revision, command: Uuid::new_v4(), name, new_name, name_focus,
+            generation: Uuid::new_v4(), rejected: None,
             original: terminals, terminals, choices, active: None, drawing_pick: false, offset: 0,
-            side_focus: [92, 93].map(|order| FocusTarget::new(order, window, cx)),
-            previous: FocusTarget::new(96, window, cx), next: FocusTarget::new(97, window, cx),
-            candidates: std::array::from_fn(|i| FocusTarget::new(98 + i as isize, window, cx)) })
+            side_focus: [92, 93].map(|order| FocusTarget::port(order, window, cx)),
+            previous: FocusTarget::port(96, window, cx), next: FocusTarget::port(97, window, cx),
+            candidates: std::array::from_fn(|i| FocusTarget::port(98 + i as isize, window, cx)),
+        })
     }
 
     fn name(&self, id: Option<Uuid>) -> &str
@@ -90,48 +113,6 @@ impl TerminalDraft
         }
         Ok(Value::Object(values))
     }
-
-    pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
-    {
-        let create = self.new_name.is_some();
-        let committed = self.new_name.as_ref().is_none_or(|name| name.committed(cx).is_ok());
-        div().w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
-            .child(section_title(if create { "새 집중 포트" } else { "급전 단자 편집" }))
-            .child(label("port-terminal-draft-port", if create { format!("새 급전 ID {}", self.port) } else { format!("{} · {}", self.name, self.port) }))
-            .when_some(self.new_name.as_ref(), |panel, name| panel.child(name.render())
-                .child(label("port-terminal-new-details", "저항, 유효 대역과 급전 영역은 미정으로 시작합니다.".to_owned())))
-            .children(TERMINALS.into_iter().enumerate().map(|(side, (_, title))| {
-                let id = self.terminals[side];
-                div().flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
-                    .child(label(format!("port-terminal-draft-{side}"), format!("{title} · {}", self.name(id))))
-                    .when_some(id, |row, id| row.child(label(format!("port-terminal-draft-id-{side}"), id.to_string())))
-                    .child(div().flex().child(self.side_focus[side].track(named_control(format!("port-terminal-draft-choose-{side}"), format!("{title} 선택"), 92 + side as isize)
-                        .aria_selected(self.active == Some(side))
-                        .on_click(cx.listener(move |view, _, _, cx| view.open_port_terminal_choices(side, cx))))))
-            }))
-            .when_some(self.active, |panel, side| panel.child(self.choices_panel(side, cx)))
-            .when(self.terminals != self.original, |panel| panel
-                .child(label("port-terminal-draft-status", "변경한 단자는 저장한 뒤 양단 연결을 다시 검사하십시오.".to_owned()))
-                .child(div().flex().child(control("port-terminal-draft-reset", "단자 선택 되돌리기", 107)
-                    .on_click(cx.listener(|view, _, window, cx| view.reset_port_terminal_selection(window, cx))))))
-            .when_some(error, |panel, error| panel.child(div().id("port-terminal-draft-error")
-                .accessibility_id("port-terminal-draft-error").role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(control("port-terminal-draft-apply", if create { "새 포트 적용" } else { "포트 단자 적용" }, 108)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_port_terminal_draft(window, cx))))
-                .child(control("port-terminal-draft-cancel", "취소", 109)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_editor(window, cx)))))
-            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                if committed && event.keystroke.key == "escape"
-                {
-                    if !view.cancel_port_terminal_pick(window, cx) && !view.close_port_candidates(window, cx)
-                    {
-                        view.cancel_port_editor(window, cx);
-                    }
-                    cx.stop_propagation();
-                }
-            }))
-    }
 }
 
 impl Workspace
@@ -139,7 +120,11 @@ impl Workspace
     /// @brief 공용 편집의 초기값에 안정 ID를 부여하고 같은 양단 선택에서 새 포트를 연다.
     pub(super) fn begin_new_port(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(view) = &mut self.port_view
+        if self.has_input_review()
+        {
+            return;
+        }
+        if let Some(view) = self.port_view.as_mut().filter(|view| !view.editing())
         {
             let result = (|| {
                 let revision = uuid(&view.report["revision_id"]).ok_or(Error::Integrity("포트의 저장 개정이 없습니다."))?;
@@ -173,7 +158,11 @@ impl Workspace
     /// @brief 저장한 급전 진단의 실제 신호 또는 반환 단자에서 시작한다.
     pub(super) fn begin_port_terminal_draft_at(&mut self, side: usize, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(view) = &mut self.port_view
+        if self.has_input_review()
+        {
+            return;
+        }
+        if let Some(view) = self.port_view.as_mut().filter(|view| !view.editing())
         {
             let result = (|| {
                 let revision = uuid(&view.report["revision_id"]).ok_or(Error::Integrity("포트의 저장 개정이 없습니다."))?;
@@ -209,6 +198,8 @@ impl Workspace
             {
                 if let Some(side) = draft.active.take()
                 {
+                    draft.renew_controls();
+                    draft.rejected = None;
                     draft.terminals[side] = Some(id);
                     draft.drawing_pick = false;
                     view.error = None;
@@ -266,6 +257,7 @@ impl Workspace
         };
         if let Some(draft) = view.terminal_draft.as_mut().filter(|draft| draft.drawing_pick)
         {
+            draft.renew_controls();
             draft.drawing_pick = false;
             view.error = None;
             if let Some(side) = draft.active.take()
@@ -281,7 +273,8 @@ impl Workspace
         }
     }
 
-    fn apply_port_terminal_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 이탈 확인에서도 같은 명령과 기준 개정으로 신규 또는 기존 급전의 변경을 적용한다.
+    pub(super) fn apply_port_terminal_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(draft) = self.port_view.as_ref().and_then(|view| view.terminal_draft.as_ref())
         {

@@ -33,6 +33,7 @@ fn never_routes_a_stale_decision_to_the_next_editor()
         Owner { editor: Editor::Drawing, ..owner },
         Owner { editor: Editor::PortConditions, ..owner },
         Owner { editor: Editor::PortExcitation, ..owner },
+        Owner { editor: Editor::PortTerminals, ..owner },
         Owner { editor: Editor::SolverGrid, ..owner },
         Owner { editor: Editor::SolverField, ..owner },
         Owner { editor: Editor::SolverRadiation, ..owner },

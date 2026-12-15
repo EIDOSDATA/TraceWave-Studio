@@ -12,29 +12,27 @@ impl TerminalDraft
             .aria_label(format!("{title} 후보")).flex().flex_col().gap_1()
             .child(label("port-terminal-candidates-hint", "Esc로 후보를 닫아도 현재 선택은 유지됩니다.".to_owned()))
             .child(div().flex().flex_wrap().gap_2()
-                .child(control("port-terminal-pick-on-board", "도면에서 선택", 94)
-                    .on_click(cx.listener(|view, _, window, cx| view.begin_port_terminal_pick(window, cx))))
-                .when(self.drawing_pick, |row| row.child(control("port-terminal-pick-cancel", "도면 선택 취소", 95)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.cancel_port_terminal_pick(window, cx);
-                    })))))
+                .child(self.bind(control("port-terminal-pick-on-board", "도면에서 선택", 94), Action::Pick, cx))
+                .when(self.drawing_pick, |row| row.child(self.bind(
+                    control("port-terminal-pick-cancel", "도면 선택 취소", 95), Action::StopPick, cx))))
             .when(self.drawing_pick, |panel| panel.child(label("port-terminal-pick-hint",
                 format!("도면에서 {title}에 연결할 도체를 고르십시오."))))
             .when(self.choices.is_empty(), |panel| panel.child(label("port-terminal-candidates-empty", "선택할 도체가 없습니다.".to_owned())))
             .when(!self.choices.is_empty(), |panel| panel.child(label("port-terminal-candidates-page",
                 format!("{}~{end}번 · 총 {}개", self.offset + 1, self.choices.len()))))
             .child(div().flex().flex_wrap().gap_2()
-                .when(self.offset > 0, |row| row.child(self.previous.track(control("port-terminal-candidates-previous", "이전 도체", 96)
-                    .on_click(cx.listener(|view, _, window, cx| view.page_port_terminal_choices(false, window, cx))))))
-                .when(end < self.choices.len(), |row| row.child(self.next.track(control("port-terminal-candidates-next", "다음 도체", 97)
-                    .on_click(cx.listener(|view, _, window, cx| view.page_port_terminal_choices(true, window, cx)))))))
-            .children(self.choices[self.offset..end].iter().enumerate().map(|(index, (id, name))| {
-                let id = *id;
-                let chosen = self.terminals[side] == Some(id);
-                self.candidates[index].track(named_control(format!("port-terminal-candidate-{id}"), name.clone(), 98 + index as isize)
-                    .aria_label(format!("{title} 후보 · {name} · {id}")).aria_selected(chosen)
-                    .when(chosen, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(cx.listener(move |view, _, window, cx| view.select_port_terminal(id, window, cx))))
+                .when(self.offset > 0, |row| row.child(self.previous.track(self.bind(
+                    control("port-terminal-candidates-previous", "이전 도체", 96), Action::Page(false), cx))))
+                .when(end < self.choices.len(), |row| row.child(self.next.track(self.bind(
+                    control("port-terminal-candidates-next", "다음 도체", 97), Action::Page(true), cx)))))
+            .children(self.choices[self.offset..end].iter().enumerate().map(|(index, (id, name))|
+            {
+                let chosen = self.terminals[side] == Some(*id);
+                let suffix = if chosen { " · 선택됨" } else { "" };
+                let button = named_control(format!("port-terminal-candidate-{id}"), format!("{name}{suffix}"), 98 + index as isize)
+                    .aria_label(format!("{title} 후보 · {name} · {id}{suffix}"))
+                    .when(chosen, |button| button.bg(rgb(0xdceaf8)));
+                self.candidates[index].track(self.bind(button, Action::Select(*id), cx))
             }))
     }
 }
@@ -56,6 +54,7 @@ impl Workspace
         {
             return false;
         };
+        draft.renew_controls();
         draft.drawing_pick = false;
         draft.side_focus[side].focus(window, cx);
         view.error = None;
@@ -73,6 +72,7 @@ impl Workspace
         if let Some(draft) = &mut view.terminal_draft
         {
             let first = usize::from(draft.terminals[0] == draft.original[0]);
+            draft.rejected = None;
             draft.terminals = draft.original;
             draft.drawing_pick = false;
             draft.active = None;
@@ -98,7 +98,7 @@ impl Workspace
         }
     }
 
-    fn page_port_terminal_choices(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn page_port_terminal_choices(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(draft) = self.port_view.as_mut().and_then(|view| view.terminal_draft.as_mut())
         {
