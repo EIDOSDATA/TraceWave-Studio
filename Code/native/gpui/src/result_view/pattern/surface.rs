@@ -17,6 +17,17 @@ use std::cell::Cell;
 use std::rc::Rc;
 use tracewave_core::RadiationPattern;
 
+/// @brief 3D 망의 반경과 색은 지향성·이득의 절대 최댓값을 눈금에 더하지 않는다.
+pub(super) fn scale(decibels: bool) -> String
+{
+    let range = super::layout::scale_text(decibels, None);
+    if decibels
+    {
+        return format!("상대 {range}");
+    }
+    range
+}
+
 const TOOLS: [(&str, &str, Motion); 7] = [
     ("radiation-surface-left", "왼쪽 회전", Motion::Left),
     ("radiation-surface-right", "오른쪽 회전", Motion::Right),
@@ -55,29 +66,37 @@ impl SurfaceView
     /// @brief 실제 기록과 연결한 화면에만 조작 도구와 범례를 표시한다.
     pub(super) fn render(
         &self, pattern: Rc<RadiationPattern>, marker: [usize; 2], decibels: bool,
-        scale: String, focus: &FocusHandle, cx: &mut Context<Workspace>,
+        name: &str, focus: &FocusHandle, cx: &mut Context<Workspace>,
     ) -> Div
     {
         let floor = decibels.then_some(FLOOR_DB);
-        let panel = div().w_full().min_w_0().flex().flex_col().gap_2();
+        let panel = div().w_full().min_w_0().flex().flex_col().gap_1();
         let Some(mesh) = Mesh::new(&pattern, marker, floor, self.camera) else
         {
             return panel.child(status("radiation-surface-unavailable", "선택한 격자에 표시할 방사 표본이 없습니다.".to_owned()));
         };
         let [theta, phi] = marker;
+        let scale = legend::chart_scale(name, decibels);
+        let absolute = legend::absolute_reading(name, pattern.peak_dbi, pattern.sample(theta, phi));
+        let direction = format!("{name} · θ {}° · φ {}°", pattern.theta_deg[theta], pattern.phi_deg[phi]);
         let caption = format!("3D 방사 격자 · θ {}개 · φ {}개 · 선택 θ {}°, φ {}° · {scale} · 배율 {}%",
             pattern.theta_deg.len(), pattern.phi_deg.len(), pattern.theta_deg[theta], pattern.phi_deg[phi], self.camera.percent);
         let record = mesh.record;
         let camera = self.camera;
         panel.child(self.controls(cx))
             .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(status("radiation-surface-direction", direction).text_color(rgb(0x1157b3)))
                 .child(status("radiation-surface-camera", format!("정투영 · 회전 {}° · 고도 {}°", camera.yaw, camera.pitch)))
                 .child(status("radiation-surface-zoom", format!("배율 {}%", camera.percent)))
                 .child(status("radiation-surface-edges", format!("격자 선분 {}개", pattern.surface_edges().count()))))
             .child(chart(pattern, Rc::new(mesh), caption, focus, cx))
-            .child(legend::render(record, decibels))
+            .child(legend::render(record, decibels, name, absolute))
             .child(status("radiation-surface-basis", "X 빨강 · Y 초록 · Z 파랑 · 점은 선택한 NF2FF 기록 방향".to_owned()))
-            .child(status("radiation-surface-help", "격자점 선택 · 방향키 회전 · PageUp과 PageDown 또는 Ctrl+휠로 확대·축소 · Home 초기화".to_owned()))
+            .child(div().id("radiation-surface-help").accessibility_id("radiation-surface-help")
+                .role(Role::Label).aria_value("격자점 선택 · 방향키 회전 · PageUp과 PageDown 또는 Ctrl+휠로 확대·축소 · Home 초기화")
+                .flex().flex_wrap().gap_x_3().text_sm().text_color(rgb(0x425970))
+                .children(["격자점 선택", "방향키 회전", "PageUp·PageDown 또는 Ctrl+휠 줌", "Home 초기화"]
+                    .into_iter().map(|hint| div().child(hint))))
     }
 
     /// @brief 한 도구 모음 안에서 회전·확대·초기화 순서로 이동한 뒤 차트에 진입한다.
@@ -88,7 +107,7 @@ impl SurfaceView
             .flex().flex_wrap().gap_1()
             .children(TOOLS.into_iter().enumerate().map(|(index, (id, title, motion))|
             {
-                let button = control(id, title, index as isize).px_2().py_1().text_sm();
+                let button = control(id, title, index as isize).px_1().py_1().text_sm();
                 self.tools[index].track(command(button, cx, move |view, _|
                 {
                     view.pattern.surface.camera.apply(motion);

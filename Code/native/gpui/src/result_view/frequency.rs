@@ -61,6 +61,10 @@ impl ResultView
             {
                 view.frequency = index;
                 view.load_radiation(project);
+                if tab == Tab::Pattern && let Some(retry) = view.pattern.retry_focus()
+                {
+                    return Some(retry);
+                }
             }
             if index == 0 || (forward && index + 1 < count)
             {

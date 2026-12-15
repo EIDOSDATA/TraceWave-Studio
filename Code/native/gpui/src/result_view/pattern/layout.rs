@@ -57,7 +57,7 @@ impl PatternView
 
     /// @brief 직접 기록한 평면만 차례로 선택하며 역방향 관측이 없을 때도 원래 평면을 보존한다.
     pub(super) fn controls(
-        &self, pattern: &RadiationPattern, selected: usize, comparison: Option<usize>, cx: &mut Context<Workspace>,
+        &self, pattern: &Rc<RadiationPattern>, selected: usize, comparison: Option<usize>, cx: &mut Context<Workspace>,
     ) -> Div
     {
         let count = pattern.phi_deg.len();
@@ -70,12 +70,24 @@ impl PatternView
             ("이전 평면", "다음 평면")
         };
         let name = SERIES[self.observable].1;
-        let scale = scale_text(self.decibels, pattern.peak_dbi);
-        let series = self.tool_focus[0].track(command(control("radiation-cut-observable", "다음 관측량", 44), cx, |view, project|
+        let scale = if self.show_surface
         {
+            super::surface::scale(self.decibels)
+        }
+        else
+        {
+            scale_text(self.decibels, pattern.peak_dbi)
+        };
+        let source = pattern.clone();
+        let series = self.tool_focus[0].track(command(control("radiation-cut-observable", "다음 관측량", 44), cx, move |view, project|
+        {
+            if view.tab != Tab::Pattern || !view.pattern.pattern.as_ref().is_some_and(|current| Rc::ptr_eq(current, &source))
+            {
+                return None;
+            }
             view.pattern.observable = (view.pattern.observable + 1) % SERIES.len();
             view.load_radiation(project);
-            None
+            view.pattern.retry_focus()
         }));
         let units = self.tool_focus[1].track(command(control("radiation-cut-scale", "선형·dB 전환", 45), cx, |view, _|
         {
@@ -119,15 +131,15 @@ impl PatternView
     {
         let area = div().id("radiation-pattern-figure-area").anchor_scroll(Some(self.chart_anchor.clone()))
             .min_w_0().w_full().flex().flex_col().gap_1();
-        let scale = scale_text(self.decibels, pattern.peak_dbi);
+        let name = SERIES[self.observable].1;
         let draw = pattern.clone();
         let decibels = self.decibels;
         if self.show_surface
         {
-            return area.child(self.surface.render(draw, marker, decibels, scale, &self.chart_focus, cx));
+            return area.child(self.surface.render(draw, marker, decibels, name, &self.chart_focus, cx));
         }
         let [theta, phi] = marker;
-        let name = SERIES[self.observable].1;
+        let scale = scale_text(decibels, pattern.peak_dbi);
         let description = format!("방사 극좌표 · {name} · {scale} · 30도 눈금 · 선택 평면 φ {}도 · θ {}도",
             pattern.phi_deg[phi], pattern.theta_deg[theta]);
         let chart = interaction::chart(draw, marker, indices, decibels, description, &self.chart_focus, cx);

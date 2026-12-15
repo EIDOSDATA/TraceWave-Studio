@@ -4,12 +4,13 @@ mod chart;
 mod interaction;
 mod layout;
 mod markers;
+mod recovery;
 mod surface;
 mod ticks;
 #[cfg(test)]
 mod tests;
 
-use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, FocusHandle, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::rc::Rc;
 use tracewave_core::{Project, RadiationObservable, RadiationPattern};
@@ -46,7 +47,8 @@ pub(super) struct PatternView
     marker_focus: FocusTarget,
     chart_anchor: ScrollAnchor,
     _scroll: Subscription,
-    error: Option<String>,
+    retry: FocusTarget,
+    error: Option<Rc<str>>,
 }
 
 impl PatternView
@@ -72,6 +74,7 @@ impl PatternView
             marker_focus: FocusTarget::new(56, window, cx),
             chart_anchor,
             _scroll: watch,
+            retry: FocusTarget::new(41, window, cx),
             error: None,
         }
     }
@@ -97,7 +100,7 @@ impl PatternView
             Err(error) =>
             {
                 self.pattern = None;
-                self.error = Some(error.to_string());
+                self.error = Some(Rc::from(error.to_string()));
             }
         }
     }
@@ -105,7 +108,11 @@ impl PatternView
     /// @brief 결과를 고른 뒤 활성 보기에만 초점을 주고 미기록 원본에는 초점을 넘기지 않는다.
     pub(super) fn focus_handle(&self, view: &ResultView) -> Option<FocusHandle>
     {
-        if self.pattern.is_none() || self.error.is_some() || view.metrics["status"] == "unavailable"
+        if let Some(retry) = self.retry_focus()
+        {
+            return Some(retry);
+        }
+        if self.pattern.is_none() || view.metrics["status"] == "unavailable"
             || !workbench::same_result(&view.detail, &view.metrics)
             || !array(&view.metrics["rows"]).get(view.frequency)?["frequency_hz"].is_number()
         {
@@ -148,8 +155,7 @@ impl PatternView
         let panel = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c));
         if let Some(error) = &self.error
         {
-            return panel.child(div().id("radiation-cut-error").accessibility_id("radiation-cut-error")
-                .role(Role::Alert).aria_label(error.clone()).child(error.clone()));
+            return panel.child(self.recovery(error, cx));
         }
         let Some(pattern) = &self.pattern else
         {

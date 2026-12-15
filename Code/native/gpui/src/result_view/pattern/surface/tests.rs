@@ -102,3 +102,45 @@ fn uses_relative_levels_for_the_radius_legend()
     assert_eq!(color_index(1.), COLORS - 1);
     assert_eq!(color_index(0.5), COLORS / 2);
 }
+
+/// @brief 관측량별 차트 이름에서 성분을 구분하고 3D 반경의 상대 단위를 유지한다.
+#[test]
+fn names_the_observable_without_applying_absolute_gain_to_the_mesh()
+{
+    use super::legend::chart_scale;
+
+    assert_eq!(chart_scale("총 전계", true), "-40.00~0.00 dB");
+    assert_eq!(chart_scale("총 전계", false), "정규화 진폭 0~1");
+    for name in ["Eθ", "Eφ", "RHCP", "LHCP", "지향성", "이득", "실현 이득"]
+    {
+        assert_eq!(chart_scale(name, true), format!("{name} · 상대 -40.00~0.00 dB"));
+        assert_eq!(chart_scale(name, false), format!("{name} · 정규화 진폭 0~1"));
+    }
+}
+
+/// @brief 색 범위 하한보다 작은 값도 절대 측정값의 정밀도를 보존하고 음의 최댓값을 허용한다.
+#[test]
+fn keeps_the_stored_absolute_value_below_the_display_floor()
+{
+    use super::legend::absolute_reading;
+    use tracewave_core::RadiationSample;
+
+    let sample = RadiationSample { normalized_amplitude: 0.001, decibels: Some(-76.34588285) };
+    assert_eq!(absolute_reading("실현 이득", Some(-16.34588285), Some(sample)).as_deref(),
+        Some("실현 이득 최댓값 -16.34588285 dBi · 선택 -76.34588285 dBi"));
+    assert_eq!(absolute_reading("Eφ", None, Some(sample)), None);
+}
+
+/// @brief 영 전계와 미기록은 모두 선형 반경만으로 판단할 수 없으므로 원래 상태를 따로 표시한다.
+#[test]
+fn distinguishes_missing_and_zero_absolute_samples()
+{
+    use super::legend::absolute_reading;
+    use tracewave_core::RadiationSample;
+
+    let zero = RadiationSample { normalized_amplitude: 0., decibels: None };
+    assert_eq!(absolute_reading("이득", Some(3.), Some(zero)).as_deref(),
+        Some("이득 최댓값 3.00000000 dBi · 선택 −∞ dBi"));
+    assert_eq!(absolute_reading("이득", Some(3.), None).as_deref(),
+        Some("이득 최댓값 3.00000000 dBi · 선택 미기록"));
+}
