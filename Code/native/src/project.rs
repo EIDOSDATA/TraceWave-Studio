@@ -37,6 +37,7 @@ pub(crate) use design_edit::copper::{archived_ids as copper_history_ids, archive
 pub(crate) use metadata_edit::{MetadataKind, metadata_archive_commands};
 pub(crate) use parameter_edit::{ParameterKind, apply_parameter_archive, is_parameter_archive, parameter_history_ids};
 pub use design_sweep::check_expression_baseline;
+pub use editor_read::DesktopNameCheck;
 pub(crate) use editor_read::PROFILE as EDITOR_PROFILE;
 pub(crate) use canvas_public::{CANVAS_PROFILE, CANVAS_PAGE_PROFILE, EDIT_VIEW_BYTES, EDIT_VIEW_TRANSPORT, PAGE_ROWS};
 mod design_validation;

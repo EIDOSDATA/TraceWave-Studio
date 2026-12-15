@@ -2,6 +2,9 @@
 
 use super::{Error, MoveReceipt, Project, Result, Uuid, Value, View, json};
 
+mod check;
+pub use check::DesktopNameCheck;
+
 #[cfg(test)]
 mod tests;
 
@@ -37,22 +40,37 @@ impl Project
     /// @brief 선택한 객체의 안정 식별자와 원래 표시 이름을 같은 개정에서 읽는다.
     pub fn desktop_rename_target(&self, expected: Uuid, kind: &str, id: Option<Uuid>) -> Result<Value>
     {
+        Ok(self.rename_candidates(expected, kind, id)?.0)
+    }
+
+    /// @brief 편집 대상과 이름 중복 검사를 같은 개정에서 한 번만 준비한다.
+    pub fn desktop_rename_input(&self, expected: Uuid, kind: &str, id: Option<Uuid>) -> Result<(Value, DesktopNameCheck)>
+    {
+        let (target, others) = self.rename_candidates(expected, kind, id)?;
+        let check = DesktopNameCheck::new(&target, others);
+        Ok((target, check))
+    }
+
+    /// @brief 조회한 객체와 나머지 목록을 분리해 자기 이름을 중복으로 검사하지 않는다.
+    fn rename_candidates(&self, expected: Uuid, kind: &str, id: Option<Uuid>) -> Result<(Value, Vec<Value>)>
+    {
         self.check_editor_revision(expected)?;
         require_existing_kind(kind)?;
         let document = self.read_revision(expected)?;
         let view = View::new(&document)?;
         if kind == "board" && id.is_none() && !document["board"].is_null()
         {
-            return Ok(view.item(kind, "board", &document["board"]));
+            return Ok((view.item(kind, "board", &document["board"]), Vec::new()));
         }
         let identity = id.ok_or(Error::Conflict("이름을 변경할 객체를 선택하십시오."))?.to_string();
-        let item = view.items().into_iter().find(|item| item["kind"] == kind && item["id"] == identity)
+        let mut items = view.items();
+        let index = items.iter().position(|item| item["kind"] == kind && item["id"] == identity)
             .ok_or(Error::Conflict("이름을 변경할 객체가 현재 개정에 없습니다."))?;
         if !view.fields(kind, &identity)?.iter().any(|field| field["key"] == "name" && field["readonly"] == false)
         {
             return Err(Error::Conflict("이 객체는 이름을 편집할 수 없습니다."));
         }
-        Ok(item)
+        Ok((items.swap_remove(index), items))
     }
 
     /// @brief 생성 요청을 차단한 뒤 공용 편집기의 재전송 확인과 개정 검사를 순서대로 실행한다.

@@ -8,6 +8,7 @@ mod rename;
 mod tests;
 
 use super::{PendingEdit, Project, canvas_public, canvas_scene};
+pub use rename::DesktopNameCheck;
 pub(super) use edit::finite;
 pub(super) use fields::{display_quantity, value_label as editor_value_label};
 use crate::{Error, MoveReceipt, Result, canonical_bytes, canonical_hash};

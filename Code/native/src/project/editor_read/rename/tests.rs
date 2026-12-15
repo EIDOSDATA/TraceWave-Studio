@@ -70,6 +70,54 @@ fn invalid_or_ambiguous_names_leave_no_edits()
     assert_eq!(project.read_revision(changed.new_revision).unwrap()["geometry"][0]["name"], longest);
 }
 
+/// @brief 임시 이름과 다른 종류의 실제 이름은 사용할 수 있고 같은 종류의 저장 이름은 거절한다.
+#[test]
+fn first_conductor_name_uses_only_stored_peers()
+{
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("첫 도체 이름");
+    let mut document = connected();
+    document["geometry"][0].as_object_mut().unwrap().remove("name");
+    let mut project = Project::create(&path, &document).unwrap();
+    let head = project.head();
+    let (target, check) = project.desktop_rename_input(head, "geometry", Some(TRACE)).unwrap();
+    assert_eq!(target, project.desktop_rename_target(head, "geometry", Some(TRACE)).unwrap());
+    assert_eq!(target["name_state"], "temporary");
+    assert_eq!(target["label"], "선 01");
+    for name in ["선 01", "신호", &"층".repeat(256)]
+    {
+        assert!(check.issue(name).is_none());
+    }
+    for (name, detail) in [("기준선", "이미 있는"), (" 선", "공백"), ("선 ", "공백"), ("", "입력"),
+        ("선\n끝", "제어 문자"), ("   ", "입력"), ("선\0끝", "제어 문자"), (&"층".repeat(257), "256자")]
+    {
+        assert!(check.issue(name).unwrap().contains(detail));
+        assert!(project.apply_desktop_object_name(head, Uuid::new_v4(), "geometry", TRACE, name).is_err());
+    }
+    let (_, other) = project.desktop_rename_input(head, "geometry", Some(RETURN)).unwrap();
+    assert!(other.issue("선 01").is_none());
+    assert!(other.issue("기준선").unwrap().contains("현재 이름"));
+    assert_unchanged(&project, head, &document);
+
+    let command = Uuid::new_v4();
+    let receipt = project.apply_desktop_object_name(head, command, "geometry", TRACE, "선 01").unwrap();
+    project.save(receipt.new_revision).unwrap();
+    drop(project);
+    let mut project = Project::open(&path).unwrap();
+    assert_eq!(project.apply_desktop_object_name(head, command, "geometry", TRACE, "선 01").unwrap(), receipt);
+    assert!(project.desktop_rename_input(head, "geometry", Some(TRACE)).is_err());
+    let (stored, current) = project.desktop_rename_input(receipt.new_revision, "geometry", Some(TRACE)).unwrap();
+    assert_eq!(stored["name_state"], "stored");
+    assert_eq!(stored["name"], target["label"]);
+    assert!(current.issue("선 01").unwrap().contains("현재 이름"));
+    assert_eq!(project.edit_receipts().count(), 1);
+    assert_eq!(project.read_revision(head).unwrap(), document);
+    let undo = project.undo(&history(receipt.new_revision)).unwrap();
+    assert_eq!(project.read_revision(undo.new_revision).unwrap()["geometry"], document["geometry"]);
+    let redo = project.redo(&history(undo.new_revision)).unwrap();
+    assert_eq!(project.read_revision(redo.new_revision).unwrap()["geometry"][0]["name"], "선 01");
+}
+
 /// @brief 이력 명령마다 기준 개정을 지정하고 새로운 요청 키와 명령을 발급한다.
 fn history(expected_revision: Uuid) -> HistoryRequest
 {

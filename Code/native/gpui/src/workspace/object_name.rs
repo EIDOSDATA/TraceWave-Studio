@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 mod context;
 mod departure;
+mod feedback;
 mod identity;
 mod list;
 pub(super) mod menu;
@@ -47,6 +48,7 @@ pub(super) struct NameEdit
     navigation: Option<NavigationReturn>,
     temporary: bool,
     name: Entity<Note>,
+    feedback: feedback::Feedback,
     return_focus: FocusHandle,
     apply_focus: FocusHandle,
     applied: bool,
@@ -64,6 +66,7 @@ impl NameEdit
     {
         let name = self.name.read(cx);
         let committed = name.committed_value().is_some();
+        let error = error.or_else(|| self.name_issue(cx));
         let input_focus = name.focus.clone();
         let applied_name = self.applied.then(|| name.value().to_owned());
         let kind = object_kind(self.kind).map_or("객체", |(_, label)| label);
@@ -77,7 +80,8 @@ impl NameEdit
             .when_some(applied_name, |panel, value| panel.child(label("object-name-value", value))
                 .child(label("object-name-read-only", "이름은 적용되었습니다. 새로 편집하려면 먼저 개정을 확인하고 저장하십시오.".to_owned())))
             .when_some(error, |panel, error| panel.child(div().id("object-name-error").accessibility_id("object-name-error")
-                .role(Role::Alert).aria_label(error.to_owned()).text_sm().text_color(rgb(0x9a2719)).child(error.to_owned())))
+                .role(Role::Alert).aria_label(error.to_owned()).text_sm().text_color(rgb(0x942b1b))
+                .bg(rgb(0xffeeee)).border_l_2().border_color(rgb(0x942b1b)).px_2().py_1().child(error.to_owned())))
             .child(div().flex().flex_wrap().gap_2()
                 .child(control("object-name-apply", if self.applied { "적용한 이름 다시 확인" } else { "이름 변경" }, 51)
                     .track_focus(&self.apply_focus)
@@ -163,7 +167,7 @@ impl Workspace
         self.cancel_board_drag(cx);
         let revision = self.project.head();
         let result = (|| -> Result<NameEdit> {
-            let response = self.project.desktop_rename_target(revision, kind, selected)?;
+            let (response, check) = self.project.desktop_rename_input(revision, kind, selected)?;
             let id = response["id"].as_str().and_then(|id| Uuid::parse_str(id).ok())
                 .ok_or(Error::Integrity("이름을 변경할 객체의 ID가 없습니다."))?;
             let label = response["label"].as_str().ok_or(Error::Integrity("객체의 표시 이름이 없습니다."))?.to_owned();
@@ -177,9 +181,10 @@ impl Workspace
             };
             let name = cx.new(|cx| Note::new("object-name-value", "새 표시 이름", cx)
                 .with_value(label.clone()).select_initial_value().with_tab_index(50));
+            let feedback = feedback::Feedback::new(check, &name, cx);
             Ok(NameEdit { revision, command: Uuid::new_v4(), id, kind, geometry, show_id: false, navigation: None,
                 identity: identity::Controls::new(window, cx), return_offset: self.scroll.offset(),
-                label, temporary: response["name_state"] == "temporary", name, return_focus,
+                label, temporary: response["name_state"] == "temporary", name, feedback, return_focus,
                 apply_focus: cx.focus_handle().tab_index(51).tab_stop(true), applied: false })
         })();
         match result
@@ -204,6 +209,13 @@ impl Workspace
         {
             return;
         };
+        if editor.focus_invalid_name(window, cx)
+        {
+            self.object_name = Some(editor);
+            self.error = None;
+            cx.notify();
+            return;
+        }
         let result = (|| -> Result<()> {
             if !editor.applied
             {
@@ -244,15 +256,7 @@ impl Workspace
                     editor.name.read(cx).focus.clone().focus(window, cx);
                 }
                 self.object_name = Some(editor);
-                self.error = Some(match &error
-                {
-                    Error::Diagnostic { code: "E_CONFLICT", details, .. }
-                        if details["field_path"].as_str().is_some_and(|path| path.ends_with(".name")) =>
-                    {
-                        "같은 목록에 이미 있는 이름입니다. 다른 이름을 입력하세요.".to_owned()
-                    }
-                    _ => error.to_string(),
-                });
+                self.error = Some(crate::core_display::error(&error));
             }
         }
         cx.notify();

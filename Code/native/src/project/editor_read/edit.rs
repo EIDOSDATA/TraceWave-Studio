@@ -390,8 +390,7 @@ fn identity<'a>(value: &'a Value, field: &str) -> Result<&'a str>
 
 fn valid_name(value: &Value) -> bool
 {
-    value.as_str().is_some_and(|value| !value.is_empty() && value.chars().count() <= 256
-        && value.trim() == value && !value.chars().any(char::is_control))
+    value.as_str().is_some_and(|name| super::DesktopNameCheck::format_issue(name).is_none())
 }
 
 fn numeric(text: &str) -> String

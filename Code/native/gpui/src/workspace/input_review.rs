@@ -169,6 +169,10 @@ impl Workspace
             (Editor::SolverLoss, true) => return self.apply_reviewed_loss(window, cx),
             (Editor::SolverLoss, false) => self.discard_loss_draft(window, cx),
         }
+        if let Some(issue) = self.object_name.as_ref().and_then(|editor| editor.name_issue(cx))
+        {
+            return Err(issue.to_owned());
+        }
         if self.object_name.is_some() || self.geometry_draft.is_some() || self.geometry_properties.is_some()
         {
             return Err(self.error.clone().unwrap_or_else(|| "설계 편집을 완료하지 못했습니다. 입력을 확인하십시오.".to_owned()));
