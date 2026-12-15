@@ -1,6 +1,6 @@
 //! @brief 명령을 다시 적용하지 않고 실제 전후 개정에서 같은 목표의 입력값만 대조한다.
 
-use super::{Error, Project, Result, Uuid, Value, json, rows, source_status, text, uuid};
+use super::{Error, Project, Result, Uuid, Value, json, rows, sample_diff, text, uuid};
 
 pub(super) struct Difference
 {
@@ -9,6 +9,7 @@ pub(super) struct Difference
     pub(super) before: String,
     pub(super) after: String,
     pub(super) changed: bool,
+    pub(super) sample: bool,
 }
 
 /// @brief 이름이나 목록 순번이 같은 다른 목표를 선택하지 않는다.
@@ -29,19 +30,7 @@ fn display(item: Option<&Value>, key: &str) -> String
     {
         "/band/start" | "/band/end" | "/band/reference" | "/reference_impedance" =>
         {
-            let Some(number) = value["value_si"].as_f64() else
-            {
-                return "미정".to_owned();
-            };
-            let (scale, unit) = match value["display_unit"].as_str()
-            {
-                Some("GHz") => (1e9, "GHz"),
-                Some("MHz") => (1e6, "MHz"),
-                Some("kHz") => (1e3, "kHz"),
-                _ if key == "/reference_impedance" => (1., "Ω"),
-                _ => (1., "Hz"),
-            };
-            format!("{} {unit} · {}", number / scale, source_status(text(&value["status"])))
+            sample_diff::quantity(value, key == "/reference_impedance")
         }
         "/criteria" =>
         {
@@ -65,15 +54,13 @@ fn display(item: Option<&Value>, key: &str) -> String
         "/band/sampling" if value["kind"] == "explicit" =>
         {
             let items = rows(&value["frequencies"]);
-            let preview = items.iter().take(5).map(|point|
-            {
-                point["value_si"].as_f64().map_or_else(|| "미정".to_owned(), |hz| format!("{hz} Hz"))
-            }).collect::<Vec<_>>().join(" · ");
+            let preview = items.iter().take(5).map(|point| sample_diff::quantity(point, false))
+                .collect::<Vec<_>>().join("\n");
             if items.len() > 5
             {
-                return format!("명시 {}개 중 첫 5개 · {preview}", items.len());
+                return format!("명시 {}개 중 첫 5개\n{preview}", items.len());
             }
-            format!("명시 {}개 · {preview}", items.len())
+            format!("명시 {}개\n{preview}", items.len())
         }
         "/band/sampling" if value["kind"] == "linear" => format!("등간격 {}개", value["count"]),
         "/source_refs" => rows(value).iter().map(text).collect::<Vec<_>>().join("\n"),
@@ -101,12 +88,20 @@ pub(super) fn differences(before: Option<&Value>, after: Option<&Value>) -> Vec<
         ("origin", "출처와 변경 사유", "/source_refs"),
     ]
     {
-        let changed = before.and_then(|item| item.pointer(key)) != after.and_then(|item| item.pointer(key));
+        let left = before.and_then(|item| item.pointer(key));
+        let right = after.and_then(|item| item.pointer(key));
+        let changed = left != right;
+        if changed && id == "sampling" && let (Some(a), Some(b)) = (left, right)
+            && a["kind"] == "explicit" && b["kind"] == "explicit"
+        {
+            sample_diff::compare(rows(&a["frequencies"]), rows(&b["frequencies"]), &mut result);
+            continue;
+        }
         if changed || matches!(id, "name" | "start" | "end" | "criteria")
         {
             result.push(Difference
             {
-                id, title, before: display(before, key), after: display(after, key), changed,
+                id, title, before: display(before, key), after: display(after, key), changed, sample: false,
             });
         }
     }

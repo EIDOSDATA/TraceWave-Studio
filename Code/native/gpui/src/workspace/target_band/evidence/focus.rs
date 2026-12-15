@@ -10,6 +10,7 @@ pub(super) struct Controls
     pub(super) sources: FocusTarget,
     pub(super) links: Vec<FocusTarget>,
     pub(super) changes: [FocusTarget; 2],
+    pub(super) sample_pages: [FocusTarget; 2],
     pub(super) scopes: [FocusTarget; 2],
     pub(super) entries: [FocusTarget; 2],
     pub(super) pages: [FocusTarget; 2],
@@ -28,9 +29,10 @@ impl Controls
             sources: target(111),
             links: (0..links).map(|index| target(112 + index as isize)).collect(),
             changes: [target(first), target(first + 1)],
-            scopes: [target(first + 2), target(first + 3)],
-            entries: [target(first + 4), target(first + 5)],
-            pages: [target(first + 6), target(first + 7)],
+            sample_pages: [target(first + 2), target(first + 3)],
+            scopes: [target(first + 4), target(first + 5)],
+            entries: [target(first + 6), target(first + 7)],
+            pages: [target(first + 8), target(first + 9)],
         }
     }
 }

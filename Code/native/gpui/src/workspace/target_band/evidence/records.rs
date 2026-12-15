@@ -1,7 +1,7 @@
 //! @brief 저장 개정과 현재 적용 이력을 대조하고 선택한 명령의 전후 값을 별도 표에 표시한다.
 
 use super::{
-    Evidence, Uuid, Value, Workspace, alert, compare, control, focus, json, label, rows, table_with_spans, text,
+    Evidence, Uuid, Value, Workspace, alert, compare, control, focus, json, label, named_control, rows, table_with_spans, text,
 };
 use gpui::{Context, Div, div, prelude::*, rgb};
 
@@ -50,7 +50,7 @@ impl Evidence
         let context = &report["history_context"][self.change];
         let mut steps = div().flex().flex_wrap().items_center().gap_2()
             .child(label("target-history-count", format!("최근 {}건 · 총 {count}건", rows.len())))
-            .child(label("target-history-change-index", format!("{}번째 선택 · 총 {}건", self.change + 1, rows.len())));
+            .child(label("target-history-change-index", format!("{}번 선택", self.change + 1)));
         for (slot, id, title, position) in [
             (0, "target-history-newer", "새 변경", self.change.checked_sub(1)),
             (1, "target-history-older", "이전 변경", Some(self.change + 1)),
@@ -67,6 +67,7 @@ impl Evidence
                 let report = view.report.as_ref().ok()?;
                 view.pair = compare::read(&workspace.project, report, view.target, position);
                 view.change = position;
+                view.sample_page = 0;
                 Some(focus::step_focus(&view.focus.changes, slot == 1, position, count))
             });
             steps = steps.child(self.focus.changes[slot].track(button));
@@ -76,6 +77,8 @@ impl Evidence
             history_row(index, row, &report["history_context"][index])
         }).collect();
         panel = panel.child(steps)
+            .when_some(self.pair.as_ref().ok().and_then(|changes| self.sample_changes(changes, cx)),
+                |panel, samples| panel.child(samples))
             .child(label("target-history-change-reason", context["reason"].as_str()
                 .filter(|reason| !reason.is_empty()).unwrap_or("사유 미기록").to_owned()).p_1().bg(rgb(0xe7f1ff)))
             .child(label("target-history-change-revisions", format!("{} → {}",
@@ -84,17 +87,7 @@ impl Evidence
         {
             Ok(changes) =>
             {
-                let lines = changes.iter().map(|change|
-                {
-                    let state = match change.changed
-                    {
-                        true => "변경",
-                        false => "유지",
-                    };
-                    (format!("target-history-diff-{}", change.id), vec![
-                        change.title.to_owned(), change.before.clone(), change.after.clone(), state.to_owned(),
-                    ])
-                }).collect();
+                let lines = comparison_rows(changes, self.sample_page);
                 panel.child(table_with_spans("target-history-differences", "선택한 변경 전후의 목표 입력",
                     &["항목", "변경 전", "변경 후", "상태"], &[2, 3, 3, 1], lines))
             }
@@ -102,5 +95,92 @@ impl Evidence
         };
         panel.child(table_with_spans("target-history-table", "목표 변경의 개정과 사유",
             &["이전 개정", "변경 개정", "명령과 사유", "접수 시각"], &[2, 2, 3, 2], table))
+    }
+}
+
+const PAGE_SIZE: usize = 5;
+
+/// @brief 명시 표본은 바뀐 행만 다섯 건씩, 다른 입력은 원래 순서대로 이어서 표시한다.
+pub(super) fn comparison_rows(changes: &[compare::Difference], page: usize) -> Vec<(String, Vec<String>)>
+{
+    let samples = changes.iter().filter(|change| change.sample).skip(page * PAGE_SIZE).take(PAGE_SIZE);
+    let fields = changes.iter().filter(|change| !change.sample);
+    samples.chain(fields).enumerate().map(|(index, change)|
+    {
+        let state = if change.changed
+        {
+            "변경"
+        }
+        else
+        {
+            "유지"
+        };
+        let mut id = format!("target-history-diff-{}", change.id);
+        if change.sample && index > 0
+        {
+            id.push_str(&format!("-row-{index}"));
+        }
+        (id, vec![change.title.to_owned(), change.before.clone(), change.after.clone(), state.to_owned()])
+    }).collect()
+}
+
+impl Evidence
+{
+    /// @brief 선택한 변경의 첫 표본을 사유 위에서 읽고 같은 변경 안에서만 다음 쪽으로 이동한다.
+    fn sample_changes(&self, changes: &[compare::Difference], cx: &mut Context<Workspace>) -> Option<Div>
+    {
+        let mut samples = changes.iter().filter(|change| change.sample);
+        let total = samples.clone().count();
+        let start = self.sample_page * PAGE_SIZE;
+        let first = samples.nth(start)?;
+        let summary = format!("{} · {} → {}", first.title, first.before, first.after);
+        let mut panel = div().min_w_0().flex().flex_col().gap_1()
+            .child(label("target-history-sample-change", summary).p_1().bg(rgb(0xe6f2ec)));
+        if total > 1
+        {
+            let last = total.min(start + PAGE_SIZE);
+            let range = if total <= PAGE_SIZE
+            {
+                format!("표본 변경 {total}건")
+            }
+            else if start + 1 == last
+            {
+                format!("표본 변경 {total}건 중 {last}번째")
+            }
+            else
+            {
+                format!("표본 변경 {total}건 중 {}~{last}번째", start + 1)
+            };
+            let mut steps = div().flex().flex_wrap().gap_1().items_center()
+                .child(label("target-history-sample-count", range));
+            let pages = total.div_ceil(PAGE_SIZE);
+            let page = self.sample_page;
+            let history = self.change;
+            for (slot, id, title, target) in [
+                (0, "target-history-sample-prev", "표본 이전 쪽", page.checked_sub(1)),
+                (1, "target-history-sample-next", "표본 다음 쪽", Some(page + 1)),
+            ]
+            {
+                let Some(target) = target.filter(|index| *index < pages) else
+                {
+                    continue;
+                };
+                let key = format!("{id}-{}-{}-{history}-{page}", self.target, self.head);
+                let control = named_control(key, title, 142 + slot as isize).accessibility_id(id);
+                let button = focus::command(control, self, cx, move |workspace, _, _|
+                {
+                    let view = workspace.target_band.as_mut()?.evidence.as_mut()?;
+                    if view.change != history || view.sample_page != page
+                    {
+                        return None;
+                    }
+                    view.sample_page = target;
+                    Some(focus::step_focus(&view.focus.sample_pages, slot == 1, target, pages))
+                });
+                steps = steps.child(self.focus.sample_pages[slot].track(button));
+            }
+            panel = panel.child(steps);
+        }
+        Some(panel)
     }
 }

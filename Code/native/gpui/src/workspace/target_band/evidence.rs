@@ -15,6 +15,7 @@ mod focus;
 mod layout;
 mod records;
 mod results;
+mod sample_diff;
 mod samples;
 mod sources;
 mod values;
@@ -30,6 +31,7 @@ pub(super) struct Evidence
     head: Uuid,
     report: Result<Value>,
     change: usize,
+    sample_page: usize,
     pair: Result<Vec<compare::Difference>>,
     result: results::Selection,
     focus: focus::Controls,
@@ -75,7 +77,7 @@ impl TargetBandView
         let focus = focus::Controls::new(rows(&band["items"]).len(), sources::links(fields).len(), window, cx);
         self.evidence = Some(Evidence
         {
-            target, saved, head, report, pair, change: 0, focus,
+            target, saved, head, report, pair, change: 0, sample_page: 0, focus,
             result: results::Selection::open(project, target, saved),
         });
     }

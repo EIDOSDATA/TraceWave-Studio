@@ -117,3 +117,80 @@ fn a_zero_decibel_sample_is_not_missing()
     assert!(samples::sample(&json!({"magnitude_db_state":"negative_infinity"})).contains("−∞ dB"));
     assert!(samples::sample(&json!({})).contains("크기 미정"));
 }
+
+/// @brief 표본 비교에 쓰는 원래 입력 단위와 출처 상태를 고정한다.
+fn explicit(points: &[u64]) -> Value
+{
+    let frequencies = points.iter().map(|mhz|
+    {
+        json!({"value_si": mhz * 1_000_000, "display_unit":"MHz", "status":"source_default", "source_refs":["기존"]})
+    }).collect::<Vec<_>>();
+    json!({"name":"시험", "band":{"sampling":{"kind":"explicit","frequencies":frequencies}}})
+}
+
+/// @brief 앞 다섯 표본이 같아도 여섯째 주파수와 상태를 원래 단위로 보여 준다.
+#[test]
+fn a_late_sample_change_keeps_its_index_and_status()
+{
+    let before = explicit(&[2402, 2405, 2406, 2408, 2410, 2412, 2414]);
+    let mut after = before.clone();
+    let sixth = &mut after["band"]["sampling"]["frequencies"][5];
+    sixth["value_si"] = json!(2413000000_u64);
+    sixth["status"] = json!("user_entered");
+    let changes = compare::differences(Some(&before), Some(&after));
+    let rows = records::comparison_rows(&changes, 0);
+    assert_eq!(rows[0].0, "target-history-diff-sampling");
+    assert_eq!(rows[0].1[1], "6번 · 2412 MHz · 출처 기본값");
+    assert_eq!(rows[0].1[2], "6번 · 2413 MHz · 사용자 입력");
+    assert_eq!(changes.iter().filter(|change| change.changed).count(), 1);
+}
+
+/// @brief 중간 삽입과 삭제에서 뒤로 밀린 원래 주파수는 변경으로 세지 않는다.
+#[test]
+fn inserts_and_deletes_do_not_shift_unmodified_samples()
+{
+    let original = explicit(&[1, 3, 5, 7, 8, 9]);
+    let edited = explicit(&[1, 2, 3, 5, 7, 9]);
+    let changes = compare::differences(Some(&original), Some(&edited));
+    let rows: Vec<_> = changes.iter().filter(|row| row.sample).collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].title, "표본 추가");
+    assert_eq!(rows[0].before, "해당 없음");
+    assert_eq!(rows[0].after, "2번 · 2 MHz · 출처 기본값");
+    assert_eq!(rows[1].title, "표본 삭제");
+    assert_eq!(rows[1].before, "5번 · 8 MHz · 출처 기본값");
+    assert_eq!(rows[1].after, "해당 없음");
+}
+
+/// @brief SI 값이 같아도 표시 단위 또는 출처가 달라지면 그 차이를 명시한다.
+#[test]
+fn sample_unit_and_reference_changes_are_visible()
+{
+    let original = explicit(&[2402, 2404]);
+    let mut edited = original.clone();
+    let samples = &mut edited["band"]["sampling"]["frequencies"];
+    samples[0]["display_unit"] = json!("GHz");
+    samples[1]["source_refs"] = json!(["기존","추가"]);
+    let changes = compare::differences(Some(&original), Some(&edited));
+    let rows = records::comparison_rows(&changes, 0);
+    assert!(rows[0].1[1].contains("2402 MHz"));
+    assert!(rows[0].1[2].contains("2.402 GHz"));
+    assert!(rows[1].1[1].ends_with("출처 2번 · 없음"));
+    assert!(rows[1].1[2].ends_with("출처 2번 · 추가"));
+}
+
+/// @brief 최대 표본의 마지막 쪽까지 원래 순번을 유지하고 각 쪽에 일반 입력도 함께 둔다.
+#[test]
+fn sample_pages_reach_the_last_edit_without_repeating_the_first()
+{
+    let before = explicit(&(1..=1001).collect::<Vec<_>>());
+    let after = explicit(&(1002..=2002).collect::<Vec<_>>());
+    let changes = compare::differences(Some(&before), Some(&after));
+    let first = records::comparison_rows(&changes, 0);
+    assert_eq!(first.iter().filter(|(id, _)| id.starts_with("target-history-diff-sampling")).count(), 5);
+    assert_eq!(first[4].1[2], "5번 · 1006 MHz · 출처 기본값");
+    let last = records::comparison_rows(&changes, 200);
+    assert_eq!(last[0].1[1], "1001번 · 1001 MHz · 출처 기본값");
+    assert_eq!(last[0].1[2], "1001번 · 2002 MHz · 출처 기본값");
+    assert_eq!(last[1].0, "target-history-diff-name");
+}
