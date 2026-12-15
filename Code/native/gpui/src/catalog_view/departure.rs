@@ -182,8 +182,15 @@ impl CatalogView
 
     fn resume_editing(&self, window: &mut Window, cx: &mut Context<Self>)
     {
-        let input = self.editor_inputs().into_iter().next().unwrap_or(&self.query);
-        input.read(cx).focus.clone().focus(window, cx);
+        if let (Some(ReviewEditor::Port(editor)), Some(review)) = (&self.editor, &self.review)
+        {
+            editor.focus_input(&review.ports[editor.index], window, cx);
+        }
+        else
+        {
+            let input = self.editor_inputs().into_iter().next().unwrap_or(&self.query);
+            input.read(cx).focus.clone().focus(window, cx);
+        }
         if self.editor.is_some()
         {
             self.scroll.set_offset(Default::default());

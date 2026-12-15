@@ -169,7 +169,7 @@ impl CatalogView
     }
 
     /// @brief 기존 원문을 현재 프로젝트 기준 개정에 고정한 후보로 표시한다.
-    fn review_project(&mut self, cx: &mut Context<Self>)
+    fn review_project(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let (Some(source), Some(workspace)) = (self.source(), self.workspace.as_ref()) else
         {
@@ -183,7 +183,7 @@ impl CatalogView
             let (input,candidate) = project.review_pcb_source(&source,&self.catalog)?;
             let context = project.pcb_selection_context()?;
             let ports = context["ports"].as_array().into_iter().flatten()
-                .filter_map(|port| ReviewPort::new(port, cx)).collect();
+                .filter_map(|port| ReviewPort::new(port, window, cx)).collect();
             Ok(ProjectReview { input, candidate, command: Uuid::new_v4(), ports, deferred: Default::default() })
         })();
         self.review = match result
@@ -235,12 +235,16 @@ impl CatalogView
         {
             return false;
         };
-        let result = edited.and_then(|input| workspace.read(cx).review_pcb_input(&input,&self.catalog)
-            .map(|candidate| (input,candidate)));
+        let result = edited.and_then(|input| workspace.read(cx).review_pcb_changes(&input, &self.catalog)
+            .map(|(candidate, surfaces)| (input, candidate, surfaces)));
         let succeeded = match result
         {
-            Ok((input,candidate)) =>
+            Ok((input, candidate, surfaces)) =>
             {
+                for port in &mut review.ports
+                {
+                    port.refresh(&candidate["issues"], &surfaces);
+                }
                 review.input = input;
                 review.candidate = candidate;
                 self.failure = None;
@@ -286,7 +290,7 @@ impl CatalogView
             return;
         };
         let port = &review.ports[editor.index];
-        let result = editor.update(&review.input,port,restore_original,cx);
+        let result = editor.update(&review.input, port, restore_original, window, cx);
         if self.review_changes(result,cx)
         {
             self.close_editor(window,cx);
@@ -379,7 +383,7 @@ impl CatalogView
         if let (Some(ReviewEditor::Port(editor)),Some(review)) = (&self.editor,&self.review)
         {
             self.scroll.set_offset(editor.previous_scroll);
-            review.ports[editor.index].focus.clone().focus(window,cx);
+            review.ports[editor.index].restore_focus(window, cx);
         }
         self.editor = None;
         self.failure = None;

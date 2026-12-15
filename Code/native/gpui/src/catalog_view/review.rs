@@ -67,7 +67,9 @@ fn review_status(candidate: &Value) -> String
 }
 
 /// @brief 검토 직후 도체와 재료 대응, 채택을 막는 문제를 같은 후보에 표시한다.
-pub(super) fn project_panel(review: &ProjectReview, show_controls: bool, cx: &mut Context<CatalogView>) -> gpui::Stateful<gpui::Div>
+pub(super) fn project_panel(
+    review: &ProjectReview, show_controls: bool, scroll: &gpui::ScrollHandle, cx: &mut Context<CatalogView>,
+) -> gpui::Stateful<gpui::Div>
 {
     let candidate = &review.candidate;
     let changes = &candidate["changes"]["stackup"];
@@ -87,7 +89,7 @@ pub(super) fn project_panel(review: &ProjectReview, show_controls: bool, cx: &mu
     if !review.ports.is_empty()
     {
         let updates = review.input.pointer("/specification/port_updates");
-        view = view.child(port_editor::port_list(&review.ports,updates,show_controls,cx));
+        view = view.child(port_editor::port_list(&review.ports, updates, show_controls, scroll, cx));
     }
     if let Some(layers) = candidate["candidate_layers"].as_array()
     {
@@ -111,7 +113,8 @@ pub(super) fn project_panel(review: &ProjectReview, show_controls: bool, cx: &mu
         {
             if let Some(message) = issue["message"].as_str()
             {
-                let text: SharedString = crate::core_display::message(message).to_owned().into();
+                let text: SharedString = port_editor::issue_text(&review.ports, issue)
+                    .unwrap_or_else(|| crate::core_display::message(message).to_owned()).into();
                 view = view.child(div().id(("catalog-project-issue",index)).accessibility_id(format!("catalog-project-issue-{index}"))
                     .role(Role::Label).aria_value(text.clone()).child(text));
             }

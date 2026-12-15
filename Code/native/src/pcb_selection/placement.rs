@@ -5,6 +5,9 @@ use super::preview::{decision, number, quantity, strict, text, uuid};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) fn update_ports(document: &Value, updates: Option<&Value>, decisions: &mut Vec<Value>)
     -> Result<(Vec<Value>, BTreeSet<Uuid>)>
 {
@@ -48,7 +51,11 @@ pub(super) fn update_ports(document: &Value, updates: Option<&Value>, decisions:
     Ok((ports, updated))
 }
 
-pub(super) fn review(before: &Value, after: &Value, updated_ports: &BTreeSet<Uuid>, issues: &mut Vec<Value>) -> Result<(Vec<Uuid>, bool)>
+/// @brief 같은 접면 판정에서 나온 시작점과 끝점의 기대 높이만 화면 안내용으로 분리한다.
+pub(super) fn review(
+    before: &Value, after: &Value, updated_ports: &BTreeSet<Uuid>, issues: &mut Vec<Value>,
+    surfaces_mm: &mut BTreeMap<Uuid, [Option<f64>; 2]>,
+) -> Result<(Vec<Uuid>, bool)>
 {
     let previous = indexed(&before["stackup"])?;
     let layers = indexed(&after["stackup"])?;
@@ -112,15 +119,19 @@ pub(super) fn review(before: &Value, after: &Value, updated_ports: &BTreeSet<Uui
         }
         if updated_ports.contains(&id)
         {
-            for (endpoint, layer) in [("start", lower), ("stop", upper)]
+            for (index, endpoint, layer) in [(0, "start", lower), (1, "stop", upper)]
             {
                 let surface = surface(after, layers[&layer], &layers)?;
                 let z = scalar(after, &port["excitation_box"][endpoint][2], "length")?;
                 match (surface, z)
                 {
-                    (Some(surface), Some(z)) if (surface - z).abs() > 1e-11 => issues.push(json!({
-                        "code":"port_not_on_selected_layer","severity":"blocker","object_id":id,"endpoint":endpoint,
-                        "message":"명시한 급전 z 좌표가 새 적층의 유전체/도체 접면과 다릅니다."})),
+                    (Some(surface), Some(z)) if (surface - z).abs() > 1e-11 =>
+                    {
+                        surfaces_mm.entry(id).or_default()[index] = Some(surface / 0.001);
+                        issues.push(json!({
+                            "code":"port_not_on_selected_layer","severity":"blocker","object_id":id,"endpoint":endpoint,
+                            "message":"명시한 급전 z 좌표가 새 적층의 유전체/도체 접면과 다릅니다."}));
+                    }
                     (None, _) | (_, None) => issues.push(json!({"code":"port_surface_unresolved","severity":"warning","object_id":id,
                         "message":"미정 치수 또는 미지원 sheet 접면입니다. 급전의 해석 유효성은 아직 확인되지 않았습니다."})),
                     _ => (),

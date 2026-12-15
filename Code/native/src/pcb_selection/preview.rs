@@ -14,6 +14,7 @@ pub(crate) struct PreparedSelection
 {
     pub preview: Value,
     pub document: Value,
+    surfaces_mm: BTreeMap<Uuid, [Option<f64>; 2]>,
 }
 
 impl Project
@@ -22,6 +23,14 @@ impl Project
     pub fn pcb_selection_preview(&self, input: &Value, catalog: &Catalog) -> Result<Value>
     {
         Ok(self.prepare_pcb_selection(input, catalog)?.preview)
+    }
+
+    /// @brief 공개 미리보기와 해시는 그대로 두고, 같은 후보에서 판정한 시작·끝 접면 높이를 데스크톱에 함께 반환한다.
+    pub fn desktop_pcb_selection_preview(&self, input: &Value, catalog: &Catalog)
+        -> Result<(Value, BTreeMap<Uuid, [Option<f64>; 2]>)>
+    {
+        let prepared = self.prepare_pcb_selection(input, catalog)?;
+        Ok((prepared.preview, prepared.surfaces_mm))
     }
 
     /// @brief 미리보기와 원자 적용이 같은 후보와 해시를 사용하게 한다.
@@ -116,6 +125,7 @@ impl Project
             "specification":spec,"payload":payload}))?;
         let size = canonical_bytes(&candidate)?.len();
         let mut moved = Vec::new();
+        let mut surfaces_mm = BTreeMap::new();
         let input_checks = if candidate["board"].is_null() && !layers.is_empty()
         {
             selected.issues.push(json!({"code":"E_SCHEMA","severity":"blocker","message":"적층, 패턴과 포트를 저장하려면 기판이 필요합니다.",
@@ -124,7 +134,9 @@ impl Project
         }
         else
         {
-            let (moved_layers, valid_references) = placement::review(&document, &candidate, &updated_ports, &mut selected.issues)?;
+            let (moved_layers, valid_references) = placement::review(
+                &document, &candidate, &updated_ports, &mut selected.issues, &mut surfaces_mm,
+            )?;
             moved = moved_layers;
             if valid_references {preflight::checks(&candidate)?} else {Value::Null}
         };
@@ -147,7 +159,7 @@ impl Project
             "catalog":selected_catalog,"decisions":selected.decisions,"evidence_ids":sources.iter().map(|row| &row["id"]).collect::<Vec<_>>(),
             "retained_selections":retained,"issues":selected.issues,"input_checks":input_checks,
             "size":{"document_bytes":size,"document_limit_bytes":MAX_DOCUMENT},"modeled_total_thickness_mm":total}))?;
-        Ok(PreparedSelection {preview,document:candidate})
+        Ok(PreparedSelection { preview, document: candidate, surfaces_mm })
     }
 }
 

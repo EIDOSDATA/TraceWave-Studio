@@ -17,7 +17,7 @@ impl Render for CatalogView
             return self.connection_panel(cx);
         }
         let narrow = window.viewport_size().width < px(735.);
-        let editing_fields = matches!(self.editor, Some(ReviewEditor::Layer(_) | ReviewEditor::Material(_)));
+        let editing_fields = self.editor.is_some();
         let kinds = TYPES.iter().enumerate().map(|(index, (_, name, _))|
         {
             div().id(("catalog-kind", index)).accessibility_id(format!("catalog-kind-{index}")).role(Role::Tab)
@@ -50,7 +50,7 @@ impl Render for CatalogView
             .track_scroll(&self.scroll).flex().flex_col().gap_2().p_2().bg(rgb(0xffffff));
         if let (Some(ReviewEditor::Port(editor)), Some(review)) = (&self.editor, &self.review)
         {
-            rows = rows.child(editor.panel(&review.ports[editor.index], cx));
+            rows = rows.child(editor.panel(&review.ports[editor.index], &self.scroll, cx));
         }
         if let Some(ReviewEditor::Material(editor)) = &self.editor
         {
@@ -94,7 +94,7 @@ impl Render for CatalogView
                 .when(self.draft.is_some() && self.workspace.is_some() && self.review.is_none() && self.editor.is_none(), |actions|
                 {
                     actions.child(control("catalog-review-project", "현재 프로젝트 후보 검토", 19)
-                        .on_click(cx.listener(|this, _, _, cx| this.review_project(cx))))
+                        .on_click(cx.listener(|this, _, window, cx| this.review_project(window, cx))))
                 })
                 .when(self.editor.is_none() && self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions|
                 {
@@ -134,7 +134,7 @@ impl Render for CatalogView
                 }
                 else
                 {
-                    rows = rows.child(project_panel(review, self.editor.is_none(), cx));
+                    rows = rows.child(project_panel(review, self.editor.is_none(), &self.scroll, cx));
                 }
             }
             else if let Some(draft) = &self.draft

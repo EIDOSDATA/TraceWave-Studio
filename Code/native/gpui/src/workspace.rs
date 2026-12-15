@@ -293,6 +293,13 @@ impl Workspace
         self.project.pcb_selection_preview(input,catalog)
     }
 
+    /// @brief 적층이나 급전을 편집한 후보에서만 접면 차단 안내를 함께 받는다.
+    pub(crate) fn review_pcb_changes(&self, input: &Value, catalog: &Catalog)
+        -> Result<(Value, std::collections::BTreeMap<Uuid, [Option<f64>; 2]>)>
+    {
+        self.project.desktop_pcb_selection_preview(input, catalog)
+    }
+
     /// @brief 현재 기록자가 보유한 기존 층 및 재료의 안정 ID를 조회한다.
     pub(crate) fn pcb_selection_context(&self) -> Result<Value>
     {
