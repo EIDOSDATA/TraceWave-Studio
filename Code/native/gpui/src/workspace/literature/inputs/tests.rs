@@ -1,6 +1,6 @@
 //! @brief 문헌별 허용 입력, 출처 표시 및 오류 복귀 위치를 고정한다.
 
-use super::{issue_text, location, source::input_text, target_key};
+use super::{correction::{Correction, correction}, issue_text, location, source::input_text, target_key};
 use serde_json::json;
 
 /// @brief 문헌 카드에는 명시 기하 카드의 목표 자동 계산 명령을 노출하지 않는다.
@@ -14,6 +14,30 @@ fn target_length_is_limited_to_the_two_explicit_cards()
     {
         assert_eq!(target_key(&json!({"template_id":id})), None);
     }
+}
+
+/// @brief 미연결 단추를 건너뛰고 이미 연결한 목표의 위치와 빈 목록을 구별한다.
+#[test]
+fn target_diagnosis_keeps_the_selected_revision()
+{
+    let card = json!({"template_id":"builtin.explicit_planar_ifa"});
+    assert_eq!(correction(&card, true, None, 6, "target_refs"), Some(Correction::Target(0)));
+    assert_eq!(correction(&card, true, Some(5), 6, "target_refs"), Some(Correction::Target(5)));
+    assert_eq!(correction(&card, false, Some(1), 6, "target_refs"), Some(Correction::Target(1)));
+    assert_eq!(correction(&card, true, None, 0, "target_refs"), None);
+    assert_eq!(correction(&card, true, None, 6, "binding.layer_id"), None);
+}
+
+/// @brief 직접 입력 반지름과 다른 카드의 오류는 목표 원호의 전개각으로 옮기지 않는다.
+#[test]
+fn only_calculated_arc_radius_returns_to_sweep()
+{
+    let card = json!({"template_id":"builtin.explicit_arc"});
+    let path = "explicit_inputs.radius";
+    assert_eq!(correction(&card, true, Some(0), 1, path), Some(Correction::Sweep));
+    assert_eq!(correction(&card, false, Some(0), 1, path), None);
+    assert_eq!(correction(&card, true, Some(0), 1, "explicit_inputs.width"), None);
+    assert_eq!(correction(&json!({}), true, Some(0), 1, path), None);
 }
 
 /// @brief 원문과 편집값이 같아도 직접 입력으로 표시하고 계산 대기 중에는 이전 값을 사용하지 않는다.

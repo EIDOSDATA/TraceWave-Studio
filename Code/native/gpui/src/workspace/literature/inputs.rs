@@ -3,6 +3,8 @@
 use super::{Draft, Field, LiteratureView, Value, Workspace, rows, string};
 use gpui::{App, Context, Window};
 
+mod correction;
+use correction::Correction;
 mod form;
 mod layout;
 mod source;
@@ -120,7 +122,27 @@ impl LiteratureView
             choice.focus_after_layout(&self.scroll, window, cx);
             return;
         }
-        let specific = path.and_then(|path| location(card, path))
+        let correction = review.and_then(|report| self.input_correction(report));
+        if let Some(Correction::Target(index)) = correction
+            && let Some(choice) = self.target_choices.get(index + 1)
+        {
+            if index == 0
+            {
+                // @brief 첫 목표와 함께 필수 표시와 현재 도체층을 드러내고 좁은 창에서는 목표를 우선한다.
+                self.scroll.set_offset(Default::default());
+            }
+            choice.focus_after_layout(&self.scroll, window, cx);
+            return;
+        }
+        let field_path = if correction == Some(Correction::Sweep)
+        {
+            Some("explicit_inputs.sweep_angle")
+        }
+        else
+        {
+            path
+        };
+        let specific = field_path.and_then(|path| location(card, path))
             .and_then(|(index, _)| draft.editable(card, index));
         let Some(field) = specific.or_else(|| (0..draft.fields.len()).find_map(|index| draft.editable(card, index)))
         else

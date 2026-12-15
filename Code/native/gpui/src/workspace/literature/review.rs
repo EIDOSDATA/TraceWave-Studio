@@ -155,7 +155,13 @@ impl LiteratureView
         }
         else
         {
-            right = right.child(section_title("입력 확인 필요 · 적용 불가"));
+            right = right.child(section_title("입력 확인 필요 · 적용 불가"))
+                .child(self.review_issues(review))
+                .when_some(self.input_correction(review), |panel, correction|
+                {
+                    panel.child(label("literature-review-correction", correction.hint().to_owned())
+                        .p_2().bg(rgb(0xe7f1ff)).text_color(rgb(0x20344c)))
+                });
         }
         let status = if self.review_frame.before()
         {
@@ -171,7 +177,7 @@ impl LiteratureView
         };
         let detail = div().flex().flex_col().gap_3()
             .child(div().flex().gap_3().child(left).child(right))
-            .child(self.evidence(review));
+            .child(self.evidence(review, allowed));
         div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
             .child(section_title(format!("후보 검토 · {}", super::captions::title(card))))
             .child(label("literature-review-status", status.to_owned()).role(Role::Status).aria_label(status)

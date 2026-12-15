@@ -7,15 +7,11 @@ use serde_json::Value;
 
 impl LiteratureView
 {
-    /// @brief 화면에 보이는 설명과 접근성 이름, 도구 설명의 전체 진단은 같은 기록을 따른다.
-    pub(super) fn evidence(&self, review: &Value) -> Div
+    /// @brief 적용 차단 사유는 입력 수정 안내 옆에, 적용 가능한 후보의 경고는 검토 근거에 표시한다.
+    pub(super) fn review_issues(&self, review: &Value) -> Div
     {
         let card = self.card();
-        div().flex().flex_col().gap_1().child(section_title("고정 개정의 검토 결과"))
-            .when_some(review["generation"]["summary"].as_str(), |panel, summary|
-            {
-                panel.child(label("literature-generation", captions::generation(card, summary)))
-            })
+        div().flex().flex_col().gap_1()
             .children(rows(&review["issues"]).iter().enumerate().map(|(index, issue)|
             {
                 let message = issue_text(card, issue, !rows(&self.context["bindings"]).is_empty());
@@ -25,6 +21,18 @@ impl LiteratureView
                     .aria_label(message.clone()).text_color(rgb(0x85400d)).child(text);
                 crate::tool_icons::hint(row, "검토 진단", &message, None)
             }))
+    }
+
+    /// @brief 후보의 생성 근거와 검토한 사본의 해시를 구분한다.
+    pub(super) fn evidence(&self, review: &Value, allowed: bool) -> Div
+    {
+        let card = self.card();
+        div().flex().flex_col().gap_1().child(section_title("고정 개정의 검토 결과"))
+            .when_some(review["generation"]["summary"].as_str(), |panel, summary|
+            {
+                panel.child(label("literature-generation", captions::generation(card, summary)))
+            })
+            .when(allowed && !rows(&review["issues"]).is_empty(), |panel| panel.child(self.review_issues(review)))
             .child(label("literature-review-card", format!("카드 SHA-256 {}", string(&card["content_hash"]))))
             .when_some(review["preview_hash"].as_str(), |panel, hash|
             {

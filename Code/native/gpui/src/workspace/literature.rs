@@ -46,7 +46,7 @@ pub(super) struct LiteratureView
     drafts: Vec<Draft>,
     card_list: cards::CardList,
     layer_choices: Vec<FocusTarget>,
-    target_choices: Vec<targets::Choice>,
+    target_choices: Vec<FocusTarget>,
     detail_focus: FocusHandle,
     source_focus: FocusHandle,
     editing: bool,
@@ -142,14 +142,18 @@ impl LiteratureView
         let selected = cards.iter().position(|card| card["template_id"] == G001)
             .ok_or(Error::Integrity("내장 G001 문헌 카드를 읽지 못했습니다."))?;
         let scroll = ScrollHandle::new();
-        let layer_choices = (0..rows(&context["bindings"]).len().max(1)).map(|index|
+        let mut choices = |first: isize, count: usize|
         {
-            FocusTarget::in_area(33 + index as isize, window, cx, |workspace, _|
+            (0..count).map(|index|
             {
-                workspace.literature.as_ref().map_or(&workspace.scroll, |view| &view.scroll)
-            })
-        }).collect();
-        let target_choices = targets::Choice::list(rows(&context["targets"]).len(), &scroll, window, cx);
+                FocusTarget::in_area(first + index as isize, window, cx, |workspace, _|
+                {
+                    workspace.literature.as_ref().map_or(&workspace.scroll, |view| &view.scroll)
+                })
+            }).collect::<Vec<_>>()
+        };
+        let layer_choices = choices(33, rows(&context["bindings"]).len().max(1));
+        let target_choices = choices(50, rows(&context["targets"]).len() + 1);
         let drafts = cards.iter().map(|card| Draft::new(card, &scroll, window, cx)).collect();
         let search = cx.new(|cx| Note::new("literature-search", "카드 이름 또는 문헌 번호", cx).with_tab_index(32));
         let card_list = cards::CardList::new(cards.len(), search.read(cx).focus.clone(), window, cx);
