@@ -15,7 +15,7 @@ mod tests;
 
 pub(super) use close::allow_main_close;
 pub(super) use paths::initialize_paths;
-use diagnosis::Scope;
+use diagnosis::{Outcome, Scope};
 
 /// @brief 본체와 작업자 응답, 경로 초안, 선택한 검사 기록을 서로 다른 탭에서 다룬다.
 #[derive(Clone, Copy, PartialEq)]
@@ -50,9 +50,9 @@ impl Applied
     }
 
     /// @brief 같은 파일을 후보로 검사했더라도 저장에 성공하기 전에는 적용 상태를 바꾸지 않는다.
-    fn record(&mut self, paths: &DesktopRuntimePaths, check: &DesktopRuntimeCheck, scope: Scope, saved: bool)
+    fn record(&mut self, paths: &DesktopRuntimePaths, check: &DesktopRuntimeCheck, outcome: &Outcome)
     {
-        if matches!(scope, Scope::Active) || (saved && matches!(scope, Scope::Save))
+        if matches!(outcome, Outcome::Active | Outcome::Saved)
         {
             self.last = Some((paths.clone(), check.clone()));
             self.changed = false;
@@ -105,17 +105,18 @@ impl EnvironmentView
     }
 
     /// @brief 저장 전 재검사도 모든 시도와 실제 적용된 응답을 구분해서 기록한다.
-    fn record(&mut self, paths: DesktopRuntimePaths, check: DesktopRuntimeCheck, scope: Scope, saved: bool)
+    fn record(&mut self, paths: DesktopRuntimePaths, check: DesktopRuntimeCheck, outcome: Outcome)
     {
+        let scope = outcome.scope();
         if matches!(scope, Scope::Active) && (self.probe.changed() || self.paths != paths)
         {
             self.applied.expire();
         }
         else
         {
-            self.applied.record(&paths, &check, scope, saved);
+            self.applied.record(&paths, &check, &outcome);
         }
-        self.diagnosis.add(paths, check, scope, saved);
+        self.diagnosis.add(paths, check, outcome);
         self.diagnosis_controls.list_scroll.set_offset(Default::default());
         if matches!(scope, Scope::Candidate) && !self.probe.changed()
             && let Some(record) = self.diagnosis.latest()

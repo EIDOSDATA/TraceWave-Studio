@@ -26,6 +26,25 @@ impl Notice
         }
     }
 
+    /// @brief 초안 취소와 재시도 후에도 읽을 수 있도록 저장 당시의 원인과 조치를 남긴다.
+    pub(super) fn rejection_reason(&self) -> String
+    {
+        match self
+        {
+            Self::ChangedElsewhere =>
+            {
+                "다른 창에서 경로를 바꿨습니다. Studio를 다시 시작하세요.".to_owned()
+            }
+            Self::Failed(message) =>
+            {
+                let reason = message.split_once(' ').filter(|(code, _)| code.starts_with("E_"))
+                    .map_or(message.as_str(), |(_, detail)| detail);
+                reason.replace('\n', " ")
+            }
+            Self::Idle | Self::Status(_) => "저장한 경로를 확인한 뒤 다시 검사하세요.".to_owned(),
+        }
+    }
+
     /// @brief 창을 열 때 읽은 저장 기준이 더 이상 유효하지 않으면 저장과 경로 변경을 모두 막는다.
     pub(super) fn allows_edit(&self) -> bool
     {

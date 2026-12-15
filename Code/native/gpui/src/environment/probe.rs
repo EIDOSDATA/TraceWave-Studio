@@ -1,6 +1,6 @@
 //! @brief 연결 검사 단추가 표시한 대상과 실제 호출한 작업자 경로를 같은 요청으로 유지한다.
 
-use super::{Context, DesktopRuntimePaths, EnvironmentView, Scope, Window, controls, layout::Palette};
+use super::{Context, DesktopRuntimePaths, EnvironmentView, Outcome, Scope, Window, controls, layout::Palette};
 use crate::workspace::control_frame_base;
 use gpui::{Div, Stateful, div, prelude::*, rgb};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
@@ -18,15 +18,15 @@ struct Request
 impl Request
 {
     /// @brief 후보가 적용 파일과 같아도 후보 검사로 기록한다.
-    fn scope(&self) -> Scope
+    fn outcome(&self) -> Outcome
     {
         if self.selection.is_some()
         {
-            Scope::Candidate
+            Outcome::Candidate
         }
         else
         {
-            Scope::Active
+            Outcome::Active
         }
     }
 }
@@ -98,7 +98,7 @@ impl Probe
             return false;
         }
         self.changed.store(false, Ordering::Release);
-        self.running = Some(displayed.scope());
+        self.running = Some(displayed.outcome().scope());
         self.invalidate();
         true
     }
@@ -142,7 +142,7 @@ impl EnvironmentView
         let label = match self.probe.running
         {
             Some(scope) => format!("{} 중", scope.caption()),
-            None => request.scope().caption().to_owned(),
+            None => request.outcome().scope().caption().to_owned(),
         };
         let button = control_frame_base("environment-check", label.clone(), 1)
             .track_focus(&self.check_focus).px_3().py_2().border_2().border_color(rgb(palette.highlight))
@@ -174,9 +174,9 @@ impl EnvironmentView
         {
             return;
         }
-        let scope = request.scope();
+        let outcome = request.outcome();
         let paths = request.effective.clone();
-        if matches!(scope, Scope::Candidate)
+        if matches!(outcome, Outcome::Candidate)
         {
             self.runtime.invalidate();
         }
@@ -192,7 +192,7 @@ impl EnvironmentView
             let _ = entity.update(cx, |view, cx|
             {
                 view.refresh_paths();
-                view.record(paths, checked, scope, false);
+                view.record(paths, checked, outcome);
                 view.probe.finish();
                 cx.notify();
             });

@@ -1,7 +1,7 @@
 //! @brief 저장 전 작업자 재검사, 사용자 설정 충돌 확인과 새 작업에 대한 적용을 순서대로 처리한다.
 
 use super::{EnvironmentView, Notice, Section};
-use crate::environment::diagnosis::Scope;
+use crate::environment::diagnosis::Outcome;
 use gpui::{Context, Window};
 use tracewave_core::DesktopRuntimePaths;
 
@@ -55,7 +55,12 @@ impl EnvironmentView
             {
                 view.probe.finish();
                 let connected = check.cad.is_ok() && check.openems.is_ok();
-                view.record(effective.clone(), check, Scope::Save, result.is_ok());
+                let outcome = match &result
+                {
+                    Ok(()) => Outcome::Saved,
+                    Err(error) => Outcome::Rejected(error.rejection_reason()),
+                };
+                view.record(effective.clone(), check, outcome);
                 view.runtime.notice = match result
                 {
                     Ok(()) =>

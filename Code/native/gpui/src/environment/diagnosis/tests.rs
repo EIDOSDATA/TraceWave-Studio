@@ -1,6 +1,6 @@
 //! @brief 진단의 시각·범위 선택, 후보 권한과 무관한 이전 기록 탐색 및 최대 보관 수를 검증한다.
 
-use super::{DesktopRuntimeCheck, DesktopRuntimePaths, Scope, View, navigation::movement};
+use super::{DesktopRuntimeCheck, DesktopRuntimePaths, Outcome, View, navigation::movement};
 
 /// @brief 한 작업자만 실패하는 검사로 두 응답과 우선 상세 대상을 구별한다.
 fn check(time: &str, active_failure: bool) -> DesktopRuntimeCheck
@@ -26,16 +26,16 @@ fn history_and_selected_json_do_not_replace_the_latest_check()
 {
     let mut view = View::default();
     let paths = DesktopRuntimePaths::default();
-    view.add(paths.clone(), check("이전", true), Scope::Active, false);
-    view.add(paths, check("후보", false), Scope::Candidate, false);
+    view.add(paths.clone(), check("이전", true), Outcome::Active);
+    view.add(paths, check("후보", false), Outcome::Candidate);
     assert!(view.select(1));
     assert_eq!(view.worker, 1);
     let original = view.current().unwrap().clone();
-    assert_eq!(original.scope.code(), "active");
+    assert_eq!(original.outcome.scope().code(), "active");
     assert_eq!(original.check.checked_at, "이전");
     assert_eq!(original.check.openems.as_deref().unwrap_err(), "원래 실행 파일 오류");
     assert_eq!(view.latest().unwrap().check.checked_at, "후보");
-    assert_eq!(view.latest().unwrap().scope.code(), "candidate");
+    assert_eq!(view.latest().unwrap().outcome.scope().code(), "candidate");
     view.saving = true;
     assert!(!view.select(0));
     assert_eq!(view.current().unwrap().check.checked_at, "이전");
@@ -48,11 +48,19 @@ fn newest_eight_survive_without_reporting_an_unsaved_change()
     let mut view = View::default();
     for i in 1..=9
     {
-        view.add(DesktopRuntimePaths::default(), check(&i.to_string(), false), Scope::Save, i == 8);
+        let outcome = if i == 8
+        {
+            Outcome::Saved
+        }
+        else
+        {
+            Outcome::Rejected(format!("저장 거절 {i}"))
+        };
+        view.add(DesktopRuntimePaths::default(), check(&i.to_string(), false), outcome);
     }
     assert_eq!(view.records.len(), 8);
     assert_eq!(view.current().unwrap().effect(), "재검사 후 경로 설정 미저장");
-    assert_eq!(view.current().unwrap().scope.code(), "candidate_save_check");
+    assert_eq!(view.current().unwrap().outcome.scope().code(), "candidate_save_check");
     assert!(view.select(1));
     assert_eq!(view.current().unwrap().effect(), "재검사 후 경로 설정 저장 완료");
     assert!(view.select(7));
@@ -70,9 +78,9 @@ fn newest_eight_survive_without_reporting_an_unsaved_change()
 fn selected_row_and_export_identify_the_same_attempt()
 {
     let mut view = View::default();
-    for scope in [Scope::Active, Scope::Candidate, Scope::Save]
+    for outcome in [Outcome::Active, Outcome::Candidate, Outcome::Saved]
     {
-        view.add(DesktopRuntimePaths::default(), check("같은 시각", false), scope, false);
+        view.add(DesktopRuntimePaths::default(), check("같은 시각", false), outcome);
     }
     for (index, caption) in ["저장 전 재검사", "후보 경로 검사", "적용 경로 검사"].into_iter().enumerate()
     {
@@ -98,4 +106,41 @@ fn collision_and_write_failure_have_distinct_recovery_messages()
     assert!(collision.contains("기존 파일을 유지"));
     assert!(collision.contains("다른 이름"));
     assert!(!message(std::io::ErrorKind::PermissionDenied).contains("기존 파일을 유지"));
+}
+
+/// @brief 같은 응답과 검사 시각을 가진 기록을 왕복해도 거절된 저장에만 사유가 남는다.
+#[test]
+fn rejected_save_owns_its_reason_across_selection_and_retry()
+{
+    let mut view = View::default();
+    for outcome in [Outcome::Candidate, Outcome::Rejected("다른 창에서 변경".to_owned()),
+        Outcome::Candidate, Outcome::Saved]
+    {
+        view.add(DesktopRuntimePaths::default(), check("같은 시각", false), outcome);
+    }
+    for index in [0, 1, 2, 3, 2, 0]
+    {
+        assert!(view.select(index));
+        let selected = view.current().unwrap();
+        assert_eq!(selected.outcome.reason(), (index == 2).then_some("다른 창에서 변경"));
+        assert_eq!(selected.title(true).contains("미저장"), index == 2);
+        assert_eq!(selected.title(true).contains("저장 완료"), index == 0);
+        assert!(selected.title(true).contains("응답 확인"));
+        assert!(!selected.save_label().contains("다른 창"));
+        assert_eq!(selected.outcome.scope().code() == "candidate_save_check", index == 0 || index == 2);
+    }
+}
+
+/// @brief 창의 보관 한도를 넘은 거절 사유는 다음 검사나 다른 응답으로 넘어가지 않는다.
+#[test]
+fn rejection_expires_with_its_record()
+{
+    let mut view = View::default();
+    view.add(DesktopRuntimePaths::default(), check("처음", false), Outcome::Rejected("잠금".to_owned()));
+    for index in 0..super::RECENT
+    {
+        view.add(DesktopRuntimePaths::default(), check(&index.to_string(), false), Outcome::Active);
+    }
+    assert_eq!(view.records.len(), super::RECENT);
+    assert!(view.records.iter().all(|record| record.outcome.reason().is_none()));
 }

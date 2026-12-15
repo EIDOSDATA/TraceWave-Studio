@@ -1,6 +1,6 @@
 //! @brief 검사 단계별 대상·상태·실행 규약과 선택한 응답 원문, 다음 조치를 나누어 표시한다.
 
-use super::{Record, navigation::Choice};
+use super::{Record, export::ExportNotice, navigation::Choice};
 use crate::environment::{EnvironmentView, Section, layout::Palette};
 use crate::recent_projects::display_path;
 use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, rgb};
@@ -86,8 +86,11 @@ impl EnvironmentView
         let mut detail = div().w_full().min_w_0().flex().flex_col().gap_1().border_1().border_color(rgb(palette.line)).p_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{title} 검사 상세")))
             .child(text("environment-checked-at", format!("검사 시각 · {}", record.check.checked_at), palette.ink))
-            .child(text("environment-check-scope", record.scope.caption().to_owned(), palette.ink))
-            .child(text("environment-diagnostic-effect", record.effect().to_owned(), palette.ink))
+            .child(text("environment-check-scope", record.outcome.scope().caption().to_owned(), palette.ink))
+            .when(record.outcome.reason().is_none(), |detail|
+            {
+                detail.child(text("environment-diagnostic-effect", record.effect().to_owned(), palette.ink))
+            })
             .child(text("environment-diagnostic-path", path, palette.ink))
             .child(text("environment-diagnostic-response", message, color));
         if response.is_err()
@@ -114,21 +117,41 @@ impl EnvironmentView
         {
             return panel.child(text("environment-no-check", "연결 검사를 실행하십시오.".to_owned(), palette.ink));
         };
-        if let Some((notice, failed)) = &self.diagnosis.notice
+        if let Some(notice) = &self.diagnosis.notice
         {
-            let (role, color) = if *failed
+            let (role, color, summary) = match notice
             {
-                (Role::Alert, palette.caution)
-            }
-            else
+                ExportNotice::Choosing => (Role::Status, palette.ink, "진단 기록의 저장 위치를 선택하십시오."),
+                ExportNotice::Saved(_) => (Role::Status, palette.success, "진단 기록을 저장했습니다. 아래에서 저장 위치를 확인하세요."),
+                ExportNotice::Failed(error) => (Role::Alert, palette.caution, error.as_str()),
+                ExportNotice::Cancelled => (Role::Status, palette.ink, "진단 기록 저장을 취소했습니다."),
+            };
+            let label = match notice
             {
-                (Role::Status, palette.ink)
+                ExportNotice::Saved(path) => format!("진단 기록을 저장했습니다. {} · {} · {}",
+                    record.check.checked_at, record.outcome.scope().caption(), path),
+                _ => summary.to_owned(),
             };
             panel = panel.child(div().id("environment-diagnostic-notice").accessibility_id("environment-diagnostic-notice")
-                .role(role).aria_label(notice.clone()).text_color(rgb(color)).child(notice.clone()));
+                .role(role).aria_label(label).text_color(rgb(color)).child(summary.to_owned()));
         }
         panel.child(self.record_list(palette, narrow, cx))
             .child(self.worker_table(record, palette, cx))
+            .when_some(record.outcome.reason(), |panel, reason|
+            {
+                panel.child(div().min_w_0().flex().flex_col().border_l_2().border_color(rgb(palette.caution)).pl_2()
+                    .child(text("environment-diagnostic-effect", record.effect().to_owned(), palette.caution)
+                        .font_weight(FontWeight::SEMIBOLD))
+                    .child(text("environment-diagnostic-reason", reason.to_owned(), palette.ink)))
+            })
+            .when_some(self.diagnosis.notice.as_ref(), |panel, notice|
+            {
+                if let ExportNotice::Saved(path) = notice
+                {
+                    return panel.child(text("environment-diagnostic-export-path", format!("진단 기록 저장 위치 · {path}"), palette.ink));
+                }
+                panel
+            })
             .child(self.record_detail(record, palette, cx))
             .child(text("environment-diagnostic-physics",
                 "검사 범위 · 경로 및 작업자 응답 · 물리 정확도 미평가 · FDTD 해석 미수행".to_owned(), palette.ink)

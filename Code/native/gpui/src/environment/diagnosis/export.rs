@@ -5,6 +5,15 @@ use crate::recent_projects::display_path;
 use gpui::{Context, Div, Stateful, Window, prelude::*};
 use std::path::Path;
 
+/// @brief 보고서 저장 경로는 본문 상세에 남기고 검사 목록 위에는 결과만 보여 준다.
+pub(super) enum ExportNotice
+{
+    Choosing,
+    Saved(String),
+    Failed(String),
+    Cancelled,
+}
+
 /// @brief 기존 보고서를 건드리지 않았음을 알리고 다른 이름으로 다시 저장할 수 있게 안내한다.
 pub(super) fn export_error(error: tracewave_core::Error) -> String
 {
@@ -41,7 +50,7 @@ impl EnvironmentView
         };
         self.probe.invalidate();
         self.diagnosis.saving = true;
-        self.diagnosis.notice = Some(("진단 기록의 저장 위치를 선택하십시오.".to_owned(), false));
+        self.diagnosis.notice = Some(ExportNotice::Choosing);
         let chooser = cx.prompt_for_new_path(Path::new(""), Some("tracewave-runtime-diagnostics.json"));
         cx.spawn_in(window, async move |entity, cx|
         {
@@ -49,15 +58,14 @@ impl EnvironmentView
             {
                 Ok(Ok(Some(path))) => cx.background_executor().spawn(async move
                 {
-                    match record.check.save_report(&path, &record.paths, record.scope.code(), env!("CARGO_PKG_VERSION"))
+                    match record.check.save_report(&path, &record.paths, record.outcome.scope().code(), env!("CARGO_PKG_VERSION"))
                     {
-                        Ok(()) => (format!("진단 기록을 저장했습니다. {} · {} · {}",
-                            record.check.checked_at, record.scope.caption(), display_path(&path)), false),
-                        Err(error) => (export_error(error), true),
+                        Ok(()) => ExportNotice::Saved(display_path(&path)),
+                        Err(error) => ExportNotice::Failed(export_error(error)),
                     }
                 }).await,
-                Ok(Err(error)) => (error.to_string(), true),
-                _ => ("진단 기록 저장을 취소했습니다.".to_owned(), false),
+                Ok(Err(error)) => ExportNotice::Failed(error.to_string()),
+                _ => ExportNotice::Cancelled,
             };
             let _ = cx.update(|window, cx|
             {

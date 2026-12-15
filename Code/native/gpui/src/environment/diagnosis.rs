@@ -5,11 +5,13 @@ use tracewave_core::{DesktopRuntimeCheck, DesktopRuntimePaths};
 
 mod export;
 mod navigation;
+mod outcome;
 mod panel;
 #[cfg(test)]
 mod tests;
 
 pub(super) use navigation::Controls;
+pub(super) use outcome::Outcome;
 const RECENT: usize = 8;
 
 #[derive(Clone, Copy)]
@@ -50,8 +52,7 @@ pub(super) struct Record
 {
     pub(super) paths: DesktopRuntimePaths,
     pub(super) check: DesktopRuntimeCheck,
-    scope: Scope,
-    saved: bool,
+    outcome: Outcome,
 }
 
 impl Record
@@ -65,12 +66,12 @@ impl Record
     /// @brief 선택한 시점의 저장 상태만 설명한다. 이후 바뀐 현재 적용값으로 과거 기록을 덮어쓰지 않는다.
     fn effect(&self) -> &'static str
     {
-        match self.scope
+        match self.outcome
         {
-            Scope::Active => "검사 당시 적용 경로 · 설정 변경 없음",
-            Scope::Candidate => "저장하지 않은 후보 검사 · 설정 변경 없음",
-            Scope::Save if self.saved => "재검사 후 경로 설정 저장 완료",
-            Scope::Save => "재검사 후 경로 설정 미저장",
+            Outcome::Active => "검사 당시 적용 경로 · 설정 변경 없음",
+            Outcome::Candidate => "저장하지 않은 후보 검사 · 설정 변경 없음",
+            Outcome::Saved => "재검사 후 경로 설정 저장 완료",
+            Outcome::Rejected(_) => "재검사 후 경로 설정 미저장",
         }
     }
 
@@ -93,13 +94,14 @@ impl Record
         {
             ""
         };
-        format!("{marker}{} · {status} · {}", self.scope.caption(), self.check.checked_at)
+        format!("{marker}{} · {status}{} · {}", self.outcome.scope().caption(), self.outcome.marker(),
+            self.check.checked_at)
     }
 
     /// @brief 같은 경로를 여러 번 검사해도 저장할 한 건의 시각과 검사 범위를 읽을 수 있도록 한다.
     fn save_label(&self) -> String
     {
-        format!("선택한 기록 저장 · {} · {} · CAD와 openEMS 응답", self.scope.caption(), self.check.checked_at)
+        format!("선택한 기록 저장 · {} · {} · CAD와 openEMS 응답", self.outcome.scope().caption(), self.check.checked_at)
     }
 }
 
@@ -110,7 +112,7 @@ pub(super) struct View
     selected: usize,
     worker: usize,
     pub(super) saving: bool,
-    notice: Option<(String, bool)>,
+    notice: Option<export::ExportNotice>,
 }
 
 impl View
@@ -145,9 +147,9 @@ impl View
     }
 
     /// @brief 기록은 이 창에서 가장 최근의 여덟 건만 유지한다.
-    pub(super) fn add(&mut self, paths: DesktopRuntimePaths, check: DesktopRuntimeCheck, scope: Scope, saved: bool)
+    pub(super) fn add(&mut self, paths: DesktopRuntimePaths, check: DesktopRuntimeCheck, outcome: Outcome)
     {
-        self.records.push_front(Record { paths, check, scope, saved });
+        self.records.push_front(Record { paths, check, outcome });
         self.records.truncate(RECENT);
         self.select(0);
     }

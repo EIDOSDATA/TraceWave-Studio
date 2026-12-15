@@ -138,3 +138,30 @@ fn retryable_failures_do_not_require_a_restart()
     }
     assert!(Notice::saved(Ok(true)).is_ok());
 }
+
+/// @brief 경로 편집기의 현재 안내가 달라져도 이미 거절된 시점의 진단에는 초안 조작을 요구하지 않는다.
+#[test]
+fn historical_rejection_does_not_depend_on_the_current_draft()
+{
+    let conflict = Notice::saved(Ok(false)).unwrap_err();
+    let reason = conflict.rejection_reason();
+    assert!(reason.contains("다른 창"));
+    assert!(reason.contains("다시 시작"));
+    assert!(!reason.contains("적어 둔 뒤"));
+    assert!(!reason.contains("취소했습니다"));
+    let busy = tracewave_core::Error::Conflict("사용자 설정을 저장 중입니다. 잠시 후 다시 시도하십시오.");
+    let mut temporary = Notice::saved(Err(busy)).unwrap_err();
+    let stored = temporary.rejection_reason();
+    temporary.clear_transient();
+    assert_eq!(stored, "사용자 설정을 저장 중입니다. 잠시 후 다시 시도하십시오.");
+    assert_eq!(temporary, Notice::Idle);
+}
+
+/// @brief 파일 오류는 내부 분류 코드 대신 실제 실패 원인을 진단에 남긴다.
+#[test]
+fn failure_keeps_detail_separate_from_the_error_code()
+{
+    let notice = Notice::Failed("E_IO 설정 파일을 열 수 없습니다.".to_owned());
+    assert_eq!(notice.rejection_reason(), "설정 파일을 열 수 없습니다.");
+    assert_eq!(notice.message(true).unwrap().0, "E_IO 설정 파일을 열 수 없습니다.");
+}

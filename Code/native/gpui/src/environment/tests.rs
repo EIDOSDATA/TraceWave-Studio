@@ -1,6 +1,6 @@
 //! @brief 현재 경로의 작업자 응답이 후보나 이전 설치 결과와 섞이지 않는지 확인한다.
 
-use super::{Applied, DesktopRuntimeCheck, DesktopRuntimePaths, Scope, components::{self, status}};
+use super::{Applied, DesktopRuntimeCheck, DesktopRuntimePaths, Outcome, components::{self, status}};
 
 /// @brief 파일이나 실행 환경을 건드리지 않고 서로 다른 경로 조합을 만든다.
 fn paths(name: &str) -> DesktopRuntimePaths
@@ -37,11 +37,11 @@ fn retry_replaces_only_the_previous_applied_response()
     let mut applied = Applied::default();
     let paths = paths("실제 작업자");
     assert_eq!(status(applied.response(&paths)), "적용 경로 · 연결 검사 대기");
-    applied.record(&paths, &result("첫 검사", Err("경로 오류")), Scope::Active, false);
+    applied.record(&paths, &result("첫 검사", Err("경로 오류")), &Outcome::Active);
     let first = applied.response(&paths).unwrap();
     assert!(status(Some(first)).contains("확인이 필요한"));
     assert_eq!(first.openems.as_deref().unwrap(), "해석 응답");
-    applied.record(&paths, &result("재검사", Ok("형상 유효")), Scope::Active, false);
+    applied.record(&paths, &result("재검사", Ok("형상 유효")), &Outcome::Active);
     let next = applied.response(&paths).unwrap();
     assert_eq!(next.checked_at, "재검사");
     assert!(status(Some(next)).contains("두 작업자 응답 확인"));
@@ -53,9 +53,9 @@ fn candidate_and_failed_save_cannot_replace_applied_status()
 {
     let mut applied = Applied::default();
     let active = paths("작업자");
-    applied.record(&active, &result("첫 검사", Err("경로 오류")), Scope::Active, false);
-    applied.record(&active, &result("후보", Ok("후보 응답")), Scope::Candidate, false);
-    applied.record(&active, &result("저장 충돌", Ok("저장 전 응답")), Scope::Save, false);
+    applied.record(&active, &result("첫 검사", Err("경로 오류")), &Outcome::Active);
+    applied.record(&active, &result("후보", Ok("후보 응답")), &Outcome::Candidate);
+    applied.record(&active, &result("저장 충돌", Ok("저장 전 응답")), &Outcome::Rejected("저장 충돌".to_owned()));
     let checked = applied.response(&active).unwrap();
     assert_eq!(checked.checked_at, "첫 검사");
     assert_eq!(checked.cad.as_deref().unwrap_err(), "경로 오류");
@@ -68,11 +68,11 @@ fn saved_check_requires_the_same_applied_paths()
     let mut applied = Applied::default();
     let original = paths("이전 작업자");
     let changed = paths("새 작업자");
-    applied.record(&original, &result("원래 검사", Ok("원래 응답")), Scope::Active, false);
-    applied.record(&changed, &result("후보 검사", Ok("후보 응답")), Scope::Candidate, false);
+    applied.record(&original, &result("원래 검사", Ok("원래 응답")), &Outcome::Active);
+    applied.record(&changed, &result("후보 검사", Ok("후보 응답")), &Outcome::Candidate);
     assert!(applied.response(&changed).is_none());
     assert_eq!(applied.response(&original).unwrap().checked_at, "원래 검사");
-    applied.record(&changed, &result("저장 전 재검사", Ok("새 응답")), Scope::Save, true);
+    applied.record(&changed, &result("저장 전 재검사", Ok("새 응답")), &Outcome::Saved);
     assert!(applied.response(&original).is_none());
     assert_eq!(applied.response(&changed).unwrap().cad.as_deref().unwrap(), "새 응답");
 }
@@ -101,13 +101,13 @@ fn changed_lookup_waits_for_a_fresh_applied_probe()
     let mut applied = Applied::default();
     let original = paths("설치 위치");
     let other = paths("같은 폴더");
-    applied.record(&original, &result("첫 검사", Ok("설치")), Scope::Active, false);
+    applied.record(&original, &result("첫 검사", Ok("설치")), &Outcome::Active);
     applied.expire();
-    applied.record(&other, &result("후보 검사", Ok("후보")), Scope::Candidate, false);
+    applied.record(&other, &result("후보 검사", Ok("후보")), &Outcome::Candidate);
     assert!(applied.changed);
     assert!(applied.response(&original).is_none());
     assert!(applied.response(&other).is_none());
-    applied.record(&original, &result("복구 검사", Ok("설치")), Scope::Active, false);
+    applied.record(&original, &result("복구 검사", Ok("설치")), &Outcome::Active);
     assert!(!applied.changed);
     assert_eq!(applied.response(&original).unwrap().checked_at, "복구 검사");
 }

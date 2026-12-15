@@ -3,12 +3,34 @@
 use super::RECENT;
 use crate::environment::{EnvironmentView, Section, controls::{Target, activate}, layout::Palette};
 use crate::workspace::control_frame_base;
-use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, ScrollHandle, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, px, rgb};
+
+/// @brief 작업자 상세에서 돌아올 때 이전 화면의 절대 위치 대신 현재 목록의 행 번호로 이동한다.
+struct RecordTarget
+{
+    focus: FocusHandle,
+    _watch: Subscription,
+}
+
+impl RecordTarget
+{
+    /// @brief Tab으로 이동할 때도 바깥 본문과 안쪽 검사 목록의 스크롤을 함께 맞춘다.
+    fn new(index: usize, window: &mut Window, cx: &mut Context<EnvironmentView>) -> Self
+    {
+        let focus = cx.focus_handle().tab_index(12 + index as isize).tab_stop(true);
+        let watch = cx.on_focus(&focus, window, move |view, _, cx|
+        {
+            view.reveal_record(index);
+            cx.notify();
+        });
+        Self { focus, _watch: watch }
+    }
+}
 
 pub(in crate::environment) struct Controls
 {
     pub(in crate::environment) list_scroll: ScrollHandle,
-    rows: [Target; RECENT],
+    rows: [RecordTarget; RECENT],
     pub(super) workers: [Target; 2],
     pub(super) next: Target,
     pub(super) save: FocusHandle,
@@ -20,7 +42,7 @@ impl Controls
     pub(in crate::environment) fn new(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<EnvironmentView>) -> Self
     {
         let list_scroll = ScrollHandle::new();
-        let rows = std::array::from_fn(|index| Target::new(12 + index as isize, &list_scroll, window, cx));
+        let rows = std::array::from_fn(|index| RecordTarget::new(index, window, cx));
         let workers = std::array::from_fn(|index| Target::new(20 + index as isize, scroll, window, cx));
         Self
         {
@@ -94,13 +116,20 @@ impl EnvironmentView
         activate(button, cx, move |view, window, cx| select(view, index, window, cx))
     }
 
+    /// @brief 본문을 처음으로 되돌린 뒤 현재 배치에서 필요한 만큼만 목록을 움직인다.
+    fn reveal_record(&self, index: usize)
+    {
+        self.body_scroll.set_offset(Default::default());
+        self.diagnosis_controls.list_scroll.scroll_to_item(index);
+    }
+
     /// @brief 이력 탐색은 경로 편집기의 유효한 후보 검사 결과나 적용 경로 상태를 바꾸지 않는다.
     fn select_record(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
     {
         if self.diagnosis.select(index)
         {
             self.probe.invalidate();
-            self.body_scroll.set_offset(Default::default());
+            self.reveal_record(index);
             self.diagnosis_controls.rows[index].focus.focus(window, cx);
             cx.notify();
         }
@@ -131,7 +160,7 @@ impl EnvironmentView
                 .when(index == self.diagnosis.selected, |button| button.bg(rgb(palette.header))
                     .border_color(rgb(palette.highlight)))
                 .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline());
-            list = list.child(targets.rows[index].track(button));
+            list = list.child(button.track_focus(&targets.rows[index].focus));
         }
         div().w_full().child(list)
     }
