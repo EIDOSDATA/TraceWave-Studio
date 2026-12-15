@@ -5,6 +5,7 @@ mod pattern;
 mod power;
 mod field;
 mod network;
+mod sample_cursor;
 mod source_list;
 mod rf;
 mod workbench;

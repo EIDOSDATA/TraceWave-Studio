@@ -18,6 +18,7 @@ mod angular;
 mod markers;
 mod navigation;
 mod overlays;
+mod selection;
 
 pub(super) use angular::angular_plot;
 pub(super) use navigation::marker_index;
@@ -26,7 +27,7 @@ pub(super) use overlays::{OverlayLine, overlay_plot};
 #[cfg(test)]
 mod tests;
 
-const PAGE_SIZE: usize = 64;
+use super::sample_cursor::PAGE_SIZE;
 const MODES: [(&str, &str); 4] = [
     ("크기 dB", "magnitude_db"), ("선형 크기", "magnitude"),
     ("위상 °", "phase_deg"), ("군지연 ns", "group_delay_ns"),
@@ -48,7 +49,7 @@ pub(super) struct NetworkView
     _input_scroll: Subscription,
     _input_edit: Subscription,
     query: Option<String>,
-    error: Option<String>,
+    error: Option<(usize, String)>,
     marker_error: Option<String>,
 }
 
@@ -102,26 +103,8 @@ impl NetworkView
     {
         if self.page.is_null()
         {
-            self.read(project, detail, 0);
-        }
-    }
-
-    fn read(&mut self, project: &Project, detail: &Value, offset: usize)
-    {
-        let request = PinnedResultQuery::Page { channel: self.channel, offset, limit: PAGE_SIZE };
-        match project.read_pinned_result(&detail["source"], &detail["pin"], request)
-        {
-            Ok(value) =>
-            {
-                self.page = value["page"].clone();
-                self.marker = 0;
-                self.error = None;
-            }
-            Err(error) =>
-            {
-                self.page = Value::Null;
-                self.error = Some(error.to_string());
-            }
+            let index = self.error.as_ref().map_or(0, |(index, _)| *index);
+            self.read(project, detail, index);
         }
     }
 
@@ -156,6 +139,10 @@ impl NetworkView
     /// @brief 현재 회로망 채널에 내보낼 고정 마커가 있는지 확인한다.
     pub(super) fn marker_selection(&self) -> Option<([usize; 2], Vec<u64>)>
     {
+        if self.error.is_some()
+        {
+            return None;
+        }
         let points = self.fixed.get(&self.channel).filter(|points| !points.is_empty())?;
         Some((self.channel, points.keys().copied().collect()))
     }
@@ -183,9 +170,9 @@ impl NetworkView
     pub(super) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> Div
     {
         let panel = div().w_full().min_w_0().flex().flex_col().gap_2();
-        if let Some(error) = &self.error
+        if let Some((index, message)) = &self.error
         {
-            return panel.child(alert("network-page-error", error));
+            return panel.child(self.recovery(*index, message, cx));
         }
         let samples = array(&self.page["samples"]);
         let Some(sample) = samples.get(self.marker) else
@@ -226,7 +213,7 @@ impl NetworkView
             .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, _, cx|
             {
                 if !event.keystroke.modifiers.modified()
-                    && workspace.update_results(|view, _| view.network.move_marker(&event.keystroke.key)) == Some(true)
+                    && workspace.update_results(|view, project| view.network.move_marker(project, &view.detail, &event.keystroke.key)) == Some(true)
                 {
                     cx.stop_propagation();
                     cx.notify();
@@ -236,9 +223,9 @@ impl NetworkView
             {
                 if let ClickEvent::Mouse(event) = event
                 {
-                    if let Some(focus) = workspace.update_results(|view, _|
+                    if let Some(focus) = workspace.update_results(|view, project|
                     {
-                        view.network.pick(event.up.position.x);
+                        view.network.pick(project, &view.detail, event.up.position.x);
                         view.network.chart_focus.handle()
                     })
                     {
@@ -267,7 +254,7 @@ impl NetworkView
             .child(status("network-frequency-span", format!("주파수 {first:.9}–{last:.9} GHz · 표본 {}~{}번 · 총 {total}개",
                 offset + 1, offset + samples.len())));
         panel.child(div().id("network-chart-area").min_w_0().w_full().child(axes))
-            .child(self.sample_controls(offset, next, samples.len(), cx))
+            .child(self.sample_controls(offset, next, total, cx))
             .child(self.marker_panel(sample, descriptor, mode, cx))
     }
 
@@ -300,7 +287,7 @@ impl NetworkView
             .child(status("network-reference-frequency", format!("선택 주파수 {} Hz", sample["frequency_hz"]))))
     }
 
-    fn pick(&mut self, x: Pixels)
+    fn pick(&mut self, project: &Project, detail: &Value, x: Pixels)
     {
         let samples = array(&self.page["samples"]);
         if let (Some(bounds), Some(first), Some(last)) = (self.bounds.get(), samples.first(), samples.last())
@@ -308,9 +295,13 @@ impl NetworkView
             let read = |sample: &Value| sample["frequency_hz"].as_f64().unwrap_or_default();
             let fraction = (f64::from(x - bounds.left()) / f64::from(bounds.size.width)).clamp(0., 1.);
             let frequency = read(first) + (read(last) - read(first)) * fraction;
-            self.marker = samples.iter().enumerate().min_by(|(_, a), (_, b)|
+            if let Some(index) = samples.iter().min_by(|a, b|
                 (read(a) - frequency).abs().total_cmp(&(read(b) - frequency).abs()))
-                .map_or(0, |(index, _)| index);
+                .and_then(|sample| sample["index"].as_u64())
+                .and_then(|index| usize::try_from(index).ok())
+            {
+                self.read(project, detail, index);
+            }
         }
     }
 

@@ -1,6 +1,6 @@
 //! @brief 봉인한 네트워크의 채널·표시량과 실제 표본만 선택한다.
 
-use super::{MODES, NetworkView, PAGE_SIZE, Workspace, array, status};
+use super::{MODES, NetworkView, PAGE_SIZE, Workspace, status};
 use crate::result_view::workbench::command;
 use crate::workspace::control;
 use gpui::{Context, Div, div, prelude::*};
@@ -39,17 +39,6 @@ pub(in crate::result_view) fn marker_index(current: usize, count: usize, key: &s
 
 impl NetworkView
 {
-    pub(super) fn move_marker(&mut self, key: &str) -> bool
-    {
-        let count = array(&self.page["samples"]).len();
-        let Some(next) = marker_index(self.marker, count, key) else
-        {
-            return false;
-        };
-        self.marker = next;
-        true
-    }
-
     /// @brief 표시량을 바꿔도 채널과 고정한 주파수 목록을 유지한다.
     pub(super) fn channel_controls(
         &self, ports: String, count: usize, mode: String, cx: &mut Context<Workspace>,
@@ -66,7 +55,7 @@ impl NetworkView
                 row = row.child(self.controls[axis].track(command(button, cx, move |view, project|
                 {
                     view.network.choose_port(project, &view.detail, axis, count);
-                    Some(view.network.controls[axis].handle())
+                    Some(view.network.control_focus(axis))
                 })));
             }
         }
@@ -83,7 +72,7 @@ impl NetworkView
 
     /// @brief 페이지 경계에서 사라진 명령 대신 반대 방향으로 초점을 복원한다.
     pub(super) fn sample_controls(
-        &self, offset: usize, next: Option<u64>, count: usize, cx: &mut Context<Workspace>,
+        &self, offset: usize, next: Option<u64>, total: u64, cx: &mut Context<Workspace>,
     ) -> Div
     {
         let mut row = div().flex().flex_wrap().gap_2().items_center();
@@ -93,7 +82,7 @@ impl NetworkView
             {
                 view.network.read(project, &view.detail, offset.saturating_sub(PAGE_SIZE));
                 let first = view.network.page["offset"] == 0;
-                Some(view.network.controls[3 + usize::from(first)].handle())
+                Some(view.network.control_focus(3 + usize::from(first)))
             });
             row = row.child(self.controls[3].track(previous));
         }
@@ -103,24 +92,23 @@ impl NetworkView
             {
                 view.network.read(project, &view.detail, next as usize);
                 let more = view.network.page["next_offset"].is_number();
-                Some(view.network.controls[3 + usize::from(more)].handle())
+                Some(view.network.control_focus(3 + usize::from(more)))
             });
             row = row.child(self.controls[4].track(forward));
         }
-        if count > 1
+        if total > 1
         {
-            let previous = command(control("network-sample-prev", "이전 기록", 72), cx, move |view, _|
+            let previous = command(control("network-sample-prev", "이전 기록", 72), cx, |view, project|
             {
-                view.network.marker = (view.network.marker + count - 1) % count;
-                Some(view.network.controls[5].handle())
+                view.network.step(project, &view.detail, false)
             });
-            let forward = command(control("network-sample-next", "다음 기록", 73), cx, move |view, _|
+            let forward = command(control("network-sample-next", "다음 기록", 73), cx, |view, project|
             {
-                view.network.marker = (view.network.marker + 1) % count;
-                Some(view.network.controls[6].handle())
+                view.network.step(project, &view.detail, true)
             });
+            let hint = format!("선택 {}번 · 좌우 방향키로 이동", offset + self.marker + 1);
             row = row.child(self.controls[5].track(previous)).child(self.controls[6].track(forward))
-                .child(status("network-chart-keys", "차트에서 좌우 방향키로 기록 이동".to_owned()));
+                .child(status("network-chart-keys", hint));
         }
         row
     }
