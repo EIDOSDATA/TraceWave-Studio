@@ -1,7 +1,19 @@
 //! @brief 종류가 같은 고정 원본의 크기 곡선을 각자의 실제 주파수에 그린다.
 
 use super::{Plot, axis_number, axis_ticks, chart_frame, status};
-use gpui::{Div, Role, canvas, div, prelude::*, px, rgb};
+use gpui::{Bounds, Div, FocusHandle, Pixels, Role, canvas, div, prelude::*, px, rgb};
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// @brief 실제 그린 영역과 두 끝의 주파수를 함께 전달해 단일 원본과 공통 축의 범위를 구분한다.
+pub(in crate::result_view) struct OverlayMarker
+{
+    pub(in crate::result_view) focus: FocusHandle,
+    pub(in crate::result_view) selected: Option<(usize, usize)>,
+    pub(in crate::result_view) caption: String,
+    pub(in crate::result_view) hint: String,
+    pub(in crate::result_view) frame: Rc<Cell<Option<(Bounds<Pixels>, [f64; 2])>>>,
+}
 
 /// @brief 목록에서 부여한 번호와 색은 다른 자료를 숨겨도 유지한다.
 pub(in crate::result_view) struct OverlayLine
@@ -72,7 +84,9 @@ pub(super) fn plots(lines: Vec<OverlayLine>) -> Option<Vec<(usize, u32, Plot)>>
 }
 
 /// @brief 원본 목록 순으로 범례를 표시하고 선택한 선은 전달받은 그리기 순서대로 마지막에 덧그린다.
-pub(in crate::result_view) fn overlay_plot(lines: Vec<OverlayLine>, kind: &'static str, unit: &'static str) -> Div
+pub(in crate::result_view) fn overlay_plot(
+    lines: Vec<OverlayLine>, kind: &'static str, unit: &'static str, marker: Option<OverlayMarker>,
+) -> Div
 {
     let id = format!("comparison-curves-{kind}");
     let mut labels = lines.iter().map(|line| (line.number, line.color, line.label())).collect::<Vec<_>>();
@@ -86,19 +100,45 @@ pub(in crate::result_view) fn overlay_plot(lines: Vec<OverlayLine>, kind: &'stat
                 div().flex().items_center().gap_1()
                     .child(div().w(px(10.)).h(px(4.)).bg(rgb(color)))
                     .child(status(format!("{id}-line-{number}"), label).text_xs())
-            })));
+            }))
+            .when_some(marker.as_ref(), |row, marker|
+            {
+                row.child(status(format!("{id}-keys"), marker.hint.clone()).text_xs())
+            }));
     let Some(series) = plots(lines) else
     {
-        return panel.child(status(format!("{id}-empty"), "표시할 수 있는 유한한 크기 표본이 없습니다.".to_owned()));
+        let message = "표시할 수 있는 유한한 크기 표본이 없습니다.";
+        let empty = format!("{id}-empty");
+        let Some(marker) = marker else
+        {
+            return panel.child(status(empty, message.to_owned()));
+        };
+        return panel.child(div().id(empty.clone()).accessibility_id(empty).role(Role::Status)
+            .track_focus(&marker.focus).aria_label(format!("{message} · {}", marker.caption))
+            .border_1().border_color(rgb(0xd0d8e3)).focus(|style| style.border_color(rgb(0x125ca5)))
+            .text_sm().text_color(rgb(0x425970)).child(message));
     };
     let horizontal = series[0].2.horizontal;
     let vertical = series[0].2.vertical;
     let [first, last] = horizontal.map(|value| value / 1e9);
     let range = format!("주파수 {first:.9}–{last:.9} GHz · 크기 {unit}");
-    let caption = format!("{kind} 독립 곡선 · {legend} · {range} · 원본 {}–{} Hz", horizontal[0], horizontal[1]);
-    let chart = div().id(id.clone()).accessibility_id(id.clone()).role(Role::Image).aria_label(caption)
+    let mut caption = format!("{kind} 독립 곡선 · {legend} · {range} · 원본 {}–{} Hz", horizontal[0], horizontal[1]);
+    let selected = marker.as_ref().and_then(|marker| marker.selected);
+    let chart = div().id(id.clone()).accessibility_id(id.clone()).role(Role::Image)
         .w_full().h(px(205.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
-        .child(canvas(|_, _, _| (), move |bounds, _, window, _|
+        .when_some(marker.as_ref(), |chart, marker|
+        {
+            caption.push_str(&format!(" · {}", marker.caption));
+            chart.track_focus(&marker.focus).cursor_pointer().focus(|style| style.border_color(rgb(0x125ca5)))
+        })
+        .aria_label(caption)
+        .child(canvas(move |bounds, _, _|
+        {
+            if let Some(marker) = &marker
+            {
+                marker.frame.set(Some((chart_frame(bounds), horizontal)));
+            }
+        }, move |bounds, _, window, _|
         {
             let bounds = chart_frame(bounds);
             Plot::grid(window, bounds);
@@ -106,6 +146,12 @@ pub(in crate::result_view) fn overlay_plot(lines: Vec<OverlayLine>, kind: &'stat
             {
                 plot.trace(window, bounds, rgb(*color).into(), |_, _| true, number % 2 == 0);
                 plot.dots(window, bounds, rgb(*color).into());
+            }
+            if let Some((number, index)) = selected
+                && let Some((_, _, plot)) = series.iter().find(|line| line.0 == number)
+                && let Some(&(hz, value)) = plot.points.get(index)
+            {
+                plot.paint_marker(window, bounds, hz, value, rgb(0x654698).into());
             }
         }).size_full());
     let ticks = axis_ticks(horizontal);

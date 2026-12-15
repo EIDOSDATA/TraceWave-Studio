@@ -7,6 +7,8 @@ use tracewave_core::Project;
 
 mod controls;
 mod layout;
+mod marker;
+mod readout;
 mod visit;
 
 pub(in crate::result_view) use visit::Visit;
@@ -61,6 +63,7 @@ struct Curve
     channel: [usize; 2],
     axis: Axis,
     points: Vec<(f64, Option<f64>)>,
+    marker: Option<usize>,
     visible: bool,
 }
 
@@ -117,7 +120,7 @@ impl Library
     {
         let slot = self.available(detail)?;
         let axis = Axis::read(detail)?;
-        let mut curve = Curve { detail: detail.clone(), axis, channel, points: Vec::new(), visible: false };
+        let mut curve = Curve { detail: detail.clone(), axis, channel, points: Vec::new(), marker: None, visible: false };
         curve.reload(project)?;
         self.slots[slot] = Some(curve);
         self.selected = Some(slot);

@@ -22,7 +22,7 @@ mod selection;
 
 pub(super) use angular::angular_plot;
 pub(super) use navigation::marker_index;
-pub(super) use overlays::{OverlayLine, overlay_plot};
+pub(super) use overlays::{OverlayLine, OverlayMarker, overlay_plot};
 
 #[cfg(test)]
 mod tests;

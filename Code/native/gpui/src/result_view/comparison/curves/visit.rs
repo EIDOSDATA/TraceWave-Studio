@@ -34,6 +34,7 @@ impl Visit
             channel: pinned.channel,
             axis: pinned.axis,
             points: Vec::new(),
+            marker: None,
             visible: false,
         };
         curve.reload(project)?;
@@ -126,6 +127,6 @@ impl ResultView
                 .child(status("comparison-curve-original", label).flex_1().min_w_0().truncate().text_color(rgb(0x20344c))))
             .child(status("comparison-curve-scope", "모든 채널과 당시 조건을 함께 저장합니다.".to_owned()))
             .child(self.export.render(self, cx))
-            .child(overlay_plot(vec![line], kind, unit))
+            .child(overlay_plot(vec![line], kind, unit, None))
     }
 }

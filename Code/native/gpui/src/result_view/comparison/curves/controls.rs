@@ -27,6 +27,7 @@ pub(in crate::result_view::comparison) struct Curves
     pub(super) back: FocusTarget,
     pub(super) alert: FocusTarget,
     pub(super) fold: FocusTarget,
+    pub(super) charts: [FocusTarget; 3],
     pub(super) rows: Vec<[FocusTarget; 3]>,
 }
 
@@ -46,6 +47,7 @@ impl Curves
             back: FocusTarget::new(42, window, cx),
             alert: FocusTarget::new(45, window, cx),
             fold: FocusTarget::new(46, window, cx),
+            charts: std::array::from_fn(|index| FocusTarget::new(71 + index as isize, window, cx)),
             rows: (0..LIMIT).map(|slot| std::array::from_fn(|column|
                 FocusTarget::new(47 + (3 * slot + column) as isize, window, cx))).collect(),
         }

@@ -1,7 +1,7 @@
 //! @brief 원본 이름은 목록과 속성에 두고 독립 그래프에는 고정 번호와 단위만 표시한다.
 
 use super::{Axis, COLORS, ComparisonView, Curve, controls::Action};
-use crate::result_view::{network::overlay_plot, status};
+use crate::result_view::status;
 use crate::workspace::{Workspace, named_control, named_control_frame};
 use gpui::{Context, Div, Role, div, prelude::*, rgb};
 
@@ -51,8 +51,7 @@ impl ComparisonView
             let lines = library.lines(axis);
             if !lines.is_empty()
             {
-                let (kind, unit) = axis.labels();
-                panel = panel.child(overlay_plot(lines, kind, unit));
+                panel = panel.child(self.curve_chart(axis, lines, cx));
             }
         }
         Some(div().w_full().min_w_0().child(panel).child(status("comparison-curve-policy",
