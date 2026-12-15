@@ -5,17 +5,31 @@ use crate::result_view::{array, network::impedance, status, table_with_spans, wo
 use crate::workspace::section_title;
 use gpui::{Div, FontWeight, Role, Stateful, div, prelude::*, rgb};
 use serde_json::Value;
-use tracewave_core::Project;
+use tracewave_core::{Error, Project};
 
 /// @brief 원본 읽기 오류와 개정 불일치를 구별하고 일치한 보고서만 화면으로 돌려준다.
 pub(super) fn read(project: &Project, detail: &Value) -> Result<Value, String>
 {
-    let report = project.desktop_analysis_conditions(&detail["source"], &detail["pin"]).map_err(|error| error.to_string())?;
+    let report = project.desktop_analysis_conditions(&detail["source"], &detail["pin"]).map_err(source_error)?;
     if !matches_detail(detail, &report)
     {
         return Err("원본 식별자와 개정 또는 포트 조건이 달라졌습니다. 결과를 다시 선택하십시오.".to_owned());
     }
     Ok(report)
+}
+
+/// @brief 원본 손상이나 누락을 발견하면 확인된 원인과 복구 후 다시 시도할 방법을 함께 표시한다.
+pub(super) fn source_error(error: Error) -> String
+{
+    match error
+    {
+        Error::Integrity(message) | Error::MissingArtifact(message)
+        | Error::Diagnostic { code: "E_HASH" | "E_MISSING_ARTIFACT", message, .. } =>
+        {
+            format!("{message} 원본 파일을 복원한 뒤 다시 선택하세요.")
+        }
+        _ => error.to_string(),
+    }
 }
 
 /// @brief 다른 원본의 해시나 포트 조건, 등록 자료로 옮겨진 실행 전용 기록을 차단한다.
@@ -170,7 +184,7 @@ fn shown(value: &Value) -> &str
 }
 
 /// @brief 조회할 수 없는 항목과 지원 여부를 알 수 없는 항목을 구분한다.
-fn recorded(value: &Value) -> &'static str
+pub(super) fn recorded(value: &Value) -> &'static str
 {
     match value.as_bool()
     {

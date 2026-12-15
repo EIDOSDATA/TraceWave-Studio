@@ -1,6 +1,7 @@
 //! @brief 고정된 원본의 기록 범위와 고급 분석별 지원 단계 및 필요 자료를 표시한다.
 
 mod conditions;
+mod evidence;
 mod navigation;
 mod support;
 #[cfg(test)]
@@ -95,16 +96,17 @@ impl AdvancedView
     /// @brief 지원 단계 표에는 실행 명령을 두지 않고 원본에 근거가 있는 이동만 허용한다.
     pub(super) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> Div
     {
+        let current = self.current(detail);
         let mut body = div().min_w_0().w_full().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c))
             .child(status("advanced-r1", "현재 R1 평면 PCB 해석은 아래 고급 분석 입력 없이 실행할 수 있습니다.".to_owned())
                 .p_2().bg(rgb(0xeaf3ff)).text_color(rgb(0x1157b3)))
-            .child(self.support_table(cx));
-        if let Some(report) = self.current(detail)
+            .child(self.support_table(current.filter(|_| self.error.is_none()), cx));
+        if let Some(report) = current
         {
             body = body.child(conditions::port_conditions(report, &detail["descriptor"]))
                 .children(self.navigation(report, cx));
         }
-        let mismatch = self.report.is_some() && self.current(detail).is_none();
+        let mismatch = self.report.is_some() && current.is_none();
         let error = self.error.as_deref().or_else(|| mismatch.then_some("선택한 결과와 고급 분석의 원본이 다릅니다. 결과를 다시 선택하십시오."));
         body.when_some(error.map(str::to_owned), |body, message|
         {

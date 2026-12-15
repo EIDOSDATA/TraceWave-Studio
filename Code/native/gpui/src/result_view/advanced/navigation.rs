@@ -90,7 +90,7 @@ impl ResultView
             };
             (scope, source.clone(), None)
         };
-        let detail = project.describe_result(&source).map_err(|error| error.to_string())?;
+        let detail = project.describe_result(&source).map_err(conditions::source_error)?;
         if back.is_none() && !self.advanced.back.as_ref().is_some_and(|target| same_result(&target.identity, &detail))
         {
             return Err("등록 자료의 원래 고정값과 조회 결과가 다릅니다.".to_owned());
@@ -148,7 +148,7 @@ fn source_page(project: &Project, scope: Scope, source: &Value) -> Result<Value,
     query["offset"] = json!(0);
     loop
     {
-        let page = project.result_sources(&query).map_err(|error| error.to_string())?;
+        let page = project.result_sources(&query).map_err(conditions::source_error)?;
         if array(&page["items"]).iter().any(|row| row["has_dataset"] == true && row["source"] == *source)
         {
             return Ok(page);

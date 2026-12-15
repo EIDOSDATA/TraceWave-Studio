@@ -1,5 +1,6 @@
 //! @brief 고급 분석의 원본 대조와 등록 자료 복귀, 설명 선택의 경계를 검사한다.
 
+use super::evidence::Topic;
 use super::{conditions::{linked, matches_detail}, navigation::same_calculation, support::{ANALYSES, toggle}, validation_state};
 use serde_json::{Value, json};
 
@@ -106,4 +107,82 @@ fn opens_one_explanation_at_a_time()
     assert_eq!(toggle(None, ANALYSES.len()), None);
     assert_eq!(validation_state(&json!("not_established")), "미확립");
     assert_eq!(validation_state(&json!("unknown")), "미정");
+}
+
+/// @brief 등록 자료로 복귀하면 계산에만 있는 방사 기록과 입력 개정이 선택 행에 남지 않는다.
+#[test]
+fn expanded_analysis_recomputes_the_selected_record()
+{
+    let (library, calculation) = records();
+    let first = Topic::Uwb.evidence(&library).unwrap();
+    let actual = Topic::Uwb.evidence(&calculation).unwrap();
+    assert_eq!(first.source, "등록 자료 lookup · S 1포트 · 주파수 5개");
+    assert_eq!(first.views, "방사 조회 미제공 · 내부 필드 조회 미제공");
+    assert_eq!(actual.source, "실행 자료 input · S 1포트 · 주파수 5개");
+    assert_eq!(actual.views, "방사 조회 가능 · 내부 필드 조회 미제공");
+    assert!(actual.gap.contains("단일 포트"));
+    let restored = Topic::Uwb.evidence(&library).unwrap();
+    assert_eq!(restored.source, first.source);
+    assert_eq!(restored.views, first.views);
+}
+
+/// @brief 포트 수, 복소 행렬의 종류와 유효성을 구별하며 방사 조회만으로 분석을 보장하지 않는다.
+#[test]
+fn multiple_ports_do_not_establish_pattern_coverage()
+{
+    let (_, mut report) = records();
+    let gap = |value: &Value| Topic::Mimo.evidence(value).unwrap().gap;
+    assert!(gap(&report).contains("단일 포트"));
+    report["port_ids"] = json!(["P1", "P2"]);
+    assert!(gap(&report).contains("모든 포트"));
+    assert!(Topic::Uwb.evidence(&report).unwrap().gap.contains("시간 기준"));
+    report["sample_count"] = json!(1);
+    assert!(Topic::Uwb.evidence(&report).unwrap().gap.contains("주파수 한 점"));
+    report["views"]["radiation"] = json!(false);
+    assert!(gap(&report).contains("조회할 수 없습니다"));
+    report["invalid_value_count"] = json!(1);
+    assert!(gap(&report).contains("유효하지 않은 S"));
+    report["parameter_kind"] = json!("Z");
+    assert!(gap(&report).contains("전체 S 행렬"));
+}
+
+/// @brief 보고서가 없거나 필요한 수치가 빠지면 과거 자료나 임의의 0을 보여 주지 않는다.
+#[test]
+fn missing_context_has_no_source_summary()
+{
+    let (library, _) = records();
+    assert!(Topic::Array.evidence(&Value::Null).is_none());
+    for key in ["source_document_role", "lookup_revision", "parameter_kind", "port_ids", "sample_count", "invalid_value_count"]
+    {
+        let mut missing = library.clone();
+        missing[key] = Value::Null;
+        assert!(Topic::NfcRfid.evidence(&missing).is_none());
+    }
+    let mut study = library;
+    study["source_document_role"] = json!("study_baseline");
+    study["views"] = Value::Null;
+    let result = Topic::Spatial.evidence(&study).unwrap();
+    assert!(result.source.starts_with("연구 기준"));
+    assert!(result.views.contains("방사 조회 미정 · 내부 필드 조회 미정"));
+    study["port_ids"] = json!([]);
+    assert!(Topic::Array.evidence(&study).is_none());
+}
+
+/// @brief 오류 분류로 복구 안내를 선택하고 문장에 포함된 식별자만으로 판정하지 않는다.
+#[test]
+fn recovery_guidance_requires_an_artifact_failure()
+{
+    use super::conditions::source_error;
+    use tracewave_core::Error;
+
+    for error in [
+        Error::Integrity("원본 해시가 다릅니다."),
+        Error::MissingArtifact("기록 파일이 없습니다."),
+        Error::Diagnostic { code: "E_HASH", message: "원본이 다릅니다.", details: Value::Null },
+    ]
+    {
+        assert!(source_error(error).ends_with("원본 파일을 복원한 뒤 다시 선택하세요."));
+    }
+    let invalid = Error::Schema("E_HASH라는 이름");
+    assert_eq!(source_error(invalid), "E_SCHEMA E_HASH라는 이름");
 }
