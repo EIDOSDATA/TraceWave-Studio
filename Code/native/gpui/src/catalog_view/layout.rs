@@ -17,7 +17,7 @@ impl Render for CatalogView
             return self.connection_panel(cx);
         }
         let narrow = window.viewport_size().width < px(735.);
-        let editing_layer = matches!(self.editor, Some(ReviewEditor::Layer(_)));
+        let editing_fields = matches!(self.editor, Some(ReviewEditor::Layer(_) | ReviewEditor::Material(_)));
         let kinds = TYPES.iter().enumerate().map(|(index, (_, name, _))|
         {
             div().id(("catalog-kind", index)).accessibility_id(format!("catalog-kind-{index}")).role(Role::Tab)
@@ -32,7 +32,7 @@ impl Render for CatalogView
             .child(div().w_full().flex().flex_wrap().items_center().gap_2()
                 .child(crate::heading("catalog-title", SharedString::from("기판 설정 · 제조업체 자료")))
                 .child(div().flex_1())
-                .when(self.page.is_some() && !editing_layer && window.viewport_size().width >= px(640.), |header|
+                .when(self.page.is_some() && !editing_fields && window.viewport_size().width >= px(640.), |header|
                 {
                     header.child(label("catalog-keys", "↑ ↓ 행 이동 · Enter 원문 열기 · Esc 검색으로".into())
                         .text_size(px(13.)).text_color(rgb(0x40556c)))
@@ -54,7 +54,7 @@ impl Render for CatalogView
         }
         if let Some(ReviewEditor::Material(editor)) = &self.editor
         {
-            rows = rows.child(editor.panel(cx));
+            rows = rows.child(editor.panel(&self.scroll, cx));
         }
         if let Some(ReviewEditor::Layer(layer)) = &self.editor
         {
@@ -167,14 +167,19 @@ impl Render for CatalogView
                     })));
             }
         }
-        if let Some(error) = &self.failure
+        let input_error = match &self.editor
+        {
+            Some(ReviewEditor::Material(editor)) => editor.message(cx),
+            _ => None,
+        };
+        if let Some(error) = self.failure.as_ref().or(input_error.as_ref())
         {
             body = body.child(div().id("catalog-error").accessibility_id("catalog-error").role(Role::Alert)
                 .p_2().bg(rgb(0xffefed)).text_color(rgb(0x952219))
                 .aria_label(error.clone()).child(error.clone()));
         }
         let selected = self.detail.is_some();
-        let list_height = if editing_layer
+        let list_height = if editing_fields
         {
             82.
         }

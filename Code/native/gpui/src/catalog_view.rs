@@ -338,12 +338,17 @@ impl CatalogView
         {
             return;
         }
-        let (Some(ReviewEditor::Material(editor)),Some(workspace)) = (&self.editor,&self.workspace) else
+        let (Some(ReviewEditor::Material(editor)), Some(workspace)) = (&mut self.editor, &self.workspace) else
         {
             return;
         };
-        let result = editor.input(cx).and_then(|input| workspace.read(cx).review_pcb_input(&input,&self.catalog)
-            .map(|candidate| (input,candidate)));
+        self.failure = None;
+        let Some(input) = editor.prepare(window, cx) else
+        {
+            return;
+        };
+        let result = workspace.read(cx).review_pcb_input(&input, &self.catalog)
+            .map(|candidate| (input, candidate));
         match result
         {
             Ok((input,candidate)) =>
