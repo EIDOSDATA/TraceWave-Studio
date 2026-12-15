@@ -8,6 +8,9 @@ use crate::workspace::FocusTarget;
 mod guide;
 mod input;
 mod layout;
+mod stroke;
+
+pub(super) use stroke::SectionStroke;
 
 #[derive(Clone, Copy)]
 enum Axis

@@ -4,7 +4,7 @@ pub(crate) mod step;
 
 use crate::board_scene::Drawing;
 use crate::workspace::{Workspace, control, label, layer_control, section_title};
-use gpui::{Bounds, ClickEvent, Context, PathBuilder, Pixels, Point, Role, Window, canvas, div, point, prelude::*, px, rgb};
+use gpui::{Bounds, ClickEvent, Context, Pixels, Point, Role, Window, canvas, div, point, prelude::*, px, rgb};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +22,7 @@ mod properties;
 mod section;
 mod visibility;
 use visibility::Visibility;
-use section::{Plane, SectionView};
+use section::{Plane, SectionStroke, SectionView};
 
 pub(crate) struct OrbitView
 {
@@ -284,17 +284,13 @@ fn paint(window: &mut Window, mesh: &CadMesh, frame: &Frame, selected: Option<us
     });
     if !frame.cut_lines.is_empty()
     {
-        let mut line = PathBuilder::stroke(px(1.4));
+        let mut line = SectionStroke::new(1.4);
         for segment in &frame.cut_lines
         {
             let [start, end] = segment.map(|vertex| point(px(vertex.x as f32), px(vertex.y as f32)));
-            line.move_to(start);
-            line.line_to(end);
+            line.segment(start, end);
         }
-        if let Ok(path) = line.build()
-        {
-            window.paint_path(path, rgb(0x145695));
-        }
+        line.paint(window, 0x145695);
     }
 }
 

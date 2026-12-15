@@ -1,8 +1,10 @@
 //! @brief 원본 경계 안의 절단 사각형을 현재 정투영과 같은 좌표로 투영한다.
 
-use super::{Envelope, Plane};
+mod outline;
+
+use super::{Envelope, Plane, SectionStroke};
 use crate::orbit::{Camera, Frame, Vertex};
-use gpui::{PathBuilder, Window, point, px, rgb};
+use gpui::{Window, point, px};
 
 /// @brief 작은 몸체를 맞출 때 창 밖으로 벗어나는 긴 안내선은 화면 안쪽 구간으로 한정한다.
 fn visible(a: Vertex, b: Vertex, bounds: [f64; 4]) -> Option<([f64; 2], [f64; 2])>
@@ -63,13 +65,11 @@ impl Plane
     {
         let project = camera.projector(frame.bounds, camera.fit(view, frame.bounds));
         let corners = self.corners(model).map(|vertex| project(&vertex));
-        let mut outline = PathBuilder::stroke(px(1.6));
-        for index in 0..4
+        let mut outline = SectionStroke::new(1.6);
+        let bounds = frame.bounds;
+        let region = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f64::from);
+        for (a, b) in outline::segments(corners)
         {
-            let a = corners[index];
-            let b = corners[(index + 1) % 4];
-            let bounds = frame.bounds;
-            let region = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f64::from);
             let Some(([x, y], [dx, dy])) = visible(a, b, region) else
             {
                 continue;
@@ -87,14 +87,10 @@ impl Plane
             for i in 0..((length / 11.).ceil() as u32).min(4096)
             {
                 let start = f64::from(i) * 11.;
-                outline.move_to(at(start));
-                outline.line_to(at((start + 7.).min(length)));
+                outline.segment(at(start), at((start + 7.).min(length)));
             }
         }
-        if let Ok(path) = outline.build()
-        {
-            window.paint_path(path, rgb(0x1464ce));
-        }
+        outline.paint(window, 0x1464ce);
     }
 }
 
