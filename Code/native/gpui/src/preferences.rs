@@ -19,7 +19,7 @@ mod status;
 mod tabs;
 
 pub(crate) use close::allow_main_close;
-pub(crate) use accessibility::{SystemColors, system_colors};
+pub(crate) use accessibility::{InputFrame, SystemColors, system_colors};
 pub(crate) use keyboard::Command as ShortcutCommand;
 
 const HINTS_LABEL: &str = "작업 영역 단축키 안내";

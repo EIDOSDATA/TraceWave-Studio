@@ -1,5 +1,6 @@
 //! @brief 창별 메모의 한글 조합, 선택과 AccessKit 입력 경계를 처리한다.
 
+use crate::preferences::InputFrame;
 use gpui::{
     AccessibleAction, App, Bounds, ClipboardItem, Context, Element, ElementInputHandler, Entity,
     EntityInputHandler, FocusHandle, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId,
@@ -413,50 +414,38 @@ impl Render for Note
         let entity = cx.entity();
         let preferences = crate::preferences::current(cx);
         let colors = crate::preferences::system_colors(preferences);
-        let accent = if self.in_header { 0x1464ce } else { 0x24679a };
-        let outline = if self.in_header { 0xb8c8dc } else { 0x91a7ba };
-        let border = if preferences.strong_input_focus
-        {
-            0x172e4a
-        }
-        else
-        {
-            accent
-        };
-        let focus_color = colors.map_or(border, |colors| colors.focus_border());
-        let strong = preferences.strong_input_focus || colors.is_some();
+        let idle = InputFrame::new(self.in_header, false, preferences, colors);
+        let active = InputFrame::new(self.in_header, true, preferences, colors);
         div().w_full().flex().gap(px(7.))
             .when(!self.in_header, |note| note.flex_col())
             .when(self.in_header, |note| note.min_w_0().items_center().text_size(gpui::rems(13. / 16.)))
             .when_some(colors, |note, colors| note.bg(rgb(colors.background)).text_color(rgb(colors.foreground)))
             .when(self.in_header, |note| note.child(div().flex_none().whitespace_nowrap().child(self.name.clone())))
             .when(!self.in_header, |note| note.child(self.name.clone()))
-            .child(div().id(self.id.clone())
+            .child(idle.apply(div().id(self.id.clone()))
                 .accessibility_id(self.id.clone())
                 .role(gpui::Role::TextInput)
                 .aria_label(self.name.clone())
                 .aria_value(self.text.content.clone())
                 .track_focus(&self.focus)
-                .focus(move |style| style.border_color(rgb(focus_color)))
+                .focus(move |style| active.apply(style))
                 .on_key_down(cx.listener(Self::key_down))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::clicked))
-                .on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {
+                .on_a11y_action(AccessibleAction::SetValue, move |data, window, cx|
+                {
                     if let Some(ActionData::Value(text)) = data
                     {
-                        entity.update(cx, |note, cx| {
+                        entity.update(cx, |note, cx|
+                        {
                             let end = note.text.content.encode_utf16().count();
                             note.replace_text_in_range(Some(0..end), text, window, cx);
                         });
                     }
                 })
-                .when(!self.in_header, |input| input.w_full().border_2().p(px(10.)).rounded(px(5.))
-                    .when(strong, |input| input.border_4().p(px(8.)))
+                .when(!self.in_header, |input| input.w_full().rounded(px(5.))
                     .text_size(gpui::rems(19. / 16.)).line_height(gpui::rems(27. / 16.)))
                 .when(self.in_header, |input| input.min_w_0().flex_1().rounded(px(4.))
-                    .border_1().px(px(8.)).py(px(4.))
-                    .when(strong, |input| input.border_4().px(px(5.)).py(px(1.)))
                     .text_size(gpui::rems(14. / 16.)).line_height(gpui::rems(20. / 16.)))
-                .border_color(rgb(colors.map_or(outline, |colors| colors.foreground)))
                 .bg(rgb(colors.map_or(0xffffff, |colors| colors.background))).overflow_hidden()
                 .child(NoteElement(cx.entity(), colors)))
     }

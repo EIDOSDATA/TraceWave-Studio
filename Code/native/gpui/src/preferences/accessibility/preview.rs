@@ -66,25 +66,23 @@ impl PreferencesView
 /// @brief 창의 실제 메모 입력처럼 Windows 대비 테마일 때는 초점 강조가 항상 켜진다.
 fn focus_sample(draft: DesktopPreferences, colors: Option<SystemColors>, selection: (u32, u32)) -> Stateful<Div>
 {
-    let (border, caption) = if let Some(palette) = colors
+    let frame = InputFrame::new(true, true, draft, colors);
+    let caption = if colors.is_some()
     {
-        (palette.focus_border(), "Windows 대비 강조")
+        "Windows 대비 강조"
     }
     else if draft.strong_input_focus
     {
-        (0x172e4a, "강조")
+        "강조"
     }
     else
     {
-        (0x1464ce, "기본")
+        "기본"
     };
-    let strong = colors.is_some() || draft.strong_input_focus;
     let title = format!("키보드 초점 테두리 미리보기 · {caption}");
     div().id("preferences-preview-focus").accessibility_id("preferences-preview-focus").role(Role::Group)
         .aria_label(title).aria_value("키보드 초점 테두리 미리보기")
-        .px_2().py(px(2.)).rounded(px(4.)).border_color(rgb(border))
-        .when(strong, |input| input.border_4())
-        .when(!strong, |input| input.border_1())
+        .px_2().py(px(2.)).rounded(px(4.)).border_color(rgb(frame.color)).border(px(frame.width))
         .focus(|input| input.underline())
         .child(div().flex().flex_wrap().gap_1()
             .child(div().bg(rgb(selection.1)).text_color(rgb(selection.0)).child("선택"))

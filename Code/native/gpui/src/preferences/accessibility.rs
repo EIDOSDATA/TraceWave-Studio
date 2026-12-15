@@ -9,9 +9,11 @@ use crate::workspace::{control_frame_base, named_control_frame};
 mod contrast;
 mod contrast_panel;
 mod controls;
+mod input_frame;
 mod preview;
 
 pub(crate) use contrast::SystemColors;
+pub(crate) use input_frame::InputFrame;
 
 /// @brief 적용 정책이 Windows 대비 테마일 때만 네이티브 색상 쌍을 반환한다.
 pub(crate) fn system_colors(preferences: DesktopPreferences) -> Option<SystemColors>
