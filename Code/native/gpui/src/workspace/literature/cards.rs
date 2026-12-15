@@ -4,7 +4,10 @@ use super::{LiteratureView, Workspace, control, label, named_control, rows, sect
 use gpui::{App, Context, Div, Role, Window, div, prelude::*, px, relative, rgb};
 use serde_json::Value;
 
+mod navigation;
 mod reference;
+
+pub(super) use navigation::CardList;
 
 /// @brief 이름, 식별자, 발행 자료 이름에 여러 검색어가 모두 포함되는지 검사한다.
 fn matches_query(card: &Value, query: &str) -> bool
@@ -86,48 +89,46 @@ impl LiteratureView
     /// @brief 검색 결과의 순서와 별개로 원래 카드 식별자를 유지한다.
     pub(super) fn render_cards(&self, cx: &mut Context<Workspace>) -> Div
     {
-        let query = self.search.read(cx).value();
         let cards = rows(&self.context["cards"]);
-        let filtered: Vec<_> = cards.iter().enumerate().filter(|(_, card)| matches_query(card, query)).collect();
-        let visible = self.visible_selection(cx);
-        let mut list = div().flex().flex_col().gap_1().child(self.search.clone())
+        let filtered = navigation::matching(cards, self.search.read(cx).value());
+        let visible = filtered.contains(&self.selected);
+        let mut list = div().flex().flex_col().gap_1()
+            .child(self.card_list.search.track_input(self.search.clone()))
             .child(label("literature-results", format!("카드 {}개 표시 · 총 {}개", filtered.len(), cards.len()))
                 .p_2().bg(rgb(0xe8eff7)).text_color(rgb(0x20344c)));
         let empty = filtered.is_empty();
-        for (index, card) in filtered
+        if !empty
         {
-            let title = super::captions::title(card);
-            let changed = self.drafts[index].changed(cx);
-            let name = if changed
+            list = list.child(label("literature-keys", "↑ ↓ 카드 선택 · Esc 검색으로".into())
+                .px_2().py_1().text_size(px(13.)).text_color(rgb(0x40556c)));
+        }
+        for index in filtered
+        {
+            let card = &cards[index];
+            let mut name = super::captions::title(card).to_owned();
+            if self.drafts[index].changed(cx)
             {
-                format!("{title} · 미적용 입력")
+                name.push_str("\n미적용 입력");
             }
-            else
+            let selected = index == self.selected;
+            if selected
             {
-                title.to_owned()
-            };
-            let spoken = if index == self.selected
-            {
-                format!("{name} · 선택됨")
+                name.push_str(" · 선택됨");
             }
-            else
-            {
-                name.clone()
-            };
-            list = list.child(named_control(format!("literature-card-{index}"), name, 33 + index as isize)
-                .w_full().aria_label(spoken).text_size(px(13.)).border_color(rgb(0xd5deea))
-                .when(index == self.selected, |button| button.bg(rgb(0xdceaf8)).border_color(rgb(0x125ca5)))
-                .on_click(cx.listener(move |workspace, _, _, cx|
+            let spoken = name.replace('\n', " · ");
+            let button = named_control(format!("literature-card-{index}"), name, 33 + index as isize)
+                .w_full().aria_label(spoken).aria_selected(selected)
+                .text_size(px(13.)).border_color(rgb(0xd5deea))
+                .when(selected, |button| button.bg(rgb(0xdceaf8)).border_color(rgb(0x125ca5)))
+                .focus(|style| style.underline())
+                .on_click(cx.listener(move |workspace, _, window, cx|
                 {
                     if let Some(view) = &mut workspace.literature
                     {
-                        view.selected = index;
-                        let details = view.details;
-                        view.clear_card_state();
-                        view.details = details;
-                        cx.notify();
+                        view.select_card(index, window, cx);
                     }
-                })));
+                }));
+            list = list.child(self.card_list.choices[index].track(button));
         }
         let mut detail = div().flex().flex_col().gap_2().min_w_0().flex_1();
         if visible
@@ -228,7 +229,9 @@ impl LiteratureView
             .child(section_title("문헌 기반 초기 형상 후보"))
             .child(div().flex().gap_3().flex_1().min_h_0()
                 .child(div().id("literature-list").accessibility_id("literature-list").role(Role::Group)
-                    .aria_label("문헌 카드와 미적용 입력").w(relative(0.34)).min_w(px(215.)).overflow_y_scroll().child(list))
+                    .aria_label("문헌 카드와 미적용 입력").w(relative(0.34)).min_w(px(215.)).overflow_y_scroll()
+                    .track_scroll(&self.card_list.scroll).on_key_down(cx.listener(Workspace::navigate_cards))
+                    .child(list))
                 .child(div().id("literature-card-detail").accessibility_id("literature-card-detail").role(Role::Group)
                     .aria_label("선택한 카드의 원문과 지원 범위").min_w_0().flex_1().overflow_y_scroll()
                     .track_scroll(&self.card_scroll).child(detail)))

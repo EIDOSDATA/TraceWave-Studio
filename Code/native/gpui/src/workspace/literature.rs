@@ -44,6 +44,7 @@ pub(super) struct LiteratureView
     context: Value,
     selected: usize,
     drafts: Vec<Draft>,
+    card_list: cards::CardList,
     layer_choices: Vec<FocusTarget>,
     target_choices: Vec<targets::Choice>,
     detail_focus: FocusHandle,
@@ -151,6 +152,7 @@ impl LiteratureView
         let target_choices = targets::Choice::list(rows(&context["targets"]).len(), &scroll, window, cx);
         let drafts = cards.iter().map(|card| Draft::new(card, &scroll, window, cx)).collect();
         let search = cx.new(|cx| Note::new("literature-search", "카드 이름 또는 문헌 번호", cx).with_tab_index(32));
+        let card_list = cards::CardList::new(cards.len(), search.read(cx).focus.clone(), window, cx);
         let changed = cx.observe(&search, |workspace, search, cx|
         {
             if let Some(view) = workspace.literature.as_mut().filter(|view| view.search == search)
@@ -160,7 +162,7 @@ impl LiteratureView
             cx.notify();
         });
         Ok(Self {
-            context, selected, drafts, layer_choices, target_choices, editing: false, details: false,
+            context, selected, drafts, card_list, layer_choices, target_choices, editing: false, details: false,
             search, _search_changed: changed,
             detail_focus: cx.focus_handle().tab_index(47).tab_stop(true),
             source_focus: cx.focus_handle().tab_index(48).tab_stop(true),
