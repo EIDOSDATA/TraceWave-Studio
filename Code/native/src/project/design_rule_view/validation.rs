@@ -1,0 +1,80 @@
+//! @brief 기판 한계와 규칙 사유를 개정 생성 없이 실제 저장 경로의 규칙으로 검사한다.
+
+use super::{BOARD_LIMITS, Error, Project, Result, Value, finite, json, unit_scale};
+use crate::project::design_edit::target::check_board_size;
+
+/// @brief 입력 표기와 단위 배율을 반영한 뒤 저장할 SI 값의 유한성을 확인한다.
+pub(super) fn scaled_value(value: &Value, scale: f64, path: &str) -> Result<f64>
+{
+    let number = finite(value, path)? * scale;
+    if !number.is_finite()
+    {
+        return Err(Error::at_path("E_UNIT", "유한한 숫자를 입력하십시오.", path));
+    }
+    Ok(number + 0.0)
+}
+
+impl Project
+{
+    /// @brief 직접 입력한 기판 치수만 검사한다. 미정과 적용 제외는 편집 모드로 구분한다.
+    pub fn check_desktop_board_limit(key: &str, entered: &str, unit: &str) -> Result<()>
+    {
+        if !BOARD_LIMITS.iter().any(|limit| limit.0 == key)
+        {
+            return Err(Error::at_path("E_SCHEMA", "기판 한계 항목을 확인하십시오.", key));
+        }
+        let scale = unit_scale(unit, "length")
+            .ok_or_else(|| Error::at_path("E_UNIT", "수량 차원과 단위가 다릅니다.", &format!("{key}.unit")))?;
+        let path = format!("{key}.value");
+        let number = scaled_value(&json!(entered), scale, &path)?;
+        check_board_size(Some(number), &path)
+    }
+
+    /// @brief 입력 화면과 요청 검증에 같은 공백·문자 수·널 문자 기준을 적용한다.
+    pub fn check_desktop_rule_reason(reason: &str) -> Result<()>
+    {
+        if reason.trim().is_empty() || reason.chars().count() > 512 || reason.contains('\0')
+        {
+            return Err(Error::Schema("설계 문자열이 유효하지 않습니다.").at_field("reason"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    /// @brief 숫자 구분자와 지수 표기는 허용하되 영과 잘못된 단위, 환산 후 영이 되는 길이는 거절한다.
+    #[test]
+    fn board_limits_use_the_persisted_length_scale()
+    {
+        for (key, _) in BOARD_LIMITS
+        {
+            for (value, unit) in [(" 1_0 ", "mm"), ("1.1", "m"), ("7e-3", "um")]
+            {
+                Project::check_desktop_board_limit(key, value, unit).unwrap();
+            }
+            for value in ["", "-", "-1", "0", "1__0", "1e-322", "NaN", "1e999", "10 mm"]
+            {
+                assert!(Project::check_desktop_board_limit(key, value, "mm").is_err());
+            }
+            assert!(Project::check_desktop_board_limit(key, "1", "deg").is_err());
+        }
+        assert!(Project::check_desktop_board_limit("minimum", "10", "mm").is_err());
+        assert!(scaled_value(&json!("1e308"), 1e9, "value").is_err());
+    }
+
+    /// @brief 변경 사유의 길이는 한글 문자 수로 계산하고 기존 요청의 진단 경로를 보존한다.
+    #[test]
+    fn rule_reason_keeps_its_limit_and_input_path()
+    {
+        Project::check_desktop_rule_reason(&"층".repeat(512)).unwrap();
+        for value in [" ", "층\0위치", &"층".repeat(513)]
+        {
+            assert!(matches!(Project::check_desktop_rule_reason(value),
+                Err(Error::FieldContext { path: "reason", .. })));
+        }
+    }
+}

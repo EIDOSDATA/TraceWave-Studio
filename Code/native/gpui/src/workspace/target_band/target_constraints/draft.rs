@@ -7,6 +7,8 @@ use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
+mod feedback;
+
 const MANUFACTURING: &str = "manufacturing_profile_id";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -167,6 +169,8 @@ pub(super) struct ConstraintDraft
     profile: String,
     profiles: Vec<(String, String)>,
     reason: Entity<Note>,
+    checked: bool,
+    _changes: Vec<Subscription>,
     actions_anchor: ScrollAnchor,
     _scroll_focus: Subscription,
 }
@@ -191,15 +195,30 @@ impl ConstraintDraft
         {
             limits[0].focus(window, cx);
         }
-        Self { command: Uuid::new_v4(), from_check: index.is_some(), limits, initial_profile: profile.clone(), profile, profiles, reason, actions_anchor,
-            _scroll_focus: scroll_focus }
+        let changes = Self::observe_inputs(&limits, &reason, cx);
+        Self
+        {
+            command: Uuid::new_v4(),
+            from_check: index.is_some(),
+            limits,
+            initial_profile: profile.clone(),
+            profile,
+            profiles,
+            reason,
+            checked: false,
+            _changes: changes,
+            actions_anchor,
+            _scroll_focus: scroll_focus,
+        }
     }
 
     pub(super) fn render(&self, context: Div, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
-        let limits = div().flex().flex_wrap().gap_2().children(self.limits.iter().enumerate().map(|(index, limit)| {
+        let limits = div().flex().flex_wrap().gap_2().children(self.limits.iter().enumerate().map(|(index, limit)|
+        {
             limit.render(BOARD_LIMITS[index], 120 + index as isize * 5,
                 move |view, mode, window, cx| view.set_constraint_mode(index, mode, window, cx), cx)
+                .when_some(self.limit_alert(index, cx), |card, alert| card.border_color(rgb(0x942b1b)).child(alert))
         }));
         let manufacturing = div().id("target-rule-draft-profiles").accessibility_id("target-rule-draft-profiles")
             .role(Role::Group).aria_label("연결 제조 규칙").flex().flex_wrap().gap_2()
@@ -215,8 +234,10 @@ impl ConstraintDraft
             .child(limits).child(section_title("연결 제조 규칙")).child(manufacturing)
             .child(div().id("target-rule-draft-actions").anchor_scroll(Some(self.actions_anchor.clone())).flex().flex_col().gap_2()
                 .child(self.reason.clone())
+                .when_some(self.reason_alert(cx), |panel, alert| panel.child(alert))
                 .when_some(error, |panel, error| panel.child(div().id("target-rule-draft-error")
-                    .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+                    .accessibility_id("target-rule-draft-error").role(Role::Alert)
+                    .aria_label(error.to_owned()).child(crate::workspace::input_review::input_detail(error).to_owned())))
                 .child(div().flex().gap_2()
                     .child(control("target-rule-draft-apply", "목표 제약 적용", 171)
                         .on_click(cx.listener(|view, _, window, cx| view.apply_target_constraints(window, cx))))

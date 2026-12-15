@@ -1,7 +1,7 @@
 //! @brief 기판 한계 검사에서 저장 개정, 비교 수치와 문제 경로를 표시한다.
 
 use super::{BOARD_LIMITS, CheckHistory, TargetConstraints, Workspace, control, label, rows, section_title, text, uuid};
-use crate::workspace::named_control;
+use crate::workspace::named_control_frame;
 use gpui::{Context, Div, Role, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 
@@ -53,6 +53,7 @@ impl TargetConstraints
         });
     }
 
+    /// @brief 폭이 좁아져도 항목명과 판정은 서로 다른 줄에 두고 선택 여부를 글자로 알린다.
     pub(super) fn render_check(&self, clean: bool, cx: &mut Context<Workspace>) -> Div
     {
         let Some(report) = &self.history.report else
@@ -64,7 +65,8 @@ impl TargetConstraints
         let mut selected = None;
         let table = div().id("target-rule-checks").accessibility_id("target-rule-checks").role(Role::Group)
             .aria_label("기판 한계 검사 결과").flex().flex_wrap().gap_2()
-            .children(board_rows(report).enumerate().filter_map(|(index, row)| {
+            .children(board_rows(report).enumerate().filter_map(|(index, row)|
+            {
                 let id = row["id"].as_str()?.to_owned();
                 let title = text(&row["details"]["label"]);
                 let active = self.selected_check.as_deref() == Some(id.as_str());
@@ -74,8 +76,26 @@ impl TargetConstraints
                 }
                 let status = result_status(&row["status"]);
                 let unit = text(&row["unit"]);
+                let summary = if active
+                {
+                    format!("선택됨 · {status}")
+                }
+                else
+                {
+                    status.to_owned()
+                };
+                let color = match row["status"].as_str()
+                {
+                    Some("failed") => 0x942b1b,
+                    Some("passed") => 0x176343,
+                    _ => 0x425970,
+                };
                 Some(div().flex_1().min_w(px(210.)).flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
-                    .child(named_control(format!("target-rule-check-row-{}", text(&row["rule"])), format!("{title} · {status}"), 140 + index as isize)
+                    .child(named_control_frame(format!("target-rule-check-row-{}", text(&row["rule"])),
+                        format!("{title} · {status}"), 140 + index as isize)
+                        .flex().flex_col().gap_1()
+                        .child(title.to_owned())
+                        .child(div().text_sm().text_color(rgb(color)).child(summary))
                         .when(index == 0, |action| action.track_focus(&self.first_check_focus))
                         .when(active, |action| action.aria_label(format!("선택됨 · {title} · {status}")).bg(rgb(0xdceaf8)))
                         .on_click(cx.listener(move |view, _, _, cx| view.select_target_constraint_check_row(&id, cx))))

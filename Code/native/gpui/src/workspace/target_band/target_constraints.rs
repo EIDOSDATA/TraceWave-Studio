@@ -286,17 +286,23 @@ impl Workspace
         {
             if let Some(rules) = &mut band.constraints
             {
-                let result = (|| {
-                    let draft = rules.draft.as_ref().ok_or(Error::Conflict("열린 목표 제약 초안이 없습니다."))?;
+                let result = (||
+                {
+                    let draft = rules.draft.as_mut().ok_or(Error::Conflict("열린 목표 제약 초안이 없습니다."))?;
                     let expected = uuid(&rules.report["revision_id"]).ok_or(Error::Integrity("목표 제약의 저장 개정이 없습니다."))?;
                     let target = uuid(&rules.report["target_id"]).ok_or(Error::Integrity("제약을 작성할 목표가 없습니다."))?;
                     let (values, reason) = draft.changes(cx)?;
+                    if !draft.check_inputs(window, cx)
+                    {
+                        return Ok(None);
+                    }
                     let receipt = self.project.apply_desktop_target_constraints(expected, target, draft.command, &values, &reason)?;
-                    Ok::<_, Error>((target, receipt.new_revision))
+                    Ok::<_, Error>(Some((target, receipt.new_revision)))
                 })();
                 match result
                 {
-                    Ok((target, revision)) =>
+                    Ok(None) => rules.error = None,
+                    Ok(Some((target, revision))) =>
                     {
                         rules.draft = None;
                         rules.error = None;

@@ -100,6 +100,16 @@ fn same_definition(before: &Value, after: &Value) -> bool
     })
 }
 
+/// @brief 입력 재검사와 실제 적용에서 미정과 양수인 길이만 기판 한계로 허용한다.
+pub(in crate::project) fn check_board_size(number: Option<f64>, field: &str) -> Result<()>
+{
+    if number.is_some_and(|value| value <= 0.0)
+    {
+        return Err(Error::at_path("E_UNIT", "공간 최대 크기는 양수 또는 미정이어야 합니다.", field));
+    }
+    Ok(())
+}
+
 pub(in crate::project) fn validate(document: &Value, constraints: &mut Value, field: &str) -> Result<()>
 {
     let mut keys = BOARD_LIMITS.map(|(key, _)| key).to_vec();
@@ -110,10 +120,7 @@ pub(in crate::project) fn validate(document: &Value, constraints: &mut Value, fi
     {
         let field = format!("{field}.{key}");
         let number = quantity(&mut constraints[key], "length", &field)?;
-        if number.is_some_and(|value| value <= 0.0)
-        {
-            return Err(Error::at_path("E_UNIT", "공간 최대 크기는 양수 또는 미정이어야 합니다.", &field));
-        }
+        check_board_size(number, &field)?;
     }
     if !constraints["manufacturing_profile_id"].is_null()
     {

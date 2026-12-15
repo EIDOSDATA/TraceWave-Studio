@@ -12,6 +12,7 @@ mod history;
 mod integrated;
 mod manufacturing;
 mod quantity_input;
+mod validation;
 
 pub use quantity_input::DesktopRuleInput;
 
@@ -524,11 +525,7 @@ pub(super) fn validate_apply(input: &Value) -> Result<()>
     {
         return Err(Error::Schema("제거 요청에는 빈 values가 필요합니다."));
     }
-    if input["reason"].as_str().is_none_or(|text| text.trim().is_empty() || text.chars().count() > 512 || text.contains('\0'))
-    {
-        return Err(Error::Schema("설계 문자열이 유효하지 않습니다.").at_field("reason"));
-    }
-    Ok(())
+    Project::check_desktop_rule_reason(input["reason"].as_str().unwrap_or_default())
 }
 
 /// @brief 선언된 쓰기 필드와 변경 사유로 원래 도메인 명령 한 건을 구성한다.
@@ -761,12 +758,7 @@ fn rule_quantity<'a>(record: &mut Value, key: &str, value: &impl Fn(&str) -> &'a
     if mode == "value"
     {
         let input_path = format!("{key}.value");
-        let number = finite(value(&input_path), &input_path)? * scale;
-        if !number.is_finite()
-        {
-            return Err(Error::at_path("E_UNIT", "유한한 숫자를 입력하십시오.", &input_path));
-        }
-        record["value_si"] = json!(number + 0.0);
+        record["value_si"] = json!(validation::scaled_value(value(&input_path), scale, &input_path)?);
         record["status"] = json!("user_entered");
     }
     else
