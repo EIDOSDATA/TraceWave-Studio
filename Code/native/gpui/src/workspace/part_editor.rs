@@ -1,6 +1,7 @@
 //! @brief 설치 환경의 외부 STEP 등록과 기존 물체의 배치 편집을 별도로 검토하고 저장한다.
 
 use super::{Pane, Workspace, control, label, named_control, section_title};
+use crate::scroll_target::Target;
 use departure::Departure;
 use draft::Draft;
 use gpui::{Context, Div, FocusHandle, ScrollHandle, SharedString, Stateful, Window};
@@ -10,6 +11,7 @@ use model::{Review, Source};
 use serde_json::Value;
 use uuid::Uuid;
 
+mod comparison;
 mod departure;
 mod draft;
 mod inspection;
@@ -35,6 +37,8 @@ pub(super) struct PartEditor
     error: Option<String>,
     departure: Option<Departure>,
     return_focus: Option<FocusHandle>,
+    record_targets: Vec<Target>,
+    inspection_target: Target,
     action_focus: FocusHandle,
     stay_focus: FocusHandle,
     scroll: ScrollHandle,
@@ -70,8 +74,17 @@ impl PartEditor
     {
         let scroll = ScrollHandle::new();
         let draft = Draft::new(&source.fields, &scroll, window, cx);
+        let record_targets = model::rows(&source.report["records"]["part"]).iter().enumerate()
+            .map(|(index, _)|
+            {
+                let handle = cx.focus_handle().tab_index(index as isize + 1).tab_stop(true);
+                Target::new(handle, window, cx)
+            }).collect();
+        let inspection = cx.focus_handle().tab_index(18).tab_stop(true);
         let editor = Self
         {
+            record_targets,
+            inspection_target: Target::new(inspection, window, cx),
             title,
             source,
             draft,
@@ -91,7 +104,7 @@ impl PartEditor
         editor
     }
 
-    /// @brief 검토 단계에서는 적용 버튼, 입력 단계에서는 첫 배치 수량으로 이동한다.
+    /// @brief 검토 중에는 적용 버튼으로, 입력 중에는 마지막으로 다룬 칸으로 돌아간다.
     fn focus_current(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
         if self.source.id.is_none() || self.review.is_some() || self.import.is_some() || self.applied.is_some()

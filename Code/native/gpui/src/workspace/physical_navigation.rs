@@ -101,6 +101,7 @@ impl Workspace
         {
             Page::Scenario => self.scenario_editor.as_ref().and_then(|editor| editor.confirmation_focus()),
             Page::Installation => self.installation_editor.as_ref().and_then(|editor| editor.confirmation_focus()),
+            Page::Part => self.part_editor.as_ref().and_then(|editor| editor.confirmation_focus()),
             _ => None,
         };
         if let Some(stay) = confirmation

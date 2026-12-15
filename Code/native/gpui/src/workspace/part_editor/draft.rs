@@ -3,8 +3,8 @@
 use super::model::{Fields, POSE};
 use super::Workspace;
 use crate::note::Note;
-use crate::workspace::{scroll_focus, scroll_focus_if};
-use gpui::{App, Context, Div, Entity, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*};
+use crate::scroll_target::Target;
+use gpui::{App, Context, Div, Entity, FocusHandle, ScrollHandle, Subscription, Window, div, prelude::*};
 use tracewave_core::{Error, Result};
 
 /// @brief 입력과 탭 이동 시 사용할 스크롤 위치를 함께 보관한다.
@@ -12,8 +12,8 @@ pub(super) struct Input
 {
     key: &'static str,
     note: Entity<Note>,
-    anchor: ScrollAnchor,
-    _focus: Subscription,
+    target: Target,
+    scroll: ScrollHandle,
 }
 
 /// @brief 사용자가 변경한 값은 검토·적용 전까지 프로젝트와 독립적으로 유지한다.
@@ -22,6 +22,9 @@ pub(super) struct Draft
     pub pose: [Input; 4],
     pub flags: [bool; 3],
     pub reason: Input,
+    pub switches: [Target; 3],
+    resume: FocusHandle,
+    _watches: Vec<Subscription>,
 }
 
 impl Input
@@ -32,22 +35,12 @@ impl Input
     {
         let note = cx.new(|cx| Note::new(format!("part-{key}"), title, cx)
             .with_value(value).select_initial_value().with_tab_index(order));
-        let anchor = ScrollAnchor::for_handle(scroll.clone());
-        let focus = if key == "x"
-        {
-            scroll_focus_if(&note.read(cx).focus.clone(), &anchor,
-                |window| window.viewport_size().width < gpui::px(1024.), window, cx)
-        }
-        else
-        {
-            scroll_focus(&note.read(cx).focus.clone(), &anchor, window, cx)
-        };
         Self
         {
             key,
+            target: Target::new(note.read(cx).focus.clone(), window, cx),
+            scroll: scroll.clone(),
             note,
-            anchor,
-            _focus: focus,
         }
     }
 
@@ -61,14 +54,14 @@ impl Input
     /// @brief 원본 검사가 끝나면 새 물체 이름으로 초점을 옮긴다.
     pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        self.note.read(cx).focus.clone().focus(window, cx);
+        self.target.focus.focus(window, cx);
     }
 
     /// @brief 좁은 화면에서도 초점을 따라 입력을 노출한다.
-    pub(super) fn row(&self) -> Stateful<Div>
+    pub(super) fn row(&self) -> Div
     {
-        div().id(format!("part-{}-row", self.key)).anchor_scroll(Some(self.anchor.clone()))
-            .min_w_0().w_full().child(self.note.clone())
+        let row = div().id(format!("part-{}-row", self.key)).min_w_0().w_full().child(self.note.clone());
+        self.target.track(&self.scroll, row).w_full()
     }
 }
 
@@ -82,11 +75,32 @@ impl Draft
             let (key, title) = POSE[index];
             Input::new(key, title, fields.pose[index].clone(), 20 + index as isize, scroll, window, cx)
         });
+        let reason = Input::new("reason", "외부 물체 변경 사유", String::new(), 27, scroll, window, cx);
+        let switches = std::array::from_fn(|index|
+        {
+            let handle = cx.focus_handle().tab_index(24 + index as isize).tab_stop(true);
+            Target::new(handle, window, cx)
+        });
+        let watches = pose.iter().map(|input| &input.target).chain(&switches).chain([&reason.target])
+            .map(|target|
+            {
+                let handle = target.focus.clone();
+                cx.on_focus(&target.focus, window, move |workspace, _, _|
+                {
+                    if let Some(editor) = &mut workspace.part_editor
+                    {
+                        editor.draft.resume = handle.clone();
+                    }
+                })
+            }).collect();
         Self
         {
+            resume: pose[0].target.focus.clone(),
             pose,
             flags: fields.flags,
-            reason: Input::new("reason", "외부 물체 변경 사유", String::new(), 27, scroll, window, cx),
+            reason,
+            switches,
+            _watches: watches,
         }
     }
 
@@ -106,9 +120,9 @@ impl Draft
         })
     }
 
-    /// @brief 입력으로 복귀하면 첫 수량을 선택한다.
+    /// @brief 목록이나 이탈 단추를 눌러도 이 물체에서 마지막으로 편집한 위치를 유지한다.
     pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        self.pose[0].focus(window, cx);
+        self.resume.focus(window, cx);
     }
 }

@@ -22,7 +22,7 @@ fn choice(report: &Value, key: &str) -> String
 }
 
 /// @brief 확정하지 않은 수량은 0과 구별한다.
-fn number(report: &Value, key: &str) -> String
+pub(super) fn number(report: &Value, key: &str) -> String
 {
     let original = field(report, key);
     let value = original["value"].as_str().filter(|value| !value.is_empty()).unwrap_or("미정");
@@ -34,7 +34,7 @@ fn number(report: &Value, key: &str) -> String
 }
 
 /// @brief 표시와 해석 요청의 독립된 상태를 읽는다.
-fn state(enabled: bool) -> &'static str
+pub(super) fn state(enabled: bool) -> &'static str
 {
     if enabled
     {
@@ -61,7 +61,8 @@ impl PartEditor
         let mut list = panel().child(section_title("저장한 외부 물체"));
         if self.review.is_none()
         {
-            for (index, record) in rows(&report["records"]["part"]).iter().enumerate()
+            for (index, (record, target)) in rows(&report["records"]["part"]).iter()
+                .zip(&self.record_targets).enumerate()
             {
                 let Some(id) = record["id"].as_str().and_then(|s| s.parse::<Uuid>().ok()) else
                 {
@@ -77,14 +78,16 @@ impl PartEditor
                 {
                     ""
                 };
-                list = list.child(named_control(format!("part-record-{id}"),
+                let button = named_control(format!("part-record-{id}"),
                     format!("{title} · {:.8}{selected}", id.to_string()), index as isize + 1)
+                    .track_focus(&target.focus).w_full()
                     .aria_label(format!("{title} · {id}{selected}"))
                     .when(current, |button| button.bg(rgb(0xdceaf8)))
                     .on_click(cx.listener(move |workspace, _, window, cx|
                     {
                         workspace.leave_part(Departure::Select(id), window, cx);
-                    })));
+                    }));
+                list = list.child(target.track(&self.scroll, button).w_full());
             }
         }
         let Some(id) = self.source.id else
@@ -147,7 +150,9 @@ impl PartEditor
         for (index, (key, title)) in FLAGS.iter().enumerate()
         {
             let enabled = self.draft.flags[index];
-            flags = flags.child(named_control(format!("part-{key}"), format!("{title} · {}", state(enabled)), 24 + index as isize)
+            let target = &self.draft.switches[index];
+            let button = named_control(format!("part-{key}"), format!("{title} · {}", state(enabled)), 24 + index as isize)
+                .track_focus(&target.focus)
                 .when(enabled, |button| button.bg(rgb(0xdceaf8)))
                 .on_click(cx.listener(move |workspace, _, _, cx|
                 {
@@ -158,7 +163,8 @@ impl PartEditor
                         editor.error = None;
                         cx.notify();
                     }
-                })));
+                }));
+            flags = flags.child(target.track(&self.scroll, button));
         }
         form.child(flags)
             .child(label("part-em-original", format!("저장값  {}", em_status(&self.source.report))))

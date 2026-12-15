@@ -47,6 +47,7 @@ impl PartEditor
         if self.review.is_none() && !matches!(self.inspection, Inspection::Running(_))
         {
             panel = panel.child(control("part-step-inspect", "봉인 STEP 재검사", 18)
+                .track_focus(&self.inspection_target.focus)
                 .on_click(cx.listener(|workspace, _, _, cx| workspace.inspect_part(cx))));
         }
         match &self.inspection

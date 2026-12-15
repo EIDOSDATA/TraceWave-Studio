@@ -193,3 +193,53 @@ fn empty_part_list_retains_installation_choices()
     assert_eq!(initial_scenario(&source.report), Some(Uuid::from_u128(2100)));
     assert_eq!(project.read_revision(project.head()).unwrap(), original);
 }
+
+/// @brief 미정 수량과 원문 표기, 회전 단위 및 세 가지 포함 조건을 독립적으로 대조한다.
+#[test]
+fn pending_placement_keeps_raw_values_units_and_separate_flags()
+{
+    let (_folder, project) = independent(&document());
+    let source = Source::open(&project, None).unwrap();
+    let mut draft = source.fields.clone();
+    draft.reason = "사유만 입력".to_owned();
+    assert!(source.comparisons(&draft).is_empty());
+    draft.pose = ["12".into(), "".into(), "0".into(), "-4.50e1".into()];
+    draft.flags = [false, true, true];
+    let expected = [
+        ("Y (mm)", "12", "미정 (빈칸)"),
+        ("Z (mm)", "미정", "0"),
+        ("Z축 회전 (°)", "0", "-4.50e1"),
+        ("3D 표시", "켜짐", "꺼짐"),
+        ("STEP 출력 포함", "꺼짐", "켜짐"),
+        ("해석 포함", "꺼짐", "켜짐"),
+    ];
+    assert_eq!(source.comparisons(&draft), expected.map(|(name, old, input)|
+        (name.to_owned(), old.to_owned(), input.to_owned())));
+    draft.pose[1] = "-".into();
+    draft.pose[2] = "미정".into();
+    let rows = source.comparisons(&draft);
+    assert_eq!(rows[0].2, "미정 (-)");
+    assert_eq!(rows[1].2, "“미정” (직접 입력)");
+    assert_eq!(project.saved_revision(), project.head());
+}
+
+/// @brief 동명 물체가 있어도 사용자가 고른 목적지의 ID와 저장한 이름을 표시한다.
+#[test]
+fn pending_placement_uses_destination_identity()
+{
+    use super::Departure;
+    let (_folder, project) = independent(&document());
+    let mut source = Source::open(&project, None).unwrap();
+    let next = Uuid::from_u128(2102);
+    let other = Uuid::from_u128(2103);
+    source.report["records"]["part"] = json!([
+        {"id":source.id, "name":"기존 물체"},
+        {"id":next, "name":"기존 물체"},
+        {"id":other, "name":"외함"},
+    ]);
+    assert_eq!(source.destination(Departure::Select(next)), format!("전환할 물체  기존 물체 · {next}"));
+    assert_eq!(source.destination(Departure::Select(other)), format!("전환할 물체  외함 · {other}"));
+    assert_eq!(source.destination(Departure::Design), "설계로 돌아가기");
+    assert_eq!(source.destination(Departure::Reset), "현재 물체의 저장값 복원");
+    assert_eq!(source.destination(Departure::Window), "본창 닫기");
+}

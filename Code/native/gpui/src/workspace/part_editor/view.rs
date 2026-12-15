@@ -6,6 +6,24 @@ use gpui::{Context, Div, Role, Stateful, Window, div, prelude::*, px, relative, 
 
 impl PartEditor
 {
+    /// @brief 긴 입력 양식을 스크롤해도 현재 물체와 원본 파일을 제목 옆에서 확인한다.
+    fn heading(&self) -> Div
+    {
+        let title = div().w_full().min_w_0().flex().items_center().gap_3()
+            .child(crate::heading("part-title", "외부 물체".into()));
+        let Some(id) = self.source.id else
+        {
+            return title;
+        };
+        let mut caption = format!("{:.8} · {}", id.to_string(), self.object_name());
+        if let Some(file) = self.source.report["step"]["name"].as_str()
+        {
+            caption.push_str(" · ");
+            caption.push_str(file);
+        }
+        title.child(label("part-subject", caption).min_w_0().flex_1().truncate().text_color(rgb(0x104c80)))
+    }
+
     /// @brief 편집 단계에 따라 검토, 적용 또는 명시 저장 중 하나만 제공한다.
     pub(in crate::workspace) fn render(&self, window: &mut Window, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
@@ -35,7 +53,8 @@ impl PartEditor
             {
                 self.inputs(window.viewport_size().width >= px(1150.), cx)
             };
-            let right = panel().child(self.inspection_panel(cx));
+            let inspection = self.inspection_target.track(&self.scroll, self.inspection_panel(cx));
+            let right = panel().child(inspection);
             let columns = div().w_full().flex().items_start().gap_3();
             if window.viewport_size().width < px(1024.)
             {
@@ -53,7 +72,7 @@ impl PartEditor
             (_, _, None) => "새 STEP 가져오기로 설치 시나리오에 외부 물체를 추가할 수 있습니다.".to_owned(),
             _ => "기존 물체 편집 · 배치를 변경해도 봉인 STEP 원본은 유지됩니다.".to_owned(),
         };
-        dialog.child(crate::heading("part-title", "외부 물체".into()))
+        dialog.child(self.heading())
             .child(label("part-project", format!("{} · 저장 개정 {}", self.title, self.source.revision)))
             .child(div().id("part-scroll").flex_1().min_h_0().w_full().pr_2().overflow_y_scroll()
                 .track_scroll(&self.scroll).child(content))

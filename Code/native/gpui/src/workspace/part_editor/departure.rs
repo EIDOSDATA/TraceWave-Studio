@@ -17,6 +17,12 @@ pub(super) enum Departure
 
 impl PartEditor
 {
+    /// @brief 입력 폐기 여부를 정하기 전에는 다른 설정으로 초점을 넘기지 않는다.
+    pub(in crate::workspace) fn confirmation_focus(&self) -> Option<&gpui::FocusHandle>
+    {
+        self.departure.map(|_| &self.stay_focus)
+    }
+
     /// @brief 적용한 개정은 본창에서 저장하기 전까지 종료하지 않는다.
     fn block(&mut self, action: Departure, window: &mut Window, cx: &mut Context<Workspace>) -> bool
     {
@@ -86,10 +92,7 @@ impl PartEditor
         }
         else
         {
-            div().flex().flex_col().gap_2()
-                .child(label("part-leave-object", self.object_name().to_owned()))
-                .when_some(self.draft.current(cx).ok(), |panel, fields| panel
-                    .child(label("part-leave-reason", format!("변경 사유  {}", fields.reason))))
+            self.pending_placement(action, cx)
         };
         div().w_full().min_h_0().flex().flex_col().gap_3().p_3()
             .child(section_title("적용하지 않은 외부 물체 입력이 있습니다"))
