@@ -2,14 +2,17 @@
 
 use super::{HistoricalComparison, TargetComparison, Workspace, condition_card, control, label, rows, shown, table_with_spans};
 use crate::workspace::scroll_focus;
-use gpui::{Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
+use gpui::{Context, Div, FocusHandle, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::Value;
+
+mod samples;
 
 const PAGE: usize = 12;
 
 pub(super) struct FrequencyView
 {
-    offset: usize,
+    cursor: samples::Cursor,
+    entries: samples::RowFocus,
     previous: FocusHandle,
     next: FocusHandle,
     anchor: ScrollAnchor,
@@ -24,12 +27,21 @@ impl FrequencyView
         let next = cx.focus_handle().tab_index(45).tab_stop(true);
         let anchor = ScrollAnchor::for_handle(scroll.clone());
         let reveal = [scroll_focus(&previous, &anchor, window, cx), scroll_focus(&next, &anchor, window, cx)];
-        Self { offset: 0, previous, next, anchor, _scroll: reveal }
+        Self
+        {
+            cursor: samples::Cursor::new(0),
+            entries: samples::RowFocus::new(scroll, cx),
+            previous,
+            next,
+            anchor,
+            _scroll: reveal,
+        }
     }
 
     pub(super) fn reset(&mut self)
     {
-        self.offset = 0;
+        self.cursor = samples::Cursor::new(0);
+        self.entries.clear();
     }
 
     pub(super) fn render(&self, condition: &Value, target: &TargetComparison, history: &HistoricalComparison,
@@ -55,29 +67,7 @@ impl FrequencyView
         ];
         pane.child(table_with_spans("solver-frequency-band", "저장 주파수 대역", &["항목", "저장 값", "GHz"], &[3, 3, 2], data))
             .child(div().flex().flex_wrap().gap_2().child(target.open_button(cx)).child(history.open_button(cx)))
-            .when(!points.is_empty(), |pane| pane.child(self.samples(points, cx)))
-    }
-
-    /// @brief 페이지 순서를 보존하고 표본의 저장 단위를 그대로 보여 준다.
-    fn samples(&self, points: &[Value], cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
-    {
-        let total = points.len();
-        let start = self.offset.min((total.saturating_sub(1) / PAGE) * PAGE);
-        let stop = (start + PAGE).min(total);
-        let page = if stop == start + 1 { stop.to_string() } else { format!("{}–{stop}", start + 1) };
-        let data = points[start..stop].iter().enumerate().map(|(index, point)| {
-            let number = start + index + 1;
-            (format!("solver-frequency-point-{number}"), vec![number.to_string(), shown(point, ""), ghz(point)])
-        }).collect();
-        div().id("solver-frequency-direct-points").anchor_scroll(Some(self.anchor.clone())).flex().flex_col().gap_2()
-            .child(div().id("solver-frequency-page-controls").role(Role::Group).aria_label("명시 직접 표본 페이지")
-                .flex().flex_wrap().gap_2()
-                .child(label("solver-frequency-page", format!("{page}번 · 총 {total}개")))
-                .when(start > 0, |pane| pane.child(control("solver-frequency-prev", "이전 표본", 44).track_focus(&self.previous)
-                    .on_click(cx.listener(move |view, _, window, cx| view.page_solver_frequency(false, total, window, cx)))))
-                .when(stop < total, |pane| pane.child(control("solver-frequency-next", "다음 표본", 45).track_focus(&self.next)
-                    .on_click(cx.listener(move |view, _, window, cx| view.page_solver_frequency(true, total, window, cx))))))
-            .child(table_with_spans("solver-frequency-points", "명시 직접 표본", &["번호", "저장 원문 (Hz)", "GHz"], &[1, 3, 2], data))
+            .when(!points.is_empty(), |pane| pane.child(self.samples(condition, points, cx)))
     }
 }
 
@@ -118,27 +108,4 @@ pub(super) fn first_difference(comparison: &Value, source: &str) -> Option<Strin
 fn ghz(value: &Value) -> String
 {
     value.as_f64().map_or_else(|| "미정".to_owned(), |hz| format!("{:.9}", hz / 1e9).trim_end_matches('0').trim_end_matches('.').to_owned())
-}
-
-impl Workspace
-{
-    fn page_solver_frequency(&mut self, forward: bool, total: usize, window: &mut Window, cx: &mut Context<Self>)
-    {
-        let Some(view) = &mut self.conditions else
-        {
-            return;
-        };
-        let page = &mut view.frequency;
-        page.offset = if forward { (page.offset + PAGE).min(total.saturating_sub(1) / PAGE * PAGE) }
-            else { page.offset.saturating_sub(PAGE) };
-        if page.offset == 0
-        {
-            page.next.focus(window, cx);
-        }
-        else if page.offset + PAGE >= total
-        {
-            page.previous.focus(window, cx);
-        }
-        cx.notify();
-    }
 }
