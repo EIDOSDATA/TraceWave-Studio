@@ -89,6 +89,31 @@ impl Workspace
         }));
     }
 
+    /// @brief 고정된 도면 위의 미리보기만 전환한다. 클릭이나 놓기 전에는 저장하지 않는다.
+    fn cycle_board_candidate(&mut self, cx: &mut Context<Self>) -> bool
+    {
+        let Some(drag) = self.board_edit.drag.as_mut() else
+        {
+            return self.cycle_drawing_cursor(cx);
+        };
+        let Some(input) = drag.preview.and_then(|preview| preview.cursor.next_candidate()) else
+        {
+            return false;
+        };
+        if self.board_bounds.get() != Some(drag.bounds) || !drag.bounds.contains(&input.position)
+            || self.project.head() != drag.revision || self.selected != Some(drag.id)
+            || !self.drawing.shows_entity(drag.id, &self.visibility)
+        {
+            self.cancel_board_drag(cx);
+            return false;
+        }
+        let projection = self.viewport.projection(&self.drawing, drag.bounds);
+        drag.preview = self.drawing.endpoint_preview(drag.id, drag.end, &projection, input, self.board_edit.snapping);
+        drag.cycled = drag.preview.is_some_and(|preview| preview.cursor.next_candidate().is_some());
+        cx.notify();
+        true
+    }
+
     /// @brief 도면 이동은 선택과 편집 초안을 바꾸지 않는다. 드래그를 시작한 좌표계는 놓기까지 고정한다.
     pub(in crate::workspace) fn board_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>)
     {
@@ -97,6 +122,14 @@ impl Workspace
             return;
         }
         let stroke = &event.keystroke;
+        if stroke.key == "space" && !stroke.modifiers.modified()
+        {
+            if !event.is_held && self.cycle_board_candidate(cx)
+            {
+                cx.stop_propagation();
+            }
+            return;
+        }
         if let Some(command) = view_key(&stroke.key, stroke.modifiers.modified())
         {
             cx.stop_propagation();
@@ -159,7 +192,7 @@ mod tests
         }
         assert_eq!(view_key("home", false), Some(ViewKey::Fit));
         assert_eq!(view_key("home", true), None);
-        for key in ["tab", "escape", "f2", "f11", "end", "enter"]
+        for key in ["tab", "space", "escape", "f2", "f11", "end", "enter"]
         {
             assert_eq!(view_key(key, false), None);
         }

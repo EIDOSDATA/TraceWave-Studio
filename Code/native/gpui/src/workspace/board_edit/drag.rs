@@ -13,6 +13,7 @@ pub(super) struct Drag
     origin: Point<Pixels>,
     pub(super) position: Point<Pixels>,
     pub(super) preview: Option<EndpointPreview>,
+    pub(super) cycled: bool,
 }
 
 impl Drag
@@ -22,7 +23,7 @@ impl Drag
         id: Uuid, end: Endpoint, revision: Uuid, bounds: Bounds<Pixels>, origin: Point<Pixels>,
     ) -> Self
     {
-        Self { id, end, revision, bounds, origin, position: origin, preview: None }
+        Self { id, end, revision, bounds, origin, position: origin, preview: None, cycled: false }
     }
 
     /// @brief 단순 클릭, 도면 이동이나 창 크기 변경 후의 놓기와 비활성 창의 늦은 입력을 거절한다.

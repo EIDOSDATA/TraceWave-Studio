@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tracewave_core::{Error, LengthDisplayUnit, Result};
 use uuid::Uuid;
 
-use crate::board_scene::{Anchor, Coordinate, Curve, Drawing, Endpoint, LayerVisibility, PickedPoint, Projection, SnapTargets};
+use crate::board_scene::{Anchor, Coordinate, Curve, Drawing, Endpoint, LayerVisibility, PickedPoint, Projection, SnapPointer, SnapTargets};
 use crate::note::Note;
 use super::{TargetDeparture, Workspace, control, label, layer_control, named_control, section_title, stroke};
 
@@ -203,7 +203,7 @@ impl Draft
 
     /// @brief 현재 보이는 활성 층에 한해 미리보기와 클릭에 같은 위치와 구속 후보를 사용한다.
     fn pick(
-        &self, drawing: &Drawing, visibility: &LayerVisibility, projection: &Projection, pointer: Point<Pixels>, snapping: bool,
+        &self, drawing: &Drawing, visibility: &LayerVisibility, projection: &Projection, input: SnapPointer, snapping: bool,
     ) -> Option<Candidate>
     {
         self.next()?;
@@ -226,7 +226,8 @@ impl Draft
         };
         let proposes = self.constraints && endpoint.is_some();
         let targets = SnapTargets { snapping, constraints: proposes };
-        let pick = drawing.pick_point(projection, pointer, targets, Some(layer), None, permitted);
+        let pointer = input.position;
+        let pick = drawing.pick_point(projection, input, targets, Some(layer), None, permitted);
         let mut candidate = Candidate { pick, relation: None };
         if let Some(endpoint) = endpoint.filter(|_| proposes)
         {
@@ -501,7 +502,8 @@ impl Workspace
             return;
         };
         let projection = self.viewport.projection(&self.drawing, bounds);
-        if let Some(cursor) = draft.pick(&self.drawing, &self.visibility, &projection, pointer, self.board_edit.snapping)
+        let input = SnapPointer::at(pointer, draft.snapped_cursor());
+        if let Some(cursor) = draft.pick(&self.drawing, &self.visibility, &projection, input, self.board_edit.snapping)
         {
             let point = DraftPoint { position: cursor.pick.position, relation: cursor.relation };
             self.error = draft.push(point, cx).err().map(|error| error.to_string());
@@ -524,12 +526,35 @@ impl Workspace
             return;
         };
         let projection = self.viewport.projection(&self.drawing, bounds);
-        let cursor = draft.pick(&self.drawing, &self.visibility, &projection, pointer, self.board_edit.snapping);
+        let input = SnapPointer::at(pointer, draft.snapped_cursor());
+        let cursor = draft.pick(&self.drawing, &self.visibility, &projection, input, self.board_edit.snapping);
         if cursor != draft.cursor
         {
             draft.cursor = cursor;
             cx.notify();
         }
+    }
+
+    /// @brief 선택한 점에 맞춰 구속 제안도 다시 계산한다. 편집 중인 입력값과 초점은 유지한다.
+    pub(super) fn cycle_drawing_cursor(&mut self, cx: &mut Context<Self>) -> bool
+    {
+        let (Some(bounds), Some(draft)) = (self.board_bounds.get(), self.geometry_draft.as_mut()) else
+        {
+            return false;
+        };
+        let Some(input) = draft.snapped_cursor().and_then(PickedPoint::next_candidate) else
+        {
+            return false;
+        };
+        if !bounds.contains(&input.position) || draft.revision != self.project.head()
+        {
+            self.clear_drawing_cursor(cx);
+            return false;
+        }
+        let projection = self.viewport.projection(&self.drawing, bounds);
+        draft.cursor = draft.pick(&self.drawing, &self.visibility, &projection, input, self.board_edit.snapping);
+        cx.notify();
+        true
     }
 
     pub(super) fn clear_drawing_cursor(&mut self, cx: &mut Context<Self>)

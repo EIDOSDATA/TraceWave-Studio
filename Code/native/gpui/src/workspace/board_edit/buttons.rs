@@ -62,6 +62,23 @@ impl Workspace
         true
     }
 
+    /// @brief 키보드로 전환하면 GPUI가 도면 안의 놓기도 바깥 놓기로 보낸다.
+    /// @details 직전 포인터가 그대로이고 가려지지 않은 도면에 놓았을 때만 기존 확정 검사를 거친다.
+    pub(in crate::workspace) fn release_after_key(
+        &mut self, event: &MouseUpEvent, hitbox: Option<gpui::Hitbox>, window: &mut Window, cx: &mut Context<Self>,
+    )
+    {
+        if window.last_input_was_keyboard()
+            && let Some(drag) = &self.board_edit.drag
+            && drag.cycled && drag.position == event.position
+            && hitbox.is_some_and(|area| area.is_hovered_at(event.position, window))
+        {
+            self.end_board_drag(event, window, cx);
+            return;
+        }
+        self.release_outside_board(event, window, cx);
+    }
+
     /// @brief 캔버스 밖에서 놓아도 단추 상태가 다음 입력에 남지 않게 한다.
     pub(in crate::workspace) fn release_outside_board(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>)
     {

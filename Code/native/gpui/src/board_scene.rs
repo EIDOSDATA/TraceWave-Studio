@@ -14,7 +14,7 @@ mod endpoints;
 mod terminals;
 mod viewport;
 pub(crate) use viewport::Viewport;
-pub(crate) use endpoints::{Anchor, Curve, Endpoint, EndpointPreview, PickedPoint, SnapTargets};
+pub(crate) use endpoints::{Anchor, Curve, Endpoint, EndpointPreview, PickedPoint, SnapPointer, SnapTargets};
 use endpoints::Path;
 
 pub(crate) type Coordinate = [f64;2];

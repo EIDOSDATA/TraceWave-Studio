@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::{Coordinate, Drawing, Projection, arc, identifier, scalar, stroke, xy};
 
 mod snapping;
-pub(crate) use snapping::{Anchor, PickedPoint, SnapTargets};
+pub(crate) use snapping::{Anchor, PickedPoint, SnapPointer, SnapTargets};
 
 const HIT_DIP: f64 = 8.0;
 
@@ -186,7 +186,7 @@ pub(crate) struct EndpointPreview
 {
     pub(crate) target: Coordinate,
     curve: Curve,
-    cursor: PickedPoint,
+    pub(crate) cursor: PickedPoint,
 }
 
 impl EndpointPreview
@@ -219,7 +219,7 @@ impl Drawing
 
     /// @brief 움직이는 도체를 제외한 같은 층의 점을 찾고 원호의 반지름을 보존한다.
     pub(crate) fn endpoint_preview(
-        &self, id: Uuid, end: Endpoint, projection: &Projection, position: Point<Pixels>, snapping: bool,
+        &self, id: Uuid, end: Endpoint, projection: &Projection, position: impl Into<SnapPointer>, snapping: bool,
     ) -> Option<EndpointPreview>
     {
         let path = self.paths.get(&id)?;

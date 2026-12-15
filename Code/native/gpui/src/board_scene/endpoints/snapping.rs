@@ -4,10 +4,13 @@ use super::{Coordinate, Curve, Drawing, Endpoint, HIT_DIP, Projection, distance,
 use gpui::{Pixels, Point};
 use uuid::Uuid;
 
+mod candidates;
 mod intersection;
 mod marker;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use candidates::SnapPointer;
 
 /// @brief 원호 중심과 선분 교차점, 격자는 위치만 제공한다. 전기적 연결이나 구속을 뜻하지 않는다.
 #[derive(Clone, Copy, PartialEq)]
@@ -49,6 +52,7 @@ pub(crate) struct PickedPoint
 {
     pub(crate) position: Coordinate,
     pub(crate) anchor: Option<Anchor>,
+    cycle: Option<candidates::Cycle>,
 }
 
 impl PickedPoint
@@ -56,7 +60,7 @@ impl PickedPoint
     /// @brief 스냅하지 않은 좌표에는 도형과의 관계를 붙이지 않는다.
     pub(crate) fn free(position: Coordinate) -> Self
     {
-        Self { position, anchor: None }
+        Self { position, anchor: None, cycle: None }
     }
 
     /// @brief 화면에 표시하는 값만 현재 길이 단위로 변환한다.
@@ -98,10 +102,12 @@ impl Drawing
 {
     /// @brief 허용 반경 안에서 가까운 도형을 찾는다. 같은 거리에서는 끝점과 중점, 중심, 교차점 순으로 고른다.
     pub(crate) fn pick_point(
-        &self, projection: &Projection, position: Point<Pixels>, targets: SnapTargets,
+        &self, projection: &Projection, input: impl Into<SnapPointer>, targets: SnapTargets,
         layer: Option<Uuid>, excluded: Option<Uuid>, permitted: impl Fn(Coordinate) -> bool,
     ) -> PickedPoint
     {
+        let input = input.into();
+        let position = input.position;
         let pointer = projection.model(position);
         let nearby = |candidate| permitted(candidate) && pointer_distance(projection.apply(candidate), position) <= HIT_DIP;
         if let Some(layer) = layer.filter(|_| targets.snapping || targets.constraints)
@@ -117,7 +123,7 @@ impl Drawing
                     intersection::Segment::near(id, path.curve, pointer, radius)
                 }));
             }
-            let nearest = paths
+            let candidates = paths
                 .flat_map(|(&id, path)|
                 {
                     Endpoint::BOTH.into_iter().zip(path.curve.endpoints())
@@ -125,15 +131,10 @@ impl Drawing
                         .chain(path.curve.extra_anchor(id, targets))
                 })
                 .chain(intersection::crossings(&segments))
-                .filter(|(candidate, _)| nearby(*candidate))
-                .min_by(|(a, first), (b, second)|
-                {
-                    distance(*a, pointer).total_cmp(&distance(*b, pointer))
-                        .then_with(|| first.priority().cmp(&second.priority()))
-                });
-            if let Some((position, anchor)) = nearest
+                .filter(|(candidate, _)| nearby(*candidate));
+            if let Some(picked) = input.choose(projection, candidates)
             {
-                return PickedPoint { position, anchor: Some(anchor) };
+                return picked;
             }
         }
         if targets.snapping
@@ -142,7 +143,7 @@ impl Drawing
             let rounded = pointer.map(|coordinate| (coordinate / grid).round() * grid);
             if nearby(rounded)
             {
-                return PickedPoint { position: rounded, anchor: Some(Anchor::Grid) };
+                return PickedPoint { position: rounded, anchor: Some(Anchor::Grid), cycle: None };
             }
         }
         PickedPoint::free(pointer)

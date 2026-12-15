@@ -665,6 +665,8 @@ impl Workspace
         let drawing = self.drawing.clone();
         let visibility = self.visibility.clone();
         let dimensions = self.board_bounds.clone();
+        let hitbox = Rc::new(Cell::new(None));
+        let release_target = hitbox.clone();
         let (viewport, selected) = (self.viewport, self.selected);
         let unit = self.length_unit;
         let (symbol, _) = crate::core_display::unit_caption(unit);
@@ -738,6 +740,11 @@ impl Workspace
                         }
                     }
                 }))
+                // @brief Space로 후보를 고를 때 키보드 전환을 포인터 이탈로 오인하지 않는다.
+                .when(self.geometry_draft.is_some(), |board|
+                {
+                    board.hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+                })
                 .on_hover(cx.listener(|view, hovered, _, cx| {
                     if !hovered
                     {
@@ -747,10 +754,15 @@ impl Workspace
                 }))
                 .on_mouse_move(cx.listener(Self::move_board_drag))
                 .on_mouse_up(MouseButton::Left, cx.listener(Self::end_board_drag))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_outside_board))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(move |view, event, window, cx|
+                {
+                    view.release_after_key(event, release_target.take(), window, cx);
+                }))
                 .on_key_down(cx.listener(Self::board_key))
-                .child(canvas(move |bounds, _, _| {
+                .child(canvas(move |bounds, window, _|
+                {
                     dimensions.set(Some(bounds));
+                    hitbox.set(Some(window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)));
                 }, move |bounds, _, window, cx|
                 {
                     let projection = viewport.projection(&drawing, bounds);

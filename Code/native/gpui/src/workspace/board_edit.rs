@@ -4,7 +4,7 @@ use gpui::{Context, FocusHandle, MouseDownEvent, MouseMoveEvent, MouseUpEvent, S
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::board_scene::{Coordinate, EndpointPreview};
+use crate::board_scene::{Coordinate, EndpointPreview, SnapPointer};
 use super::{Pane, Workspace};
 
 mod buttons;
@@ -89,6 +89,7 @@ impl Workspace
             {
                 view.board_edit.buttons = buttons::Buttons::default();
                 view.cancel_board_drag(cx);
+                view.clear_drawing_cursor(cx);
             }
         }));
     }
@@ -172,8 +173,13 @@ impl Workspace
             return;
         }
         let projection = self.viewport.projection(&self.drawing, drag.bounds);
+        if drag.position != event.position
+        {
+            drag.cycled = false;
+        }
         drag.position = event.position;
-        drag.preview = self.drawing.endpoint_preview(drag.id, drag.end, &projection, event.position, self.board_edit.snapping);
+        let input = SnapPointer::at(event.position, drag.preview.map(|preview| preview.cursor));
+        drag.preview = self.drawing.endpoint_preview(drag.id, drag.end, &projection, input, self.board_edit.snapping);
         cx.notify();
     }
 
@@ -194,7 +200,8 @@ impl Workspace
             return;
         }
         let projection = self.viewport.projection(&self.drawing, drag.bounds);
-        let Some(preview) = self.drawing.endpoint_preview(drag.id, drag.end, &projection, event.position, self.board_edit.snapping) else
+        let input = SnapPointer::at(event.position, drag.preview.map(|preview| preview.cursor));
+        let Some(preview) = self.drawing.endpoint_preview(drag.id, drag.end, &projection, input, self.board_edit.snapping) else
         {
             return;
         };
