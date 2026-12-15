@@ -41,6 +41,12 @@ impl Buttons
 
 impl BoardEdit
 {
+    /// @brief 좌표 입력을 시작한 뒤 이전 누름에서 도착한 클릭이 입력 중인 점을 덮지 않게 한다.
+    pub(in crate::workspace) fn cancel_pending_click(&mut self)
+    {
+        self.buttons.allow_click = false;
+    }
+
     /// @brief 선이나 원호의 점 추가와 단자 선택은 단독 왼쪽 클릭에만 허용한다.
     pub(in crate::workspace) fn accepts_click(&self) -> bool
     {
@@ -90,7 +96,21 @@ impl Workspace
 #[cfg(test)]
 mod tests
 {
-    use super::{Buttons, MouseButton};
+    use super::{BoardEdit, Buttons, MouseButton};
+
+    /// @brief 숫자 입력 전부터 눌려 있던 단추의 클릭만 취소하고 다음 단독 클릭은 정상 처리한다.
+    #[test]
+    fn coordinate_entry_cancels_only_the_pending_click()
+    {
+        let mut edit = BoardEdit::default();
+        assert!(edit.buttons.press(MouseButton::Left));
+        edit.cancel_pending_click();
+        edit.buttons.release(MouseButton::Left);
+        assert!(!edit.accepts_click());
+        assert!(edit.buttons.press(MouseButton::Left));
+        edit.buttons.release(MouseButton::Left);
+        assert!(edit.accepts_click());
+    }
 
     /// @brief 두 단추의 누름과 해제 순서 네 가지 모두 혼합 클릭을 버리고 다음 왼쪽 클릭을 허용한다.
     #[test]

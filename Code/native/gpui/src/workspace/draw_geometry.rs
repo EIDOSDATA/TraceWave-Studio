@@ -1,6 +1,7 @@
 //! @brief 선과 원호의 입력 초안을 편집하고 확인한 형상만 한 개정에 저장한다.
 
 mod departure;
+mod typing;
 
 use gpui::{Context, Div, Entity, FocusHandle, Pixels, Point, ScrollAnchor, Subscription, Window, div, point, prelude::*, px, rgb};
 use serde_json::{Value, json};

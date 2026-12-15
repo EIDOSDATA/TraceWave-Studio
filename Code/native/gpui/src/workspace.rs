@@ -704,7 +704,7 @@ impl Workspace
             label("selected-conductor", selected_label)
         };
         description.push_str(" · 휠로 포인터 위치 확대와 축소 · 가운데 단추로 화면 이동");
-        let key_hint = self.board_edit.key_hint(window, &mut description);
+        let key_hint = self.board_edit.key_hint(window, &mut description, self.can_type_geometry_coordinate());
         let board_title = self.drawing.board_name.as_deref().unwrap_or("기판");
         let action_bar = self.drawing_tools(cx);
 

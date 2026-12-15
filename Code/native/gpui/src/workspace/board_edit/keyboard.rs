@@ -42,11 +42,21 @@ impl BoardEdit
     }
 
     /// @brief 도면의 접근성 이름과 제목 옆에서 동일한 키 안내를 제공한다.
-    pub(in crate::workspace) fn key_hint(&self, window: &Window, description: &mut String) -> Option<Stateful<Div>>
+    pub(in crate::workspace) fn key_hint(
+        &self, window: &Window, description: &mut String, coordinates: bool,
+    ) -> Option<Stateful<Div>>
     {
+        let keys = if coordinates
+        {
+            format!("숫자·부호로 X 입력 · {KEY_HELP}")
+        }
+        else
+        {
+            KEY_HELP.to_owned()
+        };
         description.push_str(" · ");
-        description.push_str(KEY_HELP);
-        self.focused(window).then(|| label("board-view-keys", KEY_HELP.to_owned())
+        description.push_str(&keys);
+        self.focused(window).then(|| label("board-view-keys", keys)
             .text_size(px(12.)).text_color(rgb(0x104c95)).ml_auto().min_w_0().truncate())
     }
 
@@ -119,6 +129,13 @@ impl Workspace
     {
         if self.pane != Pane::Design || !self.board_edit.focused(window)
         {
+            return;
+        }
+        if self.type_geometry_coordinate(event, window, cx)
+        {
+            // @brief 같은 키가 새로 초점을 받은 X 입력란에 문자로 한 번 더 전달되지 않게 한다.
+            window.prevent_default();
+            cx.stop_propagation();
             return;
         }
         let stroke = &event.keystroke;
