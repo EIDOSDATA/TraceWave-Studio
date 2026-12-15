@@ -1,6 +1,7 @@
 //! @brief 봉인한 관측의 전력과 효율을 표시하고 원본 파일과 계산 조건을 분리한다.
 
 mod rows;
+mod selection;
 #[cfg(test)]
 mod tests;
 
@@ -12,9 +13,13 @@ use super::{ResultView, array, source_conditions, status, table_with_spans, warn
 use crate::workspace::{FocusTarget, Workspace, section_title};
 use rows::{component_rows, efficiency_rows};
 
+/// @brief 두 표의 열을 맞추고 수용 전력 대비 잔차와 반사 전력의 근거가 함께 보일 폭을 둔다.
+const COLUMN_SPANS: &[u16] = &[11, 11, 10, 7];
+
 /// @brief 원본 전환 시 관측 선택 또는 미기록 안내로 이동하고 표별로 독립적인 초점을 제공한다.
 pub(super) struct PowerView
 {
+    failure: Option<selection::Failure>,
     entry: FocusTarget,
     table_focus: FocusTarget,
     efficiency_focus: FocusTarget,
@@ -27,6 +32,7 @@ impl PowerView
     {
         Self
         {
+            failure: None,
             entry: FocusTarget::new(32, window, cx),
             table_focus: FocusTarget::new(35, window, cx),
             efficiency_focus: FocusTarget::new(36, window, cx),
@@ -46,6 +52,10 @@ impl PowerView
         let panel = div().min_w_0().flex().flex_col().gap_2()
             .child(source_conditions("power", detail, view.source_identity(), reference(&detail["descriptor"]))
                 .w_full().border_0().bg(rgb(0xffffff)));
+        if self.failure.is_some()
+        {
+            return panel;
+        }
         let Ok(Some((sample, hz))) = observation(detail, &view.metrics, view.frequency) else
         {
             return panel;
@@ -56,13 +66,13 @@ impl PowerView
             .children(array(&sample["source_refs"]).iter().enumerate().map(|(index, source)|
             {
                 div().min_w_0().flex().flex_col().gap_1()
-                    .when_some(source["uri"].as_str(), |panel, uri|
-                    {
-                        panel.child(status(format!("power-raw-file-{index}"), format!("원본 {uri}")))
-                    })
                     .when_some(source["sha256"].as_str(), |panel, digest|
                     {
                         panel.child(status(format!("power-raw-digest-{index}"), format!("방사 원본 SHA-256 {digest}")))
+                    })
+                    .when_some(source["uri"].as_str(), |panel, uri|
+                    {
+                        panel.child(status(format!("power-raw-file-{index}"), format!("원본 {uri}")))
                     })
             })))
     }
@@ -72,6 +82,10 @@ impl PowerView
     {
         let metrics = &view.metrics;
         let main = div().min_w_0().w_full().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c));
+        if let Some(failure) = &self.failure
+        {
+            return main.child(self.recovery(view, failure, cx));
+        }
         if view.error.is_some() && metrics.is_null()
         {
             return main;
@@ -119,7 +133,7 @@ impl PowerView
             .focus(|style| style.border_color(rgb(0x1464ce)))
             .min_w_0().flex().flex_col().gap_1().child(section_title("전력 성분").text_sm().font_weight(FontWeight::SEMIBOLD))
             .child(table_with_spans("result-power-table", "전력 성분 표", &["성분", "기록 값", "기록 근거", "상태"],
-                &[10, 11, 9, 7], component_rows(metrics, sample, hz))))
+                COLUMN_SPANS, component_rows(metrics, sample, hz))))
     }
 
     /// @brief 효율은 선택 표본의 원래 분모와 백분율 표현 상태를 함께 표시한다.
@@ -130,7 +144,7 @@ impl PowerView
             .focus(|style| style.border_color(rgb(0x1464ce)))
             .min_w_0().flex().flex_col().gap_1().child(section_title("효율과 방사 지표").text_sm().font_weight(FontWeight::SEMIBOLD))
             .child(table_with_spans("result-efficiency-table", "효율과 방사 지표 표", &["성분", "기록 값", "분모", "상태"],
-                &[10, 11, 9, 7], efficiency_rows(metrics, sample, hz))))
+                COLUMN_SPANS, efficiency_rows(metrics, sample, hz))))
     }
 }
 

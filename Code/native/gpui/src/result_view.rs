@@ -3,6 +3,7 @@
 mod radiation;
 mod pattern;
 mod power;
+mod frequency;
 mod field;
 mod network;
 mod sample_cursor;
@@ -27,7 +28,7 @@ use table::table;
 pub(crate) use table::{table_with_cells, table_with_spans};
 
 use gpui::{
-    ClickEvent, Context, Div, FocusHandle, Role, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*, px, rgb,
+    ClickEvent, Context, Div, FocusHandle, Role, ScrollHandle, Stateful, Window, div, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
 use tracewave_core::Project;
@@ -118,10 +119,8 @@ pub(crate) struct ResultView
     source_list: SourceList,
     origins: rf::Origins,
     empty: empty::EmptyView,
-    previous_frequency: FocusHandle,
-    next_frequency: FocusHandle,
-    frequency_anchor: ScrollAnchor,
-    _frequency_scroll: [Subscription; 2],
+    previous_frequency: crate::workspace::FocusTarget,
+    next_frequency: crate::workspace::FocusTarget,
     error: Option<String>,
 }
 
@@ -138,13 +137,6 @@ impl ResultView
     /// @brief 작업에서 직접 열 때에는 사용하지 않을 현재 개정 목록의 출처를 미리 읽지 않는다.
     fn panels(scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Box<Self>
     {
-        let previous_frequency = cx.focus_handle().tab_index(33).tab_stop(true);
-        let next_frequency = cx.focus_handle().tab_index(34).tab_stop(true);
-        let frequency_anchor = ScrollAnchor::for_handle(scroll.clone());
-        let frequency_scroll = [
-            crate::workspace::scroll_focus_if(&previous_frequency, &frequency_anchor, Window::last_input_was_keyboard, window, cx),
-            crate::workspace::scroll_focus_if(&next_frequency, &frequency_anchor, Window::last_input_was_keyboard, window, cx),
-        ];
         let view = Self {
             scope: Scope::Current,
             page: Value::Null,
@@ -172,10 +164,8 @@ impl ResultView
             source_list: SourceList::new(window, cx),
             empty: empty::EmptyView::new(window, cx),
             origins: rf::Origins::default(),
-            previous_frequency,
-            next_frequency,
-            frequency_anchor,
-            _frequency_scroll: frequency_scroll,
+            previous_frequency: crate::workspace::FocusTarget::new(33, window, cx),
+            next_frequency: crate::workspace::FocusTarget::new(34, window, cx),
             error: None,
         };
         Box::new(view)
@@ -296,6 +286,7 @@ impl ResultView
         self.detail = Value::Null;
         self.metrics = Value::Null;
         self.frequency = 0;
+        self.power.reset();
         self.network.reset();
         self.smith.reset();
         self.radiation.reset();
@@ -374,6 +365,7 @@ impl ResultView
         self.detail = Value::Null;
         self.metrics = Value::Null;
         self.frequency = 0;
+        self.power.reset();
         self.network.reset();
         self.smith.reset();
         self.radiation.reset();
@@ -431,6 +423,11 @@ impl ResultView
             Tab::Smith =>
             {
                 self.smith.open(project, &self.detail);
+                return;
+            }
+            Tab::Power =>
+            {
+                self.load_power(project, self.frequency);
                 return;
             }
             Tab::Field =>
@@ -637,31 +634,6 @@ impl ResultView
             }
             Tab::Power | Tab::Field | Tab::Network | Tab::Smith | Tab::Compare | Tab::Studies | Tab::Sweep | Tab::Import | Tab::Measurement | Tab::Targets | Tab::Advanced | Tab::Matching => unreachable!(),
         }
-    }
-
-    /// @brief 원본에 봉인된 관측 주파수를 선택하고 이동 버튼 초점을 유지한다.
-    fn frequency_controls(&self, count: usize, frequency: f64, cx: &mut Context<Workspace>) -> Stateful<Div>
-    {
-        div().id("result-frequency-controls").anchor_scroll(Some(self.frequency_anchor.clone()))
-            .flex().flex_wrap().items_center().gap_2()
-            .child(status("result-frequency", format!("관측 주파수 {:.9} GHz", frequency / 1e9)))
-            .when(self.frequency > 0, |line| line.child(
-                control("result-frequency-prev", "이전 주파수", 33).track_focus(&self.previous_frequency)
-                    .on_click(action_with_focus(cx, |view, project| {
-                        view.frequency = view.frequency.saturating_sub(1);
-                        view.load_radiation(project);
-                        (view.frequency == 0).then(|| view.next_frequency.clone())
-                    })),
-            ))
-            .when(self.frequency + 1 < count, |line| line.child(
-                control("result-frequency-next", "다음 주파수", 34).track_focus(&self.next_frequency)
-                    .on_click(action_with_focus(cx, |view, project| {
-                        view.frequency += 1;
-                        view.load_radiation(project);
-                        (view.frequency + 1 == array(&view.metrics["rows"]).len())
-                            .then(|| view.previous_frequency.clone())
-                    })),
-            ))
     }
 }
 

@@ -114,3 +114,54 @@ fn preserves_recorded_and_frequency_dependent_references()
     source["z0_frequency_dependent"] = json!(true);
     assert_eq!(reference(&source), "포트별 Z0 · 주파수별 회로망 기록");
 }
+
+/// @brief 대조용 관측의 실행·채널 봉인과 방사 원본을 각각 지정한다.
+fn observations() -> (Value, Value)
+{
+    let detail = json!({"source":{"kind":"solver","artifact_id":"A"},
+        "pin":{"identity_hash":"revision","dataset_sha256":"network"}});
+    let mut metrics = detail.clone();
+    let source = json!({"uri":"excitation-1/pcb_nf2ff.h5","sha256":"first"});
+    metrics["rows"] = json!([
+        {"frequency_hz":2.5e9,"source_refs":[source]},
+        {"frequency_hz":2.8e9,"source_refs":[source]}
+    ]);
+    (detail, metrics)
+}
+
+/// @brief 재시도는 원래 관측의 정확한 주파수와 원본이 모두 같을 때만 허용한다.
+#[test]
+fn retry_rejects_substituted_observations()
+{
+    use super::selection::{target, validate};
+
+    let (detail, mut metrics) = observations();
+    let request = target(&detail, &metrics, 1).unwrap().unwrap();
+    let expected = Some(&request);
+    assert!(validate(&detail, &metrics, 1, expected).is_ok());
+    assert!(validate(&detail, &metrics, 0, expected).is_err());
+    assert!(validate(&detail, &metrics, 2, expected).is_err());
+    metrics["rows"][1]["frequency_hz"] = json!(2.8e9 + 0.1);
+    assert!(validate(&detail, &metrics, 1, expected).is_err());
+    metrics["rows"][1]["frequency_hz"] = json!(2.8e9);
+    metrics["rows"][1]["source_refs"][0]["sha256"] = json!("other");
+    assert!(validate(&detail, &metrics, 1, expected).is_err());
+    metrics["rows"][1]["source_refs"] = json!([]);
+    assert!(validate(&detail, &metrics, 1, expected).is_err());
+}
+
+/// @brief 미기록인 새 자료와 요청 뒤 전력 기록이 사라진 자료를 구별한다.
+#[test]
+fn unavailable_power_is_not_a_successful_retry()
+{
+    use super::selection::{target, validate};
+
+    let (detail, mut metrics) = observations();
+    let expected = target(&detail, &metrics, 0).unwrap().unwrap();
+    metrics["source"]["artifact_id"] = json!("B");
+    assert!(validate(&detail, &metrics, 0, Some(&expected)).is_err());
+    metrics["source"] = detail["source"].clone();
+    metrics["status"] = json!("unavailable");
+    assert!(validate(&detail, &metrics, 0, Some(&expected)).is_err());
+    assert!(validate(&detail, &metrics, 0, None).is_ok());
+}
