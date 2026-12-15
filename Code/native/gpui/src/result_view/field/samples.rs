@@ -45,6 +45,32 @@ impl Sample
     }
 }
 
+/// @brief 표시하는 영역의 색 눈금과 최대점 이동은 원본에서 읽은 같은 표본을 사용한다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Peak
+{
+    pub(super) index: usize,
+    pub(super) magnitude: f64,
+}
+
+impl Peak
+{
+    /// @brief 가로축이 먼저 증가하는 순서에서 동률은 첫 표본을 택하고 유효한 영점도 포함한다.
+    fn first(samples: &[Sample]) -> Option<Self>
+    {
+        let mut peak = None;
+        for (index, sample) in samples.iter().enumerate()
+        {
+            if let Some(magnitude) = sample.magnitude
+                && peak.is_none_or(|best: Self| magnitude > best.magnitude)
+            {
+                peak = Some(Self { index, magnitude });
+            }
+        }
+        peak
+    }
+}
+
 pub(super) struct PlaneImage
 {
     pub(super) dimensions: [usize; 2],
@@ -54,7 +80,7 @@ pub(super) struct PlaneImage
     pub(super) u_edges: Vec<f64>,
     pub(super) v_edges: Vec<f64>,
     pub(super) samples: Vec<Sample>,
-    pub(super) peak: Option<f64>,
+    pub(super) peak: Option<Peak>,
     pub(super) frequency_hz: f64,
     pub(super) position_mm: f64,
 }
@@ -127,7 +153,7 @@ impl PlaneImage
                 }
             }
         }
-        let peak = samples.iter().filter_map(|sample| sample.magnitude).reduce(f64::max);
+        let peak = Peak::first(&samples);
         Ok(Self { dimensions, region, u, v, u_edges, v_edges, samples, peak, frequency_hz, position_mm })
     }
 }

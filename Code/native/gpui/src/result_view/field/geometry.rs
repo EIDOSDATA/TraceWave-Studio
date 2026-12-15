@@ -79,13 +79,14 @@ impl PlaneImage
     {
         let x: Vec<_> = self.u_edges.iter().map(|edge| self.x(bounds, *edge)).collect();
         let y: Vec<_> = self.v_edges.iter().map(|edge| self.y(bounds, *edge)).collect();
+        let maximum = self.peak.map(|peak| peak.magnitude);
         for (v, row) in self.samples.chunks_exact(self.u.len()).enumerate()
         {
             let bottom = y[v];
             let top = y[v + 1];
             for (u, sample) in row.iter().enumerate()
             {
-                let color = match (sample.magnitude, self.peak)
+                let color = match (sample.magnitude, maximum)
                 {
                     (Some(value), Some(peak)) if peak > 0. => heat(value / peak),
                     (Some(_), _) => heat(0.),

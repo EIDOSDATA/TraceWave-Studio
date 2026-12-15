@@ -101,10 +101,10 @@ impl FieldView
             .role(Role::Group).aria_label("기록한 필드 표본")
             .w(px(214.)).max_w_full().flex_none().flex().flex_col().gap_1().p_2()
             .bg(rgb(0xf4f7fb)).border_1().border_color(rgb(0xd5deea))
-            .child(status("field-roi-selected", selected).text_color(rgb(0x1157b3)))
+            .child(selection_label("field-roi-selected", selected))
             .child(status("field-frequency", frequency))
             .child(legend(image, unit))
-            .child(status("field-marker-coordinates", coordinate).text_color(rgb(0x1157b3)))
+            .child(selection_label("field-marker-coordinates", coordinate))
             .child(status("field-marker-value", value))
             .child(status("field-marker-magnitude", magnitude))
             .child(status("field-marker-phase", phase))
@@ -114,29 +114,37 @@ impl FieldView
                 .when(count > 1, |row| row.child(self.plane_steps(count, cx))))
             .child(div().id("field-figure-area").w_full().flex().flex_wrap().items_start().gap_3()
                 .child(graph).child(sample))
-            .when(self.normal == 2 && columns > 1 && rows > 1, |body|
-            {
-                body.child(self.projection_controls(image, cx))
-            })
+            .child(self.plane_controls(image, cx))
     }
 
     /// @brief 그림을 누른 후에도 같은 표본에서 방향키로 계속 이동할 수 있게 한다.
     fn heatmap(&self, image: Rc<PlaneImage>, caption: String, cx: &mut Context<Workspace>) -> Div
     {
+        let original = image.clone();
         let bounds_slot = self.bounds.clone();
         let outline = self.projection.outline();
         let marker = self.marker;
         let graph = div().id("field-heatmap").accessibility_id("field-heatmap")
             .role(Role::Image).aria_label(caption).w_full().h(px(266.)).bg(rgb(0xf8fafc))
             .border_1().border_color(rgb(0xd0d8e3)).focus(|style| style.border_color(rgb(0x1464ce)))
-            .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, window, cx|
+            .on_key_down(cx.listener(move |workspace, event: &KeyDownEvent, window, cx|
             {
                 if event.keystroke.modifiers.modified()
                 {
                     return;
                 }
                 let key = event.keystroke.key.as_str();
-                if key.len() == 1 && key.as_bytes()[0].is_ascii_digit()
+                if key == "m"
+                {
+                    if let Some(focus) = workspace.update_results(|view, _| super::maximum::select(view, &original)).flatten()
+                    {
+                        focus.focus(window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }
+                else if key.len() == 1 && key.as_bytes()[0].is_ascii_digit()
                 {
                     if let Some(focus) = workspace.update_results(|view, _| view.field.jump.begin(key, cx)).flatten()
                     {
@@ -180,19 +188,29 @@ impl FieldView
     }
 }
 
+/// @brief 축별 수치와 단위, 표본 번호를 함께 줄바꿈하고 접근성 이름은 한 문장으로 유지한다.
+fn selection_label(id: &'static str, text: String) -> impl IntoElement
+{
+    div().id(id).accessibility_id(id).role(Role::Label).aria_label(text.clone()).aria_value(text.clone())
+        .flex().flex_wrap().gap_x_2().text_sm().text_color(rgb(0x1157b3))
+        .children(text.split(" · ").map(|part| div().flex_none().max_w_full().child(part.to_owned())))
+}
+
 /// @brief 정규화한 색 눈금과 실제 단면의 최대 크기를 분리하고 결측 표본의 의미를 알린다.
 fn legend(image: &PlaneImage, unit: &str) -> Div
 {
-    let title = match image.peak
+    let maximum = image.peak.map(|peak| peak.magnitude);
+    let title = match maximum
     {
         Some(peak) if image.is_subset() => format!("표시 영역 크기 축 0 … {peak:.8e} {unit}"),
         Some(peak) => format!("단면 크기 축 0 … {peak:.8e} {unit}"),
         None => "표시 영역에 유한한 크기 미기록".to_owned(),
     };
     div().flex().flex_col().gap_1().child(status("field-scale", title))
-        .when(image.peak.is_some_and(|peak| peak > 0.), |column|
+        .when(maximum.is_some_and(|peak| peak > 0.), |column|
         {
             column.child(div().flex().items_center().gap_2()
+                .child(status("field-scale-ratio", "상대 크기".to_owned()).text_xs())
                 .child(status("field-scale-minimum", "0".to_owned()))
                 .child(div().flex().flex_1().h(px(8.)).children((0..RAMP_STEPS)
                     .map(|index| div().flex_1().bg(heat(index as f64 / (RAMP_STEPS - 1) as f64)))))

@@ -11,6 +11,7 @@ use tracewave_core::{FieldQuery, Project};
 mod geometry;
 mod jump;
 mod layout;
+mod maximum;
 mod navigation;
 mod outline;
 mod projection;
@@ -46,6 +47,7 @@ pub(super) struct FieldView
     chart_focus: FocusTarget,
     marker_focus: [FocusTarget; 2],
     projection: projection::Projection,
+    maximum_focus: FocusTarget,
 }
 
 impl FieldView
@@ -70,6 +72,7 @@ impl FieldView
             chart_focus: FocusTarget::new(71, window, cx),
             marker_focus: [72, 73].map(|order| FocusTarget::new(order, window, cx)),
             projection: projection::Projection::new(scroll, window, cx),
+            maximum_focus: FocusTarget::new(77, window, cx),
         }
     }
 

@@ -1,6 +1,6 @@
 //! @brief 실제 조회와 같은 행 분할, 비균일 좌표, 단면 끝점과 결측 표본을 검증한다.
 
-use super::{PlaneImage, geometry::edges, navigation::marker_index, properties::region, samples::Region};
+use super::{PlaneImage, geometry::edges, navigation::marker_index, properties::region, samples::{Peak, Region}};
 use gpui::{Bounds, point, px, size};
 use serde_json::{Value, json};
 
@@ -62,7 +62,7 @@ fn initial_region_only_reads_the_first_window()
     assert_eq!(pages, 1);
     assert_eq!(image.dimensions, [49, 49]);
     assert_eq!(image.samples.len(), 1024);
-    assert_eq!(image.peak, Some(1551.));
+    assert_eq!(image.peak, Some(Peak { index: 1023, magnitude: 1551. }));
 }
 
 /// @brief 비균일 격자에서 한 행만 선택해도 바깥 이웃과의 중점 경계를 잘라 쓰고 원문 표본만 읽는다.
@@ -82,7 +82,7 @@ fn partial_region_preserves_original_edges_indices_and_peak()
     assert_eq!(image.u_edges, [2.5, 5., 11.]);
     assert_eq!(image.v_edges, [-1., 1.5]);
     assert_eq!(image.samples[0].complex, Some([8., 0.]));
-    assert_eq!(image.peak, Some(9.));
+    assert_eq!(image.peak, Some(Peak { index: 1, magnitude: 9. }));
     for path in ["/selection/roi/u_start", "/u_indices/0", "/v_indices/0", "/u_coordinates_mm/0", "/v_coordinates_mm/0"]
     {
         assert!(read_region(&u, &v, region, |page|
@@ -108,7 +108,7 @@ fn wide_region_keeps_row_order_across_horizontal_pages()
     assert_eq!(image.samples.len(), 2050);
     assert_eq!(image.samples[1024].complex, Some([2054., 0.]));
     assert_eq!(image.samples[1025].complex, Some([2057., 0.]));
-    assert_eq!(image.peak, Some(3081.));
+    assert_eq!(image.peak, Some(Peak { index: 2049, magnitude: 3081. }));
 }
 
 /// @brief 빈 영역, 끝점 초과와 정수 넘침을 원문 조회 전에 모두 거절한다.
@@ -148,7 +148,7 @@ fn full_plane_keeps_every_sample_and_the_last_peak()
     assert_eq!(image.samples[1023].complex, Some([1024., 0.]));
     assert_eq!(image.samples[1024].complex, Some([1025., 0.]));
     assert_eq!(image.samples[4095].complex, Some([4096., 0.]));
-    assert_eq!(image.peak, Some(4096.));
+    assert_eq!(image.peak, Some(Peak { index: 4095, magnitude: 4096. }));
     assert_eq!(image.frequency_hz, 2.5e9);
     assert_eq!(image.position_mm, 1.5);
 }
@@ -184,8 +184,38 @@ fn nonfinite_and_zero_have_different_magnitudes()
     assert_eq!(image.samples[0].complex, None);
     assert_eq!(image.samples[0].magnitude, None);
     assert_eq!(image.samples[1].complex, Some([0., 0.]));
-    assert_eq!(image.peak, Some(0.));
+    assert_eq!(image.peak, Some(Peak { index: 1, magnitude: 0. }));
     assert!(image.samples.iter().all(|sample| sample.phase.is_none()));
+}
+
+/// @brief 다른 페이지에 같은 최대 크기가 있어도 표시 번호가 가장 작은 표본으로 이동한다.
+#[test]
+fn equal_peaks_keep_the_first_visible_sample()
+{
+    let axis: Vec<_> = (0..64).map(f64::from).collect();
+    let image = read(&axis, &axis, |page|
+    {
+        page["magnitude"][0][3] = json!(5000.);
+        page["values_ri"][0][3] = json!([3000., 4000.]);
+        page["phase_deg"][0][3] = json!(53.13010235415598);
+    }).unwrap();
+    assert_eq!(image.peak, Some(Peak { index: 3, magnitude: 5000. }));
+    assert_eq!(image.samples[3].complex, Some([3000., 4000.]));
+}
+
+/// @brief 모든 표본이 미기록이면 색 눈금의 상한과 최대점 이동 대상을 만들지 않는다.
+#[test]
+fn missing_samples_have_no_maximum()
+{
+    let image = read(&[1.], &[1.], |page|
+    {
+        page["state"] = json!([["nonfinite"]]);
+        for key in ["magnitude", "values_ri", "phase_deg"]
+        {
+            page[key] = json!([[null]]);
+        }
+    }).unwrap();
+    assert_eq!(image.peak, None);
 }
 
 /// @brief 실제 Hz 단면의 오른쪽 위에서 아래로 한 번 이동하면 끝에서 두 번째 행의 끝점이다.

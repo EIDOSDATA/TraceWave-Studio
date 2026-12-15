@@ -67,9 +67,15 @@ impl FieldView
         Ok(Overlay { outline, caption })
     }
 
-    /// @brief 새 단면으로 이동한 뒤 들어온 옛 단추 명령은 무시하고 투영 실패 시에도 필드를 유지한다.
-    pub(super) fn projection_controls(&self, image: &Rc<PlaneImage>, cx: &mut Context<Workspace>) -> Div
+    /// @brief 투영이 없는 단면에서도 최대점 이동은 제공하고 열지도 높이는 유지한다.
+    pub(super) fn plane_controls(&self, image: &Rc<PlaneImage>, cx: &mut Context<Workspace>) -> Div
     {
+        let controls = div().flex().flex_wrap().items_center().gap_2();
+        let maximum = self.maximum_button(image, cx);
+        if self.normal != 2 || image.u.len() < 2 || image.v.len() < 2
+        {
+            return controls.children(maximum);
+        }
         let result = &self.projection.result;
         let enabled = matches!(result, Some(Ok(_)));
         let title = match result
@@ -103,7 +109,7 @@ impl FieldView
             Some(field.projection.toggle.handle())
         });
         let panel = div().w_full().min_w_0().flex().flex_col().gap_1()
-            .child(div().flex().child(button));
+            .child(controls.child(button).children(maximum));
         let panel = match result
         {
             Some(Ok(overlay)) => panel.child(status("field-projection-state", overlay.caption.clone())),
