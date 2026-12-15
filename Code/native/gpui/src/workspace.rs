@@ -688,6 +688,18 @@ impl Workspace
         let draft_picture = drawing_shape.map(|draft| draft.picture());
         let checked_point = (!editing && !unsaved).then(|| self.board_edit.checked_location(self.project.saved_revision(), selected)).flatten();
         let shape_count = self.drawing.visible_shape_count(&self.visibility);
+        let terminals = self.port_view.as_ref().and_then(port_view::PortView::draft_terminals)
+            .map(|ids| drawing.terminal_preview(ids, &visibility));
+        let mut description = format!("기판의 평면 도형 {shape_count}개 · 단위 {symbol}");
+        let caption = if let Some(pair) = &terminals
+        {
+            description.push_str(&format!(" · {}", pair.accessible_name()));
+            pair.legend()
+        }
+        else
+        {
+            label("selected-conductor", selected_label)
+        };
         let board_title = self.drawing.board_name.as_deref().unwrap_or("기판");
         let action_bar = self.drawing_tools(cx);
 
@@ -700,7 +712,7 @@ impl Workspace
             .child(div().w_full().relative()
                 .when(self.board_focus.active, |area| area.flex().flex_col().flex_1().min_h(px(210.)))
                 .child(div().id("board-drawing").accessibility_id("board-drawing").role(Role::Image)
-                .aria_label(format!("기판의 평면 도형 {shape_count}개 · 단위 {symbol}"))
+                .aria_label(description)
                 .w_full().h(height).overflow_hidden()
                 .when(self.board_focus.active, |drawing| drawing.flex_1().min_h(px(210.)))
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
@@ -753,13 +765,21 @@ impl Workspace
                 }))
                 .child(canvas(move |bounds, _, _| {
                     dimensions.set(Some(bounds));
-                }, move |bounds, _, window, _| {
+                }, move |bounds, _, window, cx|
+                {
                     let projection = drawing.projection(bounds, zoom);
                     if snap
                     {
                         projection.paint_grid(window, bounds);
                     }
-                    drawing.paint(window, &projection, selected, &visibility);
+                    if let Some(pair) = &terminals
+                    {
+                        pair.paint(&drawing, &visibility, &projection, bounds, window, cx);
+                    }
+                    else
+                    {
+                        drawing.paint(window, &projection, selected, &visibility);
+                    }
                     if let Some(picture) = &draft_picture
                     {
                         picture.paint(window, &projection);
@@ -773,7 +793,7 @@ impl Workspace
                         paint_checked_location(window, projection.apply(location));
                     }
                 }).size_full())).children(self.board_edit.feedback(unit)))
-            .child(label("selected-conductor", selected_label))
+            .child(caption)
             .when_some(checked_point, |board, [x, y]| board.child(label("board-checked-location",
                 format!("검사 위치 · X {:.4} {symbol} · Y {:.4} {symbol}", unit.from_mm(x), unit.from_mm(y)))))
             .children(self.drawing.omissions.iter().enumerate().map(|(index,message)| {

@@ -11,6 +11,7 @@ use crate::workspace::stroke;
 
 mod additions;
 mod endpoints;
+mod terminals;
 pub(crate) use endpoints::{Anchor, Curve, Endpoint, EndpointPreview, PickedPoint, SnapTargets};
 use endpoints::Path;
 
@@ -286,15 +287,23 @@ impl Drawing
         self.shape_count - hidden
     }
 
-    pub(crate) fn paint(&self, window: &mut Window, projection: &Projection, selected: Option<Uuid>, visibility: &LayerVisibility)
+    /// @brief 단자 초안과 기본 도면은 같은 기판 및 숨김 층 기준으로 윤곽을 거른다.
+    fn visible_outlines<'a>(&'a self, visibility: &'a LayerVisibility) -> impl Iterator<Item = &'a Outline> + Clone + 'a
     {
-        let visible = self.outlines.iter().enumerate().filter(|(index,outline)| {
+        self.outlines.iter().enumerate().filter(move |(index, outline)|
+        {
             if *index == 0 && self.board && visibility.hide_board
             {
                 return false;
             }
-            outline.entity.is_none_or(|id| self.shows_entity(id,visibility))
-        }).map(|(_,outline)| outline);
+            outline.entity.is_none_or(|id| self.shows_entity(id, visibility))
+        }).map(|(_, outline)| outline)
+    }
+
+    /// @brief 일반 편집에서는 현재 선택 도형을 마지막에 그린다.
+    pub(crate) fn paint(&self, window: &mut Window, projection: &Projection, selected: Option<Uuid>, visibility: &LayerVisibility)
+    {
+        let visible = self.visible_outlines(visibility);
         if let Some(id) = selected
         {
             for outline in visible.clone().filter(|outline| outline.entity != Some(id))

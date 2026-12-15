@@ -44,6 +44,15 @@ pub(super) struct TerminalDraft
     candidates: [FocusTarget; PAGE_SIZE],
 }
 
+impl super::PortView
+{
+    /// @brief 화면에만 필요한 단자 ID를 제공하고 설계에서 선택한 도체와 저장 개정은 바꾸지 않는다.
+    pub(in crate::workspace) fn draft_terminals(&self) -> Option<[Option<Uuid>; 2]>
+    {
+        self.terminal_draft.as_ref().map(|draft| draft.terminals)
+    }
+}
+
 impl TerminalDraft
 {
     /// @brief 새 급전의 이름 입력은 기존 급전 단자 편집과 다른 진입 단추로 돌아간다.

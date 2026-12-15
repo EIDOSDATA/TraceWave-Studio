@@ -12,7 +12,7 @@ impl TerminalDraft
         let button = named_control(format!("port-terminal-draft-choose-{side}"), format!("{title} 선택"), 92 + side as isize)
             .when(active, |button| button.aria_label(format!("{title} 선택 · 후보 열림")).bg(rgb(0xdceaf8)));
         div().flex().flex_col().gap_1().p_2().border_1().border_color(rgb(0xd0d8e3))
-            .child(label(format!("port-terminal-draft-{side}"), format!("{title} · {}", self.name(id))))
+            .child(label(format!("port-terminal-draft-{side}"), format!("{} {title} · {}", side + 1, self.name(id))))
             .when_some(id, |row, id| row.child(label(format!("port-terminal-draft-id-{side}"), id.to_string())))
             .child(div().flex().child(self.side_focus[side].track(self.bind(button, Action::Open(side), cx))))
     }
