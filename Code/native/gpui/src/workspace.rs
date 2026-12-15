@@ -1064,7 +1064,7 @@ impl Render for Workspace
             let contents = self.review_layout(view.child(body), inspector, compact, viewport.width < px(890.), cx);
             return self.studio_shell(contents, cx);
         }
-        if let Some(study) = self.grid_study.as_ref().filter(|_| self.pane == Pane::GridStudy)
+        if let Some(study) = self.grid_study.as_mut().filter(|_| self.pane == Pane::GridStudy)
         {
             let revision = (self.project.head() == self.project.saved_revision()).then(|| self.project.saved_revision());
             let (body, inspector) = study.render(revision, cx);

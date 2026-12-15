@@ -1,6 +1,6 @@
 //! @brief 연구 입력과 검토한 계획은 본문에, 원본 조건과 계획 상태는 속성에 표시한다.
 
-use super::{GridStudy, PlanStatus, StudyPage, Workspace, control, label, message, navigation::command,
+use super::{Feedback, GridStudy, PlanStatus, StudyPage, Workspace, control, label, message, navigation::command,
     plan_table, section_title, shown, text, uuid};
 use crate::workspace::control_frame_base;
 use gpui::{Context, Div, FontWeight, KeyDownEvent, Role, Stateful, div, prelude::*, rgb};
@@ -11,19 +11,27 @@ impl GridStudy
 {
     /// @brief 입력과 개정이 검토한 계획에 일치할 때만 해당 계획과 저장 명령을 함께 표시한다.
     pub(in crate::workspace) fn render(
-        &self, current: Option<Uuid>, cx: &mut Context<Workspace>,
+        &mut self, current: Option<Uuid>, cx: &mut Context<Workspace>,
     ) -> (Div, Div)
     {
         let saved = matches!(self.status, PlanStatus::Saved(_));
         let active = current == Some(self.revision) && !saved;
-        let ready = match &self.status
+        let composing = self.composing(cx);
+        self.warn_composition &= composing;
+        let needs_input = matches!(self.error, Some(Feedback::Input | Feedback::Rejected { .. }))
+            || (active && matches!(self.status, PlanStatus::Ready { .. }));
+        let draft = needs_input.then(|| self.values(cx));
+        let ready = match (&self.status, &draft)
         {
-            PlanStatus::Ready { input, plan } if active && self.values(cx).as_ref().is_ok_and(|draft| draft == input) =>
-            {
-                Some(plan.report())
-            }
+            (PlanStatus::Ready { input, plan }, Some(Ok(values))) if active && values == input => Some(plan.report()),
             _ => None,
         };
+        let problem = self.error.as_ref().and_then(|feedback|
+        {
+            feedback.current(draft.as_ref(), composing)
+        });
+        let inline = problem.as_ref().filter(|issue| self.page == StudyPage::Setup
+            && issue.level.is_some_and(|index| index < self.levels.len()) && !saved);
         let mut body = div().w_full().min_w_0().flex().flex_col().gap_3()
             .child(self.heading(saved));
         if let PlanStatus::Saved(receipt) = &self.status
@@ -34,7 +42,7 @@ impl GridStudy
         {
             let page = match self.page
             {
-                StudyPage::Setup => self.setup(cx),
+                StudyPage::Setup => self.setup(inline, cx),
                 StudyPage::Recording => self.recording.render(cx),
                 StudyPage::Criteria => self.criteria.render(cx),
             };
@@ -42,10 +50,15 @@ impl GridStudy
                 .child(page)
                 .child(self.review(active, ready));
         }
-        let body = body.when_some(self.error.clone(), |body, detail|
+        let body = body.when_some(problem.as_ref().filter(|_| inline.is_none()), |body, issue|
             {
-                body.child(message("grid-study-error", Role::Alert, detail)
-                    .p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e)))
+                body.child(issue.alert())
+            })
+            .when(self.warn_composition, |body|
+            {
+                body.child(message("grid-study-composition", Role::Alert,
+                    "입력 중인 글자를 확정하거나 조합을 취소한 뒤 이동하십시오.".to_owned())
+                    .p_2().bg(rgb(0xfff6e6)).text_color(rgb(0x85450b)))
             })
             .child(self.actions(active, ready.is_some(), cx))
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx|
@@ -56,7 +69,7 @@ impl GridStudy
                     cx.stop_propagation();
                 }
             }));
-        (body, self.properties(active, ready))
+        (body, self.properties(active, ready, problem.is_some()))
     }
 
     /// @brief 방사와 판정 탭으로 돌아오면 현재 탭을 포함한 이름을 읽고 첫 명령으로 이동할 수 있다.
@@ -152,7 +165,7 @@ impl GridStudy
     }
 
     /// @brief 원본 조건의 수치와 계획 확인이 끝난 후보의 수치를 구분한다.
-    fn properties(&self, active: bool, ready: Option<&Value>) -> Div
+    fn properties(&self, active: bool, ready: Option<&Value>, has_error: bool) -> Div
     {
         let state = match self.status
         {
@@ -161,7 +174,7 @@ impl GridStudy
             PlanStatus::Checking(_) => "계획 확인 중",
             PlanStatus::Ready { .. } if ready.is_some() => "계획 확인 완료 · 저장 가능",
             PlanStatus::Ready { .. } => "입력 변경 · 재확인 필요",
-            PlanStatus::Empty if self.error.is_some() => "연구 초안 · 입력 확인 필요",
+            PlanStatus::Empty if has_error => "연구 초안 · 입력 확인 필요",
             PlanStatus::Empty => "연구 초안 · 계획 확인 전",
         };
         let source = &self.template["settings"];

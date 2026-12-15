@@ -122,7 +122,7 @@ impl Workspace
         }
         if study.composing(cx)
         {
-            study.error = Some("입력 중인 글자를 확정하거나 조합을 취소한 뒤 이동하십시오.".to_owned());
+            study.warn_composition = true;
             cx.notify();
             return true;
         }

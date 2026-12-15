@@ -1,12 +1,12 @@
 //! @brief 연구 격자와 해석 조건을 두 열로 배치하고 좁은 화면에서는 열을 이어서 표시한다.
 
-use super::{Field, GridStudy, Workspace, control, field_pair, label, navigation::command, rows, section_title};
+use super::{GridStudy, Workspace, control, feedback::Issue, field_pair, label, navigation::command, rows, section_title};
 use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
 
 impl GridStudy
 {
     /// @brief 같은 입력 엔티티를 유지하며 왼쪽에 수준 순서, 오른쪽에 공통 조건을 표시한다.
-    pub(super) fn setup(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn setup(&self, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Div
     {
         let mut levels = div().flex().flex_wrap().gap_2();
         if self.levels.len() < super::levels::PATHS.len()
@@ -21,7 +21,11 @@ impl GridStudy
         }
         let grid = column("격자 수준 · 거친 격자부터", 244.)
             .child(self.fields[0].render())
-            .children(self.levels.iter().map(Field::render))
+            .children(self.levels.iter().enumerate().map(|(index, field)|
+            {
+                let warning = issue.filter(|problem| problem.level == Some(index));
+                field.render().when_some(warning, |row, problem| row.child(problem.alert()))
+            }))
             .child(levels)
             .child(label("grid-study-manual-levels",
                 "지정한 격자 수준을 차례로 계산합니다. 전계에 따라 수준을 자동 추가하지 않습니다.".to_owned()))

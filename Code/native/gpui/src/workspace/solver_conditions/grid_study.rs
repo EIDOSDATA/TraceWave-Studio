@@ -10,12 +10,14 @@ use uuid::Uuid;
 
 mod criteria;
 mod departure;
+mod feedback;
 mod layout;
 mod levels;
 mod navigation;
 mod recording;
 mod setup;
 use criteria::StudyCriteria;
+use feedback::Feedback;
 use navigation::StudyNavigation;
 use recording::StudyRecording;
 
@@ -113,7 +115,8 @@ pub(in crate::workspace) struct GridStudy
     _reveal: Vec<Subscription>,
     status: PlanStatus,
     decision: Option<departure::Decision>,
-    error: Option<String>,
+    error: Option<Feedback>,
+    warn_composition: bool,
 }
 
 impl GridStudy
@@ -150,7 +153,7 @@ impl GridStudy
         });
         Self { revision, condition, name, template, fields, page:StudyPage::Setup, navigation, recording, criteria, levels:vec![first],
             graded_air, plan_focus, plan_anchor,
-            actions, actions_anchor, _reveal:reveal, status:PlanStatus::Empty, decision:None, error:None }
+            actions, actions_anchor, _reveal:reveal, status:PlanStatus::Empty, decision:None, error:None, warn_composition:false }
     }
 
     fn level(index: usize, value: String, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Field
@@ -210,9 +213,9 @@ impl GridStudy
         })
     }
 
-    fn show_error(&mut self, error: &Error, window: &mut Window, cx: &mut Context<Workspace>)
+    /// @brief 잘못된 입력을 검토할 때만 해당 칸으로 이동하고 이후 교정 중에는 초점을 유지한다.
+    fn show_error(&mut self, error: &Error, feedback: Feedback, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        let mut detail = error.to_string();
         if let Error::FieldContext { path, .. } = error
         {
             if let Some(index) = FIELD_NAMES.iter().position(|(_, _, key)| key == path)
@@ -234,9 +237,8 @@ impl GridStudy
             {
                 self.page = StudyPage::Criteria;
             }
-            detail.push_str(&format!(" · {path}"));
         }
-        self.error = Some(detail);
+        self.error = Some(feedback);
     }
 }
 
@@ -384,17 +386,23 @@ impl Workspace
             return;
         };
         let command = Uuid::new_v4();
-        let checked = study.values(cx).and_then(|input| {
-            let pending = self.project.begin_desktop_study(study.revision, study.condition, command,
-                input.specification.clone(), input.timeout)?;
-            Ok((input, pending))
-        });
-        let (input, pending) = match checked
+        let input = match study.values(cx)
         {
-            Ok(value) => value,
+            Ok(input) => input,
             Err(error) =>
             {
-                study.show_error(&error, window, cx);
+                study.show_error(&error, Feedback::Input, window, cx);
+                cx.notify();
+                return;
+            }
+        };
+        let pending = match self.project.begin_desktop_study(study.revision, study.condition, command,
+            input.specification.clone(), input.timeout)
+        {
+            Ok(pending) => pending,
+            Err(error) =>
+            {
+                study.show_error(&error, Feedback::rejection(&error, input), window, cx);
                 cx.notify();
                 return;
             }
@@ -411,7 +419,7 @@ impl Workspace
                         Ok(plan) => PlanStatus::Ready { input, plan:Box::new(plan) },
                         Err(error) =>
                         {
-                            study.error = Some(error.to_string());
+                            study.error = Some(Feedback::operation(&error));
                             PlanStatus::Empty
                         }
                     };
@@ -445,7 +453,7 @@ impl Workspace
                         study.error = None;
                         study.restore_focus(window, cx);
                     }
-                    Err(error) => study.show_error(&error, window, cx),
+                    Err(error) => study.show_error(&error, Feedback::operation(&error), window, cx),
                 }
             }
         }
