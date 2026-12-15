@@ -28,6 +28,7 @@ pub(super) enum Editor
     PortConditions,
     PortExcitation,
     PortTerminals,
+    PortRegion,
     SolverGrid,
     SolverField,
     SolverRadiation,
@@ -153,11 +154,11 @@ impl Workspace
             (Editor::GeometryProperties, true) => self.save_geometry_properties(window, cx),
             (Editor::GeometryProperties, false) => self.close_geometry_properties(window, cx),
             (Editor::RuleQuantity, _) => return self.resolve_rule_quantity(apply, window, cx),
-            (Editor::PortConditions | Editor::PortExcitation | Editor::PortTerminals, true) =>
+            (Editor::PortConditions | Editor::PortExcitation | Editor::PortTerminals | Editor::PortRegion, true) =>
             {
                 return self.apply_reviewed_port(owner.editor, window, cx);
             }
-            (Editor::PortConditions | Editor::PortExcitation | Editor::PortTerminals, false) => self.discard_port_editor(window, cx),
+            (Editor::PortConditions | Editor::PortExcitation | Editor::PortTerminals | Editor::PortRegion, false) => self.discard_port_editor(window, cx),
             (Editor::SolverGrid, true) => return self.apply_reviewed_grid(window, cx),
             (Editor::SolverGrid, false) => self.discard_grid_draft(window, cx),
             (Editor::SolverField, true) => return self.apply_reviewed_field(window, cx),

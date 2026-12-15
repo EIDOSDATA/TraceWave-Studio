@@ -20,7 +20,7 @@ pub(in crate::workspace::port_view) enum Form
 }
 
 /// @brief 절대 경로는 선택한 급전 ID를 대조한다. 숫자 변환 오류만 편집기의 상대 경로를 허용한다.
-fn path(error: &Error, port: Uuid) -> Option<&str>
+pub(in crate::workspace::port_view) fn path(error: &Error, port: Uuid) -> Option<&str>
 {
     let Error::Diagnostic { code, details, .. } = error else
     {
@@ -103,11 +103,16 @@ impl Feedback
 
     /// @brief 코어가 돌려준 원인과 코드를 유지하고 해당 입력을 다시 선택한다.
     pub(in crate::workspace::port_view) fn reject(
-        &mut self, port: Uuid, error: &Error, window: &mut Window, cx: &mut Context<Workspace>,
+        &mut self, port: Uuid, error: &Error, changed_axis: Option<usize>,
+        window: &mut Window, cx: &mut Context<Workspace>,
     ) -> String
     {
         let field = path(error, port);
-        self.issue = field.and_then(|key| locate(key, self.form == Form::Region, |i| self.fields.get(i).is_some_and(Option::is_some)));
+        let editable = |i: usize| self.fields.get(i).is_some_and(Option::is_some);
+        self.issue = changed_axis.filter(|&i|
+        {
+            self.form == Form::Region && field == Some("excitation_box") && editable(i)
+        }).or_else(|| field.and_then(|key| locate(key, self.form == Form::Region, editable)));
         let Some(index) = self.issue else
         {
             return error.to_string();
@@ -132,6 +137,7 @@ impl Feedback
         {
             (Some("resistance"), "E_SCHEMA") => "저항은 0보다 큰 값으로 입력하세요.",
             (Some("validity_hz"), "E_SCHEMA") => "하한을 상한보다 작게 입력하세요.",
+            (Some("excitation_box"), "E_PORT") if index < 3 => "끝점과 다른 시작 좌표를 입력하세요.",
             (Some("excitation_box"), "E_PORT") => "시작점과 다른 끝 좌표를 입력하세요.",
             (Some("reference_plane"), "E_SCHEMA") => "기준면을 1~1024자로 입력하세요.",
             _ => *message,

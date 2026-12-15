@@ -9,11 +9,16 @@ impl PortView
     pub(in crate::workspace) fn supports_input_review(&self) -> bool
     {
         self.draft.is_some() || self.excitation_draft.is_some() || self.terminal_draft.is_some()
+            || self.region_draft.is_some()
     }
 
     /// @brief 확인창이 열리면 원래 급전 입력을 유지하고 이전 화면의 조작만 만료한다.
     pub(in crate::workspace) fn renew_port_controls(&mut self)
     {
+        if let Some(draft) = &mut self.region_draft
+        {
+            draft.renew_controls();
+        }
         if let Some(draft) = &mut self.excitation_draft
         {
             draft.renew_controls();
@@ -24,9 +29,13 @@ impl PortView
         }
     }
 
-    /// @brief 현재 열린 편집기의 급전 조건, 단자 또는 여기 방향과 극성을 비교한다.
+    /// @brief 현재 열린 편집기의 급전 조건, 영역, 단자 또는 여기 방향과 극성을 비교한다.
     pub(in crate::workspace) fn review_input(&self, cx: &Context<Workspace>) -> Option<DesignDraft>
     {
+        if let Some(draft) = &self.region_draft
+        {
+            return draft.review_input(cx);
+        }
         if let Some(draft) = &self.terminal_draft
         {
             return draft.review_input(cx);
@@ -58,6 +67,7 @@ impl Workspace
     {
         match editor
         {
+            Editor::PortRegion => self.apply_port_region_draft(window, cx),
             Editor::PortTerminals => self.apply_port_terminal_draft(window, cx),
             Editor::PortExcitation => self.apply_port_excitation_draft(window, cx),
             Editor::PortConditions => self.apply_port_draft(window, cx),

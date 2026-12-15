@@ -2,10 +2,15 @@
 
 use super::{Workspace, control, field, label, rows, section_title, text, uuid};
 use super::edit::{Quantity, feedback::{Feedback, Form}};
-use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, FocusHandle, Role, Subscription, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
+
+mod actions;
+mod departure;
+#[cfg(test)]
+mod tests;
 
 pub(super) const COORDINATES: [(&str, &str, &str); 6] = [
     ("excitation_box.start.0", "excitation_box.start[0]", "시작 X"),
@@ -46,19 +51,17 @@ pub(super) struct RegionDraft
     revision: Uuid,
     command: Uuid,
     name: String,
+    generation: Uuid,
     feedback: Feedback,
+    rejected: Option<departure::Rejected>,
+    _changes: Vec<Subscription>,
     coordinates: [Quantity; COORDINATES.len()],
     focus: FocusHandle,
 }
 
 impl RegionDraft
 {
-    /// @brief 같은 급전의 적용 실패에만 좌표 입력 초점을 넘긴다.
-    pub(super) fn feedback_for(&mut self, port: Uuid) -> Option<&mut Feedback>
-    {
-        (self.id == port).then_some(&mut self.feedback)
-    }
-
+    /// @brief 직접 편집할 수 있는 좌표와 해당 입력의 변경 알림만 구독한다.
     fn new(port: &Value, revision: Uuid, window: &mut Window, cx: &mut Context<Workspace>) -> Result<Self>
     {
         let id = uuid(&port["id"]).ok_or(Error::Integrity("편집할 포트의 ID가 없습니다."))?;
@@ -69,8 +72,14 @@ impl RegionDraft
         });
         let feedback = Feedback::new(coordinates.iter().map(Quantity::input),
             Form::Region, 98, window, cx);
-        Ok(Self { id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(), feedback, coordinates,
-            focus: cx.focus_handle().tab_index(91).tab_stop(true) })
+        let changes = coordinates.iter().filter_map(Quantity::input)
+            .map(|input| cx.observe(&input.render(), |_, _, cx| cx.notify())).collect();
+        Ok(Self
+        {
+            id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(),
+            generation: Uuid::new_v4(), feedback, coordinates, rejected: None, _changes: changes,
+            focus: cx.focus_handle().tab_index(91).tab_stop(true),
+        })
     }
 
     fn focus(&self, coordinate: Option<usize>, window: &mut Window, cx: &mut Context<Workspace>)
@@ -102,8 +111,11 @@ impl RegionDraft
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
-        let committed = self.coordinates.iter().all(|quantity| quantity.committed(cx));
-        div().w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
+        let error = error.filter(|_| self.current_diagnostic(cx));
+        let apply = control("port-region-draft-apply", "급전 영역 적용", 98);
+        let cancel = control("port-region-draft-cancel", "취소", 99);
+        let panel = div().id(format!("port-region-{}", self.generation))
+            .w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
             .child(div().id("port-region-draft").accessibility_id("port-region-draft").role(Role::Group)
                 .aria_label("급전 영역 편집").track_focus(&self.focus)
                 .child(section_title("급전 영역 편집")))
@@ -121,17 +133,9 @@ impl RegionDraft
             .child(label("port-region-draft-hint", "좌표를 비워 두면 미정으로 적용합니다.".to_owned()))
             .children(self.feedback.alert(None, error))
             .child(div().flex().flex_wrap().gap_2()
-                .child(self.feedback.apply.track(control("port-region-draft-apply", "급전 영역 적용", 98)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_port_region_draft(window, cx)))))
-                .child(self.feedback.cancel.track(control("port-region-draft-cancel", "취소", 99)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_port_editor(window, cx))))))
-            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                if committed && event.keystroke.key == "escape"
-                {
-                    view.cancel_port_editor(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
+                .child(self.feedback.apply.track(self.bind(apply, Workspace::apply_port_region_draft, cx)))
+                .child(self.feedback.cancel.track(self.bind(cancel, Workspace::cancel_port_editor, cx))));
+        div().min_w_0().w_full().child(self.bind_escape(panel, cx))
     }
 }
 
@@ -140,6 +144,10 @@ impl Workspace
     /// @brief 동일한 저장 개정에서 선택한 포트의 좌표 편집을 열고 진단 좌표에 초점을 둔다.
     pub(super) fn begin_port_region_draft(&mut self, coordinate: Option<usize>, window: &mut Window, cx: &mut Context<Self>)
     {
+        if self.has_input_review() || self.port_view.as_ref().is_some_and(|view| view.editing())
+        {
+            return;
+        }
         if let Some(view) = &mut self.port_view
         {
             let result = (|| {
@@ -169,7 +177,8 @@ impl Workspace
         }
     }
 
-    fn apply_port_region_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 직접 적용과 이탈 확인에서 같은 개정과 명령으로 변경한 좌표만 적용한다.
+    pub(super) fn apply_port_region_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(draft) = self.port_view.as_ref().and_then(|view| view.region_draft.as_ref())
         {

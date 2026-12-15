@@ -286,13 +286,17 @@ impl Workspace
                         cx.notify();
                         return;
                     }
-                    let feedback = view.draft.as_mut().filter(|draft| draft.id == id)
-                        .map(|draft| &mut draft.feedback)
-                        .or_else(|| view.region_draft.as_mut()?.feedback_for(id));
-                    view.error = Some(match feedback
+                    view.error = Some(if let Some(draft) = &mut view.region_draft
                     {
-                        Some(form) => form.reject(id, &error, window, cx),
-                        None => error.to_string(),
+                        draft.reject(id, &error, window, cx)
+                    }
+                    else if let Some(draft) = view.draft.as_mut().filter(|draft| draft.id == id)
+                    {
+                        draft.feedback.reject(id, &error, None, window, cx)
+                    }
+                    else
+                    {
+                        error.to_string()
                     });
                 }
             }
