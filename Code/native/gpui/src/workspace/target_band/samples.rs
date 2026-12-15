@@ -1,11 +1,13 @@
 //! @brief 등간격 수와 명시 표본 초안을 한 번의 Rust 목표 편집으로 전달한다.
 
-use super::{Workspace, control, field, label, named_control, rows, section_title};
+use super::{Workspace, control, field, label, rows, section_title};
 use crate::{note::Note, workspace::scroll_focus};
 use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, Subscription, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 
+mod explicit;
+mod navigation;
 mod review;
 
 const EDIT_PAGE_ROWS: usize = 8;
@@ -187,47 +189,6 @@ impl SampleDraft
         }
     }
 
-    fn render_explicit(&self, cx: &mut Context<Workspace>) -> Div
-    {
-        let end = (self.offset + EDIT_PAGE_ROWS).min(self.lines.len());
-        let first = if end == 0 { 0 } else { self.offset + 1 };
-        let list = div().id("target-samples-list").accessibility_id("target-samples-list")
-            .role(Role::Group).aria_label("명시 표본 초안").flex().flex_wrap().gap_1()
-            .children(self.lines.iter().enumerate().skip(self.offset).take(EDIT_PAGE_ROWS).map(|(index, value)| {
-                let selected = self.selected == Some(index);
-                let title = if selected { "편집 중" } else if value.is_empty() { "미입력" } else { value };
-                named_control(format!("target-samples-row-{index}"), format!("{} · {title}", index + 1),
-                    140 + (index - self.offset) as isize).aria_selected(selected)
-                    .when(selected, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(cx.listener(move |view, _, window, cx| view.change_samples(|samples, cx| {
-                        samples.select(index, window, cx)
-                    }, cx)))
-            }));
-        let actions = div().flex().flex_wrap().gap_2()
-            .when(self.lines.len() < self.maximum, |row| row.child(control("target-samples-add", "표본 추가", 154)
-                .track_focus(&self.add)
-                .on_click(cx.listener(|view, _, window, cx| view.change_samples(|samples, cx| samples.add(window, cx), cx)))))
-            .when(self.selected.is_some(), |row| row.child(control("target-samples-delete", "선택한 표본 삭제", 155)
-                .on_click(cx.listener(|view, _, window, cx| view.change_samples(|samples, cx| samples.delete(window, cx), cx)))));
-        div().w_full().flex().flex_col().gap_2()
-            .child(label("target-samples-summary", format!("명시 표본 {first}~{end}번 · 총 {}개", self.lines.len())))
-            .child(list)
-            .child(div().flex().gap_2()
-                .when(self.offset > 0, |row| row.child(control("target-samples-previous", "이전 표본", 150)
-                    .track_focus(&self.previous)
-                    .on_click(cx.listener(|view, _, window, cx| view.change_samples(|samples, cx| samples.page(true, window, cx), cx)))))
-                .when(end < self.lines.len(), |row| row.child(control("target-samples-next", "다음 표본", 151)
-                    .track_focus(&self.next)
-                    .on_click(cx.listener(|view, _, window, cx| view.change_samples(|samples, cx| samples.page(false, window, cx), cx))))))
-            .when_some(self.selected, |panel, index| panel.child(div().id("target-samples-entry-anchor")
-                .anchor_scroll(Some(self.entry_anchor.clone())).flex().flex_col().gap_2()
-                .child(label("target-samples-selection", format!("{}번 표본 편집", index + 1)))
-                .child(self.entry.clone())))
-            .child(actions)
-            .child(label("target-samples-explicit-help",
-                "대역 안에서 중복 없이 오름차순으로 입력하십시오. 표본 예시는 2400 MHz입니다.".to_owned()))
-    }
-
     /// @brief 행을 옮길 때는 한글 조합이 끝났는지만 검사하고 숫자와 단위의 공백을 유지한다.
     fn committed_input<'a>(input: &'a Entity<Note>, cx: &'a Context<Workspace>) -> Result<&'a str>
     {
@@ -261,13 +222,28 @@ impl SampleDraft
         Ok(())
     }
 
+    /// @brief 같은 입력란을 재사용해도 현재 행 번호와 내용, 삽입 위치를 함께 갱신한다.
     fn edit_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Workspace>)
     {
         self.offset = review::page_start(index);
         self.selected = Some(index);
-        self.entry.update(cx, |entry, cx| entry.replace_value(&self.lines[index], cx));
-        self.scroll.scroll_to_bottom();
-        self.entry.read(cx).focus.clone().focus(window, cx);
+        let focus = self.entry.update(cx, |entry, cx|
+        {
+            entry.set_label(format!("{}번 표본의 값과 단위", index + 1), cx);
+            entry.replace_value(&self.lines[index], cx);
+            entry.focus.clone()
+        });
+        if focus.is_focused(window)
+        {
+            self.entry_anchor.scroll_to(window, cx);
+            window.on_next_frame(|window, _| window.refresh());
+            window.notify_text_selection_changed(&focus);
+        }
+        else
+        {
+            self.scroll.scroll_to_bottom();
+            focus.focus(window, cx);
+        }
     }
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Workspace>) -> Result<()>

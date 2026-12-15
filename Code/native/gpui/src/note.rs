@@ -186,7 +186,7 @@ impl Note
     }
 
     /// @brief 편집 모드가 바뀌면 입력과 선택을 유지한 채 표시 제목과 접근성 이름을 함께 바꾼다.
-    pub(crate) fn set_label(&mut self, name: &'static str, cx: &mut Context<Self>)
+    pub(crate) fn set_label(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>)
     {
         self.name = name.into();
         cx.notify();
