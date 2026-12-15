@@ -8,9 +8,9 @@ use tracewave_core::Project;
 impl TargetAssessmentView
 {
     /// @brief 읽기 실패 시 이전 원문을 다음 페이지로 오해하지 않도록 원문 표시를 닫는다.
-    fn read_original(&mut self, project: &Project, source: &Value, offset: usize) -> Option<FocusHandle>
+    pub(super) fn read_original(&mut self, project: &Project, source: &Value, offset: usize) -> Option<FocusHandle>
     {
-        let id = self.selected?;
+        let id = self.selected.filter(|_| self.summary.is_object())?;
         match project.read_desktop_target_original(&source["source"], &source["pin"], id, offset)
         {
             Ok(page) =>
@@ -21,8 +21,7 @@ impl TargetAssessmentView
             }
             Err(error) =>
             {
-                self.original = None;
-                self.error = Some(error.to_string());
+                self.reject(id, super::recovery::Request::Original { offset }, error.to_string());
                 Some(self.failure.handle())
             }
         }

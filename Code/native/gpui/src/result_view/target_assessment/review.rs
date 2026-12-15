@@ -315,6 +315,11 @@ fn begin(workspace: &mut Workspace, reevaluation: bool, window: &mut Window, cx:
     let scroll = workspace.scroll.clone();
     let next = workspace.update_results(|view,project| {
         let assessment = &mut view.target_assessment;
+        if reevaluation && !assessment.summary.is_object()
+        {
+            return None;
+        }
+        assessment.pending = None;
         assessment.error = None;
         assessment.notice = None;
         let form = match project.network_assessment_form(&view.detail["source"],&view.detail["pin"])

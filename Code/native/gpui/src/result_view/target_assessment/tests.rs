@@ -79,3 +79,39 @@ fn review_requires_the_same_committed_inputs()
     assert!(!current_review(&prior, Ok(changed)));
     assert!(!current_review(&prior, Err(Error::Conflict("한글 입력 조합 중"))));
 }
+
+/// @brief 표본과 원문을 함께 열었을 때에는 요청한 페이지를 마지막에 읽어 초점을 복구한다.
+#[test]
+fn recovery_preserves_both_pages_and_direction()
+{
+    use super::recovery::{Pending, Request};
+    use uuid::Uuid;
+
+    let page = json!({"offset":804});
+    let original = json!({"offset":2048});
+    let back = Request::Samples { offset: 603, forward: false };
+    let request = Pending::new(Uuid::nil(), 1, back, &page, Some(&original));
+    assert_eq!(request.pages().collect::<Vec<_>>(), [Request::Original { offset: 2048 }, back]);
+    assert_eq!(request.description(), "2번 지표의 604번 표본부터");
+    let next = Request::Original { offset: 4096 };
+    let request = Pending::new(Uuid::nil(), 0, next, &page, Some(&original));
+    assert_eq!(request.pages().collect::<Vec<_>>(), [Request::Samples { offset: 804, forward: true }, next]);
+    assert_eq!(request.description(), "목표 원문의 4097번째 글자부터");
+}
+
+/// @brief 접어 둔 표나 원문을 열지 않고 0번 오프셋의 첫 페이지와 미리보기를 구분한다.
+#[test]
+fn recovery_distinguishes_preview_and_first_page()
+{
+    use super::recovery::{Pending, Request};
+    use uuid::Uuid;
+
+    let first = Request::Samples { offset: 0, forward: true };
+    let original = Request::Original { offset: 0 };
+    let pending = |request, page: &Value| Pending::new(Uuid::nil(), 0, request, page, None);
+    assert_eq!(pending(first, &Value::Null).pages().collect::<Vec<_>>(), [first]);
+    assert_eq!(pending(original, &Value::Null).pages().collect::<Vec<_>>(), [original]);
+    let page = json!({"offset":0});
+    assert_eq!(pending(original, &page).pages().collect::<Vec<_>>(), [first, original]);
+    assert_eq!(pending(Request::Summary, &page).pages().count(), 0);
+}

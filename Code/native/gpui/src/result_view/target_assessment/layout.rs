@@ -40,14 +40,18 @@ impl TargetAssessmentView
     pub(in crate::result_view) fn editor(&self, cx: &mut Context<Workspace>) -> Option<Div>
     {
         let draft = self.draft.as_ref()?;
-        Some(self.body().child(draft.render(cx)))
+        Some(self.body(cx).child(draft.render(cx)))
     }
 
-    fn body(&self) -> Div
+    fn body(&self, cx: &mut Context<Workspace>) -> Div
     {
         div().w_full().min_w_0().flex().flex_col().gap_3().p_2().bg(rgb(0xffffff))
             .when_some(self.error.as_ref(), |body, error|
             {
+                if let Some(pending) = &self.pending
+                {
+                    return body.child(self.recovery(pending, error, cx));
+                }
                 let alert = div().id("target-assessment-error").accessibility_id("target-assessment-error")
                     .role(Role::Alert).aria_label(error.clone()).bg(rgb(0xffefed)).text_color(rgb(0x91251e))
                     .p_2().child(error.clone());
@@ -64,7 +68,8 @@ impl TargetAssessmentView
             .bg(rgb(0xeaf3ff)).text_color(rgb(0x1157b3)).text_sm().p_2()
             .when(changed, |notice| notice.bg(rgb(0xfff6e6)).text_color(rgb(0x85450b)))
             .focus(|style| style.border_color(rgb(0x20344c))).child(message);
-        let mut body = self.body().child(self.entry.track(notice))
+        let mut body = self.body(cx)
+            .when(self.pending.is_none(), |body| body.child(self.entry.track(notice)))
             .child(self.list(source, cx))
             .when_some(self.notice.as_ref(), |body, message|
             {

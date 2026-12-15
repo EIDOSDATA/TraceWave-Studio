@@ -13,6 +13,7 @@ const PAGE_SIZE: usize = 201;
 
 mod layout;
 mod original;
+mod recovery;
 mod review;
 mod samples;
 mod values;
@@ -40,6 +41,7 @@ pub(super) struct TargetAssessmentView
     previous: FocusTarget,
     next: FocusTarget,
     failure: FocusTarget,
+    pending: Option<std::rc::Rc<recovery::Pending>>,
     original: Option<Value>,
     draft: Option<review::Draft>,
     notice: Option<String>,
@@ -68,6 +70,7 @@ impl TargetAssessmentView
             previous: FocusTarget::new(84, window, cx),
             next: FocusTarget::new(85, window, cx),
             failure: FocusTarget::new(35, window, cx),
+            pending: None,
             original: None,
             draft: None,
             notice: None,
@@ -78,6 +81,10 @@ impl TargetAssessmentView
     /// @brief 평가를 작성 중이면 편집기 안의 초점을 유지한다.
     pub(super) fn entry_handle(&self) -> Option<FocusHandle>
     {
+        if self.pending.is_some()
+        {
+            return Some(self.failure.handle());
+        }
         self.draft.is_none().then(|| self.entry.handle())
     }
 
@@ -90,6 +97,7 @@ impl TargetAssessmentView
     pub(super) fn reset(&mut self)
     {
         self.selected = None;
+        self.pending = None;
         self.summary = Value::Null;
         self.page = Value::Null;
         self.criterion = 0;
@@ -106,30 +114,7 @@ impl TargetAssessmentView
         match project.read_pinned_target_assessment(&source["source"],&source["pin"],id,TargetAssessmentQuery::Summary)
         {
             Ok(summary) => self.summary = summary,
-            Err(error) => self.error = Some(error.to_string()),
-        }
-    }
-
-    /// @brief 현재 기준의 실제 표본만 페이지 단위로 다시 읽는다.
-    fn samples(&mut self, project: &Project, source: &Value, offset: usize)
-    {
-        let Some(id) = self.selected else
-        {
-            return;
-        };
-        let query = TargetAssessmentQuery::Points {criterion:self.criterion,offset,limit:PAGE_SIZE};
-        match project.read_pinned_target_assessment(&source["source"],&source["pin"],id,query)
-        {
-            Ok(page) =>
-            {
-                self.page = page;
-                self.error = None;
-            }
-            Err(error) =>
-            {
-                self.page = Value::Null;
-                self.error = Some(error.to_string());
-            }
+            Err(error) => self.reject(id, recovery::Request::Summary, error.to_string()),
         }
     }
 

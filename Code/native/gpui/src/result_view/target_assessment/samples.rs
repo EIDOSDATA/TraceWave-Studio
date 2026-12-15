@@ -1,10 +1,10 @@
 //! @brief 선택한 목표 지표의 미리보기와 전체 표본을 구별하고 현재 페이지에 초점을 유지한다.
 
-use super::{PAGE_SIZE, TargetAssessmentView, Workspace, array, command, control, estimated_span, frequency_unit,
+use super::{PAGE_SIZE, recovery::Request, TargetAssessmentView, Workspace, array, command, control, estimated_span, frequency_unit,
     metric, named_control, number, sample_cells, status, table_with_spans};
 use gpui::{Context, Div, FocusHandle, Role, div, prelude::*, rgb};
 use serde_json::Value;
-use tracewave_core::Project;
+use tracewave_core::{Project, TargetAssessmentQuery};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Destination
@@ -32,12 +32,26 @@ pub(super) fn destination(page: &Value, forward: bool) -> Destination
 
 impl TargetAssessmentView
 {
-    fn load_page(&mut self, project: &Project, source: &Value, offset: usize, forward: bool) -> FocusHandle
+    /// @brief 요청한 지표와 페이지를 확인하고 실패하면 탐색 방향까지 보관한다.
+    pub(super) fn load_page(&mut self, project: &Project, source: &Value, offset: usize, forward: bool) -> FocusHandle
     {
-        self.samples(project, source, offset);
-        if self.error.is_some()
+        let Some(id) = self.selected.filter(|_| self.summary.is_object()) else
         {
-            return self.failure.handle();
+            return self.focus_after_read();
+        };
+        let query = TargetAssessmentQuery::Points { criterion: self.criterion, offset, limit: PAGE_SIZE };
+        match project.read_pinned_target_assessment(&source["source"], &source["pin"], id, query)
+        {
+            Ok(page) =>
+            {
+                self.page = page;
+                self.error = None;
+            }
+            Err(error) =>
+            {
+                self.reject(id, Request::Samples { offset, forward }, error.to_string());
+                return self.failure.handle();
+            }
         }
         match destination(&self.page, forward)
         {
@@ -61,6 +75,10 @@ impl TargetAssessmentView
             command(button, cx, move |view, _|
             {
                 let assessment = &mut view.target_assessment;
+                if !assessment.summary.is_object()
+                {
+                    return None;
+                }
                 if assessment.criterion != index
                 {
                     assessment.criterion = index;
