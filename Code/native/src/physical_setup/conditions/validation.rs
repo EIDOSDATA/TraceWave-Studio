@@ -1,6 +1,34 @@
 //! @brief 설치 상태의 입력 단위와 기존 기록의 출처를 확인한다.
 
-use super::{Error, Result, Value, FIELDS, CONDITIONS, text};
+use super::{CONDITIONS, Error, FIELDS, Project, Result, Value, text};
+
+/// @brief 시나리오 이름은 기존 편집과 같은 길이로 검사한다.
+pub(super) fn name(value: &Value) -> Result<&str>
+{
+    text(value, 128)
+}
+
+/// @brief 검토와 저장 모두 변경 사유 원문을 기준으로 검사한다.
+pub(super) fn reason(value: &Value) -> Result<&str>
+{
+    text(value, 512)
+}
+
+impl Project
+{
+    /// @brief 입력 위치를 유지하는 데 쓰는 단일 설치 조건 검사다. 개정과 원본을 읽거나 수정하지 않는다.
+    /// @param key 설치 조건 키 또는 이름과 변경 사유를 가리키는 name, reason이다.
+    /// @param value 검토 명령과 같은 형식의 값이다. 설치 조건의 미정값은 null이다.
+    pub fn check_desktop_installation_field(key: &str, value: &Value) -> Result<()>
+    {
+        match key
+        {
+            "name" => name(value).map(|_| ()),
+            "reason" => reason(value).map(|_| ()),
+            _ => check_value(key, value),
+        }
+    }
+}
 
 /// @brief 공란 대신 명시적인 null만 미정으로 인정하고, 수량은 지정 단위의 유한한 값만 허용한다.
 pub(super) fn check_value(key: &str, value: &Value) -> Result<()>

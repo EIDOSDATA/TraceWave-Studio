@@ -1,6 +1,6 @@
 //! @brief 설치 시나리오를 활성화하지 않고 저장한 조건과 검토한 요청을 분리한다.
 
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use tracewave_core::{Error, Project, Result};
 use uuid::Uuid;
@@ -75,20 +75,6 @@ fn read_value(report: &Value, key: &str) -> Result<String>
         .ok_or(Error::Schema("설치 조건의 원문을 읽을 수 없습니다."))
 }
 
-/// @brief 지수 입력의 언더플로를 실제 영으로 기록하지 않는다. 물리 범위 판정은 코어가 담당한다.
-fn quantity(text: &str, unit: &str) -> Result<Value>
-{
-    let text = text.trim();
-    let number = text.parse::<f64>().ok().filter(|value| value.is_finite())
-        .ok_or(Error::Unit("온도와 습도는 단위를 제외한 유한한 수로 입력하십시오."))?;
-    if number == 0.0 && text.split(['e', 'E']).next().is_some_and(|mantissa|
-        mantissa.bytes().any(|digit| matches!(digit, b'1'..=b'9')))
-    {
-        return Err(Error::Unit("입력 수치가 너무 작아 영과 구별할 수 없습니다."));
-    }
-    Ok(json!({"number": number, "unit": unit}))
-}
-
 impl Fields
 {
     /// @brief 저장한 입력에서 미정은 빈 편집란으로, 영은 수치 문자열로 표시한다.
@@ -104,46 +90,6 @@ impl Fields
             values,
             reason: String::new(),
         })
-    }
-
-    /// @brief 값을 지운 조건만 null로 보내고 원래 미정인 항목과 그 출처는 수정하지 않는다.
-    fn changes(&self, source: &Source) -> Result<Value>
-    {
-        let mut changes = Map::new();
-        for key in KEYS
-        {
-            let entered = &self.values[key];
-            if entered == &source.fields.values[key]
-            {
-                continue;
-            }
-            let value = if key == "name"
-            {
-                json!(entered)
-            }
-            else if entered.is_empty()
-            {
-                Value::Null
-            }
-            else if let Some(unit) = field(&source.report, key).and_then(|row| row["unit"].as_str())
-            {
-                quantity(entered, unit)?
-            }
-            else
-            {
-                json!(entered)
-            };
-            changes.insert(key.to_owned(), value);
-        }
-        if changes.is_empty()
-        {
-            return Err(Error::Conflict("시나리오 이름 또는 설치 조건을 변경하십시오."));
-        }
-        if self.reason.trim().is_empty()
-        {
-            return Err(Error::Schema("설치 조건의 변경 사유를 입력하십시오."));
-        }
-        Ok(Value::Object(changes))
     }
 }
 

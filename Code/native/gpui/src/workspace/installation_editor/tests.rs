@@ -65,6 +65,89 @@ fn candidate_conditions_follow_the_selected_id_and_saved_revision()
     assert_eq!(saved.selection["active_scenario_id"], json!(ACTIVE));
 }
 
+/// @brief 이탈 확인에서 직접 쓴 미정과 공란을 구분하고 잘못된 수치도 원문을 유지한다.
+#[test]
+fn unsaved_values_show_units_and_the_destination()
+{
+    let (_folder, project) = project();
+    let source = Source::open(&project, Some(OTHER)).unwrap();
+    let mut draft = source.fields.clone();
+    draft.values.insert("humidity", "100.010".to_owned());
+    draft.values.insert("orientation", "미정".to_owned());
+    draft.reason = "습도 확인".to_owned();
+    let rows = source.comparisons(&draft);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].1, "미정");
+    assert_eq!(rows[0].2, "“미정” (직접 입력)");
+    assert_eq!(rows[1], ("습도 (%)".to_owned(), "미정".to_owned(), "100.010".to_owned()));
+    let target = source.destination(super::departure::Departure::Select(ACTIVE));
+    assert!(target.contains("설치 환경") && target.contains(&ACTIVE.to_string()));
+}
+
+/// @brief 범위·수치 변환·문자열·필수 사유 오류가 각각 실제 입력 위치를 가리킨다.
+#[test]
+fn rejected_entries_identify_the_original_input()
+{
+    let (_folder, project) = project();
+    let source = Source::open(&project, Some(OTHER)).unwrap();
+    for (key, value) in [
+        ("humidity", "100.01"), ("humidity", "-0.01"), ("humidity", "1e-400"),
+        ("temperature", "-273.151"), ("temperature", "23 °C"), ("temperature", "NaN"),
+        ("orientation", "   "), ("name", ""), ("reason", " "),
+    ]
+    {
+        let mut fields = source.fields.clone();
+        fields.reason = "실내 습도 원문 대조".to_owned();
+        if key == "reason"
+        {
+            fields.values.insert("humidity", "0".to_owned());
+            fields.reason = value.to_owned();
+        }
+        else
+        {
+            fields.values.insert(key, value.to_owned());
+        }
+        let result = source.review(&project, fields);
+        assert!(matches!(result, Err(tracewave_core::Error::FieldContext { path, .. }) if path == key), "{key} {value}");
+    }
+    assert_eq!(project.head(), source.revision);
+    assert_eq!(project.history_status().undo_count, 0);
+}
+
+/// @brief 최초 오류 순서와 영·미정 구분은 재검사 후에도 유지하고 빈 변경은 게시하지 않는다.
+#[test]
+fn correcting_one_field_exposes_the_next_without_changing_missing_values()
+{
+    let (_folder, project) = project();
+    let source = Source::open(&project, Some(OTHER)).unwrap();
+    let mut fields = source.fields.clone();
+    fields.values.insert("humidity", "100.1".to_owned());
+    fields.values.insert("temperature", "-300".to_owned());
+    let rejected = |draft: &super::model::Fields|
+    {
+        match draft.changes(&source)
+        {
+            Err(tracewave_core::Error::FieldContext { path, .. }) => path,
+            _ => panic!("거절한 항목의 위치가 없습니다."),
+        }
+    };
+    assert_eq!(rejected(&fields), "temperature");
+    fields.values.insert("temperature", "23.5".to_owned());
+    assert_eq!(rejected(&fields), "humidity");
+    fields.values.insert("humidity", "0".to_owned());
+    assert_eq!(rejected(&fields), "reason");
+    fields.reason = "습도 하한 확인".to_owned();
+    let review = source.review(&project, fields.clone()).unwrap();
+    assert_eq!(review.report["missing_required"], json!([]));
+    assert_eq!(fields.changes(&source).unwrap()["humidity"], json!({"number": 0.0, "unit": "%"}));
+    fields.values.insert("humidity", String::new());
+    let empty = source.review(&project, fields.clone()).unwrap();
+    assert_eq!(empty.report["missing_required"], json!(["humidity"]));
+    fields.values.insert("temperature", String::new());
+    assert!(matches!(fields.changes(&source), Err(tracewave_core::Error::Conflict(_))));
+    assert_eq!(project.head(), project.saved_revision());
+}
+
 /// @brief 미정값과 범위 오류, 영으로 반올림되는 입력 및 검토 후 변경을 구별한다.
 #[test]
 fn missing_or_invalid_values_do_not_change_the_revision()

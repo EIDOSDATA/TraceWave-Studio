@@ -49,6 +49,44 @@ fn change() -> Value
     })
 }
 
+/// @brief 한 칸에서 얻는 판정과 설치 조건 변경 명령의 판정을 같은 입력으로 대조한다.
+#[test]
+fn field_checks_agree_with_saved_condition_validation()
+{
+    let document = source();
+    for (key, value, allowed) in [
+        ("temperature", json!({"number": -273.15, "unit": "degC"}), true),
+        ("temperature", json!({"number": -273.16, "unit": "degC"}), false),
+        ("humidity", json!({"number": 0, "unit": "%"}), true),
+        ("humidity", json!({"number": 100, "unit": "%"}), true),
+        ("humidity", json!({"number": 100.01, "unit": "%"}), false),
+        ("humidity", json!({"number": -0.01, "unit": "%"}), false),
+        ("humidity", json!({"number": 0, "unit": "degC"}), false),
+        ("humidity", Value::Null, true),
+        ("orientation", json!("  "), false),
+        ("orientation", json!("기판 윗면 +Z"), true),
+        ("name", json!("가".repeat(128)), true),
+        ("name", json!("가".repeat(129)), false),
+        ("reason", json!("나".repeat(512)), true),
+        ("reason", json!("나".repeat(513)), false),
+        ("unknown", Value::Null, false),
+    ]
+    {
+        let mut input = json!({"record_id": FIRST, "changes": {"environment": "실내"}, "reason": REASON});
+        if key == "reason"
+        {
+            input["reason"] = value.clone();
+        }
+        else
+        {
+            input["changes"][key] = value.clone();
+        }
+        let checked = Project::check_desktop_installation_field(key, &value);
+        assert_eq!(checked.is_ok(), allowed, "{key} {value}");
+        assert_eq!(prepare(&document, &input).is_ok(), allowed, "{key} {value}");
+    }
+}
+
 /// @brief 설치 환경 원본의 이력을 한 단계 이동한다.
 fn history(expected_revision: Uuid) -> HistoryRequest
 {

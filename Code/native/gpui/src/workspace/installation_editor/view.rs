@@ -24,10 +24,18 @@ impl InstallationEditor
             return dialog.child(self.confirmation(action, cx));
         }
         let width = window.viewport_size().width;
+        let issue = self.issue(cx);
+        let error = match (&self.error, &issue)
+        {
+            (Some(message), _) => Some(super::feedback::alert(message,
+                crate::workspace::input_review::input_detail(message))),
+            (None, Some(issue)) => Some(super::feedback::alert(&issue.original, &issue.guidance)),
+            _ => None,
+        };
         let center = match &self.review
         {
             Some(review) => self.comparison(review),
-            None => self.draft.form(width < px(620.)),
+            None => self.draft.form(width < px(620.), issue.as_ref().map(|issue| issue.key)),
         };
         let choices = self.scenarios(cx);
         let editor = panel().child(center);
@@ -47,6 +55,7 @@ impl InstallationEditor
         {
             (Some(revision), _) => format!("적용한 개정 {revision} · 미저장 · Ctrl+S 저장"),
             (None, Some(_)) => "검토 완료 · 변경 내용을 확인한 뒤 적용하십시오.".to_owned(),
+            _ if issue.is_some() => "표시한 항목을 수정한 뒤 설치 조건을 다시 검토하십시오.".to_owned(),
             _ => "미정인 조건도 저장할 수 있습니다. 검토와 적용은 저장과 구분됩니다.".to_owned(),
         };
         dialog.child(crate::heading("installation-title", "기판 설치 조건".into()))
@@ -55,9 +64,7 @@ impl InstallationEditor
                 .overflow_y_scroll().track_scroll(&self.scroll).child(content))
             .child(div().id("installation-status").accessibility_id("installation-status")
                 .role(Role::Status).aria_label(status.clone()).text_sm().child(status))
-            .when_some(self.error.as_ref(), |view, error| view.child(div().id("installation-error")
-                .accessibility_id("installation-error").role(Role::Alert).aria_label(error.clone())
-                .text_color(rgb(0x942b1b)).child(error.clone())))
+            .children(error)
             .child(self.actions(cx))
     }
 
@@ -131,10 +138,7 @@ impl InstallationEditor
                     {
                         if let Some(editor) = &mut workspace.installation_editor
                         {
-                            editor.review = None;
-                            editor.error = None;
-                            editor.draft.focus(window, cx);
-                            cx.notify();
+                            editor.edit_review(window, cx);
                         }
                     })));
             }

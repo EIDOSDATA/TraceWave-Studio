@@ -9,10 +9,13 @@ use std::rc::Rc;
 use uuid::Uuid;
 
 mod candidate;
+mod comparison;
 mod departure;
 mod details;
 mod draft;
+mod feedback;
 mod model;
+mod validation;
 mod view;
 
 #[cfg(test)]
@@ -28,6 +31,8 @@ pub(super) struct InstallationEditor
     review: Option<Review>,
     applied: Option<Uuid>,
     error: Option<String>,
+    recheck: Option<&'static str>,
+    resume: Option<&'static str>,
     departure: Option<departure::Departure>,
     return_focus: Option<FocusHandle>,
     from_scenario: bool,
@@ -62,7 +67,7 @@ impl InstallationEditor
     {
         let scroll = ScrollHandle::new();
         let draft = Draft::new(&source, &scroll, window, cx);
-        draft.focus(window, cx);
+        draft.focus("name", window, cx);
         Self
         {
             title: workspace.title.clone(),
@@ -72,6 +77,8 @@ impl InstallationEditor
             review: None,
             applied: None,
             error: None,
+            recheck: None,
+            resume: None,
             departure: None,
             return_focus,
             from_scenario,
@@ -171,10 +178,11 @@ impl Workspace
             {
                 editor.review = Some(review);
                 editor.error = None;
+                editor.recheck = None;
                 editor.scroll.set_offset(Default::default());
                 editor.action_focus.focus(window, cx);
             }
-            Err(error) => editor.error = Some(error.to_string()),
+            Err(error) => editor.report_input_error(error, window, cx),
         }
         cx.notify();
     }

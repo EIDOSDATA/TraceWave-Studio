@@ -132,45 +132,6 @@ impl PendingTargetInput
         {
             "적용한 입력"
         };
-        let headers = [("target-review-field", "항목"), ("target-review-before", "기존 값"), ("target-review-after", after)];
-        let header = div().id("target-review-header").role(Role::Row).aria_row_index(0)
-            .w_full().grid().grid_cols(3).gap_2().p_2().bg(rgb(0xe8eff7))
-            .children(headers.into_iter().enumerate().map(|(index, (id, title))|
-            {
-                div().id(id).accessibility_id(id).role(Role::ColumnHeader).aria_column_index(index)
-                    .aria_label(title).child(title)
-            }));
-        div().id("target-review-comparison").accessibility_id("target-review-comparison").role(Role::Table)
-            .aria_label(format!("{} · 기존 값과 {after}", self.title))
-            .aria_row_count(self.comparisons.len() + 1).aria_column_count(3)
-            .flex_none().flex().flex_col().gap_1().child(header)
-            .children(self.comparisons.iter().enumerate().map(|(index, (name, previous, current))|
-            {
-                let id = format!("target-review-row-{index}");
-                let before = visible(previous);
-                let draft = visible(current);
-                let cells = [("label", name.as_str()), ("before", before), ("after", draft)];
-                div().id(id.clone()).accessibility_id(id).role(Role::Row).aria_row_index(index + 1)
-                    .aria_label(format!("{name} · 기존 값 {before} · {after} {draft}"))
-                    .p_2().flex_none().w_full().min_w_0().grid().grid_cols(3).gap_2().border_b_1().border_color(rgb(0xd5deea))
-                    .children(cells.into_iter().enumerate().map(|(column, (key, text))|
-                    {
-                        label(format!("{name}-{key}"), text.to_owned()).role(Role::Cell).aria_column_index(column)
-                            .aria_label(text.to_owned()).min_w_0()
-                    }))
-            }))
-    }
-}
-
-/// @brief 빈 입력을 사용자가 실제로 입력한 공백이나 미정 선택과 구분한다.
-fn visible(value: &str) -> &str
-{
-    if value.is_empty()
-    {
-        "빈 입력"
-    }
-    else
-    {
-        value
+        crate::workspace::input_review::comparison_table("target-review", &self.title, after, &self.comparisons)
     }
 }

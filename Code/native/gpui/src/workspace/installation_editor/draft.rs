@@ -4,7 +4,7 @@ use super::model::{Fields, KEYS, Source, field};
 use super::{Workspace, label, section_title};
 use crate::note::Note;
 use crate::scroll_target::Target;
-use gpui::{App, Context, Div, Entity, ScrollHandle, Window, div, prelude::*};
+use gpui::{App, Context, Div, Entity, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use tracewave_core::{Error, Result};
@@ -14,6 +14,7 @@ struct Input
 {
     note: Entity<Note>,
     target: Target,
+    _watch: Subscription,
 }
 
 /// @brief 편집 중인 여섯 조건과 이름·사유를 저장된 값과 구분한다.
@@ -58,10 +59,18 @@ impl Draft
             let note = cx.new(|cx| Note::new(format!("installation-{key}"), title, cx)
                 .with_value(initial).select_initial_value().with_tab_index(20 + index as isize));
             let target = Target::new(note.read(cx).focus.clone(), window, cx);
+            let watch = cx.observe(&note, move |workspace, _, cx|
+            {
+                if workspace.installation_editor.as_ref().is_some_and(|editor| editor.recheck == Some(key))
+                {
+                    cx.notify();
+                }
+            });
             inputs.insert(key, Input
             {
                 note,
                 target,
+                _watch: watch,
             });
         }
         Self
@@ -71,12 +80,34 @@ impl Draft
         }
     }
 
-    /// @brief 시나리오를 바꾸거나 편집을 재개하면 이름부터 순회할 수 있게 한다.
-    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
+    /// @brief 검토나 이탈 확인을 마친 뒤 가려진 원래 칸만 다시 노출한다.
+    pub(super) fn focus(&self, key: &str, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        let target = &self.inputs["name"].target;
+        let target = &self.inputs[key].target;
         target.request();
         target.focus.focus(window, cx);
+    }
+
+    /// @brief 이탈 확인을 열기 전 초점이 입력란에 있었을 때만 해당 키를 기억한다.
+    pub(super) fn focused_key(&self, window: &Window) -> Option<&'static str>
+    {
+        self.inputs.iter().find_map(|(&key, input)| input.target.focus.is_focused(window).then_some(key))
+    }
+
+    /// @brief 조합 중인 입력과 이 편집기에 없는 필드는 재검사하지 않는다.
+    pub(super) fn committed<'a>(&self, key: &str, cx: &'a App) -> Option<&'a str>
+    {
+        self.inputs.get(key)?.note.read(cx).committed_value()
+    }
+
+    /// @brief 수치 오류에 한해서 기존 숫자 전체를 바로 교체할 수 있게 한다.
+    pub(super) fn correct(&self, key: &str, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        self.focus(key, window, cx);
+        if matches!(key, "temperature" | "humidity")
+        {
+            self.inputs[key].note.update(cx, |note, cx| note.select_for_correction(window, cx));
+        }
     }
 
     /// @brief IME 조합 중인 입력이 남아 있으면 명령을 발행하지 않는다.
@@ -84,7 +115,7 @@ impl Draft
     {
         let committed = |key: &str|
         {
-            self.inputs[key].note.read(cx).committed_value().map(str::to_owned)
+            self.committed(key, cx).map(str::to_owned)
                 .ok_or(Error::Conflict("한글 조합을 확정하거나 취소하고 검토하십시오."))
         };
         let mut values = BTreeMap::new();
@@ -100,36 +131,42 @@ impl Draft
     }
 
     /// @brief 초점이 가려진 만큼만 스크롤해 작은 창에서도 후보 이름과 활성 상태가 함께 보이게 한다.
-    fn input(&self, key: &str) -> Div
+    fn input(&self, key: &str, invalid: Option<&str>) -> Div
     {
         let input = &self.inputs[key];
-        let row = div().id(format!("installation-row-{key}")).min_w_0().w_full().child(input.note.clone());
+        let row = div().id(format!("installation-row-{key}")).min_w_0().w_full()
+            .child(input.note.clone())
+            .when(invalid == Some(key), |row| row
+                .border_l_2().border_color(rgb(0x942b1b)).pl_1().bg(rgb(0xffeeee))
+                .child(label(format!("installation-warning-{key}"), "입력 확인".to_owned())
+                    .text_color(rgb(0x942b1b))));
         input.target.track(&self.scroll, row)
     }
 
     /// @brief 방향과 환경, 온도와 습도는 창이 충분히 넓을 때만 좌우로 배치한다.
-    pub(super) fn form(&self, compact: bool) -> Div
+    pub(super) fn form(&self, compact: bool, invalid: Option<&str>) -> Div
     {
+        let input = |key: &str| self.input(key, invalid);
         let pair = |left: &str, right: &str|
         {
             let row = div().w_full().flex().gap_2();
             if compact
             {
-                row.flex_col().child(self.input(left)).child(self.input(right))
+                row.flex_col().child(input(left)).child(input(right))
             }
             else
             {
-                row.child(self.input(left).flex_1()).child(self.input(right).flex_1())
+                row.child(input(left).flex_1()).child(input(right).flex_1())
             }
         };
         div().w_full().flex().flex_col().gap_2()
             .child(section_title("설치 조건 입력"))
             .child(label("installation-hint", "조건을 비우면 미정으로 저장됩니다. 습도는 0~100%입니다.".to_owned()))
-            .child(self.input("name"))
+            .child(input("name"))
             .child(pair("environment", "orientation"))
             .child(pair("temperature", "humidity"))
-            .child(self.input("fabrication_mounting"))
-            .child(self.input("measurement_calibration"))
-            .child(self.input("reason"))
+            .child(input("fabrication_mounting"))
+            .child(input("measurement_calibration"))
+            .child(input("reason"))
     }
 }

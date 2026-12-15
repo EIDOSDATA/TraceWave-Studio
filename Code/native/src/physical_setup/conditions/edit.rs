@@ -10,7 +10,7 @@ pub(crate) fn prepare(document: &Value, input: &Value) -> Result<SetupUpdate>
         return Err(Error::Version("현재 저장 형식의 개정에서 설치 조건을 편집할 수 있습니다."));
     }
     let scenario = identity(&input["record_id"])?;
-    let reason = text(&input["reason"], 512)?;
+    let reason = validation::reason(&input["reason"])?;
     let changes = input["changes"].as_object()
         .ok_or(Error::Schema("설치 조건의 변경 항목이 필요합니다."))?;
     let mut setup = model(document)?;
@@ -20,7 +20,7 @@ pub(crate) fn prepare(document: &Value, input: &Value) -> Result<SetupUpdate>
     {
         if key == "name"
         {
-            updated["name"] = json!(text(value, 128)?);
+            updated["name"] = json!(validation::name(value)?);
             continue;
         }
         check_value(key, value)?;

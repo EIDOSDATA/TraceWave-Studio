@@ -170,12 +170,29 @@ impl Note
         self
     }
 
+    /// @brief 조합 중인 문자열은 건드리지 않고 확정된 입력만 전체 선택한다.
+    fn select_committed(&mut self)
+    {
+        if self.text.composition.is_none()
+        {
+            self.text.anchor = 0;
+            self.text.caret = self.text.content.len();
+        }
+    }
+
     /// @brief 새 이름을 입력할 수 있도록 초기 내용 전체를 선택한다.
     pub(crate) fn select_initial_value(mut self) -> Self
     {
-        self.text.anchor = 0;
-        self.text.caret = self.text.content.len();
+        self.select_committed();
         self
+    }
+
+    /// @brief 검토에서 거절한 수치를 키보드로 바로 교체할 수 있게 선택 범위를 알린다.
+    pub(crate) fn select_for_correction(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.select_committed();
+        window.notify_text_selection_changed(&self.focus);
+        cx.notify();
     }
 
     /// @brief 이 입력을 둘러싼 작업 흐름에 따라 창 안의 탭 순서를 지정한다.
@@ -260,8 +277,7 @@ impl Note
             {
                 "a" =>
                 {
-                    self.text.anchor = 0;
-                    self.text.caret = self.text.content.len();
+                    self.select_committed();
                 }
                 "c" | "x" =>
                 {

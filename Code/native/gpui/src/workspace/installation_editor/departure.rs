@@ -48,6 +48,7 @@ impl InstallationEditor
         {
             return false;
         }
+        self.resume = self.draft.focused_key(window);
         self.departure = Some(action);
         self.stay_focus.focus(window, cx);
         cx.notify();
@@ -70,8 +71,11 @@ impl InstallationEditor
                 self.source.fields.values["name"], self.source.scenario)));
         if let Ok(fields) = self.draft.current(cx)
         {
+            let rows = self.source.comparisons(&fields);
             details = details
-                .child(label("installation-leave-input", format!("입력한 이름  {}", fields.values["name"])))
+                .child(label("installation-leave-destination", self.source.destination(action)))
+                .when(!rows.is_empty(), |pane| pane.child(crate::workspace::input_review::comparison_table(
+                    "installation-leave", "설치 조건", "미적용 입력", &rows)))
                 .child(label("installation-leave-reason", format!("변경 사유  {}", fields.reason)));
         }
         div().w_full().min_h_0().flex().flex_col().gap_3().p_3()
@@ -121,7 +125,8 @@ impl Workspace
             }
             else
             {
-                editor.draft.focus(window, cx);
+                let key = editor.resume.take().or(editor.recheck).unwrap_or("name");
+                editor.draft.focus(key, window, cx);
             }
             cx.notify();
         }
