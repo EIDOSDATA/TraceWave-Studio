@@ -51,6 +51,18 @@ impl View
 
 impl MatchingView
 {
+    /// @brief 결과 원문을 읽지 못하면 이전 곡선과 수지를 해제하고 열려 있던 입력은 독립적으로 재검증한다.
+    fn reject_outcome(&mut self, project: &Project, error: Error)
+    {
+        self.coupling.clear_result();
+        let mut message = error.to_string();
+        if self.coupling.load.is_some() && self.recheck_load(project).is_err()
+        {
+            message.push_str(" 선택한 부하의 원문도 확인할 수 없습니다.");
+        }
+        self.notice = Some((message, true));
+    }
+
     /// @brief 저장한 결과나 방금 적용한 결과를 열면 첫 표본과 출처를 보여 준다.
     pub(in crate::result_view::matching) fn outcome_target(&self) -> FocusHandle
     {
@@ -74,6 +86,7 @@ impl MatchingView
         let outcomes = array(&self.library["datasets"]).iter()
             .filter(|row| self.selected.is_string() && row["circuit_id"] == self.selected);
         let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2().child(section_title("저장된 결합 결과"));
+        let has_choices = outcomes.clone().next().is_some();
         let choices = outcomes.enumerate().map(|(index, entry)|
         {
             let selected = self.coupling.stored.as_ref().is_some_and(|stored| stored.result.entry["id"] == entry["id"]);
@@ -89,6 +102,12 @@ impl MatchingView
         panel = panel.child(div().flex().flex_wrap().gap_2().children(choices));
         let Some(stored) = &self.coupling.stored else
         {
+            if has_choices && self.notice.as_ref().is_some_and(|(_, failed)| *failed)
+            {
+                return panel.child(status("matching-result-empty",
+                    "원본을 확인한 뒤 위 목록에서 결합 결과를 다시 선택하십시오.".to_owned())
+                    .p_2().bg(rgb(0xfff1d5)).text_color(rgb(0x793a00)));
+            }
             let message = if self.selected.is_null()
             {
                 "저장된 회로에서 결합 결과를 조회할 회로를 선택하십시오."

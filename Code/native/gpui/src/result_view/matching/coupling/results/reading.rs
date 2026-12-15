@@ -95,11 +95,7 @@ pub(in crate::result_view::matching::coupling) fn open_stored(matching: &mut Mat
             matching.notice = None;
             matching.coupling.stored = Some(stored);
         }
-        Err(error) =>
-        {
-            matching.notice = Some((error.to_string(), true));
-            matching.coupling.stored = None;
-        }
+        Err(error) => matching.reject_outcome(project, error),
     }
 }
 

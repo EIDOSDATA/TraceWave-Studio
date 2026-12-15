@@ -82,8 +82,7 @@ impl Stored
                 Ok(()) => Some(matching.load_page_focus.handle()),
                 Err(error) =>
                 {
-                    matching.coupling.clear_load();
-                    matching.notice = Some((error.to_string(), true));
+                    matching.reject_outcome(project, error);
                     Some(matching.result_focus.handle())
                 }
             }
@@ -111,8 +110,7 @@ impl MatchingView
             }
             Err(error) =>
             {
-                self.coupling.clear_result();
-                self.notice = Some((error.to_string(), true));
+                self.reject_outcome(project, error);
                 Some(self.result_focus.handle())
             }
         }

@@ -39,3 +39,37 @@ fn input_requires_one_declared_reference_plane()
     source.details["descriptor"]["port_ids"] = json!(["p1","p2"]);
     assert_eq!(plane_status(Some(&circuit), &source), "1포트 필요");
 }
+
+/// @brief 입력 검증이 풀리면 같은 부하의 결과만 내리고 다른 자료에서 읽은 결과는 유지한다.
+#[test]
+fn input_rejection_only_invalidates_dependent_results()
+{
+    use super::super::{Stored, View};
+
+    let source = |id: &str| Source
+    {
+        details: json!({"source":{"dataset_id":id,"revision_id":"saved"}}),
+        page: Value::Null,
+        entry: Value::Null,
+    };
+    for (id, keep) in [("load", false), ("other", true)]
+    {
+        let mut view = View
+        {
+            load: Some(source(id)),
+            input_report: json!({"raw_verified":true}),
+            stored: Some(Stored
+            {
+                result: source("result"),
+                load: source("load"),
+                diagnostics: json!({"count":1001}),
+                basis: json!({"load_reference_plane":"기준면"}),
+            }),
+            ..View::default()
+        };
+        view.reject_current_input();
+        assert!(view.load.is_none());
+        assert!(view.input_report.is_null());
+        assert_eq!(view.stored.is_some(), keep);
+    }
+}

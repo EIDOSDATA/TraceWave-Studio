@@ -45,6 +45,17 @@ impl View
         Ok(())
     }
 
+    /// @brief 원문 재검사에 실패한 부하를 사용한 경우에만 열어 둔 결과도 화면에서 내린다.
+    fn reject_current_input(&mut self)
+    {
+        if let (Some(load), Some(stored)) = (&self.load, &self.stored)
+            && load.details["source"] == stored.load.details["source"]
+        {
+            self.clear_result();
+        }
+        self.clear_load();
+    }
+
     /// @brief 등록 원문과 연결을 끊되 이미 저장한 결합 결과나 사용자 초안을 삭제하지 않는다.
     pub(in crate::result_view::matching) fn clear_load(&mut self)
     {
@@ -96,6 +107,7 @@ impl MatchingView
     fn select_load(&mut self, project: &Project, entry: &Value) -> Option<FocusHandle>
     {
         let repeated = self.coupling.load.as_ref().filter(|load| load.entry == *entry);
+        let rechecking = repeated.is_some();
         let offset = repeated.map_or(0, |load| number(&load.page["offset"]));
         let result = Source::open(project, entry).and_then(|mut load|
         {
@@ -115,6 +127,10 @@ impl MatchingView
         let result = result.and_then(|load| self.coupling.install_verified_load(project, load));
         if let Err(error) = result
         {
+            if rechecking
+            {
+                self.coupling.reject_current_input();
+            }
             return self.rejected_load(error);
         }
         self.coupling.clear_result();
@@ -167,7 +183,7 @@ impl MatchingView
             Ok(report) => self.coupling.input_report = report,
             Err(error) =>
             {
-                self.coupling.clear_load();
+                self.coupling.reject_current_input();
                 return Err(error);
             }
         }
