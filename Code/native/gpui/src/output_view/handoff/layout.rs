@@ -124,7 +124,7 @@ impl OutputView
                     }))
                 });
         }
-        options.child(label("handoff-sharing-state", scope::sharing(form)))
+        let options = options.child(label("handoff-sharing-state", scope::sharing(form)))
             .when(form.ready().is_ok() && (form.include_sources && kind == Kind::Archive
                 || !form.selected.is_empty() && kind == Kind::Handoff), |options|
             {
@@ -146,7 +146,8 @@ impl OutputView
                     form.invalidate();
                     Ok(None)
                 }))
-            })
+            });
+        options.when_some(report::position(form), |options, position| options.child(position))
     }
 }
 

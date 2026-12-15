@@ -1,7 +1,7 @@
 //! @brief 자체 생성한 인계 보고서만 텍스트와 표로 표시한다. 링크와 HTML은 실행하지 않는다.
 
 use super::*;
-use crate::result_view::table_with_spans;
+use crate::result_view::table_with_cells;
 use gpui::FontWeight;
 
 /// @brief 코어가 인용한 특수 문자와 HTML 문자 참조만 한 번 해제한다.
@@ -98,8 +98,35 @@ fn paragraph(number: usize, line: &str) -> Stateful<Div>
     label(id, unquote(line))
 }
 
+const EVIDENCE: &str = "| 종류 | 이름 | 기록 상태 | 파일 사본 |";
+
+/// @brief 쪽이 바뀌어도 같은 근거 표의 데이터 행만 원문 줄 번호로 연결한다.
+pub(super) fn evidence_lines(markdown: &str, start: usize) -> Vec<usize>
+{
+    let mut header = None;
+    let mut numbers = Vec::new();
+    for (index, line) in markdown.lines().take(start + REPORT_PAGE).enumerate()
+    {
+        if !line.starts_with('|')
+        {
+            header = None;
+            continue;
+        }
+        let (first, evidence) = *header.get_or_insert((index, line == EVIDENCE));
+        if evidence && index >= first + 2 && index >= start
+            && cells(line).is_some_and(|row| row.len() == 4)
+        {
+            numbers.push(index + 1);
+        }
+    }
+    numbers
+}
+
 /// @brief 출력용 원문과 같은 페이지를 표시하고 표가 나뉘면 다음 페이지에도 열 이름을 넣는다.
-pub(super) fn render(markdown: &str, start: usize, end: usize) -> Div
+pub(super) fn render(
+    markdown: &str, start: usize, end: usize, links: &navigation::Links,
+    form: &HandoffView, cx: &mut Context<Workspace>,
+) -> Div
 {
     let mut body = div().min_w_0().flex().flex_col().gap_1();
     let lines = markdown.lines().take(end).collect::<Vec<_>>();
@@ -116,7 +143,7 @@ pub(super) fn render(markdown: &str, start: usize, end: usize) -> Div
             }
             let schema = match lines[first]
             {
-                "| 종류 | 이름 | 기록 상태 | 파일 사본 |" => Some(("인계 근거", &["종류", "이름", "기록 상태", "파일 사본"][..], &[2, 5, 3, 3][..])),
+                EVIDENCE => Some(("인계 근거", &["종류", "이름", "기록 상태", "파일 사본"][..], &[2, 9, 3, 4][..])),
                 "| 해석 조건 | 당시 값 |" => Some(("해석 조건", &["해석 조건", "당시 값"][..], &[2, 5][..])),
                 _ => None,
             };
@@ -140,9 +167,12 @@ pub(super) fn render(markdown: &str, start: usize, end: usize) -> Div
                 if next > index
                 {
                     let block = format!("handoff-table-{}", first + 1);
-                    body = body.child(div().id(block.clone()).min_w_0()
-                        .child(table_with_spans("handoff-report-table", title, columns, spans, entries)
-                            .accessibility_id(block)));
+                    let base = index.max(first + 2) + 1;
+                    let names = entries.iter().map(|(_, row)| row[1].clone()).collect::<Vec<_>>();
+                    let table = table_with_cells("handoff-report-table", title, columns, spans, entries,
+                        |row, line| links.row(base + row, line, form),
+                        |row, column, cell| links.cell(base + row, column, &names[row], cell, form, cx));
+                    body = body.child(div().id(block.clone()).min_w_0().child(table.accessibility_id(block)));
                     index = next;
                     continue;
                 }
@@ -160,7 +190,19 @@ pub(super) fn render(markdown: &str, start: usize, end: usize) -> Div
 #[cfg(test)]
 mod tests
 {
-    use super::{cells, translate_evidence, unquote};
+    use super::{EVIDENCE, cells, evidence_lines, translate_evidence, unquote};
+
+    /// @brief 줄 번호는 공백과 구분선을 포함하며 다음 쪽의 첫 데이터도 앞쪽 표 머리를 사용한다.
+    #[test]
+    fn evidence_rows_keep_physical_numbers_across_pages()
+    {
+        let row = r"| output | 같은 이름 \| 한글 | completed | included |";
+        let body = format!("{}{EVIDENCE}\n| --- | --- | --- | --- |\n{row}\n{row}\n| 열 부족 |\n\n\
+            | 해석 조건 | 당시 값 |\n| --- | --- |\n| 조건 | 값 |\n", "\n".repeat(27));
+        assert_eq!(evidence_lines(&body, 0), [30]);
+        assert_eq!(evidence_lines(&body, 30), [31]);
+        assert!(evidence_lines(&body, 60).is_empty());
+    }
 
     /// @brief 이름이 상태 코드와 같아도 보존하고 알 수 없는 새 코드도 임의로 번역하지 않는다.
     #[test]

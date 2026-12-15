@@ -19,6 +19,7 @@ const REPORT_PAGE: usize = 30;
 /// @brief 검토 시점에 사용한 입력과 반환된 명세를 발행할 때까지 한 쌍으로 유지한다.
 struct Review
 {
+    identity: Rc<()>,
     input: Value,
     candidate: Value,
     submitted: bool,
@@ -35,6 +36,8 @@ struct Targets
     inspector: FocusTarget,
     files: FocusTarget,
     report: FocusTarget,
+    entry: FocusTarget,
+    source_line: FocusTarget,
 }
 
 /// @brief 원본에 속하는 근거 선택과 독립적으로 발행하지 않은 검토 및 이전 ZIP을 보관한다.
@@ -60,6 +63,7 @@ pub(super) struct HandoffView
     focus: Targets,
     file_page: usize,
     report_page: usize,
+    report_line: Option<usize>,
 }
 
 impl HandoffView
@@ -77,6 +81,8 @@ impl HandoffView
             inspector: FocusTarget::new(150, window, cx),
             files: FocusTarget::new(186, window, cx),
             report: FocusTarget::new(190, window, cx),
+            entry: FocusTarget::new(194, window, cx),
+            source_line: FocusTarget::new(194, window, cx),
         };
         Self
         {
@@ -100,6 +106,7 @@ impl HandoffView
             focus,
             file_page: 0,
             report_page: 0,
+            report_line: None,
         }
     }
 
@@ -161,6 +168,7 @@ impl HandoffView
             self.show_report = false;
             self.report_source = false;
             self.report_page = 0;
+            self.report_line = None;
         }
     }
 
@@ -241,7 +249,7 @@ impl OutputView
             }
         };
         let candidate = project.desktop_package_review(form.kind, &input)?;
-        form.review = Some(Review { input, candidate, submitted: false });
+        form.review = Some(Review { identity: Rc::new(()), input, candidate, submitted: false });
         Ok(())
     }
 

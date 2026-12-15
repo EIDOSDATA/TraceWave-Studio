@@ -1,8 +1,11 @@
 //! @brief 발행 전 검토 명세와 보고서 원문을 각각 줄 범위 및 파일 범위대로 표시한다.
 
+mod actions;
+mod navigation;
 mod preview;
 
 use super::*;
+use actions::{Action, Location};
 
 impl OutputView
 {
@@ -45,35 +48,53 @@ impl OutputView
         {
             table = table.child(scope::omissions(rows(&candidate["omitted_preview"]), offset(candidate, "missing_count")));
         }
+        let location = Location::new(form, review);
         let buttons = div().flex().flex_wrap().gap_1()
-            .when(start > 0, |row| row.child(page_button(control("handoff-files-back", "이전 파일", 187),
-                Page::Files(start.saturating_sub(PAGE)), cx)))
-            .when(start + PAGE < files.len(), |row| row.child(page_button(control("handoff-files-more", "다음 파일", 188),
-                Page::Files(start + PAGE), cx)))
+            .when(start > 0, |row| row.child(location.bind(control("handoff-files-back", "이전 파일", 187),
+                Action::Files(start.saturating_sub(PAGE)), cx)))
+            .when(start + PAGE < files.len(), |row| row.child(location.bind(control("handoff-files-more", "다음 파일", 188),
+                Action::Files(start + PAGE), cx)))
             .when(candidate["report_markdown"].is_string(), |row|
             {
                 let button = control("handoff-report-toggle", "보고서 미리보기", 189).aria_expanded(form.show_report);
-                row.child(command(button, cx, |view, _, _|
-                {
-                    view.require_draft(Kind::Handoff)?;
-                    let form = &mut view.handoff;
-                    form.show_report = !form.show_report;
-                    Ok(form.show_report.then(|| form.focus.report.handle()))
-                }))
+                row.child(location.bind(button, Action::Toggle, cx))
             });
         table.child(buttons)
-            .when(form.show_report, |panel| panel.child(render_report(candidate, form, cx)))
+            .when(form.show_report, |panel| panel.child(render_report(review, form, &location, cx)))
     }
 }
 
+/// @brief 긴 근거 표에서 제목이 사라져도 속성 패널에 현재 줄과 복귀 방법을 남긴다.
+pub(super) fn position(form: &HandoffView) -> Option<Div>
+{
+    let number = form.report_line?;
+    if !form.show_report || number <= form.report_page || number > form.report_page + REPORT_PAGE
+    {
+        return None;
+    }
+    let (mode, action) = if form.report_source
+    {
+        ("보고서 원문", "원문 줄에서 Esc로 표 복귀")
+    }
+    else
+    {
+        ("근거 표", "이름에서 Enter로 원문 보기")
+    };
+    Some(div().min_w_0().flex().flex_col().gap_1().bg(rgb(0xf0f5fc)).p_2()
+        .border_l_2().border_color(rgb(0x1464ce))
+        .child(label("handoff-report-position", format!("{mode} · {number}번째 줄")))
+        .child(label("handoff-report-action", action.to_owned())))
+}
+
 /// @brief 보고서의 공백 줄을 포함해 원래 줄 번호로 접근성 식별자를 부여한다.
-fn render_report(candidate: &Value, form: &HandoffView, cx: &mut Context<Workspace>) -> Div
+fn render_report(review: &Review, form: &HandoffView, location: &Location, cx: &mut Context<Workspace>) -> Div
 {
     let start = form.report_page;
-    let markdown = candidate["report_markdown"].as_str().unwrap_or_default();
+    let markdown = review.candidate["report_markdown"].as_str().unwrap_or_default();
     let total = markdown.lines().count();
     let end = (start + REPORT_PAGE).min(total);
     let range = format!("보고서 {}~{}줄 · 총 {}줄", (start + 1).min(total), end, total);
+    let links = navigation::Links::new(form, location, markdown);
     let mode = if form.report_source
     {
         "읽기 보기"
@@ -84,64 +105,29 @@ fn render_report(candidate: &Value, form: &HandoffView, cx: &mut Context<Workspa
     };
     let heading = group("handoff-report", range.clone()).text_sm()
         .child(label("handoff-report-lines", range))
-        .child(div().flex().flex_wrap().gap_1()
-            .when(start > 0, |row| row.child(page_button(control("handoff-report-back", "이전 보고서 줄", 191),
-                Page::Report(start.saturating_sub(REPORT_PAGE)), cx)))
-            .when(end < total, |row| row.child(page_button(control("handoff-report-more", "다음 보고서 줄", 192),
-                Page::Report(end), cx)))
-            .child(command(control("handoff-report-mode", mode, 193), cx, |view, _, _|
-            {
-                view.require_draft(Kind::Handoff)?;
-                let form = &mut view.handoff;
-                form.report_source = !form.report_source;
-                Ok(Some(form.focus.report.handle()))
-            })));
+        .child(div().flex().flex_wrap().items_center().gap_1()
+            .when(start > 0, |row| row.child(location.bind(control("handoff-report-back", "이전 보고서 줄", 191),
+                Action::Report(start.saturating_sub(REPORT_PAGE)), cx)))
+            .when(end < total, |row| row.child(location.bind(control("handoff-report-more", "다음 보고서 줄", 192),
+                Action::Report(end), cx)))
+            .child(location.bind(control("handoff-report-mode", mode, 193), Action::Mode, cx))
+            .when_some(links.hint(), |row, hint| row.child(label("handoff-report-keys", hint))));
     let body = if form.report_source
     {
         div().min_w_0().flex().flex_col().gap_1()
             .children(markdown.lines().skip(start).take(REPORT_PAGE).enumerate().filter(|(_, line)| !line.trim().is_empty())
-                .map(|(index, line)| label(format!("handoff-report-line-{}", start + index + 1), line.to_owned())))
+                .map(|(index, line)|
+                {
+                    let number = start + index + 1;
+                    let text = label(format!("handoff-report-line-{number}"), line.to_owned());
+                    links.source(number, line, text, form, cx)
+                }))
     }
     else
     {
-        preview::render(markdown, start, end)
+        preview::render(markdown, start, end, &links, form, cx)
     };
     div().min_w_0().flex().flex_col().gap_1().text_sm()
         .child(form.focus.report.track_section(heading))
         .child(body)
-}
-
-/// @brief 파일과 보고서의 페이지 위치를 섞지 않는다.
-enum Page
-{
-    Files(usize),
-    Report(usize),
-}
-
-/// @brief 페이지를 바꿀 때 사라질 수 있는 버튼 대신 현재 읽을 그룹에 초점을 돌린다.
-fn page_button(button: Stateful<Div>, page: Page, cx: &mut Context<Workspace>) -> Stateful<Div>
-{
-    command(button, cx, move |view, _, _|
-    {
-        view.require_draft(view.handoff.kind)?;
-        let form = &mut view.handoff;
-        let review = form.review.as_ref().ok_or(Error::Conflict("인계 범위를 다시 검토하십시오."))?;
-        let candidate = &review.candidate;
-        let focus = match page
-        {
-            Page::Files(start) if start < rows(&candidate["files"]).len() =>
-            {
-                form.file_page = start;
-                form.focus.files.handle()
-            }
-            Page::Report(start) if form.show_report && start < candidate["report_markdown"].as_str()
-                .map(|text| text.lines().count()).unwrap_or(0) =>
-            {
-                form.report_page = start;
-                form.focus.report.handle()
-            }
-            _ => return Err(Error::Conflict("현재 검토한 범위에 해당 페이지가 없습니다.")),
-        };
-        Ok(Some(focus))
-    })
 }
