@@ -1,6 +1,8 @@
 //! @brief 저장한 최대 차이의 두 원문을 보고서 안에서 대조하고 같은 수준 쌍으로 돌아간다.
 
 mod details;
+mod navigation;
+mod visit;
 #[cfg(test)]
 mod tests;
 
@@ -9,6 +11,8 @@ use crate::result_view::workbench::command;
 use crate::workspace::{FocusTarget, control, named_control};
 use gpui::{Context, Div, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
+use uuid::Uuid;
+use visit::Visit;
 
 /// @brief 일반 결과 창의 사용자 채널과 마커를 건드리지 않고 한 쌍만 보관한다.
 pub(super) struct Peak
@@ -17,6 +21,8 @@ pub(super) struct Peak
     heading: FocusTarget,
     retry: FocusTarget,
     close: FocusTarget,
+    adjacent: [FocusTarget; 2],
+    generation: Uuid,
     opened: Option<(usize, Result<Value, String>)>,
 }
 
@@ -31,6 +37,8 @@ impl Peak
             heading: FocusTarget::new(65, window, cx),
             retry: FocusTarget::new(66, window, cx),
             close: FocusTarget::new(67, window, cx),
+            adjacent: [68, 69].map(|index| FocusTarget::new(index, window, cx)),
+            generation: Uuid::new_v4(),
             opened: None,
         }
     }
@@ -38,11 +46,12 @@ impl Peak
     /// @brief 보고서를 다시 선택하거나 대조를 닫으면 원문과 오류를 함께 지운다.
     pub(super) fn clear(&mut self)
     {
+        self.generation = Uuid::new_v4();
         self.opened = None;
     }
 
     /// @brief 뒤늦게 도착한 키 입력이 다른 쌍의 확인 결과를 덮지 않게 한다.
-    fn index(&self) -> Option<usize>
+    pub(super) fn index(&self) -> Option<usize>
     {
         self.opened.as_ref().map(|(index, _)| *index)
     }
@@ -81,10 +90,7 @@ impl StudyView
     /// @brief 원문 확인과 재시도에서 같은 보고서와 행을 다시 검증한다.
     fn peak_button(&self, index: usize, label: &str, cx: &mut Context<Workspace>) -> Div
     {
-        let selected = self.selected;
-        let artifact = self.report["assessment_artifact"].clone();
-        let prior = self.peak.index();
-        let (target, button) = if prior.is_some()
+        let (target, button) = if self.peak.index().is_some()
         {
             (&self.peak.retry, control("study-peak-retry", "원문 다시 확인", 66))
         }
@@ -94,22 +100,7 @@ impl StudyView
                 format!("{label} · 최대 차이 원문"), 60 + index as isize);
             (&self.peak.buttons[index], button)
         };
-        target.track(command(button, cx, move |view, project|
-        {
-            let study = &mut view.study;
-            let Some(Selection::Native(id)) = selected else
-            {
-                return None;
-            };
-            if view.tab != Tab::Studies || study.selected != selected || study.peak.index() != prior
-                || study.report["assessment_artifact"] != artifact
-            {
-                return None;
-            }
-            let proof = project.desktop_study_peak(id, &artifact, index).map_err(|error| error.to_string());
-            study.peak.opened = Some((index, proof));
-            Some(study.peak.heading.handle())
-        }))
+        target.track(Visit::new(self).button(button, index, cx))
     }
 
     /// @brief 대조를 닫으면 표의 원래 두 수준으로 초점을 돌린다.
@@ -125,7 +116,7 @@ impl StudyView
             });
             return div().flex().flex_wrap().gap_2().children(buttons);
         };
-        let selected = self.selected;
+        let visit = Visit::new(self);
         let index = *index;
         let pair = &pairs[index];
         let label = levels(&self.report, pair).unwrap_or_default();
@@ -137,8 +128,9 @@ impl StudyView
         let heading = div().id("study-peak-heading").accessibility_id("study-peak-heading")
             .role(Role::Group).aria_label(title.clone()).pl_2().border_l_2().border_color(rgb(0xd5deea))
             .focus(|style| style.border_color(rgb(0x1464ce)).bg(rgb(0xf0f5fc))).child(title);
-        let panel = div().min_w_0().w_full().flex().flex_col().gap_2()
-            .child(self.peak.heading.track_section(heading));
+        let neighbors = navigation::neighbors(&self.report, index);
+        let heading = self.peak_heading(heading, &neighbors, cx);
+        let panel = div().min_w_0().w_full().flex().flex_col().gap_2().child(heading);
         let panel = match result
         {
             Ok(proof) => panel.child(details::render(&self.report, pair, proof)),
@@ -149,13 +141,14 @@ impl StudyView
         let close = self.peak.close.track(command(close, cx, move |view, _|
         {
             let study = &mut view.study;
-            if view.tab != Tab::Studies || study.selected != selected || study.peak.index() != Some(index)
+            if view.tab != Tab::Studies || !visit.matches(study) || study.peak.index() != Some(index)
             {
                 return None;
             }
             study.peak.clear();
             Some(study.peak.buttons[index].handle())
         }));
-        panel.child(div().flex().flex_wrap().gap_2().child(self.peak_button(index, &label, cx)).child(close))
+        let actions = div().flex().flex_wrap().gap_2().child(self.peak_button(index, &label, cx)).child(close);
+        panel.child(self.peak_navigation(actions, neighbors, cx))
     }
 }
