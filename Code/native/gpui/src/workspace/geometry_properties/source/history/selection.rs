@@ -55,7 +55,7 @@ impl Selection
     }
 
     /// @brief 선택을 바꾸지 않는 초점 이동은 현재 복사 안내를 보존한다.
-    fn select(&mut self, index: usize)
+    pub(super) fn select(&mut self, index: usize)
     {
         if self.index != index
         {
@@ -96,19 +96,7 @@ impl View
     /// @brief 탭을 다시 열 때는 기존 선택만 남기고 이전 상세 명령을 폐기한다.
     pub(in crate::workspace::geometry_properties::source) fn reopen(&mut self)
     {
-        self.selection = Selection::new(self.selection.index);
-    }
-
-    /// @brief 표시한 구간의 도체와 개정을 확인하고 부모 구간별로 선택을 기억한다.
-    pub(super) fn choose(&mut self, change: Change) -> bool
-    {
-        if Change::read(&self.page, change.index) != Some(change) || self.entries.get(change.index).is_none()
-        {
-            return false;
-        }
-        self.selection.select(change.index);
-        self.choices.insert(self.offset, change.revision.to_string());
-        true
+        self.records.selection = Selection::new(self.records.selection.index);
     }
 }
 

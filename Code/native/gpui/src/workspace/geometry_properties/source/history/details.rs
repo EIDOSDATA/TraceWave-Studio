@@ -7,7 +7,7 @@ impl View
     /// @brief 원래 명령과 실행 취소 대상은 서로 다른 식별자로 표시하고 재실행은 제공하지 않는다.
     pub(super) fn details(&self, change: &Value, target: Change, frame: Frame, cx: &mut Context<Workspace>) -> Div
     {
-        let token = self.selection.token;
+        let token = self.records.selection.token;
         let revision = target.revision.to_string();
         let short = &revision[..8];
         let context = &change["desktop"];
@@ -21,7 +21,7 @@ impl View
             move |workspace, window, cx| workspace.return_to_change(token, target, window, cx));
         let copy = frame.bind(control("geometry-source-copy", "변경 정보 복사", 71)
             .aria_label(format!("변경 정보 복사 · 개정 {revision}")), cx,
-            move |workspace, _, cx| workspace.copy_change(token, target, cx));
+            move |workspace, window, cx| workspace.copy_change(token, target, window, cx));
         let reason = context["reason"].as_str().unwrap_or("미기록");
         let name = |key: &str| context[key].as_str().unwrap_or("기록 없음").to_owned();
         let undo = &change["history_action"];
@@ -30,7 +30,7 @@ impl View
             .flex().flex_wrap().items_center().gap_2()
             .child(self.back.track(back))
             .child(self.copy.track(copy))
-            .when(self.selection.copied, |line|
+            .when(self.records.selection.copied, |line|
             {
                 let message = format!("변경 정보를 복사했습니다. 개정 {short}");
                 line.child(div().id("geometry-history-copied").accessibility_id("geometry-history-copied")

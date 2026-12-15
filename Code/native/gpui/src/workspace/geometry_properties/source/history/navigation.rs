@@ -1,6 +1,27 @@
 //! @brief 부모 개정 구간을 차례로 탐색하고 한 번 선택했던 변경으로 초점을 되돌린다.
 
 use super::*;
+use super::records::CopyOutcome;
+use tracewave_core::Project;
+
+enum Action
+{
+    Load(Request),
+    Copy(Uuid, Change),
+}
+
+impl View
+{
+    /// @brief 이미 오류를 알린 구간은 자동 재시도하지 않는다.
+    pub(in crate::workspace::geometry_properties::source) fn open(&mut self, project: &Project,
+        revision: Uuid, geometry: Uuid)
+    {
+        self.records.load(Request::Open, |offset|
+        {
+            project.desktop_geometry_history(revision, geometry, offset).map_err(|error| error.to_string())
+        });
+    }
+}
 
 impl Workspace
 {
@@ -27,15 +48,20 @@ impl Workspace
         {
             return;
         };
-        let count = rows(&history.page["rows"]).len();
+        let count = rows(&history.records.page["rows"]).len();
         let focused = history.entries.iter().position(|entry| entry.handle().is_focused(window));
-        let index = focused.unwrap_or(history.selection.index);
+        let index = focused.unwrap_or(history.records.selection.index);
         let key = event.keystroke.key.as_str();
         let next = match key
         {
             "left" | "right" =>
             {
-                self.page_geometry_history(key == "right", window, cx);
+                let request = match key
+                {
+                    "right" => Request::Older,
+                    _ => Request::Newer,
+                };
+                self.page_geometry_history(request, window, cx);
                 cx.stop_propagation();
                 return;
             }
@@ -46,7 +72,7 @@ impl Workspace
             "enter" if focused.is_none() => index,
             _ => return,
         };
-        if let Some(change) = Change::read(&history.page, next)
+        if let Some(change) = Change::read(&history.records.page, next)
         {
             self.select_history(change, key == "enter", window, cx);
             cx.stop_propagation();
@@ -60,7 +86,7 @@ impl Workspace
         {
             return;
         };
-        if !history.choose(change)
+        if history.entries.get(change.index).is_none() || !history.records.choose(change)
         {
             return;
         }
@@ -82,7 +108,7 @@ impl Workspace
         {
             return;
         };
-        if history.selection.current(token, change, &history.page).is_some()
+        if history.records.selection.current(token, change, &history.records.page).is_some()
             && let Some(entry) = history.entries.get(change.index)
         {
             entry.focus(window, cx);
@@ -90,21 +116,20 @@ impl Workspace
         }
     }
 
-    /// @brief 화면에 표시된 변경 한 건의 원문만 복사하고 같은 행에서만 성공을 알린다.
-    pub(super) fn copy_change(&mut self, token: Uuid, change: Change, cx: &mut Context<Self>)
+    /// @brief 다른 구간을 여는 동안에도 현재 도체와 편집 개정에 해당하는 요청만 처리한다.
+    pub(super) fn page_geometry_history(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(history) = self.active_history() else
-        {
-            return;
-        };
-        if history.selection.copy(token, change, &history.page, |item| cx.write_to_clipboard(item))
-        {
-            cx.notify();
-        }
+        self.update_history(Action::Load(request), window, cx);
     }
 
-    /// @brief 다음 구간을 읽지 못하면 선택 정보와 현재 페이지를 교체하지 않는다.
-    pub(super) fn page_geometry_history(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 현재 선택한 변경의 부모 원문을 확인한 뒤에만 클립보드를 갱신한다.
+    pub(super) fn copy_change(&mut self, token: Uuid, change: Change, window: &mut Window, cx: &mut Context<Self>)
+    {
+        self.update_history(Action::Copy(token, change), window, cx);
+    }
+
+    /// @brief 구간을 바꾸거나 검증에 실패하면 이전 행의 입력을 만료시키고 설명으로 초점을 옮긴다.
+    fn update_history(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(editor) = &mut self.geometry_properties else
         {
@@ -116,42 +141,36 @@ impl Workspace
             return;
         };
         let history = &mut view.history;
-        let offset = if older
+        let read = |offset|
         {
-            history.page["next_offset"].as_u64().and_then(|value| usize::try_from(value).ok())
-        }
-        else
-        {
-            history.previous.last().copied()
+            self.project.desktop_geometry_history(view.revision, editor.geometry, offset)
+                .map_err(|error| error.to_string())
         };
-        let Some(offset) = offset else
+        let refocus = match action
         {
-            return;
-        };
-        match self.project.desktop_geometry_history(view.revision, editor.geometry, offset)
-        {
-            Ok(page) =>
+            Action::Load(request) =>
             {
-                if older
+                if !history.records.load(request, read)
                 {
-                    history.previous.push(history.offset);
+                    return;
                 }
-                else
-                {
-                    history.previous.pop();
-                }
-                history.offset = offset;
-                let selected = history.choices.get(&offset).and_then(|id|
-                {
-                    rows(&page["rows"]).iter().position(|row| row["revision_id"].as_str() == Some(id.as_str()))
-                }).unwrap_or_default();
-                history.page = page;
-                history.selection = Selection::new(selected);
-                view.frame = Frame::new();
-                history.heading.focus(window, cx);
-                view.notice = None;
+                true
             }
-            Err(error) => view.notice = Some((error.to_string(), true)),
+            Action::Copy(token, change) =>
+            {
+                match history.records.copy(token, change, read, |item| cx.write_to_clipboard(item))
+                {
+                    CopyOutcome::Ignored => return,
+                    CopyOutcome::Copied => false,
+                    CopyOutcome::Rejected => true,
+                }
+            }
+        };
+        if refocus
+        {
+            view.frame = Frame::new();
+            history.heading.focus_after_layout(&self.scroll, window, cx);
+            view.notice = None;
         }
         cx.notify();
     }

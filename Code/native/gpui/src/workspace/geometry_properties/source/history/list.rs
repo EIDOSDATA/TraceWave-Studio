@@ -7,7 +7,7 @@ impl View
     /// @brief 개정은 앞부분만 보이더라도 전체 식별자는 접근성 이름과 선택 상세에 유지한다.
     pub(super) fn table(&self, frame: Frame, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
-        let entries = rows(&self.page["rows"]);
+        let entries = rows(&self.records.page["rows"]);
         let headers = ["변경 후 개정", "동작", "변경 후 값", "최초 출처 사본"];
         let heading = div().id("geometry-history-columns").role(Role::Row).aria_row_index(0)
             .grid().grid_cols(4).bg(rgb(0xf4f7fb))
@@ -24,10 +24,10 @@ impl View
             {
                 let id = text(&change["revision_id"]);
                 let short = id.get(..8).unwrap_or(id).to_owned();
-                let selected = self.selection.index == index;
+                let selected = self.records.selection.index == index;
                 let fields = [values::action(change).to_owned(), values::summary(change), values::origin(change).to_owned()];
                 let caption = format!("{} · {id} · {} · {}", fields[0], fields[1], fields[2]);
-                let target = Change::read(&self.page, index)?;
+                let target = Change::read(&self.records.page, index)?;
                 let revision = if selected
                 {
                     format!("선택 · {short}")
@@ -73,17 +73,40 @@ impl View
     pub(super) fn page_actions(&self, frame: Frame, cx: &mut Context<Workspace>) -> Div
     {
         div().flex().flex_wrap().gap_2()
-            .when(!self.previous.is_empty(), |bar|
+            .when(self.records.destination(Request::Newer).is_some(), |bar|
             {
                 let button = frame.bind(control("geometry-history-prev", "최근 개정 쪽", 67), cx,
-                    |workspace, window, cx| workspace.page_geometry_history(false, window, cx));
+                    |workspace, window, cx| workspace.page_geometry_history(Request::Newer, window, cx));
                 bar.child(self.pages[0].track(button))
             })
-            .when(self.page["next_offset"].is_number(), |bar|
+            .when(self.records.destination(Request::Older).is_some(), |bar|
             {
                 let button = frame.bind(control("geometry-history-next", "이전 개정 쪽", 68), cx,
-                    |workspace, window, cx| workspace.page_geometry_history(true, window, cx));
+                    |workspace, window, cx| workspace.page_geometry_history(Request::Older, window, cx));
                 bar.child(self.pages[1].track(button))
             })
+    }
+
+    /// @brief 검증하지 못한 행 대신 원인과 다음 행동을 같은 위치에서 읽고 실행할 수 있게 한다.
+    pub(super) fn unavailable(&self, message: &str, frame: Frame, cx: &mut Context<Workspace>) -> Div
+    {
+        let visible = message.split_once(' ').filter(|(code, _)| code.starts_with("E_"))
+            .map_or(message, |(_, detail)| detail);
+        let reason = format!("변경 이력을 확인할 수 없습니다. {visible}");
+        let help = "프로젝트의 원래 개정 파일을 확인한 뒤 첫 구간부터 다시 조회하세요.";
+        let alert = div().id("geometry-history-unavailable").accessibility_id("geometry-history-unavailable")
+            .role(Role::Alert).aria_label(reason.clone()).text_color(rgb(0x852e14)).child(reason.clone());
+        let heading = div().id("geometry-history-heading").accessibility_id("geometry-history-heading")
+            .role(Role::Group).aria_label(format!("도체 변경 이력 · {reason} {help}"))
+            .p_2().border_1().border_color(rgb(EDGE)).bg(rgb(0xfff3ed))
+            .focus(|style| style.border_color(rgb(ACCENT)))
+            .child(section_title("도체 변경 이력"))
+            .child(crate::tool_icons::hint(alert, "변경 이력 진단", message, None))
+            .child(help);
+        let retry = frame.bind(control("geometry-history-retry", "변경 이력 다시 조회", 55), cx,
+            |workspace, window, cx| workspace.page_geometry_history(Request::Retry, window, cx));
+        div().flex().flex_col().gap_2()
+            .child(self.heading.track_section(heading))
+            .child(div().flex().child(self.retry.track(retry)))
     }
 }

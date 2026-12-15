@@ -4,14 +4,15 @@ use super::{ClipboardItem, FocusTarget, Frame, Page, Uuid, Workspace, control, l
 use crate::workspace::named_control;
 use gpui::{Context, Div, KeyDownEvent, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 mod details;
 mod list;
 mod navigation;
+mod records;
 mod selection;
 mod values;
 
+use records::{Records, Request};
 use selection::{Change, Selection};
 
 const EDGE: u32 = 0xd5deea;
@@ -19,12 +20,9 @@ const ACCENT: u32 = 0x1464ce;
 
 pub(super) struct View
 {
-    pub(super) page: Value,
     pub(super) heading: FocusTarget,
-    selection: Selection,
-    offset: usize,
-    previous: Vec<usize>,
-    choices: BTreeMap<usize, String>,
+    records: Records,
+    retry: FocusTarget,
     entries: [FocusTarget; 12],
     pages: [FocusTarget; 2],
     detail: FocusTarget,
@@ -34,16 +32,14 @@ pub(super) struct View
 
 impl View
 {
+    /// @brief 조회 실패 시 행 대신 재조회 단추를 같은 탭 순서에 배치한다.
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self
         {
-            page: Value::Null,
             heading: FocusTarget::new(54, window, cx),
-            selection: Selection::new(0),
-            offset: 0,
-            previous: Vec::new(),
-            choices: BTreeMap::new(),
+            records: Records::new(),
+            retry: FocusTarget::new(55, window, cx),
             entries: std::array::from_fn(|i| FocusTarget::new(55 + i as isize, window, cx)),
             pages: [67, 68].map(|order| FocusTarget::new(order, window, cx)),
             detail: FocusTarget::new(69, window, cx),
@@ -55,8 +51,12 @@ impl View
     /// @brief 개정 구간에 변경이 없더라도 이전 개정이 더 있는지 별도로 알린다.
     pub(super) fn render(&self, adoption: &Value, frame: Frame, cx: &mut Context<Workspace>) -> Div
     {
-        let entries = rows(&self.page["rows"]);
-        let range = values::range(&self.page);
+        if let Some(message) = &self.records.failure
+        {
+            return self.unavailable(message, frame, cx);
+        }
+        let entries = rows(&self.records.page["rows"]);
+        let range = values::range(&self.records.page);
         let heading = div().id("geometry-history-heading").accessibility_id("geometry-history-heading")
             .role(Role::Group).aria_label(format!("도체 변경 이력 · {range}"))
             .p_2().border_1().border_color(rgb(EDGE)).bg(rgb(0xf4f7fb))
@@ -74,21 +74,17 @@ impl View
             {
                 panel.child(label("geometry-history-origin", format!("현재 보존 중인 최초 출처 채택 기록 {hash}")))
             })
-            .when_some(self.page["boundary_revision_id"].as_str(), |panel, revision|
+            .when_some(self.records.page["boundary_revision_id"].as_str(), |panel, revision|
             {
                 panel.child(label("geometry-history-unavailable", format!("보존 파일이 필요한 부모 개정 {revision}")))
             })
             .child(self.page_actions(frame, cx));
-        if self.page.is_null()
-        {
-            return panel;
-        }
         panel.when(entries.is_empty(), |panel|
             {
                 panel.child(label("geometry-history-empty", "이 페이지에 도체가 바뀐 개정이 없습니다.".to_owned()))
             })
             .when(!entries.is_empty(), |panel| panel.child(self.table(frame, cx)))
-            .when_some(Change::read(&self.page, self.selection.index), |panel, target|
+            .when_some(Change::read(&self.records.page, self.records.selection.index), |panel, target|
             {
                 panel.child(self.details(&entries[target.index], target, frame, cx))
             })

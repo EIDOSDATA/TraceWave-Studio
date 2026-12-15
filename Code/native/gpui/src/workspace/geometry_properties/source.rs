@@ -111,7 +111,7 @@ impl Workspace
         cx.notify();
     }
 
-    /// @brief 이력 탭의 첫 조회에서만 부모 개정을 읽고 재진입 시 선택한 변경을 보존한다.
+    /// @brief 이력 탭으로 돌아오면 선택한 변경을 다시 확인하고 거절된 이력은 재조회를 기다린다.
     fn open_geometry_source_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(editor) = &mut self.geometry_properties
@@ -125,14 +125,6 @@ impl Workspace
             view.history.reopen();
             view.page = page;
             view.notice = None;
-            if page == Page::History && view.history.page.is_null()
-            {
-                match self.project.desktop_geometry_history(view.revision, editor.geometry, 0)
-                {
-                    Ok(history) => view.history.page = history,
-                    Err(error) => view.notice = Some((error.to_string(), true)),
-                }
-            }
             if page == Page::Values
             {
                 view.values.focus(window, cx);
@@ -143,7 +135,8 @@ impl Workspace
             }
             if page == Page::History
             {
-                view.history.heading.focus(window, cx);
+                view.history.open(&self.project, view.revision, editor.geometry);
+                view.history.heading.focus_after_layout(&self.scroll, window, cx);
             }
             cx.notify();
         }
