@@ -2,6 +2,7 @@
 
 mod draft;
 mod editor;
+mod layout;
 
 use super::*;
 

@@ -3,6 +3,7 @@
 mod annotation_form;
 mod detail_area;
 mod drawing;
+mod drawing_title;
 mod guard;
 mod records;
 mod viewport;

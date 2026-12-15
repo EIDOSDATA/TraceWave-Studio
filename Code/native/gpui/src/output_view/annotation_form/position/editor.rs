@@ -12,9 +12,9 @@ impl OutputView
         let reviewed = position.reviewed.clone();
         let (target, button) = match action
         {
-            Edit::Set => (&position.apply, control("output-pin-set", "치수 위치 고정", 248)),
-            Edit::Remove => (&position.remove, control("output-pin-remove", "선택 치수 고정 해제", 249)),
-            Edit::Revert => (&position.revert, control("output-pin-revert", "입력 되돌리기", 250)),
+            Edit::Set => (&position.apply, control("output-pin-set", "위치 고정", 248).aria_label("치수 위치 고정")),
+            Edit::Remove => (&position.remove, control("output-pin-remove", "고정 해제", 249).aria_label("선택 치수 고정 해제")),
+            Edit::Revert => (&position.revert, control("output-pin-revert", "되돌리기", 250).aria_label("입력 되돌리기")),
         };
         target.track(command(button, cx, move |view, project, cx|
         {
@@ -49,54 +49,29 @@ impl OutputView
         }))
     }
 
-    /// @brief 입력 오류와 아직 고정하지 않은 정상 좌표를 다른 문구로 알린다.
+    /// @brief 좌표와 동작을 나란히 두고 폭이 좁으면 동작만 다음 줄로 내린다.
+    /// @details 두 동작의 폭을 확보해 고정 해제와 되돌리기가 바뀌어도 입력 폭을 유지한다.
     pub(super) fn pin_editor(&self, item: &Value, cx: &mut Context<Workspace>) -> Div
     {
         let position = &self.annotations.position;
         let pending = self.pin_pending(cx);
-        let name = item["title"].as_str().unwrap_or("치수").replace(" / ", " · ");
-        let mode = if item["pinned"] == true
-        {
-            "고정"
-        }
-        else
-        {
-            "자동"
-        };
-        let point = position.reviewed.as_deref().unwrap_or_default();
-        let caption = format!("{name} · 검토 위치 ({point}) mm · {mode}");
-        let mut editor = div().w_full().min_w_0().flex().flex_col().gap_1().p_2()
-            .border_l_2().border_color(rgb(0x1464ce)).bg(rgb(0xf1f6fc))
-            .child(label("output-pin-reviewed", caption));
-        if pending
-        {
-            if position.exit_attempted
-            {
-                editor = editor.child(alert("output-pin-exit",
-                    "입력한 좌표가 남아 있습니다. 고정하거나 되돌린 뒤 다시 닫거나 이동하세요.".to_owned())
-                    .text_color(rgb(0x794500)));
-            }
-            editor = match position.point(&item["pin_bounds_mm"], cx)
-            {
-                Ok(_) => editor.child(label("output-pin-draft",
-                    "미반영 · 위치를 고정하면 도면에 표시됩니다.".to_owned()).text_color(rgb(0x794500))),
-                Err(error) =>
-                {
-                    let message = match error
-                    {
-                        Error::Schema(reason) => reason.to_string(),
-                        _ => error.to_string(),
-                    };
-                    editor.child(alert("output-pin-invalid", message)
-                        .text_color(rgb(0x91251e)).bg(rgb(0xffefed)).p_1())
-                }
-            };
-        }
-        let buttons = div().flex().flex_wrap().gap_1().items_center()
+        let buttons = div().min_w_0().flex_basis(gpui::rems(10.5))
+            .flex().flex_wrap().gap_1().items_center()
             .child(self.pin_command(Edit::Set, cx))
             .when(pending, |row| row.child(self.pin_command(Edit::Revert, cx)))
             .when(!pending && item["pinned"] == true, |row| row.child(self.pin_command(Edit::Remove, cx)));
-        position.field.track_input_section(editor.child(position.input.clone()).child(buttons))
+        let fields = div().w_full().flex().flex_wrap().items_end().gap_2()
+            .child(div().min_w_0().flex_basis(px(210.)).flex_grow(1.).child(position.input.clone()))
+            .child(buttons);
+        let mut editor = div().w_full().min_w_0().flex().flex_col().gap_1().px_2().py_1()
+            .border_l_2().border_color(rgb(0x1464ce)).bg(rgb(0xf1f6fc))
+            .child(position.heading(item, pending))
+            .child(fields);
+        if pending
+        {
+            editor = position.with_feedback(editor, item, cx);
+        }
+        position.field.track_input_section(editor)
     }
 }
 

@@ -50,13 +50,9 @@ impl OutputView
                         Ok(Some(view.review_focus.handle()))
                     })))
                 })
-                .when_some(self.publish_button(cx), |line, button| line.child(button)));
-        if self.pin_pending(cx)
-        {
-            view = view.child(label("output-pin-pending",
-                "좌표 편집 중 · 치수 위치를 고정하거나 되돌린 뒤 게시할 수 있습니다.".to_owned())
-                .p_2().bg(rgb(0xfff5e7)).text_color(rgb(0x794500)));
-        }
+                .when_some(self.publish_button(cx), |line, button| line.child(button))
+                .when(self.pin_pending(cx), |line| line.child(label("output-publish-held",
+                    "치수 좌표를 고정하거나 되돌린 뒤 게시하세요.".to_owned()).text_color(rgb(0x794500)))));
         let views = rows(&self.options["views"]);
         if self.mode == Mode::Drawing && self.snapshot.is_some()
             && (self.area.is_open() || views.iter().any(|view| view["kind"] == "detail"))
@@ -123,14 +119,14 @@ impl OutputView
             .child(self.display_buttons(cx))
             .child(label("output-paper-shortcuts", "도면에서 + 확대 · − 축소 · 방향키 이동 · Home 전체 맞춤".to_owned()));
         view.child(paper)
-            .child(div().flex().flex_col().gap_1().children(rows(&page["title_rows"]).iter().filter_map(|row|
+            .child(div().flex().flex_col().gap_1().children(rows(&page["title_rows"]).iter().enumerate().filter_map(|(index, row)|
             {
                 let value = row["value"].as_str()?;
                 if value.starts_with("개정 ") || value.starts_with("스냅샷 ")
                 {
                     return None;
                 }
-                Some(div().text_sm().child(value.to_owned()))
+                Some(label(format!("output-paper-title-{index}"), drawing_title::display(value)))
             })))
             .child(omissions(&self.preview["omissions"]))
             .child(self.arrangement(cx))
