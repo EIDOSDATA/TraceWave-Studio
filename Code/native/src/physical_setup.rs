@@ -5,6 +5,9 @@ use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use uuid::Uuid;
 
+mod openings;
+use openings::changed_openings;
+
 pub(crate) mod conditions;
 mod view;
 pub(crate) mod placement;
@@ -330,78 +333,6 @@ fn options(document: &Value, setup: &Value, section: Section, key: &str) -> Opti
         _ => return None,
     };
     Some(predefined.iter().map(|(value, label)| json!({"value":value,"label":label})).collect())
-}
-
-/// @brief 행 삽입·삭제·재정렬 후에도 그대로 남은 개구의 수량과 출처를 우선 보존한다.
-fn changed_openings(document: &Value, original: &Value, entered: &str, reason: &str) -> Result<Value>
-{
-    let mut lines = Vec::new();
-    for line in entered.lines().filter(|line| !line.trim().is_empty())
-    {
-        let fields = line.split_whitespace().collect::<Vec<_>>();
-        if fields.len() != 4 || lines.len() >= 8
-        {
-            return Err(Error::Schema("개구는 최대 여덟 줄이며 줄마다 X Y 폭 길이를 mm로 지정합니다."));
-        }
-        lines.push(fields);
-    }
-    let previous = original.as_array().map_or(&[][..], Vec::as_slice);
-    let mut sources = vec![None; lines.len()];
-    let mut used = vec![false; previous.len()];
-    for (index, fields) in lines.iter().enumerate()
-    {
-        let indices = (0..previous.len()).filter(|i| *i == index)
-            .chain((0..previous.len()).filter(|i| *i != index));
-        for i in indices
-        {
-            if used[i]
-            {
-                continue;
-            }
-            let mut same = true;
-            for (key, value) in RECTANGLE.iter().zip(fields)
-            {
-                let old = display_quantity(document, &previous[i][*key], key)?;
-                if *value != old && !(*value == "-" && old.is_empty())
-                {
-                    same = false;
-                    break;
-                }
-            }
-            if same
-            {
-                sources[index] = Some(i);
-                used[i] = true;
-                break;
-            }
-        }
-    }
-    let mut rectangles = Vec::new();
-    for (index, fields) in lines.into_iter().enumerate()
-    {
-        if let Some(i) = sources[index]
-        {
-            rectangles.push(previous[i].clone());
-            continue;
-        }
-        let source = previous.get(index).filter(|_| !used[index]);
-        let mut rectangle = Map::new();
-        for (key, value) in RECTANGLE.iter().zip(fields)
-        {
-            let old = source.and_then(|row| row.get(*key)).cloned().unwrap_or_else(|| missing(key));
-            let changed = if value == "-" && display_quantity(document, &old, key)?.is_empty()
-            {
-                old
-            }
-            else
-            {
-                change_quantity(document, &old, key, value, reason)?
-            };
-            rectangle.insert((*key).to_owned(), changed);
-        }
-        rectangles.push(Value::Object(rectangle));
-    }
-    Ok(json!(rectangles))
 }
 
 pub(crate) struct SetupUpdate
@@ -820,24 +751,4 @@ pub(crate) fn archive_commands(before: &Value, after: &Value, changed: &[Uuid], 
 }
 
 #[cfg(test)]
-mod opening_tests
-{
-    use super::*;
-
-    /// @brief 같은 좌표의 매개변수와 서로 다른 출처가 줄 번호를 따라 이동하지 않도록 한다.
-    #[test]
-    fn opening_identity_follows_unchanged_rectangle()
-    {
-        let document = json!({"parameters":{"p":{"quantity":{"dimension":"length","value_si":0.002}}}});
-        let mut old = changed_openings(&document, &json!([]), "1 1 2 3\n1 4 2 3", "원본").unwrap();
-        old[1]["width"] = json!({"parameter_id":"p","source_refs":["설계 원문"]});
-        let retained = changed_openings(&document, &old, "1 4 2 3", "첫 행 삭제").unwrap();
-        assert_eq!(retained[0], old[1]);
-        let moved = changed_openings(&document, &old, "1 4 2 3\n1 1 2 3", "순서 변경").unwrap();
-        assert_eq!(moved, json!([old[1],old[0]]));
-        let inserted = changed_openings(&document, &old, "1 1 2 3\n1 5 2 3\n1 4 2 3", "중간 삽입").unwrap();
-        assert_eq!(inserted[2], old[1]);
-        assert!(inserted[1]["width"].get("parameter_id").is_none());
-        assert_eq!(inserted[1]["width"]["source_refs"].as_array().unwrap().len(), 1);
-    }
-}
+mod opening_tests;

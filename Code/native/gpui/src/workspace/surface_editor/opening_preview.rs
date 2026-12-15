@@ -4,6 +4,11 @@ use super::{SurfaceEditor, Workspace, label};
 use super::model::Fields;
 use gpui::{Context, Div, Role, div, prelude::*, px, rgb};
 
+mod notice;
+mod overlap;
+
+use overlap::Scan;
+
 const WIDTH: f64 = 232.;
 const HEIGHT: f64 = 148.;
 const PADDING: f64 = 14.;
@@ -67,8 +72,38 @@ impl Opening
     }
 }
 
+/// @brief 겹친 개구의 왼쪽 위 번호가 서로를 덮지 않도록 가까운 빈 위치에 배치한다.
+fn badge(x: f32, y: f32, used: &mut Vec<(f32, f32)>) -> (f32, f32)
+{
+    if used.iter().all(|(a, b)| (x - a).abs() >= 16. || (y - b).abs() >= 16.)
+    {
+        used.push((x, y));
+        return (x, y);
+    }
+    let mut best = (x, y);
+    let mut distance = f32::INFINITY;
+    for dx in -7..=7
+    {
+        for dy in -7..=7
+        {
+            let left = x + dx as f32 * 17.;
+            let top = y + dy as f32 * 17.;
+            let cost = (left - x).powi(2) + (top - y).powi(2);
+            if cost < distance && (0.0..=WIDTH as f32 - 16.).contains(&left)
+                && (0.0..=HEIGHT as f32 - 16.).contains(&top)
+                && used.iter().all(|(a, b)| (left - a).abs() >= 16. || (top - b).abs() >= 16.)
+            {
+                best = (left, top);
+                distance = cost;
+            }
+        }
+    }
+    used.push(best);
+    best
+}
+
 /// @brief 입력 번호를 유지해 그림에 없는 개구도 원래 행에서 찾을 수 있게 한다.
-fn preview(lines: &[String], stage: &str) -> Div
+fn preview(lines: &[String], stage: &str, scan: &Scan) -> Div
 {
     let mut plot = div().relative().flex_none().w(px(WIDTH as f32)).h(px(HEIGHT as f32))
         .bg(rgb(0xf3f7fb)).overflow_hidden();
@@ -80,24 +115,50 @@ fn preview(lines: &[String], stage: &str) -> Div
     {
         plot = plot.child(div().absolute().top(px(y as f32)).h(px(1.)).w_full().bg(rgb(0xdbe6f1)));
     }
-    let bounds = lines.iter().filter_map(|line| Opening::read(line)).reduce(Opening::union);
+    let bounds = scan.rows.iter().flatten().copied().reduce(Opening::union);
     let mut skipped = Vec::new();
+    let mut badges = Vec::new();
+    let mut positions = Vec::new();
     for (index, line) in lines.iter().enumerate()
     {
         let n = index + 1;
-        let Some([x, y, w, h]) = Opening::read(line).and_then(|item| item.screen(bounds?)) else
+        let Some([x, y, w, h]) = scan.rows[index].and_then(|item| item.screen(bounds?)) else
         {
             skipped.push(format!("{n}번"));
             continue;
         };
+        let partners = scan.partners(index);
+        let color = if partners.is_some()
+        {
+            0x953909
+        }
+        else
+        {
+            0x145a91
+        };
+        let mut detail = format!("개구 {n} · X Y 폭 길이 (mm) · {line}");
+        if let Some(numbers) = partners
+        {
+            detail.push_str(&format!(" · 중첩 상대 {numbers}"));
+        }
         plot = plot.child(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h))
-            .border_1().border_color(rgb(0x145a91)).bg(gpui::rgba(0x77bde661)))
-            .child(div().id(("surface-opening-mark", index)).accessibility_id(format!("surface-opening-mark-{index}"))
-                .role(Role::Label).aria_value(format!("개구 {n} · X Y 폭 길이 (mm) · {line}"))
-                .absolute().left(px(x - 8.)).top(px(y - 10.)).size(px(16.)).rounded_full()
-                .bg(rgb(0x174d78)).text_color(rgb(0xffffff)).text_size(px(11.)).line_height(px(16.))
-                .flex().items_center().justify_center().child(n.to_string()));
+            .border_1().border_color(rgb(color)).bg(gpui::rgba(0x77bde661)));
+        let (left, top) = badge(x - 8., y - 10., &mut positions);
+        badges.push(div().id(("surface-opening-mark", index)).accessibility_id(format!("surface-opening-mark-{index}"))
+            .role(Role::Label).aria_label(detail.clone()).aria_value(detail)
+            .absolute().left(px(left)).top(px(top)).size(px(16.)).rounded_full()
+            .bg(rgb(color)).text_color(rgb(0xffffff)).text_size(px(11.)).line_height(px(16.))
+            .flex().items_center().justify_center().child(n.to_string()));
     }
+    for pair in &scan.pairs
+    {
+        if let Some([x, y, w, h]) = bounds.and_then(|bounds| pair.area.screen(bounds))
+        {
+            plot = plot.child(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h))
+                .border_1().border_color(rgb(0x953909)).bg(gpui::rgba(0xf29c44ad)));
+        }
+    }
+    plot = plot.children(badges);
     let count = lines.len() - skipped.len();
     let mut panel = div().flex().flex_col().gap_1().min_w_0()
         .child(label("surface-opening-summary", format!("{stage} · 개구 {count}개 표시 · 전체 {}개", lines.len())));
@@ -105,6 +166,17 @@ fn preview(lines: &[String], stage: &str) -> Div
     {
         panel = panel.child(div().flex().justify_center().child(plot))
             .child(label("surface-opening-orientation", "개구만 확대 · X 오른쪽 · Y 위쪽 · 번호는 입력 순서".into()));
+    }
+    if scan.pairs.len() > 1
+    {
+        for index in 0..lines.len()
+        {
+            if let Some(numbers) = scan.partners(index)
+            {
+                panel = panel.child(label(format!("surface-opening-related-{index}"),
+                    format!("개구 {}번 · 중첩 상대 {numbers}", index + 1)).text_color(rgb(0x773309)));
+            }
+        }
     }
     if !skipped.is_empty()
     {
@@ -118,41 +190,65 @@ fn preview(lines: &[String], stage: &str) -> Div
 
 impl SurfaceEditor
 {
-    /// @brief 원본은 별도 표로 유지한다. 검토 중에는 코어가 읽은 후보만 사용한다.
-    pub(super) fn opening_preview(&self, cx: &Context<Workspace>) -> Div
+    /// @brief 원본은 별도 표로 유지하고 검토·적용 시에는 코어가 돌려준 배치만 대조한다.
+    fn opening_fields(&self, cx: &Context<Workspace>) -> Option<Fields>
+    {
+        if self.review.is_some() || self.applied.is_some()
+        {
+            return Fields::read(self.report()).ok();
+        }
+        self.draft.current(cx).ok()
+    }
+
+    /// @brief 안내와 그림을 같은 좌표에서 만들고 삭제나 조합 중에는 이전 중첩 표시를 남기지 않는다.
+    pub(super) fn opening_preview(&self, cx: &mut Context<Workspace>) -> (Div, Option<Div>)
     {
         if self.review.as_ref().is_some_and(|review| review.remove)
         {
-            return div().child(label("surface-opening-removed", "선택한 표면층과 개구를 함께 삭제합니다.".into()));
+            return (div().child(label("surface-opening-removed", "선택한 표면층과 개구를 함께 삭제합니다.".into())), None);
         }
-        if self.review.is_some() || self.applied.is_some()
+        let Some(fields) = self.opening_fields(cx) else
         {
-            let stage = if self.applied.is_some()
+            if self.review.is_some() || self.applied.is_some()
             {
-                "적용한 배치"
+                return (div().child(label("surface-opening-unavailable", "개구 정보를 확인할 수 없습니다.".into())), None);
             }
-            else
-            {
-                "검토한 배치"
-            };
-            return match Fields::read(self.report())
-            {
-                Ok(fields) => preview(&fields.openings, stage),
-                Err(_) => div().child(label("surface-opening-unavailable", "개구 정보를 확인할 수 없습니다.".into())),
-            };
-        }
-        match self.draft.current(cx)
+            return (div().child(label("surface-opening-composing", "입력 확정 후 개구를 표시합니다.".into())), None);
+        };
+        let stage = if self.applied.is_some()
         {
-            Ok(fields) => preview(&fields.openings, "입력 중인 배치"),
-            Err(_) => div().child(label("surface-opening-composing", "입력 확정 후 개구를 표시합니다.".into())),
+            "적용한 배치"
         }
+        else if self.review.is_some()
+        {
+            "검토한 배치"
+        }
+        else
+        {
+            "입력 중인 배치"
+        };
+        let scan = Scan::read(&fields.openings);
+        (preview(&fields.openings, stage, &scan), self.opening_notice(&scan, cx))
     }
 }
 
 #[cfg(test)]
 mod tests
 {
-    use super::Opening;
+    use super::{Opening, badge};
+
+    /// @brief 여덟 개의 왼쪽 위 모서리가 같아도 모든 번호가 그림 안에 구분되어 보인다.
+    #[test]
+    fn coincident_badges_keep_all_eight_numbers_visible()
+    {
+        let mut points = Vec::new();
+        for _ in 0..8
+        {
+            let (x, y) = badge(6., 4., &mut points);
+            assert!((0.0..=216.).contains(&x) && (0.0..=132.).contains(&y));
+            assert!(points[..points.len() - 1].iter().all(|(a, b)| (a - x).abs() >= 16. || (b - y).abs() >= 16.));
+        }
+    }
 
     /// @brief 미정 좌표, 잘못된 행, 수치 범위 초과를 원점의 도형으로 대체하지 않는다.
     #[test]

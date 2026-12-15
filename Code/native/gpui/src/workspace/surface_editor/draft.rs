@@ -3,8 +3,8 @@
 use super::Workspace;
 use super::model::{Fields, rows, text};
 use crate::note::Note;
-use crate::workspace::scroll_focus;
-use gpui::{App, Context, Div, Entity, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window, div, prelude::*};
+use crate::scroll_target::Target;
+use gpui::{App, Context, Div, Entity, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::Value;
 use std::collections::HashMap;
 use tracewave_core::{Error, Result};
@@ -14,8 +14,9 @@ pub(super) struct Input
 {
     note: Entity<Note>,
     id: String,
-    anchor: ScrollAnchor,
-    _watch: [Subscription; 2],
+    target: Target,
+    scroll: ScrollHandle,
+    _watch: Subscription,
 }
 
 /// @brief 선택 항목과 체크 상태를 참조 개정의 입력과 분리한다.
@@ -35,22 +36,20 @@ impl Input
     {
         let note = cx.new(|cx| Note::new(id.clone(), title, cx)
             .with_tab_index(index).with_value(initial.to_owned()));
-        let anchor = ScrollAnchor::for_handle(scroll.clone());
-        let watch = [
-            cx.observe(&note, |workspace, _, cx|
+        let target = Target::new(note.read(cx).focus.clone(), window, cx);
+        let watch = cx.observe(&note, |workspace, _, cx|
+        {
+            if let Some(editor) = &mut workspace.surface_editor
             {
-                if let Some(editor) = &mut workspace.surface_editor
-                {
-                    editor.invalidate(cx);
-                }
-            }),
-            scroll_focus(&note.read(cx).focus.clone(), &anchor, window, cx),
-        ];
+                editor.invalidate(cx);
+            }
+        });
         Self
         {
             note,
             id,
-            anchor,
+            target,
+            scroll: scroll.clone(),
             _watch: watch,
         }
     }
@@ -70,16 +69,23 @@ impl Input
     }
 
     /// @brief 좁은 창에서도 입력란을 초점 순회로 찾을 수 있게 한다.
-    pub(super) fn render(&self) -> Stateful<Div>
+    pub(super) fn render(&self) -> Div
     {
-        div().id(format!("{}-row", self.id)).anchor_scroll(Some(self.anchor.clone()))
-            .min_w_0().w_full().child(self.note.clone())
+        let row = div().id(format!("{}-row", self.id)).min_w_0().w_full().child(self.note.clone());
+        self.target.track(&self.scroll, row)
+    }
+
+    /// @brief 행 교체 뒤 이전 진단으로 다른 입력에 초점을 두지 않도록 입력기 핸들을 확인한다.
+    pub(super) fn handle(&self) -> gpui::FocusHandle
+    {
+        self.target.focus.clone()
     }
 
     /// @brief 편집 시작 시 해당 입력에 초점을 둔다.
     pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        self.note.read(cx).focus.clone().focus(window, cx);
+        self.target.request();
+        self.target.focus.focus(window, cx);
     }
 }
 

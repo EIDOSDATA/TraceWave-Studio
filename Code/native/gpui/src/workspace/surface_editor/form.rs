@@ -109,7 +109,7 @@ impl SurfaceEditor
         {
             "새 표면층"
         };
-        let mut panel = area().child(section_title(heading));
+        let mut panel = area().gap_1().child(section_title(heading));
         for (index, field) in rows(&self.source.report["fields"]).iter().enumerate()
         {
             let key = text(&field["key"]);
@@ -134,10 +134,11 @@ impl SurfaceEditor
     }
 
     /// @brief 표시와 STEP 출력, 해석 포함은 서로 영향을 주지 않는 별도 명령으로 제시한다.
-    pub(super) fn options(&self, cx: &mut Context<Workspace>) -> Div
+    fn inclusion_flags(&self, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
-        let mut panel = area().child(section_title("표시와 포함 범위"));
         let fields = rows(&self.source.report["fields"]);
+        let mut flags = div().id("surface-flags").accessibility_id("surface-flags")
+            .role(Role::Group).aria_label("표시와 포함 범위").w_full().flex().flex_wrap().gap_1();
         for (index, field) in fields.iter().filter(|field| field["kind"] == "bool").enumerate()
         {
             let key = text(&field["key"]).to_owned();
@@ -151,25 +152,33 @@ impl SurfaceEditor
                 "꺼짐"
             };
             let title = format!("{} · {state}", text(&field["label"]));
-            panel = panel.child(named_control(format!("surface-{key}"), title, 110 + index as isize)
+            flags = flags.child(named_control(format!("surface-{key}"), title, 110 + index as isize)
                 .when(enabled, |button| button.bg(rgb(0xdceaf8)))
                 .on_click(cx.listener(move |workspace, _, _, cx|
                 {
                     workspace.set_surface_field(&key, Value::Bool(!enabled), cx);
                 })));
         }
-        panel = panel.child(section_title("사각 개구"))
+        flags
+    }
+
+    /// @brief 배치도와 원래 행 번호, 치수와 변경 사유를 같은 열에서 보며 수정한다.
+    pub(super) fn options(&self, preview: Div, cx: &mut Context<Workspace>) -> Div
+    {
+        let mut panel = area().gap_1().child(self.inclusion_flags(cx))
+            .child(section_title("사각 개구"))
             .child(label("surface-open-guide", "한 줄에 X Y 폭 길이 · mm · 미정은 - · 최대 8개".to_owned()))
-            .child(self.opening_preview(cx));
+            .child(preview);
         for (index, input) in self.draft.openings.iter().enumerate()
         {
-            panel = panel.child(input.render())
-                .child(named_control(format!("surface-open-remove-{index}"), format!("개구 {} 제거", index + 1),
-                    121 + 2 * index as isize)
-                    .on_click(cx.listener(move |workspace, _, window, cx|
-                    {
-                        workspace.change_surface_openings(Some(index), window, cx);
-                    })));
+            let remove = named_control(format!("surface-open-remove-{index}"), "제거", 121 + 2 * index as isize)
+                .aria_label(format!("개구 {} 제거", index + 1)).flex_none()
+                .on_click(cx.listener(move |workspace, _, window, cx|
+                {
+                    workspace.change_surface_openings(Some(index), window, cx);
+                }));
+            panel = panel.child(div().w_full().flex().items_end().gap_1()
+                .child(input.render().flex_1()).child(remove));
         }
         panel.when(self.draft.openings.len() < 8, |panel| panel.child(
             control("surface-open-add", "개구 추가", 140)

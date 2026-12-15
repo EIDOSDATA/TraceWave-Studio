@@ -50,6 +50,11 @@ impl SurfaceEditor
         {
             return false;
         }
+        self.resume_focus = window.focused(cx).filter(|focus|
+        {
+            self.draft.openings.iter().chain(self.draft.notes.values()).chain([&self.draft.reason])
+                .any(|input| &input.handle() == focus)
+        });
         self.departure = Some(action);
         self.stay_focus.focus(window, cx);
         cx.notify();
@@ -109,7 +114,18 @@ impl Workspace
         if let Some(editor) = &mut self.surface_editor
         {
             editor.departure = None;
-            editor.focus_input(window, cx);
+            if editor.review.is_some()
+            {
+                editor.action_focus.focus(window, cx);
+            }
+            else if let Some(focus) = editor.resume_focus.take()
+            {
+                focus.focus(window, cx);
+            }
+            else
+            {
+                editor.focus_input(window, cx);
+            }
             cx.notify();
         }
     }

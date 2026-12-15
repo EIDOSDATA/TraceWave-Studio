@@ -8,7 +8,7 @@ use gpui::{Context, Div, Role, Stateful, Window, div, prelude::*, px, relative, 
 pub(super) fn area() -> Div
 {
     div().flex().flex_col().gap_2().min_w_0().border_1().border_color(rgb(0xd0d8e3))
-        .bg(rgb(0xffffff)).p_3().rounded(px(4.))
+        .bg(rgb(0xffffff)).p_2().rounded(px(4.))
 }
 
 impl SurfaceEditor
@@ -23,22 +23,37 @@ impl SurfaceEditor
         {
             return dialog.child(self.confirmation(action, cx));
         }
+        let (preview, notice) = self.opening_preview(cx);
         let (source, middle, right) = if self.review.is_some()
         {
-            (area().child(self.source_summary()), self.comparison(), self.extent().child(self.opening_preview(cx)))
+            (area().child(self.source_summary()), self.comparison(), self.extent().child(preview))
         }
         else
         {
-            (self.records(cx), self.dimensions(cx), self.options(cx))
+            (self.records(cx), self.dimensions(cx), self.options(preview, cx))
         };
-        let columns = div().w_full().flex().items_start().gap_3();
-        let content = if window.viewport_size().width < px(1024.)
+        let columns = div().w_full().flex().items_start().gap_2();
+        let width = window.viewport_size().width;
+        let content = if width < px(760.)
         {
             columns.flex_col().child(source.w_full()).child(middle.w_full()).child(right.w_full())
         }
+        else if width < px(900.)
+        {
+            columns.child(div().flex_1().min_w_0().flex().flex_col().gap_2().child(source).child(middle))
+                .child(right.w(relative(0.5)))
+        }
         else
         {
-            columns.child(source.w(relative(0.25))).child(middle.flex_1()).child(right.w(relative(0.36)))
+            let (list_width, option_width) = if width < px(1160.)
+            {
+                (0.27, 0.38)
+            }
+            else
+            {
+                (0.25, 0.36)
+            };
+            columns.child(source.w(relative(list_width))).child(middle.flex_1()).child(right.w(relative(option_width)))
         };
         let status = match (&self.applied, &self.review)
         {
@@ -47,9 +62,13 @@ impl SurfaceEditor
             (_, Some(_)) => "검토 완료 · 저장한 원본과 변경 내용을 확인하십시오.".to_owned(),
             _ => "미적용 입력 · 표시와 출력, 해석 포함 범위를 따로 확인하십시오.".to_owned(),
         };
-        dialog.child(crate::heading("surface-title", "표면층과 개구".into()))
-            .child(label("surface-project", format!("{} · 저장 개정 {}", self.title, self.source.revision)))
-            .child(div().id("surface-scroll").w_full().min_h_0().flex_1().pr_2()
+        dialog.child(div().w_full().flex().flex_wrap().items_center().gap_2()
+            .child(crate::heading("surface-title", "표면층과 개구".into()))
+            .child(label("surface-project", format!("{} · 저장 개정 {}", self.title, self.source.revision))
+                .min_w_0().max_w_full()))
+            .when_some(notice, |dialog, notice| dialog.child(notice))
+            .child(div().id("surface-scroll").accessibility_id("surface-scroll").role(Role::Group)
+                .aria_label("표면층 원본과 변경 내용 및 개구 배치").w_full().min_h_0().flex_1().pr_2()
                 .overflow_y_scroll().track_scroll(&self.scroll).child(content))
             .child(div().id("surface-status").accessibility_id("surface-status").role(Role::Status)
                 .aria_label(status.clone()).text_sm().child(status))
