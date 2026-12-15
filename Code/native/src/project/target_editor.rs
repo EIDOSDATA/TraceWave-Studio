@@ -1,5 +1,6 @@
 //! @brief 공개 목표 편집의 조회, 명시 변경과 정착한 명령 영수증을 처리한다.
 
+mod criterion_limits;
 mod domain;
 mod fields;
 mod presets;

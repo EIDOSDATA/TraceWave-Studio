@@ -1,11 +1,13 @@
 //! @brief 저장 목표의 성능 지표, 조건과 평가 상태를 Rust 원본에서 조회한다.
 
-use super::{BandDraft, TargetBandView, Workspace, field, label, named_control, rows, text};
+use super::{BandDraft, TargetBandView, Workspace, field, label, rows, text};
 use crate::{note::Note, workspace::{scroll_focus, scroll_focus_if}};
-use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Entity, FocusHandle, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, Result};
 
+mod editor;
+mod navigation;
 mod table;
 
 pub(super) const METRICS: [(&str, &str); 4] = [
@@ -15,7 +17,7 @@ pub(super) const METRICS: [(&str, &str); 4] = [
     ("fractional_bandwidth", "비대역폭"),
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode
 {
     Absent,
@@ -97,6 +99,7 @@ struct CriterionDraft
 
 pub(super) struct CriteriaDraft
 {
+    target_name: String,
     metrics: [CriterionDraft; METRICS.len()],
     pub(super) actions_anchor: ScrollAnchor,
     _scroll_focus: Subscription,
@@ -112,10 +115,8 @@ impl CriteriaDraft
         let draft = &self.metrics[index];
         match draft.mode
         {
-            Mode::Absent => Some(draft.choices[0].clone()),
-            Mode::Missing => Some(draft.choices[1].clone()),
-            Mode::Value if key == "mode" => Some(draft.choices[2].clone()),
-            Mode::Value => Some(draft.input.read(cx).focus.clone()),
+            Mode::Value if key != "mode" => Some(draft.input.read(cx).focus.clone()),
+            mode => Some(draft.choices[mode.index()].clone()),
         }
     }
 
@@ -128,9 +129,8 @@ impl CriteriaDraft
         }).unwrap_or(&self.metrics[0]);
         match draft.mode
         {
-            Mode::Absent => draft.choices[0].clone(),
-            Mode::Missing => draft.choices[1].clone(),
             Mode::Value => draft.input.read(cx).focus.clone(),
+            mode => draft.choices[mode.index()].clone(),
         }
     }
 
@@ -146,7 +146,10 @@ impl CriteriaDraft
             let base = 120 + index as isize * 5;
             let input = cx.new(|cx| Note::new(format!("target-criteria-input-{metric}"), format!("{title} 한계"), cx)
                 .with_tab_index(base + 3).with_value(initial_value.clone()));
-            let choices = std::array::from_fn(|choice| cx.focus_handle().tab_index(base + choice as isize).tab_stop(true));
+            let choices = std::array::from_fn(|choice|
+            {
+                cx.focus_handle().tab_index(base + choice as isize).tab_stop(choice == mode.index())
+            });
             let anchor = ScrollAnchor::for_handle(scroll.clone());
             let input_focus = input.read(cx).focus.clone();
             let scroll_focus = std::array::from_fn(|choice| {
@@ -164,54 +167,14 @@ impl CriteriaDraft
         });
         let actions_anchor = ScrollAnchor::for_handle(scroll);
         let scroll_focus = scroll_focus(reason, &actions_anchor, window, cx);
-        let initial_choice = match metrics[0].mode
+        metrics[0].choices[metrics[0].mode.index()].focus(window, cx);
+        Self
         {
-            Mode::Absent => 0,
-            Mode::Missing => 1,
-            Mode::Value => 2,
-        };
-        metrics[0].choices[initial_choice].focus(window, cx);
-        Self { metrics, actions_anchor, _scroll_focus: scroll_focus }
-    }
-
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Div
-    {
-        div().w_full().flex().flex_wrap().gap_2().children(self.metrics.iter().enumerate().map(|(index, draft)| {
-            let (metric, title) = METRICS[index];
-            let condition = if draft.unit == "1"
-            {
-                "비율"
-            }
-            else
-            {
-                draft.unit.as_str()
-            };
-            let modes = div().flex().flex_wrap().gap_1().children([Mode::Absent, Mode::Missing, Mode::Value]
-                .into_iter().enumerate().map(|(position, mode)|
-                {
-                    let selected = draft.mode == mode;
-                    let (mark, toggled) = if selected
-                    {
-                        ("●", gpui::accesskit::Toggled::True)
-                    }
-                    else
-                    {
-                        ("○", gpui::accesskit::Toggled::False)
-                    };
-                    let caption = format!("{mark} {}", mode.label());
-                    named_control(format!("target-criteria-mode-{metric}-{}", mode.key()), caption,
-                        120 + index as isize * 5 + position as isize)
-                        .px_1().track_focus(&draft.choices[position]).role(Role::RadioButton)
-                        .aria_label(format!("{title} {}", mode.label())).aria_selected(selected).aria_toggled(toggled)
-                        .when(selected, |button| button.border_color(rgb(0x1464ce)).bg(rgb(0xdceaf8)))
-                        .on_click(cx.listener(move |view, _, window, cx| view.set_criterion_mode(index, mode, window, cx)))
-                }));
-            div().id(format!("target-criteria-draft-{metric}")).anchor_scroll(Some(draft.anchor.clone()))
-                .accessibility_id(format!("target-criteria-draft-{metric}")).role(Role::Group)
-                .aria_label(title).flex_1().min_w(px(360.)).flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
-                .child(label(format!("target-criteria-draft-{metric}-condition"), format!("{title} · {} · {condition}", draft.operator)))
-                .child(modes).when(draft.mode == Mode::Value, |card| card.child(draft.input.clone()))
-        }))
+            target_name: text(field(fields, "name")).to_owned(),
+            metrics,
+            actions_anchor,
+            _scroll_focus: scroll_focus,
+        }
     }
 
     /// @brief 바뀐 기준과 직접 입력 방식의 한계만 검증 요청에 포함한다.
@@ -236,33 +199,5 @@ impl CriteriaDraft
             }
         }
         Ok(changed)
-    }
-}
-
-impl Workspace
-{
-    fn set_criterion_mode(&mut self, index: usize, mode: Mode, window: &mut Window, cx: &mut Context<Self>)
-    {
-        if let Some(band) = &mut self.target_band
-        {
-            if let Some(criteria) = band.draft.as_mut().and_then(BandDraft::criteria_mut)
-            {
-                let draft = &mut criteria.metrics[index];
-                if draft.mode == Mode::Value && draft.input.read(cx).committed_value().is_none()
-                {
-                    band.edit_error = Some("한계의 입력 조합을 마친 뒤 지정 방식을 바꾸십시오.".to_owned());
-                    draft.input.read(cx).focus.clone().focus(window, cx);
-                    cx.notify();
-                    return;
-                }
-                draft.mode = mode;
-                band.edit_error = None;
-                if mode == Mode::Value
-                {
-                    draft.input.read(cx).focus.clone().focus(window, cx);
-                }
-                cx.notify();
-            }
-        }
     }
 }
