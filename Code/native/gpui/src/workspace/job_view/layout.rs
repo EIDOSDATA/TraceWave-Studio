@@ -1,7 +1,7 @@
 //! @brief 작업표와 선택한 작업을 중앙에 놓고 입력 개정과 조회 근거는 오른쪽에서 보여 준다.
 
 use super::*;
-use gpui::KeyDownEvent;
+use crate::workspace::row_navigation;
 use selection::Page;
 
 impl JobView
@@ -92,9 +92,16 @@ impl JobView
     fn table(&self, page: &Page<'_>, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let symbols = !crate::preferences::current(cx).hide_status_symbols;
+        let count = page.rows.len();
         div().id("job-list").accessibility_id("job-list").role(Role::Group).aria_label("접수된 작업")
             .w_full().min_w_0().flex().flex_col().border_1().border_color(rgb(0xd5deea))
-            .on_key_down(cx.listener(move_job_focus))
+            .on_key_down(cx.listener(move |workspace, event, window, cx|
+            {
+                if let Some(view) = &workspace.jobs
+                {
+                    row_navigation::move_focus(&view.rows, count, event, window, cx);
+                }
+            }))
             .child(div().id("job-list-columns").accessibility_id("job-list-columns").role(Role::Group)
                 .aria_label("작업, 입력 개정, 현재 단계, 상태, 동작").px_2().py_1().bg(rgb(0xe8eff7))
                 .child(columns(["작업", "입력 개정", "현재 단계", "상태", "동작"])))
@@ -170,34 +177,4 @@ fn columns(cells: [&str; 5]) -> Div
         {
             div().col_span(span).min_w_0().child(text.to_owned())
         }))
-}
-
-/// @brief 방향키와 Home·End는 같은 페이지 안에서 탐색하고 Enter나 Space로만 상세를 연다.
-fn move_job_focus(workspace: &mut Workspace, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Workspace>)
-{
-    let modifiers = event.keystroke.modifiers;
-    if modifiers.alt || modifiers.control || modifiers.platform || modifiers.shift
-    {
-        return;
-    }
-    let Some(view) = workspace.jobs.as_ref() else
-    {
-        return;
-    };
-    let Some(index) = view.rows.iter().position(|target| target.handle().is_focused(window)) else
-    {
-        return;
-    };
-    let key = event.keystroke.key.as_str();
-    if !matches!(key, "up" | "down" | "home" | "end")
-    {
-        return;
-    }
-    let jobs = workspace.project.desktop_job_list();
-    let page = Page::read(&jobs, view.filter, view.offset, view.selected);
-    if let Some(next) = selection::destination(index, page.rows.len(), key)
-    {
-        view.rows[next].focus(window, cx);
-    }
-    cx.stop_propagation();
 }

@@ -1,6 +1,6 @@
 //! @brief 선택된 작업의 페이지, 개정, 실제 종료와 원본 열기 조건을 검증한다.
 
-use super::selection::{Page, Source, can_cancel, cancel_state, destination, matches_detail, revision_relation, source};
+use super::selection::{Page, Source, can_cancel, cancel_state, matches_detail, revision_relation, source};
 use super::{Filter, PAGE_SIZE, event_details, row_action};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -42,22 +42,14 @@ fn selected_job_follows_its_id_across_pages_and_filter_exit()
     assert_eq!(finished.selected_row, Some(PAGE_SIZE - 1));
 }
 
-/// @brief 빈 목록과 마지막 불완전한 페이지에서 없는 행으로 초점을 이동하지 않는다.
+/// @brief 빈 작업 목록은 이전에 선택한 행과 페이지를 유지하지 않는다.
 #[test]
-fn keyboard_focus_cannot_land_on_a_missing_job()
+fn empty_page_clears_missing_job_and_offset()
 {
     let empty = Page::read(&[], Filter::Active, usize::MAX, Some(Uuid::from_u128(5)));
     assert!(empty.rows.is_empty());
     assert!(empty.selected.is_none());
     assert_eq!(empty.offset, 0);
-    assert_eq!(destination(0, 0, "end"), None);
-    assert_eq!(destination(0, 2, "down"), Some(1));
-    assert_eq!(destination(1, 2, "up"), Some(0));
-    assert_eq!(destination(1, 2, "down"), None);
-    assert_eq!(destination(0, 2, "up"), None);
-    assert_eq!(destination(0, 2, "end"), Some(1));
-    assert_eq!(destination(1, 2, "home"), Some(0));
-    assert_eq!(destination(0, 2, "enter"), None);
 }
 
 /// @brief 요청 접수와 종료, 강제 중단을 서로 구분하고 늦은 명령으로 중복 취소하지 않는다.

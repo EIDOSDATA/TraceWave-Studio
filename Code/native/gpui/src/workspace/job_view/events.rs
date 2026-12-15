@@ -14,7 +14,7 @@ use serde_json::Value;
 use tracewave_core::Project;
 use uuid::Uuid;
 
-use super::{FocusTarget, Workspace, context, control, diagnostics, event_details, identity, label, log, reference, section_title, selection, state, text};
+use super::{FocusTarget, Workspace, context, control, diagnostics, event_details, identity, label, log, reference, section_title, state, text};
 use crate::note::Note;
 use crate::workspace::named_control_frame;
 

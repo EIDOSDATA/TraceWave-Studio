@@ -1,6 +1,7 @@
 //! @brief 중앙에서 영속 이벤트를 검색하고 오른쪽 속성에서 작업의 현재 상태를 별도로 읽는다.
 
 use super::*;
+use crate::workspace::row_navigation;
 
 impl EventView
 {
@@ -92,9 +93,17 @@ impl EventView
     /// @brief 선택한 행을 식별자로 구분하고 실행 버튼에 현재 선택과 네 열의 내용을 함께 알린다.
     fn table(&self, cx: &mut Context<Workspace>) -> Div
     {
+        let count = self.rows.len().saturating_sub(self.offset).min(PAGE_SIZE);
         let table = div().id("job-events-table").accessibility_id("job-events-table")
             .role(Role::Group).aria_label("저장된 작업 이벤트").min_w_0().w_full().flex().flex_col()
-            .border_1().border_color(rgb(0xd5deea)).on_key_down(cx.listener(move_focus))
+            .border_1().border_color(rgb(0xd5deea))
+            .on_key_down(cx.listener(move |workspace, event, window, cx|
+            {
+                if let Some(events) = workspace.jobs.as_ref().and_then(|jobs| jobs.events.as_ref())
+                {
+                    row_navigation::move_focus(&events.targets, count, event, window, cx);
+                }
+            }))
             .child(div().id("job-events-columns").accessibility_id("job-events-columns")
                 .role(Role::Group).aria_label("UTC 시각, 범위, 단계, 설명").px_2().py_1().bg(rgb(0xe8eff7))
                 .child(columns(["UTC 시각", "범위", "단계", "설명"])))
@@ -188,32 +197,4 @@ fn columns(values: [&str; 4]) -> Div
         {
             div().col_span(span).min_w_0().child(text.to_owned())
         }))
-}
-
-/// @brief 방향키와 Home·End는 현재 페이지의 초점만 바꾸고 선택은 실행할 때까지 유지한다.
-fn move_focus(workspace: &mut Workspace, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Workspace>)
-{
-    let modifiers = event.keystroke.modifiers;
-    if modifiers.alt || modifiers.control || modifiers.platform || modifiers.shift
-    {
-        return;
-    }
-    let Some(events) = workspace.jobs.as_ref().and_then(|jobs| jobs.events.as_ref()) else
-    {
-        return;
-    };
-    let Some(index) = events.targets.iter().position(|target| target.handle().is_focused(window)) else
-    {
-        return;
-    };
-    let key = event.keystroke.key.as_str();
-    if matches!(key, "up" | "down" | "home" | "end")
-    {
-        let count = events.rows.len().saturating_sub(events.offset).min(PAGE_SIZE);
-        if let Some(next) = selection::destination(index, count, key)
-        {
-            events.targets[next].focus(window, cx);
-        }
-        cx.stop_propagation();
-    }
 }

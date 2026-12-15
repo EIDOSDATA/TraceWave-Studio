@@ -2,6 +2,7 @@
 
 use super::*;
 use navigation::Action;
+use crate::workspace::row_navigation;
 
 impl ProblemView
 {
@@ -75,7 +76,15 @@ impl ProblemView
         }
         let end = (self.offset + PAGE_SIZE).min(rows.len());
         let revision_short = revision.simple().to_string();
+        let count = end.saturating_sub(self.offset);
         let mut list = div().min_w_0().w_full().flex().flex_col()
+            .on_key_down(cx.listener(move |workspace, event, window, cx|
+            {
+                if let Some(view) = &workspace.problems
+                {
+                    row_navigation::move_focus(&view.row_focus, count, event, window, cx);
+                }
+            }))
             .child(div().id("problems-columns").accessibility_id("problems-columns").role(Role::Group)
                 .aria_label("상태, 대상, 이유, 검사 입력, 행동").px_2().py_1().bg(rgb(0xe8eff7))
                 .child(problem_columns(["상태", "대상", "이유", "검사 입력", "행동"])));
@@ -93,6 +102,7 @@ impl ProblemView
                 .w_full().rounded_none().border_color(rgb(0xdce4ef)).py_2()
                 .when(index % 2 == 0, |button| button.bg(rgb(0xffffff)))
                 .when(selected, |button| button.bg(rgb(0xe5f0ff)).aria_label(format!("{title} · 선택됨")))
+                .focus(|button| button.border_color(rgb(0x1464ce)))
                 .child(problem_columns([severity(row), &subject, message(row), &revision_short[..8], action]));
             list = list.child(self.row_focus[index].track(self.bind(button, None, cx, move |workspace, jump, window, cx|
             {
@@ -101,14 +111,16 @@ impl ProblemView
         }
         let help = if current
         {
-            "클릭 또는 공백 키로 선택하고 Enter로 입력란이나 기판 위치를 엽니다."
+            "↑ ↓ 행 이동 · Home과 End로 처음과 끝 이동 · 클릭 또는 공백 키로 선택 · Enter로 실행"
         }
         else
         {
             "이전 검사입니다. Enter로 현재 편집 개정을 다시 검사하십시오."
         };
-        panel.child(list).child(self.paging(end, cx))
-            .child(label("problems-help", help.to_owned()).px_2().py_1().bg(rgb(0xeaf3ff)))
+        let footer = div().min_w_0().flex().flex_wrap().items_center().justify_between().gap_2()
+            .child(self.paging(end, cx))
+            .child(label("problems-help", help.to_owned()).min_w_0().px_2().py_1().bg(rgb(0xeaf3ff)));
+        panel.child(list).child(footer)
     }
 
     /// @brief 검사 목적을 바꾸거나 다시 선택하면 검사 버튼으로 돌아간다.
@@ -251,13 +263,13 @@ impl ProblemView
     }
 }
 
-/// @brief 승인 시안의 머리글과 문제 행에 같은 열 폭을 적용한다.
+/// @brief 머리글과 본문에서 상태·검사 입력·행동의 폭을 맞추고 남은 폭은 긴 사유에 배정한다.
 fn problem_columns([status, target, reason, revision, action]: [&str; 5]) -> Div
 {
     div().w_full().flex().items_start().gap_2().text_sm()
-        .child(div().w(relative(0.13)).min_w_0().child(status.to_owned()))
+        .child(div().w(relative(0.10)).min_w_0().child(status.to_owned()))
         .child(div().w(relative(0.23)).min_w_0().truncate().child(target.to_owned()))
         .child(div().flex_1().min_w_0().child(reason.to_owned()))
-        .child(div().w(relative(0.15)).min_w_0().child(revision.to_owned()))
-        .child(div().w(relative(0.16)).min_w_0().child(action.to_owned()))
+        .child(div().w(relative(0.12)).min_w_0().child(revision.to_owned()))
+        .child(div().w(relative(0.13)).min_w_0().child(action.to_owned()))
 }

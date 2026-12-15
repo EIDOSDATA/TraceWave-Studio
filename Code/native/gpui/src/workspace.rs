@@ -39,6 +39,7 @@ mod problems_view;
 mod rule_names;
 mod project_bar;
 mod review_layout;
+mod row_navigation;
 mod solver_conditions;
 mod solver_run;
 mod stack_editor;

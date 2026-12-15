@@ -41,23 +41,6 @@ impl<'a> Page<'a>
     }
 }
 
-/// @brief 키보드로 행만 탐색할 때는 상세 선택을 바꾸거나 작업을 실행하지 않는다.
-pub(super) fn destination(index: usize, count: usize, key: &str) -> Option<usize>
-{
-    if index >= count
-    {
-        return None;
-    }
-    match key
-    {
-        "up" => index.checked_sub(1),
-        "down" if index + 1 < count => Some(index + 1),
-        "home" => Some(0),
-        "end" => count.checked_sub(1),
-        _ => None,
-    }
-}
-
 /// @brief 취소 가능 표식이 있어도 이미 취소 요청 중이거나 종료한 작업은 다시 접수하지 않는다.
 pub(super) fn can_cancel(row: &Value) -> bool
 {
