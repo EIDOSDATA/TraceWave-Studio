@@ -1089,7 +1089,7 @@ impl Render for Workspace
             let (contents, inspector) = if self.pane == Pane::SolverReview
             {
                 let (body, inspector) = conditions.render_solver_review(
-                    &self.title, saved_is_current, self.solver_execution.as_ref(), cx,
+                    &self.title, saved_is_current, self.solver_execution.as_ref(), window, cx,
                 );
                 (view.child(body), inspector)
             }

@@ -33,7 +33,7 @@ fn minimum_dielectric(report: &Value) -> Option<f64>
 }
 
 /// @brief 급전 간극은 코어의 계산 구간 순서를 유지하며 원호 선폭과 곡선 오차를 혼동하지 않는다.
-pub(super) fn local_features(report: &Value) -> Div
+pub(super) fn local_features(report: &Value, mut gap: impl FnMut(usize, usize, &str, String) -> Div) -> Div
 {
     let mesh = &report["mesh"];
     let intervals = rows(&mesh["interval_report"]["intervals"]);
@@ -43,15 +43,15 @@ pub(super) fn local_features(report: &Value) -> Div
         .child(heading("국부 특징"))
         .child(value("solver-review-mesh-curve", format!("곡선 근사 허용오차 {tolerance}")))
         .child(value("solver-review-dielectric", format!("최소 유전체 두께 {thickness}")));
-    for (index, interval) in intervals.iter().filter(|row| row["kind"] == "feed_gap").enumerate()
+    let mut ports = rows(&report["model"]["included"]).iter().filter(|entry| entry["role"] == "port");
+    for (number, (index, interval)) in intervals.iter().enumerate().filter(|(_, row)| row["kind"] == "feed_gap").enumerate()
     {
         let width = shown(&interval["width_mm"], "mm");
         let axis = text(&interval["axis"]).to_uppercase();
-        let cells = shown(&interval["cells"], "개");
-        let caption = format!("급전 {} 간극 {width} · {axis}축 · 겹치는 셀 {cells}", index + 1);
-        panel = panel.child(label(format!("solver-review-feed-gap-{index}"), caption)
-            .text_size(px(13.)).line_height(px(19.)).text_color(rgb(INK))
-            .border_t_1().border_color(rgb(DIVIDER)).pt_2());
+        let cells = shown(&interval["cells"], "");
+        let name = ports.next().map(|port| text(&port["name"])).unwrap_or_default();
+        let metrics = format!("{width} · {axis}축 · 겹치는 셀 {cells}개");
+        panel = panel.child(gap(number, index, name, metrics));
     }
     panel
 }

@@ -163,7 +163,7 @@ fn rectangle(value: &Value) -> Option<[f64; 4]>
 }
 
 /// @brief 계산 영역을 줄여야 하는 작은 창에서는 국부 특징을 그림 아래로 내린다.
-pub(super) fn plot(report: &Value) -> Div
+pub(super) fn plot(report: &Value, gap: impl FnMut(usize, usize, &str, String) -> Div) -> Div
 {
     let Some(drawing) = MeshDrawing::read(report) else
     {
@@ -178,7 +178,7 @@ pub(super) fn plot(report: &Value) -> Div
             .child(canvas(|_, _, _| (), move |bounds, _, window, _| drawing.paint(window, bounds)).size_full()))
         .child(label("solver-review-xy-legend", "초록 유전체 · 주황 도체 · 적갈색 급전 · 파랑 계산 격자선".to_owned()));
     div().flex().flex_wrap().gap_3().child(plot)
-        .child(properties::local_features(report).min_w_0().flex_basis(px(210.)).flex_grow(1.))
+        .child(properties::local_features(report, gap).min_w_0().flex_basis(px(210.)).flex_grow(1.))
 }
 
 /// @brief 각 축의 인접 선 사이 구간만 세고 축 하나라도 불완전하면 셀 수를 미정으로 둔다.

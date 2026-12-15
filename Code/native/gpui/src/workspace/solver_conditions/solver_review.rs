@@ -7,6 +7,7 @@ use crate::workspace::{FocusTarget, solver_run::SolverExecution};
 use gpui::{Context, Div, Role, SharedString, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 
+mod gap;
 mod loss;
 mod navigation;
 
@@ -23,6 +24,7 @@ pub(super) struct InputReview
     materials: FocusTarget,
     loss: FocusTarget,
     plot: FocusTarget,
+    gaps: Vec<FocusTarget>,
     resources: FocusTarget,
     detail: FocusTarget,
     study: FocusTarget,
@@ -65,6 +67,7 @@ impl InputReview
             materials: FocusTarget::new(35, window, cx),
             loss: FocusTarget::new(35, window, cx),
             plot: FocusTarget::new(36, window, cx),
+            gaps: Vec::new(),
             resources: FocusTarget::new(37, window, cx),
             detail: FocusTarget::new(38, window, cx),
             study: FocusTarget::new(39, window, cx),
@@ -78,9 +81,13 @@ impl InputReview
     }
 
     /// @brief 자원 표를 모두 읽은 뒤 축별 상세 단추와 상단 연구 명령으로 이동한다.
-    fn mesh(&self, report: &Value, cx: &mut Context<Workspace>) -> Div
+    fn mesh(&self, report: &Value, source: Option<gap::Source>, cx: &mut Context<Workspace>) -> Div
     {
-        let plot = review_group("solver-review-mesh-plot-focus", "계산 격자와 형상").child(mesh_review::plot(report));
+        let drawing = mesh_review::plot(report, |number, index, name, metrics|
+        {
+            gap::button(source, self.gaps.get(number), number, index, name, metrics, cx)
+        });
+        let plot = review_group("solver-review-mesh-plot-focus", "계산 격자와 형상").child(drawing);
         let resources = review_group("solver-review-mesh-resources-focus", "해석 자원과 세부 격자")
             .child(mesh_review::resources(report));
         let detail = control("solver-review-mesh-detail", "축별 격자와 경계 열기", 38)
@@ -102,8 +109,8 @@ impl InputReview
 impl ConditionsView
 {
     /// @brief 실행 준비와 구분한 입력 검사, 실제 지원 범위와 출처를 보여 준다.
-    pub(in crate::workspace) fn render_solver_review(&self, project_name: &SharedString, saved_is_current: bool,
-        execution: Option<&SolverExecution>, cx: &mut Context<Workspace>) -> (Div, Div)
+    pub(in crate::workspace) fn render_solver_review(&mut self, project_name: &SharedString, saved_is_current: bool,
+        execution: Option<&SolverExecution>, window: &mut Window, cx: &mut Context<Workspace>) -> (Div, Div)
     {
         let current = self.revision().zip(self.selected);
         let condition = rows(&self.report["saved"]).iter().find(|row| uuid(&row["id"]) == self.selected && self.selected.is_some());
@@ -124,9 +131,15 @@ impl ConditionsView
         let right = input_source(project_name, self.report["revision_id"].as_str(), checked);
         if mesh
         {
+            let count = checked.map_or(0, |report|
+            {
+                rows(&report["mesh"]["interval_report"]["intervals"]).iter()
+                    .filter(|row| row["kind"] == "feed_gap").count()
+            });
+            self.review.gaps.resize_with(count, || FocusTarget::new(36, window, cx));
             let body = match checked
             {
-                Some(report) => return (panel.child(self.review.mesh(report, cx)), mesh_review::features(report)),
+                Some(report) => return (panel.child(self.review.mesh(report, self.gap_source(), cx)), mesh_review::features(report)),
                 None if current.is_some() && saved_is_current && preview.is_none() => panel.child(
                     review_message("solver-review-mesh-waiting", Role::Status, "현재 입력 검사 뒤 계산 격자와 자원을 볼 수 있습니다.".to_owned())),
                 None => panel.child(self.input_overview(None, condition, preview, saved_is_current, cx)),
