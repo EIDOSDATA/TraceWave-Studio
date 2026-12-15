@@ -2,13 +2,24 @@
 
 use super::{
     Command, DesktopShortcuts, PreferencesView, controls::{self, CAPTURE, COMMAND, HINTS, RESTORE, SCOPE},
-    feedback::key_status, search::{self, Scope},
+    feedback::{Reference, key_status}, search::{self, Scope},
 };
 use super::super::{SystemColors, accessibility::{system_frame, system_label}, toggle};
 use gpui::{Context, Div, Role, div, prelude::*, px, rgb};
 
 impl PreferencesView
 {
+    /// @brief 행과 선택 요약이 같은 시점의 단축키를 가리키도록 한다.
+    fn key_reference(&self) -> Reference
+    {
+        match self.saved
+        {
+            None => Reference::ReadOnly,
+            Some(value) if self.status.changed_elsewhere() => Reference::Applied(value.shortcuts),
+            Some(value) => Reference::Stored(value.shortcuts),
+        }
+    }
+
     /// @brief 좁은 창에서는 적용 범위가 검색 입력 아래로 내려오게 한다.
     fn key_filters(&self, colors: Option<SystemColors>, cx: &mut Context<Self>) -> Div
     {
@@ -59,7 +70,7 @@ impl PreferencesView
             let order = COMMAND + index as isize;
             let key = command.shortcut(keys);
             let selected = command == self.shortcut_selection;
-            let status = key_status(command, self.saved.map(|value| value.shortcuts), keys, self.keyboard.rejection.as_ref());
+            let status = key_status(command, self.key_reference(), keys, self.keyboard.rejection.as_ref());
             let selection = if selected
             {
                 " · 선택됨"
@@ -116,10 +127,9 @@ impl PreferencesView
         let header = format!("선택한 명령 · {title} · {}", command.shortcut(keys));
         let mut summary = div().min_w_0().flex().flex_wrap().items_center().justify_between().gap_1()
             .child(system_label("preferences-shortcut-selection", header, colors));
-        if let Some(saved) = self.saved
+        if let Some(comparison) = self.key_reference().summary(command)
         {
-            summary = summary.child(system_label("preferences-shortcut-saved", format!("저장값 {} · 기본값 {}",
-                command.shortcut(saved.shortcuts), command.shortcut(DesktopShortcuts::default())), colors));
+            summary = summary.child(system_label("preferences-shortcut-saved", comparison, colors));
         }
         let pane = div().min_w_0().flex().flex_col().gap_2().pt_1().child(summary);
         if command.number(keys).is_none()

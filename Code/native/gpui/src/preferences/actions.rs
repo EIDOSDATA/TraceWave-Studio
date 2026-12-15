@@ -122,17 +122,25 @@ impl PreferencesView
             "닫기"
         };
         let cancel = button("preferences-cancel", cancel_title, 1);
+        let apply_title = if dirty && self.status.changed_elsewhere() && !self.writing
+        {
+            "저장 재시도"
+        }
+        else
+        {
+            "설정 적용"
+        };
         let apply = if colors.is_none() && dirty && !self.writing
         {
-            crate::workspace::control_frame_base(self.commands.key("preferences-apply"), "설정 적용", 27)
-                .track_focus(&self.commands.footer[2]).child("설정 적용")
+            crate::workspace::control_frame_base(self.commands.key("preferences-apply"), apply_title, 27)
+                .track_focus(&self.commands.footer[2]).child(apply_title)
                 .bg(rgb(0x1464ce)).border_1().border_color(rgb(0x1464ce)).text_color(rgb(0xffffff))
                 .hover(|style| style.bg(rgb(0x1157b3)))
                 .focus(|style| style.underline().border_color(rgb(0x20344c)))
         }
         else
         {
-            button("preferences-apply", "설정 적용", 2)
+            button("preferences-apply", apply_title, 2)
                 .when(colors.is_none(), |item| item.text_color(rgb(0x50657c)))
         };
         let actions = actions

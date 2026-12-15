@@ -161,7 +161,7 @@ fn query_tracks_composition_and_round_trips()
 #[test]
 fn rejected_key_keeps_the_pending_assignment_and_names_its_owner()
 {
-    use super::feedback::{Rejection, key_status};
+    use super::feedback::{Reference, Rejection, key_status};
 
     let draft = Command::Rename.with_key(user(), 5);
     let conflict = Rejection::Occupied { command: Command::Rename, owner: Command::Region, key: 7 };
@@ -172,27 +172,27 @@ fn rejected_key_keeps_the_pending_assignment_and_names_its_owner()
     }
     assert!(!notice.contains("E_CONFLICT"));
     assert!(detail.contains("E_CONFLICT"));
-    let status = key_status(Command::Rename, Some(user()), draft, Some(&conflict));
+    let status = key_status(Command::Rename, Reference::Stored(user()), draft, Some(&conflict));
     assert!(status.contains("기존 F4"));
     assert!(status.contains("영역 간 이동 사용 중"));
-    assert_eq!(key_status(Command::Rename, Some(user()), draft, None), "미적용 · 기존 F4");
-    assert_eq!(key_status(Command::Region, Some(user()), draft, Some(&conflict)), "F7 유지");
-    assert_eq!(key_status(Command::Palette, Some(user()), draft, Some(&conflict)), "저장됨");
-    assert_eq!(key_status(Command::Save, Some(user()), draft, Some(&conflict)), "고정 키");
+    assert_eq!(key_status(Command::Rename, Reference::Stored(user()), draft, None), "미적용 · 기존 F4");
+    assert_eq!(key_status(Command::Region, Reference::Stored(user()), draft, Some(&conflict)), "F7 유지");
+    assert_eq!(key_status(Command::Palette, Reference::Stored(user()), draft, Some(&conflict)), "저장됨");
+    assert_eq!(key_status(Command::Save, Reference::Stored(user()), draft, Some(&conflict)), "고정 키");
 }
 
 /// @brief 충돌 상대도 미적용 값이면 두 명령에서 모두 원래 키를 확인할 수 있다.
 #[test]
 fn changed_owner_keeps_its_previous_key_during_conflict()
 {
-    use super::feedback::{Rejection, key_status};
+    use super::feedback::{Reference, Rejection, key_status};
 
     let draft = Command::Region.with_key(user(), 9);
     let conflict = Rejection::Occupied { command: Command::Rename, owner: Command::Region, key: 9 };
-    let status = key_status(Command::Region, Some(user()), draft, Some(&conflict));
+    let status = key_status(Command::Region, Reference::Stored(user()), draft, Some(&conflict));
     assert!(status.contains("기존 F7"));
     assert!(status.contains("F9 유지"));
-    assert_eq!(key_status(Command::Region, Some(draft), draft, None), "저장됨");
+    assert_eq!(key_status(Command::Region, Reference::Stored(draft), draft, None), "저장됨");
 }
 
 /// @brief 원본을 읽을 수 없을 때 대체 표시한 값은 저장된 키로 안내하지 않는다.
@@ -201,7 +201,7 @@ fn unavailable_settings_have_no_saved_binding()
 {
     for command in Command::ALL
     {
-        assert_eq!(super::feedback::key_status(command, None, user(), None), "읽기 전용");
+        assert_eq!(super::feedback::key_status(command, super::feedback::Reference::ReadOnly, user(), None), "읽기 전용");
     }
 }
 
@@ -214,4 +214,27 @@ fn shortened_context_preserves_full_search_terms()
         assert!(search::matches(Command::Region, Scope::Studio, query, user(), user()));
         assert!(!search::matches(Command::Rename, Scope::All, query, user(), user()));
     }
+}
+
+/// @brief 외부 변경이 감지된 동안 초안을 되돌리거나 다른 키와 충돌해도 저장됨으로 표시하지 않는다.
+#[test]
+fn external_change_distinguishes_applied_keys_from_disk()
+{
+    use super::feedback::{Reference, Rejection, key_status};
+
+    let applied = Reference::Applied(user());
+    let draft = Command::Rename.with_key(user(), 5);
+    let conflict = Rejection::Occupied { command: Command::Rename, owner: Command::Region, key: 7 };
+    for command in [Command::Rename, Command::Region, Command::Palette]
+    {
+        assert_eq!(key_status(command, applied, user(), None), "현재 키");
+    }
+    assert_eq!(applied.summary(Command::Rename).as_deref(), Some("적용값 F4 · 기본값 F2"));
+    assert_eq!(key_status(Command::Rename, applied, draft, None), "초안 · 현재 F4");
+    let status = key_status(Command::Rename, applied, draft, Some(&conflict));
+    assert!(status.contains("현재 F4"));
+    assert!(status.contains("영역 간 이동 사용 중"));
+    assert_eq!(key_status(Command::Save, applied, draft, None), "고정 키");
+    assert!(Reference::ReadOnly.summary(Command::Rename).is_none());
+    assert_eq!(Reference::Stored(draft).summary(Command::Rename).as_deref(), Some("저장값 F5 · 기본값 F2"));
 }

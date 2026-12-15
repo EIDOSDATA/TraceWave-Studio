@@ -94,3 +94,49 @@ fn unreadable_preferences_remain_unchanged_after_an_apply_attempt()
         assert_eq!(fs::read(&file).unwrap(), raw);
     }
 }
+
+/// @brief 다른 창의 단축키와 배치가 하나라도 다르면 원문을 보존하고 둘 다 복원한 뒤에만 재시도한다.
+#[test]
+fn external_shortcuts_and_hidden_layout_keep_the_original_baseline()
+{
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path();
+    let (mut applied, mut layout) = DesktopPreferences::read_with_docking(path).unwrap();
+    applied.shortcuts.rename = 4;
+    layout.shared = true;
+    applied.apply_with_docking(path, DesktopPreferences::default(), layout, Default::default()).unwrap();
+    let mut draft = applied;
+    draft.shortcuts.rename = 5;
+    let mut other = applied;
+    other.shortcuts.rename = 9;
+    let mut hidden = layout;
+    hidden.results_reversed = !layout.results_reversed;
+    for (preferences, placement) in [(other, layout), (applied, hidden)]
+    {
+        preferences.apply_with_docking(path, applied, placement, layout).unwrap();
+        let before = fs::read(path.join(FILE)).unwrap();
+        assert!(!draft.apply_with_docking_if_unchanged(path, applied, layout, layout).unwrap());
+        assert!(matches!(draft.apply_with_docking(path, applied, layout, layout), Err(Error::Conflict(_))));
+        assert_eq!(fs::read(path.join(FILE)).unwrap(), before);
+        applied.apply_with_docking(path, preferences, layout, placement).unwrap();
+    }
+    assert!(draft.apply_with_docking_if_unchanged(path, applied, layout, layout).unwrap());
+    assert!(DesktopPreferences::read_with_docking(path).unwrap() == (draft, layout));
+}
+
+/// @brief 잠금 점유는 외부 변경으로 확정하지 않는다. 잠금을 푼 직후 같은 설정으로 저장한다.
+#[test]
+fn temporary_lock_is_not_a_changed_baseline()
+{
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path();
+    let (saved, layout) = DesktopPreferences::read_with_docking(path).unwrap();
+    let draft = DesktopPreferences { keyboard_hints: true, ..saved };
+    let guard = OpenOptions::new().read(true).write(true).create_new(true).open(path.join(LOCK)).unwrap();
+    guard.try_lock().unwrap();
+    assert!(matches!(draft.apply_with_docking_if_unchanged(path, saved, layout, layout), Err(Error::Conflict(_))));
+    assert!(!path.join(FILE).exists());
+    drop(guard);
+    assert!(draft.apply_with_docking_if_unchanged(path, saved, layout, layout).unwrap());
+    assert_eq!(DesktopPreferences::read(path).unwrap(), draft);
+}

@@ -3,6 +3,9 @@
 use super::{DesktopDocking, DesktopPreferences, PreferencesView, Role};
 use tracewave_core::Error;
 
+mod save;
+pub(super) use save::SaveState;
+
 type Selection = (DesktopPreferences, DesktopDocking);
 const RESTART: &str = "다른 창에서 환경설정을 바꿨습니다. Studio를 다시 시작하세요.";
 
@@ -57,10 +60,6 @@ impl Notice
                 let hint = "파일 사용 여부와 쓰기 권한을 확인하세요.";
                 (hint.to_owned(), format!("E_IO {hint}"))
             }
-            Error::Conflict(reason) if reason.starts_with("다른 창에서 환경설정을 바꿨습니다") =>
-            {
-                ("외부 변경 확인 후 Studio를 다시 시작하세요.".to_owned(), format!("E_CONFLICT {RESTART}"))
-            }
             Error::Conflict(reason) => (reason.to_owned(), error.to_string()),
             _ => (error.to_string(), error.to_string()),
         };
@@ -81,14 +80,11 @@ impl PreferencesView
         self.saved.is_some_and(|saved| saved != self.draft || self.original_layout != self.draft_layout)
     }
 
-    /// @brief 적용 실패는 초안을 더 수정해도 남기고 원래 값으로 복구하면 지운다.
+    /// @brief 초안만 되돌려도 다른 창에서 바꾼 설정을 다시 저장한 것으로 안내하지 않는다.
     pub(super) fn after_edit(&mut self)
     {
         self.review = None;
-        if !self.dirty() || !self.status.as_ref().is_some_and(|notice| notice.alert)
-        {
-            self.status = None;
-        }
+        self.status.edited(self.dirty());
     }
 
     /// @brief 보조 기술에는 원인 코드도 남기며 키 충돌과 저장 실패를 동시에 전달한다.
@@ -114,7 +110,25 @@ impl PreferencesView
             details.push(detail);
             role = Role::Alert;
         }
-        if let Some(notice) = &self.status
+        if self.status.changed_elsewhere()
+        {
+            let (message, context) = if self.status.notice().is_some()
+            {
+                ("다른 창에서 설정 변경", "외부 변경 확인")
+            }
+            else if self.dirty()
+            {
+                ("저장 실패 · 다른 창에서 설정 변경\nStudio를 다시 시작하세요.", "저장 실패")
+            }
+            else
+            {
+                ("다른 창에서 설정 변경 · 적용값 유지\nStudio를 다시 시작하세요.", "현재 적용값 표시")
+            };
+            notices.push(message.to_owned());
+            details.push(format!("{context} · E_CONFLICT {RESTART}"));
+            role = Role::Alert;
+        }
+        if let Some(notice) = self.status.notice()
             && (notice.alert || self.keyboard.rejection.is_none())
         {
             if notice.alert
@@ -155,6 +169,6 @@ fn external_edits_are_not_a_new_baseline()
 fn retry_and_restart_are_distinct()
 {
     assert!(Notice::failure(Error::Conflict("잠시 후 다시 시도하십시오.")).message.contains("다시 시도"));
-    assert!(Notice::failure(Error::Conflict("다른 창에서 환경설정을 바꿨습니다.")).detail.contains("다시 시작"));
+    assert!(Notice::read_only(RESTART.to_owned()).detail.contains("다시 시작"));
     assert!(Notice::failure(Error::Io(std::io::ErrorKind::PermissionDenied.into())).message.contains("쓰기 권한"));
 }

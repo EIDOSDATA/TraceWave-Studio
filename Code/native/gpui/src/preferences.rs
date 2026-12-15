@@ -111,7 +111,7 @@ pub(super) struct PreferencesView
     capturing_shortcut: bool,
     keyboard: keyboard::Controls,
     _observe_shortcut_query: Subscription,
-    status: Option<status::Notice>,
+    status: status::SaveState,
 }
 
 impl PreferencesView
@@ -158,7 +158,7 @@ impl PreferencesView
             tab_focus, query_generation: uuid::Uuid::new_v4(), review: None,
             section: Section::Display, body_scroll, shortcut_query, shortcut_selection: ShortcutCommand::Palette,
             capturing_shortcut: false, keyboard,
-            _observe_shortcut_query: observe_shortcut_query, status,
+            _observe_shortcut_query: observe_shortcut_query, status: status::SaveState::new(status),
         }
     }
 
@@ -180,29 +180,24 @@ impl PreferencesView
         self.reset_key_input();
         self.review = None;
         self.writing = true;
-        self.status = Some(status::Notice::progress("환경설정 저장 중"));
+        self.status.begin();
         cx.spawn(async move |entity, cx|
         {
             let outcome = cx.background_executor().spawn(async move
             {
-                selected.apply_with_docking(&path, saved, docking, original)
+                selected.apply_with_docking_if_unchanged(&path, saved, docking, original)
             }).await;
             let _ = entity.update(cx, |view, cx|
             {
                 view.commands.invalidate();
                 view.writing = false;
-                match outcome
+                if view.status.finish(outcome)
                 {
-                    Ok(()) =>
-                    {
-                        view.saved = Some(selected);
-                        view.original_layout = docking;
-                        view.status = Some(status::Notice::progress("환경설정을 적용했습니다."));
-                        let applied = cx.global::<Applied>().updated(selected, docking);
-                        cx.set_global(applied);
-                        cx.refresh_windows();
-                    }
-                    Err(error) => view.status = Some(status::Notice::failure(error)),
+                    view.saved = Some(selected);
+                    view.original_layout = docking;
+                    let applied = cx.global::<Applied>().updated(selected, docking);
+                    cx.set_global(applied);
+                    cx.refresh_windows();
                 }
                 cx.notify();
             });

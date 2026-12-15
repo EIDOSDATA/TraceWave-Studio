@@ -30,14 +30,40 @@ impl Rejection
     }
 }
 
-/// @brief 충돌이 생겨도 이전에 편집한 값과 원래 저장값의 차이는 그대로 남긴다.
+/// @brief 외부 변경으로 저장 기준이 달라진 뒤에는 이 창에서 동작하는 키만 확정할 수 있다.
+#[derive(Clone, Copy)]
+pub(super) enum Reference
+{
+    ReadOnly,
+    Stored(DesktopShortcuts),
+    Applied(DesktopShortcuts),
+}
+
+impl Reference
+{
+    /// @brief 선택한 명령의 현재 기준과 기본값을 같은 순서로 보여 준다.
+    pub(super) fn summary(self, command: Command) -> Option<String>
+    {
+        let (label, keys) = match self
+        {
+            Self::ReadOnly => return None,
+            Self::Stored(keys) => ("저장값", keys),
+            Self::Applied(keys) => ("적용값", keys),
+        };
+        Some(format!("{label} {} · 기본값 {}", command.shortcut(keys), command.shortcut(DesktopShortcuts::default())))
+    }
+}
+
+/// @brief 키 중복이 생겨도 적용 중인 값과 편집한 초안을 구분한다.
 pub(super) fn key_status(
-    command: Command, saved: Option<DesktopShortcuts>, draft: DesktopShortcuts, rejection: Option<&Rejection>,
+    command: Command, reference: Reference, draft: DesktopShortcuts, rejection: Option<&Rejection>,
 ) -> String
 {
-    let Some(saved) = saved else
+    let (saved, pending, unchanged) = match reference
     {
-        return "읽기 전용".to_owned();
+        Reference::ReadOnly => return "읽기 전용".to_owned(),
+        Reference::Stored(keys) => (keys, "미적용 · 기존", "저장됨"),
+        Reference::Applied(keys) => (keys, "초안 · 현재", "현재 키"),
     };
     if command.number(saved).is_none()
     {
@@ -46,7 +72,7 @@ pub(super) fn key_status(
     let mut parts = Vec::new();
     if command.number(saved) != command.number(draft)
     {
-        parts.push(format!("미적용 · 기존 {}", command.shortcut(saved)));
+        parts.push(format!("{pending} {}", command.shortcut(saved)));
     }
     if let Some(Rejection::Occupied { command: selected, owner, .. }) = rejection
     {
@@ -61,7 +87,7 @@ pub(super) fn key_status(
     }
     if parts.is_empty()
     {
-        "저장됨".to_owned()
+        unchanged.to_owned()
     }
     else
     {
