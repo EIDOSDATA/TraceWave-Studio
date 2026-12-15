@@ -1,19 +1,9 @@
 //! @brief 검토 결과에서는 확인할 내용과 조치부터 읽고 원문과 대조할 해시를 뒤에 둔다.
 
 use super::{LiteratureView, label, rows, section_title, string};
-use super::super::{captions, inputs};
+use super::super::{captions, inputs::{issue_label, issue_text}};
 use gpui::{Div, Role, div, prelude::*, rgb};
 use serde_json::Value;
-
-/// @brief 사용자 문구의 첫 진단 코드만 분리하고 대상 이름과 해결 방법을 유지한다.
-fn issue_label(message: &str, code: &str) -> String
-{
-    if code.is_empty()
-    {
-        return message.to_owned();
-    }
-    message.replacen(&format!("{code} · "), "", 1)
-}
 
 impl LiteratureView
 {
@@ -28,7 +18,7 @@ impl LiteratureView
             })
             .children(rows(&review["issues"]).iter().enumerate().map(|(index, issue)|
             {
-                let message = inputs::issue_text(card, issue);
+                let message = issue_text(card, issue, !rows(&self.context["bindings"]).is_empty());
                 let text = issue_label(&message, string(&issue["code"]));
                 let id = format!("literature-issue-{index}");
                 let row = div().id(id.clone()).accessibility_id(id).role(Role::Alert)

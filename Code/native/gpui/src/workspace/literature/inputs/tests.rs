@@ -39,8 +39,30 @@ fn input_errors_resolve_the_selected_card_field()
     assert_eq!(location(&card, "explicit_inputs.feed_end_x.value"), Some((1, "stub 끝 X")));
     assert_eq!(location(&card, "seed.assumption"), None);
     let issue = json!({"code":"E_GEOMETRY","message":"접속 확인","details":{"field_path":"explicit_inputs.feed_end_x"}});
-    assert_eq!(issue_text(&card, &issue), "stub 끝 X · E_GEOMETRY · 접속 확인");
+    assert_eq!(issue_text(&card, &issue, true), "stub 끝 X · E_GEOMETRY · 접속 확인");
     card["seed_recipes"] = json!([{"id":"ideal_quarter_wave"}]);
     assert_eq!(location(&card, "seed.frequency"), Some((2, "초기식 주파수")));
     assert_eq!(location(&card, "seed.assumption"), Some((3, "사용자 가정과 적용 사유")));
+}
+
+/// @brief 필수 도체층 누락과 기판에 도체층이 없는 경우에는 실행할 수 있는 조치만 안내한다.
+#[test]
+fn missing_layer_points_to_an_available_action()
+{
+    let issue = json!({"code":"E_SCHEMA","message":"정규 UUID 문자열이 필요합니다.",
+        "details":{"field_path":"binding.layer_id"}});
+    let card = json!({});
+    assert_eq!(issue_text(&card, &issue, true), "E_SCHEMA · 배치할 도체층을 선택하십시오.");
+    assert_eq!(issue_text(&card, &issue, false), "E_SCHEMA · 기판에 도체층을 먼저 지정하십시오.");
+}
+
+/// @brief 같은 코드의 치수 오류나 층 개정 충돌을 단순 선택 누락으로 오인하지 않는다.
+#[test]
+fn layer_guidance_preserves_other_diagnostics()
+{
+    let card = json!({"input_fields":[{"key":"offset_x","label":"이동 X"}]});
+    let input = json!({"code":"E_SCHEMA","message":"수량 확인","details":{"field_path":"explicit_inputs.offset_x"}});
+    let layer = json!({"code":"E_CONFLICT","message":"개정 확인","details":{"field_path":"binding.layer_id"}});
+    assert_eq!(issue_text(&card, &input, true), "이동 X · E_SCHEMA · 수량 확인");
+    assert_eq!(issue_text(&card, &layer, true), "도체층 · E_CONFLICT · 개정 확인");
 }

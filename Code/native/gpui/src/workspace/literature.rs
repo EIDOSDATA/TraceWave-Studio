@@ -10,7 +10,7 @@ mod pdf;
 mod review;
 mod targets;
 
-use super::{Workspace, control, label, named_control, scroll_focus, section_title};
+use super::{FocusTarget, Workspace, control, label, named_control, scroll_focus, section_title};
 use crate::note::Note;
 use gpui::{App, Context, Div, Entity, FocusHandle, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
 use serde_json::{Value, json};
@@ -44,6 +44,7 @@ pub(super) struct LiteratureView
     context: Value,
     selected: usize,
     drafts: Vec<Draft>,
+    layer_choices: Vec<FocusTarget>,
     target_choices: Vec<targets::Choice>,
     detail_focus: FocusHandle,
     source_focus: FocusHandle,
@@ -140,6 +141,13 @@ impl LiteratureView
         let selected = cards.iter().position(|card| card["template_id"] == G001)
             .ok_or(Error::Integrity("내장 G001 문헌 카드를 읽지 못했습니다."))?;
         let scroll = ScrollHandle::new();
+        let layer_choices = (0..rows(&context["bindings"]).len().max(1)).map(|index|
+        {
+            FocusTarget::in_area(33 + index as isize, window, cx, |workspace, _|
+            {
+                workspace.literature.as_ref().map_or(&workspace.scroll, |view| &view.scroll)
+            })
+        }).collect();
         let target_choices = targets::Choice::list(rows(&context["targets"]).len(), &scroll, window, cx);
         let drafts = cards.iter().map(|card| Draft::new(card, &scroll, window, cx)).collect();
         let search = cx.new(|cx| Note::new("literature-search", "카드 이름 또는 문헌 번호", cx).with_tab_index(32));
@@ -152,7 +160,8 @@ impl LiteratureView
             cx.notify();
         });
         Ok(Self {
-            context, selected, drafts, target_choices, editing: false, details: false, search, _search_changed: changed,
+            context, selected, drafts, layer_choices, target_choices, editing: false, details: false,
+            search, _search_changed: changed,
             detail_focus: cx.focus_handle().tab_index(47).tab_stop(true),
             source_focus: cx.focus_handle().tab_index(48).tab_stop(true),
             pdf: pdf::Picker::new(), pdf_focus: cx.focus_handle().tab_index(49).tab_stop(true),

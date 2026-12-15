@@ -1,7 +1,7 @@
 //! @brief 입력한 치수와 문헌 근거, 선택한 초기식의 실제 계산값을 서로 다른 열로 대조한다.
 
 use super::super::{LiteratureView, Value, label, rows, section_title, string};
-use super::{issue_text, target_key};
+use super::{issue_label, issue_text, target_key};
 use crate::result_view::table_with_spans;
 use gpui::{App, Div, Role, div, prelude::*, rgb};
 
@@ -115,9 +115,11 @@ impl LiteratureView
         {
             if let Some(issue) = rows(&report["issues"]).first()
             {
-                let message = issue_text(card, issue);
-                panel = panel.child(div().id("literature-input-issue").accessibility_id("literature-input-issue")
-                    .role(Role::Alert).aria_label(message.clone()).child(message).bg(rgb(0xffefed)).p_2());
+                let message = issue_text(card, issue, !rows(&self.context["bindings"]).is_empty());
+                let text = issue_label(&message, string(&issue["code"]));
+                let alert = div().id("literature-input-issue").accessibility_id("literature-input-issue")
+                    .role(Role::Alert).aria_label(message.clone()).child(text).bg(rgb(0xffefed)).p_2();
+                panel = panel.child(crate::tool_icons::hint(alert, "입력 진단", &message, None));
             }
             else
             {

@@ -101,14 +101,29 @@ impl LiteratureView
         let binding = self.drafts[self.selected].binding;
         let layers = rows(&self.context["bindings"]);
         div().flex().flex_col().gap_2().min_w_0().p_2()
-            .child(section_title("배치할 도체층"))
-            .when(layers.is_empty(), |panel| panel.child(label("literature-no-layer", "기판에 도체층을 먼저 지정하십시오.".into())))
+            .child(section_title("배치할 도체층 · 필수"))
+            .when(layers.is_empty(), |panel|
+            {
+                let message = "기판에 도체층을 먼저 지정하십시오.";
+                panel.child(self.layer_choices[0].track(label("literature-no-layer", message.into())
+                    .aria_label(message).tab_index(33).focus(|style| style.bg(rgb(0xdceaf8)))))
+            })
             .child(div().flex().flex_wrap().gap_1().children(layers.iter().enumerate().map(|(index, row)|
             {
-                named_control(format!("literature-layer-{index}"), string(&row["label"]).to_owned(), 33 + index as isize)
-                    .aria_selected(binding == Some(index))
-                    .when(binding == Some(index), |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(change(cx, move |draft| draft.binding = Some(index)))
+                let selected = binding == Some(index);
+                let name = string(&row["label"]);
+                let title = if selected
+                {
+                    format!("{name} · 선택됨")
+                }
+                else
+                {
+                    name.to_owned()
+                };
+                let button = named_control(format!("literature-layer-{index}"), title, 33 + index as isize)
+                    .when(selected, |button| button.bg(rgb(0xdceaf8)))
+                    .on_click(change(cx, move |draft| draft.binding = Some(index)));
+                self.layer_choices[index].track(button)
             })))
             .child(self.target_controls(cx))
             .child(self.methods(cx))

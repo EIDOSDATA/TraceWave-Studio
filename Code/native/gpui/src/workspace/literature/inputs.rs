@@ -41,13 +41,31 @@ fn location<'a>(card: &'a Value, path: &str) -> Option<(usize, &'a str)>
     None
 }
 
-/// @brief 누락 필드와 원본 범위 밖 입력을 같은 경로로 안내한다.
-pub(super) fn issue_text(card: &Value, issue: &Value) -> String
+/// @brief 사용자 문구의 첫 진단 코드만 분리하고 대상 이름과 해결 방법을 유지한다.
+pub(super) fn issue_label(message: &str, code: &str) -> String
+{
+    if code.is_empty()
+    {
+        return message.to_owned();
+    }
+    message.replacen(&format!("{code} · "), "", 1)
+}
+
+/// @brief 도체층 선택 누락은 보드 상태에 따라 안내하고 다른 검증 실패는 원래 진단을 유지한다.
+pub(super) fn issue_text(card: &Value, issue: &Value, layers_available: bool) -> String
 {
     let message = format!("{} · {}", string(&issue["code"]), super::captions::note(string(&issue["message"])));
     let path = issue["details"]["field_path"].as_str().unwrap_or_default();
     let name = match path
     {
+        "binding.layer_id" if issue["code"] == "E_SCHEMA" =>
+        {
+            if layers_available
+            {
+                return "E_SCHEMA · 배치할 도체층을 선택하십시오.".to_owned();
+            }
+            return "E_SCHEMA · 기판에 도체층을 먼저 지정하십시오.".to_owned();
+        }
         "binding.layer_id" => "도체층",
         "target_refs" => "연결할 목표",
         _ => match location(card, path)
@@ -94,8 +112,15 @@ impl LiteratureView
     {
         let card = self.card();
         let draft = &self.drafts[self.selected];
-        let specific = review.and_then(|report| report["issues"][0]["details"]["field_path"].as_str())
-            .and_then(|path| location(card, path))
+        let path = review.and_then(|report| report["issues"][0]["details"]["field_path"].as_str());
+        if path == Some("binding.layer_id")
+            && let Some(choice) = draft.binding.and_then(|index| self.layer_choices.get(index))
+                .or_else(|| self.layer_choices.first())
+        {
+            choice.focus_after_layout(&self.scroll, window, cx);
+            return;
+        }
+        let specific = path.and_then(|path| location(card, path))
             .and_then(|(index, _)| draft.editable(card, index));
         let Some(field) = specific.or_else(|| (0..draft.fields.len()).find_map(|index| draft.editable(card, index)))
         else
