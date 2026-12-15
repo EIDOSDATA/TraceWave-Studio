@@ -2,6 +2,7 @@
 
 mod access;
 mod clipboard;
+mod inspector;
 mod layout;
 mod search;
 
@@ -102,17 +103,29 @@ impl EventView
             .map_err(|_| tracewave_core::Error::Integrity("이벤트의 출처를 확인할 수 없습니다. 원본을 복원하고 다시 선택하세요."))
     }
 
-    /// @brief 해석 출처 검증은 진단 JSON에 새 필드를 넣지 않고 화면에서만 보인다.
+    /// @brief 같은 검증 결과를 출처 표시와 로그 열기 허용 여부에 함께 사용한다.
+    fn checked_source(&self, prefix: &str) -> Result<Option<Div>, String>
+    {
+        let Some(row) = self.selected_event() else
+        {
+            return Ok(None);
+        };
+        reference::check(&self.verified, row)?;
+        Ok(self.verified.as_ref().ok().and_then(Option::as_ref).map(|origin| reference::summary(prefix, origin)))
+    }
+
+    /// @brief 진단과 로그에도 같은 복구 안내를 표시하며 진단 JSON은 그대로 둔다.
     pub(super) fn source(&self, prefix: &str) -> Option<Div>
     {
-        let row = self.selected_event()?;
-        if let Err(message) = reference::check(&self.verified, row)
-        {
-            let id = format!("{prefix}-source-error");
-            return Some(div().child(div().id(id.clone()).accessibility_id(id).role(Role::Alert)
-                .aria_label(message.clone()).child(message).bg(rgb(0xffefed)).text_color(rgb(0x91251e)).p_2()));
-        }
-        reference::properties(prefix, &self.verified, row)
+        self.checked_source(prefix).unwrap_or_else(|message| Some(Self::source_error(prefix, message)))
+    }
+
+    /// @brief 오류가 발생하면 기존 실행의 출처 대신 현재 선택에 해당하는 안내를 표시한다.
+    fn source_error(prefix: &str, message: String) -> Div
+    {
+        let id = format!("{prefix}-source-error");
+        div().child(div().id(id.clone()).accessibility_id(id).role(Role::Alert)
+            .aria_label(message.clone()).child(message).bg(rgb(0xffefed)).text_color(rgb(0x91251e)).p_2())
     }
 
     /// @brief 닫은 로그와 연결된 이벤트 행을 같은 검색 페이지에서 다시 가리킨다.
