@@ -1,7 +1,7 @@
 //! @brief 자료 종류와 검색 동작을 고정하고 창 너비에 맞춰 목록과 편집 패널을 배치한다.
 
 use super::{CatalogView, Destination, ReviewEditor, TYPES, control, label, material_editor, section_title};
-use super::review::{draft_panel, project_panel};
+use super::review::{Checks, draft_panel, project_panel};
 use gpui::{Context, Role, SharedString, Window, div, prelude::*, px, rgb};
 
 impl Render for CatalogView
@@ -60,7 +60,9 @@ impl Render for CatalogView
         {
             rows = rows.child(layer.panel(&self.scroll, window.viewport_size().width >= px(532.), cx));
         }
-        let mut reference = self.reference_panel();
+        let checks = self.review.as_ref().filter(|review| !review.input["specification"]["source"].is_null())
+            .map(|review| Checks::read(&review.candidate));
+        let mut reference = self.reference_panel(checks.as_ref());
         if let Some(detail) = &self.detail
         {
             let raw = &detail["raw"];
@@ -96,7 +98,8 @@ impl Render for CatalogView
                     actions.child(control("catalog-review-project", "현재 프로젝트 후보 검토", 19)
                         .on_click(cx.listener(|this, _, window, cx| this.review_project(window, cx))))
                 })
-                .when(self.editor.is_none() && self.review.as_ref().is_some_and(|review| review.candidate["can_apply"] == true), |actions|
+                .when(self.editor.is_none() && self.review.as_ref().is_some_and(|review|
+                    review.input["specification"]["source"].is_null() && review.candidate["can_apply"] == true), |actions|
                 {
                     actions.child(control("catalog-apply-project", "검토한 후보 채택", 20)
                         .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Apply, window, cx))))
@@ -118,11 +121,11 @@ impl Render for CatalogView
             }
             if let Some(review) = &self.review
             {
-                if let Some(hash) = review.candidate["preview_hash"].as_str()
+                if let Some(checks) = &checks
                 {
-                    rows = rows.child(label("catalog-preview-hash", format!("검토 SHA-256 {hash}")));
+                    rows = rows.child(project_panel(review, checks, self.editor.is_none(), &self.scroll, cx));
                 }
-                if review.input["specification"]["source"].is_null()
+                else
                 {
                     if review.deferred.iter().any(Option::is_some)
                     {
@@ -132,9 +135,9 @@ impl Render for CatalogView
                     }
                     rows = rows.child(material_editor::review_panel(&review.candidate, &review.input));
                 }
-                else
+                if let Some(hash) = review.candidate["preview_hash"].as_str()
                 {
-                    rows = rows.child(project_panel(review, self.editor.is_none(), &self.scroll, cx));
+                    rows = rows.child(label("catalog-preview-hash", format!("검토 SHA-256 {hash}")));
                 }
             }
             else if let Some(draft) = &self.draft

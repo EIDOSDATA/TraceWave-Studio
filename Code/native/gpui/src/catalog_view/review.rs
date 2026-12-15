@@ -4,6 +4,13 @@ use super::{CatalogView, ProjectReview, label, port_editor, section_title};
 use gpui::{Context, Role, SharedString, div, prelude::*, px, rgb};
 use serde_json::Value;
 
+mod checks;
+mod diagnostics;
+mod panel;
+
+pub(super) use checks::Checks;
+use diagnostics::Field;
+
 /// @brief 아래에서 위 순서의 층, 미정값과 제조 원문의 검토 이유를 읽기 가능한 항목으로 표시한다.
 pub(super) fn draft_panel(draft: &Value) -> gpui::Stateful<gpui::Div>
 {
@@ -68,7 +75,8 @@ fn review_status(candidate: &Value) -> String
 
 /// @brief 검토 직후 도체와 재료 대응, 채택을 막는 문제를 같은 후보에 표시한다.
 pub(super) fn project_panel(
-    review: &ProjectReview, show_controls: bool, scroll: &gpui::ScrollHandle, cx: &mut Context<CatalogView>,
+    review: &ProjectReview, checks: &Checks, show_controls: bool,
+    scroll: &gpui::ScrollHandle, cx: &mut Context<CatalogView>,
 ) -> gpui::Stateful<gpui::Div>
 {
     let candidate = &review.candidate;
@@ -80,10 +88,7 @@ pub(super) fn project_panel(
     let mut view = div().id("catalog-project-review").accessibility_id("catalog-project-review").role(Role::Group)
         .aria_label("프로젝트 적층 후보").flex().flex_col().gap_1().border_1().rounded(px(4.))
         .border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff)).p_2()
-        .child(section_title("프로젝트 적층 후보"))
-        .child(label("catalog-review-status", review_status(candidate)).p_1()
-            .bg(rgb(0xe4f3eb)).text_color(rgb(0x145236))
-            .when(candidate["can_apply"] != true, |pane| pane.bg(rgb(0xffefed)).text_color(rgb(0x952219))))
+        .child(panel::summary(review, checks, show_controls, cx))
         .child(label("catalog-review-thickness", thickness_summary(candidate)))
         .child(label("catalog-project-changes",format!("추가 {additions}층 · 제거 {removals}층 · 수정 {changed}층")));
     if !review.ports.is_empty()
@@ -95,9 +100,20 @@ pub(super) fn project_panel(
     {
         for (index,layer) in layers.iter().enumerate()
         {
-            let text = layer_text(layer);
-            let row = div().flex().items_center().gap_3().child(div().id(("catalog-project-layer",index))
-                .accessibility_id(format!("catalog-project-layer-{index}")).role(Role::Label).aria_value(text.clone()).child(text))
+            let missing = checks.needs_material(index);
+            let mut text = layer_text(layer);
+            if missing
+            {
+                text = format!("{text} · 재료 미정").into();
+            }
+            else if let Some(name) = diagnostics::material_name(candidate, layer)
+            {
+                text = format!("{text} · {name}").into();
+            }
+            let row = div().flex().flex_wrap().items_center().gap_2().child(div().id(("catalog-project-layer",index))
+                .accessibility_id(format!("catalog-project-layer-{index}")).role(Role::Label)
+                .when(missing || checks.missing(index, Field::Thickness), |line| line.text_color(rgb(0x864600)))
+                .aria_value(text.clone()).child(text))
                 .when(show_controls, |row| row.child(div().id(("catalog-edit-layer",index))
                     .accessibility_id(format!("catalog-edit-layer-{index}")).role(Role::Button).tab_index(30+index as isize)
                     .aria_label(format!("{} 층 설정",layer["name"].as_str().unwrap_or("층")))
@@ -106,6 +122,10 @@ pub(super) fn project_panel(
                     .on_click(cx.listener(move |view, _, window, cx| view.edit_layer(index,window,cx)))));
             view = view.child(row);
         }
+    }
+    if !checks.details.is_empty() || !checks.remaining.is_empty()
+    {
+        view = view.child(panel::details(checks));
     }
     if let Some(issues) = candidate["issues"].as_array()
     {

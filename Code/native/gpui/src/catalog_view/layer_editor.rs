@@ -28,6 +28,19 @@ pub(super) struct LayerInput
     close_target: Target,
 }
 
+impl LayerInput
+{
+    /// @brief 미지정 재료 진단에서 진입하면 현재 선택된 재료 대응으로 이동한다. 연결값은 변경하지 않는다.
+    pub(super) fn focus_material(&self, window: &mut Window, cx: &mut Context<CatalogView>)
+    {
+        if let Some(choice) = self.material_choices.iter().find(|choice| choice.selection == self.material)
+        {
+            choice.target.request();
+            choice.target.focus.focus(window, cx);
+        }
+    }
+}
+
 impl CatalogView
 {
     /// @brief 선택한 후보층의 원문 키를 유지하고 두께, 기존 층과 재료에 대응한다.
