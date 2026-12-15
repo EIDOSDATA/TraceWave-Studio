@@ -201,12 +201,13 @@ impl Draft
         Ok(())
     }
 
-    pub(super) fn pick(
-        &self, drawing: &Drawing, projection: &Projection, pointer: Point<Pixels>, snapping: bool,
+    /// @brief 현재 보이는 활성 층에 한해 미리보기와 클릭에 같은 위치와 구속 후보를 사용한다.
+    fn pick(
+        &self, drawing: &Drawing, visibility: &LayerVisibility, projection: &Projection, pointer: Point<Pixels>, snapping: bool,
     ) -> Option<Candidate>
     {
         self.next()?;
-        let layer = self.layer?;
+        let layer = self.layer.filter(|id| !visibility.hidden_layers.contains(id))?;
         let points = self.coordinates();
         let permitted = |point| match (self.tool, points.as_slice())
         {
@@ -224,7 +225,7 @@ impl Draft
             _ => None,
         };
         let proposes = self.constraints && endpoint.is_some();
-        let targets = SnapTargets { endpoints: snapping || proposes, midpoints: proposes, grid: snapping };
+        let targets = SnapTargets { snapping, constraints: proposes };
         let pick = drawing.pick_point(projection, pointer, targets, Some(layer), None, permitted);
         let mut candidate = Candidate { pick, relation: None };
         if let Some(endpoint) = endpoint.filter(|_| proposes)
@@ -233,7 +234,9 @@ impl Draft
             {
                 Some(Anchor::Endpoint { id, end }) => Some(Relation::Coincident { id, anchor:end, endpoint }),
                 Some(Anchor::Midpoint { id }) => Some(Relation::Midpoint { id, endpoint }),
-                None => None,
+                // @brief 원호 중심은 위치만 사용한다. 수평·수직·접선 제안으로 중심 좌표를 덮어쓰지 않는다.
+                Some(Anchor::ArcCenter { .. }) => return Some(candidate),
+                Some(Anchor::Grid) | None => None,
             };
             if candidate.relation.is_none() && let (Tool::Line, &[start]) = (self.tool, self.points.as_slice())
             {
@@ -291,6 +294,12 @@ impl Draft
             values["relations"] = json!(relations);
         }
         Ok((operation, values))
+    }
+
+    /// @brief 실제로 표식을 그리는 스냅 후보만 좌표 안내에 사용한다.
+    pub(super) fn snapped_cursor(&self) -> Option<PickedPoint>
+    {
+        self.cursor.map(|candidate| candidate.pick).filter(|pick| pick.anchor.is_some())
     }
 
     pub(super) fn picture(&self) -> DraftPicture
@@ -492,8 +501,7 @@ impl Workspace
             return;
         };
         let projection = self.viewport.projection(&self.drawing, bounds);
-        if let Some(cursor) = draft.pick(&self.drawing, &projection, pointer, self.board_edit.snapping)
-            && draft.layer.is_some_and(|layer| !self.visibility.hidden_layers.contains(&layer))
+        if let Some(cursor) = draft.pick(&self.drawing, &self.visibility, &projection, pointer, self.board_edit.snapping)
         {
             let point = DraftPoint { position: cursor.pick.position, relation: cursor.relation };
             self.error = draft.push(point, cx).err().map(|error| error.to_string());
@@ -516,8 +524,7 @@ impl Workspace
             return;
         };
         let projection = self.viewport.projection(&self.drawing, bounds);
-        let cursor = draft.pick(&self.drawing, &projection, pointer, self.board_edit.snapping)
-            .filter(|_| draft.layer.is_some_and(|layer| !self.visibility.hidden_layers.contains(&layer)));
+        let cursor = draft.pick(&self.drawing, &self.visibility, &projection, pointer, self.board_edit.snapping);
         if cursor != draft.cursor
         {
             draft.cursor = cursor;

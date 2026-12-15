@@ -668,7 +668,7 @@ mod tests
                     "radius":2.0,"start_angle":0.0,"sweep_angle":90.0,"width":0.3}]
         }));
         let projection = drawing.projection(Bounds::new(point(px(0.),px(0.)),size(px(300.),px(300.))),1.0);
-        let targets = SnapTargets { endpoints: true, midpoints: true, grid: false };
+        let targets = SnapTargets { snapping: false, constraints: true };
         let pick = drawing.pick_point(&projection,projection.apply([6.1,3.0]),targets,Some(layer),None,|_|true);
         assert_eq!(pick.position,[6.0,3.0]);
         assert!(matches!(pick.anchor,Some(Anchor::Midpoint { id }) if id == line));

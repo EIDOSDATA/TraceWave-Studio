@@ -653,6 +653,7 @@ impl Workspace
                                 this.visibility.hidden_layers.insert(id);
                             }
                             this.cancel_board_drag(cx);
+                            this.clear_drawing_cursor(cx);
                             this.clear_hidden_selection();
                             cx.notify();
                         }))
@@ -777,7 +778,7 @@ impl Workspace
                     {
                         paint_checked_location(window, projection.apply(location));
                     }
-                }).size_full())).children(self.board_edit.feedback(unit)))
+                }).size_full())).children(self.board_feedback(unit)))
             .child(caption)
             .when_some(checked_point, |board, [x, y]| board.child(label("board-checked-location",
                 format!("검사 위치 · X {:.4} {symbol} · Y {:.4} {symbol}", unit.from_mm(x), unit.from_mm(y)))))
