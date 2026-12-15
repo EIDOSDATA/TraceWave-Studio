@@ -7,6 +7,7 @@ use crate::workspace::{FocusTarget, solver_run::SolverExecution};
 use gpui::{Context, Div, Role, SharedString, Window, div, prelude::*, px, rgb};
 use serde_json::Value;
 
+mod loss;
 mod navigation;
 
 pub(super) struct InputReview
@@ -20,6 +21,7 @@ pub(super) struct InputReview
     ports: FocusTarget,
     report: FocusTarget,
     materials: FocusTarget,
+    loss: FocusTarget,
     plot: FocusTarget,
     resources: FocusTarget,
     detail: FocusTarget,
@@ -61,6 +63,7 @@ impl InputReview
             ports: FocusTarget::new(33, window, cx),
             report: FocusTarget::new(34, window, cx),
             materials: FocusTarget::new(35, window, cx),
+            loss: FocusTarget::new(35, window, cx),
             plot: FocusTarget::new(36, window, cx),
             resources: FocusTarget::new(37, window, cx),
             detail: FocusTarget::new(38, window, cx),
@@ -126,11 +129,11 @@ impl ConditionsView
                 Some(report) => return (panel.child(self.review.mesh(report, cx)), mesh_review::features(report)),
                 None if current.is_some() && saved_is_current && preview.is_none() => panel.child(
                     review_message("solver-review-mesh-waiting", Role::Status, "현재 입력 검사 뒤 계산 격자와 자원을 볼 수 있습니다.".to_owned())),
-                None => panel.child(self.input_overview(None, condition, preview, saved_is_current)),
+                None => panel.child(self.input_overview(None, condition, preview, saved_is_current, cx)),
             };
             return (body, right);
         }
-        let summary = self.input_overview(checked, condition, preview, saved_is_current);
+        let summary = self.input_overview(checked, condition, preview, saved_is_current, cx);
         let panel = panel.child(summary);
         let allowed = checked.and(current);
         let body = panel.when(allowed.is_some() || execution.is_some(), |panel| panel.child(self.preparation.render(allowed, execution, cx)));
@@ -138,7 +141,7 @@ impl ConditionsView
     }
 
     fn input_overview(&self, checked: Option<&Value>, condition: Option<&Value>, preview: Option<&MeshPreview>,
-        saved_is_current: bool) -> Div
+        saved_is_current: bool, cx: &mut Context<Workspace>) -> Div
     {
         let mut pane = div().flex().flex_col().gap_2();
         if let Some(error) = self.error.as_deref()
@@ -176,6 +179,7 @@ impl ConditionsView
                 {
                     div().flex().flex_col().gap_2()
                         .child(review_message("solver-input-blocked", Role::Alert, "입력 검사에서 해석이 차단됐습니다.".to_owned()))
+                        .children(self.loss_action(cx))
                         .child(blockers(result, "실행 차단 입력"))
                 };
                 let group = review_group("solver-input-report", "실행 전 입력 검사 결과").child(report);

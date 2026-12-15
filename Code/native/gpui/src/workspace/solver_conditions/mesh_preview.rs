@@ -12,7 +12,16 @@ mod local_mesh;
 pub(super) enum MeshPreview
 {
     Running(Uuid),
-    Ready { report: Value, axis: usize, interval: Option<usize>, gap: Option<usize>, rule: Option<usize> },
+    Ready
+    {
+        request: Uuid,
+        condition: Uuid,
+        report: Value,
+        axis: usize,
+        interval: Option<usize>,
+        gap: Option<usize>,
+        rule: Option<usize>,
+    },
     Failed(String),
 }
 
@@ -34,7 +43,7 @@ impl MeshPreview
                     .child(super::output_review::budget(report))
                     .when(report["field_recording"].is_object(), |pane| pane.child(super::field_recording::calculated(&report["field_recording"])))
                     .when(report["radiation_recording"].is_object(), |pane| pane.child(super::radiation_recording::calculated(&report["radiation_recording"]))),
-            Self::Ready { report, axis, interval, gap, rule } if report["mesh"].is_object() =>
+            Self::Ready { report, axis, interval, gap, rule, .. } if report["mesh"].is_object() =>
                 pane.child(mesh_detail(report, *axis, *interval, *gap, *rule, cx)),
             Self::Ready { report, .. } =>
             {
@@ -292,7 +301,10 @@ impl Workspace
                 {
                     return;
                 }
-                view.preview = Some(MeshPreview::Ready { report, axis: 0, interval: None, gap: None, rule: None });
+                view.preview = Some(MeshPreview::Ready
+                {
+                    request, condition, report, axis: 0, interval: None, gap: None, rule: None,
+                });
                 cx.notify();
             });
         }).detach();
