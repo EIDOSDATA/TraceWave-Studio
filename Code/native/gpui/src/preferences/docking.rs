@@ -7,7 +7,7 @@ mod tests;
 use super::*;
 use accessibility::{system_frame, system_label};
 use gpui::Stateful;
-use super::reveal::Target;
+use crate::scroll_target::Target;
 use preview::LayoutRow;
 
 const CONTROL_COUNT: usize = 8;

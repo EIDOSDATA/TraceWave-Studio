@@ -16,6 +16,8 @@ mod section;
 mod linked;
 mod departure;
 mod search;
+mod records;
+mod stack_caption;
 mod material_editor;
 mod port_editor;
 
@@ -68,6 +70,7 @@ pub(crate) struct CatalogView
     layers: Entity<Note>,
     previous: Vec<u64>,
     results: ScrollHandle,
+    record_focus: records::RecordFocus,
     decision: Option<Decision>,
     workspace: Option<Entity<Workspace>>,
     query: Entity<Note>,
@@ -110,6 +113,7 @@ impl CatalogView
         Self {
             catalog, connection, workspace, query, publisher, layers,
             previous: Vec::new(), results: ScrollHandle::new(), decision: None,
+            record_focus: records::RecordFocus::new(window, cx),
             kind: 0, page: None, request: None, detail: None, draft: None, review: None,
             editor: None, scroll: ScrollHandle::new(), applied: None, failure: None,
         }

@@ -1,6 +1,6 @@
 //! @brief 설정 창의 스크롤을 사용해 검색·범위·명령·수정과 복원 초점을 순서대로 노출한다.
 
-use crate::preferences::reveal::Target;
+use crate::scroll_target::Target;
 use gpui::{
     Context, Div, Entity, IntoElement, ScrollHandle, Stateful,
     Subscription, Window, prelude::*,

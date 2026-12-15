@@ -11,6 +11,7 @@ pub(super) enum Destination
 {
     Search(usize, Value),
     Original(String, usize),
+    Record(String, usize),
     Draft,
     Material,
     Apply,
@@ -33,7 +34,7 @@ impl Destination
     {
         match self
         {
-            Self::Original(id, _) if current == Some(id.as_str()) => false,
+            Self::Original(id, _) | Self::Record(id, _) if current == Some(id.as_str()) => false,
             Self::Material if material => editing,
             Self::Return | Self::ResetPort => editing,
             Self::Apply => false,
@@ -46,7 +47,7 @@ impl Destination
         match self
         {
             Self::Search(..) => "검색 결과로 이동",
-            Self::Original(..) => "다른 원문 열기",
+            Self::Original(..) | Self::Record(..) => "다른 원문 열기",
             Self::Draft => "원문 적층 초안으로 돌아가기",
             Self::Material => "재료 검토 열기",
             Self::Apply => "검토한 재료만 채택",
@@ -145,6 +146,13 @@ impl CatalogView
         {
             Destination::Search(kind, input) => self.show_page(kind, input, cx),
             Destination::Original(id, offset) => self.show_original(&id, offset, cx),
+            Destination::Record(id, index) =>
+            {
+                if self.open_record(&id, index, window, cx)
+                {
+                    return;
+                }
+            }
             Destination::Draft => self.show_draft(cx),
             Destination::Material => self.edit_material(window, cx),
             Destination::Apply => self.apply_project(cx),
@@ -253,6 +261,10 @@ mod tests
     #[test]
     fn reading_the_same_record_keeps_pending_values()
     {
+        let record = Destination::Record("source".into(), 4);
+        assert!(!record.discards(Some("source"), true, true, false));
+        assert!(record.discards(Some("other"), true, false, false));
+        assert!(record.discards(Some("other"), false, true, false));
         let fragment = Destination::Original("source".into(), 1024);
         assert!(!fragment.discards(Some("source"), true, true, false));
         assert!(fragment.discards(Some("other"), false, true, false));

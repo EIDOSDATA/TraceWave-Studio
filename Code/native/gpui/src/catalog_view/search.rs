@@ -1,8 +1,8 @@
 //! @brief 검색 조건, 조회 개정과 실제 페이지 시작 위치를 분리하여 보존한다.
 
-use super::{CatalogView, Destination, TYPES};
+use super::{CatalogView, Destination, TYPES, records::PAGE_LIMIT};
 use crate::workspace::{control, label};
-use gpui::{Context, Div, Role, SharedString, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Role, Stateful, Window, div, prelude::*, rgb};
 use serde_json::{Value, json};
 
 const INVALID_LAYER_COUNT: &str = "층수는 1 이상의 정수로 입력해 주세요.";
@@ -16,7 +16,7 @@ fn supports_layers(kind: usize) -> bool
 /// @brief 제조업체 표의 물리행 수를 도체 층수로 바꾸거나 원문 검색어를 바꾸지 않는다.
 fn search_input(kind: usize, query: &str, publisher: &str, layers: &str) -> Result<Value, &'static str>
 {
-    let mut input = json!({"entity": TYPES[kind].0, "query": query.trim(), "limit": 8, "include_total": true});
+    let mut input = json!({"entity": TYPES[kind].0, "query": query.trim(), "limit": PAGE_LIMIT, "include_total": true});
     if !publisher.trim().is_empty()
     {
         input["filters"]["publisher"] = json!(publisher.trim());
@@ -162,51 +162,26 @@ impl CatalogView
         }
         for (index, item) in page["items"].as_array().into_iter().flatten().enumerate()
         {
-            let Some(id) = item["id"].as_str().map(str::to_owned) else
+            if let Some(button) = self.record_button(index, item, cx)
             {
-                continue;
-            };
-            let name = item["stackup_label"].as_str().or_else(|| item[TYPES[self.kind].2].as_str()).unwrap_or(&id);
-            let publisher = item["publisher"].as_str().unwrap_or("");
-            let layers = item["layer_count"].as_u64().map(|value| format!(" · {value}층")).unwrap_or_default();
-            let title: SharedString = format!("{publisher} · {name}{layers}").into();
-            let selected = self.detail.as_ref().is_some_and(|source|
-            {
-                source["item"]["id"] == id || (self.kind == 0 && source["item"]["stackup_id"] == id)
-            });
-            let caption = if selected
-            {
-                format!("✓ {title}")
+                rows = rows.child(button);
             }
-            else
-            {
-                title.to_string()
-            };
-            rows = rows.child(div().id(("catalog-record", index)).accessibility_id(format!("catalog-record-{index}"))
-                .role(Role::Button).aria_label(title.clone()).tab_index(9 + index as isize)
-                .focus(|style| style.border_color(rgb(0x1464ce)))
-                .border_1().rounded(px(4.)).border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff))
-                .when(selected, |row| row.bg(rgb(0xdceaf8)).aria_label(format!("선택됨 · {title}")))
-                .cursor_pointer().px_2().py_1().text_size(px(13.)).child(caption)
-                .on_click(cx.listener(move |view, _, window, cx|
-                {
-                    view.request(Destination::Original(id.clone(), 0), window, cx);
-                })));
         }
         let mut actions = div().flex().flex_wrap().gap_1();
-        for (offset, id, title) in [
-            (self.previous.last().copied(), "catalog-previous", "이전 결과"),
-            (page["next_offset"].as_u64(), "catalog-next", "다음 결과"),
+        for (offset, id, title, target) in [
+            (self.previous.last().copied(), "catalog-previous", "이전 결과", &self.record_focus.previous),
+            (page["next_offset"].as_u64(), "catalog-next", "다음 결과", &self.record_focus.next),
         ]
         {
             if let Some(offset) = offset
             {
                 let input = self.page_request(offset);
-                actions = actions.child(control(id, title, 17)
+                let button = control(id, title, 17).track_focus(&target.focus)
                     .on_click(cx.listener(move |view, _, window, cx|
                     {
                         view.request(Destination::Search(view.kind, input.clone()), window, cx);
-                    })));
+                    }));
+                actions = actions.child(target.track(&self.results, button));
             }
         }
         rows.child(actions)

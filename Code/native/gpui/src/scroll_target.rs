@@ -1,6 +1,5 @@
-//! @brief 환경설정에서 초점이 이동하거나 본문 크기가 바뀔 때만 가려진 항목을 드러낸다.
+//! @brief 스크롤 영역에서 초점이 이동하거나 본문 크기가 바뀔 때만 가려진 항목을 드러낸다.
 
-use super::PreferencesView;
 use gpui::{Context, Div, FocusHandle, IntoElement, Pixels, ScrollHandle, Size, Subscription, Window, div, prelude::*, px};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,7 +16,7 @@ pub(super) struct Target
 impl Target
 {
     /// @brief 검색 입력과 일반 단추가 각자의 초점 핸들을 유지한다.
-    pub(super) fn new(focus: FocusHandle, window: &mut Window, cx: &mut Context<PreferencesView>) -> Self
+    pub(super) fn new<V: 'static>(focus: FocusHandle, window: &mut Window, cx: &mut Context<V>) -> Self
     {
         let pending = Rc::new(Cell::new(false));
         let request = pending.clone();

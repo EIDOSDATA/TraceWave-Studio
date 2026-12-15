@@ -4,6 +4,7 @@ mod note;
 mod studio_header;
 mod tool_icons;
 mod list_navigation;
+mod scroll_target;
 mod core_display;
 mod board_scene;
 mod viewport_zoom;

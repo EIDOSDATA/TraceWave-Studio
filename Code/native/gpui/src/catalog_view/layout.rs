@@ -32,6 +32,11 @@ impl Render for CatalogView
             .child(div().w_full().flex().flex_wrap().items_center().gap_2()
                 .child(crate::heading("catalog-title", SharedString::from("기판 설정 · 제조업체 자료")))
                 .child(div().flex_1())
+                .when(self.page.is_some() && window.viewport_size().width >= px(640.), |header|
+                {
+                    header.child(label("catalog-keys", "↑ ↓ 행 이동 · Enter 원문 열기 · Esc 검색으로".into())
+                        .text_size(px(13.)).text_color(rgb(0x40556c)))
+                })
                 .child(control("catalog-close", "닫기", 8)
                     .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Close, window, cx)))))
             .child(div().id("catalog-kinds").role(Role::TabList).aria_label("자료 종류")
@@ -105,9 +110,13 @@ impl Render for CatalogView
                         .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Apply, window, cx))))
                 });
             rows = rows.child(actions);
+            if detail["entity"] == "stackups"
+            {
+                rows = rows.child(super::stack_caption::summary(&detail["item"]));
+            }
             if linked
             {
-                let name = detail["item"]["stackup_label"].as_str().unwrap_or("미기록");
+                let name = super::stack_caption::display(detail["item"]["stackup_label"].as_str().unwrap_or("미기록"));
                 let count = detail["item"]["layer_count"].as_u64().map_or_else(|| "미정".to_owned(), |n| format!("{n}층"));
                 rows = rows.child(label("catalog-linked-stack", format!("연결한 적층 · {name} · {count}")));
             }

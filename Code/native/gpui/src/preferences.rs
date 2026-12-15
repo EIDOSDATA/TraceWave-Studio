@@ -14,7 +14,6 @@ mod actions;
 mod close;
 mod docking;
 mod keyboard;
-mod reveal;
 mod status;
 mod tabs;
 
