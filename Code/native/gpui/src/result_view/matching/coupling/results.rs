@@ -69,7 +69,7 @@ impl MatchingView
     {
         if let Some(draft) = &self.coupling.draft
         {
-            return draft.render(cx);
+            return draft.render(self.coupling.load.is_some(), cx);
         }
         let outcomes = array(&self.library["datasets"]).iter()
             .filter(|row| self.selected.is_string() && row["circuit_id"] == self.selected);

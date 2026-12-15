@@ -13,6 +13,7 @@ use crate::workspace::{Workspace, control, section_title};
 
 pub(super) mod selection;
 pub(super) mod results;
+mod revalidation;
 use results::open_stored;
 
 const PAGE_SIZE: usize = 8;
@@ -140,12 +141,16 @@ impl Draft
             "parameters":{"name":self.name.value(cx)?,"dataset_id":self.load["source"]["dataset_id"],"circuit_id":self.circuit["id"]}}))
     }
 
-    fn render(&self, cx: &mut Context<Workspace>) -> Div
+    /// @brief 입력 검증이 풀리면 초안과 재계산 경로만 제공한다.
+    fn render(&self, has_input: bool, cx: &mut Context<Workspace>) -> Div
     {
-        let verified = self.review.as_ref().filter(|review| review.candidate["can_apply"] == true);
+        let verified = self.review.as_ref().filter(|review| has_input && review.candidate["can_apply"] == true);
         div().flex().flex_col().gap_2().child(section_title("고정 부하 결합 검토"))
             .child(status("matching-coupling-selection",format!("부하 {} · 회로 {}",show(&self.load["label"]),show(&self.circuit["name"]))))
             .child(self.name.render())
+            .when(!has_input, |panel| panel.child(status("matching-recover-input",
+                "원본 파일을 복원한 뒤 「결합 후보 계산」을 누르십시오.\n다른 부하를 쓰려면 「결합 검토 취소」를 누르십시오.".to_owned())
+                .bg(gpui::rgb(0xfff1d5)).text_color(gpui::rgb(0x793a00)).p_2()))
             .child(div().flex().flex_wrap().gap_2()
                 .child(control("matching-check-coupling","결합 후보 계산",81).track_focus(&self.check.focus)
                     .anchor_scroll(Some(self.check.anchor.clone())).on_click(cx.listener(review)))
@@ -198,10 +203,15 @@ fn begin(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
     focus(next,window,cx);
 }
 
+/// @brief 계산과 입력 검증에 모두 성공한 후보에서만 적용을 허용한다.
 fn review(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let next = workspace.update_results(|view, project| {
         let matching = &mut view.matching;
+        if let Err(error) = matching.restore_draft_input(project)
+        {
+            return matching.coupling_failure(error, window, cx);
+        }
         let draft = matching.coupling.draft.as_mut()?;
         draft.review = None;
         matching.notice = None;
@@ -232,17 +242,18 @@ fn review(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &m
                 reveal_focus(handle.clone(),draft.publish.anchor.clone(),window,cx);
                 Some(handle)
             }
-            Ok(None) => None,
-            Err(error) =>
+            Ok(None) => match matching.recheck_load(project)
             {
-                matching.notice = Some((error.to_string(),true));
-                None
-            }
+                Ok(()) => None,
+                Err(error) => matching.coupling_failure(error, window, cx),
+            },
+            Err(error) => matching.coupling_failure(error, window, cx),
         }
     }).flatten();
     focus(next,window,cx);
 }
 
+/// @brief 적용이 거절되면 현재 원문을 다시 대조해 입력 손상과 편집 오류를 구별한다.
 fn publish(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let next = workspace.edit_results(|view, project| {
@@ -276,10 +287,8 @@ fn publish(workspace: &mut Workspace, _: &ClickEvent, window: &mut Window, cx: &
             }
             Err(error) =>
             {
-                matching.notice = Some((error.to_string(),true));
-                let handle = draft.check.focus.clone();
-                reveal_focus(handle.clone(),draft.check.anchor.clone(),window,cx);
-                Some(handle)
+                let cause = matching.recheck_load(project).err().unwrap_or(error);
+                matching.coupling_failure(cause, window, cx)
             }
         }
     }).flatten();

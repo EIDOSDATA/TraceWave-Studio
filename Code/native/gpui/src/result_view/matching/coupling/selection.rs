@@ -50,6 +50,10 @@ impl View
     {
         self.input_report = Value::Null;
         self.load = None;
+        if let Some(draft) = &mut self.draft
+        {
+            draft.review = None;
+        }
     }
 
     /// @brief 다른 개정을 열면 옛 개정의 입력을 현재 개정의 부하로 오인하지 않는다.
@@ -158,7 +162,15 @@ impl MatchingView
     pub(in crate::result_view::matching) fn recheck_load(&mut self, project: &Project) -> Result<()>
     {
         let load = self.coupling.load.as_ref().ok_or(Error::Conflict("고정 부하를 선택하십시오."))?;
-        self.coupling.input_report = inspect(project, load)?;
+        match inspect(project, load)
+        {
+            Ok(report) => self.coupling.input_report = report,
+            Err(error) =>
+            {
+                self.coupling.clear_load();
+                return Err(error);
+            }
+        }
         Ok(())
     }
 
@@ -170,8 +182,16 @@ impl MatchingView
             .child(self.load_picker(cx));
         let Some(load) = &self.coupling.load else
         {
+            let prompt = if self.coupling.has_draft()
+            {
+                "고정 복소 자료 확인 필요 · 「결합 검토 계속」에서 원본을 다시 확인하십시오."
+            }
+            else
+            {
+                "결합할 고정 복소 자료를 선택하십시오."
+            };
             return panel.child(checks::requirements(None, None))
-                .child(status("matching-load-empty", "결합할 고정 복소 자료를 선택하십시오.".to_owned())
+                .child(status("matching-load-empty", prompt.to_owned())
                     .bg(rgb(0xfff6e8)).p_2());
         };
         let plane = checks::plane_status(self.selected(), load);
