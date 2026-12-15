@@ -13,25 +13,14 @@ impl JobView
         let page = Page::read(&jobs, self.filter, self.offset, self.selected);
         let mut body = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c))
             .child(section_title("작업과 취소"))
-            .child(self.filters(cx));
-        if let Some(job) = page.selected && let Some(id) = self.cancel_notice.filter(|id| Some(*id) == self.selected)
-        {
-            let notice = format!("{} · 작업 {id}", state(&job["state"]));
-            body = body.child(div().id("job-cancel-notice").accessibility_id("job-cancel-notice")
-                .role(Role::Status).aria_label(notice.clone()).bg(rgb(0xfff6e8)).p_2().child(notice));
-        }
+            .child(self.toolbar(&page, cx));
         if page.count == 0
         {
             body = body.child(label("job-list-empty", "이 범위에 접수된 작업이 없습니다.".to_owned()));
         }
         else
         {
-            let range = format!("{}~{}번 · 총 {}건", page.offset + 1, page.offset + page.rows.len(), page.count);
-            body = body.child(div().flex().flex_wrap().gap_2().items_center()
-                .child(label("job-list-range", range))
-                .when_some(page.adjacent(false), |line, offset| line.child(self.page_button(false, offset, cx)))
-                .when_some(page.adjacent(true), |line, offset| line.child(self.page_button(true, offset, cx))))
-                .child(self.table(&page, cx));
+            body = body.child(self.table(&page, cx));
         }
         let Some(row) = page.selected else
         {
@@ -47,6 +36,22 @@ impl JobView
         }
         let (detail, inspector) = self.render_detail(project, row, cx);
         (body.child(detail), inspector)
+    }
+
+    /// @brief 필터와 페이지 탐색은 폭이 충분할 때만 한 줄을 공유한다.
+    fn toolbar(&self, page: &Page<'_>, cx: &mut Context<Workspace>) -> Div
+    {
+        let bar = div().w_full().min_w_0().flex().flex_wrap().items_center().justify_between().gap_2()
+            .border_b_1().border_color(rgb(0xd5deea)).child(self.filters(cx));
+        if page.count == 0
+        {
+            return bar;
+        }
+        let range = format!("{}~{}번 · 총 {}건", page.offset + 1, page.offset + page.rows.len(), page.count);
+        bar.child(div().flex().flex_wrap().gap_2().items_center()
+            .child(label("job-list-range", range))
+            .when_some(page.adjacent(false), |line, offset| line.child(self.page_button(false, offset, cx)))
+            .when_some(page.adjacent(true), |line, offset| line.child(self.page_button(true, offset, cx))))
     }
 
     /// @brief 각 필터와 로그 버튼은 키보드 및 접근성 명령으로 같은 경로를 실행한다.
@@ -80,7 +85,6 @@ impl JobView
         let logs = command(control("jobs-open-events", "로그와 진단", 31), None, cx,
             |workspace, window, cx| workspace.open_job_events(window, cx));
         div().flex().flex_wrap().items_center().gap_2()
-            .border_b_1().border_color(rgb(0xd5deea))
             .child(tabs).child(self.events_focus.track(logs))
     }
 

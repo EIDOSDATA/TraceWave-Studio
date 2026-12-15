@@ -109,13 +109,21 @@ impl FocusTarget
     /// @brief 대응표와 마지막 그림이 한 화면에 들어가면 함께 드러내고, 넘치면 초점을 받은 그림을 우선한다.
     pub(crate) fn track_trailing_preview(&self, panel: Div) -> Div
     {
+        self.track_group(panel, |parts| parts.last())
+    }
+
+    /// @brief 한 화면에 들어오면 관련 내용을 함께 보여 주고, 넘치면 조작할 영역을 우선한다.
+    pub(super) fn track_group(
+        &self, panel: Div, preferred: fn(&[Bounds<Pixels>]) -> Option<&Bounds<Pixels>>,
+    ) -> Div
+    {
         let pending = self.pending.clone();
         let handle = self.handle.clone();
         panel.on_children_prepainted(move |bounds, window, _|
         {
             if let Some(scroll) = pending.take()
                 && handle.is_focused(window)
-                && let Some(target) = preview_region(&bounds, scroll.bounds().size.height)
+                && let Some(target) = group_region(&bounds, scroll.bounds().size.height, preferred)
             {
                 adjust(&scroll, target, false, window);
             }
@@ -141,15 +149,16 @@ impl FocusTarget
 }
 
 /// @brief 좌우 또는 상하 배치에서 두 영역과 위아래 여백이 실제 본문에 들어가는지 판정한다.
-fn preview_region(children: &[Bounds<Pixels>], height: Pixels) -> Option<Bounds<Pixels>>
+fn group_region(
+    children: &[Bounds<Pixels>], height: Pixels, preferred: fn(&[Bounds<Pixels>]) -> Option<&Bounds<Pixels>>,
+) -> Option<Bounds<Pixels>>
 {
-    let picture = children.last()?;
-    let group = children.first()?.union(picture);
+    let group = children.iter().copied().reduce(|area, child| area.union(&child))?;
     if group.size.height + px(12.) <= height
     {
         return Some(group);
     }
-    Some(*picture)
+    preferred(children).copied()
 }
 
 /// @brief 현재 위치에서 가려진 만큼만 이동하고 이후 사용자의 스크롤은 그대로 둔다.
@@ -199,13 +208,14 @@ fn offset_delta(top: Pixels, bottom: Pixels, row_top: Pixels, row_bottom: Pixels
 #[cfg(test)]
 mod tests
 {
-    use super::{Bounds, offset_delta, preview_region, px};
+    use super::{Bounds, group_region, offset_delta, px};
     use gpui::{point, size};
 
     /// @brief 표가 길어질 때 그림까지 화면 아래로 밀려나지 않도록 경계 높이와 양쪽 배치를 비교한다.
     #[test]
     fn reveal_both_regions_only_if_they_fit()
     {
+        let preview_region = |parts: &[Bounds<_>], height| group_region(parts, height, |items| items.last());
         let table = Bounds::new(point(px(0.), px(0.)), size(px(600.), px(300.)));
         let below = Bounds::new(point(px(0.), px(320.)), size(px(600.), px(280.)));
         let beside = Bounds::new(point(px(620.), px(0.)), size(px(400.), px(280.)));
@@ -213,6 +223,19 @@ mod tests
         assert_eq!(preview_region(&[table, below], px(611.)), Some(below));
         assert_eq!(preview_region(&[table, beside], px(312.)), Some(table.union(&beside)));
         assert_eq!(preview_region(&[], px(500.)), None);
+    }
+
+    /// @brief 작업 이벤트가 한 줄만 넘쳐도 제목 대신 가운데 조회 단추를 먼저 보여 준다.
+    #[test]
+    fn job_history_keeps_actions_in_view_when_too_tall()
+    {
+        let status = Bounds::new(point(px(0.), px(40.)), size(px(640.), px(80.)));
+        let actions = Bounds::new(point(px(0.), px(128.)), size(px(640.), px(32.)));
+        let events = Bounds::new(point(px(0.), px(168.)), size(px(640.), px(200.)));
+        let parts = [status, actions, events];
+        assert_eq!(group_region(&parts, px(340.), |items| items.get(1)), Some(status.union(&events)));
+        assert_eq!(group_region(&parts, px(339.), |items| items.get(1)), Some(actions));
+        assert_eq!(group_region(&[], px(340.), |items| items.get(1)), None);
     }
 
     /// @brief 위와 아래로 벗어난 행의 방향과 이미 보이는 행의 고정 위치를 검사한다.

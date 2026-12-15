@@ -22,6 +22,7 @@ mod log;
 mod navigation;
 mod reference;
 mod selection;
+mod status;
 pub(super) mod solver_termination;
 #[cfg(test)]
 mod tests;

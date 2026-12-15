@@ -8,18 +8,7 @@ impl JobView
     /// @brief 단계와 동작은 본문에 두고 전체 식별자와 조회 문맥은 속성에 둔다.
     pub(super) fn render_detail(&self, project: &Project, row: &Value, cx: &mut Context<Workspace>) -> (Div, Div)
     {
-        let title = format!("선택 작업 · {}", reference::title(row));
-        let heading = div().id("job-detail-kind").accessibility_id("job-detail-kind").role(Role::Heading)
-            .aria_level(2).aria_label(title.clone()).text_color(rgb(0x20344c)).p_2()
-            .border_l_2().border_color(rgb(0xd5deea)).bg(rgb(0xf4f7fb))
-            .focus(|style| style.border_color(rgb(0x1464ce)).bg(rgb(0xe7f1ff))).child(title);
-        let mut body = div().w_full().min_w_0().flex().flex_col().gap_2()
-            .child(self.detail_focus.track_section(heading))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(label("job-detail-state", format!("상태 {}", state(&row["state"]))))
-                .child(label("job-detail-phase", format!("현재 단계 {}", state(&row["phase"]))))
-                .child(label("job-cancel-state", selection::cancel_state(row).to_owned())
-                    .when(row["state"] == "cancel_requested", |text| text.bg(rgb(0xfff6e8)).text_color(rgb(0x865000)))));
+        let mut body = self.status(row);
         let mut inspector = properties(project, row, &self.reference);
         let Some(id) = identity(&row["id"]) else
         {
@@ -30,7 +19,7 @@ impl JobView
             let warning = div().id("job-reference-error").accessibility_id("job-reference-error")
                 .role(Role::Alert).aria_label(message.clone()).child(message)
                 .bg(rgb(0xffefed)).text_color(rgb(0x91251e)).p_2();
-            return (body.child(warning).child(self.query_button(id, cx)), inspector);
+            return (body.child(warning).child(self.refresh_focus.track(self.query_button(id, cx))), inspector);
         }
         let detail = match project.desktop_job_detail(id)
         {
@@ -41,7 +30,7 @@ impl JobView
                     |error| error.to_string());
                 body = body.child(div().id("job-detail-error").accessibility_id("job-detail-error").role(Role::Alert)
                     .aria_label(message.clone()).p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(message))
-                    .child(self.query_button(id, cx));
+                    .child(self.refresh_focus.track(self.query_button(id, cx)));
                 return (body, inspector);
             }
         };
@@ -64,11 +53,15 @@ impl JobView
                 panel.child(label("job-detail-progress", "진행률 미제공".to_owned()))
                     .child(label("job-detail-progress-policy",
                         "현재 단계와 마지막 기록 시각을 표시합니다. 취소를 요청하면 같은 작업의 종료 상태를 확인합니다.".to_owned()))
-            })
-            .child(self.detail_actions(id, row, cx))
+            });
+        let empty = detail["artifacts"].as_array().is_none_or(Vec::is_empty);
+        let summary = div().w_full().min_w_0().flex().flex_wrap().items_center().justify_between().gap_2()
             .when(self.queried != Some(id), |panel| panel.child(label("job-detail-recent", format!("마지막 기록 {current}"))))
             .when(self.queried == Some(id), |panel| panel.child(div().id("job-query-status")
                 .accessibility_id("job-query-status").role(Role::Status).aria_label(status.clone()).child(status)))
+            .when(empty, |line| line.child(self.artifacts(id, &detail, cx)));
+        let history = div().w_full().min_w_0().flex().flex_col().gap_2()
+            .child(summary)
             .when_some(detail["native_termination_error"].as_str(), |panel, error|
             {
                 panel.child(label("job-termination-read-error", format!("봉인 종료 근거를 읽을 수 없습니다. {error}")))
@@ -82,7 +75,7 @@ impl JobView
             {
                 panel.child(log::buttons(self.cancel_generation, id, row, &detail, cx))
             })
-            .child(self.artifacts(id, &detail, cx))
+            .when(!empty, |panel| panel.child(self.artifacts(id, &detail, cx)))
             .child(section_title("작업 이벤트").text_sm())
             .child(div().id("job-event-list").accessibility_id("job-event-list").role(Role::Group)
                 .aria_label("작업 이벤트").flex().flex_col().gap_1().children(events.iter().map(|event|
@@ -92,7 +85,11 @@ impl JobView
                         event_details(event));
                     label(format!("job-event-{number}"), message)
                 })));
-        (body, inspector)
+        let panel = div().w_full().min_w_0().flex().flex_col().gap_2()
+            .child(body)
+            .child(self.detail_actions(id, row, cx))
+            .child(history);
+        (self.refresh_focus.track_group(panel, |parts| parts.get(1)), inspector)
     }
 
     /// @brief 결과 열기와 취소는 동시에 제공하지 않으며 선택한 원본에만 연결한다.
@@ -126,14 +123,15 @@ impl JobView
         {
             workspace.focus_job_row(id, window, cx);
         });
-        actions.child(self.query_button(id, cx)).child(self.back_focus.track(back))
+        actions.child(self.query_button(id, cx).track_focus(&self.refresh_focus.handle()))
+            .child(self.back_focus.track(back))
     }
 
     /// @brief 상태를 다시 읽는 명령은 취소 접수 뒤에도 같은 초점 대상을 유지한다.
-    fn query_button(&self, id: Uuid, cx: &mut Context<Workspace>) -> Div
+    fn query_button(&self, id: Uuid, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        self.refresh_focus.track(command(control("job-refresh-state", "현재 상태 조회", 48), Some(id), cx,
-            move |workspace, window, cx| workspace.refresh_job_from_list(id, window, cx)))
+        command(control("job-refresh-state", "현재 상태 조회", 48), Some(id), cx,
+            move |workspace, window, cx| workspace.refresh_job_from_list(id, window, cx))
     }
 
     /// @brief 사용자가 펼친 작업에 등록된 파일만 보여 주고 원본 파일의 재검수와 구분한다.

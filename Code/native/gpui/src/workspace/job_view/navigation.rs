@@ -121,7 +121,7 @@ impl Workspace
                     view.filter = Filter::All;
                     view.cancel_notice = Some(id);
                     view.queried = None;
-                    view.refresh_focus.focus(window, cx);
+                    view.refresh_focus.focus_after_layout(&self.scroll, window, cx);
                 }
                 self.error = None;
             }
@@ -149,7 +149,7 @@ impl Workspace
             }
             Err(error) => self.error = Some(error.to_string()),
         }
-        view.refresh_focus.focus(window, cx);
+        view.refresh_focus.focus_after_layout(&self.scroll, window, cx);
         cx.notify();
     }
 
