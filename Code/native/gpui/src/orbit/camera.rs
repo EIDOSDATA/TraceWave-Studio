@@ -102,6 +102,7 @@ impl OrbitView
     /// @brief 다른 몸체를 선택했을 때 직전 몸체를 확대한 위치와 투영 캐시를 다시 쓰지 않는다.
     pub(super) fn select(&mut self, body: Option<usize>)
     {
+        self.pan = None;
         if self.chosen != body && self.fitted
         {
             self.fitted = false;
@@ -142,6 +143,7 @@ impl OrbitView
             Action::Selection => self.fitted = true,
             _ => {}
         }
+        self.pan = None;
         self.camera.change(action);
         *self.frame.borrow_mut() = None;
     }

@@ -4,6 +4,9 @@ use super::{Camera, Envelope, Workspace, camera::Action};
 use crate::viewport_zoom::wheel_steps;
 use gpui::{Bounds, Context, Pixels, Point, ScrollEvent, ScrollSource, Window};
 
+mod pan;
+pub(super) use pan::Pan;
+
 #[cfg(test)]
 mod tests;
 
@@ -53,6 +56,10 @@ impl Workspace
             return;
         }
         cx.stop_propagation();
+        if orbit.pan.is_some()
+        {
+            return;
+        }
         let camera = orbit.camera;
         orbit.camera.zoom_at(bounds, orbit.envelope_in_view(), event.position, steps);
         if camera != orbit.camera

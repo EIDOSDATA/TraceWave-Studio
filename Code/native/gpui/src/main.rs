@@ -7,6 +7,7 @@ mod list_navigation;
 mod core_display;
 mod board_scene;
 mod viewport_zoom;
+mod pointer_buttons;
 mod orbit;
 mod workspace;
 mod output_view;

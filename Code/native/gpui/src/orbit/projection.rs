@@ -2,7 +2,7 @@
 
 use super::*;
 use controls::Controls;
-use gpui::Div;
+use gpui::{Div, MouseButton};
 
 impl OrbitView
 {
@@ -23,14 +23,31 @@ impl OrbitView
         let envelope = self.envelope_in_view();
         let chosen = self.chosen;
         let image = div().id("cad-view").accessibility_id("cad-view").role(Role::Image)
-            .aria_label(format!("CAD 표시 메시 · 몸체 {}개 중 {visible}개 표시 · 휠로 포인터 위치 확대·축소", self.mesh.bodies.len()))
+            .aria_label(format!("CAD 표시 메시 · 몸체 {}개 중 {visible}개 표시 · 휠로 포인터 위치 확대·축소 · 가운데 단추로 화면 이동", self.mesh.bodies.len()))
             .w_full().h(height).overflow_hidden().border_2().border_color(rgb(0xd5deea)).bg(rgb(0xf4f7fb))
             .focus(|style| style.border_color(rgb(0x1464ce)))
+            .when(self.pan.is_some(), |image| image.cursor(gpui::CursorStyle::ClosedHand))
             .on_scroll(cx.listener(Workspace::zoom_cad_at_pointer))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Workspace::press_cad_button))
+            .on_mouse_down(MouseButton::Left, cx.listener(Workspace::press_cad_button))
+            .on_mouse_down_out(cx.listener(Workspace::press_outside_cad))
+            .on_mouse_move(cx.listener(Workspace::move_cad_pan))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Workspace::release_cad_button))
+            .on_mouse_up(MouseButton::Left, cx.listener(Workspace::release_cad_button))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Workspace::release_outside_cad))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Workspace::release_outside_cad))
+            .on_hover(cx.listener(|view, inside, _, cx|
+            {
+                if !inside
+                {
+                    view.stop_cad_pan(cx);
+                }
+            }))
             .on_key_down(cx.listener(Workspace::cad_key))
             .on_click(cx.listener(|workspace, event: &ClickEvent, window, cx|
             {
                 if let (Some(orbit), ClickEvent::Mouse(event)) = (&mut workspace.orbit, event)
+                    && event.up.button == MouseButton::Left && orbit.buttons.accepts_click() && window.is_window_active()
                 {
                     let body = orbit.frame.borrow().as_ref().and_then(|frame| frame.surface.hit(event.up.position));
                     orbit.select(body);

@@ -35,6 +35,8 @@ impl Workspace
         if let Some(view) = &mut self.orbit && view.section.is_none()
             && let Some(targets) = &view.controls
         {
+            view.pan = None;
+            view.buttons.cancel_click();
             view.focused = !view.focused;
             targets.layout.handle().focus(window, cx);
             cx.notify();

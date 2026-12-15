@@ -36,7 +36,7 @@ impl Controls
 pub(super) fn key_guide() -> Stateful<Div>
 {
     let hints = [
-        "휠로 포인터 위치 확대·축소", "방향키 회전", "PageUp 확대", "PageDown 축소",
+        "휠로 포인터 위치 확대·축소", "가운데 단추로 화면 이동", "방향키 회전", "PageUp 확대", "PageDown 축소",
         "Enter 다음 몸체", "Home 전체 보기", "End 선택 맞춤",
     ];
     div().id("cad-keys").accessibility_id("cad-keys").role(Role::Label).aria_value(hints.join(" · "))

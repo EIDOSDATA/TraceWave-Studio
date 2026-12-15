@@ -921,7 +921,11 @@ impl Render for Workspace
 {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement
     {
-        self.observe_board_window(window, cx);
+        self.observe_canvas_window(window, cx);
+        if self.pane != Pane::Cad && let Some(orbit) = &mut self.orbit
+        {
+            orbit.reset_pointer();
+        }
         self.prepare_board_focus(window, cx);
         use physical_navigation::Page;
         if let Some(panel) = self.grid_study.as_ref().and_then(|study| study.decision_panel(cx))
