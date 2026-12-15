@@ -63,3 +63,41 @@ fn rejects_nul_in_either_candidate_but_allows_repair_of_old_settings() -> CoreRe
     }
     Ok(())
 }
+
+/// @brief 잠금 해제 후 재시도와 다른 창이 저장한 경로의 보호를 서로 다른 결과로 전달한다.
+#[test]
+fn concurrent_write_is_distinct_from_a_busy_lock() -> CoreResult<()>
+{
+    let root = tempfile::tempdir()?;
+    let settings = root.path();
+    let prior = DesktopRuntimePaths::default();
+    let first = DesktopRuntimePaths { cad: Some(settings.join("첫째.exe")), openems: None };
+    let second = DesktopRuntimePaths { cad: None, openems: Some(settings.join("둘째.exe")) };
+    let guard = crate::settings_lock::acquire(settings, crate::runtime::PATHS_LOCK)?;
+    assert!(matches!(first.save_if_unchanged(settings, &prior), Err(Error::Conflict(_))));
+    assert!(!settings.join(PATHS_FILE).exists());
+    drop(guard);
+    assert!(first.save_if_unchanged(settings, &prior)?);
+    let bytes = fs::read(settings.join(PATHS_FILE))?;
+    assert!(!second.save_if_unchanged(settings, &prior)?);
+    assert!(matches!(second.save(settings, &prior), Err(Error::Conflict(_))));
+    assert_eq!(fs::read(settings.join(PATHS_FILE))?, bytes);
+    assert!(DesktopRuntimePaths::read_saved(settings)? == first);
+    assert!(second.save_if_unchanged(settings, &first)?);
+    assert!(DesktopRuntimePaths::read_saved(settings)? == second);
+    Ok(())
+}
+
+/// @brief 손상된 저장 원문은 자동 검색이나 다른 창의 정상 선택으로 해석하지 않는다.
+#[test]
+fn invalid_stored_paths_are_not_reported_as_an_external_selection() -> CoreResult<()>
+{
+    let root = tempfile::tempdir()?;
+    let settings = root.path();
+    let file = settings.join(PATHS_FILE);
+    fs::write(&file, b"{")?;
+    let draft = DesktopRuntimePaths { cad: Some(settings.join("후보.exe")), openems: None };
+    assert!(matches!(draft.save_if_unchanged(settings, &DesktopRuntimePaths::default()), Err(Error::Json(_))));
+    assert_eq!(fs::read(file)?, b"{");
+    Ok(())
+}

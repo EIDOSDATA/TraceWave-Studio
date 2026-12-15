@@ -17,6 +17,26 @@ fn path_line(id: String, title: &str, path: Option<&Path>, fallback: &str, palet
             .aria_value(format!("{title} · {value}")).bg(rgb(palette.header)).p_1().child(visible))
 }
 
+/// @brief 명시 선택과 검사할 파일이 같으면 경로 한 줄을 공유하되 자동 검색의 결과는 별도로 표시한다.
+fn choice_lines(id: &str, selected: Option<&Path>, future: Option<&Path>, show_preview: bool, palette: Palette) -> Div
+{
+    let choice = format!("environment-path-choice-{id}");
+    let preview = format!("environment-path-preview-{id}");
+    if show_preview && let Some(path) = future && selected == Some(path)
+    {
+        let label = format!("검사 후보 · {}", display_path(path));
+        return div().child(div().id(preview.clone()).accessibility_id(preview)
+            .role(Role::Group).aria_label(label)
+            .child(path_line(choice, "사용자 선택 · 검사 후보", selected, "자동 검색", palette)));
+    }
+    div().flex().flex_col().gap_2()
+        .child(path_line(choice, "사용자 선택", selected, "자동 검색", palette))
+        .when(show_preview, |column|
+        {
+            column.child(path_line(preview, "검사 후보", future, "경로 미구성", palette))
+        })
+}
+
 /// @brief 연결 검사 결과와 실행 파일의 명시·자동 선택 상태를 구별한다.
 fn message(id: &str, value: String, color: u32) -> gpui::Stateful<Div>
 {
@@ -47,28 +67,35 @@ impl EnvironmentView
             Worker::OpenEms => ("openems", "openEMS와 CSXCAD", &self.paths.openems, &editor.draft.openems,
                 &effective.openems, checked.map(|check| &check.openems)),
         };
+        let mut heading = div().flex().flex_wrap().items_center().justify_between().gap_1()
+            .bg(rgb(palette.header)).px_2().py_1()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title));
+        if let Some(Ok(version)) = response
+        {
+            let scope = if pending
+            {
+                "후보 응답 확인"
+            }
+            else
+            {
+                "적용 경로 응답 확인"
+            };
+            heading = heading.child(message(&format!("environment-path-response-{id}"),
+                format!("{scope} · {version}"), palette.success));
+        }
         let mut column = div().id(format!("environment-path-column-{id}"))
             .accessibility_id(format!("environment-path-column-{id}")).role(Role::Group).aria_label(title)
             .min_w_0().flex_1().flex().flex_col().gap_2().p_2()
             .border_1().border_color(rgb(palette.line))
-            .child(div().bg(rgb(palette.header)).px_2().py_1().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(heading)
             .child(path_line(format!("environment-path-{id}"), "적용 경로", active.as_deref(), "경로 미구성", palette))
-            .child(path_line(format!("environment-path-choice-{id}"), "사용자 선택", selected.as_deref(), "자동 검색", palette));
-        if pending && active != future
+            .child(choice_lines(id, selected.as_deref(), future.as_deref(), pending && active != future, palette));
+        if let Some(Err(error)) = response
         {
-            column = column.child(path_line(format!("environment-path-preview-{id}"), "검사 후보",
-                future.as_deref(), "경로 미구성", palette));
+            column = column.child(message(&format!("environment-path-response-{id}"),
+                format!("확인 필요 · {error}"), palette.caution));
         }
-        if let Some(response) = response
-        {
-            let (text, color) = match response
-            {
-                Ok(version) => (format!("응답 확인 · {version}"), palette.success),
-                Err(error) => (format!("확인 필요 · {error}"), palette.caution),
-            };
-            column = column.child(message(&format!("environment-path-response-{id}"), text, color));
-        }
-        if editor.saved.is_some() && self.can_close()
+        if editor.can_edit() && self.can_close()
         {
             let index = worker as usize * 2;
             let choose = self.bound_command(format!("environment-choose-{id}"), "실행 파일 선택", 6 + index as isize, palette, cx,
@@ -91,13 +118,11 @@ impl EnvironmentView
     pub(in crate::environment) fn paths_panel(&self, palette: Palette, narrow: bool, cx: &mut Context<Self>) -> Div
     {
         let editor = &self.runtime;
-        let mut body = div().w_full().min_w_0().flex().flex_col().gap_2()
-            .child(message("environment-path-priority", "우선 순위 · 사용자 선택 · 환경 변수 · 설치 위치".to_owned(), palette.ink))
-            .child(message("environment-path-config",
-                "환경 변수 · TRACEWAVE_CAD_WORKER · TRACEWAVE_OPENEMS".to_owned(), palette.ink));
-        if let Some((text, failed)) = &editor.notice
+        let mut body = div().w_full().min_w_0().flex().flex_col().gap_2();
+        let notice = editor.notice.message(editor.dirty());
+        if let Some((text, failed)) = notice
         {
-            let (role, color) = if *failed
+            let (role, color) = if failed
             {
                 (Role::Alert, palette.caution)
             }
@@ -106,7 +131,9 @@ impl EnvironmentView
                 (Role::Status, palette.ink)
             };
             body = body.child(div().id("environment-path-notice").accessibility_id("environment-path-notice")
-                .role(role).aria_label(text.clone()).text_color(rgb(color)).child(text.clone()));
+                .role(role).aria_label(text.to_owned()).text_color(rgb(color))
+                .when(failed, |alert| alert.border_l_2().border_color(rgb(color)).pl_2())
+                .child(text.to_owned()));
         }
         if self.applied.changed
         {
@@ -127,7 +154,7 @@ impl EnvironmentView
             {
                 format!("후보 검사 시각 {}", check.checked_at)
             }
-            else if matches!(editor.notice, Some((_, true)))
+            else if matches!(notice, Some((_, true)))
             {
                 "후보 유지 · 적용 경로 변경 없음".to_owned()
             }
@@ -135,12 +162,15 @@ impl EnvironmentView
             {
                 "후보 연결 검사가 필요합니다.".to_owned()
             };
-            body = body.child(message("environment-path-dirty", format!("미적용 경로 편집 · {state}"), palette.caution));
+            body = body.child(message("environment-path-dirty", format!("미적용 경로 편집 · {state}"), palette.ink));
         }
         let columns = div().w_full().flex().items_start().gap_2().when(narrow, |panel| panel.flex_col())
             .child(self.path_column(Worker::Cad, palette, cx).when(narrow, |panel| panel.w_full().flex_none()))
             .child(self.path_column(Worker::OpenEms, palette, cx).when(narrow, |panel| panel.w_full().flex_none()));
         body.child(columns)
+            .child(message("environment-path-priority", "우선 순위 · 사용자 선택 · 환경 변수 · 설치 위치".to_owned(), palette.ink))
+            .child(message("environment-path-config",
+                "환경 변수 · TRACEWAVE_CAD_WORKER · TRACEWAVE_OPENEMS".to_owned(), palette.ink))
             .child(message("environment-path-scope",
                 "저장한 경로는 새 작업에 적용합니다. 프로젝트 출처, 진행 중인 작업과 과거 결과는 그대로 둡니다.".to_owned(),
                 palette.ink))

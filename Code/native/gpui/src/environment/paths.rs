@@ -8,10 +8,13 @@ use super::{EnvironmentView, Section, diagnosis::Record};
 use crate::recent_projects::settings_directory;
 
 mod actions;
+mod notice;
 mod panel;
 mod save;
 #[cfg(test)]
 mod tests;
+
+use notice::Notice;
 
 /// @brief 저장한 사용자 경로로 본창이 새 작업을 시작하도록 설정한다.
 pub(crate) fn initialize_paths()
@@ -75,7 +78,7 @@ pub(super) struct Editor
     checked: Option<Checked>,
     controls: [actions::Target; 4],
     choosing: bool,
-    notice: Option<(String, bool)>,
+    notice: Notice,
 }
 
 #[derive(Clone, Copy)]
@@ -108,8 +111,8 @@ impl Editor
         let draft = DesktopRuntimePaths::desktop_selection();
         let (saved, notice) = match editable_selection(&draft, stored)
         {
-            Ok(paths) => (Some(paths), None),
-            Err(error) => (None, Some((error, true))),
+            Ok(paths) => (Some(paths), Notice::Idle),
+            Err(error) => (None, Notice::Failed(error)),
         };
         Self
         {
@@ -127,9 +130,9 @@ impl Editor
     /// @brief 실패 원인이 있다면 일반적인 닫기 안내로 덮지 않는다.
     pub(super) fn remind_before_close(&mut self)
     {
-        if !matches!(self.notice, Some((_, true)))
+        if matches!(self.notice, Notice::Idle | Notice::Status(_))
         {
-            self.notice = Some(("경로 변경을 저장하거나 취소한 뒤 닫으십시오.".to_owned(), false));
+            self.notice = Notice::Status("경로 변경을 저장하거나 취소한 뒤 닫으십시오.".to_owned());
         }
     }
 
@@ -154,7 +157,7 @@ impl Editor
     pub(super) fn invalidate(&mut self)
     {
         self.checked = None;
-        self.notice = None;
+        self.notice.clear_transient();
     }
 
     /// @brief 여전히 동일한 선택과 실제 경로를 검사한 경우의 응답만 화면에 노출한다.
@@ -164,6 +167,12 @@ impl Editor
         checked.matches(&self.draft, &self.preview).then_some(&checked.response)
     }
 
+    /// @brief 저장 기준을 읽지 못했거나 다른 창의 저장을 확인했다면 현재 후보만 비교한다.
+    fn can_edit(&self) -> bool
+    {
+        self.saved.is_some() && self.notice.allows_edit()
+    }
+
     /// @brief 과거 적용 검사나 저장 직전 실패한 재검사로 저장 동작을 활성화하지 않는다.
     fn can_save(&self) -> bool
     {
@@ -171,7 +180,7 @@ impl Editor
         {
             return false;
         };
-        self.response().is_some_and(|response| checked.acceptable(saved, response))
+        self.can_edit() && self.response().is_some_and(|response| checked.acceptable(saved, response))
     }
 }
 
@@ -215,7 +224,10 @@ impl EnvironmentView
         {
             self.runtime.draft = saved.clone();
             self.runtime.invalidate();
-            self.runtime.notice = Some(("경로 변경을 취소했습니다. 적용한 설정을 유지합니다.".to_owned(), false));
+            if self.runtime.can_edit()
+            {
+                self.runtime.notice = Notice::Status("경로 변경을 취소했습니다. 적용한 설정을 유지합니다.".to_owned());
+            }
             self.show_paths(window, cx);
         }
     }

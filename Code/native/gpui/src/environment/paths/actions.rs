@@ -1,6 +1,6 @@
 //! @brief 경로 선택과 자동 검색 복원을 실제 창과 접근성 명령에서 같은 동작으로 처리한다.
 
-use super::{EnvironmentView, Section, Worker};
+use super::{EnvironmentView, Notice, Section, Worker};
 pub(super) use crate::environment::controls::Target;
 use gpui::{Context, PathPromptOptions, Window};
 use std::path::PathBuf;
@@ -10,7 +10,7 @@ impl EnvironmentView
     /// @brief 미적용 선택을 바꾸면 이전 후보의 연결 응답으로 저장할 수 없게 한다.
     pub(super) fn change_worker(&mut self, worker: Worker, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.section != Section::Paths || self.runtime.saved.is_none() || !self.can_close()
+        if self.section != Section::Paths || !self.runtime.can_edit() || !self.can_close()
         {
             return;
         }
@@ -28,7 +28,7 @@ impl EnvironmentView
     /// @brief Windows 파일 선택에서 취소한 경우 이전 후보와 검사 결과를 그대로 유지한다.
     pub(super) fn choose_worker(&mut self, worker: Worker, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.section != Section::Paths || self.runtime.saved.is_none() || !self.can_close()
+        if self.section != Section::Paths || !self.runtime.can_edit() || !self.can_close()
         {
             return;
         }
@@ -65,7 +65,7 @@ impl EnvironmentView
                     {
                         Ok(Some(path)) => view.change_worker(worker, Some(path), window, cx),
                         Ok(None) => {}
-                        Err(error) => view.runtime.notice = Some((error, true)),
+                        Err(error) => view.runtime.notice = Notice::Failed(error),
                     }
                     let target = &view.runtime.controls[worker as usize * 2];
                     target.focus.focus(window, cx);

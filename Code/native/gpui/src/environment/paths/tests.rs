@@ -1,6 +1,6 @@
 //! @brief 표시 경로가 같아도 미확인 선택을 저장하지 않고, 자동 복원과 명시 선택을 구별한다.
 
-use super::{Checked, DesktopRuntimeCheck, DesktopRuntimePaths};
+use super::{Checked, DesktopRuntimeCheck, DesktopRuntimePaths, Notice};
 
 /// @brief 실제 작업자를 실행하지 않고 확인 시각과 응답만 구별하는 입력이다.
 fn inspected(cad: Option<&str>, openems: Option<&str>) -> DesktopRuntimeCheck
@@ -103,4 +103,38 @@ fn unreadable_settings_remain_read_only()
     let selection = DesktopRuntimePaths::default();
     let blocked = super::editable_selection(&selection, Err("읽기 거절".to_owned()));
     assert_eq!(blocked.err().as_deref(), Some("읽기 거절"));
+}
+
+/// @brief 후보 재검사와 취소 뒤에도 다른 창의 선택을 덮지 않으며 초안 유무에 따라 복구 안내를 바꾼다.
+#[test]
+fn conflicting_selection_remains_blocked_across_recheck_and_cancel()
+{
+    let mut notice = Notice::saved(Ok(false)).unwrap_err();
+    for pending in [true, true, false]
+    {
+        notice.clear_transient();
+        assert!(!notice.allows_edit());
+        let (message, failed) = notice.message(pending).unwrap();
+        assert!(failed);
+        assert!(message.contains("다른 창"));
+        assert!(message.contains("다시 시작"));
+        assert_eq!(message.contains("적어 둔 뒤"), pending);
+        assert_eq!(message.contains("취소했습니다"), !pending);
+    }
+}
+
+/// @brief 일시적인 잠금과 응답 실패는 다음 후보 검사 때 해제한다.
+#[test]
+fn retryable_failures_do_not_require_a_restart()
+{
+    let busy = tracewave_core::Error::Conflict("다른 창에서 저장 중입니다. 다시 시도하십시오.");
+    for mut notice in [Notice::saved(Err(busy)).unwrap_err(), Notice::Failed("응답 실패".to_owned())]
+    {
+        assert!(notice.message(true).unwrap().1);
+        assert!(notice.allows_edit());
+        notice.clear_transient();
+        assert_eq!(notice, Notice::Idle);
+        assert!(notice.message(true).is_none());
+    }
+    assert!(Notice::saved(Ok(true)).is_ok());
 }

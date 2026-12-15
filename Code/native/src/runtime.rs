@@ -1,7 +1,7 @@
 //! @brief 네이티브 실행 파일을 명시 설정과 설치 위치에서 찾는다.
 
 use crate::native_process::WorkerProcess;
-use crate::project::{read_limited, write_atomic_state};
+use crate::project::read_limited;
 use crate::{Error, Result as CoreResult};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -89,19 +89,6 @@ impl DesktopRuntimePaths
         }
         stored.paths.validate()?;
         Ok(stored.paths)
-    }
-
-    /// @brief 동시에 바뀐 사용자 설정을 보호하면서 검토한 경로를 원자적으로 기록한다.
-    pub fn save(&self, settings: &Path, expected: &Self) -> CoreResult<()>
-    {
-        self.validate()?;
-        let _guard = crate::settings_lock::acquire(settings, PATHS_LOCK)?;
-        if &Self::read_saved(settings)? != expected
-        {
-            return Err(Error::Conflict("다른 창에서 작업자 경로가 바뀌어 저장하지 않았습니다. 후보를 적어 둔 뒤 Studio를 다시 시작해 저장된 경로를 확인하십시오."));
-        }
-        let stored = StoredPaths::for_save(self)?;
-        write_atomic_state(settings, PATHS_FILE, &stored)
     }
 
     fn validate(&self) -> CoreResult<()>
