@@ -36,11 +36,12 @@ impl FocusTarget
 
     /// @brief 자체 초점을 가진 입력도 창 크기와 작업에 따라 자기 패널 안에서 이동한다.
     pub(super) fn observe(handle: FocusHandle, window: &mut Window, cx: &mut Context<Workspace>,
-        area: for<'a> fn(&'a Workspace, &Window) -> &'a ScrollHandle) -> Self
+        area: impl for<'a> Fn(&'a Workspace, &Window) -> &'a ScrollHandle + 'static) -> Self
     {
         let pending = Rc::new(Cell::new(None));
         let request = pending.clone();
-        let watch = cx.on_focus(&handle, window, move |view, window, cx| {
+        let watch = cx.on_focus(&handle, window, move |view, window, cx|
+        {
             request.set(Some(area(view, window).clone()));
             window.on_next_frame(|window, _| window.refresh());
             cx.notify();

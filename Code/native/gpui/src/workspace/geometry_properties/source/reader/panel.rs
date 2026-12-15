@@ -6,7 +6,8 @@ impl Reader
 {
     /// @brief 원문 종류와 현재 범위를 초점이 돌아오는 제목에 넣고 실패 시 열람과 저장을 막는다.
     pub(in crate::workspace::geometry_properties::source) fn render(
-        &self, frame: Frame, evidence: &Value, notice: Option<gpui::Stateful<Div>>, cx: &mut Context<Workspace>,
+        &self, frame: Frame, navigation: &Navigation, evidence: &Value,
+        notice: Option<gpui::Stateful<Div>>, cx: &mut Context<Workspace>,
     ) -> Div
     {
         let Some(file) = &self.current else
@@ -42,7 +43,7 @@ impl Reader
         let name = text(&review["file_name"]);
         if file.role != "pdf"
         {
-            panel = panel.child(member_actions(file, frame, evidence, &self.retry, cx))
+            panel = panel.child(member_actions(file, frame, navigation, evidence, &self.retry, cx))
                 .child(label("geometry-source-chain", "원본 ZIP, 내부 ZIP, 선택한 파일의 SHA-256이 모두 일치합니다.".to_owned()));
         }
         panel = panel.child(label("geometry-source-file", format!("{name} · {}바이트", review["bytes"])))
@@ -51,7 +52,7 @@ impl Reader
         {
             if let Some(lines) = lines
             {
-                return panel.child(gerber::preview(source, lines, file.citations(evidence), frame, cx));
+                return panel.child(gerber::preview(source, lines, file.citations(evidence), frame, navigation, cx));
             }
             return panel.child(label("geometry-source-empty", "표시할 원문 줄이 없습니다.".to_owned()));
         }
@@ -63,8 +64,8 @@ impl Reader
         }
         if file.role == "pdf" || file.saved.is_some()
         {
-            return panel.child(frame.bind(control("geometry-source-system-pdf", "검증한 PDF 열기", 59), cx,
-                |workspace, window, cx| workspace.open_checked_pdf(window, cx)));
+            return panel.child(navigation.pdf.track(frame.bind(control("geometry-source-system-pdf", "검증한 PDF 열기", 59), cx,
+                |workspace, window, cx| workspace.open_checked_pdf(window, cx))));
         }
         panel.child(label("geometry-source-pdf-policy",
             "PDF는 검증 사본을 새 위치에 저장한 뒤 직접 열 수 있습니다.".to_owned()))
@@ -72,8 +73,8 @@ impl Reader
 }
 
 /// @brief 현재 파일의 역할은 제목과 단추에서 함께 알리고 같은 단추는 원본 재대조에 사용한다.
-fn member_actions(file: &Document, frame: Frame, evidence: &Value, retry: &FocusTarget,
-    cx: &mut Context<Workspace>) -> Div
+fn member_actions(file: &Document, frame: Frame, navigation: &Navigation, evidence: &Value,
+    retry: &FocusTarget, cx: &mut Context<Workspace>) -> Div
 {
     div().flex().flex_wrap().gap_1()
         .children(documents::ROLES.into_iter().enumerate().filter_map(|(index, (role, id, title))|
@@ -86,10 +87,10 @@ fn member_actions(file: &Document, frame: Frame, evidence: &Value, retry: &Focus
             {
                 item.aria_label(format!("{title} · 선택됨 · 다시 대조")).bg(rgb(0xdceaf8)).border_color(rgb(0x1464ce))
             });
-            Some(frame.bind(button, cx, move |workspace, window, cx|
+            Some(navigation.members[index].track(frame.bind(button, cx, move |workspace, window, cx|
             {
                 workspace.recheck_source(Some(role), window, cx);
-            }))
+            })))
         }))
         .child(retry.track(frame.bind(control("geometry-source-save", "검증 사본 저장", 58), cx,
             |workspace, window, cx| workspace.save_source_file(window, cx))))

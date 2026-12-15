@@ -4,27 +4,29 @@ use super::{position::Lines, *};
 use crate::workspace::named_control;
 
 /// @brief 줄 번호는 원문 기준으로 유지하며 인용한 부분을 선과 글자로 구분한다.
-pub(super) fn preview(source: &str, lines: Lines, spans: &[Value], frame: Frame, cx: &mut Context<Workspace>) -> Div
+pub(super) fn preview(
+    source: &str, lines: Lines, spans: &[Value], frame: Frame, navigation: &Navigation, cx: &mut Context<Workspace>,
+) -> Div
 {
     let actions = div().flex().flex_wrap().gap_1().items_center()
         .when(lines.first > 0, |bar|
         {
-            bar.child(jump(frame, "geometry-source-prev".into(), "이전 줄".into(), lines.previous(), 60, cx))
+            bar.child(navigation.previous.track(jump(frame, "geometry-source-prev".into(), "이전 줄".into(), lines.previous(), 60, cx)))
         })
         .when(lines.end < lines.total, |bar|
         {
-            bar.child(jump(frame, "geometry-source-next".into(), "다음 줄".into(), lines.end, 61, cx))
+            bar.child(navigation.next.track(jump(frame, "geometry-source-next".into(), "다음 줄".into(), lines.end, 61, cx)))
         })
         .children(spans.iter().enumerate().filter_map(|(i, span)|
         {
             let n = usize::try_from(span["start"].as_u64()?).ok()?;
             let first = n.checked_sub(1)?;
             let title = format!("인용 {n}줄");
-            let button = jump(frame, format!("geometry-source-span-{i}"), title.clone(), first, 62 + i as isize, cx);
-            Some(button.when(first == lines.first, |item|
+            let button = jump(frame, format!("geometry-source-span-{i}"), title.clone(), first, FIRST_CITATION + i as isize, cx);
+            Some(navigation.citations[i].track(button.when(first == lines.first, |item|
             {
                 item.aria_label(format!("{title} · 선택됨")).bg(rgb(0xdceaf8)).border_color(rgb(0x1464ce))
-            }))
+            })))
         }));
     div().min_w_0().flex().flex_col().gap_1().child(actions)
         .children(source.lines().enumerate().take(lines.end).skip(lines.first).map(|(index, line)|

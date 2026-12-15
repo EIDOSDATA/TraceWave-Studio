@@ -12,16 +12,23 @@ use crate::workspace::focus_reveal::FocusTarget;
 
 mod access;
 mod assumptions;
+mod dimensions;
 mod documents;
 mod edits;
 mod files;
 mod history;
 mod layout;
+mod navigation;
 mod quantity;
 mod reader;
 
+use crate::workspace::row_navigation::TableFocus;
 use access::Frame;
+use navigation::Navigation;
 use quantity::quantity;
+
+/// @brief 원문 탐색 단추 다음에 Gerber 인용과 채택값 표를 배치한다.
+const FIRST_CITATION: isize = 62;
 
 impl super::GeometryProperties
 {
@@ -58,7 +65,7 @@ pub(super) struct SourceView
     revision: Uuid,
     page: Page,
     frame: Frame,
-    values: FocusTarget,
+    navigation: Navigation,
     assumptions: assumptions::View,
     history: history::View,
     focus: FocusTarget,
@@ -99,8 +106,9 @@ impl Workspace
                 {
                     edits,
                     assumptions: assumptions::View::new(&self.project, revision, &report, window, cx),
+                    navigation: Navigation::new(&report["adoption"], window, cx),
                     report, revision, page: Page::Values, history: history::View::new(window, cx),
-                    frame: Frame::new(), values: FocusTarget::new(51, window, cx),
+                    frame: Frame::new(),
                     focus, pdf_focus: FocusTarget::new(49, window, cx),
                     reader: reader::Reader::new(window, cx), picking: None, notice: None,
                 });
@@ -127,7 +135,7 @@ impl Workspace
             view.notice = None;
             if page == Page::Values
             {
-                view.values.focus(window, cx);
+                view.navigation.tabs[0].focus(window, cx);
             }
             if page == Page::Assumptions
             {

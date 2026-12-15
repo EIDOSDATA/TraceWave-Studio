@@ -1,7 +1,50 @@
-//! @brief 문제표와 작업·이벤트 목록에서 현재 페이지 안의 행 초점만 옮긴다.
+//! @brief 읽기 전용 표와 문제·작업·이벤트 목록에서 현재 페이지 안의 행 초점만 옮긴다.
 
 use super::{FocusTarget, Workspace};
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{Context, Div, KeyDownEvent, Stateful, Window, prelude::*};
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// @brief 읽기 전용 표는 마지막으로 읽은 행 하나만 탭 순서에 남긴다.
+pub(super) struct TableFocus
+{
+    targets: Vec<FocusTarget>,
+    current: Rc<Cell<usize>>,
+}
+
+impl TableFocus
+{
+    /// @brief 키보드·포인터·접근성으로 초점이 바뀔 때 같은 행을 기억하고 작업 영역에 노출한다.
+    pub(super) fn new(count: usize, order: isize, window: &mut Window, cx: &mut Context<Workspace>) -> Self
+    {
+        let current = Rc::new(Cell::new(0));
+        let targets = (0..count).map(|index|
+        {
+            let active = current.clone();
+            let handle = cx.focus_handle().tab_index(order).tab_stop(index == 0);
+            FocusTarget::observe(handle, window, cx, move |view, _|
+            {
+                active.set(index);
+                &view.scroll
+            })
+        }).collect();
+        Self { targets, current }
+    }
+
+    /// @brief 행의 역할과 이름은 유지하고 별도 실행 명령을 만들지 않는다.
+    pub(super) fn track(&self, index: usize, row: Stateful<Div>) -> Div
+    {
+        let target = &self.targets[index];
+        let handle = target.handle().tab_stop(index == self.current.get());
+        target.track_input(row.track_focus(&handle))
+    }
+
+    /// @brief 초점 이동으로 원본 자료를 선택하거나 편집하지 않는다.
+    pub(super) fn navigate(&self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Workspace>)
+    {
+        move_focus(&self.targets, self.targets.len(), event, window, cx);
+    }
+}
 
 /// @brief 화면에 배치된 행에만 이동 키를 적용하며 선택과 실행은 원래 행의 명령에 맡긴다.
 pub(super) fn move_focus(

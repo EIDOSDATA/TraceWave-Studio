@@ -3,8 +3,8 @@
 use super::*;
 use crate::workspace::literature::card_title;
 
-const EDGE: u32 = 0xd5deea;
-const ACCENT: u32 = 0x1464ce;
+pub(super) const EDGE: u32 = 0xd5deea;
+pub(super) const ACCENT: u32 = 0x1464ce;
 
 impl SourceView
 {
@@ -36,8 +36,8 @@ impl SourceView
             .when(self.picking.is_none(), |bar| bar.child(self.choose_button(evidence, cx)))
             .when(self.page != Page::History, |bar|
             {
-                bar.child(self.frame.bind(control("geometry-source-copy", "출처 상세 복사", 50), cx,
-                    |workspace, _, cx| workspace.copy_geometry_source(cx)))
+                bar.child(self.navigation.copy.track(self.frame.bind(control("geometry-source-copy", "출처 상세 복사", 50), cx,
+                    |workspace, _, cx| workspace.copy_geometry_source(cx))))
             });
         let panel = div().w_full().min_w_0().flex().flex_col().gap_2().p_3().text_sm().text_color(rgb(0x20344c))
             .border_1().border_color(rgb(EDGE)).bg(rgb(0xffffff)).child(actions)
@@ -73,8 +73,8 @@ impl SourceView
         {
             return panel.child(self.assumptions.render(record, self.frame, cx));
         }
-        panel.when(show_reader, |panel| panel.child(self.reader.render(frame, evidence, notice, cx)))
-            .child(dimensions(record)).child(documents::references(record))
+        panel.when(show_reader, |panel| panel.child(self.reader.render(frame, &self.navigation, evidence, notice, cx)))
+            .child(self.dimensions(record, cx)).child(documents::references(record))
             .child(label("geometry-source-policy",
                 "현재 편집은 처음 채택한 출처 사본을 바꾸지 않습니다. 원문 파일 없이도 채택값과 미정 조건을 볼 수 있습니다.".to_owned())
                 .bg(rgb(0xeaf3ff)).p_2())
@@ -103,47 +103,12 @@ impl SourceView
                     .focus(|tab| tab.bg(rgb(0xeaf3ff)).border_color(rgb(ACCENT)));
                 let tab = self.frame.bind(tab, cx,
                     move |workspace, window, cx| workspace.open_geometry_source_page(page, window, cx));
-                if page == Page::Values
-                {
-                    return Some(self.values.track(tab));
-                }
-                Some(div().child(tab))
+                Some(self.navigation.tabs[index].track(tab))
             }))
+            .when(self.page == Page::Values && rows(&self.report["adoption"]["values"]).len() > 1, |tabs|
+            {
+                tabs.child(div().ml_auto().my_auto().text_color(rgb(0x425970))
+                    .child("행 이동 ↑ ↓ · 처음 Home · 끝 End"))
+            })
     }
-}
-
-/// @brief 기존 행의 접근성 이름과 ID를 유지하고 개별 열에도 원래 표시 단위를 전달한다.
-fn dimensions(record: &Value) -> gpui::Stateful<Div>
-{
-    let values = rows(&record["values"]);
-    div().id("geometry-source-table").accessibility_id("geometry-source-table").role(Role::Table)
-        .aria_label("템플릿 매개변수 · 원문과 채택 당시 및 현재 편집 개정").aria_row_count(values.len() + 1).aria_column_count(5)
-        .min_w_0().flex().flex_col().border_1().border_color(rgb(EDGE))
-        .child(div().id("geometry-source-columns").role(Role::Row).aria_row_index(0)
-            .grid().grid_cols(5).bg(rgb(0xf4f7fb)).children(["템플릿 항목", "원문", "채택 당시", "현재 매개변수", "상태"]
-                .into_iter().enumerate().map(|(i, name)| div().id(format!("source-field-{i}"))
-                    .role(Role::ColumnHeader).aria_column_index(i).aria_label(name).p_2().child(name))))
-        .children(values.iter().enumerate().map(|(index, row)|
-        {
-            let amounts = [&row["original"], &row["adopted"], &row["current"]];
-            let [original, adopted, current] = amounts.map(quantity);
-            let data = [text(&row["label"]).to_owned(), original, adopted, current, text(&row["status"]).to_owned()];
-            let name = format!("{} · 원문 {} · 채택 당시 {} · 현재 매개변수 {} · {}", data[0], data[1], data[2], data[3], data[4]);
-            let key = format!("geometry-source-value-{index}");
-            div().id(key.clone()).accessibility_id(key.clone()).role(Role::Row).aria_row_index(index + 1)
-                .aria_label(name).grid().grid_cols(5).border_t_1().border_color(rgb(EDGE))
-                .when(index % 2 == 1, |line| line.bg(rgb(0xf8fafd)))
-                .children(data.into_iter().enumerate().map(|(column, value)|
-                {
-                    let id = format!("{key}-{column}");
-                    div().id(id.clone()).accessibility_id(id).role(Role::Cell).aria_column_index(column)
-                        .aria_label(value.clone()).min_w_0().p_2()
-                        .when(column == 4 && value == "채택 이후 변경", |cell| cell.text_color(rgb(ACCENT)))
-                        .child(match column
-                        {
-                            1..=3 => quantity::cell(amounts[column - 1]),
-                            _ => div().min_w_0().child(value),
-                        })
-                }))
-        }))
 }
