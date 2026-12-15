@@ -1,7 +1,7 @@
 //! @brief 물리 저항·정규화 임피던스와 설계·결과·실물 기준을 각각 다른 행으로 대조한다.
 
 use super::{
-    PortResultReference, SourcesView, Value, input_status, label, quantity_value, rows, samples::impedance, text,
+    PortResultReference, SourcesView, Value, band, input_status, label, quantity_value, rows, samples::impedance, text,
 };
 use gpui::{Div, Role, Stateful, div, prelude::*, px, rgb};
 
@@ -57,7 +57,7 @@ impl SourcesView
         let mut plane = Value::Null;
         let mut origin = "결과 미선택";
         let mut normalization = "미정".to_owned();
-        let mut point = "급전 저항과 별도".to_owned();
+        let mut point = "표본 미선택".to_owned();
         let mut matched = false;
         match result
         {
@@ -89,9 +89,12 @@ impl SourcesView
                             let index = checked.port_index;
                             let conditions = &checked.conditions;
                             let first = frequency.as_f64().map_or("첫 표본".to_owned(), |hz| format!("첫 표본 {hz} Hz"));
-                            let hz = checked.sample["frequency_hz"].as_f64().unwrap_or_default();
                             normalization = impedance(&checked.sample["z0_ohm"][index]);
-                            point = format!("표본 {hz} Hz · 급전 저항과 별도");
+                            if let Some(hz) = checked.sample["frequency_hz"].as_f64()
+                            {
+                                let status = band::position(port, hz).label();
+                                point = format!("표본 {hz} Hz\n{status}");
+                            }
                             output = output
                                 .child(label("port-result-z0-sample", format!("{first} · {z0}")))
                                 .when(variable, |panel| panel.child(label("port-result-z0-variable",
@@ -134,8 +137,8 @@ impl SourcesView
                 })))
             .child(row(1, "port-source-physical-resistance", format!("물리 포트 저항 · {caption}"),
                 ["물리 포트 저항".into(), resistance, source.into(), state.into()]))
-            .child(row(2, "port-reference-normalization", format!("결과 정규화 Z0 · {normalization} · {point}"),
-                ["결과 정규화 Z0".into(), normalization, origin.into(), point]))
+            .child(row(2, "port-reference-normalization", format!("결과 정규화 Z0 · {normalization} · {point} · 급전 저항과 별도"),
+                ["결과 정규화 Z0\n급전 저항과 별도".into(), normalization, origin.into(), point]))
             .child(row(3, "port-design-reference-plane", format!("급전 기준면 · {design}"),
                 ["해석 기준면".into(), design.into(), "저장 급전".into(), "급전 정의".into()]))
             .child(row(4, plane_id, format!("결과 기준면 · {actual}"),

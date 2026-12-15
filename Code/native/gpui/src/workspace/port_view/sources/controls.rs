@@ -1,6 +1,6 @@
 //! @brief 사용자가 선택한 한 결과에서만 각 주파수의 기준 임피던스를 탐색한다.
 
-use super::{SourcesView, Workspace, control, reference, samples, uuid};
+use super::{SourcesView, Value, Workspace, band, control, reference, samples, uuid};
 use crate::result_view::PortResultReference;
 use gpui::{AccessibleAction, Context, Div, KeyDownEvent, Role, Stateful, Window, div, prelude::*, rgb};
 use std::rc::Rc;
@@ -26,7 +26,7 @@ pub(super) fn command(
 impl SourcesView
 {
     /// @brief 결과를 직접 고르기 전에는 표본이 없음을 유지한다.
-    pub(super) fn result_controls(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn result_controls(&self, port: &Value, cx: &mut Context<Workspace>) -> Div
     {
         let open = command(control("port-open-result-reference", "결과에서 Z0 보기", 89), cx, |workspace, window, cx|
         {
@@ -38,7 +38,7 @@ impl SourcesView
             }
             workspace.open_port_reference_results(window, cx);
         });
-        let mut panel = div().w_full().min_w_0().flex().flex_col().gap_1()
+        let panel = div().w_full().min_w_0().flex().flex_col().gap_1()
             .child(div().flex().child(self.result_button.track(open)));
         let Some(value) = self.result.as_ref().and_then(|reading| reading.verified.as_ref().ok()) else
         {
@@ -52,15 +52,25 @@ impl SourcesView
         };
         let z0 = samples::impedance(&value.sample["z0_ohm"][value.port_index]);
         let title = format!("선택 표본 {}번 · 총 {count}개 · {hz} Hz · Z0 {z0}", index + 1);
+        let position = band::position(port, hz);
+        let limits = position.description(port);
+        let (background, foreground) = match position
+        {
+            band::Position::Inside => (0xeaf3ff, 0x174d91),
+            band::Position::Above | band::Position::Below => (0xfff1d5, 0x793a00),
+            band::Position::Unknown => (0xe9edf3, 0x38475b),
+        };
         let field = div().id("port-result-z0-selected").accessibility_id("port-result-z0-selected")
-            .role(Role::Group).aria_label(title.clone())
+            .role(Role::Group).aria_label(format!("{title} · {limits}"))
             .aria_description("좌우 화살표로 표본 이동 · Home 첫 표본 · End 마지막 표본")
             .border_1().border_color(rgb(0xd5deea)).p_2().bg(rgb(0xf5f8fc))
-            .focus(|style| style.border_color(rgb(0x1464ce))).on_key_down(cx.listener(sample_key)).child(title);
-        panel = panel.child(self.sample.track(field));
+            .focus(|style| style.border_color(rgb(0x1464ce))).on_key_down(cx.listener(sample_key))
+            .flex().flex_wrap().items_center().justify_between().gap_2()
+            .child(div().min_w_0().child(title))
+            .child(div().min_w_0().text_sm().px_2().py_1().bg(rgb(background)).text_color(rgb(foreground)).child(limits));
         if count <= 1
         {
-            return panel;
+            return panel.child(self.sample.track(field));
         }
         let mut buttons = div().flex().flex_wrap().items_center().gap_1();
         for (slot, (id, title, key)) in [
@@ -78,7 +88,10 @@ impl SourcesView
                 move_sample(view, key, window, cx));
             buttons = buttons.child(self.moves[slot].track(button));
         }
-        panel.child(buttons.child(div().text_xs().child("← → 표본 이동 · Home 처음 · End 끝")))
+        let sample = div().min_w_0().flex().flex_col().gap_1()
+            .child(field.track_focus(&self.sample.handle()))
+            .child(buttons.child(div().text_xs().child("← → 표본 이동 · Home 처음 · End 끝")));
+        panel.child(self.sample.track_input(sample))
     }
 }
 
@@ -132,7 +145,7 @@ fn move_sample(workspace: &mut Workspace, key: &str, window: &mut Window, cx: &m
         reading.move_to(&workspace.project, position);
         if reading.verified.is_ok()
         {
-            ports.sources.sample.focus(window, cx);
+            ports.sources.sample.focus_after_layout(&workspace.scroll, window, cx);
         }
         else
         {

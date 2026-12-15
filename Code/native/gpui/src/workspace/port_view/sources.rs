@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 mod adoption;
 mod assignment;
+mod band;
 mod controls;
 mod details;
 mod samples;
@@ -71,7 +72,7 @@ impl SourcesView
             .child(label("port-reference-policy",
                 "급전은 저장한 설계 조건입니다. 실장 커넥터와 측정 기준면·교정은 별도 근거가 필요합니다.".to_owned()))
             .child(self.table(port, selected))
-            .child(self.result_controls(cx))
+            .child(self.result_controls(port, cx))
             .child(label("port-reference-physical-evidence",
                 "동일 시료의 실장 정보와 교정 기록을 확보한 뒤 측정 기준면을 대조하십시오.".to_owned())
                 .p_2().bg(rgb(0xeaf3ff)).text_color(rgb(0x174d91)))

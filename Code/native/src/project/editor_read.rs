@@ -258,11 +258,15 @@ fn desktop_port_row(view: &View<'_>, port: &Value) -> Result<Value>
             "layer":layer.map(|row| &row["name"]),"included_in_em":raw.map(|row| &row["include_in_em"])})
     };
     let fields = view.fields("port", id)?;
+    let validity = &port["validity_hz"];
+    let lower = super::design_validation::scalar(document, &validity["min"], "frequency")?;
+    let upper = super::design_validation::scalar(document, &validity["max"], "frequency")?;
     let quantities = [("resistance", &port["resistance"]), ("validity_hz.min", &port["validity_hz"]["min"]),
         ("validity_hz.max", &port["validity_hz"]["max"])];
     let sources = quantities.into_iter().map(|(key, raw)| Ok((key, view.quantity(raw)?.0["source_refs"].clone())))
         .collect::<Result<BTreeMap<_, _>>>()?;
     Ok(json!({"id":port["id"],"name":port["name"],"kind":port["kind"],"fields":fields,"sources":sources,
+        "validity_hz":{"min":lower,"max":upper},
         "reference_plane":port["reference_plane"],"terminals":[terminal(&port["positive_geometry_id"]),
             terminal(&port["reference_geometry_id"])],"marker":canvas_scene::port_marker(document, port),
         "connection_expectations":port_connection_expectations(document, port),

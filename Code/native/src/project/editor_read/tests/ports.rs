@@ -49,6 +49,9 @@ fn shared_material_keeps_independent_direct_and_bound_edges()
     document["ports"][1]["validity_hz"] = band(1e9, 4e9);
     document["ports"][1]["validity_hz"]["max"] = json!({"parameter_id":upper});
     let project = Project::create(&folder.path().join("입력 구분"), &document).unwrap();
+    let saved = project.desktop_saved_ports(project.head()).unwrap();
+    assert_eq!(saved["ports"][0]["validity_hz"], json!({"min":0.5e9,"max":4e9}));
+    assert_eq!(saved["ports"][1]["validity_hz"], json!({"min":1e9,"max":5e9}));
     for (id, limit) in [(P1, "min"), (P2, "max")]
     {
         let report = project.desktop_check_saved_port_input(project.head(), id).unwrap();
@@ -58,6 +61,20 @@ fn shared_material_keeps_independent_direct_and_bound_edges()
             format!("materials.{MATERIAL}.validity_hz"), format!("ports.{id}.validity_hz.{limit}")
         ]));
     }
+}
+
+/// @brief 한쪽 한계만 비운 경우 다른 급전의 한계나 재료의 범위를 대신 쓰지 않는다.
+#[test]
+fn missing_upper_bound_keeps_only_the_saved_lower_bound()
+{
+    let folder = tempfile::tempdir().unwrap();
+    let mut document = two_ports();
+    document["ports"][1]["validity_hz"]["max"] = json!({"value_si":null,"dimension":"frequency",
+        "display_unit":"GHz","status":"missing","source_refs":[]});
+    let project = Project::create(&folder.path().join("상한 미정"), &document).unwrap();
+    let saved = project.desktop_saved_ports(project.head()).unwrap();
+    assert_eq!(saved["ports"][1]["validity_hz"], json!({"min":0.5e9,"max":null}));
+    assert_eq!(project.history_status().undo_count, 0);
 }
 
 /// @brief 수정 전 거절, 저장 전 후보, 재열기와 명령 재전송을 대조하고 출처와 과거 결과 등록을 보존한다.
@@ -90,6 +107,8 @@ fn correcting_band_is_atomic_and_replays_after_reopen()
     assert_eq!(project.saved_revision(), initial);
     assert_eq!(project.desktop_saved_ports(initial).unwrap()["ports"][1]["reference_plane"], "도체 접면");
     assert_eq!(project.desktop_applied_port(next, P2).unwrap()["reference_plane"], "새 기준면");
+    assert_eq!(project.desktop_saved_ports(initial).unwrap()["ports"][1]["validity_hz"], json!({"min":0.5e9,"max":5e9}));
+    assert_eq!(project.desktop_applied_port(next, P2).unwrap()["validity_hz"], json!({"min":1e9,"max":4e9}));
     assert!(project.desktop_check_saved_port_input(next, P2).is_err());
     assert!(project.desktop_check_saved_port_input(initial, P2).is_err());
     project.save(next).unwrap();
@@ -101,6 +120,7 @@ fn correcting_band_is_atomic_and_replays_after_reopen()
     assert_eq!(project.saved_revision(), next);
     assert_eq!(project.history_status().undo_count, 1);
     assert_eq!(project.desktop_check_saved_port_input(next, P2).unwrap()["diagnostic_count"], 0);
+    assert_eq!(project.desktop_saved_ports(next).unwrap()["ports"][1]["validity_hz"], json!({"min":1e9,"max":4e9}));
     let saved = project.read_revision(next).unwrap();
     assert_eq!(saved["ports"][0], before["ports"][0]);
     assert_eq!(saved["ports"][1]["resistance"], quantity(82.5, "impedance", "ohm"));
@@ -127,6 +147,8 @@ fn first_port_keeps_missing_quantities_separate_from_excitation_support()
     let next = project.apply_desktop_new_port(initial, P1, Uuid::new_v4(), &values).unwrap().new_revision;
     assert_eq!(project.desktop_saved_ports(initial).unwrap()["ports"], json!([]));
     project.save(next).unwrap();
+    let ports = project.desktop_saved_ports(next).unwrap();
+    assert_eq!(ports["ports"][0]["validity_hz"], json!({"min":null,"max":null}));
     let report = project.desktop_check_saved_port_input(next, P1).unwrap();
     assert_eq!(report["port_input_diagnostic_count"], 9);
     assert_eq!(report["solver_port_diagnostic_count"], 1);
