@@ -10,6 +10,7 @@ use super::{Pane, Workspace};
 mod buttons;
 mod drag;
 mod feedback;
+mod keyboard;
 mod navigation;
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,7 @@ pub(super) struct BoardEdit
     pub(super) snapping: bool,
     pub(super) focus: Option<FocusHandle>,
     activation: Option<Subscription>,
+    reveal: Option<Subscription>,
     buttons: buttons::Buttons,
     drag: Option<Drag>,
     pan: Option<navigation::Pan>,
@@ -80,7 +82,7 @@ impl Workspace
     /// @brief 창 비활성화로 포인터 캡처를 잃으면 미확정 보드 편집을 폐기한다.
     pub(super) fn observe_board_window(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        self.board_edit.focus.get_or_insert_with(|| cx.focus_handle().tab_stop(false));
+        self.observe_board_focus(window, cx);
         self.board_edit.activation.get_or_insert_with(|| cx.observe_window_activation(window, |view, window, cx|
         {
             if !window.is_window_active()

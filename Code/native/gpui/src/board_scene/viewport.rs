@@ -56,6 +56,14 @@ impl Viewport
         self.place_anchor(drawing, bounds, anchor, point);
     }
 
+    /// @brief 현재 중심에 보이는 기판 지점을 지정한 화면 거리만큼 이동한다.
+    pub(crate) fn pan_by(&mut self, drawing: &Drawing, bounds: Bounds<Pixels>, delta: Point<Pixels>)
+    {
+        let origin = bounds.center();
+        let anchor = self.projection(drawing, bounds).model(origin);
+        self.place_anchor(drawing, bounds, anchor, origin + delta);
+    }
+
     /// @brief 첫 누름 또는 확대 직전의 기준점을 현재 포인터에 맞춘다. 화면의 Y축 반전은 역투영에 맡긴다.
     pub(crate) fn place_anchor(&mut self, drawing: &Drawing, bounds: Bounds<Pixels>, anchor: Coordinate, point: Point<Pixels>)
     {

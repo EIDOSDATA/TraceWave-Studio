@@ -42,6 +42,12 @@ fn button(
 
 impl Workspace
 {
+    /// @brief 도면에 초점이 있을 때 누른 Home도 전체 보기 단추와 같은 명령을 실행한다.
+    pub(super) fn fit_board(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>)
+    {
+        self.apply_tool(Action::Fit, window, cx);
+    }
+
     /// @brief 작은 창의 탐색 패널에서도 선택 순서와 취소 조건을 공유한다.
     pub(super) fn select_next_shape(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div>
     {

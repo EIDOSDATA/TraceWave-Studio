@@ -1,6 +1,6 @@
 //! @brief 프로젝트 탐색과 선택 속성을 하나의 2D 도면에 연결한다.
 
-use gpui::{AnyElement, Context, Div, FontWeight, Pixels, Role, Size, Stateful, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Div, FontWeight, Pixels, Role, Size, Stateful, Window, div, prelude::*, px, rgb};
 use crate::preferences::{ShortcutCommand, current};
 use uuid::Uuid;
 
@@ -216,7 +216,7 @@ impl Workspace
     }
 
     /// @brief 선택한 패널 순서에서도 도면을 중앙에 두고 편집기와 결과의 폭을 보존한다.
-    pub(super) fn wide_board(&self, viewport: Size<Pixels>, detail: AnyElement, cx: &mut Context<Self>) -> Stateful<Div>
+    pub(super) fn wide_board(&self, viewport: Size<Pixels>, detail: AnyElement, window: &Window, cx: &mut Context<Self>) -> Stateful<Div>
     {
         let left = (viewport.width * 0.146).clamp(px(216.), px(280.));
         let right = (viewport.width * 0.178).clamp(px(320.), px(342.));
@@ -228,7 +228,7 @@ impl Workspace
             .when(inspection.is_some(), |row| row.flex_1().min_h(px(280.)))
             .when(crate::preferences::layout(cx).design_reversed, |row| row.flex_row_reverse())
             .child(side("design-navigation", "프로젝트 탐색", left).child(self.design_navigation(cx)))
-            .child(div().flex_1().self_start().min_w_0().child(self.board_panel(height, cx)))
+            .child(div().flex_1().self_start().min_w_0().child(self.board_panel(height, window, cx)))
             .child(side("design-inspector", "속성과 결과", right)
                 .when_some(inspection, super::port_view::panel::inspector)
                 .when(!self.design_is_editing() && self.port_view.is_none(), |panel| panel.child(self.design_selection(false, cx)

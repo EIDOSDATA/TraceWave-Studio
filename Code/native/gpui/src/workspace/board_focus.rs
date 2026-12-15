@@ -67,7 +67,8 @@ impl Workspace
             {
                 self.board_focus.offset = self.scroll.offset();
                 self.scroll.set_offset(Default::default());
-                self.board_focus.origin = self.drawing_tool_focus.as_ref().and_then(|tools| tools.focused(window));
+                self.board_focus.origin = self.board_edit.focus.as_ref().filter(|focus| focus.is_focused(window)).cloned()
+                    .or_else(|| self.drawing_tool_focus.as_ref().and_then(|tools| tools.focused(window)));
                 self.board_focus.active = true;
                 target.focus(window, cx);
             }

@@ -659,7 +659,7 @@ impl Workspace
                 })))
     }
 
-    fn board_panel(&self, height: Pixels, cx: &mut Context<Self>) -> impl IntoElement
+    fn board_panel(&self, height: Pixels, window: &Window, cx: &mut Context<Self>) -> impl IntoElement
     {
         let drawing = self.drawing.clone();
         let visibility = self.visibility.clone();
@@ -700,7 +700,8 @@ impl Workspace
         {
             label("selected-conductor", selected_label)
         };
-        description.push_str(" · 휠로 포인터 위치 확대와 축소 · 가운데 단추로 화면 이동 · 전체 보기로 복원");
+        description.push_str(" · 휠로 포인터 위치 확대와 축소 · 가운데 단추로 화면 이동");
+        let key_hint = self.board_edit.key_hint(window, &mut description);
         let board_title = self.drawing.board_name.as_deref().unwrap_or("기판");
         let action_bar = self.drawing_tools(cx);
 
@@ -708,6 +709,7 @@ impl Workspace
             .when(self.board_focus.active, |column| column.flex_1().min_h(px(350.)))
             .child(div().flex().items_center().justify_between().gap_2().min_w_0().flex_none()
                 .child(section_title(format!("{board_title} · {symbol}")).min_w_0().truncate())
+                .children(key_hint)
                 .when_some(self.board_view_button(cx), |row, button| row.child(button)))
             .child(action_bar)
             .child(div().w_full().relative()
@@ -717,7 +719,7 @@ impl Workspace
                 .w_full().h(height).overflow_hidden()
                 .when(self.board_focus.active, |drawing| drawing.flex_1().min_h(px(210.)))
                 .bg(rgb(0xffffff)).border_1().border_color(rgb(0xd0d8e3))
-                .when_some(self.board_edit.focus.as_ref(), |board, focus| board.track_focus(focus))
+                .map(|board| self.board_edit.track_canvas(board, cx))
                 .when(self.board_edit.is_panning(), |board| board.cursor(gpui::CursorStyle::ClosedHand))
                 .on_scroll(cx.listener(Self::zoom_board_at_pointer))
                 .on_mouse_down(MouseButton::Middle, cx.listener(Self::begin_board_pan))
@@ -745,32 +747,7 @@ impl Workspace
                 .on_mouse_move(cx.listener(Self::move_board_drag))
                 .on_mouse_up(MouseButton::Left, cx.listener(Self::end_board_drag))
                 .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release_outside_board))
-                .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "escape"
-                    {
-                        if event.is_held || event.keystroke.modifiers.modified()
-                        {
-                            return;
-                        }
-                        if !view.cancel_port_terminal_pick(window, cx)
-                        {
-                            view.cancel_board_drag(cx);
-                            if !view.return_from_port_location(window, cx)
-                            {
-                                view.cancel_geometry_draft(window, cx);
-                            }
-                        }
-                        cx.stop_propagation();
-                    }
-                    else if crate::preferences::ShortcutCommand::Rename.matches(crate::preferences::current(cx).shortcuts, &event.keystroke)
-                    {
-                        if let (Some(id), Some(focus)) = (view.selected, view.board_edit.focus.clone())
-                        {
-                            view.open_object_name("geometry", Some(id), focus, window, cx);
-                            cx.stop_propagation();
-                        }
-                    }
-                }))
+                .on_key_down(cx.listener(Self::board_key))
                 .child(canvas(move |bounds, _, _| {
                     dimensions.set(Some(bounds));
                 }, move |bounds, _, window, cx|
@@ -1237,7 +1214,7 @@ impl Render for Workspace
             }
             else if self.board_focus.active
             {
-                self.board_panel(px(210.), cx).into_any_element()
+                self.board_panel(px(210.), window, cx).into_any_element()
             }
             else if compact
             {
@@ -1245,7 +1222,7 @@ impl Render for Workspace
             }
             else
             {
-                self.wide_board(viewport, detail, cx).into_any_element()
+                self.wide_board(viewport, detail, window, cx).into_any_element()
             })
             .when_some(self.error.clone().filter(|_| self.object_name.is_none()), |panel, error| {
                 panel.child(div().id("project-error").accessibility_id("project-error")

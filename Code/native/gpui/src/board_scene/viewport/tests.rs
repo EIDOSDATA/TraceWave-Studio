@@ -51,3 +51,26 @@ fn pan_tracks_pointer_and_keeps_model_center_across_resize()
     assert_eq!(view.zoom(), 1.);
     assert_eq!(view.projection(&drawing, bounds).apply(anchor), start);
 }
+
+/// @brief 기판의 배율과 캔버스 크기가 달라도 같은 방향키로 같은 화면 거리만큼 옮기고 돌아온다.
+#[test]
+fn keyboard_pan_uses_screen_distance_at_every_zoom()
+{
+    let (drawing, normal) = scene();
+    let wide = Bounds::new(normal.origin, size(px(979.), px(473.)));
+    for bounds in [normal, wide]
+    {
+        for steps in [-20., 0., 1., 20.]
+        {
+            let mut view = Viewport::default();
+            view.zoom_by(steps);
+            let start = bounds.center();
+            let center = view.projection(&drawing, bounds).model(start);
+            let delta = point(px(24.), px(24.));
+            view.pan_by(&drawing, bounds, delta);
+            assert_eq!(view.projection(&drawing, bounds).apply(center), start + delta);
+            view.pan_by(&drawing, bounds, point(px(-24.), px(-24.)));
+            assert_eq!(view.projection(&drawing, bounds).apply(center), start);
+        }
+    }
+}

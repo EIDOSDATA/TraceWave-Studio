@@ -175,7 +175,7 @@ impl Workspace
         {
             (viewport.height - px(490.)).clamp(px(210.), px(620.))
         };
-        let drawing = div().flex_1().min_w_0().child(self.board_panel(height, cx));
+        let drawing = div().flex_1().min_w_0().child(self.board_panel(height, window, cx));
         let arrangement = if stacked
         {
             "세로"
