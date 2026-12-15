@@ -1,6 +1,9 @@
 //! @brief 원문 포트와 복소 표본을 같은 키로 읽되 선택한 칸은 각 검토 초안에 둔다.
 
+mod jump;
 mod layout;
+
+pub(super) use jump::Jump;
 
 #[cfg(test)]
 mod tests;
@@ -116,7 +119,7 @@ enum Move<'a>
 impl Area
 {
     /// @brief 파일 선택이나 편집을 시작했거나 새 검토로 교체된 뒤 들어온 입력을 거른다.
-    fn select(self, view: &mut ResultView, token: Uuid, action: Move<'_>) -> Option<FocusHandle>
+    fn select(self, view: &mut ResultView, token: Uuid, action: Move<'_>, scroll: &ScrollHandle) -> Option<FocusHandle>
     {
         let import = &mut view.import;
         if view.tab != Tab::Import || import.pending.is_some() || import.csv_editor.is_some() || import.port_editor.is_some()
@@ -145,6 +148,7 @@ impl Area
             Move::Key(key) => reader.position.step(key, rows, columns)?,
         };
         reader.shown.set(None);
+        focus.reveal_after_layout(scroll);
         Some(focus.handle())
     }
 
@@ -157,14 +161,27 @@ impl Area
             Self::Samples => &import.review_focus,
         };
         let handle = focus.handle();
+        let visit = import.visit;
         focus.track(section.on_key_down(cx.listener(move |workspace, event: &KeyDownEvent, window, cx|
         {
             if !handle.is_focused(window) || event.keystroke.modifiers.modified()
             {
                 return;
             }
-            let action = Move::Key(&event.keystroke.key);
-            if workspace.update_results(|view, _| self.select(view, token, action)).flatten().is_some()
+            let key = event.keystroke.key.as_str();
+            if matches!(self, Self::Samples) && key.len() == 1 && key.as_bytes()[0].is_ascii_digit()
+                && visit.active(workspace, window, cx)
+                && let Some(input) = workspace.update_results(|view, _| view.import.begin_jump(key, cx)).flatten()
+            {
+                input.focus(window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            let action = Move::Key(key);
+            let scroll = workspace.scroll.clone();
+            if workspace.update_results(|view, _| self.select(view, token, action, &scroll)).flatten().is_some()
             {
                 cx.stop_propagation();
                 cx.notify();

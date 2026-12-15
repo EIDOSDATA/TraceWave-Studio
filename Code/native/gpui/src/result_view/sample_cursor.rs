@@ -4,6 +4,20 @@ use serde_json::Value;
 
 pub(super) const PAGE_SIZE: usize = 64;
 
+/// @brief 사용자가 입력한 1부터 시작하는 표본 번호를 검토 범위 안의 0 기준 위치로 변환한다.
+/// @param text 조합을 마친 입력이다.
+/// @param count 현재 선택한 원본 또는 표시 영역의 전체 표본 수다.
+/// @return 범위 안의 위치다. 부호, 소수점, 빈 입력과 범위 초과는 거절한다.
+pub(super) fn sample_index(text: &str, count: usize) -> Option<usize>
+{
+    let digits = text.trim();
+    if !digits.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    digits.parse::<usize>().ok()?.checked_sub(1).filter(|index| *index < count)
+}
+
 /// @brief 전체 기록의 0 기준 순번을 페이지 시작과 페이지 안의 위치로 나눈다.
 pub(super) fn page_position(index: usize) -> (usize, usize)
 {

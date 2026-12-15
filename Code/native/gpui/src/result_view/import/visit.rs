@@ -48,6 +48,7 @@ impl ResultView
             let target = Target::read(&self.import, project);
             let visible = self.import.entry_handle().is_none_or(|handle| handle.is_rendered(window));
             self.import.visit.update(target, visible);
+            self.import.prepare_jump(target.state == ReviewState::Ready);
         }
     }
 }
@@ -71,7 +72,7 @@ impl Visit
     }
 
     /// @brief 화면 밖의 조작이나 한글 기준면 조합 중 들어온 명령으로 초안을 버리지 않는다.
-    fn active(self, workspace: &Workspace, window: &Window, cx: &Context<Workspace>) -> bool
+    pub(super) fn active(self, workspace: &Workspace, window: &Window, cx: &Context<Workspace>) -> bool
     {
         let Some((view, project)) = workspace.visible_results() else
         {

@@ -77,7 +77,7 @@ impl ImportView
                         self.ports_focus.track(self.visit.invoke(control("import-ports-edit", "급전과 기준면 대응", 47), cx, super::ports::open))))
                     .child(draft.channel_controls(&self.channel_focus, cx))
                     .child(Area::Samples.track(self, draft.command, section("import-review-samples", "가져오기 검토")
-                        .child(draft.samples(&self.samples, cx)), cx));
+                        .child(draft.samples(self, cx)), cx));
             }
             else if self.rejected.is_none()
             {
@@ -171,7 +171,7 @@ impl ImportView
                 {
                     "현재 개정에서 다시 검토"
                 };
-                row.child(self.apply_focus.track(self.visit.command(control("import-review-recover", label, 51), cx, |view, project|
+                row.child(self.apply_focus.track(self.visit.command(control("import-review-recover", label, 53), cx, |view, project|
                 {
                     view.import.recover(project);
                     view.import.entry_handle()
@@ -183,14 +183,14 @@ impl ImportView
                 {
                     format!("{} {}포트 등록", draft.format.label(), draft.port_count())
                 });
-                row.child(self.apply_focus.track(self.visit.invoke(named_control("touchstone-apply", title, 51)
+                row.child(self.apply_focus.track(self.visit.invoke(named_control("touchstone-apply", title, 53)
                     .bg(rgb(0xe5eefc)).border_color(rgb(0x1464ce)), cx, register)))
                     .child(self.measurement_focus.track(self.visit.invoke(
-                        control("measurement-import-record", "시료·교정 기록과 함께 등록", 52), cx, begin_import)))
+                        control("measurement-import-record", "시료·교정 기록과 함께 등록", 54), cx, begin_import)))
             })
             .when(state != ReviewState::Pending && self.has_draft(), |row|
             {
-                row.child(self.reset_focus.track(self.visit.command(control("touchstone-reset", "검토 취소", 53), cx, |view, _|
+                row.child(self.reset_focus.track(self.visit.command(control("touchstone-reset", "검토 취소", 55), cx, |view, _|
                 {
                     let import = &mut view.import;
                     if import.pending.is_some() || import.csv_editor.is_some() || import.port_editor.is_some()
@@ -207,7 +207,7 @@ impl ImportView
             })
             .when(state == ReviewState::Registered, |row|
             {
-                row.child(self.open_focus.track(self.visit.command(control("touchstone-open-result", "등록한 결과 열기", 54), cx, |view, project|
+                row.child(self.open_focus.track(self.visit.command(control("touchstone-open-result", "등록한 결과 열기", 56), cx, |view, project|
                 {
                     let source = view.import.registered.clone()?;
                     view.tab = Tab::Network;

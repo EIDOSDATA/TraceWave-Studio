@@ -2,7 +2,7 @@
 
 use super::grid::Area;
 use super::navigation::{Page, Pager};
-use super::{Draft, ROWS_PER_PAGE, SelectedCsvColumns, Workspace, array, impedance, sample_state, scalar, status, table};
+use super::{Draft, ImportView, ROWS_PER_PAGE, SelectedCsvColumns, Workspace, array, impedance, sample_state, scalar, status, table};
 use gpui::{Context, Div, Role, Stateful, div, prelude::*};
 use serde_json::Value;
 
@@ -22,7 +22,7 @@ pub(super) fn review_issues(review: &Value) -> Vec<Stateful<Div>>
 impl Draft
 {
     /// @brief 자료가 없는 표본과 실제 0, 음의 무한대를 구분하고 코어가 반환한 범위만 표시한다.
-    pub(super) fn samples(&self, pager: &Pager, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn samples(&self, import: &ImportView, cx: &mut Context<Workspace>) -> Div
     {
         let detail = &self.review["descriptor"];
         let total = self.sample_count();
@@ -88,16 +88,31 @@ impl Draft
         {
             format!("{channel} 검토 표본 없음 · 전체 {total}개")
         }
+        else if rows.len() == 1
+        {
+            format!("{channel} 검토 표본 {end}번 · 총 {total}개")
+        }
         else
         {
             format!("{channel} 검토 표본 {}~{end}번 · 총 {total}개", start + 1)
         };
         let invalid = detail["invalid_value_count"].as_u64().unwrap_or(0);
+        let pager = import.samples.buttons(Page::Sample, start, total, ROWS_PER_PAGE, cx);
+        let controls = match &import.jump
+        {
+            Some(jump) => jump.controls(import, pager, cx),
+            None => pager,
+        };
         div().flex().flex_col().gap_1()
-            .child(status("touchstone-sample-count", frequency_range))
+            .child(div().flex().flex_wrap().items_center().gap_x_3()
+                .child(status("touchstone-sample-count", frequency_range))
+                .when(import.jump.is_some(), |row|
+                {
+                    row.child(status("import-sample-keys", "숫자와 Enter로 이동 · Esc 취소".to_owned()).text_xs())
+                }))
             .when(invalid > 0, |panel| panel.child(status("import-invalid-count", format!("전체 행렬의 유효하지 않은 값 {invalid}개"))))
             .child(Area::Samples.render(self, &headers, table_rows, Some(cx)))
-            .child(pager.buttons(Page::Sample, start, total, ROWS_PER_PAGE, cx))
+            .child(controls)
     }
 
     /// @brief 원문 옵션과 파서가 적용한 기본값을 사용자가 검토한다.

@@ -96,7 +96,8 @@ impl Area
                 .on_click(cx.listener(move |workspace, _, window, cx|
                 {
                     let action = Move::Click(point);
-                    if let Some(handle) = workspace.update_results(|view, _| self.select(view, token, action)).flatten()
+                    let scroll = workspace.scroll.clone();
+                    if let Some(handle) = workspace.update_results(|view, _| self.select(view, token, action, &scroll)).flatten()
                     {
                         handle.focus(window, cx);
                         cx.notify();

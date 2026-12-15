@@ -12,12 +12,9 @@ pub(super) fn parse_number(text: &str, region: Region) -> Result<usize, String>
     {
         return Err("표본 범위를 다시 조회한 뒤 번호를 입력하세요.".to_owned());
     };
-    let digits = text.trim();
-    if digits.bytes().all(|byte| byte.is_ascii_digit())
-        && let Ok(number) = digits.parse::<usize>()
-        && (1..=count).contains(&number)
+    if let Some(index) = crate::result_view::sample_cursor::sample_index(text, count)
     {
-        return Ok(number - 1);
+        return Ok(index);
     }
     if count == 1
     {
