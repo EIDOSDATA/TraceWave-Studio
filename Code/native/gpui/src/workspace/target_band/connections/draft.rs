@@ -2,13 +2,19 @@
 
 use super::{Workspace, control, label, rows, section_title, text, uuid};
 use crate::{note::Note, workspace::{named_control, navigation_control, scroll_focus}};
-use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*};
+use gpui::{Context, Div, Entity, FocusHandle, Role, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::{Value, json};
 use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
+mod pair;
+mod picker;
+#[cfg(test)]
+mod tests;
+
+use pair::Pair;
+
 const SIDES: [&str; 2] = ["대상 A", "대상 B"];
-const CHOICES_VISIBLE: usize = 12;
 
 pub(super) struct Draft
 {
@@ -19,9 +25,11 @@ pub(super) struct Draft
     reason: Entity<Note>,
     query: Entity<Note>,
     kind: String,
-    objects: [String; 2],
+    pair: Pair,
     pick: Option<usize>,
     side_focus: [FocusHandle; 2],
+    endpoints: ScrollAnchor,
+    _scroll_sides: [Subscription; 2],
     actions: ScrollAnchor,
     _scroll_reason: Subscription,
     _query_change: Subscription,
@@ -35,6 +43,10 @@ impl Draft
             .with_value(record["name"].as_str().unwrap_or_default().to_owned()));
         let reason = cx.new(|cx| Note::new("connection-draft-reason", "변경 사유", cx).with_tab_index(110));
         let query = cx.new(|cx| Note::new("connection-draft-query", "도체 이름 또는 ID 검색", cx).with_tab_index(73));
+        let pair = Pair::new(record, rows(&choices["objects"]));
+        let endpoints = ScrollAnchor::for_handle(scroll.clone());
+        let side_focus = std::array::from_fn(|side| cx.focus_handle().tab_index(101 + side as isize).tab_stop(true));
+        let side_scroll = side_focus.each_ref().map(|focus| scroll_focus(focus, &endpoints, window, cx));
         let actions = ScrollAnchor::for_handle(scroll);
         let reason_scroll = scroll_focus(&reason.read(cx).focus.clone(), &actions, window, cx);
         let query_change = cx.observe(&query, |_, _, cx| cx.notify());
@@ -42,8 +54,7 @@ impl Draft
 
         Self { command: Uuid::new_v4(), record: uuid(&record["id"]), choices, name, reason, query,
             kind: record["kind"].as_str().unwrap_or_default().to_owned(),
-            objects: std::array::from_fn(|side| record["endpoints"][side]["id"].as_str().unwrap_or_default().to_owned()),
-            pick: None, side_focus: std::array::from_fn(|side| cx.focus_handle().tab_index(101 + side as isize).tab_stop(true)),
+            pair, pick: None, side_focus, endpoints, _scroll_sides: side_scroll,
             actions, _scroll_reason: reason_scroll, _query_change: query_change }
     }
 
@@ -51,7 +62,42 @@ impl Draft
     {
         let name = self.name.read(cx).committed_value().ok_or(Error::Conflict("연결 이름의 문자 조합을 완료하십시오."))?;
         let reason = self.reason.read(cx).committed_value().ok_or(Error::Conflict("변경 사유의 문자 조합을 완료하십시오."))?;
-        Ok((json!({"name":name,"kind":self.kind,"object_a":self.objects[0],"object_b":self.objects[1]}), reason.to_owned()))
+        Ok((json!({"name":name,"kind":self.kind,"object_a":self.pair.ids[0],"object_b":self.pair.ids[1]}), reason.to_owned()))
+    }
+
+    /// @brief 중복된 도체를 바꾼 쪽으로 초점을 돌려 다음 키 입력으로 다시 고를 수 있게 한다.
+    pub(super) fn focus_duplicate(&self, window: &mut Window, cx: &mut Context<Workspace>) -> bool
+    {
+        let Some(side) = self.pair.duplicate() else
+        {
+            return false;
+        };
+        self.side_focus[side].focus(window, cx);
+        true
+    }
+
+    /// @brief 두 끝점에 같은 도체가 연결되면 사유 입력 전에도 해당 위치에서 교정 방법을 안내한다.
+    fn render_pair(&self, cx: &mut Context<Workspace>) -> Div
+    {
+        let duplicate = self.pair.duplicate();
+        let targets = (0..SIDES.len()).map(|side|
+        {
+            let (visible, spoken) = self.pair.endpoint(side, &self.choices);
+            named_control(format!("connection-draft-side-{side}"), visible, 101 + side as isize)
+                .aria_label(spoken).track_focus(&self.side_focus[side])
+                .when(duplicate == Some(side), |button| button.bg(rgb(0xffeeee)))
+                .on_click(cx.listener(move |view, _, window, cx| view.pick_connection_side(side, window, cx)))
+        });
+        div().flex().flex_col().gap_1()
+            .child(div().id("connection-draft-endpoints").anchor_scroll(Some(self.endpoints.clone()))
+                .flex().flex_wrap().gap_2().children(targets))
+            .when_some(duplicate, |panel, side|
+            {
+                let message = format!("대상 A와 B가 같습니다. {}에서 다른 도체를 선택하거나 미정으로 두십시오.", SIDES[side]);
+                panel.child(div().id("connection-draft-duplicate").accessibility_id("connection-draft-duplicate")
+                    .role(Role::Alert).aria_label(message.clone()).text_sm().text_color(rgb(0x942b1b))
+                    .bg(rgb(0xffeeee)).border_l_2().border_color(rgb(0x942b1b)).px_2().py_1().child(message))
+            })
     }
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
@@ -62,11 +108,17 @@ impl Draft
         }
 
         let relation = rows(&self.choices["kinds"]).iter().filter(|choice| !text(&choice["value"]).is_empty())
-            .enumerate().map(|(index, choice)| {
+            .enumerate().map(|(index, choice)|
+            {
                 let value = text(&choice["value"]).to_owned();
                 let active = self.kind == value;
-                let title = text(&choice["label"]).to_owned();
+                let mut title = text(&choice["label"]).to_owned();
+                if active
+                {
+                    title.push_str(" · 선택됨");
+                }
                 navigation_control(format!("connection-draft-kind-{value}"), &title, 75 + index as isize, active)
+                    .aria_label(title)
                     .on_click(cx.listener(move |view, _, _, cx| view.set_connection_kind(&value, cx)))
             });
 
@@ -75,17 +127,11 @@ impl Draft
             .child(self.name.clone()).child(section_title("기대 관계"))
             .child(div().id("connection-draft-kind").accessibility_id("connection-draft-kind").role(Role::Group)
                 .aria_label("기대 관계").flex().flex_wrap().gap_2().children(relation))
-            .child(div().flex().flex_wrap().gap_2().children(SIDES.into_iter().enumerate().map(|(side, title)| {
-                let id = &self.objects[side];
-                let name = self.object_name(id);
-                named_control(format!("connection-draft-side-{side}"), format!("{title} · {name}"), 101 + side as isize)
-                    .track_focus(&self.side_focus[side])
-                    .on_click(cx.listener(move |view, _, window, cx| view.pick_connection_side(side, window, cx)))
-            })))
+            .child(self.render_pair(cx))
             .child(div().id("connection-draft-actions").anchor_scroll(Some(self.actions.clone())).flex().flex_col().gap_2()
                 .child(self.reason.clone())
                 .when_some(error, |panel, error| panel.child(div().id("connection-draft-error").accessibility_id("connection-draft-error")
-                    .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
+                    .role(Role::Alert).aria_label(error.to_owned()).child(crate::workspace::input_review::input_detail(error).to_owned())))
                 .child(div().flex().flex_wrap().gap_2()
                     .child(control("connection-draft-apply", "기대 연결 적용", 111)
                         .on_click(cx.listener(|view, _, window, cx| view.apply_connection_draft(window, cx))))
@@ -93,71 +139,8 @@ impl Draft
                         .on_click(cx.listener(|view, _, window, cx| view.cancel_connection_draft(window, cx))))))
     }
 
-    fn object_name<'a>(&'a self, id: &'a str) -> &'a str
-    {
-        rows(&self.choices["objects"]).iter().find(|choice| choice["value"] == id)
-            .map_or(id, |choice| text(&choice["label"]))
-    }
-
-    fn render_picker(&self, side: usize, cx: &mut Context<Workspace>) -> Div
-    {
-        let query = self.query.read(cx).value().trim().to_lowercase();
-        let objects = rows(&self.choices["objects"]);
-        let matches = objects.iter().filter(|row| !text(&row["value"]).is_empty() &&
-            (text(&row["label"]).to_lowercase().contains(&query) || text(&row["value"]).to_lowercase().contains(&query)));
-        let count = matches.clone().count();
-        let displayed = count.min(CHOICES_VISIBLE);
-        div().w_full().flex().flex_col().gap_2().child(section_title(format!("{} 선택", SIDES[side])))
-            .child(div().flex().child(control("connection-draft-object-back", "편집으로 돌아가기", 65)
-                .on_click(cx.listener(|view, _, window, cx| view.close_connection_picker(window, cx)))))
-            .child(self.query.clone())
-            .child(div().flex().child(control("connection-draft-object-none", "미정으로 두기", 74)
-                .on_click(cx.listener(|view, _, window, cx| view.set_connection_object("", window, cx)))))
-            .child(label("connection-draft-objects-count", format!("도체 {displayed}개 표시 · 총 {count}개")))
-            .when(count > CHOICES_VISIBLE, |panel| panel.child(label("connection-draft-object-narrow",
-                "더 많은 글자나 도체 ID를 입력해 목록을 좁히십시오.".to_owned())))
-            .child(div().id("connection-draft-objects").accessibility_id("connection-draft-objects").role(Role::Group)
-                .aria_label("선택할 도체").flex().flex_wrap().gap_2().children(matches.take(CHOICES_VISIBLE).enumerate().map(|(index, row)| {
-                    let id = text(&row["value"]).to_owned();
-                    let name = text(&row["label"]).to_owned();
-                    let active = self.objects[side] == id;
-                    let mut caption = format!("{name} · {id}");
-                    if active
-                    {
-                        caption.push_str(" · 선택됨");
-                    }
-                    navigation_control(format!("connection-draft-object-{id}"), &name, 75 + index as isize, active)
-                        .aria_label(caption)
-                        .on_click(cx.listener(move |view, _, window, cx| view.set_connection_object(&id, window, cx)))
-                })))
-    }
-
     pub(super) fn set_kind(&mut self, kind: &str)
     {
         self.kind = kind.to_owned();
-    }
-
-    pub(super) fn pick_side(&mut self, side: usize, window: &mut Window, cx: &mut Context<Workspace>)
-    {
-        self.pick = Some(side);
-        self.query.update(cx, |query, cx| query.replace_value("", cx));
-        self.query.read(cx).focus.clone().focus(window, cx);
-    }
-
-    pub(super) fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Workspace>)
-    {
-        if let Some(side) = self.pick.take()
-        {
-            self.side_focus[side].focus(window, cx);
-        }
-    }
-
-    pub(super) fn set_object(&mut self, id: &str, window: &mut Window, cx: &mut Context<Workspace>)
-    {
-        if let Some(side) = self.pick
-        {
-            self.objects[side] = id.to_owned();
-        }
-        self.close_picker(window, cx);
     }
 }

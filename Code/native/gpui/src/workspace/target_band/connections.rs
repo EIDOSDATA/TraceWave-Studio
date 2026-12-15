@@ -110,7 +110,9 @@ impl Connections
             return panel.child(label("connection-rules-empty", "저장 개정에 기대 연결 규칙이 없습니다.".to_owned()));
         }
 
-        let header = columns(&["연결 이름", "대상 A", "기대 관계", "대상 B", "전기 연결 검사"]).px_2().bg(rgb(0xe3ebf4));
+        let header = columns(&["연결 이름", "대상 A", "기대 관계", "대상 B", "연결 판정"])
+            .id("connection-rules-header").accessibility_id("connection-rules-header")
+            .role(Role::Group).aria_label("기대 연결 열 제목").px_2().bg(rgb(0xe3ebf4));
         let panel = panel.child(section_title("현재 저장 규칙"))
             .child(label("connection-rules-count", format!("기대 연결 {}~{end}번 · 총 {}개", self.offset + 1, records.len())))
             .child(div().flex().flex_wrap().gap_2()
@@ -187,9 +189,17 @@ impl Connections
     }
 }
 
+/// @brief 끝 열의 위반만 강조하고 다른 열에 사용자가 적은 같은 문구는 그대로 둔다.
 fn columns(values: &[&str]) -> Div
 {
-    div().flex().gap_2().children(values.iter().map(|value| div().flex_1().min_w_0().p_1().child((*value).to_owned())))
+    div().flex().gap_2().children(values.iter().enumerate().map(|(index, value)|
+    {
+        div().flex_1().min_w_0().p_1().child((*value).to_owned())
+            .when(index + 1 == values.len() && *value == "위반", |cell|
+            {
+                cell.text_color(rgb(0x942b1b)).bg(rgb(0xffeeee))
+            })
+    }))
 }
 
 fn endpoint_label(value: &Value) -> &str
@@ -203,7 +213,7 @@ fn details(record: &Value, result: Option<&Value>) -> gpui::Stateful<Div>
     div().id("connection-rule-detail").accessibility_id("connection-rule-detail").role(Role::Group)
         .aria_label("선택한 기대 연결").flex().flex_col().gap_2().min_w_0().flex_basis(px(290.)).flex_grow(1.)
         .p_2().border_1().border_color(rgb(0xd0d8e3))
-        .child(section_title(text(&record["name"]).to_owned()))
+        .child(section_title(format!("선택한 규칙 · {}", text(&record["name"]))))
         .child(label("connection-rule-id", format!("규칙 ID · {}", text(&record["id"]))))
         .child(label("connection-rule-relation", format!("기대 관계 · {}", text(&record["relation"]))))
         .children(["대상 A", "대상 B"].into_iter().enumerate().map(|(index, title)| {

@@ -234,3 +234,38 @@ fn reversed_port_agrees_with_connection_evidence()
         assert_eq!(checked["expectations"][0]["id"], json!(THROUGH));
     }
 }
+
+/// @brief 중복 도체를 거절한 초안은 개정을 남기지 않으며 미정 끝점은 별도로 보존한다.
+#[test]
+fn duplicate_endpoint_does_not_consume_the_edit_or_match_missing_terminals()
+{
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("연결 끝점 교정");
+    let document = source();
+    let mut project = Project::create(&folder, &document).unwrap();
+    let initial = project.saved_revision();
+    let command = Uuid::new_v4();
+    let reason = "끝점 교정";
+    let duplicate = json!({"object_a":LEFT, "object_b":LEFT});
+    let error = project.apply_desktop_connection(initial, Some(THROUGH), command, &duplicate, reason).unwrap_err();
+    assert!(error.to_string().contains("서로 다른 도체"));
+    assert_eq!(project.head(), initial);
+    assert_eq!(project.history_status().undo_count, 0);
+    assert_eq!(project.read_revision(initial).unwrap(), document);
+
+    let missing = json!({"object_a":"", "object_b":""});
+    let receipt = project.apply_desktop_connection(initial, Some(THROUGH), command, &missing, reason).unwrap();
+    assert_eq!(receipt.changed_ids, vec![THROUGH]);
+    project.save(receipt.new_revision).unwrap();
+    drop(project);
+
+    let mut reopened = Project::open(&folder).unwrap();
+    assert_eq!(reopened.apply_desktop_connection(initial, Some(THROUGH), command, &missing, reason).unwrap(), receipt);
+    assert_eq!(reopened.history_status().undo_count, 1);
+    let report = reopened.desktop_check_saved_connections(receipt.new_revision, "all").unwrap();
+    let evidence = &report["connection_evidence"][THROUGH.to_string()];
+    assert_eq!(evidence["object_ids"], json!([null, null]));
+    assert_eq!(evidence["reason_code"], "missing_terminal");
+    assert_eq!(check(&report, THROUGH)["status"], "not_evaluated");
+    assert_eq!(reopened.read_revision(initial).unwrap(), document);
+}

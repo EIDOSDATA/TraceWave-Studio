@@ -87,14 +87,19 @@ impl Workspace
                 let draft = view.draft.as_ref().ok_or(Error::Conflict("열린 기대 연결 초안이 없습니다."))?;
                 let saved = uuid(&view.report["revision_id"]).ok_or(Error::Integrity("기대 연결의 저장 개정이 없습니다."))?;
                 let (values, reason) = draft.changes(cx)?;
+                if draft.focus_duplicate(window, cx)
+                {
+                    return Ok(None);
+                }
                 let receipt = self.project.apply_desktop_connection(saved, draft.record, draft.command, &values, &reason)?;
                 let record = draft.record.or_else(|| receipt.changed_ids.first().copied())
                     .ok_or(Error::Integrity("적용한 기대 연결의 규칙 ID가 없습니다."))?;
-                Ok::<_, Error>(Applied { revision: receipt.new_revision, record, removed: false })
+                Ok::<_, Error>(Some(Applied { revision: receipt.new_revision, record, removed: false }))
             })();
             match result
             {
-                Ok(pending) =>
+                Ok(None) => view.error = None,
+                Ok(Some(pending)) =>
                 {
                     view.draft = None;
                     view.pending = Some(pending);
