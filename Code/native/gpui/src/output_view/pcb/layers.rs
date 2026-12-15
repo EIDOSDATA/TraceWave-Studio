@@ -6,6 +6,7 @@ use gpui::KeyDownEvent;
 use selection::PAGE;
 
 mod gerber;
+mod kicad;
 
 /// @brief 같은 이름의 다른 층이나 사용 여부가 미정인 층으로 전환하지 않는다.
 pub(super) fn available(review: &Value, id: Uuid) -> bool
@@ -70,6 +71,7 @@ fn layer_key(
         navigation::locate(workspace, source, window, cx);
         return;
     }
+    let scroll = workspace.scroll.clone();
     let changed = workspace.edit_output(|view, project|
     {
         if !view.pcb.picture.handle().is_focused(window) || !source.matches(view)
@@ -85,6 +87,10 @@ fn layer_key(
         if view.error.is_none()
         {
             view.pcb.layers.start = index / PAGE * PAGE;
+            if view.pcb.tab == Tab::KiCad
+            {
+                view.pcb.picture.reveal_after_layout(&scroll);
+            }
         }
         true
     });
@@ -134,8 +140,7 @@ impl OutputView
         let meta = &self.preview["pcb_preview"];
         let layers = rows(&meta["layers"]);
         let files = rows(&self.preview["desktop_cam"]["job"]["FilesAttributes"]);
-        let mut result = div().w_full().min_w_0().flex().flex_col().gap_1();
-        let mut picture = rows(&self.preview["pages"]).first().map(|page|
+        let picture = rows(&self.preview["pages"]).first().map(|page|
         {
             let description = page["viewports"][0]["label"].as_str()
                 .filter(|name| !name.trim().is_empty()).unwrap_or("봉인 원본의 PCB 미리보기");
@@ -152,25 +157,10 @@ impl OutputView
                 .child(paper::preview_panel(Rc::new(page.clone()), description.to_owned(),
                     "pcb-preview-image", 196., Some(&self.pcb.picture.handle())))
         });
-        if !cam
-        {
-            result = result.when_some(picture.take(), |panel, preview| panel.child(self.pcb.picture.track_input(preview)));
-        }
-        let heading = if cam
-        {
-            "Gerber 교환 · 원본 층과 제조 파일"
-        }
-        else
-        {
-            "원본 층 · 대상 층 · 포함 상태"
-        };
         let active = layers.iter().find(|row| row["id"] == meta["view_layer_id"])
             .and_then(|row| row["name"].as_str()).unwrap_or("미기록");
         let included = layers.iter().filter(|row| row["selected"] == true).count();
-        result = result.child(div().flex().flex_wrap().gap_2()
-            .child(label("pcb-display-layer", format!("표시 층 {active} · 그림에서 방향키로 전환")))
-            .child(label("pcb-layer-count", format!("포함 {included}개 · 제외 {}개", layers.len() - included))))
-            .child(label("pcb-layer-heading", heading.to_owned()));
+        let count = format!("포함 {included}개 · 제외 {}개", layers.len() - included);
         let list = &self.pcb.layers;
         let header = if cam
         {
@@ -180,43 +170,52 @@ impl OutputView
         {
             ["원본 층과 객체", "교환 층과 의미", "지원 상태", "누락과 변경"]
         };
+        let spans = if cam
+        {
+            [1; 4]
+        }
+        else
+        {
+            kicad::COLUMNS
+        };
         let mut table = div().id("pcb-layer-table").accessibility_id("pcb-layer-table")
             .role(Role::Table).aria_label("기판 원본과 교환 대상 대응").aria_column_count(4)
             .aria_row_count(layers.len().saturating_sub(list.start).min(PAGE) + 1)
             .w_full().min_w_0().border_1().border_color(rgb(0xd5deea))
             .child(div().id("pcb-layer-header").role(Role::Row).aria_row_index(0)
-                .grid().grid_cols(4).gap_1().bg(rgb(0xe8edf4)).p_2()
+                .grid().grid_cols(spans.iter().sum()).gap_1().bg(rgb(0xe8edf4)).p_2()
                 .children(header.into_iter().enumerate().map(|(i, name)|
                 {
-                    div().id(format!("pcb-layer-head-{i}")).role(Role::ColumnHeader)
+                    div().id(format!("pcb-layer-head-{i}")).col_span(spans[i]).role(Role::ColumnHeader)
                         .aria_column_index(i).aria_label(name).child(name)
                 })));
         let links = navigation::reviewed(&self.preview);
         for (index, row) in layers.iter().enumerate().skip(list.start).take(PAGE)
         {
             let file = links.iter().find(|pair| pair.layer_index == index).and_then(|pair| files.get(pair.file_index));
-            table = table.child(self.layer_row(index, row, file, cx));
+            table = table.child(self.layer_row(index, row, file, spans, cx));
         }
         let mapping = div().min_w_0().flex().flex_col().gap_1().child(table)
             .when(layers.len() > PAGE, |panel| panel.child(list.navigation(layers.len(), true, cx)));
-        if cam
+        if !cam
         {
-            let selected = uuid(&meta["view_layer_id"]);
-            let active = links.iter().find(|pair| Some(pair.layer) == selected);
-            let find = active.and_then(|_| self.file_button(cx));
-            return result.child(gerber::layout(mapping, picture, active, files, &self.pcb.picture, find));
+            return kicad::layout(picture, mapping, active, count, footprint, &self.pcb.picture);
         }
-        result = result.child(mapping);
-        if footprint
-        {
-            return result.child(label("pcb-footprint-scope",
-                "선택한 부품의 소유 객체만 로컬 좌표로 표시합니다. 원래 배치와 넷은 sidecar.json에 보존합니다.".to_owned()));
-        }
-        result.child(label("pcb-kicad-outline", "기판 외곽 · Edge.Cuts · 게시 후 닫힌 외곽 확인".to_owned()))
+        let selected = uuid(&meta["view_layer_id"]);
+        let active_file = links.iter().find(|pair| Some(pair.layer) == selected);
+        let find = active_file.and_then(|_| self.file_button(cx));
+        div().w_full().min_w_0().flex().flex_col().gap_1()
+            .child(div().flex().flex_wrap().gap_2()
+                .child(label("pcb-display-layer", format!("표시 층 {active} · 그림에서 방향키로 전환")))
+                .child(label("pcb-layer-count", count)))
+            .child(label("pcb-layer-heading", "Gerber 교환 · 원본 층과 제조 파일".to_owned()))
+            .child(gerber::layout(mapping, picture, active_file, files, &self.pcb.picture, find))
     }
 
     /// @brief 실제 파일 대응과 극성을 원래 항목에 묶고 접근성 이름에 선택 상태를 포함한다.
-    fn layer_row(&self, index: usize, row: &Value, file: Option<&Value>, cx: &mut Context<Workspace>) -> Stateful<Div>
+    fn layer_row(
+        &self, index: usize, row: &Value, file: Option<&Value>, spans: [u16; 4], cx: &mut Context<Workspace>,
+    ) -> Stateful<Div>
     {
         let name = row["name"].as_str().unwrap_or("원본 층");
         let cam = self.pcb.tab == Tab::Gerber;
@@ -242,7 +241,7 @@ impl OutputView
         };
         let active = row["selected"] == true && row["id"].is_string()
             && row["id"] == self.preview["pcb_preview"]["view_layer_id"];
-        let cell = div().id(format!("pcb-layer-source-{index}")).role(Role::Cell).aria_column_index(0).min_w_0();
+        let cell = div().id(format!("pcb-layer-source-{index}")).col_span(spans[0]).role(Role::Cell).aria_column_index(0).min_w_0();
         let cell = if let Some(layer) = uuid(&row["id"]) && row["selected"] == true
             && let Some(source) = navigation::Source::capture(self)
         {
@@ -271,13 +270,14 @@ impl OutputView
         };
         div().id(format!("pcb-layer-row-{index}")).accessibility_id(format!("pcb-layer-row-{index}"))
             .role(Role::Row).aria_row_index(index % PAGE + 1)
-            .grid().grid_cols(4).items_center().gap_1().p_1()
+            .grid().grid_cols(spans.iter().sum()).items_center().gap_1().p_1()
             .when(index % 2 == 1, |line| line.bg(rgb(0xf4f7fb)))
-            .when(cam && active, |line| line.bg(rgb(0xe7f1ff)))
+            .when(active, |line| line.bg(rgb(0xe7f1ff)))
+            .when(!cam && row["state"] == "unknown", |line| line.bg(rgb(0xfff6e8)).text_color(rgb(0x794500)))
             .child(cell).children([target.to_owned(), status.to_owned(), change].into_iter().enumerate().map(|(i, text)|
             {
                 let id = format!("pcb-layer-cell-{index}-{}", i + 1);
-                div().id(id.clone()).accessibility_id(id).role(Role::Cell).aria_column_index(i + 1)
+                div().id(id.clone()).accessibility_id(id).col_span(spans[i + 1]).role(Role::Cell).aria_column_index(i + 1)
                     .min_w_0().aria_label(text.clone()).child(text)
             }))
     }
