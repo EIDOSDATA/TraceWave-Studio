@@ -104,7 +104,9 @@ impl AdoptionDraft
         let controls = self.kind.controls();
         let kind = self.kind;
         let command = self.command;
-        div().id(controls.form).anchor_scroll(Some(self.anchor.clone())).flex().flex_col().gap_2()
+        // 이전 채택의 접근성 명령이 새 이름이나 다른 대역에 전달되지 않게 한다.
+        div().id(format!("{}-{command}", controls.form))
+            .anchor_scroll(Some(self.anchor.clone())).flex().flex_col().gap_2()
             .child(self.name.clone())
             .when_some(self.error.as_ref(), |pane, error| pane.child(div().id(controls.error)
                 .accessibility_id(controls.error).role(Role::Alert).aria_label(error.clone()).child(error.clone())))
