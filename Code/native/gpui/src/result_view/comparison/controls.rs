@@ -82,10 +82,12 @@ impl ComparisonView
     }
 
     /// @brief A와 B를 실제로 지정한 시점에만 비교 슬롯을 바꾼다.
-    pub(super) fn slots(&self, pending: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn slots(&self, pending: &Value, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let choices = [("comparison-select-a", "기준 A로 선택"), ("comparison-select-b", "비교 B로 선택")];
-        let mut row = div().flex().flex_wrap().gap_1();
+        // 예비 선택을 바꿔도 고정한 비교표와 별도 곡선의 상태는 유지한다.
+        let generation = self.pending_generation;
+        let mut row = div().id(format!("comparison-pending-{generation}")).flex().flex_wrap().gap_1();
         for (index, (id, title)) in choices.into_iter().enumerate()
         {
             let source = pending["source"].clone();
@@ -93,7 +95,8 @@ impl ComparisonView
             let button = control(id, title, 42 + index as isize);
             row = row.child(self.slot_focus[index].track(self.page_command(button, cx, move |view, _|
             {
-                if view.detail["source"] != source || view.detail["pin"] != pin
+                if view.comparison.pending_generation != generation
+                    || view.detail["source"] != source || view.detail["pin"] != pin
                 {
                     return None;
                 }

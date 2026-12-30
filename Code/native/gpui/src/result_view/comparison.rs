@@ -37,6 +37,7 @@ pub(super) struct ComparisonView
     pages: Pages,
     curves: curves::Curves,
     installation: installation::Installation,
+    pending_generation: uuid::Uuid,
     slot_focus: [FocusTarget; 2],
     identity_focus: FocusTarget,
     ports: Vec<FocusTarget>,
@@ -66,6 +67,7 @@ impl ComparisonView
             pages: Pages::new(),
             curves: curves::Curves::new(window, cx),
             installation: installation::Installation::new(window, cx),
+            pending_generation: uuid::Uuid::new_v4(),
             slot_focus: [42, 43].map(|index| FocusTarget::new(index, window, cx)),
             identity_focus: FocusTarget::new(84, window, cx),
             ports: (85..97).map(|index| FocusTarget::new(index, window, cx)).collect(),
@@ -156,6 +158,7 @@ impl ComparisonView
     /// @brief 왼쪽에서 고른 예비 원본이 바뀌어도 고정 비교와 그래프는 유지한다.
     pub(super) fn pending_changed(&mut self)
     {
+        self.pending_generation = uuid::Uuid::new_v4();
         self.curves.reset_notice();
     }
 
