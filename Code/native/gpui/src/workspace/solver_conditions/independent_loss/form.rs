@@ -20,8 +20,12 @@ impl LossDraft
         let recording_error = self.notice(Location::Recording, error);
         let show_basis = self.radiation_hz.is_some() || recording_error.is_none();
         let residual_error = self.notice(Location::Residual, error);
+        // 같은 조건으로 돌아와도 취소한 초안의 명령이나 접근성 요소를 다시 쓰지 않는다.
+        let command = self.command;
+        let current = move |view: &Workspace| view.conditions.as_ref()
+            .and_then(|state| state.loss_draft.as_ref()).is_some_and(|draft| draft.command == command);
         div().flex().flex_col().gap_2()
-            .child(div().id("solver-loss-form").flex().flex_col().gap_2()
+            .child(div().id(format!("solver-loss-form-{command}")).flex().flex_col().gap_2()
                 .child(section_title("새 독립 손실 조건 편집"))
                 .child(label("solver-loss-source", format!("기준 조건 {}", self.source_name)))
                 .child(input("solver-loss-input", 0, &self.name, &self.name_focus, self.notice(Location::Name, error)))
@@ -30,7 +34,13 @@ impl LossDraft
                     .children(RECORDING.into_iter().enumerate().map(|(index, (id, title, enabled))|
                     {
                         self.options[index].track(choice(id, title, 35 + index as isize, self.enabled == enabled)
-                            .on_click(cx.listener(move |view, _, _, cx| view.set_loss_enabled(enabled, cx))))
+                            .on_click(cx.listener(move |view, _, _, cx|
+                            {
+                                if current(view)
+                                {
+                                    view.set_loss_enabled(enabled, cx);
+                                }
+                            })))
                     })))
                 .children(recording_error)
                 .when(self.enabled, |pane|
@@ -47,14 +57,27 @@ impl LossDraft
                             .text_color(rgb(0x85450b)).bg(rgb(0xfff6e6)).p_2())
                 }))
             .children(self.notice(Location::General, error))
-            .child(div().id("solver-loss-actions").flex().flex_wrap().gap_2()
+            .child(div().id(format!("solver-loss-actions-{command}")).flex().flex_wrap().gap_2()
                 .child(self.actions[0].track(control("solver-loss-apply", "새 독립 손실 조건 적용", 38)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_loss_draft(window, cx)))))
+                    .on_click(cx.listener(move |view, _, window, cx|
+                    {
+                        if current(view)
+                        {
+                            view.apply_loss_draft(window, cx);
+                        }
+                    }))))
                 .child(self.actions[1].track(control("solver-loss-cancel", "취소", 39)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_loss_draft(window, cx))))))
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx|
+                    .on_click(cx.listener(move |view, _, window, cx|
+                    {
+                        if current(view)
+                        {
+                            view.cancel_loss_draft(window, cx);
+                        }
+                    })))))
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx|
             {
-                if event.keystroke.key == "escape" && view.conditions.as_ref().and_then(|view| view.loss_draft.as_ref())
+                if event.keystroke.key == "escape" && current(view)
+                    && view.conditions.as_ref().and_then(|view| view.loss_draft.as_ref())
                     .is_some_and(|draft| !draft.composing(cx))
                 {
                     view.cancel_loss_draft(window, cx);
