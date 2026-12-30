@@ -6,7 +6,7 @@ use crate::workspace::input_review::input_detail;
 use gpui::{Div, Stateful};
 
 /// @brief 내부 원문 경로를 실제로 고칠 항목과 연결한다.
-fn field(error: &str) -> Option<usize>
+pub(super) fn field(error: &str) -> Option<usize>
 {
     let (_, path) = error.rsplit_once(" · ")?;
     FIELDS.iter().position(|item| item.3 == path)

@@ -1,7 +1,7 @@
 //! @brief 종료 조건을 변경한 뒤 화면을 떠날 때 수치 원문과 복귀 위치를 보존한다.
 
 use super::{Context, FIELDS, TerminationDraft, Workspace};
-use super::super::departure::return_target;
+use super::super::departure::input_target;
 use crate::workspace::input_review::{Comparison, DesignDraft, Editor, Owner, changed};
 
 /// @brief 이름과 두 종료 기준을 편집 순서대로 비교하고 최초 변경 위치를 함께 반환한다.
@@ -32,8 +32,8 @@ impl TerminationDraft
         {
             return None;
         }
-        let focus = return_target(
-            composing.map(|input| input.focus.clone()), self.rejected.as_ref(), &comparisons,
+        let focus = input_target(
+            composing.map(|input| input.focus.clone()), self.rejected.as_ref().and_then(|issue| issue.current(&comparisons)),
             first.map(|index| inputs[index].focus.clone()),
         )?;
         Some(DesignDraft
@@ -84,9 +84,13 @@ fn termination_returns_to_composition_then_current_error_then_first_change()
 {
     let initial = ["", "20000", "0.0001"].map(str::to_owned);
     let (rows, first) = compare(&initial, ["", "24000", "NaN"]);
-    let rejected = (rows.clone(), 2);
-    assert_eq!(return_target(Some(0), Some(&rejected), &rows, first), Some(0));
-    assert_eq!(return_target(None, Some(&rejected), &rows, first), Some(2));
+    let rejected = super::RejectedInput::new(rows.clone(), 2, Some(FIELDS[2].1));
+    assert_eq!(input_target(Some(0), rejected.current(&rows), first), Some(0));
+    assert_eq!(input_target(None, rejected.current(&rows), first), Some(2));
+    let (other, first) = compare(&initial, ["새 조건", "10000", "NaN"]);
+    assert_eq!(input_target(None, rejected.current(&other), first), Some(2));
     let (fixed, first) = compare(&initial, ["", "24000", "2.5e-5"]);
-    assert_eq!(return_target(None, Some(&rejected), &fixed, first), Some(1));
+    assert_eq!(input_target(None, rejected.current(&fixed), first), Some(1));
+    let (restored, first) = compare(&initial, ["", "20000", "0.0001"]);
+    assert_eq!(input_target(None, rejected.current(&restored), first), None);
 }

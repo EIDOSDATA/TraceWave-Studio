@@ -1,9 +1,9 @@
 //! @brief 저장 조건의 계산 단계와 에너지 종료 비율을 읽고 새 조건으로 적용한다.
 
 use super::{FocusTarget, Workspace, control, label, rows, section_title, text, uuid};
-use super::departure::AppliedInput;
+use super::departure::{AppliedInput, RejectedInput};
 use crate::note::Note;
-use crate::workspace::{TargetDeparture, input_review::Comparison};
+use crate::workspace::TargetDeparture;
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Window, div, prelude::*};
 use serde_json::Value;
 use tracewave_core::{Error, MoveReceipt, Project, Result};
@@ -49,7 +49,7 @@ pub(super) struct TerminationDraft
     command: Uuid,
     inputs: [Entity<Note>; FIELDS.len()],
     initial: [String; FIELDS.len()],
-    rejected: Option<(Vec<Comparison>, FocusHandle)>,
+    rejected: Option<RejectedInput<FocusHandle>>,
     input_focus: [FocusTarget; FIELDS.len()],
     action_focus: [FocusTarget; 2],
 }
@@ -89,9 +89,9 @@ impl TerminationDraft
     {
         let error = error.filter(|_|
         {
-            self.rejected.as_ref().is_none_or(|(rows, _)|
+            self.rejected.as_ref().is_none_or(|issue|
             {
-                self.review_input(cx).is_some_and(|input| input.comparisons == *rows)
+                self.review_input(cx).is_some_and(|input| issue.current(&input.comparisons).is_some())
             })
         });
         div().flex().flex_col().gap_2().child(section_title("새 종료 조건 편집"))
@@ -204,7 +204,8 @@ impl Workspace
             {
                 view.error = Some(draft.focus_error(&error, window, cx));
                 let focus = window.focused(cx).filter(|focus| draft.inputs.iter().any(|input| &input.read(cx).focus == focus));
-                draft.rejected = review.zip(focus).map(|(form, focus)| (form.comparisons, focus));
+                let field = view.error.as_deref().and_then(feedback::field).map(|index| FIELDS[index].1);
+                draft.rejected = review.zip(focus).map(|(form, focus)| RejectedInput::new(form.comparisons, focus, field));
             }
         }
         cx.notify();
