@@ -59,12 +59,12 @@ enum Action
 }
 
 /// @brief 포인터, 접근성 실행과 입력란의 Enter가 같은 원문 검증과 초점 복귀를 거친다.
-fn activate(workspace: &mut Workspace, action: Action, inputs: &[Entity<Note>; 4], window: &mut Window,
-    cx: &mut Context<Workspace>)
+fn activate(workspace: &mut Workspace, request: uuid::Uuid, action: Action,
+    inputs: &[Entity<Note>; 4], window: &mut Window, cx: &mut Context<Workspace>)
 {
     let focus = workspace.update_results(|view, project| -> Option<FocusHandle>
     {
-        if view.tab != Tab::Field
+        if view.tab != Tab::Field || view.field.slice_request != request
         {
             return None;
         }
@@ -101,6 +101,7 @@ impl FieldView
         let info = div().flex_none().flex().flex_col().text_xs()
             .child(div().font_weight(FontWeight::SEMIBOLD).child("표본 범위"))
             .child(status("field-roi-total", total).text_xs());
+        let request = self.slice_request;
         let keys = fields.clone();
         let entries = div().flex().flex_wrap().gap_2().items_center()
             .on_key_down(cx.listener(move |workspace, event: &KeyDownEvent, window, cx|
@@ -117,7 +118,7 @@ impl FieldView
                     _ => return,
                 };
                 cx.stop_propagation();
-                activate(workspace, action, &keys, window, cx);
+                activate(workspace, request, action, &keys, window, cx);
             }))
             .children(fields.iter().map(|input| div().flex_none().w(px(124.)).child(input.clone())));
         let mut buttons = div().flex_none().flex().items_center().gap_1();
@@ -129,7 +130,7 @@ impl FieldView
             let fields = fields.clone();
             let handler = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
             {
-                activate(workspace, action, &fields, window, cx);
+                activate(workspace, request, action, &fields, window, cx);
             }));
             let click = handler.clone();
             let (guide, shortcut) = match action
@@ -145,7 +146,7 @@ impl FieldView
                 .on_click(move |_, window, cx| click(&(), window, cx))
                 .on_a11y_action(AccessibleAction::Click, move |_, window, cx| handler(&(), window, cx)));
         }
-        let row = div().id("field-roi").accessibility_id("field-roi").role(Role::Group)
+        let row = div().id(format!("field-roi-{request}")).accessibility_id("field-roi").role(Role::Group)
             .aria_label("단면 표본 범위 · 첫 번호 1 · Enter 조회 · Esc 입력 취소")
             .flex().flex_wrap().gap_x_3().gap_y_1().items_center().child(info).child(entries).child(buttons);
         let bar = div().flex_none().w_full().flex().flex_col().text_sm().px_3().py_1()

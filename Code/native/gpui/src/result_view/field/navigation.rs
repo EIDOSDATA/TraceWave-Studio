@@ -118,6 +118,7 @@ impl FieldView
     /// @brief 이전·다음 표본은 행 경계를 넘어 순환하며 실행한 버튼에 초점을 남긴다.
     pub(super) fn marker_steps(&self, total: usize, cx: &mut Context<Workspace>) -> Div
     {
+        let request = self.slice_request;
         let buttons = [("field-marker-prev", "이전 표본"), ("field-marker-next", "다음 표본")];
         let mut row = div().flex().flex_wrap().gap_1();
         for (index, (id, title)) in buttons.into_iter().enumerate()
@@ -126,6 +127,10 @@ impl FieldView
             row = row.child(self.marker_focus[index].track(command(button, cx, move |view, _|
             {
                 let field = &mut view.field;
+                if view.tab != crate::result_view::Tab::Field || field.slice_request != request
+                {
+                    return None;
+                }
                 let step = if index == 0 { total - 1 } else { 1 };
                 field.set_marker((field.marker + step) % total);
                 Some(field.marker_focus[index].handle())

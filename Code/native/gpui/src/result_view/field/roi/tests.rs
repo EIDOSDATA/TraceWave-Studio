@@ -29,6 +29,19 @@ fn invalid_draft_leaves_applied_bounds_intact()
     assert_eq!(editor.applied, Region::full(7, 8));
 }
 
+/// @brief 영역 조회 후 잘못된 시작 번호는 마지막 영역과 원래 단면의 최대점 대응을 바꾸지 않는다.
+#[test]
+fn invalid_start_does_not_replace_the_applied_region_or_peak()
+{
+    let mut editor = Editor::new([63, 24], ["x", "y"]).unwrap();
+    let region = editor.parse(["21", "43", "1", "24"].map(Some)).unwrap();
+    assert_eq!(move_selection(editor.applied, 767, region), Some(1000));
+    editor.applied = region;
+    assert_eq!(editor.parse(["999", "43", "1", "24"].map(Some)).unwrap_err().index, 0);
+    assert_eq!(editor.values(), [21, 43, 1, 24]);
+    assert_eq!(move_selection(editor.applied, 595, Region::full(63, 24)), Some(875));
+}
+
 /// @brief 원본의 48번째 표본을 포함하는 두 영역에서 같은 실제 좌표를 다시 선택한다.
 #[test]
 fn marker_tracks_source_coordinates_instead_of_flat_indices()

@@ -112,9 +112,9 @@ impl FieldView
         panel.child(div().flex().flex_wrap().items_center().justify_between().gap_2()
                 .child(status("field-plane", title))
                 .when(count > 1, |row| row.child(self.plane_steps(count, cx))))
-            .child(div().id("field-figure-area").w_full().flex().flex_wrap().items_start().gap_3()
+            .child(div().id(format!("field-figure-area-{}", self.slice_request)).w_full().flex().flex_wrap().items_start().gap_3()
                 .child(graph).child(sample))
-            .child(self.plane_controls(image, cx))
+            .child(self.plane_controls(image, cx).id(format!("field-plane-controls-{}", self.slice_request)))
     }
 
     /// @brief 그림을 누른 후에도 같은 표본에서 방향키로 계속 이동할 수 있게 한다.

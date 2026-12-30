@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::cell::Cell;
 use std::rc::Rc;
 use tracewave_core::{FieldQuery, Project};
+use uuid::Uuid;
 
 mod geometry;
 mod jump;
@@ -32,6 +33,7 @@ const PLANES: [(&str, &str); 3] = [("field-plane-x", "YZ"), ("field-plane-y", "X
 pub(super) struct FieldView
 {
     description: Value,
+    slice_request: Uuid,
     image: Option<Rc<PlaneImage>>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     editor: Option<roi::Editor>,
@@ -57,6 +59,7 @@ impl FieldView
     {
         Self {
             description: Value::Null,
+            slice_request: Uuid::new_v4(),
             image: None,
             bounds: Rc::default(),
             editor: None,
@@ -87,8 +90,10 @@ impl FieldView
         self.plane = 0;
     }
 
+    /// @brief 새 단면이나 범위를 조회할 때만 이전 도구와 입력 요청을 만료한다.
     fn clear_slice(&mut self)
     {
+        self.slice_request = Uuid::new_v4();
         self.projection.clear();
         self.image = None;
         self.bounds.set(None);
