@@ -1,6 +1,7 @@
 //! @brief 적용한 물리 절단평면과 미적용 텍스트, 남기는 방향과 표시 범위를 분리해 읽는다.
 
 use super::*;
+use crate::core_display::coordinate_text;
 use crate::orbit::controls::action;
 use gpui::{KeyDownEvent, Stateful};
 use input::Command;
@@ -27,7 +28,8 @@ impl SectionView
         let (low, high) = (envelope.low[index], envelope.high[index]);
         let input = &self.inputs[index];
         let position = self.positions[index];
-        let limits = format!("{} 위치 {position:.6} mm · 범위 {low:.6} ~ {high:.6} mm", self.axis.title());
+        let limits = format!("{} 위치 {} mm · 범위 {} ~ {} mm",
+            self.axis.title(), coordinate_text(position), coordinate_text(low), coordinate_text(high));
         let direction = if self.keep_high
         {
             "큰 좌표 쪽 유지"

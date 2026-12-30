@@ -32758,8 +32758,8 @@
       "path": "01_개발문서/07_검증/433_윈도우_승인_시안_대조.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 118852,
-      "working_tree_sha256": "c24e843006b774f6dea658f52382e67cd76a6377e7512c45a2857f6561688c13",
+      "bytes": 119048,
+      "working_tree_sha256": "d06450942e739fe30ece91a2b9b24448437ed02490d3574a771a1cb626214a03",
       "text_lines": 279,
       "text_status": "utf8_read"
     },
@@ -32785,9 +32785,9 @@
       "path": "01_개발문서/07_검증/436_GPUI_저장개정_기판과_S11.md",
       "category": "verification_record",
       "review_scope": "해당 개정의 실행 근거와 판정 조건",
-      "bytes": 1685778,
-      "working_tree_sha256": "6b3544b57ad17d6cf170d1b832c21ec3a214df2720c019aeaeec2a6280f91893",
-      "text_lines": 10187,
+      "bytes": 1688811,
+      "working_tree_sha256": "ca3497ffa88a4423c35c8e3cac9c2971bb5a593bf92c9ec5c32f3e8d990bb3df",
+      "text_lines": 10205,
       "text_status": "utf8_read"
     },
     {
@@ -33447,17 +33447,17 @@
       "path": "01_개발문서/09_개발계획/07_현행버전_완료후_리팩토링.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 97327,
-      "working_tree_sha256": "0303b04233e6aef1cc52bad976ff942d3057b726a321d4770d4b7a17a3af9b13",
-      "text_lines": 304,
+      "bytes": 97655,
+      "working_tree_sha256": "551b921fd6b15f7b84c7653eecb51ee0714132bc2658db73372924619ac3aa09",
+      "text_lines": 305,
       "text_status": "utf8_read"
     },
     {
       "path": "01_개발문서/09_개발계획/08_새채팅_개발인계.md",
       "category": "current_09_개발계획",
       "review_scope": "본문과 담당 기능 및 이력의 관계 검토",
-      "bytes": 80539,
-      "working_tree_sha256": "dcd6b395082a971ca0e8adcf4a8e4bb92e5231ac5d9bb3fee0987d51727a02c5",
+      "bytes": 80567,
+      "working_tree_sha256": "b55419678ed06cde714db9a931f0fd7b253061c15601728fa72c56977e11fac3",
       "text_lines": 278,
       "text_status": "utf8_read"
     },

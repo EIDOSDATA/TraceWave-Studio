@@ -1,6 +1,7 @@
 //! @brief 절단축의 편집값, 마지막 적용 위치와 조합 중인 입력을 분리한다.
 
 use super::*;
+use crate::core_display::coordinate_text;
 
 pub(super) struct Position
 {
@@ -108,7 +109,8 @@ impl SectionView
                 }
                 else
                 {
-                    input.error = Some(format!("{low:.6}에서 {high:.6} mm 사이로 입력하세요."));
+                    input.error = Some(format!("{}에서 {} mm 사이로 입력하세요.",
+                        coordinate_text(low), coordinate_text(high)));
                     self.focus_input(window, cx);
                 }
             }
