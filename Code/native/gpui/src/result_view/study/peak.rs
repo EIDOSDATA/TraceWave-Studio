@@ -104,8 +104,10 @@ impl StudyView
     }
 
     /// @brief 대조를 닫으면 표의 원래 두 수준으로 초점을 돌린다.
-    pub(super) fn peak_panel(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn peak_panel(&self, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
+        // 이전 쌍의 접근성 요청이 새 원문의 닫기·재확인·이동으로 전달되지 않게 한다.
+        let panel = div().id(format!("study-peak-{}", self.peak.generation));
         let pairs = array(&self.report["assessment"]["comparisons"]);
         let Some((index, result)) = &self.peak.opened else
         {
@@ -114,7 +116,7 @@ impl StudyView
                 let title = levels(&self.report, pair)?;
                 Some(self.peak_button(index, &title, cx))
             });
-            return div().flex().flex_wrap().gap_2().children(buttons);
+            return panel.flex().flex_wrap().gap_2().children(buttons);
         };
         let visit = Visit::new(self);
         let index = *index;
@@ -130,7 +132,7 @@ impl StudyView
             .focus(|style| style.border_color(rgb(0x1464ce)).bg(rgb(0xf0f5fc))).child(title);
         let neighbors = navigation::neighbors(&self.report, index);
         let heading = self.peak_heading(heading, &neighbors, cx);
-        let panel = div().min_w_0().w_full().flex().flex_col().gap_2().child(heading);
+        let panel = panel.min_w_0().w_full().flex().flex_col().gap_2().child(heading);
         let panel = match result
         {
             Ok(proof) => panel.child(details::render(&self.report, pair, proof)),
