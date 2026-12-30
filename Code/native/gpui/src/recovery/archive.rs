@@ -199,6 +199,7 @@ impl Studio
         view.scroll.set_offset(Default::default());
         view.loading = true;
         view.report = None;
+        view.retry_path = None;
         cx.spawn_in(window, async move |entity, cx| {
             let (report, error) = cx.background_executor().spawn(async move {
                 match pick
@@ -282,7 +283,7 @@ impl Studio
                                 cx.notify();
                             }
                         }
-                        other => studio.finish_recovery_copy(other.map(|(path, _)| path), &focus, window, cx),
+                        other => studio.finish_recovery_copy(other.map(|(path, _)| path), None, &focus, window, cx),
                     }
                 });
             });

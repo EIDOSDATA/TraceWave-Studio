@@ -39,6 +39,7 @@ pub(super) struct RecoveryView
     loading: bool,
     publishing: bool,
     report: Option<(PathBuf, DesktopRecoveryPreview)>,
+    retry_path: Option<PathBuf>,
 }
 
 impl RecoveryView
@@ -53,7 +54,21 @@ impl RecoveryView
             original: cx.focus_handle().tab_index(13).tab_stop(true),
             saved_copy: cx.focus_handle().tab_index(13).tab_stop(true),
             copy: cx.focus_handle().tab_index(14).tab_stop(true), picking_target: None,
-            archive: ArchiveRecovery::new(cx), loading: false, publishing: false, report: None }
+            archive: ArchiveRecovery::new(cx), loading: false, publishing: false, report: None, retry_path: None }
+    }
+
+    /// @brief 검증되지 않은 비교와 게시 명령을 함께 지우고 같은 폴더를 다시 읽을 경로만 보존한다.
+    fn discard_comparison(&mut self, window: &mut Window, cx: &mut Context<Studio>)
+    {
+        self.retry_path = self.report.take().map(|(path, _)| path);
+        self.scroll.set_offset(Default::default());
+        self.refresh.focus(window, cx);
+    }
+
+    /// @brief 보존 ZIP을 선택하면 이전 프로젝트의 다시 읽기 경로도 사라진다.
+    fn review_path(&self) -> Option<&PathBuf>
+    {
+        self.report.as_ref().map(|(path, _)| path).or(self.retry_path.as_ref())
     }
 
     pub(super) fn picks_archive(&self) -> bool
@@ -146,7 +161,7 @@ impl Studio
         {
             return;
         }
-        if let Some((path, _)) = self.recovery.as_ref().and_then(|view| view.report.as_ref())
+        if let Some(path) = self.recovery.as_ref().and_then(RecoveryView::review_path)
         {
             self.load_recovery_report(path.clone(), true, window, cx);
         }
@@ -165,6 +180,8 @@ impl Studio
         recovery.scroll.set_offset(Default::default());
         recovery.loading = true;
         recovery.report = None;
+        recovery.retry_path = None;
+        recovery.session = Uuid::new_v4();
         self.authority = None;
         recovery.archive.clear();
         self.error = None;
@@ -196,7 +213,8 @@ impl Studio
                         Err(error) =>
                         {
                             studio.error = Some(format!("저장본을 확인할 수 없습니다. {error}"));
-                            recovery.pick.focus(window, cx);
+                            recovery.retry_path = Some(path);
+                            recovery.refresh.focus(window, cx);
                         }
                     }
                     cx.notify();
@@ -232,7 +250,10 @@ impl Studio
             Err(error) =>
             {
                 self.error = Some(project_open_error(&path, error));
-                view.original.focus(window, cx);
+                if let Some(recovery) = self.recovery.as_mut()
+                {
+                    recovery.discard_comparison(window, cx);
+                }
             }
         }
         cx.notify();
@@ -274,25 +295,36 @@ impl Studio
         };
         cx.spawn_in(window, async move |entity, cx|
         {
-            let result = cx.background_executor().spawn(async move
+            let (result, rechecked) = cx.background_executor().spawn(async move
             {
-                match selection
+                let result = match selection
                 {
                     RecoveryCopy::Candidate => report.publish_candidate(&source, &parent),
                     RecoveryCopy::Saved => report.publish_saved(&source, &parent),
-                }
+                };
+                // 원본 검증 오류는 재검토를 요구한다. 대상 위치만 충돌하면 다시 검증한 비교로 재시도한다.
+                let rechecked = match &result
+                {
+                    Ok(_) | Err(tracewave_core::Error::Integrity(_)) => None,
+                    Err(_) => DesktopRecoveryPreview::read(&source).ok().filter(|current|
+                    {
+                        current.saved == report.saved && current.candidate == report.candidate
+                            && comparison::Choice::from_report(current) == comparison::Choice::from_report(&report)
+                    }),
+                };
+                (result, rechecked)
             }).await;
             let _ = cx.update(|window, cx|
             {
-                let _ = entity.update(cx, |studio, cx| studio.finish_recovery_copy(result, &focus, window, cx));
+                let _ = entity.update(cx, |studio, cx| studio.finish_recovery_copy(result, rechecked, &focus, window, cx));
             });
         }).detach();
         cx.notify();
     }
 
     /// @brief 사본의 저장 개정이 게시된 뒤 같은 편집 흐름으로 진입한다.
-    fn finish_recovery_copy(&mut self, result: tracewave_core::Result<PathBuf>, focus: &FocusHandle, window: &mut Window,
-        cx: &mut Context<Self>)
+    fn finish_recovery_copy(&mut self, result: tracewave_core::Result<PathBuf>, rechecked: Option<DesktopRecoveryPreview>,
+        focus: &FocusHandle, window: &mut Window, cx: &mut Context<Self>)
     {
         match result
         {
@@ -310,7 +342,20 @@ impl Studio
                 if let Some(recovery) = &mut self.recovery
                 {
                     recovery.publishing = false;
-                    focus.focus(window, cx);
+                    recovery.session = Uuid::new_v4();
+                    if let (Some(current), Some((_, report))) = (rechecked, &mut recovery.report)
+                    {
+                        *report = current;
+                        focus.focus(window, cx);
+                    }
+                    else if recovery.report.is_some()
+                    {
+                        recovery.discard_comparison(window, cx);
+                    }
+                    else
+                    {
+                        focus.focus(window, cx);
+                    }
                 }
                 self.error = Some(error.to_string());
             }

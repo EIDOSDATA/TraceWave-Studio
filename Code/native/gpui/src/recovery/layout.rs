@@ -41,7 +41,7 @@ impl RecoveryView
                 .child(self.actions(cx))
         };
         div().min_h_0().w_full().flex_1().flex().flex_col().items_center().justify_center()
-            .child(div().id("recovery-dialog").accessibility_id("recovery-dialog").role(Role::Dialog)
+            .child(div().id(format!("recovery-dialog-{}", self.session)).accessibility_id("recovery-dialog").role(Role::Dialog)
                 .aria_label("저장본과 복구 후보 검토").min_h_0().w_full().flex_1().flex().flex_col().items_center()
                 .justify_center().on_key_down(cx.listener(Studio::recovery_key)).child(content))
     }
@@ -53,11 +53,14 @@ impl RecoveryView
             .child(control("recovery-select-project", "프로젝트 폴더 선택", 6).track_focus(&self.pick)
                 .on_click(cx.listener(Studio::choose_project)));
         self.archive.controls(actions, cx)
-            .when(self.report.is_some(), |actions|
+            .when(self.review_path().is_some(), |actions|
             {
                 actions.child(control("recovery-refresh", "다시 읽기", 10).track_focus(&self.refresh)
                     .on_click(cx.listener(Studio::refresh_recovery)))
-                    .child(control("recovery-edit-authority", "편집·작업·발행 영수증 확인", 11)
+            })
+            .when(self.report.is_some(), |actions|
+            {
+                actions.child(control("recovery-edit-authority", "편집·작업·발행 영수증 확인", 11)
                         .track_focus(&self.authority_focus)
                         .on_click(cx.listener(|studio, _, window, cx| studio.open_edit_authority(window, cx))))
             })
@@ -73,6 +76,12 @@ impl RecoveryView
         else if let Some((path, report)) = &self.report
         {
             comparison::render(path, report)
+        }
+        else if let Some(path) = &self.retry_path
+        {
+            div().flex().flex_col().gap_2()
+                .child(status("비교를 중단했습니다. 원본을 확인한 뒤 ‘다시 읽기’를 누르세요."))
+                .child(label("recovery-path", display_path(path)))
         }
         else
         {

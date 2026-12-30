@@ -21,7 +21,7 @@ const OBJECTS: [(&str, &str); 6] = [
 ];
 
 /// @brief 검증한 저장 개정의 원본 식별자와 기록 시각이다.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DesktopRecoveryRevision
 {
     pub id: Uuid,
@@ -31,7 +31,7 @@ pub struct DesktopRecoveryRevision
 }
 
 /// @brief 같은 입력이 두 개정에서 갖는 원래 값을 표시한다.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DesktopRecoveryChange
 {
     pub field: String,
@@ -40,7 +40,7 @@ pub struct DesktopRecoveryChange
 }
 
 /// @brief 현재 등록 개정이 저장본과 다른 경우의 조회 결과다.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum DesktopRecoveryCandidate
 {
     Absent,
