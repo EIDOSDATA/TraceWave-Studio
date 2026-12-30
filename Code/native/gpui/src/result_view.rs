@@ -303,6 +303,7 @@ impl ResultView
 
     fn read_list(&mut self, project: &Project, offset: usize, hash: Value)
     {
+        self.source_list.renew();
         self.empty.begin_list();
         let mut input = json!({"offset":offset,"limit":PAGE_SIZE,"catalog_hash":hash});
         let output = match self.scope

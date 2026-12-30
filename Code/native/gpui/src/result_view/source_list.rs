@@ -1,6 +1,6 @@
 //! @brief 현재·보존 개정과 완료 해석을 페이지별로 열고 선택한 행의 초점 위치를 추적한다.
 
-use super::{PAGE_SIZE, ResultView, Scope, Workspace, array, control, section_title, status, workbench::command};
+use super::{PAGE_SIZE, Project, ResultView, Scope, Uuid, Workspace, array, control, section_title, status, workbench::invoke};
 use crate::workspace::{named_control, named_control_frame, scroll_focus};
 use gpui::{Context, Div, FocusHandle, FontWeight, ScrollAnchor, ScrollHandle, Stateful, Subscription, Window,
     div, prelude::*, px, rgb};
@@ -34,6 +34,7 @@ impl Target
 pub(super) struct SourceList
 {
     pub(super) scroll: ScrollHandle,
+    generation: Uuid,
     scopes: [Target; 3],
     back: Target,
     rows: [Target; PAGE_SIZE],
@@ -49,6 +50,7 @@ impl SourceList
         let scroll = ScrollHandle::new();
         Self
         {
+            generation: Uuid::new_v4(),
             scopes: std::array::from_fn(|index| Target::new(21 + index as isize, &scroll, window, cx)),
             back: Target::new(24, &scroll, window, cx),
             rows: std::array::from_fn(|index| Target::new(25 + index as isize, &scroll, window, cx)),
@@ -56,6 +58,38 @@ impl SourceList
             next: Target::new(32, &scroll, window, cx),
             scroll,
         }
+    }
+
+    /// @brief 같은 페이지에 다시 와도 지난 조회의 행과 페이지 이동 요청은 만료한다.
+    pub(super) fn renew(&mut self)
+    {
+        self.generation = Uuid::new_v4();
+    }
+
+    /// @brief 현재 목록에서 렌더링한 조작만 실행하고 기존 행의 키보드 초점과 스크롤은 유지한다.
+    fn command(
+        &self, target: &Target, button: Stateful<Div>, cx: &mut Context<Workspace>,
+        action: impl Fn(&mut ResultView, &Project) -> Option<FocusHandle> + 'static,
+    ) -> Stateful<Div>
+    {
+        let generation = self.generation;
+        let focus = target.focus.clone();
+        invoke(target.track(button), cx, move |workspace, window, cx|
+        {
+            let Some((view, _)) = workspace.visible_results() else
+            {
+                return;
+            };
+            if generation != view.source_list.generation || !focus.is_rendered(window)
+            {
+                return;
+            }
+            if let Some(destination) = workspace.update_results(&action).flatten()
+            {
+                destination.focus(window, cx);
+            }
+            cx.notify();
+        })
     }
 }
 
@@ -99,7 +133,7 @@ impl ResultView
     }
 
     /// @brief 원본의 개정과 스냅샷 식별자를 함께 넘기며 복소 자료가 없는 행은 선택하지 않는다.
-    pub(super) fn sources(&self, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn sources(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let list = &self.source_list;
         let active = match self.scope
@@ -113,13 +147,14 @@ impl ResultView
         let scopes = choices.into_iter().enumerate().map(|(index, (id, title, scope))|
         {
             let button = selected(control(id, title, 21 + index as isize), title, scope == active);
-            command(list.scopes[index].track(button), cx, move |view, project|
+            list.command(&list.scopes[index], button, cx, move |view, project|
             {
                 view.open_scope(project, scope);
                 Some(view.source_list.scopes[index].focus.clone())
             })
         });
-        let mut panel = div().flex_none().flex().flex_col().gap_2()
+        // 공개 자동화 ID는 유지하고 접근성 트리의 내부 경로만 조회마다 구분한다.
+        let mut panel = div().id(format!("result-source-list-{}", list.generation)).flex_none().flex().flex_col().gap_2()
             .when(self.docked(), |panel| panel.w_full().p_2().text_sm())
             .when(!self.docked(), |panel| panel.w(px(326.)))
             .child(section_title("결과 원본").text_sm().font_weight(FontWeight::SEMIBOLD)
@@ -127,8 +162,8 @@ impl ResultView
             .child(div().flex().flex_wrap().gap_1().children(scopes));
         if matches!(self.scope, Scope::Archived { .. })
         {
-            let back = list.back.track(control("results-back-revisions", "보존 개정으로 돌아가기", 24));
-            panel = panel.child(command(back, cx, |view, project|
+            let back = control("results-back-revisions", "보존 개정으로 돌아가기", 24);
+            panel = panel.child(list.command(&list.back, back, cx, |view, project|
             {
                 view.open_scope(project, Scope::Revisions);
                 Some(view.source_list.scopes[1].focus.clone())
@@ -155,8 +190,8 @@ impl ResultView
                     };
                     let description = item["description"].as_str().unwrap_or_default();
                     let title = [name, kind, description].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-                    let button = target.track(named_control(id, title, order).text_sm());
-                    panel = panel.child(command(button, cx, move |view, project|
+                    let button = named_control(id, title, order).text_sm();
+                    panel = panel.child(list.command(target, button, cx, move |view, project|
                     {
                         view.open_scope(project, Scope::Archived { revision, snapshot });
                         Some(view.source_list.back.focus.clone())
@@ -196,7 +231,7 @@ impl ResultView
                 }
                 None => selected(source_row(id, title, item, order), title, active),
             };
-            panel = panel.child(command(target.track(button), cx, move |view, project|
+            panel = panel.child(list.command(target, button, cx, move |view, project|
             {
                 view.select(project, source.clone());
                 view.chart_handle().or_else(|| Some(view.source_list.rows[index].focus.clone()))
@@ -219,11 +254,12 @@ impl ResultView
     /// @brief 목록이 바뀌면 사라진 페이지 버튼 대신 반대 방향의 버튼에 초점을 복구한다.
     fn source_pages(&self, offset: usize, cx: &mut Context<Workspace>) -> Div
     {
+        let list = &self.source_list;
         let mut row = div().flex().flex_wrap().gap_1();
         if offset > 0
         {
-            let previous = self.source_list.previous.track(control("results-list-prev", "이전 목록", 31));
-            row = row.child(command(previous, cx, move |view, project|
+            let previous = control("results-list-prev", "이전 목록", 31);
+            row = row.child(list.command(&list.previous, previous, cx, move |view, project|
             {
                 view.read_list(project, offset.saturating_sub(PAGE_SIZE), view.page["catalog_hash"].clone());
                 (view.page["offset"] == 0).then(|| view.source_list.next.focus.clone())
@@ -231,8 +267,8 @@ impl ResultView
         }
         if let Some(next) = self.page["next_offset"].as_u64()
         {
-            let button = self.source_list.next.track(control("results-list-next", "다음 목록", 32));
-            row = row.child(command(button, cx, move |view, project|
+            let button = control("results-list-next", "다음 목록", 32);
+            row = row.child(list.command(&list.next, button, cx, move |view, project|
             {
                 view.read_list(project, next as usize, view.page["catalog_hash"].clone());
                 view.page["next_offset"].is_null().then(|| view.source_list.previous.focus.clone())
