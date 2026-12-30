@@ -51,6 +51,14 @@ impl View
 
 impl MatchingView
 {
+    /// @brief 입력을 살펴보는 동안 결과나 진단이 달라졌는지 저장한 항목과 그 부하를 다시 열어 확인한다.
+    pub(in crate::result_view::matching) fn reopen_outcome(&mut self, project: &Project) -> Option<FocusHandle>
+    {
+        let entry = self.coupling.stored.as_ref()?.result.entry.clone();
+        open_stored(self, project, &entry);
+        self.coupling.stored.is_none().then(|| self.result_focus.handle())
+    }
+
     /// @brief 결과 원문을 읽지 못하면 이전 곡선과 수지를 해제하고 열려 있던 입력은 독립적으로 재검증한다.
     fn reject_outcome(&mut self, project: &Project, error: Error)
     {

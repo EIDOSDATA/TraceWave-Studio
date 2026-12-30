@@ -206,12 +206,16 @@ impl MatchingView
                 .rounded(px(0.)).border_0().border_b_2().border_color(rgb(0xf4f7fb))
                 .when(self.page == page, |button| button.bg(rgb(0xffffff)).border_color(rgb(0x1464ce)))
                 .focus(|style| style.bg(rgb(0xe7f1ff)).border_color(rgb(0x20344c)));
-            focus.track(command(tab, cx, move |view, _|
+            focus.track(command(tab, cx, move |view, project|
             {
                 if view.matching.page != page
                 {
                     view.matching.coupling.renew_input();
                     view.matching.page = page;
+                }
+                if page == Page::Result && !view.matching.has_draft()
+                {
+                    return view.matching.reopen_outcome(project);
                 }
                 None
             }))
