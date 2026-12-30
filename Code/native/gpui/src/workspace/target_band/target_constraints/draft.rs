@@ -144,13 +144,16 @@ impl LimitDraft
         }
     }
 
-    pub(in crate::workspace::target_band) fn set_mode(&mut self, mode: LimitMode, window: &mut Window, cx: &mut Context<Workspace>)
+    /// @brief 같은 방식을 다시 눌러도 수치 입력으로 이동하되 실제 방식 변경만 알린다.
+    pub(in crate::workspace::target_band) fn set_mode(&mut self, mode: LimitMode, window: &mut Window, cx: &mut Context<Workspace>) -> bool
     {
+        let changed = self.mode != mode;
         self.mode = mode;
         if mode == LimitMode::Value
         {
             self.input.read(cx).focus.clone().focus(window, cx);
         }
+        changed
     }
 
     pub(in crate::workspace::target_band) fn render(

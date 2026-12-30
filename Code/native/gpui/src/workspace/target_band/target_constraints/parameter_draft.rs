@@ -109,8 +109,10 @@ impl ParameterDraft
 
     pub(super) fn set_mode(&mut self, index: usize, mode: LimitMode, window: &mut Window, cx: &mut Context<Workspace>)
     {
-        self.feedback.mode_selected(index);
-        self.limits[index].set_mode(mode, window, cx);
+        if self.limits[index].set_mode(mode, window, cx)
+        {
+            self.feedback.mode_selected(index);
+        }
     }
 
     pub(super) fn toggle_integer(&mut self)
