@@ -8,6 +8,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+#[cfg(test)]
+mod tests;
+
 const RECENT_FILE: &str = "recent-projects.json";
 const RECENT_LOCK: &str = "recent-projects.lock";
 const MAX_RECENT: usize = 12;
@@ -66,7 +69,7 @@ impl DesktopRecentProject
 
     fn remember_at(settings: &Path, project: &Path, previous: Option<&Self>) -> Result<()>
     {
-        let entry = saved_entry(project.canonicalize()?)?;
+        let entry = saved_entry(project.canonicalize()?, None)?;
         let _guard = crate::settings_lock::acquire(settings, RECENT_LOCK)?;
         let mut entries = read_recent(settings)?;
         entries.retain(|item| item.path != entry.path && !previous.is_some_and(|previous| {
@@ -90,12 +93,7 @@ impl DesktopRecentProject
         {
             return Err(Error::Conflict("최근 항목과 다른 프로젝트입니다."));
         }
-        header.read_document(&root, self.saved_revision).map_err(|error| match error
-        {
-            Error::Integrity(_) if !header.revisions.contains_key(&self.saved_revision) =>
-                Error::Conflict("최근 항목의 저장 개정을 선택한 위치에서 찾을 수 없습니다."),
-            error => error,
-        })?;
+        verify_recent_revision(&header, &root, self.saved_revision)?;
         Project::open_checked(&root, |state| {
             if state.project_id != header.project_id || state.saved != header.saved || state.head != header.head
             {
@@ -115,7 +113,8 @@ impl DesktopRecentProject
 
     fn inspect(cached: RecentEntry) -> Self
     {
-        let (entry, status) = match saved_entry(cached.path.clone())
+        let legacy_revision = cached.project_id.is_none().then_some(cached.saved_revision);
+        let (entry, status) = match saved_entry(cached.path.clone(), legacy_revision)
         {
             Ok(entry) if cached.project_id.is_some() && cached.project_id != entry.project_id =>
                 (cached, DesktopRecentStatus::Missing),
@@ -129,6 +128,7 @@ impl DesktopRecentProject
                 };
                 (entry, status)
             }
+            Err(Error::Conflict(_)) => (cached, DesktopRecentStatus::Missing),
             Err(Error::Io(error)) if error.kind() == ErrorKind::NotFound => (cached, DesktopRecentStatus::Missing),
             Err(_) => (cached, DesktopRecentStatus::Invalid),
         };
@@ -153,10 +153,26 @@ fn read_recent(settings: &Path) -> Result<Vec<RecentEntry>>
     Ok(entries)
 }
 
-fn saved_entry(root: PathBuf) -> Result<RecentEntry>
+/// @brief 저장 개정이 없는 폴더와 등록된 원문이 손상된 폴더를 구별한다.
+fn verify_recent_revision(header: &DesktopProjectHeader, root: &Path, revision: Uuid) -> Result<()>
+{
+    if !header.revisions.contains_key(&revision)
+    {
+        return Err(Error::Conflict("최근 항목의 저장 개정을 선택한 위치에서 찾을 수 없습니다."));
+    }
+    header.read_document(root, revision)?;
+    Ok(())
+}
+
+/// @brief 소유자 없는 구형 항목은 이전 저장 개정도 이 프로젝트에서 검증돼야 새 저장값을 표시한다.
+fn saved_entry(root: PathBuf, legacy_revision: Option<Uuid>) -> Result<RecentEntry>
 {
     let state = DesktopProjectHeader::read(&root)?;
     let document = state.read_document(&root, state.saved)?;
+    if let Some(previous) = legacy_revision && previous != state.saved
+    {
+        verify_recent_revision(&state, &root, previous)?;
+    }
     let name = document["metadata"]["name"].as_str().ok_or(Error::Schema("프로젝트 이름이 필요합니다."))?.to_owned();
     let revision_time = document["metadata"]["modified_at"].as_str().map(str::to_owned);
     Ok(RecentEntry { path: root, name, saved_revision: state.saved, revision_time, project_id: Some(state.project_id) })

@@ -15,6 +15,7 @@ pub(super) struct RecentProjects
 {
     settings: Option<PathBuf>,
     focus: selection::Rows,
+    view: selection::Listing,
     projects: Vec<DesktopRecentProject>,
     selected: Option<PathBuf>,
     relocation: Option<DesktopRecentProject>,
@@ -32,7 +33,10 @@ impl RecentProjects
         search.update(cx, |note, cx| note.dock_in_header(cx));
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let focus = selection::Rows::new(cx);
-        Self { focus, settings: settings_directory(), projects: Vec::new(), selected: None, relocation: None, search, loading: false, error: None }
+        Self {
+            focus, view: selection::Listing::default(), settings: settings_directory(), projects: Vec::new(),
+            selected: None, relocation: None, search, loading: false, error: None,
+        }
     }
 
     pub(super) fn is_relocating(&self) -> bool
@@ -57,6 +61,7 @@ impl Studio
             cx.notify();
             return;
         };
+        self.recent.hide_listing();
         self.recent.loading = true;
         self.recent.error = None;
         cx.notify();

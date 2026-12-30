@@ -3,6 +3,33 @@
 use super::*;
 
 #[test]
+fn recent_action_expires_after_selection_filter_and_reload()
+{
+    let mut view = selection::Listing::default();
+    view.update(vec![0, 1], Some(0));
+    let rows = view.rows_id;
+    let first = view.action_id;
+    view.update(vec![0, 1], Some(0));
+    assert_eq!(view.action_id, first);
+    view.update(vec![0, 1], Some(1));
+    assert_ne!(view.action_id, first);
+    let second = view.action_id;
+    view.update(vec![0, 1], Some(0));
+    assert_ne!(view.action_id, first);
+    assert_ne!(view.action_id, second);
+    assert_eq!(view.rows_id, rows);
+
+    view.update(vec![1], Some(0));
+    assert_eq!(view.selected, Some(1));
+    assert_ne!(view.rows_id, rows);
+    let filtered = view.action_id;
+    view.update(vec![], None);
+    assert_eq!(view.selected, None);
+    view.update(vec![1], Some(0));
+    assert_ne!(view.action_id, filtered);
+}
+
+#[test]
 fn terms_can_span_project_name_and_folder_without_joining_them()
 {
     let query = selection::matches;

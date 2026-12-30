@@ -63,8 +63,8 @@ impl RecentProjects
             return panel.child(div().id("recent-project-error").accessibility_id("recent-project-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone()));
         }
-        let visible = self.visible(cx);
-        let Some(first) = visible.first() else
+        let visible = &self.view.visible;
+        let Some(selected) = self.view.selected else
         {
             let message = if self.projects.is_empty()
             {
@@ -79,17 +79,15 @@ impl RecentProjects
                     "새 프로젝트를 만들거나 저장 폴더를 여세요. CAD와 해석 작업자 없이도 입력과 저장이 가능합니다.".to_owned())
                     .bg(rgb(0xeaf3ff)).p_2());
         };
-        let selected = visible.iter().copied().find(|index|
-            self.selected.as_ref() == Some(&self.projects[*index].path)).unwrap_or(*first);
         panel.child(div().id("recent-project-columns").accessibility_id("recent-project-columns").role(Role::Group)
             .aria_label("프로젝트, 위치, 저장 개정 시각, 상태").flex_none().px_2().py_1().bg(rgb(0xf1f5fa))
             .child(columns("프로젝트", "위치", "저장 개정 시각", "상태", compact)))
-            .child(div().id("recent-project-list").accessibility_id("recent-project-list").role(Role::Group)
+            .child(div().id(("recent-project-list", self.view.rows_id)).accessibility_id("recent-project-list").role(Role::Group)
                 .aria_label(format!("최근 프로젝트 {}개", visible.len()))
                 .flex().flex_col().flex_initial().min_h_0().max_h(px(260.))
                 .overflow_y_scroll().track_scroll(&self.focus.scroll)
-                .children(visible.into_iter().map(|index| self.row(index, index == selected, compact, cx))))
-            .child(detail(&self.projects[selected], compact, cx))
+                .children(visible.iter().copied().map(|index| self.row(index, index == selected, compact, cx))))
+            .child(detail(&self.projects[selected], self.view.action_id, compact, cx))
             .when(!compact, |panel| panel.child(label("recent-navigation",
                 "↑ ↓ 선택    Home 처음    End 마지막    Enter 열기 또는 폴더 찾기".to_owned())
                 .mt_3().bg(rgb(0xeaf3ff)).p_2()))
@@ -97,7 +95,7 @@ impl RecentProjects
 }
 
 /// @brief 상태가 바뀔 수 있으므로 잠금과 손상은 재확인을 안내하고 누락된 위치만 재연결한다.
-fn detail(project: &DesktopRecentProject, compact: bool, cx: &mut Context<Studio>) -> Div
+fn detail(project: &DesktopRecentProject, action_id: usize, compact: bool, cx: &mut Context<Studio>) -> Div
 {
     let path = project.path.clone();
     let missing = matches!(project.status, DesktopRecentStatus::Missing);
@@ -106,13 +104,22 @@ fn detail(project: &DesktopRecentProject, compact: bool, cx: &mut Context<Studio
         ("마지막으로 확인한 개정", control("recent-project-locate", "이동한 폴더 찾기", 19)
             .on_click(cx.listener(move |studio, event, window, cx|
             {
-                studio.choose_recent_relocation(&path, event, window, cx);
+                if studio.recent.view.action_id == action_id
+                {
+                    studio.choose_recent_relocation(&path, event, window, cx);
+                }
             })))
     }
     else
     {
         ("저장 개정", control("recent-project-open", "선택한 프로젝트 열기", 19)
-            .on_click(cx.listener(move |studio, _, window, cx| studio.open_recent_project(&path, window, cx))))
+            .on_click(cx.listener(move |studio, _, window, cx|
+            {
+                if studio.recent.view.action_id == action_id
+                {
+                    studio.open_recent_project(&path, window, cx);
+                }
+            })))
     };
     let status = project_status(project.status);
     let date = project.revision_time.as_deref().unwrap_or("기록 없음");
@@ -127,7 +134,7 @@ fn detail(project: &DesktopRecentProject, compact: bool, cx: &mut Context<Studio
             .aria_value(format!("{} · {title} {revision}", project.name))
             .when(compact, |line| line.truncate()))
         .child(label("recent-selected-path", display_path(&project.path)))
-        .child(div().flex().child(action))
+        .child(div().id(("recent-action", action_id)).flex().child(action))
 }
 
 /// @brief 좁은 창에서는 시각을 상세에 두고 목록에 이름, 위치와 열기 가능 여부를 남긴다.

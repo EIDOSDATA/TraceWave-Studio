@@ -7,6 +7,36 @@ use crate::list_navigation::next_index;
 /// @brief 코어가 허용하는 최대 12개에 배정한 초점은 검색 결과 순서와 무관하게 행 번호로 찾는다.
 const MAX_RECENT: usize = 12;
 
+/// @brief 같은 번호의 행이나 같은 상세 단추가 다른 경로의 요청을 받지 않도록 구분한다.
+#[derive(Default)]
+pub(super) struct Listing
+{
+    pub(super) visible: Vec<usize>,
+    pub(super) selected: Option<usize>,
+    pub(super) rows_id: usize,
+    pub(super) action_id: usize,
+}
+
+impl Listing
+{
+    /// @brief 선택만 움직일 때는 행의 초점과 스크롤을 유지하고 상세 명령만 교체한다.
+    pub(super) fn update(&mut self, visible: Vec<usize>, preferred: Option<usize>)
+    {
+        let selected = preferred.filter(|index| visible.contains(index)).or_else(|| visible.first().copied());
+        if self.visible != visible
+        {
+            self.rows_id += 1;
+            self.visible = visible;
+            self.action_id += 1;
+        }
+        else if self.selected != selected
+        {
+            self.action_id += 1;
+        }
+        self.selected = selected;
+    }
+}
+
 pub(super) struct Rows
 {
     pub(super) scroll: ScrollHandle,
@@ -41,21 +71,34 @@ pub(super) fn matches(name: &str, path: &str, query: &str) -> bool
 
 impl RecentProjects
 {
-    /// @brief 비활성 창의 접근성 탐색에서도 행과 상세 명령이 같은 프로젝트를 가리키게 한다.
+    /// @brief 새로 읽거나 다른 화면으로 나갈 때 경로 선택은 남기고 이전 요청을 만료시킨다.
+    pub(crate) fn hide_listing(&mut self)
+    {
+        self.focus.previous = None;
+        self.view.update(Vec::new(), None);
+    }
+
+    /// @brief 검색으로 기존 선택이 가려지면 첫 표시 행에만 상세 명령을 연결한다.
     pub(crate) fn sync_focus(&mut self, window: &Window, cx: &Context<Studio>)
     {
-        let focused = self.focus.handles.iter().position(|handle| handle.is_focused(window));
-        if self.focus.previous == focused
+        if self.loading
         {
             return;
         }
-        self.focus.previous = focused;
-        if let Some(index) = focused
-            && let Some(position) = self.visible(cx).iter().position(|row| *row == index)
+        let visible = self.visible(cx);
+        let focused = self.focus.handles.iter().position(|handle| handle.is_focused(window));
+        if self.focus.previous != focused
         {
-            self.selected = Some(self.projects[index].path.clone());
-            self.focus.scroll.scroll_to_item(position);
+            self.focus.previous = focused;
+            if let Some(index) = focused
+                && let Some(position) = visible.iter().position(|row| *row == index)
+            {
+                self.selected = Some(self.projects[index].path.clone());
+                self.focus.scroll.scroll_to_item(position);
+            }
         }
+        let selected = self.projects.iter().position(|item| self.selected.as_ref() == Some(&item.path));
+        self.view.update(visible, selected);
     }
 
     /// @brief 필터로 제외된 행은 건너뛰고 실제 프로젝트 번호로 초점과 상세를 연결한다.
@@ -90,6 +133,7 @@ impl RecentProjects
         let path = display_path(&project.path);
         let name = format!("{} · {path} · {date} · {status}", project.name);
         let target = project.path.clone();
+        let rows_id = self.view.rows_id;
         let missing = matches!(project.status, DesktopRecentStatus::Missing);
         named_control_frame(format!("recent-project-{index}"), name, 7 + index as isize)
             .w_full().flex_none().rounded(px(0.)).py_2().border_color(rgb(0xd5deea))
@@ -106,7 +150,7 @@ impl RecentProjects
             }))
             .on_click(cx.listener(move |studio, event: &ClickEvent, window, cx|
             {
-                if studio.recent.loading || studio.choosing_project
+                if studio.recent.loading || studio.choosing_project || studio.recent.view.rows_id != rows_id
                 {
                     return;
                 }

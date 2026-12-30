@@ -365,6 +365,17 @@ impl Render for Studio
     {
         preferences::scale(window,cx);
         let root = panel().capture_key_down(command_palette::guard_repeat);
+        if self.workspace.is_none()
+        {
+            if self.command_palette.is_some() || self.authority.is_some() || self.recovery.is_some() || self.new_project.is_some()
+            {
+                self.recent.hide_listing();
+            }
+            else
+            {
+                self.recent.sync_focus(window, cx);
+            }
+        }
         if let Some(palette) = &mut self.command_palette
         {
             palette.sync_focus(window, cx);
@@ -397,10 +408,6 @@ impl Render for Studio
             workspace.pcb_import_is_open() || workspace.has_input_review()
         });
         let compact = studio_header::compact(window, cx);
-        if self.workspace.is_none()
-        {
-            self.recent.sync_focus(window, cx);
-        }
         studio_header::project_panel(root, cx)
             .when(!modal, |view| view.on_key_down(cx.listener(Self::focus_region)))
             .when(!modal, |view| view.on_key_down(cx.listener(Self::open_palette_from_key)))
