@@ -6,17 +6,16 @@ use serde_json::json;
 
 impl ResultView
 {
-    /// @brief 같은 주파수에 돌아와도 편파의 이전 관측이나 방향에서 만든 명령을 재사용하지 않는다.
+    /// @brief 탭과 원본 및 기록 순번이 바뀌면 이전 주파수 명령을 해제한다. 편파의 방향 복귀도 구분한다.
     fn frequency_group(&self) -> String
     {
-        if self.tab == Tab::Polarization
+        let context = match self.tab
         {
-            format!("result-frequency-controls-{}", self.radiation.visit_id())
-        }
-        else
-        {
-            "result-frequency-controls".to_owned()
-        }
+            Tab::Polarization => format!("polarization-{}", self.radiation.visit_id()),
+            Tab::Power => "power".to_owned(),
+            _ => "pattern".to_owned(),
+        };
+        workbench::command_group(&self.detail, &format!("frequency-{context}-{}", self.frequency))
     }
 
     /// @brief 원본에 봉인된 관측 주파수를 선택하고 이동 버튼 초점을 유지한다.
