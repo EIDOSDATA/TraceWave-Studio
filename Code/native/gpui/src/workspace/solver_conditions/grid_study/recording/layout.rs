@@ -4,7 +4,7 @@ use super::{Issue, Output, StudyRecording, Workspace, label, section_title};
 use super::super::{feedback::Target, navigation::command, table_with_spans};
 use crate::preferences::{SystemColors, current, system_colors};
 use crate::workspace::{control_frame_base, stroke};
-use gpui::{Context, Div, FontWeight, Role, canvas, div, point, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, Role, Stateful, canvas, div, point, prelude::*, px, rgb};
 
 /// @brief 좁은 창에서는 두 번째 열을 아래로 보내고 같은 입력과 선택 요약을 유지한다.
 pub(super) fn render(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Div
@@ -31,9 +31,10 @@ pub(super) fn render(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut
 }
 
 /// @brief 각 주파수를 독립된 입력란으로 제공하고 각도와 폐곡면 거리의 단위를 유지한다.
-fn radiation(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Div
+fn radiation(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Stateful<Div>
 {
     let column = column("원거리장 기록", 308.)
+        .id(format!("grid-study-radiation-{}", recording.controls.request(Output::Radiation)))
         .child(checkbox(recording, Output::Radiation, cx));
     if !recording.selection.radiation
     {
@@ -48,9 +49,10 @@ fn radiation(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context
 }
 
 /// @brief 지원하지 않는 도금 손실을 임의로 선택하거나 누락된 재료 물성을 가정하지 않는다.
-fn loss(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Div
+fn loss(recording: &StudyRecording, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Stateful<Div>
 {
     column("독립 손실 기록", 256.)
+        .id(format!("grid-study-loss-{}", recording.controls.request(Output::Loss)))
         .child(checkbox(recording, Output::Loss, cx))
         .when(recording.selection.loss, |column| column.child(field(recording, 6, issue)))
         .child(label("grid-study-loss-frequency", "직접 포트 주파수 · 방사 기록과 같은 주파수".to_owned()))
@@ -104,9 +106,10 @@ fn checkbox(recording: &StudyRecording, output: Output, cx: &mut Context<Workspa
         .hover(move |style| style.border_color(rgb(colors.selection)))
         .focus(move |style| style.border_color(rgb(colors.foreground)))
         .child(checkmark(checked, colors)).child(title);
+    let request = recording.controls.request(output);
     target.track(command(button, cx, move |view, window, cx|
     {
-        view.toggle_study_recording(output, window, cx);
+        view.toggle_study_recording(output, request, window, cx);
     }))
 }
 

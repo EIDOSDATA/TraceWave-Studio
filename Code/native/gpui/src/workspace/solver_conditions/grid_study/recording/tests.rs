@@ -1,6 +1,6 @@
 //! @brief 연구 화면의 선택 상태, 요청 변환과 입력 오류 복귀 위치를 회귀 검사한다.
 
-use super::{FREQUENCY, LOSS, Output, RECORD_FIELDS, RESIDUAL, Selection, request};
+use super::{Controls, FREQUENCY, LOSS, Output, RECORD_FIELDS, RESIDUAL, Selection, request};
 use serde_json::json;
 use tracewave_core::Error;
 
@@ -62,6 +62,28 @@ fn removing_loss_keeps_requested_surface_and_original_settings()
     assert_eq!(settings, json!({"max_timesteps":12345, "radiation":surface}));
     request::apply(&mut settings, None, None).unwrap();
     assert_eq!(settings, json!({"max_timesteps":12345}));
+}
+
+/// @brief 같은 기록을 다시 요청해도 이전 요청은 거절하고 반대쪽 입력은 유지한다.
+#[test]
+fn toggles_expire_only_the_changed_recording_column()
+{
+    for (output, other) in [(Output::Radiation, Output::Loss), (Output::Loss, Output::Radiation)]
+    {
+        let mut controls = Controls::new();
+        let mut selected = Selection::from_settings(&json!({"radiation":{}, "power_balance":{}}));
+        let initial = selected;
+        let old = controls.request(output);
+        let preserved = controls.request(other);
+        assert!(!controls.toggle(output, old, &mut selected, true));
+        assert!(controls.toggle(output, old, &mut selected, false));
+        let off = controls.request(output);
+        assert_ne!(old, off);
+        assert!(controls.toggle(output, off, &mut selected, false));
+        assert!(!controls.toggle(output, old, &mut selected, false));
+        assert!(selected == initial);
+        assert_eq!(controls.request(other), preserved);
+    }
 }
 
 /// @brief 조합 중에는 어느 쪽도 전환하지 않으며 기록 요청을 실측이나 정확도 합격으로 표시하지 않는다.

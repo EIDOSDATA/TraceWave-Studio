@@ -5,6 +5,7 @@ use crate::workspace::FocusTarget;
 use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*};
 use serde_json::Value;
 use tracewave_core::Result;
+use uuid::Uuid;
 
 mod guidance;
 mod layout;
@@ -88,9 +89,37 @@ impl Selection
     }
 }
 
+/// @brief 두 출력의 입력과 선택 요청을 독립적으로 구별한다.
+struct Controls([Uuid; 2]);
+
+impl Controls
+{
+    fn new() -> Self
+    {
+        Self([Uuid::new_v4(), Uuid::new_v4()])
+    }
+
+    fn request(&self, output: Output) -> Uuid
+    {
+        self.0[output as usize]
+    }
+
+    /// @brief 전환을 허용할 때만 그 열의 이전 요청을 만료시킨다.
+    fn toggle(&mut self, output: Output, request: Uuid, selection: &mut Selection, composing: bool) -> bool
+    {
+        if self.request(output) != request || !selection.toggle(output, composing)
+        {
+            return false;
+        }
+        self.0[output as usize] = Uuid::new_v4();
+        true
+    }
+}
+
 pub(super) struct StudyRecording
 {
     selection: Selection,
+    controls: Controls,
     radiation_toggle: FocusTarget,
     loss_toggle: FocusTarget,
     fields: [Field; RECORD_FIELDS.len()],
@@ -127,6 +156,7 @@ impl StudyRecording
         Self
         {
             selection: Selection::from_settings(settings),
+            controls: Controls::new(),
             radiation_toggle: FocusTarget::new(42, window, cx),
             loss_toggle: FocusTarget::new(49, window, cx),
             fields,
@@ -215,7 +245,7 @@ fn text_or_number(value: &Value) -> String
 impl Workspace
 {
     /// @brief 화면에서 사라진 선택 명령은 무시하고 활성 체크 상자에서 초점을 이어간다.
-    fn toggle_study_recording(&mut self, output: Output, window: &mut Window, cx: &mut Context<Self>)
+    fn toggle_study_recording(&mut self, output: Output, request: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(study) = self.grid_study.as_mut() else
         {
@@ -228,9 +258,10 @@ impl Workspace
         }
         let composing = study.composing(cx);
         let recording = &mut study.recording;
-        if !recording.selection.toggle(output, composing)
+        if !recording.controls.toggle(output, request, &mut recording.selection, composing)
         {
-            if let Some(field) = recording.fields.iter().find(|field| field.entered(cx).is_err())
+            if request == recording.controls.request(output)
+                && let Some(field) = recording.fields.iter().find(|field| field.entered(cx).is_err())
             {
                 field.focus(window, cx);
             }
