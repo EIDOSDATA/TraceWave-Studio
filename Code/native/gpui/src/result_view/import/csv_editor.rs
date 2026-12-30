@@ -39,6 +39,8 @@ pub(super) struct CsvEditor
     header_pages: Pager,
     pair_pages: Pager,
     count: Input,
+    count_error: bool,
+    _count_watch: gpui::Subscription,
     frequency: Input,
     ignores: Input,
     impedance: Input,
@@ -80,6 +82,24 @@ impl CsvEditor
             cancel_focus: FocusTarget::new(411, window, cx),
             header_pages: Pager::new(86, window, cx),
             pair_pages: Pager::new(406, window, cx),
+            count_error: false,
+            _count_watch: count.observe_change(cx, |workspace, cx|
+            {
+                let corrected = workspace.update_results(|view, _|
+                {
+                    if let Some(editor) = &mut view.import.csv_editor
+                        && editor.count_error && editor.count.value(cx).is_ok_and(|value| port_count(value).is_some())
+                    {
+                        editor.count_error = false;
+                        return true;
+                    }
+                    false
+                });
+                if corrected == Some(true)
+                {
+                    cx.notify();
+                }
+            }),
             count,
             frequency,
             ignores,
@@ -127,6 +147,7 @@ impl CsvEditor
                 });
             }
         }
+        self.count_error = false;
         self.ports = ports;
         self.offset = 0;
         self.begin_update();
@@ -251,7 +272,12 @@ impl CsvEditor
             .when_some(self.header_error.as_ref(), |pane, error| pane.child(status("csv-header-error",error.clone())))
             .when(!self.names.is_empty(), |pane| pane.child(self.header_names(cx)))
             .child(div().flex().flex_wrap().items_end().gap_2()
-                .child(self.count.render())
+                .child(self.count.render().when(self.count_error, |input|
+                {
+                    let message = format!("E_SCHEMA 포트 수는 1~{}의 정수로 입력하세요.", SelectedCsvColumns::MAX_PORTS);
+                    input.child(div().id("csv-edit-error").mt_1().accessibility_id("csv-edit-error").role(Role::Alert)
+                        .aria_label(message.clone()).text_sm().p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e)).child(message))
+                }))
                 .child(visit.invoke(control("csv-edit-set-port-count", "포트 수를 행렬에 적용", 90), cx, resize)))
             .child(self.frequency.render()).child(self.ignores.render()).child(self.impedance.render())
             .when(total > 0, |panel| panel
@@ -308,6 +334,23 @@ impl CsvEditor
 fn valid_count(count: &usize) -> bool
 {
     (1..=SelectedCsvColumns::MAX_PORTS).contains(count)
+}
+
+/// @brief 행렬 적용과 수정 안내에서 주어진 파일 포트 수의 허용 범위를 동일하게 검사한다.
+fn port_count(text: &str) -> Option<usize>
+{
+    text.trim().parse::<usize>().ok().filter(valid_count)
+}
+
+#[test]
+fn csv_matrix_rejects_invalid_counts_until_the_input_is_corrected()
+{
+    for value in ["", "0", "1.5", "13", "-2"]
+    {
+        assert_eq!(port_count(value), None);
+    }
+    assert_eq!(port_count(" 2 "), Some(2));
+    assert_eq!(port_count("12"), Some(12));
 }
 
 /// @brief 첫 행 여부는 문자열 대신 실제 논릿값으로 저장한다.
@@ -368,7 +411,8 @@ fn resize(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
     {
         if let Some(editor) = view.import.csv_editor.as_mut()
         {
-            let count = editor.count.value(cx).ok().and_then(|value| value.trim().parse::<usize>().ok()).filter(valid_count);
+            let Ok(text) = editor.count.value(cx) else { return; };
+            let count = port_count(text);
             if let Some(count) = count
             {
                 editor.set_ports(count,&scroll,window,cx);
@@ -377,8 +421,11 @@ fn resize(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
             else
             {
                 editor.begin_update();
-                editor.error = Some(format!("E_SCHEMA 포트 수는 1~{}의 정수로 입력하세요.",SelectedCsvColumns::MAX_PORTS));
-                editor.refocus().focus(window,cx);
+                editor.count_error = true;
+                if let Some(handle) = editor.count.select_for_correction(window, cx)
+                {
+                    handle.focus(window, cx);
+                }
             }
         }
     });
@@ -396,6 +443,7 @@ fn review(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
             .map(|draft| draft.links.clone()).unwrap_or_default();
         let editor = view.import.csv_editor.as_mut()?;
         editor.begin_update();
+        editor.count_error = false;
         let checked = editor.columns(cx).and_then(|columns|
         {
             super::Draft::checked(project, file, super::ImportFormat::Csv(columns), links)
