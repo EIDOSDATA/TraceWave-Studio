@@ -51,6 +51,12 @@ impl Picker
         self.feedback = None;
     }
 
+    /// @brief 카드와 검색이 같은 동안만 출처·치수 전환과 파일 선택 명령을 공유한다.
+    pub(super) fn ticket(&self) -> Uuid
+    {
+        self.ticket
+    }
+
     /// @brief 같은 명령에서 동시에 두 파일 창이 열리지 않게 한다.
     fn start(&mut self, ticket: Uuid) -> bool
     {

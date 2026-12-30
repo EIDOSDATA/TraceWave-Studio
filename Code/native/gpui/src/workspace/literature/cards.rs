@@ -185,7 +185,8 @@ impl LiteratureView
             };
             detail = detail.child(label("literature-pick", prompt.into()));
         }
-        let mut actions = div().flex().flex_wrap().gap_2();
+        let ticket = self.pdf.ticket();
+        let mut actions = div().id(format!("literature-actions-{ticket}")).flex().flex_wrap().gap_2();
         if visible
         {
             let title = if self.details
@@ -197,9 +198,9 @@ impl LiteratureView
                 "출처 상세"
             };
             actions = actions.child(control("literature-details", title, 47).track_focus(&self.detail_focus)
-                .on_click(cx.listener(|workspace, _, window, cx|
+                .on_click(cx.listener(move |workspace, _, window, cx|
                 {
-                    if let Some(view) = &mut workspace.literature
+                    if let Some(view) = workspace.literature.as_mut().filter(|view| view.pdf.ticket() == ticket)
                     {
                         view.pdf.reset();
                         view.details = !view.details;
@@ -223,7 +224,13 @@ impl LiteratureView
             }
             actions = actions.child(control("literature-next", "치수 입력으로", 50)
                 .bg(rgb(0xe7f1ff)).border_color(rgb(0x1464ce))
-                .on_click(cx.listener(|workspace, _, window, cx| workspace.edit_card(window, cx))));
+                .on_click(cx.listener(move |workspace, _, window, cx|
+                {
+                    if workspace.literature.as_ref().is_some_and(|view| view.pdf.ticket() == ticket)
+                    {
+                        workspace.edit_card(window, cx);
+                    }
+                })));
         }
         div().flex().flex_col().flex_1().min_h_0().p_3().gap_2()
             .child(section_title("문헌 기반 초기 형상 후보"))
