@@ -146,6 +146,7 @@ impl PartEditor
                     format!("저장값 {}", number(&self.source.report, key)))));
         }
         form = form.child(coordinates).child(section_title("표시와 포함 범위"));
+        let draft = self.draft.id();
         let mut flags = div().flex().flex_wrap().gap_1();
         for (index, (key, title)) in FLAGS.iter().enumerate()
         {
@@ -157,6 +158,7 @@ impl PartEditor
                 .on_click(cx.listener(move |workspace, _, _, cx|
                 {
                     if let Some(editor) = &mut workspace.part_editor
+                        && editor.draft.id() == draft && editor.import.is_none()
                         && editor.review.is_none() && editor.departure.is_none()
                     {
                         editor.draft.flags[index] = !editor.draft.flags[index];

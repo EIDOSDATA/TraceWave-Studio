@@ -46,9 +46,10 @@ impl PartEditor
             .child(digest("part-step-sha256", "원본 SHA-256", &step["sha256"]));
         if self.review.is_none() && !matches!(self.inspection, Inspection::Running(_))
         {
+            let draft = self.draft.id();
             panel = panel.child(control("part-step-inspect", "봉인 STEP 재검사", 18)
                 .track_focus(&self.inspection_target.focus)
-                .on_click(cx.listener(|workspace, _, _, cx| workspace.inspect_part(cx))));
+                .on_click(cx.listener(move |workspace, _, _, cx| workspace.inspect_part(draft, cx))));
         }
         match &self.inspection
         {
@@ -86,7 +87,7 @@ impl PartEditor
 impl Workspace
 {
     /// @brief 검증한 원본 사본만 백그라운드에 넘기고 작업 영역이나 쓰기 잠금을 공유하지 않는다.
-    fn inspect_part(&mut self, cx: &mut Context<Self>)
+    fn inspect_part(&mut self, draft: gpui::EntityId, cx: &mut Context<Self>)
     {
         let Some(editor) = &mut self.part_editor else
         {
@@ -96,7 +97,8 @@ impl Workspace
         {
             return;
         };
-        if editor.review.is_some() || editor.departure.is_some() || editor.import.is_some()
+        if editor.draft.id() != draft || editor.review.is_some()
+            || editor.departure.is_some() || editor.import.is_some()
             || matches!(editor.inspection, Inspection::Running(_))
         {
             return;

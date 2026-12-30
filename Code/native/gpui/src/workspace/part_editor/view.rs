@@ -27,7 +27,8 @@ impl PartEditor
     /// @brief 편집 단계에 따라 검토, 적용 또는 명시 저장 중 하나만 제공한다.
     pub(in crate::workspace) fn render(&self, window: &mut Window, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        let dialog = div().id("part-editor").accessibility_id("part-editor").role(Role::Dialog)
+        let dialog = div().id(("part-editor", self.draft.id()))
+            .accessibility_id("part-editor").role(Role::Dialog)
             .aria_label("외부 물체와 봉인 STEP").flex_1().min_h_0().w_full().flex().flex_col().gap_2()
             .on_key_down(cx.listener(Workspace::part_key));
         if let Some(action) = self.departure

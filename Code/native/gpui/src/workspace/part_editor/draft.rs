@@ -67,6 +67,12 @@ impl Input
 
 impl Draft
 {
+    /// @brief 물체를 다시 선택하거나 입력을 초기화하면 전용 사유 칸도 새로 만들어진다.
+    pub(super) fn id(&self) -> gpui::EntityId
+    {
+        self.reason.note.entity_id()
+    }
+
     /// @brief 기록한 수량 표시값은 반올림하거나 재계산하지 않는다.
     pub(super) fn new(fields: &Fields, scroll: &ScrollHandle, window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
