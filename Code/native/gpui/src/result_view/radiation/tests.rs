@@ -1,6 +1,6 @@
 //! @brief 선택 좌표의 경계, 잘못된 원문과 편파의 미정 및 무한대 상태를 검사한다.
 
-use super::{phi_page_start, polarization_row, selection::{same_page, sample, shifted, state}};
+use super::{phi_position, polarization_row, selection::{same_page, sample, shifted, state}};
 use serde_json::{Value, json};
 
 /// @brief 두 방사 격자의 시작·경계·마지막 표본을 직접 포함하는 쪽을 선택한다.
@@ -9,7 +9,17 @@ fn opens_the_page_containing_the_selected_azimuth()
 {
     for (phi, first) in [(0, 0), (4, 0), (5, 5), (11, 10), (71, 70)]
     {
-        assert_eq!(phi_page_start(phi), first);
+        assert_eq!(phi_position(phi).0, first);
+    }
+}
+
+/// @brief 다음 묶음과 두 행만 남은 마지막 묶음에서도 화면의 행은 0부터 센다.
+#[test]
+fn selects_the_local_row_on_both_sides_of_a_page_boundary()
+{
+    for (index, position) in [(4, (0, 4)), (5, (5, 0)), (9, (5, 4)), (10, (10, 0)), (11, (10, 1))]
+    {
+        assert_eq!(phi_position(index), position);
     }
 }
 

@@ -6,10 +6,23 @@ use serde_json::json;
 
 impl ResultView
 {
+    /// @brief 같은 주파수에 돌아와도 편파의 이전 관측이나 방향에서 만든 명령을 재사용하지 않는다.
+    fn frequency_group(&self) -> String
+    {
+        if self.tab == Tab::Polarization
+        {
+            format!("result-frequency-controls-{}", self.radiation.visit_id())
+        }
+        else
+        {
+            "result-frequency-controls".to_owned()
+        }
+    }
+
     /// @brief 원본에 봉인된 관측 주파수를 선택하고 이동 버튼 초점을 유지한다.
     pub(super) fn frequency_controls(&self, count: usize, frequency: f64, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        div().id("result-frequency-controls")
+        div().id(self.frequency_group())
             .flex().flex_wrap().items_center().gap_2()
             .child(status("result-frequency", format!("관측 주파수 {:.9} GHz", frequency / 1e9)))
             .when(self.frequency > 0, |line| line.child(self.frequency_button(false, cx)))
@@ -28,11 +41,13 @@ impl ResultView
             (control("result-frequency-prev", "이전 주파수", 33), &self.previous_frequency)
         };
         let origin = json!({"source":self.detail["source"], "pin":self.detail["pin"]});
+        let group = self.frequency_group();
         let current = self.frequency;
         let tab = self.tab;
         focus.track(workbench::command(button, cx, move |view, project|
         {
-            if view.tab != tab || view.frequency != current || !workbench::same_result(&origin, &view.detail)
+            if view.tab != tab || view.frequency != current || view.frequency_group() != group
+                || !workbench::same_result(&origin, &view.detail)
             {
                 return None;
             }

@@ -37,6 +37,7 @@ pub(super) struct RadiationView
     previous_phi: FocusTarget,
     next_phi: FocusTarget,
     table_focus: FocusTarget,
+    rows_scroll: ScrollHandle,
     previous_sample: FocusTarget,
     next_sample: FocusTarget,
     copy_focus: FocusTarget,
@@ -65,12 +66,19 @@ impl RadiationView
             previous_phi: FocusTarget::new(37, window, cx),
             next_phi: FocusTarget::new(38, window, cx),
             table_focus: FocusTarget::new(44, window, cx),
+            rows_scroll: ScrollHandle::new(),
             previous_sample: FocusTarget::new(45, window, cx),
             next_sample: FocusTarget::new(46, window, cx),
             copy_focus: FocusTarget::new(47, window, cx),
             conditions_focus: FocusTarget::new(48, window, cx),
             return_cut: FocusTarget::new(49, window, cx),
         }
+    }
+
+    /// @brief 편파의 주파수 이동과 방향 행이 같은 표시 회차에 속하도록 한다.
+    pub(super) fn visit_id(&self) -> String
+    {
+        self.visit.id()
     }
 
     /// @brief 원본을 바꿀 때 방향·초점 안내와 복사 완료 표시를 지운다.
@@ -81,6 +89,7 @@ impl RadiationView
         self.theta = 0;
         self.phi_offset = 0;
         self.selected_phi = 0;
+        self.rows_scroll.scroll_to_item(0);
         self.copied = false;
         self.show_conditions = false;
         self.target = 0;
@@ -94,8 +103,16 @@ impl RadiationView
         self.visit.select(previous, [theta, phi]);
         self.theta = theta;
         self.selected_phi = phi;
-        self.phi_offset = phi_page_start(phi);
+        self.reveal_row();
         self.copied = false;
+    }
+
+    /// @brief 표본 전환과 원본 조회 직후에만 현재 묶음 안의 행을 스크롤 대상으로 지정한다.
+    fn reveal_row(&mut self)
+    {
+        let (offset, row) = phi_position(self.selected_phi);
+        self.phi_offset = offset;
+        self.rows_scroll.scroll_to_item(row);
     }
 
     /// @brief 편파 표에서 바꾼 방향을 같은 원본의 2D 및 3D 차트에서 읽는다.
@@ -146,6 +163,7 @@ impl RadiationView
             Ok(page) =>
             {
                 self.page = page;
+                self.reveal_row();
                 self.error = None;
             }
             Err(error) =>
@@ -178,7 +196,7 @@ impl RadiationView
         let end = (self.phi_offset + PHI_PAGE_SIZE).min(columns);
         let state = selection::state(&self.page["polarization"][0][self.selected_phi]);
         let (axis, phase) = axis_and_phase(&self.page["polarization"][0][self.selected_phi]);
-        let fields = self.table_focus.track(div().id("radiation-sample-area").accessibility_id("radiation-sample-area")
+        let fields = div().id("radiation-sample-area").track_focus(&self.table_focus.handle()).accessibility_id("radiation-sample-area")
             .role(Role::Group).aria_label("기록한 각도의 편파 수치")
             .aria_description("좌우 방위각 · 상하 극각 · Home과 End 처음과 끝 · Ctrl+C 표본 복사")
             .border_1().border_color(rgb(0xd5deea)).bg(rgb(0xf6f9fc)).p_2().w_full().min_w_0()
@@ -187,10 +205,12 @@ impl RadiationView
             .child(self.controls(theta, rows, columns, end, cx))
             .child(status("radiation-sample-state", state))
             .child(status("radiation-selected-polarization", format!("축비 {axis} · 상대 위상 {phase}")))
-            .child(status("radiation-keys", "표에서 ← → φ · ↑ ↓ θ · Home 처음 · End 끝 · Ctrl+C 선택 표본 복사".to_owned()).text_xs()));
-        let selection = div().id(self.visit.id()).w_full().min_w_0().flex().flex_col().gap_2()
+            .child(status("radiation-keys", "표에서 ← → φ · ↑ ↓ θ · Home 처음 · End 끝 · Ctrl+C 선택 표본 복사".to_owned()).text_xs());
+        let group = self.table_focus.track_input(div().flex().flex_col().gap_2()
             .child(fields)
-            .child(samples::render(self, self.phi_offset..end, cx))
+            .child(samples::render(self, self.phi_offset..end, cx)));
+        let selection = div().id(self.visit.id()).w_full().min_w_0().flex().flex_col().gap_2()
+            .child(group)
             .child(status("radiation-convention",
                 "직접 NF2FF 표본 · 복소 전계 V·s·m⁻¹ · openEMS 원편파 규약 · 독립 물리 검증 미확립".to_owned())
                 .p_2().bg(rgb(0xfff6e8)).text_color(rgb(0x865000)))
@@ -267,9 +287,10 @@ impl RadiationView
 }
 
 /// @brief 차트에서 선택한 φ가 편파 표의 처음 또는 끝 열에 있어도 그 표본이 속한 묶음을 연다.
-fn phi_page_start(phi: usize) -> usize
+fn phi_position(phi: usize) -> (usize, usize)
 {
-    phi / PHI_PAGE_SIZE * PHI_PAGE_SIZE
+    let row = phi % PHI_PAGE_SIZE;
+    (phi - row, row)
 }
 
 /// @brief 화면 표시에서 미정 축비와 선편파의 무한 축비를 구별한다.

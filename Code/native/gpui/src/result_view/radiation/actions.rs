@@ -50,6 +50,7 @@ pub(super) fn key_down(workspace: &mut Workspace, event: &KeyDownEvent, window: 
         }
         return;
     }
+    let scroll = workspace.scroll.clone();
     let moved = workspace.update_results(|view, project|
     {
         let table = &view.radiation;
@@ -60,6 +61,7 @@ pub(super) fn key_down(workspace: &mut Workspace, event: &KeyDownEvent, window: 
         if [theta, phi] != current
         {
             view.radiation.select_direction(theta, phi);
+            view.radiation.table_focus.reveal_after_layout(&scroll);
             if theta != current[0]
             {
                 view.load_radiation(project);
@@ -95,6 +97,7 @@ impl RadiationView
                 .aria_expanded(self.show_conditions), cx, |view, _|
             {
                 view.radiation.show_conditions = !view.radiation.show_conditions;
+                view.radiation.visit = super::visit::Visit::new();
                 Some(view.radiation.conditions_focus.handle())
             })))
             .child(self.return_cut.track(self.visit.command(control("radiation-return-cut", "선택 방향의 2D 절단면", 49), cx, |view, project|
