@@ -36,13 +36,15 @@ impl SurfaceEditor
             {
                 "수정"
             };
-            notice = notice.child(named_control(format!("surface-opening-fix-{index}"),
+            let group = if self.review.is_some() { "surface-open-revisit" } else { "surface-open-edit" };
+            let button = named_control(format!("surface-opening-fix-{index}"),
                 format!("{n}번 {action}"), 154 + index as isize)
                 .aria_label(format!("개구 {n}번 {action} · 중첩 상대 {partners}"))
                 .on_click(cx.listener(move |workspace, _, window, cx|
                 {
                     workspace.revisit_opening(index, &handle, window, cx);
-                })));
+                }));
+            notice = notice.child(div().id(input.row_id(group)).child(button));
         }
         Some(notice)
     }

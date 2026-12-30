@@ -75,6 +75,12 @@ impl Input
         self.target.track(&self.scroll, row)
     }
 
+    /// @brief 개구 순번이 같아도 입력기가 바뀌면 이전 단추를 재사용하지 않는다.
+    pub(super) fn row_id(&self, group: &'static str) -> gpui::ElementId
+    {
+        (group, self.note.entity_id()).into()
+    }
+
     /// @brief 행 교체 뒤 이전 진단으로 다른 입력에 초점을 두지 않도록 입력기 핸들을 확인한다.
     pub(super) fn handle(&self) -> gpui::FocusHandle
     {

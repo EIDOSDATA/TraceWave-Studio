@@ -171,13 +171,18 @@ impl SurfaceEditor
             .child(preview);
         for (index, input) in self.draft.openings.iter().enumerate()
         {
+            let handle = input.handle();
             let remove = named_control(format!("surface-open-remove-{index}"), "제거", 121 + 2 * index as isize)
                 .aria_label(format!("개구 {} 제거", index + 1)).flex_none()
                 .on_click(cx.listener(move |workspace, _, window, cx|
                 {
-                    workspace.change_surface_openings(Some(index), window, cx);
+                    if let Some(editor) = &workspace.surface_editor
+                        && editor.draft.openings.get(index).is_some_and(|row| row.handle() == handle)
+                    {
+                        workspace.change_surface_openings(Some(index), window, cx);
+                    }
                 }));
-            panel = panel.child(div().w_full().flex().items_end().gap_1()
+            panel = panel.child(div().id(input.row_id("surface-open-row")).w_full().flex().items_end().gap_1()
                 .child(input.render().flex_1()).child(remove));
         }
         panel.when(self.draft.openings.len() < 8, |panel| panel.child(
@@ -204,7 +209,7 @@ impl Workspace
     fn change_surface_openings(&mut self, remove: Option<usize>, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(editor) = &mut self.surface_editor
-            && editor.review.is_none() && editor.applied.is_none()
+            && editor.review.is_none() && editor.applied.is_none() && editor.departure.is_none()
         {
             match editor.draft.change_row(remove, &editor.scroll, window, cx)
             {
