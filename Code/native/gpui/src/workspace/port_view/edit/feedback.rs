@@ -1,6 +1,6 @@
 //! @brief 같은 급전의 코어 진단을 편집 가능한 입력과 묶고 초점이 이동할 때 설명까지 노출한다.
 
-use super::{Input, QUANTITIES, Workspace};
+use super::{Draft, Input, QUANTITIES, Quantity, Workspace};
 use super::super::{FocusTarget, region_edit::{COORDINATES, diagnostic_coordinate}};
 use gpui::{Context, Div, Role, Window, div, prelude::*, rgb};
 use tracewave_core::Error;
@@ -38,7 +38,65 @@ pub(in crate::workspace::port_view) fn path(error: &Error, port: Uuid) -> Option
     field.strip_suffix(".value").or_else(|| field.strip_suffix(".unit"))
 }
 
-/// @brief 구간 전체에 대한 진단은 편집 가능한 하한부터, 끝점 쌍의 문제는 끝 좌표부터 안내한다.
+/// @brief 대역 오류에는 직접 수정한 한계를 우선하고 양쪽을 바꾸면 기존 하한 우선 순서를 따른다.
+fn changed_bound(lower: bool, upper: bool) -> Option<usize>
+{
+    [lower, upper].into_iter().position(|changed| changed).map(|index| index + 1)
+}
+
+/// @brief 뒤집힌 구간은 양쪽 한계에 의존한다. 개별 형식 오류는 해당 입력만 대조한다.
+fn related(field: Option<&str>, issue: usize, index: usize) -> bool
+{
+    if field == Some("validity_hz")
+    {
+        return matches!(index, 1 | 2);
+    }
+    index == issue
+}
+
+impl Draft
+{
+    fn input_at(&self, index: usize) -> Option<&Input>
+    {
+        if index == QUANTITIES.len()
+        {
+            return Some(&self.reference_plane);
+        }
+        self.quantities.get(index).and_then(Quantity::input)
+    }
+
+    /// @brief 진단 원문이 달라지면 화면 경고와 편집 복귀 위치에서 함께 제외한다.
+    pub(super) fn current_diagnostic(&self, cx: &Context<Workspace>) -> bool
+    {
+        self.rejected.iter().all(|(index, text)|
+        {
+            self.input_at(*index).and_then(|input| input.committed(cx).ok()) == Some(text.as_str())
+        })
+    }
+
+    /// @brief 코어가 거절한 입력 원문만 기록해 다른 조건의 변경에 진단이 지워지지 않게 한다.
+    pub(super) fn reject(&mut self, id: Uuid, error: &Error, window: &mut Window, cx: &mut Context<Workspace>) -> String
+    {
+        let changed = |i| self.input_at(i).is_some_and(|input| matches!(input.changed(cx), Ok(Some(_))));
+        let preferred = changed_bound(changed(1), changed(2));
+        let message = self.feedback.reject(id, error, preferred, window, cx);
+        self.rejected.clear();
+        if let Some(issue) = self.feedback.issue()
+        {
+            let field = path(error, id);
+            self.rejected = (0..=QUANTITIES.len()).filter(|&index| related(field, issue, index))
+                .filter_map(|index| Some((index, self.input_at(index)?.committed(cx).ok()?.to_owned())))
+                .collect();
+            if let Some(input) = self.input_at(issue) && input.committed(cx).is_ok()
+            {
+                input.render().update(cx, |note, cx| note.select_for_correction(window, cx));
+            }
+        }
+        message
+    }
+}
+
+/// @brief 직접 수정한 항목을 특정할 수 없으면 구간은 하한, 좌표는 끝점부터 편집 가능한 칸을 찾는다.
 fn locate(field: &str, region: bool, editable: impl Fn(usize) -> bool) -> Option<usize>
 {
     let index = if region
@@ -103,15 +161,20 @@ impl Feedback
 
     /// @brief 코어가 돌려준 원인과 코드를 유지하고 해당 입력을 다시 선택한다.
     pub(in crate::workspace::port_view) fn reject(
-        &mut self, port: Uuid, error: &Error, changed_axis: Option<usize>,
+        &mut self, port: Uuid, error: &Error, preferred: Option<usize>,
         window: &mut Window, cx: &mut Context<Workspace>,
     ) -> String
     {
         let field = path(error, port);
         let editable = |i: usize| self.fields.get(i).is_some_and(Option::is_some);
-        self.issue = changed_axis.filter(|&i|
+        self.issue = preferred.filter(|&i|
         {
-            self.form == Form::Region && field == Some("excitation_box") && editable(i)
+            editable(i) && match (self.form, field)
+            {
+                (Form::Region, Some("excitation_box")) => true,
+                (Form::Conditions, Some("validity_hz")) => matches!(i, 1 | 2),
+                _ => false,
+            }
         }).or_else(|| field.and_then(|key| locate(key, self.form == Form::Region, editable)));
         let Some(index) = self.issue else
         {
@@ -136,6 +199,7 @@ impl Feedback
         let fix = match (field, *code)
         {
             (Some("resistance"), "E_SCHEMA") => "저항은 0보다 큰 값으로 입력하세요.",
+            (Some("validity_hz"), "E_SCHEMA") if index == 2 => "상한을 하한보다 크게 입력하세요.",
             (Some("validity_hz"), "E_SCHEMA") => "하한을 상한보다 작게 입력하세요.",
             (Some("excitation_box"), "E_PORT") if index < 3 => "끝점과 다른 시작 좌표를 입력하세요.",
             (Some("excitation_box"), "E_PORT") => "시작점과 다른 끝 좌표를 입력하세요.",

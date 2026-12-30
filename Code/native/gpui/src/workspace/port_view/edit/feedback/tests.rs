@@ -1,7 +1,22 @@
 //! @brief 저장 개정의 절대 경로와 입력 변환 중 상대 경로를 잘못된 급전에 연결하지 않는지 확인한다.
 
-use super::{Error, Uuid, locate, path};
+use super::{Error, Uuid, changed_bound, locate, path, related};
 use serde_json::json;
+
+/// @brief 하나만 바꾼 한계로 복귀하고 기준면과 저항은 구간 오류에서 제외한다.
+#[test]
+fn validity_error_tracks_the_edited_bound_and_depends_on_both_frequencies()
+{
+    assert_eq!(changed_bound(false, true), Some(2));
+    assert_eq!(changed_bound(true, false), Some(1));
+    assert_eq!(changed_bound(true, true), Some(1));
+    assert_eq!(changed_bound(false, false), None);
+    for index in 0..4
+    {
+        assert_eq!(related(Some("validity_hz"), 2, index), matches!(index, 1 | 2));
+        assert_eq!(related(Some("validity_hz.max"), 2, index), index == 2);
+    }
+}
 
 /// @brief 코어가 돌려준 급전 ID와 입력 경로를 함께 검사한다.
 #[test]

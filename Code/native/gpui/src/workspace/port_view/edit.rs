@@ -2,7 +2,7 @@
 
 use super::{QUANTITIES, Workspace, control, field, label, section_title, text, uuid};
 use crate::note::Note;
-use gpui::{Context, Div, Entity, KeyDownEvent, SharedString, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Entity, KeyDownEvent, SharedString, Subscription, Window, div, prelude::*, rgb};
 use serde_json::{Map, Value, json};
 use tracewave_core::{Error, MoveReceipt, Result};
 use uuid::Uuid;
@@ -119,6 +119,8 @@ pub(super) struct Draft
     command: Uuid,
     name: String,
     feedback: Feedback,
+    rejected: Vec<(usize, String)>,
+    _changes: Vec<Subscription>,
     quantities: [Quantity; QUANTITIES.len()],
     reference_plane: Input,
 }
@@ -137,7 +139,13 @@ impl Draft
         let reference_plane = Input::new("reference-plane", "급전 기준면".to_owned(), reference, 95, cx);
         let feedback = Feedback::new(quantities.iter().map(Quantity::input).chain([Some(&reference_plane)]),
             Form::Conditions, 96, window, cx);
-        Ok(Self { id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(), feedback, quantities, reference_plane })
+        let changes = quantities.iter().filter_map(Quantity::input).chain([&reference_plane])
+            .map(|input| cx.observe(&input.render(), |_, _, cx| cx.notify())).collect();
+        Ok(Self
+        {
+            id, revision, command: Uuid::new_v4(), name: text(&port["name"]).to_owned(),
+            feedback, quantities, reference_plane, rejected: Vec::new(), _changes: changes,
+        })
     }
 
     fn focus(&self, requested: Option<&str>, window: &mut Window, cx: &mut Context<Workspace>)
@@ -168,6 +176,7 @@ impl Draft
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
+        let error = error.filter(|_| self.current_diagnostic(cx));
         let committed = self.reference_plane.committed(cx).is_ok()
             && self.quantities.iter().all(|quantity| quantity.committed(cx));
         div().w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd0d8e3))
@@ -292,7 +301,7 @@ impl Workspace
                     }
                     else if let Some(draft) = view.draft.as_mut().filter(|draft| draft.id == id)
                     {
-                        draft.feedback.reject(id, &error, None, window, cx)
+                        draft.reject(id, &error, window, cx)
                     }
                     else
                     {

@@ -87,7 +87,8 @@ impl Draft
     {
         let inputs = self.quantities.iter().map(Quantity::input).chain([Some(&self.reference_plane)]);
         let fields = inputs.map(|input| input.map(|item| item.review_field(cx)));
-        let (comparisons, focus, composing) = review(fields, self.feedback.issue())?;
+        let issue = self.feedback.issue().filter(|_| self.current_diagnostic(cx));
+        let (comparisons, focus, composing) = review(fields, issue)?;
         Some(DesignDraft
         {
             owner: Owner
