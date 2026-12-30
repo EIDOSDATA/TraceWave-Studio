@@ -13,7 +13,8 @@ impl NewProject
     /// @brief 배경 명령과 분리한 양식에서 이름·위치·단위를 입력한 뒤 한 번만 접수한다.
     pub(crate) fn render(&self, picking: bool, error: Option<&str>, cx: &mut Context<Studio>) -> Div
     {
-        let dialog = div().id("startup-new-project").accessibility_id("startup-new-project")
+        // 이름 입력란은 양식을 열 때마다 새로 만들어지므로 취소된 단추의 요청도 함께 만료된다.
+        let dialog = div().id(("startup-new-project", self.name.entity_id())).accessibility_id("startup-new-project")
             .role(Role::Dialog).aria_label("새 프로젝트")
             .w_full().max_w(px(866.)).min_h_0().flex_1().max_h(px(644.)).flex().flex_col()
             .bg(rgb(0xffffff)).text_sm().text_color(rgb(0x20344c))
