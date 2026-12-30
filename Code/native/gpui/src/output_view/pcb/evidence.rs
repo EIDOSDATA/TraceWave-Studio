@@ -130,7 +130,10 @@ impl OutputView
             ("기판 원점 · mm", "위에서 본 실제 좌표 · 1:1")
         };
         let (verification, recipient) = verdict(detail);
+        // 선택한 드릴의 원본과 파일 조건을 먼저 읽되, 보존 출력에는 현재 검토의 드릴을 섞지 않는다.
         let mut basis = div().min_w_0().flex().flex_col().gap_2()
+            .when(detail.is_null() && self.pcb.tab == Tab::Drill && !rows(&self.preview["desktop_cam"]["drills"]).is_empty(),
+                |panel| panel.child(self.drill_basis()))
             .child(section_title("교환 기준").text_sm().p_2().bg(rgb(0xf4f7fb)))
             .child(label("pcb-origin", origin.to_owned()))
             .child(label("pcb-view-direction", direction.to_owned()))
@@ -151,7 +154,6 @@ impl OutputView
         }).when(self.pcb.tab == Tab::Drill, |panel|
         {
             panel.child(label("pcb-drill-profile", format!("XNC와 Excellon · {profile}")))
-                .child(self.drill_basis())
         });
         if let Some(snapshot) = &self.snapshot
         {

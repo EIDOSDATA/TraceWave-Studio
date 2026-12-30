@@ -21,9 +21,10 @@ impl OutputView
     {
         let drills = rows(&self.preview["desktop_cam"]["drills"]);
         let total = drills.len();
-        let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2()
+        let heading = div().flex().flex_wrap().items_center().gap_2()
             .child(section_title("드릴 교환"))
-            .child(label("pcb-drill-heading", "행을 선택하면 오른쪽에서 원본 공구와 완성 치수를 비교할 수 있습니다.".to_owned()));
+            .child(label("pcb-drill-heading", "행을 선택해 오른쪽에서 원본 공구와 완성 치수를 비교하세요.".to_owned()));
+        let mut panel = div().w_full().min_w_0().flex().flex_col().gap_1().child(heading);
         let Some(current) = position(drills, self.pcb.drill.page.selected) else
         {
             return panel.child(label("pcb-drill-empty", "고정 원본에 드릴 객체가 없습니다.".to_owned()));
@@ -60,7 +61,7 @@ impl OutputView
                 div().child(values::check(row)),
             ];
             let button = control_frame_base(format!("pcb-drill-row-{index}"), name, 188 + (index % PAGE) as isize)
-                .min_w_0().w_full().border_1().border_color(rgb(0xe4e9f0)).py_2().text_sm()
+                .min_w_0().w_full().border_1().border_color(rgb(0xe4e9f0)).py_1().text_sm()
                 .when(index == current, |cell| cell.bg(rgb(0xe7f1ff)))
                 .hover(|cell| cell.bg(rgb(0xf1f4f8)))
                 .focus(|cell| cell.border_color(rgb(0x1464ce)).bg(rgb(0xd3e6ff)))
