@@ -175,9 +175,9 @@ impl Workspace
         }
     }
 
-    pub(super) fn close_connection_picker(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn close_connection_picker(&mut self, request: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(draft) = self.connection_draft_mut()
+        if let Some(draft) = self.connection_draft_mut() && draft.accepts_picker(request)
         {
             draft.close_picker(window, cx);
             self.scroll.set_offset(Default::default());
@@ -185,9 +185,9 @@ impl Workspace
         }
     }
 
-    pub(super) fn set_connection_object(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn set_connection_object(&mut self, request: Uuid, id: &str, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(draft) = self.connection_draft_mut()
+        if let Some(draft) = self.connection_draft_mut() && draft.accepts_picker(request)
         {
             draft.set_object(id, window, cx);
             self.scroll.set_offset(Default::default());

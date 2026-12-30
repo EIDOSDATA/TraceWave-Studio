@@ -26,7 +26,7 @@ pub(super) struct Draft
     query: Entity<Note>,
     kind: String,
     pair: Pair,
-    pick: Option<usize>,
+    pick: Option<(usize, Uuid)>,
     side_focus: [FocusHandle; 2],
     endpoints: ScrollAnchor,
     _scroll_sides: [Subscription; 2],
@@ -102,9 +102,9 @@ impl Draft
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
-        if let Some(side) = self.pick
+        if let Some((side, request)) = self.pick
         {
-            return self.render_picker(side, cx);
+            return div().w_full().child(self.render_picker(side, request, cx));
         }
 
         let relation = rows(&self.choices["kinds"]).iter().filter(|choice| !text(&choice["value"]).is_empty())
