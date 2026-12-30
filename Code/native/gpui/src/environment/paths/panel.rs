@@ -83,13 +83,19 @@ impl EnvironmentView
             heading = heading.child(message(&format!("environment-path-response-{id}"),
                 format!("{scope} · {version}"), palette.success));
         }
+        // 선택 단추에 초점이 와도 사용자 선택과 검사 후보가 바로 위에서 잘리지 않게 한다.
+        let index = worker as usize * 2;
+        let choice = choice_lines(id, selected.as_deref(), future.as_deref(), pending && active != future, palette)
+            .id(format!("environment-path-selection-{id}"))
+            .anchor_scroll(Some(editor.controls[index].anchor.clone()));
         let mut column = div().id(format!("environment-path-column-{id}"))
+            .anchor_scroll(Some(editor.columns[worker as usize].clone()))
             .accessibility_id(format!("environment-path-column-{id}")).role(Role::Group).aria_label(title)
             .min_w_0().flex_1().flex().flex_col().gap_2().p_2()
             .border_1().border_color(rgb(palette.line))
             .child(heading)
             .child(path_line(format!("environment-path-{id}"), "적용 경로", active.as_deref(), "경로 미구성", palette))
-            .child(choice_lines(id, selected.as_deref(), future.as_deref(), pending && active != future, palette));
+            .child(choice);
         if let Some(Err(error)) = response
         {
             column = column.child(message(&format!("environment-path-response-{id}"),
@@ -97,11 +103,10 @@ impl EnvironmentView
         }
         if editor.can_edit() && self.can_close()
         {
-            let index = worker as usize * 2;
             let choose = self.bound_command(format!("environment-choose-{id}"), "실행 파일 선택", 6 + index as isize, palette, cx,
                 move |view, window, cx| view.choose_worker(worker, window, cx))
                 .aria_label(format!("{title} 실행 파일 선택"));
-            let mut buttons = div().flex().flex_wrap().gap_1().child(editor.controls[index].track(choose));
+            let mut buttons = div().flex().flex_wrap().gap_1().child(choose.track_focus(&editor.controls[index].focus));
             if selected.is_some()
             {
                 let automatic = self.bound_command(format!("environment-default-{id}"), "자동 검색 사용", 7 + index as isize,
@@ -120,7 +125,7 @@ impl EnvironmentView
         let editor = &self.runtime;
         let mut body = div().w_full().min_w_0().flex().flex_col().gap_2();
         let notice = editor.notice.message(editor.dirty());
-        if let Some((text, failed)) = notice
+        if let Some((text, failed)) = notice.filter(|_| editor.reminder().is_none())
         {
             let (role, color) = if failed
             {
@@ -165,8 +170,8 @@ impl EnvironmentView
             body = body.child(message("environment-path-dirty", format!("미적용 경로 편집 · {state}"), palette.ink));
         }
         let columns = div().w_full().flex().items_start().gap_2().when(narrow, |panel| panel.flex_col())
-            .child(self.path_column(Worker::Cad, palette, cx).when(narrow, |panel| panel.w_full().flex_none()))
-            .child(self.path_column(Worker::OpenEms, palette, cx).when(narrow, |panel| panel.w_full().flex_none()));
+            .child(self.path_column(Worker::Cad, palette, cx).when(narrow, |panel| panel.w_full().flex_none().gap_1().py_1()))
+            .child(self.path_column(Worker::OpenEms, palette, cx).when(narrow, |panel| panel.w_full().flex_none().gap_1().py_1()));
         body.child(columns)
             .child(message("environment-path-priority", "우선 순위 · 사용자 선택 · 환경 변수 · 설치 위치".to_owned(), palette.ink))
             .child(message("environment-path-config",

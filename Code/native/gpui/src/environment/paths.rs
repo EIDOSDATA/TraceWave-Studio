@@ -1,6 +1,6 @@
 //! @brief 적용 경로·명시 선택·검사 후보를 구별하고 실제 후보 검사 뒤에만 사용자 설정을 바꾼다.
 
-use gpui::{Context, ScrollHandle, Window};
+use gpui::{Context, FocusHandle, ScrollAnchor, ScrollHandle, Window};
 use std::path::PathBuf;
 use tracewave_core::{DesktopRuntimeCheck, DesktopRuntimePaths};
 
@@ -77,6 +77,8 @@ pub(super) struct Editor
     pub(super) preview: DesktopRuntimePaths,
     checked: Option<Checked>,
     controls: [actions::Target; 4],
+    columns: [ScrollAnchor; 2],
+    last_worker: Worker,
     choosing: bool,
     notice: Notice,
 }
@@ -117,7 +119,37 @@ impl Editor
         Self
         {
             directory, saved, preview: draft.resolve(), draft, checked: None, choosing: false, notice,
+            columns: std::array::from_fn(|_| ScrollAnchor::for_handle(scroll.clone())),
+            last_worker: Worker::Cad,
             controls: std::array::from_fn(|index| actions::Target::new(6 + index as isize, scroll, window, cx)),
+        }
+    }
+
+    /// @brief 두 경로를 모두 편집했으면 마지막으로 변경한 쪽, 하나만 다르면 그 작업자로 복귀한다.
+    pub(super) fn pending_column(&self) -> Option<ScrollAnchor>
+    {
+        let saved = self.saved.as_ref()?;
+        if matches!(self.notice, Notice::Failed(_) | Notice::ChangedElsewhere)
+        {
+            return None;
+        }
+        let worker = match (saved.cad != self.draft.cad, saved.openems != self.draft.openems)
+        {
+            (true, false) => Worker::Cad,
+            (false, true) => Worker::OpenEms,
+            (true, true) => self.last_worker,
+            (false, false) => return None,
+        };
+        Some(self.columns[worker as usize].clone())
+    }
+
+    /// @brief 후보를 확인하는 동안에도 닫기 안내가 본문 위에 남게 한다.
+    pub(super) fn reminder(&self) -> Option<&str>
+    {
+        match &self.notice
+        {
+            Notice::Status(message) if self.dirty() => Some(message),
+            _ => None,
         }
     }
 
@@ -207,7 +239,25 @@ impl EnvironmentView
         changed || updated
     }
 
-    /// @brief 현재 적용값과 진단 이력은 바꾸지 않고 경로 탭의 처음으로 이동한다.
+    /// @brief 미적용 안내로 높이가 달라진 다음 배치에서 현재 작업자의 경로와 검사 후보를 함께 노출한다.
+    pub(super) fn reveal_candidate(&self, focus: FocusHandle, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let Some(anchor) = self.runtime.pending_column() else
+        {
+            return;
+        };
+        let generation = self.probe.generation();
+        cx.on_next_frame(window, move |view, window, cx|
+        {
+            if view.probe.generation() == generation && focus.is_focused(window)
+            {
+                anchor.scroll_to(window, cx);
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        });
+    }
+
+    /// @brief 현재 적용값과 진단 이력은 유지하고 미적용 경로가 있으면 해당 작업자를 보여 준다.
     pub(super) fn show_paths(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         self.select(Section::Paths as usize, window, cx);

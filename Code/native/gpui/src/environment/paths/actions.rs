@@ -20,6 +20,7 @@ impl EnvironmentView
             Worker::OpenEms => self.runtime.draft.openems = path,
         }
         self.probe.invalidate();
+        self.runtime.last_worker = worker;
         self.runtime.invalidate();
         self.runtime.controls[worker as usize * 2].focus.focus(window, cx);
         cx.notify();

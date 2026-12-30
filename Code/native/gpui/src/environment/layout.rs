@@ -48,6 +48,10 @@ impl EnvironmentView
         self.section = SECTIONS[index].0;
         self.body_scroll.set_offset(Default::default());
         self.tab_focus[index].focus(window, cx);
+        if self.section == Section::Paths
+        {
+            self.reveal_candidate(self.tab_focus[index].clone(), window, cx);
+        }
         cx.notify();
     }
 
@@ -183,6 +187,11 @@ impl Render for EnvironmentView
                 .role(Role::Heading).aria_level(1).aria_label("환경 진단")
                 .text_lg().font_weight(FontWeight::SEMIBOLD).child("환경 진단"))
             .child(self.tabs(palette, cx))
+            .when(self.section == Section::Paths, |panel| panel.when_some(self.runtime.reminder(), |panel, text|
+            {
+                panel.child(div().id("environment-path-notice").accessibility_id("environment-path-notice")
+                    .role(Role::Status).aria_label(text.to_owned()).flex_none().child(text.to_owned()))
+            }))
             .child(div().id("environment-body").accessibility_id("environment-body")
                 .role(Role::TabPanel).aria_label(SECTIONS[self.section as usize].1)
                 .flex_1().min_h_0().w_full().overflow_y_scroll().track_scroll(&self.body_scroll)
