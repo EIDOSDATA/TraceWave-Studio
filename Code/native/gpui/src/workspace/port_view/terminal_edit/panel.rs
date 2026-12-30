@@ -42,6 +42,8 @@ impl TerminalDraft
             .child(div().flex().flex_wrap().gap_2()
                 .child(self.bind(apply, Action::Apply, cx))
                 .child(self.bind(cancel, Action::Cancel, cx)));
-        self.bind_escape(panel, cx)
+        // 양쪽 목록의 같은 도체도 현재 단자에서 연 단추로만 선택할 수 있다.
+        let panel = self.bind_escape(panel, cx).id(format!("port-terminal-{}", self.generation));
+        div().min_w_0().w_full().child(panel)
     }
 }
