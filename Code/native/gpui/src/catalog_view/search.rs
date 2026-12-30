@@ -83,6 +83,8 @@ impl CatalogView
                 update_offsets(&mut self.previous, offset, &input);
                 self.kind = kind;
                 self.request = Some(input);
+                // 같은 조건의 재검색과 이전 쪽 복귀도 새 목록이다. 원문 조회만으로는 만료하지 않는다.
+                self.page_id = uuid::Uuid::new_v4();
                 self.page = Some(page);
                 self.detail = None;
                 self.draft = None;
@@ -126,7 +128,8 @@ impl CatalogView
     /// @brief 검색 결과와 편집 본문에 독립 스크롤을 두고 선택한 자료를 표시한다.
     pub(super) fn records(&self, cx: &mut Context<Self>) -> Stateful<Div>
     {
-        let mut rows = div().id("catalog-records").accessibility_id("catalog-records")
+        let page_id = self.page_id;
+        let mut rows = div().id(format!("catalog-records-{page_id}")).accessibility_id("catalog-records")
             .role(Role::Group).aria_label("검색한 제조업체 자료").flex().flex_col().gap_2().overflow_y_scroll()
             .track_scroll(&self.results).min_h_0().min_w_0();
         let Some(page) = &self.page else
@@ -179,7 +182,10 @@ impl CatalogView
                 let button = control(id, title, 17).track_focus(&target.focus)
                     .on_click(cx.listener(move |view, _, window, cx|
                     {
-                        view.request(Destination::Search(view.kind, input.clone()), window, cx);
+                        if view.page_id == page_id
+                        {
+                            view.request(Destination::Search(view.kind, input.clone()), window, cx);
+                        }
                     }));
                 actions = actions.child(target.track(&self.results, button));
             }

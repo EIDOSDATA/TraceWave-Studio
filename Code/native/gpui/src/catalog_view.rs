@@ -66,6 +66,7 @@ pub(crate) struct CatalogView
     publisher: Entity<Note>,
     kind: usize,
     page: Option<Value>,
+    page_id: Uuid,
     request: Option<Value>,
     detail: Option<Value>,
     draft: Option<Value>,
@@ -103,7 +104,7 @@ impl CatalogView
             catalog, connection, workspace, query, publisher, layers,
             previous: Vec::new(), results: ScrollHandle::new(), decision: None,
             record_focus: records::RecordFocus::new(window, cx),
-            kind: 0, page: None, request: None, detail: None, draft: None, review: None,
+            kind: 0, page: None, page_id: Uuid::new_v4(), request: None, detail: None, draft: None, review: None,
             editor: None, scroll: ScrollHandle::new(), applied: None, failure: None,
         }
     }

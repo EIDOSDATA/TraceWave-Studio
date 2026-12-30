@@ -137,6 +137,7 @@ impl CatalogView
         {
             title.clone()
         };
+        let page_id = self.page_id;
         let button = div().id(("catalog-record", index)).accessibility_id(format!("catalog-record-{index}"))
             .role(Role::Button).aria_label(title.clone()).track_focus(&target.focus)
             .focus(|style| style.underline().border_color(rgb(0x1464ce)))
@@ -145,11 +146,17 @@ impl CatalogView
             .cursor_pointer().px_2().py_1().text_size(px(13.)).child(caption)
             .on_key_down(cx.listener(move |view, event, window, cx|
             {
-                view.navigate_record(index, event, window, cx);
+                if view.page_id == page_id
+                {
+                    view.navigate_record(index, event, window, cx);
+                }
             }))
             .on_click(cx.listener(move |view, _, window, cx|
             {
-                view.request(Destination::Record(id.clone(), index), window, cx);
+                if view.page_id == page_id
+                {
+                    view.request(Destination::Record(id.clone(), index), window, cx);
+                }
             }));
         Some(target.track(&self.results, button).flex_none())
     }
