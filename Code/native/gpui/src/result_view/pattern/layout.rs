@@ -43,7 +43,11 @@ impl PatternView
                         view.load_view(project);
                         return view.radiation.table_handle();
                     }
-                    view.pattern.show_surface = index == 1;
+                    if view.pattern.show_surface != (index == 1)
+                    {
+                        view.pattern.request = uuid::Uuid::new_v4();
+                        view.pattern.show_surface = index == 1;
+                    }
                     if view.tab == Tab::Polarization
                     {
                         view.tab = Tab::Pattern;
@@ -78,10 +82,12 @@ impl PatternView
         {
             scale_text(self.decibels, pattern.peak_dbi)
         };
+        let request = self.request;
         let source = pattern.clone();
         let series = self.tool_focus[0].track(command(control("radiation-cut-observable", "다음 관측량", 44), cx, move |view, project|
         {
-            if view.tab != Tab::Pattern || !view.pattern.pattern.as_ref().is_some_and(|current| Rc::ptr_eq(current, &source))
+            if !view.pattern.accepts(view.tab, request)
+                || !view.pattern.pattern.as_ref().is_some_and(|current| Rc::ptr_eq(current, &source))
             {
                 return None;
             }
@@ -89,9 +95,12 @@ impl PatternView
             view.load_radiation(project);
             view.pattern.retry_focus()
         }));
-        let units = self.tool_focus[1].track(command(control("radiation-cut-scale", "선형·dB 전환", 45), cx, |view, _|
+        let units = self.tool_focus[1].track(command(control("radiation-cut-scale", "선형·dB 전환", 45), cx, move |view, _|
         {
-            view.pattern.decibels = !view.pattern.decibels;
+            if view.pattern.accepts(view.tab, request)
+            {
+                view.pattern.decibels = !view.pattern.decibels;
+            }
             None
         }));
         div().min_w_0().flex().flex_col().gap_1()
@@ -113,6 +122,10 @@ impl PatternView
                             let button = control(id, title, 46 + index as isize);
                             self.tool_focus[2 + index].track(command(button, cx, move |view, _|
                             {
+                                if !view.pattern.accepts(view.tab, request)
+                                {
+                                    return None;
+                                }
                                 let [theta, phi] = view.radiation.direction();
                                 if let Some(plane) = adjacent_plane(phi, count, index == 1)
                                 {

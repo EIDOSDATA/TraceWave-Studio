@@ -13,6 +13,7 @@ mod tests;
 use gpui::{Context, Div, FocusHandle, ScrollAnchor, ScrollHandle, Subscription, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::rc::Rc;
+use uuid::Uuid;
 use tracewave_core::{Project, RadiationObservable, RadiationPattern};
 
 use super::{ResultView, array, power, source_conditions, status, workbench};
@@ -35,6 +36,7 @@ const SERIES: [(RadiationObservable, &str); 8] = [
 pub(super) struct PatternView
 {
     pattern: Option<Rc<RadiationPattern>>,
+    request: Uuid,
     observable: usize,
     decibels: bool,
     pub(super) show_surface: bool,
@@ -62,6 +64,7 @@ impl PatternView
         Self
         {
             pattern: None,
+            request: Uuid::new_v4(),
             observable: 0,
             decibels: false,
             show_surface: false,
@@ -90,6 +93,7 @@ impl PatternView
     /// @brief 공개 API가 원본 고정값을 대조하고 직접 기록에서 만든 표본만 표시한다.
     pub(super) fn read(&mut self, project: &Project, detail: &Value, frequency: usize)
     {
+        self.request = Uuid::new_v4();
         match project.read_pinned_radiation_pattern(&detail["source"], &detail["pin"], frequency, SERIES[self.observable].0)
         {
             Ok(pattern) =>
@@ -103,6 +107,12 @@ impl PatternView
                 self.error = Some(Rc::from(error.to_string()));
             }
         }
+    }
+
+    /// @brief 같은 관측량이나 주파수로 돌아와도 떠나기 전 차트의 명령을 받지 않는다.
+    fn accepts(&self, tab: super::Tab, request: Uuid) -> bool
+    {
+        tab == super::Tab::Pattern && self.pattern.is_some() && self.request == request
     }
 
     /// @brief 결과를 고른 뒤 활성 보기에만 초점을 주고 미기록 원본에는 초점을 넘기지 않는다.
@@ -171,8 +181,8 @@ impl PatternView
             return panel.child(status("radiation-cut-state", "방사 자료의 원본과 입력 개정을 다시 확인하십시오.".to_owned()));
         }
         panel.child(self.modes(cx))
-            .child(self.controls(pattern, phi, indices[1], cx))
+            .child(self.controls(pattern, phi, indices[1], cx).id(format!("radiation-planes-{}", self.request)))
             .child(self.figure(pattern, [theta, phi], indices, cx))
-            .child(self.markers(pattern, theta, indices, cx))
+            .child(self.markers(pattern, theta, indices, cx).id(format!("radiation-markers-{}", self.request)))
     }
 }

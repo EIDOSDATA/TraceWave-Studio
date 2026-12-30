@@ -20,6 +20,7 @@ impl PatternView
         &self, pattern: &RadiationPattern, theta: usize, indices: [Option<usize>; 4], cx: &mut Context<Workspace>,
     ) -> Div
     {
+        let request = self.request;
         let count = pattern.theta_deg.len();
         let angle = pattern.theta_deg[theta];
         let tools = div().flex().flex_wrap().items_center().gap_2()
@@ -27,8 +28,12 @@ impl PatternView
             .when(theta > 0, |line|
             {
                 let button = control("radiation-cut-theta-prev", "이전 θ 표본", 54);
-                line.child(self.previous_theta.track(command(button, cx, |view, _|
+                line.child(self.previous_theta.track(command(button, cx, move |view, _|
                 {
+                    if !view.pattern.accepts(view.tab, request)
+                    {
+                        return None;
+                    }
                     let [theta, phi] = view.radiation.direction();
                     let previous = theta.saturating_sub(1);
                     view.radiation.select_direction(previous, phi);
@@ -40,6 +45,10 @@ impl PatternView
                 let button = control("radiation-cut-theta-next", "다음 θ 표본", 55);
                 line.child(self.next_theta.track(command(button, cx, move |view, _|
                 {
+                    if !view.pattern.accepts(view.tab, request)
+                    {
+                        return None;
+                    }
                     let [theta, phi] = view.radiation.direction();
                     let next = (theta + 1).min(count - 1);
                     view.radiation.select_direction(next, phi);
