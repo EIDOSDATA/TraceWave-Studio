@@ -9,7 +9,7 @@ use gpui::{Div, KeyDownEvent, Role, Stateful, div, prelude::*, rems, rgb};
 impl PendingTargetInput
 {
     /// @brief 저장 단계에 도달한 편집을 버릴 수 있는 새 초안으로 표시하지 않는다.
-    pub(in crate::workspace) fn render(&self, saved: bool, cx: &mut Context<Workspace>) -> Stateful<Div>
+    pub(in crate::workspace) fn render(&self, workspace: &Workspace, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
         let token = self.token;
         let title = if self.can_discard()
@@ -20,6 +20,7 @@ impl PendingTargetInput
         {
             "적용한 개정을 확인하십시오"
         };
+        let saved = workspace.project.head() == workspace.project.saved_revision();
         let refresh_only = saved && self.editor_applied && self.editor_saves();
         let description = if refresh_only
         {
@@ -70,10 +71,15 @@ impl PendingTargetInput
                     cx.notify();
                 }
             }))
-            .child(div().flex_none().flex().items_center().gap_2().bg(rgb(0xf4f7fb)).px_2().py_1()
-                .child(section_title(title).flex_1().min_w_0())
-                .when_some(self.scroll_hint(), |bar, hint| bar.child(hint))
-                .child(self.close_button(cx)))
+            .child(div().flex_none().flex().flex_col().bg(rgb(0xf4f7fb)).px_2().py_1()
+                .child(div().flex().items_center().gap_2()
+                    // @brief 제목이 한두 글자씩 꺾이기 전에 스크롤 안내를 다음 줄로 넘긴다.
+                    .child(div().flex_1().min_w_0().flex().flex_wrap().items_center().gap_x_2()
+                        .child(section_title(title).flex_grow(1.))
+                        .when_some(self.scroll_hint(), |bar, hint| bar.child(hint)))
+                    .child(self.close_button(cx)))
+                .child(workspace.project_identity("target-review-project", "target-review-saved", "target-review-unsaved")
+                    .flex_none().pb_1()))
             .child(self.body()
                 .when_some(self.error.as_ref(), |view, error|
                 {

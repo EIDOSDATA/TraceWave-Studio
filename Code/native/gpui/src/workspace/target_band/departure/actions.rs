@@ -90,7 +90,7 @@ impl PendingTargetInput
             .hover(move |style| style.bg(rgb(hover))).focus(move |style| style.bg(rgb(focus)));
         div().flex_none().flex().flex_wrap().items_center().gap_2()
             .border_t_1().border_color(rgb(0xd5deea)).pt_3()
-            .child(label("target-review-escape", format!("Esc · {stay}")).flex_1().min_w(px(110.)))
+            .child(label("target-review-escape", format!("Esc · {stay}")).text_xs().flex_1().min_w(px(110.)))
             .child(self.bind(stay_button, Decision::Stay, cx))
             .when(self.can_discard(), |panel|
             {

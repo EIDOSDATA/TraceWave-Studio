@@ -43,8 +43,29 @@ fn destination(id: &'static str, title: &'static str, order: isize, current: boo
         .focus(|style| style.border_color(rgb(0x102f52)))
 }
 
+/// @brief 화면에는 저장 개정의 앞 여덟 자리를, 접근성 값에는 전체 식별자를 제공한다.
+fn saved_caption(saved: uuid::Uuid) -> (String, String)
+{
+    (format!("저장 개정 {:.8}", saved.to_string()), format!("저장 개정 {saved}"))
+}
+
 impl Workspace
 {
+    /// @brief 작업대와 입력 확인창에서 같은 저장 개정과 미저장 상태를 읽기 전용으로 표시한다.
+    pub(super) fn project_identity(&self, name_id: &'static str, saved_id: &'static str, dirty_id: &'static str) -> Div
+    {
+        let saved = self.project.saved_revision();
+        let (caption, full) = saved_caption(saved);
+        div().min_w_0().flex().items_center().gap_x_2().gap_y_1()
+            .child(div().id(name_id).accessibility_id(name_id).role(Role::Heading)
+                .aria_level(1).aria_label(self.title.clone()).min_w_0().truncate()
+                .text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(self.title.clone()))
+            .child(div().id(saved_id).accessibility_id(saved_id).role(Role::Label)
+                .aria_value(full).flex_none().text_xs().text_color(rgb(0x51637b)).child(caption))
+            .when(self.project.head() != saved, |row| row.child(label(dirty_id, "미저장 변경 있음".to_owned())
+                .flex_none().text_xs().text_color(rgb(0x92400e))))
+    }
+
     /// @brief 화면 밖의 좌표를 누르지 않고 작업 종류에 맞는 기존 저장 절차를 호출한다.
     fn save_from_bar(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
@@ -98,19 +119,10 @@ impl Workspace
                     .when_some(focus, |tab, handle| tab.track_focus(handle))
                     .on_click(cx.listener(move |view, _, window, cx| view.request_navigation(pane, window, cx)))
             }));
-        let saved = self.project.saved_revision();
-        let dirty = self.project.head() != saved;
+        let dirty = self.project.head() != self.project.saved_revision();
         // @brief 개정 표시가 전환 단추를 덮기 전에 단추 묶음을 다음 줄로 보낸다.
-        let project = div().flex_1().flex_basis(rems(if dirty { 20. } else { 13. })).min_w_0()
-            .flex().flex_wrap().items_center().gap_x_2().gap_y_1()
-            .child(div().id("project-name").accessibility_id("project-name").role(Role::Heading)
-                .aria_level(1).aria_label(self.title.clone()).min_w_0().truncate()
-                .text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(self.title.clone()))
-            .child(div().id("saved-revision").accessibility_id("saved-revision").role(Role::Label)
-                .aria_value(format!("저장 개정 {saved}")).flex_none().text_xs().text_color(rgb(0x51637b))
-                .child(format!("저장 개정 {:.8}", saved.to_string())))
-            .when(dirty, |row| row.child(label("design-unsaved", "미저장 변경 있음".to_owned())
-                .flex_none().text_xs().text_color(rgb(0x92400e))));
+        let project = self.project_identity("project-name", "saved-revision", "design-unsaved")
+            .flex_1().flex_basis(rems(if dirty { 20. } else { 13. })).flex_wrap();
         div().w_full().flex_none().flex().flex_wrap().items_center().gap_x_3().gap_y_1().px_3().py_1()
             .bg(rgb(0xffffff)).border_b_1().border_color(rgb(0xd5deea))
             .child(project)
@@ -125,5 +137,26 @@ impl Workspace
             .text_color(rgb(0x20344c)).bg(rgb(0xf1f4f8))
             .child(self.project_bar(cx))
             .child(self.with_job_dock(contents, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::saved_caption;
+    use uuid::Uuid;
+
+    /// @brief 두 개정의 앞 여덟 자리가 같아도 보조 기술에는 서로 다른 저장 개정을 제공한다.
+    #[test]
+    fn keeps_complete_saved_identity_for_matching_short_ids()
+    {
+        let first = Uuid::from_u128(0x2c56fbdb_f28b_44cc_be45_8a6ef8090300);
+        let second = Uuid::from_u128(0x2c56fbdb_f28b_44cc_be45_8a6ef8090301);
+        let (short, full) = saved_caption(first);
+        let (other_short, other_full) = saved_caption(second);
+        assert_eq!(short, "저장 개정 2c56fbdb");
+        assert_eq!(short, other_short);
+        assert_eq!(full, format!("저장 개정 {first}"));
+        assert_eq!(other_full, format!("저장 개정 {second}"));
     }
 }

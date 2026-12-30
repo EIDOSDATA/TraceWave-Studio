@@ -971,7 +971,7 @@ impl Render for Workspace
         {
             return div().id("project-target-input-review").accessibility_id("project-target-input-review")
                 .role(gpui::Role::Group).aria_label(review.accessible_title()).w_full().flex_1().min_h_0()
-                .flex().items_center().justify_center().p_3().bg(rgb(0xe3e9f1)).child(review.render(self.project.head() == self.project.saved_revision(), cx));
+                .flex().items_center().justify_center().p_3().bg(rgb(0xe3e9f1)).child(review.render(self, cx));
         }
         if let Some(import) = &self.pcb_import
         {
