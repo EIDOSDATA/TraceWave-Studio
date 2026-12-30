@@ -42,6 +42,12 @@ impl Frame
         Self { id: Uuid::new_v4(), before: false }
     }
 
+    /// @brief 입력에서 후보 검토를 거쳐 같은 카드로 돌아와도 이전 단추를 재사용하지 않는다.
+    pub(in crate::workspace::literature) fn id(self) -> Uuid
+    {
+        self.id
+    }
+
     /// @brief 닫기 확인을 취소해도 그전에 발행한 명령이 남지 않게 한다.
     pub(in crate::workspace::literature) fn expire(&mut self)
     {

@@ -76,7 +76,7 @@ impl LiteratureView
                     .focus(|style| style.underline())
                     .aria_label(spoken).text_size(px(13.)).min_w_0()
                     .when(active, |button| button.border_color(rgb(0x1464ce)))
-                    .on_click(change(cx, move |draft| draft.target = index));
+                    .on_click(change(self.review_frame, cx, move |draft| draft.target = index));
                 item.track(button)
             }));
         div().flex().flex_col().gap_1()

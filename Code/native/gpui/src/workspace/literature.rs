@@ -416,11 +416,27 @@ fn input_box(index: usize, field: &Field) -> gpui::Stateful<Div>
         .child(field.note.clone())
 }
 
+/// @brief 입력 단추를 만들 때의 카드가 계속 열려 있을 때만 요청을 받는다.
+fn input_action(
+    frame: review::Frame, cx: &mut Context<Workspace>,
+    action: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static
+{
+    cx.listener(move |workspace, _, window, cx|
+    {
+        if workspace.literature.as_ref().is_some_and(|view| view.review_frame == frame
+            && view.editing && view.closing.is_none() && view.preview.is_none() && view.refresh_error.is_none())
+        {
+            action(workspace, window, cx);
+        }
+    })
+}
+
 /// @brief 원문과 사용자 치수 선택을 변경하면 이전 검토를 폐기한다.
-fn change(cx: &mut Context<Workspace>, edit: impl Fn(&mut Draft) + 'static)
+fn change(frame: review::Frame, cx: &mut Context<Workspace>, edit: impl Fn(&mut Draft) + 'static)
     -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static
 {
-    cx.listener(move |workspace, _, _, cx|
+    input_action(frame, cx, move |workspace, _, cx|
     {
         if let Some(view) = &mut workspace.literature
         {

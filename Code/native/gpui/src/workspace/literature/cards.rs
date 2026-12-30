@@ -243,6 +243,7 @@ impl LiteratureView
     /// @brief 카드 변경 시 읽기 중인 원본 대조와 이전 검토를 무효화한다.
     fn clear_card_state(&mut self)
     {
+        self.review_frame.expire();
         self.details = false;
         self.preview = None;
         self.pdf.reset();

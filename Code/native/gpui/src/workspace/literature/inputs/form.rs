@@ -18,7 +18,7 @@ impl LiteratureView
             let explicit = control("literature-explicit", "명시 치수", 90)
                 .aria_selected(draft.recipe.is_none())
                 .when(draft.recipe.is_none(), |button| button.bg(rgb(0xdceaf8)))
-                .on_click(change(cx, |draft| draft.recipe = None));
+                .on_click(change(self.review_frame, cx, |draft| draft.recipe = None));
             return panel.child(div().flex().flex_wrap().gap_1().child(explicit)
                 .children(recipes.iter().enumerate().map(|(index, recipe)|
                 {
@@ -27,7 +27,7 @@ impl LiteratureView
                     named_control(format!("literature-recipe-{index}"), title, 91 + index as isize)
                         .aria_selected(selected)
                         .when(selected, |button| button.bg(rgb(0xdceaf8)))
-                        .on_click(change(cx, move |draft| draft.recipe = Some(index)))
+                        .on_click(change(self.review_frame, cx, move |draft| draft.recipe = Some(index)))
                 })));
         }
         let source = if card["reference_inputs"].is_object()
@@ -45,10 +45,10 @@ impl LiteratureView
             panel = panel.child(div().flex().flex_wrap().gap_1()
                 .child(control("literature-direct-size", "치수 직접 입력", 90)
                     .aria_selected(!active).when(!active, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(change(cx, |draft| draft.target_size = false)))
+                    .on_click(change(self.review_frame, cx, |draft| draft.target_size = false)))
                 .child(control("literature-target-size", "선택한 목표의 자유공간 ¼파장", 91)
                     .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(change(cx, |draft| draft.target_size = true))));
+                    .on_click(change(self.review_frame, cx, |draft| draft.target_size = true))));
         }
         panel
     }
@@ -77,10 +77,10 @@ impl LiteratureView
                 panel = panel.child(div().flex().flex_wrap().gap_1()
                     .child(named_control(format!("literature-original-{key}"), title, tab)
                         .aria_selected(item.from_card).when(item.from_card, |button| button.bg(rgb(0xdceaf8)))
-                        .on_click(change(cx, move |draft| draft.fields[index].from_card = true)))
+                        .on_click(change(self.review_frame, cx, move |draft| draft.fields[index].from_card = true)))
                     .child(named_control(format!("literature-custom-{key}"), format!("{} 직접 입력", string(&field["label"])), tab + 1)
                         .aria_selected(!item.from_card).when(!item.from_card, |button| button.bg(rgb(0xdceaf8)))
-                        .on_click(change(cx, move |draft| draft.fields[index].from_card = false))));
+                        .on_click(change(self.review_frame, cx, move |draft| draft.fields[index].from_card = false))));
             }
             if !item.from_card
             {
@@ -122,7 +122,7 @@ impl LiteratureView
                 };
                 let button = named_control(format!("literature-layer-{index}"), title, 33 + index as isize)
                     .when(selected, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(change(cx, move |draft| draft.binding = Some(index)));
+                    .on_click(change(self.review_frame, cx, move |draft| draft.binding = Some(index)));
                 self.layer_choices[index].track(button)
             })))
             .child(self.target_controls(cx))
