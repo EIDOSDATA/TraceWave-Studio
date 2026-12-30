@@ -22,11 +22,15 @@ fn archived_check_keeps_exact_evidence_and_blocks_current_actions()
         "object_labels":{(conductor.to_string()):"당시 도체"}, "issues":[row], "checks":[row]
     });
     let inputs = RuleInputs::new();
-    let entry = Entry { id:"first", report:&report, inputs:&inputs, scope:0 };
+    let request = Uuid::new_v4();
+    let entry = Entry { id:"first", request, report:&report, inputs:&inputs, scope:0 };
     let key = entry.key(&row);
-    let other = Entry { id:"second", report:&report, inputs:&inputs, scope:0 };
+    let other = Entry { id:"second", request, report:&report, inputs:&inputs, scope:0 };
     assert!(entry.matches(&row, &key));
     assert!(!other.matches(&row, &key));
+    let returned = Entry { request: Uuid::new_v4(), ..entry };
+    assert!(!returned.matches(&row, &key));
+    assert!(returned.matches(&row, &returned.key(&row)));
     assert_eq!(entry.current(saved, saved), Some(saved));
     assert!(entry.current(next, next).is_none());
     assert!(entry.current(saved, next).is_none());
@@ -52,7 +56,7 @@ fn integrated_report_preserves_issues_when_switching_pages_and_filters()
         "checks":rows, "issues":[{"id":"missing","status":"not_evaluated"},{"id":"failed","status":"failed"}]
     });
     let inputs = RuleInputs::new();
-    let entry = Entry { id:"original", report:&report, inputs:&inputs, scope:0 };
+    let entry = Entry { id:"original", request:Uuid::new_v4(), report:&report, inputs:&inputs, scope:0 };
     let last = entry.page(true, 8, Some("row-8")).unwrap();
     assert_eq!(last.count, 11);
     assert_eq!(last.selected["id"], "row-8");

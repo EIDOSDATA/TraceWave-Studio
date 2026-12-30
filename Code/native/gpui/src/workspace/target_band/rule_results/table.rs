@@ -18,7 +18,8 @@ impl RuleResults
             "issue_count"
         };
         let total = entry.report[field].as_u64().unwrap_or_default();
-        let table = div().id("rule-results-table").accessibility_id("rule-results-table")
+        let table = div().id(format!("rule-results-table-{}", self.page_request))
+            .accessibility_id("rule-results-table")
             .role(Role::Group).aria_label("상태, 검사 종류, 대상, 설명, 동작").track_focus(&self.table)
             .focus(|style| style.border_color(rgb(0x125ca5))).border_1().border_color(rgb(0xd0d8e3))
             .p_2().min_w_0().flex_basis(px(650.)).flex_grow(2.).flex().flex_col().gap_1();
@@ -128,7 +129,7 @@ fn detail(row: &Value, entry: &Entry, current: Option<Uuid>, cx: &mut Context<Wo
         {
             Some(label(format!("rule-results-source-{index}"), value.as_str()?.to_owned()))
         }))
-        .child(div().flex().flex_wrap().gap_2()
+        .child(div().id(format!("rule-results-actions-{}", entry.request)).flex().flex_wrap().gap_2()
             .when(current.is_some(), |actions| actions
                 .children(conductors(row, report).enumerate().map(|(index, (id, name))|
                 {

@@ -40,6 +40,7 @@ impl Workspace
                 Ok(form) =>
                 {
                     results.error = None;
+                    results.renew_page();
                     results.linked_form = form;
                     results.open = form.is_none();
                 }

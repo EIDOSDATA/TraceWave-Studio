@@ -53,6 +53,8 @@ pub(in crate::workspace) struct RuleResults
     include_passed: bool,
     offset: usize,
     selected: Option<String>,
+    page_request: Uuid,
+    selection_request: Uuid,
     editor: Option<RuleEditor>,
     linked_form: Option<LinkedForm>,
     copied: Option<CopyKind>,
@@ -81,6 +83,8 @@ impl RuleResults
             include_passed: false,
             offset: 0,
             selected: None,
+            page_request: Uuid::new_v4(),
+            selection_request: Uuid::new_v4(),
             editor: None,
             linked_form: None,
             copied: None,
@@ -101,9 +105,17 @@ impl RuleResults
         self.open
     }
 
+    /// @brief 같은 페이지로 되돌아와도 숨기기 전의 행과 상세 명령은 다시 연결하지 않는다.
+    fn renew_page(&mut self)
+    {
+        self.page_request = Uuid::new_v4();
+        self.selection_request = self.page_request;
+    }
+
     /// @brief 이전 보고서의 선택 행과 복사 성공 표시를 지운다.
     fn reset_rows(&mut self)
     {
+        self.renew_page();
         self.offset = 0;
         self.selected = None;
         self.copied = None;
@@ -130,6 +142,7 @@ impl RuleResults
         Some(Entry
         {
             id: self.history.report_id()?,
+            request: self.selection_request,
             report: self.history.report.as_ref()?,
             inputs: self.history.evidence.as_ref()?,
             scope: self.scope,

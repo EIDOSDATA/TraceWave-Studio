@@ -13,12 +13,14 @@ pub(super) struct RowKey
 {
     report: String,
     row: String,
+    request: Uuid,
 }
 
 /// @brief 선택한 보고서와 같은 개정의 편집 경로만 한 쌍으로 빌린다.
 pub(super) struct Entry<'a>
 {
     pub(super) id: &'a str,
+    pub(super) request: Uuid,
     pub(super) report: &'a Value,
     pub(super) inputs: &'a RuleInputs,
     pub(super) scope: usize,
@@ -44,13 +46,13 @@ impl<'a> Entry<'a>
     /// @brief 같은 행 ID를 가진 두 보고서도 원문 해시로 구분한다.
     pub(super) fn key(&self, row: &Value) -> RowKey
     {
-        RowKey { report: self.id.to_owned(), row: text(&row["id"]).to_owned() }
+        RowKey { report: self.id.to_owned(), row: text(&row["id"]).to_owned(), request: self.request }
     }
 
-    /// @brief 현재 페이지에서 선택된 행과 요청의 원문 해시를 모두 확인한다.
+    /// @brief 검사와 행이 다시 같아져도 이전 선택에서 받은 명령은 실행하지 않는다.
     pub(super) fn matches(&self, row: &Value, key: &RowKey) -> bool
     {
-        self.id == key.report && row["id"] == key.row
+        self.request == key.request && self.id == key.report && row["id"] == key.row
     }
 
     /// @brief 이전 곳에 있던 선택은 새 페이지의 첫 행으로 복원한다.

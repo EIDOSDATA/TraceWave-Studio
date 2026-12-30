@@ -125,7 +125,13 @@ impl Workspace
             && let Some(page) = entry.page(results.include_passed, results.offset, results.selected.as_deref())
             && let Some(row) = page.rows.iter().find(|row| entry.matches(row, key))
         {
+            // 선택만 바뀌면 현재 행의 키보드 초점을 유지하고 이전 상세 명령만 만료한다.
+            let changed = page.selected["id"] != row["id"];
             results.selected = Some(text(&row["id"]).to_owned());
+            if changed
+            {
+                results.selection_request = Uuid::new_v4();
+            }
             results.copied = None;
             results.error = None;
             results.reveal(window, cx);
@@ -155,6 +161,7 @@ impl Workspace
             {
                 return;
             }
+            results.renew_page();
             results.selected = None;
             results.copied = None;
             results.error = None;
@@ -231,6 +238,10 @@ impl Workspace
         }
         if let Some(results) = &mut self.rule_results
         {
+            if error.is_none()
+            {
+                results.renew_page();
+            }
             results.error = error;
             if results.error.is_some()
             {
