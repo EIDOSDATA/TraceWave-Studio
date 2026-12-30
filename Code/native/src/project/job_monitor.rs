@@ -207,6 +207,19 @@ impl Project
     {
         let job = self.state.jobs.values().find(|job| job.id == id && geometry_completed(job))
             .ok_or(Error::Conflict("선택한 완료 CAD 형상 작업이 없습니다."))?;
+        self.read_geometry_job_mesh(job)
+    }
+
+    /// @brief 과거 형상에서 원본을 찾을 때 현재 화면의 실행만 다시 검증한다.
+    pub fn desktop_cad_mesh_for_run(&self, run_id: Uuid) -> Result<CadMesh>
+    {
+        let job = self.state.jobs.values().find(|job| job.run_id == run_id && geometry_completed(job))
+            .ok_or(Error::Integrity("표시 중인 CAD 실행을 찾을 수 없습니다."))?;
+        self.read_geometry_job_mesh(job)
+    }
+
+    fn read_geometry_job_mesh(&self, job: &Job) -> Result<CadMesh>
+    {
         let (snapshot, worker_sha256) = match &job.operation
         {
             Operation::Cad { snapshot, worker_sha256, .. } => (snapshot, worker_sha256),

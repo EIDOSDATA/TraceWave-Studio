@@ -354,7 +354,7 @@ impl Workspace
         let mut mesh_error = None;
         if let Some(manifest) = cad_manifest
         {
-            match project.read_cad_mesh(manifest).and_then(|mesh| OrbitView::new(mesh, &project))
+            match OrbitView::from_manifest(manifest, &project)
             {
                 Ok(view) => orbit = Some(view),
                 Err(error) => mesh_error = Some(error.to_string()),
@@ -1434,6 +1434,7 @@ impl Workspace
                 return Err(tracewave_core::Error::Conflict(
                     "2D 설계에서 진행 중인 편집을 마치고 저장하거나 복구한 뒤 원본을 찾으십시오."));
             }
+            orbit.verify_source(&self.project, id)?;
             let original = self.project.read_revision(orbit.revision())?;
             let current = self.project.read_revision(self.project.head())?;
             let name = id.to_string();
@@ -1448,17 +1449,17 @@ impl Workspace
             }
             Ok(())
         })();
-        match read
+        if let Some(view) = &mut self.orbit
         {
-            Ok(()) => self.locate_board_entity(id, window, cx),
-            Err(error) =>
-            {
-                if let Some(view) = &mut self.orbit
-                {
-                    view.set_source_error(error.to_string());
-                }
-                cx.notify();
-            }
+            view.set_source_error(read.as_ref().err().map(ToString::to_string));
+        }
+        if read.is_ok()
+        {
+            self.locate_board_entity(id, window, cx);
+        }
+        else
+        {
+            cx.notify();
         }
     }
 

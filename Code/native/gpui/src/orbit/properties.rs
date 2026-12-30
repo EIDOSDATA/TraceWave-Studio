@@ -18,9 +18,29 @@ pub(super) fn source_names(scene: Option<&Value>) -> BTreeMap<Uuid, String>
 impl OrbitView
 {
     /// @brief 원본 대조 실패는 다른 몸체나 화면의 경고로 남지 않게 현재 선택에 귀속한다.
-    pub(crate) fn set_source_error(&mut self, message: String)
+    pub(crate) fn set_source_error(&mut self, message: Option<String>)
     {
-        self.source_error = Some(message);
+        self.source_error = message;
+    }
+
+    /// @brief 선택한 몸체와 원본의 연결을 사용하기 직전에 봉인 자료와 화면을 다시 대조한다.
+    pub(crate) fn verify_source(&self, project: &Project, id: Uuid) -> Result<()>
+    {
+        let chosen = self.chosen.and_then(|index| self.mesh.bodies.get(index));
+        if chosen.is_none_or(|body| body.identity.source_entity_ids.as_slice() != [id])
+        {
+            return Err(tracewave_core::Error::Conflict("몸체를 다시 선택한 뒤 원본을 찾으십시오."));
+        }
+        let checked = match &self.manifest
+        {
+            Some(path) => project.read_cad_mesh(path)?,
+            None => project.desktop_cad_mesh_for_run(self.mesh.run_id)?,
+        };
+        if !self.same_mesh(&checked)
+        {
+            return Err(tracewave_core::Error::Integrity("표시한 CAD와 원본이 다릅니다. 형상을 다시 여십시오."));
+        }
+        Ok(())
     }
 
     /// @brief 동일한 이름이 있어도 몸체 순번과 층을 함께 제시하고 전체 ID는 접근성 이름에 유지한다.

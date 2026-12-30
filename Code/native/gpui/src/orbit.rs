@@ -27,6 +27,7 @@ use section::{Plane, SectionStroke, SectionView};
 pub(crate) struct OrbitView
 {
     mesh: Rc<CadMesh>,
+    manifest: Option<std::path::PathBuf>,
     envelope: Envelope,
     camera: Camera,
     buttons: crate::pointer_buttons::Buttons,
@@ -57,6 +58,7 @@ impl OrbitView
         let envelope = Envelope::from_mesh(&mesh);
         Ok(Self {
             mesh: Rc::new(mesh),
+            manifest: None,
             envelope,
             camera: Camera::default(),
             buttons: Default::default(),
@@ -76,6 +78,14 @@ impl OrbitView
             notice: None,
             source_error: None,
         })
+    }
+
+    /// @brief 직접 지정한 매니페스트는 작업 목록으로 바꾸지 않고 같은 경로에서 다시 읽는다.
+    pub(crate) fn from_manifest(path: &std::path::Path, project: &Project) -> Result<Self>
+    {
+        let mut view = Self::new(project.read_cad_mesh(path)?, project)?;
+        view.manifest = Some(path.to_owned());
+        Ok(view)
     }
 
     pub(crate) fn revision(&self) -> Uuid
