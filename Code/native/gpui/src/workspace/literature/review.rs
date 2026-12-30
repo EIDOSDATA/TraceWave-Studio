@@ -86,6 +86,8 @@ impl LiteratureView
     ) -> Div
     {
         let request = Request { frame: self.review_frame, command };
+        // 비교와 적용 단추의 접근성 요청도 검토 화면이 바뀔 때 함께 만료한다.
+        let frame = self.review_frame.id();
         let card = self.card();
         let draft = &self.drafts[self.selected];
         let layer = draft.binding.map(|i| string(&self.context["bindings"][i]["label"])).unwrap_or("미선택");
@@ -129,7 +131,7 @@ impl LiteratureView
             {
                 "적용 전 보기"
             };
-            right = right.child(div().flex().items_center().justify_between()
+            right = right.child(div().id(format!("literature-comparison-{frame}")).flex().items_center().justify_between()
                 .child(section_title(if self.review_frame.before()
                 {
                     "적용 전 기판"
@@ -194,7 +196,7 @@ impl LiteratureView
                 .overflow_y_scroll().min_h_0().flex_1().child(detail))
             .when_some(self.error.as_ref(), |p, message| p.child(div().id("literature-apply-error")
                 .role(Role::Alert).aria_label(message.clone()).child(message.clone())))
-            .child(div().flex().flex_wrap().gap_2().items_center()
+            .child(div().id(format!("literature-review-actions-{frame}")).flex().flex_wrap().gap_2().items_center()
                 .child(request.bind(control("literature-back-to-input", "입력 수정", 158)
                     .track_focus(&self.review_controls.edit), Action::Edit, cx))
                 .child(request.bind(control("literature-close", "설계로 돌아가기", 159)
