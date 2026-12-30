@@ -29,6 +29,28 @@ pub(super) fn range(descriptor: &Value) -> String
     format!("{frequency} · {samples}")
 }
 
+/// @brief 입력부터 표시하고 반사 채널은 한 번만 읽는다. 나머지 축은 전체 표에 남긴다.
+pub(super) fn port_summary(
+    descriptor: &Value, [output, input]: [usize; 2], feed: impl Fn(usize) -> Option<String>,
+) -> String
+{
+    let reference = if descriptor["z0_frequency_dependent"] == true { "첫 주파수 Z0" } else { "Z0" };
+    let port = |index: usize|
+    {
+        let value = super::super::impedance(&descriptor["z0_ohm"][index]);
+        let linked = feed(index).unwrap_or_else(|| "미지정".to_owned());
+        format!("파일 P{} · {reference} {value} → 급전 {linked}", index + 1)
+    };
+    if input == output
+    {
+        port(input)
+    }
+    else
+    {
+        format!("{}  /  {}", port(input), port(output))
+    }
+}
+
 /// @brief 입력 포트는 열, 출력 포트는 행으로 찾아 파일 순서가 바뀐 열 대응도 복원한다.
 pub(super) fn pair(mapping: &Value, [output, input]: [usize; 2]) -> String
 {

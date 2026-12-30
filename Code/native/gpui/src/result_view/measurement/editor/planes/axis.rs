@@ -3,6 +3,19 @@
 use super::array;
 use serde_json::Value;
 
+/// @brief 자료와 같은 ID인 설계 급전만 찾아 파일 임피던스와 설계 저항을 구분한다.
+pub(super) fn design_feed(document: &Value, id: &Value) -> Option<String>
+{
+    let key = id.as_str().filter(|key| !key.trim().is_empty())?;
+    let port = array(&document["ports"]).iter().find(|port| port["id"] == *id)?;
+    let name = port["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or(key);
+    Some(match port["resistance"]["value_si"].as_f64()
+    {
+        Some(ohms) => format!("{name} (설계 {ohms} Ω)"),
+        None => name.to_owned(),
+    })
+}
+
 /// @brief 현재 편집 개정에서 동일 식별자의 급전만 찾는다. 이름·순번을 대응 근거로 쓰지 않는다.
 pub(super) fn feed(document: &Value, id: &Value) -> String
 {
@@ -40,8 +53,21 @@ pub(super) fn comparison(source: Option<&str>, calibrated: Option<&str>) -> &'st
 #[cfg(test)]
 mod tests
 {
-    use super::{comparison, feed, plane};
+    use super::{comparison, design_feed, feed, plane};
     use serde_json::json;
+
+    /// @brief 순번이 바뀐 설계와 미정 저항에 파일 임피던스를 끼워 넣지 않는다.
+    #[test]
+    fn feed_name_and_resistance_follow_the_saved_identifier()
+    {
+        let design = json!({"ports":[
+            {"id":"b","name":"P1"},
+            {"id":"a","name":"P2","resistance":{"value_si":50.0}}
+        ]});
+        assert_eq!(design_feed(&design, &json!("a")).as_deref(), Some("P2 (설계 50 Ω)"));
+        assert_eq!(design_feed(&design, &json!("b")).as_deref(), Some("P1"));
+        assert_eq!(design_feed(&design, &json!("P1")), None);
+    }
 
     /// @brief 급전 목록과 교정 면 목록의 순서가 다르더라도 UUID 순서와 원문 공백을 보존한다.
     #[test]

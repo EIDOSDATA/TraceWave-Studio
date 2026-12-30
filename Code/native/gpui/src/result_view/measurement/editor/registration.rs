@@ -57,8 +57,11 @@ impl Draft
         let total = candidate["descriptor"]["sample_count"].as_u64().unwrap_or_default();
         div().min_w_0().flex().flex_col().gap_2()
             .child(start)
-            .child(status("measurement-import-reviewed",
-                format!("복소 자료 {total}개 표본과 측정 기록을 함께 등록합니다.")))
+            .child(div().flex().flex_col()
+                .child(status("measurement-import-reviewed",
+                    format!("복소 자료 {total}개 표본과 측정 기록을 함께 등록합니다.")))
+                .child(status("measurement-import-review-port-summary",
+                    import.channel_ports(|id| self.calibration_ports.design_feed(id)))))
             .child(actions)
             .child(import.combined_review(candidate))
             .child(status("measurement-import-review-revision",

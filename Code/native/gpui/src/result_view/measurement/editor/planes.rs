@@ -18,6 +18,7 @@ struct Port
     label: String,
     source_plane: Option<String>,
     current_feed: String,
+    design_feed: Option<String>,
     selected: bool,
     focus: FocusHandle,
     anchor: ScrollAnchor,
@@ -48,6 +49,7 @@ impl CalibrationPorts
             let source_plane = descriptor["reference_planes"][index].as_str()
                 .filter(|text| !text.trim().is_empty()).map(str::to_owned);
             let current_feed = axis::feed(document, id);
+            let design_feed = axis::design_feed(document, id);
             let initial = planes.iter().find(|item| item["port_id"] == *id)
                 .and_then(|item| item["reference_plane"].as_str()).unwrap_or_default().to_owned();
             let focus = cx.focus_handle().tab_index(PORT_TAB).tab_stop(true);
@@ -55,9 +57,15 @@ impl CalibrationPorts
             let subscription = scroll_focus(&focus,&anchor,window,cx);
             let plane = Input::new(format!("measurement-calibration-plane-{index}"),format!("{label} 교정 기준면"),
                 initial,PORT_TAB,scroll,window,cx);
-            Port {id:id.clone(),label,source_plane,current_feed,selected:selected.contains(id),focus,anchor,_scroll_focus:subscription,plane}
+            Port {id:id.clone(),label,source_plane,current_feed,design_feed,selected:selected.contains(id),focus,anchor,_scroll_focus:subscription,plane}
         }).collect();
         Self(ports)
+    }
+
+    /// @brief 가져오기에서 지정한 ID와 일치하는 급전만 검토 요약에 사용한다.
+    pub(super) fn design_feed(&self, id: &str) -> Option<&str>
+    {
+        self.0.iter().find(|port| port.id == id)?.design_feed.as_deref()
     }
 
     /// @brief 연결된 급전이 없어도 첫 자료 포트에서 원래 순서대로 검토한다.

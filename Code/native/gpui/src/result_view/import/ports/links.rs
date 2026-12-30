@@ -14,6 +14,12 @@ pub(in crate::result_view::import) struct Links
 impl Links
 {
     /// @brief 기존 원문의 기준면은 사용자가 직접 명시한 값과 구분한다.
+    /// @brief 프로젝트 대응을 지정하지 않은 자료 포트에는 급전을 추정하지 않는다.
+    pub(in crate::result_view::import) fn feed(&self, index: usize) -> Option<Uuid>
+    {
+        self.ids.get(index).copied().flatten()
+    }
+
     pub(super) fn explicit(&self) -> bool
     {
         self.ids.iter().any(Option::is_some) || self.planes.iter().any(Option::is_some)

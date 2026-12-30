@@ -1,7 +1,17 @@
 //! @brief 등록 검토의 전체 원문, 열 순서, 방향과 시료 분류를 회귀 검증한다.
 
-use super::evidence::{classification, matches_source, pair, range};
+use super::evidence::{classification, matches_source, pair, port_summary, range};
 use serde_json::json;
+
+/// @brief 주파수에 따라 달라지는 복소 기준과 명시하지 않은 급전은 선택 순서대로 구분한다.
+#[test]
+fn channel_ports_show_file_impedance_and_only_explicit_links()
+{
+    let detail = json!({"z0_ohm":[[75.0,0.0],null,[60.0,-2.0]],"z0_frequency_dependent":true});
+    let summary = port_summary(&detail, [2, 0], |index| (index == 0).then(|| "P2".to_owned()));
+    assert_eq!(summary, "파일 P1 · 첫 주파수 Z0 75 Ω → 급전 P2  /  파일 P3 · 첫 주파수 Z0 60 -2j Ω → 급전 미지정");
+    assert_eq!(port_summary(&detail, [1, 1], |_| None), "파일 P2 · 첫 주파수 Z0 미정 → 급전 미지정");
+}
 
 /// @brief 배열 순서가 뒤집힌 다중 포트에서도 사용자가 고친 전송 방향별 열 번호를 읽는다.
 #[test]

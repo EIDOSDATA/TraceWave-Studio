@@ -141,7 +141,7 @@ impl Draft
         let mut panel = div().flex().flex_col().gap_1();
         for (index, _) in array(&self.original["port_ids"]).iter().enumerate()
         {
-            let feed = self.links.ids.get(index).copied().flatten();
+            let feed = self.links.feed(index);
             let plane = self.links.planes.get(index).and_then(Option::as_deref);
             if feed.is_some() || plane.is_some()
             {

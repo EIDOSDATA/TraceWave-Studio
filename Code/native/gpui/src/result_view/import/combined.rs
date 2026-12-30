@@ -17,6 +17,19 @@ fn row(id: &str, label: &str, value: String, origin: &str) -> (String, Vec<Strin
 
 impl Draft
 {
+    /// @brief 선택 채널 양끝의 파일 조건과 실제 연결을 같은 위치에서 확인한다.
+    pub(in crate::result_view) fn channel_ports<'a>(&self, name: impl Fn(&str) -> Option<&'a str>) -> String
+    {
+        evidence::port_summary(&self.review["descriptor"], self.channel, |index|
+        {
+            self.links.feed(index).map(|id|
+            {
+                let key = id.to_string();
+                name(&key).unwrap_or(&key).to_owned()
+            })
+        })
+    }
+
     /// @brief 최초 가져오기에서 명시한 채널·표본 구간과 함께 원문 및 정규 자료를 구별한다.
     pub(in crate::result_view) fn combined_review(&self, candidate: &Value) -> Div
     {
