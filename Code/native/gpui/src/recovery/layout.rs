@@ -52,7 +52,7 @@ impl RecoveryView
         let actions = div().flex().flex_wrap().flex_none().gap_2().p_2()
             .child(control("recovery-select-project", "프로젝트 폴더 선택", 6).track_focus(&self.pick)
                 .on_click(cx.listener(Studio::choose_project)));
-        self.archive.controls(actions, cx)
+        self.archive.controls(actions, self.session, cx)
             .when(self.review_path().is_some(), |actions|
             {
                 actions.child(control("recovery-refresh", "다시 읽기", 10).track_focus(&self.refresh)

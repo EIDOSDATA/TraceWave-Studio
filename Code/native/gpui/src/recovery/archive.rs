@@ -5,6 +5,7 @@ use crate::workspace::control;
 use gpui::{ClickEvent, Context, Div, FocusHandle, Role, Window, div, prelude::*, rgb};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use uuid::Uuid;
 use tracewave_core::{DesktopRecoveryPreview, Error, Result, restore_project_archive, review_archive_for_restore, review_project_archive};
 
 const OMITTED_ROWS: usize = 32;
@@ -101,7 +102,7 @@ impl ArchiveRecovery
         self.report = None;
     }
 
-    pub(super) fn controls(&self, actions: Div, cx: &mut Context<Studio>) -> Div
+    pub(super) fn controls(&self, actions: Div, session: Uuid, cx: &mut Context<Studio>) -> Div
     {
         actions.child(control("recovery-archive-file", "보존 ZIP 선택", 7).track_focus(&self.file_focus)
             .on_click(cx.listener(|studio, event, window, cx| studio.pick_archive_path(event, ArchivePick::File, window, cx))))
@@ -110,7 +111,10 @@ impl ArchiveRecovery
                     .on_click(cx.listener(|studio, event, window, cx| studio.pick_archive_path(event, ArchivePick::Parent, window, cx)))))
             .when(self.report.as_ref().is_some_and(|review| review.target.is_some()), |actions| actions.child(
                 control("recovery-archive-restore", "검토한 ZIP 복원", 9).track_focus(&self.restore_focus)
-                    .on_click(cx.listener(Studio::restore_reviewed_archive))))
+                    .on_click(cx.listener(move |studio, _, window, cx|
+                    {
+                        studio.restore_reviewed_archive(session, window, cx);
+                    }))))
     }
 
     pub(super) fn render(&self) -> Option<Div>
@@ -194,6 +198,8 @@ impl Studio
             return;
         };
         let mut previous = view.archive.report.take();
+        // 파일이나 목적지를 새로 검토하면 이전 승인 단추와 초점 요청을 만료시킨다.
+        view.session = Uuid::new_v4();
         let session = view.session;
         let focus = focus.clone();
         view.scroll.set_offset(Default::default());
@@ -239,13 +245,13 @@ impl Studio
     }
 
     /// @brief 검토 당시의 ZIP과 복원 위치가 일치할 때만 새 프로젝트를 열어 보여준다.
-    fn restore_reviewed_archive(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>)
+    fn restore_reviewed_archive(&mut self, session: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         if self.choosing_project
         {
             return;
         }
-        let Some(view) = &mut self.recovery else
+        let Some(view) = self.recovery.as_mut().filter(|view| view.session == session && !view.loading && !view.publishing) else
         {
             return;
         };
