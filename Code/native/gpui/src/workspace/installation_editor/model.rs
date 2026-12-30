@@ -144,6 +144,21 @@ impl Source
 
 impl Review
 {
+    /// @brief 입력 표기 대신 코어의 검토 결과를 저장 당시 값과 대조해 첫 변경 칸을 찾는다.
+    pub(super) fn first_change(&self, source: &Source) -> Option<&'static str>
+    {
+        KEYS.into_iter().find(|key|
+        {
+            if *key == "name"
+            {
+                return self.report["name"] != source.report["name"];
+            }
+            let before = field(&source.report, key).map(|row| &row["value"]);
+            let after = field(&self.report, key).map(|row| &row["value"]);
+            before != after
+        })
+    }
+
     /// @brief 동일 명령의 재전송은 코어가 이미 게시한 개정의 영수증으로 처리한다.
     pub(super) fn apply(&self, project: &mut Project, current: &Fields) -> Result<Uuid>
     {

@@ -29,7 +29,7 @@ fn condition_value(field: &Value) -> String
         Some(Value::Null) => "미정".to_owned(),
         Some(Value::String(value)) if field["unit"].is_null() && !matches!(key, Some("temperature" | "humidity")) =>
         {
-            value.clone()
+            crate::workspace::installation_editor::condition_text(value)
         }
         Some(Value::Object(value)) if value.len() == 2 && value.get("unit") == field.get("unit") =>
         {

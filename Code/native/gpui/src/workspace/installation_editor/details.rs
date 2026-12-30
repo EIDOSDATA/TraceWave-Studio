@@ -29,8 +29,8 @@ fn display(report: &Value, key: &str) -> String
     }
     match value.as_str()
     {
-        Some("미정") => "“미정” (직접 입력)".to_owned(),
-        Some(text) => text.to_owned(),
+        Some(text) if key == "name" => text.to_owned(),
+        Some(text) => super::condition_text(text),
         None => "미정".to_owned(),
     }
 }

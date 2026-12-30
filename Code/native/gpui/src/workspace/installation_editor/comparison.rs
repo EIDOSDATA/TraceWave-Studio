@@ -8,16 +8,11 @@ use crate::workspace::input_review::Comparison;
 /// @brief 지운 조건과 사용자가 입력한 ‘미정’이라는 글자를 구분한다.
 fn displayed(key: &str, value: &str) -> String
 {
-    if key != "name"
+    if key == "name"
     {
-        match value
-        {
-            "" => return "미정".to_owned(),
-            "미정" => return "“미정” (직접 입력)".to_owned(),
-            _ => {}
-        }
+        return value.to_owned();
     }
-    value.to_owned()
+    super::condition_text(value)
 }
 
 impl Source

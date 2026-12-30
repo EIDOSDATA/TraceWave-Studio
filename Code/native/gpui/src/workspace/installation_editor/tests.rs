@@ -65,6 +65,37 @@ fn candidate_conditions_follow_the_selected_id_and_saved_revision()
     assert_eq!(saved.selection["active_scenario_id"], json!(ACTIVE));
 }
 
+/// @brief 온도 표시 자릿수와 지수 표기는 유지하되 실제 변경한 습도와 교정 문구로 복귀한다.
+#[test]
+fn review_skips_equivalent_temperature_when_locating_the_first_change()
+{
+    let (_folder, mut project) = project();
+    let source = Source::open(&project, Some(OTHER)).unwrap();
+    let mut entered = source.fields.clone();
+    entered.values.insert("temperature", "23.5".to_owned());
+    entered.reason = "기준 온도".to_owned();
+    let first = source.review(&project, entered.clone()).unwrap();
+    let revision = first.apply(&mut project, &entered).unwrap();
+    project.save(revision).unwrap();
+    let saved = Source::open(&project, Some(OTHER)).unwrap();
+    for (temperature, humidity, expected) in [
+        ("23.5000", "0", "humidity"),
+        ("2.35e1", "", "measurement_calibration"),
+        ("23.5001", "37.25", "temperature"),
+    ]
+    {
+        let mut values = saved.fields.clone();
+        values.reason = "시험 조건".to_owned();
+        values.values.insert("temperature", temperature.to_owned());
+        values.values.insert("humidity", humidity.to_owned());
+        values.values.insert("measurement_calibration", "미정".to_owned());
+        let review = saved.review(&project, values).unwrap();
+        assert_eq!(review.first_change(&saved), Some(expected));
+        assert_eq!(review.fields.values["temperature"], temperature);
+    }
+    assert_eq!(project.head(), revision);
+}
+
 /// @brief 이탈 확인에서 직접 쓴 미정과 공란을 구분하고 잘못된 수치도 원문을 유지한다.
 #[test]
 fn unsaved_values_show_units_and_the_destination()

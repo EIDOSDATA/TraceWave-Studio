@@ -21,6 +21,17 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+/// @brief 설치 조건과 활성 시나리오 요약에서 사용자가 직접 적은 미정 표기를 구별한다.
+pub(super) fn condition_text(value: &str) -> String
+{
+    match value
+    {
+        "" => "미정".to_owned(),
+        "미정" => "“미정” (직접 입력)".to_owned(),
+        _ => value.to_owned(),
+    }
+}
+
 /// @brief 편집 대상 시나리오와 저장된 기판을 닫을 때까지 같은 개정에 고정한다.
 pub(super) struct InstallationEditor
 {

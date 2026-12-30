@@ -29,6 +29,10 @@ fn original_text_and_explicit_missing_values_stay_distinct()
     let original = "급전 커넥터 수평 실장 · A/B";
     let field = json!({"key": "fabrication_mounting", "unit": null, "value": original});
     assert_eq!(condition_value(&field), original);
+    let mut calibration = json!({"key": "measurement_calibration", "unit": null, "value": null});
+    assert_eq!(condition_value(&calibration), "미정");
+    calibration["value"] = json!("미정");
+    assert_eq!(condition_value(&calibration), "“미정” (직접 입력)");
     assert_eq!(condition_value(&json!({"key": "humidity", "unit": "%", "value": null})), "미정");
 }
 

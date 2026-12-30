@@ -1,7 +1,6 @@
 //! @brief 설치 조건에서 오류가 난 칸만 다시 검사하고 초점과 진단을 함께 표시한다.
 
 use super::draft::caption;
-use super::model::KEYS;
 use super::validation::checked_value;
 use super::{InstallationEditor, Workspace};
 use crate::workspace::input_review::input_detail;
@@ -77,8 +76,7 @@ impl InstallationEditor
         {
             return;
         };
-        let key = KEYS.into_iter().find(|key| review.fields.values[key] != self.source.fields.values[key])
-            .unwrap_or("name");
+        let key = review.first_change(&self.source).unwrap_or("name");
         self.error = None;
         self.draft.focus(key, window, cx);
         cx.notify();
