@@ -167,9 +167,12 @@ impl NetworkView
         }
     }
 
-    pub(super) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
-        let panel = div().w_full().min_w_0().flex().flex_col().gap_2();
+        let [output, input] = self.channel;
+        let context = format!("network-{output}-{input}");
+        let panel = div().id(super::workbench::command_group(detail, &context))
+            .w_full().min_w_0().flex().flex_col().gap_2();
         if let Some((index, message)) = &self.error
         {
             return panel.child(self.recovery(*index, message, cx));

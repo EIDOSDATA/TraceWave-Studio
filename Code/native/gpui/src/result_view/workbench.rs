@@ -14,6 +14,12 @@ pub(super) fn same_result(prior: &Value, current: &Value) -> bool
         && prior["pin"] == current["pin"]
 }
 
+/// @brief 표시 이름과 무관하게 고정한 원본과 관측 조건별로 접근성 명령을 구분한다.
+pub(super) fn command_group(detail: &Value, context: &str) -> String
+{
+    format!("result-{context}-{}-{}", detail["source"], detail["pin"])
+}
+
 /// @brief 차트 영역이 좁아지면 원본과 속성을 본문 위아래에 이어 놓는다.
 fn side_widths(width: Pixels) -> Option<(Pixels, Pixels)>
 {
@@ -311,6 +317,24 @@ mod tests
             assert!(!same_result(&original, &changed));
         }
         assert!(!same_result(&json!({}), &json!({})));
+    }
+
+    /// @brief 같은 자료를 다른 여기에서 조회하거나 같은 실행의 개정이 바뀌면 이전 명령을 넘기지 않는다.
+    #[test]
+    fn commands_follow_pinned_source_and_context()
+    {
+        use super::command_group;
+        let mut detail = json!({"source":{"artifact_id":"A"}, "pin":{"identity_hash":"r1","dataset_sha256":"s1"}});
+        let key = command_group(&detail, "network-0-0");
+        detail["label"] = json!("표시명");
+        assert_eq!(key, command_group(&detail, "network-0-0"));
+        assert_ne!(key, command_group(&detail, "network-0-1"));
+        for path in ["/source/artifact_id", "/pin/identity_hash", "/pin/dataset_sha256"]
+        {
+            let mut other = detail.clone();
+            *other.pointer_mut(path).unwrap() = json!("other");
+            assert_ne!(key, command_group(&other, "network-0-0"));
+        }
     }
 
     /// @brief 두 패널이 표시될 때는 중앙 차트와 두 축에 최소 폭을 남긴다.
