@@ -160,6 +160,8 @@ impl PreferencesView
             {
                 if view.selected_key(cx) == Some(command)
                 {
+                    // 검색 중에는 같은 입력란을 유지하고 키 대기에 들어갈 때만 이전 접근성 요청을 만료한다.
+                    view.query_generation = uuid::Uuid::new_v4();
                     view.capturing_shortcut = true;
                     cx.notify();
                 }
