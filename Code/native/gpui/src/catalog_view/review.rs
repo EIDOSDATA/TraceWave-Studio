@@ -9,6 +9,7 @@ mod diagnostics;
 mod panel;
 
 pub(super) use checks::Checks;
+pub(super) use panel::current;
 use diagnostics::Field;
 
 /// @brief 아래에서 위 순서의 층, 미정값과 제조 원문의 검토 이유를 읽기 가능한 항목으로 표시한다.

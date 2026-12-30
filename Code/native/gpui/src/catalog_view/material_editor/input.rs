@@ -77,8 +77,7 @@ impl MaterialEditor
             Err(issue) =>
             {
                 self.invalid = Some(issue.field);
-                self.active = issue.field.tab(self.active);
-                self.search.open = false;
+                self.select_tab(issue.field.tab(self.active));
                 let entry = match issue.field
                 {
                     Field::Name => &self.name,

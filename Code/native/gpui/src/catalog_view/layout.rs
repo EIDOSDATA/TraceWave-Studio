@@ -98,11 +98,20 @@ impl Render for CatalogView
                     actions.child(control("catalog-review-project", "현재 프로젝트 후보 검토", 19)
                         .on_click(cx.listener(|this, _, window, cx| this.review_project(window, cx))))
                 })
-                .when(self.editor.is_none() && self.review.as_ref().is_some_and(|review|
-                    review.input["specification"]["source"].is_null() && review.candidate["can_apply"] == true), |actions|
+                .when_some(self.review.as_ref().filter(|review| self.editor.is_none()
+                    && review.input["specification"]["source"].is_null() && review.candidate["can_apply"] == true)
+                    .and_then(|review| Some((review.command, review.candidate["preview_hash"].as_str()?.to_owned()))),
+                    |actions, (command, hash)|
                 {
-                    actions.child(control("catalog-apply-project", "검토한 후보 채택", 20)
-                        .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Apply, window, cx))))
+                    actions.child(div().id(format!("catalog-material-apply-{command}"))
+                        .child(control("catalog-apply-project", "검토한 후보 채택", 20)
+                            .on_click(cx.listener(move |view, _, window, cx|
+                            {
+                                if super::review::current(view, command, &hash)
+                                {
+                                    view.request(Destination::Apply, window, cx);
+                                }
+                            }))))
                 });
             rows = rows.child(actions);
             if detail["entity"] == "stackups"

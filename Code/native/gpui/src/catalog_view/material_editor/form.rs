@@ -41,9 +41,7 @@ impl MaterialEditor
                     }
                     if let Some(ReviewEditor::Material(editor)) = &mut view.editor
                     {
-                        editor.active = index;
-                        editor.search.open = false;
-                        editor.search.page = None;
+                        editor.select_tab(index);
                         view.scroll.set_offset(Default::default());
                         cx.notify();
                     }
@@ -55,7 +53,7 @@ impl MaterialEditor
     /// @brief 상수 모델의 적용 대역은 제조사가 관측한 주파수와 별도로 입력한다.
     pub(in crate::catalog_view) fn panel(&self, scroll: &ScrollHandle, cx: &mut Context<CatalogView>) -> gpui::Stateful<Div>
     {
-        let mut panel = div().id("catalog-material-input").accessibility_id("catalog-material-input")
+        let mut panel = div().id(("catalog-material-input", self.name.note.entity_id())).accessibility_id("catalog-material-input")
             .role(Role::Group).aria_label("관측 물성 재료 설정").flex().flex_col().gap_2()
             .child(self.name.show(scroll)).child(self.tabs(cx));
         if self.active == FIELDS.len()
@@ -94,7 +92,8 @@ impl MaterialEditor
         let property = &self.properties[self.active];
         let (_, short, observed, frequency, _) = FIELDS[self.active];
         let available = property.observation.as_ref().is_some_and(|detail| detail["item"][observed].is_number());
-        let mut modes = div().flex().flex_wrap().gap_1();
+        let tab_id = self.tab_id;
+        let mut modes = div().id(format!("catalog-material-modes-{tab_id}")).flex().flex_wrap().gap_1();
         let choices = [(Mode::Missing, "미정"), (Mode::Catalog, "관측값 사용"), (Mode::User, "직접 입력")];
         for (index, (mode, title)) in choices.into_iter().enumerate()
         {
@@ -106,7 +105,8 @@ impl MaterialEditor
             modes = modes.child(option("catalog-material-mode", index, title.to_owned(), mode == property.mode, Role::Button)
                 .on_click(cx.listener(move |view, _, window, cx|
                 {
-                    if !view.committed(window, cx)
+                    if !matches!(&view.editor, Some(ReviewEditor::Material(editor)) if editor.tab_id == tab_id)
+                        || !view.committed(window, cx)
                     {
                         return;
                     }

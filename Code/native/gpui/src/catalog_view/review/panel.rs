@@ -6,7 +6,7 @@ use crate::workspace::{control, named_control};
 use gpui::{Context, Div, div, prelude::*, rgb};
 
 /// @brief 검토 당시의 해시와 명령을 함께 확인해 이전 화면의 요청으로 새 후보를 적용하지 않는다.
-fn current(view: &CatalogView, command: uuid::Uuid, hash: &str) -> bool
+pub(in crate::catalog_view) fn current(view: &CatalogView, command: uuid::Uuid, hash: &str) -> bool
 {
     view.editor.is_none() && view.decision.is_none() && view.review.as_ref().is_some_and(|review|
     {

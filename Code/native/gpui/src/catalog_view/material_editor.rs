@@ -69,6 +69,7 @@ pub(super) struct MaterialEditor
     band: ModelBand,
     search: ObservationSearch,
     active: usize,
+    tab_id: Uuid,
     invalid: Option<Field>,
     review: Target,
     cancel: Target,
@@ -192,9 +193,18 @@ impl MaterialEditor
         let review = Target::new(cx.focus_handle().tab_index(last).tab_stop(true), window, cx);
         let cancel = Target::new(cx.focus_handle().tab_index(last + 1).tab_stop(true), window, cx);
         Ok(Self {
-            catalog_id, expected_revision, selection_id, name, properties, band, search, active: 0,
+            catalog_id, expected_revision, selection_id, name, properties, band, search, active: 0, tab_id: Uuid::new_v4(),
             invalid: None, review, cancel, layer, layers,
         })
+    }
+
+    /// @brief 같은 위치에 다시 표시되는 관측값 단추는 현재 물성과 원문에서만 유효하다.
+    fn select_tab(&mut self, index: usize)
+    {
+        self.active = index;
+        self.tab_id = Uuid::new_v4();
+        self.search.open = false;
+        self.search.page = None;
     }
 
     fn observation_picker(&self, cx: &mut Context<CatalogView>) -> gpui::Div
@@ -315,8 +325,7 @@ impl CatalogView
                     property.mode = Mode::Missing;
                 }
                 property.observation = Some(detail);
-                editor.search.open = false;
-                editor.search.page = None;
+                editor.select_tab(editor.active);
                 self.failure = None;
             }
             Err(error) => self.failure = Some(error.to_string()),
