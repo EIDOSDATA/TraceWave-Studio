@@ -77,6 +77,16 @@ pub(super) struct SourceView
 
 impl SourceView
 {
+    /// @brief 채택 자료를 읽지 못하면 이전 조건과 채택값을 화면과 복사 명령에서 함께 제외한다.
+    fn adoption_error(&self) -> Option<&str>
+    {
+        if self.page == Page::History || self.report["adoption"].is_null()
+        {
+            return None;
+        }
+        self.assumptions.error()
+    }
+
     /// @brief 속성 초안의 이탈을 취소하면 기존 출처 페이지와 뒤로 가기 초점을 보존한다.
     pub(super) fn return_focus(&self) -> gpui::FocusHandle
     {
@@ -133,13 +143,24 @@ impl Workspace
             view.history.reopen();
             view.page = page;
             view.notice = None;
+            if page != Page::History && !view.report["adoption"].is_null()
+            {
+                view.assumptions.refresh(&self.project, view.revision, &view.report);
+            }
             if page == Page::Values
             {
                 view.navigation.tabs[0].focus(window, cx);
             }
             if page == Page::Assumptions
             {
-                view.assumptions.heading.focus(window, cx);
+                if view.adoption_error().is_some()
+                {
+                    view.navigation.tabs[1].focus_after_layout(&self.scroll, window, cx);
+                }
+                else
+                {
+                    view.assumptions.heading.focus_after_layout(&self.scroll, window, cx);
+                }
             }
             if page == Page::History
             {
@@ -172,6 +193,17 @@ impl Workspace
         if view.page == Page::History
         {
             return;
+        }
+        if !view.report["adoption"].is_null()
+        {
+            view.assumptions.refresh(&self.project, view.revision, &view.report);
+            if view.adoption_error().is_some()
+            {
+                view.frame = Frame::new();
+                view.notice = None;
+                cx.notify();
+                return;
+            }
         }
         if let Ok(contents) = serde_json::to_string_pretty(&view.report)
         {

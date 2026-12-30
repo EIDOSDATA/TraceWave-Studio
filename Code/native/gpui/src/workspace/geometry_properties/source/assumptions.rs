@@ -39,7 +39,7 @@ pub(super) struct View
 
 impl View
 {
-    /// @brief 출처를 열 때 한 번만 같은 개정의 목표와 직접 입력 근거를 읽는다.
+    /// @brief 출처를 열 때 같은 개정의 목표와 직접 입력 근거를 읽는다.
     pub(super) fn new(
         project: &Project, revision: Uuid, report: &Value, window: &mut Window, cx: &mut Context<Workspace>,
     ) -> Self
@@ -52,6 +52,17 @@ impl View
             show_references: false,
             snapshot: snapshot::read(project, revision, report),
         }
+    }
+
+    /// @brief 개정 원문을 다시 검증하고 실패한 경우에도 사용자가 접은 구간은 유지한다.
+    pub(super) fn refresh(&mut self, project: &Project, revision: Uuid, report: &Value)
+    {
+        self.snapshot = snapshot::read(project, revision, report);
+    }
+
+    pub(super) fn error(&self) -> Option<&str>
+    {
+        self.snapshot.as_ref().err().map(String::as_str)
     }
 
     /// @brief 출처 본문의 수치와 분리해 문헌 조건과 당시 사용자 판단을 나란히 표시한다.
@@ -76,15 +87,9 @@ impl View
             .child(self.toggle(Section::Omitted, &counts, frame, cx))
             .when(self.show_omitted, |panel| panel.child(conditions::omissions(record)))
             .child(conditions::limits(record));
-        match &self.snapshot
+        if let Ok(snapshot) = &self.snapshot
         {
-            Ok(snapshot) => view = view.child(snapshot.render()),
-            Err(reason) =>
-            {
-                view = view.child(div().id("geometry-assumptions-unavailable")
-                    .accessibility_id("geometry-assumptions-unavailable").role(Role::Alert)
-                    .aria_label(reason.clone()).bg(rgb(0xffeeee)).p_2().child(reason.clone()));
-            }
+            view = view.child(snapshot.render());
         }
         view.child(self.toggle(Section::References, "원문 위치와 채택 해시", frame, cx))
             .when(self.show_references, |panel| panel.child(documents::references(record)))

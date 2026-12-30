@@ -26,15 +26,16 @@ impl SourceView
                 .role(if *failed { Role::Alert } else { Role::Status }).aria_label(message.clone())
                 .bg(rgb(if *failed { 0xffeeee } else { 0xeaf3ff })).p_2().child(message.clone())
         });
-        let show_reader = self.page == Page::Values && self.reader.has_document();
+        let error = self.adoption_error();
+        let show_reader = self.page == Page::Values && error.is_none() && self.reader.has_document();
         let frame = self.frame;
         let close = frame.bind(control("geometry-source-close", "속성으로 돌아가기", 48), cx,
             |workspace, window, cx| workspace.close_geometry_source(window, cx));
         let actions = div().flex().flex_wrap().items_center().gap_2()
             .child(section_title("출처와 채택 이력").flex_1().min_w(px(160.)))
             .child(self.focus.track(close))
-            .when(self.picking.is_none(), |bar| bar.child(self.choose_button(evidence, cx)))
-            .when(self.page != Page::History, |bar|
+            .when(self.picking.is_none() && error.is_none(), |bar| bar.child(self.choose_button(evidence, cx)))
+            .when(self.page != Page::History && error.is_none(), |bar|
             {
                 bar.child(self.navigation.copy.track(self.frame.bind(control("geometry-source-copy", "출처 상세 복사", 50), cx,
                     |workspace, _, cx| workspace.copy_geometry_source(cx))))
@@ -63,6 +64,13 @@ impl SourceView
         if self.page == Page::History
         {
             return panel.child(self.history.render(record, self.frame, cx));
+        }
+        if let Some(reason) = error
+        {
+            let message = format!("{reason} 개정 원문을 복구한 뒤 이 탭을 다시 선택하세요.");
+            return panel.child(div().id("geometry-assumptions-unavailable")
+                .accessibility_id("geometry-assumptions-unavailable").role(Role::Alert)
+                .aria_label(message.clone()).bg(rgb(0xffeeee)).p_2().child(message));
         }
         if record.is_null()
         {
