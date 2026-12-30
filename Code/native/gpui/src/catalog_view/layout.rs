@@ -173,6 +173,7 @@ impl Render for CatalogView
         let input_error = match &self.editor
         {
             Some(ReviewEditor::Material(editor)) => editor.message(cx),
+            Some(ReviewEditor::Layer(layer)) => layer.rejection.as_ref().map(|(_, message)| message.clone()),
             _ => None,
         };
         if let Some(error) = self.failure.as_ref().or(input_error.as_ref())

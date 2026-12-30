@@ -115,6 +115,7 @@ impl LayerInput
         {
             ("catalog-layer-map", &self.layer_choices, &self.existing_layer)
         };
+        let editor = self.thickness.entity_id();
         let mut row = div().flex().flex_wrap().gap_1().min_w_0();
         for (index, choice) in choices.iter().enumerate()
         {
@@ -134,6 +135,7 @@ impl LayerInput
                 .child(caption).on_click(cx.listener(move |view, _, _, cx|
                 {
                     if let Some(ReviewEditor::Layer(layer)) = &mut view.editor
+                        && layer.thickness.entity_id() == editor
                     {
                         if material
                         {

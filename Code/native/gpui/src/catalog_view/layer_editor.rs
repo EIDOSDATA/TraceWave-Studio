@@ -18,6 +18,8 @@ pub(super) struct LayerInput
     name: String,
     pub(super) thickness: Entity<Note>,
     pub(super) reason: Entity<Note>,
+    /// @brief 같은 원문을 다시 조회해도 마지막으로 거절한 값과 근거의 위치를 유지한다.
+    pub(super) rejection: Option<(Entity<Note>, String)>,
     existing_layer: Option<Value>,
     material: Option<Value>,
     layer_choices: Vec<Choice>,
@@ -98,7 +100,7 @@ impl CatalogView
         let material_choices = Choice::materials(&context, &mut target);
         self.scroll.set_offset(Default::default());
         self.editor = Some(ReviewEditor::Layer(LayerInput {
-            key, name, thickness, reason, existing_layer, material, layer_choices, material_choices,
+            key, name, thickness, reason, rejection: None, existing_layer, material, layer_choices, material_choices,
             thickness_target, reason_target, review_target: target(), close_target: target(),
         }));
         self.failure = None;
@@ -112,7 +114,7 @@ impl CatalogView
         {
             return;
         }
-        let (Some(ReviewEditor::Layer(edit)), Some(review)) = (&self.editor,&self.review) else
+        let (Some(ReviewEditor::Layer(edit)), Some(review)) = (&mut self.editor,&self.review) else
         {
             return;
         };
@@ -162,12 +164,17 @@ impl CatalogView
             }
             Ok(input)
         })();
-        if result.is_err()
+        edit.rejection = None;
+        if let Err(error) = result
         {
+            self.failure = None;
             invalid.read(cx).focus.clone().focus(window, cx);
+            edit.rejection = Some((invalid, error.to_string()));
             self.scroll.set_offset(Default::default());
+            cx.notify();
+            return;
         }
-        else if let Some((choice, _)) = edit.conflict()
+        if let Some((choice, _)) = edit.conflict()
         {
             self.failure = None;
             choice.target.request();

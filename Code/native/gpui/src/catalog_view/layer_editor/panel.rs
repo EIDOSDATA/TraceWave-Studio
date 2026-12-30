@@ -12,7 +12,7 @@ impl LayerInput
         let fields = div().grid().grid_cols(2).gap_3()
             .child(self.thickness_target.track(scroll, self.thickness.clone()))
             .child(self.reason_target.track(scroll, self.reason.clone()));
-        let mut panel = div().id("catalog-layer-input").accessibility_id("catalog-layer-input")
+        let mut panel = div().id(("catalog-layer-input", self.thickness.entity_id())).accessibility_id("catalog-layer-input")
             .role(Role::Group).aria_label("층 설정").flex().flex_col().gap_2().min_w_0()
             .child(div().flex().items_center().gap_2().flex_wrap()
                 .child(label("catalog-layer-input-name", format!("{} · 층 설정", self.name)))
@@ -55,12 +55,25 @@ impl LayerInput
                 .cursor_pointer().bg(rgb(0xf8fafc)).hover(|style| style.bg(rgb(0xdceaf8)))
                 .focus(|style| style.underline().border_color(rgb(0x125ba3))).child(title)
         };
+        let editor = self.thickness.entity_id();
         let review = button("catalog-review-layer", "층 변경 검토")
             .track_focus(&self.review_target.focus).bg(rgb(0xdceaf8))
-            .on_click(cx.listener(|view, _, window, cx| view.review_layer(window, cx)));
+            .on_click(cx.listener(move |view, _, window, cx|
+            {
+                if matches!(&view.editor, Some(super::ReviewEditor::Layer(layer)) if layer.thickness.entity_id() == editor)
+                {
+                    view.review_layer(window, cx);
+                }
+            }));
         let cancel = button("catalog-close-layer", "이전 후보로 돌아가기")
             .track_focus(&self.close_target.focus)
-            .on_click(cx.listener(|view, _, window, cx| view.request(Destination::Return, window, cx)));
+            .on_click(cx.listener(move |view, _, window, cx|
+            {
+                if matches!(&view.editor, Some(super::ReviewEditor::Layer(layer)) if layer.thickness.entity_id() == editor)
+                {
+                    view.request(Destination::Return, window, cx);
+                }
+            }));
         div().flex().flex_wrap().gap_2()
             .child(self.review_target.track(scroll, review))
             .child(self.close_target.track(scroll, cancel))

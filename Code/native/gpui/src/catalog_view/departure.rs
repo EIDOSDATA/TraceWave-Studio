@@ -186,6 +186,11 @@ impl CatalogView
         {
             editor.focus_input(&review.ports[editor.index], window, cx);
         }
+        else if let Some(ReviewEditor::Layer(editor)) = &self.editor
+            && let Some((input, _)) = &editor.rejection
+        {
+            input.read(cx).focus.clone().focus(window, cx);
+        }
         else
         {
             let input = self.editor_inputs().into_iter().next().unwrap_or(&self.query);
