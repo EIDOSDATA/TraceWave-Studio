@@ -24,8 +24,34 @@ mod tests;
 use values::{criterion_table, decision, estimated_span, frequency_band, frequency_unit, metric, number, quantity,
     recorded, sample_cells, text, verification};
 
+/// @brief 원문과 표본 페이지의 요청을 각각 갱신하고 평가를 다시 열 때는 두 쪽을 함께 교체한다.
+struct PageControls
+{
+    original: Uuid,
+    samples: Uuid,
+}
+
+impl PageControls
+{
+    fn new() -> Self
+    {
+        Self { original: Uuid::new_v4(), samples: Uuid::new_v4() }
+    }
+
+    fn replace_original(&mut self)
+    {
+        self.original = Uuid::new_v4();
+    }
+
+    fn replace_samples(&mut self)
+    {
+        self.samples = Uuid::new_v4();
+    }
+}
+
 pub(super) struct TargetAssessmentView
 {
+    controls: PageControls,
     selected: Option<Uuid>,
     summary: Value,
     page: Value,
@@ -55,6 +81,7 @@ impl TargetAssessmentView
     {
         Self
         {
+            controls: PageControls::new(),
             selected: None,
             summary: Value::Null,
             page: Value::Null,
@@ -96,6 +123,7 @@ impl TargetAssessmentView
     /// @brief 결과가 바뀌면 이전 판정과 원문 표시를 함께 해제한다.
     pub(super) fn reset(&mut self)
     {
+        self.controls = PageControls::new();
         self.selected = None;
         self.pending = None;
         self.summary = Value::Null;
@@ -116,6 +144,12 @@ impl TargetAssessmentView
             Ok(summary) => self.summary = summary,
             Err(error) => self.reject(id, recovery::Request::Summary, error.to_string()),
         }
+    }
+
+    /// @brief 평가 화면에 남아 있는 현재 페이지의 요청만 처리한다.
+    fn readable(&self, tab: super::Tab) -> bool
+    {
+        tab == super::Tab::Targets && self.summary.is_object() && self.draft.is_none()
     }
 
     /// @brief 판정 기록을 읽을 수 없으면 이전 표본을 표시하지 않고 오류 안내로 이동한다.

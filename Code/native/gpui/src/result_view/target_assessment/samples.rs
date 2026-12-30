@@ -44,6 +44,7 @@ impl TargetAssessmentView
         {
             Ok(page) =>
             {
+                self.controls.replace_samples();
                 self.page = page;
                 self.error = None;
             }
@@ -64,6 +65,7 @@ impl TargetAssessmentView
     /// @brief 같은 지표를 다시 선택하면 현재 페이지를 유지하고 다른 지표는 원래 미리보기부터 연다.
     fn criteria(&self, criteria: &[Value], cx: &mut Context<Workspace>) -> Div
     {
+        let request = self.controls.samples;
         div().flex().flex_wrap().gap_2().children(criteria.iter().enumerate().map(|(index, row)|
         {
             let title = metric(&row["metric"]);
@@ -75,12 +77,13 @@ impl TargetAssessmentView
             command(button, cx, move |view, _|
             {
                 let assessment = &mut view.target_assessment;
-                if !assessment.summary.is_object()
+                if !assessment.readable(view.tab) || assessment.controls.samples != request
                 {
                     return None;
                 }
                 if assessment.criterion != index
                 {
+                    assessment.controls.replace_samples();
                     assessment.criterion = index;
                     assessment.page = Value::Null;
                     assessment.error = None;
@@ -92,30 +95,34 @@ impl TargetAssessmentView
 
     fn pages(&self, offset: usize, total: usize, cx: &mut Context<Workspace>) -> Div
     {
+        let request = self.controls.samples;
+        let load = move |start, forward|
+        {
+            move |view: &mut super::super::ResultView, project: &Project|
+            {
+                let assessment = &mut view.target_assessment;
+                if !assessment.readable(view.tab) || assessment.controls.samples != request
+                {
+                    return None;
+                }
+                Some(assessment.load_page(project, &view.detail, start, forward))
+            }
+        };
         let mut row = div().flex().flex_wrap().gap_2();
         if self.page.is_null() && total > 0
         {
             let button = control("target-assessment-all", "전체 표본 보기", 83);
-            row = row.child(self.all_samples.track(command(button, cx, |view, project|
-            {
-                Some(view.target_assessment.load_page(project, &view.detail, 0, true))
-            })));
+            row = row.child(self.all_samples.track(command(button, cx, load(0, true))));
         }
         if offset > 0
         {
             let button = control("target-assessment-prev", "이전 목표 표본", 84);
-            row = row.child(self.previous.track(command(button, cx, move |view, project|
-            {
-                Some(view.target_assessment.load_page(project, &view.detail, offset.saturating_sub(PAGE_SIZE), false))
-            })));
+            row = row.child(self.previous.track(command(button, cx, load(offset.saturating_sub(PAGE_SIZE), false))));
         }
         if let Some(next) = self.page["next_offset"].as_u64()
         {
             let button = control("target-assessment-next", "다음 목표 표본", 85);
-            row = row.child(self.next.track(command(button, cx, move |view, project|
-            {
-                Some(view.target_assessment.load_page(project, &view.detail, next as usize, true))
-            })));
+            row = row.child(self.next.track(command(button, cx, load(next as usize, true))));
         }
         row
     }

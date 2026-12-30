@@ -15,6 +15,7 @@ impl TargetAssessmentView
         {
             Ok(page) =>
             {
+                self.controls.replace_original();
                 self.original = Some(page);
                 self.error = None;
                 Some(self.original_body.handle())
@@ -40,11 +41,17 @@ impl TargetAssessmentView
         };
         let button = control("target-assessment-original-open", label, 67)
             .aria_expanded(self.original.is_some());
-        self.original_button.track(command(button, cx, |view, project|
+        let request = self.controls.original;
+        self.original_button.track(command(button, cx, move |view, project|
         {
             let assessment = &mut view.target_assessment;
+            if !assessment.readable(view.tab) || assessment.controls.original != request
+            {
+                return None;
+            }
             if assessment.original.take().is_some()
             {
+                assessment.controls.replace_original();
                 return Some(assessment.original_button.handle());
             }
             assessment.read_original(project, &view.detail, 0)
@@ -54,6 +61,7 @@ impl TargetAssessmentView
     /// @brief 원문 크기와 관계없이 해시와 문자 범위부터 키보드로 읽을 수 있다.
     pub(super) fn original_panel(&self, original: &Value, cx: &mut Context<Workspace>) -> Div
     {
+        let request = self.controls.original;
         let navigation = [("target-original-prev", "이전 원문", "previous_offset"),
             ("target-original-next", "다음 원문", "next_offset")];
         let controls = navigation.into_iter().enumerate().filter_map(|(index, (id, title, key))|
@@ -62,7 +70,12 @@ impl TargetAssessmentView
             let button = control(id, title, 69 + index as isize);
             Some(self.original_pages[index].track(command(button, cx, move |view, project|
             {
-                view.target_assessment.read_original(project, &view.detail, offset)
+                let assessment = &mut view.target_assessment;
+                if !assessment.readable(view.tab) || assessment.controls.original != request
+                {
+                    return None;
+                }
+                assessment.read_original(project, &view.detail, offset)
             })))
         });
         let body = div().id("target-original-body").accessibility_id("target-original-body").role(Role::Group)

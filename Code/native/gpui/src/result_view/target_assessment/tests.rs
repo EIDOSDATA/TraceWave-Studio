@@ -5,6 +5,26 @@ use super::{layout::revision_notice, review::current_review, samples::{Destinati
 use serde_json::{Value, json};
 use tracewave_core::Error;
 
+/// @brief 한쪽 페이지를 왕복해도 다른 쪽의 명령은 유지되고, 평가 전환은 양쪽 모두 만료시킨다.
+#[test]
+fn assessment_and_page_changes_expire_their_own_requests()
+{
+    let mut controls = super::PageControls::new();
+    let original = controls.original;
+    let samples = controls.samples;
+    controls.replace_original();
+    controls.replace_original();
+    assert_ne!(controls.original, original);
+    assert_eq!(controls.samples, samples);
+    let current = controls.original;
+    controls.replace_samples();
+    assert_ne!(controls.samples, samples);
+    assert_eq!(controls.original, current);
+    let reopened = super::PageControls::new();
+    assert_ne!(reopened.original, controls.original);
+    assert_ne!(reopened.samples, controls.samples);
+}
+
 /// @brief 한 목표의 버전과 자료를 만든 프로젝트 버전은 서로 비교하지 않는다.
 #[test]
 fn historical_target_and_input_revisions_are_independent()

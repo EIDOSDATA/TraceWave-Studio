@@ -102,7 +102,7 @@ impl TargetAssessmentView
         {
             actions = actions.child(review::solver_button(&self.launch, cx));
         }
-        body = body.child(div().id("target-original-area").flex().flex_col().gap_2().child(actions)
+        body = body.child(div().id(format!("target-original-area-{}", self.controls.original)).flex().flex_col().gap_2().child(actions)
             .when_some(self.original.as_ref(), |area, original| area.child(self.original_panel(original, cx))));
         if !loaded
         {
@@ -110,7 +110,7 @@ impl TargetAssessmentView
         }
         body.child(status("target-assessment-preservation",
             "재평가하면 새 판정 기록이 생깁니다. 당시 목표와 결과는 그대로 남습니다.".to_owned()))
-            .child(self.sample_table(report, cx))
+            .child(self.sample_table(report, cx).id(format!("target-assessment-table-{}", self.controls.samples)))
     }
 
     fn list(&self, source: &Value, cx: &mut Context<Workspace>) -> Div
