@@ -41,7 +41,8 @@ impl Jump
             submit(workspace, &input, false, window, cx);
         });
         let number = div().flex().items_center().gap_1().child(entry).child(import.jump_focus[1].track(apply));
-        import.jump_focus[0].track_input(div().flex().flex_col().gap_1()
+        // 번호 입력과 이동·쪽 단추를 같은 표본 선택에 묶는다.
+        import.jump_focus[0].track_input(div().id(("import-sample-controls", field.entity_id())).flex().flex_col().gap_1()
             .child(div().flex().flex_wrap().items_center().gap_2().child(number).child(pager))
             .children(self.alert()))
     }

@@ -97,7 +97,8 @@ impl Draft
             format!("{channel} 검토 표본 {}~{end}번 · 총 {total}개", start + 1)
         };
         let invalid = detail["invalid_value_count"].as_u64().unwrap_or(0);
-        let pager = import.samples.buttons(Page::Sample, start, total, ROWS_PER_PAGE, cx);
+        let target = Page::Sample(self.command, self.channel);
+        let pager = import.samples.buttons(target, start, total, ROWS_PER_PAGE, cx);
         let controls = match &import.jump
         {
             Some(jump) => jump.controls(import, pager, cx),

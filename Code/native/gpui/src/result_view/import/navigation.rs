@@ -104,15 +104,19 @@ impl Pager
                 match table
                 {
                     Page::Header | Page::Pair => import.csv_editor.as_mut()?.move_page(table, next),
-                    Page::Sample | Page::Mapping =>
+                    Page::Sample(..) | Page::Mapping =>
                     {
                         if import.csv_editor.is_some() || import.port_editor.is_some()
                         {
                             return None;
                         }
                         let draft = import.draft.as_mut()?;
-                        if table == Page::Sample
+                        if let Page::Sample(command, channel) = table
                         {
+                            if draft.command != command || draft.channel != channel || draft.samples.page() != offset
+                            {
+                                return None;
+                            }
                             let count = draft.sample_count();
                             let mut offset = draft.samples.page();
                             let focus = import.samples.shift(&mut offset, count, ROWS_PER_PAGE, next)?;
@@ -140,7 +144,7 @@ impl Pager
 pub(super) enum Page
 {
     Mapping,
-    Sample,
+    Sample(uuid::Uuid, [usize; 2]),
     Header,
     Pair,
 }
@@ -152,8 +156,8 @@ impl Page
     {
         match (self, next)
         {
-            (Self::Sample, false) => ("touchstone-preview-prev", "이전 검토 표본"),
-            (Self::Sample, true) => ("touchstone-preview-next", "다음 검토 표본"),
+            (Self::Sample(..), false) => ("touchstone-preview-prev", "이전 검토 표본"),
+            (Self::Sample(..), true) => ("touchstone-preview-next", "다음 검토 표본"),
             (Self::Mapping, false) => ("csv-mapping-prev", "이전 열 대응"),
             (Self::Mapping, true) => ("csv-mapping-next", "다음 열 대응"),
             (Self::Pair, false) => ("csv-edit-prev", "이전 복소 열 쌍"),
