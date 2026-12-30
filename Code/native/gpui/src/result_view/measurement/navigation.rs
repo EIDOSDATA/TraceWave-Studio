@@ -203,12 +203,17 @@ impl MeasurementView
 
     pub(super) fn groups(&self, cx: &mut Context<Workspace>) -> Div
     {
+        let generation = self.record_generation;
         let mut row = div().id("measurement-field-groups").flex().flex_wrap().gap_1();
         for (index, &(_, id, title)) in GROUPS.iter().enumerate()
         {
             let button = selected(control(id, title, 52 + index as isize), title, self.group == index);
             row = row.child(self.navigation.groups[index].track(command(button, cx, move |view, _|
             {
+                if view.tab != crate::result_view::Tab::Measurement || view.measurement.record_generation != generation
+                {
+                    return None;
+                }
                 view.measurement.group = index;
                 view.measurement.field_offset = 0;
                 Some(view.measurement.navigation.groups[index].handle())
@@ -223,11 +228,13 @@ impl MeasurementView
         let mut row = div().flex().flex_wrap().gap_2();
         for (index, (id, title)) in slots.into_iter().enumerate()
         {
+            let generation = self.record_generation;
             let record = self.detail["record_ref"].clone();
             let button = control(id, title, 62 + index as isize);
             row = row.child(self.navigation.capture[index].track(command(button, cx, move |view, _|
             {
-                if view.tab != crate::result_view::Tab::Measurement || view.measurement.detail["record_ref"] != record
+                if view.tab != crate::result_view::Tab::Measurement || view.measurement.record_generation != generation
+                    || view.measurement.detail["record_ref"] != record
                 {
                     return None;
                 }

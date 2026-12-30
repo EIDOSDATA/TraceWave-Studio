@@ -31,6 +31,7 @@ pub(super) struct MeasurementView
     page: Value,
     detail: Value,
     selection: Value,
+    record_generation: Uuid,
     group: usize,
     field_offset: usize,
     notice: Option<(String, bool)>,
@@ -62,7 +63,7 @@ impl MeasurementView
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self
     {
         Self {page:Value::Null,detail:Value::Null,selection:Value::Null,group:2,field_offset:0,notice:None,
-            navigation:Box::new(navigation::Navigation::new(window, cx)),
+            record_generation:Uuid::new_v4(),navigation:Box::new(navigation::Navigation::new(window, cx)),
             editor:None,create_focus:cx.focus_handle().tab_index(47).tab_stop(true),
             alignment:alignment::AlignmentView::new(cx),revise_focus:cx.focus_handle().tab_index(51).tab_stop(true),selected_latest:false}
     }
@@ -109,6 +110,7 @@ impl MeasurementView
 
     fn select(&mut self, project: &Project, reference: Value)
     {
+        self.record_generation = Uuid::new_v4();
         self.detail = Value::Null;
         self.selection = Value::Null;
         self.selected_latest = array(&self.page["items"]).iter()
@@ -203,7 +205,7 @@ impl MeasurementView
         self.page["revision_id"].is_string() && self.page["revision_id"] == self.page["current_revision_id"]
     }
 
-    fn details(&self, cx: &mut Context<Workspace>) -> Div
+    fn details(&self, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
         let summary = &self.detail["summary"];
         let classification = match summary["data_class"].as_str()
@@ -222,7 +224,8 @@ impl MeasurementView
         let pin = self.detail["pin"].clone();
         let name = summary["name"].as_str().unwrap_or_default();
         let revision = self.selection["revision_id"].as_str().unwrap_or_default();
-        let mut detail = div().flex().flex_col().gap_2()
+        // 선택한 기록의 조건과 비교 지정 명령을 같은 조회에 한정한다.
+        let mut detail = div().id(format!("measurement-detail-{}", self.record_generation)).flex().flex_col().gap_2()
             .child(status("measurement-selected", format!("{name} · {classification} · {assessment}")))
             .child(status("measurement-record-revision", format!("기록 생성 개정 {revision}")))
             .child(div().flex().flex_wrap().gap_2().child(control("measurement-open-network","고정 결과 열기", 50)
