@@ -91,7 +91,7 @@ enum PlanStatus
 {
     Empty,
     Checking(Uuid),
-    Ready { input: StudyValues, plan: Box<DesktopStudyPlan> },
+    Ready { command: Uuid, input: StudyValues, plan: Box<DesktopStudyPlan> },
     Saved(Value),
 }
 
@@ -107,6 +107,7 @@ pub(in crate::workspace) struct GridStudy
     recording: StudyRecording,
     criteria: StudyCriteria,
     levels: Vec<Field>,
+    level_controls: Uuid,
     graded_air: bool,
     plan_focus: FocusHandle,
     plan_anchor: ScrollAnchor,
@@ -152,7 +153,7 @@ impl GridStudy
             focus
         });
         Self { revision, condition, name, template, fields, page:StudyPage::Setup, navigation, recording, criteria, levels:vec![first],
-            graded_air, plan_focus, plan_anchor,
+            level_controls: Uuid::new_v4(), graded_air, plan_focus, plan_anchor,
             actions, actions_anchor, _reveal:reveal, status:PlanStatus::Empty, decision:None, error:None, warn_composition:false }
     }
 
@@ -337,33 +338,6 @@ impl Workspace
         cx.notify();
     }
 
-    fn add_study_level(&mut self, window: &mut Window, cx: &mut Context<Self>)
-    {
-        if let Some(study) = self.grid_study.as_mut().filter(|study|
-        {
-            study.levels.len() < levels::PATHS.len() && !study.composing(cx)
-        })
-        {
-            let field = GridStudy::level(study.levels.len(), String::new(), &self.scroll, window, cx);
-            field.focus(window, cx);
-            study.levels.push(field);
-            cx.notify();
-        }
-    }
-
-    fn remove_study_level(&mut self, window: &mut Window, cx: &mut Context<Self>)
-    {
-        if let Some(study) = self.grid_study.as_mut().filter(|study| study.levels.len() > 1 && !study.composing(cx))
-        {
-            study.levels.pop();
-            if let Some(level) = study.levels.last()
-            {
-                level.focus(window, cx);
-            }
-            cx.notify();
-        }
-    }
-
     fn toggle_study_air(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(study) = self.grid_study.as_mut().filter(|study| !study.composing(cx))
@@ -431,7 +405,7 @@ impl Workspace
                     };
                     study.status = match result
                     {
-                        Ok(plan) => PlanStatus::Ready { input, plan: Box::new(plan) },
+                        Ok(plan) => PlanStatus::Ready { command, input, plan: Box::new(plan) },
                         Err(error) =>
                         {
                             study.error = Some(Feedback::operation(&error));
@@ -449,15 +423,22 @@ impl Workspace
         cx.notify();
     }
 
-    fn publish_grid_study(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    /// @brief 새 계획으로 재확인하면 예전 저장 요청으로는 현재 계획을 등록하지 않는다.
+    fn publish_grid_study(&mut self, expected: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(study) = &mut self.grid_study else
+        if self.pane != Pane::GridStudy || self.project.head() != self.project.saved_revision()
+        {
+            return;
+        }
+        let Some(study) = self.grid_study.as_mut().filter(|study|
+            study.decision.is_none() && study.revision == self.project.saved_revision()) else
         {
             return;
         };
         let valid = match &study.status
         {
-            PlanStatus::Ready { input, .. } => study.values(cx).as_ref().is_ok_and(|current| current == input),
+            PlanStatus::Ready { command, input, .. } if *command == expected =>
+                study.values(cx).as_ref().is_ok_and(|current| current == input),
             _ => false,
         };
         if valid

@@ -23,7 +23,7 @@ impl GridStudy
         let draft = needs_input.then(|| self.values(cx));
         let ready = match (&self.status, &draft)
         {
-            (PlanStatus::Ready { input, plan }, Some(Ok(values))) if active && values == input => Some(plan.report()),
+            (PlanStatus::Ready { input, plan, .. }, Some(Ok(values))) if active && values == input => Some(plan.report()),
             _ => None,
         };
         let problem = self.error.as_ref().and_then(|feedback|
@@ -173,10 +173,11 @@ impl GridStudy
             let check = control("grid-study-check", "계획 확인", 64).track_focus(&self.actions[1]);
             actions = actions.child(command(check, cx, Workspace::check_grid_study));
         }
-        if ready
+        if ready && let PlanStatus::Ready { command: checked, .. } = self.status
         {
             let save = primary("grid-study-save", "새 연구 저장", 65).track_focus(&self.actions[2]);
-            actions = actions.child(command(save, cx, Workspace::publish_grid_study));
+            let save = command(save, cx, move |view, window, cx| view.publish_grid_study(checked, window, cx));
+            actions = actions.child(div().id(format!("grid-study-checked-{checked}")).flex().child(save));
         }
         actions
     }
