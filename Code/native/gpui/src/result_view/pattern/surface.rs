@@ -16,6 +16,7 @@ use mesh::Mesh;
 use std::cell::Cell;
 use std::rc::Rc;
 use tracewave_core::RadiationPattern;
+use uuid::Uuid;
 
 /// @brief 3D 망의 반경과 색은 지향성·이득의 절대 최댓값을 눈금에 더하지 않는다.
 pub(super) fn scale(decibels: bool) -> String
@@ -66,7 +67,7 @@ impl SurfaceView
     /// @brief 실제 기록과 연결한 화면에만 조작 도구와 범례를 표시한다.
     pub(super) fn render(
         &self, pattern: Rc<RadiationPattern>, marker: [usize; 2], decibels: bool,
-        name: &str, focus: &FocusHandle, cx: &mut Context<Workspace>,
+        name: &str, focus: &FocusHandle, request: Uuid, cx: &mut Context<Workspace>,
     ) -> Div
     {
         let floor = decibels.then_some(FLOOR_DB);
@@ -83,13 +84,13 @@ impl SurfaceView
             pattern.theta_deg.len(), pattern.phi_deg.len(), pattern.theta_deg[theta], pattern.phi_deg[phi], self.camera.percent);
         let record = mesh.record;
         let camera = self.camera;
-        panel.child(self.controls(cx))
+        panel.child(self.controls(request, cx))
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child(status("radiation-surface-direction", direction).text_color(rgb(0x1157b3)))
                 .child(status("radiation-surface-camera", format!("정투영 · 회전 {}° · 고도 {}°", camera.yaw, camera.pitch)))
                 .child(status("radiation-surface-zoom", format!("배율 {}%", camera.percent)))
                 .child(status("radiation-surface-edges", format!("격자 선분 {}개", pattern.surface_edges().count()))))
-            .child(chart(pattern, Rc::new(mesh), caption, focus, cx))
+            .child(chart(pattern, Rc::new(mesh), caption, focus, request, cx))
             .child(legend::render(record, decibels, name, absolute))
             .child(status("radiation-surface-basis", "X 빨강 · Y 초록 · Z 파랑 · 점은 선택한 NF2FF 기록 방향".to_owned()))
             .child(div().id("radiation-surface-help").accessibility_id("radiation-surface-help")
@@ -100,9 +101,9 @@ impl SurfaceView
     }
 
     /// @brief 한 도구 모음 안에서 회전·확대·초기화 순서로 이동한 뒤 차트에 진입한다.
-    fn controls(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
+    fn controls(&self, request: Uuid, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        div().id("radiation-surface-tools").accessibility_id("radiation-surface-tools")
+        div().id(format!("radiation-surface-tools-{request}")).accessibility_id("radiation-surface-tools")
             .role(Role::Group).aria_label("3D 보기 조절").tab_group().tab_index(48).tab_stop(false)
             .flex().flex_wrap().gap_1()
             .children(TOOLS.into_iter().enumerate().map(|(index, (id, title, motion))|
@@ -110,7 +111,10 @@ impl SurfaceView
                 let button = control(id, title, index as isize).px_1().py_1().text_sm();
                 self.tools[index].track(command(button, cx, move |view, _|
                 {
-                    view.pattern.surface.camera.apply(motion);
+                    if view.pattern.show_surface && view.pattern.accepts(view.tab, request)
+                    {
+                        view.pattern.surface.camera.apply(motion);
+                    }
                     None
                 }))
             }))
@@ -119,7 +123,7 @@ impl SurfaceView
 
 /// @brief 사용자가 보는 좌표에서만 직접 표본을 선택하고 일반 스크롤은 작업대에 남긴다.
 fn chart(
-    pattern: Rc<RadiationPattern>, mesh: Rc<Mesh>, caption: String, focus: &FocusHandle, cx: &mut Context<Workspace>,
+    pattern: Rc<RadiationPattern>, mesh: Rc<Mesh>, caption: String, focus: &FocusHandle, request: Uuid, cx: &mut Context<Workspace>,
 ) -> Stateful<Div>
 {
     let bounds = Rc::new(Cell::new(None));
@@ -127,23 +131,31 @@ fn chart(
     let points = mesh.clone();
     let source = pattern.clone();
     let target = focus.clone();
-    div().id("radiation-surface-chart").accessibility_id("radiation-surface-chart")
+    let active = move |workspace: &Workspace|
+    {
+        workspace.visible_results().is_some_and(|(view, _)|
+        {
+            view.pattern.show_surface && view.pattern.accepts(view.tab, request)
+        })
+    };
+    div().id(format!("radiation-surface-chart-{request}")).accessibility_id("radiation-surface-chart")
         .role(Role::Image).aria_label(caption).track_focus(focus).w_full().h(px(350.)).overflow_hidden()
         .bg(rgb(0xf8fafc)).border_1().border_color(rgb(0xd5deea))
         .focus(|style| style.border_color(rgb(0x1464ce)))
-        .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, _, cx|
+        .on_key_down(cx.listener(move |workspace, event: &KeyDownEvent, _, cx|
         {
-            if !event.keystroke.modifiers.modified() && let Some(motion) = Motion::from_key(&event.keystroke.key)
+            if active(workspace) && !event.keystroke.modifiers.modified()
+                && let Some(motion) = Motion::from_key(&event.keystroke.key)
             {
                 workspace.update_results(|view, _| view.pattern.surface.camera.apply(motion));
                 cx.stop_propagation();
                 cx.notify();
             }
         }))
-        .on_scroll(cx.listener(|workspace, event: &ScrollEvent, _, cx|
+        .on_scroll(cx.listener(move |workspace, event: &ScrollEvent, _, cx|
         {
             let delta = event.delta.pixel_delta(px(20.)).y;
-            if event.modifiers.control && !event.modifiers.alt && delta != px(0.)
+            if active(workspace) && event.modifiers.control && !event.modifiers.alt && delta != px(0.)
             {
                 let motion = if delta > px(0.)
                 {
@@ -160,7 +172,7 @@ fn chart(
         }))
         .on_click(cx.listener(move |workspace, event: &ClickEvent, window, cx|
         {
-            if let ClickEvent::Mouse(event) = event && let Some(area) = bounds.get()
+            if active(workspace) && let ClickEvent::Mouse(event) = event && let Some(area) = bounds.get()
             {
                 if let Some([theta, phi]) = points.pick(area, event.up.position)
                 {

@@ -149,7 +149,7 @@ impl PatternView
         let decibels = self.decibels;
         if self.show_surface
         {
-            return area.child(self.surface.render(draw, marker, decibels, name, &self.chart_focus, cx));
+            return area.child(self.surface.render(draw, marker, decibels, name, &self.chart_focus, self.request, cx));
         }
         let [theta, phi] = marker;
         let scale = scale_text(decibels, pattern.peak_dbi);
