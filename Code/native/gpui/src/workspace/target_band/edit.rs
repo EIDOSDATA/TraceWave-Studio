@@ -8,6 +8,7 @@ use tracewave_core::{Error, Result};
 use uuid::Uuid;
 
 pub(super) mod diagnostics;
+mod frequency;
 mod review;
 
 const UNITS: [(&str, f64); 4] = [("Hz", 1.0), ("kHz", 1e3), ("MHz", 1e6), ("GHz", 1e9)];
@@ -24,40 +25,19 @@ struct QuantityDraft
 impl QuantityDraft
 {
     /// @brief 수치 편집 전에는 새 표시 단위로 환산하고 변경 요청에는 단위만 기록한다.
-    fn select_unit(&mut self, (unit, scale): (&str, f64), cx: &mut Context<Workspace>) -> Result<()>
+    fn select_unit(&mut self, display: (&str, f64), cx: &mut Context<Workspace>) -> Result<()>
     {
         let entered = self.input.read(cx).committed_value().map(str::trim)
             .ok_or(Error::Schema("입력 조합을 마친 뒤 표시 단위를 선택하십시오."))?;
-        if entered == self.unchanged_value && !self.initial.is_empty()
+        let (displayed, replace) = frequency::change_display(
+            &self.initial, &self.original_unit, &self.unchanged_value, entered, display,
+        )?;
+        if replace
         {
-            let displayed = if unit == self.original_unit
-            {
-                self.initial.clone()
-            }
-            else
-            {
-                let original_scale = UNITS.iter().find_map(|(name, scale)| (*name == self.original_unit).then_some(*scale))
-                    .ok_or(Error::Unit("저장 주파수의 표시 단위를 읽을 수 없습니다."))?;
-                let number = self.initial.parse::<f64>().map_err(|_| Error::Unit("저장 주파수의 수치를 읽을 수 없습니다."))?;
-                // @brief 작은 배율의 근삿값을 곱하는 대신 두 단위 간의 정수 배율을 사용한다.
-                let converted = if original_scale < scale
-                {
-                    number / (scale / original_scale)
-                }
-                else
-                {
-                    number * (original_scale / scale)
-                };
-                if !converted.is_finite() || (number != 0.0 && converted == 0.0)
-                {
-                    return Err(Error::Unit("선택한 단위로 저장 주파수를 표시할 수 없습니다."));
-                }
-                converted.to_string()
-            };
             self.input.update(cx, |input, cx| input.replace_value(&displayed, cx));
-            self.unchanged_value = displayed;
         }
-        self.unit = unit.to_owned();
+        self.unchanged_value = displayed;
+        self.unit = display.0.to_owned();
         Ok(())
     }
 }

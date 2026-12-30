@@ -41,7 +41,7 @@ fn field_message(error: &str, path: &str, index: Option<usize>) -> String
         "목표의 지정 안 함/미정/직접 입력을 선택하십시오." => "지정 안 함, 미정, 직접 입력 중 하나를 선택하십시오.",
         _ => detail,
     };
-    if let Some(title) = title
+    if let Some(title) = title.filter(|name| !message.starts_with(name.as_str()))
     {
         return format!("{prefix}{title} · {message}");
     }
@@ -153,6 +153,8 @@ mod tests
         assert_eq!(super::field_message(error, "sampling.explicit", Some(1)),
             "E_UNIT 명시 표본 2번 · 유한한 숫자를 입력하십시오.");
         assert_eq!(super::field_message(error, "sampling.explicit", None), error);
+        let range = "E_SCHEMA 기준 주파수는 목표 대역 안에 있어야 합니다.";
+        assert_eq!(super::field_message(range, "band.reference.value", None), range);
     }
 
     /// @brief 별도 입력인 표본 개수나 관측 주파수를 대역 주파수로 처리하지 않는다.
