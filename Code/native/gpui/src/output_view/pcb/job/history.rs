@@ -73,29 +73,17 @@ fn artifact_row(item: &Value, artifact: &Value, index: usize) -> Row
 }
 
 /// @brief 해시가 등록됐다는 사실과 사용자 컴퓨터의 실제 재검수·수신 결과를 구분한다.
-pub(super) fn contents(item: &Value, details: bool) -> Div
+pub(super) fn contents(item: &Value) -> Div
 {
     let files = rows(&item["result"]["artifacts"]);
-    let mut area = div().w_full().min_w_0().flex().flex_col().gap_2()
+    let area = div().w_full().min_w_0().flex().flex_col().gap_2()
         .child(label("pcb-job-record-scope",scope(item)).p_2().bg(rgb(0xf4f7fb)));
     if files.is_empty()
     {
         return area;
     }
     let entries = files.iter().enumerate().map(|(index,file)| artifact_row(item,file,index)).collect();
-    area = area.child(table::render("pcb-job-record-files","이 작업에서 등록한 파일과 검수 근거",entries))
+    area.child(table::render("pcb-job-record-files","이 작업에서 등록한 파일과 검수 근거",entries))
         .child(label("pcb-job-record-limits",
-            "등록된 SHA-256 앞 10자입니다. 전체 값은 개정과 해시에서 확인하십시오. 형식 검수만으로 제조 적합성이나 수신 성공을 판정하지 않습니다.".to_owned()));
-    if details
-    {
-        for (index, file) in files.iter().enumerate()
-        {
-            if let (Some(uri),Some(hash)) = (file["uri"].as_str(),file["sha256"].as_str())
-            {
-                let name = uri.rsplit('/').next().unwrap_or(uri);
-                area = area.child(label(format!("output-artifact-sha-{index}"),format!("{name} SHA-256 {hash}")));
-            }
-        }
-    }
-    area
+            "등록된 SHA-256 앞 10자입니다. 전체 값은 개정과 해시에서 확인하십시오. 형식 검수만으로 제조 적합성이나 수신 성공을 판정하지 않습니다.".to_owned()))
 }

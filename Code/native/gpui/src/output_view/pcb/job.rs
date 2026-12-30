@@ -132,6 +132,6 @@ impl OutputView
         {
             return None;
         }
-        Some(history::contents(&self.detail, self.details_open))
+        Some(history::contents(&self.detail))
     }
 }

@@ -222,11 +222,6 @@ impl OutputView
                     format!("{name} · {bytes} 바이트")
                 };
                 view = view.child(label(format!("output-artifact-{index}"),title));
-                if (drawing || step || cam || self.mode == Mode::Pcb) && self.details_open
-                    && let Some(digest) = artifact["sha256"].as_str()
-                {
-                    view = view.child(label(format!("output-artifact-sha-{index}"),format!("{name} SHA-256 {digest}")));
-                }
             }
         }
         let bodies = report.get("bodies").unwrap_or(&report["verification"]["bodies"]);
@@ -237,13 +232,45 @@ impl OutputView
                 body["label"].as_str().unwrap_or("출력 바디"))));
         }
         view.child(omissions(&item["omissions"]))
-            .child(control("output-toggle-evidence","개정과 해시",182).aria_expanded(self.details_open)
-                .on_click(action(cx, |view, _, _|
+            .child(self.record_evidence(drawing || step || cam || self.mode == Mode::Pcb, cx))
+    }
+
+    /// @brief 같은 보존 기록의 단추에서만 상세를 바꾸고 열린 근거의 처음으로 돌아온다.
+    fn record_evidence(&self, show_files: bool, cx: &mut Context<Workspace>) -> Div
+    {
+        let item = &self.detail;
+        let result = &item["result"];
+        let report = &item["report"];
+        let visit = self.visit.id();
+        let open = self.details_open;
+        let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
+        {
+            let scroll = workspace.scroll.clone();
+            let focus = workspace.edit_output(|view, _|
+            {
+                if view.visit.id() != visit || view.detail.is_null() || view.details_open != open
+                    || !view.evidence_focus.handle().is_rendered(window)
                 {
-                    view.details_open = !view.details_open;
-                    Ok(())
-                })))
-            .when(self.details_open,|view| view
+                    return None;
+                }
+                view.details_open = !open;
+                view.evidence_focus.reveal_after_layout(&scroll);
+                Some(view.evidence_focus.handle())
+            }).flatten();
+            if let Some(handle) = focus
+            {
+                handle.focus(window, cx);
+                cx.notify();
+            }
+        }));
+        let click = activate.clone();
+        let button = control("output-toggle-evidence", "개정과 해시", 182)
+            .aria_expanded(open).track_focus(&self.evidence_focus.handle())
+            .on_click(move |_, window, cx| click(&(), window, cx))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx));
+        let mut evidence = div().id(format!("output-evidence-{visit}")).min_w_0().flex().flex_col().gap_2()
+            .child(div().flex().child(button))
+            .when(open, |view| view
                 .child(label("output-record-revision",format!("개정 {}",item["snapshot"]["revision_id"].as_str().unwrap_or("미기록"))))
                 .child(label("output-record-manifest",format!("매니페스트 SHA-256 {}",
                     item["manifest_sha256"].as_str().or_else(|| result["source_manifest_sha256"].as_str()).unwrap_or("미기록"))))
@@ -258,7 +285,19 @@ impl OutputView
                 .when_some(report["verification"]["reader"].as_str(),|view,reader|
                 {
                     view.child(label("output-step-reader",format!("별도 읽기 도구 {reader}")))
-                }))
+                }));
+        if open && show_files
+        {
+            for (index, file) in rows(&result["artifacts"]).iter().enumerate()
+            {
+                if let (Some(uri), Some(hash)) = (file["uri"].as_str(), file["sha256"].as_str())
+                {
+                    let name = uri.rsplit('/').next().unwrap_or(uri);
+                    evidence = evidence.child(label(format!("output-artifact-sha-{index}"), format!("{name} SHA-256 {hash}")));
+                }
+            }
+        }
+        self.evidence_focus.track_input(evidence)
     }
 }
 
