@@ -1,5 +1,6 @@
 //! @brief 제조 한계에서 물리 수량과 원래 출처를 유지하며 표시 단위만 바꾼다.
 
+use super::editor::Edit;
 use super::super::{Workspace, control, field, label, project_choices, project_field, rows, section_title, text, uuid};
 use crate::{note::Note, workspace::named_control};
 use gpui::{Context, Div, Entity, FocusHandle, Role, Window, div, prelude::*, rgb};
@@ -54,6 +55,7 @@ impl UnitDraft
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
+        let command = self.command;
         let units = self.units.iter().enumerate().map(|(index, (unit, handle))| {
             let selected = *unit == self.selected;
             let unit = unit.clone();
@@ -61,9 +63,10 @@ impl UnitDraft
                 .role(Role::RadioButton).track_focus(handle).aria_selected(selected)
                 .aria_toggled(if selected { gpui::accesskit::Toggled::True } else { gpui::accesskit::Toggled::False })
                 .when(selected, |button| button.bg(rgb(0xdceaf8)))
-                .on_click(cx.listener(move |view, _, _, cx| view.select_manufacturing_unit(&unit, cx)))
+                .on_click(cx.listener(move |view, _, _, cx| view.select_manufacturing_unit(command, &unit, cx)))
         });
-        div().w_full().flex().flex_col().gap_2().child(section_title("제조 한계 표시 단위 변경"))
+        let form = div().id(format!("manufacturing-unit-{command}")).w_full().flex().flex_col().gap_2()
+            .child(section_title("제조 한계 표시 단위 변경"))
             .child(label("manufacturing-unit-limit", self.title.clone()))
             .child(label("manufacturing-unit-current", format!("저장 표시 단위 · {}", self.original)))
             .child(div().id("manufacturing-unit-options").accessibility_id("manufacturing-unit-options")
@@ -73,9 +76,10 @@ impl UnitDraft
                 .role(Role::Alert).aria_label(error.to_owned()).child(error.to_owned())))
             .child(div().flex().gap_2()
                 .child(control("manufacturing-unit-apply", "표시 단위 적용", 91)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_manufacturing_draft(window, cx))))
+                    .on_click(cx.listener(move |view, _, window, cx| view.apply_manufacturing_draft(Edit::Unit(command), window, cx))))
                 .child(control("manufacturing-unit-cancel", "취소", 92)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_manufacturing_unit(window, cx)))))
+                    .on_click(cx.listener(move |view, _, window, cx| view.cancel_manufacturing_unit(command, window, cx)))));
+        div().w_full().child(form)
     }
 }
 
@@ -99,9 +103,10 @@ impl Workspace
         }
     }
 
-    fn select_manufacturing_unit(&mut self, unit: &str, cx: &mut Context<Self>)
+    fn select_manufacturing_unit(&mut self, command: Uuid, unit: &str, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
+            && view.accepts_edit(Edit::Unit(command))
         {
             if let Some(draft) = &mut view.unit
             {
@@ -112,9 +117,10 @@ impl Workspace
         }
     }
 
-    fn cancel_manufacturing_unit(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    fn cancel_manufacturing_unit(&mut self, command: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
+            && view.accepts_edit(Edit::Unit(command))
         {
             view.unit = None;
             view.error = None;

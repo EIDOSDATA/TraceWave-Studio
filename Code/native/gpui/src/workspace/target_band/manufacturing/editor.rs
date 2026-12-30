@@ -12,6 +12,13 @@ mod feedback;
 #[cfg(test)]
 mod tests;
 
+/// @brief 제조 규칙 전체 편집과 한계 하나의 표시 단위 변경은 서로 다른 명령이다.
+pub(super) enum Edit
+{
+    Rules(Uuid),
+    Unit(Uuid),
+}
+
 pub(super) struct Draft
 {
     record: Option<Uuid>,
@@ -70,14 +77,16 @@ impl Draft
 
     pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
     {
+        let command = self.command;
         let title = if self.record.is_some() { "제조 규칙 편집" } else { "새 제조 규칙" };
         let limits = self.limits.iter().enumerate().map(|(index, (key, limit))|
         {
-            limit.render(key, tab(index), move |view, mode, window, cx| view.set_manufacturing_limit_mode(index, mode, window, cx), cx)
+            limit.render(key, tab(index), move |view, mode, window, cx| view.set_manufacturing_limit_mode(command, index, mode, window, cx), cx)
                 .when_some(self.limit_alert(key, limit, cx), |card, alert| card.border_color(rgb(0x942b1b)).child(alert))
         });
         let cards = div().flex().flex_wrap().gap_2().children(limits);
-        div().w_full().flex().flex_col().gap_2()
+        // 같은 규칙을 다시 열어도 지난 편집기의 접근성 요소를 재사용하지 않는다.
+        let form = div().id(format!("manufacturing-edit-{command}")).w_full().flex().flex_col().gap_2()
             .child(section_title(title).anchor_scroll(Some(self.heading.clone()))).child(self.name.clone())
             .when_some(self.text_alert("name", &self.name, cx), |panel, alert| panel.child(alert))
             .child(self.version.clone())
@@ -91,9 +100,10 @@ impl Draft
                     .child(crate::workspace::input_review::input_detail(error).to_owned())))
                 .child(div().flex().gap_2()
                     .child(control("manufacturing-draft-apply", "제조 규칙 적용", 121)
-                        .on_click(cx.listener(|view, _, window, cx| view.apply_manufacturing_draft(window, cx))))
+                        .on_click(cx.listener(move |view, _, window, cx| view.apply_manufacturing_draft(Edit::Rules(command), window, cx))))
                     .child(control("manufacturing-draft-cancel", "취소", 122)
-                        .on_click(cx.listener(|view, _, window, cx| view.cancel_manufacturing_draft(window, cx))))))
+                        .on_click(cx.listener(move |view, _, window, cx| view.cancel_manufacturing_draft(command, window, cx))))));
+        div().w_full().child(form)
     }
 }
 
@@ -104,6 +114,17 @@ fn tab(index: usize) -> isize
 
 impl Manufacturing
 {
+    /// @brief 현재 표시한 편집기와 일치하는 명령만 허용한다. 적용 후에는 저장 경로만 남긴다.
+    pub(super) fn accepts_edit(&self, edit: Edit) -> bool
+    {
+        match (&self.draft, &self.unit, &self.pending, edit)
+        {
+            (Some(draft), None, None, Edit::Rules(command)) => draft.command == command,
+            (None, Some(unit), None, Edit::Unit(command)) => unit.command == command,
+            _ => false,
+        }
+    }
+
     pub(in crate::workspace::target_band) fn editing(&self) -> bool
     {
         self.draft.is_some() || self.unit.is_some() || self.pending.is_some()
@@ -146,6 +167,7 @@ impl Workspace
     pub(super) fn begin_manufacturing_draft(&mut self, create: bool, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
+            && !view.editing()
         {
             let result = (|| {
                 let saved = uuid(&view.report["revision_id"]).ok_or(Error::Integrity("제조 규칙의 저장 개정이 없습니다."))?;
@@ -174,9 +196,10 @@ impl Workspace
         }
     }
 
-    pub(super) fn apply_manufacturing_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn apply_manufacturing_draft(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
+            && view.accepts_edit(edit)
         {
             let result = (|| {
                 let saved = uuid(&view.report["revision_id"]).ok_or(Error::Integrity("제조 규칙의 저장 개정이 없습니다."))?;
@@ -220,9 +243,10 @@ impl Workspace
         }
     }
 
-    pub(super) fn cancel_manufacturing_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn cancel_manufacturing_draft(&mut self, command: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
+            && view.accepts_edit(Edit::Rules(command))
         {
             if let Some(draft) = view.draft.take()
             {
@@ -235,9 +259,11 @@ impl Workspace
         }
     }
 
-    fn set_manufacturing_limit_mode(&mut self, index: usize, mode: LimitMode, window: &mut Window, cx: &mut Context<Self>)
+    fn set_manufacturing_limit_mode(&mut self, command: Uuid, index: usize, mode: LimitMode, window: &mut Window, cx: &mut Context<Self>)
     {
-        if let Some(draft) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut()).and_then(|view| view.draft.as_mut())
+        if let Some(view) = self.target_band.as_mut().and_then(|band| band.manufacturing.as_mut())
+            && view.accepts_edit(Edit::Rules(command))
+            && let Some(draft) = &mut view.draft
         {
             if let Some((_, limit)) = draft.limits.get_mut(index)
             {
