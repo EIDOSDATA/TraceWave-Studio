@@ -11,15 +11,20 @@ impl ConditionsView
     /// @brief 작업 영역의 폭에 관계없이 입력 엔티티와 선택 목록을 한 번만 렌더링한다.
     pub(in crate::workspace) fn render(
         &mut self, saved_is_current: bool, execution: Option<&SolverExecution>, window: &Window, cx: &mut Context<Workspace>,
-    ) -> (Stateful<Div>, Div)
+    ) -> (Stateful<Div>, Div, Option<Stateful<Div>>)
     {
-        if let Some(draft) = &mut self.grid_draft
+        let (editor, actions) = if let Some(draft) = &mut self.grid_draft
         {
             draft.prepare_boundary(window);
+            let (fields, actions) = draft.render(self.error.as_deref(), cx);
+            (Some(fields), Some(actions))
         }
+        else
+        {
+            (self.editor(cx), None)
+        };
         let saved = rows(&self.report["saved"]);
         let selected = self.selected.and_then(|id| saved.iter().find(|item| uuid(&item["id"]) == Some(id)));
-        let editor = self.editor(cx);
         let mut sidebar = self.properties(selected, editor.is_some(), saved_is_current);
         let mut body = div().id("solver-conditions-body").w_full().min_w_0().flex().flex_col().gap_3();
         if editor.is_none() && self.error.is_none() && !saved.is_empty()
@@ -53,14 +58,14 @@ impl ConditionsView
         }
         if let Some(editor) = editor
         {
-            return (body.child(editor), sidebar);
+            return (body.child(editor), sidebar, actions);
         }
         if let Some(error) = &self.error
         {
             let alert = div().id("solver-conditions-error").accessibility_id("solver-conditions-error")
                 .role(Role::Alert).aria_label(error.clone()).child(error.clone())
                 .p_2().bg(rgb(0xffefed)).text_color(rgb(0x91251e));
-            return (body.child(alert), sidebar);
+            return (body.child(alert), sidebar, None);
         }
 
         let controls = saved_is_current && !self.target_comparison.is_open() && !self.historical.is_open();
@@ -93,7 +98,7 @@ impl ConditionsView
         {
             body = body.child(self.creation.button(cx));
         }
-        (body, sidebar)
+        (body, sidebar, None)
     }
 
     /// @brief 본문과 속성에서 함께 표시할 수 있는 조회 범위만 허용한다.
@@ -118,7 +123,6 @@ impl ConditionsView
     {
         let error = self.error.as_deref();
         self.creation.render(cx)
-            .or_else(|| self.grid_draft.as_ref().map(|draft| draft.render(error, cx)))
             .or_else(|| self.termination_draft.as_ref().map(|draft| draft.render(error, cx)))
             .or_else(|| self.field_draft.as_ref().map(|draft| draft.render(error, cx)))
             .or_else(|| self.radiation_draft.as_ref().map(|draft| draft.render(error, cx)))

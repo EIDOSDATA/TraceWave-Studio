@@ -2,9 +2,9 @@
 
 use super::{Workspace, control, label, rows, section_title, text, uuid};
 use crate::note::Note;
-use crate::workspace::{FocusTarget, TargetDeparture, input_review::Comparison, scroll_focus};
+use crate::workspace::{FocusTarget, TargetDeparture, input_review::Comparison};
 use super::departure::AppliedInput;
-use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollAnchor, ScrollHandle, Subscription, Window,
+use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollHandle, Stateful, Window,
     div, prelude::*, px};
 use serde_json::Value;
 use tracewave_core::{DesktopGridSettings, Error, MoveReceipt, Project, Result};
@@ -51,8 +51,6 @@ pub(super) struct GridDraft
     boundary: BoundaryDraft,
     local: LocalMeshDraft,
     apply_focus: FocusHandle,
-    actions: ScrollAnchor,
-    _scroll: Subscription,
 }
 
 impl GridDraft
@@ -72,12 +70,10 @@ impl GridDraft
         let air = AirDraft::new(&record["settings"]["mesh_policy"], window, cx);
         let symmetry = SymmetryDraft::new(&record["settings"]["symmetry_plane"], window, cx);
         let boundary = BoundaryDraft::new(&record["settings"]["boundary_conditions"], window, cx)?;
-        let local = LocalMeshDraft::new(rows(&record["settings"]["local_mesh"]), targets, scroll.clone(), cx);
+        let local = LocalMeshDraft::new(rows(&record["settings"]["local_mesh"]), targets, scroll, cx);
         let apply_focus = cx.focus_handle().tab_index(90).tab_stop(true);
-        let actions = ScrollAnchor::for_handle(scroll);
-        let reveal = scroll_focus(&apply_focus, &actions, window, cx);
         Ok(Self { revision, source, source_name: text(&record["name"]).to_owned(), command: Uuid::new_v4(), inputs, air, symmetry, boundary,
-            initial, input_focus, rejected: None, local, apply_focus, actions, _scroll: reveal })
+            initial, input_focus, rejected: None, local, apply_focus })
     }
 
     /// @brief 입력 중인 문자를 확정하기 전에 편집 항목을 숨기거나 초안을 닫지 않는다.
@@ -124,7 +120,8 @@ impl GridDraft
         })
     }
 
-    pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
+    /// @brief 격자 편집 필드와 고정 명령 영역에 같은 초안의 진단만 표시한다.
+    pub(super) fn render(&self, error: Option<&str>, cx: &mut Context<Workspace>) -> (Div, Stateful<Div>)
     {
         let error = error.filter(|_|
         {
@@ -133,7 +130,7 @@ impl GridDraft
                 self.review_input(cx).is_some_and(|input| input.comparisons == *rows)
             })
         });
-        div().flex().flex_col().gap_2()
+        let body = div().flex().flex_col().gap_2()
             .child(label("solver-grid-source", format!("새 격자 조건 · 기준 조건 {}", self.source_name)))
             .child(self.field(0, error))
             .child(div().flex().flex_wrap().gap_2().children((1..FIELDS.len()).map(|index|
@@ -147,18 +144,17 @@ impl GridDraft
             .child(label("solver-grid-estimate-policy",
                 "셀 수와 메모리는 저장 후 미리보기에서 추정합니다. 격자 설정만으로 수렴이나 RF 정확도를 판정할 수 없습니다.".to_owned())
                 .bg(gpui::rgb(0xfff6e6)).p_2())
-            .children(feedback::other(error))
-            .child(div().id("solver-grid-actions").anchor_scroll(Some(self.actions.clone())).flex().gap_2()
-                .child(control("solver-grid-apply", "새 조건 적용", 90).track_focus(&self.apply_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_grid_draft(window, cx))))
-                .child(control("solver-grid-cancel", "취소", 91)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_grid_draft(window, cx)))))
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape"
-                {
-                    view.escape_grid_draft(window, cx);
-                }
-            }))
+            .on_key_down(cx.listener(Workspace::grid_draft_key));
+        let actions = div().id("solver-grid-actions").accessibility_id("solver-grid-actions")
+            .role(Role::Group).aria_label("격자 조건 편집").flex_none().w_full().flex().items_center()
+            .gap_2().px_3().py_2().bg(gpui::rgb(0xffffff)).border_t_1().border_color(gpui::rgb(0xd5deea))
+            .child(control("solver-grid-apply", "새 조건 적용", 90).track_focus(&self.apply_focus).flex_none()
+                .on_click(cx.listener(|view, _, window, cx| view.apply_grid_draft(window, cx))))
+            .child(control("solver-grid-cancel", "취소", 91).flex_none()
+                .on_click(cx.listener(|view, _, window, cx| view.cancel_grid_draft(window, cx))))
+            .when_some(feedback::other(error), |bar, notice| bar.child(div().flex_1().min_w_0().child(notice)))
+            .on_key_down(cx.listener(Workspace::grid_draft_key));
+        (body, actions)
     }
 
     fn focus_error(&mut self, error: &Error, window: &mut Window, cx: &mut Context<Workspace>) -> String
@@ -193,6 +189,15 @@ impl GridDraft
 
 impl Workspace
 {
+    /// @brief 본문과 고정 명령 영역에서 같은 순서로 국부 편집과 전체 초안을 닫는다.
+    fn grid_draft_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>)
+    {
+        if event.keystroke.key == "escape"
+        {
+            self.escape_grid_draft(window, cx);
+        }
+    }
+
     pub(super) fn open_grid_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(view) = &mut self.conditions else
