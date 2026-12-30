@@ -33,7 +33,13 @@ impl Target
     /// @brief 실제 단추가 있는 위치를 접근성과 키보드 탐색에 함께 사용한다.
     pub(super) fn track(&self, button: Stateful<Div>) -> Stateful<Div>
     {
-        button.track_focus(&self.focus).anchor_scroll(Some(self.anchor.clone()))
+        self.track_choice(button, true)
+    }
+
+    /// @brief 선택 목록에서는 현재 항목만 Tab으로 방문하고 다른 항목은 방향키로 이동한다.
+    pub(super) fn track_choice(&self, button: Stateful<Div>, selected: bool) -> Stateful<Div>
+    {
+        button.track_focus(&self.focus.clone().tab_stop(selected)).anchor_scroll(Some(self.anchor.clone()))
     }
 }
 

@@ -52,6 +52,10 @@ impl EnvironmentView
         {
             self.reveal_candidate(self.tab_focus[index].clone(), window, cx);
         }
+        else if self.section == Section::Diagnosis
+        {
+            self.restore_record(window, cx);
+        }
         cx.notify();
     }
 
@@ -124,7 +128,16 @@ impl EnvironmentView
             .when(self.can_close() && !self.runtime.dirty(), |panel|
             {
                 let generation = self.probe.generation();
-                let button = control_frame_base(format!("environment-close-{generation}"), "환경 진단 닫기", 5)
+                // 기록이 있을 때에는 탭에서 선택한 기록과 작업자로 바로 진입한다.
+                let order = if self.section == Section::Diagnosis && self.diagnosis.latest().is_some()
+                {
+                    24
+                }
+                else
+                {
+                    5
+                };
+                let button = control_frame_base(format!("environment-close-{generation}"), "환경 진단 닫기", order)
                     .accessibility_id("environment-close").child("닫기")
                     .px_4().py_2().border_2().border_color(rgb(palette.line))
                     .focus(move |style| style.underline().border_color(rgb(palette.highlight)))

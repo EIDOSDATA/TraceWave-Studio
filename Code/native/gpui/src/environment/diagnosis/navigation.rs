@@ -116,6 +116,20 @@ impl EnvironmentView
         activate(button, cx, move |view, window, cx| select(view, index, window, cx))
     }
 
+    /// @brief 진단 탭을 다시 배치한 뒤에는 최근 기록이 아닌 마지막으로 선택한 행을 노출한다.
+    pub(in crate::environment) fn restore_record(&self, window: &mut Window, cx: &mut Context<Self>)
+    {
+        let generation = self.probe.generation();
+        cx.on_next_frame(window, move |view, _, cx|
+        {
+            if view.probe.generation() == generation && view.diagnosis.latest().is_some()
+            {
+                view.reveal_record(view.diagnosis.selected);
+                cx.notify();
+            }
+        });
+    }
+
     /// @brief 본문을 처음으로 되돌린 뒤 현재 배치에서 필요한 만큼만 목록을 움직인다.
     fn reveal_record(&self, index: usize)
     {
@@ -160,7 +174,8 @@ impl EnvironmentView
                 .when(index == self.diagnosis.selected, |button| button.bg(rgb(palette.header))
                     .border_color(rgb(palette.highlight)))
                 .focus(move |style| style.bg(rgb(palette.highlight)).text_color(rgb(palette.highlight_ink)).underline());
-            list = list.child(button.track_focus(&targets.rows[index].focus));
+            let focus = targets.rows[index].focus.clone().tab_stop(index == self.diagnosis.selected);
+            list = list.child(button.track_focus(&focus));
         }
         div().w_full().child(list)
     }

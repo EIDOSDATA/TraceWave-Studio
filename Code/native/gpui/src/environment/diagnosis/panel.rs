@@ -56,7 +56,7 @@ impl EnvironmentView
                 .child(text(&format!("{key}-0"), (index + 1).to_string(), palette.ink)
                     .role(Role::Cell).aria_column_index(0))
                 .child(div().id(format!("{key}-1")).role(Role::Cell).aria_column_index(1).col_span(5)
-                    .child(self.diagnosis_controls.workers[index].track(button)))
+                    .child(self.diagnosis_controls.workers[index].track_choice(button, selected)))
                 .child(text(&format!("{key}-2"), state.to_owned(), color).role(Role::Cell).aria_label(state).aria_column_index(2).col_span(3))
                 .child(text(&format!("{key}-3"), probe.to_owned(), palette.ink).role(Role::Cell).aria_label(probe).aria_column_index(3).col_span(3));
             table = table.child(row);
