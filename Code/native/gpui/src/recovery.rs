@@ -14,7 +14,7 @@ mod layout;
 #[cfg(test)]
 mod tests;
 use archive::ArchiveRecovery;
-pub(crate) use authority::EditAuthority;
+pub(crate) use authority::{EditAuthority, ReceiptProject};
 
 #[derive(Clone, Copy)]
 enum RecoveryCopy

@@ -377,8 +377,10 @@ impl Render for Studio
         }
         if let Some(view) = &self.authority
         {
+            let compact = window.viewport_size().height < window.rem_size() * 48.;
             return root.items_center().justify_center().bg(rgb(0xe3e9f1))
-                .child(view.render(self.workspace.is_some(), cx));
+                .when(compact, |root| root.p_1())
+                .child(view.render(self.workspace.is_some(), compact, cx));
         }
         if let Some(recovery) = &self.recovery
         {

@@ -294,10 +294,10 @@ impl Studio
         {
             if let Some(workspace) = &self.workspace
             {
-                let source = workspace.read(cx).request_source();
+                let project = workspace.read(cx).receipt_project();
                 let origin = palette.return_focus.clone();
                 self.command_palette = None;
-                self.open_request_lookup(source, origin, window, cx);
+                self.open_request_lookup(project, origin, window, cx);
             }
             return;
         }

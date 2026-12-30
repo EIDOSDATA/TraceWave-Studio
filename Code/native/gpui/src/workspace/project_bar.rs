@@ -44,7 +44,7 @@ fn destination(id: &'static str, title: &'static str, order: isize, current: boo
 }
 
 /// @brief 화면에는 저장 개정의 앞 여덟 자리를, 접근성 값에는 전체 식별자를 제공한다.
-fn saved_caption(saved: uuid::Uuid) -> (String, String)
+pub(crate) fn saved_caption(saved: uuid::Uuid) -> (String, String)
 {
     (format!("저장 개정 {:.8}", saved.to_string()), format!("저장 개정 {saved}"))
 }

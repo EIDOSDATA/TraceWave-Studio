@@ -52,12 +52,18 @@ impl Studio
         };
         if let Some((path, preview)) = &recovery.report
         {
-            self.open_request_lookup(preview.desktop_request_source(path), recovery.authority_focus.clone(), window, cx);
+            let project = ReceiptProject
+            {
+                source: preview.desktop_request_source(path),
+                name: preview.saved.name.clone().into(),
+                saved: preview.saved.id,
+            };
+            self.open_request_lookup(project, recovery.authority_focus.clone(), window, cx);
         }
     }
 
     /// @brief 조회 중에는 기존 편집기와 작업 감시를 유지하고 입력기만 별도로 만든다.
-    pub(crate) fn open_request_lookup(&mut self, source: DesktopRequestSource, return_focus: FocusHandle,
+    pub(crate) fn open_request_lookup(&mut self, project: ReceiptProject, return_focus: FocusHandle,
         window: &mut Window, cx: &mut Context<Self>)
     {
         let query = cx.new(|cx| Note::new("edit-authority-command", "명령·작업·발행·첨부·연구·PCB 전송·RF 캠페인 ID", cx).with_tab_index(7));
@@ -75,7 +81,7 @@ impl Studio
         query.read(cx).focus.clone().focus(window, cx);
         self.authority = Some(EditAuthority
         {
-            controls: controls::Controls::new(), source, return_focus,
+            controls: controls::Controls::new(), project, return_focus,
             key_hidden: false,
             scroll: gpui::ScrollHandle::new(),
             query, epoch, key, by_key: false, _observers: observers, pending: None, submitted: None, result: None,
@@ -152,7 +158,7 @@ impl Studio
         {
             return;
         };
-        let source = view.source.clone();
+        let source = view.project.source.clone();
         let token = Uuid::new_v4();
         view.pending = Some(token);
         view.scroll.set_offset(Default::default());

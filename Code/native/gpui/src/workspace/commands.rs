@@ -40,10 +40,15 @@ impl Workspace
         (self.title.clone(), current_task(self.pane, drawing, self.object_name.is_some()))
     }
 
-    /// @brief 활성 프로젝트를 다시 열지 않고 조회에 필요한 위치와 프로젝트 식별자만 넘긴다.
-    pub(crate) fn request_source(&self) -> tracewave_core::DesktopRequestSource
+    /// @brief 조회를 시작하는 작업대의 저장 개정과 이름을 원본 위치와 함께 고정한다.
+    pub(crate) fn receipt_project(&self) -> crate::recovery::ReceiptProject
     {
-        self.project.desktop_request_source()
+        crate::recovery::ReceiptProject
+        {
+            source: self.project.desktop_request_source(),
+            name: self.title.clone(),
+            saved: self.project.saved_revision(),
+        }
     }
 
     /// @brief 명령을 연 편집기와 일치하는 복귀 위치를 선택 도형이나 실행 명령과 구분한다.

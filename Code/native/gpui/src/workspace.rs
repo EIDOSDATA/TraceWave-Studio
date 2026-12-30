@@ -38,6 +38,7 @@ mod pcb_import;
 mod problems_view;
 mod rule_names;
 mod project_bar;
+pub(crate) use project_bar::saved_caption;
 mod review_layout;
 mod row_navigation;
 mod solver_conditions;
