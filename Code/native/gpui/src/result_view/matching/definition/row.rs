@@ -7,6 +7,20 @@ use gpui::{Context, Div, Stateful, div, prelude::*, rgb};
 use serde_json::json;
 use uuid::Uuid;
 
+/// @brief 앞 소자를 삭제한 뒤에도 입력의 고정 번호와 현재 연결 순서를 함께 식별한다.
+pub(super) fn component_label(index: usize, position: usize) -> String
+{
+    let label = format!("{}번 소자", position + 1);
+    if index == position
+    {
+        label
+    }
+    else
+    {
+        format!("순서 {} · {label}", index + 1)
+    }
+}
+
 /// @brief 선택된 표시 단위와 연결·실장 상태를 문구 외에 배경으로도 구별한다.
 fn part_control(id: String, label: &str, tab: isize, selected: bool) -> Stateful<Div>
 {
@@ -70,7 +84,7 @@ impl Element
         div().w_full().min_w_0().flex().flex_col().gap_1().border_t_1().border_color(rgb(0xd5deea)).pt_2()
             .child(status(format!("matching-element-{position}"), name).text_color(rgb(0x20344c)))
             .child(div().flex().gap_2().child(self.name.render())
-                .child(self.value.render().when_some(self.value_alert(cx), |field, alert|
+                .child(self.value.render().when_some(self.value_alert(index, cx), |field, alert|
                 {
                     field.flex().flex_col().gap_1().child(alert)
                 })))

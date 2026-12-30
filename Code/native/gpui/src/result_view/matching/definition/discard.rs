@@ -78,7 +78,8 @@ impl Confirmation
             .child(section_title("회로 편집 확인"))
             .child(status("matching-discard-message", self.message.clone()).role(Role::Alert)
                 .aria_label(self.message.clone()).p_2().bg(rgb(0xfff6e8)).text_color(rgb(0x744300)))
-            .child(div().flex().flex_wrap().gap_2()
+            // 앞선 삭제 확인의 접근성 요청이 다음 확인 단추로 이어지지 않게 한다.
+            .child(div().id(format!("matching-confirm-{token}")).flex().flex_wrap().gap_2()
                 .child(self.keep.track(keep)).child(self.confirm.track(confirm)))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx|
             {
@@ -113,7 +114,8 @@ pub(super) fn request(
         let message = if let Some(row) = target
         {
             let name = draft.elements[row.index].name.value(cx).ok()?;
-            format!("{}번 소자 ‘{name}’와 해당 입력값을 삭제할까요? 삭제하면 회로를 다시 검토해야 합니다.", row.index + 1)
+            let label = super::row::component_label(row.index, row.position);
+            format!("{label} ‘{name}’와 해당 입력값을 삭제할까요? 삭제하면 회로를 다시 검토해야 합니다.")
         }
         else if draft.initial.as_ref() == Some(&input)
         {
@@ -187,6 +189,16 @@ fn answer(workspace: &mut Workspace, token: Uuid, discard: bool, window: &mut Wi
 mod tests
 {
     use super::{Target, Uuid};
+
+    /// @brief 삭제로 당겨진 소자는 사라진 소자의 번호로 안내하지 않는다.
+    #[test]
+    fn shifted_component_keeps_its_input_number_and_shows_current_order()
+    {
+        use super::super::row::component_label;
+        assert_eq!(component_label(15, 15), "16번 소자");
+        assert_eq!(component_label(14, 15), "순서 15 · 16번 소자");
+        assert_eq!(component_label(0, 15), "순서 1 · 16번 소자");
+    }
 
     /// @brief 중간 행 제거 후 이동한 소자, 사라진 마지막 행과 다음 작성 명령의 같은 번호는 거절한다.
     #[test]

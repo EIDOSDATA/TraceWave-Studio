@@ -145,7 +145,7 @@ impl Element
     }
 
     /// @brief 입력과 교정 방법을 같은 스크롤 영역에 두고 접근성 경고에 소자 번호를 포함한다.
-    pub(super) fn value_alert(&self, cx: &App) -> Option<Stateful<Div>>
+    pub(super) fn value_alert(&self, index: usize, cx: &App) -> Option<Stateful<Div>>
     {
         let rejected = self.rejected.as_ref()?;
         if self.value.value(cx).ok()? != rejected.text
@@ -153,7 +153,7 @@ impl Element
             return None;
         }
         let id = format!("matching-element-{}-error", self.position);
-        let message = format!("{}번 소자 · {}", self.position + 1, rejected.advice);
+        let message = format!("{} · {}", super::row::component_label(index, self.position), rejected.advice);
         Some(div().id(id.clone()).accessibility_id(id).role(Role::Alert).aria_label(message.clone())
             .w_full().min_w_0().p_1().rounded_sm().bg(rgb(0xfff0e8)).text_color(rgb(0x902b10)).child(message))
     }
