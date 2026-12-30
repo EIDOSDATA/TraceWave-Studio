@@ -20,6 +20,7 @@ use tracewave_core::Project;
 /// @brief 개별 분석의 설명과 현재 원본에서 검증한 포트 조건을 분리해 보관한다.
 pub(super) struct AdvancedView
 {
+    generation: uuid::Uuid,
     selected: Option<usize>,
     scope_focus: [FocusTarget; ANALYSES.len()],
     row_scroll: [ScrollAnchor; ANALYSES.len()],
@@ -37,6 +38,7 @@ impl AdvancedView
     {
         Self
         {
+            generation: uuid::Uuid::new_v4(),
             selected: None,
             scope_focus: std::array::from_fn(|index| FocusTarget::new(42 + index as isize, window, cx)),
             row_scroll: std::array::from_fn(|_| ScrollAnchor::for_handle(scroll.clone())),
@@ -51,6 +53,7 @@ impl AdvancedView
     /// @brief 선택 범위나 원본이 바뀌면 이전 조건과 복귀 경로를 해제한다.
     pub(super) fn reset(&mut self)
     {
+        self.generation = uuid::Uuid::new_v4();
         self.report = None;
         self.error = None;
         self.back = None;
@@ -60,6 +63,7 @@ impl AdvancedView
     /// @brief 같은 결과를 다시 여는 경우에도 현재 편집 개정을 확인하고 오래된 조건은 표시하지 않는다.
     pub(super) fn read(&mut self, project: &Project, detail: &Value)
     {
+        self.generation = uuid::Uuid::new_v4();
         self.report = None;
         self.error = None;
         if detail.is_null()
@@ -94,10 +98,12 @@ impl AdvancedView
     }
 
     /// @brief 지원 단계 표에는 실행 명령을 두지 않고 원본에 근거가 있는 이동만 허용한다.
-    pub(super) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
         let current = self.current(detail);
-        let mut body = div().min_w_0().w_full().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c))
+        // 같은 실행을 가리키는 등록 자료라도 각 조회의 복귀 대상과 설명 단추는 구분한다.
+        let mut body = div().id(format!("advanced-view-{}", self.generation))
+            .min_w_0().w_full().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c))
             .child(status("advanced-r1", "현재 R1 평면 PCB 해석은 아래 고급 분석 입력 없이 실행할 수 있습니다.".to_owned())
                 .p_2().bg(rgb(0xeaf3ff)).text_color(rgb(0x1157b3)))
             .child(self.support_table(current.filter(|_| self.error.is_none()), cx));

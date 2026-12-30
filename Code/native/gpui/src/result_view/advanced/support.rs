@@ -98,6 +98,7 @@ impl AdvancedView
                 analysis_cell(&format!("advanced-header-{column}"), column, Role::ColumnHeader)
                     .aria_label(name).child(name)
             }));
+        let generation = self.generation;
         let reveal = self.reveal.clone();
         let anchors = self.row_scroll.clone();
         div().on_children_prepainted(move |_, window, cx|
@@ -134,6 +135,10 @@ impl AdvancedView
                     .aria_expanded(selected).text_sm().px_1().py_1();
                 let action = self.scope_focus[index].track(command(button, cx, move |view, _|
                 {
+                    if view.tab != crate::result_view::Tab::Advanced || view.advanced.generation != generation
+                    {
+                        return None;
+                    }
                     let panel = &mut view.advanced;
                     panel.selected = toggle(panel.selected, index);
                     panel.reveal.set(panel.selected);

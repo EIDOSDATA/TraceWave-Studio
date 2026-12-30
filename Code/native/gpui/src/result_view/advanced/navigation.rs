@@ -33,10 +33,11 @@ impl AdvancedView
             return None;
         };
         let expected = identity(report);
+        let generation = self.generation;
         let button = control(id, title, 47);
         Some(self.transfer.track(command(button, cx, move |view, project|
         {
-            if view.tab != Tab::Advanced || !same_result(&expected, &view.detail)
+            if view.tab != Tab::Advanced || view.advanced.generation != generation || !same_result(&expected, &view.detail)
             {
                 return None;
             }
