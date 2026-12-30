@@ -246,12 +246,13 @@ impl ConstraintDraft
         }
     }
 
-    pub(super) fn render(&self, context: Div, error: Option<&str>, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render(&self, context: Div, error: Option<&str>, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
+        let command = self.command;
         let limits = div().flex().flex_wrap().gap_2().children(self.limits.iter().enumerate().map(|(index, limit)|
         {
             limit.render(BOARD_LIMITS[index], 120 + index as isize * 5,
-                move |view, mode, window, cx| view.set_constraint_mode(index, mode, window, cx), cx)
+                move |view, mode, window, cx| view.set_constraint_mode(command, index, mode, window, cx), cx)
                 .when_some(self.limit_alert(index, cx), |card, alert| card.border_color(rgb(0x942b1b)).child(alert))
         }));
         let manufacturing = div().id("target-rule-draft-profiles").accessibility_id("target-rule-draft-profiles")
@@ -261,9 +262,11 @@ impl ConstraintDraft
                 named_control(format!("target-rule-draft-profile-{index}"), name.clone(), 150)
                     .aria_label(format!("제조 규칙 {name}")).aria_selected(selected)
                     .when(selected, |button| button.bg(rgb(0xdceaf8)))
-                    .on_click(cx.listener(move |view, _, _, cx| view.set_constraint_manufacturing(index, cx)))
+                    .on_click(cx.listener(move |view, _, _, cx| view.set_constraint_manufacturing(command, index, cx)))
             }));
-        div().w_full().flex().flex_col().gap_2().child(section_title("기판 한계와 제조 규칙 편집"))
+        // 취소 후 같은 목표를 다시 열어도 이전 편집의 접근성 요청은 만료한다.
+        div().id(format!("board-constraint-{command}")).w_full().flex().flex_col().gap_2()
+            .child(section_title("기판 한계와 제조 규칙 편집"))
             .child(context)
             .child(limits).child(section_title("연결 제조 규칙")).child(manufacturing)
             .child(div().id("target-rule-draft-actions").anchor_scroll(Some(self.actions_anchor.clone())).flex().flex_col().gap_2()
@@ -274,9 +277,9 @@ impl ConstraintDraft
                     .aria_label(error.to_owned()).child(crate::workspace::input_review::input_detail(error).to_owned())))
                 .child(div().flex().gap_2()
                     .child(control("target-rule-draft-apply", "목표 제약 적용", 171)
-                        .on_click(cx.listener(|view, _, window, cx| view.apply_target_constraints(window, cx))))
+                        .on_click(cx.listener(move |view, _, window, cx| view.apply_target_constraints(command, window, cx))))
                     .child(control("target-rule-draft-cancel", "취소", 172)
-                        .on_click(cx.listener(|view, _, window, cx| view.cancel_target_constraint_edit(window, cx))))))
+                        .on_click(cx.listener(move |view, _, window, cx| view.cancel_target_constraint_edit(command, window, cx))))))
     }
 
     pub(super) fn set_mode(&mut self, index: usize, mode: LimitMode, window: &mut Window, cx: &mut Context<Workspace>)

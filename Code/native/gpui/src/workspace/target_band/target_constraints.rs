@@ -73,7 +73,7 @@ impl TargetConstraints
     {
         if let Some(draft) = &self.draft
         {
-            return draft.render(self.board_context(draft.from_check), self.error.as_deref(), cx);
+            return div().w_full().child(draft.render(self.board_context(draft.from_check), self.error.as_deref(), cx));
         }
         if let Some(parameters) = &self.parameters
         {
@@ -254,11 +254,11 @@ impl Workspace
         }
     }
 
-    fn set_constraint_mode(&mut self, index: usize, mode: LimitMode, window: &mut Window, cx: &mut Context<Self>)
+    fn set_constraint_mode(&mut self, command: Uuid, index: usize, mode: LimitMode, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
         {
-            if let Some(draft) = &mut rules.draft
+            if let Some(draft) = &mut rules.draft && draft.command == command
             {
                 draft.set_mode(index, mode, window, cx);
                 rules.error = None;
@@ -267,11 +267,11 @@ impl Workspace
         }
     }
 
-    fn set_constraint_manufacturing(&mut self, index: usize, cx: &mut Context<Self>)
+    fn set_constraint_manufacturing(&mut self, command: Uuid, index: usize, cx: &mut Context<Self>)
     {
         if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
         {
-            if let Some(draft) = &mut rules.draft
+            if let Some(draft) = &mut rules.draft && draft.command == command
             {
                 draft.set_manufacturing(index);
                 rules.error = None;
@@ -280,15 +280,15 @@ impl Workspace
         }
     }
 
-    fn apply_target_constraints(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    fn apply_target_constraints(&mut self, command: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(band) = &mut self.target_band
         {
             if let Some(rules) = &mut band.constraints
+                && let Some(draft) = &mut rules.draft && draft.command == command
             {
                 let result = (||
                 {
-                    let draft = rules.draft.as_mut().ok_or(Error::Conflict("열린 목표 제약 초안이 없습니다."))?;
                     let expected = uuid(&rules.report["revision_id"]).ok_or(Error::Integrity("목표 제약의 저장 개정이 없습니다."))?;
                     let target = uuid(&rules.report["target_id"]).ok_or(Error::Integrity("제약을 작성할 목표가 없습니다."))?;
                     let (values, reason) = draft.changes(cx)?;
@@ -322,11 +322,12 @@ impl Workspace
         }
     }
 
-    fn cancel_target_constraint_edit(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    fn cancel_target_constraint_edit(&mut self, command: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(rules) = self.target_band.as_mut().and_then(|band| band.constraints.as_mut())
+            && let Some(draft) = rules.draft.take_if(|draft| draft.command == command)
         {
-            let from_check = rules.draft.take().is_some_and(|draft| draft.from_check);
+            let from_check = draft.from_check;
             rules.error = None;
             self.scroll.set_offset(Default::default());
             if from_check
