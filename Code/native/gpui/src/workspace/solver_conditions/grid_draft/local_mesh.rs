@@ -289,7 +289,7 @@ impl Workspace
                 {
                     focus.focus(window, cx);
                 }
-                view.error = None;
+                super::RejectedInput::clear_group(&mut view.error, &mut grid.rejected);
                 cx.notify();
             }
         }
@@ -314,7 +314,7 @@ impl Workspace
                     };
                     grid.local.edit_focus.get(edit.index).unwrap_or(add).focus(window, cx);
                 }
-                view.error = None;
+                super::RejectedInput::clear_group(&mut view.error, &mut grid.rejected);
                 cx.notify();
             }
         }

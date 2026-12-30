@@ -3,7 +3,7 @@
 use super::{Workspace, control, label, rows, section_title, text, uuid};
 use crate::note::Note;
 use crate::workspace::{FocusTarget, TargetDeparture, input_review::Comparison};
-use super::departure::AppliedInput;
+use super::departure::{AppliedInput, RejectedInput};
 use gpui::{Context, Div, Entity, FocusHandle, KeyDownEvent, Role, ScrollHandle, Stateful, Window,
     div, prelude::*, px};
 use serde_json::Value;
@@ -45,7 +45,7 @@ pub(super) struct GridDraft
     inputs: [Entity<Note>; FIELDS.len()],
     initial: [String; FIELDS.len()],
     input_focus: [FocusTarget; FIELDS.len()],
-    rejected: Option<(Vec<Comparison>, FocusHandle)>,
+    rejected: Option<RejectedInput<FocusHandle>>,
     air: AirDraft,
     symmetry: SymmetryDraft,
     boundary: BoundaryDraft,
@@ -125,9 +125,9 @@ impl GridDraft
     {
         let error = error.filter(|_|
         {
-            self.rejected.as_ref().is_none_or(|(rows, _)|
+            self.rejected.as_ref().is_none_or(|issue|
             {
-                self.review_input(cx).is_some_and(|input| input.comparisons == *rows)
+                self.review_input(cx).is_some_and(|input| issue.current(&input.comparisons).is_some())
             })
         });
         let body = div().flex().flex_col().gap_2()
@@ -257,7 +257,8 @@ impl Workspace
                 let previous = window.focused(cx);
                 view.error = Some(draft.focus_error(&error, window, cx));
                 let focus = window.focused(cx).filter(|focus| Some(focus) != previous.as_ref());
-                draft.rejected = review.zip(focus).map(|(form, focus)| (form.comparisons, focus));
+                let field = view.error.as_deref().and_then(feedback::field).map(|index| FIELDS[index].1);
+                draft.rejected = review.zip(focus).map(|(form, focus)| RejectedInput::new(form.comparisons, focus, field));
             }
         }
         cx.notify();

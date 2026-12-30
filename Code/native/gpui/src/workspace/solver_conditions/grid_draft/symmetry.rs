@@ -125,7 +125,7 @@ impl Workspace
             if let Some(draft) = view.grid_draft.as_mut().filter(|draft| !draft.composing(cx))
             {
                 draft.symmetry.axis = axis;
-                view.error = None;
+                super::RejectedInput::clear_group(&mut view.error, &mut draft.rejected);
                 cx.notify();
             }
         }

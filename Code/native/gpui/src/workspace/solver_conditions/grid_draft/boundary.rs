@@ -203,7 +203,10 @@ impl Workspace
                 _ => return,
             }
             boundary.focus[index].focus(window, cx);
-            view.error = None;
+            if index >= 6
+            {
+                super::RejectedInput::clear_group(&mut view.error, &mut draft.rejected);
+            }
             cx.notify();
         }
     }

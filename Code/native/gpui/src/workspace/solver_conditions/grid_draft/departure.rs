@@ -54,7 +54,7 @@ impl GridDraft
         {
             local?
         }
-        else if let Some((rejected, focus)) = &self.rejected && *rejected == comparisons
+        else if let Some(focus) = self.rejected.as_ref().and_then(|issue| issue.current(&comparisons))
         {
             focus.clone()
         }
@@ -78,6 +78,30 @@ impl GridDraft
             applied: false,
         })
     }
+}
+
+/// @brief 공기 여유가 그대로라면 이름과 경계 변경 뒤에도 오류가 남고 수치 정정 후 사라진다.
+#[test]
+fn padding_rejection_tracks_only_the_entered_quantity()
+{
+    use super::RejectedInput;
+    let initial = ["", "1", "18", "0.025", "2"].map(str::to_owned);
+    let mut before = Vec::new();
+    compare_fields(&initial, ["이전", "1", "18x", "0.025", "2"], &mut before);
+    let mut issue = Some(RejectedInput::new(before.clone(), 2, Some(FIELDS[2].1)));
+    let mut error = Some("settings.air_padding_mm".to_owned());
+    RejectedInput::clear_group(&mut error, &mut issue);
+    assert!(error.is_some());
+    let mut rows = Vec::new();
+    compare_fields(&initial, ["새 이름", "1", "18x", "0.025", "2"], &mut rows);
+    assert_eq!(issue.as_ref().unwrap().current(&rows), Some(&2));
+    rows[1].2 = "24".to_owned();
+    assert_eq!(issue.as_ref().unwrap().current(&rows), None);
+    rows.pop();
+    assert_eq!(issue.as_ref().unwrap().current(&rows), None);
+    let mut group = Some(RejectedInput::new(before, 3, None));
+    RejectedInput::clear_group(&mut error, &mut group);
+    assert!(error.is_none() && group.is_none());
 }
 
 /// @brief 기준값을 그대로 두면 이동을 막지 않고, 수치의 표기 변경과 미정·오류를 구분한다.

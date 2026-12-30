@@ -28,16 +28,64 @@ impl AppliedInput
     }
 }
 
-/// @brief 조합 중인 입력을 보호하고 같은 원문이 거절됐을 때만 오류 위치를 우선한다.
-pub(super) fn return_target<T: Clone>(
-    composing: Option<T>, rejected: Option<&(Vec<Comparison>, T)>, rows: &[Comparison], first: Option<T>,
-) -> Option<T>
+/// @brief 단일 수량을 거절한 경우 이름 등 다른 입력을 고쳐도 같은 진단과 초점을 유지한다.
+pub(super) struct RejectedInput<T>
+{
+    field: Option<&'static str>,
+    rows: Vec<Comparison>,
+    focus: T,
+}
+
+impl<T> RejectedInput<T>
+{
+    /// @brief 편집기에서 직접 처리하는 단일 입력만 분리하고 복합 오류는 전체 초안에 묶는다.
+    pub(super) fn new(rows: Vec<Comparison>, focus: T, field: Option<&'static str>) -> Self
+    {
+        Self { field, rows, focus }
+    }
+
+    /// @brief 오직 원인 항목의 원래 값과 현재 입력 원문이 일치할 때 진단과 복귀 위치를 함께 제공한다.
+    pub(super) fn current(&self, rows: &[Comparison]) -> Option<&T>
+    {
+        let matches = if let Some(title) = self.field
+        {
+            self.rows.iter().find(|row| row.0 == title) == rows.iter().find(|row| row.0 == title)
+        }
+        else
+        {
+            self.rows.as_slice() == rows
+        };
+        matches.then_some(&self.focus)
+    }
+
+    /// @brief 경계·국부 규칙 등 복합 설정을 바꾸면 해당 설정의 이전 진단만 해제한다.
+    pub(super) fn clear_group(error: &mut Option<String>, rejected: &mut Option<Self>)
+    {
+        if rejected.as_ref().is_none_or(|issue| issue.field.is_none())
+        {
+            *error = None;
+            *rejected = None;
+        }
+    }
+}
+
+/// @brief 한글 조합, 현재 오류, 최초 변경 순으로 입력 위치를 정한다.
+pub(super) fn input_target<T: Clone>(composing: Option<T>, rejected: Option<&T>, first: Option<T>) -> Option<T>
 {
     if composing.is_some() || first.is_none()
     {
         return composing;
     }
-    rejected.filter(|(previous, _)| previous.as_slice() == rows).map(|(_, focus)| focus.clone()).or(first)
+    rejected.cloned().or(first)
+}
+
+/// @brief 조합 중인 입력을 보호하고 같은 원문이 거절됐을 때만 오류 위치를 우선한다.
+pub(super) fn return_target<T: Clone>(
+    composing: Option<T>, rejected: Option<&(Vec<Comparison>, T)>, rows: &[Comparison], first: Option<T>,
+) -> Option<T>
+{
+    let current = rejected.filter(|(previous, _)| previous.as_slice() == rows).map(|(_, focus)| focus);
+    input_target(composing, current, first)
 }
 
 impl ConditionsView

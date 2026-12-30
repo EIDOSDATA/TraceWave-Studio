@@ -5,7 +5,7 @@ use crate::workspace::input_review::input_detail;
 use gpui::{Div, Stateful, div, prelude::*};
 
 /// @brief 공개 오류 경로와 격자 편집기의 실제 항목 제목을 연결한다.
-fn field(error: &str) -> Option<usize>
+pub(super) fn field(error: &str) -> Option<usize>
 {
     let (_, path) = error.rsplit_once(" · ")?;
     FIELDS.iter().position(|(_, _, _, key)| *key == path)
