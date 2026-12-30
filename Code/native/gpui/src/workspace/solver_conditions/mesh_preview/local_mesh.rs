@@ -3,9 +3,10 @@
 use super::{AXES, MeshPreview, Workspace, label, named_control, rows, section_title, shown, table_with_spans, text};
 use gpui::{Context, Div, div, prelude::*, rgb};
 use serde_json::Value;
+use uuid::Uuid;
 
 /// @brief 계산에 포함된 물체 이름과 규칙의 원래 식별자를 사용해 확인할 규칙을 고른다.
-pub(super) fn render(rules: &[Value], model: &Value, selected: Option<usize>, cx: &mut Context<Workspace>) -> Div
+pub(super) fn render(request: Uuid, rules: &[Value], model: &Value, selected: Option<usize>, cx: &mut Context<Workspace>) -> Div
 {
     let choices = rules.iter().enumerate().map(|(index, rule)| {
         let target = identity(rule, rows(model));
@@ -14,7 +15,7 @@ pub(super) fn render(rules: &[Value], model: &Value, selected: Option<usize>, cx
         let active = selected == Some(index);
         named_control(format!("solver-mesh-local-rule-{index}"), title, 80 + index as isize)
             .aria_label(identity).aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
-            .on_click(cx.listener(move |view, _, _, cx| view.select_mesh_local_rule(index, cx)))
+            .on_click(cx.listener(move |view, _, _, cx| view.select_mesh_local_rule(request, index, cx)))
     });
     div().flex().flex_col().gap_2().child(section_title("국부 격자 계산 결과"))
         .child(div().flex().flex_wrap().gap_2().children(choices))
@@ -63,9 +64,9 @@ fn detail(rule: &Value) -> Div
 
 impl Workspace
 {
-    fn select_mesh_local_rule(&mut self, index: usize, cx: &mut Context<Self>)
+    fn select_mesh_local_rule(&mut self, source: Uuid, index: usize, cx: &mut Context<Self>)
     {
-        if let Some(MeshPreview::Ready { rule, .. }) = self.conditions.as_mut().and_then(|view| view.preview.as_mut())
+        if let Some(MeshPreview::Ready { rule, .. }) = self.current_solver_mesh(source)
         {
             *rule = Some(index);
             cx.notify();

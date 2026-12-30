@@ -103,7 +103,7 @@ fn grid_extent(mesh: &Value) -> Option<String>
 }
 
 fn mesh_detail(request: Uuid, report: &Value, active: usize, selected: Option<&Selection>, gap: Option<usize>, rule: Option<usize>,
-    cx: &mut Context<Workspace>) -> Div
+    cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
 {
     let (key, axis_name) = AXES[active];
     let mesh = &report["mesh"];
@@ -139,7 +139,7 @@ fn mesh_detail(request: Uuid, report: &Value, active: usize, selected: Option<&S
     {
         interval_panel
     };
-    div().flex().flex_col().gap_2()
+    div().id(format!("solver-mesh-detail-{request}")).flex().flex_col().gap_2()
         .child(label("solver-mesh-revision", format!("미리보기 개정 {}", text(&report["revision_id"]))))
         .when_some(grid_extent(mesh), |pane, summary| pane.child(label("solver-mesh-coordinate-summary", summary)
             .p_2().bg(rgb(0xeaf3ff)).text_color(rgb(0x20344c))))
@@ -149,13 +149,13 @@ fn mesh_detail(request: Uuid, report: &Value, active: usize, selected: Option<&S
         .child(div().flex().flex_wrap().gap_2().children(AXES.iter().enumerate().map(|(index, (_, title))| {
             named_control(format!("solver-preview-axis-{index}"), format!("{title}축"), 56 + index as isize)
                 .aria_selected(active == index).when(active == index, |button| button.bg(rgb(0xdceaf8)))
-                .on_click(cx.listener(move |view, _, _, cx| view.select_solver_mesh_axis(index, cx)))
+                .on_click(cx.listener(move |view, _, _, cx| view.select_solver_mesh_axis(request, index, cx)))
         })))
         .child(interval_panel)
         .child(table_with_spans("solver-mesh-axis", "선택 축 격자와 경계", &["측정 항목", "계산 값"], &[2, 3], data))
         .child(label("solver-mesh-digest", format!("계산 격자 SHA-256 {}", text(&mesh["lines_sha256"]))))
-        .when(!rules.is_empty(), |pane| pane.child(local_mesh::render(rules, &report["model"]["included"], rule, cx)))
-        .when(mesh["planar_clearances"].is_object(), |pane| pane.child(clearance::render(&mesh["planar_clearances"], gap, cx)))
+        .when(!rules.is_empty(), |pane| pane.child(local_mesh::render(request, rules, &report["model"]["included"], rule, cx)))
+        .when(mesh["planar_clearances"].is_object(), |pane| pane.child(clearance::render(request, &mesh["planar_clearances"], gap, cx)))
 }
 
 /// @brief 계산 사례와 같은 순서로 들어 있는 급전 이름과 구간을 연결해 선택 항목으로 표시한다.
@@ -187,7 +187,7 @@ fn interval_controls(request: Uuid, report: &Value, intervals: &[Value], selecte
             }))
     });
     div().flex().flex_col().gap_1().child(section_title("계산 구간"))
-        .child(div().id(format!("solver-intervals-{request}")).flex().flex_wrap().gap_2().children(controls))
+        .child(div().flex().flex_wrap().gap_2().children(controls))
 }
 
 /// @brief 계산된 좌표와 실제 교차·포함 셀 수를 단위와 함께 읽을 수 있게 나타낸다.
@@ -334,9 +334,9 @@ impl Workspace
         cx.notify();
     }
 
-    fn select_solver_mesh_axis(&mut self, index: usize, cx: &mut Context<Self>)
+    fn select_solver_mesh_axis(&mut self, source: Uuid, index: usize, cx: &mut Context<Self>)
     {
-        if let Some(MeshPreview::Ready { axis, interval, .. }) = self.conditions.as_mut().and_then(|view| view.preview.as_mut())
+        if let Some(MeshPreview::Ready { axis, interval, .. }) = self.current_solver_mesh(source)
         {
             if *axis != index
             {

@@ -3,9 +3,10 @@
 use super::{MeshPreview, Workspace, label, named_control, rows, section_title, shown, table_with_spans, text};
 use gpui::{Context, Div, div, prelude::*, rgb};
 use serde_json::Value;
+use uuid::Uuid;
 
 /// @brief 공개 미리보기의 탐색 범위와 개별 간극 검토를 읽기 전용으로 제공한다.
-pub(super) fn render(report: &Value, selected: Option<usize>, cx: &mut Context<Workspace>) -> Div
+pub(super) fn render(request: Uuid, report: &Value, selected: Option<usize>, cx: &mut Context<Workspace>) -> Div
 {
     let gaps = rows(&report["clearances"]);
     let pane = div().flex().flex_col().gap_2().child(section_title("물체 사이의 간극"))
@@ -22,7 +23,7 @@ pub(super) fn render(report: &Value, selected: Option<usize>, cx: &mut Context<W
         let active = selected == Some(index);
         named_control(format!("solver-clearance-pair-{index}"), title, 100 + index as isize)
             .aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)))
-            .on_click(cx.listener(move |view, _, _, cx| view.select_solver_clearance(index, cx)))
+            .on_click(cx.listener(move |view, _, _, cx| view.select_solver_clearance(request, index, cx)))
     });
     pane.child(div().flex().flex_wrap().gap_2().children(choices))
         .when_some(selected.and_then(|index| gaps.get(index)), |pane, gap| pane.child(detail(gap)))
@@ -55,9 +56,9 @@ fn detail(gap: &Value) -> Div
 
 impl Workspace
 {
-    fn select_solver_clearance(&mut self, index: usize, cx: &mut Context<Self>)
+    fn select_solver_clearance(&mut self, source: Uuid, index: usize, cx: &mut Context<Self>)
     {
-        if let Some(MeshPreview::Ready { gap, .. }) = self.conditions.as_mut().and_then(|view| view.preview.as_mut())
+        if let Some(MeshPreview::Ready { gap, .. }) = self.current_solver_mesh(source)
         {
             *gap = Some(index);
             cx.notify();

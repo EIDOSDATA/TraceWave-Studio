@@ -60,31 +60,33 @@ impl MeshPreview
 
 impl Workspace
 {
+    /// @brief 축, 구간, 국부 규칙과 물체 간극은 같은 저장 조건에서 계산한 현재 요청만 사용한다.
+    pub(super) fn current_solver_mesh(&mut self, source: Uuid) -> Option<&mut MeshPreview>
+    {
+        if self.pane != Pane::Conditions || self.has_input_review()
+        {
+            return None;
+        }
+        let view = self.conditions.as_mut()?;
+        if view.section != Section::Grid || view.error.is_some() || view.creation.is_open() || view.editing_conditions()
+            || view.revision() != Some(self.project.saved_revision()) || self.project.head() != self.project.saved_revision()
+        {
+            return None;
+        }
+        let selected = view.selected?;
+        view.preview.as_mut().filter(|preview| matches!(preview,
+            MeshPreview::Ready { request, condition, .. } if *request == source && *condition == selected))
+    }
+
     /// @brief 검사 결과에서 직접 이동하거나 같은 조건의 계산 구간을 누를 때 같은 선택 경로를 사용한다.
     pub(in crate::workspace::solver_conditions) fn select_solver_mesh_interval(&mut self, source: Uuid, index: usize,
         window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.pane != Pane::Conditions || self.has_input_review()
-        {
-            return;
-        }
-        let Some(view) = self.conditions.as_mut() else
+        let scroll = self.scroll.clone();
+        let Some(MeshPreview::Ready { report, axis, interval, .. }) = self.current_solver_mesh(source) else
         {
             return;
         };
-        if view.section != Section::Grid || view.error.is_some() || view.creation.is_open() || view.editing_conditions()
-            || view.revision() != Some(self.project.saved_revision()) || self.project.head() != self.project.saved_revision()
-        {
-            return;
-        }
-        let Some(MeshPreview::Ready { request, condition, report, axis, interval, .. }) = &mut view.preview else
-        {
-            return;
-        };
-        if *request != source || view.selected != Some(*condition)
-        {
-            return;
-        }
         let Some(entry) = rows(&report["mesh"]["interval_report"]["intervals"]).get(index) else
         {
             return;
@@ -99,7 +101,7 @@ impl Workspace
         {
             index,
             focus: focus.clone(),
-            scroll: self.scroll.clone(),
+            scroll,
             shown: Rc::default(),
         });
         focus.focus(window, cx);
