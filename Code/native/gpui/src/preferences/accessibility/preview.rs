@@ -80,9 +80,9 @@ fn focus_sample(draft: DesktopPreferences, colors: Option<SystemColors>, selecti
         "기본"
     };
     let title = format!("키보드 초점 테두리 미리보기 · {caption}");
-    div().id("preferences-preview-focus").accessibility_id("preferences-preview-focus").role(Role::Group)
-        .aria_label(title).aria_value("키보드 초점 테두리 미리보기")
-        .px_2().py(px(2.)).rounded(px(4.)).border_color(rgb(frame.color)).border(px(frame.width))
+    frame.apply(div().id("preferences-preview-focus").accessibility_id("preferences-preview-focus"))
+        .role(Role::Group).aria_label(title).aria_value("키보드 초점 테두리 미리보기")
+        .rounded(px(4.))
         .focus(|input| input.underline())
         .child(div().flex().flex_wrap().gap_1()
             .child(div().bg(rgb(selection.1)).text_color(rgb(selection.0)).child("선택"))
