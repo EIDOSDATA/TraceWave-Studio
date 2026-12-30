@@ -27,7 +27,7 @@ pub(super) struct Source
 pub(super) struct Review
 {
     revision: Uuid,
-    command: Uuid,
+    pub(super) command: Uuid,
     input: Value,
     pub fields: Fields,
     pub report: Value,
@@ -51,6 +51,13 @@ impl Fields
             scope: value("scope")?,
             reason: String::new(),
         })
+    }
+
+    /// @brief 입력이 달라진 경우에만 코어가 요구하는 변경 사유 칸으로 안내한다.
+    pub(super) fn needs_reason(&self, original: &Self) -> bool
+    {
+        (self.nominal != original.nominal || self.scope != original.scope)
+            && (self.reason.trim().is_empty() || self.reason.contains('\0') || self.reason.chars().count() > 512)
     }
 
     /// @brief 입력을 그대로 둔 수량은 전송하지 않아 매개변수 참조와 출처를 보존한다.

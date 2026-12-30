@@ -1,6 +1,7 @@
 //! @brief 기본 적층 원본, 검토 단면과 사용자 입력을 하나의 대화상자에서 비교한다.
 
 use super::model::{Fields, rows};
+use uuid::Uuid;
 use super::{Departure, StackEditor, Workspace, control, section, table};
 use crate::workspace::{label, section_title};
 use gpui::{Context, Div, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px, relative, rgb};
@@ -31,12 +32,12 @@ impl StackEditor
     /// @brief 단면과 표를 인접하게 유지하고 선택 요약을 본문 스크롤 밖에 둔다.
     pub(in crate::workspace) fn render(&self, window: &mut Window, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
-        let dialog = div().id("stack-editor").accessibility_id("stack-editor")
+        let dialog = div().id(("stack-editor", self.nominal.entity_id())).accessibility_id("stack-editor")
             .role(Role::Dialog).aria_label("기본 적층 검토").w_full().flex_1().min_h_0().flex().flex_col().gap_2()
             .on_key_down(cx.listener(Workspace::stack_key));
-        if let Some(action) = self.departure
+        if let Some((action, id)) = self.departure
         {
-            return dialog.child(self.departure(action, cx));
+            return dialog.child(self.departure(action, id, cx));
         }
         let report = self.review.as_ref().map_or(&self.source.report, |review| &review.report);
         let diagram = area().child(section::diagram(report, self, cx));
@@ -153,10 +154,12 @@ impl StackEditor
             control("stack-save", "적층 개정 저장", 6)
                 .on_click(cx.listener(|workspace, _, window, cx| workspace.save_stack(window, cx)))
         }
-        else if self.review.is_some()
+        else if let Some(review) = &self.review
         {
-            control("stack-apply", "검토한 변경 적용", 6)
-                .on_click(cx.listener(|workspace, _, window, cx| workspace.apply_stack(window, cx)))
+            let command = review.command;
+            crate::workspace::named_control(format!("stack-apply-{command}"), "검토한 변경 적용", 6)
+                .accessibility_id("stack-apply")
+                .on_click(cx.listener(move |workspace, _, window, cx| workspace.apply_stack(command, window, cx)))
         }
         else
         {
@@ -179,7 +182,7 @@ impl StackEditor
     }
 
     /// @brief 입력을 버리면 이동할 곳과 저장값 복원 여부를 명시한다.
-    fn departure(&self, target: Departure, cx: &mut Context<Workspace>) -> Div
+    fn departure(&self, target: Departure, id: Uuid, cx: &mut Context<Workspace>) -> Div
     {
         let action = match target
         {
@@ -194,11 +197,11 @@ impl StackEditor
                 .when_some(self.fields(cx).ok(), |panel, fields| panel
                     .child(label("stack-leave-input", format!("입력값  {}", description(&fields))))
                     .child(label("stack-leave-reason", format!("변경 사유  {}", fields.reason)))))
-            .child(div().flex().flex_none().flex_wrap().gap_2()
+            .child(div().id(format!("stack-confirm-{id}")).flex().flex_none().flex_wrap().gap_2()
                 .child(control("stack-stay", "계속 편집", 1).track_focus(&self.stay_focus)
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.keep_stack(window, cx))))
+                    .on_click(cx.listener(move |workspace, _, window, cx| workspace.keep_stack(id, window, cx))))
                 .child(control("stack-discard", action, 2)
-                    .on_click(cx.listener(|workspace, _, window, cx| workspace.discard_stack(window, cx)))))
+                    .on_click(cx.listener(move |workspace, _, window, cx| workspace.discard_stack(id, window, cx)))))
     }
 }
 
@@ -212,9 +215,9 @@ impl Workspace
             return;
         };
         let key = &event.keystroke;
-        if key.key == "escape" && editor.departure.is_some()
+        if key.key == "escape" && let Some((_, id)) = editor.departure
         {
-            self.keep_stack(window, cx);
+            self.keep_stack(id, window, cx);
         }
         else if editor.fields(cx).is_err()
         {
@@ -243,9 +246,10 @@ impl Workspace
     }
 
     /// @brief 취소 확인을 닫고 사용자 입력과 검토 결과를 유지한다.
-    fn keep_stack(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    fn keep_stack(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         if let Some(editor) = &mut self.stack_editor
+            && editor.departure.is_some_and(|(_, request)| request == id)
         {
             editor.departure = None;
             let focus = editor.resume_focus.take().unwrap_or_else(|| editor.nominal.read(cx).focus.clone());

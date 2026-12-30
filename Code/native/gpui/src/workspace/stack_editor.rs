@@ -40,7 +40,7 @@ pub(super) struct StackEditor
     review: Option<Review>,
     applied: Option<Uuid>,
     error: Option<String>,
-    departure: Option<Departure>,
+    departure: Option<(Departure, Uuid)>,
     return_focus: Option<FocusHandle>,
     resume_focus: Option<FocusHandle>,
     action_focus: FocusHandle,
@@ -186,7 +186,7 @@ impl StackEditor
         {
             focus == &self.reason.read(cx).focus || self.selection.owns(focus)
         });
-        self.departure = Some(action);
+        self.departure = Some((action, Uuid::new_v4()));
         self.stay_focus.focus(window, cx);
         cx.notify();
         true
@@ -253,19 +253,27 @@ impl Workspace
                 editor.error = None;
                 editor.action_focus.focus(window, cx);
             }
-            Err(error) => editor.error = Some(error.to_string()),
+            Err(error) =>
+            {
+                if matches!(error, Error::Schema(_)) && let Ok(fields) = editor.fields(cx)
+                {
+                    let input = if fields.needs_reason(&editor.source.fields) { &editor.reason } else { &editor.nominal };
+                    input.read(cx).focus.clone().focus(window, cx);
+                }
+                editor.error = Some(error.to_string());
+            }
         }
         cx.notify();
     }
 
     /// @brief 검토한 명령을 한 번 적용한다. 화면 갱신이 실패해도 다시 적용하지 않는다.
-    fn apply_stack(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    fn apply_stack(&mut self, command: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(editor) = &mut self.stack_editor else
         {
             return;
         };
-        let Some(review) = &editor.review else
+        let Some(review) = editor.review.as_ref().filter(|review| review.command == command) else
         {
             return;
         };
@@ -345,9 +353,10 @@ impl Workspace
     }
 
     /// @brief 입력을 버리기로 확인한 동작만 재개한다.
-    fn discard_stack(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    fn discard_stack(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(action) = self.stack_editor.as_mut().and_then(|editor| editor.departure.take()) else
+        let Some((action, _)) = self.stack_editor.as_mut()
+            .and_then(|editor| editor.departure.take_if(|(_, request)| *request == id)) else
         {
             return;
         };

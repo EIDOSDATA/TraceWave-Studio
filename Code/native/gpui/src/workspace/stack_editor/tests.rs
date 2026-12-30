@@ -65,6 +65,21 @@ fn sends_only_edited_fields_and_requires_reason()
     assert_eq!(draft.changes(&initial).unwrap(), json!({"nominal": ""}));
 }
 
+/// @brief 범위만 변경해도 사유를 받으며 글자 수를 바이트 수로 오인하지 않는다.
+#[test]
+fn changed_scope_routes_invalid_reason_to_its_own_field()
+{
+    let original = Fields { nominal: "1.2".into(), scope: "base".into(), reason: String::new() };
+    let mut input = original.clone();
+    assert!(!input.needs_reason(&original));
+    input.scope = "with_surfaces".into();
+    assert!(input.needs_reason(&original));
+    input.reason = "검".repeat(512);
+    assert!(!input.needs_reason(&original));
+    input.reason.push('토');
+    assert!(input.needs_reason(&original));
+}
+
 /// @brief 검토 이후 값 또는 사유가 바뀌면 코어에 적용하지 않는다.
 #[test]
 fn stale_review_and_invalid_thickness_leave_project_unchanged()
