@@ -41,6 +41,17 @@ pub(crate) fn reference_phase(phase: &str) -> &'static str
     }
 }
 
+/// @brief 소수 여섯 자리로 다른 위치가 되면 원래 좌표로 다시 읽을 수 있는 자릿수까지 표시한다.
+pub(crate) fn coordinate_text(value: f64) -> String
+{
+    let fixed = format!("{value:.6}");
+    if fixed.parse::<f64>() == Ok(value)
+    {
+        return fixed;
+    }
+    value.to_string()
+}
+
 /// @brief 표시 단위의 기호와 읽는 이름을 분리하고 파일과 접근성 ID에는 저장 기호를 쓴다.
 pub(crate) fn unit_caption(unit: LengthDisplayUnit) -> (&'static str, &'static str)
 {

@@ -3,6 +3,17 @@
 use super::{caption, error, message};
 use tracewave_core::Error;
 
+/// @brief 같은 좌표는 기존 표시를 유지하고 미터 단위의 서로 다른 두 끝점을 구별한다.
+#[test]
+fn coordinates_keep_small_differences()
+{
+    assert_eq!(super::coordinate_text(1.0), "1.000000");
+    for value in [0.018250135, 0.018250136, -0.0000001, 1.0000001]
+    {
+        assert_eq!(super::coordinate_text(value).parse::<f64>(), Ok(value));
+    }
+}
+
 /// @brief 키와 표제가 모두 일치할 때만 표시 이름을 바꾼다.
 #[test]
 fn caption_requires_both_key_and_title()

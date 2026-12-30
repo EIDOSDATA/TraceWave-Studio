@@ -99,6 +99,7 @@ pub(super) struct Draft
     revision: Uuid,
     command: Uuid,
     id: Uuid,
+    step: Uuid,
     layer: Option<Uuid>,
     unit: LengthDisplayUnit,
     width: Entity<Note>,
@@ -141,7 +142,7 @@ impl Draft
             super::scroll_focus_if(&y_focus,&coordinates_anchor,reveal,window,cx),
             super::scroll_focus_if(&save_focus,&save_anchor,reveal,window,cx),
         ];
-        Self { tool, revision, command: Uuid::new_v4(), id: Uuid::new_v4(),
+        Self { tool, revision, command: Uuid::new_v4(), id: Uuid::new_v4(), step: Uuid::new_v4(),
             layer: None, unit, width, x, y, save_focus, coordinates_anchor, save_anchor, _focus_scroll: subscriptions,
             points: Vec::new(), cursor: None, constraints: false,
             clockwise: false, applied: false }
@@ -197,6 +198,7 @@ impl Draft
             return Err(Error::Geometry("서로 다른 위치의 점이나 끝 방향을 지정하십시오."));
         }
         self.points.push(point);
+        self.step = Uuid::new_v4();
         self.cursor = None;
         self.x.update(cx, |note, cx| note.replace_value("", cx));
         self.y.update(cx, |note, cx| note.replace_value("", cx));
@@ -317,9 +319,12 @@ impl Draft
         DraftPicture { points: self.coordinates(), route, cursor: self.cursor.map(|candidate| candidate.pick) }
     }
 
-    pub(super) fn render(&self, drawing: &Drawing, visibility: &LayerVisibility, cx: &mut Context<Workspace>) -> Div
+    /// @brief 같은 점을 지웠다가 다시 입력해도 이전 단계의 명령과 구분한다. 저장할 도형과 요청 ID는 유지한다.
+    pub(super) fn render(&self, drawing: &Drawing, visibility: &LayerVisibility, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
-        let mut panel = div().w_full().min_w_0().flex().flex_col().gap_2().border_1().border_color(rgb(0xd0d8e3)).p_3()
+        let step_id = self.step;
+        let current = move |view: &Workspace| view.geometry_draft.as_ref().is_some_and(|draft| draft.step == step_id);
+        let mut panel = div().id(format!("draw-step-{step_id}")).w_full().min_w_0().flex().flex_col().gap_2().border_1().border_color(rgb(0xd0d8e3)).p_3()
             .child(section_title(self.tool.title()));
         if !self.applied
         {
@@ -375,7 +380,8 @@ impl Draft
                 .children(self.points.iter().zip(self.tool.steps()).enumerate().map(|(index, (point, step))| {
                     let [x, y] = point.position.map(|value| self.unit.from_mm(value));
                     let (symbol, _) = crate::core_display::unit_caption(self.unit);
-                    let mut text = format!("{step} · X {x:.6} {symbol} · Y {y:.6} {symbol}");
+                    let [x, y] = [x, y].map(crate::core_display::coordinate_text);
+                    let mut text = format!("{step} · X {x} {symbol} · Y {y} {symbol}");
                     if let Some(relation) = point.relation
                     {
                         text.push_str(" · ");
@@ -390,13 +396,20 @@ impl Draft
                     .child(div().id("draw-coordinates-anchor").anchor_scroll(Some(self.coordinates_anchor.clone()))
                         .flex().flex_wrap().gap_2().child(div().w(px(150.)).child(self.x.clone()))
                         .child(div().w(px(150.)).child(self.y.clone())))
-                    .child(control("draw-add-coordinate", "좌표로 점 지정", 55).on_click(cx.listener(
-                        |view, _, window, cx| view.add_geometry_coordinates(window, cx)))))
+                    .child(control("draw-add-coordinate", "좌표로 점 지정", 55).on_click(cx.listener(move |view, _, window, cx|
+                    {
+                        if current(view)
+                        {
+                            view.add_geometry_coordinates(window, cx);
+                        }
+                    }))))
                 .when(!self.points.is_empty(), |panel| panel.child(control("draw-remove-point", "마지막 점 지우기", 56)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        if let Some(draft) = view.geometry_draft.as_mut()
+                    .on_click(cx.listener(move |view, _, window, cx|
+                    {
+                        if let Some(draft) = view.geometry_draft.as_mut().filter(|draft| draft.step == step_id)
                         {
                             draft.points.pop();
+                            draft.step = Uuid::new_v4();
                             draft.cursor = None;
                             draft.x.read(cx).focus.clone().focus(window, cx);
                             cx.notify();
@@ -406,9 +419,21 @@ impl Draft
         let save = if self.applied { "미저장 도형 저장" } else { "도형 추가 후 저장" };
         panel.child(div().id("draw-save-anchor").anchor_scroll(Some(self.save_anchor.clone())).flex().flex_wrap().gap_2()
             .child(control("draw-save", save, 57).track_focus(&self.save_focus)
-                .on_click(cx.listener(|view, _, window, cx| view.save_geometry_draft(window, cx))))
+                .on_click(cx.listener(move |view, _, window, cx|
+                {
+                    if current(view)
+                    {
+                        view.save_geometry_draft(window, cx);
+                    }
+                })))
             .when(!self.applied, |row| row.child(control("draw-cancel", "취소", 58)
-                .on_click(cx.listener(|view, _, window, cx| view.cancel_geometry_draft(window, cx))))))
+                .on_click(cx.listener(move |view, _, window, cx|
+                {
+                    if current(view)
+                    {
+                        view.cancel_geometry_draft(window, cx);
+                    }
+                })))))
     }
 }
 
@@ -601,6 +626,7 @@ impl Workspace
                 let (operation, values) = draft.command(layer, cx)?;
                 self.project.apply_canvas_edit(draft.revision, draft.command, operation, &values)?;
                 draft.applied = true;
+                draft.step = Uuid::new_v4();
                 self.selected = Some(draft.id);
             }
             self.finish_edit()
