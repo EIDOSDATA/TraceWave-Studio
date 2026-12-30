@@ -13,6 +13,7 @@ use uuid::Uuid;
 mod attachment;
 mod planes;
 mod registration;
+mod range;
 mod recheck;
 mod resume;
 mod section_review;
@@ -142,6 +143,7 @@ pub(super) struct Draft
     averages: Input,
     start: Input,
     stop: Input,
+    range_error: Option<range::Endpoint>,
     quantities: quantity_edit::Quantities,
     classification: String,
     original_classification: String,
@@ -210,7 +212,7 @@ impl Draft
         let mut draft = Self
         {
             source: source.clone(), import: None, previous_record, revision, stamp: stamp.to_owned(), command: Uuid::new_v4(), name,reason,
-            text_inputs,averages,start,stop,quantities,classification:original_classification.clone(),original_classification,evidence:"declared",calibration_ports,
+            text_inputs,averages,start,stop,range_error: None,quantities,classification:original_classification.clone(),original_classification,evidence:"declared",calibration_ports,
             attachments:attachment::Attachments::new(&view.page["attachments"],&record["attachments"],scroll,window,cx),
             uncertainty,processing,
             registration_start: AnchoredControl::new(66, scroll, window, cx),
@@ -259,15 +261,7 @@ impl Draft
         let stop = self.stop.value(cx)?;
         if start != self.start.initial || stop != self.stop.initial
         {
-            let range = if start.trim().is_empty() && stop.trim().is_empty()
-            {
-                Value::Null
-            }
-            else
-            {
-                json!({"start":frequency_input(start)?,"stop":frequency_input(stop)?,
-                    "evidence":self.evidence,"source_refs":[]})
-            };
+            let range = range::input(start, stop, self.evidence)?;
             quantities.insert("calibration.frequency_range_hz".to_owned(),range);
         }
         if self.classification != self.original_classification
@@ -353,7 +347,7 @@ impl Draft
         {
             panel = panel.child(input_pair(pair[0],pair[1]));
         }
-        panel = panel.child(input_pair(&self.start,&self.stop))
+        panel = panel.child(self.range_fields())
             .child(status("measurement-range-units","교정 대역을 1900 MHz처럼 값과 단위로 입력합니다.".to_owned()))
             .child(self.quantities.render())
             .child(self.calibration_ports.render(cx))
@@ -424,12 +418,6 @@ impl Draft
 fn original_text(value: &Value) -> String
 {
     value.as_str().unwrap_or_default().to_owned()
-}
-
-fn frequency_input(value: &str) -> Result<Value>
-{
-    let (text,unit) = value_and_unit(value,"교정 대역의 양 끝을 값과 단위로 입력하십시오.")?;
-    Ok(json!({"text":text,"unit":unit}))
 }
 
 pub(super) fn value_and_unit<'a>(value: &'a str, error: &'static str) -> Result<(&'a str,&'a str)>
@@ -564,6 +552,7 @@ fn review_click(workspace: &mut Workspace, window: &mut Window, cx: &mut Context
         let draft = view.editor.as_mut()?;
         draft.review = None;
         draft.review_id = Some(Uuid::new_v4());
+        draft.range_error = None;
         view.notice = None;
         let outcome = draft.input(cx).and_then(|input| {
             let candidate = draft.preview(project,&input)?;
@@ -584,6 +573,15 @@ fn review_click(workspace: &mut Workspace, window: &mut Window, cx: &mut Context
             }
             Err(error) =>
             {
+                if let Some(side) = range::Endpoint::from_error(&error)
+                {
+                    draft.range_error = Some(side);
+                    if let Some(focus) = draft.range_input(side).select_for_correction(window, cx)
+                    {
+                        focus.focus(window, cx);
+                    }
+                    return None;
+                }
                 view.notice = Some((error.to_string(),true));
                 draft.is_import().then(|| (draft.review_focus.clone(), draft.actions_anchor.clone()))
             }

@@ -45,12 +45,15 @@ impl Draft
                 let measurement = &mut view.measurement;
                 if let Some(draft) = &mut measurement.editor
                     && draft.command == command
-                    && let Some(review) = &draft.review
-                    && needs_review(review, draft.input(cx).ok().as_ref())
                 {
-                    draft.review = None;
-                    measurement.notice = None;
-                    return true;
+                    if let Some(review) = &draft.review
+                        && needs_review(review, draft.input(cx).ok().as_ref())
+                    {
+                        draft.review = None;
+                        measurement.notice = None;
+                        return true;
+                    }
+                    return draft.clear_corrected_range(cx);
                 }
                 false
             });
