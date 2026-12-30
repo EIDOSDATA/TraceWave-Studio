@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use tracewave_core::{Error, Result, SelectedCsvColumns, SelectedNetworkFile};
 
-use super::{Uuid, navigation::{Page, Pager}, visit::Visit};
+use super::{FocusTarget, Uuid, navigation::{Page, Pager}, visit::Visit};
 use crate::result_view::{array, measurement::editor::Input, status};
 use crate::workspace::{Workspace, control, named_control, section_title};
 
@@ -33,6 +33,9 @@ pub(super) struct CsvEditor
     seed: Option<SelectedCsvColumns>,
     choices: Map<String, Value>,
     entry: FocusHandle,
+    choice_focus: [Vec<FocusTarget>; CHOICES.len()],
+    review_focus: FocusTarget,
+    cancel_focus: FocusTarget,
     header_pages: Pager,
     pair_pages: Pager,
     count: Input,
@@ -68,6 +71,13 @@ impl CsvEditor
             seed,
             choices,
             entry: count.handle(cx),
+            choice_focus: std::array::from_fn(|index|
+            {
+                (0..CHOICES[index].2.len())
+                    .map(|choice| FocusTarget::new(choice_order(index, choice), window, cx)).collect()
+            }),
+            review_focus: FocusTarget::new(410, window, cx),
+            cancel_focus: FocusTarget::new(411, window, cx),
             header_pages: Pager::new(86, window, cx),
             pair_pages: Pager::new(406, window, cx),
             count,
@@ -211,9 +221,9 @@ impl CsvEditor
                 {
                     let selected = choice_value(key,value);
                     let active = self.choices.get(key) == Some(&selected);
-                    let button = named_control(format!("csv-edit-{key}-{choice}"),*title,60+index as isize*5+choice as isize)
+                    let button = named_control(format!("csv-edit-{key}-{choice}"),*title,choice_order(index, choice))
                         .role(Role::RadioButton).aria_selected(active).when(active, |button| button.bg(rgb(0xdceaf8)));
-                    visit.command(button, cx, move |view, _|
+                    self.choice_focus[index][choice].track(visit.command(button, cx, move |view, _|
                     {
                         if let Some((editor,file)) = view.import.csv_editor.as_mut().zip(view.import.csv_file.as_ref())
                         {
@@ -223,9 +233,10 @@ impl CsvEditor
                             {
                                 editor.read_header(file);
                             }
+                            return Some(editor.choice_focus[index][choice].handle());
                         }
                         None
-                    })
+                    }))
                 })))
         });
         let total = self.ports*self.ports;
@@ -247,17 +258,26 @@ impl CsvEditor
                 .child(status("csv-editor-pair-count",format!("복소 열 쌍 {}~{end}번 · 총 {total}개", self.offset+1)))
                 .children(page.map(|(_,pair)| div().flex().flex_wrap().gap_2().child(pair.first.render()).child(pair.second.render())))
                 .child(self.pair_pages.buttons(Page::Pair, self.offset, total, PAGE, cx)))
-            .when_some(self.error.as_ref(), |panel,error| panel.child(
+            .child(self.review_actions(visit, cx))
+    }
+
+    /// @brief 이전 명령을 만료해도 오류와 현재 검토 단추를 함께 드러내고 Tab 순서를 유지한다.
+    fn review_actions(&self, visit: Visit, cx: &mut Context<Workspace>) -> Div
+    {
+        let check = control("csv-edit-review", "입력한 열 대응 검토", 410).track_focus(&self.review_focus.handle());
+        let cancel = visit.command(control("csv-edit-cancel", "대응 편집 취소", 411), cx, |view, _|
+        {
+            view.import.csv_editor = None;
+            Some(view.import.mapping_edit_focus.handle())
+        });
+        self.review_focus.track_input(div().flex().flex_col().gap_2()
+            .when_some(self.error.as_ref(), |panel, error| panel.child(
                 div().id("csv-edit-error").accessibility_id("csv-edit-error").role(Role::Alert)
                     .aria_label(error.clone()).child(error.clone())))
-            .when_some(self.review.as_ref(), |panel,review| panel.children(super::preview::review_issues(review)))
+            .when_some(self.review.as_ref(), |panel, review| panel.children(super::preview::review_issues(review)))
             .child(div().flex().flex_wrap().gap_2()
-                .child(visit.invoke(control("csv-edit-review", "입력한 열 대응 검토", 410), cx, review))
-                .child(visit.command(control("csv-edit-cancel", "대응 편집 취소", 411), cx, |view, _|
-                {
-                    view.import.csv_editor = None;
-                    Some(view.import.mapping_edit_focus.handle())
-                })))
+                .child(visit.invoke(check, cx, review))
+                .child(self.cancel_focus.track(cancel))))
     }
 
     /// @brief 파서가 읽은 열 이름을 번호와 함께 페이지 단위로 표시한다.
@@ -322,6 +342,12 @@ fn joined(value: &Value) -> String
     array(value).iter().map(number_text).collect::<Vec<_>>().join(", ")
 }
 
+/// @brief 각 형식 선택에는 표시 순서대로 독립적인 탭 순서를 지정한다.
+fn choice_order(index: usize, choice: usize) -> isize
+{
+    60 + index as isize * 5 + choice as isize
+}
+
 /// @brief 부호 없는 정수가 아니면 유효하지 않은 입력으로 전달한다.
 fn unsigned(value: &str) -> Value
 {
@@ -362,6 +388,7 @@ fn resize(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
 /// @brief 검토에 성공한 경우에만 기존 열 대응을 바꾸고 편집 진입점으로 돌아간다.
 fn review(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
 {
+    let scroll = workspace.scroll.clone();
     let focus = workspace.update_results(|view,project|
     {
         let file = view.import.csv_file.clone()?;
@@ -381,19 +408,13 @@ fn review(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
                 view.import.csv_editor = None;
                 view.import.rejected = None;
                 view.import.notice = Some(("입력한 열 대응으로 원문 검토를 완료했습니다.".to_owned(),false));
-                Some(view.import.mapping_edit_focus.handle())
+                return Some(view.import.mapping_edit_focus.handle());
             }
-            Ok(draft) =>
-            {
-                editor.review = Some(draft.review);
-                None
-            }
-            Err(error) =>
-            {
-                editor.error = Some(error.to_string());
-                None
-            }
+            Ok(draft) => editor.review = Some(draft.review),
+            Err(error) => editor.error = Some(error.to_string()),
         }
+        editor.review_focus.reveal_after_layout(&scroll);
+        Some(editor.review_focus.handle())
     }).flatten();
     if let Some(focus) = focus
     {
