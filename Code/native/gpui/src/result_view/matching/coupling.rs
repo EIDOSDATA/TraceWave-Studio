@@ -21,6 +21,7 @@ const PAGE_SIZE: usize = 8;
 #[derive(Default)]
 pub(super) struct View
 {
+    input_generation: Uuid,
     load: Option<Source>,
     input_report: Value,
     draft: Option<Draft>,
@@ -57,6 +58,12 @@ struct Stored
 
 impl View
 {
+    /// @brief 같은 회로나 부하로 돌아와도 지나간 입력 표의 명령을 다시 받지 않는다.
+    pub(super) fn renew_input(&mut self)
+    {
+        self.input_generation = Uuid::new_v4();
+    }
+
     pub(super) fn has_draft(&self) -> bool
     {
         self.draft.is_some()
@@ -174,11 +181,15 @@ impl Draft
 
 
 /// @brief 결합 요청 직전에 검토 시점 이후의 원문 변경을 차단한다.
-fn begin(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>)
+fn begin(workspace: &mut Workspace, generation: Uuid, window: &mut Window, cx: &mut Context<Workspace>)
 {
     let scroll = workspace.scroll.clone();
     let next = workspace.update_results(|view, project| {
         let matching = &mut view.matching;
+        if matching.page != Page::Load || matching.has_draft() || matching.coupling.input_generation != generation
+        {
+            return None;
+        }
         if let Err(error) = matching.recheck_load(project)
         {
             return matching.rejected_load(error);
@@ -195,6 +206,7 @@ fn begin(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Worksp
         reveal_focus(handle.clone(),entry.anchor.clone(),window,cx);
         let draft = Draft {load:load.details.clone(),page:load.page.clone(),circuit,revision:project.head(),command:Uuid::new_v4(),
             name:entry,check:AnchoredControl::new(81,&scroll,window,cx),publish:AnchoredControl::new(82,&scroll,window,cx),review:None};
+        matching.coupling.renew_input();
         matching.coupling.draft = Some(draft);
         matching.notice = None;
         matching.page = Page::Result;

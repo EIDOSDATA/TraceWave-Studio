@@ -67,7 +67,9 @@ fn input_rejection_only_invalidates_dependent_results()
             }),
             ..View::default()
         };
+        let generation = view.input_generation;
         view.reject_current_input();
+        assert_ne!(generation, view.input_generation);
         assert!(view.load.is_none());
         assert!(view.input_report.is_null());
         assert_eq!(view.stored.is_some(), keep);

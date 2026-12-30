@@ -87,6 +87,7 @@ impl MatchingView
             Ok(page) =>
             {
                 load.page = page;
+                self.coupling.renew_input();
                 self.notice = None;
                 Some(self.load_page_focus.handle())
             }
@@ -97,6 +98,7 @@ impl MatchingView
     /// @brief 새 페이지의 첫 행과 범위에 초점을 두며 경계에서 사라지는 단추를 계속 가리키지 않는다.
     pub(super) fn input_samples(&self, load: &Source, cx: &mut Context<Workspace>) -> Div
     {
+        let generation = self.coupling.input_generation;
         let page = &load.page;
         let total = number(&page["total"]);
         let offset = number(&page["offset"]);
@@ -143,6 +145,10 @@ impl MatchingView
             }
             let button = command(control(id, name, 86 + index as isize), cx, move |view, project|
             {
+                if view.matching.page != super::Page::Load || view.matching.coupling.input_generation != generation
+                {
+                    return None;
+                }
                 view.matching.move_input(project, key)
             });
             actions = actions.child(self.input_controls.actions[index].track(button));

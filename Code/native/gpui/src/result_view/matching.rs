@@ -156,6 +156,7 @@ impl MatchingView
                 {
                     if view.matching.selected != id
                     {
+                        view.matching.coupling.renew_input();
                         view.matching.selected = id.clone();
                         view.matching.coupling.clear_result();
                     }
@@ -207,7 +208,11 @@ impl MatchingView
                 .focus(|style| style.bg(rgb(0xe7f1ff)).border_color(rgb(0x20344c)));
             focus.track(command(tab, cx, move |view, _|
             {
-                view.matching.page = page;
+                if view.matching.page != page
+                {
+                    view.matching.coupling.renew_input();
+                    view.matching.page = page;
+                }
                 None
             }))
         })));

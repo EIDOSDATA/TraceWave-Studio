@@ -40,6 +40,7 @@ impl View
     pub(in crate::result_view::matching::coupling) fn install_verified_load(&mut self, project: &Project, load: Source) -> Result<()>
     {
         let report = inspect(project, &load)?;
+        self.renew_input();
         self.input_report = report;
         self.load = Some(load);
         Ok(())
@@ -59,6 +60,7 @@ impl View
     /// @brief 등록 원문과 연결을 끊되 이미 저장한 결합 결과나 사용자 초안을 삭제하지 않는다.
     pub(in crate::result_view::matching) fn clear_load(&mut self)
     {
+        self.renew_input();
         self.input_report = Value::Null;
         self.load = None;
         if let Some(draft) = &mut self.draft
@@ -191,9 +193,10 @@ impl MatchingView
     }
 
     /// @brief 제공된 입력을 표시하되 현재 개정에 적용되는 검토만 따로 시작한다.
-    pub(in crate::result_view::matching) fn render_load(&self, cx: &mut Context<Workspace>) -> Div
+    pub(in crate::result_view::matching) fn render_load(&self, cx: &mut Context<Workspace>) -> impl IntoElement
     {
-        let mut panel = div().flex().flex_col().min_w_0().gap_2()
+        let generation = self.coupling.input_generation;
+        let mut panel = div().id(format!("matching-input-{generation}")).flex().flex_col().min_w_0().gap_2()
             .child(status("matching-load-policy", "입력 출처 · 저장한 복소 자료의 원래 주파수, 기준면, Z0 사용".to_owned()))
             .child(self.load_picker(cx));
         let Some(load) = &self.coupling.load else
@@ -224,9 +227,13 @@ impl MatchingView
         }
         if !self.has_draft()
         {
-            let verify = command(control("matching-load-recheck", "입력 원문 다시 확인", 90), cx, |view, project|
+            let verify = command(control("matching-load-recheck", "입력 원문 다시 확인", 90), cx, move |view, project|
             {
                 let matching = &mut view.matching;
+                if matching.page != Page::Load || matching.has_draft() || matching.coupling.input_generation != generation
+                {
+                    return None;
+                }
                 if let Err(error) = matching.recheck_load(project)
                 {
                     return matching.rejected_load(error);
@@ -237,7 +244,7 @@ impl MatchingView
             let mut actions = div().flex().flex_wrap().gap_2().child(self.input_controls.recheck.track(verify));
             if self.selected().is_some() && self.circuit_blocker().is_none()
             {
-                let start = Rc::new(cx.listener(|view, _: &(), window, cx| begin(view, window, cx)));
+                let start = Rc::new(cx.listener(move |view, _: &(), window, cx| begin(view, generation, window, cx)));
                 let click = start.clone();
                 let button = control("matching-begin-coupling", "입력 확인과 결합 검토", 91)
                     .bg(rgb(0xe7f1ff)).border_color(rgb(0x1464ce))
