@@ -53,13 +53,16 @@ impl View
                 {
                     workspace.select_history(target, true, window, cx);
                 });
+                // Tab은 현재 상세의 행을 거치고 다른 개정은 방향키로 선택한다.
+                let entry = &self.entries[index];
+                let button = button.track_focus(&entry.handle().tab_stop(selected));
                 let name = format!("geometry-history-line-{index}");
                 Some(div().id(name.clone()).accessibility_id(name.clone()).role(Role::Row)
                     .aria_row_index(index + 1).aria_label(caption).aria_selected(selected)
                     .grid().grid_cols(4).border_t_1().border_color(rgb(EDGE))
                     .when(selected, |row| row.bg(rgb(0xeaf3ff)))
                     .child(div().id(format!("{name}-0")).role(Role::Cell).aria_column_index(0)
-                        .aria_label(id.to_owned()).p_1().child(self.entries[index].track(button)))
+                        .aria_label(id.to_owned()).p_1().child(entry.track_input(button)))
                     .children(fields.into_iter().enumerate().map(|(i, value)|
                     {
                         let cell = format!("{name}-{}", i + 1);
