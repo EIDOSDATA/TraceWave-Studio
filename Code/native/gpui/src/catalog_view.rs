@@ -25,6 +25,7 @@ use connection::Connection;
 use departure::{Decision, Destination};
 use layer_editor::LayerInput;
 use material_editor::MaterialEditor;
+use review::ReviewId;
 use port_editor::{PortEditor, ReviewPort};
 
 const TYPES: [(&str, &str, &str); 5] = [
@@ -39,7 +40,7 @@ struct ProjectReview
 {
     input: Value,
     candidate: Value,
-    command: Uuid,
+    id: ReviewId,
     ports: Vec<ReviewPort>,
     deferred: material_editor::Deferred,
 }
@@ -185,7 +186,7 @@ impl CatalogView
             let context = project.pcb_selection_context()?;
             let ports = context["ports"].as_array().into_iter().flatten()
                 .filter_map(|port| ReviewPort::new(port, window, cx)).collect();
-            Ok(ProjectReview { input, candidate, command: Uuid::new_v4(), ports, deferred: Default::default() })
+            Ok(ProjectReview { input, candidate, id: ReviewId::new(), ports, deferred: Default::default() })
         })();
         self.review = match result
         {
@@ -216,7 +217,7 @@ impl CatalogView
         };
         self.failure = None;
         match workspace.update(cx, |workspace, workspace_cx| {
-            workspace.apply_pcb_review(&review.input,hash,review.command,&self.catalog,workspace_cx)
+            workspace.apply_pcb_review(&review.input,hash,review.id.command,&self.catalog,workspace_cx)
         })
         {
             Ok(revision) =>
@@ -248,6 +249,7 @@ impl CatalogView
                 }
                 review.input = input;
                 review.candidate = candidate;
+                review.id.advance();
                 self.failure = None;
                 true
             }
@@ -363,7 +365,7 @@ impl CatalogView
                 {
                     input,
                     candidate,
-                    command: Uuid::new_v4(),
+                    id: ReviewId::new(),
                     ports: Vec::new(),
                     deferred,
                 });

@@ -100,18 +100,11 @@ impl Render for CatalogView
                 })
                 .when_some(self.review.as_ref().filter(|review| self.editor.is_none()
                     && review.input["specification"]["source"].is_null() && review.candidate["can_apply"] == true)
-                    .and_then(|review| Some((review.command, review.candidate["preview_hash"].as_str()?.to_owned()))),
-                    |actions, (command, hash)|
+                    .and_then(|review| Some((review.id, review.candidate["preview_hash"].as_str()?))),
+                    |actions, (id, hash)|
                 {
-                    actions.child(div().id(format!("catalog-material-apply-{command}"))
-                        .child(control("catalog-apply-project", "검토한 후보 채택", 20)
-                            .on_click(cx.listener(move |view, _, window, cx|
-                            {
-                                if super::review::current(view, command, &hash)
-                                {
-                                    view.request(Destination::Apply, window, cx);
-                                }
-                            }))))
+                    actions.child(div().id(format!("catalog-material-apply-{}", id.command))
+                        .child(super::review::apply_button(id, hash, cx)))
                 });
             rows = rows.child(actions);
             if detail["entity"] == "stackups"

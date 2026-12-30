@@ -1,7 +1,7 @@
 //! @brief 입력된 좌표와 검토한 접면 기준을 나란히 표시하고 편집 초점을 본문 안에 둔다.
 
 use super::{CatalogView, PortEditor, ReviewPort, endpoints};
-use crate::catalog_view::Destination;
+use crate::catalog_view::{Destination, ReviewId};
 use crate::workspace::{control, label, section_title};
 use gpui::{Context, Role, ScrollHandle, div, prelude::*, px, rgb};
 use serde_json::Value;
@@ -55,7 +55,7 @@ impl PortEditor
 
 /// @brief 검토를 마치면 해당 급전의 좌표와 남은 접면 문제를 편집 단추 옆에서 확인한다.
 pub(in crate::catalog_view) fn port_list(
-    ports: &[ReviewPort], updates: Option<&Value>, show_controls: bool,
+    ports: &[ReviewPort], updates: Option<&Value>, id: ReviewId, show_controls: bool,
     scroll: &ScrollHandle, cx: &mut Context<CatalogView>,
 ) -> gpui::Div
 {
@@ -81,7 +81,13 @@ pub(in crate::catalog_view) fn port_list(
                 .role(Role::Button).aria_label(format!("{} 좌표 설정", port.name)).track_focus(&port.target.focus)
                 .border_1().border_color(rgb(0x8298aa)).px_2().py_0p5().rounded(px(4.)).cursor_pointer()
                 .focus(|style| style.border_color(rgb(0x125ba3)).bg(rgb(0xdceaf8))).child("급전 좌표 설정")
-                .on_click(cx.listener(move |view, _, window, cx| view.edit_port(index, window, cx)));
+                .on_click(cx.listener(move |view, _, window, cx|
+                {
+                    if id.current(view)
+                    {
+                        view.edit_port(index, window, cx);
+                    }
+                }));
             row = row.child(port.target.track(scroll, edit));
         }
         list = list.child(row);

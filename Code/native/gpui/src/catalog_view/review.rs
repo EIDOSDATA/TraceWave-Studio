@@ -3,14 +3,47 @@
 use super::{CatalogView, ProjectReview, label, port_editor, section_title};
 use gpui::{Context, Role, SharedString, div, prelude::*, px, rgb};
 use serde_json::Value;
+use uuid::Uuid;
 
 mod checks;
 mod diagnostics;
 mod panel;
 
 pub(super) use checks::Checks;
-pub(super) use panel::current;
+pub(super) use panel::apply_button;
 use diagnostics::Field;
+
+/// @brief 코어의 채택 명령은 유지하고, 같은 내용도 재검토가 성공할 때마다 화면에서 구분한다.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ReviewId
+{
+    pub(super) command: Uuid,
+    pass: u64,
+}
+
+impl ReviewId
+{
+    pub(super) fn new() -> Self
+    {
+        Self { command: Uuid::new_v4(), pass: 0 }
+    }
+
+    pub(super) fn advance(&mut self)
+    {
+        self.pass += 1;
+    }
+
+    fn group_id(self) -> String
+    {
+        format!("catalog-project-review-{}-{}", self.command, self.pass)
+    }
+
+    pub(super) fn current(self, view: &CatalogView) -> bool
+    {
+        view.editor.is_none() && view.decision.is_none()
+            && view.review.as_ref().is_some_and(|review| review.id == self)
+    }
+}
 
 /// @brief 아래에서 위 순서의 층, 미정값과 제조 원문의 검토 이유를 읽기 가능한 항목으로 표시한다.
 pub(super) fn draft_panel(draft: &Value) -> gpui::Stateful<gpui::Div>
@@ -86,7 +119,9 @@ pub(super) fn project_panel(
     let additions = count("added");
     let removals = count("removed");
     let changed = count("changed");
-    let mut view = div().id("catalog-project-review").accessibility_id("catalog-project-review").role(Role::Group)
+    let id = review.id;
+    let mut view = div().id(id.group_id())
+        .accessibility_id("catalog-project-review").role(Role::Group)
         .aria_label("프로젝트 적층 후보").flex().flex_col().gap_1().border_1().rounded(px(4.))
         .border_color(rgb(0xd0d8e3)).bg(rgb(0xffffff)).p_2()
         .child(panel::summary(review, checks, show_controls, cx))
@@ -95,7 +130,7 @@ pub(super) fn project_panel(
     if !review.ports.is_empty()
     {
         let updates = review.input.pointer("/specification/port_updates");
-        view = view.child(port_editor::port_list(&review.ports, updates, show_controls, scroll, cx));
+        view = view.child(port_editor::port_list(&review.ports, updates, id, show_controls, scroll, cx));
     }
     if let Some(layers) = candidate["candidate_layers"].as_array()
     {
@@ -120,7 +155,13 @@ pub(super) fn project_panel(
                     .aria_label(format!("{} 층 설정",layer["name"].as_str().unwrap_or("층")))
                     .border_1().border_color(rgb(0x8298aa)).px_2().py_0p5().rounded(px(4.)).cursor_pointer()
                     .focus(|style| style.border_color(rgb(0x125ba3))).child("층 설정")
-                    .on_click(cx.listener(move |view, _, window, cx| view.edit_layer(index,window,cx)))));
+                    .on_click(cx.listener(move |view, _, window, cx|
+                    {
+                        if id.current(view)
+                        {
+                            view.edit_layer(index, window, cx);
+                        }
+                    }))));
             view = view.child(row);
         }
     }
@@ -164,8 +205,21 @@ fn layer_text(layer: &Value) -> SharedString
 #[cfg(test)]
 mod tests
 {
-    use super::{review_status, thickness_summary};
+    use super::{ReviewId, review_status, thickness_summary};
     use serde_json::json;
+
+    /// @brief 같은 검토 내용도 다시 계산하면 지난 단추만 만료하고 채택 명령은 유지한다.
+    #[test]
+    fn repeated_review_expires_the_control_group_but_keeps_the_command()
+    {
+        let first = ReviewId::new();
+        let mut current = first;
+        current.advance();
+        assert!(first != current);
+        assert_ne!(first.group_id(), current.group_id());
+        assert_eq!(first.command, current.command);
+        assert_ne!(first.group_id(), ReviewId::new().group_id());
+    }
 
     /// @brief 미정 두께에는 공칭값을 대신 쓰지 않으며 차단과 경고를 합치지 않는다.
     #[test]

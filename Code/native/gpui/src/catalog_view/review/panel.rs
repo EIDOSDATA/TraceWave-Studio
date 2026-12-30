@@ -1,17 +1,30 @@
 //! @brief 초안 채택, 목적별 입력 상태와 별도 검증 범위를 같은 후보에서 읽도록 배치한다.
 
 use super::{CatalogView, Checks, Field, ProjectReview, label, review_status, section_title};
-use crate::catalog_view::{Destination, ReviewEditor};
+use crate::catalog_view::{Destination, ReviewEditor, ReviewId};
 use crate::workspace::{control, named_control};
 use gpui::{Context, Div, div, prelude::*, rgb};
 
 /// @brief 검토 당시의 해시와 명령을 함께 확인해 이전 화면의 요청으로 새 후보를 적용하지 않는다.
-pub(in crate::catalog_view) fn current(view: &CatalogView, command: uuid::Uuid, hash: &str) -> bool
+fn current(view: &CatalogView, id: ReviewId, hash: &str) -> bool
 {
-    view.editor.is_none() && view.decision.is_none() && view.review.as_ref().is_some_and(|review|
-    {
-        review.command == command && review.candidate["preview_hash"] == hash
-    })
+    id.current(view) && view.review.as_ref().is_some_and(|review| review.candidate["preview_hash"] == hash)
+}
+
+/// @brief 재료와 적층 모두 현재 검토의 채택 단추에서만 프로젝트 변경을 요청한다.
+pub(in crate::catalog_view) fn apply_button(
+    id: ReviewId, hash: &str, cx: &mut Context<CatalogView>,
+) -> gpui::Stateful<Div>
+{
+    let hash = hash.to_owned();
+    control("catalog-apply-project", "검토한 후보 채택", 20)
+        .on_click(cx.listener(move |view, _, window, cx|
+        {
+            if current(view, id, &hash)
+            {
+                view.request(Destination::Apply, window, cx);
+            }
+        }))
 }
 
 /// @brief 채택 단추는 코어의 허용 판정만 따르고 전자기 입력이 남아 있어도 수치와 별도 검증을 표시한다.
@@ -21,7 +34,7 @@ pub(super) fn summary(
 {
     let candidate = &review.candidate;
     let can_apply = candidate["can_apply"] == true;
-    let command = review.command;
+    let id = review.id;
     let mut status = div().flex().flex_wrap().items_center().justify_between().gap_1().px_2().py_1()
         .bg(rgb(0xe4f3eb)).when(!can_apply, |line| line.bg(rgb(0xffefed)))
         .child(label("catalog-review-status", format!("초안 {}", review_status(candidate)))
@@ -32,16 +45,8 @@ pub(super) fn summary(
     {
         if can_apply
         {
-            let hash = hash.to_owned();
-            status = status.child(control("catalog-apply-project", "검토한 후보 채택", 20)
-                .bg(rgb(0xdceaf8)).border_color(rgb(0x1464ce))
-                .on_click(cx.listener(move |view, _, window, cx|
-                {
-                    if current(view, command, &hash)
-                    {
-                        view.request(Destination::Apply, window, cx);
-                    }
-                })));
+            status = status.child(apply_button(id, hash, cx)
+                .bg(rgb(0xdceaf8)).border_color(rgb(0x1464ce)));
         }
         if let Some((index, field)) = checks.first_edit()
             && let Some(name) = candidate["candidate_layers"][index]["name"].as_str()
@@ -52,7 +57,7 @@ pub(super) fn summary(
                 .bg(rgb(0xfff6e8)).text_color(rgb(0x784000)).border_color(rgb(0xa66116))
                 .on_click(cx.listener(move |view, _, window, cx|
                 {
-                    if !current(view, command, &hash)
+                    if !current(view, id, &hash)
                     {
                         return;
                     }
