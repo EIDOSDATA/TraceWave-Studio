@@ -61,6 +61,13 @@ pub struct DesktopRecoveryPreview
 
 impl DesktopRecoveryPreview
 {
+    /// @brief 읽지 못한 후보의 오류 문구가 같아도 등록 해시가 달라지면 검토를 다시 받아야 한다.
+    pub fn same_reviewed_revisions(&self, other: &Self) -> bool
+    {
+        self.project == other.project && self.head_hash == other.head_hash
+            && self.saved == other.saved && self.candidate == other.candidate
+    }
+
     /// @brief 프로젝트를 쓰기 모드로 열지 않고 두 원본의 해시와 차이를 확인한다.
     pub fn read(path: &Path) -> Result<Self>
     {

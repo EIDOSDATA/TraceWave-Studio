@@ -308,7 +308,7 @@ impl Studio
                     Ok(_) | Err(tracewave_core::Error::Integrity(_)) => None,
                     Err(_) => DesktopRecoveryPreview::read(&source).ok().filter(|current|
                     {
-                        current.saved == report.saved && current.candidate == report.candidate
+                        current.same_reviewed_revisions(&report)
                             && comparison::Choice::from_report(current) == comparison::Choice::from_report(&report)
                     }),
                 };

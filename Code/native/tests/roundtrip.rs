@@ -509,6 +509,18 @@ fn desktop_candidate_recovery_preserves_source_and_receipt()
     let quarantined_parent = directory.path().join("손상 후보 검수");
     fs::create_dir(&quarantined_parent).unwrap();
     assert!(matches!(damaged_review.publish_candidate(&source, &quarantined_parent), Err(Error::Conflict(_))));
+    // 후보의 읽기 오류와 개정 ID가 같더라도 등록 해시가 바뀐 검토로는 재시도하지 않는다.
+    let mut replaced: serde_json::Value = serde_json::from_slice(&before).unwrap();
+    replaced["revisions"][candidate.new_revision.to_string()]["sha256"] = json!("0".repeat(64));
+    fs::write(&state_path, serde_json::to_vec(&replaced).unwrap()).unwrap();
+    let changed = DesktopRecoveryPreview::read(&source).unwrap();
+    assert!(damaged_review.candidate == changed.candidate);
+    assert!(!damaged_review.same_reviewed_revisions(&changed));
+    assert!(matches!(damaged_review.publish_saved(&source, &quarantined_parent), Err(Error::Conflict(_))));
+    assert_eq!(fs::read_dir(&quarantined_parent).unwrap().count(), 0);
+    fs::write(&state_path, &before).unwrap();
+    assert!(damaged_review.same_reviewed_revisions(&DesktopRecoveryPreview::read(&source).unwrap()));
+
     let quarantined = damaged_review.publish_saved(&source, &quarantined_parent).unwrap();
     assert_eq!(fs::read(quarantined.join(&candidate_file)).unwrap(), damaged);
     assert_eq!(fs::read(source.join(&candidate_file)).unwrap(), damaged);
