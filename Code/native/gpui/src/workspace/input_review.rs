@@ -147,8 +147,8 @@ impl Workspace
         }
         match (owner.editor, apply)
         {
-            (Editor::ObjectName, true) => self.apply_object_name(window, cx),
-            (Editor::ObjectName, false) => self.cancel_object_name(window, cx),
+            (Editor::ObjectName, true) => self.apply_object_name(owner.command, window, cx),
+            (Editor::ObjectName, false) => self.cancel_object_name(owner.command, window, cx),
             (Editor::Drawing, true) => self.save_geometry_draft(window, cx),
             (Editor::Drawing, false) => self.close_geometry_draft(window, cx),
             (Editor::GeometryProperties, true) => self.save_geometry_properties(window, cx),

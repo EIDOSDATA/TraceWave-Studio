@@ -70,7 +70,8 @@ impl NameEdit
         let input_focus = name.focus.clone();
         let applied_name = self.applied.then(|| name.value().to_owned());
         let kind = object_kind(self.kind).map_or("객체", |(_, label)| label);
-        div().id("object-name-editor").accessibility_id("object-name-editor").role(Role::Group).aria_label("이름 바꾸기")
+        let command = self.command;
+        div().id(format!("object-name-editor-{command}")).accessibility_id("object-name-editor").role(Role::Group).aria_label("이름 바꾸기")
             .w_full().min_w_0().flex().flex_col().gap_2().border_1().border_color(rgb(0xd0d8e3)).p_3()
             .child(section_title("이름 바꾸기"))
             .child(label("object-name-target", format!("{kind} · {}", self.label)))
@@ -85,9 +86,9 @@ impl NameEdit
             .child(div().flex().flex_wrap().gap_2()
                 .child(control("object-name-apply", if self.applied { "적용한 이름 다시 확인" } else { "이름 변경" }, 51)
                     .track_focus(&self.apply_focus)
-                    .on_click(cx.listener(|view, _, window, cx| view.apply_object_name(window, cx))))
+                    .on_click(cx.listener(move |view, _, window, cx| view.apply_object_name(command, window, cx))))
                 .when(!self.applied, |actions| actions.child(control("object-name-cancel", "취소", 52)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_object_name(window, cx))))))
+                    .on_click(cx.listener(move |view, _, window, cx| view.cancel_object_name(command, window, cx))))))
             .when(!self.applied, |panel| panel.child(label("object-name-keys", "Enter 적용 · Esc 취소".to_owned())))
             .child(label("object-name-preservation", "표시 이름만 바뀝니다. 형상, 수식 연결과 과거 결과는 유지됩니다.".to_owned())
                 .bg(rgb(0xeaf3ff)).p_2())
@@ -95,12 +96,12 @@ impl NameEdit
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 if committed && event.keystroke.key == "escape"
                 {
-                    view.cancel_object_name(window, cx);
+                    view.cancel_object_name(command, window, cx);
                     cx.stop_propagation();
                 }
                 else if committed && event.keystroke.key == "enter" && input_focus.is_focused(window)
                 {
-                    view.apply_object_name(window, cx);
+                    view.apply_object_name(command, window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -203,9 +204,9 @@ impl Workspace
     }
 
     /// @brief 이름만 새 개정에 적용하고 주 창의 저장 흐름으로 돌아간다.
-    pub(super) fn apply_object_name(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn apply_object_name(&mut self, command: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(mut editor) = self.object_name.take() else
+        let Some(mut editor) = self.object_name.take_if(|editor| editor.command == command) else
         {
             return;
         };
@@ -263,9 +264,9 @@ impl Workspace
     }
 
     /// @brief 명시적 취소 또는 검토한 초안 버리기에서만 진입 당시의 선택과 초점을 복원한다.
-    pub(super) fn cancel_object_name(&mut self, window: &mut Window, cx: &mut Context<Self>)
+    pub(super) fn cancel_object_name(&mut self, command: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
-        if self.object_name.as_ref().is_some_and(|editor| !editor.applied)
+        if self.object_name.as_ref().is_some_and(|editor| editor.command == command && !editor.applied)
         {
             if let Some(editor) = self.object_name.take()
             {
