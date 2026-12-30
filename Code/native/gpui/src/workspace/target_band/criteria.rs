@@ -101,6 +101,7 @@ pub(super) struct CriteriaDraft
 {
     target_name: String,
     metrics: [CriterionDraft; METRICS.len()],
+    rejected_metric: Option<usize>,
     pub(super) actions_anchor: ScrollAnchor,
     _scroll_focus: Subscription,
 }
@@ -108,10 +109,12 @@ pub(super) struct CriteriaDraft
 impl CriteriaDraft
 {
     /// @brief 코어가 거부한 지표의 현재 한계 또는 지정 방식으로 돌아간다.
-    pub(super) fn diagnostic_focus(&self, path: &str, cx: &Context<Workspace>) -> Option<FocusHandle>
+    pub(super) fn diagnostic_focus(&mut self, path: &str, cx: &Context<Workspace>) -> Option<FocusHandle>
     {
+        self.rejected_metric = None;
         let (metric, key) = path.strip_prefix("criteria.")?.split_once('.')?;
         let index = METRICS.iter().position(|(name, _)| *name == metric)?;
+        self.rejected_metric = Some(index);
         let draft = &self.metrics[index];
         match draft.mode
         {
@@ -172,6 +175,7 @@ impl CriteriaDraft
         {
             target_name: text(field(fields, "name")).to_owned(),
             metrics,
+            rejected_metric: None,
             actions_anchor,
             _scroll_focus: scroll_focus,
         }

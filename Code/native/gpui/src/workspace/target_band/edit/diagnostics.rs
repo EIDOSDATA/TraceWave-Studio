@@ -78,15 +78,23 @@ impl BandDraft
     }
 
     /// @brief 진단에 없는 수치나 초안을 새로 만들지 않고 표시 중인 입력만 선택한다.
-    fn diagnostic_focus(&self, path: &str, cx: &Context<Workspace>) -> Option<FocusHandle>
+    fn diagnostic_focus(&mut self, path: &str, cx: &Context<Workspace>) -> Option<FocusHandle>
     {
+        if let BandFields::Criteria(criteria) = &mut self.fields
+        {
+            // 사유 등 다른 오류가 오면 이전 지표에 연결된 안내도 해제한다.
+            let focus = criteria.diagnostic_focus(path, cx);
+            if path != "reason"
+            {
+                return focus;
+            }
+        }
         if path == "reason"
         {
             return Some(self.reason.read(cx).focus.clone());
         }
         match &self.fields
         {
-            BandFields::Criteria(criteria) => criteria.diagnostic_focus(path, cx),
             BandFields::Samples(samples) | BandFields::NewTarget { samples, .. } if path.starts_with("sampling.") =>
             {
                 samples.diagnostic_focus(path, cx)

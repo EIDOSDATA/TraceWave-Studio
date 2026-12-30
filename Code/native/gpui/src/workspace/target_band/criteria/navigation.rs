@@ -78,6 +78,7 @@ impl Workspace
         let draft = &mut criteria.metrics[index];
         if draft.mode == Mode::Value && draft.input.read(cx).committed_value().is_none()
         {
+            criteria.rejected_metric = Some(index);
             band.edit_error = Some("한계의 입력 조합을 마친 뒤 지정 방식을 바꾸십시오.".to_owned());
             draft.input.read(cx).focus.clone().focus(window, cx);
             cx.notify();
@@ -86,7 +87,12 @@ impl Workspace
         if draft.mode != mode
         {
             draft.select(mode);
-            band.edit_error = None;
+            // 다른 지표의 방식을 바꿔도 거절된 한계와 오류는 여전히 유효하다.
+            if criteria.rejected_metric == Some(index)
+            {
+                criteria.rejected_metric = None;
+                band.edit_error = None;
+            }
         }
         if mode == Mode::Value && selection == Selection::Activate
         {
