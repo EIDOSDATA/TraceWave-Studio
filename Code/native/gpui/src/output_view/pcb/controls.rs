@@ -3,6 +3,62 @@
 use super::*;
 use crate::workspace::control_frame_base;
 use selection::PAGE;
+use gpui::KeyDownEvent;
+
+/// @brief 표시 순서대로 순환하고 처음과 끝으로 바로 이동한다. 보조키는 작업대에 맡긴다.
+fn destination(index: usize, key: &str, modified: bool) -> Option<usize>
+{
+    if modified || index >= TABS.len()
+    {
+        return None;
+    }
+    match key
+    {
+        "left" => Some((index + TABS.len() - 1) % TABS.len()),
+        "right" => Some((index + 1) % TABS.len()),
+        "home" => Some(0),
+        "end" => Some(TABS.len() - 1),
+        _ => None,
+    }
+}
+
+/// @brief 현재 탭 목록에 실제 초점이 있을 때만 기존 형식 선택 절차를 실행한다.
+fn tab_key(
+    workspace: &mut Workspace, index: usize, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Workspace>,
+)
+{
+    let stroke = &event.keystroke;
+    let Some(next) = destination(index, &stroke.key, stroke.modifiers.modified()) else
+    {
+        return;
+    };
+    let focus = workspace.edit_output(|view, project|
+    {
+        if view.mode != Mode::Pcb || !view.detail.is_null() || !view.pcb.tabs[index].handle().is_focused(window)
+        {
+            return None;
+        }
+        match view.activate_tab(next, project)
+        {
+            Ok(handle) =>
+            {
+                view.error = None;
+                Some(handle)
+            }
+            Err(error) =>
+            {
+                view.error = Some(error.to_string());
+                Some(view.pcb.tabs[index].handle())
+            }
+        }
+    }).flatten();
+    if let Some(handle) = focus
+    {
+        handle.focus(window, cx);
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
 
 impl OutputView
 {
@@ -97,6 +153,13 @@ impl OutputView
             .child(omissions(&self.preview["omissions"]))
     }
 
+    /// @brief 세 제조 탭은 같은 전층 검토를 유지하고 KiCad와 오갈 때만 다른 형식을 읽는다.
+    fn activate_tab(&mut self, index: usize, project: &Project) -> Result<FocusHandle>
+    {
+        self.select_pcb_tab(TABS[index].2, self.pcb.footprint_mode, project)?;
+        Ok(self.pcb.tabs[index].handle())
+    }
+
     /// @brief 네 탭의 선택 상태와 실행을 Windows 접근성 트리에 전달한다.
     fn pcb_tabs(&self, cx: &mut Context<Workspace>) -> Stateful<Div>
     {
@@ -113,10 +176,15 @@ impl OutputView
                         .border_color(rgb(0x1464ce)).text_color(rgb(0x1157b3)))
                     .hover(|button| button.bg(rgb(0xf0f5fc)))
                     .focus(|button| button.bg(rgb(0xe7f1ff)).border_color(rgb(0x1157b3)));
-                self.pcb.tabs[index].track(command(button, cx, move |view, project, _|
+                let target = &self.pcb.tabs[index];
+                let handle = target.handle().tab_stop(selected);
+                let button = button.track_focus(&handle).on_key_down(cx.listener(move |workspace, event, window, cx|
                 {
-                    view.select_pcb_tab(tab, view.pcb.footprint_mode, project)?;
-                    Ok(Some(view.pcb.tabs[index].handle()))
+                    tab_key(workspace, index, event, window, cx);
+                }));
+                target.track_input(command(button, cx, move |view, project, _|
+                {
+                    view.activate_tab(index, project).map(Some)
                 }))
             }))
     }
@@ -170,5 +238,28 @@ impl OutputView
             })));
         }
         section.when(owners.len() > PAGE, |section| section.child(list.navigation(owners.len(), false, cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{TABS, Tab, destination};
+
+    /// @brief 탭 머리글의 순서와 양끝을 확인하고 수정키와 Tab 키는 소비하지 않는다.
+    #[test]
+    fn cam_tabs_follow_the_visible_order_and_leave_other_keys_alone()
+    {
+        for (from, key, expected) in [
+            (1, "right", Tab::Drill), (2, "left", Tab::Gerber), (1, "end", Tab::Job),
+            (3, "home", Tab::KiCad), (0, "left", Tab::Job), (3, "right", Tab::KiCad),
+        ]
+        {
+            let index = destination(from, key, false).unwrap();
+            assert_eq!(TABS[index].2, expected);
+            assert_eq!(destination(from, key, true), None);
+        }
+        assert_eq!(destination(1, "tab", false), None);
+        assert_eq!(destination(TABS.len(), "home", false), None);
     }
 }
