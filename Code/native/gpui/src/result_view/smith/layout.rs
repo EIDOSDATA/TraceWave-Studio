@@ -29,9 +29,11 @@ impl SmithView
     }
 
     /// @brief 차트와 선택 표를 나란히 두고 중앙 영역이 좁아지면 표를 차트 아래에 배치한다.
-    pub(in crate::result_view) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> Div
+    pub(in crate::result_view) fn render(&self, detail: &Value, cx: &mut Context<Workspace>) -> gpui::Stateful<Div>
     {
-        let panel = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c));
+        let context = format!("smith-{}-{}", self.port, self.admittance);
+        let panel = div().id(super::super::workbench::command_group(detail, &context))
+            .w_full().min_w_0().flex().flex_col().gap_2().text_sm().text_color(rgb(0x20344c));
         if let Some((index, error)) = &self.error
         {
             let index = *index;
