@@ -26,6 +26,7 @@ mod tests;
 /// @brief 저장 개정의 출처와 현재 적용된 마지막 명령은 서로 다른 시점일 수 있다.
 pub(super) struct Evidence
 {
+    generation: Uuid,
     target: Uuid,
     saved: Uuid,
     head: Uuid,
@@ -77,15 +78,17 @@ impl TargetBandView
         let focus = focus::Controls::new(rows(&band["items"]).len(), sources::links(fields).len(), window, cx);
         self.evidence = Some(Evidence
         {
-            target, saved, head, report, pair, change: 0, sample_page: 0, focus,
+            generation: Uuid::new_v4(), target, saved, head, report, pair, change: 0, sample_page: 0, focus,
             result: results::Selection::open(project, target, saved),
         });
     }
 
     /// @brief 넓은 작업대는 왼쪽에 목표 목록, 중앙에 표, 오른쪽에 이전 결과를 배치한다.
-    pub(super) fn render_evidence(&self, band: &Value, width: Pixels, cx: &mut Context<Workspace>) -> Div
+    pub(super) fn render_evidence(&self, band: &Value, width: Pixels, cx: &mut Context<Workspace>) -> impl IntoElement
     {
-        let panel = div().w_full().min_w_0().flex().flex_col().gap_2().text_sm()
+        // 같은 목표와 개정으로 복귀해도 이전 단추가 새 이력의 접근성 노드와 연결되지 않게 한다.
+        let generation = self.evidence.as_ref().map_or(Uuid::nil(), |view| view.generation);
+        let panel = div().id(format!("target-history-{generation}")).w_full().min_w_0().flex().flex_col().gap_2().text_sm()
             .child(label("target-history-policy", "목표 변경은 과거 해석의 입력 개정과 기존 판정을 바꾸지 않습니다.".to_owned()));
         let Some(view) = &self.evidence else
         {

@@ -66,6 +66,7 @@ impl Evidence
                 let view = workspace.target_band.as_mut()?.evidence.as_mut()?;
                 let report = view.report.as_ref().ok()?;
                 view.pair = compare::read(&workspace.project, report, view.target, position);
+                view.generation = Uuid::new_v4();
                 view.change = position;
                 view.sample_page = 0;
                 Some(focus::step_focus(&view.focus.changes, slot == 1, position, count))
@@ -174,6 +175,7 @@ impl Evidence
                     {
                         return None;
                     }
+                    view.generation = Uuid::new_v4();
                     view.sample_page = target;
                     Some(focus::step_focus(&view.focus.sample_pages, slot == 1, target, pages))
                 });

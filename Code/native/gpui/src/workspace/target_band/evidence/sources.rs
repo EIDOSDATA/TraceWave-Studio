@@ -35,7 +35,9 @@ impl TargetBandView
             {
                 let band = workspace.target_band.as_mut()?;
                 band.sources = !band.sources;
-                Some(band.evidence.as_ref()?.focus.sources.handle())
+                let view = band.evidence.as_mut()?;
+                view.generation = super::Uuid::new_v4();
+                Some(view.focus.sources.handle())
             })));
         if self.sources
         {

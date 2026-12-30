@@ -50,6 +50,7 @@ pub(super) fn command(
     action: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) -> Option<FocusHandle> + 'static,
 ) -> Stateful<Div>
 {
+    let generation = origin.generation;
     let (target, head, saved) = (origin.target, origin.head, origin.saved);
     let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
     {
@@ -57,6 +58,7 @@ pub(super) fn command(
             || workspace.target_band.as_ref().is_none_or(|band|
             {
                 band.has_draft() || band.section != TargetSection::History || band.selected() != Some(target)
+                    || band.evidence.as_ref().is_none_or(|view| view.generation != generation)
             })
         {
             return;
@@ -77,6 +79,7 @@ impl Evidence
     /// @brief 조회 대상을 바꿀 때마다 보존한 원본 식별자와 현재 선택을 다시 확인한다.
     pub(super) fn select_result(&mut self, project: &Project, change: results::Change) -> Option<FocusHandle>
     {
+        self.generation = super::Uuid::new_v4();
         self.result.change(project, self.target, self.saved, change);
         let focus = match change
         {
