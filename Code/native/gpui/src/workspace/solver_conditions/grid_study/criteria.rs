@@ -1,6 +1,6 @@
 //! @brief 격자 연구의 포트, 방사 및 독립 손실 기준과 출처를 고정한다.
 
-use super::{Field, PlanStatus, StudyPage, Workspace, control, feedback::{Issue, Target}, label, navigation::command, numeric_text};
+use super::{Field, Pane, PlanStatus, StudyPage, Workspace, control, feedback::{Issue, Target}, label, navigation::command, numeric_text};
 use crate::workspace::FocusTarget;
 use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
@@ -121,10 +121,35 @@ impl ProfileFields
     }
 }
 
+/// @brief 현재 펼친 판정 묶음과 여기에 연결된 입력·단추의 요청을 구분한다.
+struct ProfileControls
+{
+    selected: Option<usize>,
+    request: Uuid,
+}
+
+impl ProfileControls
+{
+    fn new() -> Self
+    {
+        Self { selected: None, request: Uuid::new_v4() }
+    }
+
+    /// @brief 직접 전환과 계획 확인 후 자동 복귀 모두 이전 입력 요청을 만료시킨다.
+    fn select(&mut self, selected: Option<usize>)
+    {
+        if self.selected != selected
+        {
+            self.selected = selected;
+            self.request = Uuid::new_v4();
+        }
+    }
+}
+
 pub(super) struct StudyCriteria
 {
     profiles: [ProfileFields; 3],
-    selected: Option<usize>,
+    controls: ProfileControls,
 }
 
 impl StudyCriteria
@@ -137,43 +162,48 @@ impl StudyCriteria
             ProfileFields::new(&RADIATION, &specification["radiation_profile"], 43, scroll, window, cx),
             ProfileFields::new(&LOSS, &specification["loss_profile"], 44, scroll, window, cx),
         ];
-        Self { profiles, selected: None }
+        Self { profiles, controls: ProfileControls::new() }
     }
 
     /// @brief 접힌 묶음의 오류는 다른 묶음의 같은 순번에 붙이지 않는다.
     pub(super) fn is_open(&self, profile: usize) -> bool
     {
-        self.selected == Some(profile)
+        self.controls.selected == Some(profile)
     }
 
     /// @brief 수준 안내는 표와 편집기의 현재 값을 사용하며 접힌 상태에서도 표시한다.
     pub(super) fn render(&self, count: Option<usize>, issue: Option<&Issue>, cx: &mut Context<Workspace>) -> Div
     {
+        let request = self.controls.request;
+        let selected = self.controls.selected;
         self.overview(cx)
-            .child(div().flex().flex_wrap().gap_2().children([
+            .child(div().id(format!("grid-study-criteria-buttons-{request}")).flex().flex_wrap().gap_2().children([
                 ("grid-study-port-criteria", "포트 기준 편집"),
                 ("grid-study-radiation-criteria", "방사 기준 편집"),
                 ("grid-study-loss-criteria", "손실 기준 편집"),
             ].into_iter().enumerate().map(|(index, (id, title))|
             {
-                let open = self.selected == Some(index);
+                let open = selected == Some(index);
                 let button = control(id, title, 42 + index as isize).aria_expanded(open)
                     .when(open, |button| button.bg(rgb(0xdceaf8)).text_color(rgb(0x1157b3)));
                 self.profiles[index].button.track(command(button, cx, move |view, window, cx|
                 {
-                    view.open_study_criterion(index, window, cx);
+                    view.open_study_criterion(index, request, window, cx);
                 }))
             })))
-            .when_some(self.selected, |pane, index|
+            .when_some(selected, |pane, index|
             {
                 pane.child(label("grid-study-criteria-fraction-help", overview::help(index).to_owned()))
             })
             .child(self.minimum_notice("grid-study-criteria-minimum", count, cx)
-                .when_some(self.selected, |notice, index|
+                .when_some(selected, |notice, index|
                 {
                     notice.anchor_scroll(Some(self.profiles[index].fields[0].anchor.clone()))
                 }))
-            .when_some(self.selected, |pane, index| pane.child(self.profiles[index].render(issue)))
+            .when_some(selected, |pane, index|
+            {
+                pane.child(self.profiles[index].render(issue).id(format!("grid-study-criteria-fields-{request}")))
+            })
     }
 
     /// @brief 다른 묶음의 오류보다 현재 조합 중인 입력을 먼저 보호한다.
@@ -220,7 +250,7 @@ impl StudyCriteria
         {
             return false;
         };
-        self.selected = Some(profile);
+        self.controls.select(Some(profile));
         self.profiles[profile].focus(field, window, cx);
         true
     }
@@ -229,13 +259,14 @@ impl StudyCriteria
 impl Workspace
 {
     /// @brief 조합 중에는 같은 묶음 닫기와 다른 묶음 열기를 모두 보류한다.
-    fn open_study_criterion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>)
+    fn open_study_criterion(&mut self, index: usize, request: Uuid, window: &mut Window, cx: &mut Context<Self>)
     {
         let Some(study) = &mut self.grid_study else
         {
             return;
         };
-        if study.page != StudyPage::Criteria || study.decision.is_some() || matches!(study.status, PlanStatus::Saved(_))
+        if self.pane != Pane::GridStudy || study.page != StudyPage::Criteria || study.decision.is_some()
+            || matches!(study.status, PlanStatus::Saved(_)) || study.criteria.controls.request != request
         {
             return;
         }
@@ -245,16 +276,44 @@ impl Workspace
             field.focus(window, cx);
             return;
         }
-        if criteria.selected == Some(index)
+        if criteria.is_open(index)
         {
-            criteria.selected = None;
+            criteria.controls.select(None);
             criteria.profiles[index].button.focus(window, cx);
         }
         else
         {
-            criteria.selected = Some(index);
+            criteria.controls.select(Some(index));
             criteria.profiles[index].focus(0, window, cx);
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::{ProfileControls, correction};
+
+    /// @brief 같은 복소 S11 항목의 오류가 원래 묶음을 열어도 접기 전 요청은 되살아나지 않는다.
+    #[test]
+    fn correction_expires_hidden_profile_controls()
+    {
+        let mut controls = ProfileControls::new();
+        controls.select(Some(1));
+        let radiation = controls.request;
+        controls.select(Some(0));
+        let port = controls.request;
+        let (profile, field, _) = correction::locate("radiation_profile.max_s11_complex_delta").unwrap();
+        assert_eq!((profile, field), (1, 6));
+        controls.select(Some(profile));
+        let corrected = controls.request;
+        assert_ne!(corrected, radiation);
+        assert_ne!(corrected, port);
+        controls.select(Some(profile));
+        assert_eq!(controls.request, corrected);
+        controls.select(None);
+        controls.select(Some(profile));
+        assert_ne!(controls.request, corrected);
     }
 }
