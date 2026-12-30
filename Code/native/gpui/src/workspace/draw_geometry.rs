@@ -2,6 +2,9 @@
 
 mod departure;
 mod typing;
+mod input;
+
+use input::Field;
 
 use gpui::{Context, Div, Entity, FocusHandle, Pixels, Point, ScrollAnchor, Subscription, Window, div, point, prelude::*, px, rgb};
 use serde_json::{Value, json};
@@ -114,6 +117,7 @@ pub(super) struct Draft
     constraints: bool,
     clockwise: bool,
     applied: bool,
+    invalid: Option<(Field, String)>,
 }
 
 impl Draft
@@ -145,7 +149,7 @@ impl Draft
         Self { tool, revision, command: Uuid::new_v4(), id: Uuid::new_v4(), step: Uuid::new_v4(),
             layer: None, unit, width, x, y, save_focus, coordinates_anchor, save_anchor, _focus_scroll: subscriptions,
             points: Vec::new(), cursor: None, constraints: false,
-            clockwise: false, applied: false }
+            clockwise: false, applied: false, invalid: None }
     }
 
     fn curve(&self, points: &[Coordinate]) -> Option<Curve>
@@ -198,6 +202,10 @@ impl Draft
             return Err(Error::Geometry("서로 다른 위치의 점이나 끝 방향을 지정하십시오."));
         }
         self.points.push(point);
+        if !matches!(self.invalid, Some((Field::Width, _)))
+        {
+            self.invalid = None;
+        }
         self.step = Uuid::new_v4();
         self.cursor = None;
         self.x.update(cx, |note, cx| note.replace_value("", cx));
@@ -269,21 +277,8 @@ impl Draft
         Some(candidate)
     }
 
-    /// @brief 키보드 입력은 표시 단위에서 공용 형상 편집의 밀리미터로 한 번만 환산한다.
-    fn quantity_mm(&self, note: &Entity<Note>, cx: &Context<Workspace>) -> Result<f64>
+    fn command(&self, layer: Uuid, width: f64) -> Result<(&'static str, Value)>
     {
-        note.read(cx).committed_value().and_then(|value| value.trim().parse::<f64>().ok())
-            .map(|value| self.unit.to_mm(value)).filter(|value| value.is_finite())
-            .ok_or(Error::Unit("표시 단위의 입력을 유한한 숫자로 확정하십시오."))
-    }
-
-    fn command(&self, layer: Uuid, cx: &Context<Workspace>) -> Result<(&'static str, Value)>
-    {
-        let width = self.quantity_mm(&self.width, cx)?;
-        if width <= 0.0
-        {
-            return Err(Error::Unit("선폭은 0보다 커야 합니다."));
-        }
         let curve = self.curve(&self.coordinates()).ok_or(Error::Geometry("모든 점과 유효한 끝 방향을 지정하십시오."))?;
         let (operation, mut values) = match curve
         {
@@ -357,6 +352,7 @@ impl Draft
                     .map_or_else(|| "보이는 도체층을 선택하십시오.".to_owned(), |layer| format!("활성 층 {}", layer.name))))
                 .child(div().id("draw-layer-options").tab_group().tab_index(50).flex().flex_wrap().gap_2().children(layers))
                 .child(super::compact_design::tracked_input(&self.width, cx))
+                .children(self.input_alert(true))
                 .child(layer_control("draw-constraints".into(), "그리기 구속", self.constraints, 52)
                     .aria_label("그리기 구속")
                     .on_click(cx.listener(|view, _, _, cx| {
@@ -387,15 +383,25 @@ impl Draft
                         text.push_str(" · ");
                         text.push_str(relation.label());
                     }
-                    label(format!("draw-point-{index}"), text)
+                    let id = format!("draw-point-{index}");
+                    div().id(id.clone()).accessibility_id(id).role(gpui::Role::Label).aria_value(text)
+                        .text_sm().text_color(rgb(0x425970)).flex().flex_col()
+                        .child(match point.relation
+                        {
+                            Some(relation) => format!("{step} · {}", relation.label()),
+                            None => (*step).to_owned(),
+                        })
+                        .child(format!("X  {x} {symbol}"))
+                        .child(format!("Y  {y} {symbol}"))
                 }))
                 .when_some(self.cursor.and_then(|candidate| candidate.relation), |panel, relation|
                     panel.child(label("draw-relation-candidate", format!("{} 후보", relation.label()))))
                 .when_some(self.next(), |panel, step| panel
                     .child(label("draw-next-point", format!("{step} 지정")))
                     .child(div().id("draw-coordinates-anchor").anchor_scroll(Some(self.coordinates_anchor.clone()))
-                        .flex().flex_wrap().gap_2().child(div().w(px(150.)).child(self.x.clone()))
-                        .child(div().w(px(150.)).child(self.y.clone())))
+                        .flex().flex_wrap().gap_2().child(div().flex_1().min_w(px(150.)).child(self.x.clone()))
+                        .child(div().flex_1().min_w(px(150.)).child(self.y.clone())))
+                    .children(self.input_alert(false))
                     .child(control("draw-add-coordinate", "좌표로 점 지정", 55).on_click(cx.listener(move |view, _, window, cx|
                     {
                         if current(view)
@@ -598,10 +604,16 @@ impl Workspace
         {
             return;
         };
-        let result = (|| -> Result<()> {
-            let point = [draft.quantity_mm(&draft.x, cx)?, draft.quantity_mm(&draft.y, cx)?];
-            draft.push(DraftPoint { position: point, relation: None }, cx)
-        })();
+        self.error = None;
+        let Some(x) = draft.read_field(Field::X, window, cx) else
+        {
+            return;
+        };
+        let Some(y) = draft.read_field(Field::Y, window, cx) else
+        {
+            return;
+        };
+        let result = draft.push(DraftPoint { position: [x, y], relation: None }, cx);
         if result.is_ok()
         {
             let focus = if draft.next().is_some() { draft.x.read(cx).focus.clone() } else { draft.save_focus.clone() };
@@ -614,24 +626,38 @@ impl Workspace
     /// @brief 선과 원호를 한 번만 추가하고 적용 후 실패한 경우 기존 개정의 저장만 다시 시도한다.
     pub(super) fn save_geometry_draft(&mut self, window: &mut Window, cx: &mut Context<Self>)
     {
-        let Some(mut draft) = self.geometry_draft.take() else
+        let Some(draft) = self.geometry_draft.as_mut() else
         {
             return;
         };
-        let result = (|| -> Result<()> {
-            if !draft.applied
+        if !draft.applied
+        {
+            let Some(layer) = draft.layer.filter(|layer| !self.visibility.hidden_layers.contains(layer)) else
             {
-                let layer = draft.layer.filter(|layer| !self.visibility.hidden_layers.contains(layer))
-                    .ok_or(Error::Conflict("보이는 도체층을 선택하십시오."))?;
-                let (operation, values) = draft.command(layer, cx)?;
-                self.project.apply_canvas_edit(draft.revision, draft.command, operation, &values)?;
-                draft.applied = true;
-                draft.step = Uuid::new_v4();
-                self.selected = Some(draft.id);
+                self.error = Some(Error::Conflict("보이는 도체층을 선택하십시오.").to_string());
+                cx.notify();
+                return;
+            };
+            self.error = None;
+            let Some(width) = draft.read_field(Field::Width, window, cx) else
+            {
+                return;
+            };
+            let result = draft.command(layer, width).and_then(|(operation, values)|
+            {
+                self.project.apply_canvas_edit(draft.revision, draft.command, operation, &values)
+            });
+            if let Err(error) = result
+            {
+                self.error = Some(error.to_string());
+                cx.notify();
+                return;
             }
-            self.finish_edit()
-        })();
-        self.geometry_draft = Some(draft);
+            draft.applied = true;
+            draft.step = Uuid::new_v4();
+            self.selected = Some(draft.id);
+        }
+        let result = self.finish_edit();
         match result
         {
             Ok(()) => self.close_geometry_draft(window, cx),
