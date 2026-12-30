@@ -45,8 +45,12 @@ impl TabVisit
 impl SidePanel
 {
     /// @brief 두 탭 사이의 좌우·처음·끝 이동을 키보드 순서대로 해석한다.
-    pub(super) fn destination(self, key: &str) -> Option<Self>
+    pub(super) fn destination(self, key: &str, modified: bool) -> Option<Self>
     {
+        if modified
+        {
+            return None;
+        }
         match key
         {
             "left" | "right" => Some(match self
@@ -89,7 +93,9 @@ impl CompactDesign
             {
                 view.select_compact_panel(visit, panel, window, cx);
             });
-            tabs = tabs.child(control_frame_base(id, title, index).role(Role::Tab).track_focus(focus)
+            // 두 탭 모두 직접 선택할 수 있지만 Tab 이동은 현재 패널에서 한 번만 멈춘다.
+            let handle = focus.clone().tab_stop(selected);
+            tabs = tabs.child(control_frame_base(id, title, index).role(Role::Tab).track_focus(&handle)
                 .aria_selected(selected).min_w_0().flex_1().rounded(px(0.)).text_center().text_sm()
                 .border_b_2().border_color(rgb(0xf5f8fc)).text_color(rgb(0x20344c)).py_2()
                 .when(selected, |tab| tab.bg(rgb(0xffffff)).border_color(rgb(0x1464ce))
@@ -104,7 +110,7 @@ impl CompactDesign
                 .on_a11y_action(AccessibleAction::Click, move |_, window, cx| activate(&(), window, cx))
                 .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx|
                 {
-                    if let Some(target) = panel.destination(&event.keystroke.key)
+                    if let Some(target) = panel.destination(&event.keystroke.key, event.keystroke.modifiers.modified())
                         && view.select_compact_panel(visit, target, window, cx)
                     {
                         cx.stop_propagation();

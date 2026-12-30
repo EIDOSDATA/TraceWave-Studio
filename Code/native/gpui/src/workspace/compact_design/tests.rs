@@ -40,12 +40,25 @@ fn side_panel_leaves_room_for_the_drawing()
 fn tabs_leave_editing_keys_alone()
 {
     use SidePanel::{Navigation, Properties};
-    assert!(Navigation.destination("right") == Some(Properties));
-    assert!(Properties.destination("left") == Some(Navigation));
-    assert!(Properties.destination("home") == Some(Navigation));
-    assert!(Navigation.destination("end") == Some(Properties));
-    assert!(Properties.destination("escape").is_none());
-    assert!(Navigation.destination("tab").is_none());
+    assert!(Navigation.destination("right", false) == Some(Properties));
+    assert!(Properties.destination("left", false) == Some(Navigation));
+    assert!(Properties.destination("home", false) == Some(Navigation));
+    assert!(Navigation.destination("end", false) == Some(Properties));
+    assert!(Properties.destination("escape", false).is_none());
+    assert!(Navigation.destination("tab", false).is_none());
+}
+
+/// @brief 보조 키를 사용한 탐색과 편집 명령은 작은 창의 탭을 바꾸지 않는다.
+#[test]
+fn modified_navigation_keys_leave_the_selected_panel_unchanged()
+{
+    for panel in [SidePanel::Navigation, SidePanel::Properties]
+    {
+        for key in ["left", "right", "home", "end"]
+        {
+            assert!(panel.destination(key, true).is_none());
+        }
+    }
 }
 
 /// @brief 배율·창·도크 크기와 초점을 바꾼 순간에만 한 번씩 입력란을 다시 보인다.
