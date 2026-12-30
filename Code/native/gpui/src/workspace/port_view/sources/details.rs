@@ -17,7 +17,7 @@ impl SourcesView
             false => "출처 상세 열기",
         };
         let button = control("port-source-details-open", title, 95).aria_expanded(self.show_details);
-        command(button, cx, toggle)
+        command(self.generation, button, cx, toggle)
     }
 
     /// @brief 수량별 출처가 없는 경우와 입력 자체가 없는 경우를 구분한다.
@@ -27,7 +27,8 @@ impl SourcesView
             .role(Role::Group).aria_label("저장 급전 출처 상세").aria_description("Esc로 출처 상세 닫기")
             .p_1().border_1().border_color(rgb(0xd5deea)).focus(|style| style.border_color(rgb(0x1464ce)))
             .child(section_title("저장 급전 출처 상세 · Esc 닫기").text_sm());
-        let close = command(control("port-source-details-close", "출처 상세 닫기", 97), cx, toggle);
+        let generation = self.generation;
+        let close = command(generation, control("port-source-details-close", "출처 상세 닫기", 97), cx, toggle);
         div().w_full().min_w_0().flex().flex_col().gap_2().p_2().border_1().border_color(rgb(0xd5deea))
             .child(self.details_heading.track_section(heading))
             .child(label("port-source-revision", format!("입력 개정 {}", text(revision))))
@@ -40,9 +41,11 @@ impl SourcesView
                 quantity(port, key, title))))
             .when(!rows(&port["adoption_evidence"]).is_empty(), |panel| panel.child(self.adoption(port)))
             .child(self.close_button.track(close))
-            .on_key_down(cx.listener(|workspace, event: &KeyDownEvent, window, cx|
+            .on_key_down(cx.listener(move |workspace, event: &KeyDownEvent, window, cx|
             {
-                if event.keystroke.key == "escape"
+                if event.keystroke.key == "escape" && !event.is_held
+                    && workspace.port_view.as_ref().is_some_and(|view|
+                        view.reference_page() && view.sources.show_details && view.sources.generation == generation)
                 {
                     toggle(workspace, window, cx);
                     cx.stop_propagation();
@@ -90,6 +93,7 @@ fn toggle(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Works
     if let Some(view) = &mut workspace.port_view
     {
         let details = &mut view.sources;
+        details.generation = super::Uuid::new_v4();
         details.show_details = !details.show_details;
         if details.show_details
         {

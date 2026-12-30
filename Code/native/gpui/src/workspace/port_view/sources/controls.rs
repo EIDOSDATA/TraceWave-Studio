@@ -7,13 +7,13 @@ use std::rc::Rc;
 
 /// @brief 포인터·키보드·접근성 실행을 동일한 명령에 연결한다.
 pub(super) fn command(
-    button: Stateful<Div>, cx: &mut Context<Workspace>,
+    generation: super::Uuid, button: Stateful<Div>, cx: &mut Context<Workspace>,
     action: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
 ) -> Stateful<Div>
 {
     let activate = Rc::new(cx.listener(move |workspace, _: &(), window, cx|
     {
-        if workspace.port_view.as_ref().is_some_and(|view| view.showing_sources() && !view.review_open)
+        if workspace.port_view.as_ref().is_some_and(|view| view.reference_page() && view.sources.generation == generation)
         {
             action(workspace, window, cx);
         }
@@ -28,10 +28,11 @@ impl SourcesView
     /// @brief 결과를 직접 고르기 전에는 표본이 없음을 유지한다.
     pub(super) fn result_controls(&self, port: &Value, cx: &mut Context<Workspace>) -> Div
     {
-        let open = command(control("port-open-result-reference", "결과에서 Z0 보기", 89), cx, |workspace, window, cx|
+        let open = command(self.generation, control("port-open-result-reference", "결과에서 Z0 보기", 89), cx, |workspace, window, cx|
         {
             if let Some(ports) = &mut workspace.port_view
             {
+                ports.sources.generation = super::Uuid::new_v4();
                 ports.sources.return_from_results = true;
                 ports.sources.show_details = false;
                 ports.sources.result = None;
@@ -84,7 +85,7 @@ impl SourcesView
             {
                 continue;
             }
-            let button = command(control(id, title, 91 + slot as isize), cx, move |view, window, cx|
+            let button = command(self.generation, control(id, title, 91 + slot as isize), cx, move |view, window, cx|
                 move_sample(view, key, window, cx));
             buttons = buttons.child(self.moves[slot].track(button));
         }
@@ -143,6 +144,7 @@ fn move_sample(workspace: &mut Workspace, key: &str, window: &mut Window, cx: &m
     if let Some(position) = samples::position(selected.position, selected.count, key)
     {
         reading.move_to(&workspace.project, position);
+        ports.sources.generation = super::Uuid::new_v4();
         if reading.verified.is_ok()
         {
             ports.sources.sample.focus_after_layout(&workspace.scroll, window, cx);

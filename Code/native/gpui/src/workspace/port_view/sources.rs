@@ -20,6 +20,7 @@ mod tests;
 
 pub(super) struct SourcesView
 {
+    generation: Uuid,
     show_details: bool,
     return_from_results: bool,
     source: Option<assignment::Source>,
@@ -39,6 +40,7 @@ impl SourcesView
     {
         Self
         {
+            generation: Uuid::new_v4(),
             show_details: false,
             return_from_results: false,
             source: None,
@@ -55,6 +57,7 @@ impl SourcesView
     /// @brief 급전 또는 개정을 바꾸면 이전 채택 근거와 표본을 남기지 않는다.
     pub(super) fn reset(&mut self)
     {
+        self.generation = Uuid::new_v4();
         self.show_details = false;
         self.return_from_results = false;
         self.source = None;
@@ -67,7 +70,8 @@ impl SourcesView
     ) -> Div
     {
         let selected = reference(results, uuid(&port["id"]), revision);
-        let panel = div().w_full().min_w_0().flex().flex_col().gap_2()
+        let panel = div().id(format!("port-sources-{}", self.generation))
+            .w_full().min_w_0().flex().flex_col().gap_2()
             .child(section_title(format!("{}의 기준 정보", text(&port["name"]))))
             .child(label("port-reference-policy",
                 "급전은 저장한 설계 조건입니다. 실장 커넥터와 측정 기준면·교정은 별도 근거가 필요합니다.".to_owned()))
@@ -77,14 +81,8 @@ impl SourcesView
                 "동일 시료의 실장 정보와 교정 기록을 확보한 뒤 측정 기준면을 대조하십시오.".to_owned())
                 .p_2().bg(rgb(0xeaf3ff)).text_color(rgb(0x174d91)))
             .child(self.details_button.track(self.details_toggle(cx)));
-        if self.show_details
-        {
-            panel.child(self.details(port, revision, cx))
-        }
-        else
-        {
-            panel
-        }
+        div().w_full().min_w_0().child(panel.when(self.show_details, |panel|
+            panel.child(self.details(port, revision, cx))))
     }
 }
 
@@ -128,6 +126,7 @@ impl PortView
         let sources = &mut self.sources;
         if sources.source.as_ref().is_none_or(|entry| entry.port != id || entry.saved != saved)
         {
+            sources.generation = Uuid::new_v4();
             sources.source = Some(assignment::Source::read(project, id, saved, port));
         }
         let selected = reference(results, Some(id), &self.report["revision_id"]);
@@ -135,19 +134,21 @@ impl PortView
         {
             if sources.result.as_ref().is_none_or(|entry| !entry.matches(project, id, saved, result))
             {
+                sources.generation = Uuid::new_v4();
                 sources.result = Some(samples::Reading::read(project, id, saved, result));
             }
         }
-        else
+        else if sources.result.take().is_some()
         {
-            sources.result = None;
+            sources.generation = Uuid::new_v4();
         }
         if std::mem::take(&mut sources.return_from_results)
         {
+            let generation = sources.generation;
             cx.on_next_frame(window, move |workspace, window, cx|
             {
                 if let Some(ports) = &workspace.port_view
-                    && ports.showing_sources() && ports.selected == Some(id)
+                    && ports.reference_page() && ports.selected == Some(id) && ports.sources.generation == generation
                 {
                     ports.sources.result_button.focus(window, cx);
                 }
